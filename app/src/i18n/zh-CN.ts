@@ -602,6 +602,15 @@ export const art = {
   year: (y: number) => `（${y}）`,
   notFound: "SteamGridDB 上没有找到，换个名字（例如英文名）再试。",
   noImages: "这个游戏还没有这类图片。",
+  inSteam: "同时用在 Steam 里",
+  inSteamHint:
+    "换的图片也放进 Steam 的游戏库（非 Steam 游戏的快捷方式、Steam 自己的游戏都可以；Steam 自己的游戏没有图标）。装了 Ludonimbus 的 Steam 插件时马上显示，否则 Steam 重启后显示。替换前 Steam 原来的图片会留一份，可以恢复。",
+  restore: "恢复 Steam 原来的",
+  restored: (kind: string) => `Steam 里的${kind}已恢复`,
+  restart: "Steam 重启后显示",
+  restartHint: "装了 Ludonimbus 的 Steam 插件时马上显示（设置 → 在 Steam 中显示云存档状态）。",
+  iconWaits: "Steam 开着时换不了快捷方式的图标",
+  iconWaitsHint: "关掉 Steam 后再换一次，或者装上 Ludonimbus 的 Steam 插件。",
 };
 
 export const addToSteam = {
@@ -956,7 +965,6 @@ export const game = {
   tabConfig: "设置",
   tabScreenshots: "截图",
   artTitle: (name: string) => `更换封面：${name}`,
-  artSteamNote: "Steam 里的封面在 Steam 重新打开后更新。",
   addSteamTitle: (name: string) => `把「${name}」加入 Steam`,
   noFiles: "没有找到存档文件。可以在「设置」里检查存档位置。",
   colFile: "文件",

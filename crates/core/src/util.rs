@@ -14,6 +14,15 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
     write_replacing(path, bytes, false)
 }
 
+/// Copy a file and mark the copy as changed now (a copy keeps the
+/// original's time on Windows, not on Linux): the newer of two images of a
+/// game is the one chosen last ([`crate::artsync::shown`]).
+pub fn copy_now(from: &Path, to: &Path) -> std::io::Result<u64> {
+    let n = std::fs::copy(from, to)?;
+    std::fs::File::options().write(true).open(to)?.set_modified(std::time::SystemTime::now())?;
+    Ok(n)
+}
+
 /// [`atomic_write`] for a file with secrets in it: on Linux and macOS only
 /// this user can read it (mode 0600) from the moment it is created, the
 /// temporary file included. Windows keeps a user's app data private already.

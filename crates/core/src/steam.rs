@@ -432,7 +432,21 @@ pub fn art_file(root: &Path, account: &str, appid: u32, kind: &str) -> Option<Pa
     util::first_existing(ART_EXTS.iter().map(|ext| grid.join(format!("{appid}{suffix}.{ext}"))))
 }
 
-fn remove_art(root: &Path, account: &str, appid: u32, kind: &str) {
+/// Every file of one kind of artwork in the grid folder (Steam reads one;
+/// a second one is left over from an image of another format).
+pub(crate) fn art_files(root: &Path, account: &str, appid: u32, kind: &str) -> Vec<PathBuf> {
+    let Some(suffix) = art_suffix(kind) else { return Vec::new() };
+    let grid = grid_dir(root, account);
+    ART_EXTS.iter().map(|ext| grid.join(format!("{appid}{suffix}.{ext}"))).filter(|p| p.is_file()).collect()
+}
+
+/// Where an image of one kind goes in the grid folder: `<appid>p.png` and so on.
+pub(crate) fn art_path(root: &Path, account: &str, appid: u32, kind: &str, image: &Path) -> Option<PathBuf> {
+    let suffix = art_suffix(kind)?;
+    Some(grid_dir(root, account).join(format!("{appid}{suffix}.{}", image_ext(image))))
+}
+
+pub(crate) fn remove_art(root: &Path, account: &str, appid: u32, kind: &str) {
     if let Some(suffix) = art_suffix(kind) {
         let grid = grid_dir(root, account);
         for ext in ART_EXTS {
@@ -453,19 +467,23 @@ pub fn image_ext(path: &Path) -> &'static str {
 /// Copy an image into Steam's grid folder as the given kind of artwork.
 /// Steam picks up new files after a restart. Returns the written path.
 pub fn write_art(root: &Path, account: &str, appid: u32, kind: &str, src: &Path) -> Result<PathBuf> {
-    let suffix = art_suffix(kind).ok_or_else(|| anyhow!(crate::tr!("未知的图片类型 {kind}", "Unknown image type {kind}")))?;
-    let grid = grid_dir(root, account);
-    std::fs::create_dir_all(&grid)?;
+    let dest = art_path(root, account, appid, kind, src).ok_or_else(|| anyhow!(crate::tr!("未知的图片类型 {kind}", "Unknown image type {kind}")))?;
+    std::fs::create_dir_all(grid_dir(root, account))?;
     remove_art(root, account, appid, kind);
-    let dest = grid.join(format!("{appid}{suffix}.{}", image_ext(src)));
-    std::fs::copy(src, &dest).with_context(|| crate::tr!("无法写入 {}", "Can't write {}", dest.display()))?;
+    util::copy_now(src, &dest).with_context(|| crate::tr!("无法写入 {}", "Can't write {}", dest.display()))?;
     Ok(dest)
 }
 
 /// Point a shortcut's icon at an image or exe.
 pub fn set_shortcut_icon(root: &Path, account: &str, appid: u32, icon: &Path) -> Result<()> {
-    let icon = icon.to_string_lossy().into_owned();
-    edit_shortcut(root, account, appid, |e| e.set_str("icon", &util::quote(&icon)))
+    set_shortcut_icon_field(root, account, appid, &icon.to_string_lossy())
+}
+
+/// Set a shortcut's `icon` field as [`Shortcut::icon`] reads it (`""`:
+/// none, Steam shows the program's own).
+pub fn set_shortcut_icon_field(root: &Path, account: &str, appid: u32, icon: &str) -> Result<()> {
+    let value = if icon.is_empty() { String::new() } else { util::quote(icon) };
+    edit_shortcut(root, account, appid, |e| e.set_str("icon", &value))
 }
 
 /// Steam's process, as [`process::process_names`] lists it.
@@ -516,7 +534,7 @@ pub fn shutdown(root: &Path) -> Result<()> {
 
 /// Steam runs from `root`, and overwrites its files there when it exits.
 /// Other folders (tests, copies) are never in use.
-fn running_in(root: &Path) -> bool {
+pub(crate) fn running_in(root: &Path) -> bool {
     // A folder picked in Settings may differ from the registry entry; it is
     // still the real Steam when it holds steam.exe.
     let live = root.join("steam.exe").is_file()

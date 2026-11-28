@@ -308,9 +308,9 @@ end
 
 -- Steam's hands (API 5) ------------------------------------------------------
 -- The frontend reads and changes Steam's own settings of a game (Steam Cloud
--- switch, launch options) when the app asks; these forward the asking and
--- the answers. Queries come escaped from the frontend: only URL-safe
--- characters get through.
+-- switch, launch options; artwork from API 7) when the app asks; these
+-- forward the asking and the answers. Queries come escaped from the
+-- frontend: only URL-safe characters get through.
 
 local function query_part(value)
     local q = tostring(value or "")
@@ -330,6 +330,20 @@ function plugin_poll(query)
         return failure("bad_request")
     end
     return request("GET", "/v1/steam/plugin/poll?" .. q)
+end
+
+---@ffi
+--- The image of an artwork request this plugin run took (API 7): { data, mime }.
+---@param id string
+---@param query string
+---@return string
+function plugin_art(id, query)
+    local i = digits(id)
+    local q = query_part(query)
+    if not i or not q then
+        return failure("bad_request")
+    end
+    return request("GET", "/v1/steam/plugin/art/" .. i .. "?" .. q)
 end
 
 ---@ffi

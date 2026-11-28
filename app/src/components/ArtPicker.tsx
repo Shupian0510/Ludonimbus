@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { api, ArtKind, errorText, GameView, SgdbGame, SgdbImage } from "../api";
+import { api, ArtKind, errorText, GameView, SgdbGame, SgdbImage, SteamArtOutcome, SteamArtState } from "../api";
 import { msg, useT } from "../i18n";
-import { Button, Icon, Spinner, useUi } from "./ui";
+import { Button, Hint, Icon, Spinner, Toggle, useUi } from "./ui";
 
 const KINDS: ArtKind[] = ["cover", "wide", "hero", "logo", "icon"];
 
@@ -40,7 +40,9 @@ export function SgdbKeyForm({ keyPage, onSaved }: { keyPage: string; onSaved: ()
 
 /**
  * Pick artwork for a game: SteamGridDB images (applied on click) or local
- * files. `current` shows what the game has now.
+ * files. `current` shows what the game has now. For a game in Steam the
+ * image goes into Steam too (a switch turns that off), and Steam's own image
+ * can be put back.
  */
 export function ArtPicker({ gameKey, name, current, onApplied }: { gameKey: string; name: string; current: GameView["art"] | null; onApplied: () => void }) {
   const ui = useUi();
@@ -54,11 +56,25 @@ export function ArtPicker({ gameKey, name, current, onApplied }: { gameKey: stri
   const [applied, setApplied] = useState<Partial<Record<ArtKind, number | "local">>>({});
   const [busy, setBusy] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [steam, setSteam] = useState<SteamArtState | null>(null);
+  const [toSteam, setToSteam] = useState(true);
+  /** How Steam took the last change, when it needs saying. */
+  const [took, setTook] = useState<SteamArtOutcome | null>(null);
 
   const loadStatus = () => api.sgdbStatus().then(setStatus, (e) => setError(errorText(e)));
+  const loadSteam = () => api.artSteamState(gameKey).then(setSteam, () => setSteam(null));
   useEffect(() => {
     loadStatus();
+    loadSteam();
   }, []);
+  useEffect(() => setTook(null), [kind]);
+
+  const inSteam = !!steam?.kinds.includes(kind);
+  const changed = (outcome: SteamArtOutcome) => {
+    setTook(outcome.restart || outcome.iconWaits ? outcome : null);
+    loadSteam();
+    onApplied();
+  };
 
   // Only the latest search shows (the automatic one and a typed one can overlap).
   const searchSeq = useRef(0);
@@ -102,9 +118,9 @@ export function ArtPicker({ gameKey, name, current, onApplied }: { gameKey: stri
   const apply = async (img: SgdbImage) => {
     setBusy(img.id);
     try {
-      await api.artSetUrl(gameKey, kind, img.url);
+      const outcome = await api.artSetUrl(gameKey, kind, img.url, inSteam && toSteam);
       setApplied({ ...applied, [kind]: img.id });
-      onApplied();
+      changed(outcome);
     } catch (e) {
       ui.toast(errorText(e), "bad");
     } finally {
@@ -116,9 +132,19 @@ export function ArtPicker({ gameKey, name, current, onApplied }: { gameKey: stri
     const file = await api.pickImage();
     if (!file) return;
     try {
-      await api.artSetFile(gameKey, kind, file);
+      const outcome = await api.artSetFile(gameKey, kind, file, inSteam && toSteam);
       setApplied({ ...applied, [kind]: "local" });
-      onApplied();
+      changed(outcome);
+    } catch (e) {
+      ui.toast(errorText(e), "bad");
+    }
+  };
+
+  const restore = async () => {
+    try {
+      const outcome = await api.artSteamRestore(gameKey, kind);
+      ui.toast(msg().art.restored(msg().art.kinds[kind].label));
+      changed(outcome);
     } catch (e) {
       ui.toast(errorText(e), "bad");
     }
@@ -136,6 +162,27 @@ export function ArtPicker({ gameKey, name, current, onApplied }: { gameKey: stri
           </button>
         ))}
       </div>
+      {inSteam && (
+        <div className="row space">
+          <span className="row">
+            <Toggle checked={toSteam} onChange={setToSteam} />
+            <span className="small">{t.art.inSteam}</span>
+            <Hint text={t.art.inSteamHint} />
+          </span>
+          {steam?.restorable.includes(kind) && (
+            <Button small kind="ghost" icon="restore" onClick={restore}>
+              {t.art.restore}
+            </Button>
+          )}
+        </div>
+      )}
+      {took && (
+        <div className="row muted small">
+          <Icon name={took.iconWaits ? "warn" : "steam"} size={14} />
+          {took.iconWaits ? t.art.iconWaits : t.art.restart}
+          <Hint text={took.iconWaits ? t.art.iconWaitsHint : t.art.restartHint} />
+        </div>
+      )}
       <div className="row space">
         <span className="muted small">
           {t.art.kinds[kind].hint}

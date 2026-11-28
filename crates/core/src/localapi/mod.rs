@@ -35,6 +35,7 @@
 //! GET  /v1/achievements/events?after={seq}                new unlocks to show (see [`events`])
 //! POST /v1/achievements/events/{seq}/ack?shown=steam|failed&reason=
 //! GET  /v1/steam/plugin/poll?session=&kind=&version=&caps=&account=   a plugin takes requests for Steam (API 5, see [`plugin`])
+//! GET  /v1/steam/plugin/art/{id}?session=                 the image of an artwork request the plugin took (API 7)
 //! POST /v1/steam/plugin/done/{id}?ok=&error=&<report>     its answer, with what Steam says now (API 5)
 //! POST /v1/steam/apps/{appid}/report?session=&account=&<report>   what Steam says about a game, on its own (API 5)
 //! POST /v1/games/{key}/steam-cloud/take-over              hand a backed-up Steam game to Ludonimbus through the plugin (API 5)
@@ -80,7 +81,10 @@ use std::time::{Duration, Instant};
 /// 6 (1.0.0): the Steam Deck's panel: every game of the library, keeping a
 /// save, syncing everything, pausing, waiting for changes ([`changes`]),
 /// artwork; the status `savesMissing` and `paused`.
-pub const API_VERSION: u32 = 6;
+/// 7 (1.0.0): artwork changed in Ludonimbus set in Steam through the
+/// plugins (requests `artwork`, `clearArtwork`, `shortcutIcon` for plugins
+/// that say they can; [`crate::steamart`]).
+pub const API_VERSION: u32 = 7;
 
 fn log(msg: impl AsRef<str>) {
     logger::log("agent", msg);

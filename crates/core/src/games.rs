@@ -844,6 +844,7 @@ pub fn add_to_steam(key: &str, account: &str) -> Result<u32> {
         if kind == "icon" {
             steam::set_shortcut_icon(&root, account, appid, &dest)?;
         }
+        crate::steamart::created(account, appid, &kind, &dest, Some(&exe_s))?;
     }
     let account = account.to_string();
     update_game(key, |e| {
@@ -869,6 +870,7 @@ pub fn remove_from_steam(key: &str) -> Result<()> {
     }
     let root = steam::root(&cfg).ok_or_else(|| anyhow!(crate::tr!("没有找到 Steam", "Steam not found")))?;
     steam::remove_shortcut(&root, &link.account, link.appid)?;
+    crate::steamart::forget(&link.account, link.appid);
     update_game(key, |e| {
         e.steam = None;
         Ok(())
@@ -877,18 +879,21 @@ pub fn remove_from_steam(key: &str) -> Result<()> {
 }
 
 /// Use an image as a game's artwork: kept in Ludonimbus and, when the game is
-/// in Steam, written to Steam's grid folder (Steam shows it after a restart).
-pub fn set_art(key: &str, kind: &str, src: &Path) -> Result<()> {
-    let stored = localart::set(key, kind, src)?;
+/// in Steam, used there too ([`crate::steamart::apply`], through the Steam
+/// plugin connected to this process when one can).
+pub fn set_art(key: &str, kind: &str, src: &Path) -> Result<crate::steamart::Outcome> {
+    set_art_with(key, kind, src, true, &crate::steamart::Live)
+}
+
+/// [`set_art`], in Steam only when `in_steam`, with `hands` for Steam itself.
+pub fn set_art_with(key: &str, kind: &str, src: &Path, in_steam: bool, hands: &dyn crate::steamart::ArtHands) -> Result<crate::steamart::Outcome> {
     let cfg = config::load()?;
     let g = cfg.require_game(key)?;
-    if let (Some(link), Some(root)) = (&g.steam, steam::root(&cfg)) {
-        let dest = steam::write_art(&root, &link.account, link.appid, kind, &stored)?;
-        if kind == "icon" && !steam::is_running() {
-            let _ = steam::set_shortcut_icon(&root, &link.account, link.appid, &dest);
-        }
+    let stored = localart::set(key, kind, src)?;
+    if !in_steam {
+        return Ok(crate::steamart::Outcome::default());
     }
-    Ok(())
+    crate::steamart::apply(&cfg, g, kind, &stored, hands)
 }
 
 /// Make the Steam shortcut launch through `ludonimbus-run`.

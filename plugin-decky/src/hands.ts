@@ -1,8 +1,9 @@
-// Steam's hands for Ludonimbus (local API 5, docs/steam-plugin.md), the same
-// as the Millennium plugin's frontend/hands.ts: what Steam itself says about
-// a game's Steam Cloud switch and launch options, and changing them when
-// Ludonimbus asks (after the user confirmed it). In Game Mode Steam can't be
-// closed to edit its files, so this is how a game is taken over on a Deck.
+// Steam's hands for Ludonimbus (local API 5 and 7, docs/steam-plugin.md), the
+// same as the Millennium plugin's frontend/hands.ts: what Steam itself says
+// about a game's Steam Cloud switch and launch options, and changing them
+// when Ludonimbus asks (after the user confirmed it); and (API 7) setting a
+// game's artwork changed in Ludonimbus. In Game Mode Steam can't be closed
+// to edit its files, so this is how a game is taken over on a Deck.
 //
 //   - every 2 s the plugin polls the app: it says what it can do and takes
 //     the requests waiting for it;
@@ -36,10 +37,16 @@ interface Details {
 interface Ask {
   id: number;
   appid: number;
-  kind: "read" | "cloud" | "launchOptions";
+  kind: "read" | "cloud" | "launchOptions" | "artwork" | "clearArtwork" | "shortcutIcon";
   on?: boolean;
   value?: string;
+  /** Steam's ELibraryAssetType: 0 capsule, 1 hero, 2 logo, 3 header. */
+  asset?: number;
+  /** The icon file of a shortcut. */
+  path?: string;
 }
+
+const ART_KINDS = ["artwork", "clearArtwork", "shortcutIcon"];
 
 type Unregister = { unregister: () => void };
 
@@ -64,7 +71,25 @@ function capabilities(): string[] {
   const out: string[] = [];
   if (typeof a.ToggleAppSteamCloudEnabled === "function") out.push("cloud");
   if (typeof a.SetAppLaunchOptions === "function") out.push("launchOptions");
+  if (typeof a.SetCustomArtworkForApp === "function" && typeof a.ClearCustomArtworkForApp === "function") out.push("artwork");
+  if (typeof a.SetShortcutIcon === "function") out.push("shortcutIcon");
   return out;
+}
+
+/** An image as Steam takes it: PNG and JPEG as they are, anything else (WebP) drawn into a PNG. */
+async function forSteam(data: string, mime: string): Promise<{ data: string; ext: "png" | "jpg" }> {
+  if (mime === "image/png") return { data, ext: "png" };
+  if (mime === "image/jpeg") return { data, ext: "jpg" };
+  const img = new Image();
+  img.src = `data:${mime};base64,${data}`;
+  await img.decode();
+  const canvas = document.createElement("canvas");
+  canvas.width = img.naturalWidth;
+  canvas.height = img.naturalHeight;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("no canvas to convert the image");
+  ctx.drawImage(img, 0, 0);
+  return { data: canvas.toDataURL("image/png").split(",")[1] ?? "", ext: "png" };
 }
 
 /** The game's details as Steam has them now; with `until`, once it holds (at most `ms`). */
@@ -235,7 +260,32 @@ export class SteamHands {
     }
   }
 
+  /** Artwork (API 7): Steam sets it and writes its own files; the answer has no report. */
+  private async handleArt(ask: Ask): Promise<void> {
+    const appid = Number(ask.appid);
+    let ok = false;
+    let error = "";
+    try {
+      const apps = steamApps();
+      if (ask.kind === "artwork") {
+        const r = await this.call("GET", `/v1/steam/plugin/art/${ask.id}?${query({ session: this.session })}`);
+        if (!r.ok) throw new Error(`no image (${String(r.body?.error ?? r.status)})`);
+        const img = await forSteam(String(r.body?.data ?? ""), String(r.body?.mime ?? ""));
+        await apps.SetCustomArtworkForApp(appid, img.data, img.ext, Number(ask.asset));
+      } else if (ask.kind === "clearArtwork") {
+        await apps.ClearCustomArtworkForApp(appid, Number(ask.asset));
+      } else {
+        apps.SetShortcutIcon(appid, ask.path ?? "");
+      }
+      ok = true;
+    } catch (e) {
+      error = String(e instanceof Error ? e.message : e).slice(0, 300);
+    }
+    await this.call("POST", `/v1/steam/plugin/done/${ask.id}?${query({ session: this.session, ok, error: error || undefined })}`);
+  }
+
   private async handle(ask: Ask): Promise<void> {
+    if (ART_KINDS.includes(ask.kind)) return this.handleArt(ask);
     const appid = Number(ask.appid);
     let d = await details(appid);
     let ok = false;

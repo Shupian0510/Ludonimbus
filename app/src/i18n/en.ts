@@ -598,6 +598,15 @@ export const art: typeof Zh.art = {
   year: (y) => ` (${y})`,
   notFound: "Nothing found on SteamGridDB. Try another name (for example the English title).",
   noImages: "This game has no images of this kind yet.",
+  inSteam: "Use in Steam too",
+  inSteamHint:
+    "The image goes into Steam's library too (shortcuts of non-Steam games and Steam's own games; Steam's own games have no icon). With Ludonimbus's Steam plugin it shows right away, otherwise after Steam restarts. Steam's own image is kept before it is replaced, so you can restore it.",
+  restore: "Restore Steam's own",
+  restored: (kind) => `Steam's own ${kind.toLowerCase()} is back`,
+  restart: "Steam shows it after a restart",
+  restartHint: "With Ludonimbus's Steam plugin it shows right away (Settings → Show cloud save status in Steam).",
+  iconWaits: "The shortcut's icon can't change while Steam is open",
+  iconWaitsHint: "Change it again with Steam closed, or install Ludonimbus's Steam plugin.",
 };
 
 export const addToSteam: typeof Zh.addToSteam = {
@@ -953,7 +962,6 @@ export const game: typeof Zh.game = {
   tabConfig: "Settings",
   tabScreenshots: "Screenshots",
   artTitle: (name) => `Change artwork: ${name}`,
-  artSteamNote: "Artwork in Steam updates after Steam reopens.",
   addSteamTitle: (name) => `Add ${name} to Steam`,
   noFiles: "No save files found. Check the save location under Settings.",
   colFile: "File",

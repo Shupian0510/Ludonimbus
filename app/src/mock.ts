@@ -60,6 +60,8 @@ import type {
   SnapshotMeta,
   SteamAccounts,
   SteamAddResult,
+  SteamArtOutcome,
+  SteamArtState,
   SteamPluginInstall,
   SteamPluginStatus,
   SyncFolder,
@@ -574,6 +576,8 @@ const sgdbCovers = [art(4079546474, "p.png"), art(2661209017, "p.jpg"), art(4000
 const sgdbHeroes = [art(4079546474, "_hero.png"), art(2661209017, "_hero.png"), art(4000695018, "_hero.jpg")];
 const sgdbLogos = [art(4079546474, "_logo.png"), art(2661209017, "_logo.png"), art(4000695018, "_logo.png")];
 const sgdbIcons = [art(4079546474, "_icon.png"), art(2661209017, "_icon.png"), art(4000695018, "_icon.png")];
+/** The game in the art picker is a Steam shortcut whose cover Ludonimbus replaced. */
+const mockSteamArt: SteamArtState = { kinds: ["cover", "wide", "hero", "logo", "icon"], restorable: ["cover"] };
 
 const delay = <T,>(v: T, ms = 250) => new Promise<T>((r) => setTimeout(() => r(v), ms));
 
@@ -631,7 +635,7 @@ function mockSteamStatus(key: string): SteamCloudStatus {
     steamRunning: true,
     wrapper: a?.state === "managed" && !mockNoWrapper.has(key) ? "ok" : null,
     // A Steam plugin is connected (not in the docs screenshots, which show the manual steps).
-    plugin: mockScene ? null : { cloud: true, launchOptions: true },
+    plugin: mockScene ? null : { cloud: true, launchOptions: true, artwork: true, shortcutIcon: true },
   };
 }
 
@@ -1401,8 +1405,16 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       return delay<SgdbImage[]>(pool.map((u, i) => ({ id: i + 10, url: u, thumb: u, width: 600, height: 900, score: 3 - i, style: "alternate", author: "someone" })), 400);
     }
     case "art_set_url":
-    case "art_set_file":
-      return delay(undefined, 500);
+    case "art_set_file": {
+      // No Steam plugin in the preview: Steam shows it after a restart.
+      if (args.steam) mockSteamArt.restorable = [...new Set([...mockSteamArt.restorable, args.kind as string])];
+      return delay<SteamArtOutcome>({ live: false, restart: !!args.steam, iconWaits: false }, 500);
+    }
+    case "art_steam_state":
+      return delay<SteamArtState>({ ...mockSteamArt, restorable: [...mockSteamArt.restorable] }, 150);
+    case "art_steam_restore":
+      mockSteamArt.restorable = mockSteamArt.restorable.filter((k) => k !== args.kind);
+      return delay<SteamArtOutcome>({ live: false, restart: true, iconWaits: false }, 400);
     case "steam_add_games":
       return delay<SteamAddResult[]>((args.keys as string[]).map((k) => ({ key: k, error: null })), 1200);
     case "steam_cloud_apps":
