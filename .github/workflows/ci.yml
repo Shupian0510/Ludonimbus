@@ -300,7 +300,10 @@ jobs:
           git clone --quiet https://github.com/flathub/shared-modules shared-modules
           git -C shared-modules checkout --quiet 34add58f536223b780a3c9f077980cdaa51fc81f
           mkdir -p unpacked stage/icons stage/lib
-          deb="$(ls "$GITHUB_WORKSPACE"/linux/target/release/bundle/deb/*.deb "$GITHUB_WORKSPACE"/linux/*.deb 2>/dev/null | head -n 1)"
+          # `ls a b` exits 2 when one of them is missing, which pipefail turned
+          # into a failed step even though the other matched.
+          deb="$(find "$GITHUB_WORKSPACE/linux" -name '*.deb' -print -quit)"
+          if [ -z "$deb" ]; then echo "::error::no .deb in the Linux artifact"; find "$GITHUB_WORKSPACE/linux"; exit 1; fi
           (cd unpacked && ar x "$deb" && tar -xf data.tar.*)
           cp unpacked/usr/bin/ludonimbus-app unpacked/usr/bin/ludonimbus-run unpacked/usr/bin/ludusavi stage/
           cp -r unpacked/usr/lib/Ludonimbus stage/lib/
