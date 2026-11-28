@@ -83,7 +83,9 @@ fn authorize(req: &Request, token: &str, port: u16) -> Result<(), ApiError> {
 
 fn route(host: &Arc<dyn Host>, req: &Request) -> ApiResult {
     let q = |name: &str| query_param(&req.query, name);
-    let account = || q("account").filter(|a| !a.is_empty());
+    // Never 0: a plugin that read it while Steam's page wasn't ready.
+    let account = q("account").and_then(steam::account_id);
+    let account = || account.as_deref();
     let parts: Vec<&str> = req.path.trim_matches('/').split('/').collect();
     match (req.method.as_str(), parts.as_slice()) {
         ("GET", ["v1", "ping"]) => Ok(json!({
@@ -809,7 +811,8 @@ mod steam_plugin {
             .ok_or_else(|| ApiError::new(400, "bad session"))
     }
 
-    /// A Steam account id (the `userdata` folder name).
+    /// A Steam account id (the `userdata` folder name), as the plugin sent
+    /// it: checked in [`plugin::poll`].
     fn account(req: &Request) -> Option<String> {
         text(req, "account", 20).filter(|a| !a.is_empty() && a.chars().all(|c| c.is_ascii_digit()))
     }
@@ -849,7 +852,9 @@ mod steam_plugin {
 
     pub(super) fn report(req: &Request, appid: u32) -> ApiResult {
         let session = session(req)?;
-        let account = account(req).ok_or_else(|| ApiError::new(400, "bad account"))?;
+        // The plugin's own word when it is an account; else the one its polls work for.
+        let account =
+            account(req).and_then(|a| steam::account_id(&a)).or_else(|| plugin::session_account(&session)).ok_or_else(|| ApiError::new(400, "bad account"))?;
         let report = report_of(req, &session).ok_or_else(|| ApiError::new(400, "bad report"))?;
         plugin::report(&account, appid, report);
         Ok(json!({ "ok": true }))

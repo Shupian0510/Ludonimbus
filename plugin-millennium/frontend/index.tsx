@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react';
 import { AchievementsBar } from './achievements';
 import { hands } from './hands';
 import { PlayBarStatus } from './playbar';
-import { parseReply, setLang, t } from './status';
+import { parseReply, refreshAccount, setLang, t } from './status';
 import { SteamPlaytime } from './steamplaytime';
 import { AchievementToasts } from './toast';
 
@@ -70,6 +70,8 @@ export default definePlugin(() => {
 	// New achievement unlocks: shown with Steam's own popup (toast.ts).
 	toasts.start();
 	steamPlaytime.start();
+	// Who is signed in, from Steam's client (the hands ask again every poll).
+	void refreshAccount();
 	hands.start();
 
 	return {
