@@ -19,7 +19,7 @@
 // Older apps answer the poll with "not found": the plugin then polls slowly
 // and does nothing else. Older apps never ask for artwork.
 
-import { currentAccount, parseReply } from './status';
+import { parseReply, refreshAccount } from './status';
 
 const POLL_MS = 2000;
 /** Ludonimbus isn't running, or is too old to ask anything. */
@@ -197,7 +197,9 @@ export class SteamHands {
 	private async tick(): Promise<void> {
 		let next = POLL_MS;
 		try {
-			const account = currentAccount();
+			// Read anew every poll: '' (unknown) rather than a wrong one, and the app
+			// then goes by the account Steam itself says is signed in.
+			const account = await refreshAccount();
 			if (account !== this.account) {
 				// Another account signed in: its games, reported anew.
 				this.account = account;

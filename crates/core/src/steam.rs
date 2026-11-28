@@ -160,6 +160,65 @@ pub fn default_account(cfg: &AppConfig, root: &Path) -> Option<String> {
     all.iter().find(|a| a.most_recent && a.shortcut_count > 0).or_else(|| all.iter().max_by_key(|a| a.shortcut_count)).map(|a| a.id.clone())
 }
 
+/// A Steam account id (the `userdata` folder name) from what something says
+/// it is: the id itself, or the SteamID64 of an account. `None` for anything
+/// else, and for 0: nobody signed in, or Steam doesn't know yet.
+pub fn account_id(s: &str) -> Option<String> {
+    let n: u64 = s.trim().parse().ok()?;
+    let id = if n > u64::from(u32::MAX) { n.checked_sub(STEAMID64_BASE)? } else { n };
+    (id > 0 && id <= u64::from(u32::MAX)).then(|| id.to_string())
+}
+
+/// The account signed in to the Steam running here, as Steam writes it down
+/// for other programs: `ActiveProcess\ActiveUser` in the registry (Windows)
+/// or in `registry.vdf` (Linux); on Linux without that file, the account
+/// `loginusers.vdf` (in `root`) says signed in last. `None` when nobody is
+/// signed in or Steam doesn't say.
+pub fn signed_in_account(root: Option<&Path>) -> Option<String> {
+    #[cfg(windows)]
+    {
+        use winreg::enums::HKEY_CURRENT_USER;
+        let _ = root;
+        let key = winreg::RegKey::predef(HKEY_CURRENT_USER).open_subkey("Software\\Valve\\Steam\\ActiveProcess").ok()?;
+        let user: u32 = key.get_value("ActiveUser").ok()?;
+        account_id(&user.to_string())
+    }
+    #[cfg(not(windows))]
+    {
+        let home = dirs::home_dir()?;
+        // The native install, the Flatpak and the Snap each keep their own.
+        let files = [".steam/registry.vdf", ".var/app/com.valvesoftware.Steam/.steam/registry.vdf", "snap/steam/common/.steam/registry.vdf"];
+        let texts: Vec<String> = files.iter().filter_map(|f| std::fs::read_to_string(home.join(f)).ok()).collect();
+        if !texts.is_empty() {
+            return texts.iter().find_map(|t| active_user(t.as_str()));
+        }
+        most_recent_user(&std::fs::read_to_string(root?.join("config").join("loginusers.vdf")).ok()?)
+    }
+}
+
+/// `ActiveProcess/ActiveUser` of a Linux Steam's `registry.vdf`.
+#[cfg_attr(windows, allow(dead_code))]
+fn active_user(registry_vdf: &str) -> Option<String> {
+    let doc = vdf::parse_text(registry_vdf).ok()?;
+    let mut at = &doc;
+    for key in ["Registry", "HKCU", "Software", "Valve", "Steam", "ActiveProcess", "ActiveUser"] {
+        at = at.get(key)?;
+    }
+    account_id(at.as_str()?)
+}
+
+/// The one account `loginusers.vdf` says signed in last (`MostRecent`).
+#[cfg_attr(windows, allow(dead_code))]
+fn most_recent_user(loginusers_vdf: &str) -> Option<String> {
+    let doc = vdf::parse_text(loginusers_vdf).ok()?;
+    let recent: Vec<&str> =
+        doc.get("users")?.entries().iter().filter(|(_, u)| u.get("MostRecent").and_then(|v| v.as_str()) == Some("1")).map(|(id, _)| id.as_str()).collect();
+    match recent.as_slice() {
+        [one] => account_id(one),
+        _ => None,
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Shortcut {
@@ -1068,6 +1127,40 @@ mod tests {
         assert_eq!(key(0x8000_0001, None), Some("a"));
         assert_eq!(key(646570, Some("333")), Some("c"));
         assert_eq!(key(413150, None), None);
+    }
+
+    #[test]
+    fn account_ids_are_never_zero_or_made_up() {
+        assert_eq!(account_id("1436336854").as_deref(), Some("1436336854"));
+        assert_eq!(account_id(" 01436336854 ").as_deref(), Some("1436336854"));
+        // A SteamID64 is the same account.
+        assert_eq!(account_id("76561199396602582").as_deref(), Some("1436336854"));
+        // 0 (also as a SteamID64) is nobody; the rest isn't an account.
+        for bad in ["0", "76561197960265728", "", "-5", "abc", "4294967296", "1.5", "18446744073709551615"] {
+            assert_eq!(account_id(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn steam_says_who_is_signed_in() {
+        let registry = |user: &str| {
+            format!(
+                "\"Registry\"\n{{\n\t\"HKCU\"\n\t{{\n\t\t\"Software\"\n\t\t{{\n\t\t\t\"Valve\"\n\t\t\t{{\n\t\t\t\t\"Steam\"\n\t\t\t\t{{\n\t\t\t\t\t\"ActiveProcess\"\n\t\t\t\t\t{{\n\t\t\t\t\t\t\"pid\"\t\t\"4242\"\n\t\t\t\t\t\t\"ActiveUser\"\t\t\"{user}\"\n\t\t\t\t\t}}\n\t\t\t\t}}\n\t\t\t}}\n\t\t}}\n\t}}\n}}\n"
+            )
+        };
+        assert_eq!(active_user(&registry("1436336854")).as_deref(), Some("1436336854"));
+        assert_eq!(active_user(&registry("0")), None);
+        assert_eq!(active_user("\"Registry\"\n{\n}\n"), None);
+        assert_eq!(active_user("not vdf {"), None);
+
+        let users = |a: &str, b: &str| {
+            format!("\"users\"\n{{\n\t\"76561199396602582\"\n\t{{\n\t\t\"AccountName\"\t\t\"a\"\n\t\t\"MostRecent\"\t\t\"{a}\"\n\t}}\n\t\"76561197960287930\"\n\t{{\n\t\t\"AccountName\"\t\t\"b\"\n\t\t\"MostRecent\"\t\t\"{b}\"\n\t}}\n}}\n")
+        };
+        assert_eq!(most_recent_user(&users("1", "0")).as_deref(), Some("1436336854"));
+        assert_eq!(most_recent_user(&users("0", "1")).as_deref(), Some("22202"));
+        // None, or more than one: Steam doesn't say.
+        assert_eq!(most_recent_user(&users("0", "0")), None);
+        assert_eq!(most_recent_user(&users("1", "1")), None);
     }
     const EXE: &str = r"C:\Games\fefw\fefw.exe";
 

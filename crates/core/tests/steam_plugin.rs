@@ -79,11 +79,16 @@ fn enc(s: &str) -> String {
 /// answers it with what `answer` makes of it (the answer's query). Returns
 /// the request.
 fn plugin_answers(api: &Api, session: &'static str, answer: impl Fn(&Value) -> String + Send + 'static) -> JoinHandle<Value> {
+    plugin_answers_as(api, session, ACCOUNT, answer)
+}
+
+/// [`plugin_answers`] for a plugin that says it is signed in to `account`.
+fn plugin_answers_as(api: &Api, session: &'static str, account: &'static str, answer: impl Fn(&Value) -> String + Send + 'static) -> JoinHandle<Value> {
     let api = api.clone();
     std::thread::spawn(move || {
         let start = Instant::now();
         loop {
-            let v = api.poll(session, ACCOUNT);
+            let v = api.poll(session, account);
             if let Some(req) = v["requests"].as_array().and_then(|a| a.first()).cloned() {
                 let (s, _) = api.request("POST", &format!("/v1/steam/plugin/done/{}?session={session}&{}", req["id"], answer(&req)));
                 assert_eq!(s, 200);
@@ -140,7 +145,11 @@ fn steam_through_the_plugin() {
     let server = localapi::start(Headless(Busy::default())).unwrap();
     let api = Api { port: server.port(), token: server.info().token };
 
+    // Steam says nobody is signed in, unless a step says otherwise (never
+    // the registry of the computer running the tests).
+    plugin::pretend_signed_in("");
     exchange(&api);
+    account_zero(&api);
     recheck_precedence(&api, tmp.path());
 }
 
@@ -185,7 +194,9 @@ fn exchange(api: &Api) {
     assert!(r.on());
     assert_eq!((r.synced(), r.launch_options.as_deref()), (Some(true), Some("-novid")));
     assert_eq!(api.request("POST", &format!("/v1/steam/apps/{APPID}/report?session=s1&account={ACCOUNT}&available=1")).0, 400);
-    assert_eq!(api.request("POST", &format!("/v1/steam/apps/{APPID}/report?session=s1&available=1&accountEnabled=1&appEnabled=1")).0, 400);
+    // Without an account, from a plugin run that never polled (one that polls
+    // reports for the account it works for: account_zero).
+    assert_eq!(api.request("POST", &format!("/v1/steam/apps/{APPID}/report?session=s-new&available=1&accountEnabled=1&appEnabled=1")).0, 400);
 
     // Turning Steam Cloud off: a plugin of another account doesn't get the
     // request; this account's plugin does, and answers with Steam's new state.
@@ -225,6 +236,44 @@ fn exchange(api: &Api) {
     assert_eq!(api.request("POST", "/v1/steam/plugin/done/abc?session=s1&ok=1").0, 400);
 }
 
+/// A plugin that says its account is 0 (one did while Steam's page wasn't
+/// ready) works for the account Steam itself says is signed in; signed in
+/// to another one, a request for this account isn't taken, and the error
+/// says why.
+fn account_zero(api: &Api) {
+    plugin::pretend_signed_in(ACCOUNT);
+    let v = api.poll("s-zero", "0");
+    assert_eq!(v["watch"].as_array().map(Vec::len), Some(2), "{v}");
+    // Its reports count for that account too.
+    let (s, _) = api.request("POST", &format!("/v1/steam/apps/{APPID}/report?session=s-zero&account=0&available=1&accountEnabled=1&appEnabled=1&status=4"));
+    assert_eq!(s, 200);
+    assert_eq!(plugin::fresh(ACCOUNT, APPID).unwrap().status, Some(4));
+    assert!(plugin::fresh("0", APPID).is_none());
+    let plugin = plugin_answers_as(api, "s-zero", "0", |_| "ok=1&available=1&accountEnabled=1&appEnabled=1&status=3".into());
+    let after = plugin::ask(ACCOUNT, APPID, Want::Read).unwrap();
+    assert_eq!(plugin.join().unwrap()["kind"].as_str(), Some("read"));
+    assert_eq!(after.status, Some(3));
+
+    // Steam is signed in to another account: the plugin keeps polling and
+    // never gets this account's request, and the error says why.
+    plugin::pretend_signed_in("222222222");
+    let polling = {
+        let api = api.clone();
+        std::thread::spawn(move || {
+            let start = Instant::now();
+            while start.elapsed() < Duration::from_secs(12) {
+                let v = api.poll("s-zero", "0");
+                assert_eq!(v["requests"].as_array().map(Vec::len), Some(0), "{v}");
+                std::thread::sleep(Duration::from_millis(200));
+            }
+        })
+    };
+    let err = format!("{:#}", plugin::ask(ACCOUNT, APPID, Want::Read).unwrap_err());
+    assert!(err.contains("another account"), "{err}");
+    polling.join().unwrap();
+    plugin::pretend_signed_in("");
+}
+
 /// The recheck before a sync: a fresh report from a plugin that still polls
 /// counts first (it sees Steam's switch live), Steam's files otherwise; and
 /// a game found with Steam Cloud on again goes back to backup only.
@@ -235,6 +284,8 @@ fn recheck_precedence(api: &Api, root: &Path) {
         assert_eq!(api.request("POST", &format!("/v1/steam/apps/{APPID}/report?{q}")).0, 200);
     };
     let recheck = || steamcloud::recheck(&config::load().unwrap(), config::load().unwrap().game(KEY).unwrap()).unwrap();
+    // The account's plugin polls (again, after the steps before).
+    api.poll("s1", ACCOUNT);
 
     // Steam's files say the switch is on (no file says it's off), and Steam
     // itself says off, live: the plugin counts. Managed stays managed.

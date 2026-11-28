@@ -24,7 +24,7 @@
 
 use super::lock;
 use crate::config::AppConfig;
-use crate::{logger, paths, util};
+use crate::{logger, paths, steam, util};
 use anyhow::{anyhow, bail, Result};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -312,8 +312,32 @@ pub struct Hello {
     pub kind: String,
     pub version: String,
     pub caps: Caps,
-    /// The Steam account signed in (the `userdata` folder name), when known.
+    /// The Steam account signed in (the `userdata` folder name), as the
+    /// plugin read it; it may not know (`None`, `""`) or be wrong (`"0"`).
     pub account: Option<String>,
+}
+
+/// The account a plugin works for: the one it says, when that is one (never
+/// 0); else the one Steam itself says is signed in (`steam_says`), when it
+/// does. `None`: nobody knows.
+fn known_account(said: Option<&str>, steam_says: impl FnOnce() -> Option<String>) -> Option<String> {
+    said.and_then(steam::account_id).or_else(steam_says)
+}
+
+/// Tests: who Steam says is signed in, instead of asking it (`""`: nobody).
+static PRETEND_SIGNED_IN: Mutex<Option<String>> = Mutex::new(None);
+
+#[doc(hidden)]
+pub fn pretend_signed_in(account: &str) {
+    *lock(&PRETEND_SIGNED_IN) = Some(account.to_string());
+}
+
+/// Who Steam says is signed in here ([`steam::signed_in_account`]).
+fn signed_in(cfg: Option<&AppConfig>) -> Option<String> {
+    if let Some(a) = lock(&PRETEND_SIGNED_IN).clone() {
+        return steam::account_id(&a);
+    }
+    steam::signed_in_account(cfg.and_then(steam::root).as_deref())
 }
 
 /// A plugin polls: it is connected, takes the requests for its account, and
@@ -321,11 +345,19 @@ pub struct Hello {
 /// this plugin run before, so it should send its reports again (they may
 /// have changed while Ludonimbus wasn't listening).
 pub(crate) fn poll(hello: Hello, cfg: Option<&AppConfig>) -> Value {
+    // A plugin that doesn't know its account (or says 0, as one did while
+    // Steam's page wasn't ready): the one Steam says is signed in.
+    let said = hello.account.clone();
+    let account = known_account(said.as_deref(), || signed_in(cfg));
+    let hello = Hello { account, ..hello };
     let s = shared();
     let mut hub = lock(&s.hub);
     let now = Instant::now();
-    let resend = !hub.live.contains_key(&hello.session);
-    hub.live.insert(hello.session.clone(), Live { caps: hello.caps, account: hello.account.clone(), last: now });
+    let before = hub.live.insert(hello.session.clone(), Live { caps: hello.caps, account: hello.account.clone(), last: now });
+    let resend = before.is_none();
+    if before.is_some_and(|b| b.account != hello.account) {
+        log(format!("{} plugin {}: account now {:?}", hello.kind, hello.session, hello.account));
+    }
     hub.live.retain(|_, l| now.duration_since(l.last) < Duration::from_secs(600));
     // Written down for other programs now and then: when it is new, and while
     // they have reports of it to go by.
@@ -342,15 +374,11 @@ pub(crate) fn poll(hello: Hello, cfg: Option<&AppConfig>) -> Value {
         }
     }
     if resend {
-        log(format!("{} plugin {} connected ({:?}, account {:?})", hello.kind, hello.version, hello.caps, hello.account));
+        let steam_says = if said.as_deref().and_then(steam::account_id) == hello.account { String::new() } else { format!(", Steam says {:?}", hello.account) };
+        log(format!("{} plugin {} connected ({:?}, account {:?}{steam_says})", hello.kind, hello.version, hello.caps, said));
     }
-    // Requests for its account (all of them when it doesn't know its
-    // account, but artwork, which Steam sets for the user signed in).
-    let mine = |a: &Ask| match hello.account.as_deref() {
-        Some(acc) => acc == a.account,
-        None => !matches!(a.want, Want::Artwork { .. } | Want::ClearArtwork { .. } | Want::ShortcutIcon(_)),
-    };
-    let (take, keep): (Vec<Ask>, Vec<Ask>) = std::mem::take(&mut hub.waiting).into_iter().partition(|a| mine(a) && can(hello.caps, &a.want));
+    let (take, keep): (Vec<Ask>, Vec<Ask>) =
+        std::mem::take(&mut hub.waiting).into_iter().partition(|a| takes_for(hello.account.as_deref(), a) && can(hello.caps, &a.want));
     hub.waiting = keep;
     let requests: Vec<Value> = take
         .iter()
@@ -399,6 +427,16 @@ pub(crate) fn poll(hello: Hello, cfg: Option<&AppConfig>) -> Value {
     json!({ "requests": requests, "watch": watch, "resend": resend, "apiVersion": super::API_VERSION })
 }
 
+/// Whether a plugin signed in to `plugin` takes a request: the requests for
+/// its account; when it doesn't know its account, all of them but artwork,
+/// which Steam sets for the user signed in.
+fn takes_for(plugin: Option<&str>, a: &Ask) -> bool {
+    match plugin {
+        Some(acc) => acc == a.account,
+        None => !matches!(a.want, Want::Artwork { .. } | Want::ClearArtwork { .. } | Want::ShortcutIcon(_)),
+    }
+}
+
 /// Whether a plugin that can do `caps` takes a request: an older plugin
 /// never gets one it doesn't know.
 fn can(caps: Caps, want: &Want) -> bool {
@@ -408,6 +446,11 @@ fn can(caps: Caps, want: &Want) -> bool {
         Want::Artwork { .. } | Want::ClearArtwork { .. } => caps.artwork,
         Want::ShortcutIcon(_) => caps.shortcut_icon,
     }
+}
+
+/// The account the polls of plugin run `session` work for ([`poll`]).
+pub(crate) fn session_account(session: &str) -> Option<String> {
+    lock(&shared().hub).live.get(session).and_then(|l| l.account.clone())
 }
 
 /// The image of artwork request `id`, for the plugin run `session` that
@@ -511,17 +554,90 @@ fn exchange(account: &str, appid: u32, want: Want) -> Result<Option<AppReport>> 
             None => hub.waiting.iter().find(|a| a.id == id).is_none_or(|a| now.duration_since(a.queued) > TAKE_WAIT),
         };
         if late {
+            let asked = Ask { id, account: account.to_string(), appid, want: want.clone(), queued: now };
+            let why = unanswered(&hub.live, now, &asked, hub.taken.contains_key(&id));
+            let plugins = hub
+                .live
+                .iter()
+                .map(|(session, l)| format!("{session} {:?} {:?} {}s ago", l.account, l.caps, now.duration_since(l.last).as_secs()))
+                .collect::<Vec<_>>()
+                .join("; ");
             hub.waiting.retain(|a| a.id != id);
             hub.taken.remove(&id);
             drop(hub);
-            log(format!("{account}/{appid}: no answer from the Steam plugin to {want:?}"));
-            bail!(crate::tr!(
-                "Steam 插件没有回应。请确认 Steam 开着、插件已启用，再试一次",
-                "The Steam plugin didn't answer. Make sure Steam is open and the plugin is enabled, then try again"
-            ));
+            log(format!("{account}/{appid}: no answer from the Steam plugin to {want:?}: {why:?} (plugins: {plugins})"));
+            bail!(why.message());
         }
         hub = s.changed.wait_timeout(hub, Duration::from_millis(250)).unwrap_or_else(|e| e.into_inner()).0;
     }
+}
+
+/// Why a request got no answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Unanswered {
+    /// No plugin polled in the last seconds: Steam is closed, the plugin is
+    /// off, or it is one that never polls.
+    NoPlugin,
+    /// The plugins polling are signed in to other accounts.
+    OtherAccount,
+    /// The plugins polling don't know their account, and this needs it
+    /// (artwork, which Steam sets for the user signed in).
+    UnknownAccount,
+    /// The plugins of the account can't do this (older ones).
+    CantDo,
+    /// A plugin that can polls, and didn't take it in time (busy).
+    NotTaken,
+    /// A plugin took it and didn't answer in time.
+    NoAnswer,
+}
+
+impl Unanswered {
+    fn message(self) -> String {
+        match self {
+            Unanswered::NoPlugin => crate::tr!(
+                "没有 Steam 插件连着 Ludonimbus。请确认 Steam 开着、插件已启用，再试一次",
+                "No Steam plugin is connected to Ludonimbus. Make sure Steam is open and the plugin is enabled, then try again"
+            ),
+            Unanswered::OtherAccount => crate::tr!(
+                "Steam 现在登录的不是这个游戏所在的账号。在 Steam 里换到那个账号再试",
+                "Steam is signed in to another account than the one this game is in. Switch to that account in Steam and try again"
+            ),
+            Unanswered::UnknownAccount => crate::tr!(
+                "Steam 插件还不知道 Steam 登录的是哪个账号。稍等一下再试；一直这样就重启 Steam",
+                "The Steam plugin can't tell yet which account is signed in to Steam. Wait a moment and try again; if it keeps happening, restart Steam"
+            ),
+            Unanswered::CantDo => {
+                crate::tr!("Steam 插件版本太旧，做不了这件事。请更新插件再试", "The Steam plugin is too old for this. Update it, then try again")
+            }
+            Unanswered::NotTaken => {
+                crate::tr!("Steam 插件正忙，没有接这个请求。稍后再试", "The Steam plugin was busy and didn't take the request. Try again in a moment")
+            }
+            Unanswered::NoAnswer => crate::tr!(
+                "Steam 插件接了请求，但没有回应。再试一次；一直这样就重启 Steam",
+                "The Steam plugin took the request but didn't answer. Try again; if it keeps happening, restart Steam"
+            ),
+        }
+    }
+}
+
+/// Why `ask` got no answer, from the plugins polling (`live`) and whether
+/// one of them took it.
+fn unanswered(live: &HashMap<String, Live>, now: Instant, ask: &Ask, taken: bool) -> Unanswered {
+    if taken {
+        return Unanswered::NoAnswer;
+    }
+    let alive: Vec<&Live> = live.values().filter(|l| now.duration_since(l.last) < CONNECTED).collect();
+    if alive.is_empty() {
+        return Unanswered::NoPlugin;
+    }
+    let mine: Vec<&&Live> = alive.iter().filter(|l| takes_for(l.account.as_deref(), ask)).collect();
+    if mine.is_empty() {
+        return if alive.iter().any(|l| l.account.is_none()) { Unanswered::UnknownAccount } else { Unanswered::OtherAccount };
+    }
+    if !mine.iter().any(|l| can(l.caps, &ask.want)) {
+        return Unanswered::CantDo;
+    }
+    Unanswered::NotTaken
 }
 
 /// Steam, live, through the plugin connected to this process
@@ -599,5 +715,69 @@ mod tests {
                 .unwrap();
         assert_eq!((got.on(), got.status, got.launch_options.as_deref(), got.session.as_str()), (false, Some(3), Some("-x"), "abc"));
         assert!(AppReport::from_query(q(&[("available", "1")]), "abc").is_none());
+    }
+
+    #[test]
+    fn a_plugin_works_for_a_real_account() {
+        let steam = || Some("1436336854".to_string());
+        let nobody = || None;
+        // Its own word, when it is an account; Steam isn't asked then.
+        assert_eq!(known_account(Some("222"), || panic!("asked Steam")).as_deref(), Some("222"));
+        // Not one (0 as a plugin said while Steam's page wasn't ready, empty,
+        // missing): who Steam says is signed in, when it says.
+        for said in [Some("0"), Some(""), None] {
+            assert_eq!(known_account(said, steam).as_deref(), Some("1436336854"), "{said:?}");
+            assert_eq!(known_account(said, nobody), None, "{said:?}");
+        }
+    }
+
+    fn ask(account: &str, want: Want) -> Ask {
+        Ask { id: 1, account: account.into(), appid: 813230, want, queued: Instant::now() }
+    }
+
+    #[test]
+    fn requests_go_to_the_plugin_of_their_account() {
+        let art = Want::Artwork { asset: 0, image: PathBuf::from("x.png") };
+        assert!(takes_for(Some("1"), &ask("1", Want::Read)));
+        assert!(!takes_for(Some("0"), &ask("1", Want::Read)));
+        assert!(takes_for(Some("1"), &ask("1", art.clone())));
+        // Not knowing its account: everything but artwork.
+        assert!(takes_for(None, &ask("1", Want::Cloud(false))));
+        assert!(!takes_for(None, &ask("1", art)));
+        assert!(!takes_for(None, &ask("1", Want::ShortcutIcon(String::new()))));
+    }
+
+    #[test]
+    fn an_unanswered_request_says_why() {
+        let now = Instant::now();
+        let all = Caps::parse("cloud,launchOptions,artwork,shortcutIcon");
+        let live = |plugins: &[(Option<&str>, Caps, u64)]| -> HashMap<String, Live> {
+            plugins
+                .iter()
+                .enumerate()
+                .map(|(i, (account, caps, ago))| {
+                    (format!("s{i}"), Live { caps: *caps, account: account.map(str::to_string), last: now - Duration::from_secs(*ago) })
+                })
+                .collect()
+        };
+        let read = ask("1436336854", Want::Read);
+        let art = ask("1436336854", Want::ClearArtwork { asset: 0 });
+        // Nobody polls (or only long ago).
+        assert_eq!(unanswered(&live(&[]), now, &read, false), Unanswered::NoPlugin);
+        assert_eq!(unanswered(&live(&[(Some("1436336854"), all, 60)]), now, &read, false), Unanswered::NoPlugin);
+        // Signed in to another account.
+        assert_eq!(unanswered(&live(&[(Some("0"), all, 1)]), now, &read, false), Unanswered::OtherAccount);
+        // Not knowing its account: no artwork.
+        assert_eq!(unanswered(&live(&[(None, all, 1)]), now, &art, false), Unanswered::UnknownAccount);
+        // An older plugin of the account.
+        assert_eq!(unanswered(&live(&[(Some("1436336854"), Caps::parse("cloud,launchOptions"), 1)]), now, &art, false), Unanswered::CantDo);
+        // The right one polls and didn't take it; or took it and didn't answer.
+        assert_eq!(unanswered(&live(&[(Some("1436336854"), all, 1)]), now, &read, false), Unanswered::NotTaken);
+        assert_eq!(unanswered(&live(&[(Some("1436336854"), all, 1)]), now, &read, true), Unanswered::NoAnswer);
+        // Every reason has words.
+        for why in [Unanswered::NoPlugin, Unanswered::OtherAccount, Unanswered::UnknownAccount, Unanswered::CantDo, Unanswered::NotTaken, Unanswered::NoAnswer]
+        {
+            assert!(!why.message().is_empty());
+        }
     }
 }

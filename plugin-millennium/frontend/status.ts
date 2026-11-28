@@ -181,15 +181,51 @@ export function isGame(r: Reply | null): r is GameStatus {
 }
 
 const STEAMID64_BASE = BigInt('76561197960265728');
+const ACCOUNT_MAX = BigInt(0xffffffff);
 
-/** Steam account id (the `userdata` folder name) of the signed-in user. */
-export function currentAccount(): string {
+/**
+ * A Steam account id (the `userdata` folder name) from an account id or the
+ * SteamID64 of one; '' for anything else, and for 0 (nobody: Steam's page
+ * says that while it isn't ready).
+ */
+export function accountOf(v: unknown): string {
 	try {
-		const id: string | undefined = (window as any).App?.m_CurrentUser?.strSteamID;
-		return id ? (BigInt(id) - STEAMID64_BASE).toString() : '';
+		if ((typeof v !== 'string' && typeof v !== 'number') || v === '') return '';
+		let n = BigInt(typeof v === 'number' ? Math.trunc(v) : v.trim());
+		if (n > ACCOUNT_MAX) n -= STEAMID64_BASE;
+		return n > BigInt(0) && n <= ACCOUNT_MAX ? n.toString() : '';
 	} catch {
 		return '';
 	}
+}
+
+/** What Steam's client said when last asked who is signed in (`refreshAccount`). */
+let clientAccount = '';
+
+/**
+ * Steam account id (the `userdata` folder name) of the signed-in user; ''
+ * while unknown, never a wrong one: Steam's client's own answer first, then
+ * the copy Steam's page keeps (`App.m_CurrentUser`).
+ */
+export function currentAccount(): string {
+	return clientAccount || accountOf((window as any).App?.m_CurrentUser?.strSteamID);
+}
+
+/** Ask Steam's client again who is signed in (every poll), at most 2 s. */
+export async function refreshAccount(): Promise<string> {
+	try {
+		const chat = (window as any).SteamClient?.WebChat;
+		if (typeof chat?.GetCurrentUserAccountID === 'function') {
+			const id = await Promise.race([
+				Promise.resolve(chat.GetCurrentUserAccountID()),
+				new Promise((_, fail) => window.setTimeout(() => fail(new Error('timeout')), 2000)),
+			]);
+			clientAccount = accountOf(id);
+		}
+	} catch {
+		clientAccount = '';
+	}
+	return currentAccount();
 }
 
 /** Steam gives every non-Steam shortcut an app id with the top bit set. */

@@ -54,14 +54,44 @@ function steamApps(): any {
   return (window as any).SteamClient?.Apps;
 }
 
-/** Steam account id (the `userdata` folder name) of the signed-in user. */
-function currentAccount(): string {
+const ACCOUNT_MAX = BigInt(0xffffffff);
+
+/**
+ * A Steam account id (the `userdata` folder name) from an account id or the
+ * SteamID64 of one; "" for anything else, and for 0 (nobody: Steam's page
+ * says that while it isn't ready).
+ */
+function accountOf(v: unknown): string {
   try {
-    const id: string | undefined = (window as any).App?.m_CurrentUser?.strSteamID;
-    return id ? (BigInt(id) - STEAMID64_BASE).toString() : "";
+    if ((typeof v !== "string" && typeof v !== "number") || v === "") return "";
+    let n = BigInt(typeof v === "number" ? Math.trunc(v) : v.trim());
+    if (n > ACCOUNT_MAX) n -= STEAMID64_BASE;
+    return n > BigInt(0) && n <= ACCOUNT_MAX ? n.toString() : "";
   } catch {
     return "";
   }
+}
+
+/**
+ * Steam account id (the `userdata` folder name) of the signed-in user, read
+ * anew: "" while unknown, never a wrong one. Steam's client's own answer
+ * first (at most 2 s), then the copy Steam's page keeps (`App.m_CurrentUser`).
+ */
+async function currentAccount(): Promise<string> {
+  try {
+    const chat = (window as any).SteamClient?.WebChat;
+    if (typeof chat?.GetCurrentUserAccountID === "function") {
+      const id = await Promise.race([
+        Promise.resolve(chat.GetCurrentUserAccountID()),
+        new Promise((_, fail) => setTimeout(() => fail(new Error("timeout")), 2000)),
+      ]);
+      const account = accountOf(id);
+      if (account) return account;
+    }
+  } catch {
+    /* the page's copy, then */
+  }
+  return accountOf((window as any).App?.m_CurrentUser?.strSteamID);
 }
 
 /** What this Steam lets the plugin do. */
@@ -196,7 +226,9 @@ export class SteamHands {
   private async tick(): Promise<void> {
     let next = POLL_MS;
     try {
-      const account = currentAccount();
+      // Read anew every poll: "" (unknown) rather than a wrong one, and the app
+      // then goes by the account Steam itself says is signed in.
+      const account = await currentAccount();
       if (account !== this.account) {
         this.account = account;
         this.unwatchAll();

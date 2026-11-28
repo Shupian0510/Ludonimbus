@@ -139,7 +139,8 @@ Decky 面板不再每 5 秒问一次状态，而是等 `GET /v1/changes`：服�
 
 单个游戏的 Steam 云开关存在哪里没有官方说法，Steam 运行时还会覆盖自己的文件，所以 Ludonimbus 请插件让 Steam 自己改（`SteamClient.Apps`，两个插件都能用）。实现在 `crates/core/src/localapi/plugin.rs`，插件端是 `plugin-millennium/frontend/hands.ts` 和 `plugin-decky/src/hands.ts`。
 
-- **问答**：插件是本机接口的客户端，所以 Ludonimbus 把请求放进队列，插件每 2 秒 `poll` 一次时取走。读、切换云开关、设启动选项三种：先读（云开关是「切换」不是「设置」），不一样才改，等 Steam 显示出改动（最多 5 秒），再读一次，用 `done` 带回 Steam 现在的设置。请求只交给登录同一个 Steam 账号的插件；10 秒没被取走、或取走后 25 秒没回答，就算插件没回应。
+- **问答**：插件是本机接口的客户端，所以 Ludonimbus 把请求放进队列，插件每 2 秒 `poll` 一次时取走。读、切换云开关、设启动选项三种：先读（云开关是「切换」不是「设置」），不一样才改，等 Steam 显示出改动（最多 5 秒），再读一次，用 `done` 带回 Steam 现在的设置。请求只交给登录同一个 Steam 账号的插件；10 秒没被取走、或取走后 25 秒没回答，就算插件没回应，错误里说清是哪种：没有插件在 `poll`、插件登录的是别的账号、插件不知道自己的账号（封面要知道）、插件太旧做不了、插件忙没取、取走了没回答。
+- **账号**：插件每次 `poll` 都重新读登录的账号：先问 Steam 客户端（`SteamClient.WebChat.GetCurrentUserAccountID()`），再看页面里的 `App.m_CurrentUser.strSteamID`（SteamID64 减去 76561197960265728）；读不到、或读到 0（Steam 的页面还没准备好时就是 0）时报空：宁可不报，也不报一个错的账号。应用这边也把 0 和空当成不知道，改用 Steam 自己记下的登录账号：Windows 是注册表 `HKCU\Software\Valve\Steam\ActiveProcess\ActiveUser`，Linux 是 `~/.steam/registry.vdf` 里同一项（Flatpak、Snap 版的 Steam 各有一份），没有这个文件时用 `loginusers.vdf` 里唯一的 `MostRecent`。都不知道时和以前一样：除了封面，什么请求都交给它。没带账号的 `report` 算在这个插件 `poll` 时用的账号上。
 - **报告**：`poll` 的 `watch` 是游戏库里 Steam 装的游戏。插件对它们注册 `RegisterForAppDetails`，设置一变就 `report`。报告写进数据文件夹的 `steam-plugin.json`，别的程序（包装器）也读得到。只有发报告的那个插件还在 `poll`（60 秒内）时报告才算数；Steam 关了、插件没了，就回到读 Steam 的文件。这个程序第一次听到某个插件时 `resend` 为真，插件把报告全部重发一遍。
 - **谁用**：`steamcloud::recheck`（每次同步前、包装器启动前）先看报告，没有才读文件，读到开着照旧退回「只备份」；游戏页的状态和启动选项是否完好也先看报告。接管（`take_over_through`）：读 Steam → Steam 没同步完（`eCloudStatus` 说了算，没说才看文件）就拒绝 → 存「接管前」→ 插件关掉云开关并核实 → 插件设启动选项并核实（失败就把云开关开回去）→ 改条目。插件能关开关但不能设启动选项时，关掉开关后照旧改 `localconfig.vdf`（要关 Steam）。交还（`hand_back_through`）先让 Steam 打开云开关，再把启动选项放回去。
 - **应用里**：插件连着时，接管对话框就是一个确认框（「会关掉这个游戏的 Steam 云存档」，细节在「?」里），不用重启 Steam；「全部接管」也不再要求关掉 Steam 的总开关。交还前确认一次（会重新打开 Steam 云存档）。没有插件、或插件是旧版：和以前一样手动关开关。
