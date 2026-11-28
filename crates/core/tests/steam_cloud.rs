@@ -336,7 +336,42 @@ fn games_installed_through_steam() {
     taking_over(root, &runner);
     without_steam_cloud(root, &runner);
     batches(root);
+    new_installs(root);
     through_steam(root, &runner);
+}
+
+/// "Back up games Steam installs from now on": the games installed when it
+/// was turned on are left alone; one installed after is backed up by
+/// itself, once, and never again after the user removed it.
+fn new_installs(root: &Path) {
+    let store = Logged::default();
+    let d = Device::new(root, &store, "N");
+    write(&d.home.join("ludusavi").join("manifest.yaml"), "Known Game:\n  steam:\n    id: 3000\nNew Game:\n  steam:\n    id: 4000\n");
+    // Off: nothing happens.
+    assert!(steamcloud::backup_new(&d.cfg()).is_empty());
+    config::update(|c| {
+        c.steam_auto_backup = true;
+        Ok(())
+    })
+    .unwrap();
+    steamcloud::mark_installed_seen(&d.cfg()).unwrap();
+    assert!(steamcloud::backup_new(&d.cfg()).is_empty(), "the games there before are the user's to choose");
+    // A game installed since: backed up by itself.
+    let manifest = "\"AppState\"\n{\n\t\"appid\"\t\t\"4000\"\n\t\"name\"\t\t\"New Game\"\n\t\"installdir\"\t\t\"New Game\"\n}\n";
+    write(&d.steam.root.join("steamapps").join("appmanifest_4000.acf"), manifest);
+    write(&d.steam.root.join("steamapps").join("common").join("New Game").join("NewGame.exe"), "exe");
+    let done = steamcloud::backup_new(&d.cfg());
+    assert_eq!(done.len(), 1, "{done:?}");
+    assert_eq!((done[0].appid, done[0].key.as_deref(), done[0].error.as_deref()), (4000, Some("new-game"), None));
+    let entry = d.cfg().game("new-game").unwrap().clone();
+    assert!(entry.auto_sync && entry.store.is_some());
+    // Seen now: removed by the user, it isn't added again.
+    config::update(|c| {
+        c.games.retain(|g| g.key != "new-game");
+        Ok(())
+    })
+    .unwrap();
+    assert!(steamcloud::backup_new(&d.cfg()).is_empty());
 }
 
 /// Steam itself as a plugin sees it, in memory: what it says about the game,

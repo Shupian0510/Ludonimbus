@@ -25,6 +25,7 @@ export type * from "./CollectionStats";
 export type * from "./ConflictInfo";
 export type * from "./DeviceInfo";
 export type * from "./DeviceInstall";
+export type * from "./EmulatorHere";
 export type * from "./FileEntry";
 export type * from "./Found";
 export type * from "./Gallery";

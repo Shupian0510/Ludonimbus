@@ -7,7 +7,7 @@
 
 use crate::adapters::Adapter;
 use crate::config::{AppConfig, GameEntry};
-use crate::{adapters, emugames, games, ludusavi, paths, recomplauncher, snapshot, steam, util, xbox};
+use crate::{adapters, emugames, emulators, games, ludusavi, paths, recomplauncher, snapshot, steam, util, xbox};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -55,6 +55,15 @@ pub struct Found {
     pub install_store: Option<String>,
     /// Normalized name for matching results from different sources.
     pub match_key: String,
+    /// The emulator a game of an emulator runs in (its name), when the saves
+    /// are this game's own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub emulator: Option<String>,
+    /// The icon of the program it runs on (an emulator's), filled in by the app.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub logo: Option<String>,
 }
 
 /// Lowercase letters and digits (any script) only: "Hollow Knight™" →
@@ -130,6 +139,108 @@ fn push_new_emulator_games(out: &mut Vec<Found>, games: Vec<Found>) {
     }
 }
 
+/// An emulator on this device, for adding its games one by one.
+#[derive(Debug, Clone, Default, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct EmulatorHere {
+    /// Its rule.
+    pub key: String,
+    pub name: String,
+    /// What it emulates ("Switch 模拟器").
+    pub platform: Option<String>,
+    /// Its program, when it was found (a Steam shortcut, a game in the
+    /// library, a drive's games folder).
+    pub exe: Option<String>,
+    /// The games with saves in its data folder.
+    pub games: usize,
+    /// Its own icon (filled in by the app).
+    pub logo: Option<String>,
+}
+
+/// Programs on this device that may be emulators: Steam shortcuts, the
+/// library's games, the games folders of other drives.
+fn known_programs(cfg: &AppConfig) -> Vec<PathBuf> {
+    steam_shortcuts(cfg)
+        .iter()
+        .filter_map(|f| f.exe.as_deref().map(PathBuf::from))
+        .chain(cfg.games.iter().filter_map(|g| g.exe.clone()))
+        .chain(drive_programs(&paths::extra_drives()))
+        .collect()
+}
+
+/// The emulators on this device that keep saves by game: the ones whose
+/// program was found, and the ones whose data folder has games with saves.
+pub fn emulators_here(cfg: &AppConfig) -> Vec<EmulatorHere> {
+    let programs = known_programs(cfg);
+    let mut out = Vec::new();
+    for a in adapters::builtin().iter().filter(|a| a.is_emulator() && !a.game_saves.is_empty()) {
+        let exe = programs.iter().find(|p| p.is_file() && adapters::detect_with(p, "").is_some_and(|d| d.adapter.key == a.key));
+        let games = games_of(a, exe.map(PathBuf::as_path)).len();
+        if exe.is_none() && games == 0 {
+            continue;
+        }
+        out.push(EmulatorHere {
+            key: a.key.clone(),
+            name: a.name.clone(),
+            platform: a.platform.clone(),
+            exe: exe.map(|e| e.to_string_lossy().into_owned()),
+            games,
+            logo: None,
+        });
+    }
+    // The ones with games first, then by name.
+    out.sort_by(|x, y| (y.games > 0).cmp(&(x.games > 0)).then_with(|| x.name.to_lowercase().cmp(&y.name.to_lowercase())));
+    out
+}
+
+/// The games with saves in the data folder of the emulator `key` (`exe`:
+/// its program, where its folder may be; else its usual folders).
+pub fn games_of_emulator(key: &str, exe: Option<&Path>) -> Vec<Found> {
+    adapters::builtin().iter().find(|a| a.key == key && a.is_emulator()).map(|a| games_of(a, exe)).unwrap_or_default()
+}
+
+fn games_of(a: &'static Adapter, exe: Option<&Path>) -> Vec<Found> {
+    let install = exe.and_then(|e| adapters::detect_with(e, "").and_then(|d| d.install).or_else(|| e.parent().map(Path::to_path_buf)));
+    let mut out = Vec::new();
+    place_games(a, exe.map(Path::to_path_buf), install, &mut out);
+    out
+}
+
+/// A game file the user picked (an .nsp, a disc image, an .rpx…): the
+/// emulator on this device that plays it and which game it is, as a result
+/// to add like a scanned one (with the launch options that start it).
+/// `None` when no emulator here recognises it.
+pub fn game_file(cfg: &AppConfig, file: &Path) -> Option<Found> {
+    let programs = known_programs(cfg);
+    for exe in programs.iter().filter(|p| p.is_file()) {
+        let Some(d) = adapters::detect_with(exe, "") else { continue };
+        if let Some(f) = game_file_with(d.adapter, exe, file) {
+            return Some(f);
+        }
+    }
+    None
+}
+
+/// `file` as a game of the emulator `a` at `exe`, when it is one.
+pub fn game_file_with(a: &'static Adapter, exe: &Path, file: &Path) -> Option<Found> {
+    if !a.is_emulator() {
+        return None;
+    }
+    let g = emulators::identify_file(a, exe, file)?;
+    let label = adapters::label(a, Some(&g));
+    let stem = file.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut f = found("emulator", format!("emulator:{}:{}:{}", a.key, g.variant, g.id), g.name.clone().unwrap_or(stem));
+    f.adapter = Some(a.key.clone());
+    f.adapter_name = Some(label);
+    f.saves = g.saves(a);
+    f.emulator = Some(a.name.clone());
+    f.exe = Some(exe.to_string_lossy().into_owned());
+    f.install =
+        adapters::detect_with(exe, "").and_then(|d| d.install).or_else(|| exe.parent().map(Path::to_path_buf)).map(|p| p.to_string_lossy().into_owned());
+    f.args = emulators::launch_args(a, file).unwrap_or_default();
+    Some(f)
+}
+
 /// Games with saves in emulators' data folders (see [`emugames`]):
 /// one result per game, with that game's save patterns. `programs` are
 /// exes on this PC (only emulators are used); `usual_places` also looks in
@@ -154,42 +265,49 @@ pub fn emulator_games(programs: &[PathBuf], usual_places: bool) -> Vec<Found> {
     }
     let mut out: Vec<Found> = Vec::new();
     for (a, exe, install) in places {
-        for g in emugames::games(a, install.as_deref()) {
-            let saves = g.game.saves(a);
-            if out.iter().any(|f| f.adapter.as_deref() == Some(a.key.as_str()) && f.saves == saves) {
-                continue;
-            }
-            let probe = GameEntry {
-                key: "scan".into(),
-                name: a.name.clone(),
-                adapter: Some(a.key.clone()),
-                exe: exe.clone(),
-                install: install.clone(),
-                saves: saves.clone(),
-                ..Default::default()
-            };
-            let Ok((files, _)) = snapshot::scan(&probe) else { continue };
-            if files.is_empty() {
-                continue;
-            }
-            let label = adapters::label(a, Some(&g.game));
-            let name = g.game.name.clone().unwrap_or_else(|| label.clone());
-            let mut f = found("emulator", format!("emulator:{}:{}:{}", a.key, g.game.variant, g.game.id), name);
-            f.adapter = Some(a.key.clone());
-            f.adapter_name = Some(label);
-            f.saves = saves;
-            if let Some(e) = &exe {
-                f.exe = Some(e.to_string_lossy().into_owned());
-                f.install = install.as_ref().map(|p| p.to_string_lossy().into_owned());
-                f.args = g.args.clone();
-            }
-            f.save_files = files.len();
-            f.save_bytes = files.iter().map(|x| x.size).sum();
-            f.save_sample = files.iter().take(5).map(|x| x.abs.to_string_lossy().into_owned()).collect();
-            out.push(f);
-        }
+        place_games(a, exe, install, &mut out);
     }
     out
+}
+
+/// The games with saves in one emulator's data folder (`install`: where
+/// the emulator is), added to `out` unless there already.
+fn place_games(a: &'static Adapter, exe: Option<PathBuf>, install: Option<PathBuf>, out: &mut Vec<Found>) {
+    for g in emugames::games(a, install.as_deref()) {
+        let saves = g.game.saves(a);
+        if out.iter().any(|f| f.adapter.as_deref() == Some(a.key.as_str()) && f.saves == saves) {
+            continue;
+        }
+        let probe = GameEntry {
+            key: "scan".into(),
+            name: a.name.clone(),
+            adapter: Some(a.key.clone()),
+            exe: exe.clone(),
+            install: install.clone(),
+            saves: saves.clone(),
+            ..Default::default()
+        };
+        let Ok((files, _)) = snapshot::scan(&probe) else { continue };
+        if files.is_empty() {
+            continue;
+        }
+        let label = adapters::label(a, Some(&g.game));
+        let name = g.game.name.clone().unwrap_or_else(|| label.clone());
+        let mut f = found("emulator", format!("emulator:{}:{}:{}", a.key, g.game.variant, g.game.id), name);
+        f.adapter = Some(a.key.clone());
+        f.adapter_name = Some(label);
+        f.saves = saves;
+        f.emulator = Some(a.name.clone());
+        if let Some(e) = &exe {
+            f.exe = Some(e.to_string_lossy().into_owned());
+            f.install = install.as_ref().map(|p| p.to_string_lossy().into_owned());
+            f.args = g.args.clone();
+        }
+        f.save_files = files.len();
+        f.save_bytes = files.iter().map(|x| x.size).sum();
+        f.save_sample = files.iter().take(5).map(|x| x.abs.to_string_lossy().into_owned()).collect();
+        out.push(f);
+    }
 }
 
 fn steam_shortcuts(cfg: &AppConfig) -> Vec<Found> {
@@ -355,6 +473,10 @@ fn attach_ludusavi_titles(list: &mut [Found]) {
 
 /// Mark results that are already in the library.
 pub fn mark_added(cfg: &AppConfig, list: &mut [Found]) {
+    // Which emulator a game with saves of its own runs in (the scan lists them by emulator).
+    for f in list.iter_mut().filter(|f| !f.saves.is_empty()) {
+        f.emulator = f.adapter.as_deref().and_then(adapters::find).filter(|a| a.is_emulator()).map(|a| a.name.clone());
+    }
     for f in list.iter_mut() {
         if f.added_key.is_some() {
             continue;

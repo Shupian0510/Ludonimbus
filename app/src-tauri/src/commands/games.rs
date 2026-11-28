@@ -191,6 +191,36 @@ pub async fn pick_exe(start: Option<String>) -> CmdResult<Option<String>> {
     .await
 }
 
+/// Game files emulators start: Switch, Wii U, GameCube / Wii, PlayStation,
+/// 3DS discs and packages.
+const GAME_FILES: &[&str] = &[
+    "nsp", "xci", "nsz", "xcz", "wua", "wud", "wux", "rpx", "iso", "rvz", "gcm", "gcz", "wbfs", "ciso", "wia", "chd", "cso", "pbp", "3ds", "cci", "cxi", "elf",
+    "cue", "bin",
+];
+
+/// Pick a game file an emulator starts; `programs`: a game's program too
+/// (adding a PC game, where either may be picked).
+#[tauri::command]
+pub async fn pick_game_file(start: Option<String>, programs: bool) -> CmdResult<Option<String>> {
+    blocking(move || {
+        let mut d = rfd::FileDialog::new();
+        d = if programs {
+            let mut both: Vec<&str> = vec!["exe", "bat", "cmd", "lnk"];
+            both.extend_from_slice(GAME_FILES);
+            d.set_title(ludonimbus_core::tr!("选择游戏程序或游戏文件", "Choose the game's program or game file"))
+                .add_filter(ludonimbus_core::tr!("程序和游戏文件", "Programs and game files"), &both)
+        } else {
+            d.set_title(ludonimbus_core::tr!("选择游戏文件", "Choose the game file")).add_filter(ludonimbus_core::tr!("游戏文件", "Game files"), GAME_FILES)
+        };
+        d = d.add_filter(ludonimbus_core::tr!("所有文件", "All files"), &["*"]);
+        if let Some(s) = start.map(PathBuf::from).and_then(|p| p.ancestors().find(|a| a.is_dir()).map(Path::to_path_buf)) {
+            d = d.set_directory(s);
+        }
+        Ok(d.pick_file().map(|p| p.display().to_string()).inspect(|p| crate::library::offer_exe(p)))
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn pick_folder(title: Option<String>, start: Option<String>) -> CmdResult<Option<String>> {
     blocking(move || {

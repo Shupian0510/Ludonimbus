@@ -6,7 +6,7 @@ use anyhow::{anyhow, bail, Result};
 use ludonimbus_core::discover::{self, Found};
 use ludonimbus_core::savefind::{self, Candidate, TitleMatch};
 use ludonimbus_core::steamgriddb::{self as sgdb, SgdbGame, SgdbImage};
-use ludonimbus_core::{config, games, localart, steam, util};
+use ludonimbus_core::{config, games, localart, logos, steam, util};
 use serde::Serialize;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -25,11 +25,59 @@ pub fn offer_exe(path: &str) {
     OFFERED.lock().unwrap().insert(util::norm_path(path));
 }
 
-fn offer_found(found: Vec<Found>) -> Vec<Found> {
+fn offer_found(mut found: Vec<Found>) -> Vec<Found> {
     for exe in found.iter().filter_map(|f| f.exe.as_deref()) {
         offer_exe(exe);
     }
+    // Emulator games show their emulator's own icon.
+    for f in found.iter_mut().filter(|f| f.emulator.is_some()) {
+        f.logo = f.exe.as_deref().and_then(|e| logos::of_exe(Path::new(e))).and_then(|p| crate::art::logo_url(&p));
+    }
     found
+}
+
+/// The emulators on this device that keep saves by game, with their icons.
+#[tauri::command]
+pub async fn emulators_here() -> CmdResult<Vec<discover::EmulatorHere>> {
+    blocking(|| {
+        let mut list = discover::emulators_here(&config::load()?);
+        for e in &mut list {
+            if let Some(exe) = &e.exe {
+                offer_exe(exe);
+                e.logo = logos::of_exe(Path::new(exe)).and_then(|p| crate::art::logo_url(&p));
+            }
+        }
+        Ok(list)
+    })
+    .await
+}
+
+/// The games with saves in one emulator's data folder (`exe`: the emulator,
+/// a portable one too).
+#[tauri::command]
+pub async fn emulator_games(key: String, exe: Option<String>) -> CmdResult<Vec<Found>> {
+    blocking(move || {
+        if let Some(e) = &exe {
+            offer_exe(e);
+        }
+        Ok(offer_found(discover::games_of_emulator(&key, exe.as_deref().map(Path::new))))
+    })
+    .await
+}
+
+/// A game file picked by hand: which emulator here plays it and which game
+/// it is. `key` / `exe`: that emulator only (a game of its list).
+#[tauri::command]
+pub async fn game_file(path: String, key: Option<String>, exe: Option<String>) -> CmdResult<Option<Found>> {
+    blocking(move || {
+        let file = PathBuf::from(&path);
+        let found = match (key.as_deref().and_then(ludonimbus_core::adapters::find), exe) {
+            (Some(a), Some(e)) => discover::game_file_with(a, Path::new(&e), &file),
+            _ => discover::game_file(&config::load()?, &file),
+        };
+        Ok(found.map(|f| offer_found(vec![f]).remove(0)))
+    })
+    .await
 }
 
 /// Steam shortcuts (all accounts), Epic and GOG games. Fast.

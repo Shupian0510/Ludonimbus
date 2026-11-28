@@ -48,4 +48,13 @@ installStore: string | null,
 /**
  * Normalized name for matching results from different sources.
  */
-matchKey: string, };
+matchKey: string, 
+/**
+ * The emulator a game of an emulator runs in (its name), when the saves
+ * are this game's own.
+ */
+emulator?: string, 
+/**
+ * The icon of the program it runs on (an emulator's), filled in by the app.
+ */
+logo?: string, };

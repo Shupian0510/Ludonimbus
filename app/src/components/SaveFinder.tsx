@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api, errorText, SaveCandidate, SaveTitle } from "../api";
 import { bytes } from "../format";
 import { msg, useT } from "../i18n";
+import { pcgwSaves } from "../links";
 import { Pill, Stat, When } from "./kit";
 import { Badge, Button, Hint, Icon, PathField, Spinner, useUi } from "./ui";
 
@@ -290,6 +291,11 @@ export function SaveFinder({
           <Button small icon="folder" onClick={pickManual}>
             {f.pickFolder}
           </Button>
+          {(title ?? name).trim() && (
+            <button className="link small" onClick={() => api.openPath(pcgwSaves(title ?? name)).catch(() => undefined)}>
+              {f.pcgw}
+            </button>
+          )}
         </div>
       </section>
 

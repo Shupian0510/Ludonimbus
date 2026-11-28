@@ -34,7 +34,7 @@ use crate::localapi::plugin::{self, AppReport, Caps};
 use crate::snapshot::{self, Trigger};
 use crate::steam::{self, AppCloud, InstalledApp, WrapperHealth};
 use crate::sync::{self, Ctx, Outcome, Resolution, Status};
-use crate::{catchup, discover, logger, ludusavi, paths, process};
+use crate::{catchup, discover, logger, ludusavi, paths, process, state};
 use anyhow::{anyhow, bail, Result};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
@@ -149,6 +149,8 @@ pub struct StoreApp {
     pub cloud_enabled: bool,
     /// Steam Cloud syncs it on this device (not: the game has none).
     pub cloud_used: bool,
+    /// Its library entry syncs or backs up by itself (not: by hand only).
+    pub auto_sync: bool,
 }
 
 /// The games Steam installed, for the account in use, by name.
@@ -169,6 +171,7 @@ pub fn apps(cfg: &AppConfig) -> Vec<StoreApp> {
                 sync_state: cloud.sync_state,
                 cloud_enabled: cloud.enabled,
                 cloud_used: cloud.used,
+                auto_sync: entry.is_some_and(|g| g.auto_sync),
             }
         })
         .collect();
@@ -394,6 +397,49 @@ pub fn backup_all(cfg: &AppConfig) -> Vec<Done> {
     let Ok((root, account)) = steam_account(cfg) else { return Vec::new() };
     let new: Vec<u32> = steam::installed_apps(&root).iter().filter(|a| entry_of(cfg, &account, a.appid).is_none()).map(|a| a.appid).collect();
     add_many(cfg, &new)
+}
+
+/// Remember the games Steam has installed now as seen: turning on backing
+/// up new ones by themselves ([`backup_new`]) leaves these to the user.
+pub fn mark_installed_seen(cfg: &AppConfig) -> Result<()> {
+    let (root, _) = steam_account(cfg)?;
+    let ids: Vec<u32> = steam::installed_apps(&root).iter().map(|a| a.appid).collect();
+    state::update(|s| s.steam_seen.extend(ids))
+}
+
+/// The games to back up by themselves: installed, never seen before, and
+/// not in the library.
+fn fresh(installed: &[u32], seen: &std::collections::BTreeSet<u32>, added: impl Fn(u32) -> bool) -> Vec<u32> {
+    installed.iter().copied().filter(|id| !seen.contains(id) && !added(*id)).collect()
+}
+
+/// With "back up games Steam installs from now on" on
+/// ([`AppConfig::steam_auto_backup`]): add the games Steam installed since
+/// the last look, backup only (as [`add_many`]), and remember them as seen,
+/// added or not (one whose save location isn't known is left to the user).
+/// Reads Steam's app manifests only; nothing when the setting is off.
+pub fn backup_new(cfg: &AppConfig) -> Vec<Done> {
+    if !cfg.steam_auto_backup {
+        return Vec::new();
+    }
+    let Ok((root, account)) = steam_account(cfg) else { return Vec::new() };
+    let installed: Vec<u32> = steam::installed_apps(&root).iter().map(|a| a.appid).collect();
+    let seen = state::load().steam_seen;
+    let new = fresh(&installed, &seen, |id| entry_of(cfg, &account, id).is_some());
+    if let Err(e) = state::update(|s| s.steam_seen.extend(installed.iter().copied())) {
+        log(format!("can't remember the Steam games seen: {e:#}"));
+    }
+    if new.is_empty() {
+        return Vec::new();
+    }
+    let done = add_many(cfg, &new);
+    for d in &done {
+        match &d.error {
+            None => log(format!("{}: newly installed in Steam, backed up by itself", d.appid)),
+            Some(e) => log(format!("{}: newly installed in Steam, not backed up: {e}", d.appid)),
+        }
+    }
+    done
 }
 
 // ---------------------------------------------------------- taking over
@@ -817,5 +863,17 @@ pub fn poll(ctx: &Ctx, game: &GameEntry) -> Result<Polled> {
             Ok(Polled::Synced(sync::sync(ctx, game, Resolution::Auto, Trigger::Passive)?))
         }
         _ => Ok(Polled::Nothing),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_new_games_are_backed_up_by_themselves() {
+        let seen: std::collections::BTreeSet<u32> = [10, 20].into_iter().collect();
+        assert_eq!(fresh(&[10, 20, 30, 40], &seen, |id| id == 40), vec![30]);
+        assert!(fresh(&[10], &seen, |_| false).is_empty());
     }
 }

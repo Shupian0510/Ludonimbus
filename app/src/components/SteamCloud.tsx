@@ -1,11 +1,11 @@
-// A game Steam installed, on its page (docs/plan-v2.md, section 8): who
-// keeps its saves (Steam Cloud alone, Ludonimbus beside it, Ludonimbus), and
-// changing that.
+// Taking a game Steam installed over from Steam Cloud ("同步") and giving
+// it back ("备份" again), one game or all backed-up ones (docs/plan-v2.md,
+// section 8). The control that leads here is in SteamGames.tsx.
 import { useEffect, useState } from "react";
-import { api, errorText, GameView, SteamCloudApp, SteamCloudDone, SteamCloudStatus } from "../api";
+import { api, errorText, SteamCloudApp, SteamCloudDone, SteamCloudStatus } from "../api";
 import { msg, useT } from "../i18n";
 import { withSteamClosed } from "./steamAction";
-import { Badge, Button, Hint, Icon, Menu, Modal, useUi } from "./ui";
+import { Button, Hint, Icon, Modal, useUi } from "./ui";
 
 type Ui = ReturnType<typeof useUi>;
 
@@ -21,7 +21,7 @@ export const openSteamProperties = (ui: Ui, key: string) => api.steamCloudOpenPr
  * the user's to do in Steam. With a plugin that can, Steam turns it on
  * itself, once the user confirmed.
  */
-export async function handBack(ui: Ui, game: GameView, onChanged: () => Promise<void>) {
+export async function handBack(ui: Ui, game: { key: string; name: string; autoSync: boolean }, onChanged: () => Promise<void>) {
   const m = msg().steamCloud;
   try {
     const before = await api.steamCloudStatus(game.key).catch(() => null);
@@ -40,91 +40,6 @@ export async function handBack(ui: Ui, game: GameView, onChanged: () => Promise<
   }
 }
 
-/** The panel in the place of "add to Steam": the game is in Steam already. */
-export function StorePanel({ game, onChanged, onTakeOver }: { game: GameView; onChanged: () => Promise<void>; onTakeOver: () => void }) {
-  const t = useT();
-  const c = t.steamCloud;
-  const ui = useUi();
-  const store = game.store!;
-  const [status, setStatus] = useState<SteamCloudStatus | null>(null);
-  useEffect(() => {
-    let live = true;
-    api.steamCloudStatus(game.key).then(
-      (s) => live && setStatus(s),
-      () => live && setStatus(null),
-    );
-    return () => void (live = false);
-  }, [game.key, store.mode, store.wrapper, game.lastSyncAt]);
-
-  const act = async (f: () => Promise<unknown>, ok: string) => {
-    try {
-      if ((await f()) === null) return;
-      ui.toast(ok);
-      await onChanged();
-    } catch (e) {
-      ui.toast(plain(e), "bad");
-    }
-  };
-  /** Put the wrapper (back) into the launch options of a game Ludonimbus keeps already. */
-  const wrap = (ok: string) => act(() => withSteamClosed(ui, (close) => api.steamCloudTakeOver(game.key, true, close)), ok);
-
-  const why = game.running ? t.savelib.running : undefined;
-  const noCloud = status?.cloudUsed === false;
-  const broken = store.wrapper && status?.wrapper && status.wrapper !== "ok" ? status.wrapper : null;
-  let tone = "ok";
-  let text = c.textBackup;
-  let action = (
-    <Button small onClick={onTakeOver} disabled={game.running} title={why}>
-      {c.takeOver}
-    </Button>
-  );
-  if (store.mode === "steam") {
-    tone = "muted";
-    text = c.textSteam;
-    action = (
-      <Button small kind="primary" onClick={() => act(() => api.updateGame(game.key, { autoSync: true }), msg().steamCloud.backupOn)}>
-        {c.backup}
-      </Button>
-    );
-  } else if (store.mode === "managed") {
-    text = noCloud ? c.textNoCloud : store.wrapper ? c.textManaged : c.textBackground;
-    action = (
-      <Button small kind="ghost" onClick={() => handBack(ui, game, onChanged)} disabled={game.running} title={why}>
-        {c.handBack}
-      </Button>
-    );
-    if (broken) {
-      tone = "warn";
-      text = c.wrapper[broken];
-      action = (
-        <Button small kind="primary" icon="check" onClick={() => wrap(msg().steamCloud.repaired)} disabled={game.running} title={why}>
-          {c.repair}
-        </Button>
-      );
-    } else if (noCloud && !store.wrapper) {
-      // Nothing to give back to; what can be had is a sync before every launch.
-      action = (
-        <Button small onClick={() => wrap(msg().steamCloud.taken)} disabled={game.running} title={why}>
-          {c.beforeLaunch}
-        </Button>
-      );
-    }
-  }
-
-  return (
-    <section className="panel">
-      <div className="panel-head">
-        <Icon name="steam" />
-        <h3>{c.title}</h3>
-        <Hint text={c.hint} />
-        <Badge tone={store.mode === "steam" ? "muted" : "ok"}>{c.state[store.mode]}</Badge>
-      </div>
-      <p className={`health health-${tone}`}>{text}</p>
-      <div className="row">{action}</div>
-    </section>
-  );
-}
-
 /**
  * Taking a game over from Steam Cloud. With a Steam plugin that can, this
  * is the one confirmation that Steam Cloud gets turned off for the game:
@@ -134,7 +49,7 @@ export function StorePanel({ game, onChanged, onTakeOver }: { game: GameView; on
  * the backend's when "take over" is pressed (with Steam closed its files
  * are as it left them).
  */
-export function TakeOverDialog({ game, onClose, onDone }: { game: GameView; onClose: () => void; onDone: () => Promise<void> }) {
+export function TakeOverDialog({ game, onClose, onDone }: { game: { key: string; name: string }; onClose: () => void; onDone: () => Promise<void> }) {
   const t = useT();
   const c = t.steamCloud;
   const ui = useUi();
@@ -229,90 +144,13 @@ export function TakeOverDialog({ game, onClose, onDone }: { game: GameView; onCl
   );
 }
 
-/** The games of a batch that weren't done, by name, each with its reason. */
-function notDone(apps: SteamCloudApp[], done: SteamCloudDone[]): string[] {
-  const name = (appid: number) => apps.find((a) => a.appid === appid)?.name ?? String(appid);
-  return done.filter((d) => d.error).map((d) => `${name(d.appid)}：${(d.error ?? "").replace(/^[A-Z_]+:\s*/, "")}`);
-}
-
-/**
- * Settings: every game Steam installed at once. One line: how many are in
- * the library, "back up all" for the rest, and "take over all" in the menu.
- */
-export function StoreGamesRow({ onChanged }: { onChanged: () => void | Promise<void> }) {
-  const t = useT();
-  const c = t.steamCloud;
-  const ui = useUi();
-  const [apps, setApps] = useState<SteamCloudApp[] | null>(null);
-  const [left, setLeft] = useState<string[]>([]);
-  const [dialog, setDialog] = useState(false);
-  const load = () =>
-    api.steamCloudApps().then(
-      (a) => (setApps(a), a),
-      () => (setApps([]), [] as SteamCloudApp[]),
-    );
-  useEffect(() => void load(), []);
-  if (!apps || apps.length === 0) return null;
-
-  const added = apps.filter((a) => a.key).length;
-  const fresh = apps.length - added;
-  const backedUp = apps.filter((a) => a.key && a.state === "backup");
-
-  /** Say what a batch did, keep what it left, read the list again. */
-  const report = async (done: SteamCloudDone[], ok: (n: number) => string) => {
-    const n = done.filter((d) => !d.error).length;
-    setLeft(notDone(apps, done));
-    ui.toast(ok(n), n > 0 || done.length === 0 ? "ok" : "bad");
-    await load();
-    await onChanged();
-  };
-
-  const backupAll = async () => {
-    try {
-      await report(await api.steamCloudBackupAll(), c.allAdded);
-    } catch (e) {
-      ui.toast(plain(e), "bad");
-    }
-  };
-
-  return (
-    <div className="field">
-      <span>
-        {c.all} <Hint text={c.allHint} />
-      </span>
-      <div className="row">
-        <span className="muted small">{c.allCount(added, fresh)}</span>
-        <Button small onClick={backupAll} disabled={fresh === 0} busyText={c.allAdding}>
-          {c.backupAll}
-        </Button>
-        <Menu title={t.saves.more} items={[{ label: c.takeOverAll, onClick: () => setDialog(true), disabled: backedUp.length === 0, title: backedUp.length === 0 ? c.takeOverAllNone : undefined }]} />
-        {left.length > 0 && (
-          <span className="muted small">
-            {c.allLeft(left.length)} <Hint text={left.join("\n")} />
-          </span>
-        )}
-      </div>
-      {dialog && (
-        <TakeOverAllDialog
-          games={backedUp}
-          onClose={() => setDialog(false)}
-          onDone={async (done) => {
-            setDialog(false);
-            await report(done, c.allTaken);
-          }}
-        />
-      )}
-    </div>
-  );
-}
-
 /**
  * Taking over every backed-up game. With a Steam plugin that can, this is
  * the one confirmation that Steam Cloud gets turned off for these games,
  * and Steam does it. Without one, Steam Cloud has to be off for all games
  * (the account's switch), which is the user's to do in Steam.
  */
-function TakeOverAllDialog({ games, onClose, onDone }: { games: SteamCloudApp[]; onClose: () => void; onDone: (done: SteamCloudDone[]) => Promise<void> }) {
+export function TakeOverAllDialog({ games, onClose, onDone }: { games: SteamCloudApp[]; onClose: () => void; onDone: (done: SteamCloudDone[]) => Promise<void> }) {
   const t = useT();
   const c = t.steamCloud;
   const ui = useUi();
