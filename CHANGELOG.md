@@ -14,9 +14,11 @@ Ludonimbus 现在是你的个人云端游戏数据中心：存档、游戏时间
 
 - 新增：同一个游戏的几个版本（Steam、Xbox 应用、GOG、模拟器、Switch）显示成一张卡，各自保存自己的进度。另一个版本有更新的进度时，游戏页有一行提示，从 Steam 启动前也会问（不会拖慢启动）：用那边的进度、继续用这里的，或者以后自动接上。存档通用的两个版本，也可以在版本条菜单里选「和 X 版共用进度」。
 - 改进：不经 Steam 启动的游戏（直接打开、模拟器、Xbox 应用），后台同步只上传，不再自动写进本机。云端有更新时显示「云端较新」，应用在托盘里时弹系统通知（设置里可关），在游戏页按「取回」。启动应用时游戏库提示「N 个游戏和云端不一样」，可以取回、用本机的，或者让这台设备单独存。
-- 新增：游戏库顶部的「全部同步」：先把所有游戏上传，再列出要你决定的游戏。
+- 新增：游戏库顶部的「上传本机进度」：先把所有游戏上传，再列出要你决定的游戏。
 - 改进：只有同一个版本（同一家商店、同一个模拟器）在几台设备之间自动共用存档。
-- 新增：Steam 商店装的游戏也能加进来。「只备份」给 Steam 云存档再留一份带历史的备份；「接管」以后由 Ludonimbus 同步，几台设备之间自动接上。装了 Steam 插件时，接管只要确认一次：插件在 Steam 里关掉这个游戏的云存档、改好启动选项，不用重启 Steam；交还时重新打开。Steam 游戏页和 Decky 面板里「只备份」的游戏可以直接「交给 Ludonimbus」。
+- 新增：Steam 商店装的游戏在「添加游戏 → Steam 游戏」里一行一个，选「不备份」「备份」或「同步」。备份：Steam 云照常同步，Ludonimbus 多留一份带历史的备份，从不写入；同步：交给 Ludonimbus，几台设备之间自动接上。可以全部备份，新装的 Steam 游戏也可以自动备份；设置和游戏页用同一个选择。装了 Steam 插件时，改成同步只要确认一次：插件在 Steam 里关掉这个游戏的云存档、改好启动选项，不用重启 Steam；改回来时重新打开。Steam 游戏页和 Decky 面板里备份中的游戏可以直接改成同步。
+- 新增：在 Ludonimbus 里换的封面、横版封面、背景大图、Logo 和图标也会用到 Steam 里，非 Steam 游戏的快捷方式和 Steam 自己的游戏都可以；装了 Steam 插件时马上显示，否则 Steam 重启后显示。替换前 Steam 原来的图片会留一份，可以在「更换封面」里恢复。
+- 改进：选择用哪份存档时，只用你看到的那份：选的时候另一台设备刚上传、或这里的存档变了，什么都不写，重新比较后再让你选。「取回」「同步」没写进来时会说原因（比如 Steam 云在管这个游戏）；「当前」只标内容和这里一样的那份；「设为当前」会说清楚其他设备也会拿到它；冲突的两张卡片分量一样。
 - 新增：独立存档。一台设备可以存自己的进度，不和其他设备共用；别的设备可以跟随它。
 - 新增：Xbox 应用（Game Pass）版的存档可以取回到 Steam 版，反过来也可以。写入 Xbox 版是实验性的，只在你自己选择时才写。
 - 新增：本机装着、还没加入的同一个游戏的版本（比如交给 Steam 云管的 Steam 版）出现在游戏页的版本条上，点一下就加入；「发到…」和「关联其他版本…」里也能直接选它。在 Xbox 应用里玩完，可以把存档发到 Steam 版接着玩。
@@ -38,13 +40,14 @@ Ludonimbus 现在是你的个人云端游戏数据中心：存档、游戏时间
 - 新增：游戏库把本机装着的游戏和只有存档的游戏分开显示；存档只在云端的游戏也会列出来，带封面。
 - 改进：游戏卡的封面保持干净，下面一行显示平台的标志、同步状态和游戏时间。
 - 改进：界面重做。存档的来源、设备、时间、新了多少、多玩了多久都用图标和小标记显示，不再是一串文字；说明收在「?」里；去掉了界面里的动画。
-- 改进：游戏页最上面先看到进度：现在的存档和别处最新的存档并排显示，要你决定时每张卡片一个按钮；Steam、游戏位置、游戏本体移到「设置」页签。
+- 改进：游戏页最上面先看到进度：现在的存档和别处最新的存档并排显示，要你决定时每张卡片一个按钮；头图变矮，右下写明这个游戏怎么同步（比如「从 Steam 启动时取回，退出时上传」），主按钮写明会做什么；Steam、游戏位置、游戏本体移到「设置」页签。
+- 改进：游戏库的卡片显示所有版本里最要紧的状态（冲突、存档不见了、云端有更新、待上传），筛选里有「待处理」，「查看待取回」列出云端有更新的游戏。列表视图每行一样高、不换行；封面可以选大小。
 - 改进：从 Steam 启动前的「别的版本有更新的进度」和存档冲突，在桌面上也用一个居中的窗口并排显示两份存档，不再是纯文字的系统对话框。
-- 改进：设置页顶部可以直接跳到各节；设备图标按硬件区分台式机、笔记本、掌机和 Steam Deck；首次引导按新的用法重写。
+- 改进：设置页顶部可以直接跳到各节；设备图标按硬件区分台式机、笔记本、掌机和 Steam Deck；首次引导以第一份备份结束：第一台设备选一个游戏、确认找到的存档、备份；第二台设备选云盘里已有的游戏并取回。
 - 新增：在几个平台上玩过的游戏，游戏时间按平台分别列出。
 - 新增：「收藏」页：总时长、游戏数、成就，以及「已通关」「已归档」两个书架。归档的游戏不在游戏库里显示，存档、游戏时间和成就留在云端，本机的游戏可以卸载。
 - 新增：手柄界面，适合 Windows 掌机。认得出 Xbox 全屏体验和常见的掌机（ROG Xbox Ally、Legion Go S / Go 2、Steam Deck OLED 等）：在全屏体验或 Steam 大屏幕模式里打开 Ludonimbus 直接进手柄界面，游戏启动时的提示也自动全屏。字号跟着屏幕走，用 PlayStation / Nintendo 手柄时显示对应的按键名。
-- 改进：「添加游戏」以扫描本机为主；手动添加先选游戏程序或游戏文件夹，再「找存档位置」：Ludusavi 数据库、游戏引擎（Unity、Unreal、Godot、Ren'Py、GameMaker、RPG Maker）、Steam 云文件夹和 Wine 前缀给出建议，由你勾选。
+- 改进：「添加游戏」以扫描本机为主，扫描结果按模拟器分组。手动添加先选 PC 游戏、模拟器游戏或只有存档：PC 游戏选程序或文件夹，再「找存档位置」，Ludusavi 数据库、游戏引擎（Unity、Unreal、Godot、Ren'Py、GameMaker、RPG Maker）、Steam 云文件夹和 Wine 前缀给出建议，由你勾选，也可以打开 PCGamingWiki 上的存档位置；模拟器游戏先选模拟器，再勾选有存档的游戏（可以一次加几个，每个可以选游戏文件以便启动和加到 Steam）；选了模拟器程序或游戏文件（.nsp、.xci、.iso、.rvz…）会自动认出。
 
 其他平台
 
@@ -87,9 +90,11 @@ Saves and sync
 
 - New: several versions of one game (Steam, Xbox app, GOG, emulators, Switch) show as one card, each keeping its own progress. When another version has newer progress, the game page says so in one line and a Steam launch asks first (without holding the launch): use that progress, keep this one, or always continue from there. Two versions whose saves match can also be set to "Share progress with the X version" in the version bar's menu.
 - Improved: games that don't start through Steam (started directly, in an emulator, in the Xbox app) only upload in the background and are never written to by themselves. Newer saves in the cloud show as "Newer in the cloud", a system notification tells you while the app is in the tray (can be turned off in Settings), and "Get from cloud" on the game page takes them. At start the library says "N games differ from the cloud" and lets you get the cloud's, keep this PC's, or let this device keep its own.
-- New: "Sync all" at the top of the library uploads everything, then lists what needs a choice.
+- New: "Upload this PC's progress" at the top of the library uploads everything, then lists what needs a choice.
 - Improved: only the same version of a game (same store, same emulator) shares saves across devices by itself.
-- New: games installed from the Steam store can be added too. "Backup only" keeps a second copy of what Steam Cloud syncs, with history; after "Take over", Ludonimbus syncs the game and your devices pick up from each other. With the Steam plugin, taking over is one confirmation: the plugin turns Steam Cloud off for the game and sets its launch options in Steam, without restarting Steam, and turns it back on when you give the game back. Backed-up games can be handed to Ludonimbus right from their Steam page or the Decky panel.
+- New: games installed from the Steam store are listed under Add game → Steam games, each set to Don't back up, Back up or Sync. Back up: Steam Cloud keeps syncing and Ludonimbus keeps a second copy with history, never writing; Sync: Ludonimbus syncs the game and your devices pick up from each other. Back up all at once, and back up new Steam installs automatically; Settings and the game page use the same control. With the Steam plugin, switching to Sync is one confirmation: the plugin turns Steam Cloud off for the game and sets its launch options in Steam, without restarting Steam, and turns it back on when you switch back. Backed-up games can be switched to Sync right from their Steam page or the Decky panel.
+- New: artwork changed in Ludonimbus (cover, wide cover, background, logo, icon) goes into Steam too, for non-Steam shortcuts and Steam's own games: right away with the Steam plugin, otherwise after Steam restarts. Steam's own image is kept before it is replaced and can be restored from "Change artwork".
+- Improved: a side you pick is the one you saw: if another device uploaded or the saves here changed while you chose, nothing is written and you're asked again with what's there now. "Get from cloud" and syncs say why when they didn't write (for example, Steam Cloud keeps this game); "Current" marks only the save whose content this device has; "Make current" says the other devices get it too; both conflict cards weigh the same.
 - New: a device's own saves. A device can keep its own progress instead of sharing with the others, and another device can follow it.
 - New: saves of the Xbox app (Game Pass) version can be taken into the Steam version, and the other way round. Writing into the Xbox version is experimental and happens only when you choose it.
 - New: a version of the same game that is installed here but not added yet (such as a Steam version left to Steam Cloud) shows on the game page's version bar; one click adds it. "Send to…" and "Link another version…" offer it too. Play in the Xbox app, then send the save to the Steam version and carry on there.
@@ -111,13 +116,14 @@ Library and interface
 - New: the library tells games installed on this PC from games that only have saves here; games whose saves are only in the cloud are listed too, with their covers.
 - Improved: covers stay clean; the row under a cover shows the platforms' logos, the sync status and the play time.
 - Improved: a redesigned interface. Where a save comes from, its device, time, how much newer it is and how much more was played are shown as icons and small tags instead of lines of text; explanations are behind the "?" marks; the interface no longer animates.
-- Improved: the game page starts with the progress: the current save next to the newest ones elsewhere, one button per card when you need to choose; Steam, game location and game files moved to its Settings tab.
+- Improved: the game page starts with the progress: the current save next to the newest ones elsewhere, one button per card when you need to choose; the banner is shorter and states how the game syncs (for example "Gets newer saves at Steam launch, uploads on exit"), and the main button says what it will do; Steam, game location and game files moved to its Settings tab.
+- Improved: library cards show the most urgent state of any version (conflict, saves missing, newer in the cloud, waiting to upload), with a "Needs you" filter, and "Get newer saves" lists the games with newer saves in the cloud. The list view keeps rows even without wrapping; covers come in three sizes.
 - Improved: before a Steam launch, "newer progress in another version" and save conflicts show the two saves side by side in a centred window on the desktop too, instead of a text-only system dialog.
-- Improved: Settings has a bar to jump to each section; device icons tell desktops, laptops, handhelds and the Steam Deck apart by their hardware; the first-run guide is rewritten for the new way of working.
+- Improved: Settings has a bar to jump to each section; device icons tell desktops, laptops, handhelds and the Steam Deck apart by their hardware; the first-run guide ends with the first backup: the first device picks a game, checks its saves were found and backs it up; a second device picks the cloud's games and takes their progress.
 - New: for a game played on several platforms, play time is listed per platform.
 - New: the Collection page: total play time, games and achievements, and two shelves, Finished and Archived. Archived games leave the library; their saves, play time and achievements stay in the cloud, and the game can be uninstalled.
 - New: a gamepad interface for Windows handhelds. It recognises the Xbox full screen experience and common handhelds (ROG Xbox Ally, Legion Go S / Go 2, Steam Deck OLED and others): opened in the full screen experience or Steam Big Picture, Ludonimbus goes straight to the gamepad interface, and questions when a game starts are full screen too. Text scales to the screen, and PlayStation and Nintendo controllers see their own button names.
-- Improved: "Add game" starts from scanning this PC; adding by hand is picking the game's program or folder, then "Find the saves", with suggestions from Ludusavi's database, the game's engine (Unity, Unreal, Godot, Ren'Py, GameMaker, RPG Maker), Steam's cloud folder and Wine prefixes for you to tick.
+- Improved: "Add game" starts from scanning this PC, with emulator games grouped by emulator. Adding by hand starts with PC game, emulator game or only saves: a PC game is its program or folder, then "Find the saves", with suggestions from Ludusavi's database, the game's engine (Unity, Unreal, Godot, Ren'Py, GameMaker, RPG Maker), Steam's cloud folder and Wine prefixes for you to tick, and a link to the save locations on PCGamingWiki; an emulator game is the emulator, then its games that have saves (several at once, each optionally with its game file so it can be started and added to Steam); picking an emulator's program or a game file (.nsp, .xci, .iso, .rvz…) is recognised.
 
 Other platforms
 
