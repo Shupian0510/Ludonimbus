@@ -377,27 +377,25 @@ function emuGame(key: string, name: string, emulator: string, platform: string, 
   });
 }
 
+/** Hours Ludonimbus recorded on this PC and the laptop, and what Steam counted itself (the account's: on no device). */
 function devicePlaytime(hours: number, laptopHours: number, steamHours: number): PlaytimeSummary {
-  const devices: PlaytimeDevice[] = [
-    { device: "d-mock", deviceName: "DESKTOP-MAIN", secs: hours * 3600, lastPlayed: ago(26), thisDevice: true, steamMinutes: steamHours ? steamHours * 60 : null },
-  ];
-  if (laptopHours) devices.push({ device: "d-laptop", deviceName: "LAPTOP", secs: laptopHours * 3600, lastPlayed: ago(60 * 30), thisDevice: false, steamMinutes: null });
-  return { totalSecs: (hours + laptopHours) * 3600, lastPlayed: ago(26), devices };
+  const devices: PlaytimeDevice[] = [];
+  if (hours) devices.push({ device: "d-mock", deviceName: "DESKTOP-MAIN", secs: hours * 3600, lastPlayed: ago(26), thisDevice: true });
+  if (laptopHours) devices.push({ device: "d-laptop", deviceName: "LAPTOP", secs: laptopHours * 3600, lastPlayed: ago(60 * 30), thisDevice: false });
+  const sources = [
+    { source: "steam", name: "Steam", secs: steamHours * 3600 },
+    { source: "ludonimbus", name: "", secs: (hours + laptopHours) * 3600 },
+  ].filter((s) => s.secs > 0);
+  sources.sort((a, b) => b.secs - a.secs);
+  return { totalSecs: (steamHours + hours + laptopHours) * 3600, lastPlayed: ago(26), devices, sources };
 }
 
 const playtime: Record<string, PlaytimeSummary> = {
-  "zelda-oot-longshot": devicePlaytime(16.5, 4.2, 12),
+  "zelda-oot-longshot": devicePlaytime(4.5, 4.2, 12),
   "fe-fortunes-weave": devicePlaytime(7.3, 0, 0),
-  "bloodborne-lantern": devicePlaytime(31, 9.5, 20),
-  // Played as two versions: the time per platform shows with the total.
-  celeste: {
-    ...devicePlaytime(9, 3.5, 0),
-    platforms: [
-      { platform: "pc:steam", secs: 9 * 3600 },
-      { platform: "pc", secs: 3.5 * 3600 },
-    ],
-    platformNames: { "pc:steam": "Steam", pc: "PC" },
-  },
+  "bloodborne-lantern": devicePlaytime(11, 9.5, 20),
+  // Played as two versions: Steam's own count, and what Ludonimbus recorded of the other.
+  celeste: devicePlaytime(0, 3.5, 9),
 };
 
 const overview: Overview = {

@@ -348,7 +348,7 @@ struct GameStatus {
     checked_at: Option<DateTime<Utc>>,
     /// Interface language picked in Ludonimbus ("zh-CN" or "en"), for the plugin's texts.
     lang: &'static str,
-    /// Playtime over all devices (local data, refreshed by every sync).
+    /// Playtime over all versions and devices (local data, refreshed by every sync).
     playtime: playtime::Summary,
     /// Syncing is paused on this device (API 6).
     paused: bool,
@@ -632,10 +632,12 @@ fn start_keep(host: &Arc<dyn Host>, key: &str, comment: Option<String>) -> ApiRe
     in_background(host, cfg, g, "keep", move |ctx, g| sync::backup_now(ctx, g, &comment))
 }
 
-/// Playtime over all devices of every game linked to a shortcut (of `account`
-/// when given), in minutes: the plugin shows it as Steam's own playtime.
+/// Playtime over all versions and devices of every game linked to a shortcut
+/// (of `account` when given), in minutes: the plugin shows it as Steam's own
+/// playtime.
 fn steam_playtimes(account: Option<&str>) -> ApiResult {
     let cfg = config::load()?;
+    let games = playtime::Games::load(&cfg);
     let apps: Vec<Value> = cfg
         .games
         .iter()
@@ -644,7 +646,7 @@ fn steam_playtimes(account: Option<&str>) -> ApiResult {
             if account.is_some_and(|a| a != link.account) {
                 return None;
             }
-            let sum = playtime::summary(&cfg, &g.key);
+            let sum = games.summary(&cfg, &g.key);
             (sum.total_secs > 0).then(|| json!({ "appid": link.appid, "key": g.key, "minutes": sum.total_secs / 60 }))
         })
         .collect();

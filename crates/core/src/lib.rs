@@ -10,7 +10,8 @@
 //! - [`snapshot`] scanning, hashing, zip snapshots, restoring
 //! - [`cloud`]    cloud providers (local folder, Google Drive, WebDAV, S3)
 //! - [`sync`]     Steam-Cloud-like sync decisions and conflict handling
-//! - [`playtime`] play sessions per device, totals over all devices
+//! - [`playtime`] play sessions per device, totals over all versions and devices
+//! - [`playclock`] play time that platforms and emulators count themselves
 //! - [`screenshots`] Steam screenshots of linked shortcuts in the cloud
 //! - [`steam`]    Steam install, accounts, non-Steam shortcuts, artwork
 //! - [`steamcloud`] games installed through Steam: backup only, taking over
@@ -55,6 +56,7 @@ pub mod nxlan;
 pub mod openlist;
 pub mod paths;
 pub mod pause;
+pub mod playclock;
 pub mod playtime;
 pub mod process;
 pub mod prompt;

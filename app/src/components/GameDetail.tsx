@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { api, errorText, GameView, LocalFile, Outcome, Overview, playtimePlatforms, SaveCandidate, SaveSources, seenOf, StatusReport } from "../api";
-import { bytes, dateTime, duration, healthText, outcomeText } from "../format";
+import { api, errorText, GameView, LocalFile, Outcome, Overview, SaveCandidate, SaveSources, seenOf, StatusReport } from "../api";
+import { bytes, dateTime, duration, healthText, outcomeText, playtimeTip } from "../format";
 import { msg, useT } from "../i18n";
 import { pcgwSaves } from "../links";
 import { sceneIs } from "../scene";
@@ -362,7 +362,7 @@ export function GameDetail({
             </Stat>
           )}
           {game.playtime.totalSecs > 0 && (
-            <Stat icon="clock" title={playtimeTip(game)}>
+            <Stat icon="clock" title={playtimeTip(game.playtime)}>
               {duration(game.playtime.totalSecs)}
             </Stat>
           )}
@@ -615,22 +615,6 @@ export function GameDetail({
       )}
     </div>
   );
-}
-
-/** Shown when hovering the playtime: per device, and per platform when there are several. */
-function playtimeTip(game: GameView): string {
-  const g = msg().game;
-  const lines = [g.playtimeTitle];
-  for (const d of game.playtime.devices) {
-    lines.push(g.playtimeDevice(d.deviceName, duration(d.secs), d.thisDevice));
-    if (d.steamMinutes) lines.push(g.playtimeSteam(duration(d.steamMinutes * 60)));
-  }
-  const platforms = playtimePlatforms(game.playtime);
-  if (platforms.length > 0) {
-    lines.push("", g.playtimePlatforms);
-    for (const [name, secs] of platforms) lines.push(g.playtimePlatform(name, duration(secs)));
-  }
-  return lines.join("\n");
 }
 
 function Files({ game }: { game: GameView }) {

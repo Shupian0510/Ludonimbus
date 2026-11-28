@@ -12,6 +12,6 @@ export type CloudOnlyView = { key: string, name: string, adapter: string | null,
  */
 art: ArtView, 
 /**
- * From this PC's copy of the other devices' playtime.
+ * The game's playtime, from this PC's copy of the other devices'.
  */
 playtime: PlaytimeSummary, family: string, link: string | null, shelves?: Array<string>, };
