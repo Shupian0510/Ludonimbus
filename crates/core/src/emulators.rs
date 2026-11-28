@@ -124,6 +124,32 @@ pub fn identify_any(a: &Adapter, exe: &Path, args: &str) -> Option<EmuGame> {
     })
 }
 
+/// How an emulator starts one game file: Dolphin `-b -e "<file>"`, Cemu
+/// `-g "<file>"`, the others the file alone. `None` where the file alone
+/// doesn't start a game (RetroArch needs a core, Vita3K a title id).
+pub fn launch_args(a: &Adapter, file: &Path) -> Option<String> {
+    let f = file.display();
+    match a.game_id.as_deref()? {
+        "gc-wii" => Some(format!("-b -e \"{f}\"")),
+        "wiiu" => Some(format!("-g \"{f}\"")),
+        "rom" | "vita" => None,
+        _ => Some(format!("\"{f}\"")),
+    }
+}
+
+/// Which game a game file (a disc image, an .nsp, an .rpx…) is for this
+/// emulator, when the file says so; a file only named like a game isn't
+/// recognised. `exe`: the emulator (where it keeps its keys).
+pub fn identify_file(a: &Adapter, exe: &Path, file: &Path) -> Option<EmuGame> {
+    if !file.is_file() {
+        return None;
+    }
+    let g = identify_any(a, exe, &launch_args(a, file)?)?;
+    // What identify_any falls back to: the file's name.
+    let by_name = g.vars.len() == 1 && g.vars.contains_key("stem");
+    (!by_name && !g.saves(a).is_empty()).then_some(g)
+}
+
 /// Launch options split like a command line; `--opt=value` also yields `value`.
 fn tokens(args: &str) -> Vec<String> {
     let mut out = Vec::new();
@@ -676,6 +702,29 @@ mod tests {
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(&p, bytes).unwrap();
         p
+    }
+
+    #[test]
+    fn game_files_picked_by_hand() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dolphin = adapters::find("dolphin").unwrap();
+        let exe = write(tmp.path(), "Dolphin/Dolphin.exe", b"");
+        let iso = write(tmp.path(), "Games/Melee.iso", &gc_header("GALE01", false));
+        assert_eq!(launch_args(dolphin, &iso).unwrap(), format!("-b -e \"{}\"", iso.display()));
+        assert_eq!(launch_args(adapters::find("cemu").unwrap(), &iso).unwrap(), format!("-g \"{}\"", iso.display()));
+        assert_eq!(launch_args(adapters::find("ryujinx").unwrap(), &iso).unwrap(), format!("\"{}\"", iso.display()));
+        // RetroArch needs a core besides the file.
+        assert!(launch_args(adapters::find("retroarch").unwrap(), &iso).is_none());
+        let g = identify_file(dolphin, &exe, &iso).expect("a GameCube disc");
+        assert_eq!((g.id.as_str(), g.variant.as_str()), ("GALE01", "gc"));
+        // Named like a game is not recognised as one.
+        let other = write(tmp.path(), "Games/Melee (copy).rvz", b"not a disc");
+        assert!(identify_file(dolphin, &exe, &other).is_none());
+        assert!(identify_file(dolphin, &exe, &tmp.path().join("missing.iso")).is_none());
+        // As a game to add: the emulator, the game's saves, how to start it.
+        let f = crate::discover::game_file_with(dolphin, &exe, &iso).unwrap();
+        assert_eq!((f.source.as_str(), f.adapter.as_deref()), ("emulator", Some("dolphin")));
+        assert!(!f.saves.is_empty() && f.args.contains("Melee.iso"), "{f:?}");
     }
 
     fn gc_header(id: &str, wii: bool) -> Vec<u8> {

@@ -20,6 +20,11 @@ pub struct State {
     /// when another cloud is connected.
     #[serde(skip_serializing_if = "CloudSeen::is_unknown")]
     pub cloud: CloudSeen,
+    /// Games Steam had installed (app ids) when backing up new ones by
+    /// themselves was turned on, and the ones seen since: only games
+    /// installed after are added by themselves ([`crate::steamcloud::backup_new`]).
+    #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub steam_seen: std::collections::BTreeSet<u32>,
 }
 
 /// The layout of the connected cloud as this device last saw it, so that a

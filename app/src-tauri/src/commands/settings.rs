@@ -45,6 +45,8 @@ pub struct SettingsView {
     wait_for_upload: bool,
     /// In the tray: a notification when a game gets newer saves in the cloud.
     cloud_newer_notifications: bool,
+    /// Games Steam installs from now on are backed up by themselves.
+    steam_auto_backup: bool,
 }
 
 #[derive(Serialize, TS)]
@@ -97,6 +99,7 @@ pub async fn get_settings() -> CmdResult<SettingsView> {
             exit_wait_secs: cfg.exit_wait_secs,
             wait_for_upload: cfg.wait_for_upload,
             cloud_newer_notifications: cfg.cloud_newer_notifications,
+            steam_auto_backup: cfg.steam_auto_backup,
         })
     })
     .await
@@ -118,6 +121,7 @@ pub struct SettingsPatch {
     exit_wait_secs: Option<u64>,
     wait_for_upload: Option<bool>,
     cloud_newer_notifications: Option<bool>,
+    steam_auto_backup: Option<bool>,
 }
 
 /// First-run guide state.
@@ -202,8 +206,18 @@ pub async fn save_settings(patch: SettingsPatch) -> CmdResult<()> {
             if let Some(v) = patch.cloud_newer_notifications {
                 c.cloud_newer_notifications = v;
             }
+            if let Some(v) = patch.steam_auto_backup {
+                c.steam_auto_backup = v;
+            }
             Ok(())
         })?;
+        // Turned on: the games Steam has now are the user's to choose; the
+        // ones installed from now on are backed up by themselves.
+        if patch.steam_auto_backup == Some(true) {
+            if let Err(e) = ludonimbus_core::steamcloud::mark_installed_seen(&config::load()?) {
+                ludonimbus_core::logger::log("settings", format!("can't note the Steam games installed now: {e:#}"));
+            }
+        }
         if renamed {
             let ctx = Ctx::load()?;
             if let Ok(c) = ctx.cloud() {

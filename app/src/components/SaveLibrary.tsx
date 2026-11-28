@@ -207,9 +207,9 @@ export function VersionBar({
     const auto = (on: boolean, ok: string) => done(() => api.updateGame(current, { autoSync: on }), ok);
     const mode = game.store?.mode;
     if (mode && store) {
-      // Three ways for a game Steam installed: Ludonimbus syncs it, stores versions beside Steam Cloud, or does nothing by itself.
+      // A game Steam installed: synced by Ludonimbus, backed up beside Steam Cloud, or left alone (the same words as everywhere).
       menu.push({
-        label: s.autoSync,
+        label: t.steamUse.sync,
         checked: mode === "managed" && game.autoSync,
         divider: menu.length > 0,
         disabled: disabled && mode !== "managed",
@@ -217,13 +217,13 @@ export function VersionBar({
         onClick: () => (mode !== "managed" ? store.onTakeOver() : game.autoSync ? undefined : auto(true, msg().savelib.autoOn)),
       });
       menu.push({
-        label: s.backupOnly,
+        label: t.steamUse.backup,
         checked: mode === "backup",
         disabled: disabled && mode === "managed",
         title: disabled && mode === "managed" ? why : undefined,
         onClick: () => (mode === "managed" ? store.onHandBack() : mode === "steam" ? auto(true, msg().savelib.backupOn) : undefined),
       });
-      menu.push({ label: s.manualSync, checked: !game.autoSync, onClick: () => (game.autoSync ? auto(false, msg().savelib.autoOff) : undefined) });
+      menu.push({ label: t.steamUse.none, checked: !game.autoSync, onClick: () => (game.autoSync ? auto(false, msg().savelib.autoOff) : undefined) });
     } else {
       menu.push({
         label: s.autoSync,
@@ -244,7 +244,7 @@ export function VersionBar({
       <PlatformMark mark={me.source.logo ? { label: hereLabel, logo: me.source.logo } : null} label={hereLabel} size={15} />
       <DeviceChip name={overview.deviceName} label={s.here} here />
       {!game?.autoSync && game && <span className="member-tag">{s.manual}</span>}
-      {game?.autoSync && game.store?.mode === "backup" && <span className="member-tag">{s.backupOnly}</span>}
+      {game?.autoSync && game.store?.mode === "backup" && <span className="member-tag">{t.steamUse.backup}</span>}
       <Icon name="down" size={12} />
     </>
   );

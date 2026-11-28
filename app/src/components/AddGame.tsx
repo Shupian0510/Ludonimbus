@@ -1,16 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AdapterInfo, api, CloudGame, errorText, Found, Overview, ShortcutView, SteamAccount } from "../api";
+import { api, CloudGame, errorText, Found, Overview, ShortcutView, SteamAccount } from "../api";
 import { bytes } from "../format";
 import { currentLang, msg, useT } from "../i18n";
 import { scene, SCENE_ADD, sceneIs } from "../scene";
 import { AddToSteam, SteamCandidate } from "./AddToSteam";
-import { PlatformFolders } from "./PlatformFolders";
+import { Manual } from "./AddManual";
 import { FinderGame, SaveFinder } from "./SaveFinder";
 import { Stat } from "./kit";
-import { Badge, Button, Empty, Hint, Icon, Modal, PathField, Spinner, useUi } from "./ui";
+import { SteamGames } from "./SteamGames";
+import { Badge, Button, Empty, Hint, Icon, Modal, Spinner, useUi } from "./ui";
 
-/** Scanning this device is the main way; finding the saves by name is a step of adding by hand. */
-type Tab = "scan" | "manual" | "cloud";
+/** Scanning this device is the main way; games Steam installed have a tab of their own. */
+type Tab = "scan" | "steam" | "manual" | "cloud";
 
 export function AddGame({
   overview,
@@ -34,6 +35,11 @@ export function AddGame({
         <button className={tab === "scan" ? "on" : ""} onClick={() => setTab("scan")}>
           <Icon name="search" size={16} /> {a.tabScan}
         </button>
+        {overview.steamFound && (
+          <button className={tab === "steam" ? "on" : ""} onClick={() => setTab("steam")}>
+            <Icon name="steam" size={16} /> {t.steamUse.tab}
+          </button>
+        )}
         <button className={tab === "manual" ? "on" : ""} onClick={() => setTab("manual")}>
           <Icon name="edit" size={16} /> {a.tabManual}
         </button>
@@ -41,10 +47,11 @@ export function AddGame({
           <Icon name="cloud" size={16} /> {a.tabCloud}
         </button>
         {/* What the tab in front is for. */}
-        <Hint text={{ scan: a.scanIntro, cloud: a.cloudIntro, manual: a.manualIntro }[tab]} />
+        <Hint text={{ scan: a.scanIntro, steam: t.steamUse.hint, cloud: a.cloudIntro, manual: a.manualIntro }[tab]} />
       </div>
-      {tab === "scan" && <ScanLocal overview={overview} onChanged={onChanged} onOpen={onAdded} />}
-      {tab === "manual" && <Manual onAdded={onAdded} />}
+      {tab === "scan" && <ScanLocal overview={overview} onChanged={onChanged} onOpen={onAdded} onSteam={() => setTab("steam")} />}
+      {tab === "steam" && <SteamGames overview={overview} onChanged={() => onChanged([])} />}
+      {tab === "manual" && <Manual overview={overview} onAdded={onAdded} onChanged={onChanged} />}
       {tab === "cloud" && <FromCloud overview={overview} onAdded={onAdded} />}
     </Modal>
   );
@@ -241,10 +248,12 @@ function mergeFound(lists: Found[][], ludusavi: Found[]): Found[] {
   return out;
 }
 
-type Group = "ready" | "needs" | "cloud" | "registry" | "added";
+type Group = "ready" | "needs" | "cloud" | "registry" | "added" | "steam";
 
 function groupOf(f: Found, library: Set<string>): Group {
   if (f.addedKey && library.has(f.addedKey)) return "added";
+  // Games Steam installed: the "Steam games" tab.
+  if (f.storeGame || f.storeAppid != null) return "steam";
   if (f.registryOnly && !f.adapter) return "registry";
   if (f.steamCloud) return "cloud";
   if (f.adapter || f.ludusaviTitle || f.saves?.length) return "ready";
@@ -259,7 +268,18 @@ const steamable = (f: Found) => f.source !== "steam" && !f.storeGame && !!f.exe 
 
 const BIG_SAVES = 200 * 1024 * 1024;
 
-function ScanLocal({ overview, onChanged, onOpen }: { overview: Overview; onChanged: (keys: string[]) => void | Promise<void>; onOpen: (key: string) => void }) {
+function ScanLocal({
+  overview,
+  onChanged,
+  onOpen,
+  onSteam,
+}: {
+  overview: Overview;
+  onChanged: (keys: string[]) => void | Promise<void>;
+  onOpen: (key: string) => void;
+  /** Show the games Steam installed. */
+  onSteam: () => void;
+}) {
   const ui = useUi();
   const t = useT();
   const a = t.addGame;
@@ -322,7 +342,7 @@ function ScanLocal({ overview, onChanged, onOpen }: { overview: Overview; onChan
   }, [quick, folders, ludusavi, added, filter]);
 
   const groups = useMemo(() => {
-    const g: Record<Group, Found[]> = { ready: [], needs: [], cloud: [], registry: [], added: [] };
+    const g: Record<Group, Found[]> = { ready: [], needs: [], cloud: [], registry: [], added: [], steam: [] };
     for (const f of items) g[groupOf(f, library)].push(f);
     return g;
   }, [items, library]);
@@ -455,8 +475,21 @@ function ScanLocal({ overview, onChanged, onOpen }: { overview: Overview; onChan
     </div>
   );
 
-  const readyIds = groups.ready.map((f) => f.id);
-  const allReady = readyIds.length > 0 && readyIds.every((id) => selected.has(id));
+  // Emulator games by emulator (its icon, how many); the rest as one group.
+  const plainReady = groups.ready.filter((f) => !f.emulator);
+  const byEmulator = new Map<string, Found[]>();
+  for (const f of groups.ready.filter((x) => x.emulator)) byEmulator.set(f.emulator!, [...(byEmulator.get(f.emulator!) ?? []), f]);
+  const selectAll = (list: Found[]) => {
+    const ids = list.map((f) => f.id);
+    const all = ids.every((id) => selected.has(id));
+    const next = new Set(selected);
+    for (const id of ids) {
+      if (all) next.delete(id);
+      else next.add(id);
+    }
+    setSelected(next);
+  };
+  const allOf = (list: Found[]) => list.length > 0 && list.every((f) => selected.has(f.id));
 
   return (
     <div className="add-list scan">
@@ -508,19 +541,35 @@ function ScanLocal({ overview, onChanged, onOpen }: { overview: Overview; onChan
         <>
           {items.length > 8 && <input className="input" placeholder={a.filter} value={filter} onChange={(e) => setFilter(e.target.value)} />}
 
-          {groups.ready.length > 0 && (
+          {plainReady.length > 0 && (
             <section className="scan-group">
               <div className="row space">
                 <h4>
-                  {a.groupReady(groups.ready.length)} <Hint text={a.groupReadyHint} />
+                  {a.groupReady(plainReady.length)} <Hint text={a.groupReadyHint} />
                 </h4>
-                <button className="link small" onClick={() => setSelected(allReady ? new Set() : new Set([...selected, ...readyIds]))}>
-                  {allReady ? a.selectNone : a.selectAll}
+                <button className="link small" onClick={() => selectAll(plainReady)}>
+                  {allOf(plainReady) ? a.selectNone : a.selectAll}
                 </button>
               </div>
-              {groups.ready.map((f) => row(f, "check"))}
+              {plainReady.map((f) => row(f, "check"))}
             </section>
           )}
+
+          {[...byEmulator.entries()].map(([emu, list]) => (
+            <section key={emu} className="scan-group">
+              <div className="row space">
+                <h4 className="emu-group-head">
+                  <EmuLogo src={list.find((f) => f.logo)?.logo ?? null} name={emu} />
+                  {emu}
+                  <span className="chip-count">{list.length}</span>
+                </h4>
+                <button className="link small" onClick={() => selectAll(list)}>
+                  {allOf(list) ? a.selectNone : a.selectAll}
+                </button>
+              </div>
+              {list.map((f) => row(f, "check"))}
+            </section>
+          ))}
 
           {groups.needs.length > 0 && (
             <section className="scan-group">
@@ -549,6 +598,12 @@ function ScanLocal({ overview, onChanged, onOpen }: { overview: Overview; onChan
             </details>
           )}
 
+          {groups.steam.length > 0 && (
+            <button className="link small scan-steam" onClick={onSteam}>
+              <Icon name="steam" size={14} /> {t.steamUse.inScan(groups.steam.length)}
+            </button>
+          )}
+
           {groups.added.length > 0 && (
             <details className="scan-group">
               <summary>{a.groupAdded(groups.added.length)}</summary>
@@ -570,108 +625,8 @@ function ScanLocal({ overview, onChanged, onOpen }: { overview: Overview; onChan
   );
 }
 
-// ---------------------------------------------------------------------------
-// Manual
-
-const GENERIC_DIRS = ["bin", "bin64", "binaries", "win64", "win32", "x64", "x86", "game", "client"];
-
-/** A name for a game from its exe: the closest folder that is not a generic one. */
-function nameFromExe(exe: string): string {
-  const parts = exe.split(/[\\/]/).slice(0, -1);
-  for (let i = parts.length - 1; i >= 0; i--) {
-    if (parts[i] && !GENERIC_DIRS.includes(parts[i].toLowerCase()) && !parts[i].endsWith(":")) return parts[i];
-  }
-  return exe.split(/[\\/]/).pop()!.replace(/\.exe$/i, "");
-}
-
-function Manual({ onAdded }: { onAdded: (key: string) => void }) {
-  const ui = useUi();
-  const t = useT();
-  const a = t.addGame;
-  const [game, setGame] = useState<FinderGame | null>(null);
-  const [rule, setRule] = useState<AdapterInfo | null>(null);
-  const [name, setName] = useState("");
-
-  const pick = async () => {
-    const exe = await api.pickExe(game?.exe);
-    if (exe) await chooseExe(exe);
-  };
-
-  /** `install`: the game folder the user picked, when the program is inside it. */
-  const chooseExe = async (exe: string, install?: string) => {
-    const adapter = await api.detectAdapter(exe).catch(() => null);
-    setRule(adapter);
-    setName(adapter?.name ?? nameFromExe(exe));
-    setGame({ name: adapter?.name ?? nameFromExe(exe), exe, install: install ?? exe.replace(/[\\/][^\\/]*$/, "") });
-  };
-
-  const pickFolder = async () => {
-    const dir = await api.pickFolder(msg().addGame.pickGameFolder);
-    if (!dir) return;
-    const exe = await api.exeInFolder(dir).catch(() => null);
-    if (exe) return chooseExe(exe, dir);
-    setRule(null);
-    setGame({ name: dir.split(/[\\/]/).filter(Boolean).pop() ?? "", exe: null, install: dir });
-  };
-
-  const add = async (n: string, saves: string[], title: string | null) => {
-    const key = await api.addCustom(n, game?.exe ?? null, saves, title);
-    ui.toast(msg().addGame.added(n));
-    onAdded(key);
-  };
-
-  if (!game) {
-    return (
-      <div className="form">
-        <div className="row">
-          <Button kind="primary" icon="folder" onClick={pick}>
-            {a.pickProgram}
-          </Button>
-          <Button icon="folder" onClick={pickFolder}>
-            {a.pickGameFolder}
-          </Button>
-          <button className="link" onClick={() => setGame({ name: "", exe: null, install: null })}>
-            {a.noProgramButton}
-          </button>
-        </div>
-        <PlatformFolders onPick={chooseExe} />
-      </div>
-    );
-  }
-  if (rule) {
-    return (
-      <div className="form">
-        <button className="link" onClick={() => setGame(null)}>
-          {a.back}
-        </button>
-        <div className="banner banner-ok">
-          <Icon name="check" /> {a.recognizedAs(rule.label)}
-        </div>
-        {rule.emulator && <p className="muted small">{a.emulatorWhole}</p>}
-        <label>
-          <span>{t.saveFinder.name}</span>
-          <input className="input" value={name} onChange={(e) => setName(e.target.value)} />
-        </label>
-        <div className="field">
-          <span>{t.saveFinder.program}</span>
-          <PathField path={game.exe} onPick={pick} />
-        </div>
-        <div className="row">
-          <Button kind="primary" icon="plus" onClick={() => add(name.trim(), [], null).catch((e) => ui.toast(errorText(e), "bad"))} disabled={!name.trim()}>
-            {t.saveFinder.add}
-          </Button>
-        </div>
-      </div>
-    );
-  }
-  // Keyed by the program so picking another one starts the search over.
-  return (
-    <SaveFinder
-      key={game.exe ?? ""}
-      game={game}
-      onBack={() => setGame(null)}
-      onChangeExe={(exe) => void chooseExe(exe)}
-      onDone={(c) => add(c.name, c.saves, c.ludusaviTitle)}
-    />
-  );
+/** An emulator's own icon (from its program), or its first letter. */
+function EmuLogo({ src, name }: { src: string | null; name: string }) {
+  const [failed, setFailed] = useState(false);
+  return src && !failed ? <img className="src-logo" src={src} alt="" width={18} height={18} onError={() => setFailed(true)} /> : <span className="emu-letter">{name.slice(0, 1)}</span>;
 }

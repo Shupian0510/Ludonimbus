@@ -176,7 +176,11 @@ function SourceTag({ group, source }: { group: SourceGroup; source: GameSource }
   );
 }
 
-/** Display options: group by source, show the source filter, show games that aren't installed. */
+/** How big the covers in the grid are. */
+type CardSize = "s" | "m" | "l";
+const CARD_MIN: Record<CardSize, number> = { s: 130, m: 170, l: 220 };
+
+/** Display options: group by source, show the source filter, show games that aren't installed, cover size. */
 function ViewMenu({
   grouped,
   setGrouped,
@@ -184,6 +188,8 @@ function ViewMenu({
   setShowChips,
   showMissing,
   setShowMissing,
+  size,
+  setSize,
 }: {
   grouped: boolean;
   setGrouped: (v: boolean) => void;
@@ -191,6 +197,8 @@ function ViewMenu({
   setShowChips: (v: boolean) => void;
   showMissing: boolean;
   setShowMissing: (v: boolean) => void;
+  size: CardSize;
+  setSize: (v: CardSize) => void;
 }) {
   const t = useT();
   const [open, setOpen] = useState(false);
@@ -229,6 +237,16 @@ function ViewMenu({
             <span>{t.source.showMissing}</span>
             <Toggle checked={showMissing} onChange={setShowMissing} />
           </label>
+          <div className="popover-row">
+            <span>{t.source.cardSize}</span>
+            <div className="seg seg-text">
+              {(["s", "m", "l"] as const).map((k) => (
+                <button key={k} className={size === k ? "on" : ""} onClick={() => setSize(k)}>
+                  {t.source.sizes[k]}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
       )}
     </div>
@@ -335,11 +353,16 @@ export function Library({
 }) {
   const t = useT();
   const ui = useUi();
-  const [view, setView] = useState<"grid" | "list">(() => (stored(local, "ln.view") === "list" ? "list" : "grid"));
+  const [view, setView] = useState<"grid" | "list">(() => (sceneIs("library-list") || stored(local, "ln.view") === "list" ? "list" : "grid"));
   const [query, setQuery] = useState("");
   const [grouped, setGrouped] = useState(() => stored(local, "ln.group") === "1" || sceneIs("library-sources"));
   const [showChips, setShowChips] = useState(() => stored(local, "ln.sourceChips") !== "0");
   const [showMissing, setShowMissing] = useState(() => stored(local, "ln.showMissing") !== "0");
+  const [size, setSize] = useState<CardSize>(() => (["s", "m", "l"].includes(stored(local, "ln.cardSize") ?? "") ? (stored(local, "ln.cardSize") as CardSize) : "m"));
+  const setSizeSaved = (v: CardSize) => {
+    setSize(v);
+    store(local, "ln.cardSize", v);
+  };
   // Kept while moving between the library and a game, not across restarts.
   const [filter, setFilter] = useState<string | null>(() => stored(session, "ln.source"));
   const [busy, setBusy] = useState<GroupAction | null>(null);
@@ -522,7 +545,7 @@ export function Library({
   };
 
   const renderCards = (list: Card[]) => (
-    <div className="grid">
+    <div className="grid" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${CARD_MIN[size]}px, 1fr))` }}>
       {list.map((c) => {
         const g = c.main.game;
         return (
@@ -549,14 +572,22 @@ export function Library({
     </div>
   );
 
+  /** What a game runs on, in the list (the emulator's platform, the recomp, "Ludusavi 数据库"…). */
+  const detailOf = (c: Card) => {
+    const g = c.main.game;
+    return g
+      ? (g.platform ?? g.adapterName ?? (g.ludusaviTitle ? t.library.ludusavi : t.library.custom))
+      : (c.main.cloud?.platform ?? c.main.cloud?.adapterName ?? t.savelib.cloudOnly);
+  };
+
   const renderTable = (list: Card[], divide: boolean) => (
     <div className="table">
       <div className="tr th">
         <span>{t.library.col.game}</span>
         <span>{t.library.col.status}</span>
-        <span>{t.library.col.local}</span>
+        <span className="col-local">{t.library.col.local}</span>
         <span>{t.library.col.lastSync}</span>
-        <span>{t.library.col.playtime}</span>
+        <span className="col-time">{t.library.col.playtime}</span>
         <span>Steam</span>
       </div>
       {list.map((c, i) => {
@@ -574,20 +605,21 @@ export function Library({
             )}
             <button className={c.playable ? "tr" : "tr missing"} onClick={() => onOpen(c.key)} title={hint(c)}>
               <span className="cell-game">
-                {icon ? <img src={icon} alt="" /> : <span className="icon-fallback">{c.name.slice(0, 1)}</span>}
-                <span>
-                  <b>{c.name}</b>
-                  <small className="muted">
+                {icon ? <img className="cell-icon" src={icon} alt="" /> : <span className="cell-icon icon-fallback">{c.name.slice(0, 1)}</span>}
+                <span className="cell-text">
+                  <b title={c.name}>{c.name}</b>
+                  {/* One line: the group, what the game runs on, how many versions; each its own piece, cut off with the whole on hover. */}
+                  <span className="cell-sub">
                     <SourceTag group={all.of.get(c.key)!} source={c.source} />
-                    {g
-                      ? (g.platform ?? g.adapterName ?? (g.ludusaviTitle ? t.library.ludusavi : t.library.custom))
-                      : (c.main.cloud?.platform ?? c.main.cloud?.adapterName ?? t.savelib.cloudOnly)}
-                    {c.members.length > 1 && <span className="chip-count">{t.savelib.versions(c.members.length)}</span>}
-                  </small>
+                    <span className="cell-detail" title={detailOf(c)}>
+                      {detailOf(c)}
+                    </span>
+                    {c.members.length > 1 && <span className="member-tag">{t.savelib.versions(c.members.length)}</span>}
+                  </span>
                 </span>
               </span>
               <span>{status(c)}</span>
-              <span className="muted">
+              <span className="muted col-local">
                 {chk ? (
                   <Stat icon="file" title={t.kit.localSaves(chk.localFiles, bytes(chk.localSize))}>
                     {bytes(chk.localSize)}
@@ -600,7 +632,7 @@ export function Library({
                 {g ? <When at={g.lastSyncAt} /> : "—"}
                 {g?.lastSyncedDevice && <DeviceChip name={g.lastSyncedDevice} here={g.lastSyncedDevice === overview.deviceName} />}
               </span>
-              <span className="muted">{c.secs > 0 ? duration(c.secs) : "—"}</span>
+              <span className="muted col-time">{c.secs > 0 ? duration(c.secs) : "—"}</span>
               <span>
                 {!g ? (
                   <Badge tone="muted">{t.library.steam.none}</Badge>
@@ -651,6 +683,8 @@ export function Library({
             setShowChips={setChipsSaved}
             showMissing={showMissing}
             setShowMissing={setMissingSaved}
+            size={size}
+            setSize={setSizeSaved}
           />
           <RefreshButton onRefresh={onRefresh} title={t.library.refreshTitle} />
           {overview.games.length > 0 && (

@@ -414,6 +414,21 @@ impl Unwrapped {
 }
 
 pub fn spawn(app: AppHandle) {
+    // Games Steam installed since: backed up by themselves when the user
+    // asked for that (Settings → Steam), shortly after start and then every
+    // ten minutes. Only Steam's app manifests are read.
+    let steam_app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(90));
+        loop {
+            if let Ok(cfg) = config::load() {
+                if steamcloud::backup_new(&cfg).iter().any(|d| d.error.is_none()) {
+                    let _ = steam_app.emit("library-changed", ());
+                }
+            }
+            std::thread::sleep(Duration::from_secs(10 * 60));
+        }
+    });
     // Screenshots: catch up shortly after start, then every 30 minutes.
     let shots_app = app.clone();
     std::thread::spawn(move || {

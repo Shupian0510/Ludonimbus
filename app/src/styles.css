@@ -63,6 +63,17 @@ button {
   font: inherit;
   color: inherit;
 }
+/* Controls and labels are pressed, never selected as text. */
+button,
+label,
+summary,
+.chip,
+.tabs,
+.nav-item,
+.pill,
+.badge {
+  user-select: none;
+}
 code,
 .mono {
   font-family: "Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace;
@@ -740,10 +751,11 @@ textarea.input {
 }
 .tr {
   display: grid;
-  grid-template-columns: 2.2fr 1fr 1.2fr 1.4fr 0.9fr 1fr;
+  grid-template-columns: minmax(200px, 2.4fr) minmax(100px, 0.9fr) 84px minmax(130px, 1.4fr) 84px 108px;
   align-items: center;
   gap: 12px;
-  padding: 10px 16px;
+  height: 56px;
+  padding: 0 16px;
   border: 0;
   border-top: 1px solid #243344;
   background: transparent;
@@ -768,9 +780,10 @@ textarea.input {
   gap: 10px;
   min-width: 0;
 }
-.cell-game > span {
+.cell-text {
   display: flex;
   flex-direction: column;
+  gap: 2px;
   min-width: 0;
 }
 .cell-game b {
@@ -778,13 +791,58 @@ textarea.input {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.cell-game img,
-.icon-fallback {
+/* The game's icon; marks inside the row stay their own small size. */
+.cell-game > .cell-icon {
   width: 32px;
   height: 32px;
   border-radius: 6px;
   object-fit: cover;
   flex: none;
+}
+.cell-sub {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--muted);
+}
+.cell-sub .src-tag {
+  flex: none;
+  margin-right: 0;
+}
+.cell-sub .src-logo {
+  width: 13px;
+  height: 13px;
+}
+.cell-detail {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cell-sub .member-tag {
+  flex: none;
+}
+.tr > span {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.tr .cell-facts {
+  overflow: hidden;
+}
+/* A narrow window: the save size and playtime columns step aside. */
+@media (max-width: 1180px) {
+  .tr {
+    grid-template-columns: minmax(180px, 2fr) minmax(100px, 1fr) minmax(120px, 1.2fr) 108px;
+  }
+  .tr .col-local,
+  .tr .col-time {
+    display: none;
+  }
 }
 .icon-fallback {
   display: grid;
@@ -3843,4 +3901,224 @@ code.sample {
 }
 .setup-stack .panel {
   margin-bottom: 0;
+}
+.tr.tr-divider {
+  height: 36px;
+}
+.tr.th {
+  height: 40px;
+}
+/* Adding by hand: what the user has, three big choices. */
+.add-choices {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  padding: 4px 0 8px;
+}
+.add-choice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 18px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background: rgba(18, 24, 33, 0.5);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.add-choice:hover {
+  border-color: var(--accent-2);
+  background: rgba(102, 192, 244, 0.06);
+}
+.add-choice-icon {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  margin-bottom: 4px;
+  border-radius: 12px;
+  background: rgba(102, 192, 244, 0.1);
+  color: var(--accent);
+}
+.add-choice b {
+  font-size: var(--fs-title);
+}
+/* A game file recognised: which emulator, which game. */
+.found-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background: rgba(18, 24, 33, 0.5);
+}
+/* Emulators: the program's own icon on a tile. */
+.emu-tile {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border-radius: 9px;
+  background: rgba(125, 143, 163, 0.12);
+  color: var(--text-2);
+}
+.emu-list {
+  max-height: none;
+}
+.emu-row {
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr) auto minmax(0, 180px) 16px;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background: rgba(18, 24, 33, 0.45);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.emu-row:hover {
+  border-color: var(--accent-2);
+}
+.emu-row > svg {
+  color: var(--muted);
+}
+.emu-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.emu-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  margin: 4px 0 2px;
+}
+.emu-head .sample {
+  max-width: 420px;
+}
+.emu-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.emu-whole {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.emu-whole .link {
+  color: var(--text-2);
+}
+.emu-group-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.emu-letter {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  background: rgba(125, 143, 163, 0.18);
+  font-size: 11px;
+  font-weight: 700;
+}
+.scan-steam {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 2px;
+}
+/* Steam games: one row each, one control. */
+.steam-games {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.steam-games-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+}
+.steam-auto {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+.steam-auto .toggle {
+  margin-left: 0;
+}
+.steam-list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: hidden;
+  max-height: 52vh;
+  overflow-y: auto;
+}
+.steam-row {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto 18px auto;
+  align-items: center;
+  gap: 12px;
+  height: 52px;
+  padding: 0 12px;
+  border-top: 1px solid #243344;
+}
+.steam-row:first-child {
+  border-top: 0;
+}
+.steam-name {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.steam-row .spinner {
+  width: 14px;
+  height: 14px;
+}
+/* A segmented control with words (不备份 | 备份 | 同步). */
+.seg.seg-text button {
+  padding: 5px 12px;
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+.seg.seg-text button.on {
+  background: var(--accent-2);
+  color: #fff;
+}
+.seg.seg-text button:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.panel-head .seg-text {
+  margin-left: 0;
+}
+/* The game page's key facts as capsules beside the primary action. */
+.actionbar-status > .facts,
+.actionbar-status > .stat {
+  padding: 4px 11px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+.ob-steam-backup {
+  margin-top: 14px;
+}
+/* Takes the room left in a row (pushes what follows to the end). */
+.grow {
+  flex: 1;
 }

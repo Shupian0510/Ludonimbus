@@ -32,16 +32,17 @@ $Repo = Split-Path -Parent $PSScriptRoot
 
 $all = @(
     # Library, game page
-    "library-grid", "library-sources", "library-differ", "collection", "game-detail", "game-detail-steam", "game-detail-conflict", "game-detail-pending",
-    "game-newer", "versions", "save-sources", "game-settings", "art-picker", "game-screenshots", "game-achievements", "game-files", "cloud-game",
+    "library-grid", "library-sources", "library-list", "library-differ", "collection", "game-detail", "game-detail-steam", "game-detail-conflict", "game-detail-pending",
+    "game-newer", "versions", "save-sources", "game-settings", "art-picker", "game-screenshots", "game-achievements", "game-files", "game-steam-settings", "cloud-game",
     # Devices; the launch questions as desktop windows; the handheld game screen
     "devices", "prompt-newer", "prompt-conflict", "handheld-game",
     # Settings
     "settings", "settings-cloud", "settings-cloud-google", "settings-cloud-folder", "settings-cloud-migrate",
     "settings-cloud-webdav", "settings-cloud-s3", "settings-cloud-quark", "settings-language", "settings-sgdb",
-    "settings-steam-plugin", "settings-achievements", "settings-speed",
+    "settings-steam", "settings-steam-plugin", "settings-achievements", "settings-speed",
     # Add game
     "add-game-scan", "add-game-scan-folder", "add-game-cloud", "add-game-manual", "save-finder", "add-to-steam",
+    "add-game-steam", "add-game-emulator", "add-game-emulator-games", "add-game-file",
     # First-run guide
     "guide-welcome", "guide-usage", "guide-cloud", "guide-art", "guide-steam", "guide-done"
 )

@@ -40,4 +40,8 @@ waitForUpload: boolean,
 /**
  * In the tray: a notification when a game gets newer saves in the cloud.
  */
-cloudNewerNotifications: boolean, };
+cloudNewerNotifications: boolean, 
+/**
+ * Games Steam installs from now on are backed up by themselves.
+ */
+steamAutoBackup: boolean, };

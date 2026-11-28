@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { api, errorText, GameView, LocalFile, Outcome, Overview, playtimePlatforms, SaveCandidate, SaveSources, StatusReport } from "../api";
 import { bytes, dateTime, duration, healthText, outcomeText } from "../format";
 import { msg, useT } from "../i18n";
+import { pcgwSaves } from "../links";
 import { sceneIs } from "../scene";
 import { detectedGroup, groupBySource } from "../source";
 import { AddToSteam } from "./AddToSteam";
@@ -17,7 +18,8 @@ import { Screenshots } from "./Screenshots";
 import { Saves, useSnapshotList } from "./Saves";
 import { UndoRow, VersionBar } from "./SaveLibrary";
 import { Progress } from "./Progress";
-import { handBack, StorePanel, TakeOverDialog } from "./SteamCloud";
+import { handBack, TakeOverDialog } from "./SteamCloud";
+import { SteamGamePanel } from "./SteamGames";
 import { GameAchievements } from "./Achievements";
 import { useShelves } from "./Collection";
 
@@ -52,7 +54,7 @@ export function GameDetail({
   const g = t.game;
   const shelves = useShelves(overview, game.key, onChanged);
   const [tab, setTab] = useState<Tab>(
-    sceneIs("game-settings", "game-files") ? "config" : sceneIs("game-screenshots") ? "screenshots" : sceneIs("game-achievements") ? "achievements" : "versions",
+    sceneIs("game-settings", "game-files", "game-steam-settings") ? "config" : sceneIs("game-screenshots") ? "screenshots" : sceneIs("game-achievements") ? "achievements" : "versions",
   );
   // Docs screenshots: open on the game files card, or on the tabs.
   useEffect(() => {
@@ -432,7 +434,7 @@ export function GameDetail({
         {tab === "config" && (
           <>
         <div className="setup-stack">
-          {game.store && <StorePanel game={game} onChanged={() => after()} onTakeOver={() => setDialog("takeover")} />}
+          {game.store && <SteamGamePanel game={game} onChanged={() => after()} />}
           {!game.store && (
             <section className="panel">
               <div className="panel-head">
@@ -785,6 +787,9 @@ function Config({
               <Button small icon="folder" onClick={addFolder}>
                 {c.addFolder}
               </Button>
+              <button className="link small" onClick={() => api.openPath(pcgwSaves(game.ludusaviTitle ?? game.name)).catch(() => undefined)}>
+                {t.saveFinder.pcgw}
+              </button>
             </div>
           </div>
         </label>

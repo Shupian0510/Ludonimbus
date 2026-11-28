@@ -74,8 +74,26 @@ export function Onboarding({
     loadSgdb();
   }, [loadSettings, loadSgdb]);
 
+  // The Steam step: back up the saves of the games Steam installed too (on unless unticked).
+  const [steamBackup, setSteamBackup] = useState(true);
+  const backUpSteamGames = async () => {
+    try {
+      const done = await api.steamCloudBackupAll();
+      await api.saveSettings({ steamAutoBackup: true });
+      const n = done.filter((d) => !d.error).length;
+      if (n > 0) ui.toast(msg().steamUse.allAdded(n));
+      await onChanged();
+    } catch (e) {
+      ui.toast(errorText(e), "bad");
+    }
+  };
+
   const index = STEPS.indexOf(step);
-  const go = (d: number) => setStep(STEPS[Math.min(STEPS.length - 1, Math.max(0, index + d))]);
+  const go = (d: number, skip = false) => {
+    // Leaving the Steam step with "next": what was ticked there is done now ("skip" leaves it).
+    if (step === "steam" && d > 0 && !skip && steamBackup && plugin.st?.steamRoot) void backUpSteamGames();
+    setStep(STEPS[Math.min(STEPS.length - 1, Math.max(0, index + d))]);
+  };
   const finish = (next: "library" | "scan" | "settings") => onFinish([...usage], next);
   const has = (u: Usage) => usage.has(u);
 
@@ -284,6 +302,13 @@ ${o.steam.optional}`} />
                   )}
                 </>
               )}
+              {plugin.loaded && plugin.st?.steamRoot && (
+                <label className="check-line ob-steam-backup">
+                  <input type="checkbox" checked={steamBackup} onChange={(e) => setSteamBackup(e.target.checked)} />
+                  {t.steamUse.onboarding}
+                  <Hint text={t.steamUse.onboardingHint} />
+                </label>
+              )}
             </div>
           )}
 
@@ -430,7 +455,7 @@ ${o.handheld.autostart}`} />
                 !(step === "art" && sgdb?.hasKey) &&
                 !(step === "steam" && plugin.ready) &&
                 step !== "usage" && (
-                  <Button kind="ghost" onClick={() => go(1)} disabled={plugin.working}>
+                  <Button kind="ghost" onClick={() => go(1, true)} disabled={plugin.working}>
                     {o.skipStep}
                   </Button>
                 )}

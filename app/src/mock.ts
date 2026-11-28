@@ -31,6 +31,7 @@ import type {
   CloudLibrary,
   CollectionStats,
   DeviceInfo,
+  EmulatorHere,
   Gallery,
   GameFolder,
   GamePatch,
@@ -119,7 +120,7 @@ const snapshots: Record<string, SnapshotSummary[]> = {
   ],
   "fe-fortunes-weave": [snap("01FE2", 60 * 3, "DESKTOP-MAIN", "auto-exit", 56422, 4, { gameVersion: "0.2.7" }), snap("01FE1", 60 * 30, "DESKTOP-MAIN", "auto-exit", 40100, 3)],
   "bloodborne-lantern": [snap("01BB2", 60 * 5, "GPD-Win-Mini", "auto-exit", 15309618, 16), snap("01BB1", 60 * 48, "DESKTOP-MAIN", "auto-exit", 15309618, 16)],
-  "slay-the-spire": [snap("01STS2", 60 * 2, "DESKTOP-MAIN", "auto-exit", 48200, 6), snap("01STS1", 60 * 28, "DESKTOP-MAIN", "auto-exit", 47100, 6)],
+  "slay-the-spire": [snap("01STS2", 60 * 2, "DESKTOP-MAIN", "auto-exit", 48200, 6, { platform: "pc:steam" }), snap("01STS1", 60 * 28, "DESKTOP-MAIN", "auto-exit", 47100, 6, { platform: "pc:steam" })],
   hades: [snap("01HAD2", 60 * 4, "Steam Deck", "auto-exit", 2310000, 5), snap("01HAD1", 60 * 52, "DESKTOP-MAIN", "auto-exit", 2290000, 5)],
   // Two store versions on one save line: the newest of each comes first.
   celeste: [
@@ -158,6 +159,8 @@ const platformMarks: PlatformMarks = {
   "pc:steam": { label: "Steam", logo: null },
 };
 for (const [k, list] of Object.entries(snapshots)) for (const s of list) s.platform ??= mockPlatforms[k] ?? "pc";
+/** What the version on this PC is called. */
+const hereNameOf = (key: string) => (key === "celeste" ? L("PC 版", "PC version") : (platformMarks[mockPlatforms[key] ?? "pc"]?.label ?? "PC"));
 
 // The save this PC is at, where it isn't the newest one; the line each game follows here.
 const syncedId: Record<string, string> = { "bloodborne-lantern": "01BB1", "slay-the-spire": "01STS2" };
@@ -454,7 +457,7 @@ const overview: Overview = {
 
 // Emulator games for the source groups; left out of the docs screenshots
 // (?scene=…) except the one that shows the groups.
-if (!mockScene || mockScene === "library-sources") {
+if (!mockScene || mockScene === "library-sources" || mockScene === "library-list") {
   const gcWii = L("GameCube / Wii 模拟器", "GameCube / Wii emulator");
   const dolphin = "D:\\Emulators\\Dolphin-x64\\Dolphin.exe";
   const ryujinx = "C:\\Users\\me\\Desktop\\Switch\\ryujinx\\Ryujinx.exe";
@@ -484,8 +487,8 @@ if (!mockScene || mockScene === "library-sources") {
 }
 
 // Games Steam itself installed (see `steamCloudApps`): one backed up beside
-// Steam Cloud, one Ludonimbus syncs. Not in the docs screenshots.
-if (!mockScene) {
+// Steam Cloud, one Ludonimbus syncs. In the docs screenshots only on the Steam game page.
+if (!mockScene || mockScene === "game-steam-settings") {
   const steamGame = (key: string, name: string, exe: string) =>
     game(key, name, 0, "", exe, ["{ludusavi}"], {
       adapter: null,
@@ -545,6 +548,12 @@ const quickScan: Found[] = [
   found("gog:1207658930", "The Witcher 3: Wild Hunt", "gog", { exe: "D:\\GOG Games\\The Witcher 3\\bin\\x64\\witcher3.exe", install: "D:\\GOG Games\\The Witcher 3", ludusaviTitle: "The Witcher 3: Wild Hunt" }),
 ];
 
+/** Like the app's scan: a game with saves of its own in an emulator is listed under that emulator. */
+function byEmulator(f: Found): Found {
+  const emulator = ({ ryujinx: "Ryujinx", dolphin: "Dolphin", cemu: "Cemu" } as Record<string, string>)[f.adapter ?? ""];
+  return emulator && f.saves.length > 0 ? { ...f, emulator } : f;
+}
+
 const ludusaviScan: Found[] = [
   found("ludusavi:The Witcher 3: Wild Hunt", "The Witcher 3: Wild Hunt", "ludusavi", { ludusaviTitle: "The Witcher 3: Wild Hunt", saveFiles: 38, saveBytes: 412e6, saveSample: ["C:\\Users\\me\\Documents\\The Witcher 3\\gamesaves\\AutoSave_0.sav"] }),
   found("ludusavi:Hollow Knight", "Hollow Knight", "ludusavi", { ludusaviTitle: "Hollow Knight", saveFiles: 6, saveBytes: 3.1e6, saveSample: ["C:\\Users\\me\\AppData\\LocalLow\\Team Cherry\\Hollow Knight\\user1.dat"] }),
@@ -570,11 +579,45 @@ const delay = <T,>(v: T, ms = 250) => new Promise<T>((r) => setTimeout(() => r(v
 
 /** Games Steam installed: one backed up, one taken over, one left to Steam (Steam Cloud not done syncing), one without Steam Cloud. */
 const steamCloudApps: SteamCloudApp[] = [
-  { appid: 646570, name: "Slay the Spire", key: "slay-the-spire", state: "backup", syncState: "synchronized", cloudEnabled: true, cloudUsed: true },
-  { appid: 1145360, name: "Hades", key: "hades", state: "managed", syncState: "synchronized", cloudEnabled: false, cloudUsed: true },
-  { appid: 1716740, name: "Starfield", key: null, state: "steam", syncState: "changesincloud", cloudEnabled: true, cloudUsed: true },
-  { appid: 2527500, name: "MiSide", key: null, state: "steam", syncState: null, cloudEnabled: true, cloudUsed: false },
+  { appid: 646570, name: "Slay the Spire", key: "slay-the-spire", state: "backup", syncState: "synchronized", cloudEnabled: true, cloudUsed: true, autoSync: true },
+  { appid: 1145360, name: "Hades", key: "hades", state: "managed", syncState: "synchronized", cloudEnabled: false, cloudUsed: true, autoSync: true },
+  { appid: 1245620, name: "ELDEN RING", key: null, state: "steam", syncState: "synchronized", cloudEnabled: true, cloudUsed: true, autoSync: false },
+  { appid: 1716740, name: "Starfield", key: null, state: "steam", syncState: "changesincloud", cloudEnabled: true, cloudUsed: true, autoSync: false },
+  { appid: 2527500, name: "MiSide", key: null, state: "steam", syncState: null, cloudEnabled: true, cloudUsed: false, autoSync: false },
+  { appid: 413150, name: "Stardew Valley", key: null, state: "steam", syncState: "synchronized", cloudEnabled: true, cloudUsed: true, autoSync: false },
 ];
+
+/** "Back up Steam games installed from now on" (Settings). */
+let mockSteamAuto = false;
+
+/** Emulators on this PC that keep saves by game (no logos in the preview: they come from the programs). */
+const mockEmulators: EmulatorHere[] = [
+  { key: "ryujinx", name: "Ryujinx", platform: L("Switch 模拟器", "Switch emulator"), exe: "C:\\Users\\me\\Desktop\\Switch\\ryujinx\\Ryujinx.exe", games: 3, logo: null },
+  { key: "dolphin", name: "Dolphin", platform: L("GameCube / Wii 模拟器", "GameCube / Wii emulator"), exe: "D:\\Emulators\\Dolphin-x64\\Dolphin.exe", games: 2, logo: null },
+  { key: "cemu", name: "Cemu", platform: L("Wii U 模拟器", "Wii U emulator"), exe: null, games: 1, logo: null },
+  { key: "pcsx2", name: "PCSX2", platform: L("PS2 模拟器", "PS2 emulator"), exe: "D:\\Emulators\\PCSX2\\pcsx2-qt.exe", games: 0, logo: null },
+];
+
+/** The games with saves in one emulator's data folder. */
+function mockEmulatorGames(key: string): Found[] {
+  const ryu = "C:\\Users\\me\\Desktop\\Switch\\ryujinx\\Ryujinx.exe";
+  const dol = "D:\\Emulators\\Dolphin-x64\\Dolphin.exe";
+  const nx = (id: string, name: string, files: number, bytes: number, args = "") =>
+    found(`emulator:ryujinx:default:${id}`, name, "emulator", { exe: ryu, args, adapter: "ryujinx", adapterName: `Ryujinx（${id}）`, saves: [`{nxsave-${id.toLowerCase()}}/**`], saveFiles: files, saveBytes: bytes });
+  if (key === "ryujinx")
+    return [
+      nx("0100770008DD8000", "MONSTER HUNTER GENERATIONS ULTIMATE", 4, 6.2e6, '"C:\\Users\\me\\Desktop\\Switch\\Games\\MHGU [0100770008dd8000].nsp"'),
+      nx("0100E65002BB8000", L("星露谷物语", "Stardew Valley"), 2, 4.1e5),
+      nx("01006F8002326000", L("动物森友会", "Animal Crossing: New Horizons"), 3, 1.9e6),
+    ];
+  if (key === "dolphin")
+    return [
+      found("emulator:dolphin:gc:GALE01", "Super Smash Bros. Melee", "emulator", { exe: dol, adapter: "dolphin", adapterName: "Dolphin（GALE01）", saves: ["{emu}/GC/*/Card ?/01-GALE-*.gci"], saveFiles: 1, saveBytes: 4.0e4 }),
+      found("emulator:dolphin:wii:RMGE01", L("超级马力欧银河", "Super Mario Galaxy"), "emulator", { exe: dol, args: '-b -e "D:\\ROMs\\Wii\\Super Mario Galaxy.rvz"', adapter: "dolphin", adapterName: "Dolphin（RMGE01）", saves: ["{emu}/Wii/title/0001000?/524d4745/data/**"], saveFiles: 2, saveBytes: 1.6e5 }),
+    ];
+  if (key === "cemu") return [found("emulator:cemu:default:0005000010144F00", "Splatoon", "emulator", { adapter: "cemu", adapterName: "Cemu（0005000010144F00）", saves: ["{mlc}/usr/save/00050000/10144f00/**"], saveFiles: 5, saveBytes: 2.2e6 })];
+  return [];
+}
 
 function mockSteamStatus(key: string): SteamCloudStatus {
   const a = steamCloudApps.find((x) => x.key === key);
@@ -645,7 +688,7 @@ function mockAddInstall(id: string): string {
     lastSyncedDevice: null,
     source: { kind: "pc", name: null, detail: null, label: null, logo: null },
   });
-  steamCloudApps.push({ appid, name: "DOOM Eternal", key, state: "backup", syncState: "synchronized", cloudEnabled: true, cloudUsed: true });
+  steamCloudApps.push({ appid, name: "DOOM Eternal", key, state: "backup", syncState: "synchronized", cloudEnabled: true, cloudUsed: true, autoSync: true });
   return key;
 }
 
@@ -776,10 +819,10 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       const best = candidates.sort((a, b) => b.snapshots[0].createdAt.localeCompare(a.snapshots[0].createdAt))[0];
       const newer =
         best && (!here || best.snapshots[0].createdAt > here.createdAt) && !newerDismissed.has(best.snapshots[0].id)
-          ? { source: best, snapshot: best.snapshots[0], here, hereName: key === "celeste" ? L("PC 版", "PC version") : "Longshot" }
+          ? { source: best, snapshot: best.snapshots[0], here, hereName: hereNameOf(key) }
           : undefined;
       return delay<SaveSources>(
-        { sources, platforms: platformMarks, newer, hereName: key === "celeste" ? L("PC 版", "PC version") : "Longshot", herePlatform: mockPlatforms[key] ?? "pc" },
+        { sources, platforms: platformMarks, newer, hereName: hereNameOf(key), herePlatform: mockPlatforms[key] ?? "pc" },
         250,
       );
     }
@@ -986,6 +1029,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
         exitWaitSecs: 10,
         waitForUpload: false,
         cloudNewerNotifications: true,
+        steamAutoBackup: mockSteamAuto,
       };
       if (mockScene && mockScene !== "settings-cloud-migrate") s.previousCloud = null;
       if (noCloudScene) s.cloud = { kind: "none" };
@@ -1249,7 +1293,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       steamPluginOn = false;
       return delay(undefined, 800);
     case "scan_quick":
-      return delay(quickScan, 500);
+      return delay(quickScan.map(byEmulator), 500);
     case "scan_ludusavi":
       return delay(ludusaviScan, 2500);
     case "scan_folder":
@@ -1282,6 +1326,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     case "detect_adapter": {
       const exe = (args.exe as string).toLowerCase();
       if (exe.endsWith("dolphin.exe")) return delay<AdapterInfo>({ key: "dolphin", name: "Dolphin", label: L("Dolphin（整个模拟器的存档）", "Dolphin (whole emulator)"), emulator: true });
+      if (exe.endsWith("ryujinx.exe")) return delay<AdapterInfo>({ key: "ryujinx", name: "Ryujinx", label: L("Ryujinx（整个模拟器的存档）", "Ryujinx (whole emulator)"), emulator: true });
       if (exe.endsWith("soh.exe")) return delay<AdapterInfo>({ key: "soh", name: L("塞尔达传说：时之笛", "The Legend of Zelda: Ocarina of Time"), label: L("塞尔达传说：时之笛", "The Legend of Zelda: Ocarina of Time"), emulator: false });
       return delay(null);
     }
@@ -1361,7 +1406,20 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     case "steam_add_games":
       return delay<SteamAddResult[]>((args.keys as string[]).map((k) => ({ key: k, error: null })), 1200);
     case "steam_cloud_apps":
-      return delay(steamCloudApps.map((a) => ({ ...a })), 300);
+      return delay(steamCloudApps.map((a) => ({ ...a, autoSync: a.key ? (overview.games.find((g) => g.key === a.key)?.autoSync ?? true) : false })), 300);
+    case "emulators_here":
+      return delay(mockEmulators, 500);
+    case "emulator_games":
+      return delay(mockEmulatorGames(args.key as string), 400);
+    case "game_file": {
+      // As if the file were a Switch game Ryujinx plays (or, for one of a listed game, that game).
+      const file = args.path as string;
+      if (!/\.(nsp|xci|iso|rvz|wua|rpx)$/i.test(file)) return delay(null);
+      const g = byEmulator(mockEmulatorGames((args.key as string | null) ?? "ryujinx")[0]);
+      return delay<Found>({ ...g, args: `"${file}"` }, 300);
+    }
+    case "pick_game_file":
+      return delay(args.programs ? "D:\\Games\\Switch\\MHGU [0100770008dd8000].nsp" : "D:\\Games\\Switch\\Stardew Valley.nsp");
     case "steam_cloud_add":
       return delay(mockSteamAdd(args.appids as number[]), 600);
     case "steam_cloud_backup_all":
@@ -1410,6 +1468,11 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     }
     case "relocate_auto":
       return delay(key === "starfield" ? null : "C:\\Users\\me\\Desktop\\Switch\\fefw-recomp-0.2.8\\fefw.exe");
+    case "save_settings": {
+      const patch = args.patch as { steamAutoBackup?: boolean };
+      if (patch.steamAutoBackup !== undefined) mockSteamAuto = patch.steamAutoBackup;
+      return delay(undefined);
+    }
     case "update_game": {
       const g = overview.games.find((x) => x.key === key);
       const patch = args.patch as GamePatch;

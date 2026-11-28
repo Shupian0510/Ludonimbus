@@ -12,6 +12,7 @@ import type {
   CloudLibrary,
   CollectionStats,
   DeviceInfo,
+  EmulatorHere,
   Found,
   Gallery,
   GameFolder,
@@ -73,6 +74,7 @@ export type {
   CollectionStats,
   ConflictInfo,
   DeviceInfo,
+  EmulatorHere,
   FileEntry,
   Found,
   Gallery,
@@ -348,6 +350,14 @@ export const api = {
       exe: choice.exe ?? null,
     }),
   detectAdapter: (exe: string) => invoke<AdapterInfo | null>("detect_adapter", { exe }),
+  /** The emulators here that keep saves by game, with their icons. */
+  emulatorsHere: () => invoke<EmulatorHere[]>("emulators_here"),
+  /** The games with saves in one emulator's data folder. */
+  emulatorGames: (key: string, exe: string | null) => invoke<Found[]>("emulator_games", { key, exe }),
+  /** A game file picked by hand as a game to add (`key`/`exe`: of that emulator only). */
+  gameFile: (path: string, key?: string, exe?: string | null) => invoke<Found | null>("game_file", { path, key: key ?? null, exe: exe ?? null }),
+  /** Pick a game file an emulator starts (`programs`: a program too). */
+  pickGameFile: (start: string | null, programs: boolean) => invoke<string | null>("pick_game_file", { start, programs }),
   saveSuggest: (name: string, exe: string | null, install: string | null) =>
     invoke<SaveCandidate[]>("savefind_suggest", { name, exe, install }),
   saveWatchStart: (exe: string | null, args: string | null, install: string | null) =>

@@ -28,6 +28,7 @@ export const SCENE_GAME: Record<string, string> = {
   "game-screenshots": "zelda-oot-longshot",
   "game-achievements": "bloodborne-lantern",
   "game-files": "fe-fortunes-weave",
+  "game-steam-settings": "slay-the-spire",
 };
 
 /** Settings scenes and the section they scroll to. */
@@ -42,17 +43,22 @@ export const SCENE_SETTINGS: Record<string, string | null> = {
   "settings-cloud-quark": "cloud-quark",
   "settings-language": "settings-language",
   "settings-sgdb": "settings-sgdb",
+  "settings-steam": "settings-steam",
   "settings-steam-plugin": "settings-steam-plugin",
   "settings-achievements": "settings-achievements",
   "settings-speed": "settings-speed",
 };
 
 /** "Add game" scenes and their tab. */
-export const SCENE_ADD: Record<string, "scan" | "cloud" | "manual"> = {
+export const SCENE_ADD: Record<string, "scan" | "steam" | "cloud" | "manual"> = {
   "add-game-scan": "scan",
   "add-game-scan-folder": "scan",
   "add-game-cloud": "cloud",
   "add-game-manual": "manual",
   "save-finder": "scan",
   "add-to-steam": "scan",
+  "add-game-steam": "steam",
+  "add-game-emulator": "manual",
+  "add-game-emulator-games": "manual",
+  "add-game-file": "manual",
 };

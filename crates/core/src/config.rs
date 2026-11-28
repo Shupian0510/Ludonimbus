@@ -55,6 +55,10 @@ pub struct AppConfig {
     /// isn't brought up to date by itself gets newer saves in the cloud
     /// (docs/plan-positioning.md, section 6). On unless turned off.
     pub cloud_newer_notifications: bool,
+    /// Games Steam installs from now on are backed up by themselves
+    /// ([`crate::steamcloud::backup_new`]): Steam Cloud keeps syncing them,
+    /// Ludonimbus keeps a history.
+    pub steam_auto_backup: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -116,6 +120,7 @@ impl Default for AppConfig {
             exit_wait_secs: 10,
             wait_for_upload: false,
             cloud_newer_notifications: true,
+            steam_auto_backup: false,
         }
     }
 }

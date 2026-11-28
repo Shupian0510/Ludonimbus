@@ -20,4 +20,8 @@ cloudEnabled: boolean,
 /**
  * Steam Cloud syncs it on this device (not: the game has none).
  */
-cloudUsed: boolean, };
+cloudUsed: boolean, 
+/**
+ * Its library entry syncs or backs up by itself (not: by hand only).
+ */
+autoSync: boolean, };
