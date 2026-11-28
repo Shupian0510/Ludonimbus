@@ -448,7 +448,7 @@ fn offline_fork(root: &Path) {
 
     // A keeps its own: a version on top of both, and B follows.
     a.activate();
-    let settled = uploaded(sync_with(&Ctx::load().unwrap(), Resolution::UseLocal, Trigger::Manual));
+    let settled = uploaded(sync_with(&Ctx::load().unwrap(), Resolution::UseLocal(None), Trigger::Manual));
     assert_eq!(heads(), vec![settled.clone()]);
     assert_eq!(status(), Status::Synced);
     assert!(state::game(KEY).conflict.is_none());
@@ -466,7 +466,7 @@ fn offline_fork(root: &Path) {
     let from_b = uploaded(run(Trigger::AutoExit));
     a.activate();
     assert_eq!(conflict(run(Trigger::PreLaunch)).id, from_b);
-    assert_eq!(pulled(sync_with(&Ctx::load().unwrap(), Resolution::UseCloud, Trigger::Manual)), from_b);
+    assert_eq!(pulled(sync_with(&Ctx::load().unwrap(), Resolution::UseCloud(None), Trigger::Manual)), from_b);
     assert_eq!(a.read(), "v3b");
     assert_eq!(status(), Status::Synced);
     // The fork is closed by a version that says where it came from; A's own
@@ -578,7 +578,7 @@ fn from_06(root: &Path) {
     a.write("s5");
     let other = conflict(run(Trigger::PreLaunch));
     assert_eq!((other.id.as_str(), other.device_name.as_str()), (old.id.as_str(), "OLD-PC"));
-    assert_eq!(pulled(sync_with(&Ctx::load().unwrap(), Resolution::UseCloud, Trigger::Manual)), old.id);
+    assert_eq!(pulled(sync_with(&Ctx::load().unwrap(), Resolution::UseCloud(None), Trigger::Manual)), old.id);
     assert_eq!(a.read(), "from the old device");
     assert_eq!(heads().len(), 1);
     assert_eq!(status(), Status::Synced);
@@ -661,7 +661,7 @@ fn managing_versions(root: &Path) {
     let other = conflict(run(Trigger::PreLaunch));
     assert_eq!((other.id.as_str(), other.device_name.as_str()), (old.id.as_str(), "OLD-PC"));
     assert_eq!(state::game(KEY).line.unwrap().dirs, vec![LINE.to_string(), OLD.to_string()]);
-    let settled = uploaded(sync_with(&Ctx::load().unwrap(), Resolution::UseLocal, Trigger::Manual));
+    let settled = uploaded(sync_with(&Ctx::load().unwrap(), Resolution::UseLocal(None), Trigger::Manual));
     assert_eq!(heads(), vec![settled.clone()]);
     assert_eq!(a.read(), "m4");
 
@@ -761,7 +761,7 @@ fn own_lines(root: &Path) {
     assert_eq!(chosen().as_deref(), Some("main"));
     assert_eq!(kid.read(), "k3");
     assert_eq!(status(), Status::Conflict);
-    assert_eq!(pulled(sync_with(&Ctx::load().unwrap(), Resolution::UseCloud, Trigger::Manual)), d2);
+    assert_eq!(pulled(sync_with(&Ctx::load().unwrap(), Resolution::UseCloud(None), Trigger::Manual)), d2);
     assert_eq!(kid.read(), "d2");
     let list = versions();
     assert_eq!(heads(), vec![d2.clone()]);

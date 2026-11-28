@@ -1,4 +1,4 @@
-import type { Health, Outcome, Status, Trigger } from "./api";
+import type { Health, Outcome, Skip, Status, Trigger } from "./api";
 import { msg } from "./i18n";
 
 export function bytes(n: number): string {
@@ -80,6 +80,27 @@ export function outcomeText(o: Outcome, name?: string): string {
       return f.noCloud;
     case "offline":
       return f.offline(o.message);
+    case "skipped":
+      return f.skipped(name, skipText(o.why));
+    case "changed":
+      return f.changed(name);
+  }
+}
+
+/** Why a sync left a newer version in the cloud (`Outcome` "skipped"). */
+export function skipText(why: Skip): string {
+  const s = msg().format.skip;
+  switch (why.kind) {
+    case "steamCloud":
+      return s.steamCloud;
+    case "xboxContainers":
+      return s.xboxContainers;
+    case "tooNew":
+      return s.tooNew(why.version || "?");
+    case "notByItself":
+      return s.notByItself;
+    case "savesMissing":
+      return s.savesMissing;
   }
 }
 

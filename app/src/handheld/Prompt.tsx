@@ -23,8 +23,9 @@ export function Prompt({ request, platforms = {} }: { request: PromptRequest; pl
 function Compare({ compare, platforms }: { compare: PromptCompare; platforms: Record<string, PlatformMark> }) {
   const t = useT();
   const { there, here } = compare;
-  // Another version's progress goes from there to here; in a conflict neither is ahead.
-  const offer = there.newer;
+  // Another version's progress goes from there to here; in a conflict neither
+  // is offered, both weigh the same and the newer one only has its badge.
+  const offer = there.newer && !compare.conflict;
   const side = (s: PromptSide, mine: boolean, other?: PromptSide | null): Side => ({
     name: s.name,
     mark: platforms[s.platform],
@@ -32,10 +33,11 @@ function Compare({ compare, platforms }: { compare: PromptCompare; platforms: Re
     mine,
     at: s.at,
     playtime: s.playtime,
-    played: s.playtime != null && other?.playtime != null ? s.playtime - other.playtime : null,
+    played: !compare.conflict && s.playtime != null && other?.playtime != null ? s.playtime - other.playtime : null,
     size: s.size,
     files: s.files,
     newer: s.newer,
+    plain: compare.conflict,
     tag: mine && offer ? t.sources.here : undefined,
   });
   return (
@@ -95,7 +97,8 @@ function Question({ request, platforms }: { request: PromptRequest; platforms: R
         )}
         <div className="hh-dialog-buttons">
           {request.buttons.map((b) => (
-            <button key={b.id} data-nav data-autofocus={b.key === "a" || undefined} className={c && b.key === "a" ? "primary" : undefined} onClick={() => answer(b.id)}>
+            // The offered progress is the one stressed; in a conflict no answer is.
+            <button key={b.id} data-nav data-autofocus={b.key === "a" || undefined} className={c && !c.conflict && b.key === "a" ? "primary" : undefined} onClick={() => answer(b.id)}>
               <Glyph b={b.key} /> {b.label}
             </button>
           ))}

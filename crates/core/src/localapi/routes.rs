@@ -99,7 +99,7 @@ fn route(host: &Arc<dyn Host>, req: &Request) -> ApiResult {
         }
         ("GET", ["v1", "steam", "apps", appid, "achievements"]) => app_achievements(parse_appid(appid)?, account()),
         ("GET", ["v1", "steam", "playtime"]) => steam_playtimes(account()),
-        ("POST", ["v1", "games", key, "sync"]) => start_sync(host, key, q("resolution")),
+        ("POST", ["v1", "games", key, "sync"]) => start_sync(host, key, q("resolution"), q("cloud"), q("local")),
         ("POST", ["v1", "games", key, "open"]) => {
             find_by_key(&config::load()?, key)?;
             if !host.open_game(key) {
@@ -247,11 +247,44 @@ fn pause_body() -> Value {
 // ---------------------------------------------------------------------------
 // Status
 
+/// The cloud's version a game's comparison is about
+/// ([`StatusReport::head`]): what 「取回」 or 「使用云端存档」 takes.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct CloudHead {
+    /// Its id, which a choice made from it sends back (API 7).
+    id: String,
     device_name: String,
     created_at: DateTime<Utc>,
+    /// API 7.
+    total_size: u64,
+    /// How long the game had been played when it was made (API 7).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    playtime: Option<u64>,
+}
+
+impl CloudHead {
+    fn of(report: &StatusReport) -> Option<CloudHead> {
+        let h = report.head.as_ref()?;
+        Some(CloudHead { id: h.id.clone(), device_name: h.device_name.clone(), created_at: h.created_at, total_size: h.total_size, playtime: h.playtime })
+    }
+}
+
+/// The saves here as the last check found them (API 7): what a choice
+/// made from the status sends back (`hash`), and the facts to show them by.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LocalSaves {
+    hash: String,
+    files: usize,
+    size: u64,
+    at: Option<DateTime<Utc>>,
+}
+
+impl LocalSaves {
+    fn of(report: &StatusReport) -> Option<LocalSaves> {
+        Some(LocalSaves { hash: report.local_hash.clone()?, files: report.local_files, size: report.local_size, at: report.local_at })
+    }
 }
 
 #[derive(Serialize)]
@@ -277,6 +310,8 @@ struct GameStatus {
     last_sync_at: Option<DateTime<Utc>>,
     last_synced_device: Option<String>,
     cloud_head: Option<CloudHead>,
+    /// API 7.
+    local: Option<LocalSaves>,
     pending: usize,
     conflict: bool,
     last_error: Option<String>,
@@ -362,7 +397,8 @@ fn game_status(host: &dyn Host, cfg: AppConfig, g: GameEntry, refresh: bool) -> 
         message: report.as_ref().and_then(|r| r.message.clone()),
         last_sync_at: st.last_sync_at,
         last_synced_device: st.last_synced_device.clone(),
-        cloud_head: report.as_ref().and_then(|r| r.head.as_ref()).map(|h| CloudHead { device_name: h.device_name.clone(), created_at: h.created_at }),
+        cloud_head: report.as_ref().and_then(CloudHead::of),
+        local: report.as_ref().and_then(LocalSaves::of),
         pending: st.pending.len(),
         conflict: st.conflict.is_some(),
         last_error: st.last_error.clone(),
@@ -395,6 +431,9 @@ struct ListedGame {
     status: Option<Status>,
     last_sync_at: Option<DateTime<Utc>>,
     last_synced_device: Option<String>,
+    /// As in a game's status (API 7).
+    cloud_head: Option<CloudHead>,
+    local: Option<LocalSaves>,
     pending: usize,
     conflict: bool,
     last_error: Option<String>,
@@ -454,6 +493,8 @@ fn games_list(host: &Arc<dyn Host>, refresh: bool) -> ApiResult {
                 status: report.as_ref().map(|r| r.status),
                 last_sync_at: st.last_sync_at,
                 last_synced_device: st.last_synced_device.clone(),
+                cloud_head: report.as_ref().and_then(CloudHead::of),
+                local: report.as_ref().and_then(LocalSaves::of),
                 pending: st.pending.len(),
                 conflict: st.conflict.is_some(),
                 last_error: st.last_error.clone(),
@@ -612,12 +653,19 @@ fn snapshots(host: &dyn Host, key: &str) -> ApiResult {
     let head = sync::mainline_head(&list).map(|h| h.id);
     list.sort_by_key(|a| std::cmp::Reverse(a.created_at));
     let st = state::game(key);
+    // The save the last check found here, by content (API 7).
+    let report: Option<StatusReport> = st.last_check.clone().and_then(|v| serde_json::from_value(v).ok());
+    let local_hash = report.and_then(|r| r.local_hash);
+    let current = sync::current_of(&list, local_hash.as_deref(), st.last_synced_id.as_deref()).map(|s| s.id.clone());
     Ok(json!({
         "key": key,
         "name": g.name,
         "snapshots": list,
         "headId": head,
         "lastSyncedId": st.last_synced_id,
+        "currentId": current,
+        "localHash": local_hash,
+        "line": sync::line_kind(&ctx.cfg, &g),
         "deviceId": ctx.cfg.device.id,
         "pending": st.pending.len(),
         "busy": busy_reason(host, &g),
@@ -653,11 +701,29 @@ fn in_background(
     Ok(json!({ "started": true }))
 }
 
-fn start_sync(host: &Arc<dyn Host>, key: &str, resolution: Option<&str>) -> ApiResult {
+/// What the user saw when they picked a side (API 7): `cloud`, the id of
+/// the cloud's version shown (`cloudHead.id`), and `local`, the content of
+/// the saves here then (`local.hash`). `None` when neither is sent (an
+/// older plugin: the choice is made as before, unbound).
+fn seen_of(cloud: Option<&str>, local: Option<&str>) -> Result<Option<sync::Seen>, ApiError> {
+    match (cloud.filter(|c| !c.is_empty()), local.filter(|l| !l.is_empty())) {
+        (None, None) => Ok(None),
+        (Some(cloud), Some(local)) => {
+            if local.len() > 128 || !local.chars().all(|c| c.is_ascii_alphanumeric()) {
+                return Err(ApiError::new(400, "bad local"));
+            }
+            Ok(Some(sync::Seen { cloud: valid_id(cloud)?.to_string(), local: local.to_string() }))
+        }
+        _ => Err(ApiError::new(400, "cloud and local go together")),
+    }
+}
+
+fn start_sync(host: &Arc<dyn Host>, key: &str, resolution: Option<&str>, cloud: Option<&str>, local: Option<&str>) -> ApiResult {
+    let seen = seen_of(cloud, local)?;
     let res = match resolution {
         None | Some("" | "auto") => Resolution::Auto,
-        Some("cloud") => Resolution::UseCloud,
-        Some("local") => Resolution::UseLocal,
+        Some("cloud") => Resolution::UseCloud(seen),
+        Some("local") => Resolution::UseLocal(seen),
         Some(_) => return Err(ApiError::new(400, "bad resolution")),
     };
     let cfg = config::load()?;

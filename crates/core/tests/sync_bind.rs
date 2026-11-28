@@ -286,7 +286,7 @@ fn asked_once(root: &Path) {
     // The cloud's: the line's files arrive in this version's folder. What
     // the line doesn't have goes from the bound folder (it is kept in the
     // cloud beside the history first); the settings outside it stay.
-    assert_eq!(pulled(b.sync_with(Resolution::UseCloud)), first);
+    assert_eq!(pulled(b.sync_with(Resolution::UseCloud(None))), first);
     assert_eq!(b.read("profile/slot1.sav").as_deref(), Some("a1"));
     assert_eq!(b.read("profile/slot2.sav").as_deref(), Some("a2"));
     assert_eq!(b.read("profile/slot3.sav"), None);
@@ -348,7 +348,7 @@ fn asked_once(root: &Path) {
     assert!(matches!(d.sync(), Outcome::Conflict { .. }));
     assert_eq!(d.entry().bind, vec![bind("install/save", "install/profile")]);
     assert_eq!(d.read("profile/slot1.sav").as_deref(), Some("d1"));
-    let from_d = uploaded(d.sync_with(Resolution::UseLocal));
+    let from_d = uploaded(d.sync_with(Resolution::UseLocal(None)));
     assert_eq!(d.files_of(&from_d), strings(&["install/save/slot1.sav"]));
     assert_eq!(pulled(a.sync()), from_d);
     assert_eq!(a.read("save/slot1.sav").as_deref(), Some("d1"));
@@ -392,7 +392,7 @@ fn asked_once(root: &Path) {
     let s = d.suggestion().unwrap();
     assert_eq!((s.fit, s.binds.clone()), (Fit::Ready, vec![bind("install/save", "install/profile")]));
     // What it syncs from here on is its own files under its own paths.
-    let outcome = d.sync_with(Resolution::UseLocal);
+    let outcome = d.sync_with(Resolution::UseLocal(None));
     let own = uploaded(outcome);
     assert_eq!(d.files_of(&own), strings(&["install/profile/slot1.sav"]));
 }

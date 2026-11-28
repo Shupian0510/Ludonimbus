@@ -303,6 +303,12 @@ impl LocalState {
         self.files.is_empty()
     }
 
+    /// When the newest save file here was written; `None` without saves
+    /// (or when no file says).
+    pub fn modified(&self) -> Option<DateTime<Utc>> {
+        self.files.iter().map(|f| f.mtime).filter(|t| *t > 0).max().and_then(|t| DateTime::<Utc>::from_timestamp(t, 0))
+    }
+
     /// These saves with another platform's files going along (`carried`,
     /// `files`): the hash is then that of the version they make.
     pub fn carrying(mut self, carried: Vec<crate::cloud::v2::FileRef>, files: Vec<crate::cloud::packs::LocalFile>) -> LocalState {

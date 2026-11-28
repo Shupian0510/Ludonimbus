@@ -7,10 +7,10 @@
 // keyboard. Adding games, signing in to a cloud and the save finder stay in
 // the desktop view.
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, errorText, HandheldInfo, HandheldMode, Overview, PlatformMark as Mark, SaveSource, SaveSources, SnapshotList, SnapshotSummary, TransferPlan } from "../api";
+import { api, errorText, HandheldInfo, HandheldMode, Overview, PlatformMark as Mark, SaveSource, SaveSources, seenOf, SnapshotList, SnapshotSummary, StatusReport, TransferPlan } from "../api";
 import { cardsOf, type Card } from "../components/Library";
 import { familyOf, variantLabel } from "../components/SaveLibrary";
-import { arrange } from "../components/Saves";
+import { arrange, syncedOf } from "../components/Saves";
 import { versionOf } from "../components/SaveSources";
 import { cmpOf, ConvertChip, Delta, DeviceChip, learnDeviceKinds, Pill, PlatformMark, PlayDelta, playedOf, SaveCard, SaveCompare, Side, Stat, When } from "../components/kit";
 import { Badge, Icon, Spinner, useUi } from "../components/ui";
@@ -228,12 +228,15 @@ function Game({
   const [picked, setPicked] = useState<SnapshotSummary | null>(null);
   const [pickedElsewhere, setPickedElsewhere] = useState<{ source: SaveSource; snapshot: SnapshotSummary } | null>(null);
   const [applying, setApplying] = useState<{ source: string; sourceName: string; snapshot: SnapshotSummary; target?: string } | null>(null);
-  const conflict = !!game?.conflict || game?.lastCheck?.status === "conflict";
+  // How the game stands, looked at when the screen opens and after each action: what a choice is made from.
+  const [check, setCheck] = useState<StatusReport | null>(game?.lastCheck ?? null);
+  const conflict = !!game?.conflict || check?.status === "conflict";
   const newer = newerGone ? undefined : sources?.newer;
 
   const load = useCallback(() => {
-    api.snapshots(gameKey).then(setData, () => setData({ snapshots: [], headId: null, lastSyncedId: null, platforms: {} }));
+    api.snapshots(gameKey).then(setData, () => setData({ snapshots: [], headId: null, lastSyncedId: null, platforms: {}, line: null }));
     if (game && overview.cloud.kind !== "none") api.saveSources(gameKey).then(setSources, () => setSources(null));
+    if (game) api.check(gameKey).then(setCheck, () => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gameKey]);
   useEffect(() => {
@@ -243,12 +246,13 @@ function Game({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gameKey]);
 
+  /** Sync now, or the side picked from the cards (it carries what they showed, and is done only while that holds). */
   const sync = async (resolution?: "cloud" | "local") => {
     if (!game) return;
     setBusy(true);
     try {
-      const o = await api.sync(game.key, resolution);
-      ui.toast(outcomeText(o, game.name), o.kind === "conflict" ? "warn" : "ok");
+      const o = await api.sync(game.key, resolution, resolution ? seenOf(check) : null);
+      ui.toast(outcomeText(o, game.name), o.kind === "conflict" || o.kind === "changed" ? "warn" : o.kind === "skipped" || o.kind === "queued" || o.kind === "offline" ? "info" : "ok");
       await onChanged();
       load();
     } catch (e) {
@@ -264,8 +268,9 @@ function Game({
     setBusy(true);
     try {
       const o = await api.restore(game.key, s.id);
-      const done = o.kind === "pulled" || o.kind === "uploaded" || o.kind === "queued";
-      ui.toast(done ? msg().saves.madeCurrent : outcomeText(o, game.name));
+      // Written here; the version that makes it the line's newest may still wait for the cloud.
+      const m = msg().saves;
+      ui.toast(o.kind === "queued" ? m.madeCurrentQueued(data?.line !== "own") : o.kind === "pulled" || o.kind === "uploaded" ? m.madeCurrent : outcomeText(o, game.name));
       await onChanged();
       load();
     } catch (e) {
@@ -314,9 +319,10 @@ function Game({
     }
   };
 
-  // The same rows, in the same order, as the desktop's Saves tab.
-  const { top, auto, current } = useMemo(() => (data ? arrange(data, !game) : { top: [], auto: [], current: null }), [data, game]);
-  const here = data?.snapshots.find((s) => s.id === current);
+  // The same rows, in the same order, as the desktop's Saves tab: "current" only for the save the saves here are.
+  const { top, auto, current } = useMemo(() => (data ? arrange(data, !game, check?.localHash) : { top: [], auto: [], current: null }), [data, game, check]);
+  // What deltas are measured from: the save here, else the one this device synced last.
+  const here = data?.snapshots.find((s) => s.id === current) ?? (game ? (syncedOf(data) ?? undefined) : undefined);
   const groups = sources?.sources ?? [];
   const currentHash = data?.snapshots.find((s) => s.id === current)?.contentHash;
   const isCurrent = (s: SnapshotSummary) => s.id === current || (!!currentHash && s.contentHash === currentHash);
@@ -365,8 +371,8 @@ function Game({
             <h1>{name}</h1>
             {game && (
               <div className="hh-facts">
-                {game.lastCheck ? (
-                  <Pill tone={statusInfo(game.lastCheck.status).tone}>{statusInfo(game.lastCheck.status).label}</Pill>
+                {check ? (
+                  <Pill tone={statusInfo(check.status).tone}>{statusInfo(check.status).label}</Pill>
                 ) : (
                   <Pill tone="muted">{t.library.notChecked}</Pill>
                 )}
@@ -414,19 +420,50 @@ function Game({
               </div>
             )}
             {game && conflict && (
+              // Both changed: the two saves with the same facts, as on the desktop; each choice carries them.
               <div className="hh-banner warn">
                 <p>
                   <b>{t.game.conflictTitle}</b>
                 </p>
+                {check?.head && (
+                  <SaveCompare
+                    arrow={false}
+                    there={{
+                      ...snapSide(t.game.cloudSide, check.head, null, marks, overview.deviceId),
+                      newer: !!check.localAt && Date.parse(check.head.createdAt) > Date.parse(check.localAt),
+                      plain: true,
+                    }}
+                    here={{
+                      name: t.game.localSide,
+                      mark: marks[sources?.herePlatform ?? ""],
+                      device: overview.deviceName,
+                      mine: true,
+                      at: check.localAt ?? null,
+                      playtime: game.playtime.totalSecs || null,
+                      size: check.localSize,
+                      files: check.localFiles,
+                      newer: !!check.localAt && Date.parse(check.head.createdAt) <= Date.parse(check.localAt),
+                      plain: true,
+                    }}
+                  />
+                )}
                 {game.xboxContainers && <p className="muted">{t.saves.xboxNote}</p>}
                 <div className="hh-row">
-                  <button data-nav data-autofocus onClick={() => sync("cloud")} disabled={busy}>
+                  <button data-nav data-autofocus onClick={() => sync("cloud")} disabled={busy || game.running || !check?.head}>
                     {h.useCloud}
                   </button>
-                  <button data-nav onClick={() => sync("local")} disabled={busy}>
+                  <button data-nav onClick={() => sync("local")} disabled={busy || game.running || !check?.head}>
                     {h.useLocal}
                   </button>
                 </div>
+                <p className="hh-caption">
+                  <Icon name="shield" size={20} />
+                  {h.useCloud}: {t.game.useCloudNote}
+                </p>
+                <p className="hh-caption">
+                  <Icon name="shield" size={20} />
+                  {h.useLocal}: {t.game.useLocalNote}
+                </p>
               </div>
             )}
             {game && !conflict && (
@@ -555,14 +592,16 @@ function Game({
         >
           <SaveCard side={snapSide(picked.locked && picked.comment ? picked.comment : variantLabel(members.find((m) => m.key === gameKey) ?? members[0]), picked, isCurrent(picked) ? null : here, marks, overview.deviceId)} />
           {picked.incomplete && <p className="muted">{t.saves.incompleteHint}</p>}
+          {/* What "设为当前" does, in the desktop's words: here, and beyond this device. */}
+          {game && !isCurrent(picked) && !picked.incomplete && <p>{t.saves.makeCurrentReach[data?.line ?? "shared"]}</p>}
+          {game && !isCurrent(picked) && (data?.tooNew ?? []).includes(picked.id) && <p className="muted">{t.saves.tooNew(picked.gameVersion ?? "?")}</p>}
+          {game && !isCurrent(picked) && note && <p className="muted">{note}</p>}
           {game && !isCurrent(picked) && !picked.incomplete && (
             <p className="hh-caption">
               <Icon name="shield" size={20} />
               {t.kit.keptFirst}
             </p>
           )}
-          {game && !isCurrent(picked) && (data?.tooNew ?? []).includes(picked.id) && <p className="muted">{t.saves.tooNew(picked.gameVersion ?? "?")}</p>}
-          {game && !isCurrent(picked) && note && <p className="muted">{note}</p>}
         </Dialog>
       )}
       {pickedElsewhere && (

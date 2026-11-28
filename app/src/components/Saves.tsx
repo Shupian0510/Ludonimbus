@@ -6,13 +6,59 @@
 // emulator, a device that keeps its own), each save compared with the one
 // here. One action per row: make it the current one, or take it here.
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, errorText, GameView, Overview, PlatformMark as Mark, SaveSource, SaveSources, SnapshotList, SnapshotMeta, SnapshotSummary, TrashedSnapshot, UnsentSave } from "../api";
+import { api, errorText, GameView, LineKind, Overview, PlatformMark as Mark, SaveSource, SaveSources, SnapshotList, SnapshotMeta, SnapshotSummary, TrashedSnapshot, UnsentSave } from "../api";
 import { bytes, dateTime, outcomeText, triggerLabel } from "../format";
 import { msg, useT } from "../i18n";
 import { cmpOf, Delta, DeviceChip, PlatformMark, PlayDelta, playedOf, SourceHead, When } from "./kit";
 import { ApplyDialog, membersOf } from "./SaveLibrary";
 import { sourceWhat, useTakeHere, versionOf } from "./SaveSources";
 import { Badge, Button, Empty, Hint, Icon, Menu, MenuItem, useUi } from "./ui";
+
+/**
+ * What "设为当前" does, in the words every place that does it uses: the saves
+ * here are replaced by `s` (who saved it, when), what that does beyond this
+ * device (`line`: it becomes the newest of the line the game follows here),
+ * the warnings that matter for this write, and that the saves here are kept
+ * first.
+ */
+export function MakeCurrentText({
+  game,
+  s,
+  line,
+  tooNew,
+}: {
+  game: { name: string; store?: GameView["store"]; xboxContainers?: boolean };
+  s: SnapshotSummary;
+  line: LineKind;
+  /** Saved on another platform by a newer game than the one here. */
+  tooNew: boolean;
+}) {
+  const t = useT();
+  const v = t.saves;
+  // Steam Cloud keeps this game's saves too, and will notice they changed.
+  const steamToo = !!game.store && game.store.mode !== "managed";
+  const warnings = [tooNew ? v.tooNew(s.gameVersion ?? "?") : null, game.xboxContainers ? v.xboxNote : null, steamToo ? t.steamCloud.restoreNote : null].filter(
+    (w): w is string => !!w,
+  );
+  return (
+    <>
+      <p>
+        {v.makeCurrentText(game.name, s.deviceName, dateTime(s.createdAt))}
+        {v.makeCurrentReach[line]}
+      </p>
+      {warnings.map((w) => (
+        <p key={w} className="caption warn">
+          <Icon name="warn" size={14} />
+          {w}
+        </p>
+      ))}
+      <p className="caption">
+        <Icon name="shield" size={14} />
+        {t.kit.keptFirst}
+      </p>
+    </>
+  );
+}
 
 /** Days a deleted save stays in 「最近删除」 (cloud::TRASH_DAYS). */
 const TRASH_DAYS = 30;
@@ -22,7 +68,7 @@ function daysLeft(d: TrashedSnapshot): number {
 }
 
 /** Kept beside the history: the saves a restore replaced, the losing side of a conflict. */
-const isSide = (s: SnapshotSummary) => s.side ?? (s.trigger === "pre-restore" || s.trigger === "conflict-keep");
+export const isSide = (s: SnapshotSummary) => s.side ?? (s.trigger === "pre-restore" || s.trigger === "conflict-keep");
 /** A save someone else exported, taken in here: beside the history as well, but nothing it replaced. Its device column says so. */
 const isShared = (s: SnapshotSummary) => s.trigger === "shared";
 
@@ -30,10 +76,14 @@ interface Row {
   s: SnapshotSummary;
 }
 
-/** The rows of the saves here shown first, and the ones folded away. */
-export function arrange(data: SnapshotList, cloudOnly: boolean): { top: Row[]; auto: Row[]; current: string | null } {
+/**
+ * The rows of the saves here shown first, and the ones folded away.
+ * `current`: the save the saves here are ({@link currentOf}); the one this
+ * device synced last comes first either way.
+ */
+export function arrange(data: SnapshotList, cloudOnly: boolean, localHash?: string | null): { top: Row[]; auto: Row[]; current: string | null } {
   const list = data.snapshots;
-  const current = cloudOnly ? null : (list.find((s) => s.id === data.lastSyncedId)?.id ?? null);
+  const current = cloudOnly ? null : (currentOf(data, localHash)?.id ?? null);
   const top: Row[] = [];
   const shown = new Set<string>();
   const add = (s: SnapshotSummary) => {
@@ -41,7 +91,7 @@ export function arrange(data: SnapshotList, cloudOnly: boolean): { top: Row[]; a
     shown.add(s.id);
     top.push({ s });
   };
-  const at = list.find((s) => s.id === current);
+  const at = list.find((s) => s.id === current) ?? (cloudOnly ? undefined : syncedOf(data));
   if (at) add(at);
   // The newest of each platform; the line's newest save is one of them.
   const platforms = new Set<string>();
@@ -79,10 +129,23 @@ export function useSnapshotList(key: string, stamp: unknown = 0, skip = false): 
   return { data, error, reload };
 }
 
-/** The save this device is at, else the newest one that isn't kept beside the history. */
-export function currentOf(data: SnapshotList | null): SnapshotSummary | null {
-  if (!data) return null;
-  return data.snapshots.find((s) => s.id === data.lastSyncedId) ?? data.snapshots.find((s) => !isSide(s)) ?? null;
+/**
+ * The save that is this device's saves as they are now: one whose content is
+ * what the latest scan found here (`localHash`, `StatusReport.localHash`) —
+ * the one this device synced last when that is it, else the newest such.
+ * `null` when the saves here are none of them (progress not uploaded yet, no
+ * saves here) or weren't looked at: then no save is "current" (as
+ * `sync::current_of`).
+ */
+export function currentOf(data: SnapshotList | null, localHash?: string | null): SnapshotSummary | null {
+  if (!data || !localHash) return null;
+  const same = data.snapshots.filter((s) => s.contentHash === localHash);
+  return same.find((s) => s.id === data.lastSyncedId) ?? [...same].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0] ?? null;
+}
+
+/** The save this device synced last, as far as the list has it: what it was at then, not necessarily now. */
+export function syncedOf(data: SnapshotList | null): SnapshotSummary | null {
+  return data?.snapshots.find((s) => s.id === data.lastSyncedId) ?? null;
 }
 
 /**
@@ -98,6 +161,7 @@ export function Saves({
   onChanged,
   onApplied,
   list,
+  localHash,
 }: {
   /** `xboxContainers`: its saves are written into the Xbox app's containers, which is experimental. */
   game: { key: string; name: string; store?: GameView["store"]; xboxContainers?: boolean };
@@ -112,6 +176,8 @@ export function Saves({
   onApplied?: (target: string) => Promise<void>;
   /** The list, when the page reads it already (the game page shows the current save at its top). */
   list?: SnapshotsState;
+  /** The content of the saves here as the last check found them (`StatusReport.localHash`): which save is "current". */
+  localHash?: string | null;
 }) {
   const ui = useUi();
   const t = useT();
@@ -137,7 +203,7 @@ export function Saves({
     }
   }, [game.key, ui]);
 
-  const { top, auto, current } = useMemo(() => (data ? arrange(data, !!cloudOnly) : { top: [], auto: [], current: null }), [data, cloudOnly]);
+  const { top, auto, current } = useMemo(() => (data ? arrange(data, !!cloudOnly, localHash) : { top: [], auto: [], current: null }), [data, cloudOnly, localHash]);
   const marks: Record<string, Mark> = useMemo(() => ({ ...(sources?.platforms ?? {}), ...(data?.platforms ?? {}) }), [data, sources]);
   // Also with one game in the library: the dialog offers the game's versions installed here that aren't added yet.
   const canSend = membersOf(overview).length > 1 || !cloudOnly;
@@ -175,35 +241,28 @@ export function Saves({
     }
   };
 
-  /** The one action that replaces the saves on this PC, so the one that asks first. */
+  /**
+   * The one action that replaces the saves on this PC, so the one that asks
+   * first: what it replaces them with, and what it does beyond this device
+   * (the save becomes the newest of the line the game follows here, so the
+   * devices on that line get it next; a line of this device's own reaches
+   * nobody else). Warnings that matter for the write are in the question.
+   */
   const makeCurrent = async ({ s }: Row) => {
-    const text = v.makeCurrentText(game.name, s.deviceName, dateTime(s.createdAt));
-    // Steam Cloud keeps this game's saves too, and will notice they changed.
-    const steamToo = !!game.store && game.store.mode !== "managed";
-    // Writing into the Xbox app's containers is experimental.
-    const note = steamToo ? t.steamCloud.restoreNote : game.xboxContainers ? v.xboxNote : null;
-    // Saved on another platform by a newer game than the one here.
-    const tooNewText = tooNew.includes(s.id) ? v.tooNew(s.gameVersion ?? "?") : null;
+    const line = data?.line ?? "shared";
     const ok = await ui.confirm({
       title: v.makeCurrentTitle,
-      text:
-        note || tooNewText ? (
-          <>
-            <p>{text}</p>
-            {tooNewText && <p className="muted">{tooNewText}</p>}
-            {note && <p className="muted">{note}</p>}
-          </>
-        ) : (
-          text
-        ),
+      text: <MakeCurrentText game={game} s={s} line={line} tooNew={tooNew.includes(s.id)} />,
       confirm: v.makeCurrent,
     });
     if (!ok) return;
     try {
       const o = await api.restore(game.key, s.id);
-      const done = o.kind === "pulled" || o.kind === "uploaded" || o.kind === "queued";
       const m = msg().saves;
-      ui.toast(done ? m.madeCurrent : outcomeText(o, game.name), done ? "ok" : "info", done ? { label: m.undo, run: undo } : undefined);
+      // Written here; the version that makes it the line's newest may still wait for the cloud.
+      if (o.kind === "queued") ui.toast(m.madeCurrentQueued(line !== "own"), "info", { label: m.undo, run: undo });
+      else if (o.kind === "pulled" || o.kind === "uploaded") ui.toast(m.madeCurrent, "ok", { label: m.undo, run: undo });
+      else ui.toast(outcomeText(o, game.name), "info");
       await onChanged();
     } catch (e) {
       ui.toast(errorText(e), "bad");
@@ -333,9 +392,10 @@ export function Saves({
     </div>
   );
 
-  // A save with the same content as the one this PC is at is that save.
-  const here = data.snapshots.find((s) => s.id === current);
-  const currentHash = here?.contentHash;
+  // A save with the same content as the saves here is that save. Deltas are
+  // measured from it, else from the save this device synced last.
+  const here = data.snapshots.find((s) => s.id === current) ?? (cloudOnly ? undefined : (syncedOf(data) ?? undefined));
+  const currentHash = current ? here?.contentHash : undefined;
   const row = ({ s }: Row) => {
     const isCurrent = s.id === current || (!!currentHash && s.contentHash === currentHash);
     const isHead = s.head ?? s.id === data.headId;
@@ -360,7 +420,7 @@ export function Saves({
         <DeviceChip name={s.deviceName} here={mine} />
         <span className="save-delta">
           {/* Newer than where this device is (another device played on): how much. */}
-          {!isCurrent && !cloudOnly && !isSide(s) && (
+          {!isCurrent && !cloudOnly && !isSide(s) && s.id !== here?.id && (
             <>
               <Delta cmp={cmpOf(s, here)} quiet />
               <PlayDelta secs={playedOf(s, here)} quiet />
@@ -439,7 +499,7 @@ export function Saves({
 
   /** A save of another source: how it compares with the one here, and taking it here. */
   const sourceRow = (src: SaveSource, s: SnapshotSummary) => {
-    const same = !!here && s.contentHash === here.contentHash;
+    const same = !!currentHash && s.contentHash === currentHash;
     const named = s.locked && !!s.comment;
     const version = versionOf(s);
     const never = src.take.kind === "never" ? src.take.reason : null;

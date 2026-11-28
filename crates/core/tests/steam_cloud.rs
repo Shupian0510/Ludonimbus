@@ -14,7 +14,7 @@ use ludonimbus_core::localapi::plugin::AppReport;
 use ludonimbus_core::snapshot::{self, SnapshotSummary, Trigger};
 use ludonimbus_core::steam::{self, WrapperHealth};
 use ludonimbus_core::steamcloud::{self, Polled, State, SteamHands};
-use ludonimbus_core::sync::{self, Ctx, Outcome, Resolution};
+use ludonimbus_core::sync::{self, Ctx, Outcome, Resolution, Skip};
 use ludonimbus_core::{state, vdf};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -599,14 +599,15 @@ fn backup_only(root: &Path) {
     assert!(state::game(KEY).conflict.is_none());
     assert_eq!((b.steam.read_save("slot1.sav").as_deref(), b.steam.read_save("slot2.sav").as_deref()), (Some("b1"), Some("b2")));
 
-    // A has older saves than the cloud: left as they are, nothing fetched.
+    // A has older saves than the cloud: left as they are, nothing fetched,
+    // and said as such (not "up to date").
     store.take();
-    assert!(matches!(a.sync(), Outcome::UpToDate));
+    assert!(matches!(a.sync(), Outcome::Skipped { why: Skip::SteamCloud, ref cloud } if cloud.id == from_b));
     assert!(store.take().iter().all(|r| !r.starts_with("download ")));
     assert_eq!(a.steam.read_save("slot1.sav").as_deref(), Some("a1"));
     assert_eq!(a.steam.read_save("slot2.sav"), None);
     // Until the user asks for the cloud's.
-    assert!(matches!(a.sync_with(Resolution::UseCloud), Outcome::Pulled { ref id, .. } if *id == from_b));
+    assert!(matches!(a.sync_with(Resolution::UseCloud(None)), Outcome::Pulled { ref id, .. } if *id == from_b));
     assert_eq!((a.steam.read_save("slot1.sav").as_deref(), a.steam.read_save("slot2.sav").as_deref()), (Some("b1"), Some("b2")));
 
     // B plays on; Steam Cloud brings the same saves to A, which then counts
@@ -624,7 +625,7 @@ fn backup_only(root: &Path) {
     // C has no saves yet: nothing is written into Steam's folder either.
     let c = Device::new(root, &store, "C");
     c.add();
-    assert!(matches!(c.sync(), Outcome::NothingToSave));
+    assert!(matches!(c.sync(), Outcome::Skipped { why: Skip::SteamCloud, .. }));
     assert!(!c.steam.userdata().join(APPID.to_string()).exists());
 }
 
@@ -683,7 +684,7 @@ fn taking_over(root: &Path, runner: &Path) {
     u.add();
     u.steam.save("slot1.sav", "u1");
     let from_u = uploaded(u.sync());
-    assert!(matches!(t.sync(), Outcome::UpToDate));
+    assert!(matches!(t.sync(), Outcome::Skipped { why: Skip::NotByItself, ref cloud } if cloud.id == from_u));
     assert_eq!(t.steam.read_save("slot1.sav").as_deref(), Some("t1"));
     assert!(matches!(t.sync_as(Trigger::PreLaunch), Outcome::Pulled { ref id, .. } if *id == from_u));
     assert_eq!(t.steam.read_save("slot1.sav").as_deref(), Some("u1"));
@@ -693,7 +694,7 @@ fn taking_over(root: &Path, runner: &Path) {
     t.steam.set_shared("");
     u.steam.save("slot1.sav", "u2");
     uploaded(u.sync());
-    assert!(matches!(t.sync(), Outcome::UpToDate));
+    assert!(matches!(t.sync(), Outcome::Skipped { why: Skip::SteamCloud, .. }));
     assert_eq!(t.steam.read_save("slot1.sav").as_deref(), Some("u1"));
     assert_eq!(t.mode(), StoreMode::Backup);
     assert_eq!(t.steam.launch_options().as_deref(), Some(wrapped.as_str()));

@@ -55,6 +55,10 @@ pub struct Compare {
     pub convert: String,
     /// What else to know before choosing, one line each.
     pub notes: Vec<String>,
+    /// Both saves changed (a conflict): neither is offered, no answer is
+    /// stressed, and the newer of the two (`Side::newer`) shows only by its
+    /// badge.
+    pub conflict: bool,
 }
 
 /// One of the two saves of a [`Compare`].
@@ -330,7 +334,13 @@ mod tests {
             .button("cloud", "Use cloud", "a")
             .detail("kept first")
             .button("cancel", "Don't start", "b")
-            .compare(Compare { there: side("Cloud", true), here: Some(side("This PC", false)), convert: String::new(), notes: vec!["note".into()] });
+            .compare(Compare {
+                there: side("Cloud", true),
+                here: Some(side("This PC", false)),
+                convert: String::new(),
+                notes: vec!["note".into()],
+                conflict: true,
+            });
         assert_eq!(req.cancel_id(), Some("cancel"));
         assert_eq!((req.buttons[0].detail.as_str(), req.buttons[1].detail.as_str()), ("kept first", ""));
         assert!(req.text_with_details().starts_with("Both changed\n\n") && req.text_with_details().contains("kept first"));

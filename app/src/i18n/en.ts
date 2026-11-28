@@ -54,6 +54,16 @@ export const format: typeof Zh.format = {
     nothingToSave: (name) => `${name ? `${name}: ` : ""}no save files found`,
     noCloud: "No cloud connected yet",
     offline: (message) => `The cloud can't be reached right now: ${message}`,
+    skipped: (name, why) => `${name ? `${name}: ` : ""}newer saves in the cloud weren't written here: ${why}`,
+    changed: (name) =>
+      `${name ? `${name}: ` : ""}the saves changed after you chose (another device just uploaded, or the saves here changed), so nothing was written. Look at the two again and choose`,
+  },
+  skip: {
+    steamCloud: "Steam Cloud keeps this game's saves; Ludonimbus only backs them up",
+    xboxContainers: "writing into the Xbox version is experimental, so take them yourself",
+    tooNew: (version) => `they were saved by version ${version} of the game, newer than here`,
+    notByItself: "a game that doesn't start through Steam gets them when you take them",
+    savesMissing: "the saves here are missing; take them back yourself",
   },
   health: {
     ok: "Syncs automatically when started from Steam",
@@ -482,7 +492,17 @@ export const saves: typeof Zh.saves = {
   replaced: "Replaced",
   makeCurrent: "Make current",
   makeCurrentTitle: "Make this the current save?",
-  makeCurrentText: (name, device, at) => `The saves of ${name} on this device are replaced by the ones ${device} saved at ${at}; the ones here are kept first.`,
+  makeCurrentText: (name, device, at) => `The saves of ${name} on this device are replaced by the ones ${device} saved at ${at}.`,
+  // Each follows makeCurrentText in the same paragraph: the leading space is the gap after its full stop.
+  makeCurrentReach: {
+    shared: " They also become the shared progress: the other devices that share these saves get them next.",
+    own: " This device keeps its own saves; other devices aren't affected.",
+    follow: " They also become the newest progress of this save line: the devices that follow it get them next.",
+  },
+  madeCurrentQueued: (shared) =>
+    shared
+      ? "Made current on this device. The cloud can't be reached right now; they become the shared progress once it can"
+      : "Made current on this device. The cloud can't be reached right now; they're uploaded later",
   xboxNote: "Writing into the Xbox version is experimental (the Xbox app's own cloud sync may put its saves back); the saves here are kept first.",
   tooNew: (version) => `This save was made by version ${version} of the game, newer than here. An older game can't read a newer save: update the game here to ${version} first.`,
   madeCurrent: "Now the current save",
@@ -925,6 +945,8 @@ export const game: typeof Zh.game = {
   localSide: "This device",
   useCloud: "Use cloud saves",
   useLocal: "Use this PC's saves",
+  useCloudNote: "This PC's saves are kept first; you can undo it",
+  useLocalNote: "The cloud's stays under Saves; you can make it current again",
   lastError: (e) => `The last sync failed: ${e}`,
   pending: (n) => `${n} ${plural(n, "version is", "versions are")} waiting to upload (uploaded once the cloud is reachable again).`,
   steamTitle: "Steam auto-sync",
@@ -1281,6 +1303,8 @@ export const policy: typeof Zh.policy = {
   ownLineTitle: "From now on this device keeps its saves on a line of its own instead of sharing them; the cloud's progress stays as it is",
   taken: (name) => `Got the saves of ${name} from the cloud`,
   kept: (name) => `${name}: kept this PC's saves`,
+  keptQueued: (name) => `${name}: kept this PC's saves; the cloud can't be reached right now, they're uploaded later`,
+  same: (name) => `${name}: the saves here are already the cloud's`,
   separate: (name) => `${name}: this device keeps its own saves from now on`,
   allDone: "All done",
   syncAll: "Upload this PC's progress",
@@ -1333,6 +1357,9 @@ export const kit: typeof Zh.kit = {
   days: (n) => `${n} ${plural(n, "day", "days")}`,
   newer: "Newer",
   noSaves: "No saves yet",
+  noSavesHere: "No saves here",
+  notUploaded: "Not uploaded",
+  lastSynced: "Last synced",
   playtime: "Playtime when it was saved",
   size: (files, size) => `${files} ${plural(files, "file", "files")}, ${size}`,
   lastSync: "Last synced",

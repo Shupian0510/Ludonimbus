@@ -280,14 +280,20 @@ export interface Side {
   files?: number | null;
   /** The newer one: stressed. */
   newer?: boolean;
+  /** Both sides weigh the same (a conflict): the newer one shows only by its badge, the card isn't stressed. */
+  plain?: boolean;
   /** A small tag at the top right ("这里"). */
   tag?: ReactNode;
-  /** The tag in a state colour ("当前" in green). */
-  tagTone?: "ok";
+  /** The tag in a state colour ("当前" in green, "未上传" in blue). */
+  tagTone?: "ok" | "info";
   /** Shown when there is no save ("还没有存档"). */
   empty?: boolean;
+  /** What to say when there is no save, when not "还没有存档". */
+  emptyText?: string;
   /** Its action (a button under the facts). */
   action?: ReactNode;
+  /** What its action does besides its name: one line with a shield, under the action. */
+  note?: ReactNode;
 }
 
 /** A save as a card: where, when (large), which device, how far played, how big. */
@@ -295,7 +301,7 @@ export function SaveCard({ side }: { side: Side }) {
   const t = useT();
   const k = t.kit;
   return (
-    <div className={`savecard${side.newer ? " newer" : ""}${side.empty ? " empty" : ""}`}>
+    <div className={`savecard${side.newer && !side.plain ? " newer" : ""}${side.empty ? " empty" : ""}`}>
       <div className="savecard-head">
         <PlatformMark mark={side.mark} label={side.name} size={20} strong />
         {side.newer ? (
@@ -308,7 +314,7 @@ export function SaveCard({ side }: { side: Side }) {
         )}
       </div>
       {side.empty ? (
-        <div className="savecard-when muted">{k.noSaves}</div>
+        <div className="savecard-when muted">{side.emptyText ?? k.noSaves}</div>
       ) : (
         <>
           {side.at && (
@@ -334,6 +340,12 @@ export function SaveCard({ side }: { side: Side }) {
         </>
       )}
       {side.action && <div className="savecard-action">{side.action}</div>}
+      {side.note && (
+        <p className="savecard-note">
+          <Icon name="shield" size={13} />
+          {side.note}
+        </p>
+      )}
     </div>
   );
 }

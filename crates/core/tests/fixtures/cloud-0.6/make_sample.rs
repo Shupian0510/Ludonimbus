@@ -140,7 +140,7 @@ fn make_sample() {
     {
         let ctx = Ctx::load().unwrap();
         let game = ctx.game("test-game").unwrap();
-        pulled(sync::sync(&ctx, &game, Resolution::UseCloud, Trigger::Manual).unwrap());
+        pulled(sync::sync(&ctx, &game, Resolution::UseCloud(None), Trigger::Manual).unwrap());
     }
 
     // Unsynced changes, then back to the first version: a pre-restore copy

@@ -76,7 +76,7 @@ pub use publish::{drop_pending, flush_pending, upload_pending};
 pub use queue::{pending_keys, pending_metas, pending_zips, queue_files, queue_files_carrying, queued_bases, Foreign};
 pub use run::{check, pulls_by_itself, sync, sync_with, upload};
 pub(crate) use savelines::{flush_queue, start_over};
-pub use savelines::{lines, other_saves, take_from, use_line, LineChoice, LineInfo, LineMember, OtherSave};
+pub use savelines::{line_kind, lines, other_saves, take_from, use_line, LineChoice, LineInfo, LineKind, LineMember, OtherSave};
 pub use versions::{
     apply_external, backup_now, delete_snapshot, deleted_snapshots, export_snapshot, purge_deleted, restore, restore_deleted, set_snapshot_flags, undo,
     undoable, CopyOf,
@@ -204,7 +204,17 @@ pub struct StatusReport {
     pub message: Option<String>,
     pub local_files: usize,
     pub local_size: u64,
+    /// The content of the saves here as the line compares them: what a
+    /// choice the user makes from this report carries ([`Seen::local`]).
     pub local_hash: Option<String>,
+    /// When the newest save file here was written; `None` without saves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub local_at: Option<DateTime<Utc>>,
+    /// The cloud's version the comparison is about ([`offered`]): the one
+    /// 「取回」 takes, the one a conflict sets against the saves here, else
+    /// the line's newest. What the app shows as the cloud's side, and what
+    /// a choice made from it carries ([`Seen::cloud`]).
     pub head: Option<SnapshotSummary>,
     pub snapshot_count: usize,
     pub last_synced_id: Option<String>,
@@ -224,17 +234,80 @@ pub struct StatusReport {
     pub incomplete: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What the user saw when they chose between the saves here and the
+/// cloud's (a conflict card, 「取回」, the question before launch): the
+/// cloud's version they were shown ([`StatusReport::head`], or the one an
+/// [`Outcome::Conflict`] names) and the content of the saves here then
+/// ([`StatusReport::local_hash`]). A choice that carries it is done only
+/// while both still hold; otherwise nothing is written and the sync says
+/// so ([`Outcome::Changed`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Seen {
+    /// The id of the cloud's version shown.
+    pub cloud: String,
+    /// The content hash of the saves here when they were compared.
+    pub local: String,
+}
+
+/// What a sync does when the saves here and the cloud's differ.
+///
+/// A side the user picked carries what they saw (`Some(seen)`, [`Seen`]):
+/// the cloud's version they were shown is the one taken, and only while it
+/// is still the one the comparison is about and the saves here are as they
+/// were. `None` is a choice made without that (the command line, Steam
+/// plugins older than local API 7): the cloud's side is the version the
+/// conflict noted while it still is a newest version, else the newest one
+/// whose saves differ from the ones here.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Resolution {
+    /// Nobody chose: what the line says, and what the game allows by
+    /// itself (`run`).
     Auto,
-    UseLocal,
-    /// The newest version in the cloud.
-    UseCloud,
+    /// The saves here become the newest version.
+    UseLocal(Option<Seen>),
+    /// The saves here are replaced by the cloud's version.
+    UseCloud(Option<Seen>),
+}
+
+impl Resolution {
+    /// What the user saw, for a side picked with it.
+    pub fn seen(&self) -> Option<&Seen> {
+        match self {
+            Resolution::UseLocal(s) | Resolution::UseCloud(s) => s.as_ref(),
+            Resolution::Auto => None,
+        }
+    }
+}
+
+/// Why a sync nobody chose left a newer version in the cloud instead of
+/// writing it into the saves here ([`Outcome::Skipped`]). The user can
+/// still take it; the app says first what this reason means for it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Skip {
+    /// Steam Cloud keeps this game's saves ([`GameEntry::backup_only`]):
+    /// Steam brings the progress, Ludonimbus keeps the history.
+    SteamCloud,
+    /// It would go into the Xbox app's containers, which is experimental
+    /// and done only when the user says so.
+    XboxContainers,
+    /// It was saved on another platform by a newer game than the one here
+    /// ([`too_new`]): `version`, that game's version.
+    TooNew { version: String },
+    /// The game doesn't start through Steam, or the sync ran in the
+    /// background: newer saves are written only when the user takes them
+    /// (docs/plan-positioning.md, section 2).
+    NotByItself,
+    /// Every save here is gone: they are written back only when the user
+    /// takes them, or before the game starts through Steam.
+    SavesMissing,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Outcome {
+    /// The saves here are what the line has: nothing to do.
     UpToDate,
     Uploaded {
         id: String,
@@ -244,6 +317,7 @@ pub enum Outcome {
         id: String,
         reason: String,
     },
+    /// The saves here were replaced by version `id`.
     Pulled {
         id: String,
         device: String,
@@ -252,7 +326,27 @@ pub enum Outcome {
     Conflict {
         local_files: usize,
         local_size: u64,
+        /// The content of the saves here, for the choice ([`Seen::local`]).
+        local_hash: String,
+        /// When the newest save file here was written.
+        local_at: Option<DateTime<Utc>>,
+        /// The cloud's side of the choice ([`Seen::cloud`]).
         cloud: SnapshotSummary,
+    },
+    /// A newer version stayed in the cloud and nothing was written here,
+    /// because of `why`; `cloud` is that version.
+    Skipped {
+        why: Skip,
+        cloud: SnapshotSummary,
+    },
+    /// What the user chose from is no longer so ([`Seen`]): the cloud's
+    /// version they were shown isn't the one the comparison is about any
+    /// more (another device uploaded since), or the saves here changed
+    /// (`local`). Nothing was written; the user looks again and chooses
+    /// again. `cloud`: the cloud's side as it is now.
+    Changed {
+        cloud: Option<SnapshotSummary>,
+        local: bool,
     },
     NothingToSave,
     NoCloud,
@@ -264,10 +358,34 @@ pub enum Outcome {
 impl Outcome {
     /// Nothing is left for a later sync to do: the cloud has the saves, or
     /// the user is asked (a conflict). Not so for a version that waits in
-    /// the queue, or a cloud that wasn't reached.
+    /// the queue, a cloud that wasn't reached, or a choice that was turned
+    /// back because things changed (what changed may be saves played here
+    /// that a sync still has to upload).
     pub fn is_final(&self) -> bool {
-        !matches!(self, Outcome::Queued { .. } | Outcome::Offline { .. })
+        !matches!(self, Outcome::Queued { .. } | Outcome::Offline { .. } | Outcome::Changed { .. })
     }
+}
+
+/// The cloud's version a comparison of the saves here (content `local_hash`)
+/// with the line is about, `action` being what [`decide::decide`] said: the
+/// one a pull takes, the one a conflict sets against the saves here (the
+/// newest head whose saves differ from them), else the line's newest. A
+/// version marked as missing a pack is never it ([`LineView::usable`]).
+pub(crate) fn offered(action: &Action, view: &LineView, local_hash: &str) -> Option<String> {
+    let usable = view.usable();
+    match action {
+        Action::Pull { id } | Action::Adopt { id } => Some(id.clone()),
+        Action::Conflict { .. } => queue::other_side(&usable, local_hash),
+        _ => usable.head_entries().last().map(|h| h.id.clone()),
+    }
+}
+
+/// Version `id` of `view` as the app lists it; a newest version when it is
+/// one of the line's usable heads.
+pub(crate) fn summary_of(view: &LineView, id: &str) -> Option<SnapshotSummary> {
+    let entry = view.get(id)?;
+    let head = view.usable().head_entries().any(|h| h.id == id);
+    Some(SnapshotSummary::of(entry, head))
 }
 
 /// The newest version in a list of a game's versions: the one its save line
@@ -279,6 +397,18 @@ pub fn mainline_head(list: &[SnapshotSummary]) -> Option<SnapshotSummary> {
         return Some(head.clone());
     }
     list.iter().filter(|s| !s.side && s.trigger.is_mainline()).max_by(|a, b| a.created_at.cmp(&b.created_at).then(a.id.cmp(&b.id))).cloned()
+}
+
+/// The version that is this device's saves as they are now: one whose
+/// content is what the latest scan found here (`local_hash`,
+/// [`StatusReport::local_hash`]). The one this device synced last when that
+/// is it, else the newest such. `None` when the saves here are none of them
+/// (progress not uploaded yet, no saves here) or weren't scanned: then no
+/// version is "current", whatever this device synced last.
+pub fn current_of<'a>(list: &'a [SnapshotSummary], local_hash: Option<&str>, last_synced: Option<&str>) -> Option<&'a SnapshotSummary> {
+    let hash = local_hash?;
+    let same = |s: &&SnapshotSummary| s.content_hash == hash;
+    list.iter().filter(same).find(|s| Some(s.id.as_str()) == last_synced).or_else(|| list.iter().filter(same).max_by(|a, b| a.created_at.cmp(&b.created_at)))
 }
 
 fn log(msg: impl AsRef<str>) {

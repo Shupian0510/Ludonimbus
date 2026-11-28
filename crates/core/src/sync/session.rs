@@ -260,7 +260,7 @@ impl<'a> Session<'a> {
             self.protect(local, Trigger::ConflictKeep)?;
         }
         // The one the user is shown against the saves here: when those are
-        // one side of a fork already, the other side.
+        // one side of a fork already, the other side (as `check` shows it).
         let newest = candidates
             .iter()
             .rev()
@@ -280,6 +280,12 @@ impl<'a> Session<'a> {
             });
         })?;
         log(format!("{}: conflict with {} from {}", self.key(), newest.id, newest.device_name));
-        Ok(Outcome::Conflict { local_files: local.files.len(), local_size: local.total_size, cloud: newest })
+        Ok(Outcome::Conflict {
+            local_files: local.files.len(),
+            local_size: local.total_size,
+            local_hash: local.hash.clone(),
+            local_at: local.modified(),
+            cloud: newest,
+        })
     }
 }

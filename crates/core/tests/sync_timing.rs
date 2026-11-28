@@ -357,7 +357,7 @@ fn a_fork_after_playing(store: &Slow, a: &Device, b: &Device) {
     // The next launch asks again, and B keeps its own: one newest version,
     // and A's stays in the history.
     assert!(matches!(run(store, Trigger::PreLaunch), Outcome::Conflict { .. }));
-    let settled = uploaded(sync_as(store, Resolution::UseLocal, Trigger::Manual));
+    let settled = uploaded(sync_as(store, Resolution::UseLocal(None), Trigger::Manual));
     let list = versions(store);
     assert_eq!(list.iter().filter(|s| s.head).map(|s| s.id.clone()).collect::<Vec<_>>(), vec![settled]);
     assert!(list.iter().any(|s| s.id == v3));

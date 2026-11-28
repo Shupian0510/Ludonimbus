@@ -39,6 +39,7 @@ import type {
   SaveSources,
   SaveTitle,
   ScreenshotReport,
+  Seen,
   Settings,
   SettingsPatch,
   SgdbGame,
@@ -88,6 +89,7 @@ export type {
   Health,
   JoinSuggestion,
   LaunchInfo,
+  LineKind,
   LineMember,
   LocalFile,
   MigrateProgress,
@@ -116,8 +118,10 @@ export type {
   SaveTitle,
   ScreenshotMode,
   ScreenshotReport,
+  Seen,
   Settings,
   SgdbGame,
+  Skip,
   SgdbImage,
   ShortcutView,
   Shot,
@@ -166,6 +170,15 @@ export type ArtKind = keyof ArtView;
 export type WebDavConfig = Extract<CloudConfig, { kind: "webDav" }>;
 export type S3Config = Extract<CloudConfig, { kind: "s3" }>;
 
+/**
+ * What the user sees on a card made from `check` (the cloud's side and the
+ * saves here), for a choice made from it: the sync does it only while that
+ * still holds. `null` when the check doesn't say both.
+ */
+export function seenOf(check?: StatusReport | null): Seen | null {
+  return check?.head && check.localHash ? { cloud: check.head.id, local: check.localHash } : null;
+}
+
 /** A game's playtime per platform, when it was played on more than one: `[name, seconds]`. */
 export function playtimePlatforms(p: PlaytimeSummary): Array<[string, number]> {
   const list = (p.platforms ?? []).filter((x) => x.secs > 0);
@@ -177,8 +190,9 @@ export const api = {
   /** Pause syncing on this device, or go on (ludonimbus_core::pause). */
   setSyncPaused: (paused: boolean) => invoke<Pause | null>("set_sync_paused", { paused }),
   check: (key: string) => invoke<StatusReport>("check_game", { key }),
-  sync: (key: string, resolution: "auto" | "local" | "cloud" = "auto") =>
-    invoke<Outcome>("sync_game", { key, resolution }),
+  /** A side the user picked ("local", "cloud") carries what they saw ({@link seenOf}): done only while that holds, else the outcome is "changed". */
+  sync: (key: string, resolution: "auto" | "local" | "cloud" = "auto", seen: Seen | null = null) =>
+    invoke<Outcome>("sync_game", { key, resolution, seen }),
   backup: (key: string, comment: string) => invoke<Outcome>("backup_game", { key, comment }),
   lines: (key: string) => invoke<SaveLine[]>("game_lines", { key }),
   lineMembers: (key: string) => invoke<LineList>("game_line_members", { key }),

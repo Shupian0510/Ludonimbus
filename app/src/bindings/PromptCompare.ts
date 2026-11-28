@@ -18,4 +18,10 @@ convert: string,
 /**
  * What else to know before choosing, one line each.
  */
-notes: Array<string>, };
+notes: Array<string>, 
+/**
+ * Both saves changed (a conflict): neither is offered, no answer is
+ * stressed, and the newer of the two (`Side::newer`) shows only by its
+ * badge.
+ */
+conflict: boolean, };
