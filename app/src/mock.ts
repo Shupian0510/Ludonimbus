@@ -870,14 +870,8 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       if (mockScene === "game-detail-pending" && key === "zelda-oot-longshot")
         return delay<StatusReport>({ ...checks[key], status: "offline", message: L("云端暂时无法访问：网络连接超时", "The cloud can't be reached right now: connection timed out") }, 400);
       return delay(checks[key], 400);
-    case "sync_game": {
-      // The cloud's version shown is taken; this device's is uploaded; a plain sync uploads.
-      const seen = args.seen as { cloud: string } | null;
-      const head = (snapshots[key] ?? []).find((s) => s.id === seen?.cloud);
-      if (args.resolution === "cloud" && head) return delay<Outcome>({ kind: "pulled", id: head.id, device: head.deviceName, createdAt: head.createdAt }, 700);
-      return delay<Outcome>({ kind: "uploaded", id: "01NEW" }, 700);
-    }
-    case "backup_game":
+    case "sync_game":
+    case "backup_game": {
       if (guideScene && checks[key]) {
         const c = checks[key];
         // The guide's first backup is in the cloud now; a second device took the cloud's saves.
@@ -886,7 +880,12 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
         checks[key] = report(key, "synced", head?.fileCount ?? c.localFiles, head?.totalSize ?? c.localSize);
         if (cmd === "sync_game" && secondDeviceScene) return delay<Outcome>({ kind: "pulled", id: head?.id ?? "01NEW", device: "LAPTOP", createdAt: head?.createdAt ?? ago(0) }, 500);
       }
+      // A side picked: the cloud's version shown is taken. Otherwise what changed here is uploaded.
+      const seen = args.seen as { cloud: string } | null | undefined;
+      const shown = (snapshots[key] ?? []).find((s) => s.id === seen?.cloud);
+      if (cmd === "sync_game" && args.resolution === "cloud" && shown) return delay<Outcome>({ kind: "pulled", id: shown.id, device: shown.deviceName, createdAt: shown.createdAt }, 700);
       return delay<Outcome>({ kind: "uploaded", id: "01NEW" }, 700);
+    }
     case "upload_game":
       return delay<UploadResult>({ outcome: { kind: "upToDate" }, check: checks[key] }, 300);
     case "share_offer": {
