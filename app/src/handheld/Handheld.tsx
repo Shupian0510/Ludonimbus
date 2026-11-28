@@ -350,7 +350,7 @@ function Game({
           ) : isSide(s) && s.trigger !== "shared" ? (
             <Badge tone="muted">{t.saves.replaced}</Badge>
           ) : (
-            game && <Delta cmp={cmpOf(s, here)} quiet />
+            game && s.id !== here?.id && <Delta cmp={cmpOf(s, here)} quiet />
           )}
         </span>
         <span className="muted hh-save-size">{bytes(s.totalSize)}</span>
@@ -447,7 +447,10 @@ function Game({
                     }}
                   />
                 )}
+                {/* What matters for writing the cloud's saves here, said before the choice. */}
                 {game.xboxContainers && <p className="muted">{t.saves.xboxNote}</p>}
+                {check?.tooNew && <p className="muted">{t.saves.tooNew(check.tooNew)}</p>}
+                {game.store && game.store.mode !== "managed" && <p className="muted">{t.steamCloud.restoreNote}</p>}
                 <div className="hh-row">
                   <button data-nav data-autofocus onClick={() => sync("cloud")} disabled={busy || game.running || !check?.head}>
                     {h.useCloud}
