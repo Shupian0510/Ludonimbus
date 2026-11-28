@@ -7,7 +7,7 @@ import { AchievementItem, achievementsApi, AchievementSettings, AchievementsView
 import { msg, useT } from "../i18n";
 import { DeviceChip, PlatformMark, Stat, When } from "./kit";
 import { useTauriEvent } from "../useTauriEvent";
-import { Badge, Button, Hint, Icon, Spinner, Toggle, useUi } from "./ui";
+import { Badge, Button, focusAnchor, Hint, Icon, Skeleton, Spinner, Toggle, useUi } from "./ui";
 
 const RA_KEYS_URL = "https://retroachievements.org/settings";
 
@@ -54,7 +54,7 @@ export function GameAchievements({ gameKey }: { gameKey: string }) {
     };
   }, [gameKey, wantGameIcon]);
 
-  if (!view) return <Spinner />;
+  if (!view) return <Skeleton count={4} />;
   if (!view.source) return <LinkSource gameKey={gameKey} onLinked={setView} />;
 
   const pct = Math.floor((100 * view.unlocked) / Math.max(1, view.total));
@@ -72,7 +72,8 @@ export function GameAchievements({ gameKey }: { gameKey: string }) {
     }
   };
   const unlink = async () => {
-    const ok = await ui.confirm({ title: a.unlink, text: a.unlinkConfirm, confirm: a.unlink, danger: true });
+    // Linking again finds the same achievements: asked at the button.
+    const ok = await ui.confirm({ title: a.unlink, text: a.unlinkConfirm, confirm: a.unlink, danger: true, anchor: focusAnchor() });
     if (!ok) return;
     await achievementsApi.unlink(gameKey);
     ui.toast(msg().achievements.unlinked);

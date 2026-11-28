@@ -5,7 +5,7 @@ import { Messages, msg, useI18n, useT } from "../i18n";
 import { BAIDU_AUTHORIZATIONS_URL, docsUrl } from "../links";
 import { scene, sceneIs } from "../scene";
 import { useTauriEvent } from "../useTauriEvent";
-import { Button, Hint, Menu, PathChoice, PathField, Toggle, useUi } from "./ui";
+import { Button, Hint, Menu, PathChoice, PathField, ProgressBar, Toggle, useUi } from "./ui";
 
 type Preset<T> = { label: string; apply: (c: T) => T; hint: string };
 
@@ -487,9 +487,7 @@ export function MigrateBanner({ settings, done }: { settings: Settings; done: (m
         </span>
         {running && (
           <div className="update-progress">
-            <div className="bar">
-              <span style={{ width: `${pct}%` }} />
-            </div>
+            <ProgressBar value={progress && progress.total > 0 ? pct / 100 : null} />
             <span className="muted small">
               {progress && progress.total > 0 ? mg.progress(Math.min(progress.done + 1, progress.total), progress.total, progress.game) : t.steamPlugin.preparing}
             </span>
@@ -776,9 +774,7 @@ export function QuarkOption({ settings, done }: { settings: Settings; done: (msg
       </div>
       {stage === "download" && (
         <div className="update-progress">
-          <div className="bar">
-            <span style={{ width: `${pct || 3}%` }} />
-          </div>
+          <ProgressBar value={pct ? pct / 100 : null} />
           <span className="muted small">
             {progress && progress.total > 0 ? q.downloading(pct, bytes(progress.done), bytes(progress.total)) : q.preparing}
           </span>

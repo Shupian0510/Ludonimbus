@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { api, DeviceInfo, errorText, Overview } from "../api";
 import { useT } from "../i18n";
 import { kindOf, learnDeviceKinds, Pill, Stat, When } from "./kit";
-import { Empty, Hint, Icon, Spinner } from "./ui";
+import { Alert, Empty, Hint, Icon, Skeleton } from "./ui";
 
 /** The system a device record names ("windows x86_64", "linux x86_64", "switch"). */
 function osName(os: string): string {
@@ -45,11 +45,9 @@ export function Devices({ overview }: { overview: Overview | null }) {
       {overview?.cloud.kind === "none" ? (
         <Empty icon="cloud" title={t.devices.noCloud} />
       ) : error ? (
-        <div className="banner banner-bad">{error}</div>
+        <Alert tone="bad">{error}</Alert>
       ) : !devices ? (
-        <div className="center pad">
-          <Spinner />
-        </div>
+        <Skeleton count={3} />
       ) : (
         <div className="device-list">
           {devices.map((d) => {

@@ -24,7 +24,7 @@ import { useTauriEvent } from "../useTauriEvent";
 import { duration } from "./SpeedTest";
 import { withSteamClosed } from "./steamAction";
 import { DeviceChip, Stat, When } from "./kit";
-import { Badge, Button, Hint, Icon, Modal, Spinner, useUi } from "./ui";
+import { Badge, Button, Hint, Icon, Modal, ProgressBar, Spinner, useUi } from "./ui";
 
 const startJob = (kind: BackupJob["kind"], target: string | null = null): BackupJob => ({
   kind,
@@ -462,9 +462,7 @@ function JobProgress({ job, onStop }: { job: BackupJob; onStop: () => void }) {
           {c.stop}
         </Button>
       </div>
-      <div className="bar">
-        <span style={{ width: `${pct}%` }} />
-      </div>
+      <ProgressBar value={job.total > 0 ? pct / 100 : null} />
       {withBytes && job.total > 0 && (
         <div className="muted small">
           {job.kind === "backup" ? c.read(bytes(job.done), bytes(job.total)) : c.got(bytes(job.done), bytes(job.total))}
