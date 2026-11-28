@@ -672,6 +672,7 @@ const steamCloudApps: SteamCloudApp[] = [
 
 /** "Back up Steam games installed from now on" (Settings). */
 let mockSteamAuto = false;
+let mockAutostart = true;
 
 /** Emulators on this PC that keep saves by game (no logos in the preview: they come from the programs). */
 const mockEmulators: EmulatorHere[] = [
@@ -1141,6 +1142,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
         waitForUpload: false,
         cloudNewerNotifications: true,
         steamAutoBackup: mockSteamAuto,
+        autostart: mockAutostart,
       };
       if (mockScene && mockScene !== "settings-cloud-migrate") s.previousCloud = null;
       if (noCloudScene) s.cloud = { kind: "none" };
@@ -1611,8 +1613,9 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     case "relocate_auto":
       return delay(key === "starfield" ? null : "C:\\Users\\me\\Desktop\\Switch\\fefw-recomp-0.2.8\\fefw.exe");
     case "save_settings": {
-      const patch = args.patch as { steamAutoBackup?: boolean };
+      const patch = args.patch as { steamAutoBackup?: boolean; autostart?: boolean };
       if (patch.steamAutoBackup !== undefined) mockSteamAuto = patch.steamAutoBackup;
+      if (patch.autostart !== undefined) mockAutostart = patch.autostart;
       return delay(undefined);
     }
     case "update_game": {

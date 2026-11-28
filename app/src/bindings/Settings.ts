@@ -44,4 +44,9 @@ cloudNewerNotifications: boolean,
 /**
  * Games Steam installs from now on are backed up by themselves.
  */
-steamAutoBackup: boolean, };
+steamAutoBackup: boolean, 
+/**
+ * Ludonimbus starts with the computer, in the tray; `null` where it
+ * can't (the Flatpak), and the switch is hidden.
+ */
+autostart: boolean | null, };

@@ -81,10 +81,12 @@ impl LaunchInfo {
 }
 
 /// The desktop app was opened while a controller interface is up: it starts
-/// in the handheld view, full screen.
+/// in the handheld view, full screen. Not when the system started it at
+/// login: then it waits in the tray, and opening it later decides
+/// ([`show_again`]).
 pub fn starts_handheld() -> bool {
     static S: OnceLock<bool> = OnceLock::new();
-    *S.get_or_init(|| *mode() == Mode::Desktop && config::load().is_ok_and(|c| handheld::handheld_view(&c)))
+    *S.get_or_init(|| *mode() == Mode::Desktop && !crate::autostart::at_login() && config::load().is_ok_and(|c| handheld::handheld_view(&c)))
 }
 
 /// The event that switches the desktop app's window to the handheld view.

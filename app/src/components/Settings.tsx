@@ -250,6 +250,16 @@ export function SettingsPage({ onChanged, onGuide, onHandheld }: { onChanged: ()
             <Toggle checked={s.independentSaves} onChange={(v) => api.saveSettings({ independentSaves: v }).then(() => done(msg().settings.saved), (e) => ui.toast(errorText(e), "bad"))} />
           </div>
         </div>
+        {s.autostart != null && (
+          <div className="field">
+            <span>
+              {st.autostart} <Hint text={st.autostartHint} />
+            </span>
+            <div className="row">
+              <Toggle checked={s.autostart} onChange={(v) => api.saveSettings({ autostart: v }).then(() => done(msg().settings.saved), (e) => ui.toast(errorText(e), "bad"))} />
+            </div>
+          </div>
+        )}
         <div className="field">
           <span>
             {t.policy.notifySetting} <Hint text={t.policy.notifySettingHint} />

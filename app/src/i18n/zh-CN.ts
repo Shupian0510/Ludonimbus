@@ -774,6 +774,8 @@ export const settings = {
   waitForUploadHint: "适合玩完马上关机或休眠的设备。",
   independentSaves: "新游戏独立存档",
   independentSavesHint: "打开后，这台设备上新添加的游戏各存各的，不和其他设备共用进度。已经在同步的游戏不变；每个游戏可以在游戏页单独改。",
+  autostart: "开机时启动",
+  autostartHint: "登录后 Ludonimbus 在托盘里启动，不打开窗口，在后台同步存档。",
   timeout: "网络超时",
   timeoutHint: "连一次云端最多等这么久。",
   steamRoot: "Steam 位置",

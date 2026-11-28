@@ -25,6 +25,9 @@ rfd = "0.15"
 opener = { version = "0.7", features = ["reveal"] }
 percent-encoding = "2"
 tokio = { version = "1", features = ["time"] }
+# Starting with the computer (autostart.rs): what tauri-plugin-autostart
+# wraps, used directly to keep the entry per user and its path quoted.
+auto-launch = "0.6"
 
 # System notifications (notify.rs): the version Tauri itself uses.
 [target.'cfg(windows)'.dependencies]
