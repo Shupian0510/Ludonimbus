@@ -8,7 +8,7 @@ use ludonimbus_core::cloud::{self, CloudGame};
 use ludonimbus_core::config::{self, AppConfig, CloudConfig, CloudKind, GameEntry};
 use ludonimbus_core::state::{self, ConflictInfo};
 use ludonimbus_core::sync::{self, Ctx};
-use ludonimbus_core::{adapters, games, localart, logos, pause, playtime, process, savelib, spec, steam, steamcloud};
+use ludonimbus_core::{adapters, artsync, games, localart, logos, pause, playtime, process, savelib, spec, steam, steamcloud};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
 use ts_rs::TS;
@@ -125,14 +125,12 @@ fn game_view(cfg: &AppConfig, g: &GameEntry, procs: &[String], families: &HashMa
     let eff = spec::effective(g);
     let st = state::game(&g.key);
     let root = steam::root(cfg);
-    // Steam's artwork for linked games, else the artwork chosen in Ludonimbus.
+    // Steam's artwork or the one chosen in Ludonimbus, whichever is newer (artsync::shown).
     let pick = |kind: &str| -> Option<String> {
-        if let (Some(r), Some(l)) = (&root, &g.steam) {
-            if let Some(f) = steam::art_file(r, &l.account, l.appid, kind) {
-                return Some(art::url(&l.account, l.appid, kind, &f));
-            }
-        }
-        localart::file(&g.key, kind).map(|f| art::local_url(&g.key, kind, &f))
+        Some(match artsync::shown_in(root.as_deref(), g, kind)? {
+            artsync::Shown::Steam { account, appid, file } => art::url(&account, appid, kind, &file),
+            artsync::Shown::Local(file) => art::local_url(&g.key, kind, &file),
+        })
     };
     let art = ArtView { cover: pick("cover"), wide: pick("wide"), hero: pick("hero"), logo: pick("logo"), icon: pick("icon") };
     let names = watcher::watch_names(g);

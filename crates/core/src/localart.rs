@@ -1,9 +1,10 @@
 //! Artwork chosen in Ludonimbus (`%APPDATA%\Ludonimbus\art\<game>\<kind>.<ext>`).
 //!
-//! Games that are not in Steam show it in the library; "Add to Steam" copies it
-//! into Steam's grid folder.
+//! The library shows it ([`crate::artsync::shown`]); "Add to Steam" copies it
+//! into Steam's grid folder, and so does choosing it for a game in Steam
+//! ([`crate::steamart`]).
 
-use crate::{paths, steam};
+use crate::{paths, steam, util};
 use anyhow::{anyhow, Context, Result};
 use std::path::{Path, PathBuf};
 
@@ -37,7 +38,7 @@ pub fn set(key: &str, kind: &str, src: &Path) -> Result<PathBuf> {
     std::fs::create_dir_all(&d)?;
     clear(key, kind);
     let dest = d.join(format!("{kind}.{}", steam::image_ext(src)));
-    std::fs::copy(src, &dest).with_context(|| crate::tr!("无法保存图片 {}", "Couldn't save the image {}", dest.display()))?;
+    util::copy_now(src, &dest).with_context(|| crate::tr!("无法保存图片 {}", "Couldn't save the image {}", dest.display()))?;
     Ok(dest)
 }
 

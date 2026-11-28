@@ -1,4 +1,4 @@
-// Steam's hands for Ludonimbus (local API 5, docs/steam-plugin.md): what
+// Steam's hands for Ludonimbus (local API 5 and 7, docs/steam-plugin.md): what
 // Steam itself says about a game's Steam Cloud switch and launch options,
 // and changing them when Ludonimbus asks (after the user confirmed it there).
 //
@@ -12,9 +12,12 @@
 //     change, and answering with what Steam says now;
 //   - for the games Steam installed that are in Ludonimbus ("watch"), the
 //     plugin reports what Steam says whenever it changes, so that Ludonimbus
-//     notices a switch turned on again right away.
+//     notices a switch turned on again right away;
+//   - artwork changed in Ludonimbus (API 7): Steam sets a game's custom
+//     artwork, or clears it, or points a shortcut's icon at a file, and
+//     writes its own files; the image is fetched from the app.
 // Older apps answer the poll with "not found": the plugin then polls slowly
-// and does nothing else.
+// and does nothing else. Older apps never ask for artwork.
 
 import { currentAccount, parseReply } from './status';
 
@@ -37,10 +40,16 @@ interface Details {
 interface Ask {
 	id: number;
 	appid: number;
-	kind: 'read' | 'cloud' | 'launchOptions';
+	kind: 'read' | 'cloud' | 'launchOptions' | 'artwork' | 'clearArtwork' | 'shortcutIcon';
 	on?: boolean;
 	value?: string;
+	/** Steam's ELibraryAssetType: 0 capsule, 1 hero, 2 logo, 3 header. */
+	asset?: number;
+	/** The icon file of a shortcut. */
+	path?: string;
 }
+
+const ART_KINDS = ['artwork', 'clearArtwork', 'shortcutIcon'];
 
 interface Poll {
 	requests?: Ask[];
@@ -61,7 +70,25 @@ export function capabilities(): string[] {
 	const out: string[] = [];
 	if (typeof a.ToggleAppSteamCloudEnabled === 'function') out.push('cloud');
 	if (typeof a.SetAppLaunchOptions === 'function') out.push('launchOptions');
+	if (typeof a.SetCustomArtworkForApp === 'function' && typeof a.ClearCustomArtworkForApp === 'function') out.push('artwork');
+	if (typeof a.SetShortcutIcon === 'function') out.push('shortcutIcon');
 	return out;
+}
+
+/** An image as Steam takes it: PNG and JPEG as they are, anything else (WebP) drawn into a PNG. */
+async function forSteam(data: string, mime: string): Promise<{ data: string; ext: 'png' | 'jpg' }> {
+	if (mime === 'image/png') return { data, ext: 'png' };
+	if (mime === 'image/jpeg') return { data, ext: 'jpg' };
+	const img = new Image();
+	img.src = `data:${mime};base64,${data}`;
+	await img.decode();
+	const canvas = document.createElement('canvas');
+	canvas.width = img.naturalWidth;
+	canvas.height = img.naturalHeight;
+	const ctx = canvas.getContext('2d');
+	if (!ctx) throw new Error('no canvas to convert the image');
+	ctx.drawImage(img, 0, 0);
+	return { data: canvas.toDataURL('image/png').split(',')[1] ?? '', ext: 'png' };
 }
 
 /** The game's details as Steam has them now; with `until`, once it holds (at most `ms`). */
@@ -243,8 +270,33 @@ export class SteamHands {
 		}
 	}
 
+	/** Artwork (API 7): Steam sets it and writes its own files; the answer has no report. */
+	private async handleArt(ask: Ask): Promise<void> {
+		const appid = Number(ask.appid);
+		let ok = false;
+		let error = '';
+		try {
+			const apps = steamApps();
+			if (ask.kind === 'artwork') {
+				const reply = parseReply(await backend.plugin_art(String(ask.id), query({ session: this.session }))) as Record<string, unknown>;
+				if ('error' in reply) throw new Error(`no image (${String(reply.error)})`);
+				const img = await forSteam(String(reply.data ?? ''), String(reply.mime ?? ''));
+				await apps.SetCustomArtworkForApp(appid, img.data, img.ext, Number(ask.asset));
+			} else if (ask.kind === 'clearArtwork') {
+				await apps.ClearCustomArtworkForApp(appid, Number(ask.asset));
+			} else {
+				apps.SetShortcutIcon(appid, ask.path ?? '');
+			}
+			ok = true;
+		} catch (e) {
+			error = String(e instanceof Error ? e.message : e).slice(0, 300);
+		}
+		await backend.plugin_done(String(ask.id), query({ session: this.session, ok, error: error || undefined }));
+	}
+
 	/** Do what the app asks: read first, change only what differs, read again. */
 	private async handle(ask: Ask): Promise<void> {
+		if (ART_KINDS.includes(ask.kind)) return this.handleArt(ask);
 		const appid = Number(ask.appid);
 		let d = await details(appid);
 		let ok = false;

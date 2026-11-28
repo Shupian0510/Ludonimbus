@@ -541,7 +541,6 @@ export function GameDetail({
       {dialog === "art" && (
         <Modal title={g.artTitle(game.name)} onClose={() => setDialog(null)} wide>
           <ArtPicker gameKey={game.key} name={game.name} current={game.art} onApplied={onChanged} />
-          {game.steam && <p className="muted small">{g.artSteamNote}</p>}
         </Modal>
       )}
       {dialog === "takeover" && (

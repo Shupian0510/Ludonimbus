@@ -23,7 +23,7 @@ ludonimbus-agent ┘   （没有窗口的后台服务：Steam Deck 游戏模式�
 启动时在 `127.0.0.1` 的随机端口上监听，并写入数据文件夹里的 `agent.json`（Windows 是 `%APPDATA%\Ludonimbus\agent.json`，Linux 是 `~/.config/Ludonimbus/agent.json`）：
 
 ```json
-{ "port": 54262, "token": "<64 位十六进制，每次启动都会变>", "pid": 48080, "version": "1.0.0", "apiVersion": 6, "headless": false }
+{ "port": 54262, "token": "<64 位十六进制，每次启动都会变>", "pid": 48080, "version": "1.0.0", "apiVersion": 7, "headless": false }
 ```
 
 `headless` 为 `true` 时是 `ludonimbus-agent` 写的。Flatpak 版写的文件多一个 `"flatpak": true`：沙箱内外进程号不一样，另一边判断它还在不在时看端口有没有回应。桌面应用启动时直接写这个文件，正常退出时删除（只删自己写的）；被强制结束时文件会留下，插件连不上就当作「未运行」。`ludonimbus-agent` 每 5 秒看一次：文件里的进程不在了（或没有文件）就写自己的，桌面应用在运行时让开。
@@ -55,8 +55,9 @@ ludonimbus-agent ┘   （没有窗口的后台服务：Steam Deck 游戏模式�
 | GET | `/v1/games/{key}/newer` | （API 3）同一个游戏的另一个版本（例如 Steam 版和重编译版）在云端有更新的存档时返回 `{ key, name, label, snapshot }`，否则 `null` |
 | POST | `/v1/games/{key}/newer/{id}/apply` | （API 3）在后台把这份存档应用到这个游戏，立即返回 `{ started: true }`；`{id}` 不是 `newer` 给的那份时 404，游戏运行中或正在同步时 409 |
 | POST | `/v1/games/{key}/newer/{id}/dismiss` | （API 3）这份不再提示 |
-| GET | `/v1/steam/plugin/poll?session=&kind=&version=&caps=&account=` | （API 5）插件每 2 秒问一次：报上自己能做什么（`caps`：`cloud`、`launchOptions`），取走等着它的请求。返回 `{ requests: [{ id, appid, account, kind: "read" \| "cloud" \| "launchOptions", on?, value? }], watch: [appid…], resend, apiVersion }`。见下面「经插件改 Steam 的设置」 |
-| POST | `/v1/steam/plugin/done/{id}?session=&ok=1\|0&error=&<报告>` | （API 5）插件做完一个请求，带上 Steam 现在的设置 |
+| GET | `/v1/steam/plugin/poll?session=&kind=&version=&caps=&account=` | （API 5）插件每 2 秒问一次：报上自己能做什么（`caps`：`cloud`、`launchOptions`，API 7 起还有 `artwork`、`shortcutIcon`），取走等着它的请求。返回 `{ requests: [{ id, appid, account, kind: "read" \| "cloud" \| "launchOptions" \| "artwork" \| "clearArtwork" \| "shortcutIcon", on?, value?, asset?, path? }], watch: [appid…], resend, apiVersion }`。见下面「经插件改 Steam 的设置」和「Steam 里的封面」 |
+| GET | `/v1/steam/plugin/art/{id}?session=` | （API 7）插件取走的 `artwork` 请求的图片 `{ data, mime }`（base64；`image/png`、`image/jpeg`、`image/webp`）。只给取走它、还没回答的那次插件运行（`session`），否则 404；最大 6 MiB |
+| POST | `/v1/steam/plugin/done/{id}?session=&ok=1\|0&error=&<报告>` | （API 5）插件做完一个请求，带上 Steam 现在的设置（封面的请求不带） |
 | POST | `/v1/steam/apps/{appid}/report?session=&account=&<报告>` | （API 5）插件主动报告 `watch` 里的游戏在 Steam 里的设置（变了才报） |
 | POST | `/v1/games/{key}/steam-cloud/take-over` | （API 5）Steam 游戏页上的「交给 Ludonimbus」：只给「只备份」的游戏，插件连着时在后台接管，立即返回 `{ started: true }`；不是只备份、插件没连上、游戏在运行或在同步时 409 |
 | GET | `/v1/games?refresh=1` | （API 6）游戏库里的每个游戏，只用本机有的（不问云端）：`{ games: [{ key, name, appid, autoSync, store, backlog, phase, status, lastSyncAt, lastSyncedDevice, pending, conflict, lastError, checkedAt, cover, wide }], paused, lang, apiVersion }`。`status` 是上次检查的结果；`cover` / `wide` 是封面 / 横幅图片文件的时间（秒），没有时 `null`。`refresh=1` 时，缓存超过 10 分钟的游戏在后台一个接一个重新检查（同时只有一轮） |
@@ -66,7 +67,7 @@ ludonimbus-agent ┘   （没有窗口的后台服务：Steam Deck 游戏模式�
 | GET | `/v1/sync/pause` | （API 6）`{ paused, since }` |
 | POST | `/v1/sync/pause`、`/v1/sync/resume` | （API 6）暂停这台设备的同步 / 继续，返回同上。见下面「暂停同步」 |
 | GET | `/v1/changes?after={seq}&wait={秒}` | （API 6）等到面板显示的东西可能变了（最多 `wait` 秒，上限 25）再返回 `{ seq, paused, apiVersion }`。见下面「变化」 |
-| GET | `/v1/games/{key}/art/{kind}` | （API 6）游戏的图片 `{ dataUrl, version }`：`kind` 是 `cover`、`wide`、`hero`、`logo`、`icon`，和应用显示的一样（Steam 里的游戏用 Steam 的，否则用在 Ludonimbus 里选的；`icon` 还会用程序自己的图标）。最大 6 MiB；没有时 404，别的 `kind` 400 |
+| GET | `/v1/games/{key}/art/{kind}` | （API 6）游戏的图片 `{ dataUrl, version }`：`kind` 是 `cover`、`wide`、`hero`、`logo`、`icon`，和应用显示的一样（Steam 里的游戏用 Steam 的自定义图片和在 Ludonimbus 里选的之中较新的一张，否则用在 Ludonimbus 里选的；`icon` 还会用程序自己的图标）。最大 6 MiB；没有时 404，别的 `kind` 400 |
 
 `<报告>` 是 Steam 的 app details 里的几项：`available`、`accountEnabled`、`appEnabled`（`bCloudAvailable`、`bCloudEnabledForAccount`、`bCloudEnabledForApp`，1 或 0）、`status`（`eCloudStatus`）、`launchOptions`（`strLaunchOptions`，转义后的；读不到时不带）。
 
@@ -98,11 +99,11 @@ ludonimbus-agent ┘   （没有窗口的后台服务：Steam Deck 游戏模式�
   "backlog": null,                 // API 4：玩完后还没传完的：{ state: "uploading" | "waiting", versions, bytes }
   "paused": false,                 // API 6：这台设备暂停了同步
   "appid": 3000000001,             // API 6：这台设备启动它用的 Steam app id（快捷方式的，或 Steam 装的游戏的）
-  "apiVersion": 6
+  "apiVersion": 7
 }
 ```
 
-`apiVersion` 从 0.6 起是 2，0.7 是 3，1.0 是 6（4、5 是 1.0 的测试版）。`status` 多了 `savesMissing`（API 6）：这台设备同步过这个游戏的存档，现在一个文件都找不到了（删了，或者存档所在的 SD 卡没插）。不会把空的存档当成最新版本上传，玩完后和后台的同步也不会自己写回去；用户点「立即同步」/「取回」时取回最新的一份，经 Steam 启动时包装器在启动前照常取回。旧插件不认识这个值时什么都不显示。插件按它决定点击状态项是打开版本列表（2 起）还是打开 Ludonimbus（旧版应用）。
+`apiVersion` 从 0.6 起是 2，0.7 是 3，1.0 是 7（4–6 是 1.0 的测试版）。`status` 多了 `savesMissing`（API 6）：这台设备同步过这个游戏的存档，现在一个文件都找不到了（删了，或者存档所在的 SD 卡没插）。不会把空的存档当成最新版本上传，玩完后和后台的同步也不会自己写回去；用户点「立即同步」/「取回」时取回最新的一份，经 Steam 启动时包装器在启动前照常取回。旧插件不认识这个值时什么都不显示。插件按它决定点击状态项是打开版本列表（2 起）还是打开 Ludonimbus（旧版应用）。
 
 `phase` 的来源：提供接口的程序自己正在同步（桌面应用里界面、本机接口、托盘监视共用一把锁，同一个游戏不会同时跑两个同步）→ `syncing`；`ludonimbus-run` 在 `running/<key>.json` 里写的阶段 → `preLaunch` / `playing` / `uploading`；否则看游戏进程是否在运行。
 
@@ -141,6 +142,17 @@ Decky 面板不再每 5 秒问一次状态，而是等 `GET /v1/changes`：服�
 - **应用里**：插件连着时，接管对话框就是一个确认框（「会关掉这个游戏的 Steam 云存档」，细节在「?」里），不用重启 Steam；「全部接管」也不再要求关掉 Steam 的总开关。交还前确认一次（会重新打开 Steam 云存档）。没有插件、或插件是旧版：和以前一样手动关开关。
 - **Steam 里**：「只备份」的游戏，点状态项弹出的版本列表里有「交给 Ludonimbus…」，Steam 自己的确认框，确认后在应用里接管，列表一直跟到结束；Decky 面板里是同样的按钮。插件能设启动选项时用包装器，否则在后台同步。
 - 旧插件从不 `poll`，什么都不报；旧应用对 `poll` 回 404，插件就每 15 秒才问一次，别的都不做。
+
+### Steam 里的封面（API 7，1.0）
+
+在 Ludonimbus 里换的封面、横版封面、背景大图、Logo、图标也用到 Steam 里（「更换封面」里的「同时用在 Steam 里」，默认开着）。实现在 `crates/core/src/steamart.rs`。
+
+- **哪些地方**：Ludonimbus 创建或关联的非 Steam 快捷方式（它所在的账号，用 32 位的快捷方式 id），Steam 安装的游戏（游戏库条目的账号，以及游戏库里同一个游戏在别的账号下的条目的账号，用 app id）。这台电脑的 Steam 里没有那个账号的就跳过。
+- **文件**：Steam 的自定义图片按账号放在 `userdata/<账号>/config/grid/`：`<id>p`（竖版封面）、`<id>`（横版封面）、`<id>_hero`、`<id>_logo`，`.png` / `.jpg`。Steam 启动时读，所以 Steam 开着时写的文件要重启 Steam 才显示。快捷方式的图标是 `shortcuts.vdf` 里那一项的 `icon`，图片放在 `grid/<id>_icon.<ext>`（和「加入 Steam」一样）；Steam 运行时会覆盖 `shortcuts.vdf`，所以只在 Steam 关着时改。Steam 自己的游戏没有自定义图标，图标只用在 Ludonimbus 里。Logo 的位置（`<id>.json`）不动。
+- **经插件**：插件 `caps` 里有 `artwork`（Steam 有 `SetCustomArtworkForApp` 和 `ClearCustomArtworkForApp`）时，Ludonimbus 排一个 `artwork` 请求（`asset` 是 Steam 的 `ELibraryAssetType`：0 竖版封面 Capsule、1 Hero、2 Logo、3 横版封面 Header），插件用 `art/{id}` 取图片，调 `SteamClient.Apps.SetCustomArtworkForApp(appid, base64, "png" | "jpg", asset)`，Steam 马上显示并自己写文件；WebP 等别的格式插件先在画布里转成 PNG。恢复成 Steam 没有自定义图片时是 `clearArtwork`（`ClearCustomArtworkForApp(appid, asset)`）。`shortcutIcon`（Steam 有 `SetShortcutIcon`）：Ludonimbus 先把图标写进 grid 文件夹，插件调 `SetShortcutIcon(appid, path)`。回答不带报告。插件没连上、旧插件（`caps` 里没有这些，永远拿不到这类请求）、插件失败、图片超过 6 MiB 时，改写文件。
+- **没有插件时**：Steam 关着就写文件（图标同时改 `shortcuts.vdf`）；Steam 开着也写文件，应用里提示一行「Steam 重启后显示」；图标只有在快捷方式已经指向同名文件时才换文件，否则什么都不改，提示「Steam 开着时换不了快捷方式的图标」。Flatpak 版看不到 Steam 在不在运行，按开着处理。
+- **保留原来的**：替换前，grid 里那张图如果不是 Ludonimbus 给的，先复制到数据文件夹的 `steam-art/<账号>/<id>/`，`kept.json` 记下每种图 Ludonimbus 给过 Steam 的图片（哈希）和保留的原图（没有原图时为空，恢复时就清掉 Ludonimbus 的）；图标还记下原来的 `icon`。之后在 Steam 里又换过的，下次替换前保留的就是那一张。「恢复 Steam 原来的」只在 Steam 现在显示的还是 Ludonimbus 给的那张时出现，放回原图（同样先经插件，否则写文件）并忘掉记录；Ludonimbus 自己的图片不动。「加入 Steam」创建的快捷方式没有原图，不提供恢复。从 Steam 删除快捷方式时一起删掉记录。
+- **应用里显示哪张**：Steam 里的游戏（快捷方式或 Steam 安装的游戏）在 Steam 的自定义图片和 Ludonimbus 里选的之间显示较新的一张（一样新时用 Steam 的），所以关掉「同时用在 Steam 里」换的图片在应用里照样看得到，在 Steam 里换的也看得到（`artsync::shown`）。
 
 ## Decky 插件（游戏模式）
 

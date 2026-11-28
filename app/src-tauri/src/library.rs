@@ -6,7 +6,7 @@ use anyhow::{anyhow, bail, Result};
 use ludonimbus_core::discover::{self, Found};
 use ludonimbus_core::savefind::{self, Candidate, TitleMatch};
 use ludonimbus_core::steamgriddb::{self as sgdb, SgdbGame, SgdbImage};
-use ludonimbus_core::{config, games, localart, logos, steam, util};
+use ludonimbus_core::{config, games, localart, logos, steam, steamart, util};
 use serde::Serialize;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -295,27 +295,51 @@ fn push_art(key: &str) {
     });
 }
 
-/// Use a SteamGridDB image as a game's artwork.
+/// Use a SteamGridDB image as a game's artwork; in Steam too when `steam`
+/// (see `steamart`).
 #[tauri::command]
-pub async fn art_set_url(key: String, kind: String, url: String) -> CmdResult<()> {
+pub async fn art_set_url(key: String, kind: String, url: String, steam: bool) -> CmdResult<steamart::Outcome> {
     blocking(move || {
         let file = sgdb::download(&url)?;
-        let res = games::set_art(&key, &kind, &file);
+        let res = games::set_art_with(&key, &kind, &file, steam, &steamart::Live);
         let _ = std::fs::remove_file(&file);
-        res?;
+        let outcome = res?;
         push_art(&key);
-        Ok(())
+        Ok(outcome)
     })
     .await
 }
 
-/// Use a local image as a game's artwork.
+/// Use a local image as a game's artwork; in Steam too when `steam`.
 #[tauri::command]
-pub async fn art_set_file(key: String, kind: String, path: String) -> CmdResult<()> {
+pub async fn art_set_file(key: String, kind: String, path: String, steam: bool) -> CmdResult<steamart::Outcome> {
     blocking(move || {
-        games::set_art(&key, &kind, Path::new(&path))?;
+        let outcome = games::set_art_with(&key, &kind, Path::new(&path), steam, &steamart::Live)?;
         push_art(&key);
-        Ok(())
+        Ok(outcome)
+    })
+    .await
+}
+
+/// Which artwork of a game goes into Steam, and which of Steam's own images
+/// can be put back.
+#[tauri::command]
+pub async fn art_steam_state(key: String) -> CmdResult<steamart::State> {
+    blocking(move || {
+        let cfg = config::load()?;
+        Ok(steamart::state(&cfg, cfg.require_game(&key)?))
+    })
+    .await
+}
+
+/// Put back Steam's own image of one kind (「恢复 Steam 原来的」).
+#[tauri::command]
+pub async fn art_steam_restore(key: String, kind: String) -> CmdResult<steamart::Outcome> {
+    blocking(move || {
+        let cfg = config::load()?;
+        let outcome = steamart::restore(&cfg, cfg.require_game(&key)?, &kind, &steamart::Live)?;
+        push_art(&key);
+        Ok(outcome)
     })
     .await
 }
@@ -333,7 +357,8 @@ pub async fn pick_image() -> CmdResult<Option<String>> {
 }
 
 /// Pick the best-rated SteamGridDB image of every kind the game has no
-/// artwork for yet. Does nothing without an API key.
+/// artwork for yet (in Ludonimbus: adding the game to Steam copies it
+/// there). Does nothing without an API key.
 fn auto_art(game_key: &str, name: &str) -> Result<()> {
     let Some(k) = sgdb::load_key()? else { return Ok(()) };
     let Some(found) = sgdb::search(&k, name)?.into_iter().next() else { return Ok(()) };
@@ -343,7 +368,7 @@ fn auto_art(game_key: &str, name: &str) -> Result<()> {
         }
         if let Some(img) = sgdb::images(&k, found.id, kind)?.into_iter().next() {
             let file = sgdb::download(&img.url)?;
-            let res = games::set_art(game_key, kind, &file);
+            let res = games::set_art_with(game_key, kind, &file, false, &steamart::Live);
             let _ = std::fs::remove_file(&file);
             res?;
         }

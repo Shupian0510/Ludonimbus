@@ -166,6 +166,7 @@ fn route(host: &Arc<dyn Host>, req: &Request) -> ApiResult {
         }
         // API 5: the plugins as Steam's hands (localapi::plugin).
         ("GET", ["v1", "steam", "plugin", "poll"]) => steam_plugin::poll(req),
+        ("GET", ["v1", "steam", "plugin", "art", id]) => steam_plugin::art(req, id),
         ("POST", ["v1", "steam", "plugin", "done", id]) => steam_plugin::done(req, id),
         ("POST", ["v1", "steam", "apps", appid, "report"]) => steam_plugin::report(req, parse_appid(appid)?),
         ("POST", ["v1", "games", key, "steam-cloud", "take-over"]) => steam_plugin::take_over(host, key),
@@ -488,8 +489,7 @@ fn games_list(host: &Arc<dyn Host>, refresh: bool) -> ApiResult {
 }
 
 /// `GET /v1/games/{key}/art/{kind}`: the image the app shows for the game
-/// (Steam's for a game in Steam, else the one chosen in Ludonimbus; the
-/// icon also the program's own), as a data URL.
+/// ([`artsync::shown`]; the icon also the program's own), as a data URL.
 fn art(key: &str, kind: &str) -> ApiResult {
     if !ART_KINDS.contains(&kind) {
         return Err(ApiError::new(400, "bad kind"));
@@ -731,6 +731,15 @@ mod steam_plugin {
             account: account(req),
         };
         Ok(plugin::poll(hello, config::load().ok().as_ref()))
+    }
+
+    /// The image of artwork request `id`, for the plugin run that took it
+    /// (API 7): `{ data, mime }`, the bytes in base64 and what they are.
+    pub(super) fn art(req: &Request, id: &str) -> ApiResult {
+        let id: u64 = id.parse().map_err(|_| ApiError::new(400, "bad id"))?;
+        let image = plugin::image(id, &session(req)?).ok_or_else(|| ApiError::new(404, "no such request"))?;
+        let (data, mime) = crate::steamart::image_base64(&image).map_err(|e| ApiError::new(404, format!("{e:#}")))?;
+        Ok(json!({ "data": data, "mime": mime }))
     }
 
     pub(super) fn done(req: &Request, id: &str) -> ApiResult {

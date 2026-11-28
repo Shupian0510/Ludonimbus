@@ -158,13 +158,13 @@ fn exchange(api: &Api) {
     // told to send its reports (this program hasn't heard from it before).
     let v = api.poll("s1", ACCOUNT);
     assert_eq!(v["resend"].as_bool(), Some(true));
-    assert_eq!(v["apiVersion"].as_u64(), Some(6));
+    assert_eq!(v["apiVersion"].as_u64(), Some(7));
     let mut watch: Vec<u64> = v["watch"].as_array().unwrap().iter().map(|x| x.as_u64().unwrap()).collect();
     watch.sort();
     assert_eq!(watch, [APPID as u64, BACKED as u64]);
     assert_eq!(v["requests"].as_array().map(Vec::len), Some(0));
     assert_eq!(api.poll("s1", ACCOUNT)["resend"].as_bool(), Some(false));
-    assert_eq!(plugin::connected(ACCOUNT), Some(Caps { cloud: true, launch_options: true }));
+    assert_eq!(plugin::connected(ACCOUNT), Some(Caps { cloud: true, launch_options: true, ..Caps::default() }));
     // Signed in to another account, it can't do anything for this one.
     assert_eq!(plugin::connected("222222222"), None);
     // Bad polls.

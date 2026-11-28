@@ -110,6 +110,8 @@ export type * from "./StatusReport";
 export type * from "./SteamAccount";
 export type * from "./SteamAccounts";
 export type * from "./SteamAddResult";
+export type * from "./SteamArtOutcome";
+export type * from "./SteamArtState";
 export type * from "./SteamCloudApp";
 export type * from "./SteamCloudDone";
 export type * from "./SteamCloudState";

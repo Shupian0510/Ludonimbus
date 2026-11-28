@@ -69,6 +69,7 @@ pub mod snapshot;
 pub mod spec;
 pub mod state;
 pub mod steam;
+pub mod steamart;
 pub mod steamcloud;
 pub mod steamgriddb;
 pub mod storefiles;

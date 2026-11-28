@@ -14,7 +14,7 @@
 use crate::{achievements, commands, gamebackup, handheld, library, nx, savelibrary, steam_plugin, updater, watcher};
 use ludonimbus_core::achievements as ach;
 use ludonimbus_core::gamebackup as gb;
-use ludonimbus_core::{cloud, config, discover, join, savefind, savelib, screenshots, snapshot, steamcloud, steamgriddb, sync, transfer};
+use ludonimbus_core::{cloud, config, discover, join, savefind, savelib, screenshots, snapshot, steamart, steamcloud, steamgriddb, sync, transfer};
 use std::any::{type_name, TypeId};
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -78,6 +78,8 @@ fn roots(v: &mut impl TypeVisitor) {
     v.visit::<library::SgdbStatus>();
     v.visit::<steamgriddb::SgdbGame>();
     v.visit::<steamgriddb::SgdbImage>();
+    v.visit::<steamart::Outcome>();
+    v.visit::<steamart::State>();
     v.visit::<library::BatchResult>();
     // The Steam plugin, updates
     v.visit::<steam_plugin::PluginView>();

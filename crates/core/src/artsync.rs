@@ -8,8 +8,9 @@
 //! game's folders, in its record's order, whose `art.json` has it. A device
 //! uploads into the folder it writes to.
 //!
-//! A device uploads the artwork it shows (Steam's for a game in Steam, else
-//! the one chosen in Ludonimbus). It downloads the cloud's artwork only for
+//! A device uploads the artwork it shows ([`shown`]: for a game in Steam
+//! Steam's or the one chosen in Ludonimbus, whichever is newer, else the one
+//! chosen in Ludonimbus). It downloads the cloud's artwork only for
 //! kinds it has no image of its own for, into Ludonimbus's artwork folder.
 
 use crate::cloud::gamedata::Folders;
@@ -43,15 +44,47 @@ fn hash(p: &Path) -> Option<String> {
     std::fs::read(p).ok().map(|b| blake3::hash(&b).to_hex().to_string())
 }
 
-/// The image of one kind this device shows for a game: Steam's for a game
-/// in Steam, else the one chosen in Ludonimbus.
-pub fn shown(cfg: &AppConfig, g: &GameEntry, kind: &str) -> Option<PathBuf> {
-    if let (Some(root), Some(l)) = (steam::root(cfg), &g.steam) {
-        if let Some(f) = steam::art_file(&root, &l.account, l.appid, kind) {
-            return Some(f);
+/// Where the image of one kind a game shows comes from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Shown {
+    /// Steam's custom image of the game (in `userdata/<account>/config/grid`).
+    Steam { account: String, appid: u32, file: PathBuf },
+    /// The one chosen in Ludonimbus ([`localart`]).
+    Local(PathBuf),
+}
+
+impl Shown {
+    pub fn file(&self) -> &Path {
+        match self {
+            Shown::Steam { file, .. } | Shown::Local(file) => file,
         }
     }
-    localart::file(&g.key, kind)
+}
+
+fn modified(p: &Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(p).and_then(|m| m.modified()).ok()
+}
+
+/// The image of one kind this device shows for a game ([`shown`]), with
+/// `root` the Steam folder.
+pub fn shown_in(root: Option<&Path>, g: &GameEntry, kind: &str) -> Option<Shown> {
+    let steam = root.and_then(|r| {
+        let (account, appid) = g.steam.as_ref().map(|l| (&l.account, l.appid)).or_else(|| g.store.as_ref().map(|s| (&s.account, s.appid)))?;
+        steam::art_file(r, account, appid, kind).map(|file| Shown::Steam { account: account.clone(), appid, file })
+    });
+    match (steam, localart::file(&g.key, kind)) {
+        (Some(s), Some(l)) if modified(&l) > modified(s.file()) => Some(Shown::Local(l)),
+        (s, l) => s.or(l.map(Shown::Local)),
+    }
+}
+
+/// The image of one kind this device shows for a game: for a game in Steam
+/// (a shortcut, or a game Steam installed) Steam's custom image or the one
+/// chosen in Ludonimbus, whichever was chosen last (Steam's when they are
+/// as new: Ludonimbus writes Steam's after its own, [`crate::steamart`]);
+/// else the one chosen in Ludonimbus.
+pub fn shown(cfg: &AppConfig, g: &GameEntry, kind: &str) -> Option<PathBuf> {
+    shown_in(steam::root(cfg).as_deref(), g, kind).map(|s| s.file().to_path_buf())
 }
 
 fn read_index(store: &dyn Store, dir: &str) -> Result<Option<Index>> {

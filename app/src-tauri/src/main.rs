@@ -286,6 +286,8 @@ fn main() {
             library::sgdb_images,
             library::art_set_url,
             library::art_set_file,
+            library::art_steam_state,
+            library::art_steam_restore,
             library::pick_image,
             library::steam_add_game,
             library::steam_add_games,
