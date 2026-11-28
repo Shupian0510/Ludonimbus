@@ -87,8 +87,9 @@ use std::time::{Duration, Instant};
 /// Also 7: a side picked in a conflict, or 「取回」, carries what the user
 /// saw (`cloud`, `local` on `sync`) and is done only while that still holds;
 /// the status and the game list name the cloud's version a comparison is
-/// about (`cloudHead.id`, its size and playtime) and the saves here
-/// (`local`); the version list says which save is this device's by content
+/// about (`cloudHead.id`, its size and playtime), the saves here (`local`)
+/// and what matters for writing the cloud's saves here (`writeNotes`); the
+/// version list says which save is this device's by content
 /// (`currentId`) and whose line making one current reaches (`line`).
 pub const API_VERSION: u32 = 7;
 

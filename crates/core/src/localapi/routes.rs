@@ -287,6 +287,32 @@ impl LocalSaves {
     }
 }
 
+/// What matters for writing the cloud's saves into the game (API 7), one
+/// line each, in the app's words: a panel says them before 「取回」 or
+/// "use the cloud's" writes.
+fn write_notes(g: &GameEntry, report: Option<&StatusReport>) -> Vec<String> {
+    let mut notes = Vec::new();
+    if crate::bind::has_wgs(&g.bind) {
+        notes.push(tr!(
+            "写入 Xbox 版是实验性的（Xbox 应用的云同步可能把存档换回去），这里现在的存档会先保留一份。",
+            "Writing into the Xbox version is experimental (the Xbox app's own cloud sync may put its saves back); the saves here are kept first."
+        ));
+    }
+    if let Some(v) = report.and_then(|r| r.too_new.as_deref()) {
+        notes.push(tr!(
+            "这份存档是游戏 {v} 存的，比这里的新。旧版本的游戏读不了新版本的存档：先把这里的游戏更新到 {v}。",
+            "These saves were made by version {v} of the game, newer than here. An older game can't read a newer save: update the game here to {v} first."
+        ));
+    }
+    if g.backup_only() {
+        notes.push(tr!(
+            "Steam 云也在同步这个游戏：它下次同步时可能问保留哪一份，选本机的。",
+            "Steam Cloud syncs this game too: next time it may ask which saves to keep; pick this PC's."
+        ));
+    }
+    notes
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct GameStatus {
@@ -312,6 +338,8 @@ struct GameStatus {
     cloud_head: Option<CloudHead>,
     /// API 7.
     local: Option<LocalSaves>,
+    /// What matters for writing the cloud's saves here ([`write_notes`], API 7).
+    write_notes: Vec<String>,
     pending: usize,
     conflict: bool,
     last_error: Option<String>,
@@ -399,6 +427,7 @@ fn game_status(host: &dyn Host, cfg: AppConfig, g: GameEntry, refresh: bool) -> 
         last_synced_device: st.last_synced_device.clone(),
         cloud_head: report.as_ref().and_then(CloudHead::of),
         local: report.as_ref().and_then(LocalSaves::of),
+        write_notes: write_notes(&g, report.as_ref()),
         pending: st.pending.len(),
         conflict: st.conflict.is_some(),
         last_error: st.last_error.clone(),
@@ -434,6 +463,7 @@ struct ListedGame {
     /// As in a game's status (API 7).
     cloud_head: Option<CloudHead>,
     local: Option<LocalSaves>,
+    write_notes: Vec<String>,
     pending: usize,
     conflict: bool,
     last_error: Option<String>,
@@ -495,6 +525,7 @@ fn games_list(host: &Arc<dyn Host>, refresh: bool) -> ApiResult {
                 last_synced_device: st.last_synced_device.clone(),
                 cloud_head: report.as_ref().and_then(CloudHead::of),
                 local: report.as_ref().and_then(LocalSaves::of),
+                write_notes: write_notes(g, report.as_ref()),
                 pending: st.pending.len(),
                 conflict: st.conflict.is_some(),
                 last_error: st.last_error.clone(),

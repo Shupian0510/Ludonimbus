@@ -48,7 +48,8 @@ function Row({
 }) {
 	const m = t();
 	const isHead = s.id === list.headId;
-	const isCurrent = s.id === list.lastSyncedId;
+	// The save whose content the saves here are (API 7): none when they changed since. An older app only knows the one synced last.
+	const isCurrent = list.currentId !== undefined ? s.id === list.currentId : s.id === list.lastSyncedId;
 	return (
 		<div className="ludonimbus-version" data-current={isCurrent ? '1' : '0'}>
 			<div className="ludonimbus-version-main">
@@ -69,7 +70,7 @@ function Row({
 				{confirming && (
 					<div className="ludonimbus-version-confirm">
 						<div>
-							<b>{m.restoreTitle}</b> {m.restoreText(s.deviceName, dateTime(s.createdAt))}
+							<b>{m.restoreTitle}</b> {m.restoreText(s.deviceName, dateTime(s.createdAt), list.line)}
 							{steamToo ? ` ${m.restoreSteam}` : ''}
 						</div>
 						<div className="ludonimbus-version-actions">

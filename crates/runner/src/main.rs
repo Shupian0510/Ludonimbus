@@ -1706,4 +1706,20 @@ mod tests {
         assert_eq!(n, 1);
         assert!(start.elapsed() < ms(1000));
     }
+
+    #[test]
+    fn a_launch_choice_carries_the_two_saves_it_showed() {
+        let cloud: ludonimbus_core::snapshot::SnapshotSummary = serde_json::from_value(serde_json::json!({
+            "id": "01CLOUD", "parent": null, "deviceId": "d", "deviceName": "LAPTOP", "createdAt": "2026-11-28T10:00:00Z",
+            "trigger": "auto-exit", "contentHash": "c", "totalSize": 1, "fileCount": 1
+        }))
+        .unwrap();
+        let out = Outcome::Conflict { local_files: 1, local_size: 1, local_hash: "here".into(), local_at: None, cloud };
+        let Ok(both) = BothChanged::of(out) else { panic!("a conflict") };
+        let seen = Some(sync::Seen { cloud: "01CLOUD".into(), local: "here".into() });
+        assert_eq!(both.resolution(&Choice::Cloud), Some(Resolution::UseCloud(seen.clone())));
+        assert_eq!(both.resolution(&Choice::Local), Some(Resolution::UseLocal(seen)));
+        assert_eq!(both.resolution(&Choice::Cancel), None);
+        assert!(BothChanged::of(Outcome::UpToDate).is_err());
+    }
 }
