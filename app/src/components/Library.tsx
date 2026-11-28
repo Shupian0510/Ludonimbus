@@ -1,9 +1,10 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import { api, type GameSource, type GameView, type Overview, type StatusReport } from "../api";
+import { api, errorText, type GameSource, type GameView, type HandheldInfo, type Overview, type StatusReport } from "../api";
 import { bytes, duration, statusInfo } from "../format";
 import { currentLang, msg, useT } from "../i18n";
 import { sceneIs } from "../scene";
 import { groupBySource, type Grouped, type SourceGroup, tagText } from "../source";
+import { syncRuleOf, syncRuleText } from "../syncRule";
 import { type Member, membersOf, variantLabel } from "./SaveLibrary";
 import { DifferBanner, DifferDialog, differenceKey, needsChoice, uploadAll } from "./SyncPolicy";
 import { DeviceChip, Pill, Stat, When } from "./kit";
@@ -39,24 +40,71 @@ export function statusOf(game: GameView, check?: StatusReport, checking?: boolea
   return statusInfo(check.status);
 }
 
-export function StatusBadge({ game, check, checking }: { game: GameView; check?: StatusReport; checking?: boolean }) {
-  useT();
-  const s = statusOf(game, check, checking);
-  return <Pill tone={s.tone}>{s.label}</Pill>;
-}
-
 /**
  * The status on a card: a dot in the status's colour, named on hover. In
- * words only when something waits for the user.
+ * words when something waits for the user.
  */
-function StatusDot({ label, tone }: { label: string; tone: Tone }) {
+function StatusDot({ state }: { state: CardState }) {
   return (
-    <span className={`status-dot status-${tone}`} title={label}>
+    <span className={`status-dot status-${state.tone}`} title={state.title}>
       <i />
-      {(tone === "warn" || tone === "bad") && label}
+      {state.actionable && <span className="status-text">{state.label}</span>}
     </span>
   );
 }
+
+/**
+ * Where a card stands: the most urgent state of any of its versions. Those
+ * that wait for the user (`actionable`) are said in words on the card and
+ * put it under 「待处理」; the others are a dot, named on hover.
+ */
+export interface CardState {
+  label: string;
+  tone: Tone;
+  actionable: boolean;
+  /** Lower is more urgent. */
+  rank: number;
+  /** The hover text: which version, when the card has several. */
+  title: string;
+}
+
+function memberState(m: Member, check: StatusReport | undefined, checking: boolean | undefined): Omit<CardState, "title"> {
+  const t = msg();
+  const s = t.format.status;
+  const g = m.game;
+  if (!g) return { label: t.savelib.cloudOnly, tone: "muted", actionable: false, rank: 90 };
+  const st = check?.status;
+  if (!g.running) {
+    if (st === "conflict" || g.conflict) return { label: s.conflict, tone: "warn", actionable: true, rank: 1 };
+    if (st === "savesMissing") return { label: s.savesMissing, tone: "warn", actionable: true, rank: 2 };
+    if (st === "error") return { label: s.error, tone: "bad", actionable: true, rank: 3 };
+    // Newer saves that don't come by themselves: 「取回」.
+    if ((st === "cloudNewer" || st === "canRestore") && !g.autoPull) return { label: s[st], tone: "info", actionable: true, rank: 4 };
+    // Saves here the cloud doesn't have yet: 「上传本机进度」.
+    if (st === "localChanged" || st === "notUploaded") return { label: s[st], tone: "info", actionable: true, rank: 5 };
+    if (g.pending > 0) return { label: s.localChanged, tone: "info", actionable: true, rank: 5 };
+  }
+  if (g.running) return { label: t.library.running, tone: "info", actionable: false, rank: 10 };
+  if (st === "cloudNewer" || st === "canRestore") return { label: `${s[st]} · ${t.hub.autoPulled}`, tone: "info", actionable: false, rank: 11 };
+  if (!check) return { label: checking ? t.library.checking : t.library.notChecked, tone: "muted", actionable: false, rank: 40 };
+  const info = statusInfo(check.status);
+  return { ...info, actionable: false, rank: info.tone === "ok" ? 20 : 30 };
+}
+
+export function cardState(c: Card, checks: Record<string, StatusReport>, checking: Record<string, boolean>): CardState {
+  let best: { m: Member; s: Omit<CardState, "title"> } | null = null;
+  // The main version first: it wins a tie.
+  for (const m of [c.main, ...c.members.filter((x) => x !== c.main)]) {
+    const s = memberState(m, checks[m.key], checking[m.key]);
+    if (!best || s.rank < best.s.rank) best = { m, s };
+  }
+  const { m, s } = best!;
+  const title = c.members.length > 1 ? msg().hub.version(variantLabel(m), s.label) : s.label;
+  return { ...s, title };
+}
+
+/** The card waits for the user: something to settle or take, saves to upload, a shortcut or program to fix. */
+const waitsForUser = (c: Card, state: CardState) => state.actionable || c.members.some((m) => !!m.game && needsAttention(m.game));
 
 /** One mark per version of the game: what it runs on, and whether that is on this PC. */
 interface Mark {
@@ -322,6 +370,71 @@ function RefreshButton({ onRefresh, title }: { onRefresh: () => Promise<void>; t
   );
 }
 
+/** How a game syncs by itself, in a word or two; in full on hover (docs/plan-positioning.md §2). */
+function RuleTag({ game, paused }: { game: GameView; paused: Overview["paused"] }) {
+  const rule = syncRuleOf(game, paused);
+  const r = syncRuleText(rule);
+  return (
+    <span className={`rule-tag rule-${rule}`} title={`${r.text}\n\n${r.hint}`}>
+      {r.short}
+    </span>
+  );
+}
+
+/** What the handheld check found, once while the app runs. */
+let handheldSeen: HandheldInfo | null | undefined;
+
+/**
+ * A handheld (by its firmware, or the Xbox full screen experience / Steam's
+ * controller interface being up) that isn't set up as one: one line, until
+ * set up or waved off. What the first-run guide asked before.
+ */
+function HandheldLine() {
+  const t = useT();
+  const ui = useUi();
+  const [info, setInfo] = useState<HandheldInfo | null>(handheldSeen ?? null);
+  const [gone, setGone] = useState(() => stored(local, "ln.handheldLine") === "1");
+  useEffect(() => {
+    if (gone || handheldSeen !== undefined) return;
+    api.handheldInfo().then(
+      (i) => setInfo((handheldSeen = i)),
+      () => (handheldSeen = null),
+    );
+  }, [gone]);
+  if (gone || !info || !(info.device || info.xboxFse || info.steamGamepadUi) || info.mode !== "auto") return null;
+  const hide = () => {
+    setGone(true);
+    store(local, "ln.handheldLine", "1");
+  };
+  return (
+    <div className="banner banner-info">
+      <Icon name="dev-handheld" />
+      <span>
+        {info.device ? t.hub.handheld(info.device) : t.hub.handheldOther} <Hint text={t.hub.handheldHint} />
+      </span>
+      <Button
+        small
+        kind="primary"
+        onClick={async () => {
+          try {
+            await api.setHandheldMode("on");
+            if (handheldSeen) handheldSeen = { ...handheldSeen, mode: "on" };
+            ui.toast(msg().hub.handheldDone);
+            hide();
+          } catch (e) {
+            ui.toast(errorText(e), "bad");
+          }
+        }}
+      >
+        {t.hub.handheldYes}
+      </Button>
+      <button className="icon-btn" onClick={hide} title={t.policy.notNow} aria-label={t.policy.notNow}>
+        <Icon name="x" size={14} />
+      </button>
+    </div>
+  );
+}
+
 export function Library({
   overview,
   checks,
@@ -365,6 +478,8 @@ export function Library({
   };
   // Kept while moving between the library and a game, not across restarts.
   const [filter, setFilter] = useState<string | null>(() => stored(session, "ln.source"));
+  // Only the games that wait for the user (「待处理」).
+  const [pendingOnly, setPendingOnly] = useState(() => stored(session, "ln.pending") === "1" || sceneIs("library-pending"));
   const [busy, setBusy] = useState<GroupAction | null>(null);
   // The games that differ from the cloud, listed for the user to settle.
   const [settling, setSettling] = useState<GameView[] | null>(null);
@@ -398,6 +513,10 @@ export function Library({
     setFilter(id);
     store(session, "ln.source", id);
   };
+  const setPendingSaved = (v: boolean) => {
+    setPendingOnly(v);
+    store(session, "ln.pending", v ? "1" : null);
+  };
   const setMissingSaved = (v: boolean) => {
     setShowMissing(v);
     store(local, "ln.showMissing", v ? "1" : "0");
@@ -417,12 +536,23 @@ export function Library({
   }, [allCards, showMissing]);
   // Groups of the whole library (for the filter), and of the games shown.
   const all = useMemo(() => groupBySource(sorted), [sorted]);
-  // A hidden filter bar shows the whole library.
+  // Where each card stands, over all of its versions.
+  const states = useMemo(() => new Map(sorted.map((c) => [c.key, cardState(c, checks, checking)])), [sorted, checks, checking]);
+  const waiting = useMemo(() => new Set(sorted.filter((c) => waitsForUser(c, states.get(c.key)!)).map((c) => c.key)), [sorted, states]);
+  // A hidden filter bar shows the whole library; so does 「待处理」 once nothing waits.
   const active = showChips && filter && all.groups.some((g) => g.group.id === filter) ? filter : null;
+  const pendingOn = pendingOnly && waiting.size > 0;
   const cards = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return sorted.filter((c) => c.members.some((m) => m.name.toLowerCase().includes(q)) && (!active || all.of.get(c.key)?.id === active));
-  }, [sorted, query, active, all]);
+    return sorted.filter(
+      (c) => c.members.some((m) => m.name.toLowerCase().includes(q)) && (!active || all.of.get(c.key)?.id === active) && (!pendingOn || waiting.has(c.key)),
+    );
+  }, [sorted, query, active, all, pendingOn, waiting]);
+  const sourceChips = showChips && all.groups.length > 1;
+  // The games that differ from the cloud: a line once every game was checked; waved off, a
+  // button in the header that stays while they differ.
+  const differBanner = !!statusesReady && differing.length > 0 && dismissed !== differKey;
+  const takeButton = !!statusesReady && differing.length > 0 && !differBanner;
   const sections = useMemo(() => {
     const shown = new Set(cards.map((c) => c.key));
     return all.groups.map((e) => ({ group: e.group, games: e.games.filter((c) => shown.has(c.key)) })).filter((e) => e.games.length);
@@ -520,17 +650,20 @@ export function Library({
 
   const hint = (c: Card) => (c.playable ? undefined : c.main.cloud ? t.savelib.cloudOnlyHint : t.library.missingHint);
 
-  /** The same on a card, as a dot. */
-  const dot = (c: Card) =>
-    c.main.game ? <StatusDot {...statusOf(c.main.game, checks[c.main.key], checking[c.main.key])} /> : <StatusDot label={t.savelib.cloudOnly} tone="muted" />;
+  /** Where the card stands, as a dot (in words when it waits for the user). */
+  const dot = (c: Card) => <StatusDot state={states.get(c.key)!} />;
 
-  /** Status of the card's main version: its sync status, or "only in the cloud". */
-  const status = (c: Card) =>
-    c.main.game ? (
-      <StatusBadge game={c.main.game} check={checks[c.main.key]} checking={checking[c.main.key]} />
+  /** The same in the list: the most urgent state of its versions, or "only in the cloud". */
+  const status = (c: Card) => {
+    const s = states.get(c.key)!;
+    return c.members.some((m) => m.game) ? (
+      <Pill tone={s.tone} title={s.title}>
+        {s.label}
+      </Pill>
     ) : (
       <Badge tone="muted">{t.savelib.cloudOnly}</Badge>
     );
+  };
 
   const renderGrid = (list: Card[], divide: boolean) => {
     const at = divide ? list.findIndex((c) => !c.playable) : -1;
@@ -588,7 +721,7 @@ export function Library({
         <span className="col-local">{t.library.col.local}</span>
         <span>{t.library.col.lastSync}</span>
         <span className="col-time">{t.library.col.playtime}</span>
-        <span>Steam</span>
+        <span>{t.syncRule.title}</span>
       </div>
       {list.map((c, i) => {
         const g = c.main.game;
@@ -633,19 +766,7 @@ export function Library({
                 {g?.lastSyncedDevice && <DeviceChip name={g.lastSyncedDevice} here={g.lastSyncedDevice === overview.deviceName} />}
               </span>
               <span className="muted col-time">{c.secs > 0 ? duration(c.secs) : "—"}</span>
-              <span>
-                {!g ? (
-                  <Badge tone="muted">{t.library.steam.none}</Badge>
-                ) : needsAttention(g) ? (
-                  <Badge tone="warn">{t.library.needsAttention}</Badge>
-                ) : g.steam?.enabled ? (
-                  <Badge tone="ok">{t.library.steam.on}</Badge>
-                ) : g.steam ? (
-                  <Badge tone="muted">{t.library.steam.off}</Badge>
-                ) : (
-                  <Badge tone="muted">{t.library.steam.none}</Badge>
-                )}
-              </span>
+              <span>{!g ? <span className="muted">—</span> : needsAttention(g) ? <Badge tone="warn">{t.library.needsAttention}</Badge> : <RuleTag game={g} paused={overview.paused} />}</span>
             </button>
           </Fragment>
         );
@@ -687,6 +808,12 @@ export function Library({
             setSize={setSizeSaved}
           />
           <RefreshButton onRefresh={onRefresh} title={t.library.refreshTitle} />
+          {takeButton && (
+            <Button icon="download" onClick={() => setSettling(differing)} title={t.hub.takeReviewTitle}>
+              {t.hub.takeReview}
+              <span className="btn-count">{differing.length}</span>
+            </Button>
+          )}
           {overview.games.length > 0 && (
             <Button icon="upload" onClick={syncEverything} disabled={!!busy || syncingAll !== null} title={t.policy.syncAllTitle}>
               {syncingAll !== null ? `${t.policy.syncAll} ${syncingAll}` : t.policy.syncAll}
@@ -727,7 +854,8 @@ export function Library({
         </div>
       )}
 
-      {statusesReady && differing.length > 0 && dismissed !== differKey && (
+      <HandheldLine />
+      {differBanner && (
         <DifferBanner
           games={differing}
           onReview={() => setSettling(differing)}
@@ -739,24 +867,36 @@ export function Library({
       )}
       {settling && <DifferDialog games={settling} checks={checks} onClose={() => setSettling(null)} onChanged={onChanged} />}
 
-      {showChips && all.groups.length > 1 && (
+      {(sourceChips || waiting.size > 0) && (
         <div className="chips source-chips">
-          <button className={`chip${active ? "" : " on"}`} onClick={() => setFilterSaved(null)}>
-            {t.source.all}
-            <span className="chip-count">{sorted.length}</span>
-          </button>
-          {all.groups.map(({ group, games: list }) => (
-            <button
-              key={group.id}
-              className={`chip${active === group.id ? " on" : ""}`}
-              onClick={() => setFilterSaved(active === group.id ? null : group.id)}
-              title={group.detail ?? undefined}
-            >
-              <Logo src={group.logo} size={15} />
-              {group.label}
-              <span className="chip-count">{list.length}</span>
+          {waiting.size > 0 && (
+            <button className={`chip chip-pending${pendingOn ? " on" : ""}`} onClick={() => setPendingSaved(!pendingOn)} title={t.hub.pendingTitle} aria-pressed={pendingOn}>
+              <i className="chip-dot" />
+              {t.hub.pending}
+              <span className="chip-count">{waiting.size}</span>
             </button>
-          ))}
+          )}
+          {waiting.size > 0 && sourceChips && <span className="chip-sep" />}
+          {sourceChips && (
+            <>
+              <button className={`chip${active ? "" : " on"}`} onClick={() => setFilterSaved(null)}>
+                {t.source.all}
+                <span className="chip-count">{sorted.length}</span>
+              </button>
+              {all.groups.map(({ group, games: list }) => (
+                <button
+                  key={group.id}
+                  className={`chip${active === group.id ? " on" : ""}`}
+                  onClick={() => setFilterSaved(active === group.id ? null : group.id)}
+                  title={group.detail ?? undefined}
+                >
+                  <Logo src={group.logo} size={15} />
+                  {group.label}
+                  <span className="chip-count">{list.length}</span>
+                </button>
+              ))}
+            </>
+          )}
         </div>
       )}
 

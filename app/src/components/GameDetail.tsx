@@ -5,6 +5,7 @@ import { msg, useT } from "../i18n";
 import { pcgwSaves } from "../links";
 import { sceneIs } from "../scene";
 import { detectedGroup, groupBySource } from "../source";
+import { syncRuleOf, syncRuleText } from "../syncRule";
 import { AddToSteam } from "./AddToSteam";
 import { ArtPicker } from "./ArtPicker";
 import { GameBackupPanel } from "./GameBackup";
@@ -146,6 +147,10 @@ export function GameDetail({
   };
   // Saves missing here (deleted, or on a drive that isn't there): taking them back is the way too.
   const newerHere = check?.status === "cloudNewer" || check?.status === "canRestore" || check?.status === "savesMissing";
+  // Saves here the cloud doesn't have yet: the main button uploads them.
+  const uploadHere = check?.status === "localChanged" || check?.status === "notUploaded";
+  const rule = syncRuleOf(game, overview.paused);
+  const ruleText = syncRuleText(rule);
 
   const backupNow = async () => {
     const comment = await ui.prompt({
@@ -265,15 +270,25 @@ export function GameDetail({
           {game.art.logo && !logoFailed ? (
             <img className="logo" src={game.art.logo} alt={game.name} onError={() => setLogoFailed(true)} />
           ) : (
-            <h1>{game.name}</h1>
+            <h1 title={game.name}>{game.name}</h1>
           )}
+          <span className={`hero-rule rule-${rule}`} title={t.syncRule.title}>
+            <Icon name="sync" size={14} />
+            {ruleText.text}
+            <Hint text={ruleText.hint} />
+          </span>
         </div>
       </div>
 
       <div className="actionbar">
+        {/* The main button says what it will do: take the cloud's newer saves, upload the ones here, or look both ways. */}
         {newerHere ? (
           <Button kind="primary" icon="download" onClick={takeNewer} disabled={game.running || conflict} busyText={g.syncing} title={t.policy.takeTitle}>
             {t.policy.take}
+          </Button>
+        ) : uploadHere ? (
+          <Button kind="primary" icon="upload" onClick={() => syncNow()} disabled={game.running || conflict} busyText={g.syncing} title={t.syncRule.uploadTitle}>
+            {t.syncRule.upload}
           </Button>
         ) : (
           <Button kind="primary" icon="sync" onClick={() => syncNow()} disabled={game.running || conflict} busyText={g.syncing}>

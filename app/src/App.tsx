@@ -318,8 +318,9 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
       </main>
 
       {showUpdate && update && <UpdateDialog info={update} onClose={() => setShowUpdate(false)} />}
-      {guide && (
+      {guide && overview && (
         <Onboarding
+          overview={overview}
           initialStep={(scene() ?? "").startsWith("guide-") ? scene()!.slice("guide-".length) : undefined}
           onFinish={finishGuide}
           onChanged={refresh}
