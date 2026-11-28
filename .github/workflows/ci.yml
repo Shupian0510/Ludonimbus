@@ -299,6 +299,25 @@ jobs:
           # Flathub's shared modules (libayatana-appindicator for the tray icon), at a fixed commit.
           git clone --quiet https://github.com/flathub/shared-modules shared-modules
           git -C shared-modules checkout --quiet 34add58f536223b780a3c9f077980cdaa51fc81f
+          # Those modules build with CMake, whose GNUInstallDirs picks /app/lib64
+          # in the GNOME 49 SDK: pkg-config and the dynamic loader only look in
+          # /app/lib, so the next module couldn't find libayatana-ido. Install
+          # them to lib.
+          python3 - <<'PY'
+          import json
+          path = 'shared-modules/libayatana-appindicator/libayatana-appindicator-gtk3.json'
+          with open(path) as f:
+              root = json.load(f)
+          def to_lib(module):
+              if isinstance(module, dict):
+                  if module.get('buildsystem', '').startswith('cmake'):
+                      module.setdefault('config-opts', []).append('-DCMAKE_INSTALL_LIBDIR=lib')
+                  for sub in module.get('modules', []):
+                      to_lib(sub)
+          to_lib(root)
+          with open(path, 'w') as f:
+              json.dump(root, f, indent=2)
+          PY
           mkdir -p unpacked stage/icons stage/lib
           # `ls a b` exits 2 when one of them is missing, which pipefail turned
           # into a failed step even though the other matched.
