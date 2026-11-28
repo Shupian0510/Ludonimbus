@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, CloudOnlyView, errorText, Found, Overview, Settings, SnapshotSummary, StatusReport } from "../api";
+import { api, CloudOnlyView, errorText, Found, Overview, seenOf, Settings, SnapshotSummary, StatusReport } from "../api";
 import type { LocalFiles } from "../bindings";
 import { bytes, outcomeText, statusInfo } from "../format";
 import { LANGS, msg, useI18n } from "../i18n";
@@ -272,12 +272,21 @@ export function Onboarding({
     let failed = false;
     for (const j of list.filter((x) => takeable(x.check) && !x.taken)) {
       try {
-        const res = await api.sync(j.key, "auto");
+        // The cloud's save this step showed, bound to it: if another device
+        // uploaded or the saves here changed since, nothing is written
+        // ("changed") and the row shows what's there now.
+        const res = await api.sync(j.key, "cloud", seenOf(j.check));
         if (res.kind === "pulled" || res.kind === "upToDate") {
           const check = await api.check(j.key).catch(() => j.check);
           setJoined((all) => all.map((x) => (x.key === j.key ? { ...x, taken: true, check } : x)));
         } else if (res.kind === "conflict") {
           setJoined((all) => all.map((x) => (x.key === j.key ? { ...x, check: x.check && { ...x.check, status: "conflict" } } : x)));
+        } else {
+          // Changed, held back by a rule, offline…: not taken; say why and show the game as it is now.
+          ui.toast(outcomeText(res, j.name), res.kind === "offline" ? "bad" : "warn");
+          const check = await api.check(j.key).catch(() => j.check);
+          setJoined((all) => all.map((x) => (x.key === j.key ? { ...x, check } : x)));
+          failed = true;
         }
       } catch (e) {
         ui.toast(`${j.name}: ${errorText(e)}`, "bad");
