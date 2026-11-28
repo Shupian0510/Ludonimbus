@@ -32,7 +32,7 @@ $Repo = Split-Path -Parent $PSScriptRoot
 
 $all = @(
     # Library, game page
-    "library-grid", "library-sources", "library-list", "library-differ", "collection", "game-detail", "game-detail-steam", "game-detail-conflict", "game-detail-pending",
+    "library-grid", "library-pending", "library-handheld", "library-sources", "library-list", "library-differ", "collection", "game-detail", "game-detail-steam", "game-detail-conflict", "game-detail-pending",
     "game-newer", "versions", "save-sources", "game-settings", "art-picker", "game-screenshots", "game-achievements", "game-files", "game-steam-settings", "cloud-game",
     # Devices; the launch questions as desktop windows; the handheld game screen
     "devices", "prompt-newer", "prompt-conflict", "handheld-game",
@@ -44,7 +44,8 @@ $all = @(
     "add-game-scan", "add-game-scan-folder", "add-game-cloud", "add-game-manual", "save-finder", "add-to-steam",
     "add-game-steam", "add-game-emulator", "add-game-emulator-games", "add-game-file",
     # First-run guide
-    "guide-welcome", "guide-usage", "guide-cloud", "guide-art", "guide-steam", "guide-done"
+    # First device: a game from the scan, its saves, its first backup; a device joining a cloud: its games, taking them
+    "guide-welcome", "guide-cloud", "guide-pick", "guide-saves", "guide-first", "guide-games", "guide-take", "guide-joined", "guide-done"
 )
 if ($Scenes.Count -eq 0) { $Scenes = $all }
 

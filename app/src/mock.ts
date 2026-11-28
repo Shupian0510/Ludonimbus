@@ -86,7 +86,11 @@ const L = (zh: string, en: string) => (mockLang === "en" ? en : zh);
 
 // ?scene=… (docs screenshots) adjusts the sample data to the screen shown.
 const mockScene = new URLSearchParams(location.search).get("scene") ?? "";
-const noCloudScene = ["settings-cloud", "settings-cloud-quark"].includes(mockScene) || mockScene.startsWith("guide-");
+const noCloudScene = ["settings-cloud", "settings-cloud-quark", "guide-welcome", "guide-cloud"].includes(mockScene);
+// The first-run guide on a fresh PC: nothing in the library until the guide adds it. Its
+// second-device scenes connect to a cloud that has games already (see `guideCloud`).
+const guideScene = mockScene.startsWith("guide-");
+const secondDeviceScene = ["guide-games", "guide-take", "guide-joined"].includes(mockScene);
 
 // Steam plugin installed in this preview session (Settings and the first-run guide).
 let steamPluginOn = false;
@@ -508,6 +512,77 @@ if (!mockScene || mockScene === "game-steam-settings") {
   );
 }
 
+// Celeste's Steam version on this PC too, on one card with the Epic one: its
+// saves changed here and on the laptop. The card says so although the Epic
+// version it shows is in sync (the library and its 「待处理」 filter).
+if (!mockScene || mockScene.startsWith("library")) {
+  snapshots["celeste-steam"] = [snap("01CS2", 60 * 3, "LAPTOP", "auto-exit", 6400, 3, { platform: "pc:steam" })];
+  checks.celeste = report("celeste", "synced", 3, 6210);
+  checks["celeste-steam"] = report("celeste-steam", "conflict", 3, 6380);
+  overview.games.push(
+    game("celeste-steam", "Celeste", 0, "", "D:\\SteamLibrary\\steamapps\\common\\Celeste\\Celeste.exe", ["{ludusavi}"], {
+      adapter: null,
+      adapterName: null,
+      platform: null,
+      ludusaviTitle: "Celeste",
+      steam: null,
+      health: { state: "notLinked" },
+      art: { cover: null, wide: null, hero: null, logo: null, icon: null },
+      source: { kind: "pc", name: null, detail: null, label: "Steam", logo: null },
+      family: "celeste",
+      autoPull: false,
+    }),
+  );
+}
+
+/** The first-run guide: the games it added, and what the cloud has on a second device. */
+const guideGames: GameView[] = [];
+const emuSource = (name: string, detail: string): CloudOnlyView["source"] => ({ kind: "emulator", name, detail, label: null, logo: null });
+const guideCloud: CloudOnlyView[] = [
+  cloudGame("bloodborne-lantern", "Bloodborne", "bloodborne-lantern", { kind: "recomp", name: null, detail: "Lantern Engine", label: null, logo: null }, {
+    adapter: "bloodborne-lantern",
+    ludusaviTitle: null,
+    art: { cover: art(4000695018, "p.png"), wide: null, hero: null, logo: null, icon: art(4000695018, "_icon.png") },
+  }),
+  cloudGame("celeste", "Celeste", "celeste", { kind: "pc", name: null, detail: null, label: null, logo: null }),
+  cloudGame("hollow-knight", "Hollow Knight", "hollow-knight", { kind: "pc", name: null, detail: null, label: null, logo: null }),
+  cloudGame("dolphin-gale01", "Super Smash Bros. Melee", "dolphin-gale01", emuSource("Dolphin", "GameCube / Wii"), {
+    adapter: "dolphin",
+    ludusaviTitle: null,
+    saves: ["{emu}/GC/*/Card ?/01-GALE-*.gci"],
+  }),
+  cloudGame("pcsx2-slus21115", L("大神", "Okami"), "pcsx2-slus21115", emuSource("PCSX2", "PS2"), { adapter: "pcsx2", ludusaviTitle: null, saves: ["{memcards}/Mcd001.ps2"] }),
+];
+
+/** A game the guide added: shown in the library behind it, checked as a fresh PC would be. */
+function guideAdd(key: string, name: string, files: number, size: number): string {
+  if (guideGames.some((g) => g.key === key)) return key;
+  if (secondDeviceScene) {
+    // The cloud's saves came from the laptop; this PC has none yet, except Celeste, played here too.
+    snapshots[key] = [snap(`01${key.slice(0, 4).toUpperCase()}`, 60 * 20, "LAPTOP", "auto-exit", size || 2.1e6, files || 4)];
+    checks[key] = report(key, key === "celeste" ? "conflict" : key === "hollow-knight" ? "cloudNewer" : "canRestore", key === "celeste" ? 3 : 0, key === "celeste" ? 6000 : 0);
+  } else {
+    checks[key] = report(key, "notUploaded", files || 3, size || 12000);
+  }
+  guideGames.push(
+    game(key, name, 0, "", `D:\\Games\\${name}\\${name}.exe`, ["{ludusavi}"], {
+      adapter: null,
+      adapterName: null,
+      platform: null,
+      ludusaviTitle: name,
+      steam: null,
+      health: { state: "notLinked" },
+      art: { cover: null, wide: null, hero: null, logo: null, icon: null },
+      source: { kind: "pc", name: null, detail: null, label: null, logo: null },
+      family: key,
+      autoPull: false,
+      lastSyncAt: null,
+      lastSyncedDevice: null,
+    }),
+  );
+  return key;
+}
+
 function found(id: string, name: string, source: Found["source"], extra: Partial<Found> = {}): Found {
   return {
     id,
@@ -752,6 +827,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       // A copy, so the interface sees the changes the mock commands make.
       const o: Overview = JSON.parse(JSON.stringify(overview));
       if (noCloudScene) o.cloud = { kind: "none", label: null, error: null };
+      if (guideScene) o.games = JSON.parse(JSON.stringify(guideGames));
       if (mockScene === "settings-cloud-folder") o.cloud = { kind: "localFolder", label: "D:\\Cloud\\Ludonimbus", error: null };
       if (mockScene === "game-detail-pending") {
         const g = o.games.find((x) => x.key === "zelda-oot-longshot")!;
@@ -792,6 +868,14 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       return delay(checks[key], 400);
     case "sync_game":
     case "backup_game":
+      if (guideScene && checks[key]) {
+        const c = checks[key];
+        // The guide's first backup is in the cloud now; a second device took the cloud's saves.
+        if (cmd === "backup_game") snapshots[key] = [snap("01FIRST", 0, "DESKTOP-MAIN", "manual", c.localSize, c.localFiles, { comment: String(args.comment ?? "") })];
+        const head = snapshots[key]?.[0];
+        checks[key] = report(key, "synced", head?.fileCount ?? c.localFiles, head?.totalSize ?? c.localSize);
+        if (cmd === "sync_game" && secondDeviceScene) return delay<Outcome>({ kind: "pulled", id: head?.id ?? "01NEW", device: "LAPTOP", createdAt: head?.createdAt ?? ago(0) }, 500);
+      }
       return delay<Outcome>({ kind: "uploaded", id: "01NEW" }, 700);
     case "upload_game":
       return delay<UploadResult>({ outcome: { kind: "upToDate" }, check: checks[key] }, 300);
@@ -972,6 +1056,19 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       return delay<SnapshotMeta>({ ...s, game: key, roots: {}, appVersion: "0.1.0", files: [{ path: "install/save/slot_00/progress.sav", size: 162099, hash: "", mtime: now / 1000 }] });
     }
     case "local_files":
+      // The guide's first game (Hollow Knight, from Ludusavi's database).
+      if (guideScene)
+        return delay<LocalFiles>({
+          files: [
+            { logical: "data/user1.dat", size: 1_480_000, mtime: now / 1000 - 3600 * 20 },
+            { logical: "data/user1.dat.bak1", size: 1_470_000, mtime: now / 1000 - 3600 * 46 },
+            { logical: "data/user2.dat", size: 96_000, mtime: now / 1000 - 3600 * 24 * 30 },
+            { logical: "data/shared.dat", size: 12_400, mtime: now / 1000 - 3600 * 20 },
+            { logical: "data/user1_1.4.3.2.dat", size: 1_200, mtime: now / 1000 - 3600 * 24 * 90 },
+            { logical: "data/user3.dat", size: 2_100, mtime: now / 1000 - 3600 * 24 * 120 },
+          ],
+          roots: { data: "C:\\Users\\me\\AppData\\LocalLow\\Team Cherry\\Hollow Knight" },
+        });
       return delay<LocalFiles>({
         files: [
           { logical: "install/save/account/0100000000000000706d635257464546/000/Auto", size: 30822, mtime: now / 1000 - 3600 },
@@ -1172,7 +1269,14 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       newerDismissed.add(String(args.id));
       return delay(undefined);
     case "handheld_info":
-      return delay<HandheldInfo>({ device: "ROG Ally", steamGamepadUi: false, mode: mockHandheldMode, inSteam: null, xboxFse: false });
+      // A handheld only where the docs screenshots show one (the library's line about it: ?scene=library-handheld).
+      return delay<HandheldInfo>({
+        device: !mockScene || mockScene.includes("handheld") ? "ROG Ally" : null,
+        steamGamepadUi: false,
+        mode: mockHandheldMode,
+        inSteam: null,
+        xboxFse: false,
+      });
     case "set_handheld_mode":
       mockHandheldMode = args.mode as HandheldMode;
       return delay(undefined);
@@ -1197,6 +1301,10 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     case "collection_stats":
       return delay<CollectionStats>({ achievementsUnlocked: 87, achievementsTotal: 142 }, 100);
     case "refresh_cloud_library": {
+      if (guideScene) {
+        const cloudOnly = secondDeviceScene ? guideCloud.filter((c) => !guideGames.some((g) => g.key === c.key)) : [];
+        return delay<CloudLibrary>({ cloudOnly, families: {}, fetchedAt: ago(0), error: null }, 400);
+      }
       const families: Record<string, string> = {};
       for (const g of overview.games) families[g.key] = g.family;
       for (const c of overview.cloudOnly) families[c.key] = c.family;
@@ -1270,6 +1378,10 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       return delay<Outcome>({ kind: "uploaded", id: "01APPLIED" }, 600);
     case "game_backup_request_install":
       return delay(undefined);
+    case "add_from_cloud": {
+      const c = guideCloud.find((x) => x.key === key);
+      return delay(guideAdd(key, c?.name ?? key, 0, 0), 300);
+    }
     case "cloud_games":
       return delay<CloudGame[]>([{ key: "hollow-knight", name: "Hollow Knight", adapter: null, saves: [], exclude: [], waitFor: [], roots: {}, ludusaviTitle: "Hollow Knight" }]);
     case "ludusavi_search":
@@ -1299,7 +1411,8 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     case "scan_quick":
       return delay(quickScan.map(byEmulator), 500);
     case "scan_ludusavi":
-      return delay(ludusaviScan, 2500);
+      // Quicker in the guide's scenes, which go through several steps for their screenshot.
+      return delay(ludusaviScan, guideScene ? 600 : 2500);
     case "scan_folder":
       return delay(folderScan, 600);
     case "game_folders":
@@ -1326,6 +1439,10 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
         400,
       );
     case "add_found":
+      if (guideScene) {
+        const f = args.found as Found;
+        return delay(guideAdd((args.name as string).toLowerCase().replace(/[^a-z0-9]+/g, "-"), args.name as string, f.saveFiles, f.saveBytes), 300);
+      }
       return delay((args.found as Found).addedKey ?? (args.name as string).toLowerCase().replace(/[^a-z0-9]+/g, "-"), 300);
     case "detect_adapter": {
       const exe = (args.exe as string).toLowerCase();

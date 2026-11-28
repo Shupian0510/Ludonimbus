@@ -196,6 +196,12 @@ function FromCloud({ overview, onAdded }: { overview: Overview; onAdded: (key: s
 /** Ludusavi's full scan is slow; keep its result while the app runs. */
 let ludusaviCache: Found[] | null = null;
 
+/** Ludusavi's scan, once while the app runs (the first-run guide and this tab share it). */
+export async function scanLudusaviOnce(): Promise<Found[]> {
+  ludusaviCache ??= await api.scanLudusavi();
+  return ludusaviCache;
+}
+
 const normExe = (p: string | null) => (p ? p.replace(/\//g, "\\").toLowerCase() : null);
 
 
@@ -205,7 +211,7 @@ const normExe = (p: string | null) => (p ? p.replace(/\//g, "\\").toLowerCase() 
  * Ludusavi hit folded into the store / folder entry of the same game (it
  * knows the saves, the other knows the exe).
  */
-function mergeFound(lists: Found[][], ludusavi: Found[]): Found[] {
+export function mergeFound(lists: Found[][], ludusavi: Found[]): Found[] {
   const out: Found[] = [];
   const runs = new Map<string, Found>();
   const rules = new Map<string, Found>();
@@ -248,9 +254,9 @@ function mergeFound(lists: Found[][], ludusavi: Found[]): Found[] {
   return out;
 }
 
-type Group = "ready" | "needs" | "cloud" | "registry" | "added" | "steam";
+export type Group = "ready" | "needs" | "cloud" | "registry" | "added" | "steam";
 
-function groupOf(f: Found, library: Set<string>): Group {
+export function groupOf(f: Found, library: Set<string>): Group {
   if (f.addedKey && library.has(f.addedKey)) return "added";
   // Games Steam installed: the "Steam games" tab.
   if (f.storeGame || f.storeAppid != null) return "steam";

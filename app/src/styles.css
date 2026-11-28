@@ -723,6 +723,74 @@ textarea.input {
 .status-bad i {
   background: #e5625a;
 }
+/* A card's state in words (it waits for the user): cut short when the card is narrow, whole on hover. */
+.card-sub .status-dot {
+  min-width: 0;
+  max-width: 72%;
+  flex: none;
+}
+/* The version marks give way first. */
+.card-sub .card-marks {
+  flex: 0 1 auto;
+}
+.card-sub .card-time {
+  flex: none;
+}
+.status-dot i {
+  flex: none;
+}
+.status-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.status-info .status-text {
+  color: var(--info-text);
+}
+/* 「待处理」: the library's games that wait for the user, apart from the source filter. */
+.chip.chip-pending {
+  color: var(--warn-text);
+}
+.chip-pending .chip-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--warn);
+}
+.chip.chip-pending.on {
+  border-color: var(--warn);
+  background: rgba(240, 176, 74, 0.16);
+  color: #fff;
+}
+.chip-sep {
+  width: 1px;
+  margin: 3px 4px;
+  background: var(--line);
+}
+/* A count inside a button ("查看待取回 2"). */
+.btn-count {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: rgba(102, 192, 244, 0.18);
+  color: var(--info-text);
+  font-size: 12px;
+  line-height: 18px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+/* How a game syncs by itself, in the library's list. */
+.rule-tag {
+  font-size: var(--fs-small);
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rule-tag.rule-paused,
+.rule-tag.rule-off,
+.rule-tag.rule-byHand {
+  color: var(--muted);
+}
 .card-marks {
   display: flex;
   align-items: center;
@@ -1022,9 +1090,10 @@ textarea.input {
 .detail {
   min-height: 100%;
 }
+/* Short, so the first screen holds the progress and how the game syncs (docs/ui-design.md 4). */
 .hero {
   position: relative;
-  height: 300px;
+  height: 184px;
   overflow: hidden;
   background: #101820 center / cover no-repeat;
 }
@@ -1067,16 +1136,42 @@ textarea.input {
 .hero-title {
   position: absolute;
   left: 32px;
-  bottom: 22px;
+  bottom: 16px;
   right: 32px;
+  display: flex;
+  align-items: flex-end;
+  gap: 16px;
 }
 .hero-title h1 {
-  font-size: 34px;
+  min-width: 0;
+  font-size: 28px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   text-shadow: 0 3px 12px rgba(0, 0, 0, 0.7);
 }
+/* How the game syncs by itself, on the artwork's right. */
+.hero-rule {
+  flex: none;
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: rgba(10, 14, 20, 0.6);
+  backdrop-filter: blur(6px);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.hero-rule.rule-paused,
+.hero-rule.rule-off,
+.hero-rule.rule-byHand {
+  color: var(--text-2);
+}
 .logo {
-  max-height: 120px;
-  max-width: 420px;
+  max-height: 84px;
+  max-width: 340px;
   object-fit: contain;
   filter: drop-shadow(0 4px 14px rgba(0, 0, 0, 0.6));
 }
@@ -2325,81 +2420,196 @@ details.scan-group[open] > summary {
   gap: 8px;
   margin-top: 22px;
 }
-.ob-usages {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-  margin-top: 14px;
-}
-.ob-usage {
-  display: flex;
-  gap: 12px;
-  align-items: flex-start;
-  text-align: left;
-  padding: 14px;
-  border-radius: var(--radius);
-  border: 1px solid var(--line);
-  background: var(--panel);
-  color: var(--text);
-  cursor: pointer;
-}
-.ob-usage:hover {
-  border-color: #3f5873;
-  background: var(--panel-2);
-}
-.ob-usage.on {
-  border-color: var(--accent);
-  background: rgba(102, 192, 244, 0.1);
-}
-.ob-usage-icon {
-  flex: none;
-  width: 38px;
-  height: 38px;
-  border-radius: 8px;
-  display: grid;
-  place-items: center;
-  background: rgba(102, 192, 244, 0.12);
-  color: var(--accent);
-}
-.ob-usage-text {
+/* The guide's lists: games found here, the cloud's games, what was taken. One row each. */
+.ob-list {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  flex: 1;
+  gap: 6px;
+  max-height: 318px;
+  overflow-y: auto;
+  margin-top: 12px;
+  padding-right: 2px;
 }
-.ob-tick {
+.ob-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 8px 12px;
+  border-radius: var(--radius);
+  border: 1px solid #263546;
+  background: rgba(18, 24, 33, 0.6);
+  cursor: pointer;
+}
+.ob-row:hover:not(.static) {
+  border-color: #3f5873;
+}
+.ob-row.on {
+  border-color: var(--accent-2);
+  background: rgba(102, 192, 244, 0.08);
+}
+.ob-row.static {
+  cursor: default;
+}
+.ob-row input {
   flex: none;
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  border: 1px solid var(--line);
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent-2);
+  cursor: pointer;
+}
+.ob-row-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.ob-row-text b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ob-row-sub {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: var(--fs-small);
+}
+.ob-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: var(--fs-caption);
+}
+.ob-row-facts {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ob-icon {
+  flex: none;
+  border-radius: 6px;
+  object-fit: cover;
+}
+.ob-letter {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
   display: grid;
   place-items: center;
-  color: #fff;
-}
-.ob-usage.on .ob-tick {
-  background: var(--accent-2);
-  border-color: var(--accent-2);
-}
-.ob-steps {
-  margin: 10px 0 12px;
-  padding-left: 22px;
-  line-height: 1.8;
+  background: linear-gradient(160deg, #2f4a66, #18222f);
+  font-weight: 600;
   color: var(--text-2);
 }
-.ob-plugin {
+.ob-wait {
+  display: flex;
+  align-items: center;
   gap: 8px;
-  margin: 14px 0 4px;
-  padding: 12px 14px;
+  padding: 18px 2px;
+  color: var(--muted);
+}
+.ob-wait.small {
+  padding: 6px 4px;
+  font-size: var(--fs-small);
+}
+.ob-wait .spinner {
+  width: 14px;
+  height: 14px;
+}
+.ob-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 14px;
+  padding: 16px;
+  border-radius: var(--radius);
+  border: 1px dashed var(--line);
+}
+/* The game picked: its saves found here. */
+.ob-game {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-top: 12px;
+  padding: 14px 16px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background: var(--panel);
+}
+.ob-game-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ob-game-text b {
+  font-size: var(--fs-title);
+}
+/* The save files found: their folder, then one row a file (name | size | when). */
+.ob-files {
+  display: grid;
+  gap: 4px;
+  margin: 12px 0 14px;
+  padding: 10px 14px;
+  border-radius: var(--radius);
+  border: 1px solid #263546;
+  background: rgba(18, 24, 33, 0.6);
+}
+.ob-files > .ob-path {
+  margin-bottom: 4px;
+}
+.ob-file {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) 72px 92px;
+  align-items: center;
+  gap: 10px;
+  color: var(--muted);
+  font-size: var(--fs-small);
+}
+.ob-file code {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-2);
+}
+.ob-file .stat {
+  justify-content: flex-end;
+  font-variant-numeric: tabular-nums;
+}
+.ob-backup {
+  max-width: 340px;
+  margin: 12px 0 14px;
+}
+.ob-rule {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 6px;
+}
+.ob-rule .hero-rule {
+  margin-left: 0;
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: var(--radius);
 }
-.ob-plugin label > span:first-child {
-  padding-top: 0;
+.ob-has {
+  margin-left: 10px;
 }
-.ob-summary,
-.ob-tips {
+.ob-later {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 18px;
+}
+.ob-summary {
   list-style: none;
   padding: 0;
   margin: 10px 0;
@@ -2417,22 +2627,6 @@ details.scan-group[open] > summary {
 }
 .ob-summary li.ok svg {
   color: var(--ok);
-}
-.ob-tips li {
-  position: relative;
-  padding-left: 16px;
-  color: var(--text-2);
-  line-height: 1.55;
-}
-.ob-tips li::before {
-  content: "";
-  position: absolute;
-  left: 2px;
-  top: 0.62em;
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--accent);
 }
 .ob-support {
   display: flex;
@@ -3681,7 +3875,7 @@ button.member:hover {
 }
 /* A game without artwork: a short header, not an empty one. */
 .hero.hero-none {
-  height: 150px;
+  height: 132px;
   background: linear-gradient(160deg, #22344a, #141c26);
 }
 /* A game's small icon; several overlap in a banner. */
