@@ -392,9 +392,9 @@ fn run(cli: Cli) -> Result<()> {
             let ctx = Ctx::load()?;
             let g = ctx.game(&key)?;
             let res = if use_local {
-                Resolution::UseLocal
+                Resolution::UseLocal(None)
             } else if use_cloud {
-                Resolution::UseCloud
+                Resolution::UseCloud(None)
             } else {
                 Resolution::Auto
             };

@@ -53,6 +53,17 @@ export const format = {
     nothingToSave: (name?: string) => `${q(name)}没有找到存档文件`,
     noCloud: "还没有连接云盘",
     offline: (message: string) => `云端暂时无法访问：${message}`,
+    /** A newer version stayed in the cloud; `why` is one of `skip`. */
+    skipped: (name: string | undefined, why: string) => `${q(name)}云端有更新的存档，没有写进这里：${why}`,
+    changed: (name?: string) => `${q(name)}选的时候看到的存档已经变了（另一台设备刚上传，或这里的存档变了），什么都没写入。请看过现在的两份再选`,
+  },
+  /** Why a sync left a newer version in the cloud (sync::Skip). */
+  skip: {
+    steamCloud: "这个游戏的存档由 Steam 云管，Ludonimbus 只备份",
+    xboxContainers: "写入 Xbox 版是实验性的，要你自己取回",
+    tooNew: (version: string) => `它是游戏 ${version} 存的，比这里的新`,
+    notByItself: "不经 Steam 启动的游戏，要你自己取回",
+    savesMissing: "这里的存档不见了，要你自己取回",
   },
   health: {
     ok: "从 Steam 启动时会自动同步",
@@ -487,7 +498,16 @@ export const saves = {
   replaced: "替换前",
   makeCurrent: "设为当前",
   makeCurrentTitle: "设为当前？",
-  makeCurrentText: (name: string, device: string, at: string) => `「${name}」在这台设备上的存档会换成 ${device} 在 ${at} 的这一份，现在的会先保留。`,
+  makeCurrentText: (name: string, device: string, at: string) => `「${name}」在这台设备上的存档会换成 ${device} 在 ${at} 存的这一份。`,
+  /** What making a save current does beyond this device, by whose line the game follows (sync::LineKind). */
+  makeCurrentReach: {
+    shared: "它也会成为共用的最新进度：共用这个存档的其他设备之后拿到的就是它。",
+    own: "这台设备单独存，其他设备不受影响。",
+    follow: "它也会成为这条存档线的最新进度：跟着这条线的设备之后拿到的就是它。",
+  },
+  /** Set as current here, while the version that shares it waits for the cloud. */
+  madeCurrentQueued: (shared: boolean): string =>
+    shared ? "已在这台设备设为当前；云端暂时连不上，连上后才会成为共用的进度" : "已在这台设备设为当前；云端暂时连不上，稍后上传",
   xboxNote: "写入 Xbox 版是实验性的（Xbox 应用的云同步可能把存档换回去），这里现在的存档会先保留一份。",
   tooNew: (version: string) => `这份存档是游戏 ${version} 存的，比这里的新。旧版本的游戏读不了新版本的存档：先把这里的游戏更新到 ${version}。`,
   madeCurrent: "已设为当前",
@@ -927,6 +947,9 @@ export const game = {
   localSide: "本机",
   useCloud: "使用云端存档",
   useLocal: "使用本机存档",
+  /** What each choice of a conflict does besides its name (the same words as the question before launch). */
+  useCloudNote: "本机现在的存档会先保留，可以撤销",
+  useLocalNote: "云端那份留在「存档」里，可以再设为当前",
   lastError: (e: string) => `上次同步出错：${e}`,
   pending: (n: number) => `有 ${n} 个版本等待上传（云端恢复访问后自动上传）。`,
   steamTitle: "Steam 自动同步",
@@ -1284,6 +1307,8 @@ export const policy = {
   ownLineTitle: "以后这台设备的存档单独存一条线，不和其他设备共用；云端的进度不动",
   taken: (name: string) => `已取回《${name}》的存档`,
   kept: (name: string) => `《${name}》用了本机的存档`,
+  keptQueued: (name: string) => `《${name}》用了本机的存档；云端暂时连不上，稍后上传`,
+  same: (name: string) => `《${name}》这里的存档和云端那份已经一样了`,
   separate: (name: string) => `《${name}》以后这台设备单独存`,
   allDone: "都处理好了",
   syncAll: "上传本机进度",
@@ -1341,6 +1366,11 @@ export const kit = {
   days: (n: number) => `${n} 天`,
   newer: "较新",
   noSaves: "还没有存档",
+  noSavesHere: "这里没有存档",
+  /** The saves here match no save in the cloud: played since the last upload. */
+  notUploaded: "未上传",
+  /** The saves here weren't looked at yet: the save this device synced last, nothing more. */
+  lastSynced: "上次同步",
   playtime: "存档时的游戏时长",
   size: (files: number, size: string) => `${files} 个文件，${size}`,
   lastSync: "上次同步",

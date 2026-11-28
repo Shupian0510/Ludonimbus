@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { api, errorText, GameView, LocalFile, Outcome, Overview, playtimePlatforms, SaveCandidate, SaveSources, StatusReport } from "../api";
+import { api, errorText, GameView, LocalFile, Outcome, Overview, playtimePlatforms, SaveCandidate, SaveSources, seenOf, StatusReport } from "../api";
 import { bytes, dateTime, duration, healthText, outcomeText } from "../format";
 import { msg, useT } from "../i18n";
 import { pcgwSaves } from "../links";
@@ -112,8 +112,10 @@ export function GameDetail({
   };
 
   const after = async (o?: Outcome) => {
-    if (o) ui.toast(outcomeText(o, game.name), o.kind === "conflict" ? "warn" : o.kind === "offline" || o.kind === "queued" ? "info" : "ok");
+    // What actually happened: written, uploaded, waiting, left in the cloud (and why), or turned back because the saves changed.
+    if (o) ui.toast(outcomeText(o, game.name), o.kind === "conflict" || o.kind === "changed" ? "warn" : o.kind === "offline" || o.kind === "queued" || o.kind === "skipped" ? "info" : "ok");
     setVersionsKey((k) => k + 1);
+    // Looked at again: after "changed", the cards show what is so now.
     await onChanged();
   };
 
@@ -126,24 +128,54 @@ export function GameDetail({
     }
   };
 
-  const syncNow = (res: "auto" | "local" | "cloud" = "auto") => run(() => api.sync(game.key, res), after);
+  const syncNow = () => run(() => api.sync(game.key), after);
+  /** A side picked from the cards: it carries what they showed, and is done only while that holds. */
+  const choose = (side: "local" | "cloud") => run(() => api.sync(game.key, side, seenOf(check)), after);
 
-  /** The cloud's saves replace the ones here: into the Xbox app's containers only once the user has read that it is experimental. */
+  /** Warnings that matter for writing the cloud's saves here: said in the question before it is done. */
+  const writeNotes = (tooNew?: string | null) =>
+    [
+      game.xboxContainers ? t.saves.xboxNote : "",
+      tooNew ? t.saves.tooNew(tooNew) : "",
+      game.store && game.store.mode !== "managed" ? t.steamCloud.restoreNote : "",
+    ].filter(Boolean);
+  const confirmWrite = async (title: string, notes: string[]) =>
+    notes.length === 0 ||
+    (await ui.confirm({
+      title,
+      text: (
+        <>
+          {notes.map((n) => (
+            <p key={n} className="caption warn">
+              <Icon name="warn" size={14} />
+              {n}
+            </p>
+          ))}
+          <p className="caption">
+            <Icon name="shield" size={14} />
+            {t.kit.keptFirst}
+          </p>
+        </>
+      ),
+      confirm: title,
+    }));
+
+  /** The cloud's saves (the version on the card) replace the ones here; what matters for that write is read first. */
   const takeCloud = async () => {
-    if (game.xboxContainers && !(await ui.confirm({ title: g.useCloud, text: t.saves.xboxNote, confirm: g.useCloud }))) return;
-    await syncNow("cloud");
+    if (!(await confirmWrite(g.useCloud, writeNotes(check?.tooNew)))) return;
+    await choose("cloud");
   };
 
   /**
    * 「取回」: the cloud has newer saves of this game's own line, which a game
-   * that doesn't start through Steam doesn't take by itself. A sync the
-   * user starts takes them; into the Xbox app's containers, or from a newer
-   * game, only once the user has read why not by itself.
+   * that doesn't start through Steam doesn't take by itself. The version
+   * shown is taken, whatever the game would do by itself; into the Xbox
+   * app's containers, from a newer game, or past Steam Cloud only once the
+   * user has read what that means.
    */
   const takeNewer = async () => {
-    const note = [game.xboxContainers ? t.saves.xboxNote : "", check?.tooNew ? t.saves.tooNew(check.tooNew) : ""].filter(Boolean).join(" ");
-    if (note && !(await ui.confirm({ title: t.policy.take, text: note, confirm: t.policy.take }))) return;
-    await syncNow(note ? "cloud" : "auto");
+    if (!(await confirmWrite(t.policy.take, writeNotes(check?.tooNew)))) return;
+    await choose("cloud");
   };
   // Saves missing here (deleted, or on a drive that isn't there): taking them back is the way too.
   const newerHere = check?.status === "cloudNewer" || check?.status === "canRestore" || check?.status === "savesMissing";
@@ -394,7 +426,7 @@ export function GameDetail({
           newerGone={newerGone}
           onDismissNewer={() => setNewerGone(true)}
           onTakeCloud={takeCloud}
-          onUseLocal={() => syncNow("local")}
+          onUseLocal={() => choose("local")}
           onTakeNewer={takeNewer}
           onDone={() => after()}
         />
@@ -440,6 +472,7 @@ export function GameDetail({
             disabled={game.running}
             sources={sources}
             list={list}
+            localHash={check?.localHash}
             onChanged={() => after()}
             onApplied={async (k) => onOpen(k)}
           />

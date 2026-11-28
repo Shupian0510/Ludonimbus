@@ -9,7 +9,7 @@ use ludonimbus_core::cloud;
 use ludonimbus_core::config;
 use ludonimbus_core::snapshot::{self, SnapshotMeta, SnapshotSummary, Trigger};
 use ludonimbus_core::state;
-use ludonimbus_core::sync::{self, Ctx, Outcome, Resolution, StatusReport};
+use ludonimbus_core::sync::{self, Ctx, LineKind, Outcome, Resolution, Seen, StatusReport};
 use ludonimbus_core::{ludusavi, savelib, share, spec};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -58,12 +58,15 @@ pub async fn upload_game(key: String) -> CmdResult<UploadResult> {
     .await
 }
 
+/// Sync a game now; `resolution` "local" or "cloud" when the user picked a
+/// side, with `seen`, what they saw when they did ([`sync::Seen`]): then it
+/// is done only while that still holds ([`Outcome::Changed`]).
 #[tauri::command]
-pub async fn sync_game(key: String, resolution: String) -> CmdResult<Outcome> {
+pub async fn sync_game(key: String, resolution: String, seen: Option<Seen>) -> CmdResult<Outcome> {
     blocking(move || {
         let res = match resolution.as_str() {
-            "local" => Resolution::UseLocal,
-            "cloud" => Resolution::UseCloud,
+            "local" => Resolution::UseLocal(seen),
+            "cloud" => Resolution::UseCloud(seen),
             _ => Resolution::Auto,
         };
         let running = ludonimbus_core::tr!("游戏正在运行，退出游戏后会自动同步", "The game is running; saves sync after you quit");
@@ -106,6 +109,10 @@ pub struct SnapshotList {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<_>", optional)]
     unsent: Vec<state::Unsent>,
+    /// Whose line the game follows here ([`sync::line_kind`]): what making
+    /// a version current does to other devices. `None` for a game only the
+    /// cloud has.
+    line: Option<LineKind>,
 }
 
 /// The ids among `list` that [`sync::too_new`] says this device's saves of
@@ -128,7 +135,8 @@ pub async fn list_snapshots(key: String) -> CmdResult<SnapshotList> {
         let platforms = platform_marks(&ctx.cfg, list.iter().map(|s| s.platform.as_str()));
         let too_new = too_new_ids(&ctx.cfg, &key, &list);
         let unsent = sync::unsent(&key);
-        Ok(SnapshotList { snapshots: list, head_id: head, last_synced_id: state::game(&key).last_synced_id, platforms, too_new, unsent })
+        let line = ctx.cfg.game(&key).map(|g| sync::line_kind(&ctx.cfg, g));
+        Ok(SnapshotList { snapshots: list, head_id: head, last_synced_id: state::game(&key).last_synced_id, platforms, too_new, unsent, line })
     })
     .await
 }

@@ -90,6 +90,14 @@ export interface SnapshotList {
 	snapshots: Snapshot[];
 	headId: string | null;
 	lastSyncedId: string | null;
+	/**
+	 * API 7: the save whose content the saves here are (`null`: none of them,
+	 * e.g. played since the last upload). Absent from older apps: then the
+	 * one this device synced last stands for it.
+	 */
+	currentId?: string | null;
+	/** API 7: whose line the game follows here ("shared", "own", "follow"): what making a save current reaches. */
+	line?: string | null;
 	deviceId: string;
 	pending: number;
 	/** Why restoring is not possible right now (game running, syncing). */
@@ -269,13 +277,21 @@ const TEXTS = {
 		files: (n: number, size: string) => `${n} 个文件 · ${size}`,
 		restore: '设为当前',
 		restoreTitle: '设为当前？',
-		restoreText: (device: string, at: string) => `这台设备上的存档会换成 ${device} 在 ${at} 的这一份，现在的会先保留。`,
+		// The app's words: what it replaces here, what it does beyond this device (`line`, API 7), and that the saves here are kept first.
+		restoreText: (device: string, at: string, line?: string | null) =>
+			`这台设备上的存档会换成 ${device} 在 ${at} 存的这一份。${
+				line === 'own'
+					? '这台设备单独存，其他设备不受影响。'
+					: line === 'follow'
+						? '它也会成为这条存档线的最新进度：跟着这条线的设备之后拿到的就是它。'
+						: '它也会成为共用的最新进度：共用这个存档的其他设备之后拿到的就是它。'
+			}这里现在的存档会先保留，可以撤销。`,
 		restoreSteam: 'Steam 云也在同步这个游戏：它下次同步时可能问保留哪一份，选本机的。',
 		confirmRestore: '设为当前',
 		cancel: '取消',
 		close: '关闭',
 		openApp: '在 Ludonimbus 中打开',
-		restoring: '正在切换…',
+		restoring: '正在设为当前…',
 		cantRestore: (reason: string) => `现在不能切换：${reason}`,
 		needUpdate: '需要更新 Ludonimbus 到 0.6 或更高版本才能在 Steam 里查看存档。',
 		trigger: {
@@ -361,13 +377,20 @@ const TEXTS = {
 		files: (n: number, size: string) => `${n} ${pl(n, 'file', 'files')} · ${size}`,
 		restore: 'Make current',
 		restoreTitle: 'Make this the current save?',
-		restoreText: (device: string, at: string) => `The saves on this device are replaced by the ones ${device} saved at ${at}; the ones here are kept first.`,
+		restoreText: (device: string, at: string, line?: string | null) =>
+			`The saves on this device are replaced by the ones ${device} saved at ${at}. ${
+				line === 'own'
+					? "This device keeps its own saves; other devices aren't affected."
+					: line === 'follow'
+						? 'They also become the newest progress of this save line: the devices that follow it get them next.'
+						: 'They also become the shared progress: the other devices that share these saves get them next.'
+			} The saves here are kept first; you can undo it.`,
 		restoreSteam: "Steam Cloud syncs this game too: next time it may ask which saves to keep. Pick this PC's.",
 		confirmRestore: 'Make current',
 		cancel: 'Cancel',
 		close: 'Close',
 		openApp: 'Open in Ludonimbus',
-		restoring: 'Switching…',
+		restoring: 'Making it current…',
 		cantRestore: (reason: string) => `Can't switch right now: ${reason}`,
 		needUpdate: 'Update Ludonimbus to 0.6 or later to see the saves in Steam.',
 		trigger: {

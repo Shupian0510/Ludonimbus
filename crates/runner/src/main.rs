@@ -265,20 +265,73 @@ enum Choice {
     Cancel,
 }
 
-fn ask_conflict(game: &GameEntry, local_files: usize, local_size: u64, cloud: &ludonimbus_core::snapshot::SnapshotSummary) -> Choice {
+/// The two saves of a conflict, as the sync before launch found them
+/// ([`Outcome::Conflict`]).
+struct BothChanged {
+    local_files: usize,
+    local_size: u64,
+    local_hash: String,
+    local_at: Option<chrono::DateTime<chrono::Utc>>,
+    cloud: ludonimbus_core::snapshot::SnapshotSummary,
+}
+
+impl BothChanged {
+    fn of(out: Outcome) -> Result<BothChanged, Outcome> {
+        match out {
+            Outcome::Conflict { local_files, local_size, local_hash, local_at, cloud } => {
+                Ok(BothChanged { local_files, local_size, local_hash, local_at, cloud })
+            }
+            other => Err(other),
+        }
+    }
+
+    /// The side chosen, with what the user was shown ([`sync::Seen`]): the
+    /// sync does it only while that still holds.
+    fn resolution(&self, choice: &Choice) -> Option<Resolution> {
+        let seen = Some(sync::Seen { cloud: self.cloud.id.clone(), local: self.local_hash.clone() });
+        match choice {
+            Choice::Cloud => Some(Resolution::UseCloud(seen)),
+            Choice::Local => Some(Resolution::UseLocal(seen)),
+            Choice::Cancel => None,
+        }
+    }
+}
+
+/// When a time is shown in the system dialog's text.
+fn local_time(at: chrono::DateTime<chrono::Utc>) -> String {
+    at.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string()
+}
+
+/// Ask which of the two saves to use. Both are shown with the same facts
+/// (when, which device, how far played, how big) and neither answer is
+/// stressed; the newer one only carries its badge. `again`: the saves
+/// changed while the user chose the first time, and this is how they are
+/// now.
+fn ask_conflict(game: &GameEntry, both: &BothChanged, again: bool) -> Choice {
+    let BothChanged { local_files, local_size, local_at, cloud, .. } = both;
+    let cfg = ludonimbus_core::config::load().ok();
+    // How far the game is played here now (this device's record of every device).
+    let played_here = cfg.as_ref().map(|c| playtime::summary(c, &game.key).total_secs).filter(|s| *s > 0);
+    let unknown = || tr!("不知道", "unknown");
     let mut text = ludonimbus_core::tr!(
-        "「{}」的存档在本机和云端都有新的改动。\n\n云端：{} 于 {} 保存（{} 个文件，{}）\n本机：{} 个文件，{}\n\n请选择这次要使用哪一份。没选的那份也会留在「存档」里，随时可以设回去。",
-        "Both this PC and the cloud have new changes to the saves of \"{}\".\n\nCloud: saved by {} at {} ({} files, {})\nThis PC: {} files, {}\n\nChoose which one to use this time. The other one stays under Saves and can be made current again at any time.",
+        "「{}」的存档在本机和云端都有新的改动。\n\n云端：{} 于 {} 保存（{} 个文件，{}）\n本机：最后写入 {}（{} 个文件，{}）\n\n请选择这次要使用哪一份。没选的那份也会留在「存档」里，随时可以设回去。",
+        "Both this PC and the cloud have new changes to the saves of \"{}\".\n\nCloud: saved by {} at {} ({} files, {})\nThis PC: last written {} ({} files, {})\n\nChoose which one to use this time. The other one stays under Saves and can be made current again at any time.",
         game.name,
         cloud.device_name,
-        cloud.created_at.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M"),
+        local_time(cloud.created_at),
         cloud.file_count,
         human(cloud.total_size),
+        local_at.map(local_time).unwrap_or_else(unknown),
         local_files,
-        human(local_size),
+        human(*local_size),
     );
-    let cfg = ludonimbus_core::config::load().ok();
     let mut notes = Vec::new();
+    if again {
+        notes.push(tr!(
+            "刚才选的时候存档变了（另一台设备刚上传，或者这里的存档变了），什么都没写入。这是现在的两份，请重新选。",
+            "The saves changed while you chose (another device just uploaded, or the saves here changed); nothing was written. These are the two as they are now; choose again."
+        ));
+    }
     // The cloud's go into the Xbox app's containers: experimental, so said
     // before the user chooses. The sync before may have just bound the game.
     let containers = cfg.as_ref().and_then(|c| c.game(&game.key).map(|g| ludonimbus_core::bind::has_wgs(&g.bind)));
@@ -304,7 +357,9 @@ fn ask_conflict(game: &GameEntry, local_files: usize, local_size: u64, cloud: &l
         text.push_str("\n\n");
         text.push_str(note);
     }
-    // Both changed: neither side is the newer one.
+    // Both changed: neither is offered. The one written later carries the
+    // badge, nothing more.
+    let cloud_newer = local_at.map(|at| cloud.created_at > at);
     let compare = prompt::Compare {
         there: prompt::Side {
             name: tr!("云端", "Cloud"),
@@ -314,22 +369,29 @@ fn ask_conflict(game: &GameEntry, local_files: usize, local_size: u64, cloud: &l
             playtime: cloud.playtime,
             size: Some(cloud.total_size),
             files: Some(cloud.file_count as u64),
-            newer: false,
+            newer: cloud_newer == Some(true),
         },
         here: Some(prompt::Side {
             name: tr!("本机", "This PC"),
             platform: ludonimbus_core::sync::platform(game),
             device: cfg.as_ref().map(|c| c.device.name.clone()).unwrap_or_default(),
-            size: Some(local_size),
-            files: Some(local_files as u64),
-            ..prompt::Side::default()
+            at: *local_at,
+            playtime: played_here,
+            size: Some(*local_size),
+            files: Some(*local_files as u64),
+            newer: cloud_newer == Some(false),
         }),
         convert: String::new(),
         notes,
+        conflict: true,
     };
+    // What each answer does besides its name, the same words as the app's
+    // conflict cards.
     let req = Request::new(tr!("Ludonimbus · 存档冲突", "Ludonimbus · Save conflict"), text, "warn")
         .button("cloud", tr!("使用云端存档", "Use cloud saves"), "a")
+        .detail(tr!("本机现在的存档会先保留，可以撤销", "This PC's saves are kept first; you can undo it"))
         .button("local", tr!("使用本机存档", "Use this PC's saves"), "x")
+        .detail(tr!("云端那份留在「存档」里，可以再设为当前", "The cloud's stays under Saves; you can make it current again"))
         .button("cancel", tr!("暂不启动", "Don't start"), "b")
         .compare(compare);
     match ask(&req).as_deref() {
@@ -345,7 +407,7 @@ fn ask_conflict(game: &GameEntry, local_files: usize, local_size: u64, cloud: &l
 fn sync_retrying(ctx: &Ctx, game: &GameEntry, res: Resolution, trigger: Trigger, gate: &Gate) -> Result<Outcome> {
     let waits: &[u64] = if matches!(trigger, Trigger::PreLaunch) { &[2, 4] } else { &[3, 6] };
     let waits: Vec<Duration> = waits.iter().map(|&s| Duration::from_secs(s)).collect();
-    retrying(&waits, trigger == Trigger::PreLaunch, gate, || sync::sync_with(ctx, game, res, trigger, gate), &|w| {
+    retrying(&waits, trigger == Trigger::PreLaunch, gate, || sync::sync_with(ctx, game, res.clone(), trigger, gate), &|w| {
         log(format!("{}: cloud unreachable, trying again in {} s", game.key, w.as_secs()))
     })
 }
@@ -963,12 +1025,15 @@ fn offer_newer_elsewhere(ctx: &Arc<Ctx>, game: &GameEntry, left: Duration) {
 /// differ, the line's newest one is used (the saves here stay in the cloud,
 /// beside the history).
 fn join_and_take(ctx: &Ctx, game: &GameEntry, s: &join::Suggestion) -> Result<Outcome> {
-    match join::accept(ctx, game, s)? {
-        Outcome::Conflict { .. } => {
+    match BothChanged::of(join::accept(ctx, game, s)?) {
+        // The line's newest version the conflict names, right away: still
+        // only while it is (a choice carries what it was made from).
+        Ok(both) => {
             let entry = config::load()?.game(&game.key).cloned().ok_or_else(|| anyhow!("{} is gone", game.key))?;
-            sync::sync(ctx, &entry, Resolution::UseCloud, Trigger::PreLaunch)
+            let res = both.resolution(&Choice::Cloud).unwrap_or(Resolution::Auto);
+            sync::sync(ctx, &entry, res, Trigger::PreLaunch)
         }
-        out => Ok(out),
+        Err(out) => Ok(out),
     }
 }
 
@@ -1115,23 +1180,61 @@ fn run(args: &[String]) -> Result<i32> {
         if stopped_before_launch(&key) {
             return Ok(0);
         }
-        match first {
-            None => {}
-            Some(Ok(Outcome::Conflict { local_files, local_size, cloud })) => {
-                let res = match ask_conflict(&game, local_files, local_size, &cloud) {
-                    Choice::Cloud => Resolution::UseCloud,
-                    Choice::Local => Resolution::UseLocal,
-                    Choice::Cancel => return Ok(0),
-                };
-                match wait_before_launch(start_sync(&ctx, &game, res, Trigger::PreLaunch, false), budget, &mut notice) {
-                    Waited::Finished(out) => log(format!("{key}: conflict resolved: {:?}", out?)),
-                    Waited::Lost => bail!(tr!("启动前的同步意外中止了", "The sync before launch stopped unexpectedly")),
-                    Waited::GaveUp(w) => {
-                        not_waited(&key, budget);
-                        *before.borrow_mut() = Some(w);
+        // Both changed: the user chooses. The choice is done only while the
+        // two saves are still the ones shown; when either changed meanwhile,
+        // nothing is written, the saves are compared again and the user is
+        // asked again with what is so now.
+        let mut first = first;
+        let mut again = false;
+        loop {
+            let both = match first.take() {
+                Some(Ok(out)) => match BothChanged::of(out) {
+                    Ok(both) => both,
+                    Err(other) => {
+                        first = Some(Ok(other));
+                        break;
+                    }
+                },
+                other => {
+                    first = other;
+                    break;
+                }
+            };
+            let Some(res) = both.resolution(&ask_conflict(&game, &both, again)) else { return Ok(0) };
+            first = match wait_before_launch(start_sync(&ctx, &game, res, Trigger::PreLaunch, false), budget, &mut notice) {
+                Waited::Finished(Ok(Outcome::Changed { cloud, local })) => {
+                    log(format!(
+                        "{key}: the saves changed while the user chose (cloud now {:?}, saves here changed: {local}); comparing again",
+                        cloud.map(|c| c.id)
+                    ));
+                    again = true;
+                    match wait_before_launch(start_sync(&ctx, &game, Resolution::Auto, Trigger::PreLaunch, true), budget, &mut notice) {
+                        Waited::Finished(out) => Some(out),
+                        Waited::Lost => bail!(tr!("启动前的同步意外中止了", "The sync before launch stopped unexpectedly")),
+                        Waited::GaveUp(w) => {
+                            not_waited(&key, budget);
+                            *before.borrow_mut() = Some(w);
+                            None
+                        }
                     }
                 }
+                Waited::Finished(out) => {
+                    log(format!("{key}: conflict resolved: {:?}", out?));
+                    None
+                }
+                Waited::Lost => bail!(tr!("启动前的同步意外中止了", "The sync before launch stopped unexpectedly")),
+                Waited::GaveUp(w) => {
+                    not_waited(&key, budget);
+                    *before.borrow_mut() = Some(w);
+                    None
+                }
+            };
+            if stopped_before_launch(&key) {
+                return Ok(0);
             }
+        }
+        match first {
+            None => {}
             Some(Ok(out)) => {
                 log(format!("{key}: pre-launch {out:?}"));
                 if !matches!(out, Outcome::Offline { .. }) {
@@ -1602,5 +1705,21 @@ mod tests {
         stop.join().unwrap();
         assert_eq!(n, 1);
         assert!(start.elapsed() < ms(1000));
+    }
+
+    #[test]
+    fn a_launch_choice_carries_the_two_saves_it_showed() {
+        let cloud: ludonimbus_core::snapshot::SnapshotSummary = serde_json::from_value(serde_json::json!({
+            "id": "01CLOUD", "parent": null, "deviceId": "d", "deviceName": "LAPTOP", "createdAt": "2026-11-28T10:00:00Z",
+            "trigger": "auto-exit", "contentHash": "c", "totalSize": 1, "fileCount": 1
+        }))
+        .unwrap();
+        let out = Outcome::Conflict { local_files: 1, local_size: 1, local_hash: "here".into(), local_at: None, cloud };
+        let Ok(both) = BothChanged::of(out) else { panic!("a conflict") };
+        let seen = Some(sync::Seen { cloud: "01CLOUD".into(), local: "here".into() });
+        assert_eq!(both.resolution(&Choice::Cloud), Some(Resolution::UseCloud(seen.clone())));
+        assert_eq!(both.resolution(&Choice::Local), Some(Resolution::UseLocal(seen)));
+        assert_eq!(both.resolution(&Choice::Cancel), None);
+        assert!(BothChanged::of(Outcome::UpToDate).is_err());
     }
 }

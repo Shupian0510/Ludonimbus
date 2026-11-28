@@ -44,9 +44,9 @@ ludonimbus-agent ┘   （没有窗口的后台服务：Steam Deck 游戏模式�
 |---|---|---|
 | GET | `/v1/ping` | `{ app: "ludonimbus", version, apiVersion, lang, headless }` |
 | GET | `/v1/steam/apps/{appid}?account={id}&refresh=1` | Steam 快捷方式（或 Steam 安装的游戏，API 4）对应游戏的云存档状态。`account` 是 Steam 账号 id（`userdata` 下的文件夹名），同一个快捷方式在多个账号下时用来区分。`refresh=1` 时，如果缓存的检查结果超过 60 秒、或者之后又同步过，就重新向云端检查一次 |
-| POST | `/v1/games/{key}/sync?resolution=cloud\|local` | 在后台开始「立即同步」，立即返回 `{ started: true }`。游戏运行中或已在同步时返回 409。`resolution`（API 3）是冲突时用哪一份，其他值 400 |
+| POST | `/v1/games/{key}/sync?resolution=cloud\|local&cloud={id}&local={hash}` | 在后台开始「立即同步」，立即返回 `{ started: true }`。游戏运行中或已在同步时返回 409。`resolution`（API 3）是冲突时用哪一份，其他值 400。`cloud` 和 `local`（API 7）是用户选的时候看到的：云端那份的 id（状态里的 `cloudHead.id`）和本机存档的内容（`local.hash`），要么都带要么都不带（只带一个 400）。带了就只在两样都没变时照做；云端那份已经不是这次比较的那份（另一台设备刚上传）、或者本机的存档变了，什么都不写，`lastError` 写上「请重新选一份」，状态重新检查。「取回」也用 `resolution=cloud` 带上这两样。不带时（旧插件）照旧：用冲突记下的那份，它还是最新的版本时；否则用和本机不一样的最新那份 |
 | POST | `/v1/games/{key}/open` | 显示 Ludonimbus 窗口并打开这个游戏（只有桌面应用） |
-| GET | `/v1/games/{key}/snapshots` | （API 2，0.6）云端版本列表，新的在前，外加 `headId`、`lastSyncedId`、`deviceId`、`pending`，以及现在不能恢复的原因 `busy`（游戏运行中、正在同步） |
+| GET | `/v1/games/{key}/snapshots` | （API 2，0.6）云端版本列表，新的在前，外加 `headId`、`lastSyncedId`、`deviceId`、`pending`，以及现在不能恢复的原因 `busy`（游戏运行中、正在同步）。API 7 起还有 `currentId`：内容和本机存档（上次检查时）一样的那份，本机改过之后是 `null`，「当前」只标它，不再标上次同步的那份；`localHash`；`line`：这台设备跟的存档线是 `shared`（共用）、`own`（自己单独存）还是 `follow`（跟着别的设备单独存的线），「设为当前」的确认按它说会影响到哪些设备 |
 | POST | `/v1/games/{key}/restore/{id}` | （API 2）在后台恢复这个版本，立即返回 `{ started: true }`，进行中状态是 `syncing`。游戏运行中或已在同步时 409。和应用里的「恢复到这个版本」走同一个 `sync::restore` |
 | GET | `/v1/steam/playtime?account={id}` | （API 2）每个关联了快捷方式的游戏在所有设备上的总时间（分钟）：`{ apps: [{ appid, key, minutes }] }`，插件用它替换 Steam 显示的游戏时间 |
 | GET | `/v1/games/{key}/playtime` | （API 2）所有设备的游戏时间：`totalSecs`、`lastPlayed`、各设备明细 |
@@ -60,7 +60,7 @@ ludonimbus-agent ┘   （没有窗口的后台服务：Steam Deck 游戏模式�
 | POST | `/v1/steam/plugin/done/{id}?session=&ok=1\|0&error=&<报告>` | （API 5）插件做完一个请求，带上 Steam 现在的设置（封面的请求不带） |
 | POST | `/v1/steam/apps/{appid}/report?session=&account=&<报告>` | （API 5）插件主动报告 `watch` 里的游戏在 Steam 里的设置（变了才报） |
 | POST | `/v1/games/{key}/steam-cloud/take-over` | （API 5）Steam 游戏页上的「交给 Ludonimbus」：只给「只备份」的游戏，插件连着时在后台接管，立即返回 `{ started: true }`；不是只备份、插件没连上、游戏在运行或在同步时 409 |
-| GET | `/v1/games?refresh=1` | （API 6）游戏库里的每个游戏，只用本机有的（不问云端）：`{ games: [{ key, name, appid, autoSync, store, backlog, phase, status, lastSyncAt, lastSyncedDevice, pending, conflict, lastError, checkedAt, cover, wide }], paused, lang, apiVersion }`。`status` 是上次检查的结果；`cover` / `wide` 是封面 / 横幅图片文件的时间（秒），没有时 `null`。`refresh=1` 时，缓存超过 10 分钟的游戏在后台一个接一个重新检查（同时只有一轮） |
+| GET | `/v1/games?refresh=1` | （API 6）游戏库里的每个游戏，只用本机有的（不问云端）：`{ games: [{ key, name, appid, autoSync, store, backlog, phase, status, lastSyncAt, lastSyncedDevice, cloudHead, local, writeNotes, pending, conflict, lastError, checkedAt, cover, wide }], paused, lang, apiVersion }`（`cloudHead`、`local`、`writeNotes` 是 API 7，和状态里的一样）。`status` 是上次检查的结果；`cover` / `wide` 是封面 / 横幅图片文件的时间（秒），没有时 `null`。`refresh=1` 时，缓存超过 10 分钟的游戏在后台一个接一个重新检查（同时只有一轮） |
 | GET | `/v1/games/{key}/status?refresh=1` | （API 6）按 key 取一个游戏的状态，返回值和 `/v1/steam/apps/{appid}` 一样 |
 | POST | `/v1/games/{key}/keep?comment=` | （API 6）「保留这一份」：在后台把现在的存档永久保留（`sync::backup_now`，备注默认「在 Steam 里保留」），立即返回 `{ started: true }`；游戏运行中或正在同步时 409。暂停同步时或连不上云端时这一份先排在本机的上传队列里 |
 | POST | `/v1/sync-all` | （API 6）「全部同步」：和应用里一样，每个游戏上传本机改过的存档，什么都不写进存档；云端更新的和冲突的留给用户一个个选。后台一个接一个，跳过运行中、正在同步的游戏。返回 `{ started: true, games }`；已经在全部同步时 409 |
@@ -88,7 +88,10 @@ ludonimbus-agent ┘   （没有窗口的后台服务：Steam Deck 游戏模式�
   "message": null,
   "lastSyncAt": "2026-11-23T04:24:06Z",
   "lastSyncedDevice": "DESKTOP-MAIN",
-  "cloudHead": { "deviceName": "LAPTOP", "createdAt": "…" },
+  // 这次比较的云端那份：「取回」「使用云端存档」取的就是它（API 7 起有 id、totalSize、playtime）
+  "cloudHead": { "id": "01J…", "deviceName": "LAPTOP", "createdAt": "…", "totalSize": 1258291, "playtime": 74520 },
+  "local": { "hash": "…", "files": 14, "size": 1258291, "at": "…" },   // API 7：上次检查时本机的存档
+  "writeNotes": [],                // API 7：写进本机前要先说的（写入 Xbox 版是实验性的、存档来自更新的游戏版本、Steam 云也在同步）
   "pending": 0,
   "conflict": false,
   "lastError": null,
@@ -158,8 +161,9 @@ Decky 面板不再每 5 秒问一次状态，而是等 `GET /v1/changes`：服�
 
 源码在 `plugin-decky/`：前端 `src/index.tsx`，后端 `main.py`（只读 `agent.json` 转发请求，外加启动后台服务）。快捷菜单面板里：
 
-- 正在玩（或最近启动）的游戏：封面（`art/wide`，没有时 `art/cover`）、状态、立即同步 / 取回 / 冲突二选一、「保留这一份」、另一个版本的更新存档、版本列表和「设为当前」、「交给 Ludonimbus」（只备份的 Steam 游戏）。
-- 全部游戏（API 6）：每个游戏一行（图标、名字、状态），一个按钮：立即同步，云端更新或本机存档不见了时「取回」，冲突时「选一份…」（Steam 的对话框：用云端的 / 用本机的）；上面是「全部同步」。需要处理的排在前面。
+- 正在玩（或最近启动）的游戏：封面（`art/wide`，没有时 `art/cover`）、状态、立即同步 / 取回 / 冲突二选一（两份各一行：云端的设备和时间、本机的时间和大小；按钮下面一行说选了会怎样）、「保留这一份」、另一个版本的更新存档、版本列表和「设为当前」（先用 Steam 的对话框确认，说法和应用里一样：换掉这里的存档、会影响哪些设备、现在的先保留）、「交给 Ludonimbus」（只备份的 Steam 游戏）。
+- 全部游戏（API 6）：每个游戏一行（图标、名字、状态），一个按钮：立即同步，云端更新或本机存档不见了时「取回」，冲突时「选一份…」（Steam 的对话框：两份的事实、用云端的 / 用本机的）；上面是「全部同步」。需要处理的排在前面。
+- 「取回」和「使用云端存档」带上看到的那份和本机存档（API 7），有 `writeNotes` 时先用 Steam 的对话框说一遍再做。连的是 API 7 以前的应用时照旧（不带，也没有那几行）。
 - 暂停同步 / 继续同步。
 - Ludonimbus 连不上时：「启动 Ludonimbus」，后端运行 `systemctl --user start ludonimbus-agent.service`（插件后端没有用户会话，所以带上 `XDG_RUNTIME_DIR` 和会话总线；以 root 运行时用 `--machine=<用户>@`），等它回应最多 15 秒；没装服务、启动失败、启动了但没回应时分别说明。
 - 面板打开时等 `/v1/changes`，有变化才重新读；旧应用退回每 5 秒一次。

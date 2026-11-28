@@ -101,6 +101,33 @@ pub enum LineChoice {
     Follow { line: String },
 }
 
+/// Whose save line a game follows on this device, as far as other devices
+/// are concerned: what making a version current here does to them (it
+/// becomes that line's newest version, docs/plan-v2.md, section 9).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum LineKind {
+    /// The line the game's devices share: they all get it next.
+    Shared,
+    /// A line of this device's own: no other device follows it.
+    Own,
+    /// A line another device keeps to itself: that device gets it next.
+    Follow,
+}
+
+/// [`LineKind`] of the line `game` follows on this device. No request:
+/// what this device chose and remembers.
+pub fn line_kind(cfg: &config::AppConfig, game: &GameEntry) -> LineKind {
+    let want = cloud::wanted_line(cfg, game, Some(&state::game(&game.key)));
+    if want == library::MAIN_LINE {
+        LineKind::Shared
+    } else if want == cloud::own_line_id(&cfg.device.id, &game.key) {
+        LineKind::Own
+    } else {
+        LineKind::Follow
+    }
+}
+
 /// The save lines the game can follow on this device: the shared one first,
 /// then each line a device keeps to itself. The line it follows now is
 /// always among them, in the cloud yet or not.

@@ -231,6 +231,27 @@ fn endpoints() {
     assert_eq!(api.get(&format!("{unknown}/snapshots")).0, 404);
     assert_eq!(api.get(&format!("/v1/steam/apps/{APPID}?refresh=1")).1["status"], "synced");
 
+    // What a choice is made from (API 7): the cloud's side and the saves
+    // here, and which version is this device's by content.
+    let v = api.get(&format!("/v1/steam/apps/{APPID}")).1;
+    assert_eq!(v["cloudHead"]["id"].as_str(), Some(id.as_str()), "{v}");
+    let hash = v["local"]["hash"].as_str().unwrap().to_string();
+    let v = api.get(&format!("/v1/games/{KEY}/snapshots")).1;
+    assert_eq!((v["currentId"].as_str(), v["line"].as_str(), v["localHash"].as_str()), (Some(id.as_str()), Some("shared"), Some(hash.as_str())));
+    assert_eq!(api.get("/v1/games").1["games"][0]["cloudHead"]["id"].as_str(), Some(id.as_str()));
+    // A side picked sends both, or neither.
+    assert_eq!(api.post(&format!("/v1/games/{KEY}/sync?resolution=cloud&cloud={id}")).0, 400);
+    assert_eq!(api.post(&format!("/v1/games/{KEY}/sync?resolution=cloud&cloud={id}&local=not-a-hash")).0, 400);
+    // Picked from saves that aren't the ones here any more: turned back,
+    // nothing written, and said where the panels show what went wrong.
+    assert_eq!(api.post(&format!("/v1/games/{KEY}/sync?resolution=local&cloud={id}&local=0123abcd")).0, 200);
+    assert_eq!(finished(&fake, 2), (KEY.to_string(), Ok(())));
+    assert!(state::game(KEY).last_error.is_some());
+    // Picked from what is so: done (here, nothing to write), and that clears it.
+    assert_eq!(api.post(&format!("/v1/games/{KEY}/sync?resolution=cloud&cloud={id}&local={hash}")).0, 200);
+    assert_eq!(finished(&fake, 3), (KEY.to_string(), Ok(())));
+    assert_eq!(state::game(KEY).last_error, None);
+
     // Restore: the id is checked; a failure is the game's lastError until
     // something works again.
     assert_eq!(api.post(&format!("/v1/games/{KEY}/restore/not-an-id")).0, 400);
@@ -239,12 +260,12 @@ fn endpoints() {
     assert_eq!(api.post(&format!("/v1/games/{KEY}/restore/{id}")).0, 409);
     fake.running.lock().unwrap().clear();
     assert_eq!(api.post(&format!("/v1/games/{KEY}/restore/01NOSUCHVERSION")).0, 200);
-    assert!(finished(&fake, 2).1.is_err());
+    assert!(finished(&fake, 4).1.is_err());
     assert!(state::game(KEY).last_error.is_some());
     assert!(api.get(&format!("/v1/steam/apps/{APPID}")).1["lastError"].is_string());
     std::fs::write(game_dir.join("save").join("slot1.sav"), b"v2").unwrap();
     assert_eq!(api.post(&format!("/v1/games/{KEY}/restore/{id}")).0, 200);
-    assert_eq!(finished(&fake, 3).1, Ok(()));
+    assert_eq!(finished(&fake, 5).1, Ok(()));
     assert_eq!(std::fs::read(game_dir.join("save").join("slot1.sav")).unwrap(), b"v1");
     assert_eq!(api.get(&format!("/v1/steam/apps/{APPID}")).1["lastError"], Value::Null);
 

@@ -33,6 +33,7 @@ fn roots(v: &mut impl TypeVisitor) {
     // Saves and their versions
     v.visit::<sync::StatusReport>();
     v.visit::<sync::Outcome>();
+    v.visit::<sync::Seen>();
     v.visit::<commands::saves::SnapshotList>();
     v.visit::<snapshot::SnapshotMeta>();
     v.visit::<cloud::TrashedSnapshot>();

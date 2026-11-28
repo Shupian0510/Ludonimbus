@@ -265,13 +265,17 @@ if (!mockScene) {
 
 function report(key: string, status: StatusReport["status"], files: number, size: number): StatusReport {
   const list = snapshots[key] ?? [];
+  const head = list.find((s) => s.trigger !== "pre-restore" && s.trigger !== "conflict-keep") ?? null;
+  // The saves here are the newest save when synced, the one before it when the cloud is newer, else saves of their own.
+  const at = status === "synced" ? head : status === "cloudNewer" ? (list.find((s) => s.id !== head?.id && !s.side) ?? null) : null;
   return {
     status,
     message: null,
     localFiles: files,
     localSize: size,
-    localHash: "x",
-    head: list.find((s) => s.trigger !== "pre-restore" && s.trigger !== "conflict-keep") ?? null,
+    localHash: at?.contentHash ?? `local-${key}`,
+    localAt: at?.createdAt ?? ago(40),
+    head,
     snapshotCount: list.length,
     lastSyncedId: list[0]?.id ?? null,
     lastSyncAt: list[0]?.createdAt ?? null,
@@ -867,7 +871,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
         return delay<StatusReport>({ ...checks[key], status: "offline", message: L("云端暂时无法访问：网络连接超时", "The cloud can't be reached right now: connection timed out") }, 400);
       return delay(checks[key], 400);
     case "sync_game":
-    case "backup_game":
+    case "backup_game": {
       if (guideScene && checks[key]) {
         const c = checks[key];
         // The guide's first backup is in the cloud now; a second device took the cloud's saves.
@@ -876,7 +880,12 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
         checks[key] = report(key, "synced", head?.fileCount ?? c.localFiles, head?.totalSize ?? c.localSize);
         if (cmd === "sync_game" && secondDeviceScene) return delay<Outcome>({ kind: "pulled", id: head?.id ?? "01NEW", device: "LAPTOP", createdAt: head?.createdAt ?? ago(0) }, 500);
       }
+      // A side picked: the cloud's version shown is taken. Otherwise what changed here is uploaded.
+      const seen = args.seen as { cloud: string } | null | undefined;
+      const shown = (snapshots[key] ?? []).find((s) => s.id === seen?.cloud);
+      if (cmd === "sync_game" && args.resolution === "cloud" && shown) return delay<Outcome>({ kind: "pulled", id: shown.id, device: shown.deviceName, createdAt: shown.createdAt }, 700);
       return delay<Outcome>({ kind: "uploaded", id: "01NEW" }, 700);
+    }
     case "upload_game":
       return delay<UploadResult>({ outcome: { kind: "upToDate" }, check: checks[key] }, 300);
     case "share_offer": {
@@ -1026,6 +1035,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
         platforms: platformMarks,
         tooNew: key === STARDEW_NX ? ["01SDV2"] : undefined,
         unsent: unsent[key],
+        line: overview.games.some((g) => g.key === key) ? ((lineOf[key] ?? "main") === "main" ? "shared" : lineOf[key] === "own" ? "own" : "follow") : null,
       });
     case "export_unsent":
       return delay(`C:\\Users\\me\\Desktop\\${args.id}.zip`);
@@ -1225,6 +1235,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
               here: { name: L("PC 版", "PC version"), platform: "pc", device: "DESKTOP-MAIN", at: ago(50), playtime: 12.5 * 3600, size: 6210, files: 3, newer: false },
               convert: "files",
               notes: [],
+              conflict: false,
             },
             dialog,
           },
@@ -1241,15 +1252,17 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
             ),
             level: "warn",
             buttons: [
-              { id: "cloud", label: L("使用云端存档", "Use cloud saves"), key: "a" },
-              { id: "local", label: L("使用本机存档", "Use this PC's saves"), key: "x" },
+              { id: "cloud", label: L("使用云端存档", "Use cloud saves"), key: "a", detail: L("本机现在的存档会先保留，可以撤销", "This PC's saves are kept first; you can undo it") },
+              { id: "local", label: L("使用本机存档", "Use this PC's saves"), key: "x", detail: L("云端那份留在「存档」里，可以再设为当前", "The cloud's stays under Saves; you can make it current again") },
               { id: "cancel", label: L("暂不启动", "Don't start"), key: "b" },
             ],
+            // As the launch wrapper asks it: the same facts on both, the one written later marked by its badge only.
             compare: {
-              there: { name: L("云端", "Cloud"), platform: "emu:shadps4", device: "GPD-Win-Mini", at: ago(300), playtime: null, size: 15309618, files: 16, newer: false },
-              here: { name: L("本机", "This PC"), platform: "emu:shadps4", device: "DESKTOP-MAIN", at: null, playtime: null, size: 15309618, files: 16, newer: false },
+              there: { name: L("云端", "Cloud"), platform: "emu:shadps4", device: "GPD-Win-Mini", at: ago(300), playtime: 40 * 3600, size: 15309618, files: 16, newer: false },
+              here: { name: L("本机", "This PC"), platform: "emu:shadps4", device: "DESKTOP-MAIN", at: ago(40), playtime: 40.5 * 3600, size: 15309618, files: 16, newer: true },
               convert: "",
               notes: [],
+              conflict: true,
             },
             dialog,
           },

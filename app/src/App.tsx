@@ -114,7 +114,9 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
   });
   useTauriEvent<SyncEvent>("sync-finished", ({ key, name, outcome, error }) => {
     if (error) ui.toast(msg().app.backgroundSyncFailed(name, error), "bad");
-    else if (outcome && outcome.kind !== "upToDate") ui.toast(outcomeText(outcome, name), outcome.kind === "conflict" ? "warn" : "ok");
+    // A newer version a background sync left in the cloud shows on the game's status (and as a notification), not as a toast each time.
+    else if (outcome && outcome.kind !== "upToDate" && outcome.kind !== "skipped")
+      ui.toast(outcomeText(outcome, name), outcome.kind === "conflict" || outcome.kind === "changed" ? "warn" : outcome.kind === "queued" || outcome.kind === "offline" ? "info" : "ok");
     reload();
     check(key);
   });

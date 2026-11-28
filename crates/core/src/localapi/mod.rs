@@ -20,7 +20,7 @@
 //! GET  /v1/steam/apps/{appid}[?account={id}&refresh=1]   cloud save status of a Steam shortcut, or of a game Steam installed (API 4)
 //! GET  /v1/steam/apps/{appid}/achievements[?account=]    achievement progress and list for the game page
 //! GET  /v1/steam/playtime[?account={id}]                  playtime totals of every linked shortcut (API 2)
-//! POST /v1/games/{key}/sync[?resolution=cloud|local]      start "sync now" in the background (resolution: API 3)
+//! POST /v1/games/{key}/sync[?resolution=cloud|local[&cloud={id}&local={hash}]]   start "sync now" in the background (resolution: API 3; what the user saw: API 7)
 //! POST /v1/games/{key}/open                               show the game in the Ludonimbus window (desktop app)
 //! GET  /v1/games/{key}/snapshots                          version history in the cloud (API 2)
 //! POST /v1/games/{key}/restore/{id}                       restore a version in the background (API 2)
@@ -84,6 +84,13 @@ use std::time::{Duration, Instant};
 /// 7 (1.0.0): artwork changed in Ludonimbus set in Steam through the
 /// plugins (requests `artwork`, `clearArtwork`, `shortcutIcon` for plugins
 /// that say they can; [`crate::steamart`]).
+/// Also 7: a side picked in a conflict, or 「取回」, carries what the user
+/// saw (`cloud`, `local` on `sync`) and is done only while that still holds;
+/// the status and the game list name the cloud's version a comparison is
+/// about (`cloudHead.id`, its size and playtime), the saves here (`local`)
+/// and what matters for writing the cloud's saves here (`writeNotes`); the
+/// version list says which save is this device's by content
+/// (`currentId`) and whose line making one current reaches (`line`).
 pub const API_VERSION: u32 = 7;
 
 fn log(msg: impl AsRef<str>) {
@@ -430,6 +437,11 @@ fn serve(mut tcp: TcpStream, shared: &Shared, io_timeout: Duration) {
 pub fn note_result(key: &str, result: &Result<Outcome>) {
     let error = match result {
         Err(e) => Some(format!("{e:#}")),
+        // The choice was turned back: said where the panels show what went wrong.
+        Ok(Outcome::Changed { .. }) => Some(crate::tr!(
+            "选的时候看到的存档已经变了（另一台设备刚上传，或者这里的存档变了），什么都没写入。请重新选一份。",
+            "The saves changed after you chose (another device just uploaded, or the saves here changed); nothing was written. Choose again."
+        )),
         Ok(o) if o.is_final() => None,
         Ok(_) => return,
     };

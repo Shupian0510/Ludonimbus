@@ -17,7 +17,7 @@ use ludonimbus_core::config::{self, AppConfig, CloudConfig, GameEntry};
 use ludonimbus_core::join::{self, Fit};
 use ludonimbus_core::snapshot::{self, Trigger};
 use ludonimbus_core::switch::{self, SaveKind};
-use ludonimbus_core::sync::{self, Ctx, Outcome, Resolution, Status};
+use ludonimbus_core::sync::{self, Ctx, Outcome, Resolution, Skip, Status};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -342,7 +342,7 @@ fn from_06(root: &Path) {
     assert_eq!((s.fit, s.binds.clone(), s.others), (Fit::Ready, vec![Bind::some(PC, NX, "*/*")], 1));
     assert!(matches!(s7.accept(&s), Outcome::Conflict { .. }));
     // The Switch's farm, over the PC's: the PC's settings come along.
-    let from_switch = uploaded(s7.sync_with(Resolution::UseLocal));
+    let from_switch = uploaded(s7.sync_with(Resolution::UseLocal(None)));
     assert!(s7.files_of(&from_switch).contains(&"data/StardewValley/default_options".to_string()));
     assert_eq!(pulled(p7.sync()), from_switch);
     assert_eq!(p7.read_farm("Farm_1").as_deref(), Some("<SaveGame>switch farm</SaveGame>"));
@@ -419,7 +419,7 @@ fn pc_first(root: &Path) {
 
     // The cloud's: the PC's farm arrives in the save data; the PC's other
     // files don't, and the Switch's own other files stay as they are.
-    assert_eq!(pulled(s1.sync_with(Resolution::UseCloud)), first);
+    assert_eq!(pulled(s1.sync_with(Resolution::UseCloud(None))), first);
     assert_eq!(s1.read_farm("Farm_1").as_deref(), Some("<SaveGame>pc farm</SaveGame>"));
     assert_eq!(s1.read(&s1.saves().join("startup_preferences")).as_deref(), Some("switch settings"));
     assert_eq!(s1.read(&s1.other().join("device.bin")).as_deref(), Some("switch device"));
@@ -521,9 +521,9 @@ fn version_guard(p1: &Device, s1: &Device) {
     let newer = uploaded(p1.sync());
     assert_eq!(p1.newest().game_version.as_deref(), Some("1.6.16"));
 
-    // Not by itself: nothing is written, the cloud shows as newer, and the
-    // check says which game version saved it.
-    assert!(matches!(s1.sync(), Outcome::UpToDate));
+    // Not by itself: nothing is written, the sync says which game version
+    // saved it, the cloud shows as newer, and the check says so too.
+    assert!(matches!(s1.sync(), Outcome::Skipped { why: Skip::TooNew { ref version }, ref cloud } if version == "1.6.16" && cloud.id == newer));
     assert_eq!(s1.read_farm("Farm_1").as_deref(), Some("<SaveGame>switch, old game</SaveGame>"));
     let report = s1.check();
     assert_eq!((report.status, report.too_new.as_deref()), (Status::CloudNewer, Some("1.6.16")));
@@ -534,7 +534,7 @@ fn version_guard(p1: &Device, s1: &Device) {
     assert!(!sync::too_new(&game, Some("1.6.9"), "console:switch", Some("1.6.16")), "the same platform's versions aren't compared");
     assert!(!sync::too_new(&game, None, "pc", Some("1.6.16")) && !sync::too_new(&game, Some("1.6.9"), "pc", None));
     // Chosen: taken.
-    assert_eq!(pulled(s1.sync_with(Resolution::UseCloud)), newer);
+    assert_eq!(pulled(s1.sync_with(Resolution::UseCloud(None))), newer);
     assert_eq!(s1.read_farm("Farm_1").as_deref(), Some("<SaveGame>pc, new game</SaveGame>"));
     assert_eq!(s1.status(), Status::Synced);
 
@@ -640,7 +640,7 @@ fn switch_first(root: &Path) {
     p4.farm("Farm_1", "<SaveGame>p4 farm</SaveGame>", "1.6.15");
     assert!(matches!(p4.sync(), Outcome::Conflict { .. }));
     assert_eq!(p4.entry().bind, vec![Bind::some(NX, PC, "*/*")]);
-    assert_eq!(pulled(p4.sync_with(Resolution::UseCloud)), next);
+    assert_eq!(pulled(p4.sync_with(Resolution::UseCloud(None))), next);
     assert_eq!(p4.read_farm("Farm_1").as_deref(), Some("<SaveGame>farm, pc day 3</SaveGame>"));
 
     // P4's save location is about to be changed by hand: it keeps its saves

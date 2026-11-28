@@ -3914,6 +3914,15 @@ button.member:hover {
   flex: none;
   color: var(--ok);
 }
+/* A warning that matters for what the dialog does (writing into the Xbox app's containers…). */
+.caption.warn {
+  align-items: flex-start;
+  color: var(--warn-text);
+}
+.caption.warn > svg {
+  margin-top: 2px;
+  color: var(--warn);
+}
 .cell-facts {
   display: flex;
   align-items: center;
@@ -4065,6 +4074,35 @@ code.sample {
 .savecard-tag.ok {
   background: rgba(94, 194, 106, 0.14);
   color: var(--ok-text);
+}
+.savecard-tag.info {
+  background: rgba(102, 192, 244, 0.14);
+  color: var(--info-text);
+}
+/* What a card's action does besides its name (a conflict's two choices). */
+.savecard-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-caption);
+}
+.savecard-note svg {
+  flex: none;
+}
+/* A warning that matters for a write, said where the write is chosen. */
+.differ-note {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 0 0 36px;
+  color: var(--warn-text);
+  font-size: var(--fs-small);
+}
+.differ-note svg {
+  flex: none;
 }
 /* A tab with something inside that needs a look. */
 .tab-dot {

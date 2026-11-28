@@ -16,7 +16,7 @@ use ludonimbus_core::cloud::Cloud;
 use ludonimbus_core::config::{self, AppConfig, CloudConfig, GameEntry};
 use ludonimbus_core::join::{self, Fit};
 use ludonimbus_core::snapshot::{self, Trigger};
-use ludonimbus_core::sync::{self, Ctx, Outcome, Resolution, Status};
+use ludonimbus_core::sync::{self, Ctx, Outcome, Resolution, Skip, Status};
 use ludonimbus_core::{wgs, xboxsaves};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -439,7 +439,7 @@ fn containers_and_files(root: &Path) {
     assert_eq!(s.fit, Fit::Ready);
     assert!(matches!(b.accept(&s), Outcome::Conflict { .. }));
     // The cloud's, chosen: into the containers and the folder.
-    pulled(b.sync_with(Resolution::UseCloud));
+    pulled(b.sync_with(Resolution::UseCloud(None)));
     assert_eq!((b.slot("0.celeste"), b.read("options.ini")), ("s1".to_string(), Some("o1".to_string())));
     assert_eq!(b.status(), Status::Synced);
 
@@ -500,7 +500,7 @@ fn steam_first(root: &Path) {
 
     // B keeps its own: the containers' files go to the line under the Steam
     // version's paths, as an upload from the Xbox app's version.
-    let mine = uploaded(b.sync_with(Resolution::UseLocal));
+    let mine = uploaded(b.sync_with(Resolution::UseLocal(None)));
     let (files, hash) = b.version(&mine);
     assert_eq!(files, strings(&["install/Saves/0.celeste", "install/Saves/settings.celeste"]));
     assert_eq!(b.platform_of(&mine), "pc:xbox");
@@ -527,8 +527,8 @@ fn steam_first(root: &Path) {
     a.write("Saves/0.celeste", "chapter 9");
     let steam = uploaded(a.sync());
     let before = tree(&b.wgs);
-    assert!(matches!(b.sync(), Outcome::UpToDate));
-    assert!(matches!(b.try_sync(Resolution::Auto, Trigger::PreLaunch).unwrap(), Outcome::UpToDate));
+    assert!(matches!(b.sync(), Outcome::Skipped { why: Skip::XboxContainers, ref cloud } if cloud.id == steam));
+    assert!(matches!(b.try_sync(Resolution::Auto, Trigger::PreLaunch).unwrap(), Outcome::Skipped { why: Skip::XboxContainers, .. }));
     assert_eq!(tree(&b.wgs), before);
     assert_eq!(b.status(), Status::CloudNewer);
 
@@ -632,7 +632,7 @@ fn xbox_first(root: &Path) {
     let card = store.records().into_iter().find(|r| r.merged_into.is_none() && r.lines.len() > 1).expect("one card");
     assert_eq!(card.lines.len(), 2);
     // The cloud's, chosen by the user: written into the containers.
-    assert_eq!(pulled(x.sync_with(Resolution::UseCloud)), steam);
+    assert_eq!(pulled(x.sync_with(Resolution::UseCloud(None))), steam);
     assert_eq!(x.slot("0.celeste"), "steam 1");
     assert_eq!(x.status(), Status::Synced);
 

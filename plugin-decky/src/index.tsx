@@ -43,7 +43,34 @@ interface Backlog {
   bytes: number;
 }
 
-interface Status {
+/** API 7: the cloud's version a game's comparison is about: what 「取回」 or "use the cloud's" takes. */
+interface CloudHead {
+  id?: string;
+  deviceName: string;
+  createdAt: string;
+  totalSize?: number;
+  playtime?: number;
+}
+
+/** API 7: the saves here as the last check found them. */
+interface LocalSaves {
+  hash: string;
+  files: number;
+  size: number;
+  at: string | null;
+}
+
+/** What a side picked from is: the cloud's version shown and the saves here then (API 7). */
+interface Shown {
+  key: string;
+  name: string;
+  cloudHead?: CloudHead | null;
+  local?: LocalSaves | null;
+  /** What matters for writing the cloud's saves here, said before it is done (API 7). */
+  writeNotes?: string[];
+}
+
+interface Status extends Shown {
   managed: boolean;
   key: string;
   name: string;
@@ -63,8 +90,8 @@ interface Status {
   apiVersion?: number;
 }
 
-/** A game in `GET /v1/games` (API 6). */
-interface Listed {
+/** A game in `GET /v1/games` (API 6; `cloudHead`, `local`: API 7). */
+interface Listed extends Shown {
   key: string;
   name: string;
   appid: number | null;
@@ -130,6 +157,11 @@ const TEXT = {
     conflict: "本机和云端都有新的改动，选一份使用：",
     useCloud: "使用云端存档",
     useLocal: "使用本机存档",
+    // The same words as the app's conflict cards.
+    cloudSide: (device: string, at: string) => `云端：${device} · ${at}`,
+    localSide: (at: string | null, size: string) => `本机：${at ? `${at} · ` : ""}${size}`,
+    useCloudNote: "本机现在的存档会先保留，可以撤销",
+    useLocalNote: "云端那份留在「存档」里，可以再设为当前",
     cancel: "取消",
     keep: "保留这一份",
     kept: "已开始保留",
@@ -139,7 +171,17 @@ const TEXT = {
     versions: "存档",
     games: "全部游戏",
     restore: "设为当前",
-    restored: "已开始切换",
+    restoreTitle: "设为当前？",
+    // The app's words: what it replaces here, what it does beyond this device, and that the saves here are kept first.
+    restoreText: (device: string, at: string, line?: string) =>
+      `这台设备上的存档会换成 ${device} 在 ${at} 存的这一份。${
+        line === "own"
+          ? "这台设备单独存，其他设备不受影响。"
+          : line === "follow"
+            ? "它也会成为这条存档线的最新进度：跟着这条线的设备之后拿到的就是它。"
+            : "它也会成为共用的最新进度：共用这个存档的其他设备之后拿到的就是它。"
+      }这里现在的存档会先保留，可以撤销。`,
+    restored: "正在设为当前…",
     lastSync: (when: string, device: string) => `上次同步 ${when}${device ? ` · ${device}` : ""}`,
     never: "从未同步",
     status: {
@@ -187,14 +229,18 @@ const TEXT = {
     syncNow: "Sync now",
     syncAll: "Sync all",
     syncAllStarted: "Syncing all games",
-    takeBack: "Get back",
+    takeBack: "Get from cloud",
     choose: "Choose…",
     syncing: "Syncing…",
     playing: "Playing",
     started: "Sync started",
     conflict: "Both this device and the cloud have new changes. Choose one:",
     useCloud: "Use cloud saves",
-    useLocal: "Use this device's saves",
+    useLocal: "Use this PC's saves",
+    cloudSide: (device: string, at: string) => `Cloud: ${device} · ${at}`,
+    localSide: (at: string | null, size: string) => `This device: ${at ? `${at} · ` : ""}${size}`,
+    useCloudNote: "This PC's saves are kept first; you can undo it",
+    useLocalNote: "The cloud's stays under Saves; you can make it current again",
     cancel: "Cancel",
     keep: "Keep this one",
     kept: "Keeping these saves",
@@ -204,7 +250,16 @@ const TEXT = {
     versions: "Saves",
     games: "All games",
     restore: "Make current",
-    restored: "Switching started",
+    restoreTitle: "Make this the current save?",
+    restoreText: (device: string, at: string, line?: string) =>
+      `The saves on this device are replaced by the ones ${device} saved at ${at}. ${
+        line === "own"
+          ? "This device keeps its own saves; other devices aren't affected."
+          : line === "follow"
+            ? "They also become the newest progress of this save line: the devices that follow it get them next."
+            : "They also become the shared progress: the other devices that share these saves get them next."
+      } The saves here are kept first; you can undo it.`,
+    restored: "Making it current…",
     lastSync: (when: string, device: string) => `Last sync ${when}${device ? ` · ${device}` : ""}`,
     never: "Never synced",
     status: {
@@ -389,17 +444,60 @@ async function post(path: string, ok: string): Promise<boolean> {
   return r.ok;
 }
 
-/** The conflict choice in Steam's own dialog: the cloud's saves, or this device's. */
-function askConflict(t: Text, key: string, name: string) {
+/**
+ * `POST …/sync` for a side the user picked: with what they were shown (API
+ * 7), so Ludonimbus does it only while the cloud's version and the saves
+ * here are still those; when either changed, nothing is written and the
+ * game's `lastError` says to choose again. An app older than API 7, or a
+ * status without both, gets the plain choice as before.
+ */
+function choicePath(key: string, resolution: "cloud" | "local", s: Shown): string {
+  const id = s.cloudHead?.id;
+  const hash = s.local?.hash;
+  const bound = id && hash ? `&cloud=${encodeURIComponent(id)}&local=${encodeURIComponent(hash)}` : "";
+  return `/v1/games/${key}/sync?resolution=${resolution}${bound}`;
+}
+
+/** 「取回」: the cloud's version shown, when the status says which; else "sync now", which takes the newer saves of the game's own line. */
+function takeBackPath(key: string, s: Shown): string {
+  return s.cloudHead?.id && s.local?.hash ? choicePath(key, "cloud", s) : `/v1/games/${key}/sync`;
+}
+
+/** The two saves of a conflict, one line each: the same facts for both. */
+function sides(t: Text, s: Shown): string[] {
+  const out: string[] = [];
+  if (s.cloudHead) out.push(t.cloudSide(s.cloudHead.deviceName, when(s.cloudHead.createdAt)));
+  if (s.local) out.push(t.localSide(s.local.at ? when(s.local.at) : null, mb(s.local.size)));
+  return out;
+}
+
+/** The conflict choice in Steam's own dialog: the cloud's saves, or this device's, each as shown. */
+function askConflict(t: Text, g: Shown, run: (path: string) => void) {
+  const notes = g.writeNotes ?? [];
   showModal(
     <ConfirmModal
-      strTitle={name}
-      strDescription={t.conflict}
+      strTitle={g.name}
+      strDescription={[t.conflict, ...sides(t, g), `${t.useCloud}: ${t.useCloudNote}`, ...notes, `${t.useLocal}: ${t.useLocalNote}`].join("\n")}
       strOKButtonText={t.useCloud}
       strMiddleButtonText={t.useLocal}
       strCancelButtonText={t.cancel}
-      onOK={() => void post(`/v1/games/${key}/sync?resolution=cloud`, t.started)}
-      onMiddleButton={() => void post(`/v1/games/${key}/sync?resolution=local`, t.started)}
+      onOK={() => run(choicePath(g.key, "cloud", g))}
+      onMiddleButton={() => run(choicePath(g.key, "local", g))}
+    />,
+  );
+}
+
+/** Writing the cloud's saves here: what matters for it is read first (the Xbox app's containers, a newer game, Steam Cloud). */
+function writeCloud(t: Text, g: Shown, title: string, path: string, run: (path: string) => void) {
+  const notes = g.writeNotes ?? [];
+  if (notes.length === 0) return run(path);
+  showModal(
+    <ConfirmModal
+      strTitle={g.name}
+      strDescription={[...notes, t.useCloudNote].join("\n")}
+      strOKButtonText={title}
+      strCancelButtonText={t.cancel}
+      onOK={() => run(path)}
     />,
   );
 }
@@ -411,6 +509,8 @@ function Current({ appid, listed, paused, full }: { appid: number; listed: Liste
   const [status, setStatus] = useState<Status | null>(null);
   const [newer, setNewer] = useState<Newer | null>(null);
   const [snapshots, setSnapshots] = useState<Snapshot[] | null>(null);
+  // Whose line the game follows here (API 7): what "设为当前" reaches.
+  const [line, setLine] = useState<string | null>(null);
   const t = text(status?.lang);
   const cover = useArt(listed?.key ?? "", listed?.wide ? "wide" : "cover", listed?.wide ?? listed?.cover, !!listed && !!(listed.wide || listed.cover));
 
@@ -443,6 +543,7 @@ function Current({ appid, listed, paused, full }: { appid: number; listed: Liste
     if (shown.current !== appid) return;
     setNewer(n.ok ? n.body : null);
     setSnapshots(v.ok ? (v.body.snapshots as Snapshot[]).filter((x) => x.trigger !== "pre-restore" && x.trigger !== "conflict-keep").slice(0, 8) : null);
+    setLine(v.ok && typeof v.body.line === "string" ? v.body.line : null);
   }, [appid]);
   useEffect(() => {
     refreshed.current = false;
@@ -495,27 +596,54 @@ function Current({ appid, listed, paused, full }: { appid: number; listed: Liste
   const busy = status.phase !== "idle";
   const stopped = busy || paused;
   const key = status.key;
+  // Both changed: the two saves with the same facts, each choice carrying what was shown.
   const main = inConflict(status) ? (
     <>
       <PanelSectionRow>{t.conflict}</PanelSectionRow>
+      {sides(t, status).map((line) => (
+        <PanelSectionRow key={line}>{line}</PanelSectionRow>
+      ))}
       <PanelSectionRow>
-        <ButtonItem layout="below" disabled={stopped} onClick={() => act(`/v1/games/${key}/sync?resolution=cloud`, t.started)}>
+        <ButtonItem
+          layout="below"
+          description={t.useCloudNote}
+          disabled={stopped}
+          onClick={() => writeCloud(t, status, t.useCloud, choicePath(key, "cloud", status), (p) => void act(p, t.started))}
+        >
           {t.useCloud}
         </ButtonItem>
       </PanelSectionRow>
       <PanelSectionRow>
-        <ButtonItem layout="below" disabled={stopped} onClick={() => act(`/v1/games/${key}/sync?resolution=local`, t.started)}>
+        <ButtonItem layout="below" description={t.useLocalNote} disabled={stopped} onClick={() => act(choicePath(key, "local", status), t.started)}>
           {t.useLocal}
         </ButtonItem>
       </PanelSectionRow>
     </>
   ) : (
     <PanelSectionRow>
-      <ButtonItem layout="below" disabled={stopped} onClick={() => act(`/v1/games/${key}/sync`, t.started)}>
+      <ButtonItem
+        layout="below"
+        disabled={stopped}
+        onClick={() =>
+          takesBack(status.status) ? writeCloud(t, status, t.takeBack, takeBackPath(key, status), (p) => void act(p, t.started)) : act(`/v1/games/${key}/sync`, t.started)
+        }
+      >
         {busy ? (status.phase === "playing" ? t.playing : t.syncing) : takesBack(status.status) ? t.takeBack : t.syncNow}
       </ButtonItem>
     </PanelSectionRow>
   );
+
+  /** "设为当前" asks first, in the app's words (it replaces the saves here, and reaches the devices on the line). */
+  const askRestore = (s: Snapshot) =>
+    showModal(
+      <ConfirmModal
+        strTitle={t.restoreTitle}
+        strDescription={t.restoreText(s.deviceName, when(s.createdAt), line ?? undefined)}
+        strOKButtonText={t.restore}
+        strCancelButtonText={t.cancel}
+        onOK={() => void act(`/v1/games/${key}/restore/${s.id}`, t.restored)}
+      />,
+    );
   return (
     <>
       <PanelSection title={status.name}>
@@ -563,7 +691,7 @@ function Current({ appid, listed, paused, full }: { appid: number; listed: Liste
         <PanelSection title={t.versions}>
           {snapshots.map((s) => (
             <PanelSectionRow key={s.id}>
-              <ButtonItem layout="below" label={`${when(s.createdAt)} · ${s.deviceName}`} disabled={busy} onClick={() => act(`/v1/games/${key}/restore/${s.id}`, t.restored)}>
+              <ButtonItem layout="below" label={`${when(s.createdAt)} · ${s.deviceName}`} disabled={busy} onClick={() => askRestore(s)}>
                 {t.restore}
               </ButtonItem>
             </PanelSectionRow>
@@ -590,7 +718,9 @@ function GameRow({ g, t, paused }: { g: Listed; t: Text; paused: boolean }) {
   const busy = g.phase !== "idle";
   const conflict = inConflict(g);
   const action = busy ? (g.phase === "playing" ? t.playing : t.syncing) : conflict ? t.choose : takesBack(g.status) ? t.takeBack : t.syncNow;
-  const onClick = () => (conflict ? askConflict(t, g.key, g.name) : void post(`/v1/games/${g.key}/sync`, t.started));
+  const run = (path: string) => void post(path, t.started);
+  const onClick = () =>
+    conflict ? askConflict(t, g, run) : takesBack(g.status) ? writeCloud(t, g, t.takeBack, takeBackPath(g.key, g), run) : run(`/v1/games/${g.key}/sync`);
   return (
     <PanelSectionRow>
       <ButtonItem

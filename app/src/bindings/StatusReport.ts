@@ -2,7 +2,23 @@
 import type { SnapshotSummary } from "./SnapshotSummary";
 import type { Status } from "./Status";
 
-export type StatusReport = { status: Status, message: string | null, localFiles: number, localSize: number, localHash: string | null, head: SnapshotSummary | null, snapshotCount: number, lastSyncedId: string | null, lastSyncAt: string | null, pending: number, checkedAt: string, 
+export type StatusReport = { status: Status, message: string | null, localFiles: number, localSize: number, 
+/**
+ * The content of the saves here as the line compares them: what a
+ * choice the user makes from this report carries ([`Seen::local`]).
+ */
+localHash: string | null, 
+/**
+ * When the newest save file here was written; `None` without saves.
+ */
+localAt?: string, 
+/**
+ * The cloud's version the comparison is about ([`offered`]): the one
+ * 「取回」 takes, the one a conflict sets against the saves here, else
+ * the line's newest. What the app shows as the cloud's side, and what
+ * a choice made from it carries ([`Seen::cloud`]).
+ */
+head: SnapshotSummary | null, snapshotCount: number, lastSyncedId: string | null, lastSyncAt: string | null, pending: number, checkedAt: string, 
 /**
  * The game version that saved `head` on another platform, when that is
  * newer than the one that wrote the saves here and the game's rule says

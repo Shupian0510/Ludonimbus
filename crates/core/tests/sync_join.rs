@@ -438,7 +438,7 @@ fn made_at_once(root: &Path) {
     }
     // It takes the other device's: one newest version again, on the card's
     // own folder, and nothing was lost on the way.
-    assert_eq!(pulled(g.sync_with(&g.ctx(), Resolution::UseCloud, Trigger::Manual)), f2);
+    assert_eq!(pulled(g.sync_with(&g.ctx(), Resolution::UseCloud(None), Trigger::Manual)), f2);
     assert_eq!(g.read(), "f2");
     assert_eq!(g.heads().len(), 1);
     assert!(g.versions().contains(&g1) && g.versions().contains(&f1));

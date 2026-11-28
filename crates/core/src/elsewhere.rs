@@ -590,6 +590,7 @@ pub fn question(game: &GameEntry, n: &Newer, joinable: bool, notes: &[String], n
                 _ => String::new(),
             },
             notes: notes.to_vec(),
+            conflict: false,
         },
     }
 }

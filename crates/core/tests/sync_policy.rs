@@ -17,7 +17,7 @@
 use ludonimbus_core::config::{self, AppConfig, CloudConfig, GameEntry, SteamLink};
 use ludonimbus_core::join::{self, Fit};
 use ludonimbus_core::snapshot::Trigger;
-use ludonimbus_core::sync::{self, Ctx, Outcome, Resolution, Status};
+use ludonimbus_core::sync::{self, Ctx, Outcome, Resolution, Skip, Status};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -126,6 +126,12 @@ fn nothing(o: Outcome) {
     assert!(matches!(o, Outcome::UpToDate | Outcome::NothingToSave), "expected nothing to happen, got {o:?}");
 }
 
+/// A newer version left in the cloud because the game doesn't write by
+/// itself here: said as such, not as nothing to do.
+fn held(o: Outcome) {
+    assert!(matches!(o, Outcome::Skipped { why: Skip::NotByItself, .. }), "expected the newer version left in the cloud, got {o:?}");
+}
+
 #[test]
 fn who_writes_and_who_shares() {
     let tmp = tempfile::tempdir().unwrap();
@@ -148,16 +154,16 @@ fn background_syncs_only_upload(root: &Path) {
     // the background leaves the newer version in the cloud.
     a.write("v2");
     uploaded(a.sync(Trigger::AutoExit));
-    nothing(b.sync(Trigger::Passive));
+    held(b.sync(Trigger::Passive));
     assert_eq!(b.read(), "v1");
     assert_eq!(b.status(), Status::CloudNewer);
     // So does "全部同步", and a background sync that was owed.
-    nothing(b.upload());
+    held(b.upload());
     assert_eq!(b.read(), "v1");
     b.activate();
     sync::owe_passive(&b.key).unwrap();
     assert!(sync::is_owed(&b.key));
-    nothing(sync::finish_owed(&b.ctx(), &b.key).unwrap().expect("owed"));
+    held(sync::finish_owed(&b.ctx(), &b.key).unwrap().expect("owed"));
     assert!(!sync::is_owed(&b.key), "settled");
     assert_eq!(b.read(), "v1");
     assert_eq!(b.status(), Status::CloudNewer);
@@ -176,7 +182,7 @@ fn background_syncs_only_upload(root: &Path) {
     // next launch through Steam takes the newer version before it starts.
     a.change(|g| g.steam = Some(SteamLink { account: "1".into(), appid: 1, enabled: true, original: None, created: false }));
     assert!(sync::pulls_by_itself(&a.entry()));
-    nothing(a.sync(Trigger::Passive));
+    held(a.sync(Trigger::Passive));
     assert_eq!(a.read(), "v2");
     pulled(a.sync(Trigger::PreLaunch));
     assert_eq!(a.read(), "v3");
@@ -230,7 +236,7 @@ fn only_the_same_version_shares_by_itself(root: &Path) {
     let offer = join::suggestion(&ctx, &epic.entry()).unwrap().expect("Steam's line is offered");
     assert_eq!(offer.fit, Fit::Ready);
     assert!(matches!(join::accept(&ctx, &epic.entry(), &offer).unwrap(), Outcome::Conflict { .. }));
-    pulled(epic.sync_as(Resolution::UseCloud, Trigger::SyncNow));
+    pulled(epic.sync_as(Resolution::UseCloud(None), Trigger::SyncNow));
     assert_eq!(epic.read(), "s1");
 
     // The next device with the Epic version shares it too: the user chose
