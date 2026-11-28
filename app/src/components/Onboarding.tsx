@@ -5,7 +5,7 @@ import { bytes, outcomeText, statusInfo } from "../format";
 import { LANGS, msg, useI18n } from "../i18n";
 import { DISCORD_URL, GITHUB_URL } from "../links";
 import { syncRuleOf, syncRuleText } from "../syncRule";
-import { groupOf, mergeFound, scanLudusaviOnce } from "./AddGame";
+import { groupOf, mergeFound, scanLudusaviOnce } from "./addScan";
 import { CloudOptions } from "./CloudForms";
 import { GameIcon } from "./SyncPolicy";
 import { DeviceChip, Pill, SaveCard, Stat, When } from "./kit";

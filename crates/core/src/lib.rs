@@ -15,6 +15,9 @@
 //! - [`steam`]    Steam install, accounts, non-Steam shortcuts, artwork
 //! - [`steamcloud`] games installed through Steam: backup only, taking over
 //!   from Steam Cloud and handing back
+//! - [`steamlibcache`] the images Steam keeps of an account's games
+//! - [`stores`]   game platforms (EA app, Ubisoft Connect, Rockstar, Amazon,
+//!   Battle.net, Heroic) and the games they installed
 //! - [`millennium`] Millennium install and the Ludonimbus Steam plugin
 //! - [`openlist`] the OpenList server used to reach Quark
 //! - [`games`]    high-level library operations shared by CLI / runner / app
@@ -72,7 +75,9 @@ pub mod steam;
 pub mod steamart;
 pub mod steamcloud;
 pub mod steamgriddb;
+pub mod steamlibcache;
 pub mod storefiles;
+pub mod stores;
 pub mod switch;
 pub mod sync;
 pub mod transfer;

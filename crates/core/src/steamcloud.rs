@@ -151,6 +151,11 @@ pub struct StoreApp {
     pub cloud_used: bool,
     /// Its library entry syncs or backs up by itself (not: by hand only).
     pub auto_sync: bool,
+    /// Its icon as Steam keeps it ([`crate::steamlibcache`]), filled in by
+    /// the app.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub icon: Option<String>,
 }
 
 /// The games Steam installed, for the account in use, by name.
@@ -172,6 +177,7 @@ pub fn apps(cfg: &AppConfig) -> Vec<StoreApp> {
                 cloud_enabled: cloud.enabled,
                 cloud_used: cloud.used,
                 auto_sync: entry.is_some_and(|g| g.auto_sync),
+                icon: None,
             }
         })
         .collect();

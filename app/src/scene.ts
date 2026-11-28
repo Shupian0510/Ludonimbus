@@ -50,14 +50,15 @@ export const SCENE_SETTINGS: Record<string, string | null> = {
 };
 
 /** "Add game" scenes and their tab. */
-export const SCENE_ADD: Record<string, "scan" | "steam" | "cloud" | "manual"> = {
+export const SCENE_ADD: Record<string, "platforms" | "scan" | "cloud" | "manual"> = {
+  "add-game-platforms": "platforms",
   "add-game-scan": "scan",
   "add-game-scan-folder": "scan",
   "add-game-cloud": "cloud",
   "add-game-manual": "manual",
   "save-finder": "scan",
   "add-to-steam": "scan",
-  "add-game-steam": "steam",
+  "add-game-steam": "platforms",
   "add-game-emulator": "manual",
   "add-game-emulator-games": "manual",
   "add-game-file": "manual",

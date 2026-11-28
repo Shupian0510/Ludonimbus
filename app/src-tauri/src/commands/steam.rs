@@ -123,10 +123,21 @@ pub async fn steam_set_root(path: Option<String>) -> CmdResult<Option<String>> {
 // ---------------------------------------------------------------------------
 // Games installed through Steam (docs/plan-v2.md, section 8)
 
-/// The games Steam installed, and how each stands with Ludonimbus.
+/// The games Steam installed, and how each stands with Ludonimbus, with
+/// the icons Steam keeps of them.
 #[tauri::command]
 pub async fn steam_cloud_apps() -> CmdResult<Vec<steamcloud::StoreApp>> {
-    blocking(|| Ok(steamcloud::apps(&config::load()?))).await
+    blocking(|| {
+        let cfg = config::load()?;
+        let mut apps = steamcloud::apps(&cfg);
+        if let Some(root) = steam::root(&cfg) {
+            for a in &mut apps {
+                a.icon = crate::art::steamlib(&root, a.appid, ludonimbus_core::steamlibcache::Kind::Icon);
+            }
+        }
+        Ok(apps)
+    })
+    .await
 }
 
 /// Add games Steam installed to the library, backup only.

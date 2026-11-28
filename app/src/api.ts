@@ -13,6 +13,7 @@ import type {
   CollectionStats,
   DeviceInfo,
   EmulatorHere,
+  PlatformView,
   Found,
   Gallery,
   GameFolder,
@@ -78,6 +79,7 @@ export type {
   ConflictInfo,
   DeviceInfo,
   EmulatorHere,
+  PlatformView,
   FileEntry,
   Found,
   Gallery,
@@ -370,6 +372,7 @@ export const api = {
   detectAdapter: (exe: string) => invoke<AdapterInfo | null>("detect_adapter", { exe }),
   /** The emulators here that keep saves by game, with their icons. */
   emulatorsHere: () => invoke<EmulatorHere[]>("emulators_here"),
+  platforms: () => invoke<PlatformView[]>("platforms"),
   /** The games with saves in one emulator's data folder. */
   emulatorGames: (key: string, exe: string | null) => invoke<Found[]>("emulator_games", { key, exe }),
   /** A game file picked by hand as a game to add (`key`/`exe`: of that emulator only). */
