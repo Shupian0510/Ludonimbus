@@ -266,10 +266,12 @@ export const api = {
   addInstall: (id: string) => invoke<string>("add_install", { id }),
   linkGames: (keys: string[]) => invoke<void>("link_games", { keys }),
   unlinkGame: (key: string) => invoke<void>("unlink_game", { key }),
-  transferPlan: (source: string, id: string, target: string, base: string | null) =>
-    invoke<TransferPlan>("transfer_plan", { source, id, target, base }),
-  transferApply: (source: string, id: string, target: string, base: string | null) =>
-    invoke<Outcome>("transfer_apply", { source, id, target, base }),
+  /** The save migration screen: where each file goes and why, what stays, what stops it now. */
+  migrationPlan: (request: MigrationRequest) => invoke<TransferPlan>("migration_plan", { request }),
+  /** What stops it of what can change while the screen is open (a game or the Xbox app running, a sync). */
+  migrationBlockers: (request: MigrationRequest) => invoke<MigrationBlocker[]>("migration_blockers", { request }),
+  /** Checked again, then written (the target's saves kept first); a failure is in the report. */
+  migrationRun: (request: MigrationRequest) => invoke<MigrationReport>("migration_run", { request }),
   requestInstall: (key: string) => invoke<void>("game_backup_request_install", { key }),
   launchMode: () => invoke<LaunchInfo>("launch_mode"),
   promptAnswer: (choice: string | null) => invoke<void>("prompt_answer", { choice }),
@@ -419,6 +421,8 @@ export const api = {
 
 export type { ShareOffer, UploadResult } from "./bindings";
 import type { ShareOffer, UploadResult } from "./bindings";
+export type { MatchBy, MigrationBlocker, MigrationLeft, MigrationReport, MigrationRequest, TransferItem } from "./bindings";
+import type { MigrationBlocker, MigrationReport, MigrationRequest } from "./bindings";
 
 export function errorText(e: unknown): string {
   if (typeof e === "string") return e;

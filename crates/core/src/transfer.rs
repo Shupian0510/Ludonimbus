@@ -1,8 +1,9 @@
-//! Applying saves from one version of a game to another: the save library's
-//! "apply to…" (docs/plan-phase5.md §5.3 V3 and §5.5).
+//! Moving saves from one version of a game to another: the save migration
+//! screen (docs/plan-migration.md; docs/plan-phase5.md §5.3 V3 and §5.5).
 //!
-//! Any save version in the cloud (any device, any version of the game) can
-//! be applied to a version on this device:
+//! The source is a save version in the cloud (any device, any version of
+//! the game) or a version's saves on this PC now ([`From`]); the target a
+//! version on this device:
 //!
 //! - **Same layout** (the same save rule, or one Switch game in two
 //!   emulators): the version's files as they are, like a restore.
@@ -12,16 +13,24 @@
 //!   wrote both sides' saves are compared.
 //! - **Files**: the source's save files (relative to their common folder)
 //!   are placed among the target's save files where the most of them land
-//!   on a file the target already has ([`align`]). Files the target doesn't
-//!   have are added; nothing is deleted.
+//!   on a file the target already has ([`align`]). A file whose name the
+//!   target doesn't have goes onto the target's file of the same Unreal save
+//!   class ([`slots`], [`gvas`]), else it is added; nothing is deleted.
 //! - **From an Xbox version**: the containers are read and named the way
 //!   the game's other versions name its files ([`crate::xboxsaves`]).
 //! - **To an Xbox version** (experimental): only save slots the Xbox
 //!   version already has are replaced, written the way the Xbox app does
-//!   ([`crate::wgs::replace`]).
+//!   ([`crate::wgs::replace`]); each file goes to the slot with its name, or
+//!   of its save class.
 //!
-//! The target's current saves are kept in the cloud first, and the result
-//! becomes its newest version ([`sync::apply_external`]).
+//! [`plan`] says, before anything is written, where each file goes and why
+//! ([`Item::by`]), which files stay behind and why ([`Left`]), what stops it
+//! ([`Blocker`]: a game or the Xbox app running, no save slot yet, nothing
+//! that fits) and what is kept first ([`Keep`]). Where the names and classes
+//! leave a choice, the user picks ([`Pick`]). [`run`] checks it all again
+//! and writes: the target's current saves are kept in the cloud first, and
+//! the result becomes its newest version ([`sync::apply_external`]), which
+//! can be undone; a write that fails part way puts back what it wrote.
 //!
 //! A Switch version only in the cloud (the console itself, which syncs
 //! through the Switch client) can be a target too, for games a
@@ -30,16 +39,77 @@
 //! sync ([`cloud_build`]).
 
 use crate::cloud::CloudGame;
-use crate::config::GameEntry;
-use crate::snapshot::{self, SnapshotMeta, Trigger};
+use crate::config::{AppConfig, GameEntry};
+use crate::slots::{self, By, Found};
+use crate::snapshot::{self, FileEntry, SnapshotMeta, Trigger};
 use crate::sync::{self, Ctx, Outcome};
-use crate::{adapters, crosssaves, games, paths, savelib, spec, switch, wgs, xboxsaves};
+use crate::{adapters, catchup, crosssaves, elsewhere, games, gvas, paths, savelib, spec, switch, wgs, xboxsaves};
 use anyhow::{anyhow, bail, Context, Result};
-use serde::Serialize;
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use ts_rs::TS;
+
+// ------------------------------------------------------------ what is asked
+
+/// Where the saves come from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(rename = "MigrationSource")]
+pub struct From {
+    /// The version (library key), on this PC or only in the cloud.
+    pub key: String,
+    /// A save version in the cloud; `None`: the version's saves on this PC
+    /// now.
+    #[serde(default)]
+    pub snapshot: Option<String>,
+}
+
+/// The user's choice for one source file: the slot it goes to (an id from
+/// [`Plan::slots`]), or `None` to leave it out.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(rename = "MigrationPick")]
+pub struct Pick {
+    pub from: String,
+    #[serde(default)]
+    pub to: Option<String>,
+}
+
+/// One migration: from where, to which version, and the user's choices.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(rename = "MigrationRequest")]
+pub struct Request {
+    pub from: From,
+    pub target: String,
+    /// The target folder, chosen by the user (plain files only).
+    #[serde(default)]
+    pub base: Option<String>,
+    #[serde(default)]
+    pub picks: Vec<Pick>,
+}
+
+impl Request {
+    /// Save version `id` of `source` to `target`, nothing picked.
+    pub fn version(source: &str, id: &str, target: &str, base: Option<&Path>) -> Request {
+        Request {
+            from: From { key: source.to_string(), snapshot: Some(id.to_string()) },
+            target: target.to_string(),
+            base: base.map(|b| b.display().to_string()),
+            picks: Vec::new(),
+        }
+    }
+
+    fn base(&self) -> Option<PathBuf> {
+        self.base.as_deref().map(|b| PathBuf::from(b.trim())).filter(|b| !b.as_os_str().is_empty())
+    }
+}
+
+// ------------------------------------------------------------ what it does
 
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -47,17 +117,174 @@ use ts_rs::TS;
 pub struct Item {
     /// The source file (relative path).
     pub from: String,
-    /// Where it goes: a path on this PC, or `container / file` for Xbox.
+    /// Where it goes: a path on this PC, or the Xbox save slot's name.
     pub to: String,
+    /// The slot it goes to, as [`Pick::to`] names it ([`Plan::slots`]);
+    /// `None` for a file added or copied as it is.
+    pub slot: Option<String>,
     pub size: u64,
     /// Overwrites a file the target already has.
     pub replaces: bool,
+    /// How it found where it goes.
+    pub by: By,
+    /// The Unreal save class it was matched by (`by: class`), short:
+    /// `Densha_SaveGame_C`.
+    pub class: Option<String>,
+}
+
+/// A source file whose slot the names and classes don't decide: one of
+/// `choices` (ids of [`Plan::slots`]), picked by the user.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(rename = "MigrationOpen")]
+pub struct Open {
+    pub from: String,
+    pub size: u64,
+    pub class: Option<String>,
+    pub choices: Vec<String>,
+}
+
+/// Why a source file stays behind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(rename = "LeftWhy")]
+pub enum LeftWhy {
+    /// The target has no save slot for it (Xbox: only slots it has are
+    /// written).
+    NoSlot,
+    /// Its slot already gets another file.
+    Taken,
+    /// The target's file with its name is another kind of save.
+    Mismatch,
+    /// Not a save under the game's rule (settings…).
+    NotSave,
+    /// A file of the store the source came from (`steam_autocloud.vdf`).
+    StoreFile,
+    /// A path that can't be written safely.
+    Unsafe,
+    /// The user left it out.
+    Skipped,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(rename = "MigrationLeft")]
+pub struct Left {
+    pub file: String,
+    pub why: LeftWhy,
+}
+
+/// A save slot of the target (an Xbox container's file, or a save file
+/// there), for the user to pick.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(rename = "MigrationSlot")]
+pub struct Slot {
+    pub id: String,
+    /// What it is called: the slot's name, or the file's path.
+    pub name: String,
+    pub class: Option<String>,
+    pub size: u64,
+}
+
+/// What stops the migration, until it is dealt with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(rename = "MigrationBlocker")]
+pub enum Blocker {
+    /// A version is running (the target, or the source read from this PC):
+    /// `process` is the program found running. Checked again live.
+    Running { name: String, process: String },
+    /// The Xbox app is running while its containers would be written.
+    /// Checked again live.
+    XboxApp { process: String },
+    /// This app is syncing the target. Checked again live.
+    Syncing { name: String },
+    /// The target has no saves yet: play it once and save, or pick its
+    /// save folder.
+    NeedsFolder { name: String },
+    /// The Xbox version has no save slots yet: start it once and save.
+    NoSlots { name: String },
+    /// Files whose slot the user still has to pick.
+    Pick { count: usize },
+    /// The two versions keep their saves in different formats and nothing
+    /// says how one reads the other's: no file fits.
+    NoRule { from: String, to: String },
+    /// No file to move.
+    Nothing,
+}
+
+impl Blocker {
+    /// Checked again while the screen is open ([`blockers`]).
+    pub fn live(&self) -> bool {
+        matches!(self, Blocker::Running { .. } | Blocker::XboxApp { .. } | Blocker::Syncing { .. })
+    }
+
+    /// What it says, in the interface language.
+    pub fn text(&self) -> String {
+        match self {
+            Blocker::Running { name, process } => crate::tr!("「{}」正在运行（{}），先退出它", "\"{}\" is running ({}). Quit it first", name, process),
+            Blocker::XboxApp { process } => crate::tr!("Xbox 应用正在运行（{}），先关掉它", "The Xbox app is running ({}). Close it first", process),
+            Blocker::Syncing { name } => crate::tr!("「{}」正在同步，请稍候", "\"{}\" is syncing; please wait", name),
+            Blocker::NeedsFolder { name } => crate::tr!(
+                "「{}」在本机还没有存档：先在这个版本里开一次游戏、存一次档，或者选择它的存档文件夹",
+                "\"{}\" has no saves on this PC yet: play this version once and save, or choose its save folder",
+                name
+            ),
+            Blocker::NoSlots { name } => {
+                crate::tr!("「{}」还没有存档位：先在这个版本里开一次游戏、存一次档", "\"{}\" has no save slots yet: start this version once and save", name)
+            }
+            Blocker::Pick { count } => crate::tr!("还有 {} 个文件要选存档位", "{} files still need a slot", count),
+            Blocker::NoRule { from, to } => crate::tr!(
+                "{}和{}的存档格式不同，也没有规则说明怎么转换",
+                "{} and {} keep their saves in different formats, and no rule says how to convert them",
+                from,
+                to
+            ),
+            Blocker::Nothing => crate::tr!("没有可以迁移的文件", "There are no files to move"),
+        }
+    }
+}
+
+/// What is kept before the target's saves are written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(rename = "MigrationKeep")]
+pub enum Keep {
+    /// The target's current saves, in the cloud: the migration can be undone.
+    #[default]
+    Cloud,
+    /// A version only in the cloud: the result is its new newest version;
+    /// the ones before stay in its history.
+    History,
+    /// The target has no saves now: nothing to keep.
+    Nothing,
+}
+
+/// One side of a migration, as its card shows it.
+#[derive(Debug, Clone, Default, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(rename = "MigrationSide")]
+pub struct Facts {
+    /// What the version is called: "Steam 版", "Xbox 版"…
+    pub name: String,
+    /// The device the saves are on (a save version: the device that made it).
+    pub device: String,
+    /// When the saves were made (the newest file).
+    pub at: Option<DateTime<Utc>>,
+    pub size: u64,
+    /// Files, or an Xbox version's save slots.
+    pub files: usize,
+    /// The saves on this PC now (not a version in the cloud).
+    pub local: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(rename = "TransferPlan")]
 pub struct Plan {
+    pub source: Facts,
+    pub target: Facts,
     /// Same save layout: applied like a restore.
     pub same: bool,
     pub from_xbox: bool,
@@ -65,8 +292,15 @@ pub struct Plan {
     /// The game's rule in `xbox-saves.yaml` (`None`: the generic rule).
     pub xbox_rule: Option<String>,
     pub items: Vec<Item>,
-    /// Source files with no place in the target (Xbox: no such save slot).
-    pub unmatched: Vec<String>,
+    /// Files whose slot the user picks.
+    pub open: Vec<Open>,
+    /// Files that stay behind, and why.
+    pub left: Vec<Left>,
+    /// The target's save slots a file can be sent to instead.
+    pub slots: Vec<Slot>,
+    /// What stops it now; empty when it can go ahead.
+    pub blockers: Vec<Blocker>,
+    pub keep: Keep,
     /// The target folder the files go into.
     pub base: Option<String>,
     /// How many files land on a file the target already has.
@@ -81,8 +315,6 @@ pub struct Plan {
     /// The rule both versions follow (`rules/games/`): the saves
     /// go into the rule's folder file for file, whatever the platforms.
     pub format_rule: Option<String>,
-    /// Source files that aren't saves under that rule (settings…): left out.
-    pub skipped: Vec<String>,
     /// The game version that wrote the source's saves, and the target's
     /// current saves (where the rule says how to read it).
     pub source_version: Option<String>,
@@ -101,9 +333,169 @@ pub struct Plan {
     pub steam_cloud: bool,
 }
 
+impl Plan {
+    fn leave(&mut self, file: impl Into<String>, why: LeftWhy) {
+        self.left.push(Left { file: file.into(), why });
+    }
+
+    /// The files left out because they aren't saves under the game's rule.
+    pub fn skipped(&self) -> Vec<String> {
+        self.left.iter().filter(|l| l.why == LeftWhy::NotSave).map(|l| l.file.clone()).collect()
+    }
+
+    /// The files that have no place in the target.
+    pub fn unmatched(&self) -> Vec<String> {
+        self.left.iter().filter(|l| matches!(l.why, LeftWhy::NoSlot | LeftWhy::Taken | LeftWhy::Mismatch | LeftWhy::Unsafe)).map(|l| l.file.clone()).collect()
+    }
+}
+
+/// What a migration did.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(rename = "MigrationReport")]
+pub struct Report {
+    /// What the target's new version is (`None` when it failed).
+    pub outcome: Option<Outcome>,
+    /// The files written, where.
+    pub moved: Vec<Item>,
+    /// The files that stayed behind, and why.
+    pub left: Vec<Left>,
+    pub failed: Option<Failure>,
+    /// It can be taken back ([`sync::undo`] of the target).
+    pub undo: bool,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(rename = "MigrationFailure")]
+pub struct Failure {
+    pub reason: String,
+    /// The file it failed at, where one did.
+    pub file: Option<String>,
+    /// The target's saves are as they were.
+    pub unchanged: bool,
+}
+
+impl Report {
+    fn failed(reason: String, file: Option<String>, unchanged: bool, left: Vec<Left>) -> Report {
+        Report { outcome: None, moved: Vec::new(), left, failed: Some(Failure { reason, file, unchanged }), undo: false }
+    }
+}
+
+// ------------------------------------------------------------ what is running
+
+/// What [`blockers`] looks at: the programs running, the launch wrapper,
+/// this app's syncs. Abstracted for tests.
+pub trait Probe {
+    /// Names (lowercase) of the processes running.
+    fn processes(&self) -> Vec<String>;
+    /// Whether a launch wrapper runs the game `key` now.
+    fn wrapper(&self, key: &str) -> bool;
+    /// Whether this app is syncing the game `key` now.
+    fn busy(&self, key: &str) -> bool;
+}
+
+/// This PC as it is (without this app's syncs, which only the app knows).
+pub struct System;
+
+impl Probe for System {
+    fn processes(&self) -> Vec<String> {
+        crate::process::process_names()
+    }
+    fn wrapper(&self, key: &str) -> bool {
+        catchup::wrapper(key) == catchup::Wrapper::Running
+    }
+    fn busy(&self, _key: &str) -> bool {
+        false
+    }
+}
+
+/// Nothing running: for plans no one acts on.
+pub struct Nothing;
+
+impl Probe for Nothing {
+    fn processes(&self) -> Vec<String> {
+        Vec::new()
+    }
+    fn wrapper(&self, _key: &str) -> bool {
+        false
+    }
+    fn busy(&self, _key: &str) -> bool {
+        false
+    }
+}
+
+/// The Xbox app's program, which syncs the containers with Xbox's cloud.
+pub const XBOX_APP: &str = "XboxPcApp.exe";
+
+/// Whether a version keeps its saves in the Xbox app's containers.
+fn is_xbox(g: &GameEntry) -> bool {
+    let wgs = |s: &str| s.replace('\\', "/").to_lowercase().contains("/systemappdata/wgs");
+    crate::bind::has_wgs(&g.bind) || g.saves.iter().any(|s| wgs(s)) || g.roots.values().any(|r| wgs(r)) || crate::cloud::upgrade::line_kind(g) == "xbox"
+}
+
+/// The program of `g` found among `running`, as the user knows it.
+fn running_as(g: &GameEntry, probe: &dyn Probe, running: &[String]) -> Option<String> {
+    let exe = g.exe.as_deref().and_then(|e| e.file_name()).map(|n| n.to_string_lossy().into_owned());
+    if let Some(name) = catchup::watch_names(g).into_iter().find(|n| running.contains(n)) {
+        return Some(exe.filter(|e| e.eq_ignore_ascii_case(&name)).unwrap_or(name));
+    }
+    probe.wrapper(&g.key).then(|| exe.unwrap_or_else(|| crate::tr!("启动器", "the launcher")))
+}
+
+/// What stops writing the target now: it or (for saves read from this PC)
+/// the source running, the Xbox app running while its containers would be
+/// written, a sync of the target. Cheap: what the migration screen checks
+/// again every few seconds.
+pub fn blockers(cfg: &AppConfig, req: &Request, probe: &dyn Probe) -> Vec<Blocker> {
+    let running = probe.processes();
+    let mut out = Vec::new();
+    let Some(target) = cfg.game(&req.target) else { return out };
+    if let Some(process) = running_as(target, probe, &running) {
+        out.push(Blocker::Running { name: elsewhere::version_name(target), process });
+    }
+    if req.from.snapshot.is_none() {
+        if let Some(src) = cfg.game(&req.from.key).filter(|s| s.key != target.key) {
+            if let Some(process) = running_as(src, probe, &running) {
+                out.push(Blocker::Running { name: elsewhere::version_name(src), process });
+            }
+        }
+    }
+    if is_xbox(target) && running.iter().any(|p| p.eq_ignore_ascii_case(XBOX_APP)) {
+        out.push(Blocker::XboxApp { process: XBOX_APP.to_string() });
+    }
+    if probe.busy(&target.key) {
+        out.push(Blocker::Syncing { name: elsewhere::version_name(target) });
+    }
+    out
+}
+
+/// What stops the plan itself: no saves or slots there, picks still to
+/// make, nothing that fits.
+fn plan_blockers(plan: &Plan, target: &str) -> Vec<Blocker> {
+    let mut out = Vec::new();
+    let landed = plan.items.iter().any(|i| i.replaces || matches!(i.by, By::Class | By::Picked | By::Rule | By::Same));
+    if plan.needs_folder {
+        out.push(Blocker::NeedsFolder { name: target.to_string() });
+    } else if plan.to_xbox && plan.slots.is_empty() {
+        out.push(Blocker::NoSlots { name: target.to_string() });
+    } else if plan.cross_platform && !landed && plan.open.is_empty() {
+        out.push(Blocker::NoRule { from: plan.source.name.clone(), to: plan.target.name.clone() });
+    } else if plan.items.is_empty() && plan.open.is_empty() {
+        out.push(Blocker::Nothing);
+    }
+    if !plan.open.is_empty() {
+        out.push(Blocker::Pick { count: plan.open.len() });
+    }
+    out
+}
+
+// ------------------------------------------------------------ the source
+
 /// What [`apply`] writes.
 enum Work {
-    Same,
+    /// A cloud version with the target's own layout: restored as it is.
+    Same(PathBuf),
     Files(Vec<(PathBuf, Vec<u8>)>),
     Xbox(PathBuf, Vec<(String, String, Vec<u8>)>),
 }
@@ -112,6 +504,15 @@ enum Work {
 struct Src {
     rel: String,
     data: Vec<u8>,
+}
+
+/// The source's saves, read.
+struct Loaded {
+    def: CloudGame,
+    meta: SnapshotMeta,
+    files: BTreeMap<String, Vec<u8>>,
+    /// The cloud version downloaded; `None` for saves read from this PC.
+    zip: Option<PathBuf>,
 }
 
 /// The definition of the source version: on this device or in the cloud.
@@ -161,6 +562,55 @@ fn read_files(zip: &Path, meta: &SnapshotMeta) -> Result<BTreeMap<String, Vec<u8
         out.insert(f.path.clone(), data);
     }
     Ok(out)
+}
+
+/// The saves of version `key` on this PC now, read as a save version would
+/// hold them.
+fn local(ctx: &Ctx, key: &str) -> Result<Loaded> {
+    let g = ctx.game(key)?;
+    let (list, roots) = snapshot::scan_own(&g)?;
+    let mut files = BTreeMap::new();
+    let mut entries = Vec::new();
+    for f in &list {
+        let data = std::fs::read(&f.abs).with_context(|| f.abs.display().to_string())?;
+        entries.push(FileEntry { path: f.logical.clone(), size: data.len() as u64, hash: String::new(), mtime: f.mtime });
+        files.insert(f.logical.clone(), data);
+    }
+    if files.is_empty() {
+        bail!(crate::tr!("「{}」在本机没有存档", "\"{}\" has no saves on this PC", elsewhere::version_name(&g)));
+    }
+    let created_at = list.iter().map(|f| f.mtime).max().and_then(|s| DateTime::<Utc>::from_timestamp(s, 0)).unwrap_or_else(Utc::now);
+    let meta = SnapshotMeta {
+        id: String::new(),
+        game: key.to_string(),
+        parent: None,
+        device_id: ctx.cfg.device.id.clone(),
+        device_name: ctx.cfg.device.name.clone(),
+        created_at,
+        trigger: Trigger::Manual,
+        roots: roots.iter().map(|(k, v)| (k.clone(), v.display().to_string())).collect(),
+        content_hash: String::new(),
+        total_size: entries.iter().map(|e| e.size).sum(),
+        files: entries,
+        app_version: crate::APP_VERSION.to_string(),
+        comment: String::new(),
+        locked: false,
+        game_version: None,
+        installed_version: None,
+    };
+    Ok(Loaded { def: CloudGame::from(&g), meta, files, zip: None })
+}
+
+fn load(ctx: &Ctx, from: &From) -> Result<Loaded> {
+    match &from.snapshot {
+        Some(id) => {
+            let def = source_def(ctx, &from.key)?;
+            let (meta, zip) = fetch(ctx, &from.key, id)?;
+            let files = read_files(&zip, &meta)?;
+            Ok(Loaded { def, meta, files, zip: Some(zip) })
+        }
+        None => local(ctx, &from.key),
+    }
 }
 
 /// Where a version's Xbox save containers are (the wgs user folder) among
@@ -263,6 +713,39 @@ pub fn align(sources: &[String], targets: &[PathBuf]) -> Option<(PathBuf, usize,
     best
 }
 
+/// A path without the extension of its last part.
+fn without_ext(rel: &str) -> String {
+    let (dir, name) = match rel.rsplit_once('/') {
+        Some((d, n)) => (Some(d), n),
+        None => (None, rel),
+    };
+    let stem = match name.rsplit_once('.') {
+        Some((s, _)) if !s.is_empty() => s,
+        _ => name,
+    };
+    match dir {
+        Some(d) => format!("{d}/{stem}"),
+        None => stem.to_string(),
+    }
+}
+
+/// For each source (relative path), the target among `targets` with its
+/// name, placed by [`align`]: as it is, or without its extension (an Xbox
+/// save slot named after its container has none).
+fn by_name(rels: &[String], targets: &[PathBuf]) -> Vec<Option<usize>> {
+    let bare: Vec<String> = rels.iter().map(|r| without_ext(r)).collect();
+    let (with, plain) = (align(rels, targets), align(&bare, targets));
+    let (names, placed) = match (with, plain) {
+        (Some(a), Some(b)) if b.2 > a.2 => (bare.as_slice(), b),
+        (Some(a), _) => (rels, a),
+        (None, Some(b)) => (bare.as_slice(), b),
+        (None, None) => return vec![None; rels.len()],
+    };
+    let index: HashMap<String, usize> = targets.iter().enumerate().map(|(i, t)| (norm(t), i)).collect();
+    let bk = norm(&placed.0);
+    names.iter().map(|r| index.get(&join_key(&bk, &strip(r, placed.1))).copied()).collect()
+}
+
 /// Files read from an Xbox version's containers by the generic rule are
 /// named after their container, which rarely carries the extension the
 /// game's other versions give the file (`Slot1` for `Slot1.sav`: most
@@ -298,6 +781,14 @@ fn common_dir(paths: &[PathBuf]) -> Option<PathBuf> {
     Some(common)
 }
 
+/// The save class in the header of the file at `path` (its first 64 KiB).
+fn class_at(path: &Path) -> Option<String> {
+    let mut f = std::fs::File::open(path).ok()?;
+    let mut head = Vec::with_capacity(4096);
+    f.by_ref().take(64 * 1024).read_to_end(&mut head).ok()?;
+    gvas::class_of(&head)
+}
+
 /// Whether the two versions keep their saves the same way (so a version's
 /// files apply as they are).
 fn same_layout(src: &CloudGame, tgt: &GameEntry) -> bool {
@@ -318,6 +809,83 @@ pub fn same_files(src: &GameEntry, tgt: &GameEntry) -> bool {
     }
 }
 
+// ------------------------------------------------------------ matching
+
+/// One source file in the matching: where it goes so far.
+struct Slotting {
+    to: Vec<Option<(usize, By)>>,
+    claimed: Vec<bool>,
+    skip: Vec<bool>,
+    open: Vec<Option<Vec<usize>>>,
+}
+
+/// Puts each source among `targets` (Xbox slots, or the target's files):
+/// the user's picks first, then the same name (`names`, unless the two are
+/// different save classes), then the same save class ([`slots::by_class`]).
+fn slot(
+    srcs: &[Src],
+    src_classes: &[Option<String>],
+    ids: &[String],
+    names: &[String],
+    classes: &[Option<String>],
+    by_names: &[Option<usize>],
+    picks: &[Pick],
+) -> Slotting {
+    let (n, m) = (srcs.len(), ids.len());
+    let mut s = Slotting { to: vec![None; n], claimed: vec![false; m], skip: vec![false; n], open: vec![None; n] };
+    for (i, src) in srcs.iter().enumerate() {
+        let Some(p) = picks.iter().find(|p| p.from == src.rel) else { continue };
+        match p.to.as_deref().and_then(|t| ids.iter().position(|x| x == t)) {
+            Some(j) if !s.claimed[j] => {
+                s.to[i] = Some((j, By::Picked));
+                s.claimed[j] = true;
+            }
+            _ => s.skip[i] = true,
+        }
+    }
+    let differ = |i: usize, j: usize| matches!((&src_classes[i], &classes[j]), (Some(a), Some(b)) if a != b);
+    for i in 0..n {
+        if s.to[i].is_some() || s.skip[i] {
+            continue;
+        }
+        if let Some(j) = by_names[i].filter(|&j| !s.claimed[j] && !differ(i, j)) {
+            s.to[i] = Some((j, By::Name));
+            s.claimed[j] = true;
+        }
+    }
+    let rest_s: Vec<usize> = (0..n).filter(|&i| s.to[i].is_none() && !s.skip[i] && src_classes[i].is_some()).collect();
+    let rest_t: Vec<usize> = (0..m).filter(|&j| !s.claimed[j] && classes[j].is_some()).collect();
+    let items_s: Vec<slots::Item> = rest_s.iter().map(|&i| slots::Item { name: &srcs[i].rel, class: src_classes[i].as_deref() }).collect();
+    let items_t: Vec<slots::Item> = rest_t.iter().map(|&j| slots::Item { name: &names[j], class: classes[j].as_deref() }).collect();
+    for (k, f) in slots::by_class(&items_s, &items_t).into_iter().enumerate() {
+        let i = rest_s[k];
+        match f {
+            Found::Paired(x) => {
+                s.to[i] = Some((rest_t[x], By::Class));
+                s.claimed[rest_t[x]] = true;
+            }
+            Found::Ambiguous(xs) => s.open[i] = Some(xs.into_iter().map(|x| rest_t[x]).collect()),
+            Found::None => {}
+        }
+    }
+    s
+}
+
+/// Why a source with no place stays behind: its slot of the same class is
+/// taken, or there is none.
+fn left_why(i: usize, s: &Slotting, src_classes: &[Option<String>], classes: &[Option<String>]) -> LeftWhy {
+    match &src_classes[i] {
+        Some(c) if classes.iter().zip(&s.claimed).any(|(x, taken)| *taken && x.as_ref() == Some(c)) => LeftWhy::Taken,
+        _ => LeftWhy::NoSlot,
+    }
+}
+
+fn short(class: &Option<String>) -> Option<String> {
+    class.as_deref().map(|c| gvas::short(c).to_string())
+}
+
+// ------------------------------------------------------------ the plans
+
 /// The source's saves under a cross-platform rule (relative to the rule's
 /// folder), with the plan's rule, left-out files and source version filled.
 fn rule_saves<'a>(
@@ -330,7 +898,9 @@ fn rule_saves<'a>(
     plan.format_rule = Some(rule.display_name().to_string());
     let saves = crosssaves::saves_of(rule, &savelib::save_scope(src), files.iter().map(|(p, d)| (p.as_str(), (p, d))), &meta.roots);
     let kept: HashSet<&String> = saves.iter().map(|(_, (p, _))| *p).collect();
-    plan.skipped = files.keys().filter(|p| !kept.contains(p)).cloned().collect();
+    for p in files.keys().filter(|p| !kept.contains(p)) {
+        plan.leave(p.clone(), LeftWhy::NotSave);
+    }
     plan.source_version = crosssaves::newest_version(rule, &saves, |(_, d)| Some((*d).clone()));
     saves.into_iter().map(|(rel, (_, d))| (rel, d)).collect()
 }
@@ -339,6 +909,30 @@ fn rule_saves<'a>(
 fn too_new(rule: &crosssaves::Rule, plan: &Plan) -> bool {
     rule.newer_only
         && matches!((&plan.source_version, &plan.target_version), (Some(s), Some(t)) if crosssaves::compare(s, t) == Some(std::cmp::Ordering::Greater))
+}
+
+/// The source's card.
+fn source_facts(src: &Loaded) -> Facts {
+    Facts {
+        name: elsewhere::version_name(&savelib::entry_of(&src.def)),
+        device: src.meta.device_name.clone(),
+        at: Some(src.meta.created_at),
+        size: src.meta.total_size,
+        files: src.meta.files.len(),
+        local: src.zip.is_none(),
+    }
+}
+
+/// The target's card: its saves on this PC now.
+fn target_facts(ctx: &Ctx, tgt: &GameEntry, current: &[snapshot::LocalFile]) -> Facts {
+    Facts {
+        name: elsewhere::version_name(tgt),
+        device: ctx.cfg.device.name.clone(),
+        at: current.iter().map(|f| f.mtime).max().and_then(|s| DateTime::<Utc>::from_timestamp(s, 0)),
+        size: current.iter().map(|f| f.size).sum(),
+        files: current.len(),
+        local: true,
+    }
 }
 
 /// What applying to a Switch version only in the cloud uploads.
@@ -356,12 +950,12 @@ struct CloudWork {
 /// the Switch client) that a cross-platform rule covers: the source's saves
 /// go into its save data (`nxsave-<title id>/…`) on top of its newest
 /// version.
-fn cloud_build(ctx: &Ctx, src_def: &CloudGame, meta: &SnapshotMeta, files: &BTreeMap<String, Vec<u8>>, target: &str) -> Result<(Plan, CloudWork)> {
+fn cloud_build(ctx: &Ctx, src: &Loaded, target: &str) -> Result<(Plan, CloudWork)> {
     let tdef = source_def(ctx, target)?;
     let tgt = savelib::entry_of(&tdef);
-    let src = savelib::entry_of(src_def);
+    let sentry = savelib::entry_of(&src.def);
     let to = savelib::save_scope(&tgt);
-    let rule = crosssaves::shared(&src, &tgt).filter(|r| r.folders.get(&to).is_some_and(|f| f == crosssaves::NXSAVE));
+    let rule = crosssaves::shared(&sentry, &tgt).filter(|r| r.folders.get(&to).is_some_and(|f| f == crosssaves::NXSAVE));
     let (Some(rule), Some(title)) = (rule, games::switch_title(&tgt.saves)) else {
         bail!(crate::tr!(
             "「{}」不在本机。存档只能应用到本机的游戏，或者存档规则支持的 Switch 版本",
@@ -378,8 +972,16 @@ fn cloud_build(ctx: &Ctx, src_def: &CloudGame, meta: &SnapshotMeta, files: &BTre
         }
         None => (BTreeMap::new(), BTreeMap::new(), None),
     };
-    let mut plan = Plan { cloud_target: true, base: Some(root.clone()), ..Plan::default() };
-    let saves = rule_saves(rule, &src, meta, files, &mut plan);
+    let mut plan = Plan { cloud_target: true, keep: Keep::History, base: Some(root.clone()), source: source_facts(src), ..Plan::default() };
+    plan.target = Facts {
+        name: elsewhere::version_name(&tgt),
+        device: head.as_ref().map(|h| h.device_name.clone()).unwrap_or_default(),
+        at: head.as_ref().map(|h| h.created_at),
+        size: head.as_ref().map(|h| h.total_size).unwrap_or(0),
+        files: current.len(),
+        local: false,
+    };
+    let saves = rule_saves(rule, &sentry, &src.meta, &src.files, &mut plan);
     let version_of = |files: &BTreeMap<String, Vec<u8>>| {
         let saves = crosssaves::saves_of(rule, &to, files.iter().map(|(p, d)| (p.as_str(), d)), &head_roots);
         crosssaves::newest_version(rule, &saves, |d| Some((*d).clone()))
@@ -388,11 +990,19 @@ fn cloud_build(ctx: &Ctx, src_def: &CloudGame, meta: &SnapshotMeta, files: &BTre
     plan.too_new = too_new(rule, &plan);
     for (rel, data) in saves {
         if !safe_rel(&rel) {
-            plan.unmatched.push(rel);
+            plan.leave(rel, LeftWhy::Unsafe);
             continue;
         }
         let logical = format!("{root}/{rel}");
-        plan.items.push(Item { from: rel, to: logical.clone(), size: data.len() as u64, replaces: current.contains_key(&logical) });
+        plan.items.push(Item {
+            from: rel,
+            to: logical.clone(),
+            slot: None,
+            size: data.len() as u64,
+            replaces: current.contains_key(&logical),
+            by: By::Rule,
+            class: None,
+        });
         current.insert(logical, data.clone());
     }
     plan.matched = plan.items.iter().filter(|i| i.replaces).count();
@@ -426,11 +1036,19 @@ fn by_rule(
     let mut writes = Vec::new();
     for (rel, data) in saves {
         if !safe_rel(&rel) {
-            plan.unmatched.push(rel);
+            plan.leave(rel, LeftWhy::Unsafe);
             continue;
         }
         let dest = rel.split('/').fold(dir.clone(), |p, c| p.join(c));
-        plan.items.push(Item { from: rel.clone(), to: dest.display().to_string(), size: data.len() as u64, replaces: dest.is_file() });
+        plan.items.push(Item {
+            from: rel.clone(),
+            to: dest.display().to_string(),
+            slot: None,
+            size: data.len() as u64,
+            replaces: dest.is_file(),
+            by: By::Rule,
+            class: None,
+        });
         writes.push((dest, data.clone()));
     }
     plan.matched = plan.items.iter().filter(|i| i.replaces).count();
@@ -438,11 +1056,23 @@ fn by_rule(
     (plan, Work::Files(writes))
 }
 
-fn build(src_def: &CloudGame, meta: &SnapshotMeta, files: &BTreeMap<String, Vec<u8>>, target: &GameEntry, base: Option<&Path>) -> Result<(Plan, Work)> {
-    let src = savelib::entry_of(src_def);
-    let cross = crosssaves::shared(&src, target);
-    let mut plan = Plan { cross_platform: cross.is_none() && savelib::save_scope(&src) != savelib::save_scope(target), ..Plan::default() };
+/// An Xbox save slot's id for [`Pick::to`].
+fn slot_id(container: &str, file: &str) -> String {
+    format!("{container} / {file}")
+}
+
+fn build(ctx: &Ctx, src: &Loaded, target: &GameEntry, base: Option<&Path>, picks: &[Pick]) -> Result<(Plan, Work)> {
+    let (src_def, meta, files) = (&src.def, &src.meta, &src.files);
+    let sentry = savelib::entry_of(src_def);
+    let cross = crosssaves::shared(&sentry, target);
     let (current, roots) = snapshot::scan_own(target).unwrap_or_default();
+    let mut plan = Plan {
+        cross_platform: cross.is_none() && savelib::save_scope(&sentry) != savelib::save_scope(target),
+        source: source_facts(src),
+        target: target_facts(ctx, target, &current),
+        keep: if current.is_empty() { Keep::Nothing } else { Keep::Cloud },
+        ..Plan::default()
+    };
     let has_wgs_source = wgs_dir(files.keys().map(String::as_str)).is_some();
     let abs: Vec<String> = current.iter().map(|f| f.abs.to_string_lossy().into_owned()).collect();
     let target_wgs = wgs_dir(abs.iter().map(String::as_str)).map(PathBuf::from);
@@ -450,47 +1080,89 @@ fn build(src_def: &CloudGame, meta: &SnapshotMeta, files: &BTreeMap<String, Vec<
     // belong to one PC's Xbox app.
     if !has_wgs_source && target_wgs.is_none() && same_layout(src_def, target) {
         plan.same = true;
+        let mut writes = Vec::new();
         for f in &meta.files {
-            let to = snapshot::resolve_logical(&roots, &f.path).map(|p| p.display().to_string()).unwrap_or_else(|_| f.path.clone());
+            let dest = snapshot::resolve_logical(&roots, &f.path).ok();
+            let to = dest.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| f.path.clone());
             let replaces = Path::new(&to).is_file();
-            plan.items.push(Item { from: f.path.clone(), to, size: f.size, replaces });
+            plan.items.push(Item { from: f.path.clone(), to, slot: None, size: f.size, replaces, by: By::Same, class: None });
+            if let (Some(d), Some(data)) = (dest, files.get(&f.path)) {
+                writes.push((d, data.clone()));
+            }
         }
         plan.matched = plan.items.iter().filter(|i| i.replaces).count();
-        return Ok((plan, Work::Same));
+        return Ok(match &src.zip {
+            Some(zip) => (plan, Work::Same(zip.clone())),
+            None => (plan, Work::Files(writes)),
+        });
     }
     // The same files on another platform (or in another place).
     if let Some(rule) = cross.filter(|_| !has_wgs_source && target_wgs.is_none()) {
-        return Ok(by_rule(rule, &src, meta, files, target, &current, &roots, base, plan));
+        return Ok(by_rule(rule, &sentry, meta, files, target, &current, &roots, base, plan));
     }
 
     let (srcs, package, rule) = source_files(files)?;
     plan.from_xbox = package.is_some();
     plan.xbox_rule = rule;
-    let (srcs, bad): (Vec<Src>, Vec<Src>) = srcs.into_iter().partition(|s| safe_rel(&s.rel));
-    plan.unmatched.extend(bad.into_iter().map(|s| s.rel));
-    let rels: Vec<String> = srcs.iter().map(|s| s.rel.clone()).collect();
+    let mut kept = Vec::new();
+    for s in srcs {
+        if !safe_rel(&s.rel) {
+            plan.leave(s.rel, LeftWhy::Unsafe);
+        } else if slots::store_file(&s.rel) {
+            plan.leave(s.rel, LeftWhy::StoreFile);
+        } else {
+            kept.push(s);
+        }
+    }
+    let mut srcs = kept;
 
     // Into an Xbox version: replace the save slots it has.
     if let Some(dir) = target_wgs {
         plan.to_xbox = true;
         let (idx, containers) = wgs::read_dir(&dir)?;
-        let slots: Vec<xboxsaves::Named> = xboxsaves::named(&idx.package, &containers).into_iter().filter(|n| n.origin.is_some()).collect();
-        let paths: Vec<PathBuf> = slots.iter().map(|n| PathBuf::from(&n.path)).collect();
-        let by_path: HashMap<String, &xboxsaves::Named> = slots.iter().map(|n| (norm(Path::new(&n.path)), n)).collect();
+        let named: Vec<xboxsaves::Named> = xboxsaves::named(&idx.package, &containers).into_iter().filter(|n| n.origin.is_some()).collect();
+        let origin = |n: &xboxsaves::Named| n.origin.clone().unwrap_or_default();
+        let ids: Vec<String> = named.iter().map(origin).map(|(c, f)| slot_id(&c, &f)).collect();
+        let names: Vec<String> = named.iter().map(|n| n.path.clone()).collect();
+        let classes: Vec<Option<String>> = named.iter().map(|n| gvas::class_of(&n.data)).collect();
+        plan.slots = named
+            .iter()
+            .zip(&ids)
+            .zip(&classes)
+            .map(|((n, id), c)| Slot { id: id.clone(), name: n.path.clone(), class: short(c), size: n.data.len() as u64 })
+            .collect();
+        plan.target.files = named.len();
+        let src_classes: Vec<Option<String>> = srcs.iter().map(|s| gvas::class_of(&s.data)).collect();
+        let rels: Vec<String> = srcs.iter().map(|s| s.rel.clone()).collect();
+        let paths: Vec<PathBuf> = names.iter().map(PathBuf::from).collect();
+        let s = slot(&srcs, &src_classes, &ids, &names, &classes, &by_name(&rels, &paths), picks);
         let mut changes = Vec::new();
-        if let Some((b, k, _)) = align(&rels, &paths) {
-            let bk = norm(&b);
-            for s in &srcs {
-                match by_path.get(&join_key(&bk, &strip(&s.rel, k))).and_then(|n| n.origin.clone()) {
-                    Some((c, f)) => {
-                        plan.items.push(Item { from: s.rel.clone(), to: format!("{c} / {f}"), size: s.data.len() as u64, replaces: true });
-                        changes.push((c, f, s.data.clone()));
-                    }
-                    None => plan.unmatched.push(s.rel.clone()),
-                }
+        for (i, src) in srcs.into_iter().enumerate() {
+            if let Some((j, by)) = s.to[i] {
+                let (c, f) = origin(&named[j]);
+                plan.items.push(Item {
+                    from: src.rel.clone(),
+                    to: names[j].clone(),
+                    slot: Some(ids[j].clone()),
+                    size: src.data.len() as u64,
+                    replaces: true,
+                    by,
+                    class: if by == By::Class { short(&src_classes[i]) } else { None },
+                });
+                changes.push((c, f, src.data));
+            } else if let Some(choices) = &s.open[i] {
+                plan.open.push(Open {
+                    from: src.rel,
+                    size: src.data.len() as u64,
+                    class: short(&src_classes[i]),
+                    choices: choices.iter().map(|&j| ids[j].clone()).collect(),
+                });
+            } else if s.skip[i] {
+                plan.leave(src.rel, LeftWhy::Skipped);
+            } else {
+                let why = left_why(i, &s, &src_classes, &classes);
+                plan.leave(src.rel, why);
             }
-        } else {
-            plan.unmatched.extend(rels.iter().cloned());
         }
         plan.matched = changes.len();
         plan.base = Some(dir.display().to_string());
@@ -502,7 +1174,6 @@ fn build(src_def: &CloudGame, meta: &SnapshotMeta, files: &BTreeMap<String, Vec<
         Some(b) => current.iter().map(|f| f.abs.clone()).filter(|p| p.starts_with(b)).collect(),
         None => current.iter().map(|f| f.abs.clone()).collect(),
     };
-    let mut srcs = srcs;
     if plan.from_xbox && plan.xbox_rule.is_none() {
         with_target_extensions(&mut srcs, &targets);
     }
@@ -511,64 +1182,116 @@ fn build(src_def: &CloudGame, meta: &SnapshotMeta, files: &BTreeMap<String, Vec<
         Some(b) => Some((b.to_path_buf(), 0, 0)),
         None => common_dir(&targets).map(|d| (d, 0, 0)),
     });
-    let Some((dir, k, matched)) = placed else {
+    let Some((dir, k, _)) = placed else {
         plan.needs_folder = true;
         return Ok((plan, Work::Files(Vec::new())));
     };
+    let src_classes: Vec<Option<String>> = srcs.iter().map(|s| gvas::class_of(&s.data)).collect();
+    let any_class = src_classes.iter().any(Option::is_some);
+    let classes: Vec<Option<String>> = targets.iter().map(|t| if any_class { class_at(t) } else { None }).collect();
+    let ids: Vec<String> = targets.iter().map(|t| t.display().to_string()).collect();
+    plan.slots = targets
+        .iter()
+        .zip(&ids)
+        .zip(&classes)
+        .take(500)
+        .map(|((t, id), c)| Slot { id: id.clone(), name: id.clone(), class: short(c), size: std::fs::metadata(t).map(|m| m.len()).unwrap_or(0) })
+        .collect();
+    let index: HashMap<String, usize> = targets.iter().enumerate().map(|(i, t)| (norm(t), i)).collect();
+    let dests: Vec<PathBuf> = srcs.iter().map(|s| strip(&s.rel, k).split('/').fold(dir.clone(), |p, c| p.join(c))).collect();
+    let by_names: Vec<Option<usize>> = dests.iter().map(|d| index.get(&norm(d)).copied()).collect();
+    let s = slot(&srcs, &src_classes, &ids, &ids, &classes, &by_names, picks);
     let mut writes = Vec::new();
-    for s in srcs {
-        let rest = strip(&s.rel, k);
-        let dest = rest.split('/').fold(dir.clone(), |p, c| p.join(c));
-        plan.items.push(Item { from: s.rel.clone(), to: dest.display().to_string(), size: s.data.len() as u64, replaces: dest.is_file() });
-        writes.push((dest, s.data));
+    for (i, src) in srcs.into_iter().enumerate() {
+        let (dest, by) = match s.to[i] {
+            Some((j, by)) => (targets[j].clone(), by),
+            None if s.skip[i] => {
+                plan.leave(src.rel, LeftWhy::Skipped);
+                continue;
+            }
+            None if s.open[i].is_some() => {
+                let choices = s.open[i].iter().flatten().map(|&j| ids[j].clone()).collect();
+                plan.open.push(Open { from: src.rel, size: src.data.len() as u64, class: short(&src_classes[i]), choices });
+                continue;
+            }
+            // Its name's file is another kind of save, or another file goes there.
+            None if by_names[i].is_some() => {
+                let why = if by_names[i].is_some_and(|j| s.claimed[j]) { LeftWhy::Taken } else { LeftWhy::Mismatch };
+                plan.leave(src.rel, why);
+                continue;
+            }
+            None => (dests[i].clone(), By::New),
+        };
+        plan.items.push(Item {
+            from: src.rel.clone(),
+            to: dest.display().to_string(),
+            slot: (by != By::New).then(|| dest.display().to_string()),
+            size: src.data.len() as u64,
+            replaces: dest.is_file(),
+            by,
+            class: if by == By::Class { short(&src_classes[i]) } else { None },
+        });
+        writes.push((dest, src.data));
     }
-    plan.matched = matched;
+    plan.matched = plan.items.iter().filter(|i| i.replaces).count();
     plan.base = Some(dir.display().to_string());
     Ok((plan, Work::Files(writes)))
 }
 
-/// What applying save version `id` of `source` to `target` (a game on this
-/// device) would do. `base` overrides the target folder.
-pub fn plan(ctx: &Ctx, source: &str, id: &str, target: &str, base: Option<&Path>) -> Result<Plan> {
-    let def = source_def(ctx, source)?;
-    let (meta, zip) = fetch(ctx, source, id)?;
-    let files = read_files(&zip, &meta)?;
-    if ctx.cfg.game(target).is_none() {
-        return Ok(cloud_build(ctx, &def, &meta, &files, target)?.0);
-    }
-    let tgt = ctx.game(target)?;
-    let mut plan = build(&def, &meta, &files, &tgt, base)?.0;
+/// The plan for a target on this device, with what stops it.
+fn plan_local(ctx: &Ctx, req: &Request, src: &Loaded, probe: &dyn Probe) -> Result<(Plan, Work, GameEntry)> {
+    let tgt = ctx.game(&req.target)?;
+    let base = req.base();
+    let (mut plan, work) = build(ctx, src, &tgt, base.as_deref(), &req.picks)?;
     plan.steam_cloud = tgt.store.is_some() && crate::steamcloud::state(&tgt) != crate::steamcloud::State::Managed;
-    Ok(plan)
+    let mut blocked = blockers(&ctx.cfg, req, probe);
+    blocked.extend(plan_blockers(&plan, &plan.target.name));
+    plan.blockers = blocked;
+    Ok((plan, work, tgt))
 }
 
-fn applied_comment(def: &CloudGame, meta: &SnapshotMeta) -> String {
-    crate::tr!(
-        "应用自「{}」在 {} 的版本（{}）",
-        "Applied from \"{}\", the version saved at {} ({})",
-        def.name,
-        meta.created_at.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M"),
-        meta.device_name
-    )
+/// What the migration `req` would do (see the module's notes), with what
+/// stops it now.
+pub fn plan(ctx: &Ctx, req: &Request, probe: &dyn Probe) -> Result<Plan> {
+    let src = load(ctx, &req.from)?;
+    if ctx.cfg.game(&req.target).is_none() {
+        let (mut plan, _) = cloud_build(ctx, &src, &req.target)?;
+        plan.blockers = plan_blockers(&plan, &plan.target.name);
+        return Ok(plan);
+    }
+    Ok(plan_local(ctx, req, &src, probe)?.0)
+}
+
+/// [`plan`] of save version `id` of `source` to `target` (a game on this
+/// device). `base` overrides the target folder.
+pub fn plan_version(ctx: &Ctx, source: &str, id: &str, target: &str, base: Option<&Path>) -> Result<Plan> {
+    plan(ctx, &Request::version(source, id, target, base), &Nothing)
+}
+
+fn applied_comment(def: &CloudGame, meta: &SnapshotMeta, local: bool) -> String {
+    let at = meta.created_at.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M");
+    if local {
+        return crate::tr!("迁移自本机「{}」的存档（{}）", "Moved from the saves of \"{}\" on this PC ({})", def.name, at);
+    }
+    crate::tr!("应用自「{}」在 {} 的版本（{}）", "Applied from \"{}\", the version saved at {} ({})", def.name, at, meta.device_name)
 }
 
 /// Apply to a Switch version only in the cloud: its new newest version.
-fn apply_to_cloud(ctx: &Ctx, def: &CloudGame, meta: &SnapshotMeta, zip: &Path, files: &BTreeMap<String, Vec<u8>>, target: &str) -> Result<Outcome> {
-    let (plan, work) = cloud_build(ctx, def, meta, files, target)?;
-    if plan.items.is_empty() {
-        bail!(crate::tr!("没有可以应用的文件", "There are no files to apply"));
-    }
+fn apply_to_cloud(ctx: &Ctx, src: &Loaded, plan: Plan, work: CloudWork, target: &str) -> Result<Outcome> {
     let list: Vec<(String, Vec<u8>)> = work.files.into_iter().collect();
     let device = (ctx.cfg.device.id.as_str(), ctx.cfg.device.name.as_str());
     let cloud = ctx.cloud()?;
     let line = cloud.open(target)?;
-    let origin = cloud.place(&def.key).ok().map(|from| crate::cloud::v2::Origin {
-        game: from.game,
-        line: from.line,
-        snapshot: meta.id.clone(),
-        how: "copy".to_string(),
-        extra: Default::default(),
-    });
+    let origin = match src.zip {
+        Some(_) => cloud.place(&src.def.key).ok().map(|from| crate::cloud::v2::Origin {
+            game: from.game,
+            line: from.line,
+            snapshot: src.meta.id.clone(),
+            how: how(&plan),
+            extra: Default::default(),
+        }),
+        None => None,
+    };
     let new = sync::queue_files(
         &line,
         &sync::Foreign {
@@ -579,7 +1302,7 @@ fn apply_to_cloud(ctx: &Ctx, def: &CloudGame, meta: &SnapshotMeta, zip: &Path, f
             over_all: true,
             device,
             platform: "",
-            comment: &applied_comment(def, meta),
+            comment: &applied_comment(&src.def, &src.meta, src.zip.is_none()),
             game_version: work.version,
             origin,
         },
@@ -589,7 +1312,6 @@ fn apply_to_cloud(ctx: &Ctx, def: &CloudGame, meta: &SnapshotMeta, zip: &Path, f
     let uploaded = sync::upload_pending(cloud, &new);
     let _ = sync::drop_pending(&new);
     uploaded?;
-    let _ = std::fs::remove_file(zip);
     if let Some(z) = work.head_zip {
         let _ = std::fs::remove_file(z);
     }
@@ -599,7 +1321,7 @@ fn apply_to_cloud(ctx: &Ctx, def: &CloudGame, meta: &SnapshotMeta, zip: &Path, f
 /// How a save version applied here came about (docs/plan-v2.md, section 9):
 /// `copy` for one taken as it is, `convert:<how>` for one written another
 /// way (`xbox`: out of or into the Xbox app's containers; `rule`: by a
-/// cross-platform rule; `files`: placed by file name).
+/// cross-platform rule; `files`: placed by file name or save class).
 pub fn how(plan: &Plan) -> String {
     match plan {
         p if p.same => "copy".to_string(),
@@ -612,65 +1334,158 @@ pub fn how(plan: &Plan) -> String {
 /// Where the version applied comes from, for the new version's `origin`,
 /// and how long the game had been played when it was made. One listing of
 /// the source's line (its playtime is in the line's index). When the cloud
-/// can't say, the version is made all the same, without them.
-fn copy_of(ctx: &Ctx, source: &str, meta: &SnapshotMeta, plan: &Plan) -> sync::CopyOf {
-    let line = ctx.cloud().ok().and_then(|c| c.open(source).ok());
-    let playtime = line.as_ref().and_then(|l| l.view.get(&meta.id)).and_then(|e| e.playtime());
+/// can't say, the version is made all the same, without them; saves read
+/// from this PC have neither.
+fn copy_of(ctx: &Ctx, src: &Loaded, plan: &Plan) -> sync::CopyOf {
+    if src.zip.is_none() {
+        return sync::CopyOf { origin: None, playtime: None, device: src.meta.device_name.clone() };
+    }
+    let line = ctx.cloud().ok().and_then(|c| c.open(&src.def.key).ok());
+    let playtime = line.as_ref().and_then(|l| l.view.get(&src.meta.id)).and_then(|e| e.playtime());
     let origin = line.map(|l| crate::cloud::v2::Origin {
         game: l.place.game.clone(),
         line: l.place.line.clone(),
-        snapshot: meta.id.clone(),
+        snapshot: src.meta.id.clone(),
         how: how(plan),
         extra: Default::default(),
     });
-    sync::CopyOf { origin, playtime, device: meta.device_name.clone() }
+    sync::CopyOf { origin, playtime, device: src.meta.device_name.clone() }
 }
 
-/// Apply save version `id` of `source` to `target` (see [`plan`]).
-pub fn apply(ctx: &Ctx, source: &str, id: &str, target: &str, base: Option<&Path>) -> Result<Outcome> {
-    let def = source_def(ctx, source)?;
-    let (meta, zip) = fetch(ctx, source, id)?;
-    let files = read_files(&zip, &meta)?;
-    if ctx.cfg.game(target).is_none() {
-        return apply_to_cloud(ctx, &def, &meta, &zip, &files, target);
-    }
-    let tgt = ctx.game(target)?;
-    let (plan, work) = build(&def, &meta, &files, &tgt, base)?;
-    if plan.needs_folder {
-        bail!(crate::tr!(
-            "「{}」在本机还没有存档：先在这个版本里开一次游戏、存一次档，或者选择它的存档文件夹",
-            "\"{}\" has no saves on this PC yet: play this version once and save, or choose its save folder",
-            tgt.name
-        ));
-    }
-    if plan.items.is_empty() {
-        bail!(crate::tr!("没有可以应用的文件", "There are no files to apply"));
-    }
-    let comment = applied_comment(&def, &meta);
-    let copy_of = copy_of(ctx, source, &meta, &plan);
-    let out = sync::apply_external(ctx, &tgt, &comment, Some(copy_of), || match work {
-        Work::Same => snapshot::apply(&zip, &meta, &tgt),
-        Work::Xbox(dir, changes) => wgs::replace(&dir, &changes).map(|_| ()),
-        Work::Files(writes) => {
-            for (dest, data) in &writes {
-                crate::util::atomic_write(dest, data)?;
+/// Files written by [`write_all`], with what they replaced: put back when
+/// what follows fails.
+struct Written(Vec<(PathBuf, Option<Vec<u8>>)>);
+
+impl Written {
+    fn undo(self) {
+        for (p, old) in self.0.into_iter().rev() {
+            match old {
+                Some(b) => {
+                    let _ = crate::util::atomic_write(&p, &b);
+                }
+                None => {
+                    let _ = std::fs::remove_file(&p);
+                }
             }
-            // Files written outside the target's save locations wouldn't sync.
-            let (now, _) = snapshot::scan(&tgt)?;
-            let seen: HashSet<String> = now.iter().map(|f| norm(&f.abs)).collect();
-            if !writes.iter().any(|(d, _)| seen.contains(&norm(d))) {
-                bail!(crate::tr!(
-                    "文件已写入 {}，但不在「{}」的存档位置里，所以没有生成新版本。请确认目标文件夹",
-                    "The files were written to {}, but that isn't among the save locations of \"{}\", so no new version was made. Check the target folder",
-                    plan.base.clone().unwrap_or_default(),
-                    tgt.name
-                ));
-            }
-            Ok(())
         }
-    })?;
-    let _ = std::fs::remove_file(&zip);
-    Ok(out)
+    }
+}
+
+/// Write each file in turn; one that fails puts back the ones before it
+/// and says which it was (its index).
+fn write_all(writes: &[(PathBuf, Vec<u8>)]) -> std::result::Result<Written, (usize, anyhow::Error)> {
+    let mut done = Written(Vec::new());
+    for (i, (dest, data)) in writes.iter().enumerate() {
+        let old = std::fs::read(dest).ok();
+        if let Err(e) = crate::util::atomic_write(dest, data) {
+            done.undo();
+            return Err((i, e));
+        }
+        done.0.push((dest.clone(), old));
+    }
+    Ok(done)
+}
+
+/// Write the migration's files into the target (its saves kept first).
+/// `failed_at`: the source file a write failed at; `wrote`: the saves were
+/// changed.
+fn execute(ctx: &Ctx, src: &Loaded, plan: &Plan, work: Work, tgt: &GameEntry, failed_at: &RefCell<Option<String>>, wrote: &Cell<bool>) -> Result<Outcome> {
+    let comment = applied_comment(&src.def, &src.meta, src.zip.is_none());
+    let copy_of = copy_of(ctx, src, plan);
+    sync::apply_external(ctx, tgt, &comment, Some(copy_of), || {
+        match work {
+            Work::Same(zip) => snapshot::apply(&zip, &src.meta, tgt)?,
+            Work::Xbox(dir, changes) => {
+                wgs::replace(&dir, &changes)?;
+            }
+            Work::Files(writes) => {
+                let written = write_all(&writes).map_err(|(i, e)| {
+                    *failed_at.borrow_mut() = plan.items.get(i).map(|it| it.from.clone());
+                    e.context(crate::tr!("写入 {} 失败", "Writing {} failed", writes[i].0.display()))
+                })?;
+                // Files written outside the target's save locations wouldn't sync.
+                let seen: HashSet<String> = snapshot::scan(tgt).map(|(now, _)| now.iter().map(|f| norm(&f.abs)).collect()).unwrap_or_default();
+                if !plan.same && !writes.iter().any(|(d, _)| seen.contains(&norm(d))) {
+                    written.undo();
+                    bail!(crate::tr!(
+                        "{} 不在「{}」的存档位置里，写进去也不会同步。请换一个目标文件夹",
+                        "{} isn't among the save locations of \"{}\", so files written there wouldn't sync. Choose another target folder",
+                        plan.base.clone().unwrap_or_default(),
+                        tgt.name
+                    ));
+                }
+            }
+        }
+        wrote.set(true);
+        Ok(())
+    })
+}
+
+/// Run the migration `req`: plan it again (with what is running now), and
+/// write it unless something stops it. A failure is a report too, with the
+/// reason and whether the target's saves are as they were.
+pub fn run(ctx: &Ctx, req: &Request, probe: &dyn Probe) -> Report {
+    let src = match load(ctx, &req.from) {
+        Ok(s) => s,
+        Err(e) => return Report::failed(format!("{e:#}"), None, true, Vec::new()),
+    };
+    let report = if ctx.cfg.game(&req.target).is_none() { run_cloud(ctx, req, &src) } else { run_local(ctx, req, &src, probe) };
+    if report.failed.is_none() {
+        if let Some(z) = &src.zip {
+            let _ = std::fs::remove_file(z);
+        }
+    }
+    report
+}
+
+fn run_cloud(ctx: &Ctx, req: &Request, src: &Loaded) -> Report {
+    let (plan, work) = match cloud_build(ctx, src, &req.target) {
+        Ok(p) => p,
+        Err(e) => return Report::failed(format!("{e:#}"), None, true, Vec::new()),
+    };
+    if let Some(b) = plan_blockers(&plan, &plan.target.name).first() {
+        return Report::failed(b.text(), None, true, plan.left);
+    }
+    let left = plan.left.clone();
+    let moved = plan.items.clone();
+    match apply_to_cloud(ctx, src, plan, work, &req.target) {
+        Ok(o) => Report { outcome: Some(o), moved, left, failed: None, undo: false },
+        Err(e) => Report::failed(format!("{e:#}"), None, true, left),
+    }
+}
+
+fn run_local(ctx: &Ctx, req: &Request, src: &Loaded, probe: &dyn Probe) -> Report {
+    let (plan, work, tgt) = match plan_local(ctx, req, src, probe) {
+        Ok(p) => p,
+        Err(e) => return Report::failed(format!("{e:#}"), None, true, Vec::new()),
+    };
+    if let Some(b) = plan.blockers.first() {
+        return Report::failed(b.text(), None, true, plan.left);
+    }
+    let (failed_at, wrote) = (RefCell::new(None), Cell::new(false));
+    match execute(ctx, src, &plan, work, &tgt, &failed_at, &wrote) {
+        Ok(outcome) => Report { outcome: Some(outcome), moved: plan.items, left: plan.left, failed: None, undo: sync::undoable(&tgt.key).is_some() },
+        Err(e) => {
+            let reason = if wrote.get() {
+                // Written and kept, but the new version wasn't made: the next sync uploads it.
+                crate::tr!("存档已写入，但新版本没能上传：{:#}", "The saves were written, but the new version couldn't be uploaded: {:#}", e)
+            } else {
+                format!("{e:#}")
+            };
+            Report::failed(reason, failed_at.into_inner(), !wrote.get(), plan.left)
+        }
+    }
+}
+
+/// Apply save version `id` of `source` to `target`, nothing picked and
+/// nothing checked for running (the caller has): the outcome, or why not.
+pub fn apply(ctx: &Ctx, source: &str, id: &str, target: &str, base: Option<&Path>) -> Result<Outcome> {
+    let r = run(ctx, &Request::version(source, id, target, base), &Nothing);
+    match (r.outcome, r.failed) {
+        (Some(o), None) => Ok(o),
+        (_, Some(f)) => Err(anyhow!(f.reason)),
+        (None, None) => Err(anyhow!(Blocker::Nothing.text())),
+    }
 }
 
 #[cfg(test)]
@@ -706,6 +1521,15 @@ mod tests {
     }
 
     #[test]
+    fn slot_names_match_without_the_extension() {
+        let slots = vec![PathBuf::from("DA_Screenshots"), PathBuf::from("DA_MS7"), PathBuf::from("Slot1.sav")];
+        let rels = vec!["DA_Screenshots.sav".to_string(), "DA_Main_RELEASE.sav".into(), "steam_autocloud.vdf".into()];
+        assert_eq!(by_name(&rels, &slots), vec![Some(0), None, None]);
+        assert_eq!(by_name(&["Slot1.sav".to_string()], &slots), vec![Some(2)]);
+        assert_eq!(without_ext("a/b.sav"), "a/b");
+    }
+
+    #[test]
     fn names_from_the_generic_xbox_rule_take_the_targets_extension() {
         let t = |p: &str| PathBuf::from(p);
         let src = |rel: &str| Src { rel: rel.to_string(), data: Vec::new() };
@@ -723,6 +1547,64 @@ mod tests {
         let rels: Vec<String> = srcs.iter().map(|s| s.rel.clone()).collect();
         let (base, k, n) = align(&rels, &targets).unwrap();
         assert_eq!((norm(&base), k, n), ("c:/l/game/saved/savegames/7656".to_string(), 0, 2));
+    }
+
+    #[test]
+    fn picks_names_and_classes_in_that_order() {
+        let src = |rel: &str, class: &str| Src { rel: rel.to_string(), data: gvas::sample(class, b"") };
+        let srcs = vec![src("Main.sav", "/G/A.A_C"), src("Settings.sav", "/G/S.S_C"), src("Shots.sav", "/G/P.P_C"), src("Extra.sav", "/G/A.A_C")];
+        let src_classes: Vec<Option<String>> = srcs.iter().map(|s| gvas::class_of(&s.data)).collect();
+        let ids: Vec<String> = ["MS7", "Settings", "Shots"].iter().map(|s| s.to_string()).collect();
+        let classes = vec![Some("/G/A.A_C".to_string()), Some("/G/X.X_C".to_string()), Some("/G/P.P_C".to_string())];
+        // `Settings` has the name but another class; `Shots` the name and class.
+        let by_names = vec![None, Some(1), Some(2), None];
+        let s = slot(&srcs, &src_classes, &ids, &ids, &classes, &by_names, &[]);
+        assert_eq!(s.to, vec![Some((0, By::Class)), None, Some((2, By::Name)), None]);
+        assert_eq!(left_why(3, &s, &src_classes, &classes), LeftWhy::Taken);
+        assert_eq!(left_why(1, &s, &src_classes, &classes), LeftWhy::NoSlot);
+        // The user sends `Extra` to the slot `Main` had, and leaves `Shots` out.
+        let picks = vec![Pick { from: "Extra.sav".into(), to: Some("MS7".into()) }, Pick { from: "Shots.sav".into(), to: None }];
+        let s = slot(&srcs, &src_classes, &ids, &ids, &classes, &by_names, &picks);
+        assert_eq!(s.to, vec![None, None, None, Some((0, By::Picked))]);
+        assert!(s.skip[2]);
+    }
+
+    #[test]
+    fn running_programs_block() {
+        struct Fake(Vec<&'static str>, bool);
+        impl Probe for Fake {
+            fn processes(&self) -> Vec<String> {
+                self.0.iter().map(|s| s.to_lowercase()).collect()
+            }
+            fn wrapper(&self, _key: &str) -> bool {
+                false
+            }
+            fn busy(&self, _key: &str) -> bool {
+                self.1
+            }
+        }
+        let mut cfg = AppConfig::default();
+        let xbox = GameEntry {
+            key: "game-xbox".into(),
+            name: "Game".into(),
+            exe: Some(PathBuf::from(r"C:\XboxGames\Game\Content\Game.exe")),
+            saves: vec!["{localappdata}/Packages/Game_x/SystemAppData/wgs/**".into()],
+            ..Default::default()
+        };
+        let steam = GameEntry { key: "game".into(), name: "Game".into(), exe: Some(PathBuf::from(r"C:\Steam\Game\Game-Win64.exe")), ..Default::default() };
+        cfg.games = vec![xbox, steam];
+        let req = Request { from: From { key: "game".into(), snapshot: None }, target: "game-xbox".into(), base: None, picks: Vec::new() };
+        assert!(blockers(&cfg, &req, &Fake(vec!["explorer.exe"], false)).is_empty());
+        let found = blockers(&cfg, &req, &Fake(vec!["game.exe", "XboxPcApp.exe", "game-win64.exe"], true));
+        assert_eq!(found.len(), 4, "{found:?}");
+        assert!(matches!(&found[0], Blocker::Running { process, .. } if process == "Game.exe"));
+        assert!(matches!(&found[1], Blocker::Running { process, .. } if process == "Game-Win64.exe"));
+        assert_eq!(found[2], Blocker::XboxApp { process: XBOX_APP.into() });
+        assert!(matches!(found[3], Blocker::Syncing { .. }));
+        assert!(found.iter().all(Blocker::live));
+        // A version in the cloud is read from there: the Steam version running doesn't matter.
+        let req = Request { from: From { key: "game".into(), snapshot: Some("01".into()) }, ..req };
+        assert_eq!(blockers(&cfg, &req, &Fake(vec!["game-win64.exe"], false)), vec![]);
     }
 
     #[test]

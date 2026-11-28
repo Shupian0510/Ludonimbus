@@ -65,6 +65,10 @@ import type {
   SteamPluginInstall,
   SteamPluginStatus,
   SyncFolder,
+  MigrationBlocker,
+  MigrationRequest,
+  MigrationReport,
+  TransferItem,
   TransferPlan,
   UpdateInfo,
 } from "./bindings";
@@ -217,6 +221,19 @@ function mockSources(key: string): SaveSource[] {
         take: { kind: "convert", how: "xbox" },
       },
       { ...kid, name: "KID-PC", snapshots: [snap("01CEK", 60 * 7, "KID-PC", "auto-exit", 5980, 3, { platform: "pc", head: true })], platform: "pc" },
+    ];
+  if (key === "denshattack-xbox")
+    return [
+      {
+        id: "version:denshattack",
+        kind: "version",
+        name: L("Steam 版", "Steam version"),
+        platform: "pc:steam",
+        key: "denshattack",
+        devices: ["DESKTOP-MAIN"],
+        snapshots: [snap("01DA2", 120, "DESKTOP-MAIN", "auto-exit", 3_558_537, 4, { platform: "pc:steam", head: true, playtime: 6.5 * 3600 })],
+        take: { kind: "convert", how: "xbox" },
+      },
     ];
   if (key === "zelda-oot-longshot")
     return [
@@ -537,6 +554,128 @@ if (!mockScene || mockScene.startsWith("library")) {
       autoPull: false,
     }),
   );
+}
+
+// The save migration scenes: an Unreal game's Steam and Xbox app versions on
+// this PC, one card. The Steam version has newer progress; its files are named
+// otherwise than the Xbox version's containers (matched by save class).
+const migrateScene = mockScene.startsWith("migrate");
+if (migrateScene) {
+  mockPlatforms.denshattack = "pc:steam";
+  mockPlatforms["denshattack-xbox"] = "pc:xbox";
+  snapshots.denshattack = [snap("01DA2", 120, "DESKTOP-MAIN", "auto-exit", 3_558_537, 4, { platform: "pc:steam", playtime: 6.5 * 3600 })];
+  snapshots["denshattack-xbox"] = [snap("01DX1", 60 * 24 * 3, "DESKTOP-MAIN", "auto-exit", 3_302_110, 3, { platform: "pc:xbox", playtime: 4 * 3600 })];
+  checks["denshattack-xbox"] = report("denshattack-xbox", "synced", 3, 3_302_110);
+  const unreal = (key: string, label: string, kind: "pc" | "xbox", exe: string): GameView =>
+    game(key, "Denshattack!", 0, "", exe, ["{ludusavi}"], {
+      adapter: null,
+      adapterName: null,
+      platform: null,
+      ludusaviTitle: "Denshattack!",
+      steam: null,
+      health: { state: "notLinked" },
+      art: { cover: null, wide: null, hero: null, logo: null, icon: null },
+      source: { kind, name: null, detail: null, label, logo: null },
+      family: "denshattack",
+      xboxContainers: kind === "xbox",
+    });
+  overview.games.push(
+    unreal("denshattack", "Steam", "pc", "D:\\SteamLibrary\\steamapps\\common\\Denshattack\\Denshattack.exe"),
+    unreal("denshattack-xbox", "Xbox", "xbox", "C:\\XboxGames\\Denshattack\\Content\\Denshattack.exe"),
+  );
+}
+/** The Xbox app runs at first in `?scene=migrate-xbox`: the screen sees it close after a few checks. */
+let xboxAppChecks = 0;
+
+/** The migration screen's plan: Celeste's saves by name; the Unreal game's into Xbox containers by save class. */
+function mockMigration(req: MigrationRequest): TransferPlan {
+  const target = overview.games.find((g) => g.key === req.target);
+  const picks = new Map(req.picks.map((p) => [p.from, p.to]));
+  const snapOf = (key: string, id: string | null) => [...(snapshots[key] ?? []), ...Object.values(snapshots).flat(), ...mockSources(req.target).flatMap((s) => s.snapshots)].find((s) => s.id === id);
+  const src = snapOf(req.from.key, req.from.snapshot);
+  const name = (key: string) => {
+    const g = [...overview.games, ...overview.cloudOnly].find((x) => x.key === key);
+    if (!g) return mockSources(req.target).find((s) => s.key === key)?.name ?? L("PC 版", "PC version");
+    const label = g.source.label ?? (g.source.kind === "xbox" ? "Xbox" : null);
+    return label ? L(`${label} 版`, `${label} version`) : L("PC 版", "PC version");
+  };
+  const plan: TransferPlan = {
+    source: { name: name(req.from.key), device: src?.deviceName ?? "DESKTOP-MAIN", at: src?.createdAt ?? ago(5), size: src?.totalSize ?? 6400, files: src?.fileCount ?? 3, local: !req.from.snapshot },
+    target: { name: name(req.target), device: "DESKTOP-MAIN", at: ago(60 * 24 * 3), size: 6210, files: 3, local: true },
+    same: false,
+    fromXbox: false,
+    toXbox: false,
+    xboxRule: null,
+    items: [],
+    open: [],
+    left: [],
+    slots: [],
+    blockers: [],
+    keep: "cloud",
+    base: null,
+    matched: 0,
+    needsFolder: false,
+    crossPlatform: false,
+    formatRule: null,
+    sourceVersion: null,
+    targetVersion: null,
+    tooNew: false,
+    cloudTarget: false,
+    steamCloud: false,
+  };
+  const place = (from: string, size: number, slot: string | null, by: TransferItem["by"], cls: string | null, choices: string[]) => {
+    const picked = picks.get(from);
+    const to = picked === undefined ? slot : picked;
+    if (picked === null) return plan.left.push({ file: from, why: "skipped" });
+    if (!to) return choices.length ? plan.open.push({ from, size, class: cls, choices }) : plan.left.push({ file: from, why: "noSlot" });
+    const s = plan.slots.find((x) => x.id === to);
+    plan.items.push({ from, to: s?.name ?? to, slot: to, size, replaces: true, by: picked === undefined ? by : "picked", class: picked === undefined && by === "class" ? cls : null });
+  };
+  if (target?.source.kind === "xbox") {
+    const two = mockScene === "migrate-pick";
+    const main = "Densha_SaveGame_C";
+    plan.toXbox = true;
+    plan.base = "C:\\Users\\me\\AppData\\Local\\Packages\\Example.Denshattack_x1y2z3\\SystemAppData\\wgs\\000901F2A1B2C3D4_000000000000000000000000646E3F8B";
+    plan.slots = [
+      { id: "DA_MS7 / Data", name: "DA_MS7", class: main, size: 104_212 },
+      ...(two ? [{ id: "DA_MS8 / Data", name: "DA_MS8", class: main, size: 98_004 }] : []),
+      { id: "DA_Screenshots / Data", name: "DA_Screenshots", class: "Densha_SaveScreenshots_C", size: 3_195_300 },
+      { id: "DA_Settings_PD_1 / Data", name: "DA_Settings_PD_1", class: "Densha_SaveSettings_C", size: 2_594 },
+    ];
+    plan.target.files = plan.slots.length;
+    plan.target.size = plan.slots.reduce((n, s) => n + s.size, 0);
+    place("DA_Main_RELEASE.sav", 107_886, two ? null : "DA_MS7 / Data", "class", main, two ? ["DA_MS7 / Data", "DA_MS8 / Data"] : []);
+    place("DA_Screenshots.sav", 3_448_000, "DA_Screenshots / Data", "name", null, []);
+    place("DA_Settings_RELEASE.sav", 2_651, "DA_Settings_PD_1 / Data", "class", "Densha_SaveSettings_C", []);
+    plan.left.push({ file: "steam_autocloud.vdf", why: "storeFile" });
+    if (mockScene === "migrate-xbox" && xboxAppChecks < 3) plan.blockers.push({ kind: "xboxApp", process: "XboxPcApp.exe" });
+  } else if (req.target === "denshattack") {
+    // Out of the Xbox containers onto the Steam version's files of the same save class.
+    const dir = "C:\\Users\\me\\AppData\\Local\\Denshattack_Proto\\Saved\\SaveGames\\76561190000000000";
+    plan.fromXbox = true;
+    plan.base = dir;
+    const files: [string, number, string][] = [
+      ["DA_Main_RELEASE.sav", 107_886, "Densha_SaveGame_C"],
+      ["DA_Screenshots.sav", 3_448_000, "Densha_SaveScreenshots_C"],
+      ["DA_Settings_RELEASE.sav", 2_651, "Densha_SaveSettings_C"],
+    ];
+    plan.slots = files.map(([f, size, cls]) => ({ id: `${dir}\\${f}`, name: `${dir}\\${f}`, class: cls, size }));
+    place("DA_MS7", 104_212, `${dir}\\DA_Main_RELEASE.sav`, "class", "Densha_SaveGame_C", []);
+    place("DA_Screenshots.sav", 3_195_300, `${dir}\\DA_Screenshots.sav`, "name", null, []);
+    place("DA_Settings_PD_1", 2_594, `${dir}\\DA_Settings_RELEASE.sav`, "class", "Densha_SaveSettings_C", []);
+  } else {
+    const base = "C:\\Users\\me\\AppData\\Local\\Celeste\\Saves";
+    plan.base = (req.base as string | null) ?? base;
+    plan.slots = ["0.celeste", "settings.celeste"].map((f) => ({ id: `${base}\\${f}`, name: `${base}\\${f}`, class: null, size: 2048 }));
+    for (const [i, f] of ["0.celeste", "1.celeste", "settings.celeste"].entries()) {
+      const id = `${base}\\${f}`;
+      if (i === 1) plan.items.push({ from: f, to: id, slot: null, size: 4096, replaces: false, by: "new", class: null });
+      else place(f, 2048 * (i + 1), id, "name", null, []);
+    }
+  }
+  plan.matched = plan.items.filter((i) => i.replaces).length;
+  if (plan.open.length) plan.blockers.push({ kind: "pick", count: plan.open.length });
+  return plan;
 }
 
 /** The first-run guide: the games it added, and what the cloud has on a second device. */
@@ -1358,39 +1497,32 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       if (g) Object.assign(g, { family: key, link: `solo:${key}` });
       return delay(undefined);
     }
-    case "transfer_plan": {
-      const target = overview.games.find((g) => g.key === args.target);
-      const xbox = target?.source.kind === "xbox";
+    case "migration_plan": {
+      const req = args.request as MigrationRequest;
+      const plan = mockMigration(req);
+      const target = overview.games.find((g) => g.key === req.target);
       const store = target ? mockStore(target) : null;
-      const base = xbox
-        ? "C:\\Users\\me\\AppData\\Local\\Packages\\X_y\\SystemAppData\\wgs\\0009_00AB"
-        : "C:\\Users\\me\\AppData\\Local\\Celeste\\Saves";
-      const files = ["0.celeste", "1.celeste", "settings.celeste"];
-      return delay<TransferPlan>(
-        {
-          same: false,
-          fromXbox: false,
-          toXbox: xbox,
-          xboxRule: null,
-          items: files.map((f, i) => ({ from: f, to: xbox ? `${f} / Data` : `${base}\\${f}`, size: 2048 * (i + 1), replaces: i !== 1 })),
-          unmatched: [],
-          base: (args.base as string | null) ?? base,
-          matched: 2,
-          needsFolder: false,
-          crossPlatform: false,
-          formatRule: null,
-          skipped: [],
-          sourceVersion: "1.6.15",
-          targetVersion: "1.6.9",
-          tooNew: true,
-          cloudTarget: false,
-          steamCloud: !!store && store.mode !== "managed",
-        },
-        500,
-      );
+      plan.steamCloud = !!store && store.mode !== "managed";
+      return delay<TransferPlan>(plan, 500);
     }
-    case "transfer_apply":
-      return delay<Outcome>({ kind: "uploaded", id: "01APPLIED" }, 600);
+    case "migration_blockers": {
+      xboxAppChecks += 1;
+      const plan = mockMigration(args.request as MigrationRequest);
+      return delay<MigrationBlocker[]>(plan.blockers.filter((b) => b.kind === "xboxApp" || b.kind === "running" || b.kind === "syncing"), 150);
+    }
+    case "migration_run": {
+      const req = args.request as MigrationRequest;
+      const plan = mockMigration(req);
+      if (plan.blockers.length) {
+        return delay<MigrationReport>({ outcome: null, moved: [], left: plan.left, failed: { reason: plan.blockers.map((b) => b.kind).join(", "), file: null, unchanged: true }, undo: false }, 400);
+      }
+      const t = overview.games.find((g) => g.key === req.target);
+      if (t) t.replaced = { at: new Date().toISOString(), device: plan.source.device };
+      // What was here can be taken back (`undo_replace`).
+      const back = syncedId[req.target] ?? headOf(req.target);
+      if (back) undoTo[req.target] = back;
+      return delay<MigrationReport>({ outcome: { kind: "uploaded", id: "01APPLIED" }, moved: plan.items, left: plan.left, failed: null, undo: !!back }, 900);
+    }
     case "game_backup_request_install":
       return delay(undefined);
     case "add_from_cloud": {

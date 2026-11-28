@@ -97,7 +97,10 @@ fn roots(v: &mut impl TypeVisitor) {
     v.visit::<savelibrary::CloudLibrary>();
     v.visit::<savelibrary::CloudGameInfo>();
     v.visit::<savelibrary::InstallView>();
+    v.visit::<transfer::Request>();
     v.visit::<transfer::Plan>();
+    v.visit::<transfer::Blocker>();
+    v.visit::<transfer::Report>();
     // Handheld mode, the Switch
     v.visit::<handheld::LaunchInfo>();
     v.visit::<handheld::HandheldInfo>();
