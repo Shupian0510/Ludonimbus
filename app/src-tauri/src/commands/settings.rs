@@ -47,6 +47,9 @@ pub struct SettingsView {
     cloud_newer_notifications: bool,
     /// Games Steam installs from now on are backed up by themselves.
     steam_auto_backup: bool,
+    /// Ludonimbus starts with the computer, in the tray; `null` where it
+    /// can't (the Flatpak), and the switch is hidden.
+    autostart: Option<bool>,
 }
 
 #[derive(Serialize, TS)]
@@ -100,6 +103,7 @@ pub async fn get_settings() -> CmdResult<SettingsView> {
             wait_for_upload: cfg.wait_for_upload,
             cloud_newer_notifications: cfg.cloud_newer_notifications,
             steam_auto_backup: cfg.steam_auto_backup,
+            autostart: crate::autostart::is_on(),
         })
     })
     .await
@@ -122,6 +126,8 @@ pub struct SettingsPatch {
     wait_for_upload: Option<bool>,
     cloud_newer_notifications: Option<bool>,
     steam_auto_backup: Option<bool>,
+    /// Start with the computer (the system's own setting, not the configuration).
+    autostart: Option<bool>,
 }
 
 /// First-run guide state.
@@ -217,6 +223,9 @@ pub async fn save_settings(patch: SettingsPatch) -> CmdResult<()> {
             if let Err(e) = ludonimbus_core::steamcloud::mark_installed_seen(&config::load()?) {
                 ludonimbus_core::logger::log("settings", format!("can't note the Steam games installed now: {e:#}"));
             }
+        }
+        if let Some(on) = patch.autostart {
+            crate::autostart::set(on)?;
         }
         if renamed {
             let ctx = Ctx::load()?;

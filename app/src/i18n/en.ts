@@ -771,6 +771,8 @@ export const settings: typeof Zh.settings = {
   waitForUploadHint: "For devices you switch off or put to sleep right after playing.",
   independentSaves: "New games keep own saves",
   independentSavesHint: "When on, games added on this device keep their saves to themselves instead of sharing progress with your other devices. Games that sync already stay as they are; each game can be changed on its page.",
+  autostart: "Start with the computer",
+  autostartHint: "After you sign in, Ludonimbus starts in the tray without a window and syncs saves in the background.",
   timeout: "Network timeout",
   timeoutHint: "How long one request to the cloud may take.",
   steamRoot: "Steam folder",

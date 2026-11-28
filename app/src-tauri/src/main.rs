@@ -3,6 +3,7 @@
 mod achievements;
 mod agent;
 mod art;
+mod autostart;
 #[cfg(test)]
 mod bindings;
 mod busy;
@@ -57,7 +58,12 @@ fn main() {
     // The handheld screen and the wrapper's questions run as their own
     // process next to the tray app (see handheld.rs).
     if desktop {
-        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| handheld::show_again(app)));
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            // A start at login while it already runs leaves the window as it is.
+            if !args.iter().any(|a| a == autostart::ARG) {
+                handheld::show_again(app);
+            }
+        }));
     }
     builder
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -76,6 +82,8 @@ fn main() {
                     } else {
                         let _ = w.set_fullscreen(true);
                     }
+                    // The window starts hidden (tauri.conf.json): shown once it is set up.
+                    let _ = w.show();
                     let _ = w.set_focus();
                 }
                 return Ok(());
@@ -118,6 +126,17 @@ fn main() {
                 ludonimbus_core::logger::log("app", format!("no tray icon ({e}); closing the window quits"));
                 NO_TRAY.store(true, std::sync::atomic::Ordering::SeqCst);
             }
+            // Started with the computer: only in the tray, unless there is no
+            // tray to open the window from. The window starts hidden
+            // (tauri.conf.json) so that it never flashes.
+            if !autostart::at_login() || NO_TRAY.load(std::sync::atomic::Ordering::SeqCst) {
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.show();
+                    let _ = w.set_focus();
+                }
+            }
+            // On by default once; kept pointing at this program (autostart.rs).
+            autostart::apply_at_start();
             watcher::spawn(app.handle().clone());
             agent::spawn(app.handle().clone());
             // The Switch client's LAN connection, when turned on.
