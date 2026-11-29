@@ -5,7 +5,7 @@ import { msg, useT } from "../i18n";
 import { pcgwSaves } from "../links";
 import { sceneIs } from "../scene";
 import { detectedGroup, groupBySource } from "../source";
-import { syncRuleOf, syncRuleText } from "../syncRule";
+import { notBackedUp, syncRuleOf, syncRuleText } from "../syncRule";
 import { AddToSteam } from "./AddToSteam";
 import { ArtPicker } from "./ArtPicker";
 import { GameBackupPanel } from "./GameBackup";
@@ -19,7 +19,7 @@ import { Saves, useSnapshotList } from "./Saves";
 import { UndoRow, VersionBar } from "./SaveLibrary";
 import { Progress } from "./Progress";
 import { handBack, TakeOverDialog } from "./SteamCloud";
-import { SteamGamePanel } from "./SteamGames";
+import { SteamGamePanel, useOf, useSteamUse } from "./SteamGames";
 import { GameAchievements } from "./Achievements";
 import { useSaveActions } from "./saveActions";
 import { withActivity } from "../activity";
@@ -188,6 +188,11 @@ export function GameDetail({
   const newerHere = check?.status === "cloudNewer" || check?.status === "canRestore" || check?.status === "savesMissing";
   const rule = syncRuleOf(game, overview.paused);
   const ruleText = syncRuleText(rule);
+  // A Steam game set to 「不备份」: Ludonimbus keeps nothing of it now; the main button backs it up again.
+  const idle = notBackedUp(game);
+  const steamUse = useSteamUse(() => after());
+  const backUpAgain = () =>
+    steamUse.change({ appid: game.store!.appid, key: game.key, name: game.name, use: useOf(game.store!.mode, game.autoSync, true), cloudUsed: true }, "backup");
 
   // 备份 / 打开存档文件夹 / 不再管理: the same actions as the card's menu in the save library.
   const actions = useSaveActions({
@@ -315,7 +320,7 @@ export function GameDetail({
             <h1 title={game.name}>{game.name}</h1>
           )}
           <span className={`hero-rule rule-${rule}`} title={t.syncRule.title}>
-            <Icon name="sync" size={14} />
+            <Icon name={rule === "none" ? "cloud-off" : "sync"} size={14} />
             {ruleText.text}
             <Hint text={ruleText.hint} />
           </span>
@@ -323,8 +328,12 @@ export function GameDetail({
       </div>
 
       <div className="actionbar">
-        {/* One word for it everywhere: 同步. Another device's update is taken (its saves missing here: restored from the cloud); otherwise it looks both ways. Uploading needs no button: it happens by itself. */}
-        {newerHere ? (
+        {/* One word for it everywhere: 同步. Another device's update is taken (its saves missing here: restored from the cloud); otherwise it looks both ways. Uploading needs no button: it happens by itself. A Steam game set to 「不备份」 has nothing to sync: its one button about backups turns backing up on again (no named backup beside it: Ludonimbus leaves the game alone until then). */}
+        {idle ? (
+          <Button kind="primary" icon="upload" onClick={backUpAgain} disabled={steamUse.busy !== null} title={t.steamUse.backupTitle}>
+            {t.steamUse.backupAgain}
+          </Button>
+        ) : newerHere ? (
           <Button kind="primary" icon={check?.status === "cloudNewer" ? "sync" : "download"} onClick={takeNewer} disabled={game.running || conflict} busyText={g.syncing} title={t.policy.takeTitle}>
             {check?.status === "cloudNewer" ? t.policy.take : t.savelib.addTitle}
           </Button>
@@ -333,9 +342,11 @@ export function GameDetail({
             {g.syncNow}
           </Button>
         )}
-        <Button icon="bookmark" onClick={backupNow} disabled={game.running || check?.localFiles === 0} title={g.backupTitle}>
-          {g.backup}
-        </Button>
+        {!idle && (
+          <Button icon="bookmark" onClick={backupNow} disabled={game.running || check?.localFiles === 0} title={g.backupTitle}>
+            {g.backup}
+          </Button>
+        )}
         <button className="icon-btn icon-btn-lg" onClick={() => actions.openSaves(game)} title={g.openSaves} aria-label={g.openSaves}>
           <Icon name="folder" />
         </button>
@@ -602,6 +613,7 @@ export function GameDetail({
           <ArtPicker gameKey={game.key} name={game.name} current={game.art} deviceName={overview.deviceName} onApplied={onChanged} />
         </Drawer>
       )}
+      {steamUse.dialog}
       {dialog === "takeover" && (
         <TakeOverDialog
           game={game}

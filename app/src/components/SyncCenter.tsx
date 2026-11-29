@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, errorText, GameView, Overview, StatusReport, TrashedSnapshot } from "../api";
 import { bytes, healthText, statusInfo } from "../format";
 import { msg, useT } from "../i18n";
+import { notBackedUp } from "../syncRule";
 import { Cover, cardsOf } from "./Library";
 import { MigrateDialog } from "./Migrate";
 import { variantLabel } from "./SaveLibrary";
@@ -65,7 +66,8 @@ export function SyncCenter({
     }[] = [];
 
     for (const g of overview.games) {
-      if (g.running) continue;
+      // Running, or a Steam game set to 「不备份」: nothing waits for the user.
+      if (g.running || notBackedUp(g)) continue;
       const chk = checks[g.key];
       const st = chk?.status;
       const health = healthText(g.health);

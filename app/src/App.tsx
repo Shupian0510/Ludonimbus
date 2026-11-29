@@ -10,13 +10,14 @@ import { Devices } from "./components/Devices";
 import { CloudGameDetail } from "./components/CloudGameDetail";
 import { GameDetail } from "./components/GameDetail";
 import { Games } from "./components/Games";
-import { Library } from "./components/Library";
+import { Library, LibrarySkeleton } from "./components/Library";
 import { SyncCenter } from "./components/SyncCenter";
 import { SettingsPage, type SettingsSection } from "./components/Settings";
 import { DeviceChip, learnDeviceKinds } from "./components/kit";
 import { Alert, Icon, Spinner, useUi } from "./components/ui";
 import { UpdateDialog } from "./components/Update";
 import { outcomeText } from "./format";
+import { notBackedUp } from "./syncRule";
 import { msg, useT } from "./i18n";
 import { useTauriEvent } from "./useTauriEvent";
 import { useWindowVisible } from "./useWindowVisible";
@@ -321,7 +322,7 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
     if (!overview) return 0;
     let n = 0;
     for (const g of overview.games) {
-      if (g.running) continue;
+      if (g.running || notBackedUp(g)) continue;
       const st = checks[g.key]?.status;
       const badHealth = ["changed", "runnerMoved", "shortcutMissing"].includes(g.health.state) || (!g.exeExists && !!g.exe);
       const actionable = st === "conflict" || !!g.conflict || st === "savesMissing" || st === "error" || ((st === "cloudNewer" || st === "canRestore") && !g.autoPull) || badHealth;
@@ -492,7 +493,8 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
             {t.app.loadFailed(loadError)}
           </Alert>
         )}
-        {!overview && !loadError && (
+        {!overview && !loadError && page.name === "library" && <LibrarySkeleton />}
+        {!overview && !loadError && page.name !== "library" && (
           <div className="center">
             <Spinner />
           </div>

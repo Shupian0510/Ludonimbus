@@ -22,6 +22,7 @@ import {
   ChevronRight,
   Clock,
   Cloud,
+  CloudOff,
   Crosshair,
   Download,
   FileText,
@@ -90,6 +91,8 @@ const lucideIcons: Record<string, LucideIcon> = {
   plus: Plus,
   sync: RefreshCw,
   cloud: Cloud,
+  /** Kept nowhere by Ludonimbus (a Steam game set to 「不备份」). */
+  "cloud-off": CloudOff,
   upload: Upload,
   download: Download,
   folder: Folder,
@@ -477,9 +480,10 @@ export function ProgressBar({ value, title }: { value: number | null | undefined
 
 /**
  * Placeholders in the shape of what is loading: rows of a list, cards of a
- * grid, lines of text. They shimmer a few times, then hold still.
+ * grid, lines of text, the save library's covers. They shimmer a few times,
+ * then hold still.
  */
-export function Skeleton({ kind = "row", count = 3 }: { kind?: "row" | "card" | "line"; count?: number }) {
+export function Skeleton({ kind = "row", count = 3 }: { kind?: "row" | "card" | "line" | "cover"; count?: number }) {
   return (
     <div className={`skeleton skeleton-${kind}s`} aria-busy="true">
       {Array.from({ length: count }, (_, i) => (

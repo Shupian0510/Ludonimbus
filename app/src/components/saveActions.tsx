@@ -14,6 +14,7 @@ import { withActivity } from "../activity";
 import { api, errorText, seenOf, type GameView, type Outcome, type StatusReport } from "../api";
 import { outcomeText } from "../format";
 import { msg } from "../i18n";
+import { notBackedUp } from "../syncRule";
 import { withSteamClosed } from "./steamAction";
 import { focusAnchor, type MenuItem, useUi } from "./ui";
 
@@ -39,7 +40,7 @@ export function plainlyOlder(game: GameView, check?: StatusReport): check is Sta
 
 /** The game has saves here the cloud doesn't: they go up by themselves (App.tsx), nothing to decide. */
 export function waitsToUpload(game: GameView, check?: StatusReport): boolean {
-  if (game.running) return false;
+  if (game.running || notBackedUp(game)) return false;
   return check?.status === "localChanged" || check?.status === "notUploaded" || game.pending > 0;
 }
 
@@ -48,7 +49,8 @@ export type CardAction = { kind: "sync" | "restore" | "compare"; label: string }
 
 export function cardAction(game: GameView, check?: StatusReport): CardAction | null {
   const a = msg().hub.actions;
-  if (!check || game.running) return null;
+  // A Steam game set to 「不备份」: nothing to sync or restore with one click.
+  if (!check || game.running || notBackedUp(game)) return null;
   if (check.status === "conflict" || game.conflict) return { kind: "compare", label: msg().library.openGame };
   if (check.status === "savesMissing" || check.status === "canRestore") return plainlyOlder(game, check) ? { kind: "restore", label: msg().savelib.addTitle } : { kind: "compare", label: msg().library.openGame };
   if (check.status === "cloudNewer" && !game.autoPull) return plainlyOlder(game, check) ? { kind: "sync", label: a.sync } : { kind: "compare", label: msg().library.openGame };
@@ -152,14 +154,16 @@ export function useSaveActions({
       const a = t.hub.actions;
       const one = cardAction(game, check);
       const running = game.running ? t.savelib.running : undefined;
+      // A Steam game set to 「不备份」: no 同步 and no 备份 (Ludonimbus leaves it alone until its page's main button turns backing up on again).
+      const idle = notBackedUp(game);
       const items: MenuItem[] = [];
       if (!opts.page) {
         if (one?.kind === "sync" || one?.kind === "restore") items.push({ label: one.label, icon: one.kind === "sync" ? "sync" : "download", primary: true, title: t.policy.takeTitle, onClick: () => sync(game, check) });
         else if (one?.kind === "compare") items.push({ label: a.compare, icon: "warn", primary: true, onClick: () => onOpen(game.key) });
         items.push({ label: a.open, icon: "arrow", primary: !one, onClick: () => onOpen(game.key) });
-        if (!one) items.push({ label: a.sync, icon: "sync", disabled: game.running, title: running ?? a.syncTitle, onClick: () => sync(game, check) });
+        if (!one && !idle) items.push({ label: a.sync, icon: "sync", disabled: game.running, title: running ?? a.syncTitle, onClick: () => sync(game, check) });
       }
-      items.push({ label: a.backup, icon: "bookmark", disabled: game.running || check?.localFiles === 0, title: running, onClick: () => backup(game) });
+      if (!idle) items.push({ label: a.backup, icon: "bookmark", disabled: game.running || check?.localFiles === 0, title: running, onClick: () => backup(game) });
       items.push({ label: a.openSaves, icon: "folder", onClick: () => openSaves(game) });
       if (opts.cross) items.push({ label: a.cross, icon: "transfer", onClick: opts.cross });
       items.push({ label: a.stop, icon: "unlink", divider: true, onClick: () => void stopManaging(game) });

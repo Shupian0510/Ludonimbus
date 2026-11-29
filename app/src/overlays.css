@@ -689,6 +689,17 @@ img.game-icon:not([data-loaded]) {
 .skeleton-card {
   aspect-ratio: 16 / 10;
 }
+/* The save library while it loads: covers, in the grid's own spacing. */
+.skeleton-covers {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 22px 18px;
+}
+.skeleton-cover {
+  aspect-ratio: 2 / 3;
+  border-radius: 8px !important;
+  opacity: calc(1 - var(--i, 0) * 0.05);
+}
 .skeleton-line {
   height: 14px;
   width: calc(100% - var(--i, 0) * 14%);

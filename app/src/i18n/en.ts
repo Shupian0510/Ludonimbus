@@ -140,6 +140,9 @@ export const library: typeof Zh.library = {
   missingHint: "These saves are only in the cloud and not on this PC yet. Open one to restore it from the cloud",
   allMissingTitle: "No saves on this PC yet",
   allMissingText: "Every save in the library is only in the cloud. Turn on \"Show saves only in the cloud\" to see them.",
+  idle: "Not backed up",
+  idleHint:
+    "This Steam game is set to \"Don't back up\": Steam Cloud keeps syncing and Ludonimbus neither backs up nor syncs its saves. What was backed up before stays in the cloud; open the game to see it, or to back it up again.",
   allSafe: "All saves safe · Ready to play",
   waitingSummary: (n) => `${n} ${plural(n, "game needs", "games need")} attention`,
   openGame: "Compare",
@@ -147,6 +150,7 @@ export const library: typeof Zh.library = {
     label: "Sort",
     name: "Name",
     playtime: "Playtime",
+    recent: "Recently played",
     status: "Needs attention",
   },
 };
@@ -183,6 +187,8 @@ export const savelib: typeof Zh.savelib = {
   versions: (n) => `${n} ${plural(n, "version", "versions")}`,
   here: "This PC",
   notHere: "not on this PC",
+  current: "Current: played last",
+  played: (when) => `Last played ${when}`,
   manual: "manual",
   independent: "own",
   linesHint: "Marks joined together share one progress; ones that stand apart keep their own. Click This PC to change it.",
@@ -566,6 +572,7 @@ export const steamUse: typeof Zh.steamUse = {
   sync: "Sync",
   noneTitle: "Ludonimbus leaves this game alone",
   backupTitle: "Steam Cloud keeps syncing; Ludonimbus keeps a history",
+  backupAgain: "Back up again",
   syncTitle: "Ludonimbus syncs it instead of Steam Cloud",
   syncNoCloudTitle: "This game has no Steam Cloud; Ludonimbus syncs it",
   cloud: "Steam Cloud",
@@ -581,7 +588,7 @@ export const steamUse: typeof Zh.steamUse = {
   allSynced: (n) => (n > 0 ? `${n} synced by Ludonimbus now` : "None switched to sync"),
   backupOn: (name) => `"${name}" is backed up`,
   syncOn: (name) => `"${name}" is synced by Ludonimbus`,
-  noneOn: (name) => `"${name}" isn't backed up any more`,
+  noneOn: (name) => `"${name}" isn't backed up any more; its history stays in the cloud`,
   empty: "No games installed through Steam found",
   manage: "Choose…",
   countBackup: (n) => `${n} backed up`,
@@ -1552,6 +1559,7 @@ export const syncRule: typeof Zh.syncRule = {
     steamCloud: "Steam Cloud syncs, Ludonimbus keeps the history",
     onExit: "Uploads on exit; you sync updates from other devices",
     byHand: "Uploads when you click Sync",
+    none: "Not backed up: Steam Cloud syncs, Ludonimbus keeps no history",
   },
   short: {
     paused: "Paused",
@@ -1561,6 +1569,7 @@ export const syncRule: typeof Zh.syncRule = {
     steamCloud: "Steam Cloud",
     onExit: "On exit",
     byHand: "By hand",
+    none: "Not backed up",
   },
   hint: {
     paused: "Syncing is paused on this device: nothing is uploaded or downloaded. Saves from what you play are kept here and go up once syncing goes on.",
@@ -1573,6 +1582,7 @@ export const syncRule: typeof Zh.syncRule = {
     onExit:
       'After the game exits, Ludonimbus in the tray uploads the new saves. When another device played, this shows "Updated in the cloud" and nothing changes here until you click "Sync". Added to Steam and started from there, it syncs by itself.',
     byHand: "The game's program isn't known yet, so Ludonimbus can't see when it exits. Choose the program in the Settings tab and it uploads on exit by itself.",
+    none: 'This Steam game is set to "Don\'t back up": Steam Cloud keeps syncing and Ludonimbus neither backs up nor syncs its saves. What was backed up before stays in the cloud, under the Saves tab. Click "Back up again" to change it back.',
   },
 };
 

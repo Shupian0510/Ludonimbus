@@ -115,13 +115,17 @@
 - **存档库（[`Library.tsx`](../app/src/components/Library.tsx)）**：
   - **分工**：存档库只看和管存档（云端已有的存档、同步、恢复、备份、跨平台）；把游戏交给 Ludonimbus、换封面、加入 Steam 在「游戏」页。两页是同一批游戏的两个角度：这里点开是它的存档，那里点开是它的设置。
   - 页头只有三样：搜索、视图、`全部同步`。这里不添加：存档不是加出来的，是游戏交给 Ludonimbus 后自己出现的；空的存档库只有一个 `添加游戏` 按钮，带去「游戏」页。`全部同步`先重读云端列表并上传本机改过的，再把别的设备更新过的游戏列出来确认一次；确认之前不写任何存档。
-  - 筛选与排序条（`.lib-bar`）：左侧为高对比扁平筛选芯片（`待处理` + 平台来源），右侧为扁平排序选择（`按名称` / `按时长` / `待处理优先`，持久化至 `ln.sort`）。
+  - 筛选与排序条（`.lib-bar`）：左侧为高对比扁平筛选芯片（`待处理` + 平台来源），右侧为扁平排序选择（`按名称` / `按时长` / `最近玩过` / `待处理优先`，持久化至 `ln.sort`）。`最近玩过` 按这个游戏所有版本里最近的一次算。
   - **颜色**：彩色卡片 = 存档由本机管理；灰色卡片（`.card.missing`，排在「只在云端」分隔线之后）= 存档只在云端，点开是「从云端恢复」页。
+  - **三节**（`sectionOf`）：Ludonimbus 在本机保管的存档 → `不备份 N`（分隔线，云带斜线图标）→ `只在云端 N`。每节里按所选的排序排；按来源分组时每组里也是这个顺序。
+  - **版本平等，当前 = 最近玩的**：Steam、Xbox、Epic、GOG、模拟器的版本是同一个游戏的平等版本，没有「主版本 + 关联」。后端给每个版本算「上次玩」（[`lastplayed.rs`](../crates/core/src/lastplayed.rs)）：Ludonimbus 记的游戏时段 → Steam 自己的记录（只读：Steam 装的游戏读 `localconfig.vdf` 的 `LastPlayed`，Steam 快捷方式读 `shortcuts.vdf` 的 `LastPlayTime`）→ 两样都没有时才用本机存档最后改动的时间顶替（同步和恢复也会改它，所以它从不压过真的玩过）。当前版本 = 本机能启动的版本里最近玩的（没有能启动的，看本机有存档的，再看只在云端的），由 `GameView.current` / `CloudOnlyView.current` 给出。卡片用当前版本的封面和名字，点开就是它的页面；版本标记（`Marks`）里当前版本排第一并亮起（`.mark.current`，只在有几个版本时），悬停多两行：`当前：最近玩的版本`、`上次玩：…`。游戏页版本条里，当前版本不是正在看的这个时，它的芯片描一圈强调色（`.chip-current`）。
+  - **不备份**：Steam 装的游戏选了 `不备份`（`syncRule.ts` 的 `notBackedUp`：有 `store` 且 `autoSync` 关），条目和云端的历史都留着，但 Ludonimbus 现在什么都不保管，所以到处说 `不备份`，不说上次检查的「已同步」：卡片变淡（`.card.idle`，不是灰色）、色点旁写出 `不备份`、放在 `不备份` 那一节；列表里状态是 `不备份`、上次同步是 `—`、自动同步一列写 `不备份`。它不算待处理（存档库的芯片、侧栏角标、同步中心的队列都不算），不进「和云端不一样」，`全部同步` 和分组的全部同步 / 备份跳过它，菜单里没有 `同步` 和 `备份`。游戏页状态是 `不备份`，头图右下写「不备份：Steam 云同步，Ludonimbus 不存历史」，主按钮是 `重新备份`（改回备份，历史还是原来的），旁边不再有起名的 `备份`：改回来之前 Ludonimbus 不碰这个游戏。从备份改成不备份的 Toast 带 `撤销`。掌机界面同样写 `不备份`。
   - 卡片显示所有版本里最急的状态（冲突 → 本机存档不见了 → 出错 → 别的设备有更新，写成「DESKTOP 有更新」）。等上传的不算待处理。本机存档只是旧版本、没有任何警告时，卡片底行直接给一个小的 `同步` 按钮（`.card-act`）；其余要决定的事点开游戏页看对比。
   - **右键菜单**：卡片和列表行右键（或 `Shift+F10`）打开 `ContextMenu`；指针或键盘在卡片上时名字旁出现 `⋯`（`.card-more`），内容相同。第一行是这张卡片点一下会做的事（加粗）。封面上不放任何东西。
   - 卡片是 `div[role=button]`（里面有按钮），`Enter` / `空格` 打开。正在检查、上传、同步的卡片在封面下方流过一条彩线（`.card-flow`，不占高度）。
   - 列表视图每行等高（56px）、不换行；窗口窄（`≤ 1180px`）隐藏本机和时长两列。网格封面大小（小 / 中 / 大）持久化记住。
   - 检测到掌机而未按掌机设置时，顶部给一行可关闭的提示条（首次引导不再问）。
+  - 第一次打开、总览还没读到时是骨架（`LibrarySkeleton`：标题和一屏封面占位），别的页面还是转圈。
 - **云端存档页（灰色卡片，[`CloudGameDetail.tsx`](../app/src/components/CloudGameDetail.tsx)）**：第一屏是「从云端恢复」面板（`.restore-panel`）：① 哪个平台的存档（云端有的平台，芯片）→ ② 恢复到本机的哪个游戏（单选：本机找到的同名游戏，刚装好没运行过的也算；自己选的程序；只恢复存档）→ 一个蓝色 `恢复`。底行盾牌小字说明不会覆盖本机已有的别的进度。面板下方才是云端的游戏本体备份、版本条、游戏时间与存档列表。
 - **游戏（[`Games.tsx`](../app/src/components/Games.tsx) + [`games.css`](../app/src/games.css)）**：本机的游戏，和 Ludonimbus 为每个游戏做什么。只管本机：别的设备上的游戏在「设备」里看，不能从这里管。
   - 页头：搜索、`添加游戏`（本页唯一的蓝色主按钮，打开「添加游戏」对话框）。下面两个带数量的页签（`.tabs` + `.tab-count`），末尾一个 `?` 说明两者的区别；从游戏页返回时还是原来的页签。
@@ -141,7 +145,7 @@
 - **设置页（双栏分页）**：采用左导航右内容的双栏布局（`.set-wrap`：左侧固定 212px 分类栏 `.set-nav`，右侧聚焦内容区 `.set-body`），分为 6 个独立分页：`云盘与网络`、`常规与同步`、`Steam`、`掌机与 Switch`、`封面与成就`、`关于`。窄窗（`≤ 860px`）自动收敛为顶部横向可滚分类条。所有 `?scene=settings-*` 预览参数自动路由到对应分页。
 - **游戏页（进度在最前）**：
   - 矮头图（184px / 无图 132px），左下标志或名称，右下说明**自动同步规则**（来自 `syncRule.ts`），细节在 `?`。
-  - 操作栏（玻璃，吸顶）：一个主按钮说明动作（`同步`；本机存档不见了或还没写过时是 `从云端恢复`；冲突时降级为次级禁用态避免喧宾夺主），`备份`（带字，起名对话框预填默认名）、打开存档文件夹（图标按钮），再是「更多」；右侧为状态胶囊（`Pill`、上次同步时间与设备、本机大小、总时长）。
+  - 操作栏（玻璃，吸顶）：一个主按钮说明动作（`同步`；本机存档不见了或还没写过时是 `从云端恢复`；选了 `不备份` 的 Steam 游戏是 `重新备份`，把它改回备份，旁边没有起名的 `备份`；冲突时降级为次级禁用态避免喧宾夺主），`备份`（带字，起名对话框预填默认名）、打开存档文件夹（图标按钮），再是「更多」；右侧为状态胶囊（`Pill`、上次同步时间与设备、本机大小、总时长）。
   - 下方依次为问题 `Alert`（如有）→ **进度**（[`Progress.tsx`](../app/src/components/Progress.tsx)）→ 版本条与撤销行 → 页签（存档、截图、成就、本机文件、设置）。
   - 「设置」页签顶部放 Steam 自动同步、游戏位置、游戏本体，有问题时页签旁带黄点；最底部「不再管理」使用 `Popconfirm`（不是危险色：不删任何存档文件）。
 - **存档行**：固定列顺序：`平台 | 时间（备份为名字+标记）| 设备 | 比较（新旧、多玩时长）| 大小 | 主操作（恢复）· 转为备份 · 更多`。
@@ -163,7 +167,7 @@
 | `PlatformMark` / `DeviceChip` / `When` / `Delta` / `PlayDelta` / `Stat` / `ConvertChip` / `SourceHead` / `Bars` / `Meter` | [`app/src/components/kit.tsx`](../app/src/components/kit.tsx) | 全端与掌机模式共用的原子事实组件；`DeviceChip` 根据硬件 `kind` 显示对应设备图标，本机用强调色 |
 | `SteamUseControl` | [`app/src/components/SteamGames.tsx`](../app/src/components/SteamGames.tsx) | Steam 游戏三段选择（`不备份 \| 备份 \| 同步`），三态分色区分（中性灰 / 翡翠绿 / 天青蓝），在添加游戏、设置与游戏页复用 |
 | `Button` | [`app/src/components/ui.tsx`](../app/src/components/ui.tsx) | 同步 `busyRef` 锁防止异步操作重复提交，自动展示行内 spinner 与 `busyText`，禁用态设 `aria-busy`，自动通知所在 `Modal`/`Drawer` 锁定关闭 |
-| `Icon` / `Toggle` / `Badge` / `Spinner` / `Skeleton` / `ProgressBar` / `Empty` / `PathField` | [`app/src/components/ui.tsx`](../app/src/components/ui.tsx) | 基础控件；列表加载优先用 `Skeleton`（`row`/`card`/`line`，微光扫几次即停，不常驻耗电） |
+| `Icon` / `Toggle` / `Badge` / `Spinner` / `Skeleton` / `ProgressBar` / `Empty` / `PathField` | [`app/src/components/ui.tsx`](../app/src/components/ui.tsx) | 基础控件；列表加载优先用 `Skeleton`（`row`/`card`/`line`，存档库的封面是 `cover`；微光扫几次即停，不常驻耗电） |
 | `Menu` / `ContextMenu` / `menuAt` | [`app/src/components/ui.tsx`](../app/src/components/ui.tsx) | 同一套菜单行（`MenuItem`，`primary` 加粗第一行）。`ContextMenu` 开在指针处（键盘打开时开在元素旁），关闭后焦点回到原元素 |
 | `useSaveActions` / `cardAction` / `plainlyOlder` | [`app/src/components/saveActions.tsx`](../app/src/components/saveActions.tsx) | **存档操作的唯一定义**（§4.5）：右键菜单、卡片 `⋯`、游戏页「更多」、同步中心、「游戏」页都调它 |
 | `ActivityBar` / `ActivityLine` | [`app/src/components/Activity.tsx`](../app/src/components/Activity.tsx) | 进行中的事怎么显示（§4.4），数据来自 [`activity.ts`](../app/src/activity.ts) |

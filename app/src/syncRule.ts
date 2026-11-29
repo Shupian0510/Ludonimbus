@@ -18,13 +18,27 @@ import { msg } from "./i18n";
  *   cloud wait for the user ("取回").
  * - `byHand`: the tray can't tell when the game runs (no program, no
  *   process known): it uploads when the user syncs.
+ * - `none`: a game Steam installed, set to 「不备份」: Steam Cloud keeps its
+ *   saves and Ludonimbus does nothing with it; what it backed up before
+ *   stays in the cloud.
  */
-export type SyncRule = "paused" | "off" | "steamLaunch" | "background" | "steamCloud" | "onExit" | "byHand";
+export type SyncRule = "paused" | "off" | "steamLaunch" | "background" | "steamCloud" | "onExit" | "byHand" | "none";
 
 /** Xbox app games start through this, which every one of them shares: the tray doesn't go by it. */
 const XBOX_HELPER = /gamelaunchhelper\.exe$/i;
 
+/**
+ * A game Steam installed that the user set to 「不备份」 (docs/ui-design.md
+ * §4, "存档库"): its entry and its history in the cloud stay, but Ludonimbus
+ * keeps nothing of it now. The same choice as `useOf` gives "none" for an
+ * entry in the library.
+ */
+export function notBackedUp(game: GameView): boolean {
+  return !!game.store && !game.autoSync;
+}
+
 export function syncRuleOf(game: GameView, paused: Overview["paused"]): SyncRule {
+  if (notBackedUp(game)) return "none";
   if (paused) return "paused";
   if (!game.autoSync) return "off";
   if (game.store) {

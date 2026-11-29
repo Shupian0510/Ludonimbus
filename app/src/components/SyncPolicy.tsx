@@ -8,6 +8,7 @@ import { withActivity } from "../activity";
 import { api, errorText, seenOf, type GameView, type Outcome, type StatusReport } from "../api";
 import { outcomeText } from "../format";
 import { msg, useT } from "../i18n";
+import { notBackedUp } from "../syncRule";
 import { DeviceChip, Pill, When } from "./kit";
 import { plainlyOlder, writeNotes } from "./saveActions";
 import { Button, Hint, Icon, Menu, Modal, useUi } from "./ui";
@@ -28,10 +29,11 @@ export function GameIcon({ game, size = 28 }: { game: GameView; size?: number })
 /**
  * Whether a game needs the user to choose: both sides changed, or the cloud
  * has newer saves of its own line that won't come by themselves (it doesn't
- * start through Steam, `GameView.autoPull`).
+ * start through Steam, `GameView.autoPull`). Never a Steam game set to
+ * 「不备份」: Ludonimbus keeps nothing of it now, whatever its last check said.
  */
 export function needsChoice(game: GameView, check?: StatusReport): boolean {
-  if (!check || game.running) return false;
+  if (!check || game.running || notBackedUp(game)) return false;
   return check.status === "conflict" || check.status === "savesMissing" || (check.status === "cloudNewer" && !game.autoPull);
 }
 
@@ -248,14 +250,17 @@ export function DifferDialog({
 /**
  * 「全部同步」 over `games`: each uploads what changed here and writes
  * nothing into its saves; the statuses that come back say which need a
- * choice. `onProgress` is told "3/12" as it goes. Running games are left out.
+ * choice. `onProgress` is told "3/12" as it goes. Running games are left
+ * out; so are Steam games set to 「不备份」, without a word (nothing of them
+ * is uploaded).
  */
 export async function uploadAll(
   games: GameView[],
   onProgress: (text: string) => void,
 ): Promise<{ reports: Record<string, StatusReport>; done: number; conflicts: number; failed: string[]; skipped: number }> {
-  const todo = games.filter((g) => !g.running);
-  const r = { reports: {} as Record<string, StatusReport>, done: 0, conflicts: 0, failed: [] as string[], skipped: games.length - todo.length };
+  const kept = games.filter((g) => !notBackedUp(g));
+  const todo = kept.filter((g) => !g.running);
+  const r = { reports: {} as Record<string, StatusReport>, done: 0, conflicts: 0, failed: [] as string[], skipped: kept.length - todo.length };
   if (todo.length === 0) return r;
   // The bar at the top of the window fills as the games go by.
   await withActivity(msg().hub.activity.syncing, { total: todo.length }, async (a) => {

@@ -8,7 +8,7 @@ use ludonimbus_core::cloud::{self, CloudGame};
 use ludonimbus_core::config::{self, AppConfig, CloudConfig, CloudKind, GameEntry};
 use ludonimbus_core::state::{self, ConflictInfo};
 use ludonimbus_core::sync::{self, Ctx};
-use ludonimbus_core::{adapters, artsync, games, localart, logos, pause, playtime, process, savelib, spec, steam, steamcloud, steamlibcache};
+use ludonimbus_core::{adapters, artsync, games, lastplayed, localart, logos, pause, playtime, process, savelib, spec, steam, steamcloud, steamlibcache};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
 use ts_rs::TS;
@@ -102,6 +102,12 @@ pub struct GameView {
     /// or Steam Cloud): a newer version in the cloud needs nothing from the
     /// user ([`auto_pull`]).
     auto_pull: bool,
+    /// When this version was last played, from the best signal there is
+    /// ([`lastplayed`]).
+    last_played: Option<lastplayed::LastPlayed>,
+    /// The version of its game being played now ([`lastplayed::current`]):
+    /// the library's card shows it, the game's page opens on it.
+    current: bool,
 }
 
 #[derive(Serialize, TS)]
@@ -144,6 +150,7 @@ fn game_view(
     };
     let art = ArtView { cover: pick("cover"), wide: pick("wide"), hero: pick("hero"), logo: pick("logo"), icon: pick("icon") };
     let names = watcher::watch_names(g);
+    let last_played = last_played_of(root.as_deref(), g, st.last_check.as_ref());
     GameView {
         key: g.key.clone(),
         name: g.name.clone(),
@@ -189,6 +196,47 @@ fn game_view(
         xbox_containers: ludonimbus_core::bind::has_wgs(&g.bind),
         store: g.store.as_ref().map(|s| StoreView { appid: s.appid, mode: steamcloud::state(g), wrapper: s.wrapper }),
         auto_pull: auto_pull(g),
+        last_played,
+        // Set over the game's versions once they are all known (`mark_current`).
+        current: false,
+    }
+}
+
+/// When a version on this PC was last played: its play sessions, Steam's
+/// own record for a game Steam installed or a Steam shortcut, else when its
+/// saves here last changed (the last check's `localAt`).
+fn last_played_of(root: Option<&std::path::Path>, g: &GameEntry, last_check: Option<&serde_json::Value>) -> Option<lastplayed::LastPlayed> {
+    let others = playtime::other_logs(&g.key);
+    let session = lastplayed::last_session(&g.key, &sync::platform(g), playtime::load_local(&g.key).as_ref(), others.iter().map(|(k, l)| (k.as_str(), l)));
+    let steam = root.and_then(|root| match (&g.store, &g.steam) {
+        (Some(s), _) => lastplayed::steam_app(root, &s.account, s.appid),
+        (None, Some(l)) => lastplayed::steam_shortcut(root, &l.account, l.appid),
+        (None, None) => None,
+    });
+    let saves = last_check.and_then(|c| c.get("localAt")).and_then(|v| v.as_str()).and_then(|s| s.parse::<chrono::DateTime<chrono::Utc>>().ok());
+    lastplayed::pick(session, steam, saves)
+}
+
+/// Mark each game's current version ([`lastplayed::current`]) over the
+/// versions on this PC and those only the cloud has.
+fn mark_current(games: &mut [GameView], cloud_only: &mut [CloudOnlyView]) {
+    use lastplayed::{Candidate, Presence};
+    let mut families: BTreeMap<String, Vec<(bool, usize, Candidate)>> = BTreeMap::new();
+    for (i, g) in games.iter().enumerate() {
+        let presence = if g.playable { Presence::Playable } else { Presence::Saves };
+        families.entry(g.family.clone()).or_default().push((true, i, Candidate { presence, played: g.last_played.map(|l| l.at) }));
+    }
+    for (i, c) in cloud_only.iter().enumerate() {
+        families.entry(c.family.clone()).or_default().push((false, i, Candidate { presence: Presence::Cloud, played: c.last_played.map(|l| l.at) }));
+    }
+    for versions in families.values() {
+        let candidates: Vec<Candidate> = versions.iter().map(|v| v.2).collect();
+        if let Some(&(local, i, _)) = lastplayed::current(&candidates).and_then(|n| versions.get(n)) {
+            match local {
+                true => games[i].current = true,
+                false => cloud_only[i].current = true,
+            }
+        }
     }
 }
 
@@ -220,6 +268,12 @@ pub struct CloudOnlyView {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<_>", optional)]
     shelves: Vec<String>,
+    /// When this version was last played on another device, from the
+    /// sessions this PC has a copy of ([`lastplayed`]).
+    last_played: Option<lastplayed::LastPlayed>,
+    /// The version of its game being played now (see [`GameView`]): only
+    /// when no version of the game is on this PC.
+    current: bool,
 }
 
 pub(crate) fn cloud_only_views(
@@ -236,6 +290,8 @@ pub(crate) fn cloud_only_views(
             let g = savelib::entry_of(c);
             let adapter = c.adapter.as_deref().and_then(adapters::find);
             let pick = |kind: &str| localart::file(&c.key, kind).map(|f| art::local_url(&c.key, kind, &f));
+            let others = playtime::other_logs(&c.key);
+            let session = lastplayed::last_session(&c.key, &sync::platform(&g), None, others.iter().map(|(k, l)| (k.as_str(), l)));
             CloudOnlyView {
                 key: c.key.clone(),
                 name: c.name.clone(),
@@ -250,6 +306,8 @@ pub(crate) fn cloud_only_views(
                 family: families.get(&c.key).cloned().unwrap_or_else(|| c.key.clone()),
                 link: c.game.clone(),
                 shelves: ludonimbus_core::shelf::of(cfg, shelves, &c.key),
+                last_played: lastplayed::pick(session, None, None),
+                current: false,
             }
         })
         .collect()
@@ -310,6 +368,11 @@ pub async fn get_overview() -> CmdResult<Overview> {
         let cached = savelib::cached(&cfg);
         let families = savelib::index(&cfg, &cached.games);
         let playtimes = Playtimes::new(&cfg, &families);
+        // An entry for Ludonimbus itself (added before scans left it out) stays hidden.
+        let mut games: Vec<GameView> =
+            cfg.games.iter().filter(|g| !games::is_ludonimbus(g)).map(|g| game_view(&cfg, g, &procs, &families, &playtimes, &cached.tags)).collect();
+        let mut cloud_only = cloud_only_views(&cfg, &cached.games, &families, &playtimes, &cached.tags);
+        mark_current(&mut games, &mut cloud_only);
         Ok(Overview {
             device_id: cfg.device.id.clone(),
             device_name: cfg.device.name.clone(),
@@ -317,9 +380,8 @@ pub async fn get_overview() -> CmdResult<Overview> {
             cloud: cloud_view(&cfg),
             steam_found: steam::root(&cfg).is_some(),
             steam_running: procs.iter().any(|p| p == steam::PROCESS),
-            // An entry for Ludonimbus itself (added before scans left it out) stays hidden.
-            games: cfg.games.iter().filter(|g| !games::is_ludonimbus(g)).map(|g| game_view(&cfg, g, &procs, &families, &playtimes, &cached.tags)).collect(),
-            cloud_only: cloud_only_views(&cfg, &cached.games, &families, &playtimes, &cached.tags),
+            games,
+            cloud_only,
             cloud_fetched_at: cached.fetched_at,
             paused: pause::get(),
         })
