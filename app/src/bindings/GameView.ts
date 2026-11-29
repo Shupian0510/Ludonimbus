@@ -25,7 +25,8 @@ uploadOnGameExit: boolean, hasGameProcess: boolean, ludusaviTitle: string | null
  */
 lastCheck: StatusReport | null, 
 /**
- * Playtime over all devices (from local data; refreshed by every sync).
+ * The game's playtime over all its versions and devices (from local
+ * data; refreshed by every sync): the same for each of its versions.
  */
 playtime: PlaytimeSummary, 
 /**

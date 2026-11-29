@@ -1142,7 +1142,7 @@ fn run(args: &[String]) -> Result<i32> {
 
     // Reload the context in case ensure_exe changed the config.
     let ctx = Arc::new(Ctx::load()?);
-    // Import the minutes Steam counted so far before this session adds to them.
+    // What the platform counted before this session (Steam, the emulator).
     if let Err(e) = playtime::ensure(&ctx.cfg, &game) {
         log(format!("{key}: playtime: {e:#}"));
     }

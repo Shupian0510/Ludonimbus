@@ -1,7 +1,9 @@
 // Generated from the Rust types by ts-rs. Don't edit: change the Rust type, then run `cargo test -p ludonimbus-app export_bindings` (docs/development.md).
 
-export type PlaytimeDevice = { device: string, deviceName: string, secs: number, lastPlayed: string | null, thisDevice: boolean, 
+export type PlaytimeDevice = { device: string, deviceName: string, 
 /**
- * Minutes imported from Steam (played before Ludonimbus kept time).
+ * What is known to be played there: Ludonimbus's sessions, and the
+ * device's own clocks (emulators). A clock kept for an account (Steam)
+ * belongs to no device.
  */
-steamMinutes: number | null, };
+secs: number, lastPlayed: string | null, thisDevice: boolean, };

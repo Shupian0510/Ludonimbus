@@ -1,6 +1,7 @@
 //! Two devices sharing one cloud folder: playtime adds up over devices (with
-//! Steam's earlier minutes imported once), and Steam screenshots taken on one
-//! PC end up in the other PC's Steam folder of the same shortcut.
+//! what Steam counted, before Ludonimbus too, counted once), and Steam
+//! screenshots taken on one PC end up in the other PC's Steam folder of the
+//! same shortcut.
 
 use chrono::{Duration, Utc};
 use ludonimbus_core::cloud::gamedata::Folders;
@@ -62,20 +63,31 @@ fn playtime_and_screenshots_across_devices() {
     let store: &dyn Store = &store;
     let quiet = |_: String| {};
 
-    // Device A played 60 minutes from Steam before using Ludonimbus.
+    // Device A played 60 minutes from Steam before using Ludonimbus: Steam's
+    // count is read before the launch.
     let a = Device::new(tmp.path(), "d-a", 4079546474);
-    let localconfig = r#""UserLocalConfigStore" { "Software" { "Valve" { "Steam" { "apps" { "-215420822" { "Playtime" "60" } } } } } }"#;
-    fs::write(a.cfg.steam.root.as_ref().unwrap().join("userdata/42/config/localconfig.vdf"), localconfig).unwrap();
+    let localconfig = |minutes: u32| {
+        format!(r#""UserLocalConfigStore" {{ "Software" {{ "Valve" {{ "Steam" {{ "apps" {{ "-215420822" {{ "Playtime" "{minutes}" }} }} }} }} }} }}"#)
+    };
+    let localconfig_file = a.cfg.steam.root.as_ref().unwrap().join("userdata/42/config/localconfig.vdf");
+    fs::write(&localconfig_file, localconfig(60)).unwrap();
     a.activate();
     let log = playtime::ensure(&a.cfg, &a.game).unwrap();
-    assert_eq!(log.steam_baseline.as_ref().map(|b| b.minutes), Some(60));
-    let t0 = Utc::now() - Duration::hours(3);
+    assert_eq!(log.clocks.iter().map(|c| (c.source.as_str(), c.secs)).collect::<Vec<_>>(), vec![("steam", 3600)]);
+    // A session from Steam after that. Steam writes its file when it exits:
+    // until then the session is added to its count.
+    let t0 = log.clocks[0].at;
     assert!(playtime::record(&a.cfg, &a.game, t0, t0 + Duration::seconds(600), Via::Steam).unwrap());
     // Too short to count, and the same session twice is ignored.
     assert!(!playtime::record(&a.cfg, &a.game, t0, t0 + Duration::seconds(3), Via::Steam).unwrap());
     assert!(!playtime::record(&a.cfg, &a.game, t0, t0 + Duration::seconds(600), Via::Steam).unwrap());
+    let sum = playtime::summary(&a.cfg, KEY);
+    assert_eq!(sum.total_secs, 3600 + 600);
+    // Steam wrote its file: the session is in its count now, and still counts once.
+    fs::write(&localconfig_file, localconfig(70)).unwrap();
     let sum = playtime::sync(store, &a.cfg, &Folders::of_key(KEY)).unwrap();
     assert_eq!(sum.total_secs, 3600 + 600);
+    assert_eq!(sum.sources.iter().map(|s| (s.name.as_str(), s.secs)).collect::<Vec<_>>(), vec![("Steam", 4200)]);
 
     a.take_screenshot("20261120161819_1.jpg");
     a.take_screenshot("20261120164625_1.jpg");

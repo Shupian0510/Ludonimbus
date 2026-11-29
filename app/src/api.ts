@@ -33,7 +33,6 @@ import type {
   Outcome,
   Overview,
   Pause,
-  PlaytimeSummary,
   SaveCandidate,
   SaveLine,
   SaveSources,
@@ -177,12 +176,6 @@ export type S3Config = Extract<CloudConfig, { kind: "s3" }>;
  */
 export function seenOf(check?: StatusReport | null): Seen | null {
   return check?.head && check.localHash ? { cloud: check.head.id, local: check.localHash } : null;
-}
-
-/** A game's playtime per platform, when it was played on more than one: `[name, seconds]`. */
-export function playtimePlatforms(p: PlaytimeSummary): Array<[string, number]> {
-  const list = (p.platforms ?? []).filter((x) => x.secs > 0);
-  return list.length > 1 ? list.map((x) => [p.platformNames?.[x.platform] ?? x.platform, x.secs]) : [];
 }
 
 export const api = {

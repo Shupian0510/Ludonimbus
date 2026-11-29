@@ -260,7 +260,7 @@ fn cemu(mlc: &Path, roots: &BTreeMap<String, PathBuf>) -> Vec<SavedGame> {
     out
 }
 
-fn xml_text(block: &str, tag: &str) -> Option<String> {
+pub(crate) fn xml_text(block: &str, tag: &str) -> Option<String> {
     let open = block.find(&format!("<{tag}"))?;
     let start = open + block[open..].find('>')? + 1;
     if block[open..start].ends_with("/>") {

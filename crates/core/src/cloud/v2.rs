@@ -413,11 +413,13 @@ const LOCKED: &str = "locked";
 const COMMENT: &str = "comment";
 
 /// How long the game had been played when a snapshot was made, in seconds:
-/// over every device and version of the game, as far as the device that
-/// made it knew (its own time to the minute, the others' as last fetched).
-/// A copy of an older version says what that version said. It rides along
-/// as an extension field (section 3.9): only shown, never decided by, and a
-/// build that doesn't know it keeps it as it is. Absent where it isn't known.
+/// the game's total ([`crate::playtime::summary`]) over every device and
+/// version, with what the platforms count themselves, as far as the device
+/// that made it knew (its own time to the minute, the others' as last
+/// fetched). A copy of an older version says what that version said. It
+/// rides along as an extension field (section 3.9): only shown, never
+/// decided by, never added to any total, and a build that doesn't know it
+/// keeps it as it is. Absent where it isn't known.
 pub const PLAYTIME: &str = "playtime";
 
 fn playtime_of(extra: &Extra) -> Option<u64> {

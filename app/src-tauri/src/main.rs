@@ -142,15 +142,12 @@ fn main() {
             // The Switch client's LAN connection, when turned on.
             nx::spawn();
             achievements::spawn(app.handle().clone());
-            // Import the minutes Steam already counted for linked games, once
-            // per game and device, before any new session is added to them.
+            // What Steam and the emulators counted for the games (also time
+            // played before Ludonimbus, and on the account's other PCs): read
+            // into each game's playtime, uploaded with its next sync.
             std::thread::spawn(|| {
                 if let Ok(cfg) = ludonimbus_core::config::load() {
-                    for g in cfg.games.iter().filter(|g| g.steam.is_some()) {
-                        if ludonimbus_core::playtime::load_local(&g.key).is_none() {
-                            let _ = ludonimbus_core::playtime::ensure(&cfg, g);
-                        }
-                    }
+                    ludonimbus_core::playtime::refresh_all(&cfg, |m| ludonimbus_core::logger::log("app", m));
                 }
             });
             // Save locations from Ludusavi's database for the games it finds
