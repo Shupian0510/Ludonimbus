@@ -1,7 +1,13 @@
 // Generated from the Rust types by ts-rs. Don't edit: change the Rust type, then run `cargo test -p ludonimbus-app export_bindings` (docs/development.md).
+import type { MigrationBlocker } from "./MigrationBlocker";
+import type { MigrationKeep } from "./MigrationKeep";
+import type { MigrationLeft } from "./MigrationLeft";
+import type { MigrationOpen } from "./MigrationOpen";
+import type { MigrationSide } from "./MigrationSide";
+import type { MigrationSlot } from "./MigrationSlot";
 import type { TransferItem } from "./TransferItem";
 
-export type TransferPlan = { 
+export type TransferPlan = { source: MigrationSide, target: MigrationSide, 
 /**
  * Same save layout: applied like a restore.
  */
@@ -11,9 +17,21 @@ same: boolean, fromXbox: boolean, toXbox: boolean,
  */
 xboxRule: string | null, items: Array<TransferItem>, 
 /**
- * Source files with no place in the target (Xbox: no such save slot).
+ * Files whose slot the user picks.
  */
-unmatched: Array<string>, 
+open: Array<MigrationOpen>, 
+/**
+ * Files that stay behind, and why.
+ */
+left: Array<MigrationLeft>, 
+/**
+ * The target's save slots a file can be sent to instead.
+ */
+slots: Array<MigrationSlot>, 
+/**
+ * What stops it now; empty when it can go ahead.
+ */
+blockers: Array<MigrationBlocker>, keep: MigrationKeep, 
 /**
  * The target folder the files go into.
  */
@@ -38,10 +56,6 @@ crossPlatform: boolean,
  * go into the rule's folder file for file, whatever the platforms.
  */
 formatRule: string | null, 
-/**
- * Source files that aren't saves under that rule (settings…): left out.
- */
-skipped: Array<string>, 
 /**
  * The game version that wrote the source's saves, and the target's
  * current saves (where the rule says how to read it).

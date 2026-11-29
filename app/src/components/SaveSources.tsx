@@ -7,7 +7,7 @@ import { useState } from "react";
 import { api, errorText, Overview, SaveSource, SnapshotSummary } from "../api";
 import { dateTime, outcomeText } from "../format";
 import { msg, useT } from "../i18n";
-import { ApplyDialog } from "./SaveLibrary";
+import { MigrateDialog } from "./Migrate";
 import { useUi } from "./ui";
 
 /** The game the saves are taken to. `xboxContainers`: written into the Xbox app's containers (experimental). */
@@ -32,8 +32,9 @@ export function sourceWhat(src: SaveSource): string {
 /**
  * Taking a save of another source here ("取回到这里"). A line that keeps the
  * same files is asked once and taken as it is; another version's save goes
- * through the "send" dialog aimed at this game, which shows where each file
- * goes. Either way the saves here are kept first and it can be undone.
+ * through the save migration screen aimed at this game, which shows where
+ * each file goes and why. Either way the saves here are kept first and it
+ * can be undone.
  */
 export function useTakeHere(target: TakeTarget, overview: Overview, onDone: () => Promise<void>, tooNew: string[] = []) {
   const ui = useUi();
@@ -84,14 +85,14 @@ export function useTakeHere(target: TakeTarget, overview: Overview, onDone: () =
   };
 
   const dialog = applying && (
-    <ApplyDialog
+    <MigrateDialog
       overview={overview}
-      sourceKey={applying.source.key!}
-      sourceName={applying.source.name}
-      snapshot={applying.snapshot}
+      from={{ key: applying.source.key!, snapshot: applying.snapshot }}
       target={target.key}
+      home={target.key}
       onClose={() => setApplying(null)}
-      onApplied={async () => {
+      onChanged={onDone}
+      onDone={async () => {
         setApplying(null);
         await onDone();
       }}

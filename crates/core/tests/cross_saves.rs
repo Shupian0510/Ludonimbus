@@ -136,7 +136,7 @@ fn stardew_valley_between_switch_and_pc() {
     // Switch → PC: the farm folder into StardewValley/Saves, the Switch's
     // settings left out, and a warning that 1.6.15 is newer than 1.6.9.
     let ctx = Ctx::load().unwrap();
-    let plan = transfer::plan(&ctx, &switch_key, &from_switch, "stardew", None).unwrap();
+    let plan = transfer::plan_version(&ctx, &switch_key, &from_switch, "stardew", None).unwrap();
     // The game's name in the language the app shows.
     assert_eq!(plan.format_rule.as_deref(), Some(ludonimbus_core::crosssaves::by_id("stardew-valley").unwrap().display_name()));
     assert!(!plan.cross_platform && !plan.same && !plan.needs_folder);
@@ -151,7 +151,7 @@ fn stardew_valley_between_switch_and_pc() {
         ]
     );
     assert_eq!(plan.matched, 2);
-    assert_eq!(plan.skipped, vec![nx("startup_preferences")]);
+    assert_eq!(plan.skipped(), vec![nx("startup_preferences")]);
     assert_eq!((plan.source_version.as_deref(), plan.target_version.as_deref(), plan.too_new), (Some("1.6.15"), Some("1.6.9"), true));
     assert!(matches!(transfer::apply(&ctx, &switch_key, &from_switch, "stardew", None).unwrap(), Outcome::Uploaded { .. }));
     assert_eq!(fs::read(pc_saves.join("Farm_111").join("Farm_111")).unwrap(), b"<SaveGame>switch farm</SaveGame>");
@@ -163,10 +163,10 @@ fn stardew_valley_between_switch_and_pc() {
     // of its newest version (its settings file stays), uploaded as its new
     // newest version for the Switch client to download.
     let from_pc = latest(&ctx, "stardew").id;
-    let plan = transfer::plan(&ctx, "stardew", &from_pc, &switch_key, None).unwrap();
+    let plan = transfer::plan_version(&ctx, "stardew", &from_pc, &switch_key, None).unwrap();
     assert!(plan.cloud_target && !plan.cross_platform && !plan.needs_folder);
     assert_eq!(plan.base.as_deref(), Some(format!("nxsave-{TITLE}").as_str()));
-    assert_eq!((plan.items.len(), plan.matched, plan.skipped.len()), (4, 2, 1));
+    assert_eq!((plan.items.len(), plan.matched, plan.skipped().len()), (4, 2, 1));
     assert!(plan.items.iter().any(|i| i.from == "Farm_222/Farm_222" && i.to == nx("Farm_222/Farm_222") && !i.replaces));
     assert_eq!((plan.source_version.as_deref(), plan.target_version.as_deref(), plan.too_new), (Some("1.6.15"), Some("1.6.15"), false));
     let Outcome::Uploaded { id } = transfer::apply(&ctx, "stardew", &from_pc, &switch_key, None).unwrap() else { panic!("uploaded") };
@@ -197,10 +197,10 @@ fn stardew_valley_between_switch_and_pc() {
     let fam = savelib::index(&config::load().unwrap(), &savelib::cached(&config::load().unwrap()).games);
     assert_eq!(fam["stardew-switch"], fam["stardew"]);
     let ctx = Ctx::load().unwrap();
-    let plan = transfer::plan(&ctx, "stardew", &from_pc, &on_switch.key, None).unwrap();
+    let plan = transfer::plan_version(&ctx, "stardew", &from_pc, &on_switch.key, None).unwrap();
     assert_eq!(PathBuf::from(plan.base.clone().unwrap()), nx_dir);
     assert_eq!((plan.items.len(), plan.matched), (4, 1));
-    assert_eq!(plan.skipped.len(), 1, "default_options: {:?}", plan.skipped);
+    assert_eq!(plan.skipped().len(), 1, "default_options: {:?}", plan.skipped());
     assert!(!plan.too_new, "1.6.15 onto 1.6.15");
     transfer::apply(&ctx, "stardew", &from_pc, &on_switch.key, None).unwrap();
     assert_eq!(fs::read(nx_dir.join("Farm_222").join("Farm_222")).unwrap(), b"<SaveGame>second farm</SaveGame>");
@@ -229,5 +229,5 @@ fn stardew_valley_between_switch_and_pc() {
             game: None,
         })
         .unwrap();
-    assert!(transfer::plan(&ctx, "stardew", &from_pc, "nx-0100770008dd8000", None).is_err());
+    assert!(transfer::plan_version(&ctx, "stardew", &from_pc, "nx-0100770008dd8000", None).is_err());
 }

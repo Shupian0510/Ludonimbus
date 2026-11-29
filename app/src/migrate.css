@@ -1,0 +1,314 @@
+/* The save migration screen (components/Migrate.tsx): two save cards, where
+   each file goes, what stops it, what is kept first, and the result. Uses the
+   tokens of styles.css; nothing here restyles the shared components. */
+
+.migrate {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  min-width: 0;
+}
+
+/* The switcher sits at the card's right: its list opens leftward, inside the window. */
+.migrate .savecard-action {
+  justify-content: flex-end;
+}
+.mig-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--fs-small);
+}
+
+.mig-loading {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 40px;
+}
+
+/* Where each file goes. */
+.mig-rows {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: rgba(18, 24, 33, 0.35);
+  overflow: hidden;
+}
+/* Every row has the same columns, whatever its badge says. */
+.mig-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 16px minmax(0, 1fr) 6.5rem;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-3);
+  min-height: 40px;
+  padding: 6px 12px;
+  border-top: 1px solid rgba(47, 66, 86, 0.6);
+  animation: mig-in 0.18s ease-out both;
+}
+.mig-rows > :first-child {
+  border-top: 0;
+}
+.mig-row > svg {
+  color: var(--muted);
+}
+.mig-row code {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mig-from {
+  color: var(--text);
+}
+.mig-to {
+  color: var(--text-2);
+}
+.mig-by {
+  display: inline-flex;
+  justify-self: end;
+}
+.mig-row.open {
+  background: rgba(240, 176, 74, 0.06);
+}
+.mig-row.plain {
+  grid-template-columns: minmax(0, 1fr);
+}
+.mig-row.left {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 0.9fr);
+}
+.mig-row.left .mig-from {
+  color: var(--muted);
+}
+.mig-why {
+  min-width: 0;
+  color: var(--muted);
+  font-size: var(--fs-small);
+}
+.mig-row.done .mig-ok {
+  display: inline-flex;
+  justify-self: end;
+  color: var(--ok);
+}
+.mig-summary {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: 10px 12px;
+  color: var(--text-2);
+  font-size: var(--fs-small);
+}
+.mig-summary .link {
+  margin-left: auto;
+}
+.mig-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  align-self: flex-start;
+  margin: 8px 12px;
+  font-size: var(--fs-small);
+}
+.mig-select {
+  width: 100%;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--panel-2);
+  color: var(--text);
+  font-family: "Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace;
+  font-size: 12.5px;
+  transition: border-color 0.15s ease;
+}
+.mig-select:hover,
+.mig-select:focus-visible {
+  border-color: var(--accent-2);
+  outline: none;
+}
+.mig-select.unset {
+  border-color: rgba(240, 176, 74, 0.6);
+  color: var(--warn-text);
+}
+
+/* What stops it: one row, with what to do. */
+.mig-block {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: 10px 12px;
+  border: 1px solid rgba(240, 176, 74, 0.45);
+  border-radius: var(--radius);
+  background: rgba(240, 176, 74, 0.08);
+  color: var(--warn-text);
+  animation: mig-in 0.2s ease-out both;
+}
+.mig-block > svg {
+  flex: none;
+  color: var(--warn);
+}
+.mig-block-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.mig-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: var(--fs-caption);
+}
+.mig-live::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--warn);
+  animation: mig-pulse 1.6s ease-in-out infinite;
+}
+.mig-block-act {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Notes and what is kept first. */
+.mig-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.mig-notes:empty {
+  display: none;
+}
+.mig-notes .caption {
+  margin: 0;
+}
+.mig-notes .caption > svg {
+  color: var(--muted);
+}
+.mig-notes .caption.warn > svg {
+  color: var(--warn);
+}
+.mig-base code {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+.mig-keep {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--fs-small);
+}
+.mig-keep > svg {
+  flex: none;
+  color: var(--ok);
+}
+
+/* What it did. */
+.mig-result {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  animation: mig-in 0.22s ease-out both;
+}
+.mig-result-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-title);
+}
+.mig-result-icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  animation: mig-pop 0.32s cubic-bezier(0.2, 1.4, 0.4, 1) both;
+}
+.mig-result.ok .mig-result-icon {
+  background: rgba(94, 194, 106, 0.16);
+  color: var(--ok-text);
+}
+.mig-result.bad .mig-result-icon {
+  background: rgba(229, 98, 90, 0.16);
+  color: var(--bad-text);
+}
+.mig-result .caption {
+  margin: 0;
+}
+.mig-result .caption > svg {
+  color: var(--warn);
+}
+.mig-reason {
+  margin: 0;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@keyframes mig-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes mig-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes mig-pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mig-row,
+  .mig-block,
+  .mig-result,
+  .mig-result-icon,
+  .mig-live::before {
+    animation: none;
+  }
+}
+
+/* Narrow windows: the cards stack, the arrow points down. */
+@media (max-width: 640px) {
+  .migrate .compare {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .migrate .compare-arrow {
+    transform: rotate(90deg);
+  }
+  .mig-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .mig-row > svg {
+    display: none;
+  }
+}
