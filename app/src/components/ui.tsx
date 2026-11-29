@@ -5,6 +5,7 @@
 // beside the page). Everything that floats shares one stack, so Escape and
 // clicks outside reach only the top layer.
 import {
+  Activity,
   AlertCircle,
   AlertTriangle,
   Archive,
@@ -24,6 +25,9 @@ import {
   Download,
   FileText,
   Folder,
+  GitBranch,
+  GitCommitHorizontal,
+  GitMerge,
   HardDrive,
   Image,
   Info,
@@ -127,6 +131,10 @@ const lucideIcons: Record<string, LucideIcon> = {
   trophy: Trophy,
   archive: Archive,
   sort: ArrowUpDown,
+  activity: Activity,
+  "git-branch": GitBranch,
+  "git-commit": GitCommitHorizontal,
+  "git-merge": GitMerge,
 };
 
 const paths: Record<string, ReactNode> = {

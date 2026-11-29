@@ -3,11 +3,12 @@ import { api, errorText, GameView, inTauri, Overview, StatusReport, SyncEvent, U
 import { AddGame } from "./components/AddGame";
 import { Onboarding } from "./components/Onboarding";
 import { scene, SCENE_ADD, SCENE_GAME, SCENE_SETTINGS } from "./scene";
-import { Collection } from "./components/Collection";
+import { MediaHub } from "./components/MediaHub";
 import { Devices } from "./components/Devices";
 import { CloudGameDetail } from "./components/CloudGameDetail";
 import { GameDetail } from "./components/GameDetail";
 import { Library } from "./components/Library";
+import { SyncCenter } from "./components/SyncCenter";
 import { SettingsPage, type SettingsSection } from "./components/Settings";
 import { DeviceChip, learnDeviceKinds } from "./components/kit";
 import { Alert, Icon, Spinner, useUi } from "./components/ui";
@@ -19,8 +20,9 @@ import { useWindowVisible } from "./useWindowVisible";
 
 export type Page =
   | { name: "library" }
-  | { name: "collection" }
-  | { name: "game"; key: string; from?: "collection" }
+  | { name: "sync" }
+  | { name: "media" }
+  | { name: "game"; key: string; from?: "sync" | "media" | "devices" }
   | { name: "devices" }
   | { name: "settings"; section?: SettingsSection };
 
@@ -216,7 +218,8 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
     if (!s) return;
     if (SCENE_GAME[s]) setPage({ name: "game", key: SCENE_GAME[s] });
     else if (s in SCENE_SETTINGS) setPage({ name: "settings" });
-    else if (s === "collection") setPage({ name: "collection" });
+    else if (s === "sync-center") setPage({ name: "sync" });
+    else if (s === "collection" || s === "media") setPage({ name: "media" });
     else if (s === "devices") setPage({ name: "devices" });
     else if (SCENE_ADD[s]) setAdding(true);
   }, [overview]);
@@ -292,19 +295,32 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
           <NavItem
             icon="library"
             label={t.app.nav.library}
-            badge={attentionCount > 0 ? attentionCount : undefined}
             active={page.name === "library" || (page.name === "game" && !page.from)}
             mini={sideMini}
             onClick={() => setPage({ name: "library" })}
           />
           <NavItem
-            icon="star"
-            label={t.app.nav.collection}
-            active={page.name === "collection" || (page.name === "game" && page.from === "collection")}
+            icon="activity"
+            label={t.app.nav.sync}
+            badge={attentionCount > 0 ? attentionCount : undefined}
+            active={page.name === "sync" || (page.name === "game" && page.from === "sync")}
             mini={sideMini}
-            onClick={() => setPage({ name: "collection" })}
+            onClick={() => setPage({ name: "sync" })}
           />
-          <NavItem icon="devices" label={t.app.nav.devices} active={page.name === "devices"} mini={sideMini} onClick={() => setPage({ name: "devices" })} />
+          <NavItem
+            icon="git-branch"
+            label={t.app.nav.devices}
+            active={page.name === "devices" || (page.name === "game" && page.from === "devices")}
+            mini={sideMini}
+            onClick={() => setPage({ name: "devices" })}
+          />
+          <NavItem
+            icon="trophy"
+            label={t.app.nav.media}
+            active={page.name === "media" || (page.name === "game" && page.from === "media")}
+            mini={sideMini}
+            onClick={() => setPage({ name: "media" })}
+          />
         </nav>
         <div className="sidebar-foot">
           {update && (
@@ -399,7 +415,7 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
               for (const k of keys) check(k);
             }}
             onSettings={() => setPage({ name: "settings", section: "cloud" })}
-            onCollection={() => setPage({ name: "collection" })}
+            onCollection={() => setPage({ name: "media" })}
             statusesReady={statusesReady}
             onChecks={async (reports) => {
               setChecks((c) => ({ ...c, ...reports }));
@@ -407,7 +423,25 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
             }}
           />
         )}
-        {overview && page.name === "collection" && <Collection overview={overview} onOpen={(key) => setPage({ name: "game", key, from: "collection" })} />}
+        {overview && page.name === "sync" && (
+          <SyncCenter
+            overview={overview}
+            checks={checks}
+            checking={checking}
+            onOpen={(key) => setPage({ name: "game", key, from: "sync" })}
+            onRefresh={refresh}
+            onChanged={async (keys) => {
+              await reload();
+              for (const k of keys) check(k);
+            }}
+            onChecks={async (reports) => {
+              setChecks((c) => ({ ...c, ...reports }));
+              await reload();
+            }}
+            onSettings={() => setPage({ name: "settings", section: "cloud" })}
+          />
+        )}
+        {overview && page.name === "media" && <MediaHub overview={overview} onOpen={(key) => setPage({ name: "game", key, from: "media" })} />}
         {overview && page.name === "game" && game && (
           <GameDetail
             key={game.key}
@@ -415,8 +449,26 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
             overview={overview}
             check={checks[game.key]}
             checking={!!checking[game.key]}
-            backLabel={page.from === "collection" ? t.app.nav.collection : t.library.title}
-            onBack={() => setPage(page.from === "collection" ? { name: "collection" } : { name: "library" })}
+            backLabel={
+              page.from === "sync"
+                ? t.app.nav.sync
+                : page.from === "media"
+                  ? t.app.nav.media
+                  : page.from === "devices"
+                    ? t.app.nav.devices
+                    : t.library.title
+            }
+            onBack={() =>
+              setPage(
+                page.from === "sync"
+                  ? { name: "sync" }
+                  : page.from === "media"
+                    ? { name: "media" }
+                    : page.from === "devices"
+                      ? { name: "devices" }
+                      : { name: "library" },
+              )
+            }
             onOpen={openGame}
             onChanged={async () => {
               await reload();
@@ -433,7 +485,17 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
             key={cloudGame.key}
             game={cloudGame}
             overview={overview}
-            onBack={() => setPage(page.from === "collection" ? { name: "collection" } : { name: "library" })}
+            onBack={() =>
+              setPage(
+                page.from === "sync"
+                  ? { name: "sync" }
+                  : page.from === "media"
+                    ? { name: "media" }
+                    : page.from === "devices"
+                      ? { name: "devices" }
+                      : { name: "library" },
+              )
+            }
             onOpen={openGame}
             onChanged={async () => {
               await reload();
@@ -450,7 +512,18 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
         {overview && page.name === "game" && !game && !cloudGame && (
           <div className="center muted">{t.app.gameGone}</div>
         )}
-        {page.name === "devices" && <Devices overview={overview} />}
+        {page.name === "devices" && (
+          <Devices
+            overview={overview}
+            checks={checks}
+            onOpen={(key) => setPage({ name: "game", key, from: "devices" })}
+            onChanged={async (keys) => {
+              await reload();
+              for (const k of keys) check(k);
+            }}
+            onOpenSwitchSettings={() => setPage({ name: "settings", section: "handheld" })}
+          />
+        )}
         {page.name === "settings" && <SettingsPage initialSection={page.section} onChanged={refresh} onGuide={() => setGuide(true)} onHandheld={onHandheld} />}
       </main>
 

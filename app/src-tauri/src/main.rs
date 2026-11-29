@@ -309,6 +309,8 @@ fn main() {
             commands::cloud::cloud_disconnect,
             commands::cloud::cloud_account,
             commands::cloud::list_devices,
+            commands::cloud::rename_device,
+            commands::cloud::delete_device,
             // Screenshots
             commands::screenshots::screenshot_gallery,
             commands::screenshots::screenshot_fetch,

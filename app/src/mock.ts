@@ -185,6 +185,64 @@ const kidLine = () => ({ id: "solo-9d2k", name: L("孩子的电脑", "Kid's PC")
 const kidSave = () => snap("01KID1", 60 * 20, "KID-PC", "auto-exit", 905000, 11, { platform: "recomp:longshot", head: true });
 const newerDismissed = new Set<string>();
 
+const mockDevices: DeviceInfo[] = [
+  {
+    id: "d-mock",
+    name: "DESKTOP-MAIN",
+    os: "windows x86_64",
+    appVersion: "1.0.0",
+    lastSeen: ago(1),
+    layout: 2,
+    kind: "desktop",
+    installs: [
+      { game: "zelda-oot-longshot", line: "main", dir: "zelda-oot-longshot", synced: "01OOT5", syncedAt: ago(35), platform: "recomp:longshot" },
+      { game: "bloodborne-lantern", line: "main", dir: "bloodborne-lantern", synced: "01BB1", syncedAt: ago(60 * 48), platform: "emu:shadps4" },
+      { game: "fe-fortunes-weave", line: "main", dir: "fe-fortunes-weave", synced: "01FE2", syncedAt: ago(60 * 3), platform: "recomp:fefw" },
+      { game: "celeste", line: "main", dir: "celeste", synced: "01CE4", syncedAt: ago(50), platform: "pc" },
+      { game: "slay-the-spire", line: "main", dir: "slay-the-spire", synced: "01STS2", syncedAt: ago(60 * 2), platform: "pc:steam" },
+    ],
+  },
+  {
+    id: "d-laptop",
+    name: "LAPTOP",
+    os: "windows x86_64",
+    appVersion: "1.0.0",
+    lastSeen: ago(20),
+    layout: 2,
+    kind: "laptop",
+    installs: [
+      { game: "celeste", line: "main", dir: "celeste", synced: "01CE3", syncedAt: ago(60 * 5), platform: "pc:xbox" },
+      { game: "celeste-gog", line: "main", dir: "celeste-gog", synced: "01GOG3", syncedAt: ago(20), platform: "pc" },
+      { game: "slay-the-spire", line: "main", dir: "slay-the-spire", synced: "01STS2", syncedAt: ago(60 * 2), platform: "pc:steam" },
+    ],
+  },
+  {
+    id: "d-handheld",
+    name: "GPD-Win-Mini",
+    os: "windows x86_64",
+    appVersion: "0.6.2",
+    lastSeen: ago(60 * 5),
+    kind: "handheld",
+    installs: [
+      { game: "bloodborne-lantern", line: "main", dir: "bloodborne-lantern", synced: "01BB2", syncedAt: ago(60 * 5), platform: "emu:shadps4" },
+      { game: "zelda-oot-longshot", line: "main", dir: "zelda-oot-longshot", synced: "01OOT4", syncedAt: ago(60 * 26), platform: "recomp:longshot" },
+    ],
+  },
+  {
+    id: "d-kid",
+    name: "KID-PC",
+    os: "windows x86_64",
+    appVersion: "1.0.0",
+    lastSeen: ago(60 * 7),
+    layout: 2,
+    kind: "desktop",
+    installs: [
+      { game: "zelda-oot-longshot", line: "solo-9d2k", dir: "zelda-oot-longshot", synced: "01KID1", syncedAt: ago(60 * 20), platform: "recomp:longshot" },
+      { game: "celeste", line: "solo-9d2k", dir: "celeste", synced: "01CEK", syncedAt: ago(60 * 7), platform: "pc" },
+    ],
+  },
+];
+
 /** The other sources of a game's saves (`save_sources`): Celeste's GOG and Xbox versions and a device that keeps its own; Ocarina of Time's kid's PC and its N64 version. */
 function mockSources(key: string): SaveSource[] {
   const kid: SaveSource = {
@@ -1337,12 +1395,21 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       if (mockScene === "settings-cloud-folder") return delay<AccountInfo>({ label: "D:\\Cloud\\Ludonimbus", used: null, total: null });
       return delay<AccountInfo>({ label: "player@example.com", used: 3.2e9, total: 15e9 });
     case "list_devices":
-      return delay<DeviceInfo[]>([
-        { id: "d-mock", name: "DESKTOP-MAIN", os: "windows x86_64", appVersion: "1.0.0", lastSeen: ago(1), layout: 2, kind: "desktop" },
-        { id: "d-laptop", name: "LAPTOP", os: "windows x86_64", appVersion: "1.0.0", lastSeen: ago(300), layout: 2, kind: "laptop" },
-        // Still on 0.6: its record says no layout.
-        { id: "d-handheld", name: "GPD-Win-Mini", os: "windows x86_64", appVersion: "0.6.2", lastSeen: ago(60 * 26) },
-      ]);
+      return delay<DeviceInfo[]>(mockDevices.map((d) => ({ ...d, installs: d.installs ? [...d.installs] : undefined })));
+    case "rename_device": {
+      const id = args.id as string;
+      const name = String(args.name ?? "").trim();
+      if (!name) throw new Error(L("设备名称不能为空", "Device name can't be empty"));
+      const d = mockDevices.find((x) => x.id === id);
+      if (d) d.name = name;
+      return delay(undefined);
+    }
+    case "delete_device": {
+      const id = args.id as string;
+      const idx = mockDevices.findIndex((x) => x.id === id);
+      if (idx >= 0 && id !== "d-mock") mockDevices.splice(idx, 1);
+      return delay(undefined);
+    }
     case "nx_status":
     case "nx_set_enabled":
     case "nx_start_pairing":

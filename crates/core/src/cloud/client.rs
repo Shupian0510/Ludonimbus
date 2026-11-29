@@ -1058,6 +1058,15 @@ impl Cloud {
         self.store.write(&join(&["devices", &format!("{}.json", device.id)]), &serde_json::to_vec_pretty(device)?)
     }
 
+    /// Remove a retired device's record (`devices/<id>.json`) from the cloud.
+    /// Does not touch any game save snapshots or lines.
+    pub fn delete_device(&self, id: &str) -> Result<()> {
+        if id.is_empty() || id.contains('/') || id.contains('\\') || id.contains("..") {
+            bail!("invalid device id");
+        }
+        self.store.remove(&join(&["devices", &format!("{id}.json")]))
+    }
+
     pub fn list_devices(&self) -> Result<Vec<DeviceInfo>> {
         let mut out = Vec::new();
         for e in self.store.list("devices")? {
@@ -1214,5 +1223,28 @@ mod tests {
         assert_eq!(wanted_line(&cfg, &game("g", None), Some(&waiting)), "main");
         assert_eq!(wanted_line(&cfg, &game("g", Some("main")), None), "main");
         assert_eq!(wanted_line(&cfg, &game("g", Some("")), Some(&synced)), "main");
+    }
+
+    #[test]
+    fn delete_device_rejects_bad_ids_and_removes_only_device_record() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Box::new(crate::cloud::local::LocalFolder::new(dir.path().to_path_buf()));
+        let client = Cloud::new(store, "d-here", "HERE");
+        let dev = DeviceInfo {
+            id: "d-old".into(),
+            name: "OLD-PC".into(),
+            os: "windows x86_64".into(),
+            app_version: "1.0.0".into(),
+            last_seen: chrono::Utc::now(),
+            layout: 2,
+            installs: vec![],
+            kind: Some("desktop".into()),
+        };
+        client.put_device(&dev).unwrap();
+        assert_eq!(client.list_devices().unwrap().len(), 1);
+        assert!(client.delete_device("../escape").is_err());
+        assert!(client.delete_device("").is_err());
+        client.delete_device("d-old").unwrap();
+        assert!(client.list_devices().unwrap().is_empty());
     }
 }

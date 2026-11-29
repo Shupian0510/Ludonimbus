@@ -463,7 +463,6 @@ export function Library({
   onRefresh,
   onChanged,
   onSettings,
-  onCollection,
   statusesReady,
   onChecks,
 }: {
@@ -476,8 +475,8 @@ export function Library({
   /** After a group action: reload and check these games again. */
   onChanged: (keys: string[]) => Promise<void>;
   onSettings: () => void;
-  /** Open the collection, where the archived games are. */
-  onCollection: () => void;
+  /** Optional legacy callback (archived games now open in place via shelf filter). */
+  onCollection?: () => void;
   /** Every game was checked since the app started: the line about games that differ from the cloud can show. */
   statusesReady?: boolean;
   /** Statuses that came back from 「全部同步」: take them as they are. */
@@ -506,6 +505,15 @@ export function Library({
   };
   // Kept while moving between the library and a game, not across restarts.
   const [filter, setFilter] = useState<string | null>(() => stored(session, "ln.source"));
+  // Shelf filter: active library (default), finished, or archived.
+  const [shelf, setShelf] = useState<"active" | "finished" | "archived">(() => {
+    const v = stored(session, "ln.shelf");
+    return v === "finished" || v === "archived" ? v : "active";
+  });
+  const setShelfSaved = (v: "active" | "finished" | "archived") => {
+    setShelf(v);
+    store(session, "ln.shelf", v === "active" ? null : v);
+  };
   // Only the games that wait for the user (「待处理」).
   const [pendingOnly, setPendingOnly] = useState(() => stored(session, "ln.pending") === "1" || sceneIs("library-pending"));
   const [busy, setBusy] = useState<GroupAction | null>(null);
@@ -550,10 +558,15 @@ export function Library({
     store(local, "ln.showMissing", v ? "1" : "0");
   };
 
-  // Archived games are on the collection's shelf, not in the library.
+  // Active library hides archived games; Finished / Archived shelves are selectable in the filter bar.
   const everything = useMemo(() => cardsOf(overview), [overview]);
-  const allCards = useMemo(() => everything.filter((c) => !c.shelves.includes("archived")), [everything]);
-  const archivedCount = everything.length - allCards.length;
+  const finishedCount = useMemo(() => everything.filter((c) => c.shelves.includes("finished") && !c.shelves.includes("archived")).length, [everything]);
+  const archivedCount = useMemo(() => everything.filter((c) => c.shelves.includes("archived")).length, [everything]);
+  const allCards = useMemo(() => {
+    if (shelf === "archived") return everything.filter((c) => c.shelves.includes("archived"));
+    if (shelf === "finished") return everything.filter((c) => c.shelves.includes("finished") && !c.shelves.includes("archived"));
+    return everything.filter((c) => !c.shelves.includes("archived"));
+  }, [everything, shelf]);
   // Where each card stands, over all of its versions.
   const baseCards = useMemo(() => allCards.filter((c) => showMissing || c.playable), [allCards, showMissing]);
   const states = useMemo(() => new Map(baseCards.map((c) => [c.key, cardState(c, checks, checking)])), [baseCards, checks, checking]);
@@ -926,36 +939,73 @@ export function Library({
         />
       )}
 
-      {(sourceChips || waiting.size > 0 || sorted.length > 1) && (
+      {(sourceChips || waiting.size > 0 || sorted.length > 1 || finishedCount > 0 || archivedCount > 0) && (
         <div className="lib-bar">
           <div className="chips source-chips">
-            {waiting.size > 0 && (
+            {waiting.size > 0 && shelf === "active" && (
               <button className={`chip chip-pending${pendingOn ? " on" : ""}`} onClick={() => setPendingSaved(!pendingOn)} title={t.hub.pendingTitle} aria-pressed={pendingOn}>
                 <i className="chip-dot" />
                 {t.hub.pending}
                 <span className="chip-count">{waiting.size}</span>
               </button>
             )}
-            {waiting.size > 0 && sourceChips && <span className="chip-sep" />}
-            {sourceChips && (
-              <>
-                <button className={`chip${active ? "" : " on"}`} onClick={() => setFilterSaved(null)}>
-                  {t.source.all}
-                  <span className="chip-count">{sorted.length}</span>
+            {waiting.size > 0 && shelf === "active" && (sourceChips || finishedCount > 0 || archivedCount > 0) && <span className="chip-sep" />}
+            {(sourceChips || finishedCount > 0 || archivedCount > 0) && (
+              <button
+                className={`chip${shelf === "active" && !active ? " on" : ""}`}
+                onClick={() => {
+                  setShelfSaved("active");
+                  setFilterSaved(null);
+                }}
+              >
+                {t.source.all}
+                <span className="chip-count">{everything.length - archivedCount}</span>
+              </button>
+            )}
+            {sourceChips &&
+              shelf === "active" &&
+              all.groups.map(({ group, games: list }) => (
+                <button
+                  key={group.id}
+                  className={`chip${active === group.id ? " on" : ""}`}
+                  onClick={() => setFilterSaved(active === group.id ? null : group.id)}
+                  title={group.detail ?? undefined}
+                >
+                  <Logo src={group.logo} size={15} />
+                  {group.label}
+                  <span className="chip-count">{list.length}</span>
                 </button>
-                {all.groups.map(({ group, games: list }) => (
-                  <button
-                    key={group.id}
-                    className={`chip${active === group.id ? " on" : ""}`}
-                    onClick={() => setFilterSaved(active === group.id ? null : group.id)}
-                    title={group.detail ?? undefined}
-                  >
-                    <Logo src={group.logo} size={15} />
-                    {group.label}
-                    <span className="chip-count">{list.length}</span>
-                  </button>
-                ))}
-              </>
+              ))}
+            {(finishedCount > 0 || archivedCount > 0) && <span className="chip-sep" />}
+            {finishedCount > 0 && (
+              <button
+                className={`chip${shelf === "finished" ? " on" : ""}`}
+                title={t.collection.finishedHint}
+                onClick={() => {
+                  setShelfSaved(shelf === "finished" ? "active" : "finished");
+                  setFilterSaved(null);
+                  setPendingSaved(false);
+                }}
+              >
+                <Icon name="check-circle" size={13} />
+                {t.collection.finished}
+                <span className="chip-count">{finishedCount}</span>
+              </button>
+            )}
+            {archivedCount > 0 && (
+              <button
+                className={`chip${shelf === "archived" ? " on" : ""}`}
+                title={t.collection.archivedHint}
+                onClick={() => {
+                  setShelfSaved(shelf === "archived" ? "active" : "archived");
+                  setFilterSaved(null);
+                  setPendingSaved(false);
+                }}
+              >
+                <Icon name="archive" size={13} />
+                {t.collection.archived}
+                <span className="chip-count">{archivedCount}</span>
+              </button>
             )}
           </div>
           {sorted.length > 1 && (
@@ -994,9 +1044,9 @@ export function Library({
       ) : (
         renderList(cards, true)
       )}
-      {archivedCount > 0 && (
-        <button className="link lib-archived" onClick={onCollection}>
-          <Icon name="star" size={14} /> {t.collection.inLibrary(archivedCount)}
+      {archivedCount > 0 && shelf !== "archived" && (
+        <button className="link lib-archived" onClick={() => setShelfSaved("archived")}>
+          <Icon name="archive" size={14} /> {t.collection.inLibrary(archivedCount)}
         </button>
       )}
     </div>
