@@ -5,7 +5,7 @@ import { msg, useT } from "../i18n";
 import { pcgwSaves } from "../links";
 import { sceneIs } from "../scene";
 import { detectedGroup, groupBySource } from "../source";
-import { syncRuleOf, syncRuleText } from "../syncRule";
+import { notBackedUp, syncRuleOf, syncRuleText } from "../syncRule";
 import { AddToSteam } from "./AddToSteam";
 import { ArtPicker } from "./ArtPicker";
 import { GameBackupPanel } from "./GameBackup";
@@ -20,7 +20,7 @@ import { Saves, useSnapshotList } from "./Saves";
 import { UndoRow, VersionBar } from "./SaveLibrary";
 import { Progress } from "./Progress";
 import { handBack, TakeOverDialog } from "./SteamCloud";
-import { SteamGamePanel } from "./SteamGames";
+import { SteamGamePanel, useOf, useSteamUse } from "./SteamGames";
 import { GameAchievements } from "./Achievements";
 import { useShelves } from "./Collection";
 
@@ -183,6 +183,11 @@ export function GameDetail({
   const uploadHere = check?.status === "localChanged" || check?.status === "notUploaded";
   const rule = syncRuleOf(game, overview.paused);
   const ruleText = syncRuleText(rule);
+  // A Steam game set to 「不备份」: Ludonimbus keeps nothing of it now; the main button backs it up again.
+  const idle = notBackedUp(game);
+  const steamUse = useSteamUse(() => after());
+  const backUpAgain = () =>
+    steamUse.change({ appid: game.store!.appid, key: game.key, name: game.name, use: useOf(game.store!.mode, game.autoSync, true), cloudUsed: true }, "backup");
 
   const backupNow = async () => {
     const comment = await ui.prompt({
@@ -307,7 +312,7 @@ export function GameDetail({
             <h1 title={game.name}>{game.name}</h1>
           )}
           <span className={`hero-rule rule-${rule}`} title={t.syncRule.title}>
-            <Icon name="sync" size={14} />
+            <Icon name={rule === "none" ? "cloud-off" : "sync"} size={14} />
             {ruleText.text}
             <Hint text={ruleText.hint} />
           </span>
@@ -315,8 +320,12 @@ export function GameDetail({
       </div>
 
       <div className="actionbar">
-        {/* The main button says what it will do: take the cloud's newer saves, upload the ones here, or look both ways. */}
-        {newerHere ? (
+        {/* The main button says what it will do: back a game set to 「不备份」 up again, take the cloud's newer saves, upload the ones here, or look both ways. */}
+        {idle ? (
+          <Button kind="primary" icon="upload" onClick={backUpAgain} disabled={steamUse.busy !== null} title={t.steamUse.backupTitle}>
+            {t.steamUse.backup}
+          </Button>
+        ) : newerHere ? (
           <Button kind="primary" icon="download" onClick={takeNewer} disabled={game.running || conflict} busyText={g.syncing} title={t.policy.takeTitle}>
             {t.policy.take}
           </Button>
@@ -593,6 +602,7 @@ export function GameDetail({
           <ArtPicker gameKey={game.key} name={game.name} current={game.art} deviceName={overview.deviceName} onApplied={onChanged} />
         </Drawer>
       )}
+      {steamUse.dialog}
       {dialog === "takeover" && (
         <TakeOverDialog
           game={game}

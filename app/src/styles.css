@@ -776,12 +776,29 @@ textarea.input {
   grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
   gap: 22px 18px;
 }
+/* A game's card: its cover and name open it; under them its state, a quick
+   action when there is one, its versions and its playtime. Cards come in one
+   after another (`--i`), once, when they appear. */
 .card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  animation: rise-in var(--dur-3) var(--ease-out) backwards;
+  animation-delay: calc(var(--i, 0) * 18ms);
+}
+.card-open {
+  display: block;
+  width: 100%;
   border: 0;
   background: transparent;
   padding: 0;
+  color: inherit;
   text-align: left;
   cursor: pointer;
+}
+.card-open:focus-visible {
+  outline: none;
 }
 .cover {
   position: relative;
@@ -808,7 +825,7 @@ textarea.input {
 }
 /* The hovered card rises toward the pointer and lights its edge. */
 .card:hover .cover,
-.card:focus-visible .cover {
+.card-open:focus-visible .cover {
   transform: translateY(-4px);
   box-shadow:
     0 0 0 2px rgba(102, 192, 244, 0.75),
@@ -816,15 +833,12 @@ textarea.input {
     0 6px 14px rgba(0, 0, 0, 0.35);
 }
 .card:hover .cover::after,
-.card:focus-visible .cover::after {
+.card-open:focus-visible .cover::after {
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
 }
-.card:active .cover {
+.card-open:active .cover {
   transform: translateY(-1px) scale(0.985);
   transition-duration: var(--dur-1);
-}
-.card:focus-visible {
-  outline: none;
 }
 .card:hover .card-name {
   color: #fff;
@@ -855,27 +869,95 @@ textarea.input {
   height: 10px;
   flex: none;
 }
-.card-meta {
-  padding: 10px 2px 0;
-}
 .card-name {
+  padding: 10px 2px 0;
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   transition: color var(--dur-1) ease;
 }
-.card-sub {
-  margin-top: 6px;
+.card-sub,
+.card-foot {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
+  padding: 0 2px;
+  cursor: pointer;
+}
+.card-sub {
+  margin-top: 5px;
+  min-height: 22px;
+}
+.card-foot {
+  margin-top: 3px;
   min-height: 18px;
 }
 .card-time {
   margin-left: auto;
   font-size: 12px;
+  color: var(--muted);
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+/* A card's quick action (处理 / 取回 / 上传), beside the state it is about. */
+.quick {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  height: 22px;
+  padding: 0 9px 0 7px;
+  border-radius: 11px;
+  border: 1px solid rgba(102, 192, 244, 0.34);
+  background: rgba(102, 192, 244, 0.1);
+  color: var(--info-text);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-1) ease,
+    border-color var(--dur-1) ease,
+    color var(--dur-1) ease,
+    transform var(--dur-2) var(--ease-out);
+}
+.quick:hover:not(:disabled) {
+  background: rgba(102, 192, 244, 0.2);
+  border-color: rgba(102, 192, 244, 0.62);
+  color: #fff;
+}
+.quick:active:not(:disabled) {
+  transform: scale(0.94);
+  transition-duration: var(--dur-1);
+}
+.quick:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.quick-open {
+  border-color: rgba(240, 176, 74, 0.38);
+  background: rgba(240, 176, 74, 0.1);
+  color: var(--warn-text);
+}
+.quick-open:hover:not(:disabled) {
+  background: rgba(240, 176, 74, 0.2);
+  border-color: rgba(240, 176, 74, 0.65);
+}
+.quick .spinner {
+  width: 11px;
+  height: 11px;
+}
+.status-when {
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+.status-dot > svg {
+  flex: none;
+  color: var(--muted);
 }
 .status-dot {
   display: inline-flex;
@@ -911,11 +993,6 @@ textarea.input {
 /* A card's state in words (it waits for the user): cut short when the card is narrow, whole on hover. */
 .card-sub .status-dot {
   min-width: 0;
-  max-width: 72%;
-  flex: none;
-}
-/* The version marks give way first. */
-.card-sub .card-marks {
   flex: 0 1 auto;
 }
 .card-sub .card-time {
@@ -973,26 +1050,46 @@ textarea.input {
 }
 .rule-tag.rule-paused,
 .rule-tag.rule-off,
-.rule-tag.rule-byHand {
+.rule-tag.rule-byHand,
+.rule-tag.rule-none {
   color: var(--muted);
 }
+/* A game's versions, equal marks side by side; the current one (played last) is lit. */
 .card-marks {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   min-width: 0;
   overflow: hidden;
 }
 .card-marks .mark {
   display: inline-flex;
   align-items: center;
-  font-size: 11px;
+  flex: none;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 9px;
+  background: rgba(125, 143, 163, 0.12);
   color: var(--text-2);
+  font-size: 11px;
+  font-weight: 600;
   white-space: nowrap;
+  transition:
+    background-color var(--dur-2) ease,
+    box-shadow var(--dur-2) ease,
+    color var(--dur-2) ease;
+}
+.card-marks .mark:has(img) {
+  padding: 0 3px;
+}
+.card-marks .mark.current {
+  background: rgba(102, 192, 244, 0.16);
+  box-shadow: inset 0 0 0 1px rgba(102, 192, 244, 0.55);
+  color: #fff;
 }
 .card-marks .mark.off {
   filter: grayscale(1);
-  opacity: 0.45;
+  opacity: 0.5;
 }
 .table {
   display: flex;
@@ -1004,7 +1101,7 @@ textarea.input {
 }
 .tr {
   display: grid;
-  grid-template-columns: minmax(200px, 2.4fr) minmax(100px, 0.9fr) 84px minmax(130px, 1.4fr) 84px 108px;
+  grid-template-columns: minmax(200px, 2.2fr) minmax(120px, 1fr) 84px minmax(130px, 1.3fr) 84px 108px 76px;
   align-items: center;
   gap: 12px;
   height: 56px;
@@ -1094,7 +1191,7 @@ textarea.input {
 /* A narrow window: the save size and playtime columns step aside. */
 @media (max-width: 1180px) {
   .tr {
-    grid-template-columns: minmax(180px, 2fr) minmax(100px, 1fr) minmax(120px, 1.2fr) 108px;
+    grid-template-columns: minmax(180px, 2fr) minmax(100px, 1fr) minmax(120px, 1.2fr) 108px 76px;
   }
   .tr .col-local,
   .tr .col-time {
@@ -1123,6 +1220,178 @@ textarea.input {
 .card.missing .card-name,
 .tr.missing .cell-game b {
   color: var(--muted);
+}
+/* Steam games set to 「不备份」: on this PC, but nothing of them is kept; quieter than the rest. */
+.card.idle .cover img,
+.card.idle .cover-fallback,
+.tr.idle .cell-game img,
+.tr.idle .icon-fallback {
+  filter: saturate(0.25);
+  opacity: 0.6;
+}
+.card.idle:hover .cover img,
+.card.idle:hover .cover-fallback {
+  filter: saturate(0.6);
+  opacity: 0.85;
+}
+.card.idle .card-name,
+.tr.idle .cell-game b {
+  color: var(--text-2);
+}
+.card.idle:hover .card-name {
+  color: var(--text);
+}
+/* The list's rows come in quickly, one after another, once. */
+.library .table > .tr:not(.th) {
+  animation: fade-in var(--dur-3) ease backwards;
+  animation-delay: calc(var(--i, 0) * 12ms);
+}
+.cell-sub .card-marks {
+  flex: 0 1 auto;
+}
+.cell-quick {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* Library: the overview — what needs you, how the games are kept, the cloud.
+   Each figure is also a filter. --------------------------------------------- */
+/* Tracks stay put (auto-fill): a figure that comes in later (the cloud's use) moves nothing. */
+.lib-overview {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
+  gap: 12px;
+  margin: 0 0 20px;
+}
+.lib-tile {
+  --tone: var(--muted);
+  --tone-soft: rgba(125, 143, 163, 0.14);
+  --tone-line: rgba(125, 143, 163, 0.5);
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  min-height: 66px;
+  padding: 11px 14px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--line);
+  background: var(--surface-1);
+  box-shadow: var(--edge), var(--shadow-1);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+  animation: rise-in var(--dur-4) var(--ease-out) backwards;
+  animation-delay: calc(var(--i, 0) * 40ms + 40ms);
+  transition:
+    transform var(--dur-2) var(--ease-out),
+    box-shadow var(--dur-2) ease,
+    border-color var(--dur-1) ease,
+    background-color var(--dur-1) ease;
+}
+.tile-ok {
+  --tone: var(--ok);
+  --tone-soft: rgba(94, 194, 106, 0.14);
+  --tone-line: rgba(94, 194, 106, 0.55);
+}
+.tile-info {
+  --tone: var(--info);
+  --tone-soft: rgba(102, 192, 244, 0.14);
+  --tone-line: rgba(102, 192, 244, 0.55);
+}
+.tile-warn {
+  --tone: var(--warn);
+  --tone-soft: rgba(240, 176, 74, 0.15);
+  --tone-line: rgba(240, 176, 74, 0.6);
+}
+/* Muted figures (不备份, only in the cloud) still light up clearly when picked. */
+.tile-muted.on {
+  --tone: var(--text-2);
+  --tone-line: rgba(169, 184, 199, 0.55);
+}
+.tile-accent {
+  --tone: var(--accent);
+  --tone-soft: rgba(102, 192, 244, 0.12);
+  --tone-line: rgba(102, 192, 244, 0.5);
+}
+.lib-tile:disabled {
+  cursor: default;
+}
+.lib-tile:hover:not(:disabled) {
+  transform: translateY(-2px);
+  border-color: var(--line-strong);
+  box-shadow: var(--edge), var(--shadow-2);
+}
+.lib-tile:active:not(:disabled) {
+  transform: scale(0.98);
+  transition-duration: var(--dur-1);
+}
+.lib-tile-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  color: var(--tone);
+  background: var(--tone-soft);
+  box-shadow: inset 0 0 0 1px var(--tone-soft);
+  transition: transform var(--dur-3) var(--ease-spring);
+}
+.lib-tile:hover:not(:disabled) .lib-tile-icon {
+  transform: scale(1.06);
+}
+.lib-tile-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  flex: 1;
+  min-width: 0;
+}
+.lib-tile-text b {
+  font-size: var(--fs-big);
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.lib-tile-text > span {
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: var(--fs-small);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.lib-tile-text .progress-bar {
+  height: 4px;
+  margin-top: 6px;
+}
+/* Something waits for the user: its count in the state's colour. */
+.tile-warn b {
+  color: var(--warn-text);
+}
+/* The figure filtering the library: lit in its colour, with a line that grows under it. */
+.lib-tile.on {
+  border-color: var(--tone-line);
+  background: linear-gradient(180deg, var(--tone-soft), transparent 140%), var(--surface-1);
+}
+.lib-tile::after {
+  content: "";
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  bottom: 0;
+  height: 2px;
+  border-radius: 2px 2px 0 0;
+  background: var(--tone);
+  box-shadow: 0 0 10px var(--tone-line);
+  transform: scaleX(0);
+  transition: transform var(--dur-3) var(--ease-out);
+}
+.lib-tile.on::after {
+  transform: scaleX(1);
 }
 .lib-archived {
   display: inline-flex;
@@ -1359,7 +1628,8 @@ textarea.input {
 }
 .hero-rule.rule-paused,
 .hero-rule.rule-off,
-.hero-rule.rule-byHand {
+.hero-rule.rule-byHand,
+.hero-rule.rule-none {
   color: var(--text-2);
 }
 .logo {
@@ -3110,6 +3380,10 @@ button.member:hover {
   color: var(--muted);
 }
 /* A version installed here that isn't in the library yet: click to add it. */
+/* On a game's page: the version of the game played last, when it is another one. */
+.chip.chip-current:not(.on) {
+  box-shadow: inset 0 0 0 1px rgba(102, 192, 244, 0.5);
+}
 .chip.chip-add {
   border-style: dashed;
   background: transparent;

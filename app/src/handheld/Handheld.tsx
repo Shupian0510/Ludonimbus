@@ -18,6 +18,7 @@ import { Badge, Icon, Spinner, useUi } from "../components/ui";
 import { bytes, dateTime, duration, outcomeText, statusInfo } from "../format";
 import { currentLang, msg, useT } from "../i18n";
 import { sceneIs } from "../scene";
+import { notBackedUp } from "../syncRule";
 import { type Button, focusFirst, Glyph, Hints, NavRoot, useButtons } from "./nav";
 
 type Screen = { name: "library" } | { name: "game"; key: string } | { name: "settings" };
@@ -123,7 +124,9 @@ function Library({
     const g = c.main.game;
     const status = g?.running
       ? { tone: "info" as const, label: t.library.running }
-      : g?.lastCheck
+      : g && notBackedUp(g)
+        ? { tone: "muted" as const, label: t.library.idle }
+        : g?.lastCheck
         ? statusInfo(g.lastCheck.status)
         : g
           ? { tone: "muted" as const, label: t.library.notChecked }

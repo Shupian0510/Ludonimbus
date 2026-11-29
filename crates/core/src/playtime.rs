@@ -632,6 +632,12 @@ pub fn summary(cfg: &AppConfig, key: &str) -> Summary {
     Games::load(cfg).summary(cfg, key)
 }
 
+/// The other installs' logs of the game `key` this device keeps a copy of,
+/// each with the key of the install it is from ([`crate::lastplayed`]).
+pub fn other_logs(key: &str) -> Vec<(String, DeviceLog)> {
+    cached_remotes(key).into_iter().map(|r| (r.install, r.log)).collect()
+}
+
 // ---------------------------------------------------------------------------
 // Cloud
 

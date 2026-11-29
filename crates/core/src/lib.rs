@@ -12,6 +12,7 @@
 //! - [`sync`]     Steam-Cloud-like sync decisions and conflict handling
 //! - [`playtime`] play sessions per device, totals over all versions and devices
 //! - [`playclock`] play time that platforms and emulators count themselves
+//! - [`lastplayed`] when each version of a game was last played, which is current
 //! - [`screenshots`] Steam screenshots of linked shortcuts in the cloud
 //! - [`steam`]    Steam install, accounts, non-Steam shortcuts, artwork
 //! - [`steamcloud`] games installed through Steam: backup only, taking over
@@ -52,6 +53,7 @@ pub mod handheld;
 pub mod i18n;
 pub mod installs;
 pub mod join;
+pub mod lastplayed;
 pub mod localapi;
 pub mod localart;
 pub mod lockfile;
