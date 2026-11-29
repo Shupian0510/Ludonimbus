@@ -5,6 +5,7 @@ import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import type {
   AccountInfo,
   AdapterInfo,
+  ArtChoice,
   ArtView,
   CloudConfig,
   CloudGame,
@@ -67,6 +68,8 @@ import type {
 export type {
   AccountInfo,
   AdapterInfo,
+  ArtBy,
+  ArtChoice,
   BaiduDeviceCode,
   CloudConfig,
   CloudGame,
@@ -261,10 +264,12 @@ export const api = {
   addInstall: (id: string) => invoke<string>("add_install", { id }),
   linkGames: (keys: string[]) => invoke<void>("link_games", { keys }),
   unlinkGame: (key: string) => invoke<void>("unlink_game", { key }),
-  transferPlan: (source: string, id: string, target: string, base: string | null) =>
-    invoke<TransferPlan>("transfer_plan", { source, id, target, base }),
-  transferApply: (source: string, id: string, target: string, base: string | null) =>
-    invoke<Outcome>("transfer_apply", { source, id, target, base }),
+  /** The save migration screen: where each file goes and why, what stays, what stops it now. */
+  migrationPlan: (request: MigrationRequest) => invoke<TransferPlan>("migration_plan", { request }),
+  /** What stops it of what can change while the screen is open (a game or the Xbox app running, a sync). */
+  migrationBlockers: (request: MigrationRequest) => invoke<MigrationBlocker[]>("migration_blockers", { request }),
+  /** Checked again, then written (the target's saves kept first); a failure is in the report. */
+  migrationRun: (request: MigrationRequest) => invoke<MigrationReport>("migration_run", { request }),
   requestInstall: (key: string) => invoke<void>("game_backup_request_install", { key }),
   launchMode: () => invoke<LaunchInfo>("launch_mode"),
   promptAnswer: (choice: string | null) => invoke<void>("prompt_answer", { choice }),
@@ -389,6 +394,10 @@ export const api = {
   artSetFile: (key: string, kind: ArtKind, path: string, steam: boolean) => invoke<SteamArtOutcome>("art_set_file", { key, kind, path, steam }),
   artSteamState: (key: string) => invoke<SteamArtState>("art_steam_state", { key }),
   artSteamRestore: (key: string, kind: ArtKind) => invoke<SteamArtOutcome>("art_steam_restore", { key, kind }),
+  /** Who chose each kind of a game's artwork (one entry per kind). */
+  artChoices: (key: string) => invoke<ArtChoice[]>("art_choices", { key }),
+  /** Back to automatic for one kind, on every device. */
+  artAuto: (key: string, kind: ArtKind) => invoke<SteamArtOutcome>("art_auto", { key, kind }),
   pickImage: () => invoke<string | null>("pick_image"),
   steamAddGame: (key: string, account: string, closeSteam: boolean) =>
     invoke<number>("steam_add_game", { key, account, closeSteam }),
@@ -417,6 +426,8 @@ export const api = {
 
 export type { ShareOffer, UploadResult } from "./bindings";
 import type { ShareOffer, UploadResult } from "./bindings";
+export type { MatchBy, MigrationBlocker, MigrationLeft, MigrationReport, MigrationRequest, TransferItem } from "./bindings";
+import type { MigrationBlocker, MigrationReport, MigrationRequest } from "./bindings";
 
 export function errorText(e: unknown): string {
   if (typeof e === "string") return e;

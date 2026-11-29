@@ -4,7 +4,7 @@ import { bytes } from "../format";
 import { msg, useT } from "../i18n";
 import { pcgwSaves } from "../links";
 import { Pill, Stat, When } from "./kit";
-import { Badge, Button, Hint, Icon, PathField, Spinner, useUi } from "./ui";
+import { Alert, Badge, Button, Hint, Icon, PathField, Spinner, useUi } from "./ui";
 
 /** A few of the files a folder holds, as names. */
 function Samples({ names }: { names: string[] }) {
@@ -265,13 +265,20 @@ export function SaveFinder({
         {loading && <Spinner />}
         {nothing && <p className="muted small">{f.none}</p>}
         {watching && (
-          <div className="banner banner-info">
-            <span className="spinner" />
-            <span>{f.watching}</span>
-            <Button small kind="primary" icon="check" onClick={stopWatch}>
-              {f.done}
-            </Button>
-          </div>
+          <Alert
+            tone="info"
+            icon={null}
+            action={
+              <Button small kind="primary" icon="check" onClick={stopWatch}>
+                {f.done}
+              </Button>
+            }
+          >
+            <span className="alert-working">
+              <span className="spinner" />
+              {f.watching}
+            </span>
+          </Alert>
         )}
         <div className="row">
           <input className="input" value={query} placeholder={f.searchPlaceholder} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key === "Enter" && search()} />

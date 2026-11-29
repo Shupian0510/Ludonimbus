@@ -156,7 +156,8 @@ Decky 面板不再每 5 秒问一次状态，而是等 `GET /v1/changes`：服�
 - **经插件**：插件 `caps` 里有 `artwork`（Steam 有 `SetCustomArtworkForApp` 和 `ClearCustomArtworkForApp`）时，Ludonimbus 排一个 `artwork` 请求（`asset` 是 Steam 的 `ELibraryAssetType`：0 竖版封面 Capsule、1 Hero、2 Logo、3 横版封面 Header），插件用 `art/{id}` 取图片，调 `SteamClient.Apps.SetCustomArtworkForApp(appid, base64, "png" | "jpg", asset)`，Steam 马上显示并自己写文件；WebP 等别的格式插件先在画布里转成 PNG。恢复成 Steam 没有自定义图片时是 `clearArtwork`（`ClearCustomArtworkForApp(appid, asset)`）。`shortcutIcon`（Steam 有 `SetShortcutIcon`）：Ludonimbus 先把图标写进 grid 文件夹，插件调 `SetShortcutIcon(appid, path)`。回答不带报告。插件没连上、旧插件（`caps` 里没有这些，永远拿不到这类请求）、插件失败、图片超过 6 MiB 时，改写文件。
 - **没有插件时**：Steam 关着就写文件（图标同时改 `shortcuts.vdf`）；Steam 开着也写文件，应用里提示一行「Steam 重启后显示」；图标只有在快捷方式已经指向同名文件时才换文件，否则什么都不改，提示「Steam 开着时换不了快捷方式的图标」。Flatpak 版看不到 Steam 在不在运行，按开着处理。
 - **保留原来的**：替换前，grid 里那张图如果不是 Ludonimbus 给的，先复制到数据文件夹的 `steam-art/<账号>/<id>/`，`kept.json` 记下每种图 Ludonimbus 给过 Steam 的图片（哈希）和保留的原图（没有原图时为空，恢复时就清掉 Ludonimbus 的）；图标还记下原来的 `icon`。之后在 Steam 里又换过的，下次替换前保留的就是那一张。「恢复 Steam 原来的」只在 Steam 现在显示的还是 Ludonimbus 给的那张时出现，放回原图（同样先经插件，否则写文件）并忘掉记录；Ludonimbus 自己的图片不动。「加入 Steam」创建的快捷方式没有原图，不提供恢复。从 Steam 删除快捷方式时一起删掉记录。
-- **应用里显示哪张**：Steam 里的游戏（快捷方式或 Steam 安装的游戏）在 Steam 的自定义图片和 Ludonimbus 里选的之间显示较新的一张（一样新时用 Steam 的），所以关掉「同时用在 Steam 里」换的图片在应用里照样看得到，在 Steam 里换的也看得到（`artsync::shown`）。
+- **应用里显示哪张**：Steam 里的游戏（快捷方式或 Steam 安装的游戏）在 Steam 的自定义图片和你在 Ludonimbus 里选的之间显示较新的一张（一样新时用 Steam 的），所以关掉「同时用在 Steam 里」换的图片在应用里照样看得到，在 Steam 里换的也看得到；都没有时 Steam 安装的游戏显示 Steam 自己的图片（游戏库缓存），再没有才是自动配的（`artsync::shown`）。
+- **别的设备上选的**：你在别的设备上选的图片（或在那台设备的 Steam 里换的），这台设备同步时取回来，也用到这里的 Steam 里，路子和上面一样；「改回自动」时放回 Steam 原来的。在这里的 Steam 里换的图片也算你选的，会传到别的设备（docs/plan-v2.md 第 3.6 节「封面跟着你走」）。
 
 ## Decky 插件（游戏模式）
 

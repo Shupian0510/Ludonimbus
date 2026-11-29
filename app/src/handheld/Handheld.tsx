@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, errorText, HandheldInfo, HandheldMode, Overview, PlatformMark as Mark, SaveSource, SaveSources, seenOf, SnapshotList, SnapshotSummary, StatusReport, TransferPlan } from "../api";
 import { cardsOf, type Card } from "../components/Library";
+import { blockerText } from "../components/Migrate";
 import { familyOf, variantLabel } from "../components/SaveLibrary";
 import { arrange, syncedOf } from "../components/Saves";
 import { versionOf } from "../components/SaveSources";
@@ -755,17 +756,20 @@ function Apply({
   const targets = overview.games.filter((g) => g.key !== source).sort((a, b) => Number(family.includes(b.key)) - Number(family.includes(a.key)));
   const tg = overview.games.find((g) => g.key === target);
 
+  const request = (key: string) => ({ from: { key: source, snapshot: snapshot.id }, target: key, base: null, picks: [] });
   useEffect(() => {
     if (!target) return;
     setPlan(null);
     setError(null);
-    api.transferPlan(source, snapshot.id, target, null).then(setPlan, (e) => setError(errorText(e)));
+    api.migrationPlan(request(target)).then(setPlan, (e) => setError(errorText(e)));
   }, [source, snapshot.id, target]);
 
   const apply = async () => {
     if (!tg) return;
     try {
-      const o = await api.transferApply(source, snapshot.id, tg.key, null);
+      const r = await api.migrationRun(request(tg.key));
+      if (r.failed || !r.outcome) return ui.toast(r.failed?.reason ?? msg().migration.blocker.nothing, "bad");
+      const o = r.outcome;
       ui.toast(o.kind === "uploaded" ? msg().handheld.applyDone(tg.name) : outcomeText(o, tg.name));
       await onDone(tg.key);
     } catch (e) {
@@ -788,7 +792,7 @@ function Apply({
     );
   }
 
-  const blocked = !plan || plan.needsFolder || plan.items.length === 0;
+  const blocked = !plan || plan.blockers.length > 0;
   return (
     <Dialog
       title={s.applyTitle(sourceName)}
@@ -807,9 +811,14 @@ function Apply({
         <>
           <p className="muted">{plan.same ? s.modeSame : plan.toXbox ? s.modeToXbox : plan.fromXbox ? s.modeFromXbox(plan.xboxRule) : s.modeFiles}</p>
           {plan.toXbox && <p className="hh-warn">{s.xboxSteps}</p>}
-          {plan.needsFolder ? <p className="hh-warn">{s.needsFolder(tg.name)}</p> : <p className="muted">{s.matched(plan.matched, plan.items.length)}</p>}
+          {plan.blockers.map((b) => (
+            <p key={b.kind} className="hh-warn">
+              {blockerText(b)}
+            </p>
+          ))}
+          {!plan.needsFolder && <p className="muted">{s.matched(plan.matched, plan.items.length)}</p>}
           {!plan.same && !plan.needsFolder && plan.matched === 0 && plan.items.length > 0 && <p className="hh-warn">{s.noneMatched}</p>}
-          {plan.unmatched.length > 0 && <p className="hh-warn">{s.unmatched(plan.unmatched.length)}</p>}
+          {plan.left.length > 0 && <p className="hh-warn">{t.migration.leftToggle(plan.left.length)}</p>}
           <p className="muted small">{s.safe}</p>
         </>
       )}

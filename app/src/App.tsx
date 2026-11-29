@@ -10,7 +10,7 @@ import { GameDetail } from "./components/GameDetail";
 import { Library } from "./components/Library";
 import { SettingsPage } from "./components/Settings";
 import { DeviceChip, learnDeviceKinds } from "./components/kit";
-import { Icon, Spinner, useUi } from "./components/ui";
+import { Alert, Icon, Spinner, useUi } from "./components/ui";
 import { UpdateDialog } from "./components/Update";
 import { outcomeText } from "./format";
 import { msg, useT } from "./i18n";
@@ -326,9 +326,9 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
 
       <main className="main">
         {loadError && (
-          <div className="banner banner-bad">
-            <Icon name="warn" /> {t.app.loadFailed(loadError)}
-          </div>
+          <Alert tone="bad" className="app-error">
+            {t.app.loadFailed(loadError)}
+          </Alert>
         )}
         {!overview && !loadError && (
           <div className="center">

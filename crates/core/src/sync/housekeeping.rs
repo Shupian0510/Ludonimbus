@@ -39,15 +39,28 @@ pub(super) fn best_effort_housekeeping(ctx: &Ctx, cloud: &Cloud, game: &GameEntr
     if let Err(e) = crate::playtime::sync(cloud.files(), &ctx.cfg, &at) {
         logger::log("sync", format!("{}: playtime sync failed: {e:#}", game.key));
     }
-    // Artwork: send what this device shows, fetch what it has none of.
-    if let Err(e) = crate::artsync::push(cloud.files(), &ctx.cfg, &at, game) {
+    artwork(ctx, cloud, &at, game);
+}
+
+/// Artwork: an image set in Steam itself is the user's choice; send the
+/// choices that changed here, fetch the other devices' (every few hours, or
+/// when a kind is missing), and put the user's choices into Steam.
+fn artwork(ctx: &Ctx, cloud: &Cloud, at: &cloud::gamedata::Folders, game: &GameEntry) {
+    use crate::artsync;
+    artsync::adopt_from_steam(&ctx.cfg, game);
+    if let Err(e) = artsync::push(cloud.files(), at) {
         logger::log("sync", format!("{}: artwork upload failed: {e:#}", game.key));
     }
-    if crate::artsync::KINDS.iter().any(|k| crate::artsync::shown(&ctx.cfg, game, k).is_none()) {
-        if let Err(e) = crate::artsync::pull(cloud.files(), &ctx.cfg, &at, Some(game)) {
-            logger::log("sync", format!("{}: artwork download failed: {e:#}", game.key));
+    let due = state::game(&game.key).art_checked_at.is_none_or(|t| Utc::now() - t > Duration::hours(artsync::CHECK_HOURS));
+    if due || artsync::KINDS.iter().any(|k| artsync::shown(&ctx.cfg, game, k).is_none()) {
+        match artsync::pull(cloud.files(), at) {
+            Ok(_) => {
+                let _ = state::update_game(&game.key, |s| s.art_checked_at = Some(Utc::now()));
+            }
+            Err(e) => logger::log("sync", format!("{}: artwork download failed: {e:#}", game.key)),
         }
     }
+    artsync::to_steam(&ctx.cfg, game, &crate::steamart::Live);
 }
 
 /// What each device synced last on the line in `dir`, this device included,

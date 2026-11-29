@@ -78,3 +78,49 @@
 - { name: "Clair Obscur: Expedition 33", package: KeplerInteractive.Expedition33_ymj30pw7xe604, handler: coral-island }
 - { name: "Cricket 24", package: BigbenInteractiveSA.Cricket24Win10_tqjv3vrxr8ppw, handler: cricket-24 }
 # One Lonely Outpost packs its saves into gzip-compressed JSON: not supported yet.
+
+# The games below are ported from games.json of XgpSaveTools
+# (https://github.com/brodrigz/XgpSaveTools): the ones it names the way the
+# handlers above do. Under its licence:
+#
+#   MIT License
+#
+#   Copyright (c) 2026 Bruno Rodrigues
+#
+#   Permission is hereby granted, free of charge, to any person obtaining a copy
+#   of this software and associated documentation files (the "Software"), to deal
+#   in the Software without restriction, including without limitation the rights
+#   to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+#   copies of the Software, and to permit persons to whom the Software is
+#   furnished to do so, subject to the following conditions:
+#
+#   The above copyright notice and this permission notice shall be included in all
+#   copies or substantial portions of the Software.
+#
+#   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+#   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+#   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+#   AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+#   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+#   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+#   SOFTWARE.
+
+- { name: "Indiana Jones and the Great Circle", package: BethesdaSoftworks.ProjectRelic_3275kfvn8vcwc, handler: 1c1f, suffix: .sav }
+- { name: "Lords of the Fallen", package: CIGamesS.A.LordsoftheFallen-PC_9609msxhzdsvj, handler: 1c1f, suffix: .sav }
+- { name: "Railroads Online", package: astragonSoftwareGmbH.RailroadsOnline_gq6wh0enzmg8j, handler: 1c1f }
+- { name: "Yakuza Kiwami", package: SEGAofAmericaInc.YakuzaKiwamiPC_s751p9cej88mt, handler: 1c1f }
+- { name: "Solarpunk", package: rokapublish.Solarpunk_6q4vfhsywtz4j, handler: 1c1f, suffix: .sav }
+- { name: "TCG Card Shop Simulator", package: OPNEONGAMES.TCGCardShopSimulator_19j6by82ahhzr, handler: 1c1f, suffix: .json }
+- { name: "Rematch", package: SLOCLAP.ProjectRuntime_cse8z5zpmcvkt, handler: 1c1f, suffix: .sav }
+- { name: "Chants of Sennaar", package: FocusHomeInteractiveSA.ChantsofSennaar-Windows_4hny5m903y3g0, handler: 1cnf }
+- { name: "Avowed", package: Microsoft.Avowed_8wekyb3d8bbwe, handler: 1cnf, suffix: .sav }
+- { name: "Citizen Sleeper 2: Starward Vector", package: SurpriseAttackPtyLtd.CitizenSleeper2StarwardVector_8k24hnfn3vvj0, handler: 1cnf }
+- { name: "Crime Scene Cleaner", package: 5901F20F.CrimeSceneCleaner_t06nbjdc8fw86, handler: 1cnf }
+- { name: "SnowRunner", package: FocusHomeInteractiveSA.SnowRunnerWindows10_4hny5m903y3g0, handler: 1cnf, suffix: .cfg }
+- { name: "Dungeons of Hinterberg", package: CurveDigital.DungeonsOfHinterberg_1ezqdnbhnc70m, handler: 1cnf-folder }
+- { name: "Kingdom Come: Deliverance II", package: DeepSilver.77536C3FE941_hmv7qcest37me, handler: 1cnf-folder }
+- { name: "Phoenix Point", package: SnapshotGames.PhoenixPoint_xxvrk32m0sthm, handler: 1cnf-folder }
+- { name: "The Outer Worlds 2", package: Microsoft.OE-Arkansas_8wekyb3d8bbwe, handler: 1cnf-folder }
+- { name: "The Lamplighters League", package: ParadoxInteractive.ProjectWiseguy-PC_zfnrdv2de78ny, handler: 1cnf-folder }
+- { name: "Quantum Break", package: Microsoft.QuantumBreak_8wekyb3d8bbwe, handler: 1cnf-folder }
+- { name: "Blue Prince", package: RawFury.BluePrince_9s0pnehqffj7t, handler: coral-island }

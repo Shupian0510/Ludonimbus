@@ -11,7 +11,7 @@ import { dateTime } from "../format";
 import { useT } from "../i18n";
 import { useWindowVisible } from "../useWindowVisible";
 import { DeviceChip, Stat, When } from "./kit";
-import { Badge, Button, Hint, Icon, Toggle, useUi } from "./ui";
+import { Alert, Badge, Button, Hint, Icon, Toggle, useUi } from "./ui";
 
 export function NxPanel() {
   const t = useT();
@@ -59,7 +59,7 @@ export function NxPanel() {
       </label>
       {st?.enabled && (
         <>
-          {st.error && <div className="banner banner-warn">{st.error}</div>}
+          {st.error && <Alert tone="warn">{st.error}</Alert>}
           <label>
             <span>
               {n.address} <Hint text={n.firewall} />

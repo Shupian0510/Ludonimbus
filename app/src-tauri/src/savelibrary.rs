@@ -1,18 +1,17 @@
 //! Commands for the save library (docs/plan-phase5.md §5): games only the
 //! cloud has, versions installed here that aren't in the library yet,
-//! linking versions of one game, and applying saves from one version to
-//! another.
+//! linking versions of one game, and moving saves from one version to
+//! another (the save migration screen).
 
 use crate::commands::{blocking, cloud_only_views, CloudOnlyView, CmdResult};
 use crate::{busy, watcher};
 use anyhow::bail;
 use ludonimbus_core::cloud::gamedata::Folders;
 use ludonimbus_core::gamebackup::{self, remote};
-use ludonimbus_core::sync::{Ctx, Outcome};
-use ludonimbus_core::{artsync, config, installs, logger, logos, playtime, process, savelib, tr, transfer};
+use ludonimbus_core::sync::Ctx;
+use ludonimbus_core::{artsync, config, elsewhere, installs, logger, logos, playtime, process, savelib, transfer};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
 use ts_rs::TS;
 
 #[derive(Serialize, TS)]
@@ -39,7 +38,7 @@ pub async fn refresh_cloud_library() -> CmdResult<CloudLibrary> {
                     let cloud = ctx.cloud()?;
                     for cg in list.games.iter().filter(|c| ctx.cfg.game(&c.key).is_none()) {
                         if ludonimbus_core::localart::file(&cg.key, "cover").is_none() {
-                            let result = Folders::of(cloud, &cg.key).and_then(|at| artsync::pull(cloud.files(), &ctx.cfg, &at, None));
+                            let result = Folders::of(cloud, &cg.key).and_then(|at| artsync::pull(cloud.files(), &at));
                             if let Err(e) = result {
                                 logger::log("app", format!("{}: artwork download failed: {e:#}", cg.key));
                             }
@@ -93,7 +92,7 @@ pub async fn cloud_game_info(key: String) -> CmdResult<CloudGameInfo> {
         // only the cloud has).
         let at = Folders::of(cloud, &key).unwrap_or_else(|_| Folders::of_key(&key));
         let playtime = playtime::sync(store, &ctx.cfg, &at).unwrap_or_else(|_| playtime::summary(&ctx.cfg, &key));
-        let _ = artsync::pull(store, &ctx.cfg, &at, None);
+        let _ = artsync::pull(store, &at);
         let game_backup = gamebackup::open(&ctx.cfg).and_then(|p| remote::list_versions(p.files(), &key)).ok().and_then(|v| {
             let n = v.len();
             v.into_iter().last().map(|s| GameBackupView { versions: n, size: s.total_size, created_at: s.created_at, device_name: s.device_name })
@@ -172,36 +171,60 @@ pub async fn other_installs(key: Option<String>) -> CmdResult<Vec<InstallView>> 
 pub async fn add_install(id: String) -> CmdResult<String> {
     blocking(move || {
         let g = installs::add(&config::load()?, &id)?;
+        crate::autoart::kick();
         Ok(crate::commands::adopt_cloud_key(g.key))
     })
     .await
 }
 
-fn base_of(base: Option<String>) -> Option<PathBuf> {
-    base.map(|b| PathBuf::from(b.trim())).filter(|b| !b.as_os_str().is_empty())
+/// What the migration screen checks: the programs running on this PC, the
+/// launch wrapper, and this app's syncs (unless the caller holds the
+/// target's itself).
+struct AppProbe {
+    count_busy: bool,
 }
 
-/// What applying save version `id` of `source` to `target` would do.
-#[tauri::command]
-pub async fn transfer_plan(source: String, id: String, target: String, base: Option<String>) -> CmdResult<transfer::Plan> {
-    blocking(move || transfer::plan(&Ctx::load()?, &source, &id, &target, base_of(base).as_deref())).await
+impl transfer::Probe for AppProbe {
+    fn processes(&self) -> Vec<String> {
+        process::process_names()
+    }
+    fn wrapper(&self, key: &str) -> bool {
+        watcher::runner_active(key)
+    }
+    fn busy(&self, key: &str) -> bool {
+        self.count_busy && busy::is_busy(key)
+    }
 }
 
-/// Apply save version `id` of `source` to `target`: a game on this PC, or a
-/// Switch version only in the cloud (see `transfer`).
+/// What moving the saves `request` names would do: where each file goes and
+/// why, what stays behind, what stops it now (docs/plan-migration.md).
 #[tauri::command]
-pub async fn transfer_apply(source: String, id: String, target: String, base: Option<String>) -> CmdResult<Outcome> {
+pub async fn migration_plan(request: transfer::Request) -> CmdResult<transfer::Plan> {
+    blocking(move || transfer::plan(&Ctx::load()?, &request, &AppProbe { count_busy: true })).await
+}
+
+/// What stops the migration now, of what can change while the screen is
+/// open (a game or the Xbox app running, a sync): checked every few seconds.
+#[tauri::command]
+pub async fn migration_blockers(request: transfer::Request) -> CmdResult<Vec<transfer::Blocker>> {
+    blocking(move || Ok(transfer::blockers(&config::load()?, &request, &AppProbe { count_busy: true }))).await
+}
+
+/// Move the saves: checked again, then written (the target's saves kept in
+/// the cloud first). A failure is in the report, with its reason.
+#[tauri::command]
+pub async fn migration_run(request: transfer::Request) -> CmdResult<transfer::Report> {
     blocking(move || {
         let ctx = Ctx::load()?;
-        if let Some(g) = ctx.cfg.game(&target) {
-            if watcher::runner_active(&target) || process::is_running(&watcher::watch_names(g)) {
-                bail!(tr!("「{}」正在运行，请先退出游戏", "\"{}\" is running. Quit it first", g.name));
-            }
-        }
-        let Some(_busy) = busy::begin(&target) else {
-            bail!(tr!("正在同步，请稍候", "Syncing; please wait"));
+        let Some(_busy) = busy::begin(&request.target) else {
+            let name = ctx.cfg.game(&request.target).map(elsewhere::version_name).unwrap_or_default();
+            bail!(transfer::Blocker::Syncing { name }.text());
         };
-        transfer::apply(&ctx, &source, &id, &target, base_of(base).as_deref())
+        let report = transfer::run(&ctx, &request, &AppProbe { count_busy: false });
+        if let Some(f) = &report.failed {
+            logger::log("app", format!("{}: moving saves from {} failed: {}", request.target, request.from.key, f.reason));
+        }
+        Ok(report)
     })
     .await
 }

@@ -3,6 +3,7 @@
 mod achievements;
 mod agent;
 mod art;
+mod autoart;
 mod autostart;
 #[cfg(test)]
 mod bindings;
@@ -62,6 +63,17 @@ pub fn show_main<R: Runtime>(app: &AppHandle<R>) {
 static NO_TRAY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn main() {
+    // DroidDeck's x86 runtime can lack the OpenGL ES library that WebKit
+    // loads for accelerated compositing. Set the fallback before GTK starts.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    if std::env::var_os("FEX_APP_CONFIG_LOCATION").is_some_and(|path| std::path::Path::new(&path).ends_with("droiddeck-fex/config")) {
+        for name in ["WEBKIT_DISABLE_DMABUF_RENDERER", "WEBKIT_DISABLE_COMPOSITING_MODE"] {
+            if std::env::var_os(name).is_none() {
+                std::env::set_var(name, "1");
+            }
+        }
+    }
+
     // Inside the Flatpak: the user's folders, where the launch wrapper and
     // the Decky plugin find Ludonimbus's data (core::paths).
     ludonimbus_core::paths::use_host_folders();
@@ -150,6 +162,8 @@ fn main() {
             autostart::apply_at_start();
             watcher::spawn(app.handle().clone());
             agent::spawn(app.handle().clone());
+            // Artwork for games added without it (autoart.rs).
+            autoart::init(app.handle().clone());
             // The Switch client's LAN connection, when turned on.
             nx::spawn();
             achievements::spawn(app.handle().clone());
@@ -325,6 +339,8 @@ fn main() {
             library::art_set_file,
             library::art_steam_state,
             library::art_steam_restore,
+            library::art_choices,
+            library::art_auto,
             library::pick_image,
             library::steam_add_game,
             library::steam_add_games,
@@ -353,8 +369,9 @@ fn main() {
             savelibrary::add_install,
             savelibrary::link_games,
             savelibrary::unlink_game,
-            savelibrary::transfer_plan,
-            savelibrary::transfer_apply,
+            savelibrary::migration_plan,
+            savelibrary::migration_blockers,
+            savelibrary::migration_run,
             handheld::launch_mode,
             handheld::prompt_answer,
             handheld::prompt_shown,

@@ -17,6 +17,8 @@
 //! - [`steamcloud`] games installed through Steam: backup only, taking over
 //!   from Steam Cloud and handing back
 //! - [`steamlibcache`] the images Steam keeps of an account's games
+//! - [`artsync`] artwork in the cloud: the user's choices follow them
+//! - [`autoart`] artwork picked automatically for games that have none
 //! - [`stores`]   game platforms (EA app, Ubisoft Connect, Rockstar, Amazon,
 //!   Battle.net, Heroic) and the games they installed
 //! - [`millennium`] Millennium install and the Ludonimbus Steam plugin
@@ -32,6 +34,7 @@
 pub mod achievements;
 pub mod adapters;
 pub mod artsync;
+pub mod autoart;
 pub mod bind;
 pub mod catchup;
 pub mod cloud;
@@ -44,6 +47,7 @@ pub mod emugames;
 pub mod emulators;
 pub mod gamebackup;
 pub mod games;
+pub mod gvas;
 pub mod handheld;
 pub mod i18n;
 pub mod installs;
@@ -70,6 +74,7 @@ pub mod savelib;
 pub mod screenshots;
 pub mod share;
 pub mod shelf;
+pub mod slots;
 pub mod snapshot;
 pub mod spec;
 pub mod state;

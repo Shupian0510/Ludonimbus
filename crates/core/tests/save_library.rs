@@ -128,7 +128,7 @@ fn save_library_across_devices_and_platforms() {
     let listed = savelib::refresh(&cfg, ctx.cloud().unwrap()).unwrap();
     assert!(listed.games.iter().any(|g| g.key == "celeste" && g.ids.contains(&"name:pc:celeste".to_string())));
     assert_eq!(savelib::cached(&cfg).games.len(), 1);
-    assert!(artsync::pull(ctx.cloud().unwrap().files(), &cfg, &Folders::of(ctx.cloud().unwrap(), "celeste").unwrap(), None).unwrap());
+    assert!(artsync::pull(ctx.cloud().unwrap().files(), &Folders::of(ctx.cloud().unwrap(), "celeste").unwrap()).unwrap().any());
     assert_eq!(fs::read(localart::file("celeste", "cover").unwrap()).unwrap(), b"PNG cover");
 
     // B's GOG version keeps its saves one folder deeper, and has an old one.
@@ -147,7 +147,7 @@ fn save_library_across_devices_and_platforms() {
 
     // A's save → B's GOG version: files placed next to the one it has.
     let ctx = Ctx::load().unwrap();
-    let plan = transfer::plan(&ctx, "celeste", &from_a, "celeste-gog", None).unwrap();
+    let plan = transfer::plan_version(&ctx, "celeste", &from_a, "celeste-gog", None).unwrap();
     assert!(!plan.same && !plan.from_xbox && !plan.to_xbox);
     assert_eq!((plan.items.len(), plan.matched), (2, 1));
     assert_eq!(PathBuf::from(plan.base.clone().unwrap()), gog_root.join("Saves"));
@@ -159,9 +159,9 @@ fn save_library_across_devices_and_platforms() {
     assert!(kept.iter().any(|s| s.trigger == Trigger::Restore));
 
     // A's save → B's Xbox version: the two save slots are replaced.
-    let plan = transfer::plan(&ctx, "celeste", &from_a, "celeste-xbox", None).unwrap();
+    let plan = transfer::plan_version(&ctx, "celeste", &from_a, "celeste-xbox", None).unwrap();
     assert!(plan.to_xbox);
-    assert_eq!((plan.matched, plan.unmatched.len()), (2, 0));
+    assert_eq!((plan.matched, plan.unmatched().len()), (2, 0));
     transfer::apply(&ctx, "celeste", &from_a, "celeste-xbox", None).unwrap();
     assert_eq!(xbox_file(&xbox_dir, "0.celeste"), b"chapter 7");
     assert_eq!(xbox_file(&xbox_dir, "settings.celeste"), b"settings A");
@@ -172,7 +172,7 @@ fn save_library_across_devices_and_platforms() {
     // The Xbox version's saves, read out of the containers, → the GOG version.
     let from_xbox = latest(&ctx, "celeste-xbox");
     write(&gog_root.join("Saves").join("0.celeste"), b"chapter 1 again");
-    let plan = transfer::plan(&ctx, "celeste-xbox", &from_xbox, "celeste-gog", None).unwrap();
+    let plan = transfer::plan_version(&ctx, "celeste-xbox", &from_xbox, "celeste-gog", None).unwrap();
     assert!(plan.from_xbox);
     assert_eq!(plan.xbox_rule.as_deref(), Some("Celeste"));
     assert_eq!(plan.matched, 2);

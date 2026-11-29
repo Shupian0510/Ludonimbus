@@ -10,9 +10,10 @@ import { api, errorText, GameView, LineKind, Overview, PlatformMark as Mark, Sav
 import { bytes, dateTime, outcomeText, triggerLabel } from "../format";
 import { msg, useT } from "../i18n";
 import { cmpOf, Delta, DeviceChip, PlatformMark, PlayDelta, playedOf, SourceHead, When } from "./kit";
-import { ApplyDialog, membersOf } from "./SaveLibrary";
+import { MigrateDialog } from "./Migrate";
+import { membersOf } from "./SaveLibrary";
 import { sourceWhat, useTakeHere, versionOf } from "./SaveSources";
-import { Badge, Button, Empty, Hint, Icon, Menu, MenuItem, useUi } from "./ui";
+import { Alert, Badge, Button, Empty, Hint, Icon, Menu, MenuItem, Skeleton, useUi } from "./ui";
 
 /**
  * What "设为当前" does, in the words every place that does it uses: the saves
@@ -344,8 +345,8 @@ export function Saves({
   };
 
   if (overview.cloud.kind === "none") return <Empty icon="cloud" title={v.noCloud} />;
-  if (error) return <div className="banner banner-bad">{error}</div>;
-  if (!data) return <div className="muted pad">{v.loading}</div>;
+  if (error) return <Alert tone="bad">{error}</Alert>;
+  if (!data) return <Skeleton count={4} />;
   const unsent = cloudOnly ? [] : (data.unsent ?? []);
   if (data.snapshots.length === 0 && groups.length === 0 && unsent.length === 0) return <Empty icon="cloud" title={v.empty} />;
 
@@ -652,14 +653,13 @@ export function Saves({
         </div>
       ))}
       {sending && (
-        <ApplyDialog
+        <MigrateDialog
           overview={overview}
-          sourceKey={sending.key}
-          sourceName={sending.name}
-          snapshot={sending.snapshot}
+          from={{ key: sending.key, snapshot: sending.snapshot }}
+          home={game.key}
           onClose={() => setSending(null)}
-          onAdded={onChanged}
-          onApplied={async (target) => {
+          onChanged={onChanged}
+          onDone={async (target) => {
             setSending(null);
             if (target === game.key) await onChanged();
             else await onApplied?.(target);

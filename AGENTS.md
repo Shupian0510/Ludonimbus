@@ -5,7 +5,7 @@ This repository contains the **Ludonimbus** desktop save-sync application (`app/
 ## Authoritative References
 
 - **UI Implementation Spec (MUST read before touching `app/src/` or icons)**: [docs/ui-design.md](docs/ui-design.md)
-  - Covers brand & dual-size icons, Nimbus Vault obsidian tokens (`app/src/theme.css`), shared Radix/Lucide primitives (`app/src/components/ui.tsx`), single-source-of-truth status/save components (`app/src/components/kit.tsx`), keyboard focus & dialog rules, motion boundaries, and hidden-window performance rules (`app/src/useWindowVisible.ts`).
+  - Covers brand & dual-size icons, Nimbus Vault obsidian tokens (`app/src/theme.css`), overlay/motion architecture (`app/src/overlays.css`), shared controls & overlay primitives + Lucide icons (`app/src/components/ui.tsx`), single-source-of-truth status/save components (`app/src/components/kit.tsx`), keyboard focus & dialog dismiss/busy rules, and hidden-window performance rules (`app/src/useWindowVisible.ts`).
   - Whenever a shared component, visual token, or interaction convention changes, update [docs/ui-design.md](docs/ui-design.md) in the same PR.
 - **Contribution & PR workflow**: [CONTRIBUTING.md](CONTRIBUTING.md)
 - **Build, test, and TypeScript binding generation (`ts-rs`)**: [docs/development.md](docs/development.md)

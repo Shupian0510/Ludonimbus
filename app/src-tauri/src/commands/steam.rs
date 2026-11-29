@@ -143,7 +143,12 @@ pub async fn steam_cloud_apps() -> CmdResult<Vec<steamcloud::StoreApp>> {
 /// Add games Steam installed to the library, backup only.
 #[tauri::command]
 pub async fn steam_cloud_add(appids: Vec<u32>) -> CmdResult<Vec<steamcloud::Done>> {
-    blocking(move || Ok(steamcloud::add_many(&config::load()?, &appids))).await
+    blocking(move || {
+        let done = steamcloud::add_many(&config::load()?, &appids);
+        crate::autoart::kick();
+        Ok(done)
+    })
+    .await
 }
 
 #[tauri::command]

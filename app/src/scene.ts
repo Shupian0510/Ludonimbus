@@ -22,6 +22,10 @@ export const SCENE_GAME: Record<string, string> = {
   versions: "zelda-oot-longshot",
   "save-sources": "celeste",
   "game-newer": "celeste",
+  // The save migration screen, opened on the newer progress of another version.
+  migrate: "celeste",
+  "migrate-xbox": "denshattack-xbox",
+  "migrate-pick": "denshattack-xbox",
   "cloud-game": "hollow-knight",
   "game-settings": "zelda-oot-longshot",
   "art-picker": "fe-fortunes-weave",

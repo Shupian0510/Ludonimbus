@@ -1,12 +1,13 @@
 // The save library (docs/plan-phase5.md §5): versions of one game (a Steam,
 // Xbox, emulator version… on this PC or only in the cloud), linking them by
-// hand, and applying a save version from one to another.
+// hand. Moving saves from one version to another is the save migration
+// screen (Migrate.tsx).
 import { useEffect, useMemo, useState } from "react";
-import { api, CloudOnlyView, errorText, GameSource, GameView, JoinSuggestion, LineMember, OtherInstall, Outcome, Overview, PlatformMarks, SaveLine, ShareOffer, SnapshotSummary, TransferPlan } from "../api";
-import { bytes, outcomeText } from "../format";
+import { api, CloudOnlyView, errorText, GameSource, GameView, JoinSuggestion, LineMember, OtherInstall, Outcome, Overview, PlatformMarks, SaveLine, ShareOffer } from "../api";
+import { outcomeText } from "../format";
 import { currentLang, msg, useT } from "../i18n";
-import { DeviceChip, learnDeviceKinds, PlatformMark, Stat, When } from "./kit";
-import { Badge, Button, Hint, Icon, Menu, MenuItem, Modal, Spinner, useUi } from "./ui";
+import { DeviceChip, learnDeviceKinds, PlatformMark, When } from "./kit";
+import { Button, Hint, Icon, Menu, MenuItem, Modal, useUi } from "./ui";
 
 /** One version of a game in the library. */
 export interface Member {
@@ -35,14 +36,14 @@ export function familyOf(overview: Overview, key: string): Member[] {
 }
 
 /** The store of a version installed here that isn't in the library. */
-const storeName = (i: OtherInstall) => (i.store === "steam" ? "Steam" : "Xbox");
+export const storeName = (i: OtherInstall) => (i.store === "steam" ? "Steam" : "Xbox");
 
 /**
  * Versions installed on this PC that aren't in the library (a game Steam
  * installed is left to Steam Cloud until it is added): with `key`, which of
  * them are versions of that game. Read again when `stamp` changes.
  */
-function useOtherInstalls(key: string | null, stamp: unknown, skip = false): [OtherInstall[], (f: (l: OtherInstall[]) => OtherInstall[]) => void] {
+export function useOtherInstalls(key: string | null, stamp: unknown, skip = false): [OtherInstall[], (f: (l: OtherInstall[]) => OtherInstall[]) => void] {
   const [list, setList] = useState<OtherInstall[]>([]);
   useEffect(() => {
     if (skip) return setList([]);
@@ -57,7 +58,7 @@ function useOtherInstalls(key: string | null, stamp: unknown, skip = false): [Ot
 }
 
 /** Add a version installed here to the library; its key. The toast takes it back. */
-async function addInstall(i: OtherInstall, ui: ReturnType<typeof useUi>, onChanged: () => Promise<void>): Promise<string | null> {
+export async function addInstall(i: OtherInstall, ui: ReturnType<typeof useUi>, onChanged: () => Promise<void>): Promise<string | null> {
   try {
     const key = await api.addInstall(i.id);
     const m = msg().savelib;
@@ -424,14 +425,14 @@ export function JoinRow({ gameKey, name, disabled, onChanged }: { gameKey: strin
 }
 
 /** Where a version is: its program, and a tag when it isn't on this PC. */
-function VersionWhere({ m, cloudText }: { m: Member; cloudText?: string }) {
+function VersionWhere({ m }: { m: Member }) {
   const s = useT().savelib;
   return (
     <span className="pick-where">
       <PlatformMark mark={m.source.logo ? { label: variantLabel(m), logo: m.source.logo } : null} label={variantLabel(m)} />
       {m.cloud ? (
         <span className="member-tag">
-          <Icon name="cloud" size={11} /> {cloudText ?? s.cloudOnly}
+          <Icon name="cloud" size={11} /> {s.cloudOnly}
         </span>
       ) : (
         !m.playable && <span className="member-tag">{s.notInstalled}</span>
@@ -441,7 +442,7 @@ function VersionWhere({ m, cloudText }: { m: Member; cloudText?: string }) {
 }
 
 /** Pick another library entry that is the same game. */
-function LinkDialog({ overview, current, onClose, onLinked }: { overview: Overview; current: Member; onClose: () => void; onLinked: () => Promise<void> }) {
+export function LinkDialog({ overview, current, onClose, onLinked }: { overview: Overview; current: Member; onClose: () => void; onLinked: (key: string) => Promise<void> }) {
   const t = useT();
   const s = t.savelib;
   const ui = useUi();
@@ -464,7 +465,7 @@ function LinkDialog({ overview, current, onClose, onLinked }: { overview: Overvi
     try {
       await api.linkGames([current.key, key]);
       ui.toast(msg().savelib.linked);
-      await onLinked();
+      await onLinked(key);
     } catch (e) {
       ui.toast(errorText(e), "bad");
     }
@@ -472,7 +473,7 @@ function LinkDialog({ overview, current, onClose, onLinked }: { overview: Overvi
   /** Added first, then linked. */
   const addAndLink = async (i: OtherInstall) => {
     setBusy(true);
-    const key = await addInstall(i, ui, onLinked);
+    const key = await addInstall(i, ui, () => onLinked(""));
     if (key) await link(key);
     setBusy(false);
   };
@@ -508,271 +509,6 @@ function LinkDialog({ overview, current, onClose, onLinked }: { overview: Overvi
               </button>
             ))}
           </div>
-        </>
-      )}
-    </Modal>
-  );
-}
-
-/**
- * Apply one save version (of any version of a game, from any device) to a
- * game on this PC: pick the target, look at what goes where, apply.
- */
-export function ApplyDialog({
-  overview,
-  sourceKey,
-  sourceName,
-  snapshot,
-  target: preset,
-  onClose,
-  onApplied,
-  onAdded,
-}: {
-  overview: Overview;
-  sourceKey: string;
-  sourceName: string;
-  snapshot: SnapshotSummary;
-  /** Apply to this game (skips choosing). */
-  target?: string;
-  onClose: () => void;
-  onApplied: (target: string) => Promise<void>;
-  /** A version installed here was added to the library (to send to it): told when the dialog closes or applies. */
-  onAdded?: () => Promise<void>;
-}) {
-  const t = useT();
-  const s = t.savelib;
-  const ui = useUi();
-  const [target, setTarget] = useState<Member | null>(() => membersOf(overview).find((m) => m.key === preset) ?? null);
-  // The game's versions installed here but not in the library: picking one adds it first.
-  const [installs, setInstalls] = useOtherInstalls(sourceKey, null, !!preset);
-  const fresh = installs.filter((i) => i.same);
-  const [adding, setAdding] = useState(false);
-  // The page is told about what was added when the dialog is done: telling it
-  // at once would reload the tab this dialog is open in.
-  const [added, setAdded] = useState<Member | null>(null);
-  const close = async () => {
-    onClose();
-    if (added) await onAdded?.();
-  };
-  const [base, setBase] = useState<string | null>(null);
-  const [plan, setPlan] = useState<TransferPlan | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  const versions = familyOf(overview, sourceKey);
-  const family = versions.map((m) => m.key);
-  const locals = membersOf(overview).filter((m) => m.game && m.key !== sourceKey);
-  // The Switch itself, only in the cloud: saves go into its newest version
-  // (for games a save rule covers; the plan says when it isn't).
-  const consoles = versions.filter((m) => m.cloud && m.key !== sourceKey && m.source.kind === "console");
-  const same = [...locals.filter((m) => family.includes(m.key)), ...consoles];
-  // Added in this dialog: the library hears of it when the dialog is done.
-  if (added && !membersOf(overview).some((m) => m.key === added.key)) same.push(added);
-  const other = locals.filter((m) => !family.includes(m.key)).sort((a, b) => a.name.localeCompare(b.name, currentLang()));
-
-  useEffect(() => {
-    if (!target) return;
-    // Only the plan for what is chosen now (target and folder can change quickly).
-    let live = true;
-    setPlan(null);
-    setError(null);
-    api.transferPlan(sourceKey, snapshot.id, target.key, base).then(
-      (p) => live && setPlan(p),
-      (e) => live && setError(errorText(e)),
-    );
-    return () => void (live = false);
-  }, [target, base, sourceKey, snapshot.id]);
-
-  const pickInstall = async (i: OtherInstall) => {
-    setAdding(true);
-    const key = await addInstall(i, ui, async () => {
-      setTarget(null);
-      setAdded(null);
-      await onAdded?.();
-    });
-    if (key) {
-      const m: Member = { key, name: i.name, playable: true, family: "", source: { kind: "pc", name: null, detail: null, label: storeName(i), logo: i.logo } };
-      setAdded(m);
-      setInstalls((l) => l.filter((x) => x.id !== i.id));
-      setTarget(m);
-    }
-    setAdding(false);
-  };
-
-  const pickFolder = async () => {
-    const f = await api.pickFolder(msg().savelib.pickFolder, plan?.base ?? null);
-    if (f) setBase(f);
-  };
-
-  const apply = async () => {
-    if (!target) return;
-    setBusy(true);
-    try {
-      const o = await api.transferApply(sourceKey, snapshot.id, target.key, base);
-      ui.toast(o.kind === "uploaded" ? msg().savelib.applied(target.name) : outcomeText(o, target.name));
-      // The library knows the version added here before its page opens.
-      if (added) await onAdded?.();
-      await onApplied(target.key);
-    } catch (e) {
-      ui.toast(errorText(e), "bad");
-      setBusy(false);
-    }
-  };
-
-  const row = (m: Member) => (
-    <button key={m.key} className="pick-row" onClick={() => setTarget(m)}>
-      <b>{m.name}</b>
-      <VersionWhere m={m} cloudText={s.cloudOnlyTarget} />
-    </button>
-  );
-
-  const shown = plan?.items.slice(0, 200) ?? [];
-  const footer = target && (
-    <>
-      <Button onClick={() => (setTarget(null), setBase(null))}>{s.otherTarget}</Button>
-      <Button kind="primary" icon="transfer" onClick={apply} disabled={!plan || busy || plan.needsFolder || plan.items.length === 0}>
-        {s.apply}
-      </Button>
-    </>
-  );
-
-  return (
-    <Modal title={s.applyTitle(sourceName)} onClose={close} wide footer={footer || undefined}>
-      <div className="pick-where apply-source">
-        <DeviceChip name={snapshot.deviceName} here={snapshot.deviceId === overview.deviceId} />
-        <When at={snapshot.createdAt} />
-        <Stat icon="file">{bytes(snapshot.totalSize)}</Stat>
-      </div>
-      {!target ? (
-        <>
-          <h3>{s.pickTarget}</h3>
-          {same.length + other.length + fresh.length === 0 && <p className="muted">{s.noTargets}</p>}
-          {same.length + fresh.length > 0 && (
-            <>
-              <p className="muted small">{s.sameGame}</p>
-              <div className="pick-list">
-                {same.map(row)}
-                {fresh.map((i) => (
-                  <button key={i.id} className="pick-row" disabled={adding} onClick={() => pickInstall(i)} title={s.addInstallTitle(i.store)}>
-                    <b>{i.name}</b>
-                    <span className="pick-where">
-                      <PlatformMark mark={i.logo ? { label: storeName(i), logo: i.logo } : null} label={storeName(i)} />
-                      <span className="member-tag">{s.notAdded}</span>
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </>
-          )}
-          {other.length > 0 && (
-            <>
-              <p className="muted small">{s.otherGames}</p>
-              <div className="pick-list">{other.map(row)}</div>
-            </>
-          )}
-        </>
-      ) : (
-        <>
-          <h3>{target.name}</h3>
-          {error && <div className="banner banner-bad">{error}</div>}
-          {!plan && !error && (
-            <div className="row">
-              <Spinner /> <span className="muted">{s.planning}</span>
-            </div>
-          )}
-          {plan && (
-            <div className="apply-plan">
-              <p>
-                {plan.same
-                  ? s.modeSame
-                  : plan.formatRule
-                    ? s.modeRule(plan.formatRule)
-                    : plan.toXbox
-                      ? s.modeToXbox
-                      : plan.fromXbox
-                        ? s.modeFromXbox(plan.xboxRule)
-                        : s.modeFiles}
-              </p>
-              {plan.fromXbox && plan.toXbox && <p>{s.modeFromXbox(plan.xboxRule)}</p>}
-              {plan.toXbox && (
-                <div className="banner banner-warn">
-                  {s.xboxShort} <Hint text={s.xboxSteps} />
-                </div>
-              )}
-              {plan.crossPlatform && (
-                <div className="banner banner-warn">
-                  {s.crossShort} <Hint text={s.crossPlatform} />
-                </div>
-              )}
-              {plan.steamCloud && <div className="banner banner-info">{t.steamCloud.restoreNote}</div>}
-              {plan.cloudTarget && (
-                <div className="banner banner-info">
-                  {s.cloudTargetShort} <Hint text={s.cloudTarget} />
-                </div>
-              )}
-              {plan.tooNew ? (
-                <div className="banner banner-warn">{s.tooNew(plan.sourceVersion ?? "", plan.targetVersion ?? "")}</div>
-              ) : (
-                (plan.sourceVersion || plan.targetVersion) && <p className="muted small">{s.gameVersions(plan.sourceVersion, plan.targetVersion)}</p>
-              )}
-              {plan.needsFolder ? (
-                <div className="banner banner-info">
-                  <span>{s.needsFolder(target.name)}</span>
-                  <Button small icon="folder" onClick={pickFolder}>
-                    {s.pickFolder}
-                  </Button>
-                </div>
-              ) : (
-                <>
-                  {plan.base && !plan.same && (
-                    <div className="row">
-                      <span className="muted small">{s.target}</span>
-                      <code className="path small">{plan.base}</code>
-                      {!plan.toXbox && !plan.cloudTarget && (
-                        <Button small kind="ghost" icon="folder" onClick={pickFolder}>
-                          {s.changeFolder}
-                        </Button>
-                      )}
-                    </div>
-                  )}
-                  <p className="muted small">{s.matched(plan.matched, plan.items.length)}</p>
-                  {!plan.same && !plan.formatRule && plan.matched === 0 && plan.items.length > 0 && (
-                    <div className="banner banner-warn">{s.noneMatched}</div>
-                  )}
-                  {plan.skipped.length > 0 && (
-                    <p className="muted small" title={plan.skipped.slice(0, 20).join(", ")}>
-                      {s.skipped(plan.skipped.length)}
-                    </p>
-                  )}
-                  <table className="files apply-files">
-                    <tbody>
-                      {shown.map((i) => (
-                        <tr key={i.from + i.to}>
-                          <td>
-                            <code>{i.from}</code>
-                          </td>
-                          <td className="arrow">→</td>
-                          <td>
-                            <code>{i.to}</code>
-                          </td>
-                          <td>{bytes(i.size)}</td>
-                          <td>{i.replaces ? <Badge tone="warn">{s.replaces}</Badge> : <Badge tone="muted">{s.adds}</Badge>}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                  {plan.items.length > shown.length && <p className="muted small">{s.more(plan.items.length - shown.length)}</p>}
-                </>
-              )}
-              {plan.unmatched.length > 0 && (
-                <div className="banner banner-warn unmatched">
-                  <span>{s.unmatched(plan.unmatched.length)}</span>
-                  <code className="small">{plan.unmatched.slice(0, 20).join(", ")}</code>
-                </div>
-              )}
-              <p className="muted small">{s.safe}</p>
-            </div>
-          )}
         </>
       )}
     </Modal>

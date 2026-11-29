@@ -11,8 +11,10 @@
 // version the check says a choice takes (`StatusReport.head`), and the
 // choice carries it (`seenOf`). A save is "current" only when the saves
 // here are exactly it (`currentOf`).
+import { useEffect, useRef } from "react";
 import { api, GameView, Overview, PlatformMark as Mark, SaveSource, SaveSources, SnapshotList, SnapshotSummary, StatusReport } from "../api";
 import { useT } from "../i18n";
+import { sceneIs } from "../scene";
 import { cmpOf, ConvertChip, Pill, playedOf, SaveCard, SaveCompare, Side } from "./kit";
 import { currentOf, isSide, syncedOf } from "./Saves";
 import { useTakeHere } from "./SaveSources";
@@ -108,6 +110,13 @@ export function Progress({
   const conflict = check?.status === "conflict" || !!game.conflict;
   const cloudNewer = check?.status === "cloudNewer" || check?.status === "canRestore" || check?.status === "savesMissing";
   const newer = !newerGone ? sources?.newer : undefined;
+  // Browser preview (`?scene=migrate…`): the migration screen opens on the newer progress.
+  const sceneOpened = useRef(false);
+  useEffect(() => {
+    if (!newer || sceneOpened.current || !sceneIs("migrate", "migrate-xbox", "migrate-pick")) return;
+    sceneOpened.current = true;
+    take(newer.source, newer.snapshot);
+  }, [newer]);
 
   // Both changed: the two saves with the same facts and weight, a button and
   // what it does on each; the one written later carries the badge, nothing more.

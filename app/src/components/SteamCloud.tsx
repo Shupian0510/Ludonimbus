@@ -6,7 +6,7 @@ import { api, errorText, SteamCloudApp, SteamCloudDone, SteamCloudStatus } from 
 import { msg, useT } from "../i18n";
 import { useWindowVisible } from "../useWindowVisible";
 import { withSteamClosed } from "./steamAction";
-import { Button, Hint, Icon, Modal, useUi } from "./ui";
+import { Button, focusAnchor, Hint, Icon, Modal, useUi } from "./ui";
 
 type Ui = ReturnType<typeof useUi>;
 
@@ -24,11 +24,15 @@ export const openSteamProperties = (ui: Ui, key: string) => api.steamCloudOpenPr
  */
 export async function handBack(ui: Ui, game: { key: string; name: string; autoSync: boolean }, onChanged: () => Promise<void>) {
   const m = msg().steamCloud;
+  // The control that asked, taken now (before anything waits): saves stay as
+  // they are and taking over again is one click, so the question is a
+  // Popconfirm at it, not a dialog.
+  const anchor = focusAnchor();
   try {
     const before = await api.steamCloudStatus(game.key).catch(() => null);
     const viaPlugin = !!before?.plugin?.cloud;
     const turnsOn = viaPlugin && !!before?.cloudUsed && !before.cloudEnabled;
-    if (turnsOn && !(await ui.confirm({ title: m.handBackTitle(game.name), text: m.handBackText, confirm: m.handBack }))) return;
+    if (turnsOn && !(await ui.confirm({ title: m.handBackTitle(game.name), text: m.handBackText, confirm: m.handBack, anchor }))) return;
     const s = await withSteamClosed(ui, (close) => api.steamCloudHandBack(game.key, close, viaPlugin));
     if (!s) return;
     // "Backup only" means versions are stored again by themselves.
@@ -101,9 +105,12 @@ export function TakeOverDialog({ game, onClose, onDone }: { game: { key: string;
   );
 
   return (
+    // A decision that changes Steam's settings: a click beside it never
+    // closes it, and while "take over" works nothing does.
     <Modal
       title={c.takeOverTitle(game.name)}
       onClose={onClose}
+      dismiss="normal"
       footer={
         <>
           <Button kind="ghost" onClick={onClose}>
@@ -195,6 +202,7 @@ export function TakeOverAllDialog({ games, onClose, onDone }: { games: SteamClou
     <Modal
       title={c.takeOverAllTitle(games.length)}
       onClose={onClose}
+      dismiss="normal"
       footer={
         <>
           <Button kind="ghost" onClick={onClose}>

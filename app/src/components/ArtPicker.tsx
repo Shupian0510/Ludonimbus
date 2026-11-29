@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { api, ArtKind, errorText, GameView, SgdbGame, SgdbImage, SteamArtOutcome, SteamArtState } from "../api";
+import { api, ArtChoice, ArtKind, errorText, GameView, SgdbGame, SgdbImage, SteamArtOutcome, SteamArtState } from "../api";
 import { msg, useT } from "../i18n";
-import { Button, Hint, Icon, Spinner, Toggle, useUi } from "./ui";
+import { DeviceChip, When } from "./kit";
+import { Badge, Button, Hint, Icon, Spinner, Toggle, useUi } from "./ui";
 
 const KINDS: ArtKind[] = ["cover", "wide", "hero", "logo", "icon"];
 
@@ -38,13 +39,56 @@ export function SgdbKeyForm({ keyPage, onSaved }: { keyPage: string; onSaved: ()
   );
 }
 
+/** Where an image came from, as a short name (`null`: nothing worth saying). */
+function sourceName(source: string | null | undefined): string | null {
+  const a = msg().art;
+  if (!source || source === "cloud") return null;
+  if (source === "steam") return "Steam";
+  if (source === "file") return a.fromFile;
+  return "SteamGridDB";
+}
+
 /**
- * Pick artwork for a game: SteamGridDB images (applied on click) or local
- * files. `current` shows what the game has now. For a game in Steam the
- * image goes into Steam too (a switch turns that off), and Steam's own image
- * can be put back.
+ * Who chose the image in use: picked automatically (Steam's own image, or
+ * SteamGridDB's most popular) or the user's choice, with where and when.
  */
-export function ArtPicker({ gameKey, name, current, onApplied }: { gameKey: string; name: string; current: GameView["art"] | null; onApplied: () => void }) {
+function ChoiceFacts({ choice, deviceName }: { choice: ArtChoice; deviceName: string }) {
+  const t = useT();
+  const user = choice.by === "user";
+  const from = sourceName(choice.source);
+  return (
+    <span className="art-facts">
+      <Badge tone={user ? "info" : "muted"}>{user ? t.art.mine : t.art.auto}</Badge>
+      {user && choice.device && <DeviceChip name={choice.device} here={choice.device === deviceName} />}
+      {user && choice.at && <When at={choice.at} />}
+      {from && <span className="muted small">{from}</span>}
+      <Hint text={user ? t.art.mineHint : t.art.autoHint} />
+    </span>
+  );
+}
+
+/**
+ * Pick artwork for a game: SteamGridDB images, most popular first (applied
+ * on click), or local files. The image in use leads, marked as picked
+ * automatically or as the user's choice; a choice goes to the user's other
+ * devices and can go back to automatic. For a game in Steam the image goes
+ * into Steam too (a switch turns that off), and Steam's own image can be put
+ * back.
+ */
+export function ArtPicker({
+  gameKey,
+  name,
+  current,
+  deviceName,
+  onApplied,
+}: {
+  gameKey: string;
+  name: string;
+  current: GameView["art"] | null;
+  /** This device's name, to tell a choice made here from one made elsewhere. */
+  deviceName?: string;
+  onApplied: () => void;
+}) {
   const ui = useUi();
   const t = useT();
   const [status, setStatus] = useState<{ hasKey: boolean; keyPage: string } | null>(null);
@@ -58,21 +102,27 @@ export function ArtPicker({ gameKey, name, current, onApplied }: { gameKey: stri
   const [error, setError] = useState<string | null>(null);
   const [steam, setSteam] = useState<SteamArtState | null>(null);
   const [toSteam, setToSteam] = useState(true);
+  const [choices, setChoices] = useState<Partial<Record<string, ArtChoice>>>({});
   /** How Steam took the last change, when it needs saying. */
   const [took, setTook] = useState<SteamArtOutcome | null>(null);
 
   const loadStatus = () => api.sgdbStatus().then(setStatus, (e) => setError(errorText(e)));
   const loadSteam = () => api.artSteamState(gameKey).then(setSteam, () => setSteam(null));
+  const loadChoices = () => api.artChoices(gameKey).then((list) => setChoices(Object.fromEntries(list.map((c) => [c.kind, c]))), () => {});
   useEffect(() => {
     loadStatus();
     loadSteam();
+    loadChoices();
   }, []);
   useEffect(() => setTook(null), [kind]);
 
   const inSteam = !!steam?.kinds.includes(kind);
+  const choice = choices[kind];
+  const isMine = choice?.by === "user";
   const changed = (outcome: SteamArtOutcome) => {
     setTook(outcome.restart || outcome.iconWaits ? outcome : null);
     loadSteam();
+    loadChoices();
     onApplied();
   };
 
@@ -105,7 +155,7 @@ export function ArtPicker({ gameKey, name, current, onApplied }: { gameKey: stri
     let live = true;
     setImages(null);
     api.sgdbImages(game.id, kind).then(
-      (list) => live && setImages(list),
+      (list) => live && setImages([...list].sort((a, b) => b.score - a.score)),
       (e) => {
         if (!live) return;
         setError(errorText(e));
@@ -150,7 +200,22 @@ export function ArtPicker({ gameKey, name, current, onApplied }: { gameKey: stri
     }
   };
 
+  const backToAuto = async () => {
+    try {
+      const outcome = await api.artAuto(gameKey, kind);
+      ui.toast(msg().art.backToAutoDone(msg().art.kinds[kind].label));
+      const rest = { ...applied };
+      delete rest[kind];
+      setApplied(rest);
+      changed(outcome);
+    } catch (e) {
+      ui.toast(errorText(e), "bad");
+    }
+  };
+
   const currentUrl = current?.[kind] ?? null;
+  /** The SteamGridDB image in use, when it is one of these. */
+  const inUse = (img: SgdbImage) => (choice?.source ? choice.source === img.url : applied[kind] === img.id);
 
   return (
     <div className="art-picker">
@@ -162,18 +227,37 @@ export function ArtPicker({ gameKey, name, current, onApplied }: { gameKey: stri
           </button>
         ))}
       </div>
-      {inSteam && (
-        <div className="row space">
-          <span className="row">
-            <Toggle checked={toSteam} onChange={setToSteam} />
-            <span className="small">{t.art.inSteam}</span>
-            <Hint text={t.art.inSteamHint} />
-          </span>
-          {steam?.restorable.includes(kind) && (
-            <Button small kind="ghost" icon="restore" onClick={restore}>
-              {t.art.restore}
+
+      <div className="art-now" key={kind}>
+        <div className={`art-now-image art-${kind}${currentUrl ? "" : " empty"}`}>
+          {currentUrl ? <img src={currentUrl} alt="" /> : <Icon name="image" size={22} />}
+        </div>
+        <div className="art-now-side">
+          <span className="muted small">{t.art.kinds[kind].hint}</span>
+          {choice?.by ? <ChoiceFacts choice={choice} deviceName={deviceName ?? ""} /> : <span className="muted small">{t.art.currentNone}</span>}
+          <div className="row">
+            <Button small icon="folder" onClick={local}>
+              {t.art.local}
             </Button>
-          )}
+            {isMine && (
+              <Button small kind="ghost" icon="restore" onClick={backToAuto} title={t.art.backToAutoHint}>
+                {t.art.backToAuto}
+              </Button>
+            )}
+            {!isMine && steam?.restorable.includes(kind) && (
+              <Button small kind="ghost" icon="restore" onClick={restore}>
+                {t.art.restore}
+              </Button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {inSteam && (
+        <div className="row art-steam">
+          <Toggle checked={toSteam} onChange={setToSteam} />
+          <span className="small">{t.art.inSteam}</span>
+          <Hint text={t.art.inSteamHint} />
         </div>
       )}
       {took && (
@@ -183,16 +267,6 @@ export function ArtPicker({ gameKey, name, current, onApplied }: { gameKey: stri
           <Hint text={took.iconWaits ? t.art.iconWaitsHint : t.art.restartHint} />
         </div>
       )}
-      <div className="row space">
-        <span className="muted small">
-          {t.art.kinds[kind].hint}
-          {currentUrl ? t.art.currentIs : t.art.currentNone}
-        </span>
-        <Button small icon="folder" onClick={local}>
-          {t.art.local}
-        </Button>
-      </div>
-      {currentUrl && <img className={`art-current art-${kind}`} src={currentUrl} alt="" />}
 
       {!status ? (
         <Spinner />
@@ -225,10 +299,16 @@ export function ArtPicker({ gameKey, name, current, onApplied }: { gameKey: stri
           ) : (
             <div className={`art-grid art-grid-${kind}`}>
               {images.slice(0, 24).map((img) => (
-                <button key={img.id} className={`art-thumb${applied[kind] === img.id ? " on" : ""}`} onClick={() => apply(img)} disabled={busy !== null} title={`${img.width}×${img.height}${img.author ? ` · ${img.author}` : ""}`}>
+                <button
+                  key={img.id}
+                  className={`art-thumb${inUse(img) ? " on" : ""}`}
+                  onClick={() => apply(img)}
+                  disabled={busy !== null}
+                  title={`${img.width}×${img.height} · ${t.art.score(img.score)}${img.author ? ` · ${img.author}` : ""}`}
+                >
                   <img src={img.thumb} alt="" loading="lazy" />
                   {busy === img.id && <span className="spinner" />}
-                  {applied[kind] === img.id && (
+                  {inUse(img) && (
                     <span className="art-tick">
                       <Icon name="check" size={14} />
                     </span>

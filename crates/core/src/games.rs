@@ -887,13 +887,34 @@ pub fn set_art(key: &str, kind: &str, src: &Path) -> Result<crate::steamart::Out
 
 /// [`set_art`], in Steam only when `in_steam`, with `hands` for Steam itself.
 pub fn set_art_with(key: &str, kind: &str, src: &Path, in_steam: bool, hands: &dyn crate::steamart::ArtHands) -> Result<crate::steamart::Outcome> {
+    choose_art(key, kind, src, None, in_steam, hands)
+}
+
+/// The user chose an image as a game's artwork of one kind (`source`: where
+/// it came from, a SteamGridDB image's address or `file`): kept as their
+/// choice, which goes to their other devices ([`crate::artsync`]), and used
+/// in Steam too when `in_steam` (on this device only, when not).
+pub fn choose_art(
+    key: &str,
+    kind: &str,
+    src: &Path,
+    source: Option<String>,
+    in_steam: bool,
+    hands: &dyn crate::steamart::ArtHands,
+) -> Result<crate::steamart::Outcome> {
     let cfg = config::load()?;
     let g = cfg.require_game(key)?;
-    let stored = localart::set(key, kind, src)?;
+    let choice = localart::Choice { steam: Some(chrono::Utc::now()), ..localart::Choice::user(&cfg.device.name, source) };
+    let stored = localart::set_choice(key, kind, src, &choice)?;
     if !in_steam {
         return Ok(crate::steamart::Outcome::default());
     }
-    crate::steamart::apply(&cfg, g, kind, &stored, hands)
+    let outcome = crate::steamart::apply(&cfg, g, kind, &stored, hands)?;
+    if outcome.icon_waits {
+        // Steam takes it later ([`crate::artsync::to_steam`]).
+        localart::update_choice(key, kind, |c| c.steam = None)?;
+    }
+    Ok(outcome)
 }
 
 /// Make the Steam shortcut launch through `ludonimbus-run`.

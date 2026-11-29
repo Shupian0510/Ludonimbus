@@ -14,7 +14,9 @@
 use crate::{achievements, commands, gamebackup, handheld, library, nx, savelibrary, steam_plugin, updater, watcher};
 use ludonimbus_core::achievements as ach;
 use ludonimbus_core::gamebackup as gb;
-use ludonimbus_core::{cloud, config, discover, join, savefind, savelib, screenshots, snapshot, steamart, steamcloud, steamgriddb, sync, transfer};
+use ludonimbus_core::{
+    artsync, cloud, config, discover, join, localart, savefind, savelib, screenshots, snapshot, steamart, steamcloud, steamgriddb, sync, transfer,
+};
 use std::any::{type_name, TypeId};
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -82,6 +84,8 @@ fn roots(v: &mut impl TypeVisitor) {
     v.visit::<steamgriddb::SgdbImage>();
     v.visit::<steamart::Outcome>();
     v.visit::<steamart::State>();
+    v.visit::<artsync::ChoiceView>();
+    v.visit::<localart::By>();
     v.visit::<library::BatchResult>();
     // The Steam plugin, updates
     v.visit::<steam_plugin::PluginView>();
@@ -98,7 +102,10 @@ fn roots(v: &mut impl TypeVisitor) {
     v.visit::<savelibrary::CloudLibrary>();
     v.visit::<savelibrary::CloudGameInfo>();
     v.visit::<savelibrary::InstallView>();
+    v.visit::<transfer::Request>();
     v.visit::<transfer::Plan>();
+    v.visit::<transfer::Blocker>();
+    v.visit::<transfer::Report>();
     // Handheld mode, the Switch
     v.visit::<handheld::LaunchInfo>();
     v.visit::<handheld::HandheldInfo>();
