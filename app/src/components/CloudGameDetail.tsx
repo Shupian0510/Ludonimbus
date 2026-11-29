@@ -1,16 +1,23 @@
-// A game the cloud has but this PC doesn't (docs/plan-phase5.md §5, V2): its
-// versions and playtime from the cloud, adding it here, installing it from
-// a backup of the game itself, and applying its saves to another version.
-import { useEffect, useState } from "react";
-import { api, CloudGameInfo, CloudOnlyView, errorText, Overview, ShortcutView } from "../api";
+// Saves the cloud has and this PC doesn't (a grey card in the save library;
+// docs/plan-phase5.md §5, V2). The page opens on 「从云端恢复」: which
+// platform's saves, into which game on this PC, one button. A game that was
+// just installed and never started is found too. Below it: the game's
+// versions and playtime from the cloud, installing the game itself from a
+// backup, and the saves themselves.
+import { useEffect, useMemo, useState } from "react";
+import { withActivity } from "../activity";
+import { api, CloudGameInfo, CloudOnlyView, errorText, type Found, Overview, seenOf, ShortcutView } from "../api";
 import { bytes, duration, playtimeSources, playtimeTip } from "../format";
 import { msg, useT } from "../i18n";
 import { AccountPicker, useAccounts } from "./AddGame";
-import { VersionBar } from "./SaveLibrary";
+import { matchOf, takeable } from "./Onboarding";
+import { familyOf, variantLabel, VersionBar } from "./SaveLibrary";
 import { Saves } from "./Saves";
 import { Bars, DeviceChip, Stat, When } from "./kit";
-import { Button, Hint, Icon, Menu, Modal, useUi } from "./ui";
-import { useShelves } from "./Collection";
+import { Button, Hint, Icon, Modal, Spinner, useUi } from "./ui";
+
+/** Where the saves go on this PC: the game found here, a program the user picks, or nowhere yet. */
+type Target = "found" | "picked" | "none";
 
 export function CloudGameDetail({
   game,
@@ -25,20 +32,90 @@ export function CloudGameDetail({
   onBack: () => void;
   onOpen: (key: string) => void;
   onChanged: () => Promise<void>;
-  /** Added to this PC: show its game page. */
+  /** Restored to this PC: show its game page. */
   onAdded: (key: string) => Promise<void>;
 }) {
   const t = useT();
   const s = t.savelib;
   const ui = useUi();
   const [info, setInfo] = useState<CloudGameInfo | null>(null);
-  const [adding, setAdding] = useState(false);
+  const [shortcuts, setShortcuts] = useState(false);
   const [heroFailed, setHeroFailed] = useState(false);
   const hero = !heroFailed ? game.art.hero : null;
 
   useEffect(() => {
     api.cloudGameInfo(game.key).then(setInfo, () => setInfo({ playtime: game.playtime, gameBackup: null }));
   }, [game.key, game.playtime]);
+
+  // The games on this PC, as the quick scan finds them (stores, Steam
+  // shortcuts, emulators): one that was installed and never started counts.
+  const [found, setFound] = useState<Found[] | null>(null);
+  useEffect(() => {
+    let live = true;
+    api.scanQuick().then(
+      (f) => live && setFound(f),
+      () => live && setFound([]),
+    );
+    return () => void (live = false);
+  }, []);
+  const match = useMemo(() => (found ? matchOf(game, found.filter((f) => !f.addedKey && !f.notInstalled)) : undefined), [found, game]);
+  const [picked, setPicked] = useState<string | null>(null);
+  const [target, setTarget] = useState<Target | null>(null);
+  // Until the user chooses: the game found here, else the saves alone.
+  const chosen: Target = target ?? (match ? "found" : "none");
+
+  // The platforms the cloud has saves of, and the versions already on this PC (cross-platform goes through their page).
+  const family = useMemo(() => familyOf(overview, game.key), [overview, game.key]);
+  const inCloud = family.filter((m) => !!m.cloud);
+  const onThisPc = family.filter((m) => !!m.game);
+
+  /**
+   * 「恢复」: the game joins this PC (`add`), then the cloud's saves are
+   * written where it keeps them. Only saves that can simply be replaced
+   * (none here, or an older version): a game that already has other progress
+   * here opens on its page with both sides instead, nothing written.
+   */
+  const restore = async (add: () => Promise<string>) => {
+    try {
+      let restored = false;
+      const key = await withActivity(msg().hub.activity.restoring, { detail: game.name, keys: [game.key] }, async (a) => {
+        const k = await add();
+        a.step(0, game.name, [game.key, k]);
+        const check = await api.check(k).catch(() => undefined);
+        if (takeable(check)) {
+          const o = await api.sync(k, "cloud", seenOf(check));
+          restored = o.kind === "pulled" || o.kind === "upToDate";
+        }
+        return k;
+      });
+      ui.toast(restored ? msg().savelib.added(game.name) : msg().savelib.addedOnly(game.name), restored ? "ok" : "info");
+      await onAdded(key);
+    } catch (e) {
+      ui.toast(errorText(e), "bad");
+    }
+  };
+
+  const restoreChosen = () =>
+    restore(() => {
+      if (chosen === "found" && match) {
+        // A game Steam installed is added as Steam's (its saves stay Steam Cloud's); a Steam shortcut keeps its shortcut.
+        if (match.storeAppid != null) return api.addFound(match);
+        if (match.steamAccount && match.steamAppid != null) return api.addFromCloud(game.key, match.steamAccount, match.steamAppid, null);
+        return api.addFromCloud(game.key, null, null, match.exe ?? null);
+      }
+      return api.addFromCloud(game.key, null, null, chosen === "picked" ? picked : null);
+    });
+
+  const pickExe = async () => {
+    try {
+      const exe = await api.pickExe();
+      if (!exe) return;
+      setPicked(exe);
+      setTarget("picked");
+    } catch (e) {
+      ui.toast(errorText(e), "bad");
+    }
+  };
 
   const install = async () => {
     try {
@@ -52,9 +129,18 @@ export function CloudGameDetail({
   };
 
   const playtime = info?.playtime ?? game.playtime;
-  const shelves = useShelves(overview, game.key, onChanged);
   const played = playtime.devices.filter((d) => d.secs > 0);
   const sources = playtimeSources(playtime);
+  const option = (id: Target, title: string, detail: string | null, tag?: string) => (
+    <button type="button" role="radio" aria-checked={chosen === id} className={`restore-option${chosen === id ? " on" : ""}`} onClick={() => setTarget(id)}>
+      <span className="restore-radio" aria-hidden />
+      <span className="restore-option-text">
+        <b>{title}</b>
+        {detail && <code className="path small">{detail}</code>}
+      </span>
+      {tag && <span className="restore-tag">{tag}</span>}
+    </button>
+  );
   return (
     <div className="detail">
       <div className={`hero${hero ? "" : game.art.cover ? " hero-plain" : " hero-none"}`} style={!hero && game.art.cover ? { backgroundImage: `url(${game.art.cover})` } : undefined}>
@@ -68,29 +154,80 @@ export function CloudGameDetail({
         </div>
       </div>
 
-      <div className="actionbar">
-        <Button kind="primary" icon="plus" onClick={() => setAdding(true)}>
-          {s.addHere}
-        </Button>
-        <Menu title={t.saves.more} items={shelves.items} className="icon-btn icon-btn-lg" />
-        <div className="actionbar-status">
-          {shelves.marks}
-          {playtime.totalSecs > 0 && (
-            <Stat icon="clock" title={playtimeTip(playtime)}>
-              {duration(playtime.totalSecs)}
-            </Stat>
-          )}
-        </div>
-      </div>
-
       <div className="detail-body">
-        <div className="banner banner-info not-here">
-          <Icon name="cloud" />
-          <span>
-            <b>{s.cloudBannerTitle}</b> <Hint text={s.cloudBannerText} />
-          </span>
-          {info?.gameBackup ? (
-            // The game itself is backed up: how big, from which device, when.
+        <section className="restore-panel">
+          <div className="restore-head">
+            <Icon name="cloud" />
+            <h3>{s.addTitle}</h3>
+            <Hint text={s.cloudBannerText} />
+            {playtime.totalSecs > 0 && (
+              <Stat icon="clock" title={playtimeTip(playtime)}>
+                {duration(playtime.totalSecs)}
+              </Stat>
+            )}
+          </div>
+
+          <div className="restore-step">
+            <span className="restore-n">1</span>
+            <div className="restore-body">
+              <span className="restore-label">{s.restoreFrom}</span>
+              <div className="chips">
+                {inCloud.map((m) => (
+                  <button key={m.key} type="button" className={`chip${m.key === game.key ? " on" : ""}`} aria-pressed={m.key === game.key} onClick={() => m.key !== game.key && onOpen(m.key)}>
+                    {m.source.logo && <img className="src-logo" src={m.source.logo} alt="" width={15} height={15} />}
+                    {variantLabel(m)}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="restore-step">
+            <span className="restore-n">2</span>
+            <div className="restore-body">
+              <span className="restore-label">
+                {s.restoreTo}
+                {found === null && <Spinner />}
+              </span>
+              <div className="restore-options" role="radiogroup" aria-label={s.restoreTo}>
+                {match && option("found", match.name, match.exe ?? match.install, t.onboarding.games.here)}
+                {picked && option("picked", picked.split(/[\\/]/).pop() ?? picked, picked)}
+                {option("none", s.addWithout, null)}
+              </div>
+              <div className="restore-more">
+                <Button small icon="folder" onClick={pickExe}>
+                  {s.pickExe}
+                </Button>
+                <Button small icon="steam" onClick={() => setShortcuts(true)}>
+                  {s.pickShortcut}…
+                </Button>
+                {onThisPc.map((m) => (
+                  <Button key={m.key} small icon="transfer" onClick={() => onOpen(m.key)} title={t.sources.versionHint}>
+                    {s.crossTo(variantLabel(m))}
+                  </Button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="restore-foot">
+            <span className="caption">
+              <Icon name="shield" size={14} />
+              {game.source.kind === "xbox" ? s.restoreXbox : s.restoreSafe}
+            </span>
+            <Button kind="primary" icon="download" onClick={restoreChosen} busyText={t.hub.activity.restoring}>
+              {t.saves.makeCurrent}
+            </Button>
+          </div>
+        </section>
+
+        {info?.gameBackup && (
+          <div className="banner banner-info not-here">
+            <Icon name="download" />
+            <span>
+              <b>{s.gameBackup}</b>
+            </span>
+            {/* The game itself is backed up: how big, from which device, when. */}
             <span className="banner-facts">
               <Stat icon="download" title={s.gameBackup}>
                 {bytes(info.gameBackup.size)}
@@ -101,14 +238,8 @@ export function CloudGameDetail({
                 {s.installFromCloud}
               </Button>
             </span>
-          ) : (
-            info && (
-              <span className="banner-facts muted small">
-                {s.noGameBackupShort} <Hint text={s.noGameBackup} />
-              </span>
-            )
-          )}
-        </div>
+          </div>
+        )}
 
         <VersionBar overview={overview} current={game.key} onOpen={onOpen} onChanged={onChanged} />
 
@@ -132,16 +263,23 @@ export function CloudGameDetail({
         <Saves game={game} overview={overview} disabled cloudOnly onChanged={async () => undefined} onApplied={async (k) => onOpen(k)} />
       </div>
 
-      {adding && <AddHere game={game} onClose={() => setAdding(false)} onAdded={onAdded} />}
+      {shortcuts && (
+        <PickShortcut
+          onClose={() => setShortcuts(false)}
+          onPick={(sc) => {
+            setShortcuts(false);
+            void restore(() => api.addFromCloud(game.key, sc.account, sc.appid, null));
+          }}
+        />
+      )}
     </div>
   );
 }
 
-/** Add a game only the cloud has to this PC: a Steam shortcut, a program, or nothing yet. */
-function AddHere({ game, onClose, onAdded }: { game: CloudOnlyView; onClose: () => void; onAdded: (key: string) => Promise<void> }) {
+/** A non-Steam game in Steam that the scan didn't match by name: the saves are restored into it, and it keeps its shortcut. */
+function PickShortcut({ onClose, onPick }: { onClose: () => void; onPick: (sc: ShortcutView) => void }) {
   const t = useT();
   const s = t.savelib;
-  const ui = useUi();
   const { accounts, account, setAccount } = useAccounts();
   const [shortcuts, setShortcuts] = useState<ShortcutView[]>([]);
 
@@ -149,44 +287,17 @@ function AddHere({ game, onClose, onAdded }: { game: CloudOnlyView; onClose: () 
     if (account) api.steamShortcuts(account).then(setShortcuts, () => setShortcuts([]));
   }, [account]);
 
-  const add = async (sc: ShortcutView | null, pick: boolean) => {
-    try {
-      let exe: string | null = null;
-      if (pick) {
-        exe = await api.pickExe();
-        if (!exe) return;
-      }
-      const key = await api.addFromCloud(game.key, sc?.account ?? null, sc?.appid ?? null, exe);
-      ui.toast(msg().savelib.added(game.name));
-      await onAdded(key);
-    } catch (e) {
-      ui.toast(errorText(e), "bad");
-    }
-  };
-
   const free = shortcuts.filter((x) => !x.addedKey && !x.wrappedKey);
   return (
-    <Modal
-      title={s.addTitle}
-      onClose={onClose}
-      footer={
-        <>
-          <Button onClick={() => add(null, false)}>{s.addWithout}</Button>
-          <Button kind="primary" icon="folder" onClick={() => add(null, true)}>
-            {s.pickExe}
-          </Button>
-        </>
-      }
-    >
-      <p className="muted">{s.addText}</p>
+    <Modal title={s.pickShortcut} onClose={onClose}>
       <div className="row space">
-        <h3>{s.pickShortcut}</h3>
+        <p className="muted">{s.addText}</p>
         <AccountPicker accounts={accounts} account={account} setAccount={setAccount} />
       </div>
       {free.length === 0 && <p className="muted small">{s.noShortcuts}</p>}
       <div className="pick-list">
         {free.map((sc) => (
-          <button key={sc.appid} className="pick-row" onClick={() => add(sc, false)}>
+          <button key={sc.appid} className="pick-row" onClick={() => onPick(sc)}>
             <b>{sc.suggestedName}</b>
             <code className="path small">{sc.exe}</code>
           </button>

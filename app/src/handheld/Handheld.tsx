@@ -110,14 +110,14 @@ function Library({
   const h = t.handheld;
   const cards = useMemo(() => {
     const lang = currentLang();
-    return cardsOf(overview).sort((a, b) => Number(b.playable) - Number(a.playable) || a.name.localeCompare(b.name, lang));
+    return cardsOf(overview).sort((a, b) => Number(b.here) - Number(a.here) || a.name.localeCompare(b.name, lang));
   }, [overview]);
   useEffect(() => {
     const id = requestAnimationFrame(focusFirst);
     return () => cancelAnimationFrame(id);
   }, []);
   useButtons({ y: onRefresh, rb: () => onTab("settings"), lb: () => onTab("settings"), b: onExit });
-  const at = cards.findIndex((c) => !c.playable);
+  const at = cards.findIndex((c) => !c.here);
 
   const card = (c: Card) => {
     const g = c.main.game;
@@ -129,7 +129,7 @@ function Library({
           ? { tone: "muted" as const, label: t.library.notChecked }
           : { tone: "muted" as const, label: t.savelib.cloudOnly };
     return (
-      <button key={c.key} data-nav className={`hh-card${c.playable ? "" : " missing"}`} onClick={() => onOpen(c.key)}>
+      <button key={c.key} data-nav className={`hh-card${c.here ? "" : " missing"}`} onClick={() => onOpen(c.key)}>
         <div className="cover">
           <Cover card={c} />
         </div>

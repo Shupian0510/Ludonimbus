@@ -12,6 +12,7 @@ import { useTauriEvent } from "./useTauriEvent";
 import "./styles.css";
 import "./overlays.css";
 import "./theme.css";
+import "./flow.css";
 
 /** The handheld view and the launch questions are zoomed to the screen (handheld.rs). */
 function useHandheldZoom(on: boolean) {

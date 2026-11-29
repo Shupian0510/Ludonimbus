@@ -244,3 +244,49 @@ pub async fn list_devices() -> CmdResult<Vec<DeviceInfo>> {
     })
     .await
 }
+
+/// Rename this device (updating local config + cloud record) or another device's cloud record.
+#[tauri::command]
+pub async fn rename_device(id: String, name: String) -> CmdResult<()> {
+    blocking(move || {
+        let name = name.trim().to_string();
+        if name.is_empty() {
+            anyhow::bail!(ludonimbus_core::tr!("设备名称不能为空", "Device name can't be empty"));
+        }
+        let ctx = Ctx::load()?;
+        if id == ctx.cfg.device.id {
+            config::update(|cfg| {
+                cfg.device.name = name.clone();
+                Ok(())
+            })?;
+            if let Ok(next) = Ctx::load() {
+                if let Ok(c) = next.cloud() {
+                    let _ = c.put_device(&cloud::device_info(&next.cfg));
+                }
+            }
+            return Ok(());
+        }
+        let c = ctx.cloud()?;
+        let mut list = c.list_devices()?;
+        let Some(dev) = list.iter_mut().find(|d| d.id == id) else {
+            anyhow::bail!(ludonimbus_core::tr!("找不到这台设备的云端记录", "Can't find this device's cloud record"));
+        };
+        dev.name = name;
+        c.put_device(dev)
+    })
+    .await
+}
+
+/// Remove a retired remote device's record (`devices/<id>.json`) from the cloud.
+/// Never touches any game saves or history.
+#[tauri::command]
+pub async fn delete_device(id: String) -> CmdResult<()> {
+    blocking(move || {
+        let ctx = Ctx::load()?;
+        if id == ctx.cfg.device.id {
+            anyhow::bail!(ludonimbus_core::tr!("不能移除当前这台设备", "Can't remove the current device"));
+        }
+        ctx.cloud()?.delete_device(&id)
+    })
+    .await
+}

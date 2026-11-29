@@ -12,7 +12,6 @@ import { GameBackupPanel } from "./GameBackup";
 import { PlatformFolders } from "./PlatformFolders";
 import { statusOf } from "./Library";
 import { DeviceChip, Pill, Stat, When } from "./kit";
-import { withSteamClosed } from "./steamAction";
 import { SaveCandidates } from "./SaveFinder";
 import { Alert, Badge, Button, Drawer, focusAnchor, Hint, Icon, Menu, Modal, PathField, samePath, Skeleton, Spinner, Toggle, useUi } from "./ui";
 import { Screenshots } from "./Screenshots";
@@ -22,7 +21,8 @@ import { Progress } from "./Progress";
 import { handBack, TakeOverDialog } from "./SteamCloud";
 import { SteamGamePanel } from "./SteamGames";
 import { GameAchievements } from "./Achievements";
-import { useShelves } from "./Collection";
+import { useSaveActions } from "./saveActions";
+import { withActivity } from "../activity";
 
 type Tab = "versions" | "files" | "config" | "screenshots" | "achievements";
 
@@ -35,6 +35,8 @@ export function GameDetail({
   overview,
   check,
   checking,
+  backLabel,
+  setup,
   onBack,
   onOpen,
   onChanged,
@@ -44,6 +46,9 @@ export function GameDetail({
   overview: Overview;
   check?: StatusReport;
   checking: boolean;
+  backLabel?: string;
+  /** Opened from the 「游戏」 page: on how the game is set up (the 设置 tab), not on its saves. */
+  setup?: boolean;
   onBack: () => void;
   /** Open another game's page (another version of this game). */
   onOpen: (key: string) => void;
@@ -53,9 +58,8 @@ export function GameDetail({
   const ui = useUi();
   const t = useT();
   const g = t.game;
-  const shelves = useShelves(overview, game.key, onChanged);
   const [tab, setTab] = useState<Tab>(
-    sceneIs("game-settings", "game-files", "game-steam-settings") ? "config" : sceneIs("game-screenshots") ? "screenshots" : sceneIs("game-achievements") ? "achievements" : "versions",
+    setup || sceneIs("game-settings", "game-files", "game-steam-settings") ? "config" : sceneIs("game-screenshots") ? "screenshots" : sceneIs("game-achievements") ? "achievements" : "versions",
   );
   // Docs screenshots: open on the game files card, or on the tabs.
   useEffect(() => {
@@ -128,9 +132,12 @@ export function GameDetail({
     }
   };
 
-  const syncNow = () => run(() => api.sync(game.key), after);
+  /** While it runs, the bar at the top of the window and this game's card say so. */
+  const working = <T,>(label: string, f: () => Promise<T>) => withActivity(label, { detail: game.name, keys: [game.key] }, f);
+  const syncNow = () => run(() => working(t.hub.activity.syncing, () => api.sync(game.key)), after);
   /** A side picked from the cards: it carries what they showed, and is done only while that holds. */
-  const choose = (side: "local" | "cloud") => run(() => api.sync(game.key, side, seenOf(check)), after);
+  const choose = (side: "local" | "cloud") =>
+    run(() => working(side === "cloud" ? t.hub.activity.syncing : t.hub.activity.uploading, () => api.sync(game.key, side, seenOf(check))), after);
 
   /** Warnings that matter for writing the cloud's saves here: said in the question before it is done. */
   const writeNotes = (tooNew?: string | null) =>
@@ -167,7 +174,7 @@ export function GameDetail({
   };
 
   /**
-   * 「取回」: the cloud has newer saves of this game's own line, which a game
+   * 「同步」: the cloud has newer saves of this game's own line, which a game
    * that doesn't start through Steam doesn't take by itself. The version
    * shown is taken, whatever the game would do by itself; into the Xbox
    * app's containers, from a newer game, or past Steam Cloud only once the
@@ -179,21 +186,22 @@ export function GameDetail({
   };
   // Saves missing here (deleted, or on a drive that isn't there): taking them back is the way too.
   const newerHere = check?.status === "cloudNewer" || check?.status === "canRestore" || check?.status === "savesMissing";
-  // Saves here the cloud doesn't have yet: the main button uploads them.
-  const uploadHere = check?.status === "localChanged" || check?.status === "notUploaded";
   const rule = syncRuleOf(game, overview.paused);
   const ruleText = syncRuleText(rule);
 
-  const backupNow = async () => {
-    const comment = await ui.prompt({
-      title: g.backupTitle,
-      text: g.backupText,
-      placeholder: g.backupPlaceholder,
-      confirm: g.backup,
-    });
-    if (comment === null) return;
-    await run(() => api.backup(game.key, comment), after);
-  };
+  // 备份 / 打开存档文件夹 / 不再管理: the same actions as the card's menu in the save library.
+  const actions = useSaveActions({
+    onOpen,
+    onChanged: async () => {
+      setVersionsKey((k) => k + 1);
+      await onChanged();
+    },
+  });
+  /** A backup gets a name; the one offered counts on from the backups there are. */
+  const backupNow = () => actions.backup(game, list.data ? list.data.snapshots.filter((s) => s.locked).length : undefined);
+  const moreItems = actions
+    .menu(game, check, { page: true })
+    .map((it) => (it.label === t.hub.actions.backup ? { ...it, onClick: backupNow } : it.label === t.hub.actions.stop ? { ...it, onClick: async () => void ((await actions.stopManaging(game)) && (await onRemoved())) } : it));
 
   /** Steam changes need Steam closed; ask once and let the backend close/reopen it. */
   const steamAction = async (f: (closeSteam: boolean) => Promise<void>, okText: string) => {
@@ -295,7 +303,7 @@ export function GameDetail({
         {hero && <img className="hero-img" src={hero} alt="" onError={() => setHeroFailed(true)} />}
         <div className="hero-shade" />
         <button className="back" onClick={onBack}>
-          <Icon name="back" /> {t.library.title}
+          <Icon name="back" /> {backLabel ?? t.library.title}
         </button>
         <button className="hero-edit" onClick={() => setDialog("art")}>
           <Icon name="edit" size={14} /> {g.changeArt}
@@ -315,27 +323,23 @@ export function GameDetail({
       </div>
 
       <div className="actionbar">
-        {/* The main button says what it will do: take the cloud's newer saves, upload the ones here, or look both ways. */}
+        {/* One word for it everywhere: 同步. Another device's update is taken (its saves missing here: restored from the cloud); otherwise it looks both ways. Uploading needs no button: it happens by itself. */}
         {newerHere ? (
-          <Button kind="primary" icon="download" onClick={takeNewer} disabled={game.running || conflict} busyText={g.syncing} title={t.policy.takeTitle}>
-            {t.policy.take}
-          </Button>
-        ) : uploadHere ? (
-          <Button kind="primary" icon="upload" onClick={() => syncNow()} disabled={game.running || conflict} busyText={g.syncing} title={t.syncRule.uploadTitle}>
-            {t.syncRule.upload}
+          <Button kind="primary" icon={check?.status === "cloudNewer" ? "sync" : "download"} onClick={takeNewer} disabled={game.running || conflict} busyText={g.syncing} title={t.policy.takeTitle}>
+            {check?.status === "cloudNewer" ? t.policy.take : t.savelib.addTitle}
           </Button>
         ) : (
-          <Button kind={conflict ? "secondary" : "primary"} icon="sync" onClick={() => syncNow()} disabled={game.running || conflict} busyText={g.syncing}>
+          <Button kind={conflict ? "secondary" : "primary"} icon="sync" onClick={() => syncNow()} disabled={game.running || conflict} busyText={g.syncing} title={t.hub.actions.syncTitle}>
             {g.syncNow}
           </Button>
         )}
-        <button className="icon-btn icon-btn-lg" onClick={backupNow} disabled={game.running} title={g.backupTitle} aria-label={g.backupTitle}>
-          <Icon name="upload" />
-        </button>
-        <button className="icon-btn icon-btn-lg" onClick={() => run(() => api.openSaveFolder(game.key))} title={g.openSaves} aria-label={g.openSaves}>
+        <Button icon="bookmark" onClick={backupNow} disabled={game.running || check?.localFiles === 0} title={g.backupTitle}>
+          {g.backup}
+        </Button>
+        <button className="icon-btn icon-btn-lg" onClick={() => actions.openSaves(game)} title={g.openSaves} aria-label={g.openSaves}>
           <Icon name="folder" />
         </button>
-        <Menu title={t.saves.more} items={shelves.items} className="icon-btn icon-btn-lg" />
+        <Menu title={t.saves.more} items={moreItems} className="icon-btn icon-btn-lg" />
         <div className="actionbar-status">
           {checking ? <Spinner /> : <Pill tone={status.tone}>{status.label}</Pill>}
           {check?.incomplete && (
@@ -344,7 +348,6 @@ export function GameDetail({
               <Hint text={g.incompleteHint} />
             </span>
           )}
-          {shelves.marks}
           {newerHere && check?.head ? (
             // What is newer in the cloud: which device, when.
             <span className="facts">
@@ -446,20 +449,26 @@ export function GameDetail({
         />
         <UndoRow game={game} onChanged={() => after()} />
 
-        <div className="tabs">
-          <button className={tab === "versions" ? "on" : ""} onClick={() => setTab("versions")}>
+        <div className="tabs" role="tablist">
+          <button type="button" role="tab" aria-selected={tab === "versions"} className={tab === "versions" ? "on" : ""} onClick={() => setTab("versions")}>
+            <Icon name="cloud" size={15} />
             {g.tabVersions}
+            {list.data && list.data.snapshots.length > 0 && <span className="tab-count">{list.data.snapshots.length}</span>}
           </button>
-          <button className={tab === "screenshots" ? "on" : ""} onClick={() => setTab("screenshots")}>
+          <button type="button" role="tab" aria-selected={tab === "screenshots"} className={tab === "screenshots" ? "on" : ""} onClick={() => setTab("screenshots")}>
+            <Icon name="image" size={15} />
             {g.tabScreenshots}
           </button>
-          <button className={tab === "achievements" ? "on" : ""} onClick={() => setTab("achievements")}>
+          <button type="button" role="tab" aria-selected={tab === "achievements"} className={tab === "achievements" ? "on" : ""} onClick={() => setTab("achievements")}>
+            <Icon name="trophy" size={15} />
             {t.achievements.tab}
           </button>
-          <button className={tab === "files" ? "on" : ""} onClick={() => setTab("files")}>
+          <button type="button" role="tab" aria-selected={tab === "files"} className={tab === "files" ? "on" : ""} onClick={() => setTab("files")}>
+            <Icon name="folder" size={15} />
             {g.tabFiles}
           </button>
-          <button className={tab === "config" ? "on" : ""} onClick={() => setTab("config")}>
+          <button type="button" role="tab" aria-selected={tab === "config"} className={tab === "config" ? "on" : ""} onClick={() => setTab("config")}>
+            <Icon name="settings" size={15} />
             {g.tabConfig}
             {setupNeedsLook && <i className="tab-dot" title={t.library.needsAttention} />}
           </button>
@@ -730,25 +739,10 @@ function Config({
     if (name) append(setWaitFor, [name]);
   };
 
+  // 「不再管理」: no save file is deleted, the cloud keeps everything (saveActions.tsx asks first, at the button).
+  const { stopManaging } = useSaveActions({ onOpen: () => undefined, onChanged: async () => undefined });
   const remove = async () => {
-    const created = !!game.steam?.created;
-    // The cloud keeps its saves and adding it again brings it back: asked at the button.
-    const ok = await ui.confirm({
-      title: c.removeTitle(game.name),
-      text: c.removeText + (created ? c.removeSteamToo : ""),
-      confirm: t.steamPlugin.remove,
-      danger: true,
-      anchor: focusAnchor(),
-    });
-    if (!ok) return;
-    try {
-      if (created && (await withSteamClosed(ui, (close) => api.steamRemoveGame(game.key, close).then(() => true))) === null) return;
-      await api.removeGame(game.key);
-      ui.toast(msg().game.config.removed);
-      await onRemoved();
-    } catch (e) {
-      ui.toast(errorText(e), "bad");
-    }
+    if (await stopManaging(game)) await onRemoved();
   };
 
   return (
@@ -864,7 +858,7 @@ function Config({
           <Button kind="primary" onClick={save}>
             {c.save}
           </Button>
-          <Button kind="danger" icon="trash" onClick={remove}>
+          <Button icon="unlink" onClick={remove}>
             {c.remove}
           </Button>
         </div>

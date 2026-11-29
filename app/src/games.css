@@ -1,0 +1,168 @@
+/* 「游戏」 (Games.tsx): the games on this PC as a table: a game per row, what
+   is set for it in columns. Rows of one height and columns of one width in
+   every row, whatever a row holds (docs/ui-design.md §4). Built on the
+   variables of styles.css / theme.css; the add dialog's small parts
+   (addGame.css: the icon, "nothing matches") are reused as they are. */
+
+.gm .tabs {
+  margin-bottom: var(--sp-4);
+}
+.gm .tabs .spinner {
+  width: 12px;
+  height: 12px;
+}
+
+.gm-table {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-1);
+  box-shadow: var(--edge), var(--shadow-1);
+  overflow: hidden;
+}
+
+/* 在管理: the game, its saves here, auto-sync, Steam, cover and "⋯". */
+.gm-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 104px 248px 136px 56px;
+  align-items: center;
+  gap: var(--sp-4);
+  height: 68px;
+  padding: 0 14px 0 var(--sp-4);
+  border-top: 1px solid var(--line-subtle);
+  transition: background-color var(--dur-1) ease;
+}
+/* 没在管理: the game, its saves here, the one thing to do. */
+.gm-row.gm-found {
+  grid-template-columns: minmax(0, 1fr) 132px 248px;
+  height: 58px;
+}
+.gm-row:first-child {
+  border-top: 0;
+}
+.gm-row:not(.gm-head):hover {
+  background: rgba(56, 189, 248, 0.05);
+}
+.gm-row.gm-open {
+  cursor: pointer;
+}
+.gm-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.gm-row.gm-head {
+  height: 38px;
+  background: rgba(255, 255, 255, 0.025);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.gm-row.gm-head .btn {
+  font-weight: 500;
+  letter-spacing: 0;
+}
+
+/* The game: its cover (a found game: its icon), its name, where it is from. */
+.gm-game {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-width: 0;
+}
+.gm-thumb {
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28);
+}
+.gm-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.gm-text > b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-body);
+  font-weight: 600;
+}
+.gm-sub {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--muted);
+}
+.gm-sub .src-tag {
+  flex: none;
+  margin-right: 0;
+}
+.gm-sub .src-logo {
+  width: 13px;
+  height: 13px;
+}
+.gm-sub .badge {
+  height: 18px;
+  padding: 0 6px;
+  font-size: 11px;
+}
+
+/* A column's content: one line, nothing wrapping. */
+.gm-cell {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  white-space: nowrap;
+}
+.gm-cell.gm-end {
+  justify-content: flex-end;
+}
+/* A quiet button's label starts where the column does. */
+.gm-cell:not(.gm-end) > .btn-ghost:first-child {
+  margin-left: -11px;
+}
+.gm-cell .spinner {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+/* The switch at the column's start (elsewhere it sits at the end of its line). */
+.gm-sync .toggle {
+  margin-left: 0;
+}
+.gm-sync .rule-tag {
+  min-width: 0;
+}
+.gm-dim {
+  color: var(--muted);
+}
+.gm-acts {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+}
+
+/* A narrow window: the saves column steps aside. */
+@media (max-width: 1120px) {
+  .gm-row {
+    grid-template-columns: minmax(0, 1fr) 248px 136px 56px;
+  }
+  .gm-row.gm-found {
+    grid-template-columns: minmax(0, 1fr) 248px;
+  }
+  .gm-row > .gm-saves {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gm-row {
+    transition: none;
+  }
+}

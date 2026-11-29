@@ -1,14 +1,18 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { withActivity } from "./activity";
 import { api, errorText, GameView, inTauri, Overview, StatusReport, SyncEvent, UpdateInfo } from "./api";
+import { ActivityBar, ActivityLine } from "./components/Activity";
 import { AddGame } from "./components/AddGame";
 import { Onboarding } from "./components/Onboarding";
 import { scene, SCENE_ADD, SCENE_GAME, SCENE_SETTINGS } from "./scene";
-import { Collection } from "./components/Collection";
+import { MediaHub } from "./components/MediaHub";
 import { Devices } from "./components/Devices";
 import { CloudGameDetail } from "./components/CloudGameDetail";
 import { GameDetail } from "./components/GameDetail";
+import { Games } from "./components/Games";
 import { Library } from "./components/Library";
-import { SettingsPage } from "./components/Settings";
+import { SyncCenter } from "./components/SyncCenter";
+import { SettingsPage, type SettingsSection } from "./components/Settings";
 import { DeviceChip, learnDeviceKinds } from "./components/kit";
 import { Alert, Icon, Spinner, useUi } from "./components/ui";
 import { UpdateDialog } from "./components/Update";
@@ -17,7 +21,17 @@ import { msg, useT } from "./i18n";
 import { useTauriEvent } from "./useTauriEvent";
 import { useWindowVisible } from "./useWindowVisible";
 
-export type Page = { name: "library" } | { name: "collection" } | { name: "game"; key: string; from?: "collection" } | { name: "devices" } | { name: "settings" };
+export type Page =
+  | { name: "library" }
+  | { name: "games" }
+  | { name: "sync" }
+  | { name: "media" }
+  | { name: "game"; key: string; from?: GameFrom }
+  | { name: "devices" }
+  | { name: "settings"; section?: SettingsSection };
+
+/** The list a game's page was opened from, other than the save library: where its "back" goes. */
+type GameFrom = "games" | "sync" | "media" | "devices";
 
 /** `onHandheld`: switch this window to the handheld view. */
 export default function App({ onHandheld }: { onHandheld?: () => void }) {
@@ -40,6 +54,24 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
   const [showUpdate, setShowUpdate] = useState(false);
   const [guide, setGuide] = useState(false);
   const [statusesReady, setStatusesReady] = useState(false);
+  const [sideMini, setSideMini] = useState(() => {
+    try {
+      return localStorage.getItem("ln.sidebarCollapsed") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const toggleSide = () => {
+    setSideMini((v) => {
+      const next = !v;
+      try {
+        localStorage.setItem("ln.sidebarCollapsed", next ? "1" : "0");
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  };
   const checkingRef = useRef<Record<string, boolean>>({});
 
   const reload = useCallback(async () => {
@@ -78,14 +110,20 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
   const checkAll = useCallback(
     async (games: GameView[]) => {
       lastCheckAllAt.current = Date.now();
+      if (games.length === 0) return;
       const queue = [...games];
-      const workers = Array.from({ length: 3 }, async () => {
-        while (queue.length) {
-          const g = queue.shift()!;
-          await check(g.key);
-        }
+      // Quiet: the bar at the top fills as the checks come back, without a word in the sidebar.
+      await withActivity(msg().hub.activity.checking, { total: games.length, quiet: true }, async (a) => {
+        let done = 0;
+        const workers = Array.from({ length: 3 }, async () => {
+          while (queue.length) {
+            const g = queue.shift()!;
+            await check(g.key);
+            a.step(++done);
+          }
+        });
+        await Promise.all(workers);
       });
-      await Promise.all(workers);
     },
     [check],
   );
@@ -193,17 +231,24 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
     if (!s) return;
     if (SCENE_GAME[s]) setPage({ name: "game", key: SCENE_GAME[s] });
     else if (s in SCENE_SETTINGS) setPage({ name: "settings" });
-    else if (s === "collection") setPage({ name: "collection" });
+    else if (s === "sync-center") setPage({ name: "sync" });
+    else if (s === "collection" || s === "media") setPage({ name: "media" });
     else if (s === "devices") setPage({ name: "devices" });
-    else if (SCENE_ADD[s]) setAdding(true);
+    else if (s === "games") setPage({ name: "games" });
+    else if (SCENE_ADD[s]) addGame();
   }, [overview]);
+
+  /** 「添加游戏」: the add dialog, over the page that lists this PC's games. */
+  const addGame = () => {
+    setPage({ name: "games" });
+    setAdding(true);
+  };
 
   const finishGuide = async (usage: string[], next: "library" | "scan" | "settings") => {
     setGuide(false);
     await api.finishOnboarding(usage).catch(() => undefined);
     if (next === "scan") {
-      setPage({ name: "library" });
-      setAdding(true);
+      addGame();
     } else if (next === "settings") {
       setPage({ name: "settings" });
     }
@@ -229,7 +274,49 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
     };
   }, [visible]);
 
-  // Count games that currently need user attention (for the sidebar badge).
+  // Saves here the cloud doesn't have go up by themselves while the window is
+  // open (docs/plan-positioning.md: uploading is always automatic): nothing
+  // for the user to press, so it isn't "待处理". One game at a time; each is
+  // tried once per state of its saves, so one that can't go up (offline, a
+  // conflict) isn't tried in a loop. Games that are running, paused or with
+  // auto-sync off are left alone. Never writes into a game's saves.
+  const uploadTried = useRef<Record<string, string>>({});
+  const uploading = useRef(false);
+  useEffect(() => {
+    if (!overview || !visible || uploading.current || scene()) return;
+    if (overview.cloud.kind === "none" || overview.cloud.error || overview.paused) return;
+    const stamp = (g: GameView) => `${checks[g.key]?.status}:${checks[g.key]?.localHash ?? ""}`;
+    const todo = overview.games.filter((g) => {
+      const c = checks[g.key];
+      if (!c || g.running || !g.autoSync || checking[g.key]) return false;
+      if (c.status !== "localChanged" && c.status !== "notUploaded") return false;
+      return uploadTried.current[g.key] !== stamp(g);
+    });
+    if (todo.length === 0) return;
+    uploading.current = true;
+    void (async () => {
+      try {
+        await withActivity(msg().hub.activity.uploading, { total: todo.length }, async (a) => {
+          for (const [i, g] of todo.entries()) {
+            a.step(i, g.name, [g.key]);
+            uploadTried.current[g.key] = stamp(g);
+            try {
+              const { check: report } = await api.uploadGame(g.key);
+              setChecks((c) => ({ ...c, [g.key]: report }));
+            } catch {
+              /* stays as it is: the game's page says why */
+            }
+          }
+          a.step(todo.length);
+        });
+      } finally {
+        uploading.current = false;
+        await reload();
+      }
+    })();
+  }, [overview, checks, checking, visible, reload]);
+
+  // Games that wait for a decision (the sidebar badge): never the ones that only have to upload.
   const attentionCount = useMemo(() => {
     if (!overview) return 0;
     let n = 0;
@@ -237,16 +324,7 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
       if (g.running) continue;
       const st = checks[g.key]?.status;
       const badHealth = ["changed", "runnerMoved", "shortcutMissing"].includes(g.health.state) || (!g.exeExists && !!g.exe);
-      const actionable =
-        st === "conflict" ||
-        !!g.conflict ||
-        st === "savesMissing" ||
-        st === "error" ||
-        ((st === "cloudNewer" || st === "canRestore") && !g.autoPull) ||
-        st === "localChanged" ||
-        st === "notUploaded" ||
-        g.pending > 0 ||
-        badHealth;
+      const actionable = st === "conflict" || !!g.conflict || st === "savesMissing" || st === "error" || ((st === "cloudNewer" || st === "canRestore") && !g.autoPull) || badHealth;
       if (actionable) n++;
     }
     return n;
@@ -255,38 +333,100 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
   const game = page.name === "game" ? overview?.games.find((g) => g.key === page.key) : undefined;
   const cloudGame = page.name === "game" && !game ? overview?.cloudOnly.find((g) => g.key === page.key) : undefined;
   const openGame = (key: string) => setPage({ name: "game", key });
+  /** Where the game page in front goes back to. */
+  const gameFrom = page.name === "game" ? page.from : undefined;
+  const backPage: Page = gameFrom ? { name: gameFrom } : { name: "library" };
+
+  // A page opens at its top; going back to a list lands where it was left (a card at the bottom of the library, its page, back).
+  const mainRef = useRef<HTMLElement>(null);
+  const scrolls = useRef<Record<string, number>>({});
+  const pageId = page.name === "game" ? `game:${page.key}` : page.name;
+  /** Where a page that is still loading will go back to, once it is tall enough. */
+  const landing = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const el = mainRef.current;
+    if (!el) return;
+    const want = pageId.startsWith("game:") ? 0 : (scrolls.current[pageId] ?? 0);
+    el.scrollTop = want;
+    if (el.scrollTop >= want - 1) return;
+    // The page reads its content first (the devices, the games of this PC): go
+    // there as it comes in, unless the user scrolls meanwhile.
+    landing.current = want;
+    const stop = () => {
+      landing.current = null;
+      seen.disconnect();
+      clearTimeout(timer);
+      for (const e of ["wheel", "pointerdown", "keydown"]) el.removeEventListener(e, stop);
+    };
+    const seen = new MutationObserver(() => {
+      el.scrollTop = want;
+      if (el.scrollTop >= want - 1) stop();
+    });
+    seen.observe(el, { childList: true, subtree: true });
+    const timer = setTimeout(stop, 5000);
+    for (const e of ["wheel", "pointerdown", "keydown"]) el.addEventListener(e, stop, { passive: true });
+    return stop;
+  }, [pageId]);
 
   return (
-    <div className="app">
-      <aside className="sidebar" aria-label="Primary navigation">
-        <div className="brand">
+    <div className={`app${sideMini ? " side-mini" : ""}`}>
+      <ActivityBar />
+      <aside className={`sidebar${sideMini ? " mini" : ""}`} aria-label="Primary navigation">
+        <div className="brand" title="Ludonimbus">
           <img src="/app-icon-small.svg" alt="" width={28} height={28} />
           <div className="brand-text">
             <span className="brand-name">Ludonimbus</span>
           </div>
         </div>
-        <nav>
+        <nav className="nav-primary">
           <NavItem
             icon="library"
             label={t.app.nav.library}
-            badge={attentionCount > 0 ? attentionCount : undefined}
             active={page.name === "library" || (page.name === "game" && !page.from)}
+            mini={sideMini}
             onClick={() => setPage({ name: "library" })}
           />
           <NavItem
-            icon="star"
-            label={t.app.nav.collection}
-            active={page.name === "collection" || (page.name === "game" && page.from === "collection")}
-            onClick={() => setPage({ name: "collection" })}
+            icon="gamepad"
+            label={t.app.nav.games}
+            active={page.name === "games" || (page.name === "game" && page.from === "games")}
+            mini={sideMini}
+            onClick={() => setPage({ name: "games" })}
           />
-          <NavItem icon="devices" label={t.app.nav.devices} active={page.name === "devices"} onClick={() => setPage({ name: "devices" })} />
-          <NavItem icon="settings" label={t.app.nav.settings} active={page.name === "settings"} onClick={() => setPage({ name: "settings" })} />
+          <NavItem
+            icon="activity"
+            label={t.app.nav.sync}
+            badge={attentionCount > 0 ? attentionCount : undefined}
+            active={page.name === "sync" || (page.name === "game" && page.from === "sync")}
+            mini={sideMini}
+            onClick={() => setPage({ name: "sync" })}
+          />
+          <NavItem
+            icon="git-branch"
+            label={t.app.nav.devices}
+            active={page.name === "devices" || (page.name === "game" && page.from === "devices")}
+            mini={sideMini}
+            onClick={() => setPage({ name: "devices" })}
+          />
+          <NavItem
+            icon="trophy"
+            label={t.app.nav.media}
+            active={page.name === "media" || (page.name === "game" && page.from === "media")}
+            mini={sideMini}
+            onClick={() => setPage({ name: "media" })}
+          />
         </nav>
         <div className="sidebar-foot">
           {update && (
-            <button type="button" className="update-chip" onClick={() => setShowUpdate(true)}>
+            <button
+              type="button"
+              className="update-chip"
+              title={t.app.updateAvailable(update.version)}
+              aria-label={t.app.updateAvailable(update.version)}
+              onClick={() => setShowUpdate(true)}
+            >
               <Icon name="download" size={15} />
-              <span>{t.app.updateAvailable(update.version)}</span>
+              <span className="nav-label">{t.app.updateAvailable(update.version)}</span>
             </button>
           )}
           {overview && (
@@ -294,11 +434,18 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
               <button
                 type="button"
                 className={`cloud-chip ${overview.cloud.kind === "none" || overview.cloud.error ? "off" : "on"}`}
-                onClick={() => setPage({ name: "settings" })}
+                title={
+                  overview.cloud.kind === "none"
+                    ? t.app.cloud.none
+                    : overview.cloud.error
+                      ? t.app.cloud.reconnect
+                      : overview.cloud.label ?? t.cloudNames[overview.cloud.kind]
+                }
+                onClick={() => setPage({ name: "settings", section: "cloud" })}
               >
                 <span className="cloud-dot" aria-hidden />
                 <Icon name="cloud" size={15} />
-                <span>
+                <span className="nav-label">
                   {overview.cloud.kind === "none"
                     ? t.app.cloud.none
                     : overview.cloud.error
@@ -316,15 +463,30 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
                                 : t.app.cloud.folder}
                 </span>
               </button>
-              <div className="device-row">
-                <DeviceChip name={overview.deviceName} kind={overview.deviceKind} here />
-              </div>
+              {!sideMini && (
+                <div className="device-row">
+                  <DeviceChip name={overview.deviceName} kind={overview.deviceKind} here />
+                </div>
+              )}
+              <ActivityLine mini={sideMini} />
             </div>
           )}
+          <div className="sidebar-sep" aria-hidden />
+          <div className="sidebar-util">
+            {onHandheld && <NavItem icon="dev-handheld" label={t.app.nav.handheld} active={false} mini={sideMini} onClick={onHandheld} />}
+            <NavItem icon="settings" label={t.app.nav.settings} active={page.name === "settings"} mini={sideMini} onClick={() => setPage({ name: "settings" })} />
+            <NavItem
+              icon={sideMini ? "sidebar-open" : "sidebar-close"}
+              label={sideMini ? t.app.nav.expand : t.app.nav.collapse}
+              active={false}
+              mini={sideMini}
+              onClick={toggleSide}
+            />
+          </div>
         </div>
       </aside>
 
-      <main className="main">
+      <main className="main" ref={mainRef} onScroll={(e) => landing.current == null && (scrolls.current[pageId] = e.currentTarget.scrollTop)}>
         {loadError && (
           <Alert tone="bad" className="app-error">
             {t.app.loadFailed(loadError)}
@@ -341,14 +503,13 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
             checks={checks}
             checking={checking}
             onOpen={(key) => setPage({ name: "game", key })}
-            onAdd={() => setAdding(true)}
-            onRefresh={refresh}
+            onAdd={addGame}
+            onRefresh={refreshCloud}
             onChanged={async (keys) => {
               await reload();
               for (const k of keys) check(k);
             }}
-            onSettings={() => setPage({ name: "settings" })}
-            onCollection={() => setPage({ name: "collection" })}
+            onSettings={() => setPage({ name: "settings", section: "cloud" })}
             statusesReady={statusesReady}
             onChecks={async (reports) => {
               setChecks((c) => ({ ...c, ...reports }));
@@ -356,7 +517,37 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
             }}
           />
         )}
-        {overview && page.name === "collection" && <Collection overview={overview} onOpen={(key) => setPage({ name: "game", key, from: "collection" })} />}
+        {overview && page.name === "games" && (
+          <Games
+            overview={overview}
+            checks={checks}
+            onOpen={(key) => setPage({ name: "game", key, from: "games" })}
+            onAdd={() => setAdding(true)}
+            onChanged={async (keys) => {
+              await reload();
+              for (const k of keys) check(k);
+            }}
+          />
+        )}
+        {overview && page.name === "sync" && (
+          <SyncCenter
+            overview={overview}
+            checks={checks}
+            checking={checking}
+            onOpen={(key) => setPage({ name: "game", key, from: "sync" })}
+            onRefresh={refresh}
+            onChanged={async (keys) => {
+              await reload();
+              for (const k of keys) check(k);
+            }}
+            onChecks={async (reports) => {
+              setChecks((c) => ({ ...c, ...reports }));
+              await reload();
+            }}
+            onSettings={() => setPage({ name: "settings", section: "cloud" })}
+          />
+        )}
+        {overview && page.name === "media" && <MediaHub overview={overview} onOpen={(key) => setPage({ name: "game", key, from: "media" })} />}
         {overview && page.name === "game" && game && (
           <GameDetail
             key={game.key}
@@ -364,14 +555,16 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
             overview={overview}
             check={checks[game.key]}
             checking={!!checking[game.key]}
-            onBack={() => setPage({ name: "library" })}
+            backLabel={gameFrom ? t.app.nav[gameFrom] : t.library.title}
+            setup={gameFrom === "games"}
+            onBack={() => setPage(backPage)}
             onOpen={openGame}
             onChanged={async () => {
               await reload();
               await check(game.key);
             }}
             onRemoved={async () => {
-              setPage({ name: "library" });
+              setPage(backPage);
               await reload();
             }}
           />
@@ -381,7 +574,7 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
             key={cloudGame.key}
             game={cloudGame}
             overview={overview}
-            onBack={() => setPage({ name: "library" })}
+            onBack={() => setPage(backPage)}
             onOpen={openGame}
             onChanged={async () => {
               await reload();
@@ -398,8 +591,19 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
         {overview && page.name === "game" && !game && !cloudGame && (
           <div className="center muted">{t.app.gameGone}</div>
         )}
-        {page.name === "devices" && <Devices overview={overview} />}
-        {page.name === "settings" && <SettingsPage onChanged={refresh} onGuide={() => setGuide(true)} onHandheld={onHandheld} />}
+        {page.name === "devices" && (
+          <Devices
+            overview={overview}
+            checks={checks}
+            onOpen={(key) => setPage({ name: "game", key, from: "devices" })}
+            onChanged={async (keys) => {
+              await reload();
+              for (const k of keys) check(k);
+            }}
+            onOpenSwitchSettings={() => setPage({ name: "settings", section: "handheld" })}
+          />
+        )}
+        {page.name === "settings" && <SettingsPage initialSection={page.section} onChanged={refresh} onGuide={() => setGuide(true)} onHandheld={onHandheld} />}
       </main>
 
       {showUpdate && update && <UpdateDialog info={update} onClose={() => setShowUpdate(false)} />}
@@ -421,7 +625,7 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
             const o = await reload();
             if (o) {
               await check(key);
-              setPage({ name: "game", key });
+              setPage({ name: "game", key, from: "games" });
             }
           }}
           onChanged={async (keys) => {
@@ -434,9 +638,16 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
   );
 }
 
-function NavItem({ icon, label, badge, active, onClick }: { icon: string; label: string; badge?: number; active: boolean; onClick: () => void }) {
+function NavItem({ icon, label, badge, active, mini, onClick }: { icon: string; label: string; badge?: number; active: boolean; mini?: boolean; onClick: () => void }) {
   return (
-    <button type="button" className={`nav-item${active ? " active" : ""}`} aria-current={active ? "page" : undefined} onClick={onClick}>
+    <button
+      type="button"
+      className={`nav-item${active ? " active" : ""}`}
+      aria-current={active ? "page" : undefined}
+      title={mini ? label : undefined}
+      aria-label={mini ? label : undefined}
+      onClick={onClick}
+    >
       <Icon name={icon} size={17} />
       <span className="nav-label">{label}</span>
       {badge != null && <span className="nav-badge">{badge}</span>}

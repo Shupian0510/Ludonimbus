@@ -5,12 +5,16 @@
 // beside the page). Everything that floats shares one stack, so Escape and
 // clicks outside reach only the top layer.
 import {
+  Activity,
   AlertCircle,
   AlertTriangle,
+  Archive,
   ArrowDown,
   ArrowLeftRight,
   ArrowRight,
   ArrowUp,
+  ArrowUpDown,
+  Bookmark,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -22,6 +26,10 @@ import {
   Download,
   FileText,
   Folder,
+  Gamepad2,
+  GitBranch,
+  GitCommitHorizontal,
+  GitMerge,
   HardDrive,
   Image,
   Info,
@@ -33,6 +41,8 @@ import {
   Lock,
   Monitor,
   MoreHorizontal,
+  PanelLeftClose,
+  PanelLeftOpen,
   Pencil,
   Play,
   Plus,
@@ -45,6 +55,8 @@ import {
   Sparkles,
   Star,
   Trash2,
+  Trophy,
+  Unlink2,
   Unlock,
   Upload,
   X,
@@ -84,6 +96,7 @@ const lucideIcons: Record<string, LucideIcon> = {
   settings: Settings,
   devices: Monitor,
   library: Library,
+  gamepad: Gamepad2,
   back: ChevronLeft,
   lock: Lock,
   unlock: Unlock,
@@ -117,6 +130,17 @@ const lucideIcons: Record<string, LucideIcon> = {
   "dev-laptop": Laptop,
   drive: HardDrive,
   sparkles: Sparkles,
+  "sidebar-close": PanelLeftClose,
+  "sidebar-open": PanelLeftOpen,
+  trophy: Trophy,
+  archive: Archive,
+  sort: ArrowUpDown,
+  activity: Activity,
+  "git-branch": GitBranch,
+  "git-commit": GitCommitHorizontal,
+  "git-merge": GitMerge,
+  bookmark: Bookmark,
+  unlink: Unlink2,
 };
 
 const paths: Record<string, ReactNode> = {
@@ -295,6 +319,9 @@ function place(anchor: DOMRect, box: { width: number; height: number }, prefer: 
   return { top, left, side, arrow };
 }
 
+/** What a floating box is placed against: an element, or a point (a right click). */
+type Anchor = Pick<Element, "getBoundingClientRect">;
+
 /**
  * A box floating against the window (in <body>, so nothing around the
  * anchor clips or moves it), placed next to `anchor` once measured.
@@ -309,7 +336,7 @@ function Floating({
   boxRef,
   ...rest
 }: {
-  anchor: Element;
+  anchor: Anchor;
   prefer?: "top" | "bottom";
   align?: "center" | "start" | "end";
   gap?: number;
@@ -637,6 +664,121 @@ export interface MenuItem {
   divider?: boolean;
   /** What it does, behind a "?" after the label. */
   hint?: string;
+  /** The main action (what a click on the thing itself does): said first, in bold. */
+  primary?: boolean;
+}
+
+/** The rows of a menu, floating at `anchor`. Arrow keys move through them; Tab leaves. */
+function MenuList({
+  anchor,
+  items,
+  listRef,
+  onClose,
+  align = "end",
+  gap = 6,
+}: {
+  anchor: Anchor;
+  items: MenuItem[];
+  listRef: RefObject<HTMLDivElement>;
+  /** `refocus`: the keyboard goes back to what opened the menu. */
+  onClose: (refocus: boolean) => void;
+  align?: "start" | "end";
+  gap?: number;
+}) {
+  const arrows = (e: React.KeyboardEvent) => {
+    if (e.key === "Tab") return onClose(false);
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Home" && e.key !== "End") return;
+    e.preventDefault();
+    const all = [...(listRef.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [])];
+    const i = all.indexOf(document.activeElement as HTMLButtonElement);
+    const next = e.key === "Home" ? 0 : e.key === "End" ? all.length - 1 : (i + (e.key === "ArrowDown" ? 1 : all.length - 1)) % all.length;
+    all[next]?.focus();
+  };
+  return (
+    <Floating anchor={anchor} boxRef={listRef} prefer="bottom" align={align} gap={gap} className="menu" role="menu" onKeyDown={arrows}>
+      {items.map((it) => (
+        <button
+          key={it.label}
+          role="menuitem"
+          className={`menu-item${it.danger ? " danger" : ""}${it.divider ? " divider" : ""}${it.primary ? " primary" : ""}`}
+          disabled={it.disabled}
+          title={it.title}
+          onClick={() => {
+            // Back on what opened it first: a Popconfirm the action asks points at it.
+            onClose(true);
+            void it.onClick();
+          }}
+        >
+          <span className="menu-mark">{it.checked ? <Icon name="check" size={14} /> : it.icon ? <Icon name={it.icon} size={15} /> : null}</span>
+          <span className="menu-label">{it.label}</span>
+          {it.hint && <Hint text={it.hint} />}
+        </button>
+      ))}
+    </Floating>
+  );
+}
+
+/** Closes a menu on a click outside it, a resize or a scroll; puts the keyboard on its first row. */
+function useMenuDismiss(open: boolean, listRef: RefObject<HTMLDivElement>, inside: (target: Node) => boolean, isTop: () => boolean, close: (refocus: boolean) => void) {
+  const insideRef = useRef(inside);
+  insideRef.current = inside;
+  useEffect(() => {
+    if (!open) return;
+    const down = (e: MouseEvent) => {
+      if (isTop() && !listRef.current?.contains(e.target as Node) && !insideRef.current(e.target as Node)) close(false);
+    };
+    const away = () => close(false);
+    document.addEventListener("mousedown", down);
+    window.addEventListener("resize", away);
+    window.addEventListener("scroll", away, true);
+    const first = window.requestAnimationFrame(() => listRef.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus({ preventScroll: true }));
+    return () => {
+      window.cancelAnimationFrame(first);
+      document.removeEventListener("mousedown", down);
+      window.removeEventListener("resize", away);
+      window.removeEventListener("scroll", away, true);
+    };
+  }, [open, isTop, close, listRef]);
+}
+
+/** Where a context menu opens: the pointer, and what gets the keyboard back when it closes. */
+export interface MenuAt {
+  x: number;
+  y: number;
+  from: HTMLElement | null;
+}
+
+/**
+ * Where to open a context menu for this event: at the pointer, or on the
+ * element itself when the keyboard asked (Shift+F10, the menu key).
+ */
+export function menuAt(e: React.MouseEvent<HTMLElement>): MenuAt {
+  const el = e.currentTarget;
+  if (e.clientX === 0 && e.clientY === 0) {
+    const r = el.getBoundingClientRect();
+    return { x: Math.round(r.left + Math.min(r.width / 2, 48)), y: Math.round(r.top + Math.min(r.height / 2, 48)), from: el };
+  }
+  return { x: e.clientX, y: e.clientY, from: el };
+}
+
+/**
+ * The menu of a right click (or Shift+F10): the same rows a "more" button
+ * opens, at the pointer. Its owner renders it while there is a place for it.
+ */
+export function ContextMenu({ at, items, onClose }: { at: MenuAt; items: MenuItem[]; onClose: () => void }) {
+  const list = useRef<HTMLDivElement>(null);
+  const anchor = useMemo<Anchor>(() => ({ getBoundingClientRect: () => new DOMRect(at.x, at.y, 0, 0) }), [at.x, at.y]);
+  const close = useCallback(
+    (refocus: boolean) => {
+      if (refocus) at.from?.focus({ preventScroll: true });
+      onClose();
+    },
+    [at.from, onClose],
+  );
+  const isTop = useLayer(true, () => close(true));
+  useMenuDismiss(true, list, () => false, isTop, close);
+  if (items.length === 0) return null;
+  return <MenuList anchor={anchor} items={items} listRef={list} onClose={close} align="start" gap={2} />;
 }
 
 /**
@@ -666,32 +808,7 @@ export function Menu({
     if (refocus) btn.current?.focus({ preventScroll: true });
   }, []);
   const isTop = useLayer(open, () => close(true));
-  useEffect(() => {
-    if (!open) return;
-    const down = (e: MouseEvent) => {
-      if (isTop() && !list.current?.contains(e.target as Node) && !btn.current?.contains(e.target as Node)) close(false);
-    };
-    const away = () => close(false);
-    document.addEventListener("mousedown", down);
-    window.addEventListener("resize", away);
-    window.addEventListener("scroll", away, true);
-    const first = window.requestAnimationFrame(() => list.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus({ preventScroll: true }));
-    return () => {
-      window.cancelAnimationFrame(first);
-      document.removeEventListener("mousedown", down);
-      window.removeEventListener("resize", away);
-      window.removeEventListener("scroll", away, true);
-    };
-  }, [open, isTop, close]);
-  const arrows = (e: React.KeyboardEvent) => {
-    if (e.key === "Tab") return close(false);
-    if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Home" && e.key !== "End") return;
-    e.preventDefault();
-    const all = [...(list.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [])];
-    const i = all.indexOf(document.activeElement as HTMLButtonElement);
-    const next = e.key === "Home" ? 0 : e.key === "End" ? all.length - 1 : (i + (e.key === "ArrowDown" ? 1 : all.length - 1)) % all.length;
-    all[next]?.focus();
-  };
+  useMenuDismiss(open, list, (target) => !!btn.current?.contains(target), isTop, close);
   return (
     <>
       <button
@@ -706,28 +823,7 @@ export function Menu({
       >
         {children ?? <Icon name="more" size={16} />}
       </button>
-      {open && btn.current && (
-        <Floating anchor={btn.current} boxRef={list} prefer="bottom" align="end" gap={6} className="menu" role="menu" onKeyDown={arrows}>
-          {items.map((it) => (
-            <button
-              key={it.label}
-              role="menuitem"
-              className={`menu-item${it.danger ? " danger" : ""}${it.divider ? " divider" : ""}`}
-              disabled={it.disabled}
-              title={it.title}
-              onClick={() => {
-                // Back on the button first: a Popconfirm the action asks points at it.
-                close(true);
-                void it.onClick();
-              }}
-            >
-              <span className="menu-mark">{it.checked ? <Icon name="check" size={14} /> : it.icon ? <Icon name={it.icon} size={15} /> : null}</span>
-              <span className="menu-label">{it.label}</span>
-              {it.hint && <Hint text={it.hint} />}
-            </button>
-          ))}
-        </Floating>
-      )}
+      {open && btn.current && <MenuList anchor={btn.current} items={items} listRef={list} onClose={close} />}
     </>
   );
 }

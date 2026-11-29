@@ -4,10 +4,12 @@
 // that settles them game by game, and 「全部同步」, which uploads and then
 // lists what needs a choice.
 import { useState } from "react";
+import { withActivity } from "../activity";
 import { api, errorText, seenOf, type GameView, type Outcome, type StatusReport } from "../api";
 import { outcomeText } from "../format";
 import { msg, useT } from "../i18n";
 import { DeviceChip, Pill, When } from "./kit";
+import { plainlyOlder, writeNotes } from "./saveActions";
 import { Button, Hint, Icon, Menu, Modal, useUi } from "./ui";
 
 /** A game's small icon (its artwork's icon, else its first letter). */
@@ -31,27 +33,6 @@ export function GameIcon({ game, size = 28 }: { game: GameView; size?: number })
 export function needsChoice(game: GameView, check?: StatusReport): boolean {
   if (!check || game.running) return false;
   return check.status === "conflict" || check.status === "savesMissing" || (check.status === "cloudNewer" && !game.autoPull);
-}
-
-/**
- * The saves here are just an older version of the line, which 「全部取回」 may
- * take without anything here being lost, and without a warning to read
- * first (the Xbox app's containers, a save from a newer game, a game whose
- * saves Steam Cloud keeps).
- */
-function plainlyOlder(game: GameView, check: StatusReport): boolean {
-  // Saves missing here: taking them back loses nothing either.
-  return (check.status === "cloudNewer" || check.status === "savesMissing") && writeNotes(game, check).length === 0 && !!seenOf(check);
-}
-
-/** What matters for writing the cloud's saves into `game`: shown on its row, not only behind "?". */
-function writeNotes(game: GameView, check: StatusReport): string[] {
-  const t = msg();
-  return [
-    game.xboxContainers ? t.saves.xboxNote : "",
-    check.tooNew ? t.saves.tooNew(check.tooNew) : "",
-    game.store && game.store.mode !== "managed" ? t.steamCloud.restoreNote : "",
-  ].filter(Boolean);
 }
 
 /** What identifies the set of differences, so that "Not now" holds until it changes. */
@@ -87,8 +68,8 @@ export function DifferBanner({ games, onReview, onDismiss }: { games: GameView[]
 }
 
 /**
- * The games that differ from the cloud, each with 「取回」 and, under
- * "more", 「用本机的」 and 「这台设备单独存」; 「全部取回」 for the ones whose
+ * The games that differ from the cloud, each with 「同步」 and, under
+ * "more", 「用本机的」 and 「这台设备单独存」; 「全部同步」 for the ones whose
  * saves here are just an older version. Replacing saves is what this
  * dialog is for, so no further question is asked: what matters for a write
  * is on its row, and what is replaced is kept first and can be undone on
@@ -147,7 +128,7 @@ export function DifferDialog({
     }
   };
 
-  /** 「取回」: the cloud's version the row shows replaces the saves here, whatever the game would do by itself. */
+  /** 「同步」: the cloud's version the row shows replaces the saves here, whatever the game would do by itself. */
   const take = (g: GameView) => {
     const seen = seenOf(checks[g.key]);
     const p = msg().policy;
@@ -275,17 +256,23 @@ export async function uploadAll(
 ): Promise<{ reports: Record<string, StatusReport>; done: number; conflicts: number; failed: string[]; skipped: number }> {
   const todo = games.filter((g) => !g.running);
   const r = { reports: {} as Record<string, StatusReport>, done: 0, conflicts: 0, failed: [] as string[], skipped: games.length - todo.length };
-  for (const [i, g] of todo.entries()) {
-    onProgress(msg().source.progress(i + 1, todo.length));
-    try {
-      const { outcome, check } = await api.uploadGame(g.key);
-      r.reports[g.key] = check;
-      if (outcome.kind === "offline" || outcome.kind === "noCloud") r.failed.push(g.name);
-      else if (check.status === "conflict") r.conflicts++;
-      else r.done++;
-    } catch {
-      r.failed.push(g.name);
+  if (todo.length === 0) return r;
+  // The bar at the top of the window fills as the games go by.
+  await withActivity(msg().hub.activity.syncing, { total: todo.length }, async (a) => {
+    for (const [i, g] of todo.entries()) {
+      a.step(i, g.name, [g.key]);
+      onProgress(msg().source.progress(i + 1, todo.length));
+      try {
+        const { outcome, check } = await api.uploadGame(g.key);
+        r.reports[g.key] = check;
+        if (outcome.kind === "offline" || outcome.kind === "noCloud") r.failed.push(g.name);
+        else if (check.status === "conflict") r.conflicts++;
+        else r.done++;
+      } catch {
+        r.failed.push(g.name);
+      }
     }
-  }
+    a.step(todo.length);
+  });
   return r;
 }
