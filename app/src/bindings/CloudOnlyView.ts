@@ -1,6 +1,7 @@
 // Generated from the Rust types by ts-rs. Don't edit: change the Rust type, then run `cargo test -p ludonimbus-app export_bindings` (docs/development.md).
 import type { ArtView } from "./ArtView";
 import type { GameSource } from "./GameSource";
+import type { LastPlayed } from "./LastPlayed";
 import type { PlaytimeSummary } from "./PlaytimeSummary";
 
 /**
@@ -14,4 +15,14 @@ art: ArtView,
 /**
  * From this PC's copy of the other devices' playtime.
  */
-playtime: PlaytimeSummary, family: string, link: string | null, shelves?: Array<string>, };
+playtime: PlaytimeSummary, family: string, link: string | null, shelves?: Array<string>, 
+/**
+ * When this version was last played on another device, from the
+ * sessions this PC has a copy of ([`lastplayed`]).
+ */
+lastPlayed: LastPlayed | null, 
+/**
+ * The version of its game being played now (see [`GameView`]): only
+ * when no version of the game is on this PC.
+ */
+current: boolean, };

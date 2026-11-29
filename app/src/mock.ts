@@ -86,6 +86,8 @@ const L = (zh: string, en: string) => (mockLang === "en" ? en : zh);
 
 // ?scene=… (docs screenshots) adjusts the sample data to the screen shown.
 const mockScene = new URLSearchParams(location.search).get("scene") ?? "";
+// The library's own samples: versions of one game played on different stores, a Steam game set to 「不备份」.
+const libraryExtras = !mockScene || mockScene.startsWith("library") || ["game-not-backed-up", "game-current-version"].includes(mockScene);
 const noCloudScene = ["settings-cloud", "settings-cloud-quark", "guide-welcome", "guide-cloud"].includes(mockScene);
 // The first-run guide on a fresh PC: nothing in the library until the guide adds it. Its
 // second-device scenes connect to a cloud that has games already (see `guideCloud`).
@@ -334,6 +336,9 @@ function game(key: string, name: string, appid: number, platform: string, exe: s
     replaced: null,
     store: null,
     autoPull: !!appid,
+    // Worked out over the library in `get_overview` (the backend: lastplayed.rs).
+    lastPlayed: null,
+    current: false,
     ...extra,
   };
 }
@@ -353,6 +358,8 @@ function cloudGame(key: string, name: string, family: string, source: CloudOnlyV
     playtime: devicePlaytime(0, 6, 0),
     family,
     link: null,
+    lastPlayed: null,
+    current: false,
     ...extra,
   };
 }
@@ -539,6 +546,76 @@ if (!mockScene || mockScene.startsWith("library")) {
   );
 }
 
+// Denshattack!: its Xbox version was added first and its Steam version later, and the
+// Steam one is what was played last (Steam's own record): the card shows the Steam
+// version, its page opens on it, and both are equal marks with Steam lit. ELDEN RING
+// was backed up, then set to 「不备份」: its history stays in the cloud, its last check
+// still says synced, and the library says 「不备份」.
+if (libraryExtras) {
+  const pcGame = (key: string, name: string, exe: string, extra: Partial<GameView>) =>
+    game(key, name, 0, "", exe, ["{ludusavi}"], {
+      adapter: null,
+      adapterName: null,
+      platform: null,
+      ludusaviTitle: name,
+      steam: null,
+      health: { state: "notLinked" },
+      art: { cover: null, wide: null, hero: null, logo: null, icon: null },
+      source: { kind: "pc", name: null, detail: null, label: null, logo: null },
+      ...extra,
+    });
+  snapshots.denshattack = [
+    snap("01DENX2", 60 * 24 * 3, "DESKTOP-MAIN", "auto-exit", 184000, 2, { platform: "pc:xbox" }),
+    snap("01DENX1", 60 * 24 * 9, "DESKTOP-MAIN", "auto-exit", 171000, 2, { platform: "pc:xbox" }),
+  ];
+  snapshots["denshattack-2"] = [snap("01DENS1", 95, "DESKTOP-MAIN", "auto-exit", 186000, 2, { platform: "pc:steam" })];
+  checks.denshattack = report("denshattack", "synced", 2, 184000);
+  checks["denshattack-2"] = report("denshattack-2", "synced", 2, 186000);
+  snapshots["elden-ring"] = [
+    snap("01ER3", 60 * 24 * 2, "DESKTOP-MAIN", "auto-exit", 2.61e6, 9, { platform: "pc:steam" }),
+    snap("01ER2", 60 * 24 * 5, "DESKTOP-MAIN", "auto-exit", 2.58e6, 9, { platform: "pc:steam" }),
+    snap("01ER1", 60 * 24 * 12, "LAPTOP", "auto-exit", 2.4e6, 9, { platform: "pc:steam" }),
+  ];
+  checks["elden-ring"] = report("elden-ring", "synced", 9, 2.61e6);
+  overview.games.push(
+    pcGame("denshattack", "Denshattack!", "C:\\XboxGames\\Denshattack\\Content\\Denshattack.exe", {
+      source: { kind: "xbox", name: null, detail: null, label: null, logo: null },
+      family: "denshattack",
+      lastPlayed: { at: ago(60 * 24 * 3), by: "saves" },
+      playtime: devicePlaytime(6, 0, 0),
+    }),
+    pcGame("denshattack-2", "Denshattack!", "D:\\SteamLibrary\\steamapps\\common\\Denshattack\\Denshattack.exe", {
+      family: "denshattack",
+      lastPlayed: { at: ago(95), by: "steam" },
+      playtime: devicePlaytime(3.5, 0, 0),
+    }),
+    pcGame("elden-ring", "ELDEN RING", "D:\\SteamLibrary\\steamapps\\common\\ELDEN RING\\Game\\eldenring.exe", {
+      autoSync: false,
+      lastPlayed: { at: ago(60 * 5), by: "steam" },
+      playtime: devicePlaytime(84, 12, 0),
+    }),
+  );
+}
+
+/**
+ * Each version's last play where the sample doesn't say (its last sync, else its
+ * saves), and each game's current version: of those this PC can start (else with
+ * saves here, else only in the cloud), the one played last (lastplayed.rs).
+ */
+function markCurrent(o: Overview) {
+  for (const g of o.games) g.lastPlayed ??= g.lastSyncAt ? { at: g.lastSyncAt, by: "session" } : g.lastCheck?.localAt ? { at: g.lastCheck.localAt, by: "saves" } : null;
+  const best = new Map<string, { rank: number; at: number; v: GameView | CloudOnlyView }>();
+  const consider = (v: GameView | CloudOnlyView, rank: number) => {
+    v.current = false;
+    const at = v.lastPlayed ? Date.parse(v.lastPlayed.at) : 0;
+    const b = best.get(v.family);
+    if (!b || rank < b.rank || (rank === b.rank && at > b.at)) best.set(v.family, { rank, at, v });
+  };
+  for (const g of o.games) consider(g, g.playable ? 0 : 1);
+  for (const c of o.cloudOnly) consider(c, 2);
+  for (const b of best.values()) b.v.current = true;
+}
+
 /** The first-run guide: the games it added, and what the cloud has on a second device. */
 const guideGames: GameView[] = [];
 const emuSource = (name: string, detail: string): CloudOnlyView["source"] => ({ kind: "emulator", name, detail, label: null, logo: null });
@@ -664,7 +741,9 @@ const delay = <T,>(v: T, ms = 250) => new Promise<T>((r) => setTimeout(() => r(v
 const steamCloudApps: SteamCloudApp[] = [
   { appid: 646570, name: "Slay the Spire", key: "slay-the-spire", state: "backup", syncState: "synchronized", cloudEnabled: true, cloudUsed: true, autoSync: true },
   { appid: 1145360, name: "Hades", key: "hades", state: "managed", syncState: "synchronized", cloudEnabled: false, cloudUsed: true, autoSync: true },
-  { appid: 1245620, name: "ELDEN RING", key: null, state: "steam", syncState: "synchronized", cloudEnabled: true, cloudUsed: true, autoSync: false },
+  // In the library and set to 「不备份」 (the library's own samples).
+  { appid: 1245620, name: "ELDEN RING", key: libraryExtras ? "elden-ring" : null, state: "steam", syncState: "synchronized", cloudEnabled: true, cloudUsed: true, autoSync: false },
+  ...(libraryExtras ? [{ appid: 2896330, name: "Denshattack!", key: "denshattack-2", state: "backup" as const, syncState: "synchronized", cloudEnabled: true, cloudUsed: true, autoSync: true }] : []),
   { appid: 1716740, name: "Starfield", key: null, state: "steam", syncState: "changesincloud", cloudEnabled: true, cloudUsed: true, autoSync: false },
   { appid: 2527500, name: "MiSide", key: null, state: "steam", syncState: null, cloudEnabled: true, cloudUsed: false, autoSync: false },
   { appid: 413150, name: "Stardew Valley", key: null, state: "steam", syncState: "synchronized", cloudEnabled: true, cloudUsed: true, autoSync: false },
@@ -839,6 +918,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
         g.pending = 2;
       }
       for (const g of o.games) g.store = mockStore(g);
+      markCurrent(o);
       return delay(o, 150);
     }
     case "set_sync_paused": {
@@ -1550,7 +1630,14 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     case "steam_add_games":
       return delay<SteamAddResult[]>((args.keys as string[]).map((k) => ({ key: k, error: null })), 1200);
     case "steam_cloud_apps":
-      return delay(steamCloudApps.map((a) => ({ ...a, autoSync: a.key ? (overview.games.find((g) => g.key === a.key)?.autoSync ?? true) : false })), 300);
+      return delay(
+        steamCloudApps.map((a) => {
+          const g = overview.games.find((x) => x.key === a.key);
+          // As the backend says it: from the entry's mode and whether it syncs by itself.
+          return { ...a, autoSync: a.key ? (g?.autoSync ?? true) : false, state: g ? (mockStore(g)?.mode ?? a.state) : a.state };
+        }),
+        300,
+      );
     case "emulators_here":
       return delay(mockEmulators, 500);
     case "emulator_games":

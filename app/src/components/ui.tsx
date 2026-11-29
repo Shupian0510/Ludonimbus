@@ -32,6 +32,8 @@ const paths: Record<string, ReactNode> = {
   plus: <path d="M12 5v14M5 12h14" />,
   sync: <path d="M20 11a8 8 0 0 0-14.3-4.9L4 8m0-4v4h4M4 13a8 8 0 0 0 14.3 4.9L20 16m0 4v-4h-4" />,
   cloud: <path d="M7 18a5 5 0 0 1-.9-9.9A6 6 0 0 1 17.7 9 4.5 4.5 0 0 1 17.5 18z" />,
+  /** Kept nowhere by Ludonimbus (a Steam game set to 「不备份」). */
+  "cloud-off": <path d="M9.6 6.4A6 6 0 0 1 17.7 9a4.5 4.5 0 0 1 2.6 7.6M16.5 18H7a5 5 0 0 1-1.6-9.7M3.5 3.5l17 17" />,
   upload: <path d="M12 16V4m0 0-4 4m4-4 4 4M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />,
   download: <path d="M12 4v12m0 0-4-4m4 4 4-4M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />,
   folder: <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />,
@@ -448,9 +450,10 @@ export function ProgressBar({ value, title }: { value: number | null | undefined
 
 /**
  * Placeholders in the shape of what is loading: rows of a list, cards of a
- * grid, lines of text. They shimmer a few times, then hold still.
+ * grid, lines of text, the library's covers and its overview's figures.
+ * They shimmer a few times, then hold still.
  */
-export function Skeleton({ kind = "row", count = 3 }: { kind?: "row" | "card" | "line"; count?: number }) {
+export function Skeleton({ kind = "row", count = 3 }: { kind?: "row" | "card" | "line" | "cover" | "tile"; count?: number }) {
   return (
     <div className={`skeleton skeleton-${kind}s`} aria-busy="true">
       {Array.from({ length: count }, (_, i) => (

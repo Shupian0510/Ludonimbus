@@ -689,6 +689,27 @@ img.game-icon:not([data-loaded]) {
 .skeleton-card {
   aspect-ratio: 16 / 10;
 }
+/* The library while it loads: its overview's figures, then covers. */
+.skeleton-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
+  gap: 12px;
+  margin-bottom: 20px;
+}
+.skeleton-tile {
+  height: 66px;
+  border-radius: var(--radius-lg) !important;
+}
+.skeleton-covers {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 22px 18px;
+}
+.skeleton-cover {
+  aspect-ratio: 2 / 3;
+  border-radius: 8px !important;
+  opacity: calc(1 - var(--i, 0) * 0.05);
+}
 .skeleton-line {
   height: 14px;
   width: calc(100% - var(--i, 0) * 14%);

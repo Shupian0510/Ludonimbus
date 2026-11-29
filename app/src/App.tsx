@@ -7,7 +7,7 @@ import { Collection } from "./components/Collection";
 import { Devices } from "./components/Devices";
 import { CloudGameDetail } from "./components/CloudGameDetail";
 import { GameDetail } from "./components/GameDetail";
-import { Library } from "./components/Library";
+import { Library, LibrarySkeleton } from "./components/Library";
 import { SettingsPage } from "./components/Settings";
 import { learnDeviceKinds } from "./components/kit";
 import { Alert, Icon, Spinner, useUi } from "./components/ui";
@@ -247,7 +247,8 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
             {t.app.loadFailed(loadError)}
           </Alert>
         )}
-        {!overview && !loadError && (
+        {!overview && !loadError && page.name === "library" && <LibrarySkeleton />}
+        {!overview && !loadError && page.name !== "library" && (
           <div className="center">
             <Spinner />
           </div>

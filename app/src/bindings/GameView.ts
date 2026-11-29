@@ -3,6 +3,7 @@ import type { ArtView } from "./ArtView";
 import type { ConflictInfo } from "./ConflictInfo";
 import type { GameSource } from "./GameSource";
 import type { Health } from "./Health";
+import type { LastPlayed } from "./LastPlayed";
 import type { PlaytimeSummary } from "./PlaytimeSummary";
 import type { ReplacedView } from "./ReplacedView";
 import type { StatusReport } from "./StatusReport";
@@ -70,4 +71,14 @@ shelves?: Array<string>,
  * or Steam Cloud): a newer version in the cloud needs nothing from the
  * user ([`auto_pull`]).
  */
-autoPull: boolean, };
+autoPull: boolean, 
+/**
+ * When this version was last played, from the best signal there is
+ * ([`lastplayed`]).
+ */
+lastPlayed: LastPlayed | null, 
+/**
+ * The version of its game being played now ([`lastplayed::current`]):
+ * the library's card shows it, the game's page opens on it.
+ */
+current: boolean, };

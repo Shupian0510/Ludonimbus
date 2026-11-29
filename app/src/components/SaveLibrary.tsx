@@ -243,7 +243,7 @@ export function VersionBar({
     <>
       <PlatformMark mark={me.source.logo ? { label: hereLabel, logo: me.source.logo } : null} label={hereLabel} size={15} />
       <DeviceChip name={overview.deviceName} label={s.here} here />
-      {!game?.autoSync && game && <span className="member-tag">{s.manual}</span>}
+      {!game?.autoSync && game && <span className="member-tag">{game.store ? t.library.idle : s.manual}</span>}
       {game?.autoSync && game.store?.mode === "backup" && <span className="member-tag">{t.steamUse.backup}</span>}
       <Icon name="down" size={12} />
     </>
@@ -285,9 +285,9 @@ export function VersionBar({
             (game ? others : members).map((m) => (
               <button
                 key={m.key}
-                className={`chip${m.key === current ? " on" : ""}${m.playable ? "" : " chip-missing"}`}
+                className={`chip${m.key === current ? " on" : ""}${m.playable ? "" : " chip-missing"}${(m.game ?? m.cloud)?.current ? " chip-current" : ""}`}
                 onClick={() => onOpen(m.key)}
-                title={`${s.openVersion}\n${m.cloud ? s.cloudOnly : m.playable ? s.here : s.notInstalled}`}
+                title={`${s.openVersion}\n${(m.game ?? m.cloud)?.current ? `${s.current}\n` : ""}${m.cloud ? s.cloudOnly : m.playable ? s.here : s.notInstalled}`}
               >
                 <PlatformMark mark={m.source.logo ? { label: variantLabel(m), logo: m.source.logo } : null} label={variantLabel(m)} size={15} />
                 {m.cloud && <Icon name="cloud" size={13} />}

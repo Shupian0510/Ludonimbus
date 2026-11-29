@@ -356,6 +356,12 @@ pub fn summary(cfg: &AppConfig, key: &str) -> Summary {
     summarize(load_local(key).as_ref(), &cached_remotes(key), &cfg.device.id, key)
 }
 
+/// The other installs' logs of the game `key` this device keeps a copy of,
+/// each with the key of the install it is from ([`crate::lastplayed`]).
+pub fn other_logs(key: &str) -> Vec<(String, DeviceLog)> {
+    cached_remotes(key).into_iter().map(|r| (r.install, r.log)).collect()
+}
+
 /// This install's file in the cloud: where it writes and under which name.
 fn own_path(cfg: &AppConfig, at: &Folders) -> String {
     join(&[&at.write_dir(KIND), &format!("{}.json", at.own_name(&cfg.device.id))])

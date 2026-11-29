@@ -29,6 +29,10 @@ export const SCENE_GAME: Record<string, string> = {
   "game-achievements": "bloodborne-lantern",
   "game-files": "fe-fortunes-weave",
   "game-steam-settings": "slay-the-spire",
+  // The library's own samples (mock.ts `libraryExtras`): a Steam game set to 「不备份」, and the Steam
+  // version of a game whose Xbox version was added first, opened as the current one.
+  "game-not-backed-up": "elden-ring",
+  "game-current-version": "denshattack-2",
 };
 
 /** Settings scenes and the section they scroll to. */
