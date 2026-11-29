@@ -136,6 +136,23 @@ export const library = {
   missingHint: "本机没有这个游戏，只有它的存档：照样能同步和备份，但不能启动",
   allMissingTitle: "本机没有安装任何游戏",
   allMissingText: "游戏库里的游戏在这台电脑上都只有存档。打开「显示没有安装的游戏」就能看到它们。",
+  /** 选了「不备份」的 Steam 游戏：状态、分节标题（灰色，在本机的游戏之后）。 */
+  idle: "不备份",
+  idleHint: "在 Steam 游戏里选了「不备份」：Steam 云照常同步，Ludonimbus 不上传也不取回。以前备份的历史还在云端，打开游戏能看到，也能改回备份。",
+  /** 顶部的概览：每一项也是筛选，再点一下看全部。 */
+  overview: "概览",
+  tiles: { pending: "待处理", sync: "同步", backup: "备份", none: "不备份", cloud: "只在云端", usage: "云盘" },
+  tileTitles: {
+    sync: "存档由 Ludonimbus 同步的游戏",
+    backup: "Steam 云同步、Ludonimbus 另存一份历史的 Steam 游戏",
+  },
+  allGood: "没有要你处理的游戏",
+  usageTitle: (used: string, total: string) => `云盘已用 ${used}，共 ${total}`,
+  settleTitle: "打开这个游戏处理",
+  sort: "排序",
+  sorts: { name: "名称", recent: "最近玩过" },
+  noMatch: "没有符合条件的游戏",
+  showAll: "显示全部",
 };
 
 /** 存档库：只在云端的游戏、同一个游戏的几个版本、把存档应用到别的版本（docs/plan-phase5.md 第 5 节）。 */
@@ -145,6 +162,9 @@ export const savelib = {
   versions: (n: number) => `${n} 个版本`,
   here: "本机",
   notHere: "不在本机",
+  /** 游戏库卡片上的版本：最近玩的那个是当前版本。 */
+  current: "当前：最近玩的版本",
+  played: (when: string) => `上次玩：${when}`,
   manual: "手动",
   independent: "独立",
   linesHint: "连在一起的共用同一个进度，分开放的各存各的。点「本机」可以改。",
@@ -437,7 +457,7 @@ export const steamUse = {
   allSynced: (n: number) => (n > 0 ? `已改成同步 ${n} 个` : "一个也没改成同步"),
   backupOn: (name: string) => `「${name}」改为备份`,
   syncOn: (name: string) => `「${name}」改为同步`,
-  noneOn: (name: string) => `「${name}」不再备份`,
+  noneOn: (name: string) => `「${name}」不再备份，云端的历史还在`,
   empty: "没有找到 Steam 装的游戏",
   manage: "选择…",
   countBackup: (n: number) => `备份 ${n}`,
@@ -1418,6 +1438,7 @@ export const syncRule = {
     steamCloud: "Steam 云同步，Ludonimbus 存历史",
     onExit: "退出时上传，云端更新由你取回",
     byHand: "你点「立即同步」时上传",
+    none: "不备份：Steam 云同步，Ludonimbus 不存历史",
   },
   short: {
     paused: "已暂停",
@@ -1427,6 +1448,7 @@ export const syncRule = {
     steamCloud: "Steam 云",
     onExit: "退出时上传",
     byHand: "手动",
+    none: "不备份",
   },
   hint: {
     paused: "这台设备暂停了同步：不上传也不取回。玩过的存档先存在本机，继续同步后上传。",
@@ -1437,6 +1459,7 @@ export const syncRule = {
     steamCloud: "Steam 云照常同步这个游戏的存档。Ludonimbus 在游戏退出后另存一份历史，从不写进存档。",
     onExit: "游戏退出后，托盘里的 Ludonimbus 上传新存档。别的设备玩过时这里显示「云端较新」，按「取回」才换过来。加入 Steam 后，从 Steam 启动时会自己取回。",
     byHand: "还不知道这个游戏的程序，Ludonimbus 看不到它什么时候退出。在「设置」页签里选上游戏程序后，退出时会自己上传。",
+    none: "在 Steam 游戏里选了「不备份」：Steam 云照常同步，Ludonimbus 不上传也不取回。以前备份的历史还在云端，「存档」页签里能看到。按「备份」改回来。",
   },
   upload: "上传",
   uploadTitle: "把本机的新存档传到云端，不改这里的存档",

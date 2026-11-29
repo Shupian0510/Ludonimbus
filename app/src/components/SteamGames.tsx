@@ -108,9 +108,13 @@ export function useSteamUse(onChanged: () => void | Promise<void>) {
           setTaking({ key, name: g.name });
         }
       } else if (g.key) {
-        if (g.use === "sync" && g.cloudUsed) await handBack(ui, { key: g.key, name: g.name, autoSync: true }, async () => undefined);
-        await api.updateGame(g.key, { autoSync: false });
-        ui.toast(m.noneOn(g.name));
+        // The entry and its history in the cloud stay; the library shows it as 「不备份」 (docs/ui-design.md §4).
+        const key = g.key;
+        if (g.use === "sync" && g.cloudUsed) await handBack(ui, { key, name: g.name, autoSync: true }, async () => undefined);
+        await api.updateGame(key, { autoSync: false });
+        // From backup, one click takes it back.
+        const undo = g.use === "backup" ? { label: msg().savelib.undo, run: () => api.updateGame(key, { autoSync: true }).then(onChanged, (e) => ui.toast(plain(e), "bad")) } : undefined;
+        ui.toast(m.noneOn(g.name), "ok", undo);
       }
       await onChanged();
     } catch (e) {
