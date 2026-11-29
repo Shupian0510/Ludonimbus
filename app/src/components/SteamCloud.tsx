@@ -4,6 +4,7 @@
 import { useEffect, useState } from "react";
 import { api, errorText, SteamCloudApp, SteamCloudDone, SteamCloudStatus } from "../api";
 import { msg, useT } from "../i18n";
+import { useWindowVisible } from "../useWindowVisible";
 import { withSteamClosed } from "./steamAction";
 import { Button, focusAnchor, Hint, Icon, Modal, useUi } from "./ui";
 
@@ -57,9 +58,11 @@ export function TakeOverDialog({ game, onClose, onDone }: { game: { key: string;
   const t = useT();
   const c = t.steamCloud;
   const ui = useUi();
+  const visible = useWindowVisible();
   const [status, setStatus] = useState<SteamCloudStatus | null>(null);
   const [noWrapper, setNoWrapper] = useState(false);
   useEffect(() => {
+    if (!visible) return;
     let live = true;
     const read = () =>
       api.steamCloudStatus(game.key).then(
@@ -72,7 +75,7 @@ export function TakeOverDialog({ game, onClose, onDone }: { game: { key: string;
       live = false;
       clearInterval(timer);
     };
-  }, [game.key]);
+  }, [game.key, visible]);
 
   const off = !!status && (!status.cloudEnabled || !status.globalEnabled);
   // A Steam plugin reads and changes Steam's settings live; when the switch
@@ -161,12 +164,13 @@ export function TakeOverAllDialog({ games, onClose, onDone }: { games: SteamClou
   const t = useT();
   const c = t.steamCloud;
   const ui = useUi();
+  const visible = useWindowVisible();
   const [status, setStatus] = useState<SteamCloudStatus | null>(null);
   const [noWrapper, setNoWrapper] = useState(false);
   // The account's switch as Steam has it now, read through any of the games.
   const probe = games[0]?.key;
   useEffect(() => {
-    if (!probe) return;
+    if (!probe || !visible) return;
     let live = true;
     const read = () =>
       api.steamCloudStatus(probe).then(
@@ -179,7 +183,7 @@ export function TakeOverAllDialog({ games, onClose, onDone }: { games: SteamClou
       live = false;
       clearInterval(timer);
     };
-  }, [probe]);
+  }, [probe, visible]);
   const off = status ? !status.globalEnabled : null;
   // The launch options of all of them go through Steam too (or aren't changed).
   const viaPlugin = !!status?.plugin?.cloud && (noWrapper || status.plugin.launchOptions);

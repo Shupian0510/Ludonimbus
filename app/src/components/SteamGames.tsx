@@ -41,9 +41,18 @@ export function SteamUseControl({ value, cloud, disabled, onChange }: { value: S
         ["sync", u.sync, u.syncNoCloudTitle],
       ];
   return (
-    <div className="seg seg-text" role="radiogroup">
+    <div className="seg seg-text steam-use" role="radiogroup">
       {options.map(([id, label, title]) => (
-        <button key={id} role="radio" aria-checked={value === id} className={value === id ? "on" : ""} disabled={disabled} title={title} onClick={() => value !== id && onChange(id)}>
+        <button
+          type="button"
+          key={id}
+          role="radio"
+          aria-checked={value === id}
+          className={`seg-opt-${id}${value === id ? " on" : ""}`}
+          disabled={disabled}
+          title={title}
+          onClick={() => value !== id && onChange(id)}
+        >
           {label}
         </button>
       ))}
@@ -138,7 +147,7 @@ export function useSteamUse(onChanged: () => void | Promise<void>) {
 }
 
 /** Whether Steam Cloud keeps a game's saves on this device, as a small mark. */
-function CloudMark({ app }: { app: SteamCloudApp }) {
+export function CloudMark({ app }: { app: SteamCloudApp }) {
   const u = useT().steamUse;
   if (!app.cloudUsed) return <span className="muted small">{u.noCloud}</span>;
   return app.cloudEnabled ? <Pill tone="ok">{u.cloud}</Pill> : <Pill tone="muted">{u.cloudOff}</Pill>;

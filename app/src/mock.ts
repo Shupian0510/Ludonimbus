@@ -187,6 +187,64 @@ const kidLine = () => ({ id: "solo-9d2k", name: L("孩子的电脑", "Kid's PC")
 const kidSave = () => snap("01KID1", 60 * 20, "KID-PC", "auto-exit", 905000, 11, { platform: "recomp:longshot", head: true });
 const newerDismissed = new Set<string>();
 
+const mockDevices: DeviceInfo[] = [
+  {
+    id: "d-mock",
+    name: "DESKTOP-MAIN",
+    os: "windows x86_64",
+    appVersion: "1.0.0",
+    lastSeen: ago(1),
+    layout: 2,
+    kind: "desktop",
+    installs: [
+      { game: "zelda-oot-longshot", line: "main", dir: "zelda-oot-longshot", synced: "01OOT5", syncedAt: ago(35), platform: "recomp:longshot" },
+      { game: "bloodborne-lantern", line: "main", dir: "bloodborne-lantern", synced: "01BB1", syncedAt: ago(60 * 48), platform: "emu:shadps4" },
+      { game: "fe-fortunes-weave", line: "main", dir: "fe-fortunes-weave", synced: "01FE2", syncedAt: ago(60 * 3), platform: "recomp:fefw" },
+      { game: "celeste", line: "main", dir: "celeste", synced: "01CE4", syncedAt: ago(50), platform: "pc" },
+      { game: "slay-the-spire", line: "main", dir: "slay-the-spire", synced: "01STS2", syncedAt: ago(60 * 2), platform: "pc:steam" },
+    ],
+  },
+  {
+    id: "d-laptop",
+    name: "LAPTOP",
+    os: "windows x86_64",
+    appVersion: "1.0.0",
+    lastSeen: ago(20),
+    layout: 2,
+    kind: "laptop",
+    installs: [
+      { game: "celeste", line: "main", dir: "celeste", synced: "01CE3", syncedAt: ago(60 * 5), platform: "pc:xbox" },
+      { game: "celeste-gog", line: "main", dir: "celeste-gog", synced: "01GOG3", syncedAt: ago(20), platform: "pc" },
+      { game: "slay-the-spire", line: "main", dir: "slay-the-spire", synced: "01STS2", syncedAt: ago(60 * 2), platform: "pc:steam" },
+    ],
+  },
+  {
+    id: "d-handheld",
+    name: "GPD-Win-Mini",
+    os: "windows x86_64",
+    appVersion: "0.6.2",
+    lastSeen: ago(60 * 5),
+    kind: "handheld",
+    installs: [
+      { game: "bloodborne-lantern", line: "main", dir: "bloodborne-lantern", synced: "01BB2", syncedAt: ago(60 * 5), platform: "emu:shadps4" },
+      { game: "zelda-oot-longshot", line: "main", dir: "zelda-oot-longshot", synced: "01OOT4", syncedAt: ago(60 * 26), platform: "recomp:longshot" },
+    ],
+  },
+  {
+    id: "d-kid",
+    name: "KID-PC",
+    os: "windows x86_64",
+    appVersion: "1.0.0",
+    lastSeen: ago(60 * 7),
+    layout: 2,
+    kind: "desktop",
+    installs: [
+      { game: "zelda-oot-longshot", line: "solo-9d2k", dir: "zelda-oot-longshot", synced: "01KID1", syncedAt: ago(60 * 20), platform: "recomp:longshot" },
+      { game: "celeste", line: "solo-9d2k", dir: "celeste", synced: "01CEK", syncedAt: ago(60 * 7), platform: "pc" },
+    ],
+  },
+];
+
 /** The other sources of a game's saves (`save_sources`): Celeste's GOG and Xbox versions and a device that keeps its own; Ocarina of Time's kid's PC and its N64 version. */
 function mockSources(key: string): SaveSource[] {
   const kid: SaveSource = {
@@ -436,8 +494,7 @@ const overview: Overview = {
   // Hollow Knight was added on the laptop only; so was Celeste's GOG version
   // (one game with this PC's Celeste in the save library).
   cloudOnly: [
-    // Played to the end on the laptop and put away: on the collection's shelves, not in the library.
-    cloudGame("hollow-knight", "Hollow Knight", "hollow-knight", { kind: "pc", name: null, detail: null, label: null, logo: null }, { shelves: ["finished", "archived"] }),
+    cloudGame("hollow-knight", "Hollow Knight", "hollow-knight", { kind: "pc", name: null, detail: null, label: null, logo: null }),
     cloudGame("celeste-gog", "Celeste", "celeste", { kind: "pc", name: null, detail: null, label: "GOG", logo: null }),
   ],
   games: [
@@ -445,7 +502,6 @@ const overview: Overview = {
     game("fe-fortunes-weave", L("火焰纹章：万缕千丝", "Fire Emblem: Fortune's Weave"), 2661209017, "fefw recomp", "C:\\Users\\me\\Desktop\\Switch\\fefw-recomp-0.2.7\\fefw.exe", ["{install}/save/**"], {
       art: { cover: art(2661209017, "p.jpg"), wide: null, hero: art(2661209017, "_hero.png"), logo: art(2661209017, "_logo.png"), icon: art(2661209017, "_icon.png") },
       health: { state: "changed", exe: "C:\\Users\\me\\Desktop\\Switch\\fefw-recomp-0.2.7\\fefw.exe", launchOptions: "" },
-      shelves: ["finished"],
     }),
     game("bloodborne-lantern", "Bloodborne", 4000695018, L("Lantern Engine（shadPS4）", "Lantern Engine (shadPS4)"), "C:\\Users\\me\\Desktop\\Switch\\Bloodborne\\BloodbornePC\\Bloodborne.exe", ["{install}/user/savedata/1/CUSA00207/**"], {
       art: { cover: art(4000695018, "p.png"), wide: null, hero: art(4000695018, "_hero.jpg"), logo: art(4000695018, "_logo.png"), icon: art(4000695018, "_icon.png") },
@@ -849,6 +905,14 @@ const quickScan: Found[] = [
   found("ubisoft:3539", L("刺客信条：起源", "Assassin's Creed Origins"), "ubisoft", { exe: "D:\\Ubisoft\\Assassin's Creed Origins\\ACOrigins.exe", install: "D:\\Ubisoft\\Assassin's Creed Origins", installStore: "ubisoft", platform: "ubisoft", platformId: "3539", launchUri: "uplay://launch/3539/0" }),
 ];
 
+/** Games of `quickScan` the mock library has under another key (see `scan_quick`). */
+const inLibrary: Record<string, string> = {
+  "steam:12345678:3220011223": "dolphin-rmge01",
+  "emulator:ryujinx:default:0100770008DD8000": "ryujinx-0100770008dd8000",
+  "emulator:dolphin:gc:GALE01": "dolphin-gale01",
+  "xbox:Doom Eternal - PC": "doom-eternal",
+};
+
 /** Like the app's scan: a game with saves of its own in an emulator is listed under that emulator. */
 function byEmulator(f: Found): Found {
   const emulator = ({ ryujinx: "Ryujinx", dolphin: "Dolphin", cemu: "Cemu" } as Record<string, string>)[f.adapter ?? ""];
@@ -1018,6 +1082,25 @@ function mockSteamAdd(appids: number[]): SteamCloudDone[] {
     if (!a) return { appid, key: null, error: L("Steam 里没有装这个游戏", "This game isn't installed in Steam") };
     a.key ??= a.name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
     if (a.state === "steam") a.state = a.cloudUsed ? "backup" : "managed";
+    // The backend puts it in the save library (the docs' scenes keep their library as it is).
+    const key = a.key;
+    if (!mockScene && !overview.games.some((g) => g.key === key)) {
+      checks[key] = report(key, "notUploaded", 3, 12000);
+      overview.games.push(
+        game(key, a.name, 0, "", `D:\\SteamLibrary\\steamapps\\common\\${a.name}\\${a.name}.exe`, ["{ludusavi}"], {
+          adapter: null,
+          adapterName: null,
+          platform: null,
+          ludusaviTitle: a.name,
+          steam: null,
+          health: { state: "notLinked" },
+          art: { cover: null, wide: null, hero: null, logo: null, icon: null },
+          source: { kind: "pc", name: null, detail: null, label: null, logo: null },
+          lastSyncAt: null,
+          lastSyncedDevice: null,
+        }),
+      );
+    }
     return { appid, key: a.key, error: null };
   });
 }
@@ -1120,11 +1203,20 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       // A side picked: the cloud's version shown is taken. Otherwise what changed here is uploaded.
       const seen = args.seen as { cloud: string } | null | undefined;
       const shown = (snapshots[key] ?? []).find((s) => s.id === seen?.cloud);
-      if (cmd === "sync_game" && args.resolution === "cloud" && shown) return delay<Outcome>({ kind: "pulled", id: shown.id, device: shown.deviceName, createdAt: shown.createdAt }, 700);
+      if (cmd === "sync_game" && args.resolution === "cloud" && shown) {
+        // Restored from a grey card: the saves here are the cloud's now.
+        if (checks[key]?.status === "canRestore") checks[key] = report(key, "synced", shown.fileCount, shown.totalSize);
+        return delay<Outcome>({ kind: "pulled", id: shown.id, device: shown.deviceName, createdAt: shown.createdAt }, 700);
+      }
       return delay<Outcome>({ kind: "uploaded", id: "01NEW" }, 700);
     }
-    case "upload_game":
-      return delay<UploadResult>({ outcome: { kind: "upToDate" }, check: checks[key] }, 300);
+    case "upload_game": {
+      // What changed here goes up; a game the mock has no status for is in sync. Nothing is written into its saves.
+      const c = checks[key];
+      const up = c?.status === "localChanged" || c?.status === "notUploaded";
+      if (!c || up) checks[key] = report(key, "synced", c?.localFiles ?? 3, c?.localSize ?? 12000);
+      return delay<UploadResult>({ outcome: up ? { kind: "uploaded", id: "01UPLOADED" } : { kind: "upToDate" }, check: checks[key] }, 300);
+    }
     case "share_offer": {
       const s = (await mockInvoke("join_suggestion", args)) as JoinSuggestion | null;
       return s?.fit === "ready" ? { suggestion: s, label: s.rule ? (s.from ?? "PC") : "Steam" } : null;
@@ -1417,12 +1509,21 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       if (mockScene === "settings-cloud-folder") return delay<AccountInfo>({ label: "D:\\Cloud\\Ludonimbus", used: null, total: null });
       return delay<AccountInfo>({ label: "player@example.com", used: 3.2e9, total: 15e9 });
     case "list_devices":
-      return delay<DeviceInfo[]>([
-        { id: "d-mock", name: "DESKTOP-MAIN", os: "windows x86_64", appVersion: "1.0.0", lastSeen: ago(1), layout: 2, kind: "desktop" },
-        { id: "d-laptop", name: "LAPTOP", os: "windows x86_64", appVersion: "1.0.0", lastSeen: ago(300), layout: 2, kind: "laptop" },
-        // Still on 0.6: its record says no layout.
-        { id: "d-handheld", name: "GPD-Win-Mini", os: "windows x86_64", appVersion: "0.6.2", lastSeen: ago(60 * 26) },
-      ]);
+      return delay<DeviceInfo[]>(mockDevices.map((d) => ({ ...d, installs: d.installs ? [...d.installs] : undefined })));
+    case "rename_device": {
+      const id = args.id as string;
+      const name = String(args.name ?? "").trim();
+      if (!name) throw new Error(L("设备名称不能为空", "Device name can't be empty"));
+      const d = mockDevices.find((x) => x.id === id);
+      if (d) d.name = name;
+      return delay(undefined);
+    }
+    case "delete_device": {
+      const id = args.id as string;
+      const idx = mockDevices.findIndex((x) => x.id === id);
+      if (idx >= 0 && id !== "d-mock") mockDevices.splice(idx, 1);
+      return delay(undefined);
+    }
     case "nx_status":
     case "nx_set_enabled":
     case "nx_start_pairing":
@@ -1540,15 +1641,6 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
           : null,
         300,
       );
-    case "set_shelf": {
-      // Every version of the game, as the card in the cloud.
-      for (const v of [...overview.games, ...overview.cloudOnly] as Array<{ key: string; shelves?: string[] }>) {
-        if (!(args.keys as string[]).includes(v.key)) continue;
-        const rest = (v.shelves ?? []).filter((s) => s !== args.tag);
-        v.shelves = args.on ? [...rest, String(args.tag)] : rest;
-      }
-      return delay(undefined, 300);
-    }
     case "collection_stats":
       return delay<CollectionStats>({ achievementsUnlocked: 87, achievementsTotal: 142 }, 100);
     case "refresh_cloud_library": {
@@ -1624,7 +1716,17 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       return delay(undefined);
     case "add_from_cloud": {
       const c = guideCloud.find((x) => x.key === key);
-      return delay(guideAdd(key, c?.name ?? key, 0, 0), 300);
+      if (guideScene) return delay(guideAdd(key, c?.name ?? key, 0, 0), 300);
+      // 「从云端恢复」 on a grey card: it is a game of this PC now, and the cloud's saves wait to be written here.
+      const at = overview.cloudOnly.findIndex((x) => x.key === key);
+      if (at >= 0) {
+        const [co] = overview.cloudOnly.splice(at, 1);
+        snapshots[key] = [snap(`01${key.slice(0, 4).toUpperCase()}`, 60 * 20, "LAPTOP", "auto-exit", 2.1e6, 4)];
+        checks[key] = report(key, "canRestore", 0, 0);
+        const exe = typeof args.exe === "string" ? args.exe : "";
+        overview.games.push(game(key, co.name, 0, "", exe, ["{ludusavi}"], { adapter: null, adapterName: null, platform: null, ludusaviTitle: co.name, steam: null, family: co.family, source: co.source, playtime: co.playtime, exeExists: !!exe, playable: !!exe }));
+      }
+      return delay(key, 300);
     }
     case "cloud_games":
       return delay<CloudGame[]>([{ key: "hollow-knight", name: "Hollow Knight", adapter: null, saves: [], exclude: [], waitFor: [], roots: {}, ludusaviTitle: "Hollow Knight" }]);
@@ -1653,7 +1755,14 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       steamPluginOn = false;
       return delay(undefined, 800);
     case "scan_quick":
-      return delay(quickScan.map(byEmulator), 500);
+      // Like the app's scan, a game the save library has says so (the docs' scenes show every game as new).
+      return delay(
+        quickScan.map(byEmulator).map((f) => {
+          const k = mockScene ? undefined : inLibrary[f.id];
+          return k && overview.games.some((g) => g.key === k) ? { ...f, addedKey: k } : f;
+        }),
+        500,
+      );
     case "scan_ludusavi":
       // Quicker in the guide's scenes, which go through several steps for their screenshot.
       return delay(ludusaviScan, guideScene ? 600 : 2500);
@@ -1687,7 +1796,35 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
         const f = args.found as Found;
         return delay(guideAdd((args.name as string).toLowerCase().replace(/[^a-z0-9]+/g, "-"), args.name as string, f.saveFiles, f.saveBytes), 300);
       }
-      return delay((args.found as Found).addedKey ?? (args.name as string).toLowerCase().replace(/[^a-z0-9]+/g, "-"), 300);
+      {
+        // 「管理」: it is a game of this PC now, with saves the cloud doesn't have yet.
+        const f = args.found as Found;
+        const name = args.name as string;
+        const k = f.addedKey ?? name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+        // The next scan says it is in the library (see `scan_quick`).
+        if (quickScan.some((q) => q.id === f.id)) inLibrary[f.id] = k;
+        if (!overview.games.some((g) => g.key === k)) {
+          checks[k] = report(k, "notUploaded", f.saveFiles || 3, f.saveBytes || 12000);
+          overview.games.push(
+            game(k, name, 0, "", f.exe ?? "", ["{ludusavi}"], {
+              adapter: f.adapter,
+              adapterName: f.adapterName,
+              platform: null,
+              ludusaviTitle: f.ludusaviTitle,
+              // Found as a Steam shortcut: it is in Steam already.
+              steam: f.steamAppid != null ? { account: f.steamAccount ?? "12345678", appid: f.steamAppid, enabled: true, created: false } : null,
+              health: { state: f.steamAppid != null ? "ok" : "notLinked" },
+              art: { cover: null, wide: null, hero: null, logo: null, icon: null },
+              source: { kind: f.emulator ? "emulator" : f.platform === "xbox" ? "xbox" : "pc", name: f.emulator ?? null, detail: null, label: null, logo: null },
+              exeExists: !!f.exe,
+              playable: !!f.exe,
+              lastSyncAt: null,
+              lastSyncedDevice: null,
+            }),
+          );
+        }
+        return delay(k, 300);
+      }
     case "detect_adapter": {
       const exe = (args.exe as string).toLowerCase();
       if (exe.endsWith("dolphin.exe")) return delay<AdapterInfo>({ key: "dolphin", name: "Dolphin", label: L("Dolphin（整个模拟器的存档）", "Dolphin (whole emulator)"), emulator: true });
@@ -1798,6 +1935,11 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       mockSteamArt.restorable = mockSteamArt.restorable.filter((k) => k !== args.kind);
       return delay<SteamArtOutcome>({ live: false, restart: true, iconWaits: false }, 400);
     case "steam_add_games":
+      // They are in Steam now, as shortcuts Ludonimbus made.
+      for (const k of args.keys as string[]) {
+        const g = overview.games.find((x) => x.key === k);
+        if (g && !g.steam) Object.assign(g, { steam: { account: (args.account as string | null) ?? "12345678", appid: 3000000001, enabled: true, created: true }, health: { state: "ok" } });
+      }
       return delay<SteamAddResult[]>((args.keys as string[]).map((k) => ({ key: k, error: null })), 1200);
     case "steam_cloud_apps":
       return delay(

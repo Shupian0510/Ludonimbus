@@ -94,6 +94,7 @@ export type {
   JoinSuggestion,
   LaunchInfo,
   LineKind,
+  LineList,
   LineMember,
   LocalFile,
   MigrateProgress,
@@ -256,8 +257,6 @@ export const api = {
     invoke<string>("add_custom", { name, exe, saves, ludusaviTitle }),
   cloudGames: () => invoke<CloudGame[]>("cloud_games"),
   refreshCloudLibrary: () => invoke<CloudLibrary>("refresh_cloud_library"),
-  /** Put the versions of one game on the collection's shelf ("finished", "archived"), or take them off it. */
-  setShelf: (keys: string[], tag: "finished" | "archived", on: boolean) => invoke<void>("set_shelf", { keys, tag, on }),
   collectionStats: () => invoke<CollectionStats>("collection_stats"),
   cloudGameInfo: (key: string) => invoke<CloudGameInfo>("cloud_game_info", { key }),
   otherInstalls: (key: string | null) => invoke<OtherInstall[]>("other_installs", { key }),
@@ -406,6 +405,8 @@ export const api = {
   steamRemoveGame: (key: string, closeSteam: boolean) => invoke<void>("steam_remove_game", { key, closeSteam }),
   cloudAccount: () => invoke<AccountInfo>("cloud_account"),
   devices: () => invoke<DeviceInfo[]>("list_devices"),
+  renameDevice: (id: string, name: string) => invoke<void>("rename_device", { id, name }),
+  deleteDevice: (id: string) => invoke<void>("delete_device", { id }),
   ludusaviSearch: (query: string) => invoke<string[]>("ludusavi_search", { query }),
   steamPluginStatus: () => invoke<SteamPluginStatus>("steam_plugin_status"),
   steamPluginInstall: (closeSteam: boolean) => invoke<SteamPluginInstall>("steam_plugin_install", { closeSteam }),
@@ -420,6 +421,8 @@ export const api = {
   uploadGame: (key: string) => invoke<UploadResult>("upload_game", { key }),
   /** Another version's line this one can share (「共用进度」), when it fits; null otherwise. */
   shareOffer: (key: string) => invoke<ShareOffer | null>("share_offer", { key }),
+  /** Whether the main desktop window is currently visible (false while hidden in the tray). */
+  windowVisible: () => (inTauri ? tauriInvoke<boolean>("window_visible") : Promise.resolve(true)),
 };
 
 export type { ShareOffer, UploadResult } from "./bindings";

@@ -4,10 +4,13 @@
 // that settles them game by game, and 「全部同步」, which uploads and then
 // lists what needs a choice.
 import { useState } from "react";
+import { withActivity } from "../activity";
 import { api, errorText, seenOf, type GameView, type Outcome, type StatusReport } from "../api";
 import { outcomeText } from "../format";
 import { msg, useT } from "../i18n";
+import { notBackedUp } from "../syncRule";
 import { DeviceChip, Pill, When } from "./kit";
+import { plainlyOlder, writeNotes } from "./saveActions";
 import { Button, Hint, Icon, Menu, Modal, useUi } from "./ui";
 
 /** A game's small icon (its artwork's icon, else its first letter). */
@@ -26,32 +29,12 @@ export function GameIcon({ game, size = 28 }: { game: GameView; size?: number })
 /**
  * Whether a game needs the user to choose: both sides changed, or the cloud
  * has newer saves of its own line that won't come by themselves (it doesn't
- * start through Steam, `GameView.autoPull`).
+ * start through Steam, `GameView.autoPull`). Never a Steam game set to
+ * 「不备份」: Ludonimbus keeps nothing of it now, whatever its last check said.
  */
 export function needsChoice(game: GameView, check?: StatusReport): boolean {
-  if (!check || game.running) return false;
+  if (!check || game.running || notBackedUp(game)) return false;
   return check.status === "conflict" || check.status === "savesMissing" || (check.status === "cloudNewer" && !game.autoPull);
-}
-
-/**
- * The saves here are just an older version of the line, which 「全部取回」 may
- * take without anything here being lost, and without a warning to read
- * first (the Xbox app's containers, a save from a newer game, a game whose
- * saves Steam Cloud keeps).
- */
-function plainlyOlder(game: GameView, check: StatusReport): boolean {
-  // Saves missing here: taking them back loses nothing either.
-  return (check.status === "cloudNewer" || check.status === "savesMissing") && writeNotes(game, check).length === 0 && !!seenOf(check);
-}
-
-/** What matters for writing the cloud's saves into `game`: shown on its row, not only behind "?". */
-function writeNotes(game: GameView, check: StatusReport): string[] {
-  const t = msg();
-  return [
-    game.xboxContainers ? t.saves.xboxNote : "",
-    check.tooNew ? t.saves.tooNew(check.tooNew) : "",
-    game.store && game.store.mode !== "managed" ? t.steamCloud.restoreNote : "",
-  ].filter(Boolean);
 }
 
 /** What identifies the set of differences, so that "Not now" holds until it changes. */
@@ -87,8 +70,8 @@ export function DifferBanner({ games, onReview, onDismiss }: { games: GameView[]
 }
 
 /**
- * The games that differ from the cloud, each with 「取回」 and, under
- * "more", 「用本机的」 and 「这台设备单独存」; 「全部取回」 for the ones whose
+ * The games that differ from the cloud, each with 「同步」 and, under
+ * "more", 「用本机的」 and 「这台设备单独存」; 「全部同步」 for the ones whose
  * saves here are just an older version. Replacing saves is what this
  * dialog is for, so no further question is asked: what matters for a write
  * is on its row, and what is replaced is kept first and can be undone on
@@ -103,11 +86,14 @@ export function DifferDialog({
   games,
   checks,
   onClose,
+  onOpen,
   onChanged,
 }: {
   games: GameView[];
   checks: Record<string, StatusReport>;
   onClose: () => void;
+  /** Jump to the game's full side-by-side comparison page (especially useful for conflicts). */
+  onOpen?: (key: string) => void;
   /** After a game was settled: look at it again. */
   onChanged: (keys: string[]) => Promise<void>;
 }) {
@@ -144,7 +130,7 @@ export function DifferDialog({
     }
   };
 
-  /** 「取回」: the cloud's version the row shows replaces the saves here, whatever the game would do by itself. */
+  /** 「同步」: the cloud's version the row shows replaces the saves here, whatever the game would do by itself. */
   const take = (g: GameView) => {
     const seen = seenOf(checks[g.key]);
     const p = msg().policy;
@@ -174,40 +160,56 @@ export function DifferDialog({
     const check = checks[g.key];
     const head = check.head;
     const notes = writeNotes(g, check);
+    const isConflict = check.status === "conflict";
     // Nothing to bind a choice to (the check didn't say the cloud's side or the saves here): looked at again first.
     const unbound = !seenOf(check);
     return (
-      <div key={g.key} className="differ-row">
+      <div key={g.key} className={`differ-row${isConflict ? " is-conflict" : ""}`}>
         <span className="differ-name">
           <GameIcon game={g} />
-          <b>{g.name}</b>
+          <b title={g.name}>{g.name}</b>
         </span>
-        {check.status === "conflict" ? (
-          <Pill tone="warn">{t.game.conflictTitle}</Pill>
+        {isConflict ? (
+          <Pill tone="warn" icon="warn">
+            {t.game.conflictTitle}
+          </Pill>
         ) : check.status === "savesMissing" ? (
-          <Pill tone="warn">{t.format.status.savesMissing}</Pill>
+          <Pill tone="warn" icon="warn">
+            {t.format.status.savesMissing}
+          </Pill>
         ) : (
-          <Pill tone="info">{t.format.status.cloudNewer}</Pill>
+          <Pill tone="info" icon="download">
+            {t.format.status.cloudNewer}
+          </Pill>
         )}
         <span className="differ-facts">
           {head && <DeviceChip name={head.deviceName} />}
           {head && <When at={head.createdAt} />}
         </span>
-        <Button small kind="primary" onClick={() => take(g)} disabled={!!busy || unbound} title={t.policy.takeTitle}>
-          {t.policy.take}
-        </Button>
-        <Menu
-          title={t.saves.more}
-          disabled={!!busy}
-          items={[
-            ...(check.localFiles > 0 ? [{ label: t.policy.keepLocal, title: t.policy.keepLocalTitle, disabled: unbound, onClick: () => keepLocal(g) }] : []),
-            {
-              label: t.policy.ownLine,
-              title: t.policy.ownLineTitle,
-              onClick: () => act(g, () => api.useLine(g.key, { kind: "independent" }), (o) => (o.kind === "offline" || o.kind === "conflict" ? null : msg().policy.separate(g.name))),
-            },
-          ]}
-        />
+        <span className="differ-btns">
+          {isConflict && onOpen ? (
+            <Button small onClick={() => onOpen(g.key)} disabled={!!busy}>
+              {t.library.openGame}
+            </Button>
+          ) : (
+            <Button small kind={isConflict ? "secondary" : "primary"} icon="download" onClick={() => take(g)} disabled={!!busy || unbound} title={t.policy.takeTitle}>
+              {t.policy.take}
+            </Button>
+          )}
+          <Menu
+            title={t.saves.more}
+            disabled={!!busy}
+            items={[
+              ...(isConflict && onOpen ? [{ label: t.policy.take, icon: "download", title: t.policy.takeTitle, disabled: unbound, onClick: () => take(g) }] : []),
+              ...(check.localFiles > 0 ? [{ label: t.policy.keepLocal, icon: "upload", title: t.policy.keepLocalTitle, disabled: unbound, onClick: () => keepLocal(g) }] : []),
+              {
+                label: t.policy.ownLine,
+                title: t.policy.ownLineTitle,
+                onClick: () => act(g, () => api.useLine(g.key, { kind: "independent" }), (o) => (o.kind === "offline" || o.kind === "conflict" ? null : msg().policy.separate(g.name))),
+              },
+            ]}
+          />
+        </span>
         {notes.map((n) => (
           <p key={n} className="differ-note">
             <Icon name="warn" size={14} />
@@ -248,25 +250,34 @@ export function DifferDialog({
 /**
  * 「全部同步」 over `games`: each uploads what changed here and writes
  * nothing into its saves; the statuses that come back say which need a
- * choice. `onProgress` is told "3/12" as it goes. Running games are left out.
+ * choice. `onProgress` is told "3/12" as it goes. Running games are left
+ * out; so are Steam games set to 「不备份」, without a word (nothing of them
+ * is uploaded).
  */
 export async function uploadAll(
   games: GameView[],
   onProgress: (text: string) => void,
 ): Promise<{ reports: Record<string, StatusReport>; done: number; conflicts: number; failed: string[]; skipped: number }> {
-  const todo = games.filter((g) => !g.running);
-  const r = { reports: {} as Record<string, StatusReport>, done: 0, conflicts: 0, failed: [] as string[], skipped: games.length - todo.length };
-  for (const [i, g] of todo.entries()) {
-    onProgress(msg().source.progress(i + 1, todo.length));
-    try {
-      const { outcome, check } = await api.uploadGame(g.key);
-      r.reports[g.key] = check;
-      if (outcome.kind === "offline" || outcome.kind === "noCloud") r.failed.push(g.name);
-      else if (check.status === "conflict") r.conflicts++;
-      else r.done++;
-    } catch {
-      r.failed.push(g.name);
+  const kept = games.filter((g) => !notBackedUp(g));
+  const todo = kept.filter((g) => !g.running);
+  const r = { reports: {} as Record<string, StatusReport>, done: 0, conflicts: 0, failed: [] as string[], skipped: kept.length - todo.length };
+  if (todo.length === 0) return r;
+  // The bar at the top of the window fills as the games go by.
+  await withActivity(msg().hub.activity.syncing, { total: todo.length }, async (a) => {
+    for (const [i, g] of todo.entries()) {
+      a.step(i, g.name, [g.key]);
+      onProgress(msg().source.progress(i + 1, todo.length));
+      try {
+        const { outcome, check } = await api.uploadGame(g.key);
+        r.reports[g.key] = check;
+        if (outcome.kind === "offline" || outcome.kind === "noCloud") r.failed.push(g.name);
+        else if (check.status === "conflict") r.conflicts++;
+        else r.done++;
+      } catch {
+        r.failed.push(g.name);
+      }
     }
-  }
+    a.step(todo.length);
+  });
   return r;
 }

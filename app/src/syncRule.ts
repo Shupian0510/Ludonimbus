@@ -29,7 +29,7 @@ const XBOX_HELPER = /gamelaunchhelper\.exe$/i;
 
 /**
  * A game Steam installed that the user set to 「不备份」 (docs/ui-design.md
- * §4, "游戏库"): its entry and its history in the cloud stay, but Ludonimbus
+ * §4, "存档库"): its entry and its history in the cloud stay, but Ludonimbus
  * keeps nothing of it now. The same choice as `useOf` gives "none" for an
  * entry in the library.
  */

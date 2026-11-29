@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import "../addGame.css";
-import { api, CloudGame, errorText, Found, Overview, ShortcutView, SteamAccount } from "../api";
+import { api, errorText, Found, Overview, SteamAccount } from "../api";
 import { bytes } from "../format";
 import { currentLang, msg, useT } from "../i18n";
 import { scene, SCENE_ADD, sceneIs } from "../scene";
@@ -9,17 +9,18 @@ import { Manual } from "./AddManual";
 import { PlatformGames, PlatformTag } from "./PlatformGames";
 import { Stat } from "./kit";
 import { RowIcon } from "./SteamGames";
-import { Badge, Button, Empty, Hint, Icon, Modal, Spinner, useUi } from "./ui";
+import { Badge, Button, Empty, Hint, Icon, Modal, Spinner } from "./ui";
 
 const BIG_SAVES = 200 * 1024 * 1024;
 
 /**
- * What "Add game" is for, tab by tab: the games the game platforms installed
- * (Steam, Xbox, Epic…), picked from a list; folders scanned for the rest
- * (third-party PC games, emulators and their games, recomps); a game added
- * by hand; a game the cloud already has.
+ * What 「添加存档」 is for, tab by tab: the saves of the games the game
+ * platforms installed (Steam, Xbox, Epic…), picked from a list; folders
+ * scanned for the rest (third-party PC games, emulators and their games,
+ * recomps); a game added by hand. Saves the cloud already has are not added
+ * here: they are the grey cards of the save library, restored from their page.
  */
-type Tab = "platforms" | "scan" | "manual" | "cloud";
+type Tab = "platforms" | "scan" | "manual";
 
 export function AddGame({
   overview,
@@ -46,10 +47,9 @@ export function AddGame({
     ["platforms", "library", a.tabPlatforms],
     ["scan", "folder", a.tabScan],
     ["manual", "edit", a.tabManual],
-    ["cloud", "cloud", a.tabCloud],
   ];
   return (
-    <Modal title={t.library.add} onClose={onClose} wide>
+    <Modal title={t.games.add} onClose={onClose} wide>
       <div className="tabs tabs-tight">
         {tabs.map(([id, icon, label]) => (
           <button key={id} className={tab === id ? "on" : ""} onClick={() => setTab(id)}>
@@ -57,7 +57,7 @@ export function AddGame({
           </button>
         ))}
         {/* What the tab in front is for. */}
-        <Hint text={{ platforms: a.platformsIntro, scan: a.scanIntro, cloud: a.cloudIntro, manual: a.manualIntro }[tab]} />
+        <Hint text={{ platforms: a.platformsIntro, scan: a.scanIntro, manual: a.manualIntro }[tab]} />
       </div>
       {(tab === "platforms" || tab === "scan") && scan.aside ? (
         <ScanAside scan={scan} />
@@ -68,7 +68,6 @@ export function AddGame({
         </>
       )}
       {tab === "manual" && <Manual overview={overview} onAdded={onAdded} onChanged={onChanged} />}
-      {tab === "cloud" && <FromCloud overview={overview} onAdded={onAdded} />}
     </Modal>
   );
 }
@@ -101,107 +100,6 @@ export function AccountPicker({ accounts, account, setAccount }: { accounts: Ste
         </option>
       ))}
     </select>
-  );
-}
-
-function FromCloud({ overview, onAdded }: { overview: Overview; onAdded: (key: string) => void }) {
-  const ui = useUi();
-  const t = useT();
-  const a = t.addGame;
-  const [games, setGames] = useState<CloudGame[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [linking, setLinking] = useState<CloudGame | null>(null);
-  const { accounts, account, setAccount } = useAccounts();
-  const [shortcuts, setShortcuts] = useState<ShortcutView[]>([]);
-
-  useEffect(() => {
-    if (overview.cloud.kind === "none") return;
-    api.cloudGames().then(setGames, (e) => setError(errorText(e)));
-  }, [overview.cloud.kind]);
-
-  useEffect(() => {
-    if (account) api.steamShortcuts(account).then(setShortcuts, () => setShortcuts([]));
-  }, [account]);
-
-  if (overview.cloud.kind === "none") return <div className="banner banner-info">{a.connectFirst}</div>;
-  if (error) return <div className="banner banner-bad">{error}</div>;
-  if (!games) {
-    return (
-      <div className="center pad">
-        <Spinner />
-      </div>
-    );
-  }
-  if (games.length === 0) {
-    return (
-      <Empty icon="cloud" title={a.cloudNoneTitle}>
-        <p className="muted">{a.cloudNoneText}</p>
-      </Empty>
-    );
-  }
-
-  const link = async (cg: CloudGame, s: ShortcutView | null) => {
-    try {
-      let exe: string | null = null;
-      if (!s) {
-        exe = await api.pickExe();
-        if (!exe) return;
-      }
-      const key = await api.addFromCloud(cg.key, s?.account ?? null, s?.appid ?? null, exe);
-      ui.toast(msg().addGame.linked(cg.name));
-      onAdded(key);
-    } catch (e) {
-      ui.toast(errorText(e), "bad");
-    }
-  };
-
-  if (linking) {
-    const free = shortcuts.filter((s) => !s.addedKey && !s.wrappedKey);
-    return (
-      <div className="add-list">
-        <button className="link" onClick={() => setLinking(null)}>
-          {a.back}
-        </button>
-        <div className="row space">
-          <p>{a.linkWhich(linking.name)}</p>
-          <AccountPicker accounts={accounts} account={account} setAccount={setAccount} />
-        </div>
-        {free.map((s) => (
-          <div key={s.appid} className="add-item">
-            {s.cover ? <img className="add-cover" src={s.cover} alt="" /> : <div className="add-cover fallback">{s.suggestedName.slice(0, 1)}</div>}
-            <div className="add-info">
-              <b>{s.suggestedName}</b>
-              <code className="path small">{s.exe}</code>
-            </div>
-            <Button kind="primary" onClick={() => link(linking, s)}>
-              {a.link}
-            </Button>
-          </div>
-        ))}
-        <div className="row">
-          <Button icon="folder" onClick={() => link(linking, null)}>
-            {a.notInSteam}
-          </Button>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="add-list">
-      {games.map((g) => (
-        <div key={g.key} className="add-item">
-          <div className="add-cover fallback">{g.name.slice(0, 1)}</div>
-          <div className="add-info">
-            <b>{g.name}</b>
-            <span className="muted small">{g.adapter ? a.builtinRule(g.adapter) : g.saves.join(", ")}</span>
-          </div>
-          <Button kind="primary" onClick={() => setLinking(g)}>
-            {a.linkHere}
-          </Button>
-        </div>
-      ))}
-    </div>
   );
 }
 

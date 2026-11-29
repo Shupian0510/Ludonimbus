@@ -159,7 +159,7 @@ button.member:active:not(:disabled),
 }
 .cloud-chip:hover {
   border-color: var(--line-strong);
-  background: #1c2733;
+  background: var(--panel);
 }
 
 /* Artwork fades in once loaded (ui.tsx marks loaded images). */
@@ -203,8 +203,8 @@ img.game-icon:not([data-loaded]) {
   max-width: 280px;
   padding: 6px 10px;
   border-radius: 7px;
-  background: #0f151d;
-  border: 1px solid #2f4256;
+  background: var(--bg);
+  border: 1px solid var(--line);
   box-shadow: var(--shadow-3);
   color: var(--text);
   font-size: 12.5px;
@@ -220,7 +220,7 @@ img.game-icon:not([data-loaded]) {
   max-width: 340px;
   padding: 9px 12px;
   line-height: 1.55;
-  border-color: #34506b;
+  border-color: var(--line-strong);
 }
 /* The arrow, at the anchor's middle. */
 .tip::before,
@@ -254,7 +254,7 @@ img.game-icon:not([data-loaded]) {
   padding: 5px;
   border-radius: 10px;
   background: var(--surface-overlay);
-  border: 1px solid #36506a;
+  border: 1px solid var(--line-strong);
   box-shadow: var(--edge), var(--shadow-3);
 }
 .menu-item {
@@ -328,8 +328,8 @@ img.game-icon:not([data-loaded]) {
   max-width: 320px;
   padding: 12px 14px 12px;
   border-radius: 11px;
-  background: #213044;
-  border: 1px solid #3a5470;
+  background: var(--panel-2);
+  border: 1px solid var(--line-strong);
   box-shadow: var(--edge), var(--shadow-3);
 }
 .popconfirm-head {
@@ -390,10 +390,10 @@ img.game-icon:not([data-loaded]) {
   max-height: calc(100vh - 60px);
   display: flex;
   flex-direction: column;
-  background: linear-gradient(180deg, #223143, #1c2938 40%);
-  border: 1px solid #38506a;
+  background: var(--surface-overlay);
+  border: 1px solid var(--line-strong);
   border-radius: var(--radius-lg);
-  box-shadow: var(--edge), var(--shadow-4);
+  box-shadow: var(--shadow-4);
   animation: dialog-in var(--dur-3) var(--ease-out);
 }
 .modal-backdrop.leaving .modal {
@@ -434,8 +434,8 @@ img.game-icon:not([data-loaded]) {
   justify-content: flex-end;
   gap: 8px;
   padding: 14px 22px 18px;
-  border-top: 1px solid rgba(58, 80, 104, 0.6);
-  background: rgba(14, 20, 28, 0.25);
+  border-top: 1px solid var(--line);
+  background: var(--panel);
   border-radius: 0 0 var(--radius-lg) var(--radius-lg);
 }
 /* Drawer: secondary detail beside the page. */
@@ -447,9 +447,9 @@ img.game-icon:not([data-loaded]) {
   width: min(560px, calc(100vw - 48px));
   display: flex;
   flex-direction: column;
-  background: linear-gradient(180deg, #213042, #1a2634);
-  border-left: 1px solid #38506a;
-  box-shadow: -24px 0 60px -20px rgba(0, 0, 0, 0.7);
+  background: var(--surface-overlay);
+  border-left: 1px solid var(--line-strong);
+  box-shadow: var(--shadow-4);
   animation: drawer-in var(--dur-4) var(--ease-out);
 }
 .drawer-backdrop.leaving .drawer {
@@ -457,7 +457,7 @@ img.game-icon:not([data-loaded]) {
 }
 .drawer-head {
   padding: 18px 16px 12px 22px;
-  border-bottom: 1px solid rgba(58, 80, 104, 0.5);
+  border-bottom: 1px solid var(--line);
 }
 .drawer-body {
   flex: 1;
@@ -488,10 +488,10 @@ img.game-icon:not([data-loaded]) {
   align-items: flex-start;
   gap: 10px;
   padding: 11px 10px 12px 13px;
-  border-radius: 11px;
-  background: linear-gradient(180deg, #25364a, #1f2e3f);
-  border: 1px solid #38506a;
-  box-shadow: var(--edge), var(--shadow-3);
+  border-radius: 10px;
+  background: var(--surface-overlay);
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--shadow-3);
   line-height: 1.45;
   overflow: hidden;
   pointer-events: auto;
@@ -520,7 +520,7 @@ img.game-icon:not([data-loaded]) {
 }
 .toast-info .toast-icon {
   color: var(--info);
-  background: rgba(102, 192, 244, 0.16);
+  background: rgba(56, 189, 248, 0.16);
 }
 .toast-warn .toast-icon {
   color: var(--warn);
@@ -537,9 +537,9 @@ img.game-icon:not([data-loaded]) {
   flex: none;
   margin-left: 4px;
   padding: 2px 9px;
-  border: 1px solid rgba(102, 192, 244, 0.35);
+  border: 1px solid rgba(56, 189, 248, 0.35);
   border-radius: 6px;
-  background: rgba(102, 192, 244, 0.1);
+  background: rgba(56, 189, 248, 0.1);
   color: var(--accent);
   font-weight: 600;
   white-space: nowrap;
@@ -549,7 +549,7 @@ img.game-icon:not([data-loaded]) {
     transform var(--dur-1) var(--ease-out);
 }
 .toast-action:hover {
-  background: rgba(102, 192, 244, 0.2);
+  background: rgba(56, 189, 248, 0.2);
 }
 .toast-action:active {
   transform: scale(0.96);
@@ -680,7 +680,7 @@ img.game-icon:not([data-loaded]) {
   overflow: hidden;
   border-radius: var(--radius);
   background: rgba(36, 51, 68, 0.6);
-  border: 1px solid rgba(47, 66, 86, 0.6);
+  border: 1px solid var(--line);
 }
 .skeleton-row {
   height: 48px;
@@ -689,17 +689,7 @@ img.game-icon:not([data-loaded]) {
 .skeleton-card {
   aspect-ratio: 16 / 10;
 }
-/* The library while it loads: its overview's figures, then covers. */
-.skeleton-tiles {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
-  gap: 12px;
-  margin-bottom: 20px;
-}
-.skeleton-tile {
-  height: 66px;
-  border-radius: var(--radius-lg) !important;
-}
+/* The save library while it loads: covers, in the grid's own spacing. */
 .skeleton-covers {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
@@ -731,14 +721,13 @@ img.game-icon:not([data-loaded]) {
   display: block;
   height: 8px;
   border-radius: 4px;
-  background: #121821;
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.4);
+  background: var(--surface-inset);
   overflow: hidden;
 }
 .progress-bar > i {
   position: absolute;
   inset: 0;
-  background: linear-gradient(90deg, #3d9be0, #66c0f4);
+  background: var(--primary);
   transform-origin: left;
   transition: transform var(--dur-4) var(--ease-out);
 }

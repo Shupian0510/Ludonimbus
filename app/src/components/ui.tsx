@@ -5,6 +5,65 @@
 // beside the page). Everything that floats shares one stack, so Escape and
 // clicks outside reach only the top layer.
 import {
+  Activity,
+  AlertCircle,
+  AlertTriangle,
+  Archive,
+  ArrowDown,
+  ArrowLeftRight,
+  ArrowRight,
+  ArrowUp,
+  ArrowUpDown,
+  Bookmark,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Cloud,
+  CloudOff,
+  Crosshair,
+  Download,
+  FileText,
+  Folder,
+  Gamepad2,
+  GitBranch,
+  GitCommitHorizontal,
+  GitMerge,
+  HardDrive,
+  Image,
+  Info,
+  Laptop,
+  LayoutGrid,
+  Library,
+  Link2,
+  List,
+  Lock,
+  Monitor,
+  MoreHorizontal,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Pencil,
+  Play,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  Settings,
+  ShieldCheck,
+  SlidersHorizontal,
+  Sparkles,
+  Star,
+  Trash2,
+  Trophy,
+  Unlink2,
+  Unlock,
+  Upload,
+  X,
+  type LucideIcon,
+} from "lucide-react";
+import {
   cloneElement,
   createContext,
   isValidElement,
@@ -24,43 +83,70 @@ import { createPortal } from "react-dom";
 import { msg, useT } from "../i18n";
 
 // ---------------------------------------------------------------------------
-// Icons (inline, 1.6px strokes)
+// Icons: Lucide for standard UI glyphs + bespoke hardware/platform shapes
+
+const lucideIcons: Record<string, LucideIcon> = {
+  grid: LayoutGrid,
+  list: List,
+  plus: Plus,
+  sync: RefreshCw,
+  cloud: Cloud,
+  /** Kept nowhere by Ludonimbus (a Steam game set to 「不备份」). */
+  "cloud-off": CloudOff,
+  upload: Upload,
+  download: Download,
+  folder: Folder,
+  settings: Settings,
+  devices: Monitor,
+  library: Library,
+  gamepad: Gamepad2,
+  back: ChevronLeft,
+  lock: Lock,
+  unlock: Unlock,
+  trash: Trash2,
+  restore: RotateCcw,
+  edit: Pencil,
+  warn: AlertTriangle,
+  info: Info,
+  alert: AlertCircle,
+  check: Check,
+  "check-circle": CheckCircle2,
+  x: X,
+  search: Search,
+  play: Play,
+  star: Star,
+  locate: Crosshair,
+  clock: Clock,
+  sliders: SlidersHorizontal,
+  image: Image,
+  transfer: ArrowLeftRight,
+  link: Link2,
+  more: MoreHorizontal,
+  chevron: ChevronRight,
+  down: ChevronDown,
+  arrow: ArrowRight,
+  "arrow-up": ArrowUp,
+  "arrow-down": ArrowDown,
+  file: FileText,
+  shield: ShieldCheck,
+  "dev-desktop": Monitor,
+  "dev-laptop": Laptop,
+  drive: HardDrive,
+  sparkles: Sparkles,
+  "sidebar-close": PanelLeftClose,
+  "sidebar-open": PanelLeftOpen,
+  trophy: Trophy,
+  archive: Archive,
+  sort: ArrowUpDown,
+  activity: Activity,
+  "git-branch": GitBranch,
+  "git-commit": GitCommitHorizontal,
+  "git-merge": GitMerge,
+  bookmark: Bookmark,
+  unlink: Unlink2,
+};
 
 const paths: Record<string, ReactNode> = {
-  grid: <path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z" />,
-  list: <path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01" />,
-  plus: <path d="M12 5v14M5 12h14" />,
-  sync: <path d="M20 11a8 8 0 0 0-14.3-4.9L4 8m0-4v4h4M4 13a8 8 0 0 0 14.3 4.9L20 16m0 4v-4h-4" />,
-  cloud: <path d="M7 18a5 5 0 0 1-.9-9.9A6 6 0 0 1 17.7 9 4.5 4.5 0 0 1 17.5 18z" />,
-  /** Kept nowhere by Ludonimbus (a Steam game set to 「不备份」). */
-  "cloud-off": <path d="M9.6 6.4A6 6 0 0 1 17.7 9a4.5 4.5 0 0 1 2.6 7.6M16.5 18H7a5 5 0 0 1-1.6-9.7M3.5 3.5l17 17" />,
-  upload: <path d="M12 16V4m0 0-4 4m4-4 4 4M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />,
-  download: <path d="M12 4v12m0 0-4-4m4 4 4-4M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />,
-  folder: <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />,
-  settings: (
-    <>
-      <circle cx="12" cy="12" r="3" />
-      <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" />
-    </>
-  ),
-  devices: <path d="M4 5h16v10H4zM2 19h20M9 15v4M15 15v4" />,
-  library: <path d="M4 4h4v16H4zM10 4h4v16h-4zM16 5l4 1-3 14-4-1z" />,
-  back: <path d="M15 18l-6-6 6-6" />,
-  lock: (
-    <>
-      <rect x="5" y="11" width="14" height="10" rx="2" />
-      <path d="M8 11V7a4 4 0 0 1 8 0v4" />
-    </>
-  ),
-  unlock: (
-    <>
-      <rect x="5" y="11" width="14" height="10" rx="2" />
-      <path d="M8 11V7a4 4 0 0 1 7.5-2" />
-    </>
-  ),
-  trash: <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" />,
-  restore: <path d="M3 12a9 9 0 1 0 3-6.7L3 8m0-5v5h5M12 7v5l3 3" />,
-  edit: <path d="M4 20h4L19 9l-4-4L4 16zM14 6l4 4" />,
   steam: (
     <>
       <circle cx="12" cy="12" r="9" />
@@ -68,73 +154,6 @@ const paths: Record<string, ReactNode> = {
       <path d="M3.5 14.5l5 2a3 3 0 0 0 5-2.3l1.5-3" />
     </>
   ),
-  warn: <path d="M12 3l9.5 17h-19zM12 10v4M12 17h.01" />,
-  /** Something to know (Alert info). */
-  info: (
-    <>
-      <circle cx="12" cy="12" r="9" />
-      <path d="M12 11v5.5M12 7.6h.01" />
-    </>
-  ),
-  /** Something went wrong (Alert bad). */
-  alert: (
-    <>
-      <circle cx="12" cy="12" r="9" />
-      <path d="M12 7.5v5.5M12 16.4h.01" />
-    </>
-  ),
-  check: <path d="M5 12l5 5L20 7" />,
-  x: <path d="M6 6l12 12M18 6L6 18" />,
-  search: (
-    <>
-      <circle cx="11" cy="11" r="7" />
-      <path d="M20 20l-4-4" />
-    </>
-  ),
-  play: <path d="M7 4l13 8-13 8z" />,
-  star: <path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9l-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z" />,
-  locate: (
-    <>
-      <circle cx="12" cy="12" r="7" />
-      <path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
-    </>
-  ),
-  clock: (
-    <>
-      <circle cx="12" cy="12" r="8.5" />
-      <path d="M12 7.5V12l3 2" />
-    </>
-  ),
-  sliders: (
-    <>
-      <path d="M4 7h9M17 7h3M4 17h3M11 17h9" />
-      <circle cx="15" cy="7" r="2" />
-      <circle cx="9" cy="17" r="2" />
-    </>
-  ),
-  image: (
-    <>
-      <rect x="3.5" y="5" width="17" height="14" rx="2" />
-      <circle cx="9" cy="10" r="1.6" />
-      <path d="m20.5 16-5-5-8 8" />
-    </>
-  ),
-  /** Saves from one version of a game to another. */
-  transfer: <path d="M4 8h13m0 0-3.5-3.5M17 8l-3.5 3.5M20 16H7m0 0 3.5-3.5M7 16l3.5 3.5" />,
-  link: <path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" />,
-  more: <path d="M5.5 12h.01M12 12h.01M18.5 12h.01" strokeWidth={2.6} />,
-  chevron: <path d="M9 6l6 6-6 6" />,
-  down: <path d="M6 9l6 6 6-6" />,
-  /** From one save to another (comparisons). */
-  arrow: <path d="M4 12h15m0 0-5-5m5 5-5 5" />,
-  "arrow-up": <path d="M12 19V6m0 0-5 5m5-5 5 5" />,
-  "arrow-down": <path d="M12 5v13m0 0-5-5m5 5 5-5" />,
-  file: <path d="M6 3h8l4 4v14H6zM14 3v4h4" />,
-  /** Kept first, can be undone. */
-  shield: <path d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6zM9 12l2 2 4-4" />,
-  // Kinds of device (generic shapes; programs are shown by their own icons).
-  "dev-desktop": <path d="M3.5 5h17v11h-17zM8.5 20h7M12 16v4" />,
-  "dev-laptop": <path d="M5 6h14v9H5zM2.5 18.5h19" />,
   "dev-handheld": (
     <>
       <rect x="2" y="7" width="20" height="10" rx="4" />
@@ -161,7 +180,11 @@ const paths: Record<string, ReactNode> = {
   ),
 };
 
-export function Icon({ name, size = 18 }: { name: keyof typeof paths | string; size?: number }) {
+export function Icon({ name, size = 18 }: { name: keyof typeof paths | keyof typeof lucideIcons | string; size?: number }) {
+  const L = lucideIcons[name];
+  if (L) {
+    return <L size={size} strokeWidth={1.75} aria-hidden className="ic" />;
+  }
   return (
     <svg
       width={size}
@@ -169,10 +192,11 @@ export function Icon({ name, size = 18 }: { name: keyof typeof paths | string; s
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth={1.7}
+      strokeWidth={1.75}
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden
+      className="ic"
     >
       {paths[name]}
     </svg>
@@ -298,6 +322,9 @@ function place(anchor: DOMRect, box: { width: number; height: number }, prefer: 
   return { top, left, side, arrow };
 }
 
+/** What a floating box is placed against: an element, or a point (a right click). */
+type Anchor = Pick<Element, "getBoundingClientRect">;
+
 /**
  * A box floating against the window (in <body>, so nothing around the
  * anchor clips or moves it), placed next to `anchor` once measured.
@@ -312,7 +339,7 @@ function Floating({
   boxRef,
   ...rest
 }: {
-  anchor: Element;
+  anchor: Anchor;
   prefer?: "top" | "bottom";
   align?: "center" | "start" | "end";
   gap?: number;
@@ -371,9 +398,10 @@ type BtnProps = {
  */
 const DialogCtx = createContext<{ footer: boolean; busy: boolean; hold: (n: number) => void } | null>(null);
 
-/** Button that shows a spinner while its async handler runs. */
+/** Button that shows a spinner while its async handler runs, preventing double-submit synchronously. */
 export function Button({ children, onClick, kind = "secondary", icon, disabled, small, title, busyText }: BtnProps) {
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
   const mounted = useRef(true);
   const dialog = useContext(DialogCtx);
   const holding = !!dialog?.footer && busy;
@@ -389,13 +417,15 @@ export function Button({ children, onClick, kind = "secondary", icon, disabled, 
     return () => hold(-1);
   }, [holding, hold]);
   const click = async () => {
-    if (!onClick || busy) return;
+    if (!onClick || busyRef.current || disabled) return;
     const r = onClick();
     if (r instanceof Promise) {
+      busyRef.current = true;
       setBusy(true);
       try {
         await r;
       } finally {
+        busyRef.current = false;
         if (mounted.current) setBusy(false);
       }
     }
@@ -450,10 +480,10 @@ export function ProgressBar({ value, title }: { value: number | null | undefined
 
 /**
  * Placeholders in the shape of what is loading: rows of a list, cards of a
- * grid, lines of text, the library's covers and its overview's figures.
- * They shimmer a few times, then hold still.
+ * grid, lines of text, the save library's covers. They shimmer a few times,
+ * then hold still.
  */
-export function Skeleton({ kind = "row", count = 3 }: { kind?: "row" | "card" | "line" | "cover" | "tile"; count?: number }) {
+export function Skeleton({ kind = "row", count = 3 }: { kind?: "row" | "card" | "line" | "cover"; count?: number }) {
   return (
     <div className={`skeleton skeleton-${kind}s`} aria-busy="true">
       {Array.from({ length: count }, (_, i) => (
@@ -638,6 +668,121 @@ export interface MenuItem {
   divider?: boolean;
   /** What it does, behind a "?" after the label. */
   hint?: string;
+  /** The main action (what a click on the thing itself does): said first, in bold. */
+  primary?: boolean;
+}
+
+/** The rows of a menu, floating at `anchor`. Arrow keys move through them; Tab leaves. */
+function MenuList({
+  anchor,
+  items,
+  listRef,
+  onClose,
+  align = "end",
+  gap = 6,
+}: {
+  anchor: Anchor;
+  items: MenuItem[];
+  listRef: RefObject<HTMLDivElement>;
+  /** `refocus`: the keyboard goes back to what opened the menu. */
+  onClose: (refocus: boolean) => void;
+  align?: "start" | "end";
+  gap?: number;
+}) {
+  const arrows = (e: React.KeyboardEvent) => {
+    if (e.key === "Tab") return onClose(false);
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Home" && e.key !== "End") return;
+    e.preventDefault();
+    const all = [...(listRef.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [])];
+    const i = all.indexOf(document.activeElement as HTMLButtonElement);
+    const next = e.key === "Home" ? 0 : e.key === "End" ? all.length - 1 : (i + (e.key === "ArrowDown" ? 1 : all.length - 1)) % all.length;
+    all[next]?.focus();
+  };
+  return (
+    <Floating anchor={anchor} boxRef={listRef} prefer="bottom" align={align} gap={gap} className="menu" role="menu" onKeyDown={arrows}>
+      {items.map((it) => (
+        <button
+          key={it.label}
+          role="menuitem"
+          className={`menu-item${it.danger ? " danger" : ""}${it.divider ? " divider" : ""}${it.primary ? " primary" : ""}`}
+          disabled={it.disabled}
+          title={it.title}
+          onClick={() => {
+            // Back on what opened it first: a Popconfirm the action asks points at it.
+            onClose(true);
+            void it.onClick();
+          }}
+        >
+          <span className="menu-mark">{it.checked ? <Icon name="check" size={14} /> : it.icon ? <Icon name={it.icon} size={15} /> : null}</span>
+          <span className="menu-label">{it.label}</span>
+          {it.hint && <Hint text={it.hint} />}
+        </button>
+      ))}
+    </Floating>
+  );
+}
+
+/** Closes a menu on a click outside it, a resize or a scroll; puts the keyboard on its first row. */
+function useMenuDismiss(open: boolean, listRef: RefObject<HTMLDivElement>, inside: (target: Node) => boolean, isTop: () => boolean, close: (refocus: boolean) => void) {
+  const insideRef = useRef(inside);
+  insideRef.current = inside;
+  useEffect(() => {
+    if (!open) return;
+    const down = (e: MouseEvent) => {
+      if (isTop() && !listRef.current?.contains(e.target as Node) && !insideRef.current(e.target as Node)) close(false);
+    };
+    const away = () => close(false);
+    document.addEventListener("mousedown", down);
+    window.addEventListener("resize", away);
+    window.addEventListener("scroll", away, true);
+    const first = window.requestAnimationFrame(() => listRef.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus({ preventScroll: true }));
+    return () => {
+      window.cancelAnimationFrame(first);
+      document.removeEventListener("mousedown", down);
+      window.removeEventListener("resize", away);
+      window.removeEventListener("scroll", away, true);
+    };
+  }, [open, isTop, close, listRef]);
+}
+
+/** Where a context menu opens: the pointer, and what gets the keyboard back when it closes. */
+export interface MenuAt {
+  x: number;
+  y: number;
+  from: HTMLElement | null;
+}
+
+/**
+ * Where to open a context menu for this event: at the pointer, or on the
+ * element itself when the keyboard asked (Shift+F10, the menu key).
+ */
+export function menuAt(e: React.MouseEvent<HTMLElement>): MenuAt {
+  const el = e.currentTarget;
+  if (e.clientX === 0 && e.clientY === 0) {
+    const r = el.getBoundingClientRect();
+    return { x: Math.round(r.left + Math.min(r.width / 2, 48)), y: Math.round(r.top + Math.min(r.height / 2, 48)), from: el };
+  }
+  return { x: e.clientX, y: e.clientY, from: el };
+}
+
+/**
+ * The menu of a right click (or Shift+F10): the same rows a "more" button
+ * opens, at the pointer. Its owner renders it while there is a place for it.
+ */
+export function ContextMenu({ at, items, onClose }: { at: MenuAt; items: MenuItem[]; onClose: () => void }) {
+  const list = useRef<HTMLDivElement>(null);
+  const anchor = useMemo<Anchor>(() => ({ getBoundingClientRect: () => new DOMRect(at.x, at.y, 0, 0) }), [at.x, at.y]);
+  const close = useCallback(
+    (refocus: boolean) => {
+      if (refocus) at.from?.focus({ preventScroll: true });
+      onClose();
+    },
+    [at.from, onClose],
+  );
+  const isTop = useLayer(true, () => close(true));
+  useMenuDismiss(true, list, () => false, isTop, close);
+  if (items.length === 0) return null;
+  return <MenuList anchor={anchor} items={items} listRef={list} onClose={close} align="start" gap={2} />;
 }
 
 /**
@@ -667,32 +812,7 @@ export function Menu({
     if (refocus) btn.current?.focus({ preventScroll: true });
   }, []);
   const isTop = useLayer(open, () => close(true));
-  useEffect(() => {
-    if (!open) return;
-    const down = (e: MouseEvent) => {
-      if (isTop() && !list.current?.contains(e.target as Node) && !btn.current?.contains(e.target as Node)) close(false);
-    };
-    const away = () => close(false);
-    document.addEventListener("mousedown", down);
-    window.addEventListener("resize", away);
-    window.addEventListener("scroll", away, true);
-    const first = window.requestAnimationFrame(() => list.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus({ preventScroll: true }));
-    return () => {
-      window.cancelAnimationFrame(first);
-      document.removeEventListener("mousedown", down);
-      window.removeEventListener("resize", away);
-      window.removeEventListener("scroll", away, true);
-    };
-  }, [open, isTop, close]);
-  const arrows = (e: React.KeyboardEvent) => {
-    if (e.key === "Tab") return close(false);
-    if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Home" && e.key !== "End") return;
-    e.preventDefault();
-    const all = [...(list.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [])];
-    const i = all.indexOf(document.activeElement as HTMLButtonElement);
-    const next = e.key === "Home" ? 0 : e.key === "End" ? all.length - 1 : (i + (e.key === "ArrowDown" ? 1 : all.length - 1)) % all.length;
-    all[next]?.focus();
-  };
+  useMenuDismiss(open, list, (target) => !!btn.current?.contains(target), isTop, close);
   return (
     <>
       <button
@@ -707,28 +827,7 @@ export function Menu({
       >
         {children ?? <Icon name="more" size={16} />}
       </button>
-      {open && btn.current && (
-        <Floating anchor={btn.current} boxRef={list} prefer="bottom" align="end" gap={6} className="menu" role="menu" onKeyDown={arrows}>
-          {items.map((it) => (
-            <button
-              key={it.label}
-              role="menuitem"
-              className={`menu-item${it.danger ? " danger" : ""}${it.divider ? " divider" : ""}`}
-              disabled={it.disabled}
-              title={it.title}
-              onClick={() => {
-                // Back on the button first: a Popconfirm the action asks points at it.
-                close(true);
-                void it.onClick();
-              }}
-            >
-              <span className="menu-mark">{it.checked ? <Icon name="check" size={14} /> : it.icon ? <Icon name={it.icon} size={15} /> : null}</span>
-              <span className="menu-label">{it.label}</span>
-              {it.hint && <Hint text={it.hint} />}
-            </button>
-          ))}
-        </Floating>
-      )}
+      {open && btn.current && <MenuList anchor={btn.current} items={items} listRef={list} onClose={close} />}
     </>
   );
 }

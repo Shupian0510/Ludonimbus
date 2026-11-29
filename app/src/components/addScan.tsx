@@ -150,6 +150,12 @@ export function useScan(onChanged: (keys: string[]) => void | Promise<void>, ove
     if (sceneIs("add-game-scan-folder")) api.scanFolder("D:\\Games").then(setFolders, () => undefined);
   }, [rescan, ui]);
 
+  /** The quick scan again, quietly: games were added or let go somewhere else (the add dialog, a game's menu). */
+  const refresh = useCallback(() => {
+    if (!started.current) return;
+    api.scanQuick().then(setQuick, () => undefined);
+  }, []);
+
   const scanFolder = async () => {
     const dir = await api.pickFolder(msg().addGame.pickGamesFolder);
     if (!dir) return;
@@ -208,6 +214,7 @@ export function useScan(onChanged: (keys: string[]) => void | Promise<void>, ove
     all,
     library,
     start,
+    refresh,
     rescan,
     scanFolder,
     add,

@@ -33,7 +33,7 @@ const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 const same = (a: string | null | undefined, b: string | null | undefined) => !!a && !!b && norm(a) === norm(b);
 
 /** A game the scan found here that is a game the cloud has: the same Ludusavi title, rule and saves, or name. */
-function matchOf(c: CloudOnlyView, found: Found[]): Found | undefined {
+export function matchOf(c: CloudOnlyView, found: Found[]): Found | undefined {
   const fits = found.filter(
     (f) =>
       !f.registryOnly &&
@@ -46,7 +46,7 @@ function matchOf(c: CloudOnlyView, found: Found[]): Found | undefined {
 }
 
 /** Saves the cloud's newer saves can simply replace (as 「全部取回」 does): none here, or an older version of the line. */
-const takeable = (c?: StatusReport) => !!c && (c.status === "canRestore" || c.status === "cloudNewer" || c.status === "savesMissing") && !c.tooNew;
+export const takeable = (c?: StatusReport) => !!c && (c.status === "canRestore" || c.status === "cloudNewer" || c.status === "savesMissing") && !c.tooNew;
 
 /**
  * First-run guide (docs/plan-v2.md §10, the 2026-11-28 review): it ends with
@@ -92,7 +92,7 @@ export function Onboarding({
   const cloudRead = useRef<Promise<CloudOnlyView[]> | null>(null);
   const readCloud = useCallback(() => {
     cloudRead.current ??= api.refreshCloudLibrary().then(
-      (l) => l.cloudOnly.filter((c) => !(c.shelves ?? []).includes("archived")),
+      (l) => l.cloudOnly,
       () => [],
     );
     return cloudRead.current.then((list) => {
@@ -318,6 +318,16 @@ export function Onboarding({
   // Esc closes the guide like the close button, when nothing is open over it
   // (a question asked from a step gets Esc first).
   useLayer(true, () => void finish("library"));
+  useEffect(() => {
+    const prev = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    return () => {
+      if (prev && prev.isConnected) {
+        window.requestAnimationFrame(() => {
+          if (prev.isConnected) prev.focus({ preventScroll: true });
+        });
+      }
+    };
+  }, []);
 
   const scanning = quick === null || ludusavi === null;
   const toTake = joined.filter((j) => takeable(j.check) && !j.taken);
