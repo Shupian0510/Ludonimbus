@@ -44,18 +44,17 @@
 
 | 角色 | CSS 变量 | 值 / 用途 |
 |---|---|---|
-| 画布 / 侧栏 / 凹槽 | `--bg`, `--bg-2`, `--rail`, `--surface-inset` | `#0c0e13` / `#10131b` / `#0e1118`（中性黑曜石底，衬托游戏封面） |
-| 实心面板层 | `--panel`, `--panel-2`, `--panel-3`, `--surface-hover` | `#141822` / `#1b202d` / `#232a3b` |
-| 渐变表面与高光边 | `--surface-1`, `--surface-2`, `--surface-overlay`, `--edge` | 面板、抬起层与浮层的微光黑曜石渐变，配顶部微亮边 `--edge` |
-| 边框 | `--line-subtle`, `--line`, `--line-strong` | 半透明白色细线（5% / 8.5% / 15%），替代厚重实体边 |
+| 画布 / 侧栏 / 凹槽 | `--bg`, `--bg-2`, `--rail`, `--surface-inset` | `#0d1016` / `#11151d` / `#0b0e14`（纯平深黑曜石底，衬托游戏封面） |
+| 扁平表面层 | `--panel` (`--surface-1`), `--panel-2` (`--surface-2`), `--surface-overlay`, `--surface-hover` | `#151a24` / `#1c2230` / `#171c27` / `#242c3d`（全纯色扁平填充，不加光泽渐变与顶部高光倒角 `--edge: none`） |
+| 边框 | `--line-subtle`, `--line`, `--line-strong` | 半透明白色细线（6% / 9.5% / 16%），以清晰边线与明度层级区分界面 |
 | 文字主 / 次 / 弱 | `--text`, `--text-2`, `--muted` | `#eef2f7` / `#a5b2c5` / `#707f96` |
-| 品牌主强调 | `--accent`, `--accent-2`, `--accent-soft`, `--accent-text`, `--newer` | `#38bdf8` / `#0ea5e9`；亮底主按钮与激活分段必须配深色字 `#06131d` |
+| 主操作蓝与品牌强调 | `--primary`, `--primary-hover`, `--accent`, `--accent-soft`, `--accent-text`, `--newer` | 主按钮与激活蓝分段使用扁平纯色 `--primary`（`#1874d8` / 悬停 `#2584eb`）配**纯白文字 `#ffffff`**（WCAG AA ≥ 4.7:1）；文字/图标/状态强调使用天青 `--accent`（`#38bdf8`） |
 | 安全 / 已同步 | `--ok`, `--ok-soft`, `--ok-text` | `#34d399` / `#6ee7b7`（进度安全、当前存档、多玩时长） |
 | 同步 / 云端较新 | `--info`, `--info-soft`, `--info-text` | `#38bdf8` / `#7dd3fc`（待上传、云端较新、本机设备） |
 | 冲突 / 需决策 | `--warn`, `--warn-soft`, `--warn-text` | `#f59e0b` / `#fcd34d`（存档冲突、待处理、版本过期） |
 | 错误 / 危险操作 | `--bad`, `--bad-soft`, `--bad-text` | `#f87171` / `#fca5a5`（同步出错、删除、断开云盘） |
-| 键盘焦点 | `--focus`, `--focus-ring` | 全局高对比双层焦点环（`0 0 0 2px var(--bg), 0 0 0 4px var(--accent)`），掌机模式使用 `data-current` 高亮 |
-| 阴影四档 | `--shadow-1` … `--shadow-4` | 静止面板与按钮 / 悬停抬起 / 菜单与提示浮层 / 对话框与抽屉 |
+| 键盘焦点 | `--focus`, `--focus-ring` | 全局高对比双层焦点环（`0 0 0 2px var(--bg), 0 0 0 4px var(--focus)`），掌机模式使用 `data-current` 高亮 |
+| 阴影四档 | `--shadow-1` … `--shadow-4` | 静止面板与按钮无阴影（`--shadow-1: none`）；仅悬停卡片、浮层与对话框使用克制投影 |
 
 ### 2.2 字体、间距、圆角与层级
 
@@ -86,7 +85,7 @@
 
 - **封面规范**：
   - 真实封面保持 2:3 干净展示，**绝不在封面上叠加文字、状态角标或按钮**。
-  - 缺失封面由 [`Cover`](../app/src/components/Library.tsx) 与 [`posterTone`](../app/src/components/kit.tsx) 生成确定性档案封套（`.cover-fallback.tone-0..5`，含细微网格纹理、首字标识与左脊色条）。
+  - 缺失封面由 [`Cover`](../app/src/components/Library.tsx) 与 [`posterTone`](../app/src/components/kit.tsx) 生成确定性扁平档案封套（`.cover-fallback.tone-0..5`，纯色哑光底 + 首字标识 + 左脊色条）。
   - 网格卡片底部状态与多版本标记不得挤压碰撞；显示可执行文字状态且无程序图标时折叠为紧凑版本数（如 `×3`，完整列表在悬停提示中）。
 - **游戏库**：
   - 顶部全部安全时展示 `.vault-safe` 安心条；有待取回/差异时展示差异条或「查看待取回 N」；侧栏底部 `.vault-card` 始终显示云盘连接状态与本机设备。
