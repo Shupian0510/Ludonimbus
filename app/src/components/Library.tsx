@@ -491,6 +491,15 @@ export function Library({
   const [showChips, setShowChips] = useState(() => stored(local, "ln.sourceChips") !== "0");
   const [showMissing, setShowMissing] = useState(() => stored(local, "ln.showMissing") !== "0");
   const [size, setSize] = useState<CardSize>(() => (["s", "m", "l"].includes(stored(local, "ln.cardSize") ?? "") ? (stored(local, "ln.cardSize") as CardSize) : "m"));
+  type SortBy = "name" | "playtime" | "status";
+  const [sortBy, setSortBy] = useState<SortBy>(() => {
+    const v = stored(local, "ln.sort");
+    return v === "playtime" || v === "status" ? v : "name";
+  });
+  const setSortSaved = (v: SortBy) => {
+    setSortBy(v);
+    store(local, "ln.sort", v);
+  };
   const setSizeSaved = (v: CardSize) => {
     setSize(v);
     store(local, "ln.cardSize", v);
@@ -545,18 +554,26 @@ export function Library({
   const everything = useMemo(() => cardsOf(overview), [overview]);
   const allCards = useMemo(() => everything.filter((c) => !c.shelves.includes("archived")), [everything]);
   const archivedCount = everything.length - allCards.length;
+  // Where each card stands, over all of its versions.
+  const baseCards = useMemo(() => allCards.filter((c) => showMissing || c.playable), [allCards, showMissing]);
+  const states = useMemo(() => new Map(baseCards.map((c) => [c.key, cardState(c, checks, checking)])), [baseCards, checks, checking]);
   // Games on this PC first, then the grey ones (only their saves here, or
-  // only in the cloud); by name within each. Groups keep this order.
+  // only in the cloud); ordered by user's sort preference within each.
   const sorted = useMemo(() => {
     const lang = currentLang();
-    return allCards
-      .filter((c) => showMissing || c.playable)
-      .sort((a, b) => Number(b.playable) - Number(a.playable) || a.name.localeCompare(b.name, lang));
-  }, [allCards, showMissing]);
+    return [...baseCards].sort((a, b) => {
+      if (sortBy === "status") {
+        const ra = states.get(a.key)?.rank ?? 99;
+        const rb = states.get(b.key)?.rank ?? 99;
+        if (ra !== rb) return ra - rb;
+      }
+      if (Number(b.playable) !== Number(a.playable)) return Number(b.playable) - Number(a.playable);
+      if (sortBy === "playtime" && b.secs !== a.secs) return b.secs - a.secs;
+      return a.name.localeCompare(b.name, lang);
+    });
+  }, [baseCards, sortBy, states]);
   // Groups of the whole library (for the filter), and of the games shown.
   const all = useMemo(() => groupBySource(sorted), [sorted]);
-  // Where each card stands, over all of its versions.
-  const states = useMemo(() => new Map(sorted.map((c) => [c.key, cardState(c, checks, checking)])), [sorted, checks, checking]);
   const waiting = useMemo(() => new Set(sorted.filter((c) => waitsForUser(c, states.get(c.key)!)).map((c) => c.key)), [sorted, states]);
   // A hidden filter bar shows the whole library; so does 「待处理」 once nothing waits.
   const active = showChips && filter && all.groups.some((g) => g.group.id === filter) ? filter : null;
@@ -909,35 +926,48 @@ export function Library({
         />
       )}
 
-      {(sourceChips || waiting.size > 0) && (
-        <div className="chips source-chips">
-          {waiting.size > 0 && (
-            <button className={`chip chip-pending${pendingOn ? " on" : ""}`} onClick={() => setPendingSaved(!pendingOn)} title={t.hub.pendingTitle} aria-pressed={pendingOn}>
-              <i className="chip-dot" />
-              {t.hub.pending}
-              <span className="chip-count">{waiting.size}</span>
-            </button>
-          )}
-          {waiting.size > 0 && sourceChips && <span className="chip-sep" />}
-          {sourceChips && (
-            <>
-              <button className={`chip${active ? "" : " on"}`} onClick={() => setFilterSaved(null)}>
-                {t.source.all}
-                <span className="chip-count">{sorted.length}</span>
+      {(sourceChips || waiting.size > 0 || sorted.length > 1) && (
+        <div className="lib-bar">
+          <div className="chips source-chips">
+            {waiting.size > 0 && (
+              <button className={`chip chip-pending${pendingOn ? " on" : ""}`} onClick={() => setPendingSaved(!pendingOn)} title={t.hub.pendingTitle} aria-pressed={pendingOn}>
+                <i className="chip-dot" />
+                {t.hub.pending}
+                <span className="chip-count">{waiting.size}</span>
               </button>
-              {all.groups.map(({ group, games: list }) => (
-                <button
-                  key={group.id}
-                  className={`chip${active === group.id ? " on" : ""}`}
-                  onClick={() => setFilterSaved(active === group.id ? null : group.id)}
-                  title={group.detail ?? undefined}
-                >
-                  <Logo src={group.logo} size={15} />
-                  {group.label}
-                  <span className="chip-count">{list.length}</span>
+            )}
+            {waiting.size > 0 && sourceChips && <span className="chip-sep" />}
+            {sourceChips && (
+              <>
+                <button className={`chip${active ? "" : " on"}`} onClick={() => setFilterSaved(null)}>
+                  {t.source.all}
+                  <span className="chip-count">{sorted.length}</span>
                 </button>
-              ))}
-            </>
+                {all.groups.map(({ group, games: list }) => (
+                  <button
+                    key={group.id}
+                    className={`chip${active === group.id ? " on" : ""}`}
+                    onClick={() => setFilterSaved(active === group.id ? null : group.id)}
+                    title={group.detail ?? undefined}
+                  >
+                    <Logo src={group.logo} size={15} />
+                    {group.label}
+                    <span className="chip-count">{list.length}</span>
+                  </button>
+                ))}
+              </>
+            )}
+          </div>
+          {sorted.length > 1 && (
+            <label className="sort-pill">
+              <Icon name="sort" size={14} />
+              <span className="sr-only">{t.library.sort.label}</span>
+              <select className="sort-select" value={sortBy} onChange={(e) => setSortSaved(e.target.value as SortBy)} aria-label={t.library.sort.label}>
+                <option value="name">{t.library.sort.name}</option>
+                <option value="playtime">{t.library.sort.playtime}</option>
+                <option value="status">{t.library.sort.status}</option>
+              </select>
+            </label>
           )}
         </div>
       )}

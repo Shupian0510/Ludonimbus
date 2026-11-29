@@ -7,10 +7,12 @@
 import {
   AlertCircle,
   AlertTriangle,
+  Archive,
   ArrowDown,
   ArrowLeftRight,
   ArrowRight,
   ArrowUp,
+  ArrowUpDown,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -33,6 +35,8 @@ import {
   Lock,
   Monitor,
   MoreHorizontal,
+  PanelLeftClose,
+  PanelLeftOpen,
   Pencil,
   Play,
   Plus,
@@ -45,6 +49,7 @@ import {
   Sparkles,
   Star,
   Trash2,
+  Trophy,
   Unlock,
   Upload,
   X,
@@ -117,6 +122,11 @@ const lucideIcons: Record<string, LucideIcon> = {
   "dev-laptop": Laptop,
   drive: HardDrive,
   sparkles: Sparkles,
+  "sidebar-close": PanelLeftClose,
+  "sidebar-open": PanelLeftOpen,
+  trophy: Trophy,
+  archive: Archive,
+  sort: ArrowUpDown,
 };
 
 const paths: Record<string, ReactNode> = {

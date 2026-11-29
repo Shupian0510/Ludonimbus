@@ -88,7 +88,15 @@ export const cloudNames: typeof Zh.cloudNames = {
 };
 
 export const app: typeof Zh.app = {
-  nav: { library: "Library", collection: "Collection", devices: "Devices", settings: "Settings" },
+  nav: {
+    library: "Library",
+    collection: "Collection",
+    devices: "Devices",
+    settings: "Settings",
+    handheld: "Handheld mode",
+    collapse: "Collapse",
+    expand: "Expand sidebar",
+  },
   backgroundSyncFailed: (name, error) => `Background sync of ${name} failed: ${error}`,
   updateAvailable: (version) => `Version ${version ?? ""} available`,
   cloud: {
@@ -133,6 +141,12 @@ export const library: typeof Zh.library = {
   allSafe: "All saves safe · Ready to play",
   waitingSummary: (n) => `${n} ${plural(n, "game needs", "games need")} attention`,
   openGame: "Compare",
+  sort: {
+    label: "Sort",
+    name: "Name",
+    playtime: "Playtime",
+    status: "Needs attention",
+  },
 };
 
 export const savelib: typeof Zh.savelib = {
@@ -792,6 +806,14 @@ export const steamPlugin: typeof Zh.steamPlugin = {
 
 export const settings: typeof Zh.settings = {
   title: "Settings",
+  sections: {
+    cloud: "Cloud & network",
+    general: "General & sync",
+    steam: "Steam",
+    handheld: "Handheld & Switch",
+    media: "Artwork & achievements",
+    about: "About",
+  },
   connectedGoogle: (label) => `Connected to Google Drive: ${label}`,
   pickCloudFolder: "Choose the folder to use as your cloud (for example a folder synced by Google Drive for desktop, or a NAS share)",
   folderSet: "Cloud folder set",

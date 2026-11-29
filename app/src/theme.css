@@ -117,24 +117,38 @@ html.window-hidden *::after {
   background-color: rgba(255, 255, 255, 0.24);
 }
 
-/* App Shell & Flat Sidebar Rail -------------------------------------------- */
+/* App Shell & Flat Collapsible Sidebar Rail (RecompLauncher-inspired) ------ */
 .app {
   grid-template-columns: 232px 1fr;
   background: var(--bg);
+}
+.app.side-mini {
+  grid-template-columns: 68px 1fr;
 }
 
 .sidebar {
   background: var(--rail);
   border-right: 1px solid var(--line);
-  padding: 18px 12px 14px;
+  padding: 16px 12px 12px;
   gap: 6px;
+  overflow: hidden;
+}
+.sidebar.mini {
+  padding: 16px 10px 12px;
 }
 
 .brand {
   display: flex;
   align-items: center;
   gap: 11px;
-  padding: 4px 10px 18px;
+  padding: 4px 10px 16px;
+}
+.sidebar.mini .brand {
+  justify-content: center;
+  padding: 4px 0 16px;
+}
+.sidebar.mini .brand-text {
+  display: none;
 }
 .brand img {
   width: 28px;
@@ -155,7 +169,10 @@ html.window-hidden *::after {
   line-height: 1.15;
 }
 
-.sidebar nav {
+.sidebar nav,
+.sidebar-util {
+  display: flex;
+  flex-direction: column;
   gap: 3px;
 }
 
@@ -168,6 +185,23 @@ html.window-hidden *::after {
   border-radius: 8px;
   color: var(--text-2);
   font-weight: 500;
+}
+.sidebar.mini .nav-item {
+  justify-content: center;
+  padding: 9px 0;
+}
+.sidebar.mini .nav-label {
+  display: none;
+}
+.sidebar.mini .nav-badge {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  font-size: 10px;
+  line-height: 14px;
 }
 .nav-item:hover {
   background: rgba(255, 255, 255, 0.05);
@@ -212,7 +246,34 @@ html.window-hidden *::after {
 }
 
 .sidebar-foot {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
   gap: 8px;
+}
+.sidebar-sep {
+  height: 1px;
+  background: var(--line);
+  margin: 2px 4px;
+}
+.sidebar.mini .update-chip {
+  justify-content: center;
+  padding: 8px 0;
+}
+.sidebar.mini .vault-card {
+  padding: 4px;
+}
+.sidebar.mini .cloud-chip {
+  justify-content: center;
+  padding: 7px 0;
+  position: relative;
+}
+.sidebar.mini .cloud-chip .cloud-dot {
+  position: absolute;
+  top: 4px;
+  right: 7px;
+  width: 6px;
+  height: 6px;
 }
 
 .vault-card {
@@ -675,15 +736,204 @@ select.input option {
   background: var(--bg);
 }
 
-/* Settings Sticky Section Nav ---------------------------------------------- */
-.section-nav {
-  background: rgba(13, 16, 22, 0.94);
-  border-bottom: 1px solid var(--line-subtle);
+/* Library Filter & Sort Bar (RecompLauncher-inspired) ---------------------- */
+.lib-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+.lib-bar .source-chips {
+  margin-bottom: 0;
+  flex: 1 1 auto;
+}
+.chip {
+  background: var(--panel);
+  border-color: var(--line);
+  color: var(--text-2);
+  box-shadow: none;
+}
+.chip:hover {
+  background: var(--panel-2);
+  border-color: var(--line-strong);
+  color: var(--text);
+}
+.chip.on:not(.chip-pending) {
+  background: var(--text);
+  border-color: var(--text);
+  color: var(--bg);
+  font-weight: 600;
+}
+.chip.on:not(.chip-pending) .chip-count {
+  color: var(--bg);
+  opacity: 0.7;
+}
+.sort-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px 0 11px;
+  border-radius: 999px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  color: var(--text-2);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  flex: none;
+  transition: border-color var(--dur-1) ease, background-color var(--dur-1) ease;
+}
+.sort-pill:hover {
+  background: var(--panel-2);
+  border-color: var(--line-strong);
+  color: var(--text);
+}
+.sort-pill:focus-within {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px rgba(24, 116, 216, 0.24);
+}
+.sort-select {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  padding-right: 16px;
+  cursor: pointer;
+  outline: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0 center;
+}
+.sort-select option {
+  background: var(--panel);
+  color: var(--text);
+}
+
+/* Tabs with Icons & Count Badges (Game Detail & Collection) ---------------- */
+.tabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.tab-count {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.tabs button.on .tab-count {
+  background: rgba(24, 116, 216, 0.2);
+  color: var(--accent-text);
+}
+.collection-tabs {
+  margin-top: 6px;
+  margin-bottom: 18px;
+  align-items: center;
+}
+.collection-tab-hint {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+}
+
+/* Two-Column Tabbed Settings (RecompLauncher-inspired) --------------------- */
+.page.settings {
+  max-width: 1180px;
+}
+.set-wrap {
+  display: grid;
+  grid-template-columns: 212px minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+.set-nav {
+  position: sticky;
+  top: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.set-tab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: 8px;
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 13.5px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--dur-1) ease, color var(--dur-1) ease;
+}
+.set-tab:hover {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text);
+}
+.set-tab.on {
+  background: var(--panel-2);
+  color: #ffffff;
+  font-weight: 600;
+}
+.set-tab.on::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 7px;
+  bottom: 7px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--primary);
+}
+.set-tab-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.set-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+}
+.set-dot-warn {
+  background: var(--warn);
+}
+.set-dot-ok {
+  background: var(--ok);
+}
+.set-body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  animation: rise-in var(--dur-3) var(--ease-out) backwards;
+}
+.set-body > section.panel {
+  margin-bottom: 0;
 }
 
 /* Narrow Window Responsiveness (980×620 minimum) --------------------------- */
 @media (max-width: 1060px) {
-  .app {
+  .app:not(.side-mini) {
     grid-template-columns: 204px 1fr;
   }
   .page {
@@ -697,6 +947,36 @@ select.input option {
   }
   .search input {
     width: 145px;
+  }
+  .set-wrap {
+    grid-template-columns: 184px minmax(0, 1fr);
+    gap: 18px;
+  }
+}
+@media (max-width: 860px) {
+  .set-wrap {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+  .set-nav {
+    position: static;
+    flex-direction: row;
+    overflow-x: auto;
+    padding-bottom: 6px;
+    border-bottom: 1px solid var(--line);
+  }
+  .set-tab {
+    width: auto;
+    flex: none;
+  }
+  .set-tab.on::before {
+    left: 10px;
+    right: 10px;
+    top: auto;
+    bottom: 0;
+    width: auto;
+    height: 2px;
+    border-radius: 2px;
   }
 }
 @media (max-width: 820px) {

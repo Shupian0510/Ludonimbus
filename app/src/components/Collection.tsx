@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { api, CollectionStats, errorText, Overview } from "../api";
 import { duration } from "../format";
 import { currentLang, msg, useT } from "../i18n";
-import { type Card, cardsOf, Cover } from "./Library";
+import { cardsOf, Cover } from "./Library";
 import { familyOf } from "./SaveLibrary";
 import { Badge, Hint, Icon, type MenuItem, useUi } from "./ui";
 
@@ -68,35 +68,10 @@ export function Collection({ overview, onOpen }: { overview: Overview; onOpen: (
   const finished = cards.filter((card) => card.shelves.includes("finished"));
   const archived = cards.filter((card) => card.shelves.includes("archived"));
   const pct = stats && stats.achievementsTotal > 0 ? Math.round((stats.achievementsUnlocked / stats.achievementsTotal) * 100) : null;
-
-  const shelf = (title: string, hint: string, list: Card[], empty: string) => (
-    <section className="shelf">
-      <div className="lib-divider">
-        {title}
-        <span className="chip-count">{list.length}</span>
-        <Hint text={hint} />
-      </div>
-      {list.length === 0 ? (
-        <p className="muted small">{empty}</p>
-      ) : (
-        <div className="grid">
-          {list.map((card) => (
-            <button key={card.key} className={card.playable ? "card" : "card missing"} onClick={() => onOpen(card.key)}>
-              <div className="cover">
-                <Cover name={card.name} cover={(card.main.game ?? card.main.cloud)!.art.cover} />
-              </div>
-              <div className="card-meta">
-                <div className="card-name">{card.name}</div>
-                <div className="card-sub">
-                  <span className="card-time muted">{card.secs > 0 && duration(card.secs)}</span>
-                </div>
-              </div>
-            </button>
-          ))}
-        </div>
-      )}
-    </section>
-  );
+  const [shelfTab, setShelfTab] = useState<"finished" | "archived">(() => (finished.length === 0 && archived.length > 0 ? "archived" : "finished"));
+  const activeList = shelfTab === "finished" ? finished : archived;
+  const activeHint = shelfTab === "finished" ? c.finishedHint : c.archivedHint;
+  const activeEmpty = shelfTab === "finished" ? c.finishedEmpty : c.archivedEmpty;
 
   return (
     <div className="page collection">
@@ -123,8 +98,42 @@ export function Collection({ overview, onOpen }: { overview: Overview; onOpen: (
           <b>{pct === null ? "—" : `${pct}%`}</b>
         </div>
       </div>
-      {shelf(c.finished, c.finishedHint, finished, c.finishedEmpty)}
-      {shelf(c.archived, c.archivedHint, archived, c.archivedEmpty)}
+      <div className="tabs collection-tabs" role="tablist">
+        <button type="button" role="tab" aria-selected={shelfTab === "finished"} className={shelfTab === "finished" ? "on" : ""} onClick={() => setShelfTab("finished")}>
+          <Icon name="check-circle" size={15} />
+          {c.finished}
+          <span className="tab-count">{finished.length}</span>
+        </button>
+        <button type="button" role="tab" aria-selected={shelfTab === "archived"} className={shelfTab === "archived" ? "on" : ""} onClick={() => setShelfTab("archived")}>
+          <Icon name="archive" size={15} />
+          {c.archived}
+          <span className="tab-count">{archived.length}</span>
+        </button>
+        <span className="collection-tab-hint">
+          <Hint text={activeHint} />
+        </span>
+      </div>
+      <section className="shelf" key={shelfTab}>
+        {activeList.length === 0 ? (
+          <p className="muted small">{activeEmpty}</p>
+        ) : (
+          <div className="grid">
+            {activeList.map((card) => (
+              <button key={card.key} className={card.playable ? "card" : "card missing"} onClick={() => onOpen(card.key)}>
+                <div className="cover">
+                  <Cover name={card.name} cover={(card.main.game ?? card.main.cloud)!.art.cover} />
+                </div>
+                <div className="card-meta">
+                  <div className="card-name">{card.name}</div>
+                  <div className="card-sub">
+                    <span className="card-time muted">{card.secs > 0 && duration(card.secs)}</span>
+                  </div>
+                </div>
+              </button>
+            ))}
+          </div>
+        )}
+      </section>
     </div>
   );
 }

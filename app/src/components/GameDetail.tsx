@@ -35,6 +35,7 @@ export function GameDetail({
   overview,
   check,
   checking,
+  backLabel,
   onBack,
   onOpen,
   onChanged,
@@ -44,6 +45,7 @@ export function GameDetail({
   overview: Overview;
   check?: StatusReport;
   checking: boolean;
+  backLabel?: string;
   onBack: () => void;
   /** Open another game's page (another version of this game). */
   onOpen: (key: string) => void;
@@ -295,7 +297,7 @@ export function GameDetail({
         {hero && <img className="hero-img" src={hero} alt="" onError={() => setHeroFailed(true)} />}
         <div className="hero-shade" />
         <button className="back" onClick={onBack}>
-          <Icon name="back" /> {t.library.title}
+          <Icon name="back" /> {backLabel ?? t.library.title}
         </button>
         <button className="hero-edit" onClick={() => setDialog("art")}>
           <Icon name="edit" size={14} /> {g.changeArt}
@@ -446,20 +448,26 @@ export function GameDetail({
         />
         <UndoRow game={game} onChanged={() => after()} />
 
-        <div className="tabs">
-          <button className={tab === "versions" ? "on" : ""} onClick={() => setTab("versions")}>
+        <div className="tabs" role="tablist">
+          <button type="button" role="tab" aria-selected={tab === "versions"} className={tab === "versions" ? "on" : ""} onClick={() => setTab("versions")}>
+            <Icon name="cloud" size={15} />
             {g.tabVersions}
+            {list.data && list.data.snapshots.length > 0 && <span className="tab-count">{list.data.snapshots.length}</span>}
           </button>
-          <button className={tab === "screenshots" ? "on" : ""} onClick={() => setTab("screenshots")}>
+          <button type="button" role="tab" aria-selected={tab === "screenshots"} className={tab === "screenshots" ? "on" : ""} onClick={() => setTab("screenshots")}>
+            <Icon name="image" size={15} />
             {g.tabScreenshots}
           </button>
-          <button className={tab === "achievements" ? "on" : ""} onClick={() => setTab("achievements")}>
+          <button type="button" role="tab" aria-selected={tab === "achievements"} className={tab === "achievements" ? "on" : ""} onClick={() => setTab("achievements")}>
+            <Icon name="trophy" size={15} />
             {t.achievements.tab}
           </button>
-          <button className={tab === "files" ? "on" : ""} onClick={() => setTab("files")}>
+          <button type="button" role="tab" aria-selected={tab === "files"} className={tab === "files" ? "on" : ""} onClick={() => setTab("files")}>
+            <Icon name="folder" size={15} />
             {g.tabFiles}
           </button>
-          <button className={tab === "config" ? "on" : ""} onClick={() => setTab("config")}>
+          <button type="button" role="tab" aria-selected={tab === "config"} className={tab === "config" ? "on" : ""} onClick={() => setTab("config")}>
+            <Icon name="settings" size={15} />
             {g.tabConfig}
             {setupNeedsLook && <i className="tab-dot" title={t.library.needsAttention} />}
           </button>

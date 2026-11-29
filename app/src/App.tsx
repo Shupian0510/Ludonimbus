@@ -8,7 +8,7 @@ import { Devices } from "./components/Devices";
 import { CloudGameDetail } from "./components/CloudGameDetail";
 import { GameDetail } from "./components/GameDetail";
 import { Library } from "./components/Library";
-import { SettingsPage } from "./components/Settings";
+import { SettingsPage, type SettingsSection } from "./components/Settings";
 import { DeviceChip, learnDeviceKinds } from "./components/kit";
 import { Alert, Icon, Spinner, useUi } from "./components/ui";
 import { UpdateDialog } from "./components/Update";
@@ -17,7 +17,12 @@ import { msg, useT } from "./i18n";
 import { useTauriEvent } from "./useTauriEvent";
 import { useWindowVisible } from "./useWindowVisible";
 
-export type Page = { name: "library" } | { name: "collection" } | { name: "game"; key: string; from?: "collection" } | { name: "devices" } | { name: "settings" };
+export type Page =
+  | { name: "library" }
+  | { name: "collection" }
+  | { name: "game"; key: string; from?: "collection" }
+  | { name: "devices" }
+  | { name: "settings"; section?: SettingsSection };
 
 /** `onHandheld`: switch this window to the handheld view. */
 export default function App({ onHandheld }: { onHandheld?: () => void }) {
@@ -40,6 +45,24 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
   const [showUpdate, setShowUpdate] = useState(false);
   const [guide, setGuide] = useState(false);
   const [statusesReady, setStatusesReady] = useState(false);
+  const [sideMini, setSideMini] = useState(() => {
+    try {
+      return localStorage.getItem("ln.sidebarCollapsed") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const toggleSide = () => {
+    setSideMini((v) => {
+      const next = !v;
+      try {
+        localStorage.setItem("ln.sidebarCollapsed", next ? "1" : "0");
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  };
   const checkingRef = useRef<Record<string, boolean>>({});
 
   const reload = useCallback(async () => {
@@ -257,36 +280,43 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
   const openGame = (key: string) => setPage({ name: "game", key });
 
   return (
-    <div className="app">
-      <aside className="sidebar" aria-label="Primary navigation">
-        <div className="brand">
+    <div className={`app${sideMini ? " side-mini" : ""}`}>
+      <aside className={`sidebar${sideMini ? " mini" : ""}`} aria-label="Primary navigation">
+        <div className="brand" title="Ludonimbus">
           <img src="/app-icon-small.svg" alt="" width={28} height={28} />
           <div className="brand-text">
             <span className="brand-name">Ludonimbus</span>
           </div>
         </div>
-        <nav>
+        <nav className="nav-primary">
           <NavItem
             icon="library"
             label={t.app.nav.library}
             badge={attentionCount > 0 ? attentionCount : undefined}
             active={page.name === "library" || (page.name === "game" && !page.from)}
+            mini={sideMini}
             onClick={() => setPage({ name: "library" })}
           />
           <NavItem
             icon="star"
             label={t.app.nav.collection}
             active={page.name === "collection" || (page.name === "game" && page.from === "collection")}
+            mini={sideMini}
             onClick={() => setPage({ name: "collection" })}
           />
-          <NavItem icon="devices" label={t.app.nav.devices} active={page.name === "devices"} onClick={() => setPage({ name: "devices" })} />
-          <NavItem icon="settings" label={t.app.nav.settings} active={page.name === "settings"} onClick={() => setPage({ name: "settings" })} />
+          <NavItem icon="devices" label={t.app.nav.devices} active={page.name === "devices"} mini={sideMini} onClick={() => setPage({ name: "devices" })} />
         </nav>
         <div className="sidebar-foot">
           {update && (
-            <button type="button" className="update-chip" onClick={() => setShowUpdate(true)}>
+            <button
+              type="button"
+              className="update-chip"
+              title={t.app.updateAvailable(update.version)}
+              aria-label={t.app.updateAvailable(update.version)}
+              onClick={() => setShowUpdate(true)}
+            >
               <Icon name="download" size={15} />
-              <span>{t.app.updateAvailable(update.version)}</span>
+              <span className="nav-label">{t.app.updateAvailable(update.version)}</span>
             </button>
           )}
           {overview && (
@@ -294,11 +324,18 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
               <button
                 type="button"
                 className={`cloud-chip ${overview.cloud.kind === "none" || overview.cloud.error ? "off" : "on"}`}
-                onClick={() => setPage({ name: "settings" })}
+                title={
+                  overview.cloud.kind === "none"
+                    ? t.app.cloud.none
+                    : overview.cloud.error
+                      ? t.app.cloud.reconnect
+                      : overview.cloud.label ?? t.cloudNames[overview.cloud.kind]
+                }
+                onClick={() => setPage({ name: "settings", section: "cloud" })}
               >
                 <span className="cloud-dot" aria-hidden />
                 <Icon name="cloud" size={15} />
-                <span>
+                <span className="nav-label">
                   {overview.cloud.kind === "none"
                     ? t.app.cloud.none
                     : overview.cloud.error
@@ -316,11 +353,25 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
                                 : t.app.cloud.folder}
                 </span>
               </button>
-              <div className="device-row">
-                <DeviceChip name={overview.deviceName} kind={overview.deviceKind} here />
-              </div>
+              {!sideMini && (
+                <div className="device-row">
+                  <DeviceChip name={overview.deviceName} kind={overview.deviceKind} here />
+                </div>
+              )}
             </div>
           )}
+          <div className="sidebar-sep" aria-hidden />
+          <div className="sidebar-util">
+            {onHandheld && <NavItem icon="dev-handheld" label={t.app.nav.handheld} active={false} mini={sideMini} onClick={onHandheld} />}
+            <NavItem icon="settings" label={t.app.nav.settings} active={page.name === "settings"} mini={sideMini} onClick={() => setPage({ name: "settings" })} />
+            <NavItem
+              icon={sideMini ? "sidebar-open" : "sidebar-close"}
+              label={sideMini ? t.app.nav.expand : t.app.nav.collapse}
+              active={false}
+              mini={sideMini}
+              onClick={toggleSide}
+            />
+          </div>
         </div>
       </aside>
 
@@ -347,7 +398,7 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
               await reload();
               for (const k of keys) check(k);
             }}
-            onSettings={() => setPage({ name: "settings" })}
+            onSettings={() => setPage({ name: "settings", section: "cloud" })}
             onCollection={() => setPage({ name: "collection" })}
             statusesReady={statusesReady}
             onChecks={async (reports) => {
@@ -364,7 +415,8 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
             overview={overview}
             check={checks[game.key]}
             checking={!!checking[game.key]}
-            onBack={() => setPage({ name: "library" })}
+            backLabel={page.from === "collection" ? t.app.nav.collection : t.library.title}
+            onBack={() => setPage(page.from === "collection" ? { name: "collection" } : { name: "library" })}
             onOpen={openGame}
             onChanged={async () => {
               await reload();
@@ -381,7 +433,7 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
             key={cloudGame.key}
             game={cloudGame}
             overview={overview}
-            onBack={() => setPage({ name: "library" })}
+            onBack={() => setPage(page.from === "collection" ? { name: "collection" } : { name: "library" })}
             onOpen={openGame}
             onChanged={async () => {
               await reload();
@@ -399,7 +451,7 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
           <div className="center muted">{t.app.gameGone}</div>
         )}
         {page.name === "devices" && <Devices overview={overview} />}
-        {page.name === "settings" && <SettingsPage onChanged={refresh} onGuide={() => setGuide(true)} onHandheld={onHandheld} />}
+        {page.name === "settings" && <SettingsPage initialSection={page.section} onChanged={refresh} onGuide={() => setGuide(true)} onHandheld={onHandheld} />}
       </main>
 
       {showUpdate && update && <UpdateDialog info={update} onClose={() => setShowUpdate(false)} />}
@@ -434,9 +486,16 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
   );
 }
 
-function NavItem({ icon, label, badge, active, onClick }: { icon: string; label: string; badge?: number; active: boolean; onClick: () => void }) {
+function NavItem({ icon, label, badge, active, mini, onClick }: { icon: string; label: string; badge?: number; active: boolean; mini?: boolean; onClick: () => void }) {
   return (
-    <button type="button" className={`nav-item${active ? " active" : ""}`} aria-current={active ? "page" : undefined} onClick={onClick}>
+    <button
+      type="button"
+      className={`nav-item${active ? " active" : ""}`}
+      aria-current={active ? "page" : undefined}
+      title={mini ? label : undefined}
+      aria-label={mini ? label : undefined}
+      onClick={onClick}
+    >
       <Icon name={icon} size={17} />
       <span className="nav-label">{label}</span>
       {badge != null && <span className="nav-badge">{badge}</span>}

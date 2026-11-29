@@ -93,7 +93,15 @@ export const cloudNames = {
 };
 
 export const app = {
-  nav: { library: "游戏库", collection: "收藏", devices: "设备", settings: "设置" },
+  nav: {
+    library: "游戏库",
+    collection: "收藏",
+    devices: "设备",
+    settings: "设置",
+    handheld: "掌机模式",
+    collapse: "收起侧栏",
+    expand: "展开侧栏",
+  },
   backgroundSyncFailed: (name: string, error: string) => `「${name}」后台同步失败：${error}`,
   updateAvailable: (version: string | null) => `新版本 ${version ?? ""} 可用`,
   cloud: {
@@ -140,6 +148,12 @@ export const library = {
   allSafe: "所有存档安全 · 可以放心开始游戏",
   waitingSummary: (n: number) => `${n} 个游戏等你处理`,
   openGame: "查看对比",
+  sort: {
+    label: "排序",
+    name: "按名称",
+    playtime: "按时长",
+    status: "待处理优先",
+  },
 };
 
 /** 存档库：只在云端的游戏、同一个游戏的几个版本、把存档应用到别的版本（docs/plan-phase5.md 第 5 节）。 */
@@ -795,6 +809,14 @@ export const steamPlugin = {
 
 export const settings = {
   title: "设置",
+  sections: {
+    cloud: "云盘与网络",
+    general: "常规与同步",
+    steam: "Steam",
+    handheld: "掌机与 Switch",
+    media: "封面与成就",
+    about: "关于",
+  },
   connectedGoogle: (label: string) => `已连接 Google Drive：${label}`,
   pickCloudFolder: "选择用作云端的文件夹（例如 Google Drive 电脑版同步的文件夹、NAS 共享目录）",
   folderSet: "已设置云端文件夹",
