@@ -2222,28 +2222,88 @@ details.scan-group[open] > summary {
   flex-direction: column;
   gap: 8px;
 }
-.art-current {
-  align-self: flex-start;
-  border-radius: 6px;
-  border: 1px solid #263546;
+/* The image in use, first in the picker: who chose it beside it. */
+.art-now {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-1, #1a2533);
+  animation: art-now-in var(--dur-3, 240ms) var(--ease-out, cubic-bezier(0.2, 0.8, 0.2, 1));
+}
+@keyframes art-now-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .art-now {
+    animation: none;
+  }
+}
+.art-now-image {
+  flex: none;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  border: 2px solid var(--accent);
   background: #121821;
-  object-fit: contain;
+  color: var(--muted);
+  aspect-ratio: 2 / 3;
+  height: 132px;
 }
-.art-current.art-cover {
-  height: 120px;
+.art-now-image.empty {
+  border: 1px dashed var(--line);
 }
-.art-current.art-wide,
-.art-current.art-hero {
-  height: 90px;
-  max-width: 100%;
+.art-now-image img {
+  width: 100%;
+  height: 100%;
   object-fit: cover;
+  display: block;
 }
-.art-current.art-logo {
-  height: 60px;
+.art-now-image.art-wide {
+  aspect-ratio: 92 / 43;
+  height: 104px;
+}
+.art-now-image.art-hero {
+  aspect-ratio: 96 / 31;
+  height: 80px;
+}
+.art-now-image.art-logo {
+  aspect-ratio: 16 / 9;
+  height: 90px;
+  background: repeating-conic-gradient(#1a2230 0% 25%, #141b26 0% 50%) 50% / 16px 16px;
+}
+.art-now-image.art-icon {
+  aspect-ratio: 1;
+  height: 64px;
+}
+.art-now-image.art-logo img,
+.art-now-image.art-icon img {
+  object-fit: contain;
   padding: 6px;
 }
-.art-current.art-icon {
-  height: 40px;
+.art-now-side {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.art-now-side > .row {
+  flex-wrap: wrap;
+}
+.art-steam .toggle {
+  margin-left: 0;
+}
+.art-facts {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
 .art-grid {
   display: grid;

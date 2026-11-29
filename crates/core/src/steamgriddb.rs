@@ -73,6 +73,15 @@ fn get(key: &str, path: &str, query: &[(&str, &str)]) -> Result<Value> {
     }
 }
 
+fn game_of(g: &Value) -> Option<SgdbGame> {
+    Some(SgdbGame {
+        id: g["id"].as_u64()?,
+        name: g["name"].as_str()?.to_string(),
+        year: g["release_date"].as_i64().and_then(|t| chrono::DateTime::from_timestamp(t, 0)).map(|d| d.format("%Y").to_string().parse().unwrap_or(0)),
+        verified: g["verified"].as_bool().unwrap_or(false),
+    })
+}
+
 /// Search games by name.
 pub fn search(key: &str, term: &str) -> Result<Vec<SgdbGame>> {
     let term = term.trim();
@@ -81,27 +90,22 @@ pub fn search(key: &str, term: &str) -> Result<Vec<SgdbGame>> {
     }
     let encoded: String = url::form_urlencoded::byte_serialize(term.as_bytes()).collect();
     let v = get(key, &format!("/search/autocomplete/{}", encoded.replace('+', "%20")), &[])?;
-    Ok(v["data"]
-        .as_array()
-        .map(|a| {
-            a.iter()
-                .filter_map(|g| {
-                    Some(SgdbGame {
-                        id: g["id"].as_u64()?,
-                        name: g["name"].as_str()?.to_string(),
-                        year: g["release_date"]
-                            .as_i64()
-                            .and_then(|t| chrono::DateTime::from_timestamp(t, 0))
-                            .map(|d| d.format("%Y").to_string().parse().unwrap_or(0)),
-                        verified: g["verified"].as_bool().unwrap_or(false),
-                    })
-                })
-                .collect()
-        })
-        .unwrap_or_default())
+    Ok(v["data"].as_array().map(|a| a.iter().filter_map(game_of).collect()).unwrap_or_default())
 }
 
-/// Images of one kind (`cover`, `wide`, `hero`, `logo`, `icon`) for a game.
+/// The game with a Steam app id (`None`: SteamGridDB doesn't know it).
+pub fn game_by_steam(key: &str, appid: u32) -> Result<Option<SgdbGame>> {
+    let v = get(key, &format!("/games/steam/{appid}"), &[])?;
+    Ok(game_of(&v["data"]))
+}
+
+/// The image people like most: the highest score, the first of equals.
+pub fn most_popular(images: &[SgdbImage]) -> Option<&SgdbImage> {
+    images.iter().enumerate().max_by_key(|(i, img)| (img.score, std::cmp::Reverse(*i))).map(|(_, img)| img)
+}
+
+/// Images of one kind (`cover`, `wide`, `hero`, `logo`, `icon`) for a
+/// game, the most popular (highest score) first.
 pub fn images(key: &str, game_id: u64, kind: &str) -> Result<Vec<SgdbImage>> {
     let (path, dims) = match kind {
         "cover" => ("grids", Some("600x900,342x482,660x930")),

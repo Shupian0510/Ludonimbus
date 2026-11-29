@@ -8,7 +8,7 @@ use ludonimbus_core::cloud::{self, CloudGame};
 use ludonimbus_core::config::{self, AppConfig, CloudConfig, CloudKind, GameEntry};
 use ludonimbus_core::state::{self, ConflictInfo};
 use ludonimbus_core::sync::{self, Ctx};
-use ludonimbus_core::{adapters, artsync, games, localart, logos, pause, playtime, process, savelib, spec, steam, steamcloud};
+use ludonimbus_core::{adapters, artsync, games, localart, logos, pause, playtime, process, savelib, spec, steam, steamcloud, steamlibcache};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
 use ts_rs::TS;
@@ -133,11 +133,13 @@ fn game_view(
     let eff = spec::effective(g);
     let st = state::game(&g.key);
     let root = steam::root(cfg);
-    // Steam's artwork or the one chosen in Ludonimbus, whichever is newer (artsync::shown).
+    // The user's newest choice, Ludonimbus's or Steam's; else Steam's own
+    // image of a game it installed; else the one picked (artsync::shown).
     let pick = |kind: &str| -> Option<String> {
         Some(match artsync::shown_in(root.as_deref(), g, kind)? {
             artsync::Shown::Steam { account, appid, file } => art::url(&account, appid, kind, &file),
             artsync::Shown::Local(file) => art::local_url(&g.key, kind, &file),
+            artsync::Shown::Library { appid, file } => art::steamlib_url(appid, steamlibcache::Kind::of_art(kind)?, &file),
         })
     };
     let art = ArtView { cover: pick("cover"), wide: pick("wide"), hero: pick("hero"), logo: pick("logo"), icon: pick("icon") };
@@ -300,6 +302,8 @@ fn cloud_view(cfg: &AppConfig) -> CloudView {
 
 #[tauri::command]
 pub async fn get_overview() -> CmdResult<Overview> {
+    // Games added elsewhere (the tray, the Steam plugins) get artwork too.
+    crate::autoart::kick_now_and_then();
     blocking(|| {
         let cfg = config::load()?;
         let procs = process::process_names();

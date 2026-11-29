@@ -6,6 +6,8 @@ export type * from "./AchievementSettings";
 export type * from "./AchievementSource";
 export type * from "./AchievementsView";
 export type * from "./AdapterInfo";
+export type * from "./ArtBy";
+export type * from "./ArtChoice";
 export type * from "./ArtView";
 export type * from "./BackupFinished";
 export type * from "./BackupInfo";

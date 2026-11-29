@@ -456,9 +456,8 @@ fn artwork(w: &World) {
     w.a.activate();
     let cloud_a = w.a.cloud(&w.store);
     let at_a = Folders::of(&cloud_a, STEAM).unwrap();
-    let game_a = w.a.cfg().game(STEAM).unwrap().clone();
     w.store.take();
-    assert!(artsync::pull(cloud_a.files(), &w.a.cfg(), &at_a, Some(&game_a)).unwrap());
+    assert!(artsync::pull(cloud_a.files(), &at_a).unwrap().any());
     assert_eq!(
         w.store.take(),
         [format!("read games/{STEAM}/art/art.json"), format!("read games/{XBOX}/art/art.json"), format!("download games/{XBOX}/art/cover.png")]
@@ -470,8 +469,7 @@ fn artwork(w: &World) {
     let hero: &[u8] = b"PNG hero";
     localart::set(XBOX, "hero", &image("hero.png", hero)).unwrap();
     let cloud_b = w.b.cloud(&w.store);
-    let game_b = w.b.cfg().game(XBOX).unwrap().clone();
-    assert!(artsync::push(cloud_b.files(), &w.b.cfg(), &Folders::of(&cloud_b, XBOX).unwrap(), &game_b).unwrap());
+    assert!(artsync::push(cloud_b.files(), &Folders::of(&cloud_b, XBOX).unwrap()).unwrap());
     assert_eq!(w.store.files(&format!("games/{XBOX}/art")), ["art.json", "cover.png", "hero.png"]);
     assert_eq!(w.store.files(&format!("games/{STEAM}/art")), Vec::<String>::new());
 
@@ -481,15 +479,14 @@ fn artwork(w: &World) {
     let icon: &[u8] = b"PNG icon";
     localart::set(GOG, "icon", &image("icon.png", icon)).unwrap();
     let cloud_c = w.c.cloud(&w.store);
-    let gog = w.c.cfg().game(GOG).unwrap().clone();
-    assert!(artsync::push(cloud_c.files(), &w.c.cfg(), &Folders::of(&cloud_c, GOG).unwrap(), &gog).unwrap());
+    assert!(artsync::push(cloud_c.files(), &Folders::of(&cloud_c, GOG).unwrap()).unwrap());
     assert_eq!(w.store.files(&format!("games/{STEAM}/art")), ["art.json", "icon.png"]);
 
     // A gets the hero and the icon, each from the folder that has it, and
     // keeps the cover it has.
     w.a.activate();
     w.store.take();
-    assert!(artsync::pull(cloud_a.files(), &w.a.cfg(), &at_a, Some(&game_a)).unwrap());
+    assert!(artsync::pull(cloud_a.files(), &at_a).unwrap().any());
     assert_eq!(
         w.store.take(),
         [

@@ -3,6 +3,7 @@
 mod achievements;
 mod agent;
 mod art;
+mod autoart;
 mod autostart;
 #[cfg(test)]
 mod bindings;
@@ -150,6 +151,8 @@ fn main() {
             autostart::apply_at_start();
             watcher::spawn(app.handle().clone());
             agent::spawn(app.handle().clone());
+            // Artwork for games added without it (autoart.rs).
+            autoart::init(app.handle().clone());
             // The Switch client's LAN connection, when turned on.
             nx::spawn();
             achievements::spawn(app.handle().clone());
@@ -316,6 +319,8 @@ fn main() {
             library::art_set_file,
             library::art_steam_state,
             library::art_steam_restore,
+            library::art_choices,
+            library::art_auto,
             library::pick_image,
             library::steam_add_game,
             library::steam_add_games,
