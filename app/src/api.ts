@@ -257,8 +257,6 @@ export const api = {
     invoke<string>("add_custom", { name, exe, saves, ludusaviTitle }),
   cloudGames: () => invoke<CloudGame[]>("cloud_games"),
   refreshCloudLibrary: () => invoke<CloudLibrary>("refresh_cloud_library"),
-  /** Put the versions of one game on the collection's shelf ("finished", "archived"), or take them off it. */
-  setShelf: (keys: string[], tag: "finished" | "archived", on: boolean) => invoke<void>("set_shelf", { keys, tag, on }),
   collectionStats: () => invoke<CollectionStats>("collection_stats"),
   cloudGameInfo: (key: string) => invoke<CloudGameInfo>("cloud_game_info", { key }),
   otherInstalls: (key: string | null) => invoke<OtherInstall[]>("other_installs", { key }),

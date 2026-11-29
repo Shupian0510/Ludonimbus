@@ -939,7 +939,7 @@ select.input option {
 /* Sync Center -------------------------------------------------------------- */
 .sync-stats {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
   margin-bottom: 18px;
 }
@@ -1646,9 +1646,6 @@ button.dev-pill {
 @media (max-width: 1060px) {
   .vcs-columns {
     grid-template-columns: 1fr;
-  }
-  .sync-stats {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .app:not(.side-mini) {
     grid-template-columns: 204px 1fr;

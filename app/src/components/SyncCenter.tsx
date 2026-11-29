@@ -1,12 +1,13 @@
 // Sync Center: one operational home for pending conflicts & fetches,
 // cross-version save migration + .lnsave imports, and the 30-day recycle bin.
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, errorText, GameView, Overview, seenOf, StatusReport, TrashedSnapshot } from "../api";
-import { bytes, healthText, outcomeText, statusInfo } from "../format";
+import { api, errorText, GameView, Overview, StatusReport, TrashedSnapshot } from "../api";
+import { bytes, healthText, statusInfo } from "../format";
 import { msg, useT } from "../i18n";
 import { Cover, cardsOf } from "./Library";
 import { MigrateDialog } from "./Migrate";
 import { variantLabel } from "./SaveLibrary";
+import { plainlyOlder, useSaveActions } from "./saveActions";
 import { uploadAll } from "./SyncPolicy";
 import { DeviceChip, Pill, PlatformMark, Stat, When } from "./kit";
 import { Badge, Button, Empty, focusAnchor, Hint, Icon, Skeleton, useUi } from "./ui";
@@ -46,6 +47,7 @@ export function SyncCenter({
   const [importKey, setImportKey] = useState<string>(() => overview.games[0]?.key ?? "");
   const [trash, setTrash] = useState<TrashEntry[] | null>(null);
   const [trashLoading, setTrashLoading] = useState(false);
+  const actions = useSaveActions({ onOpen, onChanged });
 
   useEffect(() => {
     if (!importKey && overview.games[0]) setImportKey(overview.games[0].key);
@@ -56,7 +58,7 @@ export function SyncCenter({
     const items: {
       game: GameView;
       check?: StatusReport;
-      kind: "conflict" | "pull" | "upload" | "health";
+      kind: "conflict" | "pull" | "health";
       rank: number;
       label: string;
       tone: "warn" | "info" | "bad";
@@ -77,16 +79,8 @@ export function SyncCenter({
         items.push({ game: g, check: chk, kind: "conflict", rank: 3, label: t.format.status.error, tone: "bad" });
       } else if ((st === "cloudNewer" || st === "canRestore") && !g.autoPull) {
         items.push({ game: g, check: chk, kind: "pull", rank: 4, label: statusInfo(st).label, tone: "info" });
-      } else if (st === "localChanged" || st === "notUploaded" || g.pending > 0) {
-        items.push({
-          game: g,
-          check: chk,
-          kind: "upload",
-          rank: 5,
-          label: st ? statusInfo(st).label : t.format.status.localChanged,
-          tone: "info",
-        });
       } else if (badHealth) {
+        // Saves that only wait to be uploaded are not listed: they go up by themselves (App.tsx).
         items.push({ game: g, check: chk, kind: "health", rank: 6, label: t.library.needsAttention, tone: "warn" });
       }
     }
@@ -97,7 +91,6 @@ export function SyncCenter({
     () => ({
       conflict: queue.filter((x) => x.kind === "conflict").length,
       pull: queue.filter((x) => x.kind === "pull").length,
-      upload: queue.filter((x) => x.kind === "upload").length,
       health: queue.filter((x) => x.kind === "health").length,
     }),
     [queue],
@@ -159,27 +152,6 @@ export function SyncCenter({
     try {
       await api.setSyncPaused(!overview.paused);
       await onChanged([]);
-    } catch (e) {
-      ui.toast(errorText(e), "bad");
-    }
-  };
-
-  const pullOne = async (g: GameView, chk?: StatusReport) => {
-    try {
-      const o = await api.sync(g.key, "cloud", seenOf(chk));
-      ui.toast(outcomeText(o, g.name), o.kind === "conflict" || o.kind === "changed" ? "warn" : "ok");
-      await onChanged([g.key]);
-    } catch (e) {
-      ui.toast(errorText(e), "bad");
-    }
-  };
-
-  const uploadOne = async (g: GameView) => {
-    try {
-      const r = await api.uploadGame(g.key);
-      if (r.check) await onChecks({ [g.key]: r.check });
-      ui.toast(outcomeText(r.outcome, g.name), r.outcome.kind === "conflict" ? "warn" : "ok");
-      await onChanged([g.key]);
     } catch (e) {
       ui.toast(errorText(e), "bad");
     }
@@ -247,7 +219,7 @@ export function SyncCenter({
             {t.library.refreshTitle}
           </Button>
           {overview.games.length > 0 && (
-            <Button kind="primary" icon="upload" onClick={uploadEverything} disabled={syncingAll !== null}>
+            <Button kind="primary" icon="sync" onClick={uploadEverything} disabled={syncingAll !== null}>
               {syncingAll !== null ? `${t.policy.syncAll} ${syncingAll}` : t.policy.syncAll}
             </Button>
           )}
@@ -272,10 +244,6 @@ export function SyncCenter({
         <div className={`sync-stat${counts.pull > 0 ? " info" : ""}`}>
           <span className="muted small">{sc.statPull}</span>
           <b>{counts.pull}</b>
-        </div>
-        <div className={`sync-stat${counts.upload > 0 ? " info" : ""}`}>
-          <span className="muted small">{sc.statUpload}</span>
-          <b>{counts.upload}</b>
         </div>
         <div className={`sync-stat${counts.health > 0 ? " warn" : ""}`}>
           <span className="muted small">{sc.statHealth}</span>
@@ -335,21 +303,22 @@ export function SyncCenter({
                         {t.library.openGame}
                       </Button>
                     )}
-                    {kind === "pull" && (
-                      <>
-                        <Button small kind="primary" icon="download" onClick={() => pullOne(g, chk)} disabled={!!checking[g.key]}>
-                          {t.policy.take}
-                        </Button>
-                        <Button small kind="ghost" onClick={() => onOpen(g.key)}>
+                    {/* One click when the saves here are plainly older; anything with a warning is read on the game's page. */}
+                    {kind === "pull" &&
+                      (plainlyOlder(g, chk) ? (
+                        <>
+                          <Button small kind="primary" icon="sync" onClick={() => actions.sync(g, chk)} disabled={!!checking[g.key]} title={t.policy.takeTitle}>
+                            {t.policy.take}
+                          </Button>
+                          <Button small kind="ghost" onClick={() => onOpen(g.key)}>
+                            {t.library.openGame}
+                          </Button>
+                        </>
+                      ) : (
+                        <Button small kind="secondary" icon="transfer" onClick={() => onOpen(g.key)}>
                           {t.library.openGame}
                         </Button>
-                      </>
-                    )}
-                    {kind === "upload" && (
-                      <Button small kind="primary" icon="upload" onClick={() => uploadOne(g)} disabled={!!checking[g.key]}>
-                        {t.syncRule.upload}
-                      </Button>
-                    )}
+                      ))}
                     {kind === "health" && (
                       <Button small kind="secondary" icon="settings" onClick={() => onOpen(g.key)}>
                         {t.game.tabConfig}

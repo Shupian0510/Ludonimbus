@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { withActivity } from "./activity";
 import { api, errorText, GameView, inTauri, Overview, StatusReport, SyncEvent, UpdateInfo } from "./api";
+import { ActivityBar, ActivityLine } from "./components/Activity";
 import { AddGame } from "./components/AddGame";
 import { Onboarding } from "./components/Onboarding";
 import { scene, SCENE_ADD, SCENE_GAME, SCENE_SETTINGS } from "./scene";
@@ -103,14 +105,20 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
   const checkAll = useCallback(
     async (games: GameView[]) => {
       lastCheckAllAt.current = Date.now();
+      if (games.length === 0) return;
       const queue = [...games];
-      const workers = Array.from({ length: 3 }, async () => {
-        while (queue.length) {
-          const g = queue.shift()!;
-          await check(g.key);
-        }
+      // Quiet: the bar at the top fills as the checks come back, without a word in the sidebar.
+      await withActivity(msg().hub.activity.checking, { total: games.length, quiet: true }, async (a) => {
+        let done = 0;
+        const workers = Array.from({ length: 3 }, async () => {
+          while (queue.length) {
+            const g = queue.shift()!;
+            await check(g.key);
+            a.step(++done);
+          }
+        });
+        await Promise.all(workers);
       });
-      await Promise.all(workers);
     },
     [check],
   );
@@ -255,7 +263,49 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
     };
   }, [visible]);
 
-  // Count games that currently need user attention (for the sidebar badge).
+  // Saves here the cloud doesn't have go up by themselves while the window is
+  // open (docs/plan-positioning.md: uploading is always automatic): nothing
+  // for the user to press, so it isn't "待处理". One game at a time; each is
+  // tried once per state of its saves, so one that can't go up (offline, a
+  // conflict) isn't tried in a loop. Games that are running, paused or with
+  // auto-sync off are left alone. Never writes into a game's saves.
+  const uploadTried = useRef<Record<string, string>>({});
+  const uploading = useRef(false);
+  useEffect(() => {
+    if (!overview || !visible || uploading.current || scene()) return;
+    if (overview.cloud.kind === "none" || overview.cloud.error || overview.paused) return;
+    const stamp = (g: GameView) => `${checks[g.key]?.status}:${checks[g.key]?.localHash ?? ""}`;
+    const todo = overview.games.filter((g) => {
+      const c = checks[g.key];
+      if (!c || g.running || !g.autoSync || checking[g.key]) return false;
+      if (c.status !== "localChanged" && c.status !== "notUploaded") return false;
+      return uploadTried.current[g.key] !== stamp(g);
+    });
+    if (todo.length === 0) return;
+    uploading.current = true;
+    void (async () => {
+      try {
+        await withActivity(msg().hub.activity.uploading, { total: todo.length }, async (a) => {
+          for (const [i, g] of todo.entries()) {
+            a.step(i, g.name, [g.key]);
+            uploadTried.current[g.key] = stamp(g);
+            try {
+              const { check: report } = await api.uploadGame(g.key);
+              setChecks((c) => ({ ...c, [g.key]: report }));
+            } catch {
+              /* stays as it is: the game's page says why */
+            }
+          }
+          a.step(todo.length);
+        });
+      } finally {
+        uploading.current = false;
+        await reload();
+      }
+    })();
+  }, [overview, checks, checking, visible, reload]);
+
+  // Games that wait for a decision (the sidebar badge): never the ones that only have to upload.
   const attentionCount = useMemo(() => {
     if (!overview) return 0;
     let n = 0;
@@ -263,16 +313,7 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
       if (g.running) continue;
       const st = checks[g.key]?.status;
       const badHealth = ["changed", "runnerMoved", "shortcutMissing"].includes(g.health.state) || (!g.exeExists && !!g.exe);
-      const actionable =
-        st === "conflict" ||
-        !!g.conflict ||
-        st === "savesMissing" ||
-        st === "error" ||
-        ((st === "cloudNewer" || st === "canRestore") && !g.autoPull) ||
-        st === "localChanged" ||
-        st === "notUploaded" ||
-        g.pending > 0 ||
-        badHealth;
+      const actionable = st === "conflict" || !!g.conflict || st === "savesMissing" || st === "error" || ((st === "cloudNewer" || st === "canRestore") && !g.autoPull) || badHealth;
       if (actionable) n++;
     }
     return n;
@@ -282,8 +323,17 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
   const cloudGame = page.name === "game" && !game ? overview?.cloudOnly.find((g) => g.key === page.key) : undefined;
   const openGame = (key: string) => setPage({ name: "game", key });
 
+  // A page opens at its top; going back to a list lands where it was left (a card at the bottom of the library, its page, back).
+  const mainRef = useRef<HTMLElement>(null);
+  const scrolls = useRef<Record<string, number>>({});
+  const pageId = page.name === "game" ? `game:${page.key}` : page.name;
+  useLayoutEffect(() => {
+    if (mainRef.current) mainRef.current.scrollTop = pageId.startsWith("game:") ? 0 : (scrolls.current[pageId] ?? 0);
+  }, [pageId]);
+
   return (
     <div className={`app${sideMini ? " side-mini" : ""}`}>
+      <ActivityBar />
       <aside className={`sidebar${sideMini ? " mini" : ""}`} aria-label="Primary navigation">
         <div className="brand" title="Ludonimbus">
           <img src="/app-icon-small.svg" alt="" width={28} height={28} />
@@ -374,6 +424,7 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
                   <DeviceChip name={overview.deviceName} kind={overview.deviceKind} here />
                 </div>
               )}
+              <ActivityLine mini={sideMini} />
             </div>
           )}
           <div className="sidebar-sep" aria-hidden />
@@ -391,7 +442,7 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
         </div>
       </aside>
 
-      <main className="main">
+      <main className="main" ref={mainRef} onScroll={(e) => (scrolls.current[pageId] = e.currentTarget.scrollTop)}>
         {loadError && (
           <Alert tone="bad" className="app-error">
             {t.app.loadFailed(loadError)}
@@ -409,13 +460,12 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
             checking={checking}
             onOpen={(key) => setPage({ name: "game", key })}
             onAdd={() => setAdding(true)}
-            onRefresh={refresh}
+            onRefresh={refreshCloud}
             onChanged={async (keys) => {
               await reload();
               for (const k of keys) check(k);
             }}
             onSettings={() => setPage({ name: "settings", section: "cloud" })}
-            onCollection={() => setPage({ name: "media" })}
             statusesReady={statusesReady}
             onChecks={async (reports) => {
               setChecks((c) => ({ ...c, ...reports }));

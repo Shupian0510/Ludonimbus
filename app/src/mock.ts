@@ -487,8 +487,7 @@ const overview: Overview = {
   // Hollow Knight was added on the laptop only; so was Celeste's GOG version
   // (one game with this PC's Celeste in the save library).
   cloudOnly: [
-    // Played to the end on the laptop and put away: on the collection's shelves, not in the library.
-    cloudGame("hollow-knight", "Hollow Knight", "hollow-knight", { kind: "pc", name: null, detail: null, label: null, logo: null }, { shelves: ["finished", "archived"] }),
+    cloudGame("hollow-knight", "Hollow Knight", "hollow-knight", { kind: "pc", name: null, detail: null, label: null, logo: null }),
     cloudGame("celeste-gog", "Celeste", "celeste", { kind: "pc", name: null, detail: null, label: "GOG", logo: null }),
   ],
   games: [
@@ -496,7 +495,6 @@ const overview: Overview = {
     game("fe-fortunes-weave", L("火焰纹章：万缕千丝", "Fire Emblem: Fortune's Weave"), 2661209017, "fefw recomp", "C:\\Users\\me\\Desktop\\Switch\\fefw-recomp-0.2.7\\fefw.exe", ["{install}/save/**"], {
       art: { cover: art(2661209017, "p.jpg"), wide: null, hero: art(2661209017, "_hero.png"), logo: art(2661209017, "_logo.png"), icon: art(2661209017, "_icon.png") },
       health: { state: "changed", exe: "C:\\Users\\me\\Desktop\\Switch\\fefw-recomp-0.2.7\\fefw.exe", launchOptions: "" },
-      shelves: ["finished"],
     }),
     game("bloodborne-lantern", "Bloodborne", 4000695018, L("Lantern Engine（shadPS4）", "Lantern Engine (shadPS4)"), "C:\\Users\\me\\Desktop\\Switch\\Bloodborne\\BloodbornePC\\Bloodborne.exe", ["{install}/user/savedata/1/CUSA00207/**"], {
       art: { cover: art(4000695018, "p.png"), wide: null, hero: art(4000695018, "_hero.jpg"), logo: art(4000695018, "_logo.png"), icon: art(4000695018, "_icon.png") },
@@ -1098,11 +1096,20 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       // A side picked: the cloud's version shown is taken. Otherwise what changed here is uploaded.
       const seen = args.seen as { cloud: string } | null | undefined;
       const shown = (snapshots[key] ?? []).find((s) => s.id === seen?.cloud);
-      if (cmd === "sync_game" && args.resolution === "cloud" && shown) return delay<Outcome>({ kind: "pulled", id: shown.id, device: shown.deviceName, createdAt: shown.createdAt }, 700);
+      if (cmd === "sync_game" && args.resolution === "cloud" && shown) {
+        // Restored from a grey card: the saves here are the cloud's now.
+        if (checks[key]?.status === "canRestore") checks[key] = report(key, "synced", shown.fileCount, shown.totalSize);
+        return delay<Outcome>({ kind: "pulled", id: shown.id, device: shown.deviceName, createdAt: shown.createdAt }, 700);
+      }
       return delay<Outcome>({ kind: "uploaded", id: "01NEW" }, 700);
     }
-    case "upload_game":
-      return delay<UploadResult>({ outcome: { kind: "upToDate" }, check: checks[key] }, 300);
+    case "upload_game": {
+      // What changed here goes up; a game the mock has no status for is in sync. Nothing is written into its saves.
+      const c = checks[key];
+      const up = c?.status === "localChanged" || c?.status === "notUploaded";
+      if (!c || up) checks[key] = report(key, "synced", c?.localFiles ?? 3, c?.localSize ?? 12000);
+      return delay<UploadResult>({ outcome: up ? { kind: "uploaded", id: "01UPLOADED" } : { kind: "upToDate" }, check: checks[key] }, 300);
+    }
     case "share_offer": {
       const s = (await mockInvoke("join_suggestion", args)) as JoinSuggestion | null;
       return s?.fit === "ready" ? { suggestion: s, label: s.rule ? (s.from ?? "PC") : "Steam" } : null;
@@ -1527,15 +1534,6 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
           : null,
         300,
       );
-    case "set_shelf": {
-      // Every version of the game, as the card in the cloud.
-      for (const v of [...overview.games, ...overview.cloudOnly] as Array<{ key: string; shelves?: string[] }>) {
-        if (!(args.keys as string[]).includes(v.key)) continue;
-        const rest = (v.shelves ?? []).filter((s) => s !== args.tag);
-        v.shelves = args.on ? [...rest, String(args.tag)] : rest;
-      }
-      return delay(undefined, 300);
-    }
     case "collection_stats":
       return delay<CollectionStats>({ achievementsUnlocked: 87, achievementsTotal: 142 }, 100);
     case "refresh_cloud_library": {
@@ -1611,7 +1609,17 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       return delay(undefined);
     case "add_from_cloud": {
       const c = guideCloud.find((x) => x.key === key);
-      return delay(guideAdd(key, c?.name ?? key, 0, 0), 300);
+      if (guideScene) return delay(guideAdd(key, c?.name ?? key, 0, 0), 300);
+      // 「从云端恢复」 on a grey card: it is a game of this PC now, and the cloud's saves wait to be written here.
+      const at = overview.cloudOnly.findIndex((x) => x.key === key);
+      if (at >= 0) {
+        const [co] = overview.cloudOnly.splice(at, 1);
+        snapshots[key] = [snap(`01${key.slice(0, 4).toUpperCase()}`, 60 * 20, "LAPTOP", "auto-exit", 2.1e6, 4)];
+        checks[key] = report(key, "canRestore", 0, 0);
+        const exe = typeof args.exe === "string" ? args.exe : "";
+        overview.games.push(game(key, co.name, 0, "", exe, ["{ludusavi}"], { adapter: null, adapterName: null, platform: null, ludusaviTitle: co.name, steam: null, family: co.family, source: co.source, playtime: co.playtime, exeExists: !!exe, playable: !!exe }));
+      }
+      return delay(key, 300);
     }
     case "cloud_games":
       return delay<CloudGame[]>([{ key: "hollow-knight", name: "Hollow Knight", adapter: null, saves: [], exclude: [], waitFor: [], roots: {}, ludusaviTitle: "Hollow Knight" }]);
