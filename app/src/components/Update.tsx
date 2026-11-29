@@ -3,7 +3,7 @@ import { api, errorText, UpdateInfo, UpdateProgress } from "../api";
 import { bytes } from "../format";
 import { currentLang, useT } from "../i18n";
 import { useTauriEvent } from "../useTauriEvent";
-import { Button, Modal, useUi } from "./ui";
+import { Button, Modal, ProgressBar, useUi } from "./ui";
 
 /**
  * Release notes hold both halves of the changelog ("### 中文" and
@@ -41,6 +41,7 @@ export function UpdateDialog({ info, onClose }: { info: UpdateInfo; onClose: () 
     <Modal
       title={t.update.title(info.version)}
       onClose={() => !installing && onClose()}
+      busy={installing}
       footer={
         <>
           <Button kind="ghost" onClick={onClose} disabled={installing}>
@@ -56,9 +57,7 @@ export function UpdateDialog({ info, onClose }: { info: UpdateInfo; onClose: () 
       {info.notes ? <div className="release-notes">{localNotes(info.notes)}</div> : <p className="muted">{t.update.noNotes}</p>}
       {installing && (
         <div className="update-progress">
-          <div className="bar">
-            <span style={{ width: `${pct ?? 5}%` }} />
-          </div>
+          <ProgressBar value={pct == null ? null : pct / 100} />
           <span className="muted small">
             {progress
               ? t.update.downloaded(bytes(progress.downloaded), progress.total ? bytes(progress.total) : null)

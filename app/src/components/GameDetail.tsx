@@ -14,7 +14,7 @@ import { statusOf } from "./Library";
 import { DeviceChip, Pill, Stat, When } from "./kit";
 import { withSteamClosed } from "./steamAction";
 import { SaveCandidates } from "./SaveFinder";
-import { Badge, Button, Hint, Icon, Menu, Modal, PathField, samePath, Spinner, Toggle, useUi } from "./ui";
+import { Alert, Badge, Button, Drawer, focusAnchor, Hint, Icon, Menu, Modal, PathField, samePath, Skeleton, Spinner, Toggle, useUi } from "./ui";
 import { Screenshots } from "./Screenshots";
 import { Saves, useSnapshotList } from "./Saves";
 import { UndoRow, VersionBar } from "./SaveLibrary";
@@ -220,11 +220,13 @@ export function GameDetail({
   };
 
   const removeFromSteam = async () => {
+    // Easy to add again: asked at the button, not in a dialog.
     const ok = await ui.confirm({
       title: g.removeSteamTitle,
       text: g.removeSteamText,
       confirm: t.steamPlugin.remove,
       danger: true,
+      anchor: focusAnchor(),
     });
     if (!ok) return;
     await steamAction((close) => api.steamRemoveGame(game.key, close), msg().game.removedSteam);
@@ -371,50 +373,49 @@ export function GameDetail({
 
       <div className="detail-body">
         {check?.tooNew && check.status === "cloudNewer" && (
-          <div className="banner banner-info">
-            <Icon name="warn" /> {g.tooNew(check.tooNew)} <Hint text={g.tooNewHint} />
-          </div>
+          <Alert tone="info" icon="warn" hint={g.tooNewHint}>
+            {g.tooNew(check.tooNew)}
+          </Alert>
         )}
-        {check?.message && check.status !== "conflict" && (
-          <div className={`banner ${check.status === "offline" ? "banner-info" : "banner-bad"}`}>
-            <Icon name="warn" /> {check.message}
-          </div>
-        )}
-        {game.lastError && check?.status !== "offline" && (
-          <div className="banner banner-bad">
-            <Icon name="warn" /> {g.lastError(game.lastError)}
-          </div>
-        )}
+        {check?.message && check.status !== "conflict" && <Alert tone={check.status === "offline" ? "info" : "bad"}>{check.message}</Alert>}
+        {game.lastError && check?.status !== "offline" && <Alert tone="bad">{g.lastError(game.lastError)}</Alert>}
         {game.pending > 0 && (
-          <div className="banner banner-info">
-            <Icon name="cloud" /> {g.pending(game.pending)}
-          </div>
+          <Alert tone="info" icon="cloud">
+            {g.pending(game.pending)}
+          </Alert>
         )}
         {game.steam && (health.tone === "warn" || health.tone === "bad") && (
-          <div className="banner banner-warn">
-            <Icon name="steam" />
-            <span>{health.text}</span>
-            {health.fixable ? (
-              <Button small kind="primary" icon="check" onClick={() => steamAction((close) => api.steamRepair(game.key, close), msg().game.repaired)}>
-                {g.repair}
-              </Button>
-            ) : (
-              <Button small onClick={() => setTab("config")}>
-                {g.tabConfig}
-              </Button>
-            )}
-          </div>
+          <Alert
+            tone="warn"
+            icon="steam"
+            action={
+              health.fixable ? (
+                <Button small kind="primary" icon="check" onClick={() => steamAction((close) => api.steamRepair(game.key, close), msg().game.repaired)}>
+                  {g.repair}
+                </Button>
+              ) : (
+                <Button small onClick={() => setTab("config")}>
+                  {g.tabConfig}
+                </Button>
+              )
+            }
+          >
+            {health.text}
+          </Alert>
         )}
         {!game.playable && (
-          <div className="banner banner-info not-here">
-            <Icon name="locate" />
-            <div>
-              <b>{!game.exe ? g.notHere.noExe : !game.exeExists ? g.notHere.moved : g.notHere.noFile}</b> <Hint text={g.notHere.hint} />
-            </div>
-            <Button small onClick={findExe}>
-              {g.findAuto}
-            </Button>
-          </div>
+          <Alert
+            tone="info"
+            icon="locate"
+            hint={g.notHere.hint}
+            action={
+              <Button small onClick={findExe}>
+                {g.findAuto}
+              </Button>
+            }
+          >
+            <b>{!game.exe ? g.notHere.noExe : !game.exeExists ? g.notHere.moved : g.notHere.noFile}</b>
+          </Alert>
         )}
 
         <Progress
@@ -587,9 +588,10 @@ export function GameDetail({
       </div>
 
       {dialog === "art" && (
-        <Modal title={g.artTitle(game.name)} onClose={() => setDialog(null)} wide>
+        // A Drawer: each pick applies at once, and the page beside it shows the new artwork.
+        <Drawer title={g.artTitle(game.name)} onClose={() => setDialog(null)} width={640}>
           <ArtPicker gameKey={game.key} name={game.name} current={game.art} onApplied={onChanged} />
-        </Modal>
+        </Drawer>
       )}
       {dialog === "takeover" && (
         <TakeOverDialog
@@ -625,8 +627,8 @@ function Files({ game }: { game: GameView }) {
   useEffect(() => {
     api.localFiles(game.key).then(setData, (e) => setError(errorText(e)));
   }, [game.key]);
-  if (error) return <div className="banner banner-bad">{error}</div>;
-  if (!data) return <div className="muted pad">{t.saves.reading}</div>;
+  if (error) return <Alert tone="bad">{error}</Alert>;
+  if (!data) return <Skeleton kind="line" count={5} />;
   return (
     <div className="panel">
       <div className="roots">
@@ -730,11 +732,13 @@ function Config({
 
   const remove = async () => {
     const created = !!game.steam?.created;
+    // The cloud keeps its saves and adding it again brings it back: asked at the button.
     const ok = await ui.confirm({
       title: c.removeTitle(game.name),
       text: c.removeText + (created ? c.removeSteamToo : ""),
       confirm: t.steamPlugin.remove,
       danger: true,
+      anchor: focusAnchor(),
     });
     if (!ok) return;
     try {
