@@ -13,7 +13,7 @@ For each emulator it's one or the other: the whole emulator, or game by game.
 
 ### Adding games one by one
 
-- **Scan this PC**: "Add game → Scan this PC" lists every game that has saves inside an emulator (source "Saves in an emulator"), without needing a Steam shortcut. When the game file can be found (Ryujinx's and Dolphin's game folders, Cemu's game list), adding it to Steam starts that game directly.
+- **Scan**: "Add game → Scan folders" lists every game that has saves inside an emulator (source "Saves in an emulator"), without needing a Steam shortcut. When the game file can be found (Ryujinx's and Dolphin's game folders, Cemu's game list), adding it to Steam starts that game directly.
 - **Steam shortcuts that start a game file**, for example ones made by Steam ROM Manager: Ludonimbus reads the game ID from the disc image, game folder or NSP / XCI and syncs only that game's saves.
 - A shortcut that only opens the emulator (or picking the emulator program in "Add manually") syncs the whole emulator.
 

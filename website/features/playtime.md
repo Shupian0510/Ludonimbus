@@ -11,9 +11,9 @@ Ludonimbus 记录每台电脑玩每个游戏的时间，同步到云盘后把所
 
 ## 在哪里看
 
-- **游戏库**：网格视图的封面下方，列表视图的「游戏时间」一列。
+- **存档库**：网格视图的封面下方，列表视图的「游戏时间」一列。
 - **游戏详情页**：顶部的「游戏时间」，鼠标悬停显示每台电脑各玩了多久，以及其中多少是导入的 Steam 时间。
-- **Steam 游戏页**：装了 [Steam 插件](../steam/status-in-steam.md) 后，Steam 自己的「游戏时间」显示的就是所有电脑的总时间，游戏库里鼠标悬停、按游戏时间排序也一样。
+- **Steam 游戏页**：装了 [Steam 插件](../steam/status-in-steam.md) 后，Steam 自己的「游戏时间」显示的就是所有电脑的总时间，Steam 游戏库里鼠标悬停、按游戏时间排序也一样。
 
 ::: info 只改 Steam 的显示
 Steam 照常自己计时，Ludonimbus 不写 Steam 的文件。如果 Steam 记的比 Ludonimbus 多（比如某一局 Ludonimbus 没看到），显示较大的那个。退出 Ludonimbus 后重启 Steam，就又是 Steam 自己记的这台电脑的时间。

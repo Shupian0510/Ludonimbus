@@ -1,6 +1,6 @@
 # Quick start
 
-Once Ludonimbus is installed, four steps get you going. The [first-run guide](./first-run.md) that opens the first time covers step 1 and opens the scan of step 2.
+Once Ludonimbus is installed, four steps get you going. The [first-run guide](./first-run.md) that opens the first time covers step 1 and makes the first backup of one game.
 
 ## 1. Connect a cloud
 
@@ -20,19 +20,19 @@ Not sure which? See [Choosing a cloud](../clouds/index.md).
 
 ## 2. Add games
 
-Click "Add game" at the top right of the library. "Scan this PC" lists the games it found:
+Open "Games" in the sidebar. Games found on this PC and not handed to Ludonimbus yet are under "Not managed": click "Manage" to add one. For the rest, click "Add game" at the top right:
 
-- **Ready to add**: Ludonimbus already knows where the saves are. Tick them and click "Add to Ludonimbus".
-- **Needs a save location**: click "Choose saves…" and follow the [save finder](../games/save-finder.md).
-- For games kept elsewhere, click "Scan folder…" and pick the folder.
+- **Game platforms**: games installed by Steam, Xbox, Epic, GOG and other platforms. For games Steam installed, choose "Don't back up", "Back up" or "Sync".
+- **Scan folders**: non-Steam games in Steam, games inside emulators, recomps, and PC games whose saves were found. Tick the ones whose saves are known and click "Add to the save library"; for the others click "Find the saves…" and follow the [save finder](../games/save-finder.md). For games kept elsewhere, click "Scan folder…" and pick the folder.
+- **Add manually**: choose a game's program, a game inside an emulator, or only its saves.
 
-See [Scan this PC](../games/scan.md).
+See [Add games from this PC](../games/scan.md). The games you add show up in the "Save library".
 
-![Add game → Scan this PC](/screenshots/en/add-game-scan.png)
+![Add game → Scan folders](/screenshots/en/add-game-scan.png)
 
 ## 3. Turn on Steam auto-sync
 
-- **Games already in Steam**: on the game's page, turn on "Steam auto-sync". See [Steam auto-sync](../steam/auto-sync.md).
+- **Games already in Steam**: on the Settings tab of the game's page, turn on "Steam auto-sync". See [Steam auto-sync](../steam/auto-sync.md).
 - **Games not in Steam yet**: click "Add to Steam…". You can add several at once, with artwork. See [Add to Steam](../steam/add-to-steam.md).
 
 Changing Steam shortcuts requires closing Steam briefly; Ludonimbus closes and reopens it for you.
@@ -51,22 +51,10 @@ In Settings → "Show cloud save status in Steam", click "Install". The play bar
 
 ## Interface language {#labels}
 
-Since 0.5, Ludonimbus shows its interface in English when Windows uses a language other than Chinese, and you can pick it in Settings → "Language / 语言" (see [Settings](../reference/settings.md#language)). Version 0.4 was Chinese only; if you're still on it, the labels used in this guide are in these places:
-
-| This guide | In the app |
-|---|---|
-| Library · Devices · Settings | 游戏库 · 设备 · 设置 |
-| Settings → Cloud | 设置 → 云盘 |
-| Add game → Scan this PC | 添加游戏 → 扫描本机 |
-| Scan folder… | 扫描文件夹… |
-| Test connection · Connect | 测试连接 · 连接 |
-| Steam auto-sync | Steam 自动同步 |
-| Add to Steam… | 加入 Steam… |
-| Sync now · Back up current saves | 立即同步 · 备份当前存档 |
-| Saves · Files on this PC · Settings (game tabs) | 存档 · 本机文件 · 设置 |
+Ludonimbus shows its interface in English when Windows uses a language other than Chinese, and you can pick the language in Settings → "Language / 语言" (see [Settings](../reference/settings.md#language)). Version 0.4 was Chinese only; update to follow this guide.
 
 ## What next
 
 - Several PCs? See [Multiple devices](../sync/devices.md).
-- Want to go back to an earlier save? See [Saves](../sync/versions.md).
+- Want to restore an earlier save? See [Saves](../sync/versions.md).
 - Something wrong? See [FAQ and troubleshooting](../reference/faq.md).

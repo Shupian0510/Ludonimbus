@@ -40,7 +40,7 @@ Free code signing provided by [SignPath.io](https://about.signpath.io/), certifi
 - The application to SignPath Foundation is in progress; installers are unsigned until it is approved.
 
 ::: info Interface language
-Ludonimbus 0.4 shows its interface in Chinese. This guide names buttons and menus in English; the [Quick start](./quick-start.md#labels) has a short list of the Chinese names.
+Ludonimbus shows its interface in English when Windows uses a language other than Chinese, and you can pick the language in Settings, see the [Quick start](./quick-start.md#labels). Version 0.4 was Chinese only.
 :::
 
 ## Updates
@@ -57,7 +57,7 @@ See the [Changelog](../reference/changelog.md) for what changed in each version.
 
 Before uninstalling, put Steam back the way it was:
 
-1. On each game's page, turn off "Steam auto-sync"; its Steam shortcut goes back to how it was. For games Ludonimbus added to Steam, click "Remove from Steam".
+1. On the Settings tab of each game's page, turn off "Steam auto-sync"; its Steam shortcut goes back to how it was. For games Ludonimbus added to Steam, click "Remove from Steam".
 2. If you installed the Steam plugin, click "Remove plugin" in Settings → "Show cloud save status in Steam".
 3. Uninstall Ludonimbus in Windows Settings → Apps.
 

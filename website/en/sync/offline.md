@@ -12,7 +12,7 @@ If the pre-launch sync fails with an error (rather than just no connection), Lud
 
 After the game exits, the new saves are queued on this PC, and the game page says how many are waiting to upload (uploaded once the cloud is reachable again).
 
-They're uploaded automatically when the cloud is back: the tray app retries every so often, and they are also sent before the next launch from Steam (source "Uploaded before launch"). You can also click "Sync now".
+They're uploaded automatically when the cloud is back: the tray app retries every so often, and they are also sent before the next launch from Steam (source "Uploaded before launch"). You can also click "Sync".
 
 ![Game page: waiting to upload](/screenshots/en/game-detail-pending.png)
 
@@ -24,7 +24,7 @@ Shutting down or sleeping before it's done loses nothing: the upload continues n
 
 ## What you'll see
 
-- The library shows "Cloud offline".
+- The save library shows "Cloud offline".
 - The game's Steam page shows that the cloud can't be reached, and how many versions are waiting.
 - If the sidebar says the cloud needs reconnecting, it's not the network: the sign-in expired or the password changed. Reconnect in Settings → Cloud.
 

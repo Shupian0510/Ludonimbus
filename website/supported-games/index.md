@@ -44,7 +44,7 @@ Ludonimbus 同步的是 Steam 云存档管不到的游戏。它知道这些游�
 - **马力欧**：Ghostship、sm64ex、sm64coopdx、SpaghettiKart、Super Mario Bros. Remastered
 - **其他**：Starship（星际火狐 64）、Perfect Dark、Unleashed Recompiled（索尼克：释放）、OpenGOAL（Jak 1–3）、Banjo: Recompiled、Donkey Kong 64: Recompiled、fefw recomp（火焰纹章：Fortune's Weave）、Lantern Engine（血源诅咒）
 
-其余的来自 [RecompLauncher](https://recomplauncher.com/) 的游戏目录。用 RecompLauncher 安装的游戏，「扫描本机」时会直接列出来。更多：[重编译游戏云存档](../recompiled-game-saves/index.md) · [存档位置](../supported/recomps.md)。
+其余的来自 [RecompLauncher](https://recomplauncher.com/) 的游戏目录。用 RecompLauncher 安装的游戏，「添加游戏 → 扫描文件夹」里会直接列出来。更多：[重编译游戏云存档](../recompiled-game-saves/index.md) · [存档位置](../supported/recomps.md)。
 
 ## PC 游戏 {#pc-games}
 
@@ -52,7 +52,7 @@ Ludonimbus 同步的是 Steam 云存档管不到的游戏。它知道这些游�
 
 | 游戏来源 | 能做什么 |
 |---|---|
-| Epic、GOG | 「扫描本机」会列出它们装的游戏 |
+| Epic、GOG | 「添加游戏 → 游戏平台」会列出它们装的游戏 |
 | Xbox 应用（PC Game Pass） | 可以加入 Steam，通过 `gamelaunchhelper.exe` 启动，见[一键加入 Steam](../steam/add-to-steam.md#xbox) |
 | EA、育碧等其他商店 | 按存档找到；Ludonimbus 会在这些商店的安装文件夹里找游戏程序 |
 | 免 DRM 和其他游戏 | 按存档找到，或者在 Ludusavi 数据库里按名字搜索 |

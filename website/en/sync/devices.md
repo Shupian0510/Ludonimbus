@@ -7,24 +7,30 @@ To continue your games across devices (a desktop, a laptop, a handheld), install
 1. Install Ludonimbus.
 2. In Settings → Cloud, connect the **same** cloud: the same Google account, the same WebDAV / S3 server and folder, or the same synced folder.
 3. In Settings → "This PC and sync" → "Device name", give the device a name you'll recognise, such as "Living room" or "Handheld". It appears in the list of saves and in conflict prompts.
-4. Add your games, see below.
+4. Restore the cloud's saves to this device, see the next section.
 5. Turn on Steam auto-sync, or use Add to Steam.
 
-## Adding the cloud's games to this device
+## Restoring the cloud's saves to this device
 
-Games another device uploaded that this one doesn't have yet are grey "Only in the cloud" cards in the library. Open one to see its saves and play time.
+Games another device uploaded that this one doesn't have yet are grey "Only in the cloud" cards in the save library. Open one to see its saves and play time.
 
-**Option 1: just scan**
+The first time a new install connects a cloud that already holds saves, the [first-run guide](../guide/first-run.md#joining) takes you through what follows.
 
-Add the game with "Add game → Scan this PC". When Ludonimbus recognises it as a game the cloud already has, it continues from that progress: the same game on the same platform joins without asking, and a version that keeps its saves in a different place is asked about once, see [Several versions of one game](./game-versions.md).
+**Option 1: restore from the cloud**
 
-**Option 2: "From the cloud"**
+Open a grey card; "Restore from cloud" is at the top:
 
-"Add game → From the cloud" lists games another device uploaded that this one hasn't added yet. Click "Link on this PC…" and pick the matching Steam shortcut on this device; for games not in Steam, choose the game's program directly. The page of an "Only in the cloud" game has "Add to this PC…" as well.
+1. Choose which platform's saves (when the cloud has several versions of this game).
+2. Choose which game on this PC they go into: a game found on this PC, one of the "Shortcuts in Steam", or "Choose program…" to pick it yourself. If the game isn't installed yet, choose "Restore the saves only" and set the game location on its page later.
+3. Click "Restore".
 
-![Add game → From the cloud](/screenshots/en/add-game-cloud.png)
+![A game that is only in the cloud: restore from cloud](/screenshots/en/cloud-game.png)
 
-Sync once after adding and the cloud's saves come down. If this device already has different saves, you choose which to keep, and the other stays under [Saves](./versions.md).
+The saves go where this game keeps them. Other progress already on this PC is never overwritten: you see both sides first, and the other one stays under [Saves](./versions.md). If you backed up [the game itself](../features/game-backup.md), "Install from the cloud" is here too.
+
+**Option 2: add the game first**
+
+On the "Games" page, [add](../games/scan.md) the games on this device. When Ludonimbus recognises one as a game the cloud already has, it continues from that progress: the same game on the same platform joins without asking, and a version that keeps its saves in a different place is asked about once, see [Several versions of one game](./game-versions.md).
 
 ## Switching between devices
 
@@ -43,7 +49,7 @@ By default all devices share one progress. To let one device play its own game (
 
 - Switching to its own progress loses nothing: the device continues from the saves it has, and the shared progress stays as it is.
 - Switching back to sharing, if this device's saves differ from the newest shared ones, you choose which to keep.
-- A device's own progress is visible on the Saves tab of the other devices (its newest save), where "Make current" brings it over.
+- A device's own progress is visible on the game page and the Saves tab of the other devices, marked "Keeps its own"; "Use here" brings it over.
 - Play time and achievements are recorded per device anyway.
 
 To make every game added to this device from now on keep its own saves, turn on Settings → "This PC and sync" → "New games keep own saves". Games that already sync are not changed.
@@ -59,7 +65,7 @@ A device still running an older Ludonimbus is marked "Needs an update", see the 
 1.0 stores saves in the cloud in a new way. Upgrading needs nothing from you:
 
 - The first device to upgrade tidies the cloud once, in the background. **None of the old files are changed, moved or deleted.** On a slow cloud this can take a few minutes; games can be played meanwhile, and their saves wait in the queue until it is done.
-- Games, saves and play time carry over. Versions that were "locked" or made by "manual backup" become [kept saves](./versions.md), and their note becomes the name.
+- Games, saves and play time carry over. Versions that were "locked" or made by "manual backup" become [backups](./versions.md), and their note becomes the name.
 - **Update your other devices soon.** A device still on 0.6 can't see saves made by 1.0. If you play the same game on it meanwhile, the updated devices notice what it uploaded and ask you to choose, as in a [conflict](./conflicts.md).
 - Before 1.0 changes the settings on a PC for the first time, it saves a copy as `config.v1.json` in the data folder.
 

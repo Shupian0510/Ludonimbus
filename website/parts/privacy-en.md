@@ -12,7 +12,7 @@ If you choose to connect Google Drive, Ludonimbus asks for these permissions:
 ## How the data is used
 
 - Ludonimbus creates a folder named `Ludonimbus` in your Google Drive and stores in it: compressed copies of your game save files; information about each save (which device, when, file names, sizes, checksums, the game version that wrote it, a name you gave it); a record per game (its name, its identifiers on each platform, where its saves are kept, the shelves you put it on such as "Finished"); and a small file per device with its device name, operating system, app version and which games it has.
-- These files are used only to provide the app's features: making a save current, showing the list of saves, and syncing between your own devices.
+- These files are used only to provide the app's features: restoring a save, showing the list of saves, and syncing between your own devices.
 - Your email address is only displayed in the app's settings.
 
 ## How the data is stored
@@ -39,7 +39,7 @@ Ludonimbus's use and transfer of information received from Google APIs adheres t
 - If you enter a SteamGridDB API key to pick artwork, Ludonimbus sends the game names you search for to SteamGridDB with your key and downloads the images you choose. The key is stored in the Windows Credential Manager and can be deleted in Settings. No save data is sent to SteamGridDB.
 - If you enter a RetroAchievements user name and Web API key, Ludonimbus uses them to ask retroachievements.org for your achievements in the games you linked and for those games' achievement lists, and downloads the achievement icons. The key is stored in the Windows Credential Manager and can be deleted in Settings.
 - Ludonimbus connects to GitHub to check for new versions of itself, lets Ludusavi download its game database from GitHub, downloads Millennium from its official GitHub releases when you install the Steam plugin, and downloads the open-source TrophyNX achievement rules for Switch games (the request holds only the game's Switch title id). These requests contain no save data or account information.
-- Ludonimbus reads the shortcuts, library and Steam Cloud settings in your Steam folder, to add games and to tell whether Steam Cloud syncs a game. When you turn on auto-sync or take over a game Steam installed, it changes that game's shortcut or launch options, keeping a copy of the original file on your computer. All of this stays on your computer.
+- Ludonimbus reads the shortcuts, library and Steam Cloud settings in your Steam folder, to add games and to tell whether Steam Cloud syncs a game. When you turn on auto-sync or choose "Sync" for a game Steam installed, it changes that game's shortcut or launch options, keeping a copy of the original file on your computer. All of this stays on your computer.
 - If you turn on "Allow Switch connections" (off by default), Ludonimbus accepts connections from the Switch consoles you paired, on your local network only, encrypted and with the certificate checked. Saves the Switch sends go to your cloud as described above; the pairing is kept only on your computer.
 - A `.lnsave` file you export from the Saves tab holds the save files themselves and the game's name, its identifiers on each platform, the platform, the time and the game version. It holds no device name, device ID, account or local folders. It stays where you save it, and you decide whom to give it to.
 
@@ -72,7 +72,7 @@ The Baidu Netdisk entry in Ludonimbus's Settings explains both steps under "How 
 **Deleting data.**
 
 - Deleting a save from a game's Saves tab ("More → Delete") moves it to Recently deleted, where you can put it back for **30 days**; after that it is deleted for good. You can also delete it for good from Recently deleted yourself.
-- Automatic cleanup deletes older automatic saves according to your retention settings. Kept saves, the newest save and the save each device last synced are never cleaned up automatically.
+- Automatic cleanup deletes older automatic history according to your retention settings. Backups, the newest save and the save each device last synced are never cleaned up automatically.
 - To delete everything Ludonimbus stored in Baidu Netdisk, delete the folder 我的应用数据/Ludonimbus. Revoking access does not delete these files by itself.
 - All of these deletions happen only inside 我的应用数据/Ludonimbus.
 

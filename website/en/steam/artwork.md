@@ -1,6 +1,6 @@
 # Artwork and SteamGridDB
 
-The Ludonimbus library uses the covers, banners and logos you set in Steam. For games that aren't in Steam, or that Ludonimbus adds to Steam, you can pick artwork from the [SteamGridDB](https://www.steamgriddb.com/) community or use local images.
+The Ludonimbus save library uses the covers, banners and logos you set in Steam. For games that aren't in Steam, or that Ludonimbus adds to Steam, you can pick artwork from the [SteamGridDB](https://www.steamgriddb.com/) community or use local images.
 
 ## Enter a SteamGridDB API key
 
@@ -31,7 +31,7 @@ On the game page, click "Change artwork":
 
 | Image | Where it's shown |
 |---|---|
-| Cover | The cover in the library grid |
+| Cover | The cover in the save library grid |
 | Wide cover | Wide spots such as Recent Games |
 | Background | The banner at the top of the game page |
 | Logo | The title drawn over the background |

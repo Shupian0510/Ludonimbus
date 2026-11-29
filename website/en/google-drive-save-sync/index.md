@@ -50,7 +50,7 @@ Ludonimbus/games/<game>/game.json           game info
 Ludonimbus/games/<game>/snapshots/*.zip     one zip per version
 ```
 
-Saves are stored in ordinary zips (for saves up to 16 MB, each one is a complete zip), so you can get them back even without Ludonimbus. Old automatic saves are cleaned up; kept saves stay.
+Saves are stored in ordinary zips (for saves up to 16 MB, each one is a complete zip), so you can get them back even without Ludonimbus. Old automatic history is cleaned up; backups stay.
 
 ## Several PCs
 

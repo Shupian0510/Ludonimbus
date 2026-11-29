@@ -12,8 +12,10 @@ The rule is: **playing never waits for the cloud, unless there really is newer p
 | After the game and its launcher exit | If the saves changed, they are uploaded |
 | A game started outside Steam | With Ludonimbus in the tray, it notices the game exiting and uploads |
 | You press "Stop" in Steam | The tray app notices and uploads right away |
-| You click "Sync now" | On the game page, or the sync button on the game's Steam page |
-| In the background | The tray app re-checks the cloud from time to time and finishes uploads that weren't done; the library updates |
+| You click "Sync" | On the game page, "Sync all" in the save library, or the sync button on the game's Steam page |
+| In the background | The tray app re-checks the cloud from time to time and finishes uploads that weren't done; the statuses in the save library follow |
+
+**Uploading is always automatic.** Writing another device's progress into a game happens by itself only when the game starts from Steam; for a game started outside Steam, the save library tells you when the cloud has something newer, and you click "Sync". Cross-platform and restoring from the cloud are yours to start too.
 
 Only one sync runs for a game at a time: the app, the tray watcher, the small program that starts the game from Steam and the sync button in Steam take turns.
 
@@ -45,24 +47,31 @@ Every save records how far it includes each device's changes. Ludonimbus tells n
 
 A sync that wasn't waited for ("start anyway" above) can at worst become a conflict: it is noticed and you're asked. Nothing is overwritten silently.
 
-Apart from cleaning up old automatic saves by your settings, Ludonimbus never deletes a save. Kept saves, the newest save and the save each device last synced are never cleaned up. See [Saves](./versions.md).
+Apart from cleaning up old automatic history by your settings, Ludonimbus never deletes a save. Backups, the newest save and the save each device last synced are never cleaned up. See [Saves](./versions.md).
 
-## Statuses in the library
+## Statuses in the save library {#status}
 
-A dot under each game's cover shows its status; hover for the name. Statuses that need you (a conflict, an error) are written out next to the dot.
+A dot under each card's cover in the save library shows its status; hover for the name. Statuses that need you (a conflict, an error) are written out next to the dot.
 
 | Status | Meaning |
 |---|---|
 | Synced | This PC and the cloud match |
 | Ready to upload | This PC has new saves that aren't uploaded yet |
-| Newer in the cloud | Another device uploaded newer saves; they are pulled before the next launch |
+| Updated in the cloud | Another device uploaded newer saves. They sync by themselves before a launch from Steam, or you click "Sync" |
 | Can restore from cloud | No saves on this PC, but the cloud has some |
+| Saves missing here | The save files this device synced can't be found any more. Nothing is written back by itself: you click "Restore from cloud…" |
 | Not uploaded yet | Saves on this PC, nothing in the cloud yet |
 | Save conflict | Both sides changed; you need to choose |
 | Cloud offline | The cloud can't be reached right now |
 | No cloud connected | No cloud is connected in Settings |
 | No saves yet | No saves on this PC or in the cloud yet |
-| Game running | The game is running; it syncs after exit |
+| Error | The last sync didn't finish; the game page says why |
+| Playing | The game is running; it syncs after exit |
+| Not backed up | A Steam game set to "Don't back up", see [Games Steam installed](../steam/steam-cloud.md) |
+
+Grey cards are saves that are **only in the cloud**: another device uploaded them and they haven't been restored to this PC yet, see [Multiple devices](./devices.md).
+
+When games differ from the cloud, a line above the save library says "N games differ from the cloud": click "Review" to decide one by one; "Needs you" at the top shows only those games. "Sync center" in the sidebar gathers conflicts, other devices' updates, cross-platform and recently deleted saves in one place.
 
 ## Waiting for the game to really exit
 
@@ -74,7 +83,7 @@ Some games open a launcher that then opens the game, or keep writing saves for a
 
 ## Writing into the game
 
-Putting a save into the game's save folder (a pull, or "Make current") happens as a whole: each file is first written next to its place and checked, and only when all of them are right are they swapped in. If something fails or the power goes out halfway, the saves are either the new ones or exactly what they were, never half of each.
+Putting a save into the game's save folder (a sync or a restore) happens as a whole: each file is first written next to its place and checked, and only when all of them are right are they swapped in. If something fails or the power goes out halfway, the saves are either the new ones or exactly what they were, never half of each.
 
 Before the swap, saves on this PC that weren't uploaded yet are kept; a wrong swap can be [undone](./versions.md#make-current).
 
@@ -82,4 +91,4 @@ Before the swap, saves on this PC that weren't uploaded yet are kept; a wrong sw
 
 The Steam version, the Xbox version and one in an emulator share one progress automatically when their saves have the same format, see [Several versions of one game](./game-versions.md). For games bought on Steam, see [Games Steam installed](../steam/steam-cloud.md).
 
-To look at saves, keep them and clean them up, see [Saves](./versions.md).
+To look at saves, back them up and clean them up, see [Saves](./versions.md).

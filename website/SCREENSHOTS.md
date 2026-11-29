@@ -18,13 +18,16 @@ These are made by `scripts/docs-screenshots.ps1` in the main repository: it open
 ./scripts/docs-screenshots.ps1 -Out website/public/screenshots
 ```
 
+脚本拍的场景比页面用到的多。只提交页面里引用了的图片，下表就是这些。
+
+The script captures more scenes than the pages use. Commit only the images a page refers to: the ones in this table.
+
 | 场景名 | 页面 |
 |---|---|
 | `library-grid` | guide/what-is-ludonimbus |
 | `settings-cloud`、`add-game-scan`、`game-detail` | guide/quick-start |
-| `guide-welcome`、`guide-usage`、`guide-cloud`、`guide-art`、`guide-steam`、`guide-done` | guide/first-run |
+| `guide-welcome`、`guide-cloud`、`guide-pick`、`guide-saves`、`guide-first`、`guide-games`、`guide-take`、`guide-joined` | guide/first-run |
 | `library-sources` | games/sources |
-| `collection` | features/collection |
 | `game-screenshots` | features/screenshots |
 | `game-achievements`、`settings-achievements` | features/achievements |
 | `game-files`、`settings-speed` | features/game-backup |
@@ -34,18 +37,20 @@ These are made by `scripts/docs-screenshots.ps1` in the main repository: it open
 | `settings-cloud-s3` | clouds/s3 |
 | `settings-cloud-folder` | clouds/folder |
 | `settings-cloud-migrate` | clouds/switching |
-| `add-game-scan` | games/scan |
+| `add-game-platforms`、`add-game-scan` | games/scan |
 | `save-finder` | games/save-finder |
 | `add-game-scan-folder` | games/scan-folder |
-| `add-game-manual` | games/manual |
-| `game-detail-steam` | steam/auto-sync |
+| `add-game-manual`、`add-game-emulator-games` | games/manual |
+| `game-settings` | steam/auto-sync |
+| `add-game-platforms` | steam/steam-cloud |
+| `game-detail-steam` | non-steam-cloud-saves |
 | `add-to-steam` | steam/add-to-steam |
 | `settings-sgdb`、`art-picker` | steam/artwork |
 | `settings-steam-plugin` | steam/status-in-steam |
 | `versions` | sync/versions |
 | `game-detail-conflict` | sync/conflicts |
 | `game-detail-pending` | sync/offline |
-| `add-game-cloud` | sync/devices |
+| `cloud-game` | sync/devices |
 | `settings`、`settings-language`、`game-settings` | reference/settings |
 
 ## 需要在真实环境里截的 / Real environment only
