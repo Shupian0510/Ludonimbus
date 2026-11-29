@@ -5,9 +5,10 @@
 // 不备份 | 备份 | 同步 (a game without Steam Cloud: 不管 | 同步), in the
 // "Steam games" tab of "Add game", in Settings → Steam and on the game's
 // page.
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import "../addGame.css";
 import { api, errorText, GameView, Overview, SteamCloudApp, SteamCloudDone, SteamCloudStatus } from "../api";
-import { msg, useT } from "../i18n";
+import { currentLang, msg, useT } from "../i18n";
 import { Pill, Stat } from "./kit";
 import { handBack, TakeOverAllDialog, TakeOverDialog } from "./SteamCloud";
 import { withSteamClosed } from "./steamAction";
@@ -139,25 +140,66 @@ function CloudMark({ app }: { app: SteamCloudApp }) {
   return app.cloudEnabled ? <Pill tone="ok">{u.cloud}</Pill> : <Pill tone="muted">{u.cloudOff}</Pill>;
 }
 
+/** The games Steam installed (`enabled`: read them), and reading them again. */
+export function useSteamApps(enabled = true) {
+  const [apps, setApps] = useState<SteamCloudApp[] | null>(null);
+  const load = useCallback(
+    () =>
+      api.steamCloudApps().then(
+        (a) => setApps(a),
+        () => setApps([]),
+      ),
+    [],
+  );
+  useEffect(() => {
+    if (enabled) void load();
+  }, [enabled, load]);
+  return { apps, load };
+}
+
+/** Games with Steam Cloud first, the ones without at the bottom, then by name. */
+export function steamOrder(list: SteamCloudApp[], lang: string): SteamCloudApp[] {
+  return [...list].sort((x, y) => Number(y.cloudUsed) - Number(x.cloudUsed) || x.name.localeCompare(y.name, lang));
+}
+
+/** A game's small icon, or its first letter while there is none. */
+export function RowIcon({ src, name, size = 32 }: { src: string | null | undefined; name: string; size?: number }) {
+  const [failed, setFailed] = useState(false);
+  return src && !failed ? (
+    <img className="ag-icon" src={src} alt="" width={size} height={size} loading="lazy" onError={() => setFailed(true)} />
+  ) : (
+    <span className="ag-icon ag-icon-letter" style={{ width: size, height: size }}>
+      {name.slice(0, 1)}
+    </span>
+  );
+}
+
 /**
- * Every game Steam installed, one row each: its icon, name, whether Steam
- * Cloud keeps it, and the control. On top: back up all, and backing up the
- * games Steam installs from now on by themselves.
+ * Every game Steam installed, one row each: its icon (the one Steam keeps),
+ * name, whether Steam Cloud keeps it, and the control; games with Steam
+ * Cloud first. On top: back up all, and backing up the games Steam installs
+ * from now on by themselves. `source`: the list read by the caller (the
+ * "Game platforms" tab counts it); `filter`: part of a name to show.
  */
-export function SteamGames({ overview, onChanged }: { overview: Overview | null; onChanged: () => void | Promise<void> }) {
+export function SteamGames({
+  overview,
+  onChanged,
+  source,
+  filter = "",
+}: {
+  overview: Overview | null;
+  onChanged: () => void | Promise<void>;
+  source?: { apps: SteamCloudApp[] | null; load: () => Promise<void> };
+  filter?: string;
+}) {
   const t = useT();
   const u = t.steamUse;
   const ui = useUi();
-  const [apps, setApps] = useState<SteamCloudApp[] | null>(null);
+  const own = useSteamApps(!source);
+  const { apps, load } = source ?? own;
   const [auto, setAuto] = useState<boolean | null>(null);
   const [syncAll, setSyncAll] = useState(false);
-  const load = () =>
-    api.steamCloudApps().then(
-      (a) => setApps(a),
-      () => setApps([]),
-    );
   useEffect(() => {
-    void load();
     api.settings().then(
       (s) => setAuto(s.steamAutoBackup),
       () => setAuto(false),
@@ -199,8 +241,14 @@ export function SteamGames({ overview, onChanged }: { overview: Overview | null;
       ui.toast(plain(e), "bad");
     }
   };
-  const iconOf = (a: SteamCloudApp) => overview?.games.find((g) => g.key === a.key)?.art.icon ?? null;
+  // The icon chosen in Ludonimbus, else the one Steam keeps.
+  const iconOf = (a: SteamCloudApp) => overview?.games.find((g) => g.key === a.key)?.art.icon ?? a.icon ?? null;
   const backedUp = apps.filter((a) => a.key && a.state === "backup");
+  const q = filter.trim().toLowerCase();
+  const shown = steamOrder(
+    apps.filter((a) => !q || a.name.toLowerCase().includes(q)),
+    currentLang(),
+  );
   /** All backed-up games synced instead: what it did, what it left. */
   const reportSyncAll = async (done: SteamCloudDone[]) => {
     setSyncAll(false);
@@ -227,22 +275,24 @@ export function SteamGames({ overview, onChanged }: { overview: Overview | null;
         <Hint text={u.hint} />
         <Menu title={t.saves.more} items={[{ label: u.syncAll, icon: "sync", onClick: () => setSyncAll(true), disabled: backedUp.length === 0, title: backedUp.length === 0 ? u.syncAllNone : undefined }]} />
       </div>
-      <div className="steam-list">
-        {apps.map((a) => {
+      <div className="ag-list">
+        {shown.map((a) => {
           const use = useOf(a.state, a.autoSync, !!a.key);
-          const icon = iconOf(a);
           return (
-            <div key={a.appid} className="steam-row">
-              {icon ? <img className="game-icon" src={icon} alt="" width={28} height={28} /> : <span className="game-icon game-icon-letter" style={{ width: 28, height: 28 }}>{a.name.slice(0, 1)}</span>}
-              <span className="steam-name" title={a.name}>
+            <div key={a.appid} className="ag-row ag-row-steam">
+              <RowIcon src={iconOf(a)} name={a.name} />
+              <span className="ag-name" title={a.name}>
                 {a.name}
               </span>
-              <CloudMark app={a} />
-              {busy === a.appid ? <Spinner /> : <span />}
+              <span className="ag-cell">
+                <CloudMark app={a} />
+              </span>
+              <span className="ag-busy">{busy === a.appid && <Spinner />}</span>
               <SteamUseControl value={use} cloud={a.cloudUsed} disabled={busy !== null} onChange={(to) => change({ appid: a.appid, key: a.key, name: a.name, use, cloudUsed: a.cloudUsed }, to)} />
             </div>
           );
         })}
+        {shown.length === 0 && <p className="muted small ag-none">{t.addGame.noMatch}</p>}
       </div>
       {dialog}
       {syncAll && <TakeOverAllDialog games={backedUp} onClose={() => setSyncAll(false)} onDone={reportSyncAll} />}

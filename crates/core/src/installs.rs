@@ -146,7 +146,7 @@ pub fn add(cfg: &AppConfig, id: &str) -> Result<GameEntry> {
 
 /// The save pattern of an Xbox app game's containers, once the Xbox app
 /// made its package's data folder.
-fn containers_pattern(found: &discover::Found) -> Option<String> {
+pub(crate) fn containers_pattern(found: &discover::Found) -> Option<String> {
     let package = xbox::package_name(Path::new(found.exe.as_deref()?))?;
     let dir = xbox::package_data_dir(&dirs::data_local_dir()?, &package)?;
     let folder = dir.file_name()?.to_string_lossy().into_owned();

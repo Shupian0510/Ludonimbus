@@ -66,6 +66,7 @@ export type * from "./PartSummary";
 export type * from "./Pause";
 export type * from "./PendingRestore";
 export type * from "./PlatformMark";
+export type * from "./PlatformView";
 export type * from "./PlaytimeDevice";
 export type * from "./PlaytimeSource";
 export type * from "./PlaytimeSummary";

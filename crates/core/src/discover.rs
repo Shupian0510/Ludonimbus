@@ -7,7 +7,7 @@
 
 use crate::adapters::Adapter;
 use crate::config::{AppConfig, GameEntry};
-use crate::{adapters, emugames, emulators, games, ludusavi, paths, recomplauncher, snapshot, steam, util, xbox};
+use crate::{adapters, emugames, emulators, games, ludusavi, paths, recomplauncher, snapshot, steam, stores, util, xbox};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -20,10 +20,32 @@ pub struct Found {
     /// Unique within one scan, e.g. `steam:123:4000000000`.
     pub id: String,
     pub name: String,
-    /// `steam`, `epic`, `gog`, `xbox`, `recomplauncher`, `emulator` (saves in
-    /// an emulator's data folder), `ludusavi` or `folder`.
-    #[ts(type = r#""steam" | "epic" | "gog" | "xbox" | "recomplauncher" | "emulator" | "ludusavi" | "folder""#)]
+    /// `steam` (a non-Steam shortcut), a platform that installed it (`epic`,
+    /// `gog`, `xbox`, `ea`, `ubisoft`, `rockstar`, `amazon`, `battlenet`),
+    /// `recomplauncher`, `emulator` (saves in an emulator's data folder),
+    /// `ludusavi` or `folder`.
+    #[ts(
+        type = r#""steam" | "epic" | "gog" | "xbox" | "ea" | "ubisoft" | "rockstar" | "amazon" | "battlenet" | "recomplauncher" | "emulator" | "ludusavi" | "folder""#
+    )]
     pub source: String,
+    /// The game platform it belongs to ([`crate::stores::PLATFORMS`]): the
+    /// one that installed it, or, for saves of a game that isn't installed
+    /// ([`Found::not_installed`]), the one it was played on, when that is
+    /// known. `None`: a game of no platform (a folder's, an emulator's…).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = r#""steam" | "xbox" | "epic" | "gog" | "ea" | "ubisoft" | "rockstar" | "amazon" | "battlenet""#)]
+    pub platform: Option<String>,
+    /// Its id on that platform (a Steam app id, an Epic app name…).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub platform_id: Option<String>,
+    /// Saves only: the game they belong to isn't installed on this device
+    /// (an uninstalled game left them behind).
+    pub not_installed: bool,
+    /// How its platform starts it, when that is a link (`uplay://launch/…`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub launch_uri: Option<String>,
     pub exe: Option<String>,
     pub install: Option<String>,
     pub args: String,
@@ -60,10 +82,16 @@ pub struct Found {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub emulator: Option<String>,
-    /// The icon of the program it runs on (an emulator's), filled in by the app.
+    /// The icon of the program it runs on (an emulator's, its platform's),
+    /// filled in by the app.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub logo: Option<String>,
+    /// The game's own icon (its program's, the one Steam keeps), filled in
+    /// by the app.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub icon: Option<String>,
 }
 
 /// Lowercase letters and digits (any script) only: "Hollow Knight™" →
@@ -88,12 +116,18 @@ pub fn is_own_program(path: &Path) -> bool {
 }
 
 fn found(source: &str, id: String, name: String) -> Found {
-    Found { match_key: match_key(&name), id, name, source: source.into(), ..Default::default() }
+    // A game a platform installed (`epic:<app name>`) belongs to it.
+    let (platform, platform_id) = match id.split_once(':') {
+        Some((p, rest)) if p == source && source != "steam" && stores::is_platform(source) => (Some(source.to_string()), Some(rest.to_string())),
+        _ => (None, None),
+    };
+    Found { match_key: match_key(&name), id, name, source: source.into(), platform, platform_id, ..Default::default() }
 }
 
-/// Fast sources: Steam shortcuts, Epic, GOG, Xbox app, RecompLauncher, and
-/// games with saves in emulators' data folders. Names are looked up in
-/// Ludusavi's database for games without a built-in rule.
+/// Fast sources: Steam shortcuts, Epic, GOG, Xbox app, the EA app, Ubisoft
+/// Connect, Rockstar, Amazon Games, Battle.net (Heroic on Linux),
+/// RecompLauncher, and games with saves in emulators' data folders. Names
+/// are looked up in Ludusavi's database for games without a built-in rule.
 pub fn quick(cfg: &AppConfig) -> Vec<Found> {
     let mut out = steam_shortcuts(cfg);
     let mut seen: HashSet<String> = out.iter().filter_map(|f| f.exe.as_deref().map(util::norm_path)).collect();
@@ -106,11 +140,20 @@ pub fn quick(cfg: &AppConfig) -> Vec<Found> {
     let mut more = epic_games(&epic_manifest_dir());
     more.extend(gog_games());
     more.extend(xbox_games());
+    more.extend(stores::installed_games());
     more.extend(recomplauncher_games(None).into_iter().filter(|f| !in_steam.contains(f.id.trim_start_matches("recomplauncher:"))));
     for f in more {
-        // The same game may already be in Steam as a non-Steam shortcut.
-        if f.exe.as_deref().is_some_and(|e| !seen.insert(util::norm_path(e))) {
-            continue;
+        // The same game may already be in Steam as a non-Steam shortcut:
+        // that one stands for it, as a game of its platform.
+        if let Some(exe) = f.exe.as_deref().map(util::norm_path) {
+            if !seen.insert(exe.clone()) {
+                if let Some(o) = out.iter_mut().find(|o| o.platform.is_none() && o.exe.as_deref().map(util::norm_path).as_deref() == Some(exe.as_str())) {
+                    o.platform = f.platform;
+                    o.platform_id = f.platform_id;
+                    o.launch_uri = f.launch_uri;
+                }
+                continue;
+            }
         }
         out.push(f);
     }
@@ -125,8 +168,25 @@ pub fn quick(cfg: &AppConfig) -> Vec<Found> {
         .collect();
     push_new_emulator_games(&mut out, emulator_games(&programs, true));
     attach_ludusavi_titles(&mut out);
+    xbox_containers(&mut out);
     mark_added(cfg, &mut out);
     out
+}
+
+/// Xbox app games Ludusavi's database doesn't know keep their saves in
+/// their package's containers: those, with the files there now, once the
+/// Xbox app made the package's data folder.
+fn xbox_containers(list: &mut [Found]) {
+    for f in list.iter_mut().filter(|f| f.source == "xbox" && f.adapter.is_none() && f.ludusavi_title.is_none() && f.saves.is_empty()) {
+        let Some(pattern) = crate::installs::containers_pattern(f) else { continue };
+        let probe = GameEntry { key: "scan".into(), name: f.name.clone(), saves: vec![pattern.clone()], ..Default::default() };
+        if let Ok((files, _)) = snapshot::scan(&probe) {
+            f.save_files = files.len();
+            f.save_bytes = files.iter().map(|x| x.size).sum();
+            f.save_sample = files.iter().take(5).map(|x| x.abs.to_string_lossy().into_owned()).collect();
+        }
+        f.saves = vec![pattern];
+    }
 }
 
 /// Add emulator games that no result (e.g. a Steam shortcut that starts the
@@ -517,35 +577,72 @@ pub fn mark_added(cfg: &AppConfig, list: &mut [Found]) {
 
 /// Games Ludusavi finds saves for (about a minute). Games whose saves Steam
 /// Cloud already syncs are flagged so the caller can tuck them away; for the
-/// others the install is looked up (Epic, GOG, Xbox, registered programs,
-/// games folders) so they can be launched and added to Steam.
+/// others the install is looked up (the platforms, registered programs,
+/// games folders) so they can be launched and added to Steam. Saves of a
+/// game that isn't installed are marked so ([`Found::not_installed`]), with
+/// the platform they were played on when that is known. An emulator in
+/// Ludusavi's database (Ryujinx) is left out when a built-in rule knows it:
+/// its games are found one by one by that rule.
 pub fn ludusavi_scan(cfg: &AppConfig) -> Result<Vec<Found>> {
-    let games = ludusavi::scan_all()?;
+    let mut games = ludusavi::scan_all()?;
+    games.retain(|g| !is_emulator_title(&g.title));
     let titles: HashSet<String> = games.iter().map(|g| g.title.clone()).collect();
     let manifest = ludusavi::manifest_info(&titles);
     let mut installed = SteamInstalled::default();
-    let apps = steam::root(cfg).map(|r| steam::installed_apps(&r)).unwrap_or_default();
+    let root = steam::root(cfg);
+    let apps = root.as_deref().map(steam::installed_apps).unwrap_or_default();
     for a in &apps {
         installed.ids.insert(a.appid);
         installed.names.insert(match_key(&a.name));
     }
+    installed.played = root.as_deref().map(steam::played_apps).unwrap_or_default();
     let mut out = classify(&games, &manifest, &installed);
     // Installed through Steam by name: which installed game it is.
     for f in out.iter_mut().filter(|f| f.store_game && f.store_appid.is_none()) {
         f.store_appid = apps.iter().find(|a| match_key(&a.name) == f.match_key).map(|a| a.appid);
+        if let Some(id) = f.store_appid {
+            f.platform_id = Some(id.to_string());
+        }
     }
     let all = installs(cfg);
-    for f in out.iter_mut().filter(|f| !f.steam_cloud && !f.store_game && !f.registry_only) {
+    for f in out.iter_mut().filter(|f| !f.store_game && !f.registry_only) {
         let title = f.ludusavi_title.clone().unwrap_or_default();
         let dirs = manifest.get(&title).map(|m| m.install_dirs.clone()).unwrap_or_default();
-        if let Some((install, exe)) = locate(&all, &title, &dirs) {
+        let located = locate(&all, &title, &dirs);
+        if let Some((install, exe)) = &located {
             f.exe = Some(exe.to_string_lossy().into_owned());
             f.install = Some(install.dir.to_string_lossy().into_owned());
-            f.install_store = Some(install.store);
+            f.install_store = Some(install.store.clone());
         }
+        settle(f, located.as_ref().map(|(i, _)| i.store.as_str()));
     }
     mark_added(cfg, &mut out);
     Ok(out)
+}
+
+/// A title in Ludusavi's database that is an emulator a built-in rule
+/// knows ("Ryujinx", "Dolphin Emulator").
+pub fn is_emulator_title(title: &str) -> bool {
+    let t = match_key(title);
+    adapters::builtin().iter().filter(|a| a.is_emulator()).any(|a| {
+        let n = match_key(&a.name);
+        !n.is_empty() && (t == n || t == format!("{n}emulator"))
+    })
+}
+
+/// Where a game known by its saves stands once its install was looked for
+/// (`located`: where it was found): installed by a platform (that one),
+/// installed some other way (a game of no platform), or not installed
+/// (saves only, keeping the platform its saves say it was played on).
+pub fn settle(f: &mut Found, located: Option<&str>) {
+    match located {
+        Some(store) => {
+            f.not_installed = false;
+            f.platform = stores::is_platform(store).then(|| store.to_string());
+            f.platform_id = None;
+        }
+        None => f.not_installed = true,
+    }
 }
 
 /// Store games installed through Steam on this PC.
@@ -554,6 +651,9 @@ pub struct SteamInstalled {
     pub ids: HashSet<u32>,
     /// `match_key` of their names.
     pub names: HashSet<String>,
+    /// Games an account of this Steam played, installed or not
+    /// ([`steam::played_apps`]).
+    pub played: HashSet<u32>,
 }
 
 pub fn classify(games: &[ludusavi::ScanGame], manifest: &HashMap<String, ludusavi::ManifestInfo>, steam_installed: &SteamInstalled) -> Vec<Found> {
@@ -561,8 +661,10 @@ pub fn classify(games: &[ludusavi::ScanGame], manifest: &HashMap<String, ludusav
         .iter()
         .map(|g| {
             let info = manifest.get(&g.title).cloned().unwrap_or_default();
-            let store_appid = info.steam_id.iter().chain(&info.steam_extra).copied().find(|id| steam_installed.ids.contains(id));
+            let ids = || info.steam_id.iter().chain(&info.steam_extra).copied();
+            let store_appid = ids().find(|id| steam_installed.ids.contains(id));
             let store_game = store_appid.is_some() || steam_installed.names.contains(&match_key(&g.title));
+            let played = ids().find(|id| steam_installed.played.contains(id));
             let lower: Vec<String> = g.files.iter().map(|(p, _)| p.to_lowercase()).collect();
             // Steam Auto-Cloud leaves this file in folders it syncs; saves under
             // Steam's userdata folder are Steam Cloud saves too. Both stay
@@ -581,6 +683,23 @@ pub fn classify(games: &[ludusavi::ScanGame], manifest: &HashMap<String, ludusav
             f.store_game = store_game;
             f.store_appid = store_appid;
             f.steam_cloud = only_userdata || (store_game && (info.steam_cloud || auto_cloud || in_userdata));
+            // The platform it belongs to: Steam when it is installed there or
+            // an account here played it; else the one its saves were made
+            // in (an Xbox app package's folder, Steam's cloud folders).
+            let in_package = lower.iter().any(|p| is_store_package(p));
+            f.platform = if store_game || played.is_some() {
+                Some("steam")
+            } else if in_package {
+                Some("xbox")
+            } else if in_userdata || auto_cloud {
+                Some("steam")
+            } else {
+                None
+            }
+            .map(str::to_string);
+            if f.platform.as_deref() == Some("steam") {
+                f.platform_id = store_appid.or(played).or(info.steam_id).map(|id| id.to_string());
+            }
             f
         })
         .collect()
@@ -589,6 +708,13 @@ pub fn classify(games: &[ludusavi::ScanGame], manifest: &HashMap<String, ludusav
 fn is_steam_userdata(lower_path: &str) -> bool {
     let parts: Vec<&str> = lower_path.split(['\\', '/']).collect();
     parts.windows(3).any(|w| w[0] == "userdata" && w[1].chars().all(|c| c.is_ascii_digit()) && w[2].chars().all(|c| c.is_ascii_digit()))
+}
+
+/// A file in a Microsoft Store package's data folder
+/// (`AppData\Local\Packages\<package>\…`): an Xbox app game's.
+fn is_store_package(lower_path: &str) -> bool {
+    let parts: Vec<&str> = lower_path.split(['\\', '/']).collect();
+    parts.windows(4).any(|w| w[0] == "appdata" && w[1] == "local" && w[2] == "packages" && !w[3].is_empty())
 }
 
 const JUNK_EXE: &[&str] = &[
@@ -804,6 +930,32 @@ pub fn xbox_games_in(roots: &[PathBuf]) -> Vec<Found> {
     out
 }
 
+/// An Xbox app game's own logo, from its package (`content`: its `Content`
+/// folder): the square logo `MicrosoftGame.config` names, or one of its
+/// scaled copies (`Logo.scale-200.png`).
+pub fn xbox_logo(content: &Path) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(content.join("MicrosoftGame.config")).ok()?;
+    ["Square150x150Logo", "Square44x44Logo", "StoreLogo"].iter().find_map(|attr| {
+        let rel = xbox::xml_attr(&text, "ShellVisuals", attr)?;
+        let file = content.join(util::native_sep(&rel));
+        if file.is_file() {
+            return Some(file);
+        }
+        let (stem, ext) = (file.file_stem()?.to_string_lossy().to_lowercase(), file.extension()?.to_string_lossy().to_lowercase());
+        let mut scaled: Vec<PathBuf> = std::fs::read_dir(file.parent()?)
+            .ok()?
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                let n = util::file_name_lower(p);
+                n.starts_with(&format!("{stem}.scale-")) && n.ends_with(&format!(".{ext}"))
+            })
+            .collect();
+        scaled.sort();
+        scaled.pop()
+    })
+}
+
 /// Store names often carry a platform suffix ("Doom Eternal - PC").
 pub fn clean_store_name(name: &str) -> String {
     const SUFFIXES: [&str; 9] =
@@ -942,55 +1094,40 @@ pub struct Install {
     pub by_dir_only: bool,
 }
 
-/// Programs registered for uninstall (EA app, Ubisoft Connect, Battle.net
-/// and standalone installers add their games here).
-fn registered_programs() -> Vec<Install> {
-    #[cfg_attr(not(windows), allow(unused_mut))]
+/// Programs registered for uninstall (standalone installers add their
+/// games here; the platforms' games are read as theirs, [`stores`]).
+fn registered_programs(entries: &[stores::Uninstall]) -> Vec<Install> {
     let mut out = Vec::new();
-    #[cfg(windows)]
-    {
-        use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
-        let places = [
-            (HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
-            (HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"),
-            (HKEY_CURRENT_USER, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
-        ];
-        for (hive, path) in places {
-            let Ok(list) = winreg::RegKey::predef(hive).open_subkey(path) else { continue };
-            for id in list.enum_keys().flatten() {
-                let Ok(k) = list.open_subkey(&id) else { continue };
-                let get = |n: &str| k.get_value::<String, _>(n).unwrap_or_default();
-                let (name, dir) = (get("DisplayName"), get("InstallLocation"));
-                let dir = PathBuf::from(dir.trim().trim_matches('"'));
-                if name.trim().is_empty() || dir.parent().is_none() || !dir.is_dir() {
-                    continue;
-                }
-                // DisplayIcon is often the game exe ("C:\...\game.exe,0").
-                let icon = get("DisplayIcon");
-                let icon = icon.split(',').next().unwrap_or("").trim().trim_matches('"');
-                let exe = Some(PathBuf::from(icon)).filter(|p| {
-                    p.extension().is_some_and(|x| x.eq_ignore_ascii_case("exe")) && p.starts_with(&dir) && p.is_file() && !is_junk_exe(p) && !is_own_program(p)
-                });
-                out.push(Install { store: "registry".into(), name: name.trim().to_string(), dir, exe, by_dir_only: false });
-            }
+    for e in entries {
+        let dir = PathBuf::from(e.location.trim().trim_matches('"'));
+        if e.name.trim().is_empty() || dir.parent().is_none() || !dir.is_dir() {
+            continue;
         }
+        // DisplayIcon is often the game exe ("C:\...\game.exe,0").
+        let icon = e.icon.split(',').next().unwrap_or("").trim().trim_matches('"');
+        let exe = Some(PathBuf::from(icon)).filter(|p| {
+            p.extension().is_some_and(|x| x.eq_ignore_ascii_case("exe")) && p.starts_with(&dir) && p.is_file() && !is_junk_exe(p) && !is_own_program(p)
+        });
+        out.push(Install { store: "registry".into(), name: e.name.trim().to_string(), dir, exe, by_dir_only: false });
     }
     out
 }
 
-/// Every install Ludonimbus can see, stores first.
+/// Every install Ludonimbus can see, the platforms' first.
 pub fn installs(cfg: &AppConfig) -> Vec<Install> {
+    let entries = stores::uninstall_entries();
     let mut out: Vec<Install> = epic_games(&epic_manifest_dir())
         .into_iter()
         .chain(gog_games())
         .chain(xbox_games())
+        .chain(stores::installed_games_with(&entries))
         .filter_map(|f| {
             let exe = f.exe.map(PathBuf::from);
             let dir = f.install.map(PathBuf::from).or_else(|| exe.as_deref().and_then(Path::parent).map(Path::to_path_buf))?;
             Some(Install { store: f.source, name: f.name, dir, exe, by_dir_only: false })
         })
         .collect();
-    out.extend(registered_programs());
+    out.extend(registered_programs(&entries));
     let mut roots: Vec<(PathBuf, bool)> = game_folders(cfg).into_iter().map(|g| (PathBuf::from(g.path), false)).collect();
     for var in ["ProgramFiles", "ProgramFiles(x86)"] {
         if let Some(p) = std::env::var_os(var) {
@@ -1025,7 +1162,7 @@ pub fn locate(installs: &[Install], title: &str, install_dirs: &[String]) -> Opt
         !i.by_dir_only && (match_key(&clean_store_name(&i.name)) == key || match_key(&folder) == key)
     };
     let rank = |i: &Install| match i.store.as_str() {
-        "epic" | "gog" | "xbox" => 0,
+        s if stores::is_platform(s) => 0,
         "registry" => 1,
         _ => 2,
     };
@@ -1137,7 +1274,8 @@ mod tests {
         manifest.insert("Hollow Knight".to_string(), info(367520, &[]));
         manifest.insert("Hades".to_string(), info(1145360, &[]));
         manifest.insert("The Witcher 3".to_string(), info(292030, &[499450]));
-        let installed = SteamInstalled { ids: [367520, 499450].into_iter().collect(), names: [match_key("Ace Combat 8™")].into_iter().collect() };
+        let installed =
+            SteamInstalled { ids: [367520, 499450].into_iter().collect(), names: [match_key("Ace Combat 8™")].into_iter().collect(), ..Default::default() };
         let out = classify(&games, &manifest, &installed);
         let by = |t: &str| out.iter().find(|f| f.name == t).unwrap();
         // Installed through Steam (by id, another edition's id, or name) and synced by Steam Cloud.
@@ -1159,6 +1297,70 @@ mod tests {
         assert!(!by("Hades").store_game && !by("Hades").steam_cloud);
         assert_eq!(by("Hades").save_files, 1);
         assert_eq!(by("Hades").ludusavi_title.as_deref(), Some("Hades"));
+        // Installed through Steam: Steam's, with its app id.
+        assert_eq!((by("Hollow Knight").platform.as_deref(), by("Hollow Knight").platform_id.as_deref()), (Some("steam"), Some("367520")));
+        // Played on Steam once (Steam Cloud's marker, a copy in Steam's folder).
+        assert_eq!(by("Granblue Fantasy: Relink").platform.as_deref(), Some("steam"));
+        assert_eq!(by("Florence").platform.as_deref(), Some("steam"));
+        // Nothing says where Hades was played.
+        assert_eq!(by("Hades").platform, None);
+    }
+
+    #[test]
+    fn saves_of_games_that_arent_installed() {
+        let g =
+            |t: &str, files: &[&str]| ludusavi::ScanGame { title: t.into(), files: files.iter().map(|f| (f.to_string(), 10)).collect(), has_registry: false };
+        let games = vec![
+            g("Counter-Strike 2", &[r"C:\Program Files (x86)\Steam\userdata\123\730\local\cfg\config.cfg"]),
+            g("Titanfall 2", &[r"C:\Users\me\Documents\Respawn\Titanfall2\profile\profile.cfg"]),
+            g("Starfield", &[r"C:\Users\me\AppData\Local\Packages\BethesdaSoftworks.ProjectGold_3275kfvn8vcwc\SystemAppData\wgs\000\container.1"]),
+            g("Botany Manor", &[r"C:\Users\me\AppData\LocalLow\Balloon Studios\Botany Manor\save.dat"]),
+        ];
+        let mut manifest = HashMap::new();
+        manifest.insert("Counter-Strike 2".to_string(), ludusavi::ManifestInfo { steam_id: Some(730), ..Default::default() });
+        manifest.insert("Titanfall 2".to_string(), ludusavi::ManifestInfo { steam_id: Some(1237970), ..Default::default() });
+        manifest.insert("Starfield".to_string(), ludusavi::ManifestInfo { steam_id: Some(1716740), ..Default::default() });
+        // Steam has none of them installed; an account here played Titanfall 2.
+        let steam = SteamInstalled { played: [1237970, 730].into_iter().collect(), ..Default::default() };
+        let mut out = classify(&games, &manifest, &steam);
+        for f in &mut out {
+            settle(f, None);
+        }
+        let by = |t: &str| out.iter().find(|f| f.name == t).unwrap();
+        for t in ["Counter-Strike 2", "Titanfall 2", "Starfield", "Botany Manor"] {
+            assert!(by(t).not_installed && !by(t).store_game, "{t}");
+        }
+        // Owned on Steam: "Steam, not installed", with the id Steam keeps its images by.
+        assert_eq!((by("Titanfall 2").platform.as_deref(), by("Titanfall 2").platform_id.as_deref()), (Some("steam"), Some("1237970")));
+        assert_eq!((by("Counter-Strike 2").platform.as_deref(), by("Counter-Strike 2").platform_id.as_deref()), (Some("steam"), Some("730")));
+        // Saves in an Xbox app package's folder: the Xbox app's, not Steam's.
+        assert_eq!(by("Starfield").platform.as_deref(), Some("xbox"));
+        assert_eq!(by("Starfield").platform_id, None);
+        assert_eq!(by("Botany Manor").platform, None);
+
+        // Found installed after all: by a platform, or some other way.
+        let mut f = by("Titanfall 2").clone();
+        settle(&mut f, Some("ea"));
+        assert_eq!((f.not_installed, f.platform.as_deref(), f.platform_id.as_deref()), (false, Some("ea"), None));
+        settle(&mut f, Some("folder"));
+        assert_eq!((f.not_installed, f.platform.as_deref()), (false, None));
+    }
+
+    #[test]
+    fn emulators_in_ludusavis_database() {
+        assert!(is_emulator_title("Ryujinx"));
+        assert!(is_emulator_title("Dolphin Emulator"));
+        assert!(!is_emulator_title("Titanfall 2"));
+        assert!(!is_emulator_title("Dolphin Olympics"));
+    }
+
+    #[test]
+    fn platform_games_belong_to_their_platform() {
+        let f = found("epic", "epic:Salt".into(), "Celeste".into());
+        assert_eq!((f.platform.as_deref(), f.platform_id.as_deref()), (Some("epic"), Some("Salt")));
+        // A non-Steam shortcut, a game in a folder: no platform.
+        assert_eq!(found("steam", "steam:1:2".into(), "Hades".into()).platform, None);
+        assert_eq!(found("folder", r"folder:D:\Games\x.exe".into(), "x".into()).platform, None);
     }
 
     #[test]
@@ -1192,6 +1394,30 @@ mod tests {
         assert!(Path::new(list[0].exe.as_ref().unwrap()).ends_with("Content/gamelaunchhelper.exe"));
         assert_eq!(list[0].source, "xbox");
         assert_eq!(pick_exe(&tmp.path().join("Doom Eternal - PC")), Some(game.join("gamelaunchhelper.exe")));
+    }
+
+    #[test]
+    fn xbox_games_logos() {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = |dir: &Path, visuals: &str| {
+            std::fs::create_dir_all(dir.join("Resources")).unwrap();
+            std::fs::write(dir.join("MicrosoftGame.config"), format!(r#"<Game><ShellVisuals DefaultDisplayName="X" {visuals} /></Game>"#)).unwrap();
+        };
+        let a = tmp.path().join("A");
+        config(&a, r#"StoreLogo="Resources\StoreLogo.png" Square150x150Logo="Resources\Logo.png""#);
+        std::fs::write(a.join("Resources").join("Logo.png"), b"png").unwrap();
+        std::fs::write(a.join("Resources").join("StoreLogo.png"), b"png").unwrap();
+        assert_eq!(xbox_logo(&a), Some(a.join("Resources").join("Logo.png")));
+        // Only scaled copies: the largest.
+        let b = tmp.path().join("B");
+        config(&b, r#"Square150x150Logo="Resources\Logo.png""#);
+        for s in ["100", "200"] {
+            std::fs::write(b.join("Resources").join(format!("Logo.scale-{s}.png")), b"png").unwrap();
+        }
+        assert_eq!(xbox_logo(&b), Some(b.join("Resources").join("Logo.scale-200.png")));
+        let c = tmp.path().join("C");
+        config(&c, "");
+        assert_eq!(xbox_logo(&c), None);
     }
 
     #[test]

@@ -288,6 +288,7 @@ fn main() {
             library::add_found,
             library::detect_adapter,
             library::emulators_here,
+            library::platforms,
             library::emulator_games,
             library::game_file,
             library::savefind_suggest,

@@ -976,6 +976,29 @@ impl AppCloud {
     }
 }
 
+/// Steam's own ids among an account's folders, never games: the client's
+/// settings, screenshots, controller layouts.
+const NOT_GAMES: [u32; 4] = [0, 7, 760, 241100];
+
+/// The games an account of this Steam has played or kept settings of,
+/// installed or not: the numbered folders under `userdata/<account>` (one
+/// per game with saves in Steam Cloud or settings of its own) and the games
+/// in the account's `localconfig.vdf`. Read only. Saves a game left behind
+/// after it was uninstalled belong to Steam when its id is among them.
+pub fn played_apps(root: &Path) -> std::collections::HashSet<u32> {
+    let mut out = std::collections::HashSet::new();
+    for account in accounts(root) {
+        if let Ok(rd) = std::fs::read_dir(root.join("userdata").join(&account.id)) {
+            out.extend(rd.flatten().filter(|e| e.path().is_dir()).filter_map(|e| e.file_name().to_string_lossy().parse::<u32>().ok()));
+        }
+        if let Some(apps) = read_text(&localconfig_path(root, &account.id)).as_ref().and_then(|d| LOCAL_APPS.iter().try_fold(d, |t, k| t.get(k))) {
+            out.extend(apps.entries().iter().filter_map(|(id, _)| id.parse::<u32>().ok()));
+        }
+    }
+    out.retain(|id| !NOT_GAMES.contains(id));
+    out
+}
+
 /// Steam Cloud and the game `appid`, as Steam's files say. A switch counts
 /// as off only when it is written down as off: a missing file or key is on.
 /// A game counts as one Steam Cloud doesn't keep only when the account's
@@ -1357,6 +1380,22 @@ mod tests {
         let c = app_cloud(&root, "111111111", 1000);
         assert!(!c.enabled && c.global && !c.on());
         assert!(!app_cloud(&root, "111111111", 2000).used);
+    }
+
+    #[test]
+    fn games_an_account_played_installed_or_not() {
+        let app = "\t\t\t\t\t\"1000\"\n\t\t\t\t\t{\n\t\t\t\t\t\t\"LaunchOptions\"\t\t\"-x\"\n\t\t\t\t\t}\n";
+        let (_t, root) = steam_files(&local_app(app, "\r\n"), Some("\"UserRoamingConfigStore\"\n{\n}\n"));
+        // Saves in Steam Cloud of another game; Steam's own folders.
+        for id in ["1237970", "760", "241100"] {
+            std::fs::create_dir_all(root.join("userdata").join("111111111").join(id).join("remote")).unwrap();
+        }
+        // A second account on this PC.
+        std::fs::create_dir_all(root.join("userdata").join("222222222").join("292030")).unwrap();
+        let mut ids: Vec<u32> = played_apps(&root).into_iter().collect();
+        ids.sort();
+        assert_eq!(ids, vec![1000, 292030, 1237970]);
+        assert!(played_apps(&root.join("missing")).is_empty());
     }
 
     #[test]

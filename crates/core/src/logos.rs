@@ -62,7 +62,7 @@ fn program_exes(game: &GameEntry, adapter: &Adapter) -> Vec<PathBuf> {
 }
 
 /// The Xbox app's program (`XboxPcApp.exe` in its package folder).
-fn xbox_app() -> Option<PathBuf> {
+pub fn xbox_app() -> Option<PathBuf> {
     #[cfg(windows)]
     {
         use winreg::enums::HKEY_CURRENT_USER;
@@ -97,6 +97,14 @@ pub fn of_exe(exe: &Path) -> Option<PathBuf> {
     let made = exe_icon_png(exe).and_then(|png| save(&png));
     memo.lock().ok()?.insert(id, made.clone());
     made
+}
+
+/// A program's own PNG image (an Xbox app game's package logo), cached like
+/// an exe's icon.
+pub fn of_png(png: &Path) -> Option<PathBuf> {
+    let meta = std::fs::metadata(png).ok().filter(|m| m.is_file() && m.len() <= 4 << 20)?;
+    let bytes = std::fs::read(png).ok().filter(|b| b.len() as u64 == meta.len())?;
+    bytes.starts_with(b"\x89PNG\r\n\x1a\n").then(|| save(&bytes)).flatten()
 }
 
 fn save(png: &[u8]) -> Option<PathBuf> {
