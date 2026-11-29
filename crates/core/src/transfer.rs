@@ -1587,11 +1587,12 @@ mod tests {
         let xbox = GameEntry {
             key: "game-xbox".into(),
             name: "Game".into(),
-            exe: Some(PathBuf::from(r"C:\XboxGames\Game\Content\Game.exe")),
+            // Forward slashes: a path separator on Windows and Linux alike.
+            exe: Some(PathBuf::from("C:/XboxGames/Game/Content/Game.exe")),
             saves: vec!["{localappdata}/Packages/Game_x/SystemAppData/wgs/**".into()],
             ..Default::default()
         };
-        let steam = GameEntry { key: "game".into(), name: "Game".into(), exe: Some(PathBuf::from(r"C:\Steam\Game\Game-Win64.exe")), ..Default::default() };
+        let steam = GameEntry { key: "game".into(), name: "Game".into(), exe: Some(PathBuf::from("C:/Steam/Game/Game-Win64.exe")), ..Default::default() };
         cfg.games = vec![xbox, steam];
         let req = Request { from: From { key: "game".into(), snapshot: None }, target: "game-xbox".into(), base: None, picks: Vec::new() };
         assert!(blockers(&cfg, &req, &Fake(vec!["explorer.exe"], false)).is_empty());
