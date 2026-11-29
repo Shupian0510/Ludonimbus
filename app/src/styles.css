@@ -38,12 +38,45 @@
   --radius-sm: 6px;
   --radius: 10px;
   --radius-lg: 14px;
-  --shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+  --radius-xl: 18px;
+  /* Surfaces, from the page up (docs/ui-design.md §2). */
+  --surface-1: linear-gradient(180deg, rgba(36, 51, 68, 0.8), rgba(30, 43, 58, 0.74));
+  --surface-2: linear-gradient(180deg, #2e4157, #283a4e);
+  --surface-overlay: linear-gradient(180deg, #24344a, #1f2d3d);
+  --line-strong: #3a5068;
+  /* A light top edge on raised things, as if lit from above. */
+  --edge: inset 0 1px 0 rgba(255, 255, 255, 0.045);
+  /* Elevation: resting, raised (hover), floating (menus, tooltips), dialog. */
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.28), 0 1px 1px rgba(0, 0, 0, 0.16);
+  --shadow-2: 0 10px 24px -8px rgba(0, 0, 0, 0.55), 0 3px 8px rgba(0, 0, 0, 0.28);
+  --shadow-3: 0 16px 36px -10px rgba(0, 0, 0, 0.62), 0 4px 12px rgba(0, 0, 0, 0.3);
+  --shadow-4: 0 28px 70px -14px rgba(0, 0, 0, 0.75), 0 10px 28px rgba(0, 0, 0, 0.38);
+  --shadow: var(--shadow-3);
+  /* Keyboard focus. */
+  --focus: #7cc9f6;
+  /* Motion: press and hover · small overlays · dialogs and pages · large moves. */
+  --dur-1: 120ms;
+  --dur-2: 170ms;
+  --dur-3: 240ms;
+  --dur-4: 360ms;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in: cubic-bezier(0.55, 0, 1, 0.45);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --ease-spring: cubic-bezier(0.34, 1.32, 0.64, 1);
+  /* Stacking: sticky bars, drawers, dialogs, menus and popconfirms, toasts, tooltips. */
+  --z-sticky: 5;
+  --z-drawer: 45;
+  --z-modal: 50;
+  --z-popover: 60;
+  --z-toast: 80;
+  --z-tooltip: 90;
   color-scheme: dark;
-  font-family: "Segoe UI", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
+  font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
   font-size: 14px;
   color: var(--text);
   background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
 * {
@@ -84,9 +117,22 @@ h2,
 h3 {
   margin: 0;
   font-weight: 600;
+  letter-spacing: -0.005em;
+}
+h1 {
+  font-family: "Segoe UI Variable Display", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
+  letter-spacing: -0.012em;
 }
 p {
   margin: 0.3em 0;
+}
+/* Keyboard focus: one ring everywhere (the handheld screen marks its own). */
+:where(button, a, summary, select, [tabindex]):focus-visible:not(.hh *) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+::selection {
+  background: rgba(102, 192, 244, 0.32);
 }
 .muted {
   color: var(--muted);
@@ -119,9 +165,13 @@ p {
   cursor: pointer;
   text-align: left;
   word-break: break-all;
+  border-radius: 3px;
+  transition: color var(--dur-1) ease;
 }
 .link:hover {
+  color: #8fd3fa;
   text-decoration: underline;
+  text-underline-offset: 3px;
 }
 ::-webkit-scrollbar {
   width: 10px;
@@ -169,6 +219,7 @@ p {
   gap: 2px;
 }
 .nav-item {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -179,15 +230,40 @@ p {
   color: var(--text-2);
   cursor: pointer;
   text-align: left;
+  transition:
+    background-color var(--dur-1) ease,
+    color var(--dur-1) ease;
+}
+.nav-item svg {
+  transition: transform var(--dur-2) var(--ease-out);
 }
 .nav-item:hover {
   background: #1c2531;
   color: var(--text);
 }
+.nav-item:active svg {
+  transform: scale(0.9);
+}
+/* The page in front: a lit tile and a bar that grows in at its left. */
+.nav-item::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 9px;
+  bottom: 9px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--accent);
+  box-shadow: 0 0 10px rgba(102, 192, 244, 0.55);
+  transform: scaleY(0);
+  transition: transform var(--dur-3) var(--ease-spring);
+}
 .nav-item.active {
-  background: #213246;
+  background: linear-gradient(90deg, rgba(102, 192, 244, 0.16), rgba(33, 50, 70, 0.9) 60%);
   color: #fff;
-  box-shadow: inset 3px 0 0 var(--accent);
+}
+.nav-item.active::before {
+  transform: scaleY(1);
 }
 .sidebar-foot {
   margin-top: auto;
@@ -252,177 +328,181 @@ p {
 
 /* Controls ---------------------------------------------------------------- */
 .btn {
+  position: relative;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 7px;
   height: 36px;
-  padding: 0 14px;
-  border-radius: 7px;
+  padding: 0 15px;
+  border-radius: 8px;
   border: 1px solid transparent;
   cursor: pointer;
   white-space: nowrap;
+  font-weight: 500;
+  transition:
+    background-color var(--dur-1) ease,
+    border-color var(--dur-1) ease,
+    color var(--dur-1) ease,
+    box-shadow var(--dur-2) ease,
+    transform var(--dur-1) var(--ease-out),
+    opacity var(--dur-1) ease;
+}
+/* Pressed: it gives a little. */
+.btn:active:not(:disabled) {
+  transform: scale(0.97);
 }
 .btn:disabled {
   opacity: 0.5;
   cursor: default;
 }
+/* Working: the spinner (in the icon's place) says it, not a faded button. */
+.btn.busy:disabled {
+  opacity: 0.85;
+  cursor: progress;
+}
+.btn.busy > svg {
+  display: none;
+}
+/* Asking first (a Popconfirm at it): pressed, not working yet. */
+.btn[data-asking] > svg {
+  display: inline;
+}
+.btn[data-asking] > .spinner {
+  display: none;
+}
+.btn.busy[data-asking]:disabled {
+  opacity: 1;
+  cursor: default;
+  filter: brightness(1.12);
+}
 .btn-sm {
   height: 30px;
-  padding: 0 10px;
+  padding: 0 11px;
+  border-radius: 7px;
   font-size: 13px;
 }
 .btn-primary {
-  background: linear-gradient(180deg, #47a8ec, #2f86c9);
+  background: linear-gradient(180deg, #4fb0f0, #2f86c9);
+  border-color: rgba(255, 255, 255, 0.06);
   color: #fff;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 1px 2px rgba(0, 0, 0, 0.35),
+    0 4px 14px -4px rgba(61, 155, 224, 0.55);
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.18);
 }
 .btn-primary:hover:not(:disabled) {
-  background: linear-gradient(180deg, #5bb6f5, #3592d8);
+  background: linear-gradient(180deg, #62bcf7, #3592d8);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+    0 1px 2px rgba(0, 0, 0, 0.35),
+    0 8px 22px -6px rgba(61, 155, 224, 0.7);
 }
 .btn-secondary {
-  background: #2a3b4f;
-  border-color: #34485f;
+  background: var(--surface-2);
+  border-color: #364b63;
+  box-shadow: var(--edge), var(--shadow-1);
 }
 .btn-secondary:hover:not(:disabled) {
-  background: #33475e;
+  background: linear-gradient(180deg, #364b63, #2f4359);
+  border-color: #425973;
 }
 .btn-ghost {
   background: transparent;
   color: var(--text-2);
 }
 .btn-ghost:hover:not(:disabled) {
-  background: #24323f;
+  background: rgba(102, 140, 180, 0.12);
   color: var(--text);
 }
 .btn-danger {
-  background: #4a2427;
-  border-color: #66302f;
-  color: #ffb3ad;
+  background: linear-gradient(180deg, #552a2d, #4a2427);
+  border-color: #6c3533;
+  color: #ffb9b3;
+  box-shadow: var(--edge), var(--shadow-1);
 }
 .btn-danger:hover:not(:disabled) {
-  background: #5b2a2d;
+  background: linear-gradient(180deg, #653033, #5b2a2d);
+  border-color: #844140;
+  color: #ffd0cc;
 }
 .icon-btn {
   display: inline-grid;
   place-items: center;
   width: 30px;
   height: 30px;
-  border-radius: 6px;
+  border-radius: 7px;
   border: 0;
   background: transparent;
   color: var(--text-2);
   cursor: pointer;
+  transition:
+    background-color var(--dur-1) ease,
+    color var(--dur-1) ease,
+    border-color var(--dur-1) ease,
+    transform var(--dur-1) var(--ease-out);
 }
-.icon-btn:hover:not(:disabled) {
-  background: #2a3b4f;
+.icon-btn:hover:not(:disabled),
+.icon-btn.open {
+  background: rgba(102, 140, 180, 0.16);
   color: var(--text);
+}
+.icon-btn:active:not(:disabled) {
+  transform: scale(0.92);
 }
 .icon-btn.danger:hover:not(:disabled) {
   color: var(--bad);
+  background: rgba(229, 98, 90, 0.12);
 }
 .icon-btn:disabled {
   opacity: 0.3;
   cursor: default;
 }
-/* A "?" beside a title; its text shows on hover or focus. */
+/*
+ * A "?" beside a title; its text shows on hover or focus (the tooltip
+ * layer). Its box is fixed: whatever row, banner, grid or flex item it
+ * sits in, it stays a 16px circle (the rules below win over any layout).
+ */
 .hint {
-  display: inline-grid;
+  display: inline-grid !important;
   place-items: center;
-  width: 16px;
-  height: 16px;
+  box-sizing: border-box !important;
+  width: var(--hint-size, 16px) !important;
+  height: var(--hint-size, 16px) !important;
+  min-width: 0 !important;
+  max-width: none !important;
+  min-height: 0 !important;
+  flex: 0 0 auto !important;
+  align-self: center;
+  justify-self: auto;
+  padding: 0 !important;
+  overflow: visible !important;
+  aspect-ratio: 1;
   border-radius: 50%;
-  border: 1px solid #44586e;
+  border: 1px solid #47607a;
   color: var(--muted);
+  background: rgba(18, 24, 33, 0.35);
   font-size: 11px;
   font-weight: 600;
   font-style: normal;
   line-height: 1;
+  text-align: center;
+  white-space: nowrap;
   cursor: help;
-  flex: none;
   vertical-align: 1px;
   user-select: none;
+  transition:
+    color var(--dur-1) ease,
+    border-color var(--dur-1) ease,
+    background-color var(--dur-1) ease;
 }
 .hint:hover,
 .hint:focus-visible {
-  color: var(--text);
+  color: #fff;
   border-color: var(--accent-2);
+  background: rgba(61, 155, 224, 0.28);
   outline: none;
-}
-.tip {
-  position: fixed;
-  z-index: 90;
-  width: max-content;
-  max-width: 340px;
-  padding: 8px 11px;
-  border-radius: 8px;
-  background: #121821;
-  border: 1px solid #34485f;
-  box-shadow: var(--shadow);
-  color: var(--text);
-  font-size: 12.5px;
-  font-weight: 400;
-  line-height: 1.5;
-  text-align: left;
-  white-space: pre-line;
-  overflow-wrap: anywhere;
-  pointer-events: none;
-}
-/* A short list of actions under the button that opens it. */
-.menu {
-  position: fixed;
-  z-index: 60;
-  display: flex;
-  flex-direction: column;
-  min-width: 170px;
-  max-width: 320px;
-  padding: 5px;
-  border-radius: 9px;
-  background: #22303f;
-  border: 1px solid #34485f;
-  box-shadow: var(--shadow);
-}
-.menu-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 7px 14px 7px 8px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text);
-  text-align: left;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.menu-item:hover:not(:disabled),
-.menu-item:focus-visible {
-  background: #2c3e53;
-  outline: none;
-}
-.menu-item:disabled {
-  color: var(--muted);
-  cursor: default;
-}
-.menu-item.danger:not(:disabled) {
-  color: var(--bad);
-}
-.menu-item.divider {
-  position: relative;
-  margin-top: 9px;
-}
-.menu-item.divider::before {
-  content: "";
-  position: absolute;
-  left: 4px;
-  right: 4px;
-  top: -5px;
-  border-top: 1px solid var(--line);
-}
-.menu-mark {
-  display: inline-grid;
-  place-items: center;
-  width: 16px;
-  flex: none;
-  color: var(--text-2);
 }
 .input {
   width: 100%;
@@ -433,10 +513,24 @@ p {
   padding: 8px 10px;
   font: inherit;
   outline: none;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.25);
+  transition:
+    border-color var(--dur-1) ease,
+    box-shadow var(--dur-2) ease,
+    background-color var(--dur-1) ease;
+}
+.input:hover:not(:focus):not(:disabled) {
+  border-color: #38506a;
 }
 .input:focus {
   border-color: var(--accent-2);
-  box-shadow: 0 0 0 3px rgba(102, 192, 244, 0.15);
+  background: #131b25;
+  box-shadow:
+    inset 0 1px 2px rgba(0, 0, 0, 0.25),
+    0 0 0 3px rgba(102, 192, 244, 0.18);
+}
+.input::placeholder {
+  color: #5f7287;
 }
 textarea.input {
   resize: vertical;
@@ -450,23 +544,46 @@ textarea.input {
 }
 .seg {
   display: flex;
+  gap: 2px;
+  padding: 2px;
   background: #121821;
   border: 1px solid #2c3d50;
-  border-radius: 8px;
+  border-radius: 9px;
   overflow: hidden;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.3);
 }
 .seg button {
   border: 0;
+  border-radius: 6px;
   background: transparent;
-  padding: 7px 10px;
+  padding: 5px 9px;
   color: var(--muted);
   cursor: pointer;
   display: grid;
   place-items: center;
+  transition:
+    background-color var(--dur-2) ease,
+    color var(--dur-1) ease,
+    box-shadow var(--dur-2) ease,
+    transform var(--dur-1) var(--ease-out);
+}
+.seg button:hover:not(.on):not(:disabled) {
+  color: var(--text-2);
+  background: rgba(102, 140, 180, 0.1);
+}
+.seg button:active:not(:disabled) {
+  transform: scale(0.95);
+}
+.seg button:disabled {
+  cursor: default;
+  opacity: 0.55;
 }
 .seg button.on {
-  background: #2a3b4f;
+  background: linear-gradient(180deg, #34485f, #2b3d52);
   color: var(--text);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 1px 3px rgba(0, 0, 0, 0.35);
 }
 .search {
   display: flex;
@@ -478,6 +595,21 @@ textarea.input {
   padding: 0 10px;
   color: var(--muted);
   height: 36px;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.25);
+  transition:
+    border-color var(--dur-1) ease,
+    box-shadow var(--dur-2) ease,
+    color var(--dur-1) ease;
+}
+.search:hover {
+  border-color: #38506a;
+}
+.search:focus-within {
+  border-color: var(--accent-2);
+  color: var(--accent);
+  box-shadow:
+    inset 0 1px 2px rgba(0, 0, 0, 0.25),
+    0 0 0 3px rgba(102, 192, 244, 0.18);
 }
 .search input {
   background: transparent;
@@ -492,11 +624,20 @@ textarea.input {
   height: 24px;
   border-radius: 12px;
   border: 0;
-  background: #3a4a5c;
+  background: #34455a;
   position: relative;
   cursor: pointer;
   flex: none;
   margin-left: auto;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.4);
+  transition: background-color var(--dur-2) ease;
+}
+.toggle:hover:not(:disabled) {
+  background: #3d5068;
+}
+.toggle:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 .toggle span {
   position: absolute;
@@ -505,13 +646,20 @@ textarea.input {
   width: 18px;
   height: 18px;
   border-radius: 50%;
-  background: #dfe8f1;
+  background: #e8eff6;
+  box-shadow:
+    0 1px 3px rgba(0, 0, 0, 0.45),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.08);
+  transition: transform var(--dur-3) var(--ease-spring);
 }
 .toggle.on {
-  background: var(--accent-2);
+  background: linear-gradient(180deg, #4aa6e8, #3591d8);
+}
+.toggle.on:hover:not(:disabled) {
+  background: linear-gradient(180deg, #58b2f1, #3d9be0);
 }
 .toggle.on span {
-  left: 21px;
+  transform: translateX(18px);
 }
 .form .toggle {
   margin-left: 0;
@@ -552,14 +700,17 @@ textarea.input {
   color: #9fb0c2;
   border-color: rgba(125, 143, 163, 0.25);
 }
+/* The one thing that moves without end: only while something is working. */
 .spinner {
   width: 16px;
   height: 16px;
   border-radius: 50%;
-  border: 2px solid rgba(255, 255, 255, 0.25);
-  border-top-color: #fff;
-  animation: spin 0.8s linear infinite;
+  border: 2px solid rgba(255, 255, 255, 0.18);
+  border-top-color: currentColor;
+  border-right-color: currentColor;
+  animation: spin 0.75s cubic-bezier(0.55, 0.15, 0.45, 0.85) infinite;
   display: inline-block;
+  flex: none;
 }
 @keyframes spin {
   to {
@@ -567,7 +718,7 @@ textarea.input {
   }
 }
 
-/* Banners ----------------------------------------------------------------- */
+/* Banners: the Alert component (ui.tsx), and older lines built by hand ----- */
 .banner {
   display: flex;
   align-items: center;
@@ -576,24 +727,27 @@ textarea.input {
   border-radius: var(--radius);
   margin-bottom: 14px;
   border: 1px solid;
+  box-shadow: var(--edge);
+  line-height: 1.5;
 }
-.banner > span {
+/* The text takes the room; a "?" never does. (Alert lays out its own parts.) */
+.banner:not(.alert) > span:not(.hint):not(.spinner) {
   flex: 1;
 }
 .banner-info {
-  background: rgba(102, 192, 244, 0.08);
-  border-color: rgba(102, 192, 244, 0.25);
-  color: #bfe3fa;
+  background: linear-gradient(180deg, rgba(102, 192, 244, 0.1), rgba(102, 192, 244, 0.06));
+  border-color: rgba(102, 192, 244, 0.24);
+  color: #c4e5fa;
 }
 .banner-warn {
-  background: rgba(240, 176, 74, 0.09);
+  background: linear-gradient(180deg, rgba(240, 176, 74, 0.11), rgba(240, 176, 74, 0.07));
   border-color: rgba(240, 176, 74, 0.3);
-  color: #f6d49c;
+  color: #f6d7a4;
 }
 .banner-bad {
-  background: rgba(229, 98, 90, 0.1);
-  border-color: rgba(229, 98, 90, 0.3);
-  color: #f6b9b4;
+  background: linear-gradient(180deg, rgba(229, 98, 90, 0.12), rgba(229, 98, 90, 0.08));
+  border-color: rgba(229, 98, 90, 0.32);
+  color: #f6bcb7;
 }
 .banner.conflict {
   flex-direction: column;
@@ -632,18 +786,48 @@ textarea.input {
 .cover {
   position: relative;
   aspect-ratio: 2 / 3;
-  border-radius: 6px;
+  border-radius: 8px;
   overflow: hidden;
-  background: #253447;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  background: linear-gradient(160deg, #2a3b50, #1c2734);
+  box-shadow:
+    0 8px 20px -6px rgba(0, 0, 0, 0.55),
+    0 2px 6px rgba(0, 0, 0, 0.3);
+  transition:
+    transform var(--dur-3) var(--ease-out),
+    box-shadow var(--dur-3) var(--ease-out);
 }
-/* No motion: the hovered card is outlined. */
+/* A light edge over the art (never anything drawn on it). */
+.cover::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07);
+  pointer-events: none;
+  transition: box-shadow var(--dur-3) var(--ease-out);
+}
+/* The hovered card rises toward the pointer and lights its edge. */
 .card:hover .cover,
 .card:focus-visible .cover {
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45), 0 0 0 2px rgba(102, 192, 244, 0.7);
+  transform: translateY(-4px);
+  box-shadow:
+    0 0 0 2px rgba(102, 192, 244, 0.75),
+    0 18px 34px -10px rgba(0, 0, 0, 0.7),
+    0 6px 14px rgba(0, 0, 0, 0.35);
+}
+.card:hover .cover::after,
+.card:focus-visible .cover::after {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+}
+.card:active .cover {
+  transform: translateY(-1px) scale(0.985);
+  transition-duration: var(--dur-1);
 }
 .card:focus-visible {
   outline: none;
+}
+.card:hover .card-name {
+  color: #fff;
 }
 .cover img {
   width: 100%;
@@ -679,6 +863,7 @@ textarea.input {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  transition: color var(--dur-1) ease;
 }
 .card-sub {
   margin-top: 6px;
@@ -829,12 +1014,16 @@ textarea.input {
   background: transparent;
   text-align: left;
   cursor: pointer;
+  transition: background-color var(--dur-1) ease;
 }
 .tr:first-child {
   border-top: 0;
 }
 .tr:hover:not(.th) {
-  background: #22313f;
+  background: linear-gradient(90deg, rgba(102, 192, 244, 0.07), rgba(34, 49, 63, 0.9) 40%);
+}
+.tr:active:not(.th) {
+  background: #263748;
 }
 .th {
   cursor: default;
@@ -1068,10 +1257,13 @@ textarea.input {
   z-index: 20;
   min-width: 230px;
   padding: 6px;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  box-shadow: var(--shadow);
+  /* The same floating look as menus (overlays.css). */
+  background: var(--surface-overlay);
+  border: 1px solid #36506a;
+  border-radius: 10px;
+  box-shadow: var(--edge), var(--shadow-3);
+  transform-origin: top right;
+  animation: pop-in var(--dur-2) var(--ease-out);
 }
 .popover-row {
   display: flex;
@@ -1081,9 +1273,10 @@ textarea.input {
   border-radius: 6px;
   cursor: pointer;
   white-space: nowrap;
+  transition: background-color var(--dur-1) ease;
 }
 .popover-row:hover {
-  background: rgba(102, 192, 244, 0.08);
+  background: rgba(102, 160, 220, 0.12);
 }
 
 /* Detail ------------------------------------------------------------------ */
@@ -1205,12 +1398,15 @@ textarea.input {
 .icon-btn-lg {
   width: 36px;
   height: 36px;
-  border-radius: 7px;
-  background: #2a3b4f;
-  border: 1px solid #34485f;
+  border-radius: 8px;
+  background: var(--surface-2);
+  border: 1px solid #364b63;
+  box-shadow: var(--edge), var(--shadow-1);
 }
-.icon-btn-lg:hover:not(:disabled) {
-  background: #33475e;
+.icon-btn-lg:hover:not(:disabled),
+.icon-btn-lg.open {
+  background: linear-gradient(180deg, #364b63, #2f4359);
+  border-color: #425973;
 }
 .detail-body {
   padding: 20px 32px 48px;
@@ -1223,7 +1419,7 @@ textarea.input {
   margin-bottom: 18px;
 }
 .panel {
-  background: rgba(32, 45, 60, 0.75);
+  background: var(--surface-1);
   border: 1px solid var(--line);
   border-radius: var(--radius);
   padding: 16px 18px;
@@ -1231,6 +1427,7 @@ textarea.input {
   flex-direction: column;
   gap: 10px;
   margin-bottom: 16px;
+  box-shadow: var(--edge), var(--shadow-1);
 }
 .cards2 .panel {
   margin-bottom: 0;
@@ -1281,6 +1478,7 @@ textarea.input {
   margin-bottom: 14px;
 }
 .tabs button {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -1291,13 +1489,38 @@ textarea.input {
   cursor: pointer;
   border-bottom: 2px solid transparent;
   margin-bottom: -1px;
+  border-radius: 6px 6px 0 0;
+  transition:
+    color var(--dur-1) ease,
+    background-color var(--dur-1) ease;
+}
+/* The tab in front: its line grows out from the middle. */
+.tabs button::after {
+  content: "";
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: -2px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+  box-shadow: 0 0 8px rgba(102, 192, 244, 0.5);
+  transform: scaleX(0);
+  opacity: 0;
+  transition:
+    transform var(--dur-3) var(--ease-out),
+    opacity var(--dur-2) ease;
 }
 .tabs button:hover {
   color: var(--text);
+  background: rgba(102, 140, 180, 0.07);
 }
 .tabs button.on {
   color: #fff;
-  border-bottom-color: var(--accent);
+}
+.tabs button.on::after {
+  transform: scaleX(1);
+  opacity: 1;
 }
 .tabs-tight {
   margin-top: -6px;
@@ -1318,6 +1541,16 @@ textarea.input {
   background: rgba(32, 45, 60, 0.7);
   border: 1px solid var(--line);
   border-radius: var(--radius);
+  box-shadow: var(--edge);
+  transition:
+    background-color var(--dur-1) ease,
+    border-color var(--dur-1) ease,
+    box-shadow var(--dur-2) ease;
+}
+.save:hover {
+  background: rgba(36, 51, 68, 0.85);
+  border-color: var(--line-strong);
+  box-shadow: var(--edge), var(--shadow-1);
 }
 /* Kept beside the history, or deleted. */
 .save.side {
@@ -1646,48 +1879,7 @@ table.files td:not(:first-child) {
   padding: 2px 4px 2px 10px;
 }
 
-/* Modal ------------------------------------------------------------------- */
-.modal-backdrop {
-  position: fixed;
-  inset: 0;
-  background: rgba(5, 8, 12, 0.65);
-  display: grid;
-  place-items: center;
-  z-index: 50;
-}
-.modal {
-  width: min(520px, calc(100vw - 40px));
-  max-height: calc(100vh - 60px);
-  display: flex;
-  flex-direction: column;
-  background: #1e2a38;
-  border: 1px solid #33475e;
-  border-radius: 12px;
-  box-shadow: var(--shadow);
-}
-.modal-wide {
-  width: min(880px, calc(100vw - 40px));
-}
-.modal-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 16px 18px 10px;
-}
-.modal-head h2 {
-  font-size: 18px;
-}
-.modal-body {
-  padding: 8px 18px 16px;
-  overflow-y: auto;
-}
-.modal-foot {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  padding: 12px 18px 16px;
-  border-top: 1px solid #2a3b4f;
-}
+/* Modal, Drawer, Toast, Tooltip, Popconfirm, Menu, Alert: overlays.css ---- */
 .add-list {
   display: flex;
   flex-direction: column;
@@ -1958,7 +2150,7 @@ table.files td:not(:first-child) {
   transition: width 0.2s;
 }
 
-/* Empty / toasts ---------------------------------------------------------- */
+/* Empty (toasts and the other overlays: overlays.css) ---------------------- */
 .empty {
   display: flex;
   flex-direction: column;
@@ -1966,62 +2158,22 @@ table.files td:not(:first-child) {
   gap: 8px;
   padding: 56px 20px;
   text-align: center;
+  animation: rise-in var(--dur-4) var(--ease-out) backwards;
 }
 .empty-icon {
-  width: 70px;
-  height: 70px;
+  width: 72px;
+  height: 72px;
   border-radius: 50%;
   display: grid;
   place-items: center;
-  background: #22313f;
+  background: radial-gradient(circle at 50% 30%, #2a3e54, #1c2836 70%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 0 0 1px rgba(102, 192, 244, 0.14),
+    0 0 0 8px rgba(102, 192, 244, 0.04),
+    var(--shadow-2);
   color: var(--accent);
-  margin-bottom: 6px;
-}
-.toasts {
-  position: fixed;
-  right: 20px;
-  bottom: 20px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  z-index: 80;
-  max-width: 440px;
-}
-.toast {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 11px 14px;
-  border-radius: 9px;
-  background: #22303f;
-  border: 1px solid #34485f;
-  box-shadow: var(--shadow);
-  line-height: 1.45;
-}
-.toast svg {
-  flex: none;
-  margin-top: 2px;
-}
-.toast-action {
-  flex: none;
-  margin-left: 6px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-.toast-ok svg {
-  color: var(--ok);
-}
-.toast-info svg {
-  color: var(--info);
-}
-.toast-warn svg {
-  color: var(--warn);
-}
-.toast-bad {
-  border-color: #6a3434;
-}
-.toast-bad svg {
-  color: var(--bad);
+  margin-bottom: 8px;
 }
 
 @media (max-width: 1100px) {
@@ -2810,7 +2962,7 @@ details.scan-group[open] > summary {
 .ach h4 { margin: 12px 0 6px; font-size: 13px; color: var(--text-2); font-weight: 600; }
 .ach .panel-head .grow { flex: 1; }
 .ach-progress { height: 6px; border-radius: 3px; background: var(--panel-2); overflow: hidden; margin: 4px 0 8px; }
-.ach-progress > div { height: 100%; background: linear-gradient(90deg, var(--accent-2), var(--accent)); }
+.ach-progress > div { height: 100%; background: linear-gradient(90deg, var(--accent-2), var(--accent)); transform-origin: left; animation: grow-x var(--dur-4) var(--ease-out) 80ms backwards; }
 .ach-popup { display: flex; gap: 8px; align-items: center; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
 .ach-list { display: flex; flex-direction: column; background: var(--panel); border-radius: var(--radius); overflow: hidden; }
 .ach-row { display: flex; align-items: center; gap: 14px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
@@ -3429,6 +3581,7 @@ button.member:hover {
   white-space: nowrap;
   background: rgba(125, 143, 163, 0.12);
   color: #9fb0c2;
+  box-shadow: inset 0 0 0 1px rgba(125, 143, 163, 0.14);
 }
 .pill i {
   width: 7px;
@@ -3440,30 +3593,39 @@ button.member:hover {
 .pill-ok {
   background: rgba(94, 194, 106, 0.13);
   color: var(--ok-text);
+  box-shadow: inset 0 0 0 1px rgba(94, 194, 106, 0.18);
 }
+/* A state dot glows in its colour. */
 .pill-ok i {
   background: var(--ok);
+  box-shadow: 0 0 6px rgba(94, 194, 106, 0.7);
 }
 .pill-info {
   background: rgba(102, 192, 244, 0.13);
   color: var(--info-text);
+  box-shadow: inset 0 0 0 1px rgba(102, 192, 244, 0.18);
 }
 .pill-info i {
   background: var(--info);
+  box-shadow: 0 0 6px rgba(102, 192, 244, 0.7);
 }
 .pill-warn {
   background: rgba(240, 176, 74, 0.14);
   color: var(--warn-text);
+  box-shadow: inset 0 0 0 1px rgba(240, 176, 74, 0.2);
 }
 .pill-warn i {
   background: var(--warn);
+  box-shadow: 0 0 6px rgba(240, 176, 74, 0.7);
 }
 .pill-bad {
   background: rgba(229, 98, 90, 0.14);
   color: var(--bad-text);
+  box-shadow: inset 0 0 0 1px rgba(229, 98, 90, 0.2);
 }
 .pill-bad i {
   background: var(--bad);
+  box-shadow: 0 0 6px rgba(229, 98, 90, 0.7);
 }
 /* A program: its own icon and short name. */
 .pmark {
@@ -3600,12 +3762,27 @@ button.member:hover {
   min-width: 0;
   padding: 14px 16px;
   border-radius: var(--radius);
-  background: rgba(18, 24, 33, 0.55);
+  background: linear-gradient(180deg, rgba(24, 33, 45, 0.7), rgba(18, 24, 33, 0.55));
   border: 1px solid var(--line);
+  box-shadow: var(--edge), var(--shadow-1);
+  transition:
+    border-color var(--dur-2) ease,
+    box-shadow var(--dur-2) ease;
 }
+.savecard:hover {
+  border-color: var(--line-strong);
+}
+/* The newer one: an accent edge and a soft glow. */
 .savecard.newer {
-  background: rgba(102, 192, 244, 0.07);
+  background: linear-gradient(180deg, rgba(102, 192, 244, 0.1), rgba(102, 192, 244, 0.05));
   border-color: rgba(102, 192, 244, 0.5);
+  box-shadow:
+    var(--edge),
+    0 0 0 1px rgba(102, 192, 244, 0.08),
+    0 10px 28px -14px rgba(61, 155, 224, 0.55);
+}
+.savecard.newer:hover {
+  border-color: rgba(102, 192, 244, 0.7);
 }
 .savecard-head {
   display: flex;
@@ -3792,7 +3969,14 @@ button.member:hover {
   display: block;
   height: 100%;
   border-radius: 3px;
-  background: var(--accent-2);
+  background: linear-gradient(90deg, var(--accent-2), var(--accent));
+  transform-origin: left;
+  animation: grow-x var(--dur-4) var(--ease-out) 80ms backwards;
+}
+@keyframes grow-x {
+  from {
+    transform: scaleX(0);
+  }
 }
 .bars-value {
   text-align: right;
