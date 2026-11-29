@@ -1,0 +1,292 @@
+/* "Add game": the game platforms' games (PlatformGames.tsx), the Steam list
+   (SteamGames.tsx) and the scan's small parts (AddGame.tsx). Kept apart from
+   styles.css; built on its colour and size variables. Lists follow
+   docs/ui-design.md §4: rows of one height, columns, nothing wrapping. */
+
+/* --- Platforms: one at a time, picked by its logo ------------------------ */
+.ag-platforms {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  /* Switching to a platform with fewer games doesn't make the window jump. */
+  min-height: min(440px, 62vh);
+}
+.ag-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+}
+.ag-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  flex: 1;
+  min-width: 0;
+}
+.ag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 12px 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.02);
+  color: var(--text-2);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+.ag-chip:hover {
+  border-color: var(--accent-2);
+  color: var(--text);
+}
+.ag-chip.on {
+  border-color: var(--accent);
+  background: rgba(102, 192, 244, 0.14);
+  color: #fff;
+  box-shadow: 0 0 0 3px rgba(102, 192, 244, 0.08);
+}
+.ag-chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.ag-chip .src-logo {
+  border-radius: 4px;
+}
+.ag-chip-count {
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: 9px;
+  background: rgba(125, 143, 163, 0.16);
+  color: var(--text-2);
+  font-size: 11.5px;
+  line-height: 18px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.ag-chip.on .ag-chip-count {
+  background: rgba(102, 192, 244, 0.22);
+  color: #fff;
+}
+.ag-filter {
+  width: 220px;
+  flex: none;
+}
+.ag-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-6) var(--sp-4);
+  text-align: center;
+}
+
+/* The list of the platform in front: it comes in softly when switched. */
+.ag-pane {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  animation: ag-in 0.18s ease-out;
+}
+@keyframes ag-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.ag-list-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: 20px;
+}
+.ag-list-head:empty {
+  display: none;
+}
+.ag-scanning {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.ag-scanning .spinner,
+.ag-cell .spinner,
+.ag-busy .spinner {
+  width: 14px;
+  height: 14px;
+}
+
+/* --- Rows: one height, columns --------------------------------------------- */
+.ag-list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: rgba(18, 24, 33, 0.35);
+  overflow: hidden auto;
+  max-height: 56vh;
+}
+.ag-row {
+  display: grid;
+  align-items: center;
+  gap: 14px;
+  height: 58px;
+  padding: 0 16px;
+  border-top: 1px solid rgba(47, 66, 86, 0.6);
+  transition: background-color 0.12s ease;
+}
+.ag-row:first-child {
+  border-top: 0;
+}
+.ag-row:hover {
+  background: rgba(102, 192, 244, 0.05);
+}
+/* Steam: icon, name, Steam Cloud, busy, the control. */
+.ag-row-steam {
+  grid-template-columns: 32px minmax(0, 1fr) 120px 16px auto;
+}
+/* Another platform: tick, icon, name, saves, action. */
+.ag-row-game {
+  grid-template-columns: 18px 32px minmax(0, 1fr) 170px 128px;
+  cursor: default;
+}
+.ag-row-game:has(input[type="checkbox"]) {
+  cursor: pointer;
+}
+.ag-row.picked {
+  background: rgba(61, 155, 224, 0.12);
+  box-shadow: inset 3px 0 0 var(--accent-2);
+}
+.ag-row.added .ag-name,
+.ag-row.added .ag-icon {
+  opacity: 0.6;
+}
+.ag-check {
+  display: grid;
+  place-items: center;
+}
+.ag-check input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent-2);
+  cursor: pointer;
+}
+.ag-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  font-size: var(--fs-body);
+}
+.ag-cell {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.ag-saves {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.ag-busy {
+  display: grid;
+  place-items: center;
+}
+.ag-action {
+  display: flex;
+  justify-content: flex-end;
+}
+.ag-none {
+  margin: 0;
+  padding: var(--sp-4);
+  text-align: center;
+}
+
+/* A game's small icon: the one Steam keeps, its program's, or its first letter. */
+.ag-icon {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 7px;
+  object-fit: cover;
+  background: rgba(125, 143, 163, 0.12);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+.ag-icon-letter {
+  display: inline-grid;
+  place-items: center;
+  background: linear-gradient(160deg, #2f4a66, #1c2a3a);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+/* --- Tags --------------------------------------------------------------- */
+/* The platform a game belongs to, and "not installed", as one small tag. */
+.ag-tag {
+  display: inline-flex;
+  align-items: stretch;
+  height: 20px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.ag-tag > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+}
+.ag-tag-main {
+  color: var(--text-2);
+  background: rgba(125, 143, 163, 0.12);
+}
+.ag-tag-main:has(.src-logo) {
+  padding-left: 4px;
+}
+.ag-tag-state {
+  color: var(--warn-text);
+  background: rgba(240, 176, 74, 0.08);
+}
+.ag-tag-main + .ag-tag-state {
+  border-left: 1px solid var(--line);
+}
+
+.ag-to-platforms {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ag-pane {
+    animation: none;
+  }
+  .ag-chip,
+  .ag-row {
+    transition: none;
+  }
+}

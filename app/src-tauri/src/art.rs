@@ -6,7 +6,10 @@
 //! - `/shot/<game>/<device>/<t|f>/<name>`: a Steam screenshot (thumbnail or
 //!   full image) from this PC's Steam folder or the screenshot cache;
 //! - `/logo/<hash>.png`: a program's icon, the logo of a library group (see
-//!   `ludonimbus_core::logos`).
+//!   `ludonimbus_core::logos`);
+//! - `/steamlib/<appid>/<kind>`: an image Steam keeps of a game in its
+//!   library cache (`cover`, `hero`, `hero_blur`, `logo`, `header`, `icon`;
+//!   see `ludonimbus_core::steamlibcache`).
 //!
 //! On Windows the webview reaches it as `http://ludoart.localhost/...`. URLs
 //! carry the file's modification time so a replaced image is not cached.
@@ -15,7 +18,7 @@
 //! protocol, the Quark sign-in window (a web page) too. Files are read off
 //! the webview's thread.
 
-use ludonimbus_core::{config, localart, logos, screenshots, steam};
+use ludonimbus_core::{config, localart, logos, screenshots, steam, steamlibcache};
 use std::path::Path;
 use tauri::http::{Request, Response};
 use tauri::{Runtime, UriSchemeContext, UriSchemeResponder};
@@ -50,6 +53,16 @@ pub fn logo_url(file: &Path) -> Option<String> {
     Some(format!("{BASE}/logo/{name}"))
 }
 
+/// An image Steam keeps of the game `appid` (`file`: where it is now).
+pub fn steamlib_url(appid: u32, kind: steamlibcache::Kind, file: &Path) -> String {
+    format!("{BASE}/steamlib/{appid}/{}?v={}", kind.name(), version(file))
+}
+
+/// The URL of an image Steam keeps of the game `appid`, when Steam has it.
+pub fn steamlib(root: &Path, appid: u32, kind: steamlibcache::Kind) -> Option<String> {
+    steamlibcache::file(root, appid, kind).map(|f| steamlib_url(appid, kind, &f))
+}
+
 pub fn shot_url(key: &str, device: &str, name: &str, thumb: bool, file: &Path) -> String {
     let enc = |s: &str| percent_encoding::utf8_percent_encode(s, percent_encoding::NON_ALPHANUMERIC).to_string();
     format!("{BASE}/shot/{}/{}/{}/{}?v={}", enc(key), enc(device), if thumb { "t" } else { "f" }, enc(name), version(file))
@@ -69,6 +82,12 @@ fn resolve(parts: &[&str]) -> Option<std::path::PathBuf> {
             screenshots::local_file(&cfg, game, &device, &name, *size == "t")
         }
         ["logo", name] => logos::file(name),
+        ["steamlib", appid, kind] => {
+            let appid = appid.parse::<u32>().ok()?;
+            let kind = steamlibcache::Kind::parse(kind)?;
+            let root = steam::root(&config::load().ok()?)?;
+            steamlibcache::file(&root, appid, kind)
+        }
         ["local", key, kind] => {
             let valid = !key.is_empty() && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
             valid.then(|| localart::file(key, kind)).flatten()

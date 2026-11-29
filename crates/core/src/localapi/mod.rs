@@ -24,7 +24,7 @@
 //! POST /v1/games/{key}/open                               show the game in the Ludonimbus window (desktop app)
 //! GET  /v1/games/{key}/snapshots                          version history in the cloud (API 2)
 //! POST /v1/games/{key}/restore/{id}                       restore a version in the background (API 2)
-//! GET  /v1/games/{key}/playtime                           playtime over all devices (API 2)
+//! GET  /v1/games/{key}/playtime                           playtime over all versions and devices (API 2)
 //! GET  /v1/games/{key}/gamebackup                         game files missing? newest game backup, running job (desktop app, API 2)
 //! POST /v1/games/{key}/gamebackup/install                 show the game with the restore dialog open (desktop app, API 2)
 //! GET  /v1/games/{key}/newer                              newer saves in another version of the game (API 3)

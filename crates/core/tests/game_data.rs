@@ -278,8 +278,8 @@ fn two_folders(w: &World) {
     let sum = playtime::sync(cloud_a.files(), &w.a.cfg(), &at_a).unwrap();
     assert_eq!(sum.total_secs, 600 + 1200 + 3600);
     assert_eq!((secs_of(&sum, "d-a"), secs_of(&sum, "d-b"), secs_of(&sum, "d-old")), (600, 1200, 3600));
-    // Only sessions that say where they were played are split by platform.
-    assert_eq!(sum.platforms.iter().map(|p| (p.platform.as_str(), p.secs)).collect::<Vec<_>>(), vec![("pc", 1800)]);
+    // No platform here counts time itself: all of it is what Ludonimbus recorded.
+    assert_eq!(sum.sources.iter().map(|p| (p.source.as_str(), p.secs)).collect::<Vec<_>>(), vec![(playtime::TRACKED, 600 + 1200 + 3600)]);
 
     // Achievements: A has trophy 1 and the definitions, B trophy 2, the
     // device on 0.6 trophy 3.
@@ -347,7 +347,7 @@ fn joined_another_card(w: &World) {
     assert_eq!(w.store.files(&format!("games/{STEAM}/playtime")), ["d-a.json", "d-c~celeste-epic.json", "d-c~celeste-gog.json"]);
     // The second version didn't write over the first one's file.
     let file: playtime::DeviceLog = serde_json::from_slice(&w.store.inner.peek(&format!("games/{STEAM}/playtime/d-c~celeste-gog.json")).unwrap()).unwrap();
-    assert_eq!(file.total_secs(), 300);
+    assert_eq!(file.sessions.iter().map(|s| s.secs).sum::<u64>(), 300);
     // Both are this device's time, each counted once.
     let sum = playtime::sync(cloud_c.files(), &w.c.cfg(), &at_gog).unwrap();
     assert_eq!(sum.total_secs, 600 + 1200 + 3600 + 300 + 900);

@@ -1,0 +1,463 @@
+//! Play time that a game's platform or emulator counts itself
+//! (docs/plan-playtime.md), read on the device the game is on from the
+//! platform's own files. Never worked out from saves or their times.
+//!
+//! - **Steam**: `userdata/<account>/config/localconfig.vdf`, `Playtime`
+//!   (minutes) of each app. For a game Steam installed it is Steam's count
+//!   over every PC of the account (Steam keeps it on its servers, and every
+//!   PC's file follows). A non-Steam shortcut's block (its app id as a signed
+//!   32-bit number) counts only the times it was started from Steam. Steam
+//!   writes the file when it exits, so the value can lag behind.
+//! - **Ryujinx**: `games/<title id>/gui/metadata.json` in its data folder,
+//!   `timespan_played` (.NET `[d.]hh:mm:ss[.fffffff]`); older builds
+//!   wrote `time_played` (seconds).
+//! - **Cemu**: Cemu 2 counts whole minutes in `PlayStats.dat` in the MLC
+//!   (`usr/save/system/pdm/80000001/`) and adds the seconds Cemu 1 kept in
+//!   `settings.xml` (`<GameCache>`, `time_played`); both are read the same way.
+//!
+//! Which count stands for an install, and how counts of several devices are
+//! put together, is [`crate::playtime`]'s business.
+
+use crate::adapters::{self, Adapter};
+use crate::config::{AppConfig, GameEntry};
+use crate::playtime::Via;
+use crate::{spec, steam, vdf};
+use chrono::{DateTime, NaiveDate, TimeZone, Utc};
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
+
+/// The source of Steam's counts.
+pub const STEAM: &str = "steam";
+
+/// One count as read on this device.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Reading {
+    /// Who counts: [`STEAM`], or the emulator rule (`ryujinx`, `cemu`).
+    pub source: String,
+    /// The account a count is kept for on every device (Steam's account
+    /// folder); empty for a count this device keeps for itself.
+    pub account: String,
+    /// The game on that platform: Steam app id, console title id (hex).
+    pub title: String,
+    pub secs: u64,
+    pub last_played: Option<DateTime<Utc>>,
+    /// Which of Ludonimbus's sessions it counts too: only those started
+    /// from Steam (a shortcut's count), or all of them.
+    pub only: Option<Via>,
+}
+
+/// How much a source's count says about an install: an emulator's (or the
+/// game's own platform's) count covers everything the game ran there, a
+/// shortcut's only what was started from Steam. Of an install's counts, only
+/// those of the highest rank are kept: the two would count the same time.
+pub fn rank(source: &str) -> u8 {
+    match source {
+        STEAM => 1,
+        _ => 2,
+    }
+}
+
+/// The platform's name for a source, as people know it.
+pub fn name(source: &str) -> String {
+    match source {
+        STEAM => "Steam".to_string(),
+        "xbox" => "Xbox".to_string(),
+        "gog" => "GOG Galaxy".to_string(),
+        other => adapters::find(other).map(|a| a.name.clone()).unwrap_or_else(|| other.to_string()),
+    }
+}
+
+/// What reading many games at once parses only once.
+#[derive(Default)]
+pub struct Cache {
+    steam: HashMap<PathBuf, Option<vdf::Text>>,
+}
+
+impl Cache {
+    fn localconfig(&mut self, file: PathBuf) -> Option<&vdf::Text> {
+        self.steam.entry(file).or_insert_with_key(|f| std::fs::read_to_string(f).ok().and_then(|s| vdf::parse_text(&s).ok())).as_ref()
+    }
+}
+
+/// The counts this device can read for `game`, the most telling first: the
+/// emulator's, then Steam's for a game Steam installed or its shortcut.
+pub fn read(cfg: &AppConfig, game: &GameEntry, cache: &mut Cache) -> Vec<Reading> {
+    let mut out = Vec::new();
+    if let Some(a) = game.adapter.as_deref().and_then(adapters::find).filter(|a| a.is_emulator()) {
+        let roots = roots(game, a);
+        let r = match a.key.as_str() {
+            "ryujinx" => ryujinx(game, &roots),
+            "cemu" => cemu(game, &roots),
+            _ => None,
+        };
+        out.extend(r);
+    }
+    let root = || steam::root(cfg);
+    if let Some(store) = &game.store {
+        if let Some(root) = root() {
+            if let Some(doc) = cache.localconfig(steam::localconfig_path(&root, &store.account)) {
+                // Read, and no time there: Steam counted none for this account.
+                let (minutes, last) = steam_app(doc, &store.appid.to_string()).unwrap_or((0, None));
+                out.push(Reading {
+                    source: STEAM.into(),
+                    account: store.account.clone(),
+                    title: store.appid.to_string(),
+                    secs: minutes * 60,
+                    last_played: last,
+                    only: None,
+                });
+            }
+        }
+    }
+    if let Some(link) = &game.steam {
+        if let Some(root) = root() {
+            if let Some((minutes, last)) = cache.localconfig(steam::localconfig_path(&root, &link.account)).and_then(|doc| steam_shortcut(doc, link.appid)) {
+                out.push(Reading {
+                    source: STEAM.into(),
+                    account: link.account.clone(),
+                    title: link.appid.to_string(),
+                    secs: minutes * 60,
+                    last_played: last,
+                    only: Some(Via::Steam),
+                });
+            }
+        }
+    }
+    out
+}
+
+/// The emulator's folders on this device, as the rule and the emulator's own
+/// settings say (the user's roots first), without looking for saves.
+fn roots(game: &GameEntry, a: &Adapter) -> BTreeMap<String, PathBuf> {
+    let mut known = spec::builtin_roots(spec::install_dir(game).as_deref());
+    for (name, tpl) in &spec::effective(game).roots {
+        if let Ok(p) = spec::expand_root(tpl, &known) {
+            known.insert(name.clone(), p);
+        }
+    }
+    for (name, p) in crate::emulators::config_roots(a, &known, &[]) {
+        if !game.roots.contains_key(&name) {
+            known.insert(name, p);
+        }
+    }
+    known
+}
+
+// ---------------------------------------------------------------------------
+// Steam
+
+fn unix(secs: i64) -> Option<DateTime<Utc>> {
+    (secs > 0).then(|| Utc.timestamp_opt(secs, 0).single()).flatten()
+}
+
+/// `Playtime` (minutes) and `LastPlayed` of the app block `key`, where it has
+/// a `Playtime`.
+fn steam_app(doc: &vdf::Text, key: &str) -> Option<(u64, Option<DateTime<Utc>>)> {
+    let entry = doc.get("UserLocalConfigStore")?.get("Software")?.get("Valve")?.get("Steam")?.get("apps")?.get(key)?;
+    let minutes = entry.get("Playtime")?.as_str()?.trim().parse().ok()?;
+    let last = entry.get("LastPlayed").and_then(|v| v.as_str()).and_then(|s| s.trim().parse().ok()).and_then(unix);
+    Some((minutes, last))
+}
+
+/// A shortcut's block: keyed by its app id as a signed 32-bit number (as an
+/// unsigned one in what older Steam builds wrote).
+fn steam_shortcut(doc: &vdf::Text, appid: u32) -> Option<(u64, Option<DateTime<Utc>>)> {
+    steam_app(doc, &(appid as i32).to_string()).or_else(|| steam_app(doc, &appid.to_string()))
+}
+
+/// Minutes Steam counted for a shortcut, from the text of `localconfig.vdf`.
+pub fn steam_shortcut_minutes(text: &str, appid: u32) -> Option<u64> {
+    steam_shortcut(&vdf::parse_text(text).ok()?, appid).map(|(m, _)| m)
+}
+
+// ---------------------------------------------------------------------------
+// Ryujinx
+
+fn ryujinx(game: &GameEntry, roots: &BTreeMap<String, PathBuf>) -> Option<Reading> {
+    let title = crate::games::switch_title(&game.saves)?;
+    let id = format!("{title:016x}");
+    let file = roots.get("emu")?.join("games").join(&id).join("gui").join("metadata.json");
+    let (secs, last_played) = ryujinx_metadata(&std::fs::read(file).ok()?)?;
+    Some(Reading { source: "ryujinx".into(), account: String::new(), title: id, secs, last_played, only: None })
+}
+
+/// Seconds played and when last, from Ryujinx's `metadata.json` of a game.
+fn ryujinx_metadata(bytes: &[u8]) -> Option<(u64, Option<DateTime<Utc>>)> {
+    let v: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+    let span = v.get("timespan_played").and_then(|s| s.as_str()).and_then(timespan).unwrap_or(0);
+    // What builds before the time span wrote; they move it over when they start.
+    let old = v.get("time_played").and_then(|s| s.as_f64()).filter(|s| s.is_finite() && *s > 0.0).map(|s| s as u64).unwrap_or(0);
+    let last = v.get("last_played_utc").and_then(|s| s.as_str()).and_then(|s| DateTime::parse_from_rfc3339(s).ok()).map(|t| t.with_timezone(&Utc));
+    Some((span.max(old), last))
+}
+
+/// Whole seconds of a .NET time span, `[-][d.]hh:mm:ss[.fffffff]`.
+fn timespan(s: &str) -> Option<u64> {
+    let s = s.trim();
+    if s.starts_with('-') {
+        return Some(0);
+    }
+    let mut parts = s.split(':');
+    let (head, m, sec) = (parts.next()?, parts.next()?, parts.next()?);
+    if parts.next().is_some() {
+        return None;
+    }
+    let (d, h) = match head.split_once('.') {
+        Some((d, h)) => (d.parse::<u64>().ok()?, h.parse::<u64>().ok()?),
+        None => (0, head.parse::<u64>().ok()?),
+    };
+    let m: u64 = m.parse().ok()?;
+    let sec: u64 = sec.split('.').next()?.parse().ok()?;
+    Some(((d * 24 + h) * 60 + m) * 60 + sec)
+}
+
+// ---------------------------------------------------------------------------
+// Cemu
+
+fn cemu(game: &GameEntry, roots: &BTreeMap<String, PathBuf>) -> Option<Reading> {
+    let settings = crate::emulators::cemu_settings(roots).and_then(|f| std::fs::read(f).ok()).map(|b| String::from_utf8_lossy(&b).into_owned());
+    let cache = settings.as_deref().map(cemu_game_cache).unwrap_or_default();
+    let title = wiiu_title(&game.saves).or_else(|| {
+        // The game file the shortcut starts, as Cemu's game list has it.
+        let file = game.args.split('"').nth(1)?.trim().to_lowercase().replace('/', "\\");
+        cache.iter().find(|e| e.path.to_lowercase().replace('/', "\\") == file).map(|e| e.title)
+    })?;
+    let legacy = cache.iter().find(|e| e.title == title);
+    let stats =
+        roots.get("mlc").and_then(|m| std::fs::read(m.join("usr/save/system/pdm/80000001/PlayStats.dat")).ok()).and_then(|b| cemu_play_stats(&b, title));
+    if legacy.is_none() && stats.is_none() {
+        return None;
+    }
+    let secs = legacy.map_or(0, |e| e.secs) + stats.map_or(0, |s| s.0 * 60);
+    let last_played = legacy.and_then(|e| e.last).max(stats.and_then(|s| s.1));
+    Some(Reading { source: "cemu".into(), account: String::new(), title: format!("{title:016x}"), secs, last_played, only: None })
+}
+
+/// The Wii U title id of saves in `{mlc}/usr/save/<high>/<low>/…`.
+fn wiiu_title(saves: &[String]) -> Option<u64> {
+    saves.iter().find_map(|s| {
+        let s = s.to_lowercase().replace('\\', "/");
+        let rest = &s[s.find("/usr/save/")? + "/usr/save/".len()..];
+        let mut parts = rest.split('/');
+        let (high, low) = (parts.next()?, parts.next()?);
+        let hex = |p: &str| p.len() == 8 && p.chars().all(|c| c.is_ascii_hexdigit());
+        (hex(high) && hex(low)).then(|| u64::from_str_radix(&format!("{high}{low}"), 16).ok()).flatten()
+    })
+}
+
+struct CemuEntry {
+    title: u64,
+    path: String,
+    /// What Cemu 1 counted (seconds).
+    secs: u64,
+    last: Option<DateTime<Utc>>,
+}
+
+/// The `<GameCache>` of Cemu's `settings.xml`.
+fn cemu_game_cache(text: &str) -> Vec<CemuEntry> {
+    let (Some(s), Some(e)) = (text.find("<GameCache>"), text.find("</GameCache>")) else { return Vec::new() };
+    if e <= s {
+        return Vec::new();
+    }
+    let num = |block: &str, tag: &str| crate::emugames::xml_text(block, tag).and_then(|v| v.parse::<u64>().ok());
+    text[s..e]
+        .split("<Entry>")
+        .skip(1)
+        .filter_map(|block| {
+            Some(CemuEntry {
+                title: num(block, "title_id")?,
+                path: crate::emugames::xml_text(block, "path").unwrap_or_default(),
+                secs: num(block, "time_played").unwrap_or(0),
+                last: num(block, "last_played").and_then(|t| unix(t as i64)),
+            })
+        })
+        .collect()
+}
+
+/// Minutes played and the day last played of `title` in Cemu 2's
+/// `PlayStats.dat`: a big-endian entry count, then entries of 0x14 bytes
+/// (title id high and low, minutes played, times launched, first and last
+/// day as days since 2000-01-01).
+fn cemu_play_stats(bytes: &[u8], title: u64) -> Option<(u64, Option<DateTime<Utc>>)> {
+    let be32 = |b: &[u8]| u32::from_be_bytes([b[0], b[1], b[2], b[3]]);
+    let count = be32(bytes.get(..4)?) as usize;
+    bytes.get(4..)?.as_chunks::<0x14>().0.iter().take(count).find_map(|e| {
+        let id = ((be32(&e[0..4]) as u64) << 32) | be32(&e[4..8]) as u64;
+        (id == title).then(|| {
+            let day = u16::from_be_bytes([e[0x10], e[0x11]]);
+            let last = NaiveDate::from_ymd_opt(2000, 1, 1)
+                .and_then(|d| d.checked_add_days(chrono::Days::new(day as u64)))
+                .and_then(|d| d.and_hms_opt(0, 0, 0))
+                .map(|t| t.and_utc())
+                .filter(|_| day > 0);
+            (be32(&e[8..12]) as u64, last)
+        })
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{SteamLink, StoreLink};
+
+    #[test]
+    fn time_spans() {
+        assert_eq!(timespan("03:44:38.1156313"), Some(3 * 3600 + 44 * 60 + 38));
+        assert_eq!(timespan("00:00:00"), Some(0));
+        assert_eq!(timespan("2.01:00:05"), Some(2 * 86400 + 3600 + 5));
+        assert_eq!(timespan("-00:01:00"), Some(0));
+        assert_eq!(timespan("nonsense"), None);
+    }
+
+    #[test]
+    fn ryujinx_metadata_old_and_new() {
+        // As Ryujinx writes it now (the shape of a real file on this PC).
+        let now = br#"{ "title": "MONSTER HUNTER GENERATIONS ULTIMATE", "favorite": false, "timespan_played": "03:44:38.1156313", "last_played_utc": "2026-09-29T17:40:49.1743076Z" }"#;
+        let (secs, last) = ryujinx_metadata(now).unwrap();
+        assert_eq!(secs, 13478);
+        assert_eq!(last.unwrap().to_rfc3339(), "2026-09-29T17:40:49.174307600+00:00");
+        // Never played.
+        assert_eq!(ryujinx_metadata(br#"{ "title": null, "timespan_played": "00:00:00", "last_played_utc": null }"#), Some((0, None)));
+        // Builds before the time span: seconds, and a local time we don't use.
+        let old = br#"{ "title": "x", "favorite": false, "time_played": 7260.5, "last_played": "2023-05-01 20:00:00" }"#;
+        assert_eq!(ryujinx_metadata(old), Some((7260, None)));
+        assert_eq!(ryujinx_metadata(b"not json"), None);
+    }
+
+    const SETTINGS: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<content>
+    <mlc_path>C:\Emu\MLC</mlc_path>
+    <GameCache>
+        <Entry>
+            <title_id>1407375153861376</title_id>
+            <name>The Legend of Zelda - Breath of the Wild</name>
+            <custom_name></custom_name>
+            <path>C:\Games\Zelda\code\U-King.rpx</path>
+            <time_played>600</time_played>
+            <last_played>1790709127</last_played>
+            <favorite>false</favorite>
+        </Entry>
+        <Entry>
+            <title_id>1407375153523456</title_id>
+            <name>Other</name>
+            <path>C:\Games\Other\code\Other.rpx</path>
+        </Entry>
+    </GameCache>
+</content>"#;
+
+    fn play_stats(entries: &[(u64, u32, u16)]) -> Vec<u8> {
+        let mut b = (entries.len() as u32).to_be_bytes().to_vec();
+        for (id, minutes, day) in entries {
+            b.extend(((id >> 32) as u32).to_be_bytes());
+            b.extend((*id as u32).to_be_bytes());
+            b.extend(minutes.to_be_bytes());
+            b.extend(3u16.to_be_bytes());
+            b.extend(9000u16.to_be_bytes());
+            b.extend(day.to_be_bytes());
+            b.extend(0u16.to_be_bytes());
+        }
+        // The rest of the fixed table is empty.
+        b.extend(vec![0u8; 0x14 * 4]);
+        b
+    }
+
+    #[test]
+    fn cemu_counts() {
+        let cache = cemu_game_cache(SETTINGS);
+        assert_eq!(cache.len(), 2);
+        assert_eq!((cache[0].title, cache[0].secs), (0x0005_0000_101C_9300, 600));
+        assert_eq!(cache[0].last.unwrap().timestamp(), 1790709127);
+        assert_eq!((cache[1].secs, cache[1].last), (0, None));
+        let stats = play_stats(&[(0x0005_0000_1010_0000, 5, 9000), (0x0005_0000_101C_9300, 125, 9800)]);
+        let (minutes, last) = cemu_play_stats(&stats, 0x0005_0000_101C_9300).unwrap();
+        assert_eq!(minutes, 125);
+        assert_eq!(last.unwrap().date_naive(), NaiveDate::from_ymd_opt(2026, 10, 31).unwrap());
+        assert_eq!(cemu_play_stats(&stats, 1), None);
+        assert_eq!(cemu_play_stats(&[0, 0], 1), None);
+        assert_eq!(wiiu_title(&["{mlc}/usr/save/00050000/101c9300/**".into()]), Some(0x0005_0000_101C_9300));
+        assert_eq!(wiiu_title(&["{emu}/saves/**".into()]), None);
+    }
+
+    #[test]
+    fn reads_an_emulator_and_steam_from_their_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        // Cemu, portable: settings next to the program, MLC where they say.
+        let cemu_dir = tmp.path().join("Cemu");
+        let mlc = tmp.path().join("MLC");
+        std::fs::create_dir_all(&cemu_dir).unwrap();
+        std::fs::create_dir_all(mlc.join("usr/save/system/pdm/80000001")).unwrap();
+        std::fs::write(cemu_dir.join("settings.xml"), SETTINGS.replace(r"C:\Emu\MLC", &mlc.display().to_string())).unwrap();
+        std::fs::write(mlc.join("usr/save/system/pdm/80000001/PlayStats.dat"), play_stats(&[(0x0005_0000_101C_9300, 60, 9800)])).unwrap();
+        // Steam with one account: a shortcut and a game Steam installed.
+        let root = tmp.path().join("Steam");
+        std::fs::create_dir_all(root.join("userdata/42/config")).unwrap();
+        let localconfig = r#""UserLocalConfigStore" { "Software" { "Valve" { "Steam" { "apps" {
+            "-1795441852" { "Playtime2wks" "1" "Playtime" "1" }
+            "813230" { "LastPlayed" "1777543494" "Playtime" "71" "cloud" { "last_sync_state" "synchronized" } }
+            "2524850" { "cloud" { "last_sync_state" "synchronized" } }
+        } } } } }"#;
+        std::fs::write(root.join("userdata/42/config/localconfig.vdf"), localconfig).unwrap();
+        let mut cfg = AppConfig::default();
+        cfg.steam.root = Some(root);
+
+        let botw = GameEntry {
+            key: "botw".into(),
+            adapter: Some("cemu".into()),
+            exe: Some(cemu_dir.join("Cemu.exe")),
+            saves: vec!["{mlc}/usr/save/00050000/101c9300/**".into()],
+            steam: Some(SteamLink { account: "42".into(), appid: 2499525444, enabled: true, original: None, created: false }),
+            ..Default::default()
+        };
+        let mut cache = Cache::default();
+        let r = read(&cfg, &botw, &mut cache);
+        assert_eq!(r.len(), 2);
+        assert_eq!((r[0].source.as_str(), r[0].account.as_str(), r[0].title.as_str(), r[0].secs), ("cemu", "", "00050000101c9300", 600 + 3600));
+        assert_eq!((r[1].source.as_str(), r[1].title.as_str(), r[1].secs, r[1].only), (STEAM, "2499525444", 60, Some(Via::Steam)));
+
+        // Found by the game file when the saves don't say the title.
+        let by_file = GameEntry { saves: vec![], args: r#"-g "C:\Games\Zelda\code\U-King.rpx""#.into(), steam: None, ..botw.clone() };
+        assert_eq!(read(&cfg, &by_file, &mut cache)[0].secs, 4200);
+
+        let store = |appid| GameEntry {
+            key: "animal-well".into(),
+            store: Some(StoreLink { account: "42".into(), appid, mode: Default::default(), wrapper: false, original_options: None }),
+            ..Default::default()
+        };
+        let r = read(&cfg, &store(813230), &mut cache);
+        assert_eq!((r[0].account.as_str(), r[0].title.as_str(), r[0].secs, r[0].only), ("42", "813230", 71 * 60, None));
+        assert_eq!(r[0].last_played.unwrap().timestamp(), 1777543494);
+        // Steam knows the game but counted nothing for this account.
+        assert_eq!(read(&cfg, &store(2524850), &mut cache)[0].secs, 0);
+        // A game with nothing to read.
+        assert!(read(&cfg, &GameEntry { key: "x".into(), ..Default::default() }, &mut cache).is_empty());
+    }
+
+    #[test]
+    fn ryujinx_from_its_data_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let exe_dir = tmp.path().join("publish");
+        let meta = exe_dir.join("portable/games/0100770008dd8000/gui");
+        std::fs::create_dir_all(&meta).unwrap();
+        std::fs::write(meta.join("metadata.json"), r#"{ "timespan_played": "1.00:00:10", "last_played_utc": null }"#).unwrap();
+        let g = GameEntry {
+            key: "mhgu".into(),
+            adapter: Some("ryujinx".into()),
+            exe: Some(exe_dir.join("Ryujinx.exe")),
+            saves: vec!["{nxsave-0100770008dd8000}/**".into(), "{nxdevice-0100770008dd8000}/**".into()],
+            ..Default::default()
+        };
+        let r = read(&AppConfig::default(), &g, &mut Cache::default());
+        assert_eq!(
+            r,
+            vec![Reading { source: "ryujinx".into(), account: String::new(), title: "0100770008dd8000".into(), secs: 86410, last_played: None, only: None }]
+        );
+    }
+
+    #[test]
+    fn names_and_ranks() {
+        assert_eq!(name(STEAM), "Steam");
+        assert_eq!(name("ryujinx"), "Ryujinx");
+        assert_eq!(name("cemu"), "Cemu");
+        assert!(rank("cemu") > rank(STEAM));
+    }
+}

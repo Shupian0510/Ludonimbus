@@ -6,9 +6,9 @@ use anyhow::{anyhow, bail, Result};
 use ludonimbus_core::discover::{self, Found};
 use ludonimbus_core::savefind::{self, Candidate, TitleMatch};
 use ludonimbus_core::steamgriddb::{self as sgdb, SgdbGame, SgdbImage};
-use ludonimbus_core::{config, games, localart, logos, steam, steamart, util};
+use ludonimbus_core::{config, games, localart, logos, steam, steamart, steamlibcache, stores, util, xbox};
 use serde::Serialize;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use ts_rs::TS;
@@ -33,7 +33,53 @@ fn offer_found(mut found: Vec<Found>) -> Vec<Found> {
     for f in found.iter_mut().filter(|f| f.emulator.is_some()) {
         f.logo = f.exe.as_deref().and_then(|e| logos::of_exe(Path::new(e))).and_then(|p| crate::art::logo_url(&p));
     }
+    // A platform's games: its program's icon, and each game's own (the one
+    // Steam keeps of a Steam game, else its program's).
+    let steam_root = config::load().ok().and_then(|c| steam::root(&c));
+    let mut logo_of: HashMap<String, Option<String>> = HashMap::new();
+    for f in found.iter_mut() {
+        let Some(platform) = f.platform.clone() else { continue };
+        if f.emulator.is_none() && !f.not_installed {
+            f.logo = logo_of.entry(platform.clone()).or_insert_with(|| stores::logo(&platform).and_then(|p| crate::art::logo_url(&p))).clone();
+        }
+        let steam_id = (platform == "steam").then(|| f.platform_id.as_deref().and_then(|i| i.parse::<u32>().ok())).flatten();
+        f.icon = match (steam_id, &steam_root) {
+            (Some(id), Some(root)) => crate::art::steamlib(root, id, steamlibcache::Kind::Icon),
+            _ => None,
+        };
+        if f.icon.is_none() && !f.not_installed && f.source != "ludusavi" {
+            // An Xbox app game: its package's logo (its programs are protected).
+            let image = if f.source == "xbox" {
+                f.install.as_deref().and_then(|c| discover::xbox_logo(Path::new(c))).and_then(|p| logos::of_png(&p))
+            } else {
+                f.exe.as_deref().filter(|e| !xbox::is_launch_helper(Path::new(e))).and_then(|e| logos::of_exe(Path::new(e)))
+            };
+            f.icon = image.and_then(|p| crate::art::logo_url(&p));
+        }
+    }
     found
+}
+
+/// A game platform as "Add game" shows it: its name, and its program's icon
+/// when the program is on this device.
+#[derive(Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PlatformView {
+    key: String,
+    name: String,
+    logo: Option<String>,
+}
+
+/// The game platforms, in the order "Add game" lists them.
+#[tauri::command]
+pub async fn platforms() -> CmdResult<Vec<PlatformView>> {
+    blocking(|| {
+        Ok(stores::PLATFORMS
+            .iter()
+            .map(|p| PlatformView { key: p.to_string(), name: stores::name(p).to_string(), logo: stores::logo(p).and_then(|f| crate::art::logo_url(&f)) })
+            .collect())
+    })
+    .await
 }
 
 /// The emulators on this device that keep saves by game, with their icons.

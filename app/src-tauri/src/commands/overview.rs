@@ -72,7 +72,8 @@ pub struct GameView {
     /// in the game's state, `saves::cache_check`).
     #[ts(as = "Option<sync::StatusReport>")]
     last_check: Option<serde_json::Value>,
-    /// Playtime over all devices (from local data; refreshed by every sync).
+    /// The game's playtime over all its versions and devices (from local
+    /// data; refreshed by every sync): the same for each of its versions.
     playtime: PlaytimeView,
     /// Emulator / recomp / PC game…, for the library's badges and groups.
     source: games::Source,
@@ -120,7 +121,14 @@ pub struct ReplacedView {
     at: chrono::DateTime<chrono::Utc>,
 }
 
-fn game_view(cfg: &AppConfig, g: &GameEntry, procs: &[String], families: &HashMap<String, String>, shelves: &BTreeMap<String, Vec<String>>) -> GameView {
+fn game_view(
+    cfg: &AppConfig,
+    g: &GameEntry,
+    procs: &[String],
+    families: &HashMap<String, String>,
+    playtimes: &Playtimes,
+    shelves: &BTreeMap<String, Vec<String>>,
+) -> GameView {
     let adapter = g.adapter.as_deref().and_then(adapters::find);
     let eff = spec::effective(g);
     let st = state::game(&g.key);
@@ -170,7 +178,7 @@ fn game_view(cfg: &AppConfig, g: &GameEntry, procs: &[String], families: &HashMa
         last_error: st.last_error,
         pending: st.pending.len(),
         last_check: st.last_check,
-        playtime: playtime_view(cfg, playtime::summary(cfg, &g.key)),
+        playtime: playtimes.of(&g.key),
         source: games::Source { logo: logos::for_game(g, adapter).and_then(|f| art::logo_url(&f)), ..games::source(g) },
         family: families.get(&g.key).cloned().unwrap_or_else(|| g.key.clone()),
         shelves: ludonimbus_core::shelf::of(cfg, shelves, &g.key),
@@ -203,7 +211,7 @@ pub struct CloudOnlyView {
     source: games::Source,
     /// Artwork downloaded from the cloud (see `artsync`).
     art: ArtView,
-    /// From this PC's copy of the other devices' playtime.
+    /// The game's playtime, from this PC's copy of the other devices'.
     playtime: PlaytimeView,
     family: String,
     link: Option<String>,
@@ -216,6 +224,7 @@ pub(crate) fn cloud_only_views(
     cfg: &AppConfig,
     cloud: &[CloudGame],
     families: &HashMap<String, String>,
+    playtimes: &Playtimes,
     shelves: &BTreeMap<String, Vec<String>>,
 ) -> Vec<CloudOnlyView> {
     cloud
@@ -235,7 +244,7 @@ pub(crate) fn cloud_only_views(
                 saves: c.saves.clone(),
                 source: games::Source { logo: logos::for_game(&g, adapter).and_then(|f| art::logo_url(&f)), ..games::source(&g) },
                 art: ArtView { cover: pick("cover"), wide: pick("wide"), hero: pick("hero"), logo: pick("logo"), icon: pick("icon") },
-                playtime: playtime_view(cfg, playtime::summary(cfg, &c.key)),
+                playtime: playtimes.of(&c.key),
                 family: families.get(&c.key).cloned().unwrap_or_else(|| c.key.clone()),
                 link: c.game.clone(),
                 shelves: ludonimbus_core::shelf::of(cfg, shelves, &c.key),
@@ -296,6 +305,7 @@ pub async fn get_overview() -> CmdResult<Overview> {
         let procs = process::process_names();
         let cached = savelib::cached(&cfg);
         let families = savelib::index(&cfg, &cached.games);
+        let playtimes = Playtimes::new(&cfg, &families);
         Ok(Overview {
             device_id: cfg.device.id.clone(),
             device_name: cfg.device.name.clone(),
@@ -304,8 +314,8 @@ pub async fn get_overview() -> CmdResult<Overview> {
             steam_found: steam::root(&cfg).is_some(),
             steam_running: procs.iter().any(|p| p == steam::PROCESS),
             // An entry for Ludonimbus itself (added before scans left it out) stays hidden.
-            games: cfg.games.iter().filter(|g| !games::is_ludonimbus(g)).map(|g| game_view(&cfg, g, &procs, &families, &cached.tags)).collect(),
-            cloud_only: cloud_only_views(&cfg, &cached.games, &families, &cached.tags),
+            games: cfg.games.iter().filter(|g| !games::is_ludonimbus(g)).map(|g| game_view(&cfg, g, &procs, &families, &playtimes, &cached.tags)).collect(),
+            cloud_only: cloud_only_views(&cfg, &cached.games, &families, &playtimes, &cached.tags),
             cloud_fetched_at: cached.fetched_at,
             paused: pause::get(),
         })
@@ -357,23 +367,43 @@ fn platform_mark(cfg: &config::AppConfig, platform: &str) -> PlatformMark {
     PlatformMark { label, logo }
 }
 
-/// A game's playtime as the app shows it: the summary, and what each
-/// platform it was played on is called.
+/// A game's playtime as the app shows it: over all its versions and
+/// devices, and where it comes from.
 #[derive(Serialize, Clone, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(rename = "PlaytimeSummary")]
 pub struct PlaytimeView {
     #[serde(flatten)]
     summary: playtime::Summary,
-    /// Platform ([`playtime::PlatformTotal::platform`]) → its name.
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    #[ts(as = "Option<_>", optional)]
-    platform_names: BTreeMap<String, String>,
 }
 
-pub(crate) fn playtime_view(cfg: &config::AppConfig, summary: playtime::Summary) -> PlaytimeView {
-    let platform_names = summary.platforms.iter().map(|p| (p.platform.clone(), platform_mark(cfg, &p.platform).label)).collect();
-    PlaytimeView { summary, platform_names }
+pub(crate) fn playtime_view(summary: playtime::Summary) -> PlaytimeView {
+    PlaytimeView { summary }
+}
+
+/// Each game's playtime, worked out once per game (the library's family of
+/// keys): every version of a game shows the same total.
+pub(crate) struct Playtimes {
+    by_family: HashMap<String, PlaytimeView>,
+    families: HashMap<String, String>,
+}
+
+impl Playtimes {
+    pub(crate) fn new(cfg: &AppConfig, families: &HashMap<String, String>) -> Playtimes {
+        let games = playtime::Games::new(families.clone());
+        let mut by_family = HashMap::new();
+        for (key, family) in families {
+            if !by_family.contains_key(family) {
+                by_family.insert(family.clone(), playtime_view(games.summary(cfg, key)));
+            }
+        }
+        Playtimes { by_family, families: families.clone() }
+    }
+
+    pub(crate) fn of(&self, key: &str) -> PlaytimeView {
+        let family = self.families.get(key).map(String::as_str).unwrap_or(key);
+        self.by_family.get(family).cloned().unwrap_or_else(|| playtime_view(playtime::Summary::default()))
+    }
 }
 
 pub(crate) fn platform_marks<'a>(cfg: &config::AppConfig, platforms: impl IntoIterator<Item = &'a str>) -> BTreeMap<String, PlatformMark> {

@@ -2,8 +2,8 @@
 // versions and playtime from the cloud, adding it here, installing it from
 // a backup of the game itself, and applying its saves to another version.
 import { useEffect, useState } from "react";
-import { api, CloudGameInfo, CloudOnlyView, errorText, Overview, playtimePlatforms, ShortcutView } from "../api";
-import { bytes, duration } from "../format";
+import { api, CloudGameInfo, CloudOnlyView, errorText, Overview, ShortcutView } from "../api";
+import { bytes, duration, playtimeSources, playtimeTip } from "../format";
 import { msg, useT } from "../i18n";
 import { AccountPicker, useAccounts } from "./AddGame";
 import { VersionBar } from "./SaveLibrary";
@@ -54,6 +54,7 @@ export function CloudGameDetail({
   const playtime = info?.playtime ?? game.playtime;
   const shelves = useShelves(overview, game.key, onChanged);
   const played = playtime.devices.filter((d) => d.secs > 0);
+  const sources = playtimeSources(playtime);
   return (
     <div className="detail">
       <div className={`hero${hero ? "" : game.art.cover ? " hero-plain" : " hero-none"}`} style={!hero && game.art.cover ? { backgroundImage: `url(${game.art.cover})` } : undefined}>
@@ -75,7 +76,7 @@ export function CloudGameDetail({
         <div className="actionbar-status">
           {shelves.marks}
           {playtime.totalSecs > 0 && (
-            <Stat icon="clock" title={t.game.playtimeTitle}>
+            <Stat icon="clock" title={playtimeTip(playtime)}>
               {duration(playtime.totalSecs)}
             </Stat>
           )}
@@ -111,15 +112,16 @@ export function CloudGameDetail({
 
         <VersionBar overview={overview} current={game.key} onOpen={onOpen} onChanged={onChanged} />
 
-        {played.length > 0 && (
+        {(played.length > 0 || sources.length > 0) && (
           <section className="panel">
             <div className="panel-head">
               <Icon name="clock" />
               <h3>{s.playedOn}</h3>
+              <Hint text={s.playedOnHint} />
             </div>
-            <Bars rows={played.map((d) => ({ key: d.device, label: <DeviceChip name={d.deviceName} here={d.thisDevice} />, value: d.secs }))} format={duration} />
-            {playtimePlatforms(playtime).length > 0 && (
-              <Bars rows={playtimePlatforms(playtime).map(([name, secs]) => ({ key: name, label: <span className="pmark">{name}</span>, value: secs }))} format={duration} />
+            {sources.length > 0 && <Bars rows={sources.map(([name, secs]) => ({ key: name, label: <span className="pmark">{name}</span>, value: secs }))} format={duration} />}
+            {played.length > 0 && (
+              <Bars rows={played.map((d) => ({ key: d.device, label: <DeviceChip name={d.deviceName} here={d.thisDevice} />, value: d.secs }))} format={duration} />
             )}
           </section>
         )}

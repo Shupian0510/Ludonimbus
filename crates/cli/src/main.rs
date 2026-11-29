@@ -648,6 +648,11 @@ fn run(cli: Cli) -> Result<()> {
                 let rule =
                     f.adapter_name.clone().or_else(|| f.ludusavi_title.as_ref().map(|t| format!("Ludusavi: {t}"))).unwrap_or_else(|| "需要指定存档".into());
                 let mut flags = Vec::new();
+                if let Some(p) = &f.platform {
+                    flags.push(format!("{}{}", ludonimbus_core::stores::name(p), if f.not_installed { "（没装）" } else { "" }));
+                } else if f.not_installed {
+                    flags.push("没装".to_string());
+                }
                 if f.steam_cloud {
                     flags.push("Steam 云存档".to_string());
                 }

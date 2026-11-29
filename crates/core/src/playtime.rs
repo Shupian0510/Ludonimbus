@@ -1,30 +1,47 @@
-//! Playtime: every install of a game records its own play sessions and
-//! uploads them to `games/<folder>/playtime/<device-id>.json`, in the
-//! game's folder [`gamedata`] says (`<device-id>~<key>.json` for an install
-//! that joined a game recorded under another key). A game's total is the sum
-//! over its installs, read from every folder of the game.
+//! Playtime (docs/plan-playtime.md). Every install of a game keeps one file,
+//! `games/<folder>/playtime/<device-id>.json`, in the game's folder
+//! [`gamedata`] says (`<device-id>~<key>.json` for an install that joined a
+//! game recorded under another key). It holds two kinds of time:
 //!
-//! - The Steam wrapper records the time from game start to exit; the tray
-//!   watcher records games started outside it.
-//! - A session says where it was played: the platform, as save manifests
-//!   name it, and the save line the game followed on this device. Sessions
-//!   recorded before that have neither and stay as they are.
-//! - The first time a device keeps playtime for a game linked to a Steam
-//!   shortcut, the minutes Steam already counted (`localconfig.vdf`) are
-//!   imported once as that device's baseline. After that Steam's own counter
-//!   is ignored, so nothing is counted twice.
-//! - Other installs' files are cached under `playtime/remote/` by change
-//!   tag, so totals show offline and unchanged files are not downloaded
-//!   again.
+//! - **Sessions** Ludonimbus saw: the Steam wrapper records the time from
+//!   game start to exit, the tray watcher games started outside it. A
+//!   session says where it was played (the platform, as save manifests name
+//!   it) and the save line it followed; sessions from before have neither.
+//! - **Clocks**: what the game's platform or emulator counts itself
+//!   ([`crate::playclock`]: Steam, Ryujinx, Cemu), as last read on that
+//!   device. They include the time played before Ludonimbus was there.
+//!
+//! **A game's total** is over all its versions (the library's family of
+//! keys, [`Games`]) and every install of them this device knows of:
+//!
+//! - Each clock counts once. A clock kept for an account (Steam) is the same
+//!   clock on every device: the reports of all devices are one, never added
+//!   up. A clock a device keeps for itself (an emulator) is that device's.
+//! - Of one report, `value + the sessions it covers that started after it
+//!   was read`: the platform hadn't counted those yet (Steam writes its file
+//!   when it exits). Of several reports, the largest; and never less than
+//!   the sessions it covers. Counts only grow, so the largest is the newest.
+//! - A session counts once: under the clock of its install that counts it
+//!   too (an emulator's counts everything it ran, a shortcut's only what
+//!   started from Steam), else as Ludonimbus's own time.
+//! - Nothing comes from saves, their times or the playtime a version of the
+//!   saves carries (that is only shown, [`crate::cloud::v2::PLAYTIME`]).
+//!
+//! The minutes 0.6 imported once from Steam for a shortcut (`steamBaseline`)
+//! are read as a report of that shortcut's Steam clock at the time of the
+//! import. Other installs' files are cached under `playtime/remote/` by
+//! change tag, so totals show offline and unchanged files are not
+//! downloaded again.
 
 use crate::cloud::gamedata::{self, Folders};
 use crate::cloud::store::{join, Store};
 use crate::config::{AppConfig, GameEntry};
-use crate::{paths, steam, util, vdf};
+use crate::playclock::{self, Reading, STEAM};
+use crate::{paths, savelib, util};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use ts_rs::TS;
 
@@ -33,6 +50,9 @@ const MIN_SESSION_SECS: i64 = 10;
 
 /// The folder of a game's playtime files.
 const KIND: &str = "playtime";
+
+/// Where [`Summary::sources`] puts the sessions no clock counts.
+pub const TRACKED: &str = "ludonimbus";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -59,6 +79,8 @@ pub struct Session {
     pub line: Option<String>,
 }
 
+/// Minutes 0.6 imported from Steam once, for a shortcut: what Steam had
+/// counted before Ludonimbus kept time. Only read now.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SteamBaseline {
@@ -68,7 +90,47 @@ pub struct SteamBaseline {
     pub imported_at: DateTime<Utc>,
 }
 
-/// One device's playtime for one game (the file it owns in the cloud).
+/// A count the game's platform or emulator keeps itself, as this device
+/// last read it ([`crate::playclock`]).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Clock {
+    /// Who counts: `steam`, an emulator rule (`ryujinx`, `cemu`).
+    pub source: String,
+    /// The account it is kept for on every device (Steam's account folder).
+    /// Empty: the device keeps it for itself.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub account: String,
+    /// The game on that platform: Steam app id, console title id.
+    pub title: String,
+    pub secs: u64,
+    /// When this value was first read. The platform had not counted the
+    /// sessions that started after it yet.
+    pub at: DateTime<Utc>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_played: Option<DateTime<Utc>>,
+    /// It counts only the sessions started from Steam (a shortcut's count).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only: Option<Via>,
+}
+
+impl Clock {
+    fn of(r: Reading, at: DateTime<Utc>) -> Clock {
+        Clock { source: r.source, account: r.account, title: r.title, secs: r.secs, at, last_played: r.last_played, only: r.only }
+    }
+
+    fn same(&self, source: &str, account: &str, title: &str) -> bool {
+        (self.source.as_str(), self.account.as_str(), self.title.as_str()) == (source, account, title)
+    }
+
+    fn counts(&self, s: &Session) -> bool {
+        self.only.is_none_or(|v| v == s.via)
+    }
+}
+
+/// One install's playtime of one game (the file it owns in the cloud).
+/// Builds that don't know a field skip it; one that rewrites this file
+/// (only the same install does) drops it, and the next read brings it back.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceLog {
@@ -79,6 +141,8 @@ pub struct DeviceLog {
     pub steam_baseline: Option<SteamBaseline>,
     #[serde(default)]
     pub sessions: Vec<Session>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub clocks: Vec<Clock>,
     pub updated_at: DateTime<Utc>,
 }
 
@@ -90,20 +154,23 @@ impl DeviceLog {
             device_name: cfg.device.name.clone(),
             steam_baseline: None,
             sessions: Vec::new(),
+            clocks: Vec::new(),
             updated_at: Utc::now(),
         }
     }
 
-    pub fn total_secs(&self) -> u64 {
-        self.steam_baseline.as_ref().map_or(0, |b| b.minutes * 60) + self.sessions.iter().map(|s| s.secs).sum::<u64>()
+    /// Anything worth a file in the cloud.
+    pub fn has_time(&self) -> bool {
+        self.steam_baseline.is_some() || !self.sessions.is_empty() || self.clocks.iter().any(|c| c.secs > 0)
     }
 
     pub fn last_played(&self) -> Option<DateTime<Utc>> {
-        self.sessions.iter().map(|s| s.end).max()
+        self.sessions.iter().map(|s| s.end).chain(self.clocks.iter().filter_map(|c| c.last_played)).max()
     }
 
-    /// Add sessions from another copy of this device's log (e.g. the cloud
-    /// copy after the local file was lost), keeping each start time once.
+    /// Add what another copy of this install's log has (e.g. the cloud copy
+    /// after the local file was lost): each session start once, each clock
+    /// with the larger count.
     fn merge(&mut self, other: &DeviceLog) -> bool {
         let mut changed = false;
         if self.steam_baseline.is_none() && other.steam_baseline.is_some() {
@@ -119,6 +186,62 @@ impl DeviceLog {
         if changed {
             self.sessions.sort_by_key(|s| s.start);
         }
+        for c in &other.clocks {
+            match self.clocks.iter_mut().find(|x| x.same(&c.source, &c.account, &c.title)) {
+                Some(x) if x.secs < c.secs => {
+                    *x = c.clone();
+                    changed = true;
+                }
+                // The same count, seen earlier there.
+                Some(x) if x.secs == c.secs && c.at < x.at => {
+                    x.at = c.at;
+                    changed = true;
+                }
+                Some(_) => {}
+                None => {
+                    self.clocks.push(c.clone());
+                    changed = true;
+                }
+            }
+        }
+        changed
+    }
+
+    /// Bring the counts just read into the log. Only the counts of the most
+    /// telling source stay ([`playclock::rank`]): an emulator's covers what
+    /// a shortcut's counts. A count that can't be read now stays as it was
+    /// last read. Returns whether anything changed.
+    fn take(&mut self, readings: Vec<Reading>, now: DateTime<Utc>) -> bool {
+        let Some(top) = readings.iter().map(|r| playclock::rank(&r.source)).chain(self.clocks.iter().map(|c| playclock::rank(&c.source))).max() else {
+            return false;
+        };
+        let before = self.clocks.len();
+        self.clocks.retain(|c| playclock::rank(&c.source) == top);
+        let mut changed = self.clocks.len() != before;
+        for r in readings.into_iter().filter(|r| playclock::rank(&r.source) == top) {
+            match self.clocks.iter_mut().find(|c| c.same(&r.source, &r.account, &r.title)) {
+                Some(c) => {
+                    if c.secs != r.secs {
+                        (c.secs, c.at) = (r.secs, now);
+                        changed = true;
+                    }
+                    if r.last_played.is_some() && c.last_played != r.last_played {
+                        c.last_played = r.last_played;
+                        changed = true;
+                    }
+                    if c.only != r.only {
+                        c.only = r.only;
+                        changed = true;
+                    }
+                }
+                // Nothing counted, for a game nothing was recorded for: no file for that.
+                None if r.secs == 0 && self.sessions.is_empty() && self.steam_baseline.is_none() => {}
+                None => {
+                    self.clocks.push(Clock::of(r, now));
+                    changed = true;
+                }
+            }
+        }
         changed
     }
 }
@@ -129,22 +252,28 @@ impl DeviceLog {
 pub struct DeviceTotal {
     pub device: String,
     pub device_name: String,
+    /// What is known to be played there: Ludonimbus's sessions, and the
+    /// device's own clocks (emulators). A clock kept for an account (Steam)
+    /// belongs to no device.
     pub secs: u64,
     pub last_played: Option<DateTime<Utc>>,
     pub this_device: bool,
-    /// Minutes imported from Steam (played before Ludonimbus kept time).
-    pub steam_minutes: Option<u64>,
 }
 
+/// Where part of a game's total comes from.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(rename = "PlaytimePlatform")]
-pub struct PlatformTotal {
-    pub platform: String,
+#[ts(rename = "PlaytimeSource")]
+pub struct SourceTotal {
+    /// A platform's own clock (`steam`, `ryujinx`, `cemu`), or `ludonimbus`:
+    /// sessions Ludonimbus recorded that no clock counts.
+    pub source: String,
+    /// The platform's name (`Steam`, `Ryujinx`); empty for `ludonimbus`.
+    pub name: String,
     pub secs: u64,
 }
 
-/// Total playtime of a game over all devices.
+/// Total playtime of a game over all its versions and devices.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(rename = "PlaytimeTotals")]
@@ -152,11 +281,9 @@ pub struct Summary {
     pub total_secs: u64,
     pub last_played: Option<DateTime<Utc>>,
     pub devices: Vec<DeviceTotal>,
-    /// Time per platform ([`Session::platform`]), most first. Sessions from
-    /// before sessions said where they were played, and minutes imported
-    /// from Steam, are only in the total.
+    /// The total by where it comes from, most first: they add up to it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub platforms: Vec<PlatformTotal>,
+    pub sources: Vec<SourceTotal>,
 }
 
 // ---------------------------------------------------------------------------
@@ -226,45 +353,49 @@ fn cached_remotes(key: &str) -> Vec<Remote> {
 }
 
 // ---------------------------------------------------------------------------
-// Steam
+// Recording
 
 /// Minutes Steam counted for a shortcut on this PC (`localconfig.vdf`, where
 /// shortcuts are keyed by their app id as a signed 32-bit number).
 pub fn steam_minutes(root: &Path, account: &str, appid: u32) -> Option<u64> {
-    let file = root.join("userdata").join(account).join("config").join("localconfig.vdf");
-    let text = std::fs::read_to_string(file).ok()?;
-    steam_minutes_in(&text, appid)
+    let text = std::fs::read_to_string(crate::steam::localconfig_path(root, account)).ok()?;
+    playclock::steam_shortcut_minutes(&text, appid)
 }
 
-fn steam_minutes_in(text: &str, appid: u32) -> Option<u64> {
-    let doc = vdf::parse_text(text).ok()?;
-    let apps = doc.get("UserLocalConfigStore")?.get("Software")?.get("Valve")?.get("Steam")?.get("apps")?;
-    let signed = (appid as i32).to_string();
-    let entry = apps.get(&signed).or_else(|| apps.get(&appid.to_string()))?;
-    entry.get("Playtime")?.as_str()?.trim().parse().ok()
-}
-
-/// This device's log, created on first use. Imports Steam's minutes once,
-/// while no session started from Steam was recorded yet (those minutes would
-/// otherwise be counted twice).
-pub fn ensure(cfg: &AppConfig, game: &GameEntry) -> Result<DeviceLog> {
+/// Read the clocks of the game's platform into this install's log, with
+/// what `cache` already parsed. A log is made only when there is time to
+/// keep. Returns the log as it is now.
+pub fn refresh(cfg: &AppConfig, game: &GameEntry, cache: &mut playclock::Cache) -> Result<Option<DeviceLog>> {
     let existing = load_local(&game.key);
+    let readings = playclock::read(cfg, game, cache);
     let mut log = existing.clone().unwrap_or_else(|| DeviceLog::new(cfg));
     log.device = cfg.device.id.clone();
     log.device_name = cfg.device.name.clone();
-    let can_import = log.steam_baseline.is_none() && !log.sessions.iter().any(|s| s.via == Via::Steam);
-    if can_import {
-        if let (Some(link), Some(root)) = (game.steam.as_ref(), steam::root(cfg)) {
-            if let Some(minutes) = steam_minutes(&root, &link.account, link.appid) {
-                log.steam_baseline = Some(SteamBaseline { minutes, account: link.account.clone(), appid: link.appid, imported_at: Utc::now() });
-            }
-        }
+    log.take(readings, Utc::now());
+    if existing.is_none() && !log.has_time() {
+        return Ok(None);
     }
     if existing.as_ref() != Some(&log) {
         log.updated_at = Utc::now();
         save_local(&game.key, &log)?;
     }
-    Ok(log)
+    Ok(Some(log))
+}
+
+/// [`refresh`] every game of this device, each platform's files read once.
+pub fn refresh_all(cfg: &AppConfig, log: impl Fn(String)) {
+    let mut cache = playclock::Cache::default();
+    for g in cfg.games.iter().filter(|g| !crate::games::is_ludonimbus(g)) {
+        if let Err(e) = refresh(cfg, g, &mut cache) {
+            log(format!("{}: playtime: {e:#}", g.key));
+        }
+    }
+}
+
+/// This device's log of the game, with its platform's clocks read now
+/// (before a launch: what they say then is what the game had before it).
+pub fn ensure(cfg: &AppConfig, game: &GameEntry) -> Result<DeviceLog> {
+    Ok(refresh(cfg, game, &mut playclock::Cache::default())?.unwrap_or_else(|| DeviceLog::new(cfg)))
 }
 
 /// Record a finished session. Returns `false` when it was too short to count.
@@ -273,10 +404,12 @@ pub fn record(cfg: &AppConfig, game: &GameEntry, start: DateTime<Utc>, end: Date
     if secs < MIN_SESSION_SECS {
         return Ok(false);
     }
-    let mut log = ensure(cfg, game)?;
+    let mut log = load_local(&game.key).unwrap_or_else(|| DeviceLog::new(cfg));
     if log.sessions.iter().any(|s| s.start == start) {
         return Ok(false);
     }
+    log.device = cfg.device.id.clone();
+    log.device_name = cfg.device.name.clone();
     log.sessions.push(Session {
         start,
         end,
@@ -288,73 +421,219 @@ pub fn record(cfg: &AppConfig, game: &GameEntry, start: DateTime<Utc>, end: Date
     log.sessions.sort_by_key(|s| s.start);
     log.updated_at = Utc::now();
     save_local(&game.key, &log)?;
+    // What the platform counts now: an emulator has the session in already.
+    refresh(cfg, game, &mut playclock::Cache::default())?;
     Ok(true)
 }
 
 // ---------------------------------------------------------------------------
-// Totals and cloud
+// Totals
 
-/// The total of the game `key` from this install's log and the other
-/// installs': the files of one install are merged (it may have written in
-/// two places), installs are added up, then grouped by device.
-fn summarize(own: Option<&DeviceLog>, others: &[Remote], own_id: &str, key: &str) -> Summary {
-    let mut installs: BTreeMap<(&str, &str), DeviceLog> = BTreeMap::new();
-    // This install's own files are in `own` already.
-    for r in others.iter().filter(|r| (r.device.as_str(), r.install.as_str()) != (own_id, key)) {
-        match installs.get_mut(&(r.device.as_str(), r.install.as_str())) {
-            Some(log) => {
-                log.merge(&r.log);
-            }
-            None => {
-                installs.insert((r.device.as_str(), r.install.as_str()), r.log.clone());
-            }
-        }
+/// One install's log, and the device it is on.
+struct Install {
+    device: String,
+    log: DeviceLog,
+}
+
+/// A clock, as all the installs that report it see it.
+#[derive(Default)]
+struct Group<'a> {
+    source: String,
+    /// The device a device's own clock is kept on.
+    device: Option<String>,
+    /// Each report: the count, and when it was read.
+    reports: Vec<(u64, DateTime<Utc>)>,
+    /// The sessions it counts too, with their device.
+    covered: Vec<(&'a str, &'a Session)>,
+    last_played: Option<DateTime<Utc>>,
+}
+
+impl Group<'_> {
+    /// The clock's count now, see the module docs.
+    fn secs(&self) -> u64 {
+        let all: u64 = self.covered.iter().map(|(_, s)| s.secs).sum();
+        let since = |at: DateTime<Utc>| self.covered.iter().filter(|(_, s)| s.start >= at).map(|(_, s)| s.secs).sum::<u64>();
+        self.reports.iter().map(|(v, at)| v + since(*at)).max().unwrap_or(0).max(all)
     }
-    let logs: Vec<(&str, &DeviceLog)> = own.map(|l| (own_id, l)).into_iter().chain(installs.iter().map(|((d, _), l)| (*d, l))).collect();
+}
 
-    let mut devices: Vec<DeviceTotal> = Vec::new();
-    for (device, log) in &logs {
-        let i = match devices.iter().position(|d| d.device == *device) {
-            Some(i) => i,
-            None => {
-                devices.push(DeviceTotal {
-                    device: device.to_string(),
-                    device_name: log.device_name.clone(),
-                    secs: 0,
+/// The total of a game from the logs of all its installs (each install
+/// once), grouped by where the time comes from and by device.
+fn summarize(installs: &[Install], own_id: &str) -> Summary {
+    let mut groups: BTreeMap<(String, String, String), Group> = BTreeMap::new();
+    let mut tracked: Vec<(&str, &Session)> = Vec::new();
+    for i in installs {
+        let mut clocks = i.log.clocks.clone();
+        // What 0.6 imported from Steam: the shortcut's count then. Not when
+        // a clock that counts more than Steam's stands for the install.
+        if let Some(b) = &i.log.steam_baseline {
+            if clocks.iter().all(|c| playclock::rank(&c.source) <= playclock::rank(STEAM)) {
+                clocks.push(Clock {
+                    source: STEAM.into(),
+                    account: b.account.clone(),
+                    title: b.appid.to_string(),
+                    secs: b.minutes * 60,
+                    at: b.imported_at,
                     last_played: None,
-                    this_device: *device == own_id,
-                    steam_minutes: None,
+                    only: Some(Via::Steam),
                 });
-                devices.len() - 1
             }
-        };
-        let d = &mut devices[i];
-        d.secs += log.total_secs();
-        d.last_played = d.last_played.max(log.last_played());
-        if let Some(b) = &log.steam_baseline {
-            d.steam_minutes = Some(d.steam_minutes.unwrap_or(0) + b.minutes);
+        }
+        let ids: Vec<(String, String, String)> = clocks
+            .iter()
+            .map(|c| {
+                let scope = if c.account.is_empty() { format!("@{}", i.device) } else { c.account.clone() };
+                (c.source.clone(), scope, c.title.clone())
+            })
+            .collect();
+        for (c, id) in clocks.iter().zip(&ids) {
+            let g = groups.entry(id.clone()).or_default();
+            g.source = c.source.clone();
+            g.device = c.account.is_empty().then(|| i.device.clone());
+            g.reports.push((c.secs, c.at));
+            g.last_played = g.last_played.max(c.last_played);
+        }
+        for s in &i.log.sessions {
+            match clocks.iter().position(|c| c.counts(s)) {
+                Some(n) => groups.get_mut(&ids[n]).expect("grouped above").covered.push((&i.device, s)),
+                None => tracked.push((&i.device, s)),
+            }
         }
     }
-    devices.retain(|d| d.secs > 0);
+
+    let counted: Vec<(&Group, u64)> = groups.values().map(|g| (g, g.secs())).collect();
+    let tracked_secs: u64 = tracked.iter().map(|(_, s)| s.secs).sum();
+
+    // By source: each platform's clocks, then Ludonimbus's own time.
+    let mut by_source: BTreeMap<&str, u64> = BTreeMap::new();
+    for (g, secs) in &counted {
+        *by_source.entry(&g.source).or_default() += secs;
+    }
+    let mut sources: Vec<SourceTotal> = by_source
+        .into_iter()
+        .filter(|(_, s)| *s > 0)
+        .map(|(source, secs)| SourceTotal { source: source.to_string(), name: playclock::name(source), secs })
+        .collect();
+    if tracked_secs > 0 {
+        sources.push(SourceTotal { source: TRACKED.into(), name: String::new(), secs: tracked_secs });
+    }
+    sources.sort_by(|a, b| b.secs.cmp(&a.secs).then(a.source.cmp(&b.source)));
+
+    // By device: its own clocks, and its sessions that no clock of its own counts.
+    let mut per_device: BTreeMap<String, (u64, Option<DateTime<Utc>>)> = BTreeMap::new();
+    let mut add = |id: &str, secs: u64, last: Option<DateTime<Utc>>| {
+        let d = per_device.entry(id.to_string()).or_default();
+        (d.0, d.1) = (d.0 + secs, d.1.max(last));
+    };
+    for (g, secs) in &counted {
+        match &g.device {
+            Some(id) => add(id, *secs, g.last_played.max(g.covered.iter().map(|(_, s)| s.end).max())),
+            None => g.covered.iter().for_each(|(id, s)| add(id, s.secs, Some(s.end))),
+        }
+    }
+    for (id, s) in &tracked {
+        add(id, s.secs, Some(s.end));
+    }
+    let mut devices: Vec<DeviceTotal> = per_device
+        .into_iter()
+        .filter(|(_, (secs, _))| *secs > 0)
+        .map(|(id, (secs, last_played))| DeviceTotal {
+            device: id.to_string(),
+            device_name: installs.iter().find(|i| i.device == id).map(|i| i.log.device_name.clone()).unwrap_or_default(),
+            secs,
+            last_played,
+            this_device: id == own_id,
+        })
+        .collect();
     devices.sort_by(|a, b| b.this_device.cmp(&a.this_device).then(b.secs.cmp(&a.secs)));
 
-    let mut by_platform: BTreeMap<&str, u64> = BTreeMap::new();
-    for s in logs.iter().flat_map(|(_, l)| &l.sessions) {
-        if let Some(p) = s.platform.as_deref().filter(|p| !p.is_empty()) {
-            *by_platform.entry(p).or_default() += s.secs;
+    let last_played = installs.iter().filter_map(|i| i.log.last_played()).max();
+    Summary { total_secs: counted.iter().map(|(_, s)| s).sum::<u64>() + tracked_secs, last_played, devices, sources }
+}
+
+/// Every install of the game whose versions are `keys` that this device
+/// knows of: its own logs, and its copies of the others' (the files of one
+/// install merged: it may have written in two folders).
+fn installs(cfg: &AppConfig, keys: &[String]) -> Vec<Install> {
+    let own = cfg.device.id.as_str();
+    let mut logs: BTreeMap<(String, String), DeviceLog> = BTreeMap::new();
+    for k in keys {
+        if let Some(l) = load_local(k) {
+            logs.insert((own.to_string(), k.clone()), l);
         }
     }
-    let mut platforms: Vec<PlatformTotal> = by_platform.into_iter().map(|(p, secs)| PlatformTotal { platform: p.to_string(), secs }).collect();
-    platforms.sort_by(|a, b| b.secs.cmp(&a.secs).then(a.platform.cmp(&b.platform)));
-
-    Summary { total_secs: devices.iter().map(|d| d.secs).sum(), last_played: devices.iter().filter_map(|d| d.last_played).max(), devices, platforms }
+    for k in keys {
+        for r in cached_remotes(k) {
+            let id = (r.device, r.install);
+            // This device's own files are its local ones; a copy of one in the
+            // cloud is not counted again.
+            if id.0 == own && keys.contains(&id.1) && logs.contains_key(&id) {
+                continue;
+            }
+            match logs.get_mut(&id) {
+                Some(l) => {
+                    l.merge(&r.log);
+                }
+                None => {
+                    logs.insert(id, r.log);
+                }
+            }
+        }
+    }
+    logs.into_iter().map(|((device, _), log)| Install { device, log }).collect()
 }
 
-/// Total over all devices from local data (this device + cached copies of
-/// the others), without touching the network.
+/// Which keys are versions of one game: the library's families
+/// ([`savelib::families`]) of this device's games and the cloud's.
+pub struct Games {
+    family: HashMap<String, String>,
+}
+
+impl Games {
+    /// From local data only: this device's games and its copy of the
+    /// cloud's list.
+    pub fn load(cfg: &AppConfig) -> Games {
+        Games::new(savelib::index(cfg, &savelib::cached(cfg).games))
+    }
+
+    /// From families already worked out (key → its family).
+    pub fn new(family: HashMap<String, String>) -> Games {
+        Games { family }
+    }
+
+    /// The keys of every version of the game `key` is a version of.
+    pub fn versions(&self, key: &str) -> Vec<String> {
+        let mut out: Vec<String> = match self.family.get(key) {
+            Some(f) => self.family.iter().filter(|(_, x)| *x == f).map(|(k, _)| k.clone()).collect(),
+            None => Vec::new(),
+        };
+        if !out.iter().any(|k| k == key) {
+            out.push(key.to_string());
+        }
+        out.sort();
+        out
+    }
+
+    /// The total of the game `key` is a version of, from local data.
+    pub fn summary(&self, cfg: &AppConfig, key: &str) -> Summary {
+        summary_of(cfg, &self.versions(key))
+    }
+}
+
+/// The total of the game whose versions are `keys`, from local data (this
+/// device's files and its copies of the others'), without the network.
+pub fn summary_of(cfg: &AppConfig, keys: &[String]) -> Summary {
+    summarize(&installs(cfg, keys), &cfg.device.id)
+}
+
+/// The total of the game `key` is a version of, over all its versions and
+/// devices, from local data.
 pub fn summary(cfg: &AppConfig, key: &str) -> Summary {
-    summarize(load_local(key).as_ref(), &cached_remotes(key), &cfg.device.id, key)
+    Games::load(cfg).summary(cfg, key)
 }
+
+// ---------------------------------------------------------------------------
+// Cloud
 
 /// This install's file in the cloud: where it writes and under which name.
 fn own_path(cfg: &AppConfig, at: &Folders) -> String {
@@ -363,18 +642,21 @@ fn own_path(cfg: &AppConfig, at: &Folders) -> String {
 
 /// Upload this install's log (when it has one) of the game `at`.
 pub fn upload(store: &dyn Store, cfg: &AppConfig, at: &Folders) -> Result<()> {
-    let Some(log) = load_local(at.key()).filter(|l| l.total_secs() > 0) else {
+    let Some(log) = load_local(at.key()).filter(|l| l.has_time()) else {
         return Ok(());
     };
     store.write(&own_path(cfg, at), &serde_json::to_vec_pretty(&log)?)
 }
 
-/// Fetch the other installs' logs that changed, from every folder of the
-/// game `at`; merge back this install's cloud copy when the local file lost
-/// sessions; upload this install's log when the cloud copy is behind; and
-/// return the new total.
+/// Read this device's clocks of the game `at`; fetch the other installs'
+/// logs that changed, from every folder of the game; merge back this
+/// install's cloud copy when the local file lost sessions; upload this
+/// install's log when the cloud copy is behind; and return the new total.
 pub fn sync(store: &dyn Store, cfg: &AppConfig, at: &Folders) -> Result<Summary> {
     let key = at.key();
+    if let Some(g) = cfg.game(key) {
+        refresh(cfg, g, &mut playclock::Cache::default())?;
+    }
     let device = cfg.device.id.as_str();
     let own = own_path(cfg, at);
     let rdir = remote_dir(key);
@@ -430,7 +712,7 @@ pub fn sync(store: &dyn Store, cfg: &AppConfig, at: &Folders) -> Result<Summary>
     if let Some(l) = local.as_ref().filter(|_| changed) {
         save_local(key, l)?;
     }
-    if local.as_ref().is_some_and(|l| l.total_secs() > 0) && local != own_in_cloud {
+    if local.as_ref().is_some_and(|l| l.has_time()) && local != own_in_cloud {
         upload(store, cfg, at)?;
     }
     Ok(summary(cfg, key))
@@ -457,73 +739,140 @@ pub fn upload_quietly(cfg: &AppConfig, key: &str, log: impl Fn(String)) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::Duration;
 
-    const LOCALCONFIG: &str = r#""UserLocalConfigStore"
-{
-	"Software"
-	{
-		"Valve"
-		{
-			"Steam"
-			{
-				"apps"
-				{
-					"4079546474"
-					{
-						"BadgeData"		"020000000816"
-					}
-					"-215420822"
-					{
-						"Playtime2wks"		"988"
-						"Playtime"		"988"
-					}
-				}
-			}
-		}
-	}
-}
-"#;
+    fn t0() -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339("2026-11-01T00:00:00Z").unwrap().with_timezone(&Utc)
+    }
 
-    #[test]
-    fn reads_shortcut_minutes_by_signed_appid() {
-        assert_eq!(steam_minutes_in(LOCALCONFIG, 4079546474), Some(988));
-        assert_eq!(steam_minutes_in(LOCALCONFIG, 123), None);
+    /// A session `h` hours after t0.
+    fn session(h: i64, secs: u64, via: Via) -> Session {
+        let start = t0() + Duration::hours(h);
+        Session { start, end: start + Duration::seconds(secs as i64), secs, via, platform: None, line: None }
     }
 
     fn log(device: &str, baseline: Option<u64>, secs: &[u64]) -> DeviceLog {
-        let t0 = DateTime::parse_from_rfc3339("2026-11-01T00:00:00Z").unwrap().with_timezone(&Utc);
         DeviceLog {
             version: 1,
             device: device.into(),
             device_name: device.to_uppercase(),
-            steam_baseline: baseline.map(|m| SteamBaseline { minutes: m, account: "1".into(), appid: 1, imported_at: t0 }),
-            sessions: secs
-                .iter()
-                .enumerate()
-                .map(|(i, s)| {
-                    let start = t0 + chrono::Duration::hours(i as i64);
-                    Session { start, end: start + chrono::Duration::seconds(*s as i64), secs: *s, via: Via::Steam, platform: None, line: None }
-                })
-                .collect(),
-            updated_at: t0,
+            steam_baseline: baseline.map(|m| SteamBaseline { minutes: m, account: "1".into(), appid: 1, imported_at: t0() }),
+            sessions: secs.iter().enumerate().map(|(i, s)| session(i as i64, *s, Via::Steam)).collect(),
+            clocks: Vec::new(),
+            updated_at: t0(),
         }
     }
 
-    fn remote(install: &str, log: DeviceLog) -> Remote {
-        Remote { device: log.device.clone(), install: install.into(), log }
+    fn clock(source: &str, account: &str, title: &str, secs: u64, at_h: i64) -> Clock {
+        Clock { source: source.into(), account: account.into(), title: title.into(), secs, at: t0() + Duration::hours(at_h), last_played: None, only: None }
+    }
+
+    fn install(device: &str, log: DeviceLog) -> Install {
+        Install { device: device.into(), log }
+    }
+
+    fn source(s: &Summary, name: &str) -> u64 {
+        s.sources.iter().find(|x| x.source == name).map_or(0, |x| x.secs)
+    }
+
+    #[test]
+    fn reads_shortcut_minutes_by_signed_appid() {
+        let text = r#""UserLocalConfigStore" { "Software" { "Valve" { "Steam" { "apps" {
+            "4079546474" { "BadgeData" "020000000816" }
+            "-215420822" { "Playtime2wks" "988" "Playtime" "988" }
+        } } } } }"#;
+        assert_eq!(playclock::steam_shortcut_minutes(text, 4079546474), Some(988));
+        assert_eq!(playclock::steam_shortcut_minutes(text, 123), None);
     }
 
     #[test]
     fn totals_add_up_over_devices() {
-        let own = log("a", Some(10), &[60, 120]);
-        let other = log("b", None, &[3600]);
-        // A stale copy of this install's own file is not counted again.
-        let s = summarize(Some(&own), &[remote("g", other), remote("g", log("a", None, &[999]))], "a", "g");
+        // A: Steam's minutes 0.6 imported, then two sessions from Steam. B: one session.
+        let s = summarize(&[install("a", log("a", Some(10), &[60, 120])), install("b", log("b", None, &[3600]))], "a");
         assert_eq!(s.total_secs, 600 + 180 + 3600);
+        assert_eq!((source(&s, STEAM), source(&s, TRACKED)), (780, 3600));
         assert_eq!(s.devices.len(), 2);
         assert!(s.devices[0].this_device);
-        assert_eq!(s.devices[0].steam_minutes, Some(10));
-        assert!(s.platforms.is_empty(), "sessions from before say no platform");
+        // The imported minutes are Steam's, kept for the account: on no device.
+        assert_eq!((s.devices[0].device.as_str(), s.devices[0].secs), ("a", 180));
+        assert_eq!(s.devices[1].secs, 3600);
+    }
+
+    #[test]
+    fn an_account_clock_counts_once_over_devices() {
+        // The same Steam game on two PCs of one account: each reads Steam's count.
+        let mut a = log("a", None, &[]);
+        a.clocks.push(clock(STEAM, "42", "813230", 3000, 0));
+        let mut b = log("b", None, &[]);
+        b.clocks.push(clock(STEAM, "42", "813230", 3600, 5));
+        let s = summarize(&[install("a", a.clone()), install("b", b)], "a");
+        assert_eq!(s.total_secs, 3600);
+        assert!(s.devices.is_empty(), "Steam's count is the account's");
+        // A plays 10 minutes after its read; Steam hasn't written it yet: it's added.
+        a.sessions.push(session(1, 600, Via::Direct));
+        let mut b = log("b", None, &[]);
+        b.clocks.push(clock(STEAM, "42", "813230", 3000, 0));
+        let s = summarize(&[install("a", a.clone()), install("b", b.clone())], "a");
+        assert_eq!(s.total_secs, 3600);
+        assert_eq!(s.devices[0].secs, 600);
+        // Once Steam has counted it, A's newer read has it, and it isn't added again.
+        a.clocks[0] = clock(STEAM, "42", "813230", 3600, 2);
+        assert_eq!(summarize(&[install("a", a.clone()), install("b", b)], "a").total_secs, 3600);
+        // Another account's count of the same game is another count.
+        let mut c = log("c", None, &[]);
+        c.clocks.push(clock(STEAM, "43", "813230", 100, 0));
+        assert_eq!(summarize(&[install("a", a), install("c", c)], "a").total_secs, 3700);
+    }
+
+    #[test]
+    fn device_clocks_add_up_and_cover_their_sessions() {
+        // Ryujinx on two PCs: each keeps its own count, including what
+        // Ludonimbus saw there (before the read) and the time before it.
+        let mut a = log("a", None, &[]);
+        a.sessions = vec![session(0, 1800, Via::Direct), session(3, 600, Via::Steam)];
+        a.clocks.push(clock("ryujinx", "", "0100770008dd8000", 13478, 2));
+        let mut b = log("b", None, &[]);
+        b.clocks.push(clock("ryujinx", "", "0100770008dd8000", 3600, 0));
+        let s = summarize(&[install("a", a), install("b", b)], "a");
+        // A: the count, and the session after it was read.
+        assert_eq!(s.total_secs, 13478 + 600 + 3600);
+        assert_eq!(s.sources, vec![SourceTotal { source: "ryujinx".into(), name: "Ryujinx".into(), secs: 13478 + 600 + 3600 }]);
+        assert_eq!((s.devices[0].secs, s.devices[1].secs), (13478 + 600, 3600));
+    }
+
+    #[test]
+    fn never_less_than_what_ludonimbus_saw_through_the_platform() {
+        // The emulator's data was reset: its count is lower than the sessions it ran.
+        let mut a = log("a", None, &[]);
+        a.sessions = vec![session(0, 3000, Via::Direct)];
+        a.clocks.push(clock("cemu", "", "00050000101c9300", 60, 2));
+        assert_eq!(summarize(&[install("a", a)], "a").total_secs, 3000);
+    }
+
+    #[test]
+    fn a_shortcut_clock_counts_only_launches_from_steam() {
+        let mut a = log("a", None, &[]);
+        a.sessions = vec![session(0, 600, Via::Steam), session(1, 1200, Via::Direct)];
+        a.clocks.push(Clock { only: Some(Via::Steam), ..clock(STEAM, "42", "4079546474", 77820, 0) });
+        let s = summarize(&[install("a", a)], "a");
+        // The session from Steam started after the read: Steam hasn't
+        // written it yet, so it goes on Steam's count. The one started
+        // outside Steam is Ludonimbus's own.
+        assert_eq!(s.total_secs, 77820 + 600 + 1200);
+        assert_eq!((source(&s, STEAM), source(&s, TRACKED)), (77820 + 600, 1200));
+    }
+
+    #[test]
+    fn a_baseline_and_the_live_count_of_the_same_shortcut_are_one() {
+        let mut a = log("a", Some(60), &[600]);
+        a.steam_baseline.as_mut().unwrap().appid = 4079546474;
+        a.steam_baseline.as_mut().unwrap().account = "42".into();
+        // Steam counted the session too, read an hour later.
+        a.clocks.push(Clock { only: Some(Via::Steam), ..clock(STEAM, "42", "4079546474", 4200, 1) });
+        assert_eq!(summarize(&[install("a", a.clone())], "a").total_secs, 4200);
+        // An emulator count stands for the install: the imported minutes aren't added to it.
+        a.clocks = vec![clock("cemu", "", "00050000101c9300", 9000, 1)];
+        assert_eq!(summarize(&[install("a", a)], "a").total_secs, 9000);
     }
 
     #[test]
@@ -535,16 +884,13 @@ mod tests {
         for s in &mut emu.sessions {
             s.platform = Some("emu:ryujinx".into());
         }
-        // The same install's file in two folders: its sessions count once.
-        let again = emu.clone();
-        let others = [remote("g", steam), remote("g-switch", emu), remote("g-switch", again), remote("g-gog", log("a", None, &[5]))];
-        let s = summarize(Some(&own), &others, "a", "g");
+        let s = summarize(&[install("a", own), install("a", log("a", None, &[5])), install("b", steam), install("b", emu)], "a");
         assert_eq!(s.total_secs, 60 + 5 + 60 + 100 + 3000);
         assert_eq!(s.devices.len(), 2);
         // This device's other install of the game is this device's time too.
         assert_eq!((s.devices[0].device.as_str(), s.devices[0].secs, s.devices[0].this_device), ("a", 65, true));
-        assert_eq!((s.devices[1].device.as_str(), s.devices[1].secs, s.devices[1].steam_minutes), ("b", 3160, Some(1)));
-        assert_eq!(s.platforms, vec![PlatformTotal { platform: "emu:ryujinx".into(), secs: 3000 }, PlatformTotal { platform: "pc".into(), secs: 100 }]);
+        assert_eq!((s.devices[1].device.as_str(), s.devices[1].secs), ("b", 3100));
+        assert_eq!(s.sources.iter().map(|x| (x.source.as_str(), x.secs)).collect::<Vec<_>>(), vec![(TRACKED, 3065), (STEAM, 160)]);
     }
 
     #[test]
@@ -553,15 +899,68 @@ mod tests {
         let s: Session = serde_json::from_str(old).unwrap();
         assert_eq!((s.platform.as_deref(), s.line.as_deref()), (None, None));
         assert_eq!(serde_json::to_string(&s).unwrap(), old);
+        // A log without clocks is written without them; one with them reads in 0.6's shape.
+        let l = log("a", Some(5), &[60]);
+        let text = serde_json::to_string(&l).unwrap();
+        assert!(!text.contains("clocks"));
+        let mut with = l.clone();
+        with.clocks.push(clock(STEAM, "42", "1", 60, 0));
+        let v: serde_json::Value = serde_json::to_value(&with).unwrap();
+        assert_eq!(v["clocks"][0]["source"], "steam");
+        assert!(v["clocks"][0].get("only").is_none());
+        assert_eq!(serde_json::from_value::<DeviceLog>(v).unwrap(), with);
     }
 
     #[test]
     fn merge_keeps_each_session_once() {
         let mut a = log("a", None, &[60, 120]);
-        let b = log("a", Some(5), &[60, 120, 30]);
+        let mut b = log("a", Some(5), &[60, 120, 30]);
+        b.clocks.push(clock("cemu", "", "x", 100, 0));
         assert!(a.merge(&b));
         assert_eq!(a.sessions.len(), 3);
         assert_eq!(a.steam_baseline.as_ref().map(|b| b.minutes), Some(5));
         assert!(!a.merge(&b));
+        // A copy with a smaller count doesn't take the larger one back.
+        b.clocks[0].secs = 50;
+        assert!(!a.merge(&b));
+        assert_eq!(a.clocks[0].secs, 100);
+        // The same count read again after the local file was lost: it was
+        // first seen when the copy says.
+        a.clocks[0].at = t0() + Duration::hours(9);
+        b.clocks[0] = clock("cemu", "", "x", 100, 1);
+        assert!(a.merge(&b));
+        assert_eq!(a.clocks[0].at, t0() + Duration::hours(1));
+    }
+
+    fn reading(source: &str, title: &str, secs: u64) -> Reading {
+        Reading {
+            source: source.into(),
+            account: if source == STEAM { "42".into() } else { String::new() },
+            title: title.into(),
+            secs,
+            last_played: None,
+            only: None,
+        }
+    }
+
+    #[test]
+    fn taking_readings() {
+        let mut l = log("a", None, &[]);
+        let now = t0() + Duration::hours(5);
+        // Nothing counted, nothing recorded: nothing to keep.
+        assert!(!l.take(vec![reading(STEAM, "1", 0)], now));
+        assert!(l.clocks.is_empty());
+        assert!(l.take(vec![reading(STEAM, "1", 600)], now));
+        assert_eq!((l.clocks[0].secs, l.clocks[0].at), (600, now));
+        // The same count read again changes nothing, not even when it was read.
+        assert!(!l.take(vec![reading(STEAM, "1", 600)], now + Duration::hours(1)));
+        assert_eq!(l.clocks[0].at, now);
+        // The emulator's count can be read now: it stands for the install, Steam's goes.
+        assert!(l.take(vec![reading("ryujinx", "t", 9000), reading(STEAM, "1", 660)], now));
+        assert_eq!(l.clocks.iter().map(|c| c.source.as_str()).collect::<Vec<_>>(), vec!["ryujinx"]);
+        // It can't be read for a while: it stays, and Steam's doesn't come back.
+        assert!(!l.take(vec![reading(STEAM, "1", 700)], now));
+        assert_eq!(l.clocks.len(), 1);
+        assert!(!l.take(Vec::new(), now));
     }
 }
