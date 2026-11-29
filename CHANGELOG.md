@@ -8,22 +8,22 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 
 ### 中文
 
-Ludonimbus 现在是你的个人云端游戏数据中心：存档、游戏时间、成就和截图都在你自己的云盘里。存档总是自动上传；从 Steam 启动的游戏在启动前自动取回最新进度；其他平台、其他版本、模拟器之间什么时候换存档，由你决定。
+Ludonimbus 现在是你的个人云端游戏数据中心：存档、游戏时间、成就和截图都在你自己的云盘里。存档总是自动上传；从 Steam 启动的游戏在启动前自动同步到最新进度；其他平台、其他版本、模拟器之间什么时候换存档，由你决定。
 
 存档和同步
 
 - 新增：同一个游戏的几个版本（Steam、Xbox 应用、GOG、模拟器、Switch）显示成一张卡，各自保存自己的进度。另一个版本有更新的进度时，游戏页有一行提示，从 Steam 启动前也会问（不会拖慢启动）：用那边的进度、继续用这里的，或者以后自动接上。存档通用的两个版本，也可以在版本条菜单里选「和 X 版共用进度」。
-- 改进：不经 Steam 启动的游戏（直接打开、模拟器、Xbox 应用），后台同步只上传，不再自动写进本机。云端有更新时显示「云端较新」，应用在托盘里时弹系统通知（设置里可关），在游戏页按「取回」。启动应用时游戏库提示「N 个游戏和云端不一样」，可以取回、用本机的，或者让这台设备单独存。
-- 新增：游戏库顶部的「上传本机进度」：先把所有游戏上传，再列出要你决定的游戏。
+- 改进：不经 Steam 启动的游戏（直接打开、模拟器、Xbox 应用），后台同步只上传，不再自动写进本机。云端有更新时显示「云端有更新」，应用在托盘里时弹系统通知（设置里可关），在游戏页按「同步」。启动应用时存档库提示「N 个游戏和云端不一样」，可以同步、用本机的，或者让这台设备单独存。
+- 新增：存档库顶部的「全部同步」：先上传每个游戏在本机的新存档，再列出要你决定的游戏。
 - 改进：只有同一个版本（同一家商店、同一个模拟器）在几台设备之间自动共用存档。
-- 新增：Steam 商店装的游戏在「添加游戏 → 游戏平台 → Steam」里一行一个（用 Steam 自己的图标，有 Steam 云的排在前面），选「不备份」「备份」或「同步」。备份：Steam 云照常同步，Ludonimbus 多留一份带历史的备份，从不写入；同步：交给 Ludonimbus，几台设备之间自动接上。可以全部备份，新装的 Steam 游戏也可以自动备份；设置和游戏页用同一个选择。装了 Steam 插件时，改成同步只要确认一次：插件在 Steam 里关掉这个游戏的云存档、改好启动选项，不用重启 Steam；改回来时重新打开。Steam 游戏页和 Decky 面板里备份中的游戏可以直接改成同步。Steam 插件没回应时会说明原因（没有插件连着、Steam 登录的是别的账号、插件太旧等）。选了「不备份」的游戏在游戏库、列表和游戏页都写「不备份」，不再显示上次的「已同步」；云端的历史还在，一键就能改回备份。
+- 新增：Steam 商店装的游戏在「添加游戏 → 游戏平台 → Steam」里一行一个（用 Steam 自己的图标，有 Steam 云的排在前面），选「不备份」「备份」或「同步」。备份：Steam 云照常同步，Ludonimbus 多留一份带历史的备份，从不写入；同步：交给 Ludonimbus，几台设备之间自动接上。可以全部备份，新装的 Steam 游戏也可以自动备份；设置和游戏页用同一个选择。装了 Steam 插件时，改成同步只要确认一次：插件在 Steam 里关掉这个游戏的云存档、改好启动选项，不用重启 Steam；改回来时重新打开。Steam 游戏页和 Decky 面板里备份中的游戏可以直接改成同步。Steam 插件没回应时会说明原因（没有插件连着、Steam 登录的是别的账号、插件太旧等）。选了「不备份」的游戏在存档库、列表和游戏页都写「不备份」，不再显示上次的「已同步」；云端的历史还在，在游戏页按「重新备份」就能改回来。
 - 新增：在 Ludonimbus 里换的封面、横版封面、背景大图、Logo 和图标也会用到 Steam 里，非 Steam 游戏的快捷方式和 Steam 自己的游戏都可以；装了 Steam 插件时马上显示，否则 Steam 重启后显示。替换前 Steam 原来的图片会留一份，可以在「更换封面」里恢复。
 - 新增：你选的封面、背景、Logo 和图标会跟着你到其他设备并自动用上，Steam 里的游戏也会换上；以最新的一次选择为准，在 Steam 里换的图也算，随时可以「改回自动」。新加的游戏自动配好封面和背景：Steam 的游戏用 Steam 自己的图片，其余的填了 SteamGridDB API Key 时取最受欢迎的；更换封面时先显示正在用的那张，SteamGridDB 的图按受欢迎程度排。
-- 改进：选择用哪份存档时，只用你看到的那份：选的时候另一台设备刚上传、或这里的存档变了，什么都不写，重新比较后再让你选。「取回」「同步」没写进来时会说原因（比如 Steam 云在管这个游戏）；「当前」只标内容和这里一样的那份；「设为当前」会说清楚其他设备也会拿到它；冲突的两张卡片分量一样。
+- 改进：选择用哪份存档时，只用你看到的那份：选的时候另一台设备刚上传、或这里的存档变了，什么都不写，重新比较后再让你选。「同步」没写进来时会说原因（比如 Steam 云在管这个游戏）；「当前」只标内容和这里一样的那份；「恢复」会说清楚其他设备也会拿到它；冲突的两张卡片分量一样。
 - 新增：独立存档。一台设备可以存自己的进度，不和其他设备共用；别的设备可以跟随它。
-- 新增：「存档迁移」：在同一个游戏的不同版本（Steam、Xbox 应用、GOG、模拟器……）之间搬存档。先列出每个文件放到哪里、为什么这样对应；游戏或 Xbox 应用还开着时写出名字，关掉后就能继续；写入前先把目标现在的存档留在云端，可以撤销；没搬过去的写明原因。虚幻引擎游戏的 Steam 版和 Xbox 版存档名字不一样时，按存档里记的类型对上；Xbox 应用（Game Pass）版的规则来自 XGP-save-extractor 和 XgpSaveTools。写入 Xbox 版是实验性的，只替换已有的存档位，只在你自己选择时才写。
-- 新增：本机装着、还没加入的同一个游戏的版本（比如交给 Steam 云管的 Steam 版）出现在游戏页的版本条上，点一下就加入；「发到…」和「关联其他版本…」里也能直接选它。在 Xbox 应用里玩完，可以把存档发到 Steam 版接着玩。
-- 新增：Switch 游戏的存档可以在 Switch、Ryujinx 和 Eden 之间互相取回。规则列表里的游戏（比如星露谷物语），Switch 版和 PC 版的存档也能互相取回，会自动转换；另一个平台用更新版本的游戏存的档会先提醒。
+- 新增：「跨平台」：把存档用到同一个游戏的另一个版本（Steam、Xbox 应用、GOG、模拟器……）。先列出每个文件放到哪里、为什么这样对应；游戏或 Xbox 应用还开着时写出名字，关掉后就能继续；写入前先把目标现在的存档留在云端，可以撤销；没用过去的写明原因。虚幻引擎游戏的 Steam 版和 Xbox 版存档名字不一样时，按存档里记的类型对上；Xbox 应用（Game Pass）版的规则来自 XGP-save-extractor 和 XgpSaveTools。写入 Xbox 版是实验性的，只替换已有的存档位，只在你自己选择时才写。
+- 新增：本机装着、还没加入的同一个游戏的版本（比如交给 Steam 云管的 Steam 版）出现在游戏页的版本条上，点一下就加入；「跨平台…」和「关联其他版本…」里也能直接选它。在 Xbox 应用里玩完，可以把存档跨平台发到 Steam 版接着玩。
+- 新增：Switch 游戏的存档可以在 Switch、Ryujinx 和 Eden 之间跨平台互相使用。规则列表里的游戏（比如星露谷物语），Switch 版和 PC 版的存档也能互相使用，会自动转换；另一个平台用更新版本的游戏存的档会先提醒。
 - 改进：同步更快，在慢的云盘上尤其明显：启动前检查通常只要一次请求。启动前最多等云端 10 秒；退出后上传超过 10 秒就转到后台继续，不用等着。
 - 改进：判断哪一份更新不再看电脑的时钟。两台设备各有进度时一定会问你，不会悄悄覆盖。
 - 改进：大存档只上传变化了的文件；上传中断后从断的地方接着传。
@@ -32,25 +32,27 @@ Ludonimbus 现在是你的个人云端游戏数据中心：存档、游戏时间
 
 「存档」页签
 
-- 改进：「版本历史」改成「存档」，按来源分组：这里的存档在最上面（当前的、保留的，自动存档折叠），另一个版本、Switch、模拟器、另一台设备单独存的各一组。每份存档标出和现在的比新还是旧，别处的主操作是「取回到这里」，要转换的写明，不能取的说明原因。每份存档还记下存的时候玩了多久。
-- 改进：「恢复」改成「设为当前」，可以撤销。「锁定」和「备注」合成「保留」：点星标保留，可以起名字。
-- 新增：把一份存档导出成 `.lnsave` 文件发给朋友；朋友导入后多出一份保留的存档，不改他本机的存档。
+- 改进：「版本历史」改成「存档」，按来源分组：这里的存档在最上面（当前的、备份，自动历史折叠），另一个版本、Switch、模拟器、另一台设备单独存的各一组。每份存档标出和现在的比新还是旧，别处的主操作是「用到这里」，要转换的写明，不能用的说明原因。每份存档还记下存的时候玩了多久。
+- 改进：「恢复」一份存档可以撤销：换之前这里的存档会先保留。「锁定」和「备注」合成「备份」：点星标把一份存档转为备份，一直保留，可以起名字；游戏页的「备份」直接存一份起了名字的备份。
+- 新增：把一份存档导出成 `.lnsave` 文件发给朋友；朋友导入后多出一份备份，不改他本机的存档。
 - 新增：删除的存档先进「最近删除」，30 天内可以放回。
 
-游戏库和界面
+存档库、游戏和界面
 
-- 新增：游戏库把本机装着的游戏和只有存档的游戏分开显示；存档只在云端的游戏也会列出来，带封面。
-- 改进：游戏卡的封面保持干净，下面一行显示平台的标志、同步状态和游戏时间。
-- 改进：界面重做。存档的来源、设备、时间、新了多少、多玩了多久都用图标和小标记显示，不再是一串文字；说明收在「?」里。界面细节更精致，加了克制的动效：页面和对话框淡入、菜单从按钮处弹出、卡片悬停抬起、封面加载完淡入；系统设置了「减少动态效果」时不播放。悬停说明、移除游戏这类小确认、页面里的提示行用同一套样式；正在进行的流程、要写存档或要你决定的对话框（比如「由 Ludonimbus 同步」）不会因为点到旁边就关掉。更换封面改为右侧抽屉，选了就能在旁边看到效果。
-- 改进：游戏库首页重新设计：顶部是概览（待处理、同步、备份、不备份、只在云端、云盘用量），每一项也是筛选；卡片写出状态，带「处理 / 取回 / 上传」快捷操作；可以按「最近玩过」排序。
-- 改进：同一个游戏的几个版本（Steam、Xbox、Epic、GOG、模拟器……）是平等的：最近玩的那个是当前版本，卡片和游戏页都用它（看 Ludonimbus 记的游戏时段和 Steam 自己的「上次玩」）。
-- 改进：游戏页最上面先看到进度：现在的存档和别处最新的存档并排显示，要你决定时每张卡片一个按钮；头图变矮，右下写明这个游戏怎么同步（比如「从 Steam 启动时取回，退出时上传」），主按钮写明会做什么；Steam、游戏位置、游戏本体移到「设置」页签。
-- 改进：游戏库的卡片显示所有版本里最要紧的状态（冲突、存档不见了、云端有更新、待上传），筛选里有「待处理」，「查看待取回」列出云端有更新的游戏。列表视图每行一样高、不换行；封面可以选大小。
+- 改进：「游戏库」改成「存档库」，按游戏列出你的存档：彩色的卡片是本机在管理的，灰色的只在云端，点开就能「从云端恢复」。管理游戏挪到了新的「游戏」页。
+- 新增：「游戏」页。「在管理」列出交给 Ludonimbus 的游戏：自动同步的开关和方式、Steam（已加入、需要修复或加入 Steam）、封面；「没在管理」列出 Steam 装的和扫描到的游戏，点一下就开始管理。「添加游戏」从这里打开。
+- 改进：同一套说法用到底：同步、从云端恢复、恢复、备份（要起名字）、跨平台、不再管理（本机的存档文件不会被删，云端的也都留着）。卡片菜单、游戏页和同步中心用的是同一套操作。
+- 改进：「待处理」只算要你决定的事；正在进行的上传、同步和恢复显示成存档库顶部的彩色进度条和侧栏里的一行。菜单、对话框这类浮层换成半透明的玻璃质感。
+- 改进：卡片的封面保持干净，下面一行显示各版本的标志、同步状态和游戏时间。
+- 改进：界面重做。存档的来源、设备、时间、新了多少、多玩了多久都用图标和小标记显示，不再是一串文字；说明收在「?」里。界面细节更精致，加了克制的动效：页面和对话框淡入、菜单从按钮处弹出、卡片悬停抬起、封面加载完淡入；系统设置了「减少动态效果」时不播放。悬停说明、「不再管理」这类小确认、页面里的提示行用同一套样式；正在进行的流程、要写存档或要你决定的对话框（比如「由 Ludonimbus 同步」）不会因为点到旁边就关掉。更换封面改为右侧抽屉，选了就能在旁边看到效果。
+- 改进：存档库可以按名称、时长、最近玩过或待处理优先排序。
+- 改进：同一个游戏的几个版本（Steam、Xbox、Epic、GOG、模拟器……）是平等的：最近玩的那个是当前版本，卡片显示它、点开就是它，版本标志里它排第一并亮起（看 Ludonimbus 记的游戏时段和 Steam 自己的「上次玩」）。
+- 改进：游戏页最上面先看到进度：现在的存档和别处最新的存档并排显示，要你决定时每张卡片一个按钮；头图变矮，右下写明这个游戏怎么同步（比如「从 Steam 启动时同步，退出时上传」），主按钮写明会做什么；Steam、游戏位置、游戏本体移到「设置」页签。
+- 改进：存档库的卡片显示所有版本里最要紧的状态（冲突、存档不见了、云端有更新），筛选里有「待处理」，「N 个游戏和云端不一样」列出云端有更新的游戏。列表视图每行一样高、不换行；封面可以选大小。
 - 改进：从 Steam 启动前的「别的版本有更新的进度」和存档冲突，在桌面上也用一个居中的窗口并排显示两份存档，不再是纯文字的系统对话框。
-- 改进：桌面端采用扁平黑曜石「Nimbus Vault」风格与原创品牌图标（为 16/24/32 像素与系统托盘单独简化轮廓）；侧栏支持收起并精简为「游戏库」「同步中心」「设备」「成就与截图」四个高频主入口，底部集中放置掌机模式与设置；游戏库内置「已通关 / 已归档」筛选与按名称/时长/待处理排序；新增「同步中心」集中处理冲突、待取回、跨版本迁移、`.lnsave` 导入与 30 天回收站；「设备」页升级为类版本控制分支图谱，支持查看各设备存档节点、绑定/新建/跟随分支、跨设备迁移、设备改名与清理退役记录；「成就与截图」汇总全库成就墙与云截图画廊；窗口隐藏到托盘后自动暂停前端定时刷新、轮询与动画。
-- 改进：设置页改为左栏分类、右栏聚焦的双栏分页结构；设备图标按硬件区分台式机、笔记本、掌机和 Steam Deck；首次引导以第一份备份结束：第一台设备选一个游戏、确认找到的存档、备份；第二台设备选云盘里已有的游戏并取回。
+- 改进：桌面端采用扁平黑曜石「Nimbus Vault」风格与原创品牌图标（为 16/24/32 像素与系统托盘单独简化轮廓）；侧栏支持收起，主入口是「存档库」「游戏」「同步中心」「设备」「成就与截图」，底部集中放置掌机模式与设置；新增「同步中心」集中处理冲突、别的设备的更新、跨平台、`.lnsave` 导入与 30 天的「最近删除」；「设备」页升级为类版本控制分支图谱，支持查看各设备存档节点、绑定/新建/跟随分支、跨设备迁移、设备改名与清理退役记录；「成就与截图」汇总全库成就墙与云截图画廊；窗口隐藏到托盘后自动暂停前端定时刷新、轮询与动画。
+- 改进：设置页改为左栏分类、右栏聚焦的双栏分页结构；设备图标按硬件区分台式机、笔记本、掌机和 Steam Deck；首次引导以第一份备份结束：第一台设备选一个游戏、确认找到的存档、备份；第二台设备选云盘里已有的游戏，从云端恢复进度。
 - 新增：游戏时间加上了 Steam、Ryujinx、Cemu 自己记的时间（包括用 Ludonimbus 之前玩的），同一段时间只算一次：同一个 Steam 账号在几台电脑上只算一份，一个游戏的几个版本不再重复相加，也不按存档推算。鼠标停在时长上能看到按来源和按设备的分项。
-- 新增：「收藏」页：总时长、游戏数、成就，以及「已通关」「已归档」两个书架。归档的游戏不在游戏库里显示，存档、游戏时间和成就留在云端，本机的游戏可以卸载。
 - 新增：手柄界面，适合 Windows 掌机。认得出 Xbox 全屏体验和常见的掌机（ROG Xbox Ally、Legion Go S / Go 2、Steam Deck OLED 等）：在全屏体验或 Steam 大屏幕模式里打开 Ludonimbus 直接进手柄界面，游戏启动时的提示也自动全屏。字号跟着屏幕走，用 PlayStation / Nintendo 手柄时显示对应的按键名。
 - 改进：「添加游戏」先看「游戏平台」：Steam、Xbox 应用、Epic、GOG、EA、Ubisoft、Rockstar、Amazon、Battle.net 装的游戏自动认出来，选好就能添加。「扫描文件夹」只列第三方 PC 游戏、模拟器和里面的游戏（按模拟器分组）、重编译游戏；已经卸载、只剩存档的游戏收在最下面「只找到存档，游戏没装」，标出是哪个平台的。手动添加先选 PC 游戏、模拟器游戏或只有存档：PC 游戏选程序或文件夹，再「找存档位置」，Ludusavi 数据库、游戏引擎（Unity、Unreal、Godot、Ren'Py、GameMaker、RPG Maker）、Steam 云文件夹和 Wine 前缀给出建议，由你勾选，也可以打开 PCGamingWiki 上的存档位置；模拟器游戏先选模拟器，再勾选有存档的游戏（可以一次加几个，每个可以选游戏文件以便启动和加到 Steam）；选了模拟器程序或游戏文件（.nsp、.xci、.iso、.rvz…）会自动认出。
 
@@ -58,7 +60,7 @@ Ludonimbus 现在是你的个人云端游戏数据中心：存档、游戏时间
 
 - 修复：在安卓的 DroidDeck 中打开 Ludonimbus 的 x86-64 AppImage 时，窗口空白或启动后立即退出。
 - 新增：Linux 和 Steam Deck 版（预览）：桌面应用、游戏模式下的后台同步和 Decky 插件。快捷菜单面板能启动后台服务、列出并同步所有游戏、处理任何游戏的冲突、全部同步、暂停 / 继续同步、保留这一份，状态实时更新并显示封面。扫描和找存档会看 SD 卡和其他硬盘；后台服务以低优先级运行、注销后继续。另有 Flatpak 包（预览）。
-- 改进：本机存档全不见了时（删掉了、SD 卡拔了），不会把空存档传上去，显示「本机存档不见了」，可以取回；从 Steam 启动时自动恢复。
+- 改进：本机存档全不见了时（删掉了、SD 卡拔了），不会把空存档传上去，显示「本机存档不见了」，可以「从云端恢复」；从 Steam 启动时自动恢复。
 - 新增：Switch 上的自制软件客户端通过局域网和电脑上的 Ludonimbus 同步存档（预览）：A 一键备份、从不覆盖；X「取回…」从这台 Switch、保留的存档、别的 Switch 或电脑上的版本里选一份，先留一份再写入，L 撤销。几台 Switch 上同名的使用者共用存档；Switch 的名字、同步哪些使用者、是否分成不同使用者都在电脑的「设置 → Switch」里设。需要 Switch 客户端 0.2.0。
 
 安全和可靠性
@@ -66,7 +68,7 @@ Ludonimbus 现在是你的个人云端游戏数据中心：存档、游戏时间
 - 改进：恢复存档和游戏本体时，只写到游戏的存档位置和你选的文件夹；云端被改过的版本或别人分享的存档，不能再把文件放到别处。
 - 改进：Switch 局域网连接、Google Drive 登录页和应用界面更难被局域网或本机的其他程序利用；「打开」只会打开网页和文件夹，不会运行程序。
 - 改进：备份大游戏、往 Google Drive 和百度网盘上传大文件时占用的内存更少。
-- 新增：云端缺了内容的存档版本标为「不完整」：不会被下载或设为当前，任何一台有这份内容的设备都会自动补好；补不回来的 14 天后移到「最近删除」。
+- 新增：云端缺了内容的存档版本标为「不完整」：不会被下载或恢复，任何一台有这份内容的设备都会自动补好；补不回来的 14 天后移到「最近删除」。
 - 改进：S3 和 WebDAV 云盘一时繁忙时，稍等后自动重试。
 - 修复：断电或强制关机可能让配置文件变成空的；电脑睡眠唤醒后，两个程序可能同时修改配置，丢失改动或登录。
 - 修复：Windows 上状态文件正好被别的程序（杀毒软件、索引）占着的那一刻，可能清空所有游戏的同步记录。
@@ -95,17 +97,17 @@ Ludonimbus is now your personal cloud hub for game data: saves, play time, achie
 Saves and sync
 
 - New: several versions of one game (Steam, Xbox app, GOG, emulators, Switch) show as one card, each keeping its own progress. When another version has newer progress, the game page says so in one line and a Steam launch asks first (without holding the launch): use that progress, keep this one, or always continue from there. Two versions whose saves match can also be set to "Share progress with the X version" in the version bar's menu.
-- Improved: games that don't start through Steam (started directly, in an emulator, in the Xbox app) only upload in the background and are never written to by themselves. Newer saves in the cloud show as "Newer in the cloud", a system notification tells you while the app is in the tray (can be turned off in Settings), and "Get from cloud" on the game page takes them. At start the library says "N games differ from the cloud" and lets you get the cloud's, keep this PC's, or let this device keep its own.
-- New: "Upload this PC's progress" at the top of the library uploads everything, then lists what needs a choice.
+- Improved: games that don't start through Steam (started directly, in an emulator, in the Xbox app) only upload in the background and are never written to by themselves. Newer saves in the cloud show as "Updated in the cloud", a system notification tells you while the app is in the tray (can be turned off in Settings), and "Sync" on the game page takes them. At start the save library says "N games differ from the cloud" and lets you sync, keep this PC's, or let this device keep its own.
+- New: "Sync all" at the top of the save library uploads each game's new saves from this PC, then lists what needs a choice.
 - Improved: only the same version of a game (same store, same emulator) shares saves across devices by itself.
-- New: games installed from the Steam store are listed under Add game → Game platforms → Steam (with Steam's own icons, games with Steam Cloud first), each set to Don't back up, Back up or Sync. Back up: Steam Cloud keeps syncing and Ludonimbus keeps a second copy with history, never writing; Sync: Ludonimbus syncs the game and your devices pick up from each other. Back up all at once, and back up new Steam installs automatically; Settings and the game page use the same control. With the Steam plugin, switching to Sync is one confirmation: the plugin turns Steam Cloud off for the game and sets its launch options in Steam, without restarting Steam, and turns it back on when you switch back. Backed-up games can be switched to Sync right from their Steam page or the Decky panel. When the Steam plugin doesn't answer, Ludonimbus says why (no plugin connected, Steam signed in to another account, plugin too old…). A game set to Don't back up says "Not backed up" in the library, the list and on its page instead of its last "Synced"; its history stays in the cloud and one click backs it up again.
+- New: games installed from the Steam store are listed under Add game → Game platforms → Steam (with Steam's own icons, games with Steam Cloud first), each set to Don't back up, Back up or Sync. Back up: Steam Cloud keeps syncing and Ludonimbus keeps a second copy with history, never writing; Sync: Ludonimbus syncs the game and your devices pick up from each other. Back up all at once, and back up new Steam installs automatically; Settings and the game page use the same control. With the Steam plugin, switching to Sync is one confirmation: the plugin turns Steam Cloud off for the game and sets its launch options in Steam, without restarting Steam, and turns it back on when you switch back. Backed-up games can be switched to Sync right from their Steam page or the Decky panel. When the Steam plugin doesn't answer, Ludonimbus says why (no plugin connected, Steam signed in to another account, plugin too old…). A game set to Don't back up says "Not backed up" in the save library, the list and on its page instead of its last "Synced"; its history stays in the cloud, and "Back up again" on its page brings it back.
 - New: artwork changed in Ludonimbus (cover, wide cover, background, logo, icon) goes into Steam too, for non-Steam shortcuts and Steam's own games: right away with the Steam plugin, otherwise after Steam restarts. Steam's own image is kept before it is replaced and can be restored from "Change artwork".
 - New: the artwork you choose (cover, background, logo, icon) follows you to your other devices and is used there, in Steam too; the newest choice wins, images changed in Steam count, and you can go back to automatic anytime. New games come with a cover and background picked: Steam's own for Steam games, the most popular on SteamGridDB for others when you have an API key; Change artwork shows the image in use first, with SteamGridDB images ordered by popularity.
-- Improved: a side you pick is the one you saw: if another device uploaded or the saves here changed while you chose, nothing is written and you're asked again with what's there now. "Get from cloud" and syncs say why when they didn't write (for example, Steam Cloud keeps this game); "Current" marks only the save whose content this device has; "Make current" says the other devices get it too; both conflict cards weigh the same.
+- Improved: a side you pick is the one you saw: if another device uploaded or the saves here changed while you chose, nothing is written and you're asked again with what's there now. A sync says why when it didn't write (for example, Steam Cloud keeps this game); "Current" marks only the save whose content this device has; "Restore" says the other devices get it too; both conflict cards weigh the same.
 - New: a device's own saves. A device can keep its own progress instead of sharing with the others, and another device can follow it.
-- New: save migration moves saves between a game's versions (Steam, Xbox app, GOG, emulators…). It first shows where each file goes and why; names the game or the Xbox app while it's still open and continues once they close; keeps the target's current saves in the cloud first so it can be undone; and says why anything stayed behind. Unreal Engine games whose Steam and Xbox saves are named differently are matched by the save type recorded inside; the Xbox app (Game Pass) rules come from XGP-save-extractor and XgpSaveTools. Writing into the Xbox version is experimental, replaces only existing save slots, and happens only when you choose it.
-- New: a version of the same game that is installed here but not added yet (such as a Steam version left to Steam Cloud) shows on the game page's version bar; one click adds it. "Send to…" and "Link another version…" offer it too. Play in the Xbox app, then send the save to the Steam version and carry on there.
-- New: saves of Switch games can be taken between the Switch, Ryujinx and Eden. For games in the rule list (such as Stardew Valley), the Switch and PC versions can take each other's saves too, converted on the way; a save made by a newer version of the game on the other platform comes with a warning.
+- New: Cross-platform uses a game's saves in its other versions (Steam, Xbox app, GOG, emulators…). It first shows where each file goes and why; names the game or the Xbox app while it's still open and continues once they close; keeps the target's current saves in the cloud first so it can be undone; and says why anything stayed behind. Unreal Engine games whose Steam and Xbox saves are named differently are matched by the save type recorded inside; the Xbox app (Game Pass) rules come from XGP-save-extractor and XgpSaveTools. Writing into the Xbox version is experimental, replaces only existing save slots, and happens only when you choose it.
+- New: a version of the same game that is installed here but not added yet (such as a Steam version left to Steam Cloud) shows on the game page's version bar; one click adds it. "Cross-platform…" and "Link another version…" offer it too. Play in the Xbox app, then send the save to the Steam version and carry on there.
+- New: saves of Switch games can be used across the Switch, Ryujinx and Eden. For games in the rule list (such as Stardew Valley), the Switch and PC versions can use each other's saves too, converted on the way; a save made by a newer version of the game on the other platform comes with a warning.
 - Improved: sync is faster, most of all on slow clouds: the check before launch usually takes one request. A launch waits for the cloud for at most 10 seconds; an upload that takes longer than 10 seconds after exit carries on in the background.
 - Improved: which save is newer is no longer decided by the PC's clock. When two devices both have progress you are always asked; nothing is overwritten silently.
 - Improved: large saves upload only the files that changed, and an interrupted upload continues where it stopped.
@@ -114,25 +116,27 @@ Saves and sync
 
 The Saves tab
 
-- Improved: "Version history" is now "Saves", grouped by where saves come from: the ones here first (current, kept, automatic saves folded away), then one group each for another version, the Switch, an emulator, or a device that keeps its own. Each save is compared with the current one; saves from elsewhere have "Take here", saying when they are converted and why when they can't be. Each save also records how long the game had been played.
-- Improved: "Restore" is now "Make current" and can be undone. "Lock" and "Note" became "Keep": star a save to keep it, and give it a name.
-- New: export a save as a `.lnsave` file for a friend; importing it adds one kept save and changes nothing on their PC.
+- Improved: "Version history" is now "Saves", grouped by where saves come from: the ones here first (current, backups, automatic history folded away), then one group each for another version, the Switch, an emulator, or a device that keeps its own. Each save is compared with the current one; saves from elsewhere have "Use here", saying when they are converted and why when they can't be used. Each save also records how long the game had been played.
+- Improved: restoring a save can be undone: the saves here are kept first. "Lock" and "Note" became backups: star a save to turn it into a backup, kept for good, and give it a name; "Back up" on the game page makes a named backup right away.
+- New: export a save as a `.lnsave` file for a friend; importing it adds one backup and changes nothing on their PC.
 - New: deleted saves go to "Recently deleted" first and can be put back for 30 days.
 
-Library and interface
+Save library, Games and interface
 
-- New: the library tells games installed on this PC from games that only have saves here; games whose saves are only in the cloud are listed too, with their covers.
-- Improved: covers stay clean; the row under a cover shows the platforms' logos, the sync status and the play time.
-- Improved: a redesigned interface. Where a save comes from, its device, time, how much newer it is and how much more was played are shown as icons and small tags instead of lines of text; explanations are behind the "?" marks. A refined look with restrained motion: pages and dialogs fade in, menus pop from their button, cards lift on hover, covers fade in once loaded; nothing animates when the system asks for reduced motion. Tooltips, small confirmations (such as removing a game) and inline alerts share one style; dialogs that run a flow, write saves or ask for a decision (such as "Sync with Ludonimbus") no longer close when you click beside them. Changing artwork opens a side panel, so the page beside it shows each pick at once.
-- Improved: the library home page is redesigned: an overview on top (to do, synced, backed up, not backed up, only in the cloud, cloud use) where each figure is also a filter; cards show their state with a quick Review / Get / Upload action; games can be ordered by when they were last played.
-- Improved: a game's versions (Steam, Xbox, Epic, GOG, emulators…) are equals: the one played last is the current one, shown on the card and opened by it (from Ludonimbus's play sessions and Steam's own "last played").
-- Improved: the game page starts with the progress: the current save next to the newest ones elsewhere, one button per card when you need to choose; the banner is shorter and states how the game syncs (for example "Gets newer saves at Steam launch, uploads on exit"), and the main button says what it will do; Steam, game location and game files moved to its Settings tab.
-- Improved: library cards show the most urgent state of any version (conflict, saves missing, newer in the cloud, waiting to upload), with a "Needs you" filter, and "Get newer saves" lists the games with newer saves in the cloud. The list view keeps rows even without wrapping; covers come in three sizes.
+- Improved: the game library is now the save library, listing your saves by game: coloured cards are managed on this PC, grey ones are only in the cloud and open to "Restore from cloud". Managing games moved to the new Games page.
+- New: the Games page. "Managed" lists the games handed to Ludonimbus, each with its auto-sync switch and rule, Steam (added, needs a fix, or Add to Steam) and its cover; "Not managed" lists what Steam installed and the scans found, one click to start managing. "Add game" opens from here.
+- Improved: one vocabulary throughout: Sync, Restore from cloud, Restore, Back up (with a name), Cross-platform, Stop managing (the save files on this PC stay, and so does everything in the cloud). The card menu, the game page and the Sync Center share the same actions.
+- Improved: "Needs you" counts only what needs a decision; uploads, syncs and restores in progress show as a coloured progress bar at the top of the save library and a line in the sidebar. Menus, dialogs and other floating layers are translucent glass.
+- Improved: covers stay clean; the row under a cover shows the versions' logos, the sync status and the play time.
+- Improved: a redesigned interface. Where a save comes from, its device, time, how much newer it is and how much more was played are shown as icons and small tags instead of lines of text; explanations are behind the "?" marks. A refined look with restrained motion: pages and dialogs fade in, menus pop from their button, cards lift on hover, covers fade in once loaded; nothing animates when the system asks for reduced motion. Tooltips, small confirmations (such as "Stop managing") and inline alerts share one style; dialogs that run a flow, write saves or ask for a decision (such as "Sync with Ludonimbus") no longer close when you click beside them. Changing artwork opens a side panel, so the page beside it shows each pick at once.
+- Improved: the save library can be ordered by name, play time, recently played or what needs you first.
+- Improved: a game's versions (Steam, Xbox, Epic, GOG, emulators…) are equals: the one played last is the current one, shown on the card and opened by it, first and lit among the versions' logos (from Ludonimbus's play sessions and Steam's own "last played").
+- Improved: the game page starts with the progress: the current save next to the newest ones elsewhere, one button per card when you need to choose; the banner is shorter and states how the game syncs (for example "Syncs at Steam launch, uploads on exit"), and the main button says what it will do; Steam, game location and game files moved to its Settings tab.
+- Improved: save library cards show the most urgent state of any version (conflict, saves missing, updated in the cloud), with a "Needs you" filter, and "N games differ from the cloud" lists the games with newer saves in the cloud. The list view keeps rows even without wrapping; covers come in three sizes.
 - Improved: before a Steam launch, "newer progress in another version" and save conflicts show the two saves side by side in a centred window on the desktop too, instead of a text-only system dialog.
-- Improved: flat obsidian "Nimbus Vault" desktop UI with original dual-size brand/tray icons and collapsible sidebar focused on 4 core views (Library, Sync Center, Devices, Achievements & Screenshots) plus a bottom utility dock (Handheld mode & Settings); Library adds Finished/Archived shelf filters and name/playtime/status sorting; new Sync Center centralizes conflicts, pending fetches, cross-version migration, `.lnsave` import, and the 30-day recycle bin; Devices adds a version-control-style save branch graph with device pointers, line binding/branching, migration, rename, and retired-device cleanup; Achievements & Screenshots aggregates cross-game achievement progress and cloud screenshots; automatic pausing of frontend polling, refreshes, and animations while hidden in the tray.
-- Improved: Settings uses a two-column categorized layout with left navigation and focused panels; device icons tell desktops, laptops, handhelds and the Steam Deck apart by their hardware; the first-run guide ends with the first backup: the first device picks a game, checks its saves were found and backs it up; a second device picks the cloud's games and takes their progress.
+- Improved: flat obsidian "Nimbus Vault" desktop UI with original dual-size brand/tray icons and collapsible sidebar with the main views (Save library, Games, Sync Center, Devices, Achievements & Screenshots) plus a bottom utility dock (Handheld mode & Settings); new Sync Center centralizes conflicts, updates from other devices, Cross-platform, `.lnsave` import, and the 30-day Recently deleted; Devices adds a version-control-style save branch graph with device pointers, line binding/branching, migration, rename, and retired-device cleanup; Achievements & Screenshots aggregates cross-game achievement progress and cloud screenshots; automatic pausing of frontend polling, refreshes, and animations while hidden in the tray.
+- Improved: Settings uses a two-column categorized layout with left navigation and focused panels; device icons tell desktops, laptops, handhelds and the Steam Deck apart by their hardware; the first-run guide ends with the first backup: the first device picks a game, checks its saves were found and backs it up; a second device picks the cloud's games and restores their progress from the cloud.
 - New: play time includes what Steam, Ryujinx and Cemu counted themselves (also before Ludonimbus), and every hour counts once: one Steam account on several PCs is one count, a game's versions aren't added up twice, and nothing is worked out from saves. Hover the play time for the breakdown by source and by device.
-- New: the Collection page: total play time, games and achievements, and two shelves, Finished and Archived. Archived games leave the library; their saves, play time and achievements stay in the cloud, and the game can be uninstalled.
 - New: a gamepad interface for Windows handhelds. It recognises the Xbox full screen experience and common handhelds (ROG Xbox Ally, Legion Go S / Go 2, Steam Deck OLED and others): opened in the full screen experience or Steam Big Picture, Ludonimbus goes straight to the gamepad interface, and questions when a game starts are full screen too. Text scales to the screen, and PlayStation and Nintendo controllers see their own button names.
 - Improved: "Add game" starts with Game platforms: games installed by Steam, the Xbox app, Epic, GOG, EA, Ubisoft, Rockstar, Amazon and Battle.net are recognised by themselves, ready to pick and add. Scan folders lists only third-party PC games, emulators and their games (grouped by emulator) and recomps; saves of games that were uninstalled sit at the bottom under "Saves only, game not installed", tagged with their platform. Adding by hand starts with PC game, emulator game or only saves: a PC game is its program or folder, then "Find the saves", with suggestions from Ludusavi's database, the game's engine (Unity, Unreal, Godot, Ren'Py, GameMaker, RPG Maker), Steam's cloud folder and Wine prefixes for you to tick, and a link to the save locations on PCGamingWiki; an emulator game is the emulator, then its games that have saves (several at once, each optionally with its game file so it can be started and added to Steam); picking an emulator's program or a game file (.nsp, .xci, .iso, .rvz…) is recognised.
 
@@ -140,7 +144,7 @@ Other platforms
 
 - Fixed: the x86-64 AppImage could open a blank window or quit at startup in DroidDeck on Android.
 - New: Linux and Steam Deck (preview): the desktop app, background sync in Gaming Mode and a Decky plugin. The quick access panel starts the background service, lists and syncs every game, settles any game's conflict, syncs all, pauses and resumes syncing and keeps a save, with live status and covers. Scanning and the save finder look at SD cards and other drives; the background service runs at low priority and keeps running after logout. There is also a Flatpak package (preview).
-- Improved: when a game's saves are all gone on this device (deleted, SD card removed), an empty save is never uploaded; it shows "Saves missing here" with Get back, and a Steam launch restores them.
+- Improved: when a game's saves are all gone on this device (deleted, SD card removed), an empty save is never uploaded; it shows "Saves missing here" with "Restore from cloud", and a Steam launch restores them.
 - New: a homebrew client on the Switch syncs saves with Ludonimbus on your PC over the local network (preview): A backs up with one press and never overwrites; X "Take…" picks a save from this Switch, kept saves, your other Switches or the PC's version, keeps a copy first, and L undoes it. Users with the same name share saves across Switches; the Switch's name, which users sync and whether a user is kept separate are set on the PC under Settings → Switch. Needs Switch client 0.2.0.
 
 Security and reliability
@@ -148,7 +152,7 @@ Security and reliability
 - Improved: restoring saves or game files writes only to the game's save locations and the folders you pick; a tampered version in the cloud or a shared save can no longer put files anywhere else.
 - Improved: the Switch LAN connection, the Google Drive sign-in page and the app's pages are harder for other programs on the network or this PC to abuse; "open" only opens web pages and folders and never runs a program.
 - Improved: backing up big games and uploading big files to Google Drive and Baidu Netdisk use less memory.
-- New: a save version whose content is missing in the cloud is marked "Incomplete": it is never downloaded or made current, any device that still has the content puts it back, and one that can't be completed goes to Recently deleted after 14 days.
+- New: a save version whose content is missing in the cloud is marked "Incomplete": it is never downloaded or restored, any device that still has the content puts it back, and one that can't be completed goes to Recently deleted after 14 days.
 - Improved: S3 and WebDAV clouds that are busy for a moment are tried again after a short wait.
 - Fixed: a power cut could leave the settings file empty; after the PC woke from sleep, two programs could change the settings at once and lose a change or a sign-in.
 - Fixed: on Windows, if another program (a virus scanner, the indexer) had the state file open at that moment, every game's sync record could be lost.
