@@ -9,7 +9,7 @@ import { groupOf, mergeFound, scanLudusaviOnce } from "./addScan";
 import { CloudOptions } from "./CloudForms";
 import { GameIcon } from "./SyncPolicy";
 import { DeviceChip, Pill, SaveCard, Stat, When } from "./kit";
-import { Badge, Button, Hint, Icon, Spinner, useUi } from "./ui";
+import { Badge, Button, Hint, Icon, Spinner, useLayer, useUi } from "./ui";
 
 /** The welcome step's three points: your cloud, Steam, other versions. */
 const WELCOME_ICONS = ["cloud", "steam", "transfer"];
@@ -315,12 +315,9 @@ export function Onboarding({
     await addPicked(f);
   };
 
-  // Esc closes the guide like the close button.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && finish("library");
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  });
+  // Esc closes the guide like the close button, when nothing is open over it
+  // (a question asked from a step gets Esc first).
+  useLayer(true, () => void finish("library"));
 
   const scanning = quick === null || ludusavi === null;
   const toTake = joined.filter((j) => takeable(j.check) && !j.taken);

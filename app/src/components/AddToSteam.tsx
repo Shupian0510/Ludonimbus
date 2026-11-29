@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { api, errorText, SteamAccount } from "../api";
 import { msg, useT } from "../i18n";
 import { withSteamClosed } from "./steamAction";
-import { Button, Hint, Icon, Spinner, Toggle, useUi } from "./ui";
+import { Alert, Button, Hint, Icon, Spinner, Toggle, useUi } from "./ui";
 
 export interface SteamCandidate {
   key: string;
@@ -56,7 +56,7 @@ export function AddToSteam({ games, onDone, onCancel }: { games: SteamCandidate[
     }
   };
 
-  if (error) return <div className="banner banner-bad">{error}</div>;
+  if (error) return <Alert tone="bad">{error}</Alert>;
   if (!accounts) return <Spinner />;
 
   return (

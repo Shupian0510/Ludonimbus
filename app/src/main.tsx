@@ -9,6 +9,7 @@ import { Prompt } from "./handheld/Prompt";
 import { asPref, I18nProvider, LangPref } from "./i18n";
 import { useTauriEvent } from "./useTauriEvent";
 import "./styles.css";
+import "./overlays.css";
 
 /** The handheld view and the launch questions are zoomed to the screen (handheld.rs). */
 function useHandheldZoom(on: boolean) {

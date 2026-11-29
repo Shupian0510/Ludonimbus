@@ -6,7 +6,7 @@ import { api, CloudOnlyView, errorText, GameSource, GameView, JoinSuggestion, Li
 import { bytes, outcomeText } from "../format";
 import { currentLang, msg, useT } from "../i18n";
 import { DeviceChip, learnDeviceKinds, PlatformMark, Stat, When } from "./kit";
-import { Badge, Button, Hint, Icon, Menu, MenuItem, Modal, Spinner, useUi } from "./ui";
+import { Alert, Badge, Button, Hint, Icon, Menu, MenuItem, Modal, Spinner, useUi } from "./ui";
 
 /** One version of a game in the library. */
 export interface Member {
@@ -637,7 +637,7 @@ export function ApplyDialog({
   );
 
   return (
-    <Modal title={s.applyTitle(sourceName)} onClose={close} wide footer={footer || undefined}>
+    <Modal title={s.applyTitle(sourceName)} onClose={close} wide footer={footer || undefined} busy={busy || adding}>
       <div className="pick-where apply-source">
         <DeviceChip name={snapshot.deviceName} here={snapshot.deviceId === overview.deviceId} />
         <When at={snapshot.createdAt} />
@@ -674,7 +674,7 @@ export function ApplyDialog({
       ) : (
         <>
           <h3>{target.name}</h3>
-          {error && <div className="banner banner-bad">{error}</div>}
+          {error && <Alert tone="bad">{error}</Alert>}
           {!plan && !error && (
             <div className="row">
               <Spinner /> <span className="muted">{s.planning}</span>
@@ -695,33 +695,38 @@ export function ApplyDialog({
               </p>
               {plan.fromXbox && plan.toXbox && <p>{s.modeFromXbox(plan.xboxRule)}</p>}
               {plan.toXbox && (
-                <div className="banner banner-warn">
-                  {s.xboxShort} <Hint text={s.xboxSteps} />
-                </div>
+                <Alert tone="warn" hint={s.xboxSteps}>
+                  {s.xboxShort}
+                </Alert>
               )}
               {plan.crossPlatform && (
-                <div className="banner banner-warn">
-                  {s.crossShort} <Hint text={s.crossPlatform} />
-                </div>
+                <Alert tone="warn" hint={s.crossPlatform}>
+                  {s.crossShort}
+                </Alert>
               )}
-              {plan.steamCloud && <div className="banner banner-info">{t.steamCloud.restoreNote}</div>}
+              {plan.steamCloud && <Alert tone="info">{t.steamCloud.restoreNote}</Alert>}
               {plan.cloudTarget && (
-                <div className="banner banner-info">
-                  {s.cloudTargetShort} <Hint text={s.cloudTarget} />
-                </div>
+                <Alert tone="info" icon="cloud" hint={s.cloudTarget}>
+                  {s.cloudTargetShort}
+                </Alert>
               )}
               {plan.tooNew ? (
-                <div className="banner banner-warn">{s.tooNew(plan.sourceVersion ?? "", plan.targetVersion ?? "")}</div>
+                <Alert tone="warn">{s.tooNew(plan.sourceVersion ?? "", plan.targetVersion ?? "")}</Alert>
               ) : (
                 (plan.sourceVersion || plan.targetVersion) && <p className="muted small">{s.gameVersions(plan.sourceVersion, plan.targetVersion)}</p>
               )}
               {plan.needsFolder ? (
-                <div className="banner banner-info">
-                  <span>{s.needsFolder(target.name)}</span>
-                  <Button small icon="folder" onClick={pickFolder}>
-                    {s.pickFolder}
-                  </Button>
-                </div>
+                <Alert
+                  tone="info"
+                  icon="folder"
+                  action={
+                    <Button small icon="folder" onClick={pickFolder}>
+                      {s.pickFolder}
+                    </Button>
+                  }
+                >
+                  {s.needsFolder(target.name)}
+                </Alert>
               ) : (
                 <>
                   {plan.base && !plan.same && (
@@ -737,7 +742,7 @@ export function ApplyDialog({
                   )}
                   <p className="muted small">{s.matched(plan.matched, plan.items.length)}</p>
                   {!plan.same && !plan.formatRule && plan.matched === 0 && plan.items.length > 0 && (
-                    <div className="banner banner-warn">{s.noneMatched}</div>
+                    <Alert tone="warn">{s.noneMatched}</Alert>
                   )}
                   {plan.skipped.length > 0 && (
                     <p className="muted small" title={plan.skipped.slice(0, 20).join(", ")}>
