@@ -30,6 +30,8 @@
 
 用 Proton 运行的 Windows 游戏，存档在 Proton 给这个游戏建的前缀里，Ludonimbus 会到那里去找。游戏在这台设备上还没用 Proton 运行过时，先启动一次，再同步。
 
+在安卓的 DroidDeck 里，用 **Desktop → Add app → AppImage** 导入 x86-64 AppImage，`Use FEX` 保持 `Auto`。Ludonimbus 会在这个环境里自动关闭界面的加速合成，避免启动时白屏或退出。
+
 ## 游戏模式
 
 游戏模式里没有窗口和托盘，同步由后台服务负责：从 Steam 启动游戏前拉取，退出后上传。用 Steam 菜单里的「退出游戏」结束游戏时，没来得及上传的存档由后台服务补传。
