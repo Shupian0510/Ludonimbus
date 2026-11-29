@@ -41,9 +41,18 @@ export function SteamUseControl({ value, cloud, disabled, onChange }: { value: S
         ["sync", u.sync, u.syncNoCloudTitle],
       ];
   return (
-    <div className="seg seg-text" role="radiogroup">
+    <div className="seg seg-text steam-use" role="radiogroup">
       {options.map(([id, label, title]) => (
-        <button key={id} role="radio" aria-checked={value === id} className={value === id ? "on" : ""} disabled={disabled} title={title} onClick={() => value !== id && onChange(id)}>
+        <button
+          type="button"
+          key={id}
+          role="radio"
+          aria-checked={value === id}
+          className={`seg-opt-${id}${value === id ? " on" : ""}`}
+          disabled={disabled}
+          title={title}
+          onClick={() => value !== id && onChange(id)}
+        >
           {label}
         </button>
       ))}

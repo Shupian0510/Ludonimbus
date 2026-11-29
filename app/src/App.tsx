@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, errorText, GameView, inTauri, Overview, StatusReport, SyncEvent, UpdateInfo } from "./api";
 import { AddGame } from "./components/AddGame";
 import { Onboarding } from "./components/Onboarding";
@@ -9,12 +9,13 @@ import { CloudGameDetail } from "./components/CloudGameDetail";
 import { GameDetail } from "./components/GameDetail";
 import { Library } from "./components/Library";
 import { SettingsPage } from "./components/Settings";
-import { learnDeviceKinds } from "./components/kit";
+import { DeviceChip, learnDeviceKinds } from "./components/kit";
 import { Icon, Spinner, useUi } from "./components/ui";
 import { UpdateDialog } from "./components/Update";
 import { outcomeText } from "./format";
 import { msg, useT } from "./i18n";
 import { useTauriEvent } from "./useTauriEvent";
+import { useWindowVisible } from "./useWindowVisible";
 
 export type Page = { name: "library" } | { name: "collection" } | { name: "game"; key: string; from?: "collection" } | { name: "devices" } | { name: "settings" };
 
@@ -22,6 +23,13 @@ export type Page = { name: "library" } | { name: "collection" } | { name: "game"
 export default function App({ onHandheld }: { onHandheld?: () => void }) {
   const ui = useUi();
   const t = useT();
+  const visible = useWindowVisible();
+  const visibleRef = useRef(visible);
+  visibleRef.current = visible;
+  const dirtyReload = useRef(false);
+  const dirtyChecks = useRef<Set<string>>(new Set());
+  const lastCheckAllAt = useRef(0);
+
   const [overview, setOverview] = useState<Overview | null>(null);
   const [checks, setChecks] = useState<Record<string, StatusReport>>({});
   const [checking, setChecking] = useState<Record<string, boolean>>({});
@@ -40,7 +48,6 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
       setOverview(o);
       setLoadError(null);
       learnDeviceKinds([{ name: o.deviceName, kind: o.deviceKind }]);
-      // Seed statuses from the cached last check.
       setChecks((prev) => {
         const next = { ...prev };
         for (const g of o.games) if (!next[g.key] && g.lastCheck) next[g.key] = g.lastCheck;
@@ -70,7 +77,7 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
 
   const checkAll = useCallback(
     async (games: GameView[]) => {
-      // A few at a time to keep the cloud API happy.
+      lastCheckAllAt.current = Date.now();
       const queue = [...games];
       const workers = Array.from({ length: 3 }, async () => {
         while (queue.length) {
@@ -99,33 +106,60 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
     if (o) await checkAll(o.games);
   }, [reload, refreshCloud, checkAll]);
 
-  useTauriEvent("library-changed", () => reload());
-  // Clicked in Steam (Millennium plugin): show that game.
+  // While hidden in the tray, defer UI-only refreshes until the window reopens.
+  const scheduleRefresh = useCallback(
+    (key?: string) => {
+      if (!visibleRef.current) {
+        dirtyReload.current = true;
+        if (key) dirtyChecks.current.add(key);
+        return;
+      }
+      void reload();
+      if (key) void check(key);
+    },
+    [reload, check],
+  );
+
+  useTauriEvent("library-changed", () => scheduleRefresh());
+  // Clicked in Steam (Millennium plugin): show that game immediately.
   useTauriEvent<string>("open-game", (key) => {
     setAdding(false);
     setPage({ name: "game", key });
-    reload();
-    check(key);
+    void reload();
+    void check(key);
   });
-  // A game (and the Steam wrapper's upload) finished: refresh its status.
-  useTauriEvent<string>("game-stopped", (key) => {
-    reload();
-    check(key);
-  });
+  useTauriEvent<string>("game-stopped", (key) => scheduleRefresh(key));
   useTauriEvent<SyncEvent>("sync-finished", ({ key, name, outcome, error }) => {
-    if (error) ui.toast(msg().app.backgroundSyncFailed(name, error), "bad");
-    // A newer version a background sync left in the cloud shows on the game's status (and as a notification), not as a toast each time.
-    else if (outcome && outcome.kind !== "upToDate" && outcome.kind !== "skipped")
-      ui.toast(outcomeText(outcome, name), outcome.kind === "conflict" || outcome.kind === "changed" ? "warn" : outcome.kind === "queued" || outcome.kind === "offline" ? "info" : "ok");
-    reload();
-    check(key);
+    if (visibleRef.current) {
+      if (error) ui.toast(msg().app.backgroundSyncFailed(name, error), "bad");
+      else if (outcome && outcome.kind !== "upToDate" && outcome.kind !== "skipped")
+        ui.toast(outcomeText(outcome, name), outcome.kind === "conflict" || outcome.kind === "changed" ? "warn" : outcome.kind === "queued" || outcome.kind === "offline" ? "info" : "ok");
+    }
+    scheduleRefresh(key);
   });
 
+  // Initial load (runs once when the window first becomes visible).
+  const initialLoaded = useRef(false);
   useEffect(() => {
-    // Once every game was checked, the library says which differ from the cloud.
-    refresh().finally(() => setStatusesReady(true));
+    if (!visible) return;
+    if (!initialLoaded.current) {
+      initialLoaded.current = true;
+      refresh().finally(() => setStatusesReady(true));
+    } else if (dirtyReload.current || dirtyChecks.current.size > 0 || Date.now() - lastCheckAllAt.current > 10 * 60 * 1000) {
+      const fullRecheck = Date.now() - lastCheckAllAt.current > 10 * 60 * 1000;
+      const keys = [...dirtyChecks.current];
+      dirtyReload.current = false;
+      dirtyChecks.current.clear();
+      if (fullRecheck) {
+        void refresh();
+      } else {
+        void reload();
+        for (const k of keys) void check(k);
+      }
+    }
+
+    // Periodic UI refreshes run ONLY while the desktop window is visible.
     const timer = setInterval(() => reload(), 30000);
-    // Re-check every game against the cloud now and then (other devices may have uploaded).
     const recheck = setInterval(() => {
       refreshCloud();
       reload().then((o) => o && checkAll(o.games));
@@ -134,10 +168,9 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
       clearInterval(timer);
       clearInterval(recheck);
     };
-  }, [refresh, refreshCloud, reload, checkAll]);
+  }, [visible, refresh, refreshCloud, reload, check, checkAll]);
 
-  // First-run guide: only for someone who has not used Ludonimbus yet
-  // (no cloud, no games). The browser preview shows it with ?guide.
+  // First-run guide: only for someone who has not used Ludonimbus yet.
   const guideChecked = useRef(false);
   useEffect(() => {
     if (!overview || guideChecked.current) return;
@@ -176,20 +209,48 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
     }
   };
 
-  // Check for app updates shortly after start, then every 6 hours.
+  // Check for app updates only while visible, shortly after first open and every 6 hours.
+  const lastUpdateCheck = useRef(0);
   useEffect(() => {
-    const run = () =>
+    if (!visible) return;
+    const run = () => {
+      lastUpdateCheck.current = Date.now();
       api.checkUpdate().then(
         (u) => setUpdate(u.available ? u : null),
         () => undefined,
       );
-    const first = setTimeout(run, 4000);
+    };
+    const elapsed = Date.now() - lastUpdateCheck.current;
+    const first = lastUpdateCheck.current === 0 ? setTimeout(run, 4000) : elapsed >= 6 * 3600 * 1000 ? setTimeout(run, 1000) : null;
     const timer = setInterval(run, 6 * 3600 * 1000);
     return () => {
-      clearTimeout(first);
+      if (first) clearTimeout(first);
       clearInterval(timer);
     };
-  }, []);
+  }, [visible]);
+
+  // Count games that currently need user attention (for the sidebar badge).
+  const attentionCount = useMemo(() => {
+    if (!overview) return 0;
+    let n = 0;
+    for (const g of overview.games) {
+      if (g.running) continue;
+      const st = checks[g.key]?.status;
+      const badHealth = ["changed", "runnerMoved", "shortcutMissing"].includes(g.health.state) || (!g.exeExists && !!g.exe);
+      const actionable =
+        st === "conflict" ||
+        !!g.conflict ||
+        st === "savesMissing" ||
+        st === "error" ||
+        ((st === "cloudNewer" || st === "canRestore") && !g.autoPull) ||
+        st === "localChanged" ||
+        st === "notUploaded" ||
+        g.pending > 0 ||
+        badHealth;
+      if (actionable) n++;
+    }
+    return n;
+  }, [overview, checks]);
 
   const game = page.name === "game" ? overview?.games.find((g) => g.key === page.key) : undefined;
   const cloudGame = page.name === "game" && !game ? overview?.cloudOnly.find((g) => g.key === page.key) : undefined;
@@ -197,47 +258,69 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
 
   return (
     <div className="app">
-      <aside className="sidebar">
+      <aside className="sidebar" aria-label="Primary navigation">
         <div className="brand">
-          <img src="/app-icon.svg" alt="" />
-          <span>Ludonimbus</span>
+          <img src="/app-icon-small.svg" alt="" width={28} height={28} />
+          <div className="brand-text">
+            <span className="brand-name">Ludonimbus</span>
+          </div>
         </div>
         <nav>
-          <NavItem icon="library" label={t.app.nav.library} active={page.name === "library" || (page.name === "game" && !page.from)} onClick={() => setPage({ name: "library" })} />
-          <NavItem icon="star" label={t.app.nav.collection} active={page.name === "collection" || (page.name === "game" && page.from === "collection")} onClick={() => setPage({ name: "collection" })} />
+          <NavItem
+            icon="library"
+            label={t.app.nav.library}
+            badge={attentionCount > 0 ? attentionCount : undefined}
+            active={page.name === "library" || (page.name === "game" && !page.from)}
+            onClick={() => setPage({ name: "library" })}
+          />
+          <NavItem
+            icon="star"
+            label={t.app.nav.collection}
+            active={page.name === "collection" || (page.name === "game" && page.from === "collection")}
+            onClick={() => setPage({ name: "collection" })}
+          />
           <NavItem icon="devices" label={t.app.nav.devices} active={page.name === "devices"} onClick={() => setPage({ name: "devices" })} />
           <NavItem icon="settings" label={t.app.nav.settings} active={page.name === "settings"} onClick={() => setPage({ name: "settings" })} />
         </nav>
         <div className="sidebar-foot">
           {update && (
-            <button className="update-chip" onClick={() => setShowUpdate(true)}>
-              <Icon name="download" size={16} />
+            <button type="button" className="update-chip" onClick={() => setShowUpdate(true)}>
+              <Icon name="download" size={15} />
               <span>{t.app.updateAvailable(update.version)}</span>
             </button>
           )}
           {overview && (
-            <button className={`cloud-chip ${overview.cloud.kind === "none" || overview.cloud.error ? "off" : "on"}`} onClick={() => setPage({ name: "settings" })}>
-              <Icon name="cloud" size={16} />
-              <span>
-                {overview.cloud.kind === "none"
-                  ? t.app.cloud.none
-                  : overview.cloud.error
-                    ? t.app.cloud.reconnect
-                    : overview.cloud.kind === "googleDrive"
-                      ? overview.cloud.label ?? "Google Drive"
-                      : overview.cloud.kind === "baiduPan"
-                        ? overview.cloud.label ?? t.cloudNames.baiduPan
-                        : overview.cloud.kind === "quark"
-                          ? t.cloudNames.quark
-                          : overview.cloud.kind === "webDav"
-                          ? "WebDAV"
-                          : overview.cloud.kind === "s3"
-                            ? t.app.cloud.s3
-                            : t.app.cloud.folder}
-              </span>
-            </button>
+            <div className="vault-card">
+              <button
+                type="button"
+                className={`cloud-chip ${overview.cloud.kind === "none" || overview.cloud.error ? "off" : "on"}`}
+                onClick={() => setPage({ name: "settings" })}
+              >
+                <span className="cloud-dot" aria-hidden />
+                <Icon name="cloud" size={15} />
+                <span>
+                  {overview.cloud.kind === "none"
+                    ? t.app.cloud.none
+                    : overview.cloud.error
+                      ? t.app.cloud.reconnect
+                      : overview.cloud.kind === "googleDrive"
+                        ? overview.cloud.label ?? "Google Drive"
+                        : overview.cloud.kind === "baiduPan"
+                          ? overview.cloud.label ?? t.cloudNames.baiduPan
+                          : overview.cloud.kind === "quark"
+                            ? t.cloudNames.quark
+                            : overview.cloud.kind === "webDav"
+                              ? "WebDAV"
+                              : overview.cloud.kind === "s3"
+                                ? t.app.cloud.s3
+                                : t.app.cloud.folder}
+                </span>
+              </button>
+              <div className="device-row">
+                <DeviceChip name={overview.deviceName} kind={overview.deviceKind} here />
+              </div>
+            </div>
           )}
-          {overview && <div className="device-name">{t.app.thisDevice(overview.deviceName)}</div>}
         </div>
       </aside>
 
@@ -351,11 +434,12 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
   );
 }
 
-function NavItem({ icon, label, active, onClick }: { icon: string; label: string; active: boolean; onClick: () => void }) {
+function NavItem({ icon, label, badge, active, onClick }: { icon: string; label: string; badge?: number; active: boolean; onClick: () => void }) {
   return (
-    <button className={`nav-item${active ? " active" : ""}`} onClick={onClick}>
-      <Icon name={icon} />
-      <span>{label}</span>
+    <button type="button" className={`nav-item${active ? " active" : ""}`} aria-current={active ? "page" : undefined} onClick={onClick}>
+      <Icon name={icon} size={17} />
+      <span className="nav-label">{label}</span>
+      {badge != null && <span className="nav-badge">{badge}</span>}
     </button>
   );
 }

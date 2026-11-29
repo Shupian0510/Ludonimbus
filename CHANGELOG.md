@@ -43,6 +43,7 @@ Ludonimbus 现在是你的个人云端游戏数据中心：存档、游戏时间
 - 改进：游戏页最上面先看到进度：现在的存档和别处最新的存档并排显示，要你决定时每张卡片一个按钮；头图变矮，右下写明这个游戏怎么同步（比如「从 Steam 启动时取回，退出时上传」），主按钮写明会做什么；Steam、游戏位置、游戏本体移到「设置」页签。
 - 改进：游戏库的卡片显示所有版本里最要紧的状态（冲突、存档不见了、云端有更新、待上传），筛选里有「待处理」，「查看待取回」列出云端有更新的游戏。列表视图每行一样高、不换行；封面可以选大小。
 - 改进：从 Steam 启动前的「别的版本有更新的进度」和存档冲突，在桌面上也用一个居中的窗口并排显示两份存档，不再是纯文字的系统对话框。
+- 改进：桌面端采用全新的黑曜石「Nimbus Vault」视觉语言与原创品牌图标（为 16/24/32 像素与系统托盘单独简化轮廓）；冲突对比页与批量差异弹窗明确区分云端与本机及覆盖后果；弹窗、下拉菜单与提示改用无障碍键盘导航与焦点恢复；窗口隐藏到托盘后自动暂停前端定时刷新、轮询与动画。
 - 改进：设置页顶部可以直接跳到各节；设备图标按硬件区分台式机、笔记本、掌机和 Steam Deck；首次引导以第一份备份结束：第一台设备选一个游戏、确认找到的存档、备份；第二台设备选云盘里已有的游戏并取回。
 - 新增：在几个平台上玩过的游戏，游戏时间按平台分别列出。
 - 新增：「收藏」页：总时长、游戏数、成就，以及「已通关」「已归档」两个书架。归档的游戏不在游戏库里显示，存档、游戏时间和成就留在云端，本机的游戏可以卸载。
@@ -119,6 +120,7 @@ Library and interface
 - Improved: the game page starts with the progress: the current save next to the newest ones elsewhere, one button per card when you need to choose; the banner is shorter and states how the game syncs (for example "Gets newer saves at Steam launch, uploads on exit"), and the main button says what it will do; Steam, game location and game files moved to its Settings tab.
 - Improved: library cards show the most urgent state of any version (conflict, saves missing, newer in the cloud, waiting to upload), with a "Needs you" filter, and "Get newer saves" lists the games with newer saves in the cloud. The list view keeps rows even without wrapping; covers come in three sizes.
 - Improved: before a Steam launch, "newer progress in another version" and save conflicts show the two saves side by side in a centred window on the desktop too, instead of a text-only system dialog.
+- Improved: desktop visual redesign ("Nimbus Vault" obsidian surfaces) with an original brand emblem and optically simplified 16/24/32px & system tray icons; clearer Cloud vs This PC save conflict stage and safer batch review dialog; accessible modal/menu/tooltip keyboard navigation and focus restoration; automatic pausing of frontend polling, refreshes, and animations while hidden in the tray.
 - Improved: Settings has a bar to jump to each section; device icons tell desktops, laptops, handhelds and the Steam Deck apart by their hardware; the first-run guide ends with the first backup: the first device picks a game, checks its saves were found and backs it up; a second device picks the cloud's games and takes their progress.
 - New: for a game played on several platforms, play time is listed per platform.
 - New: the Collection page: total play time, games and achievements, and two shelves, Finished and Archived. Archived games leave the library; their saves, play time and achievements stay in the cloud, and the game can be uninstalled.

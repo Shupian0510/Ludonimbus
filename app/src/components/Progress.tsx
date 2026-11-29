@@ -125,10 +125,11 @@ export function Progress({
           arrow={false}
           there={{
             ...side(g.cloudSide, cloud, null),
+            role: "cloud",
             newer: later === "cloud",
             plain: true,
             action: (
-              <Button onClick={onTakeCloud} disabled={game.running} title={running}>
+              <Button icon="download" onClick={onTakeCloud} disabled={game.running} title={running}>
                 {g.useCloud}
               </Button>
             ),
@@ -136,10 +137,11 @@ export function Progress({
           }}
           here={{
             ...localSide(g.localSide),
+            role: "local",
             newer: later === "here",
             plain: true,
             action: (
-              <Button onClick={onUseLocal} disabled={game.running} title={running}>
+              <Button icon="upload" onClick={onUseLocal} disabled={game.running} title={running}>
                 {g.useLocal}
               </Button>
             ),
@@ -156,8 +158,16 @@ export function Progress({
     return (
       <section className="progress decide">
         <SaveCompare
-          there={{ ...side(g.cloudSide, check.head, base, { newer: true }), action: <Button kind="primary" icon="download" onClick={onTakeNewer} disabled={game.running} title={running}>{t.policy.take}</Button> }}
-          here={hereSide(m.here) ?? { name: hereName, empty: true, tag: m.here }}
+          there={{
+            ...side(g.cloudSide, check.head, base, { newer: true, role: "cloud" }),
+            action: (
+              <Button kind="primary" icon="download" onClick={onTakeNewer} disabled={game.running} title={running}>
+                {t.policy.take}
+              </Button>
+            ),
+            note: g.useCloudNote,
+          }}
+          here={hereSide(m.here) ? { ...hereSide(m.here)!, role: "local" } : { name: hereName, role: "local", empty: true, tag: m.here }}
         />
       </section>
     );

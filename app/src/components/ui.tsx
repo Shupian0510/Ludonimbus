@@ -1,42 +1,104 @@
+import * as Dialog from "@radix-ui/react-dialog";
+import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
+import * as Tooltip from "@radix-ui/react-tooltip";
+import {
+  AlertTriangle,
+  ArrowDown,
+  ArrowLeftRight,
+  ArrowRight,
+  ArrowUp,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Cloud,
+  Crosshair,
+  Download,
+  FileText,
+  Folder,
+  HardDrive,
+  Image,
+  Info,
+  Laptop,
+  LayoutGrid,
+  Library,
+  Link2,
+  List,
+  Lock,
+  Monitor,
+  MoreHorizontal,
+  Pencil,
+  Play,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  Settings,
+  ShieldCheck,
+  SlidersHorizontal,
+  Sparkles,
+  Star,
+  Trash2,
+  Unlock,
+  Upload,
+  X,
+  type LucideIcon,
+} from "lucide-react";
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { msg, useT } from "../i18n";
 
 // ---------------------------------------------------------------------------
-// Icons (inline, 1.6px strokes)
+// Icons: Lucide for standard UI glyphs + bespoke hardware/platform shapes
 
-const paths: Record<string, ReactNode> = {
-  grid: <path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z" />,
-  list: <path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01" />,
-  plus: <path d="M12 5v14M5 12h14" />,
-  sync: <path d="M20 11a8 8 0 0 0-14.3-4.9L4 8m0-4v4h4M4 13a8 8 0 0 0 14.3 4.9L20 16m0 4v-4h-4" />,
-  cloud: <path d="M7 18a5 5 0 0 1-.9-9.9A6 6 0 0 1 17.7 9 4.5 4.5 0 0 1 17.5 18z" />,
-  upload: <path d="M12 16V4m0 0-4 4m4-4 4 4M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />,
-  download: <path d="M12 4v12m0 0-4-4m4 4 4-4M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />,
-  folder: <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />,
-  settings: (
-    <>
-      <circle cx="12" cy="12" r="3" />
-      <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" />
-    </>
-  ),
-  devices: <path d="M4 5h16v10H4zM2 19h20M9 15v4M15 15v4" />,
-  library: <path d="M4 4h4v16H4zM10 4h4v16h-4zM16 5l4 1-3 14-4-1z" />,
-  back: <path d="M15 18l-6-6 6-6" />,
-  lock: (
-    <>
-      <rect x="5" y="11" width="14" height="10" rx="2" />
-      <path d="M8 11V7a4 4 0 0 1 8 0v4" />
-    </>
-  ),
-  unlock: (
-    <>
-      <rect x="5" y="11" width="14" height="10" rx="2" />
-      <path d="M8 11V7a4 4 0 0 1 7.5-2" />
-    </>
-  ),
-  trash: <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" />,
-  restore: <path d="M3 12a9 9 0 1 0 3-6.7L3 8m0-5v5h5M12 7v5l3 3" />,
-  edit: <path d="M4 20h4L19 9l-4-4L4 16zM14 6l4 4" />,
+const lucideIcons: Record<string, LucideIcon> = {
+  grid: LayoutGrid,
+  list: List,
+  plus: Plus,
+  sync: RefreshCw,
+  cloud: Cloud,
+  upload: Upload,
+  download: Download,
+  folder: Folder,
+  settings: Settings,
+  devices: Monitor,
+  library: Library,
+  back: ChevronLeft,
+  lock: Lock,
+  unlock: Unlock,
+  trash: Trash2,
+  restore: RotateCcw,
+  edit: Pencil,
+  warn: AlertTriangle,
+  check: Check,
+  "check-circle": CheckCircle2,
+  x: X,
+  search: Search,
+  play: Play,
+  star: Star,
+  locate: Crosshair,
+  clock: Clock,
+  sliders: SlidersHorizontal,
+  image: Image,
+  transfer: ArrowLeftRight,
+  link: Link2,
+  more: MoreHorizontal,
+  chevron: ChevronRight,
+  down: ChevronDown,
+  arrow: ArrowRight,
+  "arrow-up": ArrowUp,
+  "arrow-down": ArrowDown,
+  file: FileText,
+  shield: ShieldCheck,
+  "dev-desktop": Monitor,
+  "dev-laptop": Laptop,
+  drive: HardDrive,
+  info: Info,
+  sparkles: Sparkles,
+};
+
+const customPaths: Record<string, ReactNode> = {
   steam: (
     <>
       <circle cx="12" cy="12" r="9" />
@@ -44,59 +106,6 @@ const paths: Record<string, ReactNode> = {
       <path d="M3.5 14.5l5 2a3 3 0 0 0 5-2.3l1.5-3" />
     </>
   ),
-  warn: <path d="M12 3l9.5 17h-19zM12 10v4M12 17h.01" />,
-  check: <path d="M5 12l5 5L20 7" />,
-  x: <path d="M6 6l12 12M18 6L6 18" />,
-  search: (
-    <>
-      <circle cx="11" cy="11" r="7" />
-      <path d="M20 20l-4-4" />
-    </>
-  ),
-  play: <path d="M7 4l13 8-13 8z" />,
-  star: <path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9l-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z" />,
-  locate: (
-    <>
-      <circle cx="12" cy="12" r="7" />
-      <path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
-    </>
-  ),
-  clock: (
-    <>
-      <circle cx="12" cy="12" r="8.5" />
-      <path d="M12 7.5V12l3 2" />
-    </>
-  ),
-  sliders: (
-    <>
-      <path d="M4 7h9M17 7h3M4 17h3M11 17h9" />
-      <circle cx="15" cy="7" r="2" />
-      <circle cx="9" cy="17" r="2" />
-    </>
-  ),
-  image: (
-    <>
-      <rect x="3.5" y="5" width="17" height="14" rx="2" />
-      <circle cx="9" cy="10" r="1.6" />
-      <path d="m20.5 16-5-5-8 8" />
-    </>
-  ),
-  /** Saves from one version of a game to another. */
-  transfer: <path d="M4 8h13m0 0-3.5-3.5M17 8l-3.5 3.5M20 16H7m0 0 3.5-3.5M7 16l3.5 3.5" />,
-  link: <path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" />,
-  more: <path d="M5.5 12h.01M12 12h.01M18.5 12h.01" strokeWidth={2.6} />,
-  chevron: <path d="M9 6l6 6-6 6" />,
-  down: <path d="M6 9l6 6 6-6" />,
-  /** From one save to another (comparisons). */
-  arrow: <path d="M4 12h15m0 0-5-5m5 5-5 5" />,
-  "arrow-up": <path d="M12 19V6m0 0-5 5m5-5 5 5" />,
-  "arrow-down": <path d="M12 5v13m0 0-5-5m5 5 5-5" />,
-  file: <path d="M6 3h8l4 4v14H6zM14 3v4h4" />,
-  /** Kept first, can be undone. */
-  shield: <path d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6zM9 12l2 2 4-4" />,
-  // Kinds of device (generic shapes; programs are shown by their own icons).
-  "dev-desktop": <path d="M3.5 5h17v11h-17zM8.5 20h7M12 16v4" />,
-  "dev-laptop": <path d="M5 6h14v9H5zM2.5 18.5h19" />,
   "dev-handheld": (
     <>
       <rect x="2" y="7" width="20" height="10" rx="4" />
@@ -123,7 +132,11 @@ const paths: Record<string, ReactNode> = {
   ),
 };
 
-export function Icon({ name, size = 18 }: { name: keyof typeof paths | string; size?: number }) {
+export function Icon({ name, size = 17 }: { name: string; size?: number }) {
+  const L = lucideIcons[name];
+  if (L) {
+    return <L size={size} strokeWidth={1.75} aria-hidden className="ic" />;
+  }
   return (
     <svg
       width={size}
@@ -131,12 +144,13 @@ export function Icon({ name, size = 18 }: { name: keyof typeof paths | string; s
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth={1.7}
+      strokeWidth={1.75}
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden
+      className="ic"
     >
-      {paths[name]}
+      {customPaths[name]}
     </svg>
   );
 }
@@ -153,37 +167,47 @@ type BtnProps = {
   small?: boolean;
   title?: string;
   busyText?: string;
+  type?: "button" | "submit";
 };
 
-/** Button that shows a spinner while its async handler runs. */
-export function Button({ children, onClick, kind = "secondary", icon, disabled, small, title, busyText }: BtnProps) {
+/**
+ * Button that prevents double-submission synchronously (via ref lock) and
+ * displays an inline spinner while its async handler runs.
+ */
+export function Button({ children, onClick, kind = "secondary", icon, disabled, small, title, busyText, type = "button" }: BtnProps) {
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
   const mounted = useRef(true);
-  // Set again on mount: StrictMode (dev) unmounts and remounts once.
   useEffect(() => {
     mounted.current = true;
-    return () => void (mounted.current = false);
+    return () => {
+      mounted.current = false;
+    };
   }, []);
   const click = async () => {
-    if (!onClick || busy) return;
+    if (!onClick || busyRef.current || disabled) return;
     const r = onClick();
     if (r instanceof Promise) {
+      busyRef.current = true;
       setBusy(true);
       try {
         await r;
       } finally {
+        busyRef.current = false;
         if (mounted.current) setBusy(false);
       }
     }
   };
   return (
     <button
-      className={`btn btn-${kind}${small ? " btn-sm" : ""}`}
+      type={type}
+      className={`btn btn-${kind}${small ? " btn-sm" : ""}${busy ? " is-busy" : ""}`}
       onClick={click}
       disabled={disabled || busy}
+      aria-busy={busy || undefined}
       title={title}
     >
-      {busy ? <span className="spinner" /> : icon ? <Icon name={icon} size={small ? 15 : 17} /> : null}
+      {busy ? <span className="spinner" /> : icon ? <Icon name={icon} size={small ? 14 : 16} /> : null}
       {busy && busyText ? busyText : children}
     </button>
   );
@@ -192,6 +216,7 @@ export function Button({ children, onClick, kind = "secondary", icon, disabled, 
 export function Toggle({ checked, onChange, disabled }: { checked: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
   return (
     <button
+      type="button"
       className={`toggle${checked ? " on" : ""}`}
       onClick={() => !disabled && onChange(!checked)}
       disabled={disabled}
@@ -208,46 +233,37 @@ export function Badge({ tone, children }: { tone: "ok" | "info" | "warn" | "bad"
 }
 
 export function Spinner() {
-  return <span className="spinner" />;
+  return <span className="spinner" aria-hidden />;
 }
 
 /**
- * A "?" next to a title: what the thing is for, shown on hover or focus.
- * The text is placed against the window, so nothing around it cuts it off.
+ * A "?" beside a title: what the thing is for, shown on hover or keyboard focus.
+ * Backed by Radix Tooltip so positioning never clips on narrow windows.
  */
 export function Hint({ text }: { text: string }) {
-  const [at, setAt] = useState<{ left: number; top?: number; bottom?: number } | null>(null);
-  const mark = useRef<HTMLSpanElement>(null);
-  const show = () => {
-    const r = mark.current?.getBoundingClientRect();
-    if (!r) return;
-    const left = Math.max(8, Math.min(r.left - 10, window.innerWidth - 348));
-    // Above the mark when there is little room below.
-    setAt(window.innerHeight - r.bottom < 170 && r.top > 170 ? { left, bottom: window.innerHeight - r.top + 6 } : { left, top: r.bottom + 6 });
-  };
-  const hide = () => setAt(null);
+  const [open, setOpen] = useState(false);
   return (
-    <span
-      ref={mark}
-      className="hint"
-      aria-label={text}
-      tabIndex={0}
-      role="note"
-      onMouseEnter={show}
-      onMouseLeave={hide}
-      onFocus={show}
-      onBlur={hide}
-      // Inside a <label>, a click is not one on the field.
-      onClick={(e) => e.preventDefault()}
-      onKeyDown={(e) => e.key === "Escape" && hide()}
-    >
-      ?
-      {at && (
-        <span className="tip" role="tooltip" style={at}>
+    <Tooltip.Root open={open} onOpenChange={setOpen}>
+      <Tooltip.Trigger asChild>
+        <button
+          type="button"
+          className="hint"
+          aria-label={text}
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setOpen((v) => !v);
+          }}
+        >
+          ?
+        </button>
+      </Tooltip.Trigger>
+      <Tooltip.Portal>
+        <Tooltip.Content className="tip" sideOffset={6} collisionPadding={10}>
           {text}
-        </span>
-      )}
-    </span>
+        </Tooltip.Content>
+      </Tooltip.Portal>
+    </Tooltip.Root>
   );
 }
 
@@ -268,8 +284,8 @@ export interface MenuItem {
 }
 
 /**
- * A button that opens a short list of actions under it. The list is placed
- * against the window, so a row that clips its content doesn't cut it off.
+ * Action menu powered by Radix DropdownMenu: portal-rendered, collision-aware,
+ * arrow-key navigable, and restores focus to its trigger when closed.
  */
 export function Menu({
   items,
@@ -286,71 +302,35 @@ export function Menu({
   className?: string;
   disabled?: boolean;
 }) {
-  const [at, setAt] = useState<{ right: number; top?: number; bottom?: number } | null>(null);
-  const btn = useRef<HTMLButtonElement>(null);
-  const list = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!at) return;
-    const close = () => setAt(null);
-    const down = (e: MouseEvent) => {
-      if (!list.current?.contains(e.target as Node) && !btn.current?.contains(e.target as Node)) close();
-    };
-    const key = (e: KeyboardEvent) => e.key === "Escape" && (close(), btn.current?.focus());
-    window.addEventListener("mousedown", down);
-    window.addEventListener("keydown", key);
-    window.addEventListener("resize", close);
-    window.addEventListener("scroll", close, true);
-    list.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus({ preventScroll: true });
-    return () => {
-      window.removeEventListener("mousedown", down);
-      window.removeEventListener("keydown", key);
-      window.removeEventListener("resize", close);
-      window.removeEventListener("scroll", close, true);
-    };
-  }, [at]);
-  const toggle = () => {
-    if (at) return setAt(null);
-    const r = btn.current?.getBoundingClientRect();
-    if (!r) return;
-    const right = Math.max(8, window.innerWidth - r.right);
-    // Opens upward when there is more room above.
-    const below = window.innerHeight - r.bottom;
-    setAt(below < 40 + items.length * 34 && r.top > below ? { right, bottom: window.innerHeight - r.top + 4 } : { right, top: r.bottom + 4 });
-  };
-  const arrows = (e: React.KeyboardEvent) => {
-    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-    e.preventDefault();
-    const all = [...(list.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [])];
-    const i = all.indexOf(document.activeElement as HTMLButtonElement);
-    all[(i + (e.key === "ArrowDown" ? 1 : all.length - 1)) % all.length]?.focus();
-  };
   return (
-    <>
-      <button ref={btn} className={className} title={title} aria-label={title} aria-haspopup="menu" aria-expanded={!!at} onClick={toggle} disabled={disabled}>
-        {children ?? <Icon name="more" size={16} />}
-      </button>
-      {at && (
-        <div ref={list} className="menu" role="menu" style={at} onKeyDown={arrows}>
+    <DropdownMenu.Root>
+      <DropdownMenu.Trigger asChild>
+        <button type="button" className={className} title={title} aria-label={title} disabled={disabled}>
+          {children ?? <Icon name="more" size={16} />}
+        </button>
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content className="menu" align="end" sideOffset={6} collisionPadding={10}>
           {items.map((it) => (
-            <button
-              key={it.label}
-              role="menuitem"
-              className={`menu-item${it.danger ? " danger" : ""}${it.divider ? " divider" : ""}`}
-              disabled={it.disabled}
-              title={it.title}
-              onClick={() => {
-                setAt(null);
-                void it.onClick();
-              }}
-            >
-              <span className="menu-mark">{it.checked ? <Icon name="check" size={14} /> : it.icon ? <Icon name={it.icon} size={15} /> : null}</span>
-              {it.label}
-              {it.hint && <Hint text={it.hint} />}
-            </button>
+            <div key={it.label}>
+              {it.divider && <DropdownMenu.Separator className="menu-sep" />}
+              <DropdownMenu.Item
+                className={`menu-item${it.danger ? " danger" : ""}`}
+                disabled={it.disabled}
+                title={it.title}
+                onSelect={() => {
+                  void it.onClick();
+                }}
+              >
+                <span className="menu-mark">{it.checked ? <Icon name="check" size={14} /> : it.icon ? <Icon name={it.icon} size={15} /> : null}</span>
+                <span className="menu-label">{it.label}</span>
+                {it.hint && <Hint text={it.hint} />}
+              </DropdownMenu.Item>
+            </div>
           ))}
-        </div>
-      )}
-    </>
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
   );
 }
 
@@ -358,7 +338,7 @@ export function Empty({ icon, title, children }: { icon: string; title: string; 
   return (
     <div className="empty">
       <div className="empty-icon">
-        <Icon name={icon} size={34} />
+        <Icon name={icon} size={30} />
       </div>
       <h3>{title}</h3>
       {children}
@@ -366,6 +346,12 @@ export function Empty({ icon, title, children }: { icon: string; title: string; 
   );
 }
 
+/**
+ * Shared modal dialog backed by Radix Dialog:
+ * - traps Tab focus inside the dialog
+ * - Escape closes only the topmost dialog
+ * - restores keyboard focus to the trigger element on close
+ */
 export function Modal({
   title,
   onClose,
@@ -380,24 +366,54 @@ export function Modal({
   footer?: ReactNode;
 }) {
   const t = useT();
+  const contentRef = useRef<HTMLDivElement>(null);
+  // Restore focus to the trigger element even when the parent conditionally
+  // unmounts <Modal /> immediately on close.
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+    const prev = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    return () => {
+      if (prev && prev.isConnected) {
+        requestAnimationFrame(() => {
+          if (prev.isConnected) prev.focus({ preventScroll: true });
+        });
+      }
+    };
+  }, []);
   return (
-    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className={`modal${wide ? " modal-wide" : ""}`}>
-        <div className="modal-head">
-          <h2>{title}</h2>
-          <button className="icon-btn" onClick={onClose} aria-label={t.common.close}>
-            <Icon name="x" />
-          </button>
-        </div>
-        <div className="modal-body">{children}</div>
-        {footer && <div className="modal-foot">{footer}</div>}
-      </div>
-    </div>
+    <Dialog.Root open onOpenChange={(open) => !open && onClose()}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="modal-backdrop" />
+        <Dialog.Content
+          ref={contentRef}
+          tabIndex={-1}
+          className={`modal${wide ? " modal-wide" : ""}`}
+          aria-describedby={undefined}
+          onOpenAutoFocus={(e) => {
+            const auto = contentRef.current?.querySelector<HTMLElement>("[autofocus]");
+            if (auto) {
+              e.preventDefault();
+              auto.focus();
+            } else {
+              e.preventDefault();
+              contentRef.current?.focus();
+            }
+          }}
+        >
+          <div className="modal-head">
+            <Dialog.Title asChild>
+              <h2>{title}</h2>
+            </Dialog.Title>
+            <Dialog.Close asChild>
+              <button type="button" className="icon-btn" aria-label={t.common.close}>
+                <Icon name="x" size={16} />
+              </button>
+            </Dialog.Close>
+          </div>
+          <div className="modal-body">{children}</div>
+          {footer && <div className="modal-foot">{footer}</div>}
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }
 
@@ -479,6 +495,7 @@ export function PathField({
           <span className="muted small">{choicesText ?? p.found}</span>
           {choices.map((c) => (
             <button
+              type="button"
               key={c.path}
               className={`path-choice${samePath(c.path, path) ? " on" : ""}`}
               onClick={() => !samePath(c.path, path) && onChoose?.(c)}
@@ -536,13 +553,10 @@ export function UiProvider({ children }: { children: ReactNode }) {
 
   const toast = useCallback((text: string, tone: Toast["tone"] = "ok", action?: ToastAction) => {
     const id = ++seq.current;
-    setToasts((t) => [...t, { id, text, tone, action }]);
-    // One that can be undone stays long enough to be read and reached.
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), action ? 10000 : tone === "bad" ? 9000 : 4500);
+    setToasts((list) => [...list, { id, text, tone, action }]);
+    setTimeout(() => setToasts((list) => list.filter((x) => x.id !== id)), action ? 10000 : tone === "bad" ? 9000 : 4500);
   }, []);
 
-  // The open dialog. A new one replaces it, and the replaced one counts as
-  // cancelled: its caller must not wait forever.
   const asking = useRef<Ask | null>(null);
   const show = useCallback((a: Ask) => {
     const before = asking.current;
@@ -574,9 +588,6 @@ export function UiProvider({ children }: { children: ReactNode }) {
     [show],
   );
 
-  // One object for the provider's lifetime: pages list `ui` in effect
-  // dependencies, and a new object on every toast re-ran those effects, so a
-  // failing load toasted, re-ran, and toasted again without end.
   const value = useMemo(() => ({ toast, confirm, prompt }), [toast, confirm, prompt]);
 
   const close = (v: string | null) => {
@@ -588,55 +599,66 @@ export function UiProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <UiCtx.Provider value={value}>
-      {children}
-      <div className="toasts">
-        {toasts.map((t) => (
-          <div key={t.id} className={`toast toast-${t.tone}`}>
-            <Icon name={t.tone === "ok" ? "check" : t.tone === "bad" ? "x" : t.tone === "warn" ? "warn" : "cloud"} />
-            <span>{t.text}</span>
-            {t.action && (
+    <Tooltip.Provider delayDuration={180} skipDelayDuration={120}>
+      <UiCtx.Provider value={value}>
+        {children}
+        <div className="toasts" role="status" aria-live="polite">
+          {toasts.map((item) => (
+            <div key={item.id} className={`toast toast-${item.tone}`}>
+              <Icon name={item.tone === "ok" ? "check-circle" : item.tone === "bad" ? "warn" : item.tone === "warn" ? "warn" : "cloud"} size={16} />
+              <span>{item.text}</span>
+              {item.action && (
+                <button
+                  type="button"
+                  className="link toast-action"
+                  onClick={() => {
+                    setToasts((all) => all.filter((x) => x.id !== item.id));
+                    void item.action?.run();
+                  }}
+                >
+                  {item.action.label}
+                </button>
+              )}
               <button
-                className="link toast-action"
-                onClick={() => {
-                  setToasts((all) => all.filter((x) => x.id !== t.id));
-                  void t.action?.run();
-                }}
+                type="button"
+                className="toast-dismiss"
+                aria-label={t.common.close}
+                onClick={() => setToasts((all) => all.filter((x) => x.id !== item.id))}
               >
-                {t.action.label}
+                <Icon name="x" size={13} />
               </button>
+            </div>
+          ))}
+        </div>
+        {ask && (
+          <Modal
+            title={ask.title}
+            onClose={() => close(null)}
+            footer={
+              <>
+                <Button kind="ghost" onClick={() => close(null)}>
+                  {t.common.cancel}
+                </Button>
+                <Button kind={ask.danger ? "danger" : "primary"} onClick={() => close(ask.input ? input : "")}>
+                  {ask.confirm}
+                </Button>
+              </>
+            }
+          >
+            <div className="ask-text">{ask.text}</div>
+            {ask.input && (
+              <input
+                className="input"
+                autoFocus
+                placeholder={ask.input.placeholder}
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && close(input)}
+              />
             )}
-          </div>
-        ))}
-      </div>
-      {ask && (
-        <Modal
-          title={ask.title}
-          onClose={() => close(null)}
-          footer={
-            <>
-              <Button kind="ghost" onClick={() => close(null)}>
-                {t.common.cancel}
-              </Button>
-              <Button kind={ask.danger ? "danger" : "primary"} onClick={() => close(ask.input ? input : "")}>
-                {ask.confirm}
-              </Button>
-            </>
-          }
-        >
-          <div className="ask-text">{ask.text}</div>
-          {ask.input && (
-            <input
-              className="input"
-              autoFocus
-              placeholder={ask.input.placeholder}
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && close(input)}
-            />
-          )}
-        </Modal>
-      )}
-    </UiCtx.Provider>
+          </Modal>
+        )}
+      </UiCtx.Provider>
+    </Tooltip.Provider>
   );
 }

@@ -174,6 +174,7 @@ pub async fn quit_handheld(app: AppHandle, window: WebviewWindow) -> CmdResult<(
         let _ = window.set_fullscreen(false);
         if handheld::controller_shell() {
             let _ = window.hide();
+            crate::notify_window_visibility(&window, false);
         }
     } else {
         app.exit(0);

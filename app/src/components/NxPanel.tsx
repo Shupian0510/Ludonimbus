@@ -9,6 +9,7 @@ import { useEffect, useState } from "react";
 import { api, errorText, NxStatus } from "../api";
 import { dateTime } from "../format";
 import { useT } from "../i18n";
+import { useWindowVisible } from "../useWindowVisible";
 import { DeviceChip, Stat, When } from "./kit";
 import { Badge, Button, Hint, Icon, Toggle, useUi } from "./ui";
 
@@ -16,18 +17,20 @@ export function NxPanel() {
   const t = useT();
   const n = t.nx;
   const ui = useUi();
+  const visible = useWindowVisible();
   const [st, setSt] = useState<NxStatus | null>(null);
 
   const load = () => api.nxStatus().then(setSt, () => undefined);
   useEffect(() => {
     load();
   }, []);
-  // While a code is shown, see when the Switch has paired.
+  // While a code is shown and the window is visible, see when the Switch has paired.
   useEffect(() => {
-    if (!st?.pairingCode) return;
+    if (!st?.pairingCode || !visible) return;
+    load();
     const id = setInterval(load, 2000);
     return () => clearInterval(id);
-  }, [st?.pairingCode]);
+  }, [st?.pairingCode, visible]);
 
   const run = async (f: () => Promise<NxStatus>) => {
     try {

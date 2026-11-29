@@ -1,3 +1,4 @@
+import * as Dialog from "@radix-ui/react-dialog";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, CloudOnlyView, errorText, Found, Overview, seenOf, Settings, SnapshotSummary, StatusReport } from "../api";
 import type { LocalFiles } from "../bindings";
@@ -315,14 +316,18 @@ export function Onboarding({
     await addPicked(f);
   };
 
-  // Esc closes the guide like the close button.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && finish("library");
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  });
-
   const scanning = quick === null || ludusavi === null;
+  // Restore focus to the trigger element if the guide was opened from Settings.
+  useEffect(() => {
+    const prev = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    return () => {
+      if (prev && prev.isConnected) {
+        requestAnimationFrame(() => {
+          if (prev.isConnected) prev.focus({ preventScroll: true });
+        });
+      }
+    };
+  }, []);
   const toTake = joined.filter((j) => takeable(j.check) && !j.taken);
   const conflicts = joined.filter((j) => j.check?.status === "conflict");
   const takenCount = joined.filter((j) => j.taken).length;
@@ -337,9 +342,12 @@ export function Onboarding({
   );
 
   return (
-    <div className="modal-backdrop">
-      <div className="modal onboarding">
-        <div className="onboarding-head">
+    <Dialog.Root open onOpenChange={(open) => !open && finish("library")}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="modal-backdrop" />
+        <Dialog.Content className="modal onboarding" aria-describedby={undefined} onOpenAutoFocus={(e) => e.preventDefault()}>
+          <Dialog.Title className="sr-only">Ludonimbus</Dialog.Title>
+          <div className="onboarding-head">
           <div className="steps" aria-label={o.progress(index + 1, STEPS.length)}>
             {STEPS.map((s, i) => (
               <span key={s} className={`dot${i === index ? " on" : i < index ? " done" : ""}`} />
@@ -765,8 +773,9 @@ export function Onboarding({
             </>
           )}
         </div>
-      </div>
-    </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }
 

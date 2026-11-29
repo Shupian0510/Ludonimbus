@@ -136,6 +136,10 @@ export const library = {
   missingHint: "本机没有这个游戏，只有它的存档：照样能同步和备份，但不能启动",
   allMissingTitle: "本机没有安装任何游戏",
   allMissingText: "游戏库里的游戏在这台电脑上都只有存档。打开「显示没有安装的游戏」就能看到它们。",
+  /** 游戏库顶部「现在可以放心开始游戏吗」状态摘要 */
+  allSafe: "所有存档安全 · 可以放心开始游戏",
+  waitingSummary: (n: number) => `${n} 个游戏等你处理`,
+  openGame: "查看对比",
 };
 
 /** 存档库：只在云端的游戏、同一个游戏的几个版本、把存档应用到别的版本（docs/plan-phase5.md 第 5 节）。 */
