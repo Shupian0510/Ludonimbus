@@ -828,6 +828,14 @@ const quickScan: Found[] = [
   found("ubisoft:3539", L("刺客信条：起源", "Assassin's Creed Origins"), "ubisoft", { exe: "D:\\Ubisoft\\Assassin's Creed Origins\\ACOrigins.exe", install: "D:\\Ubisoft\\Assassin's Creed Origins", installStore: "ubisoft", platform: "ubisoft", platformId: "3539", launchUri: "uplay://launch/3539/0" }),
 ];
 
+/** Games of `quickScan` the mock library has under another key (see `scan_quick`). */
+const inLibrary: Record<string, string> = {
+  "steam:12345678:3220011223": "dolphin-rmge01",
+  "emulator:ryujinx:default:0100770008DD8000": "ryujinx-0100770008dd8000",
+  "emulator:dolphin:gc:GALE01": "dolphin-gale01",
+  "xbox:Doom Eternal - PC": "doom-eternal",
+};
+
 /** Like the app's scan: a game with saves of its own in an emulator is listed under that emulator. */
 function byEmulator(f: Found): Found {
   const emulator = ({ ryujinx: "Ryujinx", dolphin: "Dolphin", cemu: "Cemu" } as Record<string, string>)[f.adapter ?? ""];
@@ -995,6 +1003,25 @@ function mockSteamAdd(appids: number[]): SteamCloudDone[] {
     if (!a) return { appid, key: null, error: L("Steam 里没有装这个游戏", "This game isn't installed in Steam") };
     a.key ??= a.name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
     if (a.state === "steam") a.state = a.cloudUsed ? "backup" : "managed";
+    // The backend puts it in the save library (the docs' scenes keep their library as it is).
+    const key = a.key;
+    if (!mockScene && !overview.games.some((g) => g.key === key)) {
+      checks[key] = report(key, "notUploaded", 3, 12000);
+      overview.games.push(
+        game(key, a.name, 0, "", `D:\\SteamLibrary\\steamapps\\common\\${a.name}\\${a.name}.exe`, ["{ludusavi}"], {
+          adapter: null,
+          adapterName: null,
+          platform: null,
+          ludusaviTitle: a.name,
+          steam: null,
+          health: { state: "notLinked" },
+          art: { cover: null, wide: null, hero: null, logo: null, icon: null },
+          source: { kind: "pc", name: null, detail: null, label: null, logo: null },
+          lastSyncAt: null,
+          lastSyncedDevice: null,
+        }),
+      );
+    }
     return { appid, key: a.key, error: null };
   });
 }
@@ -1648,7 +1675,14 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       steamPluginOn = false;
       return delay(undefined, 800);
     case "scan_quick":
-      return delay(quickScan.map(byEmulator), 500);
+      // Like the app's scan, a game the save library has says so (the docs' scenes show every game as new).
+      return delay(
+        quickScan.map(byEmulator).map((f) => {
+          const k = mockScene ? undefined : inLibrary[f.id];
+          return k && overview.games.some((g) => g.key === k) ? { ...f, addedKey: k } : f;
+        }),
+        500,
+      );
     case "scan_ludusavi":
       // Quicker in the guide's scenes, which go through several steps for their screenshot.
       return delay(ludusaviScan, guideScene ? 600 : 2500);
@@ -1682,7 +1716,33 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
         const f = args.found as Found;
         return delay(guideAdd((args.name as string).toLowerCase().replace(/[^a-z0-9]+/g, "-"), args.name as string, f.saveFiles, f.saveBytes), 300);
       }
-      return delay((args.found as Found).addedKey ?? (args.name as string).toLowerCase().replace(/[^a-z0-9]+/g, "-"), 300);
+      {
+        // 「管理」: it is a game of this PC now, with saves the cloud doesn't have yet.
+        const f = args.found as Found;
+        const name = args.name as string;
+        const k = f.addedKey ?? name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+        if (!overview.games.some((g) => g.key === k)) {
+          checks[k] = report(k, "notUploaded", f.saveFiles || 3, f.saveBytes || 12000);
+          overview.games.push(
+            game(k, name, 0, "", f.exe ?? "", ["{ludusavi}"], {
+              adapter: f.adapter,
+              adapterName: f.adapterName,
+              platform: null,
+              ludusaviTitle: f.ludusaviTitle,
+              // Found as a Steam shortcut: it is in Steam already.
+              steam: f.steamAppid != null ? { account: f.steamAccount ?? "12345678", appid: f.steamAppid, enabled: true, created: false } : null,
+              health: { state: f.steamAppid != null ? "ok" : "notLinked" },
+              art: { cover: null, wide: null, hero: null, logo: null, icon: null },
+              source: { kind: f.emulator ? "emulator" : f.platform === "xbox" ? "xbox" : "pc", name: f.emulator ?? null, detail: null, label: null, logo: null },
+              exeExists: !!f.exe,
+              playable: !!f.exe,
+              lastSyncAt: null,
+              lastSyncedDevice: null,
+            }),
+          );
+        }
+        return delay(k, 300);
+      }
     case "detect_adapter": {
       const exe = (args.exe as string).toLowerCase();
       if (exe.endsWith("dolphin.exe")) return delay<AdapterInfo>({ key: "dolphin", name: "Dolphin", label: L("Dolphin（整个模拟器的存档）", "Dolphin (whole emulator)"), emulator: true });
@@ -1793,6 +1853,11 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       mockSteamArt.restorable = mockSteamArt.restorable.filter((k) => k !== args.kind);
       return delay<SteamArtOutcome>({ live: false, restart: true, iconWaits: false }, 400);
     case "steam_add_games":
+      // They are in Steam now, as shortcuts Ludonimbus made.
+      for (const k of args.keys as string[]) {
+        const g = overview.games.find((x) => x.key === k);
+        if (g && !g.steam) Object.assign(g, { steam: { account: (args.account as string | null) ?? "12345678", appid: 3000000001, enabled: true, created: true }, health: { state: "ok" } });
+      }
       return delay<SteamAddResult[]>((args.keys as string[]).map((k) => ({ key: k, error: null })), 1200);
     case "steam_cloud_apps":
       return delay(steamCloudApps.map((a) => ({ ...a, autoSync: a.key ? (overview.games.find((g) => g.key === a.key)?.autoSync ?? true) : false })), 300);

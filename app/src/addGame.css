@@ -219,6 +219,89 @@
   text-align: center;
 }
 
+/* --- 设备 → 本机 → 「本机的游戏」 (LocalGames.tsx) -------------------------- */
+/* The same rows on a page: icon, name and where it is from, saves, the one
+   action, "⋯". Managed games in colour, the others grey, like the cards of
+   the save library. */
+.lg {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+.lg .panel-head .ag-scanning {
+  margin-left: var(--sp-1);
+}
+.lg-chip {
+  padding-left: 12px;
+}
+.lg .ag-filter {
+  width: 220px;
+}
+/* On a page the page scrolls, not the list. */
+.lg-list {
+  max-height: none;
+  overflow: hidden;
+}
+/* Columns of one width in every row, whatever the row's action is. */
+.lg-row {
+  grid-template-columns: 32px minmax(0, 1fr) 132px 236px 28px;
+}
+/* A narrow window: the saves column steps aside. */
+@media (max-width: 1040px) {
+  .lg-row {
+    grid-template-columns: 32px minmax(0, 1fr) auto 28px;
+  }
+  .lg-row > .ag-cell {
+    display: none;
+  }
+}
+.lg-row.lg-open {
+  cursor: pointer;
+}
+.lg-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.lg-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.lg-text > b,
+.lg-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lg-text > b {
+  font-size: var(--fs-body);
+  font-weight: 600;
+}
+.lg-sub {
+  font-size: 12px;
+  color: var(--muted);
+}
+.lg-row.off .ag-icon {
+  filter: grayscale(1);
+  opacity: 0.55;
+}
+.lg-row.off .lg-text > b {
+  color: var(--text-2);
+}
+.lg-row .ag-action {
+  align-items: center;
+  gap: 8px;
+}
+.lg-row .ag-action .spinner {
+  width: 14px;
+  height: 14px;
+}
+.lg-more {
+  display: grid;
+  place-items: center;
+}
+
 /* A game's small icon: the one Steam keeps, its program's, or its first letter. */
 .ag-icon {
   flex: none;

@@ -475,6 +475,19 @@ export const devices: typeof Zh.devices = {
   switchOff: "Off",
   manageSwitch: "Manage",
   gamesCount: (n) => `${n} ${plural(n, "game", "games")}`,
+  local: {
+    title: "Games on this PC",
+    hint: "The games installed on this PC, and which of them Ludonimbus manages the saves of. A game that isn't managed gets no backups and no sync.",
+    all: "All",
+    managed: "Managed",
+    unmanaged: "Not managed",
+    manage: "Manage",
+    manageTitle: "Start managing this game's saves",
+    empty: "No games found on this PC yet",
+    emptyHint: "Not installed by a game platform? Scan the folder it is in.",
+    noneManaged: "No managed games yet",
+    noneUnmanaged: "Every game found is managed",
+  },
 };
 
 export const pathField: typeof Zh.pathField = {

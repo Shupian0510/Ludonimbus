@@ -7,6 +7,7 @@ import { api, DeviceInfo, errorText, LineList, NxStatus, Overview, SaveSources, 
 import { bytes, duration, outcomeText } from "../format";
 import { useT } from "../i18n";
 import { Cover } from "./Library";
+import { LocalGames } from "./LocalGames";
 import { MigrateDialog } from "./Migrate";
 import { DeviceChip, kindOf, learnDeviceKinds, Pill, PlatformMark, Stat, When } from "./kit";
 import { Alert, Badge, Button, Empty, focusAnchor, Hint, Icon, Menu, Skeleton, useUi } from "./ui";
@@ -19,6 +20,9 @@ function osName(os: string): string {
   if (o.startsWith("switch")) return "Switch";
   return os.split(" ")[0] ?? os;
 }
+
+/** The device in front, kept while the app runs: back from a game's page, the same device is shown. */
+let focusKept: string | null = null;
 
 export function Devices({
   overview,
@@ -41,7 +45,11 @@ export function Devices({
   const [nx, setNx] = useState<NxStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   /** null = show visual Sync Map by game; device id = inspect that specific device. */
-  const [focusDeviceId, setFocusDeviceId] = useState<string | null>(null);
+  const [focusDeviceId, setFocus] = useState<string | null>(focusKept);
+  const setFocusDeviceId = (id: string | null) => {
+    focusKept = id;
+    setFocus(id);
+  };
   const [gameKey, setGameKey] = useState<string>(() => overview?.games[0]?.key ?? "");
 
   const [lineList, setLineList] = useState<LineList | null>(null);
@@ -279,7 +287,13 @@ export function Devices({
       </header>
 
       {overview?.cloud.kind === "none" ? (
-        <Empty icon="cloud" title={dt.noCloud} />
+        <>
+          <Empty icon="cloud" title={dt.noCloud} />
+          {/* No cloud, no other devices: the games of this PC can still be taken in. */}
+          <section className="panel dev-inspect">
+            <LocalGames overview={overview} checks={checks ?? {}} onOpen={(key) => onOpen?.(key)} onChanged={async (keys) => void (await onChanged?.(keys))} />
+          </section>
+        </>
       ) : error ? (
         <Alert tone="bad">{error}</Alert>
       ) : !devices ? (
@@ -590,7 +604,10 @@ export function Devices({
                 </div>
               </div>
 
-              {(focusedDevice.installs ?? []).length === 0 ? (
+              {/* This PC: every game on it, and which ones Ludonimbus manages the saves of. */}
+              {focusedDevice.id === overview?.deviceId && overview ? (
+                <LocalGames overview={overview} checks={checks ?? {}} onOpen={(key) => onOpen?.(key)} onChanged={async (keys) => void (await onChanged?.(keys))} />
+              ) : (focusedDevice.installs ?? []).length === 0 ? (
                 <p className="muted small">{dt.noDeviceInstalls}</p>
               ) : (
                 <div className="matrix-rows">

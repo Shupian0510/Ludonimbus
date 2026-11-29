@@ -327,8 +327,31 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
   const mainRef = useRef<HTMLElement>(null);
   const scrolls = useRef<Record<string, number>>({});
   const pageId = page.name === "game" ? `game:${page.key}` : page.name;
+  /** Where a page that is still loading will go back to, once it is tall enough. */
+  const landing = useRef<number | null>(null);
   useLayoutEffect(() => {
-    if (mainRef.current) mainRef.current.scrollTop = pageId.startsWith("game:") ? 0 : (scrolls.current[pageId] ?? 0);
+    const el = mainRef.current;
+    if (!el) return;
+    const want = pageId.startsWith("game:") ? 0 : (scrolls.current[pageId] ?? 0);
+    el.scrollTop = want;
+    if (el.scrollTop >= want - 1) return;
+    // The page reads its content first (the devices, the games of this PC): go
+    // there as it comes in, unless the user scrolls meanwhile.
+    landing.current = want;
+    const stop = () => {
+      landing.current = null;
+      seen.disconnect();
+      clearTimeout(timer);
+      for (const e of ["wheel", "pointerdown", "keydown"]) el.removeEventListener(e, stop);
+    };
+    const seen = new MutationObserver(() => {
+      el.scrollTop = want;
+      if (el.scrollTop >= want - 1) stop();
+    });
+    seen.observe(el, { childList: true, subtree: true });
+    const timer = setTimeout(stop, 5000);
+    for (const e of ["wheel", "pointerdown", "keydown"]) el.addEventListener(e, stop, { passive: true });
+    return stop;
   }, [pageId]);
 
   return (
@@ -442,7 +465,7 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
         </div>
       </aside>
 
-      <main className="main" ref={mainRef} onScroll={(e) => (scrolls.current[pageId] = e.currentTarget.scrollTop)}>
+      <main className="main" ref={mainRef} onScroll={(e) => landing.current == null && (scrolls.current[pageId] = e.currentTarget.scrollTop)}>
         {loadError && (
           <Alert tone="bad" className="app-error">
             {t.app.loadFailed(loadError)}

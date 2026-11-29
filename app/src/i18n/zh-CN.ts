@@ -479,6 +479,19 @@ export const devices = {
   switchOff: "未开启",
   manageSwitch: "管理",
   gamesCount: (n: number) => `${n} 个游戏`,
+  local: {
+    title: "本机的游戏",
+    hint: "本机装了的游戏，和其中哪些的存档由 Ludonimbus 管理。没在管理的游戏，存档不会备份，也不会同步。",
+    all: "全部",
+    managed: "在管理",
+    unmanaged: "没在管理",
+    manage: "管理",
+    manageTitle: "开始管理这个游戏的存档",
+    empty: "本机还没有找到游戏",
+    emptyHint: "游戏不是游戏平台装的？扫描它所在的文件夹。",
+    noneManaged: "还没有在管理的游戏",
+    noneUnmanaged: "找到的游戏都在管理了",
+  },
 };
 
 export const pathField = {

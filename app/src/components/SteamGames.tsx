@@ -143,7 +143,7 @@ export function useSteamUse(onChanged: () => void | Promise<void>) {
 }
 
 /** Whether Steam Cloud keeps a game's saves on this device, as a small mark. */
-function CloudMark({ app }: { app: SteamCloudApp }) {
+export function CloudMark({ app }: { app: SteamCloudApp }) {
   const u = useT().steamUse;
   if (!app.cloudUsed) return <span className="muted small">{u.noCloud}</span>;
   return app.cloudEnabled ? <Pill tone="ok">{u.cloud}</Pill> : <Pill tone="muted">{u.cloudOff}</Pill>;
