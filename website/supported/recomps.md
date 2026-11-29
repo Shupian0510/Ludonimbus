@@ -2,8 +2,8 @@
 
 Ludonimbus 按游戏程序自动认出 140 多个重编译 / 移植游戏，知道它们的存档在哪里，添加时不用自己找。
 
-- 用 [RecompLauncher](https://recomplauncher.com/) 安装的游戏，「扫描本机」时会直接列出来；RecompLauncher 建的 Steam 快捷方式也能认出。
-- 其他方式装的，用「扫描本机」扫描 Steam 快捷方式或者「扫描文件夹…」，或者在「手动添加」里选游戏程序。
+- 用 [RecompLauncher](https://recomplauncher.com/) 安装的游戏，「添加游戏 → 扫描文件夹」里会直接列出来；RecompLauncher 建的 Steam 快捷方式也能认出。
+- 其他方式装的：加进 Steam 的快捷方式也列在那里；放在别处的点「扫描文件夹…」，或者在「手动添加」里选游戏程序。
 
 ## 核对过存档位置的热门项目
 

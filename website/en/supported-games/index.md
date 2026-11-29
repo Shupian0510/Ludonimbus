@@ -44,7 +44,7 @@ Popular projects include:
 - **Mario**: Ghostship, sm64ex, sm64coopdx, SpaghettiKart, Super Mario Bros. Remastered
 - **Others**: Starship (Star Fox 64), Perfect Dark, Unleashed Recompiled (Sonic Unleashed), OpenGOAL (Jak 1–3), Banjo: Recompiled, Donkey Kong 64: Recompiled, fefw recomp (Fire Emblem: Fortune's Weave), Lantern Engine (Bloodborne)
 
-The rest come from [RecompLauncher](https://recomplauncher.com/)'s catalog. Games installed with RecompLauncher are listed directly by "Scan this PC". More: [recompiled game saves](../recompiled-game-saves/index.md) · [save locations](../supported/recomps.md).
+The rest come from [RecompLauncher](https://recomplauncher.com/)'s catalog. Games installed with RecompLauncher are listed directly under "Add game → Scan folders". More: [recompiled game saves](../recompiled-game-saves/index.md) · [save locations](../supported/recomps.md).
 
 ## PC games {#pc-games}
 
@@ -52,7 +52,7 @@ Save locations for regular PC games come from [Ludusavi](https://github.com/mtke
 
 | Where the game comes from | What works |
 |---|---|
-| Epic, GOG | "Scan this PC" lists the games they installed |
+| Epic, GOG | "Add game → Game platforms" lists the games they installed |
 | Xbox app (PC Game Pass) | Can be added to Steam and started through `gamelaunchhelper.exe`; see [Add to Steam](../steam/add-to-steam.md#xbox) |
 | EA, Ubisoft and other stores | Found by their saves; Ludonimbus looks for the game program in the stores' install folders |
 | DRM-free and other games | Found by their saves, or searched by name in the Ludusavi database |

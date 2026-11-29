@@ -18,7 +18,7 @@ Screenshot sync is **off by default**, because screenshots are much bigger than 
 
 - About 15 seconds after a game exits (the saves upload first);
 - 1 minute after Ludonimbus starts, then every 30 minutes;
-- When you press "Sync screenshots now" on the Screenshots tab.
+- When you press "Sync screenshots" on the Screenshots tab.
 
 Nothing syncs while the game is running.
 

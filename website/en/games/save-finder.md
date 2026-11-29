@@ -1,39 +1,43 @@
 # Save finder
 
-When Ludonimbus doesn't know where a game keeps its saves, the save finder opens: click "Choose saves…" in "Scan this PC", or pick a game program in "Add manually".
+When Ludonimbus doesn't know where a game keeps its saves, it opens the save finder: click "Find the saves…" under "Add game → Scan folders", or choose a game's program under "Add manually".
 
-It offers four ways, tried top to bottom; any one that finds the saves is enough.
+The finder lists the likely locations together, with the surest ones marked "Likely". Tick the right ones and you can add the game. If none is right, there are three more ways below the list.
 
 ![Save finder](/screenshots/en/save-finder.png)
 
-## 1. Search Ludusavi's database
+## 1. Suggested locations
 
-Ludusavi's database knows where thousands of PC games keep their saves (from PCGamingWiki). Search by the game's English name and pick the result; no need to choose folders yourself.
+- Games with the same or a similar name in the **Ludusavi database**. It knows the save locations of well over ten thousand PC games (data from PCGamingWiki); pick the game and you don't need to choose folders yourself.
+- **Where the game's engine or Steam keeps saves**: Unity, Unreal, Godot, Ren'Py, GameMaker and RPG Maker games save in fixed places, listed even before you've played.
+- **Common save locations**: folders in Documents, Saved Games, AppData and the game folder whose names resemble the game, most recently changed first.
 
-## 2. Common save locations
+Each candidate shows the number of files, size, last change and a few sample file names.
 
-Ludonimbus looks in Documents, Saved Games, AppData and the game folder for folders named like the game, most recently changed first. Each candidate shows its file count, size, last change and a few example file names. Tick the one that looks right.
+## 2. Look up another name
+
+If the game isn't among the suggestions, type its English name into the box below the list to search the Ludusavi database. "Save locations on PCGamingWiki" next to it opens the website so you can look it up yourself.
 
 ## 3. Play and find
 
-For games nothing else recognises, this is the most reliable way:
+For games that can't be recognized or guessed, this is the most reliable way. Click "Play and find":
 
-1. Click "Start recording and launch the game" (without a game program it's "Start recording"; then open the game yourself).
+1. Recording starts and the game launches (without a game program, open the game yourself).
 2. Play for a bit, **save once**, then quit the game.
 3. Click "Done".
 
-Ludonimbus lists the folders that were written to in the meantime (caches, logs and the like are left out); the first one is usually the save folder. If it found no clear change, try again and make sure the game really saved, or use option 4.
+Ludonimbus lists the folders that were written to in the meantime (caches, logs and the like are filtered out). The first one is usually the save folder. If nothing obvious changed, try again and make sure you really saved, or use the fourth way.
 
-## 4. Choose a folder yourself
+## 4. Choose the folder yourself
 
-Click "Choose folder…" and pick the save folder. The quickest way when you already know where it is.
+Click "Choose folder…" and pick the save folder directly. This is the fastest way when you know where the saves are.
 
-## Then
+## After choosing
 
-The bottom shows "N save folders selected" or "Using Ludusavi's database: …". Check the name and click "Add".
+The bottom shows "N save locations selected" or "Using Ludusavi's database: …". Check the name and click "Add".
 
-::: warning Don't pick the whole game folder
-If the selected folders hold more than 200 MB, Ludonimbus warns that you may have picked the whole game folder. Saves are usually a few KB to tens of MB; treating the whole game folder as saves would upload the entire game on every sync.
+::: warning Don't select the whole game folder
+If the selected folders are over 200 MB, Ludonimbus warns that this may be the whole game folder. Saves are usually a few KB to a few dozen MB; treating the whole game folder as saves would upload the entire game on every sync.
 :::
 
-You can change the save locations and excluded files later on the game page's Settings tab; see [Settings](../reference/settings.md#per-game).
+You can change save locations and excluded files later on the game page's "Settings" tab. See [Settings reference](../reference/settings.md#per-game).

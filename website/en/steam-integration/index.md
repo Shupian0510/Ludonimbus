@@ -46,9 +46,9 @@ Games that aren't in Steam yet, including Xbox app (PC Game Pass) games, can be 
 
 See [Add to Steam](../steam/add-to-steam.md) and [Artwork and SteamGridDB](../steam/artwork.md).
 
-## A library that looks like Steam
+## Steam's artwork
 
-The Ludonimbus window shows your games in a grid or list using the covers, banners and logos you set in Steam, and games that aren't in Steam can have artwork too. Games that Steam Cloud already syncs are recognised and listed apart, so nothing is managed twice.
+The Ludonimbus save library shows your games in a grid or list using the covers, banners and logos you set in Steam, and games that aren't in Steam can have artwork too. Games Steam installed can be set to "Don't back up", "Back up" or "Sync", see [Games Steam installed](../steam/steam-cloud.md).
 
 ## Good to know
 

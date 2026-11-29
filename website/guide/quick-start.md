@@ -1,6 +1,6 @@
 # 快速上手
 
-装好 Ludonimbus 后，四步就能用起来。第一次打开时的[首次使用引导](./first-run.md)会带你完成第 1 步，并直接打开第 2 步的扫描。
+装好 Ludonimbus 后，四步就能用起来。第一次打开时的[首次使用引导](./first-run.md)会带你完成第 1 步，并给第一个游戏做好备份。
 
 ## 1. 连接云盘
 
@@ -20,24 +20,24 @@
 
 ## 2. 添加游戏
 
-点游戏库右上角的「添加游戏」，在「扫描本机」里会列出找到的游戏：
+打开左侧栏的「游戏」页。在本机找到、还没交给 Ludonimbus 的游戏列在「没在管理」里，点「管理」就加进来。其余的点右上角的「添加游戏」：
 
-- **可以直接添加**：Ludonimbus 已经知道存档在哪里，勾选后点「添加到 Ludonimbus」。
-- **需要指定存档位置**：点「指定存档…」，按[找存档向导](../games/save-finder.md)的提示找到存档文件夹。
-- 放在别处的游戏，点「扫描文件夹…」选放游戏的文件夹。
+- **游戏平台**：Steam、Xbox、Epic、GOG 等平台装的游戏。Steam 装的游戏选「不备份」「备份」或「同步」。
+- **扫描文件夹**：Steam 里的非 Steam 游戏、模拟器里的游戏、重编译游戏，以及找到存档的 PC 游戏。知道存档在哪里的勾选后点「添加到存档库」；不知道的点「找存档位置…」，按[找存档向导](../games/save-finder.md)的提示找到存档文件夹。放在别处的游戏，点「扫描文件夹…」选放游戏的文件夹。
+- **手动添加**：自己选游戏程序、模拟器里的游戏，或者只选存档。
 
-见[扫描本机](../games/scan.md)。
+见[从本机添加游戏](../games/scan.md)。添加的游戏出现在「存档库」里。
 
-![添加游戏 → 扫描本机](/screenshots/zh-CN/add-game-scan.png)
+![添加游戏 → 扫描文件夹](/screenshots/zh-CN/add-game-scan.png)
 
 ## 3. 开启 Steam 自动同步
 
-- **已经在 Steam 里的游戏**：在游戏详情页打开「Steam 自动同步」。见 [Steam 自动同步](../steam/auto-sync.md)。
+- **已经在 Steam 里的游戏**：在游戏页的「设置」页签打开「Steam 自动同步」。见 [Steam 自动同步](../steam/auto-sync.md)。
 - **还不在 Steam 里的游戏**：点「加入 Steam…」，可以一次加好几个，还能自动配封面。见[一键加入 Steam](../steam/add-to-steam.md)。
 
 修改 Steam 快捷方式需要暂时关闭 Steam，Ludonimbus 会自动关闭并重新打开它。
 
-![游戏详情页](/screenshots/zh-CN/game-detail.png)
+![游戏页](/screenshots/zh-CN/game-detail.png)
 
 ## 4. 照常玩
 
@@ -52,5 +52,5 @@
 ## 接下来
 
 - 有好几台电脑？看[多台设备](../sync/devices.md)。
-- 想把存档换回以前的某一份？看[存档](../sync/versions.md)。
+- 想恢复以前的某一份存档？看[存档](../sync/versions.md)。
 - 遇到问题？看[常见问题与故障排查](../reference/faq.md)。

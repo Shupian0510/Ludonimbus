@@ -120,7 +120,7 @@ function sidebarZh(): DefaultTheme.SidebarItem[] {
     {
       text: '添加游戏',
       items: [
-        { text: '扫描本机', link: '/games/scan' },
+        { text: '从本机添加', link: '/games/scan' },
         { text: '找存档向导', link: '/games/save-finder' },
         { text: '扫描文件夹', link: '/games/scan-folder' },
         { text: '手动添加', link: '/games/manual' },
@@ -145,7 +145,6 @@ function sidebarZh(): DefaultTheme.SidebarItem[] {
         { text: '截图同步', link: '/features/screenshots' },
         { text: '成就', link: '/features/achievements' },
         { text: '游戏本体备份', link: '/features/game-backup' },
-        { text: '收藏', link: '/features/collection' },
       ],
     },
     {
@@ -217,7 +216,7 @@ function sidebarEn(): DefaultTheme.SidebarItem[] {
     {
       text: 'Adding games',
       items: [
-        { text: 'Scan this PC', link: '/en/games/scan' },
+        { text: 'From this PC', link: '/en/games/scan' },
         { text: 'Save finder', link: '/en/games/save-finder' },
         { text: 'Scan folder', link: '/en/games/scan-folder' },
         { text: 'Add manually', link: '/en/games/manual' },
@@ -242,7 +241,6 @@ function sidebarEn(): DefaultTheme.SidebarItem[] {
         { text: 'Screenshot sync', link: '/en/features/screenshots' },
         { text: 'Achievements', link: '/en/features/achievements' },
         { text: 'Game backup', link: '/en/features/game-backup' },
-        { text: 'Collection', link: '/en/features/collection' },
       ],
     },
     {

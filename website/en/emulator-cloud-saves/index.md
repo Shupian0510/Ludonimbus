@@ -46,11 +46,11 @@ Ludonimbus never edits your saves: uploading packs a copy, and restoring puts a 
 
 ## Adding emulated games
 
-- **Scan this PC**: "Add game → Scan this PC" lists every game that already has saves inside an emulator, without needing a Steam shortcut first. When the game file can be found (Ryujinx's and Dolphin's game folders, Cemu's game list), adding it to Steam starts that game directly.
+- **Scan**: "Add game → Scan folders" lists every game that already has saves inside an emulator, without needing a Steam shortcut first. When the game file can be found (Ryujinx's and Dolphin's game folders, Cemu's game list), adding it to Steam starts that game directly.
 - **Steam ROM Manager shortcuts**: when a Steam shortcut starts a game file, Ludonimbus reads the game ID from the disc image, game folder or NSP / XCI and syncs only that game's saves.
 - **A shortcut that opens the emulator** syncs the whole emulator.
 
-![Scan this PC, listing games with saves inside emulators](/screenshots/en/add-game-scan.png)
+![Add game, listing games with saves inside emulators](/screenshots/en/add-game-scan.png)
 
 ## Emulator updates don't break sync
 

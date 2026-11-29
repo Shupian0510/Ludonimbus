@@ -54,7 +54,7 @@ Ludonimbus/games/<游戏>/game.json         游戏信息
 Ludonimbus/games/<游戏>/snapshots/*.zip   每个版本一个 zip
 ```
 
-存档放在普通的 zip 里（不超过 16 MB 的存档，每一份就是一个完整的 zip），即使不用 Ludonimbus 也能拿回来。旧的自动存档会自动清理，保留的存档一直留着。
+存档放在普通的 zip 里（不超过 16 MB 的存档，每一份就是一个完整的 zip），即使不用 Ludonimbus 也能拿回来。旧的自动历史会自动清理，备份一直留着。
 
 ## 多台电脑
 

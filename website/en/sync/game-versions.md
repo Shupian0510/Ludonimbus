@@ -4,16 +4,16 @@ You may own a game more than once: the Steam version and the Xbox app's version,
 
 ## The card and the version strip
 
-A game has one card in the library. The row under the cover shows the logos of the platforms it has saves for; the ones that aren't on this PC are greyed out.
+A game has one card in the save library. The row under the cover shows the logos of the platforms it has saves for; the ones that aren't on this PC are greyed out.
 
-On the game's page, the **version strip** shows one ring per progress, listing the "platform · device" pairs that share it. Versions in the same ring share one progress; separate rings are kept apart.
+Open the game: the row of cards at the top holds the newest save from each place. The one this device follows is marked "Current"; every other version, and every device that keeps its own, has a card with "Use here". Below the cards, the **version strip** shows one ring per progress, listing the "platform · device" pairs that share it. Versions in the same ring share one progress; separate rings are kept apart.
 
 Click "This PC" to change how this device's version is stored:
 
 | Menu item | What it does |
 |---|---|
 | Share with the other devices / Keep this device's own / Follow "…" | See [Multiple devices](./devices.md#independent) |
-| Sync automatically / Only when I ask | Whether to sync when the game starts and exits. Games Steam installed also have "Backup only", see [Games Steam installed](../steam/steam-cloud.md) |
+| Sync automatically | Whether to sync when the game starts and exits; when off, it syncs only when you click "Sync". Games Steam installed choose "Don't back up", "Back up" or "Sync" on the Settings tab, see [Games Steam installed](../steam/steam-cloud.md) |
 | Change the save location… | Opens the Settings tab to change where the saves are |
 | Keep apart from the other versions | This version goes back to its own progress |
 | Make it a game of its own | Takes it off this card, as a card of its own |
@@ -27,7 +27,7 @@ When you add a game, Ludonimbus first works out which game it is, then looks in 
 - **Shared without asking**: the same game on the same platform on several devices; the same Switch game on a console and in the emulators; PC versions that keep their saves in the same place.
 - **Asked once**: the same game, with its saves in a different place, such as another store's version.
 - **Asked once, by a rule**: for games in the rule list (such as Stardew Valley), the Switch version (on a console or in an emulator) and the PC version keep the same files, see ["The Switch and PC versions"](#rule) below.
-- **Kept apart**: versions with different save formats (a PC version and a console version, with no rule saying they're interchangeable). They are still on one card, each with its own progress, and you can move saves by hand with ["Send to…"](#send).
+- **Kept apart**: versions with different save formats (a PC version and a console version, with no rule saying they're interchangeable). They are still on one card, each with its own progress, and you can move saves by hand with ["Cross-platform"](#send).
 
 Games that only have the same name, and can't be told to be the same game, are not merged.
 
@@ -54,7 +54,7 @@ Some games keep the same files on the Switch and on PC, and Ludonimbus's rule li
 
 - You're asked the first time: "The PC version keeps the same saves as this one. Share the progress?" (on the PC version, it names the Switch version). The "?" says which game's rule it is and how many files match.
 - Only the save files the rule names are shared. Each platform's own files, such as settings, stay where they are and aren't replaced.
-- An older version of a game can't read a newer save. A save made by a newer version of the game on the other platform isn't brought over by itself: the game page says so; update the game to the same version, then make the save current on the Saves tab.
+- An older version of a game can't read a newer save. A save made by a newer version of the game on the other platform isn't brought over by itself: the game page says so; update the game to the same version, then restore the save on the Saves tab.
 
 A console's version syncs through a PC, see [Switch console](../platforms/switch.md).
 
@@ -63,20 +63,31 @@ A console's version syncs through a PC, see [Switch console](../platforms/switch
 Games installed by the Xbox app (Game Pass) keep their saves in a set of "container" files, named differently from the Steam version's files. Ludonimbus can turn the containers back into ordinary files, so the Xbox version can share progress with the Steam version:
 
 - **After playing the Xbox version**, the restored files are uploaded, and the Steam version on your other devices picks them up as usual.
-- **Writing into the Xbox version is experimental and never happens by itself.** When the cloud has newer progress, the Xbox version shows "Newer in the cloud" but nothing is written. It is written only when you click "Make current" or choose "Use cloud saves" in a conflict; you're told before it happens, and the saves here are kept first.
+- **Writing into the Xbox version is experimental and never happens by itself.** When the cloud has newer progress, the Xbox version shows "Updated in the cloud" but nothing is written. It is written only when you click "Sync" or "Restore", or choose "Use cloud saves" in a conflict; you're told before it happens, and the saves here are kept first.
 - Close the game and the Xbox app before writing. Afterwards, go offline, start the game once and save, then go online; if Xbox asks which copy to keep, choose this PC's. Xbox's own cloud sync may put its copy back.
 
-## Send to… {#send}
+## Cross-platform {#send}
 
-Two versions with different save formats can't share, but you can move saves once by hand: "More → Send to…" on a row of the Saves tab, then pick another version on this PC.
+Two versions with different save formats can't share, but you can move saves once by hand, in either direction:
 
-The dialog says how it will be written this time:
+- **Use here**: click "Use here" on another version's card at the top of the game page, or on a row of its group on the Saves tab.
+- **Send to another version**: "More → Cross-platform…" on a row of the Saves tab, or "Cross-platform…" in the "…" menu of the game page.
 
-- Same format: the target's saves are replaced by this one, the same as "Make current".
-- Matched by file name: the save files go into the target's save folder; files with the same name are overwritten, new ones are added, and the target's other files are left alone.
-- The game is in the rule list (for example Stardew Valley on Switch and PC): only the saves are moved, by the rule, and settings files aren't touched. If the save was written by a newer version of the game than the target has, you're warned: an older game can't read a newer save, so update the game first.
-- Different platforms and no rule: you're warned that the files usually can't be used as they are.
+The "Cross-platform" screen that opens says, file by file, how each one is placed:
 
-Before anything is written, the target's current saves are kept; you can make them current again from its Saves tab.
+| Mark | Meaning |
+|---|---|
+| As is | Both versions keep their saves in the same format; the file is copied as it is |
+| Rule | The game is in the rule list (for example Stardew Valley on Switch and PC): placed by the rule; only the saves are moved, and settings files aren't touched |
+| Same name | The target has a file with the same name |
+| Same kind | Unreal Engine games: matched by the kind of save |
+| Your choice | A file that couldn't be matched: you pick a slot for it, or "Leave out" |
+| New | The target doesn't have this file; it goes next to its other saves |
 
-When another version has a newer save, a line at the top of the game page says so, and "Send to this version…" opens this dialog directly.
+Files that are left out are listed apart, each with its reason (not a save, no matching slot in the target…).
+
+It can't start while something is in the way, and it says what: the game or the Xbox app is running, this version has no saves on this PC yet (start the game once and save), files still need a slot, or the two versions keep their saves in different formats and no rule says how to convert them. If the save was written by a newer version of the game than the target has, you're warned: an older game can't read a newer save, so update the game first.
+
+Before anything is written, the target's current saves are kept, and you can "Undo" afterwards.
+
+Games with saves on several platforms are also listed under "Sync Center → Cross-platform & import".

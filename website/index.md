@@ -48,7 +48,7 @@ features:
     linkText: 重编译游戏云存档
   - icon: 🕘
     title: 版本历史
-    details: 每一份存档都记着时间、设备和来源，可以设为当前、保留、起名字、导出给朋友。旧的自动存档自动清理，保留的一直留着。
+    details: 每一份存档都记着时间、设备和来源，可以恢复、转为备份、起名字、导出给朋友。旧的自动历史自动清理，备份一直留着。
     link: /sync/versions
     linkText: 版本历史
   - icon: 🤝
@@ -72,7 +72,7 @@ features:
 
 ## 专为 Steam 云存档管不到的游戏
 
-Steam 云存档只同步 Steam 商店里买的游戏。用「添加非 Steam 游戏」加进游戏库的其他游戏，存档只留在一台电脑上：重装游戏、更新模拟器或者换电脑时，很容易就丢了。
+Steam 云存档只同步 Steam 商店里买的游戏。用「添加非 Steam 游戏」加进 Steam 游戏库的其他游戏，存档只留在一台电脑上：重装游戏、更新模拟器或者换电脑时，很容易就丢了。
 
 <div class="home-cards">
 
@@ -88,11 +88,11 @@ Steam 云存档只同步 Steam 商店里买的游戏。用「添加非 Steam 游
 ## 怎样工作
 
 1. **连接云盘**：Google Drive、夸克网盘、通过 WebDAV 连接的 NAS 或坚果云、S3 兼容存储，或者任意文件夹。
-2. **添加游戏**：「扫描本机」会找出 Steam 快捷方式、各商店装的游戏、模拟器里的存档，以及存档位置已知的 PC 游戏。
+2. **添加游戏**：「添加游戏」会找出各游戏平台装的游戏、Steam 里的非 Steam 游戏、模拟器里的存档，以及存档位置已知的 PC 游戏。
 3. **开启 Steam 自动同步**：游戏的 Steam 快捷方式从此会在游戏前后同步，名称、封面和游戏时间都不变。
 4. **照常玩**：在任何一台电脑上从 Steam 点「开始游戏」，最新的存档已经在了。
 
-![Ludonimbus 游戏库](/screenshots/zh-CN/library-grid.png)
+![Ludonimbus 存档库](/screenshots/zh-CN/library-grid.png)
 
 ## 不只是备份工具
 

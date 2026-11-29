@@ -14,11 +14,13 @@ Ludonimbus shows "Save conflict" with both sides: which device saved the cloud's
 
 <!-- screenshot: runner-conflict (real-environment screenshot needed) -->
 
-**The side you don't choose stays under [Saves](./versions.md)** (source "Kept in a conflict"), so you can make it current again at any time.
+**The side you don't choose stays under [Saves](./versions.md)** (source "Kept in a conflict"), so you can restore it at any time.
 
 ## In Ludonimbus
 
-The game page says that both this PC and the cloud have new save changes, with the same "Use cloud saves" and "Use this PC's saves" buttons. "Sync now" is unavailable until the conflict is resolved.
+The game page shows "Both changed", with one card for the cloud and one for this PC saying which device saved each and when, and the same "Use cloud saves" and "Use this PC's saves" choices. "Sync" is unavailable until the conflict is resolved.
+
+A game with a conflict is marked "Save conflict" in the save library and is also listed under "Sync Center → Needs attention".
 
 ![Game page: save conflict](/screenshots/en/game-detail-conflict.png)
 
@@ -34,7 +36,7 @@ When both sides hold exactly the same saves, it isn't a conflict.
 
 ## Avoiding conflicts
 
-- Before switching devices, let the game exit normally and finish uploading. "Synced" in the library, or the status on the game's Steam page, tells you it's done.
+- Before switching devices, let the game exit normally and finish uploading. "Synced" in the save library, or the status on the game's Steam page, tells you it's done.
 - On a device you shut down or put to sleep right after playing, turn on Settings → "This PC and sync" → "Always wait until it's done".
 - Keep Ludonimbus in the tray, so games started outside Steam are uploaded when they exit and unfinished uploads are completed in the background.
 - If you played on two devices while both were offline, a conflict is expected once they're back online; just pick one.

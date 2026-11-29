@@ -7,7 +7,7 @@ Games that aren't in Steam (Epic, GOG and Xbox app games, portable games, emulat
 One at a time or several at once:
 
 - **One game**: click "Add to Steam…" on the game page. The game program must be set first.
-- **Several games**: after adding games in "Scan this PC", a banner says which of them aren't in Steam yet; click "Add to Steam…".
+- **Several games**: after adding games in "Add game", a banner says which of them aren't in Steam yet; click "Add to Steam…".
 
 In the dialog:
 
@@ -31,4 +31,4 @@ Xbox games usually have Xbox cloud saves already; if Ludusavi's database knows w
 
 For shortcuts made by Ludonimbus, click "Remove from Steam" on the game page. This deletes the shortcut and its artwork; the game, its saves and its entry in Ludonimbus are untouched, and you can add it again later.
 
-Removing a game from Ludonimbus also deletes the Steam shortcut Ludonimbus made for it.
+Clicking "Stop managing" on a game also deletes the Steam shortcut Ludonimbus made for it.

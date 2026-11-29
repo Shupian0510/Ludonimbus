@@ -47,8 +47,8 @@ The rest come from [RecompLauncher](https://recomplauncher.com/)'s catalog: proj
 
 ## Adding recomps
 
-- Games installed with **RecompLauncher** are listed directly by "Scan this PC", and Steam shortcuts made by RecompLauncher are recognised.
-- For games installed any other way, scan your Steam shortcuts with "Scan this PC", use "Scan folder…" on the folder where you keep them, or pick the game program in "Add manually".
+- Games installed with **RecompLauncher** are listed directly under "Add game → Scan folders", and Steam shortcuts made by RecompLauncher are recognised.
+- For games installed any other way: shortcuts you added to Steam are listed there too; for games kept elsewhere, click "Scan folder…" and pick the folder where you keep them, or pick the game program in "Add manually".
 - Games that aren't in Steam yet can be [added to Steam](../steam/add-to-steam.md) with artwork from SteamGridDB, and sync from their first launch.
 
 ![Add a game: scanning a folder of recomps and ports](/screenshots/en/add-game-scan-folder.png)

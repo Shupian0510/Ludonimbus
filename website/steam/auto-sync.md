@@ -6,13 +6,13 @@ Steam 商店装的游戏不用这个开关，见 [Steam 装的游戏](./steam-cl
 
 ## 开启
 
-1. 在游戏库里点开游戏，找到「Steam 自动同步」一栏，打开右边的开关。
+1. 在存档库里点开游戏，打开「设置」页签，最上面是「Steam 自动同步」一栏，打开右边的开关。
 2. Steam 正在运行时，会提示「需要暂时关闭 Steam」：Steam 运行时会覆盖对快捷方式的修改，所以 Ludonimbus 会先关闭 Steam，改好后再自动重新打开。点「关闭 Steam 并继续」。
 3. 显示「从 Steam 启动时会自动同步」就好了。
 
-![游戏详情页：Steam 自动同步](/screenshots/zh-CN/game-detail-steam.png)
+![游戏页的「设置」页签：Steam 自动同步](/screenshots/zh-CN/game-settings.png)
 
-还不在 Steam 里的游戏没有这个开关，而是「加入 Steam…」按钮，见[一键加入 Steam](./add-to-steam.md)。
+还不在 Steam 里的游戏没有这个开关，而是「加入 Steam…」按钮（「游戏」页的 Steam 一栏里也有），见[一键加入 Steam](./add-to-steam.md)。
 
 ## 开启后有什么变化
 

@@ -1,35 +1,44 @@
 # Add manually
 
-For games the scan doesn't find, or when you want to set things up yourself, use "Add game → Add manually".
+For games the scan doesn't find, or that you want to set up yourself, use "Add game → Add manually". First choose what it is:
 
-## 1. Choose the game program
-
-Click "Choose game program…" and pick the game's exe. Ludonimbus uses it to tell whether the game is running and to look for saves near the game folder, and you can add it to Steam later.
-
-- Below are shortcuts to each store's install folder: Steam, Xbox, Epic, GOG, EA and Ubisoft.
-- **Xbox app (PC Game Pass) games**: pick `gamelaunchhelper.exe` in the game's `Content` folder. The game's own program is protected by Windows and can't be picked or started.
-- **Emulators**: pick the emulator program; the built-in rule is applied automatically.
-- No program (for example you only want to back up a save folder): click "No program, just choose saves".
+| Choice | For |
+|---|---|
+| PC game | Choose its program or folder |
+| Emulator game | Switch, Wii U, GameCube, PS2… one game at a time |
+| Only saves | No program: find the saves |
 
 ![Add game → Add manually](/screenshots/en/add-game-manual.png)
 
-## 2. Recognised by a built-in rule
+## PC game
 
-If the program is recognised, Ludonimbus says it will use the built-in save rule, so you don't need to find the saves. Check the name and click "Add".
+Click "Choose a program or game file…" and pick the game's exe, or click "Choose game folder…". Ludonimbus uses it to tell whether the game is running, to look for saves near the game folder, and to add the game to Steam later.
 
-::: tip Emulators: whole emulator or game by game
-Picking the emulator program syncs the saves of every game in that emulator together. To sync games separately, add the games with saves inside the emulator from "Scan this PC", or create a Steam shortcut per game that starts its game file (for example with Steam ROM Manager) and add those from "Scan this PC". See [Emulators](../supported/emulators.md).
+- Below are shortcuts to the install folders of the game platforms; click one to open that folder.
+- **Xbox app (PC Game Pass) games**: choose `gamelaunchhelper.exe` in the game's `Content` folder. The game's own program is protected by Windows and can't be chosen or started directly.
+- You can also pick an emulator's game file (`.nsp`, `.xci`, `.wua`, `.rpx`, `.iso`, `.rvz`…): Ludonimbus recognises the emulator and the game.
+
+When the program is recognized, you'll see "Recognized as …. Its built-in save rule is used, so you don't need to find the saves." Check the name and click "Add".
+
+Games that aren't recognized go to the [save finder](./save-finder.md): tick one of the suggested locations, look the game up by name in the Ludusavi database, use "Play and find", or choose the folder yourself.
+
+## Emulator game {#emulator}
+
+1. Choose the emulator. The list shows the ones found on this PC and how many of their games have saves. If yours isn't listed (a portable one, for example), click "Browse…" and pick its program.
+2. Tick the games to add and click "Add". Each game is backed up and synced on its own, and can be restored or used cross-platform on its own.
+3. Click "Game file…" on a row and pick that game's file (`.nsp`, `.iso`…): with it, Ludonimbus can start the game and add it to Steam.
+
+![Add manually → Emulator game](/screenshots/en/add-game-emulator-games.png)
+
+::: tip Backing up the whole emulator
+"Back up the whole emulator (not by game)" below the list keeps all games' saves as one entry: backed up and synced together, never restored or used cross-platform game by game. For the emulators that can only be synced as a whole, see [Emulators](../supported/emulators.md).
 :::
 
-## 3. Not recognised: find the saves
+## Only saves
 
-Otherwise the [save finder](./save-finder.md) opens: search Ludusavi's database, pick from common locations, "play and find", or choose a folder yourself.
-
-## Add from Ludusavi's database {#ludusavi}
-
-"Add game" also has a "Ludusavi database" tab. Search by the game's English name (for example Hollow Knight), click "View saves" to see the save files found on this PC, then "Add". You can add a game that has no saves on this PC yet; it syncs as soon as saves appear. This way has no game program; set the game's location on its page later if you need one.
+Choose this when there is no program (the game was uninstalled, or you only want to back up a save folder). It goes straight to the [save finder](./save-finder.md). You can set the game's program later under "Settings → Game location" on the game page.
 
 ## After adding
 
-- On the game page's Settings tab you can change the name, save locations, excluded files, game process and launch options; see [Settings](../reference/settings.md#per-game).
-- To start it from Steam with sync: turn on "Steam auto-sync" if it's already in Steam, otherwise click "Add to Steam…".
+- On the game page's "Settings" tab you can change the name, save locations, excluded files, game process and launch arguments. See [Settings reference](../reference/settings.md#per-game).
+- To start from Steam with automatic sync: turn on "Steam auto-sync" for games already in Steam, or click "Add to Steam…" for the others.
