@@ -6,7 +6,7 @@ use anyhow::{anyhow, bail, Result};
 use ludonimbus_core::discover::{self, Found};
 use ludonimbus_core::savefind::{self, Candidate, TitleMatch};
 use ludonimbus_core::steamgriddb::{self as sgdb, SgdbGame, SgdbImage};
-use ludonimbus_core::{config, games, localart, logos, steam, steamart, steamlibcache, stores, util, xbox};
+use ludonimbus_core::{artsync, autoart, config, games, logos, steam, steamart, steamlibcache, stores, util, xbox};
 use serde::Serialize;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -162,6 +162,7 @@ pub async fn scan_folder(path: String) -> CmdResult<Vec<Found>> {
 pub async fn add_found(found: Found, name: String, saves: Vec<String>, ludusavi_title: Option<String>, exe: Option<String>) -> CmdResult<String> {
     blocking(move || {
         let g = games::add_found(&found, games::FoundChoice { name, saves, ludusavi_title, exe: exe.map(PathBuf::from) })?;
+        crate::autoart::kick();
         Ok(crate::commands::adopt_cloud_key(g.key))
     })
     .await
@@ -300,7 +301,10 @@ pub async fn sgdb_set_key(key: String) -> CmdResult<()> {
             bail!(ludonimbus_core::tr!("请填写 API Key", "Enter the API key"));
         }
         sgdb::search(&key, "Celeste")?;
-        sgdb::store_key(&key)
+        sgdb::store_key(&key)?;
+        // Games still without artwork get SteamGridDB's now.
+        crate::autoart::kick();
+        Ok(())
     })
     .await
 }
@@ -330,10 +334,11 @@ fn push_art(key: &str) {
     let key = key.to_string();
     std::thread::spawn(move || {
         let Ok(cfg) = config::load() else { return };
-        let Some(g) = cfg.game(&key).cloned() else { return };
+        if cfg.game(&key).is_none() {
+            return;
+        }
         if let Ok(Some(cloud)) = ludonimbus_core::cloud::open(&cfg) {
-            let result =
-                ludonimbus_core::cloud::gamedata::Folders::of(&cloud, &key).and_then(|at| ludonimbus_core::artsync::push(cloud.files(), &cfg, &at, &g));
+            let result = ludonimbus_core::cloud::gamedata::Folders::of(&cloud, &key).and_then(|at| artsync::push(cloud.files(), &at));
             if let Err(e) = result {
                 ludonimbus_core::logger::log("app", format!("{key}: artwork upload failed: {e:#}"));
             }
@@ -341,13 +346,13 @@ fn push_art(key: &str) {
     });
 }
 
-/// Use a SteamGridDB image as a game's artwork; in Steam too when `steam`
-/// (see `steamart`).
+/// Use a SteamGridDB image as a game's artwork, the user's choice; in Steam
+/// too when `steam` (see `steamart`).
 #[tauri::command]
 pub async fn art_set_url(key: String, kind: String, url: String, steam: bool) -> CmdResult<steamart::Outcome> {
     blocking(move || {
         let file = sgdb::download(&url)?;
-        let res = games::set_art_with(&key, &kind, &file, steam, &steamart::Live);
+        let res = games::choose_art(&key, &kind, &file, Some(url), steam, &steamart::Live);
         let _ = std::fs::remove_file(&file);
         let outcome = res?;
         push_art(&key);
@@ -360,7 +365,7 @@ pub async fn art_set_url(key: String, kind: String, url: String, steam: bool) ->
 #[tauri::command]
 pub async fn art_set_file(key: String, kind: String, path: String, steam: bool) -> CmdResult<steamart::Outcome> {
     blocking(move || {
-        let outcome = games::set_art_with(&key, &kind, Path::new(&path), steam, &steamart::Live)?;
+        let outcome = games::choose_art(&key, &kind, Path::new(&path), Some("file".into()), steam, &steamart::Live)?;
         push_art(&key);
         Ok(outcome)
     })
@@ -390,6 +395,30 @@ pub async fn art_steam_restore(key: String, kind: String) -> CmdResult<steamart:
     .await
 }
 
+/// Who chose each kind of a game's artwork, for the picker.
+#[tauri::command]
+pub async fn art_choices(key: String) -> CmdResult<Vec<artsync::ChoiceView>> {
+    blocking(move || {
+        let cfg = config::load()?;
+        let g = cfg.require_game(&key)?;
+        Ok(steam::ART_KINDS.iter().map(|k| artsync::choice_view(&cfg, g, k)).collect())
+    })
+    .await
+}
+
+/// Go back to automatic for one kind of a game's artwork (on every device:
+/// see `autoart::reset`).
+#[tauri::command]
+pub async fn art_auto(key: String, kind: String) -> CmdResult<steamart::Outcome> {
+    blocking(move || {
+        let cfg = config::load()?;
+        let outcome = autoart::reset(&cfg, cfg.require_game(&key)?, &kind, &autoart::Live::new(&cfg), &steamart::Live)?;
+        push_art(&key);
+        Ok(outcome)
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn pick_image() -> CmdResult<Option<String>> {
     blocking(|| {
@@ -400,26 +429,6 @@ pub async fn pick_image() -> CmdResult<Option<String>> {
             .map(|p| p.display().to_string()))
     })
     .await
-}
-
-/// Pick the best-rated SteamGridDB image of every kind the game has no
-/// artwork for yet (in Ludonimbus: adding the game to Steam copies it
-/// there). Does nothing without an API key.
-fn auto_art(game_key: &str, name: &str) -> Result<()> {
-    let Some(k) = sgdb::load_key()? else { return Ok(()) };
-    let Some(found) = sgdb::search(&k, name)?.into_iter().next() else { return Ok(()) };
-    for kind in steam::ART_KINDS {
-        if localart::file(game_key, kind).is_some() {
-            continue;
-        }
-        if let Some(img) = sgdb::images(&k, found.id, kind)?.into_iter().next() {
-            let file = sgdb::download(&img.url)?;
-            let res = games::set_art_with(game_key, kind, &file, false, &steamart::Live);
-            let _ = std::fs::remove_file(&file);
-            res?;
-        }
-    }
-    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -446,9 +455,12 @@ pub async fn steam_add_games(keys: Vec<String>, account: String, auto_art: bool,
     blocking(move || {
         let cfg = config::load()?;
         if auto_art {
-            for k in &keys {
-                if let Some(g) = cfg.game(k) {
-                    let _ = self::auto_art(k, &g.name);
+            // Artwork of what the games have none of yet, so the shortcuts
+            // start with it.
+            let src = autoart::Live::new(&cfg);
+            for g in keys.iter().filter_map(|k| cfg.game(k)) {
+                if !autoart::fill(&cfg, g, &src, &steam::ART_KINDS).is_empty() {
+                    push_art(&g.key);
                 }
             }
         }

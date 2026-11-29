@@ -24,6 +24,7 @@ pub async fn add_from_shortcut(
 ) -> CmdResult<String> {
     blocking(move || {
         let g = games::add_from_shortcut(&account, appid, games::NewGame { name, adapter, saves, key, ludusavi_title: None })?;
+        crate::autoart::kick();
         Ok(adopt_cloud_key(g.key))
     })
     .await
@@ -33,7 +34,9 @@ pub async fn add_from_shortcut(
 pub async fn add_custom(name: String, exe: Option<String>, saves: Vec<String>, ludusavi_title: Option<String>) -> CmdResult<String> {
     blocking(move || {
         let exe = exe.filter(|s| !s.trim().is_empty()).map(PathBuf::from);
-        Ok(adopt_cloud_key(games::add_custom(name.trim(), exe, saves, ludusavi_title, None)?.key))
+        let key = games::add_custom(name.trim(), exe, saves, ludusavi_title, None)?.key;
+        crate::autoart::kick();
+        Ok(adopt_cloud_key(key))
     })
     .await
 }
@@ -77,6 +80,8 @@ pub async fn add_from_cloud(key: String, account: Option<String>, appid: Option<
             .find(|g| g.key == key)
             .ok_or_else(|| anyhow!(ludonimbus_core::tr!("云端找不到这个游戏", "This game wasn't found in the cloud")))?;
         let g = games::add_from_cloud(&cg, account.as_deref(), appid, exe.map(PathBuf::from))?;
+        // The cloud's artwork first, then what it has none of.
+        crate::autoart::kick();
         Ok(g.key)
     })
     .await

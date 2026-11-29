@@ -5,6 +5,7 @@ import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import type {
   AccountInfo,
   AdapterInfo,
+  ArtChoice,
   ArtView,
   CloudConfig,
   CloudGame,
@@ -67,6 +68,8 @@ import type {
 export type {
   AccountInfo,
   AdapterInfo,
+  ArtBy,
+  ArtChoice,
   BaiduDeviceCode,
   CloudConfig,
   CloudGame,
@@ -389,6 +392,10 @@ export const api = {
   artSetFile: (key: string, kind: ArtKind, path: string, steam: boolean) => invoke<SteamArtOutcome>("art_set_file", { key, kind, path, steam }),
   artSteamState: (key: string) => invoke<SteamArtState>("art_steam_state", { key }),
   artSteamRestore: (key: string, kind: ArtKind) => invoke<SteamArtOutcome>("art_steam_restore", { key, kind }),
+  /** Who chose each kind of a game's artwork (one entry per kind). */
+  artChoices: (key: string) => invoke<ArtChoice[]>("art_choices", { key }),
+  /** Back to automatic for one kind, on every device. */
+  artAuto: (key: string, kind: ArtKind) => invoke<SteamArtOutcome>("art_auto", { key, kind }),
   pickImage: () => invoke<string | null>("pick_image"),
   steamAddGame: (key: string, account: string, closeSteam: boolean) =>
     invoke<number>("steam_add_game", { key, account, closeSteam }),
