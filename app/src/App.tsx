@@ -9,6 +9,7 @@ import { MediaHub } from "./components/MediaHub";
 import { Devices } from "./components/Devices";
 import { CloudGameDetail } from "./components/CloudGameDetail";
 import { GameDetail } from "./components/GameDetail";
+import { Games } from "./components/Games";
 import { Library } from "./components/Library";
 import { SyncCenter } from "./components/SyncCenter";
 import { SettingsPage, type SettingsSection } from "./components/Settings";
@@ -22,11 +23,15 @@ import { useWindowVisible } from "./useWindowVisible";
 
 export type Page =
   | { name: "library" }
+  | { name: "games" }
   | { name: "sync" }
   | { name: "media" }
-  | { name: "game"; key: string; from?: "sync" | "media" | "devices" }
+  | { name: "game"; key: string; from?: GameFrom }
   | { name: "devices" }
   | { name: "settings"; section?: SettingsSection };
+
+/** The list a game's page was opened from, other than the save library: where its "back" goes. */
+type GameFrom = "games" | "sync" | "media" | "devices";
 
 /** `onHandheld`: switch this window to the handheld view. */
 export default function App({ onHandheld }: { onHandheld?: () => void }) {
@@ -229,15 +234,21 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
     else if (s === "sync-center") setPage({ name: "sync" });
     else if (s === "collection" || s === "media") setPage({ name: "media" });
     else if (s === "devices") setPage({ name: "devices" });
-    else if (SCENE_ADD[s]) setAdding(true);
+    else if (s === "games") setPage({ name: "games" });
+    else if (SCENE_ADD[s]) addGame();
   }, [overview]);
+
+  /** 「添加游戏」: the add dialog, over the page that lists this PC's games. */
+  const addGame = () => {
+    setPage({ name: "games" });
+    setAdding(true);
+  };
 
   const finishGuide = async (usage: string[], next: "library" | "scan" | "settings") => {
     setGuide(false);
     await api.finishOnboarding(usage).catch(() => undefined);
     if (next === "scan") {
-      setPage({ name: "library" });
-      setAdding(true);
+      addGame();
     } else if (next === "settings") {
       setPage({ name: "settings" });
     }
@@ -322,6 +333,9 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
   const game = page.name === "game" ? overview?.games.find((g) => g.key === page.key) : undefined;
   const cloudGame = page.name === "game" && !game ? overview?.cloudOnly.find((g) => g.key === page.key) : undefined;
   const openGame = (key: string) => setPage({ name: "game", key });
+  /** Where the game page in front goes back to. */
+  const gameFrom = page.name === "game" ? page.from : undefined;
+  const backPage: Page = gameFrom ? { name: gameFrom } : { name: "library" };
 
   // A page opens at its top; going back to a list lands where it was left (a card at the bottom of the library, its page, back).
   const mainRef = useRef<HTMLElement>(null);
@@ -371,6 +385,13 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
             active={page.name === "library" || (page.name === "game" && !page.from)}
             mini={sideMini}
             onClick={() => setPage({ name: "library" })}
+          />
+          <NavItem
+            icon="gamepad"
+            label={t.app.nav.games}
+            active={page.name === "games" || (page.name === "game" && page.from === "games")}
+            mini={sideMini}
+            onClick={() => setPage({ name: "games" })}
           />
           <NavItem
             icon="activity"
@@ -482,7 +503,7 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
             checks={checks}
             checking={checking}
             onOpen={(key) => setPage({ name: "game", key })}
-            onAdd={() => setAdding(true)}
+            onAdd={addGame}
             onRefresh={refreshCloud}
             onChanged={async (keys) => {
               await reload();
@@ -493,6 +514,18 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
             onChecks={async (reports) => {
               setChecks((c) => ({ ...c, ...reports }));
               await reload();
+            }}
+          />
+        )}
+        {overview && page.name === "games" && (
+          <Games
+            overview={overview}
+            checks={checks}
+            onOpen={(key) => setPage({ name: "game", key, from: "games" })}
+            onAdd={() => setAdding(true)}
+            onChanged={async (keys) => {
+              await reload();
+              for (const k of keys) check(k);
             }}
           />
         )}
@@ -522,33 +555,16 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
             overview={overview}
             check={checks[game.key]}
             checking={!!checking[game.key]}
-            backLabel={
-              page.from === "sync"
-                ? t.app.nav.sync
-                : page.from === "media"
-                  ? t.app.nav.media
-                  : page.from === "devices"
-                    ? t.app.nav.devices
-                    : t.library.title
-            }
-            onBack={() =>
-              setPage(
-                page.from === "sync"
-                  ? { name: "sync" }
-                  : page.from === "media"
-                    ? { name: "media" }
-                    : page.from === "devices"
-                      ? { name: "devices" }
-                      : { name: "library" },
-              )
-            }
+            backLabel={gameFrom ? t.app.nav[gameFrom] : t.library.title}
+            setup={gameFrom === "games"}
+            onBack={() => setPage(backPage)}
             onOpen={openGame}
             onChanged={async () => {
               await reload();
               await check(game.key);
             }}
             onRemoved={async () => {
-              setPage({ name: "library" });
+              setPage(backPage);
               await reload();
             }}
           />
@@ -558,17 +574,7 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
             key={cloudGame.key}
             game={cloudGame}
             overview={overview}
-            onBack={() =>
-              setPage(
-                page.from === "sync"
-                  ? { name: "sync" }
-                  : page.from === "media"
-                    ? { name: "media" }
-                    : page.from === "devices"
-                      ? { name: "devices" }
-                      : { name: "library" },
-              )
-            }
+            onBack={() => setPage(backPage)}
             onOpen={openGame}
             onChanged={async () => {
               await reload();
@@ -619,7 +625,7 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
             const o = await reload();
             if (o) {
               await check(key);
-              setPage({ name: "game", key });
+              setPage({ name: "game", key, from: "games" });
             }
           }}
           onChanged={async (keys) => {

@@ -36,6 +36,7 @@ export function GameDetail({
   check,
   checking,
   backLabel,
+  setup,
   onBack,
   onOpen,
   onChanged,
@@ -46,6 +47,8 @@ export function GameDetail({
   check?: StatusReport;
   checking: boolean;
   backLabel?: string;
+  /** Opened from the 「游戏」 page: on how the game is set up (the 设置 tab), not on its saves. */
+  setup?: boolean;
   onBack: () => void;
   /** Open another game's page (another version of this game). */
   onOpen: (key: string) => void;
@@ -56,7 +59,7 @@ export function GameDetail({
   const t = useT();
   const g = t.game;
   const [tab, setTab] = useState<Tab>(
-    sceneIs("game-settings", "game-files", "game-steam-settings") ? "config" : sceneIs("game-screenshots") ? "screenshots" : sceneIs("game-achievements") ? "achievements" : "versions",
+    setup || sceneIs("game-settings", "game-files", "game-steam-settings") ? "config" : sceneIs("game-screenshots") ? "screenshots" : sceneIs("game-achievements") ? "achievements" : "versions",
   );
   // Docs screenshots: open on the game files card, or on the tabs.
   useEffect(() => {

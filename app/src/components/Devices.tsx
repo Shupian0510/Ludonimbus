@@ -7,7 +7,6 @@ import { api, DeviceInfo, errorText, LineList, NxStatus, Overview, SaveSources, 
 import { bytes, duration, outcomeText } from "../format";
 import { useT } from "../i18n";
 import { Cover } from "./Library";
-import { LocalGames } from "./LocalGames";
 import { MigrateDialog } from "./Migrate";
 import { DeviceChip, kindOf, learnDeviceKinds, Pill, PlatformMark, Stat, When } from "./kit";
 import { Alert, Badge, Button, Empty, focusAnchor, Hint, Icon, Menu, Skeleton, useUi } from "./ui";
@@ -287,13 +286,7 @@ export function Devices({
       </header>
 
       {overview?.cloud.kind === "none" ? (
-        <>
-          <Empty icon="cloud" title={dt.noCloud} />
-          {/* No cloud, no other devices: the games of this PC can still be taken in. */}
-          <section className="panel dev-inspect">
-            <LocalGames overview={overview} checks={checks ?? {}} onOpen={(key) => onOpen?.(key)} onChanged={async (keys) => void (await onChanged?.(keys))} />
-          </section>
-        </>
+        <Empty icon="cloud" title={dt.noCloud} />
       ) : error ? (
         <Alert tone="bad">{error}</Alert>
       ) : !devices ? (
@@ -604,10 +597,7 @@ export function Devices({
                 </div>
               </div>
 
-              {/* This PC: every game on it, and which ones Ludonimbus manages the saves of. */}
-              {focusedDevice.id === overview?.deviceId && overview ? (
-                <LocalGames overview={overview} checks={checks ?? {}} onOpen={(key) => onOpen?.(key)} onChanged={async (keys) => void (await onChanged?.(keys))} />
-              ) : (focusedDevice.installs ?? []).length === 0 ? (
+              {(focusedDevice.installs ?? []).length === 0 ? (
                 <p className="muted small">{dt.noDeviceInstalls}</p>
               ) : (
                 <div className="matrix-rows">

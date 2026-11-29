@@ -165,7 +165,7 @@ function Marks({ members, compact }: { members: Member[]; compact?: boolean }) {
   );
 }
 
-function needsAttention(g: GameView): boolean {
+export function needsAttention(g: GameView): boolean {
   return ["changed", "runnerMoved", "shortcutMissing"].includes(g.health.state) || (!g.exeExists && !!g.exe);
 }
 
@@ -234,7 +234,7 @@ function Logo({ src, size }: { src: string | null; size: number }) {
 }
 
 /** A game's source in the list: its program's logo and the group's name. */
-function SourceTag({ group, source }: { group: SourceGroup; source: GameSource }) {
+export function SourceTag({ group, source }: { group: SourceGroup; source: GameSource }) {
   const text = tagText(group);
   if (!text) return null;
   const detail = source.detail ?? group.detail;
@@ -370,7 +370,7 @@ function GroupHead({
 }
 
 /** How a game syncs by itself, in a word or two; in full on hover (docs/plan-positioning.md §2). */
-function RuleTag({ game, paused }: { game: GameView; paused: Overview["paused"] }) {
+export function RuleTag({ game, paused }: { game: GameView; paused: Overview["paused"] }) {
   const rule = syncRuleOf(game, paused);
   const r = syncRuleText(rule);
   return (
@@ -450,6 +450,7 @@ export function Library({
   checks: Record<string, StatusReport>;
   checking: Record<string, boolean>;
   onOpen: (key: string) => void;
+  /** 「添加游戏」 (the empty library's one button): games are added on the 「游戏」 page. */
   onAdd: () => void;
   /** Read the cloud's list of saves again (other devices' games, links made elsewhere). */
   onRefresh: () => Promise<void>;
@@ -914,9 +915,6 @@ export function Library({
               {statusesReady && differing.length > 0 && !differBanner && <span className="btn-count">{differing.length}</span>}
             </Button>
           )}
-          <Button kind="primary" icon="plus" onClick={onAdd}>
-            {t.library.add}
-          </Button>
         </div>
       </header>
 
@@ -1022,7 +1020,7 @@ export function Library({
         <Empty icon="library" title={t.library.emptyTitle}>
           <p className="muted">{t.library.emptyText}</p>
           <Button kind="primary" icon="plus" onClick={onAdd}>
-            {t.library.add}
+            {t.games.add}
           </Button>
         </Empty>
       ) : sorted.length === 0 ? (

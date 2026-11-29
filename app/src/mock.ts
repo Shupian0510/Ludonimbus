@@ -1721,6 +1721,8 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
         const f = args.found as Found;
         const name = args.name as string;
         const k = f.addedKey ?? name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+        // The next scan says it is in the library (see `scan_quick`).
+        if (quickScan.some((q) => q.id === f.id)) inLibrary[f.id] = k;
         if (!overview.games.some((g) => g.key === k)) {
           checks[k] = report(k, "notUploaded", f.saveFiles || 3, f.saveBytes || 12000);
           overview.games.push(

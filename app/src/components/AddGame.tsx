@@ -49,7 +49,7 @@ export function AddGame({
     ["manual", "edit", a.tabManual],
   ];
   return (
-    <Modal title={t.library.add} onClose={onClose} wide>
+    <Modal title={t.games.add} onClose={onClose} wide>
       <div className="tabs tabs-tight">
         {tabs.map(([id, icon, label]) => (
           <button key={id} className={tab === id ? "on" : ""} onClick={() => setTab(id)}>
