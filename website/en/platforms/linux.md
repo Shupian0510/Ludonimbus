@@ -30,6 +30,8 @@ Open Ludonimbus in Desktop Mode and set it up as on Windows: [connect a cloud](.
 
 Windows games running through Proton keep their saves in the prefix Proton makes for each game, and Ludonimbus looks for them there. If a game has never run through Proton on this device, start it once before syncing.
 
+In DroidDeck on Android, import the x86-64 AppImage from **Desktop → Add app → AppImage** and leave `Use FEX` set to `Auto`. Ludonimbus turns off accelerated compositing for its window in this environment to avoid blank windows and startup crashes.
+
 ## Game Mode
 
 Game Mode has no windows and no tray, so the background service does the syncing: saves are pulled before a game starts from Steam and uploaded after it exits. When you end a game with "Exit game" in the Steam menu, the background service uploads what didn't get uploaded in time.

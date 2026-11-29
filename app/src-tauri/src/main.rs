@@ -50,6 +50,17 @@ pub fn show_main<R: Runtime>(app: &AppHandle<R>) {
 static NO_TRAY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn main() {
+    // DroidDeck's x86 runtime can lack the OpenGL ES library that WebKit
+    // loads for accelerated compositing. Set the fallback before GTK starts.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    if std::env::var_os("FEX_APP_CONFIG_LOCATION").is_some_and(|path| std::path::Path::new(&path).ends_with("droiddeck-fex/config")) {
+        for name in ["WEBKIT_DISABLE_DMABUF_RENDERER", "WEBKIT_DISABLE_COMPOSITING_MODE"] {
+            if std::env::var_os(name).is_none() {
+                std::env::set_var(name, "1");
+            }
+        }
+    }
+
     // Inside the Flatpak: the user's folders, where the launch wrapper and
     // the Decky plugin find Ludonimbus's data (core::paths).
     ludonimbus_core::paths::use_host_folders();
