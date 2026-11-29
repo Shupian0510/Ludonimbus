@@ -133,7 +133,9 @@ fn saves_by_source_and_newer_progress_elsewhere() {
     let n = elsewhere::newer(&ctx, &gog).unwrap().expect("A's save is newer progress");
     assert_eq!(n.snapshot.id, from_a.id);
     assert_eq!(n.here.as_ref().map(|h| h.id.as_str()), Some(b_first.id.as_str()));
-    let q = elsewhere::question(&gog, &n, false, &[], Utc::now());
+    // Asked the moment A's save was made, so "today" holds even when the
+    // test runs across midnight.
+    let q = elsewhere::question(&gog, &n, false, &[], from_a.created_at);
     assert_eq!(q.title, "Celeste has newer progress in the PC version");
     assert!(q.text.starts_with("PC version · PC-a · today "), "{}", q.text);
     assert!(q.text.contains("50 min more play") && q.text.contains("PC version (here) · PC-b"), "{}", q.text);
