@@ -1,25 +1,64 @@
-// The component vocabulary (docs/ui-design.md): the facts the interface
-// shows about saves — where they were made, on which device, when, how they
-// compare with the ones here — each as one small component in a fixed place,
-// the same on every page and on the handheld screen. Facts are never words
-// joined by dots.
+// Shared domain vocabulary (docs/ui-design.md):
+// Single source of truth for sync states, devices, timestamps, deltas, and save
+// comparison cards across all desktop pages and the handheld interface.
 import type { ReactNode } from "react";
 import { useState, useSyncExternalStore } from "react";
-import type { PlatformMark as Mark, SnapshotSummary } from "../api";
-import { bytes, dateTime, duration, relTime } from "../format";
+import type { PlatformMark as Mark, SnapshotSummary, Status } from "../api";
+import { bytes, dateTime, duration, relTime, statusInfo } from "../format";
 import { msg, useT } from "../i18n";
 import { Hint, Icon } from "./ui";
 
 export type Tone = "ok" | "info" | "warn" | "bad" | "muted";
 
-/** A state: a dot in its colour and its name. */
-export function Pill({ tone, children, title }: { tone: Tone; children: ReactNode; title?: string }) {
+/** Single source of truth for a sync status's tone, icon, and label. */
+const STATUS_ICON: Record<Status, string> = {
+  synced: "check",
+  localChanged: "upload",
+  cloudNewer: "download",
+  canRestore: "download",
+  savesMissing: "warn",
+  notUploaded: "upload",
+  conflict: "warn",
+  offline: "cloud",
+  noCloud: "cloud",
+  empty: "file",
+  error: "warn",
+};
+
+export function statusVisual(status: Status): { tone: Tone; icon: string; label: string } {
+  const info = statusInfo(status);
+  return { ...info, icon: STATUS_ICON[status] ?? "cloud" };
+}
+
+/** A state: a coloured indicator dot (and optional icon) paired with its label. */
+export function Pill({ tone, icon, children, title }: { tone: Tone; icon?: string; children: ReactNode; title?: string }) {
   return (
     <span className={`pill pill-${tone}`} title={title}>
-      <i />
+      {icon ? <Icon name={icon} size={12} /> : <i />}
       {children}
     </span>
   );
+}
+
+/** Canonical sync-status pill derived directly from a Status value. */
+export function StatusPill({ status, title }: { status: Status; title?: string }) {
+  useT();
+  const v = statusVisual(status);
+  return (
+    <Pill tone={v.tone} icon={v.icon} title={title ?? v.label}>
+      {v.label}
+    </Pill>
+  );
+}
+
+/** Deterministic archival sleeve tone (0..5) for games without cover artwork. */
+export function posterTone(seed: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < seed.length; i++) {
+    h ^= seed.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return Math.abs(h) % 6;
 }
 
 /**
@@ -43,11 +82,6 @@ export type DeviceKind = "desktop" | "laptop" | "handheld" | "deck" | "switch";
 
 const KINDS: DeviceKind[] = ["desktop", "laptop", "handheld", "deck", "switch"];
 
-/**
- * What kind each device is, by name, as the devices' own records say (from
- * their hardware; written by 1.0 and later): learnt from this device, the
- * device list and the save lines, remembered across starts.
- */
 const known = new Map<string, DeviceKind>(
   (() => {
     try {
@@ -95,11 +129,6 @@ export function kindOf(name: string, os?: string | null, kind?: string | null): 
   return known.get(name) ?? deviceKind(name, os);
 }
 
-/**
- * What kind of device a name (and the OS its record gives) suggests, for
- * devices whose record doesn't say. Windows names new PCs DESKTOP-… or
- * LAPTOP-…; handhelds and the Steam Deck go by their makers' names.
- */
 export function deviceKind(name: string, os?: string | null): DeviceKind {
   const n = name.toLowerCase();
   const o = (os ?? "").toLowerCase();
@@ -117,7 +146,7 @@ export function DeviceChip({ name, os, kind, here, label }: { name: string; os?:
   if (!name) return null;
   return (
     <span className={`dev${here ? " here" : ""}`} title={here ? msg().kit.thisDevice(name) : name}>
-      <Icon name={`dev-${kindOf(name, os, kind)}`} size={15} />
+      <Icon name={`dev-${kindOf(name, os, kind)}`} size={14} />
       <span className="dev-name">{label ?? name}</span>
     </span>
   );
@@ -169,11 +198,6 @@ export function playedOf(s: { playtime?: number | null }, here?: { playtime?: nu
   return s.playtime - here.playtime;
 }
 
-/**
- * Newer (an arrow up, in the accent colour) or older than the save here,
- * by how much; the same saves. `quiet`: nothing for an older one (a list
- * of the saves here, where older is what history is).
- */
 export function Delta({ cmp, quiet }: { cmp: Cmp | null; quiet?: boolean }) {
   useT();
   const k = msg().kit;
@@ -195,7 +219,6 @@ export function Delta({ cmp, quiet }: { cmp: Cmp | null; quiet?: boolean }) {
   );
 }
 
-/** More (or less) played than the save here: "+1 小时 20 分". `quiet`: nothing for less. */
 export function PlayDelta({ secs, quiet }: { secs: number | null; quiet?: boolean }) {
   useT();
   if (secs == null || Math.abs(secs) < 60 || (quiet && secs < 0)) return null;
@@ -268,6 +291,8 @@ export function ConvertChip({ hint }: { hint: string }) {
 export interface Side {
   /** What it is called: "GOG 版", "云端", "本机". */
   name: string;
+  /** Optional subtle origin cue ("cloud" or "local") shown in the card header. */
+  role?: "cloud" | "local";
   mark?: Mark | null;
   device?: string;
   /** The device is this one. */
@@ -300,10 +325,18 @@ export interface Side {
 export function SaveCard({ side }: { side: Side }) {
   const t = useT();
   const k = t.kit;
+  const roleIcon = side.role === "cloud" ? "cloud" : side.role === "local" ? "drive" : null;
   return (
-    <div className={`savecard${side.newer && !side.plain ? " newer" : ""}${side.empty ? " empty" : ""}`}>
+    <div className={`savecard${side.newer && !side.plain ? " newer" : ""}${side.empty ? " empty" : ""}${side.role ? ` role-${side.role}` : ""}`}>
       <div className="savecard-head">
-        <PlatformMark mark={side.mark} label={side.name} size={20} strong />
+        <span className="savecard-title">
+          {roleIcon && (
+            <span className={`savecard-role ${side.role}`} aria-hidden>
+              <Icon name={roleIcon} size={13} />
+            </span>
+          )}
+          <PlatformMark mark={side.mark} label={side.name} size={18} strong />
+        </span>
         {side.newer ? (
           <span className="savecard-tag newer">
             <Icon name="arrow-up" size={12} />
@@ -343,7 +376,7 @@ export function SaveCard({ side }: { side: Side }) {
       {side.note && (
         <p className="savecard-note">
           <Icon name="shield" size={13} />
-          {side.note}
+          <span>{side.note}</span>
         </p>
       )}
     </div>
@@ -352,17 +385,16 @@ export function SaveCard({ side }: { side: Side }) {
 
 /**
  * Two saves side by side: the one offered on the left, the one here on the
- * right, an arrow between when one goes to the other.
+ * right, an arrow between when one goes to the other, or a neutral diverge
+ * emblem when both sides changed (conflict).
  */
 export function SaveCompare({ there, here, arrow = true }: { there: Side; here: Side; arrow?: boolean }) {
   return (
-    <div className={`compare${arrow ? "" : " no-arrow"}`}>
+    <div className={`compare${arrow ? "" : " is-conflict"}`}>
       <SaveCard side={there} />
-      {arrow && (
-        <span className="compare-arrow" aria-hidden>
-          <Icon name="arrow" size={22} />
-        </span>
-      )}
+      <span className={`compare-arrow${arrow ? " flow" : " diverge"}`} aria-hidden>
+        <Icon name={arrow ? "arrow" : "transfer"} size={18} />
+      </span>
       <SaveCard side={here} />
     </div>
   );
@@ -385,15 +417,11 @@ export function SourceHead({
 }: {
   mark?: Mark | null;
   name: string;
-  /** The group is a device (another device's own saves): its name as a device. */
   device?: boolean;
   devices?: string[];
-  /** Which of `devices` is this one. */
   mine?: string;
   latest?: string | null;
-  /** How its saves are converted to be taken here (the chip's "?"). */
   convert?: string | null;
-  /** A label after the name: "单独存" for another device's own line, "共用" for the shared one. */
   tag?: string | null;
   hint: string;
 }) {

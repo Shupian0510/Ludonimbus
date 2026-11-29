@@ -58,7 +58,7 @@ function Shell({ onDesktop }: { onDesktop: () => void }) {
   return (
     <div className="hh">
       <header className="hh-head">
-        <img src="/app-icon.svg" alt="" />
+        <img src="/app-icon-small.svg" alt="" />
         <nav className="hh-tabs">
           <Glyph b="lb" />
           <span className={screen.name !== "settings" ? "on" : ""}>{h.library}</span>

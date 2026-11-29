@@ -23,7 +23,7 @@ mod watcher;
 use ludonimbus_core::{config, tr};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, RunEvent, Runtime, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, Runtime, WindowEvent};
 
 fn tray_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     let open = MenuItem::with_id(app, "open", tr!("打开 Ludonimbus", "Open Ludonimbus"), true, None::<&str>)?;
@@ -38,11 +38,23 @@ pub fn relabel_tray<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
+/// Notify the main webview when visibility changes so it pauses polling,
+/// refreshes, and animations while hidden in the tray.
+pub fn notify_window_visibility<R: Runtime>(w: &tauri::WebviewWindow<R>, visible: bool) {
+    let _ = w.emit("window-visibility", visible);
+}
+
+#[tauri::command]
+fn window_visible(window: tauri::WebviewWindow) -> bool {
+    window.is_visible().unwrap_or(true) && !window.is_minimized().unwrap_or(false)
+}
+
 pub fn show_main<R: Runtime>(app: &AppHandle<R>) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
         let _ = w.unminimize();
         let _ = w.set_focus();
+        notify_window_visibility(&w, true);
     }
 }
 
@@ -131,9 +143,7 @@ fn main() {
                         show_main(tray.app_handle());
                     }
                 });
-            if let Some(icon) = app.default_window_icon() {
-                tray = tray.icon(icon.clone());
-            }
+            tray = tray.icon(tauri::include_image!("icons/tray.png"));
             if let Err(e) = tray.build(app) {
                 ludonimbus_core::logger::log("app", format!("no tray icon ({e}); closing the window quits"));
                 NO_TRAY.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -145,6 +155,7 @@ fn main() {
                 if let Some(w) = app.get_webview_window("main") {
                     let _ = w.show();
                     let _ = w.set_focus();
+                    notify_window_visibility(&w, true);
                 }
             }
             // On by default once; kept pointing at this program (autostart.rs).
@@ -192,14 +203,23 @@ fn main() {
             // games started outside Steam. The handheld screen just closes,
             // and so do the other windows (the achievement popup, the Quark
             // sign-in): their code waits for them to be gone.
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                if desktop && window.label() == "main" && !NO_TRAY.load(std::sync::atomic::Ordering::SeqCst) {
-                    api.prevent_close();
-                    let _ = window.hide();
+            match event {
+                WindowEvent::CloseRequested { api, .. } => {
+                    if desktop && window.label() == "main" && !NO_TRAY.load(std::sync::atomic::Ordering::SeqCst) {
+                        api.prevent_close();
+                        let _ = window.hide();
+                        let _ = window.emit("window-visibility", false);
+                    }
                 }
+                WindowEvent::Resized(_) if desktop && window.label() == "main" => {
+                    let visible = window.is_visible().unwrap_or(true) && !window.is_minimized().unwrap_or(false);
+                    let _ = window.emit("window-visibility", visible);
+                }
+                _ => {}
             }
         })
         .invoke_handler(tauri::generate_handler![
+            window_visible,
             // The library page
             commands::overview::get_overview,
             commands::overview::set_sync_paused,

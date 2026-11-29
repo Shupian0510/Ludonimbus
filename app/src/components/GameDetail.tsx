@@ -325,7 +325,7 @@ export function GameDetail({
             {t.syncRule.upload}
           </Button>
         ) : (
-          <Button kind="primary" icon="sync" onClick={() => syncNow()} disabled={game.running || conflict} busyText={g.syncing}>
+          <Button kind={conflict ? "secondary" : "primary"} icon="sync" onClick={() => syncNow()} disabled={game.running || conflict} busyText={g.syncing}>
             {g.syncNow}
           </Button>
         )}

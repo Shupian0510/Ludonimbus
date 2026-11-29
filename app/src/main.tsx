@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import ReactDOM from "react-dom/client";
+import "@fontsource-variable/inter";
 import { api, LaunchInfo, PlatformMark, PromptRequest } from "./api";
 import App from "./App";
 import { AchievementToast } from "./components/Achievements";
@@ -10,6 +11,7 @@ import { asPref, I18nProvider, LangPref } from "./i18n";
 import { useTauriEvent } from "./useTauriEvent";
 import "./styles.css";
 import "./overlays.css";
+import "./theme.css";
 
 /** The handheld view and the launch questions are zoomed to the screen (handheld.rs). */
 function useHandheldZoom(on: boolean) {

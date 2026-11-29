@@ -420,6 +420,8 @@ export const api = {
   uploadGame: (key: string) => invoke<UploadResult>("upload_game", { key }),
   /** Another version's line this one can share (「共用进度」), when it fits; null otherwise. */
   shareOffer: (key: string) => invoke<ShareOffer | null>("share_offer", { key }),
+  /** Whether the main desktop window is currently visible (false while hidden in the tray). */
+  windowVisible: () => (inTauri ? tauriInvoke<boolean>("window_visible") : Promise.resolve(true)),
 };
 
 export type { ShareOffer, UploadResult } from "./bindings";

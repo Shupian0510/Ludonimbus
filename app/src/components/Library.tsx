@@ -7,7 +7,7 @@ import { groupBySource, type Grouped, type SourceGroup, tagText } from "../sourc
 import { syncRuleOf, syncRuleText } from "../syncRule";
 import { type Member, membersOf, variantLabel } from "./SaveLibrary";
 import { DifferBanner, DifferDialog, differenceKey, needsChoice, uploadAll } from "./SyncPolicy";
-import { DeviceChip, Pill, Stat, When } from "./kit";
+import { DeviceChip, Pill, posterTone, Stat, When } from "./kit";
 import { Badge, Button, Empty, Hint, Icon, Spinner, Toggle, useUi } from "./ui";
 
 function stored(storage: () => Storage, key: string): string | null {
@@ -129,11 +129,25 @@ function marksOf(members: Member[]): Mark[] {
   return out.length > 1 || out.some((m) => m.logo) ? out.sort((a, b) => Number(b.here) - Number(a.here)) : [];
 }
 
-function Marks({ members }: { members: Member[] }) {
+function Marks({ members, compact }: { members: Member[]; compact?: boolean }) {
   const t = useT();
   const marks = useMemo(() => marksOf(members), [members]);
   const [failed, setFailed] = useState<string[]>([]);
   if (marks.length === 0) return null;
+  const hasLogos = marks.some((m) => m.logo && !failed.includes(m.label));
+  // When an actionable status label shares this row and marks are text-only,
+  // collapse into a clean version count instead of truncating 3 words into "PC St G".
+  if (compact && !hasLogos) {
+    if (members.length <= 1) return null;
+    const tip = `${t.savelib.versions(members.length)}\n${marks.map((m) => `${m.label} · ${m.here ? t.savelib.here : t.savelib.notHere}`).join("\n")}`;
+    return (
+      <span className="card-marks">
+        <span className="mark mark-count" title={tip}>
+          ×{members.length}
+        </span>
+      </span>
+    );
+  }
   return (
     <span className="card-marks">
       {marks.map((m) => (
@@ -193,11 +207,15 @@ const artOf = (m: Member) => (m.game ?? m.cloud)!.art;
 export function Cover({ name, cover }: { name: string; cover: string | null }) {
   const [failed, setFailed] = useState(false);
   if (cover && !failed) {
-    return <img src={cover} alt="" loading="lazy" onError={() => setFailed(true)} />;
+    return <img src={cover} alt="" loading="lazy" decoding="async" onError={() => setFailed(true)} />;
   }
+  const initial = name.trim().slice(0, 1).toUpperCase();
   return (
-    <div className="cover-fallback">
-      <span>{name}</span>
+    <div className={`cover-fallback tone-${posterTone(name)}`}>
+      <span className="cover-monogram" aria-hidden>
+        {initial}
+      </span>
+      <span className="cover-title">{name}</span>
     </div>
   );
 }
@@ -696,7 +714,7 @@ export function Library({
                     <Icon name="warn" size={14} />
                   </span>
                 )}
-                <Marks members={c.members} />
+                <Marks members={c.members} compact={states.get(c.key)?.actionable} />
                 <span className="card-time muted" title={c.secs > 0 ? playtimeTip((c.main.game ?? c.main.cloud)!.playtime) : undefined}>
                   {c.secs > 0 && duration(c.secs)}
                 </span>
@@ -787,7 +805,15 @@ export function Library({
       <header className="page-head">
         <div>
           <h1>{t.library.title}</h1>
-          <p className="muted">{t.library.subtitle(allCards.length)}</p>
+          <div className="page-sub-row">
+            <span className="muted">{t.library.subtitle(allCards.length)}</span>
+            {statusesReady && overview.cloud.kind !== "none" && !overview.paused && !overview.cloud.error && allCards.length > 0 && waiting.size === 0 && differing.length === 0 && (
+              <span className="vault-safe">
+                <Icon name="shield" size={13} />
+                {t.library.allSafe}
+              </span>
+            )}
+          </div>
         </div>
         <div className="head-actions">
           <div className="search">
@@ -870,7 +896,18 @@ export function Library({
           }}
         />
       )}
-      {settling && <DifferDialog games={settling} checks={checks} onClose={() => setSettling(null)} onChanged={onChanged} />}
+      {settling && (
+        <DifferDialog
+          games={settling}
+          checks={checks}
+          onClose={() => setSettling(null)}
+          onOpen={(key) => {
+            setSettling(null);
+            onOpen(key);
+          }}
+          onChanged={onChanged}
+        />
+      )}
 
       {(sourceChips || waiting.size > 0) && (
         <div className="chips source-chips">

@@ -103,11 +103,14 @@ export function DifferDialog({
   games,
   checks,
   onClose,
+  onOpen,
   onChanged,
 }: {
   games: GameView[];
   checks: Record<string, StatusReport>;
   onClose: () => void;
+  /** Jump to the game's full side-by-side comparison page (especially useful for conflicts). */
+  onOpen?: (key: string) => void;
   /** After a game was settled: look at it again. */
   onChanged: (keys: string[]) => Promise<void>;
 }) {
@@ -174,40 +177,56 @@ export function DifferDialog({
     const check = checks[g.key];
     const head = check.head;
     const notes = writeNotes(g, check);
+    const isConflict = check.status === "conflict";
     // Nothing to bind a choice to (the check didn't say the cloud's side or the saves here): looked at again first.
     const unbound = !seenOf(check);
     return (
-      <div key={g.key} className="differ-row">
+      <div key={g.key} className={`differ-row${isConflict ? " is-conflict" : ""}`}>
         <span className="differ-name">
           <GameIcon game={g} />
-          <b>{g.name}</b>
+          <b title={g.name}>{g.name}</b>
         </span>
-        {check.status === "conflict" ? (
-          <Pill tone="warn">{t.game.conflictTitle}</Pill>
+        {isConflict ? (
+          <Pill tone="warn" icon="warn">
+            {t.game.conflictTitle}
+          </Pill>
         ) : check.status === "savesMissing" ? (
-          <Pill tone="warn">{t.format.status.savesMissing}</Pill>
+          <Pill tone="warn" icon="warn">
+            {t.format.status.savesMissing}
+          </Pill>
         ) : (
-          <Pill tone="info">{t.format.status.cloudNewer}</Pill>
+          <Pill tone="info" icon="download">
+            {t.format.status.cloudNewer}
+          </Pill>
         )}
         <span className="differ-facts">
           {head && <DeviceChip name={head.deviceName} />}
           {head && <When at={head.createdAt} />}
         </span>
-        <Button small kind="primary" onClick={() => take(g)} disabled={!!busy || unbound} title={t.policy.takeTitle}>
-          {t.policy.take}
-        </Button>
-        <Menu
-          title={t.saves.more}
-          disabled={!!busy}
-          items={[
-            ...(check.localFiles > 0 ? [{ label: t.policy.keepLocal, title: t.policy.keepLocalTitle, disabled: unbound, onClick: () => keepLocal(g) }] : []),
-            {
-              label: t.policy.ownLine,
-              title: t.policy.ownLineTitle,
-              onClick: () => act(g, () => api.useLine(g.key, { kind: "independent" }), (o) => (o.kind === "offline" || o.kind === "conflict" ? null : msg().policy.separate(g.name))),
-            },
-          ]}
-        />
+        <span className="differ-btns">
+          {isConflict && onOpen ? (
+            <Button small onClick={() => onOpen(g.key)} disabled={!!busy}>
+              {t.library.openGame}
+            </Button>
+          ) : (
+            <Button small kind={isConflict ? "secondary" : "primary"} icon="download" onClick={() => take(g)} disabled={!!busy || unbound} title={t.policy.takeTitle}>
+              {t.policy.take}
+            </Button>
+          )}
+          <Menu
+            title={t.saves.more}
+            disabled={!!busy}
+            items={[
+              ...(isConflict && onOpen ? [{ label: t.policy.take, icon: "download", title: t.policy.takeTitle, disabled: unbound, onClick: () => take(g) }] : []),
+              ...(check.localFiles > 0 ? [{ label: t.policy.keepLocal, icon: "upload", title: t.policy.keepLocalTitle, disabled: unbound, onClick: () => keepLocal(g) }] : []),
+              {
+                label: t.policy.ownLine,
+                title: t.policy.ownLineTitle,
+                onClick: () => act(g, () => api.useLine(g.key, { kind: "independent" }), (o) => (o.kind === "offline" || o.kind === "conflict" ? null : msg().policy.separate(g.name))),
+              },
+            ]}
+          />
+        </span>
         {notes.map((n) => (
           <p key={n} className="differ-note">
             <Icon name="warn" size={14} />

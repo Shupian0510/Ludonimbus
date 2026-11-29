@@ -5,6 +5,7 @@
 // the Gamepad API (WebView2) and with keys (Steam Input's desktop layout
 // turns the controller into a keyboard).
 import { createContext, ReactNode, useContext, useEffect, useRef, useSyncExternalStore } from "react";
+import { isWindowVisible, subscribeWindowVisible } from "../useWindowVisible";
 
 export type Button = "a" | "b" | "x" | "y" | "lb" | "rb";
 export type Handlers = Partial<Record<Exclude<Button, "a">, () => void>>;
@@ -141,10 +142,12 @@ export function NavRoot({ children }: { children: ReactNode }) {
     const onFocus = (e: FocusEvent) => mark(e.target as Element);
     document.addEventListener("focusin", onFocus);
 
-    // Gamepad: edge-triggered buttons, held directions repeat.
+    // Gamepad: edge-triggered buttons, held directions repeat; paused while window is hidden.
     let raf = 0;
     const held: Record<string, number> = {};
     const loop = (t: number) => {
+      raf = 0;
+      if (!isWindowVisible()) return;
       const pads = navigator.getGamepads ? navigator.getGamepads() : [];
       const down = new Set<Button | Dir>();
       for (const p of pads) {
@@ -171,11 +174,23 @@ export function NavRoot({ children }: { children: ReactNode }) {
       for (const b of Object.keys(held)) if (!down.has(b as Button | Dir)) delete held[b];
       raf = requestAnimationFrame(loop);
     };
-    raf = requestAnimationFrame(loop);
+    const startLoop = () => {
+      if (!raf && isWindowVisible()) raf = requestAnimationFrame(loop);
+    };
+    const stopLoop = () => {
+      if (raf) {
+        cancelAnimationFrame(raf);
+        raf = 0;
+      }
+      for (const b of Object.keys(held)) delete held[b];
+    };
+    startLoop();
+    const unsubVis = subscribeWindowVisible((v) => (v ? startLoop() : stopLoop()));
     return () => {
       window.removeEventListener("keydown", onKey);
       document.removeEventListener("focusin", onFocus);
-      cancelAnimationFrame(raf);
+      unsubVis();
+      stopLoop();
     };
   }, []);
 

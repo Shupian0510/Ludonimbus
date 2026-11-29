@@ -34,7 +34,7 @@
   min-width: 0;
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  background: rgba(18, 24, 33, 0.35);
+  background: var(--surface-inset);
   overflow: hidden;
 }
 /* Every row has the same columns, whatever its badge says. */
@@ -45,7 +45,7 @@
   gap: var(--sp-2) var(--sp-3);
   min-height: 40px;
   padding: 6px 12px;
-  border-top: 1px solid rgba(47, 66, 86, 0.6);
+  border-top: 1px solid var(--line-subtle);
   animation: mig-in 0.18s ease-out both;
 }
 .mig-rows > :first-child {
@@ -71,7 +71,7 @@
   justify-self: end;
 }
 .mig-row.open {
-  background: rgba(240, 176, 74, 0.06);
+  background: color-mix(in srgb, var(--warn) 8%, transparent);
 }
 .mig-row.plain {
   grid-template-columns: minmax(0, 1fr);
@@ -130,7 +130,7 @@
   outline: none;
 }
 .mig-select.unset {
-  border-color: rgba(240, 176, 74, 0.6);
+  border-color: color-mix(in srgb, var(--warn) 55%, transparent);
   color: var(--warn-text);
 }
 
@@ -140,9 +140,9 @@
   align-items: center;
   gap: var(--sp-3);
   padding: 10px 12px;
-  border: 1px solid rgba(240, 176, 74, 0.45);
+  border: 1px solid color-mix(in srgb, var(--warn) 42%, transparent);
   border-radius: var(--radius);
-  background: rgba(240, 176, 74, 0.08);
+  background: var(--warn-soft);
   color: var(--warn-text);
   animation: mig-in 0.2s ease-out both;
 }
@@ -238,11 +238,11 @@
   animation: mig-pop 0.32s cubic-bezier(0.2, 1.4, 0.4, 1) both;
 }
 .mig-result.ok .mig-result-icon {
-  background: rgba(94, 194, 106, 0.16);
+  background: var(--ok-soft);
   color: var(--ok-text);
 }
 .mig-result.bad .mig-result-icon {
-  background: rgba(229, 98, 90, 0.16);
+  background: var(--bad-soft);
   color: var(--bad-text);
 }
 .mig-result .caption {

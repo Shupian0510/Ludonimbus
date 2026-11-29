@@ -130,6 +130,9 @@ export const library: typeof Zh.library = {
   missingHint: "Only this game's saves are on this PC: they still sync and back up, but the game can't be started",
   allMissingTitle: "No games installed on this PC",
   allMissingText: "Every game in the library has only its saves on this PC. Turn on \"Show games that aren't installed\" to see them.",
+  allSafe: "All saves safe · Ready to play",
+  waitingSummary: (n) => `${n} ${plural(n, "game needs", "games need")} attention`,
+  openGame: "Compare",
 };
 
 export const savelib: typeof Zh.savelib = {

@@ -52,9 +52,9 @@
 }
 .ag-chip.on {
   border-color: var(--accent);
-  background: rgba(102, 192, 244, 0.14);
+  background: rgba(56, 189, 248, 0.14);
   color: #fff;
-  box-shadow: 0 0 0 3px rgba(102, 192, 244, 0.08);
+  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.08);
 }
 .ag-chip:focus-visible {
   outline: 2px solid var(--accent);
@@ -75,7 +75,7 @@
   font-variant-numeric: tabular-nums;
 }
 .ag-chip.on .ag-chip-count {
-  background: rgba(102, 192, 244, 0.22);
+  background: rgba(56, 189, 248, 0.22);
   color: #fff;
 }
 .ag-filter {
@@ -96,7 +96,6 @@
   display: flex;
   flex-direction: column;
   gap: var(--sp-2);
-  animation: ag-in 0.18s ease-out;
 }
 @keyframes ag-in {
   from {
@@ -135,7 +134,7 @@
   flex-direction: column;
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  background: rgba(18, 24, 33, 0.35);
+  background: rgba(14, 17, 24, 0.35);
   overflow: hidden auto;
   max-height: 56vh;
 }
@@ -145,14 +144,14 @@
   gap: 14px;
   height: 58px;
   padding: 0 16px;
-  border-top: 1px solid rgba(47, 66, 86, 0.6);
+  border-top: 1px solid var(--line);
   transition: background-color 0.12s ease;
 }
 .ag-row:first-child {
   border-top: 0;
 }
 .ag-row:hover {
-  background: rgba(102, 192, 244, 0.05);
+  background: rgba(56, 189, 248, 0.05);
 }
 /* Steam: icon, name, Steam Cloud, busy, the control. */
 .ag-row-steam {
@@ -167,7 +166,7 @@
   cursor: pointer;
 }
 .ag-row.picked {
-  background: rgba(61, 155, 224, 0.12);
+  background: rgba(14, 165, 233, 0.12);
   box-shadow: inset 3px 0 0 var(--accent-2);
 }
 .ag-row.added .ag-name,
@@ -233,7 +232,7 @@
 .ag-icon-letter {
   display: inline-grid;
   place-items: center;
-  background: linear-gradient(160deg, #2f4a66, #1c2a3a);
+  background: linear-gradient(160deg, var(--surface-3), var(--surface-2));
   color: var(--text);
   font-size: 13px;
   font-weight: 700;

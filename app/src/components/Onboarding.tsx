@@ -318,6 +318,16 @@ export function Onboarding({
   // Esc closes the guide like the close button, when nothing is open over it
   // (a question asked from a step gets Esc first).
   useLayer(true, () => void finish("library"));
+  useEffect(() => {
+    const prev = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    return () => {
+      if (prev && prev.isConnected) {
+        window.requestAnimationFrame(() => {
+          if (prev.isConnected) prev.focus({ preventScroll: true });
+        });
+      }
+    };
+  }, []);
 
   const scanning = quick === null || ludusavi === null;
   const toTake = joined.filter((j) => takeable(j.check) && !j.taken);
