@@ -17,6 +17,11 @@
 
 use std::path::{Path, PathBuf};
 
+/// Steam's CDN for the store's images of each game
+/// (`<CDN>/<appid>/library_600x900.jpg` and so on), the same images the
+/// library cache keeps.
+pub const CDN: &str = "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps";
+
 /// The kinds of image Steam keeps of a game.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -51,6 +56,33 @@ impl Kind {
 
     pub fn parse(s: &str) -> Option<Kind> {
         Kind::ALL.into_iter().find(|k| k.name() == s)
+    }
+
+    /// The image Steam keeps of a game for a kind of artwork as Ludonimbus
+    /// names them (`cover`, `wide`, `hero`, `logo`, `icon`).
+    pub fn of_art(kind: &str) -> Option<Kind> {
+        Some(match kind {
+            "cover" => Kind::Cover,
+            "wide" => Kind::Header,
+            "hero" => Kind::Hero,
+            "logo" => Kind::Logo,
+            "icon" => Kind::Icon,
+            _ => return None,
+        })
+    }
+
+    /// Where Steam's public CDN has this image of the game `appid`: the
+    /// store's assets, under the same names the library cache uses (the
+    /// icon is named by a hash only Steam's app info knows).
+    pub fn cdn_url(self, appid: u32) -> Option<String> {
+        let name = match self {
+            Kind::Cover => "library_600x900.jpg",
+            Kind::Hero => "library_hero.jpg",
+            Kind::Logo => "logo.png",
+            Kind::Header => "header.jpg",
+            Kind::HeroBlur | Kind::Icon => return None,
+        };
+        Some(format!("{CDN}/{appid}/{name}"))
     }
 
     /// The file names (without extension) Steam uses for it, best first.

@@ -38,7 +38,7 @@ pub async fn refresh_cloud_library() -> CmdResult<CloudLibrary> {
                     let cloud = ctx.cloud()?;
                     for cg in list.games.iter().filter(|c| ctx.cfg.game(&c.key).is_none()) {
                         if ludonimbus_core::localart::file(&cg.key, "cover").is_none() {
-                            let result = Folders::of(cloud, &cg.key).and_then(|at| artsync::pull(cloud.files(), &ctx.cfg, &at, None));
+                            let result = Folders::of(cloud, &cg.key).and_then(|at| artsync::pull(cloud.files(), &at));
                             if let Err(e) = result {
                                 logger::log("app", format!("{}: artwork download failed: {e:#}", cg.key));
                             }
@@ -92,7 +92,7 @@ pub async fn cloud_game_info(key: String) -> CmdResult<CloudGameInfo> {
         // only the cloud has).
         let at = Folders::of(cloud, &key).unwrap_or_else(|_| Folders::of_key(&key));
         let playtime = playtime::sync(store, &ctx.cfg, &at).unwrap_or_else(|_| playtime::summary(&ctx.cfg, &key));
-        let _ = artsync::pull(store, &ctx.cfg, &at, None);
+        let _ = artsync::pull(store, &at);
         let game_backup = gamebackup::open(&ctx.cfg).and_then(|p| remote::list_versions(p.files(), &key)).ok().and_then(|v| {
             let n = v.len();
             v.into_iter().last().map(|s| GameBackupView { versions: n, size: s.total_size, created_at: s.created_at, device_name: s.device_name })
@@ -171,6 +171,7 @@ pub async fn other_installs(key: Option<String>) -> CmdResult<Vec<InstallView>> 
 pub async fn add_install(id: String) -> CmdResult<String> {
     blocking(move || {
         let g = installs::add(&config::load()?, &id)?;
+        crate::autoart::kick();
         Ok(crate::commands::adopt_cloud_key(g.key))
     })
     .await

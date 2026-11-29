@@ -123,12 +123,19 @@ pub struct GameState {
     pub pending: Vec<String>,
     pub cloud_def_uploaded: bool,
     pub last_check: Option<serde_json::Value>,
-    /// Artwork kind → hash of the image last uploaded / downloaded by
-    /// [`crate::artsync`].
+    /// Artwork kind → the image and decision last sent or fetched by
+    /// [`crate::artsync`] (`<hash>@<time>`; only the hash before 1.0).
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub art_pushed: std::collections::BTreeMap<String, String>,
+    /// Artwork kind → hash of the image downloaded before 1.0.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub art_pulled: std::collections::BTreeMap<String, String>,
+    /// When a sync last asked the cloud for the other devices' artwork.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub art_checked_at: Option<DateTime<Utc>>,
+    /// When artwork was last picked automatically ([`crate::autoart`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub art_auto: Option<AutoArt>,
     /// A newer save version of another version of the game the user chose
     /// not to apply (see [`crate::savelib::newer_version`]).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -139,6 +146,16 @@ pub struct GameState {
     /// ([`crate::sync`]'s set-aside), until the user dismisses them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub unsent: Vec<Unsent>,
+}
+
+/// When artwork was last picked automatically for a game.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutoArt {
+    pub at: DateTime<Utc>,
+    /// SteamGridDB could be asked then (the user had an API key).
+    #[serde(default)]
+    pub sgdb: bool,
 }
 
 /// A version made on this device that couldn't be uploaded complete: a pack

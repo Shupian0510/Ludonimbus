@@ -495,15 +495,81 @@ pub struct State {
     pub restorable: Vec<String>,
 }
 
-pub fn state(cfg: &AppConfig, g: &GameEntry) -> State {
-    let Some(root) = steam::root(cfg) else { return State::default() };
-    let places: Vec<Place> = places(cfg, g).into_iter().filter(|p| root.join("userdata").join(&p.account).is_dir()).collect();
+/// The places of the game in the Steam at `root` ([`places`], of accounts
+/// Steam has here).
+fn here(root: &Path, cfg: &AppConfig, g: &GameEntry) -> Vec<Place> {
+    places(cfg, g).into_iter().filter(|p| root.join("userdata").join(&p.account).is_dir()).collect()
+}
+
+fn kinds_of(places: &[Place]) -> Vec<String> {
     if places.is_empty() {
-        return State::default();
+        return Vec::new();
     }
     let mut kinds: Vec<String> = ART_KINDS.iter().map(|k| k.to_string()).collect();
     if places.iter().any(|p| p.shortcut) {
         kinds.push("icon".into());
+    }
+    kinds
+}
+
+/// The kinds of artwork that go into Steam for this game ([`State::kinds`]).
+pub fn kinds(cfg: &AppConfig, g: &GameEntry) -> Vec<String> {
+    steam::root(cfg).map(|root| kinds_of(&here(&root, cfg, g))).unwrap_or_default()
+}
+
+/// A custom image Steam has of a game.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Custom {
+    pub file: PathBuf,
+    pub modified: std::time::SystemTime,
+    /// Ludonimbus gave it to Steam.
+    pub ours: bool,
+}
+
+/// The newest custom image of `kind` Steam has of the game, wherever the
+/// game is there (the icon: a shortcut's in the grid folder).
+pub fn custom_image(cfg: &AppConfig, g: &GameEntry, kind: &str) -> Option<Custom> {
+    let root = steam::root(cfg)?;
+    here(&root, cfg, g)
+        .iter()
+        .filter(|p| kind != "icon" || p.shortcut)
+        .filter_map(|p| {
+            let file = steam::art_file(&root, &p.account, p.appid, kind)?;
+            let modified = std::fs::metadata(&file).and_then(|m| m.modified()).ok()?;
+            let ours = load(&p.account, p.appid).kinds.get(kind).is_some_and(|e| e.is_ours(Some(&file)));
+            Some(Custom { file, modified, ours })
+        })
+        .max_by_key(|c| c.modified)
+}
+
+/// Steam has a custom image of `kind` of the game, wherever it is there
+/// ([`custom_image`] without reading the images).
+pub fn has_custom(cfg: &AppConfig, g: &GameEntry, kind: &str) -> bool {
+    let Some(root) = steam::root(cfg) else { return false };
+    here(&root, cfg, g).iter().filter(|p| kind != "icon" || p.shortcut).any(|p| steam::art_file(&root, &p.account, p.appid, kind).is_some())
+}
+
+/// The newest custom image of `kind` Steam has of the game that Ludonimbus
+/// didn't give it: one chosen in Steam itself, with its file's time.
+pub fn chosen_in_steam(cfg: &AppConfig, g: &GameEntry, kind: &str) -> Option<(PathBuf, std::time::SystemTime)> {
+    custom_image(cfg, g, kind).filter(|c| !c.ours).map(|c| (c.file, c.modified))
+}
+
+/// The game is a shortcut Ludonimbus created, and Steam shows no custom
+/// image of `kind` there: an automatic image may go in.
+pub fn created_without(cfg: &AppConfig, g: &GameEntry, kind: &str) -> bool {
+    let Some(root) = steam::root(cfg) else { return false };
+    g.steam
+        .as_ref()
+        .is_some_and(|l| l.created && root.join("userdata").join(&l.account).is_dir() && steam::art_file(&root, &l.account, l.appid, kind).is_none())
+}
+
+pub fn state(cfg: &AppConfig, g: &GameEntry) -> State {
+    let Some(root) = steam::root(cfg) else { return State::default() };
+    let places = here(&root, cfg, g);
+    let kinds = kinds_of(&places);
+    if kinds.is_empty() {
+        return State::default();
     }
     let mut restorable: Vec<String> = Vec::new();
     for p in &places {

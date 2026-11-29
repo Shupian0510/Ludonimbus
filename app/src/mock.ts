@@ -2,6 +2,7 @@
 // (`npm run dev` in a normal browser) so the interface can be developed and
 // reviewed without the Rust side. Never loaded inside the app.
 import type {
+  ArtChoice,
   CloudOnlyView,
   Found,
   GameView,
@@ -802,6 +803,16 @@ const sgdbLogos = [art(4079546474, "_logo.png"), art(2661209017, "_logo.png"), a
 const sgdbIcons = [art(4079546474, "_icon.png"), art(2661209017, "_icon.png"), art(4000695018, "_icon.png")];
 /** The game in the art picker is a Steam shortcut whose cover Ludonimbus replaced. */
 const mockSteamArt: SteamArtState = { kinds: ["cover", "wide", "hero", "logo", "icon"], restorable: ["cover"] };
+const sgdbPool = (kind: unknown) => (kind === "hero" || kind === "wide" ? sgdbHeroes : kind === "logo" ? sgdbLogos : kind === "icon" ? sgdbIcons : sgdbCovers);
+/** Who chose each kind of a game's artwork: the cover on the laptop, the rest picked automatically. */
+const mockArtChoices: Record<string, Record<string, ArtChoice>> = {
+  "fe-fortunes-weave": {
+    cover: { kind: "cover", by: "user", at: ago(60 * 24 * 3), device: "LAPTOP", source: sgdbCovers[1] },
+    hero: { kind: "hero", by: "auto", at: null, device: "DESKTOP-MAIN", source: sgdbHeroes[1] },
+    logo: { kind: "logo", by: "auto", at: null, device: "DESKTOP-MAIN", source: sgdbLogos[1] },
+    icon: { kind: "icon", by: "auto", at: null, device: "DESKTOP-MAIN", source: sgdbIcons[1] },
+  },
+};
 
 const delay = <T,>(v: T, ms = 250) => new Promise<T>((r) => setTimeout(() => r(v), ms));
 
@@ -1671,14 +1682,35 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
         { id: 2, name: `${args.term as string}: Farewell`, year: 2019, verified: false },
       ]);
     case "sgdb_images": {
-      const pool = args.kind === "hero" || args.kind === "wide" ? sgdbHeroes : args.kind === "logo" ? sgdbLogos : args.kind === "icon" ? sgdbIcons : sgdbCovers;
-      return delay<SgdbImage[]>(pool.map((u, i) => ({ id: i + 10, url: u, thumb: u, width: 600, height: 900, score: 3 - i, style: "alternate", author: "someone" })), 400);
+      const pool = sgdbPool(args.kind);
+      return delay<SgdbImage[]>(pool.map((u, i) => ({ id: i + 10, url: u, thumb: u, width: 600, height: 900, score: [12, 31, 4][i] ?? 0, style: "alternate", author: "someone" })), 400);
+    }
+    case "art_choices": {
+      const g = overview.games.find((x) => x.key === args.key);
+      const own = mockArtChoices[args.key as string] ?? {};
+      const kinds = ["cover", "wide", "hero", "logo", "icon"] as const;
+      return delay<ArtChoice[]>(kinds.map((k) => own[k] ?? { kind: k, by: g?.art[k] ? "auto" : null, at: null, device: "", source: null }), 120);
     }
     case "art_set_url":
     case "art_set_file": {
       // No Steam plugin in the preview: Steam shows it after a restart.
       if (args.steam) mockSteamArt.restorable = [...new Set([...mockSteamArt.restorable, args.kind as string])];
+      const kind = args.kind as keyof GameView["art"];
+      const url = cmd === "art_set_url" ? (args.url as string) : null;
+      (mockArtChoices[args.key as string] ??= {})[kind] = { kind, by: "user", at: new Date().toISOString(), device: "DESKTOP-MAIN", source: url ?? "file" };
+      const g = overview.games.find((x) => x.key === args.key);
+      if (g && url) g.art[kind] = url;
       return delay<SteamArtOutcome>({ live: false, restart: !!args.steam, iconWaits: false }, 500);
+    }
+    case "art_auto": {
+      // Back to SteamGridDB's most popular; Steam's own image goes back.
+      const kind = args.kind as keyof GameView["art"];
+      const best = sgdbPool(kind)[1];
+      (mockArtChoices[args.key as string] ??= {})[kind] = { kind, by: "auto", at: null, device: "DESKTOP-MAIN", source: best };
+      const g = overview.games.find((x) => x.key === args.key);
+      if (g) g.art[kind] = best;
+      mockSteamArt.restorable = mockSteamArt.restorable.filter((k) => k !== kind);
+      return delay<SteamArtOutcome>({ live: false, restart: true, iconWaits: false }, 400);
     }
     case "art_steam_state":
       return delay<SteamArtState>({ ...mockSteamArt, restorable: [...mockSteamArt.restorable] }, 150);
