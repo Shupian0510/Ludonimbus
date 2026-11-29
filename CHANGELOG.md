@@ -51,6 +51,7 @@ Ludonimbus 现在是你的个人云端游戏数据中心：存档、游戏时间
 
 其他平台
 
+- 修复：在安卓的 DroidDeck 中打开 Ludonimbus 的 x86-64 AppImage 时，窗口空白或启动后立即退出。
 - 新增：Linux 和 Steam Deck 版（预览）：桌面应用、游戏模式下的后台同步和 Decky 插件。快捷菜单面板能启动后台服务、列出并同步所有游戏、处理任何游戏的冲突、全部同步、暂停 / 继续同步、保留这一份，状态实时更新并显示封面。扫描和找存档会看 SD 卡和其他硬盘；后台服务以低优先级运行、注销后继续。另有 Flatpak 包（预览）。
 - 改进：本机存档全不见了时（删掉了、SD 卡拔了），不会把空存档传上去，显示「本机存档不见了」，可以取回；从 Steam 启动时自动恢复。
 - 新增：Switch 上的自制软件客户端通过局域网和电脑上的 Ludonimbus 同步存档（预览）：A 一键备份、从不覆盖；X「取回…」从这台 Switch、保留的存档、别的 Switch 或电脑上的版本里选一份，先留一份再写入，L 撤销。几台 Switch 上同名的使用者共用存档；Switch 的名字、同步哪些使用者、是否分成不同使用者都在电脑的「设置 → Switch」里设。需要 Switch 客户端 0.2.0。
@@ -127,6 +128,7 @@ Library and interface
 
 Other platforms
 
+- Fixed: the x86-64 AppImage could open a blank window or quit at startup in DroidDeck on Android.
 - New: Linux and Steam Deck (preview): the desktop app, background sync in Gaming Mode and a Decky plugin. The quick access panel starts the background service, lists and syncs every game, settles any game's conflict, syncs all, pauses and resumes syncing and keeps a save, with live status and covers. Scanning and the save finder look at SD cards and other drives; the background service runs at low priority and keeps running after logout. There is also a Flatpak package (preview).
 - Improved: when a game's saves are all gone on this device (deleted, SD card removed), an empty save is never uploaded; it shows "Saves missing here" with Get back, and a Steam launch restores them.
 - New: a homebrew client on the Switch syncs saves with Ludonimbus on your PC over the local network (preview): A backs up with one press and never overwrites; X "Take…" picks a save from this Switch, kept saves, your other Switches or the PC's version, keeps a copy first, and L undoes it. Users with the same name share saves across Switches; the Switch's name, which users sync and whether a user is kept separate are set on the PC under Settings → Switch. Needs Switch client 0.2.0.

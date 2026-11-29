@@ -35,6 +35,7 @@ import type {
   Gallery,
   GameFolder,
   GamePatch,
+  PlatformView,
   HandheldInfo,
   HandheldMode,
   LaunchInfo,
@@ -394,27 +395,25 @@ function emuGame(key: string, name: string, emulator: string, platform: string, 
   });
 }
 
+/** Hours Ludonimbus recorded on this PC and the laptop, and what Steam counted itself (the account's: on no device). */
 function devicePlaytime(hours: number, laptopHours: number, steamHours: number): PlaytimeSummary {
-  const devices: PlaytimeDevice[] = [
-    { device: "d-mock", deviceName: "DESKTOP-MAIN", secs: hours * 3600, lastPlayed: ago(26), thisDevice: true, steamMinutes: steamHours ? steamHours * 60 : null },
-  ];
-  if (laptopHours) devices.push({ device: "d-laptop", deviceName: "LAPTOP", secs: laptopHours * 3600, lastPlayed: ago(60 * 30), thisDevice: false, steamMinutes: null });
-  return { totalSecs: (hours + laptopHours) * 3600, lastPlayed: ago(26), devices };
+  const devices: PlaytimeDevice[] = [];
+  if (hours) devices.push({ device: "d-mock", deviceName: "DESKTOP-MAIN", secs: hours * 3600, lastPlayed: ago(26), thisDevice: true });
+  if (laptopHours) devices.push({ device: "d-laptop", deviceName: "LAPTOP", secs: laptopHours * 3600, lastPlayed: ago(60 * 30), thisDevice: false });
+  const sources = [
+    { source: "steam", name: "Steam", secs: steamHours * 3600 },
+    { source: "ludonimbus", name: "", secs: (hours + laptopHours) * 3600 },
+  ].filter((s) => s.secs > 0);
+  sources.sort((a, b) => b.secs - a.secs);
+  return { totalSecs: (steamHours + hours + laptopHours) * 3600, lastPlayed: ago(26), devices, sources };
 }
 
 const playtime: Record<string, PlaytimeSummary> = {
-  "zelda-oot-longshot": devicePlaytime(16.5, 4.2, 12),
+  "zelda-oot-longshot": devicePlaytime(4.5, 4.2, 12),
   "fe-fortunes-weave": devicePlaytime(7.3, 0, 0),
-  "bloodborne-lantern": devicePlaytime(31, 9.5, 20),
-  // Played as two versions: the time per platform shows with the total.
-  celeste: {
-    ...devicePlaytime(9, 3.5, 0),
-    platforms: [
-      { platform: "pc:steam", secs: 9 * 3600 },
-      { platform: "pc", secs: 3.5 * 3600 },
-    ],
-    platformNames: { "pc:steam": "Steam", pc: "PC" },
-  },
+  "bloodborne-lantern": devicePlaytime(11, 9.5, 20),
+  // Played as two versions: Steam's own count, and what Ludonimbus recorded of the other.
+  celeste: devicePlaytime(0, 3.5, 9),
 };
 
 const overview: Overview = {
@@ -749,6 +748,7 @@ function found(id: string, name: string, source: Found["source"], extra: Partial
     addedKey: null,
     registryOnly: false,
     installStore: null,
+    notInstalled: false,
     matchKey: name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, ""),
     ...extra,
   };
@@ -763,9 +763,12 @@ const quickScan: Found[] = [
   found("emulator:dolphin:gc:GALE01", "Super Smash Bros. Melee", "emulator", { adapter: "dolphin", adapterName: L("Dolphin（GALE01）", "Dolphin (GALE01)"), saves: ["{emu}/GC/*/Card ?/01-GALE-*.gci"], saveFiles: 1, saveBytes: 4.0e4, saveSample: ["C:\\Users\\me\\Documents\\Dolphin Emulator\\GC\\USA\\Card A\\01-GALE-SuperSmashBros0110290334.gci"] }),
   found("recomplauncher:zelda64recomp", "The Legend of Zelda: Majora's Mask", "recomplauncher", { exe: "D:\\RecompLauncher\\Library\\zelda64recomp\\Zelda64Recompiled.exe", install: "D:\\RecompLauncher\\Library\\zelda64recomp", adapter: "zelda64recomp", adapterName: "The Legend of Zelda: Majora's Mask" }),
   found("steam:87654321:3998877665", "Star Rail Launcher", "steam", { exe: "D:\\Games\\StarRail\\launcher.exe", steamAccount: "87654321", steamAppid: 3998877665 }),
-  found("epic:Salt", "Celeste", "epic", { exe: "D:\\Games\\Celeste\\Celeste.exe", install: "D:\\Games\\Celeste", ludusaviTitle: "Celeste", addedKey: "celeste" }),
-  found("xbox:Doom Eternal - PC", "Doom Eternal", "xbox", { exe: "C:\\XboxGames\\Doom Eternal - PC\\Content\\gamelaunchhelper.exe", install: "C:\\XboxGames\\Doom Eternal - PC\\Content", ludusaviTitle: "DOOM Eternal", installStore: "xbox" }),
-  found("gog:1207658930", "The Witcher 3: Wild Hunt", "gog", { exe: "D:\\GOG Games\\The Witcher 3\\bin\\x64\\witcher3.exe", install: "D:\\GOG Games\\The Witcher 3", ludusaviTitle: "The Witcher 3: Wild Hunt" }),
+  found("epic:Salt", "Celeste", "epic", { exe: "D:\\Games\\Celeste\\Celeste.exe", install: "D:\\Games\\Celeste", ludusaviTitle: "Celeste", addedKey: "celeste", platform: "epic", platformId: "Salt" }),
+  found("xbox:Doom Eternal - PC", "Doom Eternal", "xbox", { exe: "C:\\XboxGames\\Doom Eternal - PC\\Content\\gamelaunchhelper.exe", install: "C:\\XboxGames\\Doom Eternal - PC\\Content", ludusaviTitle: "DOOM Eternal", installStore: "xbox", platform: "xbox", platformId: "Doom Eternal - PC" }),
+  found("xbox:Denshattack!", "Denshattack!", "xbox", { exe: "C:\\XboxGames\\Denshattack!\\Content\\gamelaunchhelper.exe", install: "C:\\XboxGames\\Denshattack!\\Content", installStore: "xbox", platform: "xbox", platformId: "Denshattack!", saves: ["{localappdata}/Packages/Denshattack_8wekyb3d8bbwe/SystemAppData/wgs/**"], saveFiles: 3, saveBytes: 3.4e6 }),
+  found("gog:1207658930", "The Witcher 3: Wild Hunt", "gog", { exe: "D:\\GOG Games\\The Witcher 3\\bin\\x64\\witcher3.exe", install: "D:\\GOG Games\\The Witcher 3", ludusaviTitle: "The Witcher 3: Wild Hunt", platform: "gog", platformId: "1207658930" }),
+  found("ea:Titanfall2", "Titanfall 2", "ea", { exe: "C:\\Program Files\\EA Games\\Titanfall2\\Titanfall2.exe", install: "C:\\Program Files\\EA Games\\Titanfall2", ludusaviTitle: "Titanfall 2", installStore: "ea", platform: "ea", platformId: "Titanfall2" }),
+  found("ubisoft:3539", L("刺客信条：起源", "Assassin's Creed Origins"), "ubisoft", { exe: "D:\\Ubisoft\\Assassin's Creed Origins\\ACOrigins.exe", install: "D:\\Ubisoft\\Assassin's Creed Origins", installStore: "ubisoft", platform: "ubisoft", platformId: "3539", launchUri: "uplay://launch/3539/0" }),
 ];
 
 /** Like the app's scan: a game with saves of its own in an emulator is listed under that emulator. */
@@ -775,11 +778,14 @@ function byEmulator(f: Found): Found {
 }
 
 const ludusaviScan: Found[] = [
-  found("ludusavi:The Witcher 3: Wild Hunt", "The Witcher 3: Wild Hunt", "ludusavi", { ludusaviTitle: "The Witcher 3: Wild Hunt", saveFiles: 38, saveBytes: 412e6, saveSample: ["C:\\Users\\me\\Documents\\The Witcher 3\\gamesaves\\AutoSave_0.sav"] }),
-  found("ludusavi:Hollow Knight", "Hollow Knight", "ludusavi", { ludusaviTitle: "Hollow Knight", saveFiles: 6, saveBytes: 3.1e6, saveSample: ["C:\\Users\\me\\AppData\\LocalLow\\Team Cherry\\Hollow Knight\\user1.dat"] }),
-  found("ludusavi:DOOM Eternal", "DOOM Eternal", "ludusavi", { ludusaviTitle: "DOOM Eternal", saveFiles: 3, saveBytes: 1.1e6, exe: "C:\\XboxGames\\Doom Eternal - PC\\Content\\gamelaunchhelper.exe", installStore: "xbox", saveSample: ["C:\\XboxGames\\GameSave\\wgs\\000901F...\\container.1"] }),
-  found("ludusavi:Phantom Blade Zero", "Phantom Blade Zero", "ludusavi", { ludusaviTitle: "Phantom Blade Zero", saveFiles: 71, saveBytes: 2.5e9, saveSample: ["C:\\Program Files (x86)\\Steam\\steamapps\\common\\PBZ\\ProjectPBZ\\Saved\\Cache\\PBZInstallVerify.bin"] }),
-  found("ludusavi:Titanfall 2", "Titanfall 2", "ludusavi", { ludusaviTitle: "Titanfall 2", exe: "C:\\Program Files\\EA Games\\Titanfall2\\Titanfall2.exe", install: "C:\\Program Files\\EA Games\\Titanfall2", installStore: "registry", saveFiles: 4, saveBytes: 2.2e5, saveSample: ["C:\\Users\\me\\Documents\\Respawn\\Titanfall2\\profile\\profile.cfg"] }),
+  found("ludusavi:The Witcher 3: Wild Hunt", "The Witcher 3: Wild Hunt", "ludusavi", { ludusaviTitle: "The Witcher 3: Wild Hunt", exe: "D:\\GOG Games\\The Witcher 3\\bin\\x64\\witcher3.exe", installStore: "gog", platform: "gog", saveFiles: 38, saveBytes: 412e6, saveSample: ["C:\\Users\\me\\Documents\\The Witcher 3\\gamesaves\\AutoSave_0.sav"] }),
+  found("ludusavi:Hollow Knight", "Hollow Knight", "ludusavi", { ludusaviTitle: "Hollow Knight", notInstalled: true, platform: "steam", platformId: "367520", saveFiles: 6, saveBytes: 3.1e6, saveSample: ["C:\\Users\\me\\AppData\\LocalLow\\Team Cherry\\Hollow Knight\\user1.dat"] }),
+  found("ludusavi:DOOM Eternal", "DOOM Eternal", "ludusavi", { ludusaviTitle: "DOOM Eternal", saveFiles: 3, saveBytes: 1.1e6, exe: "C:\\XboxGames\\Doom Eternal - PC\\Content\\gamelaunchhelper.exe", installStore: "xbox", platform: "xbox", saveSample: ["C:\\XboxGames\\GameSave\\wgs\\000901F...\\container.1"] }),
+  found("ludusavi:Phantom Blade Zero", "Phantom Blade Zero", "ludusavi", { ludusaviTitle: "Phantom Blade Zero", notInstalled: true, platform: "steam", platformId: "2214410", saveFiles: 71, saveBytes: 2.5e9, saveSample: ["C:\\Users\\me\\AppData\\Local\\ProjectPBZ\\Saved\\SaveGames\\0.sav"] }),
+  found("ludusavi:Counter-Strike 2", "Counter-Strike 2", "ludusavi", { ludusaviTitle: "Counter-Strike 2", notInstalled: true, steamCloud: true, platform: "steam", platformId: "730", saveFiles: 4, saveBytes: 7.3e3, saveSample: ["C:\\Program Files (x86)\\Steam\\userdata\\123\\730\\local\\cfg\\cs2_user_keys_0_slot0.vcfg"] }),
+  found("ludusavi:Botany Manor", "Botany Manor", "ludusavi", { ludusaviTitle: "Botany Manor", notInstalled: true, saveFiles: 1, saveBytes: 8.6e4, saveSample: ["C:\\Users\\me\\AppData\\LocalLow\\Balloon Studios\\Botany Manor\\save.dat"] }),
+  found("ludusavi:Florence", "Florence", "ludusavi", { ludusaviTitle: "Florence", notInstalled: true, platform: "xbox", saveFiles: 2, saveBytes: 3.4e3, saveSample: ["C:\\Users\\me\\AppData\\Local\\Packages\\Annapurna.Florence_x\\SystemAppData\\wgs\\0001\\container.2"] }),
+  found("ludusavi:Titanfall 2", "Titanfall 2", "ludusavi", { ludusaviTitle: "Titanfall 2", exe: "C:\\Program Files\\EA Games\\Titanfall2\\Titanfall2.exe", install: "C:\\Program Files\\EA Games\\Titanfall2", installStore: "ea", platform: "ea", saveFiles: 4, saveBytes: 2.2e5, saveSample: ["C:\\Users\\me\\Documents\\Respawn\\Titanfall2\\profile\\profile.cfg"] }),
   found("ludusavi:Starfield", "Starfield", "ludusavi", { ludusaviTitle: "Starfield", saveFiles: 120, saveBytes: 2.4e9, steamCloud: true, storeGame: true }),
   found("ludusavi:No Man's Sky", "No Man's Sky", "ludusavi", { ludusaviTitle: "No Man's Sky", saveFiles: 22, saveBytes: 1.6e7, steamCloud: true, storeGame: true }),
   found("ludusavi:Zenless Zone Zero", "Zenless Zone Zero", "ludusavi", { ludusaviTitle: "Zenless Zone Zero", registryOnly: true }),
@@ -1685,6 +1691,24 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       return delay(steamCloudApps.map((a) => ({ ...a, autoSync: a.key ? (overview.games.find((g) => g.key === a.key)?.autoSync ?? true) : false })), 300);
     case "emulators_here":
       return delay(mockEmulators, 500);
+    case "platforms":
+      // No logos in the preview: they come from the programs on the PC.
+      return delay<PlatformView[]>(
+        (
+          [
+            ["steam", "Steam"],
+            ["xbox", "Xbox"],
+            ["epic", "Epic Games"],
+            ["gog", "GOG"],
+            ["ea", "EA"],
+            ["ubisoft", "Ubisoft Connect"],
+            ["rockstar", "Rockstar Games"],
+            ["amazon", "Amazon Games"],
+            ["battlenet", "Battle.net"],
+          ] as const
+        ).map(([key, name]) => ({ key, name, logo: null })),
+        200,
+      );
     case "emulator_games":
       return delay(mockEmulatorGames(args.key as string), 400);
     case "game_file": {

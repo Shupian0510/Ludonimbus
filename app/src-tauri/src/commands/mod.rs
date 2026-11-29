@@ -21,7 +21,7 @@ pub mod steam;
 
 // What the other modules of the app use from here.
 pub(crate) use games::adopt_cloud_key;
-pub(crate) use overview::{cloud_only_views, playtime_view, CloudOnlyView, PlaytimeView};
+pub(crate) use overview::{cloud_only_views, playtime_view, CloudOnlyView, PlaytimeView, Playtimes};
 pub(crate) use steam::with_steam_closed;
 
 pub(crate) type CmdResult<T> = std::result::Result<T, String>;

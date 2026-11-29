@@ -24,4 +24,9 @@ cloudUsed: boolean,
 /**
  * Its library entry syncs or backs up by itself (not: by hand only).
  */
-autoSync: boolean, };
+autoSync: boolean, 
+/**
+ * Its icon as Steam keeps it ([`crate::steamlibcache`]), filled in by
+ * the app.
+ */
+icon?: string, };

@@ -13,6 +13,7 @@ import type {
   CollectionStats,
   DeviceInfo,
   EmulatorHere,
+  PlatformView,
   Found,
   Gallery,
   GameFolder,
@@ -33,7 +34,6 @@ import type {
   Outcome,
   Overview,
   Pause,
-  PlaytimeSummary,
   SaveCandidate,
   SaveLine,
   SaveSources,
@@ -78,6 +78,7 @@ export type {
   ConflictInfo,
   DeviceInfo,
   EmulatorHere,
+  PlatformView,
   FileEntry,
   Found,
   Gallery,
@@ -177,12 +178,6 @@ export type S3Config = Extract<CloudConfig, { kind: "s3" }>;
  */
 export function seenOf(check?: StatusReport | null): Seen | null {
   return check?.head && check.localHash ? { cloud: check.head.id, local: check.localHash } : null;
-}
-
-/** A game's playtime per platform, when it was played on more than one: `[name, seconds]`. */
-export function playtimePlatforms(p: PlaytimeSummary): Array<[string, number]> {
-  const list = (p.platforms ?? []).filter((x) => x.secs > 0);
-  return list.length > 1 ? list.map((x) => [p.platformNames?.[x.platform] ?? x.platform, x.secs]) : [];
 }
 
 export const api = {
@@ -372,6 +367,7 @@ export const api = {
   detectAdapter: (exe: string) => invoke<AdapterInfo | null>("detect_adapter", { exe }),
   /** The emulators here that keep saves by game, with their icons. */
   emulatorsHere: () => invoke<EmulatorHere[]>("emulators_here"),
+  platforms: () => invoke<PlatformView[]>("platforms"),
   /** The games with saves in one emulator's data folder. */
   emulatorGames: (key: string, exe: string | null) => invoke<Found[]>("emulator_games", { key, exe }),
   /** A game file picked by hand as a game to add (`key`/`exe`: of that emulator only). */

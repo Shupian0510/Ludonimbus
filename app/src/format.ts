@@ -1,4 +1,4 @@
-import type { Health, Outcome, Skip, Status, Trigger } from "./api";
+import type { Health, Outcome, PlaytimeSummary, Skip, Status, Trigger } from "./api";
 import { msg } from "./i18n";
 
 export function bytes(n: number): string {
@@ -31,6 +31,28 @@ export function duration(secs: number): string {
   if (secs < 3600) return f.minutes(Math.max(1, Math.round(secs / 60)));
   const h = secs / 3600;
   return f.hours(h >= 100 ? String(Math.round(h)) : h.toFixed(1));
+}
+
+/**
+ * Where a game's playtime comes from, `[name, seconds]`, adding up to the
+ * total: each platform's own count (Steam, Ryujinx…) and what Ludonimbus
+ * recorded where nothing counts. Empty when it is only what Ludonimbus recorded.
+ */
+export function playtimeSources(p: PlaytimeSummary): Array<[string, number]> {
+  const list = (p.sources ?? []).filter((x) => x.secs > 0);
+  if (list.length === 0 || (list.length === 1 && list[0].source === "ludonimbus")) return [];
+  return list.map((x) => [x.source === "ludonimbus" ? msg().game.playtimeTracked : x.name, x.secs]);
+}
+
+/** Shown when hovering a game's playtime: where it comes from, then each device. */
+export function playtimeTip(p: PlaytimeSummary): string {
+  const g = msg().game;
+  const lines = [g.playtimeTitle];
+  const sources = playtimeSources(p);
+  for (const [name, secs] of sources) lines.push(g.playtimeSource(name, duration(secs)));
+  if (sources.length > 0 && p.devices.length > 0) lines.push("", g.playtimeDevices);
+  for (const d of p.devices) lines.push(g.playtimeDevice(d.deviceName, duration(d.secs), d.thisDevice));
+  return lines.join("\n");
 }
 
 export function dateTime(iso: string | number): string {

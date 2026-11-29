@@ -50,6 +50,17 @@ pub fn show_main<R: Runtime>(app: &AppHandle<R>) {
 static NO_TRAY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn main() {
+    // DroidDeck's x86 runtime can lack the OpenGL ES library that WebKit
+    // loads for accelerated compositing. Set the fallback before GTK starts.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    if std::env::var_os("FEX_APP_CONFIG_LOCATION").is_some_and(|path| std::path::Path::new(&path).ends_with("droiddeck-fex/config")) {
+        for name in ["WEBKIT_DISABLE_DMABUF_RENDERER", "WEBKIT_DISABLE_COMPOSITING_MODE"] {
+            if std::env::var_os(name).is_none() {
+                std::env::set_var(name, "1");
+            }
+        }
+    }
+
     // Inside the Flatpak: the user's folders, where the launch wrapper and
     // the Decky plugin find Ludonimbus's data (core::paths).
     ludonimbus_core::paths::use_host_folders();
@@ -142,15 +153,12 @@ fn main() {
             // The Switch client's LAN connection, when turned on.
             nx::spawn();
             achievements::spawn(app.handle().clone());
-            // Import the minutes Steam already counted for linked games, once
-            // per game and device, before any new session is added to them.
+            // What Steam and the emulators counted for the games (also time
+            // played before Ludonimbus, and on the account's other PCs): read
+            // into each game's playtime, uploaded with its next sync.
             std::thread::spawn(|| {
                 if let Ok(cfg) = ludonimbus_core::config::load() {
-                    for g in cfg.games.iter().filter(|g| g.steam.is_some()) {
-                        if ludonimbus_core::playtime::load_local(&g.key).is_none() {
-                            let _ = ludonimbus_core::playtime::ensure(&cfg, g);
-                        }
-                    }
+                    ludonimbus_core::playtime::refresh_all(&cfg, |m| ludonimbus_core::logger::log("app", m));
                 }
             });
             // Save locations from Ludusavi's database for the games it finds
@@ -291,6 +299,7 @@ fn main() {
             library::add_found,
             library::detect_adapter,
             library::emulators_here,
+            library::platforms,
             library::emulator_games,
             library::game_file,
             library::savefind_suggest,

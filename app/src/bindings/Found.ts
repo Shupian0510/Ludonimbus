@@ -6,10 +6,32 @@ export type Found = {
  */
 id: string, name: string, 
 /**
- * `steam`, `epic`, `gog`, `xbox`, `recomplauncher`, `emulator` (saves in
- * an emulator's data folder), `ludusavi` or `folder`.
+ * `steam` (a non-Steam shortcut), a platform that installed it (`epic`,
+ * `gog`, `xbox`, `ea`, `ubisoft`, `rockstar`, `amazon`, `battlenet`),
+ * `recomplauncher`, `emulator` (saves in an emulator's data folder),
+ * `ludusavi` or `folder`.
  */
-source: "steam" | "epic" | "gog" | "xbox" | "recomplauncher" | "emulator" | "ludusavi" | "folder", exe: string | null, install: string | null, args: string, steamAccount: string | null, steamAppid: number | null, adapter: string | null, adapterName: string | null, 
+source: "steam" | "epic" | "gog" | "xbox" | "ea" | "ubisoft" | "rockstar" | "amazon" | "battlenet" | "recomplauncher" | "emulator" | "ludusavi" | "folder", 
+/**
+ * The game platform it belongs to ([`crate::stores::PLATFORMS`]): the
+ * one that installed it, or, for saves of a game that isn't installed
+ * ([`Found::not_installed`]), the one it was played on, when that is
+ * known. `None`: a game of no platform (a folder's, an emulator's…).
+ */
+platform?: "steam" | "xbox" | "epic" | "gog" | "ea" | "ubisoft" | "rockstar" | "amazon" | "battlenet", 
+/**
+ * Its id on that platform (a Steam app id, an Epic app name…).
+ */
+platformId?: string, 
+/**
+ * Saves only: the game they belong to isn't installed on this device
+ * (an uninstalled game left them behind).
+ */
+notInstalled: boolean, 
+/**
+ * How its platform starts it, when that is a link (`uplay://launch/…`).
+ */
+launchUri?: string, exe: string | null, install: string | null, args: string, steamAccount: string | null, steamAppid: number | null, adapter: string | null, adapterName: string | null, 
 /**
  * Save patterns the scan worked out: one emulator game's saves, or a
  * save folder picked in RecompLauncher (empty: the rule's or unknown).
@@ -55,6 +77,12 @@ matchKey: string,
  */
 emulator?: string, 
 /**
- * The icon of the program it runs on (an emulator's), filled in by the app.
+ * The icon of the program it runs on (an emulator's, its platform's),
+ * filled in by the app.
  */
-logo?: string, };
+logo?: string, 
+/**
+ * The game's own icon (its program's, the one Steam keeps), filled in
+ * by the app.
+ */
+icon?: string, };

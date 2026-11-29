@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { api, errorText, type GameSource, type GameView, type HandheldInfo, type Overview, type StatusReport } from "../api";
-import { bytes, duration, statusInfo } from "../format";
+import { bytes, duration, playtimeTip, statusInfo } from "../format";
 import { currentLang, msg, useT } from "../i18n";
 import { sceneIs } from "../scene";
 import { groupBySource, type Grouped, type SourceGroup, tagText } from "../source";
@@ -181,7 +181,8 @@ export function cardsOf(overview: Overview): Card[] {
   const rank = (m: Member) => (m.playable ? 0 : m.game ? 1 : 2);
   return [...byFamily.values()].map((members) => {
     const main = [...members].sort((a, b) => rank(a) - rank(b))[0];
-    const secs = members.reduce((n, m) => n + (m.game?.playtime.totalSecs ?? m.cloud?.playtime.totalSecs ?? 0), 0);
+    // Every version carries the whole game's total (each hour counted once): not added up again.
+    const secs = Math.max(0, ...members.map((m) => (m.game ?? m.cloud)?.playtime.totalSecs ?? 0));
     const shelves = [...new Set(members.flatMap((m) => (m.game ?? m.cloud)?.shelves ?? []))];
     return { key: main.key, name: main.name, source: main.source, main, members, playable: members.some((m) => m.playable), secs, shelves };
   });
@@ -696,7 +697,9 @@ export function Library({
                   </span>
                 )}
                 <Marks members={c.members} />
-                <span className="card-time muted">{c.secs > 0 && duration(c.secs)}</span>
+                <span className="card-time muted" title={c.secs > 0 ? playtimeTip((c.main.game ?? c.main.cloud)!.playtime) : undefined}>
+                  {c.secs > 0 && duration(c.secs)}
+                </span>
               </div>
             </div>
           </button>
@@ -765,7 +768,9 @@ export function Library({
                 {g ? <When at={g.lastSyncAt} /> : "—"}
                 {g?.lastSyncedDevice && <DeviceChip name={g.lastSyncedDevice} here={g.lastSyncedDevice === overview.deviceName} />}
               </span>
-              <span className="muted col-time">{c.secs > 0 ? duration(c.secs) : "—"}</span>
+              <span className="muted col-time" title={c.secs > 0 ? playtimeTip((c.main.game ?? c.main.cloud)!.playtime) : undefined}>
+                {c.secs > 0 ? duration(c.secs) : "—"}
+              </span>
               <span>{!g ? <span className="muted">—</span> : needsAttention(g) ? <Badge tone="warn">{t.library.needsAttention}</Badge> : <RuleTag game={g} paused={overview.paused} />}</span>
             </button>
           </Fragment>
