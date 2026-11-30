@@ -237,6 +237,8 @@ fn main() {
             commands::saves::restore_snapshot,
             commands::saves::set_snapshot,
             commands::saves::delete_snapshot,
+            commands::saves::delete_snapshots,
+            commands::saves::keep_snapshots,
             commands::saves::deleted_snapshots,
             commands::saves::restore_deleted_snapshot,
             commands::saves::purge_deleted_snapshot,

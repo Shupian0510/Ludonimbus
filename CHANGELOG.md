@@ -36,6 +36,8 @@ Ludonimbus 现在是你的个人云端游戏数据中心：存档、游戏时间
 - 改进：「恢复」一份存档可以撤销：换之前这里的存档会先保留。「锁定」和「备注」合成「备份」：点星标把一份存档转为备份，一直保留，可以起名字；游戏页的「备份」直接存一份起了名字的备份。
 - 新增：把一份存档导出成 `.lnsave` 文件发给朋友；朋友导入后多出一份备份，不改他本机的存档。
 - 新增：删除的存档先进「最近删除」，30 天内可以放回。
+- 新增：「分支树」：存档页签右上角切换成树，每份存档画在它接着玩的那一份下面。回到旧存档继续玩、或者两台设备从同一份各自玩下去，会分出一条新的分支；备份是菱形，替换前保留的进度是空心的，当前的是绿色。
+- 新增：存档多的时候可以「选择」多份，一起转为备份、取消备份或删除（删除的进「最近删除」，最新的一份和备份不会删）。
 
 存档库、游戏和界面
 
@@ -45,7 +47,9 @@ Ludonimbus 现在是你的个人云端游戏数据中心：存档、游戏时间
 - 改进：「待处理」只算要你决定的事；正在进行的上传、同步和恢复显示成存档库顶部的彩色进度条和侧栏里的一行。菜单、对话框这类浮层换成半透明的玻璃质感。
 - 改进：卡片的封面保持干净，下面一行显示各版本的标志、同步状态和游戏时间。
 - 改进：界面重做。存档的来源、设备、时间、新了多少、多玩了多久都用图标和小标记显示，不再是一串文字；说明收在「?」里。界面细节更精致，加了克制的动效：页面和对话框淡入、菜单从按钮处弹出、卡片悬停抬起、封面加载完淡入；系统设置了「减少动态效果」时不播放。悬停说明、「不再管理」这类小确认、页面里的提示行用同一套样式；正在进行的流程、要写存档或要你决定的对话框（比如「由 Ludonimbus 同步」）不会因为点到旁边就关掉。更换封面改为右侧抽屉，选了就能在旁边看到效果。
-- 改进：存档库可以按名称、时长、最近玩过或待处理优先排序。
+- 改进：存档库可以按名称、时长、最近玩过、最近同步或待处理优先排序。
+- 新增：整理存档库：游戏可以「收藏」（筛选里多一个「收藏」，只看收藏的）和「置顶」（排在它那一节的最前面），在卡片右键菜单里，或者「选择」多个游戏后一起做；收藏和置顶存在云端，每台设备都一样。「选择」后也能一起同步和备份（按住 Ctrl 点卡片也能选）。
+- 改进：游戏名可以用中文、封面照样好找：在「更换封面」里用英文名搜到游戏、选一张图后，Ludonimbus 记住它是 SteamGridDB 上的哪个游戏，下次直接按它搜，背景、Logo、图标这些还缺的图片也从它自动配上；Steam 里显示的还是你起的游戏名。
 - 改进：同一个游戏的几个版本（Steam、Xbox、Epic、GOG、模拟器……）是平等的：最近玩的那个是当前版本，卡片显示它、点开就是它，版本标志里它排第一并亮起（看 Ludonimbus 记的游戏时段和 Steam 自己的「上次玩」）。
 - 改进：游戏页最上面先看到进度：现在的存档和别处最新的存档并排显示，要你决定时每张卡片一个按钮；头图变矮，右下写明这个游戏怎么同步（比如「从 Steam 启动时同步，退出时上传」），主按钮写明会做什么；Steam、游戏位置、游戏本体移到「设置」页签。
 - 改进：存档库的卡片显示所有版本里最要紧的状态（冲突、存档不见了、云端有更新），筛选里有「待处理」，「N 个游戏和云端不一样」列出云端有更新的游戏。列表视图每行一样高、不换行；封面可以选大小。
@@ -120,6 +124,8 @@ The Saves tab
 - Improved: restoring a save can be undone: the saves here are kept first. "Lock" and "Note" became backups: star a save to turn it into a backup, kept for good, and give it a name; "Back up" on the game page makes a named backup right away.
 - New: export a save as a `.lnsave` file for a friend; importing it adds one backup and changes nothing on their PC.
 - New: deleted saves go to "Recently deleted" first and can be put back for 30 days.
+- New: a branch tree. Switch the Saves tab to the tree at its top right and each save is drawn under the one it was played on from. Going back to an older save and playing on, or two devices playing on from the same save, starts a new branch; backups are diamonds, progress kept before it was replaced is hollow, the current save is green.
+- New: with many saves, "Select" several to turn them into backups, undo that, or delete them together (deleted ones go to "Recently deleted"; the latest save and backups are never deleted).
 
 Save library, Games and interface
 
@@ -129,7 +135,9 @@ Save library, Games and interface
 - Improved: "Needs you" counts only what needs a decision; uploads, syncs and restores in progress show as a coloured progress bar at the top of the save library and a line in the sidebar. Menus, dialogs and other floating layers are translucent glass.
 - Improved: covers stay clean; the row under a cover shows the versions' logos, the sync status and the play time.
 - Improved: a redesigned interface. Where a save comes from, its device, time, how much newer it is and how much more was played are shown as icons and small tags instead of lines of text; explanations are behind the "?" marks. A refined look with restrained motion: pages and dialogs fade in, menus pop from their button, cards lift on hover, covers fade in once loaded; nothing animates when the system asks for reduced motion. Tooltips, small confirmations (such as "Stop managing") and inline alerts share one style; dialogs that run a flow, write saves or ask for a decision (such as "Sync with Ludonimbus") no longer close when you click beside them. Changing artwork opens a side panel, so the page beside it shows each pick at once.
-- Improved: the save library can be ordered by name, play time, recently played or what needs you first.
+- Improved: the save library can be ordered by name, play time, recently played, recently synced or what needs you first.
+- New: organize the save library: mark games as favorites (a "Favorites" filter shows only those) and pin them to the top of their section, from a card's right-click menu or for several selected games at once; favorites and pins are kept in the cloud, the same on every device. Selected games can also be synced and backed up together (Ctrl+click a card to select it).
+- Improved: a game can keep a name in your language and still find its artwork: search for it by its English title in Change artwork and pick an image, and Ludonimbus remembers which game on SteamGridDB it is, searches for that next time, and takes the images it still lacks (background, logo, icon) from it automatically. Steam keeps showing the name you gave the game.
 - Improved: a game's versions (Steam, Xbox, Epic, GOG, emulators…) are equals: the one played last is the current one, shown on the card and opened by it, first and lit among the versions' logos (from Ludonimbus's play sessions and Steam's own "last played").
 - Improved: the game page starts with the progress: the current save next to the newest ones elsewhere, one button per card when you need to choose; the banner is shorter and states how the game syncs (for example "Syncs at Steam launch, uploads on exit"), and the main button says what it will do; Steam, game location and game files moved to its Settings tab.
 - Improved: save library cards show the most urgent state of any version (conflict, saves missing, updated in the cloud), with a "Needs you" filter, and "N games differ from the cloud" lists the games with newer saves in the cloud. The list view keeps rows even without wrapping; covers come in three sizes.

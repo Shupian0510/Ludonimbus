@@ -158,8 +158,33 @@ export const library = {
     name: "按名称",
     playtime: "按时长",
     recent: "最近玩过",
+    synced: "最近同步",
     status: "待处理优先",
   },
+  /** 整理存档库：收藏、置顶（存在云端的游戏记录上，每台设备都一样）。 */
+  favorites: "收藏",
+  favoritesTitle: "只看收藏的游戏",
+  favorite: "收藏",
+  unfavorite: "取消收藏",
+  pin: "置顶",
+  unpin: "取消置顶",
+  favorited: "已收藏",
+  pinnedTag: "已置顶",
+  favDone: (n: number, on: boolean) => (on ? `已收藏 ${n} 个游戏` : `已取消收藏 ${n} 个游戏`),
+  pinDone: (n: number, on: boolean) => (on ? `已置顶 ${n} 个游戏` : `已取消置顶 ${n} 个游戏`),
+  select: "选择",
+  selectTitle: "选择多个游戏，一起同步、备份、收藏或置顶（也可以按住 Ctrl 点卡片）",
+  selection: "选中的游戏",
+  noneHere: "选中的游戏都不在这台电脑上",
+};
+
+/** 一次选择多个（存档库的游戏、游戏页的存档）时底部的操作栏。 */
+export const bulk = {
+  label: "选中的",
+  chosen: (n: number) => `已选 ${n} 个`,
+  all: "全选",
+  none: "全不选",
+  close: "取消选择",
 };
 
 /** 「游戏」页：本机的游戏，哪些交给 Ludonimbus 管理，每个游戏的自动同步、封面和 Steam（Games.tsx）。 */
@@ -714,6 +739,20 @@ export const saves = {
   unsent: "未能完整上传",
   unsentHint: "这份存档基于的旧版本在云端已经没有了，缺的文件在这台设备上也找不到，所以没有上传。它自己的文件留在这台设备上，可以导出。",
   dismiss: "不再显示",
+  /** 存档页签的两种看法：列表、分支树（每份存档从哪一份接着玩出来）。 */
+  viewList: "列表",
+  viewTree: "分支树",
+  treeHint: "每份存档是从哪一份接着玩出来的。回到旧存档继续玩、或者两台设备从同一份各自玩下去，就会分出一条新的分支。虚线是替换前保留的进度。",
+  treeFork: (n: number) => `从这里分出 ${n} 条`,
+  treeEarlier: "更早的存档已按保留规则清理",
+  select: "选择",
+  selectTitle: "选择多份存档，一起转为备份、取消备份或删除",
+  deleteManyTitle: (n: number) => `删除 ${n} 份存档？`,
+  deleteManyText: "它们会移到「最近删除」，30 天内可以放回。最新的一份和备份不会删除。",
+  keptMany: (n: number) => `${n} 份存档已转为备份`,
+  unkeptMany: (n: number) => `${n} 份存档已取消备份`,
+  deletedMany: (n: number) => `${n} 份存档已移到「最近删除」`,
+  refused: (n: number, why: string) => `${n} 份没有改：${why}`,
 };
 
 /** 收藏页：总时长、游戏数、成就，「已通关」和「已归档」两个书架（docs/plan-v2.md 10.5）。 */
@@ -768,6 +807,8 @@ export const art = {
   search: "搜索",
   year: (y: number) => `（${y}）`,
   notFound: "SteamGridDB 上没有找到，换个名字（例如英文名）再试。",
+  searchHint: "游戏名可以用中文：在这里用英文名搜，选一张图后 Ludonimbus 记住这个游戏，以后自动配图也从它找。Steam 里显示的还是游戏名。",
+  remembered: (name: string) => `已记住：按「${name}」找图片`,
   noImages: "这个游戏还没有这类图片。",
   inSteam: "同时用在 Steam 里",
   inSteamHint:

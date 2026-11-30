@@ -388,7 +388,7 @@ export function Games({
       {artGame && (
         // A Drawer: each pick applies at once, and the row beside it shows the new cover.
         <Drawer title={t.game.artTitle(artGame.name)} onClose={() => setArtKey(null)} width={640}>
-          <ArtPicker gameKey={artGame.key} name={artGame.name} current={artGame.art} deviceName={overview.deviceName} onApplied={() => void onChanged([])} />
+          <ArtPicker gameKey={artGame.key} name={artGame.name} current={artGame.art} deviceName={overview.deviceName} sgdb={artGame.artGame} onApplied={() => void onChanged([])} />
         </Drawer>
       )}
       {steamUse.dialog}

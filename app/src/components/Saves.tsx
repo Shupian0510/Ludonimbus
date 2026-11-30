@@ -5,15 +5,33 @@
 // per other source on the game's card (another version, the Switch, an
 // emulator, a device that keeps its own), each save compared with the one
 // here. One action per row: make it the current one, or take it here.
+// The game's own saves can also be seen as a branch tree (SaveTree.tsx), and
+// several chosen at once to keep or delete them together.
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, errorText, GameView, LineKind, Overview, PlatformMark as Mark, SaveSource, SaveSources, SnapshotList, SnapshotMeta, SnapshotSummary, TrashedSnapshot, UnsentSave } from "../api";
+import {
+  api,
+  BatchResult,
+  errorText,
+  GameView,
+  LineKind,
+  Overview,
+  PlatformMark as Mark,
+  SaveSource,
+  SaveSources,
+  SnapshotList,
+  SnapshotMeta,
+  SnapshotSummary,
+  TrashedSnapshot,
+  UnsentSave,
+} from "../api";
 import { bytes, dateTime, outcomeText, triggerLabel } from "../format";
 import { msg, useT } from "../i18n";
 import { cmpOf, Delta, DeviceChip, PlatformMark, PlayDelta, playedOf, SourceHead, When } from "./kit";
 import { MigrateDialog } from "./Migrate";
 import { membersOf } from "./SaveLibrary";
 import { sourceWhat, useTakeHere, versionOf } from "./SaveSources";
-import { Alert, Badge, Button, Empty, Hint, Icon, Menu, MenuItem, Skeleton, useUi } from "./ui";
+import { layoutTree, TreeCell } from "./SaveTree";
+import { Alert, Badge, BulkBar, Button, Empty, Hint, Icon, Menu, MenuItem, Skeleton, Tick, useUi } from "./ui";
 
 /**
  * What "设为当前" does, in the words every place that does it uses: the saves
@@ -63,6 +81,16 @@ export function MakeCurrentText({
 
 /** Days a deleted save stays in 「最近删除」 (cloud::TRASH_DAYS). */
 const TRASH_DAYS = 30;
+
+/** How the game's own saves are shown: the list (here first, automatic ones folded away) or the branch tree. Remembered on this device. */
+type SavesView = "list" | "tree";
+function storedView(): SavesView {
+  try {
+    return localStorage.getItem("ln.savesView") === "tree" ? "tree" : "list";
+  } catch {
+    return "list";
+  }
+}
 
 function daysLeft(d: TrashedSnapshot): number {
   return Math.max(0, TRASH_DAYS - Math.floor((Date.now() - Date.parse(d.deletedAt)) / 86_400_000));
@@ -191,6 +219,10 @@ export function Saves({
   const [autoOpen, setAutoOpen] = useState(false);
   const [trashOpen, setTrashOpen] = useState(false);
   const [trash, setTrash] = useState<TrashedSnapshot[] | null>(null);
+  const [view, setView] = useState<SavesView>(storedView);
+  // Choosing several of the game's own saves (「选择」): which, by id.
+  const [selecting, setSelecting] = useState(false);
+  const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
   const groups = cloudOnly ? [] : (sources?.sources ?? []);
   const tooNew = useMemo(() => [...(data?.tooNew ?? []), ...(sources?.tooNew ?? [])], [data, sources]);
   const takeHere = useTakeHere(game, overview, onChanged, tooNew);
@@ -205,9 +237,66 @@ export function Saves({
   }, [game.key, ui]);
 
   const { top, auto, current } = useMemo(() => (data ? arrange(data, !!cloudOnly, localHash) : { top: [], auto: [], current: null }), [data, cloudOnly, localHash]);
+  // The branch tree, when it is chosen and there is more than one save to draw.
+  const tree = useMemo(() => (data && view === "tree" && data.snapshots.length > 1 ? layoutTree(data.snapshots) : null), [data, view]);
   const marks: Record<string, Mark> = useMemo(() => ({ ...(sources?.platforms ?? {}), ...(data?.platforms ?? {}) }), [data, sources]);
   // Also with one game in the library: the dialog offers the game's versions installed here that aren't added yet.
   const canSend = membersOf(overview).length > 1 || !cloudOnly;
+
+  const showAs = (v: SavesView) => {
+    setView(v);
+    try {
+      localStorage.setItem("ln.savesView", v);
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const pick = (id: string) =>
+    setPicked((p) => {
+      const n = new Set(p);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
+  const stopSelecting = () => {
+    setSelecting(false);
+    setPicked(new Set());
+  };
+
+  /** What a batch did, in one Toast: how many, and why the others weren't. */
+  const batchToast = (done: string, r: BatchResult) => {
+    const v2 = msg().saves;
+    const rest = r.refused > 0 ? `\n${v2.refused(r.refused, r.reason ?? "")}` : "";
+    ui.toast(done + rest, r.refused > 0 ? (r.done > 0 ? "warn" : "bad") : "ok");
+  };
+
+  /** 「转为备份」 / 「取消备份」 for the chosen saves. */
+  const keepChosen = async (ids: string[], kept: boolean) => {
+    try {
+      const r = await api.keepSnapshots(game.key, ids, kept);
+      batchToast(kept ? msg().saves.keptMany(r.done) : msg().saves.unkeptMany(r.done), r);
+      await load();
+    } catch (e) {
+      ui.toast(errorText(e), "bad");
+    }
+  };
+
+  /** 「删除」 the chosen saves: asked first, into 「最近删除」; the newest and the backups stay. */
+  const deleteChosen = async (ids: string[]) => {
+    const v2 = msg().saves;
+    const ok = await ui.confirm({ title: v2.deleteManyTitle(ids.length), text: v2.deleteManyText, confirm: v2.delete, danger: true });
+    if (!ok) return;
+    try {
+      const r = await api.deleteSnapshots(game.key, ids);
+      batchToast(v2.deletedMany(r.done), r);
+      setPicked(new Set());
+      await load();
+      if (trashOpen) await loadTrash();
+    } catch (e) {
+      ui.toast(errorText(e), "bad");
+    }
+  };
 
   const toggle = async (id: string) => {
     if (open === id) return setOpen(null);
@@ -397,8 +486,9 @@ export function Saves({
   // measured from it, else from the save this device synced last.
   const here = data.snapshots.find((s) => s.id === current) ?? (cloudOnly ? undefined : (syncedOf(data) ?? undefined));
   const currentHash = current ? here?.contentHash : undefined;
+  const isCurrentSave = (s: SnapshotSummary) => s.id === current || (!!currentHash && s.contentHash === currentHash);
   const row = ({ s }: Row) => {
-    const isCurrent = s.id === current || (!!currentHash && s.contentHash === currentHash);
+    const isCurrent = isCurrentSave(s);
     const isHead = s.head ?? s.id === data.headId;
     const mine = s.deviceId === overview.deviceId;
     const named = s.locked && !!s.comment;
@@ -432,10 +522,31 @@ export function Saves({
       </>
     );
     const title = `${dateTime(s.createdAt)} · ${triggerLabel(s.trigger)}`;
+    const on = selecting && picked.has(id);
     return (
-      <div key={id} className={`save${(isSide(s) && !isShared(s)) || incomplete ? " side" : ""}${open === s.id ? " open" : ""}`}>
+      <div key={id} className={`save${(isSide(s) && !isShared(s)) || incomplete ? " side" : ""}${open === s.id ? " open" : ""}${on ? " picked" : ""}`}>
         <div className="save-row">
-          {incomplete ? (
+          {selecting ? (
+            // While choosing, the row chooses (its files and actions stay where they are). Not a
+            // <button>: an incomplete save's "?" is inside it.
+            <div
+              className="save-main save-pick"
+              role="button"
+              tabIndex={0}
+              onClick={() => pick(id)}
+              onKeyDown={(e) => {
+                if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+                  e.preventDefault();
+                  pick(id);
+                }
+              }}
+              title={title}
+              aria-pressed={on}
+            >
+              <Tick on={on} />
+              {main}
+            </div>
+          ) : incomplete ? (
             // Its "?" can't be inside a button; its files are in "More".
             <div className="save-main" title={title}>
               {main}
@@ -577,14 +688,52 @@ export function Saves({
         />
       )}
       {unsent.map(unsentRow)}
-      {top.map(row)}
+      {data.snapshots.length > 1 && (
+        <div className="saves-bar">
+          <div className="saves-bar-end">
+            {view === "tree" && <Hint text={v.treeHint} />}
+            {!cloudOnly && (
+              <div className="seg">
+                <button className={selecting ? "on" : ""} onClick={() => (selecting ? stopSelecting() : setSelecting(true))} title={v.selectTitle} aria-pressed={selecting}>
+                  <Icon name="select" size={16} />
+                </button>
+              </div>
+            )}
+            <div className="seg">
+              <button className={view === "list" ? "on" : ""} onClick={() => showAs("list")} title={v.viewList} aria-pressed={view === "list"}>
+                <Icon name="list" size={16} />
+              </button>
+              <button className={view === "tree" ? "on" : ""} onClick={() => showAs("tree")} title={v.viewTree} aria-pressed={view === "tree"}>
+                <Icon name="git-branch" size={16} />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {tree ? (
+        <div className="save-tree">
+          {tree.rows.map((r) => (
+            <div key={r.s.id} className="tree-row">
+              <TreeCell
+                row={r}
+                lanes={tree.lanes}
+                kind={isCurrentSave(r.s) ? "current" : r.s.locked ? "kept" : isSide(r.s) ? "side" : "plain"}
+                forks={r.joins.length + (r.above ? 1 : 0)}
+              />
+              {row({ s: r.s })}
+            </div>
+          ))}
+        </div>
+      ) : (
+        top.map(row)
+      )}
       <div className="saves-foot">
-        {auto.length > 0 && (
+        {!tree && auto.length > 0 && (
           <button className="link" onClick={() => setAutoOpen(!autoOpen)} aria-expanded={autoOpen}>
             <Icon name={autoOpen ? "down" : "chevron"} size={14} /> {v.auto(auto.length)}
           </button>
         )}
-        {auto.length > 0 && <Hint text={v.autoHint} />}
+        {!tree && auto.length > 0 && <Hint text={v.autoHint} />}
         {!cloudOnly && (
           <span className="saves-more">
             <button className="link" onClick={importShared}>
@@ -597,7 +746,7 @@ export function Saves({
           </span>
         )}
       </div>
-      {autoOpen && auto.map(row)}
+      {!tree && autoOpen && auto.map(row)}
       {trashOpen &&
         (!trash ? (
           <span className="muted small">{v.reading}</span>
@@ -667,6 +816,23 @@ export function Saves({
         />
       )}
       {takeHere.dialog}
+      {selecting &&
+        (() => {
+          // The saves that can be chosen: every one in the tree; in the list, the ones shown.
+          const choosable = (tree ? data.snapshots : [...top, ...(autoOpen ? auto : [])].map((r) => r.s)).map((x) => x.id);
+          const ids = choosable.filter((id) => picked.has(id));
+          const allKept = ids.length > 0 && ids.every((id) => data.snapshots.find((x) => x.id === id)?.locked);
+          return (
+            <BulkBar count={ids.length} total={choosable.length} onAll={() => setPicked(new Set(choosable))} onNone={() => setPicked(new Set())} onClose={stopSelecting}>
+              <Button small icon="star" disabled={ids.length === 0} onClick={() => keepChosen(ids, !allKept)}>
+                {allKept ? v.unkeep : v.keep}
+              </Button>
+              <Button small kind="danger" icon="trash" disabled={ids.length === 0} onClick={() => deleteChosen(ids)}>
+                {v.delete}
+              </Button>
+            </BulkBar>
+          );
+        })()}
     </div>
   );
 }

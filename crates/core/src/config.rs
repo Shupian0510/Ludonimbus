@@ -362,6 +362,21 @@ pub struct GameEntry {
     /// a scan learned it later. The Games page sorts games by it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub installed_by: Option<String>,
+    /// The game on SteamGridDB the user took artwork from: the artwork
+    /// picker searches for it, and automatic artwork comes from it
+    /// ([`crate::autoart`]). Its name there is often English while the
+    /// game's own name, the one Steam shows, is the user's language.
+    /// `None`: found by the game's name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub art_game: Option<ArtGame>,
+}
+
+/// A game on SteamGridDB ([`GameEntry::art_game`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtGame {
+    pub id: u64,
+    pub name: String,
 }
 
 fn yes() -> bool {

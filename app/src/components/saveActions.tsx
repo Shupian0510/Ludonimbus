@@ -149,7 +149,7 @@ export function useSaveActions({
 
   /** The rows of a game's menu: its one-click action first (in bold), then the rest. */
   const menu = useCallback(
-    (game: GameView, check: StatusReport | undefined, opts: { cross?: () => void; page?: boolean } = {}): MenuItem[] => {
+    (game: GameView, check: StatusReport | undefined, opts: { cross?: () => void; page?: boolean; organize?: MenuItem[] } = {}): MenuItem[] => {
       const t = msg();
       const a = t.hub.actions;
       const one = cardAction(game, check);
@@ -166,6 +166,8 @@ export function useSaveActions({
       if (!idle) items.push({ label: a.backup, icon: "bookmark", disabled: game.running || check?.localFiles === 0, title: running, onClick: () => backup(game) });
       items.push({ label: a.openSaves, icon: "folder", onClick: () => openSaves(game) });
       if (opts.cross) items.push({ label: a.cross, icon: "transfer", onClick: opts.cross });
+      // Where the card sits in the library (收藏, 置顶, 选择): its own group, before 不再管理.
+      items.push(...(opts.organize ?? []));
       items.push({ label: a.stop, icon: "unlink", divider: true, onClick: () => void stopManaging(game) });
       return items;
     },

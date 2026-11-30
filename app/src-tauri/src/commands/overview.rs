@@ -111,6 +111,11 @@ pub struct GameView {
     /// The version of its game being played now ([`lastplayed::current`]):
     /// the library's card shows it, the game's page opens on it.
     current: bool,
+    /// The game on SteamGridDB the user took artwork from: what the artwork
+    /// picker searches for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    art_game: Option<config::ArtGame>,
 }
 
 #[derive(Serialize, TS)]
@@ -213,6 +218,7 @@ fn game_view(
         last_played,
         // Set over the game's versions once they are all known (`mark_current`).
         current: false,
+        art_game: g.art_game.clone(),
     }
 }
 

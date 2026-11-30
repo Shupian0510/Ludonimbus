@@ -512,18 +512,41 @@ fn push_art(key: &str) {
 }
 
 /// Use a SteamGridDB image as a game's artwork, the user's choice; in Steam
-/// too when `steam` (see `steamart`).
+/// too when `steam` (see `steamart`). `game`: the game on SteamGridDB it is
+/// of. Remembered, so the picker searches for it next time and the kinds the
+/// game still shows nothing of are picked from it (a game named in Chinese,
+/// found on SteamGridDB by its English name).
 #[tauri::command]
-pub async fn art_set_url(key: String, kind: String, url: String, steam: bool) -> CmdResult<steamart::Outcome> {
+pub async fn art_set_url(key: String, kind: String, url: String, steam: bool, game: Option<config::ArtGame>) -> CmdResult<steamart::Outcome> {
     blocking(move || {
         let file = sgdb::download(&url)?;
         let res = games::choose_art(&key, &kind, &file, Some(url), steam, &steamart::Live);
         let _ = std::fs::remove_file(&file);
         let outcome = res?;
         push_art(&key);
+        if let Some(game) = game {
+            remember_art_game(&key, game)?;
+        }
         Ok(outcome)
     })
     .await
+}
+
+/// Remember the game on SteamGridDB the user took artwork from; when it is
+/// another than before, look for the artwork the game still lacks there now.
+fn remember_art_game(key: &str, game: config::ArtGame) -> Result<()> {
+    let cfg = config::load()?;
+    if cfg.require_game(key)?.art_game.as_ref() == Some(&game) {
+        return Ok(());
+    }
+    games::update_game(key, |g| {
+        g.art_game = Some(game);
+        Ok(())
+    })?;
+    // Not tried with this game yet: due at once.
+    let _ = ludonimbus_core::state::update_game(key, |s| s.art_auto = None);
+    crate::autoart::kick();
+    Ok(())
 }
 
 /// Use a local image as a game's artwork; in Steam too when `steam`.

@@ -126,12 +126,14 @@ function snap(id: string, min: number, device: string, trigger: SnapshotSummary[
 }
 
 const snapshots: Record<string, SnapshotSummary[]> = {
+  // Branched (the branch tree): the handheld played on from the Water Temple backup, and later this PC
+  // went back to that backup for another route; the progress it replaced is kept beside the history.
   "zelda-oot-longshot": [
-    snap("01OOT5", 35, "DESKTOP-MAIN", "auto-exit", 1258291, 14, { installedVersion: "1.2.2" }),
-    snap("01OOT4", 60 * 26, "GPD-Win-Mini", "auto-exit", 1240000, 14),
-    snap("01OOT3", 60 * 50, "DESKTOP-MAIN", "manual", 1100000, 12, { comment: L("进入水之神殿前", "Before the Water Temple"), locked: true }),
-    snap("01OOT2", 60 * 75, "DESKTOP-MAIN", "pre-restore", 1090000, 12),
-    snap("01OOT1", 60 * 24 * 4, "DESKTOP-MAIN", "auto-exit", 800000, 10),
+    snap("01OOT5", 35, "DESKTOP-MAIN", "auto-exit", 1258291, 14, { installedVersion: "1.2.2", parent: "01OOT3" }),
+    snap("01OOT4", 60 * 26, "GPD-Win-Mini", "auto-exit", 1240000, 14, { parent: "01OOT3" }),
+    snap("01OOT3", 60 * 50, "DESKTOP-MAIN", "manual", 1100000, 12, { comment: L("进入水之神殿前", "Before the Water Temple"), locked: true, parent: "01OOT1" }),
+    snap("01OOT2", 60 * 75, "DESKTOP-MAIN", "pre-restore", 1090000, 12, { parent: "01OOT1" }),
+    snap("01OOT1", 60 * 24 * 4, "DESKTOP-MAIN", "auto-exit", 800000, 10, { parent: "01OOT0" }),
   ],
   "fe-fortunes-weave": [snap("01FE2", 60 * 3, "DESKTOP-MAIN", "auto-exit", 56422, 4, { gameVersion: "0.2.7" }), snap("01FE1", 60 * 30, "DESKTOP-MAIN", "auto-exit", 40100, 3)],
   "bloodborne-lantern": [snap("01BB2", 60 * 5, "GPD-Win-Mini", "auto-exit", 15309618, 16), snap("01BB1", 60 * 48, "DESKTOP-MAIN", "auto-exit", 15309618, 16)],
@@ -599,6 +601,16 @@ if (!mockScene || mockScene === "game-steam-settings") {
     steamGame("slay-the-spire", "Slay the Spire", "D:\\SteamLibrary\\steamapps\\common\\SlayTheSpire\\SlayTheSpire.exe"),
     steamGame("hades", "Hades", "D:\\SteamLibrary\\steamapps\\common\\Hades\\x64\\Hades.exe"),
   );
+}
+
+// The user's shelves (「收藏」「置顶」); not in the docs screenshots.
+if (!mockScene) {
+  const shelve = (key: string, tags: string[]) => {
+    const v = [...overview.games, ...(overview.cloudOnly ?? [])].find((g) => g.key === key);
+    if (v) v.shelves = tags;
+  };
+  shelve("zelda-oot-longshot", ["favorite", "pinned"]);
+  shelve("hades", ["favorite"]);
 }
 
 // Celeste's Steam version on this PC too, on one card with the Epic one: its
@@ -1400,6 +1412,22 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       }
       return delay(undefined);
     }
+    case "delete_snapshots": {
+      // As the cloud does: the newest and kept versions stay.
+      const list = snapshots[key] ?? [];
+      const ids = new Set(args.ids as string[]);
+      const newest = list.find((x) => !x.side)?.id;
+      const go = list.filter((x) => ids.has(x.id) && !x.locked && x.id !== newest);
+      snapshots[key] = list.filter((x) => !go.includes(x));
+      trash[key] = [...go.map((s) => ({ snapshot: s, deletedAt: new Date().toISOString(), deletedBy: "DESKTOP-MAIN" })), ...(trash[key] ?? [])];
+      const refused = ids.size - go.length;
+      return delay({ done: go.length, refused, reason: refused ? L("不能删除最新版本和保留的存档", "The latest version and kept saves can't be deleted") : null }, 500);
+    }
+    case "keep_snapshots": {
+      const ids = new Set(args.ids as string[]);
+      for (const s of snapshots[key] ?? []) if (ids.has(s.id)) s.locked = Boolean(args.kept);
+      return delay({ done: ids.size, refused: 0, reason: null }, 400);
+    }
     case "deleted_snapshots":
       return delay(trash[key] ?? []);
     case "restore_deleted_snapshot":
@@ -1928,6 +1956,16 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       const kinds = ["cover", "wide", "hero", "logo", "icon"] as const;
       return delay<ArtChoice[]>(kinds.map((k) => own[k] ?? { kind: k, by: g?.art[k] ? "auto" : null, at: null, device: "", source: null }), 120);
     }
+    case "set_shelf": {
+      const keys = new Set(args.keys as string[]);
+      const tag = args.tag as string;
+      for (const v of [...overview.games, ...(overview.cloudOnly ?? [])]) {
+        if (!keys.has(v.key)) continue;
+        const now = (v.shelves ?? []).filter((x) => x !== tag);
+        v.shelves = args.on ? [...now, tag] : now;
+      }
+      return delay(undefined, 350);
+    }
     case "art_set_url":
     case "art_set_file": {
       // No Steam plugin in the preview: Steam shows it after a restart.
@@ -1937,6 +1975,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       (mockArtChoices[args.key as string] ??= {})[kind] = { kind, by: "user", at: new Date().toISOString(), device: "DESKTOP-MAIN", source: url ?? "file" };
       const g = overview.games.find((x) => x.key === args.key);
       if (g && url) g.art[kind] = url;
+      if (g && args.game) g.artGame = args.game as GameView["artGame"];
       return delay<SteamArtOutcome>({ live: false, restart: !!args.steam, iconWaits: false }, 500);
     }
     case "art_auto": {

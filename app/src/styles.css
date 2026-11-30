@@ -1597,7 +1597,8 @@ textarea.input {
 .save-main {
   flex: 1;
   display: grid;
-  grid-template-columns: 120px minmax(150px, 2fr) minmax(110px, 1fr) 150px 64px;
+  /* Narrow windows (and the branch tree beside it) take from the platform and the comparison first. */
+  grid-template-columns: minmax(84px, 120px) minmax(130px, 2fr) minmax(96px, 1fr) minmax(0, 150px) 64px;
   align-items: center;
   gap: 12px;
   padding: 10px 14px;
