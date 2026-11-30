@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, errorText, SaveCandidate, SaveTitle } from "../api";
 import { bytes } from "../format";
 import { msg, useT } from "../i18n";
@@ -126,6 +126,22 @@ export function SaveFinder({
     else setTitles([]);
     return () => void (live = false);
   }, [game.name, game.exe, game.install]);
+
+  // The likely one is ticked once both lists are in, so finding the saves is
+  // one click when Ludonimbus is sure: Ludusavi's entry with saves here, else
+  // a likely folder with saves, else Ludusavi's entry found by name. The user
+  // can untick it; nothing is used before 「添加」.
+  const autoPicked = useRef(false);
+  useEffect(() => {
+    if (autoPicked.current || !titles || !suggestions || title !== null || picked.size > 0) return;
+    autoPicked.current = true;
+    const withFiles = titles.find((x) => x.likely && x.files > 0);
+    const folder = suggestions.find((c) => c.likely && c.files > 0);
+    const byName = titles.find((x) => x.likely);
+    if (withFiles) setTitle(withFiles.title);
+    else if (folder) setPicked(new Map([[folder.path, folder]]));
+    else if (byName) setTitle(byName.title);
+  }, [titles, suggestions, title, picked]);
 
   /** The game's entry in Ludusavi's database and folders exclude each other. */
   const pickTitle = (tt: string) => {
@@ -263,7 +279,11 @@ export function SaveFinder({
         ))}
         {suggestions && <SaveCandidates list={[...suggestions, ...extra]} isPicked={(p) => picked.has(p)} onToggle={toggle} />}
         {loading && <Spinner />}
-        {nothing && <p className="muted small">{f.none}</p>}
+        {nothing && (
+          <Alert tone="warn" hint={f.noneHint}>
+            {f.none}
+          </Alert>
+        )}
         {watching && (
           <Alert
             tone="info"

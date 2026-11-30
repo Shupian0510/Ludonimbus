@@ -1,14 +1,16 @@
-// Adding a game by hand (docs/ui-design.md): it starts with what the user
-// has. A PC game: its program or folder (an emulator's program goes on to
-// the emulator's games; a game file — an .nsp, a disc image — is
-// recognised and added as that game). An emulator game: pick the emulator,
-// then tick its games that have saves, each optionally with its game file
-// (so it can be started and added to Steam). Only saves: find them.
-import { useEffect, useMemo, useState } from "react";
+// Adding games by hand (docs/ui-design.md, 「添加游戏」): it starts with
+// what the user has. A PC game (「其他游戏」): its program or folder (an
+// emulator's program goes on to the emulator's games; a game file — an
+// .nsp, a disc image — is recognised and added as that game). An emulator
+// game (「模拟器游戏」): pick the emulator, then tick its games that have
+// saves, each optionally with its game file (so it can be started and
+// added to Steam). Only saves: find them.
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AdapterInfo, api, EmulatorHere, errorText, Found, Overview } from "../api";
 import { bytes } from "../format";
 import { msg, useT } from "../i18n";
 import { sceneIs } from "../scene";
+import { AddToSteam, type SteamCandidate } from "./AddToSteam";
 import { Stat } from "./kit";
 import { PlatformFolders } from "./PlatformFolders";
 import { FinderGame, SaveFinder } from "./SaveFinder";
@@ -31,46 +33,22 @@ const fileOf = (args: string) => args.match(/"([^"]+)"/)?.[1]?.split(/[\\/]/).po
 /** The game id at the end of an emulator game's scan id. */
 const idOf = (f: Found) => f.id.split(":").pop() ?? "";
 
-type Mode = { name: "start" } | { name: "pc" } | { name: "emu"; exe?: string; notice?: string } | { name: "saves" };
-
-export function Manual({ overview, onAdded, onChanged }: { overview: Overview; onAdded: (key: string) => void; onChanged: (keys: string[]) => void | Promise<void> }) {
-  const t = useT();
-  const a = t.addGame;
-  // Browser preview (docs screenshots): the emulator's steps.
-  const [mode, setMode] = useState<Mode>(() =>
-    sceneIs("add-game-emulator")
-      ? { name: "emu" }
-      : sceneIs("add-game-emulator-games")
-        ? { name: "emu", exe: "C:\\Users\\me\\Desktop\\Switch\\ryujinx\\Ryujinx.exe", notice: msg().addGame.emuNotice("Ryujinx") }
-        : sceneIs("add-game-file")
-          ? { name: "pc" }
-          : { name: "start" },
-  );
-  const back = () => setMode({ name: "start" });
-
-  if (mode.name === "pc") return <PcGame onBack={back} onAdded={onAdded} onEmulator={(exe, name) => setMode({ name: "emu", exe, notice: a.emuNotice(name) })} />;
-  if (mode.name === "emu") return <EmulatorGames overview={overview} startExe={mode.exe} notice={mode.notice} onBack={back} onAdded={onAdded} onChanged={onChanged} />;
-  if (mode.name === "saves") return <SavesOnly onBack={back} onAdded={onAdded} />;
-  const choice = (icon: string, title: string, text: string, m: Mode) => (
-    <button className="add-choice" onClick={() => setMode(m)}>
-      <span className="add-choice-icon">
-        <Icon name={icon} size={26} />
-      </span>
-      <b>{title}</b>
-      <span className="muted small">{text}</span>
-    </button>
-  );
-  return (
-    <div className="add-choices">
-      {choice("dev-desktop", a.choicePc, a.choicePcText, { name: "pc" })}
-      {choice("play", a.choiceEmu, a.choiceEmuText, { name: "emu" })}
-      {choice("file", a.choiceSaves, a.choiceSavesText, { name: "saves" })}
-    </div>
-  );
-}
-
-/** Adding the game's program, its folder, or (for an emulator game) its game file. */
-function PcGame({ onBack, onAdded, onEmulator }: { onBack: () => void; onAdded: (key: string) => void; onEmulator: (exe: string, name: string) => void }) {
+/**
+ * Adding the game's program, its folder, or (for an emulator game) its game
+ * file. `initial`: the picker to open at once (`file`: a program or game
+ * file, `folder`: the game's folder); nothing picked there goes back.
+ */
+export function PcGame({
+  onBack,
+  onAdded,
+  onEmulator,
+  initial,
+}: {
+  onBack: () => void;
+  onAdded: (key: string, name: string) => void;
+  onEmulator: (exe: string, name: string) => void;
+  initial?: "file" | "folder";
+}) {
   const ui = useUi();
   const t = useT();
   const a = t.addGame;
@@ -93,33 +71,51 @@ function PcGame({ onBack, onAdded, onEmulator }: { onBack: () => void; onAdded: 
     setGame({ name: adapter?.name ?? nameFromExe(exe), exe, install: install ?? exe.replace(/[\\/][^\\/]*$/, "") });
   };
 
-  const pick = async () => {
+  const pick = async (): Promise<boolean> => {
     const p = await api.pickGameFile(game?.exe ?? null, true);
-    if (!p) return;
-    if (isProgram(p)) return chooseExe(p);
+    if (!p) return false;
+    if (isProgram(p)) {
+      await chooseExe(p);
+      return true;
+    }
     // A game file: the emulator here that plays it, and which game it is.
     try {
       const f = await api.gameFile(p);
       if (f) setFile(f);
       else ui.toast(msg().addGame.fileUnknown(p.split(/[\\/]/).pop() ?? p), "warn");
+      return !!f;
     } catch (e) {
       ui.toast(errorText(e), "bad");
+      return false;
     }
   };
 
-  const pickFolder = async () => {
+  const pickFolder = async (): Promise<boolean> => {
     const dir = await api.pickFolder(msg().addGame.pickGameFolder);
-    if (!dir) return;
+    if (!dir) return false;
     const exe = await api.exeInFolder(dir).catch(() => null);
-    if (exe) return chooseExe(exe, dir);
+    if (exe) {
+      await chooseExe(exe, dir);
+      return true;
+    }
     setRule(null);
     setGame({ name: dir.split(/[\\/]/).filter(Boolean).pop() ?? "", exe: null, install: dir });
+    return true;
   };
+
+  // Came here from a button that picks: its picker at once, back when nothing was picked.
+  const opened = useRef(false);
+  useEffect(() => {
+    if (!initial || opened.current || sceneIs("add-game-file")) return;
+    opened.current = true;
+    void (initial === "file" ? pick() : pickFolder()).then((ok) => !ok && onBack());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initial]);
 
   const add = async (n: string, saves: string[], title: string | null) => {
     const key = await api.addCustom(n, game?.exe ?? null, saves, title);
     ui.toast(msg().addGame.added(n));
-    onAdded(key);
+    onAdded(key, n);
   };
 
   if (file) {
@@ -158,7 +154,7 @@ function PcGame({ onBack, onAdded, onEmulator }: { onBack: () => void; onAdded: 
               try {
                 const key = await api.addFound(file);
                 ui.toast(msg().addGame.added(file.name));
-                onAdded(key);
+                onAdded(key, file.name);
               } catch (e) {
                 ui.toast(errorText(e), "bad");
               }
@@ -219,7 +215,7 @@ function PcGame({ onBack, onAdded, onEmulator }: { onBack: () => void; onAdded: 
 }
 
 /** No program: find the saves, name the game. */
-function SavesOnly({ onBack, onAdded }: { onBack: () => void; onAdded: (key: string) => void }) {
+export function SavesOnly({ onBack, onAdded }: { onBack: () => void; onAdded: (key: string, name: string) => void }) {
   const ui = useUi();
   return (
     <SaveFinder
@@ -228,7 +224,7 @@ function SavesOnly({ onBack, onAdded }: { onBack: () => void; onAdded: (key: str
       onDone={async (c) => {
         const key = await api.addCustom(c.name, null, c.saves, c.ludusaviTitle);
         ui.toast(msg().addGame.added(c.name));
-        onAdded(key);
+        onAdded(key, c.name);
       }}
     />
   );
@@ -241,11 +237,13 @@ function EmuTile({ e }: { e: { name: string; logo?: string | null } }) {
 }
 
 /**
- * Step 1: the emulator (the ones here, with their own icons; "浏览…" for a
- * portable one). Step 2: its games with saves, ticked to add; each may get
- * its game file. Quietly beside: the whole emulator as one entry.
+ * 「添加游戏 → 模拟器游戏」. Step 1: the emulator (the ones here, with their
+ * own icons; "浏览…" for a portable one). Step 2: its games with saves,
+ * ticked to add; each may get its game file, and the ones with one can go
+ * into Steam as they are added. Quietly beside: the whole emulator as one
+ * entry.
  */
-function EmulatorGames({
+export function EmulatorGames({
   overview,
   startExe,
   notice,
@@ -256,8 +254,10 @@ function EmulatorGames({
   overview: Overview;
   startExe?: string;
   notice?: string;
-  onBack: () => void;
-  onAdded: (key: string) => void;
+  /** Back to where the emulator was picked from (none: this is the start). */
+  onBack?: () => void;
+  /** One game added: its setup. */
+  onAdded: (key: string, name: string) => void;
   onChanged: (keys: string[]) => void | Promise<void>;
 }) {
   const ui = useUi();
@@ -268,6 +268,8 @@ function EmulatorGames({
   const [games, setGames] = useState<Found[] | null>(null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [added, setAdded] = useState<Record<string, string>>({});
+  const [alsoSteam, setAlsoSteam] = useState(true);
+  const [toSteam, setToSteam] = useState<SteamCandidate[] | null>(null);
 
   useEffect(() => {
     api.emulatorsHere().then(
@@ -343,10 +345,13 @@ function EmulatorGames({
     setAdded((x) => ({ ...x, ...done }));
     setPicked(new Set());
     if (failed.length) ui.toast(failed.join("\n"), "bad");
-    if (keys.length === 1 && todo.length === 1) return onAdded(keys[0]);
+    if (keys.length === 1 && todo.length === 1) return onAdded(keys[0], todo[0].name);
     if (keys.length) {
       ui.toast(msg().addGame.addedMany(keys.length));
       await onChanged(keys);
+      // The ones with a game file can be started from Steam: into Steam now, when asked.
+      const startable = todo.filter((f) => done[f.id] && fileOf(f.args)).map((f) => ({ key: done[f.id], name: f.name }));
+      if (alsoSteam && startable.length) setToSteam(startable);
     }
   };
 
@@ -355,19 +360,40 @@ function EmulatorGames({
     try {
       const key = await api.addCustom(emu.name, emu.exe, [], null);
       ui.toast(msg().addGame.added(emu.name));
-      onAdded(key);
+      onAdded(key, emu.name);
     } catch (e) {
       ui.toast(errorText(e), "bad");
     }
   };
 
+  if (toSteam) {
+    return (
+      <div className="add-list">
+        <button className="link" onClick={() => setToSteam(null)}>
+          {t.saveFinder.backToList}
+        </button>
+        <h3>{t.addToSteam.add}</h3>
+        <AddToSteam
+          games={toSteam}
+          onCancel={() => setToSteam(null)}
+          onDone={(keys) => {
+            setToSteam(null);
+            void onChanged(keys);
+          }}
+        />
+      </div>
+    );
+  }
+
   // Step 1: which emulator.
   if (!emu) {
     return (
       <div className="add-list">
-        <button className="link" onClick={onBack}>
-          {a.back}
-        </button>
+        {onBack && (
+          <button className="link" onClick={onBack}>
+            {a.back}
+          </button>
+        )}
         <div className="row space">
           <h4>{a.emuPick}</h4>
           <Button small icon="folder" onClick={browse}>
@@ -499,6 +525,13 @@ function EmulatorGames({
           </span>
         )}
         <span className="grow" />
+        {picked.size > 1 && rows.some((f) => picked.has(f.id) && fileOf(f.args)) && (
+          <label className="check-line pf-also">
+            <input type="checkbox" checked={alsoSteam} onChange={(e) => setAlsoSteam(e.target.checked)} />
+            {a.alsoSteam}
+            <Hint text={a.emuAlsoSteamHint} />
+          </label>
+        )}
         <Button kind="primary" icon="plus" onClick={addPicked} disabled={picked.size === 0} busyText={a.adding}>
           {a.addN(picked.size)}
         </Button>

@@ -193,6 +193,9 @@ export const games: typeof Zh.games = {
   steamOffTitle: "Its Steam shortcut is switched off; turn it on under the game's Settings",
   steamFix: "Needs a fix",
   steamFixTitle: "Its Steam shortcut needs a fix; open the game's Settings",
+  savesUnknown: "Saves unknown",
+  savesUnknownTitle: "Where this game keeps its saves isn't known yet: open it and find them in its Settings tab",
+  kinds: { platform: "Platforms", emulator: "Emulators", other: "Other" },
   emptyTitle: "No games handed to Ludonimbus yet",
   emptyText: "In Add game, choose the games whose saves Ludonimbus manages: the ones Steam, Xbox, Epic and other platforms installed, games in emulators, or any you pick.",
 };
@@ -812,6 +815,8 @@ export const art: typeof Zh.art = {
   restartHint: "With Ludonimbus's Steam plugin it shows right away (Settings → Show cloud save status in Steam).",
   iconWaits: "The shortcut's icon can't change while Steam is open",
   iconWaitsHint: "Change it again with Steam closed, or install Ludonimbus's Steam plugin.",
+  toSteamNow: "Putting it into Steam…",
+  steamFailed: (e) => `Couldn't put it into Steam: ${e}`,
 };
 
 export const addToSteam: typeof Zh.addToSteam = {
@@ -859,7 +864,9 @@ export const saveFinder: typeof Zh.saveFinder = {
   noFilesYet: "no saves yet",
   searchPlaceholder: "Look up another name in Ludusavi's database",
   watch: "Play and find",
-  none: "No likely locations found. Play and find, or choose the folder yourself.",
+  none: "No save location found for this game",
+  noneHint:
+    'Ways to find it: press "Play and find", save once in the game and quit, and Ludonimbus lists the folders written to meanwhile; or choose the save folder yourself; or look it up on PCGamingWiki; or search Ludusavi\'s database below by another name (its English name, say).',
   searched: "search result",
   chosen: "chosen by you",
   pcgw: "Save locations on PCGamingWiki",
@@ -1225,8 +1232,9 @@ export const game: typeof Zh.game = {
 };
 
 export const addGame: typeof Zh.addGame = {
-  tabPlatforms: "Game platforms",
-  tabScan: "Scan folders",
+  tabPlatforms: "Platform games",
+  tabEmulators: "Emulator games",
+  tabOthers: "Other games",
   platformsIntro: "The games Steam, Xbox, Epic, GOG, EA, Ubisoft, Rockstar, Amazon and Battle.net installed on this PC: tick the ones whose saves Ludonimbus should manage, or add them all at once; as you add them, choose Back up or Sync for Steam games, and whether to add the others to Steam too. The games added show up on the Games page. A platform that wasn't found can be scanned for, or you choose the folder it installs games to.",
   platformMissing: (name) => `${name} wasn't found`,
   platformMissingHint:
@@ -1262,8 +1270,14 @@ export const addGame: typeof Zh.addGame = {
   findingSaves: "Looking for saves…",
   noMatch: "No game matches",
   notInstalled: "not installed",
-  toPlatforms: "Games installed by a platform are under Game platforms",
-  tabManual: "Add manually",
+  toPlatforms: "Games installed by a platform are under Platform games",
+  toEmulators: (n) => `${n} games in emulators have saves: under Emulator games`,
+  emulatorsIntro:
+    "Games in emulators (Switch, Wii U, GameCube, PS2…): choose the emulator, then tick its games that have saves, each its own entry, restored on its own and across platforms. Give a game its game file (.nsp, .iso…) and it starts from Ludonimbus or Steam, and syncs by itself when started from Steam.",
+  othersIntro:
+    "Games no game platform installed and no emulator runs: recomps and ports, PC games of their own, games Ludusavi found saves for on this PC. You can also choose a game's program or folder, add saves alone, or scan the folder you keep games in.",
+  handHint:
+    "Choose the game's program (.exe) or an emulator's game file (.nsp, .iso…), or the folder the game is in: once Ludonimbus knows the game, it helps find the saves. No program: choose Only saves. A folder full of games can be scanned at once.",
   back: "← Back",
   added: (name) => `Added ${name}`,
   source: {
@@ -1308,7 +1322,6 @@ export const addGame: typeof Zh.addGame = {
   steamCloudFolder: "Its saves are all in Steam Cloud's folder",
   pickSaves: "Find the saves…",
   view: "View",
-  scanIntro: "Games no game platform installed: non-Steam games in Steam, emulators and their games, recomps, and games Ludusavi found saves for on this PC. For games kept elsewhere, scan their folder.",
   scanFolder: "Scan folder…",
   notInSteamOne: (name) => `${name} isn't in Steam yet. `,
   notInSteamMany: (n) => `The ${n} games you just added aren't in Steam yet. `,
@@ -1316,7 +1329,7 @@ export const addGame: typeof Zh.addGame = {
   scanning: "Ludusavi is looking for the saves of every game on this PC; this takes about half a minute…",
   scanFailed: (e) => `Ludusavi scan failed: ${e}`,
   noneTitle: "No games found",
-  noneText: "Scan the folder where you keep games, or use \"Add manually\".",
+  noneText: "Use the buttons above to choose a game's program or folder, or scan the folder you keep games in.",
   filter: "Filter by name",
   groupReady: (n) => `Ready to add (${n})`,
   selectNone: "Select none",
@@ -1334,16 +1347,9 @@ export const addGame: typeof Zh.addGame = {
   selected: (n) => `${n} ${plural(n, "game", "games")} selected`,
   adding: "Adding…",
   addToLudonimbus: "Add to the save library",
-  manualIntro:
-    "Choose the game's program or folder, then find its saves: Ludonimbus suggests locations from the game's engine, Steam and Ludusavi's database, and you confirm them. The program also tells Ludonimbus when the game is running, and lets you add it to Steam later. For emulators, choose the emulator's program and the built-in rules apply.",
   pickGameFolder: "Choose game folder…",
   recognizedAs: (label) => `Recognized as ${label}. Its built-in save rule is used, so you don't need to find the saves.`,
-  choicePc: "PC game",
-  choicePcText: "Choose its program or folder",
-  choiceEmu: "Emulator game",
-  choiceEmuText: "Switch, Wii U, GameCube, PS2… one game at a time",
-  choiceSaves: "Only saves",
-  choiceSavesText: "No program: find the saves",
+  choiceSaves: "Only saves…",
   pickProgramOrFile: "Choose a program or game file…",
   pickProgramHint: "The game's program (.exe), or an emulator's game file (.nsp, .xci, .wua, .rpx, .iso, .rvz…): the emulator and the game are recognised.",
   emuNotice: (name) => `This is ${name}: tick the games to add below`,
@@ -1365,6 +1371,29 @@ export const addGame: typeof Zh.addGame = {
   notEmulator: "This isn't an emulator Ludonimbus knows",
   groupAddedShort: "Added",
   addN: (n) => (n > 0 ? `Add ${n}` : "Add"),
+  libraryDir: "Where it installs games (read from its own records and settings)",
+  emuAlsoSteamHint: "The games with a game file go into Steam right after: they sync by themselves when started from Steam.",
+  setup: {
+    added: "Added",
+    saves: "Saves",
+    byRule: (name) => `Built-in rule: ${name}`,
+    byLudusavi: (title) => `Ludusavi's database: ${title}`,
+    byYou: "The save location you chose",
+    noSavesYet: "No saves here yet: they appear once you play",
+    savesUnknown: "Where its saves are isn't known yet",
+    savesUnknownHint: "Open the game and find its saves in its Settings tab: Ludonimbus suggests places from the game's engine, Steam and Ludusavi's database, or you play and find.",
+    steamOwn: "One of Steam's own games: choose Don't back up, Back up or Sync on the Games page",
+    inSteam: "In Steam: syncs by itself when started from Steam",
+    steamWhy: "Started from Steam, its saves sync by themselves",
+    noProgram: "No program, so it can't go into Steam",
+    cover: "Cover",
+    coverDone: "Picked",
+    coverLooking: "None yet: it's being looked for in the background",
+    coverChange: "Change…",
+    coverPick: "Choose…",
+    more: "Add another",
+    done: "Done",
+  },
 };
 
 export const onboarding: typeof Zh.onboarding = {

@@ -8,9 +8,10 @@ use ludonimbus_core::savefind::{self, Candidate, TitleMatch};
 use ludonimbus_core::steamgriddb::{self as sgdb, SgdbGame, SgdbImage};
 use ludonimbus_core::{artsync, autoart, config, games, logos, steam, steamart, steamlibcache, stores, util, xbox};
 use serde::Serialize;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use tauri::{AppHandle, Emitter};
 use ts_rs::TS;
 
 // ---------------------------------------------------------------------------
@@ -73,6 +74,35 @@ pub struct PlatformView {
     client: Option<String>,
     /// Folders chosen for it ([`config::AppConfig::platform_dirs`]).
     dirs: Vec<String>,
+    /// Folders its own records and settings install games to (Epic's
+    /// default folder and the folders of the games it installed, the Xbox
+    /// app's `XboxGames`…): found by themselves, nothing to choose.
+    libraries: Vec<String>,
+}
+
+/// The folders `platform` installs games to, from its own records
+/// (`records`: [`discover::platform_records`]) and settings, but none of
+/// `chosen`.
+fn platform_libraries(platform: &str, records: &[Found], chosen: &[PathBuf]) -> Vec<String> {
+    let found: Vec<PathBuf> = match platform {
+        "steam" => Vec::new(),
+        "epic" => discover::epic_libraries(),
+        "xbox" => discover::xbox_roots(),
+        _ => records
+            .iter()
+            .filter(|f| f.platform.as_deref() == Some(platform))
+            .filter_map(|f| f.install.as_deref().and_then(|i| Path::new(i).parent()).map(Path::to_path_buf))
+            .collect(),
+    };
+    let mut out: Vec<String> = Vec::new();
+    for d in found {
+        let s = d.display().to_string();
+        let known = |x: &str| util::same_path(x, &s);
+        if d.is_dir() && !out.iter().any(|o| known(o)) && !chosen.iter().any(|c| known(&c.to_string_lossy())) {
+            out.push(s);
+        }
+    }
+    out
 }
 
 /// `platform`'s program: in a folder chosen for it, else where it registered.
@@ -85,12 +115,14 @@ fn platform_client(platform: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
 pub async fn platforms() -> CmdResult<Vec<PlatformView>> {
     blocking(|| {
         let cfg = config::load()?;
+        let records = discover::platform_records();
         Ok(stores::PLATFORMS
             .iter()
             .map(|p| {
                 let dirs = cfg.platform_dirs.get(*p).cloned().unwrap_or_default();
                 let client = platform_client(p, &dirs);
                 PlatformView {
+                    libraries: platform_libraries(p, &records, &dirs),
                     key: p.to_string(),
                     name: stores::name(p).to_string(),
                     logo: client.as_deref().and_then(logos::of_exe).and_then(|f| crate::art::logo_url(&f)),
@@ -273,16 +305,29 @@ pub async fn scan_quick() -> CmdResult<Vec<Found>> {
     .await
 }
 
+/// At start: which platform installed the games that don't say yet (added
+/// by hand, or before Ludonimbus kept it), from the platforms' own records
+/// (no folders are scanned). Whether any was learned.
+pub fn learn_platforms() -> bool {
+    let Ok(cfg) = config::load() else { return false };
+    if cfg.games.iter().all(|g| g.installed_by.is_some() || g.store.is_some() || g.exe.is_none()) {
+        return false;
+    }
+    let mut found = discover::platform_records();
+    discover::mark_added(&cfg, &mut found);
+    learn_installed_by(&found)
+}
+
 /// Games added before Ludonimbus kept which platform installed them: the
-/// scan knows (`added_key`), so it is kept now.
-fn learn_installed_by(found: &[Found]) {
+/// scan knows (`added_key`), so it is kept now. Whether any was.
+fn learn_installed_by(found: &[Found]) -> bool {
     let learned: HashMap<&str, String> = found.iter().filter_map(|f| Some((f.added_key.as_deref()?, games::installed_by(f)?))).collect();
     if learned.is_empty() {
-        return;
+        return false;
     }
     let missing = config::load().map(|c| c.games.iter().any(|g| g.installed_by.is_none() && learned.contains_key(g.key.as_str()))).unwrap_or(false);
     if !missing {
-        return;
+        return false;
     }
     let done = config::update(|c| {
         for g in c.games.iter_mut().filter(|g| g.installed_by.is_none()) {
@@ -292,8 +337,12 @@ fn learn_installed_by(found: &[Found]) {
         }
         Ok(())
     });
-    if let Err(e) = done {
-        ludonimbus_core::logger::log("scan", format!("couldn't keep which platform installed the games: {e:#}"));
+    match done {
+        Ok(_) => true,
+        Err(e) => {
+            ludonimbus_core::logger::log("scan", format!("couldn't keep which platform installed the games: {e:#}"));
+            false
+        }
     }
 }
 
@@ -485,7 +534,7 @@ fn key() -> Result<String> {
 
 #[tauri::command]
 pub async fn sgdb_search(term: String) -> CmdResult<Vec<SgdbGame>> {
-    blocking(move || sgdb::search(&key()?, &term)).await
+    blocking(move || sgdb::search_loose(&key()?, &term)).await
 }
 
 #[tauri::command]
@@ -516,20 +565,64 @@ fn push_art(key: &str) {
 /// of. Remembered, so the picker searches for it next time and the kinds the
 /// game still shows nothing of are picked from it (a game named in Chinese,
 /// found on SteamGridDB by its English name).
+///
+/// Returns at once, with Ludonimbus showing the image: it goes into Steam
+/// in the background ([`to_steam_later`]), and `art-steam` says how Steam
+/// took it.
 #[tauri::command]
-pub async fn art_set_url(key: String, kind: String, url: String, steam: bool, game: Option<config::ArtGame>) -> CmdResult<steamart::Outcome> {
+pub async fn art_set_url(app: AppHandle, key: String, kind: String, url: String, steam: bool, game: Option<config::ArtGame>) -> CmdResult<steamart::Outcome> {
     blocking(move || {
         let file = sgdb::download(&url)?;
-        let res = games::choose_art(&key, &kind, &file, Some(url), steam, &steamart::Live);
+        let res = games::choose_art_here(&key, &kind, &file, Some(url));
         let _ = std::fs::remove_file(&file);
-        let outcome = res?;
+        res?;
         push_art(&key);
         if let Some(game) = game {
             remember_art_game(&key, game)?;
         }
-        Ok(outcome)
+        if steam {
+            to_steam_later(app, key, kind);
+        }
+        Ok(steamart::Outcome::default())
     })
     .await
+}
+
+/// The newest artwork choice of each game's kind, numbered: only the newest
+/// goes into Steam.
+static ART_NEWEST: Mutex<BTreeMap<(String, String), u64>> = Mutex::new(BTreeMap::new());
+/// Artwork goes into Steam one image at a time.
+static ART_TO_STEAM: Mutex<()> = Mutex::new(());
+
+/// Put the artwork just chosen into Steam in the background: Steam may
+/// wait for its plugin before its files are written (see `steamart::Live`),
+/// and Ludonimbus already shows the image. One at a time, and of several
+/// choices made meanwhile only the newest. Emits `art-steam`
+/// (`{ key, kind, outcome }` or `{ key, kind, error }`) when done.
+fn to_steam_later(app: AppHandle, key: String, kind: String) {
+    let at = (key.clone(), kind.clone());
+    let n = {
+        let mut newest = ART_NEWEST.lock().unwrap_or_else(|e| e.into_inner());
+        let n = newest.entry(at.clone()).or_insert(0);
+        *n += 1;
+        *n
+    };
+    std::thread::spawn(move || {
+        let _one = ART_TO_STEAM.lock().unwrap_or_else(|e| e.into_inner());
+        if ART_NEWEST.lock().unwrap_or_else(|e| e.into_inner()).get(&at) != Some(&n) {
+            // A newer choice goes in instead.
+            return;
+        }
+        let Some(stored) = ludonimbus_core::localart::file(&key, &kind) else { return };
+        let event = match games::choose_art_in_steam(&key, &kind, &stored, &steamart::Live) {
+            Ok(outcome) => serde_json::json!({ "key": key, "kind": kind, "outcome": outcome }),
+            Err(e) => {
+                ludonimbus_core::logger::log("steamart", format!("{key}: the {kind} didn't go into Steam: {e:#}"));
+                serde_json::json!({ "key": key, "kind": kind, "error": format!("{e:#}") })
+            }
+        };
+        let _ = app.emit("art-steam", event);
+    });
 }
 
 /// Remember the game on SteamGridDB the user took artwork from; when it is
@@ -550,12 +643,16 @@ fn remember_art_game(key: &str, game: config::ArtGame) -> Result<()> {
 }
 
 /// Use a local image as a game's artwork; in Steam too when `steam`.
+/// Like [`art_set_url`], Steam takes it in the background.
 #[tauri::command]
-pub async fn art_set_file(key: String, kind: String, path: String, steam: bool) -> CmdResult<steamart::Outcome> {
+pub async fn art_set_file(app: AppHandle, key: String, kind: String, path: String, steam: bool) -> CmdResult<steamart::Outcome> {
     blocking(move || {
-        let outcome = games::choose_art(&key, &kind, Path::new(&path), Some("file".into()), steam, &steamart::Live)?;
+        games::choose_art_here(&key, &kind, Path::new(&path), Some("file".into()))?;
         push_art(&key);
-        Ok(outcome)
+        if steam {
+            to_steam_later(app, key, kind);
+        }
+        Ok(steamart::Outcome::default())
     })
     .await
 }

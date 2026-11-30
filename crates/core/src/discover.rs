@@ -92,6 +92,12 @@ pub struct Found {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub icon: Option<String>,
+    /// Where its platform keeps the saves it syncs (the Epic Games
+    /// Launcher's cloud save folder), as save patterns: used when no rule
+    /// and no Ludusavi title know the game ([`quick`]).
+    #[serde(skip)]
+    #[ts(skip)]
+    pub store_saves: Vec<String>,
 }
 
 /// Lowercase letters and digits (any script) only: "Hollow Knight™" →
@@ -167,6 +173,7 @@ pub fn quick(cfg: &AppConfig) -> Vec<Found> {
     push_new_emulator_games(&mut out, emulator_games(&programs, true));
     attach_ludusavi_titles(&mut out);
     xbox_containers(&mut out);
+    store_saves(&mut out);
     mark_added(cfg, &mut out);
     out
 }
@@ -175,7 +182,7 @@ pub fn quick(cfg: &AppConfig) -> Vec<Found> {
 /// manifests, GOG's registry keys, the Xbox app's folders, and what the
 /// other launchers registered with Windows (Heroic's on Linux).
 pub fn platform_records() -> Vec<Found> {
-    let mut out = epic_games(&epic_manifest_dir());
+    let mut out = epic_installed();
     out.extend(gog_games());
     out.extend(xbox_games());
     out.extend(stores::installed_games());
@@ -196,6 +203,54 @@ fn xbox_containers(list: &mut [Found]) {
         }
         f.saves = vec![pattern];
     }
+}
+
+/// Games no rule and no Ludusavi title know whose platform says where it
+/// keeps their saves (Epic's cloud save folder): those, with the files there now.
+fn store_saves(list: &mut [Found]) {
+    for f in list.iter_mut().filter(|f| f.adapter.is_none() && f.ludusavi_title.is_none() && f.saves.is_empty() && !f.store_saves.is_empty()) {
+        f.saves = std::mem::take(&mut f.store_saves);
+        let probe = GameEntry {
+            key: "scan".into(),
+            name: f.name.clone(),
+            saves: f.saves.clone(),
+            install: f.install.as_deref().map(PathBuf::from),
+            ..Default::default()
+        };
+        if let Ok((files, _)) = snapshot::scan(&probe) {
+            f.save_files = files.len();
+            f.save_bytes = files.iter().map(|x| x.size).sum();
+            f.save_sample = files.iter().take(5).map(|x| x.abs.to_string_lossy().into_owned()).collect();
+        }
+    }
+}
+
+/// Epic's cloud save folder of a game (`CloudSaveFolder` in its catalog
+/// entry: `{AppData}/Remedy/AlanWake2/{EpicID}/`) as a save pattern: Epic's
+/// `{AppData}` is the local AppData folder, `{UserDir}` Documents,
+/// `{EpicID}` the account's id (any). `None` for a folder it can't say.
+pub fn epic_save_pattern(folder: &str) -> Option<String> {
+    let mut out = String::new();
+    let mut rest = folder.trim().replace('\\', "/");
+    while let Some(start) = rest.find('{') {
+        let end = rest[start..].find('}').map(|e| start + e)?;
+        let token = rest[start + 1..end].to_ascii_lowercase();
+        out.push_str(&rest[..start]);
+        out.push_str(match token.as_str() {
+            "appdata" => "{localappdata}",
+            "userdir" => "{documents}",
+            "userprofile" => "{home}",
+            "usersavedgames" => "{home}/Saved Games",
+            "installdir" => "{install}",
+            "epicid" => "*",
+            _ => return None,
+        });
+        rest = rest[end + 1..].to_string();
+    }
+    out.push_str(&rest);
+    let out = out.trim_end_matches('/').to_string();
+    // A folder of its own, not a whole root.
+    (out.matches('/').count() >= 1 && out.starts_with('{')).then(|| format!("{out}/**"))
 }
 
 /// Add emulator games that no result (e.g. a Steam shortcut that starts the
@@ -434,6 +489,107 @@ fn steam_shortcuts(cfg: &AppConfig) -> Vec<Found> {
 fn epic_manifest_dir() -> PathBuf {
     let base = std::env::var_os("PROGRAMDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"));
     base.join("Epic").join("EpicGamesLauncher").join("Data").join("Manifests")
+}
+
+/// Where the Epic Games Launcher installed for one user (since 2025, in
+/// `%LOCALAPPDATA%\Epic Games\Launcher`) keeps its records:
+/// `%LOCALAPPDATA%\com.epicgames.eglv2`.
+fn epic_v2_dir() -> Option<PathBuf> {
+    dirs::data_local_dir().map(|d| d.join("com.epicgames.eglv2"))
+}
+
+/// The games the Epic Games Launcher installed, from the records of both
+/// launchers (the one installed per user since 2025 and the older one),
+/// one per app name.
+pub fn epic_installed() -> Vec<Found> {
+    let mut out = epic_v2_dir().map(|d| epic_v2_games(&d)).unwrap_or_default();
+    for f in epic_games(&epic_manifest_dir()) {
+        let same_exe = |o: &Found| matches!((&o.exe, &f.exe), (Some(a), Some(b)) if util::same_path(a, b));
+        if !out.iter().any(|o| o.id == f.id || same_exe(o)) {
+            out.push(f);
+        }
+    }
+    out
+}
+
+/// The folders the Epic Games Launcher installs games to: the one its
+/// settings name for new games, and those of the games it installed.
+pub fn epic_libraries() -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    let mut push = |p: PathBuf| {
+        if p.is_dir() && !out.iter().any(|o| util::same_path(&o.to_string_lossy(), &p.to_string_lossy())) {
+            out.push(p);
+        }
+    };
+    for f in epic_installed() {
+        if let Some(parent) = f.install.as_deref().and_then(|i| Path::new(i).parent()) {
+            push(parent.to_path_buf());
+        }
+    }
+    if let Some(d) = epic_v2_dir().and_then(|d| epic_v2_default_dir(&std::fs::read_to_string(d.join("settings").join("app-settings.json")).ok()?)) {
+        push(d);
+    }
+    out
+}
+
+/// The folder new games go to, from the launcher's `settings\app-settings.json`.
+pub fn epic_v2_default_dir(settings: &str) -> Option<PathBuf> {
+    let v: serde_json::Value = serde_json::from_str(settings).ok()?;
+    v["defaultInstallDir"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(PathBuf::from)
+}
+
+/// Games the Epic Games Launcher installed for one user (`dir`: its
+/// records, [`epic_v2_dir`]): `installations.jsonl` and the names its
+/// catalog cache keeps.
+pub fn epic_v2_games(dir: &Path) -> Vec<Found> {
+    let Ok(installs) = std::fs::read_to_string(dir.join("installations.jsonl")) else { return Vec::new() };
+    let catalog = std::fs::read_to_string(dir.join("cache").join("prod").join("catalog-cache.json")).unwrap_or_default();
+    epic_v2_parse(&installs, &catalog).into_iter().filter(|f| f.exe.as_deref().is_some_and(|e| Path::new(e).is_file())).collect()
+}
+
+/// [`epic_v2_games`] over the files' text, before checking the programs are
+/// there. `installations.jsonl` is a journal: a header line, then one line
+/// each time an installation changed, the last line of an installation
+/// being what it is now. Engines (`namespace: ue`), Fab plugins and add-ons
+/// (`parentInstallationId`) are left out, and so is a game whose first
+/// download hasn't finished (no `version` yet; an update keeps the one
+/// installed). Names come from the catalog cache (`items.<itemId>.item.title`),
+/// else the game's folder.
+pub fn epic_v2_parse(installs: &str, catalog: &str) -> Vec<Found> {
+    let mut latest: Vec<(String, serde_json::Value)> = Vec::new();
+    for line in installs.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { continue };
+        let Some(id) = v["installationId"].as_str().map(str::to_string) else { continue };
+        latest.retain(|(i, _)| *i != id);
+        latest.push((id, v));
+    }
+    let catalog: serde_json::Value = serde_json::from_str(catalog).unwrap_or_default();
+    let mut out: Vec<Found> = Vec::new();
+    for (_, v) in latest {
+        let text = |k: &str| v[k].as_str().map(str::trim).unwrap_or("").to_string();
+        let (dir, launch, app) = (text("dir"), text("launchExecutable"), text("artifactId"));
+        let installed = v["version"].as_str().is_some_and(|s| !s.is_empty()) || (v["complete"].as_bool() == Some(true) && v["pendingVersion"].is_null());
+        let addon = v["parentInstallationId"].as_str().is_some_and(|s| !s.is_empty()) || v["isFab"].as_bool() == Some(true);
+        if dir.is_empty() || launch.is_empty() || app.is_empty() || !installed || addon || text("namespace") == "ue" {
+            continue;
+        }
+        let folder = Path::new(&util::native_sep(&dir)).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let item = &catalog["items"][text("itemId")]["item"];
+        let title = item["title"].as_str().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string);
+        let name = clean_store_name(&title.unwrap_or(folder));
+        if name.is_empty() || out.iter().any(|o| o.id == format!("epic:{app}")) {
+            continue;
+        }
+        let exe = Path::new(&util::native_sep(&dir)).join(util::native_sep(&launch));
+        let mut f = found("epic", format!("epic:{app}"), name);
+        f.adapter = adapters::detect(&exe).map(|a| a.key.clone());
+        f.exe = Some(exe.to_string_lossy().into_owned());
+        f.install = Some(util::native_sep(&dir));
+        f.args = text("launchCommand");
+        f.store_saves = item["customAttributes"]["CloudSaveFolder"]["value"].as_str().and_then(epic_save_pattern).into_iter().collect();
+        out.push(f);
+    }
+    out
 }
 
 /// Games installed by the Epic Games Launcher (`*.item` manifests).
@@ -970,6 +1126,12 @@ pub fn clean_store_name(name: &str) -> String {
     const SUFFIXES: [&str; 9] =
         [" - pc", " (pc)", " pc", " for windows 10", " for windows", " - windows 10", " windows 10 edition", " windows edition", " (windows)"];
     let mut s = name.replace(['™', '®'], "").trim().to_string();
+    // A title in Chinese book-title marks (Epic's catalog in Chinese: 《波坦尼庄园》).
+    if let Some(inner) = s.strip_prefix('《').and_then(|x| x.strip_suffix('》')) {
+        if !inner.contains(['《', '》']) {
+            s = inner.trim().to_string();
+        }
+    }
     loop {
         let lower = s.to_lowercase();
         let Some(suf) = SUFFIXES.iter().find(|suf| lower.ends_with(*suf) && lower.len() > suf.len()) else { break };
@@ -1002,10 +1164,8 @@ pub fn game_folders(cfg: &AppConfig) -> Vec<GameFolder> {
     }
     let pf = std::env::var_os("ProgramFiles").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Program Files"));
     let pf86 = std::env::var_os("ProgramFiles(x86)").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Program Files (x86)"));
-    for f in epic_games(&epic_manifest_dir()) {
-        if let Some(parent) = f.install.as_deref().and_then(|i| Path::new(i).parent()) {
-            list.push(("Epic", parent.to_path_buf()));
-        }
+    for lib in epic_libraries() {
+        list.push(("Epic", lib));
     }
     list.push(("Epic", pf.join("Epic Games")));
     for f in gog_games() {
@@ -1129,7 +1289,7 @@ fn registered_programs(entries: &[stores::Uninstall]) -> Vec<Install> {
 /// Every install Ludonimbus can see, the platforms' first.
 pub fn installs(cfg: &AppConfig) -> Vec<Install> {
     let entries = stores::uninstall_entries();
-    let mut out: Vec<Install> = epic_games(&epic_manifest_dir())
+    let mut out: Vec<Install> = epic_installed()
         .into_iter()
         .chain(gog_games())
         .chain(xbox_games())
@@ -1239,6 +1399,54 @@ mod tests {
         assert_eq!(list[0].name, "Celeste");
         assert_eq!(list[0].id, "epic:Salt");
         assert!(Path::new(list[0].exe.as_ref().unwrap()).ends_with("Celeste/Celeste.exe"));
+    }
+
+    #[test]
+    fn reads_the_per_user_epic_launchers_records() {
+        // What the launcher installed per user (eglv2) writes: a header, then a journal of changes.
+        let installs = [
+            r#"{"version":1,"writtenAt":"2026-11-28T21:30:23Z","entries":5}"#,
+            r#"{"installationId":"UE","complete":true,"dir":"C:\\Program Files\\Epic Games\\UE_5.7","namespace":"ue","itemId":"u","artifactId":"UE_5.7","version":"5.7.4","launchExecutable":"Engine/Binaries/Win64/UnrealEditor.exe"}"#,
+            r#"{"installationId":"FAB","complete":true,"dir":"C:\\Program Files\\Epic Games\\UE_5.7","namespace":"ue","itemId":"f","artifactId":"FabPlugin_5.7","version":"1","parentInstallationId":"UE","isFab":true,"launchExecutable":""}"#,
+            r#"{"installationId":"AW2","complete":false,"dir":"D:\\EpicGames\\AlanWake2","namespace":"c47","itemId":"93f2","artifactId":"dc9d","pendingVersion":"1.2.11","launchExecutable":"AlanWake2.exe"}"#,
+            r#"{"installationId":"AW2","complete":true,"dir":"D:\\EpicGames\\AlanWake2","namespace":"c47","itemId":"93f2","artifactId":"dc9d","version":"1.2.11","launchExecutable":"AlanWake2.exe","launchCommand":""}"#,
+            r#"{"installationId":"BM","complete":true,"dir":"C:\\Users\\me\\Epic Games\\BotanyManorRUzaT","namespace":"969b","itemId":"66c6","artifactId":"1990","version":"1.0","launchExecutable":"Botany Manor.exe"}"#,
+            // An update under way keeps the version installed; a first download doesn't count yet.
+            r#"{"installationId":"BM","complete":false,"dir":"C:\\Users\\me\\Epic Games\\BotanyManorRUzaT","namespace":"969b","itemId":"66c6","artifactId":"1990","version":"1.0","pendingVersion":"1.1","launchExecutable":"Botany Manor.exe"}"#,
+            r#"{"installationId":"NEW","complete":false,"dir":"D:\\EpicGames\\Hades","namespace":"h","itemId":"h1","artifactId":"Min","pendingVersion":"1","launchExecutable":"Hades.exe"}"#,
+            "not json",
+        ]
+        .join("\n");
+        let catalog = r#"{"items":{"93f2":{"item":{"id":"93f2","title":"Alan Wake 2","customAttributes":{"CloudSaveFolder":{"type":"STRING","value":"{AppData}/Remedy/AlanWake2/{EpicID}/"}}}},"66c6":{"item":{"title":"《波坦尼庄园》"}}},"schemaVersion":1}"#;
+        let list = epic_v2_parse(&installs, catalog);
+        let names: Vec<(&str, &str)> = list.iter().map(|f| (f.id.as_str(), f.name.as_str())).collect();
+        // Named by the catalog, else by its folder; engines, plugins and unfinished downloads left out.
+        assert_eq!(names, [("epic:dc9d", "Alan Wake 2"), ("epic:1990", "波坦尼庄园")]);
+        // Where Epic syncs its saves, for when nothing else knows the game.
+        assert_eq!(list[0].store_saves, ["{localappdata}/Remedy/AlanWake2/*/**"]);
+        assert!(list[1].store_saves.is_empty());
+        assert_eq!(epic_save_pattern("{UserDir}/My Games/Foo"), Some("{documents}/My Games/Foo/**".into()));
+        assert_eq!(epic_save_pattern(r"{InstallDir}\Saved\SaveGames"), Some("{install}/Saved/SaveGames/**".into()));
+        assert_eq!(epic_save_pattern("{AppData}"), None, "a whole root isn't a save folder");
+        assert_eq!(epic_save_pattern("{Mystery}/x"), None);
+        let aw = &list[0];
+        assert_eq!((aw.platform.as_deref(), aw.platform_id.as_deref()), (Some("epic"), Some("dc9d")));
+        assert!(Path::new(aw.exe.as_deref().unwrap()).ends_with("AlanWake2.exe"));
+        assert_eq!(aw.match_key, "alanwake2");
+
+        assert_eq!(epic_v2_default_dir(r#"{"defaultInstallDir":"D:\\EpicGames","minimizeToTray":true}"#), Some(PathBuf::from(r"D:\EpicGames")));
+        assert_eq!(epic_v2_default_dir(r#"{"defaultInstallDir":null}"#), None);
+
+        // Read from the folder: only games whose program is there.
+        let tmp = tempfile::tempdir().unwrap();
+        let game = tmp.path().join("Celeste");
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::write(game.join("Celeste.exe"), b"x").unwrap();
+        let line = serde_json::json!({ "installationId": "C", "complete": true, "dir": game.to_string_lossy(), "namespace": "n", "itemId": "i", "artifactId": "Salt", "version": "1", "launchExecutable": "Celeste.exe" });
+        let gone = serde_json::json!({ "installationId": "G", "complete": true, "dir": tmp.path().join("Gone").to_string_lossy(), "namespace": "n", "itemId": "g", "artifactId": "Gone", "version": "1", "launchExecutable": "Gone.exe" });
+        std::fs::write(tmp.path().join("installations.jsonl"), format!("{line}\n{gone}\n")).unwrap();
+        let read = epic_v2_games(tmp.path());
+        assert_eq!(read.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), ["epic:Salt"]);
     }
 
     #[test]

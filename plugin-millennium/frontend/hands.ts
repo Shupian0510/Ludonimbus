@@ -154,6 +154,27 @@ const signature = (d: Details) => JSON.stringify(reportOf(d));
 
 const randomId = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('');
 
+/**
+ * Wait for `p` at most `ms`: a promise Steam never settles (setting artwork
+ * of some shortcuts) must not stall the poll loop, and the app hears which
+ * step it was.
+ */
+function within<T>(p: Promise<T> | T, ms: number, what: string): Promise<T> {
+	return new Promise<T>((resolve, reject) => {
+		const timer = window.setTimeout(() => reject(new Error(`${what}: no answer in ${ms / 1000} s`)), ms);
+		Promise.resolve(p).then(
+			(v) => {
+				window.clearTimeout(timer);
+				resolve(v);
+			},
+			(e) => {
+				window.clearTimeout(timer);
+				reject(e);
+			},
+		);
+	});
+}
+
 export class SteamHands {
 	/** This run of the plugin: reports count only while it keeps polling. */
 	private readonly session = randomId();
@@ -280,12 +301,12 @@ export class SteamHands {
 		try {
 			const apps = steamApps();
 			if (ask.kind === 'artwork') {
-				const reply = parseReply(await backend.plugin_art(String(ask.id), query({ session: this.session }))) as Record<string, unknown>;
+				const reply = parseReply(await within(backend.plugin_art(String(ask.id), query({ session: this.session })), 4000, 'image')) as Record<string, unknown>;
 				if ('error' in reply) throw new Error(`no image (${String(reply.error)})`);
-				const img = await forSteam(String(reply.data ?? ''), String(reply.mime ?? ''));
-				await apps.SetCustomArtworkForApp(appid, img.data, img.ext, Number(ask.asset));
+				const img = await within(forSteam(String(reply.data ?? ''), String(reply.mime ?? '')), 3000, 'image conversion');
+				await within(apps.SetCustomArtworkForApp(appid, img.data, img.ext, Number(ask.asset)), 5000, 'SetCustomArtworkForApp');
 			} else if (ask.kind === 'clearArtwork') {
-				await apps.ClearCustomArtworkForApp(appid, Number(ask.asset));
+				await within(apps.ClearCustomArtworkForApp(appid, Number(ask.asset)), 5000, 'ClearCustomArtworkForApp');
 			} else {
 				apps.SetShortcutIcon(appid, ask.path ?? '');
 			}

@@ -4,9 +4,29 @@
    the variables of styles.css / theme.css; the add dialog's small parts
    (addGame.css: "nothing matches") are reused as they are. */
 
-/* The categories: platforms, then where games come from. */
+/* The categories in three kinds: game platforms, emulators, the others. A
+   small label leads each kind when there are games of more than one. */
 .gm-cats {
   margin: 0 0 var(--sp-3);
+  align-items: center;
+  row-gap: 8px;
+}
+.gm-kind {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.gm-kind + .gm-kind {
+  padding-left: 10px;
+  margin-left: 4px;
+  border-left: 1px solid var(--line);
+}
+.gm-kind-label {
+  color: var(--muted);
+  font-size: var(--fs-caption);
+  letter-spacing: 0.02em;
+  margin-right: 2px;
 }
 
 .gm-table {

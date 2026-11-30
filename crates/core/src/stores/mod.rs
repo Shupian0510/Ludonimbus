@@ -533,7 +533,7 @@ pub fn chosen_games(cfg: &AppConfig) -> Vec<Found> {
 /// The folders `platform` usually installs games to, from a drive's root.
 fn usual_rel(platform: &str) -> &'static [&'static str] {
     match platform {
-        "epic" => &["Epic Games", r"Program Files\Epic Games", r"Games\Epic Games"],
+        "epic" => &["Epic Games", "EpicGames", r"Program Files\Epic Games", r"Games\Epic Games", r"Games\EpicGames"],
         "gog" => &["GOG Games", r"Program Files (x86)\GOG Galaxy\Games", r"Program Files\GOG Galaxy\Games", r"Games\GOG Galaxy", r"Games\GOG Games"],
         "ea" => &["EA Games", r"Program Files\EA Games", r"Program Files (x86)\Origin Games", "Origin Games", r"Games\EA Games"],
         "ubisoft" => &[

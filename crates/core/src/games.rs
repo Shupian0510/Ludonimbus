@@ -921,14 +921,28 @@ pub fn choose_art(
     in_steam: bool,
     hands: &dyn crate::steamart::ArtHands,
 ) -> Result<crate::steamart::Outcome> {
-    let cfg = config::load()?;
-    let g = cfg.require_game(key)?;
-    let choice = localart::Choice { steam: Some(chrono::Utc::now()), ..localart::Choice::user(&cfg.device.name, source) };
-    let stored = localart::set_choice(key, kind, src, &choice)?;
+    let stored = choose_art_here(key, kind, src, source)?;
     if !in_steam {
         return Ok(crate::steamart::Outcome::default());
     }
-    let outcome = crate::steamart::apply(&cfg, g, kind, &stored, hands)?;
+    choose_art_in_steam(key, kind, &stored, hands)
+}
+
+/// The first half of [`choose_art`], quick: the image kept in Ludonimbus as
+/// the user's choice (Ludonimbus shows it now). Returns where it is kept.
+pub fn choose_art_here(key: &str, kind: &str, src: &Path, source: Option<String>) -> Result<PathBuf> {
+    let cfg = config::load()?;
+    cfg.require_game(key)?;
+    let choice = localart::Choice { steam: Some(chrono::Utc::now()), ..localart::Choice::user(&cfg.device.name, source) };
+    localart::set_choice(key, kind, src, &choice)
+}
+
+/// The second half of [`choose_art`], which may wait for Steam: the image
+/// kept (`stored`) used in Steam too.
+pub fn choose_art_in_steam(key: &str, kind: &str, stored: &Path, hands: &dyn crate::steamart::ArtHands) -> Result<crate::steamart::Outcome> {
+    let cfg = config::load()?;
+    let g = cfg.require_game(key)?;
+    let outcome = crate::steamart::apply(&cfg, g, kind, stored, hands)?;
     if outcome.icon_waits {
         // Steam takes it later ([`crate::artsync::to_steam`]).
         localart::update_choice(key, kind, |c| c.steam = None)?;

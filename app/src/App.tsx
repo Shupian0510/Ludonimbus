@@ -624,6 +624,7 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
       {adding && overview && (
         <AddGame
           overview={overview}
+          checks={checks}
           onClose={() => setAdding(false)}
           onAdded={async (key) => {
             setAdding(false);

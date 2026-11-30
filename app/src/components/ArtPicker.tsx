@@ -1,10 +1,26 @@
 import { useEffect, useRef, useState } from "react";
 import { api, ArtChoice, ArtGame, ArtKind, errorText, GameView, SgdbGame, SgdbImage, SteamArtOutcome, SteamArtState } from "../api";
 import { msg, useT } from "../i18n";
+import { useTauriEvent } from "../useTauriEvent";
 import { DeviceChip, When } from "./kit";
 import { Badge, Button, Hint, Icon, Spinner, Toggle, useUi } from "./ui";
 
 const KINDS: ArtKind[] = ["cover", "wide", "hero", "logo", "icon"];
+
+/**
+ * SteamGridDB's answers while the app runs: the drawer opened again, a tab
+ * switched back, shows them at once instead of asking again.
+ */
+const searched = new Map<string, SgdbGame[]>();
+const imagesOf = new Map<string, SgdbImage[]>();
+
+/** How Steam took an image the app put into it in the background (`art-steam`, library.rs `to_steam_later`). */
+interface ArtSteamEvent {
+  key: string;
+  kind: ArtKind;
+  outcome?: SteamArtOutcome;
+  error?: string;
+}
 
 /** Enter the SteamGridDB API key (shown when none is saved). */
 export function SgdbKeyForm({ keyPage, onSaved }: { keyPage: string; onSaved: () => void }) {
@@ -114,6 +130,8 @@ export function ArtPicker({
   const [choices, setChoices] = useState<Partial<Record<string, ArtChoice>>>({});
   /** How Steam took the last change, when it needs saying. */
   const [took, setTook] = useState<SteamArtOutcome | null>(null);
+  /** Kinds whose new image is still going into Steam (in the background). */
+  const [toSteamNow, setToSteamNow] = useState<Set<ArtKind>>(new Set());
 
   const loadStatus = () => api.sgdbStatus().then(setStatus, (e) => setError(errorText(e)));
   const loadSteam = () => api.artSteamState(gameKey).then(setSteam, () => setSteam(null));
@@ -134,15 +152,33 @@ export function ArtPicker({
     loadChoices();
     onApplied();
   };
+  // The image went into Steam in the background: how Steam took it.
+  const sent = (k: ArtKind) => setToSteamNow((s) => new Set([...s].filter((x) => x !== k)));
+  useTauriEvent<ArtSteamEvent>("art-steam", (e) => {
+    if (e.key !== gameKey) return;
+    sent(e.kind);
+    if (e.error) ui.toast(msg().art.steamFailed(e.error), "warn");
+    if (e.outcome && e.kind === kind) setTook(e.outcome.restart || e.outcome.iconWaits ? e.outcome : null);
+    loadSteam();
+  });
+  /** The image chosen goes into Steam too (in the background, see `art-steam`). */
+  const sending = (k: ArtKind) => {
+    setToSteamNow((s) => new Set(s).add(k));
+    // Never left spinning: Steam answers within seconds (a plugin gets 8 s at most).
+    window.setTimeout(() => sent(k), 45000);
+  };
 
   // Only the latest search shows (the automatic one and a typed one can overlap).
   const searchSeq = useRef(0);
   const search = async (term: string) => {
     const seq = ++searchSeq.current;
-    setGames(null);
     setError(null);
+    const kept = searched.get(term.trim().toLowerCase());
+    setGames(kept ?? null);
+    if (kept) return setGame(kept.find((g) => g.id === known?.id) ?? kept[0] ?? null);
     try {
       const list = await api.sgdbSearch(term);
+      if (list.length > 0) searched.set(term.trim().toLowerCase(), list);
       if (seq !== searchSeq.current) return;
       setGames(list);
       setGame(list.find((g) => g.id === known?.id) ?? list[0] ?? null);
@@ -162,9 +198,19 @@ export function ArtPicker({
     // Switching tabs quickly: a slower answer for the previous kind must not
     // fill this one (a click would then set, say, a cover as the logo).
     let live = true;
+    const at = `${game.id}:${kind}`;
+    const kept = imagesOf.get(at);
+    if (kept) {
+      setImages(kept);
+      return;
+    }
     setImages(null);
     api.sgdbImages(game.id, kind).then(
-      (list) => live && setImages([...list].sort((a, b) => b.score - a.score)),
+      (list) => {
+        const sorted = [...list].sort((a, b) => b.score - a.score);
+        imagesOf.set(at, sorted);
+        if (live) setImages(sorted);
+      },
       (e) => {
         if (!live) return;
         setError(errorText(e));
@@ -180,6 +226,7 @@ export function ArtPicker({
       // The game it is of is remembered: searched for next time, and automatic artwork comes from it.
       const of = game ? { id: game.id, name: game.name } : null;
       const outcome = await api.artSetUrl(gameKey, kind, img.url, inSteam && toSteam, of);
+      if (inSteam && toSteam) sending(kind);
       if (of) setKnown(of);
       setApplied({ ...applied, [kind]: img.id });
       changed(outcome);
@@ -195,6 +242,7 @@ export function ArtPicker({
     if (!file) return;
     try {
       const outcome = await api.artSetFile(gameKey, kind, file, inSteam && toSteam);
+      if (inSteam && toSteam) sending(kind);
       setApplied({ ...applied, [kind]: "local" });
       changed(outcome);
     } catch (e) {
@@ -226,6 +274,8 @@ export function ArtPicker({
   };
 
   const currentUrl = current?.[kind] ?? null;
+  /** The kind shows an image: picked automatically, chosen here or before (the tab's tick). */
+  const hasImage = (k: ArtKind) => applied[k] !== undefined || !!current?.[k] || choices[k]?.by === "user";
   /** The SteamGridDB image in use, when it is one of these. */
   const inUse = (img: SgdbImage) => (choice?.source ? choice.source === img.url : applied[kind] === img.id);
 
@@ -235,7 +285,7 @@ export function ArtPicker({
         {KINDS.map((k) => (
           <button key={k} className={kind === k ? "on" : ""} onClick={() => setKind(k)}>
             {t.art.kinds[k].label}
-            {applied[k] !== undefined && <Icon name="check" size={12} />}
+            {hasImage(k) && <Icon name="check" size={12} />}
           </button>
         ))}
       </div>
@@ -272,7 +322,13 @@ export function ArtPicker({
           <Hint text={t.art.inSteamHint} />
         </div>
       )}
-      {took && (
+      {toSteamNow.has(kind) && (
+        <div className="row muted small">
+          <span className="spinner" />
+          {t.art.toSteamNow}
+        </div>
+      )}
+      {took && !toSteamNow.has(kind) && (
         <div className="row muted small">
           <Icon name={took.iconWaits ? "warn" : "steam"} size={14} />
           {took.iconWaits ? t.art.iconWaits : t.art.restart}

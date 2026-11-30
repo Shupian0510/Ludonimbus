@@ -1,8 +1,9 @@
 // 「游戏」 (docs/ui-design.md, section 3): the games you chose for Ludonimbus
 // to manage, and quick switches for each: whether its saves sync by
 // themselves (a Steam game: Don't back up / Back up / Sync), its cover,
-// Steam. By category: the game platform that installed it (Steam, Xbox,
-// Epic…), else where it comes from (an emulator, recomps, PC games).
+// Steam. By category, in three kinds: the game platform that installed it
+// (Steam, Xbox, Epic…), the emulator it runs in, else where it comes from
+// (recomps, PC games of no platform).
 // Games are chosen in 「添加游戏」 (AddGame.tsx): nothing here is a game that
 // wasn't added. The saves themselves (what the cloud has, syncing,
 // restoring) are the save library's (Library.tsx); both share the save
@@ -13,7 +14,7 @@ import "../games.css";
 import { api, errorText, type GameView, type Overview, type StatusReport } from "../api";
 import { bytes } from "../format";
 import { currentLang, useT } from "../i18n";
-import { groupBySource, type SourceGroup, sourceRank } from "../source";
+import { detectedGroup, groupBySource, type SourceGroup, sourceRank } from "../source";
 import { AddToSteam } from "./AddToSteam";
 import { ArtPicker } from "./ArtPicker";
 import { Pill, Stat } from "./kit";
@@ -23,6 +24,10 @@ import { useSaveActions } from "./saveActions";
 import { CloudMark, SteamUseControl, useOf, useSteamApps, useSteamUse } from "./SteamGames";
 import { Badge, Button, ContextMenu, Drawer, Empty, Hint, Icon, Menu, type MenuAt, menuAt, type MenuItem, Modal, Spinner, Toggle, useUi } from "./ui";
 
+/** The three kinds of games, as 「添加游戏」 has them: a game platform's, an emulator's, the others. */
+type Kind = "platform" | "emulator" | "other";
+const KINDS: Kind[] = ["platform", "emulator", "other"];
+
 /** A category of games: a game platform (`p:epic`), else where games come from (`s:dolphin`, `s:pc games`). */
 interface Category {
   id: string;
@@ -30,6 +35,29 @@ interface Category {
   logo: string | null;
   /** Platforms first in their order, then emulators, consoles, recomps, PC games. */
   order: number;
+  kind: Kind;
+}
+
+/** The kind of a source group: an emulator's (or a console's), else another. */
+const kindOfSource = (s: SourceGroup): Kind => (s.kind === "emulator" || s.kind === "console" ? "emulator" : s.kind === "xbox" ? "platform" : "other");
+
+/**
+ * Where a game comes from, as a small tag under its name: the game platform
+ * that installed it (its logo and name: Epic Games, Xbox…), else its source
+ * (the emulator, recomps, PC game).
+ */
+export function GameTag({ game, group }: { game: GameView; group?: SourceGroup }) {
+  const platforms = usePlatforms();
+  const p = game.installedBy ? platforms?.find((x) => x.key === game.installedBy) : undefined;
+  if (p) {
+    return (
+      <span className="src-tag">
+        <PlatformLogo logo={p.logo} size={13} />
+        {p.name}
+      </span>
+    );
+  }
+  return <SourceTag group={group ?? detectedGroup(game)} source={game.source} />;
 }
 
 /** The category picked, kept while the app runs: back from a game's page, the same list is shown. */
@@ -47,8 +75,11 @@ let focusDone = 0;
 /** Its Steam shortcut has to be looked at (the game's settings say what and fix it). */
 const shortcutBad = (g: GameView) => g.health.state === "changed" || g.health.state === "runnerMoved" || g.health.state === "shortcutMissing";
 
+/** Where its saves are is known: a built-in rule, Ludusavi's database, or places chosen. */
+export const savesKnown = (g: GameView) => !!g.store || g.saves.length > 0 || !!g.ludusaviTitle || !!g.adapter;
+
 /** It can get a Steam shortcut: not in Steam yet, and its program is known and there. */
-const steamable = (g: GameView) => !g.store && !g.steam && g.health.state !== "noSteam" && !!g.exe && g.exeExists;
+export const steamable = (g: GameView) => !g.store && !g.steam && g.health.state !== "noSteam" && !!g.exe && g.exeExists;
 
 export function Games({
   overview,
@@ -114,12 +145,12 @@ export function Games({
   const categoryOf = useMemo(() => {
     const at = new Map((platforms ?? []).map((p, i) => [p.key, { p, i }]));
     const named = new Map((platforms ?? []).map((p, i) => [p.name.trim().toLocaleLowerCase(), { p, i }]));
-    const ofSource = (s: SourceGroup): Category => ({ id: `s:${s.id}`, label: s.label, logo: s.logo, order: 100 + sourceRank(s) });
+    const ofSource = (s: SourceGroup): Category => ({ id: `s:${s.id}`, label: s.label, logo: s.logo, order: 100 + sourceRank(s), kind: kindOfSource(s) });
     const out = new Map<string, Category>();
     for (const game of games) {
       const group = sources.of.get(game.key)!;
       const e = (game.installedBy ? at.get(game.installedBy) : undefined) ?? named.get(group.id);
-      out.set(game.key, e ? { id: `p:${e.p.key}`, label: e.p.name, logo: e.p.logo, order: e.i } : ofSource(group));
+      out.set(game.key, e ? { id: `p:${e.p.key}`, label: e.p.name, logo: e.p.logo, order: e.i, kind: "platform" } : ofSource(group));
     }
     return out;
   }, [platforms, games, sources]);
@@ -147,7 +178,7 @@ export function Games({
     }
     if (category && !by.has(category)) {
       const p = platforms?.find((x) => `p:${x.key}` === category);
-      if (p) by.set(category, { id: category, label: p.name, logo: p.logo, order: platforms!.indexOf(p), n: 0 });
+      if (p) by.set(category, { id: category, label: p.name, logo: p.logo, order: platforms!.indexOf(p), n: 0, kind: "platform" });
     }
     return [...by.values()].sort((x, y) => x.order - y.order || x.label.localeCompare(y.label, lang));
   }, [categoryOf, category, platforms, lang]);
@@ -195,8 +226,15 @@ export function Games({
     onOpen(key);
   };
 
-  /** The saves a game has on this PC. */
+  /** The saves a game has on this PC; where they are not known yet, that (its settings find them). */
   const savesHere = (game: GameView) => {
+    if (!savesKnown(game)) {
+      return (
+        <Pill tone="warn" icon="warn" title={g.savesUnknownTitle}>
+          {g.savesUnknown}
+        </Pill>
+      );
+    }
     const c = checks[game.key];
     if (!c) return <span className="muted">—</span>;
     if (c.localFiles === 0) return <span className="muted small">{a.savesNone}</span>;
@@ -299,19 +337,30 @@ export function Games({
             {t.source.all}
             <span className="chip-count">{games.length}</span>
           </button>
-          {categories.map((c) => (
-            <button
-              key={c.id}
-              type="button"
-              className={`chip${category === c.id ? " on" : ""}`}
-              aria-pressed={category === c.id}
-              onClick={() => setCategory(category === c.id ? null : c.id)}
-            >
-              <PlatformLogo logo={c.logo} size={15} />
-              {c.label}
-              <span className="chip-count">{c.n}</span>
-            </button>
-          ))}
+          {KINDS.map((k) => {
+            const list = categories.filter((c) => c.kind === k);
+            if (list.length === 0) return null;
+            // A label before each kind, when there are games of more than one.
+            const labelled = new Set(categories.map((c) => c.kind)).size > 1;
+            return (
+              <span key={k} className="gm-kind" role="group" aria-label={g.kinds[k]}>
+                {labelled && <span className="gm-kind-label">{g.kinds[k]}</span>}
+                {list.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    className={`chip${category === c.id ? " on" : ""}`}
+                    aria-pressed={category === c.id}
+                    onClick={() => setCategory(category === c.id ? null : c.id)}
+                  >
+                    <PlatformLogo logo={c.logo} size={15} />
+                    {c.label}
+                    <span className="chip-count">{c.n}</span>
+                  </button>
+                ))}
+              </span>
+            );
+          })}
         </div>
       )}
 
@@ -353,7 +402,7 @@ export function Games({
                 <span className="gm-text">
                   <b title={game.name}>{game.name}</b>
                   <span className="gm-sub">
-                    <SourceTag group={sources.of.get(game.key)!} source={game.source} />
+                    <GameTag game={game} group={sources.of.get(game.key)!} />
                     {needsAttention(game) && !shortcutBad(game) && <Badge tone="warn">{t.library.needsAttention}</Badge>}
                   </span>
                 </span>

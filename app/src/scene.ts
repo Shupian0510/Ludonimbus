@@ -58,14 +58,15 @@ export const SCENE_SETTINGS: Record<string, string | null> = {
 };
 
 /** "Add game" scenes and their tab. */
-export const SCENE_ADD: Record<string, "platforms" | "scan" | "manual"> = {
+export const SCENE_ADD: Record<string, "platforms" | "emulators" | "others"> = {
   "add-game-platforms": "platforms",
-  "add-game-scan": "scan",
-  "add-game-scan-folder": "scan",
-  "add-game-manual": "manual",
-  "save-finder": "scan",
-  "add-to-steam": "scan",
-  "add-game-emulator": "manual",
-  "add-game-emulator-games": "manual",
-  "add-game-file": "manual",
+  "add-game-setup": "platforms",
+  "add-game-scan": "others",
+  "add-game-scan-folder": "others",
+  "add-game-manual": "others",
+  "save-finder": "others",
+  "add-to-steam": "others",
+  "add-game-emulator": "emulators",
+  "add-game-emulator-games": "emulators",
+  "add-game-file": "others",
 };

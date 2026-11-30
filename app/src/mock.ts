@@ -914,6 +914,8 @@ const quickScan: Found[] = [
   found("emulator:dolphin:gc:GALE01", "Super Smash Bros. Melee", "emulator", { adapter: "dolphin", adapterName: L("Dolphin（GALE01）", "Dolphin (GALE01)"), saves: ["{emu}/GC/*/Card ?/01-GALE-*.gci"], saveFiles: 1, saveBytes: 4.0e4, saveSample: ["C:\\Users\\me\\Documents\\Dolphin Emulator\\GC\\USA\\Card A\\01-GALE-SuperSmashBros0110290334.gci"] }),
   found("recomplauncher:zelda64recomp", "The Legend of Zelda: Majora's Mask", "recomplauncher", { exe: "D:\\RecompLauncher\\Library\\zelda64recomp\\Zelda64Recompiled.exe", install: "D:\\RecompLauncher\\Library\\zelda64recomp", adapter: "zelda64recomp", adapterName: "The Legend of Zelda: Majora's Mask" }),
   found("steam:87654321:3998877665", "Star Rail Launcher", "steam", { exe: "D:\\Games\\StarRail\\launcher.exe", steamAccount: "87654321", steamAppid: 3998877665 }),
+  // Installed per user by the newer Epic Games Launcher, on another drive; Epic says where it syncs the saves.
+  found("epic:dc9d2e595d0e4650b35d659f90d41059", "Alan Wake 2", "epic", { exe: "D:\\EpicGames\\AlanWake2\\AlanWake2.exe", install: "D:\\EpicGames\\AlanWake2", ludusaviTitle: "Alan Wake II", platform: "epic", platformId: "dc9d2e595d0e4650b35d659f90d41059", saveFiles: 6, saveBytes: 1.6e6, saveSample: ["C:\\Users\\me\\AppData\\Local\\Remedy\\AlanWake2\\8f1c\\savegame-slot-01"] }),
   found("epic:Salt", "Celeste", "epic", { exe: "D:\\Games\\Celeste\\Celeste.exe", install: "D:\\Games\\Celeste", ludusaviTitle: "Celeste", addedKey: "celeste", platform: "epic", platformId: "Salt" }),
   found("xbox:Doom Eternal - PC", "Doom Eternal", "xbox", { exe: "C:\\XboxGames\\Doom Eternal - PC\\Content\\gamelaunchhelper.exe", install: "C:\\XboxGames\\Doom Eternal - PC\\Content", ludusaviTitle: "DOOM Eternal", installStore: "xbox", platform: "xbox", platformId: "Doom Eternal - PC" }),
   found("xbox:Denshattack!", "Denshattack!", "xbox", { exe: "C:\\XboxGames\\Denshattack!\\Content\\gamelaunchhelper.exe", install: "C:\\XboxGames\\Denshattack!\\Content", installStore: "xbox", platform: "xbox", platformId: "Denshattack!", saves: ["{localappdata}/Packages/Denshattack_8wekyb3d8bbwe/SystemAppData/wgs/**"], saveFiles: 3, saveBytes: 3.4e6 }),
@@ -991,11 +993,19 @@ let mockSteamAuto = false;
 let mockAutostart = true;
 
 /** Emulators on this PC that keep saves by game (no logos in the preview: they come from the programs). */
+/** Where each platform installs games, as its own records and settings say (`PlatformView.libraries`). */
+const mockLibraries: Record<string, string[]> = {
+  epic: ["D:\\EpicGames", "C:\\Users\\me\\Epic Games"],
+  xbox: ["C:\\XboxGames"],
+  gog: ["D:\\GOG Games"],
+  ea: ["C:\\Program Files\\EA Games"],
+};
+
 /** The game platforms: key, name, and its program on this PC (none: not installed here). */
 const mockStores: Array<[string, string, string | null]> = [
   ["steam", "Steam", "C:\\Program Files (x86)\\Steam\\steam.exe"],
   ["xbox", "Xbox", "C:\\Program Files\\WindowsApps\\Microsoft.GamingApp\\XboxPcApp.exe"],
-  ["epic", "Epic Games", "C:\\Program Files (x86)\\Epic Games\\Launcher\\Portal\\Binaries\\Win64\\EpicGamesLauncher.exe"],
+  ["epic", "Epic Games", "C:\\Users\\me\\AppData\\Local\\Epic Games\\Launcher\\EpicGamesLauncher.exe"],
   ["gog", "GOG", "C:\\Program Files (x86)\\GOG Galaxy\\GalaxyClient.exe"],
   ["ea", "EA", "C:\\Program Files\\Electronic Arts\\EA Desktop\\EA Desktop\\EADesktop.exe"],
   ["ubisoft", "Ubisoft Connect", null],
@@ -1854,7 +1864,9 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
         if (!overview.games.some((g) => g.key === k)) {
           checks[k] = report(k, "notUploaded", f.saveFiles || 3, f.saveBytes || 12000);
           overview.games.push(
-            game(k, name, 0, "", f.exe ?? "", ["{ludusavi}"], {
+            game(k, name, 0, "", f.exe ?? "", f.saves.length ? f.saves : ["{ludusavi}"], {
+              // The platform that installed it (the Games page's categories and tags).
+              installedBy: f.platform && f.platform !== "steam" && !f.notInstalled ? f.platform : null,
               adapter: f.adapter,
               adapterName: f.adapterName,
               platform: null,
@@ -2014,7 +2026,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     case "platforms":
       // No logos in the preview: they come from the programs on the PC.
       return delay<PlatformView[]>(
-        mockStores.map(([key, name, client]) => ({ key, name, logo: null, client, dirs: mockPlatformDirs[key] ?? [] })),
+        mockStores.map(([key, name, client]) => ({ key, name, logo: null, client, dirs: mockPlatformDirs[key] ?? [], libraries: client ? (mockLibraries[key] ?? []) : [] })),
         200,
       );
     case "platform_add_dir": {

@@ -142,11 +142,14 @@ export function PlatformPlaces({ platform: p, onChanged, primary }: { platform: 
       ui.toast(errorText(e), "bad");
     }
   };
-  const known = !!p.client || p.dirs.length > 0;
+  const known = !!p.client || p.dirs.length > 0 || p.libraries.length > 0;
   return (
     <div className="pf-places">
       {!known && !primary && <span className="muted small">{a.notFound}</span>}
       {p.client && <Place icon="drive" path={installOf(p.client)} title={a.program} />}
+      {p.libraries.map((d) => (
+        <Place key={d} icon="library" path={d} title={a.libraryDir} />
+      ))}
       {p.dirs.map((d) => (
         <Place key={d} icon="folder" path={d} title={a.chosenDir} onRemove={() => remove(d)} />
       ))}
@@ -341,7 +344,20 @@ function SteamAs({ value, onChange }: { value: "backup" | "sync"; onChange: (v: 
  * again, or choosing its folder. Games added here are what the Games page
  * lists (`onShow` opens it on the platform; `onOpen` opens one game).
  */
-export function PlatformsTab({ scan, overview, onShow, onOpen }: { scan: Scan; overview: Overview; onShow: (platform: string) => void; onOpen: (key: string) => void }) {
+export function PlatformsTab({
+  scan,
+  overview,
+  onShow,
+  onOpen,
+  onAddedOne,
+}: {
+  scan: Scan;
+  overview: Overview;
+  onShow: (platform: string) => void;
+  onOpen: (key: string) => void;
+  /** One game added by its row's button: what's left to set for it. */
+  onAddedOne?: (key: string) => void;
+}) {
   const t = useT();
   const a = t.addGame;
   const u = t.steamUse;
@@ -380,7 +396,7 @@ export function PlatformsTab({ scan, overview, onShow, onOpen }: { scan: Scan; o
   );
 
   const gamesOf = (key: string): PlatformGame[] => (key === "steam" ? steamGames : (byPlatform.get(key) ?? []));
-  const found = (p: PlatformView) => (p.key === "steam" ? overview.steamFound : !!p.client || p.dirs.length > 0 || gamesOf(p.key).length > 0);
+  const found = (p: PlatformView) => (p.key === "steam" ? overview.steamFound : !!p.client || p.dirs.length > 0 || p.libraries.length > 0 || gamesOf(p.key).length > 0);
   const list = platforms ?? [];
   const current = list.find((p) => p.key === picked) ?? list.find(found) ?? list[0] ?? null;
   const counting = (key: string) => (key === "steam" ? overview.steamFound && !steam.apps : !scan.quick);
@@ -429,12 +445,17 @@ export function PlatformsTab({ scan, overview, onShow, onOpen }: { scan: Scan; o
     const done = await scan.add(games);
     const candidates = done.filter((d) => steamable(d.f)).map((d) => ({ key: d.key, name: d.name }));
     if (toSteam && candidates.length > 0) scan.setToSteam(candidates);
+    return done;
   };
   const add = async (games: PlatformGame[], opts: { steamAs: "backup" | "sync"; toSteam: boolean }) => {
     const apps = games.flatMap((g) => (g.app ? [g.app] : []));
     const scanned = games.flatMap((g) => (g.found ? [g.found] : []));
     if (apps.length) await addSteam(apps, opts.steamAs);
-    if (scanned.length) await addFound(scanned, opts.toSteam);
+    if (scanned.length) {
+      const done = await addFound(scanned, opts.toSteam);
+      // One game, by its own button: what's left to set for it (its saves, Steam, its cover).
+      if (games.length === 1 && done.length === 1 && !opts.toSteam) onAddedOne?.(done[0].key);
+    }
     setSelected((s) => new Set([...s].filter((id) => !games.some((g) => g.id === id))));
   };
 
@@ -470,7 +491,8 @@ export function PlatformsTab({ scan, overview, onShow, onOpen }: { scan: Scan; o
     const chosen = games.filter((g) => selected.has(g.id) && addable(g));
     const shownToAdd = shown.filter(addable);
     const allTicked = shownToAdd.length > 0 && shownToAdd.every((g) => selected.has(g.id));
-    const where = isSteam ? null : (p.client ?? p.dirs[0] ?? null);
+    // Where its games are first (the folder it installs to), else its program.
+    const where = isSteam ? null : (p.libraries[0] ?? p.dirs[0] ?? (p.client ? installOf(p.client) : null));
     return (
       <>
         <div className="pf-head">
@@ -506,7 +528,7 @@ export function PlatformsTab({ scan, overview, onShow, onOpen }: { scan: Scan; o
         <details className="pf-where" open={games.length === 0}>
           <summary>
             <span>{a.where}</span>
-            {where && <code className="path">{where.replace(/[\\/][^\\/]*\.exe$/i, "")}</code>}
+            {where && <code className="path">{where}</code>}
           </summary>
           {isSteam ? <SteamPlace onChanged={changed} /> : <PlatformPlaces platform={p} onChanged={changed} />}
         </details>
