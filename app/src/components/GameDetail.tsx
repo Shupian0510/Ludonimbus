@@ -610,7 +610,7 @@ export function GameDetail({
       {dialog === "art" && (
         // A Drawer: each pick applies at once, and the page beside it shows the new artwork.
         <Drawer title={g.artTitle(game.name)} onClose={() => setDialog(null)} width={640}>
-          <ArtPicker gameKey={game.key} name={game.name} current={game.art} deviceName={overview.deviceName} onApplied={onChanged} />
+          <ArtPicker gameKey={game.key} name={game.name} current={game.art} deviceName={overview.deviceName} sgdb={game.artGame} onApplied={onChanged} />
         </Drawer>
       )}
       {steamUse.dialog}

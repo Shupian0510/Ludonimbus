@@ -141,9 +141,11 @@ pub struct Picked {
 
 /// Pick an image for each of `kinds`: for a game Steam installed (`steam`,
 /// its app id) Steam's own, from the library cache, else from its CDN; then
-/// SteamGridDB's most popular, the game found by its Steam app id (`appid`)
-/// when known, else by `name`. A kind nothing is found for is left out.
-pub fn pick(src: &dyn Sources, steam: Option<u32>, appid: Option<u32>, name: &str, kinds: &[&str]) -> Vec<Picked> {
+/// SteamGridDB's most popular, of the game there the user took artwork from
+/// (`chosen`, [`GameEntry::art_game`]), else of the game found by its Steam
+/// app id (`appid`) when known, else by `name`. A kind nothing is found for
+/// is left out.
+pub fn pick(src: &dyn Sources, steam: Option<u32>, appid: Option<u32>, chosen: Option<u64>, name: &str, kinds: &[&str]) -> Vec<Picked> {
     let mut out = Vec::new();
     let mut game: Option<Option<u64>> = None;
     for kind in kinds {
@@ -165,6 +167,9 @@ pub fn pick(src: &dyn Sources, steam: Option<u32>, appid: Option<u32>, name: &st
             continue;
         }
         let found = *game.get_or_insert_with(|| {
+            if chosen.is_some() {
+                return chosen;
+            }
             src.sgdb_game(steam.or(appid), name).unwrap_or_else(|e| {
                 log(format!("{name}: not found on SteamGridDB: {e:#}"));
                 None
@@ -201,6 +206,11 @@ fn appids(g: &GameEntry) -> (Option<u32>, Option<u32>) {
     (steam, appid)
 }
 
+/// The game on SteamGridDB the user took artwork from, when there is one.
+fn chosen(g: &GameEntry) -> Option<u64> {
+    g.art_game.as_ref().map(|a| a.id)
+}
+
 /// Store what was picked, where the game still has nothing of that kind
 /// (the user may have chosen meanwhile). A decision to go back to automatic
 /// stays with the image that fills it. Returns the kinds stored.
@@ -233,7 +243,7 @@ pub fn fill(cfg: &AppConfig, g: &GameEntry, src: &dyn Sources, kinds: &[&str]) -
         return Vec::new();
     }
     let (steam, appid) = appids(g);
-    let picked = pick(src, steam, appid, &g.name, &kinds);
+    let picked = pick(src, steam, appid, chosen(g), &g.name, &kinds);
     store(cfg, &g.key, picked)
 }
 
@@ -249,7 +259,7 @@ pub fn reset(cfg: &AppConfig, g: &GameEntry, kind: &str, src: &dyn Sources, hand
     let outcome = steamart::restore(cfg, g, kind, hands)?;
     let decision = Choice { reset: true, steam: (!outcome.icon_waits).then(Utc::now), ..Choice::auto(&cfg.device.name, None) };
     let (steam, appid) = appids(g);
-    let picked = pick(src, steam, appid, &g.name, &[kind]).into_iter().next();
+    let picked = pick(src, steam, appid, chosen(g), &g.name, &[kind]).into_iter().next();
     let res = match &picked {
         Some(p) => localart::set_choice(&g.key, kind, &p.file, &Choice { source: Some(p.source.clone()), ..decision }).map(|_| ()),
         None => localart::set_none(&g.key, kind, &decision),
@@ -401,7 +411,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let sgdb = BTreeMap::from([("logo", vec![(1, 0)]), ("icon", vec![(2, 3)])]);
         let src = Fake { dir: tmp.path().into(), cache: vec!["cover"], cdn: vec!["hero"], sgdb: Some(sgdb), ..Fake::default() };
-        let p = pick(&src, Some(620), Some(620), "Portal 2", &AUTO_KINDS);
+        let p = pick(&src, Some(620), Some(620), None, "Portal 2", &AUTO_KINDS);
         assert_eq!(
             picked(&p),
             [
@@ -439,14 +449,29 @@ mod tests {
         // Out of order, with a tie: the highest score, the first of equals.
         let sgdb = BTreeMap::from([("cover", vec![(10, 2), (11, 9), (12, 9), (13, -1)]), ("hero", vec![])]);
         let src = Fake { dir: tmp.path().into(), sgdb: Some(sgdb), ..Fake::default() };
-        let p = pick(&src, None, None, "Celeste", &["cover", "hero"]);
+        let p = pick(&src, None, None, None, "Celeste", &["cover", "hero"]);
         assert_eq!(picked(&p), [("cover".into(), "https://cdn2.steamgriddb.com/cover/11.png".into())]);
         assert!(src.asked.borrow().iter().all(|a| !a.starts_with("cache") && !a.starts_with("cdn")), "not a Steam game");
         assert!(src.asked.borrow().contains(&"sgdb game None Celeste".to_string()));
         // Without a key nothing is asked.
         let none = Fake { dir: tmp.path().into(), ..Fake::default() };
-        assert!(pick(&none, None, Some(504230), "Celeste", &AUTO_KINDS).is_empty());
+        assert!(pick(&none, None, Some(504230), None, "Celeste", &AUTO_KINDS).is_empty());
         assert!(none.asked.borrow().is_empty());
+    }
+
+    /// The game on SteamGridDB the user took artwork from is the one asked,
+    /// whatever the game is called here (a Chinese name SteamGridDB doesn't
+    /// know) and whatever its Steam app id says.
+    #[test]
+    fn the_game_the_user_took_artwork_from_comes_first() {
+        let tmp = tempfile::tempdir().unwrap();
+        let sgdb = BTreeMap::from([("hero", vec![(5, 1)])]);
+        let src = Fake { dir: tmp.path().into(), sgdb: Some(sgdb), ..Fake::default() };
+        let p = pick(&src, None, Some(367520), Some(42), "空洞骑士", &["hero"]);
+        assert_eq!(picked(&p), [("hero".into(), "https://cdn2.steamgriddb.com/hero/5.png".into())]);
+        let asked = src.asked.borrow().clone();
+        assert!(asked.iter().all(|a| !a.starts_with("sgdb game")), "not looked up: {asked:?}");
+        assert!(asked.contains(&"sgdb images 42 hero".to_string()), "{asked:?}");
     }
 
     /// Automatic images fill only kinds with nothing, never one the user

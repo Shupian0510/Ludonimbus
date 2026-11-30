@@ -39,6 +39,7 @@ fn roots(v: &mut impl TypeVisitor) {
     v.visit::<commands::saves::SnapshotList>();
     v.visit::<snapshot::SnapshotMeta>();
     v.visit::<cloud::TrashedSnapshot>();
+    v.visit::<commands::saves::BatchResult>();
     v.visit::<commands::saves::LocalFiles>();
     // Save lines
     v.visit::<sync::LineInfo>();

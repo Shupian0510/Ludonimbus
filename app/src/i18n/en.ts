@@ -151,8 +151,31 @@ export const library: typeof Zh.library = {
     name: "Name",
     playtime: "Playtime",
     recent: "Recently played",
+    synced: "Recently synced",
     status: "Needs attention",
   },
+  favorites: "Favorites",
+  favoritesTitle: "Show only favorite games",
+  favorite: "Favorite",
+  unfavorite: "Remove from favorites",
+  pin: "Pin to top",
+  unpin: "Unpin",
+  favorited: "Favorite",
+  pinnedTag: "Pinned",
+  favDone: (n, on) => (on ? `${n} ${plural(n, "game", "games")} added to favorites` : `${n} ${plural(n, "game", "games")} removed from favorites`),
+  pinDone: (n, on) => (on ? `${n} ${plural(n, "game", "games")} pinned` : `${n} ${plural(n, "game", "games")} unpinned`),
+  select: "Select",
+  selectTitle: "Select several games to sync, back up, favorite or pin them together (or Ctrl+click a card)",
+  selection: "Selected games",
+  noneHere: "None of the selected games are on this PC",
+};
+
+export const bulk: typeof Zh.bulk = {
+  label: "Selection",
+  chosen: (n) => `${n} selected`,
+  all: "Select all",
+  none: "Select none",
+  close: "Cancel selection",
 };
 
 export const games: typeof Zh.games = {
@@ -720,6 +743,20 @@ export const saves: typeof Zh.saves = {
   unsentHint:
     "Couldn't be uploaded complete: the older version this save builds on is gone from the cloud, and the files it needed aren't on this device either. Its own files stay on this device; you can export them.",
   dismiss: "Dismiss",
+  viewList: "List",
+  viewTree: "Branch tree",
+  treeHint:
+    "Which save each one was played on from. Going back to an older save and playing on, or two devices playing on from the same save, starts a new branch. Dashed: progress kept before it was replaced.",
+  treeFork: (n) => `${n} branches start here`,
+  treeEarlier: "Earlier saves were cleaned up by the keep rules",
+  select: "Select",
+  selectTitle: "Select several saves to turn them into backups, undo that, or delete them together",
+  deleteManyTitle: (n) => `Delete ${n} ${plural(n, "save", "saves")}?`,
+  deleteManyText: "They move to Recently deleted, where they can be put back for 30 days. The latest save and backups aren't deleted.",
+  keptMany: (n) => `${n} ${plural(n, "save", "saves")} turned into ${plural(n, "a backup", "backups")}`,
+  unkeptMany: (n) => `${n} ${plural(n, "save is", "saves are")} no longer ${plural(n, "a backup", "backups")}`,
+  deletedMany: (n) => `${n} ${plural(n, "save", "saves")} moved to Recently deleted`,
+  refused: (n, why) => `${n} not changed: ${why}`,
 };
 
 export const collection: typeof Zh.collection = {
@@ -772,6 +809,9 @@ export const art: typeof Zh.art = {
   search: "Search",
   year: (y) => ` (${y})`,
   notFound: "Nothing found on SteamGridDB. Try another name (for example the English title).",
+  searchHint:
+    "The game's name can stay in your language: search here by its English title, and once you pick an image Ludonimbus remembers that game and takes automatic artwork from it too. Steam keeps showing the game's own name.",
+  remembered: (name) => `Remembered: images found as "${name}"`,
   noImages: "This game has no images of this kind yet.",
   inSteam: "Use in Steam too",
   inSteamHint:

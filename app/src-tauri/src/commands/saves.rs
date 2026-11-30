@@ -188,6 +188,34 @@ pub async fn delete_snapshot(key: String, id: String) -> CmdResult<()> {
     blocking(move || with_free_line(&key, |ctx, g| sync::delete_snapshot(ctx, g, &id))).await
 }
 
+/// What a batch over a game's versions did (the saves tab's 「选择」): how
+/// many it changed, how many it couldn't, and why the first of those couldn't.
+#[derive(Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchResult {
+    done: usize,
+    refused: usize,
+    reason: Option<String>,
+}
+
+impl BatchResult {
+    fn of(asked: usize, refused: sync::Refused) -> BatchResult {
+        BatchResult { done: asked - refused.len(), refused: refused.len(), reason: refused.into_iter().next().map(|(_, why)| why) }
+    }
+}
+
+/// Move several versions to 「最近删除」 at once (restorable for 30 days).
+#[tauri::command]
+pub async fn delete_snapshots(key: String, ids: Vec<String>) -> CmdResult<BatchResult> {
+    blocking(move || with_free_line(&key, |ctx, g| Ok(BatchResult::of(ids.len(), sync::delete_snapshots(ctx, g, &ids)?)))).await
+}
+
+/// Keep several versions at once, each with its name, or stop keeping them.
+#[tauri::command]
+pub async fn keep_snapshots(key: String, ids: Vec<String>, kept: bool) -> CmdResult<BatchResult> {
+    blocking(move || with_free_line(&key, |ctx, g| Ok(BatchResult::of(ids.len(), sync::keep_snapshots(ctx, g, &ids, kept)?)))).await
+}
+
 #[tauri::command]
 pub async fn deleted_snapshots(key: String) -> CmdResult<Vec<cloud::TrashedSnapshot>> {
     blocking(move || with_game(&key, sync::deleted_snapshots)).await

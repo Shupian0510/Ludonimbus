@@ -6,7 +6,9 @@ import type {
   AccountInfo,
   AdapterInfo,
   ArtChoice,
+  ArtGame,
   ArtView,
+  BatchResult,
   CloudConfig,
   CloudGame,
   CloudGameInfo,
@@ -71,7 +73,9 @@ export type {
   AdapterInfo,
   ArtBy,
   ArtChoice,
+  ArtGame,
   BaiduDeviceCode,
+  BatchResult,
   CloudConfig,
   CloudGame,
   CloudGameInfo,
@@ -174,6 +178,9 @@ export type PlatformMarks = SnapshotList["platforms"];
 /** The artwork kinds a game has. */
 export type ArtKind = keyof ArtView;
 
+/** The library's shelves the user sorts games onto (ludonimbus_core::shelf). */
+export type Shelf = "favorite" | "pinned";
+
 /** The clouds connected with an address and a secret (`cloud_test`, `cloud_connect`). */
 export type WebDavConfig = Extract<CloudConfig, { kind: "webDav" }>;
 export type S3Config = Extract<CloudConfig, { kind: "s3" }>;
@@ -223,6 +230,10 @@ export const api = {
     invoke<void>("set_snapshot", { key, id, locked: patch.locked ?? null, comment: patch.comment ?? null }),
   /** Moves the version to 「最近删除」. */
   deleteSnapshot: (key: string, id: string) => invoke<void>("delete_snapshot", { key, id }),
+  /** Moves several versions to 「最近删除」 at once; the newest and kept ones stay (counted as refused). */
+  deleteSnapshots: (key: string, ids: string[]) => invoke<BatchResult>("delete_snapshots", { key, ids }),
+  /** Keeps several versions at once (each with its name), or stops keeping them. */
+  keepSnapshots: (key: string, ids: string[], kept: boolean) => invoke<BatchResult>("keep_snapshots", { key, ids, kept }),
   deletedSnapshots: (key: string) => invoke<TrashedSnapshot[]>("deleted_snapshots", { key }),
   /** Resolves to whether the version was also locked (so retention keeps it). */
   restoreDeletedSnapshot: (key: string, id: string) => invoke<boolean>("restore_deleted_snapshot", { key, id }),
@@ -261,6 +272,8 @@ export const api = {
   cloudGames: () => invoke<CloudGame[]>("cloud_games"),
   refreshCloudLibrary: () => invoke<CloudLibrary>("refresh_cloud_library"),
   collectionStats: () => invoke<CollectionStats>("collection_stats"),
+  /** Put games (all versions of each) on a shelf of the library (「收藏」 `favorite`, 「置顶」 `pinned`), or take them off: on every device. */
+  setShelf: (keys: string[], tag: Shelf, on: boolean) => invoke<void>("set_shelf", { keys, tag, on }),
   cloudGameInfo: (key: string) => invoke<CloudGameInfo>("cloud_game_info", { key }),
   otherInstalls: (key: string | null) => invoke<OtherInstall[]>("other_installs", { key }),
   addInstall: (id: string) => invoke<string>("add_install", { id }),
@@ -397,7 +410,9 @@ export const api = {
   sgdbClearKey: () => invoke<void>("sgdb_clear_key"),
   sgdbSearch: (term: string) => invoke<SgdbGame[]>("sgdb_search", { term }),
   sgdbImages: (gameId: number, kind: ArtKind) => invoke<SgdbImage[]>("sgdb_images", { gameId, kind }),
-  artSetUrl: (key: string, kind: ArtKind, url: string, steam: boolean) => invoke<SteamArtOutcome>("art_set_url", { key, kind, url, steam }),
+  /** `game`: the game on SteamGridDB the image is of, remembered for the game (the picker searches for it, automatic artwork comes from it). */
+  artSetUrl: (key: string, kind: ArtKind, url: string, steam: boolean, game: ArtGame | null = null) =>
+    invoke<SteamArtOutcome>("art_set_url", { key, kind, url, steam, game }),
   artSetFile: (key: string, kind: ArtKind, path: string, steam: boolean) => invoke<SteamArtOutcome>("art_set_file", { key, kind, path, steam }),
   artSteamState: (key: string) => invoke<SteamArtState>("art_steam_state", { key }),
   artSteamRestore: (key: string, kind: ArtKind) => invoke<SteamArtOutcome>("art_steam_restore", { key, kind }),

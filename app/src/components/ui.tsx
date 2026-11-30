@@ -61,6 +61,8 @@ import {
   Unlock,
   Upload,
   X,
+  Pin,
+  SquareCheck,
   type LucideIcon,
 } from "lucide-react";
 import {
@@ -144,6 +146,8 @@ const lucideIcons: Record<string, LucideIcon> = {
   "git-merge": GitMerge,
   bookmark: Bookmark,
   unlink: Unlink2,
+  pin: Pin,
+  select: SquareCheck,
 };
 
 const paths: Record<string, ReactNode> = {
@@ -935,6 +939,61 @@ export function Empty({ icon, title, children }: { icon: string; title: string; 
       <h3>{title}</h3>
       {children}
     </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// BulkBar
+
+/**
+ * The bar of a choice of several things (「选择」: games in the save library,
+ * saves of a game): glass, stuck to the bottom of what it belongs to while
+ * the choice is open. How many are chosen, all or none, the actions
+ * (`children`, buttons), and ✕ or Escape to stop choosing. While an action
+ * runs (`busy`) it stays.
+ */
+export function BulkBar({
+  count,
+  total,
+  onAll,
+  onNone,
+  onClose,
+  busy,
+  children,
+}: {
+  count: number;
+  /** How many there are to choose from: "all" when every one is chosen. */
+  total: number;
+  onAll: () => void;
+  onNone: () => void;
+  onClose: () => void;
+  busy?: boolean;
+  children: ReactNode;
+}) {
+  const t = useT();
+  useLayer(true, busy ? null : onClose);
+  const all = total > 0 && count >= total;
+  return (
+    <div className="bulk-bar" role="toolbar" aria-label={t.bulk.label}>
+      <span className="bulk-count">{t.bulk.chosen(count)}</span>
+      <button className="link" onClick={all ? onNone : onAll} disabled={busy || total === 0}>
+        {all ? t.bulk.none : t.bulk.all}
+      </button>
+      <span className="bulk-sep" aria-hidden />
+      <div className="bulk-actions">{children}</div>
+      <button className="icon-btn" onClick={onClose} disabled={busy} title={t.bulk.close} aria-label={t.bulk.close}>
+        <Icon name="x" size={16} />
+      </button>
+    </div>
+  );
+}
+
+/** A box to tick in front of a row or under a card while choosing several: not a form control, the row is what is clicked. */
+export function Tick({ on }: { on: boolean }) {
+  return (
+    <span className={`tick${on ? " on" : ""}`} aria-hidden>
+      {on && <Icon name="check" size={12} />}
+    </span>
   );
 }
 

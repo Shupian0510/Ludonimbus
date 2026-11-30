@@ -7,7 +7,7 @@ use ludonimbus_core::cloud::memory::Memory;
 use ludonimbus_core::cloud::store::{Entry, Store};
 use ludonimbus_core::cloud::Cloud;
 use ludonimbus_core::config::{self, AppConfig, CloudConfig, GameEntry};
-use ludonimbus_core::shelf::{self, ARCHIVED, FINISHED};
+use ludonimbus_core::shelf::{self, ARCHIVED, FAVORITE, FINISHED, PINNED};
 use ludonimbus_core::snapshot::Trigger;
 use ludonimbus_core::sync::{self, Ctx, Resolution};
 use std::fs;
@@ -114,6 +114,16 @@ fn a_game_goes_on_a_shelf_and_comes_off_it() {
     assert!(record("hollow").tags.is_empty());
     assert!(ctx().cloud().unwrap().record_tags().unwrap().is_empty());
 
-    // Only the two shelves there are.
+    // Favourite and pinned, for several games at once: the game the cloud
+    // has no card of is left out, the other is set.
+    let tags = shelf::set(&c, &["hollow".into(), "never".into()], FAVORITE, true).unwrap();
+    assert_eq!(tags["hollow"], vec![FAVORITE.to_string()]);
+    assert!(!tags.contains_key("never"));
+    shelf::set(&c, &["hollow".into()], PINNED, true).unwrap();
+    assert_eq!(record("hollow").tags, vec![FAVORITE.to_string(), PINNED.to_string()]);
+    shelf::set(&c, &["hollow".into()], FAVORITE, false).unwrap();
+    assert_eq!(record("hollow").tags, vec![PINNED.to_string()]);
+
+    // Only the shelves there are.
     assert!(shelf::set(&c, &["hollow".into()], "favourite", true).is_err());
 }

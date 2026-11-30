@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api, ArtChoice, ArtKind, errorText, GameView, SgdbGame, SgdbImage, SteamArtOutcome, SteamArtState } from "../api";
+import { api, ArtChoice, ArtGame, ArtKind, errorText, GameView, SgdbGame, SgdbImage, SteamArtOutcome, SteamArtState } from "../api";
 import { msg, useT } from "../i18n";
 import { DeviceChip, When } from "./kit";
 import { Badge, Button, Hint, Icon, Spinner, Toggle, useUi } from "./ui";
@@ -80,6 +80,7 @@ export function ArtPicker({
   name,
   current,
   deviceName,
+  sgdb,
   onApplied,
 }: {
   gameKey: string;
@@ -87,12 +88,20 @@ export function ArtPicker({
   current: GameView["art"] | null;
   /** This device's name, to tell a choice made here from one made elsewhere. */
   deviceName?: string;
+  /**
+   * The game on SteamGridDB images were taken from before (`GameView.artGame`):
+   * searched for instead of `name`, which may be in a language SteamGridDB
+   * doesn't know.
+   */
+  sgdb?: ArtGame | null;
   onApplied: () => void;
 }) {
   const ui = useUi();
   const t = useT();
   const [status, setStatus] = useState<{ hasKey: boolean; keyPage: string } | null>(null);
-  const [query, setQuery] = useState(name);
+  // Remembered once an image of it is used (here, or before).
+  const [known, setKnown] = useState<ArtGame | null>(sgdb ?? null);
+  const [query, setQuery] = useState(sgdb?.name ?? name);
   const [games, setGames] = useState<SgdbGame[] | null>(null);
   const [game, setGame] = useState<SgdbGame | null>(null);
   const [kind, setKind] = useState<ArtKind>("cover");
@@ -136,7 +145,7 @@ export function ArtPicker({
       const list = await api.sgdbSearch(term);
       if (seq !== searchSeq.current) return;
       setGames(list);
-      setGame(list[0] ?? null);
+      setGame(list.find((g) => g.id === known?.id) ?? list[0] ?? null);
     } catch (e) {
       if (seq !== searchSeq.current) return;
       setError(errorText(e));
@@ -145,8 +154,8 @@ export function ArtPicker({
   };
 
   useEffect(() => {
-    if (status?.hasKey) search(name);
-  }, [status?.hasKey, name]);
+    if (status?.hasKey) search(sgdb?.name ?? name);
+  }, [status?.hasKey, name, sgdb?.name]);
 
   useEffect(() => {
     if (!game) return setImages([]);
@@ -168,7 +177,10 @@ export function ArtPicker({
   const apply = async (img: SgdbImage) => {
     setBusy(img.id);
     try {
-      const outcome = await api.artSetUrl(gameKey, kind, img.url, inSteam && toSteam);
+      // The game it is of is remembered: searched for next time, and automatic artwork comes from it.
+      const of = game ? { id: game.id, name: game.name } : null;
+      const outcome = await api.artSetUrl(gameKey, kind, img.url, inSteam && toSteam, of);
+      if (of) setKnown(of);
       setApplied({ ...applied, [kind]: img.id });
       changed(outcome);
     } catch (e) {
@@ -279,7 +291,14 @@ export function ArtPicker({
             <Button small icon="search" onClick={() => search(query)}>
               {t.art.search}
             </Button>
+            <Hint text={t.art.searchHint} />
           </div>
+          {known && known.name !== name && (
+            <div className="row muted small art-known">
+              <Icon name="bookmark" size={13} />
+              {t.art.remembered(known.name)}
+            </div>
+          )}
           {games && games.length > 1 && (
             <div className="chips">
               {games.slice(0, 8).map((g) => (
