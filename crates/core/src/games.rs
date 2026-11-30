@@ -729,8 +729,27 @@ pub struct FoundChoice {
     pub exe: Option<PathBuf>,
 }
 
-/// Add a game found by [`crate::discover`].
+/// The game platform a found game was installed by, as kept in
+/// [`GameEntry::installed_by`]: not Steam's own games (those are Steam's by
+/// their store link), nor saves a game that is gone left behind.
+pub fn installed_by(f: &Found) -> Option<String> {
+    f.platform.clone().filter(|p| !f.not_installed && p != "steam" && crate::stores::is_platform(p))
+}
+
+/// Add a game found by [`crate::discover`], remembering which platform
+/// installed it.
 pub fn add_found(f: &Found, c: FoundChoice) -> Result<GameEntry> {
+    let g = add_found_as(f, c)?;
+    match installed_by(f) {
+        Some(p) if g.installed_by.is_none() => update_game(&g.key, |e| {
+            e.installed_by = Some(p.clone());
+            Ok(())
+        }),
+        _ => Ok(g),
+    }
+}
+
+fn add_found_as(f: &Found, c: FoundChoice) -> Result<GameEntry> {
     let name = if c.name.trim().is_empty() { f.name.clone() } else { c.name.trim().to_string() };
     let title = c.ludusavi_title.clone().or_else(|| f.ludusavi_title.clone());
     // Installed through Steam: backed up while Steam Cloud keeps it.
@@ -1002,6 +1021,18 @@ pub fn steam_repair(key: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keeps_which_platform_installed_a_found_game() {
+        let f = |platform: Option<&str>, not_installed: bool| Found { platform: platform.map(str::to_string), not_installed, ..Default::default() };
+        assert_eq!(installed_by(&f(Some("epic"), false)).as_deref(), Some("epic"));
+        assert_eq!(installed_by(&f(Some("battlenet"), false)).as_deref(), Some("battlenet"));
+        // Steam's own games say so by their store link; saves a gone game left aren't a game here.
+        assert_eq!(installed_by(&f(Some("steam"), false)), None);
+        assert_eq!(installed_by(&f(Some("epic"), true)), None);
+        assert_eq!(installed_by(&f(Some("dolphin"), false)), None);
+        assert_eq!(installed_by(&f(None, false)), None);
+    }
 
     fn game(adapter: Option<&str>, exe: Option<&str>, ludusavi: Option<&str>) -> GameEntry {
         GameEntry {

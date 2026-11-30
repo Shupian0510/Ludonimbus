@@ -1,24 +1,12 @@
-/* 「游戏」 (Games.tsx): the games on this PC as a table: a game per row, what
-   is set for it in columns. Rows of one height and columns of one width in
-   every row, whatever a row holds (docs/ui-design.md §4). Built on the
-   variables of styles.css / theme.css; the add dialog's small parts
-   (addGame.css: the icon, "nothing matches") are reused as they are. */
+/* 「游戏」 (Games.tsx): the games handed to Ludonimbus as a table: a game per
+   row, what is set for it in columns. Rows of one height and columns of one
+   width in every row, whatever a row holds (docs/ui-design.md §4). Built on
+   the variables of styles.css / theme.css; the add dialog's small parts
+   (addGame.css: "nothing matches") are reused as they are. */
 
-.gm .tabs {
-  margin-bottom: var(--sp-4);
-}
-.gm .tabs .spinner {
-  width: 12px;
-  height: 12px;
-}
-
-/* The categories (platforms, then where games come from), and what is done
-   to all of Steam's games when Steam is picked. */
+/* The categories: platforms, then where games come from. */
 .gm-cats {
-  margin: calc(-1 * var(--sp-2)) 0 var(--sp-3);
-}
-.gm-bulk {
-  margin-bottom: var(--sp-3);
+  margin: 0 0 var(--sp-3);
 }
 
 .gm-table {
@@ -41,11 +29,6 @@
   padding: 0 14px 0 var(--sp-4);
   border-top: 1px solid var(--line-subtle);
   transition: background-color var(--dur-1) ease;
-}
-/* 没在管理: the game, its saves here, the one thing to do. */
-.gm-row.gm-found {
-  grid-template-columns: minmax(0, 1fr) 132px 248px;
-  height: 58px;
 }
 .gm-row:first-child {
   border-top: 0;
@@ -161,9 +144,6 @@
 @media (max-width: 1120px) {
   .gm-row {
     grid-template-columns: minmax(0, 1fr) 248px 136px 56px;
-  }
-  .gm-row.gm-found {
-    grid-template-columns: minmax(0, 1fr) 248px;
   }
   .gm-row > .gm-saves {
     display: none;

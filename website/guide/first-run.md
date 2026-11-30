@@ -26,7 +26,7 @@
 
 列出在本机找到的游戏，选一个。其余的以后在「游戏」页里加。
 
-列表下面的「Steam 游戏的存档也备份一份」打开时，Steam 装的游戏会另存一份历史，Steam 云照常同步，见 [Steam 装的游戏](../steam/steam-cloud.md)。
+列表下面的「Steam 游戏的存档也备份一份」默认不勾。勾上时，Steam 装的游戏都会加进来另存一份历史，Steam 云照常同步，以后新装的也一样，见 [Steam 装的游戏](../steam/steam-cloud.md)；不勾的话，以后在「添加游戏」里按需要选。
 
 ![首次使用引导：选一个游戏](/screenshots/zh-CN/guide-pick.png)
 

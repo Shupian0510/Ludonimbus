@@ -1,18 +1,20 @@
 // Game platforms — Steam, the Xbox app, Epic, GOG, the EA app, Ubisoft
 // Connect, Rockstar, Amazon Games and Battle.net — and where each one is on
 // this PC (crates/core/src/stores; docs/ui-design.md §3). "Add game → Game
-// platforms" shows every platform: the ones found, with where they are and
-// what they installed, and the ones not found, with finding them again and
-// choosing their folder by hand. The games themselves are listed on the
-// Games page (Games.tsx), by platform: adding is pointing Ludonimbus to them.
+// platforms" shows every platform: the ones found, with the games they
+// installed to add (one by one, ticked, or all at once) and where they are;
+// the ones not found, with finding them again and choosing their folder by
+// hand. The games added are what the Games page (Games.tsx) lists.
 // A platform's logo is its program's own icon (crates/core/src/logos.rs);
 // without the program, its name alone.
 import { useEffect, useMemo, useReducer, useState } from "react";
-import { api, errorText, type Found, type Overview, type PlatformView, type Settings } from "../api";
+import { api, errorText, type Found, type Overview, type PlatformView, type Settings, type SteamCloudApp } from "../api";
+import { bytes } from "../format";
 import { currentLang, msg, useT } from "../i18n";
-import { onPlatform, type Scan } from "./addScan";
+import { onPlatform, savesKnown, type Scan, steamable, SteamOffer } from "./addScan";
 import { Stat } from "./kit";
-import { RowIcon, useOf, useSteamApps } from "./SteamGames";
+import { TakeOverAllDialog } from "./SteamCloud";
+import { CloudMark, RowIcon, SteamBulkBar, useOf, useSteamApps } from "./SteamGames";
 import { Badge, Button, Hint, Icon, type PathChoice, PathField, samePath, Spinner, useUi } from "./ui";
 
 /** The platforms, in their order, read once until something about them changes. */
@@ -280,77 +282,160 @@ export function OtherPlatformsPanel() {
   );
 }
 
-/** A game a platform installed, as "Add game" shows it. */
+/** A game a platform installed, as "Add game" lists it. */
 interface PlatformGame {
   id: string;
   name: string;
   icon: string | null;
-  /** Handed to Ludonimbus (a Steam game: backed up or synced). */
-  managed: boolean;
+  /** Its key in the library, once added. */
+  key: string | null;
+  /** One of Steam's own games. */
+  app?: SteamCloudApp;
+  /** Found by the scan (every other platform's games). */
+  found?: Found;
 }
 
-/** A platform's games at a glance: icon, name, and whether Ludonimbus manages it. */
-function GamesGlance({ games }: { games: PlatformGame[] }) {
+/** It can be added as it is: not added yet, and its saves are known (Steam's own games always). */
+const addable = (g: PlatformGame) => !g.key && (!!g.app || (!!g.found && savesKnown(g.found)));
+
+/** How a platform game's saves stand here: the files found, still looking, or not known yet. */
+function SavesState({ f, scanning }: { f: Found; scanning: boolean }) {
   const t = useT();
-  const shown = games.slice(0, 30);
+  const a = t.addGame;
+  if (f.saveFiles > 0) {
+    return (
+      <Stat icon="file" title={a.localSaves(f.saveFiles)}>
+        {bytes(f.saveBytes)}
+      </Stat>
+    );
+  }
+  if (scanning) return <Spinner />;
+  return <span className="muted small">{savesKnown(f) ? a.savesNone : a.savesUnknown}</span>;
+}
+
+/** Back up or Sync: what a Steam game is set to once added. */
+function SteamAs({ value, onChange }: { value: "backup" | "sync"; onChange: (v: "backup" | "sync") => void }) {
+  const u = useT().steamUse;
   return (
-    <div className="pf-games">
-      {shown.map((g) => (
-        <span key={g.id} className={`pf-game${g.managed ? " managed" : ""}`} title={g.managed ? `${g.name}\n${t.games.managed}` : g.name}>
-          <RowIcon src={g.icon} name={g.name} size={20} />
-          <span className="pf-game-name">{g.name}</span>
-          {g.managed && <Icon name="shield" size={13} />}
-        </span>
+    <div className="seg seg-text steam-use" role="radiogroup">
+      {(
+        [
+          ["backup", u.backup, u.backupTitle],
+          ["sync", u.sync, u.syncTitle],
+        ] as const
+      ).map(([id, label, title]) => (
+        <button type="button" key={id} role="radio" aria-checked={value === id} className={`seg-opt-${id}${value === id ? " on" : ""}`} title={title} onClick={() => onChange(id)}>
+          {label}
+        </button>
       ))}
-      {games.length > shown.length && <span className="pf-more muted small">{t.addGame.moreGames(games.length - shown.length)}</span>}
     </div>
   );
 }
 
 /**
  * "Add game → Game platforms": every platform, picked by its logo. A
- * platform found: where it is, how many games it installed and how many
- * are managed, and the Games page one click away (`onShow`). A platform not
- * found: finding it again, or choosing its folder.
+ * platform found: its games, each added one click or ticked and added
+ * together, all of them at once, with what to set as they are added (a
+ * Steam game: Back up or Sync; any other: add it to Steam too). Where the
+ * platform is, folded under its games. A platform not found: finding it
+ * again, or choosing its folder. Games added here are what the Games page
+ * lists (`onShow` opens it on the platform; `onOpen` opens one game).
  */
-export function PlatformsTab({ scan, overview, onShow }: { scan: Scan; overview: Overview; onShow: (platform: string) => void }) {
+export function PlatformsTab({ scan, overview, onShow, onOpen }: { scan: Scan; overview: Overview; onShow: (platform: string) => void; onOpen: (key: string) => void }) {
   const t = useT();
   const a = t.addGame;
+  const u = t.steamUse;
+  const ui = useUi();
   const platforms = usePlatforms();
   const steam = useSteamApps(overview.steamFound);
   const { load: loadSteam } = steam;
   const [picked, setPicked] = useState<string | null>(null);
+  const [filter, setFilter] = useState("");
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [steamAs, setSteamAs] = useState<"backup" | "sync">("backup");
+  const [alsoSteam, setAlsoSteam] = useState(false);
+  const [takeOver, setTakeOver] = useState<SteamCloudApp[] | null>(null);
 
-  // Each platform's games but Steam's (those are what Steam itself lists).
+  // Each platform's games but Steam's own (those are what Steam itself lists).
   const byPlatform = useMemo(() => {
     const m = new Map<string, PlatformGame[]>();
-    const lang = currentLang();
-    for (const f of scan.all as Found[]) {
+    for (const f of scan.all) {
       if (!onPlatform(f) || f.storeGame || f.storeAppid != null || !f.platform || f.platform === "steam") continue;
-      const g = { id: f.id, name: f.name, icon: f.icon ?? null, managed: !!f.addedKey && scan.library.has(f.addedKey) };
-      m.set(f.platform, [...(m.get(f.platform) ?? []), g]);
+      const key = f.addedKey && scan.library.has(f.addedKey) ? f.addedKey : null;
+      m.set(f.platform, [...(m.get(f.platform) ?? []), { id: f.id, name: f.name, icon: f.icon ?? null, key, found: f }]);
     }
-    for (const list of m.values()) list.sort((x, y) => x.name.localeCompare(y.name, lang));
     return m;
   }, [scan.all, scan.library]);
-  const steamGames = useMemo(() => {
-    const lang = currentLang();
-    return (steam.apps ?? [])
-      .map((x) => ({ id: `steam:${x.appid}`, name: x.name, icon: x.icon ?? null, managed: useOf(x.state, x.autoSync, !!x.key) !== "none" }))
-      .sort((x, y) => x.name.localeCompare(y.name, lang));
-  }, [steam.apps]);
+  const steamGames = useMemo(
+    () =>
+      (steam.apps ?? []).map((x) => ({
+        id: `steam:${x.appid}`,
+        name: x.name,
+        // The icon chosen in Ludonimbus, else the one Steam keeps.
+        icon: overview.games.find((g) => g.key === x.key)?.art.icon ?? x.icon ?? null,
+        key: x.key,
+        app: x,
+      })),
+    [steam.apps, overview.games],
+  );
 
-  const gamesOf = (key: string) => (key === "steam" ? steamGames : (byPlatform.get(key) ?? []));
+  const gamesOf = (key: string): PlatformGame[] => (key === "steam" ? steamGames : (byPlatform.get(key) ?? []));
   const found = (p: PlatformView) => (p.key === "steam" ? overview.steamFound : !!p.client || p.dirs.length > 0 || gamesOf(p.key).length > 0);
   const list = platforms ?? [];
   const current = list.find((p) => p.key === picked) ?? list.find(found) ?? list[0] ?? null;
   const counting = (key: string) => (key === "steam" ? overview.steamFound && !steam.apps : !scan.quick);
 
+  const pick = (key: string) => {
+    setPicked(key);
+    setSelected(new Set());
+    setFilter("");
+  };
+  const toggle = (id: string) =>
+    setSelected((s) => {
+      const next = new Set(s);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
   /** After a platform's place changed: the library, the quick scan and Steam's games again. */
   const changed = async () => {
     await scan.onChanged([]);
-    scan.refresh();
-    if (overview.steamFound) await loadSteam();
+    await Promise.all([scan.refresh(), overview.steamFound ? loadSteam() : null]);
+  };
+
+  /** Add Steam's own games, as Back up; to Sync, the ones Steam Cloud keeps go through taking them over. */
+  const addSteam = async (apps: SteamCloudApp[], as: "backup" | "sync") => {
+    try {
+      const done = await api.steamCloudAdd(apps.map((x) => x.appid));
+      const ok = done.filter((d) => d.key && !d.error);
+      const failed = done.filter((d) => d.error).map((d) => `${apps.find((x) => x.appid === d.appid)?.name ?? d.appid}：${d.error}`);
+      if (ok.length === 1) ui.toast(msg().addGame.added(apps.find((x) => x.appid === ok[0].appid)?.name ?? ""));
+      else if (ok.length > 1) ui.toast(msg().addGame.addedMany(ok.length));
+      if (failed.length) ui.toast(failed.join("\n"), "bad");
+      await loadSteam();
+      await scan.onChanged(ok.map((d) => d.key!));
+      if (as === "sync" && ok.length > 0) {
+        const fresh = await api.steamCloudApps();
+        const toTake = fresh.filter((x) => x.key && x.state === "backup" && ok.some((d) => d.appid === x.appid));
+        if (toTake.length > 0) setTakeOver(toTake);
+      }
+    } catch (e) {
+      ui.toast(errorText(e), "bad");
+    }
+  };
+  /** Add the scan's games; then, when asked, add the ones that can be to Steam. */
+  const addFound = async (games: Found[], toSteam: boolean) => {
+    const done = await scan.add(games);
+    const candidates = done.filter((d) => steamable(d.f)).map((d) => ({ key: d.key, name: d.name }));
+    if (toSteam && candidates.length > 0) scan.setToSteam(candidates);
+  };
+  const add = async (games: PlatformGame[], opts: { steamAs: "backup" | "sync"; toSteam: boolean }) => {
+    const apps = games.flatMap((g) => (g.app ? [g.app] : []));
+    const scanned = games.flatMap((g) => (g.found ? [g.found] : []));
+    if (apps.length) await addSteam(apps, opts.steamAs);
+    if (scanned.length) await addFound(scanned, opts.toSteam);
+    setSelected((s) => new Set([...s].filter((id) => !games.some((g) => g.id === id))));
   };
 
   if (!platforms) {
@@ -362,24 +447,36 @@ export function PlatformsTab({ scan, overview, onShow }: { scan: Scan; overview:
   }
 
   const pane = (p: PlatformView) => {
-    const games = gamesOf(p.key);
+    const isSteam = p.key === "steam";
     if (!found(p)) {
       return (
         <div className="pf-missing">
           <h3>
-            {a.platformMissing(p.name)} <Hint text={p.key === "steam" ? a.steamMissingHint : a.platformMissingHint} />
+            {a.platformMissing(p.name)} <Hint text={isSteam ? a.steamMissingHint : a.platformMissingHint} />
           </h3>
-          {p.key === "steam" ? <SteamPlace onChanged={changed} /> : <PlatformPlaces platform={p} onChanged={changed} primary />}
+          {isSteam ? <SteamPlace onChanged={changed} /> : <PlatformPlaces platform={p} onChanged={changed} primary />}
         </div>
       );
     }
-    const managed = games.filter((g) => g.managed).length;
+    const games = gamesOf(p.key);
+    const lang = currentLang();
+    const q = filter.trim().toLowerCase();
+    // The ones still to add first, then the ones added; by name.
+    const shown = games
+      .filter((g) => !q || g.name.toLowerCase().includes(q))
+      .sort((x, y) => Number(!!x.key) - Number(!!y.key) || x.name.localeCompare(y.name, lang));
+    const added = games.filter((g) => g.key).length;
+    const toAdd = games.filter(addable);
+    const chosen = games.filter((g) => selected.has(g.id) && addable(g));
+    const shownToAdd = shown.filter(addable);
+    const allTicked = shownToAdd.length > 0 && shownToAdd.every((g) => selected.has(g.id));
+    const where = isSteam ? null : (p.client ?? p.dirs[0] ?? null);
     return (
       <>
         <div className="pf-head">
           <PlatformLogo logo={p.logo} size={26} />
           <h3>{p.name}</h3>
-          {counting(p.key) ? (
+          {counting(p.key) || scan.refreshing ? (
             <Spinner />
           ) : (
             <span className="pf-stats">
@@ -387,21 +484,110 @@ export function PlatformsTab({ scan, overview, onShow }: { scan: Scan; overview:
                 {a.platformGames(games.length)}
               </Stat>
               {games.length > 0 && (
-                <Stat icon="shield" title={a.platformManaged(managed)}>
-                  {a.platformManaged(managed)}
+                <Stat icon="shield" title={a.platformAdded(added)}>
+                  {a.platformAdded(added)}
                 </Stat>
               )}
             </span>
           )}
           <span className="grow" />
-          {games.length > 0 && (
-            <Button kind="primary" icon="arrow" onClick={() => onShow(p.key)}>
+          {added > 0 && (
+            <button type="button" className="link small" onClick={() => onShow(p.key)}>
               {a.showInGames}
+            </button>
+          )}
+          {!isSteam && toAdd.length > 1 && (
+            <Button small icon="plus" title={a.addAllTitle} onClick={() => add(toAdd, { steamAs, toSteam: alsoSteam })} busyText={a.adding}>
+              {a.addAll(toAdd.length)}
             </Button>
           )}
         </div>
-        {p.key === "steam" ? <SteamPlace onChanged={changed} /> : <PlatformPlaces platform={p} onChanged={changed} />}
-        {games.length > 0 ? <GamesGlance games={games} /> : !counting(p.key) && <p className="muted small pf-none">{a.platformNoGames}</p>}
+        {isSteam && steam.apps && steam.apps.length > 0 && <SteamBulkBar apps={steam.apps} onChanged={changed} />}
+        <details className="pf-where" open={games.length === 0}>
+          <summary>
+            <span>{a.where}</span>
+            {where && <code className="path">{where.replace(/[\\/][^\\/]*\.exe$/i, "")}</code>}
+          </summary>
+          {isSteam ? <SteamPlace onChanged={changed} /> : <PlatformPlaces platform={p} onChanged={changed} />}
+        </details>
+        {games.length === 0 ? (
+          !counting(p.key) && <p className="muted small pf-none">{a.platformNoGames}</p>
+        ) : (
+          <>
+            <div className="pf-list-head">
+              {games.length > 8 && <input className="input pf-filter" placeholder={a.filter} value={filter} onChange={(e) => setFilter(e.target.value)} />}
+              <span className="grow" />
+              {shownToAdd.length > 1 && (
+                <button
+                  type="button"
+                  className="link small"
+                  onClick={() => setSelected((s) => (allTicked ? new Set([...s].filter((id) => !shownToAdd.some((g) => g.id === id))) : new Set([...s, ...shownToAdd.map((g) => g.id)])))}
+                >
+                  {allTicked ? a.selectNone : a.selectAll}
+                </button>
+              )}
+            </div>
+            <div className="ag-list">
+              {shown.map((g) => {
+                const can = addable(g);
+                const on = selected.has(g.id);
+                return (
+                  <div key={g.id} className={`ag-row ag-row-game${on ? " picked" : ""}${g.key ? " added" : ""}`} onClick={() => can && toggle(g.id)}>
+                    <span className="ag-check">{can && <input type="checkbox" checked={on} onChange={() => toggle(g.id)} onClick={(e) => e.stopPropagation()} aria-label={g.name} />}</span>
+                    <RowIcon src={g.icon} name={g.name} />
+                    <span className="ag-name" title={g.found?.exe ?? g.name}>
+                      {g.name}
+                    </span>
+                    <span className="ag-cell">{g.app ? <CloudMark app={g.app} /> : g.found && <SavesState f={g.found} scanning={scan.scanning} />}</span>
+                    <span className="ag-action" onClick={(e) => e.stopPropagation()}>
+                      {g.key ? (
+                        <>
+                          <span className="muted small">{g.app ? { none: u.none, backup: u.backup, sync: u.sync }[useOf(g.app.state, g.app.autoSync, true)] : a.groupAddedShort}</span>
+                          <Button small kind="ghost" onClick={() => onOpen(g.key!)}>
+                            {a.view}
+                          </Button>
+                        </>
+                      ) : can ? (
+                        <Button small icon="plus" onClick={() => add([g], { steamAs: "backup", toSteam: false })} busyText={a.adding}>
+                          {a.addOne}
+                        </Button>
+                      ) : (
+                        g.found && (
+                          <Button small icon="search" onClick={() => scan.setFinder(g.found!)}>
+                            {a.pickSaves}
+                          </Button>
+                        )
+                      )}
+                    </span>
+                  </div>
+                );
+              })}
+              {shown.length === 0 && <p className="muted small ag-none">{a.noMatch}</p>}
+            </div>
+          </>
+        )}
+        {chosen.length > 0 && (
+          <div className="scan-foot">
+            <span>{a.selected(chosen.length)}</span>
+            {isSteam ? (
+              <span className="pf-as">
+                {a.addAs}
+                <SteamAs value={steamAs} onChange={setSteamAs} />
+              </span>
+            ) : (
+              chosen.some((g) => g.found && steamable(g.found)) && (
+                <label className="check-line pf-also">
+                  <input type="checkbox" checked={alsoSteam} onChange={(e) => setAlsoSteam(e.target.checked)} />
+                  {a.alsoSteam}
+                  <Hint text={a.alsoSteamHint} />
+                </label>
+              )
+            )}
+            <Button kind="primary" icon="plus" onClick={() => add(chosen, { steamAs, toSteam: alsoSteam })} busyText={a.adding}>
+              {a.addN(chosen.length)}
+            </Button>
+          </div>
+        )}
       </>
     );
   };
@@ -419,7 +605,7 @@ export function PlatformsTab({ scan, overview, onShow }: { scan: Scan; overview:
               role="tab"
               aria-selected={on}
               className={`ag-chip${on ? " on" : ""}${here ? "" : " missing"}`}
-              onClick={() => setPicked(p.key)}
+              onClick={() => pick(p.key)}
               title={here ? p.name : a.platformMissing(p.name)}
             >
               <PlatformLogo logo={p.logo} />
@@ -429,10 +615,26 @@ export function PlatformsTab({ scan, overview, onShow }: { scan: Scan; overview:
           );
         })}
       </div>
+      <SteamOffer scan={scan} />
       {current && (
         <div className="ag-pane pf-pane" key={current.key}>
           {pane(current)}
         </div>
+      )}
+      {takeOver && (
+        <TakeOverAllDialog
+          games={takeOver}
+          onClose={() => setTakeOver(null)}
+          onDone={async (done) => {
+            setTakeOver(null);
+            const ok = done.filter((d) => !d.error).length;
+            ui.toast(msg().steamUse.allSynced(ok), ok > 0 ? "ok" : "warn");
+            const left = done.filter((d) => d.error).map((d) => `${takeOver.find((x) => x.appid === d.appid)?.name ?? d.appid}：${d.error}`);
+            if (left.length) ui.toast(left.join("\n"), "warn");
+            await loadSteam();
+            await scan.onChanged([]);
+          }}
+        />
       )}
     </div>
   );

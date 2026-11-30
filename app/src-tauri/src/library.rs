@@ -265,7 +265,36 @@ pub async fn game_file(path: String, key: Option<String>, exe: Option<String>) -
 /// Steam shortcuts (all accounts), Epic and GOG games. Fast.
 #[tauri::command]
 pub async fn scan_quick() -> CmdResult<Vec<Found>> {
-    blocking(|| Ok(offer_found(discover::quick(&config::load()?)))).await
+    blocking(|| {
+        let found = discover::quick(&config::load()?);
+        learn_installed_by(&found);
+        Ok(offer_found(found))
+    })
+    .await
+}
+
+/// Games added before Ludonimbus kept which platform installed them: the
+/// scan knows (`added_key`), so it is kept now.
+fn learn_installed_by(found: &[Found]) {
+    let learned: HashMap<&str, String> = found.iter().filter_map(|f| Some((f.added_key.as_deref()?, games::installed_by(f)?))).collect();
+    if learned.is_empty() {
+        return;
+    }
+    let missing = config::load().map(|c| c.games.iter().any(|g| g.installed_by.is_none() && learned.contains_key(g.key.as_str()))).unwrap_or(false);
+    if !missing {
+        return;
+    }
+    let done = config::update(|c| {
+        for g in c.games.iter_mut().filter(|g| g.installed_by.is_none()) {
+            if let Some(p) = learned.get(g.key.as_str()) {
+                g.installed_by = Some(p.clone());
+            }
+        }
+        Ok(())
+    });
+    if let Err(e) = done {
+        ludonimbus_core::logger::log("scan", format!("couldn't keep which platform installed the games: {e:#}"));
+    }
 }
 
 /// Games Ludusavi finds saves for. Takes up to a minute.

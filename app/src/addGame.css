@@ -141,6 +141,39 @@
 .ag-row-steam {
   grid-template-columns: 32px minmax(0, 1fr) 120px 16px auto;
 }
+/* A platform's game in "Add game": tick, icon, name, saves, action. */
+.ag-row-game {
+  grid-template-columns: 18px 32px minmax(0, 1fr) 150px 170px;
+  cursor: default;
+}
+.ag-row-game:has(input[type="checkbox"]) {
+  cursor: pointer;
+}
+.ag-row.picked {
+  background: rgba(14, 165, 233, 0.12);
+  box-shadow: inset 3px 0 0 var(--accent-2);
+}
+.ag-row.added .ag-name,
+.ag-row.added .ag-icon {
+  opacity: 0.6;
+}
+.ag-check {
+  display: grid;
+  place-items: center;
+}
+.ag-check input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent-2);
+  cursor: pointer;
+}
+.ag-action {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--sp-2);
+}
 .ag-name {
   min-width: 0;
   overflow: hidden;
@@ -241,46 +274,59 @@
 .pf-places > .row {
   margin-top: 2px;
 }
-/* Its games at a glance: small pills, the managed ones marked. */
-.pf-games {
+/* Where it is: one quiet line, opened to change it. */
+.pf-where > summary {
   display: flex;
-  flex-wrap: wrap;
-  align-content: flex-start;
-  gap: 6px;
-  max-height: 34vh;
-  overflow: auto;
-}
-.pf-game {
-  display: inline-flex;
   align-items: center;
-  gap: 6px;
-  max-width: 260px;
-  height: 30px;
-  padding: 0 10px 0 5px;
-  border: 1px solid var(--line-subtle);
-  border-radius: 999px;
-  background: var(--surface-1);
+  gap: var(--sp-2);
+  min-width: 0;
+  color: var(--muted);
   font-size: var(--fs-small);
+  cursor: pointer;
+  list-style: none;
 }
-.pf-game .ag-icon {
-  width: 20px;
-  height: 20px;
-  border-radius: 5px;
-  font-size: 11px;
+.pf-where > summary::-webkit-details-marker {
+  display: none;
 }
-.pf-game-name {
+.pf-where > summary::before {
+  content: "▸";
+  font-size: 10px;
+  transition: transform var(--dur-1) ease;
+}
+.pf-where[open] > summary::before {
+  transform: rotate(90deg);
+}
+.pf-where > summary .path {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.pf-game.managed svg {
-  flex: none;
-  color: var(--ok);
+.pf-where[open] > summary {
+  margin-bottom: var(--sp-2);
 }
-.pf-more {
-  align-self: center;
-  padding: 0 6px;
+/* Above the list: filtering by name, ticking all. */
+.pf-list-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+.pf-list-head:not(:has(*)) {
+  display: none;
+}
+.pf-filter {
+  width: 240px;
+}
+/* The footer's setup: what a Steam game is added as, adding to Steam too. */
+.pf-as {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-small);
+  color: var(--text-2);
+}
+.pf-also {
+  font-size: var(--fs-small);
 }
 .pf-none {
   margin: 0;

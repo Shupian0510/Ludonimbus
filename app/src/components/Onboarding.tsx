@@ -132,8 +132,8 @@ export function Onboarding({
   const [picked, setPicked] = useState<string | null>(null);
   const [added, setAdded] = useState<{ key: string; found: Found; check: StatusReport; files: LocalFiles | null } | null>(null);
   const [backup, setBackup] = useState<SnapshotSummary | null>(null);
-  // The Steam games' saves backed up too (beside Steam Cloud), on unless unticked.
-  const [steamBackup, setSteamBackup] = useState(true);
+  // The Steam games' saves backed up too (beside Steam Cloud): only when ticked, Steam's games are added one by one or all at once in "Add game" otherwise.
+  const [steamBackup, setSteamBackup] = useState(false);
 
   // Second device: the cloud's games ticked (the ones found here, until the user ticks), then added and taken.
   const matches = useMemo(() => new Map((cloudGames ?? []).map((c) => [c.key, matchOf(c, found)])), [cloudGames, found]);

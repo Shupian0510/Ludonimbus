@@ -238,11 +238,6 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
     else if (s === "collection" || s === "media") setPage({ name: "media" });
     else if (s === "devices") setPage({ name: "devices" });
     else if (s === "games") setPage({ name: "games" });
-    else if (s === "games-steam") {
-      // The Games page on Steam's games, as "Add game → Game platforms" opens it.
-      setGamesFocus({ category: "p:steam", n: 1 });
-      setPage({ name: "games" });
-    }
     else if (SCENE_ADD[s]) addGame();
   }, [overview]);
 

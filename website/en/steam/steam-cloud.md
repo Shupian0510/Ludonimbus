@@ -16,15 +16,18 @@ Games without Steam Cloud have two: "Leave" and "Sync". With "Sync", Ludonimbus 
 
 ## Where to choose
 
-- **The Steam category of the Games page**: "Not managed" has the ones not handed to Ludonimbus yet, "Managed" the ones backed up or synced, with the choice on each row. "See them on the Games page" under "Add game → Game platforms → Steam" opens it.
-- **"Choose…" under Settings → Steam → "Steam games"**: one list of every game Steam installed.
+- **When adding: "Add game → Game platforms → Steam"** lists every game Steam installed. The ones not added yet are added one by one with "Add", or ticked and added with "Add as Back up / Sync" at the bottom. Back up is the default; with Sync, the games Steam Cloud keeps go on to the confirmation described under "Sync" below.
+- **Once added: the Games page** has a row for each Steam game, with the three choices to switch right there; the Steam category shows only them.
+- **"Choose…" under Settings → Steam → "Steam games"**: one list of every game Steam installed, added or not.
 - **The Settings tab of the game page**: for a game Steam installed, the "Steam Cloud saves" panel at the top has the same three choices.
 
-![The Games page: games Steam installed](/screenshots/en/games-steam.png)
+Ludonimbus never adds Steam's games by itself: only when you pick them here, turn on "Back up Steam games installed from now on", or tick "Back up the saves of Steam games too" in the first-run guide.
 
-With the Steam category picked, there is also:
+![Add game → Game platforms: games Steam installed](/screenshots/en/add-game-platforms.png)
 
-- **Back up all**: sets every game to "Back up". Steam Cloud keeps syncing, and Ludonimbus keeps its own copies.
+Above the list there is also:
+
+- **Back up all**: adds every game not added yet, set to "Back up". Steam Cloud keeps syncing, and Ludonimbus keeps its own copies.
 - **Back up Steam games installed from now on**: games you install in Steam later are added and backed up by themselves. The ones installed now are yours to choose.
 
 "Back up" carries no risk: Ludonimbus reads and never writes.
@@ -67,7 +70,7 @@ Games with anti-cheat or their own launcher may not start through Ludonimbus. Ti
 
 ### Syncing all of them
 
-With the Steam category picked, "More → Sync all backed-up games…" at the right of the row on top (also over the Steam list in Settings) switches every "Back up" game to "Sync" at once. Without the plugin, turn Steam Cloud off for all games first: in Steam, Settings → Cloud → turn off "Enable Steam Cloud". With the plugin, Ludonimbus turns it off game by game and that main switch stays as it is. Games Steam hadn't finished syncing are skipped and stay backed up.
+"More → Sync all backed-up games…" at the right of the row above the Steam list (in Add game and in Settings) switches every "Back up" game to "Sync" at once. Without the plugin, turn Steam Cloud off for all games first: in Steam, Settings → Cloud → turn off "Enable Steam Cloud". With the plugin, Ludonimbus turns it off game by game and that main switch stays as it is. Games Steam hadn't finished syncing are skipped and stay backed up.
 
 ## Going back to Back up
 

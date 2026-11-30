@@ -105,6 +105,13 @@ interface Recent {
   steamable: boolean;
 }
 
+/** A game the scan found, added: its key in the library and its name. */
+export interface Added {
+  f: Found;
+  key: string;
+  name: string;
+}
+
 /**
  * The scans of this device, shared by "Game platforms" and "Scan folders":
  * the quick scan, Ludusavi's (slow, once while the app runs), folders the
@@ -150,10 +157,18 @@ export function useScan(onChanged: (keys: string[]) => void | Promise<void>, ove
     if (sceneIs("add-game-scan-folder")) api.scanFolder("D:\\Games").then(setFolders, () => undefined);
   }, [rescan, ui]);
 
-  /** The quick scan again, quietly: games were added or let go somewhere else (the add dialog, a game's menu). */
-  const refresh = useCallback(() => {
+  /** The quick scan again, quietly: games were added or let go somewhere else, a platform's folder was chosen. */
+  const [refreshing, setRefreshing] = useState(false);
+  const refresh = useCallback(async () => {
     if (!started.current) return;
-    api.scanQuick().then(setQuick, () => undefined);
+    setRefreshing(true);
+    try {
+      setQuick(await api.scanQuick());
+    } catch {
+      // The list stays as it was.
+    } finally {
+      setRefreshing(false);
+    }
   }, []);
 
   const scanFolder = async () => {
@@ -178,7 +193,7 @@ export function useScan(onChanged: (keys: string[]) => void | Promise<void>, ove
     return merged;
   }, [quick, folders, ludusavi, added]);
 
-  const remember = (pairs: { f: Found; key: string; name: string }[]) => {
+  const remember = (pairs: Added[]) => {
     if (!pairs.length) return;
     setAdded((a) => ({ ...a, ...Object.fromEntries(pairs.map((p) => [p.f.id, p.key])) }));
     for (const p of pairs) {
@@ -189,9 +204,9 @@ export function useScan(onChanged: (keys: string[]) => void | Promise<void>, ove
     void onChanged(pairs.map((p) => p.key));
   };
 
-  /** Add games as the scan found them; what was added and what was not, as messages. */
-  const add = async (list: Found[]) => {
-    const done: { f: Found; key: string; name: string }[] = [];
+  /** Add games as the scan found them; what was added and what was not, as messages. Returns what was added. */
+  const add = async (list: Found[]): Promise<Added[]> => {
+    const done: Added[] = [];
     const failed: string[] = [];
     for (const f of list) {
       try {
@@ -204,6 +219,7 @@ export function useScan(onChanged: (keys: string[]) => void | Promise<void>, ove
     if (done.length === 1) ui.toast(msg().addGame.added(done[0].name));
     else if (done.length) ui.toast(msg().addGame.addedMany(done.length));
     if (failed.length) ui.toast(failed.join("\n"), "bad");
+    return done;
   };
 
   return {
@@ -215,6 +231,7 @@ export function useScan(onChanged: (keys: string[]) => void | Promise<void>, ove
     library,
     start,
     refresh,
+    refreshing,
     rescan,
     scanFolder,
     add,
