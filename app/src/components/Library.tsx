@@ -566,7 +566,8 @@ function HandheldLine() {
 }
 
 /** A menu that closes on a click outside `ref` and on Escape (「平台 ▾」, 「排序 ▾」). */
-function useDropdown() {
+/** A dropdown under its button: closes on a click outside it or `Esc`. */
+export function useDropdown() {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {

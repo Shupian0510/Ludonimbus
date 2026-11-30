@@ -199,6 +199,8 @@ pub struct InstallView {
     /// Its group: the family, else shared with the other installs it shares
     /// an id with (「存档转换」 lists a group of two or more).
     group: String,
+    /// What its saves are, as `GameView.format`.
+    format: savelib::SaveFormat,
 }
 
 /// Versions installed on this PC that aren't in the library (games Steam
@@ -220,6 +222,7 @@ pub async fn other_installs(key: Option<String>) -> CmdResult<Vec<InstallView>> 
             .map(|i| {
                 let (family, group) = families.remove(&i.id).unwrap_or_else(|| (None, i.id.clone()));
                 InstallView {
+                    format: savelib::format_of(&i.entry),
                     logo: logos::for_game(&i.entry, None).and_then(|f| crate::art::logo_url(&f)),
                     same: same.contains(&i.id),
                     store_name: ludonimbus_core::stores::name(&i.store).to_string(),

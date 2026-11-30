@@ -6,13 +6,22 @@
 
 ## Games you can convert
 
-A game shows up here when it has two or more versions. A version can be:
+A game shows up here when it has two or more versions whose saves carry over. A version can be:
 
 - installed on this PC, also when it isn't in the library (such as a Steam version left to Steam Cloud);
 - in the library;
 - saved in the cloud, the Switch and emulators included.
 
 Ludonimbus tells versions apart by the game itself (the store's game id, the Switch title id, the rule list), not by guessing from names. With many games, search at the top.
+
+Only versions whose saves carry over are listed:
+
+- **The same format**: the PC versions (Steam, Xbox, Epic, GOG) among themselves; one console's emulators and the console itself, such as Ryujinx, Eden and the Switch.
+- **A rule for converting them**: such as Stardew Valley's Switch and PC versions.
+- A game's Wii U and Switch versions don't share saves, so they aren't listed, even when linked as one game by hand.
+- Saves in the cloud that are a version's own on this PC (both Steam's, or both the same emulator's) come back with "Import" or "Restore from cloud" in the library, not here.
+
+A version's name says which saves it has: Steam, Xbox, Cemu, Switch…
 
 ## From which version, to which
 
@@ -22,6 +31,15 @@ Open a game:
 - **To**: pick a version on this PC, in the library or not.
 
 By default "To" is the Steam version outside the library, and "From" the other version played last. "Convert…" opens the conversion screen: where each file goes and why, what stays behind and what is in the way, the same as [Cross-platform](./game-versions.md#send).
+
+## Pick two versions
+
+For a game the list doesn't have (say two installs that weren't recognized as one game), use "Pick two versions" at the top:
+
+- **From**: any version: in the library on this PC, installed here and not added, or in the cloud. The menu has a search.
+- **To**: a version on this PC.
+
+When the two keep saves in different formats, a line below says so, and the conversion screen says which files can't go.
 
 ## Kept first, so it can be undone
 

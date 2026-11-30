@@ -1,4 +1,5 @@
 // Generated from the Rust types by ts-rs. Don't edit: change the Rust type, then run `cargo test -p ludonimbus-app export_bindings` (docs/development.md).
+import type { SaveFormat } from "./SaveFormat";
 
 /**
  * A version of a game installed on this PC that isn't in the library.
@@ -34,4 +35,8 @@ family: string | null,
  * Its group: the family, else shared with the other installs it shares
  * an id with (「存档转换」 lists a group of two or more).
  */
-group: string, };
+group: string, 
+/**
+ * What its saves are, as `GameView.format`.
+ */
+format: SaveFormat, };

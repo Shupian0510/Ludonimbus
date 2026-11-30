@@ -106,6 +106,7 @@ export type * from "./RestoreDefaults";
 export type * from "./Retention";
 export type * from "./SaveBind";
 export type * from "./SaveCandidate";
+export type * from "./SaveFormat";
 export type * from "./SaveLine";
 export type * from "./SaveSource";
 export type * from "./SaveSourceKind";

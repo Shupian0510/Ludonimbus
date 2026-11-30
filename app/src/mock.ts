@@ -14,6 +14,7 @@ import type {
   PlatformMarks,
   PlaytimeDevice,
   PlaytimeSummary,
+  SaveFormat,
   SaveLine,
   SnapshotSummary,
   StatusReport,
@@ -376,8 +377,19 @@ const checks: Record<string, StatusReport> = {
 };
 if (!mockScene) checks["slay-the-spire"] = { ...report("slay-the-spire", "synced", 6, 48200), incomplete: true };
 
+/** What a sample version's saves are (savelib.rs `format_of`), from its other fields. */
+function mockFormat(g: Pick<GameView, "adapter" | "saves" | "installedBy" | "source"> & { store?: GameView["store"] }): SaveFormat {
+  // Stardew Valley's saves go between its Switch and PC versions by its rule.
+  const rule = g.saves.some((s) => s.includes("0100e65002bb8000")) ? "stardew-valley" : null;
+  const consoles: Record<string, string> = { ryujinx: "switch", eden: "switch", dolphin: "gc-wii", cemu: "wiiu", pcsx2: "ps2", azahar: "3ds" };
+  if (g.source.kind === "emulator" && g.adapter) return { kind: `emu:${g.adapter}`, scope: consoles[g.adapter] ?? g.adapter, rule };
+  if (g.source.kind === "recomp" && g.adapter) return { kind: `recomp:${g.adapter}`, scope: g.adapter, rule };
+  if (g.source.kind === "console") return { kind: "switch", scope: "switch", rule };
+  return { kind: g.store ? "steam" : (g.installedBy ?? "pc"), scope: "pc", rule };
+}
+
 function game(key: string, name: string, appid: number, platform: string, exe: string, saves: string[], extra: Partial<GameView> = {}): GameView {
-  return {
+  const g: GameView = {
     key,
     name,
     adapter: key,
@@ -419,17 +431,21 @@ function game(key: string, name: string, appid: number, platform: string, exe: s
     store: null,
     // The platform that installed it (overview.rs `installed_by`): Steam's own games, and the Epic / Xbox samples below.
     installedBy: extra.store ? "steam" : null,
+    // Worked out from the rest below.
+    format: { kind: null, scope: "pc", rule: null },
     autoPull: !!appid,
     // Worked out over the library in `get_overview` (the backend: lastplayed.rs).
     lastPlayed: null,
     current: false,
     ...extra,
   };
+  if (!extra.format) g.format = mockFormat(g);
+  return g;
 }
 
 /** A game only the cloud has (added on another device). */
 function cloudGame(key: string, name: string, family: string, source: CloudOnlyView["source"], extra: Partial<CloudOnlyView> = {}): CloudOnlyView {
-  return {
+  const c: CloudOnlyView = {
     key,
     name,
     adapter: null,
@@ -439,6 +455,8 @@ function cloudGame(key: string, name: string, family: string, source: CloudOnlyV
     saves: [],
     source,
     installedBy: null,
+    // What its save lines say (savelib.rs `cloud_format`): worked out below.
+    format: { kind: null, scope: "pc", rule: null },
     art: { cover: null, wide: null, hero: null, logo: null, icon: null },
     playtime: devicePlaytime(0, 6, 0),
     family,
@@ -447,6 +465,8 @@ function cloudGame(key: string, name: string, family: string, source: CloudOnlyV
     current: false,
     ...extra,
   };
+  if (!extra.format) c.format = mockFormat(c);
+  return c;
 }
 
 /** An emulator game (no artwork in the preview: shows the name instead). */
@@ -504,7 +524,7 @@ const overview: Overview = {
   cloudOnly: [
     // Saved on the laptop's Steam: its Steam version installed here (`mockInstalls`) is the same version, nothing to convert.
     cloudGame("hollow-knight", "Hollow Knight", "hollow-knight", { kind: "pc", name: null, detail: null, label: "Steam", logo: null }, { installedBy: "steam" }),
-    cloudGame("celeste-gog", "Celeste", "celeste", { kind: "pc", name: null, detail: null, label: "GOG", logo: null }),
+    cloudGame("celeste-gog", "Celeste", "celeste", { kind: "pc", name: null, detail: null, label: "GOG", logo: null }, { format: { kind: "gog", scope: "pc", rule: null } }),
   ],
   // Games deleted from the library (「最近删除」, cloudtrash.rs): none until the mock deletes one.
   deleted: [],
@@ -619,6 +639,23 @@ if (!mockScene) {
   shelve("zelda-oot-longshot", ["favorite", playing]);
   shelve("hades", ["favorite"]);
   shelve("bloodborne-lantern", [playing]);
+}
+
+// A Wii U game in Cemu, linked by hand to the Switch's own saves of it: a
+// Switch save isn't a Wii U save, so 「存档转换」 doesn't list the game;
+// 「自选两个版本」 still takes the two. Not in the docs screenshots.
+if (!mockScene) {
+  const botw = "cemu-botw";
+  const name = L("塞尔达传说 旷野之息", "The Legend of Zelda: Breath of the Wild");
+  snapshots["nx-01007ef00011e000"] = [snap("01NX1", 60 * 24 * 6, "Switch", "auto-exit", 2400000, 4)];
+  overview.games.push({
+    ...emuGame(botw, name, "Cemu", L("Wii U 模拟器", "Wii U emulator"), "D:\\Emulators\\Cemu\\Cemu.exe", ["{mlc}/usr/save/00050000/101c9300/**"], 30),
+    family: botw,
+    link: `link:${botw}`,
+  });
+  overview.cloudOnly.push(
+    cloudGame("nx-01007ef00011e000", name, botw, { kind: "console", name: "Switch", detail: null, label: null, logo: null }, { saves: ["{nxsave-01007ef00011e000}/**"], link: `link:${botw}` }),
+  );
 }
 
 // Celeste's Steam version on this PC too, on one card with the Epic one: its
@@ -1144,6 +1181,7 @@ function mockInstalls(key: string | null): OtherInstall[] {
       same: names.has(norm(a.name)) || (!!of && family === of.family),
       family,
       group: family ?? `steam:${a.appid}`,
+      format: { kind: "steam", scope: "pc", rule: a.appid === 413150 ? "stardew-valley" : null },
     };
   });
 }

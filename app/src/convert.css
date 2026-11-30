@@ -114,6 +114,111 @@
   flex: 1;
   min-width: 0;
 }
+.cv-foot .caption.warn {
+  color: var(--warn);
+}
+
+/* 「自选两个版本」: the first row, any two versions, each from a list with a
+   search. Not clipped like a game's row: the list floats out of it. */
+.panel.cv-game.cv-free {
+  overflow: visible;
+  border-style: dashed;
+}
+.panel.cv-game.cv-free.open {
+  border-style: solid;
+}
+.cv-free > .cv-head {
+  border-radius: inherit;
+}
+.cv-free-mark {
+  display: grid;
+  place-items: center;
+  color: var(--accent);
+}
+.cv-select {
+  min-width: 0;
+  max-width: min(460px, 100%);
+}
+.cv-select-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 340px;
+  max-width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-inset);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-small);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color var(--dur-1) ease,
+    box-shadow var(--dur-2) ease;
+}
+.cv-select-btn:hover {
+  border-color: var(--line-strong);
+}
+.cv-select-btn.open {
+  border-color: var(--accent-2);
+  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.18);
+}
+.cv-select-btn > svg:last-child {
+  flex: none;
+  margin-left: auto;
+  color: var(--muted);
+}
+.cv-select-none {
+  flex: 1;
+  color: var(--muted);
+}
+.cv-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+.cv-line > svg {
+  flex: none;
+  color: var(--muted);
+}
+.cv-line-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.cv-line .cv-where {
+  flex: none;
+  margin-left: auto;
+}
+.popover.cv-pop {
+  right: auto;
+  left: 0;
+  width: 380px;
+  max-width: calc(100vw - 48px);
+  padding: 8px;
+  transform-origin: top left;
+}
+.cv-pop .search input {
+  width: 100%;
+}
+.cv-pop-list {
+  max-height: min(48vh, 340px);
+  margin-top: 4px;
+  overflow-y: auto;
+}
+.cv-pop-list .plat-item .cv-line-name {
+  font-weight: 500;
+}
+.cv-pop-none {
+  margin: 10px 4px 4px;
+}
 .cv-recent {
   margin-top: 28px;
 }

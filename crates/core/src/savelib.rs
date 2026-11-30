@@ -209,6 +209,43 @@ pub fn store_of(cfg: &AppConfig, c: &Cached, key: &str) -> Option<String> {
     }
 }
 
+/// What a version's saves are: which versions can take them, for
+/// 「存档转换」 (docs/ui-design.md).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveFormat {
+    /// The kind of install they are from ([`crate::cloud::upgrade::line_kind`]:
+    /// `steam`, `xbox`, `pc`, `emu:<rule>`, `recomp:<rule>`, `switch`…). Two
+    /// versions of one kind are the same version, on two devices say.
+    /// `None` when it can't be told (see [`cloud_format`]).
+    pub kind: Option<String>,
+    /// Their format ([`save_scope`]): versions of one format take each
+    /// other's saves.
+    pub scope: String,
+    /// The rule they follow ([`crosssaves`]): versions of other formats
+    /// that follow it too take them, file for file.
+    pub rule: Option<String>,
+}
+
+/// [`SaveFormat`] of a game this device has, or of an install it found.
+pub fn format_of(g: &GameEntry) -> SaveFormat {
+    SaveFormat { kind: Some(crate::cloud::upgrade::line_kind(g)), scope: save_scope(g), rule: crosssaves::rule_for(g).map(|r| r.id.clone()) }
+}
+
+/// [`SaveFormat`] of a game only the cloud has. Its kind is what its card's
+/// save lines say, when they all say the same; lines that say nothing (made
+/// before 1.0) leave it to the game's definition, which tells an emulator's,
+/// a port's or the Switch's game but not which store a PC game is from.
+pub fn cloud_format(cfg: &AppConfig, c: &Cached, game: &CloudGame) -> SaveFormat {
+    let entry = entry_of(game);
+    let kind = match c.kinds.get(&crate::shelf::record_of(cfg, &game.key)).map(Vec::as_slice) {
+        Some([one]) => Some(one.clone()),
+        Some(_) => None,
+        None => Some(crate::cloud::upgrade::line_kind(&entry)).filter(|k| k != "pc"),
+    };
+    SaveFormat { kind, scope: save_scope(&entry), rule: crosssaves::rule_for(&entry).map(|r| r.id.clone()) }
+}
+
 fn cache_file() -> PathBuf {
     paths::data_dir().join("cloud-games.json")
 }
@@ -482,6 +519,34 @@ mod tests {
         for key in ["two", "other-pc", "emulator", "unknown"] {
             assert_eq!(store_of(&cfg, &c, key), None, "{key}");
         }
+    }
+
+    #[test]
+    fn a_cloud_game_is_the_kind_of_install_its_lines_say() {
+        let game = |key: &str, adapter: Option<&str>, saves: &[&str]| {
+            CloudGame::from(&GameEntry { adapter: adapter.map(str::to_string), ..entry(key, key, saves, None, None) })
+        };
+        let c = Cached {
+            kinds: BTreeMap::from([
+                ("cemu-here".to_string(), vec!["emu:cemu".to_string()]),
+                ("switch".to_string(), vec!["switch".to_string()]),
+                ("two".to_string(), vec!["steam".to_string(), "xbox".to_string()]),
+            ]),
+            ..Cached::default()
+        };
+        let cfg = AppConfig::default();
+        let cemu = cloud_format(&cfg, &c, &game("cemu-here", Some("cemu"), &["{mlc}/usr/save/00050000/101c9300/**"]));
+        assert_eq!((cemu.kind.as_deref(), cemu.scope.as_str()), (Some("emu:cemu"), "wiiu"));
+        let switch = cloud_format(&cfg, &c, &game("switch", None, &["{nxsave-01007ef00011e000}/**"]));
+        assert_eq!((switch.kind.as_deref(), switch.scope.as_str()), (Some("switch"), "switch"));
+        // A Wii U save and a Switch save are not one format.
+        assert_ne!(cemu.scope, switch.scope);
+        // Lines of two platforms: which version can't be told.
+        assert_eq!(cloud_format(&cfg, &c, &game("two", None, &[])).kind, None);
+        // Lines that say nothing: an emulator's game by its rule, a PC game not at all.
+        assert_eq!(cloud_format(&cfg, &c, &game("old-cemu", Some("cemu"), &[])).kind.as_deref(), Some("emu:cemu"));
+        let pc = cloud_format(&cfg, &c, &game("old-pc", None, &["{home}/Saves/**"]));
+        assert_eq!((pc.kind, pc.scope.as_str()), (None, "pc"));
     }
 
     fn entry(key: &str, name: &str, saves: &[&str], ludusavi: Option<&str>, game: Option<&str>) -> GameEntry {
