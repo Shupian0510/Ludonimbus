@@ -274,7 +274,15 @@ fn library_game(cfg: &AppConfig, a: &Adapter, saves: &[String]) -> Option<(Strin
 /// folder, and the game files in the folders its settings name, `extra_dirs`
 /// and RecompLauncher's ROM folders. Emulators that keep all games' saves
 /// together (memory cards) have none.
-pub fn titles(a: &'static Adapter, exe: &Path, install: &Path, extra_dirs: &[PathBuf], ignored: &[String], cfg: &AppConfig, outside: &Outside) -> Vec<EmuTitle> {
+pub fn titles(
+    a: &'static Adapter,
+    exe: &Path,
+    install: &Path,
+    extra_dirs: &[PathBuf],
+    ignored: &[String],
+    cfg: &AppConfig,
+    outside: &Outside,
+) -> Vec<EmuTitle> {
     if a.game_saves.is_empty() {
         return Vec::new();
     }
@@ -507,8 +515,11 @@ pub fn add_new_games(cfg: &AppConfig, outside: &Outside) -> Vec<String> {
     let mut added = Vec::new();
     for e in reconcile(cfg).iter().filter(|e| e.auto_add && e.exe.is_file()) {
         let Some(a) = emulator(&e.adapter) else { continue };
-        let new: Vec<String> =
-            titles(a, &e.exe, &e.install, &e.game_dirs, &e.ignored, cfg, outside).into_iter().filter(|t| t.has_saves && t.game.is_none() && !t.ignored).map(|t| t.key).collect();
+        let new: Vec<String> = titles(a, &e.exe, &e.install, &e.game_dirs, &e.ignored, cfg, outside)
+            .into_iter()
+            .filter(|t| t.has_saves && t.game.is_none() && !t.ignored)
+            .map(|t| t.key)
+            .collect();
         if !new.is_empty() {
             if let Ok(r) = add(&e.exe, &new, outside) {
                 added.extend(r.games);

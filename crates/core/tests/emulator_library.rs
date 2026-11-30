@@ -4,9 +4,9 @@
 //! start a game. Adding games keeps the emulator, moving its program moves
 //! its games, and removing it takes its games out of the library.
 
+use ludonimbus_core::adapters;
 use ludonimbus_core::config::{self, AppConfig};
 use ludonimbus_core::emulibrary::{self, EntryPatch, NameFrom, Outside};
-use ludonimbus_core::adapters;
 use std::fs;
 use std::path::Path;
 
@@ -59,7 +59,8 @@ fn emulator_library_end_to_end() {
     let recent = tmp.path().join("Recent");
     write(
         &ppsspp.join("memstick/PSP/SYSTEM/ppsspp.ini"),
-        format!("\u{feff}[General]\nCurrentDirectory = {}\n[Recent]\nFileName0 = {}/Patapon 3 [UCUS98751].iso\n", slashed(&psp_games), slashed(&recent)).as_bytes(),
+        format!("\u{feff}[General]\nCurrentDirectory = {}\n[Recent]\nFileName0 = {}/Patapon 3 [UCUS98751].iso\n", slashed(&psp_games), slashed(&recent))
+            .as_bytes(),
     );
     write(&psp_games.join("Metal Gear Solid - Peace Walker [ULUS10509].iso"), b"iso");
     write(&recent.join("Patapon 3 [UCUS98751].iso"), b"iso");
@@ -69,7 +70,7 @@ fn emulator_library_end_to_end() {
     assert_eq!(got, vec![("ULUS10509", "Metal Gear Solid - Peace Walker", true), ("UCUS98751", "Patapon 3", false)]);
 
     // Add one Eden game without saves: the emulator is kept, the game gets its save patterns.
-    let added = emulibrary::add(&eden.join("eden.exe"), &[mhgu.key.clone()], &none).unwrap();
+    let added = emulibrary::add(&eden.join("eden.exe"), std::slice::from_ref(&mhgu.key), &none).unwrap();
     assert_eq!(added.entry, "eden");
     assert!(added.failed.is_empty(), "{:?}", added.failed);
     let cfg = config::load().unwrap();

@@ -50,7 +50,10 @@ pub async fn emulator_add(exe: String, keys: Vec<String>) -> CmdResult<Added> {
 pub async fn emulator_titles(id: String) -> CmdResult<Vec<EmuTitle>> {
     blocking(move || {
         let cfg = config::load()?;
-        let e = emulibrary::reconcile(&cfg).into_iter().find(|e| e.id == id).ok_or_else(|| anyhow::anyhow!(ludonimbus_core::tr!("找不到这个模拟器", "Can't find this emulator")))?;
+        let e = emulibrary::reconcile(&cfg)
+            .into_iter()
+            .find(|e| e.id == id)
+            .ok_or_else(|| anyhow::anyhow!(ludonimbus_core::tr!("找不到这个模拟器", "Can't find this emulator")))?;
         let a = ludonimbus_core::adapters::find(&e.adapter).ok_or_else(|| anyhow::anyhow!("unknown emulator {}", e.adapter))?;
         Ok(emulibrary::titles(a, &e.exe, &e.install, &e.game_dirs, &e.ignored, &cfg, &Outside::here()))
     })
