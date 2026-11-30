@@ -12,7 +12,7 @@
 
 | 平台 | 说明 |
 |---|---|
-| Epic、GOG | 「添加游戏 → 游戏平台」会列出它们安装的游戏 |
+| Epic、GOG | 「游戏」页按平台列出它们安装的游戏 |
 | Xbox 应用（PC Game Pass） | 能加进 Steam，通过游戏文件夹里的 `gamelaunchhelper.exe` 启动，见[一键加入 Steam](../steam/add-to-steam.md#xbox) |
 | Steam 商店游戏 | 装在 Steam 里、Steam 云已经在同步的游戏会单独列出，一般不需要再添加 |
 

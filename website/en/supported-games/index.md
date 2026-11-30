@@ -52,7 +52,7 @@ Save locations for regular PC games come from [Ludusavi](https://github.com/mtke
 
 | Where the game comes from | What works |
 |---|---|
-| Epic, GOG | "Add game → Game platforms" lists the games they installed |
+| Epic, GOG | The Games page lists the games they installed, by platform |
 | Xbox app (PC Game Pass) | Can be added to Steam and started through `gamelaunchhelper.exe`; see [Add to Steam](../steam/add-to-steam.md#xbox) |
 | EA, Ubisoft and other stores | Found by their saves; Ludonimbus looks for the game program in the stores' install folders |
 | DRM-free and other games | Found by their saves, or searched by name in the Ludusavi database |

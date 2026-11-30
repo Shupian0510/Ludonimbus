@@ -76,6 +76,8 @@ fn roots(v: &mut impl TypeVisitor) {
     v.visit::<discover::GameFolder>();
     v.visit::<discover::EmulatorHere>();
     v.visit::<library::PlatformView>();
+    v.visit::<library::PlatformFind>();
+    v.visit::<library::PlatformDir>();
     v.visit::<library::AdapterInfo>();
     v.visit::<savefind::Candidate>();
     v.visit::<savefind::TitleMatch>();

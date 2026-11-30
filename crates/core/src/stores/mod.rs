@@ -28,8 +28,10 @@ pub mod heroic;
 #[cfg(windows)]
 mod registry;
 
+use crate::config::AppConfig;
 use crate::discover::{self, Found};
 use crate::{adapters, logos, util};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 /// The platforms whose installed games "Add game" lists, in the order shown.
@@ -355,6 +357,227 @@ pub fn logo(platform: &str) -> Option<PathBuf> {
     client_exe(platform).and_then(|e| logos::of_exe(&e))
 }
 
+// --- Folders of games the platforms' records don't name -----------------------
+//
+// A platform may have games its own records don't name: games left on
+// another drive after Windows was reinstalled, a launcher installed
+// somewhere unusual. The user points Ludonimbus to the folder
+// ([`AppConfig::platform_dirs`]), or "find again" looks in the folders the
+// platform usually installs to on each drive ([`find_dirs`]). A game's
+// folder is told by what the platform leaves in it:
+// - Epic Games: `.egstore\` (its `*.mancpn` names the game's app name);
+// - GOG: `goggame-<id>.info` (id, name and the program its play task starts);
+// - EA: `__Installer\installerdata.xml`;
+// - Amazon Games: `fuel.json`;
+// - Battle.net: `.build.info`;
+// - Xbox app: `Content\MicrosoftGame.config`.
+// Ubisoft Connect and the Rockstar Games Launcher leave nothing to tell by:
+// in a folder chosen for them, each subfolder with a game program counts,
+// but not the launcher's own.
+
+/// Where `platform`'s own program is in a folder it may be installed in.
+fn client_rel(platform: &str) -> &'static [&'static str] {
+    match platform {
+        "epic" => &[
+            "EpicGamesLauncher.exe",
+            r"Win64\EpicGamesLauncher.exe",
+            r"Binaries\Win64\EpicGamesLauncher.exe",
+            r"Portal\Binaries\Win64\EpicGamesLauncher.exe",
+            r"Launcher\Portal\Binaries\Win64\EpicGamesLauncher.exe",
+        ],
+        "gog" => &["GalaxyClient.exe", r"GOG Galaxy\GalaxyClient.exe"],
+        "ea" => &[
+            "EADesktop.exe",
+            r"EA Desktop\EADesktop.exe",
+            r"EA Desktop\EA Desktop\EADesktop.exe",
+            r"Electronic Arts\EA Desktop\EA Desktop\EADesktop.exe",
+            "Origin.exe",
+            r"Origin\Origin.exe",
+        ],
+        "ubisoft" => &["UbisoftConnect.exe", "upc.exe", r"Ubisoft Game Launcher\UbisoftConnect.exe", r"Ubisoft Game Launcher\upc.exe"],
+        "rockstar" => &[r"Launcher\Launcher.exe"],
+        "amazon" => &["Amazon Games.exe", r"App\Amazon Games.exe"],
+        "battlenet" => &["Battle.net.exe", "Battle.net Launcher.exe", r"Battle.net\Battle.net.exe", r"Battle.net\Battle.net Launcher.exe"],
+        _ => &[],
+    }
+}
+
+/// `platform`'s own program in `dir`.
+fn client_at(platform: &str, dir: &Path) -> Option<PathBuf> {
+    // The Rockstar Games Launcher's folder itself (`Launcher.exe` alone says too little).
+    let named = |p: Option<&Path>, n: &str| p.and_then(Path::file_name).is_some_and(|f| f.to_string_lossy().eq_ignore_ascii_case(n));
+    if platform == "rockstar" && named(Some(dir), "Launcher") && named(dir.parent(), "Rockstar Games") {
+        return Some(dir.join("Launcher.exe")).filter(|p| p.is_file());
+    }
+    client_rel(platform).iter().map(|r| under(dir, r)).find(|p| p.is_file())
+}
+
+/// `platform`'s own program in `dir`, or next to it (Ubisoft Connect keeps
+/// its games in a `games` folder beside its program).
+pub fn client_near(platform: &str, dir: &Path) -> Option<PathBuf> {
+    client_at(platform, dir).or_else(|| dir.parent().and_then(|p| client_at(platform, p)))
+}
+
+/// Whether `dir` is a game `platform` installed, by what the platform
+/// leaves in a game's folder; `None` when it leaves nothing to tell by.
+fn game_mark(platform: &str, dir: &Path) -> Option<bool> {
+    Some(match platform {
+        "epic" => dir.join(".egstore").is_dir(),
+        "gog" => gog_info(dir).is_some(),
+        "ea" => dir.join("__Installer").join("installerdata.xml").is_file(),
+        "amazon" => dir.join("fuel.json").is_file(),
+        "battlenet" => dir.join(".build.info").is_file(),
+        "xbox" => dir.join("Content").join("MicrosoftGame.config").is_file(),
+        _ => return None,
+    })
+}
+
+/// A GOG game's `goggame-<id>.info`: its id, its name, and the program its
+/// primary play task starts. Of several (a game and its add-ons), the
+/// game's own: the one whose id is its root game's.
+pub fn gog_info(dir: &Path) -> Option<(String, String, Option<PathBuf>)> {
+    let mut infos: Vec<serde_json::Value> = std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .filter(|e| {
+            let n = e.file_name().to_string_lossy().to_lowercase();
+            n.starts_with("goggame-") && n.ends_with(".info")
+        })
+        .filter_map(|e| std::fs::read_to_string(e.path()).ok().and_then(|s| serde_json::from_str(&s).ok()))
+        .filter(|v: &serde_json::Value| v["gameId"].as_str().is_some_and(|i| !i.is_empty()))
+        .collect();
+    infos.sort_by_key(|v| v["gameId"] != v["rootGameId"]);
+    let v = infos.into_iter().next()?;
+    let exe = v["playTasks"].as_array().and_then(|tasks| {
+        tasks
+            .iter()
+            .filter(|t| t["type"].as_str() == Some("FileTask"))
+            .min_by_key(|t| !t["isPrimary"].as_bool().unwrap_or(false))
+            .and_then(|t| t["path"].as_str())
+            .map(|p| dir.join(util::native_sep(p)))
+            .filter(|p| p.is_file())
+    });
+    Some((v["gameId"].as_str()?.to_string(), v["name"].as_str().unwrap_or("").trim().to_string(), exe))
+}
+
+/// An Epic game's app name, from its `.egstore\*.mancpn`.
+fn epic_app_name(dir: &Path) -> Option<String> {
+    std::fs::read_dir(dir.join(".egstore")).ok()?.flatten().find_map(|e| {
+        let p = e.path();
+        if p.extension().is_none_or(|x| !x.eq_ignore_ascii_case("mancpn")) {
+            return None;
+        }
+        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&p).ok()?).ok()?;
+        v["AppName"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
+    })
+}
+
+/// The game `platform` installed in `dir`, when it is one.
+fn folder_game(platform: &str, dir: &Path) -> Option<Found> {
+    let folder = dir.file_name()?.to_string_lossy().into_owned();
+    let mark = game_mark(platform, dir);
+    if mark == Some(false) || (mark.is_none() && client_at(platform, dir).is_some()) {
+        return None;
+    }
+    let (id, name, exe) = match platform {
+        "gog" => {
+            let (id, name, exe) = gog_info(dir)?;
+            (id, if name.is_empty() { folder.clone() } else { name }, exe)
+        }
+        "epic" => (epic_app_name(dir).unwrap_or_else(|| folder.clone()), folder.clone(), None),
+        "amazon" => (folder.clone(), folder.clone(), fuel_exe(dir)),
+        _ => (folder.clone(), folder.clone(), None),
+    };
+    let exe = exe.or_else(|| discover::pick_exe(dir));
+    // With nothing to tell by, a folder is a game only when it has one.
+    if mark.is_none() && exe.is_none() {
+        return None;
+    }
+    Some(found(platform, &id, &name, dir.to_path_buf(), exe))
+}
+
+/// The games `platform` installed in `dir`: the folder itself when it is
+/// one, else its subfolders.
+pub fn folder_games(platform: &str, dir: &Path) -> Vec<Found> {
+    if platform == "xbox" {
+        // A folder the Xbox app installs to, or one game's folder in it.
+        let content = dir.join("Content");
+        if game_mark("xbox", dir) != Some(true) {
+            return discover::xbox_games_in(&[dir.to_path_buf()]);
+        }
+        let Some(parent) = dir.parent() else { return Vec::new() };
+        return discover::xbox_games_in(&[parent.to_path_buf()])
+            .into_iter()
+            .filter(|f| f.install.as_deref().is_some_and(|i| util::same_path(i, &content.to_string_lossy())))
+            .collect();
+    }
+    if game_mark(platform, dir) == Some(true) {
+        return folder_game(platform, dir).into_iter().collect();
+    }
+    let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
+    let mut dirs: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+    dirs.sort();
+    dirs.iter().filter_map(|d| folder_game(platform, d)).collect()
+}
+
+/// The games in the folders chosen for each platform
+/// ([`AppConfig::platform_dirs`]).
+pub fn chosen_games(cfg: &AppConfig) -> Vec<Found> {
+    cfg.platform_dirs
+        .iter()
+        .filter(|(p, _)| is_platform(p) && p.as_str() != "steam")
+        .flat_map(|(p, dirs)| dirs.iter().flat_map(move |d| folder_games(p, d)))
+        .collect()
+}
+
+/// The folders `platform` usually installs games to, from a drive's root.
+fn usual_rel(platform: &str) -> &'static [&'static str] {
+    match platform {
+        "epic" => &["Epic Games", r"Program Files\Epic Games", r"Games\Epic Games"],
+        "gog" => &["GOG Games", r"Program Files (x86)\GOG Galaxy\Games", r"Program Files\GOG Galaxy\Games", r"Games\GOG Galaxy", r"Games\GOG Games"],
+        "ea" => &["EA Games", r"Program Files\EA Games", r"Program Files (x86)\Origin Games", "Origin Games", r"Games\EA Games"],
+        "ubisoft" => &[
+            r"Program Files (x86)\Ubisoft\Ubisoft Game Launcher\games",
+            r"Program Files\Ubisoft\Ubisoft Game Launcher\games",
+            r"Ubisoft\Ubisoft Game Launcher\games",
+            "Ubisoft Games",
+            r"Games\Ubisoft",
+        ],
+        "rockstar" => &[r"Program Files\Rockstar Games", "Rockstar Games", r"Games\Rockstar Games"],
+        "amazon" => &[r"Amazon Games\Library", r"Games\Amazon Games\Library"],
+        "battlenet" => &[r"Program Files (x86)", "Program Files", "Games", "Battle.net Games", r"Games\Battle.net"],
+        "xbox" => &["XboxGames", r"Games\XboxGames"],
+        _ => &[],
+    }
+}
+
+/// The usual game folders of `platform` on `drives` that are there.
+pub fn usual_dirs(platform: &str, drives: &[PathBuf]) -> Vec<PathBuf> {
+    drives.iter().flat_map(|d| usual_rel(platform).iter().map(move |r| under(d, r))).filter(|p| p.is_dir()).collect()
+}
+
+/// Where "find again" looks: each drive of this PC (Windows), the home
+/// folder and the other drives elsewhere.
+pub fn drives() -> Vec<PathBuf> {
+    if cfg!(windows) {
+        return (b'C'..=b'Z').map(|l| PathBuf::from(format!("{}:\\", l as char))).filter(|d| d.is_dir()).collect();
+    }
+    dirs::home_dir().into_iter().chain(crate::paths::extra_drives()).collect()
+}
+
+/// "Find again": the usual folders of `platform` on `drives` holding games
+/// its own records don't name (`known`: their programs, by
+/// [`util::norm_path`]), with how many such games each holds.
+pub fn find_dirs(platform: &str, drives: &[PathBuf], known: &HashSet<String>) -> Vec<(PathBuf, usize)> {
+    usual_dirs(platform, drives)
+        .into_iter()
+        .filter_map(|d| {
+            let new = folder_games(platform, &d).iter().filter(|f| f.exe.as_deref().is_none_or(|e| !known.contains(&util::norm_path(e)))).count();
+            (new > 0).then_some((d, new))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -481,6 +704,67 @@ mod tests {
         assert!(list[0].exe.as_deref().unwrap().ends_with("ACOrigins.exe"));
         // No uninstall entry: named by its folder.
         assert_eq!(list[1].name, "Rayman Legends");
+    }
+
+    #[test]
+    fn reads_games_in_folders_chosen_for_a_platform() {
+        let tmp = tempfile::tempdir().unwrap();
+
+        // Epic: a game's folder has `.egstore`, whose manifest names its app.
+        let epic = tmp.path().join("Epic Games");
+        touch(&epic.join("Hades").join("Hades.exe"));
+        std::fs::write(
+            {
+                let d = epic.join("Hades").join(".egstore");
+                std::fs::create_dir_all(&d).unwrap();
+                d.join("A1B2.mancpn")
+            },
+            r#"{"FormatVersion":0,"AppName":"Min","CatalogNamespace":"ns","CatalogItemId":"id"}"#,
+        )
+        .unwrap();
+        touch(&epic.join("Launcher").join("Portal").join("Binaries").join("Win64").join("EpicGamesLauncher.exe"));
+        touch(&epic.join("Loose").join("Loose.exe"));
+        let games = folder_games("epic", &epic);
+        assert_eq!(games.len(), 1, "{games:?}");
+        assert_eq!((games[0].id.as_str(), games[0].name.as_str(), games[0].platform.as_deref()), ("epic:Min", "Hades", Some("epic")));
+        assert!(games[0].exe.as_deref().unwrap().ends_with("Hades.exe"));
+        assert!(client_near("epic", &epic).is_some_and(|p| p.ends_with("EpicGamesLauncher.exe")));
+        // One game's own folder chosen: that game.
+        assert_eq!(folder_games("epic", &epic.join("Hades")).len(), 1);
+
+        // GOG: the info file names the game and the program it starts; an add-on's doesn't win.
+        let witcher = tmp.path().join("GOG Games").join("Witcher");
+        touch(&witcher.join("bin").join("witcher.exe"));
+        std::fs::write(
+            witcher.join("goggame-1207658924.info"),
+            r#"{"gameId":"1207658924","rootGameId":"1207658924","name":"The Witcher","playTasks":[{"isPrimary":true,"type":"FileTask","path":"bin/witcher.exe"}]}"#,
+        )
+        .unwrap();
+        std::fs::write(witcher.join("goggame-1.info"), r#"{"gameId":"1","rootGameId":"1207658924","name":"Bonus"}"#).unwrap();
+        let gog = folder_games("gog", witcher.parent().unwrap());
+        assert_eq!(gog.len(), 1, "{gog:?}");
+        assert_eq!((gog[0].id.as_str(), gog[0].name.as_str()), ("gog:1207658924", "The Witcher"));
+        assert!(Path::new(gog[0].exe.as_deref().unwrap()).ends_with(Path::new("bin").join("witcher.exe")));
+
+        // Rockstar leaves nothing to tell by: subfolders with a program, but not its launcher's.
+        let rockstar = tmp.path().join("Rockstar Games");
+        touch(&rockstar.join("Launcher").join("Launcher.exe"));
+        touch(&rockstar.join("Red Dead Redemption 2").join("RDR2.exe"));
+        touch(&rockstar.join("Empty").join("readme.txt"));
+        let names: Vec<String> = folder_games("rockstar", &rockstar).into_iter().map(|f| f.name).collect();
+        assert_eq!(names, ["Red Dead Redemption 2"]);
+        assert!(client_near("rockstar", &rockstar).is_some());
+        assert!(client_near("rockstar", &epic).is_none());
+
+        // "Find again": the usual folders on a drive, but only for games the records don't name.
+        let drive = tmp.path().to_path_buf();
+        assert_eq!(find_dirs("epic", std::slice::from_ref(&drive), &HashSet::new()), vec![(epic.clone(), 1)]);
+        let known: HashSet<String> = games.iter().filter_map(|f| f.exe.as_deref().map(util::norm_path)).collect();
+        assert!(find_dirs("epic", &[drive], &known).is_empty());
+
+        // The folders kept in the settings are read as their platform's; Steam's never.
+        let cfg = AppConfig { platform_dirs: [("epic".to_string(), vec![epic.clone()]), ("steam".to_string(), vec![epic])].into(), ..Default::default() };
+        assert_eq!(chosen_games(&cfg).len(), 1);
     }
 
     #[test]

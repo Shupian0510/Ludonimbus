@@ -22,7 +22,7 @@ Not sure which? See [Choosing a cloud](../clouds/index.md).
 
 Open "Games" in the sidebar. Games found on this PC and not handed to Ludonimbus yet are under "Not managed": click "Manage" to add one. For the rest, click "Add game" at the top right:
 
-- **Game platforms**: games installed by Steam, Xbox, Epic, GOG and other platforms. For games Steam installed, choose "Don't back up", "Back up" or "Sync".
+- **Game platforms**: where Steam, Xbox, Epic, GOG and other platforms are. The games they installed are already on the Games page, by platform, and games Steam installed are set to "Don't back up", "Back up" or "Sync" there; a platform that wasn't found can be scanned for, or you choose the folder it installs games to.
 - **Scan folders**: non-Steam games in Steam, games inside emulators, recomps, and PC games whose saves were found. Tick the ones whose saves are known and click "Add to the save library"; for the others click "Find the saves…" and follow the [save finder](../games/save-finder.md). For games kept elsewhere, click "Scan folder…" and pick the folder.
 - **Add manually**: choose a game's program, a game inside an emulator, or only its saves.
 

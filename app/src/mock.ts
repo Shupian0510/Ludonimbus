@@ -36,6 +36,7 @@ import type {
   Gallery,
   GameFolder,
   GamePatch,
+  PlatformFind,
   PlatformView,
   HandheldInfo,
   HandheldMode,
@@ -974,6 +975,21 @@ let mockSteamAuto = false;
 let mockAutostart = true;
 
 /** Emulators on this PC that keep saves by game (no logos in the preview: they come from the programs). */
+/** The game platforms: key, name, and its program on this PC (none: not installed here). */
+const mockStores: Array<[string, string, string | null]> = [
+  ["steam", "Steam", "C:\\Program Files (x86)\\Steam\\steam.exe"],
+  ["xbox", "Xbox", "C:\\Program Files\\WindowsApps\\Microsoft.GamingApp\\XboxPcApp.exe"],
+  ["epic", "Epic Games", "C:\\Program Files (x86)\\Epic Games\\Launcher\\Portal\\Binaries\\Win64\\EpicGamesLauncher.exe"],
+  ["gog", "GOG", "C:\\Program Files (x86)\\GOG Galaxy\\GalaxyClient.exe"],
+  ["ea", "EA", "C:\\Program Files\\Electronic Arts\\EA Desktop\\EA Desktop\\EADesktop.exe"],
+  ["ubisoft", "Ubisoft Connect", null],
+  ["rockstar", "Rockstar Games", null],
+  ["amazon", "Amazon Games", null],
+  ["battlenet", "Battle.net", null],
+];
+/** Folders chosen for a platform in the preview. */
+const mockPlatformDirs: Record<string, string[]> = {};
+
 const mockEmulators: EmulatorHere[] = [
   { key: "ryujinx", name: "Ryujinx", platform: L("Switch 模拟器", "Switch emulator"), exe: "C:\\Users\\me\\Desktop\\Switch\\ryujinx\\Ryujinx.exe", games: 3, logo: null },
   { key: "dolphin", name: "Dolphin", platform: L("GameCube / Wii 模拟器", "GameCube / Wii emulator"), exe: "D:\\Emulators\\Dolphin-x64\\Dolphin.exe", games: 2, logo: null },
@@ -1955,21 +1971,22 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     case "platforms":
       // No logos in the preview: they come from the programs on the PC.
       return delay<PlatformView[]>(
-        (
-          [
-            ["steam", "Steam"],
-            ["xbox", "Xbox"],
-            ["epic", "Epic Games"],
-            ["gog", "GOG"],
-            ["ea", "EA"],
-            ["ubisoft", "Ubisoft Connect"],
-            ["rockstar", "Rockstar Games"],
-            ["amazon", "Amazon Games"],
-            ["battlenet", "Battle.net"],
-          ] as const
-        ).map(([key, name]) => ({ key, name, logo: null })),
+        mockStores.map(([key, name, client]) => ({ key, name, logo: null, client, dirs: mockPlatformDirs[key] ?? [] })),
         200,
       );
+    case "platform_add_dir": {
+      const list = (mockPlatformDirs[args.platform as string] ??= []);
+      if (!list.includes(args.dir as string)) list.push(args.dir as string);
+      return delay(3, 400);
+    }
+    case "platform_remove_dir":
+      mockPlatformDirs[args.platform as string] = (mockPlatformDirs[args.platform as string] ?? []).filter((d) => d !== args.dir);
+      return delay(undefined, 200);
+    case "platform_find": {
+      // The ones on this PC are found again as they are; the others nowhere.
+      const client = mockStores.find(([k]) => k === args.platform)?.[2] ?? null;
+      return delay<PlatformFind>({ client, games: client ? 1 : 0, added: [] }, 1200);
+    }
     case "emulator_games":
       return delay(mockEmulatorGames(args.key as string), 400);
     case "game_file": {

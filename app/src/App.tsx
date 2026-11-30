@@ -9,7 +9,7 @@ import { MediaHub } from "./components/MediaHub";
 import { Devices } from "./components/Devices";
 import { CloudGameDetail } from "./components/CloudGameDetail";
 import { GameDetail } from "./components/GameDetail";
-import { Games } from "./components/Games";
+import { Games, type GamesFocus } from "./components/Games";
 import { Library, LibrarySkeleton } from "./components/Library";
 import { SyncCenter } from "./components/SyncCenter";
 import { SettingsPage, type SettingsSection } from "./components/Settings";
@@ -50,6 +50,8 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
   const [checking, setChecking] = useState<Record<string, boolean>>({});
   const [page, setPage] = useState<Page>({ name: "library" });
   const [adding, setAdding] = useState(false);
+  /** A category the Games page is asked to show ("Add game → Game platforms"). */
+  const [gamesFocus, setGamesFocus] = useState<GamesFocus | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
   const [showUpdate, setShowUpdate] = useState(false);
@@ -236,6 +238,11 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
     else if (s === "collection" || s === "media") setPage({ name: "media" });
     else if (s === "devices") setPage({ name: "devices" });
     else if (s === "games") setPage({ name: "games" });
+    else if (s === "games-steam") {
+      // The Games page on Steam's games, as "Add game → Game platforms" opens it.
+      setGamesFocus({ category: "p:steam", n: 1 });
+      setPage({ name: "games" });
+    }
     else if (SCENE_ADD[s]) addGame();
   }, [overview]);
 
@@ -529,6 +536,7 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
               await reload();
               for (const k of keys) check(k);
             }}
+            focus={gamesFocus}
           />
         )}
         {overview && page.name === "sync" && (
@@ -633,6 +641,11 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
           onChanged={async (keys) => {
             await reload();
             for (const k of keys) check(k);
+          }}
+          onShowGames={(platform) => {
+            setAdding(false);
+            setGamesFocus({ category: `p:${platform}`, n: Date.now() });
+            setPage({ name: "games" });
           }}
         />
       )}

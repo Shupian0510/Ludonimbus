@@ -137,10 +137,8 @@ pub fn quick(cfg: &AppConfig) -> Vec<Found> {
         .filter(|f| f.exe.as_deref().is_some_and(|e| recomplauncher::is_launcher(Path::new(e))))
         .filter_map(|f| recomplauncher::play_id(&f.args))
         .collect();
-    let mut more = epic_games(&epic_manifest_dir());
-    more.extend(gog_games());
-    more.extend(xbox_games());
-    more.extend(stores::installed_games());
+    let mut more = platform_records();
+    more.extend(stores::chosen_games(cfg));
     more.extend(recomplauncher_games(None).into_iter().filter(|f| !in_steam.contains(f.id.trim_start_matches("recomplauncher:"))));
     for f in more {
         // The same game may already be in Steam as a non-Steam shortcut:
@@ -170,6 +168,17 @@ pub fn quick(cfg: &AppConfig) -> Vec<Found> {
     attach_ludusavi_titles(&mut out);
     xbox_containers(&mut out);
     mark_added(cfg, &mut out);
+    out
+}
+
+/// The games the platforms' own records name, Steam's aside: Epic's
+/// manifests, GOG's registry keys, the Xbox app's folders, and what the
+/// other launchers registered with Windows (Heroic's on Linux).
+pub fn platform_records() -> Vec<Found> {
+    let mut out = epic_games(&epic_manifest_dir());
+    out.extend(gog_games());
+    out.extend(xbox_games());
+    out.extend(stores::installed_games());
     out
 }
 
@@ -1008,6 +1017,10 @@ pub fn game_folders(cfg: &AppConfig) -> Vec<GameFolder> {
     list.push(("EA", pf.join("EA Games")));
     list.push(("EA", pf86.join("Origin Games")));
     list.push(("Ubisoft", pf86.join("Ubisoft").join("Ubisoft Game Launcher").join("games")));
+    // The folders the user chose for a platform, or "find again" found.
+    for (platform, dirs) in &cfg.platform_dirs {
+        list.extend(dirs.iter().map(|d| (stores::name(platform), d.clone())).filter(|(n, _)| !n.is_empty()));
+    }
     let games_folder = if crate::i18n::is_en() { "Games folder" } else { "游戏文件夹" };
     if cfg!(windows) {
         for letter in b'C'..=b'Z' {
@@ -1121,6 +1134,7 @@ pub fn installs(cfg: &AppConfig) -> Vec<Install> {
         .chain(gog_games())
         .chain(xbox_games())
         .chain(stores::installed_games_with(&entries))
+        .chain(stores::chosen_games(cfg))
         .filter_map(|f| {
             let exe = f.exe.map(PathBuf::from);
             let dir = f.install.map(PathBuf::from).or_else(|| exe.as_deref().and_then(Path::parent).map(Path::to_path_buf))?;

@@ -14,6 +14,7 @@ import type {
   CollectionStats,
   DeviceInfo,
   EmulatorHere,
+  PlatformFind,
   PlatformView,
   Found,
   Gallery,
@@ -81,6 +82,8 @@ export type {
   ConflictInfo,
   DeviceInfo,
   EmulatorHere,
+  PlatformDir,
+  PlatformFind,
   PlatformView,
   FileEntry,
   Found,
@@ -370,6 +373,11 @@ export const api = {
   /** The emulators here that keep saves by game, with their icons. */
   emulatorsHere: () => invoke<EmulatorHere[]>("emulators_here"),
   platforms: () => invoke<PlatformView[]>("platforms"),
+  /** Read a platform's games from this folder too; how many are there. */
+  platformAddDir: (platform: string, dir: string) => invoke<number>("platform_add_dir", { platform, dir }),
+  platformRemoveDir: (platform: string, dir: string) => invoke<void>("platform_remove_dir", { platform, dir }),
+  /** "Find again": the platform's program and games, in its usual folders on every drive too. */
+  platformFind: (platform: string) => invoke<PlatformFind>("platform_find", { platform }),
   /** The games with saves in one emulator's data folder. */
   emulatorGames: (key: string, exe: string | null) => invoke<Found[]>("emulator_games", { key, exe }),
   /** A game file picked by hand as a game to add (`key`/`exe`: of that emulator only). */

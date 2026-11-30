@@ -4,29 +4,55 @@
 //   game: whether its saves sync by themselves, its cover, Steam.
 //   没在管理: the games the scans found that aren't handed over yet, each with
 //   the one thing to do (管理, 找存档位置…, or a Steam game's control).
+// Both lists by category: a game platform (Steam, Xbox, Epic…), else where
+// the game comes from (an emulator, recomps, PC games). With Steam picked,
+// what is done to all of Steam's games; with another category, managing all
+// of it at once.
 // The saves themselves (what the cloud has, syncing, restoring) are the save
 // library's (Library.tsx). Both share the save actions (saveActions.tsx);
 // 「添加游戏」 (AddGame.tsx) runs the same scans (addScan.tsx).
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import "../addGame.css";
 import "../games.css";
-import { api, errorText, type Found, type GameView, type Overview, type StatusReport, type SteamCloudApp } from "../api";
+import { api, errorText, type Found, type GameView, type Overview, type SourceKind, type StatusReport, type SteamCloudApp } from "../api";
 import { bytes } from "../format";
 import { currentLang, useT } from "../i18n";
-import { groupBySource } from "../source";
+import { groupBySource, type SourceGroup, sourceRank } from "../source";
 import { AddToSteam } from "./AddToSteam";
 import { ArtPicker } from "./ArtPicker";
 import { groupOf, savesKnown, ScanAside, useScan } from "./addScan";
 import { Pill, Stat } from "./kit";
 import { Cover, needsAttention, RuleTag, SourceTag } from "./Library";
+import { PlatformLogo, usePlatforms } from "./Platforms";
 import { useSaveActions } from "./saveActions";
-import { CloudMark, RowIcon, SteamUseControl, useOf, useSteamApps, useSteamUse } from "./SteamGames";
+import { CloudMark, RowIcon, SteamBulkBar, SteamUseControl, useOf, useSteamApps, useSteamUse } from "./SteamGames";
 import { Badge, Button, ContextMenu, Drawer, Empty, Hint, Icon, Menu, type MenuAt, menuAt, type MenuItem, Modal, Spinner, Toggle, useUi } from "./ui";
 
 type Tab = "managed" | "found";
 
 /** The tab in front, kept while the app runs: back from a game's page, the same list is shown. */
 let tabKept: Tab | null = null;
+
+/** A category of games: a game platform (`p:epic`), else where games come from (`s:dolphin`, `s:pc games`). */
+interface Category {
+  id: string;
+  label: string;
+  logo: string | null;
+  /** Platforms first in their order, then emulators, consoles, recomps, PC games. */
+  order: number;
+}
+
+/** The category picked, kept while the app runs like the tab. */
+let categoryKept: string | null = null;
+
+/** Show these games on the Games page: a category (`p:steam`), and a new `n` each time it is asked for. */
+export interface GamesFocus {
+  category: string;
+  n: number;
+}
+
+/** The last `GamesFocus.n` shown: a page opened later doesn't jump to it again. */
+let focusDone = 0;
 
 /** A game the scans found on this PC that isn't handed to Ludonimbus. */
 interface FoundRow {
@@ -53,6 +79,7 @@ export function Games({
   onOpen,
   onAdd,
   onChanged,
+  focus,
 }: {
   overview: Overview;
   checks: Record<string, StatusReport>;
@@ -62,6 +89,8 @@ export function Games({
   onAdd: () => void;
   /** After a change: load the library again and look at these games. */
   onChanged: (keys: string[]) => Promise<void>;
+  /** A category to show, asked for from elsewhere ("Add game → Game platforms"). */
+  focus?: GamesFocus | null;
 }) {
   const t = useT();
   const ui = useUi();
@@ -133,16 +162,95 @@ export function Games({
     return out.sort((x, y) => x.name.localeCompare(y.name, lang));
   }, [overview.games, steam.apps, scan.all, a, lang]);
 
+  // Categories: the platform a game was installed by, else its source.
+  const platforms = usePlatforms();
+  const kinds = t.source.kinds;
+  const categoryOf = useMemo(() => {
+    const at = new Map((platforms ?? []).map((p, i) => [p.key, { p, i }]));
+    const ofPlatform = (key: string | null | undefined): Category | null => {
+      const e = key ? at.get(key) : undefined;
+      return e ? { id: `p:${e.p.key}`, label: e.p.name, logo: e.p.logo, order: e.i } : null;
+    };
+    const ofSource = (g: SourceGroup): Category => ({ id: `s:${g.id}`, label: g.label, logo: g.logo, order: 100 + sourceRank(g) });
+    // Named like the source groups of the managed games, so a found game joins its group (`Dolphin`, `PC 游戏`).
+    const ofLabel = (kind: SourceKind, label: string, logo: string | null) => ofSource({ id: label.trim().toLocaleLowerCase(), label, kind, named: false, detail: null, logo });
+    // The platform the scan found a managed game installed by (an Epic game, a GOG game…).
+    const installedBy = new Map<string, string>();
+    for (const f of scan.all) if (f.addedKey && f.platform && !f.notInstalled) installedBy.set(f.addedKey, f.platform);
+    const games = new Map<string, Category>();
+    for (const game of managed) {
+      const platform = game.store ? "steam" : (installedBy.get(game.key) ?? (game.source.kind === "xbox" ? "xbox" : null));
+      games.set(game.key, ofPlatform(platform) ?? ofSource(sources.of.get(game.key)!));
+    }
+    const rows = new Map<string, Category>();
+    for (const r of found) {
+      const f = r.found;
+      const recomp = f?.source === "recomplauncher";
+      rows.set(
+        r.id,
+        (r.app ? ofPlatform("steam") : ofPlatform(f && !f.notInstalled ? f.platform : null)) ??
+          (f?.emulator ? ofLabel("emulator", f.emulator, f.logo ?? null) : ofLabel(recomp ? "recomp" : "pc", kinds[recomp ? "recomp" : "pc"], null)),
+      );
+    }
+    return { games, rows };
+  }, [platforms, scan.all, managed, found, sources, kinds]);
+
+  const [category, setCategoryState] = useState<string | null>(categoryKept);
+  const setCategory = (to: string | null) => {
+    categoryKept = to;
+    setCategoryState(to);
+  };
+  /** The categories of a tab's games, with how many each has; the picked one stays even with none. */
+  const categoriesOf = (list: Category[]) => {
+    const by = new Map<string, Category & { n: number }>();
+    for (const c of list) {
+      const e = by.get(c.id);
+      if (e) e.n++;
+      else by.set(c.id, { ...c, n: 1 });
+    }
+    if (category && !by.has(category)) {
+      const c = [...categoryOf.games.values(), ...categoryOf.rows.values()].find((x) => x.id === category);
+      if (c) by.set(c.id, { ...c, n: 0 });
+    }
+    return [...by.values()].sort((x, y) => x.order - y.order || x.label.localeCompare(y.label, lang));
+  };
+  const tabCategories = categoriesOf(tab === "managed" ? managed.map((x) => categoryOf.games.get(x.key)!) : found.map((r) => categoryOf.rows.get(r.id)!));
+
   const loading = !scan.quick || (overview.steamFound && !steam.apps);
+
+  // Asked from elsewhere: that category at once; once the lists are read,
+  // the tab that has games of it to manage, if there are any.
+  const pendingFocus = useRef<GamesFocus | null>(null);
+  useEffect(() => {
+    if (focus && focus.n > focusDone) {
+      focusDone = focus.n;
+      pendingFocus.current = focus;
+      setCategory(focus.category);
+    }
+    const asked = pendingFocus.current;
+    if (!asked || loading || !platforms) return;
+    pendingFocus.current = null;
+    setTab(found.some((r) => categoryOf.rows.get(r.id)?.id === asked.category) ? "found" : "managed");
+    // Only when asked, and when the lists are read: `found` changes as the scans come in.
+  }, [focus, loading, platforms]);
+
   const q = query.trim().toLowerCase();
   const has = (name: string) => !q || name.toLowerCase().includes(q);
-  const managedShown = managed.filter((x) => has(x.name));
-  const foundShown = found.filter((x) => has(x.name));
+  const inCategory = (c: Category | undefined) => !category || c?.id === category;
+  const managedShown = managed.filter((x) => has(x.name) && inCategory(categoryOf.games.get(x.key)));
+  const foundShown = found.filter((x) => has(x.name) && inCategory(categoryOf.rows.get(x.id)));
   const artGame = artKey ? overview.games.find((x) => x.key === artKey) : undefined;
+  // A category other than Steam's: its found games whose saves are known, managed at once.
+  const manageable = tab === "found" && category && category !== "p:steam" ? foundShown.flatMap((r) => (r.found && savesKnown(r.found) ? [r.found] : [])) : [];
 
   /** 「管理」: the game goes into the save library as the scan found it. */
   const manage = async (f: Found) => {
     await scan.add([f]);
+    await reload.current;
+  };
+  /** 「全部管理」: every game of the category whose saves are known. */
+  const manageAll = async (list: Found[]) => {
+    await scan.add(list);
     await reload.current;
   };
 
@@ -402,6 +510,11 @@ export function Games({
                 <Spinner /> {scan.scanning && a.findingSaves}
               </span>
             )}
+            {manageable.length > 1 && (
+              <Button small icon="plus" title={g.manageAllTitle} onClick={() => manageAll(manageable)} busyText={a.adding}>
+                {g.manageAll(manageable.length)}
+              </Button>
+            )}
             <Button small kind="ghost" icon="folder" onClick={scan.scanFolder}>
               {a.scanFolder}
             </Button>
@@ -457,6 +570,33 @@ export function Games({
         </button>
         <Hint text={g.hint} />
       </div>
+
+      {(tabCategories.length > 1 || category) && (
+        <div className="chips source-chips gm-cats" role="toolbar" aria-label={g.categories}>
+          <button type="button" className={`chip${!category ? " on" : ""}`} aria-pressed={!category} onClick={() => setCategory(null)}>
+            {t.source.all}
+            <span className="chip-count">{tab === "managed" ? managed.length : found.length}</span>
+          </button>
+          {tabCategories.map((c) => (
+            <button
+              key={c.id}
+              type="button"
+              className={`chip${category === c.id ? " on" : ""}`}
+              aria-pressed={category === c.id}
+              onClick={() => setCategory(category === c.id ? null : c.id)}
+            >
+              <PlatformLogo logo={c.logo} size={15} />
+              {c.label}
+              <span className="chip-count">{c.n}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      {category === "p:steam" && steam.apps && steam.apps.length > 0 && (
+        <div className="gm-bulk">
+          <SteamBulkBar apps={steam.apps} onChanged={() => changed([])} />
+        </div>
+      )}
 
       {scan.error && tab === "found" && (
         <div className="banner banner-bad">
