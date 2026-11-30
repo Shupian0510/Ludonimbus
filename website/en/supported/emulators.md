@@ -73,6 +73,8 @@ Under "Where saves are" below, the portable location (next to the emulator progr
 - **Where saves are**: `user\` (portable) or `%APPDATA%\<emulator name>`, then `nand\user\save\0000000000000000\<user ID>\<title ID>`
 - **Notes**:
   - On each PC, Ludonimbus finds the game's save for the user profile currently selected in the emulator's settings; the device save shared by all profiles is synced too.
+  - When the NAND folder was moved in the emulator's settings, or Eden's "Save Data Directory" puts saves in another folder, per-game sync looks there. Whole-emulator sync only uses the default `nand` folder.
+  - The play time the emulator counts itself (its `play_time` folder) adds to [play time](../features/playtime.md).
   - Saves are the same as in Ryujinx: one game carries on between Ryujinx and these emulators, and on another PC. See [Several versions of one game](../sync/game-versions.md).
   - The game ID is read the same way as for Ryujinx, using the `prod.keys` in the emulator's `keys` folder when needed.
   - The `.yuzu_save_size` file the emulator writes into each save folder isn't synced.

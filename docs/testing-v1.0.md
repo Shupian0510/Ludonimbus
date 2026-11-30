@@ -386,6 +386,7 @@
 自动测试：`switch_cross_emulator.rs`、`nx_lan.rs`、`cross_saves.rs`、`sync_rule.rs`。
 
 1. Ryujinx 和 Eden 的同一个游戏：同一张卡、各自一条线。在 Ryujinx 里玩完，Eden 版的游戏页有「Ryujinx 有更新的进度」，「取回」以后接得上；版本条菜单里有「和 Ryujinx 共用进度」，打开以后自动接上。
+1b. 在 Eden 的设置里把存档数据目录（或 NAND 目录）改到另一个文件夹，让 Eden 把存档搬过去：Eden 版的游戏照常同步，「存档」页签的存档位置是新文件夹，「取回」写到新文件夹。改回默认后也照常。（自动测试：`switch` 的 `yuzu_family_moved_folders`）
 2. **Switch 主机**（要 Switch 客户端 0.2.0：Ludonimbus-NX 的 `dev` 分支，CI 产物 `ludonimbus-nro`；旧的 0.1.0 和这个电脑端配不上对）。在 emuMMC 上做，先用 JKSV 备份。只有一台 Switch 时，「第二台 Switch」用同名的第二个用户，或者另一个 emuMMC。
    - 配对：只输入配对码。在电脑的「设置 → Switch」里改名，Switch 上按 R 后头部是新名字。
    - A：「已备份」→「正在上传…」→「已备份」。再按 A 是「已经备份过了」。
@@ -414,6 +415,7 @@
 3. 同一个 Steam 游戏在第二台电脑、同一个账号：两台显示的都是 Steam 的数，不是两台相加。
 4. 怪物猎人 XX（Ryujinx）：没有 Ludonimbus 记的时段也显示约 3.7 小时；悬停写「Ryujinx: …」和这台电脑。
 5. 旷野之息（Cemu）：Cemu 的 10 分钟算进去；Steam 快捷方式的那一分钟不再叠加（Cemu 也算了这段）。
+5b. 星露谷（Eden，按游戏添加）：Eden 游戏列表里显示的时间算进去；悬停写「Eden: …」和这台电脑。在 Eden 里再玩几分钟，退出后总时长跟着变。
 6. 时之笛 Longshot（Steam 快捷方式）：显示 Steam 的约 21.6 小时；不经 Steam 启动玩的一段加在上面，写「Ludonimbus 记的」。
 7. Denshattack!（Xbox 版和 Steam 版在一张卡上）：卡片一个总数（Steam 的小时数 + Xbox 版 Ludonimbus 记的时间），两个版本的游戏页一样，没有翻倍。Xbox 应用自己记的时间读不到（要微软账号登录，还没做）。
 8. 只在云端的游戏页：按来源的时长条和「?」里的说明对得上。

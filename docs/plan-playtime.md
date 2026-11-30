@@ -7,12 +7,12 @@
 > | | 本地能读 | 要登录才能读 | 这次做了 |
 > |---|---|---|---|
 > | Steam（商店游戏、非 Steam 快捷方式） | 能：`localconfig.vdf` | — | ✅ |
-> | Ryujinx、Cemu | 能：模拟器自己的数据文件 | — | ✅ |
+> | Ryujinx、Cemu、yuzu 系（Eden 等） | 能：模拟器自己的数据文件 | — | ✅ |
 > | Xbox / Game Pass（电脑） | **不能**（这台电脑上找过，没有） | Xbox Live 的 `MinutesPlayed`，要用微软账号登录，你要先注册一个应用 | ❌ 下一步，见第 4 节 |
 > | GOG Galaxy | 能：`galaxy-2.0.db`（SQLite） | 也能（网页登录） | ❌ 这台电脑没有，要加 SQLite |
 > | Epic | 不能 | 只有借用 Epic 启动器身份的接口 | ❌ 不建议 |
 > | EA app、育碧、战网、Amazon | 不能 | 没找到可用的 | ❌ |
-> | RPCS3、yuzu 系（Eden 等）、Dolphin、PCSX2、DuckStation、RetroArch | 能：各自的文件（格式见第 2 节） | — | ❌ 这台电脑没有，没法对着真文件验证 |
+> | RPCS3、Dolphin、PCSX2、DuckStation、RetroArch | 能：各自的文件（格式见第 2 节） | — | ❌ 这台电脑没有，没法对着真文件验证 |
 >
 > 算法（第 1 节）已经能接任何平台：以后加 Xbox、GOG 只是多一个读取器。
 
@@ -64,7 +64,7 @@
 | Ryujinx | `<数据文件夹>/games/<标题 ID>/gui/metadata.json`：`timespan_played`（`[天.]时:分:秒[.小数]`）、`last_played_utc`；更早的版本是 `time_played`（秒） | 不用 | 设备 | 游戏停止时写 | ✅ 这台电脑：怪物猎人 XX `03:44:38` |
 | Cemu | Cemu 2：MLC 里 `usr/save/system/pdm/80000001/PlayStats.dat`（大端，条目数 + 每条 0x14 字节：标题 ID 高低、分钟、启动次数、首末日期）；再加上 `settings.xml` `<GameCache>` 里 Cemu 1 记的 `time_played`（秒），Cemu 2 自己也是这么加的 | 不用 | 设备 | 每分钟 / 退出时 | ✅ 这台电脑是 Cemu 1 的写法：旷野之息 `time_played` 600；`PlayStats.dat` 按源码实现，没见过真文件 |
 | RPCS3 | `GuiConfigs/persistent_settings.dat`（INI）：`[Playtime]` 序列号 = 毫秒、`[LastPlayed]` 序列号 = ISO 日期 | 不用 | 设备 | 退出游戏时 | ❌ 没验证 |
-| yuzu 系（yuzu、Eden、Citron、Sudachi、Suyu） | `<用户文件夹>/play_time/<档案 UUID>.bin`：无文件头，每条 16 字节（程序 ID u64、秒 u64，小端） | 不用 | 设备（按 Switch 用户档案） | 每 30 秒 | ❌ 没验证 |
+| yuzu 系（yuzu、Eden、Citron、Sudachi、Suyu） | `<用户文件夹>/play_time/`：Eden 是一个 `playtime.bin`（所有档案共用），yuzu 是每个档案一个 `<档案>.bin`（加起来，都是这台设备玩的）；无文件头，每条 16 字节（程序 ID u64、秒 u64，小端） | 不用 | 设备 | 每 30 秒 | ✅ 这台电脑：Eden v0.2.1 的 `playtime.bin`，星露谷 52 秒；yuzu 的每档案文件按源码实现，没见过真文件 |
 | Dolphin | `User/Config/TimePlayed.ini`：`[TimePlayed]` 游戏 ID = 毫秒 | 不用 | 设备 | 退出时 | ❌ 没验证 |
 | PCSX2 | 设置文件夹里的 `playtime.dat`：每行定宽，序列号（32）、总时长秒（20）、最后游玩 Unix 秒（20） | 不用 | 设备 | 退出时 | ❌ 没验证 |
 | DuckStation | 数据文件夹里的 `playtime.dat`，和 PCSX2 同一种写法（PCSX2 的这部分来自它） | 不用 | 设备 | 退出时 | ❌ 没验证 |

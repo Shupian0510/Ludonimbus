@@ -142,11 +142,14 @@
   match: { exe: eden.exe, linux: [eden, "eden*.appimage"] }
   rootsLinux: { user: "{install}/user|{xdgdata}/eden" }
   roots: { user: "{install}/user|{appdata}/eden" }
-  # 整个模拟器：所有用户的存档，连同用户档案
+  # 整个模拟器：所有用户的存档，连同用户档案。只认默认位置 {user}/nand：
+  # 云端已有的版本按这个写法记文件，换写法会让旧版本恢复不了
   saves: &yuzu-saves
     - "{user}/nand/user/save/**"
     - "{user}/nand/system/save/8000000000000010/su/avators/**"
-  # 单个游戏：和 Ryujinx 用同一套路径根，nand/user/save/0000000000000000/<用户 ID>/<标题 ID>
+  # 单个游戏：和 Ryujinx 用同一套路径根，<存档文件夹>/0000000000000000/<用户 ID>/<标题 ID>。
+  # 存档文件夹按模拟器的设置找：NAND 文件夹的 user/save（设置里可以把 NAND 移走），
+  # 或者 Eden「存档数据目录」指定的文件夹里的 user/save，见 crates/core/src/switch.rs
   gameId: switch
   gameSaves: &yuzu-game-saves
     default: ["{nxsave-<id>}/**", "{nxdevice-<id>}/**"]

@@ -578,13 +578,47 @@ pub fn game_name(emu: &Path, title: u64) -> Option<String> {
 // written first; device saves use an all-zero user id. The profiles are in
 // `profiles.dat`, and the one in use is `current_user` (an index) in the
 // emulator's Qt settings.
+//
+// The NAND folder can be moved in the emulator's settings (`nand_directory`
+// in `[Data%20Storage]`), and Eden can keep the games' saves apart from it
+// ("Save Data Directory", `save_directory`: the folder `user/save` goes in).
+// Per-game sync follows both. Whole-emulator sync keeps the rule's
+// `{user}/nand/…`: versions in the cloud name their files that way.
 
 /// Size bookkeeping yuzu writes into each save folder. It isn't part of the
 /// game's save and would show up as a file in Ryujinx, so it isn't synced.
 pub const YUZU_SIZE_FILE: &str = ".yuzu_save_size";
 
+/// The emulator's NAND folder: `nand` in its user folder, unless it was moved.
+pub fn yuzu_nand_dir(user_dir: &Path) -> PathBuf {
+    yuzu_storage_dir(user_dir, "nand_directory").unwrap_or_else(|| user_dir.join("nand"))
+}
+
+/// The folder with every user's game saves: `user/save` in the NAND folder,
+/// or in the folder Eden's "Save Data Directory" names.
+pub fn yuzu_user_saves(user_dir: &Path) -> PathBuf {
+    yuzu_storage_dir(user_dir, "save_directory").unwrap_or_else(|| yuzu_nand_dir(user_dir)).join("user").join("save")
+}
+
+/// A folder set in the emulator's `[Data%20Storage]` settings, `None` while
+/// it is the default. Qt writes `/` on every system.
+fn yuzu_storage_dir(user_dir: &Path, key: &str) -> Option<PathBuf> {
+    let value = |text: &str, k: &str| ini_value(text, "Data%20Storage", k).or_else(|| ini_value(text, "Data Storage", k));
+    let text = yuzu_settings_files(user_dir).iter().filter_map(|f| std::fs::read_to_string(f).ok()).find(|t| value(t, key).is_some())?;
+    if value(&text, &format!("{key}\\default")).is_some_and(|v| v.eq_ignore_ascii_case("true")) {
+        return None;
+    }
+    let v = value(&text, key)?;
+    let v = v.trim().trim_matches('"').trim().trim_end_matches(['/', '\\']);
+    if v.is_empty() {
+        return None;
+    }
+    let p = PathBuf::from(v.replace('/', std::path::MAIN_SEPARATOR_STR));
+    Some(if p.is_relative() { user_dir.join(p) } else { p })
+}
+
 fn yuzu_saves_dir(user_dir: &Path) -> PathBuf {
-    user_dir.join("nand").join("user").join("save").join("0000000000000000")
+    yuzu_user_saves(user_dir).join("0000000000000000")
 }
 
 fn yuzu_user_folder(user: (u64, u64)) -> String {
@@ -593,7 +627,7 @@ fn yuzu_user_folder(user: (u64, u64)) -> String {
 
 /// The profiles in `profiles.dat`, in the emulator's order.
 pub fn yuzu_profiles(user_dir: &Path) -> Vec<(u64, u64)> {
-    let p = user_dir.join("nand").join("system").join("save").join("8000000000000010").join("su").join("avators").join("profiles.dat");
+    let p = yuzu_nand_dir(user_dir).join("system").join("save").join("8000000000000010").join("su").join("avators").join("profiles.dat");
     std::fs::read(p).map(|b| parse_yuzu_profiles(&b)).unwrap_or_default()
 }
 
@@ -616,9 +650,9 @@ fn yuzu_config_dir(user_dir: &Path) -> PathBuf {
     user_dir.file_name().and_then(|n| dirs::config_dir().map(|c| c.join(n))).filter(|d| d.is_dir()).unwrap_or(inside)
 }
 
-/// `current_user=<n>` in the `[System]` section of the emulator's settings
-/// (`config/qt-config.ini`, or another `.ini` there in renamed forks).
-fn yuzu_current_index(user_dir: &Path) -> Option<usize> {
+/// The emulator's settings files: `config/qt-config.ini`, then the other
+/// `.ini` files there (renamed forks).
+fn yuzu_settings_files(user_dir: &Path) -> Vec<PathBuf> {
     let dir = yuzu_config_dir(user_dir);
     let mut files = vec![dir.join("qt-config.ini")];
     if let Ok(rd) = std::fs::read_dir(&dir) {
@@ -627,7 +661,12 @@ fn yuzu_current_index(user_dir: &Path) -> Option<usize> {
         more.sort();
         files.extend(more);
     }
-    files.iter().find_map(|f| ini_value(&std::fs::read_to_string(f).ok()?, "System", "current_user")?.parse().ok())
+    files
+}
+
+/// `current_user=<n>` in the `[System]` section of the emulator's settings.
+fn yuzu_current_index(user_dir: &Path) -> Option<usize> {
+    yuzu_settings_files(user_dir).iter().find_map(|f| ini_value(&std::fs::read_to_string(f).ok()?, "System", "current_user")?.parse().ok())
 }
 
 /// A value in a Qt-style `.ini` file.
@@ -681,7 +720,7 @@ pub fn yuzu_save(user_dir: &Path, kind: SaveKind, title: u64) -> Option<PathBuf>
 /// Stands for an account save while the emulator has no profile yet: scans
 /// find nothing there, and a restore asks to open the emulator once.
 pub fn yuzu_pending_dir(user_dir: &Path, kind: SaveKind, title: u64) -> PathBuf {
-    user_dir.join("nand").join("user").join("save").join(format!("ludonimbus-new-{}", root_name(kind, title))).join("0")
+    yuzu_user_saves(user_dir).join(format!("ludonimbus-new-{}", root_name(kind, title))).join("0")
 }
 
 /// The game saves per-game sync would use: the current profile's and the
@@ -1084,6 +1123,43 @@ mod tests {
         assert_eq!(yuzu_save(fresh.path(), SaveKind::Account, MHGU), None);
         assert!(yuzu_save(fresh.path(), SaveKind::Device, MHGU).is_some());
         assert!(is_pending(&yuzu_pending_dir(fresh.path(), SaveKind::Account, MHGU)));
+    }
+
+    #[test]
+    fn yuzu_family_moved_folders() {
+        let tmp = tempfile::tempdir().unwrap();
+        let user = eden(tmp.path(), Some(0));
+        let first = "EFCDAB8967452301FEDCBA9876543210";
+        let settings = |storage: &str| {
+            std::fs::write(user.join("config/qt-config.ini"), format!("[Data%20Storage]\n{storage}\n[System]\ncurrent_user\\default=false\ncurrent_user=0\n"))
+                .unwrap()
+        };
+        // Qt writes `/`; Eden writes the default path too, with `\default=false`.
+        let slashes = |p: &Path| p.display().to_string().replace('\\', "/");
+
+        // The NAND folder moved to another drive: profiles and saves are read there.
+        let nand = tmp.path().join("Moved NAND");
+        std::fs::create_dir_all(nand.join("system/save/8000000000000010/su/avators")).unwrap();
+        std::fs::write(nand.join("system/save/8000000000000010/su/avators/profiles.dat"), profiles_dat(&[[0x22; 16]])).unwrap();
+        settings(&format!("nand_directory\\default=false\nnand_directory={}/\nsave_directory\\default=true\nsave_directory=", slashes(&nand)));
+        assert_eq!(yuzu_nand_dir(&user), nand);
+        assert_eq!(yuzu_profiles(&user), vec![(0x2222_2222_2222_2222, 0x2222_2222_2222_2222)]);
+        let mine = yuzu_save(&user, SaveKind::Account, MHGU).unwrap();
+        assert_eq!(mine, nand.join("user/save/0000000000000000/22222222222222222222222222222222/0100770008DD8000"));
+        std::fs::create_dir_all(&mine).unwrap();
+        std::fs::write(mine.join("data.bin"), b"x").unwrap();
+        assert_eq!(yuzu_saves(&user), vec![NxSave { title: MHGU, kind: SaveKind::Account, dir: mine }]);
+        assert!(yuzu_pending_dir(&user, SaveKind::Account, MHGU).starts_with(nand.join("user/save")));
+
+        // Eden's "Save Data Directory": `user/save` in that folder; profiles stay in the NAND.
+        let saves = tmp.path().join("SD card/Eden saves");
+        settings(&format!("save_directory\\default=false\nsave_directory=\"{}\"", slashes(&saves)));
+        assert_eq!(yuzu_nand_dir(&user), user.join("nand"));
+        assert_eq!(yuzu_save(&user, SaveKind::Account, MHGU), Some(saves.join("user/save/0000000000000000").join(first).join("0100770008DD8000")));
+
+        // Set back to the default: the value is ignored.
+        settings(&format!("nand_directory\\default=true\nnand_directory={}\nsave_directory\\default=true\nsave_directory={}", slashes(&nand), slashes(&saves)));
+        assert_eq!(yuzu_save(&user, SaveKind::Account, MHGU), Some(user.join("nand/user/save/0000000000000000").join(first).join("0100770008DD8000")));
     }
 
     /// Reads the title id from the NCA headers of a real dump with the
