@@ -52,7 +52,7 @@ Click the star on a row and that save turns into a backup, **kept for good**: cl
 
 ## How much automatic history stays
 
-Automatic history is cleaned up by Settings → "This PC and sync" → "Automatic saves":
+Automatic history is cleaned up by Settings → "General & sync" → "Automatic saves":
 
 - the last **20** stay;
 - plus one a day for **30** days;
@@ -62,7 +62,7 @@ Both numbers can be changed, see [Settings reference](../reference/settings.md).
 
 ## Deleting and Recently deleted
 
-"More → Delete" moves a save to "Recently deleted" at the bottom of the list, where you can **put it back for 30 days**; after that it is removed. You can also "Delete for good" there yourself. The recently deleted saves of all games are also listed under Sync Center → "Recently deleted".
+"More → Delete" moves a save to "Recently deleted" at the bottom of the list, where you can **put it back for 30 days**; after that it is removed. You can also "Delete for good" there yourself. The recently deleted saves of all games are also listed under Settings → "General & sync" → "Recently deleted".
 
 A backup has to stop being a backup before it can be deleted. The newest save can't be deleted.
 

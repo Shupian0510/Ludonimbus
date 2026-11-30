@@ -6,15 +6,17 @@ To continue your games across devices (a desktop, a laptop, a handheld), install
 
 1. Install Ludonimbus.
 2. In Settings → Cloud, connect the **same** cloud: the same Google account, the same WebDAV / S3 server and folder, or the same synced folder.
-3. In Settings → "This PC and sync" → "Device name", give the device a name you'll recognise, such as "Living room" or "Handheld". It appears in the list of saves and in conflict prompts.
+3. In Settings → Devices, click "Rename" on this PC and give it a name you'll recognise, such as "Living room" or "Handheld". It appears in the list of saves and in conflict prompts.
 4. Restore the cloud's saves to this device, see the next section.
 5. Turn on Steam auto-sync, or use Add to Steam.
 
 ## Restoring the cloud's saves to this device
 
-Games another device uploaded that this one doesn't have yet are grey "Only in the cloud" cards in the save library. Open one to see its saves and play time.
+Games another device uploaded that this one doesn't have yet are grey cards under "In the cloud" at the bottom of the game library: they say which platform the saves are from, the device that played last and how long ago. Open one to see its saves and play time.
 
 The first time a new install connects a cloud that already holds saves, the [first-run guide](../guide/first-run.md#joining) takes you through what follows.
+
+**Installed on this PC too**: the top of the game library says once that "N games with saves in the cloud are installed on this PC". "Import…" lists them with what each will do (take the cloud's saves, or compare after importing when there are saves here too); tick the ones you want. Later, a grey card's "Import" does the same. A game with no progress here takes the cloud's saves; one with progress here too joins the library and its page shows both side by side for you to choose; saves from another platform that need converting open [Save conversion](./convert.md).
 
 **Option 1: restore from the cloud**
 
@@ -30,7 +32,7 @@ The saves go where this game keeps them. Other progress already on this PC is ne
 
 **Option 2: add the game first**
 
-On the "Games" page, [add](../games/scan.md) the games on this device. When Ludonimbus recognises one as a game the cloud already has, it continues from that progress: the same game on the same platform joins without asking, and a version that keeps its saves in a different place is asked about once, see [Several versions of one game](./game-versions.md).
+Click "Add game" in the game library and [add](../games/scan.md) the games on this device. When Ludonimbus recognises one as a game the cloud already has, it continues from that progress: the same game on the same platform joins without asking, and a version that keeps its saves in a different place is asked about once, see [Several versions of one game](./game-versions.md).
 
 ## Switching between devices
 
@@ -52,13 +54,19 @@ By default all devices share one progress. To let one device play its own game (
 - A device's own progress is visible on the game page and the Saves tab of the other devices, marked "Keeps its own"; "Use here" brings it over.
 - Play time and achievements are recorded per device anyway.
 
-To make every game added to this device from now on keep its own saves, turn on Settings → "This PC and sync" → "New games keep own saves". Games that already sync are not changed.
+To make every game added to this device from now on keep its own saves, turn on Settings → "General & sync" → "New games keep own saves". Games that already sync are not changed.
 
-## Devices page
+## Devices in Settings {#devices}
 
-"Devices" in the sidebar lists the devices connected to the same cloud: device name, last seen, Ludonimbus version and system.
+<!-- screenshot: settings-devices -->
 
-A device still running an older Ludonimbus is marked "Needs an update", see the next section.
+Settings → Devices lists the devices connected to the same cloud: the kind of device (desktop, laptop, handheld, Steam Deck), its name, when it was last seen and how many games it syncs, this PC first.
+
+- **Rename**: only this PC has it; the new name goes to the cloud.
+- **Remove**: for a device you no longer use. Only its entry in the cloud is deleted; the saves and history it uploaded stay.
+- A device still running an older Ludonimbus is marked "Needs update", see the next section.
+
+Which devices share a game's progress and which keep their own shows on the game page's version bar, see [Several versions of one game](./game-versions.md).
 
 ## Upgrading from 0.6 to 1.0 {#upgrade}
 

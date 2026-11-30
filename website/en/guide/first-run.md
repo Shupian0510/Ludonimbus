@@ -24,7 +24,7 @@ When the cloud is empty, the guide takes you to a first backup.
 
 ### 3. Pick a game
 
-Lists the games found on this PC; pick one. Add the rest later under "Games".
+Lists the games found on this PC; pick one. Add the rest later with "Add game" in the game library.
 
 "Back up the saves of Steam games too" below the list is off by default. Ticked, every game Steam installed is added and gets a history of its own while Steam Cloud keeps syncing, and so are the ones installed later, see [Games Steam installed](../steam/steam-cloud.md); left off, you pick them later under "Add game".
 
@@ -40,7 +40,7 @@ Shows this game's save files on this PC. This step only reads; the saves on this
 
 ### 5. First backup done
 
-Shows the save that was just uploaded, and how this game syncs from now on. Click "Add game" to go on with other games, or "Go to the save library".
+Shows the save that was just uploaded, and how this game syncs from now on. Click "Add game" to go on with other games, or "Go to the game library".
 
 ![First-run guide: first backup done](/screenshots/en/guide-first.png)
 

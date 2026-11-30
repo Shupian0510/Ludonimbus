@@ -70,7 +70,7 @@ Each version is an ordinary zip file you can open without Ludonimbus.
 
 1. [Download and install](../guide/install.md) Ludonimbus (Windows 10 / 11, 64-bit).
 2. Connect a cloud in the first-run guide.
-3. On the "Games" page, click "Add game" and tick the games you want.
+3. In the game library, click "Add game" and tick the games you want.
 4. Turn on "Steam auto-sync" on each game's page, or click "Add to Steam…" for games that aren't in Steam yet.
 
 From then on, start your games from Steam on any PC.

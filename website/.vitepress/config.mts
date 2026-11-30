@@ -126,6 +126,7 @@ function sidebarZh(): DefaultTheme.SidebarItem[] {
         { text: '手动添加', link: '/games/manual' },
         { text: '游戏位置变了', link: '/games/moved' },
         { text: '游戏来源与分组', link: '/games/sources' },
+        { text: '整理游戏库', link: '/games/organize' },
       ],
     },
     {
@@ -153,6 +154,7 @@ function sidebarZh(): DefaultTheme.SidebarItem[] {
         { text: '同步怎样工作', link: '/sync/how-it-works' },
         { text: '存档', link: '/sync/versions' },
         { text: '同一个游戏的几个版本', link: '/sync/game-versions' },
+        { text: '存档转换', link: '/sync/convert' },
         { text: '存档冲突', link: '/sync/conflicts' },
         { text: '离线游玩', link: '/sync/offline' },
         { text: '多台设备', link: '/sync/devices' },
@@ -222,6 +224,7 @@ function sidebarEn(): DefaultTheme.SidebarItem[] {
         { text: 'Add manually', link: '/en/games/manual' },
         { text: 'When a game moves', link: '/en/games/moved' },
         { text: 'Game sources and groups', link: '/en/games/sources' },
+        { text: 'Organizing the library', link: '/en/games/organize' },
       ],
     },
     {
@@ -249,6 +252,7 @@ function sidebarEn(): DefaultTheme.SidebarItem[] {
         { text: 'How sync works', link: '/en/sync/how-it-works' },
         { text: 'Saves', link: '/en/sync/versions' },
         { text: 'Several versions of one game', link: '/en/sync/game-versions' },
+        { text: 'Save conversion', link: '/en/sync/convert' },
         { text: 'Conflicts', link: '/en/sync/conflicts' },
         { text: 'Playing offline', link: '/en/sync/offline' },
         { text: 'Multiple devices', link: '/en/sync/devices' },

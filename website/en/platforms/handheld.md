@@ -18,9 +18,9 @@ Starting a game from Steam sometimes needs a choice from you, such as a [conflic
 
 ## The controller view
 
-A full-screen save library for the controller alone:
+A full-screen game library for the controller alone:
 
-- **Save library**: the saves of all your games with their sync status, including the ones that are only in the cloud.
+- **Game library**: the saves of all your games with their sync status, including the ones that are only in the cloud.
 - **Game page**: when it last synced, "Sync", and the same [list of saves](../sync/versions.md) as on the desktop: pick one, A for "Restore", X for "Cross-platform…". A replacement can be undone.
 - **Conflicts**: choose "Use cloud saves" or "Use this PC's saves" right there.
 - The saves of the game's other versions, and of devices that keep their own, are in the list too: A for "Use here", X for "Cross-platform…".

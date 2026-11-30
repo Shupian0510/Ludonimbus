@@ -34,11 +34,11 @@ $all = @(
     # Library, game page
     "library-grid", "library-pending", "library-handheld", "library-sources", "library-list", "library-differ", "game-detail", "game-detail-steam", "game-detail-conflict", "game-detail-pending",
     "game-newer", "versions", "save-sources", "game-settings", "art-picker", "game-screenshots", "game-achievements", "game-files", "game-steam-settings", "cloud-game",
-    # Devices; the launch questions as desktop windows; the handheld game screen
-    "devices", "prompt-newer", "prompt-conflict", "handheld-game",
+    # Save conversion; the launch questions as desktop windows; the handheld game screen
+    "convert", "prompt-newer", "prompt-conflict", "handheld-game",
     # Settings
     "settings", "settings-cloud", "settings-cloud-google", "settings-cloud-folder", "settings-cloud-migrate",
-    "settings-cloud-webdav", "settings-cloud-s3", "settings-cloud-quark", "settings-language", "settings-sgdb",
+    "settings-cloud-webdav", "settings-cloud-s3", "settings-cloud-quark", "settings-language", "settings-devices", "settings-sgdb",
     "settings-steam", "settings-steam-plugin", "settings-achievements", "settings-speed",
     # Add game
     "add-game-platforms", "add-game-setup", "add-game-scan", "add-game-scan-folder", "add-game-manual", "save-finder", "add-to-steam",

@@ -12,16 +12,16 @@ The rule is: **playing never waits for the cloud, unless there really is newer p
 | After the game and its launcher exit | If the saves changed, they are uploaded |
 | A game started outside Steam | With Ludonimbus in the tray, it notices the game exiting and uploads |
 | You press "Stop" in Steam | The tray app notices and uploads right away |
-| You click "Sync" | On the game page, "Sync all" in the save library, or the sync button on the game's Steam page |
-| In the background | The tray app re-checks the cloud from time to time and finishes uploads that weren't done; the statuses in the save library follow |
+| You click "Sync" | On the game page, "Sync all" in the game library, or the sync button on the game's Steam page |
+| In the background | The tray app re-checks the cloud from time to time and finishes uploads that weren't done; the statuses in the game library follow |
 
-**Uploading is always automatic.** Writing another device's progress into a game happens by itself only when the game starts from Steam; for a game started outside Steam, the save library tells you when the cloud has something newer, and you click "Sync". Cross-platform and restoring from the cloud are yours to start too.
+**Uploading is always automatic.** Writing another device's progress into a game happens by itself only when the game starts from Steam; for a game started outside Steam, the game library tells you when the cloud has something newer, and you click "Sync". Cross-platform and restoring from the cloud are yours to start too.
 
 Only one sync runs for a game at a time: the app, the tray watcher, the small program that starts the game from Steam and the sync button in Steam take turns.
 
 ## How long it waits {#waiting}
 
-**Before launch** it waits for the cloud for at most **10 seconds** (Settings → "This PC and sync" → "Wait for the cloud"):
+**Before launch** it waits for the cloud for at most **10 seconds** (Settings → "General & sync" → "Wait for the cloud"):
 
 - No newer saves in the cloud: usually one request settles it, and the game starts.
 - Time is up and the cloud hasn't answered: the game starts, and this round syncs after exit instead.
@@ -49,9 +49,9 @@ A sync that wasn't waited for ("start anyway" above) can at worst become a confl
 
 Apart from cleaning up old automatic history by your settings, Ludonimbus never deletes a save. Backups, the newest save and the save each device last synced are never cleaned up. See [Saves](./versions.md).
 
-## Statuses in the save library {#status}
+## Statuses in the game library {#status}
 
-A dot under each card's cover in the save library shows its status; hover for the name. Statuses that need you (a conflict, an error) are written out next to the dot.
+A dot under each card's cover in the game library shows its status; hover for the name. Statuses that need you (a conflict, an error) are written out next to the dot.
 
 | Status | Meaning |
 |---|---|
@@ -71,7 +71,7 @@ A dot under each card's cover in the save library shows its status; hover for th
 
 Grey cards are saves that are **only in the cloud**: another device uploaded them and they haven't been restored to this PC yet, see [Multiple devices](./devices.md).
 
-When games differ from the cloud, a line above the save library says "N games differ from the cloud": click "Review" to decide one by one; "Needs you" at the top shows only those games. "Sync center" in the sidebar gathers conflicts, other devices' updates, cross-platform and recently deleted saves in one place.
+When games differ from the cloud, a line above the game library says "N games differ from the cloud": click "Review" to decide one by one; "Needs you" at the top shows only those games. "Sync all ▾" has "Check again"; pausing auto-sync and every game's "Recently deleted" are in Settings → "General & sync".
 
 ## Waiting for the game to really exit
 

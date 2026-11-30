@@ -92,7 +92,7 @@ Steam Cloud only syncs games bought in the Steam store. Everything else you add 
 3. **Turn on Steam auto-sync**: the game's Steam shortcut now syncs before and after the game. Its name, artwork and play time stay the same.
 4. **Play as usual**: press Play in Steam on any PC. The newest saves are already there.
 
-![The Ludonimbus save library](/screenshots/en/library-grid.png)
+![The Ludonimbus game library](/screenshots/en/library-grid.png)
 
 ## More than a backup tool
 

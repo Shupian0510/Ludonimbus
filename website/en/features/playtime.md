@@ -11,7 +11,7 @@ Ludonimbus records how long each PC plays each game, and the cloud adds it up ov
 
 ## Where you see it
 
-- **Save library**: below each cover in the grid, and in the "Playtime" column of the list.
+- **Game library**: below each cover in the grid, and in the "Playtime" column of the list.
 - **Game page**: "played …" at the top; hover for how long each PC played, and how much of it was imported from Steam.
 - **Steam game page**: with the [Steam plugin](../steam/status-in-steam.md), Steam's own "Play time" shows the total over all PCs, and so do the hover in Steam's library and its sorting by play time.
 

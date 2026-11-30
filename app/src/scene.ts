@@ -50,6 +50,7 @@ export const SCENE_SETTINGS: Record<string, string | null> = {
   "settings-cloud-s3": "cloud-s3",
   "settings-cloud-quark": "cloud-quark",
   "settings-language": "settings-language",
+  "settings-devices": "settings-devices",
   "settings-sgdb": "settings-sgdb",
   "settings-steam": "settings-steam",
   "settings-steam-plugin": "settings-steam-plugin",

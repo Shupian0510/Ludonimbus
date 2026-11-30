@@ -92,7 +92,7 @@ Steam 云存档只同步 Steam 商店里买的游戏。用「添加非 Steam 游
 3. **开启 Steam 自动同步**：游戏的 Steam 快捷方式从此会在游戏前后同步，名称、封面和游戏时间都不变。
 4. **照常玩**：在任何一台电脑上从 Steam 点「开始游戏」，最新的存档已经在了。
 
-![Ludonimbus 存档库](/screenshots/zh-CN/library-grid.png)
+![Ludonimbus 游戏库](/screenshots/zh-CN/library-grid.png)
 
 ## 不只是备份工具
 

@@ -4,7 +4,7 @@ When the cloud can't be reached (no internet, the NAS is off, OpenList isn't run
 
 ## The cloud is unreachable before launch
 
-When you start a game from Steam, Ludonimbus waits for the cloud for a moment at most (Settings → "This PC and sync" → "Wait for the cloud", **10 seconds** by default) and then starts the game, without a prompt, so you're never stuck waiting. That round syncs after exit instead.
+When you start a game from Steam, Ludonimbus waits for the cloud for a moment at most (Settings → "General & sync" → "Wait for the cloud", **10 seconds** by default) and then starts the game, without a prompt, so you're never stuck waiting. That round syncs after exit instead.
 
 If the pre-launch sync fails with an error (rather than just no connection), Ludonimbus shows the error and asks whether to start the game anyway; if you do, it tries to upload again after the game exits.
 
@@ -24,7 +24,7 @@ Shutting down or sleeping before it's done loses nothing: the upload continues n
 
 ## What you'll see
 
-- The save library shows "Cloud offline".
+- The game library shows "Cloud offline".
 - The game's Steam page shows that the cloud can't be reached, and how many versions are waiting.
 - If the sidebar says the cloud needs reconnecting, it's not the network: the sign-in expired or the password changed. Reconnect in Settings → Cloud.
 

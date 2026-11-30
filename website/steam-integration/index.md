@@ -48,7 +48,7 @@ Steam 运行时会覆盖对快捷方式的改动，所以 Ludonimbus 会先短�
 
 ## 用 Steam 的封面
 
-Ludonimbus 的存档库用网格或列表展示游戏，直接使用你在 Steam 里设置的封面、横幅和 Logo；不在 Steam 里的游戏也能配封面。Steam 装的游戏可以选不备份、备份或同步，见 [Steam 装的游戏](../steam/steam-cloud.md)。
+Ludonimbus 的游戏库用网格或列表展示游戏，直接使用你在 Steam 里设置的封面、横幅和 Logo；不在 Steam 里的游戏也能配封面。Steam 装的游戏可以选不备份、备份或同步，见 [Steam 装的游戏](../steam/steam-cloud.md)。
 
 ## 需要知道的
 
