@@ -65,7 +65,6 @@ export const SCENE_ADD: Record<string, "platforms" | "scan" | "manual"> = {
   "add-game-manual": "manual",
   "save-finder": "scan",
   "add-to-steam": "scan",
-  "add-game-steam": "platforms",
   "add-game-emulator": "manual",
   "add-game-emulator-games": "manual",
   "add-game-file": "manual",

@@ -12,6 +12,15 @@
   height: 12px;
 }
 
+/* The categories (platforms, then where games come from), and what is done
+   to all of Steam's games when Steam is picked. */
+.gm-cats {
+  margin: calc(-1 * var(--sp-2)) 0 var(--sp-3);
+}
+.gm-bulk {
+  margin-bottom: var(--sp-3);
+}
+
 .gm-table {
   display: flex;
   flex-direction: column;

@@ -81,6 +81,8 @@ export type * from "./PartKind";
 export type * from "./PartSummary";
 export type * from "./Pause";
 export type * from "./PendingRestore";
+export type * from "./PlatformDir";
+export type * from "./PlatformFind";
 export type * from "./PlatformMark";
 export type * from "./PlatformView";
 export type * from "./PlayedBy";

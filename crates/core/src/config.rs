@@ -64,6 +64,13 @@ pub struct AppConfig {
     /// own setting; this only keeps the default from coming back after the
     /// user turned it off.
     pub autostart_applied: bool,
+    /// Folders a game platform's games are in that its own records don't
+    /// name, by platform ([`crate::stores::PLATFORMS`], never Steam): picked
+    /// by the user, or found on a drive by "find again"
+    /// ([`crate::stores::find_dirs`]). The games there are read as that
+    /// platform's ([`crate::stores::chosen_games`]). Stays on this PC.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub platform_dirs: BTreeMap<String, Vec<PathBuf>>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -127,6 +134,7 @@ impl Default for AppConfig {
             cloud_newer_notifications: true,
             steam_auto_backup: false,
             autostart_applied: false,
+            platform_dirs: BTreeMap::new(),
         }
     }
 }

@@ -40,6 +40,10 @@
 | 截图同步 | 不同步（默认）/ 只上传本机的截图 / 上传，并下载其他电脑的截图，见[截图同步](../features/screenshots.md) |
 | 启动包装器 | `ludonimbus-run.exe` 的位置。显示「找不到 ludonimbus-run.exe」时 Steam 自动同步无法使用，请重新安装 Ludonimbus |
 
+### 其他游戏平台
+
+Xbox、Epic Games、GOG、EA、Ubisoft Connect、Rockstar Games、Amazon Games、Battle.net 各一行：它的程序在哪里，以及另外选给它的文件夹。「自动扫描」看每个盘上它常用的文件夹，「手动选择…」/「再选一个文件夹…」自己选它装游戏的文件夹；选过的文件夹点 ✕ 就不再读。这些文件夹里的游戏出现在「游戏」页。见[从本机添加游戏](../games/scan.md#platforms)。
+
 ### 在 Steam 中显示云存档状态
 
 安装、启用或移除 Steam 插件，并显示 Millennium 和插件的状态。见[在 Steam 里显示云存档状态](../steam/status-in-steam.md)。

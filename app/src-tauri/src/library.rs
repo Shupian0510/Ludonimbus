@@ -60,24 +60,160 @@ fn offer_found(mut found: Vec<Found>) -> Vec<Found> {
     found
 }
 
-/// A game platform as "Add game" shows it: its name, and its program's icon
-/// when the program is on this device.
+/// A game platform as "Add game" shows it: its name, its program and that
+/// program's icon when it is on this device, and the folders its games are
+/// read from besides its own records.
 #[derive(Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct PlatformView {
     key: String,
     name: String,
     logo: Option<String>,
+    /// Its own program, when it is on this device.
+    client: Option<String>,
+    /// Folders chosen for it ([`config::AppConfig::platform_dirs`]).
+    dirs: Vec<String>,
+}
+
+/// `platform`'s program: in a folder chosen for it, else where it registered.
+fn platform_client(platform: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
+    dirs.iter().find_map(|d| stores::client_near(platform, d)).or_else(|| stores::client_exe(platform))
 }
 
 /// The game platforms, in the order "Add game" lists them.
 #[tauri::command]
 pub async fn platforms() -> CmdResult<Vec<PlatformView>> {
     blocking(|| {
+        let cfg = config::load()?;
         Ok(stores::PLATFORMS
             .iter()
-            .map(|p| PlatformView { key: p.to_string(), name: stores::name(p).to_string(), logo: stores::logo(p).and_then(|f| crate::art::logo_url(&f)) })
+            .map(|p| {
+                let dirs = cfg.platform_dirs.get(*p).cloned().unwrap_or_default();
+                let client = platform_client(p, &dirs);
+                PlatformView {
+                    key: p.to_string(),
+                    name: stores::name(p).to_string(),
+                    logo: client.as_deref().and_then(logos::of_exe).and_then(|f| crate::art::logo_url(&f)),
+                    client: client.map(|c| c.display().to_string()),
+                    dirs: dirs.iter().map(|d| d.display().to_string()).collect(),
+                }
+            })
             .collect())
+    })
+    .await
+}
+
+/// A platform whose folders can be chosen: one of [`stores::PLATFORMS`] but
+/// Steam (its folder is Settings → Steam's).
+fn folder_platform(platform: &str) -> Result<()> {
+    if !stores::is_platform(platform) || platform == "steam" {
+        bail!("unknown platform: {platform}");
+    }
+    Ok(())
+}
+
+/// Keep `dirs` as folders `platform`'s games are read from.
+fn keep_dirs(platform: &str, dirs: &[PathBuf]) -> Result<()> {
+    config::update(|c| {
+        let list = c.platform_dirs.entry(platform.to_string()).or_default();
+        for d in dirs {
+            if !list.iter().any(|x| util::same_path(&x.to_string_lossy(), &d.to_string_lossy())) {
+                list.push(d.clone());
+            }
+        }
+        Ok(())
+    })
+}
+
+/// Read `platform`'s games from `dir` too: refused when the folder holds
+/// neither the platform's program nor a game it installed. Returns how
+/// many of its games are there.
+#[tauri::command]
+pub async fn platform_add_dir(platform: String, dir: String) -> CmdResult<usize> {
+    blocking(move || {
+        folder_platform(&platform)?;
+        let path = PathBuf::from(dir.trim());
+        let games = stores::folder_games(&platform, &path).len();
+        if games == 0 && stores::client_near(&platform, &path).is_none() {
+            bail!(ludonimbus_core::tr!(
+                "这个文件夹里没有找到 {} 或它装的游戏：{}",
+                "Neither {} nor games it installed are in this folder: {}",
+                stores::name(&platform),
+                path.display()
+            ));
+        }
+        keep_dirs(&platform, &[path])?;
+        Ok(games)
+    })
+    .await
+}
+
+/// Stop reading `platform`'s games from `dir`.
+#[tauri::command]
+pub async fn platform_remove_dir(platform: String, dir: String) -> CmdResult<()> {
+    blocking(move || {
+        folder_platform(&platform)?;
+        config::update(|c| {
+            if let Some(list) = c.platform_dirs.get_mut(&platform) {
+                list.retain(|d| !util::same_path(&d.to_string_lossy(), &dir));
+                if list.is_empty() {
+                    c.platform_dirs.remove(&platform);
+                }
+            }
+            Ok(())
+        })?;
+        Ok(())
+    })
+    .await
+}
+
+/// A folder "find again" kept, and how many games its platform's records
+/// didn't name are there.
+#[derive(Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PlatformDir {
+    path: String,
+    games: usize,
+}
+
+/// What "find again" found of a platform.
+#[derive(Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PlatformFind {
+    /// Its own program.
+    client: Option<String>,
+    /// Its games on this device now, from its records and its folders.
+    games: usize,
+    /// The folders found this time (kept from now on).
+    added: Vec<PlatformDir>,
+}
+
+/// "Find again": `platform`'s program and games, looking in the folders it
+/// usually installs to on every drive too. Folders with games its own
+/// records don't name are kept.
+#[tauri::command]
+pub async fn platform_find(platform: String) -> CmdResult<PlatformFind> {
+    blocking(move || {
+        folder_platform(&platform)?;
+        let records: Vec<Found> = discover::platform_records().into_iter().filter(|f| f.platform.as_deref() == Some(platform.as_str())).collect();
+        let known: std::collections::HashSet<String> = records.iter().filter_map(|f| f.exe.as_deref().map(util::norm_path)).collect();
+        let found = stores::find_dirs(&platform, &stores::drives(), &known);
+        if !found.is_empty() {
+            keep_dirs(&platform, &found.iter().map(|(d, _)| d.clone()).collect::<Vec<_>>())?;
+        }
+        let cfg = config::load()?;
+        let dirs = cfg.platform_dirs.get(&platform).cloned().unwrap_or_default();
+        let mut seen = std::collections::HashSet::new();
+        let games = records
+            .iter()
+            .chain(dirs.iter().flat_map(|d| stores::folder_games(&platform, d)).collect::<Vec<_>>().iter())
+            .filter(|f| seen.insert(f.exe.as_deref().map(util::norm_path).unwrap_or_else(|| f.id.clone())))
+            .count();
+        Ok(PlatformFind {
+            client: platform_client(&platform, &dirs).map(|c| c.display().to_string()),
+            games,
+            added: found.into_iter().map(|(p, games)| PlatformDir { path: p.display().to_string(), games }).collect(),
+        })
     })
     .await
 }

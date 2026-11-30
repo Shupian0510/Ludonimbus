@@ -40,6 +40,10 @@ The waiting times are explained in [How sync works](../sync/how-it-works.md#wait
 | Screenshot sync | Off (default) / Upload this PC's screenshots / Upload, and download other PCs' screenshots; see [Screenshot sync](../features/screenshots.md) |
 | Launch wrapper | Where `ludonimbus-run.exe` is. If it says `ludonimbus-run.exe` can't be found, Steam auto-sync won't work; reinstall Ludonimbus |
 
+### Other game platforms
+
+One row each for Xbox, Epic Games, GOG, EA, Ubisoft Connect, Rockstar Games, Amazon Games and Battle.net: where its program is, and the folders chosen for it. "Scan for it" looks in the folders it usually uses on each drive; "Choose manually…" / "Add a folder…" picks the folder it installs games to; ✕ stops reading a chosen folder. The games in these folders show up on the Games page. See [Add games from this PC](../games/scan.md#platforms).
+
 ### Show cloud save status in Steam
 
 Install, enable or remove the Steam plugin, and see the state of Millennium and the plugin. See [Cloud status inside Steam](../steam/status-in-steam.md).

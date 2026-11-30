@@ -45,6 +45,9 @@ export function detectedGroup(g: Sourced): SourceGroup {
 const RANK: Record<SourceKind, number> = { emulator: 0, console: 1, recomp: 2, pc: 3, xbox: 4, custom: 5 };
 const rank = (g: SourceGroup) => (g.named ? 0 : RANK[g.kind]);
 
+/** Where a group goes among the others: emulators and the user's own groups first, then consoles, recomps, PC, Xbox, other. */
+export const sourceRank = rank;
+
 /**
  * Each game's group (by game key) and the groups in display order. A group
  * the user named after a detected one (`Dolphin`) joins it.

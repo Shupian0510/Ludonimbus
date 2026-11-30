@@ -2,9 +2,8 @@
 // two plain ideas, worded the same everywhere. 备份 — Ludonimbus keeps a
 // history while Steam Cloud keeps syncing, and never writes into the game;
 // 同步 — Ludonimbus syncs instead of Steam Cloud. One control per game:
-// 不备份 | 备份 | 同步 (a game without Steam Cloud: 不管 | 同步), in the
-// "Steam games" tab of "Add game", in Settings → Steam and on the game's
-// page.
+// 不备份 | 备份 | 同步 (a game without Steam Cloud: 不管 | 同步), on the
+// Games page, in Settings → Steam and on the game's page.
 import { useCallback, useEffect, useState } from "react";
 import "../addGame.css";
 import { api, errorText, GameView, Overview, SteamCloudApp, SteamCloudDone, SteamCloudStatus } from "../api";
@@ -188,28 +187,16 @@ export function RowIcon({ src, name, size = 32 }: { src: string | null | undefin
 }
 
 /**
- * Every game Steam installed, one row each: its icon (the one Steam keeps),
- * name, whether Steam Cloud keeps it, and the control; games with Steam
- * Cloud first. On top: back up all, and backing up the games Steam installs
- * from now on by themselves. `source`: the list read by the caller (the
- * "Game platforms" tab counts it); `filter`: part of a name to show.
+ * What is done to all of Steam's games at once: back up the ones not added
+ * yet, back up the ones Steam installs from now on by themselves, and sync
+ * all backed-up ones instead. Over the Steam list in Settings and over the
+ * Games page's Steam category. `onChanged`: after a change (read Steam's
+ * games and the library again).
  */
-export function SteamGames({
-  overview,
-  onChanged,
-  source,
-  filter = "",
-}: {
-  overview: Overview | null;
-  onChanged: () => void | Promise<void>;
-  source?: { apps: SteamCloudApp[] | null; load: () => Promise<void> };
-  filter?: string;
-}) {
+export function SteamBulkBar({ apps, onChanged }: { apps: SteamCloudApp[]; onChanged: () => void | Promise<void> }) {
   const t = useT();
   const u = t.steamUse;
   const ui = useUi();
-  const own = useSteamApps(!source);
-  const { apps, load } = source ?? own;
   const [auto, setAuto] = useState<boolean | null>(null);
   const [syncAll, setSyncAll] = useState(false);
   useEffect(() => {
@@ -218,29 +205,17 @@ export function SteamGames({
       () => setAuto(false),
     );
   }, []);
-  const { change, dialog, busy } = useSteamUse(async () => {
-    await load();
-    await onChanged();
-  });
-
-  if (!apps) {
-    return (
-      <div className="center pad">
-        <Spinner />
-      </div>
-    );
-  }
-  if (apps.length === 0) return <p className="muted pad">{u.empty}</p>;
 
   const fresh = apps.filter((a) => !a.key).length;
+  const backedUp = apps.filter((a) => a.key && a.state === "backup");
+  const nameOf = (appid: number) => apps.find((a) => a.appid === appid)?.name ?? appid;
   const backupAll = async () => {
     try {
       const done = await api.steamCloudBackupAll();
       const ok = done.filter((d) => !d.error).length;
-      const left = done.filter((d) => d.error).map((d) => `${apps.find((a) => a.appid === d.appid)?.name ?? d.appid}：${plain(d.error)}`);
+      const left = done.filter((d) => d.error).map((d) => `${nameOf(d.appid)}：${plain(d.error)}`);
       ui.toast(msg().steamUse.allAdded(ok), ok > 0 || done.length === 0 ? "ok" : "warn", undefined);
       if (left.length) ui.toast(left.join("\n"), "warn");
-      await load();
       await onChanged();
     } catch (e) {
       ui.toast(plain(e), "bad");
@@ -254,40 +229,66 @@ export function SteamGames({
       ui.toast(plain(e), "bad");
     }
   };
-  // The icon chosen in Ludonimbus, else the one Steam keeps.
-  const iconOf = (a: SteamCloudApp) => overview?.games.find((g) => g.key === a.key)?.art.icon ?? a.icon ?? null;
-  const backedUp = apps.filter((a) => a.key && a.state === "backup");
-  const q = filter.trim().toLowerCase();
-  const shown = steamOrder(
-    apps.filter((a) => !q || a.name.toLowerCase().includes(q)),
-    currentLang(),
-  );
   /** All backed-up games synced instead: what it did, what it left. */
   const reportSyncAll = async (done: SteamCloudDone[]) => {
     setSyncAll(false);
     const ok = done.filter((d) => !d.error).length;
-    const left = done.filter((d) => d.error).map((d) => `${apps.find((a) => a.appid === d.appid)?.name ?? d.appid}：${plain(d.error)}`);
+    const left = done.filter((d) => d.error).map((d) => `${nameOf(d.appid)}：${plain(d.error)}`);
     ui.toast(msg().steamUse.allSynced(ok), ok > 0 ? "ok" : "warn");
     if (left.length) ui.toast(left.join("\n"), "warn");
-    await load();
     await onChanged();
   };
 
   return (
-    <div className="steam-games">
-      <div className="steam-games-head">
-        <Button small icon="upload" onClick={backupAll} disabled={fresh === 0} busyText={u.allAdding}>
-          {u.backupAll}
-        </Button>
-        <label className="steam-auto">
-          <Toggle checked={!!auto} disabled={auto === null} onChange={setAutoBackup} />
-          {u.autoNew}
-          <Hint text={u.autoNewHint} />
-        </label>
-        <span className="grow" />
-        <Hint text={u.hint} />
-        <Menu title={t.saves.more} items={[{ label: u.syncAll, icon: "sync", onClick: () => setSyncAll(true), disabled: backedUp.length === 0, title: backedUp.length === 0 ? u.syncAllNone : undefined }]} />
+    <div className="steam-games-head">
+      <Button small icon="upload" onClick={backupAll} disabled={fresh === 0} busyText={u.allAdding}>
+        {u.backupAll}
+      </Button>
+      <label className="steam-auto">
+        <Toggle checked={!!auto} disabled={auto === null} onChange={setAutoBackup} />
+        {u.autoNew}
+        <Hint text={u.autoNewHint} />
+      </label>
+      <span className="grow" />
+      <Hint text={u.hint} />
+      <Menu title={t.saves.more} items={[{ label: u.syncAll, icon: "sync", onClick: () => setSyncAll(true), disabled: backedUp.length === 0, title: backedUp.length === 0 ? u.syncAllNone : undefined }]} />
+      {syncAll && <TakeOverAllDialog games={backedUp} onClose={() => setSyncAll(false)} onDone={reportSyncAll} />}
+    </div>
+  );
+}
+
+/**
+ * Every game Steam installed, one row each: its icon (the one Steam keeps),
+ * name, whether Steam Cloud keeps it, and the control; games with Steam
+ * Cloud first. On top: what is done to all of them at once (`SteamBulkBar`).
+ * Settings → Steam → "Choose…" opens it.
+ */
+export function SteamGames({ overview, onChanged }: { overview: Overview | null; onChanged: () => void | Promise<void> }) {
+  const t = useT();
+  const u = t.steamUse;
+  const { apps, load } = useSteamApps();
+  const reload = async () => {
+    await load();
+    await onChanged();
+  };
+  const { change, dialog, busy } = useSteamUse(reload);
+
+  if (!apps) {
+    return (
+      <div className="center pad">
+        <Spinner />
       </div>
+    );
+  }
+  if (apps.length === 0) return <p className="muted pad">{u.empty}</p>;
+
+  // The icon chosen in Ludonimbus, else the one Steam keeps.
+  const iconOf = (a: SteamCloudApp) => overview?.games.find((g) => g.key === a.key)?.art.icon ?? a.icon ?? null;
+  const shown = steamOrder(apps, currentLang());
+
+  return (
+    <div className="steam-games">
+      <SteamBulkBar apps={apps} onChanged={reload} />
       <div className="ag-list">
         {shown.map((a) => {
           const use = useOf(a.state, a.autoSync, !!a.key);
@@ -305,10 +306,8 @@ export function SteamGames({
             </div>
           );
         })}
-        {shown.length === 0 && <p className="muted small ag-none">{t.addGame.noMatch}</p>}
       </div>
       {dialog}
-      {syncAll && <TakeOverAllDialog games={backedUp} onClose={() => setSyncAll(false)} onDone={reportSyncAll} />}
     </div>
   );
 }

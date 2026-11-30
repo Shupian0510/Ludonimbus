@@ -16,12 +16,13 @@ Games without Steam Cloud have two: "Leave" and "Sync". With "Sync", Ludonimbus 
 
 ## Where to choose
 
-- **"Add game → Game platforms → Steam"** lists every game Steam installed, with the choice on each row. "Choose…" under Settings → Steam → "Steam games" opens the same list.
+- **The Steam category of the Games page**: "Not managed" has the ones not handed to Ludonimbus yet, "Managed" the ones backed up or synced, with the choice on each row. "See them on the Games page" under "Add game → Game platforms → Steam" opens it.
+- **"Choose…" under Settings → Steam → "Steam games"**: one list of every game Steam installed.
 - **The Settings tab of the game page**: for a game Steam installed, the "Steam Cloud saves" panel at the top has the same three choices.
 
-![Add game → Game platforms: games Steam installed](/screenshots/en/add-game-platforms.png)
+![The Games page: games Steam installed](/screenshots/en/games-steam.png)
 
-Above the list there is also:
+With the Steam category picked, there is also:
 
 - **Back up all**: sets every game to "Back up". Steam Cloud keeps syncing, and Ludonimbus keeps its own copies.
 - **Back up Steam games installed from now on**: games you install in Steam later are added and backed up by themselves. The ones installed now are yours to choose.
@@ -66,7 +67,7 @@ Games with anti-cheat or their own launcher may not start through Ludonimbus. Ti
 
 ### Syncing all of them
 
-"More → Sync all backed-up games…" at the top right of the Steam list switches every "Back up" game to "Sync" at once. Without the plugin, turn Steam Cloud off for all games first: in Steam, Settings → Cloud → turn off "Enable Steam Cloud". With the plugin, Ludonimbus turns it off game by game and that main switch stays as it is. Games Steam hadn't finished syncing are skipped and stay backed up.
+With the Steam category picked, "More → Sync all backed-up games…" at the right of the row on top (also over the Steam list in Settings) switches every "Back up" game to "Sync" at once. Without the plugin, turn Steam Cloud off for all games first: in Steam, Settings → Cloud → turn off "Enable Steam Cloud". With the plugin, Ludonimbus turns it off game by game and that main switch stays as it is. Games Steam hadn't finished syncing are skipped and stay backed up.
 
 ## Going back to Back up
 
