@@ -210,9 +210,28 @@ fn wii_banner_title(p: &Path) -> Option<String> {
     (!s.is_empty()).then_some(s)
 }
 
-/// `ISOPath0…` in Dolphin's `Config/Dolphin.ini`.
+/// Dolphin's `Dolphin.ini`: in `Config` inside its user folder (Windows,
+/// portable). On Linux the settings live apart from the data folder, in the
+/// XDG config folder (`~/.config/dolphin-emu`), and for the Flatpak in
+/// `config/dolphin-emu` beside its `data/dolphin-emu`.
+fn dolphin_ini(emu: &Path, xdg_config: Option<&Path>) -> Option<PathBuf> {
+    let mut candidates = vec![emu.join("Config").join("Dolphin.ini")];
+    if cfg!(unix) {
+        if let Some(app) = emu.parent().filter(|d| d.file_name().is_some_and(|n| n == "data")).and_then(Path::parent) {
+            candidates.push(app.join("config").join("dolphin-emu").join("Dolphin.ini"));
+        }
+        if let Some(cfg) = xdg_config {
+            candidates.push(cfg.join("dolphin-emu").join("Dolphin.ini"));
+        }
+    }
+    candidates.into_iter().find(|p| p.is_file())
+}
+
+/// `ISOPath0…` in Dolphin's `Dolphin.ini` ([`dolphin_ini`]).
 fn dolphin_iso_paths(emu: &Path) -> Vec<PathBuf> {
-    let Ok(text) = std::fs::read_to_string(emu.join("Config").join("Dolphin.ini")) else { return Vec::new() };
+    let xdg = spec::builtin_roots(None).get("xdgconfig").cloned();
+    let Some(ini) = dolphin_ini(emu, xdg.as_deref()) else { return Vec::new() };
+    let Ok(text) = std::fs::read_to_string(ini) else { return Vec::new() };
     text.lines()
         .filter_map(|l| {
             let (k, v) = l.split_once('=')?;
@@ -459,6 +478,30 @@ mod tests {
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(&p, bytes).unwrap();
         p
+    }
+
+    #[test]
+    fn dolphin_settings_beside_the_data_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        // Windows and portable: Config inside the user folder.
+        let user = tmp.path().join("Dolphin").join("User");
+        write(&user, "Config/Dolphin.ini", b"[General]\nISOPath0 = x\n");
+        assert_eq!(dolphin_ini(&user, None), Some(user.join("Config").join("Dolphin.ini")));
+        // Linux: the XDG config folder; the Flatpak keeps it beside data/.
+        let flatpak = tmp.path().join("org.DolphinEmu.dolphin-emu");
+        let data = flatpak.join("data").join("dolphin-emu");
+        std::fs::create_dir_all(&data).unwrap();
+        let in_flatpak = write(&flatpak, "config/dolphin-emu/Dolphin.ini", b"[General]\n");
+        let xdg = tmp.path().join("xdg");
+        let in_xdg = write(&xdg, "dolphin-emu/Dolphin.ini", b"[General]\n");
+        let native = tmp.path().join("share").join("dolphin-emu");
+        std::fs::create_dir_all(&native).unwrap();
+        if cfg!(unix) {
+            assert_eq!(dolphin_ini(&data, None), Some(in_flatpak));
+            assert_eq!(dolphin_ini(&native, Some(&xdg)), Some(in_xdg));
+        } else {
+            assert_eq!(dolphin_ini(&data, Some(&xdg)), None, "Windows keeps it in Config");
+        }
     }
 
     fn gci(code: &str, maker: &str, name: &str) -> Vec<u8> {

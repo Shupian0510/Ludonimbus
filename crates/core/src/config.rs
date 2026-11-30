@@ -177,9 +177,20 @@ impl Default for DeviceConfig {
 
 impl DeviceConfig {
     pub fn generate() -> Self {
-        let name = std::env::var("COMPUTERNAME").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| crate::tr!("我的电脑", "My PC"));
+        let name = host_name().unwrap_or_else(|| crate::tr!("我的电脑", "My PC"));
         DeviceConfig { id: format!("d-{}", ulid::Ulid::new().to_string().to_lowercase()), name }
     }
+}
+
+/// The computer's name: `COMPUTERNAME` on Windows; on Linux `HOSTNAME` (set
+/// by interactive shells only) or `/etc/hostname`.
+fn host_name() -> Option<String> {
+    let env = |k: &str| std::env::var(k).ok();
+    env("COMPUTERNAME")
+        .or_else(|| env("HOSTNAME"))
+        .or_else(|| if cfg!(unix) { std::fs::read_to_string("/etc/hostname").ok() } else { None })
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, TS)]

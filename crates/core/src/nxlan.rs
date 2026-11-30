@@ -826,6 +826,7 @@ fn register_device(cfg: &AppConfig, d: &Paired, client: String) {
             layout: crate::cloud::v2::LAYOUT,
             installs: Vec::new(),
             kind: Some("switch".into()),
+            extra: Default::default(),
         };
         if let Err(e) = cloud(&cfg).and_then(|c| c.put_device(&info)) {
             failed(&cfg, &e);

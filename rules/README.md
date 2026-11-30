@@ -45,10 +45,10 @@ lines:
       pc-switch: untested. …
 ```
 
-- Platforms are `pc`, `switch`, or the key of a program in `adapters/` (an emulator).
+- Platforms are `pc`, `switch`, an emulated console's game id from `adapters/emulators.yaml` (`gc-wii`, `wiiu`, `3ds`, `psp`, `vita`, `ps3`, `ps4`: every emulator of that console shares it), or the key of another program in `adapters/` (a recompilation, a port, or an emulator without a game id such as `retroarch`).
 - With `newerOnly`, a save made on another platform by a newer game is not brought over by itself; the user is told first.
 - Files in the save folder that `files` doesn't name (settings and the like) stay on each platform.
 
-- 平台是 `pc`、`switch`，或者 `adapters/` 里某个程序（模拟器）的 key。
+- 平台是 `pc`、`switch`、`adapters/emulators.yaml` 里模拟的主机的游戏 ID（`gc-wii`、`wiiu`、`3ds`、`psp`、`vita`、`ps3`、`ps4`：这台主机的所有模拟器共用），或者 `adapters/` 里其他程序的 key（重编译、移植版，或者没有游戏 ID 的模拟器，比如 `retroarch`）。
 - 写了 `newerOnly`，另一个平台上用更新版本的游戏存的档不会自动换过来，会先告诉用户。
 - 存档文件夹里 `files` 没写到的文件（设置之类）留在各自的平台上。

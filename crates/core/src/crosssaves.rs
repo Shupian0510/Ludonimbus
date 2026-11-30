@@ -204,9 +204,16 @@ pub fn check_file(path: &Path) -> anyhow::Result<Check> {
     if rule.folders.len() < 2 {
         p.push("platforms: at least two (the platforms whose versions keep the same files)".into());
     }
+    let scopes = crate::savelib::known_scopes();
     for (scope, folder) in &rule.folders {
-        if scope != "pc" && scope != "switch" && crate::adapters::find(scope).is_none() {
-            p.push(format!("platforms: \"{scope}\" is none of pc, switch or a program's key in adapters/"));
+        if !scopes.contains(scope) {
+            // An emulator's games go by the console, whichever emulator runs them.
+            match crate::adapters::find(scope).and_then(|a| a.game_id.clone()).filter(|id| id != "rom") {
+                Some(id) => {
+                    p.push(format!("platforms: \"{scope}\" is an emulator; its games' saves go under \"{id}\", shared by every emulator of that console"))
+                }
+                None => p.push(format!("platforms: \"{scope}\" is none of pc, switch, an emulator's game id (gc-wii, psp…) or a program's key in adapters/")),
+            }
         }
         if folder == NXSAVE {
             if scope != "switch" {

@@ -57,6 +57,16 @@ fn the_check_says_what_is_wrong() {
     assert!(has("pc-xbox"), "{:?}", c.problems);
     assert!(has("at least two platforms"), "{:?}", c.problems);
 
+    // An emulator's games go by the console's game id, whichever emulator
+    // runs them: gc-wii is a platform, dolphin is not.
+    let p = write(
+        "gc.yaml",
+        "id: gc\nname: Game\nids: [name:game]\nlines:\n  - id: main\n    files: '*.gci'\n    platforms:\n      gc-wii: { saves: GC }\n      dolphin: { saves: GC }\n",
+    );
+    let c = check_file(&p).unwrap();
+    assert!(!c.problems.iter().any(|x| x.contains("platforms: \"gc-wii\"")), "{:?}", c.problems);
+    assert!(c.problems.iter().any(|x| x.contains("\"dolphin\" is an emulator") && x.contains("gc-wii")), "{:?}", c.problems);
+
     // Samples that don't agree, and a version that can't be read.
     let p = write(
         "game.yaml",
