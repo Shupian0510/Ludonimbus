@@ -76,6 +76,7 @@ Ludonimbus 现在是你的个人云端游戏数据中心：存档、游戏时间
 
 安全和可靠性
 
+- 改进：游戏本体备份从不包含密钥、固件、BIOS 和主机的系统存储（NAND 等）：便携版模拟器放在程序旁边的这些文件、放在 ROM 旁边的密钥，一律不上传；「也备份密钥、固件、BIOS」这个选项去掉了。以前备份过的版本照样能恢复。
 - 改进：恢复存档和游戏本体时，只写到游戏的存档位置和你选的文件夹；云端被改过的版本或别人分享的存档，不能再把文件放到别处。
 - 改进：Switch 局域网连接、Google Drive 登录页和应用界面更难被局域网或本机的其他程序利用；「打开」只会打开网页和文件夹，不会运行程序。
 - 改进：备份大游戏、往 Google Drive 和百度网盘上传大文件时占用的内存更少。
@@ -171,6 +172,7 @@ Other platforms
 
 Security and reliability
 
+- Improved: game backups never contain keys, firmware, BIOS or a console's system storage (NAND and the like): these files next to a portable emulator, or keys lying next to a ROM, are never uploaded, and the "Also back up keys, firmware and BIOS" option is gone. Versions backed up before still restore.
 - Improved: restoring saves or game files writes only to the game's save locations and the folders you pick; a tampered version in the cloud or a shared save can no longer put files anywhere else.
 - Improved: the Switch LAN connection, the Google Drive sign-in page and the app's pages are harder for other programs on the network or this PC to abuse; "open" only opens web pages and folders and never runs a program.
 - Improved: backing up big games and uploading big files to Google Drive and Baidu Netdisk use less memory.

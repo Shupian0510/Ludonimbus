@@ -106,7 +106,7 @@ pub fn speed(a: SpeedArgs) -> Result<()> {
 
 #[derive(clap::Subcommand)]
 pub enum Cmd {
-    /// Back up a game: its program, game files, settings (and firmware with --firmware)
+    /// Back up a game: its program, game files and settings (never keys or firmware)
     Backup {
         key: String,
         /// The program's folder, or the whole folder (default: the game's folder)
@@ -120,9 +120,6 @@ pub enum Cmd {
         /// Extra exclude pattern, relative to the program's folder (repeatable)
         #[arg(long = "exclude")]
         exclude: Vec<String>,
-        /// Also back up keys, firmware and BIOS
-        #[arg(long)]
-        firmware: bool,
         /// Show the parts and sizes without backing up
         #[arg(long)]
         dry_run: bool,
@@ -197,7 +194,7 @@ fn parts(list: &[gamebackup::format::ComponentSummary]) -> String {
 }
 
 /// The parts a backup of `key` would have, from this PC only (no cloud).
-fn dry_run(cfg: &config::AppConfig, key: &str, root: Option<std::path::PathBuf>, exclude: Vec<String>, firmware: bool) -> Result<()> {
+fn dry_run(cfg: &config::AppConfig, key: &str, root: Option<std::path::PathBuf>, exclude: Vec<String>) -> Result<()> {
     let g = cfg.require_game(key)?.clone();
     let mut comp = gamebackup::options(&gamebackup::settings(key), None);
     if root.is_some() {
@@ -206,7 +203,6 @@ fn dry_run(cfg: &config::AppConfig, key: &str, root: Option<std::path::PathBuf>,
     if !exclude.is_empty() {
         comp.user_exclude = exclude;
     }
-    comp.firmware |= firmware;
     for c in gamebackup::components::plan(&g, &comp)? {
         println!(
             "{:<9} {:<28} {:<12} {:>6} 个文件 {:>9}（排除 {} 个，{}）",
@@ -238,14 +234,14 @@ fn dry_run(cfg: &config::AppConfig, key: &str, root: Option<std::path::PathBuf>,
 pub fn run(cmd: Cmd) -> Result<()> {
     use gamebackup::{backup, install, remote, restore};
     let cfg = config::load()?;
-    if let Cmd::Backup { key, root, exclude, firmware, dry_run: true, .. } = cmd {
-        return dry_run(&cfg, &key, root, exclude, firmware);
+    if let Cmd::Backup { key, root, exclude, dry_run: true, .. } = cmd {
+        return dry_run(&cfg, &key, root, exclude);
     }
     let provider = gamebackup::open(&cfg)?;
     let store = provider.files();
     let cancel = AtomicBool::new(false);
     match cmd {
-        Cmd::Backup { key, root, threads, keep, exclude, firmware, .. } => {
+        Cmd::Backup { key, root, threads, keep, exclude, .. } => {
             let g = cfg.require_game(&key)?.clone();
             let s = gamebackup::settings(&key);
             let latest = gamebackup::latest(store, &key).ok().flatten();
@@ -256,7 +252,6 @@ pub fn run(cmd: Cmd) -> Result<()> {
             if !exclude.is_empty() {
                 comp.user_exclude = exclude;
             }
-            comp.firmware |= firmware;
             let opts = backup::BackupOptions {
                 components: comp,
                 threads: threads.unwrap_or_else(|| gamebackup::default_threads(store.kind())),

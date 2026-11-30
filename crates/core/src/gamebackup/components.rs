@@ -1,7 +1,8 @@
 //! Which parts a game backup has (docs/plan-game-backup.md, section 8):
 //! the program (emulator, recompilation), the game's own files (disc image,
-//! ROM, updates, DLC), its settings and mods, firmware, or for games the
-//! rules don't describe, the whole folder.
+//! ROM, updates, DLC), its settings and mods, or for games the rules don't
+//! describe, the whole folder. Keys, firmware, BIOS and the console's own
+//! storage are never part of any of them ([`super::guard`]).
 //!
 //! Every file gets a logical path starting with a base: `{program}` (the
 //! program's folder), `{content}` (the folder holding the game's files),
@@ -10,6 +11,7 @@
 //! `{content}` to the folders the user picks, and the others to this PC's.
 
 use super::format::Kind;
+use super::guard::Guard;
 use super::scan::{self, path_key, ScannedFile};
 use super::version;
 use crate::adapters::{self, Adapter, Packs, PathsFrom};
@@ -181,8 +183,6 @@ pub struct Options {
     pub root: Option<PathBuf>,
     /// Exclude patterns relative to the program's folder.
     pub user_exclude: Vec<String>,
-    /// Back up keys, firmware and BIOS.
-    pub firmware: bool,
     /// Parts not to back up.
     pub skip: Vec<Kind>,
     /// More files or folders that are part of the game (a ROM the rules don't know).
@@ -483,17 +483,18 @@ struct Builder<'a> {
     bases: Bases,
     taken: HashSet<String>,
     saves: &'a HashSet<String>,
+    guard: Guard,
     out: Vec<Planned>,
 }
 
 impl Builder<'_> {
     /// A component made of single files (pattern matches), skipping files
-    /// another component already took.
+    /// another component already took and files the guard keeps out.
     fn add_files(&mut self, kind: Kind, name: String, version: Option<String>, files: Vec<PathBuf>, source: Option<&Path>) {
         let mut list = Vec::new();
         for f in files {
             let k = path_key(&f);
-            if self.saves.contains(&k) || !self.taken.insert(k) {
+            if self.saves.contains(&k) || self.guard.denies(&f) || !self.taken.insert(k) {
                 continue;
             }
             let Ok(meta) = std::fs::metadata(&f) else { continue };
@@ -510,13 +511,19 @@ impl Builder<'_> {
         skip.extend(self.saves.iter().cloned());
         let sc = scan::scan_skip(dir, exclude, &skip)?;
         let mut list = Vec::new();
+        let (mut excluded_files, mut excluded_bytes) = (sc.excluded_files, sc.excluded_bytes);
         for ScannedFile { abs, size, mtime, nanos, .. } in sc.files {
+            if self.guard.denies(&abs) {
+                excluded_files += 1;
+                excluded_bytes += size;
+                continue;
+            }
             self.taken.insert(path_key(&abs));
             list.push(PlannedFile { logical: self.bases.tokenize(&abs), abs, size, mtime, nanos });
         }
         let dirs = sc.dirs.iter().map(|d| self.bases.tokenize(&dir.join(d))).collect();
         let exe = exe.filter(|e| e.starts_with(dir)).map(|e| self.bases.tokenize(e));
-        self.push(kind, name, version, list, dirs, exe, None, (sc.excluded_files, sc.excluded_bytes, sc.skipped_links));
+        self.push(kind, name, version, list, dirs, exe, None, (excluded_files, excluded_bytes, sc.skipped_links));
         Ok(())
     }
 
@@ -547,7 +554,7 @@ fn mtime(meta: &std::fs::Metadata) -> (i64, u32) {
 }
 
 /// What a backup of `game` contains: its components in a fixed order
-/// (content, config, firmware, then the program or whole folder).
+/// (content, config, then the program or whole folder).
 pub fn plan(game: &GameEntry, opts: &Options) -> Result<Vec<Planned>> {
     let root = opts
         .root
@@ -571,7 +578,8 @@ pub fn plan(game: &GameEntry, opts: &Options) -> Result<Vec<Planned>> {
         .as_deref()
         .and_then(Path::parent)
         .map(Path::to_path_buf);
-    let mut b = Builder { bases: Bases::new(Some(&root), content_base.as_deref()), taken: HashSet::new(), saves: &saves, out: Vec::new() };
+    let guard = Guard::new(adapter, &roots);
+    let mut b = Builder { bases: Bases::new(Some(&root), content_base.as_deref()), taken: HashSet::new(), saves: &saves, guard, out: Vec::new() };
     let skip = |k: Kind| opts.skip.contains(&k);
 
     // Content: the disc image / game folder, the rule's game files, the
@@ -621,13 +629,8 @@ pub fn plan(game: &GameEntry, opts: &Options) -> Result<Vec<Planned>> {
         } else {
             b.add_files(Kind::Config, crate::tr!("设置和 mods", "Settings and mods"), None, files, None);
         }
-        // Firmware: only when ticked; never part of the program either way.
-        let fw: Vec<PathBuf> = a.firmware.iter().flat_map(|p| glob_files(p, &roots)).collect();
-        if opts.firmware && !skip(Kind::Firmware) {
-            b.add_files(Kind::Firmware, crate::tr!("密钥和固件", "Keys and firmware"), None, fw, None);
-        } else {
-            b.taken.extend(fw.iter().map(|p| path_key(p)));
-        }
+        // Keys and firmware are never backed up: the guard keeps them out of
+        // every part, the program included.
     }
 
     // The program, or the whole folder.
