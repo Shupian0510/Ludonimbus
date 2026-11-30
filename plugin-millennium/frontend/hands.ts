@@ -232,7 +232,8 @@ export class SteamHands {
 				this.account = account;
 				this.unwatchAll();
 			}
-			const params = { session: this.session, kind: 'millennium', version: VERSION, caps: capabilities().join(','), account };
+			// `cs`: how the sync of the collections stands, for the app's log.
+			const params = { session: this.session, kind: 'millennium', version: VERSION, caps: capabilities().join(','), account, cs: this.collections.state || undefined };
 			const reply = parseReply(await backend.plugin_poll(query(params)));
 			if ('error' in reply) {
 				// Not running, or an app before API 5: everything is reported again later.
@@ -247,7 +248,8 @@ export class SteamHands {
 				for (const ask of poll.requests ?? []) await this.handle(ask);
 				await this.flush();
 				// In the background: Steam saving a collection must not hold up the poll.
-				this.collections.tick(account, this.session, async (q) => parseReply(await backend.plugin_collections(q)) as Record<string, unknown>);
+				if (typeof backend.plugin_collections !== 'function') this.collections.state = 'nobackend';
+				else this.collections.tick(account, this.session, async (q) => parseReply(await backend.plugin_collections(q)) as Record<string, unknown>);
 			}
 		} catch {
 			this.connected = false;

@@ -261,7 +261,8 @@ export class SteamHands {
         this.account = account;
         this.unwatchAll();
       }
-      const q = query({ session: this.session, kind: "decky", version: VERSION, caps: capabilities().join(","), account });
+      // `cs`: how the sync of the collections stands, for the app's log.
+      const q = query({ session: this.session, kind: "decky", version: VERSION, caps: capabilities().join(","), account, cs: this.collections.state || undefined });
       const r = await this.call("GET", `/v1/steam/plugin/poll?${q}`);
       if (!r.ok) {
         this.connected = false;
