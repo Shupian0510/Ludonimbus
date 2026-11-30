@@ -630,6 +630,27 @@ fn managing_versions(root: &Path) {
     assert!(find(&m2).is_none());
     assert_eq!(status(), Status::Synced);
 
+    // Several at once (the saves tab's 「选择」): kept together, unkept
+    // together; deleted together, the newest refused and the rest gone.
+    a.write("m4");
+    let m4 = uploaded(run(Trigger::AutoExit));
+    a.write("m5");
+    let m5 = uploaded(run(Trigger::AutoExit));
+    let both = vec![m3.clone(), m4.clone()];
+    assert!(sync::keep_snapshots(&ctx, &game, &both, true).unwrap().is_empty());
+    assert!(find(&m3).unwrap().locked && find(&m4).unwrap().locked);
+    assert!(sync::keep_snapshots(&ctx, &game, &both, false).unwrap().is_empty());
+    assert!(!find(&m3).unwrap().locked && !find(&m4).unwrap().locked);
+    let refused = sync::delete_snapshots(&ctx, &game, &[m3.clone(), m4.clone(), m5.clone()]).unwrap();
+    assert_eq!(refused.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), vec![m5.as_str()], "the newest stays");
+    assert!(find(&m3).is_none() && find(&m4).is_none() && find(&m5).is_some());
+    let deleted: Vec<String> = sync::deleted_snapshots(&ctx, &game).unwrap().into_iter().map(|t| t.snapshot.id).collect();
+    assert!(deleted.contains(&m3) && deleted.contains(&m4), "{deleted:?}");
+    for id in [&m3, &m4] {
+        sync::restore_deleted(&ctx, &game, id).unwrap();
+        sync::set_snapshot_flags(&ctx, &game, id, Some(false), None).unwrap();
+    }
+
     // A version leaves as one zip: the files and what is known about them.
     let zip = root.join("m1.zip");
     sync::export_snapshot(&ctx, &game, &m1, &zip).unwrap();
@@ -643,7 +664,7 @@ fn managing_versions(root: &Path) {
 
     // Another device that will only read from here on.
     let n = Device::new(root, "PC-N", CloudConfig::LocalFolder { path: cloud.clone() });
-    assert_eq!(pulled(run(Trigger::PreLaunch)), m3);
+    assert_eq!(pulled(run(Trigger::PreLaunch)), m5);
     a.activate();
 
     // A device still on 0.6 uploads this game where the line doesn't look.
@@ -653,7 +674,7 @@ fn managing_versions(root: &Path) {
     a.write("from the old device");
     let (old, old_zip) = snapshot_06(None, ("d-old", "OLD-PC"));
     Repo::new(LocalFolder::new(cloud.clone())).upload(&old, &old_zip).unwrap();
-    a.write("m3");
+    a.write("m5");
     assert!(matches!(run(Trigger::PreLaunch), Outcome::UpToDate));
     state::update_game(KEY, |g| g.cleaned_at = Some(chrono::Utc::now() - chrono::Duration::days(2))).unwrap();
     a.write("m4");

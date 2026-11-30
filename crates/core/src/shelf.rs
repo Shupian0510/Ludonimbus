@@ -1,7 +1,8 @@
-//! The collection's shelves (docs/plan-v2.md, section 10.5): games the user
-//! finished, and games put away ("archived": kept as a record of saves,
-//! play time and achievements in the cloud, gone from the library, the
-//! game itself free to be uninstalled).
+//! The collection's shelves (docs/plan-v2.md, section 10.5): how the user
+//! sorts the save library. Games marked as favourites (「收藏」), games
+//! pinned to the top of the library (「置顶」); and, from before 1.0, games
+//! the user finished and games put away ("archived": kept as a record of
+//! saves, play time and achievements in the cloud, gone from the library).
 //!
 //! A shelf is a tag on the game's card, its record in the cloud
 //! ([`crate::cloud::v2::GameRecord::tags`]), so every device sees it. The
@@ -23,6 +24,12 @@ use std::collections::BTreeMap;
 pub const FINISHED: &str = "finished";
 /// The game is put away: on the collection's shelf, not in the library.
 pub const ARCHIVED: &str = "archived";
+/// A favourite of the user's (「收藏」): the library can show only these.
+pub const FAVORITE: &str = "favorite";
+/// Pinned to the top of the library (「置顶」), above the rest of its section.
+pub const PINNED: &str = "pinned";
+/// Every shelf there is.
+pub const SHELVES: [&str; 4] = [FAVORITE, PINNED, FINISHED, ARCHIVED];
 
 /// The record a game of this device belongs to: the card it joined, else
 /// its own (same id as the game).
@@ -37,17 +44,18 @@ pub fn of(cfg: &AppConfig, by_record: &BTreeMap<String, Vec<String>>, key: &str)
     by_record.get(&record_of(cfg, key)).cloned().unwrap_or_default()
 }
 
-/// Put the games `keys` (the versions of one game) on the shelf `tag`, or
-/// take them off it. Each distinct card is read and written once; a card
-/// another took over is followed there. Returns the cards' tags now, by
+/// Put the games `keys` (the versions of one game, or of several: a choice of
+/// cards in the library) on the shelf `tag`, or take them off it. Each
+/// distinct card is read and written once; a card another took over is
+/// followed there; a game the cloud has no card of yet is left out. Returns the cards' tags now, by
 /// record id, as the copy of the list on this device has them too.
 pub fn set(ctx: &Ctx, keys: &[String], tag: &str, on: bool) -> Result<BTreeMap<String, Vec<String>>> {
-    if tag != FINISHED && tag != ARCHIVED {
+    if !SHELVES.contains(&tag) {
         bail!("unknown shelf {tag:?}");
     }
     let cloud = ctx.cloud()?;
     if cloud.access()? != Access::ReadWrite {
-        bail!(tr!("云端还是旧版本的格式，升级完成后才能放上书架", "The cloud still has the older layout; shelves work once it is upgraded"));
+        bail!(tr!("云端还是旧版本的格式，升级完成后才能收藏和置顶", "The cloud still has the older layout; favourites and pins work once it is upgraded"));
     }
     let store = cloud.files();
     let mut done: BTreeMap<String, Vec<String>> = BTreeMap::new();

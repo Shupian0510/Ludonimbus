@@ -78,8 +78,8 @@ pub use run::{check, pulls_by_itself, sync, sync_with, upload};
 pub(crate) use savelines::{flush_queue, start_over};
 pub use savelines::{line_kind, lines, other_saves, take_from, use_line, LineChoice, LineInfo, LineKind, LineMember, OtherSave};
 pub use versions::{
-    apply_external, backup_now, delete_snapshot, deleted_snapshots, export_snapshot, purge_deleted, restore, restore_deleted, set_snapshot_flags, undo,
-    undoable, CopyOf,
+    apply_external, backup_now, delete_snapshot, delete_snapshots, deleted_snapshots, export_snapshot, keep_snapshots, purge_deleted, restore, restore_deleted,
+    set_snapshot_flags, undo, undoable, CopyOf, Refused,
 };
 
 use crate::cloud::decide::{self, Action, Local};

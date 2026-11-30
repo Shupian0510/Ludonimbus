@@ -1,4 +1,5 @@
 // Generated from the Rust types by ts-rs. Don't edit: change the Rust type, then run `cargo test -p ludonimbus-app export_bindings` (docs/development.md).
+import type { ArtGame } from "./ArtGame";
 import type { ArtView } from "./ArtView";
 import type { ConflictInfo } from "./ConflictInfo";
 import type { GameSource } from "./GameSource";
@@ -82,4 +83,9 @@ lastPlayed: LastPlayed | null,
  * The version of its game being played now ([`lastplayed::current`]):
  * the library's card shows it, the game's page opens on it.
  */
-current: boolean, };
+current: boolean, 
+/**
+ * The game on SteamGridDB the user took artwork from: what the artwork
+ * picker searches for.
+ */
+artGame?: ArtGame, };

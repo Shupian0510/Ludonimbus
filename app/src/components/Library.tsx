@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { busyKeys, useActivities } from "../activity";
-import { api, errorText, type GameSource, type GameView, type HandheldInfo, type Overview, type StatusReport } from "../api";
+import { api, errorText, type GameSource, type GameView, type HandheldInfo, type Overview, type Shelf, type StatusReport } from "../api";
 import { bytes, duration, playtimeTip, relTime, statusInfo } from "../format";
 import { currentLang, msg, useT } from "../i18n";
 import { sceneIs } from "../scene";
@@ -10,7 +10,7 @@ import { type Member, membersOf, variantLabel } from "./SaveLibrary";
 import { cardAction, useSaveActions, waitsToUpload } from "./saveActions";
 import { DifferBanner, DifferDialog, differenceKey, needsChoice, uploadAll } from "./SyncPolicy";
 import { DeviceChip, Pill, posterTone, Stat, When } from "./kit";
-import { Badge, Button, ContextMenu, Empty, Hint, Icon, Menu, type MenuAt, menuAt, type MenuItem, Skeleton, Toggle, useUi } from "./ui";
+import { Badge, BulkBar, Button, ContextMenu, Empty, Hint, Icon, Menu, type MenuAt, menuAt, type MenuItem, Skeleton, Tick, Toggle, useUi } from "./ui";
 
 function stored(storage: () => Storage, key: string): string | null {
   try {
@@ -226,7 +226,15 @@ export interface Card {
   idle: boolean;
   /** When any of its versions was last played (0: never). */
   played: number;
+  /** When a version on this PC last synced (0: never). */
+  synced: number;
+  /** On the user's shelves (any of its versions' cards in the cloud): 「收藏」, 「置顶」. */
+  favorite: boolean;
+  pinned: boolean;
 }
+
+/** One of the game's versions is on the shelf `tag` (its card in the cloud, ludonimbus_core::shelf). */
+const onShelf = (members: Member[], tag: Shelf) => members.some((m) => viewOf(m).shelves?.includes(tag));
 
 /** The library's sections: saves Ludonimbus keeps on this PC; Steam games set to 「不备份」; saves only in the cloud. */
 const sectionOf = (c: Card) => (!c.here ? 2 : c.idle ? 1 : 0);
@@ -246,7 +254,21 @@ export function cardsOf(overview: Overview): Card[] {
     const secs = Math.max(0, ...members.map((m) => (m.game ?? m.cloud)?.playtime.totalSecs ?? 0));
     const local = members.flatMap((m) => (m.game ? [m.game] : []));
     const idle = local.length > 0 && local.every(notBackedUp);
-    return { key: main.key, name: main.name, source: main.source, main, members, here: local.length > 0, secs, idle, played: Math.max(0, ...members.map(playedAt)) };
+    const synced = Math.max(0, ...local.map((g) => (g.lastSyncAt ? Date.parse(g.lastSyncAt) : 0)));
+    return {
+      key: main.key,
+      name: main.name,
+      source: main.source,
+      main,
+      members,
+      here: local.length > 0,
+      secs,
+      idle,
+      played: Math.max(0, ...members.map(playedAt)),
+      synced,
+      favorite: onShelf(members, "favorite"),
+      pinned: onShelf(members, "pinned"),
+    };
   });
 }
 
@@ -533,10 +555,10 @@ export function Library({
   const [showChips, setShowChips] = useState(() => stored(local, "ln.sourceChips") !== "0");
   const [showMissing, setShowMissing] = useState(() => stored(local, "ln.showMissing") !== "0");
   const [size, setSize] = useState<CardSize>(() => (["s", "m", "l"].includes(stored(local, "ln.cardSize") ?? "") ? (stored(local, "ln.cardSize") as CardSize) : "m"));
-  type SortBy = "name" | "playtime" | "recent" | "status";
+  type SortBy = "name" | "playtime" | "recent" | "synced" | "status";
   const [sortBy, setSortBy] = useState<SortBy>(() => {
     const v = stored(local, "ln.sort");
-    return v === "playtime" || v === "recent" || v === "status" ? v : "name";
+    return v === "playtime" || v === "recent" || v === "synced" || v === "status" ? v : "name";
   });
   const setSortSaved = (v: SortBy) => {
     setSortBy(v);
@@ -550,6 +572,13 @@ export function Library({
   const [filter, setFilter] = useState<string | null>(() => stored(session, "ln.source"));
   // Only the games that wait for a decision (「待处理」).
   const [pendingOnly, setPendingOnly] = useState(() => stored(session, "ln.pending") === "1" || sceneIs("library-pending"));
+  // Only the user's favourites (「收藏」).
+  const [favOnly, setFavOnly] = useState(() => stored(session, "ln.fav") === "1");
+  // Choosing several cards (「选择」): which, by card key.
+  const [selecting, setSelecting] = useState(false);
+  const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
+  // Shelves just set here, shown until the cloud's cards say the same (a write takes a request or two).
+  const [shelved, setShelved] = useState<Record<string, Partial<Record<Shelf, boolean>>>>({});
   const [busy, setBusy] = useState<GroupAction | null>(null);
   // The games that differ from the cloud, listed for the user to settle.
   const [settling, setSettling] = useState<GameView[] | null>(null);
@@ -592,12 +621,31 @@ export function Library({
     setPendingOnly(v);
     store(session, "ln.pending", v ? "1" : null);
   };
+  const setFavSaved = (v: boolean) => {
+    setFavOnly(v);
+    store(session, "ln.fav", v ? "1" : null);
+  };
   const setMissingSaved = (v: boolean) => {
     setShowMissing(v);
     store(local, "ln.showMissing", v ? "1" : "0");
   };
 
-  const allCards = useMemo(() => cardsOf(overview), [overview]);
+  const fromCloud = useMemo(() => cardsOf(overview), [overview]);
+  // What was set here and the cloud's cards don't say yet.
+  const allCards = useMemo(
+    () => fromCloud.map((c) => (shelved[c.key] ? { ...c, favorite: shelved[c.key].favorite ?? c.favorite, pinned: shelved[c.key].pinned ?? c.pinned } : c)),
+    [fromCloud, shelved],
+  );
+  // Once the cards say what was set here, they speak for themselves again.
+  useEffect(() => {
+    setShelved((o) => {
+      const left = Object.entries(o).filter(([key, v]) => {
+        const c = fromCloud.find((x) => x.key === key);
+        return c && ((v.favorite !== undefined && v.favorite !== c.favorite) || (v.pinned !== undefined && v.pinned !== c.pinned));
+      });
+      return left.length === Object.keys(o).length ? o : Object.fromEntries(left);
+    });
+  }, [fromCloud]);
   // Where each card stands, over all of its versions.
   const baseCards = useMemo(() => allCards.filter((c) => showMissing || c.here), [allCards, showMissing]);
   const states = useMemo(() => new Map(baseCards.map((c) => [c.key, cardState(c, checks, checking)])), [baseCards, checks, checking]);
@@ -613,8 +661,11 @@ export function Library({
         if (ra !== rb) return ra - rb;
       }
       if (sectionOf(a) !== sectionOf(b)) return sectionOf(a) - sectionOf(b);
+      // 「置顶」: first in its section, whatever the order.
+      if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
       if (sortBy === "playtime" && b.secs !== a.secs) return b.secs - a.secs;
       if (sortBy === "recent" && b.played !== a.played) return b.played - a.played;
+      if (sortBy === "synced" && b.synced !== a.synced) return b.synced - a.synced;
       return a.name.localeCompare(b.name, lang);
     });
   }, [baseCards, sortBy, states]);
@@ -624,12 +675,20 @@ export function Library({
   // A hidden filter bar shows the whole library; so does 「待处理」 once nothing waits.
   const active = showChips && filter && all.groups.some((g) => g.group.id === filter) ? filter : null;
   const pendingOn = pendingOnly && waiting.size > 0;
+  const favCount = useMemo(() => sorted.filter((c) => c.favorite).length, [sorted]);
+  const favOn = favOnly && favCount > 0;
   const cards = useMemo(() => {
     const q = query.trim().toLowerCase();
     return sorted.filter(
-      (c) => c.members.some((m) => m.name.toLowerCase().includes(q)) && (!active || all.of.get(c.key)?.id === active) && (!pendingOn || waiting.has(c.key)),
+      (c) =>
+        c.members.some((m) => m.name.toLowerCase().includes(q)) &&
+        (!active || all.of.get(c.key)?.id === active) &&
+        (!pendingOn || waiting.has(c.key)) &&
+        (!favOn || c.favorite),
     );
-  }, [sorted, query, active, all, pendingOn, waiting]);
+  }, [sorted, query, active, all, pendingOn, waiting, favOn]);
+  // The chosen cards among those shown.
+  const chosen = useMemo(() => cards.filter((c) => picked.has(c.key)), [cards, picked]);
   const sourceChips = showChips && all.groups.length > 1;
   // The games that differ from the cloud: a line once every game was checked; waved off,
   // their count stays on 「全部同步」 while they differ.
@@ -639,10 +698,12 @@ export function Library({
     return all.groups.map((e) => ({ group: e.group, games: e.games.filter((c) => shown.has(c.key)) })).filter((e) => e.games.length);
   }, [cards, all]);
 
-  const runGroup = async (entry: Grouped<Card>, mode: "sync" | "backup") => {
+  const runGroup = (entry: Grouped<Card>, mode: "sync" | "backup") => runCards(entry.group, entry.games, mode);
+
+  /** 「全部同步」 or 「全部备份」 over some cards (a source group, the cards chosen): their versions on this PC that Ludonimbus keeps. */
+  const runCards = async (group: { id: string; label: string }, games: Card[], mode: "sync" | "backup") => {
     const s = msg().source;
-    const { group } = entry;
-    const list = localGames(entry.games);
+    const list = localGames(games);
     if (overview.cloud.kind === "none") {
       ui.toast(msg().library.noCloud, "warn");
       return;
@@ -728,6 +789,67 @@ export function Library({
     }
   };
 
+  /**
+   * Put cards on the shelf `tag` (「收藏」, 「置顶」) or take them off: all of
+   * their versions, on every device. Shown at once; the Toast takes it back.
+   */
+  const shelve = async (list: Card[], tag: Shelf, on: boolean) => {
+    if (list.length === 0) return;
+    const mark = (value: boolean | undefined) =>
+      setShelved((o) => {
+        const n = { ...o };
+        for (const c of list) {
+          const v = { ...n[c.key] };
+          if (value === undefined) delete v[tag];
+          else v[tag] = value;
+          n[c.key] = v;
+        }
+        return n;
+      });
+    mark(on);
+    try {
+      await api.setShelf(
+        list.flatMap((c) => c.members.map((m) => m.key)),
+        tag,
+        on,
+      );
+      const l = msg().library;
+      ui.toast(tag === "favorite" ? l.favDone(list.length, on) : l.pinDone(list.length, on), "ok", { label: msg().saves.undo, run: () => shelve(list, tag, !on) });
+      await onChanged([]);
+      // The cards as read again say what is so (a game the cloud has no card of yet stays off the shelf).
+      mark(undefined);
+    } catch (e) {
+      mark(undefined);
+      ui.toast(errorText(e), "bad");
+    }
+  };
+
+  const pick = (key: string) =>
+    setPicked((p) => {
+      const n = new Set(p);
+      if (n.has(key)) n.delete(key);
+      else n.add(key);
+      return n;
+    });
+  const startSelecting = (key?: string) => {
+    setSelecting(true);
+    if (key) pick(key);
+  };
+  const stopSelecting = () => {
+    setSelecting(false);
+    setPicked(new Set());
+  };
+
+  /** A click on a card or row: opens it; while choosing (or with Ctrl / ⌘), chooses it. */
+  const clickCard = (e: React.MouseEvent<HTMLElement>, c: Card) => {
+    if (selecting || e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      startSelecting(c.key);
+      return;
+    }
+    onOpen(c.key);
+  };
+
   /** Where a section starts, under a divider: the Steam games set to 「不备份」, the grey saves (only in the cloud). */
   const divider = (section: number, n: number) => (
     <div className="lib-divider" title={section === 1 ? t.library.idleHint : t.library.missingHint}>
@@ -748,11 +870,18 @@ export function Library({
     return local.find((g) => !!cardAction(g, checks[g.key])) ?? c.main.game ?? local[0];
   };
 
+  /** Where the card sits in the library: 收藏, 置顶, and choosing several. */
+  const organize = (c: Card): MenuItem[] => [
+    { label: c.favorite ? t.library.unfavorite : t.library.favorite, icon: "star", divider: true, onClick: () => shelve([c], "favorite", !c.favorite) },
+    { label: c.pinned ? t.library.unpin : t.library.pin, icon: "pin", onClick: () => shelve([c], "pinned", !c.pinned) },
+    { label: t.library.select, icon: "select", onClick: () => startSelecting(c.key) },
+  ];
+
   /** The rows of a card's menu: the same on a right click, on Shift+F10 and behind its "⋯". */
   const menuOf = (c: Card): MenuItem[] => {
     const g = acting(c);
-    if (!g) return [{ label: t.savelib.addHere, icon: "download", primary: true, onClick: () => onOpen(c.key) }];
-    return actions.menu(g, checks[g.key], c.members.length > 1 ? { cross: () => onOpen(g.key) } : {});
+    if (!g) return [{ label: t.savelib.addHere, icon: "download", primary: true, onClick: () => onOpen(c.key) }, ...organize(c)];
+    return actions.menu(g, checks[g.key], { cross: c.members.length > 1 ? () => onOpen(g.key) : undefined, organize: organize(c) });
   };
 
   const openMenu = (e: React.MouseEvent<HTMLElement>, c: Card) => {
@@ -761,12 +890,30 @@ export function Library({
     setMenu({ at: menuAt(e), items: menuOf(c) });
   };
 
-  /** Enter and Space open a card that isn't a button itself (it holds buttons). */
+  /** Enter and Space open a card that isn't a button itself (it holds buttons); while choosing, they choose it. */
   const openOnKey = (e: React.KeyboardEvent<HTMLElement>, key: string) => {
     if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return;
     e.preventDefault();
-    onOpen(key);
+    if (selecting) pick(key);
+    else onOpen(key);
   };
+
+  /** 「收藏」 and 「置顶」 beside a card's name: small marks, never on the cover. */
+  const flags = (c: Card) =>
+    (c.favorite || c.pinned) && (
+      <span className="card-flags">
+        {c.pinned && (
+          <span className="flag-pin" title={t.library.pinnedTag}>
+            <Icon name="pin" size={12} />
+          </span>
+        )}
+        {c.favorite && (
+          <span className="flag-fav" title={t.library.favorited}>
+            <Icon name="star" size={12} />
+          </span>
+        )}
+      </span>
+    );
 
   /** The one thing a card can do with one click, as a small button in its bottom row (never on the cover). */
   const quick = (c: Card) => {
@@ -823,19 +970,22 @@ export function Library({
     <div className="grid" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${CARD_MIN[size]}px, 1fr))` }}>
       {list.map((c) => {
         const g = c.main.game;
-        const act = quick(c);
+        // While choosing, a click chooses: no one-click action, no "⋯".
+        const act = selecting ? null : quick(c);
         const active = c.members.some((m) => checking[m.key] || working.has(m.key));
+        const on = selecting && picked.has(c.key);
         return (
           // Not a <button>: it holds buttons (its one-click action, "⋯"). Enter and Space open it all the same.
           <div
             key={c.key}
             role="button"
             tabIndex={0}
-            className={`card${c.here ? "" : " missing"}${c.idle ? " idle" : ""}${active ? " working" : ""}`}
-            onClick={() => onOpen(c.key)}
+            className={`card${c.here ? "" : " missing"}${c.idle ? " idle" : ""}${active ? " working" : ""}${selecting ? " selecting" : ""}${on ? " picked" : ""}`}
+            onClick={(e) => clickCard(e, c)}
             onKeyDown={(e) => openOnKey(e, c.key)}
             onContextMenu={(e) => openMenu(e, c)}
             title={hint(c)}
+            aria-pressed={selecting ? on : undefined}
           >
             <div className="cover">
               <Cover name={c.name} cover={artOf(c.main).cover} />
@@ -844,8 +994,10 @@ export function Library({
             <span className="card-flow" aria-hidden />
             <div className="card-meta">
               <div className="card-title">
+                {selecting && <Tick on={on} />}
                 <div className="card-name">{c.name}</div>
-                {more(c)}
+                {flags(c)}
+                {!selecting && more(c)}
               </div>
               <div className="card-sub">
                 {dot(c)}
@@ -900,11 +1052,21 @@ export function Library({
                 <span className="chip-count">{list.filter((x) => sectionOf(x) === sec).length}</span>
               </div>
             )}
-            <button className={`tr${c.here ? "" : " missing"}${c.idle ? " idle" : ""}`} onClick={() => onOpen(c.key)} onContextMenu={(e) => openMenu(e, c)} title={hint(c)}>
+            <button
+              className={`tr${c.here ? "" : " missing"}${c.idle ? " idle" : ""}${selecting && picked.has(c.key) ? " picked" : ""}`}
+              onClick={(e) => clickCard(e, c)}
+              onContextMenu={(e) => openMenu(e, c)}
+              title={hint(c)}
+              aria-pressed={selecting ? picked.has(c.key) : undefined}
+            >
               <span className="cell-game">
+                {selecting && <Tick on={picked.has(c.key)} />}
                 {icon ? <img className="cell-icon" src={icon} alt="" /> : <span className="cell-icon icon-fallback">{c.name.slice(0, 1)}</span>}
                 <span className="cell-text">
-                  <b title={c.name}>{c.name}</b>
+                  <span className="cell-title">
+                    <b title={c.name}>{c.name}</b>
+                    {flags(c)}
+                  </span>
                   {/* One line: the group, what the game runs on, how many versions; each its own piece, cut off with the whole on hover. */}
                   <span className="cell-sub">
                     <SourceTag group={all.of.get(c.key)!} source={c.source} />
@@ -972,6 +1134,13 @@ export function Library({
               <Icon name="list" />
             </button>
           </div>
+          {allCards.length > 1 && (
+            <div className="seg">
+              <button className={selecting ? "on" : ""} onClick={() => (selecting ? stopSelecting() : startSelecting())} title={t.library.selectTitle} aria-pressed={selecting}>
+                <Icon name="select" />
+              </button>
+            </div>
+          )}
           <ViewMenu
             grouped={grouped}
             setGrouped={setGroupedSaved}
@@ -1044,7 +1213,7 @@ export function Library({
         />
       )}
 
-      {(sourceChips || waiting.size > 0 || sorted.length > 1) && (
+      {(sourceChips || waiting.size > 0 || favCount > 0 || sorted.length > 1) && (
         <div className="lib-bar">
           <div className="chips source-chips">
             {waiting.size > 0 && (
@@ -1054,7 +1223,14 @@ export function Library({
                 <span className="chip-count">{waiting.size}</span>
               </button>
             )}
-            {waiting.size > 0 && sourceChips && <span className="chip-sep" />}
+            {favCount > 0 && (
+              <button className={`chip chip-fav${favOn ? " on" : ""}`} onClick={() => setFavSaved(!favOn)} title={t.library.favoritesTitle} aria-pressed={favOn}>
+                <Icon name="star" size={13} />
+                {t.library.favorites}
+                <span className="chip-count">{favCount}</span>
+              </button>
+            )}
+            {(waiting.size > 0 || favCount > 0) && sourceChips && <span className="chip-sep" />}
             {sourceChips && (
               <button className={`chip${!active ? " on" : ""}`} onClick={() => setFilterSaved(null)}>
                 {t.source.all}
@@ -1083,6 +1259,7 @@ export function Library({
                 <option value="name">{t.library.sort.name}</option>
                 <option value="playtime">{t.library.sort.playtime}</option>
                 <option value="recent">{t.library.sort.recent}</option>
+                <option value="synced">{t.library.sort.synced}</option>
                 <option value="status">{t.library.sort.status}</option>
               </select>
             </label>
@@ -1112,7 +1289,55 @@ export function Library({
       ) : (
         renderList(cards, true)
       )}
+      {selecting && (
+        <BulkBar
+          count={chosen.length}
+          total={cards.length}
+          onAll={() => setPicked(new Set(cards.map((c) => c.key)))}
+          onNone={() => setPicked(new Set())}
+          onClose={stopSelecting}
+          busy={!!busy || syncingAll}
+        >
+          <SelectionActions chosen={chosen} busy={!!busy} onRun={(mode) => runCards({ id: "selection", label: t.library.selection }, chosen, mode)} onShelve={(tag, on) => shelve(chosen, tag, on)} />
+        </BulkBar>
+      )}
       {menu && <ContextMenu at={menu.at} items={menu.items} onClose={() => setMenu(null)} />}
     </div>
+  );
+}
+
+/** What can be done to the cards chosen in the library: sync and back up their versions here, put them on a shelf or take them off. */
+function SelectionActions({
+  chosen,
+  busy,
+  onRun,
+  onShelve,
+}: {
+  chosen: Card[];
+  busy: boolean;
+  onRun: (mode: "sync" | "backup") => Promise<void>;
+  onShelve: (tag: Shelf, on: boolean) => Promise<void>;
+}) {
+  const t = useT();
+  const none = chosen.length === 0;
+  // Syncing and backing up are for saves on this PC.
+  const away = !none && localGames(chosen).length === 0;
+  const fav = !none && chosen.every((c) => c.favorite);
+  const pin = !none && chosen.every((c) => c.pinned);
+  return (
+    <>
+      <Button small icon="sync" disabled={none || away || busy} title={away ? t.library.noneHere : t.policy.syncAllTitle} onClick={() => onRun("sync")}>
+        {t.hub.actions.sync}
+      </Button>
+      <Button small icon="bookmark" disabled={none || away || busy} title={away ? t.library.noneHere : undefined} onClick={() => onRun("backup")}>
+        {t.hub.actions.backup}
+      </Button>
+      <Button small icon="star" disabled={none} onClick={() => onShelve("favorite", !fav)}>
+        {fav ? t.library.unfavorite : t.library.favorite}
+      </Button>
+      <Button small icon="pin" disabled={none} onClick={() => onShelve("pinned", !pin)}>
+        {pin ? t.library.unpin : t.library.pin}
+      </Button>
+    </>
   );
 }

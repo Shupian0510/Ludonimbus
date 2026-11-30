@@ -166,6 +166,24 @@ pub fn set_snapshot_flags(ctx: &Ctx, game: &GameEntry, id: &str, locked: Option<
     let cloud = ctx.cloud()?;
     let mut line = cloud.open(&game.key)?;
     ready_to_write(cloud, &mut line, Some(game))?;
+    flags_in(cloud, &line, id, locked, comment)
+}
+
+/// What went wrong with each version a batch couldn't change, by its id.
+pub type Refused = Vec<(String, String)>;
+
+/// [`set_snapshot_flags`] for several versions of a game at once (the saves
+/// tab's 「选择」): keep them, each with the name it has, or stop keeping
+/// them. The line is opened once. Returns the versions that couldn't be.
+pub fn keep_snapshots(ctx: &Ctx, game: &GameEntry, ids: &[String], kept: bool) -> Result<Refused> {
+    let cloud = ctx.cloud()?;
+    let mut line = cloud.open(&game.key)?;
+    ready_to_write(cloud, &mut line, Some(game))?;
+    Ok(ids.iter().filter_map(|id| flags_in(cloud, &line, id, Some(kept), None).err().map(|e| (id.clone(), format!("{e:#}")))).collect())
+}
+
+/// [`set_snapshot_flags`] in a line opened for writing.
+fn flags_in(cloud: &cloud::Cloud, line: &cloud::OpenLine, id: &str, locked: Option<bool>, comment: Option<String>) -> Result<()> {
     let entry = line.view.get(id).cloned().ok_or_else(|| anyhow!(crate::tr!("找不到这个版本", "This version wasn't found")))?;
     let kept = entry.pin.is_some();
     if locked == Some(false) {
@@ -192,6 +210,20 @@ pub fn delete_snapshot(ctx: &Ctx, game: &GameEntry, id: &str) -> Result<()> {
     ready_to_write(cloud, &mut line, Some(game))?;
     // Into 「最近删除」, restorable for TRASH_DAYS days.
     saves::trash(cloud.files(), &line.place, &line.view, id, &ctx.cfg.device.name, Utc::now())
+}
+
+/// [`delete_snapshot`] for several versions of a game at once (the saves
+/// tab's 「选择」), each into 「最近删除」. The line is opened once. A version
+/// that can't go (the newest, a kept one) stays; returns those.
+pub fn delete_snapshots(ctx: &Ctx, game: &GameEntry, ids: &[String]) -> Result<Refused> {
+    let cloud = ctx.cloud()?;
+    let mut line = cloud.open(&game.key)?;
+    ready_to_write(cloud, &mut line, Some(game))?;
+    let now = Utc::now();
+    Ok(ids
+        .iter()
+        .filter_map(|id| saves::trash(cloud.files(), &line.place, &line.view, id, &ctx.cfg.device.name, now).err().map(|e| (id.clone(), format!("{e:#}"))))
+        .collect())
 }
 
 /// Versions in 「最近删除」, newest deletion first.
