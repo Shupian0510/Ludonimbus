@@ -17,7 +17,7 @@ description: 在多台电脑之间同步模拟器存档，按游戏保留版本�
 | Cemu | Wii U | 按游戏 |
 | Azahar、Citra、Lime3DS | 3DS | 按游戏 |
 | Ryujinx | Switch | 按游戏 |
-| Eden、Citron、Sudachi、Suyu、yuzu | Switch | 整个模拟器 |
+| Eden、Citron、Sudachi、Suyu、yuzu | Switch | 按游戏 |
 | RPCS3 | PS3 | 按游戏 |
 | shadPS4 | PS4 | 按游戏 |
 | PPSSPP | PSP | 按游戏 |
@@ -32,7 +32,7 @@ description: 在多台电脑之间同步模拟器存档，按游戏保留版本�
 ## 按游戏还是整个模拟器
 
 - **按游戏**：每个游戏单独一份存档和版本历史，恢复一个游戏的旧版本不会影响其他游戏。模拟器支持时默认用这种方式。
-- **整个模拟器**：模拟器里所有游戏的存档一起同步。用在存档没法拆开的情况：PCSX2 和 DuckStation 的记忆卡是所有游戏共用的，yuzu 系 Switch 模拟器的存档和本机用户档案绑定。
+- **整个模拟器**：模拟器里所有游戏的存档一起同步。用在存档没法拆开的情况：PCSX2 和 DuckStation 的记忆卡是所有游戏共用的。
 
 ## 同步什么、不同步什么
 

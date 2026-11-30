@@ -17,7 +17,7 @@ Emulators keep their saves in their own folders, often in a different place for 
 | Cemu | Wii U | Per game |
 | Azahar, Citra, Lime3DS | 3DS | Per game |
 | Ryujinx | Switch | Per game |
-| Eden, Citron, Sudachi, Suyu, yuzu | Switch | Whole emulator |
+| Eden, Citron, Sudachi, Suyu, yuzu | Switch | Per game |
 | RPCS3 | PS3 | Per game |
 | shadPS4 | PS4 | Per game |
 | PPSSPP | PSP | Per game |
@@ -32,7 +32,7 @@ Both portable and installed versions are found. Where each emulator keeps its sa
 ## Per game or the whole emulator
 
 - **Per game**: each game gets its own saves and version history. Restoring an old version of one game doesn't touch the others. This is the default wherever it is supported.
-- **Whole emulator**: all of the emulator's saves sync together. It is used where saves can't be separated: PCSX2 and DuckStation memory cards are shared by every game, and the yuzu family of Switch emulators ties saves to the local user profile.
+- **Whole emulator**: all of the emulator's saves sync together. It is used where saves can't be separated: PCSX2 and DuckStation memory cards are shared by every game.
 
 ## What is synced, and what isn't
 
