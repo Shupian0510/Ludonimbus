@@ -415,23 +415,30 @@ fn place_games(a: &'static Adapter, exe: Option<PathBuf>, install: Option<PathBu
         if files.is_empty() {
             continue;
         }
-        let label = adapters::label(a, Some(&g.game));
-        let name = g.game.name.clone().unwrap_or_else(|| label.clone());
-        let mut f = found("emulator", format!("emulator:{}:{}:{}", a.key, g.game.variant, g.game.id), name);
-        f.adapter = Some(a.key.clone());
-        f.adapter_name = Some(label);
-        f.saves = saves;
-        f.emulator = Some(a.name.clone());
-        if let Some(e) = &exe {
-            f.exe = Some(e.to_string_lossy().into_owned());
-            f.install = install.as_ref().map(|p| p.to_string_lossy().into_owned());
-            f.args = g.args.clone();
-        }
+        let name = g.game.name.clone().unwrap_or_else(|| adapters::label(a, Some(&g.game)));
+        let mut f = emulator_found(a, &g.game, name, exe.as_deref(), install.as_deref(), &g.args);
         f.save_files = files.len();
         f.save_bytes = files.iter().map(|x| x.size).sum();
         f.save_sample = files.iter().take(5).map(|x| x.abs.to_string_lossy().into_owned()).collect();
         out.push(f);
     }
+}
+
+/// One game of an emulator, as a result that [`crate::games::add_found`]
+/// adds: its saves by the rule's `gameSaves`, started by `exe` with `args`
+/// when the emulator's program is known.
+pub fn emulator_found(a: &Adapter, g: &crate::emulators::EmuGame, name: String, exe: Option<&Path>, install: Option<&Path>, args: &str) -> Found {
+    let mut f = found("emulator", format!("emulator:{}:{}:{}", a.key, g.variant, g.id), name);
+    f.adapter = Some(a.key.clone());
+    f.adapter_name = Some(adapters::label(a, Some(g)));
+    f.saves = g.saves(a);
+    f.emulator = Some(a.name.clone());
+    if let Some(e) = exe {
+        f.exe = Some(e.to_string_lossy().into_owned());
+        f.install = install.map(|p| p.to_string_lossy().into_owned());
+        f.args = args.to_string();
+    }
+    f
 }
 
 fn steam_shortcuts(cfg: &AppConfig) -> Vec<Found> {

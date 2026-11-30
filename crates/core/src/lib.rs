@@ -46,6 +46,7 @@ pub mod crosssaves;
 pub mod discover;
 pub mod elsewhere;
 pub mod emugames;
+pub mod emulibrary;
 pub mod emulators;
 pub mod gamebackup;
 pub mod games;

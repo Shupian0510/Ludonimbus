@@ -24,11 +24,31 @@ pub struct Installed {
     pub more_save_places: Vec<String>,
 }
 
+/// A game file RecompLauncher found in its ROM folders (the originals some
+/// recomps read, which emulators can start as well).
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+pub struct Rom {
+    pub path: PathBuf,
+    /// The console, as RecompLauncher names it (`switch`…).
+    pub system: String,
+    /// The file's title, e.g. `MONSTER HUNTER GENERATIONS ULTIMATE [0100770008dd8000][v0]`.
+    pub title: String,
+}
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(default)]
+struct Settings {
+    rom_dirs: Vec<PathBuf>,
+}
+
 #[derive(Debug, Deserialize, Default)]
 #[serde(default)]
 struct Library {
     installed: BTreeMap<String, Installed>,
     project_aliases: BTreeMap<String, String>,
+    roms: Vec<Rom>,
+    settings: Settings,
 }
 
 /// Whether `exe` is RecompLauncher itself.
@@ -74,6 +94,34 @@ pub fn installed(launcher: Option<&Path>) -> Vec<Installed> {
             }
             if !out.iter().any(|x| x.id == g.id) {
                 out.push(g);
+            }
+        }
+    }
+    out
+}
+
+/// The game files RecompLauncher found, that are still there.
+pub fn roms(launcher: Option<&Path>) -> Vec<Rom> {
+    let mut out: Vec<Rom> = Vec::new();
+    for dir in data_dirs(launcher) {
+        let Some(lib) = read_library(&dir) else { continue };
+        for r in lib.roms {
+            if r.path.is_file() && !out.iter().any(|x| x.path == r.path) {
+                out.push(r);
+            }
+        }
+    }
+    out
+}
+
+/// The folders RecompLauncher looks for game files in.
+pub fn rom_dirs(launcher: Option<&Path>) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    for dir in data_dirs(launcher) {
+        let Some(lib) = read_library(&dir) else { continue };
+        for d in lib.settings.rom_dirs {
+            if d.is_dir() && !out.contains(&d) {
+                out.push(d);
             }
         }
     }
