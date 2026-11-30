@@ -242,6 +242,24 @@ pub fn remember_tags(cfg: &AppConfig, tags: &BTreeMap<String, Vec<String>>) {
     let _ = save_cache(&c);
 }
 
+/// Take games deleted from the cloud for good out of the copy of the list
+/// (by key and by record id: [`crate::cloudtrash::purge`]).
+pub fn forget_games(cfg: &AppConfig, keys: &[String]) {
+    let mut c = cached(cfg);
+    if c.games.is_empty() && c.tags.is_empty() {
+        return;
+    }
+    c.games.retain(|g| !keys.contains(&g.key));
+    c.tags.retain(|id, _| !keys.contains(id));
+    let _ = save_cache(&c);
+}
+
+/// The cards deleted from the library (「最近删除」, [`crate::shelf::DELETED`]),
+/// by record id, as the copy of the list has them.
+pub fn deleted(c: &Cached) -> std::collections::BTreeSet<String> {
+    c.tags.iter().filter(|(_, t)| crate::shelf::deleted_at(t).is_some()).map(|(id, _)| id.clone()).collect()
+}
+
 /// Forget the cached list (another cloud was connected).
 pub fn forget() {
     let _ = std::fs::remove_file(cache_file());

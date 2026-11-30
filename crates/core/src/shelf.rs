@@ -39,9 +39,16 @@ pub const COLLECTION: &str = "col:";
 /// The game's place in the user's own order of the library: `ord:<key>`,
 /// keys compared as strings ([0-9A-Za-z]). A card has one.
 pub const ORDER: &str = "ord:";
+/// Deleted by the user (「最近删除」): `del:<when, RFC 3339>`. The card is in
+/// no library any more and goes for good [`crate::cloud::TRASH_DAYS`] later
+/// ([`crate::cloudtrash`]), unless it is put back first. A card has one.
+pub const DELETED: &str = "del:";
+
+/// The tags a card has at most one of: a new one replaces the one before.
+const ONE_EACH: [&str; 2] = [ORDER, DELETED];
 
 /// A tag [`set`] takes: a fixed shelf, a collection with a name of 1–40
-/// characters (no control characters), or an order key.
+/// characters (no control characters), an order key, or when it was deleted.
 pub fn valid(tag: &str) -> bool {
     if SHELVES.contains(&tag) {
         return true;
@@ -53,7 +60,15 @@ pub fn valid(tag: &str) -> bool {
     if let Some(key) = tag.strip_prefix(ORDER) {
         return (1..=64).contains(&key.len()) && key.chars().all(|c| c.is_ascii_alphanumeric());
     }
+    if let Some(at) = tag.strip_prefix(DELETED) {
+        return chrono::DateTime::parse_from_rfc3339(at).is_ok();
+    }
     false
+}
+
+/// When the card with these tags was deleted (「最近删除」), if it was.
+pub fn deleted_at(tags: &[String]) -> Option<chrono::DateTime<Utc>> {
+    tags.iter().find_map(|t| t.strip_prefix(DELETED)).and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok()).map(|at| at.with_timezone(&Utc))
 }
 
 /// The record a game of this device belongs to: the card it joined, else
@@ -78,6 +93,29 @@ pub fn set(ctx: &Ctx, keys: &[String], tag: &str, on: bool) -> Result<BTreeMap<S
     if !valid(tag) {
         bail!("unknown shelf {tag:?}");
     }
+    change(ctx, keys, |tags| {
+        tags.retain(|t| t != tag);
+        // A card has one place in the order, one time it was deleted: the new
+        // one replaces the one before.
+        if let Some(one) = ONE_EACH.iter().find(|p| tag.starts_with(**p)) {
+            tags.retain(|t| !t.starts_with(one));
+        }
+        if on {
+            tags.push(tag.to_string());
+        }
+    })
+}
+
+/// Take every tag that starts with `prefix` off the games `keys` (a card
+/// put back from 「最近删除」: [`DELETED`]). Like [`set`] otherwise.
+pub fn clear(ctx: &Ctx, keys: &[String], prefix: &str) -> Result<BTreeMap<String, Vec<String>>> {
+    change(ctx, keys, |tags| tags.retain(|t| !t.starts_with(prefix)))
+}
+
+/// Change the tags of the cards of `keys` with `what`: each distinct card
+/// read and written once, a card another took over followed there, a game
+/// the cloud has no card of left out.
+fn change(ctx: &Ctx, keys: &[String], what: impl Fn(&mut Vec<String>)) -> Result<BTreeMap<String, Vec<String>>> {
     let cloud = ctx.cloud()?;
     if cloud.access()? != Access::ReadWrite {
         bail!(tr!("云端还是旧版本的格式，升级完成后才能收藏和置顶", "The cloud still has the older layout; favourites and pins work once it is upgraded"));
@@ -89,14 +127,7 @@ pub fn set(ctx: &Ctx, keys: &[String], tag: &str, on: bool) -> Result<BTreeMap<S
         if done.contains_key(&record.id) {
             continue;
         }
-        record.tags.retain(|t| t != tag);
-        // A card has one place in the order: the new one replaces the one before.
-        if tag.starts_with(ORDER) {
-            record.tags.retain(|t| !t.starts_with(ORDER));
-        }
-        if on {
-            record.tags.push(tag.to_string());
-        }
+        what(&mut record.tags);
         let saved = library::save(store, &record, cloud.device_id(), Utc::now())?;
         done.insert(saved.id.clone(), saved.tags.clone());
         // The keys that pointed at a merged card read the survivor's tags.
@@ -140,7 +171,7 @@ pub fn edit(ctx: &Ctx, edits: &BTreeMap<String, (Vec<String>, Vec<String>)>, dea
         bail!(tr!("云端还是旧版本的格式，升级完成后才能整理收藏夹", "The cloud still has the older layout; collections work once it is upgraded"));
     }
     let store = cloud.files();
-    let takes = |t: &&String| valid(t) && !t.starts_with(ORDER);
+    let takes = |t: &&String| valid(t) && !ONE_EACH.iter().any(|p| t.starts_with(p));
     // The tags of every game of one card together.
     let mut by_record: BTreeMap<String, (BTreeSet<String>, BTreeSet<String>)> = BTreeMap::new();
     for (key, (on, off)) in edits {
@@ -202,7 +233,7 @@ pub fn edit(ctx: &Ctx, edits: &BTreeMap<String, (Vec<String>, Vec<String>)>, dea
 
 /// The card `id` as the cloud has it now, past any that were merged into
 /// another.
-fn current(store: &dyn crate::cloud::store::Store, id: &str) -> Result<Option<GameRecord>> {
+pub(crate) fn current(store: &dyn crate::cloud::store::Store, id: &str) -> Result<Option<GameRecord>> {
     let mut id = id.to_string();
     for _ in 0..8 {
         let Some(r) = library::read(store, &id)? else { return Ok(None) };
@@ -266,5 +297,9 @@ mod tests {
         assert!(!valid(&format!("col:{}", "x".repeat(41))));
         assert!(valid("ord:V") && valid("ord:a0Z9"));
         assert!(!valid("ord:") && !valid("ord:a-b") && !valid("unknown"));
+        assert!(valid("del:2026-11-30T21:00:00Z") && !valid("del:") && !valid("del:yesterday"));
+        let at = deleted_at(&["col:RPG".to_string(), "del:2026-11-30T21:00:00+08:00".to_string()]).unwrap();
+        assert_eq!(at.to_rfc3339(), "2026-11-30T13:00:00+00:00");
+        assert!(deleted_at(&["favorite".to_string()]).is_none());
     }
 }

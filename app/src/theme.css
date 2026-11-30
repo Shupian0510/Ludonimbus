@@ -954,6 +954,13 @@ select.input option {
   flex-direction: column;
   gap: 10px;
 }
+/* 「最近删除」: 「删除的游戏」 and 「删除的存档」 over their rows. */
+.trash-head {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+}
 .panel.sync-row {
   display: flex;
   flex-direction: row;

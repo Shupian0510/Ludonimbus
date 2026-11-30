@@ -19,7 +19,15 @@ Set the sort to "Custom" and drag a card beside another: a bar shows where it wi
 
 ## Several at once
 
-Use the select button at the top, or Ctrl+click cards, to select several games; the bar at the bottom has "Favorite" and "Collections…".
+Use the select button at the top, or Ctrl+click cards, to select several games; the bar at the bottom has "Favorite", "Collections…" and "Delete…".
+
+## Deleting games in the cloud {#delete}
+
+The grey cards under "In the cloud" at the bottom of the game library (games whose saves are in the cloud but not on this PC) can be deleted: "Delete…" in a card's right-click menu, or select several and click "Delete…" in the bar at the bottom. A game this PC manages can't be deleted this way; "Stop managing" it on its page first.
+
+- The saves of every version go to Settings → General & sync → Recently deleted, and the game leaves the library on every device. The message right after has "Undo".
+- For 30 days, "Put back in the library" in Recently deleted brings it back; after that it is deleted for good, or right away with "Delete forever" there.
+- When another device still manages the game and uploads saves after it was deleted, it comes back to the library instead of being deleted for good.
 
 ## Syncing with Steam {#steam}
 

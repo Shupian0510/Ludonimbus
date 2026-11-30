@@ -296,16 +296,20 @@ pub struct CloudOnlyView {
     current: bool,
 }
 
+/// The games the cloud has but this PC doesn't: the ones in the library, or
+/// (`deleted`) the ones deleted from it (「最近删除」, `cloudtrash`).
 pub(crate) fn cloud_only_views(
     cfg: &AppConfig,
     cloud: &[CloudGame],
     families: &HashMap<String, String>,
     playtimes: &Playtimes,
     shelves: &BTreeMap<String, Vec<String>>,
+    deleted: bool,
 ) -> Vec<CloudOnlyView> {
     cloud
         .iter()
         .filter(|c| cfg.game(&c.key).is_none())
+        .filter(|c| ludonimbus_core::shelf::deleted_at(&ludonimbus_core::shelf::of(cfg, shelves, &c.key)).is_some() == deleted)
         .map(|c| {
             let g = savelib::entry_of(c);
             let adapter = c.adapter.as_deref().and_then(adapters::find);
@@ -355,6 +359,9 @@ pub struct Overview {
     /// Games the cloud has but this PC doesn't, from the copy of the cloud's
     /// list kept on this PC (refreshed by `refresh_cloud_library`).
     cloud_only: Vec<CloudOnlyView>,
+    /// Games deleted from the library (「最近删除」), to put back or delete
+    /// for good; their `shelves` say when (`del:`).
+    deleted: Vec<CloudOnlyView>,
     cloud_fetched_at: Option<chrono::DateTime<chrono::Utc>>,
     /// Syncing is paused on this device (from the Steam Deck's panel or the
     /// local API, see `ludonimbus_core::pause`).
@@ -391,7 +398,8 @@ pub async fn get_overview() -> CmdResult<Overview> {
         // An entry for Ludonimbus itself (added before scans left it out) stays hidden.
         let mut games: Vec<GameView> =
             cfg.games.iter().filter(|g| !games::is_ludonimbus(g)).map(|g| game_view(&cfg, g, &procs, &families, &playtimes, &cached.tags)).collect();
-        let mut cloud_only = cloud_only_views(&cfg, &cached.games, &families, &playtimes, &cached.tags);
+        let mut cloud_only = cloud_only_views(&cfg, &cached.games, &families, &playtimes, &cached.tags, false);
+        let deleted = cloud_only_views(&cfg, &cached.games, &families, &playtimes, &cached.tags, true);
         mark_current(&mut games, &mut cloud_only);
         Ok(Overview {
             device_id: cfg.device.id.clone(),
@@ -402,6 +410,7 @@ pub async fn get_overview() -> CmdResult<Overview> {
             steam_running: procs.iter().any(|p| p == steam::PROCESS),
             games,
             cloud_only,
+            deleted,
             cloud_fetched_at: cached.fetched_at,
             paused: pause::get(),
         })

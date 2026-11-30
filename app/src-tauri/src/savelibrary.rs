@@ -9,7 +9,7 @@ use anyhow::bail;
 use ludonimbus_core::cloud::gamedata::Folders;
 use ludonimbus_core::gamebackup::{self, remote};
 use ludonimbus_core::sync::Ctx;
-use ludonimbus_core::{artsync, config, elsewhere, installs, logger, logos, playtime, process, savelib, transfer};
+use ludonimbus_core::{artsync, cloudtrash, config, elsewhere, installs, logger, logos, playtime, process, savelib, transfer};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use ts_rs::TS;
@@ -53,12 +53,69 @@ pub async fn refresh_cloud_library() -> CmdResult<CloudLibrary> {
         let cached = savelib::cached(&cfg);
         let families = savelib::index(&cfg, &cached.games);
         let playtimes = crate::commands::Playtimes::new(&cfg, &families);
+        if error.is_none() && ctx.has_cloud() {
+            purge_deleted_now_and_then();
+        }
         Ok(CloudLibrary {
-            cloud_only: cloud_only_views(&cfg, &cached.games, &families, &playtimes, &cached.tags),
+            cloud_only: cloud_only_views(&cfg, &cached.games, &families, &playtimes, &cached.tags, false),
             families,
             fetched_at: cached.fetched_at,
             error,
         })
+    })
+    .await
+}
+
+/// Games deleted from the library 30 days ago or more go for good, in the
+/// background, at most every six hours.
+fn purge_deleted_now_and_then() {
+    use std::sync::atomic::{AtomicI64, Ordering};
+    static LAST: AtomicI64 = AtomicI64::new(0);
+    let now = chrono::Utc::now();
+    let last = LAST.load(Ordering::SeqCst);
+    if now.timestamp() - last < 6 * 3600 || LAST.compare_exchange(last, now.timestamp(), Ordering::SeqCst, Ordering::SeqCst).is_err() {
+        return;
+    }
+    std::thread::spawn(move || {
+        if let Ok(ctx) = Ctx::load() {
+            let n = cloudtrash::purge_expired(&ctx, now);
+            if n > 0 {
+                logger::log("app", format!("{n} deleted games went for good"));
+            }
+        }
+    });
+}
+
+/// Delete games only the cloud has from the library, into 「最近删除」
+/// (`cloudtrash`): put back from there for 30 days.
+#[tauri::command]
+pub async fn delete_cloud_games(keys: Vec<String>) -> CmdResult<()> {
+    blocking(move || {
+        let ctx = Ctx::load()?;
+        cloudtrash::delete(&ctx, &keys, chrono::Utc::now())?;
+        Ok(())
+    })
+    .await
+}
+
+/// Put games back from 「最近删除」.
+#[tauri::command]
+pub async fn restore_cloud_games(keys: Vec<String>) -> CmdResult<()> {
+    blocking(move || {
+        let ctx = Ctx::load()?;
+        cloudtrash::restore(&ctx, &keys)?;
+        Ok(())
+    })
+    .await
+}
+
+/// Delete a game in 「最近删除」 for good. `back`: a device uploaded to it
+/// after it was deleted, so it is in the library again instead.
+#[tauri::command]
+pub async fn purge_cloud_game(key: String) -> CmdResult<bool> {
+    blocking(move || {
+        let ctx = Ctx::load()?;
+        Ok(cloudtrash::purge(&ctx, &key)? == cloudtrash::Purged::Back)
     })
     .await
 }
