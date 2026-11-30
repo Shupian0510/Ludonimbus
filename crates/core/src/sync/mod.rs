@@ -154,6 +154,15 @@ impl Ctx {
         self.cfg.require_game(key).cloned()
     }
 
+    /// This context with `g` among its games while it is used: a game outside
+    /// the library a conversion reads or writes ([`crate::installs::entry`]).
+    /// Nothing is saved.
+    pub fn with_game(mut self, g: GameEntry) -> Ctx {
+        self.cfg.games.retain(|x| x.key != g.key);
+        self.cfg.games.push(g);
+        self
+    }
+
     fn device(&self) -> (&str, &str) {
         (&self.cfg.device.id, &self.cfg.device.name)
     }

@@ -1,0 +1,150 @@
+/* 「存档转换」 (Convert.tsx): the games with two or more versions, one opened
+   at a time with where the saves come from and where they go; the
+   conversions into games outside the library below. */
+.cv-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.panel.cv-game {
+  padding: 0;
+  overflow: hidden;
+  transition: border-color var(--dur-1) ease;
+}
+.panel.cv-game.open {
+  border-color: var(--line-strong);
+}
+.cv-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 14px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--dur-1) ease;
+}
+.cv-head:hover {
+  background: rgba(255, 255, 255, 0.025);
+}
+.cv-name {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  flex: 1;
+  min-width: 0;
+}
+.cv-name b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cv-marks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.cv-count {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+.cv-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 4px 14px 14px 62px;
+  animation: rise-in var(--dur-3) var(--ease-out) backwards;
+}
+.cv-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.cv-label {
+  flex: none;
+  width: 28px;
+  padding-top: 6px;
+  color: var(--muted);
+  font-size: var(--fs-small);
+  font-weight: 600;
+}
+.cv-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.chip.cv-choice {
+  gap: 7px;
+}
+.chip.cv-choice b {
+  font-weight: 600;
+}
+.cv-where {
+  color: var(--muted);
+  font-size: var(--fs-caption);
+  font-weight: 500;
+}
+.chip.cv-choice.on .cv-where {
+  color: inherit;
+  opacity: 0.85;
+}
+.chip.cv-choice:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.cv-foot {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-top: 4px;
+}
+.cv-foot .caption {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+.cv-recent {
+  margin-top: 28px;
+}
+.cv-recent h2 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 10px;
+  font-size: var(--fs-title);
+}
+.cv-kept {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--line-subtle);
+  color: var(--text-2);
+}
+.cv-kept-name {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+.cv-kept-name b {
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cv-kept.undone {
+  opacity: 0.6;
+}
+@media (max-width: 1060px) {
+  .cv-body {
+    padding-left: 14px;
+  }
+}

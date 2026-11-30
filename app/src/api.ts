@@ -285,6 +285,10 @@ export const api = {
   migrationBlockers: (request: MigrationRequest) => invoke<MigrationBlocker[]>("migration_blockers", { request }),
   /** Checked again, then written (the target's saves kept first); a failure is in the report. */
   migrationRun: (request: MigrationRequest) => invoke<MigrationReport>("migration_run", { request }),
+  /** Conversions into games outside the library whose saves before are kept on this PC, newest first. */
+  keptConversions: () => invoke<KeptConversion[]>("kept_conversions"),
+  /** Take such a conversion back: the game's saves as they were. Its name. */
+  undoConversion: (id: string) => invoke<string>("undo_conversion", { id }),
   requestInstall: (key: string) => invoke<void>("game_backup_request_install", { key }),
   launchMode: () => invoke<LaunchInfo>("launch_mode"),
   promptAnswer: (choice: string | null) => invoke<void>("prompt_answer", { choice }),
@@ -450,8 +454,8 @@ export const api = {
 
 export type { ShareOffer, UploadResult } from "./bindings";
 import type { ShareOffer, UploadResult } from "./bindings";
-export type { MatchBy, MigrationBlocker, MigrationLeft, MigrationReport, MigrationRequest, TransferItem } from "./bindings";
-import type { MigrationBlocker, MigrationReport, MigrationRequest } from "./bindings";
+export type { KeptConversion, MatchBy, MigrationBlocker, MigrationLeft, MigrationReport, MigrationRequest, TransferItem } from "./bindings";
+import type { KeptConversion, MigrationBlocker, MigrationReport, MigrationRequest } from "./bindings";
 
 export function errorText(e: unknown): string {
   if (typeof e === "string") return e;

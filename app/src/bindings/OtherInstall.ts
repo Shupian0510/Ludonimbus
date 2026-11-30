@@ -5,13 +5,18 @@
  */
 export type OtherInstall = { 
 /**
- * `steam:<app id>` or `xbox:<folder>`.
+ * `steam:<app id>`, else the platform scan's id (`xbox:<folder>`,
+ * `epic:<app name>`…).
  */
 id: string, name: string, 
 /**
- * `steam` or `xbox`.
+ * The platform that installed it (`steam`, `xbox`, `epic`, `gog`…).
  */
 store: string, 
+/**
+ * That platform's name (`Epic Games`).
+ */
+storeName: string, 
 /**
  * Its store's logo.
  */
@@ -19,4 +24,14 @@ logo: string | null,
 /**
  * A version of the game asked about.
  */
-same: boolean, };
+same: boolean, 
+/**
+ * The game it is a version of (its family, as `GameView.family`), when
+ * one in the library or the cloud shares an id with it.
+ */
+family: string | null, 
+/**
+ * Its group: the family, else shared with the other installs it shares
+ * an id with (「存档转换」 lists a group of two or more).
+ */
+group: string, };

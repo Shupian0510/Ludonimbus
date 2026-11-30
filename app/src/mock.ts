@@ -71,6 +71,7 @@ import type {
   MigrationBlocker,
   MigrationRequest,
   MigrationReport,
+  KeptConversion,
   TransferItem,
   TransferPlan,
   UpdateInfo,
@@ -668,6 +669,31 @@ if (migrateScene) {
 let xboxAppChecks = 0;
 
 /** The migration screen's plan: Celeste's saves by name; the Unreal game's into Xbox containers by save class. */
+/** A conversion into a version installed here that isn't in the library (Stardew Valley's Switch saves into its Steam version, in the preview). */
+function mockOutsidePlan(req: MigrationRequest): TransferPlan {
+  const plan = mockMigration({ ...req, target: "" });
+  const inst = mockInstalls(null).find((i) => i.id === req.targetInstall);
+  const dir = "C:\\Users\\me\\AppData\\Roaming\\StardewValley\\Saves";
+  return {
+    ...plan,
+    target: { name: L(`${inst?.storeName ?? "Steam"} 版`, `${inst?.storeName ?? "Steam"} version`), device: "DESKTOP-MAIN", at: ago(60 * 24 * 9), size: 3.9e5, files: 2, local: true },
+    items: [
+      { from: "Farm_1/Farm_1", to: `${dir}\\Farm_1\\Farm_1`, slot: null, size: 3.7e5, replaces: true, by: "rule", class: null },
+      { from: "Farm_1/SaveGameInfo", to: `${dir}\\Farm_1\\SaveGameInfo`, slot: null, size: 2.1e4, replaces: true, by: "rule", class: null },
+    ],
+    open: [],
+    left: [],
+    slots: [],
+    blockers: [],
+    keep: "here",
+    base: dir,
+    matched: 2,
+    formatRule: L("星露谷物语", "Stardew Valley"),
+    crossPlatform: true,
+    steamCloud: true,
+  };
+}
+
 function mockMigration(req: MigrationRequest): TransferPlan {
   const target = overview.games.find((g) => g.key === req.target);
   const picks = new Map(req.picks.map((p) => [p.from, p.to]));
@@ -1090,14 +1116,26 @@ function mockInstalls(key: string | null): OtherInstall[] {
   const of = all.find((g) => g.key === key);
   const names = new Set(all.filter((g) => of && g.family === of.family).map((g) => norm(g.name)));
   const extra = mockScene ? [] : [{ appid: 782330, name: "DOOM Eternal" }];
-  return [...extra.filter((e) => !all.some((g) => g.key === `steam-${e.appid}`)), ...steamCloudApps.filter((a) => !a.key)].map((a) => ({
-    id: `steam:${a.appid}`,
-    name: a.name,
-    store: "steam",
-    logo: null,
-    same: names.has(norm(a.name)),
-  }));
+  // Which game each is a version of (the backend goes by Ludusavi titles and ids; Stardew Valley's Steam version is the Switch game's by its rule).
+  const familyOf = (appid: number, name: string) =>
+    appid === 413150 ? all.find((g) => g.key === "ryujinx-0100e65002bb8000")?.family ?? null : all.find((g) => norm(g.name) === norm(name))?.family ?? null;
+  return [...extra.filter((e) => !all.some((g) => g.key === `steam-${e.appid}`)), ...steamCloudApps.filter((a) => !a.key)].map((a) => {
+    const family = familyOf(a.appid, a.name);
+    return {
+      id: `steam:${a.appid}`,
+      name: a.name,
+      store: "steam",
+      storeName: "Steam",
+      logo: null,
+      same: names.has(norm(a.name)) || (!!of && family === of.family),
+      family,
+      group: family ?? `steam:${a.appid}`,
+    };
+  });
 }
+
+/** Conversions into games outside the library kept on this PC (`kept_conversions`). */
+const mockKept: KeptConversion[] = [];
 
 /** Adds a version installed here as the backend would: a game Steam installed comes in backup only. */
 function mockAddInstall(id: string): string {
@@ -1752,6 +1790,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     }
     case "migration_plan": {
       const req = args.request as MigrationRequest;
+      if (req.targetInstall) return delay<TransferPlan>(mockOutsidePlan(req), 500);
       const plan = mockMigration(req);
       const target = overview.games.find((g) => g.key === req.target);
       const store = target ? mockStore(target) : null;
@@ -1760,21 +1799,36 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     }
     case "migration_blockers": {
       xboxAppChecks += 1;
-      const plan = mockMigration(args.request as MigrationRequest);
+      const breq = args.request as MigrationRequest;
+      const plan = breq.targetInstall ? mockOutsidePlan(breq) : mockMigration(breq);
       return delay<MigrationBlocker[]>(plan.blockers.filter((b) => b.kind === "xboxApp" || b.kind === "running" || b.kind === "syncing"), 150);
     }
     case "migration_run": {
       const req = args.request as MigrationRequest;
+      // Into a game outside the library: what it had is kept on this PC.
+      if (req.targetInstall) {
+        const p = mockOutsidePlan(req);
+        const id = `01KEPT${mockKept.length}`;
+        mockKept.unshift({ id, name: mockInstalls(null).find((i) => i.id === req.targetInstall)?.name ?? "", from: p.source.name, at: new Date().toISOString(), undone: false });
+        return delay<MigrationReport>({ outcome: null, moved: p.items, left: p.left, failed: null, undo: false, kept: id }, 900);
+      }
       const plan = mockMigration(req);
       if (plan.blockers.length) {
-        return delay<MigrationReport>({ outcome: null, moved: [], left: plan.left, failed: { reason: plan.blockers.map((b) => b.kind).join(", "), file: null, unchanged: true }, undo: false }, 400);
+        return delay<MigrationReport>({ outcome: null, moved: [], left: plan.left, failed: { reason: plan.blockers.map((b) => b.kind).join(", "), file: null, unchanged: true }, undo: false, kept: null }, 400);
       }
       const t = overview.games.find((g) => g.key === req.target);
       if (t) t.replaced = { at: new Date().toISOString(), device: plan.source.device };
       // What was here can be taken back (`undo_replace`).
       const back = syncedId[req.target] ?? headOf(req.target);
       if (back) undoTo[req.target] = back;
-      return delay<MigrationReport>({ outcome: { kind: "uploaded", id: "01APPLIED" }, moved: plan.items, left: plan.left, failed: null, undo: !!back }, 900);
+      return delay<MigrationReport>({ outcome: { kind: "uploaded", id: "01APPLIED" }, moved: plan.items, left: plan.left, failed: null, undo: !!back, kept: null }, 900);
+    }
+    case "kept_conversions":
+      return delay<KeptConversion[]>(mockKept.map((k) => ({ ...k })), 150);
+    case "undo_conversion": {
+      const k = mockKept.find((x) => x.id === args.id);
+      if (k) k.undone = true;
+      return delay(k?.name ?? "", 400);
     }
     case "game_backup_request_install":
       return delay(undefined);

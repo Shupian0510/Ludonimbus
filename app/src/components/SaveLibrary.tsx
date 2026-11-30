@@ -36,7 +36,8 @@ export function familyOf(overview: Overview, key: string): Member[] {
 }
 
 /** The store of a version installed here that isn't in the library. */
-export const storeName = (i: OtherInstall) => (i.store === "steam" ? "Steam" : "Xbox");
+/** The platform an install comes from, by name (`Epic Games`). */
+export const storeName = (i: OtherInstall) => i.storeName || (i.store === "steam" ? "Steam" : "Xbox");
 
 /**
  * Versions installed on this PC that aren't in the library (a game Steam

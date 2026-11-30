@@ -109,6 +109,7 @@ fn roots(v: &mut impl TypeVisitor) {
     v.visit::<transfer::Plan>();
     v.visit::<transfer::Blocker>();
     v.visit::<transfer::Report>();
+    v.visit::<ludonimbus_core::keephere::Kept>();
     // Handheld mode, the Switch
     v.visit::<handheld::LaunchInfo>();
     v.visit::<handheld::HandheldInfo>();

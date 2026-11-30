@@ -90,6 +90,7 @@ export const cloudNames: typeof Zh.cloudNames = {
 export const app: typeof Zh.app = {
   nav: {
     library: "Game library",
+    convert: "Save conversion",
     collection: "Collection",
     media: "Achievements & shots",
     settings: "Settings",
@@ -180,6 +181,32 @@ export const bulk: typeof Zh.bulk = {
   all: "Select all",
   none: "Select none",
   close: "Cancel selection",
+};
+
+export const convert: typeof Zh.convert = {
+  title: "Save conversion",
+  subtitle: (n) => `${n} ${plural(n, "game", "games")} can be converted`,
+  hint: "Use the saves of one version of a game in another: another store's or the Switch's saves into the Steam version, most often. Neither has to be in the library; what the target has now is kept first, so it can be undone. The Steam version keeps syncing through Steam Cloud afterwards.",
+  search: "Search games",
+  noMatch: "No matching games",
+  emptyTitle: "Nothing to convert yet",
+  emptyText: "A game needs two versions to convert between: say its Steam version installed here, and saves of its Xbox, Epic or Switch version in the cloud or on this PC.",
+  versions: (n) => `${n} ${plural(n, "version", "versions")}`,
+  from: "From",
+  to: "To",
+  here: "This PC",
+  inCloud: "Cloud",
+  notAdded: "Not in the library",
+  keepNote: "What the target has now is kept first: in the cloud for a game in the library, on this PC for one outside it. Either can be undone.",
+  go: "Convert…",
+  recent: "Recent conversions",
+  recentHint: "Converting into a game outside the library keeps its saves before on this PC, so they can be put back. The last 20 are kept, for up to 30 days.",
+  keptFrom: (from) => `From ${from}`,
+  undo: "Undo",
+  undone: "Undone",
+  undoTitle: (name) => `Put the saves of ${name} back as they were?`,
+  undoText: "Progress made in this game since the conversion is replaced.",
+  undoDone: (name) => `The saves of ${name} are back as they were before the conversion`,
 };
 
 export const cloudFound: typeof Zh.cloudFound = {
@@ -351,7 +378,9 @@ export const migration: typeof Zh.migration = {
     cloud: (name) => `Before writing, the current saves of ${the(name)} are kept in the cloud; you can undo`,
     history: (name) => `Uploaded as the newest version of ${the(name)}; the ones before stay`,
     nothing: (name) => `${The(name)} has no saves now: written as they are`,
+    here: (name) => `Before writing, the current saves of ${the(name)} are kept on this PC; you can undo`,
   },
+  outsideHint: "Written into this version as it is: it isn't added to the library",
   xbox: "Written into the Xbox save containers (experimental)",
   xboxAfter: "Then go offline, start the game once and save",
   doneTake: "In use here now",
