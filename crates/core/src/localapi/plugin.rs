@@ -53,6 +53,10 @@ const TAKE_WAIT: Duration = Duration::from_secs(10);
 /// How long a plugin has to answer a request it took (it waits up to 5 s for
 /// Steam to show a change).
 const ANSWER_WAIT: Duration = Duration::from_secs(25);
+/// How long a plugin has to answer an artwork request it took: Steam takes
+/// an image at once, and Steam's files are written when it doesn't
+/// ([`crate::steamart`]), so the user isn't kept waiting long.
+const ART_ANSWER_WAIT: Duration = Duration::from_secs(8);
 
 /// What a plugin can do in Steam. Plugins before API 7 send only the first two.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -517,7 +521,7 @@ fn live_caps(account: impl Fn(Option<&str>) -> bool) -> Option<Caps> {
 /// Ask a plugin to do `want` with the game `appid` of `account`, and wait
 /// for its answer: what Steam says afterwards.
 pub fn ask(account: &str, appid: u32, want: Want) -> Result<AppReport> {
-    exchange(account, appid, want)?
+    exchange(account, appid, want, ANSWER_WAIT)?
         .ok_or_else(|| anyhow!(crate::tr!("Steam 插件没有说 Steam 现在的设置", "The Steam plugin didn't say what Steam's settings are now")))
 }
 
@@ -525,12 +529,18 @@ pub fn ask(account: &str, appid: u32, want: Want) -> Result<AppReport> {
 /// until it says it is done: an artwork request, answered without what
 /// Steam says about the game.
 pub fn ask_done(account: &str, appid: u32, want: Want) -> Result<()> {
-    exchange(account, appid, want).map(|_| ())
+    exchange(account, appid, want, ANSWER_WAIT).map(|_| ())
+}
+
+/// [`ask_done`] for artwork: a plugin that took it has [`ART_ANSWER_WAIT`]
+/// to answer.
+pub fn ask_art(account: &str, appid: u32, want: Want) -> Result<()> {
+    exchange(account, appid, want, ART_ANSWER_WAIT).map(|_| ())
 }
 
 /// Queue `want` for a plugin and wait for its answer, with what Steam says
 /// about the game afterwards when the plugin sent that.
-fn exchange(account: &str, appid: u32, want: Want) -> Result<Option<AppReport>> {
+fn exchange(account: &str, appid: u32, want: Want, answer_wait: Duration) -> Result<Option<AppReport>> {
     let s = shared();
     let mut hub = lock(&s.hub);
     hub.next += 1;
@@ -550,7 +560,7 @@ fn exchange(account: &str, appid: u32, want: Want) -> Result<Option<AppReport>> 
         }
         let now = Instant::now();
         let late = match hub.taken.get(&id) {
-            Some(t) => now.duration_since(t.at) > ANSWER_WAIT,
+            Some(t) => now.duration_since(t.at) > answer_wait,
             None => hub.waiting.iter().find(|a| a.id == id).is_none_or(|a| now.duration_since(a.queued) > TAKE_WAIT),
         };
         if late {

@@ -93,6 +93,39 @@ pub fn search(key: &str, term: &str) -> Result<Vec<SgdbGame>> {
     Ok(v["data"].as_array().map(|a| a.iter().filter_map(game_of).collect()).unwrap_or_default())
 }
 
+/// A name written in one piece, split into its words: "AlanWake2" →
+/// "Alan Wake 2", "Hollow_Knight" → "Hollow Knight". `None` when there is
+/// nothing to split (SteamGridDB's search wants the words apart).
+pub fn spaced(name: &str) -> Option<String> {
+    let mut out = String::new();
+    let mut prev: Option<char> = None;
+    for c in name.trim().chars() {
+        let c = if c == '_' || c == '.' { ' ' } else { c };
+        if let Some(p) = prev {
+            let boundary = (p.is_lowercase() && c.is_uppercase()) || (p.is_alphabetic() && c.is_ascii_digit()) || (p.is_ascii_digit() && c.is_alphabetic());
+            if boundary && !out.ends_with(' ') {
+                out.push(' ');
+            }
+        }
+        if !(c == ' ' && out.ends_with(' ')) {
+            out.push(c);
+        }
+        prev = Some(c);
+    }
+    let out = out.trim().to_string();
+    (!out.is_empty() && out != name.trim()).then_some(out)
+}
+
+/// [`search`]; when it finds nothing, again with the name's words apart
+/// ([`spaced`]): a game named after its folder or program ("AlanWake2").
+pub fn search_loose(key: &str, term: &str) -> Result<Vec<SgdbGame>> {
+    let found = search(key, term)?;
+    match spaced(term) {
+        Some(s) if found.is_empty() => search(key, &s),
+        _ => Ok(found),
+    }
+}
+
 /// The game with a Steam app id (`None`: SteamGridDB doesn't know it).
 pub fn game_by_steam(key: &str, appid: u32) -> Result<Option<SgdbGame>> {
     let v = get(key, &format!("/games/steam/{appid}"), &[])?;
@@ -161,4 +194,21 @@ pub fn download(url: &str) -> Result<PathBuf> {
     let dest = paths::staging_dir().join(format!("sgdb-{}.{ext}", ulid::Ulid::new()));
     std::fs::write(&dest, &buf)?;
     Ok(dest)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn splits_names_written_in_one_piece() {
+        assert_eq!(spaced("AlanWake2").as_deref(), Some("Alan Wake 2"));
+        assert_eq!(spaced("HollowKnightSilksong").as_deref(), Some("Hollow Knight Silksong"));
+        assert_eq!(spaced("Hollow_Knight").as_deref(), Some("Hollow Knight"));
+        assert_eq!(spaced("2064ReadOnlyMemories").as_deref(), Some("2064 Read Only Memories"));
+        // Nothing to split: capitals in a row stay together, words already apart stay.
+        assert_eq!(spaced("Alan Wake 2"), None);
+        assert_eq!(spaced("FTL"), None);
+        assert_eq!(spaced("火焰纹章"), None);
+    }
 }

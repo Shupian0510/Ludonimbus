@@ -88,7 +88,7 @@ impl Sources for Live {
                 return Ok(Some(g.id));
             }
         }
-        Ok(sgdb::search(key, name)?.first().map(|g| g.id))
+        Ok(sgdb::search_loose(key, name)?.first().map(|g| g.id))
     }
 
     fn sgdb_images(&self, game: u64, kind: &str) -> Result<Vec<SgdbImage>> {
@@ -146,6 +146,14 @@ pub struct Picked {
 /// app id (`appid`) when known, else by `name`. A kind nothing is found for
 /// is left out.
 pub fn pick(src: &dyn Sources, steam: Option<u32>, appid: Option<u32>, chosen: Option<u64>, name: &str, kinds: &[&str]) -> Vec<Picked> {
+    pick_named(src, steam, appid, chosen, &[name], kinds)
+}
+
+/// [`pick`], with the names the game is searched for on SteamGridDB, in
+/// turn until one is found: its own, then the title Ludusavi's database
+/// knows it by ("AlanWake2" → "Alan Wake II").
+pub fn pick_named(src: &dyn Sources, steam: Option<u32>, appid: Option<u32>, chosen: Option<u64>, names: &[&str], kinds: &[&str]) -> Vec<Picked> {
+    let name = names.first().copied().unwrap_or_default();
     let mut out = Vec::new();
     let mut game: Option<Option<u64>> = None;
     for kind in kinds {
@@ -170,10 +178,15 @@ pub fn pick(src: &dyn Sources, steam: Option<u32>, appid: Option<u32>, chosen: O
             if chosen.is_some() {
                 return chosen;
             }
-            src.sgdb_game(steam.or(appid), name).unwrap_or_else(|e| {
-                log(format!("{name}: not found on SteamGridDB: {e:#}"));
-                None
-            })
+            let mut tried = names.iter().filter(|n| !n.trim().is_empty());
+            let first = tried.next().copied().unwrap_or(name);
+            let look = |n: &str, id: Option<u32>| {
+                src.sgdb_game(id, n).unwrap_or_else(|e| {
+                    log(format!("{n}: not found on SteamGridDB: {e:#}"));
+                    None
+                })
+            };
+            look(first, steam.or(appid)).or_else(|| tried.find_map(|n| look(n, None)))
         });
         let Some(found) = found else { continue };
         let best = match src.sgdb_images(found, kind) {
@@ -204,6 +217,14 @@ fn appids(g: &GameEntry) -> (Option<u32>, Option<u32>) {
     let steam = g.store.as_ref().map(|s| s.appid).filter(|a| *a != 0);
     let appid = steam.or_else(|| savefind::hints::steam_appid(g.exe.as_deref(), spec::install_dir(g).as_deref()));
     (steam, appid)
+}
+
+/// The names a game is searched for on SteamGridDB: its own, then the
+/// title Ludusavi's database knows it by.
+fn names(g: &GameEntry) -> Vec<&str> {
+    let mut out = vec![g.name.as_str()];
+    out.extend(g.ludusavi_title.as_deref().filter(|t| *t != g.name));
+    out
 }
 
 /// The game on SteamGridDB the user took artwork from, when there is one.
@@ -243,7 +264,7 @@ pub fn fill(cfg: &AppConfig, g: &GameEntry, src: &dyn Sources, kinds: &[&str]) -
         return Vec::new();
     }
     let (steam, appid) = appids(g);
-    let picked = pick(src, steam, appid, chosen(g), &g.name, &kinds);
+    let picked = pick_named(src, steam, appid, chosen(g), &names(g), &kinds);
     store(cfg, &g.key, picked)
 }
 
@@ -259,7 +280,7 @@ pub fn reset(cfg: &AppConfig, g: &GameEntry, kind: &str, src: &dyn Sources, hand
     let outcome = steamart::restore(cfg, g, kind, hands)?;
     let decision = Choice { reset: true, steam: (!outcome.icon_waits).then(Utc::now), ..Choice::auto(&cfg.device.name, None) };
     let (steam, appid) = appids(g);
-    let picked = pick(src, steam, appid, chosen(g), &g.name, &[kind]).into_iter().next();
+    let picked = pick_named(src, steam, appid, chosen(g), &names(g), &[kind]).into_iter().next();
     let res = match &picked {
         Some(p) => localart::set_choice(&g.key, kind, &p.file, &Choice { source: Some(p.source.clone()), ..decision }).map(|_| ()),
         None => localart::set_none(&g.key, kind, &decision),
@@ -350,6 +371,8 @@ mod tests {
         cdn: Vec<&'static str>,
         sgdb: Option<BTreeMap<&'static str, Vec<(u64, i64)>>>,
         asked: RefCell<Vec<String>>,
+        /// The only names SteamGridDB knows (empty: any).
+        known: Vec<&'static str>,
     }
 
     impl Fake {
@@ -377,7 +400,7 @@ mod tests {
         }
         fn sgdb_game(&self, appid: Option<u32>, name: &str) -> Result<Option<u64>> {
             self.note(format!("sgdb game {appid:?} {name}"));
-            Ok(Some(7))
+            Ok((self.known.is_empty() || self.known.contains(&name)).then_some(7))
         }
         fn sgdb_images(&self, game: u64, kind: &str) -> Result<Vec<SgdbImage>> {
             self.note(format!("sgdb images {game} {kind}"));
@@ -457,6 +480,19 @@ mod tests {
         let none = Fake { dir: tmp.path().into(), ..Fake::default() };
         assert!(pick(&none, None, Some(504230), None, "Celeste", &AUTO_KINDS).is_empty());
         assert!(none.asked.borrow().is_empty());
+    }
+
+    /// A game named after its folder isn't found by that name: the title
+    /// Ludusavi's database knows it by is asked next.
+    #[test]
+    fn the_ludusavi_title_when_the_name_finds_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let sgdb = BTreeMap::from([("cover", vec![(3, 1)])]);
+        let src = Fake { dir: tmp.path().into(), sgdb: Some(sgdb), known: vec!["Alan Wake II"], ..Fake::default() };
+        let p = pick_named(&src, None, None, None, &["AlanWake2", "Alan Wake II"], &["cover"]);
+        assert_eq!(picked(&p), [("cover".into(), "https://cdn2.steamgriddb.com/cover/3.png".into())]);
+        let asked: Vec<String> = src.asked.borrow().iter().filter(|a| a.starts_with("sgdb game")).cloned().collect();
+        assert_eq!(asked, ["sgdb game None AlanWake2", "sgdb game None Alan Wake II"]);
     }
 
     /// The game on SteamGridDB the user took artwork from is the one asked,

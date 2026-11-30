@@ -203,6 +203,9 @@ export const games = {
   steamOffTitle: "Steam 里的快捷方式关着，在游戏的「设置」里可以打开",
   steamFix: "需要修复",
   steamFixTitle: "Steam 里的快捷方式要修一下，点开游戏的「设置」处理",
+  savesUnknown: "存档位置未知",
+  savesUnknownTitle: "还不知道这个游戏的存档在哪：点开它，在「设置」里找存档位置",
+  kinds: { platform: "游戏平台", emulator: "模拟器", other: "其他" } as Record<"platform" | "emulator" | "other", string>,
   emptyTitle: "还没有交给 Ludonimbus 的游戏",
   emptyText: "在「添加游戏」里选要管理存档的游戏：Steam、Xbox、Epic 等平台装的，模拟器里的，或者自己选的。",
 };
@@ -819,6 +822,8 @@ export const art = {
   restartHint: "装了 Ludonimbus 的 Steam 插件时马上显示（设置 → 在 Steam 中显示云存档状态）。",
   iconWaits: "Steam 开着时换不了快捷方式的图标",
   iconWaitsHint: "关掉 Steam 后再换一次，或者装上 Ludonimbus 的 Steam 插件。",
+  toSteamNow: "正在放进 Steam…",
+  steamFailed: (e: string) => `没能放进 Steam：${e}`,
 };
 
 export const addToSteam = {
@@ -866,7 +871,9 @@ export const saveFinder = {
   noFilesYet: "还没有存档",
   searchPlaceholder: "在 Ludusavi 数据库里按别的名字找",
   watch: "玩一下再找",
-  none: "没有找到可能的位置。可以玩一下再找，或者自己选择文件夹。",
+  none: "没有找到这个游戏的存档位置",
+  noneHint:
+    "可以这样找：点「玩一下再找」，进游戏存一次档再退出，Ludonimbus 列出这段时间写入的文件夹；或者自己选择存档文件夹；或者在 PCGamingWiki 查；也可以在下面用别的名字（比如英文名）搜 Ludusavi 数据库。",
   searched: "搜索结果",
   chosen: "自己选的",
   pcgw: "在 PCGamingWiki 查存档位置",
@@ -1231,8 +1238,9 @@ export const game = {
 };
 
 export const addGame = {
-  tabPlatforms: "游戏平台",
-  tabScan: "扫描文件夹",
+  tabPlatforms: "平台游戏",
+  tabEmulators: "模拟器游戏",
+  tabOthers: "其他游戏",
   platformsIntro: "Steam、Xbox、Epic、GOG、EA、Ubisoft、Rockstar、Amazon、Battle.net 在本机装的游戏：勾选要交给 Ludonimbus 管理存档的，或者一次全部添加；添加时可以选 Steam 游戏备份还是同步、要不要同时加入 Steam。添加的游戏出现在「游戏」页。没找到的平台可以自动扫描，或者手动选它装游戏的文件夹。",
   platformMissing: (name: string) => `没找到 ${name}`,
   platformMissingHint: "可能没有装，也可能装在 Ludonimbus 认不出的地方，比如重装系统后留在别的盘上的游戏文件夹。「自动扫描」会看每个盘上它常用的文件夹；也可以手动选它装游戏的文件夹。",
@@ -1267,8 +1275,14 @@ export const addGame = {
   findingSaves: "正在找存档…",
   noMatch: "没有符合的游戏",
   notInstalled: "没装",
-  toPlatforms: "平台装的游戏在「游戏平台」里",
-  tabManual: "手动添加",
+  toPlatforms: "平台装的游戏在「平台游戏」里",
+  toEmulators: (n: number) => `模拟器里 ${n} 个游戏有存档，在「模拟器游戏」里`,
+  emulatorsIntro:
+    "Switch、Wii U、GameCube、PS2 等模拟器里的游戏：先选模拟器，再勾选有存档的游戏，一个游戏一个条目，可以单独恢复、跨平台。给游戏配上游戏文件（.nsp、.iso…）以后，能从 Ludonimbus 或 Steam 启动，从 Steam 启动时自动同步。",
+  othersIntro:
+    "不是游戏平台装的、也不在模拟器里的游戏：重编译 / 移植游戏、独立的 PC 游戏、Ludusavi 在本机找到存档的游戏。也可以自己选游戏程序或游戏文件夹、只添加存档，或者扫描放游戏的文件夹。",
+  handHint:
+    "选游戏程序（.exe）或模拟器的游戏文件（.nsp、.iso…），或者选游戏所在的文件夹：Ludonimbus 认出游戏以后帮你找存档。没有程序时选「只有存档」。放游戏的文件夹可以整个扫描。",
   back: "← 返回",
   added: (name: string) => `已添加「${name}」`,
   source: {
@@ -1313,7 +1327,6 @@ export const addGame = {
   steamCloudFolder: "存档都在 Steam 云的文件夹里",
   pickSaves: "找存档位置…",
   view: "查看",
-  scanIntro: "不是游戏平台装的游戏：Steam 里的非 Steam 游戏、模拟器和里面的游戏、重编译游戏，以及 Ludusavi 在本机找到存档的游戏。放在别处的游戏可以扫描文件夹。",
   scanFolder: "扫描文件夹…",
   notInSteamOne: (name: string) => `「${name}」还不在 Steam 里。`,
   notInSteamMany: (n: number) => `刚添加的 ${n} 个游戏还不在 Steam 里。`,
@@ -1321,7 +1334,7 @@ export const addGame = {
   scanning: "正在用 Ludusavi 查找本机所有游戏的存档，大约需要半分钟…",
   scanFailed: (e: string) => `Ludusavi 扫描失败：${e}`,
   noneTitle: "没有找到游戏",
-  noneText: "可以扫描放游戏的文件夹，或者用「手动添加」。",
+  noneText: "可以用上面的按钮选游戏程序或游戏文件夹，或者扫描放游戏的文件夹。",
   filter: "筛选游戏名",
   groupReady: (n: number) => `可以直接添加（${n}）`,
   selectNone: "全不选",
@@ -1339,16 +1352,9 @@ export const addGame = {
   selected: (n: number) => `已选 ${n} 个游戏`,
   adding: "正在添加…",
   addToLudonimbus: "添加到存档库",
-  manualIntro:
-    "先选择游戏程序或游戏文件夹，再找存档位置：Ludonimbus 按游戏的引擎、Steam 和 Ludusavi 数据库给出建议，由你确认。程序也用来判断游戏是否在运行，以后能一键加入 Steam。模拟器请选择模拟器程序，会自动套用内置规则。",
   pickGameFolder: "选择游戏文件夹…",
   recognizedAs: (label: string) => `识别为 ${label}，会使用内置的存档规则，不用自己找存档。`,
-  choicePc: "PC 游戏",
-  choicePcText: "选择游戏程序或文件夹",
-  choiceEmu: "模拟器游戏",
-  choiceEmuText: "Switch、Wii U、GameCube、PS2…，按游戏添加",
-  choiceSaves: "只有存档",
-  choiceSavesText: "没有游戏程序，直接找存档",
+  choiceSaves: "只有存档…",
   pickProgramOrFile: "选择程序或游戏文件…",
   pickProgramHint: "游戏程序（.exe），或者模拟器的游戏文件（.nsp、.xci、.wua、.rpx、.iso、.rvz…）：会认出是哪个模拟器、哪个游戏。",
   emuNotice: (name: string) => `这是 ${name}：在下面勾选要添加的游戏`,
@@ -1370,6 +1376,30 @@ export const addGame = {
   notEmulator: "这不是 Ludonimbus 认识的模拟器",
   groupAddedShort: "已添加",
   addN: (n: number) => (n > 0 ? `添加 ${n} 个` : "添加"),
+  libraryDir: "它装游戏的文件夹（从它自己的记录和设置里读到）",
+  emuAlsoSteamHint: "有游戏文件的游戏加完以后接着加入 Steam：从 Steam 启动时自动同步存档。",
+  /** 添加了一个游戏之后：还要设置的几件事（NewGameSetup.tsx）。 */
+  setup: {
+    added: "已添加",
+    saves: "存档",
+    byRule: (name: string) => `内置规则：${name}`,
+    byLudusavi: (title: string) => `Ludusavi 数据库：${title}`,
+    byYou: "你选的存档位置",
+    noSavesYet: "本机还没有存档，玩过以后就有",
+    savesUnknown: "还不知道存档在哪",
+    savesUnknownHint: "打开游戏后在「设置」里找存档位置：Ludonimbus 会按游戏引擎、Steam 和 Ludusavi 数据库给出建议，也可以玩一下再找。",
+    steamOwn: "Steam 自己的游戏：在「游戏」页选不备份、备份或同步",
+    inSteam: "已经加入 Steam：从 Steam 启动时自动同步",
+    steamWhy: "加入 Steam 以后，从 Steam 启动时自动同步存档",
+    noProgram: "没有游戏程序，加不进 Steam",
+    cover: "封面",
+    coverDone: "已经配好",
+    coverLooking: "还没有，会在后台自动找",
+    coverChange: "更换…",
+    coverPick: "选择…",
+    more: "继续添加",
+    done: "完成",
+  },
 };
 
 export const onboarding = {

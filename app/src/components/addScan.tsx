@@ -250,8 +250,8 @@ export function useScan(onChanged: (keys: string[]) => void | Promise<void>, ove
 
 export type Scan = ReturnType<typeof useScan>;
 
-/** The page a tab opened over its list: finding a game's saves, or adding games to Steam. */
-export function ScanAside({ scan }: { scan: Scan }) {
+/** The page a tab opened over its list: finding a game's saves, or adding games to Steam. `onAdded`: the game the save finder added. */
+export function ScanAside({ scan, onAdded }: { scan: Scan; onAdded?: (key: string) => void }) {
   const ui = useUi();
   const t = useT();
   const { finder, toSteam } = scan;
@@ -285,6 +285,7 @@ export function ScanAside({ scan }: { scan: Scan }) {
         ui.toast(msg().addGame.added(c.name));
         scan.remember([{ f: finder, key, name: c.name }]);
         scan.setFinder(null);
+        onAdded?.(key);
       }}
     />
   );

@@ -129,23 +129,52 @@ pub trait ArtHands {
 
 /// Through the Steam plugin connected to this process, when one is and can
 /// ([`plugin::connected_caps`]); Steam's files otherwise.
+///
+/// A plugin that didn't set artwork (it took the request and never
+/// answered, or said it couldn't) isn't asked again for a while
+/// ([`PLUGIN_ART_REST`]): every request waited for it before Steam's files
+/// were written, so picking images one after another felt stuck.
 pub struct Live;
+
+/// How long artwork goes into Steam's files after a plugin failed to set it.
+const PLUGIN_ART_REST: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+/// When a plugin last failed to set artwork.
+static PLUGIN_ART_FAILED: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+/// The plugins may be asked for artwork now (none failed lately).
+fn plugin_art_rested() -> bool {
+    PLUGIN_ART_FAILED.lock().map(|f| f.is_none_or(|t| t.elapsed() > PLUGIN_ART_REST)).unwrap_or(true)
+}
+
+/// Remember how a plugin's artwork request went.
+fn plugin_art_went(res: Result<()>) -> Result<()> {
+    if let Ok(mut f) = PLUGIN_ART_FAILED.lock() {
+        *f = res.is_err().then(std::time::Instant::now);
+    }
+    res
+}
 
 impl ArtHands for Live {
     fn caps(&self, account: &str) -> Caps {
-        plugin::connected_caps(account).unwrap_or_default()
+        let caps = plugin::connected_caps(account).unwrap_or_default();
+        if plugin_art_rested() {
+            caps
+        } else {
+            Caps { artwork: false, shortcut_icon: false, ..caps }
+        }
     }
 
     fn set_art(&self, account: &str, appid: u32, asset: u32, image: &Path) -> Result<()> {
-        plugin::ask_done(account, appid, Want::Artwork { asset, image: image.to_path_buf() })
+        plugin_art_went(plugin::ask_art(account, appid, Want::Artwork { asset, image: image.to_path_buf() }))
     }
 
     fn clear_art(&self, account: &str, appid: u32, asset: u32) -> Result<()> {
-        plugin::ask_done(account, appid, Want::ClearArtwork { asset })
+        plugin_art_went(plugin::ask_art(account, appid, Want::ClearArtwork { asset }))
     }
 
     fn set_icon(&self, account: &str, appid: u32, icon: &str) -> Result<()> {
-        plugin::ask_done(account, appid, Want::ShortcutIcon(icon.to_string()))
+        plugin_art_went(plugin::ask_art(account, appid, Want::ShortcutIcon(icon.to_string())))
     }
 }
 

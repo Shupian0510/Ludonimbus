@@ -184,6 +184,14 @@ fn main() {
             });
             let handle = app.handle().clone();
             std::thread::spawn(move || steam_plugin::refresh_installed(&handle));
+            // Which platform installed the games added by hand (an Epic game
+            // picked by its folder): the Games page shows its logo.
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                if library::learn_platforms() {
+                    let _ = handle.emit("library-changed", ());
+                }
+            });
             std::thread::spawn(|| {
                 let Ok(cfg) = config::load() else { return };
                 // Start OpenList early when the cloud is Quark, so the first sync doesn't wait for it.

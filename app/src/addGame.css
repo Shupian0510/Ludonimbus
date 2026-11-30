@@ -396,8 +396,135 @@
   margin-left: auto;
 }
 
+/* 其他游戏: adding by hand (a program or game file, a folder, saves alone, a
+   folder to scan), one row above the list; links to the other two tabs. */
+.ag-hand {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.ag-elsewhere {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+.ag-elsewhere .link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* A game just added (NewGameSetup.tsx): its cover and name, then one row per
+   thing left to set (saves, Steam, cover) and the way out. */
+.ngs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  animation: ag-in var(--dur-3) var(--ease-out);
+}
+.ngs-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+}
+.ngs-cover.sync-thumb {
+  width: 54px;
+  height: 72px;
+  border-radius: var(--radius-sm);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.32);
+}
+.ngs-head-text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+}
+.ngs-head-text > b {
+  font-size: var(--fs-big);
+  line-height: 1.2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+.ngs-added {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--ok-text);
+  font-size: var(--fs-small);
+}
+.ngs-steps {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-1);
+  overflow: hidden;
+}
+.ngs-step {
+  display: grid;
+  grid-template-columns: 24px 92px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: 56px;
+  padding: 8px var(--sp-4);
+  border-top: 1px solid var(--line-subtle);
+}
+.ngs-step:first-child {
+  border-top: 0;
+}
+.ngs-step.todo {
+  background: rgba(56, 189, 248, 0.04);
+}
+.ngs-state {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  color: var(--muted);
+  border: 1px solid var(--line);
+}
+.ngs-state.ok {
+  color: var(--ok-text);
+  border-color: transparent;
+  background: var(--ok-soft);
+}
+.ngs-state.todo {
+  color: var(--info-text);
+  border-color: transparent;
+  background: var(--info-soft);
+}
+.ngs-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-2);
+  font-size: var(--fs-small);
+}
+.ngs-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+}
+.ngs-action {
+  display: flex;
+  justify-content: flex-end;
+}
+.ngs-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .ag-pane {
+  .ag-pane,
+  .ngs {
     animation: none;
   }
   .ag-chip,

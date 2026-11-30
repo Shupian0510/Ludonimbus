@@ -41,7 +41,7 @@ $all = @(
     "settings-cloud-webdav", "settings-cloud-s3", "settings-cloud-quark", "settings-language", "settings-sgdb",
     "settings-steam", "settings-steam-plugin", "settings-achievements", "settings-speed",
     # Add game
-    "add-game-platforms", "add-game-scan", "add-game-scan-folder", "add-game-manual", "save-finder", "add-to-steam",
+    "add-game-platforms", "add-game-setup", "add-game-scan", "add-game-scan-folder", "add-game-manual", "save-finder", "add-to-steam",
     "add-game-emulator", "add-game-emulator-games", "add-game-file",
     # First-run guide
     # First device: a game from the scan, its saves, its first backup; a device joining a cloud: its games, taking them

@@ -75,18 +75,114 @@ pub fn search(query: &str) -> Result<Vec<String>> {
     Ok(titles)
 }
 
-/// Exact Ludusavi titles for several names in one call (`None` when a name
-/// is not in the database). Matching ignores case and punctuation.
+/// Ludusavi titles for several names in one call (`None` when a name is not
+/// in the database). Ludusavi's own matching ignores case and punctuation
+/// but not spaces; a name it doesn't know is then looked up by its letters
+/// and digits alone ([`title_key`]: "AlanWake2", the folder an Epic game is
+/// in, is "Alan Wake II"), aliases included.
 pub fn find_titles(names: &[String]) -> Result<Vec<Option<String>>> {
     if names.is_empty() {
         return Ok(Vec::new());
     }
-    let exe = exe_path().ok_or_else(|| anyhow!(crate::tr!("没有找到 ludusavi.exe", "ludusavi.exe not found")))?;
-    let requests: Vec<Value> = names.iter().map(|n| json!({ "findTitle": { "names": [n], "normalized": true } })).collect();
-    let mut cmd = command(&exe);
-    cmd.arg("api").arg(json!({ "requests": requests }).to_string());
-    let v = run_json(cmd)?;
-    Ok((0..names.len()).map(|i| v["responses"][i]["findTitle"]["titles"][0].as_str().map(str::to_string)).collect())
+    let exact = (|| -> Result<Vec<Option<String>>> {
+        let exe = exe_path().ok_or_else(|| anyhow!(crate::tr!("没有找到 ludusavi.exe", "ludusavi.exe not found")))?;
+        let requests: Vec<Value> = names.iter().map(|n| json!({ "findTitle": { "names": [n], "normalized": true } })).collect();
+        let mut cmd = command(&exe);
+        cmd.arg("api").arg(json!({ "requests": requests }).to_string());
+        let v = run_json(cmd)?;
+        Ok((0..names.len()).map(|i| v["responses"][i]["findTitle"]["titles"][0].as_str().map(str::to_string)).collect())
+    })();
+    let index = title_index();
+    let loose = |n: &str| index.get(&title_key(n)).cloned();
+    match exact {
+        Ok(found) => Ok(found.into_iter().zip(names).map(|(t, n)| t.or_else(|| loose(n))).collect()),
+        Err(_) if !index.is_empty() => Ok(names.iter().map(|n| loose(n)).collect()),
+        Err(e) => Err(e),
+    }
+}
+
+/// A name reduced for finding its title: its letters and digits (any
+/// script), lowercase, with the Roman numerals II–XVI written in capitals
+/// as numbers. "Alan Wake II", "Alan Wake 2" and "AlanWake2" are all
+/// `alanwake2`.
+pub fn title_key(name: &str) -> String {
+    const ROMAN: [(&str, &str); 14] = [
+        ("II", "2"),
+        ("III", "3"),
+        ("IV", "4"),
+        ("V", "5"),
+        ("VI", "6"),
+        ("VII", "7"),
+        ("VIII", "8"),
+        ("IX", "9"),
+        ("XI", "11"),
+        ("XII", "12"),
+        ("XIII", "13"),
+        ("XIV", "14"),
+        ("XV", "15"),
+        ("XVI", "16"),
+    ];
+    name.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(|w| ROMAN.iter().find(|(r, _)| *r == w).map(|(_, n)| n.to_string()).unwrap_or_else(|| w.to_string()))
+        .flat_map(|w| w.chars().flat_map(char::to_lowercase).collect::<Vec<_>>())
+        .collect()
+}
+
+/// Every title of the manifest Ludusavi downloaded, by [`title_key`]: its
+/// games under their own names and their aliases (an alias stands for the
+/// game it names). Read once, again when the manifest changes.
+fn title_index() -> std::sync::Arc<HashMap<String, String>> {
+    use std::sync::{Arc, Mutex};
+    static CACHE: Mutex<Option<(Option<std::time::SystemTime>, Arc<HashMap<String, String>>)>> = Mutex::new(None);
+    let file = paths::ludusavi_config_dir().join("manifest.yaml");
+    let stamp = std::fs::metadata(&file).and_then(|m| m.modified()).ok();
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((s, idx)) = cache.as_ref() {
+        if *s == stamp {
+            return idx.clone();
+        }
+    }
+    let idx = Arc::new(parse_title_index(&std::fs::read_to_string(&file).unwrap_or_default()));
+    *cache = Some((stamp, idx.clone()));
+    idx
+}
+
+/// [`title_index`] over the manifest's text: its top-level keys, and the
+/// `alias:` lines right under them.
+pub fn parse_title_index(text: &str) -> HashMap<String, String> {
+    let mut titles: Vec<String> = Vec::new();
+    let mut aliases: Vec<(String, String)> = Vec::new();
+    let mut current: Option<String> = None;
+    for line in text.lines() {
+        if line.is_empty() || line.starts_with('#') || line.starts_with("---") {
+            continue;
+        }
+        if !line.starts_with(' ') {
+            current = line.trim_end().strip_suffix(':').map(|k| unquote_key(k.trim())).filter(|k| !k.is_empty());
+            if let Some(t) = &current {
+                titles.push(t.clone());
+            }
+            continue;
+        }
+        if let (Some(t), Some(target)) = (&current, line.strip_prefix("  alias:")) {
+            let target = unquote_key(target.trim());
+            if !target.is_empty() {
+                aliases.push((t.clone(), target));
+            }
+        }
+    }
+    let alias_of: HashMap<&str, &str> = aliases.iter().map(|(a, t)| (a.as_str(), t.as_str())).collect();
+    let mut out: HashMap<String, String> = HashMap::new();
+    // A game's own name wins over another game's alias with the same key.
+    for t in titles.iter().filter(|t| !alias_of.contains_key(t.as_str())) {
+        out.entry(title_key(t)).or_insert_with(|| t.clone());
+    }
+    for (alias, target) in &aliases {
+        out.entry(title_key(alias)).or_insert_with(|| target.clone());
+    }
+    out.retain(|k, _| !k.is_empty());
+    out
 }
 
 /// A game with saves on this PC, from a full scan.
@@ -859,6 +955,47 @@ pub fn saves_stamp(manifest: &str, title: &str, places: &Places) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_titles_by_their_letters_and_digits() {
+        assert_eq!(title_key("Alan Wake II"), "alanwake2");
+        assert_eq!(title_key("AlanWake2"), "alanwake2");
+        assert_eq!(title_key("Final Fantasy VII Remake"), "finalfantasy7remake");
+        // Lowercase words aren't numerals; neither is "I" or "X".
+        assert_eq!(title_key("vi"), "vi");
+        assert_eq!(title_key("Mega Man X"), "megamanx");
+        assert_eq!(title_key("火焰纹章：万缕千丝"), "火焰纹章万缕千丝");
+
+        let text = r#"# comment
+---
+Alan Wake 2:
+  alias: Alan Wake II
+Alan Wake II:
+  cloud:
+    epic: true
+  files:
+    "<winLocalAppData>/Remedy/AlanWake2/<storeUserId>":
+      tags:
+        - save
+"Alan Wake's American Nightmare":
+  files: {}
+Hades II:
+  installDir:
+    Hades II: {}
+"Hades 2":
+  alias: "Hades II"
+"#;
+        let idx = parse_title_index(text);
+        let find = |n: &str| idx.get(&title_key(n)).map(String::as_str);
+        assert_eq!(find("AlanWake2"), Some("Alan Wake II"));
+        assert_eq!(find("Alan Wake 2"), Some("Alan Wake II"));
+        assert_eq!(find("alan wake ii"), None, "lowercase ii is a word, not a numeral");
+        assert_eq!(find("Alan Wakes American Nightmare"), Some("Alan Wake's American Nightmare"));
+        assert_eq!(find("Hades2"), Some("Hades II"));
+        assert_eq!(find("Hades"), None);
+        // Nested keys (a file path, `cloud:`) aren't titles.
+        assert_eq!(find("cloud"), None);
+    }
 
     #[test]
     fn finds_titles_by_steam_id() {

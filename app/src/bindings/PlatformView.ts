@@ -13,4 +13,10 @@ client: string | null,
 /**
  * Folders chosen for it ([`config::AppConfig::platform_dirs`]).
  */
-dirs: Array<string>, };
+dirs: Array<string>, 
+/**
+ * Folders its own records and settings install games to (Epic's
+ * default folder and the folders of the games it installed, the Xbox
+ * app's `XboxGames`…): found by themselves, nothing to choose.
+ */
+libraries: Array<string>, };

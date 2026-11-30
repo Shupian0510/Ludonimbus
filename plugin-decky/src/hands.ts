@@ -183,6 +183,27 @@ const signature = (d: Details) => JSON.stringify(reportOf(d));
 
 const randomId = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
 
+/**
+ * Wait for `p` at most `ms`: a promise Steam never settles (setting artwork
+ * of some shortcuts) must not stall the poll loop, and the app hears which
+ * step it was.
+ */
+function within<T>(p: Promise<T> | T, ms: number, what: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = window.setTimeout(() => reject(new Error(`${what}: no answer in ${ms / 1000} s`)), ms);
+    Promise.resolve(p).then(
+      (v) => {
+        window.clearTimeout(timer);
+        resolve(v);
+      },
+      (e) => {
+        window.clearTimeout(timer);
+        reject(e);
+      },
+    );
+  });
+}
+
 export class SteamHands {
   private readonly session = randomId();
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -300,12 +321,12 @@ export class SteamHands {
     try {
       const apps = steamApps();
       if (ask.kind === "artwork") {
-        const r = await this.call("GET", `/v1/steam/plugin/art/${ask.id}?${query({ session: this.session })}`);
+        const r = await within(this.call("GET", `/v1/steam/plugin/art/${ask.id}?${query({ session: this.session })}`), 4000, "image");
         if (!r.ok) throw new Error(`no image (${String(r.body?.error ?? r.status)})`);
-        const img = await forSteam(String(r.body?.data ?? ""), String(r.body?.mime ?? ""));
-        await apps.SetCustomArtworkForApp(appid, img.data, img.ext, Number(ask.asset));
+        const img = await within(forSteam(String(r.body?.data ?? ""), String(r.body?.mime ?? "")), 3000, "image conversion");
+        await within(apps.SetCustomArtworkForApp(appid, img.data, img.ext, Number(ask.asset)), 5000, "SetCustomArtworkForApp");
       } else if (ask.kind === "clearArtwork") {
-        await apps.ClearCustomArtworkForApp(appid, Number(ask.asset));
+        await within(apps.ClearCustomArtworkForApp(appid, Number(ask.asset)), 5000, "ClearCustomArtworkForApp");
       } else {
         apps.SetShortcutIcon(appid, ask.path ?? "");
       }
