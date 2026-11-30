@@ -97,6 +97,8 @@ pub struct GameView {
     /// The game platform that installed it on this device (`steam`, `xbox`,
     /// `epic`…), when it is known: the Games page's categories.
     installed_by: Option<String>,
+    /// What its saves are: which versions can take them (「存档转换」).
+    format: savelib::SaveFormat,
     /// The collection's shelves its card is on (`finished`, `archived`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<_>", optional)]
@@ -214,6 +216,7 @@ fn game_view(
         xbox_containers: ludonimbus_core::bind::has_wgs(&g.bind),
         store: g.store.as_ref().map(|s| StoreView { appid: s.appid, mode: steamcloud::state(g), wrapper: s.wrapper }),
         installed_by: installed_by(g),
+        format: savelib::format_of(g),
         auto_pull: auto_pull(g),
         last_played,
         // Set over the game's versions once they are all known (`mark_current`).
@@ -282,6 +285,9 @@ pub struct CloudOnlyView {
     /// The game platform its saves were made on (`steam`, `epic`, `gog`,
     /// `xbox`), when its save lines say: as [`GameView`]'s.
     installed_by: Option<String>,
+    /// What its saves are (as [`GameView`]'s): a version on this PC of the
+    /// same kind has them already, nothing to convert.
+    format: savelib::SaveFormat,
     /// Artwork downloaded from the cloud (see `artsync`).
     art: ArtView,
     /// The game's playtime, from this PC's copy of the other devices'.
@@ -341,6 +347,7 @@ pub(crate) fn cloud_only_views(
                 saves: c.saves.clone(),
                 source,
                 installed_by: store,
+                format: savelib::cloud_format(cfg, cached, c),
                 art: ArtView { cover: pick("cover"), wide: pick("wide"), hero: pick("hero"), logo: pick("logo"), icon: pick("icon") },
                 playtime: playtimes.of(&c.key),
                 family: families.get(&c.key).cloned().unwrap_or_else(|| c.key.clone()),

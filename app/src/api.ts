@@ -123,6 +123,7 @@ export type {
   PromptSide,
   SaveBind,
   SaveCandidate,
+  SaveFormat,
   SaveLine,
   SaveSource,
   SaveSources,

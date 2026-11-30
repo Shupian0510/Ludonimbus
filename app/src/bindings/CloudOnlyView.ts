@@ -3,6 +3,7 @@ import type { ArtView } from "./ArtView";
 import type { GameSource } from "./GameSource";
 import type { LastPlayed } from "./LastPlayed";
 import type { PlaytimeSummary } from "./PlaytimeSummary";
+import type { SaveFormat } from "./SaveFormat";
 
 /**
  * A game the cloud has but this PC doesn't: shown grey in the library.
@@ -13,6 +14,11 @@ export type CloudOnlyView = { key: string, name: string, adapter: string | null,
  * `xbox`), when its save lines say: as [`GameView`]'s.
  */
 installedBy: string | null, 
+/**
+ * What its saves are (as [`GameView`]'s): a version on this PC of the
+ * same kind has them already, nothing to convert.
+ */
+format: SaveFormat, 
 /**
  * Artwork downloaded from the cloud (see `artsync`).
  */

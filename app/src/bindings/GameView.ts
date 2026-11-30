@@ -7,6 +7,7 @@ import type { Health } from "./Health";
 import type { LastPlayed } from "./LastPlayed";
 import type { PlaytimeSummary } from "./PlaytimeSummary";
 import type { ReplacedView } from "./ReplacedView";
+import type { SaveFormat } from "./SaveFormat";
 import type { StatusReport } from "./StatusReport";
 import type { SteamView } from "./SteamView";
 import type { StoreView } from "./StoreView";
@@ -69,6 +70,10 @@ store: StoreView | null,
  * `epic`…), when it is known: the Games page's categories.
  */
 installedBy: string | null, 
+/**
+ * What its saves are: which versions can take them (「存档转换」).
+ */
+format: SaveFormat, 
 /**
  * The collection's shelves its card is on (`finished`, `archived`).
  */

@@ -75,7 +75,8 @@ export async function addInstall(i: OtherInstall, ui: ReturnType<typeof useUi>, 
 export function variantLabel(m: Member): string {
   const s = m.source;
   if (s.label) return s.label;
-  if (s.kind === "emulator" && s.name) return s.name;
+  // An emulator's name; the console's own saves say which console (Switch).
+  if ((s.kind === "emulator" || s.kind === "console") && s.name) return s.name;
   if (m.game?.store && s.kind !== "emulator" && s.kind !== "recomp") return "Steam";
   if (s.kind === "pc" && m.game?.steam) return "Steam";
   if (s.kind === "recomp") return m.game?.platform ?? m.cloud?.platform ?? msg().source.kinds.recomp;
