@@ -6,13 +6,13 @@ Ludonimbus records how long each PC plays each game, and the cloud adds it up ov
 
 - **Started from Steam** (with [Steam auto-sync](../steam/auto-sync.md) on): from game start to exit. Syncing saves before launch and after exit doesn't count.
 - **Started directly, without Steam**: recorded too while Ludonimbus is in the tray, from when it sees the game running until it exits.
-- **Time played before**: the first time, the play time Steam already recorded on this PC is imported once. After that Ludonimbus's own record counts, so nothing is counted twice.
+- **What platforms and emulators count themselves**: the time Steam, Ryujinx, Cemu and the yuzu-family emulators such as Eden counted (also before Ludonimbus) is included, and every hour counts once.
 - Starts shorter than 10 seconds (a failed launch, say) don't count.
 
 ## Where you see it
 
 - **Game library**: below each cover in the grid, and in the "Playtime" column of the list.
-- **Game page**: "played …" at the top; hover for how long each PC played, and how much of it was imported from Steam.
+- **Game page**: "played …" at the top; hover for the time by source (Steam, Ryujinx, Eden…) and by PC.
 - **Steam game page**: with the [Steam plugin](../steam/status-in-steam.md), Steam's own "Play time" shows the total over all PCs, and so do the hover in Steam's library and its sorting by play time.
 
 ::: info Only Steam's display changes

@@ -14,6 +14,11 @@
 //! - **Cemu**: Cemu 2 counts whole minutes in `PlayStats.dat` in the MLC
 //!   (`usr/save/system/pdm/80000001/`) and adds the seconds Cemu 1 kept in
 //!   `settings.xml` (`<GameCache>`, `time_played`); both are read the same way.
+//! - **The yuzu family** (Eden, Citron, Sudachi, Suyu, yuzu): `play_time/` in
+//!   the emulator's user folder, 16-byte records of program id and seconds
+//!   (little-endian). Eden keeps one `playtime.bin` for every profile; yuzu
+//!   kept a file per profile, added up here since they all played on this
+//!   device.
 //!
 //! Which count stands for an install, and how counts of several devices are
 //! put together, is [`crate::playtime`]'s business.
@@ -24,7 +29,7 @@ use crate::playtime::Via;
 use crate::{spec, steam, vdf};
 use chrono::{DateTime, NaiveDate, TimeZone, Utc};
 use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// The source of Steam's counts.
 pub const STEAM: &str = "steam";
@@ -32,7 +37,7 @@ pub const STEAM: &str = "steam";
 /// One count as read on this device.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Reading {
-    /// Who counts: [`STEAM`], or the emulator rule (`ryujinx`, `cemu`).
+    /// Who counts: [`STEAM`], or the emulator rule (`ryujinx`, `cemu`, `eden`…).
     pub source: String,
     /// The account a count is kept for on every device (Steam's account
     /// folder); empty for a count this device keeps for itself.
@@ -88,6 +93,7 @@ pub fn read(cfg: &AppConfig, game: &GameEntry, cache: &mut Cache) -> Vec<Reading
         let r = match a.key.as_str() {
             "ryujinx" => ryujinx(game, &roots),
             "cemu" => cemu(game, &roots),
+            _ if a.game_id.as_deref() == Some("switch") => yuzu(game, a, &roots),
             _ => None,
         };
         out.extend(r);
@@ -209,6 +215,44 @@ fn timespan(s: &str) -> Option<u64> {
     let m: u64 = m.parse().ok()?;
     let sec: u64 = sec.split('.').next()?.parse().ok()?;
     Some(((d * 24 + h) * 60 + m) * 60 + sec)
+}
+
+// ---------------------------------------------------------------------------
+// The yuzu family
+
+fn yuzu(game: &GameEntry, a: &Adapter, roots: &BTreeMap<String, PathBuf>) -> Option<Reading> {
+    let title = crate::games::switch_title(&game.saves)?;
+    let secs = yuzu_play_time(&roots.get("user")?.join("play_time"), title)?;
+    Some(Reading { source: a.key.clone(), account: String::new(), title: format!("{title:016x}"), secs, last_played: None, only: None })
+}
+
+/// Seconds counted for `title` in the emulator's `play_time` folder: Eden's
+/// `playtime.bin`, or (yuzu) every profile's `<profile>.bin` added up.
+/// `None` when no file has the game.
+fn yuzu_play_time(dir: &Path, title: u64) -> Option<u64> {
+    let one = dir.join("playtime.bin");
+    let files: Vec<PathBuf> = if one.is_file() {
+        vec![one]
+    } else {
+        let mut v: Vec<PathBuf> = std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("bin")) && p.is_file())
+            .collect();
+        v.sort();
+        v
+    };
+    files.iter().filter_map(|f| std::fs::read(f).ok()).filter_map(|b| yuzu_play_records(&b, title)).reduce(|a, b| a + b)
+}
+
+/// The seconds of `title` in one `play_time` file: records of program id and
+/// seconds, each a little-endian u64, no header.
+fn yuzu_play_records(bytes: &[u8], title: u64) -> Option<u64> {
+    let (records, _) = bytes.as_chunks::<16>();
+    let half = |r: &[u8; 16], at: usize| u64::from_le_bytes(r[at..at + 8].try_into().unwrap_or([0; 8]));
+    records.iter().filter(|r| half(r, 0) == title).map(|r| half(r, 8)).max()
 }
 
 // ---------------------------------------------------------------------------
@@ -433,6 +477,55 @@ mod tests {
     }
 
     #[test]
+    fn yuzu_play_time_files() {
+        const STARDEW: u64 = 0x0100_E650_02BB_8000;
+        // The start of a real Eden `playtime.bin`: Stardew Valley, 52 seconds.
+        let real = [0x00, 0x80, 0xbb, 0x02, 0x50, 0xe6, 0x00, 0x01, 0x34, 0, 0, 0, 0, 0, 0, 0];
+        assert_eq!(yuzu_play_records(&real, STARDEW), Some(52));
+        assert_eq!(yuzu_play_records(&real, 1), None);
+        let record = |title: u64, secs: u64| [title.to_le_bytes(), secs.to_le_bytes()].concat();
+        let two = [record(1, 5), record(STARDEW, 3600)].concat();
+        assert_eq!(yuzu_play_records(&two, STARDEW), Some(3600));
+        // A cut-off record at the end is left out.
+        assert_eq!(yuzu_play_records(&two[..24], STARDEW), None);
+
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("play_time");
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(yuzu_play_time(&dir, STARDEW), None);
+        // yuzu: one file per profile, all played on this device.
+        std::fs::write(dir.join("0123456789abcdef0123456789abcdef.bin"), record(STARDEW, 100)).unwrap();
+        std::fs::write(dir.join("fedcba9876543210fedcba9876543210.bin"), [record(2, 9), record(STARDEW, 20)].concat()).unwrap();
+        assert_eq!(yuzu_play_time(&dir, STARDEW), Some(120));
+        // Eden: one file for every profile, which counts on its own.
+        std::fs::write(dir.join("playtime.bin"), record(STARDEW, 52)).unwrap();
+        assert_eq!(yuzu_play_time(&dir, STARDEW), Some(52));
+        assert_eq!(yuzu_play_time(&dir, 2), None);
+    }
+
+    #[test]
+    fn eden_from_its_user_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let exe_dir = tmp.path().join("Eden");
+        std::fs::create_dir_all(exe_dir.join("user/play_time")).unwrap();
+        std::fs::write(exe_dir.join("user/play_time/playtime.bin"), [0x0100_E650_02BB_8000u64.to_le_bytes(), 7260u64.to_le_bytes()].concat()).unwrap();
+        let g = GameEntry {
+            key: "stardew".into(),
+            adapter: Some("eden".into()),
+            exe: Some(exe_dir.join("eden.exe")),
+            saves: vec!["{nxsave-0100e65002bb8000}/**".into(), "{nxdevice-0100e65002bb8000}/**".into()],
+            ..Default::default()
+        };
+        let r = read(&AppConfig::default(), &g, &mut Cache::default());
+        assert_eq!(
+            r,
+            vec![Reading { source: "eden".into(), account: String::new(), title: "0100e65002bb8000".into(), secs: 7260, last_played: None, only: None }]
+        );
+        // The whole emulator has no one game to count.
+        assert!(read(&AppConfig::default(), &GameEntry { saves: vec![], ..g }, &mut Cache::default()).is_empty());
+    }
+
+    #[test]
     fn ryujinx_from_its_data_folder() {
         let tmp = tempfile::tempdir().unwrap();
         let exe_dir = tmp.path().join("publish");
@@ -458,6 +551,7 @@ mod tests {
         assert_eq!(name(STEAM), "Steam");
         assert_eq!(name("ryujinx"), "Ryujinx");
         assert_eq!(name("cemu"), "Cemu");
+        assert_eq!(name("eden"), "Eden");
         assert!(rank("cemu") > rank(STEAM));
     }
 }
