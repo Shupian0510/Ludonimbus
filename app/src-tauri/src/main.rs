@@ -232,6 +232,7 @@ fn main() {
             commands::overview::get_overview,
             commands::overview::set_sync_paused,
             commands::overview::set_shelf,
+            commands::overview::retag_shelf,
             commands::overview::collection_stats,
             // Saves and their versions
             commands::saves::check_game,

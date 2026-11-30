@@ -162,7 +162,10 @@ export const library: typeof Zh.library = {
     recent: "Recently played",
     synced: "Recently synced",
     status: "Needs attention",
+    custom: "Custom",
+    customHint: "Drag cards into your order (keyboard: Alt+← / Alt+→); the same on every device",
   },
+  moveFirst: "Move to the front",
   favorites: "Favorites",
   favoritesTitle: "Show only favorite games",
   favorite: "Favorite",
@@ -207,6 +210,26 @@ export const convert: typeof Zh.convert = {
   undoTitle: (name) => `Put the saves of ${name} back as they were?`,
   undoText: "Progress made in this game since the conversion is replaced.",
   undoDone: (name) => `The saves of ${name} are back as they were before the conversion`,
+};
+
+export const collections: typeof Zh.collections = {
+  menu: "Collections",
+  titleOne: (name) => `Collections · ${name}`,
+  titleMany: (n) => `Collections · ${n} ${plural(n, "game", "games")} selected`,
+  some: "Some",
+  newPlaceholder: "New collection's name",
+  create: "Create",
+  taken: "There is a collection with this name already",
+  hint: "Collections are the same on every device. You can also drag a card onto a collection above.",
+  chipTitle: "Show only this collection; right-click to rename or remove it",
+  done: (name, n, on) => (on ? `${n} ${plural(n, "game", "games")} added to ${name}` : `${n} ${plural(n, "game", "games")} removed from ${name}`),
+  rename: "Rename…",
+  renameTitle: (name) => `Rename the collection ${name}`,
+  renamed: (name) => `Collection renamed to ${name}`,
+  remove: "Remove collection",
+  removeTitle: (name) => `Remove the collection ${name}?`,
+  removeText: "The games stay in the library; they are just no longer in this collection.",
+  removed: (name) => `Collection ${name} removed`,
 };
 
 export const cloudFound: typeof Zh.cloudFound = {

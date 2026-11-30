@@ -126,4 +126,20 @@ fn a_game_goes_on_a_shelf_and_comes_off_it() {
 
     // Only the shelves there are.
     assert!(shelf::set(&c, &["hollow".into()], "favourite", true).is_err());
+
+    // A collection of the user's: on the card, renamed on every card that has it, then removed.
+    shelf::set(&c, &["hollow".into()], "col:正在玩", true).unwrap();
+    assert!(record("hollow").tags.contains(&"col:正在玩".to_string()));
+    shelf::retag(&c, "col:正在玩", Some("col:RPG")).unwrap();
+    let tags = record("hollow").tags;
+    assert!(tags.contains(&"col:RPG".to_string()) && !tags.contains(&"col:正在玩".to_string()));
+    shelf::retag(&c, "col:RPG", None).unwrap();
+    assert!(!record("hollow").tags.iter().any(|t| t.starts_with(shelf::COLLECTION)));
+    assert!(shelf::retag(&c, FAVORITE, None).is_err(), "only collections are renamed");
+
+    // One place in the order: a new key replaces the one before.
+    shelf::set(&c, &["hollow".into()], "ord:V", true).unwrap();
+    shelf::set(&c, &["hollow".into()], "ord:k", true).unwrap();
+    let order: Vec<String> = record("hollow").tags.into_iter().filter(|t| t.starts_with(shelf::ORDER)).collect();
+    assert_eq!(order, vec!["ord:k".to_string()]);
 }

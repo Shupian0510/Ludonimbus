@@ -169,7 +169,10 @@ export const library = {
     recent: "最近玩过",
     synced: "最近同步",
     status: "待处理优先",
+    custom: "自定义",
+    customHint: "拖动卡片排顺序（键盘：Alt+← / Alt+→），每台设备都一样",
   },
+  moveFirst: "移到最前",
   /** 整理游戏库：收藏（存在云端的游戏记录上，每台设备都一样）。 */
   favorites: "收藏",
   favoritesTitle: "只看收藏的游戏",
@@ -217,6 +220,27 @@ export const convert = {
   undoTitle: (name: string) => `把「${name}」的存档换回转换前？`,
   undoText: "转换之后在这个游戏里玩出的进度会被换掉。",
   undoDone: (name: string) => `「${name}」的存档已换回转换前`,
+};
+
+/** 收藏夹：用户自己建的分组，像 Steam 的收藏夹（游戏云端记录上的标签 `col:名字`，每台设备都一样；Collections.tsx）。 */
+export const collections = {
+  menu: "收藏夹",
+  titleOne: (name: string) => `收藏夹 · ${name}`,
+  titleMany: (n: number) => `收藏夹 · 已选 ${n} 个游戏`,
+  some: "部分",
+  newPlaceholder: "新收藏夹的名字",
+  create: "新建",
+  taken: "已经有这个收藏夹了",
+  hint: "收藏夹在每台设备上都一样。也可以把卡片拖到上面的收藏夹上。",
+  chipTitle: "只看这个收藏夹；右键可以改名或删除",
+  done: (name: string, n: number, on: boolean) => (on ? `已把 ${n} 个游戏加入「${name}」` : `已把 ${n} 个游戏移出「${name}」`),
+  rename: "改名…",
+  renameTitle: (name: string) => `给收藏夹「${name}」改名`,
+  renamed: (name: string) => `收藏夹已改名为「${name}」`,
+  remove: "删除收藏夹",
+  removeTitle: (name: string) => `删除收藏夹「${name}」？`,
+  removeText: "游戏都还在游戏库里，只是不再放在这个收藏夹里。",
+  removed: (name: string) => `已删除收藏夹「${name}」`,
 };
 
 /** 云端有存档、这台电脑上也装了的游戏：游戏库里提示一次的那一行、勾选导入的列表、灰卡上的「导入」（CloudFound.tsx）。 */

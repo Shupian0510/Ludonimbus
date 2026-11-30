@@ -178,8 +178,8 @@ export type PlatformMarks = SnapshotList["platforms"];
 /** The artwork kinds a game has. */
 export type ArtKind = keyof ArtView;
 
-/** The library's shelves the user sorts games onto (ludonimbus_core::shelf). */
-export type Shelf = "favorite" | "pinned";
+/** The library's shelves the user sorts games onto (ludonimbus_core::shelf): 「收藏」, a collection of the user's, a place in the user's own order. */
+export type Shelf = "favorite" | "pinned" | `col:${string}` | `ord:${string}`;
 
 /** The clouds connected with an address and a secret (`cloud_test`, `cloud_connect`). */
 export type WebDavConfig = Extract<CloudConfig, { kind: "webDav" }>;
@@ -274,6 +274,8 @@ export const api = {
   collectionStats: () => invoke<CollectionStats>("collection_stats"),
   /** Put games (all versions of each) on a shelf of the library (「收藏」 `favorite`, 「置顶」 `pinned`), or take them off: on every device. */
   setShelf: (keys: string[], tag: Shelf, on: boolean) => invoke<void>("set_shelf", { keys, tag, on }),
+  /** Rename a collection (`col:` tag) on every card that has it, or remove it (`to` null): the games stay. */
+  retagShelf: (from: Shelf, to: Shelf | null) => invoke<void>("retag_shelf", { from, to }),
   cloudGameInfo: (key: string) => invoke<CloudGameInfo>("cloud_game_info", { key }),
   otherInstalls: (key: string | null) => invoke<OtherInstall[]>("other_installs", { key }),
   addInstall: (id: string) => invoke<string>("add_install", { id }),

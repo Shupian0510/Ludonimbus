@@ -1,8 +1,9 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { busyKeys, useActivities } from "../activity";
 import { api, errorText, type GameSource, type GameView, type HandheldInfo, type Overview, type Shelf, type StatusReport } from "../api";
 import { type Category, categorize, categoryList, KINDS } from "../category";
 import { addMatch, type CloudMatch, markOffered, offeredKeys, restoreFromCloud, useCloudMatches } from "../cloudImport";
+import { between, spread } from "../order";
 import { bytes, duration, playtimeTip, relTime, statusInfo } from "../format";
 import { currentLang, msg, useT } from "../i18n";
 import { sceneIs } from "../scene";
@@ -11,13 +12,14 @@ import { notBackedUp, syncRuleOf, syncRuleText } from "../syncRule";
 import { AddToSteam } from "./AddToSteam";
 import { ArtPicker } from "./ArtPicker";
 import { CloudFoundLine, CloudImportDialog, importOutcome } from "./CloudFound";
+import { colName, CollectionsDialog, colTag } from "./Collections";
 import { CategoryTag, savesKnown, steamable } from "./gameTags";
 import { PlatformLogo, usePlatforms } from "./Platforms";
 import { type Member, membersOf, variantLabel } from "./SaveLibrary";
 import { cardAction, useSaveActions, waitsToUpload } from "./saveActions";
 import { DifferBanner, DifferDialog, differenceKey, needsChoice, uploadAll } from "./SyncPolicy";
 import { DeviceChip, Pill, posterTone, Stat, When } from "./kit";
-import { Badge, BulkBar, Button, ContextMenu, Drawer, Empty, Hint, Icon, Menu, type MenuAt, menuAt, type MenuItem, Modal, Skeleton, Tick, Toggle, useUi } from "./ui";
+import { Badge, BulkBar, Button, ContextMenu, Drawer, Empty, focusAnchor, Hint, Icon, Menu, type MenuAt, menuAt, type MenuItem, Modal, Skeleton, Tick, Toggle, useUi } from "./ui";
 
 function stored(storage: () => Storage, key: string): string | null {
   try {
@@ -237,10 +239,17 @@ export interface Card {
   synced: number;
   /** On the user's shelf 「收藏」 (any of its versions' cards in the cloud). */
   favorite: boolean;
+  /** The user's collections it is in (「收藏夹」, by name). */
+  collections: string[];
+  /** Its place in the user's own order (「自定义」), when it has one. */
+  order: string | null;
 }
 
 /** One of the game's versions is on the shelf `tag` (its card in the cloud, ludonimbus_core::shelf). */
 const onShelf = (members: Member[], tag: Shelf) => members.some((m) => viewOf(m).shelves?.includes(tag));
+
+/** The tags of a card's versions that start with `prefix`, without it. */
+const tagged = (members: Member[], prefix: string) => [...new Set(members.flatMap((m) => (viewOf(m).shelves ?? []).filter((t) => t.startsWith(prefix)).map((t) => t.slice(prefix.length))))];
 
 /** The library's sections: games Ludonimbus manages on this PC; Steam games set to 「不备份」; games whose saves are only in the cloud. */
 const sectionOf = (c: Card) => (!c.here ? 2 : c.idle ? 1 : 0);
@@ -273,8 +282,43 @@ export function cardsOf(overview: Overview): Card[] {
       played: Math.max(0, ...members.map(playedAt)),
       synced,
       favorite: onShelf(members, "favorite"),
+      collections: tagged(members, "col:"),
+      // The current version's place first: a card has one.
+      order: tagged([main], "ord:")[0] ?? tagged(members, "ord:")[0] ?? null,
     };
   });
+}
+
+/** A card being dragged: where the pointer is, and where it would go (a collection's chip, or beside another card). */
+interface Drag {
+  key: string;
+  x: number;
+  y: number;
+  over: { kind: "col"; name: string } | { kind: "card"; key: string; after: boolean } | null;
+}
+
+/** Where cards stand on a shelf: all on it, some, none. */
+const onOf = (flags: boolean[]): "all" | "some" | "none" => (flags.every(Boolean) ? "all" : flags.some(Boolean) ? "some" : "none");
+
+/** A card with shelves just set here (tag → on) that the cloud's cards don't say yet. */
+function applyShelved(c: Card, tags: Record<string, boolean>): Card {
+  let { favorite, collections, order } = c;
+  for (const [tag, on] of Object.entries(tags)) {
+    if (tag === "favorite") favorite = on;
+    else if (tag.startsWith("col:")) {
+      const name = tag.slice(4);
+      collections = on ? [...new Set([...collections, name])] : collections.filter((n) => n !== name);
+    } else if (tag.startsWith("ord:") && on) order = tag.slice(4);
+  }
+  return { ...c, favorite, collections, order };
+}
+
+/** The cloud's card says what was set here. */
+function agrees(c: Card, tag: string, on: boolean): boolean {
+  if (tag === "favorite") return c.favorite === on;
+  if (tag.startsWith("col:")) return c.collections.includes(tag.slice(4)) === on;
+  if (tag.startsWith("ord:")) return !on || c.order === tag.slice(4);
+  return true;
 }
 
 /** Where a card's saves were last played: the device and when, over its versions (from the playtime this PC has a copy of). */
@@ -655,10 +699,10 @@ export function Library({
   const [showChips, setShowChips] = useState(() => stored(local, "ln.sourceChips") !== "0");
   const [showMissing, setShowMissing] = useState(() => stored(local, "ln.showMissing") !== "0");
   const [size, setSize] = useState<CardSize>(() => (["s", "m", "l"].includes(stored(local, "ln.cardSize") ?? "") ? (stored(local, "ln.cardSize") as CardSize) : "m"));
-  type SortBy = "name" | "playtime" | "recent" | "synced" | "status";
+  type SortBy = "name" | "playtime" | "recent" | "synced" | "status" | "custom";
   const [sortBy, setSortBy] = useState<SortBy>(() => {
     const v = stored(local, "ln.sort");
-    return v === "playtime" || v === "recent" || v === "synced" || v === "status" ? v : "name";
+    return v === "playtime" || v === "recent" || v === "synced" || v === "status" || v === "custom" ? v : "name";
   });
   const setSortSaved = (v: SortBy) => {
     setSortBy(v);
@@ -681,11 +725,22 @@ export function Library({
   const [pendingOnly, setPendingOnly] = useState(() => stored(session, "ln.pending") === "1" || sceneIs("library-pending"));
   // Only the user's favourites (「收藏」).
   const [favOnly, setFavOnly] = useState(() => stored(session, "ln.fav") === "1");
+  // Only the games in one of the user's collections (「收藏夹」).
+  const [colOnly, setColOnly] = useState<string | null>(() => stored(session, "ln.col"));
+  // The cards whose collections are being changed (「收藏夹…」), the collection a right click is on.
+  const [collecting, setCollecting] = useState<string[] | null>(null);
+  // A card being dragged: onto a collection (any order) or to another place (「自定义」).
+  const [drag, setDrag] = useState<Drag | null>(null);
+  const dragFrom = useRef<{ key: string; x: number; y: number; on: boolean } | null>(null);
+  const dragged = useRef(false);
+  const gridRef = useRef<HTMLDivElement>(null);
+  // Cards slide to their new places when the order changes.
+  useFlip(gridRef);
   // Choosing several cards (「选择」): which, by card key.
   const [selecting, setSelecting] = useState(false);
   const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
   // Shelves just set here, shown until the cloud's cards say the same (a write takes a request or two).
-  const [shelved, setShelved] = useState<Record<string, Partial<Record<Shelf, boolean>>>>({});
+  const [shelved, setShelved] = useState<Record<string, Record<string, boolean>>>({});
   const [busy, setBusy] = useState<GroupAction | null>(null);
   // The games that differ from the cloud, listed for the user to settle.
   const [settling, setSettling] = useState<GameView[] | null>(null);
@@ -736,6 +791,10 @@ export function Library({
     setPendingOnly(v);
     store(session, "ln.pending", v ? "1" : null);
   };
+  const setColSaved = (v: string | null) => {
+    setColOnly(v);
+    store(session, "ln.col", v);
+  };
   const setFavSaved = (v: boolean) => {
     setFavOnly(v);
     store(session, "ln.fav", v ? "1" : null);
@@ -747,15 +806,23 @@ export function Library({
 
   const fromCloud = useMemo(() => cardsOf(overview), [overview]);
   // What was set here and the cloud's cards don't say yet.
-  const allCards = useMemo(() => fromCloud.map((c) => (shelved[c.key] ? { ...c, favorite: shelved[c.key].favorite ?? c.favorite } : c)), [fromCloud, shelved]);
+  const allCards = useMemo(() => fromCloud.map((c) => (shelved[c.key] ? applyShelved(c, shelved[c.key]) : c)), [fromCloud, shelved]);
   // Once the cards say what was set here, they speak for themselves again.
   useEffect(() => {
     setShelved((o) => {
-      const left = Object.entries(o).filter(([key, v]) => {
+      let changed = false;
+      const next: Record<string, Record<string, boolean>> = {};
+      for (const [key, tags] of Object.entries(o)) {
         const c = fromCloud.find((x) => x.key === key);
-        return c && v.favorite !== undefined && v.favorite !== c.favorite;
-      });
-      return left.length === Object.keys(o).length ? o : Object.fromEntries(left);
+        if (!c) {
+          changed = true;
+          continue;
+        }
+        const left = Object.fromEntries(Object.entries(tags).filter(([tag, on]) => !agrees(c, tag, on)));
+        if (Object.keys(left).length !== Object.keys(tags).length) changed = true;
+        if (Object.keys(left).length) next[key] = left;
+      }
+      return changed ? next : o;
     });
   }, [fromCloud]);
   // Where each card stands, over all of its versions.
@@ -773,6 +840,8 @@ export function Library({
         if (ra !== rb) return ra - rb;
       }
       if (sectionOf(a) !== sectionOf(b)) return sectionOf(a) - sectionOf(b);
+      // 「自定义」: the user's own order, cards without a place after the others by name.
+      if (sortBy === "custom" && (a.order || b.order) && a.order !== b.order) return !a.order ? 1 : !b.order ? -1 : a.order < b.order ? -1 : 1;
       if (sortBy === "playtime" && b.secs !== a.secs) return b.secs - a.secs;
       if (sortBy === "recent" && b.played !== a.played) return b.played - a.played;
       if (sortBy === "synced" && b.synced !== a.synced) return b.synced - a.synced;
@@ -792,6 +861,15 @@ export function Library({
   const pendingOn = pendingOnly && waiting.size > 0;
   const favCount = useMemo(() => sorted.filter((c) => c.favorite).length, [sorted]);
   const favOn = favOnly && favCount > 0;
+  // The user's collections, by name, with how many games each has.
+  const collections = useMemo(() => {
+    const by = new Map<string, number>();
+    for (const c of sorted) for (const n of c.collections) by.set(n, (by.get(n) ?? 0) + 1);
+    const lang = currentLang();
+    return [...by.entries()].sort((a, b) => a[0].localeCompare(b[0], lang)).map(([name, n]) => ({ name, n }));
+  }, [sorted]);
+  const colOn = colOnly && collections.some((x) => x.name === colOnly) ? colOnly : null;
+  const collectingCards = useMemo(() => (collecting ? allCards.filter((c) => collecting.includes(c.key)) : []), [collecting, allCards]);
   const cards = useMemo(() => {
     const q = query.trim().toLowerCase();
     return sorted.filter(
@@ -799,9 +877,10 @@ export function Library({
         c.members.some((m) => m.name.toLowerCase().includes(q)) &&
         (!active || categoryOf.get(c.key)?.id === active) &&
         (!pendingOn || waiting.has(c.key)) &&
-        (!favOn || c.favorite),
+        (!favOn || c.favorite) &&
+        (!colOn || c.collections.includes(colOn)),
     );
-  }, [sorted, query, active, categoryOf, pendingOn, waiting, favOn]);
+  }, [sorted, query, active, categoryOf, pendingOn, waiting, favOn, colOn]);
   // The chosen cards among those shown.
   const chosen = useMemo(() => cards.filter((c) => picked.has(c.key)), [cards, picked]);
   const platformFilter = showChips && categories.length > 1;
@@ -918,38 +997,175 @@ export function Library({
     }
   };
 
+  /** Show shelves as set before the cloud's cards say so (`undefined`: as the cards say again). */
+  const markShelf = (list: Card[], tag: string, value: boolean | undefined) =>
+    setShelved((o) => {
+      const n = { ...o };
+      for (const c of list) {
+        const v = { ...n[c.key] };
+        if (value === undefined) delete v[tag];
+        else v[tag] = value;
+        n[c.key] = v;
+      }
+      return n;
+    });
+
   /**
-   * Put cards on the shelf `tag` (「收藏」) or take them off: all of their
-   * versions, on every device. Shown at once; the Toast takes it back.
+   * Put cards on the shelf `tag` (「收藏」, a collection) or take them off:
+   * all of their versions, on every device. Shown at once; the Toast takes
+   * it back.
    */
   const shelve = async (list: Card[], tag: Shelf, on: boolean) => {
     if (list.length === 0) return;
-    const mark = (value: boolean | undefined) =>
-      setShelved((o) => {
-        const n = { ...o };
-        for (const c of list) {
-          const v = { ...n[c.key] };
-          if (value === undefined) delete v[tag];
-          else v[tag] = value;
-          n[c.key] = v;
-        }
-        return n;
-      });
-    mark(on);
+    markShelf(list, tag, on);
     try {
       await api.setShelf(
         list.flatMap((c) => c.members.map((m) => m.key)),
         tag,
         on,
       );
-      ui.toast(msg().library.favDone(list.length, on), "ok", { label: msg().saves.undo, run: () => shelve(list, tag, !on) });
+      const said = tag === "favorite" ? msg().library.favDone(list.length, on) : msg().collections.done(tag.slice(4), list.length, on);
+      ui.toast(said, "ok", { label: msg().saves.undo, run: () => shelve(list, tag, !on) });
       await onChanged([]);
       // The cards as read again say what is so (a game the cloud has no card of yet stays off the shelf).
-      mark(undefined);
+      markShelf(list, tag, undefined);
     } catch (e) {
-      mark(undefined);
+      markShelf(list, tag, undefined);
       ui.toast(errorText(e), "bad");
     }
+  };
+
+  /** Rename a collection on every card in it (`to` null: remove it; the games stay). */
+  const retag = async (from: string, to: string | null) => {
+    try {
+      await api.retagShelf(colTag(from), to ? colTag(to) : null);
+      if (colOnly === from) setColSaved(to);
+      ui.toast(to ? msg().collections.renamed(to) : msg().collections.removed(from), "ok");
+      await onChanged([]);
+    } catch (e) {
+      ui.toast(errorText(e), "bad");
+    }
+  };
+
+  /** A collection's chip, right-clicked: rename it, remove it. */
+  const collectionMenu = (name: string): MenuItem[] => [
+    {
+      label: t.collections.rename,
+      icon: "edit",
+      onClick: async () => {
+        const next = await ui.prompt({ title: t.collections.renameTitle(name), text: t.collections.hint, value: name, confirm: t.common.save });
+        const n = next === null ? null : colName(next);
+        if (n && n !== name) await retag(name, n);
+      },
+    },
+    {
+      label: t.collections.remove,
+      icon: "trash",
+      danger: true,
+      onClick: async () => {
+        const ok = await ui.confirm({ title: t.collections.removeTitle(name), text: t.collections.removeText, confirm: t.collections.remove, danger: true, anchor: focusAnchor() });
+        if (ok) await retag(name, null);
+      },
+    },
+  ];
+
+  /**
+   * Give cards places in the user's own order (「自定义」): shown at once,
+   * then each card written (one write each), the library read again once.
+   */
+  const placeAll = async (writes: Array<[Card, string]>) => {
+    if (writes.length === 0) return;
+    for (const [c, k] of writes) markShelf([c], `ord:${k}`, true);
+    let failed: string | null = null;
+    for (const [c, k] of writes) {
+      try {
+        await api.setShelf(
+          c.members.map((m) => m.key),
+          `ord:${k}`,
+          true,
+        );
+      } catch (e) {
+        failed ??= errorText(e);
+        markShelf([c], `ord:${k}`, undefined);
+      }
+    }
+    if (failed) ui.toast(failed, "bad");
+    await onChanged([]);
+  };
+
+  /**
+   * Move a card in the user's own order to just before (or after) another of
+   * its section. Its new place is between its neighbours (one write); the
+   * first time, cards without a place get one in the order they have now.
+   */
+  const reorder = async (card: Card, nextTo: string, after: boolean) => {
+    const sec = sectionOf(card);
+    const list = sorted.filter((x) => sectionOf(x) === sec && x.key !== card.key);
+    let at = list.findIndex((x) => x.key === nextTo);
+    if (at < 0) return;
+    if (after) at++;
+    if (list.every((x) => x.order)) {
+      const k = between(list[at - 1]?.order, list[at]?.order);
+      return placeAll([[card, k]]);
+    }
+    const next = [...list];
+    next.splice(at, 0, card);
+    const keys = spread(next.length, null, null);
+    return placeAll(next.map((c, i) => [c, keys[i]] as [Card, string]).filter(([c, k]) => c.order !== k));
+  };
+
+  /** Move a card one place earlier or later in its section (Alt+←/→), or (`first`) to the front. */
+  const nudge = (card: Card, by: -1 | 1 | "first") => {
+    const list = sorted.filter((x) => sectionOf(x) === sectionOf(card));
+    const i = list.findIndex((x) => x.key === card.key);
+    if (by === "first") return i > 0 ? reorder(card, list[0].key, false) : undefined;
+    const j = i + by;
+    if (j < 0 || j >= list.length) return;
+    return reorder(card, list[j].key, by > 0);
+  };
+
+  /** Where a dragged card would go: a collection's chip (any order), or beside another card (「自定义」, same section). */
+  const dropAt = (x: number, y: number, card: Card): Drag["over"] => {
+    const el = document.elementFromPoint(x, y) as HTMLElement | null;
+    const chip = el?.closest<HTMLElement>("[data-col]");
+    if (chip) return { kind: "col", name: chip.dataset.col! };
+    if (sortBy !== "custom") return null;
+    const over = el?.closest<HTMLElement>(".card[data-key]");
+    const key = over?.dataset.key;
+    if (!over || !key || key === card.key) return null;
+    const target = sorted.find((c) => c.key === key);
+    if (!target || sectionOf(target) !== sectionOf(card)) return null;
+    const r = over.getBoundingClientRect();
+    return { kind: "card", key, after: x > r.left + r.width / 2 };
+  };
+
+  /** A card pressed: dragged once it moves 6 px, else the press is a click. */
+  const pressCard = (e: React.PointerEvent<HTMLElement>, card: Card) => {
+    if (e.button !== 0 || selecting || (e.target as HTMLElement).closest("button, a, input, select, .card-more, .card-act")) return;
+    dragFrom.current = { key: card.key, x: e.clientX, y: e.clientY, on: false };
+    const move = (ev: PointerEvent) => {
+      const f = dragFrom.current;
+      if (!f) return;
+      if (!f.on && Math.hypot(ev.clientX - f.x, ev.clientY - f.y) < 6) return;
+      f.on = true;
+      setDrag({ key: card.key, x: ev.clientX, y: ev.clientY, over: dropAt(ev.clientX, ev.clientY, card) });
+    };
+    const up = (ev: PointerEvent) => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      const f = dragFrom.current;
+      dragFrom.current = null;
+      if (!f?.on) return;
+      // The click that ends a drag doesn't open the card.
+      dragged.current = true;
+      setTimeout(() => (dragged.current = false), 0);
+      const over = dropAt(ev.clientX, ev.clientY, card);
+      setDrag(null);
+      if (over?.kind === "col") void shelve([card], over.name === "★" ? "favorite" : colTag(over.name), true);
+      else if (over?.kind === "card") void reorder(card, over.key, over.after);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
   };
 
   const pick = (key: string) =>
@@ -970,6 +1186,8 @@ export function Library({
 
   /** A click on a card or row: opens it; while choosing (or with Ctrl / ⌘), chooses it. */
   const clickCard = (e: React.MouseEvent<HTMLElement>, c: Card) => {
+    // The end of a drag isn't a click.
+    if (dragged.current) return;
     if (selecting || e.ctrlKey || e.metaKey) {
       e.preventDefault();
       startSelecting(c.key);
@@ -1015,9 +1233,11 @@ export function Library({
     return local.find((g) => !!cardAction(g, checks[g.key])) ?? c.main.game ?? local[0];
   };
 
-  /** Where the card sits in the library: 收藏, and choosing several. */
+  /** Where the card sits in the library: 收藏, its collections, its place in the user's order, and choosing several. */
   const organize = (c: Card): MenuItem[] => [
     { label: c.favorite ? t.library.unfavorite : t.library.favorite, icon: "star", divider: true, onClick: () => shelve([c], "favorite", !c.favorite) },
+    { label: `${t.collections.menu}…`, icon: "bookmark", onClick: () => setCollecting([c.key]) },
+    ...(sortBy === "custom" ? [{ label: t.library.moveFirst, icon: "arrow-up", onClick: () => nudge(c, "first") }] : []),
     { label: t.library.select, icon: "select", onClick: () => startSelecting(c.key) },
   ];
 
@@ -1049,6 +1269,13 @@ export function Library({
 
   /** Enter and Space open a card that isn't a button itself (it holds buttons); while choosing, they choose it. */
   const openOnKey = (e: React.KeyboardEvent<HTMLElement>, key: string) => {
+    // 「自定义」: Alt+←/→ moves the card one place.
+    if (sortBy === "custom" && e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight") && e.target === e.currentTarget) {
+      e.preventDefault();
+      const c = sorted.find((x) => x.key === key);
+      if (c) void nudge(c, e.key === "ArrowLeft" ? -1 : 1);
+      return;
+    }
     if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return;
     e.preventDefault();
     if (selecting) pick(key);
@@ -1155,16 +1382,20 @@ export function Library({
         const act = selecting ? null : quick(c);
         const active = c.members.some((m) => checking[m.key] || working.has(m.key));
         const on = selecting && picked.has(c.key);
+        // While a card is dragged: it fades, and the card it would go beside says on which side.
+        const dropSide = drag?.over?.kind === "card" && drag.over.key === c.key ? (drag.over.after ? " drop-after" : " drop-before") : "";
         return (
           // Not a <button>: it holds buttons (its one-click action, "⋯"). Enter and Space open it all the same.
           <div
             key={c.key}
+            data-key={c.key}
             role="button"
             tabIndex={0}
-            className={`card${c.here ? "" : " missing"}${c.idle ? " idle" : ""}${active ? " working" : ""}${selecting ? " selecting" : ""}${on ? " picked" : ""}`}
+            className={`card${c.here ? "" : " missing"}${c.idle ? " idle" : ""}${active ? " working" : ""}${selecting ? " selecting" : ""}${on ? " picked" : ""}${drag?.key === c.key ? " dragging" : ""}${dropSide}`}
             onClick={(e) => clickCard(e, c)}
             onKeyDown={(e) => openOnKey(e, c.key)}
             onContextMenu={(e) => openMenu(e, c)}
+            onPointerDown={(e) => pressCard(e, c)}
             title={hint(c)}
             aria-pressed={selecting ? on : undefined}
           >
@@ -1436,11 +1667,15 @@ export function Library({
         />
       )}
 
-      {(platformFilter || waiting.size > 0 || favCount > 0 || sorted.length > 1) && (
+      {(platformFilter || waiting.size > 0 || favCount > 0 || collections.length > 0 || sorted.length > 1) && (
         <div className="lib-bar">
           <div className="chips source-chips">
-            {(waiting.size > 0 || favCount > 0) && (
-              <button className={`chip${!pendingOn && !favOn ? " on" : ""}`} onClick={() => (setPendingSaved(false), setFavSaved(false))} aria-pressed={!pendingOn && !favOn}>
+            {(waiting.size > 0 || favCount > 0 || collections.length > 0) && (
+              <button
+                className={`chip${!pendingOn && !favOn && !colOn ? " on" : ""}`}
+                onClick={() => (setPendingSaved(false), setFavSaved(false), setColSaved(null))}
+                aria-pressed={!pendingOn && !favOn && !colOn}
+              >
                 {t.source.all}
                 <span className="chip-count">{sorted.length}</span>
               </button>
@@ -1452,20 +1687,46 @@ export function Library({
                 <span className="chip-count">{waiting.size}</span>
               </button>
             )}
-            {favCount > 0 && (
-              <button className={`chip chip-fav${favOn ? " on" : ""}`} onClick={() => setFavSaved(!favOn)} title={t.library.favoritesTitle} aria-pressed={favOn}>
+            {/* 「收藏」 and the user's collections; a card dropped on one goes into it. */}
+            {(favCount > 0 || !!drag) && (
+              <button
+                data-col="★"
+                className={`chip chip-fav${favOn ? " on" : ""}${drag?.over?.kind === "col" && drag.over.name === "★" ? " drop-over" : ""}`}
+                onClick={() => setFavSaved(!favOn)}
+                title={t.library.favoritesTitle}
+                aria-pressed={favOn}
+              >
                 <Icon name="star" size={13} />
                 {t.library.favorites}
                 <span className="chip-count">{favCount}</span>
               </button>
             )}
+            {collections.map((x) => (
+              <button
+                key={x.name}
+                data-col={x.name}
+                className={`chip chip-col${colOn === x.name ? " on" : ""}${drag?.over?.kind === "col" && drag.over.name === x.name ? " drop-over" : ""}`}
+                onClick={() => setColSaved(colOn === x.name ? null : x.name)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  setMenu({ at: menuAt(e), items: collectionMenu(x.name) });
+                }}
+                title={t.collections.chipTitle}
+                aria-pressed={colOn === x.name}
+              >
+                <Icon name="bookmark" size={13} />
+                {x.name}
+                <span className="chip-count">{x.n}</span>
+              </button>
+            ))}
           </div>
           {platformFilter && <PlatformFilter list={categories} active={active} total={sorted.length} onPick={setFilterSaved} />}
           {sorted.length > 1 && (
-            <label className="sort-pill">
+            <label className="sort-pill" title={sortBy === "custom" ? t.library.sort.customHint : undefined}>
               <Icon name="sort" size={14} />
               <span className="sr-only">{t.library.sort.label}</span>
               <select className="sort-select" value={sortBy} onChange={(e) => setSortSaved(e.target.value as SortBy)} aria-label={t.library.sort.label}>
+                <option value="custom">{t.library.sort.custom}</option>
                 <option value="name">{t.library.sort.name}</option>
                 <option value="playtime">{t.library.sort.playtime}</option>
                 <option value="recent">{t.library.sort.recent}</option>
@@ -1477,6 +1738,7 @@ export function Library({
         </div>
       )}
 
+      <div ref={gridRef} className="lib-cards">
       {allCards.length === 0 ? (
         <Empty icon="library" title={t.library.emptyTitle}>
           <p className="muted">{t.library.emptyText}</p>
@@ -1499,6 +1761,7 @@ export function Library({
       ) : (
         renderList(cards, true)
       )}
+      </div>
       {selecting && (
         <BulkBar
           count={chosen.length}
@@ -1508,10 +1771,20 @@ export function Library({
           onClose={stopSelecting}
           busy={!!busy || syncingAll}
         >
-          <SelectionActions chosen={chosen} busy={!!busy} onRun={(mode) => runCards({ id: "selection", label: t.library.selection }, chosen, mode)} onShelve={(tag, on) => shelve(chosen, tag, on)} />
+          <SelectionActions chosen={chosen} busy={!!busy} onRun={(mode) => runCards({ id: "selection", label: t.library.selection }, chosen, mode)} onShelve={(tag, on) => shelve(chosen, tag, on)} onCollect={() => setCollecting(chosen.map((c) => c.key))} />
         </BulkBar>
       )}
       {menu && <ContextMenu at={menu.at} items={menu.items} onClose={() => setMenu(null)} />}
+      {collecting && collectingCards.length > 0 && (
+        <CollectionsDialog
+          title={collectingCards.length === 1 ? t.collections.titleOne(collectingCards[0].name) : t.collections.titleMany(collectingCards.length)}
+          favorite={onOf(collectingCards.map((c) => c.favorite))}
+          collections={collections.map((x) => ({ name: x.name, on: onOf(collectingCards.map((c) => c.collections.includes(x.name))) }))}
+          onSet={(tag, on) => shelve(collectingCards, tag, on)}
+          onClose={() => setCollecting(null)}
+        />
+      )}
+      {drag && <DragGhost card={allCards.find((c) => c.key === drag.key)} x={drag.x} y={drag.y} />}
       {importing && (
         <CloudImportDialog
           matches={importing}
@@ -1554,11 +1827,14 @@ function SelectionActions({
   busy,
   onRun,
   onShelve,
+  onCollect,
 }: {
   chosen: Card[];
   busy: boolean;
   onRun: (mode: "sync" | "backup") => Promise<void>;
   onShelve: (tag: Shelf, on: boolean) => Promise<void>;
+  /** 「收藏夹…」 for the cards chosen. */
+  onCollect: () => void;
 }) {
   const t = useT();
   const none = chosen.length === 0;
@@ -1576,6 +1852,52 @@ function SelectionActions({
       <Button small icon="star" disabled={none} onClick={() => onShelve("favorite", !fav)}>
         {fav ? t.library.unfavorite : t.library.favorite}
       </Button>
+      <Button small icon="bookmark" disabled={none} onClick={onCollect}>
+        {t.collections.menu}…
+      </Button>
     </>
   );
+}
+
+/** What follows the pointer while a card is dragged: its cover and name, small. */
+function DragGhost({ card, x, y }: { card: Card | undefined; x: number; y: number }) {
+  if (!card) return null;
+  return (
+    <div className="drag-ghost" style={{ transform: `translate(${x + 12}px, ${y + 12}px)` }} aria-hidden>
+      <span className="sync-thumb">
+        <Cover name={card.name} cover={artOf(card.main).cover} />
+      </span>
+      <span className="drag-ghost-name">{card.name}</span>
+    </div>
+  );
+}
+
+/**
+ * Cards slide from where they were to where they are when the library's
+ * order changes (FLIP: their places are measured after each render, relative
+ * to the container so scrolling doesn't count). Transform only; none when
+ * the user asks for less motion.
+ */
+function useFlip(ref: React.RefObject<HTMLElement>) {
+  const last = useRef(new Map<string, { x: number; y: number }>());
+  useLayoutEffect(() => {
+    const root = ref.current;
+    if (!root) return;
+    const base = root.getBoundingClientRect();
+    const now = new Map<string, { x: number; y: number }>();
+    const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    root.querySelectorAll<HTMLElement>(".card[data-key]").forEach((el) => {
+      const r = el.getBoundingClientRect();
+      const p = { x: r.left - base.left, y: r.top - base.top };
+      now.set(el.dataset.key!, p);
+      const before = last.current.get(el.dataset.key!);
+      if (!before || reduce || !el.animate) return;
+      const dx = before.x - p.x;
+      const dy = before.y - p.y;
+      // Only a move between places, not the grid growing or a scroll.
+      if (Math.abs(dx) < 2 && Math.abs(dy) < 2) return;
+      el.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "translate(0, 0)" }], { duration: 260, easing: "cubic-bezier(0.22, 1, 0.36, 1)" });
+    });
+    last.current = now;
+  });
 }
