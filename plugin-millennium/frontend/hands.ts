@@ -15,10 +15,13 @@
 //     notices a switch turned on again right away;
 //   - artwork changed in Ludonimbus (API 7): Steam sets a game's custom
 //     artwork, or clears it, or points a shortcut's icon at a file, and
-//     writes its own files; the image is fetched from the app.
+//     writes its own files; the image is fetched from the app;
+//   - collections (API 8, collections.ts): the library's collections and
+//     Steam's are kept the same, every few seconds while the app answers.
 // Older apps answer the poll with "not found": the plugin then polls slowly
 // and does nothing else. Older apps never ask for artwork.
 
+import { CollectionSync, canCollections } from './collections';
 import { parseReply, refreshAccount } from './status';
 
 const POLL_MS = 2000;
@@ -66,12 +69,14 @@ function steamApps(): any {
 /** What this Steam lets the plugin do. */
 export function capabilities(): string[] {
 	const a = steamApps();
-	if (!a?.RegisterForAppDetails) return [];
 	const out: string[] = [];
-	if (typeof a.ToggleAppSteamCloudEnabled === 'function') out.push('cloud');
-	if (typeof a.SetAppLaunchOptions === 'function') out.push('launchOptions');
-	if (typeof a.SetCustomArtworkForApp === 'function' && typeof a.ClearCustomArtworkForApp === 'function') out.push('artwork');
-	if (typeof a.SetShortcutIcon === 'function') out.push('shortcutIcon');
+	if (a?.RegisterForAppDetails) {
+		if (typeof a.ToggleAppSteamCloudEnabled === 'function') out.push('cloud');
+		if (typeof a.SetAppLaunchOptions === 'function') out.push('launchOptions');
+		if (typeof a.SetCustomArtworkForApp === 'function' && typeof a.ClearCustomArtworkForApp === 'function') out.push('artwork');
+		if (typeof a.SetShortcutIcon === 'function') out.push('shortcutIcon');
+	}
+	if (canCollections()) out.push('collections');
 	return out;
 }
 
@@ -186,6 +191,7 @@ export class SteamHands {
 	/** What was last reported of each game. */
 	private readonly sent = new Map<number, string>();
 	private flushTimer: number | undefined;
+	private readonly collections = new CollectionSync();
 	/** The app polled answered: it understands API 5. */
 	connected = false;
 
@@ -240,6 +246,8 @@ export class SteamHands {
 				this.watch(poll.watch ?? []);
 				for (const ask of poll.requests ?? []) await this.handle(ask);
 				await this.flush();
+				// In the background: Steam saving a collection must not hold up the poll.
+				this.collections.tick(account, this.session, async (q) => parseReply(await backend.plugin_collections(q)) as Record<string, unknown>);
 			}
 		} catch {
 			this.connected = false;

@@ -47,6 +47,8 @@ pub struct SettingsView {
     cloud_newer_notifications: bool,
     /// Games Steam installs from now on are backed up by themselves.
     steam_auto_backup: bool,
+    /// The library's collection in Steam (through the Steam plugin).
+    steam_collections: config::SteamCollections,
     /// Ludonimbus starts with the computer, in the tray; `null` where it
     /// can't (the Flatpak), and the switch is hidden.
     autostart: Option<bool>,
@@ -103,6 +105,7 @@ pub async fn get_settings() -> CmdResult<SettingsView> {
             wait_for_upload: cfg.wait_for_upload,
             cloud_newer_notifications: cfg.cloud_newer_notifications,
             steam_auto_backup: cfg.steam_auto_backup,
+            steam_collections: cfg.steam_collections.clone(),
             autostart: crate::autostart::is_on(),
         })
     })
@@ -126,6 +129,10 @@ pub struct SettingsPatch {
     wait_for_upload: Option<bool>,
     cloud_newer_notifications: Option<bool>,
     steam_auto_backup: Option<bool>,
+    /// The library's collection in Steam: on or off (off deletes it in Steam).
+    steam_collections_enabled: Option<bool>,
+    /// Its name (renamed in Steam too).
+    steam_collections_name: Option<String>,
     /// Start with the computer (the system's own setting, not the configuration).
     autostart: Option<bool>,
 }
@@ -214,6 +221,12 @@ pub async fn save_settings(patch: SettingsPatch) -> CmdResult<()> {
             }
             if let Some(v) = patch.steam_auto_backup {
                 c.steam_auto_backup = v;
+            }
+            if let Some(v) = patch.steam_collections_enabled {
+                c.steam_collections.enabled = v;
+            }
+            if let Some(n) = patch.steam_collections_name.as_deref().map(|n| n.trim().chars().take(64).collect::<String>()).filter(|n| !n.is_empty()) {
+                c.steam_collections.name = n;
             }
             Ok(())
         })?;

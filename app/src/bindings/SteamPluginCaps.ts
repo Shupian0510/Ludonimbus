@@ -20,4 +20,9 @@ artwork: boolean,
 /**
  * Set a shortcut's icon while Steam runs (`SetShortcutIcon`; API 7).
  */
-shortcutIcon: boolean, };
+shortcutIcon: boolean, 
+/**
+ * Read and change Steam's collections and favourites while Steam runs
+ * (`collectionStore`; API 8, [`crate::steamcollections`]).
+ */
+collections: boolean, };

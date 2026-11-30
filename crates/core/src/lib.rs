@@ -84,6 +84,7 @@ pub mod state;
 pub mod steam;
 pub mod steamart;
 pub mod steamcloud;
+pub mod steamcollections;
 pub mod steamgriddb;
 pub mod steamlibcache;
 pub mod storefiles;

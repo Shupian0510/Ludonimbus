@@ -15,13 +15,14 @@
 //! asks.
 
 use crate::cloud::library;
-use crate::cloud::v2::Access;
+use crate::cloud::v2::{Access, GameRecord};
 use crate::config::AppConfig;
 use crate::sync::Ctx;
 use crate::{savelib, tr};
 use anyhow::{bail, Result};
 use chrono::Utc;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::Instant;
 
 /// The game was played to the end.
 pub const FINISHED: &str = "finished";
@@ -57,7 +58,7 @@ pub fn valid(tag: &str) -> bool {
 
 /// The record a game of this device belongs to: the card it joined, else
 /// its own (same id as the game).
-fn record_of(cfg: &AppConfig, key: &str) -> String {
+pub fn record_of(cfg: &AppConfig, key: &str) -> String {
     cfg.game(key).and_then(|g| g.record.clone()).unwrap_or_else(|| key.to_string())
 }
 
@@ -111,9 +112,97 @@ pub fn set(ctx: &Ctx, keys: &[String], tag: &str, on: bool) -> Result<BTreeMap<S
     Ok(done)
 }
 
+/// What [`edit`] did.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Edited {
+    /// Cards written.
+    pub written: usize,
+    /// It stopped at the deadline: some cards are left for another call.
+    pub more: bool,
+}
+
+/// Several tags on and off several games at once (the Steam plugin's
+/// collections, [`crate::steamcollections`]): each card is read once and
+/// written once with every tag that changes on it, and only when one does.
+/// `edits` are by game key: the tags to put on and the tags to take off
+/// (fixed shelves and collections; order keys are ignored). Put on wins over
+/// taken off: a card is one game, and two of its versions may disagree in
+/// Steam. A game the cloud has no card of is left out. Stops at `deadline`
+/// (a slow cloud). The cards read are kept in the copy of the list on this
+/// device, written or not, even when a later one fails.
+pub fn edit(ctx: &Ctx, edits: &BTreeMap<String, (Vec<String>, Vec<String>)>, deadline: Instant) -> Result<Edited> {
+    let mut out = Edited::default();
+    if edits.is_empty() {
+        return Ok(out);
+    }
+    let cloud = ctx.cloud()?;
+    if cloud.access()? != Access::ReadWrite {
+        bail!(tr!("云端还是旧版本的格式，升级完成后才能整理收藏夹", "The cloud still has the older layout; collections work once it is upgraded"));
+    }
+    let store = cloud.files();
+    let takes = |t: &&String| valid(t) && !t.starts_with(ORDER);
+    // The tags of every game of one card together.
+    let mut by_record: BTreeMap<String, (BTreeSet<String>, BTreeSet<String>)> = BTreeMap::new();
+    for (key, (on, off)) in edits {
+        let e = by_record.entry(record_of(&ctx.cfg, key)).or_default();
+        e.0.extend(on.iter().filter(takes).cloned());
+        e.1.extend(off.iter().filter(takes).cloned());
+    }
+    let mut done: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let result = (|| -> Result<()> {
+        // The cards as the cloud has them now (past merges), each once.
+        type Card = (GameRecord, BTreeSet<String>, BTreeSet<String>, Vec<String>);
+        let mut cards: BTreeMap<String, Card> = BTreeMap::new();
+        for (id, (on, off)) in by_record {
+            if Instant::now() >= deadline {
+                out.more = true;
+                return Ok(());
+            }
+            let Some(record) = current(store, &id)? else { continue };
+            let card = cards.entry(record.id.clone()).or_insert_with(|| (record, BTreeSet::new(), BTreeSet::new(), Vec::new()));
+            card.1.extend(on);
+            card.2.extend(off);
+            card.3.push(id);
+        }
+        for (_, (mut record, on, off, ids)) in cards {
+            if Instant::now() >= deadline {
+                out.more = true;
+                return Ok(());
+            }
+            let before = record.tags.clone();
+            record.tags.retain(|t| !off.contains(t) || on.contains(t));
+            for t in &on {
+                if !record.tags.contains(t) {
+                    record.tags.push(t.clone());
+                }
+            }
+            let (id, tags) = if record.tags == before {
+                (record.id.clone(), record.tags)
+            } else {
+                let saved = library::save(store, &record, cloud.device_id(), Utc::now())?;
+                out.written += 1;
+                (saved.id, saved.tags)
+            };
+            // The ids that pointed at a merged card read the survivor's tags.
+            for other in ids {
+                done.insert(other, tags.clone());
+            }
+            done.insert(id, tags);
+        }
+        Ok(())
+    })();
+    if out.written > 0 {
+        cloud.forget_records();
+    }
+    if !done.is_empty() {
+        savelib::remember_tags(&ctx.cfg, &done);
+    }
+    result.map(|_| out)
+}
+
 /// The card `id` as the cloud has it now, past any that were merged into
 /// another.
-fn current(store: &dyn crate::cloud::store::Store, id: &str) -> Result<Option<crate::cloud::v2::GameRecord>> {
+fn current(store: &dyn crate::cloud::store::Store, id: &str) -> Result<Option<GameRecord>> {
     let mut id = id.to_string();
     for _ in 0..8 {
         let Some(r) = library::read(store, &id)? else { return Ok(None) };

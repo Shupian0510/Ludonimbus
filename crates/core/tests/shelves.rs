@@ -6,13 +6,17 @@ use ludonimbus_core::cloud::library::{self, LibraryCache};
 use ludonimbus_core::cloud::memory::Memory;
 use ludonimbus_core::cloud::store::{Entry, Store};
 use ludonimbus_core::cloud::Cloud;
-use ludonimbus_core::config::{self, AppConfig, CloudConfig, GameEntry};
-use ludonimbus_core::shelf::{self, ARCHIVED, FAVORITE, FINISHED, PINNED};
+use ludonimbus_core::config::{self, AppConfig, CloudConfig, GameEntry, SteamLink};
+use ludonimbus_core::savelib;
+use ludonimbus_core::shelf::{self, Edited, ARCHIVED, FAVORITE, FINISHED, PINNED};
 use ludonimbus_core::snapshot::Trigger;
+use ludonimbus_core::steamcollections::{self, Applied, Diff};
 use ludonimbus_core::sync::{self, Ctx, Resolution};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// One store shared by the test and the device.
 #[derive(Clone, Default)]
@@ -142,4 +146,43 @@ fn a_game_goes_on_a_shelf_and_comes_off_it() {
     shelf::set(&c, &["hollow".into()], "ord:k", true).unwrap();
     let order: Vec<String> = record("hollow").tags.into_iter().filter(|t| t.starts_with(shelf::ORDER)).collect();
     assert_eq!(order, vec!["ord:k".to_string()]);
+
+    // Several tags at once (the Steam plugin's collections): one write for
+    // the card, put on wins over taken off, order keys and games without a
+    // card left out, nothing written past the deadline or when nothing changes.
+    let later = Instant::now() + Duration::from_secs(30);
+    let edits = BTreeMap::from([
+        ("hollow".to_string(), (vec![FAVORITE.to_string(), "col:RPG".to_string(), "ord:z".to_string()], vec!["col:RPG".to_string(), PINNED.to_string()])),
+        ("never".to_string(), (vec![FAVORITE.to_string()], vec![])),
+    ]);
+    assert_eq!(shelf::edit(&c, &edits, later).unwrap(), Edited { written: 1, more: false });
+    assert_eq!(record("hollow").tags, vec!["ord:k".to_string(), "col:RPG".to_string(), FAVORITE.to_string()]);
+    assert_eq!(shelf::edit(&c, &edits, later).unwrap(), Edited { written: 0, more: false });
+    let soon = BTreeMap::from([("hollow".to_string(), (vec!["col:Later".to_string()], vec![]))]);
+    assert_eq!(shelf::edit(&c, &soon, Instant::now()).unwrap(), Edited { written: 0, more: true });
+    assert!(!record("hollow").tags.contains(&"col:Later".to_string()));
+
+    // Steam's changes onto the card for a game in Steam (a shortcut in account
+    // 1), only what differs from the copy of the cards' tags on this device;
+    // other app ids are ignored.
+    config::update(|cfg| {
+        cfg.cloud = CloudConfig::LocalFolder { path: dir.path().join("cloud") };
+        cfg.game_mut("hollow").unwrap().steam = Some(SteamLink { account: "1".into(), appid: 3_000_000_001, enabled: true, original: None, created: false });
+        Ok(())
+    })
+    .unwrap();
+    let c = ctx();
+    savelib::refresh(&c.cfg, c.cloud().unwrap()).unwrap();
+    let budget = Duration::from_secs(30);
+    let diff = Diff { add: vec![("col:N64".into(), 3_000_000_001), ("col:N64".into(), 42)], remove: vec![(FAVORITE.into(), 3_000_000_001)], ..Diff::default() };
+    assert_eq!(steamcollections::apply(&c, "1", &diff, budget).unwrap(), Applied { changes: 1, more: false });
+    let tags = record("hollow").tags;
+    assert!(tags.contains(&"col:N64".to_string()) && !tags.contains(&FAVORITE.to_string()), "{tags:?}");
+    let w = steamcollections::want(&config::load().unwrap(), "1");
+    assert_eq!((w.apps.clone(), w.cards.clone(), w.collections.get("N64").cloned()), (vec![3_000_000_001], vec![3_000_000_001], Some(vec![3_000_000_001])));
+    // The same again: the copy of the tags already has it, nothing is written.
+    assert_eq!(steamcollections::apply(&c, "1", &diff, budget).unwrap().changes, 0);
+    // A slow cloud: what is left waits for the next call.
+    let diff = Diff { add: vec![("col:Later".into(), 3_000_000_001)], ..Diff::default() };
+    assert!(steamcollections::apply(&c, "1", &diff, Duration::ZERO).unwrap().more);
 }

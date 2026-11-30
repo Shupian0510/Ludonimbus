@@ -72,13 +72,23 @@ pub struct Caps {
     pub artwork: bool,
     /// Set a shortcut's icon while Steam runs (`SetShortcutIcon`; API 7).
     pub shortcut_icon: bool,
+    /// Read and change Steam's collections and favourites while Steam runs
+    /// (`collectionStore`; API 8, [`crate::steamcollections`]).
+    #[serde(default)]
+    pub collections: bool,
 }
 
 impl Caps {
-    /// `cloud,launchOptions,artwork,shortcutIcon` as a plugin sends it.
+    /// `cloud,launchOptions,artwork,shortcutIcon,collections` as a plugin sends it.
     pub fn parse(s: &str) -> Caps {
         let has = |w: &str| s.split(',').any(|c| c.trim() == w);
-        Caps { cloud: has("cloud"), launch_options: has("launchOptions"), artwork: has("artwork"), shortcut_icon: has("shortcutIcon") }
+        Caps {
+            cloud: has("cloud"),
+            launch_options: has("launchOptions"),
+            artwork: has("artwork"),
+            shortcut_icon: has("shortcutIcon"),
+            collections: has("collections"),
+        }
     }
 
     fn or(self, o: Caps) -> Caps {
@@ -87,6 +97,7 @@ impl Caps {
             launch_options: self.launch_options || o.launch_options,
             artwork: self.artwork || o.artwork,
             shortcut_icon: self.shortcut_icon || o.shortcut_icon,
+            collections: self.collections || o.collections,
         }
     }
 }
@@ -706,8 +717,12 @@ mod tests {
         assert_eq!(r(true, true, true, Some(1)).synced(), None);
         assert_eq!(Caps::parse("cloud,launchOptions"), Caps { cloud: true, launch_options: true, ..Caps::default() });
         assert_eq!(Caps::parse("cloud"), Caps { cloud: true, ..Caps::default() });
+        assert!(Caps::parse("cloud,collections").collections && !Caps::parse("cloud").collections);
         assert_eq!(Caps::parse(""), Caps::default());
-        assert_eq!(Caps::parse("cloud,launchOptions,artwork,shortcutIcon"), Caps { cloud: true, launch_options: true, artwork: true, shortcut_icon: true });
+        assert_eq!(
+            Caps::parse("cloud,launchOptions,artwork,shortcutIcon"),
+            Caps { cloud: true, launch_options: true, artwork: true, shortcut_icon: true, collections: false }
+        );
         // What an older version wrote down still reads.
         let old: Caps = serde_json::from_str(r#"{"cloud":true,"launchOptions":false}"#).unwrap();
         assert_eq!(old, Caps { cloud: true, ..Caps::default() });

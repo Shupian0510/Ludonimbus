@@ -23,7 +23,7 @@ ludonimbus-agent ┘   （没有窗口的后台服务：Steam Deck 游戏模式�
 启动时在 `127.0.0.1` 的随机端口上监听，并写入数据文件夹里的 `agent.json`（Windows 是 `%APPDATA%\Ludonimbus\agent.json`，Linux 是 `~/.config/Ludonimbus/agent.json`）：
 
 ```json
-{ "port": 54262, "token": "<64 位十六进制，每次启动都会变>", "pid": 48080, "version": "1.0.0", "apiVersion": 7, "headless": false }
+{ "port": 54262, "token": "<64 位十六进制，每次启动都会变>", "pid": 48080, "version": "1.0.0", "apiVersion": 8, "headless": false }
 ```
 
 `headless` 为 `true` 时是 `ludonimbus-agent` 写的。Flatpak 版写的文件多一个 `"flatpak": true`：沙箱内外进程号不一样，另一边判断它还在不在时看端口有没有回应。桌面应用启动时直接写这个文件，正常退出时删除（只删自己写的）；被强制结束时文件会留下，插件连不上就当作「未运行」。`ludonimbus-agent` 每 5 秒看一次：文件里的进程不在了（或没有文件）就写自己的，桌面应用在运行时让开。
@@ -55,10 +55,11 @@ ludonimbus-agent ┘   （没有窗口的后台服务：Steam Deck 游戏模式�
 | GET | `/v1/games/{key}/newer` | （API 3）同一个游戏的另一个版本（例如 Steam 版和重编译版）在云端有更新的存档时返回 `{ key, name, label, snapshot }`，否则 `null` |
 | POST | `/v1/games/{key}/newer/{id}/apply` | （API 3）在后台把这份存档应用到这个游戏，立即返回 `{ started: true }`；`{id}` 不是 `newer` 给的那份时 404，游戏运行中或正在同步时 409 |
 | POST | `/v1/games/{key}/newer/{id}/dismiss` | （API 3）这份不再提示 |
-| GET | `/v1/steam/plugin/poll?session=&kind=&version=&caps=&account=` | （API 5）插件每 2 秒问一次：报上自己能做什么（`caps`：`cloud`、`launchOptions`，API 7 起还有 `artwork`、`shortcutIcon`），取走等着它的请求。返回 `{ requests: [{ id, appid, account, kind: "read" \| "cloud" \| "launchOptions" \| "artwork" \| "clearArtwork" \| "shortcutIcon", on?, value?, asset?, path? }], watch: [appid…], resend, apiVersion }`。见下面「经插件改 Steam 的设置」和「Steam 里的封面」 |
+| GET | `/v1/steam/plugin/poll?session=&kind=&version=&caps=&account=` | （API 5）插件每 2 秒问一次：报上自己能做什么（`caps`：`cloud`、`launchOptions`，API 7 起还有 `artwork`、`shortcutIcon`，API 8 起还有 `collections`），取走等着它的请求。返回 `{ requests: [{ id, appid, account, kind: "read" \| "cloud" \| "launchOptions" \| "artwork" \| "clearArtwork" \| "shortcutIcon", on?, value?, asset?, path? }], watch: [appid…], resend, apiVersion }`。见下面「经插件改 Steam 的设置」和「Steam 里的封面」 |
 | GET | `/v1/steam/plugin/art/{id}?session=` | （API 7）插件取走的 `artwork` 请求的图片 `{ data, mime }`（base64；`image/png`、`image/jpeg`、`image/webp`）。只给取走它、还没回答的那次插件运行（`session`），否则 404；最大 6 MiB |
 | POST | `/v1/steam/plugin/done/{id}?session=&ok=1\|0&error=&<报告>` | （API 5）插件做完一个请求，带上 Steam 现在的设置（封面的请求不带） |
 | POST | `/v1/steam/apps/{appid}/report?session=&account=&<报告>` | （API 5）插件主动报告 `watch` 里的游戏在 Steam 里的设置（变了才报） |
+| POST | `/v1/steam/plugin/collections?session=&account=&d=&error=` | （API 8）插件同步收藏夹：`d` 是 Steam 里上次同步以来的变化（JSON `{ add: [[tag, appid]…], remove, rename: [["col:旧", "col:新"]…], name?, deleted? }`，`tag` 是 `favorite` 或 `col:<名字>`；不带就只问），`error` 是插件上次在 Steam 里出的错（只写进日志）。返回 `{ applied, more, want: { enabled, name, apps, cards, favorite, collections: { 名字: [appid…] } } }`；`d` 不是 JSON 时 400。见下面「收藏夹」 |
 | POST | `/v1/games/{key}/steam-cloud/take-over` | （API 5）Steam 游戏页上的「改成同步」：只给「只备份」的游戏，插件连着时在后台接管，立即返回 `{ started: true }`；不是只备份、插件没连上、游戏在运行或在同步时 409 |
 | GET | `/v1/games?refresh=1` | （API 6）游戏库里的每个游戏，只用本机有的（不问云端）：`{ games: [{ key, name, appid, autoSync, store, backlog, phase, status, lastSyncAt, lastSyncedDevice, cloudHead, local, writeNotes, pending, conflict, lastError, checkedAt, cover, wide }], paused, lang, apiVersion }`（`cloudHead`、`local`、`writeNotes` 是 API 7，和状态里的一样）。`status` 是上次检查的结果；`cover` / `wide` 是封面 / 横幅图片文件的时间（秒），没有时 `null`。`refresh=1` 时，缓存超过 10 分钟的游戏在后台一个接一个重新检查（同时只有一轮） |
 | GET | `/v1/games/{key}/status?refresh=1` | （API 6）按 key 取一个游戏的状态，返回值和 `/v1/steam/apps/{appid}` 一样 |
@@ -102,11 +103,11 @@ ludonimbus-agent ┘   （没有窗口的后台服务：Steam Deck 游戏模式�
   "backlog": null,                 // API 4：玩完后还没传完的：{ state: "uploading" | "waiting", versions, bytes }
   "paused": false,                 // API 6：这台设备暂停了同步
   "appid": 3000000001,             // API 6：这台设备启动它用的 Steam app id（快捷方式的，或 Steam 装的游戏的）
-  "apiVersion": 7
+  "apiVersion": 8
 }
 ```
 
-`apiVersion` 从 0.6 起是 2，0.7 是 3，1.0 是 7（4–6 是 1.0 的测试版）。`status` 多了 `savesMissing`（API 6）：这台设备同步过这个游戏的存档，现在一个文件都找不到了（删了，或者存档所在的 SD 卡没插）。不会把空的存档当成最新版本上传，玩完后和后台的同步也不会自己写回去；用户点「立即同步」/「取回」时取回最新的一份，经 Steam 启动时包装器在启动前照常取回。旧插件不认识这个值时什么都不显示。插件按它决定点击状态项是打开版本列表（2 起）还是打开 Ludonimbus（旧版应用）。
+`apiVersion` 从 0.6 起是 2，0.7 是 3，1.0 是 8（4–7 是 1.0 的测试版）。`status` 多了 `savesMissing`（API 6）：这台设备同步过这个游戏的存档，现在一个文件都找不到了（删了，或者存档所在的 SD 卡没插）。不会把空的存档当成最新版本上传，玩完后和后台的同步也不会自己写回去；用户点「立即同步」/「取回」时取回最新的一份，经 Steam 启动时包装器在启动前照常取回。旧插件不认识这个值时什么都不显示。插件按它决定点击状态项是打开版本列表（2 起）还是打开 Ludonimbus（旧版应用）。
 
 `phase` 的来源：提供接口的程序自己正在同步（桌面应用里界面、本机接口、托盘监视共用一把锁，同一个游戏不会同时跑两个同步）→ `syncing`；`ludonimbus-run` 在 `running/<key>.json` 里写的阶段 → `preLaunch` / `playing` / `uploading`；否则看游戏进程是否在运行。
 
@@ -159,6 +160,17 @@ Decky 面板不再每 5 秒问一次状态，而是等 `GET /v1/changes`：服�
 - **应用里显示哪张**：Steam 里的游戏（快捷方式或 Steam 安装的游戏）在 Steam 的自定义图片和你在 Ludonimbus 里选的之间显示较新的一张（一样新时用 Steam 的），所以关掉「同时用在 Steam 里」换的图片在应用里照样看得到，在 Steam 里换的也看得到；都没有时 Steam 安装的游戏显示 Steam 自己的图片（游戏库缓存），再没有才是自动配的（`artsync::shown`）。
 - **别的设备上选的**：你在别的设备上选的图片（或在那台设备的 Steam 里换的），这台设备同步时取回来，也用到这里的 Steam 里，路子和上面一样；「改回自动」时放回 Steam 原来的。在这里的 Steam 里换的图片也算你选的，会传到别的设备（docs/plan-v2.md 第 3.6 节「封面跟着你走」）。
 
+### 收藏夹（API 8，1.0）
+
+游戏库的收藏夹和 Steam 的收藏夹保持一致：★ 收藏对 Steam 自己的「收藏」，你建的每个收藏夹对 Steam 里同名的收藏夹；另外 Steam 里有一个收藏夹（默认叫「Ludonimbus」，在设置 › Steam 里改名或关掉）装着游戏库里所有在 Steam 中的游戏。应用这边在 `crates/core/src/steamcollections.rs`，插件这边是两个插件的 `collections.ts`（`plugin-millennium/frontend/` 和 `plugin-decky/src/`，两份一样）。
+
+- **哪些游戏**：游戏库里在这个 Steam 账号下的游戏：Steam 装的游戏（app id）和非 Steam 快捷方式（快捷方式 id）。★ 收藏和你建的收藏夹只同步云端有卡片的游戏，因为它们是卡片上的标签（`shelf.rs`）；还没上传过存档的游戏只进「Ludonimbus」收藏夹。Steam 收藏夹里别的游戏、Steam 自己的收藏夹（全部、隐藏、未分类等）和动态收藏夹一概不碰。
+- **怎么同步**：应用回应时插件每 5 秒同步一次。先读 Steam 的收藏夹（`collectionStore.collectionsFromStorage`），把上次同步以来 Steam 里的变化发给应用（`d`：加进或移出收藏夹的游戏、改了名的收藏夹、「Ludonimbus」收藏夹改了名或被删了）；应用写进卡片的标签（只写和本机记下的标签不一样的，一张卡片读一次写一次），回答 Steam 应该是什么样（`want`）；插件再只改 Steam 里不一样的地方。两边同时改了同一项时听 Steam 的。两边上次一致的样子，插件按账号记在 Steam 页面的 localStorage 里：一个游戏只有两边上次都在某个收藏夹里，才会因为一边移出而在另一边也移出；第一次同步（或记录丢了）把 Steam 有的全部发过去，只加不删。
+- **「Ludonimbus」收藏夹**：按 Steam 的收藏夹 id 认（第一次按名字找，没有就建）。在 Steam 里改名，应用记下新名字；在设置里改名，Steam 里跟着改。游戏加进库就进这个收藏夹；在 Steam 里把某个游戏移出去，插件记住、不再放回（在 Steam 里放回去就又算进来），也绝不会因此把游戏从库里删掉。在 Steam 里删掉它，设置里的开关就关上；在设置里关掉，插件把它从 Steam 里删掉，游戏不受影响。
+- **名字**：Steam 存一个新收藏夹时会删掉同名（按 Steam 自己的比较方式）的别的收藏夹，所以插件从不建同名的第二个，Steam 有这个名字的就用它。Steam 收藏夹的名字按应用的规矩取（去掉控制字符和首尾空格，最多 40 个字）。在 Ludonimbus 里改名，插件把 Steam 里那个收藏夹改成新名字（游戏和上次一致时）；在 Ludonimbus 里删掉收藏夹，库里的游戏从 Steam 的那个收藏夹里移出，空了就删掉它。
+- **等 Steam 准备好**：Steam 启动后过一会儿才读出收藏夹，在那之前它对每个游戏都说「是收藏」。插件等收藏夹读出来（`favorite` 和 `hidden` 两个系统收藏夹都在）、隔 5 秒再看一次没变，才开始同步。
+- **慢和失败**：应用一次最多写 8 秒（插件的后端只等 20 秒），写不完回答 `more: true`，插件下次把剩下的再发，这次不改 Steam；同时只有一次在写（另一次直接回答 `more`）。插件里 Steam 存或删一个收藏夹最多等 5 秒。Steam 不回应、应用出错时这次结束，下一次等得更久（30 秒起，每次翻倍，最多 10 分钟），出的错下次带在 `error` 里写进 `steamplugin.log`。没有插件或插件太旧时，收藏夹只在 Ludonimbus 里。`collectionStore` 是 Steam 的内部接口，Steam 更新可能改它：做不到就不做，Ludonimbus 里的收藏夹照常用。
+
 ## Decky 插件（游戏模式）
 
 源码在 `plugin-decky/`：前端 `src/index.tsx`，后端 `main.py`（只读 `agent.json` 转发请求，外加启动后台服务）。快捷菜单面板里：
@@ -167,6 +179,7 @@ Decky 面板不再每 5 秒问一次状态，而是等 `GET /v1/changes`：服�
 - 全部游戏（API 6）：每个游戏一行（图标、名字、状态），一个按钮：立即同步，云端更新或本机存档不见了时「取回」，冲突时「选一份…」（Steam 的对话框：两份的事实、用云端的 / 用本机的）；上面是「全部同步」。需要处理的排在前面。
 - 「取回」和「使用云端存档」带上看到的那份和本机存档（API 7），有 `writeNotes` 时先用 Steam 的对话框说一遍再做。连的是 API 7 以前的应用时照旧（不带，也没有那几行）。
 - 暂停同步 / 继续同步。
+- 收藏夹和 Steam 同步（API 8，`src/collections.ts`），和 Millennium 插件一样，见上面「收藏夹」。
 - Ludonimbus 连不上时：「启动 Ludonimbus」，后端运行 `systemctl --user start ludonimbus-agent.service`（插件后端没有用户会话，所以带上 `XDG_RUNTIME_DIR` 和会话总线；以 root 运行时用 `--machine=<用户>@`），等它回应最多 15 秒；没装服务、启动失败、启动了但没回应时分别说明。
 - 面板打开时等 `/v1/changes`，有变化才重新读；旧应用退回每 5 秒一次。
 

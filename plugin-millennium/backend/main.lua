@@ -375,6 +375,19 @@ function plugin_report(appid, query)
 end
 
 ---@ffi
+--- The library's collections and Steam's (API 8): what changed in Steam goes
+--- to the app, the answer says how Steam should be.
+---@param query string
+---@return string
+function plugin_collections(query)
+    local q = query_part(query)
+    if not q then
+        return failure("bad_request")
+    end
+    return request("POST", "/v1/steam/plugin/collections?" .. q)
+end
+
+---@ffi
 --- Hand a backed-up Steam game to Ludonimbus: Steam Cloud off, Ludonimbus syncs it.
 ---@param key string
 ---@return string

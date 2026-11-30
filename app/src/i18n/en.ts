@@ -1009,6 +1009,10 @@ export const settings: typeof Zh.settings = {
   runner: "Launch wrapper",
   runnerMissing: "ludonimbus-run.exe is missing, so Steam auto-sync can't work. Please reinstall Ludonimbus.",
   screenshotsHint: "Screenshots are much bigger than saves. Downloaded screenshots go into this PC's Steam screenshot folder of the same game.",
+  steamCollection: "Steam collection",
+  steamCollectionName: "The collection's name in Steam",
+  steamCollectionHint:
+    "Steam gets a collection with every game of the library that is in Steam; rename it here or in Steam. ★ Favorites and your own collections sync with Steam both ways too. Needs the Steam plugin; without it they stay in Ludonimbus. Turning this off deletes that collection in Steam; the games stay.",
   about: "About",
   version: "Version",
   checkUpdate: "Check for updates",

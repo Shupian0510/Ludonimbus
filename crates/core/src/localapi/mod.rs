@@ -91,7 +91,9 @@ use std::time::{Duration, Instant};
 /// and what matters for writing the cloud's saves here (`writeNotes`); the
 /// version list says which save is this device's by content
 /// (`currentId`) and whose line making one current reaches (`line`).
-pub const API_VERSION: u32 = 7;
+/// API 8: the plugins sync the library's collections with Steam's
+/// (`POST /v1/steam/plugin/collections`, [`crate::steamcollections`]).
+pub const API_VERSION: u32 = 8;
 
 fn log(msg: impl AsRef<str>) {
     logger::log("agent", msg);
