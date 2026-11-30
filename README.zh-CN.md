@@ -112,7 +112,7 @@ Ludonimbus 是免费开源的 Steam 云存档替代方案，让这些游戏也�
 | Vita3K | PS Vita | 按游戏 |
 | RetroArch | 多平台 | 按游戏（按游戏文件名） |
 | Ryujinx | Switch | 按游戏；每台电脑上找到当前用户档案的存档，换电脑后没有就自动新建（需要先关闭 Ryujinx） |
-| Eden、Citron、Sudachi、Suyu、yuzu | Switch | 整个模拟器（存档和本机的用户档案绑定，分开同步换电脑后会对不上） |
+| Eden、Citron、Sudachi、Suyu、yuzu | Switch | 按游戏；和 Ryujinx 用同一套存档，两边、换电脑都能接着玩 |
 | PCSX2 | PS2 | 整个模拟器（记忆卡是所有游戏共用的） |
 | DuckStation | PS1 | 整个模拟器 |
 | Xenia | Xbox 360 | 整个模拟器 |

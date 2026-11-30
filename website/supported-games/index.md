@@ -24,7 +24,7 @@ Ludonimbus 同步的是 Steam 云存档管不到的游戏。它知道这些游�
 | Cemu | Wii U | 按游戏；读取你在 Cemu 里设置的 MLC 文件夹 |
 | Azahar、Citra、Lime3DS | 3DS | 按游戏 |
 | Ryujinx | Switch | 按游戏；在每台电脑上找到当前用户档案的存档 |
-| Eden、Citron、Sudachi、Suyu、yuzu | Switch | 整个模拟器（存档和本机用户档案绑定） |
+| Eden、Citron、Sudachi、Suyu、yuzu | Switch | 按游戏；和 Ryujinx 用同一套存档，互相接着玩 |
 | RPCS3 | PS3 | 按游戏 |
 | shadPS4 | PS4 | 按游戏 |
 | PPSSPP | PSP | 按游戏 |

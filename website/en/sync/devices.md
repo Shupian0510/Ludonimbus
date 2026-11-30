@@ -72,4 +72,4 @@ A device still running an older Ludonimbus is marked "Needs an update", see the 
 ## Emulators on several devices
 
 - Emulators can live in different folders on each device; saves are tracked by the emulator's data folder.
-- **Switch emulators**: Ryujinx syncs game by game and finds the current user profile's save on each device, creating it when missing (Ryujinx must be closed). Eden, Citron, Sudachi, Suyu and yuzu can only sync the whole emulator, including user profiles. See [Emulators](../supported/emulators.md).
+- **Switch emulators**: Ryujinx syncs game by game and finds the current user profile's save on each device, creating it when missing (Ryujinx must be closed). Eden, Citron, Sudachi, Suyu and yuzu also sync game by game, using the user profile currently selected in the emulator on each device. One game also carries on between Ryujinx and these emulators. See [Emulators](../supported/emulators.md).
