@@ -77,6 +77,11 @@
   flex-wrap: wrap;
   gap: 8px;
 }
+/* 「对调」 at the end of the 「从」 row: from and to change places. */
+.cv-swap {
+  flex: none;
+  margin-top: 2px;
+}
 .chip.cv-choice {
   gap: 7px;
 }

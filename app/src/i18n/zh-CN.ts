@@ -217,6 +217,7 @@ export const convert = {
   versions: (n: number) => `${n} 个版本`,
   from: "从",
   to: "到",
+  swap: "对调「从」和「到」",
   here: "本机",
   inCloud: "云端",
   notAdded: "未加入游戏库",

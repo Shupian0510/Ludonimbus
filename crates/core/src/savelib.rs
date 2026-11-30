@@ -190,6 +190,23 @@ pub struct Cached {
     /// ([`crate::shelf`]). Only cards that have any.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub tags: BTreeMap<String, Vec<String>>,
+    /// What kinds of installs began the cards' save lines, by record id
+    /// ([`crate::cloud::Cloud::record_kinds`]): which platform a game only
+    /// the cloud has was saved on.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub kinds: BTreeMap<String, Vec<String>>,
+}
+
+/// The game platform a game only the cloud has was saved on: the store
+/// (`steam`, `epic`, `gog`, `xbox`) every save line of its card began on.
+/// `None` when the lines say nothing, or name another kind of install or
+/// more than one platform: then it can't be told which version they are.
+pub fn store_of(cfg: &AppConfig, c: &Cached, key: &str) -> Option<String> {
+    let kinds = c.kinds.get(&crate::shelf::record_of(cfg, key))?;
+    match kinds.as_slice() {
+        [one] if matches!(one.as_str(), "steam" | "epic" | "gog" | "xbox") => Some(one.clone()),
+        _ => None,
+    }
 }
 
 fn cache_file() -> PathBuf {
@@ -275,7 +292,9 @@ pub fn refresh(cfg: &AppConfig, cloud: &Cloud) -> Result<Cached> {
         crate::logger::log("app", format!("reading the cards' shelves failed: {e:#}"));
         cached(cfg).tags
     });
-    let c = Cached { fetched_at: Some(Utc::now()), scope: scope(&cfg.cloud), games, tags };
+    // From the same reading of the records (no other request).
+    let kinds = cloud.record_kinds().unwrap_or_else(|_| cached(cfg).kinds);
+    let c = Cached { fetched_at: Some(Utc::now()), scope: scope(&cfg.cloud), games, tags, kinds };
     save_cache(&c)?;
     let adopt: Vec<(String, String)> = c
         .games
@@ -415,7 +434,8 @@ fn set_links(cloud: Option<&Cloud>, keys: &[String], value: &str) -> Result<()> 
         cloud.put_game(cg)?;
     }
     let cfg = config::load()?;
-    save_cache(&Cached { fetched_at: Some(Utc::now()), scope: scope(&cfg.cloud), games: list, tags: cached(&cfg).tags })
+    let before = cached(&cfg);
+    save_cache(&Cached { fetched_at: Some(Utc::now()), scope: scope(&cfg.cloud), games: list, tags: before.tags, kinds: before.kinds })
 }
 
 /// Mark `keys` as versions of one game. Keeps the link one of them already
@@ -441,6 +461,28 @@ pub fn unlink(cloud: Option<&Cloud>, key: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cloud_game_is_of_the_platform_all_its_lines_began_on() {
+        let kinds = |k: &[&str]| k.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let c = Cached {
+            kinds: BTreeMap::from([
+                ("steam-only".to_string(), kinds(&["steam"])),
+                ("epic-only".to_string(), kinds(&["epic"])),
+                ("two".to_string(), kinds(&["steam", "xbox"])),
+                ("other-pc".to_string(), kinds(&["pc"])),
+                ("emulator".to_string(), kinds(&["emu:ryujinx"])),
+            ]),
+            ..Cached::default()
+        };
+        let cfg = AppConfig::default();
+        assert_eq!(store_of(&cfg, &c, "steam-only").as_deref(), Some("steam"));
+        assert_eq!(store_of(&cfg, &c, "epic-only").as_deref(), Some("epic"));
+        // Two platforms, another kind of install, nothing known: can't be told.
+        for key in ["two", "other-pc", "emulator", "unknown"] {
+            assert_eq!(store_of(&cfg, &c, key), None, "{key}");
+        }
+    }
 
     fn entry(key: &str, name: &str, saves: &[&str], ludusavi: Option<&str>, game: Option<&str>) -> GameEntry {
         GameEntry {

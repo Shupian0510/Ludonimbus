@@ -9,6 +9,11 @@ import type { PlaytimeSummary } from "./PlaytimeSummary";
  */
 export type CloudOnlyView = { key: string, name: string, adapter: string | null, adapterName: string | null, platform: string | null, ludusaviTitle: string | null, saves: Array<string>, source: GameSource, 
 /**
+ * The game platform its saves were made on (`steam`, `epic`, `gog`,
+ * `xbox`), when its save lines say: as [`GameView`]'s.
+ */
+installedBy: string | null, 
+/**
  * Artwork downloaded from the cloud (see `artsync`).
  */
 art: ArtView, 

@@ -104,7 +104,13 @@ export function Convert({ overview, onChanged }: { overview: Overview; onChanged
     const out: Group[] = [];
     for (const card of cardsOf(overview)) {
       const fam = card.main.family;
-      const versions = [...card.members.map(memberVersion), ...installs.filter((i) => i.family === fam).map(installVersion)];
+      const outside = installs.filter((i) => i.family === fam);
+      // Saves only in the cloud that were made on the platform of a version on
+      // this PC are that version's (they go back with 「导入」 or 「从云端恢复」):
+      // nothing to convert. Only a version of another platform is.
+      const platformsHere = new Set([...outside.map((i) => i.store), ...card.members.flatMap((m) => (m.game?.installedBy ? [m.game.installedBy] : []))]);
+      const members = card.members.filter((m) => m.game || !m.cloud?.installedBy || !platformsHere.has(m.cloud.installedBy));
+      const versions = [...members.map(memberVersion), ...outside.map(installVersion)];
       if (versions.length >= 2 && versions.some((v) => v.here)) out.push({ key: `f:${fam}`, name: card.name, cover: (card.main.game ?? card.main.cloud)?.art.cover ?? null, versions });
     }
     // Versions of a game that isn't in the library at all: installs that share an id.
@@ -141,6 +147,30 @@ export function Convert({ overview, onChanged }: { overview: Overview; onChanged
   const fromSnap = (v: Version | undefined) => (v?.member && !v.member.game ? latest[v.member.key] : undefined);
   /** A version only in the cloud can be read once its newest save is known. */
   const readable = (v: Version) => v.here || !!fromSnap(v);
+
+  /**
+   * Both rows list every version (「到」: the ones on this PC). Picking in one
+   * row the version the other has turns the way round, so a game with two
+   * versions here goes either way (Xbox → Steam, Steam → Xbox).
+   */
+  const pickFrom = (g: Group, id: string) => {
+    if (id === toId) {
+      const back = g.versions.find((v) => v.id === fromId && v.here);
+      setToId(back?.id ?? g.versions.find((v) => v.here && v.id !== id)?.id ?? null);
+    }
+    setFromId(id);
+  };
+  const pickTo = (g: Group, id: string) => {
+    if (id === fromId) setFromId(toId ?? g.versions.find((v) => v.id !== id)?.id ?? null);
+    setToId(id);
+  };
+  /** 「对调」: from becomes to, when the one it came from is on this PC and the other can be read. */
+  const canSwap = !!from && !!to && from.here && readable(to);
+  const swap = () => {
+    if (!canSwap) return;
+    setFromId(to!.id);
+    setToId(from!.id);
+  };
 
   const start = () => {
     if (!group || !from || !to) return;
@@ -216,20 +246,21 @@ export function Convert({ overview, onChanged }: { overview: Overview; onChanged
                     <div className="cv-step">
                       <span className="cv-label">{c.from}</span>
                       <div className="cv-choices" role="radiogroup" aria-label={c.from}>
-                        {g.versions
-                          .filter((v) => v.id !== toId)
-                          .map((v) => (
-                            <Choice key={v.id} v={v} on={v.id === fromId} snap={fromSnap(v)} disabled={!readable(v)} onPick={() => setFromId(v.id)} />
-                          ))}
+                        {g.versions.map((v) => (
+                          <Choice key={v.id} v={v} on={v.id === fromId} snap={fromSnap(v)} disabled={!readable(v)} onPick={() => pickFrom(g, v.id)} />
+                        ))}
                       </div>
+                      <button type="button" className="icon-btn cv-swap" onClick={swap} disabled={!canSwap} title={c.swap} aria-label={c.swap}>
+                        <Icon name="swap" size={16} />
+                      </button>
                     </div>
                     <div className="cv-step">
                       <span className="cv-label">{c.to}</span>
                       <div className="cv-choices" role="radiogroup" aria-label={c.to}>
                         {g.versions
-                          .filter((v) => v.here && v.id !== fromId)
+                          .filter((v) => v.here)
                           .map((v) => (
-                            <Choice key={v.id} v={v} on={v.id === toId} onPick={() => setToId(v.id)} />
+                            <Choice key={v.id} v={v} on={v.id === toId} onPick={() => pickTo(g, v.id)} />
                           ))}
                       </div>
                     </div>

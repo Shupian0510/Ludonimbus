@@ -908,7 +908,7 @@ export function Library({
   // Each card's category (the platform that installed its current version, else where it comes from), and the categories with their counts.
   const platforms = usePlatforms();
   const categoryOf = useMemo(
-    () => categorize(sorted.map((c) => ({ key: c.key, source: c.source, installedBy: c.main.game?.installedBy ?? null })), platforms),
+    () => categorize(sorted.map((c) => ({ key: c.key, source: c.source, installedBy: c.main.game?.installedBy ?? c.main.cloud?.installedBy ?? null })), platforms),
     [sorted, platforms],
   );
   const categories = useMemo(() => categoryList(categoryOf, currentLang()), [categoryOf]);

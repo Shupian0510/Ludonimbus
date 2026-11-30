@@ -4,7 +4,7 @@
 
 use super::{blocking, CmdResult};
 use crate::{art, watcher};
-use ludonimbus_core::cloud::{self, CloudGame};
+use ludonimbus_core::cloud;
 use ludonimbus_core::config::{self, AppConfig, CloudConfig, CloudKind, GameEntry};
 use ludonimbus_core::state::{self, ConflictInfo};
 use ludonimbus_core::sync::{self, Ctx};
@@ -279,6 +279,9 @@ pub struct CloudOnlyView {
     ludusavi_title: Option<String>,
     saves: Vec<String>,
     source: games::Source,
+    /// The game platform its saves were made on (`steam`, `epic`, `gog`,
+    /// `xbox`), when its save lines say: as [`GameView`]'s.
+    installed_by: Option<String>,
     /// Artwork downloaded from the cloud (see `artsync`).
     art: ArtView,
     /// The game's playtime, from this PC's copy of the other devices'.
@@ -300,13 +303,14 @@ pub struct CloudOnlyView {
 /// (`deleted`) the ones deleted from it (「最近删除」, `cloudtrash`).
 pub(crate) fn cloud_only_views(
     cfg: &AppConfig,
-    cloud: &[CloudGame],
+    cached: &savelib::Cached,
     families: &HashMap<String, String>,
     playtimes: &Playtimes,
-    shelves: &BTreeMap<String, Vec<String>>,
     deleted: bool,
 ) -> Vec<CloudOnlyView> {
-    cloud
+    let shelves = &cached.tags;
+    cached
+        .games
         .iter()
         .filter(|c| cfg.game(&c.key).is_none())
         .filter(|c| ludonimbus_core::shelf::deleted_at(&ludonimbus_core::shelf::of(cfg, shelves, &c.key)).is_some() == deleted)
@@ -316,6 +320,17 @@ pub(crate) fn cloud_only_views(
             let pick = |kind: &str| localart::file(&c.key, kind).map(|f| art::local_url(&c.key, kind, &f));
             let others = playtime::other_logs(&c.key);
             let session = lastplayed::last_session(&c.key, &sync::platform(&g), None, others.iter().map(|(k, l)| (k.as_str(), l)));
+            // The platform its saves were made on, as its save lines say: named
+            // like a game of that platform here (Steam's with Steam's logo).
+            let store = savelib::store_of(cfg, cached, &c.key);
+            let mut look = g.clone();
+            if store.as_deref() == Some("steam") {
+                look.store = Some(Default::default());
+            }
+            let mut source = games::Source { logo: logos::for_game(&look, adapter).and_then(|f| art::logo_url(&f)), ..games::source(&g) };
+            if let Some(s) = &store {
+                source.label = Some(ludonimbus_core::stores::name(s).to_string());
+            }
             CloudOnlyView {
                 key: c.key.clone(),
                 name: c.name.clone(),
@@ -324,7 +339,8 @@ pub(crate) fn cloud_only_views(
                 platform: adapter.and_then(|a| a.platform_label()),
                 ludusavi_title: c.ludusavi_title.clone(),
                 saves: c.saves.clone(),
-                source: games::Source { logo: logos::for_game(&g, adapter).and_then(|f| art::logo_url(&f)), ..games::source(&g) },
+                source,
+                installed_by: store,
                 art: ArtView { cover: pick("cover"), wide: pick("wide"), hero: pick("hero"), logo: pick("logo"), icon: pick("icon") },
                 playtime: playtimes.of(&c.key),
                 family: families.get(&c.key).cloned().unwrap_or_else(|| c.key.clone()),
@@ -398,8 +414,8 @@ pub async fn get_overview() -> CmdResult<Overview> {
         // An entry for Ludonimbus itself (added before scans left it out) stays hidden.
         let mut games: Vec<GameView> =
             cfg.games.iter().filter(|g| !games::is_ludonimbus(g)).map(|g| game_view(&cfg, g, &procs, &families, &playtimes, &cached.tags)).collect();
-        let mut cloud_only = cloud_only_views(&cfg, &cached.games, &families, &playtimes, &cached.tags, false);
-        let deleted = cloud_only_views(&cfg, &cached.games, &families, &playtimes, &cached.tags, true);
+        let mut cloud_only = cloud_only_views(&cfg, &cached, &families, &playtimes, false);
+        let deleted = cloud_only_views(&cfg, &cached, &families, &playtimes, true);
         mark_current(&mut games, &mut cloud_only);
         Ok(Overview {
             device_id: cfg.device.id.clone(),
