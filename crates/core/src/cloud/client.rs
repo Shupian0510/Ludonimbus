@@ -674,6 +674,30 @@ impl Cloud {
             .collect())
     }
 
+    /// What kinds of installs began each card's save lines
+    /// ([`v2::Line::kind`]: `steam`, `epic`, `xbox`, `switch`, `emu:<rule>`…),
+    /// by record id, each kind once. A record another took over has the
+    /// survivor's. Lines from before 1.0 don't say and aren't counted; a card
+    /// with none that says isn't listed. Nothing on a cloud of the older
+    /// layout.
+    pub fn record_kinds(&self) -> Result<BTreeMap<String, Vec<String>>> {
+        if self.access()? == Access::Legacy {
+            return Ok(BTreeMap::new());
+        }
+        let library = self.library()?;
+        Ok(library
+            .records
+            .iter()
+            .filter_map(|r| {
+                let card = library::resolve(&library.records, &r.id)?;
+                let mut kinds: Vec<String> = card.lines.iter().filter_map(|l| l.kind.clone()).collect();
+                kinds.sort();
+                kinds.dedup();
+                (!kinds.is_empty()).then(|| (r.id.clone(), kinds))
+            })
+            .collect())
+    }
+
     /// Where the save line of the game `key` is, for reading. No request
     /// when this device has seen the game's record before.
     pub fn place(&self, key: &str) -> Result<Place> {

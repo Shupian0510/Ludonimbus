@@ -207,6 +207,7 @@ export const convert: typeof Zh.convert = {
   versions: (n) => `${n} ${plural(n, "version", "versions")}`,
   from: "From",
   to: "To",
+  swap: "Swap From and To",
   here: "This PC",
   inCloud: "Cloud",
   notAdded: "Not in the library",

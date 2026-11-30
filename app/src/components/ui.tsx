@@ -140,6 +140,7 @@ const lucideIcons: Record<string, LucideIcon> = {
   trophy: Trophy,
   archive: Archive,
   sort: ArrowUpDown,
+  swap: ArrowUpDown,
   activity: Activity,
   "git-branch": GitBranch,
   "git-commit": GitCommitHorizontal,

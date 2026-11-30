@@ -56,12 +56,7 @@ pub async fn refresh_cloud_library() -> CmdResult<CloudLibrary> {
         if error.is_none() && ctx.has_cloud() {
             purge_deleted_now_and_then();
         }
-        Ok(CloudLibrary {
-            cloud_only: cloud_only_views(&cfg, &cached.games, &families, &playtimes, &cached.tags, false),
-            families,
-            fetched_at: cached.fetched_at,
-            error,
-        })
+        Ok(CloudLibrary { cloud_only: cloud_only_views(&cfg, &cached, &families, &playtimes, false), families, fetched_at: cached.fetched_at, error })
     })
     .await
 }

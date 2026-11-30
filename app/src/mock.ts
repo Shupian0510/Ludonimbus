@@ -438,6 +438,7 @@ function cloudGame(key: string, name: string, family: string, source: CloudOnlyV
     ludusaviTitle: name,
     saves: [],
     source,
+    installedBy: null,
     art: { cover: null, wide: null, hero: null, logo: null, icon: null },
     playtime: devicePlaytime(0, 6, 0),
     family,
@@ -501,7 +502,8 @@ const overview: Overview = {
   // Hollow Knight was added on the laptop only; so was Celeste's GOG version
   // (one game with this PC's Celeste in the save library).
   cloudOnly: [
-    cloudGame("hollow-knight", "Hollow Knight", "hollow-knight", { kind: "pc", name: null, detail: null, label: null, logo: null }),
+    // Saved on the laptop's Steam: its Steam version installed here (`mockInstalls`) is the same version, nothing to convert.
+    cloudGame("hollow-knight", "Hollow Knight", "hollow-knight", { kind: "pc", name: null, detail: null, label: "Steam", logo: null }, { installedBy: "steam" }),
     cloudGame("celeste-gog", "Celeste", "celeste", { kind: "pc", name: null, detail: null, label: "GOG", logo: null }),
   ],
   // Games deleted from the library (「最近删除」, cloudtrash.rs): none until the mock deletes one.
@@ -1122,7 +1124,12 @@ function mockInstalls(key: string | null): OtherInstall[] {
   const all = [...overview.games, ...overview.cloudOnly];
   const of = all.find((g) => g.key === key);
   const names = new Set(all.filter((g) => of && g.family === of.family).map((g) => norm(g.name)));
-  const extra = mockScene ? [] : [{ appid: 782330, name: "DOOM Eternal" }];
+  const extra = mockScene
+    ? []
+    : [
+        { appid: 782330, name: "DOOM Eternal" },
+        { appid: 367520, name: "Hollow Knight" },
+      ];
   // Which game each is a version of (the backend goes by Ludusavi titles and ids; Stardew Valley's Steam version is the Switch game's by its rule).
   const familyOf = (appid: number, name: string) =>
     appid === 413150 ? all.find((g) => g.key === "ryujinx-0100e65002bb8000")?.family ?? null : all.find((g) => norm(g.name) === norm(name))?.family ?? null;
