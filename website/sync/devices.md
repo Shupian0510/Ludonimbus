@@ -80,4 +80,4 @@
 ## 模拟器在不同设备上
 
 - 模拟器装在不同的文件夹没关系，存档按模拟器的数据目录记录。
-- **Switch 模拟器**：Ryujinx 按游戏同步，每台设备会找到当前用户档案的存档，没有就自动新建（需要先关闭 Ryujinx）。Eden、Citron、Sudachi、Suyu、yuzu 只能整个模拟器一起同步（连同用户档案）。见[模拟器](../supported/emulators.md)。
+- **Switch 模拟器**：Ryujinx 按游戏同步，每台设备会找到当前用户档案的存档，没有就自动新建（需要先关闭 Ryujinx）。Eden、Citron、Sudachi、Suyu、yuzu 也按游戏同步，每台设备按模拟器里当前选中的用户档案找存档。同一个游戏在 Ryujinx 和这几个模拟器之间也能接着玩。见[模拟器](../supported/emulators.md)。

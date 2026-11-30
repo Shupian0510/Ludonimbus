@@ -112,7 +112,7 @@ This is built on [Millennium](https://github.com/SteamClientHomebrew/Millennium)
 | Vita3K | PS Vita | Per game |
 | RetroArch | Multi-system | Per game (by game file name) |
 | Ryujinx | Switch | Per game; on each PC finds the save of the current user profile, and creates it on a new PC if missing (Ryujinx must be closed) |
-| Eden, Citron, Sudachi, Suyu, yuzu | Switch | Whole emulator (saves are tied to the local user profile, so syncing them separately wouldn't line up on another PC) |
+| Eden, Citron, Sudachi, Suyu, yuzu | Switch | Per game; the same saves as Ryujinx, so one game carries on between them and on another PC |
 | PCSX2 | PS2 | Whole emulator (memory cards are shared by all games) |
 | DuckStation | PS1 | Whole emulator |
 | Xenia | Xbox 360 | Whole emulator |

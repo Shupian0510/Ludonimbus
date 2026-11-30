@@ -24,7 +24,7 @@ Everything runs on **Windows 10 / 11 (64-bit)** with Steam installed.
 | Cemu | Wii U | Per game; reads the MLC folder you set in Cemu |
 | Azahar, Citra, Lime3DS | 3DS | Per game |
 | Ryujinx | Switch | Per game; finds the save of the current user profile on each PC |
-| Eden, Citron, Sudachi, Suyu, yuzu | Switch | Whole emulator (saves are tied to the local user profile) |
+| Eden, Citron, Sudachi, Suyu, yuzu | Switch | Per game; the same saves as Ryujinx, so one game carries on between them |
 | RPCS3 | PS3 | Per game |
 | shadPS4 | PS4 | Per game |
 | PPSSPP | PSP | Per game |
