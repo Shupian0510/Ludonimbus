@@ -2,7 +2,7 @@
 
 > 面向开发者与 AI 代理的可执行 UI 规范。每条规则都对应真实的 CSS 变量、公共组件、页面或验证方法；修改公共组件、视觉变量或交互约定时，必须在同一次改动中同步更新本文件。
 >
-> 核心代码分布：基础控件与浮层引擎在 [`app/src/components/ui.tsx`](../app/src/components/ui.tsx)，事实与存档组件在 [`app/src/components/kit.tsx`](../app/src/components/kit.tsx)，布局样式在 [`app/src/styles.css`](../app/src/styles.css)，浮层与动效在 [`app/src/overlays.css`](../app/src/overlays.css)，Nimbus Vault 黑曜石视觉变量与主题收口在 [`app/src/theme.css`](../app/src/theme.css)，玻璃浮层与流动色在 [`app/src/flow.css`](../app/src/flow.css)，整理存档库（收藏、置顶、一次选多个）与存档分支树的样式在 [`app/src/organize.css`](../app/src/organize.css)（最后加载），存档操作的唯一定义在 [`app/src/components/saveActions.tsx`](../app/src/components/saveActions.tsx)，进行中的事在 [`app/src/activity.ts`](../app/src/activity.ts)，窗口可见性与后台省电钩子在 [`app/src/useWindowVisible.ts`](../app/src/useWindowVisible.ts)。
+> 核心代码分布：基础控件与浮层引擎在 [`app/src/components/ui.tsx`](../app/src/components/ui.tsx)，事实与存档组件在 [`app/src/components/kit.tsx`](../app/src/components/kit.tsx)，布局样式在 [`app/src/styles.css`](../app/src/styles.css)，浮层与动效在 [`app/src/overlays.css`](../app/src/overlays.css)，Nimbus Vault 黑曜石视觉变量与主题收口在 [`app/src/theme.css`](../app/src/theme.css)，玻璃浮层与流动色在 [`app/src/flow.css`](../app/src/flow.css)，整理游戏库（收藏、一次选多个）与存档分支树的样式在 [`app/src/organize.css`](../app/src/organize.css)（最后加载），存档操作的唯一定义在 [`app/src/components/saveActions.tsx`](../app/src/components/saveActions.tsx)，游戏的分类在 [`app/src/category.ts`](../app/src/category.ts)，把云端已有的游戏导入本机在 [`app/src/cloudImport.ts`](../app/src/cloudImport.ts)，进行中的事在 [`app/src/activity.ts`](../app/src/activity.ts)，窗口可见性与后台省电钩子在 [`app/src/useWindowVisible.ts`](../app/src/useWindowVisible.ts)。
 
 ---
 
@@ -18,7 +18,7 @@
 | **动效有意义且省电** | 动效解释来源、层级与反馈（淡入、滑入、弹出、抬起、按压回缩），只动 `transform` 和 `opacity`，遵守 `prefers-reduced-motion: reduce`；窗口隐藏到托盘后自动停止一切动画与前端轮询（见 §7） |
 | **真实图标** | 游戏平台与模拟器标志读自本机程序本身（`<PlatformMark />`），没有时只写名字；设备外形使用通用几何图标；UI 图标统一走 `lucide-react` |
 | **封面干净** | 封面上绝不叠加文字、角标或按钮；缺失封面使用确定性档案封套 |
-| **管的是存档** | 「存档库」按游戏分类展示存档，不是游戏库。彩色卡片 = 这个游戏的存档由本机管理；灰色卡片 = 存档只在云端（本机装没装游戏不决定颜色）。词汇固定，见 §4.5 |
+| **库里 = 在管理** | 「游戏库」只有一个：彩色卡片 = 交给 Ludonimbus 管理存档的游戏；灰色卡片（最下面「云端已有」一节）= 云端有存档、这台电脑还没导入的游戏。本机装没装游戏不决定颜色。词汇固定，见 §4.5 |
 | **三种表面** | 静止的（页面、面板、行、按钮）是扁平纯色；浮在页面上的（菜单、小弹层、Toast、吸顶操作栏）是玻璃；正在进行的（检查、上传、同步、恢复）是流动的彩色。见 §2.4 |
 | **待处理只放要你决定的事** | 本机有新存档会自己上传，不进待处理、不要按钮；待处理只有冲突、别的设备有更新、本机存档不见了、设置有问题 |
 
@@ -109,42 +109,31 @@
   - 缺失封面由 [`Cover`](../app/src/components/Library.tsx) 与 [`posterTone`](../app/src/components/kit.tsx) 生成确定性扁平档案封套（`.cover-fallback.tone-0..5`，纯色哑光底 + 首字标识 + 左脊色条）。
   - 网格卡片底部状态与多版本标记不得挤压碰撞；显示可执行文字状态且无程序图标时折叠为紧凑版本数（如 `×3`，完整列表在悬停提示中）。
 - **应用壳与可收起侧栏（RecompLauncher 风格）**：
-  - 顶部 5 个核心主导航：`存档库`（存档：云端有什么、同步得怎么样；内含 `待处理` / 平台来源筛选与排序）、`游戏`（本机的游戏：哪些交给 Ludonimbus 管理，每个游戏的自动同步、封面和 Steam）、`同步中心`（含待处理角标，聚合冲突与别的设备的更新、跨平台与 `.lnsave` 导入、跨游戏 30 天最近删除回收站）、`设备`（设备管理与 Git 风格存档分支图谱）、`成就与截图`（跨游戏成就墙与云截图画廊）。
+  - 顶部核心主导航：`游戏库`（在管理的游戏和云端已有的游戏，待处理角标在它上面；内含 `待处理` / `收藏` 筛选、平台筛选与排序）、`成就与截图`（跨游戏成就墙与云截图画廊）。以前的「游戏」「同步中心」「设备」三页并掉了：每个游戏的开关在游戏页「设置」页签，待处理、全部同步和重新检查在游戏库，暂停自动同步和跨游戏的「最近删除」在设置 →「常规与同步」，设备在设置 →「设备」，哪些设备共用一个游戏的进度在游戏页的版本条。
   - 底部工具坞：云盘/本机状态卡（有事在做时多一行 `ActivityLine`，见 §4.4）、分隔线、一键`掌机模式`（如可用）、`设置`与`收起侧栏 / 展开侧栏`切换（`232px ↔ 68px`，状态持久化至 `ln.sidebarCollapsed`）。
-  - 换页时主区域回到顶部；回到列表页（存档库等）时回到离开时的位置。内容要先读一下的页面（设备）在内容出来后再回到那里；这期间用户自己滚动、点击或按键就不再动它。
-- **存档库（[`Library.tsx`](../app/src/components/Library.tsx)）**：
-  - **分工**：存档库只看和管存档（云端已有的存档、同步、恢复、备份、跨平台）；把游戏交给 Ludonimbus、换封面、加入 Steam 在「游戏」页。两页是同一批游戏的两个角度：这里点开是它的存档，那里点开是它的设置。
-  - 页头：搜索、视图、`选择`（图标按钮，见下方「一次选多个」）、`全部同步`。这里不添加：存档不是加出来的，是游戏交给 Ludonimbus 后自己出现的；空的存档库只有一个 `添加游戏` 按钮，带去「游戏」页。`全部同步`先重读云端列表并上传本机改过的，再把别的设备更新过的游戏列出来确认一次；确认之前不写任何存档。
-  - 筛选与排序条（`.lib-bar`）：左侧为高对比扁平筛选芯片（`待处理`、`★ 收藏`（有收藏的游戏时才有，只看收藏的，运行期间记住 `ln.fav`）+ 平台来源），右侧为扁平排序选择（`按名称` / `按时长` / `最近玩过` / `最近同步` / `待处理优先`，持久化至 `ln.sort`）。`最近玩过` 按这个游戏所有版本里最近的一次算，`最近同步` 按本机版本最近一次同步算。
-  - **整理：收藏与置顶**：一张卡片可以 `收藏`、`置顶`。它们是游戏在云端记录上的标签（`library/<id>.json` 的 `tags`：`favorite`、`pinned`，[`shelf.rs`](../crates/core/src/shelf.rs)），每台设备都一样；设置后立刻显示（`shelved` 先顶上，云端的卡片说一样后让位），Toast 可撤销。置顶的卡片排在它那一节的最前面（不跨节：灰色的仍在「只在云端」之后），几张置顶的之间按所选排序。名字右边一个小图钉（天青）和一颗实心星（琥珀），`.card-flags`，列表视图同样在名字后；封面上不放。
-  - **颜色**：彩色卡片 = 存档由本机管理；灰色卡片（`.card.missing`，排在「只在云端」分隔线之后）= 存档只在云端，点开是「从云端恢复」页。
-  - **三节**（`sectionOf`）：Ludonimbus 在本机保管的存档 → `不备份 N`（分隔线，云带斜线图标）→ `只在云端 N`。每节里按所选的排序排；按来源分组时每组里也是这个顺序。
+  - 换页时主区域回到顶部；回到列表页（游戏库等）时回到离开时的位置。内容要先读一下的页面在内容出来后再回到那里；这期间用户自己滚动、点击或按键就不再动它。
+- **游戏库（[`Library.tsx`](../app/src/components/Library.tsx)）**：
+  - **一个库**：交给 Ludonimbus 管理存档的游戏，和最下面云端已有、这台电脑还没导入的游戏。游戏是在「添加游戏」里一个个、勾选几个或一次全部加进来的（Ludonimbus 不会把 Steam 的游戏一上来全列出来让人操作）；在库里就代表在管理。每个游戏的设置（自动同步、Steam、位置、封面）在它游戏页的「设置」页签，卡片菜单里也有 `更换封面…`、`加入 Steam…`。
+  - 页头：搜索、视图、`选择`（图标按钮，见下方「一次选多个」）、`全部同步`（`.split-btn`：右边的 ▾ 里是 `重新检查` 和 `暂停自动同步` / `继续同步`）、蓝色 `添加游戏`（本页唯一的主按钮）。`全部同步`先重读云端列表并上传本机改过的，再把别的设备更新过的游戏列出来确认一次；确认之前不写任何存档。`重新检查` 重读云端列表、逐个检查每个游戏。
+  - 筛选与排序条（`.lib-bar`）：左侧为高对比扁平筛选芯片（`全部`、`待处理`、`★ 收藏`（有收藏的游戏时才有，只看收藏的，运行期间记住 `ln.fav`）），右侧是 `平台 ▾`（`PlatformFilter`：一个下拉，按三类列出分类——游戏平台、模拟器（含主机）、其他（重编译、PC 游戏、用户自己的分组），每个带平台程序的标志和数量；选中后按钮上写它的名字；运行期间记住 `ln.category`；视图菜单里可以藏起来）和扁平排序选择（`按名称` / `按时长` / `最近玩过` / `最近同步` / `待处理优先`，持久化至 `ln.sort`）。`最近玩过` 按这个游戏所有版本里最近的一次算，`最近同步` 按本机版本最近一次同步算。
+  - **分类**（[`category.ts`](../app/src/category.ts)）：卡片当前版本的游戏平台（`GameView.installedBy`：Steam 自己的游戏、加进来时或快速扫描认出是 Xbox / Epic / GOG / EA / Ubisoft / Rockstar / Amazon / Battle.net 装的；顺序同 `stores::PLATFORMS`），其余按来源分组（`groupBySource`：模拟器、主机、重编译、PC 游戏）；和某个游戏平台同名的来源分组（以前加的、还没记下 `installedBy` 的 Xbox 应用游戏，用户自己命名为 `Steam` 的分组）归到那个平台，不会出现两个同名分类。「添加游戏 → 游戏平台」的 `在游戏库查看` 通过 `LibraryFocus` 打开这里，选好那个平台。视图菜单的 `按平台分组` 按同样的分类分节，每节头上有 `全部同步` / `全部备份`。
+  - **整理：收藏**：一张卡片可以 `收藏`。它是游戏在云端记录上的标签（`library/<id>.json` 的 `tags`：`favorite`，[`shelf.rs`](../crates/core/src/shelf.rs)），每台设备都一样；设置后立刻显示（`shelved` 先顶上，云端的卡片说一样后让位），Toast 可撤销。名字右边一颗实心星（琥珀），`.card-flags`，列表视图同样在名字后；封面上不放。以前的 `置顶` 去掉了（云端记录上留下的 `pinned` 标签不再读）。
+  - **颜色**：彩色卡片 = 存档由本机管理；灰色卡片（`.card.missing`，排在「云端已有」分隔线之后）= 存档在云端、这台电脑还没导入，点开是「从云端恢复」页。灰卡底行（`.card-cloud`）：哪个平台的存档（版本标记，或这一个版本的标志 / 名字）、最近在哪台设备玩（`DeviceChip`）、多久以前（来自本机有的游戏时间记录，不多发云端请求）；悬停一句话说全。
+  - **本机也装了的灰卡**：库页在后台跑一次快速扫描（[`cloudImport.ts`](../app/src/cloudImport.ts) 的 `useCloudMatches`，一分钟内共用一次结果），按首次引导同样的规则（`matchOf`：Ludusavi 标题、规则、名字）对上本机装着、还没加进来的游戏。存档能直接用的（都是 PC 游戏，或同一个模拟器，`sameFormat`）：卡片底行一个 `导入`（菜单第一行也是它）——把游戏加进库，本机还没有进度就取回云端的存档，本机也有进度就先加进来，游戏页并排对比后由用户选（`restoreFromCloud`，和「从云端恢复」页同一套）。Switch 自己的存档、别的模拟器的存档要「存档转换」，这里不给一键导入。
+  - **第一次发现时提示一次**：有新的这类游戏时，顶部一行（`CloudFoundLine`）：`这台电脑上装了 N 个云端已有存档的游戏` + `?` + 蓝色 `导入…` + `✕`。`导入…` 打开勾选列表（`CloudImportDialog`，默认全勾，每行写会发生什么：`取回云端的存档` / `本机也有存档：导入后对比`），`导入 N 个` 逐个做完，结果一个 Toast。提示过的记在 `ln.cloudOffered`（`✕`、关掉列表、导入后都算），之后只在灰卡上。
+  - **三节**（`sectionOf`）：Ludonimbus 在本机管理的游戏 → `不备份 N`（分隔线，云带斜线图标）→ `云端已有 N`。每节里按所选的排序排；按平台分组时每组里也是这个顺序。
   - **版本平等，当前 = 最近玩的**：Steam、Xbox、Epic、GOG、模拟器的版本是同一个游戏的平等版本，没有「主版本 + 关联」。后端给每个版本算「上次玩」（[`lastplayed.rs`](../crates/core/src/lastplayed.rs)）：Ludonimbus 记的游戏时段 → Steam 自己的记录（只读：Steam 装的游戏读 `localconfig.vdf` 的 `LastPlayed`，Steam 快捷方式读 `shortcuts.vdf` 的 `LastPlayTime`）→ 两样都没有时才用本机存档最后改动的时间顶替（同步和恢复也会改它，所以它从不压过真的玩过）。当前版本 = 本机能启动的版本里最近玩的（没有能启动的，看本机有存档的，再看只在云端的），由 `GameView.current` / `CloudOnlyView.current` 给出。卡片用当前版本的封面和名字，点开就是它的页面；版本标记（`Marks`）里当前版本排第一并亮起（`.mark.current`，只在有几个版本时），悬停多两行：`当前：最近玩的版本`、`上次玩：…`。游戏页版本条里，当前版本不是正在看的这个时，它的芯片描一圈强调色（`.chip-current`）。
-  - **不备份**：Steam 装的游戏选了 `不备份`（`syncRule.ts` 的 `notBackedUp`：有 `store` 且 `autoSync` 关），条目和云端的历史都留着，但 Ludonimbus 现在什么都不保管，所以到处说 `不备份`，不说上次检查的「已同步」：卡片变淡（`.card.idle`，不是灰色）、色点旁写出 `不备份`、放在 `不备份` 那一节；列表里状态是 `不备份`、上次同步是 `—`、自动同步一列写 `不备份`。它不算待处理（存档库的芯片、侧栏角标、同步中心的队列都不算），不进「和云端不一样」，`全部同步` 和分组的全部同步 / 备份跳过它，菜单里没有 `同步` 和 `备份`。游戏页状态是 `不备份`，头图右下写「不备份：Steam 云同步，Ludonimbus 不存历史」，主按钮是 `重新备份`（改回备份，历史还是原来的），旁边不再有起名的 `备份`：改回来之前 Ludonimbus 不碰这个游戏。从备份改成不备份的 Toast 带 `撤销`。掌机界面同样写 `不备份`。
+  - **不备份**：Steam 装的游戏选了 `不备份`（`syncRule.ts` 的 `notBackedUp`：有 `store` 且 `autoSync` 关），条目和云端的历史都留着，但 Ludonimbus 现在什么都不保管，所以到处说 `不备份`，不说上次检查的「已同步」：卡片变淡（`.card.idle`，不是灰色）、色点旁写出 `不备份`、放在 `不备份` 那一节；列表里状态是 `不备份`、上次同步是 `—`、自动同步一列写 `不备份`。它不算待处理（游戏库的芯片、侧栏角标都不算），不进「和云端不一样」，`全部同步` 和分组的全部同步 / 备份跳过它，菜单里没有 `同步` 和 `备份`。游戏页状态是 `不备份`，头图右下写「不备份：Steam 云同步，Ludonimbus 不存历史」，主按钮是 `重新备份`（改回备份，历史还是原来的），旁边不再有起名的 `备份`：改回来之前 Ludonimbus 不碰这个游戏。从备份改成不备份的 Toast 带 `撤销`。掌机界面同样写 `不备份`。
   - 卡片显示所有版本里最急的状态（冲突 → 本机存档不见了 → 出错 → 别的设备有更新，写成「DESKTOP 有更新」）。等上传的不算待处理。本机存档只是旧版本、没有任何警告时，卡片底行直接给一个小的 `同步` 按钮（`.card-act`）；其余要决定的事点开游戏页看对比。
-  - **右键菜单**：卡片和列表行右键（或 `Shift+F10`）打开 `ContextMenu`；指针或键盘在卡片上时名字旁出现 `⋯`（`.card-more`），内容相同。第一行是这张卡片点一下会做的事（加粗）。`不再管理` 之前是整理的一组：`收藏` / `取消收藏`、`置顶` / `取消置顶`、`选择`（`useSaveActions().menu` 的 `organize`）。封面上不放任何东西。
-  - **一次选多个**（`选择`）：页头的选择按钮、菜单里的 `选择`，或按住 `Ctrl` / `⌘` 点卡片进入。选的时候点卡片（或 `Enter` / `空格`）是选中它：名字前一个勾（`Tick`），封面缩一点并描一圈主色（`.card.picked`），卡片底行的一键按钮和 `⋯` 收起；列表行底色变蓝（`.tr.picked`）。下方吸底一条玻璃 `BulkBar`：`已选 N 个`、`全选` / `全不选`、`同步`、`备份…`（同一个起名框）、`收藏` / `取消收藏`、`置顶` / `取消置顶`（选中的都已收藏/置顶时是取消），`✕` 或 `Esc` 退出；做完一件事不退出，可以接着做。同步和备份只对本机在管理的版本（`localGames`，和分组的全部同步一样），选的全是只在云端的时候两个按钮变灰并说明。
+  - **右键菜单**：卡片和列表行右键（或 `Shift+F10`）打开 `ContextMenu`；指针或键盘在卡片上时名字旁出现 `⋯`（`.card-more`），内容相同。第一行是这张卡片点一下会做的事（加粗）。`不再管理` 之前是 `更换封面…`（右侧 `Drawer` 里的 `ArtPicker`）、`加入 Steam…`（还不在 Steam 里、程序在时，对话框里的 `AddToSteam`），再之前是整理的一组：`收藏` / `取消收藏`、`选择`（`useSaveActions().menu` 的 `organize`）。灰卡的菜单第一行是 `导入`（本机装了时）或 `添加到这台电脑`。封面上不放任何东西。
+  - **一次选多个**（`选择`）：页头的选择按钮、菜单里的 `选择`，或按住 `Ctrl` / `⌘` 点卡片进入。选的时候点卡片（或 `Enter` / `空格`）是选中它：名字前一个勾（`Tick`），封面缩一点并描一圈主色（`.card.picked`），卡片底行的一键按钮和 `⋯` 收起；列表行底色变蓝（`.tr.picked`）。下方吸底一条玻璃 `BulkBar`：`已选 N 个`、`全选` / `全不选`、`同步`、`备份…`（同一个起名框）、`收藏` / `取消收藏`（选中的都已收藏时是取消），`✕` 或 `Esc` 退出；做完一件事不退出，可以接着做。同步和备份只对本机在管理的版本（`localGames`，和分组的全部同步一样），选的全是只在云端的时候两个按钮变灰并说明。
   - 卡片是 `div[role=button]`（里面有按钮），`Enter` / `空格` 打开。正在检查、上传、同步的卡片在封面下方流过一条彩线（`.card-flow`，不占高度）。
-  - 列表视图每行等高（56px）、不换行；窗口窄（`≤ 1180px`）隐藏本机和时长两列。网格封面大小（小 / 中 / 大）持久化记住。
+  - 列表视图每行等高（56px）、不换行；窗口窄（`≤ 1180px`）隐藏本机和时长两列。灰色的行在「上次同步」一列写最近在哪台设备、什么时候玩的。最后一列是自动同步规则（`RuleTag`，来自 `syncRule.ts`；开关开着、但还不知道游戏程序（`byHand`）时写 `待选程序`，不写 `手动`，`手动` 只表示开关关着），程序或快捷方式要修时是黄色 `需要处理`。网格封面大小（小 / 中 / 大）持久化记住。
   - 检测到掌机而未按掌机设置时，顶部给一行可关闭的提示条（首次引导不再问）。
   - 第一次打开、总览还没读到时是骨架（`LibrarySkeleton`：标题和一屏封面占位），别的页面还是转圈。
 - **云端存档页（灰色卡片，[`CloudGameDetail.tsx`](../app/src/components/CloudGameDetail.tsx)）**：第一屏是「从云端恢复」面板（`.restore-panel`）：① 哪个平台的存档（云端有的平台，芯片）→ ② 恢复到本机的哪个游戏（单选：本机找到的同名游戏，刚装好没运行过的也算；自己选的程序；只恢复存档）→ 一个蓝色 `恢复`。底行盾牌小字说明不会覆盖本机已有的别的进度。面板下方才是云端的游戏本体备份、版本条、游戏时间与存档列表。
-- **游戏（[`Games.tsx`](../app/src/components/Games.tsx) + [`games.css`](../app/src/games.css)）**：你交给 Ludonimbus 管理存档的游戏，和每个游戏的快速开关。只列加进来的游戏：本机装了、还没加的在「添加游戏」里，不在这里（一开始这里是空的，Steam 的游戏也不会自己出现）。只管本机：别的设备上的游戏在「设备」里看。
-  - 页头：标题旁 `?`、搜索（有游戏时）、`添加游戏`（本页唯一的蓝色主按钮，打开「添加游戏」对话框）。
-  - **分类**（`.chips.source-chips.gm-cats`，和存档库同一种芯片）：`全部` + 有游戏的分类，带数量，分成三类：游戏平台、模拟器（含主机）、其他（重编译、PC 游戏、用户自己的分组），和「添加游戏」的三个页签对应；有不止一类时每类前面一个小标签（`.gm-kind-label`），类与类之间一条竖线（`.gm-kind`）。分类先看装它的游戏平台（`GameView.installedBy`：Steam 自己的游戏、加进来时或快速扫描认出是 Xbox / Epic / GOG / EA / Ubisoft / Rockstar / Amazon / Battle.net 装的；标志是平台程序的图标，顺序同 `stores::PLATFORMS`），其余按来源分组（`groupBySource`：模拟器、主机、重编译、PC 游戏）；和某个游戏平台同名的来源分组（以前加的、还没记下 `installedBy` 的 Xbox 应用游戏，用户自己命名为 `Steam` 的分组）归到那个平台，不会出现两个同名芯片。选中的分类在应用运行期间记住；没有游戏时仍显示（数量 0），可以点掉。「添加游戏 → 游戏平台」的 `在「游戏」页查看` 通过 `GamesFocus` 打开这里，选好那个平台的分类。
-  - 一张表（`.gm-table`，行高 68px，按名字排）。有表头：
-    - `游戏`：2:3 封面缩略图（`Cover`，和存档库同一张图）、名字、来源标签（`GameTag`：装它的游戏平台的标志和名字，比如 `Epic Games`；不是平台装的时是 `SourceTag`）；程序不见了时带 `需要处理`。
-    - `本机存档`：本机存档的大小（`Stat`，悬停是文件数）。还不知道存档在哪（没有内置规则、没有 Ludusavi 标题、没有选过位置，`savesKnown`）时是黄色 `存档位置未知`（`Pill`），点行进游戏的「设置」去找。窗口窄（`≤ 1120px`）隐藏这一列。
-    - `自动同步`：一个开关（`Toggle`，改的是游戏的 `autoSync`）加一句规则（`RuleTag`，来自 `syncRule.ts`；开关开着、但还不知道游戏程序（`byHand`）时写 `待选程序`，不写 `手动`，`手动` 只表示开关关着）；Steam 装的游戏是三段 `SteamUseControl`（不备份 / 备份 / 同步）。
-    - `Steam`：已加入（`Stat`）/ 已关闭 / `需要修复`（黄色 `Pill`）；还不在 Steam 里且程序在 → `加入 Steam…`（`ghost`，对话框里的 `AddToSteam`）；Steam 装的游戏显示它的 Steam 云状态。
-    - 行尾：`更换封面` 图标按钮（右侧 `Drawer` 里的 `ArtPicker`，选一张立即生效，行里的封面跟着变）和 `⋯`。
-    - 点行（或 `Enter` / `空格`）打开游戏页，直接落在「设置」页签，返回键回到「游戏」。`⋯` 和右键是 §4.5 的同一份菜单，在 `不再管理` 之前多两行：`更换封面…`、`加入 Steam…`。
-  - 这一页不扫描：游戏的分类来自 `installedBy`（加进来时记下；以前加的、手动选文件夹加的，应用启动时读一次各平台自己的记录补上，「添加游戏」里的快速扫描也会补）。
-  - 空状态：还没有游戏 → 一句话加蓝色 `添加游戏`。
-- **同步中心（[`SyncCenter.tsx`](../app/src/components/SyncCenter.tsx)）**：顶部提供自动同步暂停/恢复、重新检查与全部同步，以及 3 项计数卡片（冲突 / 待同步 / 设置问题）；下方分「待处理」「跨平台与导入」「最近删除」3 个页签。待处理里没有「待上传」。
-- **设备（[`Devices.tsx`](../app/src/components/Devices.tsx)）**：顶部为单行紧凑设备栏（含 Switch 状态与快捷 `⋯` 菜单支持在线改名 `rename_device` 与移除退役设备 `delete_device`）；默认展示以玩家语言呈现的**可视化同步关系图**（云端共用进度中心节点 → 连线到各同步设备及「已是最新 / 落后于云端 / 冲突 / 未上传」状态，下方虚线区展示独立进度与其他平台版本，支持一键切回共用、改为独立、跟随设备、取回或迁移）；点击顶部任意设备即切入该设备的游戏进度清单。选中的设备在应用运行期间记住：从游戏页返回时还是它。
 - **成就与截图（[`MediaHub.tsx`](../app/src/components/MediaHub.tsx)）**：顶部汇总总时长、游戏数与成就完成度；下方分「成就墙」与「截图画廊（支持按游戏筛选与灯箱预览）」两页签。
-- **设置页（双栏分页）**：采用左导航右内容的双栏布局（`.set-wrap`：左侧固定 212px 分类栏 `.set-nav`，右侧聚焦内容区 `.set-body`），分为 6 个独立分页：`云盘与网络`、`常规与同步`、`Steam`、`掌机与 Switch`、`封面与成就`、`关于`。窄窗（`≤ 860px`）自动收敛为顶部横向可滚分类条。所有 `?scene=settings-*` 预览参数自动路由到对应分页。`Steam` 分页在 Steam 面板之后是「其他游戏平台」（`OtherPlatformsPanel`）：每个平台一行，名字在左，右边是 `PlatformPlaces`。
+- **设置页（双栏分页）**：采用左导航右内容的双栏布局（`.set-wrap`：左侧固定 212px 分类栏 `.set-nav`，右侧聚焦内容区 `.set-body`），分为 7 个独立分页：`云盘与网络`、`常规与同步`、`设备`、`Steam`、`掌机与 Switch`、`封面与成就`、`关于`。`常规与同步` 最上面是 `暂停自动同步`（开关，暂停时游戏库顶部一行带 `继续同步`）和 `最近删除`（`查看…` 打开右侧 `Drawer` 里的 [`RecentlyDeleted`](../app/src/components/RecentlyDeleted.tsx)：每个游戏 30 天内删除的存档，新的在前，`放回存档` / `彻底删除`（`Popconfirm`））。`设备`（[`DevicesPanel`](../app/src/components/DevicesPanel.tsx)）：连接到同一个云盘的设备，本机在最前（`本机` 标签），每台写最近在线和同步几个游戏，旧版本的带黄色 `需要更新`（`?` 说明）；`⋯` 里 `改名`（任何一台，改的是云端的设备记录，本机的名字也在这里改）和 `移除设备`（别的设备，`Popconfirm`：只删它在云端的登记，存档和历史都在）。窄窗（`≤ 860px`）自动收敛为顶部横向可滚分类条。所有 `?scene=settings-*` 预览参数自动路由到对应分页。`Steam` 分页在 Steam 面板之后是「其他游戏平台」（`OtherPlatformsPanel`）：每个平台一行，名字在左，右边是 `PlatformPlaces`。
 - **游戏页（进度在最前）**：
   - 矮头图（184px / 无图 132px），左下标志或名称，右下说明**自动同步规则**（来自 `syncRule.ts`），细节在 `?`。
   - 操作栏（玻璃，吸顶）：一个主按钮说明动作（`同步`；本机存档不见了或还没写过时是 `从云端恢复`；选了 `不备份` 的 Steam 游戏是 `重新备份`，把它改回备份，旁边没有起名的 `备份`；冲突时降级为次级禁用态避免喧宾夺主），`备份`（带字，起名对话框预填默认名）、打开存档文件夹（图标按钮），再是「更多」；右侧为状态胶囊（`Pill`、上次同步时间与设备、本机大小、总时长）。
@@ -154,16 +143,16 @@
 - **存档页签的看法与批量**（[`Saves.tsx`](../app/src/components/Saves.tsx)）：这里的存档多于一份时，上方一行（`.saves-bar`）右侧是 `选择`（只有本机的游戏有）和两段 `列表 | 分支树`（记住在 `ln.savesView`）。
   - **分支树**（[`SaveTree.tsx`](../app/src/components/SaveTree.tsx)）：这条线上的全部存档按时间从新到旧，每份画在它接着玩的那一份（`parent`）下面，像 `git log --graph`：一条分支一个车道（14px，五种颜色循环，`--lane`），某份存档有几份接着玩的，就从它分出几条（悬停圆点说「从这里分出 N 条」）；接着玩的那份已被保留规则清理的，圆点下一小段虚线。圆点：当前的（这里的存档就是它）是大一号的绿点带光圈，备份是琥珀色菱形，替换前保留的是空心，其余是车道色。行就是列表里的那一行（同样的按钮和菜单），每行第一行固定 44px，圆点在它中间（`NODE_Y`）；行之间的 6px 由线补上（`.tree-cell` 上下各伸 3px）。分支树里不折叠自动历史；`?` 说明分支从哪来。
   - **一次选多份**：点 `选择` 后行变成选择（行首一个勾，点整行选中），列表和分支树都可以；吸底 `BulkBar`：`已选 N 个`、`全选`（列表里是展开着的那些，分支树里是全部）、`转为备份` / `取消备份`、`删除`（危险色，先 `Modal` 问一次：进「最近删除」，30 天内可放回）。后端一次打开存档线做完（`delete_snapshots`、`keep_snapshots`）；最新的一份和备份不删，结果 Toast 两行：做了几份、几份没做以及原因。
-- **添加游戏**（[`AddGame.tsx`](../app/src/components/AddGame.tsx)，从「游戏」页的主按钮打开）：选哪些游戏交给 Ludonimbus 管理存档；加进来的就是「游戏」页列的。按三类游戏分三个页签，每类在添加时给出最常用的设置：`平台游戏`（游戏平台装的）、`模拟器游戏`、`其他游戏`。云端已有的存档不在这里加：它们是存档库里的灰色卡片。
+- **添加游戏**（[`AddGame.tsx`](../app/src/components/AddGame.tsx)，从游戏库的主按钮打开）：选哪些游戏交给 Ludonimbus 管理存档；加进来的出现在游戏库里。按三类游戏分三个页签，每类在添加时给出最常用的设置：`平台游戏`（游戏平台装的）、`模拟器游戏`、`其他游戏`。云端已有的存档不在这里加：它们是游戏库里的灰色卡片。
   - **游戏平台**（[`Platforms.tsx`](../app/src/components/Platforms.tsx)）：上面一排是 `stores::PLATFORMS` 的全部平台（`.ag-chip`），找到的带游戏数，没找到的是虚线框（`.ag-chip.missing`）、没有数字。找到 = 有它的程序、有为它选的文件夹，或者扫描找到它装的游戏（Steam：`overview.steamFound`）。
-  - 找到的平台：标志、名字、`N 个游戏`、`N 个已添加`（`Stat`）；右侧有已添加的游戏时一个链接 `在「游戏」页查看`，非 Steam 平台还有 `全部添加（N）`（N ≥ 2，只加知道存档位置的）。Steam 下面是 `SteamBulkBar`（全部备份 = 一键全部加入并备份、新装的 Steam 游戏自动备份、`⋯` 备份中的全部改成同步）。再下面一行折起来的 `位置`（`.pf-where`，没有游戏时展开：Steam 是和设置同一个 `SteamRootField`，其他是 `PlatformPlaces`），然后是游戏列表。
+  - 找到的平台：标志、名字、`N 个游戏`、`N 个已添加`（`Stat`）；右侧有已添加的游戏时一个链接 `在游戏库查看`（打开游戏库并按这个平台筛选），非 Steam 平台还有 `全部添加（N）`（N ≥ 2，只加知道存档位置的）。Steam 下面是 `SteamBulkBar`（全部备份 = 一键全部加入并备份、新装的 Steam 游戏自动备份、`⋯` 备份中的全部改成同步）。再下面一行折起来的 `位置`（`.pf-where`，没有游戏时展开：Steam 是和设置同一个 `SteamRootField`，其他是 `PlatformPlaces`），然后是游戏列表。
   - 游戏列表（`.ag-list` + `.ag-row-game`，行高 58px，`flex: none`，可滚动时不会被压扁）：勾选框、图标、名字、本机存档（Steam 自己的游戏是 Steam 云状态）、操作。还没加的在前，已加的在后（变淡，写它的状态 `已添加` / `备份` / `同步` / `不备份`，旁边 `查看` 打开游戏页）。还没加、存档位置知道的：可勾选，行尾 `添加` 一键加（一键加一个之后接着是「添加之后」那一页）；不知道的：不能勾选，行尾 `找存档位置…`（对话框里的 `SaveFinder`）。超过 8 个时有按名字筛选；能勾选的超过 1 个时有 `全选`。
-  - 勾选了游戏时底部吸附一条（`.scan-foot`）：`已选 N 个游戏`、加入时的设置、蓝色 `添加 N 个`。设置：Steam 是 `添加为 备份 | 同步`（默认备份；选同步时先按备份加入，再对 Steam 云在管的游戏打开 `TakeOverAllDialog`，没有 Steam 云的游戏加入后本来就是同步）；其他平台在有能加入 Steam 的游戏时是 `同时加入 Steam`（勾上后加完接着打开 `AddToSteam`）。加完的行马上变成已添加，「游戏」页随存档库重读一起更新。
+  - 勾选了游戏时底部吸附一条（`.scan-foot`）：`已选 N 个游戏`、加入时的设置、蓝色 `添加 N 个`。设置：Steam 是 `添加为 备份 | 同步`（默认备份；选同步时先按备份加入，再对 Steam 云在管的游戏打开 `TakeOverAllDialog`，没有 Steam 云的游戏加入后本来就是同步）；其他平台在有能加入 Steam 的游戏时是 `同时加入 Steam`（勾上后加完接着打开 `AddToSteam`）。加完的行马上变成已添加，游戏库随之重读。
   - 没找到的平台：`没找到 X` + `?`，下面 `自动扫描`（蓝色）和 `手动选择…`。`自动扫描` 看每个盘上这个平台常用的文件夹（`stores::find_dirs`），找到它的记录里没有的游戏就把文件夹记进 `platform_dirs`；`手动选择…` 选它装游戏的文件夹（或一个游戏自己的文件夹），里面既没有它的程序也没有它装的游戏时拒绝。认游戏文件夹靠平台留下的东西：Epic `.egstore`、GOG `goggame-*.info`、EA `__Installer`、Amazon `fuel.json`、Battle.net `.build.info`、Xbox `Content\MicrosoftGame.config`；Ubisoft、Rockstar 没有记号，选给它们的文件夹里每个有游戏程序（不是平台自己的程序）的子文件夹算一个。选了或找到文件夹后快速扫描重读，列表里马上出现那里的游戏（读的时候头部转圈）。
   - `PlatformPlaces`：程序所在文件夹一行（`drive` 图标，Epic 去掉 `Portal\Binaries\Win64`）、平台自己的记录和设置里装游戏的文件夹各一行（`library` 图标，`PlatformView.libraries`：Epic 的默认安装文件夹和装过的游戏所在的文件夹（2025 年起按用户安装的 Epic 读 `%LOCALAPPDATA%\com.epicgames.eglv2`），Xbox 应用的 `XboxGames`……；自己找到的，没有 `✕`）、每个选过的文件夹一行（`folder` 图标，`✕` 不再读取，Toast 可撤销），都带打开文件夹的图标按钮；折起来的 `位置` 那一行先写装游戏的文件夹，没有时写程序的文件夹；下面 `自动扫描` / `再选一个文件夹…`。平台列表在 `usePlatforms()` 里读一次，改动后 `reloadPlatforms()` 让所有地方跟着刷新。
   - **模拟器游戏**（`EmulatorGames`，[`AddManual.tsx`](../app/src/components/AddManual.tsx)）：先选模拟器（本机的，带它自己的图标；`浏览…` 选便携版），再勾选有存档的游戏，每个可以配上游戏文件（`游戏文件…`）。勾了两个以上、里面有配了游戏文件的，底部多一个 `同时加入 Steam`（默认勾上，加完接着打开 `AddToSteam`）；旁边 `整个模拟器一起备份`。在「其他游戏」里选到模拟器程序时跳到这里，直接是它的游戏。
   - **其他游戏**：上面一行手动添加的按钮（`.ag-hand`）：`选择程序或游戏文件…`、`选择游戏文件夹…`（点了直接打开选择框，没选就回来）、`只有存档…`、`扫描文件夹…`，旁边 `?`；下面一行链接说平台装的游戏、模拟器里的游戏在另外两个页签（`.ag-elsewhere`）。列表是快速扫描、Ludusavi 和扫描过的文件夹里不是平台装的、也不是模拟器游戏的那些：可以直接添加的、需要找存档位置的、Steam 云在同步的、存档在注册表里的、只找到存档的、已经添加的。
-  - **添加之后**（[`NewGameSetup.tsx`](../app/src/components/NewGameSetup.tsx)）：添加了一个游戏（一键 `添加`、找存档后添加、手动添加、模拟器里只勾一个）后，对话框里接着显示它：封面缩略图、`✓ 已添加`、名字和 `GameTag`；下面一张三行的表（`.ngs-steps`），每行一个状态圆点（绿勾 = 好了，蓝色箭头 = 建议做）、说明和最多一个按钮：`存档`（怎么知道的：内置规则 / Ludusavi 数据库 / 你选的位置，和本机存档大小）、`Steam`（已加入，或 `加入 Steam…`，在这里打开 `AddToSteam`）、`封面`（已配好，或还在后台自动找；`更换…` / `选择…` 在这里打开 `ArtPicker`）。底部 `继续添加`（回到原来的页签和平台，列表没动）和蓝色 `完成`（关掉对话框，打开游戏页）。勾选几个一起添加时没有这一页，还是上方的「还不在 Steam 里」提示。
+  - **添加之后**（[`NewGameSetup.tsx`](../app/src/components/NewGameSetup.tsx)）：添加了一个游戏（一键 `添加`、找存档后添加、手动添加、模拟器里只勾一个）后，对话框里接着显示它：封面缩略图、`✓ 已添加`、名字和 `GameTag`；下面一张表（`.ngs-steps`），每行一个状态圆点（绿勾 = 好了，蓝色箭头 = 建议做）、说明和最多一个按钮：`存档`（怎么知道的：内置规则 / Ludusavi 数据库 / 你选的位置，和本机存档大小）、`云端存档`（存档位置知道时才有：云端还没有 → 会自动上传；和云端一样；云端有、本机没有或本机的旧 → 蓝色 `取回`；两边都有新进度 → `对比`（`?` 说明），打开游戏页看并排的两张卡片；后面跟着云端那份是哪台设备、什么时候存的）、`Steam`（已加入，或 `加入 Steam…`，在这里打开 `AddToSteam`）、`封面`（已配好，或还在后台自动找；`更换…` / `选择…` 在这里打开 `ArtPicker`）。底部 `继续添加`（回到原来的页签和平台，列表没动）和蓝色 `完成`（关掉对话框，打开游戏页）。勾选几个一起添加时没有这一页，还是上方的「还不在 Steam 里」提示。
   - **找存档位置**（`SaveFinder`）：Ludusavi 数据库（按 Steam 应用 ID、名字，名字只比字母和数字、罗马数字当数字、别名也算：`AlanWake2` 对上 `Alan Wake II`）、游戏引擎和 Steam 的约定、同名文件夹给出建议。两份结果都到了以后，很可能的那个先勾上（本机有存档的 Ludusavi 条目 → 有存档的很可能的文件夹 → 按名字找到的 Ludusavi 条目），确认后点 `添加`；什么都没找到时是一行黄色 `Alert`，`?` 里说还能怎么找（玩一下再找、自己选文件夹、PCGamingWiki、换个名字搜）。Epic 游戏没有 Ludusavi 条目时用 Epic 自己的云存档文件夹（目录缓存里的 `CloudSaveFolder`）。
   - Steam 游戏的完整列表（一行一个、有 Steam 云排在前、三段 `SteamUseControl`，上面是 `SteamBulkBar`）也在「设置 → Steam → Steam 游戏 → 选择…」里。
 - **更换封面**（[`ArtPicker.tsx`](../app/src/components/ArtPicker.tsx)，右侧 `Drawer`）：搜索框旁的 `?` 说明游戏名可以用中文、在这里用英文名搜。用了 SteamGridDB 上某个游戏的图之后，记住这个游戏（`GameEntry.art_game`：它在 SteamGridDB 的 id 和名字）：下次打开直接按它的名字搜并选中它，搜索框下一行小字「已记住：按「…」找图片」；自动配图（[`autoart.rs`](../crates/core/src/autoart.rs)）也从它取，换了游戏就马上把还缺的几种图补上。Steam 里显示的仍是游戏自己的名字。按名字搜不到时把连写的名字拆开再搜（`AlanWake2` → `Alan Wake 2`），自动配图还会用 Ludusavi 里的名字搜。页签上的勾表示这种图现在有一张（自动配的、你选的都算），关掉再打开也在；SteamGridDB 的搜索结果和图片列表在应用运行期间记住，再打开不再转圈。选一张图立即生效：图片先存进 Ludonimbus，放进 Steam 在后台做（`art-steam` 事件），这期间这一页下方一行 `正在放进 Steam…`；Steam 插件 8 秒不回就改写 Steam 的文件，失败一次后十分钟内不再等插件。
@@ -182,13 +171,13 @@
 | `StatusPill` / `Pill` / `statusVisual` | [`app/src/components/kit.tsx`](../app/src/components/kit.tsx) | **同步状态的唯一数据源**：状态色、语义图标与文案由 `statusVisual(status)`（结合 [`format.ts`](../app/src/format.ts)）统一决定 |
 | `SaveCard` / `SaveCompare` | [`app/src/components/kit.tsx`](../app/src/components/kit.tsx) | 存档对比与冲突决策舞台：带 `role="cloud" \| "local"` 来源标识、大号等宽时间、设备、时长差、文件大小、方向连接器（单向取回用蓝箭头，双向冲突用琥珀分歧标）与盾牌承诺小字；冲突时两卡等权、均不为蓝色主按钮 |
 | `PlatformMark` / `DeviceChip` / `When` / `Delta` / `PlayDelta` / `Stat` / `ConvertChip` / `SourceHead` / `Bars` / `Meter` | [`app/src/components/kit.tsx`](../app/src/components/kit.tsx) | 全端与掌机模式共用的原子事实组件；`DeviceChip` 根据硬件 `kind` 显示对应设备图标，本机用强调色 |
-| `SteamUseControl` / `SteamBulkBar` | [`app/src/components/SteamGames.tsx`](../app/src/components/SteamGames.tsx) | Steam 游戏三段选择（`不备份 \| 备份 \| 同步`），三态分色区分（中性灰 / 翡翠绿 / 天青蓝），在添加游戏、「游戏」页、设置与游戏页复用；`SteamBulkBar` 是对全部 Steam 游戏做的事（全部备份、新装自动备份、全部改成同步），在「添加游戏」的 Steam 页和设置的 Steam 列表上 |
-| `usePlatforms` / `PlatformLogo` / `PlatformTag` / `PlatformPlaces` / `SteamRootField` | [`app/src/components/Platforms.tsx`](../app/src/components/Platforms.tsx) | 游戏平台的唯一来源：平台列表（名字、程序、选过的文件夹）、平台标志、平台在哪里和怎么找到它；添加游戏、「游戏」页分类和设置共用 |
+| `SteamUseControl` / `SteamBulkBar` | [`app/src/components/SteamGames.tsx`](../app/src/components/SteamGames.tsx) | Steam 游戏三段选择（`不备份 \| 备份 \| 同步`），三态分色区分（中性灰 / 翡翠绿 / 天青蓝），在添加游戏、设置与游戏页复用；`SteamBulkBar` 是对全部 Steam 游戏做的事（全部备份、新装自动备份、全部改成同步），在「添加游戏」的 Steam 页和设置的 Steam 列表上 |
+| `usePlatforms` / `PlatformLogo` / `PlatformTag` / `PlatformPlaces` / `SteamRootField` | [`app/src/components/Platforms.tsx`](../app/src/components/Platforms.tsx) | 游戏平台的唯一来源：平台列表（名字、程序、选过的文件夹）、平台标志、平台在哪里和怎么找到它；添加游戏、游戏库的平台筛选和设置共用 |
 | `Button` | [`app/src/components/ui.tsx`](../app/src/components/ui.tsx) | 同步 `busyRef` 锁防止异步操作重复提交，自动展示行内 spinner 与 `busyText`，禁用态设 `aria-busy`，自动通知所在 `Modal`/`Drawer` 锁定关闭 |
-| `Icon` / `Toggle` / `Badge` / `Spinner` / `Skeleton` / `ProgressBar` / `Empty` / `PathField` | [`app/src/components/ui.tsx`](../app/src/components/ui.tsx) | 基础控件；列表加载优先用 `Skeleton`（`row`/`card`/`line`，存档库的封面是 `cover`；微光扫几次即停，不常驻耗电） |
+| `Icon` / `Toggle` / `Badge` / `Spinner` / `Skeleton` / `ProgressBar` / `Empty` / `PathField` | [`app/src/components/ui.tsx`](../app/src/components/ui.tsx) | 基础控件；列表加载优先用 `Skeleton`（`row`/`card`/`line`，游戏库的封面是 `cover`；微光扫几次即停，不常驻耗电） |
 | `Menu` / `ContextMenu` / `menuAt` | [`app/src/components/ui.tsx`](../app/src/components/ui.tsx) | 同一套菜单行（`MenuItem`，`primary` 加粗第一行）。`ContextMenu` 开在指针处（键盘打开时开在元素旁），关闭后焦点回到原元素 |
 | `BulkBar` / `Tick` | [`app/src/components/ui.tsx`](../app/src/components/ui.tsx) | 一次选多个：`BulkBar` 是吸底玻璃操作栏（数量、全选/全不选、动作按钮、`✕`），在层叠栈上，`Esc` 退出，`busy` 时不退；靠左放，右下的 Toast 不挡它。`Tick` 是行或卡片名字前的勾（不是表单控件，点的是整行） |
-| `useSaveActions` / `cardAction` / `plainlyOlder` | [`app/src/components/saveActions.tsx`](../app/src/components/saveActions.tsx) | **存档操作的唯一定义**（§4.5）：右键菜单、卡片 `⋯`、游戏页「更多」、同步中心、「游戏」页都调它 |
+| `useSaveActions` / `cardAction` / `plainlyOlder` | [`app/src/components/saveActions.tsx`](../app/src/components/saveActions.tsx) | **存档操作的唯一定义**（§4.5）：右键菜单、卡片 `⋯`、游戏页「更多」都调它 |
 | `ActivityBar` / `ActivityLine` | [`app/src/components/Activity.tsx`](../app/src/components/Activity.tsx) | 进行中的事怎么显示（§4.4），数据来自 [`activity.ts`](../app/src/activity.ts) |
 
 ### 4.2 浮层分类（何时用哪一种）
@@ -202,8 +191,8 @@
 | **Popconfirm**（`<Popconfirm>` / `ui.confirm({ anchor: focusAnchor() })`） | 意外但无害、可重做的操作，在触发按钮旁轻量确认；**不用于覆盖存档与删除** | 取消、`Esc`、点旁边；危险操作默认聚焦「取消」 | 不再管理、移除 Steam 快捷方式、改回备份、取消关联成就 |
 | **Modal**（`<Modal dismiss busy>`） | 覆盖本机存档、删除、换云盘、断开云盘等决策及多步流程 | 见下方关闭规则 | 恢复某个存档、删除存档、跨平台、由 Ludonimbus 同步、添加游戏、和云端不一样 |
 | **Alert**（`<Alert tone icon hint action onClose>`） | 继续之前要知道的页面内一行提示（`info`/`ok`/`warn`/`bad`），带图标、文字、`?` 与最多一个按钮；不用于展示刚完成的操作结果 | 不关或 `✕` | 写入前关闭游戏/Xbox 应用、Steam 快捷方式需修复、本机找不到游戏 |
-| **Drawer**（`<Drawer width>`） | 次要细节与即时生效的选择器，选择时需保持左侧主页面可见 | `✕`、`Esc`、点旁边（`light`） | 更换封面（`ArtPicker`） |
-| **Menu**（`<Menu>` / `<ContextMenu>`） | 行或操作栏的次级操作菜单，Portal 浮于窗口上不被容器裁切；卡片和列表行的右键菜单是同一套行 | `Esc`、点旁边、方向键导航 | 游戏页「更多」、存档行「更多」、版本条菜单、存档库卡片右键 |
+| **Drawer**（`<Drawer width>`） | 次要细节与即时生效的选择器，选择时需保持左侧主页面可见 | `✕`、`Esc`、点旁边（`light`） | 更换封面（`ArtPicker`）、设置里的「最近删除」 |
+| **Menu**（`<Menu>` / `<ContextMenu>`） | 行或操作栏的次级操作菜单，Portal 浮于窗口上不被容器裁切；卡片和列表行的右键菜单是同一套行 | `Esc`、点旁边、方向键导航 | 游戏页「更多」、存档行「更多」、版本条菜单、游戏库卡片右键 |
 
 **`Modal` / `Drawer` 关闭与焦点规则**：
 - `dismiss="normal"`（默认）：`✕` 与 `Esc` 可关，**点旁边不关**。保护进行中的流程与决策不被误触关闭。

@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AccountInfo, api, CloudKind, errorText, ScreenshotMode, Settings, SteamAccount, UpdateInfo } from "../api";
+import { AccountInfo, api, CloudKind, errorText, type Overview, ScreenshotMode, Settings, SteamAccount, UpdateInfo } from "../api";
 import { bytes } from "../format";
 import { SgdbKeyForm } from "./ArtPicker";
 import { BaiduRevokeHelp, CloudOptions, MigrateBanner } from "./CloudForms";
+import { DevicesPanel } from "./DevicesPanel";
+import { RecentlyDeleted } from "./RecentlyDeleted";
 import { SteamGamesRow } from "./SteamGames";
 import { OtherPlatformsPanel, SteamRootField } from "./Platforms";
 import { SteamPluginPanel } from "./SteamPlugin";
@@ -11,7 +13,7 @@ import { NxPanel } from "./NxPanel";
 import { SpeedTestPanel } from "./SpeedTest";
 import { AchievementSettingsPanel } from "./Achievements";
 import { Meter } from "./kit";
-import { Badge, Button, Hint, Icon, Spinner, Toggle, useUi } from "./ui";
+import { Badge, Button, Drawer, Hint, Icon, Spinner, Toggle, useUi } from "./ui";
 import { UpdateDialog } from "./Update";
 import { LANGS, LangPref, msg, useI18n, useT } from "../i18n";
 import { DISCORD_URL, docsUrl, GITHUB_URL } from "../links";
@@ -41,7 +43,7 @@ function currentLabel(s: Settings): string {
   }
 }
 
-export type SettingsSection = "cloud" | "general" | "steam" | "handheld" | "media" | "about";
+export type SettingsSection = "cloud" | "general" | "devices" | "steam" | "handheld" | "media" | "about";
 
 function sectionForScene(s: string | null): SettingsSection | null {
   if (!s || !(s in SCENE_SETTINGS)) return null;
@@ -49,6 +51,7 @@ function sectionForScene(s: string | null): SettingsSection | null {
   if (!target) return "cloud";
   if (target.startsWith("settings-cloud") || target.startsWith("cloud-") || target === "settings-speed") return "cloud";
   if (target === "settings-language" || target === "settings-general") return "general";
+  if (target === "settings-devices") return "devices";
   if (target.startsWith("settings-steam")) return "steam";
   if (target === "settings-sgdb" || target === "settings-achievements") return "media";
   return "cloud";
@@ -56,12 +59,18 @@ function sectionForScene(s: string | null): SettingsSection | null {
 
 export function SettingsPage({
   initialSection,
+  overview,
   onChanged,
+  onGamesChanged,
   onGuide,
   onHandheld,
 }: {
   initialSection?: SettingsSection;
+  /** The library (whether syncing is paused, the games of 「最近删除」); null while it loads. */
+  overview: Overview | null;
   onChanged: () => Promise<void>;
+  /** A deleted save was put back: load the library again and look at these games. */
+  onGamesChanged: (keys: string[]) => Promise<void>;
   onGuide: () => void;
   onHandheld?: () => void;
 }) {
@@ -70,10 +79,10 @@ export function SettingsPage({
   const st = t.settings;
   const [section, setSection] = useState<SettingsSection>(() => sectionForScene(scene()) ?? initialSection ?? "cloud");
   const [s, setS] = useState<Settings | null>(null);
+  const [trashOpen, setTrashOpen] = useState(false);
   const [account, setAccount] = useState<AccountInfo | null>(null);
   const [accountError, setAccountError] = useState<string | null>(null);
   const [steamAccounts, setSteamAccounts] = useState<SteamAccount[]>([]);
-  const [deviceName, setDeviceName] = useState("");
   const [keepRecent, setKeepRecent] = useState(20);
   const [keepDaily, setKeepDaily] = useState(30);
   const [timeout, setTimeoutSecs] = useState(8);
@@ -94,7 +103,6 @@ export function SettingsPage({
     const v = await api.settings();
     if (!latest()) return;
     setS(v);
-    setDeviceName(v.deviceName);
     setKeepRecent(v.retention.keepRecent);
     setKeepDaily(v.retention.keepDailyDays);
     setTimeoutSecs(v.networkTimeoutSecs);
@@ -160,7 +168,8 @@ export function SettingsPage({
 
   const saveGeneral = async () => {
     try {
-      await api.saveSettings({ deviceName, keepRecent, keepDailyDays: keepDaily, networkTimeoutSecs: timeout, launchWaitSecs: launchWait, exitWaitSecs: exitWait });
+      // The device's name is set in 「设备」 (it renames the device's card in the cloud too).
+      await api.saveSettings({ keepRecent, keepDailyDays: keepDaily, networkTimeoutSecs: timeout, launchWaitSecs: launchWait, exitWaitSecs: exitWait });
       await done(msg().settings.saved);
     } catch (e) {
       ui.toast(errorText(e), "bad");
@@ -185,6 +194,7 @@ export function SettingsPage({
       dot: s.cloud.kind === "none" || !!accountError ? "warn" : undefined,
     },
     { id: "general", icon: "sliders", label: st.sections.general },
+    { id: "devices", icon: "devices", label: st.sections.devices },
     { id: "steam", icon: "steam", label: st.sections.steam },
     { id: "handheld", icon: "dev-handheld", label: st.sections.handheld },
     { id: "media", icon: "trophy", label: st.sections.media },
@@ -260,13 +270,35 @@ export function SettingsPage({
 
               <section className="panel form" id="settings-general">
                 <div className="panel-head">
-                  <Icon name="devices" />
+                  <Icon name="sliders" />
                   <h3>{st.general}</h3>
                 </div>
-                <label>
-                  <span>{st.deviceName}</span>
-                  <input className="input" value={deviceName} onChange={(e) => setDeviceName(e.target.value)} />
-                </label>
+                {overview && (
+                  // What the Sync Center's switch did: no uploads, no downloads on this device until it goes on again.
+                  <div className="field">
+                    <span>
+                      {st.syncPaused} <Hint text={t.library.pausedHint} />
+                    </span>
+                    <div className="row">
+                      <Toggle
+                        checked={!!overview.paused}
+                        onChange={(v) => api.setSyncPaused(v).then(() => onChanged(), (e) => ui.toast(errorText(e), "bad"))}
+                      />
+                    </div>
+                  </div>
+                )}
+                {overview && overview.cloud.kind !== "none" && (
+                  <div className="field">
+                    <span>
+                      {t.trash.title} <Hint text={t.trash.hint} />
+                    </span>
+                    <div className="row">
+                      <Button small icon="trash" onClick={() => setTrashOpen(true)}>
+                        {t.trash.open}
+                      </Button>
+                    </div>
+                  </div>
+                )}
                 <label>
                   <span>
                     {st.keepRecent} <Hint text={st.keepHint} />
@@ -344,6 +376,17 @@ export function SettingsPage({
                 </div>
               </section>
             </>
+          )}
+
+          {section === "devices" && (
+            <section className="panel" id="settings-devices">
+              <div className="panel-head">
+                <Icon name="devices" />
+                <h3>{st.sections.devices}</h3>
+                <Hint text={st.devicesHint} />
+              </div>
+              <DevicesPanel hasCloud={s.cloud.kind !== "none"} deviceId={s.deviceId} onChanged={onChanged} />
+            </section>
           )}
 
           {section === "steam" && (
@@ -477,6 +520,12 @@ export function SettingsPage({
         </div>
       </div>
       {update && <UpdateDialog info={update} onClose={() => setUpdate(null)} />}
+      {trashOpen && overview && (
+        // Deleted saves of every game, beside the settings: putting one back is instant and shows in its game.
+        <Drawer title={t.trash.title} onClose={() => setTrashOpen(false)} width={620}>
+          <RecentlyDeleted overview={overview} onChanged={onGamesChanged} />
+        </Drawer>
+      )}
     </div>
   );
 }

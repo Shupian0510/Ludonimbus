@@ -920,6 +920,8 @@ const quickScan: Found[] = [
   found("xbox:Doom Eternal - PC", "Doom Eternal", "xbox", { exe: "C:\\XboxGames\\Doom Eternal - PC\\Content\\gamelaunchhelper.exe", install: "C:\\XboxGames\\Doom Eternal - PC\\Content", ludusaviTitle: "DOOM Eternal", installStore: "xbox", platform: "xbox", platformId: "Doom Eternal - PC" }),
   found("xbox:Denshattack!", "Denshattack!", "xbox", { exe: "C:\\XboxGames\\Denshattack!\\Content\\gamelaunchhelper.exe", install: "C:\\XboxGames\\Denshattack!\\Content", installStore: "xbox", platform: "xbox", platformId: "Denshattack!", saves: ["{localappdata}/Packages/Denshattack_8wekyb3d8bbwe/SystemAppData/wgs/**"], saveFiles: 3, saveBytes: 3.4e6 }),
   found("gog:1207658930", "The Witcher 3: Wild Hunt", "gog", { exe: "D:\\GOG Games\\The Witcher 3\\bin\\x64\\witcher3.exe", install: "D:\\GOG Games\\The Witcher 3", ludusaviTitle: "The Witcher 3: Wild Hunt", platform: "gog", platformId: "1207658930" }),
+  // A game the cloud has (played on the laptop) that is installed here too: the library offers to import it.
+  found("gog:1308320804", "Hollow Knight", "gog", { exe: "D:\\GOG Games\\Hollow Knight\\hollow_knight.exe", install: "D:\\GOG Games\\Hollow Knight", ludusaviTitle: "Hollow Knight", platform: "gog", platformId: "1308320804" }),
   found("ea:Titanfall2", "Titanfall 2", "ea", { exe: "C:\\Program Files\\EA Games\\Titanfall2\\Titanfall2.exe", install: "C:\\Program Files\\EA Games\\Titanfall2", ludusaviTitle: "Titanfall 2", installStore: "ea", platform: "ea", platformId: "Titanfall2" }),
   found("ubisoft:3539", L("刺客信条：起源", "Assassin's Creed Origins"), "ubisoft", { exe: "D:\\Ubisoft\\Assassin's Creed Origins\\ACOrigins.exe", install: "D:\\Ubisoft\\Assassin's Creed Origins", installStore: "ubisoft", platform: "ubisoft", platformId: "3539", launchUri: "uplay://launch/3539/0" }),
 ];
@@ -1198,7 +1200,11 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
         const g = o.games.find((x) => x.key === "zelda-oot-longshot")!;
         g.pending = 2;
       }
-      for (const g of o.games) g.store = mockStore(g);
+      for (const g of o.games) {
+        g.store = mockStore(g);
+        // Like overview.rs: Steam's own games say Steam installed them.
+        if (g.store) g.installedBy = "steam";
+      }
       markCurrent(o);
       return delay(o, 150);
     }

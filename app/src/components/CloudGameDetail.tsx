@@ -1,16 +1,16 @@
-// Saves the cloud has and this PC doesn't (a grey card in the save library;
+// Saves the cloud has and this PC doesn't (a grey card in the game library;
 // docs/plan-phase5.md §5, V2). The page opens on 「从云端恢复」: which
 // platform's saves, into which game on this PC, one button. A game that was
 // just installed and never started is found too. Below it: the game's
 // versions and playtime from the cloud, installing the game itself from a
 // backup, and the saves themselves.
 import { useEffect, useMemo, useState } from "react";
-import { withActivity } from "../activity";
-import { api, CloudGameInfo, CloudOnlyView, errorText, type Found, Overview, seenOf, ShortcutView } from "../api";
+import { api, CloudGameInfo, CloudOnlyView, errorText, type Found, Overview, ShortcutView } from "../api";
+import { addMatch, quickScan, restoreFromCloud } from "../cloudImport";
 import { bytes, duration, playtimeSources, playtimeTip } from "../format";
 import { msg, useT } from "../i18n";
 import { AccountPicker, useAccounts } from "./AddGame";
-import { matchOf, takeable } from "./Onboarding";
+import { matchOf } from "./Onboarding";
 import { familyOf, variantLabel, VersionBar } from "./SaveLibrary";
 import { Saves } from "./Saves";
 import { Bars, DeviceChip, Stat, When } from "./kit";
@@ -52,7 +52,7 @@ export function CloudGameDetail({
   const [found, setFound] = useState<Found[] | null>(null);
   useEffect(() => {
     let live = true;
-    api.scanQuick().then(
+    quickScan().then(
       (f) => live && setFound(f),
       () => live && setFound([]),
     );
@@ -77,17 +77,7 @@ export function CloudGameDetail({
    */
   const restore = async (add: () => Promise<string>) => {
     try {
-      let restored = false;
-      const key = await withActivity(msg().hub.activity.restoring, { detail: game.name, keys: [game.key] }, async (a) => {
-        const k = await add();
-        a.step(0, game.name, [game.key, k]);
-        const check = await api.check(k).catch(() => undefined);
-        if (takeable(check)) {
-          const o = await api.sync(k, "cloud", seenOf(check));
-          restored = o.kind === "pulled" || o.kind === "upToDate";
-        }
-        return k;
-      });
+      const { key, restored } = await restoreFromCloud(game, add);
       ui.toast(restored ? msg().savelib.added(game.name) : msg().savelib.addedOnly(game.name), restored ? "ok" : "info");
       await onAdded(key);
     } catch (e) {
@@ -95,16 +85,7 @@ export function CloudGameDetail({
     }
   };
 
-  const restoreChosen = () =>
-    restore(() => {
-      if (chosen === "found" && match) {
-        // A game Steam installed is added as Steam's (its saves stay Steam Cloud's); a Steam shortcut keeps its shortcut.
-        if (match.storeAppid != null) return api.addFound(match);
-        if (match.steamAccount && match.steamAppid != null) return api.addFromCloud(game.key, match.steamAccount, match.steamAppid, null);
-        return api.addFromCloud(game.key, null, null, match.exe ?? null);
-      }
-      return api.addFromCloud(game.key, null, null, chosen === "picked" ? picked : null);
-    });
+  const restoreChosen = () => restore(() => addMatch(game, chosen === "found" && match ? match : null, chosen === "picked" ? picked : null));
 
   const pickExe = async () => {
     try {
