@@ -1,20 +1,18 @@
 # Add games from this PC
 
-"Games" in the sidebar lists the games whose saves you handed to Ludonimbus. Each row has the auto-sync switch (for games Steam installed: "Don't back up", "Back up", "Sync"), a Steam column ("Added", "Needs a fix", or a button to add the game to Steam) and the artwork, all changed right there. On top are **categories**: the game platforms first (Steam, Xbox, Epic Games…), then emulators, recomps and PC games; click one to see only those.
-
-Games installed on this PC but not handed to Ludonimbus aren't on this page: you pick them under "Add game" at the top right. The Games page starts empty, and Steam's games aren't added by themselves. "Add game" has three tabs:
+The game library holds the games whose saves you hand to Ludonimbus. Games installed on this PC don't show up there by themselves, and neither do Steam's games: you pick them under "Add game" at the top right of the game library. "Add game" has three tabs:
 
 | Tab | What it does |
 |---|---|
-| Game platforms | The games Steam, Xbox, Epic, GOG, EA, Ubisoft, Rockstar, Amazon and Battle.net installed, ticked and added by platform, or all at once; a platform that wasn't found can be scanned for or chosen by hand |
-| Scan folders | Games no platform installed: non-Steam games in Steam, emulators and their games, recomps, and games Ludusavi found saves for on this PC |
-| Add manually | Choose a game's program, a game inside an emulator or just its saves yourself, see [Add manually](./manual.md) |
+| Platform games | The games Steam, Xbox, Epic, GOG, EA, Ubisoft, Rockstar, Amazon and Battle.net installed, listed by platform: added one by one, ticked and added together, or all at once; a platform that wasn't found can be scanned for or chosen by hand |
+| Emulator games | The emulator first, then its games that have saves; each can get its game file, and they can go into Steam right after |
+| Other games | Recomps, PC games of their own and games Ludusavi found saves for on this PC; or choose a game's program or folder, add saves alone, or scan a folder, see [Add manually](./manual.md) and [Scan a folder](./scan-folder.md) |
 
-Games you add show up in the "Save library".
+Right after a game is added, what's left to set for it follows, one button per row: where its saves are, Add to Steam, its cover; when the cloud already has this game, a "Cloud saves" row takes them, compares, or offers "Convert…" when they are another platform's (it opens [Save conversion](../sync/convert.md)). "Done" opens the game's page. Games you add show up in the game library.
 
-## Game platforms {#platforms}
+## Platform games {#platforms}
 
-![Add game → Game platforms](/screenshots/en/add-game-platforms.png)
+![Add game → Platform games](/screenshots/en/add-game-platforms.png)
 
 The row at the top lists every game platform. The ones found on this PC show how many games they installed; the ones not found have a dashed outline.
 
@@ -24,7 +22,7 @@ The row at the top lists every game platform. The ones found on this PC show how
 - "Add all (N)" adds every game of the platform whose saves are known. For Steam it is "Back up all", and "Back up Steam games installed from now on" next to it adds the games you install in Steam later by themselves, see [Games Steam installed](../steam/steam-cloud.md).
 - With games ticked, the bottom row has what to set as they are added: for Steam's games, "Add as Back up / Sync" (Back up by default; with Sync, the games Steam Cloud keeps go on to the confirmation of handing them to Ludonimbus); for other platforms' games, "Add to Steam too", which adds them to Steam right after.
 - A game whose saves aren't known yet can't be ticked: click "Find the saves…" and add it once the [save finder](./save-finder.md) has found them.
-- The games added are dimmed, with how they are set now; "View" opens a game's page. When some are added, "See them on the Games page" at the top right opens the Games page on that category.
+- The games added are dimmed, with how they are set now; "View" opens a game's page. When some are added, "See them in the library" at the top right opens the game library showing only that platform.
 
 Where the platform is sits folded in a "Location" line; open it to change it (see below).
 
@@ -39,11 +37,11 @@ Ludonimbus tells a game's folder by what the platform leaves in it: Epic's `.egs
 
 A platform that was found can also get another folder under "Location" ("Add a folder…"), or be scanned for again. The chosen folders are listed under its program; ✕ stops reading one. The same is in Settings → Steam → "Other game platforms". Steam's own folder is Settings → Steam → "Steam folder", and it can be changed here too.
 
-## Scan folders {#scan}
+## Other games and emulator games {#scan}
 
-![Add game → Scan folders](/screenshots/en/add-game-scan.png)
+![Add game → Other games](/screenshots/en/add-game-scan.png)
 
-Without choosing a folder first, this tab lists:
+Without choosing a folder first, the "Other games" and "Emulator games" tabs list:
 
 | Source | What it is |
 |---|---|
@@ -53,7 +51,7 @@ Without choosing a folder first, this tab lists:
 | Saves found | PC games in the Ludusavi database that already have saves on this PC. This step takes about half a minute |
 | Folder | Games found in a folder you chose with "Scan folder…", see [Scan a folder](./scan-folder.md) |
 
-A game found through several sources is listed once. Games installed by a platform aren't on this tab: they are on the "Game platforms" tab.
+A game found through several sources is listed once. Games installed by a platform are on the "Platform games" tab.
 
 ### How results are grouped
 
@@ -80,7 +78,7 @@ With many games, use the box at the top to filter by name.
 
 ### Adding
 
-Tick the games you want and click "Add to the save library" at the bottom.
+Tick the games you want and click "Add N" at the bottom.
 
 If the games you just added aren't in Steam yet, a notice at the top offers "Add to Steam…". Once in Steam, starting them from Steam syncs their saves automatically. See [Add to Steam](../steam/add-to-steam.md).
 
@@ -88,11 +86,11 @@ For games already in Steam, turn on "Steam auto-sync" on the Settings tab of the
 
 ## Games already in your cloud
 
-Games another device uploaded that this PC doesn't have yet aren't added here: they are the grey "Only in the cloud" cards in the save library. Open one and choose "Restore from cloud…", see [Multiple devices](../sync/devices.md).
+Games another device uploaded aren't added here: they are the grey cards under "In the cloud" at the bottom of the game library. Click "Import" on one that is installed on this PC too; open one that isn't and choose "Restore from cloud". See [Multiple devices](../sync/devices.md).
 
 ## My game isn't listed
 
-- A platform such as Epic or GOG installed the game, but the platform wasn't found or the game is on another drive: pick the platform on the "Game platforms" tab and use "Scan for it" or "Choose manually…".
-- The game is in another folder: click "Scan folder…" on the "Scan folders" tab.
+- A platform such as Epic or GOG installed the game, but the platform wasn't found or the game is on another drive: pick the platform on the "Platform games" tab and use "Scan for it" or "Choose manually…".
+- The game is in another folder: click "Scan folder…" on the "Other games" tab.
 - The game has no saves yet: Ludusavi only finds games that already have saves. Play a bit first, or use [Add manually](./manual.md).
 - Nothing works: use [Add manually](./manual.md) together with "Play and find" in the [save finder](./save-finder.md).

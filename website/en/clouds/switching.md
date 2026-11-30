@@ -22,7 +22,7 @@ While copying:
 
 Click "Disconnect" on the right of the cloud section. This only stops syncing on this PC; **your saves and versions stay in the cloud**. WebDAV / S3 passwords and the Google sign-in token are removed from the PC.
 
-Until you connect again, saves are only kept on this PC and the save library shows that no cloud is connected. Reconnect the same cloud later and all versions are still there.
+Until you connect again, saves are only kept on this PC and the game library shows that no cloud is connected. Reconnect the same cloud later and all versions are still there.
 
 ## Switching several PCs
 

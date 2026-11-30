@@ -6,13 +6,13 @@ Games installed from the Steam store don't use this switch, see [Games Steam ins
 
 ## Turn it on
 
-1. Open the game in the save library and go to the Settings tab: the "Steam auto-sync" section is at the top; switch it on.
+1. Open the game in the game library and go to the Settings tab: the "Steam auto-sync" section is at the top; switch it on.
 2. If Steam is running, Ludonimbus explains that it needs to close Steam briefly: Steam overwrites shortcut changes made while it runs, so Ludonimbus closes it, makes the change and reopens it. Confirm.
 3. The section now says the game syncs automatically when started from Steam.
 
 ![The Settings tab of the game page: Steam auto-sync](/screenshots/en/game-settings.png)
 
-Games that aren't in Steam yet have an "Add to Steam…" button instead (the Steam column of the "Games" page has one too); see [Add to Steam](./add-to-steam.md).
+Games that aren't in Steam yet have an "Add to Steam…" button instead (a card's right-click menu in the game library has it too); see [Add to Steam](./add-to-steam.md).
 
 ## What changes
 

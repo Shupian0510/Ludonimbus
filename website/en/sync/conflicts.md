@@ -20,7 +20,7 @@ Ludonimbus shows "Save conflict" with both sides: which device saved the cloud's
 
 The game page shows "Both changed", with one card for the cloud and one for this PC saying which device saved each and when, and the same "Use cloud saves" and "Use this PC's saves" choices. "Sync" is unavailable until the conflict is resolved.
 
-A game with a conflict is marked "Save conflict" in the save library and is also listed under "Sync Center → Needs attention".
+A game with a conflict is marked "Save conflict" in the game library, and the "Needs you" filter lists it too.
 
 ![Game page: save conflict](/screenshots/en/game-detail-conflict.png)
 
@@ -36,7 +36,7 @@ When both sides hold exactly the same saves, it isn't a conflict.
 
 ## Avoiding conflicts
 
-- Before switching devices, let the game exit normally and finish uploading. "Synced" in the save library, or the status on the game's Steam page, tells you it's done.
-- On a device you shut down or put to sleep right after playing, turn on Settings → "This PC and sync" → "Always wait until it's done".
+- Before switching devices, let the game exit normally and finish uploading. "Synced" in the game library, or the status on the game's Steam page, tells you it's done.
+- On a device you shut down or put to sleep right after playing, turn on Settings → "General & sync" → "Always wait until it's done".
 - Keep Ludonimbus in the tray, so games started outside Steam are uploaded when they exit and unfinished uploads are completed in the background.
 - If you played on two devices while both were offline, a conflict is expected once they're back online; just pick one.

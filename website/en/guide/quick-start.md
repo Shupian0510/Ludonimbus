@@ -20,15 +20,15 @@ Not sure which? See [Choosing a cloud](../clouds/index.md).
 
 ## 2. Add games
 
-Open "Games" in the sidebar, click "Add game" at the top right and pick the games whose saves Ludonimbus should manage:
+In the game library, click "Add game" at the top right and pick the games whose saves Ludonimbus should manage:
 
-- **Game platforms**: the games Steam, Xbox, Epic, GOG and other platforms installed, listed by platform. Tick the ones you want and click "Add N", or "Add all"; Steam's games are added as "Back up" or "Sync", and other platforms' games can be added to Steam at the same time. A platform that wasn't found can be scanned for, or you choose the folder it installs games to.
-- **Scan folders**: non-Steam games in Steam, games inside emulators, recomps, and PC games whose saves were found. Tick the ones whose saves are known and click "Add to the save library"; for the others click "Find the saves…" and follow the [save finder](../games/save-finder.md). For games kept elsewhere, click "Scan folder…" and pick the folder.
-- **Add manually**: choose a game's program, a game inside an emulator, or only its saves.
+- **Platform games**: the games Steam, Xbox, Epic, GOG and other platforms installed, listed by platform. Add them one by one, or tick the ones you want and click "Add N", or "Add all"; Steam's games are added as "Back up" or "Sync", and other platforms' games can be added to Steam at the same time. A platform that wasn't found can be scanned for, or you choose the folder it installs games to.
+- **Emulator games**: the emulator first, then tick its games that have saves.
+- **Other games**: recomps, PC games and games whose saves Ludusavi found. Tick the ones whose saves are known and click "Add N"; for the others click "Find the saves…" and follow the [save finder](../games/save-finder.md). For games kept elsewhere, click "Scan folder…" and pick the folder; you can also choose a game's program yourself, or only its saves.
 
-See [Add games from this PC](../games/scan.md). The games you add show up on the Games page and in the "Save library".
+See [Add games from this PC](../games/scan.md). The games you add show up in the game library.
 
-![Add game → Scan folders](/screenshots/en/add-game-scan.png)
+![Add game → Other games](/screenshots/en/add-game-scan.png)
 
 ## 3. Turn on Steam auto-sync
 

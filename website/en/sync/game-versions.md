@@ -4,7 +4,7 @@ You may own a game more than once: the Steam version and the Xbox app's version,
 
 ## The card and the version strip
 
-A game has one card in the save library. The row under the cover shows the logos of the platforms it has saves for; the ones that aren't on this PC are greyed out.
+A game has one card in the game library. The row under the cover shows the logos of the platforms it has saves for; the ones that aren't on this PC are greyed out.
 
 Open the game: the row of cards at the top holds the newest save from each place. The one this device follows is marked "Current"; every other version, and every device that keeps its own, has a card with "Use here". Below the cards, the **version strip** shows one ring per progress, listing the "platform · device" pairs that share it. Versions in the same ring share one progress; separate rings are kept apart.
 
@@ -90,4 +90,4 @@ It can't start while something is in the way, and it says what: the game or the 
 
 Before anything is written, the target's current saves are kept, and you can "Undo" afterwards.
 
-Games with saves on several platforms are also listed under "Sync Center → Cross-platform & import".
+"Save conversion" in the sidebar lists every game with several versions, and converts between two of them even when neither is in the library, see [Save conversion](./convert.md).

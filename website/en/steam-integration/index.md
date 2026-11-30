@@ -48,7 +48,7 @@ See [Add to Steam](../steam/add-to-steam.md) and [Artwork and SteamGridDB](../st
 
 ## Steam's artwork
 
-The Ludonimbus save library shows your games in a grid or list using the covers, banners and logos you set in Steam, and games that aren't in Steam can have artwork too. Games Steam installed can be set to "Don't back up", "Back up" or "Sync", see [Games Steam installed](../steam/steam-cloud.md).
+The Ludonimbus game library shows your games in a grid or list using the covers, banners and logos you set in Steam, and games that aren't in Steam can have artwork too. Games Steam installed can be set to "Don't back up", "Back up" or "Sync", see [Games Steam installed](../steam/steam-cloud.md).
 
 ## Good to know
 

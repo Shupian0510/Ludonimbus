@@ -50,7 +50,8 @@ The script captures more scenes than the pages use. Commit only the images a pag
 | `versions` | sync/versions |
 | `game-detail-conflict` | sync/conflicts |
 | `game-detail-pending` | sync/offline |
-| `cloud-game` | sync/devices |
+| `cloud-game`、`settings-devices` | sync/devices |
+| `convert` | sync/convert |
 | `settings`、`settings-language`、`game-settings` | reference/settings |
 
 ## 需要在真实环境里截的 / Real environment only

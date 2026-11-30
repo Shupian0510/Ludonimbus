@@ -1,6 +1,6 @@
 # 封面与 SteamGridDB
 
-Ludonimbus 的存档库直接使用你在 Steam 里设置的封面、横幅和 Logo。不在 Steam 里的游戏、Ludonimbus 帮你加进 Steam 的游戏，可以从 [SteamGridDB](https://www.steamgriddb.com/) 社区挑选封面，也可以用本地图片。
+Ludonimbus 的游戏库直接使用你在 Steam 里设置的封面、横幅和 Logo。不在 Steam 里的游戏、Ludonimbus 帮你加进 Steam 的游戏，可以从 [SteamGridDB](https://www.steamgriddb.com/) 社区挑选封面，也可以用本地图片。
 
 ## 填写 SteamGridDB API Key
 
@@ -31,7 +31,7 @@ Key 保存在本机的 Windows 凭据管理器里，不用时可以点「删除 
 
 | 图片 | 用在哪里 |
 |---|---|
-| 竖版封面 | 存档库网格里的封面 |
+| 竖版封面 | 游戏库网格里的封面 |
 | 横版封面 | 最近游玩等横向位置 |
 | 背景大图 | 游戏页顶部的横幅 |
 | Logo | 叠在背景大图上的标题 |
