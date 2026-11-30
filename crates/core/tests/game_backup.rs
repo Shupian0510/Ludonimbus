@@ -7,7 +7,7 @@
 //!   versions, deleting and cleaning up, locks, damaged chunks, fixing paths,
 //!   the cache of big files;
 //! - two Wii U games sharing one Cemu: program, game files (with the update
-//!   in Cemu's MLC), settings and firmware as separate components, the
+//!   in Cemu's MLC) and settings as separate components (never the keys), the
 //!   emulator stored once, a renamed big file not uploaded again, restoring
 //!   to new folders, reusing an installed emulator, rewriting the launch
 //!   options, cleaning up across games;
@@ -471,7 +471,7 @@ fn emulator_part(tmp: &Path, store: &dyn Store) {
     // The parts, before backing up.
     let plan = components::plan(&botw, &components::Options::default()).unwrap();
     let kinds: Vec<Kind> = plan.iter().map(|c| c.kind).collect();
-    assert_eq!(kinds, vec![Kind::Program, Kind::Content, Kind::Config], "firmware only when ticked");
+    assert_eq!(kinds, vec![Kind::Program, Kind::Content, Kind::Config], "keys and firmware are never a part");
     let content = plan.iter().find(|c| c.kind == Kind::Content).unwrap();
     let logical: Vec<&str> = content.files.iter().map(|f| f.logical.as_str()).collect();
     assert_eq!(
@@ -496,9 +496,7 @@ fn emulator_part(tmp: &Path, store: &dyn Store) {
     );
     let config = plan.iter().find(|c| c.kind == Kind::Config).unwrap();
     assert_eq!(config.files.iter().map(|f| f.logical.as_str()).collect::<Vec<_>>(), vec!["{program}/gameProfiles/0005000010101c00.ini"]);
-    let with_fw = components::plan(&botw, &components::Options { firmware: true, ..Default::default() }).unwrap();
-    let fw = with_fw.iter().find(|c| c.kind == Kind::Firmware).unwrap();
-    assert_eq!(fw.files.iter().map(|f| f.logical.as_str()).collect::<Vec<_>>(), vec!["{program}/keys.txt"]);
+    assert!(plan.iter().all(|c| c.files.iter().all(|f| !f.logical.ends_with("keys.txt"))), "Cemu's keys are never backed up");
 
     // Back up both games: the emulator is stored once.
     let (b1, _, _, _) = created(run(store, &botw, &opts(Some(2))));

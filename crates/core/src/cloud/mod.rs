@@ -115,6 +115,11 @@ pub struct DeviceInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub kind: Option<String>,
+    /// Fields a newer version wrote that this one doesn't know: kept as they
+    /// are when this version rewrites the record (renaming another device).
+    #[serde(flatten)]
+    #[ts(skip)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -700,5 +705,6 @@ pub fn device_info(cfg: &AppConfig) -> DeviceInfo {
         layout: v2::LAYOUT,
         installs,
         kind: Some(crate::handheld::device_kind().to_string()),
+        extra: Default::default(),
     }
 }

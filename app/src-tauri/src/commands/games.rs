@@ -185,9 +185,12 @@ pub async fn set_game_exe(key: String, path: String) -> CmdResult<()> {
 #[tauri::command]
 pub async fn pick_exe(start: Option<String>) -> CmdResult<Option<String>> {
     blocking(move || {
+        // Linux programs are AppImages, scripts or files without an extension.
+        let programs: &[&str] = if cfg!(windows) { &["exe", "bat", "cmd", "lnk"] } else { &["AppImage", "appimage", "sh"] };
         let mut d = rfd::FileDialog::new()
             .set_title(ludonimbus_core::tr!("选择游戏程序", "Choose the game's program"))
-            .add_filter(ludonimbus_core::tr!("程序", "Programs"), &["exe", "bat", "cmd", "lnk"]);
+            .add_filter(ludonimbus_core::tr!("程序", "Programs"), programs)
+            .add_filter(ludonimbus_core::tr!("所有文件", "All files"), &["*"]);
         if let Some(s) = start.map(PathBuf::from).and_then(|p| p.ancestors().find(|a| a.is_dir()).map(Path::to_path_buf)) {
             d = d.set_directory(s);
         }

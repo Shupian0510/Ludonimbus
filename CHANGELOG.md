@@ -76,6 +76,7 @@ Ludonimbus 现在是你的个人云端游戏数据中心：存档、游戏时间
 
 安全和可靠性
 
+- 改进：游戏本体备份从不包含密钥、固件、BIOS 和主机的系统存储（NAND 等）：便携版模拟器放在程序旁边的这些文件、放在 ROM 旁边的密钥，一律不上传；「也备份密钥、固件、BIOS」这个选项去掉了。以前备份过的版本照样能恢复。
 - 改进：恢复存档和游戏本体时，只写到游戏的存档位置和你选的文件夹；云端被改过的版本或别人分享的存档，不能再把文件放到别处。
 - 改进：Switch 局域网连接、Google Drive 登录页和应用界面更难被局域网或本机的其他程序利用；「打开」只会打开网页和文件夹，不会运行程序。
 - 改进：备份大游戏、往 Google Drive 和百度网盘上传大文件时占用的内存更少。
@@ -94,6 +95,9 @@ Ludonimbus 现在是你的个人云端游戏数据中心：存档、游戏时间
 - 修复：在 Ludusavi 数据库里选好游戏后「添加」按钮没反应；Ludonimbus 加入 Steam 后自己被当成游戏。
 - 修复：Steam 装的游戏页上，「Ludonimbus」那一项比 Steam 自己的项目低、被截掉。
 - 改进：Ludonimbus 自己的成就小窗口默认关闭：全屏玩游戏时它会和 Steam 的成就弹窗重复出现。需要时在「设置 → 成就」里打开。
+- 修复：Linux 上（包括 Flatpak 版）能找到 Dolphin 设置里的游戏文件夹，添加 Dolphin 游戏时会填好它启动的游戏文件。
+- 修复：Linux 设备默认用电脑名，不再都叫「我的电脑」；在 Linux 上手动选程序时可以选 AppImage 和没有扩展名的程序。
+- 修复：给另一台设备改名时，不再抹掉新版本写进那台设备记录里的信息。
 
 说明
 
@@ -171,6 +175,7 @@ Other platforms
 
 Security and reliability
 
+- Improved: game backups never contain keys, firmware, BIOS or a console's system storage (NAND and the like): these files next to a portable emulator, or keys lying next to a ROM, are never uploaded, and the "Also back up keys, firmware and BIOS" option is gone. Versions backed up before still restore.
 - Improved: restoring saves or game files writes only to the game's save locations and the folders you pick; a tampered version in the cloud or a shared save can no longer put files anywhere else.
 - Improved: the Switch LAN connection, the Google Drive sign-in page and the app's pages are harder for other programs on the network or this PC to abuse; "open" only opens web pages and folders and never runs a program.
 - Improved: backing up big games and uploading big files to Google Drive and Baidu Netdisk use less memory.
@@ -189,6 +194,9 @@ Security and reliability
 - Fixed: "Add" did nothing after choosing a game in Ludusavi's database; Ludonimbus itself showed up as a game once added to Steam.
 - Fixed: on a Steam-installed game's page, the Ludonimbus item sat lower than Steam's own items and was cut off.
 - Improved: Ludonimbus's own achievement window is off by default: in full-screen games it appeared as well as Steam's achievement popup. Turn it on under Settings → Achievements if you want it.
+- Fixed: on Linux (the Flatpak too), the game folders set in Dolphin are found, and adding a Dolphin game fills in the game file it starts.
+- Fixed: Linux devices are named after the computer instead of all being "My PC", and choosing a program by hand on Linux accepts AppImages and programs without an extension.
+- Fixed: renaming another device no longer drops what a newer version wrote into that device's record.
 
 Notes
 

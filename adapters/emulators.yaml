@@ -13,7 +13,8 @@
 #   gameFiles       除了快捷方式指向的光盘镜像 / 游戏文件夹以外，这个游戏自己的文件（更新、DLC），写法同 gameSaves
 #   gameConfig      这个游戏自己的设置、材质包、mods，写法同 gameSaves
 #   programExclude  备份模拟器程序时去掉的、属于所有游戏的数据（装进模拟器的游戏、主机存储、缓存）
-#   firmware        密钥、固件、BIOS：用户在卡片里勾选后才备份
+#   firmware        密钥、固件、BIOS、主机系统存储：游戏本体备份从不包含它们（见 crates/core/src/gamebackup/guard.rs）
+#   每条 kind: emulator 规则都必须写 programExclude 和 firmware（没有就写 []），测试会检查
 #   gamePacks       附加包文件夹（Cemu 的图形包）：说明文件里列出这个游戏 ID 的，算作这个游戏的设置和 mods
 #
 # 只同步存档：不含密钥、固件、着色器缓存、即时存档（state）。
@@ -52,7 +53,7 @@
     - "{emu}/Logs/**"
     - "{emu}/Load/**"
     - "{emu}/GameSettings/**"
-  firmware: ["{emu}/GC/*/IPL.bin", "{emu}/Wii/title/00000001/**", "{emu}/Wii/sys/**"]
+  firmware: ["{emu}/GC/*/IPL.bin", "{emu}/Wii/title/00000001/**", "{emu}/Wii/sys/**", "{emu}/Wii/keys.bin", "{emu}/Wii/*.pem"]
 
 - key: cemu
   name: Cemu
@@ -87,6 +88,18 @@
   gameId: 3ds
   gameSaves: &n3ds-game
     default: ["{user}/sdmc/Nintendo 3DS/*/*/title/<high>/<low>/data/**"]
+  programExclude: &n3ds-program
+    - "{user}/sdmc/**"
+    - "{user}/nand/**"
+    - "{user}/sysdata/**"
+    - "{user}/load/**"
+    - "{user}/dump/**"
+    - "{user}/shaders/**"
+    - "{user}/states/**"
+    - "{user}/screenshots/**"
+    - "{user}/log/**"
+    - "{user}/cheats/**"
+  firmware: &n3ds-firmware ["{user}/sysdata/**", "{user}/nand/**"]
 
 - key: citra
   name: Citra
@@ -98,6 +111,8 @@
   saves: *n3ds-saves
   gameId: 3ds
   gameSaves: *n3ds-game
+  programExclude: *n3ds-program
+  firmware: *n3ds-firmware
 
 - key: lime3ds
   name: Lime3DS
@@ -109,6 +124,8 @@
   saves: *n3ds-saves
   gameId: 3ds
   gameSaves: *n3ds-game
+  programExclude: *n3ds-program
+  firmware: *n3ds-firmware
 
 - key: ryujinx
   name: Ryujinx
@@ -153,6 +170,22 @@
   gameId: switch
   gameSaves: &yuzu-game-saves
     default: ["{nxsave-<id>}/**", "{nxdevice-<id>}/**"]
+  # 游戏本体备份：主机存储、装进模拟器的内容、模组和缓存属于所有游戏，不算模拟器程序
+  programExclude: &yuzu-program
+    - "{user}/nand/**"
+    - "{user}/sdmc/**"
+    - "{user}/keys/**"
+    - "{user}/sysdata/**"
+    - "{user}/load/**"
+    - "{user}/dump/**"
+    - "{user}/shader/**"
+    - "{user}/cache/**"
+    - "{user}/log/**"
+    - "{user}/screenshots/**"
+    - "{user}/amiibo/**"
+    - "{user}/tas/**"
+    - "{user}/play_time/**"
+  firmware: &yuzu-firmware ["{user}/keys/**", "{user}/sysdata/**", "{user}/nand/system/**"]
 
 - key: citron
   name: Citron
@@ -164,6 +197,8 @@
   saves: *yuzu-saves
   gameId: switch
   gameSaves: *yuzu-game-saves
+  programExclude: *yuzu-program
+  firmware: *yuzu-firmware
 
 - key: sudachi
   name: Sudachi
@@ -175,6 +210,8 @@
   saves: *yuzu-saves
   gameId: switch
   gameSaves: *yuzu-game-saves
+  programExclude: *yuzu-program
+  firmware: *yuzu-firmware
 
 - key: suyu
   name: Suyu
@@ -186,6 +223,8 @@
   saves: *yuzu-saves
   gameId: switch
   gameSaves: *yuzu-game-saves
+  programExclude: *yuzu-program
+  firmware: *yuzu-firmware
 
 - key: yuzu
   name: yuzu
@@ -197,6 +236,8 @@
   saves: *yuzu-saves
   gameId: switch
   gameSaves: *yuzu-game-saves
+  programExclude: *yuzu-program
+  firmware: *yuzu-firmware
 
 # --- 索尼 -----------------------------------------------------------------
 
@@ -212,7 +253,8 @@
   gameSaves:
     default: ["{user}/savedata/1/<id>/**"]
   programExclude: ["{user}/savedata/**", "{user}/shader/**", "{user}/log/**", "{user}/screenshots/**", "{user}/sys_modules/**"]
-  firmware: ["{user}/sys_modules/**"]
+  # config.toml 里有用户填的奖杯密钥（TrophyKey）
+  firmware: ["{user}/sys_modules/**", "{user}/config.toml"]
 
 - key: rpcs3
   name: RPCS3
@@ -230,7 +272,8 @@
   gameConfig:
     default: ["{install}/config/custom_configs/config_<id>.yml"]
   programExclude: ["{install}/dev_hdd0/**", "{install}/dev_hdd1/**", "{install}/dev_flash/**", "{install}/dev_usb000/**", "{install}/cache/**", "{install}/games/**", "{install}/config/custom_configs/**"]
-  firmware: ["{install}/dev_flash/**"]
+  # exdata 里是数字版游戏的授权文件
+  firmware: ["{install}/dev_flash/**", "{install}/dev_hdd0/home/*/exdata/**"]
 
 - key: pcsx2
   name: PCSX2
@@ -241,6 +284,18 @@
   # 记忆卡是所有游戏共用的，只能整体同步
   roots: { cards: "{install}/memcards|{documents}/PCSX2/memcards" }
   saves: ["{cards}/**"]
+  programExclude:
+    - "{install}/bios/**"
+    - "{install}/memcards/**"
+    - "{install}/sstates/**"
+    - "{install}/snaps/**"
+    - "{install}/cache/**"
+    - "{install}/covers/**"
+    - "{install}/logs/**"
+    - "{install}/textures/**"
+    - "{install}/videos/**"
+    - "{install}/cheats/**"
+  firmware: ["{install}/bios/**", "{documents}/PCSX2/bios/**"]
 
 - key: duckstation
   name: DuckStation
@@ -250,6 +305,17 @@
   rootsLinux: { cards: "{install}/memcards|{home}/.var/app/org.duckstation.DuckStation/data/duckstation/memcards|{xdgdata}/duckstation/memcards" }
   roots: { cards: "{install}/memcards|{documents}/DuckStation/memcards|{localappdata}/DuckStation/memcards" }
   saves: ["{cards}/**"]
+  programExclude:
+    - "{install}/bios/**"
+    - "{install}/memcards/**"
+    - "{install}/savestates/**"
+    - "{install}/screenshots/**"
+    - "{install}/cache/**"
+    - "{install}/covers/**"
+    - "{install}/shaders/**"
+    - "{install}/dump/**"
+    - "{install}/textures/**"
+  firmware: ["{install}/bios/**", "{documents}/DuckStation/bios/**", "{localappdata}/DuckStation/bios/**"]
 
 - key: ppsspp
   name: PPSSPP
@@ -262,6 +328,16 @@
   gameId: psp
   gameSaves:
     default: ["{emu}/PSP/SAVEDATA/<id>*/**"]
+  # 记忆棒里的存档、即时存档、装进去的游戏和材质属于所有游戏；PSP 不需要密钥和 BIOS
+  programExclude:
+    - "{emu}/PSP/SAVEDATA/**"
+    - "{emu}/PSP/PPSSPP_STATE/**"
+    - "{emu}/PSP/GAME/**"
+    - "{emu}/PSP/TEXTURES/**"
+    - "{emu}/PSP/Cheats/**"
+    - "{emu}/PSP/SCREENSHOT/**"
+    - "{emu}/PSP/SYSTEM/CACHE/**"
+  firmware: []
 
 - key: vita3k
   name: Vita3K
@@ -274,6 +350,29 @@
   gameId: vita
   gameSaves:
     default: ["{ux0}/user/00/savedata/<id>/**"]
+  # os0 / vs0 / sa0 / pd0 是固件；ux0/license 和 work.bin 是授权文件
+  programExclude:
+    - "{ux0}/**"
+    - "{install}/os0/**"
+    - "{install}/vs0/**"
+    - "{install}/sa0/**"
+    - "{install}/pd0/**"
+    - "{install}/ur0/**"
+    - "{install}/tm0/**"
+    - "{install}/cache/**"
+    - "{install}/shaderlog/**"
+    - "{install}/logs/**"
+  firmware:
+    - "{install}/os0/**"
+    - "{install}/vs0/**"
+    - "{install}/sa0/**"
+    - "{install}/pd0/**"
+    - "{appdata}/Vita3K/Vita3K/os0/**"
+    - "{appdata}/Vita3K/Vita3K/vs0/**"
+    - "{appdata}/Vita3K/Vita3K/sa0/**"
+    - "{appdata}/Vita3K/Vita3K/pd0/**"
+    - "{ux0}/license/**"
+    - "{ux0}/app/*/sce_sys/package/work.bin"
 
 # --- 微软 -----------------------------------------------------------------
 
@@ -289,6 +388,9 @@
     - "{content}/*/*/00000001/**"
     - "{content}/*/profile/**"
     - "{content}/0000000000000000/FFFE07D1/**"
+  # content 里是所有游戏的存档、DLC 和更新；Xbox 360 模拟器不需要密钥和 BIOS
+  programExclude: ["{content}/**", "{install}/cache/**", "{install}/cache0/**", "{install}/cache1/**", "{install}/screenshots/**", "{install}/xenia.log"]
+  firmware: []
 
 # --- 多平台 ---------------------------------------------------------------
 
@@ -302,3 +404,14 @@
   gameId: rom
   gameSaves:
     default: ["{install}/saves/**/<stem>.*"]
+  # system 是 BIOS 和固件
+  programExclude:
+    - "{install}/saves/**"
+    - "{install}/states/**"
+    - "{install}/system/**"
+    - "{install}/screenshots/**"
+    - "{install}/logs/**"
+    - "{install}/thumbnails/**"
+    - "{install}/downloads/**"
+    - "{install}/cache/**"
+  firmware: ["{install}/system/**"]

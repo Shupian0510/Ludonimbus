@@ -349,7 +349,7 @@ export function GameBackupPanel({ game, onChanged }: { game: GameView; onChanged
               {info.byParts ? (
                 <>
                   <b className="small">
-                    {c.parts} <Hint text={info.firmwareAvailable ? `${c.partsHint}\n\n${c.firmwareHint}` : c.partsHint} />
+                    {c.parts} <Hint text={c.partsHint} />
                   </b>
                   {(["program", "content", "config"] as PartKind[]).map((k) => (
                     <label key={k} className="row gb-check-inline">
@@ -357,12 +357,6 @@ export function GameBackupPanel({ game, onChanged }: { game: GameView; onChanged
                       <span className="small">{c.kind[k]}</span>
                     </label>
                   ))}
-                  {info.firmwareAvailable && (
-                    <label className="row gb-check-inline">
-                      <input type="checkbox" checked={info.firmware} disabled={busy} onChange={(e) => run(() => save({ firmware: e.target.checked }))} />
-                      <span className="small">{c.firmware}</span>
-                    </label>
-                  )}
                 </>
               ) : (
                 <div className="muted small">{c.wholeFolder}</div>

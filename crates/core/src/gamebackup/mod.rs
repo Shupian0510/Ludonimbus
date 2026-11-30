@@ -5,7 +5,8 @@
 //! Everything here works on a path-based [`Store`]; callers pass
 //! `provider.files()` of the current cloud, tests a local folder or WebDAV.
 //!
-//! - [`components`] the parts of a game: program, game files, settings, firmware
+//! - [`components`] the parts of a game: program, game files, settings
+//! - [`guard`]     what never goes in: keys, firmware, BIOS, console storage
 //! - [`scan`]      which files of a folder go in (saves and caches don't)
 //! - [`version`]   version labels of programs and game discs
 //! - [`chunker`]   content-defined chunking of the file streams
@@ -22,6 +23,7 @@ pub mod chunk;
 pub mod chunker;
 pub mod components;
 pub mod format;
+pub mod guard;
 pub mod install;
 pub mod remote;
 pub mod restore;
@@ -108,8 +110,6 @@ pub struct GameSettings {
     pub exclude: Option<Vec<String>>,
     /// Versions to keep: `None` = 2, `Some(0)` = all.
     pub keep: Option<usize>,
-    /// Back up keys, firmware and BIOS (off by default).
-    pub firmware: bool,
     /// Parts the user doesn't want backed up.
     pub skip: Vec<format::Kind>,
     /// More files or folders that belong to the game (a ROM the rules don't know).
@@ -163,13 +163,7 @@ pub fn user_excludes(s: &GameSettings, latest: Option<&format::Manifest>) -> Vec
 /// What to back up, from this PC's settings (and the newest version's
 /// exclude patterns when this PC has none).
 pub fn options(s: &GameSettings, latest: Option<&format::Manifest>) -> components::Options {
-    components::Options {
-        root: s.root.clone(),
-        user_exclude: user_excludes(s, latest),
-        firmware: s.firmware,
-        skip: s.skip.clone(),
-        extra_content: s.extra_content.clone(),
-    }
+    components::Options { root: s.root.clone(), user_exclude: user_excludes(s, latest), skip: s.skip.clone(), extra_content: s.extra_content.clone() }
 }
 
 fn dirs_file() -> PathBuf {
