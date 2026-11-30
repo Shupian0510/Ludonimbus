@@ -132,7 +132,7 @@ export const library: typeof Zh.library = {
   emptyTitle: "The save library is empty",
   emptyText: "Hand Ludonimbus the games on this PC under Games, and their saves show up here.",
   needsAttention: "Needs attention",
-  col: { game: "Game", status: "Status", local: "Local saves", lastSync: "Last sync", playtime: "Playtime" },
+  col: { game: "Game", status: "Status", local: "Saves here", lastSync: "Last sync", playtime: "Playtime" },
   ludusavi: "Ludusavi database",
   custom: "Custom",
   files: (n) => `${n} ${plural(n, "file", "files")}`,
@@ -1631,7 +1631,8 @@ export const syncRule: typeof Zh.syncRule = {
     background: "Background",
     steamCloud: "Steam Cloud",
     onExit: "On exit",
-    byHand: "By hand",
+    // Not "By hand": the switch is on, only the game's program is missing ("By hand" is the switch off).
+    byHand: "Choose program",
     none: "Not backed up",
   },
   hint: {

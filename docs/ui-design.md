@@ -131,11 +131,11 @@
 - **云端存档页（灰色卡片，[`CloudGameDetail.tsx`](../app/src/components/CloudGameDetail.tsx)）**：第一屏是「从云端恢复」面板（`.restore-panel`）：① 哪个平台的存档（云端有的平台，芯片）→ ② 恢复到本机的哪个游戏（单选：本机找到的同名游戏，刚装好没运行过的也算；自己选的程序；只恢复存档）→ 一个蓝色 `恢复`。底行盾牌小字说明不会覆盖本机已有的别的进度。面板下方才是云端的游戏本体备份、版本条、游戏时间与存档列表。
 - **游戏（[`Games.tsx`](../app/src/components/Games.tsx) + [`games.css`](../app/src/games.css)）**：你交给 Ludonimbus 管理存档的游戏，和每个游戏的快速开关。只列加进来的游戏：本机装了、还没加的在「添加游戏」里，不在这里（一开始这里是空的，Steam 的游戏也不会自己出现）。只管本机：别的设备上的游戏在「设备」里看。
   - 页头：标题旁 `?`、搜索（有游戏时）、`添加游戏`（本页唯一的蓝色主按钮，打开「添加游戏」对话框）。
-  - **分类**（`.chips.source-chips.gm-cats`，和存档库同一种芯片）：`全部` + 有游戏的分类，带数量。分类先看装它的游戏平台（`GameView.installedBy`：Steam 自己的游戏、加进来时或快速扫描认出是 Xbox / Epic / GOG / EA / Ubisoft / Rockstar / Amazon / Battle.net 装的；标志是平台程序的图标，顺序同 `stores::PLATFORMS`），其余按来源分组（`groupBySource`：模拟器、主机、重编译、PC 游戏）。选中的分类在应用运行期间记住；没有游戏时仍显示（数量 0），可以点掉。「添加游戏 → 游戏平台」的 `在「游戏」页查看` 通过 `GamesFocus` 打开这里，选好那个平台的分类。
+  - **分类**（`.chips.source-chips.gm-cats`，和存档库同一种芯片）：`全部` + 有游戏的分类，带数量。分类先看装它的游戏平台（`GameView.installedBy`：Steam 自己的游戏、加进来时或快速扫描认出是 Xbox / Epic / GOG / EA / Ubisoft / Rockstar / Amazon / Battle.net 装的；标志是平台程序的图标，顺序同 `stores::PLATFORMS`），其余按来源分组（`groupBySource`：模拟器、主机、重编译、PC 游戏）；和某个游戏平台同名的来源分组（以前加的、还没记下 `installedBy` 的 Xbox 应用游戏，用户自己命名为 `Steam` 的分组）归到那个平台，不会出现两个同名芯片。选中的分类在应用运行期间记住；没有游戏时仍显示（数量 0），可以点掉。「添加游戏 → 游戏平台」的 `在「游戏」页查看` 通过 `GamesFocus` 打开这里，选好那个平台的分类。
   - 一张表（`.gm-table`，行高 68px，按名字排）。有表头：
     - `游戏`：2:3 封面缩略图（`Cover`，和存档库同一张图）、名字、来源标签（`SourceTag`）；程序不见了时带 `需要处理`。
     - `本机存档`：本机存档的大小（`Stat`，悬停是文件数）。窗口窄（`≤ 1120px`）隐藏这一列。
-    - `自动同步`：一个开关（`Toggle`，改的是游戏的 `autoSync`）加一句规则（`RuleTag`，来自 `syncRule.ts`）；Steam 装的游戏是三段 `SteamUseControl`（不备份 / 备份 / 同步）。
+    - `自动同步`：一个开关（`Toggle`，改的是游戏的 `autoSync`）加一句规则（`RuleTag`，来自 `syncRule.ts`；开关开着、但还不知道游戏程序（`byHand`）时写 `待选程序`，不写 `手动`，`手动` 只表示开关关着）；Steam 装的游戏是三段 `SteamUseControl`（不备份 / 备份 / 同步）。
     - `Steam`：已加入（`Stat`）/ 已关闭 / `需要修复`（黄色 `Pill`）；还不在 Steam 里且程序在 → `加入 Steam…`（`ghost`，对话框里的 `AddToSteam`）；Steam 装的游戏显示它的 Steam 云状态。
     - 行尾：`更换封面` 图标按钮（右侧 `Drawer` 里的 `ArtPicker`，选一张立即生效，行里的封面跟着变）和 `⋯`。
     - 点行（或 `Enter` / `空格`）打开游戏页，直接落在「设置」页签，返回键回到「游戏」。`⋯` 和右键是 §4.5 的同一份菜单，在 `不再管理` 之前多两行：`更换封面…`、`加入 Steam…`。

@@ -107,15 +107,19 @@ export function Games({
   const appOf = useMemo(() => new Map((steam.apps ?? []).map((x) => [x.appid, x])), [steam.apps]);
   const games = useMemo(() => [...overview.games].sort((x, y) => x.name.localeCompare(y.name, lang)), [overview.games, lang]);
 
-  // Categories: the platform that installed a game, else its source group.
+  // Categories: the platform that installed a game, else its source group. A source group
+  // with a platform's name (the Xbox app's games added before `installedBy` was kept, a
+  // group the user named "Steam") is that platform: never two chips with the same name.
   const platforms = usePlatforms();
   const categoryOf = useMemo(() => {
     const at = new Map((platforms ?? []).map((p, i) => [p.key, { p, i }]));
+    const named = new Map((platforms ?? []).map((p, i) => [p.name.trim().toLocaleLowerCase(), { p, i }]));
     const ofSource = (s: SourceGroup): Category => ({ id: `s:${s.id}`, label: s.label, logo: s.logo, order: 100 + sourceRank(s) });
     const out = new Map<string, Category>();
     for (const game of games) {
-      const e = game.installedBy ? at.get(game.installedBy) : undefined;
-      out.set(game.key, e ? { id: `p:${e.p.key}`, label: e.p.name, logo: e.p.logo, order: e.i } : ofSource(sources.of.get(game.key)!));
+      const group = sources.of.get(game.key)!;
+      const e = (game.installedBy ? at.get(game.installedBy) : undefined) ?? named.get(group.id);
+      out.set(game.key, e ? { id: `p:${e.p.key}`, label: e.p.name, logo: e.p.logo, order: e.i } : ofSource(group));
     }
     return out;
   }, [platforms, games, sources]);

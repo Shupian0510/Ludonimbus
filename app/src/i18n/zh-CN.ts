@@ -137,7 +137,7 @@ export const library = {
   emptyTitle: "存档库还是空的",
   emptyText: "在「游戏」里把本机的游戏交给 Ludonimbus，它们的存档就会出现在这里。",
   needsAttention: "需要处理",
-  col: { game: "游戏", status: "状态", local: "本地存档", lastSync: "上次同步", playtime: "游戏时间" },
+  col: { game: "游戏", status: "状态", local: "本机存档", lastSync: "上次同步", playtime: "游戏时间" },
   ludusavi: "Ludusavi 数据库",
   custom: "自定义",
   files: (n: number) => `${n} 个文件`,
@@ -1644,7 +1644,8 @@ export const syncRule = {
     background: "后台",
     steamCloud: "Steam 云",
     onExit: "退出时上传",
-    byHand: "手动",
+    // Not 「手动」: the switch is on, only the game's program is missing (「手动」 is the switch off).
+    byHand: "待选程序",
     none: "不备份",
   },
   hint: {
