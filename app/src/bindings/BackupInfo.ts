@@ -29,11 +29,7 @@ keep: number,
 /**
  * The user's own exclude patterns.
  */
-exclude: Array<string>, defaultExclude: Array<string>, 
-/**
- * The game's rule lists keys / firmware / BIOS files.
- */
-firmwareAvailable: boolean, firmware: boolean, skip: Array<PartKind>, extraContent: Array<string>, 
+exclude: Array<string>, defaultExclude: Array<string>, skip: Array<PartKind>, extraContent: Array<string>, 
 /**
  * The game's rule describes its parts (emulators, recompilations);
  * otherwise the whole folder is backed up.

@@ -96,8 +96,6 @@ function info(key: string): BackupInfo {
     keep: 2,
     exclude: [],
     defaultExclude: ["**/*.log", "**/*.dmp", "**/*.tmp", "**/crashdumps/**", "**/shadercache/**", "**/shader_cache/**"],
-    firmwareAvailable: missing,
-    firmware: false,
     skip: [],
     extraContent: [],
     byParts: key !== "celeste",

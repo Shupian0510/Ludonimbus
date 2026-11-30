@@ -15,8 +15,8 @@ Emulator and recompiled games are backed up in parts:
 | Program | The emulator or the recompiled program |
 | Game files | Disc images, ROMs, game folders, updates, DLC |
 | Settings and mods | This game's settings, graphic packs, mods |
-| Keys and firmware | Only when "Also back up keys, firmware and BIOS" is ticked in the backup settings (Cemu, Ryujinx, Dolphin, shadPS4, RPCS3) |
 
+- Keys, firmware, BIOS and a console's system storage (NAND and the like) are never backed up, not even when a portable emulator keeps them next to the program.
 - When several games share an emulator, the emulator is uploaded once.
 - What a recompiled game's launcher builds itself isn't backed up; the launcher builds it again after a restore. A few games (fefw recomp, for example) need you to run the launcher once after restoring to build it.
 - "Calculate size" lists each part's file count and size without uploading anything. The backup settings can leave a part out.

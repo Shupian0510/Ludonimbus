@@ -254,9 +254,6 @@ pub struct Info {
     /// The user's own exclude patterns.
     exclude: Vec<String>,
     default_exclude: Vec<String>,
-    /// The game's rule lists keys / firmware / BIOS files.
-    firmware_available: bool,
-    firmware: bool,
     skip: Vec<Kind>,
     extra_content: Vec<String>,
     /// The game's rule describes its parts (emulators, recompilations);
@@ -339,8 +336,6 @@ fn info(key: &str) -> Result<Info> {
         keep: s.keep_count().unwrap_or(0),
         exclude: s.exclude.clone().unwrap_or_default(),
         default_exclude: scan::DEFAULT_EXCLUDES.iter().map(|s| s.to_string()).collect(),
-        firmware_available: adapter.is_some_and(|a| !a.firmware.is_empty()),
-        firmware: s.firmware,
         skip: s.skip.clone(),
         extra_content: s.extra_content.iter().map(|p| p.display().to_string()).collect(),
         by_parts: adapter.is_some(),
@@ -404,7 +399,6 @@ pub struct SettingsPatch {
     exclude: Option<Vec<String>>,
     /// 0 = keep all.
     keep: Option<usize>,
-    firmware: Option<bool>,
     skip: Option<Vec<Kind>>,
     extra_content: Option<Vec<String>>,
 }
@@ -422,9 +416,6 @@ pub async fn game_backup_set(key: String, patch: SettingsPatch) -> CmdResult<()>
             }
             if let Some(k) = patch.keep {
                 s.keep = Some(k.min(20));
-            }
-            if let Some(f) = patch.firmware {
-                s.firmware = f;
             }
             if let Some(k) = patch.skip {
                 s.skip = k;
