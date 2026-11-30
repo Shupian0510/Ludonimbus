@@ -94,6 +94,9 @@ Ludonimbus 现在是你的个人云端游戏数据中心：存档、游戏时间
 - 修复：在 Ludusavi 数据库里选好游戏后「添加」按钮没反应；Ludonimbus 加入 Steam 后自己被当成游戏。
 - 修复：Steam 装的游戏页上，「Ludonimbus」那一项比 Steam 自己的项目低、被截掉。
 - 改进：Ludonimbus 自己的成就小窗口默认关闭：全屏玩游戏时它会和 Steam 的成就弹窗重复出现。需要时在「设置 → 成就」里打开。
+- 修复：Linux 上（包括 Flatpak 版）能找到 Dolphin 设置里的游戏文件夹，添加 Dolphin 游戏时会填好它启动的游戏文件。
+- 修复：Linux 设备默认用电脑名，不再都叫「我的电脑」；在 Linux 上手动选程序时可以选 AppImage 和没有扩展名的程序。
+- 修复：给另一台设备改名时，不再抹掉新版本写进那台设备记录里的信息。
 
 说明
 
@@ -189,6 +192,9 @@ Security and reliability
 - Fixed: "Add" did nothing after choosing a game in Ludusavi's database; Ludonimbus itself showed up as a game once added to Steam.
 - Fixed: on a Steam-installed game's page, the Ludonimbus item sat lower than Steam's own items and was cut off.
 - Improved: Ludonimbus's own achievement window is off by default: in full-screen games it appeared as well as Steam's achievement popup. Turn it on under Settings → Achievements if you want it.
+- Fixed: on Linux (the Flatpak too), the game folders set in Dolphin are found, and adding a Dolphin game fills in the game file it starts.
+- Fixed: Linux devices are named after the computer instead of all being "My PC", and choosing a program by hand on Linux accepts AppImages and programs without an extension.
+- Fixed: renaming another device no longer drops what a newer version wrote into that device's record.
 
 Notes
 

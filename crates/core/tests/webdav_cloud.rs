@@ -144,6 +144,7 @@ fn layout_and_migration(port: u16, tmp: &Path) {
             layout: 0,
             installs: Vec::new(),
             kind: None,
+            extra: Default::default(),
         })
         .unwrap();
     let ids = ["01AAA", "01BBB", "01CCC"];

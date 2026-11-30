@@ -44,6 +44,21 @@ pub fn save_scope(g: &GameEntry) -> String {
     }
 }
 
+/// Every scope [`save_scope`] can give: `pc`, `switch`, each emulator's game
+/// id (`gc-wii`, `psp`…) or its key when it has none (or `rom`), and the key
+/// of every other rule (recompilations, ports).
+pub fn known_scopes() -> std::collections::BTreeSet<String> {
+    let mut out: std::collections::BTreeSet<String> = ["pc", "switch"].into_iter().map(String::from).collect();
+    for a in adapters::builtin() {
+        let scope = match a.game_id.as_deref() {
+            Some(id) if a.is_emulator() && id != "rom" => id.to_string(),
+            _ => a.key.clone(),
+        };
+        out.insert(scope);
+    }
+    out
+}
+
 /// What identifies a game among versions with the same save format
 /// ([`save_scope`]): its Switch title id, its title in Ludusavi's database
 /// (the same for its Steam, Epic, GOG and Xbox versions), its Xbox package,
