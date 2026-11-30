@@ -21,7 +21,7 @@ Interface language: "Same as Windows", 简体中文 or English; it applies right
 | Setting | Default | What it does |
 |---|---|---|
 | Pause auto-sync | Off | When on, this device neither uploads nor takes saves; they queue on this PC and go up in order once you continue. While paused, a line at the top of the game library has "Resume syncing" |
-| Recently deleted | — | The deleted saves of every game, which can be put back for 30 days (each game's own are on its Saves tab) |
+| Recently deleted | — | Games deleted from the library (see [Organizing the library](../games/organize.md#delete)) and the deleted saves of every game, which can be put back for 30 days (each game's own saves are on its Saves tab) |
 | Automatic saves | The last 20, plus one a day for 30 days | Automatic saves beyond that (the automatic history on the Saves tab) are cleaned up. Backups stay for good, see [Saves](../sync/versions.md) |
 | Network timeout | 8 seconds | The longest one request to the cloud may take |
 | Wait for the cloud | 10 seconds | The longest a game waits for the cloud before it starts. When time is up the game starts and this round syncs after exit instead; a download of newer saves is waited for (you can choose "Play with this PC's saves") |

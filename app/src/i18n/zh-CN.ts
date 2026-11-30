@@ -184,6 +184,16 @@ export const library = {
   selectTitle: "选择多个游戏，一起同步、备份或收藏（也可以按住 Ctrl 点卡片）",
   selection: "选中的游戏",
   noneHere: "选中的游戏都不在这台电脑上",
+  /** 删除只在云端的游戏：移到「设置 → 常规与同步 → 最近删除」，30 天内可以放回（cloudtrash.rs）。 */
+  delete: "删除",
+  deleteHint: "移到「设置 → 常规与同步 → 最近删除」，30 天内可以放回",
+  deleteNone: "只能删除只在云端的游戏（灰色的卡片）",
+  deleteTitleOne: (name: string) => `删除「${name}」的云端存档？`,
+  deleteTitleMany: (n: number) => `删除 ${n} 个游戏的云端存档？`,
+  deleteText: "所有版本的存档都会移到「设置 → 常规与同步 → 最近删除」，30 天内可以放回，之后彻底删除。",
+  deleteElsewhere: (names: string[]) => `${names.map((n) => `「${n}」`).join("、")}最近在别的设备上玩过：那台设备如果还在管理它，再上传存档时它会回到游戏库。`,
+  deleteHere: (n: number) => `选中的游戏里有 ${n} 个在这台电脑上管理，不会删除。`,
+  deleted: (n: number) => `已删除 ${n} 个游戏，可以在「设置 → 常规与同步 → 最近删除」里放回`,
 };
 
 /** 一次选择多个（游戏库的游戏、游戏页的存档）时底部的操作栏。 */
@@ -977,7 +987,7 @@ export const settings = {
   language: "语言 / Language",
   languageLabel: "界面语言",
   languageSystem: "跟随系统",
-  general: "本机与同步",
+  general: "常规与同步",
   syncPaused: "暂停自动同步",
   devicesHint: "连接到同一个云盘的设备。改名会同步到云盘；移除只删掉那台设备在云盘里的登记，它传过的存档和历史都会保留。哪些设备共用一个游戏的进度，在游戏页的版本条上看。",
   keepRecent: "自动存档留最近",
@@ -1767,6 +1777,16 @@ export const trash = {
   purgeConfirm: "彻底删除后无法恢复，确定要删除这份快照吗？",
   restored: "已放回原游戏的「存档」列表",
   purged: "已彻底删除",
+  /** 从游戏库删除的游戏（只在云端的，cloudtrash.rs）。 */
+  games: "删除的游戏",
+  savesHead: "删除的存档",
+  gameDeleted: (when: string) => `${when}删除`,
+  daysLeft: (n: number) => (n <= 0 ? "今天彻底删除" : `${n} 天后彻底删除`),
+  restoreGame: "放回游戏库",
+  gameRestored: (name: string) => `「${name}」已放回游戏库`,
+  purgeGameConfirm: (name: string) => `彻底删除「${name}」所有版本的云端存档？删除后无法恢复。`,
+  gamePurged: (name: string) => `已彻底删除「${name}」`,
+  gameBack: (name: string) => `「${name}」删除之后又有设备上传过存档，已经放回游戏库`,
 };
 
 export const media = {

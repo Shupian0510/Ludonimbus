@@ -2,10 +2,12 @@
 //! cloud, set and taken off from any device, read back with the cards.
 
 use anyhow::Result;
+use chrono::Utc;
 use ludonimbus_core::cloud::library::{self, LibraryCache};
 use ludonimbus_core::cloud::memory::Memory;
 use ludonimbus_core::cloud::store::{Entry, Store};
 use ludonimbus_core::cloud::Cloud;
+use ludonimbus_core::cloudtrash::{self, Purged};
 use ludonimbus_core::config::{self, AppConfig, CloudConfig, GameEntry, SteamLink};
 use ludonimbus_core::savelib;
 use ludonimbus_core::shelf::{self, Edited, ARCHIVED, FAVORITE, FINISHED, PINNED};
@@ -185,4 +187,38 @@ fn a_game_goes_on_a_shelf_and_comes_off_it() {
     // A slow cloud: what is left waits for the next call.
     let diff = Diff { add: vec![("col:Later".into(), 3_000_000_001)], ..Diff::default() };
     assert!(steamcollections::apply(&c, "1", &diff, Duration::ZERO).unwrap().more);
+
+    // Deleted from the library (「最近删除」): refused while this PC manages
+    // it; once it doesn't, the card is tagged, put back, and goes for good.
+    assert!(cloudtrash::delete(&c, &["hollow".into()], Utc::now()).is_err());
+    config::update(|cfg| {
+        cfg.games.retain(|g| g.key != "hollow");
+        Ok(())
+    })
+    .unwrap();
+    let c = ctx();
+    let deleted = || shelf::deleted_at(&record("hollow").tags);
+    // Deleted before its versions were made: a device uploaded since, so a
+    // purge puts it back instead.
+    cloudtrash::delete(&c, &["hollow".into()], Utc::now() - chrono::Duration::days(400)).unwrap();
+    assert!(deleted().is_some());
+    assert_eq!(cloudtrash::purge(&c, "hollow").unwrap(), Purged::Back);
+    assert!(deleted().is_none());
+    // Deleted now, put back, deleted again (one tag of it), then for good.
+    cloudtrash::delete(&c, &["hollow".into()], Utc::now()).unwrap();
+    cloudtrash::restore(&c, &["hollow".into()]).unwrap();
+    assert!(deleted().is_none());
+    cloudtrash::delete(&c, &["hollow".into()], Utc::now()).unwrap();
+    cloudtrash::delete(&c, &["hollow".into()], Utc::now()).unwrap();
+    assert_eq!(record("hollow").tags.iter().filter(|t| t.starts_with(shelf::DELETED)).count(), 1);
+    assert!(files_under(&store, "games/hollow") > 0);
+    assert_eq!(cloudtrash::purge(&c, "hollow").unwrap(), Purged::Gone);
+    assert!(library::read(&store, "hollow").unwrap().is_none());
+    assert_eq!(files_under(&store, "games/hollow"), 0);
+    assert_eq!(cloudtrash::purge(&c, "hollow").unwrap(), Purged::Gone, "gone already");
+}
+
+/// Files anywhere under `dir`.
+fn files_under(store: &Shared, dir: &str) -> usize {
+    store.list(dir).unwrap().into_iter().map(|e| if e.is_dir { files_under(store, &format!("{dir}/{}", e.name)) } else { 1 }).sum()
 }

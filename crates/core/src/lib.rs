@@ -39,6 +39,7 @@ pub mod autoart;
 pub mod bind;
 pub mod catchup;
 pub mod cloud;
+pub mod cloudtrash;
 pub mod config;
 pub mod credstore;
 pub mod crosssaves;

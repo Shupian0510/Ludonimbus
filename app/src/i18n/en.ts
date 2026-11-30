@@ -176,6 +176,16 @@ export const library: typeof Zh.library = {
   selectTitle: "Select several games to sync, back up or favorite them together (or Ctrl+click a card)",
   selection: "Selected games",
   noneHere: "None of the selected games are on this PC",
+  delete: "Delete",
+  deleteHint: "Moves it to Settings → General & sync → Recently deleted, where it can be put back for 30 days",
+  deleteNone: "Only games that are only in the cloud (grey cards) can be deleted",
+  deleteTitleOne: (name) => `Delete the cloud saves of ${name}?`,
+  deleteTitleMany: (n) => `Delete the cloud saves of ${n} ${plural(n, "game", "games")}?`,
+  deleteText: "The saves of every version go to Settings → General & sync → Recently deleted. They can be put back for 30 days, then they are deleted for good.",
+  deleteElsewhere: (names) =>
+    `${names.join(", ")} ${names.length > 1 ? "were" : "was"} played on another device lately: if that device still manages ${names.length > 1 ? "them" : "it"}, ${names.length > 1 ? "they come" : "it comes"} back to the library when it uploads saves again.`,
+  deleteHere: (n) => `${n} of the selected ${plural(n, "game is", "games are")} managed on this PC and won't be deleted.`,
+  deleted: (n) => `${n} ${plural(n, "game", "games")} deleted; put ${plural(n, "it", "them")} back in Settings → General & sync → Recently deleted`,
 };
 
 export const bulk: typeof Zh.bulk = {
@@ -972,7 +982,7 @@ export const settings: typeof Zh.settings = {
   language: "Language / 语言",
   languageLabel: "Interface language",
   languageSystem: "Same as Windows",
-  general: "This PC and sync",
+  general: "General & sync",
   syncPaused: "Pause auto-sync",
   devicesHint: "The devices on this cloud. A new name goes to the cloud too; removing a device only deletes its listing in the cloud, the saves and history it uploaded stay. Which devices share a game's progress is on the game's version bar.",
   keepRecent: "Automatic saves: the last",
@@ -1755,6 +1765,15 @@ export const trash: typeof Zh.trash = {
   purgeConfirm: "Delete this snapshot permanently? This cannot be undone.",
   restored: "Put back in the game's Saves tab",
   purged: "Deleted permanently",
+  games: "Deleted games",
+  savesHead: "Deleted saves",
+  gameDeleted: (when) => `Deleted ${when}`,
+  daysLeft: (n) => (n <= 0 ? "Deleted for good today" : `Deleted for good in ${n} ${plural(n, "day", "days")}`),
+  restoreGame: "Put back in the library",
+  gameRestored: (name) => `${name} is back in the library`,
+  purgeGameConfirm: (name) => `Delete the cloud saves of every version of ${name} for good? This cannot be undone.`,
+  gamePurged: (name) => `${name} deleted permanently`,
+  gameBack: (name) => `A device uploaded saves of ${name} after it was deleted, so it is back in the library`,
 };
 
 export const media: typeof Zh.media = {

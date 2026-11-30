@@ -504,6 +504,8 @@ const overview: Overview = {
     cloudGame("hollow-knight", "Hollow Knight", "hollow-knight", { kind: "pc", name: null, detail: null, label: null, logo: null }),
     cloudGame("celeste-gog", "Celeste", "celeste", { kind: "pc", name: null, detail: null, label: "GOG", logo: null }),
   ],
+  // Games deleted from the library (「最近删除」, cloudtrash.rs): none until the mock deletes one.
+  deleted: [],
   games: [
     game("zelda-oot-longshot", L("塞尔达传说：时之笛", "The Legend of Zelda: Ocarina of Time"), 4079546474, L("Longshot（原生重制）", "Longshot (native port)"), "C:\\Users\\me\\AppData\\Local\\Programs\\LongshotLauncher\\LongshotLauncher.exe", ["{data}/save/**"]),
     game("fe-fortunes-weave", L("火焰纹章：万缕千丝", "Fire Emblem: Fortune's Weave"), 2661209017, "fefw recomp", "C:\\Users\\me\\Desktop\\Switch\\fefw-recomp-0.2.7\\fefw.exe", ["{install}/save/**"], {
@@ -2045,6 +2047,25 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       }
       return delay(undefined, 350);
     }
+    // 「最近删除」 for games only the cloud has (cloudtrash.rs): a `del:` tag moves them out of the library.
+    case "delete_cloud_games": {
+      const keys = new Set(args.keys as string[]);
+      const at = new Date().toISOString();
+      for (const v of overview.cloudOnly.filter((c) => keys.has(c.key))) v.shelves = [...(v.shelves ?? []).filter((x) => !x.startsWith("del:")), `del:${at}`];
+      overview.deleted = [...overview.deleted, ...overview.cloudOnly.filter((c) => keys.has(c.key))];
+      overview.cloudOnly = overview.cloudOnly.filter((c) => !keys.has(c.key));
+      return delay(undefined, 400);
+    }
+    case "restore_cloud_games": {
+      const keys = new Set(args.keys as string[]);
+      for (const v of overview.deleted.filter((c) => keys.has(c.key))) v.shelves = (v.shelves ?? []).filter((x) => !x.startsWith("del:"));
+      overview.cloudOnly = [...overview.cloudOnly, ...overview.deleted.filter((c) => keys.has(c.key))];
+      overview.deleted = overview.deleted.filter((c) => !keys.has(c.key));
+      return delay(undefined, 400);
+    }
+    case "purge_cloud_game":
+      overview.deleted = overview.deleted.filter((c) => c.key !== key);
+      return delay(false, 500);
     case "retag_shelf": {
       const from = args.from as string;
       const to = args.to as string | null;

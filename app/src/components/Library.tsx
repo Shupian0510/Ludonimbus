@@ -332,6 +332,12 @@ function lastPlace(c: Card): { device: string | null; at: string | null } {
   return best ?? { device: null, at: c.played ? new Date(c.played).toISOString() : null };
 }
 
+/** A grey card played on another device in the last 30 days: that device may still manage the game. */
+function playedElsewhere(c: Card): boolean {
+  const p = lastPlace(c);
+  return !!p.device && !!p.at && Date.now() - Date.parse(p.at) < 30 * 86_400_000;
+}
+
 const artOf = (m: Member) => viewOf(m).art;
 
 export function Cover({ name, cover }: { name: string; cover: string | null }) {
@@ -559,13 +565,8 @@ function HandheldLine() {
   );
 }
 
-/**
- * 「平台 ▾」: the categories of the games shown, by kind (game platforms,
- * emulators, the others), each with its logo and how many; one of them, or
- * all. Closed, it says which is chosen.
- */
-function PlatformFilter({ list, active, total, onPick }: { list: Array<Category & { n: number }>; active: string | null; total: number; onPick: (id: string | null) => void }) {
-  const t = useT();
+/** A menu that closes on a click outside `ref` and on Escape (「平台 ▾」, 「排序 ▾」). */
+function useDropdown() {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -581,6 +582,63 @@ function PlatformFilter({ list, active, total, onPick }: { list: Array<Category 
       document.removeEventListener("keydown", esc);
     };
   }, [open]);
+  return { open, setOpen, ref };
+}
+
+type SortBy = "custom" | "name" | "playtime" | "recent" | "synced" | "status";
+const SORTS: SortBy[] = ["custom", "name", "playtime", "recent", "synced", "status"];
+
+/** 「排序 ▾」: the library's orders, the same kind of menu as 「平台 ▾」; closed, it says which is in effect. */
+function SortMenu({ value, onPick }: { value: SortBy; onPick: (v: SortBy) => void }) {
+  const t = useT();
+  const { open, setOpen, ref } = useDropdown();
+  return (
+    <div className="view-menu plat-filter" ref={ref}>
+      <button
+        type="button"
+        className="sort-pill plat-pill"
+        onClick={() => setOpen(!open)}
+        aria-expanded={open}
+        aria-haspopup="menu"
+        aria-label={`${t.library.sort.label}: ${t.library.sort[value]}`}
+        title={value === "custom" ? t.library.sort.customHint : t.library.sort.label}
+      >
+        <Icon name="sort" size={14} />
+        <span>{t.library.sort[value]}</span>
+        <Icon name="down" size={13} />
+      </button>
+      {open && (
+        <div className="popover plat-pop" role="menu" aria-label={t.library.sort.label}>
+          {SORTS.map((s) => (
+            <button
+              key={s}
+              type="button"
+              role="menuitemradio"
+              aria-checked={value === s}
+              className={`plat-item${value === s ? " on" : ""}`}
+              title={s === "custom" ? t.library.sort.customHint : undefined}
+              onClick={() => {
+                onPick(s);
+                setOpen(false);
+              }}
+            >
+              <span className="plat-name">{t.library.sort[s]}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * 「平台 ▾」: the categories of the games shown, by kind (game platforms,
+ * emulators, the others), each with its logo and how many; one of them, or
+ * all. Closed, it says which is chosen.
+ */
+function PlatformFilter({ list, active, total, onPick }: { list: Array<Category & { n: number }>; active: string | null; total: number; onPick: (id: string | null) => void }) {
+  const t = useT();
+  const { open, setOpen, ref } = useDropdown();
   const on = list.find((c) => c.id === active);
   const pick = (id: string | null) => {
     onPick(id);
@@ -699,7 +757,6 @@ export function Library({
   const [showChips, setShowChips] = useState(() => stored(local, "ln.sourceChips") !== "0");
   const [showMissing, setShowMissing] = useState(() => stored(local, "ln.showMissing") !== "0");
   const [size, setSize] = useState<CardSize>(() => (["s", "m", "l"].includes(stored(local, "ln.cardSize") ?? "") ? (stored(local, "ln.cardSize") as CardSize) : "m"));
-  type SortBy = "name" | "playtime" | "recent" | "synced" | "status" | "custom";
   const [sortBy, setSortBy] = useState<SortBy>(() => {
     const v = stored(local, "ln.sort");
     return v === "playtime" || v === "recent" || v === "synced" || v === "status" || v === "custom" ? v : "name";
@@ -1035,6 +1092,45 @@ export function Library({
     }
   };
 
+  /**
+   * Delete grey cards (games only the cloud has) from the library, into
+   * 「最近删除」 in Settings: put back from there, or with the Toast, for 30
+   * days. Cards with a version on this PC are left alone (「不再管理」 first).
+   */
+  const removeCloud = async (list: Card[]) => {
+    const grey = list.filter((c) => !c.here);
+    if (grey.length === 0) return;
+    const keys = grey.flatMap((c) => c.members.map((m) => m.key));
+    const elsewhere = [...new Set(grey.flatMap((c) => (playedElsewhere(c) ? [c.name] : [])))];
+    const ok = await ui.confirm({
+      title: grey.length === 1 ? t.library.deleteTitleOne(grey[0].name) : t.library.deleteTitleMany(grey.length),
+      text: (
+        <>
+          <p>{t.library.deleteText}</p>
+          {elsewhere.length > 0 && <p className="muted">{t.library.deleteElsewhere(elsewhere)}</p>}
+          {grey.length < list.length && <p className="muted">{t.library.deleteHere(list.length - grey.length)}</p>}
+        </>
+      ),
+      confirm: t.library.delete,
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await api.deleteCloudGames(keys);
+      ui.toast(msg().library.deleted(grey.length), "ok", {
+        label: msg().saves.undo,
+        run: async () => {
+          await api.restoreCloudGames(keys);
+          await onChanged([]);
+        },
+      });
+      if (selecting) setPicked((p) => new Set([...p].filter((k) => !grey.some((c) => c.key === k))));
+      await onChanged([]);
+    } catch (e) {
+      ui.toast(errorText(e), "bad");
+    }
+  };
+
   /** Rename a collection on every card in it (`to` null: remove it; the games stay). */
   const retag = async (from: string, to: string | null) => {
     try {
@@ -1251,6 +1347,7 @@ export function Library({
           ? { label: t.cloudFound.importOne, icon: "download", primary: true, title: importOutcome(m), onClick: () => importOne(m) }
           : { label: t.savelib.addHere, icon: "download", primary: true, onClick: () => onOpen(c.key) },
         ...organize(c),
+        { label: `${t.library.delete}…`, icon: "trash", danger: true, divider: true, title: t.library.deleteHint, onClick: () => removeCloud([c]) },
       ];
     }
     const items = actions.menu(g, checks[g.key], { cross: c.members.length > 1 ? () => onOpen(g.key) : undefined, organize: organize(c) });
@@ -1721,20 +1818,7 @@ export function Library({
             ))}
           </div>
           {platformFilter && <PlatformFilter list={categories} active={active} total={sorted.length} onPick={setFilterSaved} />}
-          {sorted.length > 1 && (
-            <label className="sort-pill" title={sortBy === "custom" ? t.library.sort.customHint : undefined}>
-              <Icon name="sort" size={14} />
-              <span className="sr-only">{t.library.sort.label}</span>
-              <select className="sort-select" value={sortBy} onChange={(e) => setSortSaved(e.target.value as SortBy)} aria-label={t.library.sort.label}>
-                <option value="custom">{t.library.sort.custom}</option>
-                <option value="name">{t.library.sort.name}</option>
-                <option value="playtime">{t.library.sort.playtime}</option>
-                <option value="recent">{t.library.sort.recent}</option>
-                <option value="synced">{t.library.sort.synced}</option>
-                <option value="status">{t.library.sort.status}</option>
-              </select>
-            </label>
-          )}
+          {sorted.length > 1 && <SortMenu value={sortBy} onPick={setSortSaved} />}
         </div>
       )}
 
@@ -1771,7 +1855,14 @@ export function Library({
           onClose={stopSelecting}
           busy={!!busy || syncingAll}
         >
-          <SelectionActions chosen={chosen} busy={!!busy} onRun={(mode) => runCards({ id: "selection", label: t.library.selection }, chosen, mode)} onShelve={(tag, on) => shelve(chosen, tag, on)} onCollect={() => setCollecting(chosen.map((c) => c.key))} />
+          <SelectionActions
+            chosen={chosen}
+            busy={!!busy}
+            onRun={(mode) => runCards({ id: "selection", label: t.library.selection }, chosen, mode)}
+            onShelve={(tag, on) => shelve(chosen, tag, on)}
+            onCollect={() => setCollecting(chosen.map((c) => c.key))}
+            onDelete={() => removeCloud(chosen)}
+          />
         </BulkBar>
       )}
       {menu && <ContextMenu at={menu.at} items={menu.items} onClose={() => setMenu(null)} />}
@@ -1828,6 +1919,7 @@ function SelectionActions({
   onRun,
   onShelve,
   onCollect,
+  onDelete,
 }: {
   chosen: Card[];
   busy: boolean;
@@ -1835,12 +1927,16 @@ function SelectionActions({
   onShelve: (tag: Shelf, on: boolean) => Promise<void>;
   /** 「收藏夹…」 for the cards chosen. */
   onCollect: () => void;
+  /** 「删除…」: the grey ones chosen, into 「最近删除」. */
+  onDelete: () => Promise<void>;
 }) {
   const t = useT();
   const none = chosen.length === 0;
   // Syncing and backing up are for saves on this PC.
   const away = !none && localGames(chosen).length === 0;
   const fav = !none && chosen.every((c) => c.favorite);
+  // Deleting is for games only the cloud has.
+  const grey = chosen.filter((c) => !c.here).length;
   return (
     <>
       <Button small icon="sync" disabled={none || away || busy} title={away ? t.library.noneHere : t.policy.syncAllTitle} onClick={() => onRun("sync")}>
@@ -1854,6 +1950,9 @@ function SelectionActions({
       </Button>
       <Button small icon="bookmark" disabled={none} onClick={onCollect}>
         {t.collections.menu}…
+      </Button>
+      <Button small kind="danger" icon="trash" disabled={grey === 0 || busy} title={grey === 0 ? t.library.deleteNone : t.library.deleteHint} onClick={onDelete}>
+        {t.library.delete}…
       </Button>
     </>
   );

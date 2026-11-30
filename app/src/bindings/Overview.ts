@@ -13,7 +13,12 @@ deviceKind: string, cloud: CloudView, steamFound: boolean, steamRunning: boolean
  * Games the cloud has but this PC doesn't, from the copy of the cloud's
  * list kept on this PC (refreshed by `refresh_cloud_library`).
  */
-cloudOnly: Array<CloudOnlyView>, cloudFetchedAt: string | null, 
+cloudOnly: Array<CloudOnlyView>, 
+/**
+ * Games deleted from the library (「最近删除」), to put back or delete
+ * for good; their `shelves` say when (`del:`).
+ */
+deleted: Array<CloudOnlyView>, cloudFetchedAt: string | null, 
 /**
  * Syncing is paused on this device (from the Steam Deck's panel or the
  * local API, see `ludonimbus_core::pause`).
