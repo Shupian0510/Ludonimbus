@@ -6,12 +6,9 @@ import { AddGame } from "./components/AddGame";
 import { Onboarding } from "./components/Onboarding";
 import { scene, SCENE_ADD, SCENE_GAME, SCENE_SETTINGS } from "./scene";
 import { MediaHub } from "./components/MediaHub";
-import { Devices } from "./components/Devices";
 import { CloudGameDetail } from "./components/CloudGameDetail";
 import { GameDetail } from "./components/GameDetail";
-import { Games, type GamesFocus } from "./components/Games";
-import { Library, LibrarySkeleton } from "./components/Library";
-import { SyncCenter } from "./components/SyncCenter";
+import { Library, type LibraryFocus, LibrarySkeleton } from "./components/Library";
 import { SettingsPage, type SettingsSection } from "./components/Settings";
 import { DeviceChip, learnDeviceKinds } from "./components/kit";
 import { Alert, Icon, Spinner, useUi } from "./components/ui";
@@ -24,15 +21,12 @@ import { useWindowVisible } from "./useWindowVisible";
 
 export type Page =
   | { name: "library" }
-  | { name: "games" }
-  | { name: "sync" }
   | { name: "media" }
-  | { name: "game"; key: string; from?: GameFrom }
-  | { name: "devices" }
+  | { name: "game"; key: string; from?: GameFrom; setup?: boolean }
   | { name: "settings"; section?: SettingsSection };
 
-/** The list a game's page was opened from, other than the save library: where its "back" goes. */
-type GameFrom = "games" | "sync" | "media" | "devices";
+/** The list a game's page was opened from, other than the game library: where its "back" goes. */
+type GameFrom = "media";
 
 /** `onHandheld`: switch this window to the handheld view. */
 export default function App({ onHandheld }: { onHandheld?: () => void }) {
@@ -50,8 +44,8 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
   const [checking, setChecking] = useState<Record<string, boolean>>({});
   const [page, setPage] = useState<Page>({ name: "library" });
   const [adding, setAdding] = useState(false);
-  /** A category the Games page is asked to show ("Add game → Game platforms"). */
-  const [gamesFocus, setGamesFocus] = useState<GamesFocus | null>(null);
+  /** A category the library is asked to show (「添加游戏」 → 「在游戏库查看」). */
+  const [libraryFocus, setLibraryFocus] = useState<LibraryFocus | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
   const [showUpdate, setShowUpdate] = useState(false);
@@ -234,16 +228,13 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
     if (!s) return;
     if (SCENE_GAME[s]) setPage({ name: "game", key: SCENE_GAME[s] });
     else if (s in SCENE_SETTINGS) setPage({ name: "settings" });
-    else if (s === "sync-center") setPage({ name: "sync" });
     else if (s === "collection" || s === "media") setPage({ name: "media" });
-    else if (s === "devices") setPage({ name: "devices" });
-    else if (s === "games") setPage({ name: "games" });
     else if (SCENE_ADD[s]) addGame();
   }, [overview]);
 
-  /** 「添加游戏」: the add dialog, over the page that lists this PC's games. */
+  /** 「添加游戏」: the add dialog, over the game library (where the games it adds show up). */
   const addGame = () => {
-    setPage({ name: "games" });
+    setPage({ name: "library" });
     setAdding(true);
   };
 
@@ -385,31 +376,10 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
           <NavItem
             icon="library"
             label={t.app.nav.library}
+            badge={attentionCount > 0 ? attentionCount : undefined}
             active={page.name === "library" || (page.name === "game" && !page.from)}
             mini={sideMini}
             onClick={() => setPage({ name: "library" })}
-          />
-          <NavItem
-            icon="gamepad"
-            label={t.app.nav.games}
-            active={page.name === "games" || (page.name === "game" && page.from === "games")}
-            mini={sideMini}
-            onClick={() => setPage({ name: "games" })}
-          />
-          <NavItem
-            icon="activity"
-            label={t.app.nav.sync}
-            badge={attentionCount > 0 ? attentionCount : undefined}
-            active={page.name === "sync" || (page.name === "game" && page.from === "sync")}
-            mini={sideMini}
-            onClick={() => setPage({ name: "sync" })}
-          />
-          <NavItem
-            icon="git-branch"
-            label={t.app.nav.devices}
-            active={page.name === "devices" || (page.name === "game" && page.from === "devices")}
-            mini={sideMini}
-            onClick={() => setPage({ name: "devices" })}
           />
           <NavItem
             icon="trophy"
@@ -509,6 +479,7 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
             onOpen={(key) => setPage({ name: "game", key })}
             onAdd={addGame}
             onRefresh={refreshCloud}
+            onRecheck={refresh}
             onChanged={async (keys) => {
               await reload();
               for (const k of keys) check(k);
@@ -519,37 +490,7 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
               setChecks((c) => ({ ...c, ...reports }));
               await reload();
             }}
-          />
-        )}
-        {overview && page.name === "games" && (
-          <Games
-            overview={overview}
-            checks={checks}
-            onOpen={(key) => setPage({ name: "game", key, from: "games" })}
-            onAdd={() => setAdding(true)}
-            onChanged={async (keys) => {
-              await reload();
-              for (const k of keys) check(k);
-            }}
-            focus={gamesFocus}
-          />
-        )}
-        {overview && page.name === "sync" && (
-          <SyncCenter
-            overview={overview}
-            checks={checks}
-            checking={checking}
-            onOpen={(key) => setPage({ name: "game", key, from: "sync" })}
-            onRefresh={refresh}
-            onChanged={async (keys) => {
-              await reload();
-              for (const k of keys) check(k);
-            }}
-            onChecks={async (reports) => {
-              setChecks((c) => ({ ...c, ...reports }));
-              await reload();
-            }}
-            onSettings={() => setPage({ name: "settings", section: "cloud" })}
+            focus={libraryFocus}
           />
         )}
         {overview && page.name === "media" && <MediaHub overview={overview} onOpen={(key) => setPage({ name: "game", key, from: "media" })} />}
@@ -561,7 +502,7 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
             check={checks[game.key]}
             checking={!!checking[game.key]}
             backLabel={gameFrom ? t.app.nav[gameFrom] : t.library.title}
-            setup={gameFrom === "games"}
+            setup={!!page.setup}
             onBack={() => setPage(backPage)}
             onOpen={openGame}
             onChanged={async () => {
@@ -596,19 +537,19 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
         {overview && page.name === "game" && !game && !cloudGame && (
           <div className="center muted">{t.app.gameGone}</div>
         )}
-        {page.name === "devices" && (
-          <Devices
+        {page.name === "settings" && (
+          <SettingsPage
+            initialSection={page.section}
             overview={overview}
-            checks={checks}
-            onOpen={(key) => setPage({ name: "game", key, from: "devices" })}
-            onChanged={async (keys) => {
+            onChanged={refresh}
+            onGamesChanged={async (keys) => {
               await reload();
               for (const k of keys) check(k);
             }}
-            onOpenSwitchSettings={() => setPage({ name: "settings", section: "handheld" })}
+            onGuide={() => setGuide(true)}
+            onHandheld={onHandheld}
           />
         )}
-        {page.name === "settings" && <SettingsPage initialSection={page.section} onChanged={refresh} onGuide={() => setGuide(true)} onHandheld={onHandheld} />}
       </main>
 
       {showUpdate && update && <UpdateDialog info={update} onClose={() => setShowUpdate(false)} />}
@@ -631,7 +572,7 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
             const o = await reload();
             if (o) {
               await check(key);
-              setPage({ name: "game", key, from: "games" });
+              setPage({ name: "game", key, setup: true });
             }
           }}
           onChanged={async (keys) => {
@@ -640,8 +581,8 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
           }}
           onShowGames={(platform) => {
             setAdding(false);
-            setGamesFocus({ category: `p:${platform}`, n: Date.now() });
-            setPage({ name: "games" });
+            setLibraryFocus({ category: `p:${platform}`, n: Date.now() });
+            setPage({ name: "library" });
           }}
         />
       )}

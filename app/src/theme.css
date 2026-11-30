@@ -936,45 +936,10 @@ select.input option {
   margin-bottom: 0;
 }
 
-/* Sync Center -------------------------------------------------------------- */
-.sync-stats {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-  margin-bottom: 18px;
-}
-.sync-stat {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 12px 14px;
-  border-radius: 10px;
-  background: var(--panel);
-  border: 1px solid var(--line);
-}
-.sync-stat b {
-  font-size: 22px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  line-height: 1.15;
-}
-.sync-stat.warn {
-  border-color: rgba(245, 158, 11, 0.34);
-}
-.sync-stat.warn b {
-  color: var(--warn-text);
-}
-.sync-stat.info {
-  border-color: rgba(56, 189, 248, 0.3);
-}
-.sync-stat.info b {
-  color: var(--accent-text);
-}
-.sync-tabs,
+/* Lists of games and saves (Settings → 最近删除, the add-game setup) ------- */
 .media-tabs {
   margin-bottom: 18px;
 }
-.sync-pane,
 .media-pane {
   display: flex;
   flex-direction: column;
@@ -1073,69 +1038,55 @@ select.input option {
   gap: 8px;
   flex: none;
 }
-.sync-import {
-  margin-top: 6px;
-  margin-bottom: 0;
-}
-.sync-import .input.select {
-  min-width: 240px;
-}
 
-/* Devices Strip & Visual Save Sync Topology Map ---------------------------- */
-.dev-strip {
-  display: flex;
-  align-items: stretch;
-  gap: 10px;
-  flex-wrap: wrap;
-  margin-bottom: 18px;
-}
-.dev-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  border-radius: 10px;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  color: var(--text);
-  text-align: left;
-  transition: border-color var(--dur-1) ease, background-color var(--dur-1) ease;
-}
-button.dev-pill {
-  cursor: pointer;
-}
-.dev-pill:hover {
-  background: var(--panel-2);
-  border-color: var(--line-strong);
-}
-.dev-pill.mine {
-  border-color: rgba(56, 189, 248, 0.3);
-}
-.dev-pill.active {
-  background: rgba(24, 116, 216, 0.16);
-  border-color: var(--primary);
-}
-.dev-pill-main {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  background: transparent;
-  border: 0;
-  padding: 0;
-  color: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.dev-pill-body {
+/* Settings → 设备: the devices on this cloud -------------------------------- */
+.dev-list {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  line-height: 1.25;
 }
-.dev-pill-name {
-  display: inline-flex;
+.dev-row {
+  display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 12px;
+  padding: 10px 8px;
+  border-radius: var(--radius);
+  transition: background-color var(--dur-1) ease;
+}
+.dev-row:hover {
+  background: rgba(255, 255, 255, 0.03);
+}
+.dev-row-icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-sm);
+  background: var(--panel-2);
+  color: var(--text-2);
+  flex: none;
+}
+.dev-row.mine .dev-row-icon {
+  background: rgba(56, 189, 248, 0.12);
+  color: var(--accent);
+}
+.dev-row-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+.dev-row-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.dev-row-name b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .dev-tag {
   padding: 1px 6px;
@@ -1145,374 +1096,162 @@ button.dev-pill {
   font-size: 11px;
   font-weight: 600;
 }
-.dev-warn-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--warn);
-  flex: none;
-}
-.dev-pill-more {
-  width: 26px;
-  height: 26px;
-  margin-right: -4px;
-}
-.dev-pill-switch {
-  border-style: dashed;
-}
-
-.sync-map {
-  padding: 20px 22px;
-  margin-bottom: 0;
-  gap: 0;
-}
-.map-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  padding-bottom: 16px;
-  border-bottom: 1px solid var(--line);
-}
-.map-picker {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-.map-cover {
-  width: 30px;
-  height: 40px;
-  border-radius: 5px;
-  overflow: hidden;
-  border: 1px solid var(--line);
-  flex: none;
-}
-.map-cover img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-.map-cover .cover-fallback {
-  padding: 2px;
-  align-items: center;
-  justify-content: center;
-}
-.map-cover .cover-fallback::after,
-.map-cover .cover-title {
-  display: none;
-}
-.map-cover .cover-monogram {
-  width: 20px;
-  height: 20px;
-  font-size: 11px;
-  border: 0;
-  background: transparent;
-}
-.map-select {
-  min-width: 240px;
-  font-weight: 600;
-}
-.map-head-acts {
+.dev-outdated {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
+  color: var(--warn-text);
+  font-size: var(--fs-caption);
+  font-weight: 600;
+  cursor: help;
 }
 
-.map-body {
-  padding-top: 22px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-}
-.map-hub-wrap {
-  width: 100%;
-  display: flex;
-  justify-content: center;
-}
-.map-hub {
-  width: min(680px, 100%);
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 14px 18px;
-  border-radius: 12px;
-  background: #131c29;
-  border: 1px solid rgba(56, 189, 248, 0.36);
-}
-.map-hub.warn {
-  background: #1c1915;
-  border-color: rgba(245, 158, 11, 0.42);
-}
-.map-hub-icon {
-  width: 40px;
-  height: 40px;
-  border-radius: 10px;
-  display: inline-grid;
-  place-items: center;
-  background: rgba(24, 116, 216, 0.2);
-  color: var(--accent);
-  flex: none;
-}
-.map-hub.warn .map-hub-icon {
-  background: var(--warn-soft);
-  color: var(--warn);
-}
-.map-hub-info {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-.map-hub-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.map-hub-meta {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
+/* Game library: 「平台 ▾」, 「全部同步 ▾」, grey cards, games found here ------- */
+.plat-pill {
+  font: inherit;
   font-size: 12.5px;
+}
+.plat-pill > span {
+  color: var(--text);
+  font-weight: 600;
+}
+.plat-pill.on {
+  border-color: var(--line-strong);
+  background: var(--panel-2);
+}
+.plat-pop {
+  left: auto;
+  min-width: 220px;
+  max-height: min(60vh, 440px);
+  overflow-y: auto;
+}
+.plat-kind {
+  display: flex;
+  flex-direction: column;
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line-subtle);
+}
+.plat-kind-label {
+  padding: 6px 10px 3px;
+  color: var(--muted);
+  font-size: var(--fs-caption);
+  font-weight: 600;
+}
+.plat-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
   color: var(--text-2);
+  font: inherit;
+  font-size: var(--fs-small);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-1) ease,
+    color var(--dur-1) ease;
 }
-
-/* Visual Branch Connectors (Cloud Hub -> Device Nodes) */
-.map-trunk {
-  width: 100%;
-  max-width: 820px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
+.plat-item:hover {
+  background: rgba(102, 160, 220, 0.12);
+  color: var(--text);
 }
-.map-stem {
-  width: 2px;
-  height: 22px;
-  background: rgba(56, 189, 248, 0.4);
+.plat-item.on {
+  background: rgba(56, 189, 248, 0.12);
+  color: var(--text);
+  font-weight: 600;
 }
-.map-bar {
-  display: none;
-}
-.map-empty {
-  margin: 12px 0 0;
-}
-
-.map-nodes {
-  width: 100%;
-  max-width: 820px;
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
-  gap: 0 16px;
-}
-.map-node {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-}
-/* Exact center-to-center horizontal branch bar across sibling device nodes */
-.map-node::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  left: -8px;
-  right: -8px;
-  height: 2px;
-  background: rgba(56, 189, 248, 0.4);
-}
-.map-node:first-child::before {
-  left: 50%;
-}
-.map-node:last-child::before {
-  right: 50%;
-}
-.map-node:only-child::before {
-  display: none;
-}
-.map-node-stem {
-  width: 2px;
-  height: 18px;
-  background: rgba(56, 189, 248, 0.4);
-}
-.map-node.status-behind .map-node-stem,
-.map-node.status-conflict .map-node-stem {
-  background: rgba(245, 158, 11, 0.5);
-}
-.map-node-card {
-  width: 100%;
-  padding: 14px 16px;
-  border-radius: 10px;
-  background: var(--surface-inset);
-  border: 1px solid var(--line);
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.map-node.here .map-node-card {
-  border-color: rgba(56, 189, 248, 0.4);
-}
-.map-node.status-conflict .map-node-card {
-  border-color: rgba(245, 158, 11, 0.45);
-}
-.map-node-top {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.map-node-top .ic {
-  color: var(--accent);
-}
-.map-node-top b {
+.plat-name {
   flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.map-node-status {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 12.5px;
-  color: var(--text-2);
-}
-
-/* Detached Independent Branches & Other Platform Versions */
-.map-detached {
-  width: 100%;
-  margin-top: 26px;
-  padding-top: 18px;
-  border-top: 1px dashed var(--line-strong);
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.map-detached-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text-2);
-}
-.map-detached-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-  gap: 12px;
-}
-.map-branch-card {
-  padding: 14px 16px;
-  border-radius: 10px;
-  background: var(--surface-inset);
-  border: 1px solid var(--line);
-  border-left: 3px solid var(--warn);
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.map-branch-card.ver {
-  border-left-color: var(--ok);
-}
-.map-branch-top {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.map-branch-meta {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  font-size: 12.5px;
-  color: var(--text-2);
-}
-.map-branch-acts {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.vcs-branch-pill {
+.split-btn {
   display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 24px;
-  padding: 0 9px;
-  border-radius: 999px;
-  font-size: 12px;
-  font-weight: 600;
 }
-.vcs-branch-pill.main {
-  background: rgba(24, 116, 216, 0.18);
-  color: var(--accent-text);
-  border: 1px solid rgba(56, 189, 248, 0.3);
+.split-btn > .btn:first-child {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
 }
-.vcs-branch-pill.own {
-  background: var(--warn-soft);
-  color: var(--warn-text);
-  border: 1px solid rgba(245, 158, 11, 0.3);
+.split-btn > .split-more {
+  margin-left: -1px;
+  padding: 0 8px;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
 }
-.vcs-branch-pill.ver {
-  background: var(--ok-soft);
-  color: var(--ok-text);
-  border: 1px solid rgba(52, 211, 153, 0.28);
-}
-
-/* Single-Device Inspector */
-.dev-inspect {
-  padding: 18px 20px;
-  margin-bottom: 0;
-  gap: 16px;
-}
-.dev-inspect-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  padding-bottom: 14px;
-  border-bottom: 1px solid var(--line);
-}
-.dev-inspect-title {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-.matrix-rows {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.matrix-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: var(--surface-inset);
-  border: 1px solid var(--line);
-}
-.matrix-game {
-  display: flex;
-  align-items: center;
-  gap: 12px;
+/* A grey card: which platform's saves, where and when they were last played. */
+.card-cloud {
   min-width: 0;
-  flex: 1;
 }
-.matrix-acts {
-  display: inline-flex;
-  align-items: center;
+.card-cloud .dev {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+}
+.card-cloud .dev-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.card-cloud .card-act,
+.card-cloud .card-time {
+  margin-left: auto;
+}
+/* The games found here, ticked to import (CloudImportDialog). */
+.cf-list {
+  display: flex;
+  flex-direction: column;
   gap: 6px;
-  flex: none;
+  margin-top: 12px;
+  max-height: 52vh;
+  overflow-y: auto;
+}
+.cf-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color var(--dur-1) ease,
+    background-color var(--dur-1) ease;
+}
+.cf-row:hover {
+  border-color: var(--line-strong);
+}
+.cf-row.on {
+  border-color: rgba(56, 189, 248, 0.42);
+  background: var(--panel-2);
+}
+.cf-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.cf-text b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cf-sub {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 /* Media Hub (Achievements Wall & Screenshots Gallery) ---------------------- */

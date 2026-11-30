@@ -79,7 +79,7 @@ export function AddGame({
   ];
   const scanning = tab === "platforms" || tab === "others";
   return (
-    <Modal title={t.games.add} onClose={onClose} wide>
+    <Modal title={t.library.add} onClose={onClose} wide>
       {setup && (
         <NewGameSetup
           key={setup}
