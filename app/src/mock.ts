@@ -55,6 +55,7 @@ import type {
   SaveTitle,
   ScreenshotReport,
   Settings,
+  SettingsPatch,
   SgdbGame,
   SgdbImage,
   SgdbStatus,
@@ -1021,6 +1022,8 @@ const steamCloudApps: SteamCloudApp[] = [
 /** "Back up Steam games installed from now on" (Settings). */
 let mockSteamAuto = false;
 let mockAutostart = true;
+/** The library's collection in Steam (Settings › Steam). */
+const mockSteamCollections = { enabled: true, name: "Ludonimbus" };
 
 /** Emulators on this PC that keep saves by game (no logos in the preview: they come from the programs). */
 /** Where each platform installs games, as its own records and settings say (`PlatformView.libraries`). */
@@ -1086,7 +1089,7 @@ function mockSteamStatus(key: string): SteamCloudStatus {
     steamRunning: true,
     wrapper: a?.state === "managed" && !mockNoWrapper.has(key) ? "ok" : null,
     // A Steam plugin is connected (not in the docs screenshots, which show the manual steps).
-    plugin: mockScene ? null : { cloud: true, launchOptions: true, artwork: true, shortcutIcon: true },
+    plugin: mockScene ? null : { cloud: true, launchOptions: true, artwork: true, shortcutIcon: true, collections: true },
   };
 }
 
@@ -1574,6 +1577,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
         waitForUpload: false,
         cloudNewerNotifications: true,
         steamAutoBackup: mockSteamAuto,
+        steamCollections: { ...mockSteamCollections },
         autostart: mockAutostart,
       };
       if (mockScene && mockScene !== "settings-cloud-migrate") s.previousCloud = null;
@@ -2175,9 +2179,11 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     case "relocate_auto":
       return delay(key === "starfield" ? null : "C:\\Users\\me\\Desktop\\Switch\\fefw-recomp-0.2.8\\fefw.exe");
     case "save_settings": {
-      const patch = args.patch as { steamAutoBackup?: boolean; autostart?: boolean };
+      const patch = args.patch as SettingsPatch;
       if (patch.steamAutoBackup !== undefined) mockSteamAuto = patch.steamAutoBackup;
       if (patch.autostart !== undefined) mockAutostart = patch.autostart;
+      if (patch.steamCollectionsEnabled !== undefined) mockSteamCollections.enabled = patch.steamCollectionsEnabled;
+      if (patch.steamCollectionsName?.trim()) mockSteamCollections.name = patch.steamCollectionsName.trim().slice(0, 64);
       return delay(undefined);
     }
     case "update_game": {

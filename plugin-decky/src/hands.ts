@@ -11,9 +11,13 @@
 //     setter), changing only what differs, waiting for Steam to show the
 //     change, and answering with what Steam says now;
 //   - for the games Steam installed that are in Ludonimbus ("watch"), the
-//     plugin reports what Steam says whenever it changes.
+//     plugin reports what Steam says whenever it changes;
+//   - collections (API 8, collections.ts): the library's collections and
+//     Steam's are kept the same, every few seconds while the app answers.
 // Older apps answer the poll with "not found": the plugin then polls slowly
 // and does nothing else.
+
+import { CollectionSync, canCollections } from "./collections";
 
 type Reply = { ok: boolean; status: number; body: any };
 export type Call = (method: string, path: string) => Promise<Reply>;
@@ -97,12 +101,14 @@ async function currentAccount(): Promise<string> {
 /** What this Steam lets the plugin do. */
 function capabilities(): string[] {
   const a = steamApps();
-  if (!a?.RegisterForAppDetails) return [];
   const out: string[] = [];
-  if (typeof a.ToggleAppSteamCloudEnabled === "function") out.push("cloud");
-  if (typeof a.SetAppLaunchOptions === "function") out.push("launchOptions");
-  if (typeof a.SetCustomArtworkForApp === "function" && typeof a.ClearCustomArtworkForApp === "function") out.push("artwork");
-  if (typeof a.SetShortcutIcon === "function") out.push("shortcutIcon");
+  if (a?.RegisterForAppDetails) {
+    if (typeof a.ToggleAppSteamCloudEnabled === "function") out.push("cloud");
+    if (typeof a.SetAppLaunchOptions === "function") out.push("launchOptions");
+    if (typeof a.SetCustomArtworkForApp === "function" && typeof a.ClearCustomArtworkForApp === "function") out.push("artwork");
+    if (typeof a.SetShortcutIcon === "function") out.push("shortcutIcon");
+  }
+  if (canCollections()) out.push("collections");
   return out;
 }
 
@@ -213,6 +219,7 @@ export class SteamHands {
   private readonly watching = new Map<number, Unregister>();
   private readonly latest = new Map<number, Details>();
   private readonly sent = new Map<number, string>();
+  private readonly collections = new CollectionSync();
   /** The app answered the last poll: it understands API 5. */
   connected = false;
 
@@ -266,6 +273,11 @@ export class SteamHands {
         this.watch(r.body?.watch ?? []);
         for (const ask of (r.body?.requests ?? []) as Ask[]) await this.handle(ask);
         await this.flush();
+        // In the background: Steam saving a collection must not hold up the poll.
+        this.collections.tick(account, this.session, async (q) => {
+          const c = await this.call("POST", `/v1/steam/plugin/collections?${q}`);
+          return c.ok ? c.body : { error: c.body?.error ?? c.status };
+        });
       }
     } catch {
       this.connected = false;

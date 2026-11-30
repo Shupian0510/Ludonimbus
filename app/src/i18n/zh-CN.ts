@@ -1013,6 +1013,10 @@ export const settings = {
   runner: "启动包装器",
   runnerMissing: "找不到 ludonimbus-run.exe，Steam 自动同步无法使用。请重新安装 Ludonimbus。",
   screenshotsHint: "截图比存档大得多。下载的截图放进这台电脑同一个游戏的 Steam 截图文件夹。",
+  steamCollection: "Steam 收藏夹",
+  steamCollectionName: "Steam 里这个收藏夹的名字",
+  steamCollectionHint:
+    "Steam 里会有一个收藏夹，装着库里所有在 Steam 中的游戏，可以在这里或 Steam 里改名。★ 收藏和你建的收藏夹也和 Steam 双向同步。需要 Steam 插件；没有插件只在 Ludonimbus 里生效。关掉会删掉 Steam 里的这个收藏夹，游戏不受影响。",
   about: "关于",
   version: "版本",
   checkUpdate: "检查更新",

@@ -132,6 +132,7 @@ export type {
   ScreenshotReport,
   Seen,
   Settings,
+  SettingsPatch,
   SgdbGame,
   Skip,
   SgdbImage,

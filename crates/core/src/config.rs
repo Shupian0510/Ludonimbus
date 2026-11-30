@@ -71,6 +71,28 @@ pub struct AppConfig {
     /// platform's ([`crate::stores::chosen_games`]). Stays on this PC.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub platform_dirs: BTreeMap<String, Vec<PathBuf>>,
+    /// The library's collections in Steam, through the Steam plugin
+    /// ([`crate::steamcollections`]).
+    pub steam_collections: SteamCollections,
+}
+
+/// The library's collections (「收藏夹」) synced with Steam's, both ways, by the
+/// Steam plugin ([`crate::steamcollections`]): ★ Favorites with Steam's own,
+/// each collection with Steam's of the same name, and one collection in
+/// Steam that holds every game of the library.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SteamCollections {
+    pub enabled: bool,
+    /// The name of the collection in Steam with every game of the library
+    /// (renamed there, the new name comes back here).
+    pub name: String,
+}
+
+impl Default for SteamCollections {
+    fn default() -> Self {
+        SteamCollections { enabled: true, name: "Ludonimbus".into() }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -135,6 +157,7 @@ impl Default for AppConfig {
             steam_auto_backup: false,
             autostart_applied: false,
             platform_dirs: BTreeMap::new(),
+            steam_collections: SteamCollections::default(),
         }
     }
 }

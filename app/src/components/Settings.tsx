@@ -88,6 +88,7 @@ export function SettingsPage({
   const [timeout, setTimeoutSecs] = useState(8);
   const [launchWait, setLaunchWait] = useState(10);
   const [exitWait, setExitWait] = useState(10);
+  const [collectionName, setCollectionName] = useState("");
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
 
   useEffect(() => {
@@ -108,6 +109,7 @@ export function SettingsPage({
     setTimeoutSecs(v.networkTimeoutSecs);
     setLaunchWait(v.launchWaitSecs);
     setExitWait(v.exitWaitSecs);
+    setCollectionName(v.steamCollections.name);
     setAccount(null);
     setAccountError(null);
     if (v.cloud.kind !== "none")
@@ -174,6 +176,19 @@ export function SettingsPage({
     } catch (e) {
       ui.toast(errorText(e), "bad");
     }
+  };
+
+  /** The library's collection in Steam renamed here: the plugin renames it there. */
+  const saveCollectionName = () => {
+    const name = collectionName.trim();
+    if (!name || name === s.steamCollections.name) {
+      setCollectionName(s.steamCollections.name);
+      return;
+    }
+    api.saveSettings({ steamCollectionsName: name }).then(
+      () => done(msg().settings.saved),
+      (e) => ui.toast(errorText(e), "bad"),
+    );
   };
 
   const checkUpdate = async () => {
@@ -436,6 +451,30 @@ export function SettingsPage({
                     ))}
                   </select>
                 </label>
+                <div className="field" id="settings-steam-collection">
+                  <span>
+                    {st.steamCollection} <Hint text={st.steamCollectionHint} />
+                  </span>
+                  <div className="row">
+                    <Toggle
+                      checked={s.steamCollections.enabled}
+                      onChange={(v) => api.saveSettings({ steamCollectionsEnabled: v }).then(() => done(msg().settings.saved), (e) => ui.toast(errorText(e), "bad"))}
+                    />
+                    <input
+                      className="input"
+                      value={collectionName}
+                      maxLength={64}
+                      disabled={!s.steamCollections.enabled}
+                      aria-label={st.steamCollectionName}
+                      onChange={(e) => setCollectionName(e.target.value)}
+                      onBlur={saveCollectionName}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") e.currentTarget.blur();
+                        if (e.key === "Escape") setCollectionName(s.steamCollections.name);
+                      }}
+                    />
+                  </div>
+                </div>
                 <label>
                   <span>{st.runner}</span>
                   <div>

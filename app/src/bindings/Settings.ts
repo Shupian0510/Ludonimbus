@@ -3,6 +3,7 @@ import type { CloudConfig } from "./CloudConfig";
 import type { PreviousCloud } from "./PreviousCloud";
 import type { Retention } from "./Retention";
 import type { ScreenshotMode } from "./ScreenshotMode";
+import type { SteamCollections } from "./SteamCollections";
 
 export type Settings = { deviceId: string, deviceName: string, retention: Retention, networkTimeoutSecs: number, steamRoot: string | null, 
 /**
@@ -45,6 +46,10 @@ cloudNewerNotifications: boolean,
  * Games Steam installs from now on are backed up by themselves.
  */
 steamAutoBackup: boolean, 
+/**
+ * The library's collection in Steam (through the Steam plugin).
+ */
+steamCollections: SteamCollections, 
 /**
  * Ludonimbus starts with the computer, in the tray; `null` where it
  * can't (the Flatpak), and the switch is hidden.

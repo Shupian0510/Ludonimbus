@@ -170,6 +170,7 @@ fn route(host: &Arc<dyn Host>, req: &Request) -> ApiResult {
         ("GET", ["v1", "steam", "plugin", "poll"]) => steam_plugin::poll(req),
         ("GET", ["v1", "steam", "plugin", "art", id]) => steam_plugin::art(req, id),
         ("POST", ["v1", "steam", "plugin", "done", id]) => steam_plugin::done(req, id),
+        ("POST", ["v1", "steam", "plugin", "collections"]) => steam_plugin::collections(req),
         ("POST", ["v1", "steam", "apps", appid, "report"]) => steam_plugin::report(req, parse_appid(appid)?),
         ("POST", ["v1", "games", key, "steam-cloud", "take-over"]) => steam_plugin::take_over(host, key),
         // API 6: the Steam Deck's panel.
@@ -860,6 +861,28 @@ mod steam_plugin {
         let report = report_of(req, &session).ok_or_else(|| ApiError::new(400, "bad report"))?;
         plugin::report(&account, appid, report);
         Ok(json!({ "ok": true }))
+    }
+
+    /// The library's collections and Steam's (API 8): what changed in Steam
+    /// since the plugin last synced (`d`, a [`crate::steamcollections::Diff`]
+    /// as JSON) goes onto the cards; the answer is how Steam should be now,
+    /// and whether some of `d` is left for the next call (`more`). What went
+    /// wrong in Steam last time (`error`) is logged.
+    pub(super) fn collections(req: &Request) -> ApiResult {
+        use crate::steamcollections::{apply, want, Applied, Diff, BUDGET};
+        let session = session(req)?;
+        let account =
+            account(req).and_then(|a| steam::account_id(&a)).or_else(|| plugin::session_account(&session)).ok_or_else(|| ApiError::new(400, "bad account"))?;
+        if let Some(e) = text(req, "error", 300).filter(|e| !e.trim().is_empty()) {
+            crate::logger::log("steamplugin", format!("collections in Steam: {e}"));
+        }
+        let diff: Diff = match text(req, "d", 8000).filter(|d| !d.is_empty()) {
+            Some(d) => serde_json::from_str(&d).map_err(|_| ApiError::new(400, "bad diff"))?,
+            None => Diff::default(),
+        };
+        let applied = if diff.is_empty() { Applied::default() } else { apply(&Ctx::load()?, &account, &diff, BUDGET)? };
+        let want = want(&config::load()?, &account);
+        Ok(json!({ "applied": applied.changes, "more": applied.more, "want": want }))
     }
 
     /// "Hand to Ludonimbus" on a game's page in Steam: the game is backup

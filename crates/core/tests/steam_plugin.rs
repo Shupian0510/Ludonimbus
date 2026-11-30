@@ -149,8 +149,41 @@ fn steam_through_the_plugin() {
     // the registry of the computer running the tests).
     plugin::pretend_signed_in("");
     exchange(&api);
+    collections(&api);
     account_zero(&api);
     recheck_precedence(&api, tmp.path());
+}
+
+/// The library's collections and Steam's (API 8): the plugin hears how Steam
+/// should be for the library's games in its account; the library's
+/// collection renamed in Steam is renamed here, deleted there it stops.
+fn collections(api: &Api) {
+    let path = |q: &str| format!("/v1/steam/plugin/collections?session=s1&account={ACCOUNT}{q}");
+    let (s, v) = api.request("POST", &path(""));
+    assert_eq!(s, 200, "{v}");
+    let want = &v["want"];
+    assert_eq!((want["enabled"].as_bool(), want["name"].as_str()), (Some(true), Some("Ludonimbus")), "{v}");
+    let mut apps: Vec<u64> = want["apps"].as_array().unwrap().iter().map(|x| x.as_u64().unwrap()).collect();
+    apps.sort();
+    assert_eq!(apps, [APPID as u64, BACKED as u64]);
+    // No cloud: no cards, so nothing can be on a collection but the library's.
+    assert_eq!(want["cards"].as_array().map(Vec::len), Some(0), "{v}");
+    assert_eq!((v["applied"].as_u64(), v["more"].as_bool()), (Some(0), Some(false)));
+    // What went wrong in Steam is only logged.
+    assert_eq!(api.request("POST", &path(&format!("&error={}", enc("Save: no answer in 5 s")))).0, 200);
+    // Not JSON: refused.
+    assert_eq!(api.request("POST", &path(&format!("&d={}", enc("{oops")))).0, 400);
+    // Renamed in Steam, then deleted there.
+    let (s, v) = api.request("POST", &path(&format!("&d={}", enc(r#"{"name":"Ludonimbus 库"}"#))));
+    assert_eq!((s, v["want"]["name"].as_str()), (200, Some("Ludonimbus 库")), "{v}");
+    let (_, v) = api.request("POST", &path(&format!("&d={}", enc(r#"{"deleted":true}"#))));
+    assert_eq!(v["want"]["enabled"].as_bool(), Some(false), "{v}");
+    assert!(!config::load().unwrap().steam_collections.enabled);
+    config::update(|c| {
+        c.steam_collections = Default::default();
+        Ok(())
+    })
+    .unwrap();
 }
 
 /// Requests wait for a plugin's poll, go only to a plugin of their account,
@@ -167,7 +200,7 @@ fn exchange(api: &Api) {
     // told to send its reports (this program hasn't heard from it before).
     let v = api.poll("s1", ACCOUNT);
     assert_eq!(v["resend"].as_bool(), Some(true));
-    assert_eq!(v["apiVersion"].as_u64(), Some(7));
+    assert_eq!(v["apiVersion"].as_u64(), Some(8));
     let mut watch: Vec<u64> = v["watch"].as_array().unwrap().iter().map(|x| x.as_u64().unwrap()).collect();
     watch.sort();
     assert_eq!(watch, [APPID as u64, BACKED as u64]);
