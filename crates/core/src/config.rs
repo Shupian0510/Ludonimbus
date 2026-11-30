@@ -514,9 +514,44 @@ fn write_file(cfg: &AppConfig) -> Result<()> {
     util::atomic_write(&path, &serde_json::to_vec_pretty(&cfg)?)
 }
 
+thread_local! {
+    /// While set ([`scratch`]), [`load`] and [`update`] on this thread read
+    /// and change this copy, and nothing is written.
+    static SCRATCH: std::cell::RefCell<Option<AppConfig>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Clears [`SCRATCH`] when [`scratch`] ends, also on an error or a panic.
+struct ScratchGuard;
+
+impl Drop for ScratchGuard {
+    fn drop(&mut self) {
+        SCRATCH.with(|s| s.borrow_mut().take());
+    }
+}
+
+/// Run `f` against a copy of the configuration that is never written: what
+/// it adds or changes exists only in the copy, which is returned with `f`'s
+/// result. How the entry a game outside the library would be is worked out
+/// by the same code that adds one ([`crate::installs::entry`]). Only this
+/// thread sees the copy.
+pub fn scratch<T>(f: impl FnOnce() -> Result<T>) -> Result<(T, AppConfig)> {
+    if SCRATCH.with(|s| s.borrow().is_some()) {
+        return Err(anyhow!("a scratch configuration is already in use on this thread"));
+    }
+    let start = load()?;
+    SCRATCH.with(|s| *s.borrow_mut() = Some(start));
+    let _guard = ScratchGuard;
+    let out = f()?;
+    let cfg = SCRATCH.with(|s| s.borrow().clone()).unwrap_or_default();
+    Ok((out, cfg))
+}
+
 /// Load the configuration, creating (and persisting) defaults on first run so
 /// the device id stays stable.
 pub fn load() -> Result<AppConfig> {
+    if let Some(cfg) = SCRATCH.with(|s| s.borrow().clone()) {
+        return Ok(cfg);
+    }
     if let Some(cfg) = read_file()? {
         return Ok(cfg);
     }
@@ -529,8 +564,14 @@ pub fn load() -> Result<AppConfig> {
     Ok(cfg)
 }
 
-/// Read-modify-write under the config lock.
+/// Read-modify-write under the config lock (of the [`scratch`] copy while
+/// there is one: nothing is written then).
 pub fn update<T>(f: impl FnOnce(&mut AppConfig) -> Result<T>) -> Result<T> {
+    if let Some(mut cfg) = SCRATCH.with(|s| s.borrow().clone()) {
+        let out = f(&mut cfg)?;
+        SCRATCH.with(|s| *s.borrow_mut() = Some(cfg));
+        return Ok(out);
+    }
     let _guard = lock()?;
     let mut cfg = read_file()?.unwrap_or_default();
     let out = f(&mut cfg)?;

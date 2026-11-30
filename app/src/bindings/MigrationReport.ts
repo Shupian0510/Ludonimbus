@@ -23,4 +23,9 @@ left: Array<MigrationLeft>, failed: MigrationFailure | null,
 /**
  * It can be taken back ([`sync::undo`] of the target).
  */
-undo: boolean, };
+undo: boolean, 
+/**
+ * Written into a version outside the library: what it had before is
+ * kept on this PC under this id ([`keephere::undo`] takes it back).
+ */
+kept: string | null, };

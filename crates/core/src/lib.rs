@@ -53,6 +53,7 @@ pub mod handheld;
 pub mod i18n;
 pub mod installs;
 pub mod join;
+pub mod keephere;
 pub mod lastplayed;
 pub mod localapi;
 pub mod localart;

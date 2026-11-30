@@ -12,4 +12,9 @@ key: string,
  * A save version in the cloud; `None`: the version's saves on this PC
  * now.
  */
-snapshot: string | null, };
+snapshot: string | null, 
+/**
+ * A version installed here that isn't in the library (an id of
+ * [`installs::list`]): its saves on this PC now. `key` is then unused.
+ */
+install?: string, };

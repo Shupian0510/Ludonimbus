@@ -1,33 +1,41 @@
 //! Versions of games installed on this device that aren't in the library:
 //! games Steam installed (left to Steam Cloud until the user adds them,
-//! docs/plan-v2.md section 8) and games the Xbox app installed. A game's
-//! page offers the ones that are the same game ([`same_game`]): added, they
-//! are versions like any other, so a save can be sent to them
-//! ([`crate::transfer`]). Any of them can be linked to a game by hand.
+//! docs/plan-v2.md section 8) and games the other platforms installed (the
+//! Xbox app, Epic, GOG, the EA app…). A game's page offers the ones that are
+//! the same game ([`same_game`]): added, they are versions like any other.
+//! Any of them can be linked to a game by hand.
+//!
+//! Saves can also be converted into one, or out of one, without adding it
+//! ([`crate::transfer`], 「存档转换」): [`entry`] works out the entry it
+//! would be the way adding it does, and nothing is kept.
 //!
 //! A game Steam installed is listed only when Ludusavi's database knows it
 //! (by its app id): that is where its saves are found, and it leaves out
-//! Steam's tools (Proton, redistributables). An Xbox app game is looked up
-//! in the database when it is added; one the database doesn't know keeps
-//! its saves in its package's containers.
+//! Steam's tools (Proton, redistributables). The other platforms' games are
+//! looked up in the database when they are added; an Xbox app game the
+//! database doesn't know keeps its saves in its package's containers.
 
 use crate::cloud::CloudGame;
-use crate::config::{AppConfig, GameEntry, StoreLink};
+use crate::config::{self, AppConfig, GameEntry, StoreLink};
 use crate::games::FoundChoice;
 use crate::{discover, games, ludusavi, savelib, steam, steamcloud, util, xbox};
 use anyhow::{anyhow, bail, Result};
 use serde::Serialize;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
+
+/// The key an [`entry`] has: one no game in the library can have.
+pub const OUTSIDE: &str = "outside:";
 
 /// A version installed here that isn't in the library.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Install {
-    /// `steam:<app id>` or `xbox:<folder>`.
+    /// `steam:<app id>`, else the platform scan's id (`xbox:<folder>`,
+    /// `epic:<app name>`, `gog:<id>`…).
     pub id: String,
     pub name: String,
-    /// `steam` or `xbox`.
+    /// The platform that installed it ([`crate::stores::PLATFORMS`]).
     pub store: String,
     /// The entry it would be, for its ids and its program's logo.
     #[serde(skip)]
@@ -38,8 +46,72 @@ pub struct Install {
 pub fn list(cfg: &AppConfig) -> Vec<Install> {
     let exes: Vec<String> = cfg.games.iter().filter_map(|g| g.exe.as_deref()).map(norm).collect();
     let mut out = steam_apps(cfg, &exes);
-    out.extend(xbox_games(&exes));
+    out.extend(platform_games(&exes));
     out.sort_by_key(|i| i.name.to_lowercase());
+    out
+}
+
+/// A key [`entry`] gave: a game outside the library, read or written for a
+/// conversion and kept nowhere.
+pub fn is_outside(key: &str) -> bool {
+    key.starts_with(OUTSIDE)
+}
+
+/// The library entry the install `id` (from [`list`]) would be, worked out
+/// the way adding it does ([`add`], against a copy of the configuration that
+/// is never written: [`config::scratch`]), with a key of its own
+/// ([`OUTSIDE`]). For reading or writing its saves without adding it.
+pub fn entry(id: &str) -> Result<GameEntry> {
+    let (key, cfg) = config::scratch(|| {
+        let cfg = config::load()?;
+        add(&cfg, id).map(|g| g.key)
+    })?;
+    // As the copy left it: the save locations worked out once it was in.
+    let mut g = cfg.game(&key).cloned().ok_or_else(|| anyhow!(crate::tr!("不认识的安装：{id}", "Unknown install: {id}")))?;
+    g.key = format!("{OUTSIDE}{id}");
+    Ok(g)
+}
+
+/// The game each install in `list` is a version of, by its id: the family
+/// ([`savelib::index`]) of the games here or in the cloud it shares an id
+/// with ([`savelib::ids`]), as the game page's offer does ([`same_game`]).
+/// Installs that are no game's share a group with the other installs they
+/// share an id with (`None` family, the same group).
+pub fn families(cfg: &AppConfig, cloud: &[CloudGame], list: &[Install]) -> HashMap<String, (Option<String>, String)> {
+    let index = savelib::index(cfg, cloud);
+    let solo: HashSet<&String> =
+        cfg.games.iter().filter(|g| g.game.as_deref().is_some_and(|l| l.starts_with(savelib::SOLO))).filter_map(|g| index.get(&g.key)).collect();
+    // Each id, and the family it belongs to (the first one seen).
+    let mut by_id: HashMap<String, String> = HashMap::new();
+    for g in &cfg.games {
+        let Some(fam) = index.get(&g.key).filter(|f| !solo.contains(f)) else { continue };
+        for id in savelib::ids(g) {
+            by_id.entry(id).or_insert_with(|| fam.clone());
+        }
+    }
+    for c in cloud.iter().filter(|c| cfg.game(&c.key).is_none()) {
+        let Some(fam) = index.get(&c.key).filter(|f| !solo.contains(f)) else { continue };
+        for id in savelib::cloud_ids(c) {
+            by_id.entry(id).or_insert_with(|| fam.clone());
+        }
+    }
+    let mut out = HashMap::new();
+    let mut groups: HashMap<String, String> = HashMap::new();
+    for i in list {
+        let ids = savelib::ids(&i.entry);
+        let family = ids.iter().find_map(|id| by_id.get(id)).cloned();
+        let group = match &family {
+            Some(f) => f.clone(),
+            None => {
+                let g = ids.iter().find_map(|id| groups.get(id)).cloned().unwrap_or_else(|| i.id.clone());
+                for id in &ids {
+                    groups.entry(id.clone()).or_insert_with(|| g.clone());
+                }
+                g
+            }
+        };
+        out.insert(i.id.clone(), (family, group));
+    }
     out
 }
 
@@ -79,15 +151,24 @@ fn steam_apps(cfg: &AppConfig, exes: &[String]) -> Vec<Install> {
         .collect()
 }
 
-/// Games the Xbox app installed that no entry runs.
-fn xbox_games(exes: &[String]) -> Vec<Install> {
-    discover::xbox_games()
+/// Games the other platforms' records name (the Xbox app, Epic, GOG, the EA
+/// app…) that no entry runs.
+fn platform_games(exes: &[String]) -> Vec<Install> {
+    discover::platform_records()
         .into_iter()
+        .filter(|f| !f.not_installed)
         .filter(|f| !f.exe.as_deref().is_some_and(|e| exes.contains(&util::norm_path(e))))
         .filter(|f| !f.install.as_deref().is_some_and(|i| has_program_in(exes, Path::new(i))))
-        .map(|f| {
-            let entry = GameEntry { name: f.name.clone(), exe: f.exe.as_deref().map(Into::into), ..Default::default() };
-            Install { id: f.id, name: f.name, store: "xbox".into(), entry }
+        .filter_map(|f| {
+            let store = f.platform.clone().filter(|p| crate::stores::is_platform(p))?;
+            let entry = GameEntry {
+                name: f.name.clone(),
+                exe: f.exe.as_deref().map(Into::into),
+                adapter: f.adapter.clone(),
+                ludusavi_title: f.ludusavi_title.clone(),
+                ..Default::default()
+            };
+            Some(Install { id: f.id, name: f.name, store, entry })
         })
         .collect()
 }
@@ -141,6 +222,14 @@ pub fn add(cfg: &AppConfig, id: &str) -> Result<GameEntry> {
         }
         return games::add_found(&discover::Found { ludusavi_title: title, ..found }, choice);
     }
+    // Another platform's game: found by its records, its saves by its rule or Ludusavi's database.
+    if let Some(found) = discover::platform_records().into_iter().find(|f| f.id == id && !f.not_installed) {
+        let title = match (&found.ludusavi_title, &found.adapter) {
+            (None, None) => ludusavi::find_titles(std::slice::from_ref(&found.name)).ok().and_then(|mut t| t.pop().flatten()),
+            _ => found.ludusavi_title.clone(),
+        };
+        return games::add_found(&discover::Found { ludusavi_title: title, ..found }, FoundChoice::default());
+    }
     bail!(crate::tr!("不认识的安装：{id}", "Unknown install: {id}"))
 }
 
@@ -183,6 +272,31 @@ mod tests {
         let mut solo = cfg.clone();
         solo.games[0].game = Some(format!("{}densh", savelib::SOLO));
         assert!(same_game(&solo, &[], "densh", &list).is_empty());
+    }
+
+    #[test]
+    fn groups_installs_by_the_game_they_are_a_version_of() {
+        let cfg = AppConfig { games: vec![entry("densh", "Denshattack!", Some("Denshattack!"))], ..Default::default() };
+        let other = |id: &str, name: &str| Install { id: id.into(), name: name.into(), store: "epic".into(), entry: entry("", name, None) };
+        let list = vec![
+            install("steam:1", "Denshattack!", Some("Denshattack!")),
+            // Two versions of a game that isn't in the library: one group of their own.
+            other("xbox:Hades", "Hades"),
+            other("epic:Hades", "Hades"),
+            other("gog:1", "Celeste"),
+        ];
+        let f = families(&cfg, &[], &list);
+        let densh = savelib::index(&cfg, &[]).get("densh").cloned();
+        assert_eq!(f["steam:1"].0, densh);
+        assert_eq!(f["xbox:Hades"].0, None);
+        assert_eq!(f["xbox:Hades"].1, f["epic:Hades"].1);
+        assert_ne!(f["gog:1"].1, f["xbox:Hades"].1);
+    }
+
+    #[test]
+    fn outside_keys_are_no_library_key() {
+        assert!(is_outside(&format!("{OUTSIDE}steam:413150")));
+        assert!(!is_outside("stardew-valley"));
     }
 
     #[test]

@@ -129,37 +129,54 @@ pub async fn unlink_game(key: String) -> CmdResult<()> {
 #[serde(rename_all = "camelCase")]
 #[ts(rename = "OtherInstall")]
 pub struct InstallView {
-    /// `steam:<app id>` or `xbox:<folder>`.
+    /// `steam:<app id>`, else the platform scan's id (`xbox:<folder>`,
+    /// `epic:<app name>`…).
     id: String,
     name: String,
-    /// `steam` or `xbox`.
+    /// The platform that installed it (`steam`, `xbox`, `epic`, `gog`…).
     store: String,
+    /// That platform's name (`Epic Games`).
+    store_name: String,
     /// Its store's logo.
     logo: Option<String>,
     /// A version of the game asked about.
     same: bool,
+    /// The game it is a version of (its family, as `GameView.family`), when
+    /// one in the library or the cloud shares an id with it.
+    family: Option<String>,
+    /// Its group: the family, else shared with the other installs it shares
+    /// an id with (「存档转换」 lists a group of two or more).
+    group: String,
 }
 
 /// Versions installed on this PC that aren't in the library (games Steam
-/// or the Xbox app installed); with `key`, which of them are versions of
-/// that game.
+/// or another platform installed); with `key`, which of them are versions
+/// of that game.
 #[tauri::command]
 pub async fn other_installs(key: Option<String>) -> CmdResult<Vec<InstallView>> {
     blocking(move || {
         let cfg = config::load()?;
         let list = installs::list(&cfg);
+        let cloud = savelib::cached(&cfg).games;
         let same: HashSet<String> = match &key {
-            Some(k) => installs::same_game(&cfg, &savelib::cached(&cfg).games, k, &list).into_iter().map(|i| i.id.clone()).collect(),
+            Some(k) => installs::same_game(&cfg, &cloud, k, &list).into_iter().map(|i| i.id.clone()).collect(),
             None => HashSet::new(),
         };
+        let mut families = installs::families(&cfg, &cloud, &list);
         Ok(list
             .into_iter()
-            .map(|i| InstallView {
-                logo: logos::for_game(&i.entry, None).and_then(|f| crate::art::logo_url(&f)),
-                same: same.contains(&i.id),
-                id: i.id,
-                name: i.name,
-                store: i.store,
+            .map(|i| {
+                let (family, group) = families.remove(&i.id).unwrap_or_else(|| (None, i.id.clone()));
+                InstallView {
+                    logo: logos::for_game(&i.entry, None).and_then(|f| crate::art::logo_url(&f)),
+                    same: same.contains(&i.id),
+                    store_name: ludonimbus_core::stores::name(&i.store).to_string(),
+                    family,
+                    group,
+                    id: i.id,
+                    name: i.name,
+                    store: i.store,
+                }
             })
             .collect())
     })
@@ -200,22 +217,32 @@ impl transfer::Probe for AppProbe {
 /// why, what stays behind, what stops it now (docs/plan-migration.md).
 #[tauri::command]
 pub async fn migration_plan(request: transfer::Request) -> CmdResult<transfer::Plan> {
-    blocking(move || transfer::plan(&Ctx::load()?, &request, &AppProbe { count_busy: true })).await
+    blocking(move || {
+        // Versions outside the library become entries for the time it takes ("存档转换").
+        let (ctx, request) = transfer::prepare(Ctx::load()?, &request)?;
+        transfer::plan(&ctx, &request, &AppProbe { count_busy: true })
+    })
+    .await
 }
 
 /// What stops the migration now, of what can change while the screen is
 /// open (a game or the Xbox app running, a sync): checked every few seconds.
 #[tauri::command]
 pub async fn migration_blockers(request: transfer::Request) -> CmdResult<Vec<transfer::Blocker>> {
-    blocking(move || Ok(transfer::blockers(&config::load()?, &request, &AppProbe { count_busy: true }))).await
+    blocking(move || {
+        let (ctx, request) = transfer::prepare(Ctx::load()?, &request)?;
+        Ok(transfer::blockers(&ctx.cfg, &request, &AppProbe { count_busy: true }))
+    })
+    .await
 }
 
 /// Move the saves: checked again, then written (the target's saves kept in
-/// the cloud first). A failure is in the report, with its reason.
+/// the cloud first; outside the library, on this PC). A failure is in the
+/// report, with its reason.
 #[tauri::command]
 pub async fn migration_run(request: transfer::Request) -> CmdResult<transfer::Report> {
     blocking(move || {
-        let ctx = Ctx::load()?;
+        let (ctx, request) = transfer::prepare(Ctx::load()?, &request)?;
         let Some(_busy) = busy::begin(&request.target) else {
             let name = ctx.cfg.game(&request.target).map(elsewhere::version_name).unwrap_or_default();
             bail!(transfer::Blocker::Syncing { name }.text());
@@ -225,6 +252,25 @@ pub async fn migration_run(request: transfer::Request) -> CmdResult<transfer::Re
             logger::log("app", format!("{}: moving saves from {} failed: {}", request.target, request.from.key, f.reason));
         }
         Ok(report)
+    })
+    .await
+}
+
+/// The conversions into games outside the library whose saves before are
+/// kept on this PC, newest first (「存档转换」's list, each can be undone).
+#[tauri::command]
+pub async fn kept_conversions() -> CmdResult<Vec<ludonimbus_core::keephere::Kept>> {
+    blocking(|| Ok(ludonimbus_core::keephere::list())).await
+}
+
+/// Take a conversion into a game outside the library back: its saves as
+/// they were. The game's name.
+#[tauri::command]
+pub async fn undo_conversion(id: String) -> CmdResult<String> {
+    blocking(move || {
+        let name = ludonimbus_core::keephere::undo(&id)?;
+        logger::log("app", format!("conversion {id} into {name} undone"));
+        Ok(name)
     })
     .await
 }

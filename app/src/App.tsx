@@ -7,6 +7,7 @@ import { Onboarding } from "./components/Onboarding";
 import { scene, SCENE_ADD, SCENE_GAME, SCENE_SETTINGS } from "./scene";
 import { MediaHub } from "./components/MediaHub";
 import { CloudGameDetail } from "./components/CloudGameDetail";
+import { Convert } from "./components/Convert";
 import { GameDetail } from "./components/GameDetail";
 import { Library, type LibraryFocus, LibrarySkeleton } from "./components/Library";
 import { SettingsPage, type SettingsSection } from "./components/Settings";
@@ -21,6 +22,7 @@ import { useWindowVisible } from "./useWindowVisible";
 
 export type Page =
   | { name: "library" }
+  | { name: "convert" }
   | { name: "media" }
   | { name: "game"; key: string; from?: GameFrom; setup?: boolean }
   | { name: "settings"; section?: SettingsSection };
@@ -229,6 +231,7 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
     if (SCENE_GAME[s]) setPage({ name: "game", key: SCENE_GAME[s] });
     else if (s in SCENE_SETTINGS) setPage({ name: "settings" });
     else if (s === "collection" || s === "media") setPage({ name: "media" });
+    else if (s === "convert") setPage({ name: "convert" });
     else if (SCENE_ADD[s]) addGame();
   }, [overview]);
 
@@ -381,6 +384,7 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
             mini={sideMini}
             onClick={() => setPage({ name: "library" })}
           />
+          <NavItem icon="transfer" label={t.app.nav.convert} active={page.name === "convert"} mini={sideMini} onClick={() => setPage({ name: "convert" })} />
           <NavItem
             icon="trophy"
             label={t.app.nav.media}
@@ -491,6 +495,15 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
               await reload();
             }}
             focus={libraryFocus}
+          />
+        )}
+        {overview && page.name === "convert" && (
+          <Convert
+            overview={overview}
+            onChanged={async (keys) => {
+              await reload();
+              for (const k of keys) check(k);
+            }}
           />
         )}
         {overview && page.name === "media" && <MediaHub overview={overview} onOpen={(key) => setPage({ name: "game", key, from: "media" })} />}

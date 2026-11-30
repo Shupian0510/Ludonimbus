@@ -44,6 +44,7 @@ export type * from "./Health";
 export type * from "./InSteam";
 export type * from "./JoinFit";
 export type * from "./JoinSuggestion";
+export type * from "./KeptConversion";
 export type * from "./LastPlayed";
 export type * from "./LaunchInfo";
 export type * from "./LeftWhy";

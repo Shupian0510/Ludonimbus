@@ -387,6 +387,8 @@ fn main() {
             savelibrary::migration_plan,
             savelibrary::migration_blockers,
             savelibrary::migration_run,
+            savelibrary::kept_conversions,
+            savelibrary::undo_conversion,
             handheld::launch_mode,
             handheld::prompt_answer,
             handheld::prompt_shown,

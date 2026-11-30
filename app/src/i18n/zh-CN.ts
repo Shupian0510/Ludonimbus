@@ -95,6 +95,7 @@ export const cloudNames = {
 export const app = {
   nav: {
     library: "游戏库",
+    convert: "存档转换",
     collection: "收藏",
     media: "成就与截图",
     settings: "设置",
@@ -189,6 +190,33 @@ export const bulk = {
   all: "全选",
   none: "全不选",
   close: "取消选择",
+};
+
+/** 「存档转换」：把一个游戏某个版本的存档用到另一个版本，两个版本都不用加进游戏库（Convert.tsx）。 */
+export const convert = {
+  title: "存档转换",
+  subtitle: (n: number) => `${n} 个游戏可以转换`,
+  hint: "把一个游戏某个版本的存档用到另一个版本：别的商店的、Switch 的存档转到 Steam 版最常见。两个版本都不用加进游戏库；写入前会先留一份目标现在的存档，可以撤销。转完的 Steam 版照常由 Steam 云同步。",
+  search: "搜索游戏",
+  noMatch: "没有匹配的游戏",
+  emptyTitle: "还没有能转换的游戏",
+  emptyText: "同一个游戏要有两个版本才能转换：比如本机装着它的 Steam 版，云端或本机还有它在 Xbox、Epic、Switch 上的存档。",
+  versions: (n: number) => `${n} 个版本`,
+  from: "从",
+  to: "到",
+  here: "本机",
+  inCloud: "云端",
+  notAdded: "未加入游戏库",
+  keepNote: "写入前先留一份目标现在的存档：游戏库里的游戏存在云端，没加入的存在这台电脑上，都可以撤销。",
+  go: "转换…",
+  recent: "最近的转换",
+  recentHint: "转进没加入游戏库的游戏时，它原来的存档留在这台电脑上，可以放回去。保留最近 20 次，最多 30 天。",
+  keptFrom: (from: string) => `来自 ${from}`,
+  undo: "撤销",
+  undone: "已撤销",
+  undoTitle: (name: string) => `把「${name}」的存档换回转换前？`,
+  undoText: "转换之后在这个游戏里玩出的进度会被换掉。",
+  undoDone: (name: string) => `「${name}」的存档已换回转换前`,
 };
 
 /** 云端有存档、这台电脑上也装了的游戏：游戏库里提示一次的那一行、勾选导入的列表、灰卡上的「导入」（CloudFound.tsx）。 */
@@ -351,7 +379,9 @@ export const migration = {
     cloud: (name: string) => `写入前，「${name}」现在的存档会先存到云端，可以撤销`,
     history: (name: string) => `作为「${name}」的新版本上传，之前的版本都还在`,
     nothing: (name: string) => `「${name}」现在没有存档，直接写入`,
+    here: (name: string) => `写入前，「${name}」现在的存档会先留一份在这台电脑上，可以撤销`,
   },
+  outsideHint: "直接写进这个版本，它不会加进游戏库",
   xbox: "写进 Xbox 存档容器（实验性）",
   xboxAfter: "之后先断网进一次游戏、存一次档",
   doneTake: "已用到这里",

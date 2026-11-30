@@ -9,19 +9,29 @@
 // and save classes leave a choice); what stops it as one row with what to
 // do (checked again while the screen is open); what is kept first as one
 // line; then what moved, what didn't and why, with undo or retry.
+//
+// A version installed here that isn't in the library (「存档转换」: most often
+// the Steam version, which Steam Cloud keeps) can be the source or the target
+// as it is: nothing adds it to the library; writing into it keeps what it had
+// on this PC (`plan.keep` "here"), and its undo puts that back.
 import { useEffect, useMemo, useState } from "react";
 import { api, errorText, MigrationBlocker, MigrationReport, MigrationRequest, OtherInstall, Overview, SaveSources, SnapshotSummary, TransferPlan } from "../api";
 import { dateTime } from "../format";
 import { msg, useT } from "../i18n";
 import { SaveCompare, Side } from "./kit";
-import { addInstall, familyOf, LinkDialog, Member, membersOf, storeName, useOtherInstalls, variantLabel } from "./SaveLibrary";
+import { familyOf, LinkDialog, Member, membersOf, storeName, useOtherInstalls, variantLabel } from "./SaveLibrary";
 import { Badge, Button, Hint, Icon, Menu, MenuItem, Modal, Spinner, useUi } from "./ui";
 import "../migrate.css";
 
-/** Where the saves come from: a version's save in the cloud, or (`snapshot` null) its saves on this PC now. */
+/**
+ * Where the saves come from: a version's save in the cloud, or (`snapshot`
+ * null) its saves on this PC now; `install`: a version installed here that
+ * isn't in the library (`key` unused), its saves now.
+ */
 export interface MigrateFrom {
   key: string;
   snapshot: SnapshotSummary | null;
+  install?: string;
 }
 
 const LIVE = new Set(["running", "xboxApp", "syncing"]);
@@ -70,14 +80,23 @@ export function MigrateDialog({
   from: initialFrom,
   target: preset,
   home,
+  outside,
+  targetInstall,
   onClose,
   onDone,
   onChanged,
+  onConverted,
 }: {
   overview: Overview;
   from: MigrateFrom;
   /** The version to write to; otherwise the first other version. */
   target?: string;
+  /** The versions installed here that aren't in the library to offer (else the ones of this game the backend finds). */
+  outside?: OtherInstall[];
+  /** Write into this one of them (its id) instead of a version in the library. */
+  targetInstall?: string;
+  /** Written into, or taken back from, a version outside the library. */
+  onConverted?: () => Promise<void>;
   /** The game whose page it was opened on: saves going to it are "taken here", to another version "sent". */
   home: string;
   onClose: () => void;
@@ -93,8 +112,12 @@ export function MigrateDialog({
   const [from, setFrom] = useState<MigrateFrom>(initialFrom);
   // Versions added to the library or linked in this screen: the overview hears of them when it's done.
   const [added, setAdded] = useState<Member[]>([]);
-  const [installs, setInstalls] = useOtherInstalls(initialFrom.key, null);
-  const fresh = installs.filter((i) => i.same);
+  const [installs] = useOtherInstalls(initialFrom.key, null, !!outside);
+  // Versions installed here that aren't in the library: written into (or read) as they are.
+  const fresh = outside ?? installs.filter((i) => i.same);
+  const [targetInst, setTargetInst] = useState<string | null>(targetInstall ?? null);
+  const outsideTarget = targetInst ? fresh.find((i) => i.id === targetInst) ?? null : null;
+  const outsideSource = from.install ? fresh.find((i) => i.id === from.install) ?? null : null;
   const [linking, setLinking] = useState(false);
 
   const versions = useMemo(() => {
@@ -105,16 +128,18 @@ export function MigrateDialog({
   const targets = versions.filter((v) => v.key !== from.key && (!!v.game || (!!v.cloud && v.source.kind === "console") || added.some((a) => a.key === v.key)));
   const [targetKey, setTarget] = useState<string | null>(() => {
     if (preset) return preset;
+    if (targetInstall) return null;
     const list = familyOf(overview, initialFrom.key).filter((v) => v.key !== initialFrom.key && (v.game || (v.cloud && v.source.kind === "console")));
     return (list.find((v) => v.key !== home && v.game) ?? list.find((v) => v.key !== home) ?? list[0])?.key ?? null;
   });
   const target = targets.find((v) => v.key === targetKey) ?? (targetKey ? membersOf(overview).find((v) => v.key === targetKey) : undefined);
+  const hasTarget = !!target || !!outsideTarget;
   const source = versions.find((v) => v.key === from.key) ?? membersOf(overview).find((v) => v.key === from.key);
   const toHome = targetKey === home;
 
   const [picks, setPicks] = useState<Record<string, string | null>>({});
   const [base, setBase] = useState<string | null>(null);
-  const pair = `${from.key}/${from.snapshot?.id ?? "local"}/${targetKey}`;
+  const pair = `${from.install ?? from.key}/${from.snapshot?.id ?? "local"}/${targetInst ?? targetKey}`;
   // Another source or target: the picks and the folder were for the one before.
   const chooseFrom = (f: MigrateFrom) => {
     setFrom(f);
@@ -123,12 +148,23 @@ export function MigrateDialog({
   };
   const setTargetKey = (key: string | null) => {
     setTarget(key);
+    setTargetInst(null);
     setPicks({});
     setBase(null);
   };
-  const request: MigrationRequest | null = targetKey
-    ? { from: { key: from.key, snapshot: from.snapshot?.id ?? null }, target: targetKey, base, picks: Object.entries(picks).map(([f, to]) => ({ from: f, to })) }
-    : null;
+  const chooseOutside = (id: string) => {
+    setTarget(null);
+    setTargetInst(id);
+    setPicks({});
+    setBase(null);
+  };
+  const fromReq = from.install ? { key: "", snapshot: null, install: from.install } : { key: from.key, snapshot: from.snapshot?.id ?? null };
+  const pickList = Object.entries(picks).map(([f, to]) => ({ from: f, to }));
+  const request: MigrationRequest | null = targetInst
+    ? { from: fromReq, target: "", targetInstall: targetInst, base, picks: pickList }
+    : targetKey
+      ? { from: fromReq, target: targetKey, base, picks: pickList }
+      : null;
   const requestKey = JSON.stringify(request);
 
   const [planned, setPlanned] = useState<{ pair: string; plan: TransferPlan } | null>(null);
@@ -195,6 +231,11 @@ export function MigrateDialog({
   const finish = async () => {
     // Writing: the screen stays until it says how it went.
     if (phase === "running") return;
+    // Written into a version outside the library: there is no page of it to open.
+    if (report && !report.failed && report.kept) {
+      onClose();
+      return onConverted?.();
+    }
     if (report && !report.failed && targetKey) {
       if (added.length) await onChanged?.();
       return onDone(targetKey);
@@ -208,7 +249,7 @@ export function MigrateDialog({
     try {
       setReport(await api.migrationRun(request));
     } catch (e) {
-      setReport({ outcome: null, moved: [], left: [], failed: { reason: errorText(e), file: null, unchanged: true }, undo: false });
+      setReport({ outcome: null, moved: [], left: [], failed: { reason: errorText(e), file: null, unchanged: true }, undo: false, kept: null });
     }
     setPhase("done");
   };
@@ -218,6 +259,18 @@ export function MigrateDialog({
     setTick((n) => n + 1);
   };
   const undo = async () => {
+    // Outside the library: what it had comes back from this PC.
+    if (report?.kept) {
+      try {
+        await api.undoConversion(report.kept);
+        ui.toast(msg().migration.undone);
+        onClose();
+        await onConverted?.();
+      } catch (e) {
+        ui.toast(errorText(e), "bad");
+      }
+      return;
+    }
     if (!targetKey) return;
     try {
       await api.undoReplace(targetKey);
@@ -239,17 +292,6 @@ export function MigrateDialog({
       else next[file] = to;
       return next;
     });
-  const addAndTarget = async (i: OtherInstall) => {
-    const key = await addInstall(i, ui, async () => {
-      setAdded((l) => l.filter((x) => x.key !== key));
-      setTargetKey(null);
-    });
-    if (!key) return;
-    const v: Member = { key, name: i.name, playable: true, family: source?.family ?? "", source: { kind: "pc", name: null, detail: null, label: storeName(i), logo: i.logo } };
-    setAdded((l) => [...l, v]);
-    setInstalls((l) => l.filter((x) => x.id !== i.id));
-    setTargetKey(key);
-  };
 
   // ------------------------------------------------------------ the cards
 
@@ -260,21 +302,32 @@ export function MigrateDialog({
     if (seen.has(id) || key === targetKey) return;
     seen.add(id);
     const when = snap ? `${dateTime(snap.createdAt)} · ${snap.deviceName}` : m.localNow;
-    sourceItems.push({ label: `${name} · ${when}`, checked: from.key === key && (from.snapshot?.id ?? null) === (snap?.id ?? null), onClick: () => chooseFrom({ key, snapshot: snap }) });
+    sourceItems.push({
+      label: `${name} · ${when}`,
+      checked: !from.install && from.key === key && (from.snapshot?.id ?? null) === (snap?.id ?? null),
+      onClick: () => chooseFrom({ key, snapshot: snap }),
+    });
   };
-  addSource(from.key, plan?.source.name ?? (source ? nameOf(source) : from.key), from.snapshot);
+  if (!from.install) addSource(from.key, plan?.source.name ?? (source ? nameOf(source) : from.key), from.snapshot);
   for (const src of saves?.sources ?? []) {
     if (src.kind !== "version" || !src.key) continue;
     for (const snap of src.snapshots.filter((x) => !x.incomplete)) addSource(src.key, src.name, snap);
   }
   for (const v of versions.filter((x) => x.game)) addSource(v.key, nameOf(v), null);
+  // A version outside the library: its saves on this PC now.
+  for (const i of fresh.filter((x) => x.id !== targetInst)) {
+    sourceItems.push({ label: `${m.versionOf(storeName(i))} · ${m.localNow} · ${m.notAdded}`, checked: from.install === i.id, onClick: () => chooseFrom({ key: "", snapshot: null, install: i.id }) });
+  }
 
   const targetItems: MenuItem[] = targets.map((v) => ({
     label: v.cloud ? `${nameOf(v)} · ${m.inCloud}` : nameOf(v),
     checked: v.key === targetKey,
     onClick: () => setTargetKey(v.key),
   }));
-  for (const i of fresh) targetItems.push({ label: `${storeName(i)} · ${m.notAdded}`, icon: "plus", onClick: () => void addAndTarget(i) });
+  // Written into as it is: it stays out of the library.
+  for (const i of fresh.filter((x) => x.id !== from.install)) {
+    targetItems.push({ label: `${m.versionOf(storeName(i))} · ${m.notAdded}`, checked: targetInst === i.id, title: m.outsideHint, onClick: () => chooseOutside(i.id) });
+  }
   const homeMember = membersOf(overview).find((v) => v.key === home) ?? source;
   if (homeMember) targetItems.push({ label: m.linkOther, icon: "link", divider: targetItems.length > 0, onClick: () => setLinking(true) });
 
@@ -286,9 +339,10 @@ export function MigrateDialog({
     ) : undefined;
 
   const snap = from.snapshot;
+  const outsideMark = (i: OtherInstall | null) => (i?.logo ? { label: storeName(i), logo: i.logo } : null);
   const sourceSide: Side = {
-    name: plan?.source.name ?? (source ? nameOf(source) : from.key),
-    mark: markOf(source),
+    name: plan?.source.name ?? (outsideSource ? m.versionOf(storeName(outsideSource)) : source ? nameOf(source) : from.key),
+    mark: outsideSource ? outsideMark(outsideSource) : markOf(source),
     device: snap?.deviceName ?? plan?.source.device ?? overview.deviceName,
     mine: snap ? snap.deviceId === overview.deviceId : true,
     at: snap?.createdAt ?? plan?.source.at ?? null,
@@ -298,8 +352,22 @@ export function MigrateDialog({
     tag: snap ? undefined : m.localNow,
     action: switcher(sourceItems, m.changeSource),
   };
-  const targetName = plan?.target.name ?? (target ? nameOf(target) : "");
-  const targetSide: Side = !target
+  const targetName = plan?.target.name ?? (outsideTarget ? m.versionOf(storeName(outsideTarget)) : target ? nameOf(target) : "");
+  const targetSide: Side = outsideTarget
+    ? plan && plan.target.files === 0
+      ? { name: targetName, mark: outsideMark(outsideTarget), empty: true, tag: m.notAdded, action: switcher(targetItems, m.changeTarget) }
+      : {
+          name: targetName,
+          mark: outsideMark(outsideTarget),
+          device: overview.deviceName,
+          mine: true,
+          at: plan?.target.at ?? null,
+          size: plan?.target.size ?? null,
+          files: plan?.target.files ?? null,
+          tag: m.notAdded,
+          action: switcher(targetItems, m.changeTarget),
+        }
+    : !target
     ? {
         name: m.noTarget,
         empty: true,
@@ -528,10 +596,16 @@ export function MigrateDialog({
     </div>
   );
 
-  const keepLine = plan && target && (
+  const keepLine = plan && hasTarget && (
     <p className="mig-keep">
       <Icon name="shield" size={14} />
-      {plan.keep === "cloud" ? m.keep.cloud(targetName) : plan.keep === "history" ? m.keep.history(targetName) : m.keep.nothing(targetName)}
+      {plan.keep === "cloud"
+        ? m.keep.cloud(targetName)
+        : plan.keep === "history"
+          ? m.keep.history(targetName)
+          : plan.keep === "here"
+            ? m.keep.here(targetName)
+            : m.keep.nothing(targetName)}
     </p>
   );
 
@@ -602,7 +676,7 @@ export function MigrateDialog({
     phase === "done" ? (
       ok ? (
         <>
-          {report?.undo && (
+          {(report?.undo || !!report?.kept) && (
             <Button kind="ghost" icon="restore" onClick={undo}>
               {m.undo}
             </Button>
@@ -616,7 +690,7 @@ export function MigrateDialog({
           {m.retry}
         </Button>
       )
-    ) : target ? (
+    ) : hasTarget ? (
       <Button
         kind="primary"
         icon={toHome ? "download" : "transfer"}
@@ -637,7 +711,7 @@ export function MigrateDialog({
         ) : (
           <>
             {error && <div className="banner banner-bad">{error}</div>}
-            {target && !plan && !error && (
+            {hasTarget && !plan && !error && (
               <div className="mig-loading">
                 <Spinner /> <span className="muted">{m.reading}</span>
               </div>

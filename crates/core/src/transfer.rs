@@ -37,13 +37,21 @@
 //! cross-platform rule covers: the saves go on top of its newest version,
 //! uploaded as its new newest version; the Switch downloads it at its next
 //! sync ([`cloud_build`]).
+//!
+//! A version installed here that isn't in the library (「存档转换」: most
+//! often another store's or the Switch's saves into the Steam version, which
+//! Steam Cloud keeps afterwards) can be the source or the target without
+//! being added ([`From::install`], [`Request::target_install`],
+//! [`prepare`]). Writing into one keeps its current saves on this PC, not in
+//! the cloud ([`crate::keephere`], [`Keep::Here`]); nothing is uploaded and
+//! the game stays out of the library.
 
 use crate::cloud::CloudGame;
 use crate::config::{AppConfig, GameEntry};
 use crate::slots::{self, By, Found};
 use crate::snapshot::{self, FileEntry, SnapshotMeta, Trigger};
 use crate::sync::{self, Ctx, Outcome};
-use crate::{adapters, catchup, crosssaves, elsewhere, games, gvas, paths, savelib, spec, switch, wgs, xboxsaves};
+use crate::{adapters, catchup, crosssaves, elsewhere, games, gvas, installs, keephere, paths, savelib, spec, switch, wgs, xboxsaves};
 use anyhow::{anyhow, bail, Context, Result};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -66,6 +74,11 @@ pub struct From {
     /// now.
     #[serde(default)]
     pub snapshot: Option<String>,
+    /// A version installed here that isn't in the library (an id of
+    /// [`installs::list`]): its saves on this PC now. `key` is then unused.
+    #[serde(default)]
+    #[ts(optional)]
+    pub install: Option<String>,
 }
 
 /// The user's choice for one source file: the slot it goes to (an id from
@@ -86,6 +99,11 @@ pub struct Pick {
 pub struct Request {
     pub from: From,
     pub target: String,
+    /// The target is a version installed here that isn't in the library (an
+    /// id of [`installs::list`]): `target` is then unused.
+    #[serde(default)]
+    #[ts(optional)]
+    pub target_install: Option<String>,
     /// The target folder, chosen by the user (plain files only).
     #[serde(default)]
     pub base: Option<String>,
@@ -97,8 +115,9 @@ impl Request {
     /// Save version `id` of `source` to `target`, nothing picked.
     pub fn version(source: &str, id: &str, target: &str, base: Option<&Path>) -> Request {
         Request {
-            from: From { key: source.to_string(), snapshot: Some(id.to_string()) },
+            from: From { key: source.to_string(), snapshot: Some(id.to_string()), install: None },
             target: target.to_string(),
+            target_install: None,
             base: base.map(|b| b.display().to_string()),
             picks: Vec::new(),
         }
@@ -259,6 +278,9 @@ pub enum Keep {
     History,
     /// The target has no saves now: nothing to keep.
     Nothing,
+    /// A version outside the library: its current saves, on this PC
+    /// ([`keephere`]); the conversion can be undone from there.
+    Here,
 }
 
 /// One side of a migration, as its card shows it.
@@ -363,6 +385,9 @@ pub struct Report {
     pub failed: Option<Failure>,
     /// It can be taken back ([`sync::undo`] of the target).
     pub undo: bool,
+    /// Written into a version outside the library: what it had before is
+    /// kept on this PC under this id ([`keephere::undo`] takes it back).
+    pub kept: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -378,7 +403,7 @@ pub struct Failure {
 
 impl Report {
     fn failed(reason: String, file: Option<String>, unchanged: bool, left: Vec<Left>) -> Report {
-        Report { outcome: None, moved: Vec::new(), left, failed: Some(Failure { reason, file, unchanged }), undo: false }
+        Report { outcome: None, moved: Vec::new(), left, failed: Some(Failure { reason, file, unchanged }), undo: false, kept: None }
     }
 }
 
@@ -1244,10 +1269,34 @@ fn plan_local(ctx: &Ctx, req: &Request, src: &Loaded, probe: &dyn Probe) -> Resu
     let base = req.base();
     let (mut plan, work) = build(ctx, src, &tgt, base.as_deref(), &req.picks)?;
     plan.steam_cloud = tgt.store.is_some() && crate::steamcloud::state(&tgt) != crate::steamcloud::State::Managed;
+    // Outside the library its saves are kept on this PC, not in the cloud.
+    if installs::is_outside(&tgt.key) && plan.keep == Keep::Cloud {
+        plan.keep = Keep::Here;
+    }
     let mut blocked = blockers(&ctx.cfg, req, probe);
     blocked.extend(plan_blockers(&plan, &plan.target.name));
     plan.blockers = blocked;
     Ok((plan, work, tgt))
+}
+
+/// `req` with the versions outside the library it names ([`From::install`],
+/// [`Request::target_install`]) made entries of `ctx` for the time it is
+/// used ([`installs::entry`]), and named by those entries' keys. Everything
+/// else reads it as it reads any version on this PC; nothing is saved.
+pub fn prepare(ctx: Ctx, req: &Request) -> Result<(Ctx, Request)> {
+    let mut req = req.clone();
+    let mut ctx = ctx;
+    if let Some(id) = req.from.install.clone() {
+        let g = installs::entry(&id)?;
+        req.from = From { key: g.key.clone(), snapshot: None, install: None };
+        ctx = ctx.with_game(g);
+    }
+    if let Some(id) = req.target_install.take() {
+        let g = installs::entry(&id)?;
+        req.target = g.key.clone();
+        ctx = ctx.with_game(g);
+    }
+    Ok((ctx, req))
 }
 
 /// What the migration `req` would do (see the module's notes), with what
@@ -1386,39 +1435,60 @@ fn write_all(writes: &[(PathBuf, Vec<u8>)]) -> std::result::Result<Written, (usi
     Ok(done)
 }
 
-/// Write the migration's files into the target (its saves kept first).
-/// `failed_at`: the source file a write failed at; `wrote`: the saves were
-/// changed.
+/// Write the migration's files into the target. `failed_at`: the source file
+/// a write failed at; `wrote`: the saves were changed.
+fn write_work(src: &Loaded, plan: &Plan, work: Work, tgt: &GameEntry, failed_at: &RefCell<Option<String>>, wrote: &Cell<bool>) -> Result<()> {
+    match work {
+        Work::Same(zip) => snapshot::apply(&zip, &src.meta, tgt)?,
+        Work::Xbox(dir, changes) => {
+            wgs::replace(&dir, &changes)?;
+        }
+        Work::Files(writes) => {
+            let written = write_all(&writes).map_err(|(i, e)| {
+                *failed_at.borrow_mut() = plan.items.get(i).map(|it| it.from.clone());
+                e.context(crate::tr!("写入 {} 失败", "Writing {} failed", writes[i].0.display()))
+            })?;
+            // Files written outside the target's save locations wouldn't sync.
+            let seen: HashSet<String> = snapshot::scan(tgt).map(|(now, _)| now.iter().map(|f| norm(&f.abs)).collect()).unwrap_or_default();
+            if !plan.same && !writes.iter().any(|(d, _)| seen.contains(&norm(d))) {
+                written.undo();
+                bail!(crate::tr!(
+                    "{} 不在「{}」的存档位置里，写进去也不会同步。请换一个目标文件夹",
+                    "{} isn't among the save locations of \"{}\", so files written there wouldn't sync. Choose another target folder",
+                    plan.base.clone().unwrap_or_default(),
+                    tgt.name
+                ));
+            }
+        }
+    }
+    wrote.set(true);
+    Ok(())
+}
+
+/// Write the migration's files into the target (its saves kept in the cloud
+/// first, the result its newest version).
 fn execute(ctx: &Ctx, src: &Loaded, plan: &Plan, work: Work, tgt: &GameEntry, failed_at: &RefCell<Option<String>>, wrote: &Cell<bool>) -> Result<Outcome> {
     let comment = applied_comment(&src.def, &src.meta, src.zip.is_none());
     let copy_of = copy_of(ctx, src, plan);
-    sync::apply_external(ctx, tgt, &comment, Some(copy_of), || {
-        match work {
-            Work::Same(zip) => snapshot::apply(&zip, &src.meta, tgt)?,
-            Work::Xbox(dir, changes) => {
-                wgs::replace(&dir, &changes)?;
-            }
-            Work::Files(writes) => {
-                let written = write_all(&writes).map_err(|(i, e)| {
-                    *failed_at.borrow_mut() = plan.items.get(i).map(|it| it.from.clone());
-                    e.context(crate::tr!("写入 {} 失败", "Writing {} failed", writes[i].0.display()))
-                })?;
-                // Files written outside the target's save locations wouldn't sync.
-                let seen: HashSet<String> = snapshot::scan(tgt).map(|(now, _)| now.iter().map(|f| norm(&f.abs)).collect()).unwrap_or_default();
-                if !plan.same && !writes.iter().any(|(d, _)| seen.contains(&norm(d))) {
-                    written.undo();
-                    bail!(crate::tr!(
-                        "{} 不在「{}」的存档位置里，写进去也不会同步。请换一个目标文件夹",
-                        "{} isn't among the save locations of \"{}\", so files written there wouldn't sync. Choose another target folder",
-                        plan.base.clone().unwrap_or_default(),
-                        tgt.name
-                    ));
-                }
-            }
+    sync::apply_external(ctx, tgt, &comment, Some(copy_of), || write_work(src, plan, work, tgt, failed_at, wrote))
+}
+
+/// Write into a version outside the library: its saves kept on this PC
+/// first ([`keephere`]); nothing goes to the cloud. The id of what was kept.
+fn execute_here(src: &Loaded, plan: &Plan, work: Work, tgt: &GameEntry, failed_at: &RefCell<Option<String>>, wrote: &Cell<bool>) -> Result<String> {
+    let from = plan.source.name.clone();
+    let keeping = keephere::keep(tgt, &from)?;
+    if let Err(e) = write_work(src, plan, work, tgt, failed_at, wrote) {
+        // Written in part: what it had goes back.
+        if wrote.get() {
+            let _ = keephere::undo(&keeping.id);
+        } else {
+            keephere::forget(&keeping.id);
         }
-        wrote.set(true);
-        Ok(())
-    })
+        return Err(e);
+    }
+    keephere::done(&keeping, tgt)?;
+    Ok(keeping.id)
 }
 
 /// Run the migration `req`: plan it again (with what is running now), and
@@ -1449,7 +1519,7 @@ fn run_cloud(ctx: &Ctx, req: &Request, src: &Loaded) -> Report {
     let left = plan.left.clone();
     let moved = plan.items.clone();
     match apply_to_cloud(ctx, src, plan, work, &req.target) {
-        Ok(o) => Report { outcome: Some(o), moved, left, failed: None, undo: false },
+        Ok(o) => Report { outcome: Some(o), moved, left, failed: None, undo: false, kept: None },
         Err(e) => Report::failed(format!("{e:#}"), None, true, left),
     }
 }
@@ -1463,8 +1533,17 @@ fn run_local(ctx: &Ctx, req: &Request, src: &Loaded, probe: &dyn Probe) -> Repor
         return Report::failed(b.text(), None, true, plan.left);
     }
     let (failed_at, wrote) = (RefCell::new(None), Cell::new(false));
+    if installs::is_outside(&tgt.key) {
+        return match execute_here(src, &plan, work, &tgt, &failed_at, &wrote) {
+            Ok(id) => Report { outcome: None, moved: plan.items, left: plan.left, failed: None, undo: false, kept: Some(id) },
+            // A failure puts back what was written.
+            Err(e) => Report::failed(format!("{e:#}"), failed_at.into_inner(), true, plan.left),
+        };
+    }
     match execute(ctx, src, &plan, work, &tgt, &failed_at, &wrote) {
-        Ok(outcome) => Report { outcome: Some(outcome), moved: plan.items, left: plan.left, failed: None, undo: sync::undoable(&tgt.key).is_some() },
+        Ok(outcome) => {
+            Report { outcome: Some(outcome), moved: plan.items, left: plan.left, failed: None, undo: sync::undoable(&tgt.key).is_some(), kept: None }
+        }
         Err(e) => {
             let reason = if wrote.get() {
                 // Written and kept, but the new version wasn't made: the next sync uploads it.
@@ -1594,7 +1673,13 @@ mod tests {
         };
         let steam = GameEntry { key: "game".into(), name: "Game".into(), exe: Some(PathBuf::from("C:/Steam/Game/Game-Win64.exe")), ..Default::default() };
         cfg.games = vec![xbox, steam];
-        let req = Request { from: From { key: "game".into(), snapshot: None }, target: "game-xbox".into(), base: None, picks: Vec::new() };
+        let req = Request {
+            from: From { key: "game".into(), snapshot: None, install: None },
+            target: "game-xbox".into(),
+            target_install: None,
+            base: None,
+            picks: Vec::new(),
+        };
         assert!(blockers(&cfg, &req, &Fake(vec!["explorer.exe"], false)).is_empty());
         let found = blockers(&cfg, &req, &Fake(vec!["game.exe", "XboxPcApp.exe", "game-win64.exe"], true));
         assert_eq!(found.len(), 4, "{found:?}");
@@ -1604,7 +1689,7 @@ mod tests {
         assert!(matches!(found[3], Blocker::Syncing { .. }));
         assert!(found.iter().all(Blocker::live));
         // A version in the cloud is read from there: the Steam version running doesn't matter.
-        let req = Request { from: From { key: "game".into(), snapshot: Some("01".into()) }, ..req };
+        let req = Request { from: From { key: "game".into(), snapshot: Some("01".into()), install: None }, ..req };
         assert_eq!(blockers(&cfg, &req, &Fake(vec!["game-win64.exe"], false)), vec![]);
     }
 

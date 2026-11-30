@@ -3,4 +3,4 @@
 /**
  * What is kept before the target's saves are written.
  */
-export type MigrationKeep = "cloud" | "history" | "nothing";
+export type MigrationKeep = "cloud" | "history" | "nothing" | "here";
