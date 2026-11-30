@@ -832,6 +832,7 @@ mod steam_plugin {
             version: text(req, "version", 32).unwrap_or_default(),
             caps: Caps::parse(&text(req, "caps", 200).unwrap_or_default()),
             account: account(req),
+            collections: text(req, "cs", 300).filter(|cs| !cs.is_empty()),
         };
         Ok(plugin::poll(hello, config::load().ok().as_ref()))
     }
@@ -882,7 +883,9 @@ mod steam_plugin {
         };
         let applied = if diff.is_empty() { Applied::default() } else { apply(&Ctx::load()?, &account, &diff, BUDGET)? };
         let want = want(&config::load()?, &account);
-        Ok(json!({ "applied": applied.changes, "more": applied.more, "want": want }))
+        // The account it is for: a plugin that can't read Steam's keeps what
+        // it last synced under this one.
+        Ok(json!({ "applied": applied.changes, "more": applied.more, "want": want, "account": account }))
     }
 
     /// "Hand to Ludonimbus" on a game's page in Steam: the game is backup

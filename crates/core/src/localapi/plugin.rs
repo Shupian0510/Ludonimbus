@@ -295,6 +295,8 @@ struct Live {
     caps: Caps,
     account: Option<String>,
     last: Instant,
+    /// How its sync of the collections stood at its last poll.
+    collections: Option<String>,
 }
 
 #[derive(Default)]
@@ -330,6 +332,10 @@ pub struct Hello {
     /// The Steam account signed in (the `userdata` folder name), as the
     /// plugin read it; it may not know (`None`, `""`) or be wrong (`"0"`).
     pub account: Option<String>,
+    /// How its sync of the collections stands (API 8,
+    /// [`crate::steamcollections`]): `wait`, `ok`, `err:<why>`…; written to
+    /// the log when it changes.
+    pub collections: Option<String>,
 }
 
 /// The account a plugin works for: the one it says, when that is one (never
@@ -368,10 +374,14 @@ pub(crate) fn poll(hello: Hello, cfg: Option<&AppConfig>) -> Value {
     let s = shared();
     let mut hub = lock(&s.hub);
     let now = Instant::now();
-    let before = hub.live.insert(hello.session.clone(), Live { caps: hello.caps, account: hello.account.clone(), last: now });
+    let live = Live { caps: hello.caps, account: hello.account.clone(), last: now, collections: hello.collections.clone() };
+    let before = hub.live.insert(hello.session.clone(), live);
     let resend = before.is_none();
-    if before.is_some_and(|b| b.account != hello.account) {
+    if before.as_ref().is_some_and(|b| b.account != hello.account) {
         log(format!("{} plugin {}: account now {:?}", hello.kind, hello.session, hello.account));
+    }
+    if let Some(cs) = hello.collections.as_deref().filter(|cs| before.as_ref().map(|b| b.collections.as_deref()) != Some(Some(*cs))) {
+        log(format!("{} plugin {}: collections {cs}", hello.kind, hello.session));
     }
     hub.live.retain(|_, l| now.duration_since(l.last) < Duration::from_secs(600));
     // Written down for other programs now and then: when it is new, and while
@@ -781,7 +791,7 @@ mod tests {
                 .iter()
                 .enumerate()
                 .map(|(i, (account, caps, ago))| {
-                    (format!("s{i}"), Live { caps: *caps, account: account.map(str::to_string), last: now - Duration::from_secs(*ago) })
+                    (format!("s{i}"), Live { caps: *caps, account: account.map(str::to_string), last: now - Duration::from_secs(*ago), collections: None })
                 })
                 .collect()
         };

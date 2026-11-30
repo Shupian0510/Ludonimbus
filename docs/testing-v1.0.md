@@ -227,7 +227,9 @@
 
 ## T8d：收藏夹和 Steam 同步
 
-自动测试：`steamcollections` 的单元测试、`shelves.rs`（`shelf::edit`、`steamcollections::apply`）、`steam_plugin.rs`（API 8 的接口）。插件这边用的是 Steam 内部的 `collectionStore`，只做过类型检查，**每一步都算核实**。先在 Steam 里截一张收藏夹的图留底；哪一步不对，把 `logs/steamplugin.log` 和 Steam 开发者控制台（Millennium：F12）里 `[Ludonimbus] collections` 开头的行发给我。
+自动测试：`steamcollections` 的单元测试、`shelves.rs`（`shelf::edit`、`steamcollections::apply`）、`steam_plugin.rs`（API 8 的接口）。插件这边用的是 Steam 内部的 `collectionStore`，只做过类型检查，**每一步都算核实**。先在 Steam 里截一张收藏夹的图留底。`logs/steamplugin.log` 里会写插件同步走到哪了（`… plugin <run>: collections wait` → `collections ok`，出错是 `collections err:<原因>`）；哪一步不对，把这个文件发给我。
+
+0. 装好新版插件、重启 Steam 后一分钟内，`steamplugin.log` 里出现 `collections ok`（rc.23 的插件读不到 Steam 账号时从不同步，日志里什么都没有）。
 
 1. 第一次同步：Steam 里已经有几个自己建的收藏夹（里面有库里的游戏，也有别的游戏）和几个收藏。装好插件、开着 Steam 等十几秒：Ludonimbus 里多出同名的收藏夹，★ 收藏对上 Steam 的收藏；Steam 里多出「Ludonimbus」收藏夹，装着库里所有在 Steam 里的游戏；Steam 原来的收藏夹一个都没少，里面别的游戏也都在。
 2. Ludonimbus 里新建收藏夹「测试」、把两个游戏拖进去：几秒内 Steam 里出现「测试」，就这两个游戏。在 Steam 里往「测试」加一个库里的游戏：Ludonimbus 里也加上。

@@ -171,6 +171,20 @@ fn collections(api: &Api) {
     assert_eq!((v["applied"].as_u64(), v["more"].as_bool()), (Some(0), Some(false)));
     // What went wrong in Steam is only logged.
     assert_eq!(api.request("POST", &path(&format!("&error={}", enc("Save: no answer in 5 s")))).0, 200);
+    // A plugin that can't read Steam's account: the one its run polls with,
+    // said back for it to keep what it synced under.
+    let (s, v) = api.request("POST", "/v1/steam/plugin/collections?session=s1");
+    assert_eq!((s, v["account"].as_str()), (200, Some(ACCOUNT)), "{v}");
+    assert_eq!(api.request("POST", "/v1/steam/plugin/collections?session=never-polled").0, 400, "nobody knows the account");
+    // How its sync stands goes along with a poll (and into the log).
+    let poll = |cs: &str| {
+        api.request(
+            "GET",
+            &format!("/v1/steam/plugin/poll?session=s1&kind=test&version=1.0.0&caps=cloud%2ClaunchOptions%2Ccollections&account={ACCOUNT}&cs={cs}"),
+        )
+    };
+    assert_eq!(poll("wait").0, 200);
+    assert_eq!(poll(&enc("err:Save: no answer in 5 s")).0, 200);
     // Not JSON: refused.
     assert_eq!(api.request("POST", &path(&format!("&d={}", enc("{oops")))).0, 400);
     // Renamed in Steam, then deleted there.

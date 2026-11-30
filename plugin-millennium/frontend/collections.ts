@@ -76,6 +76,8 @@ interface Collection {
 }
 
 const EVERY_MS = 5000;
+/** Looks at Steam's collections before syncing anyway, when they keep changing (a dynamic one). */
+const SETTLE_LOOKS = 6;
 const WAIT_MIN_MS = 30_000;
 const WAIT_MAX_MS = 600_000;
 /** How long Steam has to save a collection. */
@@ -336,19 +338,38 @@ export class CollectionSync {
 	private busy = false;
 	private next = 0;
 	private wait = 0;
+	/** The account synced last: the one the app said (the plugin may not read Steam's). */
 	private account = '';
 	/** Steam's collections are loaded and stayed the same for one look more. */
 	private settled = false;
+	private looks = 0;
 	private seen = '';
 	/** What went wrong last time, for the app's log (sent once). */
 	private error = '';
+	/**
+	 * How the sync stands, sent with every poll (`cs`) and logged by the app
+	 * when it changes: `noapi` (Steam has no collection API), `wait` (its
+	 * collections aren't loaded or keep changing), `more` (the app writes the
+	 * rest next time), `ok`, `err:<why>`.
+	 */
+	state = '';
 
-	/** On every poll of the app: syncs in the background when it's time, one at a time. */
+	/**
+	 * On every poll of the app: syncs in the background when it's time, one at
+	 * a time. `account` is the one the plugin read from Steam, `""` when it
+	 * couldn't: the app then goes by the account it knows this plugin run by.
+	 */
 	tick(account: string, session: string, send: Send): void {
-		if (this.busy || !account || Date.now() < this.next || !canCollections()) return;
-		if (account !== this.account) {
-			this.account = account;
+		if (!canCollections()) {
+			this.state = 'noapi';
+			return;
+		}
+		if (this.busy || Date.now() < this.next) return;
+		if (account && this.account && account !== this.account) {
+			// Another account signed in: its collections, looked at anew.
+			this.account = '';
 			this.settled = false;
+			this.looks = 0;
 			this.seen = '';
 			this.wait = 0;
 		}
@@ -361,19 +382,23 @@ export class CollectionSync {
 						.sort()
 						.join(',')
 				: '';
-			if (!sig || sig !== this.seen) {
+			this.looks = sig ? this.looks + 1 : 0;
+			if (!sig || (sig !== this.seen && this.looks < SETTLE_LOOKS)) {
 				this.seen = sig;
+				this.state = 'wait';
 				return;
 			}
 			this.settled = true;
 		}
 		this.busy = true;
 		this.sync(account, session, send)
-			.then(() => {
+			.then((done) => {
 				this.wait = 0;
+				this.state = done ? 'ok' : 'more';
 			})
 			.catch((e) => {
 				this.error = why(e);
+				this.state = `err:${this.error}`;
 				this.wait = Math.min(Math.max(this.wait * 2, WAIT_MIN_MS), WAIT_MAX_MS);
 				console.warn('[Ludonimbus] collections:', e);
 			})
@@ -383,29 +408,35 @@ export class CollectionSync {
 			});
 	}
 
-	private async ask(account: string, session: string, send: Send, d: Diff | null): Promise<{ want: Want; more: boolean }> {
-		let q = `session=${enc(session)}&account=${enc(account)}`;
+	private async ask(account: string, session: string, send: Send, d: Diff | null): Promise<{ want: Want; more: boolean; account: string }> {
+		let q = `session=${enc(session)}`;
+		if (account) q += `&account=${enc(account)}`;
 		if (d) q += `&d=${enc(JSON.stringify(d))}`;
 		if (this.error) q += `&error=${enc(this.error)}`;
 		const reply = await send(q);
 		const want = wanted(reply?.want);
-		if (!want) throw new Error(`no answer from Ludonimbus (${String(reply?.error ?? 'none')})`);
+		if (!want) throw new Error(`no answer from Ludonimbus (${String(reply?.detail ?? reply?.error ?? 'none')})`);
 		this.error = '';
-		return { want, more: reply?.more === true };
+		return { want, more: reply?.more === true, account: typeof reply?.account === 'string' ? reply.account : '' };
 	}
 
-	private async sync(account: string, session: string, send: Send): Promise<void> {
-		let { want } = await this.ask(account, session, send, null);
+	/** One sync. `false`: the app is slow to write Steam's changes, the rest goes next time and Steam waits. */
+	private async sync(read: string, session: string, send: Send): Promise<boolean> {
+		const first = await this.ask(read, session, send, null);
+		let want = first.want;
+		const account = first.account || read;
+		if (!account) throw new Error('no Steam account known');
+		this.account = account;
 		const base = loadBase(account);
 		const lib = new Set(want.cards);
 		// Steam's changes first: they win a change made on both sides at once.
 		for (const part of parts(diffOf(readSteam(base, want, lib), base, want, lib))) {
 			const r = await this.ask(account, session, send, part);
 			want = r.want;
-			// The app is slow to write them: the rest goes again next time, and Steam waits.
-			if (r.more) return;
+			if (r.more) return false;
 		}
 		await this.write(want, base, account);
+		return true;
 	}
 
 	/** Change in Steam only what differs from `want`, then keep what both agree on. */
