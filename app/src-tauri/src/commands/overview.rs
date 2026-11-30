@@ -514,6 +514,18 @@ pub async fn set_shelf(keys: Vec<String>, tag: String, on: bool) -> CmdResult<()
     .await
 }
 
+/// Rename a collection of the user's (`col:` tag) on every card that has
+/// it, or remove it (`to` none): the games stay.
+#[tauri::command]
+pub async fn retag_shelf(from: String, to: Option<String>) -> CmdResult<()> {
+    blocking(move || {
+        let ctx = Ctx::load()?;
+        ludonimbus_core::shelf::retag(&ctx, &from, to.as_deref())?;
+        Ok(())
+    })
+    .await
+}
+
 #[derive(Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct CollectionStats {

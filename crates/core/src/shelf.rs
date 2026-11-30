@@ -1,8 +1,11 @@
 //! The collection's shelves (docs/plan-v2.md, section 10.5): how the user
-//! sorts the save library. Games marked as favourites (「收藏」), games
-//! pinned to the top of the library (「置顶」); and, from before 1.0, games
-//! the user finished and games put away ("archived": kept as a record of
-//! saves, play time and achievements in the cloud, gone from the library).
+//! sorts the game library. Games marked as favourites (「收藏」), the user's
+//! own collections like Steam's (「收藏夹」: `col:<name>`), the user's own
+//! order of the library (`ord:<key>`, a fractional index: moving one game
+//! writes one card); and, from before 1.0, games pinned to the top
+//! (「置顶」, replaced by the order and no longer offered), games the user
+//! finished and games put away ("archived": kept as a record of saves, play
+//! time and achievements in the cloud, gone from the library).
 //!
 //! A shelf is a tag on the game's card, its record in the cloud
 //! ([`crate::cloud::v2::GameRecord::tags`]), so every device sees it. The
@@ -28,8 +31,29 @@ pub const ARCHIVED: &str = "archived";
 pub const FAVORITE: &str = "favorite";
 /// Pinned to the top of the library (「置顶」), above the rest of its section.
 pub const PINNED: &str = "pinned";
-/// Every shelf there is.
+/// Every fixed shelf there is.
 pub const SHELVES: [&str; 4] = [FAVORITE, PINNED, FINISHED, ARCHIVED];
+/// A collection of the user's (「收藏夹」): `col:<its name>`.
+pub const COLLECTION: &str = "col:";
+/// The game's place in the user's own order of the library: `ord:<key>`,
+/// keys compared as strings ([0-9A-Za-z]). A card has one.
+pub const ORDER: &str = "ord:";
+
+/// A tag [`set`] takes: a fixed shelf, a collection with a name of 1–40
+/// characters (no control characters), or an order key.
+pub fn valid(tag: &str) -> bool {
+    if SHELVES.contains(&tag) {
+        return true;
+    }
+    if let Some(name) = tag.strip_prefix(COLLECTION) {
+        let n = name.chars().count();
+        return (1..=40).contains(&n) && name.trim() == name && !name.chars().any(char::is_control);
+    }
+    if let Some(key) = tag.strip_prefix(ORDER) {
+        return (1..=64).contains(&key.len()) && key.chars().all(|c| c.is_ascii_alphanumeric());
+    }
+    false
+}
 
 /// The record a game of this device belongs to: the card it joined, else
 /// its own (same id as the game).
@@ -50,7 +74,7 @@ pub fn of(cfg: &AppConfig, by_record: &BTreeMap<String, Vec<String>>, key: &str)
 /// followed there; a game the cloud has no card of yet is left out. Returns the cards' tags now, by
 /// record id, as the copy of the list on this device has them too.
 pub fn set(ctx: &Ctx, keys: &[String], tag: &str, on: bool) -> Result<BTreeMap<String, Vec<String>>> {
-    if !SHELVES.contains(&tag) {
+    if !valid(tag) {
         bail!("unknown shelf {tag:?}");
     }
     let cloud = ctx.cloud()?;
@@ -60,24 +84,15 @@ pub fn set(ctx: &Ctx, keys: &[String], tag: &str, on: bool) -> Result<BTreeMap<S
     let store = cloud.files();
     let mut done: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for key in keys {
-        // The card as the cloud has it now, past any that were merged.
-        let mut id = record_of(&ctx.cfg, key);
-        let mut record = None;
-        for _ in 0..8 {
-            let Some(r) = library::read(store, &id)? else { break };
-            match r.merged_into.clone() {
-                Some(next) if next != id => id = next,
-                _ => {
-                    record = Some(r);
-                    break;
-                }
-            }
-        }
-        let Some(mut record) = record else { continue };
+        let Some(mut record) = current(store, &record_of(&ctx.cfg, key))? else { continue };
         if done.contains_key(&record.id) {
             continue;
         }
         record.tags.retain(|t| t != tag);
+        // A card has one place in the order: the new one replaces the one before.
+        if tag.starts_with(ORDER) {
+            record.tags.retain(|t| !t.starts_with(ORDER));
+        }
         if on {
             record.tags.push(tag.to_string());
         }
@@ -94,4 +109,73 @@ pub fn set(ctx: &Ctx, keys: &[String], tag: &str, on: bool) -> Result<BTreeMap<S
     cloud.forget_records();
     savelib::remember_tags(&ctx.cfg, &done);
     Ok(done)
+}
+
+/// The card `id` as the cloud has it now, past any that were merged into
+/// another.
+fn current(store: &dyn crate::cloud::store::Store, id: &str) -> Result<Option<crate::cloud::v2::GameRecord>> {
+    let mut id = id.to_string();
+    for _ in 0..8 {
+        let Some(r) = library::read(store, &id)? else { return Ok(None) };
+        match r.merged_into.clone() {
+            Some(next) if next != id => id = next,
+            _ => return Ok(Some(r)),
+        }
+    }
+    Ok(None)
+}
+
+/// Rename the collection `from` (a `col:` tag) to `to`, or (`None`) remove
+/// it: the tag changes on every card that has it (the cards' tags read from
+/// the cloud now, not the copy on this device: rare, and it must not miss
+/// one). The games themselves stay. Returns the cards' tags now, by record
+/// id.
+pub fn retag(ctx: &Ctx, from: &str, to: Option<&str>) -> Result<BTreeMap<String, Vec<String>>> {
+    if !from.starts_with(COLLECTION) || !valid(from) || to.is_some_and(|t| !t.starts_with(COLLECTION) || !valid(t)) {
+        bail!("not a collection: {from:?} → {to:?}");
+    }
+    let cloud = ctx.cloud()?;
+    if cloud.access()? != Access::ReadWrite {
+        bail!(tr!("云端还是旧版本的格式，升级完成后才能整理收藏夹", "The cloud still has the older layout; collections work once it is upgraded"));
+    }
+    let store = cloud.files();
+    let ids: Vec<String> = cloud.record_tags()?.into_iter().filter(|(_, t)| t.iter().any(|x| x == from)).map(|(id, _)| id).collect();
+    let mut done: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for id in ids {
+        let Some(mut record) = current(store, &id)? else { continue };
+        if done.contains_key(&record.id) {
+            continue;
+        }
+        let had = record.tags.len();
+        record.tags.retain(|t| t != from);
+        if record.tags.len() == had {
+            continue;
+        }
+        if let Some(t) = to.filter(|t| !record.tags.iter().any(|x| x == t)) {
+            record.tags.push(t.to_string());
+        }
+        let saved = library::save(store, &record, cloud.device_id(), Utc::now())?;
+        if saved.id != id {
+            done.insert(id.clone(), saved.tags.clone());
+        }
+        done.insert(saved.id.clone(), saved.tags);
+    }
+    cloud.forget_records();
+    savelib::remember_tags(&ctx.cfg, &done);
+    Ok(done)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn takes_shelves_collections_and_order_keys() {
+        assert!(valid(FAVORITE) && valid(PINNED));
+        assert!(valid("col:正在玩") && valid("col:RPG"));
+        assert!(!valid("col:") && !valid("col: padded ") && !valid("col:a\nb"));
+        assert!(!valid(&format!("col:{}", "x".repeat(41))));
+        assert!(valid("ord:V") && valid("ord:a0Z9"));
+        assert!(!valid("ord:") && !valid("ord:a-b") && !valid("unknown"));
+    }
 }

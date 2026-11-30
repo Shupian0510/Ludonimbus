@@ -604,14 +604,16 @@ if (!mockScene || mockScene === "game-steam-settings") {
   );
 }
 
-// The user's shelves (「收藏」「置顶」); not in the docs screenshots.
+// The user's shelves (「收藏」, a collection 「正在玩」); not in the docs screenshots.
 if (!mockScene) {
   const shelve = (key: string, tags: string[]) => {
     const v = [...overview.games, ...(overview.cloudOnly ?? [])].find((g) => g.key === key);
     if (v) v.shelves = tags;
   };
-  shelve("zelda-oot-longshot", ["favorite", "pinned"]);
+  const playing = `col:${L("正在玩", "Playing")}`;
+  shelve("zelda-oot-longshot", ["favorite", playing]);
   shelve("hades", ["favorite"]);
+  shelve("bloodborne-lantern", [playing]);
 }
 
 // Celeste's Steam version on this PC too, on one card with the Epic one: its
@@ -2033,10 +2035,21 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       const tag = args.tag as string;
       for (const v of [...overview.games, ...(overview.cloudOnly ?? [])]) {
         if (!keys.has(v.key)) continue;
-        const now = (v.shelves ?? []).filter((x) => x !== tag);
+        // A card has one place in the order (shelf.rs).
+        const now = (v.shelves ?? []).filter((x) => x !== tag && !(tag.startsWith("ord:") && x.startsWith("ord:")));
         v.shelves = args.on ? [...now, tag] : now;
       }
       return delay(undefined, 350);
+    }
+    case "retag_shelf": {
+      const from = args.from as string;
+      const to = args.to as string | null;
+      for (const v of [...overview.games, ...(overview.cloudOnly ?? [])]) {
+        if (!v.shelves?.includes(from)) continue;
+        const now = v.shelves.filter((x) => x !== from);
+        v.shelves = to && !now.includes(to) ? [...now, to] : now;
+      }
+      return delay(undefined, 400);
     }
     case "art_set_url":
     case "art_set_file": {
