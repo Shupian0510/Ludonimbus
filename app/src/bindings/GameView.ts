@@ -64,6 +64,11 @@ replaced: ReplacedView | null,
  */
 store: StoreView | null, 
 /**
+ * The game platform that installed it on this device (`steam`, `xbox`,
+ * `epic`…), when it is known: the Games page's categories.
+ */
+installedBy: string | null, 
+/**
  * The collection's shelves its card is on (`finished`, `archived`).
  */
 shelves?: Array<string>, 

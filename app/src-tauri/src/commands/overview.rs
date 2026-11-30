@@ -94,6 +94,9 @@ pub struct GameView {
     replaced: Option<ReplacedView>,
     /// For a game Steam installed: who keeps its saves.
     store: Option<StoreView>,
+    /// The game platform that installed it on this device (`steam`, `xbox`,
+    /// `epic`…), when it is known: the Games page's categories.
+    installed_by: Option<String>,
     /// The collection's shelves its card is on (`finished`, `archived`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<_>", optional)]
@@ -125,6 +128,16 @@ pub struct ReplacedView {
     /// Whose saves they were replaced with.
     device: String,
     at: chrono::DateTime<chrono::Utc>,
+}
+
+/// The platform that installed a game: Steam for Steam's own games, the one
+/// kept when it was added (or a scan learned), the Xbox app for a game it
+/// keeps the saves of.
+fn installed_by(g: &GameEntry) -> Option<String> {
+    if g.store.is_some() {
+        return Some("steam".into());
+    }
+    g.installed_by.clone().or_else(|| (games::source(g).kind == games::SourceKind::Xbox).then(|| "xbox".into()))
 }
 
 fn game_view(
@@ -195,6 +208,7 @@ fn game_view(
         joined: !g.bind.is_empty(),
         xbox_containers: ludonimbus_core::bind::has_wgs(&g.bind),
         store: g.store.as_ref().map(|s| StoreView { appid: s.appid, mode: steamcloud::state(g), wrapper: s.wrapper }),
+        installed_by: installed_by(g),
         auto_pull: auto_pull(g),
         last_played,
         // Set over the game's versions once they are all known (`mark_current`).

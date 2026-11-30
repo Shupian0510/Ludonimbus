@@ -14,13 +14,14 @@ import { Badge, Button, Empty, Hint, Icon, Modal, Spinner } from "./ui";
 const BIG_SAVES = 200 * 1024 * 1024;
 
 /**
- * What 「添加游戏」 is for, tab by tab: pointing Ludonimbus to games it
- * doesn't list yet on the Games page. The game platforms (Steam, Xbox,
- * Epic…): where each one is, finding one again or choosing its folder; the
- * games they installed are on the Games page. Folders scanned for the rest
- * (third-party PC games, emulators and their games, recomps); a game added
- * by hand. Saves the cloud already has are not added here: they are the grey
- * cards of the save library, restored from their page.
+ * What 「添加游戏」 is for, tab by tab: choosing the games whose saves
+ * Ludonimbus manages, which the Games page then lists. The game platforms
+ * (Steam, Xbox, Epic…): each one's games, added one by one, ticked or all at
+ * once, and where the platform is (found again, or its folder chosen).
+ * Folders scanned for the rest (third-party PC games, emulators and their
+ * games, recomps); a game added by hand. Saves the cloud already has are not
+ * added here: they are the grey cards of the save library, restored from
+ * their page.
  */
 type Tab = "platforms" | "scan" | "manual";
 
@@ -68,7 +69,7 @@ export function AddGame({
         <ScanAside scan={scan} />
       ) : (
         <>
-          {tab === "platforms" && <PlatformsTab scan={scan} overview={overview} onShow={onShowGames} />}
+          {tab === "platforms" && <PlatformsTab scan={scan} overview={overview} onShow={onShowGames} onOpen={onAdded} />}
           {tab === "scan" && <ScanLocal scan={scan} onOpen={onAdded} onPlatforms={() => setTab("platforms")} />}
         </>
       )}

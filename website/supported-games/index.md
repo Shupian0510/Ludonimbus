@@ -52,7 +52,7 @@ Ludonimbus 同步的是 Steam 云存档管不到的游戏。它知道这些游�
 
 | 游戏来源 | 能做什么 |
 |---|---|
-| Epic、GOG | 「游戏」页按平台列出它们装的游戏 |
+| Epic、GOG | 「添加游戏 → 游戏平台」列出它们装的游戏 |
 | Xbox 应用（PC Game Pass） | 可以加入 Steam，通过 `gamelaunchhelper.exe` 启动，见[一键加入 Steam](../steam/add-to-steam.md#xbox) |
 | EA、育碧等其他商店 | 按存档找到；Ludonimbus 会在这些商店的安装文件夹里找游戏程序 |
 | 免 DRM 和其他游戏 | 按存档找到，或者在 Ludusavi 数据库里按名字搜索 |

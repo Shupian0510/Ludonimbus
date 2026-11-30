@@ -20,13 +20,13 @@ Not sure which? See [Choosing a cloud](../clouds/index.md).
 
 ## 2. Add games
 
-Open "Games" in the sidebar. Games found on this PC and not handed to Ludonimbus yet are under "Not managed": click "Manage" to add one. For the rest, click "Add game" at the top right:
+Open "Games" in the sidebar, click "Add game" at the top right and pick the games whose saves Ludonimbus should manage:
 
-- **Game platforms**: where Steam, Xbox, Epic, GOG and other platforms are. The games they installed are already on the Games page, by platform, and games Steam installed are set to "Don't back up", "Back up" or "Sync" there; a platform that wasn't found can be scanned for, or you choose the folder it installs games to.
+- **Game platforms**: the games Steam, Xbox, Epic, GOG and other platforms installed, listed by platform. Tick the ones you want and click "Add N", or "Add all"; Steam's games are added as "Back up" or "Sync", and other platforms' games can be added to Steam at the same time. A platform that wasn't found can be scanned for, or you choose the folder it installs games to.
 - **Scan folders**: non-Steam games in Steam, games inside emulators, recomps, and PC games whose saves were found. Tick the ones whose saves are known and click "Add to the save library"; for the others click "Find the saves…" and follow the [save finder](../games/save-finder.md). For games kept elsewhere, click "Scan folder…" and pick the folder.
 - **Add manually**: choose a game's program, a game inside an emulator, or only its saves.
 
-See [Add games from this PC](../games/scan.md). The games you add show up in the "Save library".
+See [Add games from this PC](../games/scan.md). The games you add show up on the Games page and in the "Save library".
 
 ![Add game → Scan folders](/screenshots/en/add-game-scan.png)
 

@@ -413,6 +413,8 @@ function game(key: string, name: string, appid: number, platform: string, exe: s
     xboxContainers: false,
     replaced: null,
     store: null,
+    // The platform that installed it (overview.rs `installed_by`): Steam's own games, and the Epic / Xbox samples below.
+    installedBy: extra.store ? "steam" : null,
     autoPull: !!appid,
     // Worked out over the library in `get_overview` (the backend: lastplayed.rs).
     lastPlayed: null,
@@ -517,6 +519,7 @@ const overview: Overview = {
       health: { state: "notLinked" },
       art: { cover: null, wide: null, hero: null, logo: null, icon: null },
       source: { kind: "pc", name: null, detail: null, label: null, logo: null },
+      installedBy: "epic",
     }),
     game("starfield", "Starfield", 0, "", "", ["{ludusavi}"], {
       adapter: null,
@@ -542,6 +545,7 @@ const overview: Overview = {
       health: { state: "notLinked" },
       art: { cover: null, wide: null, hero: null, logo: null, icon: null },
       source: { kind: "xbox", name: null, detail: null, label: null, logo: null },
+      installedBy: "xbox",
     }),
   ],
 };

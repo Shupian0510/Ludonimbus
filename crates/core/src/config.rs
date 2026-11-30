@@ -356,6 +356,12 @@ pub struct GameEntry {
     /// not suggested again.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub declined: Vec<String>,
+    /// The game platform that installed it on this device (one of
+    /// [`crate::stores::PLATFORMS`] but Steam, whose games say so by
+    /// [`GameEntry::store`]), when it was added from that platform's list or
+    /// a scan learned it later. The Games page sorts games by it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub installed_by: Option<String>,
 }
 
 fn yes() -> bool {

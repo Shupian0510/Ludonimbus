@@ -26,7 +26,7 @@ When the cloud is empty, the guide takes you to a first backup.
 
 Lists the games found on this PC; pick one. Add the rest later under "Games".
 
-With "Back up the saves of Steam games too" below the list turned on, games Steam installed get a history of their own while Steam Cloud keeps syncing, see [Games Steam installed](../steam/steam-cloud.md).
+"Back up the saves of Steam games too" below the list is off by default. Ticked, every game Steam installed is added and gets a history of its own while Steam Cloud keeps syncing, and so are the ones installed later, see [Games Steam installed](../steam/steam-cloud.md); left off, you pick them later under "Add game".
 
 ![First-run guide: pick a game](/screenshots/en/guide-pick.png)
 

@@ -12,7 +12,7 @@ Save locations for regular PC games come from [Ludusavi](https://github.com/mtke
 
 | Store | Notes |
 |---|---|
-| Epic, GOG | The Games page lists the games they installed, by platform |
+| Epic, GOG | "Add game → Game platforms" lists the games they installed |
 | Xbox app (PC Game Pass) | Can be added to Steam and started through `gamelaunchhelper.exe` in the game folder; see [Add to Steam](../steam/add-to-steam.md#xbox) |
 | Steam store games | Games installed in Steam that Steam Cloud already syncs are listed apart; you normally don't need to add them |
 
