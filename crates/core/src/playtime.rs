@@ -210,7 +210,11 @@ impl DeviceLog {
     /// Bring the counts just read into the log. Only the counts of the most
     /// telling source stay ([`playclock::rank`]): an emulator's covers what
     /// a shortcut's counts. A count that can't be read now stays as it was
-    /// last read. Returns whether anything changed.
+    /// last read, and so does one that reads lower than before: counts only
+    /// grow, so the platform lost time it had counted (Steam zeroed a
+    /// shortcut's count, an emulator's data was reset), and what it had
+    /// counted until then stays known ([`steam_gap`] offers to put Steam's
+    /// back). Returns whether anything changed.
     fn take(&mut self, readings: Vec<Reading>, now: DateTime<Utc>) -> bool {
         let Some(top) = readings.iter().map(|r| playclock::rank(&r.source)).chain(self.clocks.iter().map(|c| playclock::rank(&c.source))).max() else {
             return false;
@@ -221,7 +225,7 @@ impl DeviceLog {
         for r in readings.into_iter().filter(|r| playclock::rank(&r.source) == top) {
             match self.clocks.iter_mut().find(|c| c.same(&r.source, &r.account, &r.title)) {
                 Some(c) => {
-                    if c.secs != r.secs {
+                    if r.secs > c.secs {
                         (c.secs, c.at) = (r.secs, now);
                         changed = true;
                     }
@@ -427,6 +431,65 @@ pub fn record(cfg: &AppConfig, game: &GameEntry, start: DateTime<Utc>, end: Date
 }
 
 // ---------------------------------------------------------------------------
+// Steam's count of a shortcut
+
+/// A shortfall smaller than this many minutes is Steam not having written
+/// its file yet (it does so every quarter of an hour and when a game exits),
+/// not lost time.
+pub const STEAM_GAP_MINUTES: u64 = 30;
+
+/// Steam shows clearly less time for a game's shortcut on this PC than it
+/// had counted: it zeroed or lost the count (seen 2026-11-30, cause unknown).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(rename = "SteamPlaytimeGap")]
+pub struct SteamGap {
+    /// Minutes in Steam's file now.
+    pub steam_minutes: u64,
+    /// Minutes Steam had counted as far as Ludonimbus knows: the most it
+    /// was seen to show, and the sessions started from Steam since.
+    pub expected_minutes: u64,
+}
+
+/// What this PC's log knows Steam counted for the shortcut `appid` of
+/// `account`, in seconds (see [`Group::secs`]).
+fn steam_counted(log: &DeviceLog, account: &str, appid: u32) -> u64 {
+    let installs = [Install { device: log.device.clone(), log: log.clone() }];
+    let (groups, _) = group(&installs);
+    groups.get(&(STEAM.to_string(), account.to_string(), appid.to_string())).map(|g| g.secs()).unwrap_or(0)
+}
+
+/// Whether Steam shows clearly less time for the game's shortcut than it
+/// had counted ([`STEAM_GAP_MINUTES`] or more). `None` for a game that isn't
+/// in Steam, without a log here, or when Steam's file can't be read.
+pub fn steam_gap(cfg: &AppConfig, game: &GameEntry) -> Option<SteamGap> {
+    let link = game.steam.as_ref()?;
+    let root = crate::steam::root(cfg)?;
+    let text = std::fs::read_to_string(crate::steam::localconfig_path(&root, &link.account)).ok()?;
+    // No block of its own: Steam has no count of it (any more).
+    let steam_minutes = playclock::steam_shortcut_minutes(&text, link.appid).unwrap_or(0);
+    let expected_minutes = steam_counted(&load_local(&game.key)?, &link.account, link.appid) / 60;
+    (expected_minutes >= steam_minutes + STEAM_GAP_MINUTES).then_some(SteamGap { steam_minutes, expected_minutes })
+}
+
+/// Put Steam's count of the game's shortcut back to what it had counted
+/// ([`steam_gap`]): only that value of Steam's file changes, with a copy
+/// kept first ([`crate::steam::set_shortcut_playtime`]). Needs Steam closed;
+/// fails with nothing changed when Steam shows no less. Returns the minutes
+/// Steam shows now.
+pub fn restore_steam(cfg: &AppConfig, game: &GameEntry) -> Result<u64> {
+    let link = game.steam.as_ref().ok_or_else(|| anyhow::anyhow!(crate::tr!("这个游戏没有加入 Steam", "This game isn't in Steam")))?;
+    let root = crate::steam::root(cfg).ok_or_else(|| anyhow::anyhow!(crate::tr!("没有找到 Steam", "Steam not found")))?;
+    // Read with Steam closed: what it wrote when it exited counts.
+    crate::steam::ensure_closed_for_playtime(&root)?;
+    let gap = steam_gap(cfg, game)
+        .ok_or_else(|| anyhow::anyhow!(crate::tr!("Steam 里的游戏时间没有少，不用恢复", "Steam's playtime isn't short; nothing to restore")))?;
+    crate::steam::set_shortcut_playtime(&root, &link.account, link.appid, gap.expected_minutes)?;
+    refresh(cfg, game, &mut playclock::Cache::default())?;
+    Ok(gap.expected_minutes)
+}
+
+// ---------------------------------------------------------------------------
 // Totals
 
 /// One install's log, and the device it is on.
@@ -457,10 +520,22 @@ impl Group<'_> {
     }
 }
 
+/// A clock's identity over installs: its source, the account it is kept for
+/// (`@<device>` for a device's own), and the game on that platform.
+type ClockId = (String, String, String);
+
 /// The total of a game from the logs of all its installs (each install
 /// once), grouped by where the time comes from and by device.
 fn summarize(installs: &[Install], own_id: &str) -> Summary {
-    let mut groups: BTreeMap<(String, String, String), Group> = BTreeMap::new();
+    let (groups, tracked) = group(installs);
+    summarize_groups(installs, own_id, groups, tracked)
+}
+
+/// What [`summarize`] adds up: each clock with its reports and the sessions
+/// it counts too, and the sessions no clock counts (with their device).
+#[allow(clippy::type_complexity)]
+fn group(installs: &[Install]) -> (BTreeMap<ClockId, Group<'_>>, Vec<(&str, &Session)>) {
+    let mut groups: BTreeMap<ClockId, Group> = BTreeMap::new();
     let mut tracked: Vec<(&str, &Session)> = Vec::new();
     for i in installs {
         let mut clocks = i.log.clocks.clone();
@@ -479,7 +554,7 @@ fn summarize(installs: &[Install], own_id: &str) -> Summary {
                 });
             }
         }
-        let ids: Vec<(String, String, String)> = clocks
+        let ids: Vec<ClockId> = clocks
             .iter()
             .map(|c| {
                 let scope = if c.account.is_empty() { format!("@{}", i.device) } else { c.account.clone() };
@@ -500,7 +575,11 @@ fn summarize(installs: &[Install], own_id: &str) -> Summary {
             }
         }
     }
+    (groups, tracked)
+}
 
+/// The total from what [`group`] put together.
+fn summarize_groups(installs: &[Install], own_id: &str, groups: BTreeMap<ClockId, Group<'_>>, tracked: Vec<(&str, &Session)>) -> Summary {
     let counted: Vec<(&Group, u64)> = groups.values().map(|g| (g, g.secs())).collect();
     let tracked_secs: u64 = tracked.iter().map(|(_, s)| s.secs).sum();
 

@@ -296,6 +296,8 @@ fn main() {
             commands::steam::steam_shortcuts,
             commands::steam::steam_set_enabled,
             commands::steam::steam_repair,
+            commands::steam::steam_playtime_gap,
+            commands::steam::steam_playtime_restore,
             commands::steam::steam_find_roots,
             commands::steam::steam_set_root,
             commands::steam::steam_cloud_apps,

@@ -7,7 +7,7 @@ use anyhow::{anyhow, bail, Result};
 use ludonimbus_core::config;
 use ludonimbus_core::localapi::plugin;
 use ludonimbus_core::sync::Ctx;
-use ludonimbus_core::{games, steam, steamcloud, util};
+use ludonimbus_core::{games, playtime, process, steam, steamcloud, util};
 use serde::Serialize;
 use std::path::Path;
 use ts_rs::TS;
@@ -89,6 +89,34 @@ pub async fn steam_set_enabled(key: String, enabled: bool, close_steam: bool) ->
 #[tauri::command]
 pub async fn steam_repair(key: String, close_steam: bool) -> CmdResult<()> {
     blocking(move || with_steam_closed(close_steam, || games::steam_repair(&key))).await
+}
+
+/// Steam shows clearly less time for the game's shortcut than it had
+/// counted (it zeroed or lost the count): what it shows and what it had.
+#[tauri::command]
+pub async fn steam_playtime_gap(key: String) -> CmdResult<Option<playtime::SteamGap>> {
+    blocking(move || {
+        let cfg = config::load()?;
+        Ok(cfg.game(&key).and_then(|g| playtime::steam_gap(&cfg, g)))
+    })
+    .await
+}
+
+/// Put Steam's count of the game's shortcut back ([`playtime::restore_steam`]);
+/// Steam is closed and opened again when `close_steam`. Not while the game
+/// runs: Steam would count the rest of the session on top. Returns the
+/// minutes Steam shows now.
+#[tauri::command]
+pub async fn steam_playtime_restore(key: String, close_steam: bool) -> CmdResult<u64> {
+    blocking(move || {
+        let cfg = config::load()?;
+        let g = cfg.game(&key).cloned().ok_or_else(|| anyhow!(ludonimbus_core::tr!("找不到这个游戏", "Game not found")))?;
+        if watcher::runner_active(&g.key) || process::is_running(&watcher::watch_names(&g)) {
+            bail!(ludonimbus_core::tr!("游戏正在运行，退出游戏后再恢复", "The game is running. Quit it first"));
+        }
+        with_steam_closed(close_steam, || playtime::restore_steam(&cfg, &g))
+    })
+    .await
 }
 
 /// Steam install folders found on this PC.

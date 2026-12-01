@@ -107,6 +107,8 @@ const L = (zh: string, en: string) => (mockLang === "en" ? en : zh);
 
 // ?scene=… (docs screenshots) adjusts the sample data to the screen shown.
 const mockScene = new URLSearchParams(location.search).get("scene") ?? "";
+/** Steam's playtime of the sample shortcut was put back (`steam_playtime_restore`). */
+let mockPlaytimeRestored = false;
 // The library's own samples: versions of one game played on different stores, a Steam game set to 「不备份」.
 const libraryExtras = !mockScene || mockScene.startsWith("library") || ["game-not-backed-up", "game-current-version"].includes(mockScene);
 const noCloudScene = ["settings-cloud", "settings-cloud-quark", "guide-welcome", "guide-cloud"].includes(mockScene);
@@ -2565,6 +2567,12 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       return delay(3000000001, 800);
     case "steam_remove_game":
       return delay(undefined, 500);
+    // Steam zeroed Ocarina of Time's playtime (the scene that shows the offer to put it back).
+    case "steam_playtime_gap":
+      return delay(mockScene === "game-steam-playtime" && key === "zelda-oot-longshot" && !mockPlaytimeRestored ? { steamMinutes: 54, expectedMinutes: 1379 } : null);
+    case "steam_playtime_restore":
+      mockPlaytimeRestored = true;
+      return delay(1379, 900);
     case "set_game_exe": {
       const g = overview.games.find((x) => x.key === key);
       if (g) Object.assign(g, { exe: args.path as string, exeExists: true, playable: true });

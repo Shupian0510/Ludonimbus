@@ -477,6 +477,8 @@
 6. 时之笛 Longshot（Steam 快捷方式）：显示 Steam 的约 21.6 小时；不经 Steam 启动玩的一段加在上面，写「Ludonimbus 记的」。
 7. Denshattack!（Xbox 版和 Steam 版在一张卡上）：卡片一个总数（Steam 的小时数 + Xbox 版 Ludonimbus 记的时间），两个版本的游戏页一样，没有翻倍。Xbox 应用自己记的时间读不到（要微软账号登录，还没做）。
 8. 只在云端的游戏页：按来源的时长条和「?」里的说明对得上。
+9. Steam 插件：从没在 Steam 里玩过的快捷方式（例如怪物猎人 XX）的 Steam 游戏页，「游戏时间」显示 Ludonimbus 的总时间；时之笛的游戏页显示总时间（比 Steam 自己的数大时）。开着游戏页玩一局再退出，数字不会退回 Steam 自己的。
+10. 恢复 Steam 的游戏时间（自动测试：`steam_playtime_restore.rs`）：关掉 Steam，先备份 `userdata\<账号>\config\localconfig.vdf`，把时之笛那一块（`"-215420822"`）的 `"Playtime"` 改成一个小数（比如 `"54"`），再打开 Steam。Ludonimbus 游戏页出现「Steam 里的游戏时间少了 …」，总时长不变；点「恢复」→ 确认关闭 Steam → Steam 重新打开后游戏页的时间回来了，提示消失；`%APPDATA%\Ludonimbus\steam-backups\` 里多一份 `localconfig-<账号>-….vdf`。游戏运行时「恢复」是灰的。
 
 ## 做完以后
 
