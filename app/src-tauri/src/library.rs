@@ -722,7 +722,14 @@ pub async fn pick_image() -> CmdResult<Option<String>> {
 /// Add one game to Steam (Steam is closed and reopened when `close_steam`).
 #[tauri::command]
 pub async fn steam_add_game(key: String, account: String, close_steam: bool) -> CmdResult<u32> {
-    blocking(move || with_steam_closed(close_steam, || games::add_to_steam(&key, &account))).await
+    blocking(move || {
+        // Through the Steam plugin while Steam runs: nothing to close.
+        if steam::can_add_live(&account) {
+            return games::add_to_steam(&key, &account);
+        }
+        with_steam_closed(close_steam, || games::add_to_steam(&key, &account))
+    })
+    .await
 }
 
 #[derive(Serialize, TS)]
@@ -749,9 +756,13 @@ pub async fn steam_add_games(keys: Vec<String>, account: String, auto_art: bool,
                 }
             }
         }
-        with_steam_closed(close_steam, || {
-            Ok(keys.iter().map(|k| BatchResult { key: k.clone(), error: games::add_to_steam(k, &account).err().map(|e| format!("{e:#}")) }).collect())
-        })
+        let add_all =
+            || Ok(keys.iter().map(|k| BatchResult { key: k.clone(), error: games::add_to_steam(k, &account).err().map(|e| format!("{e:#}")) }).collect());
+        // Through the Steam plugin while Steam runs: nothing to close.
+        if steam::can_add_live(&account) {
+            return add_all();
+        }
+        with_steam_closed(close_steam, add_all)
     })
     .await
 }

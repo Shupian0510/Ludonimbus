@@ -858,14 +858,17 @@ pub fn add_to_steam(key: &str, account: &str) -> Result<u32> {
     } else {
         (exe_s.clone(), steam::wrapper_options(&runner, key, &g.args))
     };
-    let appid = steam::add_shortcut(
-        &root,
-        account,
-        &steam::NewShortcut { name: g.name.clone(), exe: sc_exe, start_dir: work_dir.clone(), launch_options: sc_options, icon: exe_s.clone() },
-    )?;
+    let sc = steam::NewShortcut { name: g.name.clone(), exe: sc_exe, start_dir: work_dir.clone(), launch_options: sc_options, icon: exe_s.clone() };
+    // While Steam runs (Game Mode, mostly), the Steam plugin adds it: Steam
+    // stays open. Else Steam is closed and its file is written.
+    let live = steam::can_add_live(account);
+    let appid = if live { steam::add_shortcut_live(&root, account, &sc)? } else { steam::add_shortcut(&root, account, &sc)? };
     for (kind, file) in localart::all(key) {
         let dest = steam::write_art(&root, account, appid, &kind, &file)?;
-        if kind == "icon" {
+        if live {
+            // Shown now; the files are there for Steam's next start anyway.
+            crate::steamart::show_live(account, appid, &kind, &dest);
+        } else if kind == "icon" {
             steam::set_shortcut_icon(&root, account, appid, &dest)?;
         }
         crate::steamart::created(account, appid, &kind, &dest, Some(&exe_s))?;

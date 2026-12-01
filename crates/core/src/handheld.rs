@@ -340,18 +340,19 @@ pub fn add_to_steam(root: &std::path::Path, account: &str, app: &std::path::Path
     if let Some(old) = steam_shortcut(root, account) {
         crate::steam::remove_shortcut(root, account, old.appid)?;
     }
+    crate::steam::add_shortcut(root, account, &own_shortcut(app))
+}
+
+/// The shortcut to Ludonimbus's handheld screen, started by `app`.
+pub fn own_shortcut(app: &std::path::Path) -> crate::steam::NewShortcut {
     let exe = app.to_string_lossy().into_owned();
-    crate::steam::add_shortcut(
-        root,
-        account,
-        &crate::steam::NewShortcut {
-            name: "Ludonimbus".into(),
-            exe: exe.clone(),
-            start_dir: app.parent().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default(),
-            launch_options: HANDHELD_ARG.into(),
-            icon: exe,
-        },
-    )
+    crate::steam::NewShortcut {
+        name: "Ludonimbus".into(),
+        exe: exe.clone(),
+        start_dir: app.parent().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default(),
+        launch_options: HANDHELD_ARG.into(),
+        icon: exe,
+    }
 }
 
 #[cfg(test)]

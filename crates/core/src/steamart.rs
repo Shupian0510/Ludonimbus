@@ -688,6 +688,41 @@ pub fn own_shortcut_art(root: &Path, account: &str, appid: u32, dir: &Path, icon
     Ok(())
 }
 
+/// An image just written for a shortcut Steam has open: the Steam plugin
+/// shows it now (the icon is set through it too). Best effort: the file is
+/// in the grid folder for Steam's next start either way.
+pub fn show_live(account: &str, appid: u32, kind: &str, file: &Path) {
+    use crate::localapi::plugin::{ask_art, Want};
+    let done = if kind == "icon" {
+        ask_art(account, appid, Want::ShortcutIcon(file.to_string_lossy().into_owned()))
+    } else if let Some(asset) = asset_type(kind) {
+        ask_art(account, appid, Want::Artwork { asset, image: file.to_path_buf() })
+    } else {
+        return;
+    };
+    if let Err(e) = done {
+        log(format!("{account}/{appid}: the Steam plugin didn't show the {kind}: {e:#}"));
+    }
+}
+
+/// [`own_shortcut_art`] while Steam runs: the files into the grid folder,
+/// shown and the icon set through the Steam plugin.
+pub fn own_shortcut_art_live(root: &Path, account: &str, appid: u32, dir: &Path) -> Result<()> {
+    own_shortcut_art(root, account, appid, dir, false)?;
+    for (kind, _) in OWN_ART {
+        if let Some(f) = steam::art_file(root, account, appid, kind) {
+            show_live(account, appid, kind, &f);
+        }
+    }
+    let src = dir.join("icon.png");
+    if src.is_file() {
+        let dest = steam::art_path(root, account, appid, "icon", &src).ok_or_else(|| anyhow!("no icon path"))?;
+        util::copy_now(&src, &dest)?;
+        show_live(account, appid, "icon", &dest);
+    }
+    Ok(())
+}
+
 /// Ludonimbus's shortcut has none of its images yet (added by an older
 /// version): its cover is missing.
 pub fn own_art_missing(root: &Path, account: &str, appid: u32) -> bool {

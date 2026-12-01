@@ -266,6 +266,19 @@ pub async fn steam_add_ludonimbus(app: AppHandle, account: String, close_steam: 
     let art = own_art_dir(&app);
     blocking(move || {
         let app = std::env::current_exe()?;
+        // Steam runs and has no shortcut to Ludonimbus yet: the Steam plugin
+        // adds it, Steam stays open (Game Mode).
+        let cfg = config::load()?;
+        if let Some(root) = steam::root(&cfg).filter(|r| steam::can_add_live(&account) && handheld::steam_shortcut(r, &account).is_none()) {
+            let sc = handheld::own_shortcut(&app);
+            let appid = steam::add_shortcut_live(&root, &account, &sc)?;
+            if let Some(dir) = &art {
+                if let Err(e) = steamart::own_shortcut_art_live(&root, &account, appid, dir) {
+                    ludonimbus_core::logger::log("app", format!("Ludonimbus's Steam images were not written: {e:#}"));
+                }
+            }
+            return Ok(appid);
+        }
         with_steam_closed(close_steam, || {
             let cfg = config::load()?;
             let root = steam::root(&cfg).ok_or_else(|| anyhow!(ludonimbus_core::tr!("没有找到 Steam", "Steam not found")))?;

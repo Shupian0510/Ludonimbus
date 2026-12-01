@@ -43,13 +43,18 @@ interface Details {
 interface Ask {
 	id: number;
 	appid: number;
-	kind: 'read' | 'cloud' | 'launchOptions' | 'artwork' | 'clearArtwork' | 'shortcutIcon';
+	kind: 'read' | 'cloud' | 'launchOptions' | 'artwork' | 'clearArtwork' | 'shortcutIcon' | 'addShortcut';
 	on?: boolean;
 	value?: string;
 	/** Steam's ELibraryAssetType: 0 capsule, 1 hero, 2 logo, 3 header. */
 	asset?: number;
 	/** The icon file of a shortcut. */
 	path?: string;
+	/** A new shortcut (API 9). */
+	name?: string;
+	exe?: string;
+	startDir?: string;
+	launchOptions?: string;
 }
 
 const ART_KINDS = ['artwork', 'clearArtwork', 'shortcutIcon'];
@@ -75,6 +80,7 @@ export function capabilities(): string[] {
 		if (typeof a.SetAppLaunchOptions === 'function') out.push('launchOptions');
 		if (typeof a.SetCustomArtworkForApp === 'function' && typeof a.ClearCustomArtworkForApp === 'function') out.push('artwork');
 		if (typeof a.SetShortcutIcon === 'function') out.push('shortcutIcon');
+		if (typeof a.AddShortcut === 'function') out.push('addShortcut');
 	}
 	if (canCollections()) out.push('collections');
 	return out;
@@ -327,9 +333,39 @@ export class SteamHands {
 		await backend.plugin_done(String(ask.id), query({ session: this.session, ok, error: error || undefined }));
 	}
 
+	/**
+	 * A new shortcut (API 9): Steam gives it its appid, which is the answer.
+	 * What `AddShortcut` takes from its arguments differs between Steam
+	 * versions, so each part is set again afterwards.
+	 */
+	private async handleAdd(ask: Ask): Promise<void> {
+		let ok = false;
+		let error = '';
+		let appid = 0;
+		try {
+			const apps = steamApps();
+			const name = ask.name ?? '';
+			const exe = ask.exe ?? '';
+			const dir = ask.startDir ?? '';
+			const options = ask.launchOptions ?? '';
+			appid = Number(await within(Promise.resolve(apps.AddShortcut(name, exe, dir, options)), 8000, 'AddShortcut'));
+			if (!appid) throw new Error('Steam gave the shortcut no appid');
+			const quoted = (p: string) => (p === '' || p.startsWith('"') ? p : `"${p}"`);
+			apps.SetShortcutName?.(appid, name);
+			apps.SetShortcutExe?.(appid, quoted(exe));
+			apps.SetShortcutStartDir?.(appid, quoted(dir));
+			apps.SetAppLaunchOptions?.(appid, options);
+			ok = true;
+		} catch (e) {
+			error = String(e instanceof Error ? e.message : e).slice(0, 300);
+		}
+		await backend.plugin_done(String(ask.id), query({ session: this.session, ok, error: error || undefined, appid: appid || undefined }));
+	}
+
 	/** Do what the app asks: read first, change only what differs, read again. */
 	private async handle(ask: Ask): Promise<void> {
 		if (ART_KINDS.includes(ask.kind)) return this.handleArt(ask);
+		if (ask.kind === 'addShortcut') return this.handleAdd(ask);
 		const appid = Number(ask.appid);
 		let d = await details(appid);
 		let ok = false;

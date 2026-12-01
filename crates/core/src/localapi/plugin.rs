@@ -76,10 +76,13 @@ pub struct Caps {
     /// (`collectionStore`; API 8, [`crate::steamcollections`]).
     #[serde(default)]
     pub collections: bool,
+    /// Add a non-Steam shortcut while Steam runs (`AddShortcut`; API 9).
+    #[serde(default)]
+    pub add_shortcut: bool,
 }
 
 impl Caps {
-    /// `cloud,launchOptions,artwork,shortcutIcon,collections` as a plugin sends it.
+    /// `cloud,launchOptions,artwork,shortcutIcon,collections,addShortcut` as a plugin sends it.
     pub fn parse(s: &str) -> Caps {
         let has = |w: &str| s.split(',').any(|c| c.trim() == w);
         Caps {
@@ -88,6 +91,7 @@ impl Caps {
             artwork: has("artwork"),
             shortcut_icon: has("shortcutIcon"),
             collections: has("collections"),
+            add_shortcut: has("addShortcut"),
         }
     }
 
@@ -98,6 +102,7 @@ impl Caps {
             artwork: self.artwork || o.artwork,
             shortcut_icon: self.shortcut_icon || o.shortcut_icon,
             collections: self.collections || o.collections,
+            add_shortcut: self.add_shortcut || o.add_shortcut,
         }
     }
 }
@@ -262,6 +267,9 @@ pub enum Want {
     ClearArtwork { asset: u32 },
     /// Point a shortcut's icon at an image (`""`: Steam's default; API 7).
     ShortcutIcon(String),
+    /// Add a non-Steam shortcut (the request's appid is 0): the answer
+    /// carries the appid Steam gave it (API 9).
+    AddShortcut { name: String, exe: String, start_dir: String, launch_options: String },
 }
 
 struct Ask {
@@ -289,6 +297,8 @@ struct Answer {
     ok: bool,
     error: Option<String>,
     report: Option<AppReport>,
+    /// The appid of a shortcut it added.
+    appid: Option<u32>,
 }
 
 struct Live {
@@ -431,6 +441,13 @@ pub(crate) fn poll(hello: Hello, cfg: Option<&AppConfig>) -> Value {
                     v["kind"] = json!("shortcutIcon");
                     v["path"] = json!(path);
                 }
+                Want::AddShortcut { name, exe, start_dir, launch_options } => {
+                    v["kind"] = json!("addShortcut");
+                    v["name"] = json!(name);
+                    v["exe"] = json!(exe);
+                    v["startDir"] = json!(start_dir);
+                    v["launchOptions"] = json!(launch_options);
+                }
             }
             v
         })
@@ -458,7 +475,7 @@ pub(crate) fn poll(hello: Hello, cfg: Option<&AppConfig>) -> Value {
 fn takes_for(plugin: Option<&str>, a: &Ask) -> bool {
     match plugin {
         Some(acc) => acc == a.account,
-        None => !matches!(a.want, Want::Artwork { .. } | Want::ClearArtwork { .. } | Want::ShortcutIcon(_)),
+        None => !matches!(a.want, Want::Artwork { .. } | Want::ClearArtwork { .. } | Want::ShortcutIcon(_) | Want::AddShortcut { .. }),
     }
 }
 
@@ -470,6 +487,7 @@ fn can(caps: Caps, want: &Want) -> bool {
         Want::LaunchOptions(_) => caps.launch_options,
         Want::Artwork { .. } | Want::ClearArtwork { .. } => caps.artwork,
         Want::ShortcutIcon(_) => caps.shortcut_icon,
+        Want::AddShortcut { .. } => caps.add_shortcut,
     }
 }
 
@@ -504,7 +522,7 @@ pub(crate) fn report(account: &str, appid: u32, report: AppReport) {
 
 /// A plugin answers request `id`, with what Steam says about the game
 /// afterwards. Unknown ids (timed out) are ignored.
-pub(crate) fn done(id: u64, ok: bool, error: Option<String>, with: Option<AppReport>) {
+pub(crate) fn done(id: u64, ok: bool, error: Option<String>, with: Option<AppReport>, added: Option<u32>) {
     let s = shared();
     let Some(Taken { account, appid, .. }) = lock(&s.hub).taken.get(&id).cloned() else { return };
     if let Some(r) = &with {
@@ -514,7 +532,7 @@ pub(crate) fn done(id: u64, ok: bool, error: Option<String>, with: Option<AppRep
     if hub.taken.remove(&id).is_none() {
         return;
     }
-    hub.answers.insert(id, Answer { ok, error, report: with });
+    hub.answers.insert(id, Answer { ok, error, report: with, appid: added });
     drop(hub);
     s.changed.notify_all();
 }
@@ -559,9 +577,29 @@ pub fn ask_art(account: &str, appid: u32, want: Want) -> Result<()> {
     exchange(account, appid, want, ART_ANSWER_WAIT).map(|_| ())
 }
 
+/// A plugin signed in to `account` can add shortcuts while Steam runs.
+pub fn can_add_shortcut(account: &str) -> bool {
+    connected_caps(account).is_some_and(|c| c.add_shortcut)
+}
+
+/// Add a non-Steam shortcut to `account` through a plugin, while Steam
+/// runs: the appid Steam gave it.
+pub fn add_shortcut(account: &str, name: &str, exe: &str, start_dir: &str, launch_options: &str) -> Result<u32> {
+    let want = Want::AddShortcut { name: name.into(), exe: exe.into(), start_dir: start_dir.into(), launch_options: launch_options.into() };
+    exchange_answer(account, 0, want, ANSWER_WAIT)?
+        .appid
+        .filter(|a| *a != 0)
+        .ok_or_else(|| anyhow!(crate::tr!("Steam 插件没有说新快捷方式的编号", "The Steam plugin didn't say the new shortcut's number")))
+}
+
 /// Queue `want` for a plugin and wait for its answer, with what Steam says
 /// about the game afterwards when the plugin sent that.
 fn exchange(account: &str, appid: u32, want: Want, answer_wait: Duration) -> Result<Option<AppReport>> {
+    exchange_answer(account, appid, want, answer_wait).map(|a| a.report)
+}
+
+/// Queue `want` and wait for the plugin's whole answer.
+fn exchange_answer(account: &str, appid: u32, want: Want, answer_wait: Duration) -> Result<Answer> {
     let s = shared();
     let mut hub = lock(&s.hub);
     hub.next += 1;
@@ -577,7 +615,7 @@ fn exchange(account: &str, appid: u32, want: Want, answer_wait: Duration) -> Res
                     a.error.unwrap_or_else(|| crate::tr!("没有说明原因", "no reason given"))
                 ));
             }
-            return Ok(a.report);
+            return Ok(a);
         }
         let now = Instant::now();
         let late = match hub.taken.get(&id) {
@@ -731,8 +769,13 @@ mod tests {
         assert_eq!(Caps::parse(""), Caps::default());
         assert_eq!(
             Caps::parse("cloud,launchOptions,artwork,shortcutIcon"),
-            Caps { cloud: true, launch_options: true, artwork: true, shortcut_icon: true, collections: false }
+            Caps { cloud: true, launch_options: true, artwork: true, shortcut_icon: true, collections: false, add_shortcut: false }
         );
+        assert!(Caps::parse("cloud,addShortcut").add_shortcut && !Caps::parse("cloud,shortcutIcon").add_shortcut);
+        assert!(!can(
+            Caps::parse("cloud,shortcutIcon"),
+            &Want::AddShortcut { name: String::new(), exe: String::new(), start_dir: String::new(), launch_options: String::new() }
+        ));
         // What an older version wrote down still reads.
         let old: Caps = serde_json::from_str(r#"{"cloud":true,"launchOptions":false}"#).unwrap();
         assert_eq!(old, Caps { cloud: true, ..Caps::default() });
