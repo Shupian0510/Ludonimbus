@@ -1,26 +1,46 @@
 # Switch console (preview)
 
-A Switch running Atmosphère can sync its saves through Ludonimbus on your PC. The saves on the console and the same game in Ryujinx or Eden are one progress: play on the console, continue in the emulator, and the other way round.
+A Switch running Atmosphère can sync its saves through Ludonimbus on your PC. The saves on the console and the same game in Ryujinx or Eden are one progress: play on the console, continue in the emulator, and the other way round. While the PC is off, the Switch can back up straight to the cloud too.
 
-It is a **preview**: the client on the Switch, [Ludonimbus-NX](https://github.com/Shupian0510/Ludonimbus-NX), is still in development. See its repository for how to install it and where it stands.
+The client on the Switch is [Ludonimbus-NX](https://github.com/Shupian0510/Ludonimbus-NX) (preview). It looks and works like the Switch's own menus, in English, or in Chinese when the console's language is Simplified Chinese. Use it on emuMMC, and back your saves up with a tool such as JKSV before the first time.
 
 ## How it works
 
-- The Switch talks to your PC over the **local network** only. The cloud, the history of saves and conflicts are handled by Ludonimbus on the PC, so Ludonimbus has to be running on the PC while the Switch syncs.
-- In Ludonimbus the Switch is one more device, named "Switch"; its saves are on the same card as that game in the emulator.
-- The client reads and writes the saves the system holds; it doesn't need `prod.keys`.
+- The Switch normally talks to your PC over the **local network**. The cloud, the history of saves and conflicts are handled by Ludonimbus on the PC.
+- In Ludonimbus the Switch is one more device; its saves are on the same card as that game in the emulator. Users with the same name share saves across your Switches.
+- The client reads and writes the saves the system holds; it doesn't need `prod.keys`. When a game has no save of that user on this Switch yet, taking a save makes one; a save too small for what's written is made bigger.
 
 ## Turning it on, on the PC
 
-1. In Settings → "Switch", turn on "Allow Switch connections". It is off by default.
+1. In Settings → Big screen & Switch, turn on "Allow Switch connections". It is off by default.
 2. The first time Windows asks whether Ludonimbus may access the network, choose Private networks.
-3. Click "Pair a new Switch". The PC shows a pairing code: enter it on the Switch. The code is good for 5 minutes and stops working after 5 wrong tries.
-4. While pairing, compare the certificate fingerprint the PC shows with the one on the Switch. After that the Switch only accepts this PC.
+3. Open Ludonimbus on the Switch, pick this PC from the list (or enter its address) and compare the certificate fingerprint.
+4. Click "Pair a new Switch" on the PC and type the pairing code on the Switch. The code is good for 5 minutes and stops working after 5 wrong tries. After that the Switch only accepts this PC.
 
-Settings → "Switch" lists the paired consoles and when each last connected; any of them can be removed.
+Settings → Big screen & Switch lists the paired consoles: rename one, choose which users sync and whether they share saves with users of the same name on your other Switches, or remove it.
+
+![Settings → Switch](/screenshots/en/settings-switch.png)
+
+## On the Switch
+
+There's a tab per user that syncs, and each game shows its icon and status: Backed up, New saves on this Switch, Newer (another Switch or a version on the PC), Both changed, Not backed up. Y backs up everything, X refreshes, A opens a game:
+
+- **Back up** puts its saves in the cloud and never overwrites: if another Switch saved meanwhile, both are kept.
+- **Take a save…** lists what can be taken, grouped by where it comes from: this Switch, kept saves, your other Switches, the versions on the PC (Ryujinx, for example). The saves on this Switch are kept in the cloud first.
+- **Undo the last take** puts back what was there before (while you haven't played since).
+
+## Straight to the cloud (PC off) {#direct}
+
+On the PC, under Settings → Big screen & Switch, turn on "Reach the cloud directly" for this Switch. The next time it connects to the PC it gets what it needs (kept encrypted on the SD card, with a key only this Switch has). From then on, when it can't reach the PC:
+
+- **Back up** puts the saves straight into this Switch's inbox in the cloud, shown as "Backed up (waiting for the PC)". While Ludonimbus runs on the PC, it files them into the history every 5 minutes (or when you click "Take in now"); a Switch back on the network has the PC take them in at once.
+- **Take a save** gets the newest save of each game, which the PC keeps ready for it. Older versions, and saves of the PC's or other platforms' versions, are taken while the PC is on.
+
+Works with WebDAV (Nutstore too), S3 and Google Drive. Google Drive gets a sign-in in the browser for this Switch alone, revoked when you turn direct access off or remove the Switch; a WebDAV password or S3 key can't be revoked by the PC, so change it at the cloud if needed. Quark, Baidu Netdisk and folders on the PC are only reached through the PC: the switch is greyed out and says why.
 
 ## With the other versions
 
-- **Switch emulators**: the same game shares progress between the console, Ryujinx and Eden automatically.
-- **The PC version**: its save format is usually different, so the two are kept apart. Games in the rule list (such as Stardew Valley) can share progress, see [Several versions of one game](../sync/game-versions.md#rule).
+- **Switch emulators**: the same game shares progress between the console, Ryujinx and Eden.
+- **Recompilations**: the recompilations of Monster Hunter Generations Ultimate, Super Smash Bros. Ultimate, Pokémon Legends: Z-A, Metroid Prime 4, The Legend of Zelda: Skyward Sword HD and Hyrule Warriors: Definitive Edition share saves with the Switch, see [Several versions of one game](../sync/game-versions.md).
+- **The PC version**: its save format is usually different, so the two are kept apart. Games in the rule list (such as Stardew Valley) can use each other's saves, converted automatically, see [Several versions of one game](../sync/game-versions.md#rule).
 - A save made by a newer version of the game in an emulator may not be readable by an older version on the console: update the game on the console to the same version first.

@@ -1,5 +1,5 @@
 // A question of the launch wrapper, full screen (`ludonimbus-app --prompt`,
-// docs/plan-phase5.md §1.2): each answer has its controller button (A / B /
+// docs/archive/plan-phase5.md §1.2): each answer has its controller button (A / B /
 // X / Y) and can also be picked with the d-pad. Closing the window answers
 // with the B button. A question about two saves (another version's newer
 // progress, a conflict) shows them as two cards side by side; on the desktop

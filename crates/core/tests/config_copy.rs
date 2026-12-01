@@ -1,6 +1,6 @@
 //! The configuration an older version of Ludonimbus wrote is kept as
 //! `config.v1.json` the first time this version changes it
-//! (docs/plan-v2.md, 12.4).
+//! (docs/archive/plan-v2.md, 12.4).
 
 use ludonimbus_core::config;
 

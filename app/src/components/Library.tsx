@@ -215,7 +215,7 @@ export function needsAttention(g: GameView): boolean {
 
 /**
  * One card in the game library: a game, with the saves of all its versions,
- * on this PC and only in the cloud (docs/plan-phase5.md §5). The versions are
+ * on this PC and only in the cloud (docs/archive/plan-phase5.md §5). The versions are
  * peers; the card shows the current one: the one played last (`current`,
  * from lastplayed.rs in the backend), else one this PC can start, else one on
  * this PC, else one in the cloud.
@@ -519,7 +519,7 @@ function GroupHead({
   );
 }
 
-/** How a game syncs by itself, in a word or two; in full on hover (docs/plan-positioning.md §2). */
+/** How a game syncs by itself, in a word or two; in full on hover (docs/archive/plan-positioning.md §2). */
 export function RuleTag({ game, paused }: { game: GameView; paused: Overview["paused"] }) {
   const rule = syncRuleOf(game, paused);
   const r = syncRuleText(rule);

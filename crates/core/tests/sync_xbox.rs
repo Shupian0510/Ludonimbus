@@ -1,5 +1,5 @@
 //! The Xbox app's version of a game shares a save line with the game's other
-//! PC versions through its save containers (docs/plan-v2.md, sections 4.2
+//! PC versions through its save containers (docs/archive/plan-v2.md, sections 4.2
 //! and 6): its saves are read as the files the other versions keep, and a
 //! version of the line is written back into the containers only when the
 //! user asks, all or nothing. Every device has its own data folder and

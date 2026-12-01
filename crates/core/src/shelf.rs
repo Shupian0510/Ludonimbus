@@ -1,4 +1,4 @@
-//! The collection's shelves (docs/plan-v2.md, section 10.5): how the user
+//! The collection's shelves (docs/archive/plan-v2.md, section 10.5): how the user
 //! sorts the game library. Games marked as favourites (「收藏」), the user's
 //! own collections like Steam's (「收藏夹」: `col:<name>`), the user's own
 //! order of the library (`ord:<key>`, a fractional index: moving one game

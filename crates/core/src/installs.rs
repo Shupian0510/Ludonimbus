@@ -1,6 +1,6 @@
 //! Versions of games installed on this device that aren't in the library:
 //! games Steam installed (left to Steam Cloud until the user adds them,
-//! docs/plan-v2.md section 8) and games the other platforms installed (the
+//! docs/archive/plan-v2.md section 8) and games the other platforms installed (the
 //! Xbox app, Epic, GOG, the EA app…). A game's page offers the ones that are
 //! the same game ([`same_game`]): added, they are versions like any other.
 //! Any of them can be linked to a game by hand.

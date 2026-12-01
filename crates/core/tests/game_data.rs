@@ -1,5 +1,5 @@
 //! Playtime, achievements, screenshots and artwork belong to the game, not
-//! to a key (docs/plan-v2.md, section 3.6): a game whose record has two
+//! to a key (docs/archive/plan-v2.md, section 3.6): a game whose record has two
 //! folders, installs that joined a record made under another key, files a
 //! device on 0.6 wrote, what it all costs, and artwork kept in another of
 //! the game's folders. One test, because the data directory is chosen

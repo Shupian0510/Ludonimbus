@@ -1,4 +1,4 @@
-//! Sharing one save with someone else (docs/plan-v2.md, section 9).
+//! Sharing one save with someone else (docs/archive/plan-v2.md, section 9).
 //!
 //! A `.lnsave` file is a zip: `share.json` (which game, what the save was
 //! made on, its files with their hashes) and the files as `files/<path>`,

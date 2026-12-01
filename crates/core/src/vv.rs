@@ -3,13 +3,13 @@
 //! Every snapshot of a save line carries one. A snapshot made on device `d`
 //! takes the vector of the version its saves were based on and adds one to
 //! `d`'s entry. "Newest" and "forked" then follow from comparing vectors,
-//! never from clocks (docs/plan-v2.md, section 5.1).
+//! never from clocks (docs/archive/plan-v2.md, section 5.1).
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// Start of the name of the pseudo devices that order the snapshots of the
-/// 0.6 layout, which have no vector of their own (docs/plan-v2.md, section
+/// 0.6 layout, which have no vector of their own (docs/archive/plan-v2.md, section
 /// 5.3). There is one per folder of that layout ([`legacy_device`]).
 pub const LEGACY: &str = "legacy";
 
@@ -152,7 +152,7 @@ mod tests {
         assert!(p.contains(&Vv::new()));
     }
 
-    /// The example of docs/plan-v2.md section 1: A plays offline, B plays
+    /// The example of docs/archive/plan-v2.md section 1: A plays offline, B plays
     /// online, both starting from the same version.
     #[test]
     fn offline_play_on_two_devices_is_a_fork() {

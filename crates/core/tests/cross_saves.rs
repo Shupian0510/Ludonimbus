@@ -1,5 +1,5 @@
 //! Stardew Valley across Switch and PC (rules/games/stardew-valley.yaml,
-//! docs/plan-phase5.md §5.6): the Switch uploads its farm through the PC; the
+//! docs/archive/plan-phase5.md §5.6): the Switch uploads its farm through the PC; the
 //! PC's Steam-style version sees the Switch version as the same game, gets
 //! the Switch farm applied into `StardewValley/Saves` (settings left out),
 //! is warned that the farm was saved by a newer game version than its own

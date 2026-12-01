@@ -1,11 +1,11 @@
 //! The Switch client's connection to this PC over the local network
-//! (docs/plan-platforms.md §4.3, S1; protocol in docs/nx-protocol.md).
+//! (docs/archive/plan-platforms.md §4.3, S1; protocol in docs/nx-protocol.md).
 //!
 //! The Switch homebrew (`Ludonimbus-NX`) only reads and writes its saves;
 //! this PC does the rest with the cloud it already uses: version history,
 //! conflicts, the save library. Each paired Switch is one more device.
 //!
-//! Protocol 3 (docs/plan-positioning.md, P4 and S5): the Switch backs up
+//! Protocol 3 (docs/archive/plan-positioning.md, P4 and S5): the Switch backs up
 //! with one press and never has anything written onto it unless its user
 //! picks a save. Each Switch user's saves of a game are a save line of the
 //! game's card, one per player: users of the same nickname on several
@@ -87,7 +87,7 @@ pub struct Paired {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub users: Vec<SwitchUser>,
     /// It reaches the cloud itself while this PC isn't on the network
-    /// (protocol 4, docs/plan-switch-direct.md): the owner turned it on here.
+    /// (protocol 4, docs/archive/plan-switch-direct.md): the owner turned it on here.
     #[serde(default)]
     pub direct: bool,
     /// The titles of the saves it last reported: what [`crate::consoles`]
@@ -100,7 +100,7 @@ pub struct Paired {
 ///
 /// Users with the same nickname on several Switches are one player: their
 /// saves of a game are one save line, so each Switch sees the other's newer
-/// progress (docs/plan-v2.md, section 7: the same version on several
+/// progress (docs/archive/plan-v2.md, section 7: the same version on several
 /// devices). A user the owner separates keeps a line of its own.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1185,7 +1185,7 @@ fn version_for_switch(cfg: &AppConfig, key: &str, id: &str, title: u64, job: &st
 }
 
 /// A version of another platform's line, converted for the Switch by the
-/// game's cross-platform rule (docs/plan-v2.md, section 6, "Switch ↔ PC"):
+/// game's cross-platform rule (docs/archive/plan-v2.md, section 6, "Switch ↔ PC"):
 /// the rule's save files go to the rule's Switch folder; the Switch's other
 /// files (its settings, its device save) are those of the user's version
 /// `base`, the copy the Switch kept before taking this one.

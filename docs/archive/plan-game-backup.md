@@ -4,7 +4,7 @@
 >
 > **进度（2026-11-24）**
 > - **v0.3（按组件备份）**：第 9 节的 5 项你都选了 A（2026-11-23）。**阶段 A 已完成**（8.9）：格式 2（全局块存储、多部分清单）、按规则拆成程序 / 游戏文件 / 设置和 mods / 密钥和固件、版本号、大文件单独切块和本机缓存、恢复时分开选位置并复用本机已有的程序、改写启动参数。阶段 B（官方下载）、C（更新提醒）等你测过阶段 A 再做。第 0 到 7 节描述的是 v0.2，被第 8 节替换的部分以第 8 节为准。
-> - **待你实测**：[testing-game-backup.md](testing-game-backup.md)（已按 v0.3 更新）。
+> - **待你实测**：[testing-game-backup.md](../testing-game-backup.md)（已按 v0.3 更新）。
 > - **v0.4（游戏文件来自云盘里已有的文件）**：你提出游戏文件往往已经在网盘里，可以指定云盘里的源文件夹、通过 Ludonimbus 下载，或用官方客户端上传后交给 Ludonimbus。设计写在第 10 节，取舍按建议写在第 11 节（实现前还可以改）。先做实测 E1（10.9，`./scripts/cloud-sources-e1.ps1`），确认夸克、百度能读哪些目录、能不能网盘内部复制、带不带哈希；阶段 A 的测试先做（测速跳过，见 1.3）。原来的阶段 B（官方下载）并进第 10 节的 B3。
 > - 阶段 A 和第 8 节草案不同的地方：没变化的判断按部分做（一个部分的文件列表、大小、修改时间都没变就直接沿用上一版本的那部分，不重读）；恢复的进度记在本机数据文件夹（`gamebackup-restore\<游戏>.json`），不再放进目标文件夹；已经在目标位置、内容一样的文件不再写（这就是「复用本机已有的程序」）；Ryujinx 的 `updates.json` / `dlc.json` 指向的更新和 DLC 文件还不会备份，只备份这两个列表本身（列表格式没有核对，暂不改写）；Cemu、Dolphin、Ryujinx、shadPS4、RPCS3 的 `gameFiles` / `gameConfig` / `programExclude` / `firmware` 按资料写，没有用真实模拟器核对，测试时请看「计算大小」列出的内容。
 > - **用你本机的游戏核对规则（2026-11-24）**：命令行 `ludonimbus game-backup backup <游戏> --dry-run` 不连云盘、只读文件，列出每个部分有哪些文件。对 5 个游戏跑过后发现：Longshot、fefw recomp、Lantern Engine 的游戏文件不在程序文件夹里，位置写在它们自己的设置文件里；Cemu 的图形包（含几 GB 的 mods）原来算进了程序。改法见 8.4 末尾：规则新增 `userFilesFrom` / `configFrom`（从设置文件读位置）和 `gamePacks`（按说明文件里的游戏 ID 找附加包），恢复并修正路径时把这些设置文件里的旧位置改成新位置（改之前留一份 `<文件名>.ludonimbus-bak`）。按你说的「重编译启动器都现场编译」，三个启动器编译出来的东西不再备份（`build`，同在 8.4 末尾）。
@@ -276,7 +276,7 @@ ludonimbus game-backup check <key> [--version ID]     # 清单引用的块是否
 
 - 单元测试：切块（边界稳定、插入数据后只有附近的块变化）、块对象编解码、清单读写、排除规则。
 - 集成测试 `crates/core/tests/game_backup.rs`，用本地文件夹和内存里的 WebDAV 服务器：备份 → 恢复 → 逐字节比较；改一个文件、加一个文件后再备份，只上传少量新块；中途取消后继续备份和继续恢复；删除旧版本后清理只删独有的块；存档被排除；测速在两种云盘上跑通并删干净。
-- 真实云盘、真实 Steam：测试清单 [testing-game-backup.md](testing-game-backup.md)。
+- 真实云盘、真实 Steam：测试清单 [testing-game-backup.md](../testing-game-backup.md)。
 
 ---
 
@@ -497,7 +497,7 @@ gamebackup/cleanup.json                          正在清理（全局锁）
 
 ### 10.12 1.0 的实现（格式 3）
 
-1.0 做了 B1 的一部分，写法比 10.4 简单（[`format.rs`](../crates/core/src/gamebackup/format.rs)）：
+1.0 做了 B1 的一部分，写法比 10.4 简单（[`format.rs`](../../crates/core/src/gamebackup/format.rs)）：
 
 - 文件条目多一个可选字段 `x`（`External`）：`cloud` 是它在云盘里的位置（从「整个网盘」的顶层算），没有 `cloud` 就是只记校验值；`attachment` 是用户附的小文件（最多 4 MB），**按数据块存**（`chunks/<BLAKE3>`），清理时和数据块一起按「有没有版本在用」处理。
 - 有 `x` 的文件不占切块流（`stream_size` 为 0）。有这种文件的版本写成**格式 3**，没有的照旧写格式 2：只认格式 2 的版本拒绝格式 3 的版本，而不是恢复错。

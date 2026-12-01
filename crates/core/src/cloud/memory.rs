@@ -1,5 +1,5 @@
 //! A store kept in memory that counts its requests. For tests: how many
-//! requests an operation costs is part of the design (docs/plan-v2.md,
+//! requests an operation costs is part of the design (docs/archive/plan-v2.md,
 //! section 5.6), and a cloud that answers in seconds makes every extra one
 //! felt.
 

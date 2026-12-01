@@ -1,6 +1,6 @@
 //! What a sync must never leave in the cloud or take from it: a version
 //! whose pack is gone, after an upload that waited while another device
-//! cleaned up (docs/plan-v2.md, section 3.4); the versions other devices
+//! cleaned up (docs/archive/plan-v2.md, section 3.4); the versions other devices
 //! build on, after a listing of the devices that failed (section 5.4). One
 //! test, because the data directory is chosen through an environment
 //! variable.

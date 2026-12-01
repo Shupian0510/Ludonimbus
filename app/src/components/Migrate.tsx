@@ -1,4 +1,4 @@
-// The save migration screen (docs/plan-migration.md): moving saves between
+// The save migration screen (docs/archive/plan-migration.md): moving saves between
 // versions of one game — another store's, the Xbox app's, another
 // platform's. The one screen wherever saves move between versions: taking
 // another version's progress here (the game page's cards, the Saves tab)

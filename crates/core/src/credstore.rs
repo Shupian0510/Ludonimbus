@@ -2,7 +2,7 @@
 //! Manager, the macOS keychain, or on Linux the Secret Service (KWallet,
 //! GNOME Keyring) when there is one. Steam Deck Game Mode and other
 //! sessions without a Secret Service get a file only this user can read
-//! (`credentials.json`, mode 0600) instead (docs/plan-platforms.md §1.1).
+//! (`credentials.json`, mode 0600) instead (docs/archive/plan-platforms.md §1.1).
 
 use anyhow::{anyhow, Result};
 

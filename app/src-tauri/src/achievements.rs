@@ -5,7 +5,7 @@
 //!
 //! The queue and the local API's achievement endpoints are in core
 //! (`localapi::events` and `crates/core/src/localapi`), shared with the
-//! headless agent. See `docs/plan-achievements.md`.
+//! headless agent. See `docs/archive/plan-achievements.md`.
 
 use crate::commands::{blocking, CmdResult};
 use crate::watcher;

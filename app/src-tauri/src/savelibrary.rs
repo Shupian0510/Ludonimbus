@@ -1,4 +1,4 @@
-//! Commands for the save library (docs/plan-phase5.md §5): games only the
+//! Commands for the save library (docs/archive/plan-phase5.md §5): games only the
 //! cloud has, versions installed here that aren't in the library yet,
 //! linking versions of one game, and moving saves from one version to
 //! another (the save migration screen).
@@ -269,7 +269,7 @@ impl transfer::Probe for AppProbe {
 }
 
 /// What moving the saves `request` names would do: where each file goes and
-/// why, what stays behind, what stops it now (docs/plan-migration.md).
+/// why, what stays behind, what stops it now (docs/archive/plan-migration.md).
 #[tauri::command]
 pub async fn migration_plan(request: transfer::Request) -> CmdResult<transfer::Plan> {
     blocking(move || {

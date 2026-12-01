@@ -1,4 +1,4 @@
-// Settings → Switch (docs/plan-platforms.md §4.3, S1; docs/nx-protocol.md):
+// Settings → Switch (docs/archive/plan-platforms.md §4.3, S1; docs/nx-protocol.md):
 // the Switch homebrew client backs up its saves through this PC over the
 // local network. Off by default; pairing with a 6-digit code; the
 // connection is encrypted and the Switch trusts only this PC's certificate.

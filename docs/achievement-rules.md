@@ -1,6 +1,6 @@
 # 写存档成就规则
 
-给本身没有成就的游戏（重编译、移植、原生重制）定义成就：Ludonimbus 读游戏的存档，满足规则就算解锁。规则是 Ludonimbus 自己维护的，放在仓库里随应用发布（MIT）。设计背景见 [plan-achievements-coverage.md](plan-achievements-coverage.md) 第 3 节。
+给本身没有成就的游戏（重编译、移植、原生重制）定义成就：Ludonimbus 读游戏的存档，满足规则就算解锁。规则是 Ludonimbus 自己维护的，放在仓库里随应用发布（MIT）。设计背景见 [plan-achievements-coverage.md](archive/plan-achievements-coverage.md) 第 3 节。
 
 ## 文件放在哪里
 

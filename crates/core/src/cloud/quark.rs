@@ -4,7 +4,7 @@
 //! user, with the same listing cache.
 //!
 //! Plain WebDAV underneath, with two changes measured on a real account
-//! (docs/plan-phase3.md section 1.4):
+//! (docs/archive/plan-phase3.md section 1.4):
 //! - uploads go straight to the final name: Quark uploads are atomic, and the
 //!   temporary-file rename costs about 5 s per file;
 //! - OpenList caches listings, so folders other devices write to are listed

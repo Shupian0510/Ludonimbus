@@ -1,4 +1,4 @@
-//! Playtime (docs/plan-playtime.md). Every install of a game keeps one file,
+//! Playtime (docs/archive/plan-playtime.md). Every install of a game keeps one file,
 //! `games/<folder>/playtime/<device-id>.json`, in the game's folder
 //! [`gamedata`] says (`<device-id>~<key>.json` for an install that joined a
 //! game recorded under another key). It holds two kinds of time:

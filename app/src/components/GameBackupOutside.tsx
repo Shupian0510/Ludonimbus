@@ -1,5 +1,5 @@
 // Game page → Game files → Backup settings → "Files not uploaded"
-// (docs/plan-game-backup.md, section 10): big files the backup keeps out of
+// (docs/archive/plan-game-backup.md, section 10): big files the backup keeps out of
 // the upload, either pointing at their copy already in the user's cloud
 // (restoring downloads it from there) or by checksum alone (restoring asks
 // for the file and checks it), with perhaps a small attachment.

@@ -1,6 +1,6 @@
 # 成就测试清单
 
-这个分支（`claude/achievements-730281`）新增非 Steam 游戏的成就：读取模拟器的奖杯文件或 RetroAchievements 的记录，在 Steam 游戏页显示进度，解锁时用 Steam 自己的成就弹窗提醒（游戏里显示在 Steam Overlay 上），记录在多台电脑之间同步。设计见 [plan-achievements.md](plan-achievements.md)。
+这个分支（`claude/achievements-730281`）新增非 Steam 游戏的成就：读取模拟器的奖杯文件或 RetroAchievements 的记录，在 Steam 游戏页显示进度，解锁时用 Steam 自己的成就弹窗提醒（游戏里显示在 Steam Overlay 上），记录在多台电脑之间同步。设计见 [plan-achievements.md](archive/plan-achievements.md)。
 
 日志在 `%APPDATA%\Ludonimbus\logs\`：`achievements.log`（发现解锁、弹窗结果）、`agent.log`（本机接口）、`runner.log`（从 Steam 启动时）。
 

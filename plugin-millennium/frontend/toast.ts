@@ -11,7 +11,7 @@
 //     the game being played).
 // These are internal, undocumented APIs. Everything is looked up by name at
 // run time; when something is missing the app is told, and it shows its own
-// popup window instead. See docs/plan-achievements.md, section 4.
+// popup window instead. See docs/archive/plan-achievements.md, section 4.
 
 export interface AchievementEvent {
 	seq: number;

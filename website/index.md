@@ -13,8 +13,8 @@ hero:
     alt: Ludonimbus
   actions:
     - theme: brand
-      text: 下载 Windows 版
-      link: https://github.com/Shupian0510/Ludonimbus/releases/latest
+      text: 下载
+      link: /guide/install
     - theme: alt
       text: 快速上手
       link: /guide/quick-start
@@ -38,9 +38,19 @@ features:
     linkText: Steam 集成
   - icon: 🧩
     title: 模拟器按游戏同步
-    details: Dolphin、Ryujinx、Cemu、RPCS3、PCSX2 等 19 个模拟器，大部分可以逐个游戏同步，模拟器更新也不断档。
+    details: Dolphin、Ryujinx、Eden、Cemu、RPCS3、Project64 等 20 个模拟器，大部分可以逐个游戏同步，每个模拟器一个管理面板，模拟器更新也不断档。
     link: /emulator-cloud-saves/
     linkText: 模拟器存档同步
+  - icon: 🔁
+    title: 一个游戏一张卡，存档能转换
+    details: 同一个游戏的 Steam、Xbox 应用、Epic、GOG、模拟器和 Switch 版本放在一张卡里；存档可以转到另一个版本接着玩，写入前先留一份。
+    link: /sync/game-versions
+    linkText: 同一个游戏的几个版本
+  - icon: 🕹️
+    title: 电脑、掌机和 Switch
+    details: Windows、Linux、Steam Deck 和 DroidDeck，加上手柄操作的大屏幕模式；Switch 主机经电脑同步，电脑关着时也能直连云盘。
+    link: /guide/install
+    linkText: 下载与安装
   - icon: 🛠️
     title: 重编译 / 移植游戏
     details: Zelda 64、Ship of Harkinian、Unleashed Recompiled 等 140 多个重编译和移植游戏，按游戏程序自动认出。

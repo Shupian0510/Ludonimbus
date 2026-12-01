@@ -1,6 +1,6 @@
 //! Cloud storage.
 //!
-//! Layout 2 (docs/plan-v2.md, section 3; same for every kind of cloud):
+//! Layout 2 (docs/archive/plan-v2.md, section 3; same for every kind of cloud):
 //! ```text
 //! <root>/format.json
 //! <root>/library/<game id>.json                    game records
@@ -325,7 +325,7 @@ impl<T: Store + ?Sized> Store for Box<T> {
 
 /// The user's own files in the connected cloud, outside Ludonimbus's
 /// folder: game files already there, which a game backup points at instead
-/// of uploading them again (docs/plan-game-backup.md, section 10). Paths
+/// of uploading them again (docs/archive/plan-game-backup.md, section 10). Paths
 /// start at the top of the drive: the folder above a local or synced folder,
 /// the WebDAV address entered (Nutstore's too), the whole S3 bucket, the
 /// whole Quark or Baidu drive in OpenList. The error says why a cloud can't.

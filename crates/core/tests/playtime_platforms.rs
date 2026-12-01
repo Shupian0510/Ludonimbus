@@ -1,4 +1,4 @@
-//! Playtime from the platforms' own counts (docs/plan-playtime.md): a game
+//! Playtime from the platforms' own counts (docs/archive/plan-playtime.md): a game
 //! played as its Steam version on two PCs of one account and as its Xbox
 //! version, and an emulator game played before Ludonimbus was there. Each
 //! count is counted once: Steam's is the account's (two PCs reading it are

@@ -1,5 +1,5 @@
 //! Where a game's playtime, achievements, screenshots and artwork are in the
-//! cloud (docs/plan-v2.md, section 3.6). The one place that knows the rule;
+//! cloud (docs/archive/plan-v2.md, section 3.6). The one place that knows the rule;
 //! [`crate::playtime`], [`crate::achievements::cloud`], [`crate::screenshots`]
 //! and [`crate::artsync`] only ask it.
 //!

@@ -1,4 +1,4 @@
-// Big screen game page → "Game files" (docs/plan-game-backup.md): back up
+// Big screen game page → "Game files" (docs/archive/plan-game-backup.md): back up
 // with this game's settings, and restore the newest version to where its
 // files were. Choosing folders and providing files that weren't uploaded
 // stay in desktop mode, which this says when a restore needs them.

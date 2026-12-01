@@ -1,4 +1,4 @@
-//! Versions that miss a content pack (docs/plan-v2.md, section 3.4, "引用的包
+//! Versions that miss a content pack (docs/archive/plan-v2.md, section 3.4, "引用的包
 //! 被删了怎么办"): the mark, finding them in the clean-up without extra
 //! requests, putting a pack back from the saves on a device, from zips kept
 //! on it and from another pack in the cloud, making a waiting version whole

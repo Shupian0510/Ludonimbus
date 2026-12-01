@@ -72,4 +72,4 @@ Ryujinx 的存档文件夹编号是每台电脑按创建顺序分配的，同一
 用[找存档向导](../games/save-finder.md)选它的存档文件夹，或者给 [`adapters/emulators.yaml`](https://github.com/Shupian0510/Ludonimbus/blob/main/adapters/emulators.yaml) 贡献一条规则。
 
 **支持 EmuDeck 或 Steam Deck 吗？**
-Ludonimbus 目前只支持 Windows 10 和 11。在 Windows 上，不管模拟器怎么装的（包括便携版）都能用。
+支持。Linux 版认得 EmuDeck 的目录（`~/Emulation/tools`、`~/Applications`）、装好的 Flatpak 模拟器和 Steam ROM Manager 建的快捷方式，见 [Linux 和 Steam Deck](../platforms/linux.md)。在 Windows 上，不管模拟器怎么装的（包括便携版）都能用。

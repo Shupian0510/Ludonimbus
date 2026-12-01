@@ -1,5 +1,5 @@
 //! Artwork picked automatically for a game that has none, so a game added
-//! to the library isn't blank (docs/plan-v2.md §3.6, "自动配图"):
+//! to the library isn't blank (docs/archive/plan-v2.md §3.6, "自动配图"):
 //!
 //! - a game Steam installed: Steam's own images of it, as this PC's Steam
 //!   keeps them ([`steamlibcache`]); a kind the cache lacks from Steam's

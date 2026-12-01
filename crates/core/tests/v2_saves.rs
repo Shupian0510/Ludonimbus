@@ -1,4 +1,4 @@
-//! One save line in the cloud, as the sync uses it (docs/plan-v2.md,
+//! One save line in the cloud, as the sync uses it (docs/archive/plan-v2.md,
 //! sections 3.4, 3.7, 5.4, 5.6 and 12): two devices playing in turn,
 //! uploads that wait on the device, the cloud of 0.6 read before any
 //! migration, kept saves, "recently deleted", clean-up, what an interrupted

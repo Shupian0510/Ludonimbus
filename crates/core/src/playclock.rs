@@ -1,5 +1,5 @@
 //! Play time that a game's platform or emulator counts itself
-//! (docs/plan-playtime.md), read on the device the game is on from the
+//! (docs/archive/plan-playtime.md), read on the device the game is on from the
 //! platform's own files. Never worked out from saves or their times.
 //!
 //! - **Steam**: `userdata/<account>/config/localconfig.vdf`, `Playtime`

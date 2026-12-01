@@ -49,7 +49,7 @@ export function matchOf(c: CloudOnlyView, found: Found[]): Found | undefined {
 export const takeable = (c?: StatusReport) => !!c && (c.status === "canRestore" || c.status === "cloudNewer" || c.status === "savesMissing") && !c.tooNew;
 
 /**
- * First-run guide (docs/plan-v2.md §10, the 2026-11-28 review): it ends with
+ * First-run guide (docs/archive/plan-v2.md §10, the 2026-11-28 review): it ends with
  * saves in the cloud. A first device connects a cloud, picks a game from the
  * scan, sees its saves were found and backs them up; a device joining a cloud
  * that has games picks those it plays here and takes their progress. Artwork,

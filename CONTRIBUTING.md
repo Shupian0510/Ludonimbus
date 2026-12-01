@@ -39,8 +39,8 @@
   - `CHANGELOG.md` 当前版本一节，中文和英文各加一行；
   - 界面文字两种语言都写（`app/src/i18n/`，规则见 [docs/i18n.md](docs/i18n.md)）；
   - 文档站 `website/` 的中英文页面。
-- **界面**按 [docs/plan-v2.md](docs/plan-v2.md) 10.1 的规则：文字少，说明放进「?」，只有覆盖和删除弹确认框，不加动画。
-- **云端文件的格式**是所有功能的地基，要改先看 [docs/plan-v2.md](docs/plan-v2.md) 3.9 的扩展规则。
+- **界面**按 [docs/archive/plan-v2.md](docs/archive/plan-v2.md) 10.1 的规则：文字少，说明放进「?」，只有覆盖和删除弹确认框，不加动画。
+- **云端文件的格式**是所有功能的地基，要改先看 [docs/archive/plan-v2.md](docs/archive/plan-v2.md) 3.9 的扩展规则。
 - **不要改版本号。** `dev` 上的版本号是下一个要发布的版本，只在发版后改一次。
 - 不要提交密钥、令牌、个人路径和账号名。
 
@@ -86,8 +86,8 @@ Neither long-lived branch takes direct or forced pushes.
 - One thing per pull request. Split large work into parts that can be merged on their own, and write "depends on #N" where the order matters.
 - Tests for changes to core logic (sync, storage, paths). Tests use temporary folders only: never real save folders, the real Steam configuration or a real cloud drive.
 - For anything users can see, in the same pull request: a line in both languages under the current version in `CHANGELOG.md`, interface texts in both languages (`app/src/i18n/`, see [docs/i18n.md](docs/i18n.md)), and the pages of the documentation site in `website/`.
-- The interface follows the rules in [docs/plan-v2.md](docs/plan-v2.md), section 10.1: few words, explanations behind a "?", confirmation dialogs only for overwriting and deleting, no added animation.
-- The format of the files in the cloud is what everything else stands on. Read the rules in [docs/plan-v2.md](docs/plan-v2.md), section 3.9, before changing it.
+- The interface follows the rules in [docs/archive/plan-v2.md](docs/archive/plan-v2.md), section 10.1: few words, explanations behind a "?", confirmation dialogs only for overwriting and deleting, no added animation.
+- The format of the files in the cloud is what everything else stands on. Read the rules in [docs/archive/plan-v2.md](docs/archive/plan-v2.md), section 3.9, before changing it.
 - Don't change the version number. The version on `dev` is the next release and changes once, right after a release.
 - No keys, tokens, personal paths or account names.
 

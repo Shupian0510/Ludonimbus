@@ -1,5 +1,5 @@
 //! One save line in the cloud, as the sync uses it: read it, add a snapshot,
-//! fetch one, keep one, delete one, clean up (docs/plan-v2.md, sections 3.4,
+//! fetch one, keep one, delete one, clean up (docs/archive/plan-v2.md, sections 3.4,
 //! 3.7, 5.4 and 5.6).
 //!
 //! Nothing here decides anything. What to do is [`super::decide`]; what to
@@ -266,7 +266,7 @@ pub fn draft(place: &Place, draft: &Draft, files: &[LocalFile], base: Option<&Ma
 /// the line without having them on this device (`carried`): each names the
 /// pack that holds it already, and nothing of it is packed or uploaded. A
 /// version of a game that shares another platform's line keeps that
-/// platform's files in the line this way (docs/plan-v2.md, section 6). They
+/// platform's files in the line this way (docs/archive/plan-v2.md, section 6). They
 /// count in the content hash and the size like any file.
 pub fn draft_with(place: &Place, draft: &Draft, files: &[LocalFile], carried: &[v2::FileRef], base: Option<&Manifest>, policy: &packs::Policy) -> Manifest {
     let id = ulid::Ulid::from_datetime(std::time::SystemTime::from(draft.created_at)).to_string();
@@ -536,7 +536,7 @@ pub fn fetch(store: &dyn Store, place: &Place, view: &LineView, manifest: &Manif
 
 // ------------------------------------------------------- incomplete versions
 //
-// docs/plan-v2.md, section 3.4, "引用的包被删了怎么办". A snapshot a pack of
+// docs/archive/plan-v2.md, section 3.4, "引用的包被删了怎么办". A snapshot a pack of
 // which is gone is marked ([`mark`]): no device takes it while the mark is
 // there. Whoever has the content puts the pack back ([`put_back`]) and takes
 // the mark away ([`unmark`]); one nobody can repair is let go ([`retire`]).

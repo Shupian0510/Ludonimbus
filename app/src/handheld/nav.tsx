@@ -1,4 +1,4 @@
-// Controller navigation for the big screen (docs/plan-phase5.md §1.1; the
+// Controller navigation for the big screen (docs/archive/plan-phase5.md §1.1; the
 // 1.0 backlog, item 5): the d-pad / left stick / arrow keys move the focus to
 // the nearest focusable element in that direction, A / Enter presses it, B /
 // Escape goes back, and the other buttons (X, Y, LB, RB, LT, RT, Start,

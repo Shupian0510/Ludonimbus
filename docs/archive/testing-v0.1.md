@@ -12,7 +12,7 @@
 
 ## 1. 连接云盘
 
-- **Google Drive**：按 [google-oauth-setup.md](google-oauth-setup.md) 创建 OAuth 客户端，在「设置 → 云盘」填入 Client ID / Client secret，点「连接 Google Drive」。浏览器里登录后，设置页应显示你的邮箱和 Drive 用量。
+- **Google Drive**：按 [google-oauth-setup.md](../google-oauth-setup.md) 创建 OAuth 客户端，在「设置 → 云盘」填入 Client ID / Client secret，点「连接 Google Drive」。浏览器里登录后，设置页应显示你的邮箱和 Drive 用量。
 - **或者先用文件夹测试**：「选择文件夹…」选一个空文件夹（或者 Google Drive 电脑版同步的文件夹）。
 
 ## 2. 添加三个游戏

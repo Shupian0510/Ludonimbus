@@ -931,7 +931,7 @@ pub fn health(cfg: &AppConfig, game: &GameEntry) -> Health {
 
 // ---------------------------------------------------------------------------
 // Games installed through Steam: launch options and Steam Cloud
-// (docs/plan-v2.md, section 8)
+// (docs/archive/plan-v2.md, section 8)
 
 /// Steam's settings of one account on this PC: among them each game's
 /// launch options and how its last Steam Cloud sync went. Steam writes the
@@ -1043,7 +1043,7 @@ fn global_cloud_off(shared_steam: Option<&vdf::Text>) -> bool {
 
 /// Whether the game's own Steam Cloud switch is written down as off.
 ///
-/// Not verified: where Steam keeps this switch (docs/plan-v2.md, section
+/// Not verified: where Steam keeps this switch (docs/archive/plan-v2.md, section
 /// 15). The one place known so far is `apps > <appid> > CloudEnabled` in
 /// the Steam block of `sharedconfig.vdf`; another place goes here.
 fn game_cloud_off(shared_steam: Option<&vdf::Text>, appid: u32) -> bool {

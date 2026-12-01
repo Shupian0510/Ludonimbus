@@ -2,7 +2,7 @@
 
 > 协议 4 在协议 3 上加了「直连云盘」：电脑不开时 Switch 自己连云盘，见文末[协议 4](#协议-4直连云盘)。协议 3 的 Switch 应用照常能用。
 
-> Switch 上的自制程序（[Ludonimbus-NX](https://github.com/Shupian0510/Ludonimbus-NX)，C++ + libnx）通过这台电脑备份、取回存档时用的接口。设计见 [plan-platforms.md](plan-platforms.md) 4.3 和 [plan-positioning.md](plan-positioning.md) 4.6、S5，电脑这边的实现在 [nxlan.rs](../crates/core/src/nxlan.rs)，测试在 [nx_lan.rs](../crates/core/tests/nx_lan.rs)（按 Switch 的角色走一遍）；Switch 那边的 `tests/host` 对真正的 HTTPS 服务再走一遍（两台 Switch）。
+> Switch 上的自制程序（[Ludonimbus-NX](https://github.com/Shupian0510/Ludonimbus-NX)，C++ + libnx）通过这台电脑备份、取回存档时用的接口。设计见 [plan-platforms.md](archive/plan-platforms.md) 4.3 和 [plan-positioning.md](archive/plan-positioning.md) 4.6、S5，电脑这边的实现在 [nxlan.rs](../crates/core/src/nxlan.rs)，测试在 [nx_lan.rs](../crates/core/tests/nx_lan.rs)（按 Switch 的角色走一遍）；Switch 那边的 `tests/host` 对真正的 HTTPS 服务再走一遍（两台 Switch）。
 
 ## 思路
 
@@ -187,11 +187,11 @@ X「取回…」列出的存档，按来源分组。这个请求会当场查云�
 
 Switch 的线和电脑上 Ryujinx、Eden 的同一个游戏（同一个 title id）在同一张卡上，各是各的线：电脑上的模拟器不会自动拉取 Switch 的存档，Switch 也不会自动写入模拟器的。电脑的游戏页可以让模拟器版本跟随「Switch · 昵称」那条线（共用进度）。电脑上没有这个游戏的模拟器条目时，它在游戏库里是「Switch」分组里的一张灰色卡。
 
-同名但存档不通用的其他平台版本（例如 Cemu 里的 Wii U 版）**不会**合成一个游戏（见 [plan-phase5.md](plan-phase5.md) §5 的「存档格式」）；有跨平台规则的（星露谷物语）在同一张卡上，X 里标「需要转换」。
+同名但存档不通用的其他平台版本（例如 Cemu 里的 Wii U 版）**不会**合成一个游戏（见 [plan-phase5.md](archive/plan-phase5.md) §5 的「存档格式」）；有跨平台规则的（星露谷物语）在同一张卡上，X 里标「需要转换」。
 
 ## 协议 4：直连云盘
 
-做法见 [plan-switch-direct.md](plan-switch-direct.md) 的做法 B（收件箱和发件箱），电脑这边在 [consoles.rs](../crates/core/src/consoles.rs)，测试在 [nx_direct.rs](../crates/core/tests/nx_direct.rs)。**电脑开着、在局域网里时 Switch 照旧走上面的接口**；连不上电脑时才直连。
+做法见 [plan-switch-direct.md](archive/plan-switch-direct.md) 的做法 B（收件箱和发件箱），电脑这边在 [consoles.rs](../crates/core/src/consoles.rs)，测试在 [nx_direct.rs](../crates/core/tests/nx_direct.rs)。**电脑开着、在局域网里时 Switch 照旧走上面的接口**；连不上电脑时才直连。
 
 ### `GET /nx/v1/cloud`
 

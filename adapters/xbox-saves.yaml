@@ -1,6 +1,6 @@
 # How the files in an Xbox app game's save containers are named in the
 # game's other versions (Steam, Epic, GOG). Used by crates/core/src/xboxsaves.rs
-# when saves are applied from or to an Xbox version (docs/plan-phase5.md §5.5).
+# when saves are applied from or to an Xbox version (docs/archive/plan-phase5.md §5.5).
 #
 # `package`: the package family name (what `containers.index` names, before `!`).
 # `handler`: how container and file names become file names; see xboxsaves.rs.

@@ -1,4 +1,4 @@
-//! Not waiting for the cloud (docs/plan-v2.md, section 5.5): a sync before
+//! Not waiting for the cloud (docs/archive/plan-v2.md, section 5.5): a sync before
 //! launch that is given up never changes the saves, whatever it was doing;
 //! what wasn't waited for is a fork the user is asked about, not saves
 //! lost; a sync after playing that a wrapper handed over is finished later;

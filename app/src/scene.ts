@@ -62,6 +62,10 @@ export const SCENE_SETTINGS: Record<string, string | null> = {
   "settings-speed": "settings-speed",
   // Big screen & Switch as on Linux: the Decky plugin and the background service.
   "settings-linux": "settings-handheld",
+  // The Switch panel: a paired Switch with direct cloud access.
+  "settings-switch": "settings-switch",
+  // Settings → About with the report dialog open.
+  report: "settings-about",
 };
 
 /** "Add game" scenes and their tab. */

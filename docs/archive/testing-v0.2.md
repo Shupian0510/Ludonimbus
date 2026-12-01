@@ -1,6 +1,6 @@
 # 0.2 测试清单：Steam 里的云存档状态
 
-0.2 新增：托盘程序的本机接口、Steam 插件（Millennium）、设置页里的一键安装。实现说明见 [steam-plugin.md](steam-plugin.md)。
+0.2 新增：托盘程序的本机接口、Steam 插件（Millennium）、设置页里的一键安装。实现说明见 [steam-plugin.md](../steam-plugin.md)。
 
 日志在 `%APPDATA%\Ludonimbus\logs\`：`agent.log`（本机接口）、`steam-plugin.log`（安装 / 更新插件）。Millennium 自己的日志在 `Steam\millennium\logs\`。
 

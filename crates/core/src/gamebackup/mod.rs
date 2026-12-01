@@ -1,6 +1,6 @@
 //! Game backups: the game's own files (not its saves) in the cloud, so a game
 //! that is gone from this PC can be installed again from there. Design and
-//! cloud layout: docs/plan-game-backup.md.
+//! cloud layout: docs/archive/plan-game-backup.md.
 //!
 //! Everything here works on a path-based [`Store`]; callers pass
 //! `provider.files()` of the current cloud, tests a local folder or WebDAV.

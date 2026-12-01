@@ -1,7 +1,7 @@
 //! Without the tray app (Xbox full screen experience, Deck Game Mode), the
 //! next launch wrapper finishes the session of one that was terminated: its
 //! playtime is recorded, its saves are uploaded and its marker is removed
-//! (docs/plan-phase5.md §2.2). When the upload doesn't get through, the
+//! (docs/archive/plan-phase5.md §2.2). When the upload doesn't get through, the
 //! game owes the sync after playing until it does.
 
 use ludonimbus_core::config::{self, AppConfig, CloudConfig, GameEntry};

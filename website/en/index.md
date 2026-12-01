@@ -13,8 +13,8 @@ hero:
     alt: Ludonimbus
   actions:
     - theme: brand
-      text: Download for Windows
-      link: https://github.com/Shupian0510/Ludonimbus/releases/latest
+      text: Download
+      link: /en/guide/install
     - theme: alt
       text: Quick start
       link: /en/guide/quick-start
@@ -38,9 +38,19 @@ features:
     linkText: Steam integration
   - icon: 🧩
     title: Emulators, per game
-    details: 19 emulators (Dolphin, Ryujinx, Cemu, RPCS3, PCSX2…), most of them synced game by game. Emulator updates don't break sync.
+    details: 20 emulators (Dolphin, Ryujinx, Eden, Cemu, RPCS3, Project64…), most of them synced game by game, each with a Manage panel. Emulator updates don't break sync.
     link: /en/emulator-cloud-saves/
     linkText: Emulator save sync
+  - icon: 🔁
+    title: One card per game, saves converted
+    details: The Steam, Xbox app, Epic, GOG, emulator and Switch versions of a game sit on one card; saves can move to another version to keep playing, with a copy kept first.
+    link: /en/sync/game-versions
+    linkText: Several versions of one game
+  - icon: 🕹️
+    title: PCs, handhelds and the Switch
+    details: Windows, Linux, Steam Deck and DroidDeck, plus a big screen mode for controllers; the Switch console syncs through your PC, or straight to the cloud while the PC is off.
+    link: /en/guide/install
+    linkText: Download and install
   - icon: 🛠️
     title: Recomps and ports
     details: 140+ recompiled games and ports, such as Zelda 64, Ship of Harkinian and Unleashed Recompiled, are recognised by their program.

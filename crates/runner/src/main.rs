@@ -14,7 +14,7 @@
 //! 3. sync after exit (upload new saves); without the tray app, also finish
 //!    the sessions of terminated wrappers and upload screenshots
 //!
-//! Playing doesn't wait long for the cloud (docs/plan-v2.md, section 5.5):
+//! Playing doesn't wait long for the cloud (docs/archive/plan-v2.md, section 5.5):
 //! before launch the sync has a time limit, and only a newer version that
 //! is being downloaded is waited for, with a way to stop waiting. After
 //! exit the upload is waited for a few seconds; the rest goes on in the
@@ -945,7 +945,7 @@ fn take_notes(game: &GameEntry, n: &elsewhere::Newer) -> Vec<String> {
 
 /// Another version of the game (the Xbox version, played on the PC; the
 /// Switch) has newer progress than the save here: ask before starting
-/// (docs/plan-positioning.md, section 7, S2). Taking it keeps the saves here
+/// (docs/archive/plan-positioning.md, section 7, S2). Taking it keeps the saves here
 /// first and can be undone; keeping the save here doesn't ask about that
 /// save again; where the two versions keep the same saves, the progress can
 /// also be shared from now on.

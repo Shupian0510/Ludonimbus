@@ -204,7 +204,7 @@ sequenceDiagram
 
 ## 6. 游戏定义与适配器
 
-适配器规则是仓库里的 [`adapters/builtin.yaml`](../adapters/builtin.yaml)，以后可以由社区贡献，像 ludusavi-manifest 那样。路径以 `{install}`（游戏目录）、`{appdata}` 等根目录开头，每台设备各自解析。第一阶段内置的 3 条（节选）：
+适配器规则是仓库里的 [`adapters/builtin.yaml`](../../adapters/builtin.yaml)，以后可以由社区贡献，像 ludusavi-manifest 那样。路径以 `{install}`（游戏目录）、`{appdata}` 等根目录开头，每台设备各自解析。第一阶段内置的 3 条（节选）：
 
 ```yaml
 - key: zelda-oot-longshot
@@ -288,7 +288,7 @@ sequenceDiagram
 
 ## 9. Millennium 插件（Phase 2）
 
-> **0.2 进展**：已实现游戏页的云存档状态栏（含立即同步、点击打开 Ludonimbus）、托盘程序的本机接口，以及在 Ludonimbus 里一键安装 Millennium 和插件；插件改用 starlight 的 `.star` 格式，状态用轮询而不是 SSE。版本弹窗、Steam 运行时开关自动同步、Steam 风格通知还没做。实现说明见 [steam-plugin.md](steam-plugin.md)。
+> **0.2 进展**：已实现游戏页的云存档状态栏（含立即同步、点击打开 Ludonimbus）、托盘程序的本机接口，以及在 Ludonimbus 里一键安装 Millennium 和插件；插件改用 starlight 的 `.star` 格式，状态用轮询而不是 SSE。版本弹窗、Steam 运行时开关自动同步、Steam 风格通知还没做。实现说明见 [steam-plugin.md](../steam-plugin.md)。
 
 - **结构**：`millennium.toml` + `backend/main.lua`（`---@ffi` 函数供前端调用）+ `frontend/index.tsx`，用 Bun 构建。在本仓库 `plugin-millennium/` 里独立构建，提交社区时用 `git subtree split` 拆成独立仓库。
 - **功能**：

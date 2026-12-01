@@ -1,5 +1,5 @@
 //! Bindings: how a version of a game that keeps its saves in other folders
-//! takes part in a save line (docs/plan-v2.md, sections 4.2 and 6).
+//! takes part in a save line (docs/archive/plan-v2.md, sections 4.2 and 6).
 //!
 //! A save line holds files under the paths of the version that uploaded to
 //! it first. Another version of the game (another store's, a copy in

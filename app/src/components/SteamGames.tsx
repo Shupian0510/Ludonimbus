@@ -1,4 +1,4 @@
-// Games Steam installed (docs/plan-v2.md, section 8; docs/ui-design.md):
+// Games Steam installed (docs/archive/plan-v2.md, section 8; docs/ui-design.md):
 // two plain ideas, worded the same everywhere. 备份 — Ludonimbus keeps a
 // history while Steam Cloud keeps syncing, and never writes into the game;
 // 同步 — Ludonimbus syncs instead of Steam Cloud. One control per game:

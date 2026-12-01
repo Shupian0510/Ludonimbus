@@ -1,7 +1,7 @@
 //! A game whose saves are the same files on PC and on the Switch
 //! (`rules/games/stardew-valley.yaml`) shares one save line
 //! between its PC version and its Switch version (an emulator here), with
-//! the bindings the rule gives, asked once (docs/plan-v2.md, section 6).
+//! the bindings the rule gives, asked once (docs/archive/plan-v2.md, section 6).
 //! Every device has its own data folder and save folders in a temporary
 //! folder; the cloud is in memory. One test, because the data directory is
 //! chosen through an environment variable.

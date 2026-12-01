@@ -38,12 +38,12 @@ pub struct AppConfig {
     /// Games on this device keep their saves to themselves unless told
     /// otherwise: a game that hasn't synced here yet gets a save line of its
     /// own instead of joining the one its other devices share
-    /// (docs/plan-v2.md, section 7).
+    /// (docs/archive/plan-v2.md, section 7).
     pub independent_saves: bool,
     /// Before playing, how long the launch wrapper waits for the cloud at
     /// most; then the game starts with the saves on this device. A newer
     /// version that is being downloaded by then is waited for, unless the
-    /// user says not to (docs/plan-v2.md, section 5.5).
+    /// user says not to (docs/archive/plan-v2.md, section 5.5).
     pub launch_wait_secs: u64,
     /// After playing, how long the launch wrapper waits for the upload; the
     /// rest is done in the background.
@@ -53,7 +53,7 @@ pub struct AppConfig {
     pub wait_for_upload: bool,
     /// While the app is in the tray, a system notification when a game that
     /// isn't brought up to date by itself gets newer saves in the cloud
-    /// (docs/plan-positioning.md, section 6). On unless turned off.
+    /// (docs/archive/plan-positioning.md, section 6). On unless turned off.
     pub cloud_newer_notifications: bool,
     /// Games Steam installs from now on are backed up by themselves
     /// ([`crate::steamcloud::backup_new`]): Steam Cloud keeps syncing them,
@@ -364,7 +364,7 @@ pub struct GameEntry {
     pub steam: Option<SteamLink>,
     /// A game installed through Steam itself (not a non-Steam shortcut,
     /// that is [`GameEntry::steam`]): whether Steam Cloud or Ludonimbus
-    /// keeps its saves (docs/plan-v2.md, section 8; [`crate::steamcloud`]).
+    /// keeps its saves (docs/archive/plan-v2.md, section 8; [`crate::steamcloud`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub store: Option<StoreLink>,
     #[serde(default = "yes")]
@@ -380,14 +380,14 @@ pub struct GameEntry {
     pub game: Option<String>,
     /// The save line this version follows in the cloud: `main` is the one
     /// the game's devices share, any other a line of its own
-    /// (docs/plan-v2.md, section 7). `None`: nothing was chosen; it is the
+    /// (docs/archive/plan-v2.md, section 7). `None`: nothing was chosen; it is the
     /// shared line, unless the device's default says otherwise the first
     /// time the game syncs ([`AppConfig::independent_saves`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub line: Option<String>,
     /// The game record in the connected cloud whose saves this version
     /// continues, once it turned out to be a version of a game the cloud
-    /// has under another key (docs/plan-v2.md, section 6). `None`: the
+    /// has under another key (docs/archive/plan-v2.md, section 6). `None`: the
     /// record named like its key. Forgotten when another cloud is connected.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub record: Option<String>,
@@ -495,7 +495,7 @@ impl GameEntry {
 
     /// A game installed through Steam whose saves Steam Cloud keeps:
     /// Ludonimbus records their history and writes nothing into them by
-    /// itself (docs/plan-v2.md, section 8.2).
+    /// itself (docs/archive/plan-v2.md, section 8.2).
     pub fn backup_only(&self) -> bool {
         self.store.as_ref().is_some_and(|s| s.mode != StoreMode::Managed)
     }
@@ -537,7 +537,7 @@ fn read_file() -> Result<Option<AppConfig>> {
 
 /// The first time this version changes a configuration an older one wrote,
 /// that file is kept next to it as `config.v1.json`: what to put back when
-/// going back to the older version (docs/plan-v2.md, 12.4). Kept once, and
+/// going back to the older version (docs/archive/plan-v2.md, 12.4). Kept once, and
 /// never changed afterwards.
 fn keep_older(path: &std::path::Path) {
     let copy = path.with_file_name("config.v1.json");

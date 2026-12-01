@@ -72,8 +72,8 @@ The [save finder](../games/save-finder.md) helps with any other game:
 ## Not supported yet
 
 - Games that keep their saves **in the Windows registry** (the scan lists them separately).
-- **macOS, Linux and the Steam Deck**: Ludonimbus is Windows-only for now.
-- Syncing the games themselves, screenshots or play time (play time sync is on the [roadmap](https://github.com/Shupian0510/Ludonimbus#roadmap)).
+- **macOS**: Ludonimbus runs on Windows, Linux (Steam Deck and DroidDeck included) and the Switch console; macOS isn't supported yet.
+- The game files of games installed by a store (download them from the store again); an emulator's keys, firmware and BIOS are never backed up, see [Game files backup](../features/game-backup.md).
 
 ## Add a game or emulator
 

@@ -1,5 +1,5 @@
 //! One game that devices added under different keys: one card, and one
-//! history where the versions keep the same files (docs/plan-v2.md,
+//! history where the versions keep the same files (docs/archive/plan-v2.md,
 //! section 6). One test, because the data directory is chosen through an
 //! environment variable.
 

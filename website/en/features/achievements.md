@@ -16,6 +16,8 @@ Achievements for emulated, recompiled and ported games: from the emulator's trop
 | Save rules (Ludonimbus) | Ocarina of Time on Longshot | Rules that come with Ludonimbus |
 | Xbox | Xbox app (Game Pass) versions | Sign in to Xbox in Settings → Accounts; the games the account played are linked by themselves (unlocks on a console count too) |
 
+![Settings → Accounts](/screenshots/en/settings-accounts.png)
+
 Save rules have no achievement icons, so those achievements show the game's own icon: its icon in Steam, the one chosen in Ludonimbus, or the icon built into the game's program; a trophy glyph when there is none.
 
 ## Link a source

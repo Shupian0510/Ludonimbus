@@ -1,5 +1,5 @@
 //! A system notification while the app sits in the tray
-//! (docs/plan-positioning.md, section 6): a game that isn't brought up to
+//! (docs/archive/plan-positioning.md, section 6): a game that isn't brought up to
 //! date by itself (it doesn't start through Steam, `overview::auto_pull`)
 //! got newer saves on its own line in the cloud. One per game and cloud
 //! version; clicking it opens the app on the game's page, where 「取回」
@@ -7,7 +7,7 @@
 //!
 //! Nothing is asked of the cloud for this: it goes by the checks that
 //! happen anyway (the library's checks after a game ends and every ten
-//! minutes, `commands::saves::check_game`), within docs/plan-v2.md,
+//! minutes, `commands::saves::check_game`), within docs/archive/plan-v2.md,
 //! section 5.6. Checks close together (the library checks every game) are
 //! told as one: a few games one by one, more as one notification that opens
 //! the library. The watcher's round of online auto-sync (`sync::auto`) checks

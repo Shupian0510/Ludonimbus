@@ -1,4 +1,4 @@
-//! A game's saves from elsewhere (docs/plan-positioning.md, section 7: S1
+//! A game's saves from elsewhere (docs/archive/plan-positioning.md, section 7: S1
 //! and S2): every other source of saves on the game's card besides the save
 //! line this install follows, each with its newest save and the ones kept
 //! there, and how it can be brought here ([`sources`]). Of those, the newest
@@ -23,7 +23,7 @@
 //! keeps to itself is kept apart on purpose, and so is the shared line by
 //! a device that keeps its own: they are listed, never offered.
 //!
-//! What it costs (docs/plan-v2.md, section 5.6): the game records (at most
+//! What it costs (docs/archive/plan-v2.md, section 5.6): the game records (at most
 //! once a minute) and, for each source, one listing of its line (and its
 //! index when that changed). That is what the list of other lines and the
 //! offer of newer saves in another version read between them before; the
@@ -54,7 +54,7 @@ pub enum Kind {
     /// Another version of the game: another store's, the Xbox app's, the
     /// Switch itself, an emulator's.
     Version,
-    /// A line another device keeps to itself (docs/plan-v2.md, section 7).
+    /// A line another device keeps to itself (docs/archive/plan-v2.md, section 7).
     Device,
     /// The line the game's devices share, while this device keeps its own.
     Shared,
@@ -452,7 +452,7 @@ pub fn take_newer(ctx: &Ctx, game: &GameEntry, id: &str) -> Result<Outcome> {
 // ------------------------------------------------------------ the question
 
 /// The launch wrapper's question about newer progress elsewhere
-/// (docs/plan-positioning.md, section 7, S2), in the interface language.
+/// (docs/archive/plan-positioning.md, section 7, S2), in the interface language.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Question {
     pub title: String,

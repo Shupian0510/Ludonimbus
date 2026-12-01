@@ -16,6 +16,8 @@
 | 存档规则（Ludonimbus） | 时之笛（Longshot） | Ludonimbus 自带的规则 |
 | Xbox | Xbox 应用（Game Pass）版的游戏 | 在「设置 → 账号」登录 Xbox，这个账号玩过的游戏自动关联（在主机上解锁的也算） |
 
+![设置 → 账号](/screenshots/zh-CN/settings-accounts.png)
+
 存档规则不带成就图标，这些成就显示游戏自己的图标：Steam 里的图标、在 Ludonimbus 里选的图标，或者游戏程序里的图标；都没有时显示一个奖杯符号。
 
 ## 关联成就来源

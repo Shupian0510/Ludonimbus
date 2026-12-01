@@ -2,9 +2,9 @@
 
 > **进度（2026-11-23）**
 > - 调研完成。第 8 节的决定：弹窗由你装测试版验证；第一批做本地奖杯 + RetroAchievements（RA 先用文档样例测，真实账号以后再测）；Steam 弹窗默认开启并提示关掉模拟器自带的通知；Lantern 先显示编号和图标，检测到 shadPS4 解出的 `TROP.XML` 时自动用里面的名称。
-> - **P0–P4 已实现**（分支 `claude/achievements-730281`）：core 模块 `crates/core/src/achievements/`、托盘程序的检测线程和事件队列 `app/src-tauri/src/achievements.rs`、兜底小窗口、本机接口、插件的 Steam 弹窗 `toast.ts` 和游戏页成就项 `achievements.ts`、应用里的「成就」标签和设置。自动测试和你这台电脑上的只读检查见 [testing-achievements.md](testing-achievements.md)。
+> - **P0–P4 已实现**（分支 `claude/achievements-730281`）：core 模块 `crates/core/src/achievements/`、托盘程序的检测线程和事件队列 `app/src-tauri/src/achievements.rs`、兜底小窗口、本机接口、插件的 Steam 弹窗 `toast.ts` 和游戏页成就项 `achievements.ts`、应用里的「成就」标签和设置。自动测试和你这台电脑上的只读检查见 [testing-achievements.md](../testing-achievements.md)。
 > - **扩大覆盖面**（2026-11-24）：「Ludonimbus 自己维护成就库」的评估见 [plan-achievements-coverage.md](plan-achievements-coverage.md)：PS4 的官方名单可以用奖杯密钥从用户自己的游戏文件解出（已在 Bloodborne 上验证；Ludonimbus 不附带密钥，用 shadPS4 的 `TrophyKey` 或用户在设置里填的）；Switch 有社区规则库 TrophyNX 可用；重编译游戏用自己的存档规则库。
-> - **待你实测**：按 [testing-achievements.md](testing-achievements.md)，重点是第 1 节（Steam 弹窗，桌面和游戏内）和 Lantern 的 `trophies.log` 格式。
+> - **待你实测**：按 [testing-achievements.md](../testing-achievements.md)，重点是第 1 节（Steam 弹窗，桌面和游戏内）和 Lantern 的 `trophies.log` 格式。
 > - 云端读写：2026-11-23 已合并 `main`（05dfbfc、9c1097d），成就记录和主会话的游戏时间一样走 `CloudProvider::files()` 返回的路径式 `Store`（Google Drive 也实现了 `Store`），成就这边没有再改 `cloud/` 下的文件。
 
 > **背景**：给 Steam 里的非 Steam 游戏补上成就：记录、跨设备同步、在 Steam 游戏页显示、游戏中解锁时弹窗。对应 [plan-phase1.md](plan-phase1.md) 第 10 节的「成就」和第 9 节的「Steam 风格的通知」。和主会话的 0.6（截图、游戏时间、Steam 里的版本列表）、游戏本体云备份分开实现。
@@ -46,7 +46,7 @@
 | RPCS3 | `dev_hdd0/home/00000001/trophy/<NPWR…>/` 下的 `TROPCONF.SFM`、`TROPUSR.DAT`、`TROPnnn.PNG` | ✓ | ✓ | 无 | 第一批 |
 | PS4 移植 / 重编译（2026-11-24） | 移植版文件夹里原版游戏的 `trophy00.trp`（解密）+ `trophies.log` / `unlocked.txt` / `progress_user*.txt` / `trophies.dat` / 运行日志 | ✓ | ✓ | 无 | 已实现，见 [plan-achievements-coverage.md](plan-achievements-coverage.md) |
 | 存档规则（TrophyNX 格式，2026-11-24） | Switch 游戏（模拟器、重编译）和 Cemu 上的 BotW 的存档 | ✓（英文） | ✓ | 无 | 已实现，同上 |
-| Ludonimbus 自己的存档规则（2026-11-24） | 按适配器内置的规则读重编译 / 重制游戏的存档，第一份是 Longshot 的时之笛 | ✓（中英文） | ✓ | 无 | 已实现，写法见 [achievement-rules.md](achievement-rules.md) |
+| Ludonimbus 自己的存档规则（2026-11-24） | 按适配器内置的规则读重编译 / 重制游戏的存档，第一份是 Longshot 的时之笛 | ✓（中英文） | ✓ | 无 | 已实现，写法见 [achievement-rules.md](../achievement-rules.md) |
 | Vita3K | `ux0/user/00/trophy/…`（PS3 系的 TROPUSR 格式，待核实） | | | 无 | 第二批 |
 | Xenia Canary | 档案里的 `<TitleID>.gpd`（XDBF 格式） | ✓ | ✓ | 无 | 第二批 |
 | 基于存档的规则成就 | 存档文件 | 规则文件里写 | 同步时判定 | 无 | 第二批 |

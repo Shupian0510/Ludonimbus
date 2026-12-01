@@ -81,7 +81,7 @@ To make every game added to this device from now on keep its own saves, turn on 
 
 ## Devices in Settings {#devices}
 
-<!-- screenshot: settings-devices -->
+![Settings → Devices](/screenshots/en/settings-devices.png)
 
 Settings → Devices lists the devices connected to the same cloud: the kind of device (desktop, laptop, handheld, Steam Deck), its name, when it was last seen and how many games it has (and how many more it installed without adding), this PC first.
 

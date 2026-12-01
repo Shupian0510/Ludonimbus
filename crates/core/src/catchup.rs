@@ -1,7 +1,7 @@
 //! Work the tray app normally does in the background, done by the launch
 //! wrapper (or the handheld window) when the tray app isn't running: in the
 //! Xbox full screen experience and in Deck Game Mode there is no tray
-//! (docs/plan-phase5.md §2.2).
+//! (docs/archive/plan-phase5.md §2.2).
 //!
 //! - A wrapper that was terminated before it finished (Steam's "Stop", a
 //!   handheld put to sleep and the game killed) left its running marker: its
@@ -38,7 +38,7 @@ pub fn app_running() -> bool {
 }
 
 /// Whether the desktop app runs, not just the headless agent: only the app
-/// finishes a sync after playing that a wrapper hands over (docs/plan-v2.md,
+/// finishes a sync after playing that a wrapper hands over (docs/archive/plan-v2.md,
 /// section 5.5).
 pub fn desktop_app_running() -> bool {
     local_api().is_some_and(|i| !i.headless)
@@ -154,7 +154,7 @@ fn read_marker(path: &Path) -> Marker {
 ///
 /// The catch-up sync is one in the background ([`Trigger::Passive`]): it
 /// uploads, and a newer version in the cloud stays there for the next
-/// launch through Steam to take (docs/plan-positioning.md, section 2). One
+/// launch through Steam to take (docs/archive/plan-positioning.md, section 2). One
 /// that doesn't get the saves into the cloud (the cloud can't be reached,
 /// an error) leaves the game owing such a sync ([`sync::owe_passive`]): the
 /// tray app, or the game's next sync, does it then.

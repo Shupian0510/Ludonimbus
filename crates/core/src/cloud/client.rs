@@ -3,7 +3,7 @@
 //! [`Cloud`] is a [`Store`] with what this device remembers about it: which
 //! layout it has, where each game's save line is, and what each line held
 //! the last time it was read. That memory is what makes a check before
-//! playing one request (docs/plan-v2.md, section 5.6).
+//! playing one request (docs/archive/plan-v2.md, section 5.6).
 //!
 //! Games are still named by the key they have on this device and had in the
 //! cloud of 0.6. A key leads to a save line through the game's record:
@@ -17,13 +17,13 @@
 //! cloud knows: another device added it under another key. What the game is
 //! (its ids) finds that card, and when the card has a line with the very
 //! files this version keeps, the game continues that line instead of
-//! starting a history of its own ([`Cloud::record_of`]; docs/plan-v2.md,
+//! starting a history of its own ([`Cloud::record_of`]; docs/archive/plan-v2.md,
 //! section 6). Two records that turn out to be one game become one card the
 //! next time a device writes ([`Cloud::merge_duplicates`]).
 //!
 //! `main` is the line a game's devices share. A game on this device can
 //! follow another line of its record instead ([`wanted_line`]): one of the
-//! device's own, or one another device keeps (docs/plan-v2.md, section 7).
+//! device's own, or one another device keeps (docs/archive/plan-v2.md, section 7).
 //! Everything here that takes a key works on the line that key follows.
 //!
 //! A *line key*, `<key>~<line>` ([`line_key`]), names one line of the card

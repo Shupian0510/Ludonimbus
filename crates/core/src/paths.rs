@@ -62,7 +62,7 @@ pub fn running_dir() -> PathBuf {
     ensure(data_dir().join("running"))
 }
 /// Games whose sync after playing is still owed: the launch wrapper stopped
-/// waiting for it (docs/plan-v2.md, section 5.5).
+/// waiting for it (docs/archive/plan-v2.md, section 5.5).
 pub fn owed_dir() -> PathBuf {
     ensure(data_dir().join("owed"))
 }

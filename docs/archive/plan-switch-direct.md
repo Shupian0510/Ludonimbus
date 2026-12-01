@@ -1,8 +1,8 @@
-# Switch 直连云盘（设计 · 2026-11-28；2026-12-01 起按做法 B 做进 1.0，接口见 [nx-protocol.md](nx-protocol.md) 的协议 4）
+# Switch 直连云盘（设计 · 2026-11-28；2026-12-01 起按做法 B 做进 1.0，接口见 [nx-protocol.md](../nx-protocol.md) 的协议 4）
 
 > **你问的**：Switch 能不能用电脑发过去的设置直接登录云盘，比 JKSV 好用（JKSV 的 Google Drive 要自己建 Google Cloud 项目、填客户端 id）。
 >
-> **现在**：Switch 只经局域网里的电脑备份、取回（[nx-protocol.md](nx-protocol.md)，协议 3）。电脑不开就不能备份。
+> **现在**：Switch 只经局域网里的电脑备份、取回（[nx-protocol.md](../nx-protocol.md)，协议 3）。电脑不开就不能备份。
 >
 > **本文**：两种做法、Switch 上要实现什么、凭据放在 SD 卡上安不安全、请求数、工作量、建议。
 

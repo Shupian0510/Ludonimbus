@@ -1,5 +1,5 @@
 //! The save library: games as the user thinks of them, whatever they run on
-//! (docs/plan-phase5.md §5).
+//! (docs/archive/plan-phase5.md §5).
 //!
 //! A library entry is one version of a game (its Steam, Xbox or emulator
 //! version…) with its own saves in the cloud (`games/<key>/`). Entries that

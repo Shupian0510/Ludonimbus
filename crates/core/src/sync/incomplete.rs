@@ -1,4 +1,4 @@
-//! Versions that miss a pack (docs/plan-v2.md, section 3.4), and the copies
+//! Versions that miss a pack (docs/archive/plan-v2.md, section 3.4), and the copies
 //! of versions this device keeps. A version found missing a pack when it is
 //! fetched is marked in the cloud, so that no device tries it again
 //! ([`note_missing`]); after playing, this device puts back what the marked

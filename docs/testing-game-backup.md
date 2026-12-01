@@ -2,7 +2,7 @@
 
 新增：设置页「云盘测速」、游戏详情页「游戏本体」卡片（备份、更新、恢复、版本、备份设置）、Steam 插件里本体缺失时的「从云端安装」。
 
-游戏按部分备份（[plan-game-backup.md](plan-game-backup.md) 第 8 节）：**程序**（模拟器、重编译程序）、**游戏文件**（光盘镜像、ROM、游戏文件夹、更新、DLC）、**设置和 mods**、**密钥和固件**（勾选才备份）。规则不认识的游戏整个文件夹一起备份（卡片上写「整个文件夹」）。所有游戏共用云端的数据块：同一个模拟器、同一个 ROM 只存一份。
+游戏按部分备份（[plan-game-backup.md](archive/plan-game-backup.md) 第 8 节）：**程序**（模拟器、重编译程序）、**游戏文件**（光盘镜像、ROM、游戏文件夹、更新、DLC）、**设置和 mods**、**密钥和固件**（勾选才备份）。规则不认识的游戏整个文件夹一起备份（卡片上写「整个文件夹」）。所有游戏共用云端的数据块：同一个模拟器、同一个 ROM 只存一份。
 
 ## 构建和安装
 
@@ -18,7 +18,7 @@ Copy-Item ..\..\..\secrets.local.env . -ErrorAction SilentlyContinue
 
 日志：`%APPDATA%\Ludonimbus\logs\gamebackup.log`（每次备份 / 恢复 / 删除的开始和结果）、`agent.log`（Steam 插件的请求）。云端的数据在云盘 `Ludonimbus` 文件夹下的 `gamebackup\`：`chunks\`（所有游戏共用的数据块）和 `games\<游戏>\versions\`（每个版本的清单）。
 
-这个分支已经合并了 `main`（0.6 的游戏时间、截图、Steam 里的版本列表），可以和 [testing-v0.6.md](testing-v0.6.md) 用同一个安装包测。
+这个分支已经合并了 `main`（0.6 的游戏时间、截图、Steam 里的版本列表），可以和 [testing-v0.6.md](archive/testing-v0.6.md) 用同一个安装包测。
 
 **不要用真实游戏做会覆盖文件的测试**：恢复都先恢复到新的临时文件夹；模拟「游戏没了」时把文件夹改名，测完改回来。
 

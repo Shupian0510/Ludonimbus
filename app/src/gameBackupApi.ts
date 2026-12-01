@@ -1,4 +1,4 @@
-// Game backups and the cloud speed test (docs/plan-game-backup.md). Kept apart
+// Game backups and the cloud speed test (docs/archive/plan-game-backup.md). Kept apart
 // from api.ts so this feature stays in its own files. The types are generated
 // from the Rust types (src/bindings, docs/development.md).
 import { invoke as tauriInvoke } from "@tauri-apps/api/core";
@@ -49,7 +49,7 @@ export const gameBackupApi = {
   job: (key: string) => invoke<BackupJob | null>("game_backup_job", { key }),
   takeInstall: (key: string) => invoke<boolean>("game_backup_take_install", { key }),
   pickFile: (start?: string | null) => invoke<string | null>("game_backup_pick_file", { start: start ?? null }),
-  /** Files kept outside the chunks (docs/plan-game-backup.md, section 10): the candidates, the user's cloud, a match by name and size. */
+  /** Files kept outside the chunks (docs/archive/plan-game-backup.md, section 10): the candidates, the user's cloud, a match by name and size. */
   files: (key: string) => invoke<BackupFile[]>("game_backup_files", { key }),
   cloudList: (dir: string) => invoke<CloudEntry[]>("game_backup_cloud_list", { dir }),
   cloudMatch: (key: string, dir: string) => invoke<Record<string, string>>("game_backup_cloud_match", { key, dir }),

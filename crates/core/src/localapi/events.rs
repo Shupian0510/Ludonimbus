@@ -3,7 +3,7 @@
 //! whether it could. The desktop app's achievement watcher adds them
 //! ([`push`]) and shows its own popup when the plugin didn't
 //! ([`plugin_alive`], [`shown`]); the headless agent watches no achievements,
-//! so its queue stays empty. See docs/plan-achievements.md.
+//! so its queue stays empty. See docs/archive/plan-achievements.md.
 //!
 //! ```text
 //! GET  /v1/achievements/events?after={seq}              new unlocks to show

@@ -103,7 +103,7 @@ pub fn install_dir(game: &GameEntry) -> Option<PathBuf> {
 /// The Proton prefix a Windows game runs in on this device (Linux): the
 /// game's program is an `.exe` and it starts from a Steam shortcut, whose
 /// Proton prefix is `steamapps/compatdata/<shortcut id>/pfx` in Steam's
-/// folder (docs/plan-platforms.md §1.3). The prefix may not exist yet.
+/// folder (docs/archive/plan-platforms.md §1.3). The prefix may not exist yet.
 pub fn proton_prefix(game: &GameEntry) -> Option<PathBuf> {
     if !cfg!(unix) {
         return None;
@@ -127,7 +127,7 @@ pub fn proton_prefix(game: &GameEntry) -> Option<PathBuf> {
 /// `{steamuser}` for a game installed through Steam: the Steam account's
 /// folder on this device, `<Steam>/userdata/<account>`. Steam Cloud saves
 /// are below it (`{steamuser}/<appid>/remote/…`), and resolve on each device
-/// against its own Steam folder (docs/plan-v2.md, section 8.3).
+/// against its own Steam folder (docs/archive/plan-v2.md, section 8.3).
 pub fn steam_user_dir(game: &GameEntry) -> Option<PathBuf> {
     let store = game.store.as_ref()?;
     Some(steam_root()?.join("userdata").join(&store.account))

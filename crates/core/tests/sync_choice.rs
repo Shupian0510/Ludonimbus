@@ -1,5 +1,5 @@
-//! What the user is shown is what runs (docs/plan-positioning.md, section
-//! 2; docs/plan-v2.md, section 9).
+//! What the user is shown is what runs (docs/archive/plan-positioning.md, section
+//! 2; docs/archive/plan-v2.md, section 9).
 //!
 //! - A side picked in a conflict, or 「取回」, carries what the user saw:
 //!   the cloud's version on the card and the saves here then. It is done

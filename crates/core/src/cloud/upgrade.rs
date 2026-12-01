@@ -1,5 +1,5 @@
 //! Bringing a cloud written by 0.6 (layout 1) to layout 2
-//! (docs/plan-v2.md, section 12). Done once per cloud, by the first device
+//! (docs/archive/plan-v2.md, section 12). Done once per cloud, by the first device
 //! that runs a build with layout 2 and wants to write.
 //!
 //! (Copying from one cloud to another when the user switches clouds is
@@ -287,7 +287,7 @@ pub fn line_def(game: &CloudGame) -> String {
 
 /// What kind of install a game on this device is, for [`Line::kind`]: two
 /// installs of one kind that keep the same files ([`line_def`]) are the
-/// same version of the game, and nothing else is (docs/plan-positioning.md,
+/// same version of the game, and nothing else is (docs/archive/plan-positioning.md,
 /// section 3).
 ///
 /// - An emulator's game: `emu:<rule>`. Ryujinx and Eden keep the same files

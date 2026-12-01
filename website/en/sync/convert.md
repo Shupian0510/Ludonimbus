@@ -2,7 +2,7 @@
 
 "Save conversion" in the sidebar uses one version's saves in another version of the same game. The usual case is saves from another store or the Switch going to the Steam version, which Steam Cloud then syncs as usual, with nothing for Ludonimbus to manage. **Neither version has to be in the library.**
 
-<!-- screenshot: convert -->
+![Save conversion](/screenshots/en/convert.png)
 
 ## Games you can convert
 

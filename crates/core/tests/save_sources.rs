@@ -1,5 +1,5 @@
 //! Saves shown by where they come from, and newer progress elsewhere
-//! (docs/plan-positioning.md, section 7: S1 and S2).
+//! (docs/archive/plan-positioning.md, section 7: S1 and S2).
 //!
 //! PC A plays Celeste; PC B has another PC version of it (other folders, so
 //! saves are placed by file name); PC C plays A's version but keeps its saves

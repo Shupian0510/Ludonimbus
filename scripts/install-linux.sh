@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Installs Ludonimbus on Linux, Steam Deck (SteamOS) and Bazzite, into your
-# home folder: no root, works on read-only systems (docs/plan-platforms.md
+# home folder: no root, works on read-only systems (docs/archive/plan-platforms.md
 # §1.5, §2.1). Run it from the folder of the Linux download:
 #
 #   ./install-linux.sh              install or update

@@ -44,7 +44,7 @@ pub struct Adapter {
     #[serde(default)]
     pub roots: BTreeMap<String, String>,
     /// Linux: roots that differ there (XDG folders, Flatpak), replacing the
-    /// ones in `roots` (docs/plan-platforms.md §1.4).
+    /// ones in `roots` (docs/archive/plan-platforms.md §1.4).
     #[serde(default, skip_serializing)]
     pub roots_linux: BTreeMap<String, String>,
     #[serde(default)]

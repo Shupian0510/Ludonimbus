@@ -43,7 +43,7 @@ cargo test -p ludonimbus-app export_bindings   # 重新生成；和其他桌面�
 
 ### Linux（WSL2）
 
-Steam Deck 版的基础（[plan-phase5.md](plan-phase5.md)）。在 WSL2 的 Ubuntu 24.04 里直接用 Windows 这边的源码文件夹，编译输出放在 Linux 自己的磁盘上（快得多，也不和 Windows 的 `target/` 混在一起）：
+Steam Deck 版的基础（[plan-phase5.md](archive/plan-phase5.md)）。在 WSL2 的 Ubuntu 24.04 里直接用 Windows 这边的源码文件夹，编译输出放在 Linux 自己的磁盘上（快得多，也不和 Windows 的 `target/` 混在一起）：
 
 ```bash
 # 一次性：编译工具和桌面应用要的系统库（sudo 要密码时，可以在 Windows 里用 wsl -u root 运行这一行）
@@ -92,13 +92,16 @@ cargo build --release -p ludonimbus-agent          # Flatpak 用的后台服务
 - **托盘**：托盘图标要桌面有 StatusNotifier 宿主（Deck 的桌面模式 KDE 有）；做不出托盘图标时，关闭窗口就退出，不再藏到托盘里（再打开 Ludonimbus 时窗口照常出来）。
 - **更新**：应用里的「更新」不管 Flatpak；用新的 `Ludonimbus.flatpak` 覆盖安装。
 
-**Switch 客户端**（单独的仓库 [Ludonimbus-NX](https://github.com/Shupian0510/Ludonimbus-NX)，本地放在本仓库旁边）：用 devkitPro 编译。devkitpro.org 拒绝这台电脑的下载，WSL2 里的 `/opt/devkitpro` 是从 Docker Hub 的官方镜像 `devkitpro/devkita64` 解出来的；编译：
+**Switch 客户端**（单独的仓库 [Ludonimbus-NX](https://github.com/Shupian0510/Ludonimbus-NX)，本地放在本仓库旁边）：0.3.0 起是 CMake 加 [borealis](https://github.com/xfangfang/borealis) 子模块（仿 Switch 系统菜单的界面库）。devkitpro.org 拒绝这台电脑的下载，在 WSL2 里用 Docker Hub 的官方镜像 `devkitpro/devkita64` 编译：
 
 ```bash
-export DEVKITPRO=/opt/devkitpro PATH=/opt/devkitpro/tools/bin:/opt/devkitpro/devkitA64/bin:$PATH
-cd /mnt/c/…/Ludonimbus-NX && make            # ludonimbus.nro
-cd tests/host && make                         # 共用部分的 Linux 版（要 libmbedtls-dev libjansson-dev）
+cd /mnt/c/…/Ludonimbus-NX && git submodule update --init library/borealis
+docker run --rm -v "$PWD":/src -v nx-build:/build -w /build devkitpro/devkita64:latest \
+  sh -c 'cmake -S /src -B /build -DPLATFORM_SWITCH=ON && cmake --build /build --target ludonimbus.nro'
+cd tests/host && make && ./unit_test /tmp/unit   # 共用部分的 Linux 版（要 libmbedtls-dev libjansson-dev zlib1g-dev）
 ```
+
+界面可以在 Linux 上用假数据看：`-DPLATFORM_DESKTOP=ON -DUSE_SDL2=ON -DUSE_SYSTEM_SDL2=ON` 编出 `ludonimbus_preview`，见那边的 README。
 
 **Switch 局域网接口**：协议见 [nx-protocol.md](nx-protocol.md)；`crates/core/tests/nx_lan.rs` 按 Switch 的角色走一遍，不用 TLS。要试真正的 HTTPS，在设置里打开「允许 Switch 连接」，然后 `curl -k https://127.0.0.1:47716/nx/v1/hello`。
 
@@ -126,7 +129,7 @@ cargo run -p ludonimbus-cli -- game-backup backup botw --dry-run        # 会备
 
 日志在 `%APPDATA%\Ludonimbus\logs\`：`runner.log`（从 Steam 启动时）、`sync.log`、`watcher.log`（托盘后台监视）、`agent.log`（本机接口）、`steam-plugin.log`（安装 / 更新插件）、`gamebackup.log`（游戏本体的备份、恢复、删除）。
 
-手动测试清单：[testing-v0.1.md](testing-v0.1.md)、[testing-v0.2.md](testing-v0.2.md)、[testing-v0.3.md](testing-v0.3.md)、[testing-v0.4.md](testing-v0.4.md)。
+手动测试清单：[testing-v0.1.md](archive/testing-v0.1.md)、[testing-v0.2.md](archive/testing-v0.2.md)、[testing-v0.3.md](archive/testing-v0.3.md)、[testing-v0.4.md](archive/testing-v0.4.md)。
 
 ## 文档站
 
@@ -272,12 +275,12 @@ scripts/             构建与发布脚本
 
 ## 设计文档
 
-- [plan-phase1.md](plan-phase1.md)：整体设计、阶段划分、路线图
-- [plan-phase2.md](plan-phase2.md)：下一阶段（更多云盘、添加游戏、截图与游戏时间、一键加入 Steam）
+- [plan-phase1.md](archive/plan-phase1.md)：整体设计、阶段划分、路线图
+- [plan-phase2.md](archive/plan-phase2.md)：下一阶段（更多云盘、添加游戏、截图与游戏时间、一键加入 Steam）
 - [steam-plugin.md](steam-plugin.md)：Steam 插件、本机接口和一键安装
-- [plan-game-backup.md](plan-game-backup.md)：游戏本体备份（切块、去重、云端布局、恢复）和云盘测速
-- [plan-v2.md](plan-v2.md)：存储 v2（游戏、存档线、快照；绑定和编解码；版本向量；接管 Steam 云存档）和到 1.0 的路线图
-- [plan-playtime.md](plan-playtime.md)：各平台的游戏时间（Steam、模拟器自己的计时，以后的 Xbox）怎么读、怎么加起来不重复
+- [plan-game-backup.md](archive/plan-game-backup.md)：游戏本体备份（切块、去重、云端布局、恢复）和云盘测速
+- [plan-v2.md](archive/plan-v2.md)：存储 v2（游戏、存档线、快照；绑定和编解码；版本向量；接管 Steam 云存档）和到 1.0 的路线图
+- [plan-playtime.md](archive/plan-playtime.md)：各平台的游戏时间（Steam、模拟器自己的计时，以后的 Xbox）怎么读、怎么加起来不重复
 - 同步判定规则：[`crates/core/src/cloud/decide.rs`](../crates/core/src/cloud/decide.rs) 顶部的表格；本机按判定做什么（队列、替换存档、不等云盘）在 [`crates/core/src/sync/`](../crates/core/src/sync/mod.rs)，`mod.rs` 顶部写着各部分在哪个文件
 
 云端目录结构：

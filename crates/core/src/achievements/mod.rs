@@ -17,7 +17,7 @@
 //! - [`detect`] finds a trophy source for a game from its adapter
 //! - [`cloud`]  per-device unlock files in the cloud
 //!
-//! Plan and research: `docs/plan-achievements.md`.
+//! Plan and research: `docs/archive/plan-achievements.md`.
 
 pub mod cloud;
 pub mod detect;

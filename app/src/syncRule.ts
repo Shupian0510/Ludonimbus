@@ -1,5 +1,5 @@
 // How a game syncs by itself on this device, said as what happens rather
-// than as a switch's name (docs/plan-positioning.md §2): who uploads when,
+// than as a switch's name (docs/archive/plan-positioning.md §2): who uploads when,
 // and whether newer saves in the cloud come here by themselves.
 import type { GameView, Overview } from "./api";
 import { msg } from "./i18n";

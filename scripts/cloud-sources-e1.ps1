@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Check E1 of docs/plan-game-backup.md section 10: can Ludonimbus use game files
+  Check E1 of docs/archive/plan-game-backup.md section 10: can Ludonimbus use game files
   that are already in your Quark / Baidu Netdisk instead of uploading them?
 
 .DESCRIPTION

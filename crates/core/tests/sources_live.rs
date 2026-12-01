@@ -1,4 +1,4 @@
-//! Check E1 of docs/plan-game-backup.md, section 10: what Quark (through the
+//! Check E1 of docs/archive/plan-game-backup.md, section 10: what Quark (through the
 //! OpenList server Ludonimbus runs) and Baidu Netdisk let Ludonimbus do with
 //! files that are already in the drive, outside its own folder:
 //!

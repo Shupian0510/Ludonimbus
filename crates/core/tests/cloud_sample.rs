@@ -100,7 +100,7 @@ fn what_0_6_kept_in_a_snapshot_is_still_readable() {
     assert_eq!(m.extra["comment"], "before boss");
 
     // A save folder no root covered is recorded by drive letter; the
-    // migration gives it a named mount point (docs/plan-v2.md, 12.2).
+    // migration gives it a named mount point (docs/archive/plan-v2.md, 12.2).
     let view = line::load(&store, &old_folder("abs-game"), &mut LineCache::default()).unwrap();
     let m = line::read_manifest(&store, &old_folder("abs-game"), &view.head().unwrap().id).unwrap().unwrap();
     assert!(m.files.iter().all(|f| f.path.starts_with("drive-c/lnfix/abs-saves/")));

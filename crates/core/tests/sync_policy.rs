@@ -1,5 +1,5 @@
 //! Who writes into a game's saves, and who shares a line
-//! (docs/plan-positioning.md, sections 2 and 3).
+//! (docs/archive/plan-positioning.md, sections 2 and 3).
 //!
 //! - Uploading is always automatic. A newer version of the game's own line
 //!   is written into its saves by itself only for a game started through

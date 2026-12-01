@@ -1,5 +1,5 @@
 //! Versions that miss a content pack, through the whole sync
-//! (docs/plan-v2.md, sections 3.4, 3.5 and 5.4): the device record told at
+//! (docs/archive/plan-v2.md, sections 3.4, 3.5 and 5.4): the device record told at
 //! once when a large save's base changes, a waiting version made whole
 //! before it goes up, one that can't be (listed once on this device), a
 //! broken newest version found, never taken, repaired by a device that has

@@ -1,5 +1,5 @@
 //! Questions the launch wrapper asks in a full-screen window on handhelds
-//! (docs/plan-phase5.md §1.2): it writes a request file, starts
+//! (docs/archive/plan-phase5.md §1.2): it writes a request file, starts
 //! `ludonimbus-app --prompt <file>` and waits; the app shows the question,
 //! writes the chosen button to `<file>.answer` and exits. System dialogs can
 //! hide behind Steam Big Picture, need a mouse and may not show at all in

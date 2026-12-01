@@ -1,5 +1,5 @@
-// The "Saves" tab of a game (docs/plan-v2.md, 10.2), grouped by where the
-// saves come from (docs/plan-positioning.md §7, S1). First "here": the save
+// The "Saves" tab of a game (docs/archive/plan-v2.md, 10.2), grouped by where the
+// saves come from (docs/archive/plan-positioning.md §7, S1). First "here": the save
 // this device is at, the newest one of each platform and the ones the user
 // keeps, everything else folded away under "automatic saves". Then one group
 // per other source on the game's card (another version, the Switch, an

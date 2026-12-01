@@ -1,5 +1,5 @@
 //! Game records: `library/<game id>.json`, one per card in the library
-//! (docs/plan-v2.md, section 3.3).
+//! (docs/archive/plan-v2.md, section 3.3).
 //!
 //! A record is a small file that any device may rewrite, on clouds that
 //! can't say "write only if nobody else did". So nothing here needs a write
@@ -304,7 +304,7 @@ pub fn same_saves(a: &Line, b: &Line) -> bool {
 
 /// The record whose shared line a game continues, when the library has no
 /// record of it under its own id: only the same version of the game, on
-/// another device (docs/plan-positioning.md, section 3).
+/// another device (docs/archive/plan-positioning.md, section 3).
 ///
 /// `ids` say which game it is: only a strong id finds a card ([`find`]); a
 /// name never does. `format` and `def` say which files its saves are, and
@@ -364,7 +364,7 @@ pub fn binds_for<'a>(line: &'a Line, def: &str, kind: Option<&str>) -> Option<&'
 
 /// Whether one cross-platform rule says that versions with lines of format
 /// `own` keep the same files as the line `line` of `record`, a line of
-/// another format (docs/plan-v2.md, section 6): the game is the rule's
+/// another format (docs/archive/plan-v2.md, section 6): the game is the rule's
 /// (`rule`, from what the version is: its `fmt:` id), the card says so too
 /// (`rule:<id>` among the ids of the line's record or of the card it is part
 /// of now), and the rule has a folder for the platforms of both formats.

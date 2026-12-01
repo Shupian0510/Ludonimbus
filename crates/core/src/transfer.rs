@@ -1,5 +1,5 @@
 //! Moving saves from one version of a game to another: the save migration
-//! screen (docs/plan-migration.md; docs/plan-phase5.md §5.3 V3 and §5.5).
+//! screen (docs/archive/plan-migration.md; docs/archive/plan-phase5.md §5.3 V3 and §5.5).
 //!
 //! The source is a save version in the cloud (any device, any version of
 //! the game) or a version's saves on this PC now ([`From`]); the target a
@@ -1467,7 +1467,7 @@ fn apply_to_cloud(ctx: &Ctx, src: &Loaded, plan: Plan, work: CloudWork, target: 
     Ok(Outcome::Uploaded { id: new.id })
 }
 
-/// How a save version applied here came about (docs/plan-v2.md, section 9):
+/// How a save version applied here came about (docs/archive/plan-v2.md, section 9):
 /// `copy` for one taken as it is, `convert:<how>` for one written another
 /// way (`xbox`: out of or into the Xbox app's containers; `rule`: by a
 /// cross-platform rule; `files`: placed by file name or save class).
