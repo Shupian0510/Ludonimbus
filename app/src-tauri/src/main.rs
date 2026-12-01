@@ -64,6 +64,13 @@ pub fn show_main<R: Runtime>(app: &AppHandle<R>) {
 static NO_TRAY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn main() {
+    // `--agent`: the background service instead of the window, what the
+    // user service of an AppImage on its own runs (core::service).
+    if std::env::args().skip(1).any(|a| a == ludonimbus_core::service::AGENT_ARG) {
+        ludonimbus_core::paths::use_host_folders();
+        ludonimbus_core::headless::run(false);
+        return;
+    }
     // DroidDeck's x86 runtime can lack the OpenGL ES library that WebKit
     // loads for accelerated compositing. Set the fallback before GTK starts.
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
@@ -133,6 +140,32 @@ fn main() {
             #[cfg(unix)]
             if let Err(e) = ludonimbus_core::paths::install_runner() {
                 ludonimbus_core::logger::log("app", format!("could not install the launch wrapper: {e}"));
+            }
+            // Linux: the background service an AppImage set up follows this
+            // AppImage; Ludonimbus's own Steam shortcut, made inside an
+            // AppImage by an older build, points into its temporary mount:
+            // put it right while Steam is closed.
+            if cfg!(target_os = "linux") {
+                std::thread::spawn(|| {
+                    let log = |m: String| ludonimbus_core::logger::log("app", m);
+                    match ludonimbus_core::service::follow_appimage() {
+                        Ok(true) => log("the background service runs this AppImage now".into()),
+                        Ok(false) => {}
+                        Err(e) => log(format!("could not point the background service at this AppImage: {e:#}")),
+                    }
+                    let Ok(cfg) = config::load() else { return };
+                    if ludonimbus_core::steam::is_running() {
+                        return;
+                    }
+                    let Some(root) = ludonimbus_core::steam::root(&cfg) else { return };
+                    for a in ludonimbus_core::steam::accounts(&root) {
+                        match ludonimbus_core::handheld::fix_own_shortcut(&root, &a.id) {
+                            Ok(true) => log(format!("Steam account {}: Ludonimbus's shortcut points at the AppImage again", a.id)),
+                            Ok(false) => {}
+                            Err(e) => log(format!("could not put Ludonimbus's Steam shortcut right: {e:#}")),
+                        }
+                    }
+                });
             }
             let menu = tray_menu(app.handle())?;
             let mut tray = TrayIconBuilder::with_id("main")
@@ -432,6 +465,9 @@ fn main() {
             handheld::handheld_info,
             handheld::set_handheld_mode,
             handheld::steam_add_ludonimbus,
+            handheld::decky_install,
+            handheld::decky_save_zip,
+            handheld::service_install,
             handheld::newer_version,
             handheld::dismiss_newer,
             nx::nx_status,

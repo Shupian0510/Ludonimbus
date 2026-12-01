@@ -286,11 +286,13 @@ fn chassis_type() -> Option<u32> {
     }
 }
 
-/// The handheld this is, when its firmware names a known one. Only a hint
-/// for defaults (the first-run guide's handheld step, Settings): it never
-/// switches the view by itself, since a handheld can sit in a dock.
+/// The handheld this is, when its firmware names a known one, or DroidDeck
+/// (an Android handheld, whose firmware Linux doesn't see). Only a hint for
+/// defaults (the device's name, the first-run guide's handheld step,
+/// Settings): it never switches the view by itself, since a handheld can sit
+/// in a dock.
 pub fn device() -> Option<String> {
-    match_device(&firmware_names()).map(str::to_string)
+    match_device(&firmware_names()).map(str::to_string).or_else(|| droiddeck().then(|| "DroidDeck".to_string()))
 }
 
 fn match_device(names: &[String]) -> Option<&'static str> {
@@ -336,11 +338,13 @@ pub fn steam_shortcut(root: &std::path::Path, account: &str) -> Option<crate::st
 
 /// Add a Steam shortcut that opens Ludonimbus's handheld screen (replacing
 /// an older one, e.g. after Ludonimbus moved). Steam must be closed.
-pub fn add_to_steam(root: &std::path::Path, account: &str, app: &std::path::Path) -> anyhow::Result<u32> {
+pub fn add_to_steam(root: &std::path::Path, account: &str, app: &std::path::Path, args: &[String]) -> anyhow::Result<u32> {
     if let Some(old) = steam_shortcut(root, account) {
         crate::steam::remove_shortcut(root, account, old.appid)?;
     }
     let exe = app.to_string_lossy().into_owned();
+    let mut options: Vec<String> = args.to_vec();
+    options.push(HANDHELD_ARG.into());
     crate::steam::add_shortcut(
         root,
         account,
@@ -348,10 +352,28 @@ pub fn add_to_steam(root: &std::path::Path, account: &str, app: &std::path::Path
             name: "Ludonimbus".into(),
             exe: exe.clone(),
             start_dir: app.parent().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default(),
-            launch_options: HANDHELD_ARG.into(),
+            launch_options: options.join(" "),
             icon: exe,
         },
     )
+}
+
+/// Ludonimbus's own Steam shortcut, made by an older build inside an AppImage,
+/// points into the AppImage's temporary mount (`/tmp/.mount_…`), which is gone
+/// once it exits: put it right ([`crate::paths::self_command`]). Only while
+/// Steam is closed (it writes the file itself when it runs). Whether it was
+/// put right.
+pub fn fix_own_shortcut(root: &std::path::Path, account: &str) -> anyhow::Result<bool> {
+    let Some(old) = steam_shortcut(root, account) else { return Ok(false) };
+    if !old.exe.contains("/.mount_") {
+        return Ok(false);
+    }
+    let (exe, args) = crate::paths::self_command()?;
+    if exe.to_string_lossy().contains("/.mount_") {
+        return Ok(false);
+    }
+    add_to_steam(root, account, &exe, &args)?;
+    Ok(true)
 }
 
 #[cfg(test)]

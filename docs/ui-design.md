@@ -103,6 +103,8 @@
 ---
 
 
+「设置 → 大屏幕与 Switch」（[`HandheldPanel`](../app/src/components/HandheldPanel.tsx)）：Linux 上「加到 Steam」下面多两行，都是 Badge + 小按钮：「Decky 插件」（已安装 / 有新版本 / 未安装 / 没有 Decky Loader；能开终端时「安装」或「更新」，总有「保存 ZIP」，保存后行下一句 `muted small` 说怎么装）和「后台服务」（运行中 / 没在运行 / 未开启 + 「开启」或「启动」；没有 systemd 时不显示）。从终端回来时（窗口重新获得焦点）重新读一次。
+
 ### 大屏幕模式（[`app/src/handheld/`](../app/src/handheld/Handheld.tsx)）
 
 - 掌机和电视用，只用手柄。顶栏：标志、当前页名（`.hh-title`）、右边云盘名和 `Start 菜单` 提示；Start 打开 `Dialog`（游戏库、设置、切换到桌面界面），以后的页面也加在这里。

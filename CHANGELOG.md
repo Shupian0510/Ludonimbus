@@ -91,6 +91,11 @@ Ludonimbus 现在是你的个人云端游戏数据中心：存档、游戏时间
 - 改进：Epic 和 GOG 装的游戏按平台自己的安装记录认出是哪个版本，装在自己选的文件夹里也一样；同一台电脑上 Steam 版和 Epic 版都装了时，Epic 版不再把 Steam 账号文件夹里的存档当成自己的。
 - 修复：在安卓的 DroidDeck 中打开 Ludonimbus 的 x86-64 AppImage 时，窗口空白或启动后立即退出。
 - 新增：Linux 和 Steam Deck 版（预览）：桌面应用、游戏模式下的后台同步和 Decky 插件。快捷菜单面板能启动后台服务、列出并同步所有游戏、处理任何游戏的冲突、全部同步、暂停 / 继续同步、保留这一份，状态实时更新并显示封面。扫描和找存档会看 SD 卡和其他硬盘；后台服务以低优先级运行、注销后继续。另有 Flatpak 包（预览）。
+- 新增：DroidDeck 和 ARM 版 Linux：每个版本都有 x86-64 和 ARM64（aarch64）两种 AppImage 单独下载（`Ludonimbus-<版本>-<架构>.AppImage`），DroidDeck 的「从 GitHub 导入」会选 ARM64 版。Linux 版也能在应用里自动更新，后台服务跟着换成新版。
+- 新增：「设置 → 大屏幕与 Switch」里一键安装 Decky 插件：打开终端，按提示输入密码就装好；没装 Decky Loader 时先用它的官方安装器装上。也可以「保存 ZIP」，从 Decky 的开发者设置（或 DroidDeck 的插件导入）安装。只下载了 AppImage 时，同一处可以开启后台服务，游戏模式里照样同步。
+- 改进：在 AppImage 里「加到 Steam」的 Ludonimbus 快捷方式指向 AppImage 文件本身，不再指向关掉就消失的临时位置；以前加过的会自动改好。后台服务也跟着 AppImage 走：换了位置、装了新版都会跟上。
+- 改进：Linux 上认得出更多模拟器：主目录的 Applications 和 EmuDeck 的 Emulation/tools、装好的 Flatpak、PATH 里的程序，以及 Steam ROM Manager 用 EmuDeck 启动脚本建的快捷方式。模拟器的标志用桌面上显示的那个图标（Flatpak、AppImage 管理器建的启动项、系统软件包）。
+- 改进：新设备的名字默认是机型（Steam Deck、Steam Deck OLED、DroidDeck），不再是每台 Deck 都一样的 steamdeck；DroidDeck 记为掌机。
 - 改进：本机存档全不见了时（删掉了、SD 卡拔了），不会把空存档传上去，显示「本机存档不见了」，可以「从云端恢复」；从 Steam 启动时自动恢复。
 - 新增：Switch 上的自制软件客户端通过局域网和电脑上的 Ludonimbus 同步存档（预览）：A 一键备份、从不覆盖；X「取回…」从这台 Switch、保留的存档、别的 Switch 或电脑上的版本里选一份，先留一份再写入，L 撤销。几台 Switch 上同名的使用者共用存档；Switch 的名字、同步哪些使用者、是否分成不同使用者都在电脑的「设置 → Switch」里设。需要 Switch 客户端 0.2.0。
 
@@ -210,6 +215,11 @@ Other platforms
 - Improved: games the Epic Games Launcher or GOG installed are told apart by the platform's own install records, also in a folder of your choosing; with the Steam and Epic versions of a game on one PC, the Epic version no longer takes the saves in the Steam account's folder for its own.
 - Fixed: the x86-64 AppImage could open a blank window or quit at startup in DroidDeck on Android.
 - New: Linux and Steam Deck (preview): the desktop app, background sync in Gaming Mode and a Decky plugin. The quick access panel starts the background service, lists and syncs every game, settles any game's conflict, syncs all, pauses and resumes syncing and keeps a save, with live status and covers. Scanning and the save finder look at SD cards and other drives; the background service runs at low priority and keeps running after logout. There is also a Flatpak package (preview).
+- New: DroidDeck and ARM Linux: every release has x86-64 and ARM64 (aarch64) AppImages on their own (`Ludonimbus-<version>-<arch>.AppImage`); DroidDeck's "Import from GitHub" picks the ARM64 one. Linux builds update themselves in the app too, and the background service moves to the new version with them.
+- New: install the Decky plugin from Settings → Big screen & Switch in one go: a terminal opens, type your password when asked and it's done; without Decky Loader its official installer runs first. Or "Save ZIP" and install it from Decky's developer settings (or DroidDeck's plugin import). With just the AppImage downloaded, the background service can be turned on in the same place, so Game Mode keeps syncing.
+- Improved: Ludonimbus's own shortcut that "Add to Steam" makes inside an AppImage points at the AppImage file, not at a temporary place that is gone once it closes; ones added before are put right by themselves. The background service follows the AppImage too, when it moves or a newer one is installed.
+- Improved: Linux finds more emulators: the home folder's Applications and EmuDeck's Emulation/tools, installed Flatpaks, programs on PATH, and Steam ROM Manager shortcuts made with EmuDeck's launchers. An emulator's logo is the icon your desktop shows for it (Flatpaks, launchers AppImage managers made, system packages).
+- Improved: a new device is named after its model (Steam Deck, Steam Deck OLED, DroidDeck) instead of "steamdeck" on every Deck; DroidDeck counts as a handheld.
 - Improved: when a game's saves are all gone on this device (deleted, SD card removed), an empty save is never uploaded; it shows "Saves missing here" with "Restore from cloud", and a Steam launch restores them.
 - New: a homebrew client on the Switch syncs saves with Ludonimbus on your PC over the local network (preview): A backs up with one press and never overwrites; X "Take…" picks a save from this Switch, kept saves, your other Switches or the PC's version, keeps a copy first, and L undoes it. Users with the same name share saves across Switches; the Switch's name, which users sync and whether a user is kept separate are set on the PC under Settings → Switch. Needs Switch client 0.2.0.
 

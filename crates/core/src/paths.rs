@@ -151,6 +151,72 @@ pub fn exe_dir() -> PathBuf {
 /// File name of the Steam launch wrapper on this system.
 pub const RUNNER_NAME: &str = if cfg!(windows) { "ludonimbus-run.exe" } else { "ludonimbus-run" };
 
+/// What an AppImage's runtime sets for the app's own GTK and libraries:
+/// other programs started from it would load those and break.
+const APPIMAGE_VARS: &[&str] = &[
+    "LD_LIBRARY_PATH",
+    "GTK_DATA_PREFIX",
+    "GTK_EXE_PREFIX",
+    "GTK_PATH",
+    "GTK_THEME",
+    "GTK_IM_MODULE_DIR",
+    "GTK_IM_MODULE_FILE",
+    "GDK_BACKEND",
+    "GDK_PIXBUF_MODULEDIR",
+    "GDK_PIXBUF_MODULE_FILE",
+    "GIO_MODULE_DIR",
+    "GIO_EXTRA_MODULES",
+    "GSETTINGS_SCHEMA_DIR",
+    "PYTHONHOME",
+    "PYTHONPATH",
+    "QT_PLUGIN_PATH",
+];
+
+/// A program of the system, started from Ludonimbus: inside an AppImage
+/// without [`APPIMAGE_VARS`] and the AppImage's own folders in
+/// `XDG_DATA_DIRS`.
+pub fn host_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    let mut cmd = std::process::Command::new(program);
+    if let Some(appdir) = std::env::var_os("APPDIR") {
+        for name in APPIMAGE_VARS {
+            cmd.env_remove(name);
+        }
+        if let Some(dirs) = std::env::var_os("XDG_DATA_DIRS") {
+            let keep: Vec<PathBuf> = std::env::split_paths(&dirs).filter(|d| !d.starts_with(&appdir)).collect();
+            if let Ok(v) = std::env::join_paths(keep) {
+                cmd.env("XDG_DATA_DIRS", v);
+            }
+        }
+    }
+    cmd
+}
+
+/// The Flatpak's app id.
+pub const FLATPAK_ID: &str = "io.github.shupian0510.ludonimbus";
+
+/// How to start Ludonimbus again from outside, as a Steam shortcut does: the
+/// program and the arguments before Ludonimbus's own. Inside an AppImage the
+/// running program is in a temporary mount that is gone once it exits, so it
+/// is the AppImage file itself (`APPIMAGE`); inside the Flatpak,
+/// `flatpak run <id>`; else this program.
+pub fn self_command() -> std::io::Result<(PathBuf, Vec<String>)> {
+    self_command_from(|k| std::env::var(k).ok(), in_flatpak(), std::env::current_exe)
+}
+
+fn self_command_from(
+    var: impl Fn(&str) -> Option<String>,
+    flatpak: bool,
+    exe: impl FnOnce() -> std::io::Result<PathBuf>,
+) -> std::io::Result<(PathBuf, Vec<String>)> {
+    if let Some(image) = var("APPIMAGE").filter(|p| !p.trim().is_empty()) {
+        return Ok((PathBuf::from(image), Vec::new()));
+    }
+    if flatpak {
+        return Ok((PathBuf::from("/usr/bin/flatpak"), vec!["run".into(), FLATPAK_ID.into()]));
+    }
+    Ok((exe()?, Vec::new()))
+}
+
 /// The Steam launch wrapper: next to the current executable on Windows; on
 /// Linux and macOS the copy in `<data>/bin` (see [`install_runner`]).
 pub fn runner_exe() -> PathBuf {
@@ -256,5 +322,22 @@ mod tests {
         if !cfg!(target_os = "linux") {
             assert!(extra_drives().is_empty());
         }
+    }
+}
+
+#[cfg(test)]
+mod self_tests {
+    use super::*;
+
+    #[test]
+    fn ludonimbus_starts_again_from_its_appimage_or_flatpak() {
+        let env = |pairs: &'static [(&'static str, &'static str)]| move |k: &str| pairs.iter().find(|(n, _)| *n == k).map(|(_, v)| v.to_string());
+        let here = || Ok(PathBuf::from("/tmp/.mount_LudoXyz/usr/bin/ludonimbus-app"));
+        let (exe, args) = self_command_from(env(&[("APPIMAGE", "/home/deck/Applications/Ludonimbus.AppImage")]), false, here).unwrap();
+        assert_eq!((exe, args.len()), (PathBuf::from("/home/deck/Applications/Ludonimbus.AppImage"), 0), "the AppImage, not its mount");
+        let (exe, args) = self_command_from(env(&[]), true, here).unwrap();
+        assert_eq!((exe, args), (PathBuf::from("/usr/bin/flatpak"), vec!["run".to_string(), FLATPAK_ID.to_string()]));
+        let (exe, _) = self_command_from(env(&[]), false, || Ok(PathBuf::from("C:/Program Files/Ludonimbus/ludonimbus-app.exe"))).unwrap();
+        assert_eq!(exe, PathBuf::from("C:/Program Files/Ludonimbus/ludonimbus-app.exe"));
     }
 }

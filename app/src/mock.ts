@@ -2061,10 +2061,19 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
         mode: mockHandheldMode,
         inSteam: null,
         xboxFse: false,
+        // Linux only: ?scene=settings-linux.
+        decky: mockScene === "settings-linux" ? { loader: true, installed: null, bundled: "1.0.0", terminal: true, droiddeck: false } : null,
+        service: { systemd: mockScene === "settings-linux", installed: false, running: false },
       });
     case "set_handheld_mode":
       mockHandheldMode = args.mode as HandheldMode;
       return delay(undefined);
+    case "decky_install":
+      return delay(null);
+    case "decky_save_zip":
+      return delay("/home/deck/Downloads/Ludonimbus-decky.zip");
+    case "service_install":
+      return delay(true);
     case "steam_add_ludonimbus":
       return delay(3123456789, 600);
     case "newer_version":
