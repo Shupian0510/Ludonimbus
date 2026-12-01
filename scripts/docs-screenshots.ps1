@@ -39,7 +39,8 @@ $all = @(
     # Settings
     "settings", "settings-cloud", "settings-cloud-google", "settings-cloud-folder", "settings-cloud-migrate",
     "settings-cloud-webdav", "settings-cloud-s3", "settings-cloud-quark", "settings-language", "settings-devices", "settings-sgdb",
-    "settings-steam", "settings-steam-plugin", "settings-achievements", "settings-speed",
+    "settings-steam", "settings-steam-plugin", "settings-achievements", "settings-speed", "settings-cloud-nutstore", "settings-accounts",
+    "settings-linux", "settings-switch", "report",
     # Add game
     "add-game-platforms", "add-game-setup", "add-game-scan", "add-game-scan-folder", "add-game-manual", "save-finder", "add-to-steam",
     "add-game-emulator", "add-game-emulator-games", "add-game-file",

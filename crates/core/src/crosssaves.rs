@@ -1,5 +1,5 @@
 //! Games whose saves are the same files on several platforms
-//! (`rules/games/<id>.yaml`, one file per game; docs/plan-v2.md section 11).
+//! (`rules/games/<id>.yaml`, one file per game; docs/archive/plan-v2.md section 11).
 //!
 //! Without a rule, only versions on the same platform are one game in the
 //! save library ([`savelib::save_scope`]). A rule says that a game's
@@ -85,7 +85,7 @@ pub struct VersionRule {
     pub xml: String,
 }
 
-/// A game's rule as written in `rules/games/<id>.yaml` (docs/plan-v2.md,
+/// A game's rule as written in `rules/games/<id>.yaml` (docs/archive/plan-v2.md,
 /// section 11). Unknown fields are refused, so a misspelt one is noticed.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -446,7 +446,7 @@ pub fn is_folder(rule: &Rule, scope: &str, dir: &str) -> bool {
 
 /// Whether the rule's two platforms `a` and `b` are known to keep the very
 /// same files, so that versions on them would share one save line without
-/// asking (docs/plan-v2.md, sections 6 and 11: "直接共用").
+/// asking (docs/archive/plan-v2.md, sections 6 and 11: "直接共用").
 ///
 /// No pair is yet: `checked` is free text, not a verdict, and every pair a
 /// rule gives is asked once ([`crate::join::suggestion`]). This is the one

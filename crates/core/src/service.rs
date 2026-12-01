@@ -1,6 +1,6 @@
 //! The background service on Linux: [`crate::headless`] run by
 //! `systemd --user`, for Steam Deck Game Mode, where the desktop app doesn't
-//! run (docs/plan-platforms.md §2.1). Both `scripts/install-linux.sh` (the
+//! run (docs/archive/plan-platforms.md §2.1). Both `scripts/install-linux.sh` (the
 //! tarball) and the app (an AppImage on its own: Settings › Big screen &
 //! Switch, and before installing the Decky plugin, which talks to it) write
 //! the same unit, running the AppImage with [`AGENT_ARG`], so in-app updates

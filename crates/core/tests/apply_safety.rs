@@ -1,5 +1,5 @@
 //! Writing a version's files to a device is all or nothing
-//! (docs/plan-v2.md, section 6, "安全网"): a file that doesn't read back as
+//! (docs/archive/plan-v2.md, section 6, "安全网"): a file that doesn't read back as
 //! the version says, or one that can't be replaced, leaves the saves as
 //! they were. One test, because the data directory is chosen through an
 //! environment variable.

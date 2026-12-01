@@ -1,4 +1,4 @@
-//! Sharing one save with someone else (docs/plan-v2.md, section 9): the
+//! Sharing one save with someone else (docs/archive/plan-v2.md, section 9): the
 //! file says nothing of whose it was; taken in, it goes beside the history
 //! of the friend's line, kept, and changes nothing until they make it
 //! current. One test, because the data directory is chosen through an

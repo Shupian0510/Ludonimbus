@@ -1,5 +1,5 @@
 //! Ludonimbus without a window, for Steam Deck Game Mode and other screens
-//! without a desktop (docs/plan-platforms.md §2.1): what `ludonimbus-agent`
+//! without a desktop (docs/archive/plan-platforms.md §2.1): what `ludonimbus-agent`
 //! runs, and the app with `--agent` ([`crate::service::AGENT_ARG`]), which
 //! is what the user service of an AppImage on its own starts. Run by
 //! `systemd --user` (see [`crate::service`] and `scripts/install-linux.sh`).

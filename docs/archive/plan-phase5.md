@@ -40,7 +40,7 @@
 
 ### 1.2 包装器的提示
 
-现在包装器的冲突选择、出错提示都是系统对话框（[runner/main.rs:139](../crates/runner/src/main.rs) 的 `rfd::MessageDialog`）。在掌机上：对话框可能被大屏幕界面挡住，只能用鼠标点，Deck 游戏模式里还不一定显示。
+现在包装器的冲突选择、出错提示都是系统对话框（[runner/main.rs:139](../../crates/runner/src/main.rs) 的 `rfd::MessageDialog`）。在掌机上：对话框可能被大屏幕界面挡住，只能用鼠标点，Deck 游戏模式里还不一定显示。
 
 改成：在掌机环境里，包装器以子进程启动 `ludonimbus-app --prompt <请求文件>`，全屏显示同样的选项（A = 用云端、X = 用本机、B = 取消），把结果写回文件后退出；包装器等它结束再继续。
 
@@ -106,7 +106,7 @@ H、W 已实现，自动测试通过，等你按 [testing-v0.7.md](testing-v0.7.
 - **包装器的提示**在游戏模式里走 H（1.2）。
 - **发布**：AppImage + 安装脚本，标「预览版」；招募社区测试者（GitHub Discussions）。
 
-**进度（2026-11-24）**：准备工作的第一部分完成（WSL2 里的 Ubuntu 24.04，做法见 [development.md](development.md)「Linux（WSL2）」）。
+**进度（2026-11-24）**：准备工作的第一部分完成（WSL2 里的 Ubuntu 24.04，做法见 [development.md](../development.md)「Linux（WSL2）」）。
 
 - core、命令行工具、启动包装器在 Linux 上编译通过，测试全部通过（143 个单元测试 + 13 个集成测试；Windows 上多 2 个只在 Windows 有意义的）。桌面应用在 Linux 上能编译、能启动（本机接口起来了；窗口内容还没亲眼看过）。
 - 修掉的真问题：路径展开和路径根（`spec::expand` / `tokenize`）写死了 `\`；路径比较在 Linux 上改成区分大小写；Linux 上根目录以外的路径记成 `abs/…` 并能恢复；存档查找器的噪音过滤和文件夹合并；新建文件夹里马上写入的文件（Linux 的文件监视会漏掉）；Windows 上做的游戏本体备份恢复到 Linux 时取文件夹名；Steam 快捷方式备份在同一毫秒内写两次会互相覆盖。
@@ -127,7 +127,7 @@ H、W 已实现，自动测试通过，等你按 [testing-v0.7.md](testing-v0.7.
 - **本地接口 API 3**（应用和后台服务都支持）：同步时可以带 `resolution=cloud|local`（手柄处理冲突），新增「另一个版本有更新的存档」的查询、应用和忽略。
 - **Decky 插件**（`plugin-decky/`）：快捷菜单面板显示正在玩（或最近启动）的游戏的云存档状态，立即同步、冲突二选一、另一个版本有更新的存档时应用、版本列表里恢复，全部手柄可用。后端只读 `agent.json` 转发请求。
 - **安装**：`scripts/install-linux.sh` 装到家目录（只读系统也能用）：AppImage、包装器、后台服务、菜单项、systemd 用户服务；`--uninstall` 卸载。CI 新增 `linux-dev-build`：main 上每次提交生成 Linux 下载包（AppImage + 包装器 + 后台服务 + 安装脚本）和 Decky 插件 zip。
-- **进度（2026-11-28，对照 OpenSave 补上的 Deck 功能）**：Decky 面板连不上时可以「启动 Ludonimbus」（经插件后端 `systemctl --user start`）；列出游戏库里的每个游戏（状态、立即同步 / 取回、冲突二选一、全部同步）；暂停 / 继续同步（[pause.rs](../crates/core/src/pause.rs)）；「保留这一份」；用 `/v1/changes` 等变化代替每 5 秒轮询，显示封面（本机接口 API 6，见 [steam-plugin.md](steam-plugin.md)）。本机存档全不见了时不上传空存档，显示「本机存档不见了」，只在用户取回或经 Steam 启动前写回。后台服务的用户服务降低优先级、尝试打开 lingering，也补传等着上传的版本。扫描和存档查找器看 `/run/media`、`/var/mnt`、`/mnt` 下的其他硬盘。桌面应用的 Flatpak 包（CI artifact，沙箱里做不到的见 [development.md](development.md)「Flatpak」）。都还没在真机上试过。
+- **进度（2026-11-28，对照 OpenSave 补上的 Deck 功能）**：Decky 面板连不上时可以「启动 Ludonimbus」（经插件后端 `systemctl --user start`）；列出游戏库里的每个游戏（状态、立即同步 / 取回、冲突二选一、全部同步）；暂停 / 继续同步（[pause.rs](../../crates/core/src/pause.rs)）；「保留这一份」；用 `/v1/changes` 等变化代替每 5 秒轮询，显示封面（本机接口 API 6，见 [steam-plugin.md](../steam-plugin.md)）。本机存档全不见了时不上传空存档，显示「本机存档不见了」，只在用户取回或经 Steam 启动前写回。后台服务的用户服务降低优先级、尝试打开 lingering，也补传等着上传的版本。扫描和存档查找器看 `/run/media`、`/var/mnt`、`/mnt` 下的其他硬盘。桌面应用的 Flatpak 包（CI artifact，沙箱里做不到的见 [development.md](../development.md)「Flatpak」）。都还没在真机上试过。
 - **还没做 / 待验证**：AppImage 进正式发布流程（release.yml 还没改，另一个会话在改它）；Linux 上的自动更新；Steam 快捷方式用了 Proton 但程序不是 `.exe` 的情况（`CompatToolMapping`）；EmuDeck 的符号链接；Flatpak 版 Steam 的启动选项能不能调用家目录里的包装器（沙箱）；Millennium 插件在 Linux 桌面模式里能不能用；Decky 插件在真机上的界面。
 
 ---
@@ -153,7 +153,7 @@ H、W 已实现，自动测试通过，等你按 [testing-v0.7.md](testing-v0.7.
 **进度（2026-11-24，S1 电脑这边）**：已实现，自动测试通过。
 
 - `core::nxlan`：局域网 HTTPS 接口（端口 47716，自签名证书，Switch 固定证书指纹）、UDP 47717 广播发现、6 位配对码（5 分钟、5 次）换设备令牌（电脑只存哈希）。设置里「Switch」一节可以打开、配对、移除；桌面应用和后台服务（Deck）都能提供，应用运行时后台服务让开。
-- 接口：上报存档换状态（upload / synced / localNewer / cloudNewer / conflict）、版本列表、下载某个版本（只含这个游戏的 `nxsave-` / `nxdevice-` 文件）、上传成新版本。云端还没有这个游戏时，电脑建好云端定义（身份 `nx:<title id>`），之后电脑上的 Ryujinx / Eden 条目会自动关联。协议写在 [nx-protocol.md](nx-protocol.md)。
+- 接口：上报存档换状态（upload / synced / localNewer / cloudNewer / conflict）、版本列表、下载某个版本（只含这个游戏的 `nxsave-` / `nxdevice-` 文件）、上传成新版本。云端还没有这个游戏时，电脑建好云端定义（身份 `nx:<title id>`），之后电脑上的 Ryujinx / Eden 条目会自动关联。协议写在 [nx-protocol.md](../nx-protocol.md)。
 - **只作备份的上传**（`backup=1`，2026-11-24 补上）：冲突时选「用云端的」，Switch 先把自己的存档存成备份版本（和电脑上「恢复前」的版本一样，不会成为最新版本，内容相同不重复存），再下载。
 - **Switch 客户端**（2026-11-24）：仓库 [Ludonimbus-NX](https://github.com/Shupian0510/Ludonimbus-NX)（C++17 + libnx，MIT，公开），已经能编译出 `ludonimbus.nro`（CI 每次推送都编译，在 Actions 的 artifact 里），等你在 Switch 上实测。
   - 工具链：devkitpro.org 拒绝这台电脑的下载（Cloudflare 403），改为从 Docker Hub 取 devkitPro 官方镜像 `devkitpro/devkita64`，只把 `/opt/devkitpro` 解压进 WSL2（你同意的做法）。
@@ -165,7 +165,7 @@ H、W 已实现，自动测试通过，等你按 [testing-v0.7.md](testing-v0.7.
   - 上传进电脑已有的待上传队列（`pending/<游戏>/`），马上回复，后台上传、失败重试、重启后接着传；电脑上的模拟器同步这个游戏时也会先把它传上去。
   - 写入前按 `parent` 检查云端最新版本，对不上返回 `409`，Switch 弹出冲突选择（也修掉了「Switch 列表刷新后电脑又玩了一会儿，Switch 再上传会把旧进度变成最新版本」的问题）；用户选「用 Switch 的」时带 `force=1`。
   - 下载改成后台任务，Switch 显示已用的秒数，可以按 B 不等（电脑照样取完）。
-  - 测试：`nx_lan.rs` 重写（含 409、队列、下载任务）；Switch 的 host test 25 项对真正的 HTTPS 服务全部通过。协议说明见 [nx-protocol.md](nx-protocol.md)。
+  - 测试：`nx_lan.rs` 重写（含 409、队列、下载任务）；Switch 的 host test 25 项对真正的 HTTPS 服务全部通过。协议说明见 [nx-protocol.md](../nx-protocol.md)。
 
 ### 4.2 S1：Switch 客户端，经电脑同步
 

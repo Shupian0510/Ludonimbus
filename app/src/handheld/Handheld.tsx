@@ -1,4 +1,4 @@
-// Big screen mode (docs/plan-phase5.md §1.1; the 1.0 backlog, item 5): full
+// Big screen mode (docs/archive/plan-phase5.md §1.1; the 1.0 backlog, item 5): full
 // screen, large, run with a controller, on handhelds and TVs. Shows the save library (one card per game, grey when
 // it isn't on this device), a game's sync status, its versions and its
 // saves as the desktop's Saves tab arranges them (here first, then one group

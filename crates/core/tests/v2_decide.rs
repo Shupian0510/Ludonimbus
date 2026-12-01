@@ -1,4 +1,4 @@
-//! What a sync decides (docs/plan-v2.md, section 5.2), on save lines read
+//! What a sync decides (docs/archive/plan-v2.md, section 5.2), on save lines read
 //! the real way: every row of the table in `cloud::decide`, the rules that
 //! override it, and whole stories of two devices.
 

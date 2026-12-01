@@ -1,4 +1,4 @@
-//! Games installed through Steam itself (docs/plan-v2.md, section 8).
+//! Games installed through Steam itself (docs/archive/plan-v2.md, section 8).
 //!
 //! Such a game is in the library in one of three states:
 //!

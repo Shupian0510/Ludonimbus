@@ -1,5 +1,5 @@
 //! Cloud layout 2: what its files contain and where they live
-//! (docs/plan-v2.md, section 3). Reading a save line through a `Store` is in
+//! (docs/archive/plan-v2.md, section 3). Reading a save line through a `Store` is in
 //! [`super::line`].
 //!
 //! Rules every type here follows (section 3.9):
@@ -272,14 +272,14 @@ pub struct Line {
     /// (`emu:<rule>`), one recompilation (`recomp:<rule>`). Installs of the
     /// same kind that keep the same files (`def`) are the same version and
     /// share the line by themselves; other versions only when the user says
-    /// so (docs/plan-positioning.md, section 3). Lines made before 1.0
+    /// so (docs/archive/plan-positioning.md, section 3). Lines made before 1.0
     /// don't say: `def` alone decides for them, as it did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
     /// Versions of the game that keep these saves in other folders, and
     /// which folder of theirs is which folder here: what a user confirmed
     /// once on one device, so that the next device with such a version
-    /// joins without asking (docs/plan-v2.md, section 6).
+    /// joins without asking (docs/archive/plan-v2.md, section 6).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub binds: Vec<LineBind>,
     /// Online auto-sync ([`crate::sync::auto`]): the devices on the line take
@@ -544,7 +544,7 @@ pub struct PinRef {
 // ----------------------------------------------------------------------- mark
 
 /// `<snapshot id>.incomplete.json`: a snapshot a pack of which is not in the
-/// cloud (docs/plan-v2.md, section 3.4). One fact, one file: while it is
+/// cloud (docs/archive/plan-v2.md, section 3.4). One fact, one file: while it is
 /// there no device takes the snapshot, and the device that puts the pack
 /// back removes it. It shows in the line's listing, so every device learns
 /// of it from the request a sync makes anyway; what it says is kept in the

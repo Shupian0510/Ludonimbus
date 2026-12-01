@@ -149,7 +149,7 @@ pub async fn steam_set_root(path: Option<String>) -> CmdResult<Option<String>> {
 }
 
 // ---------------------------------------------------------------------------
-// Games installed through Steam (docs/plan-v2.md, section 8)
+// Games installed through Steam (docs/archive/plan-v2.md, section 8)
 
 /// The games Steam installed, and how each stands with Ludonimbus, with
 /// the icons Steam keeps of them.

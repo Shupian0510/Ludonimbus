@@ -311,7 +311,7 @@ export const cloudFound = {
   here: "本机已装",
 };
 
-/** 游戏库：只在云端的游戏、同一个游戏的几个版本、把存档应用到别的版本（docs/plan-phase5.md 第 5 节）。 */
+/** 游戏库：只在云端的游戏、同一个游戏的几个版本、把存档应用到别的版本（docs/archive/plan-phase5.md 第 5 节）。 */
 export const savelib = {
   cloudOnly: "只在云端",
   cloudOnlyHint: "存档只在云端，还没有恢复到这台电脑",
@@ -420,7 +420,7 @@ export const savelib = {
   safe: "写入前会先把目标现在的存档保留到云端，可以在它的「存档」里恢复。",
 };
 
-/** 跨平台：同一个游戏的不同版本（平台）之间用存档（Migrate.tsx，docs/plan-migration.md）。 */
+/** 跨平台：同一个游戏的不同版本（平台）之间用存档（Migrate.tsx，docs/archive/plan-migration.md）。 */
 export const migration = {
   titleTake: "跨平台：用到这里",
   titleSend: "跨平台：发到另一个版本",
@@ -510,7 +510,7 @@ export const migration = {
   retry: "重试",
 };
 
-/** 大屏幕模式：掌机和电视上全屏、手柄操作的界面和启动时的全屏提示（docs/plan-phase5.md 第 1、2 节；1.0 backlog 第 5 项）。 */
+/** 大屏幕模式：掌机和电视上全屏、手柄操作的界面和启动时的全屏提示（docs/archive/plan-phase5.md 第 1、2 节；1.0 backlog 第 5 项）。 */
 export const handheld = {
   library: "游戏库",
   settings: "设置",
@@ -635,7 +635,7 @@ export const handheld = {
   achievementsOf: (n: number, total: number) => `成就 ${n} / ${total}`,
 };
 
-/** 设置 → Switch：Switch 上的自制程序经局域网通过这台电脑同步存档（docs/plan-platforms.md 4.3）。 */
+/** 设置 → Switch：Switch 上的自制程序经局域网通过这台电脑同步存档（docs/archive/plan-platforms.md 4.3）。 */
 export const nx = {
   title: "Switch",
   on: "已打开",
@@ -987,7 +987,7 @@ export const saves = {
   refused: (n: number, why: string) => `${n} 份没有改：${why}`,
 };
 
-/** 收藏页：总时长、游戏数、成就，「已通关」和「已归档」两个书架（docs/plan-v2.md 10.5）。 */
+/** 收藏页：总时长、游戏数、成就，「已通关」和「已归档」两个书架（docs/archive/plan-v2.md 10.5）。 */
 export const collection = {
   title: "收藏",
   playtime: "总时长",
@@ -996,7 +996,7 @@ export const collection = {
   achievementsHint: (unlocked: number, total: number) => `解锁了 ${unlocked} 个，一共 ${total} 个（本机认得出成就的游戏）`,
 };
 
-/** 游戏页上「和另一个版本共用存档」的那一行（docs/plan-v2.md 第 6 节「问一次」）。 */
+/** 游戏页上「和另一个版本共用存档」的那一行（docs/archive/plan-v2.md 第 6 节「问一次」）。 */
 export const join = {
   text: (device: string) => `和 ${device} 上的版本是同一份存档。共用进度？`,
   textRule: (from: string) => `${from} 版和这个版本的存档是通用的。共用进度？`,
@@ -1872,7 +1872,7 @@ export const achievements = {
   toastTest: "测试",
 };
 
-/** 写进本机的方针（docs/plan-positioning.md）：同步、和云端不一样的游戏、全部同步、共用进度、通知。 */
+/** 写进本机的方针（docs/archive/plan-positioning.md）：同步、和云端不一样的游戏、全部同步、共用进度、通知。 */
 export const policy = {
   notifySetting: "云端有更新时通知",
   notifySettingHint: "Ludonimbus 在托盘里时，不经 Steam 启动的游戏在云端有了更新的存档（别的设备玩过），弹一条系统通知。点一下打开这个游戏，按「同步」。",
@@ -1911,7 +1911,7 @@ export const policy = {
 /** 中文和英文、数字之间留一个空格：名字开头或结尾是字母、数字时补上。 */
 const gap = (s: string) => `${/^[A-Za-z0-9]/.test(s) ? " " : ""}${s}${/[A-Za-z0-9]$/.test(s) ? " " : ""}`;
 
-// 别处的存档：「存档」页签里按来源分组，游戏页上「有更新的进度」那一行（docs/plan-positioning.md 第 7 节 S1、S2）。
+// 别处的存档：「存档」页签里按来源分组，游戏页上「有更新的进度」那一行（docs/archive/plan-positioning.md 第 7 节 S1、S2）。
 export const sources = {
   here: "这里",
   hereName: (name: string) => `${name}（这里）`,
@@ -1964,7 +1964,7 @@ export const kit = {
   keptFirst: "这里现在的存档会先保留，可以撤销",
 };
 
-/** 游戏在这台设备上怎么自己同步：说会发生什么，不写开关的名字（syncRule.ts，docs/plan-positioning.md 第 2 节）。 */
+/** 游戏在这台设备上怎么自己同步：说会发生什么，不写开关的名字（syncRule.ts，docs/archive/plan-positioning.md 第 2 节）。 */
 export const syncRule = {
   title: "自动同步",
   text: {

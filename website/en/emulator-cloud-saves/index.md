@@ -72,4 +72,4 @@ Yes, per game, as long as saves are in the `saves` folder inside the RetroArch f
 Use the [save finder](../games/save-finder.md) to pick its save folder, or contribute a rule to [`adapters/emulators.yaml`](https://github.com/Shupian0510/Ludonimbus/blob/main/adapters/emulators.yaml).
 
 **Does it work with EmuDeck or on a Steam Deck?**
-Ludonimbus runs on Windows 10 and 11 only for now. On Windows it works with emulators installed any way, including portable builds.
+Yes. The Linux version knows EmuDeck's folders (`~/Emulation/tools`, `~/Applications`), installed Flatpak emulators and the shortcuts Steam ROM Manager creates; see [Linux and Steam Deck](../platforms/linux.md). On Windows it works with emulators installed any way, including portable builds.

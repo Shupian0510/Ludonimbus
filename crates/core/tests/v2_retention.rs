@@ -1,4 +1,4 @@
-//! What retention keeps of a save line (docs/plan-v2.md, section 5.4): each
+//! What retention keeps of a save line (docs/archive/plan-v2.md, section 5.4): each
 //! rule on its own, all of them together, and that nothing 0.6 keeps is
 //! deleted. The lines are written into a store and read back with
 //! `line::load` (`line::load_all` for the one in two folders), so the heads

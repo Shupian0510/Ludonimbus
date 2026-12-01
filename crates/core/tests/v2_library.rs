@@ -1,6 +1,6 @@
 //! Game records of cloud layout 2: refreshing the library, changing a record
 //! from two devices, records that turn out to be the same game, and how many
-//! requests each costs (docs/plan-v2.md, sections 3.3 and 5.6).
+//! requests each costs (docs/archive/plan-v2.md, sections 3.3 and 5.6).
 
 use chrono::{DateTime, TimeZone, Utc};
 use ludonimbus_core::cloud::library::{self, Library, LibraryCache, Match};

@@ -174,7 +174,7 @@ pub struct SnapshotSummary {
 }
 
 /// The absolute folders of the device that made a snapshot. Layout 2 has no
-/// field for them; until bindings replace them (docs/plan-v2.md, 4.2) they
+/// field for them; until bindings replace them (docs/archive/plan-v2.md, 4.2) they
 /// ride along as an extra field, because applying a save of another version
 /// of the game still reads them.
 pub const ROOTS: &str = "roots";
@@ -949,7 +949,7 @@ pub fn resolve_logical(roots: &BTreeMap<String, PathBuf>, logical: &str) -> Resu
 /// local save files that are not part of it. Callers must protect the
 /// current saves first (pre-restore snapshot).
 ///
-/// All or nothing (docs/plan-v2.md, section 6, "安全网"): every file is
+/// All or nothing (docs/archive/plan-v2.md, section 6, "安全网"): every file is
 /// written beside its place and read back first, and one that is not what
 /// the version says stops it with the saves untouched. Then the files are
 /// put in place, each one's old content kept beside it until all are; a
@@ -1046,7 +1046,7 @@ fn put_back(e: anyhow::Error, begun: Vec<wgs::Replacement>, say_unchanged: bool)
 }
 
 /// [`apply_with`] for a version that keeps files of the line in the Xbox
-/// app's containers ([`Codec::Wgs`]; docs/plan-v2.md, sections 4.2 and 6).
+/// app's containers ([`Codec::Wgs`]; docs/archive/plan-v2.md, sections 4.2 and 6).
 /// Writing into them is experimental, so it is held to more than writing
 /// plain files:
 ///

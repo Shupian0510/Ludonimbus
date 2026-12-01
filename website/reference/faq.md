@@ -48,7 +48,7 @@
 
 ### 支持 macOS、Linux 或 Steam Deck 吗？
 
-Windows 10 / 11 是主要平台。从 1.0 开始有 Linux 和 Steam Deck 版（预览），见 [Linux 和 Steam Deck](../platforms/linux.md)。macOS 暂时不支持。
+Windows 10 / 11 是主要平台。从 1.0 开始有 Linux、Steam Deck 和 DroidDeck 版（预览），见 [Linux 和 Steam Deck](../platforms/linux.md)；Switch 主机见 [Switch 主机](../platforms/switch.md)。macOS 暂时不支持。
 
 ## 故障排查
 
@@ -90,5 +90,7 @@ Windows 10 / 11 是主要平台。从 1.0 开始有 Linux 和 Steam Deck 版（�
 
 - 「发给开发者」：不需要 GitHub 账号，在 GitHub 上建一个公开的 issue；可以附上这个游戏的存档，只给开发者看，90 天后删除（见[隐私政策](../privacy.md#report)）。
 - 「在 GitHub 提交」：打开 GitHub 的新 issue 页，正文已经在剪贴板里，粘贴后提交。
+
+![报告问题](/screenshots/zh-CN/report.png)
 
 也可以直接到 [GitHub Issues](https://github.com/Shupian0510/Ludonimbus/issues) 反馈，写上 Ludonimbus 版本（「设置 → 关于」）、用的云盘、出问题的游戏和步骤，附上相关日志。

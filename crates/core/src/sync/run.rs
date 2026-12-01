@@ -104,7 +104,7 @@ pub fn upload(ctx: &Ctx, game: &GameEntry) -> Result<Outcome> {
 }
 
 /// Whether Ludonimbus writes a newer version of the game's own line into
-/// its saves without asking (docs/plan-positioning.md, section 2): a game
+/// its saves without asking (docs/archive/plan-positioning.md, section 2): a game
 /// started through Steam, by the launch wrapper before it starts (a game
 /// added to Steam, a game Steam installed that Ludonimbus manages), or in
 /// the background while it isn't running (one Ludonimbus manages without
@@ -388,7 +388,7 @@ fn not_into_missing(key: &str, action: Action) -> Action {
 }
 
 /// What a sync that nobody chose for does with a game whose saves Steam
-/// Cloud keeps ([`GameEntry::backup_only`], docs/plan-v2.md, section 8.2):
+/// Cloud keeps ([`GameEntry::backup_only`], docs/archive/plan-v2.md, section 8.2):
 /// Steam decides which saves are current, Ludonimbus keeps their history,
 /// and writes nothing into the game's saves by itself.
 ///
@@ -419,7 +419,7 @@ fn backup_only(key: &str, action: Action, local: &Local, view: &LineView) -> Act
 /// launch wrapper, after a wrapper that was terminated, a sync after
 /// playing it was owed), unless the game is one the background keeps up
 /// to date itself, a Steam game Ludonimbus manages without the wrapper
-/// (docs/plan-v2.md, section 8.3). The launch wrapper's syncs before and
+/// (docs/archive/plan-v2.md, section 8.3). The launch wrapper's syncs before and
 /// after playing, and what the user starts ("立即同步", a sync from the
 /// Steam plugin), still take a newer version of the line: that is 「取回」.
 fn only_uploads(game: &GameEntry, trigger: Trigger) -> bool {
@@ -430,7 +430,7 @@ fn only_uploads(game: &GameEntry, trigger: Trigger) -> bool {
 }
 
 /// What a sync nobody chose does for a game that wasn't started through
-/// Steam (docs/plan-positioning.md, section 2): uploading only adds a
+/// Steam (docs/archive/plan-positioning.md, section 2): uploading only adds a
 /// version to the cloud and is always done; writing into the game's saves
 /// overwrites something, so it isn't done by itself ([`only_uploads`]).
 ///
@@ -451,7 +451,7 @@ fn upload_only(key: &str, action: Action) -> Action {
 
 /// What a sync that nobody chose for does with a version that keeps its
 /// saves in the Xbox app's containers ([`crate::bind::Codec::Wgs`],
-/// docs/plan-v2.md, section 6): writing into them is experimental (the Xbox
+/// docs/archive/plan-v2.md, section 6): writing into them is experimental (the Xbox
 /// app's own cloud sync may put its saves back), so it never happens by
 /// itself.
 ///

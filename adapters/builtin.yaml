@@ -23,7 +23,7 @@
 #   relocate   游戏换到新文件夹（比如解压了新版本）时怎么自动找到它
 #   uploadOnGameExit  游戏进程（waitFor）一退出就上传，不等一直开着的启动器关闭
 #
-# 游戏本体备份（docs/plan-game-backup.md 第 8 节）用的字段：
+# 游戏本体备份（docs/archive/plan-game-backup.md 第 8 节）用的字段：
 #   userFiles       玩家自己提供的文件（原版 ROM、从自己主机导出的游戏数据）
 #   userFilesFrom / configFrom
 #                   某个设置文件里写的位置：{ file: 设置文件, ini: [键] 或 json: [键路径，* 代表每一项], also: [旁边的位置，如 ../exefs] }

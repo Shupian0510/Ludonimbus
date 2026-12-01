@@ -1,4 +1,4 @@
-//! Save lines (docs/plan-v2.md, section 7): the lines a game on this device
+//! Save lines (docs/archive/plan-v2.md, section 7): the lines a game on this device
 //! can follow ([`lines`]), the newest version of each of the others
 //! ([`other_saves`]), taking one of those as the progress here
 //! ([`take_from`]), and following another line ([`use_line`]).
@@ -89,7 +89,7 @@ pub struct LineMember {
     pub kind: String,
 }
 
-/// Which save line a game follows on this device (docs/plan-v2.md,
+/// Which save line a game follows on this device (docs/archive/plan-v2.md,
 /// section 7).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LineChoice {
@@ -104,7 +104,7 @@ pub enum LineChoice {
 
 /// Whose save line a game follows on this device, as far as other devices
 /// are concerned: what making a version current here does to them (it
-/// becomes that line's newest version, docs/plan-v2.md, section 9).
+/// becomes that line's newest version, docs/archive/plan-v2.md, section 9).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum LineKind {
@@ -238,7 +238,7 @@ pub fn other_saves(ctx: &Ctx, game: &GameEntry) -> Result<Vec<OtherSave>> {
 }
 
 /// Make a version of another save line of the game the progress here
-/// (docs/plan-v2.md, section 9: "copy"). The saves here are kept beside the
+/// (docs/archive/plan-v2.md, section 9: "copy"). The saves here are kept beside the
 /// history first, then replaced by that version, and the result is the
 /// newest version of the line this device follows; the line it came from
 /// stays as it is. The new version says where it came from.

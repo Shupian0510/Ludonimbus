@@ -1,5 +1,5 @@
 //! Reading and writing the folder of one save line
-//! (docs/plan-v2.md, sections 3.4, 3.7 and 3.8).
+//! (docs/archive/plan-v2.md, sections 3.4, 3.7 and 3.8).
 //!
 //! The folder holds one manifest per snapshot (`<id>.json`), a pin file for
 //! each snapshot the user keeps (`<id>.pin.json`), a mark for each snapshot
@@ -98,7 +98,7 @@ impl LineView {
     /// The line as decisions see it: without the snapshots marked as
     /// missing a pack ([`v2::Mark`]). Such a snapshot is no newest version
     /// and nothing to pull while it is marked; the heads are worked out
-    /// from the rest (docs/plan-v2.md, section 5.1).
+    /// from the rest (docs/archive/plan-v2.md, section 5.1).
     pub fn usable(&self) -> LineView {
         if !self.snapshots.iter().any(IndexEntry::is_incomplete) {
             return self.clone();

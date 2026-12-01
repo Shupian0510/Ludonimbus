@@ -19,7 +19,7 @@ import { UpdateDialog } from "./Update";
 import { ReportDialog } from "./ReportDialog";
 import { LANGS, LangPref, msg, useI18n, useT } from "../i18n";
 import { DISCORD_URL, docsUrl, GITHUB_URL } from "../links";
-import { scene, SCENE_SETTINGS } from "../scene";
+import { scene, sceneIs, SCENE_SETTINGS } from "../scene";
 
 export function cloudName(kind: CloudKind): string {
   return msg().cloudNames[kind];
@@ -58,7 +58,8 @@ function sectionForScene(s: string | null): SettingsSection | null {
   if (target.startsWith("settings-steam")) return "steam";
   if (target === "settings-sgdb" || target === "settings-achievements") return "media";
   if (target === "settings-xbox") return "accounts";
-  if (target === "settings-handheld") return "handheld";
+  if (target === "settings-handheld" || target === "settings-switch") return "handheld";
+  if (target === "settings-about") return "about";
   return "cloud";
 }
 
@@ -85,7 +86,7 @@ export function SettingsPage({
   const [section, setSection] = useState<SettingsSection>(() => sectionForScene(scene()) ?? initialSection ?? "cloud");
   const [s, setS] = useState<Settings | null>(null);
   const [trashOpen, setTrashOpen] = useState(false);
-  const [reporting, setReporting] = useState(false);
+  const [reporting, setReporting] = useState(() => sceneIs("report"));
   const [account, setAccount] = useState<AccountInfo | null>(null);
   const [accountError, setAccountError] = useState<string | null>(null);
   const [steamAccounts, setSteamAccounts] = useState<SteamAccount[]>([]);

@@ -1,5 +1,5 @@
 //! Switches that reach the cloud themselves while this PC is away
-//! (protocol 4; docs/plan-switch-direct.md, approach B: an inbox and an
+//! (protocol 4; docs/archive/plan-switch-direct.md, approach B: an inbox and an
 //! outbox in the cloud).
 //!
 //! ```text

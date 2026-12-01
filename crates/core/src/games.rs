@@ -168,7 +168,7 @@ pub fn switch_title(saves: &[String]) -> Option<u64> {
 /// the Switch itself, for the Switch's saves): take over that key so both
 /// sync the same saves. Returns the new key. Only for a game that hasn't
 /// synced yet. Another emulator's is another version of the game
-/// (docs/plan-positioning.md, section 3): it stays apart, on the same
+/// (docs/archive/plan-positioning.md, section 3): it stays apart, on the same
 /// card.
 pub fn adopt_cloud_key(key: &str, cloud: &[CloudGame]) -> Result<Option<String>> {
     let cfg = config::load()?;

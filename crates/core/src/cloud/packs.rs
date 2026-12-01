@@ -1,4 +1,4 @@
-//! Content packs: where the bytes of a snapshot are (docs/plan-v2.md,
+//! Content packs: where the bytes of a snapshot are (docs/archive/plan-v2.md,
 //! section 3.4).
 //!
 //! A pack is an ordinary zip: one entry `files/<canonical path>` per file,
@@ -62,7 +62,7 @@ pub const GRACE_DAYS: i64 = 7;
 /// for a snapshot it has just made need no second look.
 const FRESH_HOURS: i64 = 24;
 
-/// The manifest field (an extension, docs/plan-v2.md section 3.9) that says
+/// The manifest field (an extension, docs/archive/plan-v2.md section 3.9) that says
 /// how many bytes each pack a snapshot uses holds, before compression and
 /// with the files no snapshot uses any more: what [`plan`] goes by to see
 /// that a pack is mostly dead weight. Written for large saves only, and

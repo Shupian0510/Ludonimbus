@@ -1,6 +1,6 @@
 //! Online auto-sync (the 1.0 backlog, item 3): a game whose save line has it
 //! on takes the other devices' newer versions by itself, in the background.
-//! It is an opt-in exception to docs/plan-positioning.md, section 6,
+//! It is an opt-in exception to docs/archive/plan-positioning.md, section 6,
 //! decision 3, under which only games started through Steam are written by
 //! themselves.
 //!

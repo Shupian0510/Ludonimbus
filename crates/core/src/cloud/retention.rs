@@ -1,4 +1,4 @@
-//! Which snapshots of a save line are kept (docs/plan-v2.md, section 5.4).
+//! Which snapshots of a save line are kept (docs/archive/plan-v2.md, section 5.4).
 //!
 //! [`plan`] is one pure function: from a [`LineView`], the snapshot each
 //! device synced last, the policy and the current time, it says for every

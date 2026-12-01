@@ -1,5 +1,5 @@
 //! Content packs of cloud layout 2: what is uploaded, what is read back, and
-//! how many requests it takes (docs/plan-v2.md, sections 3.4 and 5.6).
+//! how many requests it takes (docs/archive/plan-v2.md, sections 3.4 and 5.6).
 
 use anyhow::{anyhow, Result};
 use chrono::{Duration, TimeZone, Utc};
@@ -899,7 +899,7 @@ fn clean_up_respects_references_and_the_grace_period() {
     assert!(clean(&used(&remaining)).is_empty());
 }
 
-/// The numbers of docs/plan-v2.md section 5.6, with everything a sync does
+/// The numbers of docs/archive/plan-v2.md section 5.6, with everything a sync does
 /// around the packs.
 #[test]
 fn a_sync_costs_what_the_design_says() {

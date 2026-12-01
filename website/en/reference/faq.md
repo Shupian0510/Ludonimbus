@@ -48,7 +48,7 @@ Turn off "Steam auto-sync" on each game's page so its Steam shortcut goes back t
 
 ### Does it support macOS, Linux or the Steam Deck?
 
-Windows 10 / 11 is the main platform. Since 1.0 there is a Linux and Steam Deck version (preview), see [Linux and Steam Deck](../platforms/linux.md). macOS isn't supported yet.
+Windows 10 / 11 is the main platform. Since 1.0 there is a Linux, Steam Deck and DroidDeck version (preview), see [Linux and Steam Deck](../platforms/linux.md); for the Switch console see [Switch console](../platforms/switch.md). macOS isn't supported yet.
 
 ## Troubleshooting
 
@@ -90,5 +90,7 @@ Report it from Ludonimbus: for a game recognised wrongly, "Recognised wrongly…
 
 - "Send to the developer" needs no GitHub account and opens a public issue on GitHub; it can attach the game's saves, for the developer only and deleted after 90 days (see the [privacy policy](../privacy.md#problem-reports)).
 - "Open on GitHub" opens GitHub's new-issue page with the text already on the clipboard: paste it and submit.
+
+![Report a problem](/screenshots/en/report.png)
 
 You can also open an issue on [GitHub Issues](https://github.com/Shupian0510/Ludonimbus/issues) yourself, with your Ludonimbus version (Settings → About), the cloud you use, the game and the steps, plus the relevant logs.

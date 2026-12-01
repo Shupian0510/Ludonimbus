@@ -1,4 +1,4 @@
-//! Handheld mode (docs/plan-phase5.md §1–2).
+//! Handheld mode (docs/archive/plan-phase5.md §1–2).
 //!
 //! `ludonimbus-app --handheld` (what the Steam / Xbox app shortcut starts)
 //! opens the controller screen full screen; `ludonimbus-app --prompt <file>`

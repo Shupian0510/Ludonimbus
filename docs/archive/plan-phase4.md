@@ -13,8 +13,8 @@
 > | **C1. 游戏时间** | 每台电脑记录自己的游戏时间，上传到云端，所有设备相加；导入 Steam 已有的时间 | 本文 |
 > | **C2. 截图** | Steam 截图上传到云端，换电脑后出现在新电脑的 Steam 截图里，也能在 Ludonimbus 里看 | 本文 |
 > | **I. Steam 里的版本列表** | 在 Steam 游戏页点云存档状态，直接列出版本历史，可以恢复 | 本文 |
-> | **J. 游戏本体上云** | 游戏文件夹备份到云盘，在 Ludonimbus 或 Steam 里下载；先测速 | 单独会话，方案见 `docs/plan-game-backup.md` |
-> | **K. 成就** | 用成就数据库给非 Steam 游戏记录成就，在 Steam 里显示，游戏内弹窗 | 单独会话，方案见 `docs/plan-achievements.md` |
+> | **J. 游戏本体上云** | 游戏文件夹备份到云盘，在 Ludonimbus 或 Steam 里下载；先测速 | 单独会话，方案见 `docs/archive/plan-game-backup.md` |
+> | **K. 成就** | 用成就数据库给非 Steam 游戏记录成就，在 Steam 里显示，游戏内弹窗 | 单独会话，方案见 `docs/archive/plan-achievements.md` |
 
 ---
 

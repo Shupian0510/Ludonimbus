@@ -1,6 +1,6 @@
 // Game page → "Game files": back up the game's parts (program, game files,
 // settings, firmware, or the whole folder) to the cloud, restore them to
-// folders of choice, see and delete versions (docs/plan-game-backup.md).
+// folders of choice, see and delete versions (docs/archive/plan-game-backup.md).
 import { useCallback, useEffect, useState } from "react";
 import { api, errorText, GameView } from "../api";
 import { bytes, dateTime } from "../format";

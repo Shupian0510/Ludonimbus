@@ -1,26 +1,46 @@
 # Switch 主机（预览）
 
-装了 Atmosphère 的 Switch 可以通过电脑上的 Ludonimbus 同步存档：Switch 上的存档和 Ryujinx、Eden 里的同一个游戏是同一个进度，在主机上玩完，到模拟器里接着玩，反过来也行。
+装了 Atmosphère 的 Switch 可以通过电脑上的 Ludonimbus 同步存档：Switch 上的存档和 Ryujinx、Eden 里的同一个游戏是同一个进度，在主机上玩完，到模拟器里接着玩，反过来也行。电脑关着时，Switch 也能直接备份到云盘。
 
-它是**预览**：Switch 上的客户端 [Ludonimbus-NX](https://github.com/Shupian0510/Ludonimbus-NX) 还在开发中，安装方法和进展见它的仓库。
+Switch 上的客户端是 [Ludonimbus-NX](https://github.com/Shupian0510/Ludonimbus-NX)（预览），界面和 Switch 自带的菜单一样，主机语言是简体中文时界面就是中文。建议在 emuMMC 上用，第一次用之前先用 JKSV 之类的工具备份存档。
 
 ## 怎样工作
 
-- Switch 只在**局域网**里和你的电脑通信。云盘、存档历史和冲突都由电脑上的 Ludonimbus 处理，所以同步时电脑要开着 Ludonimbus。
-- 在 Ludonimbus 里，Switch 是另一台设备，名字显示为「Switch」；它的存档和模拟器里的那个游戏在同一张游戏卡上。
-- Switch 上的客户端读写的是系统里的存档本身，不需要 `prod.keys`。
+- Switch 平时在**局域网**里和你的电脑通信。云盘、存档历史和冲突都由电脑上的 Ludonimbus 处理。
+- 在 Ludonimbus 里，Switch 是另一台设备；它的存档和模拟器里的那个游戏在同一张游戏卡上。几台 Switch 上同名的使用者共用存档。
+- Switch 上的客户端读写的是系统里的存档本身，不需要 `prod.keys`。游戏在这台 Switch 上还没有这个使用者的存档时，取回存档会自动建好；存档空间不够时自动扩大。
 
 ## 在电脑上打开
 
-1. 「设置 → Switch」打开「允许 Switch 连接」。这个开关默认是关的。
+1. 「设置 → 大屏幕与 Switch」打开「允许 Switch 连接」。这个开关默认是关的。
 2. Windows 第一次问是否允许 Ludonimbus 访问网络时，选「专用网络」。
-3. 点「配对新的 Switch」，电脑上显示一个配对码：在 Switch 上输入。配对码 5 分钟内有效，输错 5 次后失效。
-4. 配对时在 Switch 上核对电脑显示的证书指纹。之后 Switch 只认这台电脑。
+3. 在 Switch 上打开 Ludonimbus，从列表里选这台电脑（或输入电脑的地址），核对证书指纹。
+4. 在电脑上点「配对新的 Switch」，把显示的配对码输进 Switch。配对码 5 分钟内有效，输错 5 次后失效。之后 Switch 只认这台电脑。
 
-「设置 → Switch」里列出配对过的 Switch 和上次连接的时间，可以随时「移除」。
+「设置 → 大屏幕与 Switch」里列出配对过的 Switch：改名、选哪些使用者同步、是否和其他 Switch 上同名的使用者共用存档、移除。
+
+![设置 → Switch](/screenshots/zh-CN/settings-switch.png)
+
+## 在 Switch 上用
+
+左边每个同步的使用者一个页签，游戏带图标和状态：已备份、这台 Switch 有新存档、有更新的进度（另一台 Switch 或电脑上的版本）、两边都改过、还没备份。Y 全部备份，X 刷新，A 打开游戏：
+
+- **备份**：把存档放进云端，从不覆盖：另一台 Switch 同时也存过的话，两份都留着。
+- **取回存档…**：按来源分组列出能取的存档：这台 Switch 的、保留的、其他 Switch 的、电脑上的版本（比如 Ryujinx）。写入前这台 Switch 上的存档先保留在云端。
+- **撤销上次取回**：换回取回之前的存档（之后还没玩过时）。
+
+## 直连云盘（电脑关着时） {#direct}
+
+在电脑的「设置 → 大屏幕与 Switch」里，给这台 Switch 打开「直连云盘」。Switch 下次连上电脑时拿到连接信息（加密存在 SD 卡上，用的是只有这台 Switch 有的密钥），之后连不上电脑时：
+
+- **备份**直接放进云盘里这台 Switch 的收件箱，显示「已备份（等电脑收进）」。电脑上的 Ludonimbus 开着时每 5 分钟（或点「现在收取」）把它们收进存档历史；Switch 回到局域网时会让电脑当场收下。
+- **取回存档**能取每个游戏最新的一份，电脑会提前为它准备好。更早的版本、电脑上和其他平台版本的存档，要等电脑开着再取。
+
+支持 WebDAV（含坚果云）、S3 和 Google Drive。Google Drive 会在浏览器里给这台 Switch 单独登录一次，关掉直连或移除这台 Switch 时撤销；WebDAV 密码和 S3 密钥电脑撤销不了，需要时到云盘那边改。夸克、百度网盘和电脑上的文件夹只能经电脑，开关是灰的，写着原因。
 
 ## 和其他版本
 
-- **Switch 模拟器**：同一个游戏在主机、Ryujinx 和 Eden 之间自动共用进度。
-- **PC 版**：存档格式通常不同，各存各的。规则列表里的游戏（例如星露谷物语）可以共用进度，见[同一个游戏的几个版本](../sync/game-versions.md#rule)。
+- **Switch 模拟器**：同一个游戏在主机、Ryujinx 和 Eden 之间共用进度。
+- **重编译版**：怪物猎人 XX、任天堂明星大乱斗 特别版、宝可梦传说 Z-A、Metroid Prime 4、塞尔达传说 御天之剑 HD 和 Hyrule Warriors DE 的重编译版和 Switch 共用存档，见[同一个游戏的几个版本](../sync/game-versions.md)。
+- **PC 版**：存档格式通常不同，各存各的。规则列表里的游戏（例如星露谷物语）可以互相使用，会自动转换，见[同一个游戏的几个版本](../sync/game-versions.md#rule)。
 - 在模拟器上用更新版本的游戏存的档，主机上的旧版本游戏可能读不了：先把主机上的游戏更新到同一个版本。

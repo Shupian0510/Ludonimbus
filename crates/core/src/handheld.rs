@@ -1,4 +1,4 @@
-//! Handhelds, TVs and other controller-only screens (docs/plan-phase5.md
+//! Handhelds, TVs and other controller-only screens (docs/archive/plan-phase5.md
 //! §1–2; the 1.0 backlog, item 5, "big screen mode"): Windows handhelds in
 //! the Xbox full screen experience, Steam Big Picture, Steam Deck Game Mode,
 //! DroidDeck. One full-screen window at a time, no tray, a controller instead

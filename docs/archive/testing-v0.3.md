@@ -21,7 +21,7 @@
 
 ### 0. 百度网盘
 
-先按 [baidu-netdisk-setup.md](baidu-netdisk-setup.md) 注册应用。
+先按 [baidu-netdisk-setup.md](../baidu-netdisk-setup.md) 注册应用。
 
 1. 「设置 → 云盘 → 百度网盘」，开发版里先填 AppKey、SecretKey、应用名称，点「连接百度网盘」。
 2. 浏览器应打开百度授权页面，设置页显示授权码和二维码。分别试一次：在浏览器里授权；用百度网盘 App 扫码授权。授权后几秒内设置页显示「已连接百度网盘：<网盘昵称>」和已用 / 总空间。

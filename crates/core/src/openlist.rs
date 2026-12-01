@@ -25,7 +25,7 @@
 //! ```
 //!
 //! Passwords (admin, WebDAV user) are kept in the Windows Credential Manager.
-//! See docs/plan-phase3.md section 1 for the measurements behind the
+//! See docs/archive/plan-phase3.md section 1 for the measurements behind the
 //! listing cache and the forced refreshes.
 
 use crate::cloud::{secrets, Unavailable};
@@ -524,7 +524,7 @@ impl Api {
 
     /// Any `/api/fs/…` call (`list`, `get`, `copy`, `remove`…) on the whole
     /// mounted drive, for checks and game backups that use files already in
-    /// the drive (docs/plan-game-backup.md, section 10).
+    /// the drive (docs/archive/plan-game-backup.md, section 10).
     pub fn fs(&self, op: &str, body: Value) -> Result<Value> {
         self.call("POST", &format!("/api/fs/{op}"), Some(body))
     }

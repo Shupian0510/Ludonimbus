@@ -178,7 +178,7 @@ const BACKLOG_EVERY: Duration = Duration::from_secs(60);
 /// The longest pause while the cloud can't be reached.
 const BACKLOG_MAX: Duration = Duration::from_secs(5 * 60);
 
-/// Uploads that wait (docs/plan-v2.md, section 5.5): syncs after playing a
+/// Uploads that wait (docs/archive/plan-v2.md, section 5.5): syncs after playing a
 /// launch wrapper handed over when it stopped waiting, and versions in the
 /// queue. Looked at shortly after the app starts, then every so often, less
 /// often while the cloud can't be reached; a sync handed over just now is
@@ -330,7 +330,7 @@ const UNWRAPPED_MAX: Duration = Duration::from_secs(30 * 60);
 const UNWRAPPED_EACH: Duration = Duration::from_secs(60);
 
 /// Steam games Ludonimbus manages that don't start through the wrapper
-/// (docs/plan-v2.md, section 8.3): nothing syncs before they are played, so
+/// (docs/archive/plan-v2.md, section 8.3): nothing syncs before they are played, so
 /// every few minutes, while one isn't running or being synced, a newer
 /// version in the cloud is pulled ([`steamcloud::poll`], which checks that
 /// Steam Cloud is still off first). One listing per game when there is

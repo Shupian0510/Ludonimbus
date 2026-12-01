@@ -1,5 +1,5 @@
 //! Versions of one game that keep the same saves in different folders
-//! share one save line, asked once (docs/plan-v2.md, section 6). One test,
+//! share one save line, asked once (docs/archive/plan-v2.md, section 6). One test,
 //! because the data directory is chosen through an environment variable.
 
 use anyhow::Result;

@@ -72,8 +72,8 @@ Ludonimbus 同步的是 Steam 云存档管不到的游戏。它知道这些游�
 ## 暂不支持
 
 - 存档放在 **Windows 注册表**里的游戏（扫描时会单独列出）。
-- **macOS、Linux 和 Steam Deck**：Ludonimbus 目前只支持 Windows。
-- 同步游戏本体、截图或游戏时间（游戏时间同步在[路线图](https://github.com/Shupian0510/Ludonimbus/blob/main/README.zh-CN.md#路线图)上）。
+- **macOS**：Ludonimbus 支持 Windows、Linux（含 Steam Deck 和 DroidDeck）和 Switch 主机，macOS 暂时不支持。
+- 商店装的游戏的游戏本体（从商店重新下载就好）；模拟器的密钥、固件和 BIOS 从不备份，见[游戏本体备份](../features/game-backup.md)。
 
 ## 添加游戏或模拟器规则
 

@@ -1,4 +1,4 @@
-//! Bringing a cloud written by 0.6 to layout 2 (docs/plan-v2.md, section
+//! Bringing a cloud written by 0.6 to layout 2 (docs/archive/plan-v2.md, section
 //! 12), on the cloud the released 0.6.2 wrote (`tests/fixtures/cloud-0.6`):
 //! what is added, that nothing of 0.6 changes, what the new layout makes of
 //! it, doing it again after a break or from two devices, and how many

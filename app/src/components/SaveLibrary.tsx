@@ -1,4 +1,4 @@
-// The save library (docs/plan-phase5.md §5): versions of one game (a Steam,
+// The save library (docs/archive/plan-phase5.md §5): versions of one game (a Steam,
 // Xbox, emulator version… on this PC or only in the cloud), linking them by
 // hand. Moving saves from one version to another is the save migration
 // screen (Migrate.tsx).
@@ -88,7 +88,7 @@ export function variantLabel(m: Member): string {
 }
 
 /**
- * Who has this game's saves, on its page (docs/plan-v2.md, 10.2): one mark
+ * Who has this game's saves, on its page (docs/archive/plan-v2.md, 10.2): one mark
  * for each platform on each device. The ones joined together share one
  * progress; a device that keeps its saves to itself stands apart. This
  * device's mark opens what can be changed about it. Other versions of the
@@ -422,7 +422,7 @@ export function UndoRow({ game, onChanged }: { game: GameView; onChanged: () => 
 /**
  * One line under the strip when the cloud has a save line this version
  * could share although it keeps its saves in other folders ("asked once",
- * docs/plan-v2.md section 6). The details are behind the "?".
+ * docs/archive/plan-v2.md section 6). The details are behind the "?".
  */
 export function JoinRow({ gameKey, name, disabled, onChanged }: { gameKey: string; name: string; disabled?: boolean; onChanged: () => Promise<void> }) {
   const t = useT();

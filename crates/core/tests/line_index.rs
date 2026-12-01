@@ -1,5 +1,5 @@
 //! Reading a save line of cloud layout 2: what is found, and how many
-//! requests it takes (docs/plan-v2.md, sections 3.8 and 5.6).
+//! requests it takes (docs/archive/plan-v2.md, sections 3.8 and 5.6).
 
 use chrono::{TimeZone, Utc};
 use ludonimbus_core::cloud::line::{self, LineCache, LineView};

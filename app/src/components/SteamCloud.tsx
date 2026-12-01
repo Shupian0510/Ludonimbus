@@ -1,5 +1,5 @@
 // Taking a game Steam installed over from Steam Cloud ("同步") and giving
-// it back ("备份" again), one game or all backed-up ones (docs/plan-v2.md,
+// it back ("备份" again), one game or all backed-up ones (docs/archive/plan-v2.md,
 // section 8). The control that leads here is in SteamGames.tsx.
 import { useEffect, useState } from "react";
 import { api, errorText, SteamCloudApp, SteamCloudDone, SteamCloudStatus } from "../api";

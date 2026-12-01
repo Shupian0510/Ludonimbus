@@ -1,4 +1,4 @@
-//! Game backups and the cloud speed test (docs/plan-game-backup.md).
+//! Game backups and the cloud speed test (docs/archive/plan-game-backup.md).
 //!
 //! Backups, restores and deletions run as background jobs in the tray
 //! process (closing the window doesn't stop them). Progress goes out as

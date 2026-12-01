@@ -1,5 +1,5 @@
 //! Game artwork in the cloud, so the user's choices follow them to every
-//! device, including games a device only knows from the cloud (docs/plan-v2.md
+//! device, including games a device only knows from the cloud (docs/archive/plan-v2.md
 //! §3.6, "封面跟着你走"): `games/<folder>/art/<kind>.<ext>` plus
 //! `games/<folder>/art/art.json`, per kind the image's file name and hash and
 //! who chose it ([`Item`]).

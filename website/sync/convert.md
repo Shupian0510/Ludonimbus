@@ -2,7 +2,7 @@
 
 左侧栏的「存档转换」把一个游戏某个版本的存档用到另一个版本。最常见的是把别的商店的、Switch 的存档转到 Steam 版：转完的 Steam 版照常由 Steam 云同步，不用交给 Ludonimbus 管理。两个版本都**不用加进游戏库**。
 
-<!-- screenshot: convert -->
+![存档转换](/screenshots/zh-CN/convert.png)
 
 ## 能转换的游戏
 

@@ -1,5 +1,5 @@
 // Saves the cloud has and this PC doesn't (a grey card in the game library;
-// docs/plan-phase5.md §5, V2). The page opens on 「从云端恢复」: which
+// docs/archive/plan-phase5.md §5, V2). The page opens on 「从云端恢复」: which
 // platform's saves, into which game on this PC, one button. A game that was
 // just installed and never started is found too, and so is the version Steam
 // installed here: it joins the library as Steam's own game, backed up or

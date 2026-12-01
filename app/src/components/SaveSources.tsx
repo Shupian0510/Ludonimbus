@@ -1,4 +1,4 @@
-// A game's saves from elsewhere (docs/plan-positioning.md §7, S1 and S2):
+// A game's saves from elsewhere (docs/archive/plan-positioning.md §7, S1 and S2):
 // the other sources of saves on its card (another version, the Switch, an
 // emulator, a device that keeps its own), shown as groups in the Saves tab
 // and on the handheld screen, each save compared with the one here; taking

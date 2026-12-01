@@ -18,7 +18,7 @@
 
 - **CI**：加 `ubuntu-latest`、`macos-latest` 两个任务，跑 `cargo check` 和 `cargo test`（core、cli、runner；Tauri 应用在 Linux 上要装 webkit2gtk 等依赖）。目的是不让新代码继续加深对 Windows 的依赖。
 - **平台相关代码收进一个模块**：`crates/core/src/platform/`（`windows.rs`、`linux.rs`、`macos.rs`），统一放：找 Steam、包装器怎么挂进快捷方式、进程追踪、文件占用检测、默认路径根、包装器和附带程序的文件名。移植时只补各平台的实现。
-- **云端格式写成规范**：`docs/cloud-format.md`，写清 `games/<key>/game.json`、`games/<key>/snapshots/`、快照 zip（`files/<root>/<相对路径>` + `snapshot.json`，见 [snapshot.rs](../crates/core/src/snapshot.rs)）和 `files()` 下的通用文件。Switch 客户端是 C++ 写的，两边按同一份规范实现；`snapshot.json` 加 `formatVersion` 字段，再准备一组固定的样例文件，Rust 和 C++ 两边的测试都跑。
+- **云端格式写成规范**：`docs/cloud-format.md`，写清 `games/<key>/game.json`、`games/<key>/snapshots/`、快照 zip（`files/<root>/<相对路径>` + `snapshot.json`，见 [snapshot.rs](../../crates/core/src/snapshot.rs)）和 `files()` 下的通用文件。Switch 客户端是 C++ 写的，两边按同一份规范实现；`snapshot.json` 加 `formatVersion` 字段，再准备一组固定的样例文件，Rust 和 C++ 两边的测试都跑。
 
 ---
 
@@ -28,14 +28,14 @@
 
 | 位置 | 现在 | Linux 上 |
 |---|---|---|
-| 找 Steam [steam.rs:24](../crates/core/src/steam.rs) | 读注册表 `SteamPath` | 依次查 `~/.local/share/Steam`、`~/.steam/steam`（符号链接）、Flatpak 版 `~/.var/app/com.valvesoftware.Steam/.local/share/Steam` |
-| 包装器怎么挂 [steam.rs:165](../crates/core/src/steam.rs) | 把快捷方式的 `Exe` 换成 `ludonimbus-run.exe` | 改写启动选项，见 1.2 |
-| 进程追踪 [process.rs:61](../crates/core/src/process.rs) | Job Object 跟踪整棵进程树 | `prctl(PR_SET_CHILD_SUBREAPER)`：启动器退出后，它派生的游戏进程挂回包装器，包装器等到全部退出 |
+| 找 Steam [steam.rs:24](../../crates/core/src/steam.rs) | 读注册表 `SteamPath` | 依次查 `~/.local/share/Steam`、`~/.steam/steam`（符号链接）、Flatpak 版 `~/.var/app/com.valvesoftware.Steam/.local/share/Steam` |
+| 包装器怎么挂 [steam.rs:165](../../crates/core/src/steam.rs) | 把快捷方式的 `Exe` 换成 `ludonimbus-run.exe` | 改写启动选项，见 1.2 |
+| 进程追踪 [process.rs:61](../../crates/core/src/process.rs) | Job Object 跟踪整棵进程树 | `prctl(PR_SET_CHILD_SUBREAPER)`：启动器退出后，它派生的游戏进程挂回包装器，包装器等到全部退出 |
 | 进程名 | Windows API | `/proc/<pid>/comm` 只有 15 个字符，Proton 里的游戏还要看 `/proc/<pid>/cmdline` 里的 `.exe` 名 |
-| 文件占用检测 [process.rs:220](../crates/core/src/process.rs) | `ERROR_SHARING_VIOLATION` | Linux 没有强制锁，跳过 |
-| 路径根 [spec.rs:97](../crates/core/src/spec.rs) | `{appdata}` 等指向 Windows 文件夹 | 分原生程序和 Proton 两种，见 1.3 |
-| 程序文件名 [paths.rs](../crates/core/src/paths.rs) | 写死 `ludonimbus-run.exe` | 按平台取名 |
-| 模拟器识别 [emulators.yaml](../adapters/emulators.yaml) | 按 `.exe` 名匹配 | 加 Linux 程序名、AppImage、Flatpak，见 1.4 |
+| 文件占用检测 [process.rs:220](../../crates/core/src/process.rs) | `ERROR_SHARING_VIOLATION` | Linux 没有强制锁，跳过 |
+| 路径根 [spec.rs:97](../../crates/core/src/spec.rs) | `{appdata}` 等指向 Windows 文件夹 | 分原生程序和 Proton 两种，见 1.3 |
+| 程序文件名 [paths.rs](../../crates/core/src/paths.rs) | 写死 `ludonimbus-run.exe` | 按平台取名 |
+| 模拟器识别 [emulators.yaml](../../adapters/emulators.yaml) | 按 `.exe` 名匹配 | 加 Linux 程序名、AppImage、Flatpak，见 1.4 |
 
 Ludusavi 和 OpenList 都有 Linux / macOS 版本，按平台打包对应的附带程序即可。托盘在 KDE（SteamOS 和 Bazzite 的桌面模式都是 KDE）上可以直接用。
 
@@ -69,7 +69,7 @@ Proton 前缀在 Steam 主库的 `steamapps/compatdata/<appid>/pfx`。非 Steam 
 
 要处理的细节：
 
-- **大小写**：快照里的路径比较已经不区分大小写（[snapshot.rs](../crates/core/src/snapshot.rs) 里都转成小写比较）。写文件时还要沿用目标文件夹里已有文件的大小写，不然会同时出现 `SAVE.DAT` 和 `save.dat`，游戏读到哪个不确定。
+- **大小写**：快照里的路径比较已经不区分大小写（[snapshot.rs](../../crates/core/src/snapshot.rs) 里都转成小写比较）。写文件时还要沿用目标文件夹里已有文件的大小写，不然会同时出现 `SAVE.DAT` 和 `save.dat`，游戏读到哪个不确定。
 - **文件名里的特殊字符**：Linux 原生程序的存档文件名里可能有 `:`、`?` 这类 Windows 不允许的字符，恢复到 Windows 时跳过并提示。Proton 游戏不会有这个问题。
 - **前缀还没建好**：游戏在这台设备上从没用 Proton 运行过时，前缀不存在。先恢复存档会不会干扰 Proton 建前缀，要实测（见第 9 节）；不行就提示用户先启动一次游戏。
 
@@ -86,7 +86,7 @@ Proton 前缀在 Steam 主库的 `steamapps/compatdata/<appid>/pfx`。非 Steam 
   - 恢复时写进链接指向的文件夹，**不能删掉链接再重建**，否则会弄坏 EmuDeck 的目录结构。
   - 扫描存档时跟随符号链接，但要防止链接成环。
   - 它的快捷方式由 Steam ROM Manager 生成，exe 是启动脚本，参数是游戏文件路径；按脚本名认模拟器。具体位置以实物为准。
-- Switch 模拟器在 Linux 上的目录结构和 Windows 相同，[switch.rs](../crates/core/src/switch.rs) 的逻辑可以直接用。
+- Switch 模拟器在 Linux 上的目录结构和 Windows 相同，[switch.rs](../../crates/core/src/switch.rs) 的逻辑可以直接用。
 
 ### 1.5 分发
 
@@ -103,7 +103,7 @@ Proton 前缀在 Steam 主库的 `steamapps/compatdata/<appid>/pfx`。非 Steam 
 
 游戏模式里没有托盘，也不能弹窗口（会盖在游戏上面）。
 
-- 需要一个**不带界面的后台程序** `ludonimbus-agent`：本地 API、进程监视、截图上传。现在 [agent.rs](../app/src-tauri/src/agent.rs) 和 `watcher.rs` 都依赖 Tauri 的 `AppHandle`，要先挪进一个独立的 crate（例如 `crates/agent`），Tauri 应用和后台程序共用。（已做：本地 API 在 core 的 [`localapi`](../crates/core/src/localapi/mod.rs)，两边不同的地方通过 `localapi::Host` 提供；`crates/agent` 只剩后台服务本身。）
+- 需要一个**不带界面的后台程序** `ludonimbus-agent`：本地 API、进程监视、截图上传。现在 [agent.rs](../../app/src-tauri/src/agent.rs) 和 `watcher.rs` 都依赖 Tauri 的 `AppHandle`，要先挪进一个独立的 crate（例如 `crates/agent`），Tauri 应用和后台程序共用。（已做：本地 API 在 core 的 [`localapi`](../../crates/core/src/localapi/mod.rs)，两边不同的地方通过 `localapi::Host` 提供；`crates/agent` 只剩后台服务本身。）
 - 用 `systemd --user` 服务运行，登录后自动启动。游戏模式开机自动登录，服务会跟着起来。
 - Steam 菜单里的「退出游戏」会给整个进程树发 SIGTERM，包装器也在里面，可能来不及上传。包装器要接住 SIGTERM，等游戏退出后尽快上传；被强制结束时，后台服务按 `running/<key>.json` 补传，和 Windows 上包装器被强制结束时的处理相同。
 - Deck 经常在游戏中途休眠。醒来后网络要过几秒才恢复，上传和下载要能重试。
@@ -113,7 +113,7 @@ Proton 前缀在 Steam 主库的 `steamapps/compatdata/<appid>/pfx`。非 Steam 
 游戏模式（大屏幕界面）的插件标准是 Decky Loader，不是 Millennium（Millennium 改的是桌面版 Steam 客户端）。Bazzite 用 `ujust setup-decky` 安装 Decky。
 
 - 前端也是 TSX，用 `@decky/ui` 组件；后端是 Python，只负责读 `agent.json` 并转发请求到本地 API（API 2 已经有状态、立即同步、版本列表、恢复、游戏时间）。
-- [plugin-millennium/frontend](../plugin-millennium/frontend) 里的逻辑大部分能搬过去，界面要按手柄操作重做：
+- [plugin-millennium/frontend](../../plugin-millennium/frontend) 里的逻辑大部分能搬过去，界面要按手柄操作重做：
   - 快捷菜单（QAM）面板：当前游戏的云存档状态、立即同步、版本列表和恢复
   - 游戏页上的状态标记
   - 同步结果、冲突的通知
@@ -147,10 +147,10 @@ Proton 前缀在 Steam 主库的 `steamapps/compatdata/<appid>/pfx`。非 Steam 
 
 ### 4.2 S0：先让模拟器之间互通（只动 Windows，现在就能做）
 
-现在 [switch.rs](../crates/core/src/switch.rs) 已经把 Ryujinx 的存档统一成 `{nxsave-<title id>}`（当前用户的存档）和 `{nxdevice-<title id>}`（设备存档），换电脑也对得上。但：
+现在 [switch.rs](../../crates/core/src/switch.rs) 已经把 Ryujinx 的存档统一成 `{nxsave-<title id>}`（当前用户的存档）和 `{nxdevice-<title id>}`（设备存档），换电脑也对得上。但：
 
 - 游戏定义绑定 Ryujinx；
-- yuzu 系（Eden、Citron、Sudachi、Suyu、yuzu）是连用户档案整个目录一起同步（[emulators.yaml](../adapters/emulators.yaml) 开头的说明）。
+- yuzu 系（Eden、Citron、Sudachi、Suyu、yuzu）是连用户档案整个目录一起同步（[emulators.yaml](../../adapters/emulators.yaml) 开头的说明）。
 
 S0 要做的：
 

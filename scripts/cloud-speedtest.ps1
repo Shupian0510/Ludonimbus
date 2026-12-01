@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
   Upload / download speed test of the cloud Ludonimbus is connected to
-  (docs/plan-game-backup.md section 1).
+  (docs/archive/plan-game-backup.md section 1).
 
 .DESCRIPTION
   Builds the developer command line (crates/cli) and runs `ludonimbus speedtest`

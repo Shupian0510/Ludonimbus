@@ -81,7 +81,7 @@ Steam 装的游戏（比如不再管理之后又想管回来）：第 2 步第�
 
 ## 设置里的设备 {#devices}
 
-<!-- screenshot: settings-devices -->
+![设置 → 设备](/screenshots/zh-CN/settings-devices.png)
 
 「设置 → 设备」列出连接到同一个云盘的设备：设备的类型（台式机、笔记本、掌机、Steam Deck）、名字、最后在线时间和它有几个游戏（另有几个装了没加入），本机排在最前。
 

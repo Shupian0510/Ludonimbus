@@ -1,4 +1,4 @@
-//! What a sync should do (docs/plan-v2.md, section 5.2): one pure function
+//! What a sync should do (docs/archive/plan-v2.md, section 5.2): one pure function
 //! from "what this device has" and "what the save line looks like" to an
 //! action. No clocks: only version vectors and content hashes.
 //!

@@ -16,7 +16,7 @@
 //! and every pack it names are in the cloud; one that can never be complete
 //! any more is set aside on this device ([`set_aside`]).
 //!
-//! **Versions that miss a pack** (docs/plan-v2.md, section 3.4). One found
+//! **Versions that miss a pack** (docs/archive/plan-v2.md, section 3.4). One found
 //! when it is fetched is marked in the cloud ([`cloud::saves::mark`]) and
 //! the decision made again without it; no device takes it while it is
 //! marked. After playing, this device puts back what the marked versions it
@@ -38,7 +38,7 @@
 //! ([`lines`], [`use_line`]). Everything above is about that line.
 //!
 //! **Not waiting.** Playing doesn't wait for the cloud unless there really
-//! is newer progress to get (docs/plan-v2.md, section 5.5). Whoever waits
+//! is newer progress to get (docs/archive/plan-v2.md, section 5.5). Whoever waits
 //! for a sync can stop waiting ([`Gate`]); a sync given up never replaces
 //! the save files afterwards. That is safe because of the version vectors:
 //! what wasn't waited for is at worst a fork the user is asked about later,
@@ -106,7 +106,7 @@ use incomplete::{repair_marked, set_aside};
 
 /// A device that has not synced a game for this long uploads everything
 /// again instead of building on what it synced last: the cloud no longer
-/// keeps that version for it (docs/plan-v2.md, section 5.4).
+/// keeps that version for it (docs/archive/plan-v2.md, section 5.4).
 const BASE_DAYS: i64 = 60;
 
 /// The note a snapshot was given when it was made, in its manifest.
@@ -307,7 +307,7 @@ pub enum Skip {
     TooNew { version: String },
     /// The game doesn't start through Steam, or the sync ran in the
     /// background: newer saves are written only when the user takes them
-    /// (docs/plan-positioning.md, section 2).
+    /// (docs/archive/plan-positioning.md, section 2).
     NotByItself,
     /// Every save here is gone: they are written back only when the user
     /// takes them, or before the game starts through Steam.

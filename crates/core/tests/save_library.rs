@@ -1,4 +1,4 @@
-//! The save library across devices and platforms (docs/plan-phase5.md §5):
+//! The save library across devices and platforms (docs/archive/plan-phase5.md §5):
 //! PC A backs up Celeste (Steam version) with a cover; PC B sees it as a
 //! game only the cloud has, with the same cover, and recognises its own
 //! GOG and Xbox versions as the same game. A's save version is applied to

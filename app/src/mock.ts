@@ -1476,8 +1476,10 @@ function mockSteamTakeOver(key: string, wrapper = true): SteamCloudStatus {
 }
 
 let mockHandheldMode: HandheldMode = "auto";
+// `?scene=settings-switch`: turned on, a Switch paired that reaches the cloud itself.
+const nxScene = mockScene === "settings-switch";
 const mockNx = {
-  enabled: false,
+  enabled: nxScene,
   running: false,
   address: "192.168.1.20",
   port: 47716,
@@ -1492,9 +1494,14 @@ const mockNx = {
         { uid: "0123456789abcdef0123456789abcde1", nickname: "Shupian", sync: true, separate: false, line: "Switch · Shupian" },
         { uid: "0123456789abcdef0123456789abcde2", nickname: "Kid", sync: false, separate: false, line: "Switch · Kid" },
       ],
-      direct: false,
-      google: false,
-      inbox: null as { at: string; taken: number; refused: number; exported: number } | null,
+      direct: nxScene,
+      google: nxScene,
+      inbox: (nxScene ? { at: new Date(Date.now() - 4 * 60000).toISOString(), taken: 1, refused: 0, exported: 2 } : null) as {
+        at: string;
+        taken: number;
+        refused: number;
+        exported: number;
+      } | null,
     },
   ],
   pairingCode: null as string | null,
@@ -1903,7 +1910,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
         runnerPath: "C:\\Users\\me\\AppData\\Local\\Ludonimbus\\ludonimbus-run.exe",
         runnerExists: true,
         ludusavi: "ludusavi 0.31.0",
-        version: "0.5.0",
+        version: "1.0.0",
         screenshots: "sync",
         independentSaves: false,
         launchWaitSecs: 10,
@@ -2223,7 +2230,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     case "ludusavi_search":
       return delay(["Hollow Knight", "Hollow Knight: Silksong"]);
     case "check_update":
-      if (mockScene) return delay<UpdateInfo>({ current: "0.5.0", available: false, version: null, notes: null, date: null });
+      if (mockScene) return delay<UpdateInfo>({ current: "1.0.0", available: false, version: null, notes: null, date: null });
       return delay<UpdateInfo>(
         { current: "0.1.0", available: true, version: "0.1.1", notes: "### 中文\n\n- 修复：示例更新说明\n- 新增：示例功能\n\n### English\n\n- Fixed: sample release note\n- New: sample feature", date: new Date().toISOString() },
         600,

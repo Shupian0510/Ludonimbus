@@ -1,4 +1,4 @@
-// Ludonimbus in Steam Deck Game Mode (Decky Loader, docs/plan-platforms.md
+// Ludonimbus in Steam Deck Game Mode (Decky Loader, docs/archive/plan-platforms.md
 // §2.2, docs/steam-plugin.md). The quick access menu shows:
 //   - the game that's running (or was last started), with its cover: its
 //     cloud save status, sync now, the conflict choice, taking saves back

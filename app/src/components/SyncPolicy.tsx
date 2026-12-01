@@ -1,5 +1,5 @@
 // Writing into a game's saves only when the user says so, for games that
-// don't start through Steam (docs/plan-positioning.md, sections 2 and 6):
+// don't start through Steam (docs/archive/plan-positioning.md, sections 2 and 6):
 // the library's line about games that differ from the cloud, the dialog
 // that settles them game by game, and 「全部同步」, which uploads and then
 // lists what needs a choice.

@@ -1,4 +1,4 @@
-//! Which parts a game backup has (docs/plan-game-backup.md, section 8):
+//! Which parts a game backup has (docs/archive/plan-game-backup.md, section 8):
 //! the program (emulator, recompilation), the game's own files (disc image,
 //! ROM, updates, DLC), its settings and mods, or for games the rules don't
 //! describe, the whole folder. Keys, firmware, BIOS and the console's own

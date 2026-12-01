@@ -1,6 +1,6 @@
 //! Sharing a save line with another version of the game: 「共用进度」, an
-//! advanced choice the user makes (docs/plan-positioning.md, sections 2
-//! and 3; docs/plan-v2.md, section 6).
+//! advanced choice the user makes (docs/archive/plan-positioning.md, sections 2
+//! and 3; docs/archive/plan-v2.md, section 6).
 //!
 //! The same version on another device (the same kind of install, keeping
 //! the same files) joins that version's line by itself

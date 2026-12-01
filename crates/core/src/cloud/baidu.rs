@@ -431,7 +431,7 @@ impl BaiduPan {
 
     /// Any xpan call with full paths (`GET` with `params`, or `POST` with
     /// `form`), for checks and game backups that use files already in the
-    /// netdisk (docs/plan-game-backup.md, section 10). Error numbers in
+    /// netdisk (docs/archive/plan-game-backup.md, section 10). Error numbers in
     /// `expected` come back as `Ok` for the caller to inspect.
     pub fn xpan(&self, endpoint: &str, params: &[(&str, &str)], form: Option<&[(&str, &str)]>, expected: &[i64]) -> Result<Value> {
         // A form changes something (copy, move…) and is not sent twice.

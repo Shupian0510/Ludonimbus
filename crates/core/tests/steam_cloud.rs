@@ -1,4 +1,4 @@
-//! Games installed through Steam (docs/plan-v2.md, section 8): backup only,
+//! Games installed through Steam (docs/archive/plan-v2.md, section 8): backup only,
 //! taking over from Steam Cloud, handing back. Every device has a fake
 //! Steam folder of its own in a temporary folder, and the cloud is in
 //! memory. One test, because the data directory is chosen through an

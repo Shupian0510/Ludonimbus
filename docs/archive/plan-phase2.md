@@ -46,7 +46,7 @@ A 和 B/D 之间没有依赖，如果国内网盘更急，可以把 0.3 和 0.4 
 > - 换云盘时把旧云盘记为 `previousCloud`，设置页询问是否复制；复制会跳过新云盘里已有的版本，可以中断后重来。
 > - 自签名 HTTPS 证书暂不支持，提示用户改用 http:// 或受信任的证书。
 >
-> - 百度网盘一键登录已完成（设备码模式，不需要回调地址），用模拟 xpan 接口的测试服务验证；发布前需要注册开放平台应用，见 [baidu-netdisk-setup.md](baidu-netdisk-setup.md)。设备码轮询的返回已实测：尚未授权时 HTTP 400 `{"error":"authorization_pending"}`，轮询太快时 `slow_down`，和标准 OAuth 一致；父文件夹会先显式创建（文档没说会自动创建）。
+> - 百度网盘一键登录已完成（设备码模式，不需要回调地址），用模拟 xpan 接口的测试服务验证；发布前需要注册开放平台应用，见 [baidu-netdisk-setup.md](../baidu-netdisk-setup.md)。设备码轮询的返回已实测：尚未授权时 HTTP 400 `{"error":"authorization_pending"}`，轮询太快时 `slow_down`，和标准 OAuth 一致；父文件夹会先显式创建（文档没说会自动创建）。
 > - 百度网盘真实账号实测（2026-11-23，应用未提交审核，开发者本人账号）：设备码登录、子文件夹创建、覆盖写入、9 MB 分片上传（约 9 秒）、经 302 的下载、删除都正常。每个小请求约 1 秒，读一个小文件约 4 秒（列目录 + 取下载链接 + 下载）。**非会员下载被限速，9 MB 用了约 116 秒（约 80 KB/s）**，存档较大时拉取会慢；设置页已提示。以后可以优化：批量取下载链接，减少新设备第一次列出版本时的请求数。
 > - **夸克**（2026-11-23 调研）：没有找到面向个人开发者的官方开放平台。OpenList 的「Quark Open」驱动用的是没有文档的接口，需要用户自己提供来源不明的 AppID / SignKey，刷新 token 要经过第三方中转服务；「Quark TV」驱动是逆向的电视端接口，只能读不能写。夸克已接入阿里的千问开放平台，但那是阿里自家的集成。结论：现在不做夸克一键登录，继续推荐通过 OpenList 的 WebDAV 接入，有官方开放平台后再评估。
 >
@@ -56,7 +56,7 @@ A 和 B/D 之间没有依赖，如果国内网盘更急，可以把 0.3 和 0.4 
 
 ### 1.1 现状
 
-`CloudProvider`（[cloud/mod.rs](../crates/core/src/cloud/mod.rs)）有 12 个方法，每个都和快照、设备、游戏这几种对象绑定；实现只有 `LocalFolder` 和 `GoogleDrive`。`LocalFolder` 已经能覆盖 SMB 映射的 NAS 和各家网盘的同步文件夹客户端。
+`CloudProvider`（[cloud/mod.rs](../../crates/core/src/cloud/mod.rs)）有 12 个方法，每个都和快照、设备、游戏这几种对象绑定；实现只有 `LocalFolder` 和 `GoogleDrive`。`LocalFolder` 已经能覆盖 SMB 映射的 NAS 和各家网盘的同步文件夹客户端。
 
 ### 1.2 A0：把云端接口拆成两层
 

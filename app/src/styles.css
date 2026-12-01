@@ -1643,7 +1643,7 @@ textarea.input.report-body {
   align-self: center;
 }
 
-/* Saves (the game page's tab, docs/plan-v2.md 10.2) ------------------------ */
+/* Saves (the game page's tab, docs/archive/plan-v2.md 10.2) ------------------------ */
 .saves {
   display: flex;
   flex-direction: column;
@@ -1787,7 +1787,7 @@ button.save-main:hover:not(:disabled) {
 .saves-foot .saves-more .hint {
   margin-right: 8px;
 }
-/* Saves by where they come from (docs/plan-positioning.md §7, S1): a head
+/* Saves by where they come from (docs/archive/plan-positioning.md §7, S1): a head
    for each group, "here" first. */
 .save-group {
   display: flex;
@@ -3113,7 +3113,7 @@ html.toast-window, html.toast-window body, html.toast-window #root { background:
 @keyframes ach-in { from { transform: translateY(-14px); opacity: 0; } to { transform: none; opacity: 1; } }
 @keyframes ach-out { to { transform: translateY(-14px); opacity: 0; } }
 
-/* Save library: versions of one game, applying saves (docs/plan-phase5.md §5) */
+/* Save library: versions of one game, applying saves (docs/archive/plan-phase5.md §5) */
 .version-bar {
   display: flex;
   align-items: center;
@@ -3325,7 +3325,7 @@ button.member:hover {
   opacity: 0.6;
 }
 
-/* Handheld view: full screen, large, run with a controller (docs/plan-phase5.md §1) */
+/* Handheld view: full screen, large, run with a controller (docs/archive/plan-phase5.md §1) */
 .hh {
   position: fixed;
   inset: 0;

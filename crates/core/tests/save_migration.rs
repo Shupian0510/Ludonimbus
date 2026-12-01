@@ -1,4 +1,4 @@
-//! The save migration screen's engine (docs/plan-migration.md) on an Unreal
+//! The save migration screen's engine (docs/archive/plan-migration.md) on an Unreal
 //! game whose Steam version keeps one `.sav` per slot and whose Xbox app
 //! version keeps one container per slot under other names: each file goes
 //! to the slot with its save class, both ways; two slots of one class are

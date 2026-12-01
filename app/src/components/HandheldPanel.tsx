@@ -1,4 +1,4 @@
-// Settings → Handheld (docs/plan-phase5.md §2): full-screen questions when a
+// Settings → Handheld (docs/archive/plan-phase5.md §2): full-screen questions when a
 // game starts, Ludonimbus in the Steam library (where there is no tray),
 // and the handheld view itself.
 import { useEffect, useState } from "react";

@@ -283,7 +283,7 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
   }, [visible]);
 
   // Saves here the cloud doesn't have go up by themselves while the window is
-  // open (docs/plan-positioning.md: uploading is always automatic): nothing
+  // open (docs/archive/plan-positioning.md: uploading is always automatic): nothing
   // for the user to press, so it isn't "待处理". One game at a time; each is
   // tried once per state of its saves, so one that can't go up (offline, a
   // conflict) isn't tried in a loop. Games that are running, paused or with

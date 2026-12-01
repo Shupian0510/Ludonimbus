@@ -258,7 +258,7 @@ fn sync_on_layout_2() {
 }
 
 /// What a sync asks of the cloud: the number of requests is what a slow
-/// cloud makes the user wait for (docs/plan-v2.md, section 5.6).
+/// cloud makes the user wait for (docs/archive/plan-v2.md, section 5.6).
 fn requests(root: &Path) {
     let store = Logged::default();
     let ctx = || {
@@ -706,7 +706,7 @@ fn managing_versions(root: &Path) {
 
 /// Devices that keep a game's saves to themselves: a line of a device's
 /// own, another device that follows it, the way back to the shared line,
-/// and a device where that is the default (docs/plan-v2.md, section 7).
+/// and a device where that is the default (docs/archive/plan-v2.md, section 7).
 fn own_lines(root: &Path) {
     let cloud = root.join("lines-cloud");
     fs::create_dir_all(&cloud).unwrap();
@@ -945,7 +945,7 @@ fn from_another_line(root: &Path) {
 }
 
 /// The last time saves of the cloud replaced the ones on a device can be
-/// taken back, until the device saves on top of them (docs/plan-v2.md,
+/// taken back, until the device saves on top of them (docs/archive/plan-v2.md,
 /// section 6, "安全网").
 fn taking_back(root: &Path) {
     let cloud = root.join("undo-cloud");
