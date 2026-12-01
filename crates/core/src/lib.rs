@@ -47,6 +47,7 @@ pub mod discover;
 pub mod elsewhere;
 pub mod emugames;
 pub mod emulators;
+pub mod emulibrary;
 pub mod gamebackup;
 pub mod games;
 pub mod gvas;

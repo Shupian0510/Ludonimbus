@@ -15,7 +15,7 @@ use crate::{achievements, commands, gamebackup, handheld, library, nx, savelibra
 use ludonimbus_core::achievements as ach;
 use ludonimbus_core::gamebackup as gb;
 use ludonimbus_core::{
-    artsync, cloud, config, discover, join, localart, savefind, savelib, screenshots, snapshot, steamart, steamcloud, steamgriddb, sync, transfer,
+    artsync, cloud, config, discover, emulibrary, join, localart, savefind, savelib, screenshots, snapshot, steamart, steamcloud, steamgriddb, sync, transfer,
 };
 use std::any::{type_name, TypeId};
 use std::collections::{BTreeMap, HashSet};
@@ -52,6 +52,12 @@ fn roots(v: &mut impl TypeVisitor) {
     // Adding and changing games
     v.visit::<cloud::CloudGame>();
     v.visit::<commands::games::GamePatch>();
+    // Emulators
+    v.visit::<emulibrary::EmulatorView>();
+    v.visit::<emulibrary::Probe>();
+    v.visit::<emulibrary::Added>();
+    v.visit::<emulibrary::EmuTitle>();
+    v.visit::<emulibrary::EntryPatch>();
     // Steam
     v.visit::<commands::steam::AccountsView>();
     v.visit::<commands::steam::ShortcutView>();

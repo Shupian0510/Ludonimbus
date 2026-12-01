@@ -468,6 +468,76 @@ fn ryujinx_game_dirs(emu: &Path) -> Vec<PathBuf> {
     v["game_dirs"].as_array().map(|a| a.iter().filter_map(|d| d.as_str()).map(PathBuf::from).filter(|p| p.is_dir()).collect()).unwrap_or_default()
 }
 
+// ---------------------------------------------------------------------------
+// Every game an emulator knows, saves or not ([`crate::emulibrary`])
+
+/// The kinds of game files an emulator with this game id starts (none for
+/// emulators whose games aren't single files: PS3 and PS4 folders, Vita
+/// installs, RetroArch's many consoles).
+pub fn game_exts(game_id: Option<&str>) -> &'static [&'static str] {
+    match game_id {
+        Some("switch") => &["nsp", "xci", "nsz", "xcz"],
+        Some("gc-wii") => &["iso", "gcm", "rvz", "wia", "wbfs", "ciso", "gcz"],
+        Some("wiiu") => &["rpx", "wua", "wud", "wux"],
+        Some("3ds") => &["3ds", "cci", "cxi"],
+        Some("psp") => &["iso", "cso", "pbp", "chd"],
+        _ => &[],
+    }
+}
+
+/// The folders an emulator keeps its games in, from its own settings:
+/// Ryujinx's and the yuzu family's game folders, Azahar's and Citra's,
+/// Dolphin's ISO paths, PPSSPP's current folder and its recent games'.
+pub fn game_dirs(a: &Adapter, roots: &BTreeMap<String, PathBuf>) -> Vec<PathBuf> {
+    let dir = |root: &str| roots.get(root).filter(|p| p.is_dir()).cloned();
+    let mut out = match a.game_id.as_deref() {
+        Some("switch") => match (dir("emu"), dir("user")) {
+            (Some(emu), _) => ryujinx_game_dirs(&emu),
+            (None, Some(user)) => switch::yuzu_game_dirs(&user),
+            (None, None) => Vec::new(),
+        },
+        Some("3ds") => dir("user").map(|u| switch::yuzu_game_dirs(&u)).unwrap_or_default(),
+        Some("gc-wii") => dir("emu").map(|e| dolphin_iso_paths(&e)).unwrap_or_default(),
+        Some("psp") => dir("emu").map(|e| ppsspp_dirs(&e)).unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    out.retain(|d| d.is_dir());
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Game files of an emulator's kinds in `dirs`, four folders deep (at most 5000).
+pub fn find_game_files(a: &Adapter, dirs: &[PathBuf]) -> Vec<PathBuf> {
+    let exts = game_exts(a.game_id.as_deref());
+    if exts.is_empty() {
+        return Vec::new();
+    }
+    game_files(dirs, exts)
+}
+
+/// PPSSPP's folders, from `ppsspp.ini` in the memory stick's `PSP/SYSTEM`:
+/// `CurrentDirectory`, and the folder of each recent game.
+fn ppsspp_dirs(memstick: &Path) -> Vec<PathBuf> {
+    let Ok(text) = std::fs::read_to_string(memstick.join("PSP").join("SYSTEM").join("ppsspp.ini")) else { return Vec::new() };
+    let mut out = Vec::new();
+    let mut section = String::new();
+    for line in text.trim_start_matches('\u{feff}').lines().map(str::trim) {
+        if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            section = name.to_string();
+            continue;
+        }
+        let Some((k, v)) = line.split_once('=') else { continue };
+        let (k, v) = (k.trim(), PathBuf::from(v.trim()));
+        if section == "General" && k == "CurrentDirectory" {
+            out.push(v);
+        } else if section == "Recent" && k.starts_with("FileName") {
+            out.extend(v.parent().map(Path::to_path_buf));
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

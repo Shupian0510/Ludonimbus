@@ -765,7 +765,9 @@ pub fn yuzu_game_dirs(user_dir: &Path) -> Vec<PathBuf> {
         let k = k.trim().replace('/', "\\").to_lowercase();
         if k.starts_with("paths\\gamedirs\\") && k.ends_with("\\path") {
             let v = v.trim().trim_matches('"');
-            if !["SDMC", "UserNAND", "SysNAND"].contains(&v) && !v.is_empty() {
+            // Named places instead of folders: SDMC / UserNAND / SysNAND
+            // (yuzu family), INSTALLED / SYSTEM (Azahar, Citra).
+            if (v.contains('/') || v.contains('\\')) && !["SDMC", "UserNAND", "SysNAND"].contains(&v) {
                 // Qt writes `/` on every system.
                 out.push(PathBuf::from(v.replace('/', std::path::MAIN_SEPARATOR_STR)));
             }
