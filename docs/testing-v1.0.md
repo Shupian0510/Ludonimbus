@@ -287,7 +287,7 @@
 
 ## T9d：新建 Xbox 存档位（实验性）
 
-自动测试：\`wgs.rs\`（\`new_save_slots_are_made_like_the_xbox_app_before_its_first_upload\`）、\`xboxsaves.rs\`（\`a_new_save_slot_is_named_so_it_reads_back\`）、\`save_migration.rs\`。
+`自动测试：\`wgs.rs\`（\`new_save_slots_are_made_like_the_xbox_app_before_its_first_upload\`）、\`xboxsaves.rs\`（\`a_new_save_slot_is_named_so_it_reads_back\`）、\`save_migration.rs\`。
 
 1. 选一个 Steam 版比 Xbox 版多一个存档的游戏（比如 Steam 版有两个存档位、Xbox 版只玩过一个）。在「存档转换」里从 Steam 版转到 Xbox 版：多出来的那个**应该**在「N 个文件在 Xbox 版里还没有存档位」一行，不点就不写。
 2. 点「建新的存档位」：它变成一行「新存档位」，名字和 Xbox 版其他存档位的样子一样。转换。
