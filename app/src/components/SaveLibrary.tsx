@@ -87,36 +87,28 @@ export function variantLabel(m: Member): string {
   return msg().source.kinds[s.kind];
 }
 
-/**
- * Who has this game's saves, on its page (docs/archive/plan-v2.md, 10.2): one mark
- * for each platform on each device. The ones joined together share one
- * progress; a device that keeps its saves to itself stands apart. This
- * device's mark opens what can be changed about it. Other versions of the
- * game (other keys) follow; click one to open its page.
- */
-export function VersionBar({
-  overview,
-  current,
-  disabled,
-  onOpen,
-  onChanged,
-  onEditSaves,
-  store,
-  chips = true,
-}: {
+type LineProps = {
   overview: Overview;
   current: string;
   /** The game is running: its save line can't be changed now. */
   disabled?: boolean;
-  onOpen: (key: string) => void;
   onChanged: () => Promise<void>;
   /** Show where the game's save folders are set. */
   onEditSaves?: () => void;
   /** For a game Steam installed: taking it over from Steam Cloud, giving it back. */
   store?: { onTakeOver: () => void; onHandBack: () => void | Promise<unknown> };
-  /** The other versions' chips (the game page has them in its `VersionSwitch` instead). */
-  chips?: boolean;
-}) {
+};
+
+/**
+ * Who has a game's saves and what can be changed about this device's (the
+ * version bar's data): the save lines with the devices on them, the devices
+ * whose lists have the game but that are on no line, the menu of this
+ * device's mark, versions installed here and not added, and linking another
+ * version. `crowd`: another device is on a line or has the game, so the bar
+ * says something the page doesn't; the game page shows it only then, and
+ * puts `gameItems` in its 「更多」 otherwise.
+ */
+export function useSaveLine({ overview, current, disabled, onChanged, onEditSaves, store }: LineProps) {
   const t = useT();
   const s = t.savelib;
   const ui = useUi();
@@ -216,64 +208,121 @@ export function VersionBar({
   const mine = lines?.lines.find((l) => l.current);
   // Named like the other devices' marks, by what the saves are made on.
   const hereLabel = (me && lines?.platforms[mine?.members.find((m) => m.here)?.platform ?? ""]?.label) || (me ? variantLabel(me) : "");
-  const menu: MenuItem[] = [];
+  // Which line this device is on (only worth a choice with other devices), how it syncs (a Steam game's
+  // three choices are also on its page's Steam card), then the game's other settings.
+  const lineItems: MenuItem[] = [];
+  const modeItems: MenuItem[] = [];
+  const restItems: MenuItem[] = [];
   if (game) {
     const why = disabled ? s.running : undefined;
     if (lines && mine) {
-      menu.push({ label: s.lineShared, checked: mine.shared, disabled, title: why, onClick: () => (mine.shared ? undefined : done(() => api.useLine(current, { kind: "shared" }), msg().savelib.lineChanged)) });
+      lineItems.push({ label: s.lineShared, checked: mine.shared, disabled, title: why, onClick: () => (mine.shared ? undefined : done(() => api.useLine(current, { kind: "shared" }), msg().savelib.lineChanged)) });
       // On a line with other devices that isn't the shared one: this device follows theirs (or they follow its own).
       const alone = !mine.shared && !mine.members.some((m) => !m.here);
-      menu.push({ label: s.lineOwn, checked: alone, disabled, title: why, onClick: () => (alone ? undefined : done(() => api.useLine(current, { kind: "independent" }), msg().savelib.lineChanged)) });
-      if (!mine.shared && !alone) menu.push({ label: s.lineFollow(mine.name || mine.devices.join(", ")), checked: true, onClick: () => undefined });
+      lineItems.push({ label: s.lineOwn, checked: alone, disabled, title: why, onClick: () => (alone ? undefined : done(() => api.useLine(current, { kind: "independent" }), msg().savelib.lineChanged)) });
+      if (!mine.shared && !alone) lineItems.push({ label: s.lineFollow(mine.name || mine.devices.join(", ")), checked: true, onClick: () => undefined });
       for (const l of lines.lines.filter((l) => !l.shared && !l.current)) {
-        menu.push({ label: s.lineFollow(l.name || l.devices.join(", ")), disabled, title: why, onClick: () => done(() => api.useLine(current, { kind: "follow", line: l.id }), msg().savelib.lineChanged) });
+        lineItems.push({ label: s.lineFollow(l.name || l.devices.join(", ")), disabled, title: why, onClick: () => done(() => api.useLine(current, { kind: "follow", line: l.id }), msg().savelib.lineChanged) });
       }
     }
     const auto = (on: boolean, ok: string) => done(() => api.updateGame(current, { autoSync: on }), ok);
     const mode = game.store?.mode;
     if (mode && store) {
       // A game Steam installed: synced by Ludonimbus, backed up beside Steam Cloud, or left alone (the same words as everywhere).
-      menu.push({
+      modeItems.push({
         label: t.steamUse.sync,
         checked: mode === "managed" && game.autoSync,
-        divider: menu.length > 0,
         disabled: disabled && mode !== "managed",
         title: disabled && mode !== "managed" ? why : undefined,
         onClick: () => (mode !== "managed" ? store.onTakeOver() : game.autoSync ? undefined : auto(true, msg().savelib.autoOn)),
       });
-      menu.push({
+      modeItems.push({
         label: t.steamUse.backup,
         checked: mode === "backup",
         disabled: disabled && mode === "managed",
         title: disabled && mode === "managed" ? why : undefined,
         onClick: () => (mode === "managed" ? store.onHandBack() : mode === "steam" ? auto(true, msg().savelib.backupOn) : undefined),
       });
-      menu.push({ label: t.steamUse.none, checked: !game.autoSync, onClick: () => (game.autoSync ? auto(false, msg().savelib.autoOff) : undefined) });
+      modeItems.push({ label: t.steamUse.none, checked: !game.autoSync, onClick: () => (game.autoSync ? auto(false, msg().savelib.autoOff) : undefined) });
     } else {
-      menu.push({
-        label: s.autoSync,
-        checked: game.autoSync,
-        divider: menu.length > 0,
-        onClick: () => auto(!game.autoSync, game.autoSync ? msg().savelib.autoOff : msg().savelib.autoOn),
-      });
+      modeItems.push({ label: s.autoSync, checked: game.autoSync, onClick: () => auto(!game.autoSync, game.autoSync ? msg().savelib.autoOff : msg().savelib.autoOn) });
     }
     // Online auto-sync of the line (sync/auto.rs): for every device on it. Turned off even where it couldn't be turned on now.
     if (hasCloud) {
-      const why = game.auto.blocked;
-      menu.push({
+      const blocked = game.auto.blocked;
+      restItems.push({
         label: s.autoPull,
         checked: game.auto.on,
-        hint: why && !game.auto.on ? s.autoBlocked[why] : s.autoPullHint,
-        disabled: !!why && !game.auto.on,
-        title: why && !game.auto.on ? s.autoBlocked[why] : undefined,
+        hint: blocked && !game.auto.on ? s.autoBlocked[blocked] : s.autoPullHint,
+        disabled: !!blocked && !game.auto.on,
+        title: blocked && !game.auto.on ? s.autoBlocked[blocked] : undefined,
         onClick: () => done(() => api.setAutoSync(current, !game.auto.on), game.auto.on ? msg().savelib.autoPullOff : msg().savelib.autoPullOn),
       });
     }
-    if (onEditSaves) menu.push({ label: s.editSaves, onClick: onEditSaves });
-    if (game.joined) menu.push({ label: s.leaveJoin, disabled, title: why, onClick: () => done(() => api.joinAnswer(current, "leave"), msg().savelib.left) });
-    else if (offer) menu.push({ label: t.policy.share(offer.label), hint: t.policy.shareHint(offer.label), divider: true, disabled, title: why, onClick: () => share(offer) });
-    if (members.length > 1) menu.push({ label: s.split, onClick: split });
+    if (onEditSaves) restItems.push({ label: s.editSaves, onClick: onEditSaves });
+    if (game.joined) restItems.push({ label: s.leaveJoin, disabled, title: why, onClick: () => done(() => api.joinAnswer(current, "leave"), msg().savelib.left) });
+    else if (offer) restItems.push({ label: t.policy.share(offer.label), hint: t.policy.shareHint(offer.label), divider: true, disabled, title: why, onClick: () => share(offer) });
+    if (members.length > 1) restItems.push({ label: s.split, onClick: split });
   }
+  const gameItems = [...modeItems, ...restItems];
+  if (lineItems.length > 0 && gameItems.length > 0) gameItems[0] = { ...gameItems[0], divider: true };
+  const menu = [...lineItems, ...gameItems];
+
+  // Lines somebody is on; before the cloud answers, just this device.
+  const groups = (lines?.lines.filter((l) => l.members.length > 0) ?? []).sort((a, b) => Number(b.current) - Number(a.current));
+  // Devices whose lists have the game but that are on no line here (none yet, or their record is older).
+  const onLines = new Set(groups.flatMap((l) => l.members.map((m) => m.device)));
+  const elsewhere = devs?.devices.filter((d) => !onLines.has(d.device)) ?? [];
+  const crowd = groups.some((l) => l.members.some((m) => !m.here)) || elsewhere.length > 0;
+
+  const dialog =
+    linking && me ? (
+      <LinkDialog
+        overview={overview}
+        current={me}
+        onClose={() => setLinking(false)}
+        onLinked={async () => {
+          setLinking(false);
+          await onChanged();
+        }}
+      />
+    ) : null;
+
+  return { me, game, members, lines, devs, groups, elsewhere, crowd, hereLabel, menu, gameItems, restItems, fresh, adding, add, split, openLink: () => setLinking(true), dialog };
+}
+
+export type SaveLineState = ReturnType<typeof useSaveLine>;
+
+/**
+ * Who has this game's saves, on its page (docs/archive/plan-v2.md, 10.2): one mark
+ * for each platform on each device. The ones joined together share one
+ * progress; a device that keeps its saves to itself stands apart. This
+ * device's mark opens what can be changed about it. Other versions of the
+ * game (other keys) follow; click one to open its page.
+ */
+export function VersionBar(props: LineProps & { onOpen: (key: string) => void; chips?: boolean }) {
+  const line = useSaveLine(props);
+  return <VersionBarView {...props} line={line} />;
+}
+
+/** The version bar drawn from its data (`useSaveLine`); the game page reads the data itself to put the menu in 「更多」 when the bar has nothing to say. */
+export function VersionBarView({
+  overview,
+  current,
+  onOpen,
+  line,
+  chips = true,
+}: {
+  overview: Overview;
+  current: string;
+  onOpen: (key: string) => void;
+  line: SaveLineState;
+  /** The other versions' chips (the game page has them in its progress cards instead). */
+  chips?: boolean;
+}) {
+  const t = useT();
+  const s = t.savelib;
+  const { me, game, members, lines, devs, groups, elsewhere, hereLabel, menu, fresh, adding, add, split, openLink, dialog } = line;
 
   // Each mark: what the saves are made on (the program's own icon), and on which device.
   const hereMark = me && (
@@ -301,12 +350,7 @@ export function VersionBar({
         <DeviceChip name={m.device} kind={m.kind} />
       </span>
     );
-  // Lines somebody is on; before the cloud answers, just this device.
-  const groups = (lines?.lines.filter((l) => l.members.length > 0) ?? []).sort((a, b) => Number(b.current) - Number(a.current));
   const others = members.filter((m) => m.key !== current);
-  // Devices whose lists have the game but that are on no line here (none yet, or their record is older).
-  const onLines = new Set(groups.flatMap((l) => l.members.map((m) => m.device)));
-  const elsewhere = devs?.devices.filter((d) => !onLines.has(d.device)) ?? [];
 
   return (
     <div className="version-bar">
@@ -358,7 +402,7 @@ export function VersionBar({
         </div>
       )}
       <div className="version-bar-actions">
-        <button className="link" onClick={() => setLinking(true)}>
+        <button className="link" onClick={openLink}>
           <Icon name="link" size={14} /> {s.link}
         </button>
         {!game && members.length > 1 && (
@@ -367,79 +411,7 @@ export function VersionBar({
           </button>
         )}
       </div>
-      {linking && me && (
-        <LinkDialog
-          overview={overview}
-          current={me}
-          onClose={() => setLinking(false)}
-          onLinked={async () => {
-            setLinking(false);
-            await onChanged();
-          }}
-        />
-      )}
-    </div>
-  );
-}
-
-/**
- * The versions of a game, by name, right under its page's header: the one
- * the page is about (its actions, Steam and location are this version's),
- * the one played last, which are in Steam, which are only in the cloud or
- * not installed here, and versions installed here but not added yet (+).
- * Click one to open it. Hidden while the game has one version.
- */
-export function VersionSwitch({ overview, current, onOpen, onChanged }: { overview: Overview; current: string; onOpen: (key: string) => void; onChanged: () => Promise<void> }) {
-  const t = useT();
-  const s = t.savelib;
-  const ui = useUi();
-  const members = familyOf(overview, current);
-  const [tick, setTick] = useState(0);
-  const [installs] = useOtherInstalls(current, `${tick}/${members.length}`);
-  const fresh = installs.filter((i) => i.same);
-  const [adding, setAdding] = useState(false);
-  if (members.length <= 1 && fresh.length === 0) return null;
-  const add = async (i: OtherInstall) => {
-    setAdding(true);
-    const key = await addInstall(i, ui, onChanged);
-    setAdding(false);
-    if (key) {
-      setTick((n) => n + 1);
-      await onChanged();
-      onOpen(key);
-    }
-  };
-  return (
-    <div className="version-switch" role="tablist" aria-label={s.switchTitle}>
-      <span className="version-switch-label">
-        {s.switchTitle} <Hint text={s.switchHint} />
-      </span>
-      {members.map((m) => {
-        const v = m.game ?? m.cloud;
-        const label = variantLabel(m);
-        return (
-          <button
-            key={m.key}
-            type="button"
-            role="tab"
-            aria-selected={m.key === current}
-            className={`vs-item${m.key === current ? " on" : ""}${m.playable ? "" : " missing"}`}
-            onClick={() => m.key !== current && onOpen(m.key)}
-            title={m.key === current ? s.switchShown : s.openVersion}
-          >
-            <PlatformMark mark={m.source.logo ? { label, logo: m.source.logo } : null} label={label} size={16} />
-            {v?.current && <span className="vs-tag on">{s.switchLast}</span>}
-            {m.game?.steam && !m.game.store && <span className="vs-tag">{s.switchInSteam}</span>}
-            {m.cloud ? <span className="vs-tag">{s.cloudOnly}</span> : !m.playable && <span className="vs-tag">{s.notInstalled}</span>}
-          </button>
-        );
-      })}
-      {fresh.map((i) => (
-        <button key={i.id} type="button" className="vs-item add" disabled={adding} onClick={() => add(i)} title={`${s.notAdded}\n${s.addInstallTitle(i.store)}`}>
-          <Icon name="plus" size={13} />
-          <PlatformMark mark={i.logo ? { label: storeName(i), logo: i.logo } : null} label={storeName(i)} size={16} />
-        </button>
-      ))}
+      {dialog}
     </div>
   );
 }

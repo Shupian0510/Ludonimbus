@@ -334,6 +334,13 @@ export interface Side {
   action?: ReactNode;
   /** What its action does besides its name: one line with a shield, under the action. */
   note?: ReactNode;
+  /** The version the page is about: lit. */
+  here?: boolean;
+  /** Another version: its name opens that version's page (`openTitle` on hover). */
+  onOpen?: () => void;
+  openTitle?: string;
+  /** A version installed here but not added yet: a dashed card. */
+  dashed?: boolean;
 }
 
 /** A save as a card: where, when (large), which device, how far played, how big. */
@@ -342,16 +349,25 @@ export function SaveCard({ side }: { side: Side }) {
   const k = t.kit;
   const roleIcon = side.role === "cloud" ? "cloud" : side.role === "local" ? "drive" : null;
   return (
-    <div className={`savecard${side.newer && !side.plain ? " newer" : ""}${side.empty ? " empty" : ""}${side.role ? ` role-${side.role}` : ""}`}>
+    <div
+      className={`savecard${side.newer && !side.plain ? " newer" : ""}${side.empty ? " empty" : ""}${side.role ? ` role-${side.role}` : ""}${side.here ? " here" : ""}${side.dashed ? " dashed" : ""}`}
+    >
       <div className="savecard-head">
-        <span className="savecard-title">
-          {roleIcon && (
-            <span className={`savecard-role ${side.role}`} aria-hidden>
-              <Icon name={roleIcon} size={13} />
-            </span>
-          )}
-          <PlatformMark mark={side.mark} label={side.name} size={18} strong />
-        </span>
+        {side.onOpen ? (
+          <button type="button" className="savecard-title savecard-open" onClick={side.onOpen} title={side.openTitle}>
+            <PlatformMark mark={side.mark} label={side.name} size={18} strong />
+            <Icon name="chevron" size={14} />
+          </button>
+        ) : (
+          <span className="savecard-title">
+            {roleIcon && (
+              <span className={`savecard-role ${side.role}`} aria-hidden>
+                <Icon name={roleIcon} size={13} />
+              </span>
+            )}
+            <PlatformMark mark={side.mark} label={side.name} size={18} strong />
+          </span>
+        )}
         {side.newer ? (
           <span className="savecard-tag newer">
             <Icon name="arrow-up" size={12} />

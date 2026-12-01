@@ -362,12 +362,13 @@ export const savelib = {
   undo: "撤销",
   running: "游戏正在运行",
   openVersion: "打开这个版本",
-  /** 游戏页横幅下的版本切换：这一页说的是哪个版本。 */
+  /** 游戏页进度里的版本卡片：一个版本一张，亮着的是这一页的。 */
   switchTitle: "版本",
-  switchHint: "一个游戏可以有几个版本（Steam、模拟器、Xbox…）。这一页的同步、Steam 和游戏位置都是亮着的那个版本的；点别的版本切过去，「+」是本机装着、还没加入的版本。",
-  switchShown: "正在看这个版本",
+  switchHint: "这个游戏的各个版本，一个一张。亮着的是这一页的版本，同步、Steam 和游戏位置都是它的；点别的版本的名字打开它的页面，「用到这里」把它最新的存档拿过来（写入前先留一份）。虚线的是本机装着、还没加入的版本。",
   switchLast: "最近玩",
-  switchInSteam: "已加入 Steam",
+  versionName: (label: string) => `${label} 版`,
+  freshCard: "本机装着，还没加入游戏库",
+  addThis: "加入游戏库",
   notInstalled: "本机没有安装",
   link: "关联其他版本…",
   linkTitle: "这是同一个游戏",
