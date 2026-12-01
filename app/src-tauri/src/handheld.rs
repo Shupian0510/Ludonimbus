@@ -20,7 +20,7 @@ use ludonimbus_core::prompt::{self, Request};
 use ludonimbus_core::savelib::{self, Newer};
 use ludonimbus_core::service::{self, ServiceState};
 use ludonimbus_core::sync::Ctx;
-use ludonimbus_core::{decky, handheld, steam};
+use ludonimbus_core::{decky, handheld, steam, steamart};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -313,16 +313,49 @@ pub async fn set_handheld_mode(mode: HandheldMode) -> CmdResult<()> {
     .await
 }
 
-/// Put Ludonimbus's handheld screen in the Steam library.
+/// Ludonimbus's own Steam images in the app's resources (`steam-art/`).
+fn own_art_dir<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
+    app.path().resource_dir().ok().map(|d| d.join("steam-art")).filter(|d| d.is_dir())
+}
+
+/// At start: Ludonimbus's shortcut added by an older version gets its
+/// images (the icon only while Steam is closed, as it is in `shortcuts.vdf`).
+pub fn own_art_at_start<R: Runtime>(app: &AppHandle<R>) {
+    let Some(dir) = own_art_dir(app) else { return };
+    std::thread::spawn(move || {
+        let Ok(cfg) = config::load() else { return };
+        let Some(root) = steam::root(&cfg) else { return };
+        let closed = !steam::is_running();
+        for a in steam::accounts(&root) {
+            let Some(s) = handheld::steam_shortcut(&root, &a.id) else { continue };
+            if steamart::own_art_missing(&root, &a.id, s.appid) {
+                match steamart::own_shortcut_art(&root, &a.id, s.appid, &dir, closed) {
+                    Ok(()) => ludonimbus_core::logger::log("app", format!("Steam account {}: Ludonimbus's shortcut got its images", a.id)),
+                    Err(e) => ludonimbus_core::logger::log("app", format!("Steam account {}: Ludonimbus's images were not written: {e:#}", a.id)),
+                }
+            }
+        }
+    });
+}
+
+/// Put Ludonimbus's handheld screen in the Steam library, with its images.
 #[tauri::command]
-pub async fn steam_add_ludonimbus(account: String, close_steam: bool) -> CmdResult<u32> {
+pub async fn steam_add_ludonimbus(app: AppHandle, account: String, close_steam: bool) -> CmdResult<u32> {
+    let art = own_art_dir(&app);
     blocking(move || {
         // The AppImage file or `flatpak run`, not the program's temporary place.
         let (app, args) = ludonimbus_core::paths::self_command()?;
         with_steam_closed(close_steam, || {
             let cfg = config::load()?;
             let root = steam::root(&cfg).ok_or_else(|| anyhow!(ludonimbus_core::tr!("没有找到 Steam", "Steam not found")))?;
-            handheld::add_to_steam(&root, &account, &app, &args)
+            let appid = handheld::add_to_steam(&root, &account, &app, &args)?;
+            // Its images, while Steam is closed; without them the shortcut still works.
+            if let Some(dir) = &art {
+                if let Err(e) = steamart::own_shortcut_art(&root, &account, appid, dir, true) {
+                    ludonimbus_core::logger::log("app", format!("Ludonimbus's Steam images were not written: {e:#}"));
+                }
+            }
+            Ok(appid)
         })
     })
     .await

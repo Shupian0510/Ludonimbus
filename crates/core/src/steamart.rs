@@ -663,9 +663,57 @@ pub(crate) fn image_base64(path: &Path) -> Result<(String, &'static str)> {
     Ok((base64::engine::general_purpose::STANDARD.encode(bytes), mime))
 }
 
+/// Ludonimbus's own images for its Steam shortcut (`scripts/brand-assets.mjs`,
+/// `steam-art/` in the app's resources), by the file names there.
+const OWN_ART: [(&str, &str); 4] = [("cover", "portrait.png"), ("wide", "landscape.png"), ("hero", "hero.png"), ("logo", "logo.png")];
+
+/// Give Ludonimbus's own shortcut (`appid` in `account`) its images from
+/// `dir`: cover, wide, hero and logo into Steam's grid folder, and with
+/// `icon` (Steam closed: it is a field of `shortcuts.vdf`) the icon, which
+/// is copied there too, so it stays where an AppImage's resources don't.
+pub fn own_shortcut_art(root: &Path, account: &str, appid: u32, dir: &Path, icon: bool) -> Result<()> {
+    for (kind, file) in OWN_ART {
+        let f = dir.join(file);
+        if f.is_file() {
+            steam::write_art(root, account, appid, kind, &f)?;
+        }
+    }
+    let src = dir.join("icon.png");
+    if icon && src.is_file() {
+        let dest = steam::art_path(root, account, appid, "icon", &src).ok_or_else(|| anyhow!("no icon path"))?;
+        std::fs::create_dir_all(steam::grid_dir(root, account))?;
+        util::copy_now(&src, &dest)?;
+        steam::set_shortcut_icon(root, account, appid, &dest)?;
+    }
+    Ok(())
+}
+
+/// Ludonimbus's shortcut has none of its images yet (added by an older
+/// version): its cover is missing.
+pub fn own_art_missing(root: &Path, account: &str, appid: u32) -> bool {
+    steam::art_file(root, account, appid, "cover").is_none()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ludonimbus_gets_its_own_steam_images() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (root, art) = (tmp.path().join("Steam"), tmp.path().join("steam-art"));
+        std::fs::create_dir_all(&art).unwrap();
+        for f in ["portrait.png", "landscape.png", "hero.png", "logo.png", "icon.png"] {
+            std::fs::write(art.join(f), b"\x89PNG\r\n\x1a\n").unwrap();
+        }
+        assert!(own_art_missing(&root, "42", 3_000_000_001));
+        own_shortcut_art(&root, "42", 3_000_000_001, &art, false).unwrap();
+        assert!(!own_art_missing(&root, "42", 3_000_000_001));
+        for kind in ["cover", "wide", "hero", "logo"] {
+            assert!(steam::art_file(&root, "42", 3_000_000_001, kind).is_some(), "{kind}");
+        }
+        assert!(steam::art_file(&root, "42", 3_000_000_001, "icon").is_none(), "the icon waits for Steam to be closed");
+    }
     use crate::config::{SteamLink, StoreLink};
 
     #[test]

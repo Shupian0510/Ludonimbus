@@ -296,6 +296,7 @@ export default defineConfig({
   cleanUrls: false,
   srcExclude: ['README.md', 'SCREENSHOTS.md', 'parts/**'],
   head: [
+    ['link', { rel: 'icon', href: `${base}favicon.ico`, sizes: 'any' }],
     ['link', { rel: 'icon', href: `${base}app-icon.svg`, type: 'image/svg+xml' }],
     ['meta', { name: 'theme-color', content: '#1a9fff' }],
     ...(googleSiteVerification

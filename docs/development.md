@@ -20,6 +20,8 @@ cd ..
 
 只调界面时可以在 `app/` 里 `npm run dev`，直接在浏览器里打开，会使用模拟数据（`app/src/mock.ts`）。
 
+**品牌文件**：Logo（16 × 16 像素云）和所有图标、托盘图、网站的 favicon、Steam 里 Ludonimbus 自己的封面 / 背景 / Logo 都由 `node scripts/brand-assets.mjs` 生成，不需要别的依赖；改 Logo 只改这个脚本再运行一次，生成的文件一起提交。
+
 只改 Steam 插件时运行 `./scripts/build-plugin.ps1`。插件源码在 `plugin-millennium/`，用 Millennium 官方的 starlight 工具打包成 `.star`，说明见 [steam-plugin.md](steam-plugin.md)。
 
 ### 界面和 Rust 之间的类型
