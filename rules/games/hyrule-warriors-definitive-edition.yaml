@@ -1,0 +1,18 @@
+# Hyrule Warriors: Definitive Edition: HWDER keeps the console's save layout
+# (zmha.bin) in the save folder beside hwder.exe.
+# How a game's rule is written: rules/README.md.
+id: hyrule-warriors-definitive-edition
+name: "Hyrule Warriors: Definitive Edition"
+ids:
+  - nx:0100AE00096EA000
+  - adapter:hwder
+lines:
+  - id: main
+    platforms:
+      switch: { saves: "{nxsave}" }
+      hwder: { saves: save }
+    checked:
+      hwder-switch: >-
+        untested. blocker-3/HWDER docs/playing.md (2026-12-01): "`save\`
+        (console save layout)"; any `zmha.bin`, an emulator export or backup
+        included, is imported. Not yet tried with Ludonimbus.

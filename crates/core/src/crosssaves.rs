@@ -302,7 +302,11 @@ pub fn check_file(path: &Path) -> anyhow::Result<Check> {
         }
     }
     for pair in rule.checked.keys() {
-        let ok = pair.split_once('-').is_some_and(|(a, b)| a != b && rule.folders.contains_key(a) && rule.folders.contains_key(b));
+        // Platform keys may hold a "-" themselves (`ssbu-recomp`): any split into two of them.
+        let ok = pair.match_indices('-').any(|(at, _)| {
+            let (a, b) = (&pair[..at], &pair[at + 1..]);
+            a != b && rule.folders.contains_key(a) && rule.folders.contains_key(b)
+        });
         if !ok {
             p.push(format!("checked: \"{pair}\" is not two of its platforms, as pc-switch"));
         }
