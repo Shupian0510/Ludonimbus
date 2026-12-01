@@ -6,7 +6,8 @@ Games that aren't in Steam (Epic, GOG and Xbox app games, portable games, emulat
 
 One at a time or several at once:
 
-- **One game**: click "Add to Steam…" on the game page. The game program must be set first.
+- **One game**: click "Add to Steam…" on the Steam card under the game page's action bar, or in the card's right-click menu in the game library. The game program must be set first.
+- **A game with several versions** (say the Steam store's and an emulator's): the version added is the one lit in the row of versions under the banner, and the button says "Add the X version to Steam…"; the card's menu has one row per version that can be added. The Steam store's version is in Steam already and has no such row. The shortcut's name says the version, such as "The Legend of Zelda: Breath of the Wild (Ryujinx)", so you can tell them apart in Steam.
 - **Several games**: after adding games in "Add game", a banner says which of them aren't in Steam yet; click "Add to Steam…".
 
 In the dialog:

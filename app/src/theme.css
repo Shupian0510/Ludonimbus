@@ -647,6 +647,81 @@ select.input option {
   background: var(--bg-2);
   border-bottom: 1px solid var(--line);
 }
+/* Which version the page is about (SaveLibrary VersionSwitch): one block with the action bar under it. */
+.version-switch {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 32px 0;
+  background: var(--bg-2);
+}
+.version-switch-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.vs-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  padding: 0 12px 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text-2);
+  font-size: 13px;
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
+}
+.vs-item:hover {
+  background: var(--panel-2);
+  border-color: var(--line-strong);
+  color: var(--text);
+}
+.vs-item.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
+  font-weight: 600;
+  cursor: default;
+}
+.vs-item.missing:not(.on) img {
+  filter: grayscale(1);
+  opacity: 0.6;
+}
+.vs-item.add {
+  border-style: dashed;
+  background: transparent;
+  color: var(--muted);
+}
+.vs-item.add:hover {
+  border-color: var(--accent-2);
+  color: var(--text);
+}
+.vs-item .pmark {
+  white-space: nowrap;
+}
+.vs-tag {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--line);
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.vs-tag.on {
+  background: var(--ok-soft);
+  color: var(--ok-text);
+}
 
 /* Flat Decision Stage: Save Comparison & Conflict Resolution --------------- */
 .progress.decide {
@@ -1505,6 +1580,9 @@ select.input option {
   }
   .actionbar {
     padding: 12px 22px;
+  }
+  .version-switch {
+    padding: 10px 22px 0;
   }
   .detail-body {
     padding: 18px 22px 40px;

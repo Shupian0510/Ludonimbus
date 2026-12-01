@@ -32,7 +32,7 @@ See [Add games from this PC](../games/scan.md). The games you add show up in the
 
 ## 3. Turn on Steam auto-sync
 
-- **Games already in Steam**: on the Settings tab of the game's page, turn on "Steam auto-sync". See [Steam auto-sync](../steam/auto-sync.md).
+- **Games already in Steam**: under the game page's action bar, turn on "Steam auto-sync". See [Steam auto-sync](../steam/auto-sync.md).
 - **Games not in Steam yet**: click "Add to Steam…". You can add several at once, with artwork. See [Add to Steam](../steam/add-to-steam.md).
 
 Changing Steam shortcuts requires closing Steam briefly; Ludonimbus closes and reopens it for you.

@@ -36,7 +36,7 @@ Games that aren't recognized go to the [save finder](./save-finder.md): tick one
 
 ## Only saves
 
-Choose this when there is no program (the game was uninstalled, or you only want to back up a save folder). It goes straight to the [save finder](./save-finder.md). You can set the game's program later under "Settings → Game location" on the game page.
+Choose this when there is no program (the game was uninstalled, or you only want to back up a save folder). It goes straight to the [save finder](./save-finder.md). You can set the game's program later on the game page's "Game location" card.
 
 ## After adding
 

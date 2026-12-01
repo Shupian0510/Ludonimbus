@@ -17,9 +17,9 @@ Games without Steam Cloud have two: "Leave" and "Sync". With "Sync", Ludonimbus 
 ## Where to choose
 
 - **When adding: "Add game → Game platforms → Steam"** lists every game Steam installed. The ones not added yet are added one by one with "Add", or ticked and added with "Add as Back up / Sync" at the bottom. Back up is the default; with Sync, the games Steam Cloud keeps go on to the confirmation described under "Sync" below.
-- **Once added**: change it on the game page's Settings tab; Settings → Steam → "Steam games" → "Choose…" lists every Steam game, a row each, with the three choices to switch right there. Picking Steam under "Platform ▾" in the game library shows only them.
+- **Once added**: change it on the game page's Steam card; Settings → Steam → "Steam games" → "Choose…" lists every Steam game, a row each, with the three choices to switch right there. Picking Steam under "Platform ▾" in the game library shows only them.
 - **"Choose…" under Settings → Steam → "Steam games"**: one list of every game Steam installed, added or not.
-- **The Settings tab of the game page**: for a game Steam installed, the "Steam Cloud saves" panel at the top has the same three choices.
+- **The game page**: for a game Steam installed, the "Steam Cloud saves" card under the action bar has the same three choices.
 
 Ludonimbus never adds Steam's games by itself: only when you pick them here, turn on "Back up Steam games installed from now on", or tick "Back up the saves of Steam games too" in the first-run guide.
 

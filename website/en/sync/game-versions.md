@@ -13,7 +13,7 @@ Click "This PC" to change how this device's version is stored:
 | Menu item | What it does |
 |---|---|
 | Share with the other devices / Keep this device's own / Follow "…" | See [Multiple devices](./devices.md#independent) |
-| Sync automatically | Whether to sync when the game starts and exits; when off, it syncs only when you click "Sync". Games Steam installed choose "Don't back up", "Back up" or "Sync" on the Settings tab, see [Games Steam installed](../steam/steam-cloud.md) |
+| Sync automatically | Whether to sync when the game starts and exits; when off, it syncs only when you click "Sync". Games Steam installed choose "Don't back up", "Back up" or "Sync" on the game page's Steam card, see [Games Steam installed](../steam/steam-cloud.md) |
 | Change the save location… | Opens the Settings tab to change where the saves are |
 | Keep apart from the other versions | This version goes back to its own progress |
 | Make it a game of its own | Takes it off this card, as a card of its own |
