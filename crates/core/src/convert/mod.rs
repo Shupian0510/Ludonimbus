@@ -41,8 +41,9 @@ pub trait Codec: Sync {
     /// A save in this format from canonical parts; `file` is the name the
     /// rule gives this platform's save, for formats of one file.
     fn encode(&self, canon: &Files, file: Option<&str>) -> Result<Encoded>;
-    /// Whether a save of this format is one file, named by the rule's `file`.
-    fn one_file(&self) -> bool;
+    /// Whether its save is named by the rule's `file` (one file, or the
+    /// name its files share); without one, the target's own save file names it.
+    fn needs_file(&self) -> bool;
 }
 
 /// One file as it is: the canonical part `data`. For a save that is the same
@@ -72,13 +73,15 @@ impl Codec for Bytes {
         let file = file.filter(|f| !f.trim().is_empty()).ok_or_else(|| anyhow!("the rule gives this platform no file name"))?;
         Ok(Encoded { files: Files::from([(file.to_string(), data.clone())]), dropped: canon.keys().filter(|k| *k != "data").cloned().collect() })
     }
-    fn one_file(&self) -> bool {
+    fn needs_file(&self) -> bool {
         true
     }
 }
 
+pub mod n64;
+
 /// Every codec Ludonimbus knows.
-static CODECS: &[&dyn Codec] = &[&Bytes];
+static CODECS: &[&dyn Codec] = &[&Bytes, &n64::Recomp, &n64::Emulator, &n64::RetroArch];
 
 /// The codec with this id.
 pub fn codec(id: &str) -> Option<&'static dyn Codec> {
@@ -110,6 +113,6 @@ mod tests {
         assert!(convert(&two, "bytes", "bytes", Some("x")).is_err(), "one file only");
         assert!(convert(&files, "bytes", "bytes", None).is_err(), "the target needs a name");
         assert!(convert(&files, "bytes", "nope", Some("x")).is_err(), "unknown format");
-        assert!(codec("bytes").is_some_and(|c| c.one_file()));
+        assert!(codec("bytes").is_some_and(|c| c.needs_file()));
     }
 }
