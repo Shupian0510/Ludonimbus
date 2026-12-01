@@ -127,7 +127,8 @@ export function WebDavOption({
 }) {
   const t = useT();
   const c = t.cloud;
-  const current = settings.cloud.kind === "webDav" ? settings.cloud : null;
+  // A Nutstore connection belongs to its own card (NutstoreOption).
+  const current = settings.cloud.kind === "webDav" && !isNutstore(settings.cloud.url) ? settings.cloud : null;
   const start = preset ? webdavPresets(t).find((p) => p.label === preset) : undefined;
   const blank: WebDavConfig = { kind: "webDav", url: "", username: "", folder: "Ludonimbus" };
   // Browser preview (docs screenshot): the form filled in with the first preset.
@@ -194,6 +195,103 @@ export function WebDavOption({
           <Result result={result} />
           <div className="row">
             <Button kind="primary" icon="cloud" onClick={() => connect(cfg, password, "WebDAV")} disabled={!ready || busy !== null || (current != null && isSame(current, cfg) && password === "")}>
+              {busy === "connect" ? c.connecting : current ? c.saveChanges : c.connect}
+            </Button>
+            <Button onClick={() => test(cfg, password)} disabled={!ready || busy !== null}>
+              {busy === "test" ? c.testing : c.test}
+            </Button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** Nutstore's WebDAV address. */
+const NUTSTORE_DAV = "https://dav.jianguoyun.com/dav/";
+/** Nutstore's security page, where app passwords are made (third-party app management). */
+const NUTSTORE_SECURITY = "https://www.jianguoyun.com/d/home#/safety";
+
+/** A WebDAV address of Nutstore (also its enterprise and international hosts). */
+export function isNutstore(url: string): boolean {
+  return /jianguoyun|nutstore/i.test(url);
+}
+
+/**
+ * Nutstore (坚果云) in three steps: open its security page, add an app
+ * password named Ludonimbus there, paste it with the account here. Nutstore's
+ * one-click sign-in is only for apps Nutstore registered (its Obsidian
+ * plugin's), so this is the way in for everyone else. Underneath it is the
+ * WebDAV connection; a Ludonimbus folder already there is taken over as
+ * with any cloud.
+ */
+export function NutstoreOption({ settings, done }: { settings: Settings; done: (msg: string) => Promise<void> }) {
+  const t = useT();
+  const c = t.cloud;
+  const n = c.nutstore;
+  const current = settings.cloud.kind === "webDav" && isNutstore(settings.cloud.url) ? settings.cloud : null;
+  // Browser preview (docs screenshot): the card open with an account.
+  const demo = sceneIs("settings-cloud-nutstore");
+  const [open, setOpen] = useState(!!current || demo);
+  const [user, setUser] = useState(current?.username ?? (demo ? "player@example.com" : ""));
+  const [folder, setFolder] = useState(current?.folder ?? "Ludonimbus");
+  const [password, setPassword] = useState("");
+  const { busy, result, test, connect } = useConnect(settings, done);
+  const cfg: WebDavConfig = { kind: "webDav", url: current?.url ?? NUTSTORE_DAV, username: user.trim(), folder: folder.trim() || "Ludonimbus" };
+  const saved = current != null && current.username === cfg.username;
+  const ready = cfg.username !== "" && (password !== "" || saved);
+  const unchanged = current != null && isSame(current, cfg) && password === "";
+
+  return (
+    <div className="cloud-option" id="cloud-nutstore">
+      <div className="cloud-option-head">
+        <b>{n.title}</b>
+        <Hint text={n.hint} />
+        <span className="grow" />
+        {!open && (
+          <Button small icon="cloud" onClick={() => setOpen(true)}>
+            {c.fill}
+          </Button>
+        )}
+      </div>
+      {open && (
+        <>
+          <ol className="nutstore-steps">
+            <li>
+              <span>{n.step1}</span>
+              <Button small icon="link" onClick={() => api.openPath(NUTSTORE_SECURITY).catch(() => undefined)}>
+                {n.openPage}
+              </Button>
+            </li>
+            <li>{n.step2}</li>
+            <li>{n.step3}</li>
+          </ol>
+          <div className="form compact">
+            <label>
+              <span>{n.account}</span>
+              <input className="input" value={user} onChange={(e) => setUser(e.target.value)} autoComplete="off" placeholder={n.accountPlaceholder} />
+            </label>
+            <label>
+              <span>
+                {n.appPassword} <Hint text={n.appPasswordHint} />
+              </span>
+              <input
+                className="input"
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder={saved ? c.savedKeep : ""}
+                autoComplete="new-password"
+              />
+            </label>
+            <label>
+              <span>{c.folder}</span>
+              <input className="input mono" value={folder} onChange={(e) => setFolder(e.target.value)} placeholder="Ludonimbus" />
+            </label>
+          </div>
+          <Result result={result} />
+          <div className="row">
+            <Button kind="primary" icon="cloud" onClick={() => connect(cfg, password, n.title)} disabled={!ready || busy !== null || unchanged}>
               {busy === "connect" ? c.connecting : current ? c.saveChanges : c.connect}
             </Button>
             <Button onClick={() => test(cfg, password)} disabled={!ready || busy !== null}>
@@ -659,7 +757,7 @@ export function CloudOptions({
     baidu: baidu ? <BaiduOption key={`baidu-${k}`} settings={settings} done={done} /> : null,
     quark: <QuarkOption key={`quark-${k}`} settings={settings} done={done} />,
     webdav: <WebDavOption key={`webdav-${k}`} settings={settings} done={done} />,
-    jianguoyun: <WebDavOption key={`jgy-${k}`} settings={settings} done={done} preset={t.cloud.presets.jianguoyun.label} />,
+    jianguoyun: <NutstoreOption key={`jgy-${k}`} settings={settings} done={done} />,
     s3: <S3Option key={`s3-${k}`} settings={settings} done={done} />,
   };
   if (!guide) {
@@ -671,12 +769,12 @@ export function CloudOptions({
         </button>
       );
     }
-    return <div className="cloud-options">{[all.google, all.folder, all.baidu, all.quark, all.webdav, all.s3]}</div>;
+    return <div className="cloud-options">{[all.google, all.folder, all.baidu, all.quark, all.jianguoyun, all.webdav, all.s3]}</div>;
   }
   const [first, rest] =
     lang === "zh-CN"
       ? [[all.quark, all.jianguoyun, all.google], [all.baidu, all.webdav, all.s3, all.folder]]
-      : [[all.google, all.webdav, all.folder], [all.s3, all.quark, all.baidu]];
+      : [[all.google, all.webdav, all.folder], [all.s3, all.quark, all.jianguoyun, all.baidu]];
   return (
     <div className="cloud-options">
       {first}

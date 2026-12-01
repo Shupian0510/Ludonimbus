@@ -1203,6 +1203,18 @@ export const settings = {
 };
 
 export const cloud = {
+  nutstore: {
+    title: "坚果云",
+    hint: "坚果云用 WebDAV 连接，要一个专门给 Ludonimbus 的应用密码（不是登录密码），随时可以在坚果云里作废。坚果云限制 WebDAV 的请求次数：Ludonimbus 在后台查新进度时，每 5 分钟最多一次请求。",
+    step1: "打开坚果云网页版的「安全选项」",
+    openPage: "打开",
+    step2: "在「第三方应用管理」里添加应用，名称填 Ludonimbus，生成密码",
+    step3: "把账号和生成的密码填在下面",
+    account: "坚果云账号",
+    accountPlaceholder: "邮箱或手机号",
+    appPassword: "应用密码",
+    appPasswordHint: "「第三方应用管理」里生成的那串密码。用登录密码会被坚果云拒绝。",
+  },
   presets: {
     nasAddress: "NAS 地址",
     sharedFolder: "共享文件夹",

@@ -1189,6 +1189,18 @@ export const settings: typeof Zh.settings = {
 };
 
 export const cloud: typeof Zh.cloud = {
+  nutstore: {
+    title: "Jianguoyun (Nutstore)",
+    hint: "Jianguoyun connects through WebDAV with an app password just for Ludonimbus (not your login password), which you can revoke in Jianguoyun any time. Jianguoyun limits WebDAV requests: in the background Ludonimbus looks for new progress at most once every 5 minutes.",
+    step1: "Open Security Options on the Jianguoyun website",
+    openPage: "Open",
+    step2: "Under Third-party App Management, add an app named Ludonimbus and generate its password",
+    step3: "Enter your account and the generated password below",
+    account: "Jianguoyun account",
+    accountPlaceholder: "Email or phone number",
+    appPassword: "App password",
+    appPasswordHint: "The password Third-party App Management generated. Jianguoyun refuses your login password here.",
+  },
   presets: {
     nasAddress: "NAS address",
     sharedFolder: "shared folder",

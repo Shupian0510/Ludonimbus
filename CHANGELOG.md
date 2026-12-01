@@ -34,6 +34,7 @@ Ludonimbus 现在是你的个人云端游戏数据中心：存档、游戏时间
 - 新增：能看到每个游戏在哪些设备上：游戏页的版本条后面，淡色的一组是也有这个游戏、但还没在同步它的设备，装了却没加入游戏库的标着「未加入」；云端灰卡悬停时写出还有哪些设备有它；「设置 → 设备」里每台设备写着有几个游戏、另有几个装了没加入。每台设备只在云端写一个自己的小清单（没有路径），有变化时最多十分钟写一次。
 - 新增：联网自动同步。在游戏页版本条的「本机」菜单里打开，这条存档线上的所有设备一起开关：别的设备玩过以后，新进度在后台自动取回，不经 Steam 启动的游戏也一样。只在游戏（和模拟器）关掉两分钟以后、这里的存档没改过时才写入，写入前留一份，游戏页和提示里都能撤销；两边都改过时什么都不写，提示你选。Steam 云在管的游戏、Xbox 应用的存档、这台设备上手动同步的游戏不能开，菜单里写着原因。游戏库卡片上一个小图标标出开着的游戏。
 - 修复：应用在托盘里时，「云端有更新」的系统通知现在会弹出来。以前只有窗口开着时才检查，几乎弹不出来；现在每台设备上传后会马上更新自己在云端的记录，其他设备在后台每隔几分钟（按云盘：本地文件夹 1 分钟，慢的网盘 10 分钟）看一次设备记录列表就知道哪个游戏有新进度，没动静时每轮只要一次请求。
+- 新增：坚果云单独一张卡，三步连上：点「打开」到坚果云的「安全选项」，在「第三方应用管理」里给 Ludonimbus 生成应用密码，填上账号和密码。用了登录密码时直接说要换成应用密码。坚果云限制请求次数，后台查新进度每 5 分钟最多一次。
 
 「存档」页签
 
@@ -149,6 +150,7 @@ Saves and sync
 - New: see which devices have each game. At the end of a game page's version bar, a faint group shows the other devices that have the game but don't sync it yet, with "not added" on ones that installed it without adding it; hovering a grey cloud card says which devices have it; Settings → Devices says how many games each device has, and how many more it installed without adding. Each device writes one small list of its own to the cloud (no paths), at most every ten minutes when it changed.
 - New: online auto-sync. Turn it on in the "This PC" menu of a game's version bar; it's on or off for every device on that save line at once. When another device played, its new progress comes here in the background, for games that don't start through Steam too. It writes only once the game (and its emulator) has been closed for two minutes and the saves here haven't changed; what was here is kept and can be undone on the game's page and from the toast. When both sides changed, nothing is written and you're asked to choose. It can't be on for games Steam Cloud keeps, the Xbox app's saves, or games synced by hand on this device, and the menu says why. A small icon on the game library's cards marks the games that have it on.
 - Fixed: the "newer saves in the cloud" system notification now shows while the app sits in the tray. Before, the checks only ran with the window open, so it hardly ever came. Now each device updates its record in the cloud right after an upload, and the others look at the list of device records every few minutes in the background (by cloud: 1 minute for a local folder, 10 for the slow netdisks) to learn which games have news; while nothing changes, a round costs one request.
+- New: Jianguoyun (Nutstore) has a card of its own and connects in three steps: "Open" its Security Options, generate an app password for Ludonimbus under Third-party App Management, and enter the account and password. Entering the login password instead says to use an app password. Jianguoyun limits requests, so the background looks for new progress at most once every 5 minutes.
 
 The Saves tab
 

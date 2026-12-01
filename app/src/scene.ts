@@ -47,6 +47,7 @@ export const SCENE_SETTINGS: Record<string, string | null> = {
   "settings-cloud-folder": "settings-cloud",
   "settings-cloud-migrate": "settings-cloud",
   "settings-cloud-webdav": "cloud-webdav",
+  "settings-cloud-nutstore": "cloud-nutstore",
   "settings-cloud-s3": "cloud-s3",
   "settings-cloud-quark": "cloud-quark",
   "settings-language": "settings-language",
