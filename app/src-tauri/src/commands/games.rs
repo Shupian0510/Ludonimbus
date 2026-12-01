@@ -251,3 +251,33 @@ pub async fn folder_to_pattern(path: String, exe: Option<String>) -> CmdResult<S
 pub async fn ludusavi_search(query: String) -> CmdResult<Vec<String>> {
     blocking(move || ludusavi::search(query.trim())).await
 }
+
+/// Start the game `key` (the big screen's 「开始游戏」): a game Steam
+/// installed, or one added to Steam, through Steam, as from Steam's library
+/// (its launch wrapper syncs before and after); any other game through the
+/// launch wrapper itself, which syncs the same way.
+#[tauri::command]
+pub async fn launch_game(key: String) -> CmdResult<()> {
+    blocking(move || {
+        let cfg = ludonimbus_core::config::load()?;
+        let g = cfg.require_game(&key)?;
+        let steam_id = g
+            .store
+            .as_ref()
+            .map(|s| s.appid as u64)
+            .or_else(|| g.steam.as_ref().filter(|l| l.enabled).map(|l| ludonimbus_core::screenshots::shortcut_gameid(l.appid)));
+        if let Some(id) = steam_id {
+            opener::open(format!("steam://rungameid/{id}"))?;
+            return Ok(());
+        }
+        if g.exe.is_none() {
+            anyhow::bail!(ludonimbus_core::tr!(
+                "还不知道这个游戏的程序：在桌面模式的游戏页「设置」里选上",
+                "This game's program isn't known yet: choose it in the game's Settings tab in desktop mode"
+            ));
+        }
+        std::process::Command::new(ludonimbus_core::paths::runner_exe()).args(["--game", &key]).spawn()?;
+        Ok(())
+    })
+    .await
+}

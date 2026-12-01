@@ -93,11 +93,14 @@ pub fn starts_handheld() -> bool {
 pub const SHOW_HANDHELD: &str = "show-handheld";
 
 /// Opened again (a second start, e.g. from the Xbox full screen
-/// experience's library) while the desktop app runs: the handheld view when
-/// a controller interface is up, else the window as it was.
+/// experience's library or Steam's Game Mode) while the desktop app runs:
+/// the big screen when the setting says so or a controller interface is up
+/// where the second start ran (its word, [`handheld::take_shell_hint`]:
+/// this process's own environment is the tray's), else the window as it was.
 pub fn show_again<R: Runtime>(app: &AppHandle<R>) {
     crate::show_main(app);
-    if !config::load().is_ok_and(|c| handheld::handheld_view(&c)) {
+    let shell = if handheld::take_shell_hint() { handheld::Shell { steam_gamepad_ui: true, ..Default::default() } } else { handheld::Shell::detect() };
+    if !config::load().is_ok_and(|c| handheld::view_for(&c, shell)) {
         return;
     }
     if let Some(w) = app.get_webview_window("main") {

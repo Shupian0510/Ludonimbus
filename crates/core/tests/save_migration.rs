@@ -124,6 +124,7 @@ fn req(key: &str, snapshot: Option<&str>, target: &str, picks: Vec<Pick>) -> Req
         target_found: None,
         base: None,
         picks,
+        new_slots: None,
     }
 }
 
@@ -249,10 +250,33 @@ fn moves_unreal_saves_between_steam_and_xbox_by_save_class() {
     let plan = transfer::plan(&ctx, &skip, &transfer::Nothing).unwrap();
     assert!(plan.left.iter().any(|l| l.file == "DA_Main_RELEASE.sav" && l.why == LeftWhy::Skipped));
 
+    // A save the Xbox version has no slot for: offered for a new slot,
+    // written only when asked (experimental), named like the others.
+    xbox_saves(&xbox_dir, &[("DA_MS7", gvas::sample(MAIN, b"xbox main")), ("DA_Settings_PD_1", gvas::sample(SETTINGS, b"xbox settings"))]);
+    write(&steam_dir.join("DA_Main_RELEASE.sav"), &gvas::sample(MAIN, b"steam main"));
+    write(&steam_dir.join("DA_Screenshots.sav"), &gvas::sample(SHOTS, b"steam screenshots"));
+    let ctx = Ctx::load().unwrap();
+    let plan = transfer::plan(&ctx, &to_xbox, &transfer::Nothing).unwrap();
+    assert_eq!(plan.new_slots, vec!["DA_Screenshots.sav".to_string()]);
+    assert!(plan.left.iter().any(|l| l.file == "DA_Screenshots.sav" && l.why == LeftWhy::NoSlot));
+    let fresh = Request { new_slots: Some(true), ..to_xbox.clone() };
+    let plan = transfer::plan(&ctx, &fresh, &transfer::Nothing).unwrap();
+    assert!(plan.items.iter().any(|i| i.from == "DA_Screenshots.sav" && i.by == By::New && !i.replaces), "{:?}", plan.items);
+    assert!(plan.new_slots.is_empty());
+    let r = transfer::run(&ctx, &fresh, &transfer::Nothing);
+    assert!(r.failed.is_none(), "{:?}", r.failed);
+    let (idx, _) = wgs::read_dir(&xbox_dir).unwrap();
+    let made = idx.entries.iter().find(|e| e.name == "DA_Screenshots").expect("a new container named like its file");
+    assert_eq!((made.state, made.etag.as_str()), (wgs::STATE_CREATED, ""));
+    assert_eq!(slot(&xbox_dir, "DA_Screenshots"), gvas::sample(SHOTS, b"steam screenshots"));
+    assert_eq!(slot(&xbox_dir, "DA_MS7"), gvas::sample(MAIN, b"steam main"));
+
     // An Xbox version that never saved: no slots, play it once.
     xbox_saves(&xbox_dir, &[]);
     let ctx = Ctx::load().unwrap();
     let plan = transfer::plan(&ctx, &to_xbox, &transfer::Nothing).unwrap();
     assert!(plan.blockers.iter().any(|b| matches!(b, Blocker::NoSlots { .. })), "{:?}", plan.blockers);
     assert!(plan.items.is_empty());
+    let plan = transfer::plan(&ctx, &Request { new_slots: Some(true), ..to_xbox.clone() }, &transfer::Nothing).unwrap();
+    assert!(plan.items.is_empty() && plan.new_slots.is_empty(), "nothing to name a new slot after");
 }

@@ -81,6 +81,7 @@ fn converts_into_a_game_outside_the_library_and_takes_it_back() {
         target_found: None,
         base: None,
         picks: Vec::new(),
+        new_slots: None,
     };
 
     let plan = transfer::plan(&ctx, &req, &Idle).unwrap();

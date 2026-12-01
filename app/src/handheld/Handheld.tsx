@@ -1,5 +1,5 @@
-// The handheld screen (docs/plan-phase5.md §1.1): full screen, large, run
-// with a controller. Shows the save library (one card per game, grey when
+// Big screen mode (docs/plan-phase5.md §1.1; the 1.0 backlog, item 5): full
+// screen, large, run with a controller, on handhelds and TVs. Shows the save library (one card per game, grey when
 // it isn't on this device), a game's sync status, its versions and its
 // saves as the desktop's Saves tab arranges them (here first, then one group
 // per other source; make one the current one, take one here, send it to
@@ -19,7 +19,9 @@ import { bytes, dateTime, duration, outcomeText, statusInfo } from "../format";
 import { currentLang, msg, useT } from "../i18n";
 import { sceneIs } from "../scene";
 import { notBackedUp } from "../syncRule";
-import { type Button, focusFirst, Glyph, Hints, NavRoot, useButtons } from "./nav";
+import { useTauriEvent } from "../useTauriEvent";
+import { Keyboard } from "./Keyboard";
+import { type Button, chooseLayout, chosenLayout, focusFirst, Glyph, Hints, type Layout, NavRoot, useButtons, useLayout, useSounds } from "./nav";
 
 type Screen = { name: "library" } | { name: "game"; key: string } | { name: "settings" };
 
@@ -53,21 +55,26 @@ function Shell({ onDesktop }: { onDesktop: () => void }) {
   useEffect(() => {
     reload().then(() => api.refreshCloudLibrary().then(reload, () => undefined));
   }, [reload]);
+  // What the backend does by itself (a sync after playing, auto-sync, a game added) shows at once.
+  useTauriEvent("sync-finished", () => void reload());
+  useTauriEvent("library-changed", () => void reload());
+  useTauriEvent("game-stopped", () => void reload());
 
   const tab = (name: "library" | "settings") => setScreen(name === "library" ? { name: "library" } : { name: "settings" });
+  // Start: where to go (more pages join this menu).
+  const [menu, setMenu] = useState(false);
+  const exit = () => api.quitHandheld().then(onDesktop);
 
   return (
     <div className="hh">
       <header className="hh-head">
         <img src="/app-icon-small.svg" alt="" />
-        <nav className="hh-tabs">
-          <Glyph b="lb" />
-          <span className={screen.name !== "settings" ? "on" : ""}>{h.library}</span>
-          <span className={screen.name === "settings" ? "on" : ""}>{h.settings}</span>
-          <Glyph b="rb" />
-        </nav>
+        <span className="hh-title">{screen.name === "settings" ? h.settings : h.library}</span>
         <span className="hh-head-right muted">
           {overview && (overview.cloud.kind === "none" ? h.noCloud : overview.cloud.label)}
+          <span className="hh-hint">
+            <Glyph b="start" /> {h.menu}
+          </span>
         </span>
       </header>
       {error && <div className="hh-error">{error}</div>}
@@ -77,12 +84,26 @@ function Shell({ onDesktop }: { onDesktop: () => void }) {
         </div>
       )}
       {overview && screen.name === "library" && (
-        <Library overview={overview} onOpen={(key) => setScreen({ name: "game", key })} onRefresh={reload} onTab={tab} onExit={() => api.quitHandheld().then(onDesktop)} />
+        <Library overview={overview} onOpen={(key) => setScreen({ name: "game", key })} onRefresh={reload} onMenu={() => setMenu(true)} onExit={exit} />
       )}
       {overview && screen.name === "game" && (
         <Game key={screen.key} overview={overview} gameKey={screen.key} onOpen={(key) => setScreen({ name: "game", key })} onBack={() => setScreen({ name: "library" })} onChanged={reload} />
       )}
       {overview && screen.name === "settings" && <Settings overview={overview} onTab={tab} onDesktop={onDesktop} />}
+      {menu && (
+        <Dialog
+          title={h.menu}
+          onClose={() => setMenu(false)}
+          buttons={[
+            { b: "a", label: h.library, onPress: () => (setMenu(false), tab("library")) },
+            { b: "x", label: h.settings, onPress: () => (setMenu(false), tab("settings")) },
+            { b: "y", label: h.toDesktop, onPress: () => (setMenu(false), onDesktop()) },
+            { b: "b", label: h.back, onPress: () => setMenu(false) },
+          ]}
+        >
+          <p className="muted">{overview?.cloud.kind === "none" ? h.noCloud : overview?.cloud.label}</p>
+        </Dialog>
+      )}
     </div>
   );
 }
@@ -94,30 +115,74 @@ function Cover({ card }: { card: Card }) {
   return <div className="cover-fallback">{card.name}</div>;
 }
 
+/** What the library shows: everything, the favourites, one collection, or one kind of platform. */
+type LibTab = { id: string; label: string; keep: (c: Card) => boolean };
+type LibSort = "recent" | "name" | "time";
+const SORTS: LibSort[] = ["recent", "name", "time"];
+
+/** Names compared the way the scan matches them: letters and digits only. */
+const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+
 function Library({
   overview,
   onOpen,
   onRefresh,
-  onTab,
+  onMenu,
   onExit,
 }: {
   overview: Overview;
   onOpen: (key: string) => void;
   onRefresh: () => Promise<void>;
-  onTab: (s: "library" | "settings") => void;
+  onMenu: () => void;
   onExit: () => void;
 }) {
   const t = useT();
   const h = t.handheld;
+  const all = useMemo(() => cardsOf(overview), [overview]);
+  // The tabs LB / RB go through: only the ones that have games.
+  const tabs = useMemo<LibTab[]>(() => {
+    const out: LibTab[] = [{ id: "all", label: h.tabs.all, keep: () => true }];
+    if (all.some((c) => c.favorite)) out.push({ id: "fav", label: h.tabs.favorites, keep: (c) => c.favorite });
+    for (const name of [...new Set(all.flatMap((c) => c.collections))].sort()) out.push({ id: `col:${name}`, label: name, keep: (c) => c.collections.includes(name) });
+    const kinds = [...new Set(all.map((c) => c.source.kind))];
+    if (kinds.length > 1) for (const k of kinds) out.push({ id: `kind:${k}`, label: t.source.kinds[k], keep: (c) => c.source.kind === k });
+    return out;
+  }, [all, h, t]);
+  const [tabId, setTabId] = useState("all");
+  const tab = tabs.find((x) => x.id === tabId) ?? tabs[0];
+  const [sort, setSort] = useState<LibSort>("recent");
+  const [query, setQuery] = useState("");
+  const [typing, setTyping] = useState(false);
   const cards = useMemo(() => {
     const lang = currentLang();
-    return cardsOf(overview).sort((a, b) => Number(b.here) - Number(a.here) || a.name.localeCompare(b.name, lang));
-  }, [overview]);
+    const q = norm(query);
+    const shown = all.filter(tab.keep).filter((c) => !q || norm(c.name).includes(q));
+    const by =
+      sort === "name"
+        ? (a: Card, b: Card) => a.name.localeCompare(b.name, lang)
+        : sort === "time"
+          ? (a: Card, b: Card) => b.secs - a.secs || a.name.localeCompare(b.name, lang)
+          : (a: Card, b: Card) => b.played - a.played || a.name.localeCompare(b.name, lang);
+    // This device's games first, the cloud's after.
+    return shown.sort((a, b) => Number(b.here) - Number(a.here) || by(a, b));
+  }, [all, tab, sort, query]);
   useEffect(() => {
     const id = requestAnimationFrame(focusFirst);
     return () => cancelAnimationFrame(id);
-  }, []);
-  useButtons({ y: onRefresh, rb: () => onTab("settings"), lb: () => onTab("settings"), b: onExit });
+  }, [tabId, sort]);
+  const step = (d: number) => {
+    const i = tabs.findIndex((x) => x.id === tab.id);
+    setTabId(tabs[(i + d + tabs.length) % tabs.length].id);
+  };
+  useButtons({
+    lb: () => step(-1),
+    rb: () => step(1),
+    x: () => setSort(SORTS[(SORTS.indexOf(sort) + 1) % SORTS.length]),
+    y: () => setTyping(true),
+    select: onRefresh,
+    start: onMenu,
+    b: () => (query ? setQuery("") : onExit()),
+  });
   const at = cards.findIndex((c) => !c.here);
 
   const card = (c: Card) => {
@@ -127,10 +192,10 @@ function Library({
       : g && notBackedUp(g)
         ? { tone: "muted" as const, label: t.library.idle }
         : g?.lastCheck
-        ? statusInfo(g.lastCheck.status)
-        : g
-          ? { tone: "muted" as const, label: t.library.notChecked }
-          : { tone: "muted" as const, label: t.savelib.cloudOnly };
+          ? statusInfo(g.lastCheck.status)
+          : g
+            ? { tone: "muted" as const, label: t.library.notChecked }
+            : { tone: "muted" as const, label: t.savelib.cloudOnly };
     return (
       <button key={c.key} data-nav className={`hh-card${c.here ? "" : " missing"}`} onClick={() => onOpen(c.key)}>
         <div className="cover">
@@ -147,8 +212,25 @@ function Library({
 
   return (
     <>
+      <div className="hh-libbar">
+        <Glyph b="lb" />
+        <div className="hh-libtabs" role="tablist">
+          {tabs.map((x) => (
+            <span key={x.id} role="tab" aria-selected={x.id === tab.id} className={x.id === tab.id ? "on" : ""}>
+              {x.label}
+            </span>
+          ))}
+        </div>
+        <Glyph b="rb" />
+        <span className="hh-libbar-right">
+          {query && <span className="hh-query">{h.searching(query)}</span>}
+          <span className="muted">
+            <Glyph b="x" /> {h.sorts[sort]}
+          </span>
+        </span>
+      </div>
       <main className="hh-main">
-        {cards.length === 0 && <p className="hh-center muted">{h.noGames}</p>}
+        {cards.length === 0 && <p className="hh-center muted">{query ? h.noMatch : h.noGames}</p>}
         <div className="hh-grid">{(at < 0 ? cards : cards.slice(0, at)).map(card)}</div>
         {at >= 0 && (
           <>
@@ -160,7 +242,27 @@ function Library({
           </>
         )}
       </main>
-      <Hints items={[["a", h.open], ["y", h.refresh], ["rb", h.settings], ["b", h.exit]]} />
+      <Hints
+        items={[
+          ["a", h.open],
+          ["y", h.search],
+          ["x", h.sort],
+          ["start", h.menu],
+          ["b", query ? h.clearSearch : h.exit],
+        ]}
+      />
+      {typing && (
+        <Keyboard
+          title={h.searchTitle}
+          value={query}
+          onChange={setQuery}
+          onDone={(v) => {
+            setQuery(v);
+            setTyping(false);
+          }}
+          onCancel={() => setTyping(false)}
+        />
+      )}
     </>
   );
 }
@@ -236,6 +338,17 @@ function Game({
   const [check, setCheck] = useState<StatusReport | null>(game?.lastCheck ?? null);
   const conflict = !!game?.conflict || check?.status === "conflict";
   const newer = newerGone ? undefined : sources?.newer;
+  // Started through Steam (a game Steam installed, one added to Steam) or Ludonimbus's launcher (its program known).
+  const launchable = !!game && (!!game.store || !!game.steam?.enabled || !!game.exe);
+  const play = async () => {
+    if (!game) return;
+    try {
+      await api.launchGame(game.key);
+      ui.toast(msg().handheld.starting(game.name), "info");
+    } catch (e) {
+      ui.toast(errorText(e), "bad");
+    }
+  };
 
   const load = useCallback(() => {
     api.snapshots(gameKey).then(setData, () => setData({ snapshots: [], headId: null, lastSyncedId: null, platforms: {}, line: null }));
@@ -475,7 +588,12 @@ function Game({
             )}
             {game && !conflict && (
               <div className="hh-row">
-                <button data-nav data-autofocus className="primary" onClick={() => sync()} disabled={busy || game.running}>
+                {launchable && (
+                  <button data-nav data-autofocus className="primary" onClick={play} disabled={busy || game.running} title={h.startHint}>
+                    <Icon name="play" size={20} /> {h.start}
+                  </button>
+                )}
+                <button data-nav data-autofocus={!launchable || undefined} className={launchable ? undefined : "primary"} onClick={() => sync()} disabled={busy || game.running}>
                   {busy ? h.syncing : h.syncNow}
                 </button>
               </div>
@@ -841,7 +959,14 @@ function Settings({ overview, onTab, onDesktop }: { overview: Overview; onTab: (
     const id = requestAnimationFrame(focusFirst);
     return () => cancelAnimationFrame(id);
   }, []);
-  useButtons({ lb: () => onTab("library"), rb: () => onTab("library"), b: () => onTab("library") });
+  useButtons({ b: () => onTab("library") });
+  const [sounds, setSounds] = useSounds();
+  const shown = useLayout();
+  const [layoutChoice, setLayoutChoice] = useState<Layout | null>(chosenLayout());
+  const pickLayout = (l: Layout | null) => {
+    chooseLayout(l);
+    setLayoutChoice(l);
+  };
 
   const setMode = async (m: HandheldMode) => {
     await api.setHandheldMode(m);
@@ -885,6 +1010,22 @@ function Settings({ overview, onTab, onDesktop }: { overview: Overview; onTab: (
           </div>
         </section>
         <section>
+          <h2>{h.layout}</h2>
+          <div className="hh-list">
+            {([null, "xbox", "playstation", "nintendo", "deck"] as Array<Layout | null>).map((l) => (
+              <button key={l ?? "auto"} data-nav className={`hh-list-row${layoutChoice === l ? " on" : ""}`} onClick={() => pickLayout(l)}>
+                {layoutChoice === l ? "● " : "○ "}
+                {h.layouts[l ?? "auto"]}
+                {l === null && <span className="muted"> · {h.layouts[shown]}</span>}
+              </button>
+            ))}
+          </div>
+          <button data-nav className={`hh-list-row${sounds ? " on" : ""}`} onClick={() => setSounds(!sounds)}>
+            {sounds ? "● " : "○ "}
+            {h.sounds}
+          </button>
+        </section>
+        <section>
           <h2>{h.steamTitle}</h2>
           <p className="muted">{info?.inSteam ? h.steamIn : h.steamNot}</p>
           {!info?.inSteam && (
@@ -902,7 +1043,7 @@ function Settings({ overview, onTab, onDesktop }: { overview: Overview; onTab: (
           </button>
         </section>
       </main>
-      <Hints items={[["a", h.select], ["lb", h.library], ["b", h.back]]} />
+      <Hints items={[["a", h.select], ["b", h.back]]} />
       {asking && (
         <Dialog
           title={h.steamAdd}
