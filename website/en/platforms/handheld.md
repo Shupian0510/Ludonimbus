@@ -28,11 +28,15 @@ A full-screen game library for the controller alone, on handhelds and on PCs con
 | LB / RB | Game library: all games, favorites, collections, each platform |
 | X | Game library: sort (played last, name, play time) |
 | Y | Game library: search (with the big screen's own keyboard) |
-| Start | Menu: game library, settings, switch to the desktop view |
+| Start | Menu: game library, achievements & shots, add games, settings, switch to the desktop view |
 | Right stick | Scroll |
 
 Button glyphs follow the controller (Xbox, PlayStation, Nintendo or Steam Deck); you can choose them in the big screen's settings, where the interface sounds can be turned off too.
 
+- **Achievements & shots**: LB / RB switch between achievement progress and screenshots; A opens the game or shows a screenshot large.
+- **Add games**: games found on this device that aren't in the library; A ticks, Y adds them together. Choosing programs and folders is done in the desktop view.
+- **Settings**: rename this device with the on-screen keyboard, pause auto-sync, check for updates, button style and sounds.
+- **A game's page**: achievement progress, which devices have it, the online auto-sync switch.
 - **Play**: on a game's page. Games added to Steam start through Steam; the others start through Ludonimbus's launcher, which syncs before and after.
 
 - **Game library**: the saves of all your games with their sync status, including the ones that are only in the cloud.
