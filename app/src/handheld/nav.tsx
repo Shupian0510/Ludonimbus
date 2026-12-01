@@ -87,18 +87,20 @@ function scroller(): HTMLElement | null {
   return document.querySelector<HTMLElement>(".hh-main");
 }
 
-const Ctx = createContext<{ push: (h: { current: Handlers }) => () => void } | null>(null);
+type Entry = { current: Handlers; global?: boolean };
+const Ctx = createContext<{ push: (h: Entry) => () => void } | null>(null);
 
 /**
  * The screen's controller actions (B, X, Y, LB, RB, LT, RT, Start, Select).
  * The most recently mounted handlers win, so a dialog takes over from the
- * page under it.
+ * page under it. `global` ones (the shell's Start) answer only what the
+ * screen on top leaves.
  */
-export function useButtons(h: Handlers) {
+export function useButtons(h: Handlers, global = false) {
   const ctx = useContext(Ctx);
-  const ref = useRef(h);
-  ref.current = h;
-  useEffect(() => ctx?.push(ref), [ctx]);
+  const ref = useRef<Entry>({ current: h, global });
+  ref.current.current = h;
+  useEffect(() => ctx?.push(ref.current), [ctx]);
 }
 
 /** The standard gamepad's buttons. */
@@ -201,9 +203,9 @@ function blip(kind: "move" | "press" | "back") {
 
 /** Installs the keyboard and controller listeners for everything inside. */
 export function NavRoot({ children }: { children: ReactNode }) {
-  const stack = useRef<Array<{ current: Handlers }>>([]);
+  const stack = useRef<Entry[]>([]);
   const value = useRef({
-    push: (h: { current: Handlers }) => {
+    push: (h: Entry) => {
       stack.current.push(h);
       return () => {
         stack.current = stack.current.filter((x) => x !== h);
@@ -224,8 +226,10 @@ export function NavRoot({ children }: { children: ReactNode }) {
         else focusFirst();
         return;
       }
-      const top = stack.current[stack.current.length - 1];
-      const h = top?.current[b];
+      // The topmost screen or dialog answers; the shell's global handlers (Start: the menu) only when it doesn't.
+      const local = stack.current.filter((x) => !x.global);
+      const top = local[local.length - 1];
+      const h = top?.current[b] ?? (b === "start" ? [...stack.current].reverse().find((x) => x.global && x.current.start)?.current.start : undefined);
       if (h) {
         blip(b === "b" ? "back" : "press");
         h();

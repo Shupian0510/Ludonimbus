@@ -110,6 +110,8 @@
 - 游戏页：本机能启动的游戏，「同步」前一个主按钮 `开始游戏`（`api.launchGame`：Steam 的和加到 Steam 的经 `steam://rungameid`，其他的经启动程序），Toast「正在启动…」。
 - 按键图标（[`nav.tsx`](../app/src/handheld/nav.tsx) 的 `Glyph`）按手柄的 vendor id 选 Xbox / PlayStation / Nintendo / Steam Deck，大屏幕设置里可以固定（`chooseLayout`，存在 localStorage）；多了 LT / RT / Start / Select；右摇杆滚动最近的可滚动区域；移动、按下、返回各一个很轻的提示音（`useSounds`，可关）。
 - 后端的 `sync-finished`、`library-changed`、`game-stopped` 事件到了就重新读游戏库。
+- Start 菜单（`Dialog`：A 游戏库、X 成就与截图、Y 添加游戏、LB 设置、RB 切换到桌面界面、B 返回）在每一页都能打开：Shell 的 Start 是 `useButtons(…, true)` 的全局处理，只在最上面的页面或对话框没用 Start 时才响应。
+- 成就与截图（[`Media.tsx`](../app/src/handheld/Media.tsx)）：LB / RB 两个页签；成就一行一个游戏（名字、`.hh-bar` 进度条、`n / m`），A 打开游戏页；截图是 `.hh-shots` 网格，A 在对话框里看大图。添加游戏（[`AddGames.tsx`](../app/src/handheld/AddGames.tsx)）：快速扫描里没加入的游戏，一行一个，A 勾选，Y `加入 N 个`。大屏幕设置多了设备名（屏幕键盘改名）、`暂停自动同步`、`关于` 和 `检查更新`。游戏页多一节：成就 `n / m`、`有这个游戏的设备`（`DeviceChip`，没加入的写「未加入」）、`联网自动同步` 开关（不能开时灰掉并写原因）。
 
 ## 3. 布局与页面规范（Layout）
 
