@@ -63,6 +63,15 @@ fn artwork(ctx: &Ctx, cloud: &Cloud, at: &cloud::gamedata::Folders, game: &GameE
     artsync::to_steam(&ctx.cfg, game, &crate::steamart::Live);
 }
 
+/// Tell the other devices now that this device uploaded a version: its
+/// record in `devices/` is rewritten, which their background notices with
+/// one listing ([`super::auto::Doorbell`]).
+pub(super) fn ring(ctx: &Ctx, cloud: &Cloud) {
+    if cloud.put_device(&cloud::device_info(&ctx.cfg)).is_ok() {
+        let _ = state::update(|s| s.device_seen_at = Some(Utc::now()));
+    }
+}
+
 /// What each device synced last on the line in `dir`, this device included,
 /// and what the versions waiting on each take files from.
 fn device_bases(ctx: &Ctx, devices: &[cloud::DeviceInfo], dir: &str, own: &[String]) -> Vec<retention::DeviceBase> {

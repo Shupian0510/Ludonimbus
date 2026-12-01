@@ -12,7 +12,7 @@
 
 use super::carry::{local_here, scope_of_platform, too_new, with_carried};
 use super::gate::{is_gave_up, Gate, GaveUp, Phase};
-use super::housekeeping::{best_effort_housekeeping, clean_if_due, tell_base};
+use super::housekeeping::{best_effort_housekeeping, clean_if_due, ring, tell_base};
 use super::incomplete::repair_marked;
 use super::lock::{lock_game, settle_owed};
 use super::publish::flush;
@@ -109,10 +109,14 @@ pub fn upload(ctx: &Ctx, game: &GameEntry) -> Result<Outcome> {
 /// added to Steam, a game Steam installed that Ludonimbus manages), or in
 /// the background while it isn't running (one Ludonimbus manages without
 /// the wrapper). Any other game only uploads by itself; it shows that the
-/// cloud has newer saves, and the user takes them. A game whose saves
+/// cloud has newer saves, and the user takes them, unless the user turned
+/// on online auto-sync for its line ([`super::auto`]). A game whose saves
 /// Steam Cloud keeps is Steam's to bring up to date.
 pub fn pulls_by_itself(game: &GameEntry) -> bool {
-    game.auto_sync && (game.steam.as_ref().is_some_and(|s| s.enabled) || game.store.as_ref().is_some_and(|s| s.mode == config::StoreMode::Managed))
+    game.auto_sync
+        && (game.steam.as_ref().is_some_and(|s| s.enabled)
+            || game.store.as_ref().is_some_and(|s| s.mode == config::StoreMode::Managed)
+            || super::auto::on(game))
 }
 
 fn run(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Trigger, gate: &Gate, upload: bool) -> Result<Outcome> {
@@ -304,9 +308,15 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
         (Action::Conflict { candidates, local_is_candidate }, Resolution::Auto) => s.conflict(&local, &candidates, local_is_candidate, trigger)?,
     };
     // The version this device builds on changed: for a large save the other
-    // devices are told now, not hours later.
+    // devices are told now, not hours later. After playing, an upload is
+    // told at once whatever its size: the other devices' background looks at
+    // this device's record to notice news (`auto::Doorbell`).
     if !gate.given_up() {
-        tell_base(ctx, cloud, &game.key, before.as_deref(), &s.line.view, local_size);
+        if !launching && matches!(outcome, Outcome::Uploaded { .. }) {
+            ring(ctx, cloud);
+        } else {
+            tell_base(ctx, cloud, &game.key, before.as_deref(), &s.line.view, local_size);
+        }
     }
     // Keep launching fast: bookkeeping happens after playing, not before.
     // And after the saves: what this device tells the others about itself
@@ -413,7 +423,9 @@ fn backup_only(key: &str, action: Action, local: &Local, view: &LineView) -> Act
 /// after playing, and what the user starts ("立即同步", a sync from the
 /// Steam plugin), still take a newer version of the line: that is 「取回」.
 fn only_uploads(game: &GameEntry, trigger: Trigger) -> bool {
-    let kept_up = game.store.as_ref().is_some_and(|s| s.mode == config::StoreMode::Managed && !s.wrapper);
+    // Kept up in the background: a game Ludonimbus manages without the
+    // wrapper, and one whose line has online auto-sync on.
+    let kept_up = game.store.as_ref().is_some_and(|s| s.mode == config::StoreMode::Managed && !s.wrapper) || super::auto::on(game);
     trigger == Trigger::Passive && !kept_up
 }
 

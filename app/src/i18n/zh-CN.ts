@@ -303,6 +303,22 @@ export const savelib = {
   lineOwn: "这台设备独立",
   lineFollow: (name: string) => `跟随「${name}」`,
   lineChanged: "已切换",
+  /** 联网自动同步（sync/auto.rs）：存档线上所有设备一起开关。 */
+  autoPull: "联网自动同步",
+  autoPullHint:
+    "版本条里连在一起的设备，在后台自动取回彼此的新进度：游戏关掉两分钟以后、这里的存档没改过时才写入，写入前留一份，游戏页可以撤销。两边都改过时不动，等你选。这条线上的设备一起开关。别的版本先选「和 X 版共用进度」。",
+  autoPullOn: "已开启联网自动同步",
+  autoPullOff: "已关闭联网自动同步",
+  autoTag: "自动",
+  autoTagTitle: "联网自动同步：其他设备的新进度会自动取回",
+  autoBlocked: {
+    noCloud: "先连接云盘",
+    steamCloud: "Steam 云在管这个游戏的存档",
+    xboxApp: "Xbox 应用的存档不会自动写入",
+    manual: "这台设备上这个游戏是手动同步",
+    notSynced: "先同步一次，云端才有它的存档线",
+  },
+  pulledFrom: (game: string, device: string) => `《${game}》已取回 ${device} 的存档`,
   autoSync: "自动同步",
   autoOn: "已开启自动同步",
   autoOff: "已改为手动同步",
@@ -1771,6 +1787,7 @@ export const syncRule = {
     background: "不玩时同步，退出时上传",
     steamCloud: "Steam 云同步，Ludonimbus 存历史",
     onExit: "退出时上传，别的设备的更新由你点同步",
+    online: "退出时上传，别的设备的新进度自动取回",
     byHand: "你点「同步」时上传",
     none: "不备份：Steam 云同步，Ludonimbus 不存历史",
   },
@@ -1781,6 +1798,7 @@ export const syncRule = {
     background: "后台",
     steamCloud: "Steam 云",
     onExit: "退出时上传",
+    online: "联网自动",
     // Not 「手动」: the switch is on, only the game's program is missing (「手动」 is the switch off).
     byHand: "待选程序",
     none: "不备份",
@@ -1793,6 +1811,8 @@ export const syncRule = {
     background: "这个 Steam 游戏不经启动包装器：游戏没在运行时，Ludonimbus 在后台下载云端这个版本更新的存档；游戏退出后上传。",
     steamCloud: "Steam 云照常同步这个游戏的存档。Ludonimbus 在游戏退出后另存一份历史，从不写进存档。",
     onExit: "游戏退出后，托盘里的 Ludonimbus 上传新存档。别的设备玩过时这里显示「云端有更新」，按「同步」才换过来。加入 Steam 后，从 Steam 启动时会自己同步。",
+    online:
+      "开着联网自动同步：游戏退出后上传；版本条里和这里连在一起的设备玩过以后，Ludonimbus 在后台把新进度取回来。只在游戏关掉两分钟以后、这里的存档没改过时才写入，换之前的存档留着，游戏页可以撤销。两边都改过时不动，等你选。",
     byHand: "还不知道这个游戏的程序，Ludonimbus 看不到它什么时候退出。在「设置」页签里选上游戏程序后，退出时会自己上传。",
     none: "这个 Steam 游戏选了「不备份」：Steam 云照常同步，Ludonimbus 不备份也不同步它的存档。以前备份的历史还在云端，「存档」页签里能看到。按「重新备份」改回来。",
   },

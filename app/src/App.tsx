@@ -169,11 +169,21 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
   useTauriEvent<SyncEvent>("sync-finished", ({ key, name, outcome, error }) => {
     if (visibleRef.current) {
       if (error) ui.toast(msg().app.backgroundSyncFailed(name, error), "bad");
+      // Another device's saves came by themselves (online auto-sync): where from, and taking it back.
+      else if (outcome?.kind === "pulled")
+        ui.toast(msg().savelib.pulledFrom(name, outcome.device), "ok", {
+          label: msg().savelib.undo,
+          run: () => api.undoReplace(key).then(() => scheduleRefresh(key), (e) => ui.toast(errorText(e), "bad")),
+        });
       else if (outcome && outcome.kind !== "upToDate" && outcome.kind !== "skipped")
         ui.toast(outcomeText(outcome, name), outcome.kind === "conflict" || outcome.kind === "changed" ? "warn" : outcome.kind === "queued" || outcome.kind === "offline" ? "info" : "ok");
     }
     scheduleRefresh(key);
   });
+  // Back in front: the other devices' news is looked for now, not at the background's next round.
+  useEffect(() => {
+    if (visible) api.wakeBackground().catch(() => undefined);
+  }, [visible]);
 
   // Initial load (runs once when the window first becomes visible).
   const initialLoaded = useRef(false);

@@ -178,6 +178,8 @@ if (!mockScene) {
 // What each game's saves are made on, and how the app shows that (the logo
 // is the program's own icon when this PC has it).
 const mockPlatforms: Record<string, string> = { "zelda-oot-longshot": "recomp:longshot", "fe-fortunes-weave": "recomp:fefw", "bloodborne-lantern": "emu:shadps4", "doom-eternal": "pc:xbox", "slay-the-spire": "pc:steam", hades: "pc:steam" };
+/** Games whose line has online auto-sync on (sync/auto.rs). */
+const mockAuto = new Set<string>(["celeste"]);
 /** The other devices that have a game, from their lists of games (presence.rs): a Steam Deck that added it, a handheld or laptop that only installed it. */
 const mockGameDevices: Record<string, GameDevices["devices"]> = {
   celeste: [
@@ -492,6 +494,8 @@ function game(key: string, name: string, appid: number, platform: string, exe: s
     // Worked out from the rest below.
     format: { kind: null, scope: "pc", rule: null, files: null },
     autoPull: !!appid,
+    // Online auto-sync of its line (sync/auto.rs): on for Celeste, whose desktop and laptop share one line; Steam's own games can't (Steam Cloud).
+    auto: { on: mockAuto.has(key), blocked: extra.store ? "steamCloud" : null },
     // Worked out over the library in `get_overview` (the backend: lastplayed.rs).
     lastPlayed: null,
     current: false,
@@ -1543,6 +1547,15 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       return delay(mockLines(key), 200);
     case "game_line_members":
       return delay<LineList>({ lines: mockLines(key), platforms: platformMarks }, 200);
+    case "set_auto_sync": {
+      const g = overview.games.find((x) => x.key === key);
+      if (args.on) mockAuto.add(key);
+      else mockAuto.delete(key);
+      if (g) g.auto = { ...g.auto, on: !!args.on };
+      return delay(undefined, 300);
+    }
+    case "wake_background":
+      return delay(undefined);
     case "game_devices":
       return delay<GameDevices>({ devices: mockGameDevices[key] ?? [], platforms: platformMarks }, 150);
     case "device_games":

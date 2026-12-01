@@ -56,6 +56,7 @@
 //! does besides the saves), `gate` and `lock` (not waiting, one sync at a
 //! time), `versions` (what the user does with versions) and `savelines`.
 
+pub mod auto;
 mod carry;
 mod gate;
 mod housekeeping;

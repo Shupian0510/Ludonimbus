@@ -49,6 +49,17 @@ Each device keeps one small list of its own in the cloud: the games in its libra
 
 Removing a device removes its list too.
 
+## Online auto-sync {#auto}
+
+By default only games started from Steam take the other devices' progress by themselves; for the others (started directly, in an emulator, recomps) you're told when the cloud has something newer and you click "Sync". To keep a game up to date across devices by itself: click "This PC" on the game page's version bar and turn on "Online auto-sync".
+
+- The devices joined together in the version bar (one save line) share the switch: turning it on on any of them is the same. A small icon on the game library's cards marks the games that have it on.
+- When another device played, this device brings its new progress here in the background: Ludonimbus in the tray looks every few minutes (1 minute for a local folder; 3 for WebDAV, S3 and Google Drive; 5 for Jianguoyun; 10 for Baidu Netdisk and Quark), and right away when the window comes to the front.
+- **It writes only when nothing can be lost**: once the game (and its emulator) has been closed for two minutes, the saves here haven't changed since the last sync, and the cloud's version comes after them. The saves here are kept first; "Undo" is on the game page for a day, and in the toast.
+- Both devices changed the saves: nothing is written, and you're asked to choose; auto-sync carries on after that.
+- Where it can't be on, the menu says why: Steam Cloud keeps the game's saves; the Xbox app's saves (writing into the Xbox app is experimental and only done when you say so); the game syncs by hand on this device; it hasn't synced once yet.
+- Another version of the same game (the Steam version here, the Epic one there) is on another save line: choose "Share progress with …" in the menu first, so they are one line; versions whose saves need converting can't sync by themselves, use [Save conversion](./convert.md).
+
 ## A device with its own progress {#independent}
 
 By default all devices share one progress. To let one device play its own game (a child's PC, a handheld lent to a friend), click "This PC" on the version strip of the game page:

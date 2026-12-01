@@ -1415,14 +1415,25 @@ export function Library({
   };
 
   /** 「收藏」 beside a card's name: a small mark, never on the cover. */
-  const flags = (c: Card) =>
-    c.favorite && (
+  /** Small marks beside a card's name: a favourite; online auto-sync on (sync/auto.rs). */
+  const flags = (c: Card) => {
+    const auto = c.members.some((m) => m.game?.auto.on && m.game.autoSync);
+    if (!c.favorite && !auto) return null;
+    return (
       <span className="card-flags">
-        <span className="flag-fav" title={t.library.favorited}>
-          <Icon name="star" size={12} />
-        </span>
+        {c.favorite && (
+          <span className="flag-fav" title={t.library.favorited}>
+            <Icon name="star" size={12} />
+          </span>
+        )}
+        {auto && (
+          <span className="flag-auto" title={t.savelib.autoTagTitle}>
+            <Icon name="sync" size={12} />
+          </span>
+        )}
       </span>
     );
+  };
 
   /** The one thing a card can do with one click, as a small button in its bottom row (never on the cover). */
   const quick = (c: Card) => {

@@ -13,7 +13,7 @@ Ludonimbus 现在是你的个人云端游戏数据中心：存档、游戏时间
 存档和同步
 
 - 新增：同一个游戏的几个版本（Steam、Xbox 应用、GOG、模拟器、Switch）显示成一张卡，各自保存自己的进度。另一个版本有更新的进度时，游戏页有一行提示，从 Steam 启动前也会问（不会拖慢启动）：用那边的进度、继续用这里的，或者以后自动接上。存档通用的两个版本，也可以在版本条菜单里选「和 X 版共用进度」。
-- 改进：不经 Steam 启动的游戏（直接打开、模拟器、Xbox 应用），后台同步只上传，不再自动写进本机。云端有更新时显示「云端有更新」，应用在托盘里时弹系统通知（设置里可关），在游戏页按「同步」。启动应用时游戏库提示「N 个游戏和云端不一样」，可以同步、用本机的，或者让这台设备单独存。
+- 改进：不经 Steam 启动的游戏（直接打开、模拟器、Xbox 应用），后台同步只上传，不再自动写进本机（你打开了「联网自动同步」的游戏例外）。云端有更新时显示「云端有更新」，应用在托盘里时弹系统通知（设置里可关），在游戏页按「同步」。启动应用时游戏库提示「N 个游戏和云端不一样」，可以同步、用本机的，或者让这台设备单独存。
 - 新增：游戏库顶部的「全部同步」：先上传每个游戏在本机的新存档，再列出要你决定的游戏。
 - 改进：只有同一个版本（同一家商店、同一个模拟器）在几台设备之间自动共用存档。
 - 新增：Steam 商店装的游戏在「添加游戏 → 平台游戏 → Steam」里一行一个（用 Steam 自己的图标，有 Steam 云的排在前面），选「不备份」「备份」或「同步」。备份：Steam 云照常同步，Ludonimbus 多留一份带历史的备份，从不写入；同步：交给 Ludonimbus，几台设备之间自动接上。可以全部备份，新装的 Steam 游戏也可以自动备份；设置和游戏页用同一个选择。装了 Steam 插件时，改成同步只要确认一次：插件在 Steam 里关掉这个游戏的云存档、改好启动选项，不用重启 Steam；改回来时重新打开。Steam 游戏页和 Decky 面板里备份中的游戏可以直接改成同步。Steam 插件没回应时会说明原因（没有插件连着、Steam 登录的是别的账号、插件太旧等）。选了「不备份」的游戏在游戏库、列表和游戏页都写「不备份」，不再显示上次的「已同步」；云端的历史还在，在游戏页按「重新备份」就能改回来。
@@ -32,6 +32,8 @@ Ludonimbus 现在是你的个人云端游戏数据中心：存档、游戏时间
 - 改进：写入存档是整体完成的，中途出错或断电不会留下半份存档。
 - 新增：默认开机启动：登录后在托盘里运行，不打开窗口，在后台同步；可以在「设置 → 常规与同步」里关掉，关掉后更新也不会再打开。Flatpak 版没有这个开关（由后台服务负责）。
 - 新增：能看到每个游戏在哪些设备上：游戏页的版本条后面，淡色的一组是也有这个游戏、但还没在同步它的设备，装了却没加入游戏库的标着「未加入」；云端灰卡悬停时写出还有哪些设备有它；「设置 → 设备」里每台设备写着有几个游戏、另有几个装了没加入。每台设备只在云端写一个自己的小清单（没有路径），有变化时最多十分钟写一次。
+- 新增：联网自动同步。在游戏页版本条的「本机」菜单里打开，这条存档线上的所有设备一起开关：别的设备玩过以后，新进度在后台自动取回，不经 Steam 启动的游戏也一样。只在游戏（和模拟器）关掉两分钟以后、这里的存档没改过时才写入，写入前留一份，游戏页和提示里都能撤销；两边都改过时什么都不写，提示你选。Steam 云在管的游戏、Xbox 应用的存档、这台设备上手动同步的游戏不能开，菜单里写着原因。游戏库卡片上一个小图标标出开着的游戏。
+- 修复：应用在托盘里时，「云端有更新」的系统通知现在会弹出来。以前只有窗口开着时才检查，几乎弹不出来；现在每台设备上传后会马上更新自己在云端的记录，其他设备在后台每隔几分钟（按云盘：本地文件夹 1 分钟，慢的网盘 10 分钟）看一次设备记录列表就知道哪个游戏有新进度，没动静时每轮只要一次请求。
 
 「存档」页签
 
@@ -118,7 +120,7 @@ Ludonimbus is now your personal cloud hub for game data: saves, play time, achie
 Saves and sync
 
 - New: several versions of one game (Steam, Xbox app, GOG, emulators, Switch) show as one card, each keeping its own progress. When another version has newer progress, the game page says so in one line and a Steam launch asks first (without holding the launch): use that progress, keep this one, or always continue from there. Two versions whose saves match can also be set to "Share progress with the X version" in the version bar's menu.
-- Improved: games that don't start through Steam (started directly, in an emulator, in the Xbox app) only upload in the background and are never written to by themselves. Newer saves in the cloud show as "Updated in the cloud", a system notification tells you while the app is in the tray (can be turned off in Settings), and "Sync" on the game page takes them. At start the game library says "N games differ from the cloud" and lets you sync, keep this PC's, or let this device keep its own.
+- Improved: games that don't start through Steam (started directly, in an emulator, in the Xbox app) only upload in the background and are never written to by themselves (unless you turned on online auto-sync for them). Newer saves in the cloud show as "Updated in the cloud", a system notification tells you while the app is in the tray (can be turned off in Settings), and "Sync" on the game page takes them. At start the game library says "N games differ from the cloud" and lets you sync, keep this PC's, or let this device keep its own.
 - New: "Sync all" at the top of the game library uploads each game's new saves from this PC, then lists what needs a choice.
 - Improved: only the same version of a game (same store, same emulator) shares saves across devices by itself.
 - New: games installed from the Steam store are listed under Add game → Platform games → Steam (with Steam's own icons, games with Steam Cloud first), each set to Don't back up, Back up or Sync. Back up: Steam Cloud keeps syncing and Ludonimbus keeps a second copy with history, never writing; Sync: Ludonimbus syncs the game and your devices pick up from each other. Back up all at once, and back up new Steam installs automatically; Settings and the game page use the same control. With the Steam plugin, switching to Sync is one confirmation: the plugin turns Steam Cloud off for the game and sets its launch options in Steam, without restarting Steam, and turns it back on when you switch back. Backed-up games can be switched to Sync right from their Steam page or the Decky panel. When the Steam plugin doesn't answer, Ludonimbus says why (no plugin connected, Steam signed in to another account, plugin too old…). A game set to Don't back up says "Not backed up" in the game library, the list and on its page instead of its last "Synced"; its history stays in the cloud, and "Back up again" on its page brings it back.
@@ -137,6 +139,8 @@ Saves and sync
 - Improved: saves are written as a whole; a failure or a power cut halfway never leaves half a save.
 - New: Ludonimbus starts with the computer by default: after you sign in it runs in the tray without a window and syncs in the background. Turn it off in Settings → General & sync; it stays off across updates. The Flatpak has no such switch (its background service does this).
 - New: see which devices have each game. At the end of a game page's version bar, a faint group shows the other devices that have the game but don't sync it yet, with "not added" on ones that installed it without adding it; hovering a grey cloud card says which devices have it; Settings → Devices says how many games each device has, and how many more it installed without adding. Each device writes one small list of its own to the cloud (no paths), at most every ten minutes when it changed.
+- New: online auto-sync. Turn it on in the "This PC" menu of a game's version bar; it's on or off for every device on that save line at once. When another device played, its new progress comes here in the background, for games that don't start through Steam too. It writes only once the game (and its emulator) has been closed for two minutes and the saves here haven't changed; what was here is kept and can be undone on the game's page and from the toast. When both sides changed, nothing is written and you're asked to choose. It can't be on for games Steam Cloud keeps, the Xbox app's saves, or games synced by hand on this device, and the menu says why. A small icon on the game library's cards marks the games that have it on.
+- Fixed: the "newer saves in the cloud" system notification now shows while the app sits in the tray. Before, the checks only ran with the window open, so it hardly ever came. Now each device updates its record in the cloud right after an upload, and the others look at the list of device records every few minutes in the background (by cloud: 1 minute for a local folder, 10 for the slow netdisks) to learn which games have news; while nothing changes, a round costs one request.
 
 The Saves tab
 

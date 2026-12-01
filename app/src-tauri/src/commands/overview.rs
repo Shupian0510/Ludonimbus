@@ -109,6 +109,9 @@ pub struct GameView {
     /// or Steam Cloud): a newer version in the cloud needs nothing from the
     /// user ([`auto_pull`]).
     auto_pull: bool,
+    /// Online auto-sync of its save line ([`sync::auto`]): on as its card
+    /// said last, and why it can't be turned on here, if it can't.
+    auto: AutoView,
     /// When this version was last played, from the best signal there is
     /// ([`lastplayed`]).
     last_played: Option<lastplayed::LastPlayed>,
@@ -160,6 +163,7 @@ fn game_view(
     let adapter = g.adapter.as_deref().and_then(adapters::find);
     let eff = spec::effective(g);
     let st = state::game(&g.key);
+    let auto = AutoView { on: st.auto, blocked: sync::auto::blocked(cfg.cloud != CloudConfig::None, g, &st) };
     let root = steam::root(cfg);
     // The user's newest choice, Ludonimbus's or Steam's; else Steam's own
     // image of a game it installed; else the one picked (artsync::shown).
@@ -220,6 +224,7 @@ fn game_view(
         installed_by: installed_by(g),
         format: savelib::format_of(g),
         auto_pull: auto_pull(g),
+        auto,
         last_played,
         // Set over the game's versions once they are all known (`mark_current`).
         current: false,
@@ -270,6 +275,15 @@ fn mark_current(games: &mut [GameView], cloud_only: &mut [CloudOnlyView]) {
 /// kept backup only. Any other game waits for the user to take them.
 pub(crate) fn auto_pull(g: &GameEntry) -> bool {
     sync::pulls_by_itself(g) || (g.auto_sync && g.backup_only())
+}
+
+/// Online auto-sync of a game's save line, as its page shows it.
+#[derive(Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AutoView {
+    /// On for its line (whichever device turned it on).
+    on: bool,
+    blocked: Option<sync::auto::AutoBlock>,
 }
 
 /// A game the cloud has but this PC doesn't: shown grey in the library.

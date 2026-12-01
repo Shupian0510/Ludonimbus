@@ -49,6 +49,7 @@ pub(crate) fn start_over(key: &str) -> Result<()> {
         g.conflict = None;
         g.last_error = None;
         g.replaced = None;
+        g.auto = false;
     })?;
     remember_base(key, None);
     Ok(())

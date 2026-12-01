@@ -698,6 +698,23 @@ impl Cloud {
             .collect())
     }
 
+    /// The folders of the save lines that have online auto-sync on
+    /// ([`v2::Line::auto`]), over every card. From the same reading of the
+    /// records as [`Cloud::record_tags`]. Nothing on a cloud of the older
+    /// layout.
+    pub fn record_autos(&self) -> Result<std::collections::BTreeSet<String>> {
+        if self.access()? == Access::Legacy {
+            return Ok(Default::default());
+        }
+        let library = self.library()?;
+        Ok(library
+            .records
+            .iter()
+            .filter_map(|r| library::resolve(&library.records, &r.id))
+            .flat_map(|card| card.lines.iter().filter(|l| l.auto.as_ref().is_some_and(|a| a.on)).map(|l| l.path.clone()))
+            .collect())
+    }
+
     /// Where the save line of the game `key` is, for reading. No request
     /// when this device has seen the game's record before.
     pub fn place(&self, key: &str) -> Result<Place> {

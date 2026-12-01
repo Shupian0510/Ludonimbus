@@ -1,6 +1,7 @@
 // Generated from the Rust types by ts-rs. Don't edit: change the Rust type, then run `cargo test -p ludonimbus-app export_bindings` (docs/development.md).
 import type { ArtGame } from "./ArtGame";
 import type { ArtView } from "./ArtView";
+import type { AutoView } from "./AutoView";
 import type { ConflictInfo } from "./ConflictInfo";
 import type { GameSource } from "./GameSource";
 import type { Health } from "./Health";
@@ -84,6 +85,11 @@ shelves?: Array<string>,
  * user ([`auto_pull`]).
  */
 autoPull: boolean, 
+/**
+ * Online auto-sync of its save line ([`sync::auto`]): on as its card
+ * said last, and why it can't be turned on here, if it can't.
+ */
+auto: AutoView, 
 /**
  * When this version was last played, from the best signal there is
  * ([`lastplayed`]).
