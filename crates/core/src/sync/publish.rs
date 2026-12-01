@@ -179,6 +179,10 @@ fn publish_queued(cloud: &Cloud, line: &mut OpenLine, m: &mut Manifest, from_06:
     }
     add_to_view(&mut line.view, [m.summary()]);
     log(format!("{key}: uploaded {} ({})", m.id, m.trigger));
+    // A Switch that reaches the cloud itself may take this version (an
+    // emulator's, another platform's through a rule): its outbox is worked
+    // out again on the next run.
+    crate::consoles::mark_changed();
     Ok(())
 }
 
