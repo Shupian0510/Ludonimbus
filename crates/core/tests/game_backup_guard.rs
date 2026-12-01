@@ -64,13 +64,16 @@ fn portable_emulators_never_back_up_keys_firmware_or_console_storage() {
     write(&roms.join("prod.keys"), b"a stray copy of the keys");
     let game = emulator_game("eden", &eden.join("eden.exe"), &rom);
     let plan = components::plan(&game, &Options { extra_content: vec![roms.clone()], ..Default::default() }).unwrap();
-    assert_eq!(files(&plan, Kind::Program), vec!["{program}/eden.exe", "{program}/user/config/qt-config.ini"]);
+    // The emulator itself is downloaded from its makers: never a part.
+    assert!(plan.iter().all(|c| c.kind != Kind::Program), "no emulator in a game's backup");
     let content = files(&plan, Kind::Content);
     assert!(content.iter().any(|f| f.ends_with(".nsp")), "{content:?}");
     assert!(content.iter().all(|f| !f.to_lowercase().ends_with("prod.keys")), "{content:?}");
     assert!(plan.iter().all(|c| c.kind != Kind::Firmware), "there is no firmware part any more");
-    let program = plan.iter().find(|c| c.kind == Kind::Program).unwrap();
-    assert!(program.excluded_files >= 9, "keys, storage and caches are counted as left out: {}", program.excluded_files);
+    let every = |plan: &[components::Planned]| plan.iter().flat_map(|c| c.files.iter().map(|f| f.logical.to_lowercase())).collect::<Vec<_>>();
+    for f in every(&plan) {
+        assert!(!["keys", "/nand/", "sysdata", "/sdmc/"].iter().any(|k| f.contains(k)), "{f}");
+    }
 
     // PPSSPP, portable: the memory stick's saves, states and installed games
     // stay out; its settings stay in.
@@ -89,17 +92,20 @@ fn portable_emulators_never_back_up_keys_firmware_or_console_storage() {
     write(&roms.join("game.iso"), b"iso");
     let game = emulator_game("ppsspp", &ppsspp.join("PPSSPPWindows64.exe"), &roms.join("game.iso"));
     let plan = components::plan(&game, &Options::default()).unwrap();
-    assert_eq!(
-        files(&plan, Kind::Program),
-        vec!["{program}/PPSSPPWindows64.exe", "{program}/assets/flash0/font/jpn0.pgf", "{program}/memstick/PSP/SYSTEM/ppsspp.ini"]
-    );
+    assert!(plan.iter().all(|c| c.kind != Kind::Program));
+    for f in every(&plan) {
+        assert!(!f.contains("/memstick/"), "{f}");
+    }
 
     // PCSX2, portable: the BIOS folder and the memory cards stay out.
     let pcsx2 = tmp.path().join("PCSX2");
     tree(&pcsx2, &["pcsx2-qt.exe", "inis/PCSX2.ini", "bios/SCPH-39001.bin", "bios/rom1.bin", "memcards/Mcd001.ps2", "sstates/x.p2s"]);
     let game = emulator_game("pcsx2", &pcsx2.join("pcsx2-qt.exe"), &roms.join("game.iso"));
     let plan = components::plan(&game, &Options::default()).unwrap();
-    assert_eq!(files(&plan, Kind::Program), vec!["{program}/inis/PCSX2.ini", "{program}/pcsx2-qt.exe"]);
+    assert!(plan.iter().all(|c| c.kind != Kind::Program));
+    for f in every(&plan) {
+        assert!(!f.contains("/bios/") && !f.contains("/memcards/"), "{f}");
+    }
 }
 
 #[test]

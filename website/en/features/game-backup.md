@@ -6,18 +6,21 @@ Besides the saves, you can back up the game itself to your cloud. After deleting
 
 ## What's backed up
 
-Use the "Game files" card on the game's page. It backs up the game's folder **without saves, logs and caches** (saves sync separately).
+Use the "Game files" card on the game's page. Only **third-party games** are backed up: emulated games, recompiled games and games you added yourself. Games a store installed (Steam, Epic, GOG, the Xbox app, EA, Ubisoft) download from that store again and have no such card. Backups leave out **saves, logs and caches** (saves sync separately).
 
 Emulator and recompiled games are backed up in parts:
 
 | Part | Contents |
 |---|---|
-| Program | The emulator or the recompiled program |
 | Game files | Disc images, ROMs, game folders, updates, DLC |
 | Settings and mods | This game's settings, graphic packs, mods |
+| Program (recompiled games only, off by default) | The recompiled program: RecompLauncher downloads it again; tick it in the backup settings if you want it |
 
-- Keys, firmware, BIOS and a console's system storage (NAND and the like) are never backed up, not even when a portable emulator keeps them next to the program.
-- When several games share an emulator, the emulator is uploaded once.
+- The emulator itself isn't backed up: download it from its makers again; a restore uses the emulator on that PC.
+- Switch games take their update and DLC along: the update Ryujinx uses (else the newest), and updates and DLC next to the base game whose file names carry its title ids.
+- Games you added by hand still back up their whole folder.
+- Keys, firmware, BIOS and a console's system storage (NAND and the like) are never backed up, not even next to a ROM.
+- Older versions with an emulator in them still restore.
 - What a recompiled game's launcher builds itself isn't backed up; the launcher builds it again after a restore. A few games (fefw recomp, for example) need you to run the launcher once after restoring to build it.
 - "Calculate size" lists each part's file count and size without uploading anything. The backup settings can leave a part out.
 

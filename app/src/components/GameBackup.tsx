@@ -185,7 +185,9 @@ export function GameBackupPanel({ game, onChanged }: { game: GameView; onChanged
         {info.hasCloud && badge}
       </div>
 
-      {!info.hasCloud ? (
+      {info.notEligible && !info.versions.length ? (
+        <p className="muted small">{info.notEligible}</p>
+      ) : !info.hasCloud ? (
         <p className="muted small">{c.noCloud}</p>
       ) : (
         <>
@@ -351,12 +353,20 @@ export function GameBackupPanel({ game, onChanged }: { game: GameView; onChanged
                   <b className="small">
                     {c.parts} <Hint text={c.partsHint} />
                   </b>
-                  {(["program", "content", "config"] as PartKind[]).map((k) => (
+                  {(["content", "config"] as PartKind[]).map((k) => (
                     <label key={k} className="row gb-check-inline">
                       <input type="checkbox" checked={!info.skip.includes(k)} disabled={busy} onChange={(e) => toggleSkip(k, e.target.checked)} />
                       <span className="small">{c.kind[k]}</span>
                     </label>
                   ))}
+                  {/* A recompilation's program only when asked for; an emulator never (it comes from its makers). */}
+                  {info.programOptional && (
+                    <label className="row gb-check-inline">
+                      <input type="checkbox" checked={info.withProgram} disabled={busy} onChange={(e) => run(() => save({ withProgram: e.target.checked }))} />
+                      <span className="small">{c.withProgram}</span>
+                      <Hint text={c.withProgramHint} />
+                    </label>
+                  )}
                 </>
               ) : (
                 <div className="muted small">{c.wholeFolder}</div>
