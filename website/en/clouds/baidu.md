@@ -16,7 +16,7 @@ Baidu's access token has to be renewed every so often; the OpenList on your comp
 
 ## With your own Baidu app (advanced)
 
-If you created an app on the Baidu Netdisk open platform yourself, you can skip OpenList: on the Baidu Netdisk row choose "⋯ → Use your own Baidu app…", enter the AppKey, SecretKey and app name, and authorize as shown. Saves go into 我的应用数据/<app name>.
+If you created an app on the Baidu Netdisk open platform yourself, you can skip OpenList: on the Baidu Netdisk row choose "⋯ → Use your own Baidu app…", enter the AppKey, SecretKey and app name, and authorize as shown. Saves go into `我的应用数据/<app name>`.
 
 ## Speed
 
