@@ -49,9 +49,9 @@ lines:
 
 ## Formats / 格式
 
-When the versions keep the same progress in different files (an N64 game's cartridge memory as a recompilation's file, an emulator's `.eep`, RetroArch's `.srm`; one save named differently on each platform), each platform names its `format`, and the line names the `canon`: the form every one of those formats decodes to and encodes from. Ludonimbus converts on the way (decode with the source's format, encode with the target's); what the target's format has no place for stays behind, and the user is told before anything is written.
+When the versions keep the same progress in different files (an N64 game's cartridge memory as a recompilation's file, an emulator's `.eep`, RetroArch's `.srm`; one save named differently on each platform; Stardew Valley's farms, compressed on the Switch), each platform names its `format`, and the line names the `canon`: the form every one of those formats decodes to and encodes from. Ludonimbus converts on the way (decode with the source's format, encode with the target's), and only then: uploads keep the files as each game wrote them. What the target's format has no place for stays behind, and the user is told before anything is written. Versions whose formats differ never share one progress ("共用进度"), since that moves files as they are.
 
-几个版本把同样的进度存在不同的文件里时（N64 游戏的卡带存储：重编译版的文件、模拟器的 `.eep`、RetroArch 的 `.srm`；或者同一个存档在各平台上名字不同），每个平台写上 `format`，这条线写上 `canon`：这些格式都能解码成、编码自的那种形式。迁移时 Ludonimbus 先用来源的格式解码，再按目标的格式编码；目标格式放不下的部分留在原处，写入前会告诉用户。
+几个版本把同样的进度存在不同的文件里时（N64 游戏的卡带存储：重编译版的文件、模拟器的 `.eep`、RetroArch 的 `.srm`；同一个存档在各平台上名字不同；星露谷物语的农场存档在 Switch 上是压缩的），每个平台写上 `format`，这条线写上 `canon`：这些格式都能解码成、编码自的那种形式。迁移时 Ludonimbus 先用来源的格式解码，再按目标的格式编码，只在这时转换：上传时存档保持各自游戏写的样子。目标格式放不下的部分留在原处，写入前会告诉用户。格式不同的版本不会「共用进度」，因为共用是原样搬文件。
 
 ```yaml
 lines:
@@ -63,12 +63,12 @@ lines:
 ```
 
 - A format for every platform, or for none. A format that is one file needs `file`.
-- Formats Ludonimbus knows (`crates/core/src/convert/`): `bytes` (one file as it is, canon `bytes`); canon `n64` (a cartridge's EEPROM, SRAM, FlashRAM and Paks): `n64-recomp` (N64Recomp's `<game id>.bin`), `n64-emulator` (Project64 / mupen64plus `<name>.eep/.sra/.fla/.mpk`, `file` is the name), `n64-retroarch` (RetroArch's `.srm`).
+- Formats Ludonimbus knows (`crates/core/src/convert/`): `bytes` (one file as it is, canon `bytes`); canon `n64` (a cartridge's EEPROM, SRAM, FlashRAM and Paks): `n64-recomp` (N64Recomp's `<game id>.bin`), `n64-emulator` (Project64 / mupen64plus `<name>.eep/.sra/.fla/.mpk`, `file` is the name), `n64-retroarch` (RetroArch's `.srm`); canon `stardew` (Stardew Valley's farm folders as the PC keeps them): `stardew-pc`, `stardew-switch` (each farm's save zlib-compressed, `SaveGameInfo` plain; the PC's `_old` copies stay behind).
 - A platform's own `files` picks this game's saves in a folder other games share (an emulator's `Save`). Without `file`, the converted save takes the name of the target's own save file there (an N64Recomp game's `<game id>.bin`), so play it once first.
 - The samples (`rules/games/<id>/<platform>/`) must decode to the same thing on every platform.
 
 - 要么每个平台都写格式，要么都不写。一个文件的格式要写 `file`。
-- Ludonimbus 认得的格式（`crates/core/src/convert/`）：`bytes`（一个文件原样，canon 是 `bytes`）；canon `n64`（卡带的 EEPROM、SRAM、FlashRAM 和记忆卡）：`n64-recomp`（N64Recomp 的 `<游戏 ID>.bin`）、`n64-emulator`（Project64 / mupen64plus 的 `<名字>.eep/.sra/.fla/.mpk`，`file` 写名字）、`n64-retroarch`（RetroArch 的 `.srm`）。
+- Ludonimbus 认得的格式（`crates/core/src/convert/`）：`bytes`（一个文件原样，canon 是 `bytes`）；canon `n64`（卡带的 EEPROM、SRAM、FlashRAM 和记忆卡）：`n64-recomp`（N64Recomp 的 `<游戏 ID>.bin`）、`n64-emulator`（Project64 / mupen64plus 的 `<名字>.eep/.sra/.fla/.mpk`，`file` 写名字）、`n64-retroarch`（RetroArch 的 `.srm`）；canon `stardew`（星露谷物语的农场文件夹，按 PC 的样子）：`stardew-pc`、`stardew-switch`（每个农场的主存档用 zlib 压缩，`SaveGameInfo` 不压缩；PC 的 `_old` 备份不带过去）。
 - 平台自己的 `files` 用来在别的游戏共用的文件夹（模拟器的 `Save`）里挑出这个游戏的存档。没写 `file` 时，转换后的存档用目标那边已有的存档文件名（N64Recomp 游戏的 `<游戏 ID>.bin`），所以要先玩一次。
 - 样例存档（`rules/games/<id>/<平台>/`）在每个平台上解码出来要一样。
 

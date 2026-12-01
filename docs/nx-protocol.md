@@ -160,7 +160,7 @@ X「取回…」列出的存档，按来源分组。这个请求会当场查云�
 
 1. `POST /nx/v1/downloads`，`{ "title": "…", "id": "01J…", "user": "<uid>", "line": "<线>", "base": "01J…" }` → `{ "job": "<16 位十六进制>" }`。电脑开始在后台取这个版本（还在队列里的直接从电脑上拿）。
    - `line`：版本在卡上的另一条线（`sources` 里的 `line`）；省略就是这个玩家自己的线。
-   - 那条线不是 `nx` 格式（`convert: true`）：电脑按游戏的跨平台规则转换：规则认得的存档文件放到规则在 Switch 上的文件夹，Switch 上其余的文件（设置、设备存档）取自 `base`（Switch 刚留下的那份），那个平台自己的其余文件不带过来。
+   - 那条线不是 `nx` 格式（`convert: true`）：电脑按游戏的跨平台规则转换：规则认得的存档文件放到规则在 Switch 上的文件夹，规则给两边写了不同的格式时在这一步转换（星露谷物语：农场的主存档压缩成 Switch 用的 zlib，PC 的 `_old` 备份不带过来），Switch 上其余的文件（设置、设备存档）取自 `base`（Switch 刚留下的那份），那个平台自己的其余文件不带过来。云端那条线里的存档保持原样，只在发给 Switch 时转换。
 2. Switch 每秒问一次 `GET /nx/v1/jobs/{job}`：`{ "state": "working" | "done" | "failed", "seconds": 12, "error": "…" }`（用户可以不再等，电脑照样做完）。
 3. `done` 后 `GET /nx/v1/jobs/{job}/file`：`application/zip`，只含 `nxsave-<title id>/…` 和 `nxdevice-<title id>/…`。没好时 `409`，不存在 `404`。取好的文件保留 10 分钟。
 

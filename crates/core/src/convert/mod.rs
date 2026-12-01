@@ -2,7 +2,8 @@
 //! `rules/README.md`, "Formats"). A game's versions may keep the same
 //! progress in different files: an N64 game's cartridge memory as a
 //! recompilation's file, an emulator's `.eep`, RetroArch's `.srm`; one save
-//! under another name on another platform. Its rule then gives each
+//! under another name on another platform; Stardew Valley's farms,
+//! compressed on the Switch ([`stardew`]). Its rule then gives each
 //! platform's `format` (and `file`, the name of a save that is one file)
 //! and the line's `canon`: the form every one of those formats decodes to
 //! and encodes from.
@@ -79,9 +80,10 @@ impl Codec for Bytes {
 }
 
 pub mod n64;
+pub mod stardew;
 
 /// Every codec Ludonimbus knows.
-static CODECS: &[&dyn Codec] = &[&Bytes, &n64::Recomp, &n64::Emulator, &n64::RetroArch];
+static CODECS: &[&dyn Codec] = &[&Bytes, &n64::Recomp, &n64::Emulator, &n64::RetroArch, &stardew::Pc, &stardew::Switch];
 
 /// The codec with this id.
 pub fn codec(id: &str) -> Option<&'static dyn Codec> {
