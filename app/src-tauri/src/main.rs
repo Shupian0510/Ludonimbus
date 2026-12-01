@@ -9,6 +9,7 @@ mod autostart;
 mod bindings;
 mod busy;
 mod commands;
+mod epic_login;
 mod gamebackup;
 mod handheld;
 mod library;
@@ -336,6 +337,11 @@ fn main() {
             commands::accounts::xbox_sign_in_cancel,
             commands::accounts::xbox_sign_out,
             commands::accounts::xbox_refresh,
+            commands::accounts::epic_status,
+            commands::accounts::epic_sign_in,
+            commands::accounts::epic_sign_in_cancel,
+            commands::accounts::epic_sign_out,
+            commands::accounts::epic_refresh,
             commands::cloud::rename_device,
             commands::cloud::delete_device,
             // Screenshots

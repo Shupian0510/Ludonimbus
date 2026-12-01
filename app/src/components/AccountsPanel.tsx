@@ -1,9 +1,11 @@
 // Settings → 账号 (docs/ui-design.md, section 3): the game platforms
 // Ludonimbus signs in to for play time and achievements. Xbox signs in with
 // a code entered on Microsoft's page (only in a build made with a Microsoft
-// app); RetroAchievements takes the user's name and Web API key.
+// app); Epic signs in on its own login page in a private window (play time
+// only: Epic has no public API for a player's achievements); RetroAchievements
+// takes the user's name and Web API key.
 import { useEffect, useState } from "react";
-import { api, errorText, inTauri, type XboxDeviceCode, type XboxStatus } from "../api";
+import { api, errorText, inTauri, type EpicStatus, type XboxDeviceCode, type XboxStatus } from "../api";
 import { msg, useT } from "../i18n";
 import { RaAccount } from "./Achievements";
 import { When } from "./kit";
@@ -18,6 +20,7 @@ export function AccountsPanel() {
   return (
     <>
       <XboxAccount />
+      <EpicAccount />
       <RaAccount />
     </>
   );
@@ -131,6 +134,103 @@ function XboxAccount() {
           <div className="row">
             <Button small kind="primary" icon="gamepad" onClick={signIn}>
               {x.signIn}
+            </Button>
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
+function EpicAccount() {
+  const t = useT();
+  const x = t.accounts;
+  const ui = useUi();
+  const [s, setS] = useState<EpicStatus | null>(null);
+  const [signing, setSigning] = useState(false);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    api.epicStatus().then(setS, () => setS(null));
+  }, []);
+  if (!s) return null;
+
+  const signIn = async () => {
+    setSigning(true);
+    try {
+      const next = await api.epicSignIn();
+      setS(next);
+      ui.toast(msg().accounts.epicSignedIn(next.account?.displayName ?? ""), "ok");
+    } catch (e) {
+      ui.toast(errorText(e), "bad");
+    } finally {
+      setSigning(false);
+    }
+  };
+  const refresh = async () => {
+    setBusy(true);
+    try {
+      setS(await api.epicRefresh());
+      ui.toast(msg().accounts.refreshed, "ok");
+    } catch (e) {
+      ui.toast(errorText(e), "bad");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const signOut = async () => {
+    try {
+      setS(await api.epicSignOut());
+      ui.toast(msg().accounts.epicSignedOut, "ok");
+    } catch (e) {
+      ui.toast(errorText(e), "bad");
+    }
+  };
+
+  return (
+    <section className="panel form" id="settings-epic">
+      <div className="panel-head">
+        <Icon name="gamepad" />
+        <h3>Epic Games</h3>
+        <Hint text={x.epicHint} />
+      </div>
+      {signing ? (
+        <div className="row">
+          <Spinner /> <span className="muted small">{x.epicWaiting}</span>
+          <Button small kind="ghost" onClick={() => void api.epicSignInCancel()}>
+            {t.common.cancel}
+          </Button>
+        </div>
+      ) : s.account ? (
+        <>
+          <div className="row">
+            <Badge tone="ok">{s.account.displayName || s.account.accountId}</Badge>
+            <span className="muted small">
+              {x.epicGames(s.games, s.inLibrary)}
+              {s.fetchedAt && (
+                <>
+                  {" · "}
+                  <When at={s.fetchedAt} />
+                </>
+              )}
+            </span>
+          </div>
+          <div className="row">
+            <Button small icon="sync" disabled={busy} onClick={refresh}>
+              {x.refresh}
+            </Button>
+            <Popconfirm title={x.epicSignOutConfirm} confirm={x.signOut} onConfirm={signOut}>
+              <Button small kind="ghost" icon="x">
+                {x.signOut}
+              </Button>
+            </Popconfirm>
+          </div>
+        </>
+      ) : (
+        <>
+          <p className="muted small">{x.epicWhat}</p>
+          <div className="row">
+            <Button small kind="primary" icon="gamepad" onClick={signIn}>
+              {x.epicSignIn}
             </Button>
           </div>
         </>

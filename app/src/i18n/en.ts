@@ -1067,6 +1067,14 @@ export const accounts: typeof Zh.accounts = {
   refreshed: "Refreshed",
   signOut: "Sign out",
   signOutConfirm: "Sign out of Xbox? The play time and achievements read so far stay on this device",
+  epicHint: "Sign in on Epic's own login page (Ludonimbus opens a window that keeps nothing) to read the account's play time for each game, used for the games the Epic Games Launcher installed. Epic has no public way to read achievements, so they aren't read. The sign-in is kept on this device only and never goes through the developer's servers.",
+  epicWhat: "Once signed in, games the Epic Games Launcher installed add the play time Epic counted.",
+  epicSignIn: "Sign in to Epic Games",
+  epicWaiting: "Sign in to Epic in the window that opened…",
+  epicSignedIn: (name) => `Signed in to Epic Games as ${name}`,
+  epicSignedOut: "Signed out of Epic Games",
+  epicGames: (games, inLibrary) => `${games} ${plural(games, "game", "games")} with play time, ${inLibrary} in the game library`,
+  epicSignOutConfirm: "Sign out of Epic? The play time read so far stays on this device",
 };
 
 export const settings: typeof Zh.settings = {

@@ -15,6 +15,11 @@
 //!   folder named after a Steam account (`7656119…`). So are other
 //!   packages' containers. Its own containers are added when Ludusavi
 //!   doesn't name them (a game newer than its database knows).
+//! - A version the Epic Games Launcher installed leaves the Steam version's
+//!   files alone the same way (Steam's cloud folder, Auto-Cloud folders,
+//!   folders named after a Steam account): such a game keeps its saves in a
+//!   folder named after the Epic account instead (`{EpicID}` in its cloud
+//!   save folder).
 //! - A version installed any other way (Steam installed it, or its program
 //!   is somewhere else) never keeps its saves in an Xbox app game's
 //!   containers.
@@ -35,6 +40,8 @@ const AUTOCLOUD_DEPTH: usize = 6;
 enum Kind {
     /// Installed by the Xbox app: its package name.
     Xbox(String),
+    /// Installed by the Epic Games Launcher.
+    Epic,
     /// Installed some other way.
     Other,
     /// Can't be told on this device.
@@ -48,6 +55,7 @@ fn kind(game: &GameEntry) -> Kind {
     match game.exe.as_deref() {
         Some(e) if !e.exists() => Kind::Unknown,
         Some(e) if xbox::content_dir(e).is_some() => xbox::package_name(e).map_or(Kind::Unknown, Kind::Xbox),
+        Some(_) if game.installed_by.as_deref() == Some("epic") => Kind::Epic,
         Some(_) => Kind::Other,
         None => Kind::Unknown,
     }
@@ -66,6 +74,10 @@ pub fn of_version_in(game: &GameEntry, files: Vec<PathBuf>, local_app_data: Opti
     match kind(game) {
         Kind::Unknown => files,
         Kind::Other => files.into_iter().filter(|f| container_package(f).is_none()).collect(),
+        Kind::Epic => {
+            let mut steam_files = SteamFiles::new(steam);
+            files.into_iter().filter(|f| container_package(f).is_none() && !steam_files.holds(f)).collect()
+        }
         Kind::Xbox(package) => {
             let own = local_app_data.and_then(|l| xbox::package_data_dir(l, &package));
             let own_name = own.as_deref().and_then(Path::file_name).map(|n| n.to_string_lossy().to_lowercase());
@@ -218,6 +230,24 @@ mod tests {
         // Not on this device: as Ludusavi finds it.
         let gone = GameEntry { exe: Some(tmp.path().join("missing").join("gamelaunchhelper.exe")), ..game.clone() };
         assert_eq!(of_version_in(&gone, vec![index.clone(), autocloud.join("Main.sav")], Some(&local), Some(&steam)).len(), 2);
+    }
+
+    #[test]
+    fn an_epic_version_leaves_the_steam_accounts_folder_alone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let exe = tmp.path().join("Epic Games").join("AlanWake2").join("AlanWake2.exe");
+        touch(&exe);
+        let game = GameEntry { key: "aw2".into(), name: "Alan Wake 2".into(), exe: Some(exe), installed_by: Some("epic".into()), ..Default::default() };
+        let saves = tmp.path().join("Local").join("Remedy").join("AlanWake2");
+        let steams = saves.join("76561190000000001").join("savegame.dat");
+        let epics = saves.join("0123456789abcdef0123456789abcdef").join("savegame.dat");
+        touch(&steams);
+        touch(&epics);
+        let kept = of_version_in(&game, vec![steams.clone(), epics.clone()], None, None);
+        assert_eq!(kept, vec![epics.clone()], "the Steam account's folder is the Steam version's");
+        // Not installed by Epic: as Ludusavi found them.
+        let other = GameEntry { installed_by: None, ..game };
+        assert_eq!(of_version_in(&other, vec![steams.clone(), epics.clone()], None, None).len(), 2);
     }
 
     #[test]

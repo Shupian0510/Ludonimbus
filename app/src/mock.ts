@@ -35,6 +35,7 @@ import type {
   DeviceGames,
   DeviceInfo,
   Added,
+  EpicStatus,
   XboxDeviceCode,
   XboxStatus,
   EmulatorEntry,
@@ -189,6 +190,14 @@ const mockXbox: XboxStatus = {
   inLibrary: mockScene === "settings-accounts" ? 2 : 0,
 };
 let mockXboxCancelled = false;
+/** The Epic account (commands/accounts.rs): signed in in the accounts scene. */
+const mockEpic: EpicStatus = {
+  account: mockScene === "settings-accounts" ? { displayName: "NimbusPlayer", accountId: "0123456789abcdef0123456789abcdef" } : null,
+  fetchedAt: mockScene === "settings-accounts" ? ago(42) : null,
+  games: mockScene === "settings-accounts" ? 12 : 0,
+  inLibrary: mockScene === "settings-accounts" ? 1 : 0,
+};
+let mockEpicCancelled = false;
 /** Games whose line has online auto-sync on (sync/auto.rs). */
 const mockAuto = new Set<string>(["celeste"]);
 /** The other devices that have a game, from their lists of games (presence.rs): a Steam Deck that added it, a handheld or laptop that only installed it. */
@@ -1591,6 +1600,25 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     case "xbox_sign_out":
       Object.assign(mockXbox, { account: null, fetchedAt: null, titles: 0, inLibrary: 0 });
       return delay<XboxStatus>({ ...mockXbox }, 300);
+    case "epic_status":
+      return delay<EpicStatus>({ ...mockEpic });
+    case "epic_sign_in": {
+      // The user signs in in Epic's window a few seconds later.
+      mockEpicCancelled = false;
+      await delay(undefined, 4000);
+      if (mockEpicCancelled) throw new Error(L("已取消 Epic 登录", "Epic sign-in cancelled"));
+      Object.assign(mockEpic, { account: { displayName: "NimbusPlayer", accountId: "0123456789abcdef0123456789abcdef" }, fetchedAt: new Date().toISOString(), games: 12, inLibrary: 1 });
+      return { ...mockEpic };
+    }
+    case "epic_sign_in_cancel":
+      mockEpicCancelled = true;
+      return delay(undefined);
+    case "epic_sign_out":
+      Object.assign(mockEpic, { account: null, fetchedAt: null, games: 0, inLibrary: 0 });
+      return delay<EpicStatus>({ ...mockEpic }, 300);
+    case "epic_refresh":
+      mockEpic.fetchedAt = new Date().toISOString();
+      return delay<EpicStatus>({ ...mockEpic }, 900);
     case "xbox_refresh":
       mockXbox.fetchedAt = new Date().toISOString();
       return delay<XboxStatus>({ ...mockXbox }, 900);

@@ -594,6 +594,10 @@ pub fn spawn(app: AppHandle) {
                 Ok(false) => {}
                 Err(e) => logger::log("watcher", format!("reading the Xbox account failed: {e:#}")),
             }
+            // Epic's play time: the same, once an hour while signed in.
+            if let Err(e) = ludonimbus_core::epicaccount::refresh_now_and_then() {
+                logger::log("watcher", format!("reading the Epic account failed: {e:#}"));
+            }
             // Which games this device has, for the other devices: written
             // when it changed (at most every ten minutes) or a day passed.
             if let Ok(ctx) = Ctx::load() {

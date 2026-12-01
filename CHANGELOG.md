@@ -83,6 +83,8 @@ Ludonimbus 现在是你的个人云端游戏数据中心：存档、游戏时间
 其他平台
 
 - 新增：「设置 → 账号」：登录 Xbox（在 Microsoft 网页上输入代码），Xbox 应用版的游戏显示 Xbox 记的游戏时间（包括在主机上玩的）和成就，玩过的游戏自动关联。RetroAchievements 账号也挪到这里。登录只保存在这台设备上，不经过开发者的服务器。
+- 新增：「设置 → 账号」里也能登录 Epic Games（在 Epic 自己的登录页上，窗口不保存任何东西），Epic 装的游戏算上 Epic 记的游戏时间。Epic 没有读成就的公开接口，所以不读成就。
+- 改进：Epic 和 GOG 装的游戏按平台自己的安装记录认出是哪个版本，装在自己选的文件夹里也一样；同一台电脑上 Steam 版和 Epic 版都装了时，Epic 版不再把 Steam 账号文件夹里的存档当成自己的。
 - 修复：在安卓的 DroidDeck 中打开 Ludonimbus 的 x86-64 AppImage 时，窗口空白或启动后立即退出。
 - 新增：Linux 和 Steam Deck 版（预览）：桌面应用、游戏模式下的后台同步和 Decky 插件。快捷菜单面板能启动后台服务、列出并同步所有游戏、处理任何游戏的冲突、全部同步、暂停 / 继续同步、保留这一份，状态实时更新并显示封面。扫描和找存档会看 SD 卡和其他硬盘；后台服务以低优先级运行、注销后继续。另有 Flatpak 包（预览）。
 - 改进：本机存档全不见了时（删掉了、SD 卡拔了），不会把空存档传上去，显示「本机存档不见了」，可以「从云端恢复」；从 Steam 启动时自动恢复。
@@ -196,6 +198,8 @@ Emulators
 Other platforms
 
 - New: Settings → Accounts. Sign in to Xbox (by entering a code on Microsoft's page), and Xbox app games show the play time Xbox counted (consoles included) and their achievements, linked by themselves for the games the account played. The RetroAchievements account moved here too. The sign-in is kept on this device only and never goes through the developer's servers.
+- New: sign in to Epic Games in Settings → Accounts too (on Epic's own login page, in a window that keeps nothing), and games the Epic Games Launcher installed add the play time Epic counted. Epic has no public way to read achievements, so they aren't read.
+- Improved: games the Epic Games Launcher or GOG installed are told apart by the platform's own install records, also in a folder of your choosing; with the Steam and Epic versions of a game on one PC, the Epic version no longer takes the saves in the Steam account's folder for its own.
 - Fixed: the x86-64 AppImage could open a blank window or quit at startup in DroidDeck on Android.
 - New: Linux and Steam Deck (preview): the desktop app, background sync in Gaming Mode and a Decky plugin. The quick access panel starts the background service, lists and syncs every game, settles any game's conflict, syncs all, pauses and resumes syncing and keeps a save, with live status and covers. Scanning and the save finder look at SD cards and other drives; the background service runs at low priority and keeps running after logout. There is also a Flatpak package (preview).
 - Improved: when a game's saves are all gone on this device (deleted, SD card removed), an empty save is never uploaded; it shows "Saves missing here" with "Restore from cloud", and a Steam launch restores them.

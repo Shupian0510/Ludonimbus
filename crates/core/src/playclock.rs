@@ -73,6 +73,7 @@ pub fn name(source: &str) -> String {
     match source {
         STEAM => "Steam".to_string(),
         "xbox" => "Xbox".to_string(),
+        "epic" => "Epic Games".to_string(),
         "gog" => "GOG Galaxy".to_string(),
         other => adapters::find(other).map(|a| a.name.clone()).unwrap_or_else(|| other.to_string()),
     }
@@ -84,6 +85,9 @@ pub struct Cache {
     steam: HashMap<PathBuf, Option<vdf::Text>>,
     /// What the Xbox network said, read once ([`crate::xboxlive`]).
     xbox: Option<crate::xboxlive::Cache>,
+    /// What Epic said and the launcher's install records, read once
+    /// ([`crate::epicaccount`]).
+    epic: Option<(crate::epicaccount::Cache, Vec<crate::discover::Found>)>,
 }
 
 impl Cache {
@@ -136,6 +140,20 @@ pub fn read(cfg: &AppConfig, game: &GameEntry, cache: &mut Cache) -> Vec<Reading
                     last_played: last,
                     only: Some(Via::Steam),
                 });
+            }
+        }
+    }
+    // Epic's count for a game its launcher installed, over every device of
+    // the account, as last read.
+    if game.installed_by.as_deref() == Some("epic") {
+        let (epic, installed) = cache.epic.get_or_insert_with(|| {
+            let c = crate::epicaccount::cache();
+            let installed = if c.account.is_some() { crate::discover::epic_installed() } else { Vec::new() };
+            (c, installed)
+        });
+        if let (Some(account), Some(app)) = (&epic.account, crate::epicaccount::app_name_in(game, installed)) {
+            if let Some(secs) = epic.playtime.get(&app) {
+                out.push(Reading { source: "epic".into(), account: account.account_id.clone(), title: app, secs: *secs, last_played: None, only: None });
             }
         }
     }
