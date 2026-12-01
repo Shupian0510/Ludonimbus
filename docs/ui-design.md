@@ -214,6 +214,7 @@
 | `BulkBar` / `Tick` | [`app/src/components/ui.tsx`](../app/src/components/ui.tsx) | 一次选多个：`BulkBar` 是吸底玻璃操作栏（数量、全选/全不选、动作按钮、`✕`），在层叠栈上，`Esc` 退出，`busy` 时不退；靠左放，右下的 Toast 不挡它。`Tick` 是行或卡片名字前的勾（不是表单控件，点的是整行） |
 | `useSaveActions` / `cardAction` / `plainlyOlder` | [`app/src/components/saveActions.tsx`](../app/src/components/saveActions.tsx) | **存档操作的唯一定义**（§4.5）：右键菜单、卡片 `⋯`、游戏页「更多」都调它 |
 | `ActivityBar` / `ActivityLine` | [`app/src/components/Activity.tsx`](../app/src/components/Activity.tsx) | 进行中的事怎么显示（§4.4），数据来自 [`activity.ts`](../app/src/activity.ts) |
+| `ReportDialog` | [`app/src/components/ReportDialog.tsx`](../app/src/components/ReportDialog.tsx) | 一键报告的唯一入口（`Modal`）：标题、「发生了什么」、Ludonimbus 写好的附带信息（后端已去掉用户名、邮箱、令牌，发前可改）、可选附上存档；「发给开发者」只在构建带中转地址时出现，「在 GitHub 提交」把正文放进剪贴板。触发处：卡片菜单和游戏页「更多」的「识别有误…」（`flag` 图标，紧挨「不再管理」之前）、跨平台的缺少规则 / 不能用、找存档什么都没找到、设置 › 关于的「反馈问题」 |
 
 ### 4.2 浮层分类（何时用哪一种）
 

@@ -1,0 +1,9 @@
+# HTTPS for the report relay (certificates from Let's Encrypt by themselves).
+# Caddy puts the sender's address in X-Forwarded-For and ignores what a
+# client sends there, which the relay's limit per address relies on.
+{$RELAY_HOST} {
+	request_body {
+		max_size 12MB
+	}
+	reverse_proxy relay:8080
+}

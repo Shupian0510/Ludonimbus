@@ -1,6 +1,29 @@
 // 简体中文：界面原文。其他语言文件要和这里的结构完全一致。
 // Simplified Chinese: the source text. Other languages mirror this structure.
 
+/** One-click report (ReportDialog.tsx). */
+export const report = {
+  title: "报告问题",
+  intro: "下面是 Ludonimbus 知道的情况，发出去之前可以随意修改。路径里的用户名、邮箱、密码和令牌已经去掉，存档只列名字和大小。",
+  titleLabel: "标题",
+  whatLabel: "发生了什么",
+  whatPlaceholder: "用自己的话说一句，比如：存档其实在游戏目录的 save 文件夹里",
+  bodyLabel: "附带信息",
+  withSaves: (n: number, size: string) => `附上这个游戏的 ${n} 个存档文件（${size}，只给开发者看，不公开）`,
+  send: "发给开发者",
+  sending: "正在发送…",
+  github: "在 GitHub 提交",
+  copied: "内容已经复制，在打开的页面里粘贴",
+  sent: "已经发给开发者，GitHub 上建好了一个 issue（标题和内容是公开的，附上的存档不公开）。",
+  openIssue: "打开 issue",
+  privacy: "「发给开发者」经开发者的服务器在 GitHub 上建一个公开的 issue；附上的存档只存在那台服务器上，90 天后删除。",
+  noRelay: "这个版本不能直接发送：点「在 GitHub 提交」，内容会复制到剪贴板。",
+  misdetected: "识别有误…",
+  missingRule: "报告缺少的规则",
+  unconvertible: "报告这个问题",
+  notFound: "报告找不到的存档",
+};
+
 /** The window's own title bar (TitleBar.tsx). */
 export const windowChrome = {
   minimize: "最小化",

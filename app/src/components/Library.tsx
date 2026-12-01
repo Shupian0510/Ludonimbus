@@ -12,6 +12,7 @@ import { notBackedUp, syncRuleOf, syncRuleText } from "../syncRule";
 import { AddToSteam } from "./AddToSteam";
 import { EmulatorPanel } from "./EmulatorPanel";
 import { ArtPicker } from "./ArtPicker";
+import { ReportDialog } from "./ReportDialog";
 import { CloudFoundLine, CloudImportDialog, importOutcome } from "./CloudFound";
 import { colName, CollectionsDialog, colTag } from "./Collections";
 import { CategoryTag, savesKnown, steamable } from "./gameTags";
@@ -843,6 +844,8 @@ export function Library({
   // The game whose cover is being picked (by key: the drawer shows the artwork as it changes), the one being added to Steam.
   const [artKey, setArtKey] = useState<string | null>(null);
   const [toSteam, setToSteam] = useState<GameView | null>(null);
+  /** The game a report is about (「识别有误…」). */
+  const [reportKey, setReportKey] = useState<string | null>(null);
   const artGame = artKey ? overview.games.find((x) => x.key === artKey) : undefined;
   // The cloud's games installed here: the line naming the new ones, the list it opens.
   const matches = useCloudMatches(overview);
@@ -1388,7 +1391,8 @@ export function Library({
     const items = actions.menu(g, checks[g.key], { cross: c.members.length > 1 ? () => onOpen(g.key) : undefined, organize: organize(c) });
     // The game's own look and Steam, before 「不再管理」 (what the 「游戏」 page's rows had).
     const own: MenuItem[] = [{ label: `${t.game.changeArt}…`, icon: "image", divider: true, onClick: () => setArtKey(g.key) }];
-    if (steamable(g)) own.push({ label: `${t.game.addSteam}…`, icon: "steam", onClick: () => setToSteam(g) });
+    if (steamable(g)) own.push({ label: t.game.addSteam, icon: "steam", onClick: () => setToSteam(g) });
+    own.push({ label: t.report.misdetected, icon: "flag", onClick: () => setReportKey(g.key) });
     items.splice(items.length - 1, 0, ...own);
     return items;
   };
@@ -1970,6 +1974,7 @@ export function Library({
           }}
         />
       )}
+      {reportKey && <ReportDialog kind="misdetected" gameKey={reportKey} onClose={() => setReportKey(null)} />}
       {toSteam && (
         <Modal title={t.game.addSteamTitle(toSteam.name)} onClose={() => setToSteam(null)}>
           <AddToSteam

@@ -16,6 +16,7 @@ import { AchievementSettingsPanel } from "./Achievements";
 import { Meter } from "./kit";
 import { Badge, Button, Drawer, Hint, Icon, Spinner, Toggle, useUi } from "./ui";
 import { UpdateDialog } from "./Update";
+import { ReportDialog } from "./ReportDialog";
 import { LANGS, LangPref, msg, useI18n, useT } from "../i18n";
 import { DISCORD_URL, docsUrl, GITHUB_URL } from "../links";
 import { scene, SCENE_SETTINGS } from "../scene";
@@ -84,6 +85,7 @@ export function SettingsPage({
   const [section, setSection] = useState<SettingsSection>(() => sectionForScene(scene()) ?? initialSection ?? "cloud");
   const [s, setS] = useState<Settings | null>(null);
   const [trashOpen, setTrashOpen] = useState(false);
+  const [reporting, setReporting] = useState(false);
   const [account, setAccount] = useState<AccountInfo | null>(null);
   const [accountError, setAccountError] = useState<string | null>(null);
   const [steamAccounts, setSteamAccounts] = useState<SteamAccount[]>([]);
@@ -533,7 +535,7 @@ export function SettingsPage({
                   <button className="link" onClick={() => api.openPath(GITHUB_URL)}>
                     GitHub
                   </button>
-                  <button className="link" onClick={() => api.openPath(`${GITHUB_URL}/issues`)}>
+                  <button className="link" onClick={() => setReporting(true)}>
                     {st.feedback}
                   </button>
                   {DISCORD_URL && (
@@ -565,6 +567,7 @@ export function SettingsPage({
         </div>
       </div>
       {update && <UpdateDialog info={update} onClose={() => setUpdate(null)} />}
+      {reporting && <ReportDialog kind="feedback" onClose={() => setReporting(false)} />}
       {trashOpen && overview && (
         // Deleted saves of every game, beside the settings: putting one back is instant and shows in its game.
         <Drawer title={t.trash.title} onClose={() => setTrashOpen(false)} width={620}>

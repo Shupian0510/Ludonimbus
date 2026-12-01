@@ -1,0 +1,21 @@
+name: 存档找不到 / Saves not found
+description: Ludonimbus 找不到某个游戏的存档 / Ludonimbus can't find a game's saves
+labels: [report, save-not-found]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        在 Ludonimbus 的「找存档」里什么都没找到时，点「报告找不到的存档」，会把下面要填的大部分内容写好。
+        When "Find the saves" finds nothing in Ludonimbus, "Report the saves not found" fills in most of this for you.
+  - type: textarea
+    id: what
+    attributes:
+      label: 游戏和存档在哪 / The game and where its saves are
+      description: 游戏名、在哪个平台或商店；你知道存档在哪的话写上（路径里可以把用户名换成 ~） / The game's name and where it runs; where its saves are, if you know (you can write ~ for your user folder)
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: 附带信息 / Details
+      description: 从 Ludonimbus 复制的内容粘贴在这里 / Paste what Ludonimbus copied here

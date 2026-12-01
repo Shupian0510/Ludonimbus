@@ -29,6 +29,7 @@ import {
   Eye,
   EyeOff,
   FileText,
+  Flag,
   Folder,
   Gamepad2,
   GitBranch,
@@ -155,6 +156,8 @@ const lucideIcons: Record<string, LucideIcon> = {
   unlink: Unlink2,
   pin: Pin,
   select: SquareCheck,
+  /** Report a problem (ReportDialog). */
+  flag: Flag,
 };
 
 const paths: Record<string, ReactNode> = {

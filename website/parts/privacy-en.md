@@ -1,6 +1,6 @@
-Effective date: November 27, 2026 (updates the November 25, 2026 version: what is in your cloud, as Ludonimbus 1.0 stores saves; where achievement data comes from; games installed by Steam; the Switch console's local network connection; exported `.lnsave` files)
+Effective date: December 1, 2026 (updates the November 27, 2026 version: [problem reports](#problem-reports), which go through the developer's server only when you click "Send to the developer"; Xbox and Epic accounts; Baidu Netdisk through OpenList)
 
-Ludonimbus is an open-source desktop application, mainly for Windows and also for Linux and the Steam Deck, that backs up and syncs game save files. It runs entirely on your computer. The developer does not operate any server and does not collect, receive, or store any of your data.
+Ludonimbus is an open-source desktop application, mainly for Windows and also for Linux and the Steam Deck, that backs up and syncs game save files. It runs entirely on your computer. Normally it contacts no server run by the developer: the developer runs one service, which forwards problem reports, and it is used only when you report a problem and click "Send to the developer" (see [Problem reports](#problem-reports)). Apart from reports you send this way, the developer does not collect, receive, or store any of your data.
 
 ## Google user data the app accesses
 
@@ -18,12 +18,12 @@ If you choose to connect Google Drive, Ludonimbus asks for these permissions:
 ## How the data is stored
 
 - Data is transferred directly between your computer and Google's servers over HTTPS. It never passes through any server run by the developer.
-- The Google sign-in token is stored on your computer in the Windows Credential Manager (the system keyring on Linux). App settings and sync state are stored locally in `%APPDATA%\Ludonimbus` (`~/.config/Ludonimbus` on Linux); logs stay on your computer and are never uploaded.
+- The Google sign-in token is stored on your computer in the Windows Credential Manager (the system keyring on Linux). App settings and sync state are stored locally in `%APPDATA%\Ludonimbus` (`~/.config/Ludonimbus` on Linux); logs stay on your computer, except the latest lines in a problem report you send (with your user name and the like taken out, see [Problem reports](#problem-reports)).
 - Saves you delete in Ludonimbus stay in the `Ludonimbus` folder. You can put them back under Recently deleted in Ludonimbus for 30 days; after that Ludonimbus deletes them for good.
 
 ## Sharing
 
-Ludonimbus does not sell, share, or transfer your data to anyone. It contains no advertising, analytics, or telemetry.
+Ludonimbus does not sell, share, or transfer your data to anyone. The only data on the developer's server is saves you chose to attach to a report (see [Problem reports](#problem-reports)), deleted after 90 days and never passed on. It contains no advertising, analytics, or telemetry.
 
 Ludonimbus's use and transfer of information received from Google APIs adheres to the [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy), including the Limited Use requirements.
 
@@ -80,6 +80,16 @@ The Baidu Netdisk entry in Ludonimbus's Settings explains both steps under "How 
 - All of these deletions happen only inside 我的应用数据/Ludonimbus.
 
 **Your Baidu app's keys.** You enter your app's AppKey, SecretKey and app name to connect. The SecretKey is kept only in the Windows Credential Manager (the system keyring on Linux, or a file only your account can read when there is none) and is never written to the settings file; it is deleted when you disconnect or switch to another app. The AppKey and app name are not secret and are kept in the local settings file. All three are sent only to Baidu (`openapi.baidu.com`, when signing in and renewing the authorization), never to the Ludonimbus developer or any third party.
+
+## Problem reports {#problem-reports}
+
+When a game was recognised wrongly, a conversion rule is missing, saves can't be found, or you give feedback in Settings → About, Ludonimbus writes a report for you. It is sent only when you click a button, and you see and can change the whole text first.
+
+- **What a report holds**: the kind of problem; the game's name, platform, store IDs and the rule used; its save files' names and sizes (not their content); the Ludonimbus version, operating system and kind of cloud (no account); the latest few dozen log lines; and what you write yourself. Your user name in paths, e-mail addresses, passwords in web addresses, tokens and keys are taken out before you see it, and checked again when it is sent.
+- **"Send to the developer"** opens an issue on GitHub through a forwarding service the developer runs. The issue's title and text **are public**: anyone can read them. The service doesn't store your IP address; it only counts briefly in memory to limit how many reports are sent.
+- **Attaching saves** (optional, off by default): when ticked, the game's save files go with the report. They are kept only on the forwarding service's server, are not public, are used only by the developer to write rules and track problems down, and are **deleted after 90 days**. Tick it only for your own saves.
+- **"Open on GitHub"** doesn't go through the developer's server: Ludonimbus opens GitHub's new-issue page and puts the report's text on the clipboard, and you paste and submit it (this needs a GitHub account).
+- To have a report or its attachments sent with "Send to the developer" deleted, contact the developer as described under Changes and contact below with the issue's number; the developer deletes the issue's content and the attachments.
 
 ## Children
 

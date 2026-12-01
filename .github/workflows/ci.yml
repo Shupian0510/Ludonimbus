@@ -156,6 +156,10 @@ jobs:
         with:
           shared-key: linux-debug-build-${{ hashFiles('.cargo/config.toml') }}
           save-if: ${{ github.event_name == 'push' }}
+          # The report relay is a workspace of its own (services/report-relay).
+          workspaces: |
+            .
+            services/report-relay
       - uses: actions/setup-node@v4
         with:
           node-version: 20
@@ -189,6 +193,13 @@ jobs:
           npm ci
           npm run check
           npm run build
+      # The report relay runs on the developer's server, built from its own
+      # folder (services/report-relay/Dockerfile): not part of the workspace.
+      - name: Report relay
+        run: |
+          cargo fmt --manifest-path services/report-relay/Cargo.toml --check
+          cargo clippy --locked --manifest-path services/report-relay/Cargo.toml --all-targets -- -D warnings
+          cargo test --locked --manifest-path services/report-relay/Cargo.toml
 
   ok:
     if: always()
@@ -243,6 +254,8 @@ jobs:
           LUDONIMBUS_GOOGLE_CLIENT_SECRET: ${{ secrets.LUDONIMBUS_GOOGLE_CLIENT_SECRET }}
           # The Microsoft app Xbox signs in with (a public client id: a variable or a secret).
           LUDONIMBUS_MSA_CLIENT_ID: ${{ vars.LUDONIMBUS_MSA_CLIENT_ID || secrets.LUDONIMBUS_MSA_CLIENT_ID }}
+          # The report relay that "Send to the developer" goes through (services/report-relay); builds without it open GitHub's issue page.
+          LUDONIMBUS_REPORT_URL: ${{ vars.LUDONIMBUS_REPORT_URL }}
           LUDONIMBUS_BAIDU_APP_KEY: ${{ secrets.LUDONIMBUS_BAIDU_APP_KEY }}
           LUDONIMBUS_BAIDU_SECRET_KEY: ${{ secrets.LUDONIMBUS_BAIDU_SECRET_KEY }}
           LUDONIMBUS_BAIDU_APP_NAME: ${{ secrets.LUDONIMBUS_BAIDU_APP_NAME }}

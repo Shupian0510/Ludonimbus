@@ -14,6 +14,8 @@
 // the Steam version, which Steam Cloud keeps) can be the source or the target
 // as it is: nothing adds it to the library; writing into it keeps what it had
 // on this PC (`plan.keep` "here"), and its undo puts that back.
+import { ReportDialog } from "./ReportDialog";
+import type { ReportKind } from "../api";
 import { useEffect, useMemo, useState } from "react";
 import { api, errorText, Found, MigrationBlocker, MigrationReport, MigrationRequest, OtherInstall, Overview, SaveSources, SnapshotSummary, TransferPlan } from "../api";
 import { dateTime } from "../format";
@@ -63,6 +65,14 @@ export function blockerText(b: MigrationBlocker): string {
     case "nothing":
       return m.nothing;
   }
+}
+
+/** What a report about a missing or failed conversion says of it, for the developer (ReportDialog). */
+function reportNote(blockers: MigrationBlocker[]): string {
+  return blockers
+    .map((b) => (b.kind === "noRule" ? `- from: ${b.from}\n- to: ${b.to}` : b.kind === "unconvertible" ? `- reason: ${b.reason}` : ""))
+    .filter(Boolean)
+    .join("\n");
 }
 
 const markOf = (v: Member | undefined) => (v?.source.logo ? { label: variantLabel(v), logo: v.source.logo } : null);
@@ -144,6 +154,7 @@ export function MigrateDialog({
 
   const [picks, setPicks] = useState<Record<string, string | null>>({});
   const [base, setBase] = useState<string | null>(null);
+  const [reporting, setReporting] = useState<ReportKind | null>(null);
   // Into an Xbox version: files without a save slot go into new ones (experimental, only when asked).
   const [newSlots, setNewSlots] = useState(false);
   const pair = `${from.install ?? from.key}/${from.snapshot?.id ?? "local"}/${targetInst ?? targetKey}`;
@@ -613,6 +624,14 @@ export function MigrateDialog({
           {s.tooNew(plan.sourceVersion ?? "", plan.targetVersion ?? "")}
         </p>
       )}
+      {blockers.some((b) => b.kind === "noRule" || b.kind === "unconvertible") && (
+        <p className="caption">
+          <button className="link small" onClick={() => setReporting(blockers.some((b) => b.kind === "unconvertible") ? "unconvertible" : "missingRule")}>
+            {blockers.some((b) => b.kind === "unconvertible") ? t.report.unconvertible : t.report.missingRule}
+          </button>
+        </p>
+      )}
+      {reporting && <ReportDialog kind={reporting} gameKey={targetKey ?? undefined} note={reportNote(blockers)} onClose={() => setReporting(null)} />}
       {plan.crossPlatform && !blockers.some((b) => b.kind === "noRule") && (
         <p className="caption warn">
           <Icon name="warn" size={14} />

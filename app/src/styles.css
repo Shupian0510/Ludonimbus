@@ -597,6 +597,25 @@ p {
 textarea.input {
   resize: vertical;
 }
+/* One-click report (ReportDialog.tsx): the text the user reads before it goes out. */
+textarea.input.report-body {
+  min-height: 200px;
+  font-family: "Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.form label.report-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+.report-sent {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+}
 .input.num {
   width: 80px;
 }

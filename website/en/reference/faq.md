@@ -86,4 +86,9 @@ When reporting a problem, the relevant log helps a lot (have a look first and re
 
 ### Still stuck? {#still-stuck}
 
-Open an issue on [GitHub Issues](https://github.com/Shupian0510/Ludonimbus/issues) with your Ludonimbus version (Settings → About), the cloud you use, the game and the steps, plus the relevant logs.
+Report it from Ludonimbus: for a game recognised wrongly, "Recognised wrongly…" in the game card's menu or the game page's More; when a conversion rule is missing or Find the saves finds nothing, the "Report…" link there; anything else, Feedback in Settings → About. Ludonimbus writes in the version, system, kind of cloud, the game and the latest log lines (with your user name in paths, e-mail addresses and tokens taken out), and once you've read and changed it:
+
+- "Send to the developer" needs no GitHub account and opens a public issue on GitHub; it can attach the game's saves, for the developer only and deleted after 90 days (see the [privacy policy](../privacy.md#problem-reports)).
+- "Open on GitHub" opens GitHub's new-issue page with the text already on the clipboard: paste it and submit.
+
+You can also open an issue on [GitHub Issues](https://github.com/Shupian0510/Ludonimbus/issues) yourself, with your Ludonimbus version (Settings → About), the cloud you use, the game and the steps, plus the relevant logs.

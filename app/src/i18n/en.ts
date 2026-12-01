@@ -2,6 +2,28 @@
 import type * as Zh from "./zh-CN";
 import { plural } from "./plural";
 
+export const report: typeof Zh.report = {
+  title: "Report a problem",
+  intro: "This is what Ludonimbus knows; change anything before it goes out. Your name in paths, e-mail addresses, passwords and tokens are taken out; saves are listed by name and size only.",
+  titleLabel: "Title",
+  whatLabel: "What happened",
+  whatPlaceholder: "In your own words, e.g. the saves are in the save folder inside the game's folder",
+  bodyLabel: "Details",
+  withSaves: (n, size) => `Attach this game's ${n} save files (${size}; for the developer only, not public)`,
+  send: "Send to the developer",
+  sending: "Sending…",
+  github: "Open on GitHub",
+  copied: "The text is copied: paste it on the page that opened",
+  sent: "Sent to the developer: an issue was opened on GitHub (its title and text are public, attached saves are not).",
+  openIssue: "Open the issue",
+  privacy: "\"Send to the developer\" opens a public issue on GitHub through the developer's server; attached saves stay on that server only and are deleted after 90 days.",
+  noRelay: "This build can't send directly: \"Open on GitHub\" copies the text to the clipboard.",
+  misdetected: "Recognised wrongly…",
+  missingRule: "Report the missing rule",
+  unconvertible: "Report this",
+  notFound: "Report the saves not found",
+};
+
 export const windowChrome: typeof Zh.windowChrome = {
   minimize: "Minimize",
   maximize: "Maximize",

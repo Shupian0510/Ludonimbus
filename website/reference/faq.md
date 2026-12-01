@@ -86,4 +86,9 @@ Windows 10 / 11 是主要平台。从 1.0 开始有 Linux 和 Steam Deck 版（�
 
 ### 还是不行 {#still-stuck}
 
-到 [GitHub Issues](https://github.com/Shupian0510/Ludonimbus/issues) 反馈，写上 Ludonimbus 版本（「设置 → 关于」）、用的云盘、出问题的游戏和步骤，附上相关日志。
+在 Ludonimbus 里报告：游戏认错了，在游戏卡片的菜单或游戏页「更多」里点「识别有误…」；存档转换缺少规则、找存档什么都没找到时，那里有「报告…」；其他问题在「设置 → 关于」点「反馈问题」。Ludonimbus 会写好版本、系统、云盘类型、游戏和最近的日志（去掉了路径里的用户名、邮箱和令牌），你看过、改过以后：
+
+- 「发给开发者」：不需要 GitHub 账号，在 GitHub 上建一个公开的 issue；可以附上这个游戏的存档，只给开发者看，90 天后删除（见[隐私政策](../privacy.md#report)）。
+- 「在 GitHub 提交」：打开 GitHub 的新 issue 页，正文已经在剪贴板里，粘贴后提交。
+
+也可以直接到 [GitHub Issues](https://github.com/Shupian0510/Ludonimbus/issues) 反馈，写上 Ludonimbus 版本（「设置 → 关于」）、用的云盘、出问题的游戏和步骤，附上相关日志。

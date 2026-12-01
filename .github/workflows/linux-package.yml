@@ -86,6 +86,8 @@ jobs:
           LUDONIMBUS_GOOGLE_CLIENT_SECRET: ${{ secrets.LUDONIMBUS_GOOGLE_CLIENT_SECRET }}
           # The Microsoft app Xbox signs in with (a public client id: a variable or a secret).
           LUDONIMBUS_MSA_CLIENT_ID: ${{ vars.LUDONIMBUS_MSA_CLIENT_ID || secrets.LUDONIMBUS_MSA_CLIENT_ID }}
+          # The report relay that "Send to the developer" goes through (services/report-relay); builds without it open GitHub's issue page.
+          LUDONIMBUS_REPORT_URL: ${{ vars.LUDONIMBUS_REPORT_URL }}
         run: |
           # ARM: Ludusavi built above, no Steam plugin.
           args=(--release)

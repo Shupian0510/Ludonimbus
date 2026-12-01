@@ -79,6 +79,7 @@ Ludonimbus 现在是你的个人云端游戏数据中心：存档、游戏时间
 - 修复：更换封面很慢：每选一张图都要等 Steam 插件回应，插件接了请求却不回时要等半分钟。现在选了马上显示，放进 Steam 在后台做；插件 8 秒不回就直接写 Steam 的文件，失败一次后十分钟内不再等它；插件里每一步都有时限，不会卡住。重开「更换封面」不再重新搜索；有图片的页签都带勾，自动配上的也算。
 - 改进：「掌机模式」改叫「大屏幕模式」，掌机和电视都适用。在 SteamOS 游戏模式、DroidDeck、Xbox 全屏体验里打开 Ludonimbus 默认就是大屏幕；设置里分「自动 / 总是打开大屏幕 / 从不」，「总是」每次都进大屏幕；Ludonimbus 已经在托盘里时从游戏模式再打开一次，也会切到大屏幕。按键图标按手柄自动选 Xbox、PlayStation、Nintendo 或 Steam Deck 的样子（也可以自己选），多了扳机、Start / Select，右摇杆滚动，操作有轻微的音效（可关）。游戏库用 LB / RB 在全部、收藏、收藏夹和各个平台之间切换，X 排序（最近玩的、名字、游戏时间），Y 用自带的屏幕键盘搜索；Start 打开菜单。游戏页多了「开始游戏」：从 Steam 加入的游戏经 Steam 启动，其他的经 Ludonimbus 的启动程序，开始前和退出后都会同步。后台同步完、游戏退出后，界面马上更新。
 - 新增：大屏幕模式的菜单里多了「成就与截图」（LB / RB 在成就进度和截图之间切换，A 看大图）和「添加游戏」（这台设备上找到的、还没加入的游戏，A 勾选、Y 一起加入）。设置里可以用屏幕键盘给这台设备改名、暂停自动同步、检查更新；游戏页显示成就进度、哪些设备有这个游戏，以及「联网自动同步」开关。连接云盘、选程序和文件夹仍在桌面模式里做。
+- 新增：一键报告问题。游戏卡片菜单和游戏页「更多」里的「识别有误…」、跨平台里的「报告缺少的规则」、找存档什么都没找到时的「报告找不到的存档」，以及「设置 → 关于」的「反馈问题」，都会写好一份报告：游戏、平台、规则、存档的文件名和大小、版本和最近的日志；路径里的用户名、邮箱和令牌已经去掉，发之前可以修改。「发给开发者」不需要 GitHub 账号：经开发者的服务器在 GitHub 上建一个公开的 issue，可以附上这个游戏的存档（只给开发者看，90 天后删除）。也可以「在 GitHub 提交」，正文放在剪贴板里。
 
 
 模拟器
@@ -133,7 +134,7 @@ Ludonimbus 现在是你的个人云端游戏数据中心：存档、游戏时间
 
 - 从 0.6 升级不需要做什么：云端原来的文件一个都不动，游戏、存档和游戏时间都会带过来。请把所有设备都更新到 1.0：还在 0.6 的设备看不到 1.0 存的存档。
 - 新增服务条款页面；隐私政策写得更完整。
-- 百度网盘一键登录不再计划（没有继续做百度开放平台的审核）。百度网盘可以通过 OpenList / AList 用 WebDAV 接入。
+- Ludonimbus 不会有自己的百度应用（没有继续做百度开放平台的审核）：百度网盘经 OpenList 登录（见上），也可以用自己的百度应用。
 
 ### English
 
@@ -208,6 +209,7 @@ Game library and interface
 - Fixed: changing artwork was slow: every pick waited for the Steam plugin, half a minute when the plugin took the request and never answered. A pick now shows at once and goes into Steam in the background; when the plugin doesn't answer within 8 seconds Steam's files are written instead, and after a failure it isn't waited for again for ten minutes; every step inside the plugin has a time limit, so it can't get stuck. Opening Change artwork again doesn't search again, and every tab with an image is ticked, automatic ones included.
 - Improved: "handheld mode" is now "big screen mode", for handhelds and TVs alike. Opened in SteamOS Game Mode, DroidDeck or the Xbox full screen experience, Ludonimbus starts in it; the setting is Automatic / Always open the big screen / Never, and Always really always does; opened again from Game Mode while Ludonimbus sits in the tray, it switches to the big screen too. Button glyphs follow the controller (Xbox, PlayStation, Nintendo or Steam Deck, or your choice), the triggers, Start and Select join in, the right stick scrolls, and moving and pressing make small sounds (can be turned off). In the game library LB / RB go through all games, favorites, collections and each platform, X sorts (played last, name, play time) and Y searches with the big screen's own keyboard; Start opens a menu. A game's page has Play: games added to Steam start through Steam, the others through Ludonimbus's launcher, which syncs before and after. The screen updates right after a background sync or when a game exits.
 - New: big screen mode's menu has Achievements & shots (LB / RB switch between achievement progress and screenshots, A shows one large) and Add games (games found on this device that aren't in the library: A ticks, Y adds them together). Its settings rename this device with the on-screen keyboard, pause auto-sync and check for updates; a game's page shows its achievement progress, which devices have it, and the online auto-sync switch. Connecting a cloud and choosing programs and folders are still done in desktop mode.
+- New: report a problem in one click. "Recognised wrongly…" in a game card's menu and the game page's More, "Report the missing rule" in Cross-platform, "Report the saves not found" when Find the saves finds nothing, and Feedback in Settings → About all write the report for you: the game, its platform and rule, its save files' names and sizes, the version and the latest log lines, with your user name, e-mail addresses and tokens taken out; change anything before it goes. "Send to the developer" needs no GitHub account: it opens a public issue on GitHub through the developer's server, and can attach the game's saves (for the developer only, deleted after 90 days). Or "Open on GitHub", with the text on the clipboard.
 
 
 Emulators
@@ -262,7 +264,7 @@ Notes
 
 - Upgrading from 0.6 needs nothing from you: none of the old files in the cloud are touched, and games, saves and play time carry over. Update all your devices to 1.0: a device still on 0.6 can't see saves made by 1.0.
 - A terms of service page was added; the privacy policy is more complete.
-- One-click Baidu Netdisk sign-in is no longer planned (Baidu's open-platform review is not being pursued). Baidu Netdisk can be connected over WebDAV through OpenList / AList.
+- Ludonimbus won't have a Baidu app of its own (Baidu's open-platform review is not being pursued): Baidu Netdisk signs in through OpenList (see above), or with your own Baidu app.
 
 ## 0.6.2
 

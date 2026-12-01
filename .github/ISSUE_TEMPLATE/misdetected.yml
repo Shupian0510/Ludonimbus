@@ -1,0 +1,26 @@
+name: 识别有误 / Recognised wrongly
+description: 游戏、平台或存档认错了 / The game, its platform or its saves were recognised wrongly
+labels: [report, misdetected]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        在 Ludonimbus 里，游戏卡片的菜单或游戏页的「更多」里点「识别有误…」，会把下面要填的大部分内容写好。
+        In Ludonimbus, "Recognised wrongly…" in a game card's menu or the game page's "More" fills in most of this for you.
+  - type: textarea
+    id: what
+    attributes:
+      label: 发生了什么 / What happened
+      description: 认成了什么，本来应该是什么 / What it was taken for, and what it really is
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: 附带信息 / Details
+      description: 从 Ludonimbus 复制的内容粘贴在这里 / Paste what Ludonimbus copied here
+  - type: input
+    id: version
+    attributes:
+      label: Ludonimbus 版本 / Version
+      placeholder: "1.0.0"
