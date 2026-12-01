@@ -219,7 +219,8 @@ function WideArt({ card }: { card: Card }) {
   const src = art.wide ?? art.hero ?? art.cover;
   const [failed, setFailed] = useState(false);
   if (src && !failed) return <img src={src} alt="" decoding="async" onError={() => setFailed(true)} />;
-  return <div className="cover-fallback">{card.name}</div>;
+  // The caption under it says the name.
+  return <div className="cover-fallback" />;
 }
 
 /** How a card's game stands, in a word: running, not backed up, its last check, or only in the cloud. */

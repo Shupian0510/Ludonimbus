@@ -33,7 +33,7 @@ export function Bar({ section, back, title, overview }: { section?: Section; bac
   const t = useT();
   const h = t.handheld;
   return (
-    <header className="hh-bar">
+    <header className="hh-topbar">
       <span className="hh-brand">
         <img src="/app-icon-small.svg" alt="" />
         <span>Ludonimbus</span>

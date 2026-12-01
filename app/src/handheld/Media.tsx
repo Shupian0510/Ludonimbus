@@ -1,7 +1,7 @@
 // Big screen: achievements and screenshots over every game (the desktop's
 // 「成就与截图」, MediaHub.tsx), run with a controller. LT / RT switch
-// between the two (LB / RB are the sections); A on a game opens its page, A on a screenshot shows it
-// large.
+// between the two (LB / RB are the sections); A on a game opens its page,
+// A on a screenshot shows it large.
 import { useEffect, useState } from "react";
 import { achievementsApi, type AchievementsView } from "../achievementsApi";
 import { api, type GameView, type Overview } from "../api";
