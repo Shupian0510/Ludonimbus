@@ -71,6 +71,8 @@ Ludonimbus 现在是你的个人云端游戏数据中心：存档、游戏时间
 
 - 新增：添加模拟器：在「添加游戏 → 模拟器游戏」里选模拟器所在的文件夹（便携版也行），Ludonimbus 认出是哪个模拟器、存档在哪，并列出它的所有游戏：有存档的，以及它的游戏文件夹（模拟器自己的设置、RecompLauncher 的 ROM 文件夹）里还没有存档的。勾选就加入；还没有存档的，玩过以后开始备份。只备份游戏存档，从不备份模拟器本身。
 - 新增：游戏库按平台分组时，模拟器那一组有「管理」：换模拟器程序（它的游戏都跟着换），看存档在哪，添加放游戏的文件夹，每个游戏一个开关决定是否交给 Ludonimbus 管理，隐藏不想看到的游戏，新游戏有了存档就自动加入，以及把整体同步的模拟器改成按游戏同步。
+- 新增：Ryujinx 的后续版本 Ryubing 显示成 Ryubing，Linux 上也能找到它的 Flatpak 版。Eden 等 yuzu 系模拟器里只有编号的游戏，找到游戏文件时用文件名当游戏名。游戏页的「文件」里列出游戏文件在哪。
+- 新增：PSP、GameCube 和 Wii 游戏在 RetroAchievements 上玩过的，游戏页的成就里直接提示是哪个游戏，点一下就关联。
 
 其他平台
 
@@ -175,6 +177,8 @@ Emulators
 
 - New: add an emulator: in Add game → Emulator games, choose the folder an emulator is in (a portable one too). Ludonimbus works out which emulator it is and where it keeps saves, and lists all its games: the ones with saves, and the ones in its game folders (its own settings, RecompLauncher's ROM folders) that have none yet. Tick them to add them; one without saves starts being backed up once you've played. Only game saves are backed up, never the emulator.
 - New: with the library grouped by platform, an emulator's group has "Manage": change the emulator's program (its games follow), see where its saves are, add folders with its games, turn Ludonimbus's management of each game on or off, hide games you don't want to see, add new games by themselves once they have saves, and switch an emulator synced as a whole to game-by-game sync.
+- New: Ryujinx's successor Ryubing shows as Ryubing, and on Linux its Flatpak is found too. Games in Eden and the other yuzu-family emulators that only had a number are named after their game file when it's found. The game page's Files show where the game file is.
+- New: for PSP, GameCube and Wii games you've played on RetroAchievements, the game page's achievements suggest which game it is, linked with one click.
 
 Other platforms
 
