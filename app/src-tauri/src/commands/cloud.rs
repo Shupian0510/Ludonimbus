@@ -163,7 +163,7 @@ pub async fn openlist_pick_zip() -> CmdResult<Option<String>> {
     blocking(|| {
         Ok(rfd::FileDialog::new()
             .set_title(ludonimbus_core::tr!("选择下载好的 OpenList 安装包", "Choose the downloaded OpenList package"))
-            .add_filter("zip", &["zip"])
+            .add_filter("OpenList", &[if cfg!(target_os = "linux") { "gz" } else { "zip" }])
             .pick_file()
             .map(|p| p.display().to_string()))
     })
@@ -178,6 +178,16 @@ pub async fn cloud_connect_quark(app: tauri::AppHandle) -> CmdResult<String> {
     LOGIN_CANCEL.store(false, Ordering::SeqCst);
     let cookie = crate::quark_login::sign_in(&app, &LOGIN_CANCEL).await.map_err(|e| format!("{e:#}"))?;
     blocking(move || cloud::connect_quark(&cookie)).await
+}
+
+/// Sign in to Baidu Netdisk on OpenList's token page in a private window,
+/// mount it in OpenList and switch to it (also used to sign in again).
+#[tauri::command]
+pub async fn cloud_connect_baidu_openlist(app: tauri::AppHandle) -> CmdResult<String> {
+    use std::sync::atomic::Ordering;
+    LOGIN_CANCEL.store(false, Ordering::SeqCst);
+    let token = crate::baidu_login::sign_in(&app, &LOGIN_CANCEL).await.map_err(|e| format!("{e:#}"))?;
+    blocking(move || cloud::connect_baidu_openlist(&token)).await
 }
 
 #[tauri::command]

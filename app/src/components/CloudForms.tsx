@@ -470,9 +470,10 @@ export function BaiduOption({ settings, done }: { settings: Settings; done: (msg
   };
 
   return (
-    <div className="cloud-option">
+    <div className="cloud-option" id="cloud-baidu-own">
       <div className="cloud-option-head">
         <b>{t.cloudNames.baiduPan}</b>
+        <span className="badge badge-muted">{t.cloud.baiduOpenList.ownAppBadge}</span>
         <Hint text={b.intro(folder)} />
         <span className="grow" />
         {/* Distinct keys: the connect button stays "busy" for the whole sign-in,
@@ -749,13 +750,15 @@ export function CloudOptions({
   // There is no built-in Baidu app (it would need Baidu's review), so the
   // option only shows in development or when already connected with one's
   // own app.
-  const baidu = settings.baiduBuiltin || k === "baiduPan" || (import.meta.env.DEV && !scene());
+  const [ownApp, setOwnApp] = useState(false);
+  const baidu = settings.baiduBuiltin || k === "baiduPan" || ownApp || (import.meta.env.DEV && !scene());
   const folderNote = guide?.multiDevice ? t.onboarding.cloud.folderMultiDevice : undefined;
   const all = {
     google: <GoogleOption key={`google-${k}`} settings={settings} done={done} />,
     folder: <FolderOption key="folder" settings={settings} done={done} note={folderNote} />,
     baidu: baidu ? <BaiduOption key={`baidu-${k}`} settings={settings} done={done} /> : null,
     quark: <QuarkOption key={`quark-${k}`} settings={settings} done={done} />,
+    baiduOpenList: <BaiduOpenListOption key={`baidu-openlist-${k}`} settings={settings} done={done} onOwnApp={baidu ? undefined : () => setOwnApp(true)} />,
     webdav: <WebDavOption key={`webdav-${k}`} settings={settings} done={done} />,
     jianguoyun: <NutstoreOption key={`jgy-${k}`} settings={settings} done={done} />,
     s3: <S3Option key={`s3-${k}`} settings={settings} done={done} />,
@@ -769,12 +772,12 @@ export function CloudOptions({
         </button>
       );
     }
-    return <div className="cloud-options">{[all.google, all.folder, all.baidu, all.quark, all.jianguoyun, all.webdav, all.s3]}</div>;
+    return <div className="cloud-options">{[all.google, all.folder, all.baiduOpenList, all.baidu, all.quark, all.jianguoyun, all.webdav, all.s3]}</div>;
   }
   const [first, rest] =
     lang === "zh-CN"
-      ? [[all.quark, all.jianguoyun, all.google], [all.baidu, all.webdav, all.s3, all.folder]]
-      : [[all.google, all.webdav, all.folder], [all.s3, all.quark, all.jianguoyun, all.baidu]];
+      ? [[all.baiduOpenList, all.quark, all.jianguoyun], [all.google, all.baidu, all.webdav, all.s3, all.folder]]
+      : [[all.google, all.webdav, all.folder], [all.s3, all.quark, all.jianguoyun, all.baiduOpenList, all.baidu]];
   return (
     <div className="cloud-options">
       {first}
@@ -789,16 +792,46 @@ export function CloudOptions({
   );
 }
 
-/**
- * Quark through OpenList: download the component once (with consent), then
- * sign in on Quark's own page in a private window.
- */
+/** The drives Ludonimbus reaches through the OpenList it runs. */
+type OpenListDrive = "quark" | "baiduOpenList";
+
+/** Quark through OpenList: sign in on Quark's own page in a private window. */
 export function QuarkOption({ settings, done }: { settings: Settings; done: (msg: string) => Promise<void> }) {
+  return <OpenListOption drive="quark" settings={settings} done={done} />;
+}
+
+/**
+ * Baidu Netdisk through OpenList: sign in on Baidu's page for the app of
+ * OpenList's token service (api.oplist.org), which also renews the tokens,
+ * so no Baidu app of one's own is needed. `onOwnApp` shows the card for
+ * one's own app instead.
+ */
+export function BaiduOpenListOption({ settings, done, onOwnApp }: { settings: Settings; done: (msg: string) => Promise<void>; onOwnApp?: () => void }) {
+  return <OpenListOption drive="baiduOpenList" settings={settings} done={done} onOwnApp={onOwnApp} />;
+}
+
+/**
+ * A drive through OpenList: download the component once (with consent),
+ * then sign in in a private window.
+ */
+function OpenListOption({
+  drive,
+  settings,
+  done,
+  onOwnApp,
+}: {
+  drive: OpenListDrive;
+  settings: Settings;
+  done: (msg: string) => Promise<void>;
+  onOwnApp?: () => void;
+}) {
   const ui = useUi();
   const t = useT();
   const q = t.cloud.quark;
   const c = t.cloud;
-  const current = settings.cloud.kind === "quark";
+  const name = t.cloudNames[drive];
+  const intro = drive === "quark" ? q.intro : c.baiduOpenList.intro;
+  const current = settings.cloud.kind === drive;
   const [info, setInfo] = useState<OpenListInfo | null>(null);
   const [stage, setStage] = useState<"idle" | "download" | "login">("idle");
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
@@ -812,7 +845,7 @@ export function QuarkOption({ settings, done }: { settings: Settings; done: (msg
   const confirmSwitch = async () => {
     if (settings.cloud.kind === "none" || current) return true;
     const m = msg().cloud;
-    return ui.confirm({ title: m.switchTitle(msg().cloudNames.quark), text: m.switchText, confirm: m.switch });
+    return ui.confirm({ title: m.switchTitle(msg().cloudNames[drive]), text: m.switchText, confirm: m.switch });
   };
 
   const connect = async (zip?: string | null) => {
@@ -826,8 +859,8 @@ export function QuarkOption({ settings, done }: { settings: Settings; done: (msg
         setInfo(await api.openlistStatus());
       }
       setStage("login");
-      const label = await api.cloudConnectQuark();
-      await done(msg().cloud.connected(msg().cloudNames.quark, label));
+      const label = drive === "quark" ? await api.cloudConnectQuark() : await api.cloudConnectBaiduOpenList();
+      await done(msg().cloud.connected(msg().cloudNames[drive], label));
     } catch (e) {
       const text = errorText(e);
       if (!text.includes("已取消") && !/cancel/i.test(text)) setError(text);
@@ -844,12 +877,12 @@ export function QuarkOption({ settings, done }: { settings: Settings; done: (msg
   const pct = progress && progress.total > 0 ? Math.floor((progress.done / progress.total) * 100) : 0;
 
   return (
-    <div className="cloud-option" id="cloud-quark">
+    <div className="cloud-option" id={`cloud-${drive}`}>
       <div className="cloud-option-head">
-        <b>{t.cloudNames.quark}</b>
+        <b>{name}</b>
         <span className="badge badge-muted">{q.experimental}</span>
         {/* What is downloaded, from where and under which licence, with the rest. */}
-        <Hint text={info && !info.installed ? `${q.intro}\n\n${q.needComponent(bytes(info.size), info.license)}` : q.intro} />
+        <Hint text={info && !info.installed ? `${intro}\n\n${q.needComponent(bytes(info.size), info.license)}` : intro} />
         <span className="grow" />
         {stage === "login" ? (
           <Button key="cancel" small onClick={() => void api.cloudCancelLogin()}>
@@ -865,6 +898,7 @@ export function QuarkOption({ settings, done }: { settings: Settings; done: (msg
             title={t.saves.more}
             items={[
               ...(info.installed ? [] : [{ label: q.pickZip, icon: "folder", onClick: pickZip }]),
+              ...(onOwnApp ? [{ label: c.baiduOpenList.ownApp, onClick: onOwnApp }] : []),
               { label: q.project, onClick: () => api.openPath(info.project) },
             ]}
           />
@@ -880,7 +914,7 @@ export function QuarkOption({ settings, done }: { settings: Settings; done: (msg
       )}
       {stage === "login" && (
         <div className="row muted small">
-          <span className="spinner" /> {q.waiting}
+          <span className="spinner" /> {drive === "quark" ? q.waiting : c.baiduOpenList.waiting}
         </div>
       )}
       {error && <div className="health health-warn small">{error}</div>}

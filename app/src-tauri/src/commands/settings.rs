@@ -258,7 +258,7 @@ fn previous_name(c: &CloudConfig) -> String {
         CloudConfig::WebDav { url, .. } => url.clone(),
         CloudConfig::S3 { bucket, .. } => bucket.clone(),
         CloudConfig::BaiduPan { account, .. } => account.clone().unwrap_or_default(),
-        CloudConfig::Quark { folder } => folder.clone(),
+        CloudConfig::Quark { folder } | CloudConfig::BaiduOpenList { folder } => folder.clone(),
         CloudConfig::None => String::new(),
     };
     if detail.is_empty() {
