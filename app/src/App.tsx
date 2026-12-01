@@ -2,6 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { withActivity } from "./activity";
 import { api, errorText, GameView, inTauri, Overview, StatusReport, SyncEvent, UpdateInfo } from "./api";
 import { ActivityBar, ActivityLine } from "./components/Activity";
+import { ReportDialog } from "./components/ReportDialog";
+import { Wordmark } from "./components/Wordmark";
 import { AddGame } from "./components/AddGame";
 import { Onboarding } from "./components/Onboarding";
 import { scene, SCENE_ADD, SCENE_GAME, SCENE_SETTINGS } from "./scene";
@@ -54,6 +56,8 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
   const [showUpdate, setShowUpdate] = useState(false);
   const [guide, setGuide] = useState(false);
   const [statusesReady, setStatusesReady] = useState(false);
+  // The sidebar's 「反馈」: report a missing rule, a misdetected game… from anywhere.
+  const [feedback, setFeedback] = useState(false);
   const [sideMini, setSideMini] = useState(() => {
     try {
       return localStorage.getItem("ln.sidebarCollapsed") === "1";
@@ -383,7 +387,7 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
         <div className="brand" title="Ludonimbus" data-tauri-drag-region>
           <img src="/app-icon-small.svg" alt="" width={28} height={28} />
           <div className="brand-text">
-            <span className="brand-name">Ludonimbus</span>
+            <Wordmark cell={2} className="brand-name" />
           </div>
         </div>
         <nav className="nav-primary">
@@ -462,6 +466,7 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
           <div className="sidebar-sep" aria-hidden />
           <div className="sidebar-util">
             {onHandheld && <NavItem icon="dev-handheld" label={t.app.nav.handheld} active={false} mini={sideMini} onClick={onHandheld} />}
+            <NavItem icon="flag" label={t.app.nav.feedback} active={feedback} mini={sideMini} onClick={() => setFeedback(true)} />
             <NavItem icon="settings" label={t.app.nav.settings} active={page.name === "settings"} mini={sideMini} onClick={() => setPage({ name: "settings" })} />
             <NavItem
               icon={sideMini ? "sidebar-open" : "sidebar-close"}
@@ -474,6 +479,7 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
         </div>
       </aside>
 
+      {feedback && <ReportDialog kind="missingRule" choose onClose={() => setFeedback(false)} />}
       <div className="main-col">
       <TitleBar />
       <main className="main" ref={mainRef} onScroll={(e) => landing.current == null && (scrolls.current[pageId] = e.currentTarget.scrollTop)}>

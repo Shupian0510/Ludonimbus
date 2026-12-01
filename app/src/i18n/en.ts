@@ -22,6 +22,15 @@ export const report: typeof Zh.report = {
   missingRule: "Report the missing rule",
   unconvertible: "Report this",
   notFound: "Report the saves not found",
+  kindLabel: "What it's about",
+  kinds: { missingRule: "Missing rule", misdetected: "Misdetected", saveNotFound: "Saves not found", unconvertible: "Can't convert", feedback: "Something else" },
+  kindHints: {
+    missingRule: "Which game and version (emulator, recompilation, store) has no save or conversion rule: name the game, and where its saves are if you know.",
+    misdetected: "The wrong game, version or platform, or two games taken for one: say which game and what it should be.",
+    saveNotFound: "The game's saves weren't found, or the wrong ones were: name the game and where its saves really are.",
+    unconvertible: "Saves won't convert between two versions, or the game can't read them after: say which two versions.",
+    feedback: "Another problem or an idea: say what happened.",
+  },
 };
 
 export const windowChrome: typeof Zh.windowChrome = {
@@ -125,6 +134,7 @@ export const app: typeof Zh.app = {
     media: "Achievements & shots",
     settings: "Settings",
     handheld: "Big screen mode",
+    feedback: "Feedback",
     collapse: "Collapse",
     expand: "Expand sidebar",
   },

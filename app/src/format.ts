@@ -79,8 +79,23 @@ const statusTone: Record<Status, "ok" | "info" | "warn" | "bad" | "muted"> = {
   error: "bad",
 };
 
-export function statusInfo(s: Status): { label: string; tone: "ok" | "info" | "warn" | "bad" | "muted" } {
-  return { label: msg().format.status[s], tone: statusTone[s] };
+/** The icon beside a status's word (the one map of them, kit.tsx's `statusVisual` too): a tick for synced, an arrow for saves on their way up or down. */
+const statusIcons: Record<Status, string> = {
+  synced: "check",
+  localChanged: "upload",
+  notUploaded: "upload",
+  cloudNewer: "download",
+  canRestore: "download",
+  savesMissing: "warn",
+  conflict: "warn",
+  offline: "cloud",
+  noCloud: "cloud",
+  empty: "file",
+  error: "warn",
+};
+
+export function statusInfo(s: Status): { label: string; tone: "ok" | "info" | "warn" | "bad" | "muted"; icon: string } {
+  return { label: msg().format.status[s], tone: statusTone[s], icon: statusIcons[s] };
 }
 
 export function outcomeText(o: Outcome, name?: string): string {

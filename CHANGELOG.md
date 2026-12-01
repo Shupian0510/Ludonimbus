@@ -98,6 +98,9 @@ Ludonimbus 现在是你的个人云端游戏数据中心：存档、游戏时间
 - 新增：「设置 → 账号」里也能登录 Epic Games（在 Epic 自己的登录页上，窗口不保存任何东西），Epic 装的游戏算上 Epic 记的游戏时间。Epic 没有读成就的公开接口，所以不读成就。
 - 改进：Epic 和 GOG 装的游戏按平台自己的安装记录认出是哪个版本，装在自己选的文件夹里也一样；同一台电脑上 Steam 版和 Epic 版都装了时，Epic 版不再把 Steam 账号文件夹里的存档当成自己的。
 - 修复：在安卓的 DroidDeck 中打开 Ludonimbus 的 x86-64 AppImage 时，窗口空白或启动后立即退出。
+- 新增：侧栏左下角「反馈」：先选要反馈什么（缺少规则、识别有误、找不到存档、转换不了、其他问题），Ludonimbus 写好它知道的情况，看过改过后发给开发者或在 GitHub 提交。自定义规则没覆盖到的游戏，用它报告最快。
+- 改进：游戏库卡片上的状态写出文字并带图标（✓ 已同步、↑ 待上传、⚠ 冲突…），不再只是一个圆点；大屏幕的状态也用图标。
+- 改进：「Ludonimbus」这几个字用标志的像素字，和 Steam 里的图一样（侧栏、大屏幕、网站顶栏）。
 - 修复：DroidDeck 里大屏幕只有十字键能用：Linux 上 Ludonimbus 自己读手柄的全部按键（WebKitGTK 只认得一部分的手柄也是），只在它的窗口在前面时才算。DroidDeck 的桌面模式里没有手柄，在那里打开 Ludonimbus 默认是桌面界面；大屏幕也能用触摸和鼠标操作：点顶上的分区、返回、菜单键，底部的按键提示点一下就等于按那个键。Flatpak 版也能用手柄了。
 - 新增：Linux 和 Steam Deck 版（预览）：桌面应用、游戏模式下的后台同步和 Decky 插件。快捷菜单面板能启动后台服务、列出并同步所有游戏、处理任何游戏的冲突、全部同步、暂停 / 继续同步、保留这一份，状态实时更新并显示封面。扫描和找存档会看 SD 卡和其他硬盘；后台服务以低优先级运行、注销后继续。另有 Flatpak 包（预览）。
 - 新增：DroidDeck 和 ARM 版 Linux：每个版本都有 x86-64 和 ARM64（aarch64）两种 AppImage 单独下载（`Ludonimbus-<版本>-<架构>.AppImage`），DroidDeck 的「从 GitHub 导入」会选 ARM64 版。Linux 版也能在应用里自动更新，后台服务跟着换成新版。
@@ -241,6 +244,9 @@ Other platforms
 - New: sign in to Epic Games in Settings → Accounts too (on Epic's own login page, in a window that keeps nothing), and games the Epic Games Launcher installed add the play time Epic counted. Epic has no public way to read achievements, so they aren't read.
 - Improved: games the Epic Games Launcher or GOG installed are told apart by the platform's own install records, also in a folder of your choosing; with the Steam and Epic versions of a game on one PC, the Epic version no longer takes the saves in the Steam account's folder for its own.
 - Fixed: the x86-64 AppImage could open a blank window or quit at startup in DroidDeck on Android.
+- New: Feedback at the bottom of the sidebar: pick what it's about (a missing rule, a misdetected game, saves not found, a conversion that fails, something else), and Ludonimbus writes in what it knows for you to read, change and send to the developer or open on GitHub. The quickest way to report a game the built-in rules don't cover yet.
+- Improved: a library card says its status in words with an icon (✓ Synced, ↑ Not uploaded, ⚠ Conflict…), not just a dot; the big screen's statuses have icons too.
+- Improved: the name "Ludonimbus" is set in the logo's pixel letters, as on its Steam images (sidebar, big screen, the website's header).
 - Fixed: in DroidDeck only the d-pad worked in the big screen: on Linux Ludonimbus reads all of a controller's buttons itself (also of one WebKitGTK knows only part of), counted only while its window is in front. DroidDeck's desktop mode has no controller, so Ludonimbus opened there starts in the desktop view; and the big screen works by touch and mouse too: tap a section at the top, Back or the menu button, and a button hint at the bottom does what its button does. Controllers work in the Flatpak too.
 - New: Linux and Steam Deck (preview): the desktop app, background sync in Gaming Mode and a Decky plugin. The quick access panel starts the background service, lists and syncs every game, settles any game's conflict, syncs all, pauses and resumes syncing and keeps a save, with live status and covers. Scanning and the save finder look at SD cards and other drives; the background service runs at low priority and keeps running after logout. There is also a Flatpak package (preview).
 - New: DroidDeck and ARM Linux: every release has x86-64 and ARM64 (aarch64) AppImages on their own (`Ludonimbus-<version>-<arch>.AppImage`); DroidDeck's "Import from GitHub" picks the ARM64 one. Linux builds update themselves in the app too, and the background service moves to the new version with them.

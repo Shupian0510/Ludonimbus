@@ -86,7 +86,7 @@ When reporting a problem, the relevant log helps a lot (have a look first and re
 
 ### Still stuck? {#still-stuck}
 
-Report it from Ludonimbus: for a game recognised wrongly, "Recognised wrongly…" in the game card's menu or the game page's More; when a conversion rule is missing or Find the saves finds nothing, the "Report…" link there; anything else, Feedback in Settings → About. Ludonimbus writes in the version, system, kind of cloud, the game and the latest log lines (with your user name in paths, e-mail addresses and tokens taken out), and once you've read and changed it:
+Report it from Ludonimbus: for a game recognised wrongly, "Recognised wrongly…" in the game card's menu or the game page's More; when a conversion rule is missing or Find the saves finds nothing, the "Report…" link there; anything else, Feedback at the bottom of the sidebar (or in Settings → About), where you first pick what it's about: a missing rule, a misdetected game, saves not found, a conversion that fails, or something else. It's the quickest way to report a game the built-in rules don't cover yet. Ludonimbus writes in the version, system, kind of cloud, the game and the latest log lines (with your user name in paths, e-mail addresses and tokens taken out), and once you've read and changed it:
 
 - "Send to the developer" needs no GitHub account and opens a public issue on GitHub; it can attach the game's saves, for the developer only and deleted after 90 days (see the [privacy policy](../privacy.md#problem-reports)).
 - "Open on GitHub" opens GitHub's new-issue page with the text already on the clipboard: paste it and submit.

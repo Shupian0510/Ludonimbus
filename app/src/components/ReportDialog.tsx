@@ -10,10 +10,18 @@ import { bytes } from "../format";
 import { useT } from "../i18n";
 import { Button, Modal, Spinner, useUi } from "./ui";
 
-export function ReportDialog({ kind, gameKey, note, onClose }: { kind: ReportKind; gameKey?: string; note?: string; onClose: () => void }) {
+/** What the sidebar's 「反馈」 offers to report, the most asked for first. */
+const CHOICES: ReportKind[] = ["missingRule", "misdetected", "saveNotFound", "unconvertible", "feedback"];
+
+/**
+ * `choose`: opened from the sidebar's 「反馈」, so the user first picks what
+ * it is about (a missing rule, a misdetected game…); the draft follows.
+ */
+export function ReportDialog({ kind: given, gameKey, note, choose, onClose }: { kind: ReportKind; gameKey?: string; note?: string; choose?: boolean; onClose: () => void }) {
   const t = useT();
   const r = t.report;
   const ui = useUi();
+  const [kind, setKind] = useState(given);
   const [draft, setDraft] = useState<ReportDraft | null>(null);
   const [title, setTitle] = useState("");
   /** The user's own words, above what Ludonimbus knows. */
@@ -72,6 +80,16 @@ export function ReportDialog({ kind, gameKey, note, onClose }: { kind: ReportKin
         </div>
       ) : (
         <div className="report-form form">
+          {choose && (
+            <div className="report-kinds" role="radiogroup" aria-label={r.kindLabel}>
+              {CHOICES.map((k) => (
+                <button key={k} type="button" role="radio" aria-checked={k === kind} className={`chip${k === kind ? " on" : ""}`} onClick={() => setKind(k)}>
+                  {r.kinds[k]}
+                </button>
+              ))}
+            </div>
+          )}
+          {choose && <p className="small">{r.kindHints[kind]}</p>}
           <p className="muted small">{r.intro}</p>
           <label>
             <span>{r.titleLabel}</span>
