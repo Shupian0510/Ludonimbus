@@ -212,7 +212,7 @@ cargo test -p ludonimbus-core adapters                     # 检查规则能解�
 
 「设置 → 账号 → Xbox」用发布者注册的一个 Microsoft 应用登录（设备码，[`xboxlive.rs`](../crates/core/src/xboxlive.rs)）。没有注入 `LUDONIMBUS_MSA_CLIENT_ID` 的构建不显示 Xbox 这一项。注册一次：
 
-1. 用个人 Microsoft 账号登录 [Azure 门户](https://portal.azure.com) →「Microsoft Entra ID」→「应用注册」→「新注册」。
+1. 用个人 Microsoft 账号登录 [Azure 门户](https://portal.azure.com) →「Microsoft Entra ID」→「应用注册」→「新注册」。个人账号不能再在目录（租户）之外注册应用：门户说不能注册、或者你落在「Microsoft Services」租户里时，先用同一个账号开一个[免费 Azure 账户](https://azure.microsoft.com/free/)（要验证手机和信用卡，注册应用不收费），它会给你建一个自己的目录，再回来做这一步。
 2. 名称填 `Ludonimbus`；「支持的帐户类型」选**仅个人 Microsoft 帐户**（Personal Microsoft accounts only）；重定向 URI 留空。注册。
 3. 在应用的「身份验证」里打开**允许公共客户端流**（Allow public client flows）并保存：设备码登录要它，不需要客户端密码。
 4. 「概述」里的**应用程序(客户端) ID** 就是要的值：在 GitHub 仓库的 Settings → Secrets and variables → Actions → **Variables** 里新建 `LUDONIMBUS_MSA_CLIENT_ID`（它不是密码，放 Secrets 也行）。本地构建写进 `secrets.local.env`。
@@ -249,6 +249,16 @@ cargo test --manifest-path services/report-relay/Cargo.toml
    docker compose up -d --build
    curl https://report.<你的域名>/health    # {"ok":true}
    ```
+
+   VPS 上已经有 nginx 占着 80 和 443 时（本项目的 VPS 就是这样，文件在 `/opt/ludonimbus-report-relay`），不用 compose 里的 Caddy：
+
+   ```bash
+   docker build -t ludonimbus-report-relay:1 services/report-relay
+   docker run -d --name ludonimbus-report-relay --restart unless-stopped --env-file .env \
+     -p 127.0.0.1:8790:8080 -v ludonimbus-relay-data:/data ludonimbus-report-relay:1
+   ```
+
+   nginx 加一个 `report.<你的域名>` 站点，反向代理到 `127.0.0.1:8790` 并带上 `X-Forwarded-For`（`TRUST_PROXY` 默认就按它限流），再 `certbot --nginx -d report.<你的域名> --redirect` 申请证书（certbot 的定时任务自动续期）。改了 `.env` 以后 `docker restart ludonimbus-report-relay`。
 
 5. **构建变量**：GitHub 仓库 Settings → Secrets and variables → Actions → **Variables** 里新建 `LUDONIMBUS_REPORT_URL` = `https://report.<你的域名>/report`。之后的开发版、候选版和正式版都能「发给开发者」。
 6. **试一次**：用新的开发版在「设置 → 关于 → 反馈问题」里发一份：应用里显示「已经发给开发者」，仓库里多一个带 `report` 标签的 issue。
