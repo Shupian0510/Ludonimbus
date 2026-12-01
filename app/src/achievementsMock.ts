@@ -185,6 +185,11 @@ export async function mockAchievements(cmd: string, args: Record<string, unknown
       ];
       return delay(g, 500);
     }
+    case "ra_suggest": {
+      // Melee is on the RetroAchievements list: suggested for the Dolphin version.
+      const guess: RaGame = { id: "5678", title: "Super Smash Bros. Melee", console: "GameCube", icon: null, lastPlayed: ago(60 * 24 * 3), achieved: 12, total: 50 };
+      return delay(args.key === "dolphin-gale01" ? guess : null, 400);
+    }
     case "achievement_toast_next": {
       // ?toast in the browser preview shows one sample popup.
       if ((window as any).__lnToastShown) return delay(null);

@@ -467,6 +467,38 @@ pub async fn ra_recent_games() -> CmdResult<Vec<retro::RaGame>> {
     blocking(|| retro::recently_played(&ach::settings())).await
 }
 
+/// Every game the user played on RetroAchievements, read at most every ten
+/// minutes (one request per page; RA asks clients not to poll).
+fn ra_played(st: &ach::Settings) -> Result<Vec<retro::RaGame>> {
+    static CACHE: Mutex<Option<(Instant, Vec<retro::RaGame>)>> = Mutex::new(None);
+    if let Some((at, list)) = CACHE.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        if at.elapsed() < Duration::from_secs(10 * 60) {
+            return Ok(list.clone());
+        }
+    }
+    let list = retro::played(st)?;
+    *CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), list.clone()));
+    Ok(list)
+}
+
+/// The RetroAchievements game a PSP, GameCube or Wii game in the library
+/// most likely is, among the games the user played there; none when RA isn't
+/// connected or nothing matches.
+#[tauri::command]
+pub async fn ra_suggest(key: String) -> CmdResult<Option<retro::RaGame>> {
+    blocking(move || {
+        let cfg = config::load()?;
+        let g = cfg.require_game(&key)?;
+        let consoles = retro::consoles_of(g);
+        let st = ach::settings();
+        if consoles.is_empty() || (st.ra_user.is_none() && st.ra_ulid.is_none()) {
+            return Ok(None);
+        }
+        Ok(retro::best_match(&ra_played(&st)?, &g.name, &consoles).cloned())
+    })
+    .await
+}
+
 /// "Test popup": a made-up unlock through the same path as real ones,
 /// optionally after a delay (time to switch back to a game).
 #[tauri::command]

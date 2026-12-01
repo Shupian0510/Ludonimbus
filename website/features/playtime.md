@@ -6,7 +6,7 @@ Ludonimbus 记录每台电脑玩每个游戏的时间，同步到云盘后把所
 
 - **从 Steam 启动**（开了 [Steam 自动同步](../steam/auto-sync.md)）：记从游戏启动到退出的时间，启动前和退出后同步存档的时间不算。
 - **不经过 Steam、直接打开游戏**：Ludonimbus 在托盘里时也会记，从发现游戏在运行到它退出。
-- **平台和模拟器自己记的时间**：Steam、Ryujinx、Cemu 和 Eden 等 yuzu 系模拟器自己记的时间（包括用 Ludonimbus 之前玩的）也算进去，同一段时间只算一次。
+- **平台和模拟器自己记的时间**：Steam、Ryujinx（Ryubing）、Cemu、Eden 等 yuzu 系模拟器、PPSSPP（1.17 起）和 Dolphin（2503 起）自己记的时间（包括用 Ludonimbus 之前玩的）也算进去，同一段时间只算一次。
 - 不到 10 秒的启动（比如启动失败）不算。
 
 ## 在哪里看

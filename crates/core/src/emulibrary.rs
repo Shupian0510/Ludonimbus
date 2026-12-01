@@ -127,6 +127,22 @@ pub fn reconcile(cfg: &AppConfig) -> Vec<EmulatorEntry> {
     list
 }
 
+/// The emulator's name as its program says: Ryujinx's successor Ryubing
+/// (versions 1.2 and later of the same program) shows as Ryubing.
+pub fn display_name(a: &Adapter, exe: &Path) -> String {
+    if a.key == "ryujinx" && crate::gamebackup::version::exe_version(exe).is_some_and(|v| is_ryubing(&v)) {
+        return "Ryubing".to_string();
+    }
+    a.name.clone()
+}
+
+/// Ryujinx stopped at 1.1; Ryubing went on from 1.2.
+fn is_ryubing(version: &str) -> bool {
+    let mut nums = version.split(|c: char| !c.is_ascii_digit()).filter(|s| !s.is_empty()).map(|s| s.parse::<u32>().unwrap_or(0));
+    let (major, minor) = (nums.next().unwrap_or(0), nums.next().unwrap_or(0));
+    (major, minor) >= (1, 2)
+}
+
 /// Where an emulator keeps its saves on this device: its rule's root (the
 /// data folder), or its own folder for rules without one.
 pub fn data_dir(a: &Adapter, install: &Path) -> Option<PathBuf> {
@@ -396,7 +412,7 @@ pub fn probe(path: &Path, cfg: &AppConfig, outside: &Outside) -> Result<Probe> {
     let data = data_dir(a, &install);
     Ok(Probe {
         adapter: a.key.clone(),
-        name: a.name.clone(),
+        name: display_name(a, &exe),
         platform: a.platform_label(),
         portable: data.as_ref().is_some_and(|d| d.starts_with(&install)),
         data,
@@ -557,7 +573,7 @@ pub fn views(cfg: &AppConfig) -> Vec<EmulatorView> {
             let members: Vec<&GameEntry> = cfg.games.iter().filter(|g| belongs(&e, g)).collect();
             let data = data_dir(a, &e.install);
             Some(EmulatorView {
-                name: a.name.clone(),
+                name: display_name(a, &e.exe),
                 platform: a.platform_label(),
                 exe_exists: e.exe.is_file(),
                 portable: data.as_ref().is_some_and(|d| d.starts_with(&e.install)),
@@ -583,6 +599,14 @@ mod tests {
         assert_eq!(clean_name("Super_Mario_Sunshine"), "Super Mario Sunshine");
         assert_eq!(clean_name("[UPD][v1.4.0][0100770008DD8800][v262144]"), "");
         assert_eq!(clean_name("Game (unbalanced"), "Game");
+    }
+
+    #[test]
+    fn ryubing_by_its_version() {
+        assert!(is_ryubing("1.4.0.0"));
+        assert!(is_ryubing("1.2.78+a2b8127"));
+        assert!(!is_ryubing("1.1.1403.0"));
+        assert!(!is_ryubing(""));
     }
 
     #[test]

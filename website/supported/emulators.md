@@ -24,7 +24,7 @@ Ludonimbus 内置了 19 个模拟器的存档规则，便携版和安装版都�
 | [Dolphin](#dolphin) | GameCube / Wii | 按游戏 |
 | [Cemu](#cemu) | Wii U | 按游戏 |
 | [Azahar、Citra、Lime3DS](#azahar) | 3DS | 按游戏 |
-| [Ryujinx](#ryujinx) | Switch | 按游戏 |
+| [Ryujinx / Ryubing](#ryujinx) | Switch | 按游戏 |
 | [Eden、Citron、Sudachi、Suyu、yuzu](#yuzu) | Switch | 按游戏 |
 | [RPCS3](#rpcs3) | PS3 | 按游戏 |
 | [shadPS4](#shadps4) | PS4 | 按游戏 |
@@ -57,9 +57,10 @@ Ludonimbus 内置了 19 个模拟器的存档规则，便携版和安装版都�
 - **存档在哪**：`user\`（便携版），或 `%APPDATA%\Azahar`（`Citra`、`Lime3DS`），下面的 `sdmc\Nintendo 3DS\…\title\<标题 ID>\data`
 - **注意**：按游戏同步只包含游戏自己的存档；扩展数据（extdata）是几个游戏可能共用的，只在整个模拟器同步时包含。
 
-## Ryujinx {#ryujinx}
+## Ryujinx / Ryubing {#ryujinx}
 
 - **平台**：Switch　**方式**：按游戏
+- **Ryubing**：Ryujinx 的后续版本用同一套规则，1.2 及以后的版本在 Ludonimbus 里显示为 Ryubing；Linux 上也认 Flatpak 版（`io.github.ryubing.Ryujinx`）。
 - **存档在哪**：`portable\`（便携版）或 `%APPDATA%\Ryujinx`，下面的 `bis\user\save\<编号>`
 - **注意**：
   - 存档编号是每台电脑按创建顺序分配的，Ludonimbus 在每台电脑上查当前用户档案（Ryujinx 里最后打开的那个）的这个游戏的存档。

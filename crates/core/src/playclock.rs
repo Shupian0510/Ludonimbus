@@ -19,6 +19,12 @@
 //!   (little-endian). Eden keeps one `playtime.bin` for every profile; yuzu
 //!   kept a file per profile, added up here since they all played on this
 //!   device.
+//! - **PPSSPP** (1.17 and later): `[PlayTime]` in `PSP/SYSTEM/ppsspp.ini` on
+//!   its memory stick, `<game id> = <seconds>,<last played, Unix time>`.
+//! - **Dolphin** (2503 and later): `TimePlayed.ini` beside `Dolphin.ini`,
+//!   `[TimePlayed]`, `<game id> = <milliseconds>`; a Wii save's folder names
+//!   the disc's first four characters only, so the entry starting with them
+//!   is taken.
 //!
 //! Which count stands for an install, and how counts of several devices are
 //! put together, is [`crate::playtime`]'s business.
@@ -93,6 +99,8 @@ pub fn read(cfg: &AppConfig, game: &GameEntry, cache: &mut Cache) -> Vec<Reading
         let r = match a.key.as_str() {
             "ryujinx" => ryujinx(game, &roots),
             "cemu" => cemu(game, &roots),
+            "ppsspp" => ppsspp(game, &roots),
+            "dolphin" => dolphin(game, &roots),
             _ if a.game_id.as_deref() == Some("switch") => yuzu(game, a, &roots),
             _ => None,
         };
@@ -256,6 +264,93 @@ fn yuzu_play_records(bytes: &[u8], title: u64) -> Option<u64> {
 }
 
 // ---------------------------------------------------------------------------
+// PPSSPP and Dolphin
+
+/// `key = value` lines of one `[section]` of an INI file (a BOM before the
+/// first line is fine).
+fn ini_section<'a>(text: &'a str, section: &str) -> Vec<(&'a str, &'a str)> {
+    let mut inside = false;
+    let mut out = Vec::new();
+    for line in text.trim_start_matches('\u{feff}').lines().map(str::trim) {
+        if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            inside = name.eq_ignore_ascii_case(section);
+        } else if let Some((k, v)) = line.split_once('=').filter(|_| inside) {
+            out.push((k.trim(), v.trim()));
+        }
+    }
+    out
+}
+
+/// The game id a PPSSPP game's save patterns name (`…/PSP/SAVEDATA/<id>*/**`).
+fn psp_game_id(saves: &[String]) -> Option<String> {
+    saves.iter().find_map(|s| {
+        let rest = s.split("/SAVEDATA/").nth(1)?;
+        let id: String = rest.chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
+        (id.len() >= 9).then(|| id[..9].to_uppercase())
+    })
+}
+
+/// Seconds and the last time played of `id` in `ppsspp.ini`'s `[PlayTime]`.
+fn ppsspp_play_time(ini: &str, id: &str) -> Option<(u64, Option<DateTime<Utc>>)> {
+    let (_, v) = ini_section(ini, "PlayTime").into_iter().find(|(k, _)| k.eq_ignore_ascii_case(id))?;
+    let mut parts = v.split(',').map(str::trim);
+    let secs = parts.next()?.parse().ok()?;
+    let last = parts.next().and_then(|t| t.parse::<i64>().ok()).and_then(unix);
+    Some((secs, last))
+}
+
+fn ppsspp(game: &GameEntry, roots: &BTreeMap<String, PathBuf>) -> Option<Reading> {
+    let id = psp_game_id(&game.saves)?;
+    let ini = std::fs::read_to_string(roots.get("emu")?.join("PSP").join("SYSTEM").join("ppsspp.ini")).ok()?;
+    let (secs, last_played) = ppsspp_play_time(&ini, &id)?;
+    Some(Reading { source: "ppsspp".into(), account: String::new(), title: id, secs, last_played, only: None })
+}
+
+/// What a Dolphin game's save patterns tell of its disc id: a GameCube
+/// save's whole id (`<maker>-<id4>-*.gci` → `GALE01`), a Wii save's first
+/// four characters (`title/0001000?/<id4 in hex>/…`).
+fn dolphin_game_id(saves: &[String]) -> Option<String> {
+    for s in saves {
+        if let Some(file) = s.split("/Card ?/").nth(1) {
+            let mut parts = file.split('-');
+            if let (Some(maker), Some(id4)) = (parts.next(), parts.next()) {
+                if maker.len() == 2 && id4.len() == 4 {
+                    return Some(format!("{id4}{maker}").to_uppercase());
+                }
+            }
+        }
+        if let Some(rest) = s.split("/Wii/title/").nth(1) {
+            let hex = rest.split('/').nth(1)?;
+            let bytes: Vec<u8> = (0..hex.len()).step_by(2).filter_map(|i| hex.get(i..i + 2).and_then(|h| u8::from_str_radix(h, 16).ok())).collect();
+            if bytes.len() == 4 && bytes.iter().all(|b| b.is_ascii_alphanumeric()) {
+                return Some(String::from_utf8_lossy(&bytes).to_uppercase());
+            }
+        }
+    }
+    None
+}
+
+/// Seconds of `id` in Dolphin's `TimePlayed.ini` (milliseconds there): the
+/// entry with that id, or, for a four-character id, the first starting with it.
+fn dolphin_play_time(ini: &str, id: &str) -> Option<(String, u64)> {
+    let entries = ini_section(ini, "TimePlayed");
+    let hit = entries
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case(id))
+        .or_else(|| (id.len() == 4).then(|| entries.iter().find(|(k, _)| k.get(..4).is_some_and(|p| p.eq_ignore_ascii_case(id)))).flatten())?;
+    let ms: u64 = hit.1.parse().ok()?;
+    Some((hit.0.to_uppercase(), ms / 1000))
+}
+
+fn dolphin(game: &GameEntry, roots: &BTreeMap<String, PathBuf>) -> Option<Reading> {
+    let id = dolphin_game_id(&game.saves)?;
+    let dir = crate::emugames::dolphin_config_dir(roots.get("emu")?)?;
+    let ini = std::fs::read_to_string(dir.join("TimePlayed.ini")).ok()?;
+    let (title, secs) = dolphin_play_time(&ini, &id)?;
+    Some(Reading { source: "dolphin".into(), account: String::new(), title, secs, last_played: None, only: None })
+}
+
+// ---------------------------------------------------------------------------
 // Cemu
 
 fn cemu(game: &GameEntry, roots: &BTreeMap<String, PathBuf>) -> Option<Reading> {
@@ -343,6 +438,49 @@ fn cemu_play_stats(bytes: &[u8], title: u64) -> Option<(u64, Option<DateTime<Utc
 mod tests {
     use super::*;
     use crate::config::{SteamLink, StoreLink};
+
+    #[test]
+    fn ppsspp_counts_seconds_and_the_last_time_played() {
+        // As PPSSPP 1.19 writes it, with a BOM before the first section.
+        let ini = "\u{feff}[General]\nFirstRun = False\n[PlayTime]\nULUS10509 = 423,1796076883\nUCUS98751 = 60\n[Log]\n";
+        let (secs, last) = ppsspp_play_time(ini, "ULUS10509").unwrap();
+        assert_eq!(secs, 423);
+        assert_eq!(last.unwrap().timestamp(), 1796076883);
+        assert_eq!(ppsspp_play_time(ini, "ucus98751"), Some((60, None)));
+        assert!(ppsspp_play_time(ini, "NPJH50000").is_none());
+        assert_eq!(psp_game_id(&["{emu}/PSP/SAVEDATA/ULUS10509*/**".to_string()]).as_deref(), Some("ULUS10509"));
+    }
+
+    #[test]
+    fn dolphin_counts_milliseconds_by_disc_id() {
+        let ini = "[TimePlayed]\nGALE01 = 7200000\nRMGE01 = 90500\n";
+        let gc = vec!["{emu}/GC/*/Card ?/01-GALE-*.gci".to_string()];
+        let wii = vec!["{emu}/Wii/title/0001000?/524d4745/data/**".to_string()];
+        assert_eq!(dolphin_game_id(&gc).as_deref(), Some("GALE01"));
+        assert_eq!(dolphin_game_id(&wii).as_deref(), Some("RMGE"));
+        assert_eq!(dolphin_play_time(ini, "GALE01"), Some(("GALE01".into(), 7200)));
+        assert_eq!(dolphin_play_time(ini, "RMGE"), Some(("RMGE01".into(), 90)), "a Wii save names four characters");
+        assert!(dolphin_play_time(ini, "GZLE01").is_none());
+    }
+
+    #[test]
+    fn ppsspp_and_dolphin_through_their_folders() {
+        let tmp = tempfile::tempdir().unwrap();
+        let memstick = tmp.path().join("PPSSPP").join("memstick");
+        std::fs::create_dir_all(memstick.join("PSP/SYSTEM")).unwrap();
+        std::fs::write(memstick.join("PSP/SYSTEM/ppsspp.ini"), "[PlayTime]\nULUS10509 = 3600,1796076883\n").unwrap();
+        let g = GameEntry { adapter: Some("ppsspp".into()), saves: vec!["{emu}/PSP/SAVEDATA/ULUS10509*/**".into()], ..Default::default() };
+        let r = ppsspp(&g, &BTreeMap::from([("emu".to_string(), memstick)])).unwrap();
+        assert_eq!((r.source.as_str(), r.title.as_str(), r.secs), ("ppsspp", "ULUS10509", 3600));
+
+        let user = tmp.path().join("Dolphin").join("User");
+        std::fs::create_dir_all(user.join("Config")).unwrap();
+        std::fs::write(user.join("Config/Dolphin.ini"), "[General]\n").unwrap();
+        std::fs::write(user.join("Config/TimePlayed.ini"), "[TimePlayed]\nGALE01 = 7200000\n").unwrap();
+        let g = GameEntry { adapter: Some("dolphin".into()), saves: vec!["{emu}/GC/*/Card ?/01-GALE-*.gci".into()], ..Default::default() };
+        let r = dolphin(&g, &BTreeMap::from([("emu".to_string(), user)])).unwrap();
+        assert_eq!((r.source.as_str(), r.title.as_str(), r.secs), ("dolphin", "GALE01", 7200));
+    }
 
     #[test]
     fn time_spans() {

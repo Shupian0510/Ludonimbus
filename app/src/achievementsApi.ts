@@ -45,4 +45,6 @@ export const achievementsApi = {
   raConnect: (user: string, key: string) => invoke<RaProfile>("ra_connect", { user, key }),
   raDisconnect: () => invoke<void>("ra_disconnect"),
   raRecentGames: () => invoke<RaGame[]>("ra_recent_games"),
+  /** The RetroAchievements game a PSP, GameCube or Wii game most likely is (null when RA is off or nothing matches). */
+  raSuggest: (key: string) => invoke<RaGame | null>("ra_suggest", { key }),
 };

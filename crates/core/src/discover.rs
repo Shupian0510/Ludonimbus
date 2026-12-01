@@ -305,7 +305,7 @@ pub fn emulators_here(cfg: &AppConfig) -> Vec<EmulatorHere> {
         }
         out.push(EmulatorHere {
             key: a.key.clone(),
-            name: a.name.clone(),
+            name: exe.map(|e| crate::emulibrary::display_name(a, e)).unwrap_or_else(|| a.name.clone()),
             platform: a.platform.clone(),
             exe: exe.map(|e| e.to_string_lossy().into_owned()),
             games,
