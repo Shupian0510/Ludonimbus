@@ -58,6 +58,8 @@ export function blockerText(b: MigrationBlocker): string {
       return m.pick(b.count);
     case "noRule":
       return m.noRule(b.from, b.to);
+    case "unconvertible":
+      return m.unconvertible(b.reason);
     case "nothing":
       return m.nothing;
   }
@@ -597,6 +599,12 @@ export function MigrateDialog({
           <Icon name="warn" size={14} />
           {m.xbox}
           <Hint text={s.xboxSteps} />
+        </p>
+      )}
+      {plan.conversion && (
+        <p className={`caption${plan.conversion.dropped.length ? " warn" : ""}`}>
+          <Icon name={plan.conversion.dropped.length ? "warn" : "transfer"} size={14} />
+          {plan.conversion.dropped.length ? s.convertedDropped(plan.conversion.from, plan.conversion.to, plan.conversion.dropped.join("、")) : s.converted(plan.conversion.from, plan.conversion.to)}
         </p>
       )}
       {plan.tooNew && (

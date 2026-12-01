@@ -386,6 +386,8 @@ export const savelib = {
   matched: (n: number, total: number) => `${total} 个文件，其中 ${n} 个和目标里已有的文件同名`,
   noneMatched: "没有一个文件名和目标里的对得上，请确认目标文件夹是对的。",
   crossShort: "两个版本的存档格式不同，写入后游戏可能读不了",
+  converted: (from: string, to: string) => `存档会从「${from}」转换成「${to}」`,
+  convertedDropped: (from: string, to: string, parts: string) => `存档会从「${from}」转换成「${to}」；「${to}」放不下 ${parts}，这些留在原处`,
   crossPlatform: "这两个版本是不同平台的（存档格式不同），文件通常不能直接用，写入后游戏可能读不了。目标现在的存档会先保留，可以随时恢复。",
   tooNew: (source: string, target: string) =>
     `这份存档是游戏 ${source} 写的，比目标现在的存档（${target}）新。旧版本的游戏读不了新版本的存档：目标的游戏如果还没更新到 ${source}，先更新再发。`,
@@ -457,6 +459,7 @@ export const migration = {
     noSlots: (name: string) => `「${name}」还没有存档位：先开一次游戏、存一次档`,
     pick: (n: number) => `还有 ${n} 个文件要选存档位`,
     noRule: (from: string, to: string) => `${from}和${to}的存档格式不同，没有规则说明怎么转换`,
+    unconvertible: (reason: string) => `存档转换不了：${reason}`,
     nothing: "没有可以带过去的文件",
   },
   liveHint: "关掉后这里会自己更新",

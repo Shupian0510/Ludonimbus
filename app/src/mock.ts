@@ -865,6 +865,8 @@ function mockMigration(req: MigrationRequest): TransferPlan {
     cloudTarget: false,
     steamCloud: false,
     newSlots: [],
+    conversion: null,
+    unconvertible: null,
   };
   const place = (from: string, size: number, slot: string | null, by: TransferItem["by"], cls: string | null, choices: string[]) => {
     const picked = picks.get(from);

@@ -51,6 +51,13 @@ pub struct Rule {
     pub newer_only: bool,
     /// What has been tried for real, by pair of platforms (`pc-switch`).
     pub checked: BTreeMap<String, String>,
+    /// Save scope → the format its saves are in ([`crate::convert`]); empty
+    /// when every platform keeps the same files.
+    pub formats: BTreeMap<String, String>,
+    /// Save scope → the name of its save, for formats that are one file.
+    pub file_names: BTreeMap<String, String>,
+    /// The canonical form the formats decode to and encode from.
+    pub canon: Option<String>,
 }
 
 impl Rule {
@@ -96,6 +103,9 @@ struct LineFile {
     version: Option<VersionFile>,
     #[serde(default)]
     checked: BTreeMap<String, String>,
+    /// The canonical form of the platforms' formats (with `format`).
+    #[serde(default)]
+    canon: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -103,6 +113,12 @@ struct LineFile {
 struct PlatformFile {
     /// The ending of the saves' folder's path, or [`NXSAVE`].
     saves: String,
+    /// The format its saves are in ([`crate::convert`]); all platforms or none.
+    #[serde(default)]
+    format: Option<String>,
+    /// The save's name, for a format that is one file.
+    #[serde(default)]
+    file: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -133,6 +149,23 @@ pub fn parse(name: &str, text: &str) -> anyhow::Result<Rule> {
         anyhow::bail!("{name}: the line's id is \"main\"");
     }
     let newer_only = line.version.as_ref().is_some_and(|v| v.newer_only);
+    let formats: BTreeMap<String, String> = line.platforms.iter().filter_map(|(s, p)| Some((s.clone(), p.format.clone()?))).collect();
+    let file_names: BTreeMap<String, String> = line.platforms.iter().filter_map(|(s, p)| Some((s.clone(), p.file.clone()?))).collect();
+    if !formats.is_empty() {
+        if formats.len() != line.platforms.len() {
+            anyhow::bail!("{name}: a format for every platform, or for none");
+        }
+        let canon = line.canon.as_deref().ok_or_else(|| anyhow::anyhow!("{name}: platforms with formats need the line's canon"))?;
+        for (scope, f) in &formats {
+            let c = crate::convert::codec(f).ok_or_else(|| anyhow::anyhow!("{name}: platforms.{scope}.format \"{f}\" is no format Ludonimbus knows"))?;
+            if c.canon() != canon {
+                anyhow::bail!("{name}: platforms.{scope}.format \"{f}\" decodes to \"{}\", not the canon \"{canon}\"", c.canon());
+            }
+            if c.one_file() && !file_names.contains_key(scope) {
+                anyhow::bail!("{name}: platforms.{scope}: format \"{f}\" is one file, named by \"file\"");
+            }
+        }
+    }
     Ok(Rule {
         id: file.id,
         name: file.name,
@@ -143,7 +176,19 @@ pub fn parse(name: &str, text: &str) -> anyhow::Result<Rule> {
         version: line.version.map(|v| VersionRule { file: v.file, xml: v.xml }),
         newer_only,
         checked: line.checked,
+        formats,
+        file_names,
+        canon: line.canon,
     })
+}
+
+/// The formats a save goes through between two platforms of a rule:
+/// `(from, to)` when they differ, or when the save is one file named
+/// differently there; `None` when the files move as they are.
+pub fn conversion(rule: &Rule, from: &str, to: &str) -> Option<(String, String)> {
+    let (a, b) = (rule.formats.get(from)?, rule.formats.get(to)?);
+    let renamed = crate::convert::codec(b).is_some_and(|c| c.one_file()) && rule.file_names.get(from) != rule.file_names.get(to);
+    (a != b || renamed).then(|| (a.clone(), b.clone()))
 }
 
 pub fn rules() -> &'static [Rule] {
@@ -195,10 +240,16 @@ pub fn check_file(path: &Path) -> anyhow::Result<Check> {
             Some(("nx", t)) => t.len() == 16 && t.chars().all(|c| c.is_ascii_hexdigit()),
             Some(("ludusavi", t)) => !t.trim().is_empty(),
             Some(("name", t)) => !t.is_empty() && discover::match_key(t) == t,
+            // A recompilation or port: one program, one game.
+            Some(("adapter", k)) => crate::adapters::find(k).is_some_and(|a| !a.is_emulator()),
+            // An N64 game by the code in its cartridge header (NZSE…).
+            Some(("n64", c)) => c.len() == 4 && c.chars().all(|ch| ch.is_ascii_alphanumeric()),
             _ => false,
         };
         if !ok {
-            p.push(format!("ids: \"{id}\" is none of nx:<16 hex digits>, ludusavi:<title>, name:<lowercase letters and digits>"));
+            p.push(format!(
+                "ids: \"{id}\" is none of nx:<16 hex digits>, ludusavi:<title>, name:<lowercase letters and digits>, adapter:<a recompilation's key>, n64:<4-letter game code>"
+            ));
         }
     }
     if rule.folders.len() < 2 {
@@ -283,7 +334,21 @@ fn check_samples(rule: &Rule, dir: &Path, out: &mut Check) {
             out.problems.push(format!("sample {scope}: no game version could be read from the saves"));
         }
         out.notes.push(format!("{scope}: {} save file(s){}", saves.len(), version.map(|v| format!(", game version {v}")).unwrap_or_default()));
-        seen.push((scope.clone(), saves.into_iter().map(|(rel, _)| rel.to_lowercase()).collect()));
+        // With formats, what must be the same is the decoded save.
+        let same: Vec<String> = match rule.formats.get(scope).and_then(|f| crate::convert::codec(f)) {
+            Some(c) => {
+                let files: crate::convert::Files = saves.iter().filter_map(|(rel, p)| Some((rel.clone(), std::fs::read(p).ok()?))).collect();
+                match c.decode(&files) {
+                    Ok(canon) => canon.iter().map(|(part, data)| format!("{part}:{}", blake3::hash(data).to_hex())).collect(),
+                    Err(e) => {
+                        out.problems.push(format!("sample {scope}: not a save in format {}: {e:#}", c.id()));
+                        continue;
+                    }
+                }
+            }
+            None => saves.into_iter().map(|(rel, _)| rel.to_lowercase()).collect(),
+        };
+        seen.push((scope.clone(), same));
     }
     if seen.len() < 2 {
         out.problems.push(format!("samples: a save folder for at least two platforms, as {}/<platform>/", dir.display()));
@@ -557,6 +622,30 @@ pub fn files_version(ids: &[String], scope: &str, files: &[(String, Vec<u8>)], r
 mod tests {
     use super::*;
     use std::io::Write;
+
+    const FORMATS: &str = r#"id: demo
+name: Demo
+ids: [name:demo]
+lines:
+  - id: main
+    canon: bytes
+    platforms:
+      pc: { saves: Demo/Saves, format: bytes, file: SAVE.BIN }
+      switch: { saves: "{nxsave}", format: bytes, file: save.dat }
+"#;
+
+    #[test]
+    fn formats_say_how_saves_convert() {
+        let r = parse("demo.yaml", FORMATS).unwrap();
+        assert_eq!(r.canon.as_deref(), Some("bytes"));
+        assert_eq!(conversion(&r, "pc", "switch"), Some(("bytes".into(), "bytes".into())), "one file under another name");
+        assert_eq!(conversion(stardew(), "pc", "switch"), None, "the same files");
+        // A format for some platforms only, an unknown one, no canon, no file name.
+        assert!(parse("x", &FORMATS.replace(", format: bytes, file: save.dat", "")).is_err());
+        assert!(parse("x", &FORMATS.replace("format: bytes, file: SAVE.BIN", "format: nope, file: SAVE.BIN")).is_err());
+        assert!(parse("x", &FORMATS.replace("    canon: bytes\n", "")).is_err());
+        assert!(parse("x", &FORMATS.replace(", file: save.dat", "")).is_err());
+    }
 
     fn stardew() -> &'static Rule {
         by_id("stardew-valley").expect("the Stardew Valley rule")

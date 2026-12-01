@@ -70,6 +70,7 @@ export type * from "./MatchBy";
 export type * from "./MigrateProgress";
 export type * from "./MigrateReport";
 export type * from "./MigrationBlocker";
+export type * from "./MigrationConversion";
 export type * from "./MigrationFailure";
 export type * from "./MigrationKeep";
 export type * from "./MigrationLeft";

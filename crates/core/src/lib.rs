@@ -41,6 +41,7 @@ pub mod catchup;
 pub mod cloud;
 pub mod cloudtrash;
 pub mod config;
+pub mod convert;
 pub mod credstore;
 pub mod crosssaves;
 pub mod decky;

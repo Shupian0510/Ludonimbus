@@ -375,6 +375,8 @@ export const savelib: typeof Zh.savelib = {
   matched: (n, total) => `${total} ${plural(total, "file", "files")}, ${n} with the same name as a file the target has`,
   noneMatched: "No file name matches a file in the target. Check that the target folder is right.",
   crossShort: "The two versions keep saves in different formats; the game may not read them",
+  converted: (from: string, to: string) => `The saves are converted from "${from}" to "${to}"`,
+  convertedDropped: (from: string, to: string, parts: string) => `The saves are converted from "${from}" to "${to}"; "${to}" has no place for ${parts}, which stay behind`,
   crossPlatform: "These versions are for different platforms (different save formats): the files usually can't be used as they are, and the game may not read them. The target's current saves are kept first, so you can restore them any time.",
   tooNew: (source, target) =>
     `These saves were written by game version ${source}, newer than the target's current saves (${target}). An older game can't load saves of a newer version: if the target's game isn't on ${source} yet, update it first.`,
@@ -448,6 +450,7 @@ export const migration: typeof Zh.migration = {
     noSlots: (name) => `${The(name)} has no save slots yet: start it once and save`,
     pick: (n) => `${n} ${plural(n, "file still needs", "files still need")} a slot`,
     noRule: (from, to) => `${The(from)} and ${the(to)} keep their saves in different formats, and no rule says how to convert them`,
+    unconvertible: (reason) => `The saves can't be converted: ${reason}`,
     nothing: "There are no files to bring over",
   },
   liveHint: "This updates by itself once it's closed",
