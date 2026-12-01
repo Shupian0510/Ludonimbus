@@ -25,7 +25,7 @@ A full-screen game library for the controller alone, on handhelds and on PCs con
 | D-pad / left stick | Move |
 | A | Open, choose |
 | B | Back |
-| LB / RB | The sections at the top: game library, achievements & screenshots, add games, settings |
+| LB / RB | The sections at the top: game library, save conversion, achievements & screenshots, add games, settings |
 | X | Game library: filter & sort (all, favorites, collections, platforms; played last, name, play time); game page: options |
 | Y | Game library: search (with the big screen's own keyboard); game page: sync |
 | Start | Menu: the sections, switch to the desktop view |
@@ -47,9 +47,10 @@ The guide can be skipped at any point (Y skips a step, B on the first page skips
 
 - **Game library**: the highlighted game is shown large at the top, its art behind; a row of the games played last follows.
 - **Game page**: Play, Sync, achievements & screenshots and game settings on the left, the details on the right (last sync, play time, saves here, achievements, devices, online auto-sync, Steam). X opens the options: favorite, add to a collection, a named backup, Add to Steam or Steam auto-sync, online auto-sync, misdetected, stop managing. Game settings finds the game's location automatically or picks its program with the file browser.
+- **Save conversion**: the same games as the desktop's [save conversion](../sync/convert.md); pick which version's saves go into which, see how the files match before they're written, and undo a recent conversion.
 - **Achievements & shots**: LT / RT switch between achievement progress and screenshots; A opens the game or shows a screenshot large. Each game's own achievements and screenshots are on its page.
 - **Add games**: games found on this device that aren't in the library; A ticks, Y adds them together. "Add an emulator…" takes the emulator's folder (a portable one too) and lists all its games; "Scan a folder…" finds the games in a folder (an SD card, a games folder). Folders are picked with the big screen's own file browser: A opens, X chooses the folder shown, LB goes up, Y shows hidden folders, and the top row has the home folder, the drives and SD cards.
-- **Settings**: connect or change the cloud, rename this device with the on-screen keyboard, pause auto-sync, add to Steam, the Decky plugin and the background service (Linux), check for updates, open the guide again, button style and sounds.
+- **Settings**: one list in groups, the highlighted setting explained large on the right. Connect or change the cloud, rename this device with the on-screen keyboard, pause auto-sync, your other devices, Xbox and Epic accounts, language, cloud update notifications, recently deleted, when to use the big screen, button style and sounds, add to Steam, the Decky plugin and the background service (Linux), Switch connections and pairing, check for updates, report a problem, open the guide again.
 - **A game's page**: achievement progress, which devices have it, the online auto-sync switch.
 - **Play**: on a game's page. Games added to Steam start through Steam; the others start through Ludonimbus's launcher, which syncs before and after.
 

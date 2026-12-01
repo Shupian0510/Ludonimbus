@@ -25,7 +25,7 @@ import { DeviceChip, When } from "./kit";
 import { Button, Empty, focusAnchor, Hint, Icon, Skeleton, Spinner, useUi } from "./ui";
 
 /** One version of a game on this page: in the library (here or only in the cloud), installed here and not added, or found here by the scan. */
-interface Version {
+export interface Version {
   id: string;
   /** The game's name: 「自选两个版本」 lists the versions of every game. */
   name: string;
@@ -40,7 +40,7 @@ interface Version {
   found?: Found;
 }
 
-interface Group {
+export interface Group {
   key: string;
   name: string;
   cover: string | null;
@@ -75,7 +75,7 @@ const asInstall = (v: Version): OtherInstall | null =>
   v.install ?? (v.found ? { id: `${FOUND}${v.found.id}`, name: v.name, store: "", storeName: v.label, logo: v.logo, same: false, family: null, group: v.id, format: v.format } : null);
 
 /** Where a version's saves are, in a word. */
-const whereOf = (v: Version, c: ReturnType<typeof useT>["convert"]) => (v.install || v.found ? c.notAdded : v.here ? c.here : c.inCloud);
+export const whereOf = (v: Version, c: ReturnType<typeof useT>["convert"]) => (v.install || v.found ? c.notAdded : v.here ? c.here : c.inCloud);
 
 /** One reads the other's saves: they have one format, or follow a rule both follow (`SaveFormat`). A game's Wii U and Switch versions, say, don't. */
 const shareFormat = (a: Version, b: Version) => !!a.format.scope && (a.format.scope === b.format.scope || (!!a.format.rule && a.format.rule === b.format.rule));
@@ -84,25 +84,55 @@ const shareFormat = (a: Version, b: Version) => !!a.format.scope && (a.format.sc
 const sameFiles = (a: Version, b: Version) => !!a.format.files && a.format.files === b.format.files;
 
 /** Converting one's saves into the other is a thing to do here: they read each other's saves, and aren't the same files. */
-const fits = (a: Version, b: Version) => a.id !== b.id && shareFormat(a, b) && !sameFiles(a, b);
+export const fits = (a: Version, b: Version) => a.id !== b.id && shareFormat(a, b) && !sameFiles(a, b);
 
 /** The versions that can give their saves to a version on this PC, or take another's: the others are no way to convert. */
 const convertible = (all: Version[]) => all.filter((v) => all.some((w) => fits(v, w) && (v.here || w.here)));
 
 /** Where saves go by default (one that takes `from`'s, when given): a version installed here and not added (most often Steam's), else one in the library on this PC. */
-function defaultTarget(g: Group, from?: Version): Version | undefined {
+export function defaultTarget(g: Group, from?: Version): Version | undefined {
   const ok = g.versions.filter((v) => v.here && (!from || fits(from, v)));
   const outside = ok.filter((v) => v.install);
   return outside.find((v) => v.install?.store === "steam") ?? outside[0] ?? ok.find((v) => v.member?.game?.store) ?? ok[0];
 }
 
 /** Where they come from by default: of the versions whose saves the target takes, the one played last (the cloud's count by their time there). */
-function defaultSource(g: Group, target: Version | undefined): Version | undefined {
+export function defaultSource(g: Group, target: Version | undefined): Version | undefined {
   const played = (v: Version) => {
     const at = v.member ? (v.member.game ?? v.member.cloud)?.lastPlayed?.at : null;
     return at ? Date.parse(at) : 0;
   };
   return g.versions.filter((v) => !target || fits(v, target)).sort((a, b) => played(b) - played(a))[0];
+}
+
+/**
+ * The games whose saves can go from one version to another: each card's
+ * versions (and the installs here outside the library of the same game),
+ * then games not in the library at all with two installs that share an id.
+ * The big screen's 存档转换 lists the same.
+ */
+export function convertGroups(overview: Overview, installs: OtherInstall[]): Group[] {
+  const out: Group[] = [];
+  for (const card of cardsOf(overview)) {
+    const fam = card.main.family;
+    const outside = installs.filter((i) => i.family === fam);
+    // Saves only in the cloud from a kind of install this PC has (Steam's,
+    // Cemu's…) are that version's own: they come back with 「导入」 or
+    // 「从云端恢复」, nothing to convert.
+    const kindsHere = new Set([...outside.map((i) => i.format.kind), ...card.members.map((m) => m.game?.format.kind)].filter((k): k is string => !!k));
+    const members = card.members.filter((m) => m.game || !m.cloud?.format.kind || !kindsHere.has(m.cloud.format.kind));
+    const versions = convertible([...members.map(memberVersion), ...outside.map(installVersion)]);
+    if (versions.length >= 2) out.push({ key: `f:${fam}`, name: card.name, cover: (card.main.game ?? card.main.cloud)?.art.cover ?? null, versions });
+  }
+  // Versions of a game that isn't in the library at all: installs that share an id.
+  const loose = new Map<string, OtherInstall[]>();
+  for (const i of installs.filter((x) => !x.family)) loose.set(i.group, [...(loose.get(i.group) ?? []), i]);
+  for (const [group, list] of loose) {
+    const versions = convertible(list.map(installVersion));
+    if (versions.length >= 2) out.push({ key: `g:${group}`, name: list[0].name, cover: null, versions });
+  }
+  const lang = currentLang();
+  return out.sort((a, b) => a.name.localeCompare(b.name, lang));
 }
 
 /** A version as a choice: its logo or name, where its saves are. */
@@ -271,30 +301,7 @@ export function Convert({ overview, onChanged }: { overview: Overview; onChanged
     return () => void (live = false);
   }, [freeOpen]);
 
-  const groups = useMemo(() => {
-    if (!installs) return null;
-    const out: Group[] = [];
-    for (const card of cardsOf(overview)) {
-      const fam = card.main.family;
-      const outside = installs.filter((i) => i.family === fam);
-      // Saves only in the cloud from a kind of install this PC has (Steam's,
-      // Cemu's…) are that version's own: they come back with 「导入」 or
-      // 「从云端恢复」, nothing to convert.
-      const kindsHere = new Set([...outside.map((i) => i.format.kind), ...card.members.map((m) => m.game?.format.kind)].filter((k): k is string => !!k));
-      const members = card.members.filter((m) => m.game || !m.cloud?.format.kind || !kindsHere.has(m.cloud.format.kind));
-      const versions = convertible([...members.map(memberVersion), ...outside.map(installVersion)]);
-      if (versions.length >= 2) out.push({ key: `f:${fam}`, name: card.name, cover: (card.main.game ?? card.main.cloud)?.art.cover ?? null, versions });
-    }
-    // Versions of a game that isn't in the library at all: installs that share an id.
-    const loose = new Map<string, OtherInstall[]>();
-    for (const i of installs.filter((x) => !x.family)) loose.set(i.group, [...(loose.get(i.group) ?? []), i]);
-    for (const [group, list] of loose) {
-      const versions = convertible(list.map(installVersion));
-      if (versions.length >= 2) out.push({ key: `g:${group}`, name: list[0].name, cover: null, versions });
-    }
-    const lang = currentLang();
-    return out.sort((a, b) => a.name.localeCompare(b.name, lang));
-  }, [installs, overview]);
+  const groups = useMemo(() => (installs ? convertGroups(overview, installs) : null), [installs, overview]);
 
   // Every version there is, of any game, for 「自选两个版本」: the library's,
   // the installs outside it, and what else the scan finds whose saves are

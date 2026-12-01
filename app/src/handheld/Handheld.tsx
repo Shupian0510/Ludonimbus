@@ -12,10 +12,9 @@
 // (Browse.tsx). The save finder stays in the desktop view.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { achievementsApi } from "../achievementsApi";
-import { api, errorText, GameDevices, HandheldInfo, HandheldMode, inTauri, Overview, PlatformMark as Mark, SaveSource, SaveSources, seenOf, Settings as SettingsData, SnapshotList, SnapshotSummary, StatusReport, TransferPlan } from "../api";
+import { api, errorText, GameDevices, inTauri, Overview, PlatformMark as Mark, SaveSource, SaveSources, seenOf, Settings as SettingsData, SnapshotList, SnapshotSummary, StatusReport, TransferPlan } from "../api";
 import { quickScan } from "../cloudImport";
 import { cardsOf, type Card } from "../components/Library";
-import { blockerText } from "../components/Migrate";
 import { matchOf, takeable } from "../components/Onboarding";
 import { familyOf, variantLabel } from "../components/SaveLibrary";
 import { arrange, syncedOf } from "../components/Saves";
@@ -28,9 +27,9 @@ import { currentLang, msg, useT } from "../i18n";
 import { sceneIs } from "../scene";
 import { notBackedUp } from "../syncRule";
 import { useTauriEvent } from "../useTauriEvent";
-import { Accounts } from "./Accounts";
 import { AddGames } from "./AddGames";
 import { CloudSetup } from "./CloudSetup";
+import { ConvertPage, PlanNotes } from "./ConvertPage";
 import { Dialog } from "./Dialog";
 import { Backdrop, Bar, SECTIONS, type Section } from "./Frame";
 import { cardOf, useGameActions, versionName } from "./gameActions";
@@ -40,8 +39,9 @@ import { GameSettings } from "./GameSettings";
 import { Guide } from "./Guide";
 import { Keyboard } from "./Keyboard";
 import { Media } from "./Media";
-import { type Button, chooseLayout, chosenLayout, focusFirst, Glyph, Hints, type Layout, NavRoot, useButtons, useLayout, useSounds } from "./nav";
+import { type Button, focusFirst, Glyph, Hints, NavRoot, useButtons, useHighlight } from "./nav";
 import { ReportBig } from "./Report";
+import { SettingsPage } from "./SettingsPage";
 import { Sheet, type SheetItem, useAsk } from "./Sheet";
 
 type Screen =
@@ -53,7 +53,7 @@ type Screen =
   | { name: "cloud" };
 
 const isSection = (s: Screen): s is { name: Section } => (SECTIONS as string[]).includes(s.name);
-const SECTION_ICON: Record<Section, string> = { library: "library", media: "trophy", add: "plus", settings: "settings" };
+const SECTION_ICON: Record<Section, string> = { library: "library", convert: "transfer", media: "trophy", add: "plus", settings: "settings" };
 
 export function Handheld({ onDesktop }: { onDesktop: () => void }) {
   return (
@@ -176,8 +176,9 @@ function Shell({ onDesktop }: { onDesktop: () => void }) {
         />
       )}
       {overview && screen.name === "settings" && (
-        <Settings overview={overview} onSection={step} onLibrary={() => go("library")} onDesktop={onDesktop} onChanged={reload} onCloud={() => setScreen({ name: "cloud" })} onGuide={() => setScreen({ name: "guide" })} />
+        <SettingsPage overview={overview} onSection={step} onLibrary={() => go("library")} onDesktop={onDesktop} onChanged={reload} onCloud={() => setScreen({ name: "cloud" })} onGuide={() => setScreen({ name: "guide" })} />
       )}
+      {overview && screen.name === "convert" && <ConvertPage overview={overview} onSection={step} onBack={() => go("library")} onChanged={reload} />}
       {overview && screen.name === "media" && <Media overview={overview} onOpen={open} onBack={() => go("library")} onSection={step} />}
       {overview && screen.name === "add" && (
         <AddGames
@@ -339,15 +340,7 @@ function Library({
   // 「最近玩的」: the games played here last, in one row under the hero (everything shown, no search).
   const dock = useMemo(() => (tab.id === "all" && !query ? all.filter((c) => c.here && c.played > 0).sort((a, b) => b.played - a.played).slice(0, 8) : []), [all, tab, query]);
   // The hero follows the highlight.
-  const [heroKey, setHeroKey] = useState<string | null>(null);
-  useEffect(() => {
-    const on = (e: FocusEvent) => {
-      const k = (e.target as HTMLElement | null)?.closest?.("[data-card]")?.getAttribute("data-card");
-      if (k) setHeroKey(k);
-    };
-    document.addEventListener("focusin", on);
-    return () => document.removeEventListener("focusin", on);
-  }, []);
+  const heroKey = useHighlight("data-card");
   const hero = all.find((c) => c.key === heroKey) ?? dock[0] ?? cards[0] ?? null;
   useEffect(() => {
     const id = requestAnimationFrame(focusFirst);
@@ -1325,21 +1318,7 @@ function Apply({
       </p>
       {error && <p className="hh-error">{error}</p>}
       {!plan && !error && <p className="muted">{h.planning}</p>}
-      {plan && (
-        <>
-          <p className="muted">{plan.same ? s.modeSame : plan.toXbox ? s.modeToXbox : plan.fromXbox ? s.modeFromXbox(plan.xboxRule) : s.modeFiles}</p>
-          {plan.toXbox && <p className="hh-warn">{s.xboxSteps}</p>}
-          {plan.blockers.map((b) => (
-            <p key={b.kind} className="hh-warn">
-              {blockerText(b)}
-            </p>
-          ))}
-          {!plan.needsFolder && <p className="muted">{s.matched(plan.matched, plan.items.length)}</p>}
-          {!plan.same && !plan.needsFolder && plan.matched === 0 && plan.items.length > 0 && <p className="hh-warn">{s.noneMatched}</p>}
-          {plan.left.length > 0 && <p className="hh-warn">{t.migration.leftToggle(plan.left.length)}</p>}
-          <p className="muted small">{s.safe}</p>
-        </>
-      )}
+      {plan && <PlanNotes plan={plan} />}
     </Dialog>
   );
 }
@@ -1366,265 +1345,5 @@ function CloudScreen({ onDone, onBack }: { onDone: () => Promise<void>; onBack: 
         await onDone();
       }}
     />
-  );
-}
-
-function Settings({
-  overview,
-  onSection,
-  onLibrary,
-  onDesktop,
-  onChanged,
-  onCloud,
-  onGuide,
-}: {
-  overview: Overview;
-  onSection: (d: number) => void;
-  onLibrary: () => void;
-  onDesktop: () => void;
-  onChanged: () => Promise<void>;
-  onCloud: () => void;
-  onGuide: () => void;
-}) {
-  const t = useT();
-  const h = t.handheld;
-  const ui = useUi();
-  const [info, setInfo] = useState<HandheldInfo | null>(null);
-  const [asking, setAsking] = useState(false);
-  const load = () => api.handheldInfo().then(setInfo, () => undefined);
-  useEffect(() => {
-    load();
-    const id = requestAnimationFrame(focusFirst);
-    return () => cancelAnimationFrame(id);
-  }, []);
-  useButtons({ b: onLibrary, lb: () => onSection(-1), rb: () => onSection(1) });
-  const [sounds, setSounds] = useSounds();
-  const [naming, setNaming] = useState(false);
-  const [version, setVersion] = useState<string | null>(null);
-  useEffect(() => {
-    api.settings().then((s) => setVersion(s.version), () => undefined);
-  }, []);
-  const rename = async (name: string) => {
-    setNaming(false);
-    if (!name.trim() || name.trim() === overview.deviceName) return;
-    try {
-      await api.renameDevice(overview.deviceId, name.trim());
-      ui.toast(msg().handheld.renamed, "ok");
-      await onChanged();
-    } catch (e) {
-      ui.toast(errorText(e), "bad");
-    }
-  };
-  const pause = async () => {
-    try {
-      const now = !overview.paused;
-      await api.setSyncPaused(now);
-      ui.toast(now ? msg().handheld.paused : msg().handheld.resumed, "ok");
-      await onChanged();
-    } catch (e) {
-      ui.toast(errorText(e), "bad");
-    }
-  };
-  const update = async () => {
-    try {
-      const u = await api.checkUpdate();
-      ui.toast(u.available ? `Ludonimbus ${u.version ?? ""}` : msg().settings.upToDate(u.current), u.available ? "info" : "ok");
-    } catch (e) {
-      ui.toast(errorText(e), "bad");
-    }
-  };
-  const shown = useLayout();
-  const [layoutChoice, setLayoutChoice] = useState<Layout | null>(chosenLayout());
-  const pickLayout = (l: Layout | null) => {
-    chooseLayout(l);
-    setLayoutChoice(l);
-  };
-
-  const setMode = async (m: HandheldMode) => {
-    await api.setHandheldMode(m);
-    load();
-  };
-
-  const addToSteam = async () => {
-    setAsking(false);
-    try {
-      const accounts = await api.steamAccounts();
-      if (!accounts.selected) {
-        ui.toast(msg().handheld.steamNone, "bad");
-        return;
-      }
-      await api.steamAddLudonimbus(accounts.selected, true);
-      ui.toast(msg().handheld.steamAdded);
-      load();
-    } catch (e) {
-      ui.toast(errorText(e), "bad");
-    }
-  };
-
-  // Linux: the Decky plugin (a terminal asks for the password) and the background service.
-  const deckyInstall = async () => {
-    try {
-      const lingering = await api.deckyInstall();
-      ui.toast(lingering === false ? msg().handheld.serviceLinger : msg().handheld.deckyTerminal);
-      load();
-    } catch (e) {
-      ui.toast(errorText(e), "bad");
-    }
-  };
-  const deckySave = async () => {
-    try {
-      const p = await api.deckySaveZip();
-      ui.toast(info?.decky?.droiddeck ? msg().handheld.deckySavedDroid(p) : msg().handheld.deckySaved(p));
-    } catch (e) {
-      ui.toast(errorText(e), "bad");
-    }
-  };
-  const serviceOn = async () => {
-    try {
-      const lingering = await api.serviceInstall();
-      ui.toast(lingering ? msg().handheld.serviceStarted : msg().handheld.serviceLinger);
-      load();
-    } catch (e) {
-      ui.toast(errorText(e), "bad");
-    }
-  };
-
-  return (
-    <>
-      <main className="hh-main hh-settings">
-        <section>
-          <h2>{h.cloud}</h2>
-          <p>{overview.cloud.kind === "none" ? h.noCloud : overview.cloud.label}</p>
-          <div className="hh-list">
-            <button
-              data-nav
-              data-autofocus={overview.cloud.kind === "none" || undefined}
-              className={`hh-list-row${overview.cloud.kind === "none" ? " primary" : ""}`}
-              onClick={onCloud}
-            >
-              <Icon name="cloud" size={20} /> {overview.cloud.kind === "none" ? h.connectCloud : h.changeCloud}
-            </button>
-            <button data-nav className="hh-list-row" onClick={() => setNaming(true)}>
-              {h.device(overview.deviceName)} · {h.rename}
-            </button>
-            <button data-nav className={`hh-list-row${overview.paused ? " on" : ""}`} onClick={pause}>
-              {overview.paused ? "● " : "○ "}
-              {h.pause}
-            </button>
-          </div>
-        </section>
-        <section>
-          <h2>{t.settings.sections.accounts}</h2>
-          <Accounts onChanged={() => void onChanged()} />
-        </section>
-        <section>
-          <h2>{h.promptsTitle}</h2>
-          <p className="muted">{h.promptsText}</p>
-          <div className="hh-list">
-            {(["auto", "on", "off"] as HandheldMode[]).map((m, i) => (
-              <button key={m} data-nav data-autofocus={i === 0 || undefined} className={`hh-list-row${info?.mode === m ? " on" : ""}`} onClick={() => setMode(m)}>
-                {info?.mode === m ? "● " : "○ "}
-                {h.modes[m]}
-              </button>
-            ))}
-          </div>
-        </section>
-        <section>
-          <h2>{h.layout}</h2>
-          <div className="hh-list">
-            {([null, "xbox", "playstation", "nintendo", "deck"] as Array<Layout | null>).map((l) => (
-              <button key={l ?? "auto"} data-nav className={`hh-list-row${layoutChoice === l ? " on" : ""}`} onClick={() => pickLayout(l)}>
-                {layoutChoice === l ? "● " : "○ "}
-                {h.layouts[l ?? "auto"]}
-                {l === null && <span className="muted"> · {h.layouts[shown]}</span>}
-              </button>
-            ))}
-          </div>
-          <button data-nav className={`hh-list-row${sounds ? " on" : ""}`} onClick={() => setSounds(!sounds)}>
-            {sounds ? "● " : "○ "}
-            {h.sounds}
-          </button>
-        </section>
-        <section>
-          <h2>{h.steamTitle}</h2>
-          <p className="muted">{info?.inSteam ? h.steamIn : h.steamNot}</p>
-          {!info?.inSteam && (
-            <button data-nav onClick={() => setAsking(true)}>
-              {h.steamAdd}
-            </button>
-          )}
-        </section>
-        {info?.decky && (
-          <section>
-            <h2>{h.deckyTitle}</h2>
-            <p className="muted">{h.guide.deckyWhy}</p>
-            <div className="hh-row">
-              {info.decky.installed != null ? (
-                <Badge tone={info.decky.installed === info.decky.bundled ? "ok" : "warn"}>{info.decky.installed === info.decky.bundled ? h.deckyIn : h.deckyOld}</Badge>
-              ) : (
-                <Badge tone="muted">{info.decky.loader || info.decky.droiddeck ? h.deckyNot : h.deckyNoLoader}</Badge>
-              )}
-              {info.decky.terminal && info.decky.installed !== info.decky.bundled && (
-                <button data-nav onClick={() => void deckyInstall()}>
-                  <Icon name="download" size={20} /> {info.decky.installed == null ? h.deckyInstall : h.deckyUpdate}
-                </button>
-              )}
-              <button data-nav onClick={() => void deckySave()}>
-                {h.deckySave}
-              </button>
-            </div>
-          </section>
-        )}
-        {info?.service.systemd && (
-          <section>
-            <h2>{h.serviceTitle}</h2>
-            <p className="muted">{h.serviceHint}</p>
-            <div className="hh-row">
-              {info.service.running ? (
-                <Badge tone="ok">{h.serviceRunning}</Badge>
-              ) : (
-                <button data-nav onClick={() => void serviceOn()}>
-                  {info.service.installed ? h.serviceStart : h.serviceOn}
-                </button>
-              )}
-            </div>
-          </section>
-        )}
-        <section>
-          <h2>{h.about}</h2>
-          {version && <p className="muted">Ludonimbus {version}</p>}
-          <div className="hh-row">
-            <button data-nav onClick={update}>
-              {h.checkUpdate}
-            </button>
-            <button data-nav onClick={onGuide}>
-              {h.guide.again}
-            </button>
-          </div>
-        </section>
-        <section className="hh-row">
-          <button data-nav onClick={onDesktop}>
-            {h.toDesktop}
-          </button>
-          <button data-nav onClick={() => api.quitHandheld().then(onDesktop)}>
-            {h.quit}
-          </button>
-        </section>
-      </main>
-      <Hints items={[["a", h.select], ["b", h.back]]} />
-      {naming && <Keyboard title={h.deviceName} value={overview.deviceName} onChange={() => undefined} onDone={(v) => void rename(v)} onCancel={() => setNaming(false)} />}
-      {asking && (
-        <Dialog
-          title={h.steamAdd}
-          onClose={() => setAsking(false)}
-          buttons={[
-            { b: "a", label: h.steamAdd, onPress: addToSteam },
-            { b: "b", label: h.cancel, onPress: () => setAsking(false) },
-          ]}
-        >
-          <p>{h.steamAddConfirm}</p>
-        </Dialog>
-      )}
-    </>
   );
 }

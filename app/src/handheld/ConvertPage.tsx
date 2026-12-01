@@ -1,0 +1,336 @@
+// Big screen: 存档转换 (the desktop's Convert.tsx, the same games and the
+// same rules about which versions fit): a game's saves from one version into
+// another, most often another store's or the Switch's into the Steam version,
+// without adding either to the library. A on a game opens it: 「从」 and 「到」
+// are rows of its versions (picking in one turns the other round when it has
+// to), then 转换… shows where the files go and writes them. What the target
+// had is kept first; the conversions into games outside the library can be
+// taken back at the bottom.
+import { useEffect, useMemo, useState } from "react";
+import { api, errorText, type KeptConversion, type MigrationRequest, type OtherInstall, type Overview, type SnapshotSummary, type TransferPlan } from "../api";
+import { convertGroups, defaultSource, defaultTarget, fits, type Group, type Version, whereOf } from "../components/Convert";
+import { blockerText } from "../components/Migrate";
+import { When } from "../components/kit";
+import { Icon, Spinner, useUi } from "../components/ui";
+import { outcomeText } from "../format";
+import { msg, useT } from "../i18n";
+import { Browse } from "./Browse";
+import { Dialog } from "./Dialog";
+import { Keyboard } from "./Keyboard";
+import { focusFirst, Hints, useButtons } from "./nav";
+import { useAsk } from "./Sheet";
+
+export function ConvertPage({ overview, onSection, onBack, onChanged }: { overview: Overview; onSection: (d: number) => void; onBack: () => void; onChanged: () => Promise<void> }) {
+  const t = useT();
+  const c = t.convert;
+  const h = t.handheld;
+  const ui = useUi();
+  const { ask, dialog } = useAsk();
+  const [installs, setInstalls] = useState<OtherInstall[] | null>(null);
+  const [kept, setKept] = useState<KeptConversion[]>([]);
+  const undoable = kept.filter((k) => !k.undone);
+  const [query, setQuery] = useState("");
+  const [typing, setTyping] = useState(false);
+  const [open, setOpen] = useState<string | null>(null);
+  const [fromId, setFromId] = useState<string | null>(null);
+  const [toId, setToId] = useState<string | null>(null);
+  // The newest save in the cloud of each version only there (what is read from it).
+  const [latest, setLatest] = useState<Record<string, SnapshotSummary | null>>({});
+  const [running, setRunning] = useState<{ request: MigrationRequest; from: Version; to: Version } | null>(null);
+
+  const load = () => {
+    api.otherInstalls(null).then(setInstalls, () => setInstalls([]));
+    api.keptConversions().then(setKept, () => setKept([]));
+  };
+  useEffect(load, [overview.games.length]);
+  const groups = useMemo(() => (installs ? convertGroups(overview, installs) : null), [installs, overview]);
+  const q = query.trim().toLowerCase();
+  const shown = (groups ?? []).filter((g) => !q || g.name.toLowerCase().includes(q));
+  const group = shown.find((g) => g.key === open) ?? null;
+  const from = group?.versions.find((v) => v.id === fromId);
+  const to = group?.versions.find((v) => v.id === toId);
+  useEffect(() => {
+    const id = requestAnimationFrame(focusFirst);
+    return () => cancelAnimationFrame(id);
+  }, [open, groups === null]);
+  useButtons(
+    group ? { b: () => setOpen(null) } : { b: () => (query ? setQuery("") : onBack()), y: () => setTyping(true), lb: () => onSection(-1), rb: () => onSection(1) },
+  );
+
+  /** A version only in the cloud: its newest save read, to take from. */
+  const need = (v: Version) => {
+    const key = v.member?.key;
+    if (!key || v.member?.game || key in latest) return;
+    api.snapshots(key).then(
+      (l) => setLatest((o) => ({ ...o, [key]: l.snapshots.find((s) => s.id === l.headId && !s.incomplete) ?? l.snapshots.find((s) => !s.incomplete) ?? null })),
+      () => setLatest((o) => ({ ...o, [key]: null })),
+    );
+  };
+  const fromSnap = (v: Version | undefined) => (v?.member && !v.member.game ? latest[v.member.key] : undefined);
+  const readable = (v: Version) => v.here || !!fromSnap(v);
+
+  /** A game: its default way (another version's saves into the one here, Steam's first). */
+  const openGroup = (g: Group) => {
+    const target = defaultTarget(g);
+    setOpen(g.key);
+    setToId(target?.id ?? null);
+    setFromId(defaultSource(g, target)?.id ?? null);
+    g.versions.forEach(need);
+  };
+  // Picking in one row the version the other has turns the way round; one that doesn't fit gives way to one that does.
+  const pickFrom = (g: Group, v: Version) => {
+    let target = v.id === toId ? g.versions.find((x) => x.id === fromId && x.here) : to;
+    if (!target || !fits(v, target)) target = defaultTarget(g, v);
+    setFromId(v.id);
+    setToId(target?.id ?? null);
+  };
+  const pickTo = (g: Group, v: Version) => {
+    let source = v.id === fromId ? to : from;
+    if (!source || !fits(source, v)) source = defaultSource(g, v);
+    setToId(v.id);
+    setFromId(source?.id ?? null);
+  };
+
+  const begin = () => {
+    if (!from || !to) return;
+    const snap = fromSnap(from);
+    const source = from.install ? { key: "", snapshot: null, install: from.install.id } : { key: from.member!.key, snapshot: snap?.id ?? null };
+    const request: MigrationRequest = to.install ? { from: source, target: "", targetInstall: to.install.id, base: null, picks: [] } : { from: source, target: to.member!.key, base: null, picks: [] };
+    setRunning({ request, from, to });
+  };
+
+  const undo = async (k: KeptConversion) => {
+    if (!(await ask({ title: c.undoTitle(k.name), text: c.undoText, confirm: c.undo }))) return;
+    try {
+      await api.undoConversion(k.id);
+      ui.toast(msg().convert.undoDone(k.name), "ok");
+      load();
+      await onChanged();
+    } catch (e) {
+      ui.toast(errorText(e), "bad");
+    }
+  };
+
+  if (group) {
+    const targets = group.versions.filter((v) => v.here);
+    const ready = !!from && !!to && readable(from);
+    return (
+      <>
+        <main className="hh-main">
+          <h2 className="hh-sub-title">{group.name}</h2>
+          <section>
+            <h3>{c.from}</h3>
+            <div className="hh-row hh-cv-row">
+              {group.versions.map((v) => (
+                <VersionChip key={v.id} v={v} on={v.id === fromId} snap={fromSnap(v)} disabled={!v.here && fromSnap(v) === null} onPick={() => pickFrom(group, v)} />
+              ))}
+            </div>
+          </section>
+          <section>
+            <h3>{c.to}</h3>
+            <div className="hh-row hh-cv-row">
+              {targets.map((v) => (
+                <VersionChip key={v.id} v={v} on={v.id === toId} onPick={() => pickTo(group, v)} />
+              ))}
+            </div>
+          </section>
+          <p className="hh-caption">
+            <Icon name="shield" size={20} />
+            {c.keepNote}
+          </p>
+          <div className="hh-acts">
+            <button data-nav data-autofocus className="primary" disabled={!ready} onClick={begin}>
+              <Icon name="transfer" size={22} /> {c.go}
+            </button>
+          </div>
+        </main>
+        <Hints
+          items={[
+            ["a", h.select],
+            ["b", h.back],
+          ]}
+        />
+        {running && (
+          <ConvertRun
+            {...running}
+            onClose={() => setRunning(null)}
+            onDone={async () => {
+              setRunning(null);
+              setOpen(null);
+              load();
+              await onChanged();
+            }}
+          />
+        )}
+        {dialog}
+      </>
+    );
+  }
+
+  return (
+    <>
+      <main className="hh-main">
+        <h2 className="hh-sub-title">
+          {c.title}
+          {groups && <span className="chip-count">{groups.length}</span>}
+          {query && <span className="muted"> · {h.searching(query)}</span>}
+        </h2>
+        <p className="muted">{c.hint}</p>
+        {!groups && <Spinner />}
+        {groups && groups.length === 0 && (
+          <section>
+            <h3>{c.emptyTitle}</h3>
+            <p className="muted">{c.emptyText}</p>
+          </section>
+        )}
+        <div className="hh-list">
+          {shown.map((g, i) => (
+            <button key={g.key} data-nav data-autofocus={i === 0 || undefined} className="hh-list-row hh-cv-game" onClick={() => openGroup(g)}>
+              {g.cover ? <img src={g.cover} alt="" /> : <span className="hh-cv-nocover" />}
+              <span className="hh-grow">
+                <b>{g.name}</b>
+                <small className="muted">{g.versions.map((v) => v.label).join(" · ")}</small>
+              </span>
+              <span className="muted">{c.versions(g.versions.length)}</span>
+            </button>
+          ))}
+          {groups && groups.length > 0 && shown.length === 0 && <p className="muted">{c.noMatch}</p>}
+        </div>
+        {undoable.length > 0 && (
+          <section>
+            <h3>{c.recent}</h3>
+            <p className="muted">{c.recentHint}</p>
+            <div className="hh-list">
+              {undoable.map((k) => (
+                <button key={k.id} data-nav className="hh-list-row" onClick={() => void undo(k)}>
+                  <Icon name="restore" size={22} />
+                  <span className="hh-grow">
+                    <b>{k.name}</b> <span className="muted">{c.keptFrom(k.from)}</span>
+                  </span>
+                  <span className="muted">
+                    <When at={k.at} /> · {c.undo}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+      </main>
+      <Hints
+        items={[
+          ["a", h.open],
+          ["y", h.search],
+          ["b", query ? h.clearSearch : h.back],
+        ]}
+      />
+      {typing && (
+        <Keyboard
+          title={c.search}
+          value={query}
+          onChange={setQuery}
+          onDone={(v) => {
+            setQuery(v);
+            setTyping(false);
+          }}
+          onCancel={() => setTyping(false)}
+        />
+      )}
+      {dialog}
+    </>
+  );
+}
+
+/** A version as a choice: its logo, which it is, where its saves are (and when the cloud's newest is from). */
+function VersionChip({ v, on, onPick, snap, disabled }: { v: Version; on: boolean; onPick: () => void; snap?: SnapshotSummary | null; disabled?: boolean }) {
+  const c = useT().convert;
+  return (
+    <button data-nav className={`hh-chip hh-cv-chip${on ? " on" : ""}`} role="radio" aria-checked={on} disabled={disabled} onClick={onPick}>
+      {v.logo ? <img className="src-logo" src={v.logo} alt="" width={22} height={22} /> : <Icon name="gamepad" size={20} />}
+      <b>{v.label}</b>
+      <small className="muted">
+        {whereOf(v, c)}
+        {snap && (
+          <>
+            {" · "}
+            <When at={snap.createdAt} />
+          </>
+        )}
+      </small>
+    </button>
+  );
+}
+
+/** What a migration plan says before it is written: how the files go, what stops it, what matched, that it can be undone. */
+export function PlanNotes({ plan, outside }: { plan: TransferPlan; /** The target isn't in the library: what it had is kept on this PC. */ outside?: boolean }) {
+  const t = useT();
+  const s = t.savelib;
+  return (
+    <>
+      <p className="muted">{plan.same ? s.modeSame : plan.toXbox ? s.modeToXbox : plan.fromXbox ? s.modeFromXbox(plan.xboxRule) : s.modeFiles}</p>
+      {plan.toXbox && <p className="hh-warn">{s.xboxSteps}</p>}
+      {plan.blockers.map((b) => (
+        <p key={b.kind} className="hh-warn">
+          {blockerText(b)}
+        </p>
+      ))}
+      {!plan.needsFolder && <p className="muted">{s.matched(plan.matched, plan.items.length)}</p>}
+      {!plan.same && !plan.needsFolder && plan.matched === 0 && plan.items.length > 0 && <p className="hh-warn">{s.noneMatched}</p>}
+      {plan.left.length > 0 && <p className="hh-warn">{t.migration.leftToggle(plan.left.length)}</p>}
+      <p className="muted small">{outside ? t.convert.keepNote : s.safe}</p>
+    </>
+  );
+}
+
+/** The plan from one version to the other, then the write; a target that needs its folder picked gets the file browser. */
+function ConvertRun({ request, from, to, onClose, onDone }: { request: MigrationRequest; from: Version; to: Version; onClose: () => void; onDone: () => Promise<void> }) {
+  const t = useT();
+  const h = t.handheld;
+  const ui = useUi();
+  const [base, setBase] = useState<string | null>(null);
+  const [plan, setPlan] = useState<TransferPlan | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [picking, setPicking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const req = { ...request, base };
+  useEffect(() => {
+    setPlan(null);
+    setError(null);
+    api.migrationPlan(req).then(setPlan, (e) => setError(errorText(e)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [base]);
+  const run = async () => {
+    setBusy(true);
+    try {
+      const r = await api.migrationRun(req);
+      if (r.failed || !r.outcome) return ui.toast(r.failed?.reason ?? msg().migration.blocker.nothing, "bad");
+      const o = r.outcome;
+      ui.toast(o.kind === "uploaded" || o.kind === "pulled" || o.kind === "queued" ? msg().handheld.applyDone(`${to.name} · ${to.label}`) : outcomeText(o, to.name), "ok");
+      await onDone();
+    } catch (e) {
+      ui.toast(errorText(e), "bad");
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (picking) return <Browse title={h.convertFolder} mode="folder" onCancel={() => setPicking(false)} onPick={(p) => (setPicking(false), setBase(p))} />;
+  const blocked = !plan || plan.blockers.length > 0 || (plan.needsFolder && !base);
+  return (
+    <Dialog
+      title={`${from.label} → ${to.label}`}
+      onClose={onClose}
+      buttons={[
+        { b: "a", label: plan ? h.applyConfirm(plan.items.length) : h.apply, onPress: () => void run(), disabled: blocked || busy },
+        ...(plan?.needsFolder ? [{ b: "x" as const, label: base ? h.convertFolderChange : h.convertFolder, onPress: () => setPicking(true) }] : []),
+        { b: "b", label: h.cancel, onPress: onClose },
+      ]}
+    >
+      <p>
+        <b>{to.name}</b>
+      </p>
+      {base && <p className="hh-path">{base}</p>}
+      {error && <p className="hh-error">{error}</p>}
+      {!plan && !error && <p className="muted">{h.planning}</p>}
+      {plan && <PlanNotes plan={plan} outside={!!to.install} />}
+    </Dialog>
+  );
+}
