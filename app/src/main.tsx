@@ -28,7 +28,19 @@ function Shell({ start }: { start: "desktop" | "handheld" }) {
   useHandheldZoom(view === "handheld");
   // Opened again from the Xbox full screen experience or Steam Big Picture.
   useTauriEvent("show-handheld", () => setView("handheld"));
-  if (view === "handheld") return <Handheld onDesktop={() => setView("desktop")} />;
+  // Every way into the big screen goes full screen (the sidebar's, a second
+  // start from a controller interface, a start in it): the way back to the
+  // desktop view leaves it, or the window stays full screen with no way to
+  // make it smaller.
+  if (view === "handheld")
+    return (
+      <Handheld
+        onDesktop={() => {
+          api.setFullscreen(false).catch(() => undefined);
+          setView("desktop");
+        }}
+      />
+    );
   return (
     <App
       onHandheld={() => {

@@ -10,7 +10,7 @@
 // them, as a system title bar would.
 import { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { inTauri } from "../api";
+import { api, inTauri } from "../api";
 import { useT } from "../i18n";
 
 const current = () => (inTauri ? getCurrentWindow() : null);
@@ -41,16 +41,29 @@ export function WindowControls({ closeOnly = false }: { closeOnly?: boolean }) {
   const t = useT();
   const w = t.windowChrome;
   const [max, setMax] = useState(false);
+  // Full screen (left from the big screen) shows as maximized, and the button takes it back to a window.
+  const [full, setFull] = useState(false);
   useEffect(() => {
     const win = current();
     if (!win || closeOnly) return;
-    const read = () => win.isMaximized().then(setMax, () => undefined);
+    const read = () =>
+      Promise.all([win.isMaximized(), win.isFullscreen()]).then(
+        ([m, f]) => {
+          setMax(m || f);
+          setFull(f);
+        },
+        () => undefined,
+      );
     read();
     const off = win.onResized(read);
     return () => {
       off.then((f) => f()).catch(() => undefined);
     };
   }, [closeOnly]);
+  const restore = () => {
+    if (full) api.setFullscreen(false).catch(() => undefined);
+    else void current()?.toggleMaximize();
+  };
   const button = (name: keyof typeof GLYPHS, label: string, onClick: () => void, extra = "") => (
     <button type="button" className={`wc-btn${extra}`} aria-label={label} title={label} onClick={onClick}>
       <Glyph name={name} />
@@ -59,7 +72,7 @@ export function WindowControls({ closeOnly = false }: { closeOnly?: boolean }) {
   return (
     <div className="window-controls">
       {!closeOnly && button("minimize", w.minimize, () => void current()?.minimize())}
-      {!closeOnly && button(max ? "restore" : "maximize", max ? w.restore : w.maximize, () => void current()?.toggleMaximize())}
+      {!closeOnly && button(max ? "restore" : "maximize", max ? w.restore : w.maximize, restore)}
       {button("close", w.close, () => void current()?.close(), " wc-close")}
     </div>
   );
