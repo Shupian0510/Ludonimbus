@@ -63,11 +63,13 @@ lines:
 ```
 
 - A format for every platform, or for none. A format that is one file needs `file`.
-- Formats Ludonimbus knows (`crates/core/src/convert/`): `bytes` (one file as it is, canon `bytes`); N64 cartridge memory comes with its own codecs.
+- Formats Ludonimbus knows (`crates/core/src/convert/`): `bytes` (one file as it is, canon `bytes`); canon `n64` (a cartridge's EEPROM, SRAM, FlashRAM and Paks): `n64-recomp` (N64Recomp's `<game id>.bin`), `n64-emulator` (Project64 / mupen64plus `<name>.eep/.sra/.fla/.mpk`, `file` is the name), `n64-retroarch` (RetroArch's `.srm`).
+- A platform's own `files` picks this game's saves in a folder other games share (an emulator's `Save`). Without `file`, the converted save takes the name of the target's own save file there (an N64Recomp game's `<game id>.bin`), so play it once first.
 - The samples (`rules/games/<id>/<platform>/`) must decode to the same thing on every platform.
 
 - 要么每个平台都写格式，要么都不写。一个文件的格式要写 `file`。
-- Ludonimbus 认得的格式（`crates/core/src/convert/`）：`bytes`（一个文件原样，canon 是 `bytes`）；N64 卡带存储有自己的编解码器。
+- Ludonimbus 认得的格式（`crates/core/src/convert/`）：`bytes`（一个文件原样，canon 是 `bytes`）；canon `n64`（卡带的 EEPROM、SRAM、FlashRAM 和记忆卡）：`n64-recomp`（N64Recomp 的 `<游戏 ID>.bin`）、`n64-emulator`（Project64 / mupen64plus 的 `<名字>.eep/.sra/.fla/.mpk`，`file` 写名字）、`n64-retroarch`（RetroArch 的 `.srm`）。
+- 平台自己的 `files` 用来在别的游戏共用的文件夹（模拟器的 `Save`）里挑出这个游戏的存档。没写 `file` 时，转换后的存档用目标那边已有的存档文件名（N64Recomp 游戏的 `<游戏 ID>.bin`），所以要先玩一次。
 - 样例存档（`rules/games/<id>/<平台>/`）在每个平台上解码出来要一样。
 
 ## Platforms / 平台

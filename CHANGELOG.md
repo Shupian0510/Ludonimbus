@@ -36,6 +36,7 @@ Ludonimbus 现在是你的个人云端游戏数据中心：存档、游戏时间
 - 修复：应用在托盘里时，「云端有更新」的系统通知现在会弹出来。以前只有窗口开着时才检查，几乎弹不出来；现在每台设备上传后会马上更新自己在云端的记录，其他设备在后台每隔几分钟（按云盘：本地文件夹 1 分钟，慢的网盘 10 分钟）看一次设备记录列表就知道哪个游戏有新进度，没动静时每轮只要一次请求。
 - 新增：坚果云单独一张卡，三步连上：点「打开」到坚果云的「安全选项」，在「第三方应用管理」里给 Ludonimbus 生成应用密码，填上账号和密码。用了登录密码时直接说要换成应用密码。坚果云限制请求次数，后台查新进度每 5 分钟最多一次。
 - 新增：百度网盘用百度账号登录就能连接（实验性）：和夸克网盘一样经开源工具 OpenList，用 OpenList 令牌服务的百度应用，不用自己申请应用；自己的百度应用改到「⋯ → 用自己的百度应用…」。OpenList 也有了 Linux（x64 / ARM64）版，Linux 和 Steam Deck 上也能连夸克和百度。
+- 新增：N64 重编译版和模拟器之间互转存档：先支持《塞尔达传说 魔吉拉的假面》（Zelda 64: Recompiled ↔ Project64），两边不同的字节顺序由 Ludonimbus 处理。新增 Project64（按 ROM 里的游戏名按游戏同步）。规则里可以写每个平台的存档格式，以后的转换（N64、Switch）都走这一套。
 
 「存档」页签
 
@@ -164,6 +165,7 @@ Saves and sync
 - Fixed: the "newer saves in the cloud" system notification now shows while the app sits in the tray. Before, the checks only ran with the window open, so it hardly ever came. Now each device updates its record in the cloud right after an upload, and the others look at the list of device records every few minutes in the background (by cloud: 1 minute for a local folder, 10 for the slow netdisks) to learn which games have news; while nothing changes, a round costs one request.
 - New: Jianguoyun (Nutstore) has a card of its own and connects in three steps: "Open" its Security Options, generate an app password for Ludonimbus under Third-party App Management, and enter the account and password. Entering the login password instead says to use an app password. Jianguoyun limits requests, so the background looks for new progress at most once every 5 minutes.
 - New: Baidu Netdisk connects with a Baidu account sign-in (experimental): through the open-source OpenList, as Quark does, with the Baidu app of OpenList's token service, so no app of your own is needed; your own Baidu app moved to "⋯ → Use your own Baidu app…". OpenList now comes for Linux (x64 / ARM64) too, so Quark and Baidu work on Linux and the Steam Deck.
+- New: saves convert between N64 recompilations and emulators: first The Legend of Zelda: Majora's Mask (Zelda 64: Recompiled ↔ Project64), with the two sides' different byte order taken care of. Project64 is supported (per game, by the game's name in the ROM). Rules can give each platform's save format, which later conversions (N64, Switch) build on.
 
 The Saves tab
 

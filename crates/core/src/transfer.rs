@@ -1105,7 +1105,10 @@ fn by_rule(
         Some((from_fmt, to_fmt)) => {
             let input: crate::convert::Files = saves.into_iter().map(|(rel, d)| (rel, d.clone())).collect();
             let name = |id: &str| crate::convert::codec(id).map_or(id.to_string(), |c| c.name().to_string());
-            match crate::convert::convert(&input, &from_fmt, &to_fmt, rule.file_names.get(&to).map(String::as_str)) {
+            // The rule's name for the target's save, else the one the target has.
+            let own = crosssaves::own_save_names(rule, &to, current, roots).into_iter().next();
+            let file = rule.file_names.get(&to).cloned().or(own);
+            match crate::convert::convert(&input, &from_fmt, &to_fmt, file.as_deref()) {
                 Ok(out) => {
                     plan.conversion = Some(Conversion { from: name(&from_fmt), to: name(&to_fmt), dropped: out.dropped });
                     out.files.into_iter().collect()

@@ -30,6 +30,7 @@ Ludonimbus 内置了 19 个模拟器的存档规则，便携版和安装版都�
 | [shadPS4](#shadps4) | PS4 | 按游戏 |
 | [PPSSPP](#ppsspp) | PSP | 按游戏 |
 | [Vita3K](#vita3k) | PS Vita | 按游戏 |
+| [Project64](#project64) | N64 | 按游戏 |
 | [PCSX2](#pcsx2) | PS2 | 整个模拟器 |
 | [DuckStation](#duckstation) | PS1 | 整个模拟器 |
 | [Xenia](#xenia) | Xbox 360 | 整个模拟器 |
@@ -96,6 +97,12 @@ Ludonimbus 内置了 19 个模拟器的存档规则，便携版和安装版都�
 
 - **平台**：PSP　**方式**：按游戏
 - **存档在哪**：`memstick\PSP\SAVEDATA\<游戏 ID>…`（便携版），或 `文档\PPSSPP\PSP\SAVEDATA`
+
+## Project64 {#project64}
+
+- **平台**：N64　**方式**：按游戏（按 ROM 里的游戏名认出是哪个游戏）
+- **存档在哪**：程序文件夹的 `Save\<游戏名>.eep / .sra / .fla / .mpk`
+- **和重编译版互转**：有规则的游戏（比如《魔吉拉的假面》和 Zelda 64: Recompiled）可以在「存档转换」或「跨平台」里把存档转过去，Ludonimbus 会处理两边不同的字节顺序。
 
 ## Vita3K {#vita3k}
 
