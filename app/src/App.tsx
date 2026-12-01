@@ -12,6 +12,7 @@ import { GameDetail } from "./components/GameDetail";
 import { Library, type LibraryFocus, LibrarySkeleton } from "./components/Library";
 import { SettingsPage, type SettingsSection } from "./components/Settings";
 import { DeviceChip, learnDeviceKinds } from "./components/kit";
+import { TitleBar } from "./components/TitleBar";
 import { Alert, Icon, Spinner, useUi } from "./components/ui";
 import { UpdateDialog } from "./components/Update";
 import { outcomeText } from "./format";
@@ -379,7 +380,7 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
     <div className={`app${sideMini ? " side-mini" : ""}`}>
       <ActivityBar />
       <aside className={`sidebar${sideMini ? " mini" : ""}`} aria-label="Primary navigation">
-        <div className="brand" title="Ludonimbus">
+        <div className="brand" title="Ludonimbus" data-tauri-drag-region>
           <img src="/app-icon-small.svg" alt="" width={28} height={28} />
           <div className="brand-text">
             <span className="brand-name">Ludonimbus</span>
@@ -473,6 +474,8 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
         </div>
       </aside>
 
+      <div className="main-col">
+      <TitleBar />
       <main className="main" ref={mainRef} onScroll={(e) => landing.current == null && (scrolls.current[pageId] = e.currentTarget.scrollTop)}>
         {loadError && (
           <Alert tone="bad" className="app-error">
@@ -574,6 +577,7 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
           />
         )}
       </main>
+      </div>
 
       {showUpdate && update && <UpdateDialog info={update} onClose={() => setShowUpdate(false)} />}
       {guide && overview && (
