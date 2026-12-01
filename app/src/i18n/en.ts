@@ -2,6 +2,13 @@
 import type * as Zh from "./zh-CN";
 import { plural } from "./plural";
 
+export const windowChrome: typeof Zh.windowChrome = {
+  minimize: "Minimize",
+  maximize: "Maximize",
+  restore: "Restore",
+  close: "Close",
+};
+
 export const common: typeof Zh.common = {
   ok: "OK",
   cancel: "Cancel",

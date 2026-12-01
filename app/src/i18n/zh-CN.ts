@@ -1,6 +1,14 @@
 // 简体中文：界面原文。其他语言文件要和这里的结构完全一致。
 // Simplified Chinese: the source text. Other languages mirror this structure.
 
+/** The window's own title bar (TitleBar.tsx). */
+export const windowChrome = {
+  minimize: "最小化",
+  maximize: "最大化",
+  restore: "向下还原",
+  close: "关闭",
+};
+
 export const common = {
   ok: "确定",
   cancel: "取消",
