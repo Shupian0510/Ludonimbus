@@ -272,6 +272,15 @@ fn note_titles(d: &Paired, titles: &[String]) -> Result<()> {
     })
 }
 
+/// Add titles a Switch backed up through its inbox to the ones it reported,
+/// so its outbox has them before it next reports over the network.
+pub(crate) fn add_titles(id: &str, more: &[String]) -> Result<()> {
+    let Some(d) = devices().into_iter().find(|d| d.id == id) else { return Ok(()) };
+    let mut all = d.titles.clone();
+    all.extend(more.iter().cloned());
+    note_titles(&d, &all)
+}
+
 fn google_key(id: &str) -> String {
     format!("nx-google-{id}")
 }
@@ -1479,6 +1488,10 @@ fn route(req: &Req, parts: &[&str], device: &Paired) -> Result<Resp> {
         // Protocol 4: how this Switch reaches the cloud itself while the PC
         // is away, if the owner let it.
         ("GET", ["cloud"]) => cloud_settings(&cfg, device),
+        // Protocol 4: back on the network, the Switch has backups in its
+        // inbox it hasn't seen taken in: take them in now and say what
+        // became of each (as `seen.json` does).
+        ("POST", ["inbox"]) => Ok(ok_json(json!({ "files": crate::consoles::take_now(&cfg, device)?.files }))),
         // The Switch reports its saves; each gets its status at once, from
         // what this PC knows. `fresh: false`: some of it is being checked
         // with the cloud, ask again in a moment.

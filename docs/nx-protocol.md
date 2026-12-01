@@ -221,10 +221,13 @@ consoles/nx-<Switch id>/outbox.json         电脑写：这台 Switch 每个游�
 consoles/outbox/<版本 id>.zip                电脑写：这些版本，Switch 直接写入用的 zip
 ```
 
-- **备份（A）**：zip 和局域网上传（`POST /nx/v1/games/{title}/snapshots`）的请求体一样，那次上传的参数放在 **zip 的注释**里：`{"title":"0100770008DD8000","query":"fork=1&user=<uid>&parent=<id>&name=<游戏名>"}`。一个请求。电脑下次运行时（开着时每 5 分钟、或在设置里点「现在收取」）**按那次上传原样收进**使用者的线（经电脑的待上传队列），结果记进 `seen.json`：`{"files":{"<文件名>":{"at","ok":true,"id":"<版本 id>"}}}` 或 `{"ok":false,"error":"…"}`（`5xx` 的不记，下次再试）。收进 3 天后电脑删掉收件箱里的文件。
-- **状态**：读一次 `outbox.json`：`{"updated","entries":[{"title","user","id","createdAt","device","size","zip"}]}`。比 Switch 记着的上次同步的版本新、又不是这台 Switch 做的：「有更新的进度：<设备>」。收件箱里还没收的自己的备份照常算「已备份」。
+- **备份（A）**：zip 和局域网上传（`POST /nx/v1/games/{title}/snapshots`）的请求体一样，那次上传的参数放在 **zip 的注释**里：`{"title":"0100770008DD8000","query":"fork=1&user=<uid>&parent=<id>&name=<游戏名>"}`。WebDAV 先传到临时名字再 `MOVE` 成 `<ULID>.zip`，S3 和 Google Drive 一次写好，电脑不会读到半个文件。电脑下次运行时（开着时每 5 分钟、或在设置里点「现在收取」）**按那次上传原样收进**使用者的线（经电脑的待上传队列），结果记进 `seen.json`：`{"files":{"<文件名>":{"at","ok":true,"id":"<版本 id>"}}}` 或 `{"ok":false,"error":"…"}`（`5xx` 的不记，下次再试）。收进 3 天后电脑删掉收件箱里的文件，`seen.json` 里的记录留 30 天。
+- **还不知道版本 id 的备份**：电脑收进之前 Switch 不知道一份备份会成为哪个版本，先记成 `inbox:<ULID>`，下一份备份的 `parent`（或取回后的 `from`）也可能写成这样。电脑按 ULID 从旧到新收，收的时候把 `parent`、`from` 里的 `inbox:<ULID>` 换成那份备份成了的版本；那份被拒了（或早已删掉），就去掉这个参数（`from` 连同 `fromLine`、`how`）；那份还在等（比如上次 `5xx`），这份也等。Switch 读 `seen.json` 时把自己记的 `inbox:<ULID>` 换成真正的版本 id；被拒的改回上次同步的版本、算作「这台 Switch 有改动」，并显示电脑给的原因。
+- **回到局域网**：Switch 还有没对上的 `inbox:<ULID>` 时先调 `POST /nx/v1/inbox`，电脑当场收这台 Switch 的收件箱，回答和 `seen.json` 一样：`{"files":{…}}`。直连关掉以后也能用，免得收件箱里的备份没人收。
+- **状态**：读一次 `outbox.json`：`{"updated","entries":[{"title","user","id","createdAt","device","deviceId","size","zip"}]}`。比 Switch 记着的上次同步的版本新、又不是这台 Switch 做的（Switch 做的版本 `deviceId` 是 `nx-<它的 id>`）：「有更新的进度：<设备>」。收件箱里还没收的自己的备份照常算「已备份」。
 - **取回（X）**：先照 A 把现在的存档放进收件箱（`backup=1`），再下载 `zip` 写入。直连时只能取每个使用者的线最新的一份；版本历史、电脑上模拟器和 PC 版的存档要连上电脑取。
-- 电脑在有直连的 Switch 时才做这些：Switch 经局域网或收件箱备份过以后、或者每 6 小时，重写每台 Switch 的 `outbox.json`；没有哪个发件箱再用、放了一天的 zip 删掉。
+- 电脑在有直连的 Switch 时才做这些：Switch 经局域网或收件箱备份过以后、或者每 6 小时，重写每台 Switch 的 `outbox.json`；没有哪个发件箱再用、放了一天的 zip 删掉。经收件箱备份的游戏也加进这台 Switch 的游戏列表（它的发件箱按这个列表导出），不用等它下次经局域网报告。
+- 同一时间只有一个进程收收件箱（应用的定时运行和后台服务里回答 `POST /nx/v1/inbox` 的那个），不会把同一份备份收两次。
 
 ## 没做的
 
