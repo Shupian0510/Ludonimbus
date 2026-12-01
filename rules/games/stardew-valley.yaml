@@ -1,4 +1,6 @@
-# Stardew Valley keeps the same save files on PC and on the Switch.
+# Stardew Valley keeps the same save files on PC and on the Switch, but the
+# Switch keeps each farm's save zlib-compressed: saves are converted on
+# their way to the other platform (never when they are uploaded).
 # How a game's rule is written: rules/README.md.
 id: stardew-valley
 name: Stardew Valley
@@ -13,13 +15,16 @@ lines:
     # One folder per farm (`Farm_123456789/`): the save, SaveGameInfo and
     # their `_old` copies. Other files (settings) stay on each platform.
     files: "*/*"
+    canon: stardew
     platforms:
-      pc: { saves: StardewValley/Saves }
-      switch: { saves: "{nxsave}" }
+      pc: { saves: StardewValley/Saves, format: stardew-pc }
+      switch: { saves: "{nxsave}", format: stardew-switch }
     version: { file: "*/SaveGameInfo", xml: gameVersion, newerOnly: true }
     checked:
       pc-switch: >-
-        untested. Format and transfer steps per stardewvalleywiki.com/Saves
-        (Switch to and from PC/Android with JKSV). Not yet tried with
-        Ludonimbus on a real Switch or in an emulator; the Switch sample
-        assumes the farm folders are laid out as on PC.
+        format checked on a real Switch (game 1.6.9, 2026-12-01): one folder
+        per farm as on PC, the farm's save zlib-compressed at the default
+        level, SaveGameInfo and startup_preferences plain XML, no `_old`
+        copies. HTOS (PS4) and the save readers stardew-checkup and
+        stardew-save-editor treat console saves the same way. Converting
+        both ways not yet tried in the game itself.

@@ -1,7 +1,10 @@
-//! A game whose saves are the same files on PC and on the Switch
-//! (`rules/games/stardew-valley.yaml`) shares one save line
-//! between its PC version and its Switch version (an emulator here), with
-//! the bindings the rule gives, asked once (docs/archive/plan-v2.md, section 6).
+//! A game whose saves are the same files on PC and on the Switch (its rule:
+//! [`RULE`], laid out like Stardew Valley's) shares one save line between
+//! its PC version and its Switch version (an emulator here), with the
+//! bindings the rule gives, asked once (docs/archive/plan-v2.md, section 6).
+//! Stardew Valley itself doesn't: its farms are compressed on the Switch, so
+//! its rule converts them on the way, and such a pair is never offered a
+//! line ([`stardew_valley_is_not_offered`]).
 //! Every device has its own data folder and save folders in a temporary
 //! folder; the cloud is in memory. One test, because the data directory is
 //! chosen through an environment variable.
@@ -23,12 +26,30 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-const TITLE: u64 = 0x0100_E650_02BB_8000;
+/// The game's rule: Stardew Valley's layout (a folder per farm, its version
+/// in `SaveGameInfo`), without its formats.
+const RULE: &str = r#"id: test-farm
+name: Test Farm
+names:
+  zh-CN: 测试农场
+ids:
+  - nx:0100000000ABC000
+  - name:testfarm
+lines:
+  - id: main
+    files: "*/*"
+    platforms:
+      pc: { saves: TestFarm/Saves }
+      switch: { saves: "{nxsave}" }
+    version: { file: "*/SaveGameInfo", xml: gameVersion, newerOnly: true }
+"#;
+
+const TITLE: u64 = 0x0100_0000_00AB_C000;
 /// The Switch game's save data, as its versions write it.
-const NX: &str = "nxsave-0100e65002bb8000";
-const NX_DEVICE: &str = "nxdevice-0100e65002bb8000";
+const NX: &str = "nxsave-0100000000abc000";
+const NX_DEVICE: &str = "nxdevice-0100000000abc000";
 /// The rule's folder on PC, as the PC versions here write it.
-const PC: &str = "data/StardewValley/Saves";
+const PC: &str = "data/TestFarm/Saves";
 /// The Eden profile's UUID bytes 01..10.
 const EDEN_USER: [u8; 16] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
 
@@ -125,20 +146,33 @@ fn eden(dir: &Path) -> PathBuf {
     exe
 }
 
-/// A device with Stardew Valley: its PC version (farms in
-/// `StardewValley/Saves`, settings beside them) or its Switch version in
-/// Eden.
+/// A game the devices have: the one [`RULE`] describes, or Stardew Valley.
+struct Game {
+    title: u64,
+    /// Its farms are in `<folder>/Saves` on PC.
+    folder: &'static str,
+    pc_name: &'static str,
+    switch_name: &'static str,
+}
+
+const FARM: Game = Game { title: TITLE, folder: "TestFarm", pc_name: "Test Farm", switch_name: "测试农场" };
+const STARDEW: Game = Game { title: 0x0100_E650_02BB_8000, folder: "StardewValley", pc_name: "Stardew Valley", switch_name: "星露谷物语" };
+
+/// A device with one of the games: its PC version (farms in
+/// `<folder>/Saves`, settings beside them) or its Switch version in Eden.
 struct Device {
     home: PathBuf,
     dir: PathBuf,
     key: String,
     store: Logged,
     switch: bool,
+    game: &'static Game,
 }
 
 impl Device {
-    fn new(root: &Path, store: &Logged, name: &str, key: &str, entry: impl FnOnce(&Path) -> GameEntry, switch: bool) -> Device {
-        let dev = Device { home: root.join(format!("home-{name}")), dir: root.join(format!("dev-{name}")), key: key.to_string(), store: store.clone(), switch };
+    fn new(root: &Path, store: &Logged, name: &str, key: &str, entry: impl FnOnce(&Path) -> GameEntry, switch: bool, game: &'static Game) -> Device {
+        let dev =
+            Device { home: root.join(format!("home-{name}")), dir: root.join(format!("dev-{name}")), key: key.to_string(), store: store.clone(), switch, game };
         fs::create_dir_all(&dev.home).unwrap();
         fs::create_dir_all(&dev.dir).unwrap();
         dev.activate();
@@ -155,8 +189,12 @@ impl Device {
     }
 
     /// The PC version, its saves found by the pattern `saves` below the
-    /// root `data` (`{data}/StardewValley/**` as a rule would have it).
+    /// root `data` (`{data}/TestFarm/**` as a rule would have it).
     fn pc_with(root: &Path, store: &Logged, name: &str, key: &str, saves: &str) -> Device {
+        Device::pc_of(&FARM, root, store, name, key, saves)
+    }
+
+    fn pc_of(game: &'static Game, root: &Path, store: &Logged, name: &str, key: &str, saves: &str) -> Device {
         let saves = saves.to_string();
         Device::new(
             root,
@@ -164,34 +202,40 @@ impl Device {
             name,
             key,
             |dir| GameEntry {
-                name: "Stardew Valley".into(),
+                name: game.pc_name.into(),
                 saves: vec![saves],
                 roots: BTreeMap::from([("data".to_string(), dir.join("Roaming").to_string_lossy().into_owned())]),
                 ..Default::default()
             },
             false,
+            game,
         )
     }
 
     fn pc(root: &Path, store: &Logged, name: &str, key: &str) -> Device {
-        Device::pc_with(root, store, name, key, "{data}/StardewValley/**")
+        Device::pc_with(root, store, name, key, "{data}/TestFarm/**")
     }
 
     /// The Switch version in Eden.
     fn switch(root: &Path, store: &Logged, name: &str, key: &str) -> Device {
+        Device::switch_of(&FARM, root, store, name, key)
+    }
+
+    fn switch_of(game: &'static Game, root: &Path, store: &Logged, name: &str, key: &str) -> Device {
         Device::new(
             root,
             store,
             name,
             key,
             |dir| GameEntry {
-                name: "星露谷物语".into(),
+                name: game.switch_name.into(),
                 adapter: Some("eden".into()),
                 exe: Some(eden(&dir.join("eden"))),
-                saves: vec![format!("{{{NX}}}/**"), format!("{{{NX_DEVICE}}}/**")],
+                saves: vec![format!("{{nxsave-{:016x}}}/**", game.title), format!("{{nxdevice-{:016x}}}/**", game.title)],
                 ..Default::default()
             },
             true,
+            game,
         )
     }
 
@@ -215,17 +259,17 @@ impl Device {
     /// The folder the rule's saves are in on this device.
     fn saves(&self) -> PathBuf {
         match self.switch {
-            true => switch::yuzu_save(&self.dir.join("eden").join("user"), SaveKind::Account, TITLE).unwrap(),
-            false => self.dir.join("Roaming").join("StardewValley").join("Saves"),
+            true => switch::yuzu_save(&self.dir.join("eden").join("user"), SaveKind::Account, self.game.title).unwrap(),
+            false => self.dir.join("Roaming").join(self.game.folder).join("Saves"),
         }
     }
 
     /// Where the Switch version keeps its device save; the PC version's
-    /// `StardewValley` folder.
+    /// `<folder>` folder.
     fn other(&self) -> PathBuf {
         match self.switch {
-            true => switch::yuzu_save(&self.dir.join("eden").join("user"), SaveKind::Device, TITLE).unwrap(),
-            false => self.dir.join("Roaming").join("StardewValley"),
+            true => switch::yuzu_save(&self.dir.join("eden").join("user"), SaveKind::Device, self.game.title).unwrap(),
+            false => self.dir.join("Roaming").join(self.game.folder),
         }
     }
 
@@ -307,12 +351,37 @@ fn strings(items: &[&str]) -> Vec<String> {
 }
 
 #[test]
-fn stardew_valley_shares_one_line_between_pc_and_switch() {
+fn a_game_with_the_same_files_shares_one_line_between_pc_and_switch() {
+    ludonimbus_core::crosssaves::add_rule("test-farm.yaml", RULE);
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     pc_first(root);
     switch_first(root);
     from_06(root);
+    stardew_valley_is_not_offered(root);
+}
+
+/// Stardew Valley's PC and Switch versions keep their farms in other forms
+/// (compressed on the Switch): its rule converts them when they go across,
+/// so neither version is offered the other's line, and each line keeps the
+/// farms as its game wrote them.
+fn stardew_valley_is_not_offered(root: &Path) {
+    let store = Logged::default();
+    let p8 = Device::pc_of(&STARDEW, root, &store, "P8", "sdv", "{data}/StardewValley/**");
+    p8.farm("Farm_1", "<SaveGame>pc farm</SaveGame>", "1.6.15");
+    uploaded(p8.sync());
+    let s8 = Device::switch_of(&STARDEW, root, &store, "S8", "sdv-eden");
+    let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    std::io::Write::write_all(&mut z, b"<SaveGame>switch farm</SaveGame>").unwrap();
+    let packed = z.finish().unwrap();
+    write(&s8.saves().join("Farm_1").join("Farm_1"), &packed);
+    write(&s8.saves().join("Farm_1").join("SaveGameInfo"), &info("1.6.9", "Farm_1"));
+    uploaded(s8.sync());
+    assert!(s8.suggestion().is_none(), "the PC version's line isn't offered");
+    assert!(p8.suggestion().is_none(), "nor the Switch version's");
+    assert!(matches!(p8.sync(), Outcome::UpToDate) && matches!(s8.sync(), Outcome::UpToDate));
+    assert_eq!(p8.read_farm("Farm_1").as_deref(), Some("<SaveGame>pc farm</SaveGame>"));
+    assert_eq!(fs::read(s8.saves().join("Farm_1").join("Farm_1")).unwrap(), packed);
 }
 
 /// A PC line whose newest version is one Ludonimbus 0.6 uploaded: its files
@@ -343,7 +412,7 @@ fn from_06(root: &Path) {
     assert!(matches!(s7.accept(&s), Outcome::Conflict { .. }));
     // The Switch's farm, over the PC's: the PC's settings come along.
     let from_switch = uploaded(s7.sync_with(Resolution::UseLocal(None)));
-    assert!(s7.files_of(&from_switch).contains(&"data/StardewValley/default_options".to_string()));
+    assert!(s7.files_of(&from_switch).contains(&"data/TestFarm/default_options".to_string()));
     assert_eq!(pulled(p7.sync()), from_switch);
     assert_eq!(p7.read_farm("Farm_1").as_deref(), Some("<SaveGame>switch farm</SaveGame>"));
     assert_eq!(p7.read(&p7.other().join("default_options")).as_deref(), Some("pc settings, 0.6"));
@@ -372,10 +441,10 @@ fn pc_first(root: &Path) {
     assert_eq!(
         p1.files_of(&first),
         strings(&[
-            "data/StardewValley/Saves/Farm_1/Farm_1",
-            "data/StardewValley/Saves/Farm_1/SaveGameInfo",
-            "data/StardewValley/Saves/steam_autocloud.vdf",
-            "data/StardewValley/default_options",
+            "data/TestFarm/Saves/Farm_1/Farm_1",
+            "data/TestFarm/Saves/Farm_1/SaveGameInfo",
+            "data/TestFarm/Saves/steam_autocloud.vdf",
+            "data/TestFarm/default_options",
         ])
     );
 
@@ -394,7 +463,7 @@ fn pc_first(root: &Path) {
     assert!(store.take().iter().all(|r| r.starts_with("list ") || r.starts_with("read ")));
     assert_eq!((s.record.as_str(), s.fit, s.confirmed), ("stardew", Fit::Ready, false));
     assert_eq!(s.binds, vec![Bind::some(PC, NX, "*/*")]);
-    let name = ludonimbus_core::crosssaves::by_id("stardew-valley").unwrap().display_name();
+    let name = ludonimbus_core::crosssaves::by_id("test-farm").unwrap().display_name();
     assert_eq!((s.rule.as_deref(), s.from.as_str(), s.device.as_str()), (Some(name), "PC", "P1"));
     assert_eq!(s.matched, 2);
     // The PC's settings and the file beside the farms are the PC's, not
@@ -408,7 +477,7 @@ fn pc_first(root: &Path) {
     assert!(matches!(s1.accept(&s), Outcome::Conflict { .. }));
     let entry = s1.entry();
     assert_eq!((entry.record.as_deref(), entry.bind.clone()), (Some("stardew"), vec![Bind::some(PC, NX, "*/*")]));
-    assert_eq!(join::by_rule(&entry).map(|r| r.id.as_str()), Some("stardew-valley"));
+    assert_eq!(join::by_rule(&entry).map(|r| r.id.as_str()), Some("test-farm"));
     assert_eq!(s1.status(), Status::Conflict);
     assert_eq!(s1.read_farm("Farm_1").as_deref(), Some("<SaveGame>switch farm</SaveGame>"));
     // The line says how such versions take part in it, and it is asked no more.
@@ -431,10 +500,10 @@ fn pc_first(root: &Path) {
     assert_eq!(
         s1.files_of(&r.back),
         strings(&[
-            "data/StardewValley/Saves/Farm_1/Farm_1",
-            "data/StardewValley/Saves/Farm_1/SaveGameInfo",
-            "data/StardewValley/Saves/steam_autocloud.vdf",
-            "data/StardewValley/default_options",
+            "data/TestFarm/Saves/Farm_1/Farm_1",
+            "data/TestFarm/Saves/Farm_1/SaveGameInfo",
+            "data/TestFarm/Saves/steam_autocloud.vdf",
+            "data/TestFarm/default_options",
         ])
     );
     // In sync, although the line's version has files this version doesn't.
@@ -565,7 +634,7 @@ fn leave_and_decline(root: &Path, store: &Logged, s1: &Device) {
     // the PC's line (S2 still does), so it is the line they left: a PC
     // version is not offered it.
     assert_eq!(store.record("stardew").lines.len(), 2, "{:?}", store.record("stardew").lines);
-    let p5 = Device::pc_with(root, store, "P5", "stardew-p5", "{data}/StardewValley/Saves/**");
+    let p5 = Device::pc_with(root, store, "P5", "stardew-p5", "{data}/TestFarm/Saves/**");
     p5.farm("Farm_9", "<SaveGame>p5</SaveGame>", "1.6.15");
     assert!(p5.suggestion().is_none_or(|s| s.rule.is_none()));
 }
@@ -600,7 +669,7 @@ fn switch_first(root: &Path) {
     let s = p3.suggestion().expect("the Switch version's line is offered");
     assert_eq!((s.fit, s.binds.clone()), (Fit::Ready, vec![Bind::some(NX, PC, "*/*")]));
     assert_eq!((s.from.as_str(), s.others, s.matched), ("Switch", 2, 2));
-    assert_eq!(s.outside, strings(&["data/StardewValley/default_options"]));
+    assert_eq!(s.outside, strings(&["data/TestFarm/default_options"]));
     // The same farm: the files the line has and this version doesn't are
     // the Switch's, so the saves are the same. Shared without a question.
     assert!(matches!(p3.accept(&s), Outcome::UpToDate));
@@ -656,7 +725,7 @@ fn switch_first(root: &Path) {
 
     // A PC version that says no: not offered again, and it keeps a line of
     // its own (its own files, under its own paths).
-    let p6 = Device::pc_with(root, &store, "P6", "stardew-p6", "{data}/StardewValley/Saves/**");
+    let p6 = Device::pc_with(root, &store, "P6", "stardew-p6", "{data}/TestFarm/Saves/**");
     p6.farm("Farm_1", "<SaveGame>p6</SaveGame>", "1.6.15");
     let s = p6.suggestion().expect("offered");
     assert_eq!(s.binds, vec![Bind::some(NX, PC, "*/*")]);
@@ -664,6 +733,6 @@ fn switch_first(root: &Path) {
     join::decline(&p6.key, &s.def).unwrap();
     assert!(p6.suggestion().is_none_or(|o| o.def != s.def));
     let own = uploaded(p6.sync());
-    assert_eq!(p6.files_of(&own), strings(&["data/StardewValley/Saves/Farm_1/Farm_1", "data/StardewValley/Saves/Farm_1/SaveGameInfo"]));
+    assert_eq!(p6.files_of(&own), strings(&["data/TestFarm/Saves/Farm_1/Farm_1", "data/TestFarm/Saves/Farm_1/SaveGameInfo"]));
     assert!(p6.entry().bind.is_empty());
 }

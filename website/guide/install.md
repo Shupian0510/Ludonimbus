@@ -74,7 +74,7 @@ Ludonimbus 都在 [GitHub Releases](https://github.com/Shupian0510/Ludonimbus/re
 
 卸载前建议先做这几件事，让 Steam 恢复原样：
 
-1. 在每个游戏的「设置」页签里关闭「Steam 自动同步」，Steam 快捷方式会恢复成原来的样子。Ludonimbus 帮你加进 Steam 的游戏，可以点「从 Steam 移除快捷方式」。由 Ludonimbus 同步的 Steam 游戏先改回「备份」或「不备份」，Steam 云会重新打开。
+1. 在每个游戏的游戏页关闭「Steam 自动同步」，Steam 快捷方式会恢复成原来的样子。Ludonimbus 帮你加进 Steam 的游戏，可以点「从 Steam 移除快捷方式」。由 Ludonimbus 同步的 Steam 游戏先改回「备份」或「不备份」，Steam 云会重新打开。
 2. 装过 Steam 插件的话，在「设置 → Steam」里点「移除插件」。
 3. Windows 上在「设置 → 应用」里卸载 Ludonimbus；Linux 上删掉 AppImage 文件。
 

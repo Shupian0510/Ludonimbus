@@ -32,7 +32,7 @@
 
 ## 3. 开启 Steam 自动同步
 
-- **已经在 Steam 里的游戏**：在游戏页的「设置」页签打开「Steam 自动同步」。见 [Steam 自动同步](../steam/auto-sync.md)。
+- **已经在 Steam 里的游戏**：在游戏页操作栏下面打开「Steam 自动同步」。见 [Steam 自动同步](../steam/auto-sync.md)。
 - **还不在 Steam 里的游戏**：点「加入 Steam…」，可以一次加好几个，还能自动配封面。见[一键加入 Steam](../steam/add-to-steam.md)。
 
 修改 Steam 快捷方式需要暂时关闭 Steam，Ludonimbus 会自动关闭并重新打开它。

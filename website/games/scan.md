@@ -82,7 +82,7 @@ Ludonimbus 认游戏文件夹靠平台留在里面的东西：Epic 的 `.egstore
 
 刚添加的游戏如果还不在 Steam 里，上方会提示「……还不在 Steam 里」，点「加入 Steam…」可以一起加进 Steam，从 Steam 启动就会自动同步存档。见[一键加入 Steam](../steam/add-to-steam.md)。
 
-已经在 Steam 里的游戏，添加后到游戏页的「设置」页签打开「Steam 自动同步」，见 [Steam 自动同步](../steam/auto-sync.md)。
+已经在 Steam 里的游戏，添加后在游戏页操作栏下面打开「Steam 自动同步」，见 [Steam 自动同步](../steam/auto-sync.md)。
 
 ## 云端已有的游戏
 

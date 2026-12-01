@@ -25,7 +25,7 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 /// The `folders` value for a Switch game's save data itself.
 pub const NXSAVE: &str = "{nxsave}";
@@ -202,9 +202,28 @@ pub fn conversion(rule: &Rule, from: &str, to: &str) -> Option<(String, String)>
     (a != b || renamed).then(|| (a.clone(), b.clone()))
 }
 
+/// Rule files added to the built-in ones ([`add_rule`]).
+static ADDED: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+/// Add a rule file (its name and text) to the built-in rules, for tests that
+/// need a game no built-in rule describes. Only before anything reads the
+/// rules: they are read once, the first time they are needed.
+#[doc(hidden)]
+pub fn add_rule(name: &str, text: &str) {
+    ADDED.lock().unwrap_or_else(|e| e.into_inner()).push((name.to_string(), text.to_string()));
+}
+
 pub fn rules() -> &'static [Rule] {
     static R: OnceLock<Vec<Rule>> = OnceLock::new();
-    R.get_or_init(|| GAME_RULES.iter().map(|(name, text)| parse(name, text).unwrap_or_else(|e| panic!("rules/games: {e:#}"))).collect())
+    R.get_or_init(|| {
+        let added = ADDED.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        GAME_RULES
+            .iter()
+            .map(|(name, text)| (name.to_string(), text.to_string()))
+            .chain(added)
+            .map(|(name, text)| parse(&name, &text).unwrap_or_else(|e| panic!("rules/games: {e:#}")))
+            .collect()
+    })
 }
 
 /// What [`check_file`] found: problems to fix, and what it saw.
@@ -670,7 +689,12 @@ lines:
         let r = parse("demo.yaml", FORMATS).unwrap();
         assert_eq!(r.canon.as_deref(), Some("bytes"));
         assert_eq!(conversion(&r, "pc", "switch"), Some(("bytes".into(), "bytes".into())), "one file under another name");
-        assert_eq!(conversion(stardew(), "pc", "switch"), None, "the same files");
+        // Stardew Valley's farms are compressed on the Switch, both ways.
+        assert_eq!(conversion(stardew(), "pc", "switch"), Some(("stardew-pc".into(), "stardew-switch".into())));
+        assert_eq!(conversion(stardew(), "switch", "pc"), Some(("stardew-switch".into(), "stardew-pc".into())));
+        assert_eq!(conversion(stardew(), "switch", "switch"), None, "the Switch and its emulators keep the same files");
+        let mhgu = by_id("monster-hunter-generations-ultimate").unwrap();
+        assert_eq!(conversion(mhgu, "switch", "mhgurecomp"), None, "the same files");
         // A format for some platforms only, an unknown one, no canon.
         assert!(parse("x", &FORMATS.replace(", format: bytes, file: save.dat", "")).is_err());
         assert!(parse("x", &FORMATS.replace("format: bytes, file: SAVE.BIN", "format: nope, file: SAVE.BIN")).is_err());

@@ -843,7 +843,8 @@ export function Library({
   const [menu, setMenu] = useState<{ at: MenuAt; items: MenuItem[] } | null>(null);
   // The game whose cover is being picked (by key: the drawer shows the artwork as it changes), the one being added to Steam.
   const [artKey, setArtKey] = useState<string | null>(null);
-  const [toSteam, setToSteam] = useState<GameView | null>(null);
+  /** The version being added to Steam, and its name in the dialog (with the version when the game has several). */
+  const [toSteam, setToSteam] = useState<{ key: string; name: string } | null>(null);
   /** The game a report is about (「识别有误…」). */
   const [reportKey, setReportKey] = useState<string | null>(null);
   const artGame = artKey ? overview.games.find((x) => x.key === artKey) : undefined;
@@ -1391,7 +1392,17 @@ export function Library({
     const items = actions.menu(g, checks[g.key], { cross: c.members.length > 1 ? () => onOpen(g.key) : undefined, organize: organize(c) });
     // The game's own look and Steam, before 「不再管理」 (what the 「游戏」 page's rows had).
     const own: MenuItem[] = [{ label: `${t.game.changeArt}…`, icon: "image", divider: true, onClick: () => setArtKey(g.key) }];
-    if (steamable(g)) own.push({ label: t.game.addSteam, icon: "steam", onClick: () => setToSteam(g) });
+    // 加入 Steam: a row for each version that can go there, by name when the game has several (the Steam store's own version is in Steam already).
+    for (const m of c.members) {
+      const v = m.game;
+      if (!v || !steamable(v)) continue;
+      const version = c.members.length > 1 ? variantLabel(m) : null;
+      own.push({
+        label: version ? t.game.addSteamVersion(version) : t.game.addSteam,
+        icon: "steam",
+        onClick: () => setToSteam({ key: v.key, name: version ? t.game.withVersion(v.name, version) : v.name }),
+      });
+    }
     own.push({ label: t.report.misdetected, icon: "flag", onClick: () => setReportKey(g.key) });
     items.splice(items.length - 1, 0, ...own);
     return items;

@@ -8,6 +8,7 @@
 // and pressing, unless turned off.
 import { createContext, ReactNode, useContext, useEffect, useRef, useSyncExternalStore } from "react";
 import { isWindowVisible, subscribeWindowVisible } from "../useWindowVisible";
+import { GLYPH_ART } from "./glyphs";
 
 export type Button = "a" | "b" | "x" | "y" | "lb" | "rb" | "lt" | "rt" | "start" | "select";
 export type Handlers = Partial<Record<Exclude<Button, "a">, () => void>>;
@@ -376,17 +377,28 @@ export function chooseLayout(l: Layout | null) {
   notify();
 }
 
+/** The buttons' names on each controller: what a screen reader says for a glyph. */
 const GLYPHS: Record<Layout, Record<Button, string>> = {
-  xbox: { a: "A", b: "B", x: "X", y: "Y", lb: "LB", rb: "RB", lt: "LT", rt: "RT", start: "☰", select: "⧉" },
-  playstation: { a: "✕", b: "○", x: "□", y: "△", lb: "L1", rb: "R1", lt: "L2", rt: "R2", start: "OPTIONS", select: "CREATE" },
+  xbox: { a: "A", b: "B", x: "X", y: "Y", lb: "LB", rb: "RB", lt: "LT", rt: "RT", start: "Menu", select: "View" },
+  playstation: { a: "Cross", b: "Circle", x: "Square", y: "Triangle", lb: "L1", rb: "R1", lt: "L2", rt: "R2", start: "Options", select: "Create" },
   nintendo: { a: "B", b: "A", x: "Y", y: "X", lb: "L", rb: "R", lt: "ZL", rt: "ZR", start: "+", select: "−" },
-  deck: { a: "A", b: "B", x: "X", y: "Y", lb: "L1", rb: "R1", lt: "L2", rt: "R2", start: "☰", select: "⧉" },
+  deck: { a: "A", b: "B", x: "X", y: "Y", lb: "L1", rb: "R1", lt: "L2", rt: "R2", start: "Menu", select: "View" },
 };
 
-/** A controller button's glyph, named as on the controller in use. */
+/**
+ * A controller button's glyph, drawn as on the controller in use (Kenney's
+ * Input Prompts, CC0: glyphs.ts). One square box for every button, so text
+ * beside it lines up the same whichever controller it is.
+ */
 export function Glyph({ b }: { b: Button }) {
   const l = useLayout();
-  return <span className={`hh-glyph hh-glyph-${b}${l === "xbox" ? "" : ` hh-glyph-${l}`}`}>{GLYPHS[l][b]}</span>;
+  return (
+    <svg className={`hh-glyph hh-glyph-${b}`} viewBox="6 6 52 52" role="img" aria-label={GLYPHS[l][b]}>
+      {GLYPH_ART[l][b].map((p, i) => (
+        <path key={i} d={p.d} fill={p.fill ?? "currentColor"} />
+      ))}
+    </svg>
+  );
 }
 
 /** The bottom bar: what each button does on this screen. */

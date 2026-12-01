@@ -82,7 +82,7 @@ Tick the games you want and click "Add N" at the bottom.
 
 If the games you just added aren't in Steam yet, a notice at the top offers "Add to Steam…". Once in Steam, starting them from Steam syncs their saves automatically. See [Add to Steam](../steam/add-to-steam.md).
 
-For games already in Steam, turn on "Steam auto-sync" on the Settings tab of the game page afterwards, see [Steam auto-sync](../steam/auto-sync.md).
+For games already in Steam, turn on "Steam auto-sync" under the game page's action bar afterwards, see [Steam auto-sync](../steam/auto-sync.md).
 
 ## Games already in your cloud
 

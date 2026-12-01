@@ -13,7 +13,7 @@ Click "This PC" to change how this device's version is stored:
 | Menu item | What it does |
 |---|---|
 | Share with the other devices / Keep this device's own / Follow "…" | See [Multiple devices](./devices.md#independent) |
-| Sync automatically | Whether to sync when the game starts and exits; when off, it syncs only when you click "Sync". Games Steam installed choose "Don't back up", "Back up" or "Sync" on the Settings tab, see [Games Steam installed](../steam/steam-cloud.md) |
+| Sync automatically | Whether to sync when the game starts and exits; when off, it syncs only when you click "Sync". Games Steam installed choose "Don't back up", "Back up" or "Sync" on the game page's Steam card, see [Games Steam installed](../steam/steam-cloud.md) |
 | Change the save location… | Opens the Settings tab to change where the saves are |
 | Keep apart from the other versions | This version goes back to its own progress |
 | Make it a game of its own | Takes it off this card, as a card of its own |
@@ -26,7 +26,7 @@ When you add a game, Ludonimbus first works out which game it is, then looks in 
 
 - **Shared without asking**: the same game on the same platform on several devices; the same Switch game on a console and in the emulators; PC versions that keep their saves in the same place.
 - **Asked once**: the same game, with its saves in a different place, such as another store's version.
-- **Asked once, by a rule**: for games in the rule list (such as Stardew Valley), the Switch version (on a console or in an emulator) and the PC version keep the same files, see ["The Switch and PC versions"](#rule) below.
+- **Asked once, by a rule**: for games in the rule list that keep the same files (such as Monster Hunter Generations Ultimate on the Switch and its recompilation on PC), the Switch version (on a console or in an emulator) and the PC version keep the same files, see ["The Switch and PC versions"](#rule) below.
 - **Kept apart**: versions with different save formats (a PC version and a console version, with no rule saying they're interchangeable). They are still on one card, each with its own progress, and you can move saves by hand with ["Cross-platform"](#send).
 
 Games that only have the same name, and can't be told to be the same game, are not merged.
@@ -56,6 +56,8 @@ Some games keep the same files on the Switch and on PC, and Ludonimbus's rule li
 - Only the save files the rule names are shared. Each platform's own files, such as settings, stay where they are and aren't replaced.
 - An older version of a game can't read a newer save. A save made by a newer version of the game on the other platform isn't brought over by itself: the game page says so; update the game to the same version, then restore the save on the Saves tab.
 
+Some games keep the same saves written differently on each side, and the rule says how to convert them. Stardew Valley, for example: the Switch version keeps each farm's save compressed, the PC version doesn't. Such versions don't share progress; move a save across with ["Use here" or "Cross-platform"](#send): it is unpacked or packed on the way, and each side keeps its saves the way its own game writes them.
+
 A console's version syncs through a PC, see [Switch console](../platforms/switch.md).
 
 ## The Xbox app's version (experimental) {#xbox}
@@ -80,7 +82,7 @@ The "Cross-platform" screen that opens says, file by file, how each one is place
 | Mark | Meaning |
 |---|---|
 | As is | Both versions keep their saves in the same format; the file is copied as it is |
-| Rule | The game is in the rule list (for example Stardew Valley on Switch and PC): placed by the rule; only the saves are moved, and settings files aren't touched |
+| Rule | The game is in the rule list (for example Stardew Valley on Switch and PC): placed by the rule; only the saves are moved, and settings files aren't touched; saves written differently on the two sides are converted (such as the Switch's compressed farms) |
 | Same name | The target has a file with the same name |
 | Same kind | Unreal Engine games: matched by the kind of save |
 | Your choice | A file that couldn't be matched: you pick a slot for it, or "Leave out" |
