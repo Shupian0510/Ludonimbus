@@ -27,11 +27,13 @@
 ## 1. 品牌与图标（Brand & Icons）
 
 - **品牌视觉**：「Nimbus Vault」（深炭黑曜石表面 + 天青蓝 `#38bdf8` 主强调 + 琥珀金 `#f59e0b` 锚点 / 需决策态 + 翡翠绿 `#34d399` 安全态）。
+- **Logo：像素云（1.0 起）**：16 × 16 的像素云，三团云朵、深色描边、右上角一颗琥珀色四角星。全部品牌文件由 [`scripts/brand-assets.mjs`](../scripts/brand-assets.mjs) 从同一份网格生成（`node scripts/brand-assets.mjs`），PNG / ICO / ICNS 在脚本里按面积覆盖直接画出，不缩放，每个尺寸都清晰；改 Logo 只改这个脚本。
 - **双尺寸 Logo 策略**：
-  - 大尺寸（48–512 px，应用图标、引导页欢迎图）：[`app/public/app-icon.svg`](../app/public/app-icon.svg) — 深黑曜石圆角底块 + 天青云盾 + 菱形星标与琥珀核心。
-  - 小尺寸（16 / 24 / 32 px，侧栏品牌、托盘、标签页、掌机顶栏）：[`app/public/app-icon-small.svg`](../app/public/app-icon-small.svg) — 去掉外框、加粗轮廓并保留高对比深色描边，在深色与浅色任务栏均可辨认。
+  - 大尺寸（48–512 px，应用图标、引导页欢迎图）：[`app/public/app-icon.svg`](../app/public/app-icon.svg) — 深黑曜石圆角底块（天青到琥珀的细边）+ 像素云（每格 24/512）。
+  - 小尺寸（16 / 24 / 32 px，侧栏品牌、托盘、标签页、掌机顶栏）：[`app/public/app-icon-small.svg`](../app/public/app-icon-small.svg) — 只有像素云，占满方格；云自带深色描边，在深色与浅色任务栏都看得清。
+- **Steam 里 Ludonimbus 自己的图**（`app/src-tauri/steam-art/`，随应用打包）：竖版封面 600×900、横版 920×430（夜空 + 像素云 + 像素字「Ludonimbus」）、背景大图 1920×620（夜空和两朵淡云，不放字，Steam 把 Logo 叠在上面）、Logo（像素云 + 像素字，透明底）、图标 256。「加到 Steam」时写进 Steam 的 grid 文件夹并设好快捷方式图标；旧版本加的快捷方式在启动时补上（图标要等 Steam 关着）。
 - **桌面图标资源**：
-  - `app/src-tauri/icons/icon.ico`（16/24/32 使用简化版，48/64/128/256 使用完整版）、`icon.icns`、`32x32.png`、`64x64.png`、`128x128.png`、`128x128@2x.png`、`icon.png`、`Square*.png`。
+  - `app/src-tauri/icons/icon.ico`（16/24/32 使用小尺寸，48/64/128/256 使用大尺寸）、`icon.icns`、`32x32.png`（小尺寸）、`64x64.png`、`128x128.png`、`128x128@2x.png`、`icon.png`、`Square*.png`；网站的 `favicon.ico`（16/32 小尺寸，48 大尺寸）和 `app-icon.svg`。
   - 系统托盘专用：`app/src-tauri/icons/tray.png`（由 [`app/src-tauri/src/main.rs`](../app/src-tauri/src/main.rs) 通过 `tauri::include_image!("icons/tray.png")` 编译期嵌入）。
 - **UI 图标与程序图标**：
   - 通用 UI 图标统一走 [`app/src/components/ui.tsx`](../app/src/components/ui.tsx) 的 `<Icon name="..." />`（基于 `lucide-react`，统一 `strokeWidth={1.75}`）；设备外形（`dev-handheld` / `dev-deck` / `dev-switch`）与 `steam` 为定制矢量。`eye` / `eye-off` 用于列表里的隐藏与取消隐藏（模拟器面板）。

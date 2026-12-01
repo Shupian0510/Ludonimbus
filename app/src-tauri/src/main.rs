@@ -129,6 +129,8 @@ fn main() {
             if let Err(e) = ludonimbus_core::cloud::move_secrets_out_of_config() {
                 ludonimbus_core::logger::log("app", format!("could not move the Baidu SecretKey to the credential store: {e:#}"));
             }
+            // Ludonimbus's own shortcut, added by an older version, gets its Steam images.
+            handheld::own_art_at_start(app.handle());
             // Linux: the wrapper Steam's launch options point at lives outside the AppImage.
             #[cfg(unix)]
             if let Err(e) = ludonimbus_core::paths::install_runner() {
