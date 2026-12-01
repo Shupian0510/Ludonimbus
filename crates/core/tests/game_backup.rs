@@ -86,7 +86,7 @@ fn created(o: Outcome) -> (Summary, usize, usize, u64) {
 }
 
 fn to(program: &Path, content: Option<&Path>) -> Targets {
-    Targets { program: program.to_path_buf(), restore_program: true, content: content.map(Path::to_path_buf) }
+    Targets { program: program.to_path_buf(), restore_program: true, content: content.map(Path::to_path_buf), ..Default::default() }
 }
 
 fn restore_to(store: &dyn Store, key: &str, s: &Summary, t: &Targets) -> restore::Report {
@@ -535,7 +535,12 @@ fn emulator_part(tmp: &Path, store: &dyn Store) {
     // Keeping a different program that is installed: only the game's own parts.
     let other_emu = tmp.join("other/Cemu");
     write(&other_emu.join("Cemu.exe"), b"another version");
-    let rep = restore_to(store, "mk8", &k1, &Targets { program: other_emu.clone(), restore_program: false, content: Some(tmp.join("other/ROMs")) });
+    let rep = restore_to(
+        store,
+        "mk8",
+        &k1,
+        &Targets { program: other_emu.clone(), restore_program: false, content: Some(tmp.join("other/ROMs")), ..Default::default() },
+    );
     assert_eq!(std::fs::read(other_emu.join("Cemu.exe")).unwrap(), b"another version");
     assert!(other_emu.join("portable/mlc01/usr/title/0005000e/1010ec00/content/up.bin").is_file());
     assert!(rep.files > 0);

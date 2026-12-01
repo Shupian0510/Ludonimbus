@@ -9,14 +9,15 @@
 use super::cache::FileCache;
 use super::chunker::{Chunker, Params};
 use super::components::{self, Planned, PlannedFile};
-use super::format::{ChunkRef, Component, FileEntry, Manifest, Summary, FORMAT};
-use super::{chunk, remote, retry, Cancelled};
+use super::format::{Attachment, ChunkRef, Component, External, FileEntry, Manifest, Summary};
+use super::{chunk, remote, restore, retry, Cancelled, ExternalSetting, MAX_ATTACHMENT};
 use crate::cloud::store::Store;
 use crate::config::{DeviceConfig, GameEntry};
-use anyhow::{anyhow, bail, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use serde::Serialize;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Read;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{mpsc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -33,6 +34,9 @@ pub struct BackupOptions {
     /// Versions to keep afterwards; `None` keeps all.
     pub keep: Option<usize>,
     pub comment: String,
+    /// Files kept outside the chunks, by their place in the backup
+    /// ([`super::GameSettings::external`]).
+    pub external: BTreeMap<String, ExternalSetting>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -62,6 +66,11 @@ pub enum Outcome {
         /// Old versions deleted afterwards (keep setting).
         pruned: Vec<String>,
         freed: u64,
+        /// Files kept outside the chunks (in the cloud already, or by hash).
+        kept_outside: usize,
+        /// Files meant to be taken from the cloud whose copy there wasn't
+        /// found or differed: uploaded instead.
+        uploaded_instead: Vec<String>,
     },
 }
 
@@ -114,12 +123,54 @@ impl Read for StreamReader<'_> {
     }
 }
 
-/// Same files (and folders) as a component of the previous version.
-fn unchanged(p: &Planned, prev: &Component) -> bool {
+/// Same files (and folders) as a component of the previous version, each
+/// kept the way the user wants it now, and those it points at in the cloud
+/// still there (`in_cloud`: path, size).
+fn unchanged(p: &Planned, prev: &Component, external: &BTreeMap<String, ExternalSetting>, in_cloud: &dyn Fn(&str, u64) -> bool) -> bool {
     p.kind == prev.kind
         && p.dirs == prev.dirs
         && p.files.len() == prev.files.len()
-        && p.files.iter().zip(&prev.files).all(|(a, b)| a.logical == b.p && a.size == b.s && a.mtime == b.m && a.nanos == b.n)
+        && p.files.iter().zip(&prev.files).all(|(a, b)| {
+            a.logical == b.p
+                && a.size == b.s
+                && a.mtime == b.m
+                && a.nanos == b.n
+                && same_choice(external.get(&a.logical), b.x.as_ref())
+                && b.x.as_ref().and_then(|x| x.cloud.as_deref()).is_none_or(|path| in_cloud(path, a.size))
+        })
+}
+
+/// Whether a file of the previous version was kept the way `want` says.
+fn same_choice(want: Option<&ExternalSetting>, had: Option<&External>) -> bool {
+    match (want, had) {
+        (None, None) => true,
+        (Some(w), Some(h)) => {
+            w.cloud == h.cloud
+                && match (&w.attachment, &h.attachment) {
+                    (None, None) => true,
+                    (Some(path), Some(a)) => {
+                        path.file_name().is_some_and(|n| n.to_string_lossy() == a.name) && std::fs::metadata(path).is_ok_and(|m| m.len() == a.size)
+                    }
+                    _ => false,
+                }
+        }
+        _ => false,
+    }
+}
+
+/// An attachment of the user's, offered for upload like a chunk.
+fn attachment(up: &Upload, path: &Path) -> Result<Attachment> {
+    let size = std::fs::metadata(path).with_context(|| crate::tr!("找不到附件 {}", "The attachment {} is missing", path.display()))?.len();
+    if size > MAX_ATTACHMENT {
+        bail!(crate::tr!("附件 {} 太大了（最多 4 MB）", "The attachment {} is too big (4 MB at most)", path.display()));
+    }
+    let data = std::fs::read(path).with_context(|| crate::tr!("无法读取 {}", "Can't read {}", path.display()))?;
+    let id = chunk::id(&data);
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "attachment".into());
+    if !up.offer(id.clone(), data) {
+        return Err(anyhow!(Cancelled));
+    }
+    Ok(Attachment { id, name, size })
 }
 
 /// Chunks on their way to the upload workers: (id, raw bytes).
@@ -220,6 +271,21 @@ pub fn backup(
     cancel: &AtomicBool,
     progress: &(dyn Fn(&Progress) + Sync),
 ) -> Result<Outcome> {
+    backup_with(store, None, game, device, opts, cancel, progress)
+}
+
+/// [`backup`], checking the files the user says are in the cloud already
+/// against `outside` ([`crate::cloud::outside_store`]): one found there with
+/// the same size is pointed at, one that isn't is uploaded.
+pub fn backup_with(
+    store: &dyn Store,
+    outside: Option<&dyn Store>,
+    game: &GameEntry,
+    device: &DeviceConfig,
+    opts: &BackupOptions,
+    cancel: &AtomicBool,
+    progress: &(dyn Fn(&Progress) + Sync),
+) -> Result<Outcome> {
     let started = Instant::now();
     let key = game.key.as_str();
     let stop = || -> Result<()> {
@@ -245,8 +311,14 @@ pub fn backup(
     let previous: Option<(Summary, Manifest)> =
         versions.last().and_then(|s| remote::read_manifest(store, key, s).ok().map(|m| (s.clone(), m))).filter(|(_, m)| m.chunking == opts.params);
     // Each component: the previous version's when its files are the same.
-    let reuse: Vec<Option<Component>> =
-        planned.iter().map(|p| previous.as_ref().and_then(|(_, m)| m.component(p.kind)).filter(|c| unchanged(p, c)).cloned()).collect();
+    // A copy in the cloud the previous version points at is checked again:
+    // one that changed or went away makes its component back up anew.
+    let listings = std::cell::RefCell::new(HashMap::new());
+    let in_cloud = |path: &str, size: u64| outside.is_some_and(|o| restore::cloud_has(o, path, size, &mut listings.borrow_mut()));
+    let reuse: Vec<Option<Component>> = planned
+        .iter()
+        .map(|p| previous.as_ref().and_then(|(_, m)| m.component(p.kind)).filter(|c| unchanged(p, c, &opts.external, &in_cloud)).cloned())
+        .collect();
     if let Some((s, m)) = &previous {
         if reuse.iter().all(Option::is_some) && m.components.len() == planned.len() {
             return Ok(Outcome::Unchanged { version: s.clone() });
@@ -257,7 +329,7 @@ pub fn backup(
     // The lock is kept alive until the version is committed and old ones are
     // cleaned up, not only while files are read: a cleanup elsewhere must
     // never find it expired while chunks still wait to be committed.
-    let out = lock.while_held(|| upload_and_commit(store, game, device, opts, cancel, progress, started, &lock, planned, reuse, previous))?;
+    let out = lock.while_held(|| upload_and_commit(store, outside, game, device, opts, cancel, progress, started, &lock, planned, reuse, previous))?;
     lock.release()?;
     Ok(out)
 }
@@ -267,6 +339,7 @@ pub fn backup(
 #[allow(clippy::too_many_arguments)]
 fn upload_and_commit(
     store: &dyn Store,
+    outside: Option<&dyn Store>,
     game: &GameEntry,
     device: &DeviceConfig,
     opts: &BackupOptions,
@@ -324,7 +397,10 @@ fn upload_and_commit(
         })
     };
     let mut cache = FileCache::load();
-    let mut built: Vec<Option<(Vec<ChunkRef>, Vec<String>)>> = Vec::new();
+    // Per component: its chunks, every file's hash, and the files kept outside the chunks.
+    let mut built: Vec<Option<(Vec<ChunkRef>, Vec<String>, HashMap<usize, External>)>> = Vec::new();
+    let mut uploaded_instead = Vec::new();
+    let mut listings = HashMap::new();
 
     let read_result: Result<()> = std::thread::scope(|s| {
         for _ in 0..threads {
@@ -365,13 +441,45 @@ fn upload_and_commit(
                     built.push(None);
                     continue;
                 }
+                // Files kept outside the chunks: hashed (or known from the
+                // cache), not uploaded; an attachment goes up like a chunk.
+                // One meant to be in the cloud that isn't there as it is here
+                // is uploaded after all.
+                let mut outside_x: HashMap<usize, External> = HashMap::new();
+                let mut outside_hashes: HashMap<usize, String> = HashMap::new();
+                for (i, f) in p.files.iter().enumerate() {
+                    let Some(want) = opts.external.get(&f.logical) else { continue };
+                    if let Some(path) = &want.cloud {
+                        if !outside.is_some_and(|o| restore::cloud_has(o, path, f.size, &mut listings)) {
+                            uploaded_instead.push(f.logical.clone());
+                            continue;
+                        }
+                    }
+                    let attachment = want.attachment.as_deref().map(|path| attachment(&up, path)).transpose()?;
+                    let hash = match cache.get(&f.abs, f.size, f.mtime, f.nanos, &opts.params) {
+                        Some(e) => e.hash.clone(),
+                        None => {
+                            let h = restore::hash_file(&f.abs).with_context(|| crate::tr!("无法读取 {}", "Can't read {}", f.abs.display()))?;
+                            cache.put(&f.abs, f.size, f.mtime, f.nanos, &opts.params, h.clone(), &[]);
+                            h
+                        }
+                    };
+                    up.read.fetch_add(f.size, Ordering::Relaxed);
+                    outside_hashes.insert(i, hash);
+                    outside_x.insert(i, External { cloud: want.cloud.clone(), attachment });
+                }
+                let stream: Vec<PlannedFile> = p.files.iter().enumerate().filter(|(i, _)| !outside_x.contains_key(i)).map(|(_, f)| f.clone()).collect();
                 let mut chunks = Vec::new();
-                let mut hashes = Vec::with_capacity(p.files.len());
+                let mut hashes = Vec::with_capacity(stream.len());
                 let mut i = 0;
-                while i < p.files.len() {
-                    let f = &p.files[i];
+                while i < stream.len() {
+                    let f = &stream[i];
                     if f.size >= BIG_FILE {
-                        let cached = cache.get(&f.abs, f.size, f.mtime, f.nanos, &opts.params).filter(|e| e.chunks.iter().all(|(id, _)| up.known(id))).cloned();
+                        // A file hashed while kept outside the chunks has no chunks cached.
+                        let cached = cache
+                            .get(&f.abs, f.size, f.mtime, f.nanos, &opts.params)
+                            .filter(|e| !e.chunks.is_empty() && e.chunks.iter().all(|(id, _)| up.known(id)))
+                            .cloned();
                         match cached {
                             Some(e) => {
                                 up.reused.fetch_add(e.chunks.len(), Ordering::SeqCst);
@@ -390,12 +498,15 @@ fn upload_and_commit(
                         i += 1;
                         continue;
                     }
-                    let j = p.files[i..].iter().position(|f| f.size >= BIG_FILE).map_or(p.files.len(), |k| i + k);
-                    hashes.extend(up.chunk_files(&p.files[i..j], opts.params, &mut chunks)?);
+                    let j = stream[i..].iter().position(|f| f.size >= BIG_FILE).map_or(stream.len(), |k| i + k);
+                    hashes.extend(up.chunk_files(&stream[i..j], opts.params, &mut chunks)?);
                     report("uploading", up.read.load(Ordering::Relaxed), total);
                     i = j;
                 }
-                built.push(Some((chunks, hashes)));
+                // Every file's hash in order: those kept outside, and the stream's.
+                let mut streamed = hashes.into_iter();
+                let hashes: Vec<String> = (0..p.files.len()).filter_map(|i| outside_hashes.remove(&i).or_else(|| streamed.next())).collect();
+                built.push(Some((chunks, hashes, outside_x)));
             }
             Ok(())
         })();
@@ -417,10 +528,15 @@ fn upload_and_commit(
             && planned.iter().zip(&reuse).zip(&built).all(|((p, r), b)| {
                 r.is_some()
                     || m.component(p.kind).is_some_and(|c| {
-                        let hashes = &b.as_ref().expect("built").1;
+                        let (_, hashes, xs) = b.as_ref().expect("built");
                         c.dirs == p.dirs
                             && c.files.len() == p.files.len()
-                            && c.files.iter().zip(&p.files).zip(hashes).all(|((a, f), h)| a.p == f.logical && a.s == f.size && &a.h == h)
+                            && c.files
+                                .iter()
+                                .zip(&p.files)
+                                .zip(hashes)
+                                .enumerate()
+                                .all(|(i, ((a, f), h))| a.p == f.logical && a.s == f.size && &a.h == h && a.x.as_ref() == xs.get(&i))
                     })
             });
         if same {
@@ -441,7 +557,7 @@ fn upload_and_commit(
                 prev.build = p.build.clone();
                 prev
             }
-            (None, Some((chunks, hashes))) => {
+            (None, Some((chunks, hashes, mut xs))) => {
                 if hashes.len() != p.files.len() {
                     bail!(crate::tr!("读取文件时出错，请重试", "Reading the files went wrong. Try again"));
                 }
@@ -453,7 +569,13 @@ fn upload_and_commit(
                     exe: p.exe.clone(),
                     source: p.source.clone(),
                     build: p.build.clone(),
-                    files: p.files.iter().zip(hashes).map(|(f, h)| FileEntry { p: f.logical.clone(), s: f.size, h, m: f.mtime, n: f.nanos }).collect(),
+                    files: p
+                        .files
+                        .iter()
+                        .zip(hashes)
+                        .enumerate()
+                        .map(|(i, (f, h))| FileEntry { p: f.logical.clone(), s: f.size, h, m: f.mtime, n: f.nanos, x: xs.remove(&i) })
+                        .collect(),
                     dirs: p.dirs.clone(),
                     chunks,
                     total_size: p.total(),
@@ -474,13 +596,19 @@ fn upload_and_commit(
                 stored_size += z;
             }
         }
+        for (_, _, x) in c.externals() {
+            if let Some(a) = x.attachment.as_ref().filter(|a| !present.contains_key(&a.id)) {
+                bail!(crate::tr!("上传后云端少了附件 {}，请重新备份", "The attachment {} is missing in the cloud after uploading. Back up again", a.name));
+            }
+        }
         comps.push(c);
     }
     stop()?;
 
     report("committing", 0, 0);
+    let kept_outside = comps.iter().map(|c| c.externals().count()).sum();
     let manifest = Manifest {
-        format: FORMAT,
+        format: Manifest::format_for(&comps),
         id: ulid::Ulid::new().to_string(),
         game: key.to_string(),
         name: game.name.clone(),
@@ -517,6 +645,8 @@ fn upload_and_commit(
         reused_chunks: up.reused.load(Ordering::SeqCst),
         pruned,
         freed,
+        kept_outside,
+        uploaded_instead,
     })
 }
 

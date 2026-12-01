@@ -323,6 +323,62 @@ impl<T: Store + ?Sized> Store for Box<T> {
     }
 }
 
+/// The user's own files in the connected cloud, outside Ludonimbus's
+/// folder: game files already there, which a game backup points at instead
+/// of uploading them again (docs/plan-game-backup.md, section 10). Paths
+/// start at the top of the drive: the folder above a local or synced folder,
+/// the WebDAV address entered (Nutstore's too), the whole S3 bucket, the
+/// whole Quark or Baidu drive in OpenList. The error says why a cloud can't.
+pub fn outside_store(cfg: &AppConfig) -> Result<Box<dyn Store>> {
+    let timeout = timeout(cfg);
+    let secret = |missing: &str| -> Result<String> {
+        secrets::load_for(&cfg.cloud)?.ok_or_else(|| anyhow!(crate::tr!("{missing}，请在设置里重新连接", "{missing}. Reconnect in Settings")))
+    };
+    Ok(match &cfg.cloud {
+        CloudConfig::LocalFolder { path } => Box::new(local::LocalFolder::new(path.parent().map(Path::to_path_buf).unwrap_or_else(|| path.clone()))),
+        CloudConfig::WebDav { url, username, .. } => Box::new(webdav::WebDav::new(
+            url,
+            username,
+            &secret(&crate::tr!("找不到保存的 WebDAV 密码", "The saved WebDAV password is missing"))?,
+            "",
+            timeout,
+        )?),
+        CloudConfig::S3 { endpoint, region, bucket, access_key_id, path_style, .. } => Box::new(s3::S3::new(
+            endpoint,
+            region,
+            bucket,
+            "",
+            access_key_id,
+            &secret(&crate::tr!("找不到保存的 S3 Secret Key", "The saved S3 Secret Key is missing"))?,
+            *path_style,
+            timeout,
+        )?),
+        CloudConfig::Quark { .. } => Box::new(quark::whole_drive(crate::openlist::QUARK_MOUNT, timeout)?),
+        CloudConfig::BaiduOpenList { .. } => Box::new(quark::whole_drive(crate::openlist::BAIDU_MOUNT, timeout)?),
+        other => match outside_unsupported(other) {
+            Some(why) => bail!(why),
+            None => return Err(anyhow!(NotConfigured)),
+        },
+    })
+}
+
+/// Why game files already in this cloud can't be used, if they can't
+/// ([`outside_store`]).
+pub fn outside_unsupported(cloud: &CloudConfig) -> Option<String> {
+    match cloud {
+        CloudConfig::GoogleDrive { .. } => Some(crate::tr!(
+            "Google Drive 只让 Ludonimbus 看到它自己建的文件，用不了云盘里已有的游戏文件",
+            "Google Drive lets Ludonimbus see only the files it created itself, so game files already in it can't be used"
+        )),
+        CloudConfig::BaiduPan { .. } => Some(crate::tr!(
+            "用自己的百度应用连接时，百度只让应用读写「我的应用数据」里的文件；用百度账号登录（经 OpenList）就能用网盘里已有的游戏文件",
+            "Connected with your own Baidu app, Baidu lets it read and write only its own folder under My app data; signed in with your Baidu account (through OpenList), game files already in the drive can be used"
+        )),
+        CloudConfig::None => Some(crate::tr!("还没有连接云盘", "No cloud is connected yet")),
+        _ => None,
+    }
+}
+
 /// Build a path-based store. `secret` overrides the saved password / key
 /// (used to test new settings before saving them); clouds signed in to in
 /// the browser (Google Drive, Baidu Netdisk) always use their saved sign-in.

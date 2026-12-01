@@ -16,4 +16,9 @@ restoreProgram: boolean,
 /**
  * The folder for the game's own files; `None` = don't restore them.
  */
-content: string | null, };
+content: string | null, 
+/**
+ * Files kept outside the chunks that the user picked on this PC, by
+ * their place in the backup ([`needs`]); each is checked against its hash.
+ */
+provided: { [key in string]: string }, };

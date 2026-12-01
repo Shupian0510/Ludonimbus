@@ -3,12 +3,18 @@
 // from the Rust types (src/bindings, docs/development.md).
 import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { inTauri } from "./api";
-import type { BackupInfo, BackupJob, BackupSettingsPatch, PreviewPart, SpeedReport, Targets } from "./bindings";
+import type { BackupFile, BackupInfo, BackupJob, BackupNeeded, BackupSettingsPatch, CloudEntry, PreviewPart, SpeedReport, Targets } from "./bindings";
 
 export type {
+  BackupAttachment,
+  BackupExternal,
+  BackupFile,
   BackupFinished,
   BackupInfo,
   BackupJob,
+  BackupLegacy,
+  BackupNeeded,
+  CloudEntry,
   BackupSettingsPatch as SettingsPatch,
   PartKind,
   PartSummary,
@@ -43,6 +49,16 @@ export const gameBackupApi = {
   job: (key: string) => invoke<BackupJob | null>("game_backup_job", { key }),
   takeInstall: (key: string) => invoke<boolean>("game_backup_take_install", { key }),
   pickFile: (start?: string | null) => invoke<string | null>("game_backup_pick_file", { start: start ?? null }),
+  /** Files kept outside the chunks (docs/plan-game-backup.md, section 10): the candidates, the user's cloud, a match by name and size. */
+  files: (key: string) => invoke<BackupFile[]>("game_backup_files", { key }),
+  cloudList: (dir: string) => invoke<CloudEntry[]>("game_backup_cloud_list", { dir }),
+  cloudMatch: (key: string, dir: string) => invoke<Record<string, string>>("game_backup_cloud_match", { key, dir }),
+  pickAttachment: () => invoke<string | null>("game_backup_pick_attachment"),
+  /** What a restore needs from the user, checking a picked file, an attachment. */
+  needs: (key: string, version: string, targets: Targets) => invoke<BackupNeeded[]>("game_backup_needs", { key, version, targets }),
+  checkFile: (path: string, size: number, hash: string) => invoke<boolean>("game_backup_check_file", { path, size, hash }),
+  openAttachment: (key: string, version: string, logical: string) => invoke<string>("game_backup_open_attachment", { key, version, logical }),
+  removeVersions: (key: string, versions: string[]) => invoke<void>("game_backup_delete_versions", { key, versions }),
 };
 
 /** Baidu Netdisk's download speed without membership (bytes/s; see the plan, 1.2). */

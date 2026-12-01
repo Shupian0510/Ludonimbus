@@ -13,7 +13,7 @@ use ludonimbus_core::gamebackup::{self, backup, components, install, remote, res
 use ludonimbus_core::{logger, process, tr};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -266,11 +266,31 @@ pub struct Info {
     program_optional: bool,
     /// The user added it.
     with_program: bool,
+    /// Files kept outside the chunks, by their place in the backup.
+    external: BTreeMap<String, gamebackup::ExternalSetting>,
+    /// Why game files already in this cloud can't be used (none: they can).
+    outside_unsupported: Option<String>,
+    /// Old versions that still have an emulator or firmware in them, until
+    /// the user closes the line about them.
+    legacy: Option<LegacyInfo>,
     job: Option<JobView>,
     pending_restore: Option<PendingView>,
     restore: Option<RestoreDefaults>,
     /// Problem reaching the cloud (the local part is still filled in).
     error: Option<String>,
+}
+
+/// Versions made before game backups left emulators and firmware out
+/// ([`gamebackup::legacy_versions`]).
+#[derive(Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(rename = "BackupLegacy")]
+pub struct LegacyInfo {
+    versions: Vec<String>,
+    /// About how much their emulator and firmware take (stored once, so the most of one version).
+    bytes: u64,
+    /// A newer version without them is there: deleting the old ones keeps a backup of the game.
+    can_delete: bool,
 }
 
 fn game(key: &str) -> Result<GameEntry> {
@@ -349,6 +369,9 @@ fn info(key: &str) -> Result<Info> {
         not_eligible: gamebackup::not_eligible(&g),
         program_optional: adapter.is_some_and(|a| !a.is_emulator()),
         with_program: s.with_program,
+        external: s.external.clone(),
+        outside_unsupported: ludonimbus_core::cloud::outside_unsupported(&cfg.cloud),
+        legacy: None,
         job: job(key),
         pending_restore: restore::pending(key).map(|(version, targets)| PendingView { version, targets }),
         restore: None,
@@ -376,6 +399,15 @@ fn info(key: &str) -> Result<Info> {
             }
             if let Some(newest) = versions.last() {
                 info.stored_bytes = newest.stored_size + versions[..versions.len() - 1].iter().map(|v| v.new_bytes).sum::<u64>();
+            }
+            let legacy = gamebackup::legacy_versions(&g, &versions);
+            if !legacy.is_empty() && !s.legacy_dismissed {
+                let heavy = |v: &Summary| v.components.iter().filter(|c| matches!(c.kind, Kind::Program | Kind::Firmware)).map(|c| c.total_size).sum::<u64>();
+                info.legacy = Some(LegacyInfo {
+                    versions: legacy.iter().map(|v| v.id.clone()).collect(),
+                    bytes: legacy.iter().map(|v| heavy(v)).max().unwrap_or(0),
+                    can_delete: versions.len() > legacy.len(),
+                });
             }
             info.versions = versions.into_iter().rev().collect();
         }
@@ -412,6 +444,9 @@ pub struct SettingsPatch {
     skip: Option<Vec<Kind>>,
     extra_content: Option<Vec<String>>,
     with_program: Option<bool>,
+    /// Every file kept outside the chunks (replaces what was there).
+    external: Option<BTreeMap<String, gamebackup::ExternalSetting>>,
+    legacy_dismissed: Option<bool>,
 }
 
 #[tauri::command]
@@ -437,8 +472,188 @@ pub async fn game_backup_set(key: String, patch: SettingsPatch) -> CmdResult<()>
             if let Some(w) = patch.with_program {
                 s.with_program = w;
             }
+            if let Some(x) = patch.external {
+                s.external = x;
+            }
+            if let Some(d) = patch.legacy_dismissed {
+                s.legacy_dismissed = d;
+            }
         })?;
         Ok(())
+    })
+    .await
+}
+
+/// A file of the game big enough to keep outside the chunks.
+#[derive(Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupFile {
+    /// Its place in the backup: the key of [`gamebackup::GameSettings::external`].
+    logical: String,
+    path: String,
+    size: u64,
+}
+
+/// Files smaller than this are always uploaded.
+const OUTSIDE_MIN: u64 = 1 << 20;
+
+/// The game's files (its own files, or the whole folder) that could be kept
+/// outside the chunks: 1 MB and bigger, biggest first.
+#[tauri::command]
+pub async fn game_backup_files(key: String) -> CmdResult<Vec<BackupFile>> {
+    blocking(move || {
+        let g = game(&key)?;
+        let s = gamebackup::settings(&key);
+        let mut out: Vec<BackupFile> = components::plan(&g, &gamebackup::options(&s, None))?
+            .into_iter()
+            .filter(|c| matches!(c.kind, Kind::Content | Kind::Folder))
+            .flat_map(|c| c.files)
+            .filter(|f| f.size >= OUTSIDE_MIN)
+            .map(|f| BackupFile { logical: f.logical, path: f.abs.display().to_string(), size: f.size })
+            .collect();
+        out.sort_by(|a, b| b.size.cmp(&a.size).then(a.logical.cmp(&b.logical)));
+        out.truncate(200);
+        Ok(out)
+    })
+    .await
+}
+
+/// One entry of a folder in the user's cloud, outside Ludonimbus's folder.
+#[derive(Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudEntry {
+    name: String,
+    is_dir: bool,
+    size: u64,
+}
+
+/// A folder of the user's cloud from the top of the drive (`""`), folders first.
+#[tauri::command]
+pub async fn game_backup_cloud_list(dir: String) -> CmdResult<Vec<CloudEntry>> {
+    blocking(move || {
+        ludonimbus_core::cloud::store::check_path(&dir).or_else(|e| if dir.is_empty() { Ok(()) } else { Err(e) })?;
+        let outside = ludonimbus_core::cloud::outside_store(&config::load()?)?;
+        let mut out: Vec<CloudEntry> =
+            outside.list(dir.trim_matches('/'))?.into_iter().map(|e| CloudEntry { name: e.name, is_dir: e.is_dir, size: e.size }).collect();
+        out.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+        Ok(out)
+    })
+    .await
+}
+
+/// The game's files that have a copy under `dir` in the user's cloud (same
+/// name and size, anywhere below it): their place in the backup → the
+/// copy's place in the cloud. Nothing is saved; the dialog shows them first.
+#[tauri::command]
+pub async fn game_backup_cloud_match(key: String, dir: String) -> CmdResult<BTreeMap<String, String>> {
+    blocking(move || {
+        let g = game(&key)?;
+        let outside = ludonimbus_core::cloud::outside_store(&config::load()?)?;
+        // Name and size → place, walking at most a few hundred folders.
+        let mut found: HashMap<(String, u64), String> = HashMap::new();
+        let mut todo = vec![dir.trim_matches('/').to_string()];
+        let mut walked = 0;
+        while let Some(d) = todo.pop() {
+            walked += 1;
+            if walked > 300 {
+                break;
+            }
+            for e in outside.list(&d)? {
+                let path = if d.is_empty() { e.name.clone() } else { format!("{d}/{}", e.name) };
+                if e.is_dir {
+                    todo.push(path);
+                } else if e.size >= OUTSIDE_MIN {
+                    found.entry((e.name.to_lowercase(), e.size)).or_insert(path);
+                }
+            }
+        }
+        let s = gamebackup::settings(&key);
+        let files =
+            components::plan(&g, &gamebackup::options(&s, None))?.into_iter().filter(|c| matches!(c.kind, Kind::Content | Kind::Folder)).flat_map(|c| c.files);
+        Ok(files
+            .filter_map(|f| {
+                let name = f.abs.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+                found.get(&(name, f.size)).map(|path| (f.logical, path.clone()))
+            })
+            .collect())
+    })
+    .await
+}
+
+/// Pick a small file to attach to a file kept by its hash (4 MB at most).
+#[tauri::command]
+pub async fn game_backup_pick_attachment() -> CmdResult<Option<String>> {
+    blocking(move || {
+        let Some(p) = rfd::FileDialog::new().set_title(tr!("选择附件（最多 4 MB）", "Choose an attachment (4 MB at most)")).pick_file() else {
+            return Ok(None);
+        };
+        if std::fs::metadata(&p)?.len() > gamebackup::MAX_ATTACHMENT {
+            bail!(tr!("附件最多 4 MB", "An attachment can be 4 MB at most"));
+        }
+        Ok(Some(p.display().to_string()))
+    })
+    .await
+}
+
+/// The version `id` of `key`, and its manifest.
+fn version_of(store: &dyn ludonimbus_core::cloud::store::Store, key: &str, id: &str) -> Result<Summary> {
+    remote::list_versions(store, key)?
+        .into_iter()
+        .find(|s| s.id == id)
+        .ok_or_else(|| anyhow!(tr!("云端已经没有这个版本了", "This version is no longer in the cloud")))
+}
+
+/// The files a restore of `version` to `targets` needs the user to pick.
+#[tauri::command]
+pub async fn game_backup_needs(key: String, version: String, targets: restore::Targets) -> CmdResult<Vec<restore::Needed>> {
+    blocking(move || {
+        let cfg = config::load()?;
+        let provider = gamebackup::open(&cfg)?;
+        let store = provider.files();
+        let outside = ludonimbus_core::cloud::outside_store(&cfg).ok();
+        restore::needs(store, outside.as_deref(), &key, &version_of(store, &key, &version)?, &targets)
+    })
+    .await
+}
+
+/// Whether the file at `path` is the one a restore needs (size, then hash).
+#[tauri::command]
+pub async fn game_backup_check_file(path: String, size: u64, hash: String) -> CmdResult<bool> {
+    blocking(move || {
+        let p = Path::new(&path);
+        Ok(std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() == size) && restore::hash_file(p).is_ok_and(|h| h == hash))
+    })
+    .await
+}
+
+/// Attachments opened with the system's program; any other kind is only
+/// shown in its folder (a file from the cloud is never run).
+const OPENABLE: [&str; 4] = ["torrent", "txt", "nfo", "md"];
+
+/// Download an attachment of `version` and open it (or show it in its folder).
+#[tauri::command]
+pub async fn game_backup_open_attachment(key: String, version: String, logical: String) -> CmdResult<String> {
+    blocking(move || {
+        let cfg = config::load()?;
+        let provider = gamebackup::open(&cfg)?;
+        let store = provider.files();
+        let m = remote::read_manifest(store, &key, &version_of(store, &key, &version)?)?;
+        let a = m
+            .components
+            .iter()
+            .flat_map(|c| c.externals())
+            .find(|(_, f, _)| f.p == logical)
+            .and_then(|(_, _, x)| x.attachment.clone())
+            .ok_or_else(|| anyhow!(tr!("这个文件没有附件", "This file has no attachment")))?;
+        let dir = std::env::temp_dir().join("Ludonimbus-attachments").join(&key);
+        let path = restore::fetch_attachment(store, &a, &dir)?;
+        let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+        if OPENABLE.contains(&ext.as_str()) {
+            opener::open(&path).map_err(|e| anyhow!("{e}"))?;
+        } else {
+            opener::reveal(&path).map_err(|e| anyhow!("{e}"))?;
+        }
+        Ok(path.display().to_string())
     })
     .await
 }
@@ -483,12 +698,32 @@ pub async fn game_backup_start(app: AppHandle, key: String) -> CmdResult<()> {
                 params: Default::default(),
                 keep: s.keep_count(),
                 comment: String::new(),
+                external: s.external.clone(),
             };
-            let out = backup::backup(store, &g, &device, &opts, cancel, &|p| progress(p.phase, p.done, p.total, p.uploaded, p.elapsed_secs))?;
+            // Files the user says are in the cloud already are checked there.
+            let outside = if s.external.values().any(|x| x.cloud.is_some()) { ludonimbus_core::cloud::outside_store(&cfg).ok() } else { None };
+            let out = backup::backup_with(store, outside.as_deref(), &g, &device, &opts, cancel, &|p| {
+                progress(p.phase, p.done, p.total, p.uploaded, p.elapsed_secs)
+            })?;
             let message = match &out {
                 backup::Outcome::Unchanged { .. } => tr!("游戏文件没有变化，不需要更新备份", "The game files haven't changed; the backup is up to date"),
-                backup::Outcome::Created { uploaded, .. } => {
-                    tr!("备份完成，上传了 {} MB", "Backup finished; {} MB uploaded", uploaded / 1_048_576)
+                backup::Outcome::Created { uploaded, kept_outside, uploaded_instead, .. } => {
+                    let mut m = tr!("备份完成，上传了 {} MB", "Backup finished; {} MB uploaded", uploaded / 1_048_576);
+                    if *kept_outside > 0 {
+                        m += &tr!(
+                            "；{} 个文件没有上传（在云盘里或只记了校验值）",
+                            "; {} files weren't uploaded (in the cloud already, or by hash)",
+                            kept_outside
+                        );
+                    }
+                    if !uploaded_instead.is_empty() {
+                        m += &tr!(
+                            "；云盘里没找到一样的 {} 个文件，这次上传了",
+                            "; {} files weren't found as they are in the cloud, so they were uploaded",
+                            uploaded_instead.len()
+                        );
+                    }
+                    m
                 }
             };
             Ok((message, serde_json::to_value(&out).ok()))
@@ -520,7 +755,11 @@ pub async fn game_backup_restore(app: AppHandle, key: String, version: String, t
                 .find(|s| s.id == version)
                 .ok_or_else(|| anyhow!(tr!("云端已经没有这个版本了", "This version is no longer in the cloud")))?;
             let threads = gamebackup::default_threads(store.kind());
-            let (m, report) = restore::restore(store, &key, &summary, &targets, threads, cancel, &|p| progress(p.phase, p.done, p.total, 0, p.elapsed_secs))?;
+            // Files the backup points at in the cloud come from there.
+            let outside = ludonimbus_core::cloud::outside_store(&cfg).ok();
+            let (m, report) = restore::restore_with(store, outside.as_deref(), &key, &summary, &targets, threads, cancel, &|p| {
+                progress(p.phase, p.done, p.total, 0, p.elapsed_secs)
+            })?;
             let mut notes = vec![if report.kept > 0 {
                 tr!(
                     "恢复完成：写入 {} 个文件，{} 个已经在本机，没有改动",
@@ -587,6 +826,34 @@ pub async fn game_backup_delete(app: AppHandle, key: String, version: String) ->
                 )
             } else {
                 tr!("已删除这个版本，释放了 {} MB", "Version deleted; {} MB freed", gc.freed_bytes / 1_048_576)
+            };
+            Ok((message, serde_json::to_value(&gc).ok()))
+        })
+    })
+    .await
+}
+
+/// Delete several versions of `key` (the old ones that still have an
+/// emulator or firmware in them), then the data no version uses any more.
+#[tauri::command]
+pub async fn game_backup_delete_versions(app: AppHandle, key: String, versions: Vec<String>) -> CmdResult<()> {
+    blocking(move || {
+        let cfg = config::load()?;
+        cfg.require_game(&key)?;
+        let device = cfg.device.clone();
+        start_job(&app, &key.clone(), "delete", None, move |progress, _cancel| {
+            let provider = gamebackup::open(&cfg)?;
+            let store = provider.files();
+            let lock = remote::Lock::acquire(store, &key, &device.id, &device.name, "cleanup")?;
+            for v in &versions {
+                remote::delete_version(store, &key, v)?;
+            }
+            let gc = remote::collect_garbage(store, (&device.id, &device.name), Some(&key), &|d, t| progress("cleaning", d as u64, t as u64, 0, 0.0))?;
+            lock.release()?;
+            let message = if gc.postponed {
+                tr!("已删除 {} 个旧版本；不再使用的数据以后再清理", "{} old versions deleted; unused data is cleaned up later", versions.len())
+            } else {
+                tr!("已删除 {} 个旧版本，释放了 {} MB", "{} old versions deleted; {} MB freed", versions.len(), gc.freed_bytes / 1_048_576)
             };
             Ok((message, serde_json::to_value(&gc).ok()))
         })

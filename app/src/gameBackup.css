@@ -69,3 +69,82 @@
 .gb-versions > b {
   margin-top: 6px;
 }
+
+/* Files not uploaded (GameBackupOutside.tsx): one row per big file. */
+.gb-outside {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+  max-height: 52vh;
+  overflow-y: auto;
+}
+.gb-outside-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px 12px;
+  align-items: center;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.gb-outside-file {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  min-width: 0;
+}
+.gb-outside-file > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gb-outside-row .select {
+  width: auto;
+}
+.gb-outside-more {
+  grid-column: 1 / -1;
+}
+.gb-outside-more .grow {
+  flex: 1;
+  min-width: 0;
+}
+.gb-crumbs {
+  gap: 4px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.gb-cloud-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 52vh;
+  overflow-y: auto;
+}
+.gb-cloud-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.gb-cloud-item:hover:not(:disabled) {
+  background: var(--surface-2);
+}
+.gb-cloud-item:disabled {
+  cursor: default;
+  color: var(--text-2);
+}
+.gb-cloud-item .grow {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
