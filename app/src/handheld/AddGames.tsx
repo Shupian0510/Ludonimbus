@@ -17,7 +17,7 @@ import { focusFirst, Hints, useButtons } from "./nav";
 /** A game worth offering: not added, installed, its saves known or findable. */
 const offered = (f: Found) => !f.addedKey && !f.registryOnly && !f.notInstalled && (f.saves.length > 0 || !!f.ludusaviTitle || !!f.adapter);
 
-export function AddGames({ onDone, onBack, onMenu }: { onDone: () => Promise<void>; onBack: () => void; onMenu: () => void }) {
+export function AddGames({ onDone, onBack, onSection }: { onDone: () => Promise<void>; onBack: () => void; onSection: (d: number) => void }) {
   const t = useT();
   const h = t.handheld;
   const ui = useUi();
@@ -117,7 +117,9 @@ export function AddGames({ onDone, onBack, onMenu }: { onDone: () => Promise<voi
         setPicked(new Set());
       } else onBack();
     },
-    start: onMenu,
+    // LB / RB: the other sections (not while a folder's games are listed: B goes back to the list first).
+    lb: probe ? undefined : () => onSection(-1),
+    rb: probe ? undefined : () => onSection(1),
   });
 
   const titles = probe ? probe.titles.filter((x) => !x.ignored).sort((a, b) => Number(b.hasSaves) - Number(a.hasSaves) || a.name.localeCompare(b.name)) : [];

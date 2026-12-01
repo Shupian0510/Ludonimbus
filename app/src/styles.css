@@ -3336,47 +3336,545 @@ button.member:hover {
   color: var(--text);
   z-index: 10;
 }
-.hh-head {
-  display: flex;
+/* The big screen's frame (handheld/Frame.tsx), as RecompLauncher's TV mode lays it out: the bar
+   (brand · the sections LB / RB go through, or a Back pill · the cloud and the time), the page, the
+   hints; the art of the game in view behind, shaded so the words stay readable. */
+.hh-topbar,
+.hh-main,
+.hh-hints,
+.hh-libbar {
+  position: relative;
+  z-index: 1;
+}
+.hh-topbar {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
   align-items: center;
   gap: 24px;
-  padding: 22px 48px 10px;
+  padding: 20px 48px 12px;
 }
-.hh-head > img {
-  width: 40px;
-  height: 40px;
-}
-.hh-tabs {
-  display: flex;
+.hh-brand {
+  display: inline-flex;
   align-items: center;
-  gap: 18px;
-  font-size: 22px;
-  font-weight: 600;
+  gap: 12px;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
 }
-.hh-tabs .hh-glyph {
+.hh-brand img {
   width: 36px;
   height: 36px;
 }
-.hh-tabs span:not(.hh-glyph) {
-  color: var(--muted);
-  padding-bottom: 6px;
-  border-bottom: 3px solid transparent;
-}
-.hh-tabs span.on {
-  color: var(--text);
-  border-color: var(--accent);
-}
-.hh-head-right {
-  margin-left: auto;
+.hh-sections {
   display: inline-flex;
   align-items: center;
+  gap: 4px;
+  padding: 6px;
+  border-radius: 999px;
+  background: rgba(13, 16, 22, 0.62);
+  border: 1px solid var(--line);
+  backdrop-filter: blur(12px);
+}
+.hh-sections .hh-glyph {
+  width: 32px;
+  height: 32px;
+  margin: 0 6px;
+  color: var(--text-2);
+}
+.hh-sections span {
+  padding: 8px 20px;
+  border-radius: 999px;
+  color: var(--text-2);
+  font-size: 17px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.hh-sections span.on {
+  background: var(--text);
+  color: var(--bg);
+}
+.hh-backpill,
+.hh-bar-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  justify-self: center;
+  font-size: 18px;
+  font-weight: 600;
+}
+.hh-backpill {
+  padding: 6px 20px 6px 8px;
+  border-radius: 999px;
+  background: rgba(13, 16, 22, 0.62);
+  border: 1px solid var(--line);
+  backdrop-filter: blur(12px);
+  max-width: 50vw;
+}
+.hh-backpill > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hh-status {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
   gap: 20px;
   font-size: 15px;
+  color: var(--text-2);
+  min-width: 0;
+  overflow: hidden;
 }
-/* The page shown (the library, settings…): Start opens the others. */
-.hh-title {
-  font-size: 20px;
+.hh-status-cloud {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hh-brand {
+  min-width: 0;
+}
+@media (max-width: 1100px) {
+  .hh-status-cloud,
+  .hh-brand > span {
+    display: none;
+  }
+}
+.hh-clock {
+  font-size: 19px;
   font-weight: 600;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.hh-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.hh-backdrop img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.55;
+  animation: hh-bd-in 0.5s ease both;
+}
+.hh-backdrop.soft img {
+  filter: blur(26px) saturate(1.2);
+  transform: scale(1.12);
+  opacity: 0.4;
+}
+.hh-backdrop::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(180deg, rgba(13, 16, 22, 0.55) 0%, rgba(13, 16, 22, 0.2) 22%, rgba(13, 16, 22, 0.86) 58%, var(--bg) 100%),
+    linear-gradient(90deg, rgba(13, 16, 22, 0.82) 0%, rgba(13, 16, 22, 0.1) 62%);
+}
+.hh-backdrop.plain::after {
+  background: none;
+}
+@keyframes hh-bd-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* The library leads with the game the highlight is on (RecompLauncher's Home), then the ones played last. */
+.hh-hero {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 12px;
+  min-height: 34vh;
+  max-width: 1100px;
+  padding: 8px 0 22px;
+}
+.hh-hero > * {
+  animation: hh-hero-in 0.35s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+@keyframes hh-hero-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+.hh-kick {
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+.hh-kick .when {
+  color: inherit;
+}
+.hh-hero-name {
+  margin: 0;
+  font-size: 54px;
+  line-height: 1.05;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  text-shadow: 0 4px 30px rgba(0, 0, 0, 0.5);
+}
+.hh-hero-logo {
+  max-width: min(520px, 60%);
+  max-height: 150px;
+  object-fit: contain;
+  object-position: left bottom;
+  filter: drop-shadow(0 6px 24px rgba(0, 0, 0, 0.55));
+}
+.hh-hero-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 22px;
+  margin: 0;
+  font-size: 17px;
+  color: var(--text-2);
+}
+.hh-dock {
+  margin-bottom: 26px;
+}
+.hh-dock h3,
+.hh-grid-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 14px;
+  font-size: 21px;
+  font-weight: 700;
+}
+.hh-grid-head .muted {
+  margin-left: auto;
+  font-size: 15px;
+  font-weight: 500;
+}
+.hh-dockrow {
+  display: flex;
+  gap: 20px;
+  overflow-x: auto;
+  padding: 8px 6px 14px;
+  margin: -8px -6px 0;
+  scrollbar-width: none;
+}
+.hh .hh-wide {
+  position: relative;
+  flex: none;
+  width: 320px;
+  aspect-ratio: 920 / 430;
+  padding: 0;
+  border: 0;
+  border-radius: 16px;
+  overflow: hidden;
+  background: var(--panel);
+  color: inherit;
+  cursor: pointer;
+  outline: none;
+  transition:
+    transform 0.18s ease,
+    box-shadow 0.18s ease;
+}
+.hh-wide > img,
+.hh-wide > .cover-fallback {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.hh-wide .cap {
+  position: absolute;
+  inset: auto 0 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 26px 14px 10px;
+  text-align: left;
+  background: linear-gradient(180deg, transparent, rgba(0, 0, 0, 0.82));
+}
+.hh-wide .cap b {
+  font-size: 16px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hh-wide .cap small {
+  font-size: 13px;
+  color: var(--text-2);
+}
+.hh .hh-wide[data-current] {
+  transform: scale(1.04);
+  box-shadow:
+    0 0 0 4px var(--accent),
+    0 18px 36px rgba(0, 0, 0, 0.6);
+}
+
+/* A short list over the page from the right (handheld/Sheet.tsx): a game's options, the library's filter and order, the menu. */
+.hh-sheet-back {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  justify-content: flex-end;
+  background: rgba(2, 4, 8, 0.55);
+  animation: hh-fade 0.2s ease both;
+}
+.hh-sheet {
+  width: min(520px, 92vw);
+  height: 100%;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 48px 32px 32px;
+  background: linear-gradient(180deg, var(--panel), var(--bg-2));
+  border-left: 1px solid var(--line);
+  box-shadow: -30px 0 80px rgba(0, 0, 0, 0.5);
+  animation: hh-sheet-in 0.28s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  scrollbar-width: none;
+}
+.hh-sheet > * {
+  flex: none;
+}
+.hh-sheet h2 {
+  margin: 0 0 12px;
+  font-size: 26px;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hh-sheet hr {
+  width: 100%;
+  margin: 8px 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+.hh .hh-sheet-item {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 16px;
+  text-align: left;
+}
+.hh-sheet-item .k {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.hh-sheet-item .k small {
+  color: var(--text-2);
+  font-size: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hh .hh-sheet .hh-sheet-item.on {
+  color: var(--accent-text);
+}
+.hh .hh-sheet .hh-sheet-item.danger,
+.hh .hh-list .hh-list-row.danger {
+  color: var(--bad-text);
+}
+@keyframes hh-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes hh-sheet-in {
+  from {
+    transform: translateX(40px);
+    opacity: 0;
+  }
+}
+
+/* A game's page: its actions beside its details, as RecompLauncher's game page; its saves below. */
+.hh-game-top {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 400px);
+  gap: 36px;
+  align-items: end;
+  min-height: 40vh;
+  margin-bottom: 30px;
+}
+.hh-gcol {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+.hh-gchips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.hh .hh-gcol .hh-gchips .hh-chip {
+  padding: 6px 14px;
+  font-size: 15px;
+  background: rgba(13, 16, 22, 0.55);
+}
+.hh-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  margin-top: 6px;
+}
+.hh-acts .hh-glyph {
+  width: 26px;
+  height: 26px;
+}
+.hh-panel {
+  padding: 22px 26px;
+  border-radius: 20px;
+  background: rgba(17, 21, 29, 0.74);
+  border: 1px solid var(--line);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.4);
+  backdrop-filter: blur(18px);
+}
+.hh-panel h2 {
+  margin: 0 0 6px;
+  font-size: 18px;
+}
+.hh-panel dl {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+}
+.hh-panel dl > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  min-height: 48px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.hh-panel dl > div:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+.hh-panel dt {
+  flex: none;
+  color: var(--text-2);
+  font-size: 15px;
+}
+.hh-panel dd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  min-width: 0;
+  font-size: 15px;
+  font-weight: 600;
+  text-align: right;
+}
+@media (max-width: 1000px) {
+  .hh-game-top {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* A game's achievements and screenshots (handheld/GameMedia.tsx). */
+.hh-ach-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 18px;
+  margin-bottom: 18px;
+}
+.hh-ach-count {
+  font-size: 28px;
+  font-weight: 800;
+}
+.hh .hh-ach {
+  align-items: center;
+}
+.hh-ach > img,
+.hh-ach-noicon {
+  flex: none;
+  width: 56px;
+  height: 56px;
+  border-radius: 10px;
+  object-fit: cover;
+  display: grid;
+  place-items: center;
+  background: var(--panel-2);
+  color: var(--muted);
+}
+.hh-ach.locked > img {
+  filter: grayscale(1);
+  opacity: 0.45;
+}
+.hh-ach-text {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.hh-ach-text b {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.hh-ach.locked .hh-ach-text b {
+  color: var(--text-2);
+}
+.hh-ach-none h3 {
+  margin: 18px 0 10px;
+}
+.hh-grow {
+  flex: 1;
+  min-width: 0;
+}
+.hh-shot-wait {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: var(--panel-2);
+}
+.hh-shot-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 12px 4px 0;
+}
+.hh-shot-bar .hh-hints {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+/* Focusable for the controller, out of sight: B and LB / RB do the work. */
+.hh .hh-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.hh-path {
+  font-family: "Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace;
+  font-size: 15px;
+  color: var(--text-2);
+  word-break: break-all;
+}
+.hh-report-body {
+  max-height: 32vh;
+  overflow: auto;
+  padding: 12px 14px;
+  border-radius: var(--radius);
+  background: var(--surface-inset);
+  font-size: 13px;
+  white-space: pre-wrap;
+  color: var(--text-2);
 }
 .hh-main {
   flex: 1;
@@ -3433,7 +3931,7 @@ button.member:hover {
 .hh-card.missing .hh-card-name {
   color: var(--muted);
 }
-.hh button[data-nav]:not(.hh-card) {
+.hh button[data-nav]:not(.hh-card):not(.hh-wide) {
   display: inline-flex;
   align-items: center;
   gap: 10px;
@@ -3455,7 +3953,7 @@ button.member:hover {
   border-color: transparent;
   font-weight: 600;
 }
-.hh button[data-nav]:not(.hh-card)[data-current] {
+.hh button[data-nav]:not(.hh-card):not(.hh-wide)[data-current] {
   outline: 3px solid var(--accent);
   outline-offset: 3px;
 }
@@ -4734,7 +5232,7 @@ code.sample {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 10px 32px 0;
+  padding: 10px 48px 0;
 }
 .hh-libtabs {
   display: flex;

@@ -1,7 +1,7 @@
 // Big screen: achievements and screenshots over every game (the desktop's
-// 「成就与截图」, MediaHub.tsx), run with a controller. LB / RB switch
-// between the two; A on a game opens its page, A on a screenshot shows it
-// large.
+// 「成就与截图」, MediaHub.tsx), run with a controller. LT / RT switch
+// between the two (LB / RB are the sections); A on a game opens its page,
+// A on a screenshot shows it large.
 import { useEffect, useState } from "react";
 import { achievementsApi, type AchievementsView } from "../achievementsApi";
 import { api, type GameView, type Overview } from "../api";
@@ -11,7 +11,7 @@ import { focusFirst, Glyph, Hints, useButtons } from "./nav";
 
 type Shot = { key: string; game: string; url: string; at: string | null };
 
-export function Media({ overview, onOpen, onBack, onMenu }: { overview: Overview; onOpen: (key: string) => void; onBack: () => void; onMenu: () => void }) {
+export function Media({ overview, onOpen, onBack, onSection }: { overview: Overview; onOpen: (key: string) => void; onBack: () => void; onSection: (d: number) => void }) {
   const t = useT();
   const h = t.handheld;
   const [tab, setTab] = useState<"achievements" | "screenshots">("achievements");
@@ -54,17 +54,20 @@ export function Media({ overview, onOpen, onBack, onMenu }: { overview: Overview
     const id = requestAnimationFrame(focusFirst);
     return () => cancelAnimationFrame(id);
   }, [tab, rows, shots]);
+  // LT / RT: achievements or screenshots; LB / RB: the other sections.
+  const flip = () => setTab(tab === "achievements" ? "screenshots" : "achievements");
   useButtons({
-    lb: () => setTab(tab === "achievements" ? "screenshots" : "achievements"),
-    rb: () => setTab(tab === "achievements" ? "screenshots" : "achievements"),
+    lt: flip,
+    rt: flip,
+    lb: () => onSection(-1),
+    rb: () => onSection(1),
     b: () => (big ? setBig(null) : onBack()),
-    start: onMenu,
   });
 
   return (
     <>
       <div className="hh-libbar">
-        <Glyph b="lb" />
+        <Glyph b="lt" />
         <div className="hh-libtabs" role="tablist">
           <span role="tab" aria-selected={tab === "achievements"} className={tab === "achievements" ? "on" : ""}>
             {h.achievements}
@@ -73,7 +76,7 @@ export function Media({ overview, onOpen, onBack, onMenu }: { overview: Overview
             {h.screenshots}
           </span>
         </div>
-        <Glyph b="rb" />
+        <Glyph b="rt" />
       </div>
       <main className="hh-main">
         {tab === "achievements" &&
@@ -124,7 +127,7 @@ export function Media({ overview, onOpen, onBack, onMenu }: { overview: Overview
           </button>
         </div>
       )}
-      <Hints items={[["a", h.open], ["lb", tab === "achievements" ? h.screenshots : h.achievements], ["start", h.menu], ["b", h.back]]} />
+      <Hints items={[["a", h.open], ["rt", tab === "achievements" ? h.screenshots : h.achievements], ["b", h.back]]} />
     </>
   );
 }

@@ -1,12 +1,15 @@
 // Big screen mode (docs/archive/plan-phase5.md §1.1; the 1.0 backlog, item 5): full
-// screen, large, run with a controller, on handhelds and TVs. Shows the save library (one card per game, grey when
-// it isn't on this device), a game's sync status, its versions and its
-// saves as the desktop's Saves tab arranges them (here first, then one group
-// per other source; make one the current one, take one here, send it to
-// another version), and the settings. Handheld users start here, so it has
-// its own first-run guide (Guide.tsx), connects every cloud (CloudSetup.tsx)
-// and picks folders and programs with its own file browser (Browse.tsx). The
-// save finder stays in the desktop view.
+// screen, large, run with a controller, on handhelds and TVs. Laid out as
+// RecompLauncher's TV mode: the bar at the top with the sections LB / RB go
+// through (the library, achievements & screenshots, adding games, settings),
+// the hints at the bottom, the art of the game in view behind (Frame.tsx).
+// The library leads with the game the highlight is on and the ones played
+// last; a game's page has its actions beside its details, its saves below as
+// the desktop's Saves tab arranges them (here first, then one group per other
+// source), and X opens its options (Sheet.tsx). Handheld users start here, so
+// it has its own first-run guide (Guide.tsx), connects every cloud
+// (CloudSetup.tsx) and picks folders and programs with its own file browser
+// (Browse.tsx). The save finder stays in the desktop view.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { achievementsApi } from "../achievementsApi";
 import { api, errorText, GameDevices, HandheldInfo, HandheldMode, inTauri, Overview, PlatformMark as Mark, SaveSource, SaveSources, seenOf, Settings as SettingsData, SnapshotList, SnapshotSummary, StatusReport, TransferPlan } from "../api";
@@ -17,6 +20,7 @@ import { matchOf, takeable } from "../components/Onboarding";
 import { familyOf, variantLabel } from "../components/SaveLibrary";
 import { arrange, syncedOf } from "../components/Saves";
 import { versionOf } from "../components/SaveSources";
+import { steamable } from "../components/gameTags";
 import { cmpOf, ConvertChip, Delta, DeviceChip, learnDeviceKinds, Pill, PlatformMark, PlayDelta, playedOf, SaveCard, SaveCompare, Side, Stat, When } from "../components/kit";
 import { Badge, Icon, Spinner, useUi } from "../components/ui";
 import { bytes, dateTime, duration, outcomeText, statusInfo } from "../format";
@@ -28,20 +32,28 @@ import { Accounts } from "./Accounts";
 import { AddGames } from "./AddGames";
 import { CloudSetup } from "./CloudSetup";
 import { Dialog } from "./Dialog";
+import { Backdrop, Bar, SECTIONS, type Section } from "./Frame";
+import { cardOf, useGameActions, versionName } from "./gameActions";
 import { GameFiles } from "./GameFiles";
+import { GameMedia } from "./GameMedia";
+import { GameSettings } from "./GameSettings";
 import { Guide } from "./Guide";
 import { Keyboard } from "./Keyboard";
 import { Media } from "./Media";
 import { type Button, chooseLayout, chosenLayout, focusFirst, Glyph, Hints, type Layout, NavRoot, useButtons, useLayout, useSounds } from "./nav";
+import { ReportBig } from "./Report";
+import { Sheet, type SheetItem, useAsk } from "./Sheet";
 
 type Screen =
-  | { name: "library" }
-  | { name: "game"; key: string }
-  | { name: "settings" }
-  | { name: "media" }
-  | { name: "add" }
+  | { name: Section }
+  | { name: "game"; key: string; from: Section }
+  | { name: "game-media"; key: string; from: Section }
+  | { name: "game-settings"; key: string; from: Section }
   | { name: "guide" }
   | { name: "cloud" };
+
+const isSection = (s: Screen): s is { name: Section } => (SECTIONS as string[]).includes(s.name);
+const SECTION_ICON: Record<Section, string> = { library: "library", media: "trophy", add: "plus", settings: "settings" };
 
 export function Handheld({ onDesktop }: { onDesktop: () => void }) {
   return (
@@ -59,7 +71,7 @@ function Shell({ onDesktop }: { onDesktop: () => void }) {
   // Browser preview: ?handheld&scene=handheld-game opens a game with saves from elsewhere,
   // handheld-cloud the cloud's options (docs screenshots); handheld-guide the guide (below).
   const [screen, setScreen] = useState<Screen>(() =>
-    sceneIs("handheld-game") ? { name: "game", key: "celeste" } : sceneIs("handheld-cloud") ? { name: "cloud" } : { name: "library" },
+    sceneIs("handheld-game") ? { name: "game", key: "celeste", from: "library" } : sceneIs("handheld-cloud") ? { name: "cloud" } : { name: "library" },
   );
 
   const reload = useCallback(async () => {
@@ -94,103 +106,101 @@ function Shell({ onDesktop }: { onDesktop: () => void }) {
   useTauriEvent("library-changed", () => void reload());
   useTauriEvent("game-stopped", () => void reload());
 
-  const tab = (name: "library" | "settings") => setScreen(name === "library" ? { name: "library" } : { name: "settings" });
-  // Start: where to go (more pages join this menu).
+  const go = (s: Section) => setScreen({ name: s });
+  // LB / RB: the section before or after (RecompLauncher's sections).
+  const step = (d: number) =>
+    setScreen((s) => {
+      if (!isSection(s)) return s;
+      const i = SECTIONS.indexOf(s.name);
+      return { name: SECTIONS[(i + d + SECTIONS.length) % SECTIONS.length] };
+    });
+  const open = (key: string) => setScreen((s) => ({ name: "game", key, from: isSection(s) ? s.name : "from" in s ? s.from : "library" }));
+  // Start: the menu, on every page (one that uses Start itself takes it first).
   const [menu, setMenu] = useState(false);
   const exit = () => api.quitHandheld().then(onDesktop);
-  // Start opens the menu on every page (one that uses Start itself takes it first).
   useButtons({ start: () => setMenu(true) }, true);
+
+  const nameOf = (key: string) => overview?.games.find((g) => g.key === key)?.name ?? overview?.cloudOnly.find((g) => g.key === key)?.name ?? "";
+  const back = screen.name === "game" ? h.sections[screen.from] : screen.name === "game-media" || screen.name === "game-settings" ? nameOf(screen.key) : undefined;
+  const title = screen.name === "guide" ? h.guide.title : screen.name === "cloud" ? h.cloudSetup.title : undefined;
 
   return (
     <div className="hh">
-      <header className="hh-head">
-        <img src="/app-icon-small.svg" alt="" />
-        <span className="hh-title">
-          {screen.name === "settings"
-            ? h.settings
-            : screen.name === "media"
-              ? h.media
-              : screen.name === "add"
-                ? h.addGames
-                : screen.name === "guide"
-                  ? h.guide.title
-                  : screen.name === "cloud"
-                    ? h.cloudSetup.title
-                    : h.library}
-        </span>
-        <span className="hh-head-right muted">
-          {overview && (overview.cloud.kind === "none" ? h.noCloud : overview.cloud.label)}
-          <span className="hh-hint">
-            <Glyph b="start" /> {h.menu}
-          </span>
-        </span>
-      </header>
+      <Bar section={isSection(screen) ? screen.name : undefined} back={back} title={title} overview={overview} />
       {error && <div className="hh-error">{error}</div>}
       {!overview && !error && (
         <div className="hh-center">
           <Spinner />
         </div>
       )}
-      {overview && screen.name === "library" && (
-        <Library
-          overview={overview}
-          onOpen={(key) => setScreen({ name: "game", key })}
-          onRefresh={reload}
-          onMenu={() => setMenu(true)}
-          onExit={exit}
-          onCloud={() => setScreen({ name: "cloud" })}
-        />
-      )}
-      {overview && screen.name === "guide" && <Guide overview={overview} onChanged={reload} onFinish={() => tab("library")} />}
+      {overview && screen.name === "library" && <Library overview={overview} onOpen={open} onRefresh={reload} onExit={exit} onCloud={() => setScreen({ name: "cloud" })} onSection={step} />}
+      {overview && screen.name === "guide" && <Guide overview={overview} onChanged={reload} onFinish={() => go("library")} />}
       {overview && screen.name === "cloud" && (
         <CloudScreen
           onDone={async () => {
             await reload();
             api.refreshCloudLibrary().then(reload, () => undefined);
-            tab("library");
+            go("library");
           }}
-          onBack={() => tab(overview.cloud.kind === "none" ? "library" : "settings")}
+          onBack={() => go(overview.cloud.kind === "none" ? "library" : "settings")}
         />
       )}
       {overview && screen.name === "game" && (
-        <Game key={screen.key} overview={overview} gameKey={screen.key} onOpen={(key) => setScreen({ name: "game", key })} onBack={() => setScreen({ name: "library" })} onChanged={reload} />
-      )}
-      {overview && screen.name === "settings" && (
-        <Settings
+        <Game
+          key={screen.key}
           overview={overview}
-          onTab={tab}
-          onDesktop={onDesktop}
+          gameKey={screen.key}
+          onOpen={open}
+          onBack={() => go(screen.from)}
           onChanged={reload}
-          onCloud={() => setScreen({ name: "cloud" })}
-          onGuide={() => setScreen({ name: "guide" })}
+          onMedia={() => setScreen({ name: "game-media", key: screen.key, from: screen.from })}
+          onSettings={() => setScreen({ name: "game-settings", key: screen.key, from: screen.from })}
+          onRemoved={async () => {
+            await reload();
+            go(screen.from);
+          }}
         />
       )}
-      {overview && screen.name === "media" && <Media overview={overview} onOpen={(key) => setScreen({ name: "game", key })} onBack={() => tab("library")} onMenu={() => setMenu(true)} />}
+      {overview && screen.name === "game-media" && <GameMedia key={screen.key} overview={overview} gameKey={screen.key} onBack={() => setScreen({ name: "game", key: screen.key, from: screen.from })} />}
+      {overview && screen.name === "game-settings" && (
+        <GameSettings
+          key={screen.key}
+          overview={overview}
+          gameKey={screen.key}
+          onBack={() => setScreen({ name: "game", key: screen.key, from: screen.from })}
+          onChanged={reload}
+          onRemoved={async () => {
+            await reload();
+            go(screen.from);
+          }}
+        />
+      )}
+      {overview && screen.name === "settings" && (
+        <Settings overview={overview} onSection={step} onLibrary={() => go("library")} onDesktop={onDesktop} onChanged={reload} onCloud={() => setScreen({ name: "cloud" })} onGuide={() => setScreen({ name: "guide" })} />
+      )}
+      {overview && screen.name === "media" && <Media overview={overview} onOpen={open} onBack={() => go("library")} onSection={step} />}
       {overview && screen.name === "add" && (
         <AddGames
           onDone={async () => {
             await reload();
-            tab("library");
+            go("library");
           }}
-          onBack={() => tab("library")}
-          onMenu={() => setMenu(true)}
+          onBack={() => go("library")}
+          onSection={step}
         />
       )}
       {menu && (
-        <Dialog
+        <Sheet
           title={h.menu}
           onClose={() => setMenu(false)}
-          buttons={[
-            { b: "a", label: h.library, onPress: () => (setMenu(false), tab("library")) },
-            { b: "x", label: h.media, onPress: () => (setMenu(false), setScreen({ name: "media" })) },
-            { b: "y", label: h.addGames, onPress: () => (setMenu(false), setScreen({ name: "add" })) },
-            { b: "lb", label: h.settings, onPress: () => (setMenu(false), tab("settings")) },
-            { b: "rb", label: h.toDesktop, onPress: () => (setMenu(false), onDesktop()) },
-            { b: "b", label: h.back, onPress: () => setMenu(false) },
+          items={[
+            ...SECTIONS.map((s) => ({ label: h.sections[s], icon: SECTION_ICON[s], on: screen.name === s, onPress: () => (setMenu(false), go(s)) })),
+            { label: h.toDesktop, icon: "devices", gap: true, onPress: () => (setMenu(false), onDesktop()) },
+            { label: h.quit, icon: "x", onPress: () => (setMenu(false), void exit()) },
           ]}
         >
           <p className="muted">{overview?.cloud.kind === "none" ? h.noCloud : overview?.cloud.label}</p>
-        </Dialog>
+        </Sheet>
       )}
     </div>
   );
@@ -201,6 +211,74 @@ function Cover({ card }: { card: Card }) {
   const art = (card.main.game ?? card.main.cloud)!.art;
   if (art.cover && !failed) return <img src={art.cover} alt="" onError={() => setFailed(true)} />;
   return <div className="cover-fallback">{card.name}</div>;
+}
+
+/** A wide picture of a card's game (its Steam capsule, else its background, else its cover). */
+function WideArt({ card }: { card: Card }) {
+  const art = (card.main.game ?? card.main.cloud)!.art;
+  const src = art.wide ?? art.hero ?? art.cover;
+  const [failed, setFailed] = useState(false);
+  if (src && !failed) return <img src={src} alt="" decoding="async" onError={() => setFailed(true)} />;
+  // The caption under it says the name.
+  return <div className="cover-fallback" />;
+}
+
+/** How a card's game stands, in a word: running, not backed up, its last check, or only in the cloud. */
+function cardStatus(c: Card): { tone: "ok" | "warn" | "bad" | "info" | "muted"; label: string } {
+  const t = msg();
+  const g = c.main.game;
+  return g?.running
+    ? { tone: "info", label: t.library.running }
+    : g && notBackedUp(g)
+      ? { tone: "muted", label: t.library.idle }
+      : g?.lastCheck
+        ? statusInfo(g.lastCheck.status)
+        : g
+          ? { tone: "muted", label: t.library.notChecked }
+          : { tone: "muted", label: t.savelib.cloudOnly };
+}
+
+const iso = (ms: number) => new Date(ms).toISOString();
+
+/** The game the highlight is on, large over the library (RecompLauncher's Home): what it is and how it stands. */
+function Hero({ card, deviceName }: { card: Card; deviceName: string }) {
+  const t = useT();
+  const h = t.handheld;
+  const v = (card.main.game ?? card.main.cloud)!;
+  const g = card.main.game;
+  const [logoFailed, setLogoFailed] = useState(false);
+  useEffect(() => setLogoFailed(false), [v.art.logo]);
+  const status = cardStatus(card);
+  return (
+    <section className="hh-hero" key={card.key}>
+      <span className="hh-kick">
+        {g?.running ? (
+          h.kick.playing
+        ) : !card.here ? (
+          h.kick.cloud
+        ) : card.played ? (
+          <>
+            {h.kick.played} <When at={iso(card.played)} />
+          </>
+        ) : (
+          h.kick.never
+        )}
+      </span>
+      {v.art.logo && !logoFailed ? <img className="hh-hero-logo" src={v.art.logo} alt={card.name} onError={() => setLogoFailed(true)} /> : <h1 className="hh-hero-name">{card.name}</h1>}
+      <p className="hh-hero-meta">
+        <Pill tone={status.tone}>{status.label}</Pill>
+        {g?.lastSyncAt && (
+          <span className="hh-fact" title={t.kit.lastSync}>
+            <Icon name="cloud" size={20} />
+            <When at={g.lastSyncAt} />
+            {g.lastSyncedDevice && <DeviceChip name={g.lastSyncedDevice} here={g.lastSyncedDevice === deviceName} />}
+          </span>
+        )}
+        {card.secs > 0 && <Stat icon="clock">{duration(card.secs)}</Stat>}
+        {card.members.length > 1 && <span className="hh-fact">{t.savelib.versions(card.members.length)}</span>}
+      </p>
+    </section>
+  );
 }
 
 /** What the library shows: everything, the favourites, one collection, or one kind of platform. */
@@ -215,22 +293,22 @@ function Library({
   overview,
   onOpen,
   onRefresh,
-  onMenu,
   onExit,
   onCloud,
+  onSection,
 }: {
   overview: Overview;
   onOpen: (key: string) => void;
   onRefresh: () => Promise<void>;
-  onMenu: () => void;
   onExit: () => void;
   /** No cloud yet: connect one (the row over the games). */
   onCloud: () => void;
+  onSection: (d: number) => void;
 }) {
   const t = useT();
   const h = t.handheld;
   const all = useMemo(() => cardsOf(overview), [overview]);
-  // The tabs LB / RB go through: only the ones that have games.
+  // What 「显示」 offers: only the ones that have games.
   const tabs = useMemo<LibTab[]>(() => {
     const out: LibTab[] = [{ id: "all", label: h.tabs.all, keep: () => true }];
     if (all.some((c) => c.favorite)) out.push({ id: "fav", label: h.tabs.favorites, keep: (c) => c.favorite });
@@ -244,6 +322,7 @@ function Library({
   const [sort, setSort] = useState<LibSort>("recent");
   const [query, setQuery] = useState("");
   const [typing, setTyping] = useState(false);
+  const [sheet, setSheet] = useState<null | "main" | "show" | "sort">(null);
   const cards = useMemo(() => {
     const lang = currentLang();
     const q = norm(query);
@@ -257,38 +336,38 @@ function Library({
     // This device's games first, the cloud's after.
     return shown.sort((a, b) => Number(b.here) - Number(a.here) || by(a, b));
   }, [all, tab, sort, query]);
+  // 「最近玩的」: the games played here last, in one row under the hero (everything shown, no search).
+  const dock = useMemo(() => (tab.id === "all" && !query ? all.filter((c) => c.here && c.played > 0).sort((a, b) => b.played - a.played).slice(0, 8) : []), [all, tab, query]);
+  // The hero follows the highlight.
+  const [heroKey, setHeroKey] = useState<string | null>(null);
+  useEffect(() => {
+    const on = (e: FocusEvent) => {
+      const k = (e.target as HTMLElement | null)?.closest?.("[data-card]")?.getAttribute("data-card");
+      if (k) setHeroKey(k);
+    };
+    document.addEventListener("focusin", on);
+    return () => document.removeEventListener("focusin", on);
+  }, []);
+  const hero = all.find((c) => c.key === heroKey) ?? dock[0] ?? cards[0] ?? null;
   useEffect(() => {
     const id = requestAnimationFrame(focusFirst);
     return () => cancelAnimationFrame(id);
   }, [tabId, sort]);
-  const step = (d: number) => {
-    const i = tabs.findIndex((x) => x.id === tab.id);
-    setTabId(tabs[(i + d + tabs.length) % tabs.length].id);
-  };
   useButtons({
-    lb: () => step(-1),
-    rb: () => step(1),
-    x: () => setSort(SORTS[(SORTS.indexOf(sort) + 1) % SORTS.length]),
+    lb: () => onSection(-1),
+    rb: () => onSection(1),
+    x: () => setSheet("main"),
     y: () => setTyping(true),
     select: onRefresh,
-    start: onMenu,
     b: () => (query ? setQuery("") : onExit()),
   });
   const at = cards.findIndex((c) => !c.here);
+  const filtered = tab.id !== "all" || !!query || sort !== "recent";
 
-  const card = (c: Card) => {
-    const g = c.main.game;
-    const status = g?.running
-      ? { tone: "info" as const, label: t.library.running }
-      : g && notBackedUp(g)
-        ? { tone: "muted" as const, label: t.library.idle }
-        : g?.lastCheck
-          ? statusInfo(g.lastCheck.status)
-          : g
-            ? { tone: "muted" as const, label: t.library.notChecked }
-            : { tone: "muted" as const, label: t.savelib.cloudOnly };
+  const card = (c: Card, i: number) => {
+    const status = cardStatus(c);
     return (
-      <button key={c.key} data-nav className={`hh-card${c.here ? "" : " missing"}`} onClick={() => onOpen(c.key)}>
+      <button key={c.key} data-nav data-card={c.key} data-autofocus={(dock.length === 0 && i === 0) || undefined} className={`hh-card${c.here ? "" : " missing"}`} onClick={() => onOpen(c.key)}>
         <div className="cover">
           <Cover card={c} />
         </div>
@@ -303,24 +382,8 @@ function Library({
 
   return (
     <>
-      <div className="hh-libbar">
-        <Glyph b="lb" />
-        <div className="hh-libtabs" role="tablist">
-          {tabs.map((x) => (
-            <span key={x.id} role="tab" aria-selected={x.id === tab.id} className={x.id === tab.id ? "on" : ""}>
-              {x.label}
-            </span>
-          ))}
-        </div>
-        <Glyph b="rb" />
-        <span className="hh-libbar-right">
-          {query && <span className="hh-query">{h.searching(query)}</span>}
-          <span className="muted">
-            <Glyph b="x" /> {h.sorts[sort]}
-          </span>
-        </span>
-      </div>
-      <main className="hh-main">
+      <Backdrop art={hero ? (hero.main.game ?? hero.main.cloud)!.art : null} />
+      <main className="hh-main hh-lib">
         {overview.cloud.kind === "none" && (
           <div className="hh-banner hh-banner-row">
             <p>
@@ -331,6 +394,34 @@ function Library({
             </button>
           </div>
         )}
+        {hero && <Hero card={hero} deviceName={overview.deviceName} />}
+        {dock.length > 0 && (
+          <section className="hh-dock">
+            <h3>{h.continuePlaying}</h3>
+            <div className="hh-dockrow">
+              {dock.map((c, i) => (
+                <button key={c.key} data-nav data-card={c.key} data-autofocus={i === 0 || undefined} className="hh-wide" onClick={() => onOpen(c.key)}>
+                  <WideArt card={c} />
+                  <span className="cap">
+                    <b>{c.name}</b>
+                    <small>
+                      <When at={iso(c.played)} />
+                      {c.secs > 0 && <> · {duration(c.secs)}</>}
+                    </small>
+                  </span>
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+        <h3 className="hh-grid-head">
+          {tab.label}
+          <span className="chip-count">{cards.length}</span>
+          <span className="muted">
+            {query ? `${h.searching(query)} · ` : ""}
+            {h.sorts[sort]}
+          </span>
+        </h3>
         {cards.length === 0 && <p className="hh-center muted">{query ? h.noMatch : h.noGames}</p>}
         <div className="hh-grid">{(at < 0 ? cards : cards.slice(0, at)).map(card)}</div>
         {at >= 0 && (
@@ -339,19 +430,73 @@ function Library({
               {t.library.missingTitle}
               <span className="chip-count">{cards.length - at}</span>
             </div>
-            <div className="hh-grid">{cards.slice(at).map(card)}</div>
+            <div className="hh-grid">{cards.slice(at).map((c, i) => card(c, at + i))}</div>
           </>
         )}
       </main>
       <Hints
         items={[
           ["a", h.open],
+          ["x", h.filterSort],
           ["y", h.search],
-          ["x", h.sort],
-          ["start", h.menu],
           ["b", query ? h.clearSearch : h.exit],
         ]}
       />
+      {sheet === "main" && (
+        <Sheet
+          title={h.filterSort}
+          onClose={() => setSheet(null)}
+          items={[
+            { label: h.search, sub: query ? h.searching(query) : h.searchTitle, icon: "search", onPress: () => (setSheet(null), setTyping(true)) },
+            { label: h.show, sub: tab.label, icon: "library", onPress: () => setSheet("show") },
+            { label: h.sort, sub: h.sorts[sort], icon: "sort", onPress: () => setSheet("sort") },
+            ...(filtered
+              ? [
+                  {
+                    label: h.clearFilter,
+                    icon: "x",
+                    gap: true,
+                    onPress: () => {
+                      setTabId("all");
+                      setQuery("");
+                      setSort("recent");
+                      setSheet(null);
+                    },
+                  },
+                ]
+              : []),
+          ]}
+        />
+      )}
+      {sheet === "show" && (
+        <Sheet
+          title={h.show}
+          onClose={() => setSheet("main")}
+          items={tabs.map((x) => ({
+            label: x.label,
+            sub: h.countGames(all.filter(x.keep).length),
+            on: x.id === tab.id,
+            onPress: () => {
+              setTabId(x.id);
+              setSheet(null);
+            },
+          }))}
+        />
+      )}
+      {sheet === "sort" && (
+        <Sheet
+          title={h.sort}
+          onClose={() => setSheet("main")}
+          items={SORTS.map((s) => ({
+            label: h.sorts[s],
+            on: s === sort,
+            onPress: () => {
+              setSort(s);
+              setSheet(null);
+            },
+          }))}
+        />
+      )}
       {typing && (
         <Keyboard
           title={h.searchTitle}
@@ -374,12 +519,20 @@ function Game({
   onOpen,
   onBack,
   onChanged,
+  onMedia,
+  onSettings,
+  onRemoved,
 }: {
   overview: Overview;
   gameKey: string;
   onOpen: (key: string) => void;
   onBack: () => void;
   onChanged: () => Promise<void>;
+  /** Its achievements and screenshots. */
+  onMedia: () => void;
+  /** Its settings: where it is, Steam, no longer managed. */
+  onSettings: () => void;
+  onRemoved: () => Promise<void>;
 }) {
   const t = useT();
   const h = t.handheld;
@@ -402,23 +555,22 @@ function Game({
   const [check, setCheck] = useState<StatusReport | null>(game?.lastCheck ?? null);
   const conflict = !!game?.conflict || check?.status === "conflict";
   const newer = newerGone ? undefined : sources?.newer;
-  // Its achievements, the other devices that have it, its line's online auto-sync (sync/auto.rs).
+  // Its achievements and the other devices that have it.
   const [ach, setAch] = useState<{ unlocked: number; total: number } | null>(null);
   const [devs, setDevs] = useState<GameDevices | null>(null);
   useEffect(() => {
     achievementsApi.view(gameKey).then((v) => setAch(v.source && v.total > 0 ? { unlocked: v.unlocked, total: v.total } : null), () => setAch(null));
     if (overview.cloud.kind !== "none") api.gameDevices(gameKey).then(setDevs, () => setDevs(null));
   }, [gameKey, overview.cloud.kind]);
-  const toggleAuto = async () => {
-    if (!game) return;
-    try {
-      await api.setAutoSync(game.key, !game.auto.on);
-      ui.toast(game.auto.on ? msg().savelib.autoPullOff : msg().savelib.autoPullOn, "ok");
-      await onChanged();
-    } catch (e) {
-      ui.toast(errorText(e), "bad");
-    }
-  };
+  // X: its options (Sheet.tsx), with the questions they ask and what they type.
+  const { ask, dialog } = useAsk();
+  const actions = useGameActions({ overview, gameKey, ask, onChanged, onRemoved });
+  const { card, collections } = useMemo(() => cardOf(overview, gameKey), [overview, gameKey]);
+  const [sheet, setSheet] = useState<null | "options" | "collections">(null);
+  const [typing, setTyping] = useState<null | "backup" | "collection">(null);
+  const [reporting, setReporting] = useState(false);
+  const version = versionName(overview, gameKey);
+  const [logoFailed, setLogoFailed] = useState(false);
   // Started through Steam (a game Steam installed, one added to Steam) or Ludonimbus's launcher (its program known).
   const launchable = !!game && (!!game.store || !!game.steam?.enabled || !!game.exe);
   const play = async () => {
@@ -586,43 +738,66 @@ function Game({
     }
   };
 
-  useButtons({ b: onBack, y: game ? () => sync() : undefined });
+  useButtons({ b: onBack, y: game ? () => sync() : undefined, x: () => setSheet("options") });
+
+  // X's options: the card's (收藏, collections), then the game's own (a named backup, Steam, online auto-sync, its settings, a report, no longer managed).
+  const options: SheetItem[] = [
+    { label: card?.favorite ? t.library.unfavorite : t.library.favorite, icon: "star", on: !!card?.favorite, onPress: () => (setSheet(null), void actions.shelve("favorite", !card?.favorite)) },
+    { label: h.toCollection, sub: card?.collections.join(" · ") || undefined, icon: "bookmark", onPress: () => setSheet("collections") },
+  ];
+  if (game) {
+    options.push({ label: h.backupNamed, icon: "archive", disabled: game.running || check?.localFiles === 0, onPress: () => (setSheet(null), setTyping("backup")) });
+    if (game.steam) {
+      options.push({ label: h.steamSync, sub: game.steam.enabled ? h.on : h.off, icon: "steam", on: game.steam.enabled, onPress: () => (setSheet(null), void actions.toggleSteam()) });
+      if (game.steam.created) options.push({ label: t.game.removeSteam, icon: "trash", onPress: () => (setSheet(null), void actions.removeSteam()) });
+    } else if (steamable(game)) {
+      options.push({ label: h.addSteam(version), icon: "steam", onPress: () => (setSheet(null), void actions.addSteam()) });
+    }
+    if (overview.cloud.kind !== "none")
+      options.push({
+        label: h.autoSync,
+        sub: game.auto.blocked && !game.auto.on ? t.savelib.autoBlocked[game.auto.blocked] : game.auto.on ? h.on : h.off,
+        icon: "sync",
+        on: game.auto.on,
+        disabled: !!game.auto.blocked && !game.auto.on,
+        onPress: () => (setSheet(null), void actions.toggleAuto()),
+      });
+    options.push(
+      { label: h.gameSettings, icon: "settings", onPress: () => (setSheet(null), onSettings()) },
+      { label: t.report.misdetected, icon: "flag", onPress: () => (setSheet(null), setReporting(true)) },
+      { label: t.hub.actions.stop, icon: "unlink", danger: true, gap: true, onPress: () => (setSheet(null), void actions.stopManaging()) },
+    );
+  }
+  const backups = data ? data.snapshots.filter((s) => s.locked).length : 0;
+  const status = game ? (check ? statusInfo(check.status) : { tone: "muted" as const, label: t.library.notChecked }) : { tone: "muted" as const, label: t.savelib.cloudOnly };
+  const playtime = game?.playtime.totalSecs ?? cloud?.playtime?.totalSecs ?? 0;
 
   return (
     <>
+      <Backdrop art={art} />
       <main className="hh-main hh-game">
-        <div className="hh-game-head">
-          <div className={`cover${game?.playable ? "" : " missing-cover"}`}>
-            {art?.cover ? <img src={art.cover} alt="" /> : <div className="cover-fallback">{name}</div>}
-          </div>
-          <div className="hh-game-info">
-            <h1>{name}</h1>
-            {game && (
-              <div className="hh-facts">
-                {check ? (
-                  <Pill tone={statusInfo(check.status).tone}>{statusInfo(check.status).label}</Pill>
-                ) : (
-                  <Pill tone="muted">{t.library.notChecked}</Pill>
-                )}
-                <span className="hh-fact" title={t.kit.lastSync}>
-                  <Icon name="cloud" size={19} />
-                  <When at={game.lastSyncAt} />
-                  {game.lastSyncedDevice && <DeviceChip name={game.lastSyncedDevice} here={game.lastSyncedDevice === overview.deviceName} />}
-                </span>
-                {game.playtime.totalSecs > 0 && <Stat icon="clock">{duration(game.playtime.totalSecs)}</Stat>}
+        <div className="hh-game-top">
+          <div className="hh-gcol">
+            {members.length > 1 && (
+              // Which version this page is about; A on another opens it (the desktop's version row).
+              <div className="hh-gchips" aria-label={h.versions}>
+                {members.map((m) => (
+                  <button
+                    key={m.key}
+                    data-nav
+                    className={`hh-chip${m.key === gameKey ? " on" : ""}${m.playable ? "" : " missing"}`}
+                    onClick={() => m.key !== gameKey && onOpen(m.key)}
+                    title={m.cloud ? t.savelib.cloudOnly : m.playable ? t.savelib.here : t.savelib.notInstalled}
+                  >
+                    <PlatformMark mark={m.source.logo ? { label: variantLabel(m), logo: m.source.logo } : null} label={variantLabel(m)} size={22} />
+                    {m.cloud && <Icon name="cloud" size={18} />}
+                  </button>
+                ))}
               </div>
             )}
-            {!game && cloud && (
-              <>
-                <p className="muted">{h.cloudOnly}</p>
-                <div className="hh-row">
-                  <button data-nav data-autofocus className="primary" disabled={busy} onClick={() => void restoreHere()}>
-                    <Icon name="download" size={20} /> {h.restoreHere}
-                  </button>
-                </div>
-              </>
-            )}
+            {art?.logo && !logoFailed ? <img className="hh-hero-logo" src={art.logo} alt={name} onError={() => setLogoFailed(true)} /> : <h1 className="hh-hero-name">{name}</h1>}
             {game && !game.playable && <p className="muted">{h.notInstalled}</p>}
+            {!game && cloud && <p className="muted">{h.cloudOnly}</p>}
             {newer && (
               <div className="hh-banner">
                 <SaveCompare
@@ -637,9 +812,7 @@ function Game({
                 <div className="hh-row">
                   <button
                     data-nav
-                    onClick={() =>
-                      newer.source.key ? takeHere(newer.source, newer.snapshot) : setPickedElsewhere({ source: newer.source, snapshot: newer.snapshot })
-                    }
+                    onClick={() => (newer.source.key ? takeHere(newer.source, newer.snapshot) : setPickedElsewhere({ source: newer.source, snapshot: newer.snapshot }))}
                     disabled={busy || game?.running}
                   >
                     {t.sources.take}
@@ -706,18 +879,36 @@ function Game({
                 </p>
               </div>
             )}
-            {game && !conflict && (
-              <div className="hh-row">
-                {launchable && (
-                  <button data-nav data-autofocus className="primary" onClick={play} disabled={busy || game.running} title={h.startHint}>
-                    <Icon name="play" size={20} /> {h.start}
-                  </button>
-                )}
-                <button data-nav data-autofocus={!launchable || undefined} className={launchable ? undefined : "primary"} onClick={() => sync()} disabled={busy || game.running}>
-                  {busy ? h.syncing : h.syncNow}
+            <div className="hh-acts">
+              {!game && cloud && (
+                <button data-nav data-autofocus className="primary" disabled={busy} onClick={() => void restoreHere()}>
+                  <Icon name="download" size={22} /> {h.restoreHere}
                 </button>
-              </div>
-            )}
+              )}
+              {game && !conflict && launchable && (
+                <button data-nav data-autofocus className="primary" onClick={play} disabled={busy || game.running} title={h.startHint}>
+                  <Icon name="play" size={22} /> {h.start}
+                </button>
+              )}
+              {game && !conflict && (
+                <button data-nav data-autofocus={!launchable || undefined} className={launchable ? undefined : "primary"} onClick={() => sync()} disabled={busy || game.running}>
+                  <Icon name="sync" size={22} /> {busy ? h.syncing : h.syncNow}
+                </button>
+              )}
+              {game && (
+                <button data-nav onClick={onMedia}>
+                  <Icon name="trophy" size={22} /> {h.sections.media}
+                </button>
+              )}
+              {game && (
+                <button data-nav onClick={onSettings}>
+                  <Icon name="settings" size={22} /> {h.gameSettings}
+                </button>
+              )}
+              <button data-nav onClick={() => setSheet("options")}>
+                <Glyph b="x" /> {h.options}
+              </button>
+            </div>
             {game?.replaced && (
               <div className="hh-row">
                 <span className="hh-fact">
@@ -731,59 +922,70 @@ function Game({
               </div>
             )}
           </div>
+          <aside className="hh-panel" aria-label={h.details}>
+            <h2>
+              <Pill tone={status.tone}>{status.label}</Pill>
+            </h2>
+            <dl>
+              {game && (
+                <div>
+                  <dt>{t.kit.lastSync}</dt>
+                  <dd>
+                    <When at={game.lastSyncAt} />
+                    {game.lastSyncedDevice && <DeviceChip name={game.lastSyncedDevice} here={game.lastSyncedDevice === overview.deviceName} />}
+                  </dd>
+                </div>
+              )}
+              {playtime > 0 && (
+                <div>
+                  <dt>{h.playtime}</dt>
+                  <dd>{duration(playtime)}</dd>
+                </div>
+              )}
+              {check && (
+                <div>
+                  <dt>{h.localSaves}</dt>
+                  <dd>
+                    {bytes(check.localSize)}
+                    {backups > 0 && <span className="muted"> · {h.backups(backups)}</span>}
+                  </dd>
+                </div>
+              )}
+              {ach && (
+                <div>
+                  <dt>{t.achievements.tab}</dt>
+                  <dd>
+                    {ach.unlocked} / {ach.total}
+                  </dd>
+                </div>
+              )}
+              {devs && devs.devices.length > 0 && (
+                <div>
+                  <dt>{h.devicesTitle}</dt>
+                  <dd className="hh-dd-chips">
+                    {devs.devices.map((d) => (
+                      <DeviceChip key={d.device} name={d.device} kind={d.kind} />
+                    ))}
+                  </dd>
+                </div>
+              )}
+              {game && overview.cloud.kind !== "none" && (
+                <div>
+                  <dt>{h.autoSync}</dt>
+                  <dd>{game.auto.on ? h.on : game.auto.blocked ? t.savelib.autoBlocked[game.auto.blocked] : h.off}</dd>
+                </div>
+              )}
+              {game && (
+                <div>
+                  <dt>Steam</dt>
+                  <dd>{game.store ? h.steamStore : game.steam ? (game.steam.enabled ? h.steamSyncOn : h.off) : h.steamNotAdded}</dd>
+                </div>
+              )}
+            </dl>
+          </aside>
         </div>
 
-        {(ach || (devs && devs.devices.length > 0) || (game && overview.cloud.kind !== "none")) && (
-          <section>
-            {ach && (
-              <p className="hh-fact">
-                <Icon name="trophy" size={19} /> {h.achievementsOf(ach.unlocked, ach.total)}
-              </p>
-            )}
-            {devs && devs.devices.length > 0 && (
-              <>
-                <h2>{h.devicesTitle}</h2>
-                <div className="hh-row">
-                  {devs.devices.map((d) => (
-                    <span key={d.device} className="hh-fact">
-                      <DeviceChip name={d.device} kind={d.kind} />
-                      {!d.added && <span className="muted">{t.savelib.notAdded}</span>}
-                    </span>
-                  ))}
-                </div>
-              </>
-            )}
-            {game && overview.cloud.kind !== "none" && (
-              <button data-nav className={`hh-list-row${game.auto.on ? " on" : ""}`} onClick={toggleAuto} disabled={!!game.auto.blocked && !game.auto.on} title={game.auto.blocked ? t.savelib.autoBlocked[game.auto.blocked] : t.savelib.autoPullHint}>
-                {game.auto.on ? "● " : "○ "}
-                {h.autoSync}
-                {game.auto.blocked && !game.auto.on && <span className="muted"> · {t.savelib.autoBlocked[game.auto.blocked]}</span>}
-              </button>
-            )}
-          </section>
-        )}
-
         {game && overview.cloud.kind !== "none" && <GameFiles gameKey={game.key} running={game.running} />}
-
-        {members.length > 1 && (
-          <section>
-            <h2>{h.versions}</h2>
-            <div className="hh-row">
-              {members.map((m) => (
-                <button
-                  key={m.key}
-                  data-nav
-                  className={`hh-chip${m.key === gameKey ? " on" : ""}${m.playable ? "" : " missing"}`}
-                  onClick={() => onOpen(m.key)}
-                  title={m.cloud ? t.savelib.cloudOnly : m.playable ? t.savelib.here : t.savelib.notInstalled}
-                >
-                  <PlatformMark mark={m.source.logo ? { label: variantLabel(m), logo: m.source.logo } : null} label={variantLabel(m)} size={22} />
-                  {m.cloud && <Icon name="cloud" size={18} />}
-                </button>
-              ))}
-            </div>
-          </section>
-        )}
 
         <section>
           <h2 className="hh-source-head">
@@ -848,7 +1050,50 @@ function Game({
           </section>
         ))}
       </main>
-      <Hints items={[["a", h.select], ...(game ? ([["y", h.syncNow]] as Array<[Button, string]>) : []), ["b", h.back]]} />
+      <Hints items={[["a", h.select], ...(game ? ([["y", h.syncNow]] as Array<[Button, string]>) : []), ["x", h.options], ["b", h.back]]} />
+
+      {sheet === "options" && <Sheet title={name} items={options} onClose={() => setSheet(null)} />}
+      {sheet === "collections" && (
+        <Sheet
+          title={h.toCollection}
+          onClose={() => setSheet("options")}
+          items={[
+            ...collections.map((c) => ({
+              label: c,
+              icon: "bookmark",
+              on: !!card?.collections.includes(c),
+              onPress: () => (setSheet(null), void actions.shelve(`col:${c}`, !card?.collections.includes(c))),
+            })),
+            { label: h.newCollection, icon: "plus", gap: collections.length > 0, onPress: () => (setSheet(null), setTyping("collection")) },
+          ]}
+        />
+      )}
+      {typing === "backup" && (
+        <Keyboard
+          title={h.backupName}
+          value={t.game.backupDefault(backups + 1)}
+          onChange={() => undefined}
+          onDone={(v) => {
+            setTyping(null);
+            void actions.backup(v.trim() || t.game.backupDefault(backups + 1)).then(load);
+          }}
+          onCancel={() => setTyping(null)}
+        />
+      )}
+      {typing === "collection" && (
+        <Keyboard
+          title={h.newCollection}
+          value=""
+          onChange={() => undefined}
+          onDone={(v) => {
+            setTyping(null);
+            if (v.trim()) void actions.shelve(`col:${v.trim()}`, true);
+          }}
+          onCancel={() => setTyping(null)}
+        />
+      )}
+      {reporting && <ReportBig kind="misdetected" gameKey={gameKey} onClose={() => setReporting(false)} />}
+      {dialog}
 
       {picked && (
         <Dialog
@@ -1126,14 +1371,16 @@ function CloudScreen({ onDone, onBack }: { onDone: () => Promise<void>; onBack: 
 
 function Settings({
   overview,
-  onTab,
+  onSection,
+  onLibrary,
   onDesktop,
   onChanged,
   onCloud,
   onGuide,
 }: {
   overview: Overview;
-  onTab: (s: "library" | "settings") => void;
+  onSection: (d: number) => void;
+  onLibrary: () => void;
   onDesktop: () => void;
   onChanged: () => Promise<void>;
   onCloud: () => void;
@@ -1150,7 +1397,7 @@ function Settings({
     const id = requestAnimationFrame(focusFirst);
     return () => cancelAnimationFrame(id);
   }, []);
-  useButtons({ b: () => onTab("library") });
+  useButtons({ b: onLibrary, lb: () => onSection(-1), rb: () => onSection(1) });
   const [sounds, setSounds] = useSounds();
   const [naming, setNaming] = useState(false);
   const [version, setVersion] = useState<string | null>(null);
