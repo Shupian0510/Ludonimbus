@@ -55,6 +55,8 @@ The script captures more scenes than the pages use. Commit only the images a pag
 | `settings`、`settings-language`、`game-settings` | reference/settings |
 | `settings-switch` | platforms/switch |
 | `report` | reference/faq |
+| `handheld-game` | platforms/handheld |
+| `settings-accounts` | features/achievements |
 
 ## 需要在真实环境里截的 / Real environment only
 

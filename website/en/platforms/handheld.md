@@ -33,6 +33,8 @@ A full-screen game library for the controller alone, on handhelds and on PCs con
 
 Button glyphs follow the controller (Xbox, PlayStation, Nintendo or Steam Deck); you can choose them in the big screen's settings, where the interface sounds can be turned off too.
 
+![A game's page in big screen mode](/screenshots/en/handheld-game.png)
+
 - **Achievements & shots**: LB / RB switch between achievement progress and screenshots; A opens the game or shows a screenshot large.
 - **Add games**: games found on this device that aren't in the library; A ticks, Y adds them together. Choosing programs and folders is done in the desktop view.
 - **Settings**: rename this device with the on-screen keyboard, pause auto-sync, check for updates, button style and sounds.
