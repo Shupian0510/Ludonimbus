@@ -1032,6 +1032,25 @@ export const steamPlugin = {
   removePlugin: "移除插件",
 };
 
+/** 设置 → 账号：登录游戏平台，读游戏时间和成就（AccountsPanel.tsx）。 */
+export const accounts = {
+  xboxHint: "用 Microsoft 账号登录 Xbox，读这个账号玩过的游戏（电脑和主机上的）、游戏时间和成就，用在游戏库里的 Xbox 应用版上。只在这台设备上保存登录，不经过开发者的服务器。",
+  xboxWhat: "登录后，Xbox 应用版的游戏会显示 Xbox 记的游戏时间和成就。",
+  signIn: "登录 Xbox",
+  enterCode: "在打开的 Microsoft 页面输入这个代码：",
+  copy: "复制",
+  copied: "已复制",
+  openPage: "打开页面",
+  waiting: "等你在网页上登录…",
+  xboxSignedIn: (tag: string) => `已登录 Xbox：${tag}`,
+  xboxSignedOut: "已退出 Xbox",
+  xboxGames: (titles: number, inLibrary: number) => `玩过 ${titles} 个游戏，游戏库里有 ${inLibrary} 个`,
+  refresh: "刷新",
+  refreshed: "已刷新",
+  signOut: "退出登录",
+  signOutConfirm: "退出 Xbox 登录？读到的游戏时间和成就留在这台设备上",
+};
+
 export const settings = {
   title: "设置",
   sections: {
@@ -1041,6 +1060,7 @@ export const settings = {
     steam: "Steam",
     handheld: "掌机与 Switch",
     media: "封面与成就",
+    accounts: "账号",
     about: "关于",
   },
   connectedGoogle: (label: string) => `已连接 Google Drive：${label}`,
@@ -1657,7 +1677,7 @@ export const achievements = {
   linked: "已关联成就来源",
   ra: "RetroAchievements 游戏",
   raHint: "适用于 RetroArch、DuckStation、PCSX2、PPSSPP、Dolphin 等支持 RetroAchievements 的模拟器。",
-  raNeedsAccount: "先在「设置 → 成就」里连接 RetroAchievements 账号。",
+  raNeedsAccount: "先在「设置 → 账号」里连接 RetroAchievements 账号。",
   raRecent: "最近在 RetroAchievements 上玩过的游戏",
   raGuess: "看起来是这个游戏",
   raGuessHint: "在你 RetroAchievements 上玩过的游戏里，同一主机、名字对得上的那个。不对的话在下面另选。",

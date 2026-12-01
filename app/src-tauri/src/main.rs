@@ -324,6 +324,12 @@ fn main() {
             commands::cloud::cloud_account,
             commands::cloud::list_devices,
             commands::cloud::device_games,
+            commands::accounts::xbox_status,
+            commands::accounts::xbox_sign_in_start,
+            commands::accounts::xbox_sign_in_wait,
+            commands::accounts::xbox_sign_in_cancel,
+            commands::accounts::xbox_sign_out,
+            commands::accounts::xbox_refresh,
             commands::cloud::rename_device,
             commands::cloud::delete_device,
             // Screenshots

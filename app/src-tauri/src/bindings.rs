@@ -77,6 +77,9 @@ fn roots(v: &mut impl TypeVisitor) {
     v.visit::<commands::cloud::OpenListInfo>();
     v.visit::<cloud::DeviceInfo>();
     v.visit::<commands::cloud::DeviceGames>();
+    // Accounts
+    v.visit::<commands::accounts::XboxStatus>();
+    v.visit::<ludonimbus_core::xboxlive::DeviceCode>();
     // Screenshots
     v.visit::<commands::screenshots::GalleryView>();
     v.visit::<screenshots::Report>();

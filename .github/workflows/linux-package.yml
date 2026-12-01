@@ -59,6 +59,8 @@ jobs:
           NO_STRIP: "true"
           LUDONIMBUS_GOOGLE_CLIENT_ID: ${{ secrets.LUDONIMBUS_GOOGLE_CLIENT_ID }}
           LUDONIMBUS_GOOGLE_CLIENT_SECRET: ${{ secrets.LUDONIMBUS_GOOGLE_CLIENT_SECRET }}
+          # The Microsoft app Xbox signs in with (a public client id: a variable or a secret).
+          LUDONIMBUS_MSA_CLIENT_ID: ${{ vars.LUDONIMBUS_MSA_CLIENT_ID || secrets.LUDONIMBUS_MSA_CLIENT_ID }}
         run: |
           bash scripts/prepare-sidecars.sh --release
           cargo build --locked --release -p ludonimbus-agent

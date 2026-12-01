@@ -82,6 +82,8 @@ pub fn name(source: &str) -> String {
 #[derive(Default)]
 pub struct Cache {
     steam: HashMap<PathBuf, Option<vdf::Text>>,
+    /// What the Xbox network said, read once ([`crate::xboxlive`]).
+    xbox: Option<crate::xboxlive::Cache>,
 }
 
 impl Cache {
@@ -133,6 +135,23 @@ pub fn read(cfg: &AppConfig, game: &GameEntry, cache: &mut Cache) -> Vec<Reading
                     secs: minutes * 60,
                     last_played: last,
                     only: Some(Via::Steam),
+                });
+            }
+        }
+    }
+    // The Xbox network's count for an Xbox app game, over every device of
+    // the account (consoles too), as last read.
+    if crate::games::source(game).kind == crate::games::SourceKind::Xbox {
+        let xbox = cache.xbox.get_or_insert_with(crate::xboxlive::cache);
+        if let (Some(account), Some(t)) = (&xbox.account, crate::xboxlive::title_of(xbox, game)) {
+            if let Some(minutes) = t.minutes {
+                out.push(Reading {
+                    source: "xbox".into(),
+                    account: account.xuid.clone(),
+                    title: t.title_id.clone(),
+                    secs: minutes * 60,
+                    last_played: t.last_played,
+                    only: None,
                 });
             }
         }
