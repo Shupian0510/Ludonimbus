@@ -214,7 +214,7 @@ cargo test -p ludonimbus-core adapters                     # 检查规则能解�
 
 1. 用个人 Microsoft 账号登录 [Azure 门户](https://portal.azure.com) →「Microsoft Entra ID」→「应用注册」→「新注册」。个人账号不能再在目录（租户）之外注册应用：门户说不能注册、或者你落在「Microsoft Services」租户里时，先用同一个账号开一个[免费 Azure 账户](https://azure.microsoft.com/free/)（要验证手机和信用卡，注册应用不收费），它会给你建一个自己的目录，再回来做这一步。
 2. 名称填 `Ludonimbus`；「支持的帐户类型」选**仅个人 Microsoft 帐户**（Personal Microsoft accounts only）；重定向 URI 留空。注册。
-3. 在应用的「身份验证」里打开**允许公共客户端流**（Allow public client flows）并保存：设备码登录要它，不需要客户端密码。
+3. 打开**允许公共客户端流**（Allow public client flows）并保存：设备码登录要它，不需要客户端密码，也不用加重定向 URI。新版门户的菜单叫 **Authentication (Preview)**，开关在它的「设置」（Settings）页签里；旧版在「身份验证」页底部的「高级设置」。找不到开关时，在「清单」（Manifest）里把 `"isFallbackPublicClient"` 改成 `true` 再保存，效果一样。
 4. 「概述」里的**应用程序(客户端) ID** 就是要的值：在 GitHub 仓库的 Settings → Secrets and variables → Actions → **Variables** 里新建 `LUDONIMBUS_MSA_CLIENT_ID`（它不是密码，放 Secrets 也行）。本地构建写进 `secrets.local.env`。
 5. 用这个构建登录一次，在「设置 → 账号」里看到玩家代号和「玩过 N 个游戏」就对了。读不到游戏或成就时，日志里 `xbox` 一行写着 Xbox 回的错误。
 
