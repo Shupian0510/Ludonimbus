@@ -6,6 +6,7 @@
 //! `provider.files()` of the current cloud, tests a local folder or WebDAV.
 //!
 //! - [`components`] the parts of a game: program, game files, settings
+//! - [`switchfiles`] a Switch game's update and DLC beside its base game
 //! - [`guard`]     what never goes in: keys, firmware, BIOS, console storage
 //! - [`scan`]      which files of a folder go in (saves and caches don't)
 //! - [`version`]   version labels of programs and game discs
@@ -29,6 +30,7 @@ pub mod remote;
 pub mod restore;
 pub mod scan;
 pub mod speedtest;
+pub mod switchfiles;
 pub mod version;
 
 use crate::cloud::store::Store;
@@ -114,9 +116,36 @@ pub struct GameSettings {
     pub skip: Vec<format::Kind>,
     /// More files or folders that belong to the game (a ROM the rules don't know).
     pub extra_content: Vec<PathBuf>,
+    /// A recompilation's program goes along too (RecompLauncher can download
+    /// it again, so it doesn't by default).
+    pub with_program: bool,
 }
 
 pub const DEFAULT_KEEP: usize = 2;
+
+/// Why a game's own files aren't backed up: a game a store installed
+/// (Steam, Epic, GOG, the Xbox app, EA, Ubisoft…) gets them from that store
+/// again. `None` for third-party games (emulated games, recompilations,
+/// games added by hand).
+pub fn not_eligible(game: &GameEntry) -> Option<String> {
+    let kind = crate::cloud::upgrade::line_kind(game);
+    let exe = game.exe.as_deref().map(|e| e.to_string_lossy().replace('\\', "/").to_lowercase()).unwrap_or_default();
+    let store: String = match kind.as_str() {
+        "steam" => "Steam".into(),
+        "xbox" => crate::tr!("Xbox 应用", "the Xbox app"),
+        "epic" => "Epic Games".into(),
+        "gog" => "GOG".into(),
+        _ if exe.contains("/ea games/") || exe.contains("/origin games/") => "EA".into(),
+        _ if exe.contains("/ubisoft game launcher/games/") => "Ubisoft Connect".into(),
+        _ => return None,
+    };
+    Some(crate::tr!(
+        "这是 {} 装的游戏：游戏本体从 {} 重新下载，Ludonimbus 只备份第三方游戏（模拟器、重编译、自己添加的游戏）的本体",
+        "{} installed this game: download it from {} again. Ludonimbus backs up the game files of third-party games only (emulated, recompiled, added by hand)",
+        store,
+        store
+    ))
+}
 
 impl GameSettings {
     /// Versions kept after a backup (`None` = all).
@@ -163,7 +192,13 @@ pub fn user_excludes(s: &GameSettings, latest: Option<&format::Manifest>) -> Vec
 /// What to back up, from this PC's settings (and the newest version's
 /// exclude patterns when this PC has none).
 pub fn options(s: &GameSettings, latest: Option<&format::Manifest>) -> components::Options {
-    components::Options { root: s.root.clone(), user_exclude: user_excludes(s, latest), skip: s.skip.clone(), extra_content: s.extra_content.clone() }
+    components::Options {
+        root: s.root.clone(),
+        user_exclude: user_excludes(s, latest),
+        skip: s.skip.clone(),
+        extra_content: s.extra_content.clone(),
+        with_program: s.with_program,
+    }
 }
 
 fn dirs_file() -> PathBuf {

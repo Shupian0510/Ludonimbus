@@ -9,4 +9,4 @@ root?: string, exclude?: Array<string>,
 /**
  * 0 = keep all.
  */
-keep?: number, skip?: Array<PartKind>, extraContent?: Array<string>, };
+keep?: number, skip?: Array<PartKind>, extraContent?: Array<string>, withProgram?: boolean, };

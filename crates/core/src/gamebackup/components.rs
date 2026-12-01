@@ -187,6 +187,8 @@ pub struct Options {
     pub skip: Vec<Kind>,
     /// More files or folders that are part of the game (a ROM the rules don't know).
     pub extra_content: Vec<PathBuf>,
+    /// A recompilation's program goes along too ([`super::GameSettings::with_program`]).
+    pub with_program: bool,
 }
 
 /// A component ready to back up.
@@ -556,6 +558,9 @@ fn mtime(meta: &std::fs::Metadata) -> (i64, u32) {
 /// What a backup of `game` contains: its components in a fixed order
 /// (content, config, then the program or whole folder).
 pub fn plan(game: &GameEntry, opts: &Options) -> Result<Vec<Planned>> {
+    if let Some(why) = super::not_eligible(game) {
+        return Err(anyhow!(why));
+    }
     let root = opts
         .root
         .clone()
@@ -599,6 +604,13 @@ pub fn plan(game: &GameEntry, opts: &Options) -> Result<Vec<Planned>> {
     }
     for p in &opts.extra_content {
         content.extend(files_under(p));
+    }
+    // A Switch game: its update and DLC beside the base game.
+    if let (Some(g), Some(a)) = (&emu_game, emu.filter(|a| a.game_id.as_deref() == Some("switch"))) {
+        if let (Ok(base), Some(file)) = (u64::from_str_radix(&g.id, 16), g.source.as_deref().filter(|s| s.is_file())) {
+            let ryujinx = (a.key == "ryujinx").then(|| roots.get("emu").cloned()).flatten();
+            content.extend(super::switchfiles::extras(base, file, ryujinx.as_deref()));
+        }
     }
     if !skip(Kind::Content) {
         let version = emu_game
@@ -651,7 +663,10 @@ pub fn plan(game: &GameEntry, opts: &Options) -> Result<Vec<Planned>> {
                 exclude.extend(rel_patterns(&root, &a.program_exclude, &roots));
                 exclude.push(ROMS.to_string());
             }
-            if !skip(Kind::Program) {
+            // An emulator is downloaded again from its makers, never backed
+            // up; a recompilation's program only when asked for (its
+            // launcher downloads it again).
+            if !a.is_emulator() && opts.with_program && !skip(Kind::Program) {
                 let version = version::program(&root, game.exe.as_deref(), a.is_emulator());
                 b.add_dir(Kind::Program, program_name(a), version, &root, &exclude, game.exe.as_deref())?;
             }

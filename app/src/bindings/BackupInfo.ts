@@ -34,7 +34,20 @@ exclude: Array<string>, defaultExclude: Array<string>, skip: Array<PartKind>, ex
  * The game's rule describes its parts (emulators, recompilations);
  * otherwise the whole folder is backed up.
  */
-byParts: boolean, job: BackupJob | null, pendingRestore: PendingRestore | null, restore: RestoreDefaults | null, 
+byParts: boolean, 
+/**
+ * Why the game's files aren't backed up (a store installed it); none
+ * for third-party games.
+ */
+notEligible: string | null, 
+/**
+ * A recompilation: its program is a part the user can add.
+ */
+programOptional: boolean, 
+/**
+ * The user added it.
+ */
+withProgram: boolean, job: BackupJob | null, pendingRestore: PendingRestore | null, restore: RestoreDefaults | null, 
 /**
  * Problem reaching the cloud (the local part is still filled in).
  */

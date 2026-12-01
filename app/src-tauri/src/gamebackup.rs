@@ -259,6 +259,13 @@ pub struct Info {
     /// The game's rule describes its parts (emulators, recompilations);
     /// otherwise the whole folder is backed up.
     by_parts: bool,
+    /// Why the game's files aren't backed up (a store installed it); none
+    /// for third-party games.
+    not_eligible: Option<String>,
+    /// A recompilation: its program is a part the user can add.
+    program_optional: bool,
+    /// The user added it.
+    with_program: bool,
     job: Option<JobView>,
     pending_restore: Option<PendingView>,
     restore: Option<RestoreDefaults>,
@@ -339,6 +346,9 @@ fn info(key: &str) -> Result<Info> {
         skip: s.skip.clone(),
         extra_content: s.extra_content.iter().map(|p| p.display().to_string()).collect(),
         by_parts: adapter.is_some(),
+        not_eligible: gamebackup::not_eligible(&g),
+        program_optional: adapter.is_some_and(|a| !a.is_emulator()),
+        with_program: s.with_program,
         job: job(key),
         pending_restore: restore::pending(key).map(|(version, targets)| PendingView { version, targets }),
         restore: None,
@@ -401,6 +411,7 @@ pub struct SettingsPatch {
     keep: Option<usize>,
     skip: Option<Vec<Kind>>,
     extra_content: Option<Vec<String>>,
+    with_program: Option<bool>,
 }
 
 #[tauri::command]
@@ -422,6 +433,9 @@ pub async fn game_backup_set(key: String, patch: SettingsPatch) -> CmdResult<()>
             }
             if let Some(x) = patch.extra_content {
                 s.extra_content = x.into_iter().filter(|p| !p.trim().is_empty()).map(PathBuf::from).collect();
+            }
+            if let Some(w) = patch.with_program {
+                s.with_program = w;
             }
         })?;
         Ok(())
