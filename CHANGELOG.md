@@ -43,7 +43,7 @@ Ludonimbus 现在是你的个人云端游戏数据中心：存档、游戏时间
 
 游戏库和界面
 
-- 改进：游戏库里是交给 Ludonimbus 管理存档的游戏：一个个加，或者在「添加游戏」里勾选几个、一次全部加，Steam 的游戏不会一上来全列进来。最下面「云端已有」一节是灰色的卡片，写着是哪个平台的存档、最近在哪台设备玩、多久以前，点开就能「从云端恢复」。这台电脑也装了的，卡片上一个「导入」：加进游戏库，本机没有进度就取回云端的存档，有进度就并排对比，存档要转换的转到「存档转换」；第一次发现时顶部提示一次，可以勾选一起导入。「平台」下拉按游戏平台、模拟器、其他三类筛选，带平台的标志和数量。
+- 改进：游戏库里是交给 Ludonimbus 管理存档的游戏：一个个加，或者在「添加游戏」里勾选几个、一次全部加，Steam 的游戏不会一上来全列进来。最下面「云端已有」一节是灰色的卡片，写着是哪个平台的存档、最近在哪台设备玩、多久以前，点开就能「从云端恢复」。这台电脑也装了的，卡片上一个「导入」：加进游戏库，本机没有进度就取回云端的存档，有进度就并排对比，存档要转换的转到「存档转换」；Steam 装的也认得出：从云端恢复时选它的 Steam 版，加回来以后选备份还是同步（同步会关掉这个游戏的 Steam 云）；「不再管理」以后灰卡留着封面；第一次发现时顶部提示一次，可以勾选一起导入。「平台」下拉按游戏平台、模拟器、其他三类筛选，带平台的标志和数量。
 - 改进：同一套说法用到底：同步、从云端恢复、恢复、备份（要起名字）、跨平台、不再管理（本机的存档文件不会被删，云端的也都留着）。卡片菜单和游戏页用的是同一套操作。
 - 改进：「待处理」只算要你决定的事；正在进行的上传、同步和恢复显示成游戏库顶部的彩色进度条和侧栏里的一行。菜单、对话框这类浮层换成半透明的玻璃质感。
 - 改进：卡片的封面保持干净，下面一行显示各版本的标志、同步状态和游戏时间。
@@ -149,7 +149,7 @@ The Saves tab
 
 Game library and interface
 
-- Improved: the game library holds the games whose saves you hand to Ludonimbus: added one by one, or ticked or all at once in "Add game"; Steam's games aren't all listed from the start. At the bottom, "In the cloud" has grey cards saying which platform the saves are from, the device that played last and how long ago; opening one offers "Restore from cloud". When one is installed on this PC too, its card has "Import": it joins the library and takes the cloud's saves when there is no progress here, shows both side by side when there is, and goes to Save conversion when the saves need converting. The first time such games are found, one line at the top offers to import them, ticked in a list. The "Platform" menu filters by game platform, emulator or other, with the platforms' logos and counts.
+- Improved: the game library holds the games whose saves you hand to Ludonimbus: added one by one, or ticked or all at once in "Add game"; Steam's games aren't all listed from the start. At the bottom, "In the cloud" has grey cards saying which platform the saves are from, the device that played last and how long ago; opening one offers "Restore from cloud". When one is installed on this PC too, its card has "Import": it joins the library and takes the cloud's saves when there is no progress here, shows both side by side when there is, and goes to Save conversion when the saves need converting. A game Steam installed is found too: restoring offers its Steam version, added back backed up or synced as you pick (syncing turns its Steam Cloud off); a game no longer managed keeps its cover on its grey card. The first time such games are found, one line at the top offers to import them, ticked in a list. The "Platform" menu filters by game platform, emulator or other, with the platforms' logos and counts.
 - Improved: one vocabulary throughout: Sync, Restore from cloud, Restore, Back up (with a name), Cross-platform, Stop managing (the save files on this PC stay, and so does everything in the cloud). The card menu and the game page share the same actions.
 - Improved: "Needs you" counts only what needs a decision; uploads, syncs and restores in progress show as a coloured progress bar at the top of the game library and a line in the sidebar. Menus, dialogs and other floating layers are translucent glass.
 - Improved: covers stay clean; the row under a cover shows the versions' logos, the sync status and the play time.

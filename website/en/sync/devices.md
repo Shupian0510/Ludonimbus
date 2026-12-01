@@ -26,6 +26,8 @@ Open a grey card; "Restore from cloud" is at the top:
 2. Choose which game on this PC they go into: a game found on this PC, one of the "Shortcuts in Steam", or "Choose program…" to pick it yourself. If the game isn't installed yet, choose "Restore the saves only" and set the game location on its page later.
 3. Click "Restore".
 
+A game Steam installed (say one you stopped managing and want back): its Steam version on this PC is the first choice in step 2. Below it, choose how: "Back up" leaves Steam Cloud syncing and Ludonimbus keeps a history; "Sync" has Ludonimbus sync instead of Steam Cloud, which turns the game's Steam Cloud off. Click "Add and back up" or "Add and sync…": it returns to the library with the saves this PC has now.
+
 ![A game that is only in the cloud: restore from cloud](/screenshots/en/cloud-game.png)
 
 The saves go where this game keeps them. Other progress already on this PC is never overwritten: you see both sides first, and the other one stays under [Saves](./versions.md). If you backed up [the game itself](../features/game-backup.md), "Install from the cloud" is here too.

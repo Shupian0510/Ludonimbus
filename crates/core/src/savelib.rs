@@ -343,6 +343,11 @@ pub fn remember_tags(cfg: &AppConfig, tags: &BTreeMap<String, Vec<String>>) {
 /// Take games deleted from the cloud for good out of the copy of the list
 /// (by key and by record id: [`crate::cloudtrash::purge`]).
 pub fn forget_games(cfg: &AppConfig, keys: &[String]) {
+    // Gone from the cloud and not on this device: the artwork kept for its
+    // grey card goes too.
+    for key in keys.iter().filter(|k| cfg.game(k).is_none()) {
+        crate::localart::remove_all(key);
+    }
     let mut c = cached(cfg);
     if c.games.is_empty() && c.tags.is_empty() {
         return;

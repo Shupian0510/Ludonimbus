@@ -6,7 +6,7 @@
 // 「导入」, the library's list of games found here and the cloud game's page.
 import { useEffect, useMemo, useState } from "react";
 import { withActivity } from "./activity";
-import { api, type CloudOnlyView, type Found, type Overview, seenOf } from "./api";
+import { api, type CloudOnlyView, type Found, type OtherInstall, type Overview, seenOf } from "./api";
 import { matchOf, takeable } from "./components/Onboarding";
 import { msg } from "./i18n";
 
@@ -20,6 +20,44 @@ export function sameFormat(game: CloudOnlyView, found: Found): boolean {
   if (kind === "console") return false;
   if (kind === "emulator") return found.source === "emulator" && !!game.adapter && found.adapter === game.adapter;
   return found.source !== "emulator";
+}
+
+/**
+ * A game Steam installed here and the library doesn't have (an install
+ * `steam:<app id>`), as the scan result `addMatch` adds as Steam's own game:
+ * the quick scan doesn't list Steam's games, the installs outside the library do.
+ */
+export function steamFound(i: OtherInstall): Found | null {
+  const appid = i.id.startsWith("steam:") ? Number(i.id.slice("steam:".length)) : NaN;
+  if (!Number.isInteger(appid)) return null;
+  return {
+    id: i.id,
+    name: i.name,
+    source: "steam",
+    platform: "steam",
+    notInstalled: false,
+    exe: null,
+    install: null,
+    args: "",
+    steamAccount: null,
+    steamAppid: null,
+    adapter: null,
+    adapterName: null,
+    saves: [],
+    ludusaviTitle: null,
+    saveFiles: 0,
+    saveBytes: 0,
+    saveSample: [],
+    steamCloud: false,
+    storeGame: true,
+    storeAppid: appid,
+    addedKey: null,
+    registryOnly: false,
+    installStore: "steam",
+    matchKey: i.name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, ""),
+    wholeEmulator: false,
+    logo: i.logo ?? undefined,
+  };
 }
 
 /** Add the cloud's `game` as the game found here: Steam's own game as Steam's, a Steam shortcut keeping its shortcut, else with its program. */
@@ -88,15 +126,25 @@ export interface CloudMatch {
   same: boolean;
 }
 
-/** The cloud's games that are installed on this PC, by their key (quick scan, matched as the first-run guide does). */
+/**
+ * The cloud's games that are installed on this PC, by their key (quick scan,
+ * matched as the first-run guide does; a game Steam installed, by the
+ * installs outside the library that are a version of it, the Steam one
+ * first when the cloud's saves are Steam's).
+ */
 export function useCloudMatches(overview: Overview): Map<string, CloudMatch> {
   const sig = overview.cloudOnly.map((g) => g.key).join("\n");
   const [found, setFound] = useState<Found[] | null>(() => scanned?.found ?? null);
+  const [installs, setInstalls] = useState<OtherInstall[]>([]);
   useEffect(() => {
     if (!sig) return;
     let live = true;
     quickScan().then(
       (f) => live && setFound(f),
+      () => undefined,
+    );
+    api.otherInstalls(null).then(
+      (l) => live && setInstalls(l),
       () => undefined,
     );
     return () => void (live = false);
@@ -106,11 +154,13 @@ export function useCloudMatches(overview: Overview): Map<string, CloudMatch> {
     if (!found) return out;
     const free = found.filter((f) => !f.addedKey && !f.notInstalled);
     for (const game of overview.cloudOnly) {
-      const f = matchOf(game, free);
+      const i = installs.find((x) => x.store === "steam" && x.family === game.family);
+      const steam = i ? steamFound(i) : null;
+      const f = (game.installedBy === "steam" ? steam : null) ?? matchOf(game, free) ?? steam;
       if (f) out.set(game.key, { game, found: f, same: sameFormat(game, f) });
     }
     return out;
-  }, [found, overview.cloudOnly]);
+  }, [found, installs, overview.cloudOnly]);
 }
 
 const OFFERED = "ln.cloudOffered";
