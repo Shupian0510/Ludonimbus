@@ -82,7 +82,7 @@ export function variantLabel(m: Member): string {
   // made for an Epic game, say) is still that platform's, not a Steam game.
   const by = m.game?.installedBy;
   if (by && by !== "steam") return (msg().addGame.store as Record<string, string>)[by] ?? by;
-  if (s.kind === "pc" && m.game?.steam) return "Steam";
+  // A PC game put in Steam stays a PC game: "Steam" is the store's version only (the version switch tags it 「已加入 Steam」).
   if (s.kind === "recomp") return m.game?.platform ?? m.cloud?.platform ?? msg().source.kinds.recomp;
   return msg().source.kinds[s.kind];
 }
@@ -102,6 +102,7 @@ export function VersionBar({
   onChanged,
   onEditSaves,
   store,
+  chips = true,
 }: {
   overview: Overview;
   current: string;
@@ -113,6 +114,8 @@ export function VersionBar({
   onEditSaves?: () => void;
   /** For a game Steam installed: taking it over from Steam Cloud, giving it back. */
   store?: { onTakeOver: () => void; onHandBack: () => void | Promise<unknown> };
+  /** The other versions' chips (the game page has them in its `VersionSwitch` instead). */
+  chips?: boolean;
 }) {
   const t = useT();
   const s = t.savelib;
@@ -332,7 +335,7 @@ export function VersionBar({
         </span>
       )}
       {(game || groups.length > 0 || elsewhere.length > 0) && <Hint text={s.linesHint} />}
-      {(others.length > 0 || fresh.length > 0) && (
+      {chips && (others.length > 0 || fresh.length > 0) && (
         <div className="chips">
           {others.length > 0 &&
             (game ? others : members).map((m) => (
@@ -375,6 +378,68 @@ export function VersionBar({
           }}
         />
       )}
+    </div>
+  );
+}
+
+/**
+ * The versions of a game, by name, right under its page's header: the one
+ * the page is about (its actions, Steam and location are this version's),
+ * the one played last, which are in Steam, which are only in the cloud or
+ * not installed here, and versions installed here but not added yet (+).
+ * Click one to open it. Hidden while the game has one version.
+ */
+export function VersionSwitch({ overview, current, onOpen, onChanged }: { overview: Overview; current: string; onOpen: (key: string) => void; onChanged: () => Promise<void> }) {
+  const t = useT();
+  const s = t.savelib;
+  const ui = useUi();
+  const members = familyOf(overview, current);
+  const [tick, setTick] = useState(0);
+  const [installs] = useOtherInstalls(current, `${tick}/${members.length}`);
+  const fresh = installs.filter((i) => i.same);
+  const [adding, setAdding] = useState(false);
+  if (members.length <= 1 && fresh.length === 0) return null;
+  const add = async (i: OtherInstall) => {
+    setAdding(true);
+    const key = await addInstall(i, ui, onChanged);
+    setAdding(false);
+    if (key) {
+      setTick((n) => n + 1);
+      await onChanged();
+      onOpen(key);
+    }
+  };
+  return (
+    <div className="version-switch" role="tablist" aria-label={s.switchTitle}>
+      <span className="version-switch-label">
+        {s.switchTitle} <Hint text={s.switchHint} />
+      </span>
+      {members.map((m) => {
+        const v = m.game ?? m.cloud;
+        const label = variantLabel(m);
+        return (
+          <button
+            key={m.key}
+            type="button"
+            role="tab"
+            aria-selected={m.key === current}
+            className={`vs-item${m.key === current ? " on" : ""}${m.playable ? "" : " missing"}`}
+            onClick={() => m.key !== current && onOpen(m.key)}
+            title={m.key === current ? s.switchShown : s.openVersion}
+          >
+            <PlatformMark mark={m.source.logo ? { label, logo: m.source.logo } : null} label={label} size={16} />
+            {v?.current && <span className="vs-tag on">{s.switchLast}</span>}
+            {m.game?.steam && !m.game.store && <span className="vs-tag">{s.switchInSteam}</span>}
+            {m.cloud ? <span className="vs-tag">{s.cloudOnly}</span> : !m.playable && <span className="vs-tag">{s.notInstalled}</span>}
+          </button>
+        );
+      })}
+      {fresh.map((i) => (
+        <button key={i.id} type="button" className="vs-item add" disabled={adding} onClick={() => add(i)} title={`${s.notAdded}\n${s.addInstallTitle(i.store)}`}>
+          <Icon name="plus" size={13} />
+          <PlatformMark mark={i.logo ? { label: storeName(i), logo: i.logo } : null} label={storeName(i)} size={16} />
+        </button>
+      ))}
     </div>
   );
 }

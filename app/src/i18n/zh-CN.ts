@@ -362,6 +362,12 @@ export const savelib = {
   undo: "撤销",
   running: "游戏正在运行",
   openVersion: "打开这个版本",
+  /** 游戏页横幅下的版本切换：这一页说的是哪个版本。 */
+  switchTitle: "版本",
+  switchHint: "一个游戏可以有几个版本（Steam、模拟器、Xbox…）。这一页的同步、Steam 和游戏位置都是亮着的那个版本的；点别的版本切过去，「+」是本机装着、还没加入的版本。",
+  switchShown: "正在看这个版本",
+  switchLast: "最近玩",
+  switchInSteam: "已加入 Steam",
   notInstalled: "本机没有安装",
   link: "关联其他版本…",
   linkTitle: "这是同一个游戏",
@@ -1541,6 +1547,9 @@ export const game = {
   addSteamHint: "一键在 Steam 里创建快捷方式：从 Steam 启动就会自动同步存档，还能用 Steam 的游戏时长、截图和手柄设置。",
   addSteamNeedsExe: "设置好游戏程序后，可以一键加入 Steam。",
   addSteam: "加入 Steam…",
+  /** 一个游戏有几个版本时，加入 Steam 的是哪个。 */
+  addSteamVersion: (version: string) => `把 ${version} 版加入 Steam…`,
+  withVersion: (name: string, version: string) => `${name}（${version}）`,
   removeSteam: "从 Steam 移除快捷方式",
   location: "游戏位置",
   ok: "正常",

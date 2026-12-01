@@ -872,6 +872,10 @@ fn add_emulator_game(f: &Found, name: String, exe: Option<PathBuf>) -> Result<Ga
 pub fn add_to_steam(key: &str, account: &str) -> Result<u32> {
     let cfg = config::load()?;
     let g = cfg.require_game(key)?.clone();
+    // The version Steam installed is in Steam already: a shortcut would be a second copy of it.
+    if g.store.is_some() {
+        bail!(crate::tr!("「{}」是 Steam 商店的版本，本来就在 Steam 里", "\"{}\" is the Steam store's version: it is in Steam already", g.name));
+    }
     if g.steam.is_some() {
         bail!(crate::tr!("「{}」已经关联了 Steam 快捷方式", "\"{}\" is already linked to a Steam shortcut", g.name));
     }
@@ -896,7 +900,7 @@ pub fn add_to_steam(key: &str, account: &str) -> Result<u32> {
     } else {
         (exe_s.clone(), steam::wrapper_options(&runner, key, &g.args))
     };
-    let sc = steam::NewShortcut { name: g.name.clone(), exe: sc_exe, start_dir: work_dir.clone(), launch_options: sc_options, icon: exe_s.clone() };
+    let sc = steam::NewShortcut { name: shortcut_name(&cfg, &g), exe: sc_exe, start_dir: work_dir.clone(), launch_options: sc_options, icon: exe_s.clone() };
     // While Steam runs (Game Mode, mostly), the Steam plugin adds it: Steam
     // stays open. Else Steam is closed and its file is written.
     let live = steam::can_add_live(account);
@@ -923,6 +927,27 @@ pub fn add_to_steam(key: &str, account: &str) -> Result<u32> {
         Ok(())
     })?;
     Ok(appid)
+}
+
+/// The name of a game's Steam shortcut. With another version of it in the
+/// library (the Steam store's, an emulator's), the version follows in
+/// brackets, so Steam's list tells them apart: `Hollow Knight (Ryujinx)`.
+/// Steam knows a shortcut by its appid, never by its name.
+fn shortcut_name(cfg: &AppConfig, g: &GameEntry) -> String {
+    let families = crate::savelib::index(cfg, &[]);
+    let family = families.get(&g.key);
+    let alone = !cfg.games.iter().any(|o| o.key != g.key && !is_ludonimbus(o) && families.get(&o.key) == family);
+    if alone {
+        return g.name.clone();
+    }
+    let s = source(g);
+    let store = g.installed_by.as_deref().filter(|b| *b != "steam").map(crate::stores::name).filter(|n| !n.is_empty()).map(str::to_string);
+    let version = s.label.or(s.name).or(store).unwrap_or_else(|| match s.kind {
+        SourceKind::Xbox => "Xbox".to_string(),
+        SourceKind::Recomp => g.adapter.as_deref().and_then(adapters::find).map(|a| a.name.clone()).unwrap_or_else(|| "PC".to_string()),
+        _ => "PC".to_string(),
+    });
+    format!("{} ({version})", g.name)
 }
 
 /// Delete the Steam shortcut that [`add_to_steam`] created. Steam must be closed.
@@ -1101,6 +1126,32 @@ mod tests {
         // A PC game with no adapter is never one.
         let pc = GameEntry { key: "pc".into(), saves: vec!["{home}/Saves/*".into()], ..Default::default() };
         assert!(hostless_switch_games(&AppConfig { games: vec![pc], ..Default::default() }).is_empty());
+    }
+
+    #[test]
+    fn a_shortcut_says_the_version_when_the_game_has_several() {
+        let entry = |key: &str, name: &str, adapter: Option<&str>, installed_by: Option<&str>| GameEntry {
+            key: key.into(),
+            name: name.into(),
+            adapter: adapter.map(str::to_string),
+            installed_by: installed_by.map(str::to_string),
+            ludusavi_title: Some("Hollow Knight".into()),
+            ..Default::default()
+        };
+        let epic = entry("hk-epic", "Hollow Knight", None, Some("epic"));
+        // Alone in the library: the game's name.
+        let cfg = AppConfig { games: vec![epic.clone()], ..Default::default() };
+        assert_eq!(shortcut_name(&cfg, &epic), "Hollow Knight");
+        // Beside the Steam store's version: the platform that installed it.
+        let mut steam = entry("hk", "Hollow Knight", None, None);
+        steam.store = Some(Default::default());
+        let cfg = AppConfig { games: vec![steam.clone(), epic.clone()], ..Default::default() };
+        assert_eq!(shortcut_name(&cfg, &epic), "Hollow Knight (Epic Games)");
+        // The group the user named wins.
+        let mut named = epic.clone();
+        named.source = Some("Mods".into());
+        let cfg = AppConfig { games: vec![steam, named.clone()], ..Default::default() };
+        assert_eq!(shortcut_name(&cfg, &named), "Hollow Knight (Mods)");
     }
 
     #[test]

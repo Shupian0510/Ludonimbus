@@ -78,7 +78,7 @@ See the [Changelog](../reference/changelog.md) for what changed in each version.
 
 Before uninstalling, put Steam back the way it was:
 
-1. On the Settings tab of each game's page, turn off "Steam auto-sync"; its Steam shortcut goes back to how it was. For games Ludonimbus added to Steam, click "Remove from Steam". Steam games synced by Ludonimbus go back to Back up or Don't back up first, which turns their Steam Cloud on again.
+1. On each game's page, turn off "Steam auto-sync"; its Steam shortcut goes back to how it was. For games Ludonimbus added to Steam, click "Remove from Steam". Steam games synced by Ludonimbus go back to Back up or Don't back up first, which turns their Steam Cloud on again.
 2. If you installed the Steam plugin, click "Remove plugin" in Settings → Steam.
 3. On Windows, uninstall Ludonimbus in Windows Settings → Apps; on Linux, delete the AppImage.
 

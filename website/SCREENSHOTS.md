@@ -41,7 +41,7 @@ The script captures more scenes than the pages use. Commit only the images a pag
 | `save-finder` | games/save-finder |
 | `add-game-scan-folder` | games/scan-folder |
 | `add-game-manual`、`add-game-emulator-games` | games/manual |
-| `game-settings` | steam/auto-sync |
+| `game-detail` | steam/auto-sync |
 | `add-game-platforms` | steam/steam-cloud |
 | `game-detail-steam` | non-steam-cloud-saves |
 | `add-to-steam` | steam/add-to-steam |
