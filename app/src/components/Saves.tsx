@@ -5,8 +5,11 @@
 // per other source on the game's card (another version, the Switch, an
 // emulator, a device that keeps its own), each save compared with the one
 // here. One action per row: make it the current one, or take it here.
-// The game's own saves can also be seen as a branch tree (SaveTree.tsx), and
-// several chosen at once to keep or delete them together.
+// The game's own saves are drawn as a branch tree (SaveTree.tsx): every row
+// has the same columns (platform, when, device, play time, how it compares
+// with the save here, size), the newest dozen first and the earlier ones
+// folded away. The star keeps a save as a named backup. Several can be chosen
+// at once to keep or delete them together.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   api,
@@ -24,9 +27,9 @@ import {
   TrashedSnapshot,
   UnsentSave,
 } from "../api";
-import { bytes, dateTime, outcomeText, triggerLabel } from "../format";
+import { bytes, dateTime, duration, outcomeText, triggerLabel } from "../format";
 import { msg, useT } from "../i18n";
-import { cmpOf, Delta, DeviceChip, PlatformMark, PlayDelta, playedOf, SourceHead, When } from "./kit";
+import { cmpOf, Delta, DeviceChip, PlayDelta, playedOf, SourceHead, When } from "./kit";
 import { MigrateDialog } from "./Migrate";
 import { membersOf } from "./SaveLibrary";
 import { sourceWhat, useTakeHere, versionOf } from "./SaveSources";
@@ -82,14 +85,17 @@ export function MakeCurrentText({
 /** Days a deleted save stays in 「最近删除」 (cloud::TRASH_DAYS). */
 const TRASH_DAYS = 30;
 
-/** How the game's own saves are shown: the list (here first, automatic ones folded away) or the branch tree. Remembered on this device. */
-type SavesView = "list" | "tree";
-function storedView(): SavesView {
-  try {
-    return localStorage.getItem("ln.savesView") === "tree" ? "tree" : "list";
-  } catch {
-    return "list";
-  }
+/** The tree's newest rows shown at first; the earlier ones open with a click. */
+const TREE_FIRST = 12;
+
+/** Where a save comes from, as its platform's logo (its name on hover): the same narrow column in every row, empty for saves from before platforms were recorded. */
+function SavePlat({ mark }: { mark?: Mark | null }) {
+  const [failed, setFailed] = useState(false);
+  return (
+    <span className="save-plat" title={mark?.label}>
+      {mark?.logo && !failed ? <img src={mark.logo} alt="" width={18} height={18} onError={() => setFailed(true)} /> : mark ? <Icon name="gamepad" size={16} /> : null}
+    </span>
+  );
 }
 
 function daysLeft(d: TrashedSnapshot): number {
@@ -216,10 +222,10 @@ export function Saves({
   const [open, setOpen] = useState<string | null>(null);
   const [meta, setMeta] = useState<Record<string, SnapshotMeta>>({});
   const [sending, setSending] = useState<{ key: string; name: string; snapshot: SnapshotSummary } | null>(null);
-  const [autoOpen, setAutoOpen] = useState(false);
+  // The tree's earlier rows, folded away at first.
+  const [allRows, setAllRows] = useState(false);
   const [trashOpen, setTrashOpen] = useState(false);
   const [trash, setTrash] = useState<TrashedSnapshot[] | null>(null);
-  const [view, setView] = useState<SavesView>(storedView);
   // Choosing several of the game's own saves (「选择」): which, by id.
   const [selecting, setSelecting] = useState(false);
   const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
@@ -238,21 +244,12 @@ export function Saves({
     }
   }, [game.key, ui]);
 
-  const { top, auto, current } = useMemo(() => (data ? arrange(data, !!cloudOnly, localHash) : { top: [], auto: [], current: null }), [data, cloudOnly, localHash]);
-  // The branch tree, when it is chosen and there is more than one save to draw.
-  const tree = useMemo(() => (data && view === "tree" && data.snapshots.length > 1 ? layoutTree(data.snapshots) : null), [data, view]);
+  const { current } = useMemo(() => (data ? arrange(data, !!cloudOnly, localHash) : { current: null }), [data, cloudOnly, localHash]);
+  // The branch tree, when there is more than one save to draw.
+  const tree = useMemo(() => (data && data.snapshots.length > 1 ? layoutTree(data.snapshots) : null), [data]);
   const marks: Record<string, Mark> = useMemo(() => ({ ...(sources?.platforms ?? {}), ...(data?.platforms ?? {}) }), [data, sources]);
   // Also with one game in the library: the dialog offers the game's versions installed here that aren't added yet.
   const canSend = membersOf(overview).length > 1 || !cloudOnly;
-
-  const showAs = (v: SavesView) => {
-    setView(v);
-    try {
-      localStorage.setItem("ln.savesView", v);
-    } catch {
-      /* ignore */
-    }
-  };
 
   const pick = (id: string) =>
     setPicked((p) => {
@@ -361,6 +358,14 @@ export function Saves({
     }
   };
 
+  const keep = async (s: SnapshotSummary) => {
+    if (s.locked) return act(() => api.setSnapshot(game.key, s.id, { locked: false }), msg().saves.unkept);
+    const fallback = msg().game.backupDefault((data?.snapshots.filter((x) => x.locked).length ?? 0) + 1);
+    const name = await ui.prompt({ title: v.keepTitle, text: v.keepText, value: fallback, placeholder: v.renamePlaceholder, confirm: v.keep });
+    if (name === null) return;
+    await act(() => api.setSnapshot(game.key, s.id, { comment: name.trim() || fallback, locked: true }), msg().saves.kept);
+  };
+
   const rename = async (s: SnapshotSummary) => {
     const name = await ui.prompt({ title: v.renameTitle, text: v.renameText, value: s.locked ? s.comment : "", placeholder: v.renamePlaceholder });
     if (name === null) return;
@@ -462,13 +467,14 @@ export function Saves({
     <div key={`unsent/${u.id}`} className="save side">
       <div className="save-row">
         <div className="save-main" title={dateTime(u.createdAt)}>
-          <PlatformMark mark={marks[u.platform ?? ""]} />
+          <SavePlat mark={marks[u.platform ?? ""]} />
           <span className="save-when">
             <When at={u.createdAt} strong />
             <Badge tone="warn">{v.unsent}</Badge>
             <Hint text={v.unsentHint} />
           </span>
           <DeviceChip name={overview.deviceName} here />
+          <span />
           <span />
           <span className="muted save-size">{bytes(u.totalSize)}</span>
         </div>
@@ -498,7 +504,7 @@ export function Saves({
     const incomplete = !!s.incomplete;
     const main = (
       <>
-        <PlatformMark mark={marks[s.platform ?? ""]} />
+        <SavePlat mark={marks[s.platform ?? ""]} />
         <span className="save-when">
           {named ? <b>{s.comment}</b> : <When at={s.createdAt} strong />}
           {named ? <When at={s.createdAt} /> : s.comment && <span className="muted">{s.comment}</span>}
@@ -511,14 +517,13 @@ export function Saves({
           )}
         </span>
         <DeviceChip name={s.deviceName} here={mine} />
+        <span className="save-play" title={v.playTitle}>
+          {s.playtime != null && s.playtime > 0 && duration(s.playtime)}
+          {!isCurrent && !cloudOnly && s.id !== here?.id && <PlayDelta secs={playedOf(s, here)} />}
+        </span>
         <span className="save-delta">
           {/* Newer than where this device is (another device played on): how much. */}
-          {!isCurrent && !cloudOnly && !isSide(s) && s.id !== here?.id && (
-            <>
-              <Delta cmp={cmpOf(s, here)} quiet />
-              <PlayDelta secs={playedOf(s, here)} quiet />
-            </>
-          )}
+          {!isCurrent && !cloudOnly && !isSide(s) && s.id !== here?.id && <Delta cmp={cmpOf(s, here)} quiet />}
         </span>
         <span className="muted save-size">{bytes(s.totalSize)}</span>
       </>
@@ -574,12 +579,7 @@ export function Saves({
               )
             )}
             {!cloudOnly && (
-              <button
-                className={`icon-btn star${s.locked ? " on" : ""}`}
-                title={s.locked ? v.unkeep : v.keep}
-                aria-pressed={s.locked}
-                onClick={() => act(() => api.setSnapshot(game.key, s.id, { locked: !s.locked }), s.locked ? msg().saves.unkept : msg().saves.kept)}
-              >
+              <button className={`icon-btn star${s.locked ? " on" : ""}`} title={s.locked ? v.unkeep : v.keepNamed} aria-pressed={s.locked} onClick={() => keep(s)}>
                 <Icon name="star" size={16} />
               </button>
             )}
@@ -622,7 +622,7 @@ export function Saves({
       <div key={`${src.id}/${s.id}`} className={`save${incomplete ? " side" : ""}`}>
         <div className="save-row">
           <div className="save-main" title={`${dateTime(s.createdAt)}\n${triggerLabel(s.trigger)}`}>
-            <PlatformMark mark={marks[s.platform ?? ""]} />
+            <SavePlat mark={marks[s.platform ?? ""]} />
             <span className="save-when">
               {named ? <b>{s.comment}</b> : <When at={s.createdAt} strong />}
               {named && <When at={s.createdAt} />}
@@ -635,10 +635,11 @@ export function Saves({
               )}
             </span>
             <DeviceChip name={s.deviceName} here={s.deviceId === overview.deviceId} />
-            <span className="save-delta">
-              {!same && <Delta cmp={cmpOf(s, here)} />}
+            <span className="save-play" title={v.playTitle}>
+              {s.playtime != null && s.playtime > 0 && duration(s.playtime)}
               {!same && <PlayDelta secs={playedOf(s, here)} />}
             </span>
+            <span className="save-delta">{!same && <Delta cmp={cmpOf(s, here)} />}</span>
             <span className="muted save-size">{bytes(s.totalSize)}</span>
           </div>
           <div className="save-actions">
@@ -675,6 +676,7 @@ export function Saves({
     );
   };
 
+  const cut = tree ? Math.max(TREE_FIRST, tree.rows.findIndex((r) => isCurrentSave(r.s)) + 1) : 0;
   // "Here" only needs saying when there are other groups.
   const newestHere = data.snapshots.find((s) => !isSide(s))?.createdAt;
   return (
@@ -693,7 +695,7 @@ export function Saves({
       {data.snapshots.length > 1 && (
         <div className="saves-bar">
           <div className="saves-bar-end">
-            {view === "tree" && <Hint text={v.treeHint} />}
+            {tree && <Hint text={v.treeHint} />}
             {!cloudOnly && (
               <div className="seg">
                 <button className={selecting ? "on" : ""} onClick={() => (selecting ? stopSelecting() : setSelecting(true))} title={v.selectTitle} aria-pressed={selecting}>
@@ -701,20 +703,12 @@ export function Saves({
                 </button>
               </div>
             )}
-            <div className="seg">
-              <button className={view === "list" ? "on" : ""} onClick={() => showAs("list")} title={v.viewList} aria-pressed={view === "list"}>
-                <Icon name="list" size={16} />
-              </button>
-              <button className={view === "tree" ? "on" : ""} onClick={() => showAs("tree")} title={v.viewTree} aria-pressed={view === "tree"}>
-                <Icon name="git-branch" size={16} />
-              </button>
-            </div>
           </div>
         </div>
       )}
       {tree ? (
         <div className="save-tree">
-          {tree.rows.map((r) => (
+          {(allRows ? tree.rows : tree.rows.slice(0, cut)).map((r) => (
             <div key={r.s.id} className="tree-row">
               <TreeCell
                 row={r}
@@ -727,15 +721,14 @@ export function Saves({
           ))}
         </div>
       ) : (
-        top.map(row)
+        data.snapshots.map((s) => row({ s }))
       )}
       <div className="saves-foot">
-        {!tree && auto.length > 0 && (
-          <button className="link" onClick={() => setAutoOpen(!autoOpen)} aria-expanded={autoOpen}>
-            <Icon name={autoOpen ? "down" : "chevron"} size={14} /> {v.auto(auto.length)}
+        {tree && tree.rows.length > cut && (
+          <button className="link" onClick={() => setAllRows(!allRows)} aria-expanded={allRows}>
+            <Icon name={allRows ? "down" : "chevron"} size={14} /> {allRows ? v.earlierHide : v.earlier(tree.rows.length - cut)}
           </button>
         )}
-        {!tree && auto.length > 0 && <Hint text={v.autoHint} />}
         {!cloudOnly && (
           <span className="saves-more">
             <button className="link" onClick={importShared}>
@@ -748,7 +741,6 @@ export function Saves({
           </span>
         )}
       </div>
-      {!tree && autoOpen && auto.map(row)}
       {trashOpen &&
         (!trash ? (
           <span className="muted small">{v.reading}</span>
@@ -759,7 +751,7 @@ export function Saves({
             <div key={d.snapshot.id} className="save side">
               <div className="save-row">
                 <div className="save-main" title={v.deletedInfo(dateTime(d.deletedAt), d.deletedBy || "?")}>
-                  <PlatformMark mark={marks[d.snapshot.platform ?? ""]} />
+                  <SavePlat mark={marks[d.snapshot.platform ?? ""]} />
                   <span className="save-when">
                     <When at={d.snapshot.createdAt} strong />
                     {d.reason === "incomplete" ? (
@@ -773,6 +765,7 @@ export function Saves({
                     )}
                   </span>
                   <DeviceChip name={d.snapshot.deviceName} here={d.snapshot.deviceId === overview.deviceId} />
+                  <span />
                   <span />
                   <span className="muted save-size">{bytes(d.snapshot.totalSize)}</span>
                 </div>
@@ -820,8 +813,8 @@ export function Saves({
       {takeHere.dialog}
       {selecting &&
         (() => {
-          // The saves that can be chosen: every one in the tree; in the list, the ones shown.
-          const choosable = (tree ? data.snapshots : [...top, ...(autoOpen ? auto : [])].map((r) => r.s)).map((x) => x.id);
+          // The saves that can be chosen: the ones shown.
+          const choosable = (tree ? (allRows ? tree.rows : tree.rows.slice(0, cut)).map((r) => r.s) : data.snapshots).map((x) => x.id);
           const ids = choosable.filter((id) => picked.has(id));
           const allKept = ids.length > 0 && ids.every((id) => data.snapshots.find((x) => x.id === id)?.locked);
           return (

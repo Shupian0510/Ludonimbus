@@ -319,6 +319,16 @@ export function GameDetail({
   const me = family.find((m) => m.key === game.key);
   const versionLabel = me ? variantLabel(me) : "";
   const several = family.length > 1;
+  const steamTone = !game.steam ? "off" : game.health.state === "ok" ? "ok" : game.health.state === "disabled" ? "off" : health.tone === "bad" ? "bad" : "warn";
+  /** Start it from Steam: its shortcut goes through Ludonimbus, which syncs before and after. */
+  const startFromSteam = async () => {
+    try {
+      await api.launchGame(game.key);
+      ui.toast(msg().handheld.starting(game.name), "info");
+    } catch (e) {
+      ui.toast(errorText(e), "bad");
+    }
+  };
   const status = statusOf(game, check, checking);
   const conflict = check?.status === "conflict" || !!game.conflict;
   const hero = game.art.hero && !heroFailed ? game.art.hero : null;
@@ -513,15 +523,11 @@ export function GameDetail({
           {game.store ? (
             <SteamGamePanel game={game} onChanged={() => after()} />
           ) : (
-            <section className="panel">
+            <section className={`panel steam-card${game.steam?.enabled ? " on" : ""}`}>
               <div className="panel-head">
                 <Icon name="steam" />
                 <h3>{g.steamTitle}</h3>
-                {game.steam ? (
-                  <Hint text={g.steamHint} />
-                ) : (
-                  game.health.state !== "noSteam" && <Hint text={game.exe && game.exeExists ? g.addSteamHint : g.addSteamNeedsExe} />
-                )}
+                {game.steam && <Hint text={g.steamHint} />}
                 <span className="grow" />
                 {game.steam && (
                   <Toggle
@@ -535,27 +541,48 @@ export function GameDetail({
                   />
                 )}
               </div>
-              {/* On or off is the switch; only what needs a word is said. */}
-              {game.steam && game.health.state !== "ok" && game.health.state !== "disabled" && <p className={`health health-${health.tone}`}>{health.text}</p>}
-              {!game.steam && game.health.state === "noSteam" && <p className="muted small">{health.text}</p>}
-              {health.fixable && (
-                <Button kind="primary" small icon="check" onClick={() => steamAction((close) => api.steamRepair(game.key, close), msg().game.repaired)}>
-                  {g.repair}
-                </Button>
-              )}
-              {!game.steam && game.health.state !== "noSteam" && (
-                <div className="row">
-                  <Button small kind="primary" icon="steam" onClick={() => setDialog("steam")} disabled={!game.exe || !game.exeExists}>
-                    {several ? g.addSteamVersion(versionLabel) : g.addSteam}
-                  </Button>
-                </div>
-              )}
-              {game.steam?.created && (
-                <div className="row">
-                  <Button small kind="ghost" icon="trash" onClick={removeFromSteam}>
-                    {g.removeSteam}
-                  </Button>
-                </div>
+              {/* What starting it from Steam does now, in one line with its mark; then what can be done about it. */}
+              {game.steam ? (
+                <>
+                  <p className={`steam-state ${steamTone}`}>
+                    <Icon name={steamTone === "ok" ? "check" : steamTone === "off" ? "info" : "warn"} size={15} />
+                    {game.health.state === "ok" ? g.steamStateOn : game.health.state === "disabled" ? g.steamStateOff : health.text}
+                  </p>
+                  <div className="row">
+                    {game.health.state === "ok" && (
+                      <Button small icon="play" onClick={startFromSteam} disabled={game.running} title={g.startFromSteamTitle}>
+                        {g.startFromSteam}
+                      </Button>
+                    )}
+                    {health.fixable && (
+                      <Button kind="primary" small icon="check" onClick={() => steamAction((close) => api.steamRepair(game.key, close), msg().game.repaired)}>
+                        {g.repair}
+                      </Button>
+                    )}
+                    {game.steam.created && (
+                      <Button small kind="ghost" icon="trash" onClick={removeFromSteam}>
+                        {g.removeSteam}
+                      </Button>
+                    )}
+                  </div>
+                </>
+              ) : game.health.state === "noSteam" ? (
+                <p className="steam-state off">
+                  <Icon name="info" size={15} />
+                  {health.text}
+                </p>
+              ) : (
+                <>
+                  <p className="steam-state off">
+                    <Icon name="info" size={15} />
+                    {game.exe && game.exeExists ? g.addSteamHint : g.addSteamNeedsExe}
+                  </p>
+                  <div className="row">
+                    <Button small kind="primary" icon="steam" onClick={() => setDialog("steam")} disabled={!game.exe || !game.exeExists}>
+                      {several ? g.addSteamVersion(versionLabel) : g.addSteam}
+                    </Button>
+                  </div>
+                </>
               )}
             </section>
           )}

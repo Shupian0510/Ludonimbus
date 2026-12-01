@@ -638,13 +638,15 @@ select.input option {
 }
 
 /* Game Detail Hero & Action Bar -------------------------------------------- */
+/* The art fades into the page (--bg) at its foot, and the versions and the action bar under it are the page's
+   colour too: no edge between the picture and the page. The left side stays darker for the logo. */
 .hero-shade {
   background:
-    linear-gradient(180deg, rgba(13, 16, 22, 0.35) 0%, rgba(13, 16, 22, 0.14) 40%, rgba(13, 16, 22, 0.96) 100%),
-    linear-gradient(90deg, rgba(13, 16, 22, 0.72) 0%, transparent 55%);
+    linear-gradient(180deg, rgba(13, 16, 22, 0.32) 0%, rgba(13, 16, 22, 0) 26%, rgba(13, 16, 22, 0.18) 52%, rgba(13, 16, 22, 0.78) 80%, var(--bg) 100%),
+    linear-gradient(90deg, rgba(13, 16, 22, 0.66) 0%, rgba(13, 16, 22, 0) 52%);
 }
 .actionbar {
-  background: var(--bg-2);
+  background: var(--bg);
   border-bottom: 1px solid var(--line);
 }
 /* Which version the page is about (SaveLibrary VersionSwitch): one block with the action bar under it. */
@@ -654,7 +656,7 @@ select.input option {
   flex-wrap: wrap;
   gap: 8px;
   padding: 12px 32px 0;
-  background: var(--bg-2);
+  background: var(--bg);
 }
 .version-switch-label {
   display: inline-flex;
