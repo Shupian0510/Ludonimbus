@@ -14,7 +14,7 @@ The client on the Switch is [Ludonimbus-NX](https://github.com/Shupian0510/Ludon
 
 1. In Settings → Big screen & Switch, turn on "Allow Switch connections". It is off by default.
 2. The first time Windows asks whether Ludonimbus may access the network, choose Private networks.
-3. Open Ludonimbus on the Switch, pick this PC from the list (or enter its address) and compare the certificate fingerprint.
+3. Open Ludonimbus on the Switch, pick this PC from the list and compare the certificate fingerprint. If it isn't listed (some routers don't pass broadcasts on), choose "Enter the PC's address…": the address is shown on the PC under Settings → Big screen & Switch.
 4. Click "Pair a new Switch" on the PC and type the pairing code on the Switch. The code is good for 5 minutes and stops working after 5 wrong tries. After that the Switch only accepts this PC.
 
 Settings → Big screen & Switch lists the paired consoles: rename one, choose which users sync and whether they share saves with users of the same name on your other Switches, or remove it.
@@ -25,13 +25,15 @@ Settings → Big screen & Switch lists the paired consoles: rename one, choose w
 
 There's a tab per user that syncs, and each game shows its icon and status: Backed up, New saves on this Switch, Newer (another Switch or a version on the PC), Both changed, Not backed up. Y backs up everything, X refreshes, A opens a game:
 
-- **Back up** puts its saves in the cloud and never overwrites: if another Switch saved meanwhile, both are kept.
+- **Back up** puts its saves in the cloud and never overwrites: if another Switch saved meanwhile, both are kept. While the PC is still checking the game with the cloud, it waits for that first.
 - **Take a save…** lists what can be taken, grouped by where it comes from: this Switch, kept saves, your other Switches, the versions on the PC (Ryujinx, for example). The saves on this Switch are kept in the cloud first.
 - **Undo the last take** puts back what was there before (while you haven't played since).
 
+On the Switch, Settings → Sync through chooses how it syncs: Automatic (the PC while it's on, the cloud directly while it's off), Only the PC, or Only the cloud, directly.
+
 ## Straight to the cloud (PC off) {#direct}
 
-On the PC, under Settings → Big screen & Switch, turn on "Reach the cloud directly" for this Switch. The next time it connects to the PC it gets what it needs (kept encrypted on the SD card, with a key only this Switch has). From then on, when it can't reach the PC:
+On the PC, under Settings → Big screen & Switch, turn on "Reach the cloud directly" for this Switch. The next time it connects to the PC it gets what it needs (kept encrypted on the SD card, with a key only this Switch has). From then on, when it can't reach the PC (or always, with "Only the cloud, directly" chosen on the Switch):
 
 - **Back up** puts the saves straight into this Switch's inbox in the cloud, shown as "Backed up (waiting for the PC)". While Ludonimbus runs on the PC, it files them into the history every 5 minutes (or when you click "Take in now"); a Switch back on the network has the PC take them in at once.
 - **Take a save** gets the newest save of each game, which the PC keeps ready for it. Older versions, and saves of the PC's or other platforms' versions, are taken while the PC is on.
