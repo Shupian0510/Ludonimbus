@@ -200,6 +200,18 @@ cargo test -p ludonimbus-core adapters                     # 检查规则能解�
 
 百度网盘没有内置的应用（没有做百度开放平台的上线审核），发布版的设置页不显示百度网盘这一项；代码还在，开发版里可以填自己在百度网盘开放平台创建的应用来连接，见 [baidu-netdisk-setup.md](baidu-netdisk-setup.md)。
 
+## Xbox 登录（Microsoft 应用）
+
+「设置 → 账号 → Xbox」用发布者注册的一个 Microsoft 应用登录（设备码，[`xboxlive.rs`](../crates/core/src/xboxlive.rs)）。没有注入 `LUDONIMBUS_MSA_CLIENT_ID` 的构建不显示 Xbox 这一项。注册一次：
+
+1. 用个人 Microsoft 账号登录 [Azure 门户](https://portal.azure.com) →「Microsoft Entra ID」→「应用注册」→「新注册」。
+2. 名称填 `Ludonimbus`；「支持的帐户类型」选**仅个人 Microsoft 帐户**（Personal Microsoft accounts only）；重定向 URI 留空。注册。
+3. 在应用的「身份验证」里打开**允许公共客户端流**（Allow public client flows）并保存：设备码登录要它，不需要客户端密码。
+4. 「概述」里的**应用程序(客户端) ID** 就是要的值：在 GitHub 仓库的 Settings → Secrets and variables → Actions → **Variables** 里新建 `LUDONIMBUS_MSA_CLIENT_ID`（它不是密码，放 Secrets 也行）。本地构建写进 `secrets.local.env`。
+5. 用这个构建登录一次，在「设置 → 账号」里看到玩家代号和「玩过 N 个游戏」就对了。读不到游戏或成就时，日志里 `xbox` 一行写着 Xbox 回的错误。
+
+只请求 `XboxLive.signin offline_access`；刷新令牌只存在用户这台设备的凭据管理器里。
+
 ## 项目结构
 
 ```text

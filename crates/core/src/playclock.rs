@@ -145,7 +145,14 @@ pub fn read(cfg: &AppConfig, game: &GameEntry, cache: &mut Cache) -> Vec<Reading
         let xbox = cache.xbox.get_or_insert_with(crate::xboxlive::cache);
         if let (Some(account), Some(t)) = (&xbox.account, crate::xboxlive::title_of(xbox, game)) {
             if let Some(minutes) = t.minutes {
-                out.push(Reading { source: "xbox".into(), account: account.xuid.clone(), title: t.title_id.clone(), secs: minutes * 60, last_played: t.last_played, only: None });
+                out.push(Reading {
+                    source: "xbox".into(),
+                    account: account.xuid.clone(),
+                    title: t.title_id.clone(),
+                    secs: minutes * 60,
+                    last_played: t.last_played,
+                    only: None,
+                });
             }
         }
     }

@@ -241,7 +241,11 @@ fn parse_xsts(v: &Value) -> Result<Auth> {
     let xui = &v["DisplayClaims"]["xui"][0];
     let s = |k: &str| xui[k].as_str().map(str::to_string).unwrap_or_default();
     let token = v["Token"].as_str().ok_or_else(|| anyhow!("XSTS: no Token"))?.to_string();
-    let until = v["NotAfter"].as_str().and_then(|t| DateTime::parse_from_rfc3339(t).ok()).map(|t| t.with_timezone(&Utc)).unwrap_or_else(|| Utc::now() + Duration::hours(1));
+    let until = v["NotAfter"]
+        .as_str()
+        .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
+        .map(|t| t.with_timezone(&Utc))
+        .unwrap_or_else(|| Utc::now() + Duration::hours(1));
     let auth = Auth { uhs: s("uhs"), token, xuid: s("xid"), gamertag: s("gtg"), until };
     if auth.uhs.is_empty() {
         bail!("XSTS: no user hash");
@@ -252,7 +256,10 @@ fn parse_xsts(v: &Value) -> Result<Auth> {
 /// Why the Xbox network turned the account away (`XErr`).
 fn xsts_refused(v: &Value) -> anyhow::Error {
     match v["XErr"].as_u64() {
-        Some(2148916233) => anyhow!(crate::tr!("这个 Microsoft 账号还没有 Xbox 档案，先在 xbox.com 登录一次", "This Microsoft account has no Xbox profile yet; sign in at xbox.com once first")),
+        Some(2148916233) => anyhow!(crate::tr!(
+            "这个 Microsoft 账号还没有 Xbox 档案，先在 xbox.com 登录一次",
+            "This Microsoft account has no Xbox profile yet; sign in at xbox.com once first"
+        )),
         Some(2148916235) => anyhow!(crate::tr!("Xbox 在这个国家或地区不可用", "Xbox isn't available in this country or region")),
         Some(2148916236..=2148916238) => anyhow!(crate::tr!("这个账号需要家长同意才能用 Xbox", "This account needs a parent's consent to use Xbox")),
         _ => anyhow!(crate::tr!("Xbox 拒绝了这个账号", "Xbox turned this account away")),
@@ -314,7 +321,10 @@ fn parse_titles(v: &Value) -> Vec<Title> {
                         title_id,
                         pfn: t["pfn"].as_str().unwrap_or("").to_string(),
                         name: t["name"].as_str().unwrap_or("").to_string(),
-                        last_played: t["titleHistory"]["lastTimePlayed"].as_str().and_then(|s| DateTime::parse_from_rfc3339(s).ok()).map(|d| d.with_timezone(&Utc)),
+                        last_played: t["titleHistory"]["lastTimePlayed"]
+                            .as_str()
+                            .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+                            .map(|d| d.with_timezone(&Utc)),
                         achieved: n(&a["currentAchievements"]),
                         total: n(&a["totalAchievements"]),
                         gamerscore: n(&a["currentGamerscore"]),
@@ -438,15 +448,30 @@ fn parse_achievements(v: &Value) -> Vec<XAchievement> {
                 .filter_map(|a| {
                     let id = a["id"].as_str().map(str::to_string).or_else(|| a["id"].as_u64().map(|x| x.to_string()))?;
                     let achieved = a["progressState"].as_str() == Some("Achieved");
-                    let unlocked = achieved.then(|| a["progression"]["timeUnlocked"].as_str().and_then(|s| DateTime::parse_from_rfc3339(s).ok()).map(|d| d.with_timezone(&Utc)).unwrap_or_else(Utc::now));
-                    let description = a["description"].as_str().filter(|d| !d.is_empty() || !achieved).or(a["lockedDescription"].as_str()).unwrap_or("").to_string();
+                    let unlocked = achieved.then(|| {
+                        a["progression"]["timeUnlocked"]
+                            .as_str()
+                            .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+                            .map(|d| d.with_timezone(&Utc))
+                            .unwrap_or_else(Utc::now)
+                    });
+                    let description =
+                        a["description"].as_str().filter(|d| !d.is_empty() || !achieved).or(a["lockedDescription"].as_str()).unwrap_or("").to_string();
                     Some(XAchievement {
                         id,
                         name: a["name"].as_str().unwrap_or("").to_string(),
                         description,
-                        icon: a["mediaAssets"].as_array().and_then(|m| m.iter().find(|x| x["type"].as_str() == Some("Icon")).or(m.first())).and_then(|x| x["url"].as_str()).map(str::to_string),
+                        icon: a["mediaAssets"]
+                            .as_array()
+                            .and_then(|m| m.iter().find(|x| x["type"].as_str() == Some("Icon")).or(m.first()))
+                            .and_then(|x| x["url"].as_str())
+                            .map(str::to_string),
                         hidden: a["isSecret"].as_bool().unwrap_or(false),
-                        gamerscore: a["rewards"].as_array().and_then(|r| r.iter().find(|x| x["type"].as_str() == Some("Gamerscore"))).and_then(|x| x["value"].as_str()).and_then(|s| s.parse().ok()),
+                        gamerscore: a["rewards"]
+                            .as_array()
+                            .and_then(|r| r.iter().find(|x| x["type"].as_str() == Some("Gamerscore")))
+                            .and_then(|x| x["value"].as_str())
+                            .and_then(|s| s.parse().ok()),
                         unlocked,
                     })
                 })
@@ -481,7 +506,10 @@ mod tests {
 
     #[test]
     fn signing_in_with_a_device_code() {
-        let code = parse_device_code(&json!({"user_code": "ABCD-EFGH", "device_code": "dc", "verification_uri": "https://microsoft.com/link", "expires_in": 900, "interval": 5})).unwrap();
+        let code = parse_device_code(
+            &json!({"user_code": "ABCD-EFGH", "device_code": "dc", "verification_uri": "https://microsoft.com/link", "expires_in": 900, "interval": 5}),
+        )
+        .unwrap();
         assert_eq!((code.user_code.as_str(), code.interval), ("ABCD-EFGH", 5));
         assert_eq!(parse_poll(400, &json!({"error": "authorization_pending"})).unwrap(), Poll::Pending);
         assert_eq!(parse_poll(400, &json!({"error": "slow_down"})).unwrap(), Poll::SlowDown);
@@ -493,7 +521,10 @@ mod tests {
 
     #[test]
     fn the_xsts_token_carries_the_user() {
-        let a = parse_xsts(&json!({"Token": "t", "NotAfter": "2030-01-01T00:00:00.0000000Z", "DisplayClaims": {"xui": [{"uhs": "123", "xid": "2535", "gtg": "Player"}]}})).unwrap();
+        let a = parse_xsts(
+            &json!({"Token": "t", "NotAfter": "2030-01-01T00:00:00.0000000Z", "DisplayClaims": {"xui": [{"uhs": "123", "xid": "2535", "gtg": "Player"}]}}),
+        )
+        .unwrap();
         assert_eq!(a.header(), "XBL3.0 x=123;t");
         assert_eq!((a.xuid.as_str(), a.gamertag.as_str()), ("2535", "Player"));
         assert!(parse_xsts(&json!({"Token": "t", "DisplayClaims": {"xui": [{}]}})).is_err());

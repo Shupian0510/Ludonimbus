@@ -8,7 +8,7 @@
 > |---|---|---|---|
 > | Steam（商店游戏、非 Steam 快捷方式） | 能：`localconfig.vdf` | — | ✅ |
 > | Ryujinx（Ryubing）、Cemu、yuzu 系（Eden 等）、PPSSPP（1.17 起）、Dolphin（2503 起） | 能：模拟器自己的数据文件 | — | ✅ |
-> | Xbox / Game Pass（电脑） | **不能**（这台电脑上找过，没有） | Xbox Live 的 `MinutesPlayed`，要用微软账号登录，你要先注册一个应用 | ❌ 下一步，见第 4 节 |
+> | Xbox / Game Pass（电脑） | **不能**（这台电脑上找过，没有） | Xbox Live 的 `MinutesPlayed`，要用微软账号登录，你要先注册一个应用 | ✅ 1.0：「设置 → 账号」登录后读（`xboxlive.rs`），按包名对上 Xbox 应用版 |
 > | GOG Galaxy | 能：`galaxy-2.0.db`（SQLite） | 也能（网页登录） | ❌ 这台电脑没有，要加 SQLite |
 > | Epic | 不能 | 只有借用 Epic 启动器身份的接口 | ❌ 不建议 |
 > | EA app、育碧、战网、Amazon | 不能 | 没找到可用的 | ❌ |

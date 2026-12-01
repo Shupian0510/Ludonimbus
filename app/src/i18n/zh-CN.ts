@@ -1669,7 +1669,7 @@ export const achievements = {
   linked: "已关联成就来源",
   ra: "RetroAchievements 游戏",
   raHint: "适用于 RetroArch、DuckStation、PCSX2、PPSSPP、Dolphin 等支持 RetroAchievements 的模拟器。",
-  raNeedsAccount: "先在「设置 → 成就」里连接 RetroAchievements 账号。",
+  raNeedsAccount: "先在「设置 → 账号」里连接 RetroAchievements 账号。",
   raRecent: "最近在 RetroAchievements 上玩过的游戏",
   raGuess: "看起来是这个游戏",
   raGuessHint: "在你 RetroAchievements 上玩过的游戏里，同一主机、名字对得上的那个。不对的话在下面另选。",

@@ -55,6 +55,7 @@ export const SCENE_SETTINGS: Record<string, string | null> = {
   "settings-steam": "settings-steam",
   "settings-steam-plugin": "settings-steam-plugin",
   "settings-achievements": "settings-achievements",
+  "settings-accounts": "settings-xbox",
   "settings-speed": "settings-speed",
 };
 

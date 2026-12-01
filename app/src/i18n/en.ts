@@ -1657,7 +1657,7 @@ export const achievements: typeof Zh.achievements = {
   linked: "Achievement source linked",
   ra: "RetroAchievements game",
   raHint: "For RetroArch, DuckStation, PCSX2, PPSSPP, Dolphin and other emulators with RetroAchievements.",
-  raNeedsAccount: "Connect your RetroAchievements account in Settings → Achievements first.",
+  raNeedsAccount: "Connect your RetroAchievements account in Settings → Accounts first.",
   raRecent: "Games you played recently on RetroAchievements",
   raGuess: "Looks like this game",
   raGuessHint: "Among the games you played on RetroAchievements, the one on the same console whose name matches. If it is wrong, pick another below.",
