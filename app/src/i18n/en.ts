@@ -2,6 +2,13 @@
 import type * as Zh from "./zh-CN";
 import { plural } from "./plural";
 
+export const windowChrome: typeof Zh.windowChrome = {
+  minimize: "Minimize",
+  maximize: "Maximize",
+  restore: "Restore",
+  close: "Close",
+};
+
 export const common: typeof Zh.common = {
   ok: "OK",
   cancel: "Cancel",
@@ -513,6 +520,28 @@ export const handheld: typeof Zh.handheld = {
   detected: (name) =>
     `This device is a ${name}. Questions when a game starts can show in a full-screen window, and Ludonimbus's controller view can be opened from the Steam library. Opened in the Xbox full screen experience or Steam Big Picture, Ludonimbus goes straight to the controller view; on the desktop, docked to a monitor, it opens the desktop view as usual.`,
   steamUpdate: "Add again",
+  deckyTitle: "Decky plugin",
+  deckyHint:
+    "Save status, sync now and conflicts in Game Mode's quick access menu. Installing opens a terminal that asks for your password (sudo); without Decky Loader its official installer runs first. Or save the ZIP and install it from Decky's developer settings.",
+  deckyIn: "Installed",
+  deckyOld: "Update available",
+  deckyNot: "Not installed",
+  deckyNoLoader: "No Decky Loader",
+  deckyInstall: "Install",
+  deckyUpdate: "Update",
+  deckySave: "Save ZIP",
+  deckyTerminal: "A terminal opened: type your password when asked, then come back here.",
+  deckySaved: (path: string) => `Saved to ${path}. In Game Mode open Decky › Settings › Developer and choose "Install Plugin from ZIP File".`,
+  deckySavedDroid: (path: string) => `Saved to ${path}. Import it in DroidDeck as a plugin ZIP.`,
+  serviceTitle: "Background service",
+  serviceHint: "The desktop app doesn't run in Game Mode: the background service keeps uploading saves after playing and screenshots, and gives the Decky plugin its data.",
+  serviceRunning: "Running",
+  serviceStopped: "Not running",
+  serviceOff: "Off",
+  serviceOn: "Turn on",
+  serviceStart: "Start",
+  serviceStarted: "Background service on",
+  serviceLinger: "Background service on. To keep it running after switching to Game Mode, run this once in a terminal: sudo loginctl enable-linger $USER",
   xboxHow: "You can add it to the Xbox app too: My Library → Add game → choose ludonimbus-app.exe in Ludonimbus's install folder, with --handheld as the launch argument. Games started from the Xbox app don't go through Steam; saves sync automatically when games start from Steam.",
   enter: "Open big screen mode",
   tabs: { all: "All", favorites: "Favorites", here: "On this device", cloud: "In the cloud" },
@@ -1352,6 +1381,13 @@ export const game: typeof Zh.game = {
   steamOff: "The original Steam shortcut is back",
   repaired: "Shortcut repaired",
   repair: "Repair",
+  steamPlaytime: {
+    short: (lost) => `Steam's playtime is ${lost} short`,
+    hint: (steam, had) =>
+      `Steam shows ${steam} now; it had counted ${had} (the time Ludonimbus saw started from Steam). Restore sets Steam's playtime back to ${had}: only that one number in Steam's settings file changes, and the file is backed up first. If Steam is open, it is closed and opened again.`,
+    restore: "Restore",
+    restored: (had) => `Steam's playtime is back to ${had}`,
+  },
   steamHint: "When on, the Steam shortcut starts the game through Ludonimbus: cloud saves are pulled before it starts and uploaded after it exits. The shortcut only stores the game ID; Ludonimbus keeps track of where the game is, so updating an emulator doesn't require changing Steam.",
   addSteamHint: "Create a Steam shortcut in one click: starting from Steam syncs saves automatically, and Steam's playtime, screenshots and controller settings work too.",
   addSteamNeedsExe: "Set the game's program first, then you can add it to Steam in one click.",

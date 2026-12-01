@@ -1110,6 +1110,60 @@ pub fn set_launch_options(root: &Path, account: &str, appid: u32, options: Optio
     Ok(())
 }
 
+/// Steam writes a shortcut's playtime into `localconfig.vdf` when it exits,
+/// so changing it needs Steam closed too.
+pub(crate) fn ensure_closed_for_playtime(root: &Path) -> Result<()> {
+    outside_sandbox()?;
+    if running_in(root) {
+        bail!(crate::tr!(
+            "STEAM_RUNNING: 修改 Steam 里的游戏时间前需要先关闭 Steam（Steam 退出时会覆盖修改）",
+            "STEAM_RUNNING: Steam needs to be closed before changing its playtime (it overwrites changes when it exits)"
+        ));
+    }
+    Ok(())
+}
+
+fn shortcut_playtime_path(id: &str) -> Vec<&str> {
+    LOCAL_APPS.iter().copied().chain([id, "Playtime"]).collect()
+}
+
+/// Set the minutes Steam shows for the non-Steam shortcut `appid` on this
+/// PC: `Playtime` in its block of `localconfig.vdf`, keyed by the app id as
+/// a signed 32-bit number (as an unsigned one where an older Steam wrote it
+/// so). The block is made when Steam has none. Only that one value changes,
+/// as with [`set_launch_options`]: Steam closed, a copy of the file kept
+/// first, read back afterwards and put back as it was when it doesn't hold
+/// just what was written. "Last two weeks" stays Steam's own.
+pub fn set_shortcut_playtime(root: &Path, account: &str, appid: u32, minutes: u64) -> Result<()> {
+    ensure_closed_for_playtime(root)?;
+    let path = localconfig_path(root, account);
+    let before = std::fs::read_to_string(&path)
+        .with_context(|| crate::tr!("找不到这个 Steam 账号的设置文件 {}", "The settings of this Steam account weren't found: {}", path.display()))?;
+    let doc = vdf::parse_text(&before)?;
+    let (signed, unsigned) = ((appid as i32).to_string(), appid.to_string());
+    let has = |id: &str| vdf::text_value(&doc, &shortcut_playtime_path(id)).is_some();
+    let id = if has(&unsigned) && !has(&signed) { unsigned } else { signed };
+    let value = minutes.to_string();
+    let after = vdf::set_text_value(&before, &shortcut_playtime_path(&id), Some(&value))
+        .with_context(|| crate::tr!("无法修改 {}", "Can't change {}", path.display()))?;
+    if after == before {
+        return Ok(());
+    }
+    back_up(&path, &format!("localconfig-{account}"))?;
+    util::atomic_write(&path, after.as_bytes())?;
+    let holds = std::fs::read_to_string(&path).ok().filter(|t| vdf::text_well_formed(t)).and_then(|t| crate::playclock::steam_shortcut_minutes(&t, appid))
+        == Some(minutes);
+    if !holds {
+        let _ = util::atomic_write(&path, before.as_bytes());
+        bail!(crate::tr!(
+            "修改游戏时间后读回的结果不对，已恢复原来的 {}",
+            "The playtime didn't read back as written; {} was put back as it was",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
 /// Whether a game's launch options still go through this installation's
 /// wrapper.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]

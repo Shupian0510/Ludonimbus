@@ -18,8 +18,9 @@ use anyhow::anyhow;
 use ludonimbus_core::config::{self, HandheldMode};
 use ludonimbus_core::prompt::{self, Request};
 use ludonimbus_core::savelib::{self, Newer};
+use ludonimbus_core::service::{self, ServiceState};
 use ludonimbus_core::sync::Ctx;
-use ludonimbus_core::{handheld, steam, steamart};
+use ludonimbus_core::{decky, handheld, steam, steamart};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -204,11 +205,42 @@ pub struct HandheldInfo {
     in_steam: Option<InSteam>,
     /// The Xbox full screen experience is on right now.
     xbox_fse: bool,
+    /// Linux: Decky Loader and Ludonimbus's Decky plugin, which the app
+    /// carries (none in a build without it).
+    decky: Option<DeckyInfo>,
+    /// Linux: the background service (core::service).
+    service: ServiceState,
+}
+
+#[derive(Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DeckyInfo {
+    /// Decky Loader is installed.
+    loader: bool,
+    /// The version of Ludonimbus's plugin in Decky, if it is there.
+    installed: Option<String>,
+    /// The version of the plugin this app carries.
+    bundled: String,
+    /// A terminal can be opened to install it (see decky::terminal).
+    terminal: bool,
+    /// Running in DroidDeck: its own import of plugin ZIP files.
+    droiddeck: bool,
+}
+
+/// The Decky plugin in the app's resources, and its version (Linux builds;
+/// compile checks carry an empty stand-in).
+fn bundled_decky<R: Runtime>(app: &AppHandle<R>) -> Option<(PathBuf, String)> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let zip = app.path().resource_dir().ok()?.join(decky::RESOURCE);
+    let version = decky::zip_version(&zip)?;
+    Some((zip, version))
 }
 
 #[tauri::command]
-pub async fn handheld_info() -> CmdResult<HandheldInfo> {
-    blocking(|| {
+pub async fn handheld_info(app: AppHandle) -> CmdResult<HandheldInfo> {
+    blocking(move || {
         let cfg = config::load()?;
         let in_steam = steam::root(&cfg).and_then(|root| {
             steam::accounts(&root).into_iter().find_map(|a| handheld::steam_shortcut(&root, &a.id).map(|s| InSteam { account: a.id.clone(), appid: s.appid }))
@@ -219,9 +251,55 @@ pub async fn handheld_info() -> CmdResult<HandheldInfo> {
             mode: cfg.handheld,
             in_steam,
             xbox_fse: handheld::xbox_fse(),
+            decky: bundled_decky(&app).map(|(_, bundled)| {
+                let hb = decky::homebrew();
+                DeckyInfo {
+                    loader: hb.as_deref().is_some_and(decky::loader_in),
+                    installed: hb.as_deref().and_then(decky::installed_in),
+                    bundled,
+                    terminal: decky::terminal().is_some(),
+                    droiddeck: handheld::droiddeck(),
+                }
+            }),
+            service: service::state(),
         })
     })
     .await
+}
+
+/// Install Ludonimbus's Decky plugin (and Decky Loader first, if missing)
+/// from a terminal, where the user types their password. The background
+/// service goes on first where it isn't set up: the plugin talks to it in
+/// Game Mode. `Some(lingering)` when it was set up here (see
+/// service::install).
+#[tauri::command]
+pub async fn decky_install(app: AppHandle) -> CmdResult<Option<bool>> {
+    blocking(move || {
+        let (zip, _) = bundled_decky(&app).ok_or_else(|| anyhow!("this build carries no Decky plugin"))?;
+        let s = service::state();
+        let lingering = if s.systemd && !s.installed { Some(service::install()?) } else { None };
+        let loader = decky::homebrew().as_deref().is_some_and(decky::loader_in);
+        decky::install(&zip, loader)?;
+        Ok(lingering)
+    })
+    .await
+}
+
+/// Copy the Decky plugin's ZIP file to Downloads; where it went.
+#[tauri::command]
+pub async fn decky_save_zip(app: AppHandle) -> CmdResult<String> {
+    blocking(move || {
+        let (zip, _) = bundled_decky(&app).ok_or_else(|| anyhow!("this build carries no Decky plugin"))?;
+        Ok(decky::save_zip(&zip)?.to_string_lossy().into_owned())
+    })
+    .await
+}
+
+/// Set up and start the background service; whether it keeps running after
+/// logging out (see service::install).
+#[tauri::command]
+pub async fn service_install() -> CmdResult<bool> {
+    blocking(service::install).await
 }
 
 #[tauri::command]
@@ -265,12 +343,13 @@ pub fn own_art_at_start<R: Runtime>(app: &AppHandle<R>) {
 pub async fn steam_add_ludonimbus(app: AppHandle, account: String, close_steam: bool) -> CmdResult<u32> {
     let art = own_art_dir(&app);
     blocking(move || {
-        let app = std::env::current_exe()?;
+        // The AppImage file or `flatpak run`, not the program's temporary place.
+        let (app, args) = ludonimbus_core::paths::self_command()?;
         // Steam runs and has no shortcut to Ludonimbus yet: the Steam plugin
         // adds it, Steam stays open (Game Mode).
         let cfg = config::load()?;
         if let Some(root) = steam::root(&cfg).filter(|r| steam::can_add_live(&account) && handheld::steam_shortcut(r, &account).is_none()) {
-            let sc = handheld::own_shortcut(&app);
+            let sc = handheld::own_shortcut(&app, &args);
             let appid = steam::add_shortcut_live(&root, &account, &sc)?;
             if let Some(dir) = &art {
                 if let Err(e) = steamart::own_shortcut_art_live(&root, &account, appid, dir) {
@@ -282,7 +361,7 @@ pub async fn steam_add_ludonimbus(app: AppHandle, account: String, close_steam: 
         with_steam_closed(close_steam, || {
             let cfg = config::load()?;
             let root = steam::root(&cfg).ok_or_else(|| anyhow!(ludonimbus_core::tr!("没有找到 Steam", "Steam not found")))?;
-            let appid = handheld::add_to_steam(&root, &account, &app)?;
+            let appid = handheld::add_to_steam(&root, &account, &app, &args)?;
             // Its images, while Steam is closed; without them the shortcut still works.
             if let Some(dir) = &art {
                 if let Err(e) = steamart::own_shortcut_art(&root, &account, appid, dir, true) {

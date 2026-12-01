@@ -12,9 +12,14 @@ export function HandheldPanel({ onHandheld }: { onHandheld?: () => void }) {
   const h = t.handheld;
   const ui = useUi();
   const [info, setInfo] = useState<HandheldInfo | null>(null);
+  const [saved, setSaved] = useState<string | null>(null);
   const load = () => api.handheldInfo().then(setInfo, () => undefined);
   useEffect(() => {
     load();
+    // Back from the terminal that installs the Decky plugin.
+    const again = () => load();
+    window.addEventListener("focus", again);
+    return () => window.removeEventListener("focus", again);
   }, []);
 
   const setMode = async (m: HandheldMode) => {
@@ -42,6 +47,38 @@ export function HandheldPanel({ onHandheld }: { onHandheld?: () => void }) {
       ui.toast(errorText(e), "bad");
     }
   };
+
+  const deckyInstall = async () => {
+    try {
+      const lingering = await api.deckyInstall();
+      ui.toast(lingering === false ? msg().handheld.serviceLinger : msg().handheld.deckyTerminal);
+      await load();
+    } catch (e) {
+      ui.toast(errorText(e), "bad");
+    }
+  };
+
+  const deckySave = async () => {
+    try {
+      setSaved(await api.deckySaveZip());
+    } catch (e) {
+      ui.toast(errorText(e), "bad");
+    }
+  };
+
+  const serviceOn = async () => {
+    try {
+      const lingering = await api.serviceInstall();
+      ui.toast(lingering ? msg().handheld.serviceStarted : msg().handheld.serviceLinger);
+      await load();
+    } catch (e) {
+      ui.toast(errorText(e), "bad");
+    }
+  };
+
+  const d = info?.decky;
+  const sv = info?.service;
+  const deckyCurrent = d?.installed != null && d.installed === d.bundled;
 
   return (
     <section className="panel form" id="settings-handheld">
@@ -72,6 +109,48 @@ export function HandheldPanel({ onHandheld }: { onHandheld?: () => void }) {
           </Button>
         </div>
       </label>
+      {d && (
+        <label>
+          <span>
+            {h.deckyTitle} <Hint text={h.deckyHint} />
+          </span>
+          <div className="row">
+            {d.installed != null ? (
+              <Badge tone={deckyCurrent ? "ok" : "warn"}>{deckyCurrent ? h.deckyIn : h.deckyOld}</Badge>
+            ) : (
+              <Badge tone="muted">{d.loader || d.droiddeck ? h.deckyNot : h.deckyNoLoader}</Badge>
+            )}
+            {d.terminal && !deckyCurrent && (
+              <Button small icon="download" onClick={deckyInstall}>
+                {d.installed == null ? h.deckyInstall : h.deckyUpdate}
+              </Button>
+            )}
+            <Button small onClick={deckySave}>
+              {h.deckySave}
+            </Button>
+          </div>
+        </label>
+      )}
+      {saved && <p className="muted small">{d?.droiddeck ? h.deckySavedDroid(saved) : h.deckySaved(saved)}</p>}
+      {sv?.systemd && (
+        <label>
+          <span>
+            {h.serviceTitle} <Hint text={h.serviceHint} />
+          </span>
+          <div className="row">
+            {sv.running ? (
+              <Badge tone="ok">{h.serviceRunning}</Badge>
+            ) : (
+              <Badge tone={sv.installed ? "warn" : "muted"}>{sv.installed ? h.serviceStopped : h.serviceOff}</Badge>
+            )}
+            {!sv.running && (
+              <Button small onClick={serviceOn}>
+                {sv.installed ? h.serviceStart : h.serviceOn}
+              </Button>
+            )}
+          </div>
+        </label>
+      )}
       {onHandheld && (
         <div className="row">
           <Button small kind="primary" icon="play" onClick={onHandheld}>

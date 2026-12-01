@@ -211,12 +211,20 @@ pub struct Matcher {
 
 /// Names a Linux program goes by for `linux` patterns: its file name, an
 /// AppImage's name without version (`Ryujinx-1.2.3-x64.AppImage` →
-/// `ryujinx`), and the app id of `flatpak run <id>`.
+/// `ryujinx`), an EmuDeck launcher's (`launchers/ryujinx.sh` → `ryujinx`),
+/// and the app id of `flatpak run <id>`.
 fn linux_names(exe: &Path, args: &str) -> Vec<String> {
     let file = exe.file_name().map(|f| f.to_string_lossy().to_lowercase()).unwrap_or_default();
     let mut out = vec![file.clone()];
     if let Some(stem) = file.strip_suffix(".appimage") {
         out.push(stem.split(['-', '_', '.']).next().unwrap_or(stem).to_string());
+    }
+    // EmuDeck's launchers (`~/Emulation/tools/launchers/ryujinx.sh`), which
+    // Steam ROM Manager's shortcuts start: by the program they launch.
+    if let Some(stem) = file.strip_suffix(".sh") {
+        if exe.parent().and_then(|p| p.file_name()).is_some_and(|n| n.eq_ignore_ascii_case("launchers")) {
+            out.push(stem.to_string());
+        }
     }
     if file == "flatpak" {
         let a = crate::util::split_args(args);
@@ -433,6 +441,8 @@ mod tests {
     #[test]
     fn linux_program_names() {
         assert_eq!(linux_names(Path::new("/opt/Ryujinx-1.2.3-x64.AppImage"), ""), vec!["ryujinx-1.2.3-x64.appimage".to_string(), "ryujinx".into()]);
+        assert_eq!(linux_names(Path::new("/home/deck/Emulation/tools/launchers/ryujinx.sh"), ""), vec!["ryujinx.sh".to_string(), "ryujinx".into()]);
+        assert_eq!(linux_names(Path::new("/home/deck/scripts/ryujinx.sh"), ""), vec!["ryujinx.sh".to_string()]);
         assert_eq!(
             linux_names(Path::new("/usr/bin/flatpak"), "run --branch=stable org.DolphinEmu.dolphin-emu -e /roms/x.iso")[1],
             "org.dolphinemu.dolphin-emu"
