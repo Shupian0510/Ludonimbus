@@ -415,14 +415,18 @@ impl Unwrapped {
 
 pub fn spawn(app: AppHandle) {
     // Games Steam installed since: backed up by themselves when the user
-    // asked for that (Settings → Steam), shortly after start and then every
-    // ten minutes. Only Steam's app manifests are read.
+    // asked for that (Settings → Steam); and games that got saves in an
+    // emulator whose new games join by themselves (its panel in the
+    // library). Shortly after start, then every ten minutes. Only Steam's
+    // app manifests and the emulators' own folders are read.
     let steam_app = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(90));
         loop {
             if let Ok(cfg) = config::load() {
-                if steamcloud::backup_new(&cfg).iter().any(|d| d.error.is_none()) {
+                let steam = steamcloud::backup_new(&cfg).iter().any(|d| d.error.is_none());
+                let emulators = !ludonimbus_core::emulibrary::add_new_games(&cfg, &ludonimbus_core::emulibrary::Outside::here()).is_empty();
+                if steam || emulators {
                     let _ = steam_app.emit("library-changed", ());
                 }
             }

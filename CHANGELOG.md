@@ -67,6 +67,11 @@ Ludonimbus 现在是你的个人云端游戏数据中心：存档、游戏时间
 - 改进：手动添加的游戏也会认出是哪个平台装的（Epic Games、Xbox……），在游戏库里归到那个平台。
 - 修复：更换封面很慢：每选一张图都要等 Steam 插件回应，插件接了请求却不回时要等半分钟。现在选了马上显示，放进 Steam 在后台做；插件 8 秒不回就直接写 Steam 的文件，失败一次后十分钟内不再等它；插件里每一步都有时限，不会卡住。重开「更换封面」不再重新搜索；有图片的页签都带勾，自动配上的也算。
 
+模拟器
+
+- 新增：添加模拟器：在「添加游戏 → 模拟器游戏」里选模拟器所在的文件夹（便携版也行），Ludonimbus 认出是哪个模拟器、存档在哪，并列出它的所有游戏：有存档的，以及它的游戏文件夹（模拟器自己的设置、RecompLauncher 的 ROM 文件夹）里还没有存档的。勾选就加入；还没有存档的，玩过以后开始备份。只备份游戏存档，从不备份模拟器本身。
+- 新增：游戏库按平台分组时，模拟器那一组有「管理」：换模拟器程序（它的游戏都跟着换），看存档在哪，添加放游戏的文件夹，每个游戏一个开关决定是否交给 Ludonimbus 管理，隐藏不想看到的游戏，新游戏有了存档就自动加入，以及把整体同步的模拟器改成按游戏同步。
+
 其他平台
 
 - 修复：在安卓的 DroidDeck 中打开 Ludonimbus 的 x86-64 AppImage 时，窗口空白或启动后立即退出。
@@ -165,6 +170,11 @@ Game library and interface
 - Improved: spaces, punctuation and Roman numerals no longer stop saves and artwork from being found by name: "AlanWake2" and "Alan Wake 2" both match "Alan Wake II" in Ludusavi's database (aliases count too); a name written in one piece is split apart when SteamGridDB finds nothing for it, and Ludusavi's name for the game is searched as well.
 - Improved: games added by hand are recognised as their platform's too (Epic Games, Xbox…), and the game library files them under it.
 - Fixed: changing artwork was slow: every pick waited for the Steam plugin, half a minute when the plugin took the request and never answered. A pick now shows at once and goes into Steam in the background; when the plugin doesn't answer within 8 seconds Steam's files are written instead, and after a failure it isn't waited for again for ten minutes; every step inside the plugin has a time limit, so it can't get stuck. Opening Change artwork again doesn't search again, and every tab with an image is ticked, automatic ones included.
+
+Emulators
+
+- New: add an emulator: in Add game → Emulator games, choose the folder an emulator is in (a portable one too). Ludonimbus works out which emulator it is and where it keeps saves, and lists all its games: the ones with saves, and the ones in its game folders (its own settings, RecompLauncher's ROM folders) that have none yet. Tick them to add them; one without saves starts being backed up once you've played. Only game saves are backed up, never the emulator.
+- New: with the library grouped by platform, an emulator's group has "Manage": change the emulator's program (its games follow), see where its saves are, add folders with its games, turn Ludonimbus's management of each game on or off, hide games you don't want to see, add new games by themselves once they have saves, and switch an emulator synced as a whole to game-by-game sync.
 
 Other platforms
 
