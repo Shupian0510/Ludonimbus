@@ -31,6 +31,7 @@ Ludonimbus 现在是你的个人云端游戏数据中心：存档、游戏时间
 - 改进：大存档只上传变化了的文件；上传中断后从断的地方接着传。
 - 改进：写入存档是整体完成的，中途出错或断电不会留下半份存档。
 - 新增：默认开机启动：登录后在托盘里运行，不打开窗口，在后台同步；可以在「设置 → 常规与同步」里关掉，关掉后更新也不会再打开。Flatpak 版没有这个开关（由后台服务负责）。
+- 新增：能看到每个游戏在哪些设备上：游戏页的版本条后面，淡色的一组是也有这个游戏、但还没在同步它的设备，装了却没加入游戏库的标着「未加入」；云端灰卡悬停时写出还有哪些设备有它；「设置 → 设备」里每台设备写着有几个游戏、另有几个装了没加入。每台设备只在云端写一个自己的小清单（没有路径），有变化时最多十分钟写一次。
 
 「存档」页签
 
@@ -135,6 +136,7 @@ Saves and sync
 - Improved: large saves upload only the files that changed, and an interrupted upload continues where it stopped.
 - Improved: saves are written as a whole; a failure or a power cut halfway never leaves half a save.
 - New: Ludonimbus starts with the computer by default: after you sign in it runs in the tray without a window and syncs in the background. Turn it off in Settings → General & sync; it stays off across updates. The Flatpak has no such switch (its background service does this).
+- New: see which devices have each game. At the end of a game page's version bar, a faint group shows the other devices that have the game but don't sync it yet, with "not added" on ones that installed it without adding it; hovering a grey cloud card says which devices have it; Settings → Devices says how many games each device has, and how many more it installed without adding. Each device writes one small list of its own to the cloud (no paths), at most every ten minutes when it changed.
 
 The Saves tab
 

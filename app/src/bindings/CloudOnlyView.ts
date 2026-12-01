@@ -1,5 +1,6 @@
 // Generated from the Rust types by ts-rs. Don't edit: change the Rust type, then run `cargo test -p ludonimbus-app export_bindings` (docs/development.md).
 import type { ArtView } from "./ArtView";
+import type { DeviceHas } from "./DeviceHas";
 import type { GameSource } from "./GameSource";
 import type { LastPlayed } from "./LastPlayed";
 import type { PlaytimeSummary } from "./PlaytimeSummary";
@@ -36,4 +37,9 @@ lastPlayed: LastPlayed | null,
  * The version of its game being played now (see [`GameView`]): only
  * when no version of the game is on this PC.
  */
-current: boolean, };
+current: boolean, 
+/**
+ * The other devices that have it, in their library or installed there
+ * ([`presence`]).
+ */
+devices: Array<DeviceHas>, };

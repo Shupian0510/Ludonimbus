@@ -210,6 +210,9 @@ pub struct Cached {
     /// the cloud has was saved on.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub kinds: BTreeMap<String, Vec<String>>,
+    /// Which games each device has, this one's too ([`crate::presence`]).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub presence: Vec<crate::presence::Presence>,
 }
 
 /// The game platform a game only the cloud has was saved on: the store
@@ -375,7 +378,12 @@ pub fn refresh(cfg: &AppConfig, cloud: &Cloud) -> Result<Cached> {
     });
     // From the same reading of the records (no other request).
     let kinds = cloud.record_kinds().unwrap_or_else(|_| cached(cfg).kinds);
-    let c = Cached { fetched_at: Some(Utc::now()), scope: scope(&cfg.cloud), games, tags, kinds };
+    // Which devices have which games: an extra too.
+    let presence = crate::presence::read_all(cloud.files()).unwrap_or_else(|e| {
+        crate::logger::log("app", format!("reading which games the devices have failed: {e:#}"));
+        cached(cfg).presence
+    });
+    let c = Cached { fetched_at: Some(Utc::now()), scope: scope(&cfg.cloud), games, tags, kinds, presence };
     save_cache(&c)?;
     let adopt: Vec<(String, String)> = c
         .games
@@ -516,7 +524,7 @@ fn set_links(cloud: Option<&Cloud>, keys: &[String], value: &str) -> Result<()> 
     }
     let cfg = config::load()?;
     let before = cached(&cfg);
-    save_cache(&Cached { fetched_at: Some(Utc::now()), scope: scope(&cfg.cloud), games: list, tags: before.tags, kinds: before.kinds })
+    save_cache(&Cached { fetched_at: Some(Utc::now()), scope: scope(&cfg.cloud), games: list, ..before })
 }
 
 /// Mark `keys` as versions of one game. Keeps the link one of them already

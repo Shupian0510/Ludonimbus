@@ -140,12 +140,27 @@ export function deviceKind(name: string, os?: string | null): DeviceKind {
 }
 
 /** A device: its kind and its name. `here`: this device. */
-export function DeviceChip({ name, os, kind, here, label }: { name: string; os?: string | null; kind?: string | null; here?: boolean; label?: string }) {
+export function DeviceChip({
+  name,
+  os,
+  kind,
+  here,
+  label,
+  title,
+}: {
+  name: string;
+  os?: string | null;
+  kind?: string | null;
+  here?: boolean;
+  label?: string;
+  /** What hovering it says, instead of the device's name. */
+  title?: string;
+}) {
   useT();
   useKnownKinds();
   if (!name) return null;
   return (
-    <span className={`dev${here ? " here" : ""}`} title={here ? msg().kit.thisDevice(name) : name}>
+    <span className={`dev${here ? " here" : ""}`} title={title ?? (here ? msg().kit.thisDevice(name) : name)}>
       <Icon name={`dev-${kindOf(name, os, kind)}`} size={14} />
       <span className="dev-name">{label ?? name}</span>
     </span>

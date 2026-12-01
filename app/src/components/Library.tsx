@@ -1462,11 +1462,26 @@ export function Library({
     );
   };
 
-  /** A grey card on hover: its saves are only in the cloud, last played where and when; installed here, what 「导入」 does. */
+  /** The other devices that have a grey card's game (their lists of games), the ones that didn't add it marked. */
+  const devicesOf = (c: Card) => {
+    const by = new Map<string, boolean>();
+    for (const d of c.members.flatMap((m) => m.cloud?.devices ?? [])) by.set(d.device, (by.get(d.device) ?? false) || d.added);
+    return [...by].map(([name, added]) => (added ? name : t.library.notAddedOn(name)));
+  };
+
+  /** A grey card on hover: its saves are only in the cloud, last played where and when, which devices have it; installed here, what 「导入」 does. */
   const place = (c: Card) => {
     const p = lastPlace(c);
     const m = matchOf(c);
-    return [t.savelib.cloudOnlyHint, p.device || p.at ? t.library.lastPlayed(p.device, p.at ? relTime(p.at) : null) : "", m ? `${t.cloudFound.here} · ${importOutcome(m)}` : ""].filter(Boolean).join("\n");
+    const devices = devicesOf(c);
+    return [
+      t.savelib.cloudOnlyHint,
+      p.device || p.at ? t.library.lastPlayed(p.device, p.at ? relTime(p.at) : null) : "",
+      devices.length > 0 ? t.library.devicesWith(devices) : "",
+      m ? `${t.cloudFound.here} · ${importOutcome(m)}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n");
   };
 
   /** "⋯" beside a card's name: there on hover and with the keyboard, the same rows as the right click. */

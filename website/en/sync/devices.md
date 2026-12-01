@@ -39,6 +39,16 @@ Click "Add game" in the game library and [add](../games/scan.md) the games on th
 - When you're done on one device, let the game exit normally and finish uploading; then start it from Steam on the other, which pulls the newest saves first.
 - If both devices changed the saves, you get a [conflict](./conflicts.md) and both are kept.
 
+## Which devices have a game {#which}
+
+Each device keeps one small list of its own in the cloud: the games in its library, plus the games installed there that the cloud has too but that weren't added. The list holds no folder paths; it's written at most every ten minutes when it changed, and at least once a day.
+
+- **The game page's version bar**: devices sharing one progress are joined together; a faint group at the end shows the other devices that have the game but don't sync it yet (one that just added it and hasn't synced, say). Ones that installed it without adding it say "not added": "Import" on the grey card on that device picks it up.
+- **Grey cloud cards**: hover one to see which devices have it.
+- **Settings → Devices**: each device says how many games it has, and how many more it installed without adding.
+
+Removing a device removes its list too.
+
 ## A device with its own progress {#independent}
 
 By default all devices share one progress. To let one device play its own game (a child's PC, a handheld lent to a friend), click "This PC" on the version strip of the game page:
@@ -60,10 +70,10 @@ To make every game added to this device from now on keep its own saves, turn on 
 
 <!-- screenshot: settings-devices -->
 
-Settings → Devices lists the devices connected to the same cloud: the kind of device (desktop, laptop, handheld, Steam Deck), its name, when it was last seen and how many games it syncs, this PC first.
+Settings → Devices lists the devices connected to the same cloud: the kind of device (desktop, laptop, handheld, Steam Deck), its name, when it was last seen and how many games it has (and how many more it installed without adding), this PC first.
 
 - **Rename**: only this PC has it; the new name goes to the cloud.
-- **Remove**: for a device you no longer use. Only its entry in the cloud is deleted; the saves and history it uploaded stay.
+- **Remove**: for a device you no longer use. Only its entry and its list of games in the cloud are deleted; the saves and history it uploaded stay.
 - A device still running an older Ludonimbus is marked "Needs update", see the next section.
 
 Which devices share a game's progress and which keep their own shows on the game page's version bar, see [Several versions of one game](./game-versions.md).

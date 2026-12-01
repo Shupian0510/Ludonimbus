@@ -8,7 +8,9 @@ use ludonimbus_core::cloud;
 use ludonimbus_core::config::{self, AppConfig, CloudConfig, CloudKind, GameEntry};
 use ludonimbus_core::state::{self, ConflictInfo};
 use ludonimbus_core::sync::{self, Ctx};
-use ludonimbus_core::{adapters, artsync, games, lastplayed, localart, logos, pause, playtime, process, savelib, spec, steam, steamcloud, steamlibcache};
+use ludonimbus_core::{
+    adapters, artsync, games, lastplayed, localart, logos, pause, playtime, presence, process, savelib, spec, steam, steamcloud, steamlibcache,
+};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
 use ts_rs::TS;
@@ -303,6 +305,9 @@ pub struct CloudOnlyView {
     /// The version of its game being played now (see [`GameView`]): only
     /// when no version of the game is on this PC.
     current: bool,
+    /// The other devices that have it, in their library or installed there
+    /// ([`presence`]).
+    devices: Vec<presence::DeviceHas>,
 }
 
 /// The games the cloud has but this PC doesn't: the ones in the library, or
@@ -355,6 +360,7 @@ pub(crate) fn cloud_only_views(
                 shelves: ludonimbus_core::shelf::of(cfg, shelves, &c.key),
                 last_played: lastplayed::pick(session, None, None),
                 current: false,
+                devices: presence::others_with(&cached.presence, &cfg.device.id, &c.key, None),
             }
         })
         .collect()
@@ -473,6 +479,9 @@ fn platform_mark(cfg: &config::AppConfig, platform: &str) -> PlatformMark {
         ("console", "switch") => "Switch".to_string(),
         ("pc", "xbox") => "Xbox".to_string(),
         ("pc", "steam") => "Steam".to_string(),
+        // Another platform's own version (a game installed on another
+        // device, from its list of games: `presence`).
+        ("pc", store) if ludonimbus_core::stores::is_platform(store) => ludonimbus_core::stores::name(store).to_string(),
         ("pc", _) => "PC".to_string(),
         _ => platform.to_string(),
     };

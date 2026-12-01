@@ -38,6 +38,7 @@ ludonimbus-run：从你的云盘拉取较新的存档
 
 ```text
 Ludonimbus/devices/<设备>.json            每台电脑一个小文件
+Ludonimbus/presence/<设备>.json           这台电脑有哪些游戏（没有路径）
 Ludonimbus/games/<游戏>/game.json         游戏信息
 Ludonimbus/games/<游戏>/snapshots/*.zip   每个版本一个 zip
 ```

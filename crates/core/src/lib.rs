@@ -70,6 +70,7 @@ pub mod paths;
 pub mod pause;
 pub mod playclock;
 pub mod playtime;
+pub mod presence;
 pub mod process;
 pub mod prompt;
 pub mod recomplauncher;

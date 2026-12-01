@@ -32,6 +32,7 @@ import type {
   CloudGameInfo,
   CloudLibrary,
   CollectionStats,
+  DeviceGames,
   DeviceInfo,
   Added,
   EmulatorEntry,
@@ -48,6 +49,7 @@ import type {
   HandheldInfo,
   HandheldMode,
   LaunchInfo,
+  GameDevices,
   LineList,
   LocalFiles,
   MigrateReport,
@@ -176,6 +178,21 @@ if (!mockScene) {
 // What each game's saves are made on, and how the app shows that (the logo
 // is the program's own icon when this PC has it).
 const mockPlatforms: Record<string, string> = { "zelda-oot-longshot": "recomp:longshot", "fe-fortunes-weave": "recomp:fefw", "bloodborne-lantern": "emu:shadps4", "doom-eternal": "pc:xbox", "slay-the-spire": "pc:steam", hades: "pc:steam" };
+/** The other devices that have a game, from their lists of games (presence.rs): a Steam Deck that added it, a handheld or laptop that only installed it. */
+const mockGameDevices: Record<string, GameDevices["devices"]> = {
+  celeste: [
+    { device: "STEAM-DECK", kind: "deck", platform: "pc", added: true },
+    { device: "GPD-Win-Mini", kind: "handheld", platform: "pc:epic", added: false },
+  ],
+  "hollow-knight": [
+    { device: "STEAM-DECK", kind: "deck", platform: "pc:steam", added: true },
+    { device: "GPD-Win-Mini", kind: "handheld", platform: "pc:steam", added: false },
+  ],
+  "dolphin-gale01": [
+    { device: "STEAM-DECK", kind: "deck", platform: "emu:dolphin", added: true },
+    { device: "LAPTOP", kind: "laptop", platform: "emu:dolphin", added: false },
+  ],
+};
 const platformMarks: PlatformMarks = {
   "recomp:longshot": { label: "Longshot", logo: art(4079546474, "_icon.png") },
   "recomp:fefw": { label: "fefw recomp", logo: art(2661209017, "_icon.png") },
@@ -183,6 +200,8 @@ const platformMarks: PlatformMarks = {
   pc: { label: "PC", logo: null },
   "pc:xbox": { label: "Xbox", logo: null },
   "pc:steam": { label: "Steam", logo: null },
+  "pc:epic": { label: "Epic Games", logo: null },
+  "emu:dolphin": { label: "Dolphin", logo: null },
 };
 for (const [k, list] of Object.entries(snapshots)) for (const s of list) s.platform ??= mockPlatforms[k] ?? "pc";
 /** What the version on this PC is called. */
@@ -502,6 +521,7 @@ function cloudGame(key: string, name: string, family: string, source: CloudOnlyV
     link: null,
     lastPlayed: null,
     current: false,
+    devices: mockGameDevices[key] ?? [],
     ...extra,
   };
   if (!extra.format) c.format = mockFormat(c);
@@ -1523,6 +1543,13 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       return delay(mockLines(key), 200);
     case "game_line_members":
       return delay<LineList>({ lines: mockLines(key), platforms: platformMarks }, 200);
+    case "game_devices":
+      return delay<GameDevices>({ devices: mockGameDevices[key] ?? [], platforms: platformMarks }, 150);
+    case "device_games":
+      return delay<DeviceGames[]>([
+        { id: "d-mock", added: 14, installed: 3 },
+        { id: "d-laptop", added: 6, installed: 0 },
+      ]);
     case "use_game_line":
       lineOf[key] = args.kind === "shared" ? "main" : args.kind === "independent" ? "own" : String(args.line);
       return delay<Outcome>({ kind: "upToDate" }, 500);

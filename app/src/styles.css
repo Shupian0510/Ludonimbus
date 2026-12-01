@@ -3058,6 +3058,12 @@ html.toast-window, html.toast-window body, html.toast-window #root { background:
   border-style: dashed;
   background: transparent;
 }
+/* Devices whose lists of games have it but that are on no line (presence). */
+.line-group.elsewhere {
+  border-color: rgba(125, 143, 163, 0.28);
+  background: transparent;
+  color: var(--muted);
+}
 .member {
   display: inline-flex;
   align-items: center;

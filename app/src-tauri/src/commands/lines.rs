@@ -6,8 +6,8 @@ use super::overview::{platform_marks, PlatformMark};
 use super::saves::too_new_ids;
 use super::{blocking, restoring_while_running, with_free_game, with_game, CmdResult};
 use anyhow::bail;
-use ludonimbus_core::join;
 use ludonimbus_core::sync::{self, Outcome};
+use ludonimbus_core::{config, join, presence, savelib, state};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use ts_rs::TS;
@@ -108,6 +108,29 @@ pub async fn game_line_members(key: String) -> CmdResult<LineList> {
             let platforms = platform_marks(&ctx.cfg, lines.iter().flat_map(|l| l.members.iter().map(|m| m.platform.as_str())));
             Ok(LineList { lines, platforms })
         })
+    })
+    .await
+}
+
+#[derive(Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct GameDevices {
+    devices: Vec<presence::DeviceHas>,
+    platforms: BTreeMap<String, PlatformMark>,
+}
+
+/// The other devices that have the game `key`, in their library or
+/// installed there and not added, as their lists of games say
+/// ([`presence`]): the copy kept with the cloud's game list, no request.
+#[tauri::command]
+pub async fn game_devices(key: String) -> CmdResult<GameDevices> {
+    blocking(move || {
+        let cfg = config::load()?;
+        let cached = savelib::cached(&cfg);
+        let record = state::game(&key).line.map(|l| l.game).or_else(|| cfg.game(&key).and_then(|g| g.record.clone()));
+        let devices = presence::others_with(&cached.presence, &cfg.device.id, &key, record.as_deref());
+        let platforms = platform_marks(&cfg, devices.iter().map(|d| d.platform.as_str()));
+        Ok(GameDevices { devices, platforms })
     })
     .await
 }

@@ -46,6 +46,7 @@ Saves are in a **Ludonimbus** folder that you can browse and download on the Dri
 
 ```text
 Ludonimbus/devices/<device>.json            one small file per PC
+Ludonimbus/presence/<device>.json           which games that PC has (no paths)
 Ludonimbus/games/<game>/game.json           game info
 Ludonimbus/games/<game>/snapshots/*.zip     one zip per version
 ```

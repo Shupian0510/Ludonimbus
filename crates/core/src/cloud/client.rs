@@ -1082,13 +1082,15 @@ impl Cloud {
         self.store.write(&join(&["devices", &format!("{}.json", device.id)]), &serde_json::to_vec_pretty(device)?)
     }
 
-    /// Remove a retired device's record (`devices/<id>.json`) from the cloud.
-    /// Does not touch any game save snapshots or lines.
+    /// Remove a retired device's record (`devices/<id>.json`) and its list
+    /// of the games it has ([`crate::presence`]) from the cloud. Does not
+    /// touch any game save snapshots or lines.
     pub fn delete_device(&self, id: &str) -> Result<()> {
         if id.is_empty() || id.contains('/') || id.contains('\\') || id.contains("..") {
             bail!("invalid device id");
         }
-        self.store.remove(&join(&["devices", &format!("{id}.json")]))
+        self.store.remove(&join(&["devices", &format!("{id}.json")]))?;
+        self.store.remove(&crate::presence::path(id))
     }
 
     pub fn list_devices(&self) -> Result<Vec<DeviceInfo>> {
@@ -1266,11 +1268,13 @@ mod tests {
             extra: Default::default(),
         };
         client.put_device(&dev).unwrap();
+        client.files().write(&crate::presence::path("d-old"), b"{\"device\":\"d-old\"}").unwrap();
         assert_eq!(client.list_devices().unwrap().len(), 1);
         assert!(client.delete_device("../escape").is_err());
         assert!(client.delete_device("").is_err());
         client.delete_device("d-old").unwrap();
         assert!(client.list_devices().unwrap().is_empty());
+        assert!(client.files().read(&crate::presence::path("d-old")).unwrap().is_none(), "its list of games goes too");
     }
 
     #[test]
