@@ -15,12 +15,13 @@ import { matchOf, takeable } from "../components/Onboarding";
 import { Badge, Icon, Spinner, useUi } from "../components/ui";
 import { bytes, outcomeText } from "../format";
 import { LANGS, msg, useI18n } from "../i18n";
+import { Accounts } from "./Accounts";
 import { CloudSetup } from "./CloudSetup";
 import { Dialog } from "./Dialog";
 import { Keyboard } from "./Keyboard";
 import { focusFirst, Hints, useButtons } from "./nav";
 
-type Step = "welcome" | "cloud" | "pick" | "saves" | "games" | "take" | "device" | "done";
+type Step = "welcome" | "cloud" | "pick" | "saves" | "games" | "take" | "accounts" | "device" | "done";
 
 /** A cloud game added here by the guide, and how it stands. */
 interface Joined {
@@ -66,10 +67,10 @@ export function Guide({ overview, onChanged, onFinish }: { overview: Overview; o
   const path = !connected ? null : cloudGames && cloudGames.length > 0 ? "second" : "first";
   const steps: Step[] =
     path === "second"
-      ? ["welcome", "cloud", "games", "take", "device", "done"]
+      ? ["welcome", "cloud", "games", "take", "accounts", "device", "done"]
       : path === "first"
-        ? ["welcome", "cloud", "pick", "saves", "device", "done"]
-        : ["welcome", "cloud", "device", "done"];
+        ? ["welcome", "cloud", "pick", "saves", "accounts", "device", "done"]
+        : ["welcome", "cloud", "accounts", "device", "done"];
   const index = Math.max(0, steps.indexOf(step));
   const go = (d: number) => setStep(steps[Math.min(steps.length - 1, Math.max(0, index + d))]);
 
@@ -140,7 +141,7 @@ export function Guide({ overview, onChanged, onFinish }: { overview: Overview; o
   };
 
   const afterCloud = async () => {
-    if (!connected) return setStep("device");
+    if (!connected) return setStep("accounts");
     const list = await readCloud();
     setStep(list.length > 0 ? "games" : "pick");
   };
@@ -182,7 +183,7 @@ export function Guide({ overview, onChanged, onFinish }: { overview: Overview; o
       }
       setBackedUp(true);
       await onChanged();
-      setStep("device");
+      setStep("accounts");
     } catch (e) {
       ui.toast(errorText(e), "bad");
     } finally {
@@ -237,7 +238,7 @@ export function Guide({ overview, onChanged, onFinish }: { overview: Overview; o
     }
     await onChanged();
     setBusy(false);
-    if (!failed) setStep("device");
+    if (!failed) setStep("accounts");
   };
 
   const addToSteam = async () => {
@@ -292,12 +293,13 @@ export function Guide({ overview, onChanged, onFinish }: { overview: Overview; o
 
   // The cloud step's list is CloudSetup's own (with its own B and Y); the other steps answer here.
   const inCloudList = step === "cloud" && (!connected || changing);
-  const skippable = ["cloud", "pick", "saves", "games", "take", "device"].includes(step);
+  const skippable = ["cloud", "pick", "saves", "games", "take", "accounts", "device"].includes(step);
   /** Y: on without this step (the games' steps all at once). */
   const skip = () => {
-    if (step === "cloud") return connected ? void afterCloud() : setStep("device");
+    if (step === "cloud") return connected ? void afterCloud() : setStep("accounts");
     if (step === "device") return setStep("done");
-    setStep("device");
+    if (step === "accounts") return setStep("device");
+    setStep("accounts");
   };
   useButtons({
     b: () => (step === "welcome" ? void finish() : go(-1)),
@@ -358,7 +360,7 @@ export function Guide({ overview, onChanged, onFinish }: { overview: Overview; o
             settings={settings}
             onDone={cloudDone}
             onBack={() => (connected ? setChanging(false) : go(-1))}
-            onSkip={connected ? undefined : () => setStep("device")}
+            onSkip={connected ? undefined : () => setStep("accounts")}
             note={o.cloud.folderMultiDevice}
           />
         ) : (
@@ -493,17 +495,23 @@ export function Guide({ overview, onChanged, onFinish }: { overview: Overview; o
           <p className="muted">{toTake.length > 0 ? o.take.lead : o.take.nothing}</p>
           <div className="hh-list">
             {joined.map((j) => (
-              <div key={j.key} className="hh-file-row">
-                <b>{j.name}</b>
-                {j.taken ? (
-                  <Badge tone="ok">{o.take.taken}</Badge>
-                ) : j.check?.status === "conflict" ? (
-                  <Badge tone="warn">{o.take.conflictHint}</Badge>
-                ) : takeable(j.check) ? (
-                  <Badge tone="info">{g.toTake}</Badge>
-                ) : (
-                  <Badge tone="muted">{g.upToDate}</Badge>
-                )}
+              <div key={j.key} className="hh-take-row">
+                <div className="hh-file-row">
+                  <b>{j.name}</b>
+                  {j.taken ? (
+                    <Badge tone="ok">{o.take.taken}</Badge>
+                  ) : j.check?.status === "conflict" ? (
+                    <Badge tone="warn">{o.take.conflictHint}</Badge>
+                  ) : j.check?.status === "error" ? (
+                    <Badge tone="bad">{t.format.status.error}</Badge>
+                  ) : takeable(j.check) ? (
+                    <Badge tone="info">{g.toTake}</Badge>
+                  ) : (
+                    <Badge tone="muted">{g.upToDate}</Badge>
+                  )}
+                </div>
+                {/* Why it can't be taken: said, not just flagged. */}
+                {!j.taken && j.check?.message && <p className="muted small">{j.check.message}</p>}
               </div>
             ))}
           </div>
@@ -513,10 +521,23 @@ export function Guide({ overview, onChanged, onFinish }: { overview: Overview; o
                 <Icon name="download" size={20} /> {o.take.takeAll(toTake.length)}
               </button>
             ) : (
-              <button data-nav data-autofocus className="primary" onClick={() => setStep("device")}>
+              <button data-nav data-autofocus className="primary" onClick={() => setStep("accounts")}>
                 {o.next}
               </button>
             )}
+          </div>
+        </main>
+      )}
+
+      {step === "accounts" && (
+        <main className="hh-main hh-form">
+          <h2>{o.accounts.title}</h2>
+          <p className="muted">{o.accounts.lead}</p>
+          <Accounts onChanged={() => void onChanged()} />
+          <div className="hh-row">
+            <button data-nav data-autofocus className="primary" onClick={() => setStep("device")}>
+              {o.next}
+            </button>
           </div>
         </main>
       )}

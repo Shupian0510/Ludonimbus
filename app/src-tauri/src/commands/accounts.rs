@@ -57,13 +57,13 @@ pub async fn xbox_sign_in_start() -> CmdResult<xboxlive::DeviceCode> {
 /// Wait until the user signed in on Microsoft's page, then read the
 /// account's games and link the achievements of the ones in the library.
 #[tauri::command]
-pub async fn xbox_sign_in_wait() -> CmdResult<XboxStatus> {
-    blocking(|| {
+pub async fn xbox_sign_in_wait(app: tauri::AppHandle) -> CmdResult<XboxStatus> {
+    blocking(move || {
         let code = PENDING.lock().unwrap_or_else(|e| e.into_inner()).clone().ok_or_else(|| anyhow::anyhow!("no sign-in under way"))?;
         let result = xboxlive::wait_sign_in(&code, &CANCEL);
         *PENDING.lock().unwrap_or_else(|e| e.into_inner()) = None;
         result?;
-        after_refresh(xboxlive::refresh());
+        after_refresh(xboxlive::refresh(), &app);
         Ok(status())
     })
     .await
@@ -86,11 +86,11 @@ pub async fn xbox_sign_out() -> CmdResult<XboxStatus> {
 
 /// Read the account's games and play time again now.
 #[tauri::command]
-pub async fn xbox_refresh() -> CmdResult<XboxStatus> {
-    blocking(|| {
+pub async fn xbox_refresh(app: tauri::AppHandle) -> CmdResult<XboxStatus> {
+    blocking(move || {
         let r = xboxlive::refresh();
         let failed = r.as_ref().err().map(|e| format!("{e:#}"));
-        after_refresh(r);
+        after_refresh(r, &app);
         if let Some(e) = failed {
             anyhow::bail!(e);
         }
@@ -100,18 +100,30 @@ pub async fn xbox_refresh() -> CmdResult<XboxStatus> {
 }
 
 /// After the titles were read: the library's Xbox app games the account
-/// played get their achievements linked.
-pub fn after_refresh(r: anyhow::Result<xboxlive::Cache>) {
+/// played get their achievements linked, and their play time is read in.
+pub fn after_refresh(r: anyhow::Result<xboxlive::Cache>, app: &tauri::AppHandle) {
     match r {
         Ok(_) => {
             if let Ok(cfg) = config::load() {
                 for key in ach::link_obvious(&cfg) {
-                    logger::log("xbox", format!("{key}: Xbox achievements linked"));
+                    logger::log("xbox", format!("{key}: achievements linked"));
                 }
             }
+            read_play_time(app);
         }
         Err(e) => logger::log("xbox", format!("reading the Xbox account failed: {e:#}")),
     }
+}
+
+/// What the platforms counted (Xbox, Epic, Steam, the emulators) read into
+/// the games' play time now, not only when the app starts: a sign-in or a
+/// refresh shows its time at once. The library is read again after it.
+pub fn read_play_time(app: &tauri::AppHandle) {
+    use tauri::Emitter;
+    if let Ok(cfg) = config::load() {
+        ludonimbus_core::playtime::refresh_all(&cfg, |m| logger::log("app", m));
+    }
+    let _ = app.emit("library-changed", ());
 }
 
 // ---------------------------------------------------------------- Epic Games
@@ -158,8 +170,9 @@ pub async fn epic_sign_in(app: tauri::AppHandle) -> CmdResult<EpicStatus> {
     let code = crate::epic_login::sign_in(&app, &EPIC_CANCEL).await.map_err(|e| format!("{e:#}"))?;
     blocking(move || {
         epicaccount::sign_in_with_code(&code)?;
-        if let Err(e) = epicaccount::refresh() {
-            logger::log("epic", format!("reading the play time failed: {e:#}"));
+        match epicaccount::refresh() {
+            Ok(_) => read_play_time(&app),
+            Err(e) => logger::log("epic", format!("reading the play time failed: {e:#}")),
         }
         Ok(epic_status_now())
     })
@@ -183,9 +196,10 @@ pub async fn epic_sign_out() -> CmdResult<EpicStatus> {
 
 /// Read the account's play time again now.
 #[tauri::command]
-pub async fn epic_refresh() -> CmdResult<EpicStatus> {
-    blocking(|| {
+pub async fn epic_refresh(app: tauri::AppHandle) -> CmdResult<EpicStatus> {
+    blocking(move || {
         epicaccount::refresh()?;
+        read_play_time(&app);
         Ok(epic_status_now())
     })
     .await

@@ -699,7 +699,16 @@ pub fn scan_own(game: &GameEntry) -> Result<(Vec<LocalFile>, BTreeMap<String, Pa
     for at in &wanted.saves {
         let root = &at.root;
         let base = spec::resolve_root_name(root, &roots).ok_or_else(|| {
-            anyhow!(crate::tr!("无法确定根目录 {{{root}}}（游戏路径未设置？）", "Can't resolve the root {{{root}}} (is the game location set?)"))
+            // A Switch game's saves live in an emulator's NAND: without one there is nowhere to put them.
+            if root.starts_with("nxsave") || root.starts_with("nxdevice") {
+                anyhow!(crate::tr!(
+                    "「{}」是 Switch 的存档：这台电脑上要放进 Ryujinx、Eden 等模拟器，但这个游戏没有选模拟器。从模拟器的游戏里重新添加它，再把这一项「不再管理」",
+                    "\"{}\" holds Switch saves: on this PC they go into an emulator such as Ryujinx or Eden, and this game has none. Add it again from the emulator's games, then stop managing this one",
+                    game.name
+                ))
+            } else {
+                anyhow!(crate::tr!("无法确定根目录 {{{root}}}（游戏路径未设置？）", "Can't resolve the root {{{root}}} (is the game location set?)"))
+            }
         })?;
         // Walk from the longest literal prefix to avoid scanning huge trees.
         let walk_root = literal(&at.rest).fold(base.clone(), |p, c| p.join(c));

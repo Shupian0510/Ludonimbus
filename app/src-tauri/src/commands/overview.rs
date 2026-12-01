@@ -334,10 +334,15 @@ pub(crate) fn cloud_only_views(
     deleted: bool,
 ) -> Vec<CloudOnlyView> {
     let shelves = &cached.tags;
+    // A cloud game whose save line a game here follows already (a Switch's
+    // own line that Ryujinx joined, say) is on this device, not only in the
+    // cloud: offered to add again, it would come without an emulator.
+    let st = state::load();
+    let followed: std::collections::HashSet<&str> = cfg.games.iter().filter_map(|g| st.games.get(&g.key)?.line.as_ref().map(|l| l.game.as_str())).collect();
     cached
         .games
         .iter()
-        .filter(|c| cfg.game(&c.key).is_none())
+        .filter(|c| cfg.game(&c.key).is_none() && !followed.contains(c.key.as_str()))
         .filter(|c| ludonimbus_core::shelf::deleted_at(&ludonimbus_core::shelf::of(cfg, shelves, &c.key)).is_some() == deleted)
         .map(|c| {
             let g = savelib::entry_of(c);

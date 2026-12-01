@@ -422,8 +422,18 @@ pub fn refresh_now_and_then() -> Result<bool> {
 /// The title of the Xbox app game `game` in the account's titles: by its
 /// package name.
 pub fn title_of<'a>(c: &'a Cache, game: &GameEntry) -> Option<&'a Title> {
-    let name = game.exe.as_deref().and_then(crate::xbox::package_name)?.to_lowercase();
-    c.titles.iter().find(|t| !t.pfn.is_empty() && t.pfn.split('_').next().is_some_and(|p| p.to_lowercase() == name))
+    title_by_package(c, &game.exe.as_deref().and_then(crate::xbox::package_name)?)
+}
+
+/// The title of the package `name` (`Name` of `Name_publisherid`). One
+/// package can be several titles (a game and its multiplayer mode, DOOM
+/// Eternal's BATTLEMODE): the one played most, else the latest.
+fn title_by_package<'a>(c: &'a Cache, name: &str) -> Option<&'a Title> {
+    let name = name.to_lowercase();
+    c.titles
+        .iter()
+        .filter(|t| !t.pfn.is_empty() && t.pfn.split('_').next().is_some_and(|p| p.to_lowercase() == name))
+        .max_by_key(|t| (t.minutes.unwrap_or(0), t.achieved, t.last_played))
 }
 
 // ------------------------------------------------------------ achievements
@@ -503,6 +513,24 @@ pub fn achievements(title_id: &str) -> Result<Vec<XAchievement>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_package_of_several_titles_is_the_one_played() {
+        let t = |id: &str, minutes: Option<u64>, achieved: u32| Title {
+            title_id: id.into(),
+            pfn: "BethesdaSoftworks.DOOMEternal-PC_3275kfvn8vcwc".into(),
+            minutes,
+            achieved,
+            ..Default::default()
+        };
+        // DOOM Eternal: BATTLEMODE (no time, nothing earned) and the campaign.
+        let c = Cache { titles: vec![t("battlemode", None, 0), t("campaign", Some(600), 12)], ..Default::default() };
+        assert_eq!(title_by_package(&c, "bethesdasoftworks.doometernal-pc").map(|x| x.title_id.as_str()), Some("campaign"));
+        // Only BATTLEMODE: that one, whatever it has.
+        let c = Cache { titles: vec![t("battlemode", None, 0)], ..Default::default() };
+        assert_eq!(title_by_package(&c, "BethesdaSoftworks.DOOMEternal-PC").map(|x| x.title_id.as_str()), Some("battlemode"));
+        assert!(title_by_package(&c, "Other.Game").is_none());
+    }
 
     #[test]
     fn signing_in_with_a_device_code() {

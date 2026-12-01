@@ -215,12 +215,13 @@ export function SettingsPage({
       label: st.sections.cloud,
       dot: s.cloud.kind === "none" || !!accountError ? "warn" : undefined,
     },
+    // Right under the cloud: signing in to the game platforms is easy to miss further down.
+    { id: "accounts", icon: "gamepad", label: st.sections.accounts },
     { id: "general", icon: "sliders", label: st.sections.general },
     { id: "devices", icon: "devices", label: st.sections.devices },
     { id: "steam", icon: "steam", label: st.sections.steam },
     { id: "handheld", icon: "dev-handheld", label: st.sections.handheld },
     { id: "media", icon: "trophy", label: st.sections.media },
-    { id: "accounts", icon: "gamepad", label: st.sections.accounts },
     { id: "about", icon: "info", label: st.sections.about },
   ];
 

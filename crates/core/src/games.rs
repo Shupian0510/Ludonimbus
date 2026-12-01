@@ -402,6 +402,37 @@ pub fn is_ludonimbus(g: &GameEntry) -> bool {
     g.exe.as_deref().is_some_and(crate::discover::is_own_program)
 }
 
+/// Save patterns in a Switch's own folders (`{nxsave-…}`, `{nxdevice-…}`):
+/// the console's, which only an emulator hosts on a PC.
+fn switch_saves(saves: &[String]) -> bool {
+    !saves.is_empty() && saves.iter().all(|s| s.starts_with("{nxsave") || s.starts_with("{nxdevice"))
+}
+
+/// Games 1.0's release candidates could leave behind: a Switch console's
+/// save line added without an emulator (the first-run guide offered the
+/// Switch's own line of a game an emulator here syncs already). On a PC its
+/// saves have nowhere to go, and the emulator's game has the same ones.
+fn hostless_switch_games(cfg: &AppConfig) -> Vec<String> {
+    let hosted = |g: &GameEntry| g.adapter.as_deref().and_then(adapters::find).is_some_and(|a| a.is_emulator() && a.game_id.as_deref() == Some("switch"));
+    cfg.games
+        .iter()
+        .filter(|g| g.adapter.is_none() && switch_saves(&g.saves))
+        .filter(|g| cfg.games.iter().any(|o| o.key != g.key && hosted(o) && o.saves.iter().any(|s| g.saves.contains(s))))
+        .map(|g| g.key.clone())
+        .collect()
+}
+
+/// Forget the games of [`hostless_switch_games`] (no file on this device or
+/// in the cloud is touched: they had none here, the emulator's game syncs
+/// them). The keys forgotten.
+pub fn drop_hostless_switch_games() -> Result<Vec<String>> {
+    let dead = hostless_switch_games(&config::load()?);
+    for key in &dead {
+        remove(key)?;
+    }
+    Ok(dead)
+}
+
 /// Recreate a game known to the cloud on this device.
 pub fn add_from_cloud(cg: &CloudGame, account: Option<&str>, appid: Option<u32>, exe: Option<PathBuf>) -> Result<GameEntry> {
     if let (Some(account), Some(appid)) = (account, appid) {
@@ -439,6 +470,13 @@ pub fn add_from_cloud(cg: &CloudGame, account: Option<&str>, appid: Option<u32>,
         let adapter = rec.as_ref().map(|r| r.adapter.key.clone()).or_else(|| cg.adapter.clone());
         if let Some(a) = adapter.as_deref().and_then(adapters::find) {
             check_emulator_overlap(cfg, a, &cg.saves)?;
+        } else if switch_saves(&cg.saves) {
+            // A Switch console's saves: a PC keeps them in an emulator's NAND, so without one they'd have nowhere to go.
+            bail!(crate::tr!(
+                "「{}」是 Switch 上的存档：这台电脑上要用 Ryujinx、Eden 等模拟器玩它。先在「添加游戏 → 模拟器游戏」里加上模拟器，再从它的游戏里加入",
+                "\"{}\" is a Switch's save: on this PC it is played in an emulator such as Ryujinx or Eden. Add the emulator under Add game → Emulator games first, then add the game from its games",
+                cg.name
+            ));
         }
         let install = rec.and_then(|r| r.install);
         let entry = GameEntry {
@@ -1043,6 +1081,37 @@ pub fn steam_repair(key: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_switch_line_without_an_emulator_goes_when_an_emulator_has_it() {
+        let saves = || vec!["{nxsave-01007ef00011e000}/**".to_string(), "{nxdevice-01007ef00011e000}/**".to_string()];
+        let entry = |key: &str, adapter: Option<&str>| GameEntry {
+            key: key.into(),
+            name: key.into(),
+            adapter: adapter.map(str::to_string),
+            saves: saves(),
+            ..Default::default()
+        };
+        // The RC's guide added the Switch's own line beside Ryujinx's game of it.
+        let mut cfg = AppConfig { games: vec![entry("botw-ryujinx", Some("ryujinx")), entry("nx-01007ef00011e000", None)], ..Default::default() };
+        assert_eq!(hostless_switch_games(&cfg), ["nx-01007ef00011e000"]);
+        // Alone (no emulator has those saves here), it stays: there is nothing to say it is a leftover.
+        cfg.games.remove(0);
+        assert!(hostless_switch_games(&cfg).is_empty());
+        // A PC game with no adapter is never one.
+        let pc = GameEntry { key: "pc".into(), saves: vec!["{home}/Saves/*".into()], ..Default::default() };
+        assert!(hostless_switch_games(&AppConfig { games: vec![pc], ..Default::default() }).is_empty());
+    }
+
+    #[test]
+    fn a_switch_consoles_saves_need_an_emulator_here() {
+        // The Switch's own save line (the console's folders only): nowhere to put it without an emulator.
+        assert!(switch_saves(&["{nxsave-01007ef00011e000}/**".into(), "{nxdevice-01007ef00011e000}/**".into()]));
+        // An emulator's own patterns, a PC game's, or no saves at all: not that.
+        assert!(!switch_saves(&["{mlc}/usr/save/00050000/101c9300/**".into()]));
+        assert!(!switch_saves(&["{nxsave-01007ef00011e000}/**".into(), "{home}/Saves/*".into()]));
+        assert!(!switch_saves(&[]));
+    }
 
     #[test]
     fn keeps_which_platform_installed_a_found_game() {

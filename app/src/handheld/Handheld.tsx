@@ -24,6 +24,7 @@ import { currentLang, msg, useT } from "../i18n";
 import { sceneIs } from "../scene";
 import { notBackedUp } from "../syncRule";
 import { useTauriEvent } from "../useTauriEvent";
+import { Accounts } from "./Accounts";
 import { AddGames } from "./AddGames";
 import { CloudSetup } from "./CloudSetup";
 import { Dialog } from "./Dialog";
@@ -1264,6 +1265,10 @@ function Settings({
               {h.pause}
             </button>
           </div>
+        </section>
+        <section>
+          <h2>{t.settings.sections.accounts}</h2>
+          <Accounts onChanged={() => void onChanged()} />
         </section>
         <section>
           <h2>{h.promptsTitle}</h2>

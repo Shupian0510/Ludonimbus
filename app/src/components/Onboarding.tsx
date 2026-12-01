@@ -5,6 +5,7 @@ import { bytes, outcomeText, statusInfo } from "../format";
 import { LANGS, msg, useI18n } from "../i18n";
 import { DISCORD_URL, GITHUB_URL } from "../links";
 import { syncRuleOf, syncRuleText } from "../syncRule";
+import { EpicAccount, XboxAccount } from "./AccountsPanel";
 import { groupOf, mergeFound, scanLudusaviOnce } from "./addScan";
 import { CloudOptions } from "./CloudForms";
 import { GameIcon } from "./SyncPolicy";
@@ -14,7 +15,7 @@ import { Badge, Button, Hint, Icon, Spinner, useLayer, useUi } from "./ui";
 /** The welcome step's three points: your cloud, Steam, other versions. */
 const WELCOME_ICONS = ["cloud", "steam", "transfer"];
 
-const ALL_STEPS = ["welcome", "cloud", "pick", "saves", "games", "take", "done"] as const;
+const ALL_STEPS = ["welcome", "cloud", "pick", "saves", "games", "take", "accounts", "done"] as const;
 type Step = (typeof ALL_STEPS)[number];
 
 /** A game added by the guide on a device joining the cloud, and how it stands. */
@@ -104,8 +105,13 @@ export function Onboarding({
     if (connected) readCloud();
   }, [connected, readCloud]);
   const path: Path | null = !connected ? null : cloudGames && cloudGames.length > 0 ? "second" : "first";
+  // The game platforms' accounts (play time, achievements) come last, before done, whatever the path.
   const STEPS: Step[] =
-    path === "second" ? ["welcome", "cloud", "games", "take", "done"] : path === "first" ? ["welcome", "cloud", "pick", "saves", "done"] : ["welcome", "cloud", "done"];
+    path === "second"
+      ? ["welcome", "cloud", "games", "take", "accounts", "done"]
+      : path === "first"
+        ? ["welcome", "cloud", "pick", "saves", "accounts", "done"]
+        : ["welcome", "cloud", "accounts", "done"];
   const index = Math.max(0, STEPS.indexOf(step));
 
   // The games on this PC: the quick scan, then Ludusavi's (slow) folded in.
@@ -233,7 +239,7 @@ export function Onboarding({
       const list = await api.snapshots(key);
       setBackup(list.snapshots.find((s) => s.trigger === "manual") ?? list.snapshots[0] ?? null);
       await onChanged();
-      setStep("done");
+      setStep("accounts");
     } catch (e) {
       ui.toast(errorText(e), "bad");
     }
@@ -295,14 +301,14 @@ export function Onboarding({
     }
     await onChanged();
     // What was taken and what is left is the last step's summary.
-    if (!failed) setStep("done");
+    if (!failed) setStep("accounts");
   };
 
   const go = (d: number) => setStep(STEPS[Math.min(STEPS.length - 1, Math.max(0, index + d))]);
 
   /** "Next" on the cloud step: where it goes depends on what the cloud has. */
   const afterCloud = async () => {
-    if (!connected) return setStep("done");
+    if (!connected) return setStep("accounts");
     const list = await readCloud();
     setStep(list.length > 0 ? "games" : "pick");
   };
@@ -589,6 +595,12 @@ export function Onboarding({
                             <Pill tone="warn">{t.game.conflictTitle}</Pill>
                             <Hint text={o.take.conflictHint} />
                           </span>
+                        ) : j.check?.message ? (
+                          // Why it can't be taken (an error, a rule holding it back): said, not just flagged.
+                          <span className="status-note">
+                            {s && <Pill tone={s.tone}>{s.label}</Pill>}
+                            <Hint text={j.check.message} />
+                          </span>
                         ) : (
                           s && <Pill tone={s.tone}>{s.label}</Pill>
                         )}
@@ -605,6 +617,18 @@ export function Onboarding({
               ) : (
                 takenCount === 0 && <p className="muted small">{o.take.nothing}</p>
               )}
+            </div>
+          )}
+
+          {step === "accounts" && (
+            <div>
+              <h2>{o.accounts.title}</h2>
+              <p className="muted">{o.accounts.lead}</p>
+              <div className="ob-accounts">
+                <XboxAccount />
+                <EpicAccount />
+              </div>
+              <p className="muted small">{o.accounts.later}</p>
             </div>
           )}
 
@@ -700,7 +724,7 @@ export function Onboarding({
           {step === "cloud" && (
             <>
               {!connected && (
-                <Button kind="ghost" onClick={() => setStep("done")}>
+                <Button kind="ghost" onClick={() => setStep("accounts")}>
                   {o.skipStep}
                 </Button>
               )}
@@ -711,7 +735,7 @@ export function Onboarding({
           )}
           {step === "pick" && (
             <>
-              <Button kind="ghost" onClick={() => setStep("done")}>
+              <Button kind="ghost" onClick={() => setStep("accounts")}>
                 {o.skipStep}
               </Button>
               <Button kind="primary" onClick={afterPick} disabled={!picked}>
@@ -731,7 +755,7 @@ export function Onboarding({
           )}
           {step === "games" && (
             <>
-              <Button kind="ghost" onClick={() => setStep("done")}>
+              <Button kind="ghost" onClick={() => setStep("accounts")}>
                 {o.skipStep}
               </Button>
               <Button kind="primary" icon="plus" onClick={addChosen} disabled={chosen.size === 0}>
@@ -742,7 +766,7 @@ export function Onboarding({
           {step === "take" && (
             <>
               {toTake.length > 0 && (
-                <Button kind="ghost" onClick={() => setStep("done")}>
+                <Button kind="ghost" onClick={() => setStep("accounts")}>
                   {o.skipStep}
                 </Button>
               )}
@@ -751,11 +775,16 @@ export function Onboarding({
                   {o.take.takeAll(toTake.length)}
                 </Button>
               ) : (
-                <Button kind="primary" onClick={() => setStep("done")}>
+                <Button kind="primary" onClick={() => setStep("accounts")}>
                   {o.next}
                 </Button>
               )}
             </>
+          )}
+          {step === "accounts" && (
+            <Button kind="primary" onClick={() => setStep("done")}>
+              {o.next}
+            </Button>
           )}
           {step === "done" && (
             <>

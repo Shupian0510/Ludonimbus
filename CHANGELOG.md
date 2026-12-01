@@ -68,7 +68,7 @@ Ludonimbus 现在是你的个人云端游戏数据中心：存档、游戏时间
 - 改进：游戏库的卡片显示所有版本里最要紧的状态（冲突、存档不见了、云端有更新），筛选里有「待处理」，「N 个游戏和云端不一样」列出云端有更新的游戏。列表视图每行一样高、不换行；封面可以选大小。
 - 改进：从 Steam 启动前的「别的版本有更新的进度」和存档冲突，在桌面上也用一个居中的窗口并排显示两份存档，不再是纯文字的系统对话框。
 - 改进：桌面端采用扁平黑曜石「Nimbus Vault」风格与原创品牌图标（为 16/24/32 像素与系统托盘单独简化轮廓）；侧栏支持收起，主入口只有「游戏库」「存档转换」「成就与截图」，底部是掌机模式与设置。待处理、全部同步和重新检查在游戏库；暂停自动同步和所有游戏的「最近删除」在「设置 → 常规与同步」；设备改名、移除不用的设备在「设置 → 设备」；每个游戏哪些设备共用进度，看游戏页的版本条。「成就与截图」汇总全库成就墙与云截图画廊；窗口隐藏到托盘后自动暂停前端定时刷新、轮询与动画。
-- 改进：设置页改为左栏分类、右栏聚焦的双栏分页结构；设备图标按硬件区分台式机、笔记本、掌机和 Steam Deck；首次引导以第一份备份结束：第一台设备选一个游戏、确认找到的存档、备份；第二台设备选云盘里已有的游戏，从云端恢复进度。
+- 改进：设置页改为左栏分类、右栏聚焦的双栏分页结构；设备图标按硬件区分台式机、笔记本、掌机和 Steam Deck；首次引导以第一份备份结束：第一台设备选一个游戏、确认找到的存档、备份；第二台设备选云盘里已有的游戏，从云端恢复进度；最后一步可以登录 Xbox、Epic 账号（「设置 → 账号」也挪到了云盘下面）。
 - 新增：游戏时间加上了 Steam、Ryujinx（Ryubing）、Cemu、Eden 等 yuzu 系模拟器、PPSSPP 和 Dolphin 自己记的时间（包括用 Ludonimbus 之前玩的），同一段时间只算一次：同一个 Steam 账号在几台电脑上只算一份，一个游戏的几个版本不再重复相加，也不按存档推算。鼠标停在时长上能看到按来源和按设备的分项。
 - 新增：Steam 把非 Steam 游戏的游戏时间清零或弄丢了时，游戏页会提示「Steam 里的游戏时间少了 …」，点「恢复」改回它之前记到的时间：只改 Steam 设置文件里的这一个数，改之前先备份，需要时自动关闭、再打开 Steam。Ludonimbus 自己的总时长不会跟着变少。
 - 修复：Steam 插件现在把所有设备的总时间显示在 Steam 游戏页的「游戏时间」里。以前只改了游戏库悬停和排序用的那份数据，游戏页显示的仍是 Steam 自己的数（没在 Steam 里玩过的游戏干脆没有这一项）。
@@ -93,7 +93,7 @@ Ludonimbus 现在是你的个人云端游戏数据中心：存档、游戏时间
 
 其他平台
 
-- 新增：「设置 → 账号」：登录 Xbox（在 Microsoft 网页上输入代码），Xbox 应用版的游戏显示 Xbox 记的游戏时间（包括在主机上玩的）和成就，玩过的游戏自动关联。RetroAchievements 账号也挪到这里。登录只保存在这台设备上，不经过开发者的服务器。
+- 新增：「设置 → 账号」：登录 Xbox（在 Microsoft 网页上输入代码），Xbox 应用版的游戏显示 Xbox 记的游戏时间（包括在主机上玩的）和成就，玩过的游戏自动关联；登录后马上读入，不用等下次打开。RetroAchievements 账号也挪到这里。登录只保存在这台设备上，不经过开发者的服务器。
 - 新增：「设置 → 账号」里也能登录 Epic Games（在 Epic 自己的登录页上，窗口不保存任何东西），Epic 装的游戏算上 Epic 记的游戏时间。Epic 没有读成就的公开接口，所以不读成就。
 - 改进：Epic 和 GOG 装的游戏按平台自己的安装记录认出是哪个版本，装在自己选的文件夹里也一样；同一台电脑上 Steam 版和 Epic 版都装了时，Epic 版不再把 Steam 账号文件夹里的存档当成自己的。
 - 修复：在安卓的 DroidDeck 中打开 Ludonimbus 的 x86-64 AppImage 时，窗口空白或启动后立即退出。
@@ -203,7 +203,7 @@ Game library and interface
 - Improved: game library cards show the most urgent state of any version (conflict, saves missing, updated in the cloud), with a "Needs you" filter, and "N games differ from the cloud" lists the games with newer saves in the cloud. The list view keeps rows even without wrapping; covers come in three sizes.
 - Improved: before a Steam launch, "newer progress in another version" and save conflicts show the two saves side by side in a centred window on the desktop too, instead of a text-only system dialog.
 - Improved: flat obsidian "Nimbus Vault" desktop UI with original dual-size brand/tray icons and a collapsible sidebar with just three views (Game library, Save conversion, Achievements & shots) plus Handheld mode and Settings at the bottom. What needs you, Sync all and Check again are in the game library; pausing auto-sync and every game's Recently deleted are in Settings → General & sync; renaming this device and removing unused ones are in Settings → Devices; which devices share a game's progress shows on its page's version bar. Achievements & shots gathers achievement progress across games and the cloud screenshots; frontend polling, refreshes and animations pause while the window is hidden in the tray.
-- Improved: Settings uses a two-column categorized layout with left navigation and focused panels; device icons tell desktops, laptops, handhelds and the Steam Deck apart by their hardware; the first-run guide ends with the first backup: the first device picks a game, checks its saves were found and backs it up; a second device picks the cloud's games and restores their progress from the cloud.
+- Improved: Settings uses a two-column categorized layout with left navigation and focused panels; device icons tell desktops, laptops, handhelds and the Steam Deck apart by their hardware; the first-run guide ends with the first backup: the first device picks a game, checks its saves were found and backs it up; a second device picks the cloud's games and restores their progress from the cloud; its last step signs in to Xbox and Epic (and Settings → Accounts moved right under the cloud).
 - New: play time includes what Steam, Ryujinx (Ryubing), Cemu, the yuzu-family emulators such as Eden, PPSSPP and Dolphin counted themselves (also before Ludonimbus), and every hour counts once: one Steam account on several PCs is one count, a game's versions aren't added up twice, and nothing is worked out from saves. Hover the play time for the breakdown by source and by device.
 - New: when Steam zeroes or loses a non-Steam game's play time, the game page says "Steam's playtime is … short" and Restore puts back what Steam had counted: only that one number in Steam's settings file changes, the file is backed up first, and Steam is closed and reopened when needed. Ludonimbus's own total doesn't drop with it.
 - Fixed: the Steam plugin now shows the play time of all devices in the Play time field of Steam's game page. It used to change only what the library hover and sorting read, so the game page still showed Steam's own number (or nothing for a game never played from Steam).
@@ -228,7 +228,7 @@ Emulators
 
 Other platforms
 
-- New: Settings → Accounts. Sign in to Xbox (by entering a code on Microsoft's page), and Xbox app games show the play time Xbox counted (consoles included) and their achievements, linked by themselves for the games the account played. The RetroAchievements account moved here too. The sign-in is kept on this device only and never goes through the developer's servers.
+- New: Settings → Accounts. Sign in to Xbox (by entering a code on Microsoft's page), and Xbox app games show the play time Xbox counted (consoles included) and their achievements, linked by themselves for the games the account played, read in as soon as you sign in. The RetroAchievements account moved here too. The sign-in is kept on this device only and never goes through the developer's servers.
 - New: sign in to Epic Games in Settings → Accounts too (on Epic's own login page, in a window that keeps nothing), and games the Epic Games Launcher installed add the play time Epic counted. Epic has no public way to read achievements, so they aren't read.
 - Improved: games the Epic Games Launcher or GOG installed are told apart by the platform's own install records, also in a folder of your choosing; with the Steam and Epic versions of a game on one PC, the Epic version no longer takes the saves in the Steam account's folder for its own.
 - Fixed: the x86-64 AppImage could open a blank window or quit at startup in DroidDeck on Android.
