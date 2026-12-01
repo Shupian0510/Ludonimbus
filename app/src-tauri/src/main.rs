@@ -327,6 +327,9 @@ fn main() {
             commands::games::pick_game_file,
             commands::games::pick_folder,
             commands::games::folder_to_pattern,
+            // The big screen's own file browser and QR codes
+            commands::bigscreen::browse_dir,
+            commands::bigscreen::qr_svg,
             commands::games::ludusavi_search,
             // Steam
             commands::steam::steam_accounts,
@@ -367,6 +370,7 @@ fn main() {
             commands::cloud::cloud_cancel_login,
             commands::cloud::cloud_dismiss_previous,
             commands::cloud::cloud_connect_google,
+            commands::cloud::cloud_connect_google_device,
             commands::cloud::cloud_disconnect,
             commands::cloud::cloud_account,
             commands::cloud::list_devices,

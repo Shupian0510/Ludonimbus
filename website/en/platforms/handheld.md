@@ -35,18 +35,29 @@ Button glyphs follow the controller (Xbox, PlayStation, Nintendo or Steam Deck);
 
 ![A game's page in big screen mode](/screenshots/en/handheld-game.png)
 
+### The first time
+
+A handheld opens straight into the big screen, so the big screen has its own getting started guide, all with the controller:
+
+1. **Connect a cloud**: the same clouds as on the desktop. Nutstore, WebDAV and S3 are filled in with the big screen's own keyboard (Nutstore's step has a QR code that opens the page for an app password on your phone); Google Drive shows a code on screen to enter at google.com/device on your phone (when this build has the TV app built in; otherwise a browser opens); Quark and Baidu Netdisk open a sign-in window to scan with the phone app; a local folder is one kept in sync, or any folder picked with the big screen's own file browser (an SD card too). Or not now.
+2. **A first game**: with an empty cloud, pick one of this device's games, look at the saves found and back them up; with games in the cloud already, tick the ones you play here too, and their progress comes down from the cloud.
+3. **Set up this device**: its name, Ludonimbus in the Steam library (to open it from Game Mode); on Linux the Decky plugin and the background service too.
+
+The guide can be skipped at any point (Y skips a step, B on the first page skips it all) and opened again under the big screen's Settings → About → "Open the getting started guide again"; while no cloud is connected, the library starts with a "Connect a cloud" row.
+
 - **Achievements & shots**: LB / RB switch between achievement progress and screenshots; A opens the game or shows a screenshot large.
-- **Add games**: games found on this device that aren't in the library; A ticks, Y adds them together. Choosing programs and folders is done in the desktop view.
-- **Settings**: rename this device with the on-screen keyboard, pause auto-sync, check for updates, button style and sounds.
+- **Add games**: games found on this device that aren't in the library; A ticks, Y adds them together. "Add an emulator…" takes the emulator's folder (a portable one too) and lists all its games; "Scan a folder…" finds the games in a folder (an SD card, a games folder). Folders are picked with the big screen's own file browser: A opens, X chooses the folder shown, LB goes up, Y shows hidden folders, and the top row has the home folder, the drives and SD cards.
+- **Settings**: connect or change the cloud, rename this device with the on-screen keyboard, pause auto-sync, add to Steam, the Decky plugin and the background service (Linux), check for updates, open the guide again, button style and sounds.
 - **A game's page**: achievement progress, which devices have it, the online auto-sync switch.
 - **Play**: on a game's page. Games added to Steam start through Steam; the others start through Ludonimbus's launcher, which syncs before and after.
 
-- **Game library**: the saves of all your games with their sync status, including the ones that are only in the cloud.
+- **Game library**: the saves of all your games with their sync status, including the ones that are only in the cloud: open one and press "Restore to this device"; with the game found here it uses this device's program, otherwise it adds the saves alone, then takes the progress from the cloud.
 - **Game page**: when it last synced, "Sync", and the same [list of saves](../sync/versions.md) as on the desktop: pick one, A for "Restore", X for "Cross-platform…". A replacement can be undone.
 - **Conflicts**: choose "Use cloud saves" or "Use this PC's saves" right there.
 - The saves of the game's other versions, and of devices that keep their own, are in the list too: A for "Use here", X for "Cross-platform…".
+- **Game files**: back up and restore. Where this device doesn't know where they go yet, a folder is picked with the file browser; files that weren't uploaded back then are picked there one by one too.
 
-Adding games, connecting a cloud and restoring cloud-only saves to this PC need typing and picking files, so they stay in the desktop view; the big screen's settings page has "Switch to the desktop view".
+Finding a game's saves by hand is still done in the desktop view; the big screen's settings page and menu have "Switch to the desktop view".
 
 ### Opening it
 

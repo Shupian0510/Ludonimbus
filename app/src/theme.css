@@ -119,11 +119,13 @@ html.window-hidden *::after {
 
 /* App Shell & Flat Collapsible Sidebar Rail (RecompLauncher-inspired) ------ */
 .app {
-  grid-template-columns: 232px 1fr;
+  /* Also where dialogs' backdrops stop covering the title bar (overlays.css). */
+  --sidebar-w: 232px;
+  grid-template-columns: var(--sidebar-w) 1fr;
   background: var(--bg);
 }
 .app.side-mini {
-  grid-template-columns: 68px 1fr;
+  --sidebar-w: 68px;
 }
 
 .sidebar {

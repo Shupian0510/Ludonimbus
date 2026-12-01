@@ -37,7 +37,7 @@ In DroidDeck it opens in [big screen mode](./handheld.md), the device is named D
 
 ## First setup
 
-Open Ludonimbus in Desktop Mode and set it up as on Windows: [connect a cloud](../clouds/index.md), [add games](../games/scan.md) and turn on [Steam auto-sync](../steam/auto-sync.md). Connect the same cloud as your Windows PC to continue your games on both, see [Multiple devices](../sync/devices.md). A new device is named after its model (Steam Deck, Steam Deck OLED); you can rename it in Settings.
+Open Ludonimbus in Desktop Mode and set it up as on Windows: [connect a cloud](../clouds/index.md), [add games](../games/scan.md) and turn on [Steam auto-sync](../steam/auto-sync.md). Or add it to Steam and open it in Game Mode: big screen mode's own [getting started guide](./handheld.md#the-first-time) does the same with the controller, the Decky plugin and the background service included. Connect the same cloud as your Windows PC to continue your games on both, see [Multiple devices](../sync/devices.md). A new device is named after its model (Steam Deck, Steam Deck OLED); you can rename it in Settings.
 
 Windows games running through Proton keep their saves in the prefix Proton makes for each game, and Ludonimbus looks for them there. If a game has never run through Proton on this device, start it once before syncing.
 
@@ -53,7 +53,7 @@ Questions that need your choice at launch (a [conflict](../sync/conflicts.md), f
 
 With [Decky Loader](https://decky.xyz/) installed, you can add a Ludonimbus panel to the Quick Access Menu: the current game's cloud save status, "Sync now", resolving a conflict, the list of saves and "Make current".
 
-In Desktop Mode, open Settings → Big screen & Switch and click Install on the "Decky plugin" row: a terminal opens, type your password (sudo) when asked and it's done. Without Decky Loader, the same terminal runs its official installer first (choose Release). If you haven't set a password on the Deck yet, run `passwd` in a terminal first.
+In Desktop Mode, open Settings → Big screen & Switch (or use big screen mode's guide or settings) and click Install on the "Decky plugin" row: a terminal opens, type your password (sudo) when asked and it's done. Without Decky Loader, the same terminal runs its official installer first (choose Release). If you haven't set a password on the Deck yet, run `passwd` in a terminal first.
 
 No terminal: click "Save ZIP" and the plugin goes to your Downloads folder; in Game Mode open Decky's settings → Developer, choose "Install Plugin from ZIP File" and pick the file. In DroidDeck, use its own import of plugin ZIP files.
 

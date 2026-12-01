@@ -203,10 +203,17 @@ pub async fn cloud_dismiss_previous() -> CmdResult<()> {
 
 #[tauri::command]
 pub async fn cloud_connect_google(client_id: String, client_secret: String) -> CmdResult<String> {
+    LOGIN_CANCEL.store(false, std::sync::atomic::Ordering::SeqCst);
     blocking(move || {
+        // A cloud connected with a code (the big screen's client) signs in
+        // again in the browser with the desktop app's client.
+        let tv = oauth::GoogleClient::is_tv(&client_id);
+        let client_id = if tv { String::new() } else { client_id };
         // Keep the stored secret when the UI shows the masked placeholder.
         let current = config::load()?.cloud;
-        let secret = if client_secret.starts_with('•') {
+        let secret = if tv {
+            String::new()
+        } else if client_secret.starts_with('•') {
             match current {
                 CloudConfig::GoogleDrive { client_secret, .. } => client_secret,
                 _ => String::new(),
@@ -216,7 +223,7 @@ pub async fn cloud_connect_google(client_id: String, client_secret: String) -> C
         };
         let client = oauth::GoogleClient::resolve(&client_id, &secret)
             .ok_or_else(|| anyhow!(ludonimbus_core::tr!("请先填写 Google OAuth Client ID", "Enter the Google OAuth Client ID first")))?;
-        let auth = oauth::authorize(&client, std::time::Duration::from_secs(300))?;
+        let auth = oauth::authorize_until(&client, std::time::Duration::from_secs(300), &LOGIN_CANCEL)?;
         oauth::store_refresh_token(&auth.refresh_token)?;
         let label = auth.email.clone().unwrap_or_else(|| "Google Drive".into());
         cloud::switch_to(
@@ -226,6 +233,39 @@ pub async fn cloud_connect_google(client_id: String, client_secret: String) -> C
                 folder: "Ludonimbus".into(),
                 account: auth.email.clone(),
             },
+            None,
+        )?;
+        Ok(label)
+    })
+    .await
+}
+
+/// Sign in to Google Drive with a code shown on screen, entered on a phone
+/// (the big screen, where no browser comes up). The code goes to the UI as
+/// `google-device-code`; `cloud_cancel_login` stops waiting.
+#[tauri::command]
+pub async fn cloud_connect_google_device(app: tauri::AppHandle) -> CmdResult<String> {
+    use std::sync::atomic::Ordering;
+    use tauri::Emitter;
+    LOGIN_CANCEL.store(false, Ordering::SeqCst);
+    blocking(move || {
+        let client = oauth::GoogleClient::tv().ok_or_else(|| {
+            anyhow!(ludonimbus_core::tr!(
+                "这个版本的 Ludonimbus 不能用登录码连接 Google Drive",
+                "This build of Ludonimbus can't connect Google Drive with a code"
+            ))
+        })?;
+        let auth = oauth::authorize_device(
+            &client,
+            |code| {
+                let _ = app.emit("google-device-code", code.clone());
+            },
+            &LOGIN_CANCEL,
+        )?;
+        oauth::store_refresh_token(&auth.refresh_token)?;
+        let label = auth.email.clone().unwrap_or_else(|| "Google Drive".into());
+        cloud::switch_to(
+            CloudConfig::GoogleDrive { client_id: client.id, client_secret: client.secret, folder: "Ludonimbus".into(), account: auth.email },
             None,
         )?;
         Ok(label)

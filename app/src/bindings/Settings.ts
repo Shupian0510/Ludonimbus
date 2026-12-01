@@ -15,6 +15,11 @@ steamRootCustom: boolean, steamAccount: string | null, cloud: CloudConfig,
  */
 previousCloud: PreviousCloud | null, googleBuiltin: boolean, 
 /**
+ * Google Drive can be connected with a code shown on screen (the big
+ * screen): a TV client is built into this release.
+ */
+googleTv: boolean, 
+/**
  * A Baidu Netdisk app is built into this release.
  */
 baiduBuiltin: boolean, 

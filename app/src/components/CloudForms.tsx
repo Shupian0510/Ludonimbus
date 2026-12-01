@@ -7,9 +7,10 @@ import { scene, sceneIs } from "../scene";
 import { useTauriEvent } from "../useTauriEvent";
 import { Button, Hint, Menu, PathChoice, PathField, ProgressBar, Toggle, useUi } from "./ui";
 
-type Preset<T> = { label: string; apply: (c: T) => T; hint: string };
+export type Preset<T> = { label: string; apply: (c: T) => T; hint: string };
 
-function webdavPresets(t: Messages): Preset<WebDavConfig>[] {
+/** Common WebDAV servers (also the big screen's cloud setup). */
+export function webdavPresets(t: Messages): Preset<WebDavConfig>[] {
   const p = t.cloud.presets;
   return [
     { label: p.jianguoyun.label, apply: (c) => ({ ...c, url: "https://dav.jianguoyun.com/dav/" }), hint: p.jianguoyun.hint },
@@ -31,7 +32,8 @@ function webdavPresets(t: Messages): Preset<WebDavConfig>[] {
   ];
 }
 
-function s3Presets(t: Messages): Preset<S3Config>[] {
+/** Common S3-compatible stores (also the big screen's cloud setup). */
+export function s3Presets(t: Messages): Preset<S3Config>[] {
   const p = t.cloud.presets;
   return [
     { label: p.minio.label, apply: (c) => ({ ...c, endpoint: `http://<${p.nasAddress}>:9000`, region: "", pathStyle: true }), hint: p.minio.hint },
@@ -208,9 +210,9 @@ export function WebDavOption({
 }
 
 /** Nutstore's WebDAV address. */
-const NUTSTORE_DAV = "https://dav.jianguoyun.com/dav/";
+export const NUTSTORE_DAV = "https://dav.jianguoyun.com/dav/";
 /** Nutstore's security page, where app passwords are made (third-party app management). */
-const NUTSTORE_SECURITY = "https://www.jianguoyun.com/d/home#/safety";
+export const NUTSTORE_SECURITY = "https://www.jianguoyun.com/d/home#/safety";
 
 /** A WebDAV address of Nutstore (also its enterprise and international hosts). */
 export function isNutstore(url: string): boolean {

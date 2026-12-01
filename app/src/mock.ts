@@ -34,6 +34,7 @@ import type {
   CollectionStats,
   DeviceGames,
   DeviceInfo,
+  DirListing,
   Added,
   EpicStatus,
   XboxDeviceCode,
@@ -91,6 +92,75 @@ import type {
   TransferPlan,
   UpdateInfo,
 } from "./bindings";
+import { mockEventName } from "./useTauriEvent";
+
+/** The big screen's file browser on a sample Steam Deck: home, an SD card and a few folders. */
+const BROWSE_TREE: Record<string, Array<[string, boolean]>> = {
+  "/home/deck": [
+    ["Applications", true],
+    ["Desktop", true],
+    ["Downloads", true],
+    ["Emulation", true],
+    ["Games", true],
+  ],
+  "/home/deck/Applications": [
+    ["Eden.AppImage", false],
+    ["Ryubing.AppImage", false],
+  ],
+  "/home/deck/Emulation": [
+    ["roms", true],
+    ["saves", true],
+    ["tools", true],
+  ],
+  "/home/deck/Emulation/tools": [
+    ["Eden", true],
+    ["PPSSPP", true],
+  ],
+  "/home/deck/Games": [
+    ["Celeste", true],
+    ["Hollow Knight", true],
+  ],
+  "/run/media/deck/SD": [
+    ["Emulation", true],
+    ["Ludonimbus", true],
+    ["steamapps", true],
+  ],
+};
+
+function mockBrowse(path: string | null, exts: string[] | null): DirListing {
+  const at = path ?? "/home/deck";
+  const entries = (BROWSE_TREE[at] ?? [])
+    .filter(([name, dir]) => dir || (exts !== null && (exts.includes("*") || exts.some((e) => name.toLowerCase().endsWith(`.${e.toLowerCase()}`)))))
+    .map(([name, dir]) => ({ name, path: `${at === "/" ? "" : at}/${name}`, dir }));
+  const parent = at === "/" ? null : at.slice(0, at.lastIndexOf("/")) || "/";
+  return {
+    path: at,
+    parent,
+    entries,
+    more: false,
+    places: [
+      { label: L("主文件夹", "Home"), path: "/home/deck" },
+      { label: "SD", path: "/run/media/deck/SD" },
+      { label: "/", path: "/" },
+    ],
+  };
+}
+
+/** A stand-in for the app's QR codes (commands/bigscreen.rs): a pattern made from the text, not a readable code. */
+function mockQr(text: string): string {
+  let h = 0;
+  for (const ch of text) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  const n = 21;
+  const cells: string[] = [];
+  for (let y = 0; y < n; y++)
+    for (let x = 0; x < n; x++) {
+      const finder = (x < 7 && y < 7) || (x >= n - 7 && y < 7) || (x < 7 && y >= n - 7);
+      const ring = finder && (x % (n - 7) === 0 || x % (n - 7) === 6 || y % (n - 7) === 0 || y % (n - 7) === 6 || (x % (n - 7) >= 2 && x % (n - 7) <= 4 && y % (n - 7) >= 2 && y % (n - 7) <= 4));
+      h = (h * 1103515245 + 12345) >>> 0;
+      if (finder ? ring : (h >>> 16) % 2 === 0) cells.push(`<rect x="${x + 2}" y="${y + 2}" width="1" height="1"/>`);
+    }
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${n + 4} ${n + 4}" width="240" height="240"><rect width="100%" height="100%" fill="#fff"/><g fill="#000">${cells.join("")}</g></svg>`;
+}
 
 // Sample data in the preview's language (?lang=, the saved choice, or the browser's).
 const mockLang = (() => {
@@ -113,7 +183,7 @@ const mockScene = new URLSearchParams(location.search).get("scene") ?? "";
 let mockPlaytimeRestored = false;
 // The library's own samples: versions of one game played on different stores, a Steam game set to 「不备份」.
 const libraryExtras = !mockScene || mockScene.startsWith("library") || ["game-not-backed-up", "game-current-version"].includes(mockScene);
-const noCloudScene = ["settings-cloud", "settings-cloud-quark", "guide-welcome", "guide-cloud"].includes(mockScene);
+const noCloudScene = ["settings-cloud", "settings-cloud-quark", "guide-welcome", "guide-cloud", "handheld-guide", "handheld-cloud"].includes(mockScene);
 // The first-run guide on a fresh PC: nothing in the library until the guide adds it. Its
 // second-device scenes connect to a cloud that has games already (see `guideCloud`).
 const guideScene = mockScene.startsWith("guide-");
@@ -1904,6 +1974,8 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
         cloud: { kind: "googleDrive", clientId: "", clientSecret: "", folder: "Ludonimbus", account: "player@example.com" },
         previousCloud: { kind: "localFolder", name: L("本地 / 同步文件夹（D:\\Cloud\\Ludonimbus）", "Local / synced folder (D:\\Cloud\\Ludonimbus)") },
         googleBuiltin: true,
+        // The big screen's code sign-in: a release with the TV client.
+        googleTv: true,
         baiduBuiltin: false,
         baiduAppName: "Ludonimbus",
         dataDir: "C:\\Users\\me\\AppData\\Roaming\\Ludonimbus",
@@ -1952,6 +2024,20 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       return delay(L("夸克网盘 · Ludonimbus", "Quark · Ludonimbus"), 3000);
     case "cloud_connect_baidu_openlist":
       return delay(L("百度网盘 · Ludonimbus", "Baidu Netdisk · Ludonimbus"), 3000);
+    case "cloud_connect_google_device":
+      // The code the big screen shows, then Google's answer once "entered" on a phone.
+      setTimeout(
+        () =>
+          window.dispatchEvent(
+            new CustomEvent(mockEventName("google-device-code"), { detail: { userCode: "WXYZ-ABCD", verificationUrl: "https://www.google.com/device", expiresIn: 1800 } }),
+          ),
+        300,
+      );
+      return delay("player@example.com", 60000);
+    case "browse_dir":
+      return delay(mockBrowse((args.path as string | null) ?? null, (args.exts as string[] | null) ?? null), 150);
+    case "qr_svg":
+      return delay(mockQr(String(args.text ?? "")));
     case "cloud_cancel_login":
       return delay(undefined);
     case "cloud_dismiss_previous":
@@ -2078,18 +2164,22 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     case "dismiss_newer":
       newerDismissed.add(String(args.id));
       return delay(undefined);
-    case "handheld_info":
-      // A handheld only where the docs screenshots show one (the library's line about it: ?scene=library-handheld).
+    case "handheld_info": {
+      // A handheld only where the docs screenshots show one (the library's line about it: ?scene=library-handheld);
+      // the big screen's guide on a Steam Deck that has Decky Loader and isn't in Steam yet (?scene=handheld-guide).
+      const deck = mockScene === "handheld-guide";
+      const linux = mockScene === "settings-linux" || deck;
       return delay<HandheldInfo>({
-        device: !mockScene || mockScene.includes("handheld") ? "ROG Ally" : null,
+        device: deck ? "Steam Deck OLED" : !mockScene || mockScene.includes("handheld") ? "ROG Ally" : null,
         steamGamepadUi: false,
         mode: mockHandheldMode,
         inSteam: null,
         xboxFse: false,
         // Linux only: ?scene=settings-linux.
-        decky: mockScene === "settings-linux" ? { loader: true, installed: null, bundled: "1.0.0", terminal: true, droiddeck: false } : null,
-        service: { systemd: mockScene === "settings-linux", installed: false, running: false },
+        decky: linux ? { loader: true, installed: null, bundled: "1.0.0", terminal: true, droiddeck: false } : null,
+        service: { systemd: linux, installed: false, running: false },
       });
+    }
     case "set_handheld_mode":
       mockHandheldMode = args.mode as HandheldMode;
       return delay(undefined);
