@@ -60,7 +60,9 @@ jobs:
         shell: pwsh
         run: ./scripts/set-build-version.ps1 -Suffix "${{ inputs.version-suffix }}"
       # The app bundles the Steam plugin; prepare-sidecars.sh expects it built.
+      # Not on ARM: Millennium doesn't run there, nor does its packer.
       - name: Steam plugin
+        if: inputs.arch == 'x86_64'
         shell: pwsh
         run: ./scripts/build-plugin.ps1
       # Ludusavi publishes no ARM build for Linux: built from its source, the
@@ -77,6 +79,7 @@ jobs:
         run: bash scripts/build-decky.sh "$GITHUB_WORKSPACE/Ludonimbus-decky.zip"
       - name: Build
         env:
+          ARCH: ${{ inputs.arch }}
           APPIMAGE_EXTRACT_AND_RUN: "1"
           NO_STRIP: "true"
           LUDONIMBUS_GOOGLE_CLIENT_ID: ${{ secrets.LUDONIMBUS_GOOGLE_CLIENT_ID }}
@@ -84,7 +87,10 @@ jobs:
           # The Microsoft app Xbox signs in with (a public client id: a variable or a secret).
           LUDONIMBUS_MSA_CLIENT_ID: ${{ vars.LUDONIMBUS_MSA_CLIENT_ID || secrets.LUDONIMBUS_MSA_CLIENT_ID }}
         run: |
-          if [ -n "${LUDUSAVI_BIN:-}" ]; then bash scripts/prepare-sidecars.sh --release --ludusavi "$LUDUSAVI_BIN"; else bash scripts/prepare-sidecars.sh --release; fi
+          # ARM: Ludusavi built above, no Steam plugin.
+          args=(--release)
+          if [ "$ARCH" = aarch64 ]; then args+=(--no-steam-plugin --ludusavi "$LUDUSAVI_BIN"); fi
+          bash scripts/prepare-sidecars.sh "${args[@]}"
           cargo build --locked --release -p ludonimbus-agent
           cd app
           npm ci

@@ -12,6 +12,8 @@
 #   scripts/prepare-sidecars.sh --ludusavi <file>     use a Ludusavi binary you already have
 #   scripts/prepare-sidecars.sh --stand-ins           compile checks only (CI): empty files
 #                                                     instead of Ludusavi and the plugins
+#   scripts/prepare-sidecars.sh --no-steam-plugin     a build without the Steam (Millennium) plugin:
+#                                                     ARM Linux, where Millennium and its packer don't run
 set -euo pipefail
 
 LUDUSAVI_VERSION=0.31.0
@@ -29,11 +31,13 @@ profile=debug
 cargo_args=(build -p ludonimbus-runner)
 ludusavi=""
 stand_ins=0
+no_steam_plugin=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --release) profile=release; cargo_args+=(--release) ;;
     --ludusavi) ludusavi="$2"; shift ;;
     --stand-ins) stand_ins=1 ;;
+    --no-steam-plugin) no_steam_plugin=1 ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
   esac
   shift
@@ -83,7 +87,10 @@ fi
 chmod +x "$bin/ludonimbus-run-$triple" "$out"
 
 if [ ! -s "$plugin" ]; then
-  if [ "$stand_ins" = 1 ]; then
+  if [ "$no_steam_plugin" = 1 ]; then
+    : > "$plugin"
+    echo "No Steam plugin in this build (the app hides it when the file is empty)"
+  elif [ "$stand_ins" = 1 ]; then
     : > "$plugin"
     echo "WARNING: empty stand-in for the Steam plugin (compile checks only, not for a release)"
   else
