@@ -1,0 +1,28 @@
+name: 缺少转换规则 / Missing conversion rule
+description: 两个版本的存档转换不了，或转换后不能用 / Saves can't be converted between two versions, or don't work after converting
+labels: [report, missing-rule]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        在 Ludonimbus 的跨平台对话框里点「报告缺少的规则」或「报告这个问题」，会把下面要填的大部分内容写好。
+        In Ludonimbus, "Report the missing rule" or "Report this" in the cross-platform dialog fills in most of this for you.
+  - type: textarea
+    id: what
+    attributes:
+      label: 发生了什么 / What happened
+      description: 从哪个版本到哪个版本（平台、商店、模拟器或重编译），转换后游戏里看到了什么 / From which version to which (platform, store, emulator or recompilation), and what the game showed after converting
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: 附带信息 / Details
+      description: 从 Ludonimbus 复制的内容粘贴在这里 / Paste what Ludonimbus copied here
+  - type: textarea
+    id: samples
+    attributes:
+      label: 存档样本 / Sample saves
+      description: |
+        能附上两边的存档最好（拖进来）。只附你自己的存档。
+        Saves from both versions help most (drag them here). Attach only your own saves.

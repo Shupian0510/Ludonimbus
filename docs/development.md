@@ -217,6 +217,41 @@ cargo test -p ludonimbus-core adapters                     # 检查规则能解�
 
 只请求 `XboxLive.signin offline_access`；刷新令牌只存在用户这台设备的凭据管理器里。
 
+## 反馈报告的转发服务（report relay）
+
+报告对话框（[`ReportDialog.tsx`](../app/src/components/ReportDialog.tsx)，内容由 [`report.rs`](../crates/core/src/report.rs) 写好并去掉用户名、邮箱、令牌）的「发给开发者」把报告 POST 到构建时注入的 `LUDONIMBUS_REPORT_URL`（必须是 `https://`）。没有注入的构建只有「在 GitHub 提交」：打开带模板的 issue 页（[`.github/ISSUE_TEMPLATE`](../.github/ISSUE_TEMPLATE)），正文放进剪贴板。
+
+转发服务在 [`services/report-relay`](../services/report-relay/src/main.rs)：一个 Rust 程序，用 fine-grained token 建 issue（标签 `report` 和报告类型），附上的存档存在服务器的 `/data/<报告 id>/`，90 天后自动删除；每个地址每小时最多 5 份、全天合计最多 200 份（`.env` 里可改）；不记录 IP。它不在 Cargo workspace 里（在服务器上单独构建），CI 的 Linux 任务单独跑它的 fmt、clippy 和测试：
+
+```powershell
+cargo test --manifest-path services/report-relay/Cargo.toml
+```
+
+部署一次（任意装了 Docker 的 VPS，自带 Caddy 申请 HTTPS 证书）：
+
+1. **DNS**：加一条记录，比如 `report.<你的域名>` 指向 VPS；防火墙放行 80 和 443。
+2. **Token**：GitHub → Settings → Developer settings → Personal access tokens → **Fine-grained tokens** → Generate new token。Repository access 选 **Only select repositories** → 本仓库；Repository permissions 里只给 **Issues: Read and write**。有效期到了换一个新的（改 `.env` 后 `docker compose up -d`）。
+3. **标签**（一次）：issue 模板和转发服务用的标签要先存在，GitHub 不会自己建：
+
+   ```powershell
+   foreach ($l in "report", "misdetected", "missing-rule", "conversion", "save-not-found", "feedback") { gh label create $l --repo Shupian0510/Ludonimbus --force }
+   ```
+
+4. **在 VPS 上**：
+
+   ```bash
+   git clone https://github.com/Shupian0510/Ludonimbus.git
+   cd Ludonimbus/services/report-relay
+   cp .env.example .env        # 填 RELAY_HOST 和 GITHUB_TOKEN
+   docker compose up -d --build
+   curl https://report.<你的域名>/health    # {"ok":true}
+   ```
+
+5. **构建变量**：GitHub 仓库 Settings → Secrets and variables → Actions → **Variables** 里新建 `LUDONIMBUS_REPORT_URL` = `https://report.<你的域名>/report`。之后的开发版、候选版和正式版都能「发给开发者」。
+6. **试一次**：用新的开发版在「设置 → 关于 → 反馈问题」里发一份：应用里显示「已经发给开发者」，仓库里多一个带 `report` 标签的 issue。
+
+附件：issue 末尾写着报告 id，`docker compose exec relay ls /data/<报告 id>` 列出文件，`docker compose cp relay:/data/<报告 id> .` 拷出来（`report.json` 里是每个文件在游戏存档文件夹里的名字）。更新服务：`git pull` 后再 `docker compose up -d --build`。日志：`docker compose logs relay`（只有报告 id、类型和 issue 地址）。
+
 ## 项目结构
 
 ```text
@@ -229,6 +264,7 @@ plugin-millennium/   Steam 插件（Millennium：Lua 后端 + TypeScript 前端�
 plugin-decky/        游戏模式插件（Decky Loader：Python 后端 + TypeScript 前端）
 adapters/            内置存档规则（游戏、模拟器、从 RecompLauncher 目录生成的规则）
 rules/               跨平台的游戏规则，一个游戏一个文件，带样例存档
+services/report-relay/  反馈报告的转发服务（在开发者的服务器上运行，不随应用分发）
 website/             文档站（VitePress），发布到 GitHub Pages
 docs/                设计文档、测试清单（不发布到文档站）
 scripts/             构建与发布脚本

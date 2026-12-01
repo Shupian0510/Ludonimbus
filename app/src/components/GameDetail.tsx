@@ -14,6 +14,7 @@ import { statusOf } from "./Library";
 import { DeviceChip, Pill, Stat, When } from "./kit";
 import { SaveCandidates } from "./SaveFinder";
 import { Alert, Badge, Button, Drawer, focusAnchor, Hint, Icon, Menu, Modal, PathField, samePath, Skeleton, Spinner, Toggle, useUi } from "./ui";
+import { ReportDialog } from "./ReportDialog";
 import { Screenshots } from "./Screenshots";
 import { Saves, useSnapshotList } from "./Saves";
 import { UndoRow, VersionBar } from "./SaveLibrary";
@@ -216,9 +217,12 @@ export function GameDetail({
   });
   /** A backup gets a name; the one offered counts on from the backups there are. */
   const backupNow = () => actions.backup(game, list.data ? list.data.snapshots.filter((s) => s.locked).length : undefined);
+  const [reporting, setReporting] = useState(false);
   const moreItems = actions
     .menu(game, check, { page: true })
     .map((it) => (it.label === t.hub.actions.backup ? { ...it, onClick: backupNow } : it.label === t.hub.actions.stop ? { ...it, onClick: async () => void ((await actions.stopManaging(game)) && (await onRemoved())) } : it));
+  // 「识别有误…」 before 「不再管理」, as on the card's menu.
+  moreItems.splice(moreItems.length - 1, 0, { label: t.report.misdetected, icon: "flag", onClick: () => setReporting(true) });
 
   /** Steam changes need Steam closed; ask once and let the backend close/reopen it. */
   const steamAction = async (f: (closeSteam: boolean) => Promise<void>, okText: string) => {
@@ -363,6 +367,7 @@ export function GameDetail({
           <Icon name="folder" />
         </button>
         <Menu title={t.saves.more} items={moreItems} className="icon-btn icon-btn-lg" />
+        {reporting && <ReportDialog kind="misdetected" gameKey={game.key} onClose={() => setReporting(false)} />}
         <div className="actionbar-status">
           {checking ? <Spinner /> : <Pill tone={status.tone}>{status.label}</Pill>}
           {check?.incomplete && (

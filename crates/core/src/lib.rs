@@ -79,6 +79,7 @@ pub mod process;
 pub mod prompt;
 pub mod recomplauncher;
 pub mod relocate;
+pub mod report;
 pub mod savefind;
 pub mod savelib;
 pub mod screenshots;

@@ -52,6 +52,8 @@ import type {
   HandheldInfo,
   HandheldMode,
   LaunchInfo,
+  ReportDraft,
+  ReportKind,
   GameDevices,
   LineList,
   LocalFiles,
@@ -2078,6 +2080,20 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       return delay("/home/deck/Downloads/Ludonimbus-decky.zip");
     case "service_install":
       return delay(true);
+    case "report_draft": {
+      // What core report::draft writes; ?scene=report-relay: a build with the relay.
+      const kind = args.kind as ReportKind;
+      const g = args.key ? overview.games.find((x) => x.key === args.key) : undefined;
+      const what = { misdetected: "Recognised wrongly / 识别有误", missingRule: "No conversion rule / 缺少转换规则", unconvertible: "Conversion didn't work / 转换不能用", saveNotFound: "Saves not found / 存档找不到", feedback: "Feedback / 反馈" }[kind];
+      const saves = g ? [{ name: "<winLocalAppData>/" + g.name + "/save1.sav", size: 48_213 }, { name: "<winLocalAppData>/" + g.name + "/settings.ini", size: 912 }] : [];
+      const game = g ? ["", "### Game / 游戏", "", "- name: " + g.name, "- kind: pc", "- ids: name:" + g.name.toLowerCase(), "- saves found: " + saves.length, ...saves.map((s) => "  - " + s.name + " (" + s.size + " B)")] : [];
+      const body = ["### What / 什么问题", "", what, ...(args.note ? ["", String(args.note)] : []), ...game, "", "### Environment / 环境", "", "- Ludonimbus 1.0.0", "- windows x86_64", "- cloud: webdav", "", "### Log / 日志", "", "```text", "sync.log: [sync] ~/Saves checked, nothing changed", "```", ""].join("\n");
+      return delay<ReportDraft>({ kind, title: g ? what + ": " + g.name : what, body, saves, canSend: mockScene === "report-relay" });
+    }
+    case "report_send":
+      return delay("https://github.com/Shupian0510/Ludonimbus/issues/1", 900);
+    case "report_issue_page":
+      return delay("https://github.com/Shupian0510/Ludonimbus/issues/new?template=bug.yml");
     case "steam_add_ludonimbus":
       return delay(3123456789, 600);
     case "newer_version":

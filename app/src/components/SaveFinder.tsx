@@ -5,6 +5,7 @@ import { msg, useT } from "../i18n";
 import { pcgwSaves } from "../links";
 import { Pill, Stat, When } from "./kit";
 import { Alert, Badge, Button, Hint, Icon, PathField, Spinner, useUi } from "./ui";
+import { ReportDialog } from "./ReportDialog";
 
 /** A few of the files a folder holds, as names. */
 function Samples({ names }: { names: string[] }) {
@@ -109,6 +110,7 @@ export function SaveFinder({
   const [query, setQuery] = useState("");
   const [watching, setWatching] = useState(false);
   const [watched, setWatched] = useState<SaveCandidate[]>([]);
+  const [reporting, setReporting] = useState(false);
 
   // By value: callers build `game` anew on every render, and a search for the
   // same game shouldn't run again (nor an older one land after a newer one).
@@ -323,7 +325,13 @@ export function SaveFinder({
               {f.pcgw}
             </button>
           )}
+          {nothing && (
+            <button className="link small" onClick={() => setReporting(true)}>
+              {t.report.notFound}
+            </button>
+          )}
         </div>
+        {reporting && <ReportDialog kind="saveNotFound" note={finderNote(game, name)} onClose={() => setReporting(false)} />}
       </section>
 
       <div className="finder-foot">
@@ -335,6 +343,11 @@ export function SaveFinder({
       </div>
     </div>
   );
+}
+
+/** What a report about saves not found says of the game (paths lose the user's name in core report::redact). */
+function finderNote(game: FinderGame, name: string): string {
+  return [`- game: ${name.trim() || game.name}`, game.exe ? `- program: ${game.exe}` : "", game.install ? `- install: ${game.install}` : ""].filter(Boolean).join("\n");
 }
 
 /** A folder the user chose, shown as a ticked row. */
