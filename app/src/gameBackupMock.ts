@@ -99,6 +99,9 @@ function info(key: string): BackupInfo {
     skip: [],
     extraContent: [],
     byParts: key !== "celeste",
+    notEligible: null,
+    programOptional: false,
+    withProgram: false,
     job: null,
     pendingRestore: null,
     restore: versions.length

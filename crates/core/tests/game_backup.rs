@@ -471,7 +471,7 @@ fn emulator_part(tmp: &Path, store: &dyn Store) {
     // The parts, before backing up.
     let plan = components::plan(&botw, &components::Options::default()).unwrap();
     let kinds: Vec<Kind> = plan.iter().map(|c| c.kind).collect();
-    assert_eq!(kinds, vec![Kind::Program, Kind::Content, Kind::Config], "keys and firmware are never a part");
+    assert_eq!(kinds, vec![Kind::Content, Kind::Config], "the emulator is downloaded from its makers; keys and firmware are never a part");
     let content = plan.iter().find(|c| c.kind == Kind::Content).unwrap();
     let logical: Vec<&str> = content.files.iter().map(|f| f.logical.as_str()).collect();
     assert_eq!(
@@ -485,29 +485,20 @@ fn emulator_part(tmp: &Path, store: &dyn Store) {
         ]
     );
     assert_eq!(content.version.as_deref(), Some("v208"));
-    let program = plan.iter().find(|c| c.kind == Kind::Program).unwrap();
-    assert_eq!(program.name, "Cemu");
-    assert_eq!(program.version.as_deref(), Some("2.6"));
-    let prog: Vec<&str> = program.files.iter().map(|f| f.logical.as_str()).collect();
-    assert_eq!(
-        prog,
-        vec!["{program}/Cemu.exe", "{program}/gameProfiles/default/x.ini", "{program}/graphicPacks/pack/rules.txt", "{program}/settings.xml"],
-        "no saves, other games' files, ROMs, caches, keys or this game's settings"
-    );
     let config = plan.iter().find(|c| c.kind == Kind::Config).unwrap();
     assert_eq!(config.files.iter().map(|f| f.logical.as_str()).collect::<Vec<_>>(), vec!["{program}/gameProfiles/0005000010101c00.ini"]);
     assert!(plan.iter().all(|c| c.files.iter().all(|f| !f.logical.ends_with("keys.txt"))), "Cemu's keys are never backed up");
 
-    // Back up both games: the emulator is stored once.
+    // Back up both games: each one's own files only.
     let (b1, _, _, _) = created(run(store, &botw, &opts(Some(2))));
     let chunks_after_botw = remote::list_chunks(store).unwrap().len();
     let (k1, _, _, _) = created(run(store, &mk8, &opts(Some(2))));
     let mb = remote::read_manifest(store, "botw", &b1).unwrap();
     let mk = remote::read_manifest(store, "mk8", &k1).unwrap();
-    assert_eq!(mb.component(Kind::Program).unwrap().chunks, mk.component(Kind::Program).unwrap().chunks);
-    let own: HashSet<&String> = mk.components.iter().filter(|c| c.kind != Kind::Program).flat_map(|c| c.chunks.iter().map(|c| &c.h)).collect();
+    assert!(mb.component(Kind::Program).is_none() && mk.component(Kind::Program).is_none(), "no emulator in either");
+    let own: HashSet<&String> = mk.components.iter().flat_map(|c| c.chunks.iter().map(|c| &c.h)).collect();
     assert_eq!(remote::list_chunks(store).unwrap().len(), chunks_after_botw + own.len(), "mk8 added only its own chunks");
-    assert_eq!(b1.components.iter().map(|c| c.version.clone()).collect::<Vec<_>>(), vec![Some("2.6".into()), Some("v208".into()), None]);
+    assert_eq!(b1.components.iter().map(|c| c.version.clone()).collect::<Vec<_>>(), vec![Some("v208".into()), None]);
 
     // A renamed big file is not uploaded again.
     std::fs::rename(roms.join("Zelda/content/big.bin"), roms.join("Zelda/content/big2.bin")).unwrap();
@@ -519,7 +510,7 @@ fn emulator_part(tmp: &Path, store: &dyn Store) {
     let new_roms = tmp.join("new/ROMs");
     let rep = restore_to(store, "botw", &b2, &to(&new_emu, Some(&new_roms)));
     assert_eq!(rep.kept, 0);
-    same_file(&emu.join("Cemu.exe"), &new_emu.join("Cemu.exe"));
+    assert!(!new_emu.join("Cemu.exe").exists(), "the emulator isn't in the backup");
     same_file(&roms.join("Zelda/content/big2.bin"), &new_roms.join("Zelda/content/big2.bin"));
     same_file(
         &emu.join("portable/mlc01/usr/title/0005000e/10101c00/content/up.bin"),
@@ -537,9 +528,9 @@ fn emulator_part(tmp: &Path, store: &dyn Store) {
         assert!(!new_emu.join(f).exists(), "{f}");
     }
 
-    // The second game on that PC: the emulator is already there and is kept.
+    // The second game on that PC: its own files.
     let rep = restore_to(store, "mk8", &k1, &to(&new_emu, Some(&new_roms)));
-    assert_eq!(rep.kept, mk.component(Kind::Program).unwrap().files.len());
+    assert_eq!(rep.kept, 0);
     same_file(&roms.join("Kart/content/big.bin"), &new_roms.join("Kart/content/big.bin"));
     // Keeping a different program that is installed: only the game's own parts.
     let other_emu = tmp.join("other/Cemu");
@@ -549,7 +540,7 @@ fn emulator_part(tmp: &Path, store: &dyn Store) {
     assert!(other_emu.join("portable/mlc01/usr/title/0005000e/1010ec00/content/up.bin").is_file());
     assert!(rep.files > 0);
 
-    // The game now starts the restored emulator with the restored disc.
+    // The game now starts its emulator with the restored disc.
     config::update(|c| {
         c.games.push(botw.clone());
         Ok(())
@@ -559,7 +550,7 @@ fn emulator_part(tmp: &Path, store: &dyn Store) {
     let fix = install::fix_paths("botw", &mb2, &to(&new_emu, Some(&new_roms))).unwrap();
     assert!(fix.args_changed);
     let g = config::load().unwrap().game("botw").unwrap().clone();
-    assert_eq!(g.exe.as_deref(), Some(new_emu.join("Cemu.exe").as_path()));
+    assert_eq!(g.exe.as_deref(), botw.exe.as_deref(), "the emulator stays the one installed (it isn't in the backup)");
     let unify = |s: String| s.replace('/', "\\").to_lowercase();
     assert!(unify(g.args.clone()).contains(&unify(new_roms.join("Zelda").join("code").display().to_string())), "{}", g.args);
     assert_eq!(ludonimbus_core::gamebackup::content_dir_for("cemu"), Some(new_roms.clone()));
@@ -573,7 +564,7 @@ fn emulator_part(tmp: &Path, store: &dyn Store) {
     remote::collect_garbage(store, ("d-a", "PC-a"), None, &|_, _| {}).unwrap();
     chunks_match_versions(store);
     restore_to(store, "mk8", &k1, &to(&tmp.join("third/Cemu"), Some(&tmp.join("third/ROMs"))));
-    same_file(&emu.join("Cemu.exe"), &tmp.join("third/Cemu/Cemu.exe"));
+    same_file(&roms.join("Kart/content/big.bin"), &tmp.join("third/ROMs/Kart/content/big.bin"));
 }
 
 // ---------------------------------------------------------------------------
@@ -609,7 +600,11 @@ fn settings_file_part(tmp: &Path, store: &dyn Store) {
     })
     .unwrap();
 
-    let (v, _, _, _) = created(run(store, &g, &opts(None)));
+    // Its program only when asked for (RecompLauncher downloads it again).
+    let plan = components::plan(&g, &components::Options::default()).unwrap();
+    assert!(plan.iter().all(|c| c.kind != Kind::Program), "no program by default");
+    let with_program = BackupOptions { components: components::Options { with_program: true, ..Default::default() }, ..opts(None) };
+    let (v, _, _, _) = created(run(store, &g, &with_program));
     let m = remote::read_manifest(store, "fefw", &v).unwrap();
     let paths = |k: Kind| m.component(k).map(|c| c.files.iter().map(|f| f.p.clone()).collect::<Vec<_>>()).unwrap_or_default();
     assert_eq!(paths(Kind::Content), ["{content}/exefs/main", "{content}/romfs/data.bin", "{content}/romfs/sub/a.txt"]);
