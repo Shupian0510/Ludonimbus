@@ -2,19 +2,21 @@
 // what the user has. A PC game (「其他游戏」): its program or folder (an
 // emulator's program goes on to the emulator's games; a game file — an
 // .nsp, a disc image — is recognised and added as that game). An emulator
-// game (「模拟器游戏」): pick the emulator, then tick its games that have
-// saves, each optionally with its game file (so it can be started and
-// added to Steam). Only saves: find them.
+// game (「模拟器游戏」): pick the emulator (or its folder), then tick its
+// games: the ones with saves first, then every other game it knows from its
+// game folders (crates/core/src/emulibrary.rs). Only saves: find them.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AdapterInfo, api, EmulatorHere, errorText, Found, Overview } from "../api";
+import { AdapterInfo, api, EmulatorHere, type EmuTitle, errorText, Found, Overview, type Probe } from "../api";
 import { bytes } from "../format";
 import { msg, useT } from "../i18n";
 import { sceneIs } from "../scene";
 import { AddToSteam, type SteamCandidate } from "./AddToSteam";
 import { Stat } from "./kit";
 import { PlatformFolders } from "./PlatformFolders";
+import { Place } from "./Platforms";
 import { FinderGame, SaveFinder } from "./SaveFinder";
-import { Button, Hint, Icon, PathField, Spinner, useUi } from "./ui";
+import { Badge, Button, Hint, Icon, PathField, Spinner, useUi } from "./ui";
+import "../emulators.css";
 
 const GENERIC_DIRS = ["bin", "bin64", "binaries", "win64", "win32", "x64", "x86", "game", "client"];
 
@@ -270,26 +272,34 @@ export function EmulatorGames({
   const [added, setAdded] = useState<Record<string, string>>({});
   const [alsoSteam, setAlsoSteam] = useState(true);
   const [toSteam, setToSteam] = useState<SteamCandidate[] | null>(null);
+  /** The emulator whose program is known, and every game it knows. */
+  const [probe, setProbe] = useState<Probe | null>(null);
+
+  const probeAt = async (path: string, logos: EmulatorHere[] | null = list) => {
+    setPicked(new Set());
+    try {
+      const p = await api.emulatorProbe(path);
+      setProbe(p);
+      setEmu({ key: p.adapter, name: p.name, exe: p.exe, logo: logos?.find((x) => x.key === p.adapter)?.logo ?? null });
+    } catch (e) {
+      ui.toast(errorText(e), "warn");
+    }
+  };
 
   useEffect(() => {
     api.emulatorsHere().then(
       (l) => {
         setList(l);
         // Came here with an emulator's program picked as a PC game.
-        if (startExe) {
-          api.detectAdapter(startExe).then((d) => {
-            if (!d?.emulator) return;
-            const here = l.find((x) => x.key === d.key);
-            setEmu({ key: d.key, name: d.name, exe: startExe, logo: here?.logo ?? null });
-          });
-        }
+        if (startExe) void probeAt(startExe, l);
       },
       () => setList([]),
     );
   }, [startExe]);
 
   useEffect(() => {
-    if (!emu) return;
+    // Without its program: the games with saves in its data folder.
+    if (!emu || probe) return;
     setGames(null);
     setPicked(new Set());
     api.emulatorGames(emu.key, emu.exe).then(setGames, (e) => {
@@ -310,10 +320,34 @@ export function EmulatorGames({
 
   const browse = async () => {
     const exe = await api.pickExe();
-    if (!exe) return;
-    const d = await api.detectAdapter(exe).catch(() => null);
-    if (!d?.emulator) return ui.toast(msg().addGame.notEmulator, "warn");
-    setEmu({ key: d.key, name: d.name, exe, logo: list?.find((x) => x.key === d.key)?.logo ?? null });
+    if (exe) await probeAt(exe);
+  };
+
+  const browseFolder = async () => {
+    const dir = await api.pickFolder(msg().addGame.emuFolderTitle);
+    if (dir) await probeAt(dir);
+  };
+
+  const addProbed = async () => {
+    if (!probe) return;
+    const keys = [...picked];
+    try {
+      const r = await api.emulatorAdd(probe.exe, keys);
+      setPicked(new Set());
+      if (r.failed.length) ui.toast(r.failed.map(([n, why]) => `${n}: ${why}`).join("\n"), "bad");
+      const first = probe.titles.find((x) => x.key === keys[0]);
+      if (r.games.length === 1 && keys.length === 1) return onAdded(r.games[0], first?.name ?? "");
+      if (!r.games.length) return;
+      ui.toast(msg().addGame.addedMany(r.games.length));
+      await onChanged(r.games);
+      // Read again: which are in the library now. The ones with a game file can be started from Steam.
+      const p = await api.emulatorProbe(probe.exe);
+      setProbe(p);
+      const startable = p.titles.filter((x) => keys.includes(x.key) && x.game && x.file && !x.via).map((x) => ({ key: x.game!, name: x.name }));
+      if (alsoSteam && startable.length) setToSteam(startable);
+    } catch (e) {
+      ui.toast(errorText(e), "bad");
+    }
   };
 
   const setFile = async (f: Found) => {
@@ -396,9 +430,15 @@ export function EmulatorGames({
         )}
         <div className="row space">
           <h4>{a.emuPick}</h4>
-          <Button small icon="folder" onClick={browse}>
-            {a.emuBrowse}
-          </Button>
+          <span className="row">
+            <Button small icon="folder" onClick={browseFolder}>
+              {a.emuFolder}
+            </Button>
+            <Button small icon="search" onClick={browse}>
+              {a.emuBrowse}
+            </Button>
+            <Hint text={a.emuFolderHint} />
+          </span>
         </div>
         {!list ? (
           <div className="center pad">
@@ -409,7 +449,7 @@ export function EmulatorGames({
         ) : (
           <div className="pick-list emu-list">
             {list.map((e) => (
-              <button key={e.key} className="emu-row" onClick={() => setEmu({ key: e.key, name: e.name, exe: e.exe, logo: e.logo ?? null })}>
+              <button key={e.key} className="emu-row" onClick={() => (e.exe ? void probeAt(e.exe) : setEmu({ key: e.key, name: e.name, exe: e.exe, logo: e.logo ?? null }))}>
                 <EmuTile e={e} />
                 <span className="emu-text">
                   <b>{e.name}</b>
@@ -432,7 +472,108 @@ export function EmulatorGames({
     );
   }
 
-  // Step 2: its games.
+  // Step 2, the program known: every game it knows, the ones with saves first.
+  if (probe) {
+    const free = probe.titles.filter((x) => !x.game && !x.ignored);
+    const withSaves = probe.titles.filter((x) => x.hasSaves && !x.ignored);
+    const others = probe.titles.filter((x) => !x.hasSaves && !x.ignored);
+    const toggle = (key: string) => {
+      const next = new Set(picked);
+      if (!next.delete(key)) next.add(key);
+      setPicked(next);
+    };
+    const row = (x: EmuTitle) => (
+      <div key={x.key} className={`add-item compact${picked.has(x.key) ? " picked" : ""}`}>
+        {!x.game && <input type="checkbox" checked={picked.has(x.key)} onChange={() => toggle(x.key)} aria-label={x.name} />}
+        <div className="add-info">
+          <div className="row">
+            <b>{x.name}</b>
+            <code className="sample">{x.id}</code>
+            {x.game && <span className="member-tag">{x.via ? t.emulators.via(x.via) : a.groupAddedShort}</span>}
+          </div>
+          <span className="add-facts">
+            {x.hasSaves ? <Stat icon="file">{t.emulators.hasSaves}</Stat> : <span className="muted small">{t.emulators.noSaves}</span>}
+            {x.file && (
+              <span className="stat" title={x.file}>
+                <Icon name="play" size={13} />
+                {x.file.split(/[\\/]/).pop()}
+              </span>
+            )}
+          </span>
+        </div>
+      </div>
+    );
+    return (
+      <div className="add-list">
+        <button
+          className="link"
+          onClick={() => {
+            setProbe(null);
+            setEmu(null);
+          }}
+        >
+          {a.emuOther}
+        </button>
+        {notice && (
+          <div className="banner banner-info">
+            <Icon name="check" />
+            <span>{notice}</span>
+          </div>
+        )}
+        <div className="emu-head">
+          <EmuTile e={{ name: probe.name, logo: emu?.logo ?? null }} />
+          <b>{probe.name}</b>
+          {probe.platform && <span className="muted small">{probe.platform}</span>}
+          {probe.portable && <Badge tone="info">{t.emulators.portable}</Badge>}
+          <span className="grow" />
+          {free.length > 1 && (
+            <button className="link small" onClick={() => setPicked(picked.size === free.length ? new Set() : new Set(free.map((x) => x.key)))}>
+              {picked.size === free.length ? a.selectNone : a.selectAll}
+            </button>
+          )}
+        </div>
+        <Place icon="drive" path={probe.exe} title={t.emulators.program} />
+        {probe.data && <Place icon="archive" path={probe.data} title={t.emulators.data} />}
+        {!probe.perGame ? (
+          <p className="muted">{a.emuMemcards}</p>
+        ) : probe.titles.length === 0 ? (
+          <p className="muted">{a.emuNoGames}</p>
+        ) : (
+          <>
+            {withSaves.length > 0 && <h4 className="emu-sec">{a.emuWithSaves}</h4>}
+            {withSaves.map(row)}
+            {others.length > 0 && (
+              <h4 className="emu-sec">
+                {a.emuOthers} <Hint text={a.emuOthersHint} />
+              </h4>
+            )}
+            {others.map(row)}
+          </>
+        )}
+        <div className="scan-foot emu-foot">
+          <span className="emu-whole">
+            <button className="link small" onClick={addWhole}>
+              {a.emuWhole}
+            </button>
+            <Hint text={a.emuWholeHint} />
+          </span>
+          <span className="grow" />
+          {picked.size > 1 && probe.titles.some((x) => picked.has(x.key) && x.file) && (
+            <label className="check-line pf-also">
+              <input type="checkbox" checked={alsoSteam} onChange={(e) => setAlsoSteam(e.target.checked)} />
+              {a.alsoSteam}
+              <Hint text={a.emuAlsoSteamHint} />
+            </label>
+          )}
+          <Button kind="primary" icon="plus" onClick={addProbed} disabled={picked.size === 0} busyText={a.adding}>
+            {a.addN(picked.size)}
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  // Step 2, without its program: its games with saves.
   const rows = games ?? [];
   const free = rows.filter((f) => !inLibrary.has(f.id) && !added[f.id]);
   return (

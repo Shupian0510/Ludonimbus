@@ -459,10 +459,24 @@ export const api = {
   shareOffer: (key: string) => invoke<ShareOffer | null>("share_offer", { key }),
   /** Whether the main desktop window is currently visible (false while hidden in the tray). */
   windowVisible: () => (inTauri ? tauriInvoke<boolean>("window_visible") : Promise.resolve(true)),
+  /** The emulators on this device, with their games in the library. */
+  emulatorList: () => invoke<EmulatorView[]>("emulator_list"),
+  /** What a picked folder or program is: the emulator and every game it knows. */
+  emulatorProbe: (path: string) => invoke<Probe>("emulator_probe", { path }),
+  /** Keep the emulator at `exe` and add the chosen games ({@link EmuTitle.key}). */
+  emulatorAdd: (exe: string, keys: string[]) => invoke<Added>("emulator_add", { exe, keys }),
+  /** Every game an emulator knows, with the library games it already is. */
+  emulatorTitles: (id: string) => invoke<EmuTitle[]>("emulator_titles", { id }),
+  /** Change an emulator; a new program moves its games along. */
+  emulatorUpdate: (id: string, patch: EntryPatch) => invoke<EmulatorEntry>("emulator_update", { id, patch }),
+  /** Stop keeping an emulator: its games leave the library, their saves stay. */
+  emulatorRemove: (id: string) => invoke<void>("emulator_remove", { id }),
 };
 
 export type { ShareOffer, UploadResult } from "./bindings";
 import type { ShareOffer, UploadResult } from "./bindings";
+export type { Added, EmuTitle, EmulatorEntry, EmulatorView, EntryPatch, NameFrom, Probe } from "./bindings";
+import type { Added, EmuTitle, EmulatorEntry, EmulatorView, EntryPatch, Probe } from "./bindings";
 export type { KeptConversion, MatchBy, MigrationBlocker, MigrationLeft, MigrationReport, MigrationRequest, TransferItem } from "./bindings";
 import type { KeptConversion, MigrationBlocker, MigrationReport, MigrationRequest } from "./bindings";
 

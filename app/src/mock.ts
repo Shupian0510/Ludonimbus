@@ -33,7 +33,13 @@ import type {
   CloudLibrary,
   CollectionStats,
   DeviceInfo,
+  Added,
+  EmulatorEntry,
   EmulatorHere,
+  EmulatorView,
+  EmuTitle,
+  EntryPatch,
+  Probe,
   Gallery,
   GameFolder,
   GamePatch,
@@ -1118,6 +1124,119 @@ function mockEmulatorGames(key: string): Found[] {
   return [];
 }
 
+// ---------------------------------------------------------------------------
+// Emulators as entries of their own (emulator_*): one per emulator the
+// library's games run in, as `emulibrary::reconcile` makes them, plus what
+// was changed in their panels.
+
+const mockEmuInfo: Record<string, { name: string; platform: string; data: string; perGame: boolean; portable?: boolean }> = {
+  ryujinx: { name: "Ryujinx", platform: L("Switch 模拟器", "Switch emulator"), data: "C:\\Users\\me\\AppData\\Roaming\\Ryujinx", perGame: true },
+  dolphin: { name: "Dolphin", platform: L("GameCube / Wii 模拟器", "GameCube / Wii emulator"), data: "C:\\Users\\me\\Documents\\Dolphin Emulator", perGame: true },
+  azahar: { name: "Azahar", platform: L("3DS 模拟器", "3DS emulator"), data: "C:\\Users\\me\\AppData\\Roaming\\Azahar", perGame: true },
+  pcsx2: { name: "PCSX2", platform: L("PS2 模拟器", "PS2 emulator"), data: "D:\\Emulators\\PCSX2\\memcards", perGame: false },
+  eden: { name: "Eden", platform: L("Switch 模拟器", "Switch emulator"), data: "D:\\Emulators\\Eden\\user", perGame: true, portable: true },
+};
+const mockEmuChanged: Record<string, Partial<EmulatorEntry>> = { dolphin: { gameDirs: ["D:\\ROMs\\GameCube"], autoAdd: true } };
+const mockEmuGone = new Set<string>();
+const nxSaves = (id: string) => [`{nxsave-${id.toLowerCase()}}/**`, `{nxdevice-${id.toLowerCase()}}/**`];
+/** Games each emulator knows that aren't in the library: found in its game folders. */
+const mockEmuMore: Record<string, Array<{ id: string; variant?: string; name: string; file: string | null; saves: string[]; hasSaves?: boolean }>> = {
+  ryujinx: [
+    {
+      id: "0100F2C0115B6000",
+      name: L("塞尔达传说 王国之泪", "The Legend of Zelda: Tears of the Kingdom"),
+      file: "C:\\Users\\me\\Desktop\\Switch\\Games\\ROMS\\Zelda TotK [0100F2C0115B6000][v0].nsp",
+      saves: nxSaves("0100F2C0115B6000"),
+      hasSaves: true,
+    },
+    { id: "01007EF00011E000", name: L("塞尔达传说 旷野之息", "The Legend of Zelda: Breath of the Wild"), file: "C:\\Users\\me\\Desktop\\Switch\\Games\\ROMS\\Zelda BotW [01007EF00011E000][v0].nsp", saves: nxSaves("01007EF00011E000") },
+  ],
+  dolphin: [{ id: "GM4E01", variant: "gc", name: "Mario Kart: Double Dash!!", file: "D:\\ROMs\\GameCube\\Mario Kart Double Dash.rvz", saves: ["{emu}/GC/*/Card ?/01-GM4E-*.gci"] }],
+  eden: [
+    // In the library through Ryujinx already (the same saves): shown as synced through it.
+    { id: "0100770008DD8000", name: "MONSTER HUNTER GENERATIONS ULTIMATE", file: "D:\\ROMs\\Switch\\MONSTER HUNTER GENERATIONS ULTIMATE [0100770008dd8000][v0].nsp", saves: ["{nxsave-0100770008dd8000}/**"], hasSaves: true },
+    { id: "01006A800016E000", name: L("超级马力欧 奥德赛", "Super Mario Odyssey"), file: "D:\\ROMs\\Switch\\Super Mario Odyssey [01006A800016E000][v0].nsp", saves: nxSaves("01006A800016E000") },
+    { id: "0100E65002BB8000", name: L("星露谷物语", "Stardew Valley"), file: null, saves: ["{nxsave-0100e65002bb8000}/**"], hasSaves: true },
+  ],
+};
+
+function mockEmuEntries(): EmulatorEntry[] {
+  const out: EmulatorEntry[] = [];
+  for (const g of overview.games) {
+    if (!g.adapter || !mockEmuInfo[g.adapter] || !g.exe || mockEmuGone.has(g.adapter) || out.some((e) => e.id === g.adapter)) continue;
+    out.push({ id: g.adapter, adapter: g.adapter, exe: g.exe, install: g.exe.replace(/[\\/][^\\/]+$/, ""), gameDirs: [], autoAdd: false, ignored: [], addedAt: "2026-11-20T10:00:00Z", ...mockEmuChanged[g.adapter] });
+  }
+  return out;
+}
+
+/** Every game an emulator knows: its games in the library, then the others its folders have. */
+function mockEmuTitles(adapter: string, ignored: string[] = []): EmuTitle[] {
+  const switchEmu = adapter === "ryujinx" || adapter === "eden";
+  const kept = (saves: string[]) =>
+    overview.games.find((g) => g.saves.join("|").toLowerCase() === saves.join("|").toLowerCase() && (g.adapter === adapter || (switchEmu && (g.adapter === "ryujinx" || g.adapter === "eden"))));
+  const mine: EmuTitle[] = overview.games
+    .filter((g) => g.adapter === adapter && g.saves.length > 0)
+    .map((g) => ({ key: `default:${g.key.split("-").pop()!.toUpperCase()}`, id: g.key.split("-").pop()!.toUpperCase(), name: g.name, nameFrom: "emulator", file: null, args: "", hasSaves: true, game: g.key, via: null, ignored: false }));
+  const more: EmuTitle[] = (mockEmuMore[adapter] ?? []).flatMap((x) => {
+    const g = kept(x.saves);
+    if (g && g.adapter === adapter) return [];
+    return [
+      {
+        key: `${x.variant ?? "default"}:${x.id}`,
+        id: x.id,
+        name: x.name,
+        nameFrom: x.file ? "fileName" : "emulator",
+        file: x.file,
+        args: x.file ? `"${x.file}"` : "",
+        hasSaves: !!x.hasSaves,
+        game: g?.key ?? null,
+        via: g ? mockEmuInfo[g.adapter!]?.name ?? g.adapterName : null,
+        ignored: false,
+      } satisfies EmuTitle,
+    ];
+  });
+  return [...mine, ...more].map((x) => ({ ...x, ignored: ignored.includes(x.key) })).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+function mockEmuViews(): EmulatorView[] {
+  return mockEmuEntries().map((entry) => {
+    const info = mockEmuInfo[entry.adapter];
+    const games = overview.games.filter((g) => g.adapter === entry.adapter && g.exe === entry.exe);
+    return {
+      entry,
+      name: info.name,
+      platform: info.platform,
+      exeExists: true,
+      data: info.data,
+      portable: !!info.portable,
+      perGame: info.perGame,
+      games: games.map((g) => g.key),
+      whole: games.find((g) => g.saves.length === 0)?.key ?? null,
+      logo: null,
+    };
+  });
+}
+
+/** A picked folder or program: Eden (portable) by its name, PCSX2 by its name, else Ryujinx. */
+function mockEmuProbe(path: string): Probe {
+  const adapter = /eden/i.test(path) ? "eden" : /pcsx2/i.test(path) ? "pcsx2" : /dolphin/i.test(path) ? "dolphin" : "ryujinx";
+  const info = mockEmuInfo[adapter];
+  const entry = mockEmuEntries().find((e) => e.adapter === adapter);
+  const exe = entry?.exe ?? (adapter === "eden" ? "D:\\Emulators\\Eden\\eden.exe" : adapter === "pcsx2" ? "D:\\Emulators\\PCSX2\\pcsx2-qt.exe" : path);
+  return {
+    adapter,
+    name: info.name,
+    platform: info.platform,
+    exe,
+    install: exe.replace(/[\\/][^\\/]+$/, ""),
+    data: info.data,
+    portable: !!info.portable,
+    perGame: info.perGame,
+    existing: entry?.id ?? null,
+    titles: info.perGame ? mockEmuTitles(adapter, entry?.ignored) : [],
+  };
+}
+
 function mockSteamStatus(key: string): SteamCloudStatus {
   const a = steamCloudApps.find((x) => x.key === key);
   return {
@@ -1952,7 +2071,8 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     case "pick_exe":
       return delay(`${(args.start as string | null) ?? "C:\\Games"}\\Starfield\\Starfield.exe`);
     case "pick_folder":
-      return delay("D:\\Games");
+      // An emulator's folder: a portable Eden this library doesn't know yet.
+      return delay(/模拟器|emulator/i.test((args.title as string | null) ?? "") ? "D:\\Emulators\\Eden" : "D:\\Games");
     case "steam_find_roots":
       return delay(["C:\\Program Files (x86)\\Steam", "D:\\Steam"], 400);
     case "steam_set_root":
@@ -2190,6 +2310,57 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     }
     case "emulator_games":
       return delay(mockEmulatorGames(args.key as string), 400);
+    case "emulator_list":
+      return delay(mockEmuViews(), 300);
+    case "emulator_probe":
+      return delay(mockEmuProbe(args.path as string), 700);
+    case "emulator_titles": {
+      const e = mockEmuEntries().find((x) => x.id === args.id);
+      return delay(e ? mockEmuTitles(e.adapter, e.ignored) : [], 400);
+    }
+    case "emulator_add": {
+      // Kept from now on: each chosen game joins the library like a found emulator game.
+      const p = mockEmuProbe(args.exe as string);
+      mockEmuGone.delete(p.adapter);
+      const added: string[] = [];
+      for (const k of args.keys as string[]) {
+        const x = p.titles.find((t) => t.key === k);
+        const more = (mockEmuMore[p.adapter] ?? []).find((m) => `${m.variant ?? "default"}:${m.id}` === k);
+        if (!x) continue;
+        if (x.game) {
+          added.push(x.game);
+          continue;
+        }
+        const f = found(`emulator:${p.adapter}:${k}`, x.name, "emulator", {
+          exe: p.exe,
+          args: x.args,
+          adapter: p.adapter,
+          adapterName: `${p.name}（${x.id}）`,
+          saves: more?.saves ?? nxSaves(x.id),
+          saveFiles: x.hasSaves ? 3 : 0,
+          saveBytes: x.hasSaves ? 4.2e5 : 0,
+          addedKey: `${p.adapter}-${x.id.toLowerCase()}`,
+        });
+        added.push((await mockInvoke("add_found", { found: f, name: x.name })) as string);
+      }
+      const g = overview.games.find((x) => added.includes(x.key));
+      if (g) Object.assign(g, { source: { kind: "emulator", name: p.name, detail: p.platform, label: null, logo: null } });
+      return delay<Added>({ entry: p.adapter, games: added, failed: [] }, 600);
+    }
+    case "emulator_update": {
+      const id = args.id as string;
+      const patch = args.patch as EntryPatch;
+      const ch = (mockEmuChanged[id] ??= {});
+      Object.assign(ch, patch);
+      if (patch.exe) for (const g of overview.games.filter((x) => x.adapter === id)) g.exe = patch.exe;
+      return delay(mockEmuEntries().find((e) => e.id === id)!, 300);
+    }
+    case "emulator_remove": {
+      const id = args.id as string;
+      overview.games = overview.games.filter((g) => g.adapter !== id);
+      mockEmuGone.add(id);
+      return delay(undefined, 400);
+    }
     case "game_file": {
       // As if the file were a Switch game Ryujinx plays (or, for one of a listed game, that game).
       const file = args.path as string;

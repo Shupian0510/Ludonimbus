@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { busyKeys, useActivities } from "../activity";
-import { api, errorText, type GameSource, type GameView, type HandheldInfo, type Overview, type Shelf, type StatusReport } from "../api";
+import { api, type EmulatorView, errorText, type GameSource, type GameView, type HandheldInfo, type Overview, type Shelf, type StatusReport } from "../api";
 import { type Category, categorize, categoryList, KINDS } from "../category";
 import { addMatch, type CloudMatch, markOffered, offeredKeys, restoreFromCloud, useCloudMatches } from "../cloudImport";
 import { between, spread } from "../order";
@@ -10,6 +10,7 @@ import { sceneIs } from "../scene";
 import { type SourceGroup, tagText } from "../source";
 import { notBackedUp, syncRuleOf, syncRuleText } from "../syncRule";
 import { AddToSteam } from "./AddToSteam";
+import { EmulatorPanel } from "./EmulatorPanel";
 import { ArtPicker } from "./ArtPicker";
 import { CloudFoundLine, CloudImportDialog, importOutcome } from "./CloudFound";
 import { colName, CollectionsDialog, colTag } from "./Collections";
@@ -468,7 +469,18 @@ interface Section {
 }
 
 /** A group's title, size and the actions that run on all of its games. */
-function GroupHead({ entry, busy, onRun }: { entry: Section; busy: GroupAction | null; onRun: (entry: Section, mode: "sync" | "backup") => void }) {
+function GroupHead({
+  entry,
+  busy,
+  onRun,
+  onManage,
+}: {
+  entry: Section;
+  busy: GroupAction | null;
+  onRun: (entry: Section, mode: "sync" | "backup") => void;
+  /** An emulator's group: its program, folders and games (EmulatorPanel). */
+  onManage?: () => void;
+}) {
   const t = useT();
   const { group, games } = entry;
   const secs = games.reduce((n, g) => n + g.secs, 0);
@@ -493,6 +505,12 @@ function GroupHead({ entry, busy, onRun }: { entry: Section; busy: GroupAction |
         {secs > 0 && <Stat icon="clock">{duration(secs)}</Stat>}
       </span>
       <div className="lib-group-actions">
+        {onManage && (
+          <button className="btn btn-secondary btn-sm" onClick={onManage} title={t.emulators.manageTitle(group.label)}>
+            <Icon name="settings" size={15} />
+            {t.emulators.manage}
+          </button>
+        )}
         {action("sync", "sync", t.source.syncAll, t.source.syncAllTitle)}
         {action("backup", "upload", t.source.backupAll, t.source.backupAllTitle)}
       </div>
@@ -752,6 +770,22 @@ export function Library({
 }) {
   const t = useT();
   const ui = useUi();
+  // The emulators of this PC (their 「管理」 in their groups), read again with the library.
+  const [emulators, setEmulators] = useState<EmulatorView[]>([]);
+  const [managing, setManaging] = useState<EmulatorView[] | null>(null);
+  useEffect(() => {
+    let live = true;
+    api.emulatorList().then(
+      (l) => live && setEmulators(l),
+      () => live && setEmulators([]),
+    );
+    return () => void (live = false);
+  }, [overview]);
+  /** The emulators whose games are in a group (usually one). */
+  const emulatorsOf = (entry: Section) => {
+    const keys = new Set(entry.games.flatMap((c) => c.members.flatMap((m) => (m.game ? [m.game.key] : []))));
+    return emulators.filter((v) => v.games.some((k) => keys.has(k)));
+  };
   const [view, setView] = useState<"grid" | "list">(() => (sceneIs("library-list") || stored(local, "ln.view") === "list" ? "list" : "grid"));
   const [query, setQuery] = useState("");
   const [grouped, setGrouped] = useState(() => stored(local, "ln.group") === "1" || sceneIs("library-sources"));
@@ -1837,16 +1871,35 @@ export function Library({
           <Button onClick={() => setMissingSaved(true)}>{t.source.showMissing}</Button>
         </Empty>
       ) : grouped || active ? (
-        sections.map((entry) => (
-          <section key={entry.group.id} className="lib-group">
-            <GroupHead entry={entry} busy={busy} onRun={runGroup} />
-            {renderList(entry.games)}
-          </section>
-        ))
+        sections.map((entry) => {
+          const emus = entry.group.kind === "emulator" ? emulatorsOf(entry) : [];
+          return (
+            <section key={entry.group.id} className="lib-group">
+              <GroupHead entry={entry} busy={busy} onRun={runGroup} onManage={emus.length ? () => setManaging(emus) : undefined} />
+              {renderList(entry.games)}
+            </section>
+          );
+        })
       ) : (
         renderList(cards, true)
       )}
       </div>
+      {managing && (
+        <EmulatorPanel
+          views={managing}
+          onClose={() => setManaging(null)}
+          onChanged={async (keys) => {
+            const l = await api.emulatorList().catch(() => [] as EmulatorView[]);
+            setEmulators(l);
+            // The drawer shows its emulators as they are now; it closes when they are gone.
+            setManaging((cur) => {
+              const next = l.filter((v) => cur?.some((c) => c.entry.id === v.entry.id));
+              return next.length ? next : null;
+            });
+            await onChanged(keys);
+          }}
+        />
+      )}
       {selecting && (
         <BulkBar
           count={chosen.length}

@@ -73,7 +73,7 @@ export function PlatformTag({ platform, notInstalled }: { platform: string | nul
 const installOf = (file: string) => file.replace(/[\\/][^\\/]*$/, "").replace(/[\\/]Portal[\\/]Binaries[\\/]Win(32|64)$/i, "");
 
 /** One place of a platform: its program's folder, or a folder its games are read from. */
-function Place({ icon, path, title, onRemove }: { icon: string; path: string; title: string; onRemove?: () => Promise<void> }) {
+export function Place({ icon, path, title, onRemove }: { icon: string; path: string; title: string; onRemove?: () => Promise<void> }) {
   const t = useT();
   const ui = useUi();
   return (

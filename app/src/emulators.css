@@ -1,0 +1,91 @@
+/* An emulator as an entry of its own: the 「管理」 drawer of its group in the
+   library (EmulatorPanel.tsx), and its games in 「添加游戏 → 模拟器游戏」. */
+
+.emu-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+.emu-panel + .emu-panel {
+  margin-top: var(--sp-6);
+  padding-top: var(--sp-6);
+  border-top: 1px solid var(--line);
+}
+.emu-panel-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-width: 0;
+}
+.emu-panel-head .src-tile {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border-radius: 9px;
+  background: rgba(125, 143, 163, 0.12);
+  color: var(--text-2);
+}
+.emu-panel .field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.emu-auto {
+  gap: var(--sp-3);
+  cursor: pointer;
+}
+
+/* Its games: one row each, the switch that keeps it at the end. */
+.emu-titles {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-inset);
+}
+.emu-title {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 28px;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: 8px 10px 8px 12px;
+}
+.emu-title + .emu-title {
+  border-top: 1px solid var(--line-subtle);
+}
+.emu-title-name {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.emu-title-name b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.emu-title-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+/* 「添加游戏」: the games with saves, then the others. */
+.emu-sec {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: var(--sp-3) 0 var(--sp-1);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+.add-list > .pf-place {
+  margin-bottom: 2px;
+}
+.link.danger {
+  color: var(--bad-text);
+}
