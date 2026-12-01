@@ -643,16 +643,25 @@ export function GameDetail({
 function Files({ game }: { game: GameView }) {
   const ui = useUi();
   const t = useT();
-  const [data, setData] = useState<{ files: LocalFile[]; roots: Record<string, string> } | null>(null);
+  const [data, setData] = useState<{ files: LocalFile[]; roots: Record<string, string>; gameFile: string | null } | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     api.localFiles(game.key).then(setData, (e) => setError(errorText(e)));
   }, [game.key]);
   if (error) return <Alert tone="bad">{error}</Alert>;
   if (!data) return <Skeleton kind="line" count={5} />;
+  const gameFile = data.gameFile;
   return (
     <div className="panel">
       <div className="roots">
+        {gameFile && (
+          <div className="root-row">
+            <code>{t.game.gameFile}</code>
+            <button className="link" onClick={() => api.openPath(gameFile).catch((e) => ui.toast(errorText(e), "bad"))}>
+              {gameFile}
+            </button>
+          </div>
+        )}
         {Object.entries(data.roots).map(([k, v]) => (
           <div key={k} className="root-row">
             <code>{`{${k}}`}</code>

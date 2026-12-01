@@ -175,6 +175,76 @@ pub fn recently_played(st: &Settings) -> Result<Vec<RaGame>> {
     Ok(parse_recently_played(&get("API_GetUserRecentlyPlayedGames", &key, &[("u", &user), ("c", "30")])?))
 }
 
+/// `Results` of `API_GetUserCompletionProgress`: every game the user has
+/// progress in, with the console and the counts.
+pub fn parse_completion(v: &Value) -> Vec<RaGame> {
+    v["Results"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|g| {
+            let id = text(&g["GameID"]);
+            (!id.is_empty()).then(|| RaGame {
+                id,
+                title: text(&g["Title"]),
+                console: text(&g["ConsoleName"]),
+                icon: g["ImageIcon"].as_str().and_then(media),
+                last_played: g["MostRecentAwardedDate"].as_str().and_then(parse_date),
+                achieved: g["NumAwarded"].as_u64().unwrap_or(0) as u32,
+                total: g["MaxPossible"].as_u64().unwrap_or(0) as u32,
+            })
+        })
+        .collect()
+}
+
+/// Every RA game the user has played (with progress), 500 at a time.
+pub fn played(st: &Settings) -> Result<Vec<RaGame>> {
+    let (user, key) = account(st)?;
+    let mut out = Vec::new();
+    for page in 0..10 {
+        let offset = (page * 500).to_string();
+        let v = get("API_GetUserCompletionProgress", &key, &[("u", &user), ("c", "500"), ("o", &offset)])?;
+        let games = parse_completion(&v);
+        let total = v["Total"].as_u64().unwrap_or(0) as usize;
+        let done = games.is_empty();
+        out.extend(games);
+        if done || out.len() >= total {
+            break;
+        }
+    }
+    Ok(out)
+}
+
+/// The consoles RetroAchievements files a library game's platform under,
+/// for the emulators whose games link to RA: PPSSPP, Dolphin (GameCube or
+/// Wii by the save's place). Empty for the rest.
+pub fn consoles_of(g: &crate::config::GameEntry) -> Vec<&'static str> {
+    match g.adapter.as_deref() {
+        Some("ppsspp") => vec!["PlayStation Portable", "PSP"],
+        Some("dolphin") if g.saves.iter().any(|s| s.contains("/Wii/")) => vec!["Wii"],
+        Some("dolphin") => vec!["GameCube"],
+        _ => Vec::new(),
+    }
+}
+
+/// The RA game a library game most likely is: on one of its consoles, with
+/// the same name once spaces, punctuation and Roman numerals are set aside
+/// (or one name starting with the other, for subtitles one side leaves out).
+pub fn best_match<'a>(games: &'a [RaGame], name: &str, consoles: &[&str]) -> Option<&'a RaGame> {
+    let want = crate::discover::match_key(name);
+    if want.len() < 3 || consoles.is_empty() {
+        return None;
+    }
+    let on_console = |g: &&RaGame| consoles.iter().any(|c| g.console.eq_ignore_ascii_case(c));
+    let key = |g: &RaGame| crate::discover::match_key(&g.title);
+    games.iter().filter(on_console).find(|g| key(g) == want).or_else(|| {
+        games.iter().filter(on_console).find(|g| {
+            let k = key(g);
+            k.len() >= 6 && want.len() >= 6 && (k.starts_with(&want) || want.starts_with(&k))
+        })
+    })
+}
+
 /// The RA game played in the last few minutes, to suggest linking it to the
 /// game that is running.
 pub fn playing_now(st: &Settings) -> Result<Option<RaGame>> {
@@ -250,6 +320,26 @@ pub fn recent_unlocks(st: &Settings, minutes: u32) -> Result<Vec<(String, String
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn played_games_match_a_library_game_by_console_and_name() {
+        let v = json!({ "Count": 3, "Total": 3, "Results": [
+            { "GameID": 3214, "Title": "Metal Gear Solid: Peace Walker", "ConsoleName": "PlayStation Portable", "MaxPossible": 60, "NumAwarded": 12, "MostRecentAwardedDate": "2026-11-20T10:00:00+00:00" },
+            { "GameID": 1234, "Title": "Metal Gear Solid", "ConsoleName": "PlayStation", "MaxPossible": 40, "NumAwarded": 3 },
+            { "GameID": 5678, "Title": "Super Smash Bros. Melee", "ConsoleName": "GameCube", "MaxPossible": 50, "NumAwarded": 1 }
+        ]});
+        let games = parse_completion(&v);
+        assert_eq!(games.len(), 3);
+        assert_eq!((games[0].achieved, games[0].total), (12, 60));
+        let psp = ["PlayStation Portable"];
+        assert_eq!(best_match(&games, "Metal Gear Solid - Peace Walker", &psp).map(|g| g.id.as_str()), Some("3214"));
+        assert!(best_match(&games, "Super Smash Bros. Melee", &psp).is_none(), "another console");
+        assert_eq!(best_match(&games, "Super Smash Bros Melee", &["GameCube"]).map(|g| g.id.as_str()), Some("5678"));
+        assert!(best_match(&games, "Patapon 3", &psp).is_none());
+        let g =
+            crate::config::GameEntry { adapter: Some("dolphin".into()), saves: vec!["{emu}/Wii/title/0001000?/524d4745/data/**".into()], ..Default::default() };
+        assert_eq!(consoles_of(&g), vec!["Wii"]);
+    }
 
     #[test]
     fn game_progress_from_the_docs_sample() {

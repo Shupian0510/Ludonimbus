@@ -227,6 +227,13 @@ fn dolphin_ini(emu: &Path, xdg_config: Option<&Path>) -> Option<PathBuf> {
     candidates.into_iter().find(|p| p.is_file())
 }
 
+/// The folder with Dolphin's settings (and its `TimePlayed.ini`), when its
+/// `Dolphin.ini` is there ([`dolphin_ini`]).
+pub(crate) fn dolphin_config_dir(emu: &Path) -> Option<PathBuf> {
+    let xdg = spec::builtin_roots(None).get("xdgconfig").cloned();
+    dolphin_ini(emu, xdg.as_deref()).and_then(|p| p.parent().map(Path::to_path_buf))
+}
+
 /// `ISOPath0…` in Dolphin's `Dolphin.ini` ([`dolphin_ini`]).
 fn dolphin_iso_paths(emu: &Path) -> Vec<PathBuf> {
     let xdg = spec::builtin_roots(None).get("xdgconfig").cloned();
@@ -454,6 +461,10 @@ fn switch_launch_args(mut out: Vec<SavedGame>, keys: &[PathBuf], game_dirs: &[Pa
         let Some(t) = switch::title_id(&f, &keys) else { continue };
         if let Some(g) = out.iter_mut().find(|g| g.args.is_empty() && g.game.id == format!("{t:016X}")) {
             g.args = format!("\"{}\"", f.display());
+            // The yuzu family keeps no names: the game file's name is one.
+            if g.game.name.is_none() {
+                g.game.name = f.file_stem().map(|s| crate::emulibrary::clean_name(&s.to_string_lossy())).filter(|n| !n.is_empty());
+            }
             g.game.source = Some(f);
         }
     }

@@ -1721,6 +1721,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
             { logical: "data/user3.dat", size: 2_100, mtime: now / 1000 - 3600 * 24 * 120 },
           ],
           roots: { data: "C:\\Users\\me\\AppData\\LocalLow\\Team Cherry\\Hollow Knight" },
+          gameFile: null,
         });
       return delay<LocalFiles>({
         files: [
@@ -1728,6 +1729,8 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
           { logical: "install/save/account/0100000000000000706d635257464546/000/Global", size: 64, mtime: now / 1000 - 3600 },
         ],
         roots: { install: "C:\\Users\\me\\Desktop\\Switch\\fefw-recomp-0.2.7" },
+        // An emulator game also shows the game file it starts with.
+        gameFile: key.startsWith("dolphin-") || key.startsWith("ryujinx-") ? "D:\\ROMs\\Wii\\Super Mario Galaxy.rvz" : null,
       });
     case "steam_accounts":
       return delay<SteamAccounts>({

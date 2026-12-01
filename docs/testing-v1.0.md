@@ -431,6 +431,9 @@
 4. 怪物猎人 XX（Ryujinx）：没有 Ludonimbus 记的时段也显示约 3.7 小时；悬停写「Ryujinx: …」和这台电脑。
 5. 旷野之息（Cemu）：Cemu 的 10 分钟算进去；Steam 快捷方式的那一分钟不再叠加（Cemu 也算了这段）。
 5b. 星露谷（Eden，按游戏添加）：Eden 游戏列表里显示的时间算进去；悬停写「Eden: …」和这台电脑。在 Eden 里再玩几分钟，退出后总时长跟着变。
+5c. 合金装备 和平行者（PPSSPP，按游戏添加）：PPSSPP 游戏信息里的时间（这台电脑上约 7 分钟）算进去，悬停写「PPSSPP: …」。Dolphin 2503 以上的版本玩一会儿后，Dolphin 游戏的时长也算进去（`Config/TimePlayed.ini`），悬停写「Dolphin: …」。
+5d. Ryubing：「添加游戏 → 模拟器游戏」和游戏库模拟器那组的「管理」里写「Ryubing」，不是「Ryujinx」。Eden 加进来的游戏有名字（来自游戏文件名），不是「Eden（0100…）」。
+5e. 连了 RetroAchievements 的账号、在 PPSSPP 或 Dolphin 里拿过成就的游戏：游戏页「成就」页签的 RetroAchievements 一节最上面「看起来是这个游戏」，就是你在 RA 上玩的那个，点「关联」后显示成就。游戏页「设置 → 本机文件」第一行「游戏文件」是它启动的光盘镜像或 ROM，点一下在文件夹里显示。
 6. 时之笛 Longshot（Steam 快捷方式）：显示 Steam 的约 21.6 小时；不经 Steam 启动玩的一段加在上面，写「Ludonimbus 记的」。
 7. Denshattack!（Xbox 版和 Steam 版在一张卡上）：卡片一个总数（Steam 的小时数 + Xbox 版 Ludonimbus 记的时间），两个版本的游戏页一样，没有翻倍。Xbox 应用自己记的时间读不到（要微软账号登录，还没做）。
 8. 只在云端的游戏页：按来源的时长条和「?」里的说明对得上。
