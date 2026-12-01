@@ -850,7 +850,9 @@ mod steam_plugin {
         let id: u64 = id.parse().map_err(|_| ApiError::new(400, "bad id"))?;
         let ok = text(req, "ok", 8).is_some_and(|v| v == "1" || v == "true");
         let report = session(req).ok().and_then(|s| report_of(req, &s));
-        plugin::done(id, ok, text(req, "error", 500).filter(|e| !e.is_empty()), report);
+        // The appid of a shortcut it added (API 9).
+        let appid = text(req, "appid", 12).and_then(|v| v.parse::<u32>().ok());
+        plugin::done(id, ok, text(req, "error", 500).filter(|e| !e.is_empty()), report, appid);
         Ok(json!({ "ok": true }))
     }
 

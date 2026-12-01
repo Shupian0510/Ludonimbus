@@ -342,20 +342,22 @@ pub fn add_to_steam(root: &std::path::Path, account: &str, app: &std::path::Path
     if let Some(old) = steam_shortcut(root, account) {
         crate::steam::remove_shortcut(root, account, old.appid)?;
     }
+    crate::steam::add_shortcut(root, account, &own_shortcut(app, args))
+}
+
+/// The shortcut to Ludonimbus's handheld screen, started by `app` with
+/// `args` first (`flatpak run <id>`'s).
+pub fn own_shortcut(app: &std::path::Path, args: &[String]) -> crate::steam::NewShortcut {
     let exe = app.to_string_lossy().into_owned();
     let mut options: Vec<String> = args.to_vec();
     options.push(HANDHELD_ARG.into());
-    crate::steam::add_shortcut(
-        root,
-        account,
-        &crate::steam::NewShortcut {
-            name: "Ludonimbus".into(),
-            exe: exe.clone(),
-            start_dir: app.parent().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default(),
-            launch_options: options.join(" "),
-            icon: exe,
-        },
-    )
+    crate::steam::NewShortcut {
+        name: "Ludonimbus".into(),
+        exe: exe.clone(),
+        start_dir: app.parent().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default(),
+        launch_options: options.join(" "),
+        icon: exe,
+    }
 }
 
 /// Ludonimbus's own Steam shortcut, made by an older build inside an AppImage,

@@ -55,7 +55,7 @@ ludonimbus-agent ┘   （没有窗口的后台服务：Steam Deck 游戏模式�
 | GET | `/v1/games/{key}/newer` | （API 3）同一个游戏的另一个版本（例如 Steam 版和重编译版）在云端有更新的存档时返回 `{ key, name, label, snapshot }`，否则 `null` |
 | POST | `/v1/games/{key}/newer/{id}/apply` | （API 3）在后台把这份存档应用到这个游戏，立即返回 `{ started: true }`；`{id}` 不是 `newer` 给的那份时 404，游戏运行中或正在同步时 409 |
 | POST | `/v1/games/{key}/newer/{id}/dismiss` | （API 3）这份不再提示 |
-| GET | `/v1/steam/plugin/poll?session=&kind=&version=&caps=&account=&cs=` | （API 5）插件每 2 秒问一次：报上自己能做什么（`caps`：`cloud`、`launchOptions`，API 7 起还有 `artwork`、`shortcutIcon`，API 8 起还有 `collections`），取走等着它的请求。`cs`（API 8）是它同步收藏夹走到哪了（`noapi`、`nobackend`、`wait`、`more`、`ok`、`err:<原因>`），变了就写进 `steamplugin.log`。返回 `{ requests: [{ id, appid, account, kind: "read" \| "cloud" \| "launchOptions" \| "artwork" \| "clearArtwork" \| "shortcutIcon", on?, value?, asset?, path? }], watch: [appid…], resend, apiVersion }`。见下面「经插件改 Steam 的设置」和「Steam 里的封面」 |
+| GET | `/v1/steam/plugin/poll?session=&kind=&version=&caps=&account=&cs=` | （API 5）插件每 2 秒问一次：报上自己能做什么（`caps`：`cloud`、`launchOptions`，API 7 起还有 `artwork`、`shortcutIcon`，API 8 起还有 `collections`，API 9 起还有 `addShortcut`），取走等着它的请求。`cs`（API 8）是它同步收藏夹走到哪了（`noapi`、`nobackend`、`wait`、`more`、`ok`、`err:<原因>`），变了就写进 `steamplugin.log`。返回 `{ requests: [{ id, appid, account, kind: "read" \| "cloud" \| "launchOptions" \| "artwork" \| "clearArtwork" \| "shortcutIcon" \| "addShortcut", on?, value?, asset?, path?, name?, exe?, startDir?, launchOptions? }], watch: [appid…], resend, apiVersion }`。见下面「经插件改 Steam 的设置」和「Steam 里的封面」 |
 | GET | `/v1/steam/plugin/art/{id}?session=` | （API 7）插件取走的 `artwork` 请求的图片 `{ data, mime }`（base64；`image/png`、`image/jpeg`、`image/webp`）。只给取走它、还没回答的那次插件运行（`session`），否则 404；最大 6 MiB |
 | POST | `/v1/steam/plugin/done/{id}?session=&ok=1\|0&error=&<报告>` | （API 5）插件做完一个请求，带上 Steam 现在的设置（封面的请求不带） |
 | POST | `/v1/steam/apps/{appid}/report?session=&account=&<报告>` | （API 5）插件主动报告 `watch` 里的游戏在 Steam 里的设置（变了才报） |
@@ -159,6 +159,10 @@ Decky 面板不再每 5 秒问一次状态，而是等 `GET /v1/changes`：服�
 - **保留原来的**：替换前，grid 里那张图如果不是 Ludonimbus 给的，先复制到数据文件夹的 `steam-art/<账号>/<id>/`，`kept.json` 记下每种图 Ludonimbus 给过 Steam 的图片（哈希）和保留的原图（没有原图时为空，恢复时就清掉 Ludonimbus 的）；图标还记下原来的 `icon`。之后在 Steam 里又换过的，下次替换前保留的就是那一张。「恢复 Steam 原来的」只在 Steam 现在显示的还是 Ludonimbus 给的那张时出现，放回原图（同样先经插件，否则写文件）并忘掉记录；Ludonimbus 自己的图片不动。「加入 Steam」创建的快捷方式没有原图，不提供恢复。从 Steam 删除快捷方式时一起删掉记录。
 - **应用里显示哪张**：Steam 里的游戏（快捷方式或 Steam 安装的游戏）在 Steam 的自定义图片和你在 Ludonimbus 里选的之间显示较新的一张（一样新时用 Steam 的），所以关掉「同时用在 Steam 里」换的图片在应用里照样看得到，在 Steam 里换的也看得到；都没有时 Steam 安装的游戏显示 Steam 自己的图片（游戏库缓存），再没有才是自动配的（`artsync::shown`）。
 - **别的设备上选的**：你在别的设备上选的图片（或在那台设备的 Steam 里换的），这台设备同步时取回来，也用到这里的 Steam 里，路子和上面一样；「改回自动」时放回 Steam 原来的。在这里的 Steam 里换的图片也算你选的，会传到别的设备（docs/plan-v2.md 第 3.6 节「封面跟着你走」）。
+
+### Steam 开着时加快捷方式（API 9，1.0）
+
+游戏模式里关不了 Steam，桌面上关 Steam 也打断人。插件 `caps` 里有 `addShortcut`（Steam 有 `SteamClient.Apps.AddShortcut`）、Steam 正开着、插件登录的就是这个账号时（`steam::can_add_live`），「加到 Steam」（游戏的，和 Ludonimbus 自己的）不关 Steam：Ludonimbus 排一个 `addShortcut` 请求（`appid` 是 0，带 `name`、`exe`、`startDir`、`launchOptions`），插件调 `AddShortcut(name, exe, startDir, launchOptions)`，各版本 Steam 从参数里取的东西不一样，所以再分别调 `SetShortcutName`、`SetShortcutExe`、`SetShortcutStartDir`（路径带引号）和 `SetAppLaunchOptions`，回答时 `done` 带上 Steam 给的 `appid`。之后的图片照常写进 grid 文件夹，再用 `artwork` / `shortcutIcon` 请求让 Steam 马上显示（失败也没关系，文件在，Steam 下次启动会读）。插件没连上或是旧的时照旧：关掉 Steam，写 `shortcuts.vdf`。Ludonimbus 自己的快捷方式只在还没有时经插件加；已经有一个时（要替换）照旧关 Steam。
 
 ### 收藏夹（API 8，1.0）
 
