@@ -337,6 +337,10 @@ export const savelib = {
   noShortcuts: "这个 Steam 账号里没有还没添加的快捷方式",
   pickExe: "选择程序…",
   addWithout: "只恢复存档（还没装游戏）",
+  /** 恢复到本机装着的 Steam 版：Ludonimbus 怎么管它（备份 / 同步，steamUse）。 */
+  steamHow: "怎么管理",
+  restoreSteamBackup: "加入并备份",
+  restoreSteamSync: "加入并同步…",
   added: (name: string) => `已把「${name}」的存档恢复到本机`,
   addedOnly: (name: string) => `「${name}」已加入本机，存档还没有恢复：在游戏页点「同步」`,
   restoreFrom: "哪个平台的存档",

@@ -1,23 +1,26 @@
 // Saves the cloud has and this PC doesn't (a grey card in the game library;
 // docs/plan-phase5.md §5, V2). The page opens on 「从云端恢复」: which
 // platform's saves, into which game on this PC, one button. A game that was
-// just installed and never started is found too. Below it: the game's
-// versions and playtime from the cloud, installing the game itself from a
-// backup, and the saves themselves.
+// just installed and never started is found too, and so is the version Steam
+// installed here: it joins the library as Steam's own game, backed up or
+// synced as the user picks (its saves stay the ones here). Below it: the
+// game's versions and playtime from the cloud, installing the game itself
+// from a backup, and the saves themselves.
 import { useEffect, useMemo, useState } from "react";
-import { api, CloudGameInfo, CloudOnlyView, errorText, type Found, Overview, ShortcutView } from "../api";
-import { addMatch, quickScan, restoreFromCloud } from "../cloudImport";
+import { api, CloudGameInfo, CloudOnlyView, errorText, type Found, type OtherInstall, Overview, ShortcutView, type SteamCloudApp } from "../api";
+import { addMatch, forgetScan, quickScan, restoreFromCloud } from "../cloudImport";
 import { bytes, duration, playtimeSources, playtimeTip } from "../format";
 import { msg, useT } from "../i18n";
 import { AccountPicker, useAccounts } from "./AddGame";
 import { matchOf } from "./Onboarding";
 import { familyOf, variantLabel, VersionBar } from "./SaveLibrary";
 import { Saves } from "./Saves";
+import { TakeOverDialog } from "./SteamCloud";
 import { Bars, DeviceChip, Stat, When } from "./kit";
 import { Button, Hint, Icon, Modal, Spinner, useUi } from "./ui";
 
-/** Where the saves go on this PC: the game found here, a program the user picks, or nowhere yet. */
-type Target = "found" | "picked" | "none";
+/** Where the saves go on this PC: the game found here, the version Steam installed here, a program the user picks, or nowhere yet. */
+type Target = "found" | "steam" | "picked" | "none";
 
 export function CloudGameDetail({
   game,
@@ -59,10 +62,35 @@ export function CloudGameDetail({
     return () => void (live = false);
   }, []);
   const match = useMemo(() => (found ? matchOf(game, found.filter((f) => !f.addedKey && !f.notInstalled)) : undefined), [found, game]);
+  // The version Steam installed here (Steam's games aren't the quick scan's):
+  // an install outside the library that is this game, and how Steam Cloud
+  // stands with it.
+  const [steamInstall, setSteamInstall] = useState<OtherInstall | null>(null);
+  const [steamApp, setSteamApp] = useState<SteamCloudApp | null>(null);
+  useEffect(() => {
+    let live = true;
+    api.otherInstalls(game.key).then(
+      (l) => {
+        const i = l.find((x) => x.same && x.store === "steam") ?? null;
+        if (!live) return;
+        setSteamInstall(i);
+        const appid = i ? Number(i.id.slice("steam:".length)) : NaN;
+        if (Number.isInteger(appid)) api.steamCloudApps().then((apps) => live && setSteamApp(apps.find((a) => a.appid === appid) ?? null), () => undefined);
+      },
+      () => undefined,
+    );
+    return () => void (live = false);
+  }, [game.key]);
+  // Steam Cloud keeps it (backing up is a choice), unless Steam says it has none.
+  const cloudUsed = steamApp?.cloudUsed ?? true;
+  const [steamMode, setSteamMode] = useState<"backup" | "sync" | null>(null);
+  const mode = steamMode ?? (cloudUsed ? "backup" : "sync");
+  const [taking, setTaking] = useState<{ key: string; name: string } | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
   const [target, setTarget] = useState<Target | null>(null);
-  // Until the user chooses: the game found here, else the saves alone.
-  const chosen: Target = target ?? (match ? "found" : "none");
+  // Until the user chooses: the version on the platform the saves were made
+  // on (Steam's), the game found here, else the saves alone.
+  const chosen: Target = target ?? (steamInstall && (game.installedBy === "steam" || !match) ? "steam" : match ? "found" : "none");
 
   // The platforms the cloud has saves of, and the versions already on this PC (cross-platform goes through their page).
   const family = useMemo(() => familyOf(overview, game.key), [overview, game.key]);
@@ -86,6 +114,29 @@ export function CloudGameDetail({
   };
 
   const restoreChosen = () => restore(() => addMatch(game, chosen === "found" && match ? match : null, chosen === "picked" ? picked : null));
+
+  /**
+   * Into the version Steam installed: it joins the library as Steam's own
+   * game, and its saves stay the ones here. 备份: Steam Cloud keeps syncing,
+   * Ludonimbus keeps versions; 同步: Ludonimbus syncs instead of Steam Cloud
+   * (the take-over dialog turns the game's Steam Cloud off).
+   */
+  const restoreSteam = async () => {
+    const appid = steamInstall ? Number(steamInstall.id.slice("steam:".length)) : NaN;
+    if (!Number.isInteger(appid)) return;
+    const m = msg().steamUse;
+    try {
+      const [d] = await api.steamCloudAdd([appid]);
+      if (!d?.key || d.error) throw new Error(d?.error ?? "");
+      forgetScan();
+      if (mode === "sync" && cloudUsed) return setTaking({ key: d.key, name: game.name });
+      if (mode === "sync") await api.updateGame(d.key, { autoSync: true });
+      ui.toast(mode === "sync" ? m.syncOn(game.name) : m.backupOn(game.name), "ok");
+      await onAdded(d.key);
+    } catch (e) {
+      ui.toast(errorText(e).replace(/^[A-Z_]+:\s*/, ""), "bad");
+    }
+  };
 
   const pickExe = async () => {
     try {
@@ -112,16 +163,23 @@ export function CloudGameDetail({
   const playtime = info?.playtime ?? game.playtime;
   const played = playtime.devices.filter((d) => d.secs > 0);
   const sources = playtimeSources(playtime);
-  const option = (id: Target, title: string, detail: string | null, tag?: string) => (
+  const option = (id: Target, title: string, detail: string | null, tag?: string, mark?: { logo: string | null; label: string }) => (
     <button type="button" role="radio" aria-checked={chosen === id} className={`restore-option${chosen === id ? " on" : ""}`} onClick={() => setTarget(id)}>
       <span className="restore-radio" aria-hidden />
       <span className="restore-option-text">
         <b>{title}</b>
         {detail && <code className="path small">{detail}</code>}
+        {mark && (
+          <span className="restore-mark">
+            {mark.logo && <img className="src-logo" src={mark.logo} alt="" width={14} height={14} />}
+            {mark.label}
+          </span>
+        )}
       </span>
       {tag && <span className="restore-tag">{tag}</span>}
     </button>
   );
+  const u = t.steamUse;
   return (
     <div className="detail">
       <div className={`hero${hero ? "" : game.art.cover ? " hero-plain" : " hero-none"}`} style={!hero && game.art.cover ? { backgroundImage: `url(${game.art.cover})` } : undefined}>
@@ -171,10 +229,27 @@ export function CloudGameDetail({
                 {found === null && <Spinner />}
               </span>
               <div className="restore-options" role="radiogroup" aria-label={s.restoreTo}>
+                {steamInstall && option("steam", steamInstall.name, null, t.onboarding.games.here, { logo: steamInstall.logo, label: steamInstall.storeName })}
                 {match && option("found", match.name, match.exe ?? match.install, t.onboarding.games.here)}
                 {picked && option("picked", picked.split(/[\\/]/).pop() ?? picked, picked)}
                 {option("none", s.addWithout, null)}
               </div>
+              {chosen === "steam" && (
+                <div className="restore-steam">
+                  <span className="muted small">{s.steamHow}</span>
+                  <div className="seg seg-text steam-use" role="radiogroup" aria-label={s.steamHow}>
+                    {cloudUsed && (
+                      <button type="button" role="radio" aria-checked={mode === "backup"} className={mode === "backup" ? "on" : ""} title={u.backupTitle} onClick={() => setSteamMode("backup")}>
+                        {u.backup}
+                      </button>
+                    )}
+                    <button type="button" role="radio" aria-checked={mode === "sync"} className={mode === "sync" ? "on" : ""} title={cloudUsed ? u.syncTitle : u.syncNoCloudTitle} onClick={() => setSteamMode("sync")}>
+                      {u.sync}
+                    </button>
+                  </div>
+                  <Hint text={u.hint} />
+                </div>
+              )}
               <div className="restore-more">
                 <Button small icon="folder" onClick={pickExe}>
                   {s.pickExe}
@@ -194,11 +269,17 @@ export function CloudGameDetail({
           <div className="restore-foot">
             <span className="caption">
               <Icon name="shield" size={14} />
-              {game.source.kind === "xbox" ? s.restoreXbox : s.restoreSafe}
+              {chosen === "steam" ? (mode === "sync" ? (cloudUsed ? u.syncTitle : u.syncNoCloudTitle) : u.backupTitle) : game.source.kind === "xbox" ? s.restoreXbox : s.restoreSafe}
             </span>
-            <Button kind="primary" icon="download" onClick={restoreChosen} busyText={t.hub.activity.restoring}>
-              {t.saves.makeCurrent}
-            </Button>
+            {chosen === "steam" ? (
+              <Button kind="primary" icon={mode === "sync" ? "sync" : "cloud"} onClick={restoreSteam}>
+                {mode === "sync" ? s.restoreSteamSync : s.restoreSteamBackup}
+              </Button>
+            ) : (
+              <Button kind="primary" icon="download" onClick={restoreChosen} busyText={t.hub.activity.restoring}>
+                {t.saves.makeCurrent}
+              </Button>
+            )}
           </div>
         </section>
 
@@ -244,6 +325,20 @@ export function CloudGameDetail({
         <Saves game={game} overview={overview} disabled cloudOnly onChanged={async () => undefined} onApplied={async (k) => onOpen(k)} />
       </div>
 
+      {taking && (
+        // Added already (backed up): its page opens whether Steam Cloud was turned off or not.
+        <TakeOverDialog
+          game={taking}
+          onClose={() => {
+            setTaking(null);
+            void onAdded(taking.key);
+          }}
+          onDone={async () => {
+            setTaking(null);
+            await onAdded(taking.key);
+          }}
+        />
+      )}
       {shortcuts && (
         <PickShortcut
           onClose={() => setShortcuts(false)}
