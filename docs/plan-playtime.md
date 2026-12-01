@@ -10,7 +10,7 @@
 > | Ryujinx（Ryubing）、Cemu、yuzu 系（Eden 等）、PPSSPP（1.17 起）、Dolphin（2503 起） | 能：模拟器自己的数据文件 | — | ✅ |
 > | Xbox / Game Pass（电脑） | **不能**（这台电脑上找过，没有） | Xbox Live 的 `MinutesPlayed`，要用微软账号登录，你要先注册一个应用 | ✅ 1.0：「设置 → 账号」登录后读（`xboxlive.rs`），按包名对上 Xbox 应用版 |
 > | GOG Galaxy | 能：`galaxy-2.0.db`（SQLite） | 也能（网页登录） | ❌ 这台电脑没有，要加 SQLite |
-> | Epic | 不能 | 只有借用 Epic 启动器身份的接口 | ❌ 不建议 |
+> | Epic | 不能 | 只有借用 Epic 启动器身份的接口 | ✅ 1.0：你决定照 Heroic / Legendary / Playnite 的做法登录（2026-11-30），`epicaccount.rs` |
 > | EA app、育碧、战网、Amazon | 不能 | 没找到可用的 | ❌ |
 > | RPCS3、PCSX2、DuckStation、RetroArch | 能：各自的文件（格式见第 2 节） | — | ❌ 这台电脑没有，没法对着真文件验证 |
 >
@@ -58,7 +58,7 @@
 | 非 Steam 快捷方式 | 同上，键是 app id 的有符号 32 位写法（`4079546474` → `-215420822`） | 不用 | 不确定：快捷方式 id 由程序路径和名字算出，换台电脑一般就不同；同一个 id 在两台电脑上算账号的（宁少不多） | 同上 | ✅ |
 | Xbox / Game Pass（电脑） | 本地没有：找过 Xbox 应用的包数据（`Microsoft.GamingApp`、`XboxGamingOverlay`、`XboxIdentityProvider`）和 `%LOCALAPPDATA%\Microsoft\XboxLive`，没有任何时长。只有游戏目录 `Content\MicrosoftGame.config` 里的 `<TitleId>`（Denshattack! `6e9eb5d6`，Doom Eternal `7803BEF0`） | 微软账号 → Xbox Live 令牌 → `userstats.xboxlive.com/batch` 的 `MinutesPlayed` | 账号（主机、电脑、云游戏都算） | 服务器上的值 | ❌ 第 4 节 |
 | GOG Galaxy | `C:\ProgramData\GOG.com\Galaxy\storage\galaxy-2.0.db`，表 `GameTimes`：`releaseKey`（`gog_<id>`）、`minutesInGame`（分钟）。Galaxy 也替别的平台记（`steam_…`、`xboxone_…`），**只能读 `gog_` 的**，否则和 Steam 的重复 | 不用（网页接口 `gog.com/u/<用户>/games/stats` 要登录） | 账号（Galaxy 和服务器同步） | Galaxy 运行时 | ❌ 这台电脑没有；要加 SQLite 依赖 |
-| Epic | 本地没有时长 | `library-service…/library/api/public/playtime/account/<id>/all`（`totalTime` 秒，按 `artifactId`），但要用 Epic 启动器自己的客户端身份登录 | 账号 | — | ❌ 不建议：冒用别人的客户端 |
+| Epic | 本地没有时长 | `library-service…/library/api/public/playtime/account/<id>/all`（`totalTime` 秒，按 `artifactId`），但要用 Epic 启动器自己的客户端身份登录 | 账号 | — | ✅ 1.0：「设置 → 账号」登录后读（启动器的公开客户端，和 Heroic、Legendary、Playnite 一样） |
 | EA app | 没找到本地或公开接口（Playnite 已经不维护 EA 插件） | — | — | — | ❌ |
 | 育碧、战网、Amazon | 没找到（Playnite 的这几个插件都不导入时长） | — | — | — | ❌ |
 | Ryujinx | `<数据文件夹>/games/<标题 ID>/gui/metadata.json`：`timespan_played`（`[天.]时:分:秒[.小数]`）、`last_played_utc`；更早的版本是 `time_played`（秒） | 不用 | 设备 | 游戏停止时写 | ✅ 这台电脑：怪物猎人 XX `03:44:38` |

@@ -80,6 +80,7 @@ fn roots(v: &mut impl TypeVisitor) {
     // Accounts
     v.visit::<commands::accounts::XboxStatus>();
     v.visit::<ludonimbus_core::xboxlive::DeviceCode>();
+    v.visit::<commands::accounts::EpicStatus>();
     // Screenshots
     v.visit::<commands::screenshots::GalleryView>();
     v.visit::<screenshots::Report>();

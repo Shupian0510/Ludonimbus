@@ -6,7 +6,7 @@ Ludonimbus records how long each PC plays each game, and the cloud adds it up ov
 
 - **Started from Steam** (with [Steam auto-sync](../steam/auto-sync.md) on): from game start to exit. Syncing saves before launch and after exit doesn't count.
 - **Started directly, without Steam**: recorded too while Ludonimbus is in the tray, from when it sees the game running until it exits.
-- **What platforms and emulators count themselves**: the time Steam, Ryujinx (Ryubing), Cemu, the yuzu-family emulators such as Eden, PPSSPP (1.17 and later) and Dolphin (2503 and later) counted (also before Ludonimbus) is included, and every hour counts once. Signed in to Xbox in Settings → Accounts, Xbox app games add the time Xbox counted too (consoles included).
+- **What platforms and emulators count themselves**: the time Steam, Ryujinx (Ryubing), Cemu, the yuzu-family emulators such as Eden, PPSSPP (1.17 and later) and Dolphin (2503 and later) counted (also before Ludonimbus) is included, and every hour counts once. Signed in to Xbox in Settings → Accounts, Xbox app games add the time Xbox counted too (consoles included); signed in to Epic Games, games the Epic Games Launcher installed add the time Epic counted.
 - Starts shorter than 10 seconds (a failed launch, say) don't count.
 
 ## Where you see it

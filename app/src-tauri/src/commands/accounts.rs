@@ -1,11 +1,12 @@
 //! Settings → Accounts: the game platforms Ludonimbus signs in to for play
-//! time and achievements. The Xbox network for now ([`xboxlive`]): a device
-//! code the user enters on Microsoft's page, then the account's titles, play
-//! time and achievements.
+//! time and achievements: the Xbox network ([`xboxlive`]: a device code the
+//! user enters on Microsoft's page, then the account's titles, play time and
+//! achievements) and Epic Games ([`epicaccount`]: Epic's own login page in a
+//! private window, then the account's play time).
 
 use super::{blocking, CmdResult};
 use ludonimbus_core::achievements as ach;
-use ludonimbus_core::{config, logger, xboxlive};
+use ludonimbus_core::{config, epicaccount, logger, xboxlive};
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -111,4 +112,81 @@ pub fn after_refresh(r: anyhow::Result<xboxlive::Cache>) {
         }
         Err(e) => logger::log("xbox", format!("reading the Xbox account failed: {e:#}")),
     }
+}
+
+// ---------------------------------------------------------------- Epic Games
+
+/// The Epic account as Settings shows it.
+#[derive(Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct EpicStatus {
+    account: Option<epicaccount::Account>,
+    /// When the play time was read last.
+    fetched_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// Games Epic counted play time for.
+    games: usize,
+    /// Of the library's games the Epic Games Launcher installed, the ones
+    /// with Epic's play time.
+    in_library: usize,
+}
+
+fn epic_status_now() -> EpicStatus {
+    let c = epicaccount::cache();
+    let in_library = if c.account.is_some() {
+        let installed = ludonimbus_core::discover::epic_installed();
+        config::load()
+            .map(|cfg| cfg.games.iter().filter(|g| epicaccount::app_name_in(g, &installed).is_some_and(|a| c.playtime.contains_key(&a))).count())
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    EpicStatus { account: c.account, fetched_at: c.fetched_at, games: c.playtime.len(), in_library }
+}
+
+#[tauri::command]
+pub async fn epic_status() -> CmdResult<EpicStatus> {
+    blocking(|| Ok(epic_status_now())).await
+}
+
+static EPIC_CANCEL: AtomicBool = AtomicBool::new(false);
+
+/// Sign in on Epic's own page in a private window (`epic_login`), keep the
+/// sign-in and read the play time once.
+#[tauri::command]
+pub async fn epic_sign_in(app: tauri::AppHandle) -> CmdResult<EpicStatus> {
+    EPIC_CANCEL.store(false, Ordering::SeqCst);
+    let code = crate::epic_login::sign_in(&app, &EPIC_CANCEL).await.map_err(|e| format!("{e:#}"))?;
+    blocking(move || {
+        epicaccount::sign_in_with_code(&code)?;
+        if let Err(e) = epicaccount::refresh() {
+            logger::log("epic", format!("reading the play time failed: {e:#}"));
+        }
+        Ok(epic_status_now())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn epic_sign_in_cancel() -> CmdResult<()> {
+    EPIC_CANCEL.store(true, Ordering::SeqCst);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn epic_sign_out() -> CmdResult<EpicStatus> {
+    blocking(|| {
+        epicaccount::sign_out()?;
+        Ok(epic_status_now())
+    })
+    .await
+}
+
+/// Read the account's play time again now.
+#[tauri::command]
+pub async fn epic_refresh() -> CmdResult<EpicStatus> {
+    blocking(|| {
+        epicaccount::refresh()?;
+        Ok(epic_status_now())
+    })
+    .await
 }
