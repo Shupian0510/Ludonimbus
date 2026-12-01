@@ -129,6 +129,24 @@ fn main() {
             if let Err(e) = ludonimbus_core::paths::install_runner() {
                 ludonimbus_core::logger::log("app", format!("could not install the launch wrapper: {e}"));
             }
+            // Linux: Ludonimbus's own Steam shortcut, made inside an AppImage by
+            // an older build, points into its temporary mount: put it right
+            // while Steam is closed.
+            #[cfg(target_os = "linux")]
+            std::thread::spawn(|| {
+                let Ok(cfg) = config::load() else { return };
+                if ludonimbus_core::steam::is_running() {
+                    return;
+                }
+                let Some(root) = ludonimbus_core::steam::root(&cfg) else { return };
+                for a in ludonimbus_core::steam::accounts(&root) {
+                    match ludonimbus_core::handheld::fix_own_shortcut(&root, &a.id) {
+                        Ok(true) => ludonimbus_core::logger::log("app", format!("Steam account {}: Ludonimbus's shortcut points at the AppImage again", a.id)),
+                        Ok(false) => {}
+                        Err(e) => ludonimbus_core::logger::log("app", format!("could not put Ludonimbus's Steam shortcut right: {e:#}")),
+                    }
+                }
+            });
             let menu = tray_menu(app.handle())?;
             let mut tray = TrayIconBuilder::with_id("main")
                 .tooltip("Ludonimbus")

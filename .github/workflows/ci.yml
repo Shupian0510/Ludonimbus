@@ -271,6 +271,20 @@ jobs:
       save-cache: ${{ github.event_name == 'push' }}
     secrets: inherit
 
+  # The same for ARM devices (DroidDeck, ARM laptops): the AppImage and the
+  # tarball for aarch64.
+  linux-build-arm:
+    needs: [changes, ok]
+    if: needs.changes.outputs.code == 'true' && (github.event_name == 'push' || inputs.build)
+    uses: ./.github/workflows/linux-package.yml
+    with:
+      version-suffix: dev.${{ github.run_number }}
+      artifact: Ludonimbus-dev.${{ github.run_number }}-linux-arm
+      retention-days: 30
+      save-cache: ${{ github.event_name == 'push' }}
+      arch: aarch64
+    secrets: inherit
+
   # The Flatpak of the desktop app (packaging/flatpak), made from the Linux
   # build's .deb and background service: a workflow artifact, not on
   # Flathub. What works inside its sandbox: docs/development.md, "Flatpak".

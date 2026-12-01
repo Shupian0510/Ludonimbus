@@ -236,11 +236,12 @@ pub async fn set_handheld_mode(mode: HandheldMode) -> CmdResult<()> {
 #[tauri::command]
 pub async fn steam_add_ludonimbus(account: String, close_steam: bool) -> CmdResult<u32> {
     blocking(move || {
-        let app = std::env::current_exe()?;
+        // The AppImage file or `flatpak run`, not the program's temporary place.
+        let (app, args) = ludonimbus_core::paths::self_command()?;
         with_steam_closed(close_steam, || {
             let cfg = config::load()?;
             let root = steam::root(&cfg).ok_or_else(|| anyhow!(ludonimbus_core::tr!("没有找到 Steam", "Steam not found")))?;
-            handheld::add_to_steam(&root, &account, &app)
+            handheld::add_to_steam(&root, &account, &app, &args)
         })
     })
     .await

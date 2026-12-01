@@ -177,7 +177,9 @@ impl Default for DeviceConfig {
 
 impl DeviceConfig {
     pub fn generate() -> Self {
-        let name = host_name().unwrap_or_else(|| crate::tr!("我的电脑", "My PC"));
+        // A known handheld goes by its model (a Steam Deck's host name is
+        // "steamdeck" on every one), else the computer's name.
+        let name = crate::handheld::device().or_else(host_name).unwrap_or_else(|| crate::tr!("我的电脑", "My PC"));
         DeviceConfig { id: format!("d-{}", ulid::Ulid::new().to_string().to_lowercase()), name }
     }
 }

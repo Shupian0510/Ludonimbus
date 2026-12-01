@@ -172,6 +172,7 @@ pub fn quick(cfg: &AppConfig) -> Vec<Found> {
         .filter_map(|f| f.exe.as_deref().map(PathBuf::from))
         .chain(cfg.games.iter().filter_map(|g| g.exe.clone()))
         .chain(drive_programs(&paths::extra_drives()))
+        .chain(linux_programs())
         .collect();
     push_new_emulator_games(&mut out, emulator_games(&programs, true));
     attach_ludusavi_titles(&mut out);
@@ -292,6 +293,7 @@ fn known_programs(cfg: &AppConfig) -> Vec<PathBuf> {
         .filter_map(|f| f.exe.as_deref().map(PathBuf::from))
         .chain(cfg.games.iter().filter_map(|g| g.exe.clone()))
         .chain(drive_programs(&paths::extra_drives()))
+        .chain(linux_programs())
         .collect()
 }
 
@@ -1266,6 +1268,34 @@ pub fn drive_programs(drives: &[PathBuf]) -> Vec<PathBuf> {
     out
 }
 
+/// Emulator programs where Linux keeps them, besides other drives: the home
+/// folder's `Applications` and `Emulation/tools` (EmuDeck's AppImages), the
+/// launchers Flatpak exports for its apps (named by app id, which the rules
+/// match), and the folders on `PATH` (a distribution's packages).
+pub fn linux_programs() -> Vec<PathBuf> {
+    if !cfg!(target_os = "linux") {
+        return Vec::new();
+    }
+    let mut out = dirs::home_dir().map(|h| drive_programs(&[h])).unwrap_or_default();
+    let mut flat: Vec<PathBuf> = vec![PathBuf::from("/var/lib/flatpak/exports/bin")];
+    if let Some(d) = dirs::data_local_dir() {
+        flat.push(d.join("flatpak").join("exports").join("bin"));
+    }
+    if let Some(path) = std::env::var_os("PATH") {
+        flat.extend(std::env::split_paths(&path));
+    }
+    let mut seen: HashSet<PathBuf> = out.iter().cloned().collect();
+    for dir in flat {
+        for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_file() && adapters::detect_with(&p, "").is_some_and(|d| d.adapter.is_emulator()) && seen.insert(p.clone()) {
+                out.push(p);
+            }
+        }
+    }
+    out
+}
+
 /// A game installed by a store, registered with Windows, or a subfolder of a
 /// games folder.
 #[derive(Debug, Clone)]
@@ -1690,7 +1720,7 @@ mod tests {
             std::fs::create_dir_all(f.parent().unwrap()).unwrap();
             std::fs::write(f, b"x").unwrap();
         }
-        crate::handheld::add_to_steam(&root, "42", &app).unwrap();
+        crate::handheld::add_to_steam(&root, "42", &app, &[]).unwrap();
         let shortcut = |exe: &Path, name: &str| steam::NewShortcut {
             name: name.into(),
             exe: exe.to_string_lossy().into_owned(),
