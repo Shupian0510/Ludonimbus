@@ -818,7 +818,7 @@ if (!mockScene) {
     family: botw,
   });
   overview.cloudOnly.push(
-    cloudGame("nx-01007ef00011e000", name, botw, { kind: "console", name: "Switch", detail: null, label: null, logo: null }, { saves: ["{nxsave-01007ef00011e000}/**", "{nxdevice-01007ef00011e000}/**"], link: `link:${botw}` }),
+    cloudGame("nx-01007ef00011e000", name, botw, { kind: "console", name: "Switch", detail: null, label: null, logo: "/app-icon-small.svg" }, { saves: ["{nxsave-01007ef00011e000}/**", "{nxdevice-01007ef00011e000}/**"], link: `link:${botw}` }),
   );
 }
 
@@ -1572,6 +1572,8 @@ const mockNx = {
         refused: number;
         exported: number;
       } | null,
+      // `?scene=library-switch-inbox`: two backups wait in its inbox.
+      waiting: nxScene || mockScene === "library-switch-inbox" ? 2 : 0,
     },
   ],
   pairingCode: null as string | null,
@@ -2075,7 +2077,17 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
         mockNx.devices.forEach((d) => {
           if (d.id === args.id) Object.assign(d, { direct: args.on as boolean, google: args.on as boolean });
         });
-      if (cmd === "nx_run_inbox") mockNx.devices.forEach((d) => d.direct && (d.inbox = { at: new Date().toISOString(), taken: 1, refused: 0, exported: 2 }));
+      if (cmd === "nx_run_inbox") {
+        const waiting = mockNx.devices.reduce((n, d) => n + d.waiting, 0);
+        const say = (detail: object) => window.dispatchEvent(new CustomEvent(mockEventName("nx-inbox"), { detail }));
+        say({ device: "Switch", waiting, taking: true, taken: 0, refused: 0, error: null });
+        await delay(undefined, 1200);
+        mockNx.devices.forEach((d) => {
+          if (d.direct || d.waiting) d.inbox = { at: new Date().toISOString(), taken: d.waiting, refused: 0, exported: 2 };
+          d.waiting = 0;
+        });
+        say({ device: "Switch", waiting: 0, taking: false, taken: waiting, refused: 0, error: null });
+      }
       if (cmd === "nx_start_pairing") mockNx.pairingCode = "482915";
       if (cmd === "nx_cancel_pairing") mockNx.pairingCode = null;
       if (cmd === "nx_remove_device") mockNx.devices = [];
@@ -2161,6 +2173,8 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     case "quit_handheld":
     case "handheld_zoom":
       return delay(undefined);
+    case "nx_inbox_news":
+      return delay(mockScene === "library-switch-inbox" ? { device: "Switch", waiting: 2, taking: false, taken: 0, refused: 0, error: null } : null);
     case "dismiss_newer":
       newerDismissed.add(String(args.id));
       return delay(undefined);

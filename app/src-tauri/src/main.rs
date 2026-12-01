@@ -221,7 +221,7 @@ fn main() {
             // Artwork for games added without it (autoart.rs).
             autoart::init(app.handle().clone());
             // The Switch client's LAN connection, when turned on.
-            nx::spawn();
+            nx::spawn(app.handle().clone());
             achievements::spawn(app.handle().clone());
             // What Steam and the emulators counted for the games (also time
             // played before Ludonimbus, and on the account's other PCs): read
@@ -513,6 +513,7 @@ fn main() {
             nx::nx_set_user,
             nx::nx_set_direct,
             nx::nx_run_inbox,
+            nx::nx_inbox_news,
             achievements::achievements_view,
             achievements::achievements_candidates,
             achievements::achievements_link,

@@ -364,6 +364,8 @@ export const api = {
   /** A Switch that reaches the cloud itself while this PC is away (protocol 4, core consoles.rs). */
   nxSetDirect: (id: string, on: boolean) => invoke<NxStatus>("nx_set_direct", { id, on }),
   nxRunInbox: () => invoke<NxStatus>("nx_run_inbox"),
+  /** What the window was last told about the Switches' inboxes (`nx-inbox`), for a window opened since. */
+  nxInboxNews: () => invoke<import("./bindings").NxInboxNews | null>("nx_inbox_news"),
   addFromCloud: (key: string, account: string | null, appid: number | null, exe: string | null) =>
     invoke<string>("add_from_cloud", { key, account, appid, exe }),
   updateGame: (key: string, patch: GamePatch) => invoke<void>("update_game", { key, patch }),

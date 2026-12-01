@@ -4,12 +4,37 @@
 use crate::commands::{blocking, CmdResult};
 use ludonimbus_core::{config, consoles, logger, nxlan};
 use serde::Serialize;
+use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::Duration;
+use tauri::{AppHandle, Emitter};
 use ts_rs::TS;
 
 static SERVER: Mutex<Option<nxlan::Server>> = Mutex::new(None);
 static LAST_ERROR: Mutex<Option<String>> = Mutex::new(None);
+/// Backups waiting in each Switch's inbox (by its id), as last looked.
+static WAITING: Mutex<Option<HashMap<String, usize>>> = Mutex::new(None);
+/// What the window was last told about the inboxes.
+static NEWS: Mutex<Option<NxInboxNews>> = Mutex::new(None);
+
+/// The Switches' inboxes for the window (the `nx-inbox` event): backups
+/// waiting to be taken in (the library's notice while there are), being
+/// taken in, and what came of it (a toast).
+#[derive(Serialize, TS, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct NxInboxNews {
+    /// The Switch's name, when one Switch has them all.
+    device: Option<String>,
+    /// Backups still waiting.
+    waiting: usize,
+    /// They are being taken in now.
+    taking: bool,
+    /// Taken in, and refused (said on the Switch), by the run that just ended.
+    taken: usize,
+    refused: usize,
+    /// Why the run failed.
+    error: Option<String>,
+}
 
 fn try_start() -> bool {
     let mut slot = SERVER.lock().unwrap();
@@ -34,8 +59,8 @@ fn try_start() -> bool {
 /// held a few seconds by the background service handing over), and every
 /// few minutes take in the inbox of the Switches that reach the cloud
 /// themselves (protocol 4, `core::consoles`).
-pub fn spawn() {
-    std::thread::spawn(|| {
+pub fn spawn(app: AppHandle) {
+    std::thread::spawn(move || {
         let mut ticks = 0u32;
         loop {
             let cfg = config::load().unwrap_or_default();
@@ -46,7 +71,7 @@ pub fn spawn() {
             }
             // Every 5 minutes, and right after the app starts.
             if ticks % 30 == 1 && nxlan::devices().iter().any(|d| d.direct) {
-                run_inbox(&cfg);
+                run_inbox(&app, &cfg);
             }
             ticks = ticks.wrapping_add(1);
             std::thread::sleep(Duration::from_secs(10));
@@ -54,14 +79,62 @@ pub fn spawn() {
     });
 }
 
-fn run_inbox(cfg: &config::AppConfig) {
-    match consoles::run(cfg) {
+fn run_inbox(app: &AppHandle, cfg: &config::AppConfig) {
+    match take_in(app, cfg, false) {
         Ok(r) if r.taken + r.refused + r.exported > 0 => {
             logger::log("nx", format!("inboxes: {} taken, {} refused, {} exported", r.taken, r.refused, r.exported))
         }
         Ok(_) => {}
         Err(e) => logger::log("nx", format!("inboxes: {e:#}")),
     }
+}
+
+fn tell(app: &AppHandle, news: NxInboxNews) {
+    *NEWS.lock().unwrap_or_else(|e| e.into_inner()) = Some(news.clone());
+    let _ = app.emit("nx-inbox", news);
+}
+
+/// Take the inboxes in, and tell the window: the backups waiting first
+/// (being taken in), then what came of them. Said when something was
+/// waiting or came of it, or when the user asked (`asked`).
+fn take_in(app: &AppHandle, cfg: &config::AppConfig, asked: bool) -> anyhow::Result<consoles::Report> {
+    let before = consoles::waiting(cfg).unwrap_or_default();
+    let count: usize = before.iter().map(|w| w.2).sum();
+    let mut with: Vec<&(String, String, usize)> = before.iter().filter(|w| w.2 > 0).collect();
+    let device = if with.len() == 1 { with.pop().map(|w| w.1.clone()) } else { None };
+    let news = |waiting, taking, taken, refused, error| NxInboxNews { device: device.clone(), waiting, taking, taken, refused, error };
+    if count > 0 || asked {
+        tell(app, news(count, true, 0, 0, None));
+    }
+    let result = consoles::run(cfg);
+    // What still waits: each Switch's backups less what its run did with them.
+    let mut left_all = 0;
+    {
+        let mut slot = WAITING.lock().unwrap_or_else(|e| e.into_inner());
+        let map = slot.get_or_insert_with(Default::default);
+        for (id, _, n) in &before {
+            let done = consoles::last_run(id).map_or(0, |(_, r)| r.taken + r.refused);
+            let left = if result.is_ok() { n.saturating_sub(done) } else { *n };
+            left_all += left;
+            map.insert(id.clone(), left);
+        }
+    }
+    match &result {
+        Ok(r) => {
+            if count > 0 || asked || r.taken + r.refused > 0 {
+                tell(app, news(left_all, false, r.taken, r.refused, None));
+            }
+            if r.taken > 0 {
+                let _ = app.emit("library-changed", ());
+            }
+        }
+        Err(e) => {
+            if count > 0 || asked {
+                tell(app, news(left_all, false, 0, 0, Some(format!("{e:#}"))));
+            }
+        }
+    }
+    result
 }
 
 #[derive(Serialize, TS)]
@@ -81,6 +154,8 @@ pub struct Device {
     google: bool,
     /// When this PC last went through its inbox, and what came of it.
     inbox: Option<Inbox>,
+    /// Backups in its inbox not taken in yet, as last looked.
+    waiting: usize,
 }
 
 #[derive(Serialize, TS)]
@@ -143,6 +218,7 @@ fn status() -> anyhow::Result<NxStatus> {
                     .collect(),
                 google: nxlan::has_google(&d.id),
                 inbox: consoles::last_run(&d.id).map(|(at, r)| Inbox { at, taken: r.taken, refused: r.refused, exported: r.exported }),
+                waiting: WAITING.lock().ok().and_then(|m| m.as_ref()?.get(&d.id).copied()).unwrap_or(0),
                 direct: d.direct,
                 id: d.id,
                 name: d.name,
@@ -179,14 +255,20 @@ pub async fn nx_set_direct(id: String, on: bool) -> CmdResult<NxStatus> {
 
 /// Go through the inboxes of the Switches that reach the cloud themselves now.
 #[tauri::command]
-pub async fn nx_run_inbox() -> CmdResult<NxStatus> {
-    blocking(|| {
+pub async fn nx_run_inbox(app: AppHandle) -> CmdResult<NxStatus> {
+    blocking(move || {
         let cfg = config::load()?;
         consoles::mark_changed();
-        consoles::run(&cfg)?;
+        take_in(&app, &cfg, true)?;
         status()
     })
     .await
+}
+
+/// What the window was last told about the inboxes (a window opened since).
+#[tauri::command]
+pub fn nx_inbox_news() -> Option<NxInboxNews> {
+    NEWS.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 #[tauri::command]

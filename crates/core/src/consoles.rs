@@ -162,6 +162,23 @@ pub fn last_run(id: &str) -> Option<(DateTime<Utc>, Report)> {
     load_state().last.remove(id)
 }
 
+/// The backups in the inbox of each Switch that reaches the cloud itself
+/// that this PC hasn't taken in yet: its id, its name and how many. One
+/// listing and one small read a Switch.
+pub fn waiting(cfg: &AppConfig) -> Result<Vec<(String, String, usize)>> {
+    let devices: Vec<Paired> = nxlan::devices().into_iter().filter(|d| d.direct).collect();
+    if devices.is_empty() {
+        return Ok(Vec::new());
+    }
+    let cloud = nxlan::cloud_of(cfg)?;
+    devices.iter().map(|d| Ok((d.id.clone(), d.name.clone(), waiting_in(cloud.files(), d)?))).collect()
+}
+
+fn waiting_in(store: &dyn Store, d: &Paired) -> Result<usize> {
+    let seen: Seen = read_json(store, &seen_path(&d.id))?.unwrap_or_default();
+    Ok(store.list(&inbox_dir(&d.id))?.iter().filter(|e| !e.is_dir && e.name.ends_with(".zip") && !seen.files.contains_key(&e.name)).count())
+}
+
 /// Take in the inbox of every Switch that reaches the cloud itself, then
 /// export what each needs (when something changed, or every few hours).
 /// Nothing to do without such a Switch.
@@ -437,6 +454,22 @@ mod tests {
     fn seen(entries: &[(&str, bool, Option<&str>)]) -> Seen {
         let files = entries.iter().map(|(n, ok, id)| (n.to_string(), SeenFile { at: Utc::now(), ok: *ok, id: id.map(str::to_string), error: None })).collect();
         Seen { files }
+    }
+
+    /// What waits in a Switch's inbox: its zips that `seen.json` doesn't
+    /// name (taken in or refused), nothing else in the folder.
+    #[test]
+    fn backups_waiting_are_the_ones_not_seen() {
+        let store = crate::cloud::memory::Memory::new();
+        let d: Paired =
+            serde_json::from_value(serde_json::json!({ "id": "nx-sw1", "name": "Switch", "tokenHash": "", "pairedAt": "2026-12-01T00:00:00Z" })).unwrap();
+        assert_eq!(waiting_in(&store, &d).unwrap(), 0, "no inbox yet");
+        for name in ["01A.zip", "01B.zip", "01C.zip", "notes.txt"] {
+            store.write(&join(&[&inbox_dir(&d.id), name]), b"x").unwrap();
+        }
+        assert_eq!(waiting_in(&store, &d).unwrap(), 3);
+        write_json(&store, &seen_path(&d.id), &seen(&[("01A.zip", true, Some("v1")), ("01B.zip", false, None)])).unwrap();
+        assert_eq!(waiting_in(&store, &d).unwrap(), 1);
     }
 
     #[test]

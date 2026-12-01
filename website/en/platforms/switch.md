@@ -35,7 +35,7 @@ On the Switch, Settings → Sync through chooses how it syncs: Automatic (the PC
 
 On the PC, under Settings → Big screen & Switch, turn on "Reach the cloud directly" for this Switch. The next time it connects to the PC it gets what it needs (kept encrypted on the SD card, with a key only this Switch has). From then on, when it can't reach the PC (or always, with "Only the cloud, directly" chosen on the Switch):
 
-- **Back up** puts the saves straight into this Switch's inbox in the cloud, shown as "Backed up (waiting for the PC)". While Ludonimbus runs on the PC, it files them into the history every 5 minutes (or when you click "Take in now"); a Switch back on the network has the PC take them in at once.
+- **Back up** puts the saves straight into this Switch's inbox in the cloud, shown as "Backed up (waiting for the PC)". While Ludonimbus runs on the PC, it files them into the history every 5 minutes (or when you click "Take in now"), and the game library says how many are waiting and how many came in; a Switch back on the network has the PC take them in at once. A game only the Switch has gets a cover from the PC automatically (with a SteamGridDB API key).
 - **Take a save** gets the newest save of each game, which the PC keeps ready for it. Older versions, and saves of the PC's or other platforms' versions, are taken while the PC is on.
 
 Works with WebDAV (Nutstore too), S3 and Google Drive. Google Drive gets a sign-in in the browser for this Switch alone, revoked when you turn direct access off or remove the Switch; a WebDAV password or S3 key can't be revoked by the PC, so change it at the cloud if needed. Quark, Baidu Netdisk and folders on the PC are only reached through the PC: the switch is greyed out and says why.

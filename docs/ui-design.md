@@ -37,7 +37,7 @@
   - 系统托盘专用：`app/src-tauri/icons/tray.png`（由 [`app/src-tauri/src/main.rs`](../app/src-tauri/src/main.rs) 通过 `tauri::include_image!("icons/tray.png")` 编译期嵌入）。
 - **UI 图标与程序图标**：
   - 通用 UI 图标统一走 [`app/src/components/ui.tsx`](../app/src/components/ui.tsx) 的 `<Icon name="..." />`（基于 `lucide-react`，统一 `strokeWidth={1.75}`）；设备外形（`dev-handheld` / `dev-deck` / `dev-switch`）与 `steam` 为定制矢量。`eye` / `eye-off` 用于列表里的隐藏与取消隐藏（模拟器面板）。
-  - 游戏平台与模拟器标志由后端读取本机程序真实图标（`crates/core/src/logos.rs`），通过 `<PlatformMark />` 渲染；无图标时仅显示名称，不手绘伪造商店标志。
+  - 游戏平台与模拟器标志由后端读取本机程序真实图标（`crates/core/src/logos.rs`），通过 `<PlatformMark />` 渲染；无图标时仅显示名称，不手绘伪造商店标志。游戏自己的程序没有标志时用装它的平台的启动器图标（Epic、GOG Galaxy、EA app…，`stores::logo`，十分钟内不重读注册表）；Switch 主机自己的存档经 Ludonimbus for Switch 来，用应用自己的小图标 `/app-icon-small.svg`（`overview.rs` 的 `fallback_logo`）。
 
 ---
 
@@ -152,6 +152,7 @@
     - 自定义顺序：`ord:<键>`，键是分数索引（[`order.ts`](../app/src/order.ts)：62 进制、按字符串比较，两张卡之间总能再插一个），一张卡一个。排序选 `自定义` 时，把卡片拖到另一张旁边（同一节里；目标卡片左或右边出现一道强调色竖线，`.drop-before` / `.drop-after`；拖着的卡片变淡，指针旁跟着封面和名字 `.drag-ghost`），只写这一张卡片；第一次排时，还没有位置的卡片按现在的顺序一起得到位置。键盘：卡片有焦点时 `Alt+←` / `Alt+→`；菜单里 `移到最前`。没有只能拖的操作。卡片换位置时从原处滑到新处（`useFlip`，只动 `transform`，「减少动态效果」时不动）。拖动从按下移动 6px 开始，否则是点击；拖完的那次点击不打开游戏。
     - 以前的 `置顶` 去掉了（云端记录上留下的 `pinned` 标签不再读）。
     - **和 Steam 同步**：`★ 收藏` 对 Steam 的「收藏」，每个收藏夹对 Steam 里同名的收藏夹，两边都能加、移出、改名、删除；Steam 里另有一个收藏夹装着库里所有在 Steam 中的游戏（默认「Ludonimbus」）。设置 → Steam 一行 `Steam 收藏夹`：开关（关掉会删掉 Steam 里那个收藏夹，游戏不受影响）和它的名字（失焦或 `Enter` 保存，`Esc` 放弃），细节在「?」里。经 Steam 插件（Millennium、Decky），没有插件时只在 Ludonimbus 里；见 [steam-plugin.md](steam-plugin.md)「收藏夹」。
+  - **Switch 收件箱**（[`nxInbox.ts`](../app/src/nxInbox.ts)）：直连云盘的 Switch 把备份放进收件箱、电脑还没收进时，筛选条上面一条 `banner-info`：`Switch 有 N 个备份等待收取 ?` + `现在收取`；收取时写 `正在收取 … 的 N 个备份…`（按钮灰着），侧栏的活动行同时写 `正在收取 Switch 的备份`；收完消失，toast `已收取 … 的 N 个备份`（有没收下的另一条警告，失败一条红色）。大屏幕没有活动行，开始收取时一条 toast。数据来自 `nx-inbox` 事件（`NxInboxNews`，`nx.rs` 每 5 分钟和点「现在收取」时先数收件箱里没收的、再收、再说结果），窗口后开时 `nxInboxNews` 补上最后一次。「设置 → 大屏幕与 Switch」里那台 Switch 的收取行前面加粗写 `N 个备份等待收取`。
   - **颜色**：彩色卡片 = 存档由本机管理；灰色卡片（`.card.missing`，排在「云端已有」分隔线之后）= 存档在云端、这台电脑还没导入，点开是「从云端恢复」页。灰卡底行（`.card-cloud`）：哪个平台的存档（版本标记，或这一个版本的标志 / 名字；平台来自卡片的存档线 `kind`，`CloudOnlyView.installedBy`，Steam 的存档写 Steam、用 Steam 的标志，也按这个平台归类）、最近在哪台设备玩（`DeviceChip`）、多久以前（来自本机有的游戏时间记录，不多发云端请求）；悬停一句话说全。
   - **本机也装了的灰卡**：库页在后台跑一次快速扫描（[`cloudImport.ts`](../app/src/cloudImport.ts) 的 `useCloudMatches`，一分钟内共用一次结果），按首次引导同样的规则（`matchOf`：Ludusavi 标题、规则、名字）对上本机装着、还没加进来的游戏；Steam 装的游戏不在快速扫描里，按没加入游戏库的安装（`otherInstalls`，`family` 相同、`store` 是 `steam`）对上，云端的存档是 Steam 的时先认它（`steamFound` 把它当成 Steam 装的扫描结果，`addMatch` 照 Steam 自己的游戏加进来）。存档能直接用的（都是 PC 游戏，或同一个模拟器，`sameFormat`）：卡片底行一个 `导入`（菜单第一行也是它）——把游戏加进库，本机还没有进度就取回云端的存档，本机也有进度就先加进来，游戏页并排对比后由用户选（`restoreFromCloud`，和「从云端恢复」页同一套）。Switch 自己的存档、别的模拟器的存档要「存档转换」，这里不给一键导入。
   - **第一次发现时提示一次**：有新的这类游戏时，顶部一行（`CloudFoundLine`）：`这台电脑上装了 N 个云端已有存档的游戏` + `?` + 蓝色 `导入…` + `✕`。`导入…` 打开勾选列表（`CloudImportDialog`，默认全勾，每行写会发生什么：`取回云端的存档` / `本机也有存档：导入后对比`），`导入 N 个` 逐个做完，结果一个 Toast。提示过的记在 `ln.cloudOffered`（`✕`、关掉列表、导入后都算），之后只在灰卡上。

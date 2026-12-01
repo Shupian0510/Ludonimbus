@@ -788,6 +788,16 @@ export const nx: typeof Zh.nx = {
     `Last taken in: ${when}${taken ? `, ${taken} ${plural(taken, "backup", "backups")} taken` : ""}${refused ? `, ${refused} refused (the Switch says why)` : ""}`,
   inboxNever: "The PC hasn't gone through its inbox yet: the Switch gets the sign-in the next time it connects to the PC, then its inbox is taken in every 5 minutes.",
   inboxNow: "Take in now",
+  deviceWaiting: (n) => `${n} backup${n === 1 ? "" : "s"} waiting`,
+  inboxWaiting: (n, device) => `${n} backup${n === 1 ? "" : "s"} from ${device ?? "a Switch"} waiting to be taken in`,
+  inboxTakingLine: (n, device) => (n ? `Taking in ${n} backup${n === 1 ? "" : "s"} from ${device ?? "the Switch"}…` : "Looking in the Switch's inbox…"),
+  inboxTaking: (n, device) => `Taking in ${n} backup${n === 1 ? "" : "s"} from ${device ?? "the Switch"}`,
+  inboxHint: "When a Switch can't reach this PC, it puts its backups in its own inbox in the cloud; once the PC takes them into the save library, the other devices see that progress. While the PC is on, it takes them in every 5 minutes.",
+  inboxTaken: (n, device) => `Took in ${n} backup${n === 1 ? "" : "s"} from ${device ?? "the Switch"}`,
+  inboxRefused: (n) => `${n} Switch backup${n === 1 ? " wasn't" : "s weren't"} taken in: the Switch says why`,
+  inboxFailed: (e) => `Couldn't take in the Switch's backups: ${e}`,
+  inboxNothing: "No new backups in the Switch's inbox",
+  inboxActivity: "Taking in Switch backups",
 };
 
 export const source: typeof Zh.source = {

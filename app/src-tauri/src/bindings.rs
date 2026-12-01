@@ -136,6 +136,7 @@ fn roots(v: &mut impl TypeVisitor) {
     v.visit::<config::HandheldMode>();
     v.visit::<savelib::Newer>();
     v.visit::<nx::NxStatus>();
+    v.visit::<nx::NxInboxNews>();
     // Achievements
     v.visit::<ach::GameView>();
     v.visit::<ach::detect::Candidate>();

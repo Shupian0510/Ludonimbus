@@ -145,6 +145,22 @@ pub struct ReplacedView {
 /// The platform that installed a game: Steam for Steam's own games, the one
 /// kept when it was added (or a scan learned), the Xbox app for a game it
 /// keeps the saves of.
+/// A Switch's own saves come through Ludonimbus for Switch: its icon (the
+/// app's own, small) is their mark, as the Switch has no program here.
+const CONSOLE_LOGO: &str = "/app-icon-small.svg";
+
+/// The mark of a game whose program gives none ([`logos::for_game`]): the
+/// platform that installed it (Epic's launcher, GOG Galaxy…, as their
+/// programs on this PC show them), or Ludonimbus for Switch's for a
+/// Switch's own saves.
+fn fallback_logo(kind: games::SourceKind, platform: Option<&str>) -> Option<String> {
+    if kind == games::SourceKind::Console {
+        return Some(CONSOLE_LOGO.to_string());
+    }
+    let p = platform.filter(|p| ludonimbus_core::stores::is_platform(p))?;
+    ludonimbus_core::stores::logo(p).and_then(|f| art::logo_url(&f))
+}
+
 fn installed_by(g: &GameEntry) -> Option<String> {
     if g.store.is_some() {
         return Some("steam".into());
@@ -214,7 +230,11 @@ fn game_view(
         pending: st.pending.len(),
         last_check: st.last_check,
         playtime: playtimes.of(&g.key),
-        source: games::Source { logo: logos::for_game(g, adapter).and_then(|f| art::logo_url(&f)), ..games::source(g) },
+        source: {
+            let s = games::source(g);
+            let logo = logos::for_game(g, adapter).and_then(|f| art::logo_url(&f)).or_else(|| fallback_logo(s.kind, installed_by(g).as_deref()));
+            games::Source { logo, ..s }
+        },
         family: families.get(&g.key).cloned().unwrap_or_else(|| g.key.clone()),
         shelves: ludonimbus_core::shelf::of(cfg, shelves, &g.key),
         link: g.game.clone(),
@@ -357,7 +377,9 @@ pub(crate) fn cloud_only_views(
             if store.as_deref() == Some("steam") {
                 look.store = Some(Default::default());
             }
-            let mut source = games::Source { logo: logos::for_game(&look, adapter).and_then(|f| art::logo_url(&f)), ..games::source(&g) };
+            let s = games::source(&g);
+            let logo = logos::for_game(&look, adapter).and_then(|f| art::logo_url(&f)).or_else(|| fallback_logo(s.kind, store.as_deref()));
+            let mut source = games::Source { logo, ..s };
             if let Some(s) = &store {
                 source.label = Some(ludonimbus_core::stores::name(s).to_string());
             }
@@ -510,7 +532,12 @@ fn platform_mark(cfg: &config::AppConfig, platform: &str) -> PlatformMark {
         .iter()
         .filter(|g| sync::platform(g) == platform)
         .find_map(|g| logos::for_game(g, g.adapter.as_deref().and_then(adapters::find)))
-        .and_then(|f| art::logo_url(&f));
+        .and_then(|f| art::logo_url(&f))
+        .or_else(|| match (kind, rule) {
+            ("console", _) => fallback_logo(games::SourceKind::Console, None),
+            ("pc", store) => fallback_logo(games::SourceKind::Pc, Some(store)),
+            _ => None,
+        });
     PlatformMark { label, logo }
 }
 

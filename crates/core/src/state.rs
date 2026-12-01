@@ -29,6 +29,10 @@ pub struct State {
     /// ([`crate::presence`]).
     #[serde(skip_serializing_if = "PresenceSeen::is_unknown")]
     pub presence: PresenceSeen,
+    /// When artwork was last picked automatically for a game only the cloud
+    /// has, by its key ([`crate::autoart::sweep_cloud`]).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub cloud_art: BTreeMap<String, AutoArt>,
 }
 
 /// This device's file of the games it has, as last written

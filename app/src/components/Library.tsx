@@ -1,3 +1,4 @@
+import { useNxInbox } from "../nxInbox";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { busyKeys, useActivities } from "../activity";
 import { api, type EmulatorView, errorText, type GameSource, type GameView, type HandheldInfo, type Overview, type Shelf, type StatusReport } from "../api";
@@ -716,6 +717,25 @@ export interface LibraryFocus {
 
 /** The last `LibraryFocus.n` shown: a library opened later doesn't jump to it again. */
 let focusDone = 0;
+
+/** Backups a Switch put in the cloud by itself, waiting for this PC to take them in, or being taken in now (nxInbox.ts). */
+function SwitchInboxLine() {
+  const t = useT();
+  const ui = useUi();
+  const n = useNxInbox();
+  if (!n || (n.waiting === 0 && !n.taking)) return null;
+  return (
+    <div className="banner banner-info">
+      <Icon name="download" />
+      <span>
+        {n.taking ? t.nx.inboxTakingLine(n.waiting, n.device) : t.nx.inboxWaiting(n.waiting, n.device)} <Hint text={t.nx.inboxHint} />
+      </span>
+      <Button small kind="primary" disabled={n.taking} onClick={() => api.nxRunInbox().catch((e) => ui.toast(errorText(e), "bad"))}>
+        {t.nx.inboxNow}
+      </Button>
+    </div>
+  );
+}
 
 /** The game library while the overview loads: its head and covers, in their shapes. */
 export function LibrarySkeleton() {
@@ -1815,6 +1835,7 @@ export function Library({
         </div>
       )}
 
+      <SwitchInboxLine />
       <HandheldLine />
       {fresh.length > 0 && <CloudFoundLine count={fresh.length} onReview={() => setImporting(fresh)} onDismiss={dismissFresh} />}
       {differBanner && (

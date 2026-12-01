@@ -1,13 +1,16 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import ReactDOM from "react-dom/client";
 import "@fontsource-variable/inter";
+import { type ActivityHandle, startActivity } from "./activity";
 import { api, LaunchInfo, PlatformMark, PromptRequest } from "./api";
 import App from "./App";
+import type { NxInboxNews } from "./bindings";
 import { AchievementToast } from "./components/Achievements";
-import { UiProvider } from "./components/ui";
+import { UiProvider, useUi } from "./components/ui";
 import { Handheld } from "./handheld/Handheld";
 import { Prompt } from "./handheld/Prompt";
-import { asPref, I18nProvider, LangPref } from "./i18n";
+import { asPref, I18nProvider, LangPref, msg } from "./i18n";
+import { nxInbox, setNxInbox } from "./nxInbox";
 import { useTauriEvent } from "./useTauriEvent";
 import "./styles.css";
 import "./overlays.css";
@@ -22,10 +25,37 @@ function useHandheldZoom(on: boolean) {
   }, [on]);
 }
 
+/**
+ * The Switches' inboxes, in either view (nxInbox.ts): while backups are being
+ * taken in, the activity line (the desktop) or a toast (the big screen, which
+ * has no activity line); then a toast with what came of it.
+ */
+function useNxInboxNews(view: "desktop" | "handheld") {
+  const ui = useUi();
+  const working = useRef<ActivityHandle | null>(null);
+  useTauriEvent<NxInboxNews>("nx-inbox", (n) => {
+    const before = nxInbox();
+    setNxInbox(n);
+    const m = msg().nx;
+    if (n.taking) {
+      working.current ??= startActivity(m.inboxActivity, { detail: n.device ?? undefined });
+      if (view === "handheld" && n.waiting > 0) ui.toast(m.inboxTaking(n.waiting, n.device), "info");
+      return;
+    }
+    working.current?.end();
+    working.current = null;
+    if (n.error) ui.toast(m.inboxFailed(n.error), "bad");
+    else if (n.taken > 0) ui.toast(m.inboxTaken(n.taken, n.device), "ok");
+    else if (n.refused === 0 && before?.taking && before.waiting === 0) ui.toast(m.inboxNothing, "info");
+    if (n.refused > 0) ui.toast(m.inboxRefused(n.refused), "warn");
+  });
+}
+
 /** The desktop view or the handheld view (the window can switch between them). */
 function Shell({ start }: { start: "desktop" | "handheld" }) {
   const [view, setView] = useState(start);
   useHandheldZoom(view === "handheld");
+  useNxInboxNews(view);
   // Opened again from the Xbox full screen experience or Steam Big Picture.
   useTauriEvent("show-handheld", () => setView("handheld"));
   // Every way into the big screen goes full screen (the sidebar's, a second
