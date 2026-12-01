@@ -356,6 +356,9 @@ export const api = {
   nxRemoveDevice: (id: string) => invoke<NxStatus>("nx_remove_device", { id }),
   nxRenameDevice: (id: string, name: string) => invoke<NxStatus>("nx_rename_device", { id, name }),
   nxSetUser: (id: string, uid: string, sync: boolean, separate: boolean) => invoke<NxStatus>("nx_set_user", { id, uid, sync, separate }),
+  /** A Switch that reaches the cloud itself while this PC is away (protocol 4, core consoles.rs). */
+  nxSetDirect: (id: string, on: boolean) => invoke<NxStatus>("nx_set_direct", { id, on }),
+  nxRunInbox: () => invoke<NxStatus>("nx_run_inbox"),
   addFromCloud: (key: string, account: string | null, appid: number | null, exe: string | null) =>
     invoke<string>("add_from_cloud", { key, account, appid, exe }),
   updateGame: (key: string, patch: GamePatch) => invoke<void>("update_game", { key, patch }),

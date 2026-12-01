@@ -493,6 +493,8 @@ fn main() {
             nx::nx_remove_device,
             nx::nx_rename_device,
             nx::nx_set_user,
+            nx::nx_set_direct,
+            nx::nx_run_inbox,
             achievements::achievements_view,
             achievements::achievements_candidates,
             achievements::achievements_link,

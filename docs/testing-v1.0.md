@@ -469,6 +469,7 @@
 自动测试：`switch_cross_emulator.rs`、`nx_lan.rs`、`cross_saves.rs`、`sync_rule.rs`、`n64_conversion.rs`。
 
 0. **N64 互转**（有 Zelda 64: Recompiled 和 Project64 的话）：两边各玩到一个能认出来的地方、各存一次档。游戏库里是同一张卡。「存档转换」里从重编译版转到 Project64：**应该**写着「存档会从「N64Recomp」转换成「Project64 / mupen64plus」」，只改 `Save\ZELDA MAJORA'S MASK.fla`，Project64 里读得出进度；反过来也一样（写进重编译版自己的 `<游戏 ID>.bin`）。**〔核实〕** 字节顺序是按两边的源码定的，没用真实存档试过：读不出进度时告诉我，附上两边的存档文件。
+0a. **Switch 直连云盘**（自动测试：`nx_direct.rs`；需要 Switch 客户端 0.3.0，云盘用 WebDAV/坚果云、S3 或 Google Drive）：电脑「设置 → Switch」里给这台 Switch 打开「直连云盘」（Google Drive 会在浏览器里给它单独登录一次）。Switch 连一次电脑拿到连接信息后，关掉电脑上的 Ludonimbus（或断开局域网）：Switch 上 A 备份**应该**成功（写着已放进云盘）；打开电脑上的 Ludonimbus，5 分钟内（或点「现在收取」）这份备份出现在游戏的版本历史里，设置里写着「上次收取：…，收进 1 个备份」。另一台 Switch（或同一台的另一个同名使用者）备份后电脑收取过，电脑再关掉：这台 Switch 显示「有更新的进度」，X 取回写入的是那一份。关掉直连后，Switch 上直连失败、提示连接电脑。夸克、百度网盘、本地文件夹时开关是灰的，写着原因。
 0b. **Switch 游戏的重编译版**（自动测试：`ludonimbus rules check` 对每个规则文件）：怪物猎人 XX 用 MHGU Recomp 玩过、Ryujinx（或 Switch）上也有存档时，游戏库里是同一张卡，版本条菜单里问一次「和 X 版共用进度」；共用后在一边玩完，另一边「同步」拿到的是同一份 `system` / `system_backup`，游戏里读得出。另外 5 个（任天堂明星大乱斗 特别版、宝可梦传说 Z-A、Metroid Prime 4、塞尔达传说 御天之剑 HD、Hyrule Warriors DE）有的话照样试；规则里的文件对应来自各项目的说明，读不出时用「报告这个问题」发过来。
 
 1. Ryujinx 和 Eden 的同一个游戏：同一张卡、各自一条线。在 Ryujinx 里玩完，Eden 版的游戏页有「Ryujinx 有更新的进度」，「取回」以后接得上；版本条菜单里有「和 Ryujinx 共用进度」，打开以后自动接上。

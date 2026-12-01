@@ -92,6 +92,7 @@ export type * from "./NameFrom";
 export type * from "./NewerElsewhere";
 export type * from "./NewerVersion";
 export type * from "./NxDevice";
+export type * from "./NxInbox";
 export type * from "./NxStatus";
 export type * from "./NxUser";
 export type * from "./Onboarding";

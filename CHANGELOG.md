@@ -104,6 +104,7 @@ Ludonimbus 现在是你的个人云端游戏数据中心：存档、游戏时间
 - 改进：新设备的名字默认是机型（Steam Deck、Steam Deck OLED、DroidDeck），不再是每台 Deck 都一样的 steamdeck；DroidDeck 记为掌机。
 - 改进：本机存档全不见了时（删掉了、SD 卡拔了），不会把空存档传上去，显示「本机存档不见了」，可以「从云端恢复」；从 Steam 启动时自动恢复。
 - 新增：Switch 上的自制软件客户端通过局域网和电脑上的 Ludonimbus 同步存档（预览）：A 一键备份、从不覆盖；X「取回…」从这台 Switch、保留的存档、别的 Switch 或电脑上的版本里选一份，先留一份再写入，L 撤销。几台 Switch 上同名的使用者共用存档；Switch 的名字、同步哪些使用者、是否分成不同使用者都在电脑的「设置 → Switch」里设。需要 Switch 客户端 0.2.0。
+- 新增：Switch 直连云盘（在电脑的「设置 → Switch」里每台 Switch 单独打开）：电脑不开时，Switch 自己把备份放进云盘里它的收件箱，电脑下次运行时收进存档库；电脑把每个游戏最新的存档放进它的发件箱，Switch 从那里取回。支持 WebDAV（含坚果云）、S3 和 Google Drive（给这台 Switch 单独登录，可以单独撤销）；夸克、百度网盘和本地文件夹继续经局域网。需要 Switch 客户端 0.3.0。
 
 安全和可靠性
 
@@ -237,6 +238,7 @@ Other platforms
 - Improved: a new device is named after its model (Steam Deck, Steam Deck OLED, DroidDeck) instead of "steamdeck" on every Deck; DroidDeck counts as a handheld.
 - Improved: when a game's saves are all gone on this device (deleted, SD card removed), an empty save is never uploaded; it shows "Saves missing here" with "Restore from cloud", and a Steam launch restores them.
 - New: a homebrew client on the Switch syncs saves with Ludonimbus on your PC over the local network (preview): A backs up with one press and never overwrites; X "Take…" picks a save from this Switch, kept saves, your other Switches or the PC's version, keeps a copy first, and L undoes it. Users with the same name share saves across Switches; the Switch's name, which users sync and whether a user is kept separate are set on the PC under Settings → Switch. Needs Switch client 0.2.0.
+- New: a Switch can reach the cloud directly (turned on per Switch under Settings → Switch on the PC): while the PC is off, the Switch puts its backups in its inbox in the cloud and the PC takes them into the save library when it runs next; the PC puts each game's newest save in the Switch's outbox, where the Switch takes it from. Works with WebDAV (Nutstore too), S3 and Google Drive (a sign-in made for that Switch alone, revocable on its own); Quark, Baidu Netdisk and local folders keep going through the PC on the network. Needs Switch client 0.3.0.
 
 Security and reliability
 

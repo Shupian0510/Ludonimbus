@@ -1,4 +1,6 @@
-# Switch 客户端的局域网协议（协议版本 3）
+# Switch 客户端的局域网协议（协议版本 4）
+
+> 协议 4 在协议 3 上加了「直连云盘」：电脑不开时 Switch 自己连云盘，见文末[协议 4](#协议-4直连云盘)。协议 3 的 Switch 应用照常能用。
 
 > Switch 上的自制程序（[Ludonimbus-NX](https://github.com/Shupian0510/Ludonimbus-NX)，C++ + libnx）通过这台电脑备份、取回存档时用的接口。设计见 [plan-platforms.md](plan-platforms.md) 4.3 和 [plan-positioning.md](plan-positioning.md) 4.6、S5，电脑这边的实现在 [nxlan.rs](../crates/core/src/nxlan.rs)，测试在 [nx_lan.rs](../crates/core/tests/nx_lan.rs)（按 Switch 的角色走一遍）；Switch 那边的 `tests/host` 对真正的 HTTPS 服务再走一遍（两台 Switch）。
 
@@ -187,8 +189,46 @@ Switch 的线和电脑上 Ryujinx、Eden 的同一个游戏（同一个 title id
 
 同名但存档不通用的其他平台版本（例如 Cemu 里的 Wii U 版）**不会**合成一个游戏（见 [plan-phase5.md](plan-phase5.md) §5 的「存档格式」）；有跨平台规则的（星露谷物语）在同一张卡上，X 里标「需要转换」。
 
+## 协议 4：直连云盘
+
+做法见 [plan-switch-direct.md](plan-switch-direct.md) 的做法 B（收件箱和发件箱），电脑这边在 [consoles.rs](../crates/core/src/consoles.rs)，测试在 [nx_direct.rs](../crates/core/tests/nx_direct.rs)。**电脑开着、在局域网里时 Switch 照旧走上面的接口**；连不上电脑时才直连。
+
+### `GET /nx/v1/cloud`
+
+电脑上这台 Switch 的「直连云盘」打开以后才回答（`Paired.direct`，默认关）：
+
+| 回答 | 什么时候 |
+|---|---|
+| `200` 云盘的连接信息和这台 Switch 的文件夹 | WebDAV（含坚果云）、S3、Google Drive |
+| `403` | 电脑上没打开 |
+| `409` | 云盘是电脑上的文件夹、夸克、经 OpenList 的百度网盘、自己的百度应用（Switch 连不上，继续走局域网）；或者 Google Drive 还没给这台 Switch 单独登录 |
+
+```jsonc
+{ "kind": "webdav", "url": "https://dav.jianguoyun.com/dav/", "username": "…", "password": "…", "folder": "Ludonimbus",
+  // 或 { "kind": "s3", "endpoint", "region", "bucket", "prefix", "accessKeyId", "secretKey", "pathStyle" }
+  // 或 { "kind": "googleDrive", "clientId", "clientSecret", "refreshToken", "folder" }
+  "inbox": "consoles/nx-<Switch id>/inbox", "outbox": "consoles/nx-<Switch id>/outbox.json", "seen": "consoles/nx-<Switch id>/seen.json" }
+```
+
+路径都从 Ludonimbus 文件夹算起（WebDAV：`url` 下的 `folder`；S3：桶里的 `prefix`；Google Drive：`folder` 那个文件夹）。Google Drive 的 `refreshToken` 是电脑在浏览器里**给这台 Switch 单独登录**拿到的（同一个应用，`drive.file`），关掉直连或取消配对时电脑撤销它；WebDAV 密码、S3 密钥电脑撤销不了，要用户自己改。Switch 把这些加密存在 SD 卡上（用这台主机自己的密钥）。
+
+### 云盘里的文件（每个文件只有一方写）
+
+```
+consoles/nx-<Switch id>/inbox/<ULID>.zip    Switch 写：它的备份
+consoles/nx-<Switch id>/seen.json           电脑写：收件箱里每个文件收进存档库了没有
+consoles/nx-<Switch id>/outbox.json         电脑写：这台 Switch 每个游戏、每个使用者最新的版本
+consoles/outbox/<版本 id>.zip                电脑写：这些版本，Switch 直接写入用的 zip
+```
+
+- **备份（A）**：zip 和局域网上传（`POST /nx/v1/games/{title}/snapshots`）的请求体一样，那次上传的参数放在 **zip 的注释**里：`{"title":"0100770008DD8000","query":"fork=1&user=<uid>&parent=<id>&name=<游戏名>"}`。一个请求。电脑下次运行时（开着时每 5 分钟、或在设置里点「现在收取」）**按那次上传原样收进**使用者的线（经电脑的待上传队列），结果记进 `seen.json`：`{"files":{"<文件名>":{"at","ok":true,"id":"<版本 id>"}}}` 或 `{"ok":false,"error":"…"}`（`5xx` 的不记，下次再试）。收进 3 天后电脑删掉收件箱里的文件。
+- **状态**：读一次 `outbox.json`：`{"updated","entries":[{"title","user","id","createdAt","device","size","zip"}]}`。比 Switch 记着的上次同步的版本新、又不是这台 Switch 做的：「有更新的进度：<设备>」。收件箱里还没收的自己的备份照常算「已备份」。
+- **取回（X）**：先照 A 把现在的存档放进收件箱（`backup=1`），再下载 `zip` 写入。直连时只能取每个使用者的线最新的一份；版本历史、电脑上模拟器和 PC 版的存档要连上电脑取。
+- 电脑在有直连的 Switch 时才做这些：Switch 经局域网或收件箱备份过以后、或者每 6 小时，重写每台 Switch 的 `outbox.json`；没有哪个发件箱再用、放了一天的 zip 删掉。
+
 ## 没做的
 
+- 直连时 Switch 不看别的 Switch 的收件箱（电脑没开时，另一台 Switch 刚备份的要等电脑收进存档线才看得到）。
 - Switch 设备在云端的记录不列它在各条线上同步到的版本（`installs` 为空），保留策略不会特意为它留着上次同步的版本（最新版本和保留的存档照常不删）。
 - 转换只用规则的文件夹对应，不检查规则的 `newerOnly`（更新版本的游戏存的存档）。
 - 电脑上「第一个同步的使用者」不能改；它只决定谁会看到「PC 版有更新的进度」。

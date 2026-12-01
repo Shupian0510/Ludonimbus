@@ -2,7 +2,7 @@
 //! `core::nxlan`). Runs while the app does, when the user turned it on.
 
 use crate::commands::{blocking, CmdResult};
-use ludonimbus_core::{config, logger, nxlan};
+use ludonimbus_core::{config, consoles, logger, nxlan};
 use serde::Serialize;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -31,17 +31,37 @@ fn try_start() -> bool {
 }
 
 /// Keep the server running while it's turned on (the port may still be
-/// held a few seconds by the background service handing over).
+/// held a few seconds by the background service handing over), and every
+/// few minutes take in the inbox of the Switches that reach the cloud
+/// themselves (protocol 4, `core::consoles`).
 pub fn spawn() {
-    std::thread::spawn(|| loop {
-        let on = config::load().map(|c| c.nx_lan).unwrap_or(false);
-        if on {
-            try_start();
-        } else {
-            SERVER.lock().unwrap().take();
+    std::thread::spawn(|| {
+        let mut ticks = 0u32;
+        loop {
+            let cfg = config::load().unwrap_or_default();
+            if cfg.nx_lan {
+                try_start();
+            } else {
+                SERVER.lock().unwrap().take();
+            }
+            // Every 5 minutes, and right after the app starts.
+            if ticks % 30 == 1 && nxlan::devices().iter().any(|d| d.direct) {
+                run_inbox(&cfg);
+            }
+            ticks = ticks.wrapping_add(1);
+            std::thread::sleep(Duration::from_secs(10));
         }
-        std::thread::sleep(Duration::from_secs(10));
     });
+}
+
+fn run_inbox(cfg: &config::AppConfig) {
+    match consoles::run(cfg) {
+        Ok(r) if r.taken + r.refused + r.exported > 0 => {
+            logger::log("nx", format!("inboxes: {} taken, {} refused, {} exported", r.taken, r.refused, r.exported))
+        }
+        Ok(_) => {}
+        Err(e) => logger::log("nx", format!("inboxes: {e:#}")),
+    }
 }
 
 #[derive(Serialize, TS)]
@@ -55,6 +75,22 @@ pub struct Device {
     /// Its user accounts, as it last reported them (empty until a Switch
     /// app of protocol 3 connects).
     users: Vec<User>,
+    /// It reaches the cloud itself while this PC is away (protocol 4).
+    direct: bool,
+    /// It has a Google Drive sign-in of its own.
+    google: bool,
+    /// When this PC last went through its inbox, and what came of it.
+    inbox: Option<Inbox>,
+}
+
+#[derive(Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(rename = "NxInbox")]
+pub struct Inbox {
+    at: chrono::DateTime<chrono::Utc>,
+    taken: usize,
+    refused: usize,
+    exported: usize,
 }
 
 /// A user account on a paired Switch and how its saves are kept.
@@ -82,6 +118,10 @@ pub struct NxStatus {
     devices: Vec<Device>,
     pairing_code: Option<String>,
     error: Option<String>,
+    /// Why a Switch can't reach this cloud itself (none: it can).
+    direct_unsupported: Option<String>,
+    /// The cloud's kind (`googleDrive` asks for a sign-in per Switch).
+    cloud_kind: String,
 }
 
 fn status() -> anyhow::Result<NxStatus> {
@@ -101,6 +141,9 @@ fn status() -> anyhow::Result<NxStatus> {
                     .iter()
                     .map(|u| User { uid: u.uid.clone(), nickname: u.nickname.clone(), sync: u.sync, separate: u.separate, line: nxlan::user_line(&d, u).1 })
                     .collect(),
+                google: nxlan::has_google(&d.id),
+                inbox: consoles::last_run(&d.id).map(|(at, r)| Inbox { at, taken: r.taken, refused: r.refused, exported: r.exported }),
+                direct: d.direct,
                 id: d.id,
                 name: d.name,
                 paired_at: d.paired_at,
@@ -109,7 +152,41 @@ fn status() -> anyhow::Result<NxStatus> {
             .collect(),
         pairing_code: nxlan::pairing_code(),
         error: if cfg.nx_lan { LAST_ERROR.lock().unwrap().clone() } else { None },
+        direct_unsupported: nxlan::direct_unsupported(&cfg.cloud),
+        cloud_kind: ludonimbus_core::cloud::kind_id(&cfg.cloud).to_string(),
     })
+}
+
+/// Let a paired Switch reach the cloud itself, or stop it. With Google
+/// Drive the Switch gets a sign-in of its own first (the browser opens).
+#[tauri::command]
+pub async fn nx_set_direct(id: String, on: bool) -> CmdResult<NxStatus> {
+    blocking(move || {
+        let cfg = config::load()?;
+        if on {
+            if let Some(why) = nxlan::direct_unsupported(&cfg.cloud) {
+                anyhow::bail!(why);
+            }
+            if matches!(cfg.cloud, config::CloudConfig::GoogleDrive { .. }) && !nxlan::has_google(&id) {
+                nxlan::google_authorize(&id)?;
+            }
+        }
+        nxlan::set_direct(&id, on)?;
+        status()
+    })
+    .await
+}
+
+/// Go through the inboxes of the Switches that reach the cloud themselves now.
+#[tauri::command]
+pub async fn nx_run_inbox() -> CmdResult<NxStatus> {
+    blocking(|| {
+        let cfg = config::load()?;
+        consoles::mark_changed();
+        consoles::run(&cfg)?;
+        status()
+    })
+    .await
 }
 
 #[tauri::command]

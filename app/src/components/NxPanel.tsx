@@ -140,6 +140,24 @@ export function NxPanel() {
                       </div>
                     ))}
                   </div>
+                  <div className="nx-direct">
+                    <label className="row space">
+                      <span>
+                        {n.direct} <Hint text={n.directHint} />
+                      </span>
+                      <Toggle checked={d.direct} disabled={!d.direct && !!st.directUnsupported} onChange={(v) => run(() => api.nxSetDirect(d.id, v))} />
+                    </label>
+                    {st.directUnsupported && !d.direct && <span className="muted small">{st.directUnsupported}</span>}
+                    {!d.direct && !st.directUnsupported && st.cloudKind === "googleDrive" && <span className="muted small">{n.directGoogle}</span>}
+                    {d.direct && (
+                      <div className="row space">
+                        <span className="muted small">{d.inbox ? n.inboxLast(dateTime(d.inbox.at), d.inbox.taken, d.inbox.refused) : n.inboxNever}</span>
+                        <Button small icon="download" onClick={() => run(api.nxRunInbox)}>
+                          {n.inboxNow}
+                        </Button>
+                      </div>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>

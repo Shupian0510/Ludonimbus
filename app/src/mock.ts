@@ -1492,10 +1492,15 @@ const mockNx = {
         { uid: "0123456789abcdef0123456789abcde1", nickname: "Shupian", sync: true, separate: false, line: "Switch · Shupian" },
         { uid: "0123456789abcdef0123456789abcde2", nickname: "Kid", sync: false, separate: false, line: "Switch · Kid" },
       ],
+      direct: false,
+      google: false,
+      inbox: null as { at: string; taken: number; refused: number; exported: number } | null,
     },
   ],
   pairingCode: null as string | null,
   error: null,
+  directUnsupported: null as string | null,
+  cloudKind: "googleDrive",
 };
 
 export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}): Promise<unknown> {
@@ -1969,8 +1974,15 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     case "nx_cancel_pairing":
     case "nx_remove_device":
     case "nx_rename_device":
-    case "nx_set_user": {
+    case "nx_set_user":
+    case "nx_set_direct":
+    case "nx_run_inbox": {
       if (cmd === "nx_set_enabled") mockNx.enabled = args.enabled as boolean;
+      if (cmd === "nx_set_direct")
+        mockNx.devices.forEach((d) => {
+          if (d.id === args.id) Object.assign(d, { direct: args.on as boolean, google: args.on as boolean });
+        });
+      if (cmd === "nx_run_inbox") mockNx.devices.forEach((d) => d.direct && (d.inbox = { at: new Date().toISOString(), taken: 1, refused: 0, exported: 2 }));
       if (cmd === "nx_start_pairing") mockNx.pairingCode = "482915";
       if (cmd === "nx_cancel_pairing") mockNx.pairingCode = null;
       if (cmd === "nx_remove_device") mockNx.devices = [];
