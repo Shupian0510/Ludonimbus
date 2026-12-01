@@ -1,5 +1,6 @@
 // Generated from the Rust types by ts-rs. Don't edit: change the Rust type, then run `cargo test -p ludonimbus-app export_bindings` (docs/development.md).
 import type { MigrationBlocker } from "./MigrationBlocker";
+import type { MigrationConversion } from "./MigrationConversion";
 import type { MigrationKeep } from "./MigrationKeep";
 import type { MigrationLeft } from "./MigrationLeft";
 import type { MigrationOpen } from "./MigrationOpen";
@@ -85,4 +86,13 @@ cloudTarget: boolean,
  * too (not taken over): Steam notices the new saves at its next sync
  * and may ask which to keep.
  */
-steamCloud: boolean, };
+steamCloud: boolean, 
+/**
+ * The rule's formats differ between the two platforms: the saves are
+ * converted on the way ([`crate::convert`]).
+ */
+conversion: MigrationConversion | null, 
+/**
+ * Why they couldn't be ([`Blocker::Unconvertible`]).
+ */
+unconvertible: string | null, };

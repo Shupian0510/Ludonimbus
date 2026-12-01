@@ -247,6 +247,9 @@ pub enum Blocker {
     /// The two versions keep their saves in different formats and nothing
     /// says how one reads the other's: no file fits.
     NoRule { from: String, to: String },
+    /// The rule's formats differ and the source's saves couldn't be
+    /// converted ([`crate::convert`]): why.
+    Unconvertible { reason: String },
     /// No file to move.
     Nothing,
 }
@@ -278,6 +281,7 @@ impl Blocker {
                 from,
                 to
             ),
+            Blocker::Unconvertible { reason } => crate::tr!("存档转换不了：{}", "The saves can't be converted: {}", reason),
             Blocker::Nothing => crate::tr!("没有可以迁移的文件", "There are no files to move"),
         }
     }
@@ -376,6 +380,24 @@ pub struct Plan {
     /// too (not taken over): Steam notices the new saves at its next sync
     /// and may ask which to keep.
     pub steam_cloud: bool,
+    /// The rule's formats differ between the two platforms: the saves are
+    /// converted on the way ([`crate::convert`]).
+    pub conversion: Option<Conversion>,
+    /// Why they couldn't be ([`Blocker::Unconvertible`]).
+    pub unconvertible: Option<String>,
+}
+
+/// A save converted between two formats of a game's rule.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(rename = "MigrationConversion")]
+pub struct Conversion {
+    /// The formats, as the interface names them.
+    pub from: String,
+    pub to: String,
+    /// Parts of the save the target's format has no place for: they stay
+    /// behind.
+    pub dropped: Vec<String>,
 }
 
 impl Plan {
@@ -522,6 +544,10 @@ pub fn blockers(cfg: &AppConfig, req: &Request, probe: &dyn Probe) -> Vec<Blocke
 /// make, nothing that fits.
 fn plan_blockers(plan: &Plan, target: &str) -> Vec<Blocker> {
     let mut out = Vec::new();
+    if let Some(reason) = &plan.unconvertible {
+        out.push(Blocker::Unconvertible { reason: reason.clone() });
+        return out;
+    }
     let landed = plan.items.iter().any(|i| i.replaces || matches!(i.by, By::Class | By::Picked | By::Rule | By::Same));
     if plan.needs_folder {
         out.push(Blocker::NeedsFolder { name: target.to_string() });
@@ -1072,6 +1098,25 @@ fn by_rule(
     plan.target_version = crosssaves::local_version(target, current, roots);
     plan.too_new = too_new(rule, &plan);
     let to = savelib::save_scope(target);
+    // Other formats there (or another name for a save of one file): the
+    // saves are decoded and encoded for the target on the way.
+    let saves: Vec<(String, Vec<u8>)> = match crosssaves::conversion(rule, &savelib::save_scope(src), &to) {
+        None => saves.into_iter().map(|(rel, d)| (rel, d.clone())).collect(),
+        Some((from_fmt, to_fmt)) => {
+            let input: crate::convert::Files = saves.into_iter().map(|(rel, d)| (rel, d.clone())).collect();
+            let name = |id: &str| crate::convert::codec(id).map_or(id.to_string(), |c| c.name().to_string());
+            match crate::convert::convert(&input, &from_fmt, &to_fmt, rule.file_names.get(&to).map(String::as_str)) {
+                Ok(out) => {
+                    plan.conversion = Some(Conversion { from: name(&from_fmt), to: name(&to_fmt), dropped: out.dropped });
+                    out.files.into_iter().collect()
+                }
+                Err(e) => {
+                    plan.unconvertible = Some(format!("{e:#}"));
+                    Vec::new()
+                }
+            }
+        }
+    };
     let Some(dir) = base.map(Path::to_path_buf).or_else(|| crosssaves::folder_on_device(rule, &to, current, roots)) else {
         plan.needs_folder = true;
         return (plan, Work::Files(Vec::new()));
@@ -1092,7 +1137,7 @@ fn by_rule(
             by: By::Rule,
             class: None,
         });
-        writes.push((dest, data.clone()));
+        writes.push((dest, data));
     }
     plan.matched = plan.items.iter().filter(|i| i.replaces).count();
     plan.base = Some(dir.display().to_string());

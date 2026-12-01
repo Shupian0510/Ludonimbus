@@ -113,6 +113,11 @@ fn push_common(out: &mut Vec<String>, saves: &[String], ludusavi: Option<&str>, 
     if k.chars().count() >= 3 {
         out.push(format!("name:{scope}:{k}"));
     }
+    // A recompilation or port is one game, whatever the name says
+    // (`rules/games` covers it by `adapter:<key>`, as the cloud's records do).
+    if adapters::find(scope).is_some_and(|a| !a.is_emulator()) {
+        out.push(format!("adapter:{scope}"));
+    }
 }
 
 /// One library entry for [`families`]: a game on this device or one only
