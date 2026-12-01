@@ -49,6 +49,9 @@ pub enum SourceKind {
     Ps4port,
     /// Save rules (TrophyNX format).
     Rules,
+    /// The Xbox network ([`crate::xboxlive`]): the signed-in account's
+    /// achievements of an Xbox title (`source_id`: its title id).
+    Xbox,
 }
 
 impl SourceKind {
@@ -60,6 +63,7 @@ impl SourceKind {
             SourceKind::Rpcs3 => "RPCS3",
             SourceKind::Ps4port => "PS4 port",
             SourceKind::Rules => "TrophyNX",
+            SourceKind::Xbox => "Xbox",
         }
     }
 }
@@ -378,7 +382,21 @@ pub fn scan(cfg: &AppConfig, game: &GameEntry, binding: &Binding) -> Result<Scan
         SourceKind::Retroachievements => retro::scan(&settings(), binding),
         SourceKind::Shadps4 | SourceKind::Lantern | SourceKind::Rpcs3 | SourceKind::Ps4port => trophy::scan(cfg, game, binding),
         SourceKind::Rules => rules::scan(cfg, game, binding),
+        SourceKind::Xbox => xbox_scan(binding),
     }
+}
+
+/// The Xbox network's achievements of the title `binding.source_id`, as
+/// the signed-in account has them.
+fn xbox_scan(binding: &Binding) -> Result<Scan> {
+    let list = crate::xboxlive::achievements(&binding.source_id)?;
+    let title = crate::xboxlive::cache().titles.into_iter().find(|t| t.title_id == binding.source_id).map(|t| t.name);
+    let unlocks = list.iter().filter_map(|a| a.unlocked.map(|at| Unlock { id: a.id.clone(), unlocked_at: at, hardcore: false })).collect();
+    let achievements = list
+        .into_iter()
+        .map(|a| Achievement { id: a.id, name: a.name, description: a.description, icon: a.icon, hidden: a.hidden, points: a.gamerscore, grade: None })
+        .collect();
+    Ok(Scan { schema: Some(Schema { source: SourceKind::Xbox, source_id: binding.source_id.clone(), title, achievements }), unlocks, quiet: Vec::new() })
 }
 
 /// Files that change when an achievement unlocks (watched while the game runs).

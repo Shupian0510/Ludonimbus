@@ -35,6 +35,8 @@ import type {
   DeviceGames,
   DeviceInfo,
   Added,
+  XboxDeviceCode,
+  XboxStatus,
   EmulatorEntry,
   EmulatorHere,
   EmulatorView,
@@ -178,6 +180,15 @@ if (!mockScene) {
 // What each game's saves are made on, and how the app shows that (the logo
 // is the program's own icon when this PC has it).
 const mockPlatforms: Record<string, string> = { "zelda-oot-longshot": "recomp:longshot", "fe-fortunes-weave": "recomp:fefw", "bloodborne-lantern": "emu:shadps4", "doom-eternal": "pc:xbox", "slay-the-spire": "pc:steam", hades: "pc:steam" };
+/** The Xbox account (Settings → Accounts, commands/accounts.rs): signed in in the scene that shows it. */
+const mockXbox: XboxStatus = {
+  available: true,
+  account: mockScene === "settings-accounts" ? { gamertag: "NimbusPlayer", xuid: "2535400000000000" } : null,
+  fetchedAt: mockScene === "settings-accounts" ? ago(42) : null,
+  titles: mockScene === "settings-accounts" ? 37 : 0,
+  inLibrary: mockScene === "settings-accounts" ? 2 : 0,
+};
+let mockXboxCancelled = false;
 /** Games whose line has online auto-sync on (sync/auto.rs). */
 const mockAuto = new Set<string>(["celeste"]);
 /** The other devices that have a game, from their lists of games (presence.rs): a Steam Deck that added it, a handheld or laptop that only installed it. */
@@ -1560,6 +1571,27 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     }
     case "wake_background":
       return delay(undefined);
+    case "xbox_status":
+      return delay<XboxStatus>({ ...mockXbox });
+    case "xbox_sign_in_start":
+      mockXboxCancelled = false;
+      return delay<XboxDeviceCode>({ userCode: "F7KQ-2M9D", verificationUri: "https://www.microsoft.com/link", expiresIn: 900 }, 400);
+    case "xbox_sign_in_wait": {
+      // The user enters the code on Microsoft's page a few seconds later.
+      await delay(undefined, 4000);
+      if (mockXboxCancelled) throw new Error(L("已取消", "Cancelled"));
+      Object.assign(mockXbox, { account: { gamertag: "NimbusPlayer", xuid: "2535400000000000" }, fetchedAt: new Date().toISOString(), titles: 37, inLibrary: 2 });
+      return { ...mockXbox };
+    }
+    case "xbox_sign_in_cancel":
+      mockXboxCancelled = true;
+      return delay(undefined);
+    case "xbox_sign_out":
+      Object.assign(mockXbox, { account: null, fetchedAt: null, titles: 0, inLibrary: 0 });
+      return delay<XboxStatus>({ ...mockXbox }, 300);
+    case "xbox_refresh":
+      mockXbox.fetchedAt = new Date().toISOString();
+      return delay<XboxStatus>({ ...mockXbox }, 900);
     case "game_devices":
       return delay<GameDevices>({ devices: mockGameDevices[key] ?? [], platforms: platformMarks }, 150);
     case "device_games":

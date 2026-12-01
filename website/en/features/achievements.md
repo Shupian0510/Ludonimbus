@@ -11,9 +11,10 @@ Achievements for emulated, recompiled and ported games: from the emulator's trop
 | shadPS4, Lantern Engine | PS4 games | Reads the emulator's trophy records. Bloodborne on Lantern is linked automatically when Ludonimbus starts |
 | RPCS3 | PS3 games | Reads RPCS3's trophy records |
 | PS4 ports | PC games ported from the PS4 version | Reads the original game's trophy file in the port's folder |
-| RetroAchievements | RetroArch, DuckStation, PCSX2, PPSSPP, Dolphin and other emulators with RetroAchievements | Connect your RetroAchievements account in Settings → Achievements |
+| RetroAchievements | RetroArch, DuckStation, PCSX2, PPSSPP, Dolphin and other emulators with RetroAchievements | Connect your RetroAchievements account in Settings → Accounts |
 | Save rules (TrophyNX) | Switch games on Ryujinx, Switch recomps, Breath of the Wild on Cemu | Tells achievements from the save. Rules come from the community project TrophyNX, downloaded at runtime and cached for offline use |
 | Save rules (Ludonimbus) | Ocarina of Time on Longshot | Rules that come with Ludonimbus |
+| Xbox | Xbox app (Game Pass) versions | Sign in to Xbox in Settings → Accounts; the games the account played are linked by themselves (unlocks on a console count too) |
 
 Save rules have no achievement icons, so those achievements show the game's own icon: its icon in Steam, the one chosen in Ludonimbus, or the icon built into the game's program; a trophy glyph when there is none.
 

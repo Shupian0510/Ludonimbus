@@ -1,0 +1,114 @@
+//! Settings → Accounts: the game platforms Ludonimbus signs in to for play
+//! time and achievements. The Xbox network for now ([`xboxlive`]): a device
+//! code the user enters on Microsoft's page, then the account's titles, play
+//! time and achievements.
+
+use super::{blocking, CmdResult};
+use ludonimbus_core::achievements as ach;
+use ludonimbus_core::{config, logger, xboxlive};
+use serde::Serialize;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use ts_rs::TS;
+
+/// The Xbox account as Settings shows it.
+#[derive(Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct XboxStatus {
+    /// This build can sign in (it was built with a Microsoft app).
+    available: bool,
+    account: Option<xboxlive::Account>,
+    /// When the titles were read last.
+    fetched_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// Games the account played.
+    titles: usize,
+    /// Of those, the ones in the library (Xbox app versions).
+    in_library: usize,
+}
+
+fn status() -> XboxStatus {
+    let c = xboxlive::cache();
+    let in_library = config::load().map(|cfg| cfg.games.iter().filter(|g| xboxlive::title_of(&c, g).is_some()).count()).unwrap_or(0);
+    XboxStatus { available: xboxlive::client_id().is_some(), account: xboxlive::account(), fetched_at: c.fetched_at, titles: c.titles.len(), in_library }
+}
+
+#[tauri::command]
+pub async fn xbox_status() -> CmdResult<XboxStatus> {
+    blocking(|| Ok(status())).await
+}
+
+/// The sign-in under way, and the switch that stops waiting for it.
+static PENDING: Mutex<Option<xboxlive::DeviceCode>> = Mutex::new(None);
+static CANCEL: AtomicBool = AtomicBool::new(false);
+
+/// Start signing in: the code to enter on Microsoft's page.
+#[tauri::command]
+pub async fn xbox_sign_in_start() -> CmdResult<xboxlive::DeviceCode> {
+    blocking(|| {
+        let code = xboxlive::start_sign_in()?;
+        *PENDING.lock().unwrap_or_else(|e| e.into_inner()) = Some(code.clone());
+        CANCEL.store(false, Ordering::SeqCst);
+        Ok(code)
+    })
+    .await
+}
+
+/// Wait until the user signed in on Microsoft's page, then read the
+/// account's games and link the achievements of the ones in the library.
+#[tauri::command]
+pub async fn xbox_sign_in_wait() -> CmdResult<XboxStatus> {
+    blocking(|| {
+        let code = PENDING.lock().unwrap_or_else(|e| e.into_inner()).clone().ok_or_else(|| anyhow::anyhow!("no sign-in under way"))?;
+        let result = xboxlive::wait_sign_in(&code, &CANCEL);
+        *PENDING.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        result?;
+        after_refresh(xboxlive::refresh());
+        Ok(status())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn xbox_sign_in_cancel() -> CmdResult<()> {
+    CANCEL.store(true, Ordering::SeqCst);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn xbox_sign_out() -> CmdResult<XboxStatus> {
+    blocking(|| {
+        xboxlive::sign_out()?;
+        Ok(status())
+    })
+    .await
+}
+
+/// Read the account's games and play time again now.
+#[tauri::command]
+pub async fn xbox_refresh() -> CmdResult<XboxStatus> {
+    blocking(|| {
+        let r = xboxlive::refresh();
+        let failed = r.as_ref().err().map(|e| format!("{e:#}"));
+        after_refresh(r);
+        if let Some(e) = failed {
+            anyhow::bail!(e);
+        }
+        Ok(status())
+    })
+    .await
+}
+
+/// After the titles were read: the library's Xbox app games the account
+/// played get their achievements linked.
+pub fn after_refresh(r: anyhow::Result<xboxlive::Cache>) {
+    match r {
+        Ok(_) => {
+            if let Ok(cfg) = config::load() {
+                for key in ach::link_obvious(&cfg) {
+                    logger::log("xbox", format!("{key}: Xbox achievements linked"));
+                }
+            }
+        }
+        Err(e) => logger::log("xbox", format!("reading the Xbox account failed: {e:#}")),
+    }
+}

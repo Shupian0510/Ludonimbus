@@ -17,6 +17,8 @@ import type {
   DeviceGames,
   DeviceInfo,
   EmulatorHere,
+  XboxDeviceCode,
+  XboxStatus,
   PlatformFind,
   PlatformView,
   Found,
@@ -90,6 +92,8 @@ export type {
   DeviceHas,
   DeviceInfo,
   EmulatorHere,
+  XboxDeviceCode,
+  XboxStatus,
   PlatformDir,
   PlatformFind,
   PlatformView,
@@ -454,6 +458,14 @@ export const api = {
   devices: () => invoke<DeviceInfo[]>("list_devices"),
   /** How many games each device has, from the devices' lists of games. */
   deviceGames: () => invoke<DeviceGames[]>("device_games"),
+  /** Settings → Accounts: the Xbox network (commands/accounts.rs). */
+  xboxStatus: () => invoke<XboxStatus>("xbox_status"),
+  xboxSignInStart: () => invoke<XboxDeviceCode>("xbox_sign_in_start"),
+  /** Waits until the code was entered on Microsoft's page (or the sign-in is cancelled). */
+  xboxSignInWait: () => invoke<XboxStatus>("xbox_sign_in_wait"),
+  xboxSignInCancel: () => invoke<void>("xbox_sign_in_cancel"),
+  xboxSignOut: () => invoke<XboxStatus>("xbox_sign_out"),
+  xboxRefresh: () => invoke<XboxStatus>("xbox_refresh"),
   renameDevice: (id: string, name: string) => invoke<void>("rename_device", { id, name }),
   deleteDevice: (id: string) => invoke<void>("delete_device", { id }),
   ludusaviSearch: (query: string) => invoke<string[]>("ludusavi_search", { query }),

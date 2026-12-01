@@ -9,6 +9,7 @@ use anyhow::{anyhow, bail, Result};
 use ludonimbus_core::config::GameEntry;
 use ludonimbus_core::sync::{self, Ctx};
 
+pub mod accounts;
 pub mod cloud;
 pub mod emulators;
 pub mod games;

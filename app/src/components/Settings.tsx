@@ -11,6 +11,7 @@ import { SteamPluginPanel } from "./SteamPlugin";
 import { HandheldPanel } from "./HandheldPanel";
 import { NxPanel } from "./NxPanel";
 import { SpeedTestPanel } from "./SpeedTest";
+import { AccountsPanel } from "./AccountsPanel";
 import { AchievementSettingsPanel } from "./Achievements";
 import { Meter } from "./kit";
 import { Badge, Button, Drawer, Hint, Icon, Spinner, Toggle, useUi } from "./ui";
@@ -43,7 +44,7 @@ function currentLabel(s: Settings): string {
   }
 }
 
-export type SettingsSection = "cloud" | "general" | "devices" | "steam" | "handheld" | "media" | "about";
+export type SettingsSection = "cloud" | "general" | "devices" | "steam" | "handheld" | "media" | "accounts" | "about";
 
 function sectionForScene(s: string | null): SettingsSection | null {
   if (!s || !(s in SCENE_SETTINGS)) return null;
@@ -54,6 +55,7 @@ function sectionForScene(s: string | null): SettingsSection | null {
   if (target === "settings-devices") return "devices";
   if (target.startsWith("settings-steam")) return "steam";
   if (target === "settings-sgdb" || target === "settings-achievements") return "media";
+  if (target === "settings-xbox") return "accounts";
   return "cloud";
 }
 
@@ -213,6 +215,7 @@ export function SettingsPage({
     { id: "steam", icon: "steam", label: st.sections.steam },
     { id: "handheld", icon: "dev-handheld", label: st.sections.handheld },
     { id: "media", icon: "trophy", label: st.sections.media },
+    { id: "accounts", icon: "gamepad", label: st.sections.accounts },
     { id: "about", icon: "info", label: st.sections.about },
   ];
 
@@ -496,6 +499,7 @@ export function SettingsPage({
             </>
           )}
 
+          {section === "accounts" && <AccountsPanel />}
           {section === "media" && (
             <>
               <SgdbPanel />
