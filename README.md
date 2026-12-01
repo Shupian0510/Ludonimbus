@@ -243,6 +243,7 @@ Issues and pull requests are welcome, especially new emulator and game save rule
 - [OpenList](https://github.com/OpenListTeam/OpenList) (AGPL-3.0): connects Quark and Baidu Netdisk, downloaded from its official release page when first used.
 - [XGP-save-extractor](https://github.com/Z1ni/XGP-save-extractor) (MIT): how Xbox app save containers are read, and what each game's save files are called; its per-game rules are in `adapters/xbox-saves.yaml`. Writing follows [AbioticEditor's notes on the Game Pass format](https://christophervr.github.io/AbioticEditor/reference/game-pass-format).
 - [borealis](https://github.com/xfangfang/borealis) (Apache-2.0): the Switch app's interface.
+- [Kenney Input Prompts](https://kenney.nl/assets/input-prompts) (CC0): the big screen's controller button glyphs.
 - [Tauri](https://tauri.app/)
 
 ## License
