@@ -57,6 +57,8 @@ export const SCENE_SETTINGS: Record<string, string | null> = {
   "settings-achievements": "settings-achievements",
   "settings-accounts": "settings-xbox",
   "settings-speed": "settings-speed",
+  // Big screen & Switch as on Linux: the Decky plugin and the background service.
+  "settings-linux": "settings-handheld",
 };
 
 /** "Add game" scenes and their tab. */

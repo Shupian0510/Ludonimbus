@@ -10,9 +10,12 @@
 # What goes where:
 #   ~/.local/share/ludonimbus/Ludonimbus.AppImage    the app (desktop mode)
 #   ~/.config/Ludonimbus/bin/ludonimbus-run          the Steam launch wrapper
-#   ~/.config/Ludonimbus/bin/ludonimbus-agent        the background service (Game Mode)
 #   ~/.local/share/applications/ludonimbus.desktop   menu entry
-#   ~/.config/systemd/user/ludonimbus-agent.service  starts the service at login
+#   ~/.config/systemd/user/ludonimbus-agent.service  the background service (Game Mode):
+#                                                    the AppImage with --agent, at login
+#
+# The service runs the AppImage itself, so the app's in-app updates update it
+# too (it starts again after one).
 #
 # The service runs at a lower CPU and disk priority than games, and keeps
 # running after you log out (switching between Game Mode and desktop mode
@@ -106,11 +109,11 @@ fi
 
 mkdir -p "$app_dir" "$bin" "$unit_dir" "$data/applications"
 install -m 755 "$appimage" "$app_dir/Ludonimbus.AppImage"
-for f in ludonimbus-run ludonimbus-agent; do
-  if [ -f "$here/$f" ]; then
-    install -m 755 "$here/$f" "$bin/$f"
-  fi
-done
+if [ -f "$here/ludonimbus-run" ]; then
+  install -m 755 "$here/ludonimbus-run" "$bin/ludonimbus-run"
+fi
+# Older versions ran a separate background program: the AppImage does it now.
+rm -f "$bin/ludonimbus-agent"
 printf '%s' "$app_dir/Ludonimbus.AppImage" > "$bin/app-path"
 
 if [ -f "$here/ludonimbus.png" ]; then
@@ -128,10 +131,8 @@ Categories=Game;Utility;
 Terminal=false
 EOF
 
-if [ -x "$bin/ludonimbus-agent" ]; then
-  write_unit "\"$bin/ludonimbus-agent\""
-  start_service "$bin/ludonimbus-agent"
-fi
+write_unit "\"$app_dir/Ludonimbus.AppImage\" --agent"
+start_service "$app_dir/Ludonimbus.AppImage --agent"
 
 echo "Ludonimbus installed."
 echo "  Desktop mode: open Ludonimbus from the menu, connect a cloud and add games."

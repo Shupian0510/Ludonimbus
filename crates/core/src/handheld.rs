@@ -286,11 +286,13 @@ fn chassis_type() -> Option<u32> {
     }
 }
 
-/// The handheld this is, when its firmware names a known one. Only a hint
-/// for defaults (the first-run guide's handheld step, Settings): it never
-/// switches the view by itself, since a handheld can sit in a dock.
+/// The handheld this is, when its firmware names a known one, or DroidDeck
+/// (an Android handheld, whose firmware Linux doesn't see). Only a hint for
+/// defaults (the device's name, the first-run guide's handheld step,
+/// Settings): it never switches the view by itself, since a handheld can sit
+/// in a dock.
 pub fn device() -> Option<String> {
-    match_device(&firmware_names()).map(str::to_string)
+    match_device(&firmware_names()).map(str::to_string).or_else(|| droiddeck().then(|| "DroidDeck".to_string()))
 }
 
 fn match_device(names: &[String]) -> Option<&'static str> {

@@ -3,8 +3,9 @@ name: Linux package
 # Builds the Linux download for one architecture: the AppImage on its own
 # (`Ludonimbus-<version>-<arch>.AppImage`, what DroidDeck's "import from
 # GitHub" and AppImage managers pick), and the tarball with the launch
-# wrapper, background service and install script; the x86_64 run also builds
-# the Decky plugin. ci.yml calls it for development builds and release.yml
+# wrapper, background service and install script. Both carry the Decky plugin
+# (Settings › Big screen & Switch installs it), which the artifact has on its
+# own too. ci.yml calls it for development builds and release.yml
 # for releases, so both are built the same way. aarch64 runs on GitHub's ARM
 # machines; Ludusavi has no ARM release, so it is built from source there.
 # With the updater key (releases), the AppImage is signed for in-app updates.
@@ -71,6 +72,9 @@ jobs:
           version="$(sed -n 's/^LUDUSAVI_VERSION=//p' scripts/prepare-sidecars.sh)"
           cargo install ludusavi --locked --version "$version" --root "$RUNNER_TEMP/ludusavi"
           echo "LUDUSAVI_BIN=$RUNNER_TEMP/ludusavi/bin/ludusavi" >> "$GITHUB_ENV"
+      # The app carries the Decky plugin; prepare-sidecars.sh expects it built.
+      - name: Decky plugin
+        run: bash scripts/build-decky.sh "$GITHUB_WORKSPACE/Ludonimbus-decky.zip"
       - name: Build
         env:
           APPIMAGE_EXTRACT_AND_RUN: "1"
@@ -110,16 +114,6 @@ jobs:
           if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then echo "No updater key: unsigned"; exit 0; fi
           image="$(ls Ludonimbus-*-${{ inputs.arch }}.AppImage)"
           (cd app && npx tauri signer sign "../$image")
-      - name: Decky plugin
-        if: inputs.arch == 'x86_64'
-        working-directory: plugin-decky
-        run: |
-          npm ci
-          npm run build
-          mkdir -p Ludonimbus
-          cp -r dist main.py plugin.json package.json Ludonimbus/
-          cp ../LICENSE Ludonimbus/
-          zip -r ../Ludonimbus-decky.zip Ludonimbus
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ inputs.artifact }}

@@ -151,6 +151,46 @@ pub fn exe_dir() -> PathBuf {
 /// File name of the Steam launch wrapper on this system.
 pub const RUNNER_NAME: &str = if cfg!(windows) { "ludonimbus-run.exe" } else { "ludonimbus-run" };
 
+/// What an AppImage's runtime sets for the app's own GTK and libraries:
+/// other programs started from it would load those and break.
+const APPIMAGE_VARS: &[&str] = &[
+    "LD_LIBRARY_PATH",
+    "GTK_DATA_PREFIX",
+    "GTK_EXE_PREFIX",
+    "GTK_PATH",
+    "GTK_THEME",
+    "GTK_IM_MODULE_DIR",
+    "GTK_IM_MODULE_FILE",
+    "GDK_BACKEND",
+    "GDK_PIXBUF_MODULEDIR",
+    "GDK_PIXBUF_MODULE_FILE",
+    "GIO_MODULE_DIR",
+    "GIO_EXTRA_MODULES",
+    "GSETTINGS_SCHEMA_DIR",
+    "PYTHONHOME",
+    "PYTHONPATH",
+    "QT_PLUGIN_PATH",
+];
+
+/// A program of the system, started from Ludonimbus: inside an AppImage
+/// without [`APPIMAGE_VARS`] and the AppImage's own folders in
+/// `XDG_DATA_DIRS`.
+pub fn host_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    let mut cmd = std::process::Command::new(program);
+    if let Some(appdir) = std::env::var_os("APPDIR") {
+        for name in APPIMAGE_VARS {
+            cmd.env_remove(name);
+        }
+        if let Some(dirs) = std::env::var_os("XDG_DATA_DIRS") {
+            let keep: Vec<PathBuf> = std::env::split_paths(&dirs).filter(|d| !d.starts_with(&appdir)).collect();
+            if let Ok(v) = std::env::join_paths(keep) {
+                cmd.env("XDG_DATA_DIRS", v);
+            }
+        }
+    }
+    cmd
+}
+
 /// The Flatpak's app id.
 pub const FLATPAK_ID: &str = "io.github.shupian0510.ludonimbus";
 
@@ -163,7 +203,11 @@ pub fn self_command() -> std::io::Result<(PathBuf, Vec<String>)> {
     self_command_from(|k| std::env::var(k).ok(), in_flatpak(), std::env::current_exe)
 }
 
-fn self_command_from(var: impl Fn(&str) -> Option<String>, flatpak: bool, exe: impl FnOnce() -> std::io::Result<PathBuf>) -> std::io::Result<(PathBuf, Vec<String>)> {
+fn self_command_from(
+    var: impl Fn(&str) -> Option<String>,
+    flatpak: bool,
+    exe: impl FnOnce() -> std::io::Result<PathBuf>,
+) -> std::io::Result<(PathBuf, Vec<String>)> {
     if let Some(image) = var("APPIMAGE").filter(|p| !p.trim().is_empty()) {
         return Ok((PathBuf::from(image), Vec::new()));
     }

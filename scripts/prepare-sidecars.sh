@@ -4,13 +4,14 @@
 #   app/src-tauri/binaries/ludonimbus-run-<triple>   Steam launch wrapper, built here
 #   app/src-tauri/binaries/ludusavi-<triple>         official Ludusavi release, checksum-verified
 #   app/src-tauri/plugin/ludonimbus.star             Steam plugin, built by build-plugin.ps1
+#   app/src-tauri/plugin/Ludonimbus-decky.zip        Decky plugin (Linux), built by build-decky.sh
 #
 # Usage:
 #   scripts/prepare-sidecars.sh                       debug build; Ludusavi from its checksum-verified release
 #   scripts/prepare-sidecars.sh --release             release build
 #   scripts/prepare-sidecars.sh --ludusavi <file>     use a Ludusavi binary you already have
 #   scripts/prepare-sidecars.sh --stand-ins           compile checks only (CI): empty files
-#                                                     instead of Ludusavi and the plugin
+#                                                     instead of Ludusavi and the plugins
 set -euo pipefail
 
 LUDUSAVI_VERSION=0.31.0
@@ -87,6 +88,18 @@ if [ ! -s "$plugin" ]; then
     echo "WARNING: empty stand-in for the Steam plugin (compile checks only, not for a release)"
   else
     echo "The Steam plugin is missing: run scripts/build-plugin.ps1 (PowerShell 7) first" >&2
+    exit 1
+  fi
+fi
+
+# Linux: the Decky plugin the app carries (tauri.linux.conf.json).
+decky="$root/app/src-tauri/plugin/Ludonimbus-decky.zip"
+if [ "$(uname -s)" = Linux ] && [ ! -s "$decky" ]; then
+  if [ "$stand_ins" = 1 ]; then
+    : > "$decky"
+    echo "WARNING: empty stand-in for the Decky plugin (compile checks only, not for a release)"
+  else
+    echo "The Decky plugin is missing: run scripts/build-decky.sh first" >&2
     exit 1
   fi
 fi

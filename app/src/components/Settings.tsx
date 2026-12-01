@@ -56,6 +56,7 @@ function sectionForScene(s: string | null): SettingsSection | null {
   if (target.startsWith("settings-steam")) return "steam";
   if (target === "settings-sgdb" || target === "settings-achievements") return "media";
   if (target === "settings-xbox") return "accounts";
+  if (target === "settings-handheld") return "handheld";
   return "cloud";
 }
 

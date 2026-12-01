@@ -434,6 +434,25 @@
 12. 在认得出的掌机上（或开着全屏体验）第一次打开：首次引导问「这是掌机吗」，默认选「是」；选「否」时设置是「自动」。
 13. **〔核实〕** 从 Xbox 应用打开、退出后窗口只是收起：Xbox 应用还把它当成在运行吗？是的话，用带 `--handheld` 的那一项。
 
+## T12b：Linux 下载、Decky 插件和 DroidDeck
+
+自动测试：`decky.rs`、`service.rs`、`paths.rs`（`ludonimbus_starts_again_from_its_appimage_or_flatpak`）、`logos.rs`（`linux_programs_by_their_desktop_icon`）、`adapters.rs`（EmuDeck 启动脚本）、`handheld_shortcut.rs`。
+
+1. RC 的 Release 页面上有 `Ludonimbus-<版本>-x86_64.AppImage`、`Ludonimbus-<版本>-aarch64.AppImage`、两个 tar.gz 和 `Ludonimbus-decky.zip`；`latest.json` 里有 `linux-x86_64` 和 `linux-aarch64`。
+2. Deck 桌面模式，只下载 x86-64 AppImage、直接打开：
+   - 「设置 → 大屏幕与 Switch」有「Decky 插件」和「后台服务」两行。
+   - 没装 Decky Loader 时点「安装」：Konsole 打开，先跑 Decky 的官方安装器（选 Release），再装插件，输一次密码；回到 Ludonimbus 时那一行**应该**是「已安装」。后台服务也**应该**已经开启：`systemctl --user status ludonimbus-agent` 是 active，ExecStart 是 AppImage 的路径加 `--agent`。
+   - 已装 Decky 时点「安装」：只装插件。没设过密码时终端**应该**提示先用 `passwd` 设一个。
+   - 「保存 ZIP」：文件在 ~/Downloads；游戏模式里 Decky › 设置 › 开发者 →「从 ZIP 文件安装插件」能装上。
+   - 切到游戏模式：快捷菜单里有 Ludonimbus，能列出游戏、立即同步（后台服务在跑）。
+3. 把 AppImage 移到别的文件夹再打开：后台服务的 ExecStart **应该**跟着改到新位置并重启。Steam 里 Ludonimbus 的快捷方式**应该**指向 AppImage 文件（以前的版本写的是 `/tmp/.mount_…` 的临时路径；Steam 关着时打开 Ludonimbus 会自动改好）。
+4. 用 `install-linux.sh` 装过旧版的 Deck：重新运行脚本（或在应用里打开一次）后，用户服务**应该**改成 `Ludonimbus.AppImage --agent`，`~/.config/Ludonimbus/bin/ludonimbus-agent` 不再使用。
+5. 应用里「检查更新」：有新版本时下载、替换 AppImage 并重启，后台服务也重启成新版（只有正式发布带签名）。
+6. 新装的 Deck：设备名默认是「Steam Deck」或「Steam Deck OLED」。
+7. EmuDeck 装的模拟器：扫描认得出 ~/Applications 和 ~/Emulation/tools 里的 AppImage、Flatpak 版、PATH 里的程序；Steam ROM Manager 建的快捷方式（启动 `Emulation/tools/launchers/*.sh`）也认得出。按来源分组时，模拟器的标志是桌面上显示的那个图标。
+8. **DroidDeck**（ARM64 安卓掌机）：「从 GitHub 导入」选到 aarch64 的 AppImage；打开后是大屏幕；设备名默认 DroidDeck，设备列表里是掌机图标。「保存 ZIP」后在 DroidDeck 里从 ZIP 导入插件。**〔核实〕** ARM64 版的窗口能正常显示、能同步；插件在 DroidDeck 里能不能连上 Ludonimbus（DroidDeck 里多半没有 systemd，「后台服务」那一行不显示）。
+9. Flatpak 版：「Decky 插件」只有「保存 ZIP」（沙箱里打不开终端），没有「后台服务」那一行（用 `install-linux.sh --flatpak`）。
+
 ## T13：Switch 和模拟器
 
 自动测试：`switch_cross_emulator.rs`、`nx_lan.rs`、`cross_saves.rs`、`sync_rule.rs`。
