@@ -113,6 +113,12 @@ fn read(z: &mut zip::ZipArchive<std::io::Cursor<Vec<u8>>>, name: &str) -> String
     data
 }
 
+fn read_bytes(z: &mut zip::ZipArchive<std::io::Cursor<Vec<u8>>>, name: &str) -> Vec<u8> {
+    let mut data = Vec::new();
+    z.by_name(name).unwrap().read_to_end(&mut data).unwrap();
+    data
+}
+
 #[test]
 fn switch_client_round_trip() {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
@@ -599,14 +605,20 @@ fn a_switch_takes_another_platforms_save_through_the_rule() {
     let (_, r) = upload_to(SDV, &a, &format!("user={U1}&backup=1&parent={s1}"), &mine);
     assert_eq!(r["existing"], true);
     let mut z = download_with(&a, json!({ "title": SDV, "id": steam.id, "user": U1, "line": from["line"], "base": s1 }));
-    assert_eq!(read(&mut z, "nxsave-0100e65002bb8000/Farm_1/Farm_1"), "farm from the pc");
+    // The farm compressed, as the Switch game keeps it; converted only now,
+    // on its way to the Switch (the PC's version in the cloud is as it was).
+    let farm = read_bytes(&mut z, "nxsave-0100e65002bb8000/Farm_1/Farm_1");
+    assert_eq!(&farm[..2], &[0x78, 0x9c]);
+    let mut unpacked = Vec::new();
+    flate2::read::ZlibDecoder::new(farm.as_slice()).read_to_end(&mut unpacked).unwrap();
+    assert_eq!(unpacked, b"farm from the pc");
     assert_eq!(read(&mut z, "nxsave-0100e65002bb8000/Farm_1/SaveGameInfo"), "<pc/>");
     assert_eq!(read(&mut z, "nxsave-0100e65002bb8000/options.bin"), "switch options");
     assert_eq!(read(&mut z, "nxdevice-0100e65002bb8000/d.bin"), "device");
     assert_eq!(z.len(), 4, "nothing else: not the PC's settings");
     // The Switch writes it and makes it the newest of its line.
     let taken = zip_of(&[
-        ("nxsave-0100e65002bb8000/Farm_1/Farm_1", b"farm from the pc"),
+        ("nxsave-0100e65002bb8000/Farm_1/Farm_1", farm.as_slice()),
         ("nxsave-0100e65002bb8000/Farm_1/SaveGameInfo", b"<pc/>"),
         ("nxsave-0100e65002bb8000/options.bin", b"switch options"),
         ("nxdevice-0100e65002bb8000/d.bin", b"device"),

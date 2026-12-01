@@ -257,6 +257,15 @@ fn rule_local(game: &GameEntry, rule: &Rule, paths: &[String], roots: &BTreeMap<
     (logical.contains('/') && !logical.starts_with("abs/") && !logical.starts_with("drive-")).then_some(logical)
 }
 
+/// Whether the game's rule gives the version's platform and the platform of
+/// a line of format `line_format` other save formats (Stardew Valley's farms
+/// are compressed on the Switch): saves between the two are converted on
+/// the way ([`crate::transfer`]), so the version never shares that line, as
+/// bindings move files as they are.
+fn needs_conversion(rule: &Rule, game: &GameEntry, line_format: &str) -> bool {
+    upgrade::scope_of_format(line_format).is_some_and(|there| crosssaves::conversion(rule, there, &savelib::save_scope(game)).is_some())
+}
+
 /// [`suggestion`] for a line of another platform that the game's rule says
 /// keeps the same files: the bindings are the rule's. `canon` and `roots`:
 /// the files of the line's newest version and where its roots were.
@@ -342,7 +351,8 @@ fn here_for_rule(game: &GameEntry, rule: &Rule, map: Vec<Bind>, local: Option<&s
 /// line's newest version, the rule's folder here, the files the rule names.
 /// The line's other files are the other platform's ([`Suggestion::others`]),
 /// not files this version lacks a folder for. Every such pair is asked once
-/// for now ([`crosssaves::verified`]).
+/// for now ([`crosssaves::verified`]). A pair whose saves the rule converts
+/// ([`needs_conversion`]) is not offered.
 pub fn suggestion(ctx: &Ctx, game: &GameEntry) -> Result<Option<Suggestion>> {
     if !game.bind.is_empty() {
         return Ok(None);
@@ -354,6 +364,9 @@ pub fn suggestion(ctx: &Ctx, game: &GameEntry) -> Result<Option<Suggestion>> {
     let mut first: Option<Suggestion> = None;
     for (record, line, place, confirmed) in cloud.lines_to_ask(&game.key)? {
         let Some(def) = line.def.clone().filter(|d| !game.declined.contains(d)) else { continue };
+        if rule.is_some_and(|r| line.format != own_format && needs_conversion(r, game, &line.format)) {
+            continue;
+        }
         let view = cloud.peek(&place)?;
         let Some(head) = view.head_entries().last().cloned() else { continue };
         let manifest = saves::manifest(cloud.files(), &place, &view, &head.id)?;
@@ -545,6 +558,13 @@ pub(crate) fn auto(cloud: &Cloud, game: &GameEntry) -> Option<GameEntry> {
     // A rule pair's: this version's folder for the rule is this device's.
     let binds = match crosssaves::rule_for(game) {
         Some(rule) => {
+            // Not a pair whose saves the rule converts, though a Ludonimbus
+            // that didn't know confirmed it.
+            let own = savelib::save_scope(game);
+            if binds.iter().any(|b| rule.folders.keys().any(|s| crosssaves::is_folder(rule, s, &b.canon) && crosssaves::conversion(rule, s, &own).is_some())) {
+                log(format!("{key}: doesn't share the line of {record}: the game's saves are converted between those platforms"));
+                return None;
+            }
             let (files, roots) = snapshot::scan_own(game).unwrap_or_default();
             let here: Vec<String> = files.into_iter().map(|f| f.logical).collect();
             here_for_rule(game, rule, binds, rule_local(game, rule, &here, &roots).as_deref())

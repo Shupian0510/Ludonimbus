@@ -1219,10 +1219,26 @@ fn converted_for_switch(cfg: &AppConfig, from: &str, format: &str, rule: &crate:
         false => format!("{root}/{}/{rel}", folder.trim_matches('/')),
     };
     let mut out: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut own = None;
     if let Some(base) = &f.base {
-        let mine = version_for_switch(cfg, &f.own, base, title, job)?;
-        out.extend(unpack_from_switch(&mine, title)?.into_iter().filter(|(p, _)| crate::crosssaves::relative(rule, "switch", p, None).is_none()));
+        let mine = unpack_from_switch(&version_for_switch(cfg, &f.own, base, title, job)?, title)?;
+        own = mine.iter().filter_map(|(p, _)| crate::crosssaves::relative(rule, "switch", p, None)).min();
+        out.extend(mine.into_iter().filter(|(p, _)| crate::crosssaves::relative(rule, "switch", p, None).is_none()));
     }
+    // The Switch keeps them in another format (Stardew Valley's farms are
+    // compressed there): converted here, on the way, as every conversion is;
+    // the version in the cloud stays as its game wrote it.
+    let saves: Vec<(String, Vec<u8>)> = match crate::crosssaves::conversion(rule, scope, "switch") {
+        None => saves,
+        Some((from_fmt, to_fmt)) => {
+            let file = rule.file_names.get("switch").cloned().or(own);
+            let converted = crate::convert::convert(&saves.into_iter().collect(), &from_fmt, &to_fmt, file.as_deref())?;
+            if !converted.dropped.is_empty() {
+                crate::logger::log("nx", format!("{title:016X}: not on the Switch after converting: {}", converted.dropped.join(", ")));
+            }
+            converted.files.into_iter().collect()
+        }
+    };
     out.extend(saves.iter().map(|(rel, d)| (at(rel), d.clone())));
     zip_files(&out)
 }

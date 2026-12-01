@@ -493,16 +493,15 @@
    - 在电脑上取消配对：Switch 下次刷新时报错。
    - 从相册打开（内存少）时右下角会提示一次；大存档的游戏用按住 R 启动游戏的方式打开。
    - 配对或传输失败时把电脑的 `logs/` 发给我；Switch 卡住或闪退时告诉我在哪个画面、做了什么。
-3. **〔核实〕** 星露谷：Switch 上存档根目录的结构（发我一份文件列表），主存档文件是不是压缩的。
-4. **星露谷，PC 版和 Ryujinx / Switch 版按规则互相取回**（先做第 3 条；结构不一样的话这一条先不做）：
-   - PC 版先有存档、上传过；Ryujinx 版的「存档」页签里有「PC 版」一组，标「需要转换」，「?」里写着按「Stardew Valley」的规则。从 Steam 启动 PC 版之前，Ryujinx 版更新时会问，并有「以后自动接上」。
-   - 「取回到这里」：在 Ryujinx 里打开游戏，读得到 PC 上的农场。打开「共用进度」以后下面几条按自动接上来测。
-   - Switch 主机：X 里 PC 版标「需要转换」；取回后农场读得到，Switch 自己的设置没被换掉。
-   - 在 Ryujinx 里玩一天、存档、退出：PC 版下次启动拿到这一天。反过来再来一次。
-   - PC 上的 `startup_preferences` 之类不在农场文件夹里的文件不被动、不被换成 Switch 的。
-   - 第二台电脑上的 Ryujinx 版不再问，直接接上。
-   - PC 上的游戏比 Ryujinx 里的新（比如 1.6.15 对 1.6.8）时：Ryujinx 版不会自动拿 PC 的新存档，游戏页多一行「云端最新的存档是游戏 1.6.15 存的……」；手动「设为当前」时确认框里也有这句。
-   - 主机经局域网：主机上的星露谷传一次、取一次，PC 版能接上。
+3. **〔已核实，2026-12-01，真 Switch，游戏 1.6.9〕** 星露谷：存档数据里一个使用者一个文件夹，每个农场一个文件夹（`<农场>_<数字>/`），里面是和文件夹同名的主存档和 `SaveGameInfo`；根目录还有 `startup_preferences`（设置）；没有 `_old`。结构和 PC 一样，但**主存档是 zlib 压缩的**（标准级别，开头 `78 9C`），`SaveGameInfo` 和 `startup_preferences` 是明文 XML。所以规则改成按格式转换（`stardew-switch` ↔ `stardew-pc`）：只在转换时解压或压缩，上传时存档保持原样；PC 版和 Switch 一族（主机、Ryujinx、Eden）不再共用进度。
+4. **星露谷，PC 版和 Ryujinx / Switch 版按规则互相转换**（自动测试：`convert::stardew`、`cross_saves.rs`、`nx_lan.rs`、`sync_rule.rs` 的 `stardew_valley_is_not_offered`）：
+   - PC 版先有存档、上传过；Ryujinx 版的「存档」页签里有「PC 版」一组，标「需要转换」，「?」里写着按「星露谷物语」的规则。版本条菜单里**没有**「和 PC 版共用进度」；从 Steam 启动 PC 版之前 Ryujinx 版更新时会问，但**没有**「以后自动接上」。
+   - 「取回到这里」：转换屏写着「存档会从「PC」转换成「Switch」」；在 Ryujinx 里打开游戏，读得到 PC 上的农场。Ryujinx 存档文件夹里那个农场的主存档用记事本打开是乱码（压缩了），`SaveGameInfo` 是正常的 XML。
+   - 反过来：在 Ryujinx 里玩一天、存档、退出，PC 版「取回到这里」（或者从 Steam 启动时选用那边的进度）：「存档会从「Switch」转换成「PC」」，PC 上的主存档是正常的 XML，Steam 版读得到这一天。
+   - PC 上有 `_old` 备份时转到 Switch 一族：转换屏是黄色的一句「……「Switch」放不下 农场_数字/农场_数字_old、农场_数字/SaveGameInfo_old，这些留在原处」。
+   - Switch 主机：X 里 PC 版标「需要转换」；取回后农场读得到，Switch 自己的设置（`startup_preferences`）没被换掉。主机上的星露谷传一次，PC 版再「取回到这里」，Steam 版读得到。
+   - PC 上的 `startup_preferences`、`default_options` 之类不在农场文件夹里的文件不被动、不被换成 Switch 的。
+   - PC 上的游戏比 Ryujinx 里的新（比如 1.6.15 对 1.6.8）时：转到 Ryujinx 的确认框里有黄色提示，先更新 Ryujinx 里的游戏。
 
 ## T14：游戏时间
 

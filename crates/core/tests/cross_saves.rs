@@ -6,15 +6,18 @@
 //! saves, and every save version records the game version that wrote it.
 //! Then the PC's farms go back into a Switch version's save data, and into
 //! the Switch itself, which is only in the cloud: on top of its newest
-//! version, as its new newest version.
+//! version, as its new newest version. The Switch keeps a farm's save
+//! compressed: every way across converts it, and only then.
 
 use ludonimbus_core::cloud::CloudGame;
 use ludonimbus_core::config::{self, AppConfig, CloudConfig, GameEntry};
 use ludonimbus_core::snapshot::{self, Trigger};
 use ludonimbus_core::sync::{self, Ctx, Outcome};
+use ludonimbus_core::transfer::Conversion;
 use ludonimbus_core::{crosssaves, savelib, transfer};
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 const TITLE: &str = "0100e65002bb8000";
@@ -22,6 +25,25 @@ const TITLE: &str = "0100e65002bb8000";
 fn write(path: &Path, bytes: &[u8]) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, bytes).unwrap();
+}
+
+/// A farm's save as the Switch keeps it: zlib at the default level.
+fn pack(data: &[u8]) -> Vec<u8> {
+    let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    z.write_all(data).unwrap();
+    z.finish().unwrap()
+}
+
+fn unpack(data: &[u8]) -> Vec<u8> {
+    assert_eq!(&data[..2], &[0x78, 0x9c], "compressed as the Switch game does");
+    let mut out = Vec::new();
+    flate2::read::ZlibDecoder::new(data).read_to_end(&mut out).unwrap();
+    out
+}
+
+/// What converting between the two platforms was, as the plan says it.
+fn converted(from: &str, to: &str) -> Option<Conversion> {
+    Some(Conversion { from: from.into(), to: to.into(), dropped: vec![] })
 }
 
 fn info(version: &str, farm: &str) -> Vec<u8> {
@@ -64,7 +86,7 @@ fn stardew_valley_between_switch_and_pc() {
     let switch_key = format!("nx-{TITLE}");
     let nx = |p: &str| format!("nxsave-{TITLE}/{p}");
     let files = vec![
-        (nx("Farm_111/Farm_111"), b"<SaveGame>switch farm</SaveGame>".to_vec()),
+        (nx("Farm_111/Farm_111"), pack(b"<SaveGame>switch farm</SaveGame>")),
         (nx("Farm_111/SaveGameInfo"), info("1.6.15", "Switch")),
         (nx("startup_preferences"), b"switch settings".to_vec()),
     ];
@@ -140,6 +162,7 @@ fn stardew_valley_between_switch_and_pc() {
     // The game's name in the language the app shows.
     assert_eq!(plan.format_rule.as_deref(), Some(ludonimbus_core::crosssaves::by_id("stardew-valley").unwrap().display_name()));
     assert!(!plan.cross_platform && !plan.same && !plan.needs_folder);
+    assert_eq!(plan.conversion, converted("Switch", "PC"));
     assert_eq!(PathBuf::from(plan.base.clone().unwrap()), pc_saves);
     let mut to: Vec<(String, PathBuf)> = plan.items.iter().map(|i| (i.from.clone(), PathBuf::from(&i.to))).collect();
     to.sort();
@@ -154,6 +177,7 @@ fn stardew_valley_between_switch_and_pc() {
     assert_eq!(plan.skipped(), vec![nx("startup_preferences")]);
     assert_eq!((plan.source_version.as_deref(), plan.target_version.as_deref(), plan.too_new), (Some("1.6.15"), Some("1.6.9"), true));
     assert!(matches!(transfer::apply(&ctx, &switch_key, &from_switch, "stardew", None).unwrap(), Outcome::Uploaded { .. }));
+    // Unpacked for the PC; the Switch's version in the cloud stays packed.
     assert_eq!(fs::read(pc_saves.join("Farm_111").join("Farm_111")).unwrap(), b"<SaveGame>switch farm</SaveGame>");
     assert_eq!(fs::read(pc_saves.join("Farm_222").join("Farm_222")).unwrap(), b"<SaveGame>second farm</SaveGame>", "other farms stay");
     assert_eq!(fs::read(appdata.join("StardewValley").join("default_options")).unwrap(), b"pc settings");
@@ -165,6 +189,7 @@ fn stardew_valley_between_switch_and_pc() {
     let from_pc = latest(&ctx, "stardew").id;
     let plan = transfer::plan_version(&ctx, "stardew", &from_pc, &switch_key, None).unwrap();
     assert!(plan.cloud_target && !plan.cross_platform && !plan.needs_folder);
+    assert_eq!(plan.conversion, converted("PC", "Switch"));
     assert_eq!(plan.base.as_deref(), Some(format!("nxsave-{TITLE}").as_str()));
     assert_eq!((plan.items.len(), plan.matched, plan.skipped().len()), (4, 2, 1));
     assert!(plan.items.iter().any(|i| i.from == "Farm_222/Farm_222" && i.to == nx("Farm_222/Farm_222") && !i.replaces));
@@ -181,6 +206,18 @@ fn stardew_valley_between_switch_and_pc() {
         paths,
         vec![nx("Farm_111/Farm_111"), nx("Farm_111/SaveGameInfo"), nx("Farm_222/Farm_222"), nx("Farm_222/SaveGameInfo"), nx("startup_preferences")]
     );
+    // The farms packed for the Switch; their SaveGameInfo plain, as there.
+    let zip_path = tmp.path().join("to-switch.zip");
+    ctx.cloud().unwrap().download(&switch_key, &id, &zip_path).unwrap();
+    let mut zip = zip::ZipArchive::new(fs::File::open(&zip_path).unwrap()).unwrap();
+    let mut file = |p: &str| {
+        let mut out = Vec::new();
+        zip.by_name(&format!("files/{}", nx(p))).unwrap().read_to_end(&mut out).unwrap();
+        out
+    };
+    assert_eq!(unpack(&file("Farm_222/Farm_222")), b"<SaveGame>second farm</SaveGame>");
+    assert_eq!(unpack(&file("Farm_111/Farm_111")), b"<SaveGame>switch farm</SaveGame>");
+    assert_eq!(file("Farm_222/SaveGameInfo"), info("1.6.9", "PC2"));
 
     // PC → a Switch version on this device: both farms into its save data;
     // the PC's settings stay out. Its own save data has the same farm.
@@ -202,8 +239,10 @@ fn stardew_valley_between_switch_and_pc() {
     assert_eq!((plan.items.len(), plan.matched), (4, 1));
     assert_eq!(plan.skipped().len(), 1, "default_options: {:?}", plan.skipped());
     assert!(!plan.too_new, "1.6.15 onto 1.6.15");
+    assert_eq!(plan.conversion, converted("PC", "Switch"));
     transfer::apply(&ctx, "stardew", &from_pc, &on_switch.key, None).unwrap();
-    assert_eq!(fs::read(nx_dir.join("Farm_222").join("Farm_222")).unwrap(), b"<SaveGame>second farm</SaveGame>");
+    assert_eq!(unpack(&fs::read(nx_dir.join("Farm_222").join("Farm_222")).unwrap()), b"<SaveGame>second farm</SaveGame>");
+    assert_eq!(fs::read(nx_dir.join("Farm_222").join("SaveGameInfo")).unwrap(), info("1.6.9", "PC2"));
     assert!(!nx_dir.join("default_options").exists());
     // An emulator's version of a Switch title keeps the files the Switch
     // keeps: it continues the Switch's history instead of starting one.

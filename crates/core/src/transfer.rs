@@ -1057,6 +1057,9 @@ fn cloud_build(ctx: &Ctx, src: &Loaded, target: &str) -> Result<(Plan, CloudWork
     };
     plan.target_version = version_of(&current);
     plan.too_new = too_new(rule, &plan);
+    // The name of the Switch's own save, for a format of one file.
+    let own = || crosssaves::saves_of(rule, &to, current.keys().map(|p| (p.as_str(), ())), &head_roots).into_iter().map(|(rel, ())| rel).min();
+    let saves = for_target(rule, &savelib::save_scope(&sentry), &to, saves, own, &mut plan);
     for (rel, data) in saves {
         if !safe_rel(&rel) {
             plan.leave(rel, LeftWhy::Unsafe);
@@ -1072,11 +1075,45 @@ fn cloud_build(ctx: &Ctx, src: &Loaded, target: &str) -> Result<(Plan, CloudWork
             by: By::Rule,
             class: None,
         });
-        current.insert(logical, data.clone());
+        current.insert(logical, data);
     }
     plan.matched = plan.items.iter().filter(|i| i.replaces).count();
     let version = version_of(&current);
     Ok((plan, CloudWork { parent: head.map(|h| h.id), files: current, version, head_zip }))
+}
+
+/// The source's saves (relative to the rule's folder on platform `from`) as
+/// the rule's folder on platform `to` keeps them: decoded and encoded on the
+/// way where the rule gives the two other formats, or another name for a
+/// save of one file ([`crosssaves::conversion`]); as they are otherwise.
+/// This is where saves change form, never when they are uploaded. `own`:
+/// the target's own save, named after when the rule names no file for a
+/// format of one file. What was converted, or why it couldn't be, goes
+/// into the plan.
+fn for_target(
+    rule: &crosssaves::Rule,
+    from: &str,
+    to: &str,
+    saves: Vec<(String, &Vec<u8>)>,
+    own: impl FnOnce() -> Option<String>,
+    plan: &mut Plan,
+) -> Vec<(String, Vec<u8>)> {
+    let Some((from_fmt, to_fmt)) = crosssaves::conversion(rule, from, to) else {
+        return saves.into_iter().map(|(rel, d)| (rel, d.clone())).collect();
+    };
+    let input: crate::convert::Files = saves.into_iter().map(|(rel, d)| (rel, d.clone())).collect();
+    let name = |id: &str| crate::convert::codec(id).map_or(id.to_string(), |c| c.name().to_string());
+    let file = rule.file_names.get(to).cloned().or_else(own);
+    match crate::convert::convert(&input, &from_fmt, &to_fmt, file.as_deref()) {
+        Ok(out) => {
+            plan.conversion = Some(Conversion { from: name(&from_fmt), to: name(&to_fmt), dropped: out.dropped });
+            out.files.into_iter().collect()
+        }
+        Err(e) => {
+            plan.unconvertible = Some(format!("{e:#}"));
+            Vec::new()
+        }
+    }
 }
 
 /// Saves of two versions a cross-platform rule covers: the source's saves
@@ -1098,28 +1135,8 @@ fn by_rule(
     plan.target_version = crosssaves::local_version(target, current, roots);
     plan.too_new = too_new(rule, &plan);
     let to = savelib::save_scope(target);
-    // Other formats there (or another name for a save of one file): the
-    // saves are decoded and encoded for the target on the way.
-    let saves: Vec<(String, Vec<u8>)> = match crosssaves::conversion(rule, &savelib::save_scope(src), &to) {
-        None => saves.into_iter().map(|(rel, d)| (rel, d.clone())).collect(),
-        Some((from_fmt, to_fmt)) => {
-            let input: crate::convert::Files = saves.into_iter().map(|(rel, d)| (rel, d.clone())).collect();
-            let name = |id: &str| crate::convert::codec(id).map_or(id.to_string(), |c| c.name().to_string());
-            // The rule's name for the target's save, else the one the target has.
-            let own = crosssaves::own_save_names(rule, &to, current, roots).into_iter().next();
-            let file = rule.file_names.get(&to).cloned().or(own);
-            match crate::convert::convert(&input, &from_fmt, &to_fmt, file.as_deref()) {
-                Ok(out) => {
-                    plan.conversion = Some(Conversion { from: name(&from_fmt), to: name(&to_fmt), dropped: out.dropped });
-                    out.files.into_iter().collect()
-                }
-                Err(e) => {
-                    plan.unconvertible = Some(format!("{e:#}"));
-                    Vec::new()
-                }
-            }
-        }
-    };
+    let own = || crosssaves::own_save_names(rule, &to, current, roots).into_iter().next();
+    let saves = for_target(rule, &savelib::save_scope(src), &to, saves, own, &mut plan);
     let Some(dir) = base.map(Path::to_path_buf).or_else(|| crosssaves::folder_on_device(rule, &to, current, roots)) else {
         plan.needs_folder = true;
         return (plan, Work::Files(Vec::new()));
