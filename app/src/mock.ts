@@ -1569,6 +1569,8 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       if (g) g.auto = { ...g.auto, on: !!args.on };
       return delay(undefined, 300);
     }
+    case "launch_game":
+      return delay(undefined, 300);
     case "wake_background":
       return delay(undefined);
     case "xbox_status":

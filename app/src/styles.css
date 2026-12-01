@@ -3254,7 +3254,15 @@ button.member:hover {
 }
 .hh-head-right {
   margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 20px;
   font-size: 15px;
+}
+/* The page shown (the library, settings…): Start opens the others. */
+.hh-title {
+  font-size: 20px;
+  font-weight: 600;
 }
 .hh-main {
   flex: 1;
@@ -4639,4 +4647,116 @@ code.sample {
 /* Takes the room left in a row (pushes what follows to the end). */
 .grow {
   flex: 1;
+}
+
+/* Big screen: the library's tabs (LB / RB), sort and search ------------- */
+.hh-libbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 32px 0;
+}
+.hh-libtabs {
+  display: flex;
+  gap: 6px;
+  overflow: hidden;
+  min-width: 0;
+}
+.hh-libtabs span {
+  padding: 6px 14px;
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 15px;
+  white-space: nowrap;
+}
+.hh-libtabs span.on {
+  background: rgba(56, 189, 248, 0.16);
+  color: var(--text);
+  font-weight: 600;
+}
+.hh-libbar-right {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  white-space: nowrap;
+}
+.hh-query {
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  color: var(--text);
+}
+
+/* The big screen's own keyboard ----------------------------------------- */
+.hh-keyboard .hh-dialog-box {
+  width: min(880px, 92vw);
+}
+.hh-keyboard-field {
+  width: 100%;
+  margin: 8px 0 16px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface-2, rgba(255, 255, 255, 0.04));
+  color: var(--text);
+  font-size: 20px;
+}
+.hh-keys {
+  display: grid;
+  gap: 8px;
+}
+.hh-key-row {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+}
+.hh-key {
+  min-width: 56px;
+  height: 52px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text);
+  font-size: 19px;
+}
+.hh-key.wide {
+  min-width: 112px;
+  font-size: 15px;
+}
+.hh-key.wider {
+  min-width: 260px;
+  font-size: 15px;
+}
+.hh-key.primary {
+  background: var(--accent);
+  color: #fff;
+  border-color: transparent;
+}
+.hh-key[aria-pressed="true"] {
+  border-color: var(--accent);
+}
+
+/* More buttons, and the Steam Deck's ------------------------------------ */
+.hh-glyph-lt,
+.hh-glyph-rt {
+  background: #3a4656;
+  border-radius: 6px 6px 10px 10px;
+}
+.hh-glyph-start,
+.hh-glyph-select {
+  background: #2a3442;
+  border-radius: 8px;
+  font-size: 12px;
+}
+.hh-glyph-deck {
+  background: #23272e;
+  color: #e9edf2;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18);
+}
+.hh-glyph-deck.hh-glyph-lb,
+.hh-glyph-deck.hh-glyph-rb,
+.hh-glyph-deck.hh-glyph-lt,
+.hh-glyph-deck.hh-glyph-rt {
+  border-radius: 6px;
 }

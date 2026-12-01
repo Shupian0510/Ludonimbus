@@ -1,13 +1,15 @@
-// Controller navigation for the handheld screen (docs/plan-phase5.md §1.1):
-// the d-pad / left stick / arrow keys move the focus to the nearest
-// focusable element in that direction, A / Enter presses it, B / Escape goes
-// back, X and Y (and LB / RB) do what the current screen says. Works with
-// the Gamepad API (WebView2) and with keys (Steam Input's desktop layout
-// turns the controller into a keyboard).
+// Controller navigation for the big screen (docs/plan-phase5.md §1.1; the
+// 1.0 backlog, item 5): the d-pad / left stick / arrow keys move the focus to
+// the nearest focusable element in that direction, A / Enter presses it, B /
+// Escape goes back, and the other buttons (X, Y, LB, RB, LT, RT, Start,
+// Select) do what the current screen says. The right stick scrolls. Works with
+// the Gamepad API (WebView2, WebKitGTK) and with keys (Steam Input's desktop
+// layout turns the controller into a keyboard). Small sounds go with moving
+// and pressing, unless turned off.
 import { createContext, ReactNode, useContext, useEffect, useRef, useSyncExternalStore } from "react";
 import { isWindowVisible, subscribeWindowVisible } from "../useWindowVisible";
 
-export type Button = "a" | "b" | "x" | "y" | "lb" | "rb";
+export type Button = "a" | "b" | "x" | "y" | "lb" | "rb" | "lt" | "rt" | "start" | "select";
 export type Handlers = Partial<Record<Exclude<Button, "a">, () => void>>;
 
 type Dir = "up" | "down" | "left" | "right";
@@ -48,12 +50,12 @@ export function focusFirst() {
   if (el) focus(el);
 }
 
-function move(dir: Dir) {
+function move(dir: Dir): boolean {
   const list = focusables();
   const cur = current(list);
   if (!cur) {
     focusFirst();
-    return;
+    return true;
   }
   const r = cur.getBoundingClientRect();
   const cx = r.left + r.width / 2;
@@ -71,13 +73,26 @@ function move(dir: Dir) {
     if (!best || score < best.score) best = { el, score };
   }
   if (best) focus(best.el);
+  return !!best;
+}
+
+/** The nearest element that scrolls, from the highlighted one up (else the page's main area). */
+function scroller(): HTMLElement | null {
+  let el: HTMLElement | null = current(focusables());
+  while (el) {
+    const s = getComputedStyle(el);
+    if (/(auto|scroll)/.test(s.overflowY) && el.scrollHeight > el.clientHeight) return el;
+    el = el.parentElement;
+  }
+  return document.querySelector<HTMLElement>(".hh-main");
 }
 
 const Ctx = createContext<{ push: (h: { current: Handlers }) => () => void } | null>(null);
 
 /**
- * The screen's controller actions (B, X, Y, LB, RB). The most recently
- * mounted handlers win, so a dialog takes over from the page under it.
+ * The screen's controller actions (B, X, Y, LB, RB, LT, RT, Start, Select).
+ * The most recently mounted handlers win, so a dialog takes over from the
+ * page under it.
  */
 export function useButtons(h: Handlers) {
   const ctx = useContext(Ctx);
@@ -86,7 +101,23 @@ export function useButtons(h: Handlers) {
   useEffect(() => ctx?.push(ref), [ctx]);
 }
 
-const PAD: Record<number, Button | Dir> = { 0: "a", 1: "b", 2: "x", 3: "y", 4: "lb", 5: "rb", 12: "up", 13: "down", 14: "left", 15: "right" };
+/** The standard gamepad's buttons. */
+const PAD: Record<number, Button | Dir> = {
+  0: "a",
+  1: "b",
+  2: "x",
+  3: "y",
+  4: "lb",
+  5: "rb",
+  6: "lt",
+  7: "rt",
+  8: "select",
+  9: "start",
+  12: "up",
+  13: "down",
+  14: "left",
+  15: "right",
+};
 const KEYS: Record<string, Button | Dir> = {
   ArrowUp: "up",
   ArrowDown: "down",
@@ -102,7 +133,71 @@ const KEYS: Record<string, Button | Dir> = {
   e: "rb",
   PageUp: "lb",
   PageDown: "rb",
+  Home: "lt",
+  End: "rt",
+  F1: "start",
+  m: "start",
+  Tab: "select",
 };
+
+// ------------------------------------------------------------------- sounds
+
+const SOUND_KEY = "ludonimbus.hh.sounds";
+
+function readSounds(): boolean {
+  try {
+    return localStorage.getItem(SOUND_KEY) !== "off";
+  } catch {
+    return true;
+  }
+}
+
+let sounds = readSounds();
+const soundListeners = new Set<() => void>();
+
+/** Whether the big screen makes its small sounds (a per-device convenience). */
+export function useSounds(): [boolean, (on: boolean) => void] {
+  const on = useSyncExternalStore(
+    (f) => {
+      soundListeners.add(f);
+      return () => soundListeners.delete(f);
+    },
+    () => sounds,
+  );
+  const set = (v: boolean) => {
+    sounds = v;
+    try {
+      localStorage.setItem(SOUND_KEY, v ? "on" : "off");
+    } catch {
+      /* a private window: for this session only */
+    }
+    soundListeners.forEach((f) => f());
+  };
+  return [on, set];
+}
+
+let audio: AudioContext | null = null;
+
+/** A short, quiet blip: moving, pressing, going back. */
+function blip(kind: "move" | "press" | "back") {
+  if (!sounds) return;
+  try {
+    audio ??= new AudioContext();
+    const t = audio.currentTime;
+    const osc = audio.createOscillator();
+    const gain = audio.createGain();
+    osc.type = "sine";
+    osc.frequency.value = kind === "move" ? 1320 : kind === "press" ? 880 : 520;
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.exponentialRampToValueAtTime(0.035, t + 0.006);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + (kind === "move" ? 0.035 : 0.07));
+    osc.connect(gain).connect(audio.destination);
+    osc.start(t);
+    osc.stop(t + 0.08);
+  } catch {
+    /* no audio: silent */
+  }
+}
 
 /** Installs the keyboard and controller listeners for everything inside. */
 export function NavRoot({ children }: { children: ReactNode }) {
@@ -118,15 +213,23 @@ export function NavRoot({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const fire = (b: Button | Dir) => {
-      if (b === "up" || b === "down" || b === "left" || b === "right") return move(b);
+      if (b === "up" || b === "down" || b === "left" || b === "right") {
+        if (move(b)) blip("move");
+        return;
+      }
       if (b === "a") {
         const el = current(focusables());
+        blip("press");
         if (el) el.click();
         else focusFirst();
         return;
       }
       const top = stack.current[stack.current.length - 1];
-      top?.current[b]?.();
+      const h = top?.current[b];
+      if (h) {
+        blip(b === "b" ? "back" : "press");
+        h();
+      }
     };
 
     const onKey = (e: KeyboardEvent) => {
@@ -142,7 +245,8 @@ export function NavRoot({ children }: { children: ReactNode }) {
     const onFocus = (e: FocusEvent) => mark(e.target as Element);
     document.addEventListener("focusin", onFocus);
 
-    // Gamepad: edge-triggered buttons, held directions repeat; paused while window is hidden.
+    // Gamepad: edge-triggered buttons, held directions repeat, the right
+    // stick scrolls; paused while the window is hidden.
     let raf = 0;
     const held: Record<string, number> = {};
     const loop = (t: number) => {
@@ -150,16 +254,19 @@ export function NavRoot({ children }: { children: ReactNode }) {
       if (!isWindowVisible()) return;
       const pads = navigator.getGamepads ? navigator.getGamepads() : [];
       const down = new Set<Button | Dir>();
+      let scroll = 0;
       for (const p of pads) {
         if (!p) continue;
         if (p.buttons.some((btn) => btn.pressed)) setLayout(layoutOf(p.id));
         p.buttons.forEach((btn, i) => btn.pressed && PAD[i] && down.add(PAD[i]));
-        const [ax = 0, ay = 0] = p.axes;
+        const [ax = 0, ay = 0, , ry = 0] = p.axes;
         if (ax < -0.6) down.add("left");
         if (ax > 0.6) down.add("right");
         if (ay < -0.6) down.add("up");
         if (ay > 0.6) down.add("down");
+        if (Math.abs(ry) > 0.2) scroll += ry;
       }
+      if (scroll) scroller()?.scrollBy({ top: scroll * 22 });
       for (const b of down) {
         const since = held[b];
         const dir = b === "up" || b === "down" || b === "left" || b === "right";
@@ -198,43 +305,78 @@ export function NavRoot({ children }: { children: ReactNode }) {
 }
 
 /**
- * Whose button names to show, by the controller last used: Xbox (also the
- * built-in controls of Windows handhelds and Steam Input), PlayStation or
- * Nintendo. The buttons are the same places either way ("a" is the bottom
- * one), only their names differ.
+ * Whose button names to show: by the controller last used (Xbox, also the
+ * built-in controls of Windows handhelds; PlayStation; Nintendo; Steam Deck
+ * and Steam Controller), unless the user chose one. The buttons are the same
+ * places either way ("a" is the bottom one), only their names differ.
  */
-type Layout = "xbox" | "playstation" | "nintendo";
-let layout: Layout = "xbox";
+export type Layout = "xbox" | "playstation" | "nintendo" | "deck";
+const LAYOUT_KEY = "ludonimbus.hh.layout";
+
+function readChosen(): Layout | null {
+  try {
+    const v = localStorage.getItem(LAYOUT_KEY);
+    return v === "xbox" || v === "playstation" || v === "nintendo" || v === "deck" ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+let chosen: Layout | null = readChosen();
+let seen: Layout = "xbox";
 const layoutListeners = new Set<() => void>();
 
 /** The Gamepad API's id: "… (STANDARD GAMEPAD Vendor: 054c Product: 0ce6)" on Windows, "054c-0ce6-…" on Linux. */
-function layoutOf(id: string): Layout {
+export function layoutOf(id: string): Layout {
   const s = id.toLowerCase();
   if (/vendor: 054c|^054c-|dualsense|dualshock|playstation/.test(s)) return "playstation";
   if (/vendor: 057e|^057e-|pro controller|joy-con/.test(s)) return "nintendo";
+  if (/vendor: 28de|^28de-|steam deck|steam controller|valve/.test(s)) return "deck";
   return "xbox";
 }
 
-function useLayout(): Layout {
+function notify() {
+  layoutListeners.forEach((f) => f());
+}
+
+function setLayout(l: Layout) {
+  if (l === seen) return;
+  seen = l;
+  if (!chosen) notify();
+}
+
+/** The layout shown, and the one chosen ("auto": by the controller). */
+export function useLayout(): Layout {
   return useSyncExternalStore(
     (f) => {
       layoutListeners.add(f);
       return () => layoutListeners.delete(f);
     },
-    () => layout,
+    () => chosen ?? seen,
   );
 }
 
-function setLayout(l: Layout) {
-  if (l === layout) return;
-  layout = l;
-  layoutListeners.forEach((f) => f());
+export function chosenLayout(): Layout | null {
+  return chosen;
+}
+
+/** Choose whose button names to show (`null`: by the controller). */
+export function chooseLayout(l: Layout | null) {
+  chosen = l;
+  try {
+    if (l) localStorage.setItem(LAYOUT_KEY, l);
+    else localStorage.removeItem(LAYOUT_KEY);
+  } catch {
+    /* for this session only */
+  }
+  notify();
 }
 
 const GLYPHS: Record<Layout, Record<Button, string>> = {
-  xbox: { a: "A", b: "B", x: "X", y: "Y", lb: "LB", rb: "RB" },
-  playstation: { a: "✕", b: "○", x: "□", y: "△", lb: "L1", rb: "R1" },
-  nintendo: { a: "B", b: "A", x: "Y", y: "X", lb: "L", rb: "R" },
+  xbox: { a: "A", b: "B", x: "X", y: "Y", lb: "LB", rb: "RB", lt: "LT", rt: "RT", start: "☰", select: "⧉" },
+  playstation: { a: "✕", b: "○", x: "□", y: "△", lb: "L1", rb: "R1", lt: "L2", rt: "R2", start: "OPTIONS", select: "CREATE" },
+  nintendo: { a: "B", b: "A", x: "Y", y: "X", lb: "L", rb: "R", lt: "ZL", rt: "ZR", start: "+", select: "−" },
+  deck: { a: "A", b: "B", x: "X", y: "Y", lb: "L1", rb: "R1", lt: "L2", rt: "R2", start: "☰", select: "⧉" },
 };
 
 /** A controller button's glyph, named as on the controller in use. */

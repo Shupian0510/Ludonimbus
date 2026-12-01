@@ -99,7 +99,7 @@ export const app = {
     collection: "收藏",
     media: "成就与截图",
     settings: "设置",
-    handheld: "掌机模式",
+    handheld: "大屏幕模式",
     collapse: "收起侧栏",
     expand: "展开侧栏",
   },
@@ -467,7 +467,7 @@ export const migration = {
   retry: "重试",
 };
 
-/** 掌机模式：全屏、手柄操作的界面和启动时的全屏提示（docs/plan-phase5.md 第 1、2 节）。 */
+/** 大屏幕模式：掌机和电视上全屏、手柄操作的界面和启动时的全屏提示（docs/plan-phase5.md 第 1、2 节；1.0 backlog 第 5 项）。 */
 export const handheld = {
   library: "游戏库",
   settings: "设置",
@@ -496,9 +496,9 @@ export const handheld = {
   cloud: "云盘",
   noCloud: "没有连接云盘（在桌面模式里连接）",
   device: (name: string) => `本机：${name}`,
-  promptsTitle: "启动游戏时的提示",
-  promptsText: "掌机上，存档冲突之类的提示用全屏窗口显示，可以用手柄选择。",
-  modes: { auto: "自动（Steam 大屏幕 / 游戏模式、Xbox 全屏体验里全屏）", on: "总是全屏", off: "总是不全屏" },
+  promptsTitle: "什么时候用大屏幕模式",
+  promptsText: "大屏幕模式和游戏启动时的全屏提示都用手柄操作，适合掌机和电视。",
+  modes: { auto: "自动（Steam 大屏幕 / 游戏模式、DroidDeck、Xbox 全屏体验里打开大屏幕）", on: "总是打开大屏幕", off: "从不" },
   steamTitle: "从 Steam 游戏库打开 Ludonimbus",
   steamIn: "已经在 Steam 游戏库里",
   steamNot: "还不在 Steam 游戏库里",
@@ -507,15 +507,32 @@ export const handheld = {
   steamAdded: "已加到 Steam 游戏库",
   steamNone: "没有找到 Steam",
   toDesktop: "切换到桌面界面",
-  quit: "关闭 Ludonimbus 掌机界面",
-  panelTitle: "掌机",
+  quit: "关闭 Ludonimbus 大屏幕模式",
+  panelTitle: "大屏幕模式",
   panelText:
     "在 ROG Ally、Legion Go、Steam Deck 这类掌机上：游戏启动时的提示用全屏窗口显示，可以从 Steam 游戏库打开 Ludonimbus 的手柄界面。在 Xbox 全屏体验或 Steam 大屏幕模式里打开 Ludonimbus 时直接进手柄界面（「总是不全屏」时不会）。不全屏时，两份存档的问题在一个居中的窗口里显示。",
   detected: (name: string) =>
     `这台设备是 ${name}。游戏启动时的提示可以用全屏窗口显示，Ludonimbus 的手柄界面可以从 Steam 游戏库打开。在 Xbox 全屏体验或 Steam 大屏幕模式里打开 Ludonimbus 时直接进手柄界面；接上显示器在桌面上用时照常是桌面界面。`,
   steamUpdate: "重新添加",
   xboxHow: "Xbox 应用里也可以添加：「我的游戏库」→「添加游戏」→ 选 Ludonimbus 安装文件夹里的 ludonimbus-app.exe，启动参数填 --handheld。从 Xbox 应用启动的游戏不经过 Steam，存档要从 Steam 启动才会自动同步。",
-  enter: "进入手柄界面",
+  enter: "进入大屏幕模式",
+  /** 大屏幕：游戏库的筛选页签（LB / RB）、排序（X）、搜索（Y）、菜单（Start）。 */
+  tabs: { all: "全部", favorites: "收藏", here: "本机", cloud: "云端已有" },
+  sort: "排序",
+  sorts: { recent: "最近玩的", name: "名字", time: "游戏时间" },
+  search: "搜索",
+  searchTitle: "搜索游戏",
+  searching: (q: string) => `搜索：${q}`,
+  clearSearch: "清除搜索",
+  noMatch: "没有找到游戏",
+  menu: "菜单",
+  start: "开始游戏",
+  starting: (name: string) => `正在启动《${name}》…`,
+  startHint: "从 Steam 加入的游戏经 Steam 启动；其他的经 Ludonimbus 的启动程序启动，开始前和退出后都会同步。",
+  sounds: "界面音效",
+  layout: "按键图标",
+  layouts: { auto: "跟着手柄", xbox: "Xbox", playstation: "PlayStation", nintendo: "Nintendo", deck: "Steam Deck" },
+  keyboard: { type: "输入", space: "空格", delete: "删除", shift: "大写", done: "完成" },
 };
 
 /** 设置 → Switch：Switch 上的自制程序经局域网通过这台电脑同步存档（docs/plan-platforms.md 4.3）。 */
@@ -1050,7 +1067,7 @@ export const settings = {
     general: "常规与同步",
     devices: "设备",
     steam: "Steam",
-    handheld: "掌机与 Switch",
+    handheld: "大屏幕与 Switch",
     media: "封面与成就",
     accounts: "账号",
     about: "关于",

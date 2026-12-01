@@ -1,8 +1,8 @@
-# Handhelds and the controller view
+# Big screen mode (handhelds and TVs)
 
 On handhelds such as the ROG Ally, Legion Go and Steam Deck, Ludonimbus has two things made for a controller: full-screen questions when a game starts, and a view you can use with the controller alone.
 
-Both are set up in Settings → "Handheld".
+Both are set up in Settings → "Big screen & Switch".
 
 ## Questions when a game starts
 
@@ -16,21 +16,36 @@ Starting a game from Steam sometimes needs a choice from you, such as a [conflic
 | Always full screen | |
 | Always system dialogs | |
 
-## The controller view
+## Big screen mode
 
-A full-screen game library for the controller alone:
+A full-screen game library for the controller alone, on handhelds and on PCs connected to a TV. Opened in SteamOS Game Mode, DroidDeck or the Xbox full screen experience, Ludonimbus starts in it; Settings → Big screen mode can make it Always open the big screen, or Never.
+
+| Button | What it does |
+|---|---|
+| D-pad / left stick | Move |
+| A | Open, choose |
+| B | Back |
+| LB / RB | Game library: all games, favorites, collections, each platform |
+| X | Game library: sort (played last, name, play time) |
+| Y | Game library: search (with the big screen's own keyboard) |
+| Start | Menu: game library, settings, switch to the desktop view |
+| Right stick | Scroll |
+
+Button glyphs follow the controller (Xbox, PlayStation, Nintendo or Steam Deck); you can choose them in the big screen's settings, where the interface sounds can be turned off too.
+
+- **Play**: on a game's page. Games added to Steam start through Steam; the others start through Ludonimbus's launcher, which syncs before and after.
 
 - **Game library**: the saves of all your games with their sync status, including the ones that are only in the cloud.
 - **Game page**: when it last synced, "Sync", and the same [list of saves](../sync/versions.md) as on the desktop: pick one, A for "Restore", X for "Cross-platform…". A replacement can be undone.
 - **Conflicts**: choose "Use cloud saves" or "Use this PC's saves" right there.
 - The saves of the game's other versions, and of devices that keep their own, are in the list too: A for "Use here", X for "Cross-platform…".
 
-Adding games, connecting a cloud and restoring cloud-only saves to this PC need typing and picking files, so they stay in the desktop view; the controller view's settings page has "Switch to the desktop view".
+Adding games, connecting a cloud and restoring cloud-only saves to this PC need typing and picking files, so they stay in the desktop view; the big screen's settings page has "Switch to the desktop view".
 
 ### Opening it
 
-- Settings → "Handheld" → "Open the controller view".
-- **From the Steam library**: click "Add to Steam" in Settings → "Handheld", and Ludonimbus appears in your Steam library as a non-Steam game (Steam has to be restarted). Started from Big Picture or Game Mode, it opens the controller view.
+- Settings → "Big screen & Switch" → "Open big screen mode".
+- **From the Steam library**: click "Add to Steam" in Settings → "Big screen & Switch", and Ludonimbus appears in your Steam library as a non-Steam game (Steam has to be restarted). Started from Big Picture or Game Mode, it opens big screen mode.
 - **From the Xbox app** (Windows handhelds): "My Library → Add game", pick `ludonimbus-app.exe` in Ludonimbus's install folder and set the launch argument to `--handheld`.
 
 ::: tip
