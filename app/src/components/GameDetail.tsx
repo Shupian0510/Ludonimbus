@@ -13,11 +13,11 @@ import { PlatformFolders } from "./PlatformFolders";
 import { statusOf } from "./Library";
 import { DeviceChip, Pill, Stat, When } from "./kit";
 import { SaveCandidates } from "./SaveFinder";
-import { Alert, Badge, Button, Drawer, focusAnchor, Hint, Icon, Menu, Modal, PathField, samePath, Skeleton, Spinner, Toggle, useUi } from "./ui";
+import { Alert, Badge, Button, Drawer, focusAnchor, Hint, Icon, Menu, type MenuItem, Modal, PathField, samePath, Skeleton, Spinner, Toggle, useUi } from "./ui";
 import { ReportDialog } from "./ReportDialog";
 import { Screenshots } from "./Screenshots";
 import { Saves, useSnapshotList } from "./Saves";
-import { familyOf, UndoRow, VersionBar, VersionSwitch, variantLabel } from "./SaveLibrary";
+import { familyOf, UndoRow, useSaveLine, VersionBarView, variantLabel } from "./SaveLibrary";
 import { Progress } from "./Progress";
 import { handBack, TakeOverDialog } from "./SteamCloud";
 import { SteamGamePanel, useOf, useSteamUse } from "./SteamGames";
@@ -217,6 +217,20 @@ export function GameDetail({
       await onChanged();
     },
   });
+  // Who has the game's saves (the version bar): shown only when another device has it; otherwise its
+  // settings (auto-sync, online auto-sync, save folders, sharing with or splitting from another version,
+  // linking one) are in 「更多」.
+  const line = useSaveLine({
+    overview,
+    current: game.key,
+    disabled: game.running,
+    onChanged: () => after(),
+    onEditSaves: () => {
+      setTab("config");
+      setTimeout(() => document.querySelector(".detail-body .tabs")?.scrollIntoView({ block: "start" }), 0);
+    },
+    store: game.store ? { onTakeOver: () => setDialog("takeover"), onHandBack: () => handBack(ui, game, () => after()) } : undefined,
+  });
   /** A backup gets a name; the one offered counts on from the backups there are. */
   const backupNow = () => actions.backup(game, list.data ? list.data.snapshots.filter((s) => s.locked).length : undefined);
   const [reporting, setReporting] = useState(false);
@@ -225,6 +239,13 @@ export function GameDetail({
     .map((it) => (it.label === t.hub.actions.backup ? { ...it, onClick: backupNow } : it.label === t.hub.actions.stop ? { ...it, onClick: async () => void ((await actions.stopManaging(game)) && (await onRemoved())) } : it));
   // 「识别有误…」 before 「不再管理」, as on the card's menu.
   moreItems.splice(moreItems.length - 1, 0, { label: t.report.misdetected, icon: "flag", onClick: () => setReporting(true) });
+  // No other device has the game: the version bar isn't shown, and what its menu held is here, before 「识别有误…」.
+  if (!line.crowd) {
+    // A Steam game's three choices are on its Steam card already.
+    const lineMore: MenuItem[] = [...(game.store ? line.restItems : line.gameItems), { label: t.savelib.link, icon: "link", onClick: line.openLink }];
+    lineMore[0] = { ...lineMore[0], divider: true };
+    moreItems.splice(moreItems.length - 2, 0, ...lineMore);
+  }
 
   /** Steam changes need Steam closed; ask once and let the backend close/reopen it. */
   const steamAction = async (f: (closeSteam: boolean) => Promise<void>, okText: string) => {
@@ -357,9 +378,6 @@ export function GameDetail({
           </span>
         </div>
       </div>
-
-      {/* Which version this page is about, by name, before anything acts on it. */}
-      <VersionSwitch overview={overview} current={game.key} onOpen={onOpen} onChanged={() => after()} />
 
       <div className="actionbar">
         {/* One word for it everywhere: 同步. Another device's update is taken (its saves missing here: restored from the cloud); otherwise it looks both ways. Uploading needs no button: it happens by itself. A Steam game set to 「不备份」 has nothing to sync: its one button about backups turns backing up on again (no named backup beside it: Ludonimbus leaves the game alone until then). */}
@@ -501,21 +519,13 @@ export function GameDetail({
           onUseLocal={() => choose("local")}
           onTakeNewer={takeNewer}
           onDone={() => after()}
+          onOpen={onOpen}
+          fresh={line.fresh}
+          adding={line.adding}
+          onAdd={line.add}
         />
 
-        <VersionBar
-          overview={overview}
-          current={game.key}
-          disabled={game.running}
-          onOpen={onOpen}
-          onChanged={() => after()}
-          onEditSaves={() => {
-            setTab("config");
-            setTimeout(() => document.querySelector(".detail-body .tabs")?.scrollIntoView({ block: "start" }), 0);
-          }}
-          store={game.store ? { onTakeOver: () => setDialog("takeover"), onHandBack: () => handBack(ui, game, () => after()) } : undefined}
-          chips={false}
-        />
+        {line.crowd ? <VersionBarView overview={overview} current={game.key} onOpen={onOpen} line={line} chips={false} /> : line.dialog}
         <UndoRow game={game} onChanged={() => after()} />
 
         {/* What is used most, right under the bar as in 0.6: starting it from Steam (which syncs it) and where the game is. Said for the version this page is about. */}

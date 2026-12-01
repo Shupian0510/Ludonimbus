@@ -649,81 +649,6 @@ select.input option {
   background: var(--bg);
   border-bottom: 1px solid var(--line);
 }
-/* Which version the page is about (SaveLibrary VersionSwitch): one block with the action bar under it. */
-.version-switch {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 12px 32px 0;
-  background: var(--bg);
-}
-.version-switch-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin-right: 4px;
-  color: var(--muted);
-  font-size: 12px;
-}
-.vs-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  height: 32px;
-  padding: 0 12px 0 9px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--panel);
-  color: var(--text-2);
-  font-size: 13px;
-  cursor: pointer;
-  transition:
-    background-color 0.15s ease,
-    border-color 0.15s ease,
-    color 0.15s ease;
-}
-.vs-item:hover {
-  background: var(--panel-2);
-  border-color: var(--line-strong);
-  color: var(--text);
-}
-.vs-item.on {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  color: var(--text);
-  font-weight: 600;
-  cursor: default;
-}
-.vs-item.missing:not(.on) img {
-  filter: grayscale(1);
-  opacity: 0.6;
-}
-.vs-item.add {
-  border-style: dashed;
-  background: transparent;
-  color: var(--muted);
-}
-.vs-item.add:hover {
-  border-color: var(--accent-2);
-  color: var(--text);
-}
-.vs-item .pmark {
-  white-space: nowrap;
-}
-.vs-tag {
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: var(--line);
-  color: var(--text-2);
-  font-size: 11px;
-  font-weight: 500;
-  white-space: nowrap;
-}
-.vs-tag.on {
-  background: var(--ok-soft);
-  color: var(--ok-text);
-}
 
 /* Flat Decision Stage: Save Comparison & Conflict Resolution --------------- */
 .progress.decide {
@@ -777,6 +702,44 @@ select.input option {
   align-items: center;
   gap: 8px;
   min-width: 0;
+}
+/* The game page's version cards (Progress): the version the page is about lit; another's name opens its
+   page; a version installed here and not added, dashed. */
+.savecard.here {
+  border-color: rgba(56, 189, 248, 0.55);
+  box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.18);
+}
+.savecard.dashed {
+  border-style: dashed;
+  background: transparent;
+}
+.savecard-open {
+  padding: 2px 6px 2px 2px;
+  margin: -2px 0 -2px -2px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+.savecard-open > svg {
+  flex: none;
+  color: var(--muted);
+}
+.savecard-open:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+.savecard-open:hover > svg {
+  color: var(--text);
+}
+.progress-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  color: var(--muted);
+  font-size: 12px;
 }
 .savecard-role {
   width: 22px;
@@ -1582,9 +1545,6 @@ select.input option {
   }
   .actionbar {
     padding: 12px 22px;
-  }
-  .version-switch {
-    padding: 10px 22px 0;
   }
   .detail-body {
     padding: 18px 22px 40px;
