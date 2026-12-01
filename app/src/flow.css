@@ -417,6 +417,21 @@
   font-size: var(--fs-caption);
   font-weight: 600;
 }
+/* The version Steam installed: its platform under its name, and how
+   Ludonimbus keeps it once added (备份 / 同步). */
+.restore-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: var(--fs-caption);
+}
+.restore-steam {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+}
 .restore-more {
   display: flex;
   flex-wrap: wrap;

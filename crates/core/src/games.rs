@@ -713,7 +713,12 @@ pub fn remove(key: &str) -> Result<()> {
         cfg.games.retain(|g| g.key != key);
         Ok(())
     })?;
-    localart::remove_all(key);
+    // A game the cloud keeps stays in the library as a grey card, with its
+    // artwork; that goes when the cloud's game is deleted for good
+    // ([`crate::savelib::forget_games`]).
+    if !crate::savelib::cached(&cfg).games.iter().any(|c| c.key == key) {
+        localart::remove_all(key);
+    }
     crate::state::update(|s| {
         s.games.remove(key);
     })

@@ -439,6 +439,7 @@ fn main() {
             achievements::ra_connect,
             achievements::ra_disconnect,
             achievements::ra_recent_games,
+            achievements::ra_suggest,
             gamebackup::game_backup_pick_file,
         ])
         .build(tauri::generate_context!())

@@ -24,7 +24,7 @@ For each emulator it's one or the other: the whole emulator, or game by game.
 | [Dolphin](#dolphin) | GameCube / Wii | Per game |
 | [Cemu](#cemu) | Wii U | Per game |
 | [Azahar, Citra, Lime3DS](#azahar) | 3DS | Per game |
-| [Ryujinx](#ryujinx) | Switch | Per game |
+| [Ryujinx / Ryubing](#ryujinx) | Switch | Per game |
 | [Eden, Citron, Sudachi, Suyu, yuzu](#yuzu) | Switch | Per game |
 | [RPCS3](#rpcs3) | PS3 | Per game |
 | [shadPS4](#shadps4) | PS4 | Per game |
@@ -57,9 +57,10 @@ Under "Where saves are" below, the portable location (next to the emulator progr
 - **Where saves are**: `user\` (portable) or `%APPDATA%\Azahar` (`Citra`, `Lime3DS`), then `sdmc\Nintendo 3DS\…\title\<title ID>\data`
 - **Notes**: per-game sync covers the game's own saves; extra data (extdata), which games may share, is only included in whole-emulator mode.
 
-## Ryujinx {#ryujinx}
+## Ryujinx / Ryubing {#ryujinx}
 
 - **Platform**: Switch　**Mode**: per game
+- **Ryubing**: Ryujinx's successor uses the same rule; versions 1.2 and later show as Ryubing in Ludonimbus, and on Linux its Flatpak (`io.github.ryubing.Ryujinx`) is found too.
 - **Where saves are**: `portable\` (portable) or `%APPDATA%\Ryujinx`, then `bis\user\save\<number>`
 - **Notes**:
   - Save numbers are assigned per PC in the order saves are created, so on each PC Ludonimbus looks up the save of the current user profile (the one last opened in Ryujinx) for that game.

@@ -160,6 +160,29 @@ pub async fn game_devices(key: String) -> CmdResult<GameDevices> {
 
 #[derive(Serialize, TS)]
 #[serde(rename_all = "camelCase")]
+pub struct GameDevices {
+    devices: Vec<presence::DeviceHas>,
+    platforms: BTreeMap<String, PlatformMark>,
+}
+
+/// The other devices that have the game `key`, in their library or
+/// installed there and not added, as their lists of games say
+/// ([`presence`]): the copy kept with the cloud's game list, no request.
+#[tauri::command]
+pub async fn game_devices(key: String) -> CmdResult<GameDevices> {
+    blocking(move || {
+        let cfg = config::load()?;
+        let cached = savelib::cached(&cfg);
+        let record = state::game(&key).line.map(|l| l.game).or_else(|| cfg.game(&key).and_then(|g| g.record.clone()));
+        let devices = presence::others_with(&cached.presence, &cfg.device.id, &key, record.as_deref());
+        let platforms = platform_marks(&cfg, devices.iter().map(|d| d.platform.as_str()));
+        Ok(GameDevices { devices, platforms })
+    })
+    .await
+}
+
+#[derive(Serialize, TS)]
+#[serde(rename_all = "camelCase")]
 pub struct OtherSaves {
     saves: Vec<sync::OtherSave>,
     platforms: BTreeMap<String, PlatformMark>,

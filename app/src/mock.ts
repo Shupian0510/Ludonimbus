@@ -1129,6 +1129,8 @@ const steamCloudApps: SteamCloudApp[] = [
   { appid: 1716740, name: "Starfield", key: null, state: "steam", syncState: "changesincloud", cloudEnabled: true, cloudUsed: true, autoSync: false },
   { appid: 2527500, name: "MiSide", key: null, state: "steam", syncState: null, cloudEnabled: true, cloudUsed: false, autoSync: false },
   { appid: 413150, name: "Stardew Valley", key: null, state: "steam", syncState: "synchronized", cloudEnabled: true, cloudUsed: true, autoSync: false },
+  // Installed here and only in the cloud in the library (a grey card): its page offers it, backed up or synced.
+  ...(mockScene ? [] : [{ appid: 367520, name: "Hollow Knight", key: null, state: "steam" as const, syncState: "synchronized", cloudEnabled: true, cloudUsed: true, autoSync: false }]),
 ];
 
 /** "Back up Steam games installed from now on" (Settings). */
@@ -1402,6 +1404,8 @@ function mockSteamAdd(appids: number[]): SteamCloudDone[] {
     if (a.state === "steam") a.state = a.cloudUsed ? "backup" : "managed";
     // The backend puts it in the save library (the docs' scenes keep their library as it is).
     const key = a.key;
+    // A grey card of it is this game again now.
+    overview.cloudOnly = overview.cloudOnly.filter((c) => c.key !== key);
     if (!mockScene && !overview.games.some((g) => g.key === key)) {
       checks[key] = report(key, "notUploaded", 3, 12000);
       overview.games.push(
@@ -1761,6 +1765,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
             { logical: "data/user3.dat", size: 2_100, mtime: now / 1000 - 3600 * 24 * 120 },
           ],
           roots: { data: "C:\\Users\\me\\AppData\\LocalLow\\Team Cherry\\Hollow Knight" },
+          gameFile: null,
         });
       return delay<LocalFiles>({
         files: [
@@ -1768,6 +1773,8 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
           { logical: "install/save/account/0100000000000000706d635257464546/000/Global", size: 64, mtime: now / 1000 - 3600 },
         ],
         roots: { install: "C:\\Users\\me\\Desktop\\Switch\\fefw-recomp-0.2.7" },
+        // An emulator game also shows the game file it starts with.
+        gameFile: key.startsWith("dolphin-") || key.startsWith("ryujinx-") ? "D:\\ROMs\\Wii\\Super Mario Galaxy.rvz" : null,
       });
     case "steam_accounts":
       return delay<SteamAccounts>({

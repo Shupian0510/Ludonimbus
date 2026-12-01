@@ -241,6 +241,10 @@ pub fn clear(key: &str, kind: &str) {
 }
 
 pub fn remove_all(key: &str) {
+    // A key is one folder's name: never the art folder itself or one beside it.
+    if key.is_empty() || key.contains(['/', '\\']) || key.contains("..") {
+        return;
+    }
     let _ = std::fs::remove_dir_all(dir(key));
 }
 

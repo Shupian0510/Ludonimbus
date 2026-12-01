@@ -131,8 +131,9 @@
   name: Ryujinx
   kind: emulator
   platform: Switch 模拟器
-  match: { exe: [Ryujinx.exe, Ryujinx.Ava.exe], linux: [ryujinx, "ryujinx*.appimage", org.ryujinx.Ryujinx] }
-  rootsLinux: { emu: "{install}/portable|{home}/.var/app/org.ryujinx.Ryujinx/config/Ryujinx|{xdgconfig}/Ryujinx" }
+  # Ryubing（Ryujinx 的后续版本）用这同一条规则；1.2 及以后的版本在应用里显示为 Ryubing（emulibrary::display_name）
+  match: { exe: [Ryujinx.exe, Ryujinx.Ava.exe], linux: [ryujinx, "ryujinx*.appimage", io.github.ryubing.Ryujinx, org.ryujinx.Ryujinx] }
+  rootsLinux: { emu: "{install}/portable|{home}/.var/app/io.github.ryubing.Ryujinx/config/Ryujinx|{home}/.var/app/org.ryujinx.Ryujinx/config/Ryujinx|{xdgconfig}/Ryujinx" }
   roots: { emu: "{install}/portable|{appdata}/Ryujinx" }
   # 整个模拟器：存档按本机分配的编号存放，编号表在 bis/system/save/8000000000000000
   saves:

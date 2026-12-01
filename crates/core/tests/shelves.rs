@@ -9,11 +9,11 @@ use ludonimbus_core::cloud::store::{Entry, Store};
 use ludonimbus_core::cloud::Cloud;
 use ludonimbus_core::cloudtrash::{self, Purged};
 use ludonimbus_core::config::{self, AppConfig, CloudConfig, GameEntry, SteamLink};
-use ludonimbus_core::savelib;
 use ludonimbus_core::shelf::{self, Edited, ARCHIVED, FAVORITE, FINISHED, PINNED};
 use ludonimbus_core::snapshot::Trigger;
 use ludonimbus_core::steamcollections::{self, Applied, Diff};
 use ludonimbus_core::sync::{self, Ctx, Resolution};
+use ludonimbus_core::{games, localart, savelib};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
@@ -191,11 +191,18 @@ fn a_game_goes_on_a_shelf_and_comes_off_it() {
     // Deleted from the library (「最近删除」): refused while this PC manages
     // it; once it doesn't, the card is tagged, put back, and goes for good.
     assert!(cloudtrash::delete(&c, &["hollow".into()], Utc::now()).is_err());
+    // No longer managed here: the cloud keeps it, so its grey card keeps the
+    // artwork it had.
     config::update(|cfg| {
-        cfg.games.retain(|g| g.key != "hollow");
+        cfg.game_mut("hollow").unwrap().steam = None;
         Ok(())
     })
     .unwrap();
+    let art = localart::dir("hollow");
+    fs::create_dir_all(&art).unwrap();
+    fs::write(art.join("cover.png"), b"png").unwrap();
+    games::remove("hollow").unwrap();
+    assert!(art.join("cover.png").is_file(), "the grey card keeps its cover");
     let c = ctx();
     let deleted = || shelf::deleted_at(&record("hollow").tags);
     // Deleted before its versions were made: a device uploaded since, so a
@@ -215,6 +222,7 @@ fn a_game_goes_on_a_shelf_and_comes_off_it() {
     assert_eq!(cloudtrash::purge(&c, "hollow").unwrap(), Purged::Gone);
     assert!(library::read(&store, "hollow").unwrap().is_none());
     assert_eq!(files_under(&store, "games/hollow"), 0);
+    assert!(!art.exists(), "gone for good: its artwork goes too");
     assert_eq!(cloudtrash::purge(&c, "hollow").unwrap(), Purged::Gone, "gone already");
 }
 

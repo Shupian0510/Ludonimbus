@@ -196,10 +196,13 @@ function LinkSource({ gameKey, onLinked }: { gameKey: string; onLinked: (v: Achi
   const [raGames, setRaGames] = useState<RaGame[] | null>(null);
   const [raId, setRaId] = useState("");
   const [working, setWorking] = useState(false);
+  /** The RA game this one most likely is (PSP, GameCube, Wii), from the games played there. */
+  const [raGuess, setRaGuess] = useState<RaGame | null>(null);
 
   useEffect(() => {
     achievementsApi.candidates(gameKey).then(setCandidates, () => setCandidates([]));
     achievementsApi.settings().then(setSettings, () => {});
+    achievementsApi.raSuggest(gameKey).then(setRaGuess, () => setRaGuess(null));
   }, [gameKey]);
 
   const link = async (fn: () => Promise<AchievementsView>) => {
@@ -272,6 +275,27 @@ function LinkSource({ gameKey, onLinked }: { gameKey: string; onLinked: (v: Achi
           <p className="muted small">{a.raNeedsAccount}</p>
         ) : (
           <>
+            {raGuess && (
+              <>
+                <h4>
+                  {a.raGuess} <Hint text={a.raGuessHint} />
+                </h4>
+                <div className="ach-candidate">
+                  <div>
+                    <div>
+                      {raGuess.title} <Badge tone="muted">{raGuess.console}</Badge>
+                    </div>
+                    <span className="add-facts">
+                      <Stat icon="star">{a.raPlayed(raGuess.achieved, raGuess.total)}</Stat>
+                      {raGuess.lastPlayed && <When at={raGuess.lastPlayed} />}
+                    </span>
+                  </div>
+                  <Button small kind="primary" icon="check" disabled={working} onClick={() => linkRa(raGuess.id)}>
+                    {a.link}
+                  </Button>
+                </div>
+              </>
+            )}
             {raGames === null ? (
               <div className="row">
                 <Button small icon="search" onClick={loadRa}>

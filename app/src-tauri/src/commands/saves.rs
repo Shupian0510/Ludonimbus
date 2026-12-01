@@ -286,6 +286,8 @@ pub async fn import_shared_save(key: String) -> CmdResult<Option<String>> {
 pub struct LocalFiles {
     files: Vec<snapshot::LocalFile>,
     roots: BTreeMap<String, String>,
+    /// The game file an emulator game starts with (its disc image, ROM…), on this PC.
+    game_file: Option<String>,
 }
 
 #[tauri::command]
@@ -301,7 +303,16 @@ pub async fn local_files(key: String) -> CmdResult<LocalFiles> {
                 shown.insert(k.clone(), v.display().to_string());
             }
         }
-        Ok(LocalFiles { files, roots: shown })
+        let game_file = g
+            .adapter
+            .as_deref()
+            .and_then(ludonimbus_core::adapters::find)
+            .filter(|a| a.is_emulator())
+            .and_then(|a| g.exe.as_deref().and_then(|exe| ludonimbus_core::emulators::identify_any(a, exe, &g.args)))
+            .and_then(|eg| eg.source)
+            .filter(|p| p.exists())
+            .map(|p| p.display().to_string());
+        Ok(LocalFiles { files, roots: shown, game_file })
     })
     .await
 }
