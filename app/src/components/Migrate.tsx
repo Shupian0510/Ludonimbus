@@ -142,24 +142,29 @@ export function MigrateDialog({
 
   const [picks, setPicks] = useState<Record<string, string | null>>({});
   const [base, setBase] = useState<string | null>(null);
+  // Into an Xbox version: files without a save slot go into new ones (experimental, only when asked).
+  const [newSlots, setNewSlots] = useState(false);
   const pair = `${from.install ?? from.key}/${from.snapshot?.id ?? "local"}/${targetInst ?? targetKey}`;
   // Another source or target: the picks and the folder were for the one before.
   const chooseFrom = (f: MigrateFrom) => {
     setFrom(f);
     setPicks({});
     setBase(null);
+    setNewSlots(false);
   };
   const setTargetKey = (key: string | null) => {
     setTarget(key);
     setTargetInst(null);
     setPicks({});
     setBase(null);
+    setNewSlots(false);
   };
   const chooseOutside = (id: string) => {
     setTarget(null);
     setTargetInst(id);
     setPicks({});
     setBase(null);
+    setNewSlots(false);
   };
   const fromFound = from.install ? found?.[from.install] : undefined;
   const targetFound = targetInst ? found?.[targetInst] : undefined;
@@ -169,12 +174,13 @@ export function MigrateDialog({
       ? { key: "", snapshot: null, install: from.install }
       : { key: from.key, snapshot: from.snapshot?.id ?? null };
   const pickList = Object.entries(picks).map(([f, to]) => ({ from: f, to }));
+  const more = newSlots ? { newSlots: true } : {};
   const request: MigrationRequest | null = targetFound
-    ? { from: fromReq, target: "", targetFound, base, picks: pickList }
+    ? { from: fromReq, target: "", targetFound, base, picks: pickList, ...more }
     : targetInst
-    ? { from: fromReq, target: "", targetInstall: targetInst, base, picks: pickList }
+    ? { from: fromReq, target: "", targetInstall: targetInst, base, picks: pickList, ...more }
     : targetKey
-      ? { from: fromReq, target: targetKey, base, picks: pickList }
+      ? { from: fromReq, target: targetKey, base, picks: pickList, ...more }
       : null;
   const requestKey = JSON.stringify(request);
 
@@ -441,8 +447,11 @@ export function MigrateDialog({
     const h = m.byHint;
     if (by === "class") return h.class(cls ?? "?");
     if (by === "rule") return h.rule(plan?.formatRule ?? "");
+    if (by === "new" && plan?.toXbox) return m.newSlotHint;
     return (h as Record<string, unknown>)[by] as string;
   };
+  /** What an item's tag says: a new Xbox save slot says so. */
+  const byLabel = (by: string) => (by === "new" && plan?.toXbox ? m.newSlotTag : m.by[by]);
   const byTone = (by: string): "ok" | "info" | "muted" => (by === "class" || by === "rule" ? "info" : by === "picked" ? "ok" : "muted");
   const allSlots = plan?.slots.map((x) => x.id) ?? [];
 
@@ -504,13 +513,29 @@ export function MigrateDialog({
               </code>
             )}
             <span className="mig-by" title={byHint(i.by, i.class)}>
-              <Badge tone={byTone(i.by)}>{m.by[i.by]}</Badge>
+              <Badge tone={byTone(i.by)}>{byLabel(i.by)}</Badge>
             </span>
           </div>
         ))}
         {!allRows && plan.items.length > ROWS && (
           <button className="link mig-more" onClick={() => setAllRows(true)}>
             {m.more(plan.items.length - ROWS)}
+          </button>
+        )}
+        {plan.toXbox && plan.newSlots.length > 0 && !newSlots && (
+          // Files the Xbox version has no slot for: new slots, only when asked (experimental).
+          <div className="mig-row mig-newslots">
+            <span>
+              <Badge tone="warn">{m.experimental}</Badge> {m.newSlotsOffer(plan.newSlots.length)} <Hint text={m.newSlotHint} />
+            </span>
+            <Button small onClick={() => setNewSlots(true)}>
+              {m.newSlotsMake}
+            </Button>
+          </div>
+        )}
+        {plan.toXbox && newSlots && plan.items.some((i) => i.by === "new") && (
+          <button className="link mig-more" onClick={() => setNewSlots(false)}>
+            {m.newSlotsUndo}
           </button>
         )}
         {plan.left.length > 0 && (

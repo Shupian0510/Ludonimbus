@@ -20,4 +20,9 @@ targetFound?: Found,
 /**
  * The target folder, chosen by the user (plain files only).
  */
-base: string | null, picks: Array<MigrationPick>, };
+base: string | null, picks: Array<MigrationPick>, 
+/**
+ * Into an Xbox version: files it has no save slot for go into new slots
+ * (experimental; the user asks for it, [`Plan::new_slots`]).
+ */
+newSlots?: boolean, };

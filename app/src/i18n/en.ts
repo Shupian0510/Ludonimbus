@@ -400,6 +400,13 @@ export const migration: typeof Zh.migration = {
   notAdded: "not added",
   reading: "Reading the saves…",
   by: { same: "As is", rule: "Rule", name: "Same name", class: "Same kind", picked: "Your pick", new: "New" },
+  experimental: "Experimental",
+  newSlotsOffer: (n) => `${n} ${plural(n, "file has", "files have")} no save slot in the Xbox version`,
+  newSlotsMake: "Make new save slots",
+  newSlotsUndo: "Don't make new save slots",
+  newSlotTag: "New save slot",
+  newSlotHint:
+    "Named the way this game's rule reads it, a new save slot is made the way the Xbox app makes one before its first save goes up; the Xbox app uploads it the next time it's online. The target's current saves are kept in the cloud first, every file is read back after writing, and it can be undone. The game may not pick up a new slot: check that the Xbox version reads it.",
   byHint: {
     same: "Both versions keep their saves the same way: copied as they are",
     rule: (rule) => `Placed by the cross-platform rule for "${rule}"`,
