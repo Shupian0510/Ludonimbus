@@ -151,7 +151,10 @@ export function NxPanel() {
                     {!d.direct && !st.directUnsupported && st.cloudKind === "googleDrive" && <span className="muted small">{n.directGoogle}</span>}
                     {d.direct && (
                       <div className="row space">
-                        <span className="muted small">{d.inbox ? n.inboxLast(dateTime(d.inbox.at), d.inbox.taken, d.inbox.refused) : n.inboxNever}</span>
+                        <span className="muted small">
+                          {d.waiting > 0 && <b>{n.deviceWaiting(d.waiting)} · </b>}
+                          {d.inbox ? n.inboxLast(dateTime(d.inbox.at), d.inbox.taken, d.inbox.refused) : n.inboxNever}
+                        </span>
                         <Button small icon="download" onClick={() => run(api.nxRunInbox)}>
                           {n.inboxNow}
                         </Button>

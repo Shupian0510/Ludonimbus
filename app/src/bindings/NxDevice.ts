@@ -19,4 +19,8 @@ google: boolean,
 /**
  * When this PC last went through its inbox, and what came of it.
  */
-inbox: NxInbox | null, };
+inbox: NxInbox | null, 
+/**
+ * Backups in its inbox not taken in yet, as last looked.
+ */
+waiting: number, };

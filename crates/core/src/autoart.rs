@@ -15,15 +15,16 @@
 //! logged, never shown.
 
 use crate::cloud::gamedata::Folders;
-use crate::cloud::Cloud;
+use crate::cloud::{Cloud, CloudGame};
 use crate::config::{AppConfig, GameEntry};
 use crate::localart::{self, Choice};
 use crate::state::{self, AutoArt};
 use crate::steamart::{self, ArtHands};
 use crate::steamgriddb::{self as sgdb, SgdbImage};
-use crate::{artsync, games, logger, paths, savefind, spec, steam, steamlibcache};
+use crate::{artsync, games, logger, paths, savefind, savelib, spec, steam, steamlibcache};
 use anyhow::{anyhow, bail, Result};
 use chrono::{Duration, Utc};
+use std::collections::HashMap;
 use std::io::Read;
 use std::path::PathBuf;
 
@@ -355,6 +356,80 @@ pub fn sweep(cfg: &AppConfig, cloud: impl FnOnce() -> Option<Cloud>, src: &dyn S
     changed
 }
 
+/// The names a game only the cloud has is searched for: its own (and its
+/// title in Ludusavi's database), then its other versions' (`family`: the
+/// key of each game, here and in the cloud, to its family), since a
+/// Switch names it in the console's language and an emulator or a PC
+/// version often in English.
+fn cloud_names<'a>(cfg: &'a AppConfig, cg: &'a CloudGame, cards: &'a [CloudGame], family: &HashMap<String, String>) -> Vec<&'a str> {
+    let mut out = vec![cg.name.as_str()];
+    out.extend(cg.ludusavi_title.as_deref());
+    if let Some(f) = family.get(&cg.key) {
+        let same = |key: &str| key != cg.key && family.get(key) == Some(f);
+        out.extend(cfg.games.iter().filter(|g| same(&g.key)).map(|g| g.name.as_str()));
+        out.extend(cards.iter().filter(|c| same(&c.key)).map(|c| c.name.as_str()));
+    }
+    let mut seen = std::collections::HashSet::new();
+    out.retain(|n| !n.trim().is_empty() && seen.insert(n.to_lowercase()));
+    out
+}
+
+/// Pick automatic artwork for the games only the cloud has that show none
+/// (`cards`, the cloud's list): a game a Switch backed up by itself, which
+/// no device chose images for. The cloud's images come first, as for a
+/// library game the first time; then what is still missing is picked like
+/// a library game's ([`fill`]), by its name and its other versions' names
+/// ([`cloud_names`]), stored on this PC and put in the cloud where it has
+/// nothing of that kind, so the other devices show it too. A card is tried
+/// again after a few days ([`RETRY_DAYS`]), or once SteamGridDB can be
+/// asked. Returns the keys of the games whose artwork changed.
+pub fn sweep_cloud(cfg: &AppConfig, cloud: &Cloud, cards: &[CloudGame], family: &HashMap<String, String>, src: &dyn Sources) -> Vec<String> {
+    let tried = state::load().cloud_art;
+    let mut changed = Vec::new();
+    for cg in cards.iter().filter(|c| cfg.game(&c.key).is_none()) {
+        let g = savelib::entry_of(cg);
+        let again = match tried.get(&cg.key) {
+            None => true,
+            Some(t) => (src.has_sgdb() && !t.sgdb) || Utc::now() - t.at > Duration::days(RETRY_DAYS),
+        };
+        if !again || !AUTO_KINDS.iter().any(|k| needs(cfg, &g, k)) {
+            continue;
+        }
+        let at = match Folders::of(cloud, &cg.key) {
+            Ok(at) => at,
+            Err(e) => {
+                log(format!("{}: the game's folders are unknown: {e:#}", cg.key));
+                continue;
+            }
+        };
+        let mut any = match artsync::pull(cloud.files(), &at) {
+            Ok(p) => p.any(),
+            Err(e) => {
+                log(format!("{}: the cloud's artwork wasn't fetched: {e:#}", cg.key));
+                false
+            }
+        };
+        let kinds: Vec<&str> = AUTO_KINDS.iter().copied().filter(|k| needs(cfg, &g, k)).collect();
+        if !kinds.is_empty() {
+            let (steam, appid) = appids(&g);
+            let picked = pick_named(src, steam, appid, chosen(&g), &cloud_names(cfg, cg, cards, family), &kinds);
+            let filled = store(cfg, &cg.key, picked);
+            if !filled.is_empty() {
+                any = true;
+                log(format!("{}: picked {} automatically (a game only the cloud has)", cg.key, filled.join(", ")));
+                if let Err(e) = artsync::push(cloud.files(), &at) {
+                    log(format!("{}: the artwork wasn't uploaded: {e:#}", cg.key));
+                }
+            }
+        }
+        let _ = state::update(|s| s.cloud_art.insert(cg.key.clone(), AutoArt { at: Utc::now(), sgdb: src.has_sgdb() }));
+        if any {
+            changed.push(cg.key.clone());
+        }
+    }
+    changed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -552,5 +627,64 @@ mod tests {
         assert_eq!(fill(&cfg, &g, &src, &AUTO_KINDS), ["logo"]);
         let logo = localart::choice("celeste", "logo").unwrap();
         assert_eq!((logo.reset, logo.at), (true, at));
+    }
+
+    fn card(key: &str, name: &str) -> CloudGame {
+        CloudGame::from(&GameEntry { key: key.into(), name: name.into(), ..Default::default() })
+    }
+
+    /// A game only the cloud has is searched for by its own name, then by
+    /// its other versions' (here and in the cloud), each name once.
+    #[test]
+    fn a_cloud_games_names_include_its_other_versions() {
+        let mut cfg = AppConfig::default();
+        cfg.games.push(GameEntry { key: "steam-botw".into(), name: "The Legend of Zelda: Breath of the Wild".into(), ..Default::default() });
+        let cards = vec![card("nx-botw", "塞尔达传说 旷野之息"), card("cemu-botw", "the legend of zelda: breath of the wild"), card("other", "Celeste")];
+        let family: HashMap<String, String> =
+            [("nx-botw", "botw"), ("cemu-botw", "botw"), ("steam-botw", "botw"), ("other", "other")].map(|(k, f)| (k.to_string(), f.to_string())).into();
+        assert_eq!(cloud_names(&cfg, &cards[0], &cards, &family), ["塞尔达传说 旷野之息", "The Legend of Zelda: Breath of the Wild"]);
+        assert_eq!(cloud_names(&cfg, &cards[2], &cards, &family), ["Celeste"]);
+    }
+
+    /// A game a Switch backed up by itself, which only the cloud has and no
+    /// device chose images for: found by its other version's English name,
+    /// stored here and put in the cloud, and not asked again for days.
+    #[test]
+    fn games_only_the_cloud_has_get_artwork_too() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut env = paths::TestEnv::new();
+        env.set("LUDONIMBUS_HOME", tmp.path().join("home"));
+        let mut cfg = AppConfig::default();
+        cfg.device.name = "PC".into();
+        std::fs::create_dir_all(tmp.path().join("Steam")).unwrap();
+        cfg.steam.root = Some(tmp.path().join("Steam"));
+        std::fs::create_dir_all(tmp.path().join("cloud")).unwrap();
+        cfg.cloud = crate::config::CloudConfig::LocalFolder { path: tmp.path().join("cloud") };
+        let cloud = crate::cloud::open(&cfg).unwrap().unwrap();
+        let cards = vec![card("nx-botw", "塞尔达传说 旷野之息"), card("cemu-botw", "The Legend of Zelda: Breath of the Wild")];
+        for c in &cards {
+            cloud.put_game(c).unwrap();
+        }
+        let family: HashMap<String, String> = [("nx-botw", "botw"), ("cemu-botw", "botw")].map(|(k, f)| (k.to_string(), f.to_string())).into();
+        let sgdb = BTreeMap::from([("cover", vec![(1, 5)]), ("hero", vec![(2, 5)]), ("logo", vec![(3, 5)]), ("icon", vec![(4, 5)])]);
+        let src = Fake { dir: tmp.path().into(), sgdb: Some(sgdb), known: vec!["The Legend of Zelda: Breath of the Wild"], ..Fake::default() };
+        let changed = sweep_cloud(&cfg, &cloud, &cards, &family, &src);
+        assert_eq!(changed, ["nx-botw", "cemu-botw"]);
+        assert_eq!(std::fs::read(localart::file("nx-botw", "cover").unwrap()).unwrap(), b"sgdb-1.png");
+        assert_eq!(localart::choice("nx-botw", "cover").unwrap().by, By::Auto);
+        let asked = src.asked.borrow().clone();
+        assert!(
+            asked.contains(&"sgdb game None 塞尔达传说 旷野之息".to_string())
+                && asked.contains(&"sgdb game None The Legend of Zelda: Breath of the Wild".to_string()),
+            "{asked:?}"
+        );
+        // Put in the cloud: a device without images of its own takes them from there.
+        assert!(std::fs::read_dir(tmp.path().join("cloud")).unwrap().count() > 0);
+        // Tried: not again for days, and a game in the library is the library's.
+        src.asked.borrow_mut().clear();
+        assert!(sweep_cloud(&cfg, &cloud, &cards, &family, &src).is_empty());
+        assert!(src.asked.borrow().is_empty());
+        cfg.games.push(GameEntry { key: "nx-new".into(), name: "New".into(), ..Default::default() });
+        assert!(sweep_cloud(&cfg, &cloud, &[card("nx-new", "New")], &family, &src).is_empty());
     }
 }

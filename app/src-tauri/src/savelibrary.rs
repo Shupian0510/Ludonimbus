@@ -44,6 +44,8 @@ pub async fn refresh_cloud_library() -> CmdResult<CloudLibrary> {
                             }
                         }
                     }
+                    // Those still without images get automatic ones, in the background.
+                    crate::autoart::kick();
                 }
                 Err(e) => error = Some(format!("{e:#}")),
             }

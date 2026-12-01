@@ -813,6 +813,16 @@ export const nx = {
     `上次收取：${when}${taken ? `，收进 ${taken} 个备份` : ""}${refused ? `，${refused} 个没收（原因写在 Switch 上）` : ""}`,
   inboxNever: "电脑还没收取过它的收件箱：下次连上电脑时 Switch 拿到连接信息，之后每 5 分钟收一次。",
   inboxNow: "现在收取",
+  deviceWaiting: (n: number) => `${n} 个备份等待收取`,
+  inboxWaiting: (n: number, device: string | null) => `${device ?? "Switch"} 有 ${n} 个备份等待收取`,
+  inboxTakingLine: (n: number, device: string | null) => (n ? `正在收取 ${device ?? "Switch"} 的 ${n} 个备份…` : "正在查看 Switch 的收件箱…"),
+  inboxTaking: (n: number, device: string | null) => `正在收取 ${device ?? "Switch"} 的 ${n} 个备份`,
+  inboxHint: "Switch 连不上这台电脑时，把备份放进云盘里它自己的收件箱；电脑收进存档库后，其他设备才看得到这些进度。电脑开着时每 5 分钟自动收一次。",
+  inboxTaken: (n: number, device: string | null) => `已收取 ${device ?? "Switch"} 的 ${n} 个备份`,
+  inboxRefused: (n: number) => `${n} 个 Switch 备份没收下，原因写在 Switch 上`,
+  inboxFailed: (e: string) => `收取 Switch 的备份失败：${e}`,
+  inboxNothing: "Switch 的收件箱里没有新的备份",
+  inboxActivity: "正在收取 Switch 的备份",
 };
 
 /** 游戏来源：模拟器、重编译…；游戏库里的标识、筛选和分组。 */

@@ -353,8 +353,20 @@ pub fn client_exe(platform: &str) -> Option<PathBuf> {
 }
 
 /// The logo of `platform`: its program's icon, when the program is here.
+/// Looked up again after a few minutes (the library asks for every game of
+/// the platform, and finding its program reads the registry).
 pub fn logo(platform: &str) -> Option<PathBuf> {
-    client_exe(platform).and_then(|e| logos::of_exe(&e))
+    type Memo = std::collections::HashMap<String, (std::time::Instant, Option<PathBuf>)>;
+    static MEMO: std::sync::Mutex<Option<Memo>> = std::sync::Mutex::new(None);
+    let fresh = |at: &std::time::Instant| at.elapsed() < std::time::Duration::from_secs(600);
+    if let Some((_, hit)) = MEMO.lock().ok().and_then(|m| m.as_ref()?.get(platform).filter(|(at, _)| fresh(at)).cloned()) {
+        return hit.filter(|f| f.is_file());
+    }
+    let found = client_exe(platform).and_then(|e| logos::of_exe(&e));
+    if let Ok(mut m) = MEMO.lock() {
+        m.get_or_insert_with(Default::default).insert(platform.to_string(), (std::time::Instant::now(), found.clone()));
+    }
+    found
 }
 
 // --- Folders of games the platforms' records don't name -----------------------

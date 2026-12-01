@@ -1,11 +1,12 @@
 //! Artwork picked automatically in the background
-//! (`ludonimbus_core::autoart::sweep`): when the app starts, after games are
-//! added, when a SteamGridDB key is saved, and now and then while the
-//! library is shown. Never in the way of adding a game; what fails is in
-//! the log. The window shows the library again when a game's artwork
-//! changed.
+//! (`ludonimbus_core::autoart::sweep`, and `sweep_cloud` for the games only
+//! the cloud has, such as a game a Switch backed up by itself): when the
+//! app starts, after games are added, when a SteamGridDB key is saved,
+//! after the cloud's list is fetched, and now and then while the library is
+//! shown. Never in the way of adding a game; what fails is in the log. The
+//! window shows the library again when a game's artwork changed.
 
-use ludonimbus_core::{autoart, cloud, config, steamart};
+use ludonimbus_core::{autoart, cloud, config, savelib, steamart};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -57,7 +58,15 @@ pub fn kick_now_and_then() {
 fn round() {
     let Ok(cfg) = config::load() else { return };
     let src = autoart::Live::new(&cfg);
-    let changed = autoart::sweep(&cfg, || cloud::open(&cfg).ok().flatten(), &src, &steamart::Live);
+    let mut changed = autoart::sweep(&cfg, || cloud::open(&cfg).ok().flatten(), &src, &steamart::Live);
+    // The games only the cloud has, from this PC's copy of its list.
+    let cached = savelib::cached(&cfg);
+    if cached.games.iter().any(|c| cfg.game(&c.key).is_none()) {
+        if let Ok(Some(c)) = cloud::open(&cfg) {
+            let family = savelib::index(&cfg, &cached.games);
+            changed.extend(autoart::sweep_cloud(&cfg, &c, &cached.games, &family, &src));
+        }
+    }
     if !changed.is_empty() {
         if let Some(app) = APP.get() {
             let _ = app.emit("library-changed", ());
