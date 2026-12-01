@@ -1041,6 +1041,14 @@ export const accounts = {
   refreshed: "已刷新",
   signOut: "退出登录",
   signOutConfirm: "退出 Xbox 登录？读到的游戏时间和成就留在这台设备上",
+  epicHint: "在 Epic 自己的登录页上登录（Ludonimbus 打开一个不保存任何东西的窗口），读这个账号每个游戏的游戏时间，用在 Epic 装的游戏上。Epic 没有读成就的公开接口，所以不读成就。登录只保存在这台设备上，不经过开发者的服务器。",
+  epicWhat: "登录后，Epic 装的游戏会算上 Epic 记的游戏时间。",
+  epicSignIn: "登录 Epic Games",
+  epicWaiting: "在打开的窗口里登录 Epic…",
+  epicSignedIn: (name: string) => `已登录 Epic Games：${name}`,
+  epicSignedOut: "已退出 Epic Games",
+  epicGames: (games: number, inLibrary: number) => `${games} 个游戏有游戏时间，游戏库里有 ${inLibrary} 个`,
+  epicSignOutConfirm: "退出 Epic 登录？读到的游戏时间留在这台设备上",
 };
 
 export const settings = {

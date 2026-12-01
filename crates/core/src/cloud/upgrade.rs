@@ -313,6 +313,11 @@ pub fn line_kind(game: &crate::config::GameEntry) -> String {
     if games::source(game).kind == games::SourceKind::Xbox || game.exe.as_deref().and_then(crate::xbox::package_name).is_some() {
         return "xbox".to_string();
     }
+    // The platform's own install records say so (a game installed in a
+    // folder of the user's choosing too); the folder names are only a guess.
+    if let Some(p) = game.installed_by.as_deref().filter(|p| matches!(*p, "epic" | "gog")) {
+        return p.to_string();
+    }
     let exe = game.exe.as_deref().map(|e| e.to_string_lossy().replace('\\', "/").to_lowercase()).unwrap_or_default();
     let kind = if exe.contains("/steamapps/common/") {
         "steam"
@@ -742,6 +747,21 @@ mod tests {
         assert_eq!(line_format(&with_adapter("botw", "BotW", "cemu", &[])), "adapter:wiiu");
         assert_eq!(line_format(&with_adapter("oot", "OoT", "retroarch", &[])), "adapter:retroarch");
         assert_eq!(line_format(&with_adapter("fe", "FE", "fe-fortunes-weave", &[])), "adapter:fe-fortunes-weave");
+    }
+
+    #[test]
+    fn the_platform_that_installed_a_game_beats_its_folder_name() {
+        let at = |exe: &str, by: Option<&str>| crate::config::GameEntry {
+            key: "g".into(),
+            exe: Some(exe.into()),
+            installed_by: by.map(str::to_string),
+            ..Default::default()
+        };
+        assert_eq!(line_kind(&at("D:/Epic Games/Hades/Hades.exe", None)), "epic");
+        assert_eq!(line_kind(&at("E:/Games/Hades/Hades.exe", Some("epic"))), "epic", "a folder of the user's choosing");
+        assert_eq!(line_kind(&at("E:/Games/Hades/Hades.exe", Some("gog"))), "gog");
+        assert_eq!(line_kind(&at("E:/Games/Hades/Hades.exe", Some("ea"))), "pc", "other platforms stay PC games");
+        assert_eq!(line_kind(&at("E:/Games/Hades/Hades.exe", None)), "pc");
     }
 
     #[test]

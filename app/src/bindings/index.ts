@@ -39,6 +39,8 @@ export type * from "./EmulatorEntry";
 export type * from "./EmulatorHere";
 export type * from "./EmulatorView";
 export type * from "./EntryPatch";
+export type * from "./EpicAccount";
+export type * from "./EpicStatus";
 export type * from "./FileEntry";
 export type * from "./Found";
 export type * from "./Gallery";
