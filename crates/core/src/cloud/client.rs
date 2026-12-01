@@ -1263,6 +1263,7 @@ mod tests {
             layout: 2,
             installs: vec![],
             kind: Some("desktop".into()),
+            extra: Default::default(),
         };
         client.put_device(&dev).unwrap();
         assert_eq!(client.list_devices().unwrap().len(), 1);
@@ -1270,5 +1271,20 @@ mod tests {
         assert!(client.delete_device("").is_err());
         client.delete_device("d-old").unwrap();
         assert!(client.list_devices().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_device_record_keeps_fields_this_version_does_not_know() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Box::new(crate::cloud::local::LocalFolder::new(dir.path().to_path_buf()));
+        let client = Cloud::new(store, "d-here", "HERE");
+        // A newer version wrote the record; renaming that device here rewrites it.
+        let json = r#"{"id":"d-new","name":"NEW","os":"linux","appVersion":"1.1.0","lastSeen":"2026-11-30T00:00:00Z","layout":2,"autoSync":{"games":["a"]}}"#;
+        let mut dev: DeviceInfo = serde_json::from_str(json).unwrap();
+        dev.name = "RENAMED".into();
+        client.put_device(&dev).unwrap();
+        let back = client.list_devices().unwrap().remove(0);
+        assert_eq!(back.name, "RENAMED");
+        assert_eq!(back.extra.get("autoSync"), Some(&serde_json::json!({ "games": ["a"] })));
     }
 }

@@ -210,9 +210,28 @@ fn wii_banner_title(p: &Path) -> Option<String> {
     (!s.is_empty()).then_some(s)
 }
 
-/// `ISOPath0…` in Dolphin's `Config/Dolphin.ini`.
+/// Dolphin's `Dolphin.ini`: in `Config` inside its user folder (Windows,
+/// portable). On Linux the settings live apart from the data folder, in the
+/// XDG config folder (`~/.config/dolphin-emu`), and for the Flatpak in
+/// `config/dolphin-emu` beside its `data/dolphin-emu`.
+fn dolphin_ini(emu: &Path, xdg_config: Option<&Path>) -> Option<PathBuf> {
+    let mut candidates = vec![emu.join("Config").join("Dolphin.ini")];
+    if cfg!(unix) {
+        if let Some(app) = emu.parent().filter(|d| d.file_name().is_some_and(|n| n == "data")).and_then(Path::parent) {
+            candidates.push(app.join("config").join("dolphin-emu").join("Dolphin.ini"));
+        }
+        if let Some(cfg) = xdg_config {
+            candidates.push(cfg.join("dolphin-emu").join("Dolphin.ini"));
+        }
+    }
+    candidates.into_iter().find(|p| p.is_file())
+}
+
+/// `ISOPath0…` in Dolphin's `Dolphin.ini` ([`dolphin_ini`]).
 fn dolphin_iso_paths(emu: &Path) -> Vec<PathBuf> {
-    let Ok(text) = std::fs::read_to_string(emu.join("Config").join("Dolphin.ini")) else { return Vec::new() };
+    let xdg = spec::builtin_roots(None).get("xdgconfig").cloned();
+    let Some(ini) = dolphin_ini(emu, xdg.as_deref()) else { return Vec::new() };
+    let Ok(text) = std::fs::read_to_string(ini) else { return Vec::new() };
     text.lines()
         .filter_map(|l| {
             let (k, v) = l.split_once('=')?;
@@ -449,6 +468,76 @@ fn ryujinx_game_dirs(emu: &Path) -> Vec<PathBuf> {
     v["game_dirs"].as_array().map(|a| a.iter().filter_map(|d| d.as_str()).map(PathBuf::from).filter(|p| p.is_dir()).collect()).unwrap_or_default()
 }
 
+// ---------------------------------------------------------------------------
+// Every game an emulator knows, saves or not ([`crate::emulibrary`])
+
+/// The kinds of game files an emulator with this game id starts (none for
+/// emulators whose games aren't single files: PS3 and PS4 folders, Vita
+/// installs, RetroArch's many consoles).
+pub fn game_exts(game_id: Option<&str>) -> &'static [&'static str] {
+    match game_id {
+        Some("switch") => &["nsp", "xci", "nsz", "xcz"],
+        Some("gc-wii") => &["iso", "gcm", "rvz", "wia", "wbfs", "ciso", "gcz"],
+        Some("wiiu") => &["rpx", "wua", "wud", "wux"],
+        Some("3ds") => &["3ds", "cci", "cxi"],
+        Some("psp") => &["iso", "cso", "pbp", "chd"],
+        _ => &[],
+    }
+}
+
+/// The folders an emulator keeps its games in, from its own settings:
+/// Ryujinx's and the yuzu family's game folders, Azahar's and Citra's,
+/// Dolphin's ISO paths, PPSSPP's current folder and its recent games'.
+pub fn game_dirs(a: &Adapter, roots: &BTreeMap<String, PathBuf>) -> Vec<PathBuf> {
+    let dir = |root: &str| roots.get(root).filter(|p| p.is_dir()).cloned();
+    let mut out = match a.game_id.as_deref() {
+        Some("switch") => match (dir("emu"), dir("user")) {
+            (Some(emu), _) => ryujinx_game_dirs(&emu),
+            (None, Some(user)) => switch::yuzu_game_dirs(&user),
+            (None, None) => Vec::new(),
+        },
+        Some("3ds") => dir("user").map(|u| switch::yuzu_game_dirs(&u)).unwrap_or_default(),
+        Some("gc-wii") => dir("emu").map(|e| dolphin_iso_paths(&e)).unwrap_or_default(),
+        Some("psp") => dir("emu").map(|e| ppsspp_dirs(&e)).unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    out.retain(|d| d.is_dir());
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Game files of an emulator's kinds in `dirs`, four folders deep (at most 5000).
+pub fn find_game_files(a: &Adapter, dirs: &[PathBuf]) -> Vec<PathBuf> {
+    let exts = game_exts(a.game_id.as_deref());
+    if exts.is_empty() {
+        return Vec::new();
+    }
+    game_files(dirs, exts)
+}
+
+/// PPSSPP's folders, from `ppsspp.ini` in the memory stick's `PSP/SYSTEM`:
+/// `CurrentDirectory`, and the folder of each recent game.
+fn ppsspp_dirs(memstick: &Path) -> Vec<PathBuf> {
+    let Ok(text) = std::fs::read_to_string(memstick.join("PSP").join("SYSTEM").join("ppsspp.ini")) else { return Vec::new() };
+    let mut out = Vec::new();
+    let mut section = String::new();
+    for line in text.trim_start_matches('\u{feff}').lines().map(str::trim) {
+        if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            section = name.to_string();
+            continue;
+        }
+        let Some((k, v)) = line.split_once('=') else { continue };
+        let (k, v) = (k.trim(), PathBuf::from(v.trim()));
+        if section == "General" && k == "CurrentDirectory" {
+            out.push(v);
+        } else if section == "Recent" && k.starts_with("FileName") {
+            out.extend(v.parent().map(Path::to_path_buf));
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -459,6 +548,30 @@ mod tests {
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(&p, bytes).unwrap();
         p
+    }
+
+    #[test]
+    fn dolphin_settings_beside_the_data_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        // Windows and portable: Config inside the user folder.
+        let user = tmp.path().join("Dolphin").join("User");
+        write(&user, "Config/Dolphin.ini", b"[General]\nISOPath0 = x\n");
+        assert_eq!(dolphin_ini(&user, None), Some(user.join("Config").join("Dolphin.ini")));
+        // Linux: the XDG config folder; the Flatpak keeps it beside data/.
+        let flatpak = tmp.path().join("org.DolphinEmu.dolphin-emu");
+        let data = flatpak.join("data").join("dolphin-emu");
+        std::fs::create_dir_all(&data).unwrap();
+        let in_flatpak = write(&flatpak, "config/dolphin-emu/Dolphin.ini", b"[General]\n");
+        let xdg = tmp.path().join("xdg");
+        let in_xdg = write(&xdg, "dolphin-emu/Dolphin.ini", b"[General]\n");
+        let native = tmp.path().join("share").join("dolphin-emu");
+        std::fs::create_dir_all(&native).unwrap();
+        if cfg!(unix) {
+            assert_eq!(dolphin_ini(&data, None), Some(in_flatpak));
+            assert_eq!(dolphin_ini(&native, Some(&xdg)), Some(in_xdg));
+        } else {
+            assert_eq!(dolphin_ini(&data, Some(&xdg)), None, "Windows keeps it in Config");
+        }
     }
 
     fn gci(code: &str, maker: &str, name: &str) -> Vec<u8> {
