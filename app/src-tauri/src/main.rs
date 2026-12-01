@@ -202,6 +202,20 @@ fn main() {
             }
             // On by default once; kept pointing at this program (autostart.rs).
             autostart::apply_at_start();
+            // Leftovers of 1.0's release candidates: a Switch's own save line
+            // added without an emulator, beside the emulator's game that syncs
+            // it (games.rs). Before anything reads the library.
+            match ludonimbus_core::games::drop_hostless_switch_games() {
+                Ok(keys) => {
+                    for k in keys {
+                        ludonimbus_core::logger::log(
+                            "app",
+                            format!("{k}: a Switch save line without an emulator, which an emulator's game syncs: no longer managed"),
+                        );
+                    }
+                }
+                Err(e) => ludonimbus_core::logger::log("app", format!("looking for Switch games without an emulator failed: {e:#}")),
+            }
             watcher::spawn(app.handle().clone());
             agent::spawn(app.handle().clone());
             // Artwork for games added without it (autoart.rs).
