@@ -407,6 +407,14 @@ export const migration = {
   notAdded: "未加入",
   reading: "正在读取存档…",
   by: { same: "原样", rule: "规则", name: "同名", class: "同类存档", picked: "你选的", new: "新增" } as Record<string, string>,
+  /** 写进 Xbox 版：它还没有的存档位（实验性，只在你点了以后建）。 */
+  experimental: "实验性",
+  newSlotsOffer: (n: number) => `${n} 个文件在 Xbox 版里还没有存档位`,
+  newSlotsMake: "建新的存档位",
+  newSlotsUndo: "不建新的存档位",
+  newSlotTag: "新存档位",
+  newSlotHint:
+    "按这个游戏的规则起名，像 Xbox 应用第一次存档那样建一个新的存档位，下次 Xbox 应用联网时会上传它。写入前先在云端留一份目标现在的存档，写完读回来核对，可以撤销。游戏不一定认新的存档位，先在 Xbox 版里确认能读到。",
   byHint: {
     same: "两个版本的存档格式相同，原样复制",
     rule: (rule: string) => `按「${rule}」的跨平台规则放进去`,

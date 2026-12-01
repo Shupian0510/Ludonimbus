@@ -51,6 +51,13 @@
 .mig-rows > :first-child {
   border-top: 0;
 }
+/* Files the Xbox version has no slot for: the offer of new slots (experimental). */
+.mig-row.mig-newslots {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  color: var(--text-2);
+}
 .mig-row > svg {
   color: var(--muted);
 }

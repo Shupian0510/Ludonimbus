@@ -120,6 +120,11 @@ pub struct Request {
     pub base: Option<String>,
     #[serde(default)]
     pub picks: Vec<Pick>,
+    /// Into an Xbox version: files it has no save slot for go into new slots
+    /// (experimental; the user asks for it, [`Plan::new_slots`]).
+    #[serde(default)]
+    #[ts(optional)]
+    pub new_slots: Option<bool>,
 }
 
 impl Request {
@@ -132,6 +137,7 @@ impl Request {
             target_found: None,
             base: base.map(|b| b.display().to_string()),
             picks: Vec::new(),
+            new_slots: None,
         }
     }
 
@@ -332,6 +338,11 @@ pub struct Plan {
     pub left: Vec<Left>,
     /// The target's save slots a file can be sent to instead.
     pub slots: Vec<Slot>,
+    /// Into an Xbox version: the files it has no save slot for that a new
+    /// slot can take, named the way the game's rule reads them back
+    /// ([`xboxsaves::new_slot`]). They stay behind unless the user asks
+    /// for new slots ([`Request::new_slots`]), experimental.
+    pub new_slots: Vec<String>,
     /// What stops it now; empty when it can go ahead.
     pub blockers: Vec<Blocker>,
     pub keep: Keep,
@@ -534,7 +545,9 @@ enum Work {
     /// A cloud version with the target's own layout: restored as it is.
     Same(PathBuf),
     Files(Vec<(PathBuf, Vec<u8>)>),
-    Xbox(PathBuf, Vec<(String, String, Vec<u8>)>),
+    /// The Xbox version's folder, the files replaced and the files put in
+    /// new save slots.
+    Xbox(PathBuf, Vec<(String, String, Vec<u8>)>, Vec<(String, String, Vec<u8>)>),
 }
 
 /// A source file, relative to its version's save folder.
@@ -1091,7 +1104,7 @@ fn slot_id(container: &str, file: &str) -> String {
     format!("{container} / {file}")
 }
 
-fn build(ctx: &Ctx, src: &Loaded, target: &GameEntry, base: Option<&Path>, picks: &[Pick]) -> Result<(Plan, Work)> {
+fn build(ctx: &Ctx, src: &Loaded, target: &GameEntry, base: Option<&Path>, picks: &[Pick], new_slots: bool) -> Result<(Plan, Work)> {
     let (src_def, meta, files) = (&src.def, &src.meta, &src.files);
     let sentry = savelib::entry_of(src_def);
     let cross = crosssaves::shared(&sentry, target);
@@ -1167,6 +1180,7 @@ fn build(ctx: &Ctx, src: &Loaded, target: &GameEntry, base: Option<&Path>, picks
         let paths: Vec<PathBuf> = names.iter().map(PathBuf::from).collect();
         let s = slot(&srcs, &src_classes, &ids, &names, &classes, &by_name(&rels, &paths), picks);
         let mut changes = Vec::new();
+        let mut adds = Vec::new();
         for (i, src) in srcs.into_iter().enumerate() {
             if let Some((j, by)) = s.to[i] {
                 let (c, f) = origin(&named[j]);
@@ -1191,12 +1205,37 @@ fn build(ctx: &Ctx, src: &Loaded, target: &GameEntry, base: Option<&Path>, picks
                 plan.leave(src.rel, LeftWhy::Skipped);
             } else {
                 let why = left_why(i, &s, &src_classes, &classes);
-                plan.leave(src.rel, why);
+                // No slot for it: a new one, when the game's rule can name it.
+                let fresh = (why == LeftWhy::NoSlot).then(|| xboxsaves::new_slot(&idx.package, &containers, &src.rel)).flatten();
+                match fresh {
+                    Some((c, f)) if new_slots => {
+                        // Named the way the slot will read back.
+                        let shown = xboxsaves::named(&idx.package, &[wgs::Container { name: c.clone(), files: vec![(f.clone(), Vec::new())] }])
+                            .into_iter()
+                            .next()
+                            .map_or_else(|| src.rel.clone(), |n| n.path);
+                        plan.items.push(Item {
+                            from: src.rel.clone(),
+                            to: shown,
+                            slot: None,
+                            size: src.data.len() as u64,
+                            replaces: false,
+                            by: By::New,
+                            class: None,
+                        });
+                        adds.push((c, f, src.data));
+                    }
+                    Some(_) => {
+                        plan.new_slots.push(src.rel.clone());
+                        plan.leave(src.rel, why);
+                    }
+                    None => plan.leave(src.rel, why),
+                }
             }
         }
         plan.matched = changes.len();
         plan.base = Some(dir.display().to_string());
-        return Ok((plan, Work::Xbox(dir, changes)));
+        return Ok((plan, Work::Xbox(dir, changes, adds)));
     }
 
     // Plain files.
@@ -1272,7 +1311,7 @@ fn build(ctx: &Ctx, src: &Loaded, target: &GameEntry, base: Option<&Path>, picks
 fn plan_local(ctx: &Ctx, req: &Request, src: &Loaded, probe: &dyn Probe) -> Result<(Plan, Work, GameEntry)> {
     let tgt = ctx.game(&req.target)?;
     let base = req.base();
-    let (mut plan, work) = build(ctx, src, &tgt, base.as_deref(), &req.picks)?;
+    let (mut plan, work) = build(ctx, src, &tgt, base.as_deref(), &req.picks, req.new_slots.unwrap_or(false))?;
     plan.steam_cloud = tgt.store.is_some() && crate::steamcloud::state(&tgt) != crate::steamcloud::State::Managed;
     // Outside the library its saves are kept on this PC, not in the cloud.
     if installs::is_outside(&tgt.key) && plan.keep == Keep::Cloud {
@@ -1453,8 +1492,8 @@ fn write_all(writes: &[(PathBuf, Vec<u8>)]) -> std::result::Result<Written, (usi
 fn write_work(src: &Loaded, plan: &Plan, work: Work, tgt: &GameEntry, failed_at: &RefCell<Option<String>>, wrote: &Cell<bool>) -> Result<()> {
     match work {
         Work::Same(zip) => snapshot::apply(&zip, &src.meta, tgt)?,
-        Work::Xbox(dir, changes) => {
-            wgs::replace(&dir, &changes)?;
+        Work::Xbox(dir, changes, adds) => {
+            wgs::write(&dir, &changes, &adds)?;
         }
         Work::Files(writes) => {
             let written = write_all(&writes).map_err(|(i, e)| {
@@ -1693,6 +1732,7 @@ mod tests {
             target_found: None,
             base: None,
             picks: Vec::new(),
+            new_slots: None,
         };
         assert!(blockers(&cfg, &req, &Fake(vec!["explorer.exe"], false)).is_empty());
         let found = blockers(&cfg, &req, &Fake(vec!["game.exe", "XboxPcApp.exe", "game-win64.exe"], true));
