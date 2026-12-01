@@ -349,6 +349,7 @@
 ## T11：界面
 
 00. **新 Logo**：应用图标（开始菜单、任务栏 16/24/32 和大图标）、托盘、窗口左上角、网站标签页都是像素云；16 和 32 px 清楚不糊。「设置 → 大屏幕与 Switch → 加到 Steam」以后，Steam 游戏库里的 Ludonimbus 有竖版封面、横版图、背景大图、Logo 和图标；之前加过的，Steam 关着时打开 Ludonimbus 一次也会补上。
+0. **自己的标题栏**（Windows 11 和 Linux 各看一次）：窗口没有系统标题栏；右上角最小化 / 最大化（最大化后图标变成还原）/ 关闭能用，关闭后照常收进托盘。页面最上面一条和侧栏顶部的标志能拖动窗口，双击最大化 / 还原；拖到屏幕边缘贴靠，Win+Z 能选布局（自绘按钮悬停没有贴靠浮层，这是已知的）。四边和四角能缩放，最小尺寸不变。对话框（比如添加游戏）开着时，窗口按钮和拖动照样能用。从 Steam 启动游戏时的提问窗口（桌面上的小窗口）：顶部能拖，只有关闭键，关闭等于选 B。窗口有阴影；Windows 10 上边框正常。
 
 设计规范见 [ui-design.md](ui-design.md)。每一页看一眼有没有不符合的：一项一行，没有解释性的段落，没有用「·」连起来的一串文字，说明在「?」里，只有会覆盖或删除的操作才弹确认框。动效克制：页面、对话框、菜单、提示有过渡，卡片悬停抬起；Windows 设置里关掉「动画效果」后全部不动；放在托盘里几分钟 CPU 接近 0。
 
@@ -438,6 +439,25 @@
 12. 在认得出的掌机上（或开着全屏体验）第一次打开：首次引导问「这是掌机吗」，默认选「是」；选「否」时设置是「自动」。
 13. **〔核实〕** 从 Xbox 应用打开、退出后窗口只是收起：Xbox 应用还把它当成在运行吗？是的话，用带 `--handheld` 的那一项。
 
+## T12b：Linux 下载、Decky 插件和 DroidDeck
+
+自动测试：`decky.rs`、`service.rs`、`paths.rs`（`ludonimbus_starts_again_from_its_appimage_or_flatpak`）、`logos.rs`（`linux_programs_by_their_desktop_icon`）、`adapters.rs`（EmuDeck 启动脚本）、`handheld_shortcut.rs`。
+
+1. RC 的 Release 页面上有 `Ludonimbus-<版本>-x86_64.AppImage`、`Ludonimbus-<版本>-aarch64.AppImage`、两个 tar.gz 和 `Ludonimbus-decky.zip`；`latest.json` 里有 `linux-x86_64` 和 `linux-aarch64`。
+2. Deck 桌面模式，只下载 x86-64 AppImage、直接打开：
+   - 「设置 → 大屏幕与 Switch」有「Decky 插件」和「后台服务」两行。
+   - 没装 Decky Loader 时点「安装」：Konsole 打开，先跑 Decky 的官方安装器（选 Release），再装插件，输一次密码；回到 Ludonimbus 时那一行**应该**是「已安装」。后台服务也**应该**已经开启：`systemctl --user status ludonimbus-agent` 是 active，ExecStart 是 AppImage 的路径加 `--agent`。
+   - 已装 Decky 时点「安装」：只装插件。没设过密码时终端**应该**提示先用 `passwd` 设一个。
+   - 「保存 ZIP」：文件在 ~/Downloads；游戏模式里 Decky › 设置 › 开发者 →「从 ZIP 文件安装插件」能装上。
+   - 切到游戏模式：快捷菜单里有 Ludonimbus，能列出游戏、立即同步（后台服务在跑）。
+3. 把 AppImage 移到别的文件夹再打开：后台服务的 ExecStart **应该**跟着改到新位置并重启。Steam 里 Ludonimbus 的快捷方式**应该**指向 AppImage 文件（以前的版本写的是 `/tmp/.mount_…` 的临时路径；Steam 关着时打开 Ludonimbus 会自动改好）。
+4. 用 `install-linux.sh` 装过旧版的 Deck：重新运行脚本（或在应用里打开一次）后，用户服务**应该**改成 `Ludonimbus.AppImage --agent`，`~/.config/Ludonimbus/bin/ludonimbus-agent` 不再使用。
+5. 应用里「检查更新」：有新版本时下载、替换 AppImage 并重启，后台服务也重启成新版（只有正式发布带签名）。
+6. 新装的 Deck：设备名默认是「Steam Deck」或「Steam Deck OLED」。
+7. EmuDeck 装的模拟器：扫描认得出 ~/Applications 和 ~/Emulation/tools 里的 AppImage、Flatpak 版、PATH 里的程序；Steam ROM Manager 建的快捷方式（启动 `Emulation/tools/launchers/*.sh`）也认得出。按来源分组时，模拟器的标志是桌面上显示的那个图标。
+8. **DroidDeck**（ARM64 安卓掌机）：「从 GitHub 导入」选到 aarch64 的 AppImage；打开后是大屏幕；设备名默认 DroidDeck，设备列表里是掌机图标。「保存 ZIP」后在 DroidDeck 里从 ZIP 导入插件。**〔核实〕** ARM64 版的窗口能正常显示、能同步；插件在 DroidDeck 里能不能连上 Ludonimbus（DroidDeck 里多半没有 systemd，「后台服务」那一行不显示）。
+9. Flatpak 版：「Decky 插件」只有「保存 ZIP」（沙箱里打不开终端），没有「后台服务」那一行（用 `install-linux.sh --flatpak`）。
+
 ## T13：Switch 和模拟器
 
 自动测试：`switch_cross_emulator.rs`、`nx_lan.rs`、`cross_saves.rs`、`sync_rule.rs`。
@@ -479,6 +499,8 @@
 6. 时之笛 Longshot（Steam 快捷方式）：显示 Steam 的约 21.6 小时；不经 Steam 启动玩的一段加在上面，写「Ludonimbus 记的」。
 7. Denshattack!（Xbox 版和 Steam 版在一张卡上）：卡片一个总数（Steam 的小时数 + Xbox 版 Ludonimbus 记的时间），两个版本的游戏页一样，没有翻倍。Xbox 应用自己记的时间读不到（要微软账号登录，还没做）。
 8. 只在云端的游戏页：按来源的时长条和「?」里的说明对得上。
+9. Steam 插件：从没在 Steam 里玩过的快捷方式（例如怪物猎人 XX）的 Steam 游戏页，「游戏时间」显示 Ludonimbus 的总时间；时之笛的游戏页显示总时间（比 Steam 自己的数大时）。开着游戏页玩一局再退出，数字不会退回 Steam 自己的。
+10. 恢复 Steam 的游戏时间（自动测试：`steam_playtime_restore.rs`）：关掉 Steam，先备份 `userdata\<账号>\config\localconfig.vdf`，把时之笛那一块（`"-215420822"`）的 `"Playtime"` 改成一个小数（比如 `"54"`），再打开 Steam。Ludonimbus 游戏页出现「Steam 里的游戏时间少了 …」，总时长不变；点「恢复」→ 确认关闭 Steam → Steam 重新打开后游戏页的时间回来了，提示消失；`%APPDATA%\Ludonimbus\steam-backups\` 里多一份 `localconfig-<账号>-….vdf`。游戏运行时「恢复」是灰的。
 
 ## 做完以后
 

@@ -6,7 +6,9 @@
 //!
 //! Icons are read from the exe's resources and cached as PNG files named by
 //! their content (`%APPDATA%\Ludonimbus\logos\<hash>.png`), so the same
-//! emulator installed in two folders gives the same file.
+//! emulator installed in two folders gives the same file. Linux programs
+//! carry no icon of their own: there it is the one the desktop shows for
+//! them ([`desktop_icon_png`]).
 
 use crate::adapters::Adapter;
 use crate::config::GameEntry;
@@ -35,7 +37,14 @@ pub fn file(name: &str) -> Option<PathBuf> {
 pub fn for_game(game: &GameEntry, adapter: Option<&Adapter>) -> Option<PathBuf> {
     let exe = game.exe.as_deref();
     if adapter.is_none() && game.store.is_some() {
-        return spec::steam_root().and_then(|r| of_exe(&r.join("steam.exe")));
+        // Linux: Steam's program in PATH, whose desktop entry has its icon.
+        return spec::steam_root().and_then(|r| of_exe(&r.join("steam.exe"))).or_else(|| {
+            if cfg!(target_os = "linux") {
+                of_exe(Path::new("/usr/bin/steam"))
+            } else {
+                None
+            }
+        });
     }
     if adapter.is_none() {
         let is_xbox = exe.is_some_and(|e| xbox::is_launch_helper(e) || xbox::content_dir(e).is_some());
@@ -94,7 +103,7 @@ pub fn of_exe(exe: &Path) -> Option<PathBuf> {
     if let Some(hit) = memo.lock().ok()?.get(&id) {
         return hit.clone().filter(|f| f.is_file());
     }
-    let made = exe_icon_png(exe).and_then(|png| save(&png));
+    let made = exe_icon_png(exe).or_else(|| desktop_icon_png(exe)).and_then(|png| save(&png));
     memo.lock().ok()?.insert(id, made.clone());
     made
 }
@@ -132,6 +141,137 @@ pub fn exe_icon_png(exe: &Path) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     image.write_png(&mut out).ok()?;
     Some(out)
+}
+
+// --- Linux: the desktop's icon of a program ----------------------------------
+
+/// Linux: the icon the desktop shows for a program, as PNG: a Flatpak's
+/// exported icon for `…/exports/bin/<app id>`, else the `Icon=` of the
+/// `.desktop` file that starts the program (by its path, or by its name for
+/// a program in PATH; AppImage managers write one for every AppImage they
+/// add), in the hicolor theme or `pixmaps`. SVG icons are left out.
+fn desktop_icon_png(exe: &Path) -> Option<Vec<u8>> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let icon = icon_for(&data_dirs(), exe)?;
+    let bytes = std::fs::read(icon).ok().filter(|b| b.len() <= 4 << 20)?;
+    bytes.starts_with(b"\x89PNG\r\n\x1a\n").then_some(bytes)
+}
+
+/// Where desktop files and icons are: the user's data folder, the
+/// Flatpak exports, `XDG_DATA_DIRS` (without an AppImage's own folders) and
+/// the system's.
+fn data_dirs() -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let home = dirs::home_dir();
+    out.extend(
+        std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).or_else(|| home.as_ref().map(|h| h.join(".local").join("share"))),
+    );
+    out.extend(home.map(|h| h.join(".local/share/flatpak/exports/share")));
+    out.push(PathBuf::from("/var/lib/flatpak/exports/share"));
+    let appdir = std::env::var_os("APPDIR").map(PathBuf::from);
+    if let Some(v) = std::env::var_os("XDG_DATA_DIRS") {
+        out.extend(std::env::split_paths(&v).filter(|d| d.is_absolute() && !appdir.as_ref().is_some_and(|a| d.starts_with(a))));
+    }
+    out.extend(["/usr/local/share", "/usr/share"].map(PathBuf::from));
+    let mut seen = std::collections::HashSet::new();
+    out.retain(|d| seen.insert(d.clone()));
+    out
+}
+
+/// The icon file of `exe` among `dirs` (see [`desktop_icon_png`]).
+fn icon_for(dirs: &[PathBuf], exe: &Path) -> Option<PathBuf> {
+    let name = exe.file_name()?.to_str()?;
+    let flatpak = exe.parent().is_some_and(|p| p.ends_with("exports/bin"));
+    let icon = if flatpak { name.to_string() } else { desktop_entry_icon(dirs, exe)? };
+    theme_icon(dirs, &icon)
+}
+
+/// The `Icon=` of the first desktop entry whose `Exec` (or `TryExec`)
+/// starts `exe`.
+fn desktop_entry_icon(dirs: &[PathBuf], exe: &Path) -> Option<String> {
+    let name = exe.file_name()?.to_str()?;
+    let starts = |cmd: &str| {
+        let word = first_word(cmd);
+        !word.is_empty() && (Path::new(&word) == exe || (!word.contains('/') && word == name))
+    };
+    dirs.iter().filter_map(|d| std::fs::read_dir(d.join("applications")).ok()).flatten().flatten().find_map(|e| {
+        let path = e.path();
+        if path.extension().is_none_or(|x| x != "desktop") || e.metadata().ok()?.len() > 64 * 1024 {
+            return None;
+        }
+        let text = std::fs::read_to_string(&path).ok()?;
+        let (mut exec, mut try_exec, mut icon, mut main) = (None, None, None, false);
+        for line in text.lines().map(str::trim) {
+            if line.starts_with('[') {
+                main = line == "[Desktop Entry]";
+            } else if main {
+                let Some((k, v)) = line.split_once('=').map(|(k, v)| (k.trim(), v.trim())) else { continue };
+                match k {
+                    "Exec" => exec = Some(v.to_string()),
+                    "TryExec" => try_exec = Some(v.to_string()),
+                    "Icon" => icon = Some(v.to_string()),
+                    _ => {}
+                }
+            }
+        }
+        let hit = exec.as_deref().is_some_and(starts) || try_exec.as_deref().is_some_and(starts);
+        icon.filter(|i| hit && !i.is_empty())
+    })
+}
+
+/// The program of an `Exec` line: its first word, unquoted, after `env`
+/// and the variables it sets.
+fn first_word(cmd: &str) -> String {
+    let mut words = Vec::new();
+    let (mut cur, mut quoted, mut chars) = (String::new(), false, cmd.chars());
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => quoted = !quoted,
+            '\\' if quoted => cur.extend(chars.next()),
+            c if c.is_whitespace() && !quoted => {
+                if !cur.is_empty() {
+                    words.push(std::mem::take(&mut cur));
+                }
+            }
+            c => cur.push(c),
+        }
+    }
+    if !cur.is_empty() {
+        words.push(cur);
+    }
+    let mut it = words.into_iter().peekable();
+    if it.peek().is_some_and(|w| w == "env" || w.ends_with("/env")) {
+        it.next();
+        while it.peek().is_some_and(|w| w.contains('=') && !w.starts_with('/')) {
+            it.next();
+        }
+    }
+    it.next().unwrap_or_default()
+}
+
+/// Theme sizes, the way an exe's icon is picked: the smallest at least 64
+/// pixels wide first, then smaller ones.
+const ICON_SIZES: &[&str] = &["64x64", "96x96", "128x128", "256x256", "512x512", "48x48", "32x32"];
+
+/// An icon by its name (or its absolute path) in the hicolor theme or
+/// `pixmaps`; PNG only.
+fn theme_icon(dirs: &[PathBuf], icon: &str) -> Option<PathBuf> {
+    let p = Path::new(icon);
+    if p.is_absolute() {
+        return (p.extension().is_some_and(|x| x.eq_ignore_ascii_case("png")) && p.is_file()).then(|| p.to_path_buf());
+    }
+    if icon.contains('/') {
+        return None;
+    }
+    let file = format!("{icon}.png");
+    let file = file.as_str();
+    ICON_SIZES
+        .iter()
+        .flat_map(|size| dirs.iter().map(move |d| d.join("icons").join("hicolor").join(size).join("apps").join(file)))
+        .chain(dirs.iter().map(|d| d.join("pixmaps").join(file)))
+        .find(|f| f.is_file())
 }
 
 // --- Reading icons from a PE file --------------------------------------------
@@ -282,6 +422,44 @@ impl Resources {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn linux_programs_by_their_desktop_icon() {
+        let tmp = tempfile::tempdir().unwrap();
+        let share = tmp.path().join("share");
+        let flat = tmp.path().join("flatpak");
+        let dirs = vec![share.clone(), flat.clone()];
+        let put = |p: PathBuf, b: &[u8]| {
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, b).unwrap();
+        };
+        // An AppImage an AppImage manager added, by its path; the icon in two sizes.
+        let image = tmp.path().join("Apps").join("Ryubing.AppImage");
+        put(image.clone(), b"");
+        // Inside quotes a backslash is escaped (the desktop entry spec).
+        let quoted = image.display().to_string().replace('\\', r"\\");
+        put(
+            share.join("applications/appimagekit_1-Ryubing.desktop"),
+            format!("[Desktop Entry]\nName=Ryubing\nExec=\"{quoted}\" %f\nIcon=appimagekit_1-Ryubing\n[Desktop Action New]\nIcon=other\n").as_bytes(),
+        );
+        put(share.join("icons/hicolor/256x256/apps/appimagekit_1-Ryubing.png"), b"big");
+        put(share.join("icons/hicolor/128x128/apps/appimagekit_1-Ryubing.png"), b"fit");
+        assert_eq!(icon_for(&dirs, &image), Some(share.join("icons/hicolor/128x128/apps/appimagekit_1-Ryubing.png")));
+        // A program in PATH, by its name, started through env.
+        put(share.join("applications/dolphin-emu.desktop"), b"[Desktop Entry]\nExec=env QT_QPA_PLATFORM=xcb dolphin-emu %f\nIcon=dolphin-emu\n");
+        put(share.join("pixmaps/dolphin-emu.png"), b"px");
+        assert_eq!(icon_for(&dirs, Path::new("/usr/bin/dolphin-emu")), Some(share.join("pixmaps/dolphin-emu.png")));
+        // A Flatpak's export, by its app id; an SVG-only icon gives none.
+        put(flat.join("icons/hicolor/64x64/apps/org.ppsspp.PPSSPP.png"), b"pp");
+        assert_eq!(
+            icon_for(&dirs, Path::new("/var/lib/flatpak/exports/bin/org.ppsspp.PPSSPP")),
+            Some(flat.join("icons/hicolor/64x64/apps/org.ppsspp.PPSSPP.png"))
+        );
+        put(flat.join("icons/hicolor/scalable/apps/info.cemu.Cemu.svg"), b"<svg/>");
+        assert_eq!(icon_for(&dirs, Path::new("/var/lib/flatpak/exports/bin/info.cemu.Cemu")), None);
+        assert_eq!(icon_for(&dirs, Path::new("/opt/unknown/program")), None);
+        assert_eq!(first_word("\"/home/a b/x\" --y"), "/home/a b/x");
+    }
 
     /// A PE32+ file with one icon group holding one 1x1 PNG image.
     fn tiny_exe(png: &[u8]) -> Vec<u8> {

@@ -1,13 +1,16 @@
-# Linux and Steam Deck (preview)
+# Linux, Steam Deck and DroidDeck (preview)
 
-Since 1.0 there is a Linux version, for Steam Deck (SteamOS), Bazzite and ordinary Linux desktops.
+Since 1.0 there is a Linux version, for Steam Deck (SteamOS), Bazzite, ordinary Linux desktops and DroidDeck on Android handhelds. It comes for x86-64 and ARM64 (aarch64).
 
 It is a **preview**: the syncing is the same as on Windows, but it hasn't been tried on enough real devices yet. Please report problems on [GitHub Issues](https://github.com/Shupian0510/Ludonimbus/issues).
 
 ## Install
 
-1. Download `Ludonimbus-linux-x86_64.tar.gz` from [Releases](https://github.com/Shupian0510/Ludonimbus/releases/latest) and unpack it. On a Deck, switch to Desktop Mode first.
-2. In the unpacked folder, run:
+On a Deck, switch to Desktop Mode first. From [Releases](https://github.com/Shupian0510/Ludonimbus/releases/latest), pick one:
+
+**Just the AppImage** (simplest): `Ludonimbus-<version>-x86_64.AppImage` (`-aarch64` on ARM devices). Make it executable (tick "Is executable" in its properties, or `chmod +x`) and double-click it. AppImage managers (Gear Lever, AppImageLauncher) work too.
+
+**With the install script**: download `Ludonimbus-linux-x86_64.tar.gz` (`-aarch64` on ARM), unpack it, and in the unpacked folder run:
 
 ```bash
 ./install-linux.sh
@@ -19,36 +22,45 @@ It installs into your home folder and needs no root, so it also works on SteamOS
 |---|---|
 | The app (for Desktop Mode) | `~/.local/share/ludonimbus/Ludonimbus.AppImage`, with a "Ludonimbus" entry in the application menu |
 | The small program that syncs saves when a game starts from Steam | `~/.config/Ludonimbus/bin/ludonimbus-run` |
-| The background service (for Game Mode) | `~/.config/Ludonimbus/bin/ludonimbus-agent`, started when you log in |
+| The background service (for Game Mode) | the AppImage above, run with `--agent`, started when you log in |
 
-- **Update**: download the new version and run `./install-linux.sh` again.
+- **Update**: check for updates in Settings → About; the app downloads the new version, replaces its AppImage and restarts, and the background service moves to the new version too. Or download the new version and run `./install-linux.sh` again.
 - **Uninstall**: `./install-linux.sh --uninstall`. Settings and sync records stay in `~/.config/Ludonimbus`.
+
+With just the AppImage, turn the background service on in Settings → Big screen & Switch → Background service (installing the Decky plugin turns it on first too). If you move the AppImage, the background service follows it the next time you open it.
+
+### DroidDeck {#droiddeck}
+
+In DroidDeck on Android, "Import from GitHub" picks the latest ARM64 AppImage: use that one. You can also import the x86-64 AppImage from **Desktop → Add app → AppImage** with `Use FEX` left at `Auto`; Ludonimbus then turns off accelerated compositing for its window to avoid blank windows and startup crashes.
+
+In DroidDeck it opens in [big screen mode](./handheld.md), the device is named DroidDeck by default and shows as a handheld in the device list.
 
 ## First setup
 
-Open Ludonimbus in Desktop Mode and set it up as on Windows: [connect a cloud](../clouds/index.md), [add games](../games/scan.md) and turn on [Steam auto-sync](../steam/auto-sync.md). Connect the same cloud as your Windows PC to continue your games on both, see [Multiple devices](../sync/devices.md).
+Open Ludonimbus in Desktop Mode and set it up as on Windows: [connect a cloud](../clouds/index.md), [add games](../games/scan.md) and turn on [Steam auto-sync](../steam/auto-sync.md). Connect the same cloud as your Windows PC to continue your games on both, see [Multiple devices](../sync/devices.md). A new device is named after its model (Steam Deck, Steam Deck OLED); you can rename it in Settings.
 
 Windows games running through Proton keep their saves in the prefix Proton makes for each game, and Ludonimbus looks for them there. If a game has never run through Proton on this device, start it once before syncing.
 
-In DroidDeck on Android, import the x86-64 AppImage from **Desktop → Add app → AppImage** and leave `Use FEX` set to `Auto`. Ludonimbus turns off accelerated compositing for its window in this environment to avoid blank windows and startup crashes.
+Emulators: scanning looks at the home folder's `Applications`, EmuDeck's `Emulation/tools`, installed Flatpaks and programs on PATH, and recognizes Steam ROM Manager shortcuts made with EmuDeck's launchers. An emulator's logo is the icon your desktop shows for it.
 
 ## Game Mode
 
 Game Mode has no windows and no tray, so the background service does the syncing: saves are pulled before a game starts from Steam and uploaded after it exits. When you end a game with "Exit game" in the Steam menu, the background service uploads what didn't get uploaded in time.
 
-Questions that need your choice at launch (a [conflict](../sync/conflicts.md), for example) show as a full-screen window you can answer with the controller, see [Handhelds and the controller view](./handheld.md).
+Questions that need your choice at launch (a [conflict](../sync/conflicts.md), for example) show as a full-screen window you can answer with the controller, see [Big screen mode](./handheld.md).
 
 ### The Decky plugin {#decky}
 
 With [Decky Loader](https://decky.xyz/) installed, you can add a Ludonimbus panel to the Quick Access Menu: the current game's cloud save status, "Sync now", resolving a conflict, the list of saves and "Make current".
 
-1. Download `Ludonimbus-decky.zip` from [Releases](https://github.com/Shupian0510/Ludonimbus/releases/latest).
-2. In Decky's settings, turn on Developer mode, choose "Install plugin from ZIP file" and pick the file.
+In Desktop Mode, open Settings → Big screen & Switch and click Install on the "Decky plugin" row: a terminal opens, type your password (sudo) when asked and it's done. Without Decky Loader, the same terminal runs its official installer first (choose Release). If you haven't set a password on the Deck yet, run `passwd` in a terminal first.
 
-If the panel says Ludonimbus isn't running: open Ludonimbus once in Desktop Mode, or run `./install-linux.sh` again to make sure the background service is installed.
+No terminal: click "Save ZIP" and the plugin goes to your Downloads folder; in Game Mode open Decky's settings → Developer, choose "Install Plugin from ZIP File" and pick the file. In DroidDeck, use its own import of plugin ZIP files.
+
+If the panel says Ludonimbus isn't running: check that the "Background service" row says Running, or open Ludonimbus once in Desktop Mode.
 
 ## Differences from Windows
 
 - The plugin that [shows cloud status inside Steam](../steam/status-in-steam.md) is for desktop Steam on Windows; in Game Mode, use the Decky plugin.
 - The Xbox app (Game Pass) version of a game exists on Windows only.
-- There is no in-app update; see above for updating.
+- The Flatpak can't update itself or open a terminal: install the Decky plugin with "Save ZIP", and the background service with `install-linux.sh --flatpak`.

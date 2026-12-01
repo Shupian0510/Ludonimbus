@@ -61,15 +61,18 @@ cargo build -p ludonimbus-app          # 前端用 Windows 这边 npm run build 
 CI 的 `linux` 任务（ubuntu-24.04）跑同样的测试，并检查桌面应用能编译。`linux-build`（每次合并进 dev）用 [`linux-package.yml`](../.github/workflows/linux-package.yml) 打出 Linux 下载包和 Decky 插件，做法和下面相同：
 
 ```bash
+scripts/build-decky.sh                              # Decky 插件 → app/src-tauri/plugin/Ludonimbus-decky.zip（应用带着它）
 scripts/prepare-sidecars.sh --release
-cargo build --release -p ludonimbus-agent          # 游戏模式的后台服务
+cargo build --release -p ludonimbus-agent          # Flatpak 用的后台服务
 (cd app && npx tauri build --bundles appimage)      # 要 libfuse2；容器里设 APPIMAGE_EXTRACT_AND_RUN=1
 # 下载包 = AppImage + target/release/ludonimbus-run + ludonimbus-agent + scripts/install-linux.sh
 ```
 
-**Decky 插件**（`plugin-decky/`，游戏模式的快捷菜单）：`npm ci && npm run build` 生成 `dist/index.js`；装到 Deck 时把 `dist/`、`main.py`、`plugin.json`、`package.json` 放进 `~/homebrew/plugins/Ludonimbus/`。后端只读 `~/.config/Ludonimbus/agent.json` 转发请求。本机接口只有一份实现，在 core 的 [`localapi`](../crates/core/src/localapi/mod.rs)，桌面应用和后台服务共用，说明见 [steam-plugin.md](steam-plugin.md)；测试是 `crates/core/tests/local_api.rs`（临时端口、假的宿主和临时数据文件夹）。
+`linux-package.yml` 的 `arch` 输入选 x86_64 或 aarch64：aarch64 在 GitHub 的 ARM 机器（`ubuntu-22.04-arm`）上编，Ludusavi 没有 ARM 版，在那里用 `cargo install` 从源码编（版本同 `prepare-sidecars.sh` 的 `LUDUSAVI_VERSION`），再用 `--ludusavi` 交给 `prepare-sidecars.sh`。CI 每次合并进 dev 两种都打（`linux-build`、`linux-build-arm`），发布时 `release.yml` 把两个 AppImage 单独放进 Release，有更新签名私钥时签好，并写进 `latest.json` 的 `linux-x86_64` / `linux-aarch64`，Linux 版因此能在应用里更新。Linux 版的资源比 Windows 多一个 Decky 插件（`tauri.linux.conf.json`）；`prepare-sidecars.sh --stand-ins` 给编译检查放一个空文件，应用认出它是空的就不显示「Decky 插件」那一行。
 
-**后台服务**：`ludonimbus-agent --once` 只补做一次「被强制结束的包装器」然后退出，排查时有用；正常由 `systemd --user` 一直运行，日志和应用写在同一个文件夹。`install-linux.sh` 写的用户服务以较低的 CPU 和磁盘优先级运行（`Nice=10`、`IOSchedulingClass=best-effort`、`IOSchedulingPriority=7`），并尝试为当前用户打开 lingering（`loginctl enable-linger`），让它在切换游戏模式 / 桌面模式（会注销）后继续运行；要密码时脚本会打印那一条 `sudo loginctl enable-linger <用户>`。Decky 面板连不上 Ludonimbus 时，「启动 Ludonimbus」经插件的 Python 后端运行 `systemctl --user start ludonimbus-agent.service`。
+**Decky 插件**（`plugin-decky/`，游戏模式的快捷菜单）：`npm ci && npm run build` 生成 `dist/index.js`；装到 Deck 时把 `dist/`、`main.py`、`plugin.json`、`package.json` 放进 `~/homebrew/plugins/Ludonimbus/`（`scripts/build-decky.sh` 打成 ZIP）。应用里的「安装」（[`core::decky`](../crates/core/src/decky.rs)）把带着的 ZIP 解到临时文件夹，打开终端（Konsole 优先，Flatpak 和 DroidDeck 里不开）运行一个脚本：没装 Decky Loader 时先 `curl -L …/install_release.sh | sh`（Decky 官方的命令行安装器），再 `sudo` 复制到 `~/homebrew/plugins/Ludonimbus`、重启 `plugin_loader`；从 AppImage 打开终端时去掉 AppImage 给自己 GTK 设的环境变量（`paths::host_command`）。「保存 ZIP」复制到「下载」文件夹。后端只读 `~/.config/Ludonimbus/agent.json` 转发请求。本机接口只有一份实现，在 core 的 [`localapi`](../crates/core/src/localapi/mod.rs)，桌面应用和后台服务共用，说明见 [steam-plugin.md](steam-plugin.md)；测试是 `crates/core/tests/local_api.rs`（临时端口、假的宿主和临时数据文件夹）。
+
+**后台服务**（[`core::headless`](../crates/core/src/headless.rs)）：`ludonimbus-agent` 和带 `--agent` 的应用跑的是同一份代码。`install-linux.sh` 和应用（只下载了 AppImage 时，「设置 → 大屏幕与 Switch」或安装 Decky 插件之前，[`core::service`](../crates/core/src/service.rs)）写同一个用户服务，运行 AppImage 加 `--agent`，所以应用内更新也会更新后台服务（更新后 `try-restart`）。应用启动时，用户服务运行的是别处的 AppImage 或旧版装的单独 `ludonimbus-agent` 时，改成现在这个 AppImage（`service::follow_appimage`）。`ludonimbus-agent --once` 只补做一次「被强制结束的包装器」然后退出，排查时有用；正常由 `systemd --user` 一直运行，日志和应用写在同一个文件夹。用户服务以较低的 CPU 和磁盘优先级运行（`Nice=10`、`IOSchedulingClass=best-effort`、`IOSchedulingPriority=7`），并尝试为当前用户打开 lingering（`loginctl enable-linger`），让它在切换游戏模式 / 桌面模式（会注销）后继续运行；要密码时脚本会打印那一条 `sudo loginctl enable-linger <用户>`。Decky 面板连不上 Ludonimbus 时，「启动 Ludonimbus」经插件的 Python 后端运行 `systemctl --user start ludonimbus-agent.service`。
 
 **Linux 的其他硬盘**：扫描（游戏文件夹、模拟器程序）和存档查找器（Heroic / Lutris 的前缀）也看 `/run/media/<用户>/*`、`/run/media/mmcblk0p1` 这类直接挂在 `/run/media` 下的盘、`/var/mnt/*`、`/mnt/*`（`core::paths::extra_drives`，最多 32 个）：Steam 库（SteamOS 把 SD 卡的库放在卡的根目录）、GOG / Heroic、`Games` 文件夹，`Applications`、`Emulators`、EmuDeck 的 `Emulation/tools` 里的模拟器。
 

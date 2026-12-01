@@ -1,6 +1,14 @@
 // 简体中文：界面原文。其他语言文件要和这里的结构完全一致。
 // Simplified Chinese: the source text. Other languages mirror this structure.
 
+/** The window's own title bar (TitleBar.tsx). */
+export const windowChrome = {
+  minimize: "最小化",
+  maximize: "最大化",
+  restore: "向下还原",
+  close: "关闭",
+};
+
 export const common = {
   ok: "确定",
   cancel: "取消",
@@ -522,6 +530,28 @@ export const handheld = {
   detected: (name: string) =>
     `这台设备是 ${name}。游戏启动时的提示可以用全屏窗口显示，Ludonimbus 的手柄界面可以从 Steam 游戏库打开。在 Xbox 全屏体验或 Steam 大屏幕模式里打开 Ludonimbus 时直接进手柄界面；接上显示器在桌面上用时照常是桌面界面。`,
   steamUpdate: "重新添加",
+  deckyTitle: "Decky 插件",
+  deckyHint:
+    "在游戏模式的快捷菜单里看存档状态、立即同步、处理冲突。安装会打开终端，按提示输入你的密码（sudo）；没装 Decky Loader 时先用它的官方安装器装上。也可以保存 ZIP，从 Decky 的开发者设置里安装。",
+  deckyIn: "已安装",
+  deckyOld: "有新版本",
+  deckyNot: "未安装",
+  deckyNoLoader: "没有 Decky Loader",
+  deckyInstall: "安装",
+  deckyUpdate: "更新",
+  deckySave: "保存 ZIP",
+  deckyTerminal: "终端已打开：按提示输入密码，装好后回到这里。",
+  deckySaved: (path: string) => `已保存到 ${path}。在游戏模式里打开 Decky › 设置 › 开发者，选「从 ZIP 文件安装插件」。`,
+  deckySavedDroid: (path: string) => `已保存到 ${path}。在 DroidDeck 里从 ZIP 导入这个插件。`,
+  serviceTitle: "后台服务",
+  serviceHint: "游戏模式里桌面版不运行：后台服务接着上传玩完的存档和截图，并给 Decky 插件提供数据。",
+  serviceRunning: "运行中",
+  serviceStopped: "没在运行",
+  serviceOff: "未开启",
+  serviceOn: "开启",
+  serviceStart: "启动",
+  serviceStarted: "后台服务已开启",
+  serviceLinger: "后台服务已开启。要在切到游戏模式后继续运行，请在终端里运行一次：sudo loginctl enable-linger $USER",
   xboxHow: "Xbox 应用里也可以添加：「我的游戏库」→「添加游戏」→ 选 Ludonimbus 安装文件夹里的 ludonimbus-app.exe，启动参数填 --handheld。从 Xbox 应用启动的游戏不经过 Steam，存档要从 Steam 启动才会自动同步。",
   enter: "进入大屏幕模式",
   /** 大屏幕：游戏库的筛选页签（LB / RB）、排序（X）、搜索（Y）、菜单（Start）。 */
@@ -1366,6 +1396,14 @@ export const game = {
   steamOff: "已恢复原来的 Steam 快捷方式",
   repaired: "快捷方式已修复",
   repair: "一键修复",
+  /** Steam zeroed or lost the shortcut's playtime: put it back. */
+  steamPlaytime: {
+    short: (lost: string) => `Steam 里的游戏时间少了 ${lost}`,
+    hint: (steam: string, had: string) =>
+      `Steam 现在显示 ${steam}，它之前已经记到 ${had}（Ludonimbus 看到的、从 Steam 启动的时间）。「恢复」把 Steam 的时间改回 ${had}：只改 Steam 设置文件里的这一个数，改之前先备份；Steam 开着的话，会先关闭、改好再打开。`,
+    restore: "恢复",
+    restored: (had: string) => `Steam 里的游戏时间已恢复为 ${had}`,
+  },
   steamHint: "开启后，Steam 快捷方式会通过 Ludonimbus 启动游戏：启动前拉取云端存档，退出后上传。快捷方式里只记录游戏 id，游戏路径由 Ludonimbus 管理，模拟器更新不需要改 Steam。",
   addSteamHint: "一键在 Steam 里创建快捷方式：从 Steam 启动就会自动同步存档，还能用 Steam 的游戏时长、截图和手柄设置。",
   addSteamNeedsExe: "设置好游戏程序后，可以一键加入 Steam。",

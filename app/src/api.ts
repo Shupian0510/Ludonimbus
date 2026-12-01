@@ -66,6 +66,7 @@ import type {
   SteamCloudDone,
   SteamCloudStatus,
   SteamPluginInstall,
+  SteamPlaytimeGap,
   SteamPluginStatus,
   SyncFolder,
   TransferPlan,
@@ -164,6 +165,7 @@ export type {
   SteamCloudState,
   SteamCloudStatus,
   SteamPluginProgress,
+  SteamPlaytimeGap,
   SteamPluginStatus,
   SteamWrapperHealth,
   SyncEvent,
@@ -328,6 +330,12 @@ export const api = {
   handheldInfo: () => invoke<HandheldInfo>("handheld_info"),
   setHandheldMode: (mode: HandheldMode) => invoke<void>("set_handheld_mode", { mode }),
   steamAddLudonimbus: (account: string, closeSteam: boolean) => invoke<number>("steam_add_ludonimbus", { account, closeSteam }),
+  /** Opens a terminal that installs the Decky plugin; whether the background service, set up first, keeps running after logging out (null: it was there). */
+  deckyInstall: () => invoke<boolean | null>("decky_install"),
+  /** Where the Decky plugin's ZIP file went. */
+  deckySaveZip: () => invoke<string>("decky_save_zip"),
+  /** Whether the background service keeps running after logging out. */
+  serviceInstall: () => invoke<boolean>("service_install"),
   newerVersion: (key: string) => invoke<NewerVersion | null>("newer_version", { key }),
   dismissNewer: (key: string, id: string) => invoke<void>("dismiss_newer", { key, id }),
   // The other sources of a game's saves (the Saves tab's groups) and the newer progress among them (the hint row).
@@ -353,6 +361,10 @@ export const api = {
   steamSetEnabled: (key: string, enabled: boolean, closeSteam: boolean) =>
     invoke<void>("steam_set_enabled", { key, enabled, closeSteam }),
   steamRepair: (key: string, closeSteam: boolean) => invoke<void>("steam_repair", { key, closeSteam }),
+  /** Steam shows clearly less time for the game's shortcut than it had counted (it zeroed the count); null: it doesn't. */
+  steamPlaytimeGap: (key: string) => invoke<SteamPlaytimeGap | null>("steam_playtime_gap", { key }),
+  /** Put Steam's count back; errors start with STEAM_RUNNING while Steam runs and `closeSteam` is false. Returns Steam's minutes now. */
+  steamPlaytimeRestore: (key: string, closeSteam: boolean) => invoke<number>("steam_playtime_restore", { key, closeSteam }),
   /** Games Steam installed and their state. */
   steamCloudApps: () => invoke<SteamCloudApp[]>("steam_cloud_apps"),
   /** Add games Steam installed, backup only. */

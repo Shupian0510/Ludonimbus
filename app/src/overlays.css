@@ -366,7 +366,8 @@ img.game-icon:not([data-loaded]) {
 .modal-backdrop,
 .drawer-backdrop {
   position: fixed;
-  inset: 0;
+  /* Below the window's own title bar, which stays usable (TitleBar.tsx). */
+  inset: var(--titlebar-h, 0px) 0 0 0;
   z-index: var(--z-modal);
   background: rgba(6, 9, 14, 0.62);
   backdrop-filter: blur(3px) saturate(0.9);

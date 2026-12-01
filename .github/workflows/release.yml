@@ -247,10 +247,19 @@ jobs:
       retention-days: 14
     secrets: inherit
 
+  linux-arm:
+    uses: ./.github/workflows/linux-package.yml
+    with:
+      version-suffix: ${{ github.event_name != 'push' && format('rc.{0}', github.run_number) || '' }}
+      artifact: release-linux-arm
+      retention-days: 14
+      arch: aarch64
+    secrets: inherit
+
   # Only for a tag: a rehearsal stops before this.
   publish:
     if: github.event_name == 'push'
-    needs: [windows, linux]
+    needs: [windows, linux, linux-arm]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -261,6 +270,28 @@ jobs:
         with:
           name: release-linux
           path: linux
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-linux-arm
+          path: linux-arm
+      # In-app updates on Linux: each architecture's signed AppImage in
+      # latest.json (the Windows job made it).
+      - name: Linux in latest.json
+        env:
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          for dir in linux linux-arm; do
+            for img in "$dir"/Ludonimbus-*.AppImage; do
+              [ -f "$img.sig" ] || continue
+              arch="${img##*-}"; arch="${arch%.AppImage}"
+              url="https://github.com/$GH_REPO/releases/download/$TAG/$(basename "$img")"
+              jq --arg p "linux-$arch" --arg u "$url" --arg s "$(cat "$img.sig")" '.platforms[$p] = {signature: $s, url: $u}' windows/latest.json > latest.tmp
+              mv latest.tmp windows/latest.json
+            done
+          done
+          jq '.platforms | keys' windows/latest.json
       - name: Publish the GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -276,7 +307,9 @@ jobs:
           # Upload as a draft first, so the updater never sees a release without latest.json.
           gh release create "$TAG" \
             windows/*.exe windows/*.sig windows/latest.json \
-            linux/Ludonimbus-linux-x86_64.tar.gz linux/Ludonimbus-decky.zip \
+            linux/Ludonimbus-linux-x86_64.tar.gz linux-arm/Ludonimbus-linux-aarch64.tar.gz \
+            linux/Ludonimbus-*-x86_64.AppImage linux-arm/Ludonimbus-*-aarch64.AppImage \
+            linux/Ludonimbus-decky.zip \
             --verify-tag --draft --title "Ludonimbus $TAG" --notes-file windows/release-body.md
           gh release edit "$TAG" --draft=false --latest
 

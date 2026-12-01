@@ -1,0 +1,9 @@
+{
+  "bundle": {
+    "resources": {
+      "licenses/*": "licenses/",
+      "plugin/ludonimbus.star": "millennium/ludonimbus.star",
+      "plugin/Ludonimbus-decky.zip": "decky/Ludonimbus-decky.zip"
+    }
+  }
+}

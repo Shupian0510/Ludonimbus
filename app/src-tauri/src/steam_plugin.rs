@@ -21,7 +21,9 @@ fn log(msg: impl AsRef<str>) {
     logger::log("steam-plugin", msg);
 }
 
-/// The packed plugin shipped with this app (`LUDONIMBUS_PLUGIN` overrides it in development).
+/// The packed plugin shipped with this app (`LUDONIMBUS_PLUGIN` overrides it
+/// in development). None for the empty stand-in of builds without it (ARM
+/// Linux, where Millennium doesn't run, and compile checks).
 pub fn bundled(app: &AppHandle) -> Option<PathBuf> {
     if let Ok(p) = std::env::var("LUDONIMBUS_PLUGIN") {
         if !p.trim().is_empty() {
@@ -29,7 +31,7 @@ pub fn bundled(app: &AppHandle) -> Option<PathBuf> {
         }
     }
     let p = app.path().resource_dir().ok()?.join("millennium").join(millennium::PLUGIN_FILE);
-    p.is_file().then_some(p)
+    std::fs::metadata(&p).is_ok_and(|m| m.is_file() && m.len() > 0).then_some(p)
 }
 
 /// At startup: replace an installed plugin from an older app version. Takes

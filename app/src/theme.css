@@ -338,6 +338,10 @@ html.window-hidden *::after {
 .main {
   background: var(--bg);
 }
+/* The title bar above the page takes the top spacing's place. */
+.custom-chrome .page {
+  padding-top: 6px;
+}
 
 .page {
   padding: 26px 32px 52px;

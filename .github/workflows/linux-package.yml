@@ -1,10 +1,16 @@
 name: Linux package
 
-# Builds the Linux download (AppImage, launch wrapper, background service,
-# install script) and the Decky plugin. ci.yml calls it for development
-# builds and release.yml for releases, so both are built the same way. The
-# .deb goes along in the artifact for the Flatpak (ci.yml, linux-flatpak);
-# releases don't publish it.
+# Builds the Linux download for one architecture: the AppImage on its own
+# (`Ludonimbus-<version>-<arch>.AppImage`, what DroidDeck's "import from
+# GitHub" and AppImage managers pick), and the tarball with the launch
+# wrapper, background service and install script. Both carry the Decky plugin
+# (Settings › Big screen & Switch installs it), which the artifact has on its
+# own too. ci.yml calls it for development builds and release.yml
+# for releases, so both are built the same way. aarch64 runs on GitHub's ARM
+# machines; Ludusavi has no ARM release, so it is built from source there.
+# With the updater key (releases), the AppImage is signed for in-app updates.
+# The .deb goes along in the x86_64 artifact for the Flatpak (ci.yml,
+# linux-flatpak); releases don't publish it.
 on:
   workflow_call:
     inputs:
@@ -22,16 +28,20 @@ on:
       save-cache:
         type: boolean
         default: false
+      arch:
+        description: "x86_64 or aarch64"
+        type: string
+        default: x86_64
 
 jobs:
   package:
-    runs-on: ubuntu-22.04
+    runs-on: ${{ inputs.arch == 'aarch64' && 'ubuntu-22.04-arm' || 'ubuntu-22.04' }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: linux-release-build-${{ hashFiles('.cargo/config.toml') }}
+          shared-key: linux-release-build-${{ inputs.arch }}-${{ hashFiles('.cargo/config.toml') }}
           save-if: ${{ inputs.save-cache }}
       - uses: actions/setup-node@v4
         with:
@@ -50,11 +60,26 @@ jobs:
         shell: pwsh
         run: ./scripts/set-build-version.ps1 -Suffix "${{ inputs.version-suffix }}"
       # The app bundles the Steam plugin; prepare-sidecars.sh expects it built.
+      # Not on ARM: Millennium doesn't run there, nor does its packer.
       - name: Steam plugin
+        if: inputs.arch == 'x86_64'
         shell: pwsh
         run: ./scripts/build-plugin.ps1
+      # Ludusavi publishes no ARM build for Linux: built from its source, the
+      # version prepare-sidecars.sh pins.
+      - name: Ludusavi for ARM
+        if: inputs.arch == 'aarch64'
+        run: |
+          sudo apt-get install -y cmake libx11-dev libxcb-composite0-dev libfreetype6-dev libexpat1-dev libfontconfig1-dev
+          version="$(sed -n 's/^LUDUSAVI_VERSION=//p' scripts/prepare-sidecars.sh)"
+          cargo install ludusavi --locked --version "$version" --root "$RUNNER_TEMP/ludusavi"
+          echo "LUDUSAVI_BIN=$RUNNER_TEMP/ludusavi/bin/ludusavi" >> "$GITHUB_ENV"
+      # The app carries the Decky plugin; prepare-sidecars.sh expects it built.
+      - name: Decky plugin
+        run: bash scripts/build-decky.sh "$GITHUB_WORKSPACE/Ludonimbus-decky.zip"
       - name: Build
         env:
+          ARCH: ${{ inputs.arch }}
           APPIMAGE_EXTRACT_AND_RUN: "1"
           NO_STRIP: "true"
           LUDONIMBUS_GOOGLE_CLIENT_ID: ${{ secrets.LUDONIMBUS_GOOGLE_CLIENT_ID }}
@@ -62,14 +87,20 @@ jobs:
           # The Microsoft app Xbox signs in with (a public client id: a variable or a secret).
           LUDONIMBUS_MSA_CLIENT_ID: ${{ vars.LUDONIMBUS_MSA_CLIENT_ID || secrets.LUDONIMBUS_MSA_CLIENT_ID }}
         run: |
-          bash scripts/prepare-sidecars.sh --release
+          # ARM: Ludusavi built above, no Steam plugin.
+          args=(--release)
+          if [ "$ARCH" = aarch64 ]; then args+=(--no-steam-plugin --ludusavi "$LUDUSAVI_BIN"); fi
+          bash scripts/prepare-sidecars.sh "${args[@]}"
           cargo build --locked --release -p ludonimbus-agent
           cd app
           npm ci
           npx tauri build --bundles appimage,deb
       - name: Pack the Linux download
+        env:
+          ARCH: ${{ inputs.arch }}
         run: |
-          out=Ludonimbus-linux-x86_64
+          version="$(node -p "require('./app/src-tauri/tauri.conf.json').version")"
+          out=Ludonimbus-linux-$ARCH
           mkdir -p "$out"
           cp target/release/bundle/appimage/*.AppImage "$out/"
           cp target/release/ludonimbus-run target/release/ludonimbus-agent "$out/"
@@ -77,20 +108,25 @@ jobs:
           cp app/src-tauri/icons/128x128@2x.png "$out/ludonimbus.png"
           chmod +x "$out"/*.AppImage "$out"/ludonimbus-run "$out"/ludonimbus-agent "$out"/install-linux.sh
           tar czf "$out.tar.gz" "$out"
-      - name: Decky plugin
-        working-directory: plugin-decky
+          # The AppImage on its own, named by version and architecture.
+          cp target/release/bundle/appimage/*.AppImage "Ludonimbus-$version-$ARCH.AppImage"
+      # For in-app updates: the updater's signature of the AppImage, only
+      # where the key is (releases).
+      - name: Updater signature
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          npm ci
-          npm run build
-          mkdir -p Ludonimbus
-          cp -r dist main.py plugin.json package.json Ludonimbus/
-          cp ../LICENSE Ludonimbus/
-          zip -r ../Ludonimbus-decky.zip Ludonimbus
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then echo "No updater key: unsigned"; exit 0; fi
+          image="$(ls Ludonimbus-*-${{ inputs.arch }}.AppImage)"
+          (cd app && npx tauri signer sign "../$image")
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ inputs.artifact }}
           path: |
-            Ludonimbus-linux-x86_64.tar.gz
+            Ludonimbus-linux-*.tar.gz
+            Ludonimbus-*.AppImage
+            Ludonimbus-*.AppImage.sig
             Ludonimbus-decky.zip
             target/release/bundle/deb/*.deb
           retention-days: ${{ inputs.retention-days }}

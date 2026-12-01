@@ -67,6 +67,8 @@
   --z-sticky: 5;
   --z-drawer: 45;
   --z-modal: 50;
+  /* The window's own title bar: above dialogs, as a system one is. */
+  --z-titlebar: 55;
   --z-popover: 60;
   --z-toast: 80;
   --z-tooltip: 90;
@@ -299,6 +301,66 @@ p {
   font-size: 12px;
   color: var(--muted);
   padding: 0 4px;
+}
+/* The page column: the title bar over the scrolling page (TitleBar.tsx). */
+:root.custom-chrome {
+  --titlebar-h: 32px;
+}
+.main-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.main-col > .main {
+  flex: 1;
+  min-height: 0;
+}
+.titlebar {
+  flex: none;
+  height: var(--titlebar-h, 32px);
+  display: flex;
+  justify-content: flex-end;
+  position: relative;
+  z-index: var(--z-titlebar);
+  user-select: none;
+}
+.window-controls {
+  display: flex;
+  height: 100%;
+}
+.wc-btn {
+  width: 46px;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  transition:
+    background-color var(--dur-1, 0.12s) ease,
+    color var(--dur-1, 0.12s) ease;
+}
+.wc-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text);
+}
+.wc-btn:active {
+  background: rgba(255, 255, 255, 0.05);
+}
+/* The system's red for close. */
+.wc-btn.wc-close:hover {
+  background: #c42b1c;
+  color: #fff;
+}
+.wc-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+/* The top of the sidebar moves the window: clicks go to the strip itself. */
+.brand[data-tauri-drag-region] > * {
+  pointer-events: none;
 }
 .main {
   overflow-y: auto;
@@ -3099,6 +3161,16 @@ button.member:hover {
 .banner.join-row {
   padding: 8px 14px;
 }
+/* The question window on the desktop: the strip that moves it, with its close button. */
+.hh-prompt.as-window .hh-prompt-bar {
+  position: fixed;
+  inset: 0 0 auto 0;
+  height: 32px;
+  display: flex;
+  justify-content: flex-end;
+  z-index: 10;
+}
+
 /* Nutstore's three steps (CloudForms NutstoreOption). */
 .nutstore-steps {
   margin: 4px 0 10px;

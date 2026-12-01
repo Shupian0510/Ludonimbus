@@ -9,6 +9,7 @@ import { api, PlatformMark, PromptCompare, PromptRequest, PromptSide } from "../
 import { useT } from "../i18n";
 import { ConvertChip, SaveCompare, Side } from "../components/kit";
 import { Icon } from "../components/ui";
+import { WindowControls } from "../components/TitleBar";
 import { type Button, focusFirst, Glyph, NavRoot, useButtons } from "./nav";
 
 export function Prompt({ request, platforms = {} }: { request: PromptRequest; platforms?: Record<string, PlatformMark> }) {
@@ -71,6 +72,12 @@ function Question({ request, platforms }: { request: PromptRequest; platforms: R
 
   return (
     <div className={`hh hh-prompt${request.dialog ? " as-window" : ""}`}>
+      {/* A window on the desktop has no system title bar: this strip moves it, and closing answers B. */}
+      {request.dialog && (
+        <div className="hh-prompt-bar" data-tauri-drag-region>
+          <WindowControls closeOnly />
+        </div>
+      )}
       <div className={`hh-prompt-card level-${request.level}${c ? " with-compare" : ""}`}>
         <div className="hh-prompt-title">
           <span className="hh-prompt-icon">

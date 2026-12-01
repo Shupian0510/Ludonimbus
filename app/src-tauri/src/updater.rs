@@ -83,6 +83,10 @@ pub async fn install_update(app: AppHandle) -> Result<(), String> {
             logger::log("updater", format!("install failed: {e}"));
             ludonimbus_core::tr!("更新失败：{e}", "Update failed: {e}")
         })?;
+    // Linux: the background service runs the AppImage that was just replaced.
+    if cfg!(target_os = "linux") {
+        ludonimbus_core::service::restart_after_update();
+    }
     // On Windows the installer takes over and exits the app; elsewhere restart.
     app.restart();
 }
