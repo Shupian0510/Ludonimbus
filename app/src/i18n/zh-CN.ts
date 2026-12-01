@@ -602,7 +602,9 @@ export const handheld = {
   noMatch: "没有找到游戏",
   menu: "菜单",
   /** 大屏幕顶栏的分区（LB / RB，和 RecompLauncher 一样）。 */
-  sections: { library: "游戏库", media: "成就与截图", add: "添加游戏", settings: "设置" },
+  sections: { library: "游戏库", convert: "存档转换", media: "成就与截图", add: "添加游戏", settings: "设置" },
+  convertFolder: "选择目标文件夹…",
+  convertFolderChange: "换一个文件夹…",
   sectionsLabel: "分区",
   /** 游戏库最上面那个游戏的一行小字。 */
   kick: { playing: "正在玩", cloud: "只在云端", played: "上次玩", never: "还没玩过" },

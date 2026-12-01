@@ -10,8 +10,8 @@ import { useWindowVisible } from "../useWindowVisible";
 import { Glyph } from "./nav";
 
 /** The big screen's sections, in the bar: LB / RB go through them. */
-export type Section = "library" | "media" | "add" | "settings";
-export const SECTIONS: Section[] = ["library", "media", "add", "settings"];
+export type Section = "library" | "convert" | "media" | "add" | "settings";
+export const SECTIONS: Section[] = ["library", "convert", "media", "add", "settings"];
 
 function Clock() {
   const visible = useWindowVisible();

@@ -15,7 +15,6 @@ import { achievementsApi } from "../achievementsApi";
 import { api, errorText, GameDevices, inTauri, Overview, PlatformMark as Mark, SaveSource, SaveSources, seenOf, Settings as SettingsData, SnapshotList, SnapshotSummary, StatusReport, TransferPlan } from "../api";
 import { quickScan } from "../cloudImport";
 import { cardsOf, type Card } from "../components/Library";
-import { blockerText } from "../components/Migrate";
 import { matchOf, takeable } from "../components/Onboarding";
 import { familyOf, variantLabel } from "../components/SaveLibrary";
 import { arrange, syncedOf } from "../components/Saves";
@@ -30,6 +29,7 @@ import { notBackedUp } from "../syncRule";
 import { useTauriEvent } from "../useTauriEvent";
 import { AddGames } from "./AddGames";
 import { CloudSetup } from "./CloudSetup";
+import { ConvertPage, PlanNotes } from "./ConvertPage";
 import { Dialog } from "./Dialog";
 import { Backdrop, Bar, SECTIONS, type Section } from "./Frame";
 import { cardOf, useGameActions, versionName } from "./gameActions";
@@ -53,7 +53,7 @@ type Screen =
   | { name: "cloud" };
 
 const isSection = (s: Screen): s is { name: Section } => (SECTIONS as string[]).includes(s.name);
-const SECTION_ICON: Record<Section, string> = { library: "library", media: "trophy", add: "plus", settings: "settings" };
+const SECTION_ICON: Record<Section, string> = { library: "library", convert: "transfer", media: "trophy", add: "plus", settings: "settings" };
 
 export function Handheld({ onDesktop }: { onDesktop: () => void }) {
   return (
@@ -178,6 +178,7 @@ function Shell({ onDesktop }: { onDesktop: () => void }) {
       {overview && screen.name === "settings" && (
         <SettingsPage overview={overview} onSection={step} onLibrary={() => go("library")} onDesktop={onDesktop} onChanged={reload} onCloud={() => setScreen({ name: "cloud" })} onGuide={() => setScreen({ name: "guide" })} />
       )}
+      {overview && screen.name === "convert" && <ConvertPage overview={overview} onSection={step} onBack={() => go("library")} onChanged={reload} />}
       {overview && screen.name === "media" && <Media overview={overview} onOpen={open} onBack={() => go("library")} onSection={step} />}
       {overview && screen.name === "add" && (
         <AddGames
@@ -1317,21 +1318,7 @@ function Apply({
       </p>
       {error && <p className="hh-error">{error}</p>}
       {!plan && !error && <p className="muted">{h.planning}</p>}
-      {plan && (
-        <>
-          <p className="muted">{plan.same ? s.modeSame : plan.toXbox ? s.modeToXbox : plan.fromXbox ? s.modeFromXbox(plan.xboxRule) : s.modeFiles}</p>
-          {plan.toXbox && <p className="hh-warn">{s.xboxSteps}</p>}
-          {plan.blockers.map((b) => (
-            <p key={b.kind} className="hh-warn">
-              {blockerText(b)}
-            </p>
-          ))}
-          {!plan.needsFolder && <p className="muted">{s.matched(plan.matched, plan.items.length)}</p>}
-          {!plan.same && !plan.needsFolder && plan.matched === 0 && plan.items.length > 0 && <p className="hh-warn">{s.noneMatched}</p>}
-          {plan.left.length > 0 && <p className="hh-warn">{t.migration.leftToggle(plan.left.length)}</p>}
-          <p className="muted small">{s.safe}</p>
-        </>
-      )}
+      {plan && <PlanNotes plan={plan} />}
     </Dialog>
   );
 }

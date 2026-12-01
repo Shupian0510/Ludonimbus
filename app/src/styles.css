@@ -5840,3 +5840,39 @@ code.sample {
     display: none;
   }
 }
+
+/* Big screen 存档转换 (handheld/ConvertPage.tsx): the games, then a game's 「从」 and 「到」 as rows of versions. */
+.hh .hh-list .hh-cv-game {
+  align-items: center;
+}
+.hh-cv-game > img,
+.hh-cv-nocover {
+  flex: none;
+  width: 44px;
+  height: 66px;
+  border-radius: 8px;
+  object-fit: cover;
+  background: var(--panel-2);
+}
+.hh-cv-game .hh-grow {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.hh-cv-row {
+  margin-top: 0;
+}
+.hh .hh-cv-row .hh-cv-chip {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 150px;
+  padding: 12px 18px;
+}
+.hh-cv-chip small {
+  font-size: 13px;
+}
+.hh .hh-cv-row .hh-cv-chip.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
