@@ -3735,6 +3735,17 @@ button.member:hover {
   width: auto;
   min-width: 0;
 }
+/* Direct cloud access (protocol 4): under the users, the same indent. */
+.form .nx-direct > label.row {
+  display: flex;
+}
+.nx-direct {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-left: 12px;
+  margin-top: 4px;
+}
 
 /* Component vocabulary (components/kit.tsx, docs/ui-design.md) ------------ */
 /* A state: dot + name. */

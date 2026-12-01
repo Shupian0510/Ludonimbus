@@ -646,6 +646,14 @@ export const nx: typeof Zh.nx = {
   userShared: "Shared with users of the same name",
   userSeparate: "Separate user",
   userOff: "Don't sync",
+  direct: "Reach the cloud directly",
+  directHint:
+    "While the PC is off, the Switch goes to the cloud itself: its backups go into its own \"inbox\" there and the PC takes them into the save library when it runs next; the PC puts each game's newest save in its \"outbox\", where the Switch takes them from. When the PC is on the same network, the Switch goes through it as before. Once on, the Switch gets the cloud's sign-in the next time it connects to the PC (an app password for Nutstore or other WebDAV, an S3 key, or a Google sign-in made for this Switch alone), kept encrypted on its SD card. Turning it off revokes the Google sign-in made for the Switch; a WebDAV password or S3 key you change yourself.",
+  directGoogle: "Turning it on signs in to Google Drive for this Switch alone in the browser; it can be revoked on its own without affecting this PC.",
+  inboxLast: (when, taken, refused) =>
+    `Last taken in: ${when}${taken ? `, ${taken} ${plural(taken, "backup", "backups")} taken` : ""}${refused ? `, ${refused} refused (the Switch says why)` : ""}`,
+  inboxNever: "The PC hasn't gone through its inbox yet: the Switch gets the sign-in the next time it connects to the PC, then its inbox is taken in every 5 minutes.",
+  inboxNow: "Take in now",
 };
 
 export const source: typeof Zh.source = {

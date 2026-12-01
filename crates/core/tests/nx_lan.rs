@@ -133,7 +133,7 @@ fn switch_client_round_trip() {
 
     // Hello without a token; nothing else.
     let (s, b) = call("GET", "/nx/v1/hello", "", None, b"");
-    assert_eq!((s, json_of(&b)["protocol"].as_u64()), (200, Some(3)));
+    assert_eq!((s, json_of(&b)["protocol"].as_u64()), (200, Some(4)));
     assert_eq!(call("POST", "/nx/v1/status", "", None, b"{}").0, 401);
 
     // Pairing only while the PC shows a code; a wrong code doesn't pair.

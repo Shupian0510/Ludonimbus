@@ -1,4 +1,4 @@
-# Switch 直连云盘（设计 · 2026-11-28，不实现）
+# Switch 直连云盘（设计 · 2026-11-28；2026-12-01 起按做法 B 做进 1.0，接口见 [nx-protocol.md](nx-protocol.md) 的协议 4）
 
 > **你问的**：Switch 能不能用电脑发过去的设置直接登录云盘，比 JKSV 好用（JKSV 的 Google Drive 要自己建 Google Cloud 项目、填客户端 id）。
 >

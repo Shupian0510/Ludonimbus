@@ -45,7 +45,7 @@ use std::time::{Duration, Instant};
 pub const PORT: u16 = 47716;
 pub const DISCOVERY_PORT: u16 = 47717;
 /// Version of docs/nx-protocol.md this PC speaks.
-pub const PROTOCOL: u32 = 3;
+pub const PROTOCOL: u32 = 4;
 const DISCOVER: &[u8] = b"LUDONIMBUS_DISCOVER";
 /// Largest upload accepted (a zip of one game's saves).
 const MAX_UPLOAD: usize = 512 * 1024 * 1024;
@@ -86,6 +86,14 @@ pub struct Paired {
     /// the owner chose for each on the PC.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub users: Vec<SwitchUser>,
+    /// It reaches the cloud itself while this PC isn't on the network
+    /// (protocol 4, docs/plan-switch-direct.md): the owner turned it on here.
+    #[serde(default)]
+    pub direct: bool,
+    /// The titles of the saves it last reported: what [`crate::consoles`]
+    /// exports for it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub titles: Vec<String>,
 }
 
 /// A user account on a paired Switch, and how its saves are kept.
@@ -230,9 +238,172 @@ fn update_devices<T>(f: impl FnOnce(&mut Vec<Paired>) -> T) -> Result<T> {
     Ok(out)
 }
 
-/// Forget a paired Switch: its token stops working.
+/// Forget a paired Switch: its token stops working, and so does the
+/// Google Drive sign-in it had of its own.
 pub fn remove_device(id: &str) -> Result<()> {
+    google_revoke(id);
     update_devices(|list| list.retain(|d| d.id != id))
+}
+
+/// Let a paired Switch reach the cloud itself, or stop it (protocol 4).
+/// Turning it off revokes the Google Drive sign-in made for it; a WebDAV
+/// password or S3 key it was given stays valid until the owner changes it.
+pub fn set_direct(id: &str, on: bool) -> Result<()> {
+    if !on {
+        google_revoke(id);
+    }
+    update_devices(|list| list.iter_mut().find(|d| d.id == id).map(|d| d.direct = on))?.ok_or_else(|| anyhow!("unknown device"))
+}
+
+/// The titles a Switch reported (16 hex digits each), kept for the export
+/// of its outbox; written only when they changed.
+fn note_titles(d: &Paired, titles: &[String]) -> Result<()> {
+    let mut sorted: Vec<String> = titles.iter().filter(|t| title_of(t).is_ok()).map(|t| t.to_uppercase()).collect();
+    sorted.sort();
+    sorted.dedup();
+    sorted.truncate(1000);
+    if sorted == d.titles {
+        return Ok(());
+    }
+    update_devices(|list| {
+        if let Some(x) = list.iter_mut().find(|x| x.id == d.id) {
+            x.titles = sorted;
+        }
+    })
+}
+
+fn google_key(id: &str) -> String {
+    format!("nx-google-{id}")
+}
+
+/// Sign in to Google Drive for this Switch: the same app as this PC's, its
+/// own refresh token (`drive.file`: only Ludonimbus's files), which the
+/// Switch gets with the cloud's settings and which is revoked on its own.
+pub fn google_authorize(id: &str) -> Result<()> {
+    let cfg = config::load()?;
+    let config::CloudConfig::GoogleDrive { client_id, client_secret, .. } = &cfg.cloud else {
+        bail!(crate::tr!("现在的云盘不是 Google Drive", "The cloud isn't Google Drive"))
+    };
+    let client = crate::cloud::oauth::GoogleClient::resolve(client_id, client_secret)
+        .ok_or_else(|| anyhow!(crate::tr!("Google Drive 缺少 OAuth Client ID", "Google Drive has no OAuth Client ID")))?;
+    let got = crate::cloud::oauth::authorize(&client, Duration::from_secs(300))?;
+    crate::cloud::secrets::store(&google_key(id), &got.refresh_token)
+}
+
+/// Revoke and forget the Google Drive sign-in made for this Switch, if any.
+pub fn google_revoke(id: &str) {
+    if let Ok(Some(token)) = crate::cloud::secrets::load(&google_key(id)) {
+        let _ = ureq::post("https://oauth2.googleapis.com/revoke").timeout(Duration::from_secs(15)).send_form(&[("token", token.as_str())]);
+        let _ = crate::cloud::secrets::clear(&google_key(id));
+    }
+}
+
+/// Why a Switch can't reach this cloud itself, if it can't: only WebDAV
+/// (Nutstore too), S3 and Google Drive are reachable from a Switch.
+pub fn direct_unsupported(cloud: &config::CloudConfig) -> Option<String> {
+    use config::CloudConfig as C;
+    match cloud {
+        C::WebDav { .. } | C::S3 { .. } | C::GoogleDrive { .. } => None,
+        C::LocalFolder { .. } => Some(crate::tr!(
+            "云盘是这台电脑上的文件夹，Switch 够不着：继续经局域网",
+            "The cloud is a folder on this PC, out of the Switch's reach: it keeps using the PC on the network"
+        )),
+        C::Quark { .. } | C::BaiduOpenList { .. } => Some(crate::tr!(
+            "夸克和百度网盘经这台电脑上的 OpenList 连接，Switch 直连不了：继续经局域网",
+            "Quark and Baidu Netdisk go through OpenList on this PC, so the Switch can't reach them: it keeps using the PC on the network"
+        )),
+        C::BaiduPan { .. } => Some(crate::tr!(
+            "百度网盘的应用凭据只在这台电脑上，Switch 直连不了：继续经局域网",
+            "Baidu Netdisk's app credentials stay on this PC, so the Switch can't reach it: it keeps using the PC on the network"
+        )),
+        C::None => Some(crate::tr!("还没有连接云盘", "No cloud is connected yet")),
+    }
+}
+
+/// Whether this Switch has a Google Drive sign-in of its own.
+pub fn has_google(id: &str) -> bool {
+    crate::cloud::secrets::load(&google_key(id)).is_ok_and(|t| t.is_some())
+}
+
+/// What a Switch needs to reach the cloud itself (`GET /nx/v1/cloud`): the
+/// cloud's kind and how to sign in, and its folders in it. Only for a
+/// Switch the owner let; never for a cloud the Switch can't reach (the PC's
+/// OpenList drives, Baidu's own app, a folder on this PC).
+fn cloud_settings(cfg: &AppConfig, d: &Paired) -> Result<Resp> {
+    if !d.direct {
+        return Ok(err(403, "direct cloud access is off for this Switch: turn it on on the PC"));
+    }
+    let secret = || crate::cloud::secrets::load_for(&cfg.cloud).ok().flatten().unwrap_or_default();
+    let mut v = match &cfg.cloud {
+        config::CloudConfig::WebDav { url, username, folder } => {
+            json!({ "kind": "webdav", "url": url, "username": username, "password": secret(), "folder": folder })
+        }
+        config::CloudConfig::S3 { endpoint, region, bucket, prefix, access_key_id, path_style } => json!({
+            "kind": "s3", "endpoint": endpoint, "region": region, "bucket": bucket, "prefix": prefix,
+            "accessKeyId": access_key_id, "secretKey": secret(), "pathStyle": path_style,
+        }),
+        config::CloudConfig::GoogleDrive { client_id, client_secret, folder, .. } => {
+            let Some(token) = crate::cloud::secrets::load(&google_key(&d.id))? else {
+                return Ok(err(409, "Google Drive isn't signed in for this Switch yet: do it on the PC"));
+            };
+            let client = crate::cloud::oauth::GoogleClient::resolve(client_id, client_secret).ok_or_else(|| anyhow!("Google Drive has no OAuth Client ID"))?;
+            json!({ "kind": "googleDrive", "clientId": client.id, "clientSecret": client.secret, "refreshToken": token, "folder": folder })
+        }
+        _ => return Ok(err(409, "this cloud can't be reached from the Switch: it keeps using the PC on the network")),
+    };
+    v["inbox"] = json!(crate::consoles::inbox_dir(&d.id));
+    v["outbox"] = json!(crate::consoles::outbox_index(&d.id));
+    v["seen"] = json!(crate::consoles::seen_path(&d.id));
+    Ok(ok_json(v))
+}
+
+/// A Switch's upload that came through the cloud ([`crate::consoles`]): the
+/// same as one over the network (`POST /nx/v1/games/<title>/snapshots`),
+/// with the query it was made with.
+pub(crate) fn ingest(device: &Paired, title: &str, query: &str, body: &[u8]) -> Resp {
+    let path = format!("/nx/v1/games/{title}/snapshots");
+    let req = Req { method: "POST", path: &path, query, auth: None, body };
+    if body.len() > MAX_UPLOAD {
+        return err(413, "too large");
+    }
+    match route(&req, &["games", title, "snapshots"], device) {
+        Ok(r) => r,
+        Err(e) => err(500, format!("{e:#}")),
+    }
+}
+
+/// A Switch user's save line of a game's card.
+pub(crate) fn line_for(d: &Paired, card: &str, u: &SwitchUser) -> String {
+    key_for(d, card, Some(u))
+}
+
+/// One version of a line as the zip a Switch writes from.
+pub(crate) fn zip_for_switch(cfg: &AppConfig, key: &str, id: &str, title: u64) -> Result<Vec<u8>> {
+    version_for_switch(cfg, key, id, title, "outbox")
+}
+
+/// The cloud this PC's Switch connection uses (reused for a while).
+pub(crate) fn cloud_of(cfg: &AppConfig) -> Result<Arc<Cloud>> {
+    cloud(cfg)
+}
+
+/// The card of a Switch title in the cloud, if there is one.
+pub(crate) fn card_of(cfg: &AppConfig, title: u64) -> Result<Option<String>> {
+    Ok(game_key(cfg, title)?.map(|(k, _)| k))
+}
+
+/// The newest version of a line, counting versions this PC hasn't
+/// uploaded yet (as an upload over the network sees it).
+pub(crate) fn head_of(cfg: &AppConfig, key: &str) -> Result<Option<SnapshotSummary>> {
+    let waiting = pending(key);
+    let line = cloud(cfg)?.open(key)?;
+    let mut all = crate::cloud::client::summaries(&line.view);
+    for p in waiting {
+        if !all.iter().any(|s| s.id == p.id) {
+            all.push(p);
+        }
+    }
+    Ok(sync::mainline_head(&all))
 }
 
 fn hash_token(token: &str) -> String {
@@ -296,12 +467,16 @@ fn pair(code: &str, id: &str, name: &str) -> Result<String, (u16, String)> {
         paired_at: Utc::now(),
         last_seen: None,
         users: Vec::new(),
+        direct: false,
+        titles: Vec::new(),
     };
     update_devices(|list| {
-        // Paired again: the name and users the owner set stay.
+        // Paired again: the name, users and direct access the owner set stay.
         if let Some(old) = list.iter().find(|d| d.id == id) {
             paired.name = old.name.clone();
             paired.users = old.users.clone();
+            paired.direct = old.direct;
+            paired.titles = old.titles.clone();
         }
         list.retain(|d| d.id != id);
         list.push(paired);
@@ -1301,6 +1476,9 @@ fn flag(query: &str, name: &str) -> bool {
 fn route(req: &Req, parts: &[&str], device: &Paired) -> Result<Resp> {
     let cfg = config::load()?;
     match (req.method, parts) {
+        // Protocol 4: how this Switch reaches the cloud itself while the PC
+        // is away, if the owner let it.
+        ("GET", ["cloud"]) => cloud_settings(&cfg, device),
         // The Switch reports its saves; each gets its status at once, from
         // what this PC knows. `fresh: false`: some of it is being checked
         // with the cloud, ask again in a moment.
@@ -1345,6 +1523,7 @@ fn route(req: &Req, parts: &[&str], device: &Paired) -> Result<Resp> {
                 }
                 None => device.clone(),
             };
+            note_titles(&device, &body.games.iter().map(|g| g.title.clone()).collect::<Vec<_>>())?;
             let main = main_player(&devices());
             let own = device_tuple(&device).0;
             let (known, list_fetched) = titles(&cfg);
@@ -1528,6 +1707,8 @@ fn route(req: &Req, parts: &[&str], device: &Paired) -> Result<Resp> {
         // background.
         ("POST", ["games", title, "snapshots"]) => {
             let title = title_of(title)?;
+            // The Switches that reach the cloud themselves get the new version in their outbox.
+            crate::consoles::mark_changed();
             let files = unpack_from_switch(req.body, title)?;
             if files.is_empty() {
                 return Ok(err(400, "no save files"));
