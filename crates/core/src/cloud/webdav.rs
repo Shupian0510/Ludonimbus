@@ -228,6 +228,23 @@ impl WebDav {
         })
     }
 
+    /// Nutstore (Jianguoyun): its WebDAV takes app passwords only.
+    fn is_nutstore(&self) -> bool {
+        self.server.host_str().is_some_and(|h| h.contains("jianguoyun") || h.contains("nutstore"))
+    }
+
+    /// [`fail`], with Nutstore's own reason for a 401: people try their
+    /// login password there.
+    fn error(&self, e: ureq::Error) -> anyhow::Error {
+        if self.is_nutstore() && matches!(e, ureq::Error::Status(401, _)) {
+            return anyhow!(crate::tr!(
+                "坚果云拒绝了这个账号或密码（401）：要用「安全选项 → 第三方应用管理」里生成的应用密码，不是登录密码",
+                "Nutstore refused this account or password (401): it takes an app password from Security Options → Third-party App Management, not your login password"
+            ));
+        }
+        fail(e)
+    }
+
     /// Upload straight to the final name instead of a temporary file that
     /// is renamed afterwards. Only for servers whose uploads are atomic
     /// themselves (OpenList in front of Quark: a file only appears once its
@@ -296,7 +313,7 @@ impl WebDav {
         match res {
             Ok(r) => Ok(Some(parse_multistatus(&r.into_string()?)?)),
             Err(ureq::Error::Status(404, _)) => Ok(None),
-            Err(e) => Err(fail(e)),
+            Err(e) => Err(self.error(e)),
         }
     }
 
@@ -308,7 +325,7 @@ impl WebDav {
             // 405: already exists. Some servers answer 301 (redirect to the
             // existing folder) or 409 when it exists as well.
             Err(ureq::Error::Status(301 | 405, _)) => Ok(()),
-            Err(e) => Err(fail(e)),
+            Err(e) => Err(self.error(e)),
         }
     }
 
@@ -406,7 +423,7 @@ impl WebDav {
                     self.ensure_parents(path)?;
                     created = true;
                 }
-                Err(e) => return Err(fail(e)),
+                Err(e) => return Err(self.error(e)),
             }
         }
     }
@@ -420,7 +437,7 @@ impl WebDav {
         match res {
             Ok(_) => Ok(true),
             Err(ureq::Error::Status(403 | 405 | 501 | 502, _)) => Ok(false),
-            Err(e) => Err(fail(e)),
+            Err(e) => Err(self.error(e)),
         }
     }
 
@@ -448,7 +465,7 @@ impl WebDav {
         match self.idempotent("GET", &url, || self.req(agent, "GET", &url).call()) {
             Ok(r) => Ok(Some(r)),
             Err(ureq::Error::Status(404, _)) => Ok(None),
-            Err(e) => Err(fail(e)),
+            Err(e) => Err(self.error(e)),
         }
     }
 }
@@ -536,7 +553,7 @@ impl Store for WebDav {
         let url = self.url(path, false);
         match self.idempotent("DELETE", &url, || self.req(&self.agent, "DELETE", &url).call()) {
             Ok(_) | Err(ureq::Error::Status(404, _)) => Ok(()),
-            Err(e) => Err(fail(e)),
+            Err(e) => Err(self.error(e)),
         }
     }
 
@@ -589,6 +606,16 @@ mod tests {
             <d:prop><d:getlastmodified>Fri, 27 Nov 2026 10:00:05 GMT</d:getlastmodified></d:prop><d:status>HTTP/1.1 200 OK</d:status>
             </d:propstat></d:response></d:multistatus>"#;
         assert_eq!(http_time(&parse_multistatus(xml).unwrap()[0].modified), Some(at));
+    }
+
+    #[test]
+    fn nutstore_says_why_a_password_is_refused() {
+        let jgy = WebDav::new("https://dav.jianguoyun.com/dav/", "me@example.com", "x", "Ludonimbus", Duration::from_secs(5)).unwrap();
+        let other = WebDav::new("https://nas.local:5006/", "me", "x", "Ludonimbus", Duration::from_secs(5)).unwrap();
+        let refused = || ureq::Error::Status(401, ureq::Response::new(401, "Unauthorized", "").unwrap());
+        assert!(jgy.is_nutstore() && !other.is_nutstore());
+        assert!(format!("{:#}", jgy.error(refused())).contains("401"));
+        assert_ne!(format!("{:#}", jgy.error(refused())), format!("{:#}", other.error(refused())), "Nutstore names the app password");
     }
 
     #[test]

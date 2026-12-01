@@ -3099,6 +3099,25 @@ button.member:hover {
 .banner.join-row {
   padding: 8px 14px;
 }
+/* Nutstore's three steps (CloudForms NutstoreOption). */
+.nutstore-steps {
+  margin: 4px 0 10px;
+  padding-left: 20px;
+  display: grid;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.nutstore-steps li::marker {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.nutstore-steps li:first-child > span {
+  margin-right: 8px;
+}
+
 .steps-list {
   list-style: none;
   display: flex;
