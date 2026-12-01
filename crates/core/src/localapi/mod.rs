@@ -93,7 +93,9 @@ use std::time::{Duration, Instant};
 /// (`currentId`) and whose line making one current reaches (`line`).
 /// API 8: the plugins sync the library's collections with Steam's
 /// (`POST /v1/steam/plugin/collections`, [`crate::steamcollections`]).
-pub const API_VERSION: u32 = 8;
+/// API 9: new shortcuts while Steam runs (request `addShortcut` for plugins
+/// that say they can; the answer's `appid` is the one Steam gave it).
+pub const API_VERSION: u32 = 9;
 
 fn log(msg: impl AsRef<str>) {
     logger::log("agent", msg);

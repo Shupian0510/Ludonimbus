@@ -380,6 +380,22 @@ fn save_doc(root: &Path, account: &str, doc: &vdf::Value) -> Result<()> {
 }
 
 /// Add a non-Steam shortcut and return its appid.
+/// A shortcut can be added now without closing Steam: Steam runs and a
+/// Steam plugin signed in to `account` can add one (API 9).
+pub fn can_add_live(account: &str) -> bool {
+    is_running() && crate::localapi::plugin::can_add_shortcut(account)
+}
+
+/// Add a shortcut through the Steam plugin while Steam runs ([`can_add_live`]):
+/// the appid Steam gave it. Its icon goes into the grid folder and is set by
+/// the plugin when it can.
+pub fn add_shortcut_live(root: &Path, account: &str, sc: &NewShortcut) -> Result<u32> {
+    let appid = crate::localapi::plugin::add_shortcut(account, &sc.name, &sc.exe, &sc.start_dir, &sc.launch_options)?;
+    crate::logger::log("steam", format!("added shortcut {appid} ({}) through the Steam plugin", sc.name));
+    let _ = root;
+    Ok(appid)
+}
+
 pub fn add_shortcut(root: &Path, account: &str, sc: &NewShortcut) -> Result<u32> {
     ensure_steam_closed(root)?;
     if !root.join("userdata").join(account).is_dir() {
