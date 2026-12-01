@@ -223,7 +223,9 @@ export function Saves({
   // Choosing several of the game's own saves (「选择」): which, by id.
   const [selecting, setSelecting] = useState(false);
   const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
-  const groups = cloudOnly ? [] : (sources?.sources ?? []);
+  // A version whose saves this one can't use (another console's, linked as
+  // one game by hand) isn't offered here: the version bar still shows it.
+  const groups = cloudOnly ? [] : (sources?.sources ?? []).filter((s) => s.take.kind !== "never");
   const tooNew = useMemo(() => [...(data?.tooNew ?? []), ...(sources?.tooNew ?? [])], [data, sources]);
   const takeHere = useTakeHere(game, overview, onChanged, tooNew);
 

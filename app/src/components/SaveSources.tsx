@@ -30,11 +30,12 @@ export function sourceWhat(src: SaveSource): string {
 }
 
 /**
- * Taking a save of another source here ("取回到这里"). A line that keeps the
- * same files is asked once and taken as it is; another version's save goes
- * through the save migration screen aimed at this game, which shows where
- * each file goes and why. Either way the saves here are kept first and it
- * can be undone.
+ * Taking a save of another source here ("取回到这里"). A line, or another
+ * version, that keeps the same files (the Switch's own saves of a game and
+ * Ryujinx's or Eden's: `take` is `copy`) is asked once and taken as it is;
+ * another version's save in other files goes through the save migration
+ * screen aimed at this game, which shows where each file goes and why.
+ * Either way the saves here are kept first and it can be undone.
  */
 export function useTakeHere(target: TakeTarget, overview: Overview, onDone: () => Promise<void>, tooNew: string[] = []) {
   const ui = useUi();
@@ -52,8 +53,8 @@ export function useTakeHere(target: TakeTarget, overview: Overview, onDone: () =
   };
 
   const take = async (source: SaveSource, s: SnapshotSummary) => {
-    if (source.key) return setApplying({ source, snapshot: s });
-    if (!source.line) return;
+    if (source.key && source.take.kind !== "copy") return setApplying({ source, snapshot: s });
+    if (!source.line && !source.key) return;
     const m = t.sources;
     const notes = [tooNew.includes(s.id) ? t.saves.tooNew(s.gameVersion ?? "?") : null, target.xboxContainers ? t.saves.xboxNote : null].filter(Boolean);
     const text = m.takeText(target.name, source.name, source.name === s.deviceName ? null : s.deviceName, dateTime(s.createdAt));
@@ -75,7 +76,15 @@ export function useTakeHere(target: TakeTarget, overview: Overview, onDone: () =
     });
     if (!ok) return;
     try {
-      const o = await api.takeSave(target.key, source.line, s.id);
+      if (source.key) {
+        // Another version, the same files: written as they are, like a restore.
+        const r = await api.migrationRun({ from: { key: source.key, snapshot: s.id }, target: target.key, base: null, picks: [] });
+        if (r.failed) ui.toast(r.failed.reason, "bad");
+        else ui.toast(msg().sources.taken, "ok", r.undo ? { label: msg().saves.undo, run: undo } : undefined);
+        await onDone();
+        return;
+      }
+      const o = await api.takeSave(target.key, source.line!, s.id);
       const done = o.kind === "pulled" || o.kind === "uploaded" || o.kind === "queued";
       ui.toast(done ? msg().sources.taken : outcomeText(o, target.name), done ? "ok" : "info", done ? { label: msg().saves.undo, run: undo } : undefined);
       await onDone();

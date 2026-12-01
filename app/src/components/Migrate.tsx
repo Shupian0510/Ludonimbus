@@ -15,7 +15,7 @@
 // as it is: nothing adds it to the library; writing into it keeps what it had
 // on this PC (`plan.keep` "here"), and its undo puts that back.
 import { useEffect, useMemo, useState } from "react";
-import { api, errorText, MigrationBlocker, MigrationReport, MigrationRequest, OtherInstall, Overview, SaveSources, SnapshotSummary, TransferPlan } from "../api";
+import { api, errorText, Found, MigrationBlocker, MigrationReport, MigrationRequest, OtherInstall, Overview, SaveSources, SnapshotSummary, TransferPlan } from "../api";
 import { dateTime } from "../format";
 import { msg, useT } from "../i18n";
 import { SaveCompare, Side } from "./kit";
@@ -82,6 +82,7 @@ export function MigrateDialog({
   home,
   outside,
   targetInstall,
+  found,
   onClose,
   onDone,
   onChanged,
@@ -95,6 +96,8 @@ export function MigrateDialog({
   outside?: OtherInstall[];
   /** Write into this one of them (its id) instead of a version in the library. */
   targetInstall?: string;
+  /** The games among `outside` that the scan found (an emulator's game, a Steam shortcut…), by their id there: the request sends them as found. */
+  found?: Record<string, Found>;
   /** Written into, or taken back from, a version outside the library. */
   onConverted?: () => Promise<void>;
   /** The game whose page it was opened on: saves going to it are "taken here", to another version "sent". */
@@ -158,9 +161,17 @@ export function MigrateDialog({
     setPicks({});
     setBase(null);
   };
-  const fromReq = from.install ? { key: "", snapshot: null, install: from.install } : { key: from.key, snapshot: from.snapshot?.id ?? null };
+  const fromFound = from.install ? found?.[from.install] : undefined;
+  const targetFound = targetInst ? found?.[targetInst] : undefined;
+  const fromReq = fromFound
+    ? { key: "", snapshot: null, found: fromFound }
+    : from.install
+      ? { key: "", snapshot: null, install: from.install }
+      : { key: from.key, snapshot: from.snapshot?.id ?? null };
   const pickList = Object.entries(picks).map(([f, to]) => ({ from: f, to }));
-  const request: MigrationRequest | null = targetInst
+  const request: MigrationRequest | null = targetFound
+    ? { from: fromReq, target: "", targetFound, base, picks: pickList }
+    : targetInst
     ? { from: fromReq, target: "", targetInstall: targetInst, base, picks: pickList }
     : targetKey
       ? { from: fromReq, target: targetKey, base, picks: pickList }
@@ -703,7 +714,7 @@ export function MigrateDialog({
     ) : undefined;
 
   return (
-    <Modal title={toHome ? m.titleTake : m.titleSend} onClose={finish} wide footer={footer}>
+    <Modal title={plan?.same ? (toHome ? m.titleTakeSame : m.titleSendSame) : toHome ? m.titleTake : m.titleSend} onClose={finish} wide footer={footer}>
       <div className="migrate">
         <SaveCompare there={sourceSide} here={targetSide} />
         {phase === "done" ? (

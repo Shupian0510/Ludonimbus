@@ -78,6 +78,10 @@ export function variantLabel(m: Member): string {
   // An emulator's name; the console's own saves say which console (Switch).
   if ((s.kind === "emulator" || s.kind === "console") && s.name) return s.name;
   if (m.game?.store && s.kind !== "emulator" && s.kind !== "recomp") return "Steam";
+  // The platform that installed it: a game put in Steam (a shortcut Ludonimbus
+  // made for an Epic game, say) is still that platform's, not a Steam game.
+  const by = m.game?.installedBy;
+  if (by && by !== "steam") return (msg().addGame.store as Record<string, string>)[by] ?? by;
   if (s.kind === "pc" && m.game?.steam) return "Steam";
   if (s.kind === "recomp") return m.game?.platform ?? m.cloud?.platform ?? msg().source.kinds.recomp;
   return msg().source.kinds[s.kind];

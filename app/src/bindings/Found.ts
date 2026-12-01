@@ -77,6 +77,11 @@ matchKey: string,
  */
 emulator?: string, 
 /**
+ * An emulator itself, all its games' saves at once: no version of one
+ * game (「存档转换」 doesn't offer it).
+ */
+wholeEmulator: boolean, 
+/**
  * The icon of the program it runs on (an emulator's, its platform's),
  * filled in by the app.
  */

@@ -6,7 +6,7 @@
 use ludonimbus_core::config::{self, AppConfig, CloudConfig, GameEntry};
 use ludonimbus_core::sync::Ctx;
 use ludonimbus_core::transfer::{self, From, Keep, Probe, Request};
-use ludonimbus_core::{installs, keephere};
+use ludonimbus_core::{discover, installs, keephere};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
@@ -75,9 +75,10 @@ fn converts_into_a_game_outside_the_library_and_takes_it_back() {
     let outside = entry(&format!("{}steam:1", installs::OUTSIDE), &dst_dir);
     let ctx = Ctx::load().unwrap().with_game(outside.clone());
     let req = Request {
-        from: From { key: "source".into(), snapshot: None, install: None },
+        from: From { key: "source".into(), snapshot: None, install: None, found: None },
         target: outside.key.clone(),
         target_install: None,
+        target_found: None,
         base: None,
         picks: Vec::new(),
     };
@@ -99,4 +100,25 @@ fn converts_into_a_game_outside_the_library_and_takes_it_back() {
     assert_eq!(keephere::undo(&id).unwrap(), "Example Game");
     assert_eq!(fs::read(dst_dir.join("Slot1.sav")).unwrap(), b"what the Steam version had");
     assert!(keephere::list().iter().any(|k| k.id == id && k.undone));
+
+    // A game the scan found that the library doesn't have (an emulator's
+    // game, a Steam shortcut…): `prepare` makes its entry the way adding it
+    // would, in the scratch copy, and the real configuration stays as it was.
+    let found = discover::Found {
+        id: "folder:example".into(),
+        name: "Example Game".into(),
+        source: "folder".into(),
+        install: Some(dst_dir.to_string_lossy().into_owned()),
+        saves: vec!["{install}/**".into()],
+        ..Default::default()
+    };
+    let req = Request { target: String::new(), target_found: Some(found), ..req };
+    let (ctx, req) = transfer::prepare(Ctx::load().unwrap(), &req).unwrap();
+    assert_eq!(req.target, format!("{}folder:example", installs::OUTSIDE));
+    assert_eq!(config::load().unwrap().games.len(), 1, "nothing was added");
+    let report = transfer::run(&ctx, &req, &Idle);
+    assert!(report.failed.is_none(), "{:?}", report.failed);
+    assert!(report.kept.is_some(), "what it had is kept on this PC");
+    assert_eq!(fs::read(dst_dir.join("Slot1.sav")).unwrap(), b"progress from the other store");
+    assert_eq!(config::load().unwrap().games.len(), 1);
 }

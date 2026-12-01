@@ -19,6 +19,7 @@ Only versions whose saves carry over are listed:
 - **The same format**: the PC versions (Steam, Xbox, Epic, GOG) among themselves; one console's emulators and the console itself, such as Ryujinx, Eden and the Switch.
 - **A rule for converting them**: such as Stardew Valley's Switch and PC versions.
 - A game's Wii U and Switch versions don't share saves, so they aren't listed, even when linked as one game by hand.
+- Versions with the very same save files need no converting: for the Switch's uploaded saves and Ryujinx's or Eden's, click "Use here" on the game page's Saves tab.
 - Saves in the cloud that are a version's own on this PC (both Steam's, or both the same emulator's) come back with "Import" or "Restore from cloud" in the library, not here.
 
 A version's name says which saves it has: Steam, Xbox, Cemu, Switch…
@@ -36,10 +37,10 @@ By default "To" is the Steam version outside the library, and "From" the other v
 
 For a game the list doesn't have (say two installs that weren't recognized as one game), use "Pick two versions" at the top:
 
-- **From**: any version: in the library on this PC, installed here and not added, or in the cloud. The menu has a search.
+- **From**: any version: in the library on this PC, found here and not added, or in the cloud. "Not added" scans this PC the way "Add game" does: games the game platforms installed, games in emulators, Steam shortcuts, games Ludusavi's database knows. The menu has a search.
 - **To**: a version on this PC.
 
-When the two keep saves in different formats, a line below says so, and the conversion screen says which files can't go.
+When the two keep saves in different formats, a line below says so, and the conversion screen says which files can't go; when they keep the same files, it says they're simply replaced.
 
 ## Kept first, so it can be undone
 

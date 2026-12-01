@@ -14,7 +14,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use ts_rs::TS;
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default, TS)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Found {
     /// Unique within one scan, e.g. `steam:123:4000000000`.
@@ -82,6 +82,9 @@ pub struct Found {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub emulator: Option<String>,
+    /// An emulator itself, all its games' saves at once: no version of one
+    /// game (「存档转换」 doesn't offer it).
+    pub whole_emulator: bool,
     /// The icon of the program it runs on (an emulator's, its platform's),
     /// filled in by the app.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -701,6 +704,9 @@ pub fn mark_added(cfg: &AppConfig, list: &mut [Found]) {
     // Which emulator a game with saves of its own runs in (the scan lists them by emulator).
     for f in list.iter_mut().filter(|f| !f.saves.is_empty()) {
         f.emulator = f.adapter.as_deref().and_then(adapters::find).filter(|a| a.is_emulator()).map(|a| a.name.clone());
+    }
+    for f in list.iter_mut() {
+        f.whole_emulator = f.saves.is_empty() && f.adapter.as_deref().and_then(adapters::find).is_some_and(|a| a.is_emulator());
     }
     for f in list.iter_mut() {
         if f.added_key.is_some() {
