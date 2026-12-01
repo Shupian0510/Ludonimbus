@@ -94,6 +94,45 @@ pub fn handler_for(package: &str, containers: &[Container]) -> (&'static str, Op
     }
 }
 
+/// Where a file the game's other versions call `path` goes in a new save
+/// slot (experimental, [`crate::wgs::begin_with`]): the container and the
+/// file [`named`] reads it back from. Only for rules whose names turn back
+/// without a guess; where every container holds one file, only when they
+/// all call it the same (so the new one is named like them). `None`
+/// otherwise, and when there is no container to learn from.
+pub fn new_slot(package: &str, containers: &[Container], path: &str) -> Option<(String, String)> {
+    let (handler, rule) = handler_for(package, containers);
+    let suffix = rule.and_then(|r| r.suffix.clone()).unwrap_or_default();
+    // The one name every container gives its only file.
+    let single = || -> Option<String> {
+        let mut names = containers.iter().map(|c| (c.files.len() == 1).then(|| c.files[0].0.clone()));
+        let first = names.next()??;
+        names.all(|n| n.as_deref() == Some(first.as_str())).then_some(first)
+    };
+    let without_suffix = |p: &str| -> Option<String> {
+        let name = if suffix.is_empty() { Some(p) } else { p.strip_suffix(suffix.as_str()) };
+        name.filter(|n| !n.is_empty()).map(str::to_string)
+    };
+    match handler {
+        "1c1f" if !path.contains('/') => {
+            let mut name = without_suffix(path)?;
+            // Containers named without an extension (the generic rule matches
+            // by stem, `DA_MS7` for `DA_Main.sav`): the new one is too.
+            if suffix.is_empty() && !containers.iter().any(|c| c.name.contains('.')) {
+                if let Some((stem, _)) = name.rsplit_once('.').filter(|(s, _)| !s.is_empty()) {
+                    name = stem.to_string();
+                }
+            }
+            Some((name, single()?))
+        }
+        "1cnf" if !path.contains('/') => Some((containers.first()?.name.clone(), without_suffix(path)?)),
+        "1cnf-folder" => path.split_once('/').filter(|(c, f)| !c.is_empty() && !f.is_empty()).map(|(c, f)| (c.to_string(), f.to_string())),
+        "palworld" => Some((path.strip_suffix(".sav")?.replace('/', "-"), single()?)),
+        "railway-empire-2" if !path.contains('/') => Some((path.to_string(), "savegame".to_string())),
+        _ => None,
+    }
+}
+
 /// The containers' files under the names the game's other versions use.
 /// Unknown games get the generic rule (see [`handler_for`]).
 pub fn named(package: &str, containers: &[Container]) -> Vec<Named> {
@@ -290,6 +329,40 @@ mod tests {
 
     fn c(name: &str, files: &[(&str, &[u8])]) -> Container {
         Container { name: name.into(), files: files.iter().map(|(n, d)| (n.to_string(), d.to_vec())).collect() }
+    }
+
+    /// A file put in its new slot reads back under its own name.
+    fn round_trip(package: &str, mut containers: Vec<Container>, path: &str) -> bool {
+        let Some((cn, f)) = new_slot(package, &containers, path) else { return false };
+        match containers.iter_mut().find(|x| x.name == cn) {
+            Some(x) => x.files.push((f, b"new".to_vec())),
+            None => containers.push(c(&cn, &[(f.as_str(), b"new")])),
+        }
+        named(package, &containers).iter().any(|n| n.path == path && n.data == b"new" && n.origin.is_some())
+    }
+
+    #[test]
+    fn a_new_save_slot_is_named_so_it_reads_back() {
+        // The generic rule, one file per container: named like the others.
+        let unreal = || vec![c("Slot1", &[("Data", b"1")]), c("Slot2", &[("Data", b"2")])];
+        assert!(round_trip("Unknown.Game_x", unreal(), "Slot3"));
+        assert_eq!(new_slot("Unknown.Game_x", &unreal(), "Slot3"), Some(("Slot3".into(), "Data".into())));
+        // A Steam file with an extension, containers named without one: the stem.
+        assert_eq!(new_slot("Unknown.Game_x", &unreal(), "Slot3.sav"), Some(("Slot3".into(), "Data".into())));
+        // Containers that name their files differently: no guess.
+        assert_eq!(new_slot("Unknown.Game_x", &[c("A", &[("one", b"1")]), c("B", &[("two", b"2")])], "C"), None);
+        // Nothing to learn from.
+        assert_eq!(new_slot("Unknown.Game_x", &[], "Slot1"), None);
+        // A suffix in the game's rule (Sea of Stars: `.sos`).
+        let sos = "SabotageStudio.SeaofStars_p3aneehax6csy";
+        assert!(round_trip(sos, vec![c("slot0", &[("data", b"0")])], "slot1.sos"));
+        assert_eq!(new_slot(sos, &[c("slot0", &[("data", b"0")])], "slot1"), None, "the file has to carry the suffix");
+        // Palworld: folders become dashes.
+        let pal = "PocketpairInc.Palworld_ad4psfrxyesvt";
+        assert!(round_trip(pal, vec![c("0123-Level", &[("Data", b"l")])], "0123/Players/ABC.sav"));
+        // Generic rule with several files per container: the folder is the container.
+        assert!(round_trip("Unknown.Game_x", vec![c("Profile", &[("a.dat", b"a"), ("b.dat", b"b")])], "Profile/c.dat"));
+        assert!(round_trip("Unknown.Game_x", vec![c("Profile", &[("a.dat", b"a"), ("b.dat", b"b")])], "Other/c.dat"));
     }
 
     #[test]

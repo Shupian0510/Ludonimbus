@@ -29,6 +29,13 @@ left: Array<MigrationLeft>,
  */
 slots: Array<MigrationSlot>, 
 /**
+ * Into an Xbox version: the files it has no save slot for that a new
+ * slot can take, named the way the game's rule reads them back
+ * ([`xboxsaves::new_slot`]). They stay behind unless the user asks
+ * for new slots ([`Request::new_slots`]), experimental.
+ */
+newSlots: Array<string>, 
+/**
  * What stops it now; empty when it can go ahead.
  */
 blockers: Array<MigrationBlocker>, keep: MigrationKeep, 

@@ -47,6 +47,15 @@ When the two keep saves in different formats, a line below says so, and the conv
 - **Into a game in the library**: its current saves are kept in the cloud first, and "Undo" in the message afterwards puts them back.
 - **Into a game outside the library**: its current saves are kept on this PC (`conversions` in the data folder). Nothing goes to the cloud, and the game isn't added to the library. "Recent conversions" at the bottom of the page lists these, and "Undo" puts the saves back; progress made in that game since the conversion is replaced. The last 20 are kept, for up to 30 days.
 
+## Into the Xbox app version {#xbox}
+
+Writing into the Xbox app (Game Pass) version is experimental: only its existing save slots are replaced, written the way the Xbox app writes them, and the Xbox app uploads them the next time it's online.
+
+- Slots it doesn't have yet (the Steam version has one more save, say) are listed as "N files have no save slot in the Xbox version"; "Make new save slots" makes them, named by the game's rule (only for games whose rule gives the name back; for the others it says why).
+- The Xbox version's current saves are kept in the cloud first, every file is read back after writing, and a file that doesn't read back puts everything back as it was; it can be undone.
+- The game may not pick up a new slot: check that the Xbox version reads it.
+- Close the game and the Xbox app before writing.
+
 ## Opened from elsewhere
 
 These open the page too, with From and To already picked:

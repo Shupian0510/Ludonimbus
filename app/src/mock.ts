@@ -842,6 +842,7 @@ function mockMigration(req: MigrationRequest): TransferPlan {
     tooNew: false,
     cloudTarget: false,
     steamCloud: false,
+    newSlots: [],
   };
   const place = (from: string, size: number, slot: string | null, by: TransferItem["by"], cls: string | null, choices: string[]) => {
     const picked = picks.get(from);
@@ -867,6 +868,12 @@ function mockMigration(req: MigrationRequest): TransferPlan {
     place("DA_Main_RELEASE.sav", 107_886, two ? null : "DA_MS7 / Data", "class", main, two ? ["DA_MS7 / Data", "DA_MS8 / Data"] : []);
     place("DA_Screenshots.sav", 3_448_000, "DA_Screenshots / Data", "name", null, []);
     place("DA_Settings_RELEASE.sav", 2_651, "DA_Settings_PD_1 / Data", "class", "Densha_SaveSettings_C", []);
+    // A save the Xbox version has no slot for yet (a second profile): a new slot, only when asked (transfer.rs new_slots).
+    if (req.newSlots) plan.items.push({ from: "DA_Profile2.sav", to: "DA_Profile2", slot: null, size: 1_200, replaces: false, by: "new", class: null });
+    else {
+      plan.newSlots.push("DA_Profile2.sav");
+      plan.left.push({ file: "DA_Profile2.sav", why: "noSlot" });
+    }
     plan.left.push({ file: "steam_autocloud.vdf", why: "storeFile" });
     if (mockScene === "migrate-xbox" && xboxAppChecks < 3) plan.blockers.push({ kind: "xboxApp", process: "XboxPcApp.exe" });
   } else if (req.target === "denshattack") {

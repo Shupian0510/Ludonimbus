@@ -285,6 +285,15 @@
    - 从 Steam 启动游戏：是不是 Xbox 里的进度；Steam 有没有问保留哪一份（问的话选本机的），之后 Steam 云里是不是新的。
    - 「关联其他版本…」最下面有「本机装着、还没加入的」，列的是 Steam 和 Xbox 应用装的、还没加入的游戏，没有 Proton、运行库这类工具。
 
+## T9d：新建 Xbox 存档位（实验性）
+
+自动测试：\`wgs.rs\`（\`new_save_slots_are_made_like_the_xbox_app_before_its_first_upload\`）、\`xboxsaves.rs\`（\`a_new_save_slot_is_named_so_it_reads_back\`）、\`save_migration.rs\`。
+
+1. 选一个 Steam 版比 Xbox 版多一个存档的游戏（比如 Steam 版有两个存档位、Xbox 版只玩过一个）。在「存档转换」里从 Steam 版转到 Xbox 版：多出来的那个**应该**在「N 个文件在 Xbox 版里还没有存档位」一行，不点就不写。
+2. 点「建新的存档位」：它变成一行「新存档位」，名字和 Xbox 版其他存档位的样子一样。转换。
+3. 打开 Xbox 应用联网，再打开游戏：游戏**应该**能读到新存档位；Xbox 应用**应该**把它上传（另一台电脑的 Xbox 版能看到）。读不到的话撤销，记下游戏名报告。
+4. 撤销：Xbox 版的存档文件夹**应该**和转换前一样（新建的容器文件夹也没了）。
+
 ## T9b：存档迁移
 
 自动测试：`save_migration.rs`（虚幻引擎存档按类型对上、Xbox 应用开着时不写、撤销、要你选的存档位）。这一节用真的 Xbox 应用游戏，**每一步都算核实**。先把两边的存档文件夹各复制一份留底。

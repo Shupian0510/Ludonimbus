@@ -324,8 +324,12 @@ pub struct Replacement {
     written: Vec<PathBuf>,
     /// The ones the new index no longer points at.
     dropped: Vec<PathBuf>,
+    /// The container folders made for new containers.
+    made: Vec<PathBuf>,
     /// How many files were replaced.
     pub replaced: usize,
+    /// How many files were added (new save slots, [`begin_with`]).
+    pub added: usize,
 }
 
 /// Start replacing the contents of existing files in the wgs user folder
@@ -338,29 +342,45 @@ pub struct Replacement {
 /// When a step fails, what was written is removed again and the folder is
 /// as it was.
 pub fn begin(dir: &Path, changes: &[(String, String, Vec<u8>)]) -> Result<Replacement> {
+    begin_with(dir, changes, &[])
+}
+
+/// [`begin`], and add the files `adds` (`(container, file, data)`) that
+/// the containers don't have yet: into a container of that name when there
+/// is one (its next manifest lists them too), else into a new container,
+/// made the way the Xbox app makes one before its first upload (no etag,
+/// state "created", `container.1`). Experimental (the 1.0 backlog, item
+/// 4): only done when the user asks for new save slots.
+pub fn begin_with(dir: &Path, changes: &[(String, String, Vec<u8>)], adds: &[(String, String, Vec<u8>)]) -> Result<Replacement> {
     let index_path = dir.join(INDEX);
     let old_index = std::fs::read(&index_path).with_context(|| index_path.display().to_string())?;
-    let mut r = Replacement { dir: dir.to_path_buf(), old_index, written: Vec::new(), dropped: Vec::new(), replaced: 0 };
-    match stage(&mut r, changes) {
+    let mut r = Replacement { dir: dir.to_path_buf(), old_index, written: Vec::new(), dropped: Vec::new(), made: Vec::new(), replaced: 0, added: 0 };
+    match stage(&mut r, changes, adds) {
         Ok(()) => Ok(r),
         Err(e) => {
             for f in &r.written {
                 let _ = std::fs::remove_file(f);
+            }
+            for d in &r.made {
+                let _ = std::fs::remove_dir(d);
             }
             Err(e)
         }
     }
 }
 
-fn stage(r: &mut Replacement, changes: &[(String, String, Vec<u8>)]) -> Result<()> {
+fn stage(r: &mut Replacement, changes: &[(String, String, Vec<u8>)], adds: &[(String, String, Vec<u8>)]) -> Result<()> {
     let dir = r.dir.clone();
     let mut idx = parse_index(&r.old_index)?;
     let now = filetime_now();
-    let names: HashSet<&str> = changes.iter().map(|(c, _, _)| c.as_str()).collect();
+    let names: HashSet<&str> = changes.iter().chain(adds).map(|(c, _, _)| c.as_str()).collect();
+    // What the containers' manifests start with, for new ones.
+    let mut header = None;
     for e in idx.entries.iter_mut().filter(|e| e.state != STATE_DELETED && names.contains(e.name.as_str())) {
         let folder = dir.join(hex(&e.guid));
         let old_manifest = folder.join(format!("container.{}", e.number));
         let mut m = parse_manifest(&std::fs::read(&old_manifest).with_context(|| old_manifest.display().to_string())?)?;
+        header.get_or_insert(m.header);
         let next = e.number.checked_add(1).ok_or_else(|| anyhow!("container {} can't be numbered further", e.name))?;
         let mut touched = false;
         for f in m.files.iter_mut() {
@@ -376,6 +396,19 @@ fn stage(r: &mut Replacement, changes: &[(String, String, Vec<u8>)]) -> Result<(
             f.cloud = g;
             touched = true;
             r.replaced += 1;
+        }
+        // Files the container doesn't have yet.
+        for (_, name, data) in adds.iter().filter(|(c, _, _)| c == &e.name) {
+            if m.files.iter().any(|f| &f.name == name) {
+                continue;
+            }
+            let g = new_guid();
+            let blob = folder.join(hex(&g));
+            r.written.push(blob.clone());
+            write_new(&blob, data)?;
+            m.files.push(BlobRef { name: name.clone(), cloud: g, local: g });
+            touched = true;
+            r.added += 1;
         }
         if !touched {
             continue;
@@ -395,7 +428,51 @@ fn stage(r: &mut Replacement, changes: &[(String, String, Vec<u8>)]) -> Result<(
         e.filetime = now;
         e.state = if e.etag.is_empty() { STATE_CREATED } else { STATE_MODIFIED };
     }
-    if r.replaced == 0 {
+    // Containers that don't exist yet.
+    let live: HashSet<String> = idx.entries.iter().filter(|e| e.state != STATE_DELETED).map(|e| e.name.clone()).collect();
+    let mut fresh: Vec<&str> = Vec::new();
+    for (c, _, _) in adds {
+        if !live.contains(c) && !fresh.contains(&c.as_str()) {
+            fresh.push(c);
+        }
+    }
+    // A second name the way the other entries have one (the same, or none).
+    let same_name2 = idx.entries.iter().any(|e| !e.name2.is_empty());
+    for name in fresh {
+        let guid = new_guid();
+        let folder = dir.join(hex(&guid));
+        std::fs::create_dir(&folder).with_context(|| folder.display().to_string())?;
+        r.made.push(folder.clone());
+        let mut refs: Vec<BlobRef> = Vec::new();
+        let mut size = 0i64;
+        for (_, f, data) in adds.iter().filter(|(c, _, _)| c == name) {
+            if refs.iter().any(|b| &b.name == f) {
+                continue;
+            }
+            let g = new_guid();
+            let blob = folder.join(hex(&g));
+            r.written.push(blob.clone());
+            write_new(&blob, data)?;
+            size += data.len() as i64;
+            refs.push(BlobRef { name: f.clone(), cloud: g, local: g });
+            r.added += 1;
+        }
+        let manifest = folder.join("container.1");
+        r.written.push(manifest.clone());
+        write_new(&manifest, &write_manifest(&Manifest { header: header.unwrap_or(4), files: refs })?)?;
+        idx.entries.push(Entry {
+            name: name.to_string(),
+            name2: if same_name2 { name.to_string() } else { String::new() },
+            etag: String::new(),
+            number: 1,
+            state: STATE_CREATED,
+            guid,
+            filetime: now,
+            reserved: 0,
+            size,
+        });
+    }
+    if r.replaced == 0 && r.added == 0 {
         return Ok(());
     }
     idx.filetime = now.max(idx.filetime + 1);
@@ -407,7 +484,7 @@ impl Replacement {
     /// Make it final: what was replaced is deleted, except data files a
     /// manifest still in use points at.
     pub fn keep(self) {
-        if self.replaced == 0 {
+        if self.replaced == 0 && self.added == 0 {
             return;
         }
         let dropping: HashSet<&Path> = self.dropped.iter().map(|p| p.as_path()).collect();
@@ -441,12 +518,15 @@ impl Replacement {
     /// without the files written. When the index can't be written, the new
     /// content stays complete and readable, and the error says so.
     pub fn undo(self) -> Result<()> {
-        if self.replaced == 0 {
+        if self.replaced == 0 && self.added == 0 {
             return Ok(());
         }
         write_new(&self.dir.join(INDEX), &self.old_index)?;
         for f in &self.written {
             let _ = std::fs::remove_file(f);
+        }
+        for d in &self.made {
+            let _ = std::fs::remove_dir(d);
         }
         Ok(())
     }
@@ -458,9 +538,17 @@ impl Replacement {
 /// read back as given puts the folder back as it was. Returns the number of
 /// files replaced.
 pub fn replace(dir: &Path, changes: &[(String, String, Vec<u8>)]) -> Result<usize> {
-    let r = begin(dir, changes)?;
+    write(dir, changes, &[]).map(|(n, _)| n)
+}
+
+/// [`replace`], and add the files `adds` the containers don't have yet
+/// ([`begin_with`], experimental). Every file is read back, replaced or
+/// added; one that isn't there as given puts the folder back as it was.
+/// Returns how many files were replaced and how many added.
+pub fn write(dir: &Path, changes: &[(String, String, Vec<u8>)], adds: &[(String, String, Vec<u8>)]) -> Result<(usize, usize)> {
+    let r = begin_with(dir, changes, adds)?;
     let check = (|| -> Result<()> {
-        if r.replaced == 0 {
+        if r.replaced == 0 && r.added == 0 {
             return Ok(());
         }
         let (_, list) = read_dir(dir)?;
@@ -470,11 +558,17 @@ pub fn replace(dir: &Path, changes: &[(String, String, Vec<u8>)]) -> Result<usiz
                 bail!("{c} / {f} read back differently after it was written");
             }
         }
+        for (c, f, data) in adds {
+            let back = list.iter().find(|x| &x.name == c).and_then(|x| x.files.iter().find(|(n, _)| n == f));
+            if back.is_none_or(|(_, d)| d != data) {
+                bail!("{c} / {f} didn't read back as written");
+            }
+        }
         Ok(())
     })();
     match check {
         Ok(()) => {
-            let n = r.replaced;
+            let n = (r.replaced, r.added);
             r.keep();
             Ok(n)
         }
@@ -612,6 +706,35 @@ pub mod tests {
         assert_eq!(r.replaced, 0);
         r.undo().unwrap();
         assert_eq!(tree(&dir), after);
+    }
+
+    #[test]
+    fn new_save_slots_are_made_like_the_xbox_app_before_its_first_upload() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("0009_00AB");
+        make(&dir, "Some.Game_x", &[("Slot1", &[("Data", b"one")])]);
+        let before = tree(&dir);
+        // A new container, a new file in an existing one, and a replacement, together.
+        let r = begin_with(
+            &dir,
+            &[("Slot1".into(), "Data".into(), b"ONE".to_vec())],
+            &[("Slot2".into(), "Data".into(), b"two".to_vec()), ("Slot1".into(), "Extra".into(), b"more".to_vec())],
+        )
+        .unwrap();
+        assert_eq!((r.replaced, r.added), (1, 2));
+        let (idx, list) = read_dir(&dir).unwrap();
+        let slot2 = idx.entries.iter().find(|e| e.name == "Slot2").expect("made");
+        assert_eq!((slot2.state, slot2.number, slot2.etag.as_str(), slot2.size), (STATE_CREATED, 1, "", 3));
+        assert_eq!(idx.flags & FLAG_UPLOADED, 0, "Xbox's sync sees a local change");
+        assert_eq!(list.iter().find(|c| c.name == "Slot2").unwrap().files, vec![("Data".to_string(), b"two".to_vec())]);
+        let slot1 = &list.iter().find(|c| c.name == "Slot1").unwrap().files;
+        assert!(slot1.contains(&("Data".to_string(), b"ONE".to_vec())) && slot1.contains(&("Extra".to_string(), b"more".to_vec())));
+        // Undone: byte for byte, the new container's folder gone too.
+        r.undo().unwrap();
+        assert_eq!(tree(&dir), before);
+        // Written and read back.
+        assert_eq!(write(&dir, &[], &[("Slot2".into(), "Data".into(), b"two".to_vec())]).unwrap(), (0, 1));
+        assert_eq!(read_dir(&dir).unwrap().1.len(), 2);
     }
 
     #[test]
