@@ -106,11 +106,12 @@ fn a_switch_through_its_inbox_and_outbox() {
     let versions = ctx.cloud().unwrap().list_snapshots(&line).unwrap();
     assert_eq!(versions.iter().map(|v| v.id.clone()).collect::<Vec<_>>(), vec![id.clone()]);
 
-    // Its outbox names the newest version, as a zip it writes from.
+    // Its outbox names the newest version, as a zip it writes from, and
+    // which device made it (versions of a Switch: `nx-<its id>`).
     let outbox: consoles::Outbox = serde_json::from_slice(&std::fs::read(cloud.join(consoles::outbox_index("sw-direct"))).unwrap()).unwrap();
     assert_eq!(outbox.entries.len(), 1);
     let e = &outbox.entries[0];
-    assert_eq!((e.title.as_str(), e.user.as_str(), e.id.as_str()), (title, uid, id.as_str()));
+    assert_eq!((e.title.as_str(), e.user.as_str(), e.id.as_str(), e.device_id.as_str()), (title, uid, id.as_str(), "nx-sw-direct"));
     let zip = std::fs::read(cloud.join(&e.zip)).unwrap();
     assert_eq!(e.size, zip.len() as u64);
     assert_eq!(read_zip(&zip, "nxsave-0100770008dd8000/system"), "hunter rank 99");
@@ -119,18 +120,64 @@ fn a_switch_through_its_inbox_and_outbox() {
     let r = consoles::run(&cfg).unwrap();
     assert_eq!((r.taken, r.refused, r.exported), (0, 0, 0));
 
-    // Taken days ago: gone from the inbox.
+    // Backups naming earlier ones of the inbox, as the Switch has to before
+    // it knows their versions: on top of the first one, and one taken from
+    // the refused one (whose `from` is left out). A game it never reported
+    // over the network gets into its outbox all the same.
+    let other = "0100F43008C44000";
+    std::fs::write(
+        inbox.join("01JDIRECT0000000000000000C.zip"),
+        inbox_zip(
+            &[("nxsave-0100770008dd8000/system", b"hunter rank 100")],
+            Some(json!({ "title": title, "query": format!("fork=1&user={uid}&parent=inbox%3A01JDIRECT0000000000000000A&name=MHGU") })),
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        inbox.join("01JDIRECT0000000000000000D.zip"),
+        inbox_zip(
+            &[("nxsave-0100f43008c44000/main", b"za")],
+            Some(json!({ "title": other, "query": format!("force=1&user={uid}&from=inbox%3A01JDIRECT0000000000000000B&fromLine=x&how=restore&name=ZA") })),
+        ),
+    )
+    .unwrap();
+    // Back on the network, the Switch asks for its inbox to be taken in now.
+    let (s, b) = call("POST", "/nx/v1/inbox", "", Some(&auth), b"");
+    assert_eq!(s, 200, "{}", String::from_utf8_lossy(&b));
+    let files = &json_of(&b)["files"];
+    let c_id = files["01JDIRECT0000000000000000C.zip"]["id"].as_str().unwrap().to_string();
+    assert_eq!(files["01JDIRECT0000000000000000D.zip"]["ok"], true, "{files}");
+    let _ = nxlan::upload_waiting().unwrap();
+    let versions = ctx.cloud().unwrap().list_snapshots(&line).unwrap();
+    let c = versions.iter().find(|v| v.id == c_id).unwrap();
+    assert_eq!(c.parent.as_deref(), Some(id.as_str()), "the inbox name became the version it was taken in as");
+    assert!(nxlan::devices()[0].titles.contains(&other.to_string()));
+    consoles::run(&cfg).unwrap();
+    let outbox: consoles::Outbox = serde_json::from_slice(&std::fs::read(cloud.join(consoles::outbox_index("sw-direct"))).unwrap()).unwrap();
+    assert!(outbox.entries.iter().any(|e| e.title == other), "{outbox:?}");
+    assert!(outbox.entries.iter().any(|e| e.title == title && e.id == c_id));
+
+    // Taken days ago: gone from the inbox, still listed for a Switch that
+    // comes back late; a month later not even that.
     let path = cloud.join(consoles::seen_path("sw-direct"));
-    let mut seen: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    for f in seen["files"].as_object_mut().unwrap().values_mut() {
-        f["at"] = json!((Utc::now() - Duration::days(4)).to_rfc3339());
-    }
-    std::fs::write(&path, serde_json::to_vec(&seen).unwrap()).unwrap();
+    let age = |days: i64| {
+        let mut seen: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        for f in seen["files"].as_object_mut().unwrap().values_mut() {
+            f["at"] = json!((Utc::now() - Duration::days(days)).to_rfc3339());
+        }
+        std::fs::write(&path, serde_json::to_vec(&seen).unwrap()).unwrap();
+    };
+    age(4);
     consoles::run(&cfg).unwrap();
     assert_eq!(std::fs::read_dir(&inbox).unwrap().count(), 0);
     let seen: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(seen["files"].as_object().unwrap().len(), 4);
+    age(31);
+    consoles::run(&cfg).unwrap();
+    let seen: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     assert!(seen["files"].as_object().unwrap().is_empty());
     assert!(consoles::last_run("sw-direct").is_some());
+    assert_eq!(consoles::device_dir("nx-0123abcd"), "consoles/nx-0123abcd", "a Switch's own id isn't prefixed twice");
 
     // Turned off: no settings any more.
     nxlan::set_direct("sw-direct", false).unwrap();

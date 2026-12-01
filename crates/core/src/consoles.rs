@@ -17,6 +17,15 @@
 //! lines, their history and conflicts stay with the PC; the Switch only
 //! reads what the PC exported for it. Every file has one writer: the inbox
 //! the Switch, the rest this PC.
+//!
+//! The Switch can't know the version a backup in its inbox becomes until
+//! this PC took it in, so it names it `inbox:<ULID>` meanwhile, also as the
+//! `parent` or `from` of a later backup. Backups are taken in oldest first,
+//! and such a name is replaced by the version that backup became (left out
+//! when it was refused). What became of each stays in `seen.json` for a
+//! month, for a Switch that comes back late; the inbox files themselves go
+//! after a few days. Back on the network, a Switch asks this PC to take its
+//! inbox in at once (`POST /nx/v1/inbox`, [`take_now`]).
 
 use crate::cloud::store::{join, Store};
 use crate::config::AppConfig;
@@ -31,6 +40,9 @@ pub const DIR: &str = "consoles";
 /// Backups this PC took in are deleted from the inbox after this long: the
 /// Switch has seen in `seen.json` what became of them.
 const KEEP_TAKEN_DAYS: i64 = 3;
+/// What became of a backup stays in `seen.json` this long, for a Switch
+/// that was away meanwhile and still names it `inbox:<ULID>`.
+const KEEP_SEEN_DAYS: i64 = 30;
 /// Exported zips no outbox names any more are deleted after this long (a
 /// Switch may be downloading one).
 const KEEP_OLD_EXPORTS_HOURS: i64 = 24;
@@ -38,8 +50,9 @@ const KEEP_OLD_EXPORTS_HOURS: i64 = 24;
 /// when no Switch backed up through this PC in between.
 const EXPORT_EVERY_HOURS: i64 = 6;
 
+/// `consoles/nx-<id>`; a Switch's own ids start with `nx-` already.
 pub fn device_dir(id: &str) -> String {
-    join(&[DIR, &format!("nx-{id}")])
+    join(&[DIR, &format!("nx-{}", id.strip_prefix("nx-").unwrap_or(id))])
 }
 pub fn inbox_dir(id: &str) -> String {
     join(&[&device_dir(id), "inbox"])
@@ -98,8 +111,11 @@ pub struct Exported {
     /// The version.
     pub id: String,
     pub created_at: DateTime<Utc>,
-    /// The device that made it.
+    /// The device that made it: its name, and its id (a Switch's starts
+    /// with `nx-`; the Switch tells its own versions by it).
     pub device: String,
+    #[serde(default)]
+    pub device_id: String,
     pub size: u64,
     /// Where its zip is, from the top of Ludonimbus's folder.
     pub zip: String,
@@ -150,18 +166,20 @@ pub fn last_run(id: &str) -> Option<(DateTime<Utc>, Report)> {
 /// export what each needs (when something changed, or every few hours).
 /// Nothing to do without such a Switch.
 pub fn run(cfg: &AppConfig) -> Result<Report> {
-    let devices: Vec<Paired> = nxlan::devices().into_iter().filter(|d| d.direct).collect();
+    let direct = || -> Vec<Paired> { nxlan::devices().into_iter().filter(|d| d.direct).collect() };
+    let devices = direct();
     let mut total = Report::default();
     if devices.is_empty() {
         return Ok(total);
     }
     let cloud = nxlan::cloud_of(cfg)?;
     let store = cloud.files();
+    let _lock = lock()?;
     let mut state = load_state();
     let now = Utc::now();
     let mut each: BTreeMap<String, Report> = BTreeMap::new();
     for d in &devices {
-        let (taken, refused) = take_inbox(store, d)?;
+        let (taken, refused, _) = take_inbox(store, d)?;
         if taken > 0 {
             mark_changed();
         }
@@ -173,7 +191,9 @@ pub fn run(cfg: &AppConfig) -> Result<Report> {
     if CHANGED.swap(false, Ordering::SeqCst) || due {
         let present: HashSet<String> = store.list(&exports_dir())?.into_iter().filter(|e| !e.is_dir).map(|e| e.name).collect();
         let mut named = HashSet::new();
-        for d in &devices {
+        // Read again: games backed up through an inbox were added to its
+        // Switch's titles.
+        for d in &direct() {
             let (made, zips) = export(cfg, store, d, &present)?;
             total.exported += made;
             named.extend(zips);
@@ -191,6 +211,29 @@ pub fn run(cfg: &AppConfig) -> Result<Report> {
         let _ = crate::util::atomic_write(&state_file(), &bytes);
     }
     Ok(total)
+}
+
+/// Take in one Switch's inbox now: back on the network, it has backups
+/// there it hasn't seen taken in. Says what became of each, as its
+/// `seen.json` does. Its outbox is worked out again on the next run.
+pub fn take_now(cfg: &AppConfig, d: &Paired) -> Result<Seen> {
+    let cloud = nxlan::cloud_of(cfg)?;
+    let _lock = lock()?;
+    let (taken, _, seen) = take_inbox(cloud.files(), d)?;
+    if taken > 0 {
+        mark_changed();
+    }
+    Ok(seen)
+}
+
+/// Only one process goes through the inboxes at a time: the app's runs and
+/// a Switch asking the network server (maybe the background service) would
+/// otherwise take the same backup in twice.
+fn lock() -> Result<crate::lockfile::FileLock> {
+    let path = crate::paths::data_dir().join("nx").join("inbox.lock");
+    let start = std::time::Instant::now();
+    crate::lockfile::FileLock::hold(&path, &mut || start.elapsed() < std::time::Duration::from_secs(120))?
+        .ok_or_else(|| anyhow::anyhow!("another run is taking the Switch inboxes in"))
 }
 
 fn read_json<T: DeserializeOwned>(store: &dyn Store, path: &str) -> Result<Option<T>> {
@@ -220,10 +263,60 @@ pub fn request_of(zip: &[u8]) -> Result<(String, String)> {
     Ok((r.title.to_uppercase(), r.query))
 }
 
+/// What a reference to another backup of the inbox (`inbox:<ULID>`) stands
+/// for when one is taken in.
+#[derive(Debug, PartialEq)]
+enum Ref {
+    /// The version that backup became.
+    Version(String),
+    /// It was refused, or is long gone: the reference is left out.
+    Dropped,
+    /// It is still waiting in the inbox: the one naming it waits too.
+    Waiting,
+}
+
+/// What `value` stands for, when it names a backup of the inbox. `earlier`:
+/// the backups before this one still waiting (a name only counts as
+/// waiting for one of those, so nothing waits on itself or in a circle).
+fn reference(value: &str, seen: &Seen, earlier: &[&str]) -> Option<Ref> {
+    let file = format!("{}.zip", value.strip_prefix("inbox:")?);
+    Some(match seen.files.get(&file) {
+        Some(f) if f.ok => f.id.clone().map_or(Ref::Dropped, Ref::Version),
+        Some(_) => Ref::Dropped,
+        None if earlier.contains(&file.as_str()) => Ref::Waiting,
+        None => Ref::Dropped,
+    })
+}
+
+/// A backup's query with its `parent` and `from` naming backups of the
+/// inbox replaced by their versions; a dropped `from` takes `fromLine` and
+/// `how` along. `None` while a backup it names is still waiting.
+fn resolve_query(query: &str, seen: &Seen, earlier: &[&str]) -> Option<String> {
+    let decode = |v: &str| percent_encoding::percent_decode_str(v).decode_utf8_lossy().into_owned();
+    let mut kept: Vec<(String, String)> = Vec::new();
+    let mut dropped_from = false;
+    for pair in query.split('&').filter(|p| !p.is_empty()) {
+        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+        let named = if k == "parent" || k == "from" { reference(&decode(v), seen, earlier) } else { None };
+        match named {
+            None => kept.push((k.to_string(), v.to_string())),
+            Some(Ref::Version(id)) => kept.push((k.to_string(), id)),
+            Some(Ref::Waiting) => return None,
+            Some(Ref::Dropped) => dropped_from |= k == "from",
+        }
+    }
+    if dropped_from {
+        kept.retain(|(k, _)| k != "fromLine" && k != "how");
+    }
+    Some(kept.into_iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("&"))
+}
+
 /// Take in the backups of a Switch's inbox this PC hasn't seen yet; delete
 /// those taken a while ago. One that can't be taken now (the cloud is
-/// away) is tried again next time; one refused is said in `seen.json`.
-fn take_inbox(store: &dyn Store, d: &Paired) -> Result<(usize, usize)> {
+/// away) is tried again next time, and so is one naming it; one refused is
+/// said in `seen.json`. Returns how many were taken in and refused, and
+/// what `seen.json` says now.
+fn take_inbox(store: &dyn Store, d: &Paired) -> Result<(usize, usize, Seen)> {
     let dir = inbox_dir(&d.id);
     let entries = store.list(&dir)?;
     let mut seen: Seen = read_json(store, &seen_path(&d.id))?.unwrap_or_default();
@@ -232,14 +325,20 @@ fn take_inbox(store: &dyn Store, d: &Paired) -> Result<(usize, usize)> {
     let mut names: Vec<&str> = entries.iter().filter(|e| !e.is_dir && e.name.ends_with(".zip")).map(|e| e.name.as_str()).collect();
     // ULIDs: oldest first, so a version built on an earlier one comes after it.
     names.sort_unstable();
+    let mut titles = Vec::new();
     for name in &names {
         if seen.files.contains_key(*name) {
             continue;
         }
+        let earlier: Vec<&str> = names.iter().copied().filter(|n| n < name && !seen.files.contains_key(*n)).collect();
         let Some(body) = store.read(&join(&[&dir, name]))? else { continue };
         let (status, answer) = match request_of(&body) {
             Ok((title, query)) => {
+                let Some(query) = resolve_query(&query, &seen, &earlier) else { continue };
                 let r = nxlan::ingest(d, &title, &query, &body);
+                if r.status == 200 {
+                    titles.push(title);
+                }
                 (r.status, String::from_utf8_lossy(&r.body).into_owned())
             }
             Err(e) => (400, format!("{{\"error\":{}}}", serde_json::json!(format!("{e:#}")))),
@@ -259,19 +358,23 @@ fn take_inbox(store: &dyn Store, d: &Paired) -> Result<(usize, usize)> {
         }
         changed = true;
     }
-    // Taken a few days ago: gone from the inbox, and from the list once gone.
-    let old: Vec<String> = seen.files.iter().filter(|(_, f)| now - f.at > Duration::days(KEEP_TAKEN_DAYS)).map(|(n, _)| n.clone()).collect();
-    for name in old {
-        if names.contains(&name.as_str()) {
-            store.remove(&join(&[&dir, &name]))?;
+    // Taken a few days ago: gone from the inbox. What became of it stays
+    // listed a month.
+    for (name, f) in &seen.files {
+        if now - f.at > Duration::days(KEEP_TAKEN_DAYS) && names.contains(&name.as_str()) {
+            store.remove(&join(&[&dir, name]))?;
         }
-        seen.files.remove(&name);
-        changed = true;
     }
+    let before = seen.files.len();
+    seen.files.retain(|_, f| now - f.at <= Duration::days(KEEP_SEEN_DAYS));
+    changed |= seen.files.len() != before;
     if changed {
         write_json(store, &seen_path(&d.id), &seen)?;
     }
-    Ok((taken, refused))
+    if !titles.is_empty() {
+        nxlan::add_titles(&d.id, &titles)?;
+    }
+    Ok((taken, refused, seen))
 }
 
 /// Export the newest version of each of a Switch's games, per user it
@@ -304,6 +407,7 @@ fn export(cfg: &AppConfig, store: &dyn Store, d: &Paired, present: &HashSet<Stri
                 id: head.id.clone(),
                 created_at: head.created_at,
                 device: head.device_name.clone(),
+                device_id: head.device_id.clone(),
                 size,
                 zip,
             });
@@ -324,4 +428,30 @@ fn clean_exports(store: &dyn Store, named: &HashSet<String>, now: DateTime<Utc>)
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn seen(entries: &[(&str, bool, Option<&str>)]) -> Seen {
+        let files = entries.iter().map(|(n, ok, id)| (n.to_string(), SeenFile { at: Utc::now(), ok: *ok, id: id.map(str::to_string), error: None })).collect();
+        Seen { files }
+    }
+
+    #[test]
+    fn inbox_names_become_versions_or_wait_or_go() {
+        let s = seen(&[("01A.zip", true, Some("01VERSIONA")), ("01B.zip", false, None)]);
+        // Taken in: its version.
+        assert_eq!(resolve_query("fork=1&parent=inbox%3A01A&user=u", &s, &[]).as_deref(), Some("fork=1&parent=01VERSIONA&user=u"));
+        // Refused: left out, `from` with what goes with it.
+        assert_eq!(resolve_query("force=1&from=inbox:01B&fromLine=l&how=restore&user=u", &s, &[]).as_deref(), Some("force=1&user=u"));
+        assert_eq!(resolve_query("fork=1&parent=inbox:01B", &s, &[]).as_deref(), Some("fork=1"));
+        // Still waiting before it: this one waits too.
+        assert_eq!(resolve_query("fork=1&parent=inbox:01C", &s, &["01C.zip"]), None);
+        // Gone, or not an earlier one: left out rather than waited for.
+        assert_eq!(resolve_query("fork=1&parent=inbox:01Z", &s, &[]).as_deref(), Some("fork=1"));
+        // Versions and anything else stay as they are.
+        assert_eq!(resolve_query("fork=1&parent=01REAL&name=A%20B", &s, &[]).as_deref(), Some("fork=1&parent=01REAL&name=A%20B"));
+    }
 }
