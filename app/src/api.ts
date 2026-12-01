@@ -402,6 +402,8 @@ export const api = {
   openlistInstall: (zip: string | null) => invoke<void>("openlist_install", { zip }),
   openlistPickZip: () => invoke<string | null>("openlist_pick_zip"),
   cloudConnectQuark: () => invoke<string>("cloud_connect_quark"),
+  /** Baidu Netdisk through OpenList, signed in on OpenList's token page. */
+  cloudConnectBaiduOpenList: () => invoke<string>("cloud_connect_baidu_openlist"),
   scanQuick: () => invoke<Found[]>("scan_quick"),
   scanLudusavi: () => invoke<Found[]>("scan_ludusavi"),
   scanFolder: (path: string) => invoke<Found[]>("scan_folder", { path }),

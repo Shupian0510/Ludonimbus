@@ -5,6 +5,7 @@ mod agent;
 mod art;
 mod autoart;
 mod autostart;
+mod baidu_login;
 #[cfg(test)]
 mod bindings;
 mod busy;
@@ -200,8 +201,9 @@ fn main() {
             });
             std::thread::spawn(|| {
                 let Ok(cfg) = config::load() else { return };
-                // Start OpenList early when the cloud is Quark, so the first sync doesn't wait for it.
-                if matches!(cfg.cloud, config::CloudConfig::Quark { .. }) {
+                // Start OpenList early when the cloud goes through it (Quark,
+                // Baidu), so the first sync doesn't wait for it.
+                if matches!(cfg.cloud, config::CloudConfig::Quark { .. } | config::CloudConfig::BaiduOpenList { .. }) {
                     let _ = ludonimbus_core::openlist::ensure_running();
                 }
                 // A cloud that 0.6 wrote is brought to the current layout
@@ -324,6 +326,7 @@ fn main() {
             commands::cloud::openlist_install,
             commands::cloud::openlist_pick_zip,
             commands::cloud::cloud_connect_quark,
+            commands::cloud::cloud_connect_baidu_openlist,
             commands::cloud::cloud_cancel_login,
             commands::cloud::cloud_dismiss_previous,
             commands::cloud::cloud_connect_google,

@@ -142,7 +142,7 @@ pub fn every(cloud: &CloudConfig) -> Duration {
     let minutes = match cloud {
         CloudConfig::None => 10,
         CloudConfig::LocalFolder { .. } => 1,
-        CloudConfig::BaiduPan { .. } | CloudConfig::Quark { .. } => 10,
+        CloudConfig::BaiduPan { .. } | CloudConfig::Quark { .. } | CloudConfig::BaiduOpenList { .. } => 10,
         // Jianguoyun (Nutstore) limits WebDAV requests per account.
         CloudConfig::WebDav { url, .. } if url.contains("jianguoyun") || url.contains("nutstore") => 5,
         CloudConfig::GoogleDrive { .. } | CloudConfig::WebDav { .. } | CloudConfig::S3 { .. } => 3,

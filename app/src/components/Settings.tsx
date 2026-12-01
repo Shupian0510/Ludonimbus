@@ -38,6 +38,7 @@ function currentLabel(s: Settings): string {
     case "baiduPan":
       return c.account ?? "";
     case "quark":
+    case "baiduOpenList":
       return c.folder;
     default:
       return "";

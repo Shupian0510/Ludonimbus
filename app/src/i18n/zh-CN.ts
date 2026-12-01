@@ -90,6 +90,7 @@ export const cloudNames = {
   s3: "S3 兼容存储",
   baiduPan: "百度网盘",
   quark: "夸克网盘",
+  baiduOpenList: "百度网盘",
 };
 
 export const app = {
@@ -1296,6 +1297,13 @@ export const cloud = {
     waiting: "在打开的窗口里用夸克 App 扫码登录…",
     downloadConnect: "下载并连接",
     pickZip: "用已经下载的安装包…",
+  },
+  baiduOpenList: {
+    intro:
+      "用百度账号登录。百度只给审核过的应用开放接口，Ludonimbus 通过开源工具 OpenList 连接：登录用的是 OpenList 令牌服务（api.oplist.org）的百度应用，之后百度的登录令牌也经它的服务器续期。存档放在网盘的「Ludonimbus」文件夹里。",
+    waiting: "在打开的窗口里登录百度账号并同意授权…",
+    ownApp: "用自己的百度应用…",
+    ownAppBadge: "自己的应用",
   },
   migrate: {
     nothing: "原来的云盘里没有存档，不需要复制",

@@ -441,8 +441,8 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
                         ? overview.cloud.label ?? "Google Drive"
                         : overview.cloud.kind === "baiduPan"
                           ? overview.cloud.label ?? t.cloudNames.baiduPan
-                          : overview.cloud.kind === "quark"
-                            ? t.cloudNames.quark
+                          : overview.cloud.kind === "quark" || overview.cloud.kind === "baiduOpenList"
+                            ? t.cloudNames[overview.cloud.kind]
                             : overview.cloud.kind === "webDav"
                               ? "WebDAV"
                               : overview.cloud.kind === "s3"

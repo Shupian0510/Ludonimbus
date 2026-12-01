@@ -35,6 +35,7 @@ Ludonimbus 现在是你的个人云端游戏数据中心：存档、游戏时间
 - 新增：联网自动同步。在游戏页版本条的「本机」菜单里打开，这条存档线上的所有设备一起开关：别的设备玩过以后，新进度在后台自动取回，不经 Steam 启动的游戏也一样。只在游戏（和模拟器）关掉两分钟以后、这里的存档没改过时才写入，写入前留一份，游戏页和提示里都能撤销；两边都改过时什么都不写，提示你选。Steam 云在管的游戏、Xbox 应用的存档、这台设备上手动同步的游戏不能开，菜单里写着原因。游戏库卡片上一个小图标标出开着的游戏。
 - 修复：应用在托盘里时，「云端有更新」的系统通知现在会弹出来。以前只有窗口开着时才检查，几乎弹不出来；现在每台设备上传后会马上更新自己在云端的记录，其他设备在后台每隔几分钟（按云盘：本地文件夹 1 分钟，慢的网盘 10 分钟）看一次设备记录列表就知道哪个游戏有新进度，没动静时每轮只要一次请求。
 - 新增：坚果云单独一张卡，三步连上：点「打开」到坚果云的「安全选项」，在「第三方应用管理」里给 Ludonimbus 生成应用密码，填上账号和密码。用了登录密码时直接说要换成应用密码。坚果云限制请求次数，后台查新进度每 5 分钟最多一次。
+- 新增：百度网盘用百度账号登录就能连接（实验性）：和夸克网盘一样经开源工具 OpenList，用 OpenList 令牌服务的百度应用，不用自己申请应用；自己的百度应用改到「⋯ → 用自己的百度应用…」。OpenList 也有了 Linux（x64 / ARM64）版，Linux 和 Steam Deck 上也能连夸克和百度。
 
 「存档」页签
 
@@ -151,6 +152,7 @@ Saves and sync
 - New: online auto-sync. Turn it on in the "This PC" menu of a game's version bar; it's on or off for every device on that save line at once. When another device played, its new progress comes here in the background, for games that don't start through Steam too. It writes only once the game (and its emulator) has been closed for two minutes and the saves here haven't changed; what was here is kept and can be undone on the game's page and from the toast. When both sides changed, nothing is written and you're asked to choose. It can't be on for games Steam Cloud keeps, the Xbox app's saves, or games synced by hand on this device, and the menu says why. A small icon on the game library's cards marks the games that have it on.
 - Fixed: the "newer saves in the cloud" system notification now shows while the app sits in the tray. Before, the checks only ran with the window open, so it hardly ever came. Now each device updates its record in the cloud right after an upload, and the others look at the list of device records every few minutes in the background (by cloud: 1 minute for a local folder, 10 for the slow netdisks) to learn which games have news; while nothing changes, a round costs one request.
 - New: Jianguoyun (Nutstore) has a card of its own and connects in three steps: "Open" its Security Options, generate an app password for Ludonimbus under Third-party App Management, and enter the account and password. Entering the login password instead says to use an app password. Jianguoyun limits requests, so the background looks for new progress at most once every 5 minutes.
+- New: Baidu Netdisk connects with a Baidu account sign-in (experimental): through the open-source OpenList, as Quark does, with the Baidu app of OpenList's token service, so no app of your own is needed; your own Baidu app moved to "⋯ → Use your own Baidu app…". OpenList now comes for Linux (x64 / ARM64) too, so Quark and Baidu work on Linux and the Steam Deck.
 
 The Saves tab
 

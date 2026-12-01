@@ -252,6 +252,14 @@ pub enum CloudConfig {
         #[serde(default = "default_drive_folder")]
         folder: String,
     },
+    /// Baidu Netdisk through the same OpenList server, signed in on
+    /// OpenList's token page (its own Baidu app, so no app of one's own is
+    /// needed); the tokens live in OpenList's data folder and are renewed
+    /// through OpenList's token service.
+    BaiduOpenList {
+        #[serde(default = "default_drive_folder")]
+        folder: String,
+    },
 }
 
 /// Which kind of cloud a [`CloudConfig`] is: the `kind` it has in JSON
@@ -266,6 +274,7 @@ pub enum CloudKind {
     S3,
     BaiduPan,
     Quark,
+    BaiduOpenList,
 }
 
 impl CloudConfig {
@@ -278,6 +287,7 @@ impl CloudConfig {
             CloudConfig::S3 { .. } => CloudKind::S3,
             CloudConfig::BaiduPan { .. } => CloudKind::BaiduPan,
             CloudConfig::Quark { .. } => CloudKind::Quark,
+            CloudConfig::BaiduOpenList { .. } => CloudKind::BaiduOpenList,
         }
     }
 }
@@ -628,6 +638,7 @@ mod tests {
             CloudConfig::S3 { endpoint: s(), region: s(), bucket: s(), prefix: s(), access_key_id: s(), path_style: false },
             CloudConfig::BaiduPan { app_key: s(), secret_key: s(), app_name: s(), account: None },
             CloudConfig::Quark { folder: s() },
+            CloudConfig::BaiduOpenList { folder: s() },
         ];
         for c in &all {
             let kind = serde_json::to_value(c.kind()).unwrap();

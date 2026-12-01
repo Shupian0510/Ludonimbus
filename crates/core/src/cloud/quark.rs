@@ -1,4 +1,7 @@
-//! Quark through the OpenList server Ludonimbus runs (see [`crate::openlist`]).
+//! Quark through the OpenList server Ludonimbus runs (see [`crate::openlist`]),
+//! and Baidu Netdisk the same way ([`Quark::open_at`] with
+//! [`openlist::BAIDU_MOUNT`]): both are OpenList drives behind one WebDAV
+//! user, with the same listing cache.
 //!
 //! Plain WebDAV underneath, with two changes measured on a real account
 //! (docs/plan-phase3.md section 1.4):
@@ -39,6 +42,8 @@ fn refresh_walk(dir: &str, try_one: &mut dyn FnMut(&str) -> Result<bool>) -> Res
 
 pub struct Quark {
     dav: WebDav,
+    /// Where the drive is mounted in OpenList.
+    mount: &'static str,
     port: u16,
     /// OpenList's admin password, read once when opening.
     admin: String,
@@ -52,6 +57,12 @@ pub struct Quark {
 impl Quark {
     /// Start OpenList if needed and open the Ludonimbus folder in Quark.
     pub fn open(folder: &str, timeout: Duration) -> Result<Quark> {
+        Self::open_at(openlist::QUARK_MOUNT, folder, timeout)
+    }
+
+    /// The same for the drive mounted at `mount` (Baidu Netdisk:
+    /// [`openlist::BAIDU_MOUNT`]).
+    pub fn open_at(mount: &'static str, folder: &str, timeout: Duration) -> Result<Quark> {
         let run = openlist::ensure_running()?;
         let password = openlist::webdav_password()?;
         let admin = openlist::admin_password()?;
@@ -61,7 +72,15 @@ impl Quark {
         // hold up a game.
         let dav =
             WebDav::new(&format!("http://127.0.0.1:{}/dav/", run.port), openlist::webdav_user(), &password, "", timeout)?.direct_uploads().without_retries();
-        Ok(Quark { dav, port: run.port, admin, folder: folder.trim_matches('/').to_string(), api: Mutex::new(None), refreshed: Mutex::new(HashMap::new()) })
+        Ok(Quark {
+            dav,
+            mount,
+            port: run.port,
+            admin,
+            folder: folder.trim_matches('/').to_string(),
+            api: Mutex::new(None),
+            refreshed: Mutex::new(HashMap::new()),
+        })
     }
 
     /// List `dir` (relative to the Ludonimbus folder) straight from Quark,
@@ -88,7 +107,7 @@ impl Quark {
 
     /// One forced listing; `Ok(false)` when OpenList doesn't find the folder.
     fn refresh_one(&self, dir: &str) -> Result<bool> {
-        let mut path = format!("{}/{}", openlist::QUARK_MOUNT, self.folder);
+        let mut path = format!("{}/{}", self.mount, self.folder);
         if !dir.is_empty() {
             path = format!("{path}/{dir}");
         }
@@ -337,6 +356,7 @@ mod tests {
     fn quark_at(port: u16) -> Quark {
         Quark {
             dav: WebDav::new(&format!("http://127.0.0.1:{port}/dav/"), "ludonimbus", "webdav-password", "", Duration::from_secs(5)).unwrap().without_retries(),
+            mount: openlist::QUARK_MOUNT,
             port,
             admin: "admin-password".into(),
             folder: "Ludonimbus".into(),
