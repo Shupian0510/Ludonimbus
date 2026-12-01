@@ -143,7 +143,9 @@ pub fn candidates(g: &GameEntry) -> Vec<Candidate> {
     // on the Xbox network, the only ones it has.
     if crate::games::source(g).kind == crate::games::SourceKind::Xbox {
         let xbox = crate::xboxlive::cache();
-        if let Some(t) = crate::xboxlive::title_of(&xbox, g).filter(|t| t.total > 0) {
+        // Some titles report no total in the title history but have earned
+        // achievements all the same (Denshattack!): those count too.
+        if let Some(t) = crate::xboxlive::title_of(&xbox, g).filter(|t| t.total > 0 || t.achieved > 0) {
             out.push(Candidate {
                 binding: Binding { source: SourceKind::Xbox, source_id: t.title_id.clone(), path: None, popup: None },
                 title: Some(t.name.clone()).filter(|n| !n.is_empty()),

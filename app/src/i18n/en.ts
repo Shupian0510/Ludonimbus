@@ -642,6 +642,9 @@ export const handheld: typeof Zh.handheld = {
     loginWindow: "The sign-in window opens over Ludonimbus: use the touch screen, or scan with the phone app.",
     pickFolder: "Choose a folder…",
   },
+  accounts: {
+    phone: (url) => `On your phone, open ${url} (or scan the code on the right) and enter:`,
+  },
   guide: {
     title: "Getting started",
     again: "Open the getting started guide again",
@@ -1829,6 +1832,11 @@ export const onboarding: typeof Zh.onboarding = {
     taken: "Restored",
     conflictHint: "Both this PC and the cloud changed: choose which to keep on the game's page",
     nothing: "Nothing to restore: everything is up to date",
+  },
+  accounts: {
+    title: "Connect your game platform accounts (optional)",
+    lead: "Signed in, games from the Xbox app and from Epic show the play time those platforms counted (on Xbox, console time too), and Xbox games their achievements. The sign-in stays on this device and never goes through the developer's server.",
+    later: "You can sign in or out later under Settings → Accounts.",
   },
   done: {
     firstTitle: "First backup done",

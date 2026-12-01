@@ -26,7 +26,8 @@ export function AccountsPanel() {
   );
 }
 
-function XboxAccount() {
+/** Also the first-run guide's accounts step (Onboarding.tsx). */
+export function XboxAccount() {
   const t = useT();
   const x = t.accounts;
   const ui = useUi();
@@ -142,7 +143,8 @@ function XboxAccount() {
   );
 }
 
-function EpicAccount() {
+/** Also the first-run guide's accounts step (Onboarding.tsx). */
+export function EpicAccount() {
   const t = useT();
   const x = t.accounts;
   const ui = useUi();

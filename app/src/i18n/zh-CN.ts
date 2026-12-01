@@ -657,6 +657,10 @@ export const handheld = {
     loginWindow: "登录窗口打开在 Ludonimbus 上面：可以触屏操作，也可以用手机 App 扫码。",
     pickFolder: "选文件夹…",
   },
+  /** 大屏幕的游戏平台账号（handheld/Accounts.tsx）。 */
+  accounts: {
+    phone: (url: string) => `用手机打开 ${url}（或扫右边的码），输入：`,
+  },
   /** 大屏幕的新手引导（handheld/Guide.tsx）：掌机一打开就是大屏幕。 */
   guide: {
     title: "新手引导",
@@ -1851,6 +1855,11 @@ export const onboarding = {
     taken: "已恢复",
     conflictHint: "这里和云盘各有改动：在游戏页里选用哪一份",
     nothing: "没有要恢复的，都已是最新",
+  },
+  accounts: {
+    title: "连接游戏平台账号（可选）",
+    lead: "登录后，Xbox 应用版和 Epic 装的游戏会显示平台自己记的游戏时间（Xbox 也算上在主机上玩的），Xbox 的游戏还有成就。登录只保存在这台设备上，不经过开发者的服务器。",
+    later: "以后在「设置 → 账号」里也能登录或退出。",
   },
   done: {
     firstTitle: "第一份备份完成",

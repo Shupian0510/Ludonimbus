@@ -402,6 +402,12 @@ pub fn is_ludonimbus(g: &GameEntry) -> bool {
     g.exe.as_deref().is_some_and(crate::discover::is_own_program)
 }
 
+/// Save patterns in a Switch's own folders (`{nxsave-…}`, `{nxdevice-…}`):
+/// the console's, which only an emulator hosts on a PC.
+fn switch_saves(saves: &[String]) -> bool {
+    !saves.is_empty() && saves.iter().all(|s| s.starts_with("{nxsave") || s.starts_with("{nxdevice"))
+}
+
 /// Recreate a game known to the cloud on this device.
 pub fn add_from_cloud(cg: &CloudGame, account: Option<&str>, appid: Option<u32>, exe: Option<PathBuf>) -> Result<GameEntry> {
     if let (Some(account), Some(appid)) = (account, appid) {
@@ -439,6 +445,13 @@ pub fn add_from_cloud(cg: &CloudGame, account: Option<&str>, appid: Option<u32>,
         let adapter = rec.as_ref().map(|r| r.adapter.key.clone()).or_else(|| cg.adapter.clone());
         if let Some(a) = adapter.as_deref().and_then(adapters::find) {
             check_emulator_overlap(cfg, a, &cg.saves)?;
+        } else if switch_saves(&cg.saves) {
+            // A Switch console's saves: a PC keeps them in an emulator's NAND, so without one they'd have nowhere to go.
+            bail!(crate::tr!(
+                "「{}」是 Switch 上的存档：这台电脑上要用 Ryujinx、Eden 等模拟器玩它。先在「添加游戏 → 模拟器游戏」里加上模拟器，再从它的游戏里加入",
+                "\"{}\" is a Switch's save: on this PC it is played in an emulator such as Ryujinx or Eden. Add the emulator under Add game → Emulator games first, then add the game from its games",
+                cg.name
+            ));
         }
         let install = rec.and_then(|r| r.install);
         let entry = GameEntry {
@@ -1043,6 +1056,16 @@ pub fn steam_repair(key: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_switch_consoles_saves_need_an_emulator_here() {
+        // The Switch's own save line (the console's folders only): nowhere to put it without an emulator.
+        assert!(switch_saves(&["{nxsave-01007ef00011e000}/**".into(), "{nxdevice-01007ef00011e000}/**".into()]));
+        // An emulator's own patterns, a PC game's, or no saves at all: not that.
+        assert!(!switch_saves(&["{mlc}/usr/save/00050000/101c9300/**".into()]));
+        assert!(!switch_saves(&["{nxsave-01007ef00011e000}/**".into(), "{home}/Saves/*".into()]));
+        assert!(!switch_saves(&[]));
+    }
 
     #[test]
     fn keeps_which_platform_installed_a_found_game() {

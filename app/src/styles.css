@@ -5136,6 +5136,35 @@ code.sample {
 .hh .hh-browse-list .hh-list-row.file {
   color: var(--text-2);
 }
+.hh-qr.small {
+  width: 132px;
+  height: 132px;
+  padding: 6px;
+  border-radius: 10px;
+}
+.hh-account-code {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 8px;
+}
+.hh-account-code .hh-code {
+  margin: 4px 0;
+  font-size: 36px;
+}
+.hh-take-row {
+  display: flex;
+  flex-direction: column;
+}
+.hh-take-row p {
+  margin: 4px 4px 8px;
+}
+/* The first-run guide's accounts step: Settings' account panels, stacked. */
+.ob-accounts {
+  display: grid;
+  gap: 12px;
+  margin: 12px 0;
+}
 
 /* More buttons, and the Steam Deck's ------------------------------------ */
 .hh-glyph-lt,

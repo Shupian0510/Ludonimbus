@@ -590,13 +590,15 @@ pub fn spawn(app: AppHandle) {
             // hour while signed in; newly matched games get their
             // achievements linked.
             match ludonimbus_core::xboxlive::refresh_now_and_then() {
-                Ok(true) => crate::commands::accounts::after_refresh(Ok(ludonimbus_core::xboxlive::cache())),
+                Ok(true) => crate::commands::accounts::after_refresh(Ok(ludonimbus_core::xboxlive::cache()), &steam_app),
                 Ok(false) => {}
                 Err(e) => logger::log("watcher", format!("reading the Xbox account failed: {e:#}")),
             }
             // Epic's play time: the same, once an hour while signed in.
-            if let Err(e) = ludonimbus_core::epicaccount::refresh_now_and_then() {
-                logger::log("watcher", format!("reading the Epic account failed: {e:#}"));
+            match ludonimbus_core::epicaccount::refresh_now_and_then() {
+                Ok(true) => crate::commands::accounts::read_play_time(&steam_app),
+                Ok(false) => {}
+                Err(e) => logger::log("watcher", format!("reading the Epic account failed: {e:#}")),
             }
             // Which games this device has, for the other devices: written
             // when it changed (at most every ten minutes) or a day passed.
