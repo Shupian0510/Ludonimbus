@@ -1354,6 +1354,14 @@ export const game = {
   steamOff: "已恢复原来的 Steam 快捷方式",
   repaired: "快捷方式已修复",
   repair: "一键修复",
+  /** Steam zeroed or lost the shortcut's playtime: put it back. */
+  steamPlaytime: {
+    short: (lost: string) => `Steam 里的游戏时间少了 ${lost}`,
+    hint: (steam: string, had: string) =>
+      `Steam 现在显示 ${steam}，它之前已经记到 ${had}（Ludonimbus 看到的、从 Steam 启动的时间）。「恢复」把 Steam 的时间改回 ${had}：只改 Steam 设置文件里的这一个数，改之前先备份；Steam 开着的话，会先关闭、改好再打开。`,
+    restore: "恢复",
+    restored: (had: string) => `Steam 里的游戏时间已恢复为 ${had}`,
+  },
   steamHint: "开启后，Steam 快捷方式会通过 Ludonimbus 启动游戏：启动前拉取云端存档，退出后上传。快捷方式里只记录游戏 id，游戏路径由 Ludonimbus 管理，模拟器更新不需要改 Steam。",
   addSteamHint: "一键在 Steam 里创建快捷方式：从 Steam 启动就会自动同步存档，还能用 Steam 的游戏时长、截图和手柄设置。",
   addSteamNeedsExe: "设置好游戏程序后，可以一键加入 Steam。",

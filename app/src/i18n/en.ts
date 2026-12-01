@@ -1340,6 +1340,13 @@ export const game: typeof Zh.game = {
   steamOff: "The original Steam shortcut is back",
   repaired: "Shortcut repaired",
   repair: "Repair",
+  steamPlaytime: {
+    short: (lost) => `Steam's playtime is ${lost} short`,
+    hint: (steam, had) =>
+      `Steam shows ${steam} now; it had counted ${had} (the time Ludonimbus saw started from Steam). Restore sets Steam's playtime back to ${had}: only that one number in Steam's settings file changes, and the file is backed up first. If Steam is open, it is closed and opened again.`,
+    restore: "Restore",
+    restored: (had) => `Steam's playtime is back to ${had}`,
+  },
   steamHint: "When on, the Steam shortcut starts the game through Ludonimbus: cloud saves are pulled before it starts and uploaded after it exits. The shortcut only stores the game ID; Ludonimbus keeps track of where the game is, so updating an emulator doesn't require changing Steam.",
   addSteamHint: "Create a Steam shortcut in one click: starting from Steam syncs saves automatically, and Steam's playtime, screenshots and controller settings work too.",
   addSteamNeedsExe: "Set the game's program first, then you can add it to Steam in one click.",

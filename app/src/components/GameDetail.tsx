@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { api, errorText, GameView, LocalFile, Outcome, Overview, SaveCandidate, SaveSources, seenOf, StatusReport } from "../api";
+import { api, errorText, GameView, LocalFile, Outcome, Overview, SaveCandidate, SaveSources, seenOf, StatusReport, SteamPlaytimeGap } from "../api";
 import { bytes, dateTime, duration, healthText, outcomeText, playtimeTip } from "../format";
 import { msg, useT } from "../i18n";
 import { pcgwSaves } from "../links";
@@ -96,6 +96,18 @@ export function GameDetail({
     setNewerGone(false);
     return () => void (live = false);
   }, [game.key, versionsKey, overview.cloud.kind]);
+  // Steam zeroed or lost the shortcut's playtime: offered to put back. Read again after a session (versionsKey) or a restore.
+  const [steamGap, setSteamGap] = useState<SteamPlaytimeGap | null>(null);
+  const [gapTick, setGapTick] = useState(0);
+  useEffect(() => {
+    if (!game.steam) return setSteamGap(null);
+    let live = true;
+    api.steamPlaytimeGap(game.key).then(
+      (gap) => live && setSteamGap(gap),
+      () => live && setSteamGap(null),
+    );
+    return () => void (live = false);
+  }, [game.key, game.steam?.appid, game.running, versionsKey, gapTick]);
   const [heroFailed, setHeroFailed] = useState(false);
   const [logoFailed, setLogoFailed] = useState(false);
   const [dialog, setDialog] = useState<"art" | "steam" | "takeover" | null>(sceneIs("art-picker") ? "art" : null);
@@ -415,6 +427,32 @@ export function GameDetail({
             }
           >
             {health.text}
+          </Alert>
+        )}
+        {steamGap && (
+          <Alert
+            tone="warn"
+            icon="clock"
+            hint={g.steamPlaytime.hint(duration(steamGap.steamMinutes * 60), duration(steamGap.expectedMinutes * 60))}
+            action={
+              <Button
+                small
+                kind="primary"
+                icon="restore"
+                disabled={game.running}
+                onClick={async () => {
+                  await steamAction(
+                    (close) => api.steamPlaytimeRestore(game.key, close).then(() => undefined),
+                    g.steamPlaytime.restored(duration(steamGap.expectedMinutes * 60)),
+                  );
+                  setGapTick((n) => n + 1);
+                }}
+              >
+                {g.steamPlaytime.restore}
+              </Button>
+            }
+          >
+            {g.steamPlaytime.short(duration((steamGap.expectedMinutes - steamGap.steamMinutes) * 60))}
           </Alert>
         )}
         {!game.playable && (

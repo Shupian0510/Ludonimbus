@@ -66,6 +66,7 @@ import type {
   SteamCloudDone,
   SteamCloudStatus,
   SteamPluginInstall,
+  SteamPlaytimeGap,
   SteamPluginStatus,
   SyncFolder,
   TransferPlan,
@@ -164,6 +165,7 @@ export type {
   SteamCloudState,
   SteamCloudStatus,
   SteamPluginProgress,
+  SteamPlaytimeGap,
   SteamPluginStatus,
   SteamWrapperHealth,
   SyncEvent,
@@ -353,6 +355,10 @@ export const api = {
   steamSetEnabled: (key: string, enabled: boolean, closeSteam: boolean) =>
     invoke<void>("steam_set_enabled", { key, enabled, closeSteam }),
   steamRepair: (key: string, closeSteam: boolean) => invoke<void>("steam_repair", { key, closeSteam }),
+  /** Steam shows clearly less time for the game's shortcut than it had counted (it zeroed the count); null: it doesn't. */
+  steamPlaytimeGap: (key: string) => invoke<SteamPlaytimeGap | null>("steam_playtime_gap", { key }),
+  /** Put Steam's count back; errors start with STEAM_RUNNING while Steam runs and `closeSteam` is false. Returns Steam's minutes now. */
+  steamPlaytimeRestore: (key: string, closeSteam: boolean) => invoke<number>("steam_playtime_restore", { key, closeSteam }),
   /** Games Steam installed and their state. */
   steamCloudApps: () => invoke<SteamCloudApp[]>("steam_cloud_apps"),
   /** Add games Steam installed, backup only. */
