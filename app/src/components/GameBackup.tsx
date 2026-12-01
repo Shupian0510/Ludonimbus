@@ -10,6 +10,7 @@ import {
   BackupFinished,
   BackupInfo,
   BackupJob,
+  BackupNeeded,
   etaSecs,
   gameBackupApi,
   PartKind,
@@ -24,7 +25,8 @@ import { useTauriEvent } from "../useTauriEvent";
 import { duration } from "./SpeedTest";
 import { withSteamClosed } from "./steamAction";
 import { DeviceChip, Stat, When } from "./kit";
-import { Badge, Button, Hint, Icon, Modal, ProgressBar, Spinner, useUi } from "./ui";
+import { OutsideFilesDialog } from "./GameBackupOutside";
+import { Alert, Badge, Button, Hint, Icon, Modal, ProgressBar, Spinner, useUi } from "./ui";
 
 const startJob = (kind: BackupJob["kind"], target: string | null = null): BackupJob => ({
   kind,
@@ -61,6 +63,7 @@ export function GameBackupPanel({ game, onChanged }: { game: GameView; onChanged
   const [showOptions, setShowOptions] = useState(false);
   const [excludeText, setExcludeText] = useState("");
   const [needShortcut, setNeedShortcut] = useState(false);
+  const [outsideOpen, setOutsideOpen] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -167,6 +170,17 @@ export function GameBackupPanel({ game, onChanged }: { game: GameView; onChanged
   const toggleSkip = (k: PartKind, on: boolean) =>
     run(() => save({ skip: on ? info.skip.filter((x) => x !== k) : [...info.skip, k] }));
 
+  /** Old versions that still carry an emulator or firmware: deleted together, once confirmed. */
+  const removeLegacy = async () => {
+    const legacy = info.legacy;
+    if (!legacy) return;
+    const ok = await ui.confirm({ title: c.legacyTitle, text: c.legacyText(legacy.versions.length), confirm: c.delete, danger: true });
+    if (!ok) return;
+    await gameBackupApi.removeVersions(key, legacy.versions);
+    setJob(startJob("delete"));
+  };
+  const outsideCount = Object.keys(info.external).length;
+
   const badge =
     info.exeMissing && latest ? (
       <Badge tone="warn">{c.missing}</Badge>
@@ -200,6 +214,22 @@ export function GameBackupPanel({ game, onChanged }: { game: GameView; onChanged
             </div>
           )}
           {info.error && <div className="health health-warn">{c.cloudError(info.error)}</div>}
+          {info.legacy && !busy && (
+            <Alert
+              tone="info"
+              hint={info.legacy.canDelete ? undefined : c.legacyBackupFirst}
+              action={
+                info.legacy.canDelete ? (
+                  <Button small icon="trash" onClick={() => run(removeLegacy)}>
+                    {c.legacyDelete}
+                  </Button>
+                ) : undefined
+              }
+              onClose={() => run(() => save({ legacyDismissed: true }))}
+            >
+              {c.legacy(info.legacy.versions.length, bytes(info.legacy.bytes))}
+            </Alert>
+          )}
 
           <div className="row">
             <span className="muted small">{info.byParts ? c.programFolder : c.folder}</span>
@@ -411,6 +441,16 @@ export function GameBackupPanel({ game, onChanged }: { game: GameView; onChanged
               </div>
 
               <b className="small">
+                {c.outside} <Hint text={c.outsideHint} />
+              </b>
+              <div className="row">
+                <span className="small grow">{c.outsideCount(outsideCount)}</span>
+                <Button small disabled={busy} onClick={() => setOutsideOpen(true)}>
+                  {c.outsideEdit}
+                </Button>
+              </div>
+
+              <b className="small">
                 {c.excludeTitle} <Hint text={`${c.excludeHint}\n\n${c.defaults(info.defaultExclude.join("  "))}`} />
               </b>
               <textarea className="input" rows={3} value={excludeText} onChange={(e) => setExcludeText(e.target.value)} />
@@ -434,6 +474,20 @@ export function GameBackupPanel({ game, onChanged }: { game: GameView; onChanged
         </>
       )}
 
+      {outsideOpen && (
+        <OutsideFilesDialog
+          gameKey={key}
+          external={info.external}
+          unsupported={info.outsideUnsupported}
+          onClose={() => setOutsideOpen(false)}
+          onSave={(external) =>
+            run(async () => {
+              await save({ external });
+              setOutsideOpen(false);
+            })
+          }
+        />
+      )}
       {restoreOpen && info.versions.length > 0 && (
         <RestoreDialog
           gameKey={key}
@@ -514,15 +568,42 @@ function RestoreDialog({
   }, [programChosen, original]);
 
   const program = useInstalled && d?.installedProgram ? d.installedProgram : programTarget;
-  const ready = (!hasProgram || !!program) && (!hasContent || !!contentDir);
+  const placed = (!hasProgram || !!program) && (!hasContent || !!contentDir);
+  /** Files kept out of the upload that the user picks on this PC, by their place in the backup. */
+  const [provided, setProvided] = useState<{ [key in string]: string }>({});
+  const [needed, setNeeded] = useState<BackupNeeded[] | null>(null);
+  const targets: Targets = {
+    // Settings kept next to the program need its folder even when the program isn't restored.
+    program: program ?? d?.installedProgram ?? contentDir,
+    restoreProgram: hasProgram && !(useInstalled && d?.installedProgram),
+    content: hasContent ? contentDir : null,
+    provided,
+  };
+  const where = `${version.id}|${targets.program}|${targets.restoreProgram}|${targets.content}`;
+  useEffect(() => {
+    setNeeded(null);
+    if (!placed) return;
+    let live = true;
+    gameBackupApi.needs(gameKey, version.id, { ...targets, provided: {} }).then(
+      (n) => live && setNeeded(n),
+      () => live && setNeeded([]),
+    );
+    return () => void (live = false);
+  }, [where, placed]);
+  const ready = placed && !!needed && needed.every((n) => provided[n.logical]);
+
+  const pickNeeded = async (n: BackupNeeded) => {
+    try {
+      const path = await gameBackupApi.pickFile(null);
+      if (!path) return;
+      if (await gameBackupApi.checkFile(path, n.size, n.hash)) setProvided((p) => ({ ...p, [n.logical]: path }));
+      else ui.toast(r.wrongFile(n.name), "bad");
+    } catch (e) {
+      ui.toast(errorText(e), "bad");
+    }
+  };
 
   const start = async () => {
-    const targets: Targets = {
-      // Settings kept next to the program need its folder even when the program isn't restored.
-      program: program ?? d?.installedProgram ?? contentDir,
-      restoreProgram: hasProgram && !(useInstalled && d?.installedProgram),
-      content: hasContent ? contentDir : null,
-    };
     try {
       await gameBackupApi.restore(gameKey, version.id, targets, fix);
       onStarted(targets.content ?? targets.program);
@@ -614,6 +695,35 @@ function RestoreDialog({
               >
                 {r.pick}
               </Button>
+            </div>
+          </div>
+        )}
+        {needed && needed.length > 0 && (
+          <div className="field">
+            <span>
+              {r.provide} <Hint text={r.provideHint} />
+            </span>
+            <div className="gb-versions">
+              {needed.map((n) => (
+                <div key={n.logical} className="row">
+                  <span className="small grow" title={provided[n.logical] ?? n.logical}>
+                    {provided[n.logical] && <Icon name="check" size={14} />} {n.name} · {bytes(n.size)}
+                  </span>
+                  {n.attachment && (
+                    <Button
+                      small
+                      kind="ghost"
+                      icon="file"
+                      onClick={() => gameBackupApi.openAttachment(gameKey, version.id, n.logical).catch((e) => ui.toast(errorText(e), "bad"))}
+                    >
+                      {r.attachment}
+                    </Button>
+                  )}
+                  <Button small onClick={() => pickNeeded(n)}>
+                    {provided[n.logical] ? r.changeFile : r.pickFile}
+                  </Button>
+                </div>
+              ))}
             </div>
           </div>
         )}

@@ -22,6 +22,7 @@ import { sceneIs } from "../scene";
 import { notBackedUp } from "../syncRule";
 import { useTauriEvent } from "../useTauriEvent";
 import { AddGames } from "./AddGames";
+import { GameFiles } from "./GameFiles";
 import { Keyboard } from "./Keyboard";
 import { Media } from "./Media";
 import { type Button, chooseLayout, chosenLayout, focusFirst, Glyph, Hints, type Layout, NavRoot, useButtons, useLayout, useSounds } from "./nav";
@@ -677,6 +678,8 @@ function Game({
             )}
           </section>
         )}
+
+        {game && overview.cloud.kind !== "none" && <GameFiles gameKey={game.key} running={game.running} />}
 
         {members.length > 1 && (
           <section>

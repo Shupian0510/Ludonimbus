@@ -598,6 +598,17 @@ export const handheld = {
   layout: "按键图标",
   layouts: { auto: "跟着手柄", xbox: "Xbox", playstation: "PlayStation", nintendo: "Nintendo", deck: "Steam Deck" },
   keyboard: { type: "输入", space: "空格", delete: "删除", shift: "大写", done: "完成" },
+  /** 大屏幕游戏页的「游戏本体」（handheld/GameFiles.tsx）。 */
+  files: {
+    title: "游戏本体",
+    none: "还没有备份",
+    latest: (when: string, size: string) => `最近备份 ${when} · ${size}`,
+    backup: "备份本体",
+    restore: "恢复本体",
+    restoring: "恢复本体到上次的位置，结束后修正路径并拉取存档。",
+    desktop: "恢复要选文件夹或提供文件：请在桌面模式里恢复。",
+    needFiles: (n: number) => `有 ${n} 个没上传的文件要你提供：请在桌面模式里恢复。`,
+  },
   /** 大屏幕：成就与截图、添加游戏、设置和游戏页多出来的部分。 */
   media: "成就与截图",
   achievements: "成就",

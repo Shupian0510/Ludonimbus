@@ -262,9 +262,11 @@ pub fn run(cmd: Cmd) -> Result<()> {
                     None => s.keep_count(),
                 },
                 comment: String::new(),
+                external: s.external.clone(),
             };
             let show = line_progress();
-            let out = backup::backup(store, &g, &cfg.device, &opts, &cancel, &|p| show(p.phase, p.done, p.total));
+            let outside = if s.external.values().any(|x| x.cloud.is_some()) { ludonimbus_core::cloud::outside_store(&cfg).ok() } else { None };
+            let out = backup::backup_with(store, outside.as_deref(), &g, &cfg.device, &opts, &cancel, &|p| show(p.phase, p.done, p.total));
             eprintln!();
             println!("{}", serde_json::to_string_pretty(&out?)?);
         }
@@ -289,7 +291,7 @@ pub fn run(cmd: Cmd) -> Result<()> {
             let program_base = m.components.iter().find_map(|c| c.bases.get("program")).cloned().unwrap_or_default();
             let program = if keep_program { to.clone() } else { restore::resolve_target(&to, &program_base) };
             let content = m.component(gamebackup::format::Kind::Content).map(|_| content.unwrap_or_else(|| to.parent().unwrap_or(&to).to_path_buf()));
-            let targets = restore::Targets { program, restore_program: !keep_program, content };
+            let targets = restore::Targets { program, restore_program: !keep_program, content, ..Default::default() };
             eprintln!(
                 "恢复 {}：程序到 {}，游戏文件到 {}",
                 s.id,

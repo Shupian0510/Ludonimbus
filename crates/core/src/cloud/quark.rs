@@ -40,6 +40,16 @@ fn refresh_walk(dir: &str, try_one: &mut dyn FnMut(&str) -> Result<bool>) -> Res
     Ok(())
 }
 
+/// The whole drive mounted at `mount`, for game files already in it
+/// ([`super::outside_store`]): OpenList's WebDAV as its admin (on this PC
+/// only), since the Ludonimbus user sees only the Ludonimbus folder. Game
+/// backups only list and download through it.
+pub fn whole_drive(mount: &str, timeout: Duration) -> Result<WebDav> {
+    let run = openlist::ensure_running()?;
+    let admin = openlist::admin_password()?;
+    WebDav::new(&format!("http://127.0.0.1:{}/dav/", run.port), "admin", &admin, mount.trim_matches('/'), timeout)
+}
+
 pub struct Quark {
     dav: WebDav,
     /// Where the drive is mounted in OpenList.

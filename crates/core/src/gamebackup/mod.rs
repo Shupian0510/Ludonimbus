@@ -43,6 +43,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
+use ts_rs::TS;
 
 /// The current cloud; use `.files()` for the path-based store.
 pub fn open(cfg: &AppConfig) -> Result<Cloud> {
@@ -119,6 +120,37 @@ pub struct GameSettings {
     /// A recompilation's program goes along too (RecompLauncher can download
     /// it again, so it doesn't by default).
     pub with_program: bool,
+    /// Files of the game kept outside the chunks, by their place in the
+    /// backup (`{content}/Zelda.iso`): already in the cloud, or by hash alone.
+    pub external: BTreeMap<String, ExternalSetting>,
+    /// The user closed the line about old versions that still have an
+    /// emulator or firmware in them ([`legacy_versions`]).
+    pub legacy_dismissed: bool,
+}
+
+/// How the user wants a game file kept outside the chunks.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(rename = "BackupExternal")]
+pub struct ExternalSetting {
+    /// Its place in the user's cloud, outside Ludonimbus's folder, from the
+    /// top of the drive; `None` = only its hash is kept, and restoring asks
+    /// for the file.
+    pub cloud: Option<String>,
+    /// A small file of the user's that helps get it again (a link, a
+    /// download description), opened with the system's program when restoring.
+    pub attachment: Option<PathBuf>,
+}
+
+/// The most an attachment may be.
+pub const MAX_ATTACHMENT: u64 = 4 << 20;
+
+/// Versions made before game backups left emulators and firmware out
+/// (1.0): they still restore, but their emulator or firmware takes room
+/// the newer versions don't need. Newest last, like `versions`.
+pub fn legacy_versions<'a>(game: &GameEntry, versions: &'a [format::Summary]) -> Vec<&'a format::Summary> {
+    let emulator = game.adapter.as_deref().and_then(crate::adapters::find).is_some_and(|a| a.is_emulator());
+    versions.iter().filter(|v| v.components.iter().any(|c| c.kind == format::Kind::Firmware || (emulator && c.kind == format::Kind::Program))).collect()
 }
 
 pub const DEFAULT_KEEP: usize = 2;

@@ -3555,6 +3555,14 @@ button.member:hover {
   gap: 14px;
   margin-top: 14px;
 }
+/* The big screen's game files row while a backup or restore runs (handheld/GameFiles.tsx). */
+.hh-files-job {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 520px;
+  margin-top: 10px;
+}
 .hh-list {
   display: flex;
   flex-direction: column;

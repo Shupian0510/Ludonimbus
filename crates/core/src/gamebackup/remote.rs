@@ -229,18 +229,41 @@ pub fn collect_garbage(store: &dyn Store, device: (&str, &str), own_game: Option
     Ok(report)
 }
 
+/// The chunks a component uses: its stream's, and the attachments of its
+/// files kept outside the chunks (stored like chunks).
+fn component_chunks(c: super::format::Component) -> impl Iterator<Item = String> {
+    let attachments: Vec<String> = c.externals().filter_map(|(_, _, x)| x.attachment.as_ref().map(|a| a.id.clone())).collect();
+    c.chunks.into_iter().map(|c| c.h).chain(attachments)
+}
+
 /// The format and chunk ids of a stored `.manifest`, read without its
-/// summary. A manifest of a newer format may keep chunks where this version
-/// doesn't look, so the caller checks the format.
+/// summary (attachments included). A manifest of a newer format may keep
+/// chunks where this version doesn't look, so the caller checks the format.
 fn chunk_ids(bytes: &[u8]) -> Result<(u32, Vec<String>)> {
     #[derive(Deserialize)]
     struct Id {
         h: String,
     }
     #[derive(Deserialize)]
+    struct AttachmentId {
+        id: String,
+    }
+    #[derive(Deserialize)]
+    struct Outside {
+        #[serde(default)]
+        attachment: Option<AttachmentId>,
+    }
+    #[derive(Deserialize)]
+    struct File {
+        #[serde(default)]
+        x: Option<Outside>,
+    }
+    #[derive(Deserialize)]
     struct Part {
         #[serde(default)]
         chunks: Vec<Id>,
+        #[serde(default)]
+        files: Vec<File>,
     }
     #[derive(Deserialize)]
     struct Ids {
@@ -253,7 +276,9 @@ fn chunk_ids(bytes: &[u8]) -> Result<(u32, Vec<String>)> {
     }
     let json = zstd::stream::decode_all(bytes)?;
     let ids: Ids = serde_json::from_slice(&json)?;
-    Ok((ids.format, ids.components.into_iter().flat_map(|c| c.chunks).chain(ids.chunks).map(|c| c.h).collect()))
+    let attachments: Vec<String> =
+        ids.components.iter().flat_map(|c| &c.files).filter_map(|f| f.x.as_ref()?.attachment.as_ref().map(|a| a.id.clone())).collect();
+    Ok((ids.format, ids.components.into_iter().flat_map(|c| c.chunks).chain(ids.chunks).map(|c| c.h).chain(attachments).collect()))
 }
 
 /// Every chunk the versions of `games` use, from every manifest in their
@@ -275,7 +300,7 @@ fn used_chunks(store: &dyn Store, games: &[String], lock: &Lock) -> Result<std::
                 false => None,
             };
             if let Some(m) = summary.and_then(|s| read_manifest(store, g, &s).ok()) {
-                used.extend(m.components.into_iter().flat_map(|c| c.chunks).map(|c| c.h));
+                used.extend(m.components.into_iter().flat_map(component_chunks));
                 continue;
             }
             // Otherwise straight from the manifest (gone meanwhile: nothing to keep).
