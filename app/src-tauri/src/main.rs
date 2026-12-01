@@ -79,6 +79,11 @@ fn main() {
     // the Decky plugin find Ludonimbus's data (core::paths).
     ludonimbus_core::paths::use_host_folders();
     let desktop = *handheld::mode() == handheld::Mode::Desktop;
+    // A start while Ludonimbus already runs hands over only its arguments:
+    // the controller interface it sees goes to the running one this way.
+    if desktop {
+        ludonimbus_core::handheld::note_shell_hint();
+    }
     let mut builder = tauri::Builder::default();
     // The handheld screen and the wrapper's questions run as their own
     // process next to the tray app (see handheld.rs).
@@ -265,6 +270,7 @@ fn main() {
             commands::lines::join_answer,
             commands::lines::game_line_members,
             commands::lines::game_devices,
+            commands::games::launch_game,
             commands::lines::set_auto_sync,
             commands::lines::wake_background,
             commands::lines::other_saves,

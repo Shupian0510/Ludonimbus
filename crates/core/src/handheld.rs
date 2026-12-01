@@ -1,7 +1,8 @@
-//! Handhelds and controller-only screens (docs/plan-phase5.md §1–2): Windows
-//! handhelds in the Xbox full screen experience, Steam Big Picture, Steam
-//! Deck Game Mode. One full-screen window at a time, no tray, a controller
-//! instead of mouse and keyboard.
+//! Handhelds, TVs and other controller-only screens (docs/plan-phase5.md
+//! §1–2; the 1.0 backlog, item 5, "big screen mode"): Windows handhelds in
+//! the Xbox full screen experience, Steam Big Picture, Steam Deck Game Mode,
+//! DroidDeck. One full-screen window at a time, no tray, a controller instead
+//! of mouse and keyboard.
 
 use crate::config::{AppConfig, HandheldMode};
 
@@ -14,6 +15,9 @@ pub struct Shell {
     pub steam_gamepad_ui: bool,
     /// The Xbox full screen experience is on ([`xbox_fse`]).
     pub xbox_fse: bool,
+    /// Running in DroidDeck, Steam Big Picture on an Android device
+    /// ([`droiddeck`]): there is nothing but the big screen.
+    pub droiddeck: bool,
 }
 
 impl Shell {
@@ -25,12 +29,33 @@ impl Shell {
     /// screen experience is on.
     fn from_inputs(var: impl Fn(&str) -> Option<String>, fse: impl FnOnce() -> bool) -> Self {
         let on = |name: &str| var(name).is_some_and(|v| v.trim() == "1");
-        Shell { steam_gamepad_ui: on("SteamGamepadUI") || on("SteamDeck"), xbox_fse: fse() }
+        Shell { steam_gamepad_ui: on("SteamGamepadUI") || on("SteamDeck"), xbox_fse: fse(), droiddeck: droiddeck_from(&var, android_kernel) }
     }
 
     pub fn any(self) -> bool {
-        self.steam_gamepad_ui || self.xbox_fse
+        self.steam_gamepad_ui || self.xbox_fse || self.droiddeck
     }
+}
+
+/// Running inside DroidDeck: its FEX setup (x86 programs on the Android
+/// device's ARM chip) points `FEX_APP_CONFIG_LOCATION` at
+/// `…/droiddeck-fex/config`; a native ARM build runs in DroidDeck's Linux
+/// on an Android kernel, whose `/proc/version` says Android, or with
+/// Android's variables passed through.
+pub fn droiddeck() -> bool {
+    droiddeck_from(&|name: &str| std::env::var(name).ok(), android_kernel)
+}
+
+fn droiddeck_from(var: &dyn Fn(&str) -> Option<String>, kernel: fn() -> bool) -> bool {
+    if var("FEX_APP_CONFIG_LOCATION").is_some_and(|p| p.replace('\\', "/").trim_end_matches('/').ends_with("droiddeck-fex/config")) {
+        return true;
+    }
+    cfg!(all(target_os = "linux", target_arch = "aarch64")) && (var("ANDROID_ROOT").is_some() || var("ANDROID_DATA").is_some() || kernel())
+}
+
+/// The kernel is an Android one (Linux only).
+fn android_kernel() -> bool {
+    cfg!(target_os = "linux") && std::fs::read_to_string("/proc/version").is_ok_and(|v| v.to_lowercase().contains("android"))
 }
 
 /// Steam started us from its controller interface (see [`Shell`]).
@@ -90,18 +115,58 @@ fn prompt_window(mode: HandheldMode, shell: Shell) -> bool {
     }
 }
 
-/// Whether Ludonimbus, opened without `--handheld`, shows the handheld view
-/// full screen: only while a controller interface is up (opened from the
-/// Xbox full screen experience, or by Steam Big Picture), and not when the
-/// setting is "Off". "On" is about the launch questions and doesn't switch
-/// the view, and neither does the device being a known handheld
-/// ([`device`]): a handheld in a dock opens the desktop view.
+/// Whether Ludonimbus, opened without `--handheld`, shows the big screen
+/// full screen: "Always" always does; "Auto" while a controller interface
+/// is up (opened from the Xbox full screen experience, by Steam Big Picture
+/// or Game Mode, in DroidDeck); "Never" never does. The device being a known
+/// handheld ([`device`]) doesn't decide: a handheld in a dock opens the
+/// desktop view.
 pub fn handheld_view(cfg: &AppConfig) -> bool {
-    auto_view(cfg.handheld, Shell::detect())
+    view_for(cfg, Shell::detect())
+}
+
+/// [`handheld_view`] with the controller interface given (the one a second
+/// start saw, [`take_shell_hint`]).
+pub fn view_for(cfg: &AppConfig, shell: Shell) -> bool {
+    auto_view(cfg.handheld, shell)
 }
 
 fn auto_view(mode: HandheldMode, shell: Shell) -> bool {
-    mode != HandheldMode::Off && shell.any()
+    match mode {
+        HandheldMode::On => true,
+        HandheldMode::Off => false,
+        HandheldMode::Auto => shell.any(),
+    }
+}
+
+/// How long a second start's word about its controller interface counts.
+const HINT_SECONDS: i64 = 20;
+
+fn hint_file() -> std::path::PathBuf {
+    crate::paths::data_dir().join("shell-hint.json")
+}
+
+/// A start while Ludonimbus already runs hands only its arguments to the
+/// running one, not its environment (where Steam's Game Mode and DroidDeck
+/// say they are there). So the starting process notes the controller
+/// interface it sees, and the running one reads it ([`take_shell_hint`]).
+pub fn note_shell_hint() {
+    let shell = Shell::detect();
+    if shell.any() {
+        let _ = crate::util::atomic_write(&hint_file(), chrono::Utc::now().timestamp().to_string().as_bytes());
+    }
+}
+
+/// The controller interface a start noted in the last few seconds
+/// ([`note_shell_hint`]), taken (read once).
+pub fn take_shell_hint() -> bool {
+    take_hint_in(&hint_file())
+}
+
+fn take_hint_in(file: &std::path::Path) -> bool {
+    let at = std::fs::read_to_string(file).ok().and_then(|s| s.trim().parse::<i64>().ok());
+    let _ = std::fs::remove_file(file);
+    at.is_some_and(|t| (chrono::Utc::now().timestamp() - t).abs() <= HINT_SECONDS)
 }
 
 /// How much to zoom the handheld view on a `width` × `height` pixel screen
@@ -363,12 +428,37 @@ mod tests {
         assert!(prompt_window(HandheldMode::Auto, big_picture));
         assert!(prompt_window(HandheldMode::On, desk));
         assert!(!prompt_window(HandheldMode::Off, fse));
-        // The view Ludonimbus opens in: only while a controller interface is up.
+        // The view Ludonimbus opens in: "Always" always, "Auto" while a
+        // controller interface is up, "Never" never.
         assert!(!auto_view(HandheldMode::Auto, desk));
-        assert!(!auto_view(HandheldMode::On, desk));
+        assert!(auto_view(HandheldMode::On, desk));
         assert!(auto_view(HandheldMode::Auto, fse));
         assert!(auto_view(HandheldMode::On, big_picture));
         assert!(!auto_view(HandheldMode::Off, fse));
+        let droid = Shell { droiddeck: true, ..Shell::default() };
+        assert!(auto_view(HandheldMode::Auto, droid) && prompt_window(HandheldMode::Auto, droid));
+    }
+
+    #[test]
+    fn droiddeck_by_its_fex_setup() {
+        let env = |pairs: &'static [(&'static str, &'static str)]| move |name: &str| pairs.iter().find(|(k, _)| *k == name).map(|(_, v)| v.to_string());
+        assert!(droiddeck_from(&env(&[("FEX_APP_CONFIG_LOCATION", "/data/data/app.droiddeck/files/droiddeck-fex/config")]), || false));
+        assert!(droiddeck_from(&env(&[("FEX_APP_CONFIG_LOCATION", "/data/droiddeck-fex/config/")]), || false));
+        assert!(!droiddeck_from(&env(&[("FEX_APP_CONFIG_LOCATION", "/home/me/.fex-emu/config")]), || false));
+        assert!(!droiddeck_from(&env(&[]), || false), "a plain desktop");
+        // A native ARM build: only on aarch64 Linux.
+        assert_eq!(droiddeck_from(&env(&[("ANDROID_ROOT", "/system")]), || false), cfg!(all(target_os = "linux", target_arch = "aarch64")));
+    }
+
+    #[test]
+    fn a_second_start_hands_over_its_controller_interface() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("shell-hint.json");
+        std::fs::write(&file, chrono::Utc::now().timestamp().to_string()).unwrap();
+        assert!(take_hint_in(&file));
+        assert!(!take_hint_in(&file), "read once");
+        std::fs::write(&file, (chrono::Utc::now().timestamp() - 600).to_string()).unwrap();
+        assert!(!take_hint_in(&file), "too old");
     }
 
     #[test]

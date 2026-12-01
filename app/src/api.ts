@@ -227,6 +227,8 @@ export const api = {
   otherSaves: (key: string) => invoke<OtherSaves>("other_saves", { key }),
   /** Take back the last time saves of the cloud replaced the ones here. */
   undoReplace: (key: string) => invoke<Outcome>("undo_replace", { key }),
+  /** Start the game: through Steam when it is Steam's or in Steam, else through the launch wrapper (big screen 「开始游戏」). */
+  launchGame: (key: string) => invoke<void>("launch_game", { key }),
   /** Make a version of another save line the progress here. */
   takeSave: (key: string, line: string, id: string) => invoke<Outcome>("take_save", { key, line, id }),
   /** The line this version could share with one that keeps the same saves elsewhere; null when there is none. */
