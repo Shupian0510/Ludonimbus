@@ -243,6 +243,7 @@ ludonimbus-run：从你的云盘拉取较新的存档
 - [OpenList](https://github.com/OpenListTeam/OpenList)（AGPL-3.0）：连接夸克和百度网盘，第一次使用时从它的官方发布页下载。
 - [XGP-save-extractor](https://github.com/Z1ni/XGP-save-extractor)（MIT）：Xbox 应用存档容器的读法，以及每个游戏的存档文件叫什么；它的单个游戏规则在 `adapters/xbox-saves.yaml`。写入的做法参考 [AbioticEditor 的 Game Pass 格式说明](https://christophervr.github.io/AbioticEditor/reference/game-pass-format)。
 - [borealis](https://github.com/xfangfang/borealis)（Apache-2.0）：Switch 客户端的界面。
+- [Kenney Input Prompts](https://kenney.nl/assets/input-prompts)（CC0）：大屏幕模式的手柄按键图标。
 - [Tauri](https://tauri.app/)
 
 ## 许可
