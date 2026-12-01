@@ -6,6 +6,7 @@ use super::{blocking, CmdResult};
 use anyhow::{anyhow, bail, Result};
 use ludonimbus_core::cloud::{self, oauth, AccountInfo, DeviceInfo};
 use ludonimbus_core::config::{self, CloudConfig};
+use ludonimbus_core::presence;
 use ludonimbus_core::sync::Ctx;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -241,6 +242,29 @@ pub async fn list_devices() -> CmdResult<Vec<DeviceInfo>> {
         let mut list = c.list_devices()?;
         list.sort_by_key(|a| std::cmp::Reverse(a.last_seen));
         Ok(list)
+    })
+    .await
+}
+
+/// How many games a device has, from its list of games ([`presence`]).
+#[derive(Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceGames {
+    id: String,
+    /// In its library.
+    added: usize,
+    /// Installed there, one of the cloud's games, not added.
+    installed: usize,
+}
+
+/// How many games each device has, as the devices' lists of games in the
+/// cloud say now (devices before 1.0 write none).
+#[tauri::command]
+pub async fn device_games() -> CmdResult<Vec<DeviceGames>> {
+    blocking(|| {
+        let ctx = Ctx::load()?;
+        let list = presence::read_all(ctx.cloud()?.files())?;
+        Ok(presence::counts(&list).into_iter().map(|(id, (added, installed))| DeviceGames { id, added, installed }).collect())
     })
     .await
 }

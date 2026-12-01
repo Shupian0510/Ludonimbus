@@ -154,6 +154,7 @@
   - 矮头图（184px / 无图 132px），左下标志或名称，右下说明**自动同步规则**（来自 `syncRule.ts`），细节在 `?`。
   - 操作栏（玻璃，吸顶）：一个主按钮说明动作（`同步`；本机存档不见了或还没写过时是 `从云端恢复`；选了 `不备份` 的 Steam 游戏是 `重新备份`，把它改回备份，旁边没有起名的 `备份`；冲突时降级为次级禁用态避免喧宾夺主），`备份`（带字，起名对话框预填默认名）、打开存档文件夹（图标按钮），再是「更多」；右侧为状态胶囊（`Pill`、上次同步时间与设备、本机大小、总时长）。
   - 下方依次为问题 `Alert`（如有）→ **进度**（[`Progress.tsx`](../app/src/components/Progress.tsx)）→ 版本条与撤销行 → 页签（存档、截图、成就、本机文件、设置）。
+  - **版本条里的其他设备**：存档线的组（`.line-group`，实线框 = 共用，虚线框 = 单独存）之后，可以再有淡色的一组 `.line-group.elsewhere`：其他设备的游戏清单（[`presence.rs`](../crates/core/src/presence.rs)，`api.gameDevices`，读本机缓存，不发请求）里有这个游戏、但不在任何一条线上的设备。每个是 `平台标志 + DeviceChip`，`DeviceChip` 的 `title` 说明「在 X 的游戏库里」或「X 上装了这个游戏，还没加入游戏库」，后者再带 `.member-tag`「未加入」。云端存档页的版本条一样显示这一组。虚线只用来表示单独存的线，不用在这里。
   - 「设置」页签顶部放 Steam 自动同步、游戏位置、游戏本体，有问题时页签旁带黄点；最底部「不再管理」使用 `Popconfirm`（不是危险色：不删任何存档文件）。
 - **存档行**：固定列顺序：`平台 | 时间（备份为名字+标记）| 设备 | 比较（新旧、多玩时长）| 大小 | 主操作（恢复）· 转为备份 · 更多`。窗口窄时先压平台和比较两列（`minmax`），大小和按钮不被挤到一起。
 - **存档页签的看法与批量**（[`Saves.tsx`](../app/src/components/Saves.tsx)）：这里的存档多于一份时，上方一行（`.saves-bar`）右侧是 `选择`（只有本机的游戏有）和两段 `列表 | 分支树`（记住在 `ln.savesView`）。
@@ -187,7 +188,7 @@
 |---|---|---|
 | `StatusPill` / `Pill` / `statusVisual` | [`app/src/components/kit.tsx`](../app/src/components/kit.tsx) | **同步状态的唯一数据源**：状态色、语义图标与文案由 `statusVisual(status)`（结合 [`format.ts`](../app/src/format.ts)）统一决定 |
 | `SaveCard` / `SaveCompare` | [`app/src/components/kit.tsx`](../app/src/components/kit.tsx) | 存档对比与冲突决策舞台：带 `role="cloud" \| "local"` 来源标识、大号等宽时间、设备、时长差、文件大小、方向连接器（单向取回用蓝箭头，双向冲突用琥珀分歧标）与盾牌承诺小字；冲突时两卡等权、均不为蓝色主按钮 |
-| `PlatformMark` / `DeviceChip` / `When` / `Delta` / `PlayDelta` / `Stat` / `ConvertChip` / `SourceHead` / `Bars` / `Meter` | [`app/src/components/kit.tsx`](../app/src/components/kit.tsx) | 全端与掌机模式共用的原子事实组件；`DeviceChip` 根据硬件 `kind` 显示对应设备图标，本机用强调色 |
+| `PlatformMark` / `DeviceChip` / `When` / `Delta` / `PlayDelta` / `Stat` / `ConvertChip` / `SourceHead` / `Bars` / `Meter` | [`app/src/components/kit.tsx`](../app/src/components/kit.tsx) | 全端与掌机模式共用的原子事实组件；`DeviceChip` 根据硬件 `kind` 显示对应设备图标，本机用强调色，`title` 可以换掉悬停时默认的设备名 |
 | `SteamUseControl` / `SteamBulkBar` | [`app/src/components/SteamGames.tsx`](../app/src/components/SteamGames.tsx) | Steam 游戏三段选择（`不备份 \| 备份 \| 同步`），三态分色区分（中性灰 / 翡翠绿 / 天青蓝），在添加游戏、设置与游戏页复用；`SteamBulkBar` 是对全部 Steam 游戏做的事（全部备份、新装自动备份、全部改成同步），在「添加游戏」的 Steam 页和设置的 Steam 列表上 |
 | `usePlatforms` / `PlatformLogo` / `PlatformTag` / `PlatformPlaces` / `SteamRootField` | [`app/src/components/Platforms.tsx`](../app/src/components/Platforms.tsx) | 游戏平台的唯一来源：平台列表（名字、程序、选过的文件夹）、平台标志、平台在哪里和怎么找到它；添加游戏、游戏库的平台筛选和设置共用 |
 | `Button` | [`app/src/components/ui.tsx`](../app/src/components/ui.tsx) | 同步 `busyRef` 锁防止异步操作重复提交，自动展示行内 spinner 与 `busyText`，禁用态设 `aria-busy`，自动通知所在 `Modal`/`Drawer` 锁定关闭 |

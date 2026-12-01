@@ -140,6 +140,8 @@ export const library: typeof Zh.library = {
   platformTitle: "Filter by platform",
   allPlatforms: "All platforms",
   kinds: { platform: "Platforms", emulator: "Emulators", other: "Other" },
+  devicesWith: (names) => `Also on ${names.join(", ")}`,
+  notAddedOn: (name) => `${name} (not added)`,
   lastPlayed: (device, when) => (device ? `Last played on ${device}${when ? ` (${when})` : ""}` : `Last played: ${when ?? "—"}`),
   col: { game: "Game", status: "Status", local: "Saves here", lastSync: "Last sync", playtime: "Playtime" },
   ludusavi: "Ludusavi database",
@@ -278,8 +280,11 @@ export const savelib: typeof Zh.savelib = {
   played: (when) => `Last played ${when}`,
   manual: "manual",
   independent: "own",
-  linesHint: "Marks joined together share one progress; ones that stand apart keep their own. Click This PC to change it.",
+  linesHint: "Marks joined together share one progress; ones that stand apart keep their own. Click This PC to change it. The faint group at the end is other devices that have the game too; \"not added\" means installed there but not in its library.",
   lineSharedTitle: "These devices share one progress",
+  elsewhereTitle: "These devices have the game too",
+  deviceAdded: (name) => `In ${name}'s library`,
+  deviceInstalled: (name) => `Installed on ${name}, not in its library`,
   lineOwnTitle: (name) => (name ? `"${name}": progress only these devices have` : "Progress only these devices have"),
   changeHere: "How this device keeps its saves",
   lineShared: "Share with the other devices",
@@ -559,6 +564,8 @@ export const devices: typeof Zh.devices = {
   removeText: "This only removes the device's listing from the cloud. All saves and version history it uploaded remain intact.",
   removed: (name) => `Removed "${name}"`,
   gamesCount: (n) => `${n} ${plural(n, "game", "games")}`,
+  installedCount: (n) => `${n} more installed, not added`,
+  installedHint: "Games installed on this device that the cloud has too, not in its library yet",
 };
 
 export const pathField: typeof Zh.pathField = {

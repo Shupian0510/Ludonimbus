@@ -25,6 +25,28 @@ pub struct State {
     /// installed after are added by themselves ([`crate::steamcloud::backup_new`]).
     #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub steam_seen: std::collections::BTreeSet<u32>,
+    /// What this device last wrote to its file of the games it has
+    /// ([`crate::presence`]).
+    #[serde(skip_serializing_if = "PresenceSeen::is_unknown")]
+    pub presence: PresenceSeen,
+}
+
+/// This device's file of the games it has, as last written
+/// ([`crate::presence::due`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PresenceSeen {
+    /// What it said ([`crate::presence`] works it out), without the time.
+    pub digest: String,
+    /// The cloud it was written to, as a short hash of its settings.
+    pub scope: String,
+    pub at: Option<DateTime<Utc>>,
+}
+
+impl PresenceSeen {
+    fn is_unknown(&self) -> bool {
+        self.at.is_none()
+    }
 }
 
 /// The layout of the connected cloud as this device last saw it, so that a

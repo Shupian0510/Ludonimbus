@@ -263,6 +263,7 @@ fn main() {
             commands::lines::join_suggestion,
             commands::lines::join_answer,
             commands::lines::game_line_members,
+            commands::lines::game_devices,
             commands::lines::other_saves,
             commands::lines::take_save,
             commands::lines::share_offer,
@@ -320,6 +321,7 @@ fn main() {
             commands::cloud::cloud_disconnect,
             commands::cloud::cloud_account,
             commands::cloud::list_devices,
+            commands::cloud::device_games,
             commands::cloud::rename_device,
             commands::cloud::delete_device,
             // Screenshots

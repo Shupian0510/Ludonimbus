@@ -231,6 +231,7 @@ scripts/             构建与发布脚本
 
 ```text
 Ludonimbus/devices/<设备>.json
+Ludonimbus/presence/<设备>.json                         这台设备有哪些游戏（游戏库里的、装了没加入的；没有路径，见 presence.rs）
 Ludonimbus/games/<游戏>/game.json
 Ludonimbus/games/<游戏>/snapshots/<版本>.zip
 Ludonimbus/gamebackup/chunks/<blake3>                  游戏本体备份的数据块，所有游戏共用（见 plan-game-backup.md）

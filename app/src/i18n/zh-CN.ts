@@ -145,6 +145,9 @@ export const library = {
   platformTitle: "按平台筛选",
   allPlatforms: "全部平台",
   kinds: { platform: "游戏平台", emulator: "模拟器", other: "其他" } as Record<"platform" | "emulator" | "other", string>,
+  /** 灰卡悬停：有这个游戏的其他设备，没加入游戏库的标出来。 */
+  devicesWith: (names: string[]) => `也在：${names.join("、")}`,
+  notAddedOn: (name: string) => `${name}（没加入）`,
   lastPlayed: (device: string | null, when: string | null) => (device ? `上次在 ${device} 玩${when ? `（${when}）` : ""}` : `上次玩：${when ?? "—"}`),
   col: { game: "游戏", status: "状态", local: "本机存档", lastSync: "上次同步", playtime: "游戏时间" },
   ludusavi: "Ludusavi 数据库",
@@ -288,8 +291,12 @@ export const savelib = {
   played: (when: string) => `上次玩：${when}`,
   manual: "手动",
   independent: "独立",
-  linesHint: "连在一起的共用同一个进度，分开放的各存各的。点「本机」可以改。",
+  linesHint: "连在一起的共用同一个进度，分开放的各存各的。点「本机」可以改。最后淡色的一组是也有这个游戏的其他设备，「未加入」是装了但没加入游戏库。",
   lineSharedTitle: "这些设备共用同一个进度",
+  /** 也有这个游戏、但不在任何一条存档线上的设备（它们的游戏清单里有）。 */
+  elsewhereTitle: "这些设备也有这个游戏",
+  deviceAdded: (name: string) => `在 ${name} 的游戏库里`,
+  deviceInstalled: (name: string) => `${name} 上装了这个游戏，还没加入游戏库`,
   lineOwnTitle: (name: string) => (name ? `「${name}」：只属于这些设备的进度` : "只属于这些设备的进度"),
   changeHere: "这台设备怎么存",
   lineShared: "和其他设备共用",
@@ -567,6 +574,8 @@ export const devices = {
   removeText: "只会删除云盘里这台设备的登记名片，它以前上传的存档和版本历史都会完整保留。",
   removed: (name: string) => `已移除「${name}」`,
   gamesCount: (n: number) => `${n} 个游戏`,
+  installedCount: (n: number) => `另有 ${n} 个装了没加入`,
+  installedHint: "装在这台设备上、云端也有的游戏，还没加入它的游戏库",
 };
 
 export const pathField = {

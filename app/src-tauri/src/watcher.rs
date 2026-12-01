@@ -417,8 +417,10 @@ pub fn spawn(app: AppHandle) {
     // Games Steam installed since: backed up by themselves when the user
     // asked for that (Settings → Steam); and games that got saves in an
     // emulator whose new games join by themselves (its panel in the
-    // library). Shortly after start, then every ten minutes. Only Steam's
-    // app manifests and the emulators' own folders are read.
+    // library); and the list of the games this device has, for the other
+    // devices (`presence`). Shortly after start, then every ten minutes.
+    // Only Steam's app manifests, the platforms' records and the emulators'
+    // own folders are read.
     let steam_app = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(90));
@@ -428,6 +430,13 @@ pub fn spawn(app: AppHandle) {
                 let emulators = !ludonimbus_core::emulibrary::add_new_games(&cfg, &ludonimbus_core::emulibrary::Outside::here()).is_empty();
                 if steam || emulators {
                     let _ = steam_app.emit("library-changed", ());
+                }
+            }
+            // Which games this device has, for the other devices: written
+            // when it changed (at most every ten minutes) or a day passed.
+            if let Ok(ctx) = Ctx::load() {
+                if let Err(e) = ludonimbus_core::presence::refresh_own(&ctx) {
+                    logger::log("watcher", format!("writing which games this device has failed: {e:#}"));
                 }
             }
             std::thread::sleep(Duration::from_secs(10 * 60));

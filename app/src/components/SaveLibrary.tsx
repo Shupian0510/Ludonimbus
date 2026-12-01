@@ -3,7 +3,7 @@
 // hand. Moving saves from one version to another is the save migration
 // screen (Migrate.tsx).
 import { useEffect, useMemo, useState } from "react";
-import { api, CloudOnlyView, errorText, GameSource, GameView, JoinSuggestion, LineMember, OtherInstall, Outcome, Overview, PlatformMarks, SaveLine, ShareOffer } from "../api";
+import { api, CloudOnlyView, errorText, GameDevices, GameSource, GameView, JoinSuggestion, LineMember, OtherInstall, Outcome, Overview, PlatformMarks, SaveLine, ShareOffer } from "../api";
 import { outcomeText } from "../format";
 import { currentLang, msg, useT } from "../i18n";
 import { DeviceChip, learnDeviceKinds, PlatformMark, When } from "./kit";
@@ -139,6 +139,21 @@ export function VersionBar({
     setAdding(false);
   };
 
+  // The other devices that have the game, as their lists of games say: the ones on no line yet get a mark of their own.
+  const [devs, setDevs] = useState<GameDevices | null>(null);
+  useEffect(() => {
+    if (!hasCloud) return setDevs(null);
+    let live = true;
+    api.gameDevices(current).then(
+      (d) => {
+        learnDeviceKinds(d.devices.map((x) => ({ name: x.device, kind: x.kind })));
+        if (live) setDevs(d);
+      },
+      () => live && setDevs(null),
+    );
+    return () => void (live = false);
+  }, [current, hasCloud, tick]);
+
   useEffect(() => {
     if (!game || !hasCloud) return setLines(null);
     let live = true;
@@ -269,6 +284,9 @@ export function VersionBar({
   // Lines somebody is on; before the cloud answers, just this device.
   const groups = (lines?.lines.filter((l) => l.members.length > 0) ?? []).sort((a, b) => Number(b.current) - Number(a.current));
   const others = members.filter((m) => m.key !== current);
+  // Devices whose lists have the game but that are on no line here (none yet, or their record is older).
+  const onLines = new Set(groups.flatMap((l) => l.members.map((m) => m.device)));
+  const elsewhere = devs?.devices.filter((d) => !onLines.has(d.device)) ?? [];
 
   return (
     <div className="version-bar">
@@ -285,7 +303,18 @@ export function VersionBar({
           {!l.shared && <span className="line-name">{s.independent}</span>}
         </span>
       ))}
-      {(game || groups.length > 0) && <Hint text={s.linesHint} />}
+      {elsewhere.length > 0 && (
+        <span className="line-group elsewhere" title={s.elsewhereTitle}>
+          {elsewhere.map((d) => (
+            <span key={d.device} className="member">
+              <PlatformMark mark={devs?.platforms[d.platform]} size={15} />
+              <DeviceChip name={d.device} kind={d.kind} title={d.added ? s.deviceAdded(d.device) : s.deviceInstalled(d.device)} />
+              {!d.added && <span className="member-tag">{s.notAdded}</span>}
+            </span>
+          ))}
+        </span>
+      )}
+      {(game || groups.length > 0 || elsewhere.length > 0) && <Hint text={s.linesHint} />}
       {(others.length > 0 || fresh.length > 0) && (
         <div className="chips">
           {others.length > 0 &&

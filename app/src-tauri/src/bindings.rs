@@ -45,6 +45,7 @@ fn roots(v: &mut impl TypeVisitor) {
     v.visit::<sync::LineInfo>();
     v.visit::<join::Suggestion>();
     v.visit::<commands::lines::LineList>();
+    v.visit::<commands::lines::GameDevices>();
     v.visit::<commands::lines::OtherSaves>();
     v.visit::<commands::lines::ShareOffer>();
     v.visit::<commands::saves::UploadResult>();
@@ -75,6 +76,7 @@ fn roots(v: &mut impl TypeVisitor) {
     v.visit::<cloud::migrate::Report>();
     v.visit::<commands::cloud::OpenListInfo>();
     v.visit::<cloud::DeviceInfo>();
+    v.visit::<commands::cloud::DeviceGames>();
     // Screenshots
     v.visit::<commands::screenshots::GalleryView>();
     v.visit::<screenshots::Report>();
