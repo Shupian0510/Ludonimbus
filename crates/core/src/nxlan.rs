@@ -1344,24 +1344,68 @@ fn sources(cfg: &AppConfig, d: &Paired, title: u64, card: &str, own_line: &str) 
     }
     // Each other version's newest that the Switch can take: the card's
     // lines that aren't a Switch user's.
-    let cloud = cloud(cfg)?;
-    if let Some(record) = cloud.card(card)? {
-        for line in record.lines.iter().filter(|l| !l.id.starts_with("switch")) {
-            let Some(rule) = takes_from(title, &line.format) else { continue };
-            let listed = cloud.list_snapshots(&line_key(&record.id, &line.id))?;
-            let Some(s) = sync::mainline_head(&listed.into_iter().filter(|s| !s.incomplete).collect::<Vec<_>>()) else { continue };
-            let label = match &line.name {
-                Some(n) if !n.is_empty() => format!("{} - {n}", platform_label(&s.platform)),
-                _ => platform_label(&s.platform),
-            };
-            items.push(item(&s, &line.id, "platform", label, rule.is_some()));
-        }
+    for o in others_of(cfg, title, card)? {
+        items.push(item(&o.head, &o.line, "platform", o.label.clone(), o.rule.is_some()));
     }
     // The rest of the player's versions.
     for s in usable.iter().filter(|s| !shown.contains(&s.id)).take(SOURCES_MAX) {
         items.push(item(s, own_line, "auto", s.device_name.clone(), false));
     }
     Ok(json!({ "key": card, "line": own_line, "headId": head.map(|h| h.id), "forked": heads.len() > 1, "items": items }))
+}
+
+/// Another version of a Switch title that its Switch can take saves from
+/// ([`sources`]'s "platform" group, and what the outbox of a Switch that
+/// reaches the cloud itself offers, [`crate::consoles`]): a line of the
+/// title's card that isn't a Switch user's.
+pub(crate) struct Other {
+    /// The line's id on the card, and its line key.
+    pub line: String,
+    pub key: String,
+    /// What the Switch calls it (`Ryujinx`, `Steam - Bedroom`…).
+    pub label: String,
+    /// The line's format, and its newest complete version.
+    pub format: String,
+    pub head: SnapshotSummary,
+    /// The game's rule when the saves go through it (another platform's
+    /// files); none when they are the Switch's own (an emulator's).
+    pub rule: Option<&'static crate::crosssaves::Rule>,
+}
+
+/// The other versions of the title's card (`card`: its game key) the
+/// Switch can take, each with its newest version. One look at the game
+/// records, and one listing per such line.
+pub(crate) fn others_of(cfg: &AppConfig, title: u64, card: &str) -> Result<Vec<Other>> {
+    let cloud = cloud(cfg)?;
+    let Some(record) = cloud.card(card)? else { return Ok(Vec::new()) };
+    let mut out = Vec::new();
+    for line in record.lines.iter().filter(|l| !l.id.starts_with("switch")) {
+        let Some(rule) = takes_from(title, &line.format) else { continue };
+        let key = line_key(&record.id, &line.id);
+        let listed = cloud.list_snapshots(&key)?;
+        let Some(head) = sync::mainline_head(&listed.into_iter().filter(|s| !s.incomplete).collect::<Vec<_>>()) else { continue };
+        let label = match &line.name {
+            Some(n) if !n.is_empty() => format!("{} - {n}", platform_label(&head.platform)),
+            _ => platform_label(&head.platform),
+        };
+        out.push(Other { line: line.id.clone(), key, label, format: line.format.clone(), head, rule });
+    }
+    Ok(out)
+}
+
+/// An other version ([`others_of`]) as the zip a Switch writes from: as it
+/// is when its files are the Switch's own, else converted by the game's
+/// rule on top of the user's newest version `base` (the Switch's settings
+/// and device save come from there), as a download over the network is.
+/// `own`: the key of the user's line.
+pub(crate) fn other_zip_for_switch(cfg: &AppConfig, card: &str, own: &str, o: &Other, base: Option<&str>, title: u64) -> Result<Vec<u8>> {
+    match o.rule {
+        None => version_for_switch(cfg, &o.key, &o.head.id, title, "outbox"),
+        Some(rule) => {
+            let f = Fetch { card: card.to_string(), line: Some(o.line.clone()), own: own.to_string(), id: o.head.id.clone(), base: base.map(str::to_string) };
+            converted_for_switch(cfg, &o.key, &o.format, rule, &f, title, "outbox")
+        }
+    }
 }
 
 fn device_tuple(d: &Paired) -> (String, String) {

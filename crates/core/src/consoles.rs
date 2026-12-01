@@ -5,8 +5,11 @@
 //! ```text
 //! consoles/nx-<Switch id>/inbox/<ULID>.zip   its backups (only the Switch writes here)
 //! consoles/nx-<Switch id>/seen.json          which of them this PC took in, and how
-//! consoles/nx-<Switch id>/outbox.json        the newest version of each of its games, per user
+//! consoles/nx-<Switch id>/outbox.json        the newest version of each of its games, per user,
+//!                                            and of each other version of them it can take
 //! consoles/outbox/<version id>.zip           those versions, as the zip a Switch writes from
+//! consoles/outbox/<version id>-on-<base>.zip another platform's version, converted by the
+//!                                            game's rule on top of a user's newest (`base`)
 //! ```
 //!
 //! A backup in the inbox is the zip the Switch would upload over the
@@ -66,8 +69,10 @@ pub fn outbox_index(id: &str) -> String {
 fn exports_dir() -> String {
     join(&[DIR, "outbox"])
 }
-fn export_path(version: &str) -> String {
-    join(&[DIR, "outbox", &format!("{version}.zip")])
+/// An exported zip: `<version>.zip`, or `<version>-on-<base>.zip` for
+/// another version converted on top of a user's newest one.
+fn export_path(name: &str) -> String {
+    join(&[DIR, "outbox", name])
 }
 
 /// What became of the backups in a Switch's inbox, by file name.
@@ -98,9 +103,17 @@ pub struct Outbox {
     pub updated: Option<DateTime<Utc>>,
     #[serde(default)]
     pub entries: Vec<Exported>,
+    /// For each user, the newest version of each of the game's other
+    /// versions the Switch can take ([`nxlan::others_of`]: an emulator's,
+    /// another platform's through the game's rule, converted here), so they
+    /// can be taken while this PC is away too. Apart from `entries`, which
+    /// a Switch reads one per game and user.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub others: Vec<Exported>,
 }
 
-/// The newest version of one user's saves of one game.
+/// The newest version of one user's saves of one game (or, in
+/// [`Outbox::others`], of another version of the game).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Exported {
@@ -119,6 +132,15 @@ pub struct Exported {
     pub size: u64,
     /// Where its zip is, from the top of Ludonimbus's folder.
     pub zip: String,
+    /// Another version's: the line of the card it is on, what the Switch
+    /// calls it, and whether the game's rule converted it (on top of the
+    /// user's newest version).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub convert: bool,
 }
 
 /// What a run did.
@@ -189,6 +211,9 @@ pub fn run(cfg: &AppConfig) -> Result<Report> {
     }
     let due = state.last_export.is_none_or(|t| now - t > Duration::hours(EXPORT_EVERY_HOURS));
     if CHANGED.swap(false, Ordering::SeqCst) || due {
+        // The game records as they are now: another version may just have
+        // got a line on a card (what the outbox offers besides its own).
+        cloud.forget_records();
         let present: HashSet<String> = store.list(&exports_dir())?.into_iter().filter(|e| !e.is_dir).map(|e| e.name).collect();
         let mut named = HashSet::new();
         // Read again: games backed up through an inbox were added to its
@@ -377,47 +402,106 @@ fn take_inbox(store: &dyn Store, d: &Paired) -> Result<(usize, usize, Seen)> {
     Ok((taken, refused, seen))
 }
 
+/// The exported zip `name`: made by `build` unless the outbox named it
+/// before and the cloud still has it. Its path and size.
+fn exported_zip(
+    store: &dyn Store,
+    old: &Outbox,
+    present: &HashSet<String>,
+    name: &str,
+    made: &mut usize,
+    build: impl FnOnce() -> Result<Vec<u8>>,
+) -> Result<(String, u64)> {
+    let path = export_path(name);
+    if present.contains(name) {
+        if let Some(x) = old.entries.iter().chain(&old.others).find(|x| x.zip == path) {
+            return Ok((path, x.size));
+        }
+    }
+    let bytes = build()?;
+    store.write(&path, &bytes)?;
+    *made += 1;
+    Ok((path, bytes.len() as u64))
+}
+
 /// Export the newest version of each of a Switch's games, per user it
-/// syncs, and write its outbox. Returns how many zips were made, and the
-/// zips its outbox names.
+/// syncs, and of each of the game's other versions it can take, and write
+/// its outbox. Returns how many zips were made, and the zips its outbox
+/// names.
 fn export(cfg: &AppConfig, store: &dyn Store, d: &Paired, present: &HashSet<String>) -> Result<(usize, Vec<String>)> {
     let old: Outbox = read_json(store, &outbox_index(&d.id))?.unwrap_or_default();
-    let mut entries = Vec::new();
+    let (mut entries, mut others) = (Vec::new(), Vec::new());
     let mut made = 0;
     for t in &d.titles {
         let Ok(title) = u64::from_str_radix(t, 16) else { continue };
         let Some(card) = nxlan::card_of(cfg, title)? else { continue };
+        // The game's other versions (an emulator's, another platform's
+        // through the game's rule): what can't be read now is left out.
+        let theirs = nxlan::others_of(cfg, title, &card).unwrap_or_else(|e| {
+            log(format!("{t}: the game's other versions couldn't be read for the outbox: {e:#}"));
+            Vec::new()
+        });
         for u in d.users.iter().filter(|u| u.sync) {
             let key = nxlan::line_for(d, &card, u);
-            let Some(head) = nxlan::head_of(cfg, &key)? else { continue };
-            let zip = export_path(&head.id);
-            let file = format!("{}.zip", head.id);
-            let size = match old.entries.iter().find(|x| x.id == head.id).filter(|_| present.contains(&file)) {
-                Some(x) => x.size,
-                None => {
-                    let bytes = nxlan::zip_for_switch(cfg, &key, &head.id, title)?;
-                    store.write(&zip, &bytes)?;
-                    made += 1;
-                    bytes.len() as u64
-                }
-            };
-            entries.push(Exported {
-                title: t.clone(),
-                user: u.uid.clone(),
-                id: head.id.clone(),
-                created_at: head.created_at,
-                device: head.device_name.clone(),
-                device_id: head.device_id.clone(),
-                size,
-                zip,
-            });
+            let head = nxlan::head_of(cfg, &key)?;
+            if let Some(head) = &head {
+                let (zip, size) =
+                    exported_zip(store, &old, present, &format!("{}.zip", head.id), &mut made, || nxlan::zip_for_switch(cfg, &key, &head.id, title))?;
+                entries.push(Exported {
+                    title: t.clone(),
+                    user: u.uid.clone(),
+                    id: head.id.clone(),
+                    created_at: head.created_at,
+                    device: head.device_name.clone(),
+                    device_id: head.device_id.clone(),
+                    size,
+                    zip,
+                    line: None,
+                    label: None,
+                    convert: false,
+                });
+            }
+            for o in &theirs {
+                // Converted on top of the user's newest version: one zip for
+                // each pair. As it is: one zip for all, by its version.
+                let base = o.rule.and(head.as_ref()).map(|h| h.id.clone());
+                let name = match o.rule {
+                    None => format!("{}.zip", o.head.id),
+                    Some(_) => format!("{}-on-{}.zip", o.head.id, base.as_deref().unwrap_or("none")),
+                };
+                let built = exported_zip(store, &old, present, &name, &mut made, || nxlan::other_zip_for_switch(cfg, &card, &key, o, base.as_deref(), title));
+                let (zip, size) = match built {
+                    Ok(z) => z,
+                    Err(e) => {
+                        log(format!("{t}: {} of {} not exported: {e:#}", o.head.id, o.label));
+                        continue;
+                    }
+                };
+                others.push(Exported {
+                    title: t.clone(),
+                    user: u.uid.clone(),
+                    id: o.head.id.clone(),
+                    created_at: o.head.created_at,
+                    device: o.head.device_name.clone(),
+                    device_id: o.head.device_id.clone(),
+                    size,
+                    zip,
+                    line: Some(o.line.clone()),
+                    label: Some(o.label.clone()),
+                    convert: o.rule.is_some(),
+                });
+            }
         }
     }
-    let zips = entries.iter().map(|e| format!("{}.zip", e.id)).collect();
-    if entries != old.entries {
-        write_json(store, &outbox_index(&d.id), &Outbox { updated: Some(Utc::now()), entries })?;
+    let zips = entries.iter().chain(&others).map(|e| e.zip.rsplit('/').next().unwrap_or_default().to_string()).collect();
+    if entries != old.entries || others != old.others {
+        write_json(store, &outbox_index(&d.id), &Outbox { updated: Some(Utc::now()), entries, others })?;
     }
     Ok((made, zips))
+}
+
+fn log(msg: String) {
+    crate::logger::log("nx", msg);
 }
 
 /// Delete exported zips no outbox names, once they are a day old.
