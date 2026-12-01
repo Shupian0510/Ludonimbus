@@ -1394,12 +1394,20 @@ textarea.input.report-body {
 .detail {
   min-height: 100%;
 }
-/* Short, so the first screen holds the progress and how the game syncs (docs/ui-design.md 4). */
+/* Wide, as the art is drawn (Steam's backgrounds are about 3:1), within bounds so the progress and the
+   settings used most stay near the top; it fades into the page at the bottom (theme.css .hero-shade). */
 .hero {
   position: relative;
-  height: 184px;
+  aspect-ratio: 32 / 9;
+  min-height: 220px;
+  max-height: 420px;
   overflow: hidden;
   background: var(--bg) center / cover no-repeat;
+}
+/* Only a cover to show, blurred: no need to be tall. */
+.hero.hero-plain {
+  aspect-ratio: auto;
+  height: 220px;
 }
 .hero-plain::before {
   content: "";
@@ -1678,8 +1686,10 @@ textarea.input.report-body {
 .save-main {
   flex: 1;
   display: grid;
-  /* Narrow windows (and the branch tree beside it) take from the platform and the comparison first. */
-  grid-template-columns: minmax(84px, 120px) minmax(130px, 2fr) minmax(96px, 1fr) minmax(0, 150px) 64px;
+  /* The same six columns in every row, whatever a row has (Saves.tsx): the platform's logo, when (and its
+     name or note), the device, play time at that save (and the difference from the save here), how it
+     compares with the save here, size. Narrow windows take from the comparison first. */
+  grid-template-columns: 24px minmax(150px, 2fr) minmax(100px, 1fr) minmax(96px, 150px) minmax(0, 110px) 64px;
   align-items: center;
   gap: 12px;
   padding: 10px 14px;
@@ -1695,6 +1705,27 @@ button.save-main:not(:disabled) {
 }
 button.save-main:hover:not(:disabled) {
   background: rgba(255, 255, 255, 0.02);
+}
+.save-plat {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  color: var(--text-2);
+}
+.save-plat img {
+  border-radius: 4px;
+}
+/* Play time when it was saved, and how much more or less than the save here. */
+.save-play {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
 }
 .save-when {
   display: flex;
@@ -4756,6 +4787,8 @@ button.member:hover {
 }
 /* A game without artwork: a short header, not an empty one. */
 .hero.hero-none {
+  aspect-ratio: auto;
+  min-height: 0;
   height: 132px;
   background: linear-gradient(160deg, var(--surface-hover), var(--surface-inset));
 }
@@ -5875,4 +5908,34 @@ code.sample {
 .hh .hh-cv-row .hh-cv-chip.on {
   border-color: var(--accent);
   background: var(--accent-soft);
+}
+
+/* The game page's Steam card (GameDetail): what starting it from Steam does now, in one line with its
+   mark, then what can be done (start it from Steam, repair, remove; or add it). */
+.steam-state {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 2px 0 14px;
+  color: var(--text-2);
+  line-height: 1.55;
+}
+.steam-state svg {
+  flex: none;
+  margin-top: 3px;
+}
+.steam-state.ok {
+  color: var(--text);
+}
+.steam-state.ok svg {
+  color: var(--ok);
+}
+.steam-state.warn {
+  color: var(--warn-text);
+}
+.steam-state.bad {
+  color: var(--bad-text);
+}
+.steam-card.on .panel-head > svg:first-child {
+  color: var(--accent);
 }

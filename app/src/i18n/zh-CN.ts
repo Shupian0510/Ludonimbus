@@ -1113,8 +1113,13 @@ export const saves = {
   unsentHint: "这份存档基于的旧版本在云端已经没有了，缺的文件在这台设备上也找不到，所以没有上传。它自己的文件留在这台设备上，可以导出。",
   dismiss: "不再显示",
   /** 存档页签的两种看法：列表、分支树（每份存档从哪一份接着玩出来）。 */
-  viewList: "列表",
-  viewTree: "分支树",
+  /** 分支树：最新的一打先显示，更早的折起来；星标存成起了名字的备份。 */
+  earlier: (n: number) => `更早的 ${n} 份`,
+  earlierHide: "收起更早的",
+  playTitle: "存这份时的游戏时间；后面是和这里的存档相比多玩或少玩的",
+  keepNamed: "存为备份…",
+  keepTitle: "存为备份",
+  keepText: "起个名字。备份一直保留，不会被自动清理；分支树里它是琥珀色的菱形，以后可以随时恢复到这一份。",
   treeHint: "每份存档是从哪一份接着玩出来的。回到旧存档继续玩、或者两台设备从同一份各自玩下去，就会分出一条新的分支。虚线是替换前保留的进度。",
   treeFork: (n: number) => `从这里分出 ${n} 条`,
   treeEarlier: "更早的存档已按保留规则清理",
@@ -1602,6 +1607,11 @@ export const game = {
   addSteamHint: "一键在 Steam 里创建快捷方式：从 Steam 启动就会自动同步存档，还能用 Steam 的游戏时长、截图和手柄设置。",
   addSteamNeedsExe: "设置好游戏程序后，可以一键加入 Steam。",
   addSteam: "加入 Steam…",
+  /** 游戏页 Steam 卡片的一行：从 Steam 启动现在会怎样。 */
+  steamStateOn: "从 Steam 启动时，先取回云端的新存档；退出后上传。",
+  steamStateOff: "已关闭：Steam 快捷方式恢复了原样，从 Steam 启动不再同步。",
+  startFromSteam: "从 Steam 启动",
+  startFromSteamTitle: "经 Steam 启动这个游戏，开始前和退出后都会同步",
   /** 一个游戏有几个版本时，加入 Steam 的是哪个。 */
   addSteamVersion: (version: string) => `把 ${version} 版加入 Steam…`,
   withVersion: (name: string, version: string) => `${name}（${version}）`,

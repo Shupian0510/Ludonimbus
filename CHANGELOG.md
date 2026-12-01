@@ -45,7 +45,7 @@ Ludonimbus 现在是你的个人云端游戏数据中心：存档、游戏时间
 - 改进：「恢复」一份存档可以撤销：换之前这里的存档会先保留。「锁定」和「备注」合成「备份」：点星标把一份存档转为备份，一直保留，可以起名字；游戏页的「备份」直接存一份起了名字的备份。
 - 新增：把一份存档导出成 `.lnsave` 文件发给朋友；朋友导入后多出一份备份，不改他本机的存档。
 - 新增：删除的存档先进「最近删除」，30 天内可以放回。
-- 新增：「分支树」：存档页签右上角切换成树，每份存档画在它接着玩的那一份下面。回到旧存档继续玩、或者两台设备从同一份各自玩下去，会分出一条新的分支；备份是菱形，替换前保留的进度是空心的，当前的是绿色。
+- 新增：「分支树」：存档页签画成一棵树，每份存档画在它接着玩的那一份下面（以前的列表看法去掉了，两种只差左边的线）。每一行同样的几列对齐：平台、时间、设备、存这份时的游戏时间和比这里多玩或少玩多少、比这里新多少、大小；最新的 12 份先显示，更早的点一下展开。星标直接问一个名字，存成一份备份。回到旧存档继续玩、或者两台设备从同一份各自玩下去，会分出一条新的分支；备份是菱形，替换前保留的进度是空心的，当前的是绿色。
 - 新增：存档多的时候可以「选择」多份，一起转为备份、取消备份或删除（删除的进「最近删除」，最新的一份和备份不会删）。
 
 游戏库和界面
@@ -64,7 +64,7 @@ Ludonimbus 现在是你的个人云端游戏数据中心：存档、游戏时间
 - 新增：收藏夹和 Steam 双向同步（需要 Steam 插件，Millennium 或 Decky）：★ 收藏对 Steam 的「收藏」，你建的收藏夹对 Steam 里同名的收藏夹，两边都能加游戏、移出、改名和删除。Steam 里另有一个「Ludonimbus」收藏夹，装着游戏库里所有在 Steam 中的游戏，可以在 Steam 或「设置 → Steam」里改名，也可以关掉。只动游戏库里的游戏，Steam 自己的收藏夹和动态收藏夹不碰。
 - 改进：游戏名可以用中文、封面照样好找：在「更换封面」里用英文名搜到游戏、选一张图后，Ludonimbus 记住它是 SteamGridDB 上的哪个游戏，下次直接按它搜，背景、Logo、图标这些还缺的图片也从它自动配上；Steam 里显示的还是你起的游戏名。
 - 改进：同一个游戏的几个版本（Steam、Xbox、Epic、GOG、模拟器……）是平等的：最近玩的那个是当前版本，卡片显示它、点开就是它，版本标志里它排第一并亮起（看 Ludonimbus 记的游戏时段和 Steam 自己的「上次玩」）。
-- 改进：游戏页最上面先看到进度：现在的存档和别处最新的存档并排显示，要你决定时每张卡片一个按钮；头图变矮，右下写明这个游戏怎么同步（比如「从 Steam 启动时同步，退出时上传」），主按钮写明会做什么；操作栏下面和 0.6 一样是两张最常用的卡片：Steam 自动同步（加入 Steam）和游戏位置，再下面是存档历史；游戏本体在「设置」页签。
+- 改进：游戏页最上面先看到进度：现在的存档和别处最新的存档并排显示，要你决定时每张卡片一个按钮；头图变矮，右下写明这个游戏怎么同步（比如「从 Steam 启动时同步，退出时上传」），主按钮写明会做什么；头图按画的比例更高地显示，底部渐变进页面；操作栏下面和 0.6 一样是两张最常用的卡片（Steam 卡片写明从 Steam 启动会怎样，可以直接「从 Steam 启动」）：Steam 自动同步（加入 Steam）和游戏位置，再下面是存档历史；游戏本体在「设置」页签。
 - 改进：一个游戏有几个版本时，游戏页横幅下一排版本：亮着的就是这一页的版本，最近玩的写「最近玩」，已加入 Steam 的写「已加入 Steam」，本机装着、还没加入的带「+」，点一下切过去或加入。「加入 Steam」写明加的是哪个版本（游戏库卡片菜单里每个能加的版本一行）；Steam 商店的版本本来就在 Steam 里，不再出现这一项。和别的版本同在游戏库时，Steam 里的名字带上版本，比如「Hollow Knight (Epic Games)」。
 - 改进：游戏库的卡片显示所有版本里最要紧的状态（冲突、存档不见了、云端有更新），筛选里有「待处理」，「N 个游戏和云端不一样」列出云端有更新的游戏。列表视图每行一样高、不换行；封面可以选大小。
 - 改进：从 Steam 启动前的「别的版本有更新的进度」和存档冲突，在桌面上也用一个居中的窗口并排显示两份存档，不再是纯文字的系统对话框。
@@ -181,7 +181,7 @@ The Saves tab
 - Improved: restoring a save can be undone: the saves here are kept first. "Lock" and "Note" became backups: star a save to turn it into a backup, kept for good, and give it a name; "Back up" on the game page makes a named backup right away.
 - New: export a save as a `.lnsave` file for a friend; importing it adds one backup and changes nothing on their PC.
 - New: deleted saves go to "Recently deleted" first and can be put back for 30 days.
-- New: a branch tree. Switch the Saves tab to the tree at its top right and each save is drawn under the one it was played on from. Going back to an older save and playing on, or two devices playing on from the same save, starts a new branch; backups are diamonds, progress kept before it was replaced is hollow, the current save is green.
+- New: a branch tree. The Saves tab draws each save under the one it was played on from (the old list view is gone: the two differed only by the lines on the left). Every row has the same columns, lined up: platform, time, device, play time when it was saved and how much more or less than the save here, how much newer it is, size; the newest 12 show first and the earlier ones open with a click. The star asks for a name and keeps the save as a backup. Going back to an older save and playing on, or two devices playing on from the same save, starts a new branch; backups are diamonds, progress kept before it was replaced is hollow, the current save is green.
 - New: with many saves, "Select" several to turn them into backups, undo that, or delete them together (deleted ones go to "Recently deleted"; the latest save and backups are never deleted).
 
 Game library and interface
@@ -200,7 +200,7 @@ Game library and interface
 - New: collections sync with Steam both ways (with the Steam plugin, Millennium or Decky): ★ Favorites with Steam's favourites, and each of your collections with Steam's collection of the same name; games can be added, taken out, renamed and deleted on either side. Steam also gets a "Ludonimbus" collection with every library game that is in Steam, which you can rename in Steam or in Settings → Steam, or turn off. Only the library's games are touched, never Steam's own or dynamic collections.
 - Improved: a game can keep a name in your language and still find its artwork: search for it by its English title in Change artwork and pick an image, and Ludonimbus remembers which game on SteamGridDB it is, searches for that next time, and takes the images it still lacks (background, logo, icon) from it automatically. Steam keeps showing the name you gave the game.
 - Improved: a game's versions (Steam, Xbox, Epic, GOG, emulators…) are equals: the one played last is the current one, shown on the card and opened by it, first and lit among the versions' logos (from Ludonimbus's play sessions and Steam's own "last played").
-- Improved: the game page starts with the progress: the current save next to the newest ones elsewhere, one button per card when you need to choose; the banner is shorter and states how the game syncs (for example "Syncs at Steam launch, uploads on exit"), and the main button says what it will do; under the action bar, as in 0.6, are the two cards used most: Steam auto-sync (Add to Steam) and the game's location, then the save history; game files are on its Settings tab.
+- Improved: the game page starts with the progress: the current save next to the newest ones elsewhere, one button per card when you need to choose; the banner is shorter and states how the game syncs (for example "Syncs at Steam launch, uploads on exit"), and the main button says what it will do; the banner shows more of the art and fades into the page; under the action bar, as in 0.6, are the two cards used most (the Steam card says what starting from Steam does, with Start from Steam right there): Steam auto-sync (Add to Steam) and the game's location, then the save history; game files are on its Settings tab.
 - Improved: a game with several versions lists them in a row under the banner: the lit one is the version the page is about, the one played last says "Last played", one in Steam says "In Steam", and one installed here but not added yet has a "+"; a click switches to it or adds it. "Add to Steam" says which version it adds (the library card's menu has one row per version that can go there); the Steam store's version is in Steam already and no longer offers it. Next to another version in the library, the name in Steam says the version, such as "Hollow Knight (Epic Games)".
 - Improved: game library cards show the most urgent state of any version (conflict, saves missing, updated in the cloud), with a "Needs you" filter, and "N games differ from the cloud" lists the games with newer saves in the cloud. The list view keeps rows even without wrapping; covers come in three sizes.
 - Improved: before a Steam launch, "newer progress in another version" and save conflicts show the two saves side by side in a centred window on the desktop too, instead of a text-only system dialog.

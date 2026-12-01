@@ -8,17 +8,15 @@ The app uses three words for saves: **current**, **backups** and **automatic his
 
 ## What the list shows
 
-At the top is the progress this device follows, in only a few rows:
+At the top is the progress this device follows, drawn as a branch tree: each save under the one it was played on from. Going back to an older save and playing on, or two devices playing on from the same save, starts a new branch.
 
-- **Current**: the save this device is using now.
-- The newest save of each platform, shown on its own row when it isn't the current one.
-- **Backups**: the saves you starred or named. They are kept for good.
-
-Below that, folded away, is "Automatic history N": the saves made each time you finish playing.
+- **Current**: the save this device is using now, a green dot.
+- **Backups**: the saves you starred and named. They are kept for good, as diamonds.
+- The newest 12 show first; "N earlier saves" opens the rest.
 
 Further down, grouped by where they come from, are the saves from elsewhere: another version of the game (the Steam version, the Xbox version, an emulator…) and devices that keep their own saves, see [Multiple devices](./devices.md#independent).
 
-A row shows the platform's logo, the time, the device and the size. The save put aside before this device's saves were replaced is marked "Replaced". Hover over a row for the exact time and where the save came from (the table below). Click a row to see its files.
+A row shows the platform's logo, the time, the device, the play time when it was saved (and how much more or less than the save here), how much newer it is, and the size, each in its own column. The save put aside before this device's saves were replaced is marked "Replaced". Hover over a row for the exact time and where the save came from (the table below). Click a row to see its files.
 
 | Source | When it's made |
 |---|---|
