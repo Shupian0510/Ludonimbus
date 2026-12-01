@@ -37,6 +37,7 @@ pub mod adapters;
 pub mod artsync;
 pub mod autoart;
 pub mod bind;
+pub mod browse;
 pub mod catchup;
 pub mod cloud;
 pub mod cloudtrash;

@@ -1,14 +1,18 @@
 // Big screen game page → "Game files" (docs/archive/plan-game-backup.md): back up
 // with this game's settings, and restore the newest version to where its
-// files were. Choosing folders and providing files that weren't uploaded
-// stay in desktop mode, which this says when a restore needs them.
+// files were. Where that isn't known, the folder is picked with the big
+// screen's file browser, and so are the files that weren't uploaded.
 import { useEffect, useState } from "react";
 import { errorText } from "../api";
+import type { BackupNeeded } from "../bindings";
 import { Icon, ProgressBar, useUi } from "../components/ui";
 import { bytes, dateTime } from "../format";
 import { BackupFinished, BackupInfo, BackupJob, gameBackupApi, Targets } from "../gameBackupApi";
 import { useT } from "../i18n";
 import { useTauriEvent } from "../useTauriEvent";
+import { Browse } from "./Browse";
+
+type Picking = { kind: "program" | "content" } | { kind: "file"; logical: string; name: string };
 
 export function GameFiles({ gameKey, running }: { gameKey: string; running: boolean }) {
   const t = useT();
@@ -16,8 +20,12 @@ export function GameFiles({ gameKey, running }: { gameKey: string; running: bool
   const ui = useUi();
   const [info, setInfo] = useState<BackupInfo | null>(null);
   const [job, setJob] = useState<BackupJob | null>(null);
-  /** Files a restore needs from the user (they're picked in desktop mode). */
-  const [needed, setNeeded] = useState<number | null>(null);
+  /** Files a restore needs from the user. */
+  const [needed, setNeeded] = useState<BackupNeeded[] | null>(null);
+  /** Folders picked here where the restore doesn't know them, and files the user gave. */
+  const [chosen, setChosen] = useState<{ program?: string; content?: string }>({});
+  const [provided, setProvided] = useState<Record<string, string>>({});
+  const [picking, setPicking] = useState<Picking | null>(null);
 
   const load = () =>
     gameBackupApi.info(gameKey).then(
@@ -41,26 +49,28 @@ export function GameFiles({ gameKey, running }: { gameKey: string; running: bool
     load();
   });
 
-  // Where a restore goes without asking: the program already here (or the
-  // folder it was backed up from), the game files' folder from last time.
+  // Where a restore goes: the program already here (or the folder it was
+  // backed up from), the game files' folder from last time, else what was picked.
   const d = info?.restore;
   const latest = info?.versions[0];
-  const program = d ? (d.installedProgram ?? d.programDir) : null;
+  const program = d ? (d.installedProgram ?? d.programDir ?? chosen.program ?? null) : null;
+  const content = d ? (d.contentDir ?? chosen.content ?? null) : null;
   const targets: Targets | null =
-    d && latest && !(d.hasProgram && !program) && !(d.hasContent && !d.contentDir)
-      ? { program: program ?? d.contentDir ?? "", restoreProgram: d.hasProgram && !d.installedProgram, content: d.hasContent ? d.contentDir : null, provided: {} }
+    d && latest && !(d.hasProgram && !program) && !(d.hasContent && !content)
+      ? { program: program ?? content ?? "", restoreProgram: d.hasProgram && !d.installedProgram, content: d.hasContent ? content : null, provided }
       : null;
+  const providedKey = JSON.stringify(provided);
   useEffect(() => {
     setNeeded(null);
     if (!targets || !latest) return;
     let live = true;
     gameBackupApi.needs(gameKey, latest.id, targets).then(
-      (n) => live && setNeeded(n.length),
-      () => live && setNeeded(0),
+      (n) => live && setNeeded(n),
+      () => live && setNeeded([]),
     );
     return () => void (live = false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [gameKey, latest?.id, targets?.program, targets?.content]);
+  }, [gameKey, latest?.id, targets?.program, targets?.content, providedKey]);
 
   if (!info || !info.hasCloud || (info.notEligible && info.versions.length === 0)) return null;
 
@@ -73,6 +83,8 @@ export function GameFiles({ gameKey, running }: { gameKey: string; running: bool
     }
   };
   const canBackup = info.rootExists && !info.notEligible;
+  const missingProgram = !!d && d.hasProgram && !program;
+  const missingContent = !!d && d.hasContent && !content;
   return (
     <section>
       <h2>{f.title}</h2>
@@ -95,7 +107,7 @@ export function GameFiles({ gameKey, running }: { gameKey: string; running: bool
                 <button
                   data-nav
                   title={f.restoring}
-                  disabled={running || !targets || needed === null || needed > 0}
+                  disabled={running || !targets || needed === null || needed.length > 0}
                   onClick={() => targets && run(() => gameBackupApi.restore(gameKey, latest.id, targets, true), "restore")}
                 >
                   <Icon name="download" size={20} /> {f.restore}
@@ -103,9 +115,50 @@ export function GameFiles({ gameKey, running }: { gameKey: string; running: bool
               )}
             </div>
           )}
-          {latest && !targets && <p className="muted">{f.desktop}</p>}
-          {latest && targets && !!needed && <p className="muted">{f.needFiles(needed)}</p>}
+          {latest && (missingProgram || missingContent) && (
+            <>
+              <p className="muted">{f.chooseWhere}</p>
+              <div className="hh-row">
+                {missingProgram && (
+                  <button data-nav onClick={() => setPicking({ kind: "program" })}>
+                    <Icon name="folder" size={20} /> {f.chooseProgram}
+                  </button>
+                )}
+                {missingContent && (
+                  <button data-nav onClick={() => setPicking({ kind: "content" })}>
+                    <Icon name="folder" size={20} /> {f.chooseContent}
+                  </button>
+                )}
+              </div>
+            </>
+          )}
+          {latest && targets && !!needed?.length && (
+            <>
+              <p className="muted">{f.provideTitle(needed.length)}</p>
+              <div className="hh-list">
+                {needed.map((n) => (
+                  <button key={n.logical} data-nav className="hh-list-row" onClick={() => setPicking({ kind: "file", logical: n.logical, name: n.name })}>
+                    <Icon name="file" size={20} /> {n.name}
+                    <span className="muted"> · {bytes(n.size)}</span>
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
         </>
+      )}
+      {picking && (
+        <Browse
+          title={picking.kind === "file" ? f.provideFile(picking.name) : picking.kind === "program" ? f.chooseProgram : f.chooseContent}
+          mode={picking.kind === "file" ? "file" : "folder"}
+          start={picking.kind === "program" ? d?.programDir : picking.kind === "content" ? d?.contentDir : null}
+          onCancel={() => setPicking(null)}
+          onPick={(p) => {
+            if (picking.kind === "file") setProvided((x) => ({ ...x, [picking.logical]: p }));
+            else setChosen((x) => ({ ...x, [picking.kind]: p }));
+            setPicking(null);
+          }}
+        />
       )}
     </section>
   );

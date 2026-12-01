@@ -37,7 +37,7 @@
 
 ## 第一次设置
 
-在桌面模式里打开 Ludonimbus，和 Windows 上一样：[连接云盘](../clouds/index.md)、[添加游戏](../games/scan.md)、开启 [Steam 自动同步](../steam/auto-sync.md)。连接和 Windows 电脑同一个云盘，就能在两边接着玩，见[多台设备](../sync/devices.md)。新设备的名字默认是机型（Steam Deck、Steam Deck OLED），可以在设置里改。
+在桌面模式里打开 Ludonimbus，和 Windows 上一样：[连接云盘](../clouds/index.md)、[添加游戏](../games/scan.md)、开启 [Steam 自动同步](../steam/auto-sync.md)。也可以把它加到 Steam 后在游戏模式里打开：大屏幕模式自己的[新手引导](./handheld.md#第一次打开)用手柄做同样的事，连 Decky 插件和后台服务也一起装好。连接和 Windows 电脑同一个云盘，就能在两边接着玩，见[多台设备](../sync/devices.md)。新设备的名字默认是机型（Steam Deck、Steam Deck OLED），可以在设置里改。
 
 用 Proton 运行的 Windows 游戏，存档在 Proton 给这个游戏建的前缀里，Ludonimbus 会到那里去找。游戏在这台设备上还没用 Proton 运行过时，先启动一次，再同步。
 
@@ -53,7 +53,7 @@
 
 装了 [Decky Loader](https://decky.xyz/) 的话，可以在快捷菜单里加一个 Ludonimbus 面板：当前游戏的云存档状态、「立即同步」、处理冲突、存档列表和「设为当前」。
 
-在桌面模式里打开「设置 → 大屏幕与 Switch」，点「Decky 插件」那一行的「安装」：会打开终端，按提示输入你的密码（sudo）就装好了。还没装 Decky Loader 的话，同一个终端里先用它的官方安装器装上（选 Release）。还没给 Deck 设过密码时，先在终端里运行 `passwd` 设一个。
+在桌面模式里打开「设置 → 大屏幕与 Switch」（或者在大屏幕模式的新手引导、设置里），点「Decky 插件」那一行的「安装」：会打开终端，按提示输入你的密码（sudo）就装好了。还没装 Decky Loader 的话，同一个终端里先用它的官方安装器装上（选 Release）。还没给 Deck 设过密码时，先在终端里运行 `passwd` 设一个。
 
 不想用终端：点「保存 ZIP」，插件存到「下载」文件夹；在游戏模式里打开 Decky 的设置 → 开发者，选「从 ZIP 文件安装插件」，选这个文件。DroidDeck 里用它自己的「从 ZIP 导入插件」。
 

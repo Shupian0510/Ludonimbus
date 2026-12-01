@@ -115,7 +115,14 @@
 - 按键图标（[`nav.tsx`](../app/src/handheld/nav.tsx) 的 `Glyph`）按手柄的 vendor id 选 Xbox / PlayStation / Nintendo / Steam Deck，大屏幕设置里可以固定（`chooseLayout`，存在 localStorage）；多了 LT / RT / Start / Select；右摇杆滚动最近的可滚动区域；移动、按下、返回各一个很轻的提示音（`useSounds`，可关）。
 - 后端的 `sync-finished`、`library-changed`、`game-stopped` 事件到了就重新读游戏库。
 - Start 菜单（`Dialog`：A 游戏库、X 成就与截图、Y 添加游戏、LB 设置、RB 切换到桌面界面、B 返回）在每一页都能打开：Shell 的 Start 是 `useButtons(…, true)` 的全局处理，只在最上面的页面或对话框没用 Start 时才响应。
-- 成就与截图（[`Media.tsx`](../app/src/handheld/Media.tsx)）：LB / RB 两个页签；成就一行一个游戏（名字、`.hh-bar` 进度条、`n / m`），A 打开游戏页；截图是 `.hh-shots` 网格，A 在对话框里看大图。添加游戏（[`AddGames.tsx`](../app/src/handheld/AddGames.tsx)）：快速扫描里没加入的游戏，一行一个，A 勾选，Y `加入 N 个`。大屏幕设置多了设备名（屏幕键盘改名）、`暂停自动同步`、`关于` 和 `检查更新`。游戏页多一节：成就 `n / m`、`有这个游戏的设备`（`DeviceChip`，没加入的写「未加入」）、`联网自动同步` 开关（不能开时灰掉并写原因）。
+- 成就与截图（[`Media.tsx`](../app/src/handheld/Media.tsx)）：LB / RB 两个页签；成就一行一个游戏（名字、`.hh-bar` 进度条、`n / m`），A 打开游戏页；截图是 `.hh-shots` 网格，A 在对话框里看大图。添加游戏（[`AddGames.tsx`](../app/src/handheld/AddGames.tsx)）：上面两个按钮 `添加模拟器…`（选文件夹 → `emulatorProbe` → 它的游戏一行一个，已加入的写「已在游戏库」，Y 一起 `emulatorAdd`；不能按游戏同步的写桌面的 `emuMemcards`）和 `扫描文件夹…`（`scanFolder`，找到的排到最前并勾上），下面是快速扫描里没加入的游戏，A 勾选，Y `加入 N 个`。大屏幕设置多了设备名（屏幕键盘改名）、`暂停自动同步`、`关于` 和 `检查更新`。游戏页多一节：成就 `n / m`、`有这个游戏的设备`（`DeviceChip`，没加入的写「未加入」）、`联网自动同步` 开关（不能开时灰掉并写原因）。
+- 掌机一打开就是大屏幕，所以设置一台设备的事都能在这里用手柄做完：
+  - **新手引导**（[`Guide.tsx`](../app/src/handheld/Guide.tsx)）：和桌面引导同一个完成标记（`finishOnboarding`），同样只在没完成、没有云盘、也没有游戏时自动打开（大屏幕设置 → 关于 → `重新打开新手引导`）。顶上一排步骤点（当前的拉长）；步骤：欢迎（三个要点、语言、`开始设置`）→ 云盘（`CloudSetup`，带 `先不连接`）→ 第一台设备 `选一个游戏` → `找到这些存档`（路径、最近的 6 个文件、`备份到云盘`）/ 加入已有云盘 `云盘里已有的游戏`（勾选，本机找到的预先勾上）→ `从云端恢复进度` → `设置这台设备`（`.hh-setup-row`：设备名、加到 Steam、Decky 插件、后台服务，高亮落在第一件还没做的事上）→ 完成。Y 跳过这一步，B 上一步，第一页的 B 跳过整个引导。连上云盘后自己往下走。
+  - **连接云盘**（[`CloudSetup.tsx`](../app/src/handheld/CloudSetup.tsx)）：一行一个云盘（名字 + 一句说明，正在用的带 `正在用`），顺序和桌面引导一样按语言排；回到列表时高亮落在刚才那一个。表单的每个字段是一行（左标签、右值，密码显示成点），A 打开屏幕键盘；`连接` + `测试连接`，结果一行（`.hh-ok` / `.hh-warn`）。坚果云右边是安全选项页的二维码（`qr_svg`，后端画）；Google Drive 有 TV 应用时（`settings.googleTv`）显示大字登录码 + google.com/device 的二维码，否则打开浏览器，两种都能取消；夸克、百度网盘先下载 OpenList（进度条）再开登录窗口；本地文件夹列同步文件夹，`选文件夹…` 打开 `Browse`。已经连着别的云盘时先问 `改用X？`。
+  - **文件浏览器**（[`Browse.tsx`](../app/src/handheld/Browse.tsx)，后端 `browse_dir`）：全屏对话框；上面一排地方（主文件夹、Windows 的各个盘、Linux 的 `/run/media` / `/media` / `/mnt` 下的 SD 卡和 U 盘、`/`），当前路径（`.hh-path`），列表先文件夹后文件。A 打开文件夹（文件模式下 A 选文件），X `选这个文件夹`，LB 上一级，Y 显示隐藏的，B 取消。云盘的本地文件夹、添加模拟器、扫描文件夹、游戏本体的恢复位置和要提供的文件都用它。
+  - 屏幕键盘（[`Keyboard.tsx`](../app/src/handheld/Keyboard.tsx)）是居中的对话框：RB 切换符号（`@ # / _ = …`，地址、邮箱、密码用），`secret` 时字段是密码框，最后一行多一个 `显示 / 隐藏`；最后一行的键随宽度缩放。
+  - 只在云端的游戏，游戏页有 `恢复到这台设备`（和引导一样：快速扫描找到就用本机的程序，否则只加存档，再从云端取回）。游戏本体不知道恢复到哪里时，`选游戏放在哪…` / `选游戏文件放在哪…` 打开文件浏览器；没上传的文件一行一个，A 选文件。
+  - 共用的对话框在 [`Dialog.tsx`](../app/src/handheld/Dialog.tsx)；没连云盘时游戏库最上面一条 `.hh-banner-row`（说明 + `连接云盘`，高亮先落在这里）。
 
 ## 3. 布局与页面规范（Layout）
 

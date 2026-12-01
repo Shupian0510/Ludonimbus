@@ -206,6 +206,8 @@ cargo test -p ludonimbus-core adapters                     # 检查规则能解�
 
 发布者需要在 Google Cloud 创建一次「桌面应用」类型的 OAuth 客户端，并在构建时注入 Client ID，见 [google-oauth-setup.md](google-oauth-setup.md)。普通用户只需要登录。
 
+大屏幕模式（掌机、Steam 游戏模式里常常弹不出浏览器）用登录码连接 Google Drive（`oauth::authorize_device`，设备码流程）：在**同一个** Google Cloud 项目里再建一个「电视和有限输入设备」（TVs and Limited Input devices）类型的 OAuth 客户端（同一个项目，`drive.file` 才看得到桌面版建的 Ludonimbus 文件夹），把它的 Client ID 和 Client secret 存进 GitHub 的 **Secrets** `LUDONIMBUS_GOOGLE_TV_CLIENT_ID`、`LUDONIMBUS_GOOGLE_TV_CLIENT_SECRET`（三个工作流都读）。没有它的构建里，大屏幕的 Google Drive 照样打开浏览器登录。用登录码连上的设备，Client ID 记的是 TV 客户端；在桌面界面「重新连接」会换回桌面客户端（`cloud_connect_google`），给 Switch 单独登录 Google Drive 前要先这样做一次。
+
 百度网盘没有内置的应用（没有做百度开放平台的上线审核），发布版的设置页不显示百度网盘这一项；代码还在，开发版里可以填自己在百度网盘开放平台创建的应用来连接，见 [baidu-netdisk-setup.md](baidu-netdisk-setup.md)。
 
 ## Xbox 登录（Microsoft 应用）
@@ -258,7 +260,7 @@ cargo test --manifest-path services/report-relay/Cargo.toml
      -p 127.0.0.1:8790:8080 -v ludonimbus-relay-data:/data ludonimbus-report-relay:1
    ```
 
-   nginx 加一个 `report.<你的域名>` 站点，反向代理到 `127.0.0.1:8790` 并带上 `X-Forwarded-For`（`TRUST_PROXY` 默认就按它限流），再 `certbot --nginx -d report.<你的域名> --redirect` 申请证书（certbot 的定时任务自动续期）。改了 `.env` 以后 `docker restart ludonimbus-report-relay`。
+   nginx 加一个 `report.<你的域名>` 站点，反向代理到 `127.0.0.1:8790` 并带上 `X-Forwarded-For`（`TRUST_PROXY` 默认就按它限流），再 `certbot --nginx -d report.<你的域名> --redirect` 申请证书（certbot 的定时任务自动续期）。改了 `.env` 以后要**重建**容器：`docker restart` 用的还是创建时的环境变量，不会重新读 `.env`（换了 token 还报 `401 Bad credentials` 就是这个原因）。`docker rm -f ludonimbus-report-relay` 后再跑一遍上面的 `docker run`。
 
 5. **构建变量**：GitHub 仓库 Settings → Secrets and variables → Actions → **Variables** 里新建 `LUDONIMBUS_REPORT_URL` = `https://report.<你的域名>/report`。之后的开发版、候选版和正式版都能「发给开发者」。
 6. **试一次**：用新的开发版在「设置 → 关于 → 反馈问题」里发一份：应用里显示「已经发给开发者」，仓库里多一个带 `report` 标签的 issue。

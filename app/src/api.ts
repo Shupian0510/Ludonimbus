@@ -16,6 +16,7 @@ import type {
   CollectionStats,
   DeviceGames,
   DeviceInfo,
+  DirListing,
   EmulatorHere,
   EpicStatus,
   XboxDeviceCode,
@@ -84,6 +85,7 @@ export type {
   ArtGame,
   BaiduDeviceCode,
   BatchResult,
+  BrowsePlace,
   CloudConfig,
   CloudGame,
   CloudGameInfo,
@@ -95,8 +97,11 @@ export type {
   DeviceGames,
   DeviceHas,
   DeviceInfo,
+  DirEntry,
+  DirListing,
   EmulatorHere,
   EpicStatus,
+  GoogleDeviceCode,
   XboxDeviceCode,
   XboxStatus,
   PlatformDir,
@@ -370,6 +375,10 @@ export const api = {
     invoke<string | null>("pick_folder", { title: title ?? null, start: start ?? null }),
   folderToPattern: (path: string, exe?: string | null) =>
     invoke<string>("folder_to_pattern", { path, exe: exe ?? null }),
+  /** The big screen's file browser: a folder's folders and the files with one of `exts` ("" no extension, "*" any; null: folders only). */
+  browseDir: (path: string | null, exts: string[] | null, hidden: boolean) => invoke<DirListing>("browse_dir", { path, exts, hidden }),
+  /** A web address as a QR code (an SVG image), for a step done on a phone. */
+  qrSvg: (text: string) => invoke<string>("qr_svg", { text }),
   steamSetEnabled: (key: string, enabled: boolean, closeSteam: boolean) =>
     invoke<void>("steam_set_enabled", { key, enabled, closeSteam }),
   steamRepair: (key: string, closeSteam: boolean) => invoke<void>("steam_repair", { key, closeSteam }),
@@ -414,6 +423,8 @@ export const api = {
   steamSetRoot: (path: string | null) => invoke<string | null>("steam_set_root", { path }),
   cloudConnectGoogle: (clientId: string, clientSecret: string) =>
     invoke<string>("cloud_connect_google", { clientId, clientSecret }),
+  /** Google Drive with a code shown on screen (`settings.googleTv`): the code arrives as `google-device-code`. */
+  cloudConnectGoogleDevice: () => invoke<string>("cloud_connect_google_device"),
   cloudDisconnect: () => invoke<void>("cloud_disconnect"),
   cloudTest: (cloud: WebDavConfig | S3Config, secret: string) => invoke<AccountInfo>("cloud_test", { cloud, secret }),
   cloudConnect: (cloud: WebDavConfig | S3Config, secret: string) => invoke<string>("cloud_connect", { cloud, secret }),

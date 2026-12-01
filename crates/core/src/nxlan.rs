@@ -293,6 +293,13 @@ pub fn google_authorize(id: &str) -> Result<()> {
     let config::CloudConfig::GoogleDrive { client_id, client_secret, .. } = &cfg.cloud else {
         bail!(crate::tr!("现在的云盘不是 Google Drive", "The cloud isn't Google Drive"))
     };
+    // A cloud connected with a code on the big screen has no browser sign-in to give a Switch.
+    if crate::cloud::oauth::GoogleClient::is_tv(client_id) {
+        bail!(crate::tr!(
+            "这台设备是用登录码连接 Google Drive 的：先在设置里用浏览器重新连接 Google Drive，再给 Switch 登录",
+            "This device connected Google Drive with a code: connect Google Drive again with the browser in Settings, then sign the Switch in"
+        ));
+    }
     let client = crate::cloud::oauth::GoogleClient::resolve(client_id, client_secret)
         .ok_or_else(|| anyhow!(crate::tr!("Google Drive 缺少 OAuth Client ID", "Google Drive has no OAuth Client ID")))?;
     let got = crate::cloud::oauth::authorize(&client, Duration::from_secs(300))?;

@@ -77,6 +77,7 @@ fn roots(v: &mut impl TypeVisitor) {
     v.visit::<cloud::AccountInfo>();
     v.visit::<cloud::migrate::Report>();
     v.visit::<commands::cloud::OpenListInfo>();
+    v.visit::<cloud::oauth::DeviceCode>();
     v.visit::<cloud::DeviceInfo>();
     v.visit::<commands::cloud::DeviceGames>();
     // Accounts
@@ -128,7 +129,8 @@ fn roots(v: &mut impl TypeVisitor) {
     v.visit::<transfer::Blocker>();
     v.visit::<transfer::Report>();
     v.visit::<ludonimbus_core::keephere::Kept>();
-    // Handheld mode, the Switch
+    // Handheld mode (the big screen's file browser), the Switch
+    v.visit::<ludonimbus_core::browse::DirListing>();
     v.visit::<handheld::LaunchInfo>();
     v.visit::<handheld::HandheldInfo>();
     v.visit::<config::HandheldMode>();

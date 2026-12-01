@@ -3,14 +3,17 @@
 // it isn't on this device), a game's sync status, its versions and its
 // saves as the desktop's Saves tab arranges them (here first, then one group
 // per other source; make one the current one, take one here, send it to
-// another version), and the few settings that make sense without a
-// keyboard. Adding games, signing in to a cloud and the save finder stay in
-// the desktop view.
-import { useCallback, useEffect, useMemo, useState } from "react";
+// another version), and the settings. Handheld users start here, so it has
+// its own first-run guide (Guide.tsx), connects every cloud (CloudSetup.tsx)
+// and picks folders and programs with its own file browser (Browse.tsx). The
+// save finder stays in the desktop view.
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { achievementsApi } from "../achievementsApi";
-import { api, errorText, GameDevices, HandheldInfo, HandheldMode, Overview, PlatformMark as Mark, SaveSource, SaveSources, seenOf, SnapshotList, SnapshotSummary, StatusReport, TransferPlan } from "../api";
+import { api, errorText, GameDevices, HandheldInfo, HandheldMode, inTauri, Overview, PlatformMark as Mark, SaveSource, SaveSources, seenOf, Settings as SettingsData, SnapshotList, SnapshotSummary, StatusReport, TransferPlan } from "../api";
+import { quickScan } from "../cloudImport";
 import { cardsOf, type Card } from "../components/Library";
 import { blockerText } from "../components/Migrate";
+import { matchOf, takeable } from "../components/Onboarding";
 import { familyOf, variantLabel } from "../components/SaveLibrary";
 import { arrange, syncedOf } from "../components/Saves";
 import { versionOf } from "../components/SaveSources";
@@ -22,12 +25,22 @@ import { sceneIs } from "../scene";
 import { notBackedUp } from "../syncRule";
 import { useTauriEvent } from "../useTauriEvent";
 import { AddGames } from "./AddGames";
+import { CloudSetup } from "./CloudSetup";
+import { Dialog } from "./Dialog";
 import { GameFiles } from "./GameFiles";
+import { Guide } from "./Guide";
 import { Keyboard } from "./Keyboard";
 import { Media } from "./Media";
 import { type Button, chooseLayout, chosenLayout, focusFirst, Glyph, Hints, type Layout, NavRoot, useButtons, useLayout, useSounds } from "./nav";
 
-type Screen = { name: "library" } | { name: "game"; key: string } | { name: "settings" } | { name: "media" } | { name: "add" };
+type Screen =
+  | { name: "library" }
+  | { name: "game"; key: string }
+  | { name: "settings" }
+  | { name: "media" }
+  | { name: "add" }
+  | { name: "guide" }
+  | { name: "cloud" };
 
 export function Handheld({ onDesktop }: { onDesktop: () => void }) {
   return (
@@ -42,8 +55,11 @@ function Shell({ onDesktop }: { onDesktop: () => void }) {
   const h = t.handheld;
   const [overview, setOverview] = useState<Overview | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // Browser preview: ?handheld&scene=handheld-game opens a game with saves from elsewhere (docs screenshots).
-  const [screen, setScreen] = useState<Screen>(() => (sceneIs("handheld-game") ? { name: "game", key: "celeste" } : { name: "library" }));
+  // Browser preview: ?handheld&scene=handheld-game opens a game with saves from elsewhere,
+  // handheld-cloud the cloud's options (docs screenshots); handheld-guide the guide (below).
+  const [screen, setScreen] = useState<Screen>(() =>
+    sceneIs("handheld-game") ? { name: "game", key: "celeste" } : sceneIs("handheld-cloud") ? { name: "cloud" } : { name: "library" },
+  );
 
   const reload = useCallback(async () => {
     try {
@@ -59,6 +75,19 @@ function Shell({ onDesktop }: { onDesktop: () => void }) {
   useEffect(() => {
     reload().then(() => api.refreshCloudLibrary().then(reload, () => undefined));
   }, [reload]);
+  // The first run on this device (no cloud, no games, the guide not done here or on the desktop): the guide.
+  const guideChecked = useRef(false);
+  useEffect(() => {
+    if (!overview || guideChecked.current) return;
+    guideChecked.current = true;
+    api.onboarding().then(
+      (o) => {
+        const preview = !inTauri && sceneIs("handheld-guide");
+        if (preview || (!o.doneAt && overview.cloud.kind === "none" && overview.games.length === 0)) setScreen({ name: "guide" });
+      },
+      () => undefined,
+    );
+  }, [overview]);
   // What the backend does by itself (a sync after playing, auto-sync, a game added) shows at once.
   useTauriEvent("sync-finished", () => void reload());
   useTauriEvent("library-changed", () => void reload());
@@ -75,7 +104,19 @@ function Shell({ onDesktop }: { onDesktop: () => void }) {
     <div className="hh">
       <header className="hh-head">
         <img src="/app-icon-small.svg" alt="" />
-        <span className="hh-title">{screen.name === "settings" ? h.settings : screen.name === "media" ? h.media : screen.name === "add" ? h.addGames : h.library}</span>
+        <span className="hh-title">
+          {screen.name === "settings"
+            ? h.settings
+            : screen.name === "media"
+              ? h.media
+              : screen.name === "add"
+                ? h.addGames
+                : screen.name === "guide"
+                  ? h.guide.title
+                  : screen.name === "cloud"
+                    ? h.cloudSetup.title
+                    : h.library}
+        </span>
         <span className="hh-head-right muted">
           {overview && (overview.cloud.kind === "none" ? h.noCloud : overview.cloud.label)}
           <span className="hh-hint">
@@ -90,12 +131,39 @@ function Shell({ onDesktop }: { onDesktop: () => void }) {
         </div>
       )}
       {overview && screen.name === "library" && (
-        <Library overview={overview} onOpen={(key) => setScreen({ name: "game", key })} onRefresh={reload} onMenu={() => setMenu(true)} onExit={exit} />
+        <Library
+          overview={overview}
+          onOpen={(key) => setScreen({ name: "game", key })}
+          onRefresh={reload}
+          onMenu={() => setMenu(true)}
+          onExit={exit}
+          onCloud={() => setScreen({ name: "cloud" })}
+        />
+      )}
+      {overview && screen.name === "guide" && <Guide overview={overview} onChanged={reload} onFinish={() => tab("library")} />}
+      {overview && screen.name === "cloud" && (
+        <CloudScreen
+          onDone={async () => {
+            await reload();
+            api.refreshCloudLibrary().then(reload, () => undefined);
+            tab("library");
+          }}
+          onBack={() => tab(overview.cloud.kind === "none" ? "library" : "settings")}
+        />
       )}
       {overview && screen.name === "game" && (
         <Game key={screen.key} overview={overview} gameKey={screen.key} onOpen={(key) => setScreen({ name: "game", key })} onBack={() => setScreen({ name: "library" })} onChanged={reload} />
       )}
-      {overview && screen.name === "settings" && <Settings overview={overview} onTab={tab} onDesktop={onDesktop} onChanged={reload} />}
+      {overview && screen.name === "settings" && (
+        <Settings
+          overview={overview}
+          onTab={tab}
+          onDesktop={onDesktop}
+          onChanged={reload}
+          onCloud={() => setScreen({ name: "cloud" })}
+          onGuide={() => setScreen({ name: "guide" })}
+        />
+      )}
       {overview && screen.name === "media" && <Media overview={overview} onOpen={(key) => setScreen({ name: "game", key })} onBack={() => tab("library")} onMenu={() => setMenu(true)} />}
       {overview && screen.name === "add" && (
         <AddGames
@@ -148,12 +216,15 @@ function Library({
   onRefresh,
   onMenu,
   onExit,
+  onCloud,
 }: {
   overview: Overview;
   onOpen: (key: string) => void;
   onRefresh: () => Promise<void>;
   onMenu: () => void;
   onExit: () => void;
+  /** No cloud yet: connect one (the row over the games). */
+  onCloud: () => void;
 }) {
   const t = useT();
   const h = t.handheld;
@@ -249,6 +320,16 @@ function Library({
         </span>
       </div>
       <main className="hh-main">
+        {overview.cloud.kind === "none" && (
+          <div className="hh-banner hh-banner-row">
+            <p>
+              <b>{h.noCloud}</b> <span className="muted">{h.noCloudText}</span>
+            </p>
+            <button data-nav data-autofocus className="primary" onClick={onCloud}>
+              <Icon name="cloud" size={20} /> {h.connectCloud}
+            </button>
+          </div>
+        )}
         {cards.length === 0 && <p className="hh-center muted">{query ? h.noMatch : h.noGames}</p>}
         <div className="hh-grid">{(at < 0 ? cards : cards.slice(0, at)).map(card)}</div>
         {at >= 0 && (
@@ -283,43 +364,6 @@ function Library({
         />
       )}
     </>
-  );
-}
-
-/** A full-screen dialog run with the controller. */
-function Dialog({
-  title,
-  children,
-  buttons,
-  onClose,
-}: {
-  title: string;
-  children?: React.ReactNode;
-  buttons: Array<{ b: Button; label: string; onPress: () => void; disabled?: boolean }>;
-  onClose: () => void;
-}) {
-  // Focus the first button again once it can be pressed (e.g. after loading).
-  const ready = buttons.map((x) => (x.disabled ? 0 : 1)).join("");
-  useEffect(() => {
-    const id = requestAnimationFrame(focusFirst);
-    return () => cancelAnimationFrame(id);
-  }, [ready]);
-  const by = (b: Button) => buttons.find((x) => x.b === b && !x.disabled)?.onPress;
-  useButtons({ b: by("b") ?? onClose, x: by("x"), y: by("y"), lb: by("lb"), rb: by("rb"), start: by("start") ?? onClose });
-  return (
-    <div className="hh-dialog-back" data-nav-scope>
-      <div className="hh-dialog">
-        <h2>{title}</h2>
-        {children}
-        <div className="hh-dialog-buttons">
-          {buttons.map((x, i) => (
-            <button key={x.label} data-nav data-autofocus={i === 0 || undefined} disabled={x.disabled} onClick={x.onPress}>
-              <Glyph b={x.b} /> {x.label}
-            </button>
-          ))}
-        </div>
-      </div>
-    </div>
   );
 }
 
@@ -511,6 +555,36 @@ function Game({
     );
   };
 
+  /**
+   * A game only in the cloud: added here (with its program when the scan
+   * finds it, else as saves where its rule keeps them) and its progress taken,
+   * as the first-run guide does for a device joining the cloud.
+   */
+  const restoreHere = async () => {
+    if (!cloud) return;
+    setBusy(true);
+    try {
+      const f = matchOf(cloud, await quickScan().catch(() => []));
+      const key =
+        f?.storeAppid != null
+          ? await api.addFound(f)
+          : f?.steamAccount && f.steamAppid != null
+            ? await api.addFromCloud(cloud.key, f.steamAccount, f.steamAppid, null)
+            : await api.addFromCloud(cloud.key, null, null, f?.exe ?? null);
+      const now = await api.check(key);
+      if (takeable(now)) {
+        const res = await api.sync(key, "cloud", seenOf(now));
+        ui.toast(outcomeText(res, cloud.name), res.kind === "pulled" || res.kind === "upToDate" ? "ok" : "warn");
+      }
+      await onChanged();
+      onOpen(key);
+    } catch (e) {
+      ui.toast(errorText(e), "bad");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   useButtons({ b: onBack, y: game ? () => sync() : undefined });
 
   return (
@@ -537,7 +611,16 @@ function Game({
                 {game.playtime.totalSecs > 0 && <Stat icon="clock">{duration(game.playtime.totalSecs)}</Stat>}
               </div>
             )}
-            {!game && <p className="muted">{h.cloudOnly}</p>}
+            {!game && cloud && (
+              <>
+                <p className="muted">{h.cloudOnly}</p>
+                <div className="hh-row">
+                  <button data-nav data-autofocus className="primary" disabled={busy} onClick={() => void restoreHere()}>
+                    <Icon name="download" size={20} /> {h.restoreHere}
+                  </button>
+                </div>
+              </>
+            )}
             {game && !game.playable && <p className="muted">{h.notInstalled}</p>}
             {newer && (
               <div className="hh-banner">
@@ -1015,7 +1098,46 @@ function Apply({
   );
 }
 
-function Settings({ overview, onTab, onDesktop, onChanged }: { overview: Overview; onTab: (s: "library" | "settings") => void; onDesktop: () => void; onChanged: () => Promise<void> }) {
+/** Settings → Cloud, or the library's row while there is none: CloudSetup with the settings it reads. */
+function CloudScreen({ onDone, onBack }: { onDone: () => Promise<void>; onBack: () => void }) {
+  const ui = useUi();
+  const [settings, setSettings] = useState<SettingsData | null>(null);
+  useEffect(() => {
+    api.settings().then(setSettings, (e) => ui.toast(errorText(e), "bad"));
+  }, [ui]);
+  if (!settings)
+    return (
+      <div className="hh-center">
+        <Spinner />
+      </div>
+    );
+  return (
+    <CloudSetup
+      settings={settings}
+      onBack={onBack}
+      onDone={async (text) => {
+        ui.toast(text, "ok");
+        await onDone();
+      }}
+    />
+  );
+}
+
+function Settings({
+  overview,
+  onTab,
+  onDesktop,
+  onChanged,
+  onCloud,
+  onGuide,
+}: {
+  overview: Overview;
+  onTab: (s: "library" | "settings") => void;
+  onDesktop: () => void;
+  onChanged: () => Promise<void>;
+  onCloud: () => void;
+  onGuide: () => void;
+}) {
   const t = useT();
   const h = t.handheld;
   const ui = useUi();
@@ -1091,6 +1213,34 @@ function Settings({ overview, onTab, onDesktop, onChanged }: { overview: Overvie
     }
   };
 
+  // Linux: the Decky plugin (a terminal asks for the password) and the background service.
+  const deckyInstall = async () => {
+    try {
+      const lingering = await api.deckyInstall();
+      ui.toast(lingering === false ? msg().handheld.serviceLinger : msg().handheld.deckyTerminal);
+      load();
+    } catch (e) {
+      ui.toast(errorText(e), "bad");
+    }
+  };
+  const deckySave = async () => {
+    try {
+      const p = await api.deckySaveZip();
+      ui.toast(info?.decky?.droiddeck ? msg().handheld.deckySavedDroid(p) : msg().handheld.deckySaved(p));
+    } catch (e) {
+      ui.toast(errorText(e), "bad");
+    }
+  };
+  const serviceOn = async () => {
+    try {
+      const lingering = await api.serviceInstall();
+      ui.toast(lingering ? msg().handheld.serviceStarted : msg().handheld.serviceLinger);
+      load();
+    } catch (e) {
+      ui.toast(errorText(e), "bad");
+    }
+  };
+
   return (
     <>
       <main className="hh-main hh-settings">
@@ -1098,6 +1248,14 @@ function Settings({ overview, onTab, onDesktop, onChanged }: { overview: Overvie
           <h2>{h.cloud}</h2>
           <p>{overview.cloud.kind === "none" ? h.noCloud : overview.cloud.label}</p>
           <div className="hh-list">
+            <button
+              data-nav
+              data-autofocus={overview.cloud.kind === "none" || undefined}
+              className={`hh-list-row${overview.cloud.kind === "none" ? " primary" : ""}`}
+              onClick={onCloud}
+            >
+              <Icon name="cloud" size={20} /> {overview.cloud.kind === "none" ? h.connectCloud : h.changeCloud}
+            </button>
             <button data-nav className="hh-list-row" onClick={() => setNaming(true)}>
               {h.device(overview.deviceName)} · {h.rename}
             </button>
@@ -1144,12 +1302,53 @@ function Settings({ overview, onTab, onDesktop, onChanged }: { overview: Overvie
             </button>
           )}
         </section>
+        {info?.decky && (
+          <section>
+            <h2>{h.deckyTitle}</h2>
+            <p className="muted">{h.guide.deckyWhy}</p>
+            <div className="hh-row">
+              {info.decky.installed != null ? (
+                <Badge tone={info.decky.installed === info.decky.bundled ? "ok" : "warn"}>{info.decky.installed === info.decky.bundled ? h.deckyIn : h.deckyOld}</Badge>
+              ) : (
+                <Badge tone="muted">{info.decky.loader || info.decky.droiddeck ? h.deckyNot : h.deckyNoLoader}</Badge>
+              )}
+              {info.decky.terminal && info.decky.installed !== info.decky.bundled && (
+                <button data-nav onClick={() => void deckyInstall()}>
+                  <Icon name="download" size={20} /> {info.decky.installed == null ? h.deckyInstall : h.deckyUpdate}
+                </button>
+              )}
+              <button data-nav onClick={() => void deckySave()}>
+                {h.deckySave}
+              </button>
+            </div>
+          </section>
+        )}
+        {info?.service.systemd && (
+          <section>
+            <h2>{h.serviceTitle}</h2>
+            <p className="muted">{h.serviceHint}</p>
+            <div className="hh-row">
+              {info.service.running ? (
+                <Badge tone="ok">{h.serviceRunning}</Badge>
+              ) : (
+                <button data-nav onClick={() => void serviceOn()}>
+                  {info.service.installed ? h.serviceStart : h.serviceOn}
+                </button>
+              )}
+            </div>
+          </section>
+        )}
         <section>
           <h2>{h.about}</h2>
           {version && <p className="muted">Ludonimbus {version}</p>}
-          <button data-nav onClick={update}>
-            {h.checkUpdate}
-          </button>
+          <div className="hh-row">
+            <button data-nav onClick={update}>
+              {h.checkUpdate}
+            </button>
+            <button data-nav onClick={onGuide}>
+              {h.guide.again}
+            </button>
+          </div>
         </section>
         <section className="hh-row">
           <button data-nav onClick={onDesktop}>

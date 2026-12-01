@@ -1,22 +1,32 @@
-//! Google OAuth for desktop apps: loopback redirect + PKCE (S256).
+//! Google OAuth for desktop apps: loopback redirect + PKCE (S256), and the
+//! device flow (a code shown on screen, entered on a phone) for the big
+//! screen, where a browser doesn't come up.
 //!
 //! The project publisher registers one "Desktop app" OAuth client and ships
 //! its id with releases (`LUDONIMBUS_GOOGLE_CLIENT_ID` /
 //! `LUDONIMBUS_GOOGLE_CLIENT_SECRET` at build time). Users only sign in.
-//! Desktop client secrets are not confidential by design.
+//! Desktop client secrets are not confidential by design. For the device
+//! flow it also registers a "TVs and Limited Input devices" client in the
+//! same Google Cloud project (`LUDONIMBUS_GOOGLE_TV_CLIENT_ID` / `…_SECRET`;
+//! the same project, so it sees the same Ludonimbus folder); a build without
+//! one signs in with the browser everywhere.
 
 use anyhow::{anyhow, bail, Context, Result};
 use base64::Engine;
 use rand::distributions::{Alphanumeric, DistString};
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
+use ts_rs::TS;
 
 const DRIVE_SCOPE: &str = "https://www.googleapis.com/auth/drive.file";
 pub const SCOPES: &str = "openid email https://www.googleapis.com/auth/drive.file";
 const AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
+const DEVICE_URL: &str = "https://oauth2.googleapis.com/device/code";
 const KEYRING_SERVICE: &str = "Ludonimbus";
 const KEYRING_USER: &str = "google-drive-refresh-token";
 
@@ -38,6 +48,120 @@ impl GoogleClient {
     pub fn has_builtin() -> bool {
         option_env!("LUDONIMBUS_GOOGLE_CLIENT_ID").is_some_and(|s| !s.is_empty())
     }
+
+    /// The "TVs and Limited Input devices" client baked in at build time, for
+    /// [`authorize_device`].
+    pub fn tv() -> Option<Self> {
+        let id = option_env!("LUDONIMBUS_GOOGLE_TV_CLIENT_ID").unwrap_or("").trim();
+        (!id.is_empty())
+            .then(|| GoogleClient { id: id.to_string(), secret: option_env!("LUDONIMBUS_GOOGLE_TV_CLIENT_SECRET").unwrap_or("").trim().to_string() })
+    }
+
+    /// `id` is that client: the cloud was connected with a code. It can't
+    /// sign in with the browser ([`authorize`]).
+    pub fn is_tv(id: &str) -> bool {
+        Self::tv().is_some_and(|c| c.id == id.trim())
+    }
+}
+
+/// What the user enters on Google's page, on a phone or another computer.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(rename = "GoogleDeviceCode")]
+pub struct DeviceCode {
+    pub user_code: String,
+    /// Where to enter it (google.com/device).
+    pub verification_url: String,
+    /// Seconds the code is good for.
+    pub expires_in: u64,
+    #[serde(skip)]
+    #[ts(skip)]
+    pub device_code: String,
+    #[serde(skip)]
+    #[ts(skip)]
+    pub interval: u64,
+}
+
+fn parse_device_code(v: &serde_json::Value) -> Result<DeviceCode> {
+    let s = |k: &str| v[k].as_str().map(str::to_string);
+    Ok(DeviceCode {
+        user_code: s("user_code").ok_or_else(|| anyhow!("device code: no user_code"))?,
+        device_code: s("device_code").ok_or_else(|| anyhow!("device code: no device_code"))?,
+        // Google says `verification_url`; the standard (RFC 8628) `verification_uri`.
+        verification_url: s("verification_url").or_else(|| s("verification_uri")).unwrap_or_else(|| "https://www.google.com/device".into()),
+        expires_in: v["expires_in"].as_u64().unwrap_or(1800),
+        interval: v["interval"].as_u64().unwrap_or(5).max(1),
+    })
+}
+
+/// One answer of the token endpoint while the user signs in elsewhere.
+#[derive(Debug, PartialEq)]
+enum DevicePoll {
+    Pending,
+    SlowDown,
+    Done(serde_json::Value),
+}
+
+fn parse_device_poll(status: u16, v: &serde_json::Value) -> Result<DevicePoll> {
+    if status == 200 {
+        return Ok(DevicePoll::Done(v.clone()));
+    }
+    match v["error"].as_str().unwrap_or("") {
+        "authorization_pending" => Ok(DevicePoll::Pending),
+        "slow_down" => Ok(DevicePoll::SlowDown),
+        "expired_token" => bail!(crate::tr!("登录码过期了，再试一次", "The sign-in code expired; try again")),
+        "access_denied" => bail!(crate::tr!("登录被取消了", "Sign-in was declined")),
+        other => bail!(crate::tr!("Google 登录失败：{other}", "Google sign-in failed: {other}")),
+    }
+}
+
+/// Sign in with a code shown on screen (Google's device flow for TVs and
+/// limited input devices): `on_code` gets the code to show, then this waits
+/// while the user enters it on another device, until it expires or `cancel`.
+pub fn authorize_device(client: &GoogleClient, on_code: impl FnOnce(&DeviceCode), cancel: &AtomicBool) -> Result<Authorized> {
+    let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(30)).build();
+    let v: serde_json::Value = agent.post(DEVICE_URL).send_form(&[("client_id", client.id.as_str()), ("scope", SCOPES)]).map_err(describe)?.into_json()?;
+    let code = parse_device_code(&v)?;
+    on_code(&code);
+    let until = Instant::now() + Duration::from_secs(code.expires_in);
+    let mut interval = code.interval;
+    loop {
+        for _ in 0..interval * 10 {
+            if cancel.load(Ordering::SeqCst) {
+                bail!(crate::tr!("已取消", "Cancelled"));
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        if Instant::now() > until {
+            bail!(crate::tr!("登录码过期了，再试一次", "The sign-in code expired; try again"));
+        }
+        let form = [
+            ("client_id", client.id.as_str()),
+            ("client_secret", client.secret.as_str()),
+            ("device_code", code.device_code.as_str()),
+            ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+        ];
+        let (status, body) = match agent.post(TOKEN_URL).send_form(&form) {
+            Ok(r) => (r.status(), r.into_json::<serde_json::Value>()?),
+            Err(ureq::Error::Status(s, r)) => (s, r.into_json::<serde_json::Value>().unwrap_or(serde_json::Value::Null)),
+            Err(e) => return Err(describe(e)),
+        };
+        match parse_device_poll(status, &body)? {
+            DevicePoll::Pending => {}
+            DevicePoll::SlowDown => interval += 5,
+            DevicePoll::Done(resp) => {
+                if !grants_drive(&resp) {
+                    return Err(no_drive_scope());
+                }
+                let refresh_token = resp["refresh_token"]
+                    .as_str()
+                    .ok_or_else(|| anyhow!(crate::tr!("Google 没有返回 refresh token", "Google returned no refresh token")))?
+                    .to_string();
+                let email = resp["id_token"].as_str().and_then(email_from_id_token);
+                return Ok(Authorized { refresh_token, email });
+            }
+        }
+    }
 }
 
 pub struct Authorized {
@@ -51,6 +175,12 @@ fn b64url(bytes: &[u8]) -> String {
 
 /// Run the browser sign-in. Blocks until the user finishes or `timeout`.
 pub fn authorize(client: &GoogleClient, timeout: Duration) -> Result<Authorized> {
+    authorize_until(client, timeout, &AtomicBool::new(false))
+}
+
+/// [`authorize`] that also stops when `cancel` is set (the big screen's
+/// Cancel, for a browser that never came up).
+pub fn authorize_until(client: &GoogleClient, timeout: Duration, cancel: &AtomicBool) -> Result<Authorized> {
     let listener = TcpListener::bind("127.0.0.1:0").context(crate::tr!("无法启动本地回调端口", "Couldn't open the local sign-in callback port"))?;
     let port = listener.local_addr()?.port();
     let redirect = format!("http://127.0.0.1:{port}");
@@ -79,6 +209,9 @@ pub fn authorize(client: &GoogleClient, timeout: Duration) -> Result<Authorized>
     let code = loop {
         if Instant::now() > deadline {
             bail!(crate::tr!("等待 Google 登录超时", "Timed out waiting for the Google sign-in"));
+        }
+        if cancel.load(Ordering::SeqCst) {
+            bail!(crate::tr!("已取消", "Cancelled"));
         }
         match listener.accept() {
             Ok((stream, _)) => {
@@ -295,6 +428,29 @@ mod tests {
         assert_eq!(callback("GET /favicon.ico HTTP/1.1\r\n", st), Callback::Other);
         assert_eq!(callback("", st), Callback::Other);
         assert_eq!(callback("GET http://[bad HTTP/1.1", st), Callback::Other);
+    }
+
+    #[test]
+    fn device_flow_answers() {
+        // Google's own field names (`verification_url`), and the standard's.
+        let c = parse_device_code(
+            &json!({"device_code": "dc", "user_code": "ABCD-EFGH", "verification_url": "https://www.google.com/device", "expires_in": 1800, "interval": 5}),
+        )
+        .unwrap();
+        assert_eq!((c.user_code.as_str(), c.verification_url.as_str(), c.expires_in, c.interval), ("ABCD-EFGH", "https://www.google.com/device", 1800, 5));
+        let c = parse_device_code(&json!({"device_code": "dc", "user_code": "X", "verification_uri": "https://example.com/d", "interval": 0})).unwrap();
+        assert_eq!((c.verification_url.as_str(), c.interval), ("https://example.com/d", 1));
+        assert!(parse_device_code(&json!({"user_code": "X"})).is_err());
+        // The code shown is all the UI gets.
+        let shown = serde_json::to_value(&c).unwrap();
+        assert!(shown.get("deviceCode").is_none() && shown.get("interval").is_none());
+
+        assert_eq!(parse_device_poll(428, &json!({"error": "authorization_pending"})).unwrap(), DevicePoll::Pending);
+        assert_eq!(parse_device_poll(403, &json!({"error": "slow_down"})).unwrap(), DevicePoll::SlowDown);
+        assert!(parse_device_poll(400, &json!({"error": "expired_token"})).is_err());
+        assert!(parse_device_poll(403, &json!({"error": "access_denied"})).is_err());
+        let done = json!({"refresh_token": "r", "scope": "openid https://www.googleapis.com/auth/drive.file"});
+        assert_eq!(parse_device_poll(200, &done).unwrap(), DevicePoll::Done(done.clone()));
     }
 
     #[test]

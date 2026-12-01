@@ -10,6 +10,7 @@ use ludonimbus_core::config::GameEntry;
 use ludonimbus_core::sync::{self, Ctx};
 
 pub mod accounts;
+pub mod bigscreen;
 pub mod cloud;
 pub mod emulators;
 pub mod games;

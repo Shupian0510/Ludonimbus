@@ -366,8 +366,18 @@ img.game-icon:not([data-loaded]) {
 .modal-backdrop,
 .drawer-backdrop {
   position: fixed;
-  /* Below the window's own title bar, which stays usable (TitleBar.tsx). */
-  inset: var(--titlebar-h, 0px) 0 0 0;
+  /* The whole window but the window's own title bar over the page column,
+     which stays usable (TitleBar.tsx): the sidebar's top, logo and all, is
+     covered too, so nothing shows half dimmed. */
+  inset: 0;
+  clip-path: polygon(
+    0 0,
+    var(--sidebar-w, 0px) 0,
+    var(--sidebar-w, 0px) var(--titlebar-h, 0px),
+    100% var(--titlebar-h, 0px),
+    100% 100%,
+    0 100%
+  );
   z-index: var(--z-modal);
   background: rgba(6, 9, 14, 0.62);
   backdrop-filter: blur(3px) saturate(0.9);

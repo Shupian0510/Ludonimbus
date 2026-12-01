@@ -25,6 +25,9 @@ pub struct SettingsView {
     /// Cloud used before the last switch whose data can still be copied.
     previous_cloud: Option<PreviousCloud>,
     google_builtin: bool,
+    /// Google Drive can be connected with a code shown on screen (the big
+    /// screen): a TV client is built into this release.
+    google_tv: bool,
     /// A Baidu Netdisk app is built into this release.
     baidu_builtin: bool,
     /// App name (= folder under 「我的应用数据」) of the built-in Baidu app.
@@ -91,6 +94,7 @@ pub async fn get_settings() -> CmdResult<SettingsView> {
             previous_cloud: cfg.previous_cloud.as_ref().map(|p| PreviousCloud { kind: p.kind(), name: previous_name(p) }),
             cloud,
             google_builtin: oauth::GoogleClient::has_builtin(),
+            google_tv: oauth::GoogleClient::tv().is_some(),
             baidu_builtin: cloud::baidu::BaiduClient::has_builtin(),
             baidu_app_name: cloud::baidu::BaiduClient::builtin_app_name(),
             data_dir: paths::data_dir().display().to_string(),
