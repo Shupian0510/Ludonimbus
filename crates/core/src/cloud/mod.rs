@@ -365,6 +365,7 @@ pub fn build_store(cloud: &CloudConfig, secret: Option<&str>, timeout: Duration)
             Box::new(baidu::BaiduPan::new(client, baidu::Endpoints::default(), token, baidu::TokenSink::Keyring, timeout))
         }
         CloudConfig::Quark { folder } => Box::new(quark::Quark::open(folder, timeout)?),
+        CloudConfig::BaiduOpenList { folder } => Box::new(quark::Quark::open_at(crate::openlist::BAIDU_MOUNT, folder, timeout)?),
         CloudConfig::GoogleDrive { client_id, client_secret, folder, .. } => {
             let client = oauth::GoogleClient::resolve(client_id, client_secret).ok_or_else(|| {
                 anyhow!(crate::tr!("Google Drive 缺少 OAuth Client ID，请在设置里填写", "Google Drive has no OAuth Client ID. Enter one in Settings"))
@@ -439,6 +440,20 @@ pub fn connect_quark(cookie: &str) -> Result<String> {
     let folder = "Ludonimbus".to_string();
     crate::openlist::connect_quark(cookie, &folder)?;
     let cloud = CloudConfig::Quark { folder };
+    let store = build_store(&cloud, None, Duration::from_secs(30))?;
+    store.check()?;
+    let label = store.label();
+    switch_to(cloud, None)?;
+    Ok(label)
+}
+
+/// Mount Baidu Netdisk in OpenList with the refresh token of OpenList's
+/// token page, check the Ludonimbus folder and switch to it. OpenList must
+/// be installed.
+pub fn connect_baidu_openlist(refresh_token: &str) -> Result<String> {
+    let folder = "Ludonimbus".to_string();
+    crate::openlist::connect_baidu(refresh_token, &folder)?;
+    let cloud = CloudConfig::BaiduOpenList { folder };
     let store = build_store(&cloud, None, Duration::from_secs(30))?;
     store.check()?;
     let label = store.label();
@@ -556,6 +571,7 @@ pub fn switch_to(new: CloudConfig, secret: Option<&str>) -> Result<()> {
             (CloudConfig::GoogleDrive { .. }, CloudConfig::GoogleDrive { .. })
                 | (CloudConfig::BaiduPan { .. }, CloudConfig::BaiduPan { .. })
                 | (CloudConfig::Quark { .. }, CloudConfig::Quark { .. })
+                | (CloudConfig::BaiduOpenList { .. }, CloudConfig::BaiduOpenList { .. })
         );
         if old == CloudConfig::None || old == new || same_sign_in {
             return Ok(None);
@@ -630,6 +646,7 @@ pub fn kind_id(cloud: &CloudConfig) -> &'static str {
         CloudConfig::S3 { .. } => "s3",
         CloudConfig::BaiduPan { .. } => "baiduPan",
         CloudConfig::Quark { .. } => "quark",
+        CloudConfig::BaiduOpenList { .. } => "baiduOpenList",
     }
 }
 
@@ -672,6 +689,13 @@ pub fn kind_name(cloud: &CloudConfig) -> &'static str {
                 "Quark"
             } else {
                 "夸克网盘"
+            }
+        }
+        CloudConfig::BaiduOpenList { .. } => {
+            if en {
+                "Baidu Netdisk"
+            } else {
+                "百度网盘"
             }
         }
     }

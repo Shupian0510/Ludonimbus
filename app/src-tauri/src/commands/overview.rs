@@ -420,6 +420,7 @@ fn cloud_view(cfg: &AppConfig) -> CloudView {
         CloudConfig::S3 { bucket, prefix, .. } => Some(format!("{bucket}/{prefix}")),
         CloudConfig::BaiduPan { account, .. } => account.clone().or(Some(ludonimbus_core::tr!("百度网盘", "Baidu Netdisk"))),
         CloudConfig::Quark { folder } => Some(ludonimbus_core::tr!("夸克网盘 · {folder}", "Quark · {folder}")),
+        CloudConfig::BaiduOpenList { folder } => Some(ludonimbus_core::tr!("百度网盘 · {folder}", "Baidu Netdisk · {folder}")),
     };
     let error = match cloud::open(cfg) {
         Ok(_) => None,

@@ -92,6 +92,7 @@ export const cloudNames: typeof Zh.cloudNames = {
   s3: "S3-compatible storage",
   baiduPan: "Baidu Netdisk",
   quark: "Quark",
+  baiduOpenList: "Baidu Netdisk",
 };
 
 export const app: typeof Zh.app = {
@@ -1314,6 +1315,13 @@ export const cloud: typeof Zh.cloud = {
     waiting: "Scan the QR code in the window that opened, with the Quark app…",
     downloadConnect: "Download and connect",
     pickZip: "Use a downloaded package…",
+  },
+  baiduOpenList: {
+    intro:
+      "Sign in with your Baidu account. Baidu opens its API only to apps it reviewed, so Ludonimbus connects through the open-source OpenList: the sign-in uses the Baidu app of OpenList's token service (api.oplist.org), whose server also renews Baidu's sign-in tokens afterwards. Saves go into a \"Ludonimbus\" folder in the drive.",
+    waiting: "Sign in with your Baidu account in the window that opened and allow access…",
+    ownApp: "Use your own Baidu app…",
+    ownAppBadge: "Own app",
   },
   migrate: {
     nothing: "The old cloud has no saves; nothing to copy",

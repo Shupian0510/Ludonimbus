@@ -55,7 +55,8 @@
     },
     "resources": {
       "licenses/*": "licenses/",
-      "plugin/ludonimbus.star": "millennium/ludonimbus.star"
+      "plugin/ludonimbus.star": "millennium/ludonimbus.star",
+      "steam-art/*": "steam-art/"
     }
   },
   "plugins": {

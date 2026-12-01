@@ -87,6 +87,7 @@ Ludonimbus 设置页的百度网盘一项里，「如何解除授权？」也写
 - **本地或同步文件夹**：存档只写进你选择的文件夹，不涉及任何在线服务。
 - **WebDAV / S3 兼容存储**：存档只会传到你自己填写的服务器；连接哪个服务器、服务器背后是什么，由你自己配置。密码或密钥保存在 Windows 凭据管理器里，断开时删除。
 - **夸克网盘（实验性）**：Ludonimbus 会在你的电脑上运行开源工具 OpenList（只监听本机，只挂载夸克网盘），通过它读写你网盘里的「Ludonimbus」文件夹。夸克的登录信息只保存在本机 OpenList 的数据文件夹里，断开时删除。
+- **百度网盘（经 OpenList，实验性）**：同样由本机的 OpenList 读写你网盘里的「Ludonimbus」文件夹。登录在 OpenList 令牌服务（api.oplist.org，OpenList 项目运营，不是开发者）的页面上进行，用的是这个服务的百度应用：你在百度自己的页面上登录并同意授权，百度把授权交给令牌服务，令牌服务再把令牌交回登录窗口。之后百度的访问令牌每隔一段时间由本机的 OpenList 把刷新令牌发给 api.oplist.org 续期。刷新令牌只保存在本机 OpenList 的数据文件夹里，断开时删除；存档只在你的电脑和百度之间传输，不经过 api.oplist.org。要彻底收回授权，在百度「账号设置 → 授权管理」里取消 OpenList 的授权。用自己的百度应用连接时不经过这个服务，见上面的[百度网盘](#baidu)。
 - **SteamGridDB**（可选）：如果你填写了 SteamGridDB API Key 来挑选封面，Ludonimbus 会用你的 Key 把你搜索的游戏名发给 SteamGridDB，并下载你选中的图片。Key 保存在 Windows 凭据管理器里，可以在设置里删除。不会发送任何存档数据。
 - **Xbox**（可选）：在「设置 → 账号」里登录 Xbox 时，你在 Microsoft 自己的网页上输入代码登录，Ludonimbus 只拿到 Microsoft 发给它的令牌（权限只有 `XboxLive.signin` 和保持登录），用它向 Xbox 网络（xboxlive.com）查询你玩过的游戏、游戏时间和成就。刷新令牌保存在凭据管理器里，读到的结果保存在这台设备上，都不经过开发者的服务器；在设置里退出登录就会删除令牌。你也可以在 [Microsoft 账户的应用权限](https://account.live.com/consent/Manage) 里撤销。
 - **Epic Games**（可选）：在「设置 → 账号」里登录 Epic 时，你在 Epic 自己的登录页上登录（Ludonimbus 打开的窗口不保存 cookie 和任何记录）。Ludonimbus 用 Epic 启动器的公开客户端换到你的令牌，用它向 Epic 查询你每个游戏的游戏时间。刷新令牌保存在凭据管理器里，读到的结果保存在这台设备上，都不经过开发者的服务器；在设置里退出登录就会删除令牌。

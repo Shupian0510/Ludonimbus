@@ -64,8 +64,9 @@ pub fn release(dropped: &CloudConfig, keep: &[&CloudConfig]) {
             let _ = clear(&super::baidu::app_secret_user(app_key));
         }
     }
-    // Quark's sign-in lives in OpenList's data folder.
-    if matches!(dropped, CloudConfig::Quark { .. }) && !keep.iter().any(|k| matches!(k, CloudConfig::Quark { .. })) {
+    // Quark's and Baidu's sign-ins through OpenList live in its data folder.
+    let openlist = |c: &CloudConfig| matches!(c, CloudConfig::Quark { .. } | CloudConfig::BaiduOpenList { .. });
+    if openlist(dropped) && !keep.iter().any(|k| openlist(k)) {
         crate::openlist::forget();
         return;
     }

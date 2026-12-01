@@ -1936,6 +1936,8 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       return delay(null);
     case "cloud_connect_quark":
       return delay(L("夸克网盘 · Ludonimbus", "Quark · Ludonimbus"), 3000);
+    case "cloud_connect_baidu_openlist":
+      return delay(L("百度网盘 · Ludonimbus", "Baidu Netdisk · Ludonimbus"), 3000);
     case "cloud_cancel_login":
       return delay(undefined);
     case "cloud_dismiss_previous":

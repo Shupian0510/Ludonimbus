@@ -4,4 +4,4 @@
  * Which kind of cloud a [`CloudConfig`] is: the `kind` it has in JSON
  * (and [`crate::cloud::kind_id`]).
  */
-export type CloudKind = "none" | "localFolder" | "googleDrive" | "webDav" | "s3" | "baiduPan" | "quark";
+export type CloudKind = "none" | "localFolder" | "googleDrive" | "webDav" | "s3" | "baiduPan" | "quark" | "baiduOpenList";

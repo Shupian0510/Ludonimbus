@@ -35,6 +35,7 @@ Ludonimbus 现在是你的个人云端游戏数据中心：存档、游戏时间
 - 新增：联网自动同步。在游戏页版本条的「本机」菜单里打开，这条存档线上的所有设备一起开关：别的设备玩过以后，新进度在后台自动取回，不经 Steam 启动的游戏也一样。只在游戏（和模拟器）关掉两分钟以后、这里的存档没改过时才写入，写入前留一份，游戏页和提示里都能撤销；两边都改过时什么都不写，提示你选。Steam 云在管的游戏、Xbox 应用的存档、这台设备上手动同步的游戏不能开，菜单里写着原因。游戏库卡片上一个小图标标出开着的游戏。
 - 修复：应用在托盘里时，「云端有更新」的系统通知现在会弹出来。以前只有窗口开着时才检查，几乎弹不出来；现在每台设备上传后会马上更新自己在云端的记录，其他设备在后台每隔几分钟（按云盘：本地文件夹 1 分钟，慢的网盘 10 分钟）看一次设备记录列表就知道哪个游戏有新进度，没动静时每轮只要一次请求。
 - 新增：坚果云单独一张卡，三步连上：点「打开」到坚果云的「安全选项」，在「第三方应用管理」里给 Ludonimbus 生成应用密码，填上账号和密码。用了登录密码时直接说要换成应用密码。坚果云限制请求次数，后台查新进度每 5 分钟最多一次。
+- 新增：百度网盘用百度账号登录就能连接（实验性）：和夸克网盘一样经开源工具 OpenList，用 OpenList 令牌服务的百度应用，不用自己申请应用；自己的百度应用改到「⋯ → 用自己的百度应用…」。OpenList 也有了 Linux（x64 / ARM64）版，Linux 和 Steam Deck 上也能连夸克和百度。
 - 新增：N64 重编译版和模拟器之间互转存档：先支持《塞尔达传说 魔吉拉的假面》（Zelda 64: Recompiled ↔ Project64），两边不同的字节顺序由 Ludonimbus 处理。新增 Project64（按 ROM 里的游戏名按游戏同步）。规则里可以写每个平台的存档格式，以后的转换（N64、Switch）都走这一套。
 
 「存档」页签
@@ -52,6 +53,7 @@ Ludonimbus 现在是你的个人云端游戏数据中心：存档、游戏时间
 - 改进：同一套说法用到底：同步、从云端恢复、恢复、备份（要起名字）、跨平台、不再管理（本机的存档文件不会被删，云端的也都留着）。卡片菜单和游戏页用的是同一套操作。
 - 改进：「待处理」只算要你决定的事；正在进行的上传、同步和恢复显示成游戏库顶部的彩色进度条和侧栏里的一行。菜单、对话框这类浮层换成半透明的玻璃质感。
 - 改进：卡片的封面保持干净，下面一行显示各版本的标志、同步状态和游戏时间。
+- 新增：新 Logo：像素风的云和一颗星，应用图标、托盘、网站都换了。「加到 Steam」的 Ludonimbus 有了自己的封面、横版图、背景大图、Logo 和图标；以前加过的启动时自动补上。
 - 改进：窗口去掉了系统标题栏，右上角是 Ludonimbus 自己的最小化、最大化、关闭按钮，页面最上面一条和侧栏顶部可以拖动窗口、双击最大化；对话框开着时这些按钮照样能用。拖到屏幕边缘贴靠、边缘缩放照旧。
 - 改进：界面重做。存档的来源、设备、时间、新了多少、多玩了多久都用图标和小标记显示，不再是一串文字；说明收在「?」里。界面细节更精致，加了克制的动效：页面和对话框淡入、菜单从按钮处弹出、卡片悬停抬起、封面加载完淡入；系统设置了「减少动态效果」时不播放。悬停说明、「不再管理」这类小确认、页面里的提示行用同一套样式；正在进行的流程、要写存档或要你决定的对话框（比如「由 Ludonimbus 同步」）不会因为点到旁边就关掉。更换封面改为右侧抽屉，选了就能在旁边看到效果。
 - 改进：游戏库可以按自定义顺序、名称、时长、最近玩过、最近同步或待处理优先排序。选「自定义」时拖动卡片排顺序（卡片有焦点时 Alt+← / Alt+→，菜单里「移到最前」）。
@@ -160,6 +162,7 @@ Saves and sync
 - New: online auto-sync. Turn it on in the "This PC" menu of a game's version bar; it's on or off for every device on that save line at once. When another device played, its new progress comes here in the background, for games that don't start through Steam too. It writes only once the game (and its emulator) has been closed for two minutes and the saves here haven't changed; what was here is kept and can be undone on the game's page and from the toast. When both sides changed, nothing is written and you're asked to choose. It can't be on for games Steam Cloud keeps, the Xbox app's saves, or games synced by hand on this device, and the menu says why. A small icon on the game library's cards marks the games that have it on.
 - Fixed: the "newer saves in the cloud" system notification now shows while the app sits in the tray. Before, the checks only ran with the window open, so it hardly ever came. Now each device updates its record in the cloud right after an upload, and the others look at the list of device records every few minutes in the background (by cloud: 1 minute for a local folder, 10 for the slow netdisks) to learn which games have news; while nothing changes, a round costs one request.
 - New: Jianguoyun (Nutstore) has a card of its own and connects in three steps: "Open" its Security Options, generate an app password for Ludonimbus under Third-party App Management, and enter the account and password. Entering the login password instead says to use an app password. Jianguoyun limits requests, so the background looks for new progress at most once every 5 minutes.
+- New: Baidu Netdisk connects with a Baidu account sign-in (experimental): through the open-source OpenList, as Quark does, with the Baidu app of OpenList's token service, so no app of your own is needed; your own Baidu app moved to "⋯ → Use your own Baidu app…". OpenList now comes for Linux (x64 / ARM64) too, so Quark and Baidu work on Linux and the Steam Deck.
 - New: saves convert between N64 recompilations and emulators: first The Legend of Zelda: Majora's Mask (Zelda 64: Recompiled ↔ Project64), with the two sides' different byte order taken care of. Project64 is supported (per game, by the game's name in the ROM). Rules can give each platform's save format, which later conversions (N64, Switch) build on.
 
 The Saves tab
@@ -177,6 +180,7 @@ Game library and interface
 - Improved: one vocabulary throughout: Sync, Restore from cloud, Restore, Back up (with a name), Cross-platform, Stop managing (the save files on this PC stay, and so does everything in the cloud). The card menu and the game page share the same actions.
 - Improved: "Needs you" counts only what needs a decision; uploads, syncs and restores in progress show as a coloured progress bar at the top of the game library and a line in the sidebar. Menus, dialogs and other floating layers are translucent glass.
 - Improved: covers stay clean; the row under a cover shows the versions' logos, the sync status and the play time.
+- New: a new logo, a pixel-art cloud with a star, on the app icon, the tray and the website. Ludonimbus in the Steam library ("Add to Steam") has its own cover, wide image, hero, logo and icon; a shortcut added before gets them at the next start.
 - Improved: the window has no system title bar any more: Ludonimbus's own minimize, maximize and close buttons sit at the top right, and the strip at the top of the page and the top of the sidebar move the window (double click maximizes); the buttons keep working while a dialog is open. Snapping to screen edges and resizing at the edges work as before.
 - Improved: a redesigned interface. Where a save comes from, its device, time, how much newer it is and how much more was played are shown as icons and small tags instead of lines of text; explanations are behind the "?" marks. A refined look with restrained motion: pages and dialogs fade in, menus pop from their button, cards lift on hover, covers fade in once loaded; nothing animates when the system asks for reduced motion. Tooltips, small confirmations (such as "Stop managing") and inline alerts share one style; dialogs that run a flow, write saves or ask for a decision (such as "Sync with Ludonimbus") no longer close when you click beside them. Changing artwork opens a side panel, so the page beside it shows each pick at once.
 - Improved: the game library can be ordered your own way, by name, play time, recently played, recently synced or what needs you first. With "Custom", drag cards into the order you like (Alt+← / Alt+→ on a focused card, "Move to the front" in its menu).
