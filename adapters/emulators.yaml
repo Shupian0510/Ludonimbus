@@ -393,6 +393,27 @@
   programExclude: ["{content}/**", "{install}/cache/**", "{install}/cache0/**", "{install}/cache1/**", "{install}/screenshots/**", "{install}/xenia.log"]
   firmware: []
 
+# --- N64 -------------------------------------------------------------------
+
+# 存档在程序文件夹的 Save 里，按 ROM 的内部名字命名：<name>.eep / .sra / .fla / .mpk。
+# SRAM 和 FlashRAM 按 32 位字倒序存（和 mupen64plus 一样），见 crates/core/src/convert/n64.rs
+- key: project64
+  name: Project64
+  kind: emulator
+  platform: N64 模拟器
+  match: { exe: [Project64.exe] }
+  saves: ["{install}/Save/**"]
+  gameId: n64
+  gameSaves:
+    default: ["{install}/Save/<name>.*"]
+  # 存档、即时存档、截图、设置属于所有游戏；N64 不需要密钥和 BIOS
+  programExclude:
+    - "{install}/Save/**"
+    - "{install}/Screenshots/**"
+    - "{install}/Config/**"
+    - "{install}/Logs/**"
+  firmware: []
+
 # --- 多平台 ---------------------------------------------------------------
 
 - key: retroarch

@@ -15,6 +15,7 @@
 //! | `ps4` | serial in the path, or `sce_sys/param.sfo` | `<id>` |
 //! | `psp` | ISO `UMD_DATA.BIN`, EBOOT.PBP / folder `PARAM.SFO`, serial in the path | `<id>` |
 //! | `vita` | `-r <id>`, or serial in the launch options | `<id>` |
+//! | `n64` | the ROM's header (`.z64`, `.v64`, `.n64`: any byte order) | `<name>` (internal name, as Project64 names saves) `<code>` (game code, NZSE) |
 //! | `rom` | the content file's name (RetroArch) | `<stem>` |
 //! | `switch` | title id in the file name, or the NSP / XCI ([`crate::switch`]) | `<id>` |
 
@@ -112,6 +113,7 @@ pub fn identify_any(a: &Adapter, exe: &Path, args: &str) -> Option<EmuGame> {
         "ps4" => paths.iter().find_map(|p| ps4(p)).or_else(|| serial_in(args).map(|s| serial_game(&s, None))),
         "psp" => paths.iter().find_map(|p| psp(p)).or_else(|| serial_in(args).map(|s| serial_game(&s, None))),
         "vita" => vita(&toks),
+        "n64" => paths.iter().find_map(|p| n64(p)),
         "rom" => rom(&toks, &paths),
         "switch" => switch_game(a, exe, args, &paths),
         _ => None,
@@ -666,6 +668,37 @@ pub fn switch_emu_game(title: u64, source: Option<&Path>) -> EmuGame {
 // RetroArch
 
 /// The content file (not the core or a config file) and its name.
+/// An N64 ROM's header in big-endian order, from any of the three orders
+/// ROM files come in: `.z64` as it is, `.v64` with 16-bit halves swapped,
+/// `.n64` with 32-bit words reversed (told apart by the first word).
+fn n64_header(raw: [u8; 0x40]) -> Option<[u8; 0x40]> {
+    let mut h = raw;
+    match raw[..4] {
+        [0x80, 0x37, 0x12, 0x40] => {}
+        [0x37, 0x80, 0x40, 0x12] => h.as_chunks_mut::<2>().0.iter_mut().for_each(|w| w.swap(0, 1)),
+        [0x40, 0x12, 0x37, 0x80] => h.as_chunks_mut::<4>().0.iter_mut().for_each(|w| w.reverse()),
+        _ => return None,
+    }
+    Some(h)
+}
+
+/// An N64 game by its ROM: the internal name (bytes 0x20–0x33, what
+/// Project64 names its save files) and the game code (0x3B–0x3E, NZSE).
+fn n64(p: &Path) -> Option<EmuGame> {
+    if !["z64", "v64", "n64", "rom"].contains(&ext_lower(p).as_str()) {
+        return None;
+    }
+    let mut raw = [0u8; 0x40];
+    File::open(p).ok()?.read_exact(&mut raw).ok()?;
+    let h = n64_header(raw)?;
+    let name = String::from_utf8_lossy(&h[0x20..0x34]).trim_end_matches(['\0', ' ']).trim().to_string();
+    let code: String = h[0x3B..0x3F].iter().map(|&b| b as char).collect();
+    if name.is_empty() || !code.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return None;
+    }
+    Some(EmuGame::new(code.clone(), "default", &[("name", escape_glob(&name)), ("code", code)], Some(p)).named(Some(name)))
+}
+
 fn rom(toks: &[String], paths: &[PathBuf]) -> Option<EmuGame> {
     let skip: Vec<&String> = toks
         .windows(2)
@@ -695,6 +728,28 @@ pub(crate) fn hex_id_in(text: &str, prefix: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_n64_rom_in_any_byte_order() {
+        let mut z64 = [0u8; 0x40];
+        z64[..4].copy_from_slice(&[0x80, 0x37, 0x12, 0x40]);
+        z64[0x20..0x34].copy_from_slice(b"ZELDA MAJORA'S MASK ");
+        z64[0x3B..0x3F].copy_from_slice(b"NZSE");
+        let mut v64 = z64;
+        v64.as_chunks_mut::<2>().0.iter_mut().for_each(|w| w.swap(0, 1));
+        let mut n64r = z64;
+        n64r.as_chunks_mut::<4>().0.iter_mut().for_each(|w| w.reverse());
+        let tmp = tempfile::tempdir().unwrap();
+        for (ext, bytes) in [("z64", z64), ("v64", v64), ("n64", n64r)] {
+            let p = tmp.path().join(format!("Majora.{ext}"));
+            std::fs::write(&p, bytes).unwrap();
+            let g = n64(&p).unwrap_or_else(|| panic!("{ext}"));
+            assert_eq!((g.id.as_str(), g.vars["code"].as_str(), g.name.as_deref()), ("NZSE", "NZSE", Some("ZELDA MAJORA'S MASK")), "{ext}");
+        }
+        let junk = tmp.path().join("junk.z64");
+        std::fs::write(&junk, [0u8; 0x40]).unwrap();
+        assert!(n64(&junk).is_none(), "no N64 header");
+    }
     use crate::adapters;
 
     fn write(dir: &Path, rel: &str, bytes: &[u8]) -> PathBuf {

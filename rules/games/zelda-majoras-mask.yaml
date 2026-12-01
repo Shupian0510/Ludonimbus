@@ -1,0 +1,28 @@
+# The Legend of Zelda: Majora's Mask keeps its progress in the cartridge's
+# FlashRAM: Zelda 64: Recompiled (N64Recomp) writes it as one .bin in the
+# N64's own byte order, Project64 as <internal name>.fla with every 32-bit
+# word reversed. Ludonimbus converts between the two (crates/core/src/convert/n64.rs).
+# How a game's rule is written: rules/README.md.
+id: zelda-majoras-mask
+name: "The Legend of Zelda: Majora's Mask"
+names:
+  zh-CN: 塞尔达传说 魔吉拉的假面
+ids:
+  # The recompilation, and the ROM in an emulator by its internal name.
+  - adapter:zelda64recomp
+  - name:zeldamajorasmask
+lines:
+  - id: main
+    canon: n64
+    platforms:
+      # <game id>.bin; the converted save takes the name of the one there.
+      zelda64recomp: { saves: Zelda64Recompiled/saves, files: "*.bin", format: n64-recomp }
+      # Project64's Save folder holds every game: only this one's files.
+      n64: { saves: Save, files: "ZELDA MAJORA'S MASK.*", format: n64-emulator, file: "ZELDA MAJORA'S MASK" }
+    checked:
+      n64-zelda64recomp: >-
+        untested. Byte order from the programs' sources: librecomp (pi.cpp,
+        flash.cpp) copies the save memory byte by byte in the N64's order;
+        Project64 (SaveType/FlashRam.cpp) copies it as the emulated RAM holds
+        it, every 32-bit word reversed. Not yet tried with real saves of the
+        recompilation and of Project64.

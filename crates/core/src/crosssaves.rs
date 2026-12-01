@@ -46,6 +46,9 @@ pub struct Rule {
     pub folders: BTreeMap<String, String>,
     /// Which files in the folder are saves (wildcard, relative to it).
     pub files: String,
+    /// Save scope → its own `files`, where the folder is shared by other
+    /// games (an emulator's save folder).
+    pub platform_files: BTreeMap<String, String>,
     pub version: Option<VersionRule>,
     /// An older game can't load a save a newer one wrote.
     pub newer_only: bool,
@@ -61,6 +64,11 @@ pub struct Rule {
 }
 
 impl Rule {
+    /// Which files are saves on platform `scope`.
+    pub fn files_for(&self, scope: &str) -> &str {
+        self.platform_files.get(scope).unwrap_or(&self.files)
+    }
+
     /// The game's name in the language the app shows.
     pub fn display_name(&self) -> &str {
         let lang = if crate::i18n::is_en() { "en" } else { "zh-CN" };
@@ -119,6 +127,10 @@ struct PlatformFile {
     /// The save's name, for a format that is one file.
     #[serde(default)]
     file: Option<String>,
+    /// Which files in its folder are this game's saves, where the folder is
+    /// shared (instead of the line's `files`).
+    #[serde(default)]
+    files: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -151,6 +163,7 @@ pub fn parse(name: &str, text: &str) -> anyhow::Result<Rule> {
     let newer_only = line.version.as_ref().is_some_and(|v| v.newer_only);
     let formats: BTreeMap<String, String> = line.platforms.iter().filter_map(|(s, p)| Some((s.clone(), p.format.clone()?))).collect();
     let file_names: BTreeMap<String, String> = line.platforms.iter().filter_map(|(s, p)| Some((s.clone(), p.file.clone()?))).collect();
+    let platform_files: BTreeMap<String, String> = line.platforms.iter().filter_map(|(s, p)| Some((s.clone(), p.files.clone()?))).collect();
     if !formats.is_empty() {
         if formats.len() != line.platforms.len() {
             anyhow::bail!("{name}: a format for every platform, or for none");
@@ -161,9 +174,6 @@ pub fn parse(name: &str, text: &str) -> anyhow::Result<Rule> {
             if c.canon() != canon {
                 anyhow::bail!("{name}: platforms.{scope}.format \"{f}\" decodes to \"{}\", not the canon \"{canon}\"", c.canon());
             }
-            if c.one_file() && !file_names.contains_key(scope) {
-                anyhow::bail!("{name}: platforms.{scope}: format \"{f}\" is one file, named by \"file\"");
-            }
         }
     }
     Ok(Rule {
@@ -173,6 +183,7 @@ pub fn parse(name: &str, text: &str) -> anyhow::Result<Rule> {
         ids: file.ids,
         folders: line.platforms.into_iter().map(|(scope, p)| (scope, p.saves)).collect(),
         files: line.files,
+        platform_files,
         version: line.version.map(|v| VersionRule { file: v.file, xml: v.xml }),
         newer_only,
         checked: line.checked,
@@ -187,7 +198,7 @@ pub fn parse(name: &str, text: &str) -> anyhow::Result<Rule> {
 /// differently there; `None` when the files move as they are.
 pub fn conversion(rule: &Rule, from: &str, to: &str) -> Option<(String, String)> {
     let (a, b) = (rule.formats.get(from)?, rule.formats.get(to)?);
-    let renamed = crate::convert::codec(b).is_some_and(|c| c.one_file()) && rule.file_names.get(from) != rule.file_names.get(to);
+    let renamed = crate::convert::codec(b).is_some_and(|c| c.needs_file()) && rule.file_names.get(from) != rule.file_names.get(to);
     (a != b || renamed).then(|| (a.clone(), b.clone()))
 }
 
@@ -277,6 +288,11 @@ pub fn check_file(path: &Path) -> anyhow::Result<Check> {
     if glob(&rule.files).is_none() {
         p.push(format!("files \"{}\" is not a wildcard", rule.files));
     }
+    for (scope, files) in &rule.platform_files {
+        if glob(files).is_none() {
+            p.push(format!("platforms.{scope}.files \"{files}\" is not a wildcard"));
+        }
+    }
     if let Some(v) = &rule.version {
         if glob(&v.file).is_none() {
             p.push(format!("version.file \"{}\" is not a wildcard", v.file));
@@ -324,9 +340,9 @@ fn check_samples(rule: &Rule, dir: &Path, out: &mut Check) {
             .filter_map(|e| Some((e.path().strip_prefix(&root).ok()?.to_string_lossy().replace('\\', "/"), e.path().to_path_buf())))
             .collect();
         files.sort();
-        let saves: Vec<(String, PathBuf)> = files.into_iter().filter(|(rel, _)| matches(&rule.files, rel)).collect();
+        let saves: Vec<(String, PathBuf)> = files.into_iter().filter(|(rel, _)| matches(rule.files_for(scope), rel)).collect();
         if saves.is_empty() {
-            out.problems.push(format!("sample {scope}: no file the rule's files (\"{}\") names", rule.files));
+            out.problems.push(format!("sample {scope}: no file the rule's files (\"{}\") names", rule.files_for(scope)));
             continue;
         }
         let version = newest_version(rule, &saves, |p| std::fs::read(p).ok());
@@ -481,7 +497,7 @@ pub fn relative(rule: &Rule, scope: &str, logical: &str, root_abs: Option<&str>)
         };
         after_folder(&full, folder)?
     };
-    glob(&rule.files)?.is_match(&rel).then_some(rel)
+    glob(rule.files_for(scope))?.is_match(&rel).then_some(rel)
 }
 
 /// The saves among a snapshot's files: `(path relative to the rule's folder,
@@ -610,6 +626,17 @@ pub fn local_version(g: &GameEntry, files: &[LocalFile], roots: &BTreeMap<String
     newest_version(rule, &saves, |p| std::fs::read(p).ok())
 }
 
+/// The names of a version's own save files under the rule (relative to
+/// the rule's folder on its platform `scope`): what a converted save is
+/// named after when the rule gives the platform no `file` (an N64Recomp
+/// game's `<game id>.bin`).
+pub fn own_save_names(rule: &Rule, scope: &str, files: &[LocalFile], roots: &BTreeMap<String, PathBuf>) -> Vec<String> {
+    let roots: BTreeMap<String, String> = roots.iter().map(|(k, v)| (k.clone(), v.to_string_lossy().into_owned())).collect();
+    let mut out: Vec<String> = saves_of(rule, scope, files.iter().map(|f| (f.logical.as_str(), ())), &roots).into_iter().map(|(rel, ())| rel).collect();
+    out.sort();
+    out
+}
+
 /// The game version that wrote saves given in memory (`(logical path,
 /// contents)`), for a version with library ids `ids` on platform `scope`.
 pub fn files_version(ids: &[String], scope: &str, files: &[(String, Vec<u8>)], roots: &BTreeMap<String, String>) -> Option<String> {
@@ -640,11 +667,12 @@ lines:
         assert_eq!(r.canon.as_deref(), Some("bytes"));
         assert_eq!(conversion(&r, "pc", "switch"), Some(("bytes".into(), "bytes".into())), "one file under another name");
         assert_eq!(conversion(stardew(), "pc", "switch"), None, "the same files");
-        // A format for some platforms only, an unknown one, no canon, no file name.
+        // A format for some platforms only, an unknown one, no canon.
         assert!(parse("x", &FORMATS.replace(", format: bytes, file: save.dat", "")).is_err());
         assert!(parse("x", &FORMATS.replace("format: bytes, file: SAVE.BIN", "format: nope, file: SAVE.BIN")).is_err());
         assert!(parse("x", &FORMATS.replace("    canon: bytes\n", "")).is_err());
-        assert!(parse("x", &FORMATS.replace(", file: save.dat", "")).is_err());
+        // Without `file`, the target's own save file names it.
+        assert!(parse("x", &FORMATS.replace(", file: save.dat", "")).is_ok_and(|r| !r.file_names.contains_key("switch")));
     }
 
     fn stardew() -> &'static Rule {

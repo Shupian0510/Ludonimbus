@@ -459,7 +459,9 @@
 
 ## T13：Switch 和模拟器
 
-自动测试：`switch_cross_emulator.rs`、`nx_lan.rs`、`cross_saves.rs`、`sync_rule.rs`。
+自动测试：`switch_cross_emulator.rs`、`nx_lan.rs`、`cross_saves.rs`、`sync_rule.rs`、`n64_conversion.rs`。
+
+0. **N64 互转**（有 Zelda 64: Recompiled 和 Project64 的话）：两边各玩到一个能认出来的地方、各存一次档。游戏库里是同一张卡。「存档转换」里从重编译版转到 Project64：**应该**写着「存档会从「N64Recomp」转换成「Project64 / mupen64plus」」，只改 `Save\ZELDA MAJORA'S MASK.fla`，Project64 里读得出进度；反过来也一样（写进重编译版自己的 `<游戏 ID>.bin`）。**〔核实〕** 字节顺序是按两边的源码定的，没用真实存档试过：读不出进度时告诉我，附上两边的存档文件。
 
 1. Ryujinx 和 Eden 的同一个游戏：同一张卡、各自一条线。在 Ryujinx 里玩完，Eden 版的游戏页有「Ryujinx 有更新的进度」，「取回」以后接得上；版本条菜单里有「和 Ryujinx 共用进度」，打开以后自动接上。
 1b. 在 Eden 的设置里把存档数据目录（或 NAND 目录）改到另一个文件夹，让 Eden 把存档搬过去：Eden 版的游戏照常同步，「存档」页签的存档位置是新文件夹，「取回」写到新文件夹。改回默认后也照常。（自动测试：`switch` 的 `yuzu_family_moved_folders`）

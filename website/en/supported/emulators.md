@@ -30,6 +30,7 @@ For each emulator it's one or the other: the whole emulator, or game by game.
 | [shadPS4](#shadps4) | PS4 | Per game |
 | [PPSSPP](#ppsspp) | PSP | Per game |
 | [Vita3K](#vita3k) | PS Vita | Per game |
+| [Project64](#project64) | N64 | Per game |
 | [PCSX2](#pcsx2) | PS2 | Whole emulator |
 | [DuckStation](#duckstation) | PS1 | Whole emulator |
 | [Xenia](#xenia) | Xbox 360 | Whole emulator |
@@ -96,6 +97,12 @@ Under "Where saves are" below, the portable location (next to the emulator progr
 
 - **Platform**: PSP　**Mode**: per game
 - **Where saves are**: `memstick\PSP\SAVEDATA\<game ID>…` (portable), or `Documents\PPSSPP\PSP\SAVEDATA`
+
+## Project64 {#project64}
+
+- **Platform**: N64　**Mode**: per game (told apart by the game's name in the ROM)
+- **Where saves are**: `Save\<game name>.eep / .sra / .fla / .mpk` in the program's folder
+- **To and from recompilations**: games with a rule (Majora's Mask and Zelda 64: Recompiled, for one) convert in Convert saves or Cross-platform; Ludonimbus deals with the two sides' different byte order.
 
 ## Vita3K {#vita3k}
 
