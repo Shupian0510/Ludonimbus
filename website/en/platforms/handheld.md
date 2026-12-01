@@ -18,7 +18,7 @@ Starting a game from Steam sometimes needs a choice from you, such as a [conflic
 
 ## Big screen mode
 
-A full-screen game library for the controller alone, on handhelds and on PCs connected to a TV. Opened in SteamOS Game Mode, DroidDeck or the Xbox full screen experience, Ludonimbus starts in it; Settings → Big screen mode can make it Always open the big screen, or Never.
+A full-screen game library for the controller alone, on handhelds and on PCs connected to a TV. Opened in SteamOS Game Mode, DroidDeck (not its desktop mode) or the Xbox full screen experience, Ludonimbus starts in it; Settings → Big screen mode can make it Always open the big screen, or Never. Touch and the mouse work too: tap a section at the top, Back or the menu button at the top right, and a button hint at the bottom does what its button does.
 
 | Button | What it does |
 |---|---|

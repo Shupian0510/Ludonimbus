@@ -2161,6 +2161,8 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     case "quit_handheld":
     case "handheld_zoom":
       return delay(undefined);
+    case "pads_start":
+      return delay(false);
     case "dismiss_newer":
       newerDismissed.add(String(args.id));
       return delay(undefined);

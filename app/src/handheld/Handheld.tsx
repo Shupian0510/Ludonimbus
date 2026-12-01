@@ -126,7 +126,7 @@ function Shell({ onDesktop }: { onDesktop: () => void }) {
 
   return (
     <div className="hh">
-      <Bar section={isSection(screen) ? screen.name : undefined} back={back} title={title} overview={overview} />
+      <Bar section={isSection(screen) ? screen.name : undefined} onSection={go} back={back} title={title} overview={overview} />
       {error && <div className="hh-error">{error}</div>}
       {!overview && !error && (
         <div className="hh-center">

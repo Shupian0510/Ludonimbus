@@ -16,7 +16,9 @@ pub struct Shell {
     /// The Xbox full screen experience is on ([`xbox_fse`]).
     pub xbox_fse: bool,
     /// Running in DroidDeck, Steam Big Picture on an Android device
-    /// ([`droiddeck`]): there is nothing but the big screen.
+    /// ([`droiddeck`]), outside its desktop mode ([`desktop_session`]):
+    /// a controller and the big screen, where its desktop has a mouse
+    /// (touch) and no controller.
     pub droiddeck: bool,
 }
 
@@ -29,7 +31,11 @@ impl Shell {
     /// screen experience is on.
     fn from_inputs(var: impl Fn(&str) -> Option<String>, fse: impl FnOnce() -> bool) -> Self {
         let on = |name: &str| var(name).is_some_and(|v| v.trim() == "1");
-        Shell { steam_gamepad_ui: on("SteamGamepadUI") || on("SteamDeck"), xbox_fse: fse(), droiddeck: droiddeck_from(&var, android_kernel) }
+        Shell {
+            steam_gamepad_ui: on("SteamGamepadUI") || on("SteamDeck"),
+            xbox_fse: fse(),
+            droiddeck: droiddeck_from(&var, android_kernel) && !desktop_session(&var),
+        }
     }
 
     pub fn any(self) -> bool {
@@ -51,6 +57,21 @@ fn droiddeck_from(var: &dyn Fn(&str) -> Option<String>, kernel: fn() -> bool) ->
         return true;
     }
     cfg!(all(target_os = "linux", target_arch = "aarch64")) && (var("ANDROID_ROOT").is_some() || var("ANDROID_DATA").is_some() || kernel())
+}
+
+/// A Linux desktop session (KDE, GNOME, Xfce…: DroidDeck's desktop mode, a
+/// Steam Deck's) rather than a game mode: its desktop says its name in
+/// `XDG_CURRENT_DESKTOP` / `XDG_SESSION_DESKTOP` / `DESKTOP_SESSION`, where
+/// gamescope's session says "gamescope" or nothing, and gives its programs
+/// `GAMESCOPE_WAYLAND_DISPLAY`.
+fn desktop_session(var: &dyn Fn(&str) -> Option<String>) -> bool {
+    if var("GAMESCOPE_WAYLAND_DISPLAY").is_some_and(|v| !v.trim().is_empty()) {
+        return false;
+    }
+    ["XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "DESKTOP_SESSION"]
+        .iter()
+        .filter_map(|name| var(name))
+        .any(|v| !v.trim().is_empty() && !v.to_lowercase().contains("gamescope"))
 }
 
 /// The kernel is an Android one (Linux only).
@@ -472,6 +493,21 @@ mod tests {
         assert!(!droiddeck_from(&env(&[]), || false), "a plain desktop");
         // A native ARM build: only on aarch64 Linux.
         assert_eq!(droiddeck_from(&env(&[("ANDROID_ROOT", "/system")]), || false), cfg!(all(target_os = "linux", target_arch = "aarch64")));
+    }
+
+    #[test]
+    fn droiddeck_desktop_mode_is_the_desktop() {
+        const FEX: (&str, &str) = ("FEX_APP_CONFIG_LOCATION", "/data/droiddeck-fex/config");
+        let shell = |vars: &'static [(&'static str, &'static str)]| Shell::from_inputs(env(vars), || false);
+        // Its game mode, or an app opened from DroidDeck: the big screen.
+        assert!(shell(&[FEX]).droiddeck);
+        assert!(shell(&[FEX, ("XDG_CURRENT_DESKTOP", "gamescope")]).droiddeck);
+        assert!(shell(&[FEX, ("XDG_CURRENT_DESKTOP", "KDE"), ("GAMESCOPE_WAYLAND_DISPLAY", "gamescope-0")]).droiddeck);
+        // Its desktop mode: no controller there, the desktop view.
+        assert!(!shell(&[FEX, ("XDG_CURRENT_DESKTOP", "KDE")]).any());
+        assert!(!shell(&[FEX, ("DESKTOP_SESSION", "xfce")]).any());
+        // Steam Big Picture opened on that desktop starts it with the big screen still.
+        assert!(shell(&[FEX, ("XDG_CURRENT_DESKTOP", "KDE"), ("SteamGamepadUI", "1")]).any());
     }
 
     #[test]

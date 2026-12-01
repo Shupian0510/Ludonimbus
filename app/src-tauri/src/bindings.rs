@@ -11,7 +11,7 @@
 //! integers (`u64`, `i64`) are `number`: the JSON is a JavaScript number.
 //! See docs/development.md.
 
-use crate::{achievements, commands, gamebackup, handheld, library, nx, savelibrary, steam_plugin, updater, watcher};
+use crate::{achievements, commands, gamebackup, handheld, library, nx, pads, savelibrary, steam_plugin, updater, watcher};
 use ludonimbus_core::achievements as ach;
 use ludonimbus_core::gamebackup as gb;
 use ludonimbus_core::{
@@ -134,6 +134,7 @@ fn roots(v: &mut impl TypeVisitor) {
     v.visit::<handheld::LaunchInfo>();
     v.visit::<handheld::HandheldInfo>();
     v.visit::<config::HandheldMode>();
+    v.visit::<pads::Pad>();
     v.visit::<savelib::Newer>();
     v.visit::<nx::NxStatus>();
     // Achievements
