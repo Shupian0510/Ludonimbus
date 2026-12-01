@@ -477,7 +477,7 @@
 5. 应用里「检查更新」：有新版本时下载、替换 AppImage 并重启，后台服务也重启成新版（只有正式发布带签名）。
 6. 新装的 Deck：设备名默认是「Steam Deck」或「Steam Deck OLED」。
 7. EmuDeck 装的模拟器：扫描认得出 ~/Applications 和 ~/Emulation/tools 里的 AppImage、Flatpak 版、PATH 里的程序；Steam ROM Manager 建的快捷方式（启动 `Emulation/tools/launchers/*.sh`）也认得出。按来源分组时，模拟器的标志是桌面上显示的那个图标。
-8. **DroidDeck**（ARM64 安卓掌机）：「从 GitHub 导入」选到 aarch64 的 AppImage；打开后是大屏幕；设备名默认 DroidDeck，设备列表里是掌机图标。「保存 ZIP」后在 DroidDeck 里从 ZIP 导入插件。**〔核实〕** ARM64 版的窗口能正常显示、能同步；插件在 DroidDeck 里能不能连上 Ludonimbus（DroidDeck 里多半没有 systemd，「后台服务」那一行不显示）。
+8. **DroidDeck**（ARM64 安卓掌机）：「从 GitHub 导入」选到 aarch64 的 AppImage；打开后是大屏幕，A、B、X、Y、LB / RB、Start 都**应该**能用（以前只有十字键）；不能用时把 `~/.config/Ludonimbus/logs/pads.log`（里面写了找到哪些手柄、哪些键不认得）发过来。进 DroidDeck 的桌面模式打开 Ludonimbus：**应该**是桌面界面；在大屏幕里用触摸：点顶上的分区能切换，游戏页点返回胶囊能回去，点右上角的菜单键打开菜单（里面能切换到桌面界面），点底部的按键提示等于按那个键。设备名默认 DroidDeck，设备列表里是掌机图标。「保存 ZIP」后在 DroidDeck 里从 ZIP 导入插件。**〔核实〕** ARM64 版的窗口能正常显示、能同步；插件在 DroidDeck 里能不能连上 Ludonimbus（DroidDeck 里多半没有 systemd，「后台服务」那一行不显示）。
 9. Flatpak 版：「Decky 插件」只有「保存 ZIP」（沙箱里打不开终端），没有「后台服务」那一行（用 `install-linux.sh --flatpak`）。
 
 ## T13：Switch 和模拟器

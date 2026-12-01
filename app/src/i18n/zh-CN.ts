@@ -551,7 +551,7 @@ export const handheld = {
   device: (name: string) => `本机：${name}`,
   promptsTitle: "什么时候用大屏幕模式",
   promptsText: "大屏幕模式和游戏启动时的全屏提示都用手柄操作，适合掌机和电视。",
-  modes: { auto: "自动（Steam 大屏幕 / 游戏模式、DroidDeck、Xbox 全屏体验里打开大屏幕）", on: "总是打开大屏幕", off: "从不" },
+  modes: { auto: "自动（Steam 大屏幕 / 游戏模式、DroidDeck 的游戏模式、Xbox 全屏体验里打开大屏幕）", on: "总是打开大屏幕", off: "从不" },
   steamTitle: "从 Steam 游戏库打开 Ludonimbus",
   steamIn: "已经在 Steam 游戏库里",
   steamNot: "还不在 Steam 游戏库里",
@@ -606,6 +606,8 @@ export const handheld = {
   convertFolder: "选择目标文件夹…",
   convertFolderChange: "换一个文件夹…",
   sectionsLabel: "分区",
+  sectionPrev: "上一个分区",
+  sectionNext: "下一个分区",
   /** 游戏库最上面那个游戏的一行小字。 */
   kick: { playing: "正在玩", cloud: "只在云端", played: "上次玩", never: "还没玩过" },
   continuePlaying: "最近玩的",

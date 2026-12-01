@@ -16,6 +16,7 @@ mod handheld;
 mod library;
 mod notify;
 mod nx;
+mod pads;
 mod quark_login;
 mod savelibrary;
 mod steam_plugin;
@@ -498,6 +499,7 @@ fn main() {
             handheld::handheld_zoom,
             handheld::handheld_info,
             handheld::set_handheld_mode,
+            pads::pads_start,
             handheld::steam_add_ludonimbus,
             handheld::decky_install,
             handheld::decky_save_zip,

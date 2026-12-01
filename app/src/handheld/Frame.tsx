@@ -1,13 +1,14 @@
 // The big screen's frame, as RecompLauncher's TV mode lays it out: the bar at
 // the top (the sections LB / RB go through, or a Back pill on a game's
 // pages; the cloud and the time on the right), the page in between, the
-// hints at the bottom. Behind it, the art of the game in view.
+// hints at the bottom. Behind it, the art of the game in view. Touch and the
+// mouse use the bar too: a section, Back and the menu button (Start).
 import { useEffect, useState } from "react";
 import type { Overview } from "../api";
 import type { ArtView } from "../bindings/ArtView";
 import { currentLang, useT } from "../i18n";
 import { useWindowVisible } from "../useWindowVisible";
-import { Glyph } from "./nav";
+import { Glyph, touchOnly, usePress } from "./nav";
 
 /** The big screen's sections, in the bar: LB / RB go through them. */
 export type Section = "library" | "convert" | "media" | "add" | "settings";
@@ -26,12 +27,26 @@ function Clock() {
 }
 
 /**
- * `section`: the section shown (its tabs in the middle); else `back` (what B
- * goes back to) or `title` (a page of its own: the guide, the cloud).
+ * `section`: the section shown (its tabs in the middle; `onSection` goes to
+ * another); else `back` (what B goes back to) or `title` (a page of its
+ * own: the guide, the cloud).
  */
-export function Bar({ section, back, title, overview }: { section?: Section; back?: string; title?: string; overview: Overview | null }) {
+export function Bar({
+  section,
+  onSection,
+  back,
+  title,
+  overview,
+}: {
+  section?: Section;
+  onSection?: (s: Section) => void;
+  back?: string;
+  title?: string;
+  overview: Overview | null;
+}) {
   const t = useT();
   const h = t.handheld;
+  const press = usePress();
   return (
     <header className="hh-topbar">
       <span className="hh-brand">
@@ -40,25 +55,32 @@ export function Bar({ section, back, title, overview }: { section?: Section; bac
       </span>
       {section ? (
         <nav className="hh-sections" aria-label={h.sectionsLabel}>
-          <Glyph b="lb" />
+          <button className="hh-sections-step" aria-label={h.sectionPrev} {...touchOnly(() => press("lb"))}>
+            <Glyph b="lb" />
+          </button>
           {SECTIONS.map((s) => (
-            <span key={s} className={s === section ? "on" : ""} aria-current={s === section ? "page" : undefined}>
+            <button key={s} className={s === section ? "on" : ""} aria-current={s === section ? "page" : undefined} {...touchOnly(() => onSection?.(s))}>
               {h.sections[s]}
-            </span>
+            </button>
           ))}
-          <Glyph b="rb" />
+          <button className="hh-sections-step" aria-label={h.sectionNext} {...touchOnly(() => press("rb"))}>
+            <Glyph b="rb" />
+          </button>
         </nav>
       ) : back ? (
-        <span className="hh-backpill">
+        <button className="hh-backpill" {...touchOnly(() => press("b"))}>
           <Glyph b="b" />
           <span>{back}</span>
-        </span>
+        </button>
       ) : (
         <span className="hh-bar-title">{title}</span>
       )}
       <span className="hh-status">
         {overview && <span className="hh-status-cloud">{overview.cloud.kind === "none" ? h.noCloud : overview.cloud.label}</span>}
         <Clock />
+        <button className="hh-menubtn" aria-label={h.menu} title={h.menu} {...touchOnly(() => press("start"))}>
+          <Glyph b="start" />
+        </button>
       </span>
     </header>
   );

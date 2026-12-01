@@ -3,10 +3,17 @@
 // the nearest focusable element in that direction, A / Enter presses it, B /
 // Escape goes back, and the other buttons (X, Y, LB, RB, LT, RT, Start,
 // Select) do what the current screen says. The right stick scrolls. Works with
-// the Gamepad API (WebView2, WebKitGTK) and with keys (Steam Input's desktop
-// layout turns the controller into a keyboard). Small sounds go with moving
-// and pressing, unless turned off.
+// the Gamepad API (WebView2, WebKitGTK), with the controllers the app reads
+// itself on Linux (pads.rs: a pad WebKitGTK maps only partly, like
+// DroidDeck's, still has all its buttons) and with keys (Steam Input's
+// desktop layout turns the controller into a keyboard). Touch and the mouse
+// work too: the bar's sections and Back, the hints and the menu button press
+// what the buttons would. Small sounds go with moving and pressing, unless
+// turned off.
 import { createContext, ReactNode, useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { api } from "../api";
+import type { Pad } from "../bindings";
+import { useTauriEvent } from "../useTauriEvent";
 import { isWindowVisible, subscribeWindowVisible } from "../useWindowVisible";
 import { GLYPH_ART } from "./glyphs";
 
@@ -112,7 +119,7 @@ function scroller(): HTMLElement | null {
 }
 
 type Entry = { current: Handlers; global?: boolean };
-const Ctx = createContext<{ push: (h: Entry) => () => void } | null>(null);
+const Ctx = createContext<{ push: (h: Entry) => () => void; press: (b: Button) => void } | null>(null);
 
 /**
  * The screen's controller actions (B, X, Y, LB, RB, LT, RT, Start, Select).
@@ -125,6 +132,23 @@ export function useButtons(h: Handlers, global = false) {
   const ref = useRef<Entry>({ current: h, global });
   ref.current.current = h;
   useEffect(() => ctx?.push(ref.current), [ctx]);
+}
+
+/**
+ * Press a controller button from the screen (touch, the mouse): the bar's
+ * Back and menu, the hints. The same as the button itself.
+ */
+export function usePress(): (b: Button) => void {
+  const ctx = useContext(Ctx);
+  return (b) => ctx?.press(b);
+}
+
+/**
+ * Props for a control that touch and the mouse press but the controller
+ * doesn't highlight: pressing it leaves the highlight where it was.
+ */
+export function touchOnly(onPress: () => void) {
+  return { type: "button" as const, tabIndex: -1, onMouseDown: (e: React.MouseEvent) => e.preventDefault(), onClick: onPress };
 }
 
 /** The standard gamepad's buttons. */
@@ -228,6 +252,7 @@ function blip(kind: "move" | "press" | "back") {
 /** Installs the keyboard and controller listeners for everything inside. */
 export function NavRoot({ children }: { children: ReactNode }) {
   const stack = useRef<Entry[]>([]);
+  const fireRef = useRef<(b: Button | Dir) => void>(() => undefined);
   const value = useRef({
     push: (h: Entry) => {
       stack.current.push(h);
@@ -235,7 +260,39 @@ export function NavRoot({ children }: { children: ReactNode }) {
         stack.current = stack.current.filter((x) => x !== h);
       };
     },
+    press: (b: Button) => fireRef.current(b),
   });
+
+  // Linux: the controllers the app reads itself (pads.rs), each by its number: what it holds, its right
+  // stick; what was pressed since the last frame, so a press let go before it still counts once; and
+  // what was held while the window didn't have the focus (a game in front) or when the loop started
+  // again, which counts once let go and pressed again.
+  const native = useRef({
+    held: new Map<number, Set<Button | Dir>>(),
+    scroll: new Map<number, number>(),
+    tapped: new Set<Button | Dir>(),
+    stale: new Set<Button | Dir>(),
+  });
+  useTauriEvent<Pad>("pad", (p) => {
+    const n = native.current;
+    if ("scroll" in p) {
+      n.scroll.set(p.dev, p.scroll);
+      return;
+    }
+    let held = n.held.get(p.dev);
+    if (!held) n.held.set(p.dev, (held = new Set()));
+    if (p.down) {
+      held.add(p.b);
+      n.tapped.add(p.b);
+      setLayout(p.kind);
+    } else {
+      held.delete(p.b);
+      if (![...n.held.values()].some((s) => s.has(p.b))) n.stale.delete(p.b);
+    }
+  });
+  useEffect(() => {
+    api.padsStart().catch(() => undefined);
+  }, []);
 
   useEffect(() => {
     const fire = (b: Button | Dir) => {
@@ -259,6 +316,7 @@ export function NavRoot({ children }: { children: ReactNode }) {
         h();
       }
     };
+    fireRef.current = fire;
 
     const onKey = (e: KeyboardEvent) => {
       // Typing in a field: only Escape leaves it.
@@ -277,6 +335,7 @@ export function NavRoot({ children }: { children: ReactNode }) {
     // stick scrolls; paused while the window is hidden.
     let raf = 0;
     const held: Record<string, number> = {};
+    let fresh = true;
     const loop = (t: number) => {
       raf = 0;
       if (!isWindowVisible()) return;
@@ -294,6 +353,22 @@ export function NavRoot({ children }: { children: ReactNode }) {
         if (ay > 0.6) down.add("down");
         if (Math.abs(ry) > 0.2) scroll += ry;
       }
+      // Added to the browser's: one press either way is one press. Only while this window has the
+      // focus, which the browser's own gamepads need too: a game started from here has it then.
+      // Taps while the loop wasn't running (the window hidden) or without the focus don't count.
+      const n = native.current;
+      const nat = new Set<Button | Dir>();
+      for (const s of n.held.values()) for (const b of s) nat.add(b);
+      const focused = document.hasFocus();
+      if (!focused || fresh) {
+        for (const b of nat) n.stale.add(b);
+        n.tapped.clear();
+      }
+      fresh = false;
+      for (const b of n.tapped) nat.add(b);
+      n.tapped.clear();
+      for (const b of nat) if (!n.stale.has(b)) down.add(b);
+      if (focused) for (const v of n.scroll.values()) scroll += v;
       if (scroll) scroller()?.scrollBy({ top: scroll * 22 });
       for (const b of down) {
         const since = held[b];
@@ -310,7 +385,10 @@ export function NavRoot({ children }: { children: ReactNode }) {
       raf = requestAnimationFrame(loop);
     };
     const startLoop = () => {
-      if (!raf && isWindowVisible()) raf = requestAnimationFrame(loop);
+      if (!raf && isWindowVisible()) {
+        fresh = true;
+        raf = requestAnimationFrame(loop);
+      }
     };
     const stopLoop = () => {
       if (raf) {
@@ -424,14 +502,15 @@ export function Glyph({ b }: { b: Button }) {
   );
 }
 
-/** The bottom bar: what each button does on this screen. */
+/** The bottom bar: what each button does on this screen; touch or click one to press it. */
 export function Hints({ items }: { items: Array<[Button, string]> }) {
+  const press = usePress();
   return (
     <div className="hh-hints">
       {items.map(([b, label]) => (
-        <span key={b + label} className="hh-hint">
+        <button key={b + label} className="hh-hint" {...touchOnly(() => press(b))}>
           <Glyph b={b} /> {label}
-        </span>
+        </button>
       ))}
     </div>
   );
