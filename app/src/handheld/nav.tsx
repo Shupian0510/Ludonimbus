@@ -6,7 +6,7 @@
 // the Gamepad API (WebView2, WebKitGTK) and with keys (Steam Input's desktop
 // layout turns the controller into a keyboard). Small sounds go with moving
 // and pressing, unless turned off.
-import { createContext, ReactNode, useContext, useEffect, useRef, useSyncExternalStore } from "react";
+import { createContext, ReactNode, useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { isWindowVisible, subscribeWindowVisible } from "../useWindowVisible";
 import { GLYPH_ART } from "./glyphs";
 
@@ -28,7 +28,30 @@ function focusables(): HTMLElement[] {
  */
 function mark(el: Element | null) {
   document.querySelectorAll("[data-current]").forEach((e) => e !== el && e.removeAttribute("data-current"));
-  if (el?.hasAttribute("data-nav")) el.setAttribute("data-current", "");
+  if (el?.hasAttribute("data-nav")) {
+    el.setAttribute("data-current", "");
+    window.dispatchEvent(new CustomEvent(HIGHLIGHT, { detail: el }));
+  }
+}
+
+const HIGHLIGHT = "hh-highlight";
+
+/**
+ * The highlighted element's `attr` (the library's hero follows `data-card`,
+ * Settings' panel `data-row`): from the highlight itself, not the system
+ * focus, which a window in the background or Steam's overlay doesn't get.
+ */
+export function useHighlight(attr: string): string | null {
+  const [v, setV] = useState<string | null>(null);
+  useEffect(() => {
+    const on = (e: Event) => {
+      const k = ((e as CustomEvent<Element>).detail as Element | null)?.closest?.(`[${attr}]`)?.getAttribute(attr);
+      if (k) setV(k);
+    };
+    window.addEventListener(HIGHLIGHT, on);
+    return () => window.removeEventListener(HIGHLIGHT, on);
+  }, [attr]);
+  return v;
 }
 
 function current(list: HTMLElement[]): HTMLElement | null {

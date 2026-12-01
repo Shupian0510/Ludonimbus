@@ -5680,3 +5680,163 @@ code.sample {
   border-radius: inherit;
   background: var(--accent);
 }
+
+/* Big screen Settings (handheld/SettingsPage.tsx), as RecompLauncher's: one list in groups, the
+   highlighted row large on the right (its group, name, value and what it does). */
+.hh-setwrap {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 440px);
+  gap: 40px;
+  align-items: start;
+}
+.hh-setlist {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.hh-lh {
+  margin: 18px 0 4px;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+.hh-lh:first-child {
+  margin-top: 0;
+}
+.hh .hh-set .hh-setlist .hh-item {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 16px;
+  min-height: 60px;
+  text-align: left;
+}
+.hh-item .k {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.hh-item .k small {
+  color: var(--text-2);
+  font-size: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hh-switch {
+  position: relative;
+  flex: none;
+  width: 46px;
+  height: 26px;
+  border-radius: 999px;
+  background: var(--line-strong);
+  transition: background-color 0.18s ease;
+}
+.hh-switch::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--text);
+  transition: transform 0.18s ease;
+}
+.hh-switch.on {
+  background: var(--accent);
+}
+.hh-switch.on::after {
+  transform: translateX(20px);
+  background: var(--bg);
+}
+.hh-seg {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--surface-inset);
+}
+.hh-seg span {
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 14px;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.hh-seg span.on {
+  background: var(--text);
+  color: var(--bg);
+  font-weight: 600;
+}
+.hh-setpanel {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 300px;
+  padding: 30px 32px;
+  border-radius: 24px;
+  background: rgba(17, 21, 29, 0.74);
+  border: 1px solid var(--line);
+  backdrop-filter: blur(18px);
+}
+.hh-setpanel .k {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+.hh-setpanel h3 {
+  margin: 0;
+  font-size: 30px;
+  line-height: 1.15;
+  font-weight: 800;
+}
+.hh-setpanel .val {
+  padding: 14px 18px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.05);
+}
+.hh-setpanel .val b {
+  font-size: 22px;
+}
+.hh-setpanel p {
+  margin: 0;
+  color: var(--text-2);
+  line-height: 1.6;
+}
+.hh-sub-title {
+  margin: 0 0 16px;
+  font-size: 28px;
+}
+.hh .hh-static {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 20px;
+}
+.hh-code {
+  margin: 8px 0;
+  font-size: 48px;
+  font-weight: 800;
+  letter-spacing: 0.2em;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 1000px) {
+  .hh-setwrap {
+    grid-template-columns: 1fr;
+  }
+  .hh-setpanel {
+    display: none;
+  }
+}
