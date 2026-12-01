@@ -4,22 +4,27 @@
 // more versions whose saves can go from one to the other (in the library, in
 // the cloud, installed here and not added) are listed; open one, pick where
 // the saves come from and where they go, and the migration screen
-// (Migrate.tsx) shows each file's way and writes. 「自选两个版本」 above them
-// takes any two versions, for a game the list doesn't have. What the target
-// had is kept first: in the cloud for a game in the library, on this PC for
-// one outside it. Below: the conversions into games outside the library,
-// each of which can be taken back.
+// (Migrate.tsx) shows each file's way and writes. Versions whose saves are
+// the very same files (the Switch's own and Ryujinx's or Eden's) need no
+// converting: the game page takes them as they are. 「自选两个版本」 above them
+// takes any two versions, also games the scan finds that aren't in the
+// library (as 「添加游戏」 finds them), for a game the list doesn't have. What
+// the target had is kept first: in the cloud for a game in the library, on
+// this PC for one outside it. Below: the conversions into games outside the
+// library, each of which can be taken back.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import "../convert.css";
-import { api, errorText, type KeptConversion, type OtherInstall, type Overview, type SaveFormat, type SnapshotSummary } from "../api";
+import { api, errorText, type Found, type KeptConversion, type OtherInstall, type Overview, type SaveFormat, type SnapshotSummary } from "../api";
+import { quickScan } from "../cloudImport";
 import { currentLang, msg, useT } from "../i18n";
+import { mergeFound, scanLudusaviOnce } from "./addScan";
 import { cardsOf, Cover, useDropdown } from "./Library";
 import { MigrateDialog, type MigrateFrom } from "./Migrate";
 import { type Member, membersOf, storeName, variantLabel } from "./SaveLibrary";
 import { DeviceChip, When } from "./kit";
-import { Button, Empty, focusAnchor, Hint, Icon, Skeleton, useUi } from "./ui";
+import { Button, Empty, focusAnchor, Hint, Icon, Skeleton, Spinner, useUi } from "./ui";
 
-/** One version of a game on this page: in the library (here or only in the cloud), or installed here and not added. */
+/** One version of a game on this page: in the library (here or only in the cloud), installed here and not added, or found here by the scan. */
 interface Version {
   id: string;
   /** The game's name: 「自选两个版本」 lists the versions of every game. */
@@ -28,9 +33,11 @@ interface Version {
   logo: string | null;
   /** On this PC: its saves now can be read, and it can be written into. */
   here: boolean;
+  /** Its saves (`scope` empty: not known, a game the scan found). */
   format: SaveFormat;
   member?: Member;
   install?: OtherInstall;
+  found?: Found;
 }
 
 interface Group {
@@ -50,13 +57,34 @@ const memberVersion = (m: Member): Version => ({
   member: m,
 });
 const installVersion = (i: OtherInstall): Version => ({ id: `i:${i.id}`, name: i.name, label: storeName(i), logo: i.logo, here: true, format: i.format, install: i });
+const UNKNOWN: SaveFormat = { kind: null, scope: "", rule: null, files: null };
+const foundVersion = (f: Found): Version => ({
+  id: `s:${f.id}`,
+  name: f.name,
+  // Its emulator, its rule (a port's rule is named after the game: said as a port), Steam for a shortcut.
+  label: f.emulator ?? (f.adapterName && f.adapterName !== f.name ? f.adapterName : f.adapter ? msg().source.kinds.recomp : f.source === "steam" ? "Steam" : msg().source.kinds.pc),
+  logo: f.logo ?? null,
+  here: true,
+  format: UNKNOWN,
+  found: f,
+});
 
-/**
- * The saves of one can go into the other: they have one format, or follow a
- * rule both follow (`SaveFormat`). A game's Wii U and Switch versions, say,
- * can't.
- */
-const fits = (a: Version, b: Version) => a.id !== b.id && (a.format.scope === b.format.scope || (!!a.format.rule && a.format.rule === b.format.rule));
+/** A game the scan found, for the migration screen: an install outside the library whose request sends what the scan found (`found`). */
+const FOUND = "found:";
+const asInstall = (v: Version): OtherInstall | null =>
+  v.install ?? (v.found ? { id: `${FOUND}${v.found.id}`, name: v.name, store: "", storeName: v.label, logo: v.logo, same: false, family: null, group: v.id, format: v.format } : null);
+
+/** Where a version's saves are, in a word. */
+const whereOf = (v: Version, c: ReturnType<typeof useT>["convert"]) => (v.install || v.found ? c.notAdded : v.here ? c.here : c.inCloud);
+
+/** One reads the other's saves: they have one format, or follow a rule both follow (`SaveFormat`). A game's Wii U and Switch versions, say, don't. */
+const shareFormat = (a: Version, b: Version) => !!a.format.scope && (a.format.scope === b.format.scope || (!!a.format.rule && a.format.rule === b.format.rule));
+
+/** The saves of one are the very files the other uses (the Switch's own and Ryujinx's or Eden's): nothing to convert, the game page takes them as they are. */
+const sameFiles = (a: Version, b: Version) => !!a.format.files && a.format.files === b.format.files;
+
+/** Converting one's saves into the other is a thing to do here: they read each other's saves, and aren't the same files. */
+const fits = (a: Version, b: Version) => a.id !== b.id && shareFormat(a, b) && !sameFiles(a, b);
 
 /** The versions that can give their saves to a version on this PC, or take another's: the others are no way to convert. */
 const convertible = (all: Version[]) => all.filter((v) => all.some((w) => fits(v, w) && (v.here || w.here)));
@@ -86,7 +114,7 @@ function Choice({ v, on, onPick, snap, disabled }: { v: Version; on: boolean; on
       {v.logo && <img className="src-logo" src={v.logo} alt="" width={15} height={15} />}
       <b>{v.label}</b>
       <span className="cv-where">
-        {v.install ? c.notAdded : v.here ? c.here : c.inCloud}
+        {whereOf(v, c)}
         {snap && (
           <>
             {" · "}
@@ -111,10 +139,11 @@ function VersionLine({ v }: { v: Version }) {
 
 /**
  * A version of any game, picked from a list with a search (「自选两个版本」):
- * the ones on this PC in the library, the ones installed here and not added,
- * the ones only in the cloud.
+ * the ones on this PC in the library, the ones installed here or found by
+ * the scan and not added, the ones only in the cloud. `scanning`: the scan
+ * is still looking.
  */
-function VersionSelect({ label, value, options, onPick }: { label: string; value: Version | undefined; options: Version[]; onPick: (v: Version) => void }) {
+function VersionSelect({ label, value, options, onPick, scanning }: { label: string; value: Version | undefined; options: Version[]; onPick: (v: Version) => void; scanning: boolean }) {
   const t = useT();
   const c = t.convert;
   const { open, setOpen, ref } = useDropdown();
@@ -124,8 +153,8 @@ function VersionSelect({ label, value, options, onPick }: { label: string; value
   const q = query.trim().toLowerCase();
   const shown = options.filter((v) => !q || v.name.toLowerCase().includes(q) || v.label.toLowerCase().includes(q));
   const sections: Array<[string, Version[]]> = [
-    [c.here, shown.filter((v) => v.here && !v.install)],
-    [c.notAdded, shown.filter((v) => v.install)],
+    [c.here, shown.filter((v) => v.here && v.member)],
+    [c.notAdded, shown.filter((v) => v.install || v.found)],
     [c.inCloud, shown.filter((v) => !v.here)],
   ];
   // Closed by `Esc` or a click outside: the keyboard goes back to the button
@@ -182,7 +211,12 @@ function VersionSelect({ label, value, options, onPick }: { label: string; value
                   </div>
                 ),
             )}
-            {shown.length === 0 && <p className="muted small cv-pop-none">{c.noMatch}</p>}
+            {shown.length === 0 && !scanning && <p className="muted small cv-pop-none">{c.noMatch}</p>}
+            {scanning && (
+              <p className="muted small cv-pop-none">
+                <Spinner /> {c.scanning}
+              </p>
+            )}
           </div>
         </div>
       )}
@@ -204,9 +238,12 @@ export function Convert({ overview, onChanged }: { overview: Overview; onChanged
   const [freeOpen, setFreeOpen] = useState(false);
   const [freeFromId, setFreeFromId] = useState<string | null>(null);
   const [freeToId, setFreeToId] = useState<string | null>(null);
+  // What the scan finds on this PC, as 「添加游戏」 does: looked for once
+  // 「自选两个版本」 opens (the quick scan, then Ludusavi's).
+  const [scanned, setScanned] = useState<{ found: Found[]; done: boolean } | null>(null);
   // The newest save in the cloud of each version only there (what is read from it).
   const [latest, setLatest] = useState<Record<string, SnapshotSummary | null>>({});
-  const [dialog, setDialog] = useState<{ from: MigrateFrom; target?: string; targetInstall?: string; outside: OtherInstall[] } | null>(null);
+  const [dialog, setDialog] = useState<{ from: MigrateFrom; target?: string; targetInstall?: string; outside: OtherInstall[]; found: Record<string, Found> } | null>(null);
 
   const loadInstalls = useCallback(() => {
     api.otherInstalls(null).then(setInstalls, () => setInstalls([]));
@@ -218,6 +255,21 @@ export function Convert({ overview, onChanged }: { overview: Overview; onChanged
     loadInstalls();
     loadKept();
   }, [loadInstalls, loadKept, overview.games.length]);
+  useEffect(() => {
+    if (!freeOpen || scanned) return;
+    let live = true;
+    setScanned({ found: [], done: false });
+    quickScan().then(
+      async (quick) => {
+        if (!live) return;
+        setScanned({ found: mergeFound([quick], []), done: false });
+        const ludusavi = await scanLudusaviOnce().catch(() => [] as Found[]);
+        if (live) setScanned({ found: mergeFound([quick], ludusavi), done: true });
+      },
+      () => live && setScanned({ found: [], done: true }),
+    );
+    return () => void (live = false);
+  }, [freeOpen]);
 
   const groups = useMemo(() => {
     if (!installs) return null;
@@ -244,12 +296,29 @@ export function Convert({ overview, onChanged }: { overview: Overview; onChanged
     return out.sort((a, b) => a.name.localeCompare(b.name, lang));
   }, [installs, overview]);
 
-  // Every version there is, of any game, for 「自选两个版本」.
+  // Every version there is, of any game, for 「自选两个版本」: the library's,
+  // the installs outside it, and what else the scan finds whose saves are
+  // known (an emulator's games, Steam shortcuts, games Ludusavi's database
+  // knows), as 「添加游戏」 lists them.
   const everything = useMemo(() => {
     const lang = currentLang();
-    const all = [...membersOf(overview).map(memberVersion), ...(installs ?? []).map(installVersion)];
+    const library = new Set(overview.games.map((g) => g.key));
+    const outside = new Set((installs ?? []).map((i) => i.id));
+    const found = (scanned?.found ?? []).filter(
+      (f) =>
+        !f.notInstalled &&
+        !f.registryOnly &&
+        !f.storeGame &&
+        f.storeAppid == null &&
+        !(f.addedKey && library.has(f.addedKey)) &&
+        !outside.has(f.id) &&
+        // An emulator itself (all its games' saves at once) is no version of a game.
+        !f.wholeEmulator &&
+        !!(f.adapter || f.ludusaviTitle || f.saves?.length),
+    );
+    const all = [...membersOf(overview).map(memberVersion), ...(installs ?? []).map(installVersion), ...found.map(foundVersion)];
     return all.sort((a, b) => a.name.localeCompare(b.name, lang) || a.label.localeCompare(b.label, lang));
-  }, [installs, overview]);
+  }, [installs, overview, scanned]);
 
   const q = query.trim().toLowerCase();
   const shown = (groups ?? []).filter((g) => !q || g.name.toLowerCase().includes(q));
@@ -330,20 +399,26 @@ export function Convert({ overview, onChanged }: { overview: Overview; onChanged
     setFreeFromId(freeTo!.id);
     setFreeToId(freeFrom!.id);
   };
-  // Two formats and no rule: the migration screen says what can't go.
-  const otherFormat = !!freeFrom && !!freeTo && !fits(freeFrom, freeTo);
+  // What the two are, when both are known: the same files (simply
+  // replaced), or two formats and no rule (the migration screen says what
+  // can't go).
+  const known = !!freeFrom?.format.scope && !!freeTo?.format.scope;
+  const freeNote = !freeFrom || !freeTo || !known ? "keep" : sameFiles(freeFrom, freeTo) ? "same" : shareFormat(freeFrom, freeTo) ? "keep" : "other";
 
-  const begin = (source: Version, target: Version, outside: OtherInstall[]) => {
+  /** The migration screen from `source` to `target`; `others`: the versions outside the library it may offer instead. */
+  const begin = (source: Version, target: Version, others: Version[]) => {
     const snap = fromSnap(source);
-    const f: MigrateFrom = source.install ? { key: "", snapshot: null, install: source.install.id } : { key: source.member!.key, snapshot: snap ?? null };
-    setDialog({ from: f, target: target.member?.key, targetInstall: target.install?.id, outside });
+    const outside = others.flatMap((v) => asInstall(v) ?? []);
+    const found = Object.fromEntries(others.flatMap((v) => (v.found ? [[`${FOUND}${v.found.id}`, v.found] as const] : [])));
+    const from = asInstall(source);
+    const f: MigrateFrom = from ? { key: "", snapshot: null, install: from.id } : { key: source.member!.key, snapshot: snap ?? null };
+    setDialog({ from: f, target: target.member?.key, targetInstall: asInstall(target)?.id, outside, found });
   };
-  const installsOf = (vs: Version[]) => vs.flatMap((v) => (v.install ? [v.install] : []));
   const start = () => {
-    if (group && from && to) begin(from, to, installsOf(group.versions));
+    if (group && from && to) begin(from, to, group.versions);
   };
   const startFree = () => {
-    if (freeFrom && freeTo) begin(freeFrom, freeTo, installsOf([freeFrom, freeTo]));
+    if (freeFrom && freeTo) begin(freeFrom, freeTo, [freeFrom, freeTo]);
   };
 
   const undo = async (k: KeptConversion) => {
@@ -398,19 +473,19 @@ export function Convert({ overview, onChanged }: { overview: Overview; onChanged
               <div className="cv-body">
                 <div className="cv-step">
                   <span className="cv-label">{c.from}</span>
-                  <VersionSelect label={c.from} value={freeFrom} options={everything} onPick={pickFreeFrom} />
+                  <VersionSelect label={c.from} value={freeFrom} options={everything} onPick={pickFreeFrom} scanning={!!scanned && !scanned.done} />
                   <button type="button" className="icon-btn cv-swap" onClick={freeSwap} disabled={!canFreeSwap} title={c.swap} aria-label={c.swap}>
                     <Icon name="swap" size={16} />
                   </button>
                 </div>
                 <div className="cv-step">
                   <span className="cv-label">{c.to}</span>
-                  <VersionSelect label={c.to} value={freeTo} options={everything.filter((v) => v.here)} onPick={pickFreeTo} />
+                  <VersionSelect label={c.to} value={freeTo} options={everything.filter((v) => v.here)} onPick={pickFreeTo} scanning={!!scanned && !scanned.done} />
                 </div>
                 <div className="cv-foot">
-                  <span className={`caption${otherFormat ? " warn" : ""}`}>
-                    <Icon name={otherFormat ? "warn" : "shield"} size={14} />
-                    {otherFormat ? c.otherFormat : c.keepNote}
+                  <span className={`caption${freeNote === "other" ? " warn" : ""}`}>
+                    <Icon name={freeNote === "other" ? "warn" : freeNote === "same" ? "info" : "shield"} size={14} />
+                    {freeNote === "other" ? c.otherFormat : freeNote === "same" ? c.sameFiles : c.keepNote}
                   </span>
                   <Button kind="primary" icon="transfer" disabled={!freeFrom || !freeTo || !readable(freeFrom)} onClick={startFree}>
                     {c.go}
@@ -437,7 +512,7 @@ export function Convert({ overview, onChanged }: { overview: Overview; onChanged
                     <b title={g.name}>{g.name}</b>
                     <span className="cv-marks">
                       {g.versions.map((v) => (
-                        <span key={v.id} className={`mark${v.here ? "" : " off"}`} title={`${v.label} · ${v.install ? c.notAdded : v.here ? c.here : c.inCloud}`}>
+                        <span key={v.id} className={`mark${v.here ? "" : " off"}`} title={`${v.label} · ${whereOf(v, c)}`}>
                           {v.logo ? <img className="src-logo" src={v.logo} alt="" width={14} height={14} /> : v.label}
                         </span>
                       ))}
@@ -520,6 +595,7 @@ export function Convert({ overview, onChanged }: { overview: Overview; onChanged
           target={dialog.target}
           targetInstall={dialog.targetInstall}
           outside={dialog.outside}
+          found={dialog.found}
           home=""
           onClose={() => setDialog(null)}
           onDone={async (key) => {

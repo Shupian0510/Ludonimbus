@@ -258,7 +258,35 @@ const mockDevices: DeviceInfo[] = [
 ];
 
 /** The other sources of a game's saves (`save_sources`): Celeste's GOG and Xbox versions and a device that keeps its own; Ocarina of Time's kid's PC and its N64 version. */
+/** Breath of the Wild in Ryujinx (the sample beside its Cemu version and the Switch's own saves). */
+const BOTW_NX = "ryujinx-01007ef00011e000";
+
 function mockSources(key: string): SaveSource[] {
+  // The Switch's own saves are Ryujinx's very files: taken as they are. Cemu's
+  // (a Wii U save) can't be used here, so the Saves tab leaves it out.
+  if (key === BOTW_NX)
+    return [
+      {
+        id: "version:nx-01007ef00011e000",
+        kind: "version",
+        name: "Switch",
+        platform: "switch",
+        key: "nx-01007ef00011e000",
+        devices: ["Switch"],
+        snapshots: [snap("01NX1", 60 * 24 * 6, "Switch", "auto-exit", 2400000, 4, { platform: "switch", head: true, playtime: 41 * 3600 })],
+        take: { kind: "copy" },
+      },
+      {
+        id: "version:cemu-botw",
+        kind: "version",
+        name: "Cemu",
+        platform: "emu:cemu",
+        key: "cemu-botw",
+        devices: ["DESKTOP-MAIN"],
+        snapshots: [snap("01CM1", 60 * 30, "DESKTOP-MAIN", "auto-exit", 1800000, 3, { platform: "emu:cemu", head: true })],
+        take: { kind: "never", reason: L("Cemu 和这个版本的存档格式不同，也没有规则说明它们能互相读取", "Cemu keeps its saves in another format than this version, and no rule says they can read each other's") },
+      },
+    ];
   const kid: SaveSource = {
     id: `line:${kidLine().id}`,
     kind: "device",
@@ -388,10 +416,15 @@ function mockFormat(g: Pick<GameView, "adapter" | "saves" | "installedBy" | "sou
   // Stardew Valley's saves go between its Switch and PC versions by its rule.
   const rule = g.saves.some((s) => s.includes("0100e65002bb8000")) ? "stardew-valley" : null;
   const consoles: Record<string, string> = { ryujinx: "switch", eden: "switch", dolphin: "gc-wii", cemu: "wiiu", pcsx2: "ps2", azahar: "3ds" };
-  if (g.source.kind === "emulator" && g.adapter) return { kind: `emu:${g.adapter}`, scope: consoles[g.adapter] ?? g.adapter, rule };
-  if (g.source.kind === "recomp" && g.adapter) return { kind: `recomp:${g.adapter}`, scope: g.adapter, rule };
-  if (g.source.kind === "console") return { kind: "switch", scope: "switch", rule };
-  return { kind: g.store ? "steam" : (g.installedBy ?? "pc"), scope: "pc", rule };
+  // The files themselves (savelib.rs `files_of`): the Switch emulators and the Switch share one name.
+  const files = (reader: string) => (g.saves.length && !g.saves.includes("{ludusavi}") ? `${reader}\n${g.saves.join("\n")}` : null);
+  if (g.source.kind === "emulator" && g.adapter) {
+    const scope = consoles[g.adapter] ?? g.adapter;
+    return { kind: `emu:${g.adapter}`, scope, rule, files: files(scope === "switch" ? "switch" : g.adapter) };
+  }
+  if (g.source.kind === "recomp" && g.adapter) return { kind: `recomp:${g.adapter}`, scope: g.adapter, rule, files: files(g.adapter) };
+  if (g.source.kind === "console") return { kind: "switch", scope: "switch", rule, files: files("switch") };
+  return { kind: g.store ? "steam" : (g.installedBy ?? "pc"), scope: "pc", rule, files: null };
 }
 
 function game(key: string, name: string, appid: number, platform: string, exe: string, saves: string[], extra: Partial<GameView> = {}): GameView {
@@ -438,7 +471,7 @@ function game(key: string, name: string, appid: number, platform: string, exe: s
     // The platform that installed it (overview.rs `installed_by`): Steam's own games, and the Epic / Xbox samples below.
     installedBy: extra.store ? "steam" : null,
     // Worked out from the rest below.
-    format: { kind: null, scope: "pc", rule: null },
+    format: { kind: null, scope: "pc", rule: null, files: null },
     autoPull: !!appid,
     // Worked out over the library in `get_overview` (the backend: lastplayed.rs).
     lastPlayed: null,
@@ -462,7 +495,7 @@ function cloudGame(key: string, name: string, family: string, source: CloudOnlyV
     source,
     installedBy: null,
     // What its save lines say (savelib.rs `cloud_format`): worked out below.
-    format: { kind: null, scope: "pc", rule: null },
+    format: { kind: null, scope: "pc", rule: null, files: null },
     art: { cover: null, wide: null, hero: null, logo: null, icon: null },
     playtime: devicePlaytime(0, 6, 0),
     family,
@@ -530,7 +563,7 @@ const overview: Overview = {
   cloudOnly: [
     // Saved on the laptop's Steam: its Steam version installed here (`mockInstalls`) is the same version, nothing to convert.
     cloudGame("hollow-knight", "Hollow Knight", "hollow-knight", { kind: "pc", name: null, detail: null, label: "Steam", logo: null }, { installedBy: "steam" }),
-    cloudGame("celeste-gog", "Celeste", "celeste", { kind: "pc", name: null, detail: null, label: "GOG", logo: null }, { format: { kind: "gog", scope: "pc", rule: null } }),
+    cloudGame("celeste-gog", "Celeste", "celeste", { kind: "pc", name: null, detail: null, label: "GOG", logo: null }, { format: { kind: "gog", scope: "pc", rule: null, files: null } }),
   ],
   // Games deleted from the library (「最近删除」, cloudtrash.rs): none until the mock deletes one.
   deleted: [],
@@ -647,20 +680,27 @@ if (!mockScene) {
   shelve("bloodborne-lantern", [playing]);
 }
 
-// A Wii U game in Cemu, linked by hand to the Switch's own saves of it: a
-// Switch save isn't a Wii U save, so 「存档转换」 doesn't list the game;
-// 「自选两个版本」 still takes the two. Not in the docs screenshots.
+// A Wii U game in Cemu, linked by hand to the Switch's own saves of it, and
+// its Switch version in Ryujinx: a Switch save isn't a Wii U save, and
+// Ryujinx's are the very files the Switch keeps, so 「存档转换」 doesn't list
+// the game (Ryujinx's Saves tab takes the Switch's save as it is);
+// 「自选两个版本」 still takes any two. Not in the docs screenshots.
 if (!mockScene) {
   const botw = "cemu-botw";
   const name = L("塞尔达传说 旷野之息", "The Legend of Zelda: Breath of the Wild");
   snapshots["nx-01007ef00011e000"] = [snap("01NX1", 60 * 24 * 6, "Switch", "auto-exit", 2400000, 4)];
+  snapshots[BOTW_NX] = [snap("01RJ1", 60 * 20, "DESKTOP-MAIN", "auto-exit", 2300000, 4, { platform: "emu:ryujinx" })];
   overview.games.push({
     ...emuGame(botw, name, "Cemu", L("Wii U 模拟器", "Wii U emulator"), "D:\\Emulators\\Cemu\\Cemu.exe", ["{mlc}/usr/save/00050000/101c9300/**"], 30),
     family: botw,
     link: `link:${botw}`,
   });
+  overview.games.push({
+    ...emuGame(BOTW_NX, name, "Ryujinx", L("Switch 模拟器", "Switch emulator"), "C:\\Users\\me\\Desktop\\Switch\\ryujinx\\Ryujinx.exe", ["{nxsave-01007ef00011e000}/**", "{nxdevice-01007ef00011e000}/**"], 12),
+    family: botw,
+  });
   overview.cloudOnly.push(
-    cloudGame("nx-01007ef00011e000", name, botw, { kind: "console", name: "Switch", detail: null, label: null, logo: null }, { saves: ["{nxsave-01007ef00011e000}/**"], link: `link:${botw}` }),
+    cloudGame("nx-01007ef00011e000", name, botw, { kind: "console", name: "Switch", detail: null, label: null, logo: null }, { saves: ["{nxsave-01007ef00011e000}/**", "{nxdevice-01007ef00011e000}/**"], link: `link:${botw}` }),
   );
 }
 
@@ -976,6 +1016,7 @@ function found(id: string, name: string, source: Found["source"], extra: Partial
     registryOnly: false,
     installStore: null,
     notInstalled: false,
+    wholeEmulator: false,
     matchKey: name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, ""),
     ...extra,
   };
@@ -984,7 +1025,7 @@ function found(id: string, name: string, source: Found["source"], extra: Partial
 const quickScan: Found[] = [
   found("steam:12345678:4079546474", L("塞尔达传说：时之笛", "The Legend of Zelda: Ocarina of Time"), "steam", { exe: overview.games[0].exe, adapter: "zelda-oot-longshot", adapterName: "Longshot", addedKey: "zelda-oot-longshot", steamAccount: "12345678", steamAppid: 4079546474 }),
   found("steam:12345678:4000695018", "Bloodborne", "steam", { exe: overview.games[2].exe, adapter: "bloodborne-lantern", adapterName: "Lantern Engine", addedKey: "bloodborne-lantern", steamAccount: "12345678", steamAppid: 4000695018 }),
-  found("steam:12345678:3112233445", "Ryujinx", "steam", { exe: "C:\\Users\\me\\Desktop\\Switch\\ryujinx\\Ryujinx.exe", adapter: "ryujinx", adapterName: L("Ryujinx（整个模拟器的存档）", "Ryujinx (whole emulator)"), steamAccount: "12345678", steamAppid: 3112233445 }),
+  found("steam:12345678:3112233445", "Ryujinx", "steam", { exe: "C:\\Users\\me\\Desktop\\Switch\\ryujinx\\Ryujinx.exe", adapter: "ryujinx", adapterName: L("Ryujinx（整个模拟器的存档）", "Ryujinx (whole emulator)"), wholeEmulator: true, steamAccount: "12345678", steamAppid: 3112233445 }),
   found("steam:12345678:3220011223", L("超级马力欧银河", "Super Mario Galaxy"), "steam", { exe: "D:\\Emulators\\Dolphin-x64\\Dolphin.exe", args: '-b -e "D:\\ROMs\\Wii\\Super Mario Galaxy.rvz"', adapter: "dolphin", adapterName: L("Dolphin（RMGE01）", "Dolphin (RMGE01)"), saves: ["{emu}/Wii/title/0001000?/524d4745/data/**"], steamAccount: "12345678", steamAppid: 3220011223 }),
   found("emulator:ryujinx:default:0100770008DD8000", "MONSTER HUNTER GENERATIONS ULTIMATE", "emulator", { exe: "C:\\Users\\me\\Desktop\\Switch\\ryujinx\\Ryujinx.exe", args: '"C:\\Users\\me\\Desktop\\Switch\\Games\\ROMS\\MONSTER HUNTER GENERATIONS ULTIMATE [0100770008dd8000][v0].nsp"', adapter: "ryujinx", adapterName: L("Ryujinx（0100770008DD8000）", "Ryujinx (0100770008DD8000)"), saves: ["{nxsave-0100770008dd8000}/**", "{nxdevice-0100770008dd8000}/**"], saveFiles: 4, saveBytes: 6.2e6, saveSample: ["C:\\Users\\me\\AppData\\Roaming\\Ryujinx\\bis\\user\\save\\0000000000000003\\0\\system"] }),
   found("emulator:dolphin:gc:GALE01", "Super Smash Bros. Melee", "emulator", { adapter: "dolphin", adapterName: L("Dolphin（GALE01）", "Dolphin (GALE01)"), saves: ["{emu}/GC/*/Card ?/01-GALE-*.gci"], saveFiles: 1, saveBytes: 4.0e4, saveSample: ["C:\\Users\\me\\Documents\\Dolphin Emulator\\GC\\USA\\Card A\\01-GALE-SuperSmashBros0110290334.gci"] }),
@@ -1300,7 +1341,7 @@ function mockInstalls(key: string | null): OtherInstall[] {
       same: names.has(norm(a.name)) || (!!of && family === of.family),
       family,
       group: family ?? `steam:${a.appid}`,
-      format: { kind: "steam", scope: "pc", rule: a.appid === 413150 ? "stardew-valley" : null },
+      format: { kind: "steam", scope: "pc", rule: a.appid === 413150 ? "stardew-valley" : null, files: null },
     };
   });
 }

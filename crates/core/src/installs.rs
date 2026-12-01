@@ -7,7 +7,9 @@
 //!
 //! Saves can also be converted into one, or out of one, without adding it
 //! ([`crate::transfer`], 「存档转换」): [`entry`] works out the entry it
-//! would be the way adding it does, and nothing is kept.
+//! would be the way adding it does, and nothing is kept. [`found_entry`]
+//! does the same for any other game the scan found (an emulator's game, a
+//! Steam shortcut, a game Ludusavi's database knows).
 //!
 //! A game Steam installed is listed only when Ludusavi's database knows it
 //! (by its app id): that is where its saves are found, and it leaves out
@@ -69,6 +71,21 @@ pub fn entry(id: &str) -> Result<GameEntry> {
     // As the copy left it: the save locations worked out once it was in.
     let mut g = cfg.game(&key).cloned().ok_or_else(|| anyhow!(crate::tr!("不认识的安装：{id}", "Unknown install: {id}")))?;
     g.key = format!("{OUTSIDE}{id}");
+    Ok(g)
+}
+
+/// [`entry`] of a game the scan found that isn't one of [`list`] (an
+/// emulator's game, a Steam shortcut, a game RecompLauncher or Ludusavi's
+/// database knows): the entry adding it would make ([`games::add_found`]),
+/// in a copy of the configuration that is never written.
+pub fn found_entry(f: &discover::Found) -> Result<GameEntry> {
+    // A game Steam installed is one of `list` (`steam:<app id>`).
+    if f.store_game || f.store_appid.is_some() {
+        bail!(crate::tr!("「{}」是 Steam 装的游戏", "\"{}\" is a game Steam installed", f.name));
+    }
+    let (key, cfg) = config::scratch(|| games::add_found(f, FoundChoice::default()).map(|g| g.key))?;
+    let mut g = cfg.game(&key).cloned().ok_or_else(|| anyhow!(crate::tr!("不认识的游戏：{}", "Unknown game: {}", f.name)))?;
+    g.key = format!("{OUTSIDE}{}", f.id);
     Ok(g)
 }
 

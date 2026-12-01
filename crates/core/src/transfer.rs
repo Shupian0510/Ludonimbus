@@ -51,7 +51,7 @@ use crate::config::{AppConfig, GameEntry};
 use crate::slots::{self, By, Found};
 use crate::snapshot::{self, FileEntry, SnapshotMeta, Trigger};
 use crate::sync::{self, Ctx, Outcome};
-use crate::{adapters, catchup, crosssaves, elsewhere, games, gvas, installs, keephere, paths, savelib, spec, switch, wgs, xboxsaves};
+use crate::{catchup, crosssaves, elsewhere, games, gvas, installs, keephere, paths, savelib, switch, wgs, xboxsaves};
 use anyhow::{anyhow, bail, Context, Result};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -79,6 +79,12 @@ pub struct From {
     #[serde(default)]
     #[ts(optional)]
     pub install: Option<String>,
+    /// Another game the scan found that isn't in the library (an emulator's
+    /// game, a Steam shortcut…, [`installs::found_entry`]): its saves on
+    /// this PC now. `key` is then unused.
+    #[serde(default)]
+    #[ts(optional)]
+    pub found: Option<crate::discover::Found>,
 }
 
 /// The user's choice for one source file: the slot it goes to (an id from
@@ -104,6 +110,11 @@ pub struct Request {
     #[serde(default)]
     #[ts(optional)]
     pub target_install: Option<String>,
+    /// The target is another game the scan found that isn't in the library
+    /// (see [`From::found`]): `target` is then unused.
+    #[serde(default)]
+    #[ts(optional)]
+    pub target_found: Option<crate::discover::Found>,
     /// The target folder, chosen by the user (plain files only).
     #[serde(default)]
     pub base: Option<String>,
@@ -115,9 +126,10 @@ impl Request {
     /// Save version `id` of `source` to `target`, nothing picked.
     pub fn version(source: &str, id: &str, target: &str, base: Option<&Path>) -> Request {
         Request {
-            from: From { key: source.to_string(), snapshot: Some(id.to_string()), install: None },
+            from: From { key: source.to_string(), snapshot: Some(id.to_string()), install: None, found: None },
             target: target.to_string(),
             target_install: None,
+            target_found: None,
             base: base.map(|b| b.display().to_string()),
             picks: Vec::new(),
         }
@@ -821,17 +833,10 @@ fn same_layout(src: &CloudGame, tgt: &GameEntry) -> bool {
 }
 
 /// [`same_layout`] of two library entries (one may be only in the cloud,
-/// [`savelib::entry_of`]).
+/// [`savelib::entry_of`]): their saves are the same files
+/// ([`savelib::files_of`]), used as they are.
 pub fn same_files(src: &GameEntry, tgt: &GameEntry) -> bool {
-    let (a, b) = (spec::effective(src), spec::effective(tgt));
-    if a.ludusavi_title.is_some() || b.ludusavi_title.is_some() || a.saves.is_empty() || a.saves != b.saves {
-        return false;
-    }
-    match (src.adapter.as_deref().and_then(adapters::find), tgt.adapter.as_deref().and_then(adapters::find)) {
-        (Some(x), Some(y)) => x.key == y.key || x.shares_game_saves(y),
-        (None, None) => true,
-        _ => false,
-    }
+    savelib::files_of(src).is_some_and(|a| savelib::files_of(tgt).is_some_and(|b| a == b))
 }
 
 // ------------------------------------------------------------ matching
@@ -1286,13 +1291,21 @@ fn plan_local(ctx: &Ctx, req: &Request, src: &Loaded, probe: &dyn Probe) -> Resu
 pub fn prepare(ctx: Ctx, req: &Request) -> Result<(Ctx, Request)> {
     let mut req = req.clone();
     let mut ctx = ctx;
-    if let Some(id) = req.from.install.clone() {
-        let g = installs::entry(&id)?;
-        req.from = From { key: g.key.clone(), snapshot: None, install: None };
+    let outside = match (req.from.install.take(), req.from.found.take()) {
+        (Some(id), _) => Some(installs::entry(&id)?),
+        (None, Some(f)) => Some(installs::found_entry(&f)?),
+        (None, None) => None,
+    };
+    if let Some(g) = outside {
+        req.from = From { key: g.key.clone(), snapshot: None, install: None, found: None };
         ctx = ctx.with_game(g);
     }
-    if let Some(id) = req.target_install.take() {
-        let g = installs::entry(&id)?;
+    let outside = match (req.target_install.take(), req.target_found.take()) {
+        (Some(id), _) => Some(installs::entry(&id)?),
+        (None, Some(f)) => Some(installs::found_entry(&f)?),
+        (None, None) => None,
+    };
+    if let Some(g) = outside {
         req.target = g.key.clone();
         ctx = ctx.with_game(g);
     }
@@ -1674,9 +1687,10 @@ mod tests {
         let steam = GameEntry { key: "game".into(), name: "Game".into(), exe: Some(PathBuf::from("C:/Steam/Game/Game-Win64.exe")), ..Default::default() };
         cfg.games = vec![xbox, steam];
         let req = Request {
-            from: From { key: "game".into(), snapshot: None, install: None },
+            from: From { key: "game".into(), snapshot: None, install: None, found: None },
             target: "game-xbox".into(),
             target_install: None,
+            target_found: None,
             base: None,
             picks: Vec::new(),
         };
@@ -1689,7 +1703,7 @@ mod tests {
         assert!(matches!(found[3], Blocker::Syncing { .. }));
         assert!(found.iter().all(Blocker::live));
         // A version in the cloud is read from there: the Steam version running doesn't matter.
-        let req = Request { from: From { key: "game".into(), snapshot: Some("01".into()), install: None }, ..req };
+        let req = Request { from: From { key: "game".into(), snapshot: Some("01".into()), install: None, found: None }, ..req };
         assert_eq!(blockers(&cfg, &req, &Fake(vec!["game-win64.exe"], false)), vec![]);
     }
 

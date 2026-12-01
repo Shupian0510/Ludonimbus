@@ -199,7 +199,7 @@ export const bulk: typeof Zh.bulk = {
 export const convert: typeof Zh.convert = {
   title: "Save conversion",
   subtitle: (n) => `${n} ${plural(n, "game", "games")} can be converted`,
-  hint: "Use the saves of one version of a game in another: another store's or the Switch's saves into the Steam version, most often. The versions listed are the ones whose saves carry over: the same format, or a rule for converting them. Neither has to be in the library; what the target has now is kept first, so it can be undone. The Steam version keeps syncing through Steam Cloud afterwards.",
+  hint: "Use the saves of one version of a game in another: another store's or the Switch's saves into the Steam version, most often. The versions listed are the ones whose saves carry over: the same format, or a rule for converting them. Versions with the very same save files (the Switch, Ryujinx and Eden, say) need no converting: pick that save in the game page's Saves tab. Neither has to be in the library; what the target has now is kept first, so it can be undone. The Steam version keeps syncing through Steam Cloud afterwards.",
   search: "Search games",
   noMatch: "No matching games",
   emptyTitle: "Nothing to convert yet",
@@ -215,6 +215,8 @@ export const convert: typeof Zh.convert = {
   freeSub: "Any version's saves into any version on this PC, in the library or not",
   pick: "Choose a version…",
   otherFormat: "These versions keep saves in different formats: the files rarely work as they are",
+  sameFiles: "Both versions keep their saves in the same files: they're simply replaced",
+  scanning: "Looking for games on this PC…",
   keepNote: "What the target has now is kept first: in the cloud for a game in the library, on this PC for one outside it. Either can be undone.",
   go: "Convert…",
   recent: "Recent conversions",
@@ -359,6 +361,8 @@ const The = (name: string) => (/ version$/i.test(name) ? `The ${name}` : name);
 export const migration: typeof Zh.migration = {
   titleTake: "Cross-platform: use here",
   titleSend: "Cross-platform: send to another version",
+  titleTakeSame: "Use here",
+  titleSendSame: "Send to another version",
   versionOf: (store) => `${store} version`,
   takeHere: "Use here",
   sendTo: (name) => `Send to ${the(name)}`,

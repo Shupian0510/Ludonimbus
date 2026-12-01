@@ -118,9 +118,10 @@ impl Probe for Running {
 
 fn req(key: &str, snapshot: Option<&str>, target: &str, picks: Vec<Pick>) -> Request {
     Request {
-        from: From { key: key.into(), snapshot: snapshot.map(String::from), install: None },
+        from: From { key: key.into(), snapshot: snapshot.map(String::from), install: None, found: None },
         target: target.into(),
         target_install: None,
+        target_found: None,
         base: None,
         picks,
     }

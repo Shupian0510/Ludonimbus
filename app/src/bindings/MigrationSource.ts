@@ -1,4 +1,5 @@
 // Generated from the Rust types by ts-rs. Don't edit: change the Rust type, then run `cargo test -p ludonimbus-app export_bindings` (docs/development.md).
+import type { Found } from "./Found";
 
 /**
  * Where the saves come from.
@@ -17,4 +18,10 @@ snapshot: string | null,
  * A version installed here that isn't in the library (an id of
  * [`installs::list`]): its saves on this PC now. `key` is then unused.
  */
-install?: string, };
+install?: string, 
+/**
+ * Another game the scan found that isn't in the library (an emulator's
+ * game, a Steam shortcut…, [`installs::found_entry`]): its saves on
+ * this PC now. `key` is then unused.
+ */
+found?: Found, };

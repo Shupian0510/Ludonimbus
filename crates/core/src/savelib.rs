@@ -11,7 +11,7 @@
 
 use crate::cloud::{Cloud, CloudGame};
 use crate::config::{self, AppConfig, CloudConfig, GameEntry};
-use crate::{adapters, crosssaves, discover, games, paths, state, util, xbox};
+use crate::{adapters, crosssaves, discover, games, paths, spec, state, util, xbox};
 use anyhow::{anyhow, Result};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -240,11 +240,40 @@ pub struct SaveFormat {
     /// The rule they follow ([`crosssaves`]): versions of other formats
     /// that follow it too take them, file for file.
     pub rule: Option<String>,
+    /// The files themselves ([`files_of`]): a version with the same uses
+    /// them as they are, nothing to convert (the Switch's own saves of a
+    /// game and Ryujinx's or Eden's).
+    pub files: Option<String>,
 }
 
 /// [`SaveFormat`] of a game this device has, or of an install it found.
 pub fn format_of(g: &GameEntry) -> SaveFormat {
-    SaveFormat { kind: Some(crate::cloud::upgrade::line_kind(g)), scope: save_scope(g), rule: crosssaves::rule_for(g).map(|r| r.id.clone()) }
+    SaveFormat {
+        kind: Some(crate::cloud::upgrade::line_kind(g)),
+        scope: save_scope(g),
+        rule: crosssaves::rule_for(g).map(|r| r.id.clone()),
+        files: files_of(g),
+    }
+}
+
+/// What a version's save files are, so that versions with the same use
+/// each other's as they are ([`crate::transfer::same_files`]): the save
+/// patterns of a version that names its own (not Ludusavi's database), and
+/// what reads them: its emulator, or for the Switch emulators and the
+/// Switch itself one name, since they keep one game's saves in the same
+/// files (`{nxsave-…}`). `None` without patterns of its own.
+pub fn files_of(g: &GameEntry) -> Option<String> {
+    let eff = spec::effective(g);
+    if eff.ludusavi_title.is_some() || eff.saves.is_empty() {
+        return None;
+    }
+    let reader = match g.adapter.as_deref().and_then(adapters::find) {
+        Some(a) if a.game_id.as_deref() == Some("switch") => "switch".to_string(),
+        Some(a) => a.key.clone(),
+        None if games::switch_console(&eff.saves) => "switch".to_string(),
+        None => String::new(),
+    };
+    Some(format!("{reader}\n{}", eff.saves.join("\n")))
 }
 
 /// [`SaveFormat`] of a game only the cloud has. Its kind is what its card's
@@ -258,7 +287,7 @@ pub fn cloud_format(cfg: &AppConfig, c: &Cached, game: &CloudGame) -> SaveFormat
         Some(_) => None,
         None => Some(crate::cloud::upgrade::line_kind(&entry)).filter(|k| k != "pc"),
     };
-    SaveFormat { kind, scope: save_scope(&entry), rule: crosssaves::rule_for(&entry).map(|r| r.id.clone()) }
+    SaveFormat { kind, ..format_of(&entry) }
 }
 
 fn cache_file() -> PathBuf {
@@ -534,6 +563,26 @@ mod tests {
         for key in ["two", "other-pc", "emulator", "unknown"] {
             assert_eq!(store_of(&cfg, &c, key), None, "{key}");
         }
+    }
+
+    #[test]
+    fn the_switch_and_its_emulators_keep_one_games_saves_in_the_same_files() {
+        let nx = ["{nxsave-01007ef00011e000}/**", "{nxdevice-01007ef00011e000}/**"];
+        let with = |adapter: Option<&str>, saves: &[&str]| GameEntry { adapter: adapter.map(str::to_string), ..entry("g", "Game", saves, None, None) };
+        let console = entry_of(&CloudGame::from(&with(None, &nx)));
+        let (ryujinx, eden) = (with(Some("ryujinx"), &nx), with(Some("eden"), &nx));
+        // The Switch's own saves, Ryujinx's and Eden's: the same files.
+        assert!(files_of(&console).is_some());
+        assert_eq!(files_of(&console), files_of(&ryujinx));
+        assert_eq!(files_of(&ryujinx), files_of(&eden));
+        assert!(crate::transfer::same_files(&console, &ryujinx));
+        // Another console's emulator, another game, saves Ludusavi's database knows: not.
+        let cemu = with(Some("cemu"), &["{mlc}/usr/save/00050000/101c9300/**"]);
+        assert!(!crate::transfer::same_files(&cemu, &ryujinx));
+        assert!(!crate::transfer::same_files(&with(Some("ryujinx"), &["{nxsave-0100e65002bb8000}/**"]), &ryujinx));
+        let pc = entry("pc", "Game", &[], Some("Game"), None);
+        assert_eq!(files_of(&pc), None);
+        assert_eq!(format_of(&console).files, files_of(&console));
     }
 
     #[test]

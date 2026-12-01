@@ -209,7 +209,7 @@ export const bulk = {
 export const convert = {
   title: "存档转换",
   subtitle: (n: number) => `${n} 个游戏可以转换`,
-  hint: "把一个游戏某个版本的存档用到另一个版本：别的商店的、Switch 的存档转到 Steam 版最常见。列出的是存档能通用的版本：格式相同，或者有转换规则的。两个版本都不用加进游戏库；写入前会先留一份目标现在的存档，可以撤销。转完的 Steam 版照常由 Steam 云同步。",
+  hint: "把一个游戏某个版本的存档用到另一个版本：别的商店的、Switch 的存档转到 Steam 版最常见。列出的是存档能通用的版本：格式相同，或者有转换规则的。存档文件完全一样的版本（比如 Switch、Ryujinx 和 Eden）不用转换，在游戏页的「存档」里直接选那一份用。两个版本都不用加进游戏库；写入前会先留一份目标现在的存档，可以撤销。转完的 Steam 版照常由 Steam 云同步。",
   search: "搜索游戏",
   noMatch: "没有匹配的游戏",
   emptyTitle: "还没有能转换的游戏",
@@ -225,6 +225,8 @@ export const convert = {
   freeSub: "任选存档从哪来、写到本机哪个版本，不用加进游戏库",
   pick: "选择版本…",
   otherFormat: "两个版本的存档格式不同，文件多半不能直接用",
+  sameFiles: "两个版本的存档是同一种文件，会直接替换",
+  scanning: "正在找这台电脑上的游戏…",
   keepNote: "写入前先留一份目标现在的存档：游戏库里的游戏存在云端，没加入的存在这台电脑上，都可以撤销。",
   go: "转换…",
   recent: "最近的转换",
@@ -361,6 +363,9 @@ export const savelib = {
 export const migration = {
   titleTake: "跨平台：用到这里",
   titleSend: "跨平台：发到另一个版本",
+  /** 两个版本的存档是同一种文件（Switch 和 Ryujinx、Eden）：直接替换，不是跨平台。 */
+  titleTakeSame: "用到这里",
+  titleSendSame: "发到另一个版本",
   versionOf: (store: string) => `${store} 版`,
   takeHere: "用到这里",
   sendTo: (name: string) => `发到「${name}」`,

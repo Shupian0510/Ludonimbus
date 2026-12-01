@@ -73,6 +73,8 @@ Two versions with different save formats can't share, but you can move saves onc
 - **Use here**: click "Use here" on another version's card at the top of the game page, or on a row of its group on the Saves tab.
 - **Send to another version**: "More → Cross-platform…" on a row of the Saves tab, or "Cross-platform…" in the "…" menu of the game page.
 
+Two versions with the very same save files need no converting: the Switch's uploaded saves and Ryujinx's or Eden's, say, work as they are when the game versions match. "Use here" then asks once and replaces the saves, without the "Cross-platform" screen. A version whose saves can't be used here (another format and no rule, such as a Wii U version linked as the same game by hand) isn't on the Saves tab; the version strip still shows it.
+
 The "Cross-platform" screen that opens says, file by file, how each one is placed:
 
 | Mark | Meaning |

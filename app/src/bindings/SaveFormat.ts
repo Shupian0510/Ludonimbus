@@ -21,4 +21,10 @@ scope: string,
  * The rule they follow ([`crosssaves`]): versions of other formats
  * that follow it too take them, file for file.
  */
-rule: string | null, };
+rule: string | null, 
+/**
+ * The files themselves ([`files_of`]): a version with the same uses
+ * them as they are, nothing to convert (the Switch's own saves of a
+ * game and Ryujinx's or Eden's).
+ */
+files: string | null, };
