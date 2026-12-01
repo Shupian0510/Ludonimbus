@@ -13,9 +13,10 @@ The rule is: **playing never waits for the cloud, unless there really is newer p
 | A game started outside Steam | With Ludonimbus in the tray, it notices the game exiting and uploads |
 | You press "Stop" in Steam | The tray app notices and uploads right away |
 | You click "Sync" | On the game page, "Sync all" in the game library, or the sync button on the game's Steam page |
-| In the background | The tray app re-checks the cloud from time to time and finishes uploads that weren't done; the statuses in the game library follow |
+| In the background | Every few minutes the tray app looks at the other devices' records in the cloud; when one uploaded, it checks that game and notifies you. It also finishes uploads that weren't done; the statuses in the game library follow |
+| Games with [online auto-sync](./devices.md#auto) on | Other devices' new progress comes here in the background |
 
-**Uploading is always automatic.** Writing another device's progress into a game happens by itself only when the game starts from Steam; for a game started outside Steam, the game library tells you when the cloud has something newer, and you click "Sync". Cross-platform and restoring from the cloud are yours to start too.
+**Uploading is always automatic.** Writing another device's progress into a game happens by itself only when the game starts from Steam; for a game started outside Steam, the game library tells you when the cloud has something newer, and you click "Sync", unless you turned on [online auto-sync](./devices.md#auto) for it. Cross-platform and restoring from the cloud are yours to start too.
 
 Only one sync runs for a game at a time: the app, the tray watcher, the small program that starts the game from Steam and the sync button in Steam take turns.
 

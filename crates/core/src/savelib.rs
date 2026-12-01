@@ -383,6 +383,10 @@ pub fn refresh(cfg: &AppConfig, cloud: &Cloud) -> Result<Cached> {
     });
     // From the same reading of the records (no other request).
     let kinds = cloud.record_kinds().unwrap_or_else(|_| cached(cfg).kinds);
+    // Which of this device's games have online auto-sync on, the same way.
+    if let Ok(autos) = cloud.record_autos() {
+        let _ = crate::sync::auto::remember(&autos);
+    }
     // Which devices have which games: an extra too.
     let presence = crate::presence::read_all(cloud.files()).unwrap_or_else(|e| {
         crate::logger::log("app", format!("reading which games the devices have failed: {e:#}"));

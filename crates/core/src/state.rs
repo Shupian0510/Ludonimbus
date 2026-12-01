@@ -136,6 +136,10 @@ pub struct GameState {
     /// The game's save line in the cloud.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub line: Option<LineRef>,
+    /// Its save line has online auto-sync on, as its card said when this
+    /// device last read it ([`crate::sync::auto`]).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub auto: bool,
     /// When old versions and unused packs of this game were last cleaned up.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cleaned_at: Option<DateTime<Utc>>,

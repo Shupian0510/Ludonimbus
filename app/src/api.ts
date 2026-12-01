@@ -214,6 +214,10 @@ export const api = {
   lineMembers: (key: string) => invoke<LineList>("game_line_members", { key }),
   /** The other devices that have this game, from their lists of games (no request to the cloud). */
   gameDevices: (key: string) => invoke<GameDevices>("game_devices", { key }),
+  /** Online auto-sync of the save line the game follows here: for every device on it (sync/auto.rs). */
+  setAutoSync: (key: string, on: boolean) => invoke<void>("set_auto_sync", { key, on }),
+  /** The window came to the front: the background looks for the other devices' news now. */
+  wakeBackground: () => invoke<void>("wake_background"),
   otherSaves: (key: string) => invoke<OtherSaves>("other_saves", { key }),
   /** Take back the last time saves of the cloud replaced the ones here. */
   undoReplace: (key: string) => invoke<Outcome>("undo_replace", { key }),

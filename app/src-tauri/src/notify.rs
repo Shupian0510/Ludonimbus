@@ -10,7 +10,10 @@
 //! minutes, `commands::saves::check_game`), within docs/plan-v2.md,
 //! section 5.6. Checks close together (the library checks every game) are
 //! told as one: a few games one by one, more as one notification that opens
-//! the library.
+//! the library. The watcher's round of online auto-sync (`sync::auto`) checks
+//! the games another device just uploaded, so this works with the window
+//! hidden too; it also says when auto-sync brought saves here
+//! ([`auto_pulled`]) and when it found a conflict ([`auto_conflict`]).
 
 use crate::commands::overview::auto_pull;
 use chrono::{DateTime, Utc};
@@ -132,6 +135,34 @@ fn tell(app: &AppHandle, items: Vec<Newer>) {
         if let Err(e) = r {
             logger::log("notify", format!("the notification wasn't shown: {e:#}"));
         }
+    }
+}
+
+/// Online auto-sync (`sync::auto`) found the saves here and the cloud's
+/// both changed: nothing was written, and the game waits for the user's
+/// choice. Told while the app sits in the tray, once per cloud version.
+pub fn auto_conflict(app: &AppHandle, enabled: bool, g: &GameEntry, cloud_id: &str) {
+    if !enabled || looking(app) || !note_seen(&[(format!("conflict:{}", g.key), cloud_id.to_string())])[0] {
+        return;
+    }
+    let title = tr!("《{}》在两台设备上都改过", "{} changed on two devices", g.name);
+    let body = tr!("没有自动写入。打开游戏选一份留下", "Nothing was written by itself. Open the game to choose which to keep");
+    if let Err(e) = show(app, &title, &body, Some(g.key.clone())) {
+        logger::log("notify", format!("the notification wasn't shown: {e:#}"));
+    }
+}
+
+/// Online auto-sync brought another device's saves while the app sits in
+/// the tray: said once, with where they came from (「撤销」 is on the
+/// game's page for a day).
+pub fn auto_pulled(app: &AppHandle, enabled: bool, g: &GameEntry, device: &str) {
+    if !enabled || looking(app) {
+        return;
+    }
+    let title = tr!("《{}》已取回 {} 的存档", "{}: saves from {} brought here", g.name, device);
+    let body = tr!("联网自动同步。游戏页可以撤销", "Online auto-sync. It can be undone on the game's page");
+    if let Err(e) = show(app, &title, &body, Some(g.key.clone())) {
+        logger::log("notify", format!("the notification wasn't shown: {e:#}"));
     }
 }
 

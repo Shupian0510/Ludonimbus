@@ -282,8 +282,23 @@ pub struct Line {
     /// joins without asking (docs/plan-v2.md, section 6).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub binds: Vec<LineBind>,
+    /// Online auto-sync ([`crate::sync::auto`]): the devices on the line take
+    /// each other's newer versions by themselves. Whoever chose last, from
+    /// any device on it. Versions before 1.0 keep it as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto: Option<LineAuto>,
     #[serde(flatten)]
     pub extra: Extra,
+}
+
+/// A choice of online auto-sync for a save line ([`Line::auto`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LineAuto {
+    pub on: bool,
+    /// The device that chose it, by name.
+    pub by: String,
+    pub at: DateTime<Utc>,
 }
 
 /// How the versions of a game that look for their saves in one way take

@@ -291,6 +291,21 @@ export const savelib: typeof Zh.savelib = {
   lineOwn: "Keep this device's own",
   lineFollow: (name) => `Follow "${name}"`,
   lineChanged: "Switched",
+  autoPull: "Online auto-sync",
+  autoPullHint:
+    "The devices joined together in the version bar take each other's new progress in the background: only once the game has been closed for two minutes and the saves here haven't changed. What was here is kept and can be undone on the game's page. When both sides changed, nothing is written until you choose. It's on or off for all devices on the line at once. For another version, choose \"Share progress with …\" first.",
+  autoPullOn: "Online auto-sync is on",
+  autoPullOff: "Online auto-sync is off",
+  autoTag: "auto",
+  autoTagTitle: "Online auto-sync: other devices' new progress comes here by itself",
+  autoBlocked: {
+    noCloud: "Connect a cloud first",
+    steamCloud: "Steam Cloud keeps this game's saves",
+    xboxApp: "The Xbox app's saves aren't written by themselves",
+    manual: "This game syncs by hand on this device",
+    notSynced: "Sync it once first, so the cloud has its save line",
+  },
+  pulledFrom: (game, device) => `${game}: saves from ${device} brought here`,
   autoSync: "Sync automatically",
   autoOn: "Syncs automatically now",
   autoOff: "Syncs only when you ask now",
@@ -1760,6 +1775,7 @@ export const syncRule: typeof Zh.syncRule = {
     background: "Syncs while not playing, uploads on exit",
     steamCloud: "Steam Cloud syncs, Ludonimbus keeps the history",
     onExit: "Uploads on exit; you sync updates from other devices",
+    online: "Uploads on exit; other devices' new progress comes by itself",
     byHand: "Uploads when you click Sync",
     none: "Not backed up: Steam Cloud syncs, Ludonimbus keeps no history",
   },
@@ -1770,6 +1786,7 @@ export const syncRule: typeof Zh.syncRule = {
     background: "Background",
     steamCloud: "Steam Cloud",
     onExit: "On exit",
+    online: "Online auto",
     // Not "By hand": the switch is on, only the game's program is missing ("By hand" is the switch off).
     byHand: "Choose program",
     none: "Not backed up",
@@ -1784,6 +1801,8 @@ export const syncRule: typeof Zh.syncRule = {
     steamCloud: "Steam Cloud keeps syncing this game's saves. Ludonimbus keeps a history after the game exits and never writes into the saves.",
     onExit:
       'After the game exits, Ludonimbus in the tray uploads the new saves. When another device played, this shows "Updated in the cloud" and nothing changes here until you click "Sync". Added to Steam and started from there, it syncs by itself.',
+    online:
+      "Online auto-sync is on: saves go up when the game exits, and when the devices joined with this one in the version bar played, Ludonimbus brings their new progress here in the background. It writes only once the game has been closed for two minutes and the saves here haven't changed; what was here is kept and can be undone on the game's page. When both sides changed, nothing is written until you choose.",
     byHand: "The game's program isn't known yet, so Ludonimbus can't see when it exits. Choose the program in the Settings tab and it uploads on exit by itself.",
     none: 'This Steam game is set to "Don\'t back up": Steam Cloud keeps syncing and Ludonimbus neither backs up nor syncs its saves. What was backed up before stays in the cloud, under the Saves tab. Click "Back up again" to change it back.',
   },

@@ -254,6 +254,18 @@ export function VersionBar({
         onClick: () => auto(!game.autoSync, game.autoSync ? msg().savelib.autoOff : msg().savelib.autoOn),
       });
     }
+    // Online auto-sync of the line (sync/auto.rs): for every device on it. Turned off even where it couldn't be turned on now.
+    if (hasCloud) {
+      const why = game.auto.blocked;
+      menu.push({
+        label: s.autoPull,
+        checked: game.auto.on,
+        hint: why && !game.auto.on ? s.autoBlocked[why] : s.autoPullHint,
+        disabled: !!why && !game.auto.on,
+        title: why && !game.auto.on ? s.autoBlocked[why] : undefined,
+        onClick: () => done(() => api.setAutoSync(current, !game.auto.on), game.auto.on ? msg().savelib.autoPullOff : msg().savelib.autoPullOn),
+      });
+    }
     if (onEditSaves) menu.push({ label: s.editSaves, onClick: onEditSaves });
     if (game.joined) menu.push({ label: s.leaveJoin, disabled, title: why, onClick: () => done(() => api.joinAnswer(current, "leave"), msg().savelib.left) });
     else if (offer) menu.push({ label: t.policy.share(offer.label), hint: t.policy.shareHint(offer.label), divider: true, disabled, title: why, onClick: () => share(offer) });
@@ -266,6 +278,11 @@ export function VersionBar({
       <PlatformMark mark={me.source.logo ? { label: hereLabel, logo: me.source.logo } : null} label={hereLabel} size={15} />
       <DeviceChip name={overview.deviceName} label={s.here} here />
       {!game?.autoSync && game && <span className="member-tag">{game.store ? t.library.idle : s.manual}</span>}
+      {game?.autoSync && game.auto.on && (
+        <span className="member-tag" title={s.autoTagTitle}>
+          {s.autoTag}
+        </span>
+      )}
       {game?.autoSync && game.store?.mode === "backup" && <span className="member-tag">{t.steamUse.backup}</span>}
       <Icon name="down" size={12} />
     </>

@@ -112,6 +112,29 @@ pub async fn game_line_members(key: String) -> CmdResult<LineList> {
     .await
 }
 
+/// Turn online auto-sync on or off for the save line the game `key`
+/// follows here: for every device on that line ([`sync::auto`]). Turned on,
+/// the background looks at once.
+#[tauri::command]
+pub async fn set_auto_sync(key: String, on: bool) -> CmdResult<()> {
+    blocking(move || {
+        with_game(&key, |ctx, g| sync::auto::set(ctx, g, on))?;
+        if on {
+            crate::watcher::wake_auto_pull();
+        }
+        Ok(())
+    })
+    .await
+}
+
+/// The window came to the front: the background looks for the other
+/// devices' news now (one listing), not at its next round.
+#[tauri::command]
+pub async fn wake_background() -> CmdResult<()> {
+    crate::watcher::wake_auto_pull();
+    Ok(())
+}
+
 #[derive(Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct GameDevices {

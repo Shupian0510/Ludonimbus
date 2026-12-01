@@ -615,6 +615,13 @@ pub fn merge(a: &GameRecord, b: &GameRecord) -> GameRecord {
                 add_places(mine, std::iter::once(&line.path).chain(&line.also));
                 add_binds(mine, &line.binds);
                 add_extra(&mut mine.extra, &line.extra);
+                // The later choice of online auto-sync, whichever record
+                // is newer.
+                if let Some(theirs) = &line.auto {
+                    if mine.auto.as_ref().is_none_or(|m| m.at < theirs.at) {
+                        mine.auto = Some(theirs.clone());
+                    }
+                }
             }
             None => out.lines.push(line.clone()),
         }
@@ -845,6 +852,22 @@ mod tests {
 
     fn strings(items: &[&str]) -> Vec<String> {
         items.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn the_later_choice_of_online_auto_sync_survives_a_merge() {
+        let at = |m: i64| Utc.timestamp_opt(1_700_000_000 + m * 60, 0).unwrap();
+        let choice = |on: bool, by: &str, m: i64| Some(crate::cloud::v2::LineAuto { on, by: by.into(), at: at(m) });
+        let mut newer = GameRecord { id: "g".into(), rev: 2, lines: vec![line("main", "pc", "shared", "games/g/saves/main")], ..Default::default() };
+        let mut older = GameRecord { rev: 1, ..newer.clone() };
+        newer.lines[0].auto = choice(false, "Desk", 1);
+        older.lines[0].auto = choice(true, "Deck", 5);
+        assert_eq!(merge(&newer, &older).lines[0].auto, choice(true, "Deck", 5), "chosen later, on the older record");
+        older.lines[0].auto = None;
+        assert_eq!(merge(&newer, &older).lines[0].auto, choice(false, "Desk", 1));
+        newer.lines[0].auto = None;
+        older.lines[0].auto = choice(true, "Deck", 5);
+        assert_eq!(merge(&newer, &older).lines[0].auto, choice(true, "Deck", 5), "a choice the newer record doesn't have yet");
     }
 
     fn line(id: &str, format: &str, scope: &str, path: &str) -> Line {

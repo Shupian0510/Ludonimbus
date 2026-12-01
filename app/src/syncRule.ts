@@ -16,13 +16,16 @@ import { msg } from "./i18n";
  *   them and never writes into them.
  * - `onExit`: the tray uploads after the game exits; newer saves in the
  *   cloud wait for the user ("取回").
+ * - `online`: online auto-sync is on for its line (`sync/auto.rs`): the
+ *   tray uploads after the game exits and takes the other devices' newer
+ *   saves in the background, once the game has been closed a while.
  * - `byHand`: the tray can't tell when the game runs (no program, no
  *   process known): it uploads when the user syncs.
  * - `none`: a game Steam installed, set to 「不备份」: Steam Cloud keeps its
  *   saves and Ludonimbus does nothing with it; what it backed up before
  *   stays in the cloud.
  */
-export type SyncRule = "paused" | "off" | "steamLaunch" | "background" | "steamCloud" | "onExit" | "byHand" | "none";
+export type SyncRule = "paused" | "off" | "steamLaunch" | "background" | "steamCloud" | "onExit" | "online" | "byHand" | "none";
 
 /** Xbox app games start through this, which every one of them shares: the tray doesn't go by it. */
 const XBOX_HELPER = /gamelaunchhelper\.exe$/i;
@@ -45,6 +48,8 @@ export function syncRuleOf(game: GameView, paused: Overview["paused"]): SyncRule
     if (game.store.mode === "managed") return game.store.wrapper ? "steamLaunch" : "background";
     return "steamCloud";
   }
+  // Online auto-sync: the other devices' progress comes by itself too.
+  if (game.auto.on) return "online";
   // Through Steam only while the shortcut still starts the wrapper.
   if (game.steam?.enabled && game.health.state === "ok") return "steamLaunch";
   // The tray knows the game runs by its process names (`catchup::watch_names`).

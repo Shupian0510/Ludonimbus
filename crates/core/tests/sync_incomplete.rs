@@ -241,8 +241,10 @@ fn versions_that_miss_a_pack() {
 }
 
 /// A device tells the others at once which version it builds on, when that
-/// changed and the next upload could take files from it; not for small
-/// saves, which are always uploaded whole (section 3.5).
+/// changed and the next upload could take files from it (section 3.5). An
+/// upload after playing is told at once whatever its size: the others'
+/// background notices news by the device records (`sync::auto::Doorbell`).
+/// Taking a small save before playing tells nothing.
 fn device_record(root: &Path) {
     let store = Net::default();
     let records = |log: &[String]| log.iter().filter(|l| l.starts_with("write devices/")).count();
@@ -253,7 +255,7 @@ fn device_record(root: &Path) {
     store.take();
     a.small("v2");
     uploaded(run(&store, Trigger::AutoExit));
-    assert_eq!(records(&store.take()), 0, "small saves: the record waits for its usual time");
+    assert_eq!(records(&store.take()), 1, "an upload after playing rings, small or not");
 
     a.large(1);
     let big = uploaded(run(&store, Trigger::AutoExit));

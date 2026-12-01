@@ -13,8 +13,13 @@
   flex: none;
 }
 .flag-pin,
-.flag-fav {
+.flag-fav,
+.flag-auto {
   display: inline-flex;
+}
+/* Online auto-sync on (sync/auto.rs): the other devices' progress comes by itself. */
+.flag-auto {
+  color: var(--accent);
 }
 .flag-pin {
   color: var(--accent);

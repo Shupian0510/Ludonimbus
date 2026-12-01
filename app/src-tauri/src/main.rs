@@ -264,6 +264,8 @@ fn main() {
             commands::lines::join_answer,
             commands::lines::game_line_members,
             commands::lines::game_devices,
+            commands::lines::set_auto_sync,
+            commands::lines::wake_background,
             commands::lines::other_saves,
             commands::lines::take_save,
             commands::lines::share_offer,

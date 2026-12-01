@@ -11,6 +11,8 @@ export type * from "./ArtBy";
 export type * from "./ArtChoice";
 export type * from "./ArtGame";
 export type * from "./ArtView";
+export type * from "./AutoBlock";
+export type * from "./AutoView";
 export type * from "./BackupFinished";
 export type * from "./BackupInfo";
 export type * from "./BackupJob";
