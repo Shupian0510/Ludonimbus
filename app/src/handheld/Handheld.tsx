@@ -7,7 +7,8 @@
 // keyboard. Adding games, signing in to a cloud and the save finder stay in
 // the desktop view.
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, errorText, HandheldInfo, HandheldMode, Overview, PlatformMark as Mark, SaveSource, SaveSources, seenOf, SnapshotList, SnapshotSummary, StatusReport, TransferPlan } from "../api";
+import { achievementsApi } from "../achievementsApi";
+import { api, errorText, GameDevices, HandheldInfo, HandheldMode, Overview, PlatformMark as Mark, SaveSource, SaveSources, seenOf, SnapshotList, SnapshotSummary, StatusReport, TransferPlan } from "../api";
 import { cardsOf, type Card } from "../components/Library";
 import { blockerText } from "../components/Migrate";
 import { familyOf, variantLabel } from "../components/SaveLibrary";
@@ -20,10 +21,12 @@ import { currentLang, msg, useT } from "../i18n";
 import { sceneIs } from "../scene";
 import { notBackedUp } from "../syncRule";
 import { useTauriEvent } from "../useTauriEvent";
+import { AddGames } from "./AddGames";
 import { Keyboard } from "./Keyboard";
+import { Media } from "./Media";
 import { type Button, chooseLayout, chosenLayout, focusFirst, Glyph, Hints, type Layout, NavRoot, useButtons, useLayout, useSounds } from "./nav";
 
-type Screen = { name: "library" } | { name: "game"; key: string } | { name: "settings" };
+type Screen = { name: "library" } | { name: "game"; key: string } | { name: "settings" } | { name: "media" } | { name: "add" };
 
 export function Handheld({ onDesktop }: { onDesktop: () => void }) {
   return (
@@ -64,12 +67,14 @@ function Shell({ onDesktop }: { onDesktop: () => void }) {
   // Start: where to go (more pages join this menu).
   const [menu, setMenu] = useState(false);
   const exit = () => api.quitHandheld().then(onDesktop);
+  // Start opens the menu on every page (one that uses Start itself takes it first).
+  useButtons({ start: () => setMenu(true) }, true);
 
   return (
     <div className="hh">
       <header className="hh-head">
         <img src="/app-icon-small.svg" alt="" />
-        <span className="hh-title">{screen.name === "settings" ? h.settings : h.library}</span>
+        <span className="hh-title">{screen.name === "settings" ? h.settings : screen.name === "media" ? h.media : screen.name === "add" ? h.addGames : h.library}</span>
         <span className="hh-head-right muted">
           {overview && (overview.cloud.kind === "none" ? h.noCloud : overview.cloud.label)}
           <span className="hh-hint">
@@ -89,15 +94,28 @@ function Shell({ onDesktop }: { onDesktop: () => void }) {
       {overview && screen.name === "game" && (
         <Game key={screen.key} overview={overview} gameKey={screen.key} onOpen={(key) => setScreen({ name: "game", key })} onBack={() => setScreen({ name: "library" })} onChanged={reload} />
       )}
-      {overview && screen.name === "settings" && <Settings overview={overview} onTab={tab} onDesktop={onDesktop} />}
+      {overview && screen.name === "settings" && <Settings overview={overview} onTab={tab} onDesktop={onDesktop} onChanged={reload} />}
+      {overview && screen.name === "media" && <Media overview={overview} onOpen={(key) => setScreen({ name: "game", key })} onBack={() => tab("library")} onMenu={() => setMenu(true)} />}
+      {overview && screen.name === "add" && (
+        <AddGames
+          onDone={async () => {
+            await reload();
+            tab("library");
+          }}
+          onBack={() => tab("library")}
+          onMenu={() => setMenu(true)}
+        />
+      )}
       {menu && (
         <Dialog
           title={h.menu}
           onClose={() => setMenu(false)}
           buttons={[
             { b: "a", label: h.library, onPress: () => (setMenu(false), tab("library")) },
-            { b: "x", label: h.settings, onPress: () => (setMenu(false), tab("settings")) },
-            { b: "y", label: h.toDesktop, onPress: () => (setMenu(false), onDesktop()) },
+            { b: "x", label: h.media, onPress: () => (setMenu(false), setScreen({ name: "media" })) },
+            { b: "y", label: h.addGames, onPress: () => (setMenu(false), setScreen({ name: "add" })) },
+            { b: "lb", label: h.settings, onPress: () => (setMenu(false), tab("settings")) },
+            { b: "rb", label: h.toDesktop, onPress: () => (setMenu(false), onDesktop()) },
             { b: "b", label: h.back, onPress: () => setMenu(false) },
           ]}
         >
@@ -286,7 +304,7 @@ function Dialog({
     return () => cancelAnimationFrame(id);
   }, [ready]);
   const by = (b: Button) => buttons.find((x) => x.b === b && !x.disabled)?.onPress;
-  useButtons({ b: by("b") ?? onClose, x: by("x"), y: by("y") });
+  useButtons({ b: by("b") ?? onClose, x: by("x"), y: by("y"), lb: by("lb"), rb: by("rb"), start: by("start") ?? onClose });
   return (
     <div className="hh-dialog-back" data-nav-scope>
       <div className="hh-dialog">
@@ -338,6 +356,23 @@ function Game({
   const [check, setCheck] = useState<StatusReport | null>(game?.lastCheck ?? null);
   const conflict = !!game?.conflict || check?.status === "conflict";
   const newer = newerGone ? undefined : sources?.newer;
+  // Its achievements, the other devices that have it, its line's online auto-sync (sync/auto.rs).
+  const [ach, setAch] = useState<{ unlocked: number; total: number } | null>(null);
+  const [devs, setDevs] = useState<GameDevices | null>(null);
+  useEffect(() => {
+    achievementsApi.view(gameKey).then((v) => setAch(v.source && v.total > 0 ? { unlocked: v.unlocked, total: v.total } : null), () => setAch(null));
+    if (overview.cloud.kind !== "none") api.gameDevices(gameKey).then(setDevs, () => setDevs(null));
+  }, [gameKey, overview.cloud.kind]);
+  const toggleAuto = async () => {
+    if (!game) return;
+    try {
+      await api.setAutoSync(game.key, !game.auto.on);
+      ui.toast(game.auto.on ? msg().savelib.autoPullOff : msg().savelib.autoPullOn, "ok");
+      await onChanged();
+    } catch (e) {
+      ui.toast(errorText(e), "bad");
+    }
+  };
   // Started through Steam (a game Steam installed, one added to Steam) or Ludonimbus's launcher (its program known).
   const launchable = !!game && (!!game.store || !!game.steam?.enabled || !!game.exe);
   const play = async () => {
@@ -612,6 +647,36 @@ function Game({
             )}
           </div>
         </div>
+
+        {(ach || (devs && devs.devices.length > 0) || (game && overview.cloud.kind !== "none")) && (
+          <section>
+            {ach && (
+              <p className="hh-fact">
+                <Icon name="trophy" size={19} /> {h.achievementsOf(ach.unlocked, ach.total)}
+              </p>
+            )}
+            {devs && devs.devices.length > 0 && (
+              <>
+                <h2>{h.devicesTitle}</h2>
+                <div className="hh-row">
+                  {devs.devices.map((d) => (
+                    <span key={d.device} className="hh-fact">
+                      <DeviceChip name={d.device} kind={d.kind} />
+                      {!d.added && <span className="muted">{t.savelib.notAdded}</span>}
+                    </span>
+                  ))}
+                </div>
+              </>
+            )}
+            {game && overview.cloud.kind !== "none" && (
+              <button data-nav className={`hh-list-row${game.auto.on ? " on" : ""}`} onClick={toggleAuto} disabled={!!game.auto.blocked && !game.auto.on} title={game.auto.blocked ? t.savelib.autoBlocked[game.auto.blocked] : t.savelib.autoPullHint}>
+                {game.auto.on ? "● " : "○ "}
+                {h.autoSync}
+                {game.auto.blocked && !game.auto.on && <span className="muted"> · {t.savelib.autoBlocked[game.auto.blocked]}</span>}
+              </button>
+            )}
+          </section>
+        )}
 
         {members.length > 1 && (
           <section>
@@ -947,7 +1012,7 @@ function Apply({
   );
 }
 
-function Settings({ overview, onTab, onDesktop }: { overview: Overview; onTab: (s: "library" | "settings") => void; onDesktop: () => void }) {
+function Settings({ overview, onTab, onDesktop, onChanged }: { overview: Overview; onTab: (s: "library" | "settings") => void; onDesktop: () => void; onChanged: () => Promise<void> }) {
   const t = useT();
   const h = t.handheld;
   const ui = useUi();
@@ -961,6 +1026,40 @@ function Settings({ overview, onTab, onDesktop }: { overview: Overview; onTab: (
   }, []);
   useButtons({ b: () => onTab("library") });
   const [sounds, setSounds] = useSounds();
+  const [naming, setNaming] = useState(false);
+  const [version, setVersion] = useState<string | null>(null);
+  useEffect(() => {
+    api.settings().then((s) => setVersion(s.version), () => undefined);
+  }, []);
+  const rename = async (name: string) => {
+    setNaming(false);
+    if (!name.trim() || name.trim() === overview.deviceName) return;
+    try {
+      await api.renameDevice(overview.deviceId, name.trim());
+      ui.toast(msg().handheld.renamed, "ok");
+      await onChanged();
+    } catch (e) {
+      ui.toast(errorText(e), "bad");
+    }
+  };
+  const pause = async () => {
+    try {
+      const now = !overview.paused;
+      await api.setSyncPaused(now);
+      ui.toast(now ? msg().handheld.paused : msg().handheld.resumed, "ok");
+      await onChanged();
+    } catch (e) {
+      ui.toast(errorText(e), "bad");
+    }
+  };
+  const update = async () => {
+    try {
+      const u = await api.checkUpdate();
+      ui.toast(u.available ? `Ludonimbus ${u.version ?? ""}` : msg().settings.upToDate(u.current), u.available ? "info" : "ok");
+    } catch (e) {
+      ui.toast(errorText(e), "bad");
+    }
+  };
   const shown = useLayout();
   const [layoutChoice, setLayoutChoice] = useState<Layout | null>(chosenLayout());
   const pickLayout = (l: Layout | null) => {
@@ -995,7 +1094,15 @@ function Settings({ overview, onTab, onDesktop }: { overview: Overview; onTab: (
         <section>
           <h2>{h.cloud}</h2>
           <p>{overview.cloud.kind === "none" ? h.noCloud : overview.cloud.label}</p>
-          <p className="muted">{h.device(overview.deviceName)}</p>
+          <div className="hh-list">
+            <button data-nav className="hh-list-row" onClick={() => setNaming(true)}>
+              {h.device(overview.deviceName)} · {h.rename}
+            </button>
+            <button data-nav className={`hh-list-row${overview.paused ? " on" : ""}`} onClick={pause}>
+              {overview.paused ? "● " : "○ "}
+              {h.pause}
+            </button>
+          </div>
         </section>
         <section>
           <h2>{h.promptsTitle}</h2>
@@ -1034,6 +1141,13 @@ function Settings({ overview, onTab, onDesktop }: { overview: Overview; onTab: (
             </button>
           )}
         </section>
+        <section>
+          <h2>{h.about}</h2>
+          {version && <p className="muted">Ludonimbus {version}</p>}
+          <button data-nav onClick={update}>
+            {h.checkUpdate}
+          </button>
+        </section>
         <section className="hh-row">
           <button data-nav onClick={onDesktop}>
             {h.toDesktop}
@@ -1044,6 +1158,7 @@ function Settings({ overview, onTab, onDesktop }: { overview: Overview; onTab: (
         </section>
       </main>
       <Hints items={[["a", h.select], ["b", h.back]]} />
+      {naming && <Keyboard title={h.deviceName} value={overview.deviceName} onChange={() => undefined} onDone={(v) => void rename(v)} onCancel={() => setNaming(false)} />}
       {asking && (
         <Dialog
           title={h.steamAdd}

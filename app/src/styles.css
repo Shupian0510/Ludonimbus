@@ -4760,3 +4760,69 @@ code.sample {
 .hh-glyph-deck.hh-glyph-rt {
   border-radius: 6px;
 }
+
+/* Big screen: achievements & shots, add games ---------------------------- */
+.hh-ach-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 220px 90px;
+  align-items: center;
+  gap: 16px;
+}
+.hh-ach-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hh-shots {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 14px;
+}
+.hh-shot {
+  position: relative;
+  padding: 0;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #000;
+}
+.hh-shot img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.hh-shot-name {
+  position: absolute;
+  left: 10px;
+  bottom: 8px;
+  color: #fff;
+  font-size: 14px;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
+}
+.hh-shot-big {
+  display: grid;
+  place-items: center;
+  gap: 16px;
+}
+.hh-shot-big img {
+  max-width: 92vw;
+  max-height: 78vh;
+  border-radius: 12px;
+}
+.hh-intro {
+  margin: 0 0 16px;
+}
+.hh-bar {
+  height: 8px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(125, 143, 163, 0.22);
+}
+.hh-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+}

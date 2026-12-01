@@ -70,6 +70,7 @@ Ludonimbus 现在是你的个人云端游戏数据中心：存档、游戏时间
 - 改进：手动添加的游戏也会认出是哪个平台装的（Epic Games、Xbox……），在游戏库里归到那个平台。
 - 修复：更换封面很慢：每选一张图都要等 Steam 插件回应，插件接了请求却不回时要等半分钟。现在选了马上显示，放进 Steam 在后台做；插件 8 秒不回就直接写 Steam 的文件，失败一次后十分钟内不再等它；插件里每一步都有时限，不会卡住。重开「更换封面」不再重新搜索；有图片的页签都带勾，自动配上的也算。
 - 改进：「掌机模式」改叫「大屏幕模式」，掌机和电视都适用。在 SteamOS 游戏模式、DroidDeck、Xbox 全屏体验里打开 Ludonimbus 默认就是大屏幕；设置里分「自动 / 总是打开大屏幕 / 从不」，「总是」每次都进大屏幕；Ludonimbus 已经在托盘里时从游戏模式再打开一次，也会切到大屏幕。按键图标按手柄自动选 Xbox、PlayStation、Nintendo 或 Steam Deck 的样子（也可以自己选），多了扳机、Start / Select，右摇杆滚动，操作有轻微的音效（可关）。游戏库用 LB / RB 在全部、收藏、收藏夹和各个平台之间切换，X 排序（最近玩的、名字、游戏时间），Y 用自带的屏幕键盘搜索；Start 打开菜单。游戏页多了「开始游戏」：从 Steam 加入的游戏经 Steam 启动，其他的经 Ludonimbus 的启动程序，开始前和退出后都会同步。后台同步完、游戏退出后，界面马上更新。
+- 新增：大屏幕模式的菜单里多了「成就与截图」（LB / RB 在成就进度和截图之间切换，A 看大图）和「添加游戏」（这台设备上找到的、还没加入的游戏，A 勾选、Y 一起加入）。设置里可以用屏幕键盘给这台设备改名、暂停自动同步、检查更新；游戏页显示成就进度、哪些设备有这个游戏，以及「联网自动同步」开关。连接云盘、选程序和文件夹仍在桌面模式里做。
 
 
 模拟器
@@ -182,6 +183,7 @@ Game library and interface
 - Improved: games added by hand are recognised as their platform's too (Epic Games, Xbox…), and the game library files them under it.
 - Fixed: changing artwork was slow: every pick waited for the Steam plugin, half a minute when the plugin took the request and never answered. A pick now shows at once and goes into Steam in the background; when the plugin doesn't answer within 8 seconds Steam's files are written instead, and after a failure it isn't waited for again for ten minutes; every step inside the plugin has a time limit, so it can't get stuck. Opening Change artwork again doesn't search again, and every tab with an image is ticked, automatic ones included.
 - Improved: "handheld mode" is now "big screen mode", for handhelds and TVs alike. Opened in SteamOS Game Mode, DroidDeck or the Xbox full screen experience, Ludonimbus starts in it; the setting is Automatic / Always open the big screen / Never, and Always really always does; opened again from Game Mode while Ludonimbus sits in the tray, it switches to the big screen too. Button glyphs follow the controller (Xbox, PlayStation, Nintendo or Steam Deck, or your choice), the triggers, Start and Select join in, the right stick scrolls, and moving and pressing make small sounds (can be turned off). In the game library LB / RB go through all games, favorites, collections and each platform, X sorts (played last, name, play time) and Y searches with the big screen's own keyboard; Start opens a menu. A game's page has Play: games added to Steam start through Steam, the others through Ludonimbus's launcher, which syncs before and after. The screen updates right after a background sync or when a game exits.
+- New: big screen mode's menu has Achievements & shots (LB / RB switch between achievement progress and screenshots, A shows one large) and Add games (games found on this device that aren't in the library: A ticks, Y adds them together). Its settings rename this device with the on-screen keyboard, pause auto-sync and check for updates; a game's page shows its achievement progress, which devices have it, and the online auto-sync switch. Connecting a cloud and choosing programs and folders are still done in desktop mode.
 
 
 Emulators
