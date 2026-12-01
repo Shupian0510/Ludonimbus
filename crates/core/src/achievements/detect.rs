@@ -139,6 +139,20 @@ pub fn candidates(g: &GameEntry) -> Vec<Candidate> {
         }
     }
 
+    // An Xbox app game the signed-in Xbox account played: its achievements
+    // on the Xbox network, the only ones it has.
+    if crate::games::source(g).kind == crate::games::SourceKind::Xbox {
+        let xbox = crate::xboxlive::cache();
+        if let Some(t) = crate::xboxlive::title_of(&xbox, g).filter(|t| t.total > 0) {
+            out.push(Candidate {
+                binding: Binding { source: SourceKind::Xbox, source_id: t.title_id.clone(), path: None, popup: None },
+                title: Some(t.name.clone()).filter(|n| !n.is_empty()),
+                location: "Xbox".to_string(),
+                sure: true,
+            });
+        }
+    }
+
     // Prefer a set whose title matches the game's name.
     let name = g.name.to_lowercase();
     out.sort_by_key(|c| !c.title.as_ref().is_some_and(|t| !name.is_empty() && (t.to_lowercase().contains(&name) || name.contains(&t.to_lowercase()))));

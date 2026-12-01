@@ -22,7 +22,7 @@ pub fn scan(_cfg: &AppConfig, _game: &GameEntry, b: &Binding) -> Result<Scan> {
         SourceKind::Lantern => lantern(&path, &b.source_id),
         SourceKind::Rpcs3 => rpcs3(&path),
         SourceKind::Ps4port => ps4port(&path, &b.source_id),
-        SourceKind::Retroachievements | SourceKind::Rules => bail!("not a trophy source"),
+        SourceKind::Retroachievements | SourceKind::Rules | SourceKind::Xbox => bail!("not a trophy source"),
     }
 }
 
@@ -34,7 +34,7 @@ pub fn watch_files(b: &Binding) -> Vec<PathBuf> {
         SourceKind::Lantern => lantern_log(path).into_iter().chain(path.parent().map(|p| p.join("logs").join("last_session.log"))).collect(),
         SourceKind::Rpcs3 => vec![path.join("TROPUSR.DAT")],
         SourceKind::Ps4port => port_files(path),
-        SourceKind::Retroachievements | SourceKind::Rules => Vec::new(),
+        SourceKind::Retroachievements | SourceKind::Rules | SourceKind::Xbox => Vec::new(),
     }
 }
 

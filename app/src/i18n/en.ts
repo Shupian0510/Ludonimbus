@@ -1012,6 +1012,24 @@ export const steamPlugin: typeof Zh.steamPlugin = {
   removePlugin: "Remove plugin",
 };
 
+export const accounts: typeof Zh.accounts = {
+  xboxHint: "Sign in to Xbox with a Microsoft account to read the games that account played (on PCs and consoles), their play time and achievements, for the Xbox app versions in the game library. The sign-in is kept on this device only and never goes through the developer's servers.",
+  xboxWhat: "Once signed in, Xbox app games show the play time and achievements Xbox counted.",
+  signIn: "Sign in to Xbox",
+  enterCode: "Enter this code on the Microsoft page that opened:",
+  copy: "Copy",
+  copied: "Copied",
+  openPage: "Open the page",
+  waiting: "Waiting for you to sign in on the page…",
+  xboxSignedIn: (tag) => `Signed in to Xbox as ${tag}`,
+  xboxSignedOut: "Signed out of Xbox",
+  xboxGames: (titles, inLibrary) => `${titles} ${plural(titles, "game", "games")} played, ${inLibrary} in the game library`,
+  refresh: "Refresh",
+  refreshed: "Refreshed",
+  signOut: "Sign out",
+  signOutConfirm: "Sign out of Xbox? The play time and achievements read so far stay on this device",
+};
+
 export const settings: typeof Zh.settings = {
   title: "Settings",
   sections: {
@@ -1021,6 +1039,7 @@ export const settings: typeof Zh.settings = {
     steam: "Steam",
     handheld: "Handheld & Switch",
     media: "Artwork & achievements",
+    accounts: "Accounts",
     about: "About",
   },
   connectedGoogle: (label) => `Connected to Google Drive: ${label}`,

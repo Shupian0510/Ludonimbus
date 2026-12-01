@@ -100,6 +100,7 @@ pub mod vdf;
 pub mod vv;
 pub mod wgs;
 pub mod xbox;
+pub mod xboxlive;
 pub mod xboxsaves;
 
 pub use anyhow::{Error, Result};

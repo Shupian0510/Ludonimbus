@@ -586,6 +586,14 @@ pub fn spawn(app: AppHandle) {
                     let _ = steam_app.emit("library-changed", ());
                 }
             }
+            // The Xbox account's games and play time: read again once an
+            // hour while signed in; newly matched games get their
+            // achievements linked.
+            match ludonimbus_core::xboxlive::refresh_now_and_then() {
+                Ok(true) => crate::commands::accounts::after_refresh(Ok(ludonimbus_core::xboxlive::cache())),
+                Ok(false) => {}
+                Err(e) => logger::log("watcher", format!("reading the Xbox account failed: {e:#}")),
+            }
             // Which games this device has, for the other devices: written
             // when it changed (at most every ten minutes) or a day passed.
             if let Ok(ctx) = Ctx::load() {

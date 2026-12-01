@@ -347,9 +347,6 @@ export function AchievementSettingsPanel() {
   const a = t.achievements;
   const ui = useUi();
   const [s, setS] = useState<AchievementSettings | null>(null);
-  const [user, setUser] = useState("");
-  const [key, setKey] = useState("");
-  const [working, setWorking] = useState(false);
   const [ps4Key, setPs4Key] = useState("");
 
   const load = useCallback(() => achievementsApi.settings().then(setS, () => setS(null)), []);
@@ -362,24 +359,6 @@ export function AchievementSettingsPanel() {
     const v = { ...s, ...next };
     setS(v);
     await achievementsApi.saveSettings(v.steamPopup, v.fallbackPopup);
-  };
-  const connect = async () => {
-    setWorking(true);
-    try {
-      const p = await achievementsApi.raConnect(user, key);
-      ui.toast(msg().achievements.raConnected(p.user));
-      setKey("");
-      await load();
-    } catch (e) {
-      ui.toast(errorText(e), "bad");
-    } finally {
-      setWorking(false);
-    }
-  };
-  const disconnect = async () => {
-    await achievementsApi.raDisconnect();
-    ui.toast(msg().achievements.raDisconnected);
-    load();
   };
   const savePs4Key = async (key: string) => {
     try {
@@ -451,9 +430,49 @@ export function AchievementSettingsPanel() {
         </>
       )}
 
-      <h4>
-        {a.raAccount} {!(s.raConnected && s.raUser) && <Hint text={a.raKeyHelp} />}
-      </h4>
+    </section>
+  );
+}
+
+/** The RetroAchievements account (Settings → Accounts): its user name and Web API key, kept in the credential store. */
+export function RaAccount() {
+  const t = useT();
+  const a = t.achievements;
+  const ui = useUi();
+  const [s, setS] = useState<AchievementSettings | null>(null);
+  const [user, setUser] = useState("");
+  const [key, setKey] = useState("");
+  const [working, setWorking] = useState(false);
+  const load = useCallback(() => achievementsApi.settings().then(setS, () => setS(null)), []);
+  useEffect(() => {
+    load();
+  }, [load]);
+  if (!s) return null;
+  const connect = async () => {
+    setWorking(true);
+    try {
+      const p = await achievementsApi.raConnect(user, key);
+      ui.toast(msg().achievements.raConnected(p.user));
+      setKey("");
+      await load();
+    } catch (e) {
+      ui.toast(errorText(e), "bad");
+    } finally {
+      setWorking(false);
+    }
+  };
+  const disconnect = async () => {
+    await achievementsApi.raDisconnect();
+    ui.toast(msg().achievements.raDisconnected);
+    load();
+  };
+  return (
+    <section className="panel form" id="settings-ra">
+      <div className="panel-head">
+        <Icon name="trophy" />
+        <h3>RetroAchievements</h3>
+        <Hint text={a.raKeyHelp} />
+      </div>
       {s.raConnected && s.raUser ? (
         <div className="row">
           <Badge tone="ok">{a.raConnected(s.raUser)}</Badge>
