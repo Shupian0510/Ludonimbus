@@ -477,7 +477,7 @@
 5. 应用里「检查更新」：有新版本时下载、替换 AppImage 并重启，后台服务也重启成新版（只有正式发布带签名）。
 6. 新装的 Deck：设备名默认是「Steam Deck」或「Steam Deck OLED」。
 7. EmuDeck 装的模拟器：扫描认得出 ~/Applications 和 ~/Emulation/tools 里的 AppImage、Flatpak 版、PATH 里的程序；Steam ROM Manager 建的快捷方式（启动 `Emulation/tools/launchers/*.sh`）也认得出。按来源分组时，模拟器的标志是桌面上显示的那个图标。
-8. **DroidDeck**（ARM64 安卓掌机）：「从 GitHub 导入」选到 aarch64 的 AppImage；打开后是大屏幕；设备名默认 DroidDeck，设备列表里是掌机图标。「保存 ZIP」后在 DroidDeck 里从 ZIP 导入插件。**〔核实〕** ARM64 版的窗口能正常显示、能同步；插件在 DroidDeck 里能不能连上 Ludonimbus（DroidDeck 里多半没有 systemd，「后台服务」那一行不显示）。
+8. **DroidDeck**（ARM64 安卓掌机）：「从 GitHub 导入」选到 aarch64 的 AppImage；打开后是大屏幕，A、B、X、Y、LB / RB、Start 都**应该**能用（以前只有十字键）；不能用时把 `~/.config/Ludonimbus/logs/pads.log`（里面写了找到哪些手柄、哪些键不认得）发过来。进 DroidDeck 的桌面模式打开 Ludonimbus：**应该**是桌面界面；在大屏幕里用触摸：点顶上的分区能切换，游戏页点返回胶囊能回去，点右上角的菜单键打开菜单（里面能切换到桌面界面），点底部的按键提示等于按那个键。设备名默认 DroidDeck，设备列表里是掌机图标。「保存 ZIP」后在 DroidDeck 里从 ZIP 导入插件。**〔核实〕** ARM64 版的窗口能正常显示、能同步；插件在 DroidDeck 里能不能连上 Ludonimbus（DroidDeck 里多半没有 systemd，「后台服务」那一行不显示）。
 9. Flatpak 版：「Decky 插件」只有「保存 ZIP」（沙箱里打不开终端），没有「后台服务」那一行（用 `install-linux.sh --flatpak`）。
 
 ## T13：Switch 和模拟器
@@ -486,6 +486,7 @@
 
 0. **N64 互转**（有 Zelda 64: Recompiled 和 Project64 的话）：两边各玩到一个能认出来的地方、各存一次档。游戏库里是同一张卡。「存档转换」里从重编译版转到 Project64：**应该**写着「存档会从「N64Recomp」转换成「Project64 / mupen64plus」」，只改 `Save\ZELDA MAJORA'S MASK.fla`，Project64 里读得出进度；反过来也一样（写进重编译版自己的 `<游戏 ID>.bin`）。**〔核实〕** 字节顺序是按两边的源码定的，没用真实存档试过：读不出进度时告诉我，附上两边的存档文件。
 0a. **Switch 直连云盘**（自动测试：`nx_direct.rs`；需要 Switch 客户端 0.3.0，云盘用 WebDAV/坚果云、S3 或 Google Drive）：电脑「设置 → Switch」里给这台 Switch 打开「直连云盘」（Google Drive 会在浏览器里给它单独登录一次）。Switch 连一次电脑拿到连接信息后（Switch 的「设置」里「直连云盘」写着「已开启 · WebDAV …」），关掉电脑上的 Ludonimbus（或断开局域网）：Switch 打开后列表上方写着「直连云盘 · …」，游戏页「备份」**应该**成功，状态是「已备份（等电脑收进）」；打开电脑上的 Ludonimbus，5 分钟内（或点「现在收取」）这份备份出现在游戏的版本历史里，设置里写着「上次收取：…，收进 1 个备份」，Switch 刷新后是「已备份」。另一台 Switch（或同一台的另一个同名使用者）备份后电脑收取过，电脑再关掉：这台 Switch 显示「有更新的进度：<那台>」，「取回存档…」里只有那一份，取回后游戏里读得到，「撤销上次取回」换回原来的。Switch 直连备份后电脑还没收取就回到局域网：刷新后照样是「已备份」（电脑当场收取）。电脑上的 Ludonimbus 开着时 Switch 直连备份：5 分钟内游戏库顶上**应该**出现「Switch 有 1 个备份等待收取」，接着变成「正在收取…」，收完消失并提示「已收取 Switch 的 1 个备份」；点提示里的「现在收取」也一样。只有 Switch 有的游戏（第一次从 Switch 备份上来的）：填了 SteamGridDB API Key 时，几分钟内（或打开游戏库时）**应该**自动有封面；中文名搜不到时，如果它和模拟器或 PC 版关联着，按那个版本的名字找到。游戏库「平台」筛选里 Switch 前面是 Ludonimbus 的小图标，Epic 的游戏前面是 Epic 启动器的图标（这台电脑装了 Epic 启动器时）。关掉直连后，Switch 连电脑一次，再离开电脑时写着连不上电脑、提示打开直连。夸克、百度网盘、本地文件夹时开关是灰的，写着原因。
+   - **直连时取回其他版本**（自动测试：`nx_direct_others.rs`，Switch 端 `unit_test` 的 `direct_others`；NX 的直连取回其他版本）：电脑上在 Ryujinx（或 Eden）里玩过旷野之息、上传过；电脑开着 Ludonimbus 几分钟后，Switch 选「只用直连云盘」，旷野之息的「取回存档…」里「其他版本」一组**应该**有「Ryujinx」，取回后游戏里读得到；再连电脑时这次取回记在 Switch 的线上（来源写 Ryujinx）。星露谷：Steam 版玩过以后，「取回存档…」里有「Steam」，取回后 Switch 上读得到农场，Switch 自己的设置还在。电脑还没准备好的游戏，「取回存档…」**应该**说明直连时只有电脑准备好的存档、要通过电脑取，不再只写「云端还没有这个使用者的这个游戏的存档」。
 0b. **Switch 游戏的重编译版**（自动测试：`ludonimbus rules check` 对每个规则文件）：怪物猎人 XX 用 MHGU Recomp 玩过、Ryujinx（或 Switch）上也有存档时，游戏库里是同一张卡，版本条菜单里问一次「和 X 版共用进度」；共用后在一边玩完，另一边「同步」拿到的是同一份 `system` / `system_backup`，游戏里读得出。另外 5 个（任天堂明星大乱斗 特别版、宝可梦传说 Z-A、Metroid Prime 4、塞尔达传说 御天之剑 HD、Hyrule Warriors DE）有的话照样试；规则里的文件对应来自各项目的说明，读不出时用「报告这个问题」发过来。
 
 1. Ryujinx 和 Eden 的同一个游戏：同一张卡、各自一条线。在 Ryujinx 里玩完，Eden 版的游戏页有「Ryujinx 有更新的进度」，「取回」以后接得上；版本条菜单里有「和 Ryujinx 共用进度」，打开以后自动接上。

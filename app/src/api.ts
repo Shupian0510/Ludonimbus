@@ -335,6 +335,8 @@ export const api = {
   promptShown: () => invoke<void>("prompt_shown"),
   setFullscreen: (on: boolean) => invoke<void>("set_fullscreen", { on }),
   quitHandheld: () => invoke<void>("quit_handheld"),
+  /** Linux: read the controllers in the app itself (pads.rs), as `pad` events; whether it does. */
+  padsStart: () => invoke<boolean>("pads_start"),
   handheldZoom: (on: boolean) => invoke<void>("handheld_zoom", { on }),
   /** One-click report: the draft, sending it through the relay, GitHub's page (core report.rs). */
   reportDraft: (kind: ReportKind, key: string | null, note: string | null) => invoke<ReportDraft>("report_draft", { kind, key, note }),

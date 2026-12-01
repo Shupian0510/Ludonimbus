@@ -3409,18 +3409,26 @@ button.member:hover {
 .hh-sections .hh-glyph {
   width: 32px;
   height: 32px;
-  margin: 0 6px;
   color: var(--text-2);
 }
-.hh-sections span {
+/* The bar's controls are buttons for touch and the mouse too (Frame.tsx); the controller uses LB / RB, B, Start. */
+.hh-sections button {
   padding: 8px 20px;
+  border: 0;
   border-radius: 999px;
+  background: transparent;
   color: var(--text-2);
+  font-family: inherit;
   font-size: 17px;
   font-weight: 600;
   white-space: nowrap;
+  cursor: pointer;
 }
-.hh-sections span.on {
+.hh-sections button.hh-sections-step {
+  display: inline-flex;
+  padding: 0 6px;
+}
+.hh-sections button.on {
   background: var(--text);
   color: var(--bg);
 }
@@ -3440,6 +3448,27 @@ button.member:hover {
   border: 1px solid var(--line);
   backdrop-filter: blur(12px);
   max-width: 50vw;
+  color: inherit;
+  font-family: inherit;
+  cursor: pointer;
+}
+.hh-menubtn {
+  display: inline-flex;
+  padding: 4px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .hh-sections button:not(.on):hover,
+  .hh-backpill:hover,
+  .hh-menubtn:hover,
+  .hh-hint:hover {
+    background: var(--surface-hover);
+    color: var(--text);
+  }
 }
 .hh-backpill > span {
   overflow: hidden;
@@ -4001,6 +4030,14 @@ button.member:hover {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  margin: -4px -10px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
 }
 /* A button's glyph (handheld/glyphs.ts, Kenney's Input Prompts): one square box for every
    button and controller, so the words beside it line up; white parts take the text colour. */

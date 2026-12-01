@@ -2175,6 +2175,8 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       return delay(undefined);
     case "nx_inbox_news":
       return delay(mockScene === "library-switch-inbox" ? { device: "Switch", waiting: 2, taking: false, taken: 0, refused: 0, error: null } : null);
+    case "pads_start":
+      return delay(false);
     case "dismiss_newer":
       newerDismissed.add(String(args.id));
       return delay(undefined);

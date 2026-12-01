@@ -20,7 +20,10 @@ finish-args:
   - --share=network
   - --socket=wayland
   - --socket=fallback-x11
-  - --device=dri
+  # The GPU, and the controllers the big screen reads (/dev/input: the
+  # browser's gamepads and the app's own reader, pads.rs); --device=input
+  # alone needs a newer Flatpak than SteamOS has had.
+  - --device=all
   # Saves are all over the home folder (emulators, Wine and Proton prefixes,
   # Steam's userdata); Ludonimbus's own data is ~/.config/Ludonimbus.
   - --filesystem=home

@@ -191,7 +191,7 @@ Switch 的线和电脑上 Ryujinx、Eden 的同一个游戏（同一个 title id
 
 ## 协议 4：直连云盘
 
-做法见 [plan-switch-direct.md](archive/plan-switch-direct.md) 的做法 B（收件箱和发件箱），电脑这边在 [consoles.rs](../crates/core/src/consoles.rs)，测试在 [nx_direct.rs](../crates/core/tests/nx_direct.rs)。**电脑开着、在局域网里时 Switch 照旧走上面的接口**；连不上电脑时才直连。
+做法见 [plan-switch-direct.md](archive/plan-switch-direct.md) 的做法 B（收件箱和发件箱），电脑这边在 [consoles.rs](../crates/core/src/consoles.rs)，测试在 [nx_direct.rs](../crates/core/tests/nx_direct.rs) 和 [nx_direct_others.rs](../crates/core/tests/nx_direct_others.rs)。**电脑开着、在局域网里时 Switch 照旧走上面的接口**；连不上电脑时才直连。
 
 ### `GET /nx/v1/cloud`
 
@@ -217,16 +217,18 @@ Switch 的线和电脑上 Ryujinx、Eden 的同一个游戏（同一个 title id
 ```
 consoles/nx-<Switch id>/inbox/<ULID>.zip    Switch 写：它的备份
 consoles/nx-<Switch id>/seen.json           电脑写：收件箱里每个文件收进存档库了没有
-consoles/nx-<Switch id>/outbox.json         电脑写：这台 Switch 每个游戏、每个使用者最新的版本
+consoles/nx-<Switch id>/outbox.json         电脑写：这台 Switch 每个游戏、每个使用者最新的版本，和游戏其他版本各自最新的
 consoles/outbox/<版本 id>.zip                电脑写：这些版本，Switch 直接写入用的 zip
+consoles/outbox/<版本 id>-on-<基础>.zip       电脑写：按规则转换的其他平台版本，叠在使用者最新的版本（基础）上
 ```
 
 - **备份（A）**：zip 和局域网上传（`POST /nx/v1/games/{title}/snapshots`）的请求体一样，那次上传的参数放在 **zip 的注释**里：`{"title":"0100770008DD8000","query":"fork=1&user=<uid>&parent=<id>&name=<游戏名>"}`。WebDAV 先传到临时名字再 `MOVE` 成 `<ULID>.zip`，S3 和 Google Drive 一次写好，电脑不会读到半个文件。电脑下次运行时（开着时每 5 分钟、或在设置里点「现在收取」）**按那次上传原样收进**使用者的线（经电脑的待上传队列），结果记进 `seen.json`：`{"files":{"<文件名>":{"at","ok":true,"id":"<版本 id>"}}}` 或 `{"ok":false,"error":"…"}`（`5xx` 的不记，下次再试）。收进 3 天后电脑删掉收件箱里的文件，`seen.json` 里的记录留 30 天。
 - **还不知道版本 id 的备份**：电脑收进之前 Switch 不知道一份备份会成为哪个版本，先记成 `inbox:<ULID>`，下一份备份的 `parent`（或取回后的 `from`）也可能写成这样。电脑按 ULID 从旧到新收，收的时候把 `parent`、`from` 里的 `inbox:<ULID>` 换成那份备份成了的版本；那份被拒了（或早已删掉），就去掉这个参数（`from` 连同 `fromLine`、`how`）；那份还在等（比如上次 `5xx`），这份也等。Switch 读 `seen.json` 时把自己记的 `inbox:<ULID>` 换成真正的版本 id；被拒的改回上次同步的版本、算作「这台 Switch 有改动」，并显示电脑给的原因。
 - **回到局域网**：Switch 还有没对上的 `inbox:<ULID>` 时先调 `POST /nx/v1/inbox`，电脑当场收这台 Switch 的收件箱，回答和 `seen.json` 一样：`{"files":{…}}`。直连关掉以后也能用，免得收件箱里的备份没人收。
 - **状态**：读一次 `outbox.json`：`{"updated","entries":[{"title","user","id","createdAt","device","deviceId","size","zip"}]}`。比 Switch 记着的上次同步的版本新、又不是这台 Switch 做的（Switch 做的版本 `deviceId` 是 `nx-<它的 id>`）：「有更新的进度：<设备>」。收件箱里还没收的自己的备份照常算「已备份」。
-- **取回（X）**：先照 A 把现在的存档放进收件箱（`backup=1`），再下载 `zip` 写入。直连时只能取每个使用者的线最新的一份；版本历史、电脑上模拟器和 PC 版的存档要连上电脑取。
-- 电脑在有直连的 Switch 时才做这些：Switch 经局域网或收件箱备份过以后、或者每 6 小时，重写每台 Switch 的 `outbox.json`；没有哪个发件箱再用、放了一天的 zip 删掉。经收件箱备份的游戏也加进这台 Switch 的游戏列表（它的发件箱按这个列表导出），不用等它下次经局域网报告。
+- **其他版本**：`outbox.json` 的 `others` 是每个使用者能取的游戏其他版本（局域网 `sources` 里 `platform` 那一组：卡上不是 Switch 使用者的线，模拟器的原样、有跨平台规则的转换好）各自最新的一份，字段同上，多 `line`（卡上那条线）、`label`（`Ryujinx`、`Steam`……）、`convert`。按规则转换的叠在这个使用者最新的版本上导出（Switch 自己的设置、设备存档取自那里，和局域网取回时的 `base` 一样），一个使用者一份；原样的按版本共用一份。旧的 Switch 应用不读 `others`。
+- **取回（X）**：先照 A 把现在的存档放进收件箱（`backup=1`），再下载 `zip` 写入；其他版本照局域网取回一样，传上去时带 `from`、`fromLine`、`how=copy|convert`。直连时每个来源只能取最新的一份；版本历史要连上电脑取。发件箱里没有的其他版本，Switch 说明要通过电脑取。
+- 电脑在有直连的 Switch 时才做这些：Switch 经局域网或收件箱备份过以后、这台电脑上传过任何版本以后、或者每 6 小时，重读游戏记录、重写每台 Switch 的 `outbox.json`；没有哪个发件箱再用、放了一天的 zip 删掉。经收件箱备份的游戏也加进这台 Switch 的游戏列表（它的发件箱按这个列表导出），不用等它下次经局域网报告。
 - 同一时间只有一个进程收收件箱（应用的定时运行和后台服务里回答 `POST /nx/v1/inbox` 的那个），不会把同一份备份收两次。
 
 ## 没做的
