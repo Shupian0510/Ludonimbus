@@ -1663,6 +1663,12 @@ export const game = {
     restoreButton: "恢复时长",
     restored: (had: string) => `Steam 里的游戏时间已恢复为 ${had}`,
   },
+  /** Steam shows a game's achievements through the plugin, from Ludonimbus's record: read them again. */
+  steamAchievements: {
+    button: "恢复成就",
+    title: "Steam 里这个游戏的成就是 Ludonimbus 插件按 Ludonimbus 的记录显示的。显示得不对时，重新读一次成就来源，Steam 的游戏页就按读到的显示（开着的话 20 秒内）。",
+    restored: (unlocked: number, total: number) => `成就已重新读取：${unlocked} / ${total}，Steam 里按这份显示`,
+  },
   /** Steam 卡片：加入的是哪个版本、Steam 里叫什么、改名。 */
   steamIsVersion: "Steam 里是",
   steamNamedLabel: "名字",

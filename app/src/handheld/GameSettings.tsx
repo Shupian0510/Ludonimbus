@@ -3,10 +3,11 @@
 // picked with the big screen's file browser), Steam for this version, and
 // taking it out of the library. Its save folders are set in the desktop view.
 import { useEffect, useState } from "react";
-import { api, errorText, type Overview } from "../api";
+import { achievementsApi } from "../achievementsApi";
+import { api, errorText, type Overview, type SteamPlaytimeGap } from "../api";
 import { steamable } from "../components/gameTags";
 import { Badge, Icon, useUi } from "../components/ui";
-import { healthText } from "../format";
+import { duration, healthText } from "../format";
 import { msg, useT } from "../i18n";
 import { Browse } from "./Browse";
 import { Backdrop } from "./Frame";
@@ -38,6 +39,27 @@ export function GameSettings({
   const actions = useGameActions({ overview, gameKey, ask, onChanged, onRemoved });
   const game = actions.game;
   const [browsing, setBrowsing] = useState(false);
+  // In Steam: playtime Steam lost (offered to put back), and whether the
+  // achievements the plugin shows can be read again (a source linked).
+  const [steamGap, setSteamGap] = useState<SteamPlaytimeGap | null>(null);
+  const [achLinked, setAchLinked] = useState(false);
+  const [restored, setRestored] = useState(0);
+  const inSteam = game?.steam ? `${game.key}:${game.steam.appid}` : null;
+  useEffect(() => {
+    setSteamGap(null);
+    setAchLinked(false);
+    if (!inSteam || !game) return;
+    let live = true;
+    api.steamPlaytimeGap(game.key).then(
+      (gap) => live && setSteamGap(gap),
+      () => undefined,
+    );
+    achievementsApi.view(game.key).then(
+      (v) => live && setAchLinked(!!v.source),
+      () => undefined,
+    );
+    return () => void (live = false);
+  }, [inSteam, game?.running, restored]);
   useEffect(() => {
     const id = requestAnimationFrame(focusFirst);
     return () => cancelAnimationFrame(id);
@@ -80,6 +102,24 @@ export function GameSettings({
       if ((await withSteamClosedAsk(ask, (close) => api.steamRepair(game.key, close).then(() => true))) === null) return;
       ui.toast(msg().game.repaired, "ok");
       await onChanged();
+    } catch (e) {
+      ui.toast(errorText(e), "bad");
+    }
+  };
+  const restorePlaytime = async () => {
+    if (!steamGap) return;
+    try {
+      if ((await withSteamClosedAsk(ask, (close) => api.steamPlaytimeRestore(game.key, close).then(() => true))) === null) return;
+      ui.toast(msg().game.steamPlaytime.restored(duration(steamGap.expectedMinutes * 60)), "ok");
+      setRestored((n) => n + 1);
+    } catch (e) {
+      ui.toast(errorText(e), "bad");
+    }
+  };
+  const restoreAchievements = async () => {
+    try {
+      const v = await achievementsApi.refresh(game.key);
+      ui.toast(msg().game.steamAchievements.restored(v.unlocked, v.total), "ok");
     } catch (e) {
       ui.toast(errorText(e), "bad");
     }
@@ -127,6 +167,19 @@ export function GameSettings({
               {health.fixable && (
                 <button data-nav className="hh-list-row" onClick={() => void repair()}>
                   <Icon name="check" size={22} /> {g.repair}
+                </button>
+              )}
+              {steamGap && (
+                <>
+                  <p className="hh-warn">{g.steamPlaytime.short(duration((steamGap.expectedMinutes - steamGap.steamMinutes) * 60))}</p>
+                  <button data-nav className="hh-list-row" disabled={game.running} onClick={() => void restorePlaytime()}>
+                    <Icon name="clock" size={22} /> {g.steamPlaytime.restoreButton}
+                  </button>
+                </>
+              )}
+              {achLinked && (
+                <button data-nav className="hh-list-row" onClick={() => void restoreAchievements()}>
+                  <Icon name="trophy" size={22} /> {g.steamAchievements.button}
                 </button>
               )}
               {game.steam.created && (
