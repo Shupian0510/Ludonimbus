@@ -8,7 +8,7 @@
 use crate::adapters::Adapter;
 use crate::config::{AppConfig, GameEntry};
 use crate::{adapters, emugames, emulators, gamefolder, games, ludusavi, paths, recomplauncher, savefind, snapshot, steam, stores, util, xbox};
-use anyhow::Result;
+use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -122,6 +122,33 @@ pub fn is_own_program(path: &Path) -> bool {
     }
     let bin = crate::paths::data_dir().join("bin");
     p.parent().is_some_and(|d| util::same_path(&d.to_string_lossy(), &bin.to_string_lossy()))
+}
+
+/// A shortcut to a store's own client, not to a game in it (one that starts
+/// a game says which in its launch options): Windows' clients, and the ones
+/// DroidDeck (Android) brings as programs of its own.
+fn is_store_client(exe: &str, args: &str) -> bool {
+    const CLIENTS: [&str; 17] = [
+        "steam.exe",
+        "epicgameslauncher.exe",
+        "galaxyclient.exe",
+        "battle.net.exe",
+        "battle.net launcher.exe",
+        "eadesktop.exe",
+        "ealauncher.exe",
+        "origin.exe",
+        "upc.exe",
+        "uplay.exe",
+        "ubisoftconnect.exe",
+        "rockstar games launcher.exe",
+        "amazon games.exe",
+        "heroic",
+        "lutris",
+        "playnite.desktopapp.exe",
+        "playnite.fullscreenapp.exe",
+    ];
+    let name = util::file_name_lower(Path::new(exe));
+    args.trim().is_empty() && (CLIENTS.contains(&name.as_str()) || exe.starts_with("/usr/local/bin/droiddeck-"))
 }
 
 fn found(source: &str, id: String, name: String) -> Found {
@@ -469,6 +496,9 @@ fn steam_shortcuts(cfg: &AppConfig) -> Vec<Found> {
             if c.wrapped_key.is_none() && is_own_program(Path::new(&c.exe)) {
                 continue;
             }
+            if c.added_key.is_none() && is_store_client(&c.exe, &c.launch_options) {
+                continue;
+            }
             // One emulator starts many games: the launch options tell them apart.
             if !seen.insert(format!("{}\0{}", util::norm_path(&c.exe), c.launch_options.trim())) {
                 continue;
@@ -497,6 +527,48 @@ fn steam_shortcuts(cfg: &AppConfig) -> Vec<Found> {
         }
     }
     out
+}
+
+/// The account to look in: the given one, else the one in use.
+fn steam_account(cfg: &AppConfig, account: Option<&str>) -> Option<String> {
+    account.map(str::to_string).or_else(|| steam::default_account(cfg, &steam::root(cfg)?))
+}
+
+/// The shortcut `appid` of `account` that isn't in the library: not a
+/// store's client, nor Ludonimbus itself.
+fn steam_shortcut(cfg: &AppConfig, account: Option<&str>, appid: u32) -> Option<Found> {
+    let account = steam_account(cfg, account)?;
+    steam_shortcuts(cfg).into_iter().find(|f| f.steam_appid == Some(appid) && f.steam_account.as_deref() == Some(account.as_str()) && f.added_key.is_none())
+}
+
+/// What the game Steam knows as `appid` is called (one it installed, or a
+/// shortcut of `account`), when [`add_steam_game`] can be asked to add it:
+/// not one of Steam's tools, a store's client or Ludonimbus itself.
+pub fn steam_game_name(cfg: &AppConfig, account: Option<&str>, appid: u32) -> Option<String> {
+    crate::steamcloud::installed_game(cfg, appid).map(|a| a.name).or_else(|| steam_shortcut(cfg, account, appid).map(|f| f.name))
+}
+
+/// Add the game Steam knows as `appid`, with the saves known for it: one
+/// Steam installed as Steam's own adding does ([`crate::steamcloud::add`]), a
+/// shortcut keeping its shortcut. Fails when its saves aren't known.
+pub fn add_steam_game(cfg: &AppConfig, account: Option<&str>, appid: u32) -> Result<GameEntry> {
+    if crate::steamcloud::installed_game(cfg, appid).is_some() {
+        let account = steam_account(cfg, account).ok_or_else(|| anyhow!(crate::tr!("没有找到 Steam 账号", "No Steam account found")))?;
+        return crate::steamcloud::add(cfg, &account, appid, games::FoundChoice::default(), false);
+    }
+    let f = steam_shortcut(cfg, account, appid).ok_or_else(|| anyhow!(crate::tr!("Steam 里没有这个游戏", "This game isn't in Steam")))?;
+    let mut list = vec![f];
+    attach_ludusavi_titles(&mut list);
+    shortcut_titles(&mut list);
+    let mut f = list.remove(0);
+    // The store DroidDeck installed it from.
+    if let Some(p) =
+        stores::installed_games().into_iter().find(|p| p.exe.is_some() && p.exe.as_deref().map(util::norm_path) == f.exe.as_deref().map(util::norm_path))
+    {
+        f.platform = p.platform;
+        f.platform_id = p.platform_id;
+    }
+    games::add_found(&f, games::FoundChoice::default())
 }
 
 fn epic_manifest_dir() -> PathBuf {

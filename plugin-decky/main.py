@@ -30,6 +30,8 @@ START_WAIT_SECS = 15
 RETRY_SECS = 30
 # `GET /v1/changes` waits up to 25 s for something to change (API 6).
 CHANGES_TIMEOUT = 40
+# Adding a game may read Ludusavi's database for the first time (API 11).
+ADD_TIMEOUT = 120
 TIMEOUT = 20
 
 
@@ -80,7 +82,8 @@ def _call(method: str, path: str):
         data=b"" if method == "POST" else None,
         headers={"Authorization": f"Bearer {info['token']}"},
     )
-    timeout = CHANGES_TIMEOUT if path.startswith("/v1/changes") else TIMEOUT
+    adding = path.split("?")[0].endswith("/add")
+    timeout = CHANGES_TIMEOUT if path.startswith("/v1/changes") else ADD_TIMEOUT if adding else TIMEOUT
     try:
         with _OPENER.open(req, timeout=timeout) as resp:
             return {"ok": True, "status": resp.status, "body": json.loads(resp.read() or b"null")}

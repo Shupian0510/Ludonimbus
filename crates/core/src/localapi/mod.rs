@@ -47,6 +47,7 @@
 //! POST /v1/sync/pause | /v1/sync/resume                   pause syncing, or go on (API 6, see [`crate::pause`])
 //! GET  /v1/changes?after={seq}&wait={secs}                wait until something a panel shows changed (API 6, see [`changes`])
 //! GET  /v1/games/{key}/art/{kind}                         the game's cover, wide capsule, hero, logo or icon as a data URL (API 6)
+//! POST /v1/steam/apps/{appid}/add[?account={id}]          add a game of Steam's (installed by it, or a shortcut) to the library (API 11)
 //! ```
 //!
 //! The answers are described in docs/steam-plugin.md.
@@ -97,7 +98,10 @@ use std::time::{Duration, Instant};
 /// that say they can; the answer's `appid` is the one Steam gave it).
 /// API 10: a shortcut renamed while Steam runs (request `shortcutName`, its
 /// `name`, for plugins that say they can): a game renamed in Ludonimbus.
-pub const API_VERSION: u32 = 10;
+/// API 11: a game of Steam's that isn't in the library can be added from
+/// inside Steam (`POST /v1/steam/apps/{appid}/add`); the status of such a
+/// game says whether it can (`addable`).
+pub const API_VERSION: u32 = 11;
 
 fn log(msg: impl AsRef<str>) {
     logger::log("agent", msg);
@@ -151,6 +155,9 @@ pub trait Host: Send + Sync + 'static {
     /// A sync, restore or apply the API started has ended (the game is still
     /// marked busy while this runs).
     fn finished(&self, _g: &GameEntry, _result: &Result<Outcome>) {}
+
+    /// A game was added to the library.
+    fn library_changed(&self) {}
 
     /// Show the game in the app's window; `false` without a window (the
     /// endpoint is then not found).

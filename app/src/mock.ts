@@ -2788,7 +2788,19 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     case "pick_game_file":
       return delay(args.programs ? "D:\\Games\\Switch\\MHGU [0100770008dd8000].nsp" : "D:\\Games\\Switch\\Stardew Valley.nsp");
     case "steam_cloud_add":
-      return delay(mockSteamAdd(args.appids as number[]), 600);
+      // MiSide: where it keeps its saves isn't known.
+      return delay(
+        (args.appids as number[]).flatMap((id) =>
+          id === 2527500 && !mockScene
+            ? [{ appid: id, key: null, error: L("还不知道「MiSide」的存档在哪里，请先指定存档位置", "It's not known yet where \"MiSide\" keeps its saves. Choose the save location first") }]
+            : mockSteamAdd([id]),
+        ),
+        600,
+      );
+    case "steam_cloud_found": {
+      const a = steamCloudApps.find((x) => x.appid === args.appid);
+      return delay(a ? found(`steam:${a.appid}`, a.name, "steam", { storeGame: true, storeAppid: a.appid, install: `D:\\SteamLibrary\\steamapps\\common\\${a.name}` }) : null, 200);
+    }
     case "steam_cloud_backup_all":
       return delay(mockSteamAdd(steamCloudApps.filter((a) => !a.key).map((a) => a.appid)), 900);
     case "steam_cloud_status":

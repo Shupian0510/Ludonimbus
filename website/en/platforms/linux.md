@@ -45,7 +45,7 @@ Questions that need your choice at launch (a [conflict](../sync/conflicts.md), f
 
 ### The Decky plugin {#decky}
 
-With [Decky Loader](https://decky.xyz/) installed, you can add a Ludonimbus panel to the Quick Access Menu: the current game's cloud save status, "Sync now", resolving a conflict, the list of saves and "Make current".
+With [Decky Loader](https://decky.xyz/) installed, you can add a Ludonimbus panel to the Quick Access Menu: the current game's cloud save status, "Sync now", resolving a conflict, the list of saves and "Make current". If the game isn't in the library yet, "Add to Ludonimbus" adds it.
 
 In the first-run guide's "Set up this device", or under Settings → Big screen & Switch (big screen mode: Settings › Steam), click Install on the "Decky plugin" row: Decky Loader installs the plugin itself, with no terminal and no password. Installed in Game Mode, the panel shows right away; installed in Desktop Mode, it shows once you switch to Game Mode.
 

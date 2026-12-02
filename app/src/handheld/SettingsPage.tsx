@@ -311,6 +311,19 @@ export function SettingsPage({
           disabled: !!info?.inSteam && !info.inSteam.stale,
           onPress: () => void addToSteam(),
         },
+        ...(settings && overview.steamFound
+          ? [
+              {
+                key: "steamauto",
+                label: t.steamUse.autoNew,
+                icon: "archive" as const,
+                toggle: true,
+                on: settings.steamAutoBackup,
+                help: t.steamUse.autoNewHint,
+                onPress: () => void save({ steamAutoBackup: !settings.steamAutoBackup }),
+              },
+            ]
+          : []),
         ...(info?.decky
           ? [
               {

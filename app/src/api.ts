@@ -407,6 +407,8 @@ export const api = {
   steamCloudApps: () => invoke<SteamCloudApp[]>("steam_cloud_apps"),
   /** Add games Steam installed, backup only. */
   steamCloudAdd: (appids: number[]) => invoke<SteamCloudDone[]>("steam_cloud_add", { appids }),
+  /** A game Steam installed as the scan's results are: to look for its saves. */
+  steamCloudFound: (appid: number) => invoke<Found | null>("steam_cloud_found", { appid }),
   steamCloudStatus: (key: string) => invoke<SteamCloudStatus>("steam_cloud_status", { key }),
   /**
    * Let Ludonimbus keep the game's saves. Without `viaPlugin` Steam Cloud must be off for it already;

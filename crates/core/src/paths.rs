@@ -154,8 +154,10 @@ pub fn extra_drives() -> Vec<PathBuf> {
 /// [`extra_drives`] under `bases`. A base named `media` holds drives
 /// directly (`mmcblk0p1`) or a user's folder of drives (`deck/<label>`): the
 /// user's folder is looked into, and every other folder there is a drive.
-/// The other bases hold drives directly. A drive reached twice (`/mnt` is
-/// `/var/mnt` on some systems) counts once; at most [`MAX_DRIVES`].
+/// The other bases hold drives directly; DroidDeck (Android) keeps its extra
+/// Steam libraries and store folders one level deeper, and mounts its card
+/// under an old name too. A drive reached twice (`/mnt` is `/var/mnt` on
+/// some systems) counts once; at most [`MAX_DRIVES`].
 pub fn drives_under(bases: &[PathBuf], user: Option<&str>) -> Vec<PathBuf> {
     fn subdirs(dir: &std::path::Path) -> Vec<PathBuf> {
         let mut v: Vec<PathBuf> = std::fs::read_dir(dir).map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect()).unwrap_or_default();
@@ -172,9 +174,15 @@ pub fn drives_under(bases: &[PathBuf], user: Option<&str>) -> Vec<PathBuf> {
     };
     for base in bases {
         let media = base.file_name().is_some_and(|n| n == "media");
-        for d in subdirs(base) {
-            let users_folder = media && user.is_some_and(|u| d.file_name().is_some_and(|n| n == u));
-            if users_folder {
+        let here = subdirs(base);
+        let named = |d: &std::path::Path, name: &str| d.file_name().is_some_and(|n| n == name);
+        for d in &here {
+            let d = d.clone();
+            if named(&d, "bannerlator-sd") && here.iter().any(|o| named(o, "droiddeck-sd")) {
+                continue;
+            }
+            let users_folder = media && user.is_some_and(|u| named(&d, u));
+            if users_folder || named(&d, "droiddeck-lib") || named(&d, "droiddeck-stores") {
                 for drive in subdirs(&d) {
                     add(drive, &mut out);
                 }
@@ -433,7 +441,13 @@ mod tests {
         assert_eq!(drives_under(&bases, Some("deck")), vec![made[1].clone(), made[2].clone(), made[0].clone(), made[3].clone(), made[4].clone()]);
         assert_eq!(drives_under(&bases, Some("someone")), vec![media.join("deck"), made[0].clone(), made[3].clone(), made[4].clone()]);
         // A drive reached twice counts once (`/mnt` is `/var/mnt` on some systems).
-        assert_eq!(drives_under(&[mnt.clone(), mnt], None), vec![made[4].clone()]);
+        assert_eq!(drives_under(&[mnt.clone(), mnt.clone()], None), vec![made[4].clone()]);
+        // DroidDeck's mounts: its card once, its libraries and store folders each.
+        for d in ["droiddeck-sd", "bannerlator-sd", "droiddeck-lib/1", "droiddeck-lib/2", "droiddeck-stores/ABCD-1234"] {
+            std::fs::create_dir_all(mnt.join(d)).unwrap();
+        }
+        let expected = ["data", "droiddeck-lib/1", "droiddeck-lib/2", "droiddeck-sd", "droiddeck-stores/ABCD-1234"].map(|d| mnt.join(d));
+        assert_eq!(drives_under(&[mnt], None), expected);
         if !cfg!(target_os = "linux") {
             assert!(extra_drives().is_empty());
         }

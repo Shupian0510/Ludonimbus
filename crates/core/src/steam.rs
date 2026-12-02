@@ -42,8 +42,25 @@ pub fn detect_root() -> Option<PathBuf> {
     }
     #[cfg(not(windows))]
     {
-        unix_roots().into_iter().find(|p| is_root(p))
+        let (first, x64) = (unix_roots().into_iter().find(|p| is_root(p)), droiddeck_x64_root().filter(|p| is_root(p)));
+        match (first, x64) {
+            (Some(a), Some(b)) => Some(if used_at(&b) > used_at(&a) { b } else { a }),
+            (a, b) => a.or(b),
+        }
     }
+}
+
+/// DroidDeck (Android) keeps the x86-64 Steam client, when that is the one
+/// chosen instead of the ARM64 one, in a folder of its own.
+#[cfg(not(windows))]
+fn droiddeck_x64_root() -> Option<PathBuf> {
+    Some(dirs::home_dir()?.join(".droiddeck-x64").join(".local").join("share").join("Steam"))
+}
+
+/// When the client in `root` was last used: Steam writes its settings while it runs.
+#[cfg(not(windows))]
+fn used_at(root: &Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(root.join("config").join("config.vdf")).ok()?.modified().ok()
 }
 
 /// Where Steam keeps its files on Linux: the native install (and the
@@ -313,9 +330,25 @@ pub struct InstalledApp {
     pub install_dir: PathBuf,
 }
 
-/// Store games installed in any Steam library (`appmanifest_<id>.acf`).
+impl InstalledApp {
+    /// One of Steam's own tools, not a game: Proton, the Linux runtimes, FEX
+    /// (Steam on ARM), the redistributables, SteamVR. Compatibility tools
+    /// say so themselves (`toolmanifest.vdf`).
+    pub fn is_tool(&self) -> bool {
+        const TOOLS: [u32; 5] = [228980, 250820, 1070560, 1391110, 3127680];
+        let proton = self.name.strip_prefix("Proton ").is_some_and(|rest| {
+            rest.starts_with(|c: char| c.is_ascii_digit())
+                || ["Experimental", "Hotfix", "Next", "BattlEye", "EasyAntiCheat"].iter().any(|w| rest.starts_with(w))
+        });
+        TOOLS.contains(&self.appid) || proton || self.name.starts_with("Steam Linux Runtime") || self.install_dir.join("toolmanifest.vdf").is_file()
+    }
+}
+
+/// Store games installed in any Steam library (`appmanifest_<id>.acf`),
+/// each once: a library can be reached twice (DroidDeck mounts the same
+/// card under two names).
 pub fn installed_apps(root: &Path) -> Vec<InstalledApp> {
-    let mut out = Vec::new();
+    let mut out: Vec<InstalledApp> = Vec::new();
     for lib in library_folders(root) {
         let apps = lib.join("steamapps");
         let Ok(rd) = std::fs::read_dir(&apps) else { continue };
@@ -330,7 +363,13 @@ pub fn installed_apps(root: &Path) -> Vec<InstalledApp> {
             let Some(state) = doc.get("AppState") else { continue };
             let field = |k: &str| state.get(k).and_then(vdf::Text::as_str).unwrap_or("").to_string();
             let Ok(appid) = field("appid").parse::<u32>() else { continue };
-            out.push(InstalledApp { appid, name: field("name"), install_dir: apps.join("common").join(field("installdir")) });
+            let app = InstalledApp { appid, name: field("name"), install_dir: apps.join("common").join(field("installdir")) };
+            match out.iter_mut().find(|a| a.appid == appid) {
+                // Left over in one library, installed in the other.
+                Some(a) if !a.install_dir.is_dir() && app.install_dir.is_dir() => *a = app,
+                Some(_) => {}
+                None => out.push(app),
+            }
         }
     }
     out

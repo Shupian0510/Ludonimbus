@@ -8,6 +8,7 @@
 //     installed (backup only) to Ludonimbus (hands.ts);
 //   - every game of the library with its status: sync now or take back per
 //     game, the conflict choice for any game, and sync everything;
+//   - a game that isn't in the library: adding it (API 11);
 //   - pausing syncing on this device, and going on;
 //   - when Ludonimbus doesn't answer: starting its background service.
 // What it shows is read again when the app says something changed (a
@@ -73,6 +74,8 @@ interface Shown {
 
 interface Status extends Shown {
   managed: boolean;
+  /** API 11, for a game that isn't in the library: it can be added from here. */
+  addable?: boolean;
   key: string;
   name: string;
   phase: Phase;
@@ -142,7 +145,13 @@ const TEXT = {
       noAnswer: (detail: string) => `后台服务启动了，但没有回应（${detail}）。`,
     },
     noGame: "先启动一个游戏，这里会显示它的云存档。",
-    notManaged: "这个游戏不在 Ludonimbus 里（在桌面模式里添加）。",
+    notManaged: "这个游戏不在 Ludonimbus 里。",
+    notManagedOld: "这个游戏不在 Ludonimbus 里（在桌面模式里添加）。",
+    add: "加入 Ludonimbus",
+    adding: "正在加入…",
+    added: (name: string) => `已加入「${name}」，退出游戏后自动备份`,
+    addedSync: (name: string) => `已加入「${name}」，退出游戏后自动上传`,
+    addElsewhere: "可以在 Ludonimbus 的「添加游戏」里指定存档位置。",
     steamKeeps: "这个游戏的存档由 Steam 云管。",
     backlogUploading: (size: string) => `正在后台上传${size ? `（${size}）` : ""}`,
     backlogWaiting: "没连上，稍后再传",
@@ -223,7 +232,13 @@ const TEXT = {
       noAnswer: (detail: string) => `The background service started but doesn't answer (${detail}).`,
     },
     noGame: "Start a game and its cloud saves show here.",
-    notManaged: "This game isn't in Ludonimbus (add it in desktop mode).",
+    notManaged: "This game isn't in Ludonimbus.",
+    notManagedOld: "This game isn't in Ludonimbus (add it in desktop mode).",
+    add: "Add to Ludonimbus",
+    adding: "Adding…",
+    added: (name: string) => `Added ${name}; it's backed up after you quit it`,
+    addedSync: (name: string) => `Added ${name}; its saves are uploaded after you quit it`,
+    addElsewhere: "You can choose the save location in Ludonimbus, under Add games.",
     steamKeeps: "Steam Cloud keeps this game's saves.",
     backlogUploading: (size: string) => `Uploading in the background${size ? ` (${size})` : ""}`,
     backlogWaiting: "Couldn't reach the cloud; trying again later",
@@ -310,10 +325,17 @@ const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 const toast = (body: string) => toaster.toast({ title: "Ludonimbus", body });
 
-/** The game running now, else the one Steam started last. */
+/** The game running now, else the one whose page is open in Steam. */
 function currentAppId(): number | null {
   const app = (Router as any).MainRunningApp;
-  return app?.appid ? Number(app.appid) : null;
+  if (app?.appid) return Number(app.appid);
+  try {
+    const path: unknown = (Router as any).WindowStore?.GamepadUIMainWindowInstance?.m_history?.location?.pathname;
+    const id = typeof path === "string" ? Number(/[/]library[/]app[/]([0-9]+)/.exec(path)?.[1]) : NaN;
+    return id > 0 ? id : null;
+  } catch {
+    return null;
+  }
 }
 
 let lastAppId: number | null = null;
@@ -425,8 +447,9 @@ function useArt(key: string, kind: "cover" | "wide" | "icon", version: number | 
 // ---------------------------------------------------------------------------
 // What a game's status says
 
-function stateText(t: Text, s: { status: string | null; store?: string | null; backlog?: Backlog | null }): string {
-  const b = s.backlog;
+function stateText(t: Text, s: { status: string | null; store?: string | null; backlog?: Backlog | null; phase?: Phase }): string {
+  // What is due after playing is said once it was played.
+  const b = s.phase === "playing" ? null : s.backlog;
   // Played, and the cloud doesn't have it yet: said first.
   if (b) return b.state === "uploading" ? t.backlogUploading(mb(b.bytes)) : s.status === "offline" ? t.backlogWaiting : t.backlogQueued(mb(b.bytes));
   if (s.store === "steam") return t.steamCloud;
@@ -580,6 +603,21 @@ function Current({ appid, listed, paused, full }: { appid: number; listed: Liste
     void load();
   };
 
+  /** Into the library, with the saves Ludonimbus knows for it (API 11). */
+  const [adding, setAdding] = useState(false);
+  const [addError, setAddError] = useState<string | null>(null);
+  useEffect(() => setAddError(null), [appid]);
+  const add = async () => {
+    setAdding(true);
+    setAddError(null);
+    const r = await request("POST", `/v1/steam/apps/${appid}/add`);
+    setAdding(false);
+    if (r.ok) toast(r.body?.store === "backup" ? t.added(r.body.name) : t.addedSync(r.body?.name ?? ""));
+    else if (shown.current === appid) setAddError(r.body?.error ?? String(r.status));
+    wantDetails.current = true;
+    void load();
+  };
+
   /** Steam's own confirmation: this turns a protection off. */
   const askTakeOver = (key: string) =>
     showModal(
@@ -593,7 +631,26 @@ function Current({ appid, listed, paused, full }: { appid: number; listed: Liste
     );
 
   if (!status) return <PanelSection><PanelSectionRow>…</PanelSectionRow></PanelSection>;
-  if (!status.managed) return <PanelSection><PanelSectionRow>{t.notManaged}</PanelSectionRow></PanelSection>;
+  if (!status.managed) {
+    const old = status.addable === undefined;
+    return (
+      <PanelSection title={status.name ?? undefined}>
+        <PanelSectionRow>{old ? t.notManagedOld : t.notManaged}</PanelSectionRow>
+        {addError && (
+          <PanelSectionRow>
+            {addError} {t.addElsewhere}
+          </PanelSectionRow>
+        )}
+        {status.addable && (
+          <PanelSectionRow>
+            <ButtonItem layout="below" disabled={adding} onClick={() => void add()}>
+              {adding ? t.adding : t.add}
+            </ButtonItem>
+          </PanelSectionRow>
+        )}
+      </PanelSection>
+    );
+  }
   if (status.store === "steam") return <PanelSection title={status.name}><PanelSectionRow>{t.steamKeeps}</PanelSectionRow></PanelSection>;
 
   const busy = status.phase !== "idle";

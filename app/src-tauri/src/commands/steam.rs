@@ -193,6 +193,12 @@ pub async fn steam_cloud_add(appids: Vec<u32>) -> CmdResult<Vec<steamcloud::Done
     .await
 }
 
+/// A game Steam installed, as a result of the scan: to look for its saves.
+#[tauri::command]
+pub async fn steam_cloud_found(appid: u32) -> CmdResult<Option<ludonimbus_core::discover::Found>> {
+    blocking(move || Ok(steamcloud::found(&config::load()?, appid))).await
+}
+
 #[tauri::command]
 pub async fn steam_cloud_status(key: String) -> CmdResult<steamcloud::StoreStatus> {
     blocking(move || {

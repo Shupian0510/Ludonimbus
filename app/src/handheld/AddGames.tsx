@@ -1,14 +1,16 @@
 // Big screen: adding games with a controller (the desktop's 「添加游戏」):
 // the games found on this device that aren't in the library (the quick scan,
 // then Ludusavi's), ticked with A and added together with Y; the ones whose
-// saves aren't known yet, which A finds (FindSaves.tsx). A folder to scan
+// saves aren't known yet, which A finds (FindSaves.tsx); and the games Steam
+// installed, backed up from then on (synced when Steam Cloud doesn't keep
+// them), as on the desktop's platforms tab. X ticks everything. A folder to scan
 // (an SD card, a games folder, one game's) or a game's program, and an
 // emulator by its folder (a portable one too: every game it knows, with or
 // without saves yet), all picked with the big screen's own file browser.
 // Games just added go into Steam next, when the user wants: on Linux that is
 // where a Windows game runs and has its saves.
 import { useEffect, useMemo, useState } from "react";
-import { api, errorText, type Found } from "../api";
+import { api, errorText, type Found, type SteamCloudApp } from "../api";
 import type { Probe } from "../bindings";
 import { forgetScan, quickScan } from "../cloudImport";
 import { groupOf, mergeFound, savesKnown, scanLudusaviOnce, steamable } from "../components/addScan";
@@ -18,7 +20,7 @@ import { msg, useT } from "../i18n";
 import { Browse } from "./Browse";
 import { FindSaves } from "./FindSaves";
 import { addGamesToSteam } from "./gameActions";
-import { focusFirst, Hints, useButtons } from "./nav";
+import { type Button, focusFirst, Hints, useButtons } from "./nav";
 import { useAsk } from "./Sheet";
 
 const NONE: Set<string> = new Set();
@@ -26,7 +28,10 @@ const NONE: Set<string> = new Set();
 /** The programs the browser lists beside the folders (Windows games run with Proton). */
 const PROGRAMS = ["exe", "x86_64", "x86", "appimage"];
 
-/** A game worth offering: not added, installed, and not one Steam keeps itself. */
+/** What a Steam game's row is ticked by. */
+const steamId = (a: SteamCloudApp) => `steam:${a.appid}`;
+
+/** A game worth offering: not added, installed, and not one Steam installed (those are listed from Steam itself). */
 const offered = (f: Found) => {
   if (f.addedKey || f.notInstalled || f.storeGame || f.storeAppid != null) return false;
   const group = groupOf(f, NONE);
@@ -51,6 +56,10 @@ export function AddGames({
   const { ask, dialog } = useAsk();
   const [quick, setQuick] = useState<Found[] | null>(null);
   const [ludusavi, setLudusavi] = useState<Found[] | null>(null);
+  /** The games Steam installed. */
+  const [apps, setApps] = useState<SteamCloudApp[]>([]);
+  /** Of those, the ones whose saves nothing knows (adding them said so). */
+  const [appsUnknown, setAppsUnknown] = useState<Set<number>>(new Set());
   /** Found in folders the user scanned, or programs they picked. */
   const [folders, setFolders] = useState<Found[]>([]);
   /** Added while this page is open. */
@@ -70,6 +79,7 @@ export function AddGames({
       setQuick([]);
     });
     scanLudusaviOnce().then(setLudusavi, () => setLudusavi([]));
+    api.steamCloudApps().then(setApps, () => undefined);
   }, []);
   /** The user's own folders' games first; the same game found twice once (a Steam shortcut keeps its shortcut). */
   const found = useMemo(() => {
@@ -81,6 +91,12 @@ export function AddGames({
   }, [quick, folders, ludusavi, done]);
   const ready = (found ?? []).filter(savesKnown);
   const needs = (found ?? []).filter((f) => !savesKnown(f));
+  const steam = apps.filter((a) => !a.key && !done.has(steamId(a)));
+  const steamReady = steam.filter((a) => !appsUnknown.has(a.appid));
+  const steamNeeds = steam.filter((a) => appsUnknown.has(a.appid));
+  // A whole emulator's saves are picked on purpose, not with everything else.
+  const tickable = [...ready.filter((f) => !f.wholeEmulator).map((f) => f.id), ...steamReady.map(steamId)];
+  const allTicked = tickable.length > 0 && tickable.every((id) => picked.has(id));
   /** The first game the user pointed to: highlighted once it is found. */
   const first = [...ready, ...needs].find((f) => folders.some((x) => x.exe === f.exe))?.id;
   useEffect(() => {
@@ -99,6 +115,7 @@ export function AddGames({
     if (adding || picked.size === 0) return;
     setAdding(true);
     let added = 0;
+    let unknown = 0;
     if (probe) {
       try {
         const r = await api.emulatorAdd(probe.exe, [...picked]);
@@ -117,12 +134,42 @@ export function AddGames({
           ui.toast(`${f.name}: ${errorText(e)}`, "bad");
         }
       }
+      const r = await addSteam(steamReady.filter((a) => picked.has(steamId(a))));
+      added += r.added;
+      unknown = r.unknown;
       forgetScan();
       await offerSteam(pairs);
     }
     setAdding(false);
     if (added > 0) ui.toast(msg().handheld.added(added), "ok");
-    await onDone();
+    if (unknown === 0) return onDone();
+    // Their saves are still to be found: they wait on this page.
+    ui.toast(msg().handheld.steamUnknown(unknown), "warn");
+    setPicked(new Set());
+    await onChanged();
+  };
+
+  /** Games Steam installed, all at once; the ones whose saves nothing knows stay for A to find. */
+  const addSteam = async (list: SteamCloudApp[]): Promise<{ added: number; unknown: number }> => {
+    if (list.length === 0) return { added: 0, unknown: 0 };
+    try {
+      const results = await api.steamCloudAdd(list.map((a) => a.appid));
+      const failed = new Set(results.filter((r) => r.error).map((r) => r.appid));
+      setAppsUnknown((s) => new Set([...s, ...failed]));
+      setDone((s) => new Set([...s, ...list.filter((a) => !failed.has(a.appid)).map(steamId)]));
+      return { added: list.length - failed.size, unknown: failed.size };
+    } catch (e) {
+      ui.toast(errorText(e), "bad");
+      return { added: 0, unknown: 0 };
+    }
+  };
+  const findSteam = async (a: SteamCloudApp) => {
+    try {
+      const f = await api.steamCloudFound(a.appid);
+      if (f) setFinding(f);
+    } catch (e) {
+      ui.toast(errorText(e), "bad");
+    }
   };
 
   /** Games just added that can go into Steam: asked once. */
@@ -196,6 +243,7 @@ export function AddGames({
 
   useButtons({
     y: () => void add(),
+    x: probe || tickable.length === 0 ? undefined : () => setPicked(allTicked ? new Set() : new Set(tickable)),
     b: () => {
       if (probe) {
         setProbe(null);
@@ -222,6 +270,18 @@ export function AddGames({
     </button>
   );
 
+  const steamRow = (a: SteamCloudApp) => {
+    const id = steamId(a);
+    const unknown = appsUnknown.has(a.appid);
+    return (
+      <button key={id} data-nav className={`hh-list-row${picked.has(id) ? " on" : ""}`} onClick={() => (unknown ? void findSteam(a) : toggle(id))} aria-pressed={unknown ? undefined : picked.has(id)}>
+        {unknown ? <Icon name="search" size={20} /> : picked.has(id) ? "☑ " : "☐ "}
+        {a.name}
+        <span className="muted"> · Steam{unknown ? "" : ` · ${a.cloudUsed ? t.steamUse.backup : t.steamUse.sync}`}</span>
+      </button>
+    );
+  };
+
   if (finding) {
     return (
       <>
@@ -237,7 +297,7 @@ export function AddGames({
             setDone((s) => new Set(s).add(finding.id));
             setFinding(null);
             // The last one: to the library. Others are ticked or wait for their saves.
-            if (picked.size === 0 && needs.length <= 1) await onDone();
+            if (picked.size === 0 && needs.length + steamNeeds.length <= 1) await onDone();
             else await onChanged();
           }}
         />
@@ -295,12 +355,21 @@ export function AddGames({
               </div>
             ) : (
               <div className="hh-add-lists">
-                {found.length === 0 && ludusavi && <p className="hh-center muted">{h.addNothing}</p>}
+                {found.length + steam.length === 0 && ludusavi && <p className="hh-center muted">{h.addNothing}</p>}
                 {ready.length > 0 && <div className="hh-list">{ready.map((f) => row(f, false))}</div>}
-                {needs.length > 0 && (
+                {steamReady.length > 0 && (
                   <section>
-                    <h2>{t.addGame.groupNeeds(needs.length)}</h2>
-                    <div className="hh-list">{needs.map((f) => row(f, true))}</div>
+                    <h2>{h.steamInstalled(steamReady.length)}</h2>
+                    <div className="hh-list">{steamReady.map(steamRow)}</div>
+                  </section>
+                )}
+                {needs.length + steamNeeds.length > 0 && (
+                  <section>
+                    <h2>{t.addGame.groupNeeds(needs.length + steamNeeds.length)}</h2>
+                    <div className="hh-list">
+                      {steamNeeds.map(steamRow)}
+                      {needs.map((f) => row(f, true))}
+                    </div>
                   </section>
                 )}
                 {!ludusavi && (
@@ -317,6 +386,7 @@ export function AddGames({
         items={[
           ["a", h.tick],
           ["y", adding ? h.adding : h.addPicked(picked.size)],
+          ...(probe || tickable.length === 0 ? [] : [["x", allTicked ? h.tickNone : h.tickAll] as [Button, string]]),
           ["start", h.menu],
           ["b", h.back],
         ]}
