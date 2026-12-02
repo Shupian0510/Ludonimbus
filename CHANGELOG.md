@@ -4,21 +4,23 @@
 
 Each section is shown as-is on the GitHub Release page and in the in-app update prompt. Every section must contain both `### 中文` and `### English`; CI checks this every time. The top section is the next, unreleased version and fills up as changes land. See [docs/release-process.md](docs/release-process.md).
 
-## 1.1.0
+## 1.0.2
 
 ### 中文
 
-- 存档放在「保存的游戏」这类文件夹、文件夹名字又和游戏对不上的 Steam 游戏（比如《闪之轨迹 III》的 `保存的游戏\FALCOM\ed8_psv3`），现在也能备份了：Ludonimbus 按 Steam 自己记下的同步文件找到存档文件夹。Ludusavi 数据库没下载下来、不认识这个游戏，或者记的是另一个版本的位置，都能找到；找存档向导也会把这个文件夹排在第一个。只备份 Steam 同步的那几类文件，旁边的日志不算。之前加进来却一直找不到存档的，在游戏页的「设置」里点「不再管理」，再从 Steam 游戏里重新备份。
-- Steam Deck、DroidDeck 和其他 Linux 设备上也能自动识别存档位置了：以前 Linux 版找不到自带的 Ludusavi，只有内置规则认识的游戏能自动识别，从 Steam 启动时也同步不了靠 Ludusavi 找存档的游戏。Windows 游戏的存档现在到 Steam 给它建的 Proton 文件夹里找，写法和 Windows 上一样，和电脑互通。
-- 大屏幕的「扫描文件夹…」列出游戏程序（.exe），可以直接选一个程序；选一个游戏自己的文件夹也能加了。没认出存档的游戏不再被藏起来：按 A 用手柄找存档，很可能的位置已经勾上；加完可以马上加入 Steam。
-- 扫描文件夹认得更多游戏：程序在 `bin\x64` 这类子文件夹里的、隔了一两层文件夹的、文件夹名带版本号或者是中文的（按 Steam 应用 ID、程序自己的产品名认），Linux 自己的游戏程序也算。
+- Steam Deck、DroidDeck 和其他 Linux 设备上能自动认出存档位置了。以前的 Linux 版找不到自带的 Ludusavi，只认识有内置规则的游戏。
+- 大屏幕里添加游戏：「扫描文件夹…」能看到游戏程序（.exe），选程序或游戏自己的文件夹都能加；认不出存档的游戏也会列出来，按 A 用手柄找存档，很可能的位置已经勾上；加完可以马上加入 Steam。
+- 在 Linux 上，Windows 游戏的存档到 Steam 给它建的 Proton 文件夹里找，写法和 Windows 上一样，两边可以用同一份云存档。
+- 扫描文件夹能认出更多游戏，电脑上也一样：程序放在 bind 这类子文件夹里的、多套了一两层文件夹的、文件夹名带版本号或者是中文的。
+- 存档放在「保存的游戏」这类文件夹、文件夹名字又和游戏对不上的 Steam 游戏（比如《闪之轨迹 III》）现在也能备份了。以前加进来却一直找不到存档的，在游戏页的「设置」里点「不再管理」，再从 Steam 游戏里重新备份。
 
 ### English
 
-- Steam games that keep their saves in Saved Games or a similar folder whose name doesn't match the game (Trails of Cold Steel III: `Saved Games\FALCOM\ed8_psv3`) can now be backed up: Ludonimbus finds the save folder from the files Steam itself notes it syncs. This works when Ludusavi's database couldn't be downloaded, doesn't know the game, or names another edition's folder, and the save finder lists that folder first. Only the kinds of files Steam syncs are backed up, not the logs next to them. For a game added earlier whose saves were never found, choose "Stop managing" on its Settings tab, then back it up again from the Steam games.
-- Save locations are recognized automatically on the Steam Deck, DroidDeck and other Linux devices too: the Linux version couldn't find the Ludusavi it comes with, so only games with a built-in rule were recognized, and games whose saves Ludusavi finds couldn't sync when started from Steam. A Windows game's saves are now looked for in the Proton folder Steam makes for it, and written the same way as on Windows, so they work across both.
-- Big screen "Scan a folder…" lists game programs (.exe), one of which can be picked directly, and a game's own folder can be added. Games whose saves weren't recognized are no longer hidden: press A to find them with the controller, the likely place already ticked, and put the game into Steam right after adding it.
-- Scanning a folder recognizes more games: ones whose program is in a subfolder like `bin\x64`, a folder or two further down, or in a folder named with a version or in another language (told by the Steam app id and the program's own product name), and native Linux games.
+- Save locations are recognized automatically on the Steam Deck, DroidDeck and other Linux devices. The Linux version couldn't find the Ludusavi it comes with, so it only knew games with a built-in rule.
+- Adding games in big screen mode: "Scan a folder…" shows game programs (.exe), and you can choose a program or a game's own folder. Games whose saves aren't recognized are listed too: press A to find them with the controller, with the likely place already ticked, and put the game into Steam right after adding it.
+- On Linux, a Windows game's saves are looked for in the Proton folder Steam makes for it and kept the same way as on Windows, so both can use the same cloud saves.
+- Scanning a folder recognizes more games, on PC too: ones whose program is in a subfolder like bind, a folder or two further down, or in a folder named with a version or in another language.
+- Steam games that keep their saves in Saved Games or a similar folder whose name doesn't match the game (such as Trails of Cold Steel III) can now be backed up. For a game added earlier whose saves were never found, choose "Stop managing" on its Settings tab, then back it up again from the Steam games.
 
 ## 1.0.1
 
