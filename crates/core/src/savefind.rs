@@ -89,11 +89,12 @@ fn tokens(name: &str, exe: Option<&Path>, install: Option<&Path>) -> Vec<String>
 }
 
 /// Size, file count, newest change and a few names of a folder (bounded);
-/// with `files`, of the matching files directly in it.
+/// with `files`, of the matching files directly in it (anywhere below it
+/// for `**/…`).
 fn describe(dir: &Path, files: Option<&str>) -> (usize, u64, Option<DateTime<Utc>>, Vec<String>) {
     let glob = files.and_then(|f| globset::Glob::new(&f.to_lowercase()).ok()).map(|g| g.compile_matcher());
     let (mut count, mut bytes, mut newest, mut sample) = (0usize, 0u64, None::<std::time::SystemTime>, Vec::new());
-    let depth = if glob.is_some() { 1 } else { 5 };
+    let depth = if files.is_some_and(|f| !f.starts_with("**/")) { 1 } else { 5 };
     for e in walkdir::WalkDir::new(dir).max_depth(depth).into_iter().flatten().take(5000) {
         if !e.file_type().is_file() {
             continue;
@@ -213,6 +214,7 @@ pub fn suggest_in(look: &Look, name: &str, exe: Option<&Path>, install: Option<&
     }
     if let (Some(userdata), Some(appid)) = (&look.steam_userdata, hints::steam_appid(exe, install)) {
         found.extend(hints::steam_cloud(userdata, appid));
+        found.extend(hints::steam_auto_cloud(userdata, appid, &places[0], install.or_else(|| exe.and_then(Path::parent))));
     }
     let game_dirs: Vec<&Path> = install.into_iter().chain(exe.and_then(Path::parent)).collect();
     for d in game_dirs {

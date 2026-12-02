@@ -1,6 +1,6 @@
 //! Adding games: where the save finder suggests a game keeps its saves when
 //! Ludusavi's database doesn't know it (engine conventions, Steam's cloud
-//! folder, Wine prefixes; all on made-up folders), and the library never
+//! folders, Wine prefixes; all on made-up folders), and the library never
 //! taking Ludonimbus itself for a game.
 
 use ludonimbus_core::config::{self, AppConfig, GameEntry};
@@ -196,6 +196,34 @@ fn steam_cloud_folders_game_folders_and_similar_names() {
     assert!(!list.iter().any(|c| c.path.contains("ShaderCache")));
     // Never a whole root.
     assert!(!list.iter().any(|c| same(&c.path, &m.home.join("Documents").join("My Games"))));
+}
+
+/// A Steam game whose saves Steam Auto-Cloud syncs in Saved Games, in a
+/// folder named nothing like the game (Trails of Cold Steel III:
+/// `Saved Games\FALCOM\ed8_psv3`): the folder Steam notes comes first, for
+/// the types of files Steam syncs there.
+#[test]
+fn folders_steam_auto_cloud_syncs_come_first_whatever_their_names() {
+    let m = Machine::new();
+    let dir = m.games.join("The Legend of Heroes Trails of Cold Steel III");
+    let exe = dir.join("bin").join("x64").join("ed8_3_PC.exe");
+    mk(&exe);
+    fs::write(dir.join("steam_appid.txt"), "991270\n").unwrap();
+    let saves = m.home.join("Saved Games").join("FALCOM").join("ed8_psv3");
+    for f in ["save000.dat", "save000.bmp", "debug.log"] {
+        mk(&saves.join(f));
+    }
+    let steam = m.home.parent().unwrap().join("Steam").join("userdata");
+    let noted: String =
+        ["FALCOM/ed8_psv3/save000.dat", "FALCOM/ed8_psv3/save000.bmp"].iter().map(|p| format!("\t\"{p}\"\n\t{{\n\t\t\"root\"\t\t\"9\"\n\t}}\n")).collect();
+    let cache = steam.join("1001").join("991270").join("remotecache.vdf");
+    mk(&cache);
+    fs::write(&cache, format!("\"991270\"\n{{\n{noted}}}\n")).unwrap();
+    let look = Look { steam_userdata: Some(steam), ..m.look() };
+    let list = savefind::suggest_in(&look, "The Legend of Heroes: Trails of Cold Steel III", Some(&exe), Some(&dir));
+    assert!(same(&list[0].path, &saves) && list[0].likely, "{list:#?}");
+    assert!(list[0].pattern.ends_with("/Saved Games/FALCOM/ed8_psv3/**/*.{bmp,dat}"), "{list:#?}");
+    assert_eq!(list[0].files, 2, "the log isn't one Steam syncs");
 }
 
 #[test]

@@ -85,6 +85,49 @@ pub fn decoded_dir() -> PathBuf {
     ensure(data_dir().join("decoded"))
 }
 
+/// The user's Saved Games folder (Windows), wherever it was moved: games
+/// keep saves there, and Steam Cloud syncs it (see [`crate::autocloud`]).
+pub fn saved_games_dir() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        known_folder(&windows_sys::Win32::UI::Shell::FOLDERID_SavedGames)
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+/// A folder of the user's that Windows knows by its id (`FOLDERID_…`),
+/// where it is now (the user may have moved it, to OneDrive or another
+/// drive).
+#[cfg(windows)]
+pub(crate) fn known_folder(id: &windows_sys::core::GUID) -> Option<PathBuf> {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::System::Com::CoTaskMemFree;
+    use windows_sys::Win32::UI::Shell::SHGetKnownFolderPath;
+    let mut raw: windows_sys::core::PWSTR = std::ptr::null_mut();
+    // SAFETY: the shell allocates the string for the out pointer; it is
+    // freed below.
+    let hr = unsafe { SHGetKnownFolderPath(id, 0, std::ptr::null_mut(), &mut raw) };
+    let path = if hr >= 0 && !raw.is_null() {
+        let mut len = 0;
+        // SAFETY: a NUL-terminated wide string from the shell.
+        unsafe {
+            while *raw.add(len) != 0 {
+                len += 1;
+            }
+            Some(PathBuf::from(OsString::from_wide(std::slice::from_raw_parts(raw, len))))
+        }
+    } else {
+        None
+    };
+    // SAFETY: freed once, whether the call succeeded or not (null is fine).
+    unsafe { CoTaskMemFree(raw as *const _) };
+    path
+}
+
 /// Where Linux and SteamOS mount drives besides the system one: SD cards
 /// and USB drives under `/run/media/<user>/<label>` (older SteamOS mounts
 /// the SD card as `/run/media/mmcblk0p1`), fixed drives under `/var/mnt`

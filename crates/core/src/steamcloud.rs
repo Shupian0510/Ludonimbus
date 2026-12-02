@@ -297,7 +297,10 @@ fn installed(root: &std::path::Path, appid: u32) -> Result<InstalledApp> {
 /// folder), managed otherwise. Where its saves are: what the user chose
 /// (`choice.saves`), else a built-in rule that knows its program, else
 /// Ludusavi's database (`choice.ludusavi_title`, else by its app id, then
-/// by its name). Fails when none of them knows.
+/// by its name), else the folders Steam notes it syncs for the game
+/// ([`steam_saves`]). Those go before Ludusavi's database when its rules
+/// name none of them (another edition of the game, saving elsewhere). Fails
+/// when none of them knows.
 pub fn add(cfg: &AppConfig, account: &str, appid: u32, choice: FoundChoice, kept_by_steam: bool) -> Result<GameEntry> {
     let root = steam_root(cfg)?;
     let app = installed(&root, appid)?;
@@ -306,7 +309,59 @@ pub fn add(cfg: &AppConfig, account: &str, appid: u32, choice: FoundChoice, kept
         None if choice.saves.is_empty() => titles(&[&app]).remove(&appid),
         None => None,
     };
-    insert(account, &app, title, choice, mode_for(&root, account, appid, kept_by_steam)).map(games::added)
+    let known = ludusavi::game_files(&title.iter().cloned().collect());
+    insert(&root, account, &app, title, choice, mode_for(&root, account, appid, kept_by_steam), &known).map(games::added)
+}
+
+/// Where Steam Cloud keeps a game's files on this device, as Steam noted
+/// them ([`crate::autocloud`]).
+#[derive(Debug, Default)]
+struct SteamSaves {
+    /// The folders, as save patterns.
+    patterns: Vec<String>,
+    /// Each file Auto-Cloud syncs (not one in Steam's own folder), as a
+    /// scan names it (`home/Saved Games/…`).
+    auto_cloud: Vec<String>,
+}
+
+/// The folders Steam Cloud syncs for the game `probe` (Steam installed it,
+/// Steam's folder is `root`): Auto-Cloud's (Saved Games, Documents,
+/// AppData, the game folder…) and Steam's own. Empty when Steam noted
+/// nothing for it on this device.
+fn steam_saves(root: &Path, probe: &GameEntry) -> SteamSaves {
+    let Some(link) = &probe.store else { return SteamSaves::default() };
+    let app_dir = root.join("userdata").join(&link.account).join(link.appid.to_string());
+    // A Windows game under Proton writes into its prefix's user folders.
+    let places = match crate::spec::proton_prefix(probe) {
+        Some(pfx) => crate::savefind::hints::Places::windows(&pfx.join("drive_c").join("users").join("steamuser")),
+        None => crate::savefind::hints::Places::here(),
+    };
+    let install = crate::spec::install_dir(probe);
+    let Ok(roots) = crate::spec::resolve_roots(probe, &crate::spec::effective(probe)) else { return SteamSaves::default() };
+    let folders = crate::autocloud::folders(&app_dir, &places, install.as_deref());
+    SteamSaves {
+        patterns: ludusavi::tidy(folders.iter().map(|f| crate::autocloud::pattern(f, &roots)).collect()),
+        auto_cloud: crate::autocloud::files(&app_dir, &places, install.as_deref())
+            .iter()
+            .filter(|(root, _)| *root != crate::autocloud::STEAM_FOLDER)
+            .map(|(_, f)| crate::spec::tokenize(f, &roots))
+            .collect(),
+    }
+}
+
+/// Whether Ludusavi's rules for `title` (`files`: its entry in the
+/// database) are for this edition of the game `probe`: they name the
+/// folder of one of the files Auto-Cloud syncs for it (`steam`), or it
+/// syncs none (a scan of Ludusavi's looks in Steam's own folder of every
+/// Steam game, whatever its rules say).
+fn ludusavi_names_any(probe: &GameEntry, title: &str, files: Option<&ludusavi::GameFiles>, steam: &[String]) -> bool {
+    if steam.is_empty() {
+        return true;
+    }
+    let Some(files) = files else { return false };
+    let Ok(roots) = crate::spec::resolve_roots(probe, &crate::spec::effective(probe)) else { return true };
+    let patterns = ludusavi::save_patterns(files, title, &ludusavi::Places::of(probe, roots, ludusavi::stores()));
+    steam.iter().any(|f| snapshot::covers(&patterns, f))
 }
 
 /// The state a game Steam installed is added in: Steam Cloud keeps its
@@ -322,14 +377,37 @@ fn mode_for(root: &std::path::Path, account: &str, appid: u32, kept_by_steam: bo
 }
 
 /// Make the library entry for a game Steam installed and put it in the
-/// configuration. Its program is the one in its folder that looks most like
-/// the game: the background knows it is running by its name.
-fn insert(account: &str, app: &InstalledApp, title: Option<String>, choice: FoundChoice, mode: StoreMode) -> Result<GameEntry> {
+/// configuration (where its saves are: see [`add`]; `known` holds the
+/// entries of Ludusavi's database for the titles). Its program is the one in
+/// its folder that looks most like the game: the background knows it is
+/// running by its name.
+fn insert(
+    root: &Path,
+    account: &str,
+    app: &InstalledApp,
+    title: Option<String>,
+    choice: FoundChoice,
+    mode: StoreMode,
+    known: &HashMap<String, ludusavi::GameFiles>,
+) -> Result<GameEntry> {
     let name = Some(choice.name.trim()).filter(|n| !n.is_empty()).map(str::to_string).unwrap_or_else(|| app.name.clone());
     let exe = choice.exe.clone().or_else(|| discover::pick_exe(&app.install_dir));
     let rec = exe.as_deref().filter(|_| choice.saves.is_empty()).and_then(|e| games::recognize(e, "", None));
-    let saves = if choice.saves.is_empty() { rec.as_ref().map(games::Recognized::saves).unwrap_or_default() } else { choice.saves.clone() };
-    let title = title.filter(|_| rec.is_none() && saves.is_empty());
+    let mut saves = if choice.saves.is_empty() { rec.as_ref().map(games::Recognized::saves).unwrap_or_default() } else { choice.saves.clone() };
+    let mut title = title.filter(|_| rec.is_none() && saves.is_empty());
+    if rec.is_none() && saves.is_empty() {
+        let link = StoreLink { account: account.to_string(), appid: app.appid, mode, ..StoreLink::default() };
+        let probe = GameEntry { exe: exe.clone(), install: Some(app.install_dir.clone()), store: Some(link), ..Default::default() };
+        let steam = steam_saves(root, &probe);
+        let by_steam = !steam.patterns.is_empty() && title.as_deref().is_none_or(|t| !ludusavi_names_any(&probe, t, known.get(t), &steam.auto_cloud));
+        if by_steam {
+            if let Some(t) = title.take() {
+                log(format!("{} ({}): Ludusavi's database names none of the folders Steam Cloud syncs for \"{t}\"; going by Steam's", app.appid, app.name));
+            }
+            log(format!("{} ({}): where Steam Cloud keeps its files: {}", app.appid, app.name, steam.patterns.join(", ")));
+            saves = steam.patterns;
+        }
+    }
     if rec.is_none() && saves.is_empty() && title.is_none() {
         bail!(crate::tr!(
             "还不知道「{name}」的存档在哪里，请先指定存档位置",
@@ -378,11 +456,12 @@ pub fn add_many(cfg: &AppConfig, appids: &[u32]) -> Vec<Done> {
     let all = steam::installed_apps(&root);
     let wanted: Vec<&InstalledApp> = all.iter().filter(|a| appids.contains(&a.appid)).collect();
     let mut titles = titles(&wanted);
+    let known = ludusavi::game_files(&titles.values().cloned().collect());
     let done = appids
         .iter()
         .map(|&appid| {
             let result = match all.iter().find(|a| a.appid == appid) {
-                Some(app) => insert(&account, app, titles.remove(&appid), FoundChoice::default(), mode_for(&root, &account, appid, false)),
+                Some(app) => insert(&root, &account, app, titles.remove(&appid), FoundChoice::default(), mode_for(&root, &account, appid, false), &known),
                 None => Err(not_installed(appid)),
             };
             Done::of(appid, None, result)

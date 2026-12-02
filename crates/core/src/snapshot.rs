@@ -430,6 +430,12 @@ impl Locations {
     }
 }
 
+/// Whether a scan of the save `patterns` would find the file `logical`
+/// (`root/relative path`).
+pub fn covers(patterns: &[String], logical: &str) -> bool {
+    Locations::new(patterns, &[]).is_ok_and(|l| l.find(logical).is_some())
+}
+
 /// Whether `dest`, or one of the `below` folders above it, is a link (a
 /// symbolic link or a junction). A scan doesn't follow links below where it
 /// starts walking, so a file reached through one is no save it would find,
