@@ -6,9 +6,10 @@ use super::{blocking, CmdResult};
 use anyhow::{anyhow, bail};
 use ludonimbus_core::cloud::CloudGame;
 use ludonimbus_core::config;
+use ludonimbus_core::discover::{self, Located};
 use ludonimbus_core::state;
 use ludonimbus_core::sync::Ctx;
-use ludonimbus_core::{games, join, ludusavi, relocate, spec};
+use ludonimbus_core::{games, join, ludusavi, spec};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use ts_rs::TS;
@@ -171,20 +172,18 @@ pub async fn remove_game(key: String) -> CmdResult<()> {
 }
 
 #[tauri::command]
-pub async fn relocate_auto(key: String) -> CmdResult<Option<String>> {
+pub async fn relocate_auto(key: String) -> CmdResult<Option<Located>> {
     blocking(move || {
         let cfg = config::load()?;
-        let g = cfg.require_game(&key)?;
-        // No exe yet (added from its saves): look for where it is installed.
-        let found = if g.exe.is_none() { ludonimbus_core::discover::locate_game(&cfg, g) } else { relocate::find_candidate(g) };
-        Ok(found.map(|p| p.display().to_string()))
+        Ok(discover::locate_game(&cfg, cfg.require_game(&key)?))
     })
     .await
 }
 
+/// `file`: the game file an emulator starts, where "find" found one.
 #[tauri::command]
-pub async fn set_game_exe(key: String, path: String) -> CmdResult<()> {
-    blocking(move || games::set_exe(&key, Path::new(&path)).map(|_| ())).await
+pub async fn set_game_exe(key: String, path: String, file: Option<String>) -> CmdResult<()> {
+    blocking(move || games::set_location(&key, Path::new(&path), file.as_deref().map(Path::new)).map(|_| ())).await
 }
 
 /// What starts a game, by extension. On Linux also the Windows programs

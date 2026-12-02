@@ -375,8 +375,9 @@ export const api = {
     invoke<string>("add_from_cloud", { key, account, appid, exe }),
   updateGame: (key: string, patch: GamePatch) => invoke<void>("update_game", { key, patch }),
   removeGame: (key: string) => invoke<void>("remove_game", { key }),
-  relocateAuto: (key: string) => invoke<string | null>("relocate_auto", { key }),
-  setGameExe: (key: string, path: string) => invoke<void>("set_game_exe", { key, path }),
+  relocateAuto: (key: string) => invoke<import("./bindings").Located | null>("relocate_auto", { key }),
+  /** `file`: the game file its emulator starts, when `relocateAuto` found one. */
+  setGameExe: (key: string, path: string, file: string | null = null) => invoke<void>("set_game_exe", { key, path, file }),
   pickExe: (start?: string | null) => invoke<string | null>("pick_exe", { start: start ?? null }),
   pickFolder: (title?: string, start?: string | null) =>
     invoke<string | null>("pick_folder", { title: title ?? null, start: start ?? null }),

@@ -7,10 +7,12 @@
 
 use crate::adapters::Adapter;
 use crate::config::{AppConfig, GameEntry};
-use crate::{adapters, emugames, emulators, gamefolder, games, ludusavi, paths, recomplauncher, savefind, snapshot, steam, stores, util, xbox};
+use crate::{
+    adapters, emugames, emulators, emulibrary, gamefolder, games, ludusavi, paths, recomplauncher, relocate, savefind, snapshot, steam, stores, util, xbox,
+};
 use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use ts_rs::TS;
 
@@ -191,15 +193,13 @@ pub fn quick(cfg: &AppConfig) -> Vec<Found> {
         }
         out.push(f);
     }
-    // Emulator games: in the data folders of emulators in Steam or the
-    // library, and in each emulator's usual folders.
-    // And emulators kept on another drive (a Steam Deck's SD card).
+    // Emulator games: in the data folders of emulators in Steam, in the
+    // library or installed on this device, and in each emulator's usual folders.
     let programs: Vec<PathBuf> = out
         .iter()
         .filter_map(|f| f.exe.as_deref().map(PathBuf::from))
         .chain(cfg.games.iter().filter_map(|g| g.exe.clone()))
-        .chain(drive_programs(&paths::extra_drives()))
-        .chain(linux_programs())
+        .chain(emulator_programs())
         .collect();
     push_new_emulator_games(&mut out, emulator_games(&programs, true));
     attach_ludusavi_titles(&mut out);
@@ -314,15 +314,24 @@ pub struct EmulatorHere {
 }
 
 /// Programs on this device that may be emulators: Steam shortcuts, the
-/// library's games, the games folders of other drives.
+/// library's games, and the emulators kept or installed here.
 fn known_programs(cfg: &AppConfig) -> Vec<PathBuf> {
     steam_shortcuts(cfg)
         .iter()
         .filter_map(|f| f.exe.as_deref().map(PathBuf::from))
         .chain(cfg.games.iter().filter_map(|g| g.exe.clone()))
-        .chain(drive_programs(&paths::extra_drives()))
-        .chain(linux_programs())
+        .chain(emulator_programs())
         .collect()
+}
+
+/// The emulators the user added, the ones on other drives (a Steam Deck's
+/// SD card), and the installed ones.
+fn emulator_programs() -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = emulibrary::load().into_iter().map(|e| e.exe).collect();
+    out.extend(drive_programs(&paths::extra_drives()));
+    out.extend(linux_programs());
+    out.extend(windows_programs());
+    out
 }
 
 /// The emulators on this device that keep saves by game: the ones whose
@@ -1448,6 +1457,50 @@ pub fn linux_programs() -> Vec<PathBuf> {
     out
 }
 
+/// Emulator programs where Windows keeps them: the folders of programs
+/// registered for uninstall (an installer's PPSSPP), of Program Files and
+/// the user's own `Programs`, and Scoop's.
+pub fn windows_programs() -> Vec<PathBuf> {
+    if !cfg!(windows) {
+        return Vec::new();
+    }
+    let mut dirs: Vec<PathBuf> = stores::uninstall_entries().iter().flat_map(stores::Uninstall::dirs).collect();
+    let parents = ["ProgramFiles", "ProgramFiles(x86)"]
+        .iter()
+        .filter_map(|v| std::env::var_os(v).map(PathBuf::from))
+        .chain(dirs::data_local_dir().map(|d| d.join("Programs")));
+    for p in parents {
+        dirs.extend(std::fs::read_dir(p).into_iter().flatten().flatten().map(|e| e.path()));
+    }
+    if let Some(apps) = dirs::home_dir().map(|h| h.join("scoop").join("apps")) {
+        dirs.extend(std::fs::read_dir(apps).into_iter().flatten().flatten().map(|e| e.path().join("current")));
+    }
+    programs_in(&dirs)
+}
+
+/// The emulators whose program is right in one of `dirs`: of each, the
+/// program its rule names first.
+pub fn programs_in(dirs: &[PathBuf]) -> Vec<PathBuf> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for dir in dirs.iter().filter(|d| seen.insert(util::norm_path(&d.to_string_lossy()))) {
+        let mut best: BTreeMap<&str, (usize, PathBuf)> = BTreeMap::new();
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let p = e.path();
+            if !p.extension().is_some_and(|x| x.eq_ignore_ascii_case("exe")) || is_junk_exe(&p) {
+                continue;
+            }
+            let Some(a) = adapters::detect(&p).filter(|a| a.is_emulator()) else { continue };
+            let rank = (adapters::program_rank(a, &p), p);
+            if best.get(a.key.as_str()).is_none_or(|b| rank < *b) {
+                best.insert(&a.key, rank);
+            }
+        }
+        out.extend(best.into_values().map(|(_, p)| p));
+    }
+    out
+}
+
 /// A game installed by a store, registered with Windows, or a subfolder of a
 /// games folder.
 #[derive(Debug, Clone)]
@@ -1545,8 +1598,67 @@ pub fn locate(installs: &[Install], title: &str, install_dirs: &[String]) -> Opt
     None
 }
 
-/// Find the install of a game in the library that has no exe yet.
-pub fn locate_game(cfg: &AppConfig, g: &crate::config::GameEntry) -> Option<PathBuf> {
+/// Where a game of the library was found on this device.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Located {
+    /// Its program, or its emulator's.
+    pub exe: PathBuf,
+    /// The game file its emulator starts, when it had none or it is gone.
+    pub file: Option<PathBuf>,
+}
+
+/// Find a game of the library: where it is installed when it has no program
+/// yet (added from its saves), near the old place when it moved. A game of
+/// an emulator is found with the emulator, never as the PC game of that name.
+pub fn locate_game(cfg: &AppConfig, g: &GameEntry) -> Option<Located> {
+    let plain = |exe: PathBuf| Located { exe, file: None };
+    if let Some(a) = g.adapter.as_deref().and_then(adapters::find).filter(|a| a.is_emulator()) {
+        let outside = emulibrary::Outside::here();
+        // Its emulator is here: the game file may not be.
+        if let Some(exe) = g.exe.as_deref().filter(|e| e.is_file() && games::wants_game_file(g)) {
+            if let Some((file, _)) = emulibrary::game_file(cfg, g, exe, &outside) {
+                return Some(Located { exe: exe.to_path_buf(), file: Some(file) });
+            }
+        }
+        let moved = g.exe.as_ref().and_then(|_| relocate::find_candidate(g)).map(plain);
+        return match &g.exe {
+            Some(e) if e.is_file() => moved,
+            _ => moved.or_else(|| locate_in_emulators(cfg, a, g, &known_programs(cfg), &outside)),
+        };
+    }
+    if g.exe.is_some() {
+        return relocate::find_candidate(g).map(plain);
+    }
+    locate_install(cfg, g).map(plain)
+}
+
+/// The emulator among `programs` a game runs in, with the game file it
+/// knows: the first that has the file, else the first. When the game's
+/// saves are here, only an emulator that has them.
+pub fn locate_in_emulators(cfg: &AppConfig, a: &Adapter, g: &GameEntry, programs: &[PathBuf], outside: &emulibrary::Outside) -> Option<Located> {
+    let has_saves = |g: &GameEntry| snapshot::scan(g).is_ok_and(|(files, _)| !files.is_empty());
+    let saved = has_saves(g);
+    let mut first = None;
+    let mut seen = HashSet::new();
+    for exe in programs.iter().filter(|p| p.is_file() && seen.insert(util::norm_path(&p.to_string_lossy()))) {
+        let Some(d) = adapters::detect_with(exe, "").filter(|d| d.adapter.key == a.key) else { continue };
+        let there = GameEntry { exe: Some(exe.clone()), install: d.install.or_else(|| g.install.clone()), ..g.clone() };
+        if saved && !has_saves(&there) {
+            continue;
+        }
+        let file = games::wants_game_file(g).then(|| emulibrary::game_file(cfg, g, exe, outside)).flatten().map(|(f, _)| f);
+        let found = Located { exe: exe.clone(), file };
+        if found.file.is_some() {
+            return Some(found);
+        }
+        first = first.or(Some(found));
+    }
+    first
+}
+
+/// The install of a game in the library that has no exe yet.
+fn locate_install(cfg: &AppConfig, g: &GameEntry) -> Option<PathBuf> {
     let titles: Vec<String> = g.ludusavi_title.iter().cloned().chain([g.name.clone()]).collect();
     let manifest = ludusavi::manifest_info(&titles.iter().cloned().collect());
     let all = installs(cfg);

@@ -379,6 +379,15 @@ pub fn detect_with(exe: &Path, args: &str) -> Option<Detected> {
     })
 }
 
+/// Which of a rule's program names `exe` has: the first one listed is the
+/// one to use when an install has several (PPSSPP's 64-bit program beside
+/// the 32-bit one).
+pub fn program_rank(a: &Adapter, exe: &Path) -> usize {
+    let name = crate::util::file_name_lower(exe);
+    let list = a.matcher.as_ref().map(|m| m.exe.as_slice()).unwrap_or_default();
+    list.iter().position(|pat| pat.rsplit(['\\', '/']).next().is_some_and(|p| wildcard(&p.to_lowercase(), &name))).unwrap_or(list.len())
+}
+
 /// `*` matches any run of characters; everything else literally.
 fn wildcard(pattern: &str, text: &str) -> bool {
     let parts: Vec<&str> = pattern.split('*').collect();
