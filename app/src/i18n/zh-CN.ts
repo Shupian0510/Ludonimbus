@@ -877,8 +877,8 @@ export const nx = {
   userOff: "不同步",
   direct: "直连云盘",
   directHint:
-    "电脑没开时，Switch 自己连云盘：备份放进云盘里它自己的「收件箱」，电脑下次运行时收进存档库；电脑把每个游戏最新的存档放进它的「发件箱」，Switch 从那里取回。电脑开着、在同一个局域网里时照旧经电脑。打开后，Switch 下次连上电脑时会拿到云盘的连接信息（坚果云等 WebDAV 的应用密码、S3 的密钥，或者给这台 Switch 单独登录的 Google 账号），加密存在它的 SD 卡上。关掉时，单独给 Switch 的 Google 登录会被撤销；WebDAV 密码和 S3 密钥要你自己去改。",
-  directGoogle: "打开时会在浏览器里给这台 Switch 单独登录一次 Google Drive，可以单独撤销，不影响这台电脑。",
+    "电脑没开时，Switch 自己连云盘：备份放进云盘里它自己的「收件箱」，电脑下次运行时收进存档库；电脑把每个游戏最新的存档放进它的「发件箱」，Switch 从那里取回。电脑开着、在同一个局域网里时照旧经电脑。打开后，Switch 下次连上电脑时会拿到云盘的连接信息（坚果云等 WebDAV 的应用密码、S3 的密钥，或者给这台 Switch 单独登录的 Google 账号），加密存在它的 SD 卡上。关掉后，Switch 下次连上电脑时删掉它。Switch 丢了：WebDAV 密码和 S3 密钥去云盘那边改；Google 在账号的「第三方应用和服务」里移除 Ludonimbus（所有设备都要重新登录）。",
+  directGoogle: "打开时会在浏览器里给这台 Switch 单独登录一次 Google Drive。",
   inboxLast: (when: string, taken: number, refused: number) =>
     `上次收取：${when}${taken ? `，收进 ${taken} 个备份` : ""}${refused ? `，${refused} 个没收（原因写在 Switch 上）` : ""}`,
   inboxNever: "电脑还没收取过它的收件箱：下次连上电脑时 Switch 拿到连接信息，之后每 5 分钟收一次。",

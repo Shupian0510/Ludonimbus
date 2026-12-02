@@ -24,7 +24,8 @@
 
 - 登录过期或想换账号：点「重新连接 Google Drive」。
 - 不再使用：点云盘一栏右边的「断开」。这只会让本机不再同步并删除本机的登录凭据，云端已有的存档和版本都会保留。
-- 想彻底撤销授权：在 [myaccount.google.com/permissions](https://myaccount.google.com/permissions) 里移除 Ludonimbus。
+- 想彻底撤销授权：在 [myaccount.google.com/permissions](https://myaccount.google.com/permissions) 里移除 Ludonimbus，所有设备都会退出登录。
+- 几台设备可以同时登录同一个账号，互不影响。
 - 想删除所有云端数据：在 Google Drive 里删除「Ludonimbus」文件夹。
 
 ## 使用自己的 Client ID（高级）

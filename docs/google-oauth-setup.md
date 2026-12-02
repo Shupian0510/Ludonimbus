@@ -61,3 +61,4 @@ LUDONIMBUS_GOOGLE_CLIENT_SECRET=GOCSPX-xxxx
 - 用户的存档会放在**他自己**的 Google Drive「Ludonimbus」文件夹里，网页版 Drive 能直接看到和下载。
 - `drive.file` 范围下，不同 Google Cloud 项目之间互相看不到对方创建的文件。所以用户如果在设置里改用自己的 Client ID，就看不到之前用官方版上传的存档（反过来也一样）。
 - 登录凭据（refresh token）保存在 Windows 凭据管理器里，不写入明文配置文件。
+- 每台设备各有自己的 refresh token，同一个账号在同一个客户端下最多 100 个，超过时最早的失效。代码里**不要**调用 Google 的 `revoke`：[撤销任何一个令牌](https://developers.google.com/identity/protocols/oauth2/native-app#tokenrevoke)都会让这个账号在整个项目（桌面和电视两个客户端）的所有设备退出登录。

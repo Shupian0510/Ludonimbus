@@ -200,7 +200,8 @@ Switch 的线和电脑上 Ryujinx、Eden 的同一个游戏（同一个 title id
 | 回答 | 什么时候 |
 |---|---|
 | `200` 云盘的连接信息和这台 Switch 的文件夹 | WebDAV（含坚果云）、S3、Google Drive |
-| `403` | 电脑上没打开 |
+| `401` | 这台 Switch 已被移除：删掉拿到的连接信息 |
+| `403` | 电脑上没打开，或者又关了：删掉拿到的连接信息 |
 | `409` | 云盘是电脑上的文件夹、夸克、经 OpenList 的百度网盘、自己的百度应用（Switch 连不上，继续走局域网）；或者 Google Drive 还没给这台 Switch 单独登录 |
 
 ```jsonc
@@ -210,7 +211,7 @@ Switch 的线和电脑上 Ryujinx、Eden 的同一个游戏（同一个 title id
   "inbox": "consoles/nx-<Switch id>/inbox", "outbox": "consoles/nx-<Switch id>/outbox.json", "seen": "consoles/nx-<Switch id>/seen.json" }
 ```
 
-路径都从 Ludonimbus 文件夹算起（WebDAV：`url` 下的 `folder`；S3：桶里的 `prefix`；Google Drive：`folder` 那个文件夹）。Google Drive 的 `refreshToken` 是电脑在浏览器里**给这台 Switch 单独登录**拿到的（同一个应用，`drive.file`），关掉直连或取消配对时电脑撤销它；WebDAV 密码、S3 密钥电脑撤销不了，要用户自己改。Switch 把这些加密存在 SD 卡上（用这台主机自己的密钥）。
+路径都从 Ludonimbus 文件夹算起（WebDAV：`url` 下的 `folder`；S3：桶里的 `prefix`；Google Drive：`folder` 那个文件夹）。Google Drive 的 `refreshToken` 是电脑在浏览器里**给这台 Switch 单独登录**拿到的（同一个应用，`drive.file`），关掉直连或移除这台 Switch 时电脑只删除自己保存的那份，不找 Google 撤销：[撤销任何一个令牌](https://developers.google.com/identity/protocols/oauth2/native-app#tokenrevoke)都会收回这个账号给整个 Google Cloud 项目的授权，所有设备（包括用登录码连的）都会掉线。Switch 下次问电脑时得到 `403`（直连关了）或 `401`（被移除了），**必须**删掉手里的连接信息（「只用直连云盘」时存档不经过电脑，但连接时也要问一次；0.3.0 不问）；在那之前它们仍然有效，WebDAV 密码、S3 密钥也一样，要马上失效得用户自己到云盘或 Google 账号那边改。Switch 把这些加密存在 SD 卡上（用这台主机自己的密钥）。
 
 ### 云盘里的文件（每个文件只有一方写）
 
