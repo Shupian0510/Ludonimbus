@@ -1,5 +1,6 @@
 //! The little HTTP/1.1 the local API needs: one request per connection, no
-//! body to read, `Connection: close`. Written here rather than taken from a
+//! body to use (one that comes, by length or in chunks, is read and
+//! dropped), `Connection: close`. Written here rather than taken from a
 //! crate so that every limit is this module's: how long a client may take
 //! and how much it may send.
 
@@ -94,14 +95,21 @@ pub(crate) fn read_request(tcp: &mut TcpStream, timeout: Duration) -> Result<Req
         return Err(Refused::Answer(Response::error(431, "request headers too large")));
     }
     let head = parse_head(&buf[..end]).map_err(Refused::Answer)?;
+    // The body isn't used; it is read so that closing doesn't reset the
+    // connection before the client has the answer.
     if head.chunked {
-        return Err(Refused::Answer(Response::error(411, "send a Content-Length")));
+        // How Millennium's HTTP client sends a POST without data (curl with
+        // no body set uploads one in chunks): read through its last chunk.
+        let got = buf.split_off(end + 4);
+        if head.wants_continue && got.is_empty() {
+            tcp.write_all(b"HTTP/1.1 100 Continue\r\n\r\n").map_err(|_| Refused::Gone)?;
+        }
+        read_chunked(tcp, got, deadline)?;
+        return Ok(head.request);
     }
     if head.length > MAX_BODY {
         return Err(Refused::Answer(Response::error(413, "request body too large")));
     }
-    // The body isn't used; it is read so that closing doesn't reset the
-    // connection before the client has the answer.
     let mut have = buf.len() - (end + 4);
     if head.wants_continue && have < head.length {
         tcp.write_all(b"HTTP/1.1 100 Continue\r\n\r\n").map_err(|_| Refused::Gone)?;
@@ -114,6 +122,71 @@ pub(crate) fn read_request(tcp: &mut TcpStream, timeout: Duration) -> Result<Req
         have += n;
     }
     Ok(head.request)
+}
+
+/// More of the request from `tcp` onto `got`, by `deadline`.
+fn more(tcp: &mut TcpStream, got: &mut Vec<u8>, deadline: Instant) -> Result<(), Refused> {
+    let mut chunk = [0u8; 4096];
+    let n = read_some(tcp, &mut chunk, deadline).map_err(|_| Refused::Gone)?;
+    if n == 0 {
+        return Err(Refused::Gone);
+    }
+    got.extend_from_slice(&chunk[..n]);
+    Ok(())
+}
+
+/// The next line of `got` without its CRLF, taken off its front; read until
+/// there is one. Lines here are short: a chunk's size, a trailer field.
+fn take_line(tcp: &mut TcpStream, got: &mut Vec<u8>, deadline: Instant) -> Result<Vec<u8>, Refused> {
+    loop {
+        if let Some(i) = got.windows(2).position(|w| w == b"\r\n") {
+            let line = got[..i].to_vec();
+            got.drain(..i + 2);
+            return Ok(line);
+        }
+        if got.len() > MAX_HEAD {
+            return Err(Refused::Answer(Response::error(431, "chunk line too long")));
+        }
+        more(tcp, got, deadline)?;
+    }
+}
+
+/// Read a chunked body (RFC 9112, 7.1) through its last chunk and trailer
+/// section, `got` being what came with the head. The data isn't kept; at
+/// most [`MAX_BODY`] of it is taken.
+fn read_chunked(tcp: &mut TcpStream, mut got: Vec<u8>, deadline: Instant) -> Result<(), Refused> {
+    let bad = || Refused::Answer(Response::error(400, "bad chunked body"));
+    let mut total = 0usize;
+    loop {
+        let line = take_line(tcp, &mut got, deadline)?;
+        // The size in hex, maybe followed by `;extensions`.
+        let size = std::str::from_utf8(&line)
+            .ok()
+            .map(|l| l.split(';').next().unwrap_or("").trim_matches([' ', '\t']))
+            .filter(|s| !s.is_empty() && s.len() <= 8 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+            .and_then(|s| usize::from_str_radix(s, 16).ok())
+            .ok_or_else(bad)?;
+        if size == 0 {
+            // The trailer section ends with an empty line.
+            for _ in 0..=MAX_HEADERS {
+                if take_line(tcp, &mut got, deadline)?.is_empty() {
+                    return Ok(());
+                }
+            }
+            return Err(Refused::Answer(Response::error(431, "too many trailer fields")));
+        }
+        total = total.saturating_add(size);
+        if total > MAX_BODY {
+            return Err(Refused::Answer(Response::error(413, "request body too large")));
+        }
+        while got.len() < size + 2 {
+            more(tcp, &mut got, deadline)?;
+        }
+        if &got[size..size + 2] != b"\r\n" {
+            return Err(bad());
+        }
+        got.drain(..size + 2);
+    }
 }
 
 fn parse_head(raw: &[u8]) -> Result<Head, Response> {
@@ -144,6 +217,10 @@ fn parse_head(raw: &[u8]) -> Result<Head, Response> {
             }
             length = Some(n);
         } else if name.eq_ignore_ascii_case("transfer-encoding") {
+            // Only a body whose last coding is chunked has an end to find.
+            if !value.rsplit(',').next().is_some_and(|c| c.trim_matches([' ', '\t']).eq_ignore_ascii_case("chunked")) {
+                return Err(Response::error(501, "unsupported transfer coding"));
+            }
             chunked = true;
         } else if name.eq_ignore_ascii_case("expect") {
             wants_continue = value.eq_ignore_ascii_case("100-continue");
@@ -170,6 +247,7 @@ fn reason(status: u16) -> &'static str {
         413 => "Content Too Large",
         431 => "Request Header Fields Too Large",
         500 => "Internal Server Error",
+        501 => "Not Implemented",
         _ => "",
     }
 }
@@ -261,6 +339,8 @@ mod tests {
 
         let h = head("POST /x HTTP/1.1\r\nTransfer-Encoding: chunked\r\nExpect: 100-continue").ok().unwrap();
         assert!(h.chunked && h.wants_continue);
+        assert!(head("POST /x HTTP/1.1\r\nTransfer-Encoding: gzip, Chunked").ok().unwrap().chunked);
+        assert_eq!(head("POST /x HTTP/1.1\r\nTransfer-Encoding: gzip").err(), Some(501));
         assert_eq!(head("POST /x HTTP/1.1\r\nContent-Length: 99999999999999999999999").ok().unwrap().length, usize::MAX);
     }
 

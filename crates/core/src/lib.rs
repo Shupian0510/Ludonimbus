@@ -89,6 +89,7 @@ pub mod screenshots;
 pub mod service;
 pub mod share;
 pub mod shelf;
+pub mod shellicons;
 pub mod slots;
 pub mod snapshot;
 pub mod spec;

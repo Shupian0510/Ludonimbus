@@ -34,7 +34,7 @@ ludonimbus-agent ┘   （没有窗口的后台服务：Steam Deck 游戏模式�
 - 每个请求必须带 `Authorization: Bearer <token>`，否则 401。token 只在 `agent.json` 里（当前用户的数据文件夹；Linux 上文件权限是 0600）。
 - 带 `Origin` 头的请求一律 403：网页里的脚本发出的跨域请求都会带它，所以浏览器里的网页无法调用。
 - `Host` 必须是 `127.0.0.1:<端口>` 或 `localhost:<端口>`，防 DNS rebinding。
-- 一个连接一个请求（回答带 `Connection: close`）。同时最多处理 16 个连接，更多的在系统里排队等着被接受；请求要在 10 秒内发完，请求行和头最多 16 KiB（超过 431），请求体最多 16 KiB（没有接口要请求体；超过 413，`Transfer-Encoding` 411）。
+- 一个连接一个请求（回答带 `Connection: close`）。同时最多处理 16 个连接，更多的在系统里排队等着被接受；请求要在 10 秒内发完，请求行和头最多 16 KiB（超过 431），请求体最多 16 KiB（没有接口要请求体，带了就读完丢掉：按 `Content-Length`，或者分块 `Transfer-Encoding: chunked`——Millennium 的 `http.request` 遇到空的 `data` 不设请求体，curl 就分块上传，所以插件 POST 时带 `{}`；超过 413，别的传输编码 501）。
 
 ### 接口（v1）
 
