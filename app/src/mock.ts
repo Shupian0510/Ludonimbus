@@ -2849,10 +2849,16 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     case "set_game_exe": {
       const g = overview.games.find((x) => x.key === key);
       if (g) Object.assign(g, { exe: args.path as string, exeExists: true, playable: true });
+      if (g && args.file) Object.assign(g, { args: `"${args.file as string}"` });
       return delay(undefined);
     }
-    case "relocate_auto":
-      return delay(key === "starfield" ? null : "C:\\Users\\me\\Desktop\\Switch\\fefw-recomp-0.2.8\\fefw.exe");
+    case "relocate_auto": {
+      const g = overview.games.find((x) => x.key === key);
+      // An emulator's game without its game file: found in the emulator's folders.
+      if (g?.source.kind === "emulator" && !g.playable)
+        return delay({ exe: g.exe ?? "C:\\Program Files\\PPSSPP\\PPSSPPWindows64.exe", file: `D:\\ROMs\\${g.name}.iso` });
+      return delay(key === "starfield" ? null : { exe: "C:\\Users\\me\\Desktop\\Switch\\fefw-recomp-0.2.8\\fefw.exe", file: null });
+    }
     case "save_settings": {
       const patch = args.patch as SettingsPatch;
       if (patch.steamAutoBackup !== undefined) mockSteamAuto = patch.steamAutoBackup;

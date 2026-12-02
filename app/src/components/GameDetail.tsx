@@ -327,37 +327,53 @@ export function GameDetail({
     await steamAction((close) => api.steamRemoveGame(game.key, close), msg().game.removedSteam);
   };
 
-  /** Quick scan: near the old location, or in the stores when there is none yet. */
+  /** The emulator it runs in. */
+  const emulator = game.source.kind === "emulator" ? game.source.name : null;
+  /** Quick scan: near the old location; in the stores, or with its emulator, when there is none yet. */
   const findExe = async () => {
     try {
       const found = await api.relocateAuto(game.key);
       if (!found) {
-        ui.toast(game.exe ? msg().game.notFoundMoved : msg().game.notFoundAnywhere, "info");
+        ui.toast(emulator && !game.playable ? msg().game.notFoundEmulator(emulator) : game.exe ? msg().game.notFoundMoved : msg().game.notFoundAnywhere, "info");
         return;
       }
-      if (samePath(found, game.exe)) {
+      // An emulator that is where it was, with the game file that was missing.
+      const onlyFile = samePath(found.exe, game.exe);
+      if (onlyFile && !found.file) {
         ui.toast(msg().game.alreadyHere, "info");
         return;
       }
       const ok = await ui.confirm({
-        title: game.exe ? g.foundNewTitle : g.foundTitle,
-        text: game.exe ? (
+        title: onlyFile ? g.foundFileTitle : game.exe ? g.foundNewTitle : g.foundTitle,
+        text: onlyFile ? (
+          <>
+            <p>{g.foundFile(game.name)}</p>
+            <code className="path">{found.file}</code>
+          </>
+        ) : emulator && (!game.exe || found.file) ? (
+          <>
+            <p>{g.foundIn(game.name, emulator)}</p>
+            <code className="path">{found.exe}</code>
+            {found.file && <code className="path">{found.file}</code>}
+            <p className="muted">{found.file || game.args ? g.foundExeHint : g.foundNoFile(emulator)}</p>
+          </>
+        ) : game.exe ? (
           <>
             <p>{g.foundNear}</p>
-            <code className="path">{found}</code>
+            <code className="path">{found.exe}</code>
             <p className="muted">{g.foundNearHint}</p>
           </>
         ) : (
           <>
             <p>{g.foundExe(game.name)}</p>
-            <code className="path">{found}</code>
+            <code className="path">{found.exe}</code>
             <p className="muted">{g.foundExeHint}</p>
           </>
         ),
         confirm: g.useLocation,
       });
       if (!ok) return;
-      await api.setGameExe(game.key, found);
+      await api.setGameExe(game.key, found.exe, found.file);
       ui.toast(msg().game.locationUpdated);
       await onChanged();
     } catch (e) {
@@ -729,7 +745,7 @@ export function GameDetail({
                 </Button>
               </div>
             )}
-            {(!game.exe || !game.exeExists) && (
+            {!emulator && (!game.exe || !game.exeExists) && (
               <PlatformFolders
                 onPick={async (exe) => {
                   try {

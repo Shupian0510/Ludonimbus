@@ -80,6 +80,19 @@ impl Uninstall {
         (d.parent().is_some() && d.is_dir()).then_some(d)
     }
 
+    /// The folders its program may be in: the install folder, and the ones
+    /// its icon and its uninstaller are in (installers that name no folder).
+    pub fn dirs(&self) -> Vec<PathBuf> {
+        let file_dir = |s: &str| Path::new(s).parent().filter(|d| d.parent().is_some() && d.is_dir()).map(Path::to_path_buf);
+        let mut out: Vec<PathBuf> = self.dir().into_iter().collect();
+        out.extend(file_dir(self.icon.split(',').next().unwrap_or("").trim().trim_matches('"')));
+        out.extend(command_exe(&self.uninstall).and_then(|p| file_dir(&p.to_string_lossy())));
+        // Windows' own folders hold everyone's uninstallers.
+        let windows = std::env::var_os("SystemRoot").map(PathBuf::from);
+        out.retain(|d| windows.as_ref().is_none_or(|w| !d.starts_with(w)));
+        out
+    }
+
     /// The program its icon is taken from (`"C:\…\game.exe",0`), when that
     /// is a program in its folder.
     fn icon_exe(&self, dir: &Path) -> Option<PathBuf> {

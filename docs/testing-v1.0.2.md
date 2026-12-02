@@ -67,3 +67,15 @@
 6. 玩到一半直接 Stop session，再打开 Steam：几分钟内**应该**补上那一次备份。
 7. 非 Steam 的快捷方式（DroidDeck 加的游戏）同样试一次第 4、5 步。
 8. 设置 › Steam 打开「新装的 Steam 游戏自动备份」，在 Steam 里装一个小游戏：十分钟左右**应该**自己出现在游戏库里。
+
+## T6：安装版模拟器的程序和游戏文件
+
+自动测试：`emulator_locate.rs`（装在一起的 32 位和 64 位程序取 64 位、扫描带上游戏文件、只有存档的游戏补上程序和游戏文件、游戏文件移动后找回且保留其他启动参数、存档不在那里的模拟器不算），`emugames.rs` 的 `playstation_and_retroarch`（`ppsspp.ini` 里的文件夹，整个盘和用户文件夹不搜）。开发机上用真实的 PPSSPP（`C:\Program Files\PPSSPP`）和复制出来的库跑过：找到 `PPSSPPWindows64.exe` 和 Peace Walker 的 ISO，存档仍是 54 个文件。
+
+用户反馈（1.0.1）：PPSSPP 的 Peace Walker 只认到存档，「自动查找」找不到游戏。
+
+1. 打开已经在库里的 METAL GEAR SOLID PEACE WALKER，点「自动查找」：确认框**应该**列出 `PPSSPPWindows64.exe` 和那个 ISO；点「使用这个位置」后**应该**没有「还没有设置游戏位置」，「加入 Steam…」能点。
+2. 加入 Steam，从 Steam 启动：**应该**直接进游戏，退出后上传存档。
+3. 「本机文件」**应该**还是 `文档\PPSSPP\PSP\SAVEDATA` 里原来那些。
+4. 把 ISO 换个文件夹（PPSSPP 里打开一次），回到游戏页点「自动查找」：**应该**说找到了游戏文件，用了以后能启动。
+5. 「添加游戏 › 模拟器」：**应该**有带图标的 PPSSPP，不用选程序。

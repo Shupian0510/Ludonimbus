@@ -360,6 +360,18 @@ pub fn titles(
     v
 }
 
+/// The game file of library game `g` in the emulator at `exe`, with the
+/// launch options that start it: one the emulator knows or that is in the
+/// game folders the user added.
+pub fn game_file(cfg: &AppConfig, g: &GameEntry, exe: &Path, outside: &Outside) -> Option<(PathBuf, String)> {
+    let a = detect(exe).filter(|a| Some(a.key.as_str()) == g.adapter.as_deref())?;
+    let extra = load().into_iter().find(|e| same(&e.exe, exe)).map(|e| e.game_dirs).unwrap_or_default();
+    titles(a, exe, &install_dir(exe), &extra, &[], cfg, outside)
+        .into_iter()
+        .find(|t| !t.args.is_empty() && t.found.as_ref().is_some_and(|f| f.saves(a) == g.saves))
+        .and_then(|t| Some((t.file?, t.args)))
+}
+
 // ---------------------------------------------------------------------------
 // What the user does
 
@@ -389,15 +401,15 @@ pub fn find_program(path: &Path) -> Option<PathBuf> {
     if path.is_file() {
         return detect(path).map(|_| path.to_path_buf());
     }
-    let mut found: Vec<(usize, PathBuf)> = walkdir::WalkDir::new(path)
+    let mut found: Vec<(usize, usize, PathBuf)> = walkdir::WalkDir::new(path)
         .max_depth(2)
         .into_iter()
         .flatten()
-        .filter(|e| e.file_type().is_file() && detect(e.path()).is_some())
-        .map(|e| (e.depth(), e.path().to_path_buf()))
+        .filter(|e| e.file_type().is_file())
+        .filter_map(|e| detect(e.path()).map(|a| (e.depth(), adapters::program_rank(a, e.path()), e.path().to_path_buf())))
         .collect();
     found.sort();
-    found.into_iter().next().map(|(_, p)| p)
+    found.into_iter().next().map(|(_, _, p)| p)
 }
 
 /// Find the emulator in `path` (its folder, or its program) and every game it knows.
