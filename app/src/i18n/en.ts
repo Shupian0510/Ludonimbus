@@ -194,7 +194,8 @@ export const library: typeof Zh.library = {
   idle: "Not backed up",
   idleHint:
     "This Steam game is set to \"Don't back up\": Steam Cloud keeps syncing and Ludonimbus neither backs up nor syncs its saves. What was backed up before stays in the cloud; open the game to see it, or to back it up again.",
-  allSafe: "All saves safe · Ready to play",
+  allSafe: "All saves safe",
+  allSafeReady: "Ready to play",
   waitingSummary: (n) => `${n} ${plural(n, "game needs", "games need")} attention`,
   openGame: "Compare",
   sort: {

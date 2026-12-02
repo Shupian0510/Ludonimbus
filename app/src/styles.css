@@ -368,7 +368,6 @@ p {
 }
 .page {
   padding: 26px 32px 48px;
-  max-width: 1500px;
 }
 .page-head {
   display: flex;
