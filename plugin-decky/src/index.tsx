@@ -26,8 +26,21 @@ type Started = { ok: boolean; already?: boolean; error?: "notInstalled" | "faile
 const startService = callable<[], Started>("start_service");
 const about = callable<[], { version: string; systemd: boolean; opener: boolean; log: string }>("about");
 
-/** Steam's Steam Cloud switches and launch options, for Ludonimbus (API 5). */
-const hands = new SteamHands(request);
+/** The games Steam runs now, as Steam lists them; `null` when this Steam doesn't say (API 12). */
+function runningApps(): number[] | null {
+  try {
+    const router = Router as any;
+    const list = router?.RunningApps;
+    if (list && typeof list.length === "number") return Array.from(list as ArrayLike<any>, (a) => Number(a?.appid)).filter((id) => id > 0);
+    if (router && "MainRunningApp" in router) return router.MainRunningApp?.appid ? [Number(router.MainRunningApp.appid)] : [];
+  } catch {
+    /* Steam isn't ready */
+  }
+  return null;
+}
+
+/** Steam's Steam Cloud switches and launch options, for Ludonimbus (API 5), and what Steam runs (API 12). */
+const hands = new SteamHands(request, runningApps);
 
 /** Whether the quick access menu is open (older loaders: @decky/ui's copy). */
 const useQuickAccessVisible: () => boolean = apiQuickAccessVisible ?? uiQuickAccessVisible ?? (() => true);

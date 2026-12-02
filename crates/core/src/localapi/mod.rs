@@ -34,7 +34,7 @@
 //! GET  /v1/games/{key}/achievements/{id}/icon             a local achievement icon as a data URL
 //! GET  /v1/achievements/events?after={seq}                new unlocks to show (see [`events`])
 //! POST /v1/achievements/events/{seq}/ack?shown=steam|failed&reason=
-//! GET  /v1/steam/plugin/poll?session=&kind=&version=&caps=&account=   a plugin takes requests for Steam (API 5, see [`plugin`])
+//! GET  /v1/steam/plugin/poll?session=&kind=&version=&caps=&account=&run=   a plugin takes requests for Steam (API 5, see [`plugin`]) and says what Steam runs (API 12)
 //! GET  /v1/steam/plugin/art/{id}?session=                 the image of an artwork request the plugin took (API 7)
 //! POST /v1/steam/plugin/done/{id}?ok=&error=&<report>     its answer, with what Steam says now (API 5)
 //! POST /v1/steam/apps/{appid}/report?session=&account=&<report>   what Steam says about a game, on its own (API 5)
@@ -60,7 +60,7 @@ mod routes;
 
 use crate::config::GameEntry;
 use crate::sync::Outcome;
-use crate::{catchup, logger, paths, process, util};
+use crate::{logger, paths, played, process, util};
 use anyhow::{anyhow, Result};
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
@@ -101,7 +101,9 @@ use std::time::{Duration, Instant};
 /// API 11: a game of Steam's that isn't in the library can be added from
 /// inside Steam (`POST /v1/steam/apps/{appid}/add`); the status of such a
 /// game says whether it can (`addable`).
-pub const API_VERSION: u32 = 11;
+/// API 12: a plugin says with its poll which games Steam runs (`run`,
+/// [`plugin::Running`]).
+pub const API_VERSION: u32 = 12;
 
 fn log(msg: impl AsRef<str>) {
     logger::log("agent", msg);
@@ -136,20 +138,16 @@ pub trait Host: Send + Sync + 'static {
     fn is_busy(&self, key: &str) -> bool;
 
     /// Whether the game is being played: through the launch wrapper, or
-    /// started any other way.
+    /// started any other way ([`played::Playing`]).
     fn game_running(&self, g: &GameEntry) -> bool {
-        catchup::wrapper(&g.key) == catchup::Wrapper::Running || process::is_running(&catchup::watch_names(g))
+        played::now(g)
     }
 
     /// Which of `games` are being played: [`Host::game_running`] for each,
     /// with one look at the processes for all of them.
     fn games_running(&self, games: &[GameEntry]) -> HashSet<String> {
-        let procs = process::process_names();
-        games
-            .iter()
-            .filter(|g| catchup::wrapper(&g.key) == catchup::Wrapper::Running || catchup::watch_names(g).iter().any(|n| procs.contains(&n.to_lowercase())))
-            .map(|g| g.key.clone())
-            .collect()
+        let playing = played::Playing::look();
+        games.iter().filter(|g| playing.of(g)).map(|g| g.key.clone()).collect()
     }
 
     /// A sync, restore or apply the API started has ended (the game is still

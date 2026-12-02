@@ -7,7 +7,7 @@ use anyhow::{anyhow, bail, Result};
 use ludonimbus_core::config;
 use ludonimbus_core::localapi::plugin;
 use ludonimbus_core::sync::Ctx;
-use ludonimbus_core::{games, playtime, process, steam, steamcloud, util};
+use ludonimbus_core::{games, playtime, steam, steamcloud, util};
 use serde::Serialize;
 use std::path::Path;
 use ts_rs::TS;
@@ -125,7 +125,7 @@ pub async fn steam_playtime_restore(key: String, close_steam: bool) -> CmdResult
     blocking(move || {
         let cfg = config::load()?;
         let g = cfg.game(&key).cloned().ok_or_else(|| anyhow!(ludonimbus_core::tr!("找不到这个游戏", "Game not found")))?;
-        if watcher::runner_active(&g.key) || process::is_running(&watcher::watch_names(&g)) {
+        if watcher::game_running(&g) {
             bail!(ludonimbus_core::tr!("游戏正在运行，退出游戏后再恢复", "The game is running. Quit it first"));
         }
         with_steam_closed(close_steam, || playtime::restore_steam(&cfg, &g))

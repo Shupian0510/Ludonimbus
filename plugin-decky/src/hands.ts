@@ -1,5 +1,6 @@
 // Steam's hands for Ludonimbus (local API 5 and 7, docs/steam-plugin.md), the
-// same as the Millennium plugin's frontend/hands.ts: what Steam itself says
+// same as the Millennium plugin's frontend/hands.ts, and what Steam runs (API
+// 12, the Decky plugin only): what Steam itself says
 // about a game's Steam Cloud switch and launch options, and changing them
 // when Ludonimbus asks (after the user confirmed it); and (API 7) setting a
 // game's artwork changed in Ludonimbus. In Game Mode Steam can't be closed
@@ -12,6 +13,8 @@
 //     change, and answering with what Steam says now;
 //   - for the games Steam installed that are in Ludonimbus ("watch"), the
 //     plugin reports what Steam says whenever it changes;
+//   - with every poll it says which games Steam runs (API 12): that is how
+//     Ludonimbus knows of a game that starts without it, and of its end;
 //   - collections (API 8, collections.ts): the library's collections and
 //     Steam's are kept the same, every few seconds while the app answers.
 // Older apps answer the poll with "not found": the plugin then polls slowly
@@ -230,7 +233,11 @@ export class SteamHands {
   /** The app answered the last poll: it understands API 5. */
   connected = false;
 
-  constructor(private readonly call: Call) {}
+  /** `runs`: the games Steam runs now; `null` when this Steam doesn't say. */
+  constructor(
+    private readonly call: Call,
+    private readonly runs: () => number[] | null = () => null,
+  ) {}
 
   start(): void {
     if (this.running || capabilities().length === 0) return;
@@ -269,7 +276,7 @@ export class SteamHands {
         this.unwatchAll();
       }
       // `cs`: how the sync of the collections stands, for the app's log.
-      const q = query({ session: this.session, kind: "decky", version: VERSION, caps: capabilities().join(","), account, cs: this.collections.state || undefined });
+      const q = query({ session: this.session, kind: "decky", version: VERSION, caps: capabilities().join(","), account, cs: this.collections.state || undefined, run: this.runs()?.join(",") });
       const r = await this.call("GET", `/v1/steam/plugin/poll?${q}`);
       if (!r.ok) {
         this.connected = false;

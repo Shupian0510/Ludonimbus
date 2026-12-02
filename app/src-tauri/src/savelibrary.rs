@@ -7,6 +7,7 @@ use crate::commands::{blocking, cloud_only_views, CloudOnlyView, CmdResult};
 use crate::{busy, watcher};
 use anyhow::bail;
 use ludonimbus_core::cloud::gamedata::Folders;
+use ludonimbus_core::config::GameEntry;
 use ludonimbus_core::gamebackup::{self, remote};
 use ludonimbus_core::sync::Ctx;
 use ludonimbus_core::{artsync, cloudtrash, config, elsewhere, installs, logger, logos, playtime, process, savelib, transfer};
@@ -267,6 +268,9 @@ impl transfer::Probe for AppProbe {
     }
     fn busy(&self, key: &str) -> bool {
         self.count_busy && busy::is_busy(key)
+    }
+    fn steam(&self, g: &GameEntry) -> bool {
+        transfer::System.steam(g)
     }
 }
 
