@@ -16,7 +16,7 @@
 // isn't set is skipped.
 import { readFileSync } from "node:fs";
 
-const LIMIT = 2000; // characters in one message
+const LIMIT = 1990; // Discord allows 2000 characters in one message; a little room for how it counts emoji
 const AVATAR = "https://raw.githubusercontent.com/Shupian0510/Ludonimbus/main/app/src-tauri/icons/128x128@2x.png";
 
 const args = process.argv.slice(2);
@@ -55,7 +55,8 @@ function sections(text) {
   return Object.fromEntries(Object.entries(out).map(([k, lines]) => [k, lines.join("\n").trim()]));
 }
 
-const length = (s) => Array.from(s).length;
+// UTF-16 units: an emoji counts as two, the stricter way to count.
+const length = (s) => s.length;
 
 /**
  * Discord formatting for the changelog's plain text: "- Lead: rest" gets a
