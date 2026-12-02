@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, CloudOnlyView, errorText, Found, Overview, seenOf, Settings, SnapshotSummary, StatusReport } from "../api";
+import { api, CloudOnlyView, errorText, Found, HandheldInfo, Overview, seenOf, Settings, SnapshotSummary, StatusReport } from "../api";
 import type { LocalFiles } from "../bindings";
 import { bytes, outcomeText, statusInfo } from "../format";
 import { LANGS, msg, useI18n } from "../i18n";
@@ -8,14 +8,16 @@ import { syncRuleOf, syncRuleText } from "../syncRule";
 import { EpicAccount, XboxAccount } from "./AccountsPanel";
 import { groupOf, mergeFound, scanLudusaviOnce } from "./addScan";
 import { CloudOptions } from "./CloudForms";
+import { deckyCanInstall, deckyDone } from "./decky";
 import { GameIcon } from "./SyncPolicy";
 import { DeviceChip, Pill, SaveCard, Stat, When } from "./kit";
+import { withSteamClosed } from "./steamAction";
 import { Badge, Button, Hint, Icon, Spinner, useLayer, useUi } from "./ui";
 
 /** The welcome step's three points: your cloud, Steam, other versions. */
 const WELCOME_ICONS = ["cloud", "steam", "transfer"];
 
-const ALL_STEPS = ["welcome", "cloud", "pick", "saves", "games", "take", "accounts", "done"] as const;
+const ALL_STEPS = ["welcome", "cloud", "pick", "saves", "games", "take", "accounts", "device", "done"] as const;
 type Step = (typeof ALL_STEPS)[number];
 
 /** A game added by the guide on a device joining the cloud, and how it stands. */
@@ -53,11 +55,13 @@ export const takeable = (c?: StatusReport) => !!c && (c.status === "canRestore" 
  * First-run guide (docs/archive/plan-v2.md §10, the 2026-11-28 review): it ends with
  * saves in the cloud. A first device connects a cloud, picks a game from the
  * scan, sees its saves were found and backs them up; a device joining a cloud
- * that has games picks those it plays here and takes their progress. Artwork,
- * the Steam plugin and handheld setup come where they matter (the game page,
- * Settings, the library's line when a handheld is detected). Every step can
- * be skipped; closing it anywhere counts as done (it can be reopened from
- * Settings → About).
+ * that has games picks those it plays here and takes their progress. Then
+ * this device: Ludonimbus in the Steam library (to open it from Big Picture
+ * and Game Mode; adding it is the step's main button), and on Linux the Decky
+ * plugin and the background service, as the big screen's guide does. Artwork
+ * and the Steam plugin come where they matter (the game page, Settings).
+ * Every step can be skipped; closing it anywhere counts as done (it can be
+ * reopened from Settings → About).
  */
 export function Onboarding({
   overview,
@@ -82,6 +86,14 @@ export function Onboarding({
   const [settings, setSettings] = useState<Settings | null>(null);
   const [otherCloud, setOtherCloud] = useState(false);
   const connected = !!settings && settings.cloud.kind !== "none";
+  // This device: Ludonimbus in Steam, the Decky plugin and the background service (Linux).
+  const [device, setDevice] = useState<HandheldInfo | null>(null);
+  const loadDevice = useCallback(() => api.handheldInfo().then(setDevice, () => undefined), []);
+  useEffect(() => {
+    loadDevice();
+  }, [loadDevice]);
+  // Something to set up: Ludonimbus not in Steam yet (or its shortcut opens an old download), or Linux's Decky plugin and service.
+  const deviceStep = !!device && ((overview.steamFound && (!device.inSteam || device.inSteam.stale)) || !!device.decky || device.service.systemd);
 
   const loadSettings = useCallback(() => api.settings().then(setSettings, (e) => ui.toast(errorText(e), "bad")), [ui]);
   useEffect(() => {
@@ -106,12 +118,13 @@ export function Onboarding({
   }, [connected, readCloud]);
   const path: Path | null = !connected ? null : cloudGames && cloudGames.length > 0 ? "second" : "first";
   // The game platforms' accounts (play time, achievements) come last, before done, whatever the path.
-  const STEPS: Step[] =
-    path === "second"
-      ? ["welcome", "cloud", "games", "take", "accounts", "done"]
+  const STEPS: Step[] = (
+    (path === "second"
+      ? ["welcome", "cloud", "games", "take", "accounts", "device", "done"]
       : path === "first"
-        ? ["welcome", "cloud", "pick", "saves", "accounts", "done"]
-        : ["welcome", "cloud", "accounts", "done"];
+        ? ["welcome", "cloud", "pick", "saves", "accounts", "device", "done"]
+        : ["welcome", "cloud", "accounts", "device", "done"]) as Step[]
+  ).filter((x) => x !== "device" || deviceStep);
   const index = Math.max(0, STEPS.indexOf(step));
 
   // The games on this PC: the quick scan, then Ludusavi's (slow) folded in.
@@ -319,6 +332,40 @@ export function Onboarding({
     if (!f) return;
     if (steamBackup && overview.steamFound) void backUpSteamGames();
     await addPicked(f);
+  };
+
+  // The device step: Ludonimbus in Steam (its main button), the Decky plugin and the background service.
+  const steamTodo = overview.steamFound && !!device && (!device.inSteam || device.inSteam.stale);
+  const addToSteam = async () => {
+    try {
+      const a = await api.steamAccounts();
+      if (!a.selected) return ui.toast(msg().handheld.steamNone, "bad");
+      // Through the Steam plugin while Steam runs when it can, else Steam closes and reopens (asked first).
+      const done = await withSteamClosed(ui, (close) => api.steamAddLudonimbus(a.selected!, close));
+      if (done === null) return;
+      ui.toast(msg().handheld.steamAdded, "ok");
+      setStep("done");
+      await loadDevice();
+    } catch (e) {
+      ui.toast(errorText(e), "bad");
+    }
+  };
+  const deckyInstall = async () => {
+    try {
+      deckyDone(await api.deckyInstall(), ui);
+      await loadDevice();
+    } catch (e) {
+      ui.toast(errorText(e), "bad");
+    }
+  };
+  const serviceOn = async () => {
+    try {
+      const lingering = await api.serviceInstall();
+      ui.toast(lingering ? msg().handheld.serviceStarted : msg().handheld.serviceLinger);
+      await loadDevice();
+    } catch (e) {
+      ui.toast(errorText(e), "bad");
+    }
   };
 
   // Esc closes the guide like the close button, when nothing is open over it
@@ -632,6 +679,72 @@ export function Onboarding({
             </div>
           )}
 
+          {step === "device" && device && (
+            <div>
+              <h2>{t.handheld.guide.deviceTitle}</h2>
+              <p className="muted">{device.device ? t.handheld.guide.deviceLeadNamed(device.device) : t.handheld.guide.deviceLead}</p>
+              <div className="ob-device">
+                {overview.steamFound && (
+                  <div className="ob-device-row">
+                    <Icon name="steam" size={20} />
+                    <div>
+                      <b>{t.handheld.steamTitle}</b>
+                      <span className="muted small">{device.inSteam?.stale ? t.handheld.steamStaleHint : t.handheld.steamHelp}</span>
+                    </div>
+                    {device.inSteam?.stale ? (
+                      <Badge tone="warn">{t.handheld.steamStale}</Badge>
+                    ) : device.inSteam ? (
+                      <Badge tone="ok">{t.handheld.steamIn}</Badge>
+                    ) : (
+                      <Badge tone="muted">{t.handheld.steamNot}</Badge>
+                    )}
+                  </div>
+                )}
+                {device.decky && (
+                  <div className="ob-device-row">
+                    <Icon name="download" size={20} />
+                    <div>
+                      <b>{t.handheld.deckyTitle}</b>
+                      <span className="muted small">{device.decky.droiddeck && !device.decky.loader ? t.handheld.deckyDroidLoader : t.handheld.guide.deckyWhy}</span>
+                    </div>
+                    <div className="row">
+                      {device.decky.installed != null ? (
+                        <Badge tone={device.decky.installed === device.decky.bundled ? "ok" : "warn"}>
+                          {device.decky.installed === device.decky.bundled ? t.handheld.deckyIn : t.handheld.deckyOld}
+                        </Badge>
+                      ) : (
+                        <Badge tone="muted">{device.decky.loader ? t.handheld.deckyNot : t.handheld.deckyNoLoader}</Badge>
+                      )}
+                      {deckyCanInstall(device.decky) && device.decky.installed !== device.decky.bundled && (
+                        <Button small icon="download" onClick={deckyInstall}>
+                          {device.decky.installed == null ? t.handheld.deckyInstall : t.handheld.deckyUpdate}
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                )}
+                {device.service.systemd && (
+                  <div className="ob-device-row">
+                    <Icon name="activity" size={20} />
+                    <div>
+                      <b>{t.handheld.serviceTitle}</b>
+                      <span className="muted small">{t.handheld.serviceHint}</span>
+                    </div>
+                    <div className="row">
+                      {device.service.running ? (
+                        <Badge tone="ok">{t.handheld.serviceRunning}</Badge>
+                      ) : (
+                        <Button small onClick={serviceOn}>
+                          {device.service.installed ? t.handheld.serviceStart : t.handheld.serviceOn}
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
           {step === "done" && (
             <div>
               {path === null ? (
@@ -782,9 +895,27 @@ export function Onboarding({
             </>
           )}
           {step === "accounts" && (
-            <Button kind="primary" onClick={() => setStep("done")}>
+            <Button kind="primary" onClick={() => go(1)}>
               {o.next}
             </Button>
+          )}
+          {step === "device" && (
+            <>
+              {steamTodo && (
+                <Button kind="ghost" onClick={() => setStep("done")}>
+                  {o.skipStep}
+                </Button>
+              )}
+              {steamTodo ? (
+                <Button kind="primary" icon="steam" onClick={addToSteam}>
+                  {o.device.addAndNext}
+                </Button>
+              ) : (
+                <Button kind="primary" onClick={() => setStep("done")}>
+                  {o.next}
+                </Button>
+              )}
+            </>
           )}
           {step === "done" && (
             <>

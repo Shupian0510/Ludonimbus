@@ -66,6 +66,16 @@ Shows how many games had their progress restored.
 
 ![First-run guide: this device is connected](/screenshots/en/guide-joined.png)
 
+## Set up this device {#device}
+
+On a PC where Steam is found, and on Linux, there is one more step before the last page:
+
+- **Open Ludonimbus from the Steam library**: click "Add to Steam and continue" and Ludonimbus is in your Steam library; opened from it in Big Picture or in a Steam Deck's Game Mode, it starts in [big screen mode](../platforms/handheld.md). While Steam runs, it's added through the Steam plugin when that is installed; otherwise Ludonimbus asks first, then closes and reopens Steam.
+- **Decky plugin** (Linux): click Install and Decky Loader puts it in itself, with no terminal or password, see [the Decky plugin](../platforms/linux.md#decky).
+- **Background service** (Linux): syncs in Game Mode, where the desktop app doesn't run. An AppImage that installed itself has turned it on already; otherwise click "Turn on".
+
+You can skip this step; all of it is in Settings → Big screen & Switch later.
+
 ## Not in the guide
 
 Artwork (SteamGridDB) is under "Change artwork" on a game's page, see [Artwork and SteamGridDB](../steam/artwork.md). The Steam plugin and handheld setup are in Settings, see [Cloud save status in Steam](../steam/status-in-steam.md) and [Handhelds and the gamepad interface](../platforms/handheld.md).

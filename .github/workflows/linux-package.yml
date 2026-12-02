@@ -1,12 +1,14 @@
 name: Linux package
 
-# Builds the Linux download for one architecture: the AppImage on its own
+# Builds the Linux download for one architecture: the AppImage
 # (`Ludonimbus-<version>-<arch>.AppImage`, what DroidDeck's "import from
-# GitHub" and AppImage managers pick), and the tarball with the launch
-# wrapper, background service and install script. Both carry the Decky plugin
-# (Settings › Big screen & Switch installs it), which the artifact has on its
-# own too. ci.yml calls it for development builds and release.yml
-# for releases, so both are built the same way. aarch64 runs on GitHub's ARM
+# GitHub" and AppImage managers pick), the only file a release publishes: it
+# installs itself (core::selfinstall). The tarball with the launch wrapper,
+# background service and install script stays in the artifact, for the
+# Flatpak job (ci.yml) and for testing. Both carry the Decky plugin (the
+# first-run guide and Settings › Big screen & Switch install it), which the
+# artifact has on its own too. ci.yml calls it for development builds and
+# release.yml for releases, so both are built the same way. aarch64 runs on GitHub's ARM
 # machines; Ludusavi has no ARM release, so it is built from source there.
 # With the updater key (releases), the AppImage is signed for in-app updates.
 # The .deb goes along in the x86_64 artifact for the Flatpak (ci.yml,
@@ -51,9 +53,16 @@ jobs:
             app/package-lock.json
             plugin-millennium/package-lock.json
             plugin-decky/package-lock.json
+      # Ubuntu's mirrors are sometimes caught mid-sync ("File has unexpected
+      # size"): the index is read again after a pause rather than failing a
+      # release.
       - name: System libraries
         run: |
-          sudo apt-get update
+          for attempt in 1 2 3; do
+            sudo apt-get update && break
+            [ "$attempt" = 3 ] && exit 1
+            echo "apt-get update failed, again in 30 s"; sleep 30
+          done
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libsoup-3.0-dev libssl-dev libdbus-1-dev libfuse2 file
       - name: Version of this build
         if: inputs.version-suffix != ''

@@ -3,15 +3,18 @@
 //! resources ([`RESOURCE`]): whether they are installed, and installing the
 //! plugin (Settings › Big screen & Switch).
 //!
-//! Decky's plugin folder belongs to root, so the plugin goes there from a
-//! terminal, where the user types their sudo password; without Decky Loader
-//! the same terminal runs Decky's own installer first. DroidDeck sets Decky
-//! up itself (its More › Decky) in a home that belongs to the user Ludonimbus
-//! runs as, with no sudo or systemd, so there the plugin goes straight into
-//! the plugin folder ([`direct`], [`install_direct`]). Where neither works
-//! (the Flatpak's sandbox) the ZIP file goes to Downloads instead, for
-//! Decky's "Install plugin from ZIP file" (Developer settings) or DroidDeck's
-//! From ZIP, which picks from Android's storage ([`save_zip`]).
+//! Decky's plugin folder belongs to root. Where Decky Loader runs, Decky
+//! itself writes the plugin there, asked through its local server
+//! ([`crate::deckyapi`]): one click, no terminal or password. Without Decky
+//! Loader (or when its server refuses), a terminal does it, where the user
+//! types their sudo password, running Decky's own installer first when it is
+//! missing. DroidDeck sets Decky up itself (its More › Decky) in a home that
+//! belongs to the user Ludonimbus runs as, with no sudo or systemd, so there
+//! the plugin goes straight into the plugin folder ([`direct`],
+//! [`install_direct`]). Where none of these works (the Flatpak's sandbox)
+//! the ZIP file goes to Downloads instead, for Decky's "Install plugin from
+//! ZIP file" (Developer settings) or DroidDeck's From ZIP, which picks from
+//! Android's storage ([`save_zip`]).
 
 use anyhow::{anyhow, Context, Result};
 use std::io::Read;
@@ -26,6 +29,9 @@ pub const ZIP_NAME: &str = "Ludonimbus-decky.zip";
 
 /// The plugin's folder: in the ZIP file and in `~/homebrew/plugins`.
 const PLUGIN_DIR: &str = "Ludonimbus";
+
+/// The plugin's name, as its `plugin.json` says and Decky Loader knows it.
+pub const PLUGIN_NAME: &str = "Ludonimbus";
 
 /// Decky Loader's installer, as its wiki gives it for a terminal
 /// (wiki.deckbrew.xyz, "Install").

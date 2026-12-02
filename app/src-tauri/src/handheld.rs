@@ -62,11 +62,14 @@ pub struct LaunchInfo {
     /// How the platforms of the saves a question compares are shown (their
     /// programs' icons, when this device has them).
     platforms: BTreeMap<String, PlatformMark>,
+    /// Linux: the AppImage that was opened installed itself just now and
+    /// started this copy (core::selfinstall).
+    installed: bool,
 }
 
 impl LaunchInfo {
     fn view(mode: &'static str) -> Self {
-        LaunchInfo { mode, prompt: None, platforms: BTreeMap::new() }
+        LaunchInfo { mode, prompt: None, platforms: BTreeMap::new(), installed: ludonimbus_core::selfinstall::just_installed() }
     }
 
     fn question(req: Request) -> Self {
@@ -77,7 +80,7 @@ impl LaunchInfo {
             }
             _ => BTreeMap::new(),
         };
-        LaunchInfo { mode: "prompt", prompt: Some(req), platforms }
+        LaunchInfo { mode: "prompt", prompt: Some(req), platforms, installed: false }
     }
 }
 
@@ -191,6 +194,10 @@ pub async fn quit_handheld(app: AppHandle, window: WebviewWindow) -> CmdResult<(
 pub struct InSteam {
     account: String,
     appid: u32,
+    /// It starts another file than this installed AppImage (an older
+    /// download, see handheld::own_shortcut_stale): adding it again points
+    /// it here.
+    stale: bool,
 }
 
 #[derive(Serialize, TS)]
@@ -226,6 +233,9 @@ pub struct DeckyInfo {
     /// Ludonimbus puts the plugin into Decky itself, no terminal or
     /// password (DroidDeck, see decky::direct).
     direct: bool,
+    /// Decky Loader runs and answers: it installs the plugin itself, no
+    /// terminal or password (see core::deckyapi).
+    api: bool,
     /// Running in DroidDeck: Decky Loader comes from its More › Decky, and
     /// a saved ZIP goes to Android's Download for its From ZIP.
     droiddeck: bool,
@@ -246,8 +256,15 @@ fn bundled_decky<R: Runtime>(app: &AppHandle<R>) -> Option<(PathBuf, String)> {
 pub async fn handheld_info(app: AppHandle) -> CmdResult<HandheldInfo> {
     blocking(move || {
         let cfg = config::load()?;
+        let me = ludonimbus_core::paths::self_command().ok().map(|(exe, _)| exe);
         let in_steam = steam::root(&cfg).and_then(|root| {
-            steam::accounts(&root).into_iter().find_map(|a| handheld::steam_shortcut(&root, &a.id).map(|s| InSteam { account: a.id.clone(), appid: s.appid }))
+            steam::accounts(&root).into_iter().find_map(|a| {
+                handheld::steam_shortcut(&root, &a.id).map(|s| InSteam {
+                    account: a.id.clone(),
+                    appid: s.appid,
+                    stale: me.as_deref().is_some_and(|exe| handheld::own_shortcut_stale(&s.exe, exe)),
+                })
+            })
         });
         Ok(HandheldInfo {
             device: handheld::device(),
@@ -263,6 +280,7 @@ pub async fn handheld_info(app: AppHandle) -> CmdResult<HandheldInfo> {
                     bundled,
                     terminal: decky::terminal().is_some(),
                     direct: hb.as_deref().is_some_and(decky::direct),
+                    api: ludonimbus_core::deckyapi::available(),
                     droiddeck: handheld::droiddeck(),
                 }
             }),
@@ -272,25 +290,54 @@ pub async fn handheld_info(app: AppHandle) -> CmdResult<HandheldInfo> {
     .await
 }
 
-/// Install Ludonimbus's Decky plugin (and Decky Loader first, if missing)
-/// from a terminal, where the user types their password. The background
-/// service goes on first where it isn't set up: the plugin talks to it in
-/// Game Mode. `Some(lingering)` when it was set up here (see
-/// service::install). In DroidDeck the plugin goes straight into its Decky
-/// (decky::direct; no systemd there for the service): `None`.
+#[derive(Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DeckyInstalled {
+    /// How it went in: "direct" (DroidDeck: straight into its Decky),
+    /// "loader" (Decky Loader installed it: done), "terminal" (a terminal
+    /// opened, where the user goes on).
+    #[ts(type = r#""direct" | "loader" | "terminal""#)]
+    how: &'static str,
+    /// The background service was set up just now, and whether it keeps
+    /// running after logging out (see service::install).
+    lingering: Option<bool>,
+}
+
+/// Install Ludonimbus's Decky plugin. In DroidDeck it goes straight into
+/// its Decky (decky::direct; no systemd there for the service). Elsewhere
+/// the background service goes on first where it isn't set up (the plugin
+/// talks to it in Game Mode), then Decky Loader installs it itself when it
+/// runs (core::deckyapi: no terminal or password), and else a terminal does
+/// it, with Decky Loader first if missing, where the user types their
+/// password.
 #[tauri::command]
-pub async fn decky_install(app: AppHandle) -> CmdResult<Option<bool>> {
+pub async fn decky_install(app: AppHandle) -> CmdResult<DeckyInstalled> {
     blocking(move || {
-        let (zip, _) = bundled_decky(&app).ok_or_else(|| anyhow!("this build carries no Decky plugin"))?;
+        let (zip, version) = bundled_decky(&app).ok_or_else(|| anyhow!("this build carries no Decky plugin"))?;
         if let Some(hb) = decky::homebrew().filter(|hb| decky::direct(hb)) {
             decky::install_direct(&zip, &hb)?;
-            return Ok(None);
+            return Ok(DeckyInstalled { how: "direct", lingering: None });
         }
         let s = service::state();
         let lingering = if s.systemd && !s.installed { Some(service::install()?) } else { None };
+        if let Some(hb) = decky::homebrew().filter(|_| ludonimbus_core::deckyapi::available()) {
+            match ludonimbus_core::deckyapi::install(&zip, decky::PLUGIN_NAME, &version, &hb) {
+                Ok(()) => {
+                    // Decky's frontend in Steam missed the plugin loading (see core::deckyapi).
+                    if steam::is_running() {
+                        ludonimbus_core::deckyapi::reload_in_steam(decky::PLUGIN_NAME);
+                    }
+                    return Ok(DeckyInstalled { how: "loader", lingering });
+                }
+                Err(e) if decky::terminal().is_some() => {
+                    ludonimbus_core::logger::log("decky", format!("Decky Loader didn't install the plugin, a terminal does: {e:#}"))
+                }
+                Err(e) => return Err(e),
+            }
+        }
         let loader = decky::homebrew().as_deref().is_some_and(decky::loader_in);
         decky::install(&zip, loader)?;
-        Ok(lingering)
+        Ok(DeckyInstalled { how: "terminal", lingering })
     })
     .await
 }

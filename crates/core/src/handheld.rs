@@ -381,18 +381,28 @@ pub fn own_shortcut(app: &std::path::Path, args: &[String]) -> crate::steam::New
     }
 }
 
-/// Ludonimbus's own Steam shortcut, made by an older build inside an AppImage,
-/// points into the AppImage's temporary mount (`/tmp/.mount_…`), which is gone
-/// once it exits: put it right ([`crate::paths::self_command`]). Only while
-/// Steam is closed (it writes the file itself when it runs). Whether it was
-/// put right.
+/// Ludonimbus's own Steam shortcut starts another file than the installed
+/// AppImage that runs now (`exe`): one made by an older build inside an
+/// AppImage points into its temporary mount (`/tmp/.mount_…`), gone once it
+/// exits; one made before the AppImage installed itself
+/// ([`crate::selfinstall`]) starts the file that was downloaded, which may
+/// be an old version.
+pub fn own_shortcut_stale(shortcut_exe: &str, exe: &std::path::Path) -> bool {
+    let old = crate::util::unquote(shortcut_exe);
+    if old.contains("/.mount_") {
+        return true;
+    }
+    old.to_lowercase().ends_with(".appimage") && crate::selfinstall::target().is_some_and(|t| t == exe) && !crate::util::same_path(&old, &exe.to_string_lossy())
+}
+
+/// Point Ludonimbus's own Steam shortcut at the AppImage that runs now when
+/// it starts another file ([`own_shortcut_stale`],
+/// [`crate::paths::self_command`]). Only while Steam is closed (it writes
+/// the file itself when it runs). Whether it was put right.
 pub fn fix_own_shortcut(root: &std::path::Path, account: &str) -> anyhow::Result<bool> {
     let Some(old) = steam_shortcut(root, account) else { return Ok(false) };
-    if !old.exe.contains("/.mount_") {
-        return Ok(false);
-    }
     let (exe, args) = crate::paths::self_command()?;
-    if exe.to_string_lossy().contains("/.mount_") {
+    if exe.to_string_lossy().contains("/.mount_") || !own_shortcut_stale(&old.exe, &exe) {
         return Ok(false);
     }
     add_to_steam(root, account, &exe, &args)?;
@@ -402,6 +412,19 @@ pub fn fix_own_shortcut(root: &std::path::Path, account: &str) -> anyhow::Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_own_shortcut_follows_the_installed_appimage() {
+        let Some(target) = crate::selfinstall::target() else { return };
+        assert!(own_shortcut_stale("\"/tmp/.mount_LudoAb12/usr/bin/ludonimbus-app\"", &target), "a temporary mount");
+        assert!(own_shortcut_stale("\"/home/deck/Downloads/Ludonimbus-1.0.0-x86_64.AppImage\"", &target), "the download");
+        assert!(!own_shortcut_stale(&format!("\"{}\"", target.display()), &target));
+        // An AppImage kept elsewhere on purpose (not installed): left as it is.
+        let kept = std::path::Path::new("/home/deck/Apps/Ludonimbus.AppImage");
+        assert!(!own_shortcut_stale("\"/home/deck/Downloads/Ludonimbus-1.0.0-x86_64.AppImage\"", kept));
+        let windows = std::path::Path::new(r"C:\Program Files\Ludonimbus\ludonimbus-app.exe");
+        assert!(!own_shortcut_stale(r#""C:\Program Files\Ludonimbus\ludonimbus-app.exe""#, windows));
+    }
 
     #[test]
     fn device_kinds() {

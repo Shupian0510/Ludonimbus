@@ -9,12 +9,15 @@
 //   node scripts/discord-release.mjs release.json --dry-run    prints both messages instead
 //
 // The release body is CHANGELOG.md's section for the version (### 中文 and
-// ### English, see release.yml) plus a code-signing footer, which is dropped.
-// Each language becomes one wide message with Discord formatting (a heading,
-// bold lead-ins, a download link), cut at a line break with a link to the full
-// notes when it would pass Discord's 2000 characters. A language whose webhook
-// isn't set is skipped.
+// ### English, see release.yml), then after a "---" the download table and
+// the code-signing link, which are dropped here. Each language becomes one
+// wide message with Discord formatting (a heading, bold lead-ins), ending with
+// each platform's download link and the install guide
+// (release-downloads.mjs), cut at a line break with a link to the full notes
+// when it would pass Discord's 2000 characters. A language whose webhook isn't
+// set is skipped.
 import { readFileSync } from "node:fs";
+import { downloads, guide } from "./release-downloads.mjs";
 
 const LIMIT = 1990; // Discord allows 2000 characters in one message; a little room for how it counts emoji
 const AVATAR = "https://raw.githubusercontent.com/Shupian0510/Ludonimbus/main/app/src-tauri/icons/128x128@2x.png";
@@ -32,12 +35,20 @@ const version = String(release.tagName ?? "").replace(/^v/, "");
 const url = release.url;
 if (!version || !url) throw new Error("release.json needs tagName and url (gh release view --json name,tagName,body,url)");
 
-/** The notes without the "---" + code signing policy footer that release.yml appends. */
+/** The notes without what release.yml appends after "---" (downloads, code signing policy). */
 function notes(body) {
   const text = String(body ?? "").replace(/\r\n/g, "\n");
-  const cut = text.lastIndexOf("\n---\n");
-  return cut >= 0 && /code signing policy/i.test(text.slice(cut)) ? text.slice(0, cut) : text;
+  const cut = text.indexOf("\n---\n");
+  return cut >= 0 ? text.slice(0, cut) : text;
 }
+
+/** owner/name, from the release's page. */
+const repo = new URL(url).pathname.split("/").slice(1, 3).join("/");
+/** Each platform's download, one line of links. */
+const links = downloads(repo, version)
+  .filter((d) => d.short !== "Decky")
+  .map((d) => `[${d.short}](<${d.url}>)`)
+  .join(" · ");
 
 /** The text under each "### Heading", by heading. */
 function sections(text) {
@@ -96,7 +107,7 @@ const languages = [
     webhookEnv: "DISCORD_WEBHOOK_URL",
     text: parts.English ?? "",
     head: `# ☁️ Ludonimbus ${version} is out\n`,
-    tail: `\n\n📥 [Download](<${url}>) · or update from the app`,
+    tail: `\n\n📥 Download: ${links}\n📖 [How to install](<${guide("en")}>) · or update from the app`,
     more: `[Full release notes](<${url}>)`,
   },
   {
@@ -104,7 +115,7 @@ const languages = [
     webhookEnv: "DISCORD_WEBHOOK_URL_ZH",
     text: parts["中文"] ?? "",
     head: `# ☁️ Ludonimbus ${version} 发布了\n`,
-    tail: `\n\n📥 [下载](<${url}>) · 也可以在应用里直接更新`,
+    tail: `\n\n📥 下载：${links}\n📖 [安装说明](<${guide("zh")}>) · 也可以在应用里直接更新`,
     more: `[完整更新说明](<${url}>)`,
   },
 ];

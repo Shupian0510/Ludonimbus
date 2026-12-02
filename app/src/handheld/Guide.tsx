@@ -11,6 +11,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type CloudOnlyView, errorText, type Found, type HandheldInfo, type Overview, seenOf, type Settings, type StatusReport } from "../api";
 import type { LocalFiles } from "../bindings";
 import { groupOf, mergeFound, scanLudusaviOnce } from "../components/addScan";
+import { deckyCanInstall, deckyDone } from "../components/decky";
 import { matchOf, takeable } from "../components/Onboarding";
 import { Badge, Icon, Spinner, useUi } from "../components/ui";
 import { bytes, outcomeText } from "../format";
@@ -255,11 +256,8 @@ export function Guide({ overview, onChanged, onFinish }: { overview: Overview; o
   };
   const deckyInstall = async () => {
     try {
-      // DroidDeck: straight into its Decky; elsewhere a terminal asks for the password.
-      const direct = !!info?.decky?.direct;
-      const lingering = await api.deckyInstall();
-      if (direct) ui.toast(msg().handheld.deckyDroidDone, "ok");
-      else ui.toast(lingering === false ? msg().handheld.serviceLinger : msg().handheld.deckyTerminal);
+      // Decky Loader or DroidDeck's Decky takes it straight in; else a terminal asks for the password.
+      deckyDone(await api.deckyInstall(), ui);
       await loadInfo();
     } catch (e) {
       ui.toast(errorText(e), "bad");
@@ -316,9 +314,9 @@ export function Guide({ overview, onChanged, onFinish }: { overview: Overview; o
   const sv = info?.service;
   const deckyCurrent = d?.installed != null && d.installed === d.bundled;
   // The device step starts on the first thing left to set up, else on Next.
-  const steamTodo = overview.steamFound && !!info && !info.inSteam;
-  const deckyCanInstall = !!d && (d.terminal || d.direct) && !deckyCurrent;
-  const firstTodo = steamTodo ? "steam" : deckyCanInstall ? "decky" : sv?.systemd && !sv.running ? "service" : "next";
+  const steamTodo = overview.steamFound && !!info && (!info.inSteam || info.inSteam.stale);
+  const deckyTodo = !!d && deckyCanInstall(d) && !deckyCurrent;
+  const firstTodo = steamTodo ? "steam" : deckyTodo ? "decky" : sv?.systemd && !sv.running ? "service" : "next";
 
   return (
     <div className="hh-guide">
@@ -564,13 +562,13 @@ export function Guide({ overview, onChanged, onFinish }: { overview: Overview; o
               <div className="hh-setup-row">
                 <span>
                   <b>{h.steamTitle}</b>
-                  <span className="muted">{g.steamWhy}</span>
+                  <span className="muted">{info.inSteam?.stale ? h.steamStaleHint : g.steamWhy}</span>
                 </span>
-                {info.inSteam ? (
+                {info.inSteam && !info.inSteam.stale ? (
                   <Badge tone="ok">{h.steamIn}</Badge>
                 ) : (
                   <button data-nav data-autofocus={firstTodo === "steam" || undefined} onClick={() => setAsking("steam")}>
-                    <Icon name="steam" size={20} /> {h.steamAdd}
+                    <Icon name="steam" size={20} /> {info.inSteam ? h.steamUpdate : h.steamAdd}
                   </button>
                 )}
               </div>
@@ -587,7 +585,7 @@ export function Guide({ overview, onChanged, onFinish }: { overview: Overview; o
                   ) : (
                     <Badge tone="muted">{d.loader ? h.deckyNot : h.deckyNoLoader}</Badge>
                   )}
-                  {deckyCanInstall && (
+                  {deckyTodo && (
                     <button data-nav data-autofocus={firstTodo === "decky" || undefined} onClick={() => void deckyInstall()}>
                       <Icon name="download" size={20} /> {d.installed == null ? h.deckyInstall : h.deckyUpdate}
                     </button>

@@ -4,6 +4,7 @@
 import { useEffect, useState } from "react";
 import { api, errorText, HandheldInfo, HandheldMode } from "../api";
 import { msg, useT } from "../i18n";
+import { deckyCanInstall, deckyDone } from "./decky";
 import { withSteamClosed } from "./steamAction";
 import { Badge, Button, Hint, Icon, useUi } from "./ui";
 
@@ -50,11 +51,8 @@ export function HandheldPanel({ onHandheld }: { onHandheld?: () => void }) {
 
   const deckyInstall = async () => {
     try {
-      // DroidDeck: straight into its Decky; elsewhere a terminal asks for the password.
-      const direct = !!info?.decky?.direct;
-      const lingering = await api.deckyInstall();
-      if (direct) ui.toast(msg().handheld.deckyDroidDone, "ok");
-      else ui.toast(lingering === false ? msg().handheld.serviceLinger : msg().handheld.deckyTerminal);
+      // Decky Loader or DroidDeck's Decky takes it straight in; else a terminal asks for the password.
+      deckyDone(await api.deckyInstall(), ui);
       await load();
     } catch (e) {
       ui.toast(errorText(e), "bad");
@@ -106,7 +104,16 @@ export function HandheldPanel({ onHandheld }: { onHandheld?: () => void }) {
           {h.steamTitle} <Hint text={h.xboxHow} />
         </span>
         <div className="row">
-          {info?.inSteam ? <Badge tone="ok">{h.steamIn}</Badge> : <Badge tone="muted">{h.steamNot}</Badge>}
+          {info?.inSteam?.stale ? (
+            <>
+              <Badge tone="warn">{h.steamStale}</Badge>
+              <Hint text={h.steamStaleHint} />
+            </>
+          ) : info?.inSteam ? (
+            <Badge tone="ok">{h.steamIn}</Badge>
+          ) : (
+            <Badge tone="muted">{h.steamNot}</Badge>
+          )}
           <Button small icon="steam" onClick={addToSteam}>
             {info?.inSteam ? h.steamUpdate : h.steamAdd}
           </Button>
@@ -123,7 +130,7 @@ export function HandheldPanel({ onHandheld }: { onHandheld?: () => void }) {
             ) : (
               <Badge tone="muted">{d.loader ? h.deckyNot : h.deckyNoLoader}</Badge>
             )}
-            {(d.terminal || d.direct) && !deckyCurrent && (
+            {deckyCanInstall(d) && !deckyCurrent && (
               <Button small icon="download" onClick={deckyInstall}>
                 {d.installed == null ? h.deckyInstall : h.deckyUpdate}
               </Button>

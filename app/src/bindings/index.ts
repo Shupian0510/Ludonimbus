@@ -38,6 +38,7 @@ export type * from "./CloudView";
 export type * from "./CollectionStats";
 export type * from "./ConflictInfo";
 export type * from "./DeckyInfo";
+export type * from "./DeckyInstalled";
 export type * from "./DeviceGames";
 export type * from "./DeviceHas";
 export type * from "./DeviceInfo";

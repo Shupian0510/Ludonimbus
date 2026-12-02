@@ -1,10 +1,10 @@
 //! The background service on Linux: [`crate::headless`] run by
 //! `systemd --user`, for Steam Deck Game Mode, where the desktop app doesn't
 //! run (docs/archive/plan-platforms.md §2.1). Both `scripts/install-linux.sh` (the
-//! tarball) and the app (an AppImage on its own: Settings › Big screen &
-//! Switch, and before installing the Decky plugin, which talks to it) write
-//! the same unit, running the AppImage with [`AGENT_ARG`], so in-app updates
-//! update the service too. Not in the Flatpak: the sandbox can't reach
+//! tarball) and the app (when the AppImage installed itself,
+//! [`crate::selfinstall`]; Settings › Big screen & Switch; before installing
+//! the Decky plugin, which talks to it) write the same unit, running the
+//! AppImage with [`AGENT_ARG`], so in-app updates update the service too. Not in the Flatpak: the sandbox can't reach
 //! systemd (`install-linux.sh --flatpak` does it there, with the Flatpak's
 //! `ludonimbus-agent`).
 
@@ -156,6 +156,20 @@ pub fn follow_appimage() -> Result<bool> {
     }
     std::fs::write(&file, unit_text(&command()?))?;
     let _ = systemctl(&["daemon-reload"]) && systemctl(&["try-restart", UNIT]);
+    Ok(true)
+}
+
+/// Stop and remove the service Ludonimbus set up (`--uninstall`); the
+/// Flatpak's and any other unit stay. Whether there was one.
+pub fn remove() -> Result<bool> {
+    let Some(file) = unit_file().filter(|f| f.is_file()) else { return Ok(false) };
+    let unit = std::fs::read_to_string(&file)?;
+    if !ours(&unit, &crate::paths::data_dir().join("bin").join("ludonimbus-agent")) {
+        return Ok(false);
+    }
+    let _ = systemctl(&["disable", "--now", UNIT]);
+    std::fs::remove_file(&file).with_context(|| file.display().to_string())?;
+    let _ = systemctl(&["daemon-reload"]);
     Ok(true)
 }
 

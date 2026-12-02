@@ -58,19 +58,21 @@ scripts/prepare-sidecars.sh            # 启动包装器 + Ludusavi 官方 Linux
 cargo build -p ludonimbus-app          # 前端用 Windows 这边 npm run build 生成的 app/dist
 ```
 
-CI 的 `linux` 任务（ubuntu-24.04）跑同样的测试，并检查桌面应用能编译。`linux-build`（每次合并进 dev）用 [`linux-package.yml`](../.github/workflows/linux-package.yml) 打出 Linux 下载包和 Decky 插件，做法和下面相同：
+CI 的 `linux` 任务（ubuntu-24.04）跑同样的测试，并检查桌面应用能编译。`linux-build`（每次合并进 dev）用 [`linux-package.yml`](../.github/workflows/linux-package.yml) 打出 AppImage 和 Decky 插件，做法和下面相同：
 
 ```bash
 scripts/build-decky.sh                              # Decky 插件 → app/src-tauri/plugin/Ludonimbus-decky.zip（应用带着它）
 scripts/prepare-sidecars.sh --release
 cargo build --release -p ludonimbus-agent          # Flatpak 用的后台服务
 (cd app && npx tauri build --bundles appimage)      # 要 libfuse2；容器里设 APPIMAGE_EXTRACT_AND_RUN=1
-# 下载包 = AppImage + target/release/ludonimbus-run + ludonimbus-agent + scripts/install-linux.sh
+# 发布的只有 AppImage（打开就自己安装，见下面）；CI 产物另有 tar 包 = AppImage + ludonimbus-run + ludonimbus-agent + scripts/install-linux.sh，给 Flatpak 任务用
 ```
 
 `linux-package.yml` 的 `arch` 输入选 x86_64 或 aarch64：aarch64 在 GitHub 的 ARM 机器（`ubuntu-22.04-arm`）上编，Ludusavi 没有 ARM 版，在那里用 `cargo install` 从源码编（版本同 `prepare-sidecars.sh` 的 `LUDUSAVI_VERSION`），再用 `--ludusavi` 交给 `prepare-sidecars.sh`。CI 每次合并进 dev 两种都打（`linux-build`、`linux-build-arm`），发布时 `release.yml` 把两个 AppImage 单独放进 Release，有更新签名私钥时签好，并写进 `latest.json` 的 `linux-x86_64` / `linux-aarch64`，Linux 版因此能在应用里更新。Linux 版的资源比 Windows 多一个 Decky 插件（`tauri.linux.conf.json`）；`prepare-sidecars.sh --stand-ins` 给编译检查放一个空文件，应用认出它是空的就不显示「Decky 插件」那一行。
 
-**Decky 插件**（`plugin-decky/`，游戏模式的快捷菜单）：`npm ci && npm run build` 生成 `dist/index.js`；装到 Deck 时把 `dist/`、`main.py`、`plugin.json`、`package.json` 放进 `~/homebrew/plugins/Ludonimbus/`（`scripts/build-decky.sh` 打成 ZIP）。应用里的「安装」（[`core::decky`](../crates/core/src/decky.rs)）把带着的 ZIP 解到临时文件夹，打开终端（Konsole 优先，Flatpak 和 DroidDeck 里不开）运行一个脚本：没装 Decky Loader 时先 `curl -L …/install_release.sh | sh`（Decky 官方的命令行安装器），再 `sudo` 复制到 `~/homebrew/plugins/Ludonimbus`、重启 `plugin_loader`；从 AppImage 打开终端时去掉 AppImage 给自己 GTK 设的环境变量（`paths::host_command`）。「保存 ZIP」复制到「下载」文件夹。后端只读 `~/.config/Ludonimbus/agent.json` 转发请求。本机接口只有一份实现，在 core 的 [`localapi`](../crates/core/src/localapi/mod.rs)，桌面应用和后台服务共用，说明见 [steam-plugin.md](steam-plugin.md)；测试是 `crates/core/tests/local_api.rs`（临时端口、假的宿主和临时数据文件夹）。
+**AppImage 自己安装**（[`core::selfinstall`](../crates/core/src/selfinstall.rs)）：桌面应用和大屏幕一启动（启动包装器的提问、`--agent` 不算），在别处打开的 AppImage 把自己复制到 `~/.local/share/ludonimbus/Ludonimbus.AppImage`（和 `install-linux.sh` 同一个位置，先复制到旁边再改名），在旁边的 `version` 里记下版本，从那里重新启动自己（带 `LUDONIMBUS_JUST_INSTALLED`，新的那个开启后台服务并提示已安装），然后退出；那里已经有同样新或更新的版本时直接启动它。从装好的位置启动时写应用菜单项和图标（`~/.local/share/applications/ludonimbus.desktop`，内容一样就不写）。DroidDeck（它自己管导入的 AppImage）、Flatpak 不做。被另一份启动的（`LUDONIMBUS_HANDED_OVER`）不会再转手，两份不会互相启动。Ludonimbus 自己的 Steam 快捷方式还指向下载的那个文件时，Steam 关着的时候改指向装好的这一个（`handheld::own_shortcut_stale`），设置和引导里显示「需要重新添加」。`<AppImage> --uninstall` 移除后台服务、菜单项、图标、`<data>/bin`、开机启动、程序本身（Steam 关着时也移除 Steam 里的 Ludonimbus），设置和同步记录留着。
+
+**Decky 插件**（`plugin-decky/`，游戏模式的快捷菜单）：`npm ci && npm run build` 生成 `dist/index.js`；装到 Deck 时把 `dist/`、`main.py`、`plugin.json`、`package.json` 放进 `~/homebrew/plugins/Ludonimbus/`（`scripts/build-decky.sh` 打成 ZIP）。应用里的「安装」先看 Decky Loader 在不在运行（`127.0.0.1:1337/auth/token` 有回应）：在的话交给它装（[`core::deckyapi`](../crates/core/src/deckyapi.rs)，和它自己「从 ZIP 文件安装插件」走同一条路：WebSocket 上 `utilities/install_plugin` 一个 `file://` ZIP，收到确认请求的事件后 `utilities/confirm_plugin_install`；ZIP 先复制到 `~/.cache/ludonimbus`，因为 root 读不了 AppImage 的挂载），然后看插件文件夹里的版本对不对。Decky 3 一次只接一个 WebSocket，连上时它前端的连接会断开、5 秒后自己重连，错过「插件已加载」的事件，所以 Steam 开着时 7 秒后经 `/methods/execute_in_tab` 让前端 `loader/reload_plugin`。2026-12-02 用 Decky Loader 的真实后端（GitHub 源码，WSL 里跑，也模拟了占着连接的前端）测过安装和更新。Decky Loader 不在或拒绝时，（[`core::decky`](../crates/core/src/decky.rs)）把带着的 ZIP 解到临时文件夹，打开终端（Konsole 优先，Flatpak 和 DroidDeck 里不开）运行一个脚本：没装 Decky Loader 时先 `curl -L …/install_release.sh | sh`（Decky 官方的命令行安装器），再 `sudo` 复制到 `~/homebrew/plugins/Ludonimbus`、重启 `plugin_loader`；从 AppImage 打开终端时去掉 AppImage 给自己 GTK 设的环境变量（`paths::host_command`）。「保存 ZIP」复制到「下载」文件夹。后端只读 `~/.config/Ludonimbus/agent.json` 转发请求。本机接口只有一份实现，在 core 的 [`localapi`](../crates/core/src/localapi/mod.rs)，桌面应用和后台服务共用，说明见 [steam-plugin.md](steam-plugin.md)；测试是 `crates/core/tests/local_api.rs`（临时端口、假的宿主和临时数据文件夹）。
 
 **后台服务**（[`core::headless`](../crates/core/src/headless.rs)）：`ludonimbus-agent` 和带 `--agent` 的应用跑的是同一份代码。`install-linux.sh` 和应用（只下载了 AppImage 时，「设置 → 大屏幕与 Switch」或安装 Decky 插件之前，[`core::service`](../crates/core/src/service.rs)）写同一个用户服务，运行 AppImage 加 `--agent`，所以应用内更新也会更新后台服务（更新后 `try-restart`）。应用启动时，用户服务运行的是别处的 AppImage 或旧版装的单独 `ludonimbus-agent` 时，改成现在这个 AppImage（`service::follow_appimage`）。`ludonimbus-agent --once` 只补做一次「被强制结束的包装器」然后退出，排查时有用；正常由 `systemd --user` 一直运行，日志和应用写在同一个文件夹。用户服务以较低的 CPU 和磁盘优先级运行（`Nice=10`、`IOSchedulingClass=best-effort`、`IOSchedulingPriority=7`），并尝试为当前用户打开 lingering（`loginctl enable-linger`），让它在切换游戏模式 / 桌面模式（会注销）后继续运行；要密码时脚本会打印那一条 `sudo loginctl enable-linger <用户>`。Decky 面板连不上 Ludonimbus 时，「启动 Ludonimbus」经插件的 Python 后端运行 `systemctl --user start ludonimbus-agent.service`。
 
@@ -88,7 +90,7 @@ cargo build --release -p ludonimbus-agent          # Flatpak 用的后台服务
 
 - **Steam 的文件**：沙箱里看不到 Steam 在不在运行，也不能关闭或启动它，所以不改 Steam 的文件：加到 Steam、修复快捷方式、写文件改启动选项、装 Millennium 都会提示改用 AppImage（`steam::outside_sandbox`）。Steam 插件连着时，启动选项和 Steam 云开关经插件由 Steam 自己改，照常可用。
 - **沙箱外的进程**：不经包装器启动的游戏（直接打开、在模拟器里开）看不到，玩完后不会自动同步；经 Steam 启动（包装器）照常。包装器的运行标记一律当作「在运行」，被强制结束的会话由沙箱外的后台服务补做。
-- **后台服务**：不能在沙箱里安装或启动 systemd 用户服务。游戏模式要后台服务时，在桌面模式的终端里运行 Linux 下载包的 `./install-linux.sh --flatpak`：写一个用 `flatpak run --command=ludonimbus-agent io.github.shupian0510.ludonimbus` 运行后台服务的用户服务（同样的优先级和 lingering）。它在沙箱里运行，限制同上；也可以直接装 Linux 下载包的后台服务（`./install-linux.sh`），两者用同一个数据文件夹。
+- **后台服务**：不能在沙箱里安装或启动 systemd 用户服务。游戏模式要后台服务时，在桌面模式的终端里运行仓库里的 `scripts/install-linux.sh --flatpak`（CI 产物的 tar 包里也有）：写一个用 `flatpak run --command=ludonimbus-agent io.github.shupian0510.ludonimbus` 运行后台服务的用户服务（同样的优先级和 lingering）。它在沙箱里运行，限制同上；也可以直接装 Linux 下载包的后台服务（`./install-linux.sh`），两者用同一个数据文件夹。
 - **托盘**：托盘图标要桌面有 StatusNotifier 宿主（Deck 的桌面模式 KDE 有）；做不出托盘图标时，关闭窗口就退出，不再藏到托盘里（再打开 Ludonimbus 时窗口照常出来）。
 - **更新**：应用里的「更新」不管 Flatpak；用新的 `Ludonimbus.flatpak` 覆盖安装。
 
