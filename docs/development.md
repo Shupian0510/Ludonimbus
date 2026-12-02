@@ -107,6 +107,8 @@ cd tests/host && make && ./unit_test /tmp/unit   # 共用部分的 Linux 版（�
 
 **Switch 局域网接口**：协议见 [nx-protocol.md](nx-protocol.md)；`crates/core/tests/nx_lan.rs` 按 Switch 的角色走一遍，不用 TLS。要试真正的 HTTPS，在设置里打开「允许 Switch 连接」，然后 `curl -k https://127.0.0.1:47716/nx/v1/hello`。
 
+**测试不碰真实数据**：调试版里，名字不是 `ludonimbus`、`ludonimbus-app`、`ludonimbus-run`、`ludonimbus-agent` 的程序（测试、example、它们的副本）没设 `LUDONIMBUS_HOME` 时用 `%TEMP%\ludonimbus-test-<进程号>`，账号凭据也放在那里，不进系统的凭据管理器（`paths::is_test_program`）。测试仍然要自己设 `LUDONIMBUS_HOME`（core 的单元测试用 `paths::TestEnv`），否则几个测试会共用一个文件夹。以前没有这一层：2026-12-02 循环跑单元测试时，一份空配置写到了开发机真实的 `config.json` 上。
+
 写测试时注意：Linux 上 `\` 不是路径分隔符，`tmp.join(r"a\b")` 会建出一个名字里带反斜杠的文件。测试里的路径用 `/`（Windows 也认）；需要绝对路径的 Windows 例子用 `util::test_path(r"D:\Emu")`，在 Linux 上会变成 `/d/Emu`。代码里比较、拼接路径用 `util::same_path` / `util::native_sep` / `std::path::MAIN_SEPARATOR`，不要写死 `\`。
 
 ## 测试与排查
