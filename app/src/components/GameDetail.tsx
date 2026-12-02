@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { achievementsApi } from "../achievementsApi";
 import { api, errorText, GameView, LocalFile, Outcome, Overview, SaveCandidate, SaveSources, seenOf, StatusReport, SteamPlaytimeGap } from "../api";
 import { bytes, dateTime, duration, healthText, outcomeText, playtimeTip } from "../format";
 import { msg, useT } from "../i18n";
@@ -143,6 +144,25 @@ export function GameDetail({
     );
     return () => void (live = false);
   }, [game.key, game.steam?.appid, game.running, versionsKey, gapTick]);
+  // Steam shows the shortcut's achievements through the plugin, from Ludonimbus's record: with a source linked, 「恢复成就」 reads them again.
+  const [achLinked, setAchLinked] = useState(false);
+  useEffect(() => {
+    if (!game.steam) return setAchLinked(false);
+    let live = true;
+    achievementsApi.view(game.key).then(
+      (v) => live && setAchLinked(!!v.source),
+      () => live && setAchLinked(false),
+    );
+    return () => void (live = false);
+  }, [game.key, game.steam?.appid]);
+  const restoreAchievements = async () => {
+    try {
+      const v = await achievementsApi.refresh(game.key);
+      ui.toast(msg().game.steamAchievements.restored(v.unlocked, v.total), "ok");
+    } catch (e) {
+      ui.toast(errorText(e), "bad");
+    }
+  };
   const [heroFailed, setHeroFailed] = useState(false);
   const [logoFailed, setLogoFailed] = useState(false);
   const [dialog, setDialog] = useState<"art" | "steam" | "takeover" | "playtime" | null>(sceneIs("art-picker") ? "art" : sceneIs("playtime-panel") ? "playtime" : null);
@@ -636,6 +656,11 @@ export function GameDetail({
                         }}
                       >
                         {g.steamPlaytime.restoreButton}
+                      </Button>
+                    )}
+                    {achLinked && (
+                      <Button small icon="trophy" title={g.steamAchievements.title} onClick={() => void restoreAchievements()}>
+                        {g.steamAchievements.button}
                       </Button>
                     )}
                     {game.steam.created && (

@@ -1635,6 +1635,11 @@ export const game: typeof Zh.game = {
     restored: (had) => `Steam's playtime is back to ${had}`,
     restoreButton: "Restore play time",
   },
+  steamAchievements: {
+    button: "Restore achievements",
+    title: "Steam shows this game's achievements through the Ludonimbus plugin, from Ludonimbus's record. If they look wrong, read the achievement source again and Steam's game page shows what was read (within 20 seconds if it's open).",
+    restored: (unlocked, total) => `Achievements read again: ${unlocked} / ${total}; Steam shows these`,
+  },
   steamHint: "When on, the Steam shortcut starts the game through Ludonimbus: cloud saves are pulled before it starts and uploaded after it exits. The shortcut only stores the game ID; Ludonimbus keeps track of where the game is, so updating an emulator doesn't require changing Steam.",
   addSteamHint: "Create a Steam shortcut in one click: starting from Steam syncs saves automatically, and Steam's playtime, screenshots and controller settings work too.",
   addSteamNeedsExe: "Set the game's program first, then you can add it to Steam in one click.",
