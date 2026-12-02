@@ -6,12 +6,12 @@ use crate::achievements as ach;
 use crate::config::{self, AppConfig, GameEntry};
 use crate::snapshot::Trigger;
 use crate::sync::{self, Ctx, Outcome, Resolution, Status, StatusReport};
-use crate::{artsync, catchup, games, pause, playtime, savelib, state, steam, steamcloud, tr};
+use crate::{artsync, catchup, discover, games, pause, playtime, savelib, state, steam, steamcloud, tr};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// A cached status younger than this is returned as is, even with `refresh=1`.
@@ -203,6 +203,8 @@ fn route(host: &Arc<dyn Host>, req: &Request) -> ApiResult {
             Ok(changes::wait(host.as_ref(), after, Duration::from_secs(wait)))
         }
         ("GET", ["v1", "games", key, "art", kind]) => art(key, kind),
+        // API 11: adding a game from inside Steam.
+        ("POST", ["v1", "steam", "apps", appid, "add"]) => add_app(host.as_ref(), parse_appid(appid)?, account()),
         _ => Err(ApiError::new(404, "not found")),
     }
 }
@@ -391,9 +393,32 @@ fn cache_check(key: &str, report: &StatusReport) {
 fn steam_app_status(host: &dyn Host, appid: u32, account: Option<&str>, refresh: bool) -> ApiResult {
     let cfg = config::load()?;
     let Some(g) = steam::game_of_app(&cfg, appid, account).cloned() else {
-        return Ok(json!({ "managed": false }));
+        // API 11: whether it can be added from inside Steam, and what it is called.
+        let name = discover::steam_game_name(&cfg, account, appid);
+        return Ok(json!({ "managed": false, "addable": name.is_some(), "name": name, "apiVersion": API_VERSION }));
     };
     game_status(host, cfg, g, refresh)
+}
+
+/// `POST /v1/steam/apps/{appid}/add`: into the library with the saves known
+/// for it ([`discover::add_steam_game`]), one at a time. Already there: its key.
+fn add_app(host: &dyn Host, appid: u32, account: Option<&str>) -> ApiResult {
+    static ADDING: Mutex<()> = Mutex::new(());
+    let _one = super::lock(&ADDING);
+    let cfg = config::load()?;
+    let answer = |g: &GameEntry| json!({ "ok": true, "key": g.key, "name": g.name, "store": g.store.as_ref().map(|_| steamcloud::state(g)) });
+    if let Some(g) = steam::game_of_app(&cfg, appid, account) {
+        return Ok(answer(g));
+    }
+    if discover::steam_game_name(&cfg, account, appid).is_none() {
+        return Err(ApiError::new(404, tr!("Steam 里没有这个游戏", "This game isn't in Steam")));
+    }
+    // Where it keeps its saves isn't known, mostly: the user points to them in Ludonimbus.
+    let g = discover::add_steam_game(&cfg, account, appid).map_err(|e| ApiError::new(409, format!("{e:#}")))?;
+    log(format!("{}: added from inside Steam (app {appid})", g.key));
+    host.library_changed();
+    changes::notify();
+    Ok(answer(&g))
 }
 
 /// A game's status: by its Steam app id, or (API 6) by its key.

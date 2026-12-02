@@ -158,11 +158,18 @@ pub struct StoreApp {
     pub icon: Option<String>,
 }
 
+/// The games Steam installed, without its own tools (Proton, runtimes…).
+fn games_in(root: &Path) -> Vec<InstalledApp> {
+    let mut apps = steam::installed_apps(root);
+    apps.retain(|a| !a.is_tool());
+    apps
+}
+
 /// The games Steam installed, for the account in use, by name.
 pub fn apps(cfg: &AppConfig) -> Vec<StoreApp> {
     let Ok((root, account)) = steam_account(cfg) else { return Vec::new() };
     let fresh = plugin::Fresh::load();
-    let mut out: Vec<StoreApp> = steam::installed_apps(&root)
+    let mut out: Vec<StoreApp> = games_in(&root)
         .into_iter()
         .map(|a| {
             let entry = entry_of(cfg, &account, a.appid);
@@ -311,6 +318,31 @@ pub fn add(cfg: &AppConfig, account: &str, appid: u32, choice: FoundChoice, kept
     };
     let known = ludusavi::game_files(&title.iter().cloned().collect());
     insert(&root, account, &app, title, choice, mode_for(&root, account, appid, kept_by_steam), &known).map(games::added)
+}
+
+/// The game `appid`, when Steam installed it here. `None` for Steam's own tools.
+pub fn installed_game(cfg: &AppConfig, appid: u32) -> Option<InstalledApp> {
+    installed(&steam_root(cfg).ok()?, appid).ok().filter(|a| !a.is_tool())
+}
+
+/// The game `appid` Steam installed ([`installed_game`]) as a result to add
+/// like a scanned one, with its program and folder: to look for saves
+/// nothing knows.
+pub fn found(cfg: &AppConfig, appid: u32) -> Option<discover::Found> {
+    let app = installed_game(cfg, appid)?;
+    Some(discover::Found {
+        id: format!("steam:{appid}"),
+        match_key: discover::match_key(&app.name),
+        source: "steam".into(),
+        platform: Some("steam".into()),
+        install_store: Some("steam".into()),
+        exe: discover::pick_exe(&app.install_dir).map(|e| e.to_string_lossy().into_owned()),
+        install: Some(app.install_dir.to_string_lossy().into_owned()),
+        name: app.name,
+        store_game: true,
+        store_appid: Some(appid),
+        ..Default::default()
+    })
 }
 
 /// Where Steam Cloud keeps a game's files on this device, as Steam noted
@@ -480,7 +512,7 @@ pub fn add_many(cfg: &AppConfig, appids: &[u32]) -> Vec<Done> {
 /// are reported.
 pub fn backup_all(cfg: &AppConfig) -> Vec<Done> {
     let Ok((root, account)) = steam_account(cfg) else { return Vec::new() };
-    let new: Vec<u32> = steam::installed_apps(&root).iter().filter(|a| entry_of(cfg, &account, a.appid).is_none()).map(|a| a.appid).collect();
+    let new: Vec<u32> = games_in(&root).iter().filter(|a| entry_of(cfg, &account, a.appid).is_none()).map(|a| a.appid).collect();
     add_many(cfg, &new)
 }
 
@@ -508,7 +540,7 @@ pub fn backup_new(cfg: &AppConfig) -> Vec<Done> {
         return Vec::new();
     }
     let Ok((root, account)) = steam_account(cfg) else { return Vec::new() };
-    let installed: Vec<u32> = steam::installed_apps(&root).iter().map(|a| a.appid).collect();
+    let installed: Vec<u32> = games_in(&root).iter().map(|a| a.appid).collect();
     let seen = state::load().steam_seen;
     let new = fresh(&installed, &seen, |id| entry_of(cfg, &account, id).is_some());
     if let Err(e) = state::update(|s| s.steam_seen.extend(installed.iter().copied())) {

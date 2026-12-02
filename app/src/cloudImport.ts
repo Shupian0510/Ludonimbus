@@ -29,10 +29,14 @@ export function sameFormat(game: CloudOnlyView, found: Found): boolean {
  */
 export function steamFound(i: OtherInstall): Found | null {
   const appid = i.id.startsWith("steam:") ? Number(i.id.slice("steam:".length)) : NaN;
-  if (!Number.isInteger(appid)) return null;
+  return Number.isInteger(appid) ? { ...steamGame(appid, i.name), logo: i.logo ?? undefined } : null;
+}
+
+/** A game Steam installed, as a result of the scan: adding it adds it as Steam's. */
+export function steamGame(appid: number, name: string): Found {
   return {
-    id: i.id,
-    name: i.name,
+    id: `steam:${appid}`,
+    name,
     source: "steam",
     platform: "steam",
     notInstalled: false,
@@ -54,9 +58,8 @@ export function steamFound(i: OtherInstall): Found | null {
     addedKey: null,
     registryOnly: false,
     installStore: "steam",
-    matchKey: i.name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, ""),
+    matchKey: name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, ""),
     wholeEmulator: false,
-    logo: i.logo ?? undefined,
   };
 }
 

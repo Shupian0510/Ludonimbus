@@ -419,6 +419,7 @@ fn main() {
             commands::steam::steam_set_root,
             commands::steam::steam_cloud_apps,
             commands::steam::steam_cloud_add,
+            commands::steam::steam_cloud_found,
             commands::steam::steam_cloud_status,
             commands::steam::steam_cloud_take_over,
             commands::steam::steam_cloud_hand_back,

@@ -46,6 +46,11 @@ impl Host for App {
         let _ = self.0.emit("sync-finished", event);
     }
 
+    fn library_changed(&self) {
+        let _ = self.0.emit("library-changed", ());
+        crate::autoart::kick();
+    }
+
     fn open_game(&self, key: &str) -> bool {
         show_main(&self.0);
         let _ = self.0.emit("open-game", key.to_string());

@@ -8,11 +8,12 @@
 // back, and finishing it counts as done for the desktop guide too (Settings
 // opens it again).
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, type CloudOnlyView, errorText, type Found, type HandheldInfo, type Overview, seenOf, type Settings, type StatusReport } from "../api";
+import { api, type CloudOnlyView, errorText, type Found, type HandheldInfo, type Overview, seenOf, type Settings, type StatusReport, type SteamCloudApp } from "../api";
 import type { LocalFiles } from "../bindings";
 import { groupOf, mergeFound, scanLudusaviOnce } from "../components/addScan";
 import { deckyCanInstall, deckyDone } from "../components/decky";
 import { matchOf, takeable } from "../components/Onboarding";
+import { steamGame } from "../cloudImport";
 import { Badge, Icon, Spinner, useUi } from "../components/ui";
 import { bytes, outcomeText } from "../format";
 import { LANGS, msg, useI18n } from "../i18n";
@@ -84,14 +85,22 @@ export function Guide({ overview, onChanged, onFinish }: { overview: Overview; o
     scanned.current = true;
     api.scanQuick().then(setQuick, () => setQuick([]));
     scanLudusaviOnce().then(setLudusavi, () => setLudusavi([]));
+    api.steamCloudApps().then(setApps, () => undefined);
   }, [path, step]);
-  const found = useMemo(() => mergeFound([quick ?? []], ludusavi ?? []), [quick, ludusavi]);
+  // With the games Steam installed that the scans didn't name.
+  const [apps, setApps] = useState<SteamCloudApp[]>([]);
+  const found = useMemo(() => {
+    const list = mergeFound([quick ?? []], ludusavi ?? []);
+    const seen = new Set(list.map((f) => f.storeAppid));
+    const more = apps.filter((a) => !a.key && !seen.has(a.appid)).map((a) => steamGame(a.appid, a.name));
+    return [...list, ...more];
+  }, [quick, ludusavi, apps]);
   const library = useMemo(() => new Set(overview.games.map((x) => x.key)), [overview.games]);
   const scanning = quick === null || ludusavi === null;
 
   // A first device: the game picked, added, its saves, its first backup.
   const candidates = useMemo(
-    () => found.filter((f) => groupOf(f, library) === "ready").sort((a, b) => Number(b.saveFiles > 0) - Number(a.saveFiles > 0) || a.name.localeCompare(b.name, lang)),
+    () => found.filter((f) => groupOf(f, library) === "ready" || (f.storeAppid != null && !f.addedKey)).sort((a, b) => Number(b.saveFiles > 0) - Number(a.saveFiles > 0) || a.name.localeCompare(b.name, lang)),
     [found, library, lang],
   );
   const [added, setAdded] = useState<{ key: string; found: Found; check: StatusReport; files: LocalFiles | null } | null>(null);

@@ -44,3 +44,18 @@
 5. 从 Steam 启动一个在 Ludonimbus 里的游戏：面板**应该**显示它的云存档，「立即同步」能用。
 6. Stop session：〔核实〕 DroidDeck 能正常结束会话，没有卡住。
 7. 再导入一个别的版本、删掉旧的：从 Steam **应该**还能打开 Ludonimbus。
+
+## T4：从 Steam 下载的游戏、从 Decky 加入
+
+自动测试：`local_api.rs` 的 `endpoints`（加入 Steam 装的游戏和快捷方式、认不出存档、Steam 的工具和商店客户端不能加）、`steam_shortcuts.rs`（哪些是工具、同一个游戏在两个库里）、`stores/droiddeck.rs`、`paths.rs` 的 `drives_of_linux_and_steamos`、`headless.rs` 的 `follows_games_played_without_the_wrapper`。DroidDeck 的路径按它的源码和 2026-12-02 的会话日志核对：Steam 在 `/root/.local/share/Steam`（当时一个库、35 个应用），另加的库在 `/mnt/droiddeck-lib/<编号>`，存储卡 `/mnt/droiddeck-sd`，商店的游戏在 `/root/Games/Stores` 和 `/mnt/droiddeck-stores`，x86-64 的 Steam 在 `/root/.droiddeck-x64`。
+
+用户反馈（rc.40）：「添加游戏」里没有从 Steam 下载的游戏；Decky 面板对不在库里的游戏只会说去桌面模式加。
+
+1. 大屏幕「添加游戏」：**应该**有「Steam 安装的游戏」，列出装着的游戏，没有 Proton、Steam Linux Runtime、Steamworks Common Redistributables、FEX；**不应该**有「Epic Games Launcher」。〔核实〕 数目和 Steam 里「已安装」的对不对。
+2. 勾几个（或按 X 全选）按 Y：**应该**加入游戏库；认不出存档的留在「需要指定存档位置」里，按 A 能找。
+3. 游戏库里打开其中一个玩过的：**应该**有存档文件，「立即备份」能用。
+4. Decky 面板：启动一个不在库里的 Steam 游戏，**应该**有「加入 Ludonimbus」；按了以后**应该**变成它的云存档状态。〔核实〕 没有启动游戏、只打开它在 Steam 里的页面时，面板是不是这个游戏（不是的话也告诉我）。
+5. 接着玩一会儿、存一次档再退出，等半分钟：面板**应该**显示「已备份」，云端多一个版本，来自这台设备。〔核实〕 从头到尾没有打开过 Ludonimbus。
+6. 玩到一半直接 Stop session，再打开 Steam：几分钟内**应该**补上那一次备份。
+7. 非 Steam 的快捷方式（DroidDeck 加的游戏）同样试一次第 4、5 步。
+8. 设置 › Steam 打开「新装的 Steam 游戏自动备份」，在 Steam 里装一个小游戏：十分钟左右**应该**自己出现在游戏库里。
