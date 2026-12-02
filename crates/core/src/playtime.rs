@@ -37,6 +37,7 @@ use crate::cloud::gamedata::{self, Folders};
 use crate::cloud::store::{join, Store};
 use crate::config::{AppConfig, GameEntry};
 use crate::playclock::{self, Reading, STEAM};
+use crate::played::Sitting;
 use crate::{paths, savelib, util};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
@@ -404,7 +405,14 @@ pub fn ensure(cfg: &AppConfig, game: &GameEntry) -> Result<DeviceLog> {
 
 /// Record a finished session. Returns `false` when it was too short to count.
 pub fn record(cfg: &AppConfig, game: &GameEntry, start: DateTime<Utc>, end: DateTime<Utc>, via: Via) -> Result<bool> {
-    let secs = (end - start).num_seconds();
+    record_sitting(cfg, game, &Sitting::new(start), end, via)
+}
+
+/// [`record`] a game's sitting that ended at `end`: without the time the
+/// device slept meanwhile.
+pub fn record_sitting(cfg: &AppConfig, game: &GameEntry, sitting: &Sitting, end: DateTime<Utc>, via: Via) -> Result<bool> {
+    let start = sitting.since;
+    let secs = sitting.played(end).num_seconds();
     if secs < MIN_SESSION_SECS {
         return Ok(false);
     }

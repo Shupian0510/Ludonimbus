@@ -382,6 +382,19 @@ export function SettingsPage({
                     </div>
                   </div>
                 )}
+                {s.backupWhilePlaying != null && (
+                  <div className="field">
+                    <span>
+                      {t.policy.playingSetting} <Hint text={t.policy.playingSettingHint} />
+                    </span>
+                    <div className="row">
+                      <Toggle
+                        checked={s.backupWhilePlaying}
+                        onChange={(v) => api.saveSettings({ backupWhilePlaying: v }).then(() => done(msg().settings.saved), (e) => ui.toast(errorText(e), "bad"))}
+                      />
+                    </div>
+                  </div>
+                )}
                 <div className="field">
                   <span>
                     {t.policy.notifySetting} <Hint text={t.policy.notifySettingHint} />

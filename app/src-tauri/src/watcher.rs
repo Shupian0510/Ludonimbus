@@ -11,6 +11,8 @@
 //!   uploads what waits in the queue (see [`Backlog`])
 //! - keeps Steam games that Ludonimbus manages without the wrapper up to
 //!   date while they aren't running (see [`Unwrapped`])
+//! - on Linux, uploads the saves of a game while it is played
+//!   ([`ludonimbus_core::checkpoints`])
 //!
 //! While syncing is paused ([`ludonimbus_core::pause`]) nothing goes to the
 //! cloud from here: the backlog, screenshots and [`Unwrapped`] wait, and a
@@ -20,11 +22,12 @@
 use chrono::{DateTime, Utc};
 use ludonimbus_core::catchup::{self, Wrapper};
 use ludonimbus_core::localapi;
+use ludonimbus_core::played::Sitting;
 use ludonimbus_core::playtime::{self, Via};
 use ludonimbus_core::snapshot::Trigger;
 use ludonimbus_core::steamcloud::{self, Polled};
 use ludonimbus_core::sync::{self, Ctx, Outcome, Resolution};
-use ludonimbus_core::{config, logger, paths, played, spec, steam};
+use ludonimbus_core::{checkpoints, config, logger, paths, played, process, spec, steam};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -55,10 +58,10 @@ pub fn game_running(g: &config::GameEntry) -> bool {
     played::now(g)
 }
 
-fn record_playtime(cfg: &config::AppConfig, g: &config::GameEntry, start: DateTime<Utc>, via: Via) {
-    match playtime::record(cfg, g, start, Utc::now(), via) {
+fn record_playtime(cfg: &config::AppConfig, g: &config::GameEntry, sitting: &Sitting, until: DateTime<Utc>, via: Via) {
+    match playtime::record_sitting(cfg, g, sitting, until, via) {
         Ok(true) => {
-            logger::log("watcher", format!("{}: recorded {}s of playtime", g.key, (Utc::now() - start).num_seconds()));
+            logger::log("watcher", format!("{}: recorded {}s of playtime", g.key, sitting.played(until).num_seconds()));
             // Without auto-sync no save sync follows to upload it.
             if !g.auto_sync {
                 let (cfg, key) = (cfg.clone(), g.key.clone());
@@ -642,8 +645,8 @@ pub fn spawn(app: AppHandle) {
     std::thread::spawn(move || {
         // Games currently running → whether the Steam wrapper was handling them.
         let mut running: HashMap<String, bool> = HashMap::new();
-        // When games started outside the wrapper were first seen.
-        let mut seen_at: HashMap<String, DateTime<Utc>> = HashMap::new();
+        // Since when games started outside the wrapper are played.
+        let mut seen_at: HashMap<String, Sitting> = HashMap::new();
         // Games whose real game process (`waitFor`) is up, for upload-on-game-exit.
         let mut game_procs: HashSet<String> = HashSet::new();
         let mut last_vdf: Option<SystemTime> = None;
@@ -652,8 +655,10 @@ pub fn spawn(app: AppHandle) {
         let mut unwrapped = Unwrapped::new();
         let mut auto_pull = AutoPull::new();
         let mut tick: u64 = 0;
+        let mut checkpoints = checkpoints::Background::default();
         loop {
-            std::thread::sleep(Duration::from_secs(3));
+            let slept = process::rest(Duration::from_secs(3));
+            seen_at.values_mut().for_each(|s| s.slept(slept));
             tick += 1;
             let Ok(cfg) = config::load() else { continue };
             let playing = played::Playing::look();
@@ -678,7 +683,7 @@ pub fn spawn(app: AppHandle) {
                     }
                     let started = !running.contains_key(&g.key);
                     if started {
-                        seen_at.insert(g.key.clone(), Utc::now());
+                        seen_at.insert(g.key.clone(), Sitting::new(Utc::now()));
                     }
                     let wrapped = running.entry(g.key.clone()).or_insert(false);
                     if runner == Wrapper::Running {
@@ -695,7 +700,7 @@ pub fn spawn(app: AppHandle) {
                 // Not running any more.
                 let was = running.remove(&g.key);
                 let first_seen = seen_at.remove(&g.key);
-                if let Wrapper::Gone { started } = runner {
+                if let Wrapper::Gone { sitting, until } = runner {
                     changed = true;
                     // Claimed by renaming it first, as `catchup::stale_runners`
                     // does: a launch wrapper finishing the same session (it
@@ -706,8 +711,8 @@ pub fn spawn(app: AppHandle) {
                     if std::fs::rename(&marker, &claimed).is_err() {
                         continue;
                     }
-                    if let Some(start) = started {
-                        record_playtime(&cfg, g, start, Via::Steam);
+                    if let Some(s) = sitting {
+                        record_playtime(&cfg, g, &s, until, Via::Steam);
                     }
                     let _ = std::fs::remove_file(&claimed);
                     sync_screenshots_later(&app, &g.key);
@@ -716,8 +721,8 @@ pub fn spawn(app: AppHandle) {
                     }
                 } else if let Some(wrapped) = was {
                     changed = true;
-                    if let (false, Some(start)) = (wrapped, first_seen) {
-                        record_playtime(&cfg, g, start, Via::Direct);
+                    if let (false, Some(s)) = (wrapped, first_seen) {
+                        record_playtime(&cfg, g, &s, Utc::now(), Via::Direct);
                     }
                     if !wrapped && g.auto_sync {
                         background_sync(&app, &cfg, g, "game started outside the Steam wrapper has exited");
@@ -726,6 +731,18 @@ pub fn spawn(app: AppHandle) {
                     sync_screenshots_later(&app, &g.key);
                 }
             }
+
+            // Uploads while a game is played, where that is done (Linux).
+            let up = cfg.games.iter().filter_map(|g| Some((g.clone(), catchup::runner_sitting(&g.key).or_else(|| seen_at.get(&g.key).copied())?)));
+            let told = {
+                let app = app.clone();
+                move |key: &str, r: &anyhow::Result<sync::Kept>| {
+                    if matches!(r, Ok(sync::Kept::Uploaded)) {
+                        let _ = app.emit("sync-finished", SyncEvent { key: key.to_string(), name: String::new(), outcome: None, error: None });
+                    }
+                }
+            };
+            checkpoints.tick(&cfg, up, |key| crate::busy::begin(key).map(|g| Box::new(g) as localapi::Guard), told);
 
             wanted.tick(&app, &cfg);
             backlog.tick(&app, &cfg, &playing);

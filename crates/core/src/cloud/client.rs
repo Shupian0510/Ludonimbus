@@ -593,6 +593,13 @@ impl Cloud {
         Ok(self.access()? == Access::Legacy)
     }
 
+    /// Whether writing to the cloud first takes a while: 0.6 wrote games into
+    /// it, which [`Cloud::writable`] upgrades. One nobody has used yet is
+    /// ready at once.
+    pub fn has_to_be_upgraded(&self) -> Result<bool> {
+        Ok(self.is_legacy()? && self.store.list("games")?.iter().any(|e| e.is_dir))
+    }
+
     /// Make sure this build may write to the cloud; a cloud that 0.6 wrote
     /// is upgraded first ([`upgrade::run`]). Every function that writes
     /// save data calls this.

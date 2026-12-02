@@ -49,6 +49,8 @@
 //! GET  /v1/games/{key}/art/{kind}                         the game's cover, wide capsule, hero, logo or icon as a data URL (API 6)
 //! POST /v1/steam/apps/{appid}/add[?account={id}&sync=1]   add a game of Steam's (installed by it, or a shortcut) to the library (API 11); and sync it before launch (API 12)
 //! POST /v1/games/{key}/steam-sync?on=1|0                  sync a game before launch, through Steam while it runs (API 12)
+//! POST /v1/games/{key}/checkpoint                         upload a game's saves as they are now, while it runs (API 12)
+//! POST /v1/sleep                                          the device is about to sleep: the same for the games being played (API 12)
 //! GET  /v1/steam/plugin/caps?account={id}                 what the plugins connected here can do, for another program (API 12, see [`client`])
 //! POST /v1/steam/plugin/ask?account=&appid=&want=         ask them something of Steam, for another program (API 12)
 //! ```
@@ -63,8 +65,9 @@ pub mod plugin;
 mod routes;
 
 use crate::config::GameEntry;
+use crate::played::Sitting;
 use crate::sync::Outcome;
-use crate::{logger, paths, played, process, util};
+use crate::{catchup, logger, paths, played, process, util};
 use anyhow::{anyhow, Result};
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
@@ -108,7 +111,9 @@ use std::time::{Duration, Instant};
 /// API 12: a plugin says with its poll which games Steam runs (`run`,
 /// [`plugin::Running`]); a game is synced before launch without closing Steam
 /// (`steam-sync`, and `sync=1` when adding it), also for another program
-/// that asks the plugins through this API ([`client`]).
+/// that asks the plugins through this API ([`client`]); the saves of a game
+/// that is being played are uploaded before the device sleeps (`sleep`), and
+/// when the user asks (`checkpoint`).
 pub const API_VERSION: u32 = 12;
 
 fn log(msg: impl AsRef<str>) {
@@ -154,6 +159,11 @@ pub trait Host: Send + Sync + 'static {
     fn games_running(&self, games: &[GameEntry]) -> HashSet<String> {
         let playing = played::Playing::look();
         games.iter().filter(|g| playing.of(g)).map(|g| g.key.clone()).collect()
+    }
+
+    /// Since when the game is being played, as far as this program knows.
+    fn sitting(&self, key: &str) -> Option<Sitting> {
+        catchup::runner_sitting(key)
     }
 
     /// A sync, restore or apply the API started has ended (the game is still

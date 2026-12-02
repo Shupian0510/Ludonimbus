@@ -70,6 +70,8 @@ ludonimbus-agent ┘   （没有窗口的后台服务：Steam Deck 游戏模式�
 | GET | `/v1/changes?after={seq}&wait={秒}` | （API 6）等到面板显示的东西可能变了（最多 `wait` 秒，上限 25）再返回 `{ seq, paused, apiVersion }`。见下面「变化」 |
 | POST | `/v1/steam/apps/{appid}/add?account={id}&sync=1` | （API 11）把 Steam 里的游戏加入游戏库，存档位置用已经知道的（`discover::add_steam_game`）：Steam 装的游戏和「添加游戏」里一样（Steam 云管着的加成备份，没有 Steam 云的加成同步），快捷方式保留快捷方式。返回 `{ ok, key, name, store }`，已经在库里时也是。带 `sync=1`（API 12）时加完再做一遍 `steam-sync?on=1`，结果在 `sync` 里，没做成的原因在 `syncError` 里（游戏照样加进来了）。不知道存档在哪里时 409，错误里写原因；Steam 里没有它、或者不能加时 404。可能要先读一次 Ludusavi 的数据库，插件后端等 120 秒 |
 | POST | `/v1/games/{key}/steam-sync?on=1\|0` | （API 12）启动前也同步，Steam 开着就改。快捷方式：插件在 Steam 里把包装器写进它的启动选项（Linux；Windows 上还要改目标程序，要关 Steam），返回 `sync: "on" \| "off"`；插件没连上、Steam 没改过来时 409，原因在 `error` 里。Steam 安装的游戏：记下来（`StoreLink.wants_sync`，状态里是 `wantsSync`），返回 `sync: "waiting"`，等它没在运行、Steam 云也同步完了，由提供接口的程序经插件接管（`steamcloud::finish_wanted`）；一直做不成的试 5 次后放弃，原因写进 `lastError`。`on=0` 撤回还没做的 |
+| POST | `/v1/games/{key}/checkpoint` | （API 12）游戏在运行时把现在的存档上传一份（`checkpoints::now`，只读存档）：等到有 2 秒没在写，最多试 12 秒。返回 `{ kept }`：`uploaded` 上传了、`unchanged` 没有新的改动、`writing` 一直在写、`held` 云端有更新的或分叉了（退出后再选）、`later` 退出后再传（存档太大，或云端要先升级）、`offline` 没连上。包装器正在启动前 / 退出后同步、正在同步、暂停时 409。插件后端等 120 秒 |
+| POST | `/v1/sleep` | （API 12）设备马上要睡眠：正在玩的游戏各做一次（`checkpoints::before_sleep`，关了「玩的时候也备份」时不做），马上返回 `{ started }` |
 | GET | `/v1/steam/plugin/caps?account={id}` | （API 12）给这台设备上别的程序（大屏幕、命令行）：连着这里的插件能为这个账号做什么，`{ connected, signedIn }`（没有时 `null`） |
 | POST | `/v1/steam/plugin/ask?account=&appid=&wait={秒}&want={JSON}` | （API 12）同上：让插件在 Steam 里做一件事（`plugin::Want`），等它回答，返回 `{ report, appid }`；做不到时 409，原因在 `error` 里 |
 | GET | `/v1/games/{key}/art/{kind}` | （API 6）游戏的图片 `{ dataUrl, version }`：`kind` 是 `cover`、`wide`、`hero`、`logo`、`icon`，和应用显示的一样（Steam 里的游戏用 Steam 的自定义图片和在 Ludonimbus 里选的之中较新的一张，否则用在 Ludonimbus 里选的；`icon` 还会用程序自己的图标）。最大 6 MiB；没有时 404，别的 `kind` 400 |
@@ -123,6 +125,17 @@ Decky 插件每次 `poll` 带上 Steam 自己列出的正在运行的游戏（`R
 - 「游戏在运行」= 包装器的标记，或者它的程序在运行，或者 Steam 说它在运行。应用、后台服务、接口都用这一处（`played::Playing`），所以启动器打开的、程序名对不上的游戏，同步、取回、「设为当前」也不会在玩的时候动它的存档。
 - 后台服务跟着每个没走包装器的游戏（`played::Played`）：Steam 说的先算数，说退出就是退出，哪怕还开着崩溃报告之类的程序；插件没连上时退回按程序名看。Steam 说在运行、隔一次再看还没有包装器，才算没走包装器。
 - 写进 `steam-plugin.json`（变了马上写，有游戏在运行时每 20 秒写一次），大屏幕这样的别的程序也读得到；60 秒没更新就不算。
+
+### 玩的时候上传（API 12）
+
+掌机上常常不退出游戏就睡眠，退出后的那次同步要等很久，别的设备拿不到进度。所以正在玩的游戏（经包装器或没走包装器都算）隔一阵把存档上传成一份普通的版本（`Trigger::Playing`，`sync/playing.rs` 的 `checkpoint`），什么时候传在 `crates/core/src/checkpoints.rs`：
+
+- **什么时候**：后台服务（Linux 上应用的托盘监视也是）每 30 秒看一次。游戏开始 60 秒以后，存档变了、又有 15 秒没再写（一直在写、停不下来的，10 分钟后 2 秒也行）就上传；两次之间至少 5 分钟，存档每 4 MB 多一分钟，最多 30 分钟；超过 256 MB 的等退出。看有没有变只看文件时间（`Marks`），不重新扫描；没变时 20 分钟才重新找一次。没连上 2 分钟后再试。
+- **只读、只加**：不写存档；云端有更新的、或分叉了就放着，退出后的同步或用户来定；没连上时不排队；退出后欠着的那次同步照旧欠着。读之前和读完都要没在写，打包时每个文件再核对一次。
+- **只留最后一份**：同一台设备后面又有新的版本时，前面那些「玩的时候」的在这一局结束时清掉（置顶、设备的基准等照样留），不占「最近 20 份」的名额。
+- **睡眠前**：Decky 插件监听 Steam 的睡眠请求（`src/sleep.ts`：`SteamClient.System.RegisterForOnSuspendRequest`，没有时找 Steam 页面里的 `RegisterForNotifyRequestSuspend`），调 `/v1/sleep`；有 systemd 时后台服务用 `systemd-inhibit --mode=delay` 请它等一下（系统一般最多等 5 秒）。DroidDeck 的睡眠是从外面把整个会话停住，插件听不到，靠平时那几次。
+- **不在 Windows 上自动做**：Windows 上别的程序开着文件时，游戏可能换不掉它。
+- **睡眠不算游戏时间**：后台服务、包装器、应用的循环发现两次之间的时钟多走了 30 秒以上，就是睡眠（`process::rest`），从这一局里扣掉（`played::Sitting`）。包装器每分钟重写一次标记（`aliveAt`、`asleepSecs`），和会话一起没了的（没电、关机），这一局记到最后一次。
 
 ### 没有接口的程序怎么用插件（API 12）
 
@@ -207,6 +220,7 @@ Steam 里快捷方式的名字只是给人看的，跟着 Ludonimbus 里的游�
 - 正在玩（或最近启动）的游戏：封面（`art/wide`，没有时 `art/cover`）、状态、立即同步 / 取回 / 冲突二选一（两份各一行：云端的设备和时间、本机的时间和大小；按钮下面一行说选了会怎样）、「保留这一份」、另一个版本的更新存档、版本列表和「设为当前」（先用 Steam 的对话框确认，说法和应用里一样：换掉这里的存档、会影响哪些设备、现在的先保留）、「改成同步」（只备份的 Steam 游戏）。玩的时候不显示「等待上传」（欠着的是玩完后的那一次）。
 - 正在玩的游戏（没有时是 Steam 里打开着页面的那个）不在游戏库里：「加入 Ludonimbus」（API 11），不知道存档在哪里时写原因，去 Ludonimbus 的「添加游戏」里指定。连的是 API 11 以前的应用时照旧只写一句话。
 - 启动前也同步（API 12，插件连着时）：没走包装器的快捷方式和没有 Steam 云的 Steam 游戏有「启动前也同步」，备份中的 Steam 游戏有「改成同步」（玩的时候也能按，退出后才改，可以「不改了」）；加入游戏时在 Steam 的对话框里一起选「同步」还是「只备份」。
+- 玩的时候（API 12）：那个按钮是「立即备份」（`checkpoint`），用 Steam 的通知说结果；睡眠前自己来一次，见上面「玩的时候上传」。
 - 全部游戏（API 6）：每个游戏一行（图标、名字、状态），一个按钮：立即同步，云端更新或本机存档不见了时「取回」，冲突时「选一份…」（Steam 的对话框：两份的事实、用云端的 / 用本机的）；上面是「全部同步」。需要处理的排在前面。
 - 「取回」和「使用云端存档」带上看到的那份和本机存档（API 7），有 `writeNotes` 时先用 Steam 的对话框说一遍再做。连的是 API 7 以前的应用时照旧（不带，也没有那几行）。
 - 暂停同步 / 继续同步。

@@ -27,6 +27,7 @@ Interface language: "Same as Windows", 简体中文 or English; it applies right
 | Wait for the cloud | 10 seconds | The longest a game waits for the cloud before it starts. When time is up the game starts and this round syncs after exit instead; a download of newer saves is waited for (you can choose "Play with this PC's saves") |
 | Wait for the upload | 10 seconds | The longest the upload is waited for after a game exits. After that it carries on in the background and Steam shows the game as stopped |
 | Always wait until it's done | Off | When on, quitting a game waits until the upload is done. For devices you shut down or put to sleep right after playing |
+| Back up while playing | On | Only on the Steam Deck and other Linux devices. Uploads a game's saves now and then without quitting it, and before the device sleeps, see [Linux and Steam Deck](../platforms/linux.md#playing) |
 | New games keep own saves | Off | When on, games added to this device from now on keep their own saves instead of sharing progress with other devices. Games that already sync are not changed; each game can be changed on its page, see [Multiple devices](../sync/devices.md#independent) |
 
 The waiting times are explained in [How sync works](../sync/how-it-works.md#waiting). The switches apply at once; for the rest, click "Save" when done.

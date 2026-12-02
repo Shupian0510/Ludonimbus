@@ -410,6 +410,7 @@ fn endpoints() {
     assert_eq!(api.post(&format!("/v1/achievements/events/{}/ack?shown=maybe", ev.seq)).0, 400);
 
     panel(&api, &fake, &game_dir);
+    while_played(&api, &fake, &game_dir);
 
     // Nothing else.
     assert_eq!(api.get("/v1/nothing").0, 404);
@@ -553,6 +554,43 @@ fn agent_file() {
     localapi::remove_agent_file();
     assert!(path.exists());
     std::fs::remove_file(&path).unwrap();
+}
+
+/// API 12: uploading a game's saves while it runs, when the user asks or the
+/// device goes to sleep.
+fn while_played(api: &Api, fake: &Fake, game_dir: &Path) {
+    let path = format!("/v1/games/{KEY}/checkpoint");
+    let versions = || api.get(&format!("/v1/games/{KEY}/snapshots")).1["snapshots"].as_array().unwrap().len();
+    let before = versions();
+    fake.running.lock().unwrap().insert(KEY.into());
+    assert_eq!(api.post("/v1/games/no-such-game/checkpoint").0, 404);
+    assert_eq!(api.get(&path).0, 404, "only POST");
+    // Not beside another sync of it, its wrapper's before and after it, or
+    // while syncing is paused.
+    let held = fake.busy.begin(KEY).unwrap();
+    assert_eq!(api.post(&path).0, 409);
+    drop(held);
+    let marker = ludonimbus_core::catchup::marker_file(KEY);
+    ludonimbus_core::catchup::write_marker(&marker, "uploading", None).unwrap();
+    assert_eq!(api.post(&path).0, 409);
+    std::fs::remove_file(&marker).unwrap();
+    ludonimbus_core::pause::pause().unwrap();
+    assert_eq!(api.post(&path).0, 409);
+    ludonimbus_core::pause::resume().unwrap();
+    // Saved a moment ago: as soon as the game is done writing.
+    assert_eq!(api.post(&path), (200, json!({ "kept": "unchanged" })));
+    std::fs::write(game_dir.join("save").join("slot1.sav"), b"while it runs").unwrap();
+    assert_eq!(api.post(&path), (200, json!({ "kept": "uploaded" })));
+    assert_eq!(versions(), before + 1);
+    assert!(!fake.busy.is_busy(KEY));
+    assert_eq!(api.get(&format!("/v1/games/{KEY}/snapshots")).1["snapshots"][0]["trigger"], "playing");
+    // Before sleep: in the background, the answer comes at once. Nothing runs.
+    let t = Instant::now();
+    assert_eq!(api.post("/v1/sleep"), (200, json!({ "started": true })));
+    assert!(t.elapsed() < Duration::from_secs(5));
+    assert_eq!(api.get("/v1/sleep").0, 404, "only POST");
+    assert_eq!(versions(), before + 1);
+    fake.running.lock().unwrap().clear();
 }
 
 /// API 6, the Steam Deck's panel: every game, a game by its key, keeping a

@@ -64,10 +64,15 @@ fn terminated_wrapper_is_finished_later() {
     assert!(catchup::stale_runners(&cfg, Some("other"), &|_| {}).is_empty());
     fs::remove_file(&writing).unwrap();
 
-    // Terminated again, and the cloud can't be reached this time: the sync
-    // is still owed afterwards, and done once the cloud is back.
+    // Terminated again: with everything else, hours ago (the battery was
+    // empty), after the device slept for half an hour of it. And the cloud
+    // can't be reached this time: the sync is still owed afterwards, and done
+    // once the cloud is back.
+    let before = playtime::summary(&cfg, "celeste").total_secs;
     fs::write(saves.join("slot1.sav"), b"more progress").unwrap();
-    fs::write(&marker, serde_json::json!({ "pid": 4_000_000_000u32, "phase": "playing" }).to_string()).unwrap();
+    let at = |hours: i64| chrono::Utc::now() - chrono::Duration::hours(hours);
+    let gone = serde_json::json!({ "pid": 4_000_000_000u32, "phase": "playing", "startedAt": at(10), "asleepSecs": 1800, "aliveAt": at(8) });
+    fs::write(&marker, gone.to_string()).unwrap();
     let not_a_folder = tmp.path().join("not-a-folder");
     fs::write(&not_a_folder, b"x").unwrap();
     config::update(|c| {
@@ -79,6 +84,8 @@ fn terminated_wrapper_is_finished_later() {
     assert_eq!(catchup::stale_runners(&cfg, Some("other"), &|_| {}), vec!["celeste".to_string()]);
     assert!(!marker.exists());
     assert!(sync::is_owed("celeste"));
+    let more = playtime::summary(&cfg, "celeste").total_secs - before;
+    assert!((89 * 60..=91 * 60).contains(&more), "{more}s");
     config::update(|c| {
         c.cloud = CloudConfig::LocalFolder { path: cloud.clone() };
         Ok(())

@@ -9,7 +9,7 @@
 
 use anyhow::{Context, Result};
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 /// Names (lowercase) of all running processes.
 pub fn process_names() -> Vec<String> {
@@ -92,6 +92,29 @@ pub fn termination_requested() -> bool {
     #[cfg(not(unix))]
     {
         false
+    }
+}
+
+/// A delay longer than this is the device asleep, not a busy one.
+const ASLEEP: Duration = Duration::from_secs(30);
+
+/// Sleep for `d`, and how much longer than that it took: the device slept
+/// meanwhile, or everything was stopped for a while (DroidDeck stops its
+/// session when the phone's screen goes off). By the clock on the wall: the
+/// others stand still meanwhile, or not, as the system has it. Zero for a
+/// delay that is a busy device's.
+pub fn rest(d: Duration) -> Duration {
+    let before = SystemTime::now();
+    std::thread::sleep(d);
+    over(before, SystemTime::now(), d)
+}
+
+fn over(before: SystemTime, after: SystemTime, d: Duration) -> Duration {
+    let more = after.duration_since(before).unwrap_or_default().saturating_sub(d);
+    if more > ASLEEP {
+        more
+    } else {
+        Duration::ZERO
     }
 }
 
@@ -343,6 +366,18 @@ mod tests {
         assert!(start.elapsed() >= Duration::from_secs(5));
         // The game was seen running, so no extra "wait for it to appear" delay.
         assert!(start.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn a_long_delay_is_the_device_asleep() {
+        let at = |secs: u64| SystemTime::UNIX_EPOCH + Duration::from_secs(1000 + secs);
+        let five = Duration::from_secs(5);
+        assert_eq!(over(at(0), at(5), five), Duration::ZERO);
+        assert_eq!(over(at(0), at(30), five), Duration::ZERO, "a busy device");
+        assert_eq!(over(at(0), at(3605), five), Duration::from_secs(3600));
+        // The clock was set back.
+        assert_eq!(over(at(10), at(0), five), Duration::ZERO);
+        assert_eq!(rest(Duration::from_millis(5)), Duration::ZERO);
     }
 
     #[test]

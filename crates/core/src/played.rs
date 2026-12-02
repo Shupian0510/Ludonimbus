@@ -17,7 +17,7 @@ use crate::catchup::{self, Wrapper};
 use crate::config::GameEntry;
 use crate::localapi::plugin::Running;
 use crate::process;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, Utc};
 use std::collections::{HashMap, HashSet};
 
 /// One look at what is being played here, for any number of games.
@@ -57,6 +57,30 @@ pub fn now(g: &GameEntry) -> bool {
     Playing::look().of(g)
 }
 
+/// A game being played, from its start on. Time the device slept meanwhile
+/// isn't play: a handheld is put to sleep with the game open, for a night.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Sitting {
+    pub since: DateTime<Utc>,
+    pub asleep: Duration,
+}
+
+impl Sitting {
+    pub fn new(since: DateTime<Utc>) -> Sitting {
+        Sitting { since, asleep: Duration::zero() }
+    }
+
+    /// The device slept for `d` ([`process::rest`]).
+    pub fn slept(&mut self, d: std::time::Duration) {
+        self.asleep += Duration::from_std(d).unwrap_or_else(|_| Duration::zero());
+    }
+
+    /// How long the game was played up to `end`.
+    pub fn played(&self, end: DateTime<Utc>) -> Duration {
+        (end - self.since - self.asleep).max(Duration::zero())
+    }
+}
+
 /// How it is known that a game is being played.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum By {
@@ -71,7 +95,7 @@ enum By {
 #[derive(Debug, Clone, Copy)]
 struct Up {
     by: By,
-    since: DateTime<Utc>,
+    sitting: Sitting,
 }
 
 /// What one look goes by.
@@ -89,8 +113,8 @@ pub struct Signs<'a> {
 pub struct Look {
     /// Games seen started without the launch wrapper.
     pub started: Vec<String>,
-    /// Games played without it that ended, and since when they were played.
-    pub ended: Vec<(String, DateTime<Utc>)>,
+    /// Games played without it that ended.
+    pub ended: Vec<(String, Sitting)>,
 }
 
 /// Games being played, followed from look to look.
@@ -111,6 +135,16 @@ impl Played {
         self.up.keys().map(String::as_str)
     }
 
+    /// Since when a game is being played.
+    pub fn sitting(&self, key: &str) -> Option<Sitting> {
+        self.up.get(key).map(|u| u.sitting)
+    }
+
+    /// The device slept for `d` since the last look.
+    pub fn slept(&mut self, d: std::time::Duration) {
+        self.up.values_mut().for_each(|u| u.sitting.slept(d));
+    }
+
     /// A look at `games` at the time `now`.
     pub fn look(&mut self, games: &[GameEntry], now: DateTime<Utc>, signs: &Signs) -> Look {
         let mut out = Look::default();
@@ -129,7 +163,7 @@ impl Played {
         let was = self.up.get(key).copied();
         if (signs.wrapper)(key) {
             self.coming.remove(key);
-            self.up.insert(key.clone(), Up { by: By::Wrapper, since: was.map_or(now, |u| u.since) });
+            self.up.insert(key.clone(), Up { by: By::Wrapper, sitting: was.map_or(Sitting::new(now), |u| u.sitting) });
             return;
         }
         let steam = (signs.steam)(g);
@@ -141,24 +175,24 @@ impl Played {
                     self.end(key, program);
                 }
             }
-            Some(Up { by: By::Steam, since }) => match (steam, program) {
+            Some(Up { by: By::Steam, sitting }) => match (steam, program) {
                 (Some(true), _) => {}
                 (Some(false), _) | (None, Some(false)) => {
                     self.end(key, program);
-                    out.ended.push((key.clone(), since));
+                    out.ended.push((key.clone(), sitting));
                 }
                 // Nobody says any more (Steam or the plugin is gone), and a program of it runs.
                 (None, Some(true)) => {
-                    self.up.insert(key.clone(), Up { by: By::Program, since });
+                    self.up.insert(key.clone(), Up { by: By::Program, sitting });
                 }
                 (None, None) => {}
             },
-            Some(Up { by: By::Program, since }) => {
+            Some(Up { by: By::Program, sitting }) => {
                 if steam == Some(true) {
-                    self.up.insert(key.clone(), Up { by: By::Steam, since });
+                    self.up.insert(key.clone(), Up { by: By::Steam, sitting });
                 } else if program == Some(false) {
                     self.end(key, program);
-                    out.ended.push((key.clone(), since));
+                    out.ended.push((key.clone(), sitting));
                 }
             }
             None if steam == Some(true) => {
@@ -186,7 +220,7 @@ impl Played {
     fn start(&mut self, key: &str, by: By, since: DateTime<Utc>, out: &mut Look) {
         self.coming.remove(key);
         self.left.remove(key);
-        self.up.insert(key.to_string(), Up { by, since });
+        self.up.insert(key.to_string(), Up { by, sitting: Sitting::new(since) });
         out.started.push(key.to_string());
     }
 
@@ -201,7 +235,6 @@ impl Played {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::Duration;
 
     fn game(key: &str) -> GameEntry {
         GameEntry { key: key.into(), ..Default::default() }
@@ -217,7 +250,7 @@ mod tests {
         let runs = move |_: &GameEntry| program == Some(true);
         let looked: Option<&dyn Fn(&GameEntry) -> bool> = if program.is_some() { Some(&runs) } else { None };
         let l = p.look(&[game("g")], at(secs), &Signs { wrapper: &|_| wrapper, steam: &|_| steam, program: looked });
-        (!l.started.is_empty(), l.ended.first().map(|(_, since)| since.timestamp()))
+        (!l.started.is_empty(), l.ended.first().map(|(_, s)| s.since.timestamp()))
     }
 
     #[test]
@@ -287,6 +320,25 @@ mod tests {
         assert_eq!(look(&mut p, 50, false, Some(true), None), (false, None));
         assert_eq!(look(&mut p, 55, false, Some(false), None), (false, None));
         assert_eq!(look(&mut p, 60, false, Some(true), None), (false, None));
+    }
+
+    #[test]
+    fn time_asleep_is_not_play() {
+        let mut p = Played::default();
+        p.slept(std::time::Duration::from_secs(50));
+        look(&mut p, 0, false, None, Some(true));
+        look(&mut p, 600, false, None, Some(true));
+        // A night: the next look comes eight hours later.
+        p.slept(std::time::Duration::from_secs(8 * 3600));
+        look(&mut p, 600 + 8 * 3600, false, None, Some(true));
+        let now = p.sitting("g").unwrap();
+        assert_eq!((now.since, now.played(at(8 * 3600 + 660)).num_seconds()), (at(0), 660));
+        let l = p.look(&[game("g")], at(8 * 3600 + 900), &Signs { wrapper: &|_| false, steam: &|_| Some(false), program: Some(&|_| false) });
+        assert_eq!(l.ended, vec![("g".to_string(), Sitting { since: at(0), asleep: Duration::hours(8) })]);
+        assert_eq!(l.ended[0].1.played(at(8 * 3600 + 900)), Duration::seconds(900));
+        // A clock that was set back meanwhile: nothing, not less than nothing.
+        assert_eq!(l.ended[0].1.played(at(-100)), Duration::zero());
+        assert!(p.sitting("g").is_none());
     }
 
     #[test]

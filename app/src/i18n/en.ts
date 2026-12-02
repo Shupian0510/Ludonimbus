@@ -63,6 +63,7 @@ export const format: typeof Zh.format = {
     "auto-exit": "After the game exited",
     "pre-launch": "Uploaded before launch",
     passive: "Exit seen in the background",
+    playing: "While playing",
     "sync-now": "Synced by hand",
     manual: "Manual backup",
     restore: "Restored",
@@ -2125,6 +2126,9 @@ export const policy: typeof Zh.policy = {
   notifySetting: "Notify about newer saves in the cloud",
   notifySettingHint:
     'While Ludonimbus is in the tray, a system notification when a game that doesn\'t start through Steam gets newer saves in the cloud (another device played it). Click it to open the game, then choose "Sync".',
+  playingSetting: "Back up while playing",
+  playingSettingHint:
+    "A while after the game saved, and before the device sleeps, its saves are uploaded: you can go on elsewhere without quitting it here. The saves are only read, nothing is written into the game.",
   differ: (n) => `${n} ${plural(n, "game differs", "games differ")} from the cloud`,
   review: "Review",
   notNow: "Not now",
