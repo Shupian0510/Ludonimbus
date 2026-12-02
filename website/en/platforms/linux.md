@@ -63,7 +63,7 @@ DroidDeck manages Decky itself, with no terminal and no password:
 2. In Ludonimbus, click Install on the "Decky plugin" row: the plugin goes straight into DroidDeck's Decky.
 3. In DroidDeck, tap **Stop session** and open Steam again: Ludonimbus is in the Quick Access Menu → Decky.
 
-DroidDeck has no background service (there's no systemd), so the panel only has data while Ludonimbus is open: after opening Ludonimbus from Steam, don't quit it when you go back to Steam. In DroidDeck, "Save ZIP" puts the file in Android's Download folder, and **More → Decky → From ZIP** can import it too.
+DroidDeck has no systemd, so the Decky plugin runs the background service itself: it starts when Steam opens and stops when Steam closes, and you don't have to open Ludonimbus first. After importing another version of the AppImage in DroidDeck, open Ludonimbus from DroidDeck once (with Steam closed), and the Ludonimbus in your Steam library uses the new one. In DroidDeck, "Save ZIP" puts the file in Android's Download folder, and **More → Decky → From ZIP** can import it too.
 
 ## Differences from Windows
 
