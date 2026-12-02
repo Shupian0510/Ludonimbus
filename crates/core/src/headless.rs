@@ -34,12 +34,12 @@ use crate::localapi::plugin::Running;
 use crate::localapi::{self, Busy, Guard, Host};
 use crate::played::{Played, Playing, Signs};
 use crate::playtime::{self, Via};
-use crate::steamcloud::{self, Polled};
+use crate::steamcloud::{self, Polled, Wanted};
 use crate::sync::{self, Ctx};
 use crate::{catchup, config, logger, pause, process};
 use chrono::Utc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// How often the uploads that wait are looked at.
@@ -257,6 +257,8 @@ pub fn run(once: bool, parent: Option<u32>) {
     let mut next_programs = Instant::now();
     let mut next_steam = Instant::now() + Duration::from_secs(90);
     let steam_running = Arc::new(AtomicBool::new(false));
+    let wanted = Arc::new(Mutex::new(Wanted::default()));
+    let wanted_running = Arc::new(AtomicBool::new(false));
     let mut was_paused = pause::is_paused();
     loop {
         if let Some(p) = parent.filter(|p| !std::path::Path::new(&format!("/proc/{p}")).exists()) {
@@ -302,6 +304,18 @@ pub fn run(once: bool, parent: Option<u32>) {
                     let (busy, running, cfg) = (busy.clone(), steam_running.clone(), cfg.clone());
                     std::thread::spawn(move || {
                         steam_games(&busy, &cfg);
+                        running.store(false, Ordering::SeqCst);
+                    });
+                }
+                // Games 「同步」 was chosen for inside Steam, once they ended.
+                let due = !paused && !wanted.lock().unwrap_or_else(|e| e.into_inner()).due(&cfg).is_empty();
+                if due && !wanted_running.swap(true, Ordering::SeqCst) {
+                    let (busy, running, wanted, cfg) = (busy.clone(), wanted_running.clone(), wanted.clone(), cfg.clone());
+                    std::thread::spawn(move || {
+                        for (key, result) in steamcloud::finish_wanted(&Ctx::from_config(cfg), &wanted, &steamcloud::plugin_hands, &|key| busy.begin(key)) {
+                            log(format!("{key}: switched to sync: {:?}", result.map(|_| ()).map_err(|e| format!("{e:#}"))));
+                            localapi::changes::notify();
+                        }
                         running.store(false, Ordering::SeqCst);
                     });
                 }

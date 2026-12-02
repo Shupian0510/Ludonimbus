@@ -281,6 +281,47 @@ fn exchange(api: &Api) {
     // reports for the account it works for: account_zero).
     assert_eq!(api.request("POST", &format!("/v1/steam/apps/{APPID}/report?session=s-new&available=1&accountEnabled=1&appEnabled=1")).0, 400);
 
+    // Another program here asks through the API (API 12): what the plugins
+    // can do, and something of Steam, with the plugin's answer.
+    let (s, v) = api.request("GET", &format!("/v1/steam/plugin/caps?account={ACCOUNT}"));
+    assert_eq!((s, v["connected"]["launchOptions"].as_bool(), v["signedIn"]["cloud"].as_bool()), (200, Some(true), Some(true)), "{v}");
+    let (s, v) = api.request("GET", "/v1/steam/plugin/caps?account=222222222");
+    assert_eq!((s, v["connected"].clone(), v["signedIn"].clone()), (200, Value::Null, Value::Null), "{v}");
+    let want = enc(&serde_json::to_string(&Want::LaunchOptions("-x \"y z\"".into())).unwrap());
+    let asker = api.clone();
+    let asking = std::thread::spawn(move || asker.request("POST", &format!("/v1/steam/plugin/ask?account={ACCOUNT}&appid={APPID}&wait=10&want={want}")));
+    let plugin = plugin_answers(api, "s1", |_| format!("ok=1&available=1&accountEnabled=1&appEnabled=1&status=3&launchOptions={}", enc("-x \"y z\"")));
+    let req = plugin.join().unwrap();
+    assert_eq!((req["kind"].as_str(), req["value"].as_str()), (Some("launchOptions"), Some("-x \"y z\"")));
+    let (s, v) = asking.join().unwrap();
+    assert_eq!((s, v["report"]["launchOptions"].as_str()), (200, Some("-x \"y z\"")), "{v}");
+    // The plugin couldn't: said so, in its words. And what isn't a request.
+    let want = enc("\"read\"");
+    let asker = api.clone();
+    let asking = std::thread::spawn(move || asker.request("POST", &format!("/v1/steam/plugin/ask?account={ACCOUNT}&appid={APPID}&want={want}")));
+    plugin_answers(api, "s1", |_| "ok=0&error=nope".into()).join().unwrap();
+    let (s, v) = asking.join().unwrap();
+    assert!(s == 409 && v["error"].as_str().unwrap().contains("nope"), "{s} {v}");
+    for bad in ["want=%22fly%22", "want=read", ""] {
+        assert_eq!(api.request("POST", &format!("/v1/steam/plugin/ask?account={ACCOUNT}&appid={APPID}&{bad}")).0, 400, "{bad}");
+    }
+    assert_eq!(api.request("POST", "/v1/steam/plugin/ask?appid=1&want=%22read%22").0, 400, "no account");
+    // What it said last is what counts for the rest.
+    api.request(
+        "POST",
+        &format!("/v1/steam/apps/{APPID}/report?session=s1&account={ACCOUNT}&available=1&accountEnabled=1&appEnabled=1&status=3&launchOptions=-novid"),
+    );
+
+    // Synced before launch (API 12): a game Steam installed waits for it; a
+    // key nobody has, and a bad word.
+    let (s, v) = api.request("POST", &format!("/v1/games/{BACKED_KEY}/steam-sync?on=1"));
+    assert_eq!((s, v["sync"].as_str()), (200, Some("waiting")), "{v}");
+    assert_eq!(api.request("GET", &format!("/v1/steam/apps/{BACKED}?account={ACCOUNT}")).1["wantsSync"].as_bool(), Some(true));
+    let (s, v) = api.request("POST", &format!("/v1/games/{BACKED_KEY}/steam-sync?on=0"));
+    assert_eq!((s, v["sync"].as_str()), (200, Some("off")), "{v}");
+    assert_eq!(api.request("POST", "/v1/games/no-such-game/steam-sync?on=1").0, 404);
+    assert_eq!(api.request("POST", &format!("/v1/games/{BACKED_KEY}/steam-sync?on=maybe")).0, 400);
+
     // Turning Steam Cloud off: a plugin of another account doesn't get the
     // request; this account's plugin does, and answers with Steam's new state.
     let asking = std::thread::spawn(|| plugin::ask(ACCOUNT, APPID, Want::Cloud(false)));

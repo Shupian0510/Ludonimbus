@@ -8,7 +8,10 @@
 //     installed (backup only) to Ludonimbus (hands.ts);
 //   - every game of the library with its status: sync now or take back per
 //     game, the conflict choice for any game, and sync everything;
-//   - a game that isn't in the library: adding it (API 11);
+//   - a game that isn't in the library: adding it (API 11), synced or
+//     backed up;
+//   - syncing a game before launch from now on, with Steam open (API 12): a
+//     shortcut at once, a game Steam installed once it has ended;
 //   - pausing syncing on this device, and going on;
 //   - when Ludonimbus doesn't answer: starting its background service.
 // What it shows is read again when the app says something changed (a
@@ -89,6 +92,13 @@ interface Status extends Shown {
   managed: boolean;
   /** API 11, for a game that isn't in the library: it can be added from here. */
   addable?: boolean;
+  /** API 12, for such a game: Steam installed it or it is a shortcut; Steam Cloud keeps its saves. */
+  kind?: "store" | "shortcut";
+  steamCloud?: boolean;
+  /** It starts through Ludonimbus: synced before launch. */
+  steamEnabled?: boolean;
+  /** API 12: 「同步」 was chosen for it; it waits until the game has ended. */
+  wantsSync?: boolean;
   key: string;
   name: string;
   phase: Phase;
@@ -164,6 +174,21 @@ const TEXT = {
     adding: "正在加入…",
     added: (name: string) => `已加入「${name}」，退出游戏后自动备份`,
     addedSync: (name: string) => `已加入「${name}」，退出游戏后自动上传`,
+    addedBefore: (name: string) => `已加入「${name}」，下次启动前先取回最新的存档`,
+    addedWaiting: (name: string) => `已加入「${name}」，退出游戏后改成同步`,
+    addTitle: (name: string) => `加入「${name}」`,
+    addCloud: "同步：退出游戏后关掉它的 Steam 云存档，之后由 Ludonimbus 在启动前取回最新的存档、退出后上传。\n只备份：Steam 云照常同步，Ludonimbus 另存一份历史。",
+    addStore: "启动前取回最新的存档，退出后上传。会改这个游戏在 Steam 里的启动选项。",
+    addShortcut: "同步：启动前取回最新的存档，退出后上传。会改这个快捷方式的启动选项。\n只备份：退出后上传，不往游戏里写。",
+    addSync: "同步",
+    addBackup: "只备份",
+    syncError: (why: string) => `没能打开启动前同步：${why}`,
+    before: "启动前也同步",
+    beforeNote: "启动前先取回最新的存档。会改它在 Steam 里的启动选项。",
+    beforeOn: "下次启动前先取回最新的存档",
+    waiting: "退出游戏后改成同步。",
+    waitingOff: "不改了",
+    waitingStopped: "保持备份",
     addElsewhere: "可以在 Ludonimbus 的「添加游戏」里指定存档位置。",
     steamKeeps: "这个游戏的存档由 Steam 云管。",
     backlogUploading: (size: string) => `正在后台上传${size ? `（${size}）` : ""}`,
@@ -251,6 +276,21 @@ const TEXT = {
     adding: "Adding…",
     added: (name: string) => `Added ${name}; it's backed up after you quit it`,
     addedSync: (name: string) => `Added ${name}; its saves are uploaded after you quit it`,
+    addedBefore: (name: string) => `Added ${name}; the newest saves are taken before it starts next time`,
+    addedWaiting: (name: string) => `Added ${name}; it's switched to sync once you quit it`,
+    addTitle: (name: string) => `Add ${name}`,
+    addCloud: "Sync: once you quit the game, its Steam Cloud saves are turned off; from then on Ludonimbus takes the newest saves before it starts and uploads them after you quit.\nBack up only: Steam Cloud goes on as it is, and Ludonimbus keeps a history.",
+    addStore: "Takes the newest saves before it starts and uploads them after you quit. This changes the game's launch options in Steam.",
+    addShortcut: "Sync: takes the newest saves before it starts and uploads them after you quit. This changes the shortcut's launch options.\nBack up only: uploads them after you quit and writes nothing into the game.",
+    addSync: "Sync",
+    addBackup: "Back up only",
+    syncError: (why: string) => `Couldn't turn on syncing before launch: ${why}`,
+    before: "Sync before launch too",
+    beforeNote: "Takes the newest saves before it starts. This changes its launch options in Steam.",
+    beforeOn: "The newest saves are taken before it starts next time",
+    waiting: "Switched to sync once you quit the game.",
+    waitingOff: "Don't switch",
+    waitingStopped: "Stays backed up",
     addElsewhere: "You can choose the save location in Ludonimbus, under Add games.",
     steamKeeps: "Steam Cloud keeps this game's saves.",
     backlogUploading: (size: string) => `Uploading in the background${size ? ` (${size})` : ""}`,
@@ -620,14 +660,42 @@ function Current({ appid, listed, paused, full }: { appid: number; listed: Liste
   const [adding, setAdding] = useState(false);
   const [addError, setAddError] = useState<string | null>(null);
   useEffect(() => setAddError(null), [appid]);
-  const add = async () => {
+  const add = async (sync: boolean) => {
     setAdding(true);
     setAddError(null);
-    const r = await request("POST", `/v1/steam/apps/${appid}/add`);
+    const r = await request("POST", `/v1/steam/apps/${appid}/add${sync ? "?sync=1" : ""}`);
     setAdding(false);
-    if (r.ok) toast(r.body?.store === "backup" ? t.added(r.body.name) : t.addedSync(r.body?.name ?? ""));
-    else if (shown.current === appid) setAddError(r.body?.error ?? String(r.status));
+    if (r.ok) {
+      const name = r.body?.name ?? "";
+      const how = r.body?.sync === "on" ? t.addedBefore : r.body?.sync === "waiting" ? t.addedWaiting : r.body?.store === "backup" ? t.added : t.addedSync;
+      toast(how(name));
+      if (r.body?.syncError) toast(t.syncError(r.body.syncError));
+    } else if (shown.current === appid) setAddError(r.body?.error ?? String(r.status));
     wantDetails.current = true;
+    void load();
+  };
+  /** Synced or only backed up: asked once, in Steam's own dialog (API 12, while Ludonimbus can change Steam's settings). */
+  const askAdd = (s: Status) => {
+    if ((s.apiVersion ?? 0) < 12 || !hands.connected) return void add(false);
+    const choice = s.kind === "shortcut" ? t.addShortcut : s.steamCloud ? t.addCloud : t.addStore;
+    const both = s.kind === "shortcut" || !!s.steamCloud;
+    showModal(
+      <ConfirmModal
+        strTitle={t.addTitle(s.name ?? "")}
+        strDescription={choice}
+        strOKButtonText={both ? t.addSync : t.add}
+        {...(both ? { strMiddleButtonText: t.addBackup, onMiddleButton: () => void add(false) } : {})}
+        strCancelButtonText={t.cancel}
+        onOK={() => void add(true)}
+      />,
+    );
+  };
+
+  /** Synced before launch from now on, or no more (API 12). */
+  const steamSync = async (key: string, on: boolean) => {
+    const r = await request("POST", `/v1/games/${key}/steam-sync?on=${on ? 1 : 0}`);
+    if (!r.ok) toast(on ? t.syncError(r.body?.error ?? String(r.status)) : (r.body?.error ?? String(r.status)));
+    else toast(r.body?.sync === "waiting" ? (status?.phase === "playing" ? t.waiting : t.takingOver) : on ? t.beforeOn : t.waitingStopped);
     void load();
   };
 
@@ -639,7 +707,7 @@ function Current({ appid, listed, paused, full }: { appid: number; listed: Liste
         strDescription={t.takeOverText}
         strOKButtonText={t.takeOver}
         strCancelButtonText={t.cancel}
-        onOK={() => void takeOver(key)}
+        onOK={() => void ((status?.apiVersion ?? 0) >= 12 ? steamSync(key, true) : takeOver(key))}
       />,
     );
 
@@ -656,7 +724,7 @@ function Current({ appid, listed, paused, full }: { appid: number; listed: Liste
         )}
         {status.addable && (
           <PanelSectionRow>
-            <ButtonItem layout="below" disabled={adding} onClick={() => void add()}>
+            <ButtonItem layout="below" disabled={adding} onClick={() => askAdd(status)}>
               {adding ? t.adding : t.add}
             </ButtonItem>
           </PanelSectionRow>
@@ -737,10 +805,27 @@ function Current({ appid, listed, paused, full }: { appid: number; listed: Liste
             </ButtonItem>
           </PanelSectionRow>
         )}
-        {status.store === "backup" && (status.apiVersion ?? 0) >= 5 && hands.connected && (
+        {status.store === "backup" && (status.apiVersion ?? 0) >= 5 && hands.connected && !status.wantsSync && (
           <PanelSectionRow>
-            <ButtonItem layout="below" disabled={stopped} onClick={() => askTakeOver(key)}>
+            <ButtonItem layout="below" disabled={paused || (busy && (status.apiVersion ?? 0) < 12)} onClick={() => askTakeOver(key)}>
               {t.takeOver}
+            </ButtonItem>
+          </PanelSectionRow>
+        )}
+        {status.wantsSync && (
+          <>
+            <PanelSectionRow>{status.phase === "playing" ? t.waiting : t.takingOver}</PanelSectionRow>
+            <PanelSectionRow>
+              <ButtonItem layout="below" onClick={() => void steamSync(key, false)}>
+                {t.waitingOff}
+              </ButtonItem>
+            </PanelSectionRow>
+          </>
+        )}
+        {(status.apiVersion ?? 0) >= 12 && hands.connected && !status.steamEnabled && !status.wantsSync && (!status.store || status.store === "managed") && (
+          <PanelSectionRow>
+            <ButtonItem layout="below" description={t.beforeNote} disabled={paused} onClick={() => void steamSync(key, true)}>
+              {t.before}
             </ButtonItem>
           </PanelSectionRow>
         )}

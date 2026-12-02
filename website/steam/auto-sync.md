@@ -7,7 +7,7 @@ Steam 商店装的游戏不用这个开关，见 [Steam 装的游戏](./steam-cl
 ## 开启
 
 1. 在游戏库里点开游戏，操作栏下面就是「Steam 自动同步」卡片，打开右边的开关。一个游戏有几个版本时，先在进度的版本卡片里点要从 Steam 启动的那个版本的名字，打开它的页面。
-2. Steam 正在运行时，会提示「需要暂时关闭 Steam」：Steam 运行时会覆盖对快捷方式的修改，所以 Ludonimbus 会先关闭 Steam，改好后再自动重新打开。点「关闭 Steam 并继续」。
+2. Steam 正在运行时，会提示「需要暂时关闭 Steam」：Steam 运行时会覆盖对快捷方式的修改，所以 Ludonimbus 会先关闭 Steam，改好后再自动重新打开。点「关闭 Steam 并继续」。装了 [Decky 插件](../platforms/linux.md#decky)的 Steam Deck、DroidDeck 和 Linux 电脑上不用关 Steam：插件在 Steam 里直接改好启动选项。
 3. 显示「从 Steam 启动时会自动同步」就好了。
 
 ![游戏页：操作栏下面的「Steam 自动同步」](/screenshots/zh-CN/game-detail.png)
@@ -23,7 +23,7 @@ Steam 商店装的游戏不用这个开关，见 [Steam 装的游戏](./steam-cl
 
 ## 关闭
 
-关掉开关，会恢复原来的 Steam 快捷方式（同样需要暂时关闭 Steam）。卸载 Ludonimbus 之前，请先在每个游戏里关闭。
+关掉开关，会恢复原来的 Steam 快捷方式（和开启时一样，有时需要暂时关闭 Steam）。卸载 Ludonimbus 之前，请先在每个游戏里关闭。
 
 ## 状态提示
 

@@ -68,3 +68,14 @@
 7. 非 Steam 的快捷方式（DroidDeck 加的游戏）同样试一次第 4、5 步。
 8. 设置 › Steam 打开「新装的 Steam 游戏自动备份」，在 Steam 里装一个小游戏：十分钟左右**应该**自己出现在游戏库里。
 9. 从启动器打开的游戏，或者程序名和游戏不一样的：退出后**应该**照样备份，退出后几秒面板就不再显示「正在玩」。〔核实〕 `~/.config/Ludonimbus/logs/steamplugin.log` 里启动和退出时有 `Steam runs [编号]`；没有的话把这个文件发我。
+
+## T6：Steam 开着时打开启动前同步
+
+自动测试：`steam.rs` 的 `a_shortcut_goes_through_the_wrapper_while_steam_runs`、`steam_cloud.rs` 的 `chosen_inside_steam`、`steam_plugin.rs`（`steam-sync`、别的程序经接口问插件）。2026-12-02 在 WSL 里用真实的后台服务和模拟的插件跑过：快捷方式在玩的时候加入并打开同步，启动选项里原来的 `MANGOHUD=1` 还在，关掉后恢复原样；Steam 游戏在玩的时候选同步，退出后等 Steam 云同步完才关掉 Steam 云、写启动选项。没有真的 Steam。
+
+1. Decky 面板，启动一个不在库里的**非 Steam** 游戏（DroidDeck 加的就行）：按「加入 Ludonimbus」**应该**问「同步」还是「只备份」，选「同步」。〔核实〕 Steam 里这个游戏的属性 › 启动选项**应该**变成 `"…/ludonimbus-run" --game … -- %command%`，原来有的选项还在。
+2. 退出，再从 Steam 启动：**应该**能正常启动，启动前有 Ludonimbus 的同步（在电脑上先玩一下同一个游戏，这里**应该**取到新的进度）；退出后上传。
+3. Stop session 再打开 Steam：启动选项**应该**还在（DroidDeck 会话开始时会重写它加的快捷方式）。
+4. 启动一个有 Steam 云的 **Steam** 游戏：加入时选「同步」，面板**应该**显示「退出游戏后改成同步」；退出后一分钟左右**应该**变成已同步，〔核实〕 Steam 里这个游戏的 Steam 云关了、启动选项走 Ludonimbus，再启动正常。
+5. 已经在库里、没打开同步的非 Steam 游戏：面板**应该**有「启动前也同步」，按一下**应该**成功，不关 Steam。
+6. 从 Steam 打开 Ludonimbus 大屏幕，游戏页 X › 「Steam 自动同步」关、再开；添加一个游戏并加入 Steam：**应该**都不提示关闭 Steam。〔核实〕 新加的快捷方式能启动（Windows 游戏要有 Proton）。

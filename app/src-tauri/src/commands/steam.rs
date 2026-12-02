@@ -83,7 +83,15 @@ pub(crate) fn with_steam_closed<T>(close_steam: bool, f: impl FnOnce() -> Result
 
 #[tauri::command]
 pub async fn steam_set_enabled(key: String, enabled: bool, close_steam: bool) -> CmdResult<()> {
-    blocking(move || with_steam_closed(close_steam, || if enabled { games::steam_enable(&key) } else { games::steam_disable(&key) })).await
+    blocking(move || {
+        let set = || if enabled { games::steam_enable(&key) } else { games::steam_disable(&key) };
+        // A Steam plugin can while Steam runs: nothing is closed (Game Mode).
+        if games::steam_live(&key) {
+            return set();
+        }
+        with_steam_closed(close_steam, set)
+    })
+    .await
 }
 
 /// Give the game's Steam shortcut the name it should have now (after a

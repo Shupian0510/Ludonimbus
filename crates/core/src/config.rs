@@ -516,6 +516,11 @@ pub struct StoreLink {
     /// The launch options before the wrapper was put in, given back on
     /// hand-back. `None`: there were none.
     pub original_options: Option<String>,
+    /// 「同步」 was chosen for it inside Steam, and it waits: handed over once
+    /// the game has ended and Steam Cloud is done with it
+    /// ([`crate::steamcloud::finish_wanted`]).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub wants_sync: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

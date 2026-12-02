@@ -39,6 +39,18 @@ interface Details {
   bCloudEnabledForApp: boolean;
   eCloudStatus?: number;
   strLaunchOptions?: string;
+  /** A non-Steam shortcut: its program, and its own launch options. */
+  strShortcutExe?: string;
+  strShortcutLaunchOptions?: string;
+}
+
+/** A non-Steam shortcut's id: Steam gives them from here on. */
+const isShortcut = (appid: number) => appid >= 0x80000000;
+
+/** The launch options Steam has: a shortcut's are its own, which Steam also shows as the app's. */
+function optionsOf(appid: number, d: Details): string | undefined {
+  if (!isShortcut(appid)) return d.strLaunchOptions;
+  return d.strShortcutLaunchOptions || d.strLaunchOptions || (d.strShortcutLaunchOptions ?? d.strLaunchOptions);
 }
 
 interface Ask {
@@ -185,17 +197,38 @@ function query(params: Record<string, Param>): string {
     .join("&");
 }
 
-function reportOf(d: Details): Record<string, Param> {
+function reportOf(appid: number, d: Details): Record<string, Param> {
+  const options = optionsOf(appid, d);
   return {
     available: !!d.bCloudAvailable,
     accountEnabled: !!d.bCloudEnabledForAccount,
     appEnabled: !!d.bCloudEnabledForApp,
     status: typeof d.eCloudStatus === "number" ? d.eCloudStatus : undefined,
-    launchOptions: typeof d.strLaunchOptions === "string" ? d.strLaunchOptions : undefined,
+    launchOptions: typeof options === "string" ? options : undefined,
   };
 }
 
-const signature = (d: Details) => JSON.stringify(reportOf(d));
+const signature = (appid: number, d: Details) => JSON.stringify(reportOf(appid, d));
+
+/**
+ * Set an app's launch options and wait until Steam shows them. A shortcut has
+ * a setter of its own; Steam versions that don't show what it set take the
+ * one for every app.
+ */
+async function setOptions(appid: number, want: string, before: Details): Promise<{ d: Details; ok: boolean }> {
+  const apps = steamApps();
+  const shows = (d: Details) => (isShortcut(appid) ? [d.strShortcutLaunchOptions ?? "", d.strLaunchOptions ?? ""].includes(want) : (d.strLaunchOptions ?? "") === want);
+  const setters: Array<(appid: number, options: string) => void> = [];
+  if (isShortcut(appid) && typeof apps.SetShortcutLaunchOptions === "function") setters.push((a, o) => apps.SetShortcutLaunchOptions(a, o));
+  if (typeof apps.SetAppLaunchOptions === "function") setters.push((a, o) => apps.SetAppLaunchOptions(a, o));
+  let d = before;
+  for (const set of setters) {
+    set(appid, want);
+    d = (await details(appid, shows, setters.length > 1 ? CHANGE_WAIT_MS / 2 : CHANGE_WAIT_MS)) ?? d;
+    if (shows(d)) return { d, ok: true };
+  }
+  return { d, ok: false };
+}
 
 const randomId = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
 
@@ -333,9 +366,9 @@ export class SteamHands {
   private async flush(): Promise<void> {
     if (!this.connected) return;
     for (const [appid, d] of this.latest) {
-      const sig = signature(d);
+      const sig = signature(appid, d);
       if (this.sent.get(appid) === sig) continue;
-      const r = await this.call("POST", `/v1/steam/apps/${appid}/report?${query({ session: this.session, account: this.account, ...reportOf(d) })}`);
+      const r = await this.call("POST", `/v1/steam/apps/${appid}/report?${query({ session: this.session, account: this.account, ...reportOf(appid, d) })}`);
       if (r.ok) this.sent.set(appid, sig);
     }
   }
@@ -419,13 +452,15 @@ export class SteamHands {
         }
       } else if (ask.kind === "launchOptions") {
         const want = ask.value ?? "";
-        if ((d.strLaunchOptions ?? "") === want) {
+        if ((optionsOf(appid, d) ?? "") === want) {
           ok = true;
         } else {
-          steamApps().SetAppLaunchOptions(appid, want);
-          d = (await details(appid, (x) => (x.strLaunchOptions ?? "") === want)) ?? d;
-          ok = (d.strLaunchOptions ?? "") === want;
+          const set = await setOptions(appid, want, d);
+          d = set.d;
+          ok = set.ok;
           if (!ok) error = "launch options did not change";
+          // What was set is what Steam starts it with, whichever of the two shows it.
+          else if (isShortcut(appid)) d = { ...d, strShortcutLaunchOptions: want, strLaunchOptions: want };
         }
       } else {
         error = `unknown request ${String(ask.kind)}`;
@@ -436,8 +471,8 @@ export class SteamHands {
     }
     if (d && this.watching.has(appid)) {
       this.latest.set(appid, d);
-      this.sent.set(appid, signature(d));
+      this.sent.set(appid, signature(appid, d));
     }
-    await this.call("POST", `/v1/steam/plugin/done/${ask.id}?${query({ session: this.session, ok, error: error || undefined, ...(d ? reportOf(d) : {}) })}`);
+    await this.call("POST", `/v1/steam/plugin/done/${ask.id}?${query({ session: this.session, ok, error: error || undefined, ...(d ? reportOf(appid, d) : {}) })}`);
   }
 }

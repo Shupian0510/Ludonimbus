@@ -47,12 +47,16 @@
 //! POST /v1/sync/pause | /v1/sync/resume                   pause syncing, or go on (API 6, see [`crate::pause`])
 //! GET  /v1/changes?after={seq}&wait={secs}                wait until something a panel shows changed (API 6, see [`changes`])
 //! GET  /v1/games/{key}/art/{kind}                         the game's cover, wide capsule, hero, logo or icon as a data URL (API 6)
-//! POST /v1/steam/apps/{appid}/add[?account={id}]          add a game of Steam's (installed by it, or a shortcut) to the library (API 11)
+//! POST /v1/steam/apps/{appid}/add[?account={id}&sync=1]   add a game of Steam's (installed by it, or a shortcut) to the library (API 11); and sync it before launch (API 12)
+//! POST /v1/games/{key}/steam-sync?on=1|0                  sync a game before launch, through Steam while it runs (API 12)
+//! GET  /v1/steam/plugin/caps?account={id}                 what the plugins connected here can do, for another program (API 12, see [`client`])
+//! POST /v1/steam/plugin/ask?account=&appid=&want=         ask them something of Steam, for another program (API 12)
 //! ```
 //!
 //! The answers are described in docs/steam-plugin.md.
 
 pub mod changes;
+pub mod client;
 pub mod events;
 mod http;
 pub mod plugin;
@@ -102,7 +106,9 @@ use std::time::{Duration, Instant};
 /// inside Steam (`POST /v1/steam/apps/{appid}/add`); the status of such a
 /// game says whether it can (`addable`).
 /// API 12: a plugin says with its poll which games Steam runs (`run`,
-/// [`plugin::Running`]).
+/// [`plugin::Running`]); a game is synced before launch without closing Steam
+/// (`steam-sync`, and `sync=1` when adding it), also for another program
+/// that asks the plugins through this API ([`client`]).
 pub const API_VERSION: u32 = 12;
 
 fn log(msg: impl AsRef<str>) {

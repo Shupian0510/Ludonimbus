@@ -82,7 +82,7 @@ def _call(method: str, path: str):
         data=b"" if method == "POST" else None,
         headers={"Authorization": f"Bearer {info['token']}"},
     )
-    adding = path.split("?")[0].endswith("/add")
+    adding = path.split("?")[0].endswith(("/add", "/steam-sync"))
     timeout = CHANGES_TIMEOUT if path.startswith("/v1/changes") else ADD_TIMEOUT if adding else TIMEOUT
     try:
         with _OPENER.open(req, timeout=timeout) as resp:
