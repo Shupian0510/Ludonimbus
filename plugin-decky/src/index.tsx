@@ -23,6 +23,7 @@ type Reply<T> = { ok: boolean; status: number; body: T & { error?: string } };
 const request = callable<[method: string, path: string], Reply<any>>("request");
 type Started = { ok: boolean; already?: boolean; error?: "notInstalled" | "failed" | "noAnswer"; detail?: string };
 const startService = callable<[], Started>("start_service");
+const about = callable<[], { version: string; systemd: boolean; opener: boolean; log: string }>("about");
 
 /** Steam's Steam Cloud switches and launch options, for Ludonimbus (API 5). */
 const hands = new SteamHands(request);
@@ -134,6 +135,7 @@ const TEXT = {
     notRunning: "Ludonimbus 没有运行。",
     start: "启动 Ludonimbus",
     starting: "正在启动…",
+    plugin: (version: string) => `插件 ${version}`,
     startFailed: {
       notInstalled: "先打开一次 Ludonimbus，再回到这里。",
       failed: (detail: string) => `启动失败：${detail}`,
@@ -214,6 +216,7 @@ const TEXT = {
     notRunning: "Ludonimbus isn't running.",
     start: "Start Ludonimbus",
     starting: "Starting…",
+    plugin: (version: string) => `Plugin ${version}`,
     startFailed: {
       notInstalled: "Open Ludonimbus once, then come back here.",
       failed: (detail: string) => `Couldn't start it: ${detail}`,
@@ -764,6 +767,10 @@ function Panel() {
   const [down, setDown] = useState(false);
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
+  const [version, setVersion] = useState("");
+  useEffect(() => {
+    if (down) about().then((a) => setVersion(a.version), () => undefined);
+  }, [down]);
   const appid = currentAppId() ?? lastAppId;
   if (appid) lastAppId = appid;
   const t = text(lib?.lang);
@@ -798,7 +805,10 @@ function Panel() {
     setStarting(false);
     if (!r.ok) {
       const f = t.startFailed;
-      setStartError(r.error === "notInstalled" ? f.notInstalled : r.error === "noAnswer" ? f.noAnswer(r.detail ?? "") : f.failed(r.detail ?? ""));
+      const why = r.error === "notInstalled" ? f.notInstalled : r.error === "noAnswer" ? f.noAnswer(r.detail ?? "") : f.failed(r.detail ?? "");
+      setStartError(why);
+      // Also as Steam's own notice: on-screen controls can cover the panel.
+      toast(why);
       return;
     }
     refreshed.current = false;
@@ -809,12 +819,12 @@ function Panel() {
     return (
       <PanelSection>
         <PanelSectionRow>{t.notRunning}</PanelSectionRow>
+        {startError && <PanelSectionRow>{startError}</PanelSectionRow>}
         <PanelSectionRow>
-          <ButtonItem layout="below" disabled={starting} onClick={start}>
+          <ButtonItem layout="below" disabled={starting} onClick={start} description={version ? t.plugin(version) : undefined}>
             {starting ? t.starting : t.start}
           </ButtonItem>
         </PanelSectionRow>
-        {startError && <PanelSectionRow>{startError}</PanelSectionRow>}
       </PanelSection>
     );
   }

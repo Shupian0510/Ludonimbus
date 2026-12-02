@@ -21,8 +21,8 @@ fn the_handheld_shortcut_is_found_for_the_appimage_too() {
         let found = handheld::steam_shortcut(&root, "42").expect("the shortcut just added");
         assert_eq!(found.appid, first, "{app}");
 
-        // Adding again replaces it: still one Ludonimbus shortcut.
-        handheld::add_to_steam(&root, "42", &exe, &[]).unwrap();
+        // Adding again points the same one at it: still one Ludonimbus shortcut.
+        assert_eq!(handheld::add_to_steam(&root, "42", &exe, &[]).unwrap(), first, "its images are kept by this id");
         let (_, list) = steam::read_shortcuts(&root, "42").unwrap();
         assert_eq!(list.iter().filter(|s| s.launch_options.contains("--handheld")).count(), 1, "{app}");
     }
@@ -34,7 +34,9 @@ fn the_handheld_shortcut_is_found_for_the_appimage_too() {
     let image = tmp.path().join("apps").join("Ludonimbus-1.0.0-x86_64.AppImage");
     fs::write(&image, b"x").unwrap();
     std::env::set_var("APPIMAGE", &image);
+    let before = handheld::steam_shortcut(&root, "42").unwrap().appid;
     assert!(handheld::fix_own_shortcut(&root, "42").unwrap());
-    assert_eq!(handheld::steam_shortcut(&root, "42").unwrap().exe, image.to_string_lossy());
+    let fixed = handheld::steam_shortcut(&root, "42").unwrap();
+    assert_eq!((fixed.appid, fixed.exe.as_str()), (before, image.to_string_lossy().as_ref()), "the same shortcut, with its images");
     assert!(!handheld::fix_own_shortcut(&root, "42").unwrap(), "already right");
 }

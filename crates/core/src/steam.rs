@@ -565,6 +565,16 @@ pub fn rename_shortcut(root: &Path, account: &str, appid: u32, name: &str) -> Re
     Ok(true)
 }
 
+/// Point a shortcut at another program. The entry stays, so its artwork,
+/// playtime and collections stay with it.
+pub fn set_shortcut_target(root: &Path, account: &str, appid: u32, exe: &str, start_dir: &str, launch_options: &str) -> Result<()> {
+    edit_shortcut(root, account, appid, |e| {
+        e.set_str("Exe", &util::quote(exe));
+        e.set_str("StartDir", &if start_dir.is_empty() { String::new() } else { util::quote(start_dir) });
+        e.set_str("LaunchOptions", launch_options);
+    })
+}
+
 /// Set a shortcut's `icon` field as [`Shortcut::icon`] reads it (`""`:
 /// none, Steam shows the program's own).
 pub fn set_shortcut_icon_field(root: &Path, account: &str, appid: u32, icon: &str) -> Result<()> {

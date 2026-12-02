@@ -26,6 +26,8 @@ import decky
 SERVICE = "ludonimbus-agent.service"
 # How long a freshly started service has to answer.
 START_WAIT_SECS = 15
+# How long until the plugin runs a service that stopped again.
+RETRY_SECS = 30
 # `GET /v1/changes` waits up to 25 s for something to change (API 6).
 CHANGES_TIMEOUT = 40
 TIMEOUT = 20
@@ -122,14 +124,30 @@ def _systemd() -> bool:
     return os.path.isdir("/run/systemd/system")
 
 
-# The background service this plugin runs itself.
-_own: "subprocess.Popen | None" = None
+def _log_file() -> str:
+    return os.path.join(getattr(decky, "DECKY_PLUGIN_LOG_DIR", None) or _home(), "background-service.log")
+
+
+def _said() -> str:
+    """The last line the background service wrote before it stopped."""
+    try:
+        with open(_log_file(), "r", encoding="utf-8", errors="replace") as f:
+            lines = [line.strip() for line in f.readlines()[-20:] if line.strip()]
+        return lines[-1][:200] if lines else ""
+    except OSError:
+        return ""
+
+
+# The background service this plugin runs itself, and when it last tried to.
+_own = None
+_tried = 0.0
 _lock = threading.Lock()
 
 
 def _run_agent():
     """Run the background service: None, or why it couldn't be started."""
-    global _own
+    global _own, _tried
+    _tried = time.monotonic()
     if _own is not None and _own.poll() is None:
         return None
     env = dict(os.environ)
@@ -146,14 +164,24 @@ def _run_agent():
             env["USER"] = env["LOGNAME"] = u.pw_name
         except KeyError:
             pass
+    # The shell opens the script: nothing depends on how it may be executed.
+    cmd = ["/bin/sh", _opener(), "--agent", "--parent", str(os.getpid())]
     try:
-        # Games run beside it: syncing yields the CPU to them.
-        cmd = ["nice", "-n", "10", _opener(), "--agent", "--parent", str(os.getpid())]
-        _own = subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, **kw)
-    except (OSError, subprocess.SubprocessError) as e:
-        return str(e)
-    decky.logger.info("running the background service (pid %s)", _own.pid)
-    return None
+        out = open(_log_file(), "ab")
+    except OSError:
+        out = open(os.devnull, "ab")
+    why = None
+    with out:
+        # Plainly, then without a session of its own.
+        for more in ({"start_new_session": True}, {}):
+            try:
+                _own = subprocess.Popen(cmd, env=env, cwd="/", stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, **more, **kw)
+                decky.logger.info("running the background service (pid %s): %s", _own.pid, cmd)
+                return None
+            except (OSError, ValueError, subprocess.SubprocessError) as e:
+                why = f"{type(e).__name__}: {e}"
+                decky.logger.error("could not run %s (%s): %s", cmd, more, why)
+    return why
 
 
 def _stop_agent():
@@ -180,11 +208,12 @@ def _start_now():
     unit = _service_installed() and _systemd()
     if unit:
         code, said = _systemctl("start", SERVICE)
-    elif os.access(_opener(), os.X_OK):
+    elif os.path.isfile(_opener()):
         said = _run_agent()
         code = 0 if said is None else 1
     else:
-        return {"ok": False, "error": "notInstalled", "detail": ""}
+        decky.logger.error("no background service to start: neither the unit (systemd: %s) nor %s", _systemd(), _opener())
+        return {"ok": False, "error": "notInstalled", "detail": _opener()}
     if code != 0:
         decky.logger.error("the background service: %s", said)
         return {"ok": False, "error": "failed", "detail": said}
@@ -198,7 +227,7 @@ def _start_now():
         _, state = _systemctl("is-active", SERVICE)
     else:
         code = _own.poll() if _own is not None else None
-        state = "running" if code is None else f"exit {code}"
+        state = "running" if code is None else f"exit {code}: {_said()}"
     decky.logger.error("the background service started but doesn't answer (%s)", state)
     return {"ok": False, "error": "noAnswer", "detail": state}
 
@@ -209,7 +238,16 @@ class Plugin:
         if method not in ("GET", "POST") or not path.startswith("/v1/"):
             return {"ok": False, "status": 400, "body": {"error": "bad request"}}
         # Off the event loop: a slow answer must not hold up Decky.
-        return await asyncio.get_running_loop().run_in_executor(None, _call, method, path)
+        loop = asyncio.get_running_loop()
+        r = await loop.run_in_executor(None, _call, method, path)
+        # Nothing answers where only the plugin runs the service: again, not more often than it takes.
+        if r["status"] == 0 and not _systemd() and time.monotonic() - _tried > RETRY_SECS and not _lock.locked():
+            loop.run_in_executor(None, _start)
+        return r
+
+    async def about(self):
+        """What the panel says when nothing answers: this plugin's version, and whether it can run the service."""
+        return {"version": getattr(decky, "DECKY_PLUGIN_VERSION", "") or "", "systemd": _systemd(), "opener": os.path.isfile(_opener()), "log": _log_file()}
 
     async def start_service(self):
         """Start the background service and wait until it answers.
@@ -217,7 +255,7 @@ class Plugin:
         return await asyncio.get_running_loop().run_in_executor(None, _start)
 
     async def _main(self):
-        decky.logger.info("Ludonimbus plugin loaded; agent file: %s", _agent_file())
+        decky.logger.info("Ludonimbus plugin %s loaded; agent file: %s, systemd: %s, opener there: %s", getattr(decky, "DECKY_PLUGIN_VERSION", "?"), _agent_file(), _systemd(), os.path.isfile(_opener()))
         # No systemd (DroidDeck): nothing else runs the background service.
         if not _systemd():
             asyncio.get_running_loop().run_in_executor(None, _start)
