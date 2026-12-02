@@ -1,20 +1,31 @@
 import { useEffect, useMemo, useState } from "react";
-import { api, errorText, GameView, LocalFile, Outcome, Overview, SaveCandidate, StatusReport } from "../api";
-import { bytes, dateTime, duration, healthText, outcomeText, relTime } from "../format";
+import { achievementsApi } from "../achievementsApi";
+import { api, errorText, GameView, LocalFile, Outcome, Overview, SaveCandidate, SaveSources, seenOf, StatusReport, SteamPlaytimeGap } from "../api";
+import { bytes, dateTime, duration, healthText, outcomeText, playtimeTip } from "../format";
 import { msg, useT } from "../i18n";
+import { pcgwSaves } from "../links";
 import { sceneIs } from "../scene";
 import { detectedGroup, groupBySource } from "../source";
+import { notBackedUp, syncRuleOf, syncRuleText } from "../syncRule";
 import { AddToSteam } from "./AddToSteam";
 import { ArtPicker } from "./ArtPicker";
 import { GameBackupPanel } from "./GameBackup";
 import { PlatformFolders } from "./PlatformFolders";
-import { StatusBadge } from "./Library";
-import { withSteamClosed } from "./steamAction";
+import { statusOf } from "./Library";
+import { DeviceChip, Pill, PlatformMark, Stat, When } from "./kit";
+import { PlaytimePanel } from "./PlaytimePanel";
 import { SaveCandidates } from "./SaveFinder";
-import { Badge, Button, Icon, Modal, PathField, samePath, Spinner, Toggle, useUi } from "./ui";
+import { Alert, Badge, Button, Drawer, focusAnchor, Hint, Icon, Menu, type MenuItem, Modal, PathField, samePath, Skeleton, Spinner, Toggle, useUi } from "./ui";
+import { ReportDialog } from "./ReportDialog";
 import { Screenshots } from "./Screenshots";
-import { Versions } from "./Versions";
+import { Saves, useSnapshotList } from "./Saves";
+import { familyOf, UndoRow, useSaveLine, VersionBarView, variantLabel } from "./SaveLibrary";
+import { Progress } from "./Progress";
+import { handBack, TakeOverDialog } from "./SteamCloud";
+import { SteamGamePanel, useOf, useSteamUse } from "./SteamGames";
 import { GameAchievements } from "./Achievements";
+import { useSaveActions } from "./saveActions";
+import { withActivity } from "../activity";
 
 type Tab = "versions" | "files" | "config" | "screenshots" | "achievements";
 
@@ -22,97 +33,14 @@ type Tab = "versions" | "files" | "config" | "screenshots" | "achievements";
 const XBOX_HELPER = /gamelaunchhelper\.exe$/i;
 const XBOX_DIR = /[\\/](XboxGames|WindowsApps|ModifiableWindowsApps)[\\/]/i;
 
-export function GameDetail({
-  game,
-  overview,
-  check,
-  checking,
-  onBack,
-  onChanged,
-  onRemoved,
-}: {
-  game: GameView;
-  overview: Overview;
-  check?: StatusReport;
-  checking: boolean;
-  onBack: () => void;
-  onChanged: () => Promise<void>;
-  onRemoved: () => Promise<void>;
-}) {
+/**
+ * Steam changes need Steam closed unless the Steam plugin makes them live:
+ * tried as they are, then asked once and done with Steam closed (the
+ * backend closes and reopens it). `okText` is said when it worked.
+ */
+function useSteamAction(onChanged: () => Promise<void>) {
   const ui = useUi();
-  const t = useT();
-  const g = t.game;
-  const [tab, setTab] = useState<Tab>(
-    sceneIs("game-settings") ? "config" : sceneIs("game-screenshots") ? "screenshots" : sceneIs("game-achievements") ? "achievements" : "versions",
-  );
-  // Docs screenshots: open on the game files card, or on the tabs.
-  useEffect(() => {
-    const target = sceneIs("game-files")
-      ? () => document.getElementById("game-backup")
-      : sceneIs("game-screenshots", "game-achievements")
-        ? () => document.querySelector(".detail-body .tabs")
-        : null;
-    if (!target) return;
-    setTimeout(() => {
-      const el = target();
-      if (!el) return;
-      el.scrollIntoView({ block: "start" });
-      // Leave room for the sticky action bar above the content.
-      let p = el.parentElement;
-      while (p && !(p.scrollHeight > p.clientHeight && getComputedStyle(p).overflowY !== "visible")) p = p.parentElement;
-      (p ?? document.scrollingElement)?.scrollBy(0, -110);
-    }, 600);
-  }, []);
-  const [versionsKey, setVersionsKey] = useState(0);
-  const [heroFailed, setHeroFailed] = useState(false);
-  const [logoFailed, setLogoFailed] = useState(false);
-  const [dialog, setDialog] = useState<"art" | "steam" | null>(sceneIs("art-picker") ? "art" : null);
-  useEffect(() => setHeroFailed(false), [game.art.hero]);
-  useEffect(() => setLogoFailed(false), [game.art.logo]);
-
-  const xboxProtected = !!game.exe && XBOX_DIR.test(game.exe) && !XBOX_HELPER.test(game.exe);
-  const switchToXboxHelper = async () => {
-    const content = game.exe?.match(/^(.*?[\\/]Content)[\\/]/i)?.[1];
-    try {
-      if (!content) throw new Error(msg().game.noContent);
-      await api.setGameExe(game.key, `${content}\\gamelaunchhelper.exe`);
-      ui.toast(msg().game.switchedHelper);
-      await onChanged();
-    } catch (e) {
-      ui.toast(errorText(e), "bad");
-    }
-  };
-
-  const after = async (o?: Outcome) => {
-    if (o) ui.toast(outcomeText(o, game.name), o.kind === "conflict" ? "warn" : o.kind === "offline" || o.kind === "queued" ? "info" : "ok");
-    setVersionsKey((k) => k + 1);
-    await onChanged();
-  };
-
-  const run = async <T,>(f: () => Promise<T>, done?: (v: T) => Promise<void> | void) => {
-    try {
-      const v = await f();
-      await done?.(v);
-    } catch (e) {
-      ui.toast(errorText(e), "bad");
-    }
-  };
-
-  const syncNow = (res: "auto" | "local" | "cloud" = "auto") => run(() => api.sync(game.key, res), after);
-
-  const backupNow = async () => {
-    const comment = await ui.prompt({
-      title: g.backupTitle,
-      text: g.backupText,
-      placeholder: g.backupPlaceholder,
-      confirm: g.backup,
-    });
-    if (comment === null) return;
-    await run(() => api.backup(game.key, comment), after);
-  };
-
-  /** Steam changes need Steam closed; ask once and let the backend close/reopen it. */
-  const steamAction = async (f: (closeSteam: boolean) => Promise<void>, okText: string) => {
+  return async (f: (closeSteam: boolean) => Promise<void>, okText: string) => {
     try {
       await f(false);
       ui.toast(okText);
@@ -134,13 +62,266 @@ export function GameDetail({
     }
     await onChanged();
   };
+}
+
+export function GameDetail({
+  game,
+  overview,
+  check,
+  checking,
+  backLabel,
+  setup,
+  onBack,
+  onOpen,
+  onChanged,
+  onRemoved,
+}: {
+  game: GameView;
+  overview: Overview;
+  check?: StatusReport;
+  checking: boolean;
+  backLabel?: string;
+  /** Opened from the 「游戏」 page: on how the game is set up (the 设置 tab), not on its saves. */
+  setup?: boolean;
+  onBack: () => void;
+  /** Open another game's page (another version of this game). */
+  onOpen: (key: string) => void;
+  onChanged: () => Promise<void>;
+  onRemoved: () => Promise<void>;
+}) {
+  const ui = useUi();
+  const t = useT();
+  const g = t.game;
+  const [tab, setTab] = useState<Tab>(
+    setup || sceneIs("game-settings", "game-files") ? "config" : sceneIs("game-screenshots") ? "screenshots" : sceneIs("game-achievements") ? "achievements" : "versions",
+  );
+  // Docs screenshots: open on the game files card, the Steam and location cards, or the tabs.
+  useEffect(() => {
+    const target = sceneIs("game-files")
+      ? () => document.getElementById("game-backup")
+      : sceneIs("game-steam-settings")
+        ? () => document.querySelector(".detail-body .cards2")
+        : sceneIs("game-screenshots", "game-achievements", "versions", "save-sources")
+        ? () => document.querySelector(".detail-body .tabs")
+        : null;
+    if (!target) return;
+    setTimeout(() => {
+      const el = target();
+      if (!el) return;
+      el.scrollIntoView({ block: "start" });
+      // Leave room for the sticky action bar above the content.
+      let p = el.parentElement;
+      while (p && !(p.scrollHeight > p.clientHeight && getComputedStyle(p).overflowY !== "visible")) p = p.parentElement;
+      (p ?? document.scrollingElement)?.scrollBy(0, -110);
+    }, 600);
+  }, []);
+  const [versionsKey, setVersionsKey] = useState(0);
+  const list = useSnapshotList(game.key, versionsKey, overview.cloud.kind === "none");
+  // The other sources of this game's saves (another version, a device that keeps its own…):
+  // the Saves tab's groups, and the hint row when one of them has newer progress. Read again
+  // whenever the saves changed; the page works without.
+  const [sources, setSources] = useState<SaveSources | null>(null);
+  const [newerGone, setNewerGone] = useState(false);
+  useEffect(() => {
+    if (overview.cloud.kind === "none") return setSources(null);
+    let live = true;
+    api.saveSources(game.key).then(
+      (s) => live && setSources(s),
+      () => live && setSources(null),
+    );
+    setNewerGone(false);
+    return () => void (live = false);
+  }, [game.key, versionsKey, overview.cloud.kind]);
+  // Steam zeroed or lost the shortcut's playtime: offered to put back. Read again after a session (versionsKey) or a restore.
+  const [steamGap, setSteamGap] = useState<SteamPlaytimeGap | null>(null);
+  const [gapTick, setGapTick] = useState(0);
+  useEffect(() => {
+    if (!game.steam) return setSteamGap(null);
+    let live = true;
+    api.steamPlaytimeGap(game.key).then(
+      (gap) => live && setSteamGap(gap),
+      () => live && setSteamGap(null),
+    );
+    return () => void (live = false);
+  }, [game.key, game.steam?.appid, game.running, versionsKey, gapTick]);
+  // Steam shows the shortcut's achievements through the plugin, from Ludonimbus's record: with a source linked, 「恢复成就」 reads them again.
+  const [achLinked, setAchLinked] = useState(false);
+  useEffect(() => {
+    if (!game.steam) return setAchLinked(false);
+    let live = true;
+    achievementsApi.view(game.key).then(
+      (v) => live && setAchLinked(!!v.source),
+      () => live && setAchLinked(false),
+    );
+    return () => void (live = false);
+  }, [game.key, game.steam?.appid]);
+  const restoreAchievements = async () => {
+    try {
+      const v = await achievementsApi.refresh(game.key);
+      ui.toast(msg().game.steamAchievements.restored(v.unlocked, v.total), "ok");
+    } catch (e) {
+      ui.toast(errorText(e), "bad");
+    }
+  };
+  const [heroFailed, setHeroFailed] = useState(false);
+  const [logoFailed, setLogoFailed] = useState(false);
+  const [dialog, setDialog] = useState<"art" | "steam" | "takeover" | "playtime" | null>(sceneIs("art-picker") ? "art" : sceneIs("playtime-panel") ? "playtime" : null);
+  useEffect(() => setHeroFailed(false), [game.art.hero]);
+  useEffect(() => setLogoFailed(false), [game.art.logo]);
+
+  const xboxProtected = !!game.exe && XBOX_DIR.test(game.exe) && !XBOX_HELPER.test(game.exe);
+  const switchToXboxHelper = async () => {
+    const content = game.exe?.match(/^(.*?[\\/]Content)[\\/]/i)?.[1];
+    try {
+      if (!content) throw new Error(msg().game.noContent);
+      await api.setGameExe(game.key, `${content}\\gamelaunchhelper.exe`);
+      ui.toast(msg().game.switchedHelper);
+      await onChanged();
+    } catch (e) {
+      ui.toast(errorText(e), "bad");
+    }
+  };
+
+  const after = async (o?: Outcome) => {
+    // What actually happened: written, uploaded, waiting, left in the cloud (and why), or turned back because the saves changed.
+    if (o) ui.toast(outcomeText(o, game.name), o.kind === "conflict" || o.kind === "changed" ? "warn" : o.kind === "offline" || o.kind === "queued" || o.kind === "skipped" ? "info" : "ok");
+    setVersionsKey((k) => k + 1);
+    // Looked at again: after "changed", the cards show what is so now.
+    await onChanged();
+  };
+
+  const run = async <T,>(f: () => Promise<T>, done?: (v: T) => Promise<void> | void) => {
+    try {
+      const v = await f();
+      await done?.(v);
+    } catch (e) {
+      ui.toast(errorText(e), "bad");
+    }
+  };
+
+  /** While it runs, the bar at the top of the window and this game's card say so. */
+  const working = <T,>(label: string, f: () => Promise<T>) => withActivity(label, { detail: game.name, keys: [game.key] }, f);
+  const syncNow = () => run(() => working(t.hub.activity.syncing, () => api.sync(game.key)), after);
+  /** A side picked from the cards: it carries what they showed, and is done only while that holds. */
+  const choose = (side: "local" | "cloud") =>
+    run(() => working(side === "cloud" ? t.hub.activity.syncing : t.hub.activity.uploading, () => api.sync(game.key, side, seenOf(check))), after);
+
+  /** Warnings that matter for writing the cloud's saves here: said in the question before it is done. */
+  const writeNotes = (tooNew?: string | null) =>
+    [
+      game.xboxContainers ? t.saves.xboxNote : "",
+      tooNew ? t.saves.tooNew(tooNew) : "",
+      game.store && game.store.mode !== "managed" ? t.steamCloud.restoreNote : "",
+    ].filter(Boolean);
+  const confirmWrite = async (title: string, notes: string[]) =>
+    notes.length === 0 ||
+    (await ui.confirm({
+      title,
+      text: (
+        <>
+          {notes.map((n) => (
+            <p key={n} className="caption warn">
+              <Icon name="warn" size={14} />
+              {n}
+            </p>
+          ))}
+          <p className="caption">
+            <Icon name="shield" size={14} />
+            {t.kit.keptFirst}
+          </p>
+        </>
+      ),
+      confirm: title,
+    }));
+
+  /** The cloud's saves (the version on the card) replace the ones here; what matters for that write is read first. */
+  const takeCloud = async () => {
+    if (!(await confirmWrite(g.useCloud, writeNotes(check?.tooNew)))) return;
+    await choose("cloud");
+  };
+
+  /**
+   * 「同步」: the cloud has newer saves of this game's own line, which a game
+   * that doesn't start through Steam doesn't take by itself. The version
+   * shown is taken, whatever the game would do by itself; into the Xbox
+   * app's containers, from a newer game, or past Steam Cloud only once the
+   * user has read what that means.
+   */
+  const takeNewer = async () => {
+    if (!(await confirmWrite(t.policy.take, writeNotes(check?.tooNew)))) return;
+    await choose("cloud");
+  };
+  // Saves missing here (deleted, or on a drive that isn't there): taking them back is the way too.
+  const newerHere = check?.status === "cloudNewer" || check?.status === "canRestore" || check?.status === "savesMissing";
+  const rule = syncRuleOf(game, overview.paused);
+  const ruleText = syncRuleText(rule);
+  // A Steam game set to 「不备份」: Ludonimbus keeps nothing of it now; the main button backs it up again.
+  const idle = notBackedUp(game);
+  const steamUse = useSteamUse(() => after());
+  const backUpAgain = () =>
+    steamUse.change({ appid: game.store!.appid, key: game.key, name: game.name, use: useOf(game.store!.mode, game.autoSync, true), cloudUsed: true }, "backup");
+
+  // 备份 / 打开存档文件夹 / 不再管理: the same actions as the card's menu in the save library.
+  const actions = useSaveActions({
+    onOpen,
+    onChanged: async () => {
+      setVersionsKey((k) => k + 1);
+      await onChanged();
+    },
+  });
+  // Who has the game's saves (the version bar): shown only when another device has it; otherwise its
+  // settings (auto-sync, online auto-sync, save folders, sharing with or splitting from another version,
+  // linking one) are in 「更多」.
+  const line = useSaveLine({
+    overview,
+    current: game.key,
+    disabled: game.running,
+    onChanged: () => after(),
+    onEditSaves: () => {
+      setTab("config");
+      setTimeout(() => document.querySelector(".detail-body .tabs")?.scrollIntoView({ block: "start" }), 0);
+    },
+    store: game.store ? { onTakeOver: () => setDialog("takeover"), onHandBack: () => handBack(ui, game, () => after()) } : undefined,
+  });
+  /** A backup gets a name; the one offered counts on from the backups there are. */
+  const backupNow = () => actions.backup(game, list.data ? list.data.snapshots.filter((s) => s.locked).length : undefined);
+  const [reporting, setReporting] = useState(false);
+  const moreItems = actions
+    .menu(game, check, { page: true })
+    .map((it) => (it.label === t.hub.actions.backup ? { ...it, onClick: backupNow } : it.label === t.hub.actions.stop ? { ...it, onClick: async () => void ((await actions.stopManaging(game)) && (await onRemoved())) } : it));
+  // 「识别有误…」 before 「不再管理」, as on the card's menu.
+  moreItems.splice(moreItems.length - 1, 0, { label: t.report.misdetected, icon: "flag", onClick: () => setReporting(true) });
+  // No other device has the game: the version bar isn't shown, and what its menu held is here, before 「识别有误…」.
+  if (!line.crowd) {
+    // A Steam game's three choices are on its Steam card already.
+    const lineMore: MenuItem[] = [...(game.store ? line.restItems : line.gameItems), { label: t.savelib.link, icon: "link", onClick: line.openLink }];
+    lineMore[0] = { ...lineMore[0], divider: true };
+    moreItems.splice(moreItems.length - 2, 0, ...lineMore);
+  }
+
+  const steamAction = useSteamAction(onChanged);
+  /** A new name to show here and in Steam (the name it is matched by stays: GameEntry::title). */
+  const renameInSteam = async () => {
+    const r = msg().game.steamRename;
+    const name = await ui.prompt({ title: r.title, text: r.text, value: game.name, confirm: r.confirm });
+    if (!name?.trim() || name.trim() === game.name) return;
+    try {
+      await api.updateGame(game.key, { name: name.trim() });
+    } catch (e) {
+      ui.toast(errorText(e), "bad");
+      return;
+    }
+    await steamAction((close) => api.steamRename(game.key, close).then(() => undefined), r.done);
+  };
 
   const removeFromSteam = async () => {
+    // Easy to add again: asked at the button, not in a dialog.
     const ok = await ui.confirm({
       title: g.removeSteamTitle,
       text: g.removeSteamText,
       confirm: t.steamPlugin.remove,
       danger: true,
+      anchor: focusAnchor(),
     });
     if (!ok) return;
     await steamAction((close) => api.steamRemoveGame(game.key, close), msg().game.removedSteam);
@@ -197,16 +378,32 @@ export function GameDetail({
   };
 
   const health = healthText(game.health);
+  // Which version of the game this page is about: said on its Steam card and in what it adds to Steam.
+  const family = familyOf(overview, game.key);
+  const me = family.find((m) => m.key === game.key);
+  const versionLabel = me ? variantLabel(me) : "";
+  const several = family.length > 1;
+  const steamTone = !game.steam ? "off" : game.health.state === "ok" ? "ok" : game.health.state === "disabled" ? "off" : health.tone === "bad" ? "bad" : "warn";
+  /** Start it from Steam: its shortcut goes through Ludonimbus, which syncs before and after. */
+  const startFromSteam = async () => {
+    try {
+      await api.launchGame(game.key);
+      ui.toast(msg().handheld.starting(game.name), "info");
+    } catch (e) {
+      ui.toast(errorText(e), "bad");
+    }
+  };
+  const status = statusOf(game, check, checking);
   const conflict = check?.status === "conflict" || !!game.conflict;
   const hero = game.art.hero && !heroFailed ? game.art.hero : null;
 
   return (
     <div className="detail">
-      <div className={`hero${hero ? "" : " hero-plain"}`} style={!hero && game.art.cover ? { backgroundImage: `url(${game.art.cover})` } : undefined}>
+      <div className={`hero${hero ? "" : game.art.cover ? " hero-plain" : " hero-none"}`} style={!hero && game.art.cover ? { backgroundImage: `url(${game.art.cover})` } : undefined}>
         {hero && <img className="hero-img" src={hero} alt="" onError={() => setHeroFailed(true)} />}
         <div className="hero-shade" />
         <button className="back" onClick={onBack}>
-          <Icon name="back" /> {t.library.title}
+          <Icon name="back" /> {backLabel ?? t.library.title}
         </button>
         <button className="hero-edit" onClick={() => setDialog("art")}>
           <Icon name="edit" size={14} /> {g.changeArt}
@@ -215,140 +412,308 @@ export function GameDetail({
           {game.art.logo && !logoFailed ? (
             <img className="logo" src={game.art.logo} alt={game.name} onError={() => setLogoFailed(true)} />
           ) : (
-            <h1>{game.name}</h1>
+            <h1 title={game.name}>{game.name}</h1>
           )}
+          <span className={`hero-rule rule-${rule}`} title={t.syncRule.title}>
+            <Icon name={rule === "none" ? "cloud-off" : "sync"} size={14} />
+            {ruleText.text}
+            <Hint text={ruleText.hint} />
+          </span>
         </div>
       </div>
 
       <div className="actionbar">
-        <Button kind="primary" icon="sync" onClick={() => syncNow()} disabled={game.running || conflict} busyText={g.syncing}>
-          {g.syncNow}
-        </Button>
-        <Button icon="upload" onClick={backupNow} disabled={game.running}>
-          {g.backupTitle}
-        </Button>
-        <Button icon="folder" onClick={() => run(() => api.openSaveFolder(game.key))}>
-          {g.openSaves}
-        </Button>
+        {/* One word for it everywhere: 同步. Another device's update is taken (its saves missing here: restored from the cloud); otherwise it looks both ways. Uploading needs no button: it happens by itself. A Steam game set to 「不备份」 has nothing to sync: its one button about backups turns backing up on again (no named backup beside it: Ludonimbus leaves the game alone until then). */}
+        {idle ? (
+          <Button kind="primary" icon="upload" onClick={backUpAgain} disabled={steamUse.busy !== null} title={t.steamUse.backupTitle}>
+            {t.steamUse.backupAgain}
+          </Button>
+        ) : newerHere ? (
+          <Button kind="primary" icon={check?.status === "cloudNewer" ? "sync" : "download"} onClick={takeNewer} disabled={game.running || conflict} busyText={g.syncing} title={t.policy.takeTitle}>
+            {check?.status === "cloudNewer" ? t.policy.take : t.savelib.addTitle}
+          </Button>
+        ) : (
+          <Button kind={conflict ? "secondary" : "primary"} icon="sync" onClick={() => syncNow()} disabled={game.running || conflict} busyText={g.syncing} title={t.hub.actions.syncTitle}>
+            {g.syncNow}
+          </Button>
+        )}
+        {!idle && (
+          <Button icon="bookmark" onClick={backupNow} disabled={game.running || check?.localFiles === 0} title={g.backupTitle}>
+            {g.backup}
+          </Button>
+        )}
+        <button className="icon-btn icon-btn-lg" onClick={() => actions.openSaves(game)} title={g.openSaves} aria-label={g.openSaves}>
+          <Icon name="folder" />
+        </button>
+        <Menu title={t.saves.more} items={moreItems} className="icon-btn icon-btn-lg" />
+        {reporting && <ReportDialog kind="misdetected" gameKey={game.key} onClose={() => setReporting(false)} />}
         <div className="actionbar-status">
-          <StatusBadge game={game} check={check} checking={checking} />
-          <span className="muted">
-            {g.lastSync(relTime(game.lastSyncAt))}
-            {game.lastSyncedDevice ? ` · ${game.lastSyncedDevice}` : ""}
-            {check ? ` · ${g.local(check.localFiles, bytes(check.localSize))}` : ""}
-          </span>
-          {game.playtime.totalSecs > 0 && (
-            <span className="muted playtime" title={playtimeTip(game)}>
-              <Icon name="clock" size={13} /> {g.playtime(duration(game.playtime.totalSecs))}
+          {checking ? <Spinner /> : <Pill tone={status.tone}>{status.label}</Pill>}
+          {check?.incomplete && (
+            <span className="status-note">
+              <Pill tone="warn">{g.incomplete}</Pill>
+              <Hint text={g.incompleteHint} />
             </span>
           )}
+          {newerHere && check?.head ? (
+            // What is newer in the cloud: which device, when.
+            <span className="facts">
+              <DeviceChip name={check.head.deviceName} />
+              <When at={check.head.createdAt} />
+            </span>
+          ) : (
+            <span className="facts" title={t.kit.lastSync}>
+              <Icon name="cloud" size={14} />
+              <When at={game.lastSyncAt} />
+              {game.lastSyncedDevice && <DeviceChip name={game.lastSyncedDevice} here={game.lastSyncedDevice === overview.deviceName} />}
+            </span>
+          )}
+          {check && (
+            <Stat icon="file" title={t.kit.localSaves(check.localFiles, bytes(check.localSize))}>
+              {bytes(check.localSize)}
+            </Stat>
+          )}
+          {/* Where the time comes from, and the fixes when it's counted wrongly or missed: the playtime panel. */}
+          <button type="button" className="stat stat-btn" title={game.playtime.totalSecs > 0 ? playtimeTip(game.playtime) : g.playtimeOpen} onClick={() => setDialog("playtime")}>
+            <Icon name="clock" size={14} />
+            {game.playtime.totalSecs > 0 ? duration(game.playtime.totalSecs) : g.playtimeNone}
+          </button>
         </div>
       </div>
 
       <div className="detail-body">
-        {conflict && check?.head && (
-          <div className="banner banner-warn conflict">
-            <Icon name="warn" />
-            <div>
-              <b>{g.conflictTitle}</b>
-              <p>
-                {g.conflictText(
-                  check.head.deviceName,
-                  dateTime(check.head.createdAt),
-                  bytes(check.head.totalSize),
-                  check.localFiles,
-                  bytes(check.localSize),
-                )}
-              </p>
-            </div>
-            <div className="conflict-actions">
-              <Button kind="primary" onClick={() => syncNow("cloud")}>
-                {g.useCloud}
-              </Button>
-              <Button onClick={() => syncNow("local")}>{g.useLocal}</Button>
-            </div>
-          </div>
+        {check?.tooNew && check.status === "cloudNewer" && (
+          <Alert tone="info" icon="warn" hint={g.tooNewHint}>
+            {g.tooNew(check.tooNew)}
+          </Alert>
         )}
-        {check?.message && check.status !== "conflict" && (
-          <div className={`banner ${check.status === "offline" ? "banner-info" : "banner-bad"}`}>
-            <Icon name="warn" /> {check.message}
-          </div>
-        )}
-        {game.lastError && check?.status !== "offline" && (
-          <div className="banner banner-bad">
-            <Icon name="warn" /> {g.lastError(game.lastError)}
-          </div>
-        )}
+        {check?.message && check.status !== "conflict" && <Alert tone={check.status === "offline" ? "info" : "bad"}>{check.message}</Alert>}
+        {game.lastError && check?.status !== "offline" && <Alert tone="bad">{g.lastError(game.lastError)}</Alert>}
         {game.pending > 0 && (
-          <div className="banner banner-info">
-            <Icon name="cloud" /> {g.pending(game.pending)}
-          </div>
+          <Alert tone="info" icon="cloud">
+            {g.pending(game.pending)}
+          </Alert>
+        )}
+        {game.steam && (health.tone === "warn" || health.tone === "bad") && (
+          <Alert
+            tone="warn"
+            icon="steam"
+            action={
+              health.fixable ? (
+                <Button small kind="primary" icon="check" onClick={() => steamAction((close) => api.steamRepair(game.key, close), msg().game.repaired)}>
+                  {g.repair}
+                </Button>
+              ) : undefined
+            }
+          >
+            {health.text}
+          </Alert>
+        )}
+        {steamGap && (
+          <Alert
+            tone="warn"
+            icon="clock"
+            hint={g.steamPlaytime.hint(duration(steamGap.steamMinutes * 60), duration(steamGap.expectedMinutes * 60))}
+            action={
+              <Button
+                small
+                kind="primary"
+                icon="restore"
+                disabled={game.running}
+                onClick={async () => {
+                  await steamAction(
+                    (close) => api.steamPlaytimeRestore(game.key, close).then(() => undefined),
+                    g.steamPlaytime.restored(duration(steamGap.expectedMinutes * 60)),
+                  );
+                  setGapTick((n) => n + 1);
+                }}
+              >
+                {g.steamPlaytime.restore}
+              </Button>
+            }
+          >
+            {g.steamPlaytime.short(duration((steamGap.expectedMinutes - steamGap.steamMinutes) * 60))}
+          </Alert>
+        )}
+        {!game.playable && (
+          <Alert
+            tone="info"
+            icon="locate"
+            hint={g.notHere.hint}
+            action={
+              <Button small onClick={findExe}>
+                {g.findAuto}
+              </Button>
+            }
+          >
+            <b>{!game.exe ? g.notHere.noExe : !game.exeExists ? g.notHere.moved : g.notHere.noFile}</b>
+          </Alert>
         )}
 
+        <Progress
+          game={game}
+          overview={overview}
+          check={check}
+          data={list.data}
+          sources={sources}
+          newerGone={newerGone}
+          onDismissNewer={() => setNewerGone(true)}
+          onTakeCloud={takeCloud}
+          onUseLocal={() => choose("local")}
+          onTakeNewer={takeNewer}
+          onDone={() => after()}
+          onOpen={onOpen}
+          fresh={line.fresh}
+          adding={line.adding}
+          onAdd={line.add}
+        />
+
+        {line.crowd ? <VersionBarView overview={overview} current={game.key} onOpen={onOpen} line={line} chips={false} /> : line.dialog}
+        <UndoRow game={game} onChanged={() => after()} />
+
+        {/* What is used most, right under the bar as in 0.6: starting it from Steam (which syncs it) and where the game is. Said for the version this page is about. */}
         <div className="cards2">
-          <section className="panel">
-            <div className="panel-head">
-              <Icon name="steam" />
-              <h3>{g.steamTitle}</h3>
-              {game.steam && (
-                <Toggle
-                  checked={game.steam.enabled}
-                  onChange={(v) =>
-                    steamAction(
-                      (close) => api.steamSetEnabled(game.key, v, close),
-                      v ? msg().game.steamOn : msg().game.steamOff,
-                    )
-                  }
-                />
-              )}
-            </div>
-            <p className={`health health-${health.tone}`}>{health.text}</p>
-            {health.fixable && (
-              <Button kind="primary" small icon="check" onClick={() => steamAction((close) => api.steamRepair(game.key, close), msg().game.repaired)}>
-                {g.repair}
-              </Button>
-            )}
-            {game.steam && (
-              <p className="muted small">{g.steamHint}</p>
-            )}
-            {!game.steam && game.health.state !== "noSteam" && (
-              <>
-                <p className="muted small">
-                  {game.exe && game.exeExists ? g.addSteamHint : g.addSteamNeedsExe}
-                </p>
-                <div className="row">
-                  <Button small kind="primary" icon="steam" onClick={() => setDialog("steam")} disabled={!game.exe || !game.exeExists}>
-                    {g.addSteam}
-                  </Button>
-                </div>
-              </>
-            )}
-            {game.steam?.created && (
-              <div className="row">
-                <Button small kind="ghost" icon="trash" onClick={removeFromSteam}>
-                  {g.removeSteam}
-                </Button>
+          {game.store ? (
+            <SteamGamePanel game={game} onChanged={() => after()} />
+          ) : (
+            <section className={`panel steam-card${game.steam?.enabled ? " on" : ""}`}>
+              <div className="panel-head">
+                <Icon name="steam" />
+                <h3>{g.steamTitle}</h3>
+                {game.steam && <Hint text={g.steamHint} />}
+                <span className="grow" />
+                {game.steam && (
+                  <Toggle
+                    checked={game.steam.enabled}
+                    onChange={(v) =>
+                      steamAction(
+                        (close) => api.steamSetEnabled(game.key, v, close),
+                        v ? msg().game.steamOn : msg().game.steamOff,
+                      )
+                    }
+                  />
+                )}
               </div>
-            )}
-          </section>
+              {/* What starting it from Steam does now, in one line with its mark; then what can be done about it. */}
+              {game.steam ? (
+                <>
+                  <p className={`steam-state ${steamTone}`}>
+                    <Icon name={steamTone === "ok" ? "check" : steamTone === "off" ? "info" : "warn"} size={15} />
+                    {game.health.state === "ok" ? g.steamStateOn : game.health.state === "disabled" ? g.steamStateOff : health.text}
+                  </p>
+                  {/* Which version is in Steam (its mark: Ryujinx's, Epic's, a recompilation's…), and what Steam calls it. */}
+                  <p className="steam-meta">
+                    {several && me && (
+                      <span className="steam-meta-item">
+                        <span className="muted">{g.steamIsVersion}</span>
+                        <PlatformMark mark={{ label: versionLabel, logo: me.source.logo }} strong />
+                      </span>
+                    )}
+                    <span className="steam-meta-item">
+                      <span className="muted">{g.steamNamedLabel}</span>
+                      <b className="steam-name">{game.steam.wanted}</b>
+                    </span>
+                  </p>
+                  {!overview.steamRunning && game.steam.name != null && game.steam.name !== game.steam.wanted && (
+                    <p className="steam-state warn">
+                      <Icon name="warn" size={15} />
+                      {g.steamNameStale(game.steam.name)}
+                      <Button small onClick={() => steamAction((close) => api.steamRename(game.key, close).then(() => undefined), g.steamRename.done)}>
+                        {g.steamRename.update}
+                      </Button>
+                    </p>
+                  )}
+                  <div className="row wrap">
+                    {game.health.state === "ok" && (
+                      <Button small icon="play" onClick={startFromSteam} disabled={game.running} title={g.startFromSteamTitle}>
+                        {g.startFromSteam}
+                      </Button>
+                    )}
+                    <Button
+                      kind={health.fixable ? "primary" : undefined}
+                      small
+                      icon="check"
+                      title={g.repairShortcutTitle}
+                      onClick={() => steamAction((close) => api.steamRepair(game.key, close), msg().game.repaired)}
+                    >
+                      {g.repairShortcut}
+                    </Button>
+                    <Button small icon="edit" onClick={renameInSteam}>
+                      {g.steamRename.button}
+                    </Button>
+                    {steamGap && (
+                      <Button
+                        small
+                        icon="clock"
+                        disabled={game.running}
+                        title={g.steamPlaytime.hint(duration(steamGap.steamMinutes * 60), duration(steamGap.expectedMinutes * 60))}
+                        onClick={async () => {
+                          await steamAction(
+                            (close) => api.steamPlaytimeRestore(game.key, close).then(() => undefined),
+                            g.steamPlaytime.restored(duration(steamGap.expectedMinutes * 60)),
+                          );
+                          setGapTick((n) => n + 1);
+                        }}
+                      >
+                        {g.steamPlaytime.restoreButton}
+                      </Button>
+                    )}
+                    {achLinked && (
+                      <Button small icon="trophy" title={g.steamAchievements.title} onClick={() => void restoreAchievements()}>
+                        {g.steamAchievements.button}
+                      </Button>
+                    )}
+                    {game.steam.created && (
+                      <Button small kind="ghost" icon="trash" onClick={removeFromSteam}>
+                        {g.removeSteam}
+                      </Button>
+                    )}
+                  </div>
+                </>
+              ) : game.health.state === "noSteam" ? (
+                <p className="steam-state off">
+                  <Icon name="info" size={15} />
+                  {health.text}
+                </p>
+              ) : (
+                <>
+                  {/* Another version of the game is in Steam: said with its mark, a click away. */}
+                  {family
+                    .filter((m) => m.key !== game.key && (m.game?.steam || m.game?.store))
+                    .map((m) => (
+                      <p key={m.key} className="steam-state other">
+                        <Icon name="steam" size={15} />
+                        <span className="muted">{g.steamOtherVersion}</span>
+                        <PlatformMark mark={{ label: variantLabel(m), logo: m.source.logo }} strong />
+                        <Button small kind="ghost" onClick={() => onOpen(m.key)}>
+                          {g.openThatVersion}
+                        </Button>
+                      </p>
+                    ))}
+                  <p className="steam-state off">
+                    <Icon name="info" size={15} />
+                    {game.exe && game.exeExists ? g.addSteamHint : g.addSteamNeedsExe}
+                  </p>
+                  <div className="row">
+                    <Button small kind="primary" icon="steam" onClick={() => setDialog("steam")} disabled={!game.exe || !game.exeExists}>
+                      {several ? g.addSteamVersion(versionLabel) : g.addSteam}
+                    </Button>
+                  </div>
+                </>
+              )}
+            </section>
+          )}
 
           <section className="panel">
             <div className="panel-head">
               <Icon name="locate" />
               <h3>{g.location}</h3>
+              {game.exe && game.exeExists && XBOX_HELPER.test(game.exe) && <Hint text={g.xboxHelper} />}
+              <span className="grow" />
               {game.exe && (game.exeExists ? <Badge tone="ok">{g.ok}</Badge> : <Badge tone="warn">{g.missing}</Badge>)}
             </div>
-            {game.exe && !game.exeExists && (
-              <p className="health health-warn">{g.moved}</p>
-            )}
-            <PathField
-              path={game.exe}
-              empty={g.noExe}
-              onScan={findExe}
-              onPick={pickExe}
-              scanText={g.findAuto}
-              pickText={game.exe ? undefined : g.pickExe}
-            >
+            {game.exe && !game.exeExists && <p className="health health-warn">{g.moved}</p>}
+            <PathField path={game.exe} empty={g.noExe} onScan={findExe} onPick={pickExe} scanText={g.findAuto} pickText={game.exe ? undefined : g.pickExe}>
               {game.exe && game.exeExists && (
                 <Button small kind="ghost" icon="folder" onClick={() => run(() => api.openPath(game.exe!))}>
                   {g.openFolder}
@@ -356,17 +721,13 @@ export function GameDetail({
               )}
             </PathField>
             {xboxProtected && game.exeExists && (
-              <>
-                <p className="health health-warn">{g.xboxProtected}</p>
-                <div className="row">
-                  <Button small kind="primary" icon="check" onClick={switchToXboxHelper}>
-                    {g.useHelper}
-                  </Button>
-                </div>
-              </>
-            )}
-            {game.exe && game.exeExists && XBOX_HELPER.test(game.exe) && (
-              <p className="muted small">{g.xboxHelper}</p>
+              <div className="row">
+                <span className="health health-warn">{g.xboxProtectedShort}</span>
+                <Hint text={g.xboxProtected} />
+                <Button small kind="primary" icon="check" onClick={switchToXboxHelper}>
+                  {g.useHelper}
+                </Button>
+              </div>
             )}
             {(!game.exe || !game.exeExists) && (
               <PlatformFolders
@@ -384,45 +745,77 @@ export function GameDetail({
           </section>
         </div>
 
-        <GameBackupPanel game={game} onChanged={onChanged} />
-
-        <div className="tabs">
-          <button className={tab === "versions" ? "on" : ""} onClick={() => setTab("versions")}>
+        <div className="tabs" role="tablist">
+          <button type="button" role="tab" aria-selected={tab === "versions"} className={tab === "versions" ? "on" : ""} onClick={() => setTab("versions")}>
+            <Icon name="cloud" size={15} />
             {g.tabVersions}
+            {list.data && list.data.snapshots.length > 0 && <span className="tab-count">{list.data.snapshots.length}</span>}
           </button>
-          <button className={tab === "files" ? "on" : ""} onClick={() => setTab("files")}>
-            {g.tabFiles}
-          </button>
-          <button className={tab === "screenshots" ? "on" : ""} onClick={() => setTab("screenshots")}>
+          <button type="button" role="tab" aria-selected={tab === "screenshots"} className={tab === "screenshots" ? "on" : ""} onClick={() => setTab("screenshots")}>
+            <Icon name="image" size={15} />
             {g.tabScreenshots}
           </button>
-          <button className={tab === "config" ? "on" : ""} onClick={() => setTab("config")}>
-            {g.tabConfig}
-          </button>
-          <button className={tab === "achievements" ? "on" : ""} onClick={() => setTab("achievements")}>
+          <button type="button" role="tab" aria-selected={tab === "achievements"} className={tab === "achievements" ? "on" : ""} onClick={() => setTab("achievements")}>
+            <Icon name="trophy" size={15} />
             {t.achievements.tab}
+          </button>
+          <button type="button" role="tab" aria-selected={tab === "files"} className={tab === "files" ? "on" : ""} onClick={() => setTab("files")}>
+            <Icon name="folder" size={15} />
+            {g.tabFiles}
+          </button>
+          <button type="button" role="tab" aria-selected={tab === "config"} className={tab === "config" ? "on" : ""} onClick={() => setTab("config")}>
+            <Icon name="settings" size={15} />
+            {g.tabConfig}
           </button>
         </div>
 
         {tab === "versions" && (
-          <Versions key={versionsKey} game={game} overview={overview} disabled={game.running} onChanged={() => after()} />
+          <Saves
+            key={versionsKey}
+            game={game}
+            overview={overview}
+            disabled={game.running}
+            sources={sources}
+            list={list}
+            localHash={check?.localHash}
+            onChanged={() => after()}
+            onApplied={async (k) => onOpen(k)}
+          />
         )}
         {tab === "files" && <Files game={game} />}
         {tab === "screenshots" && <Screenshots game={game} deviceId={overview.deviceId} />}
-        {tab === "config" && <Config game={game} allGames={overview.games} onChanged={onChanged} onRemoved={onRemoved} />}
+        {tab === "config" && (
+          <>
+            <GameBackupPanel game={game} onChanged={onChanged} />
+
+            <Config game={game} allGames={overview.games} onChanged={onChanged} onRemoved={onRemoved} />
+          </>
+        )}
         {tab === "achievements" && <GameAchievements gameKey={game.key} />}
       </div>
 
+      {dialog === "playtime" && <PlaytimePanel gameKey={game.key} onClose={() => setDialog(null)} onChanged={() => void onChanged()} />}
       {dialog === "art" && (
-        <Modal title={g.artTitle(game.name)} onClose={() => setDialog(null)} wide>
-          <ArtPicker gameKey={game.key} name={game.name} current={game.art} onApplied={onChanged} />
-          {game.steam && <p className="muted small">{g.artSteamNote}</p>}
-        </Modal>
+        // A Drawer: each pick applies at once, and the page beside it shows the new artwork.
+        <Drawer title={g.artTitle(game.name)} onClose={() => setDialog(null)} width={640}>
+          <ArtPicker gameKey={game.key} name={game.name} current={game.art} deviceName={overview.deviceName} sgdb={game.artGame} onApplied={onChanged} />
+        </Drawer>
+      )}
+      {steamUse.dialog}
+      {dialog === "takeover" && (
+        <TakeOverDialog
+          game={game}
+          onClose={() => setDialog(null)}
+          onDone={async () => {
+            setDialog(null);
+            await after();
+          }}
+        />
       )}
       {dialog === "steam" && (
-        <Modal title={g.addSteamTitle(game.name)} onClose={() => setDialog(null)}>
+        <Modal title={g.addSteamTitle(several ? g.withVersion(game.name, versionLabel) : game.name)} onClose={() => setDialog(null)}>
           <AddToSteam
-            games={[{ key: game.key, name: game.name }]}
+            games={[{ key: game.key, name: several ? g.withVersion(game.name, versionLabel) : game.name }]}
             onCancel={() => setDialog(null)}
             onDone={async () => {
               setDialog(null);
@@ -435,30 +828,28 @@ export function GameDetail({
   );
 }
 
-/** Per-device breakdown shown when hovering the playtime. */
-function playtimeTip(game: GameView): string {
-  const g = msg().game;
-  const lines = [g.playtimeTitle];
-  for (const d of game.playtime.devices) {
-    lines.push(g.playtimeDevice(d.deviceName, duration(d.secs), d.thisDevice));
-    if (d.steamMinutes) lines.push(g.playtimeSteam(duration(d.steamMinutes * 60)));
-  }
-  return lines.join("\n");
-}
-
 function Files({ game }: { game: GameView }) {
   const ui = useUi();
   const t = useT();
-  const [data, setData] = useState<{ files: LocalFile[]; roots: Record<string, string> } | null>(null);
+  const [data, setData] = useState<{ files: LocalFile[]; roots: Record<string, string>; gameFile: string | null } | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     api.localFiles(game.key).then(setData, (e) => setError(errorText(e)));
   }, [game.key]);
-  if (error) return <div className="banner banner-bad">{error}</div>;
-  if (!data) return <div className="muted pad">{t.versions.reading}</div>;
+  if (error) return <Alert tone="bad">{error}</Alert>;
+  if (!data) return <Skeleton kind="line" count={5} />;
+  const gameFile = data.gameFile;
   return (
     <div className="panel">
       <div className="roots">
+        {gameFile && (
+          <div className="root-row">
+            <code>{t.game.gameFile}</code>
+            <button className="link" onClick={() => api.openPath(gameFile).catch((e) => ui.toast(errorText(e), "bad"))}>
+              {gameFile}
+            </button>
+          </div>
+        )}
         {Object.entries(data.roots).map(([k, v]) => (
           <div key={k} className="root-row">
             <code>{`{${k}}`}</code>
@@ -521,6 +912,7 @@ function Config({
 
   const lines = (s: string) => s.split("\n").map((l) => l.trim()).filter(Boolean);
 
+  const steamAction = useSteamAction(onChanged);
   const save = async () => {
     try {
       await api.updateGame(game.key, { name, saves: lines(saves), exclude: lines(exclude), waitFor: lines(waitFor), args, source });
@@ -528,6 +920,11 @@ function Config({
       await onChanged();
     } catch (e) {
       ui.toast(errorText(e), "bad");
+      return;
+    }
+    // Renamed: Steam's shortcut follows (asked first when Steam must close for it).
+    if (game.steam && name.trim() && name.trim() !== game.name) {
+      await steamAction((close) => api.steamRename(game.key, close).then(() => undefined), msg().game.steamRename.done);
     }
   };
 
@@ -557,30 +954,19 @@ function Config({
     if (name) append(setWaitFor, [name]);
   };
 
+  // 「不再管理」: no save file is deleted, the cloud keeps everything (saveActions.tsx asks first, at the button).
+  const { stopManaging } = useSaveActions({ onOpen: () => undefined, onChanged: async () => undefined });
   const remove = async () => {
-    const created = !!game.steam?.created;
-    const ok = await ui.confirm({
-      title: c.removeTitle(game.name),
-      text: c.removeText + (created ? c.removeSteamToo : ""),
-      confirm: t.steamPlugin.remove,
-      danger: true,
-    });
-    if (!ok) return;
-    try {
-      if (created && (await withSteamClosed(ui, (close) => api.steamRemoveGame(game.key, close).then(() => true))) === null) return;
-      await api.removeGame(game.key);
-      ui.toast(msg().game.config.removed);
-      await onRemoved();
-    } catch (e) {
-      ui.toast(errorText(e), "bad");
-    }
+    if (await stopManaging(game)) await onRemoved();
   };
 
   return (
     <>
       <div className="panel form">
         <label>
-          <span>{t.saveFinder.name}</span>
+          <span>
+            {t.saveFinder.name} <Hint text={game.title && game.title !== game.name ? c.nameMatched(game.title) : c.nameHint} />
+          </span>
           <input className="input" value={name} onChange={(e) => setName(e.target.value)} />
         </label>
         <label>
@@ -598,11 +984,13 @@ function Config({
                 <option key={n} value={n} />
               ))}
             </datalist>
-            <span className="muted small">{t.source.fieldHint}</span>
+            <Hint text={t.source.fieldHint} />
           </div>
         </label>
         <label>
-          <span>{c.autoSync}</span>
+          <span>
+            {c.autoSync} <Hint text={c.autoSyncHint} />
+          </span>
           <div className="row">
             <Toggle
               checked={game.autoSync}
@@ -610,29 +998,26 @@ function Config({
                 api.updateGame(game.key, { autoSync: v }).then(onChanged, (e) => ui.toast(errorText(e), "bad"))
               }
             />
-            <span className="muted small">{c.autoSyncHint}</span>
           </div>
         </label>
         <label>
           <span>{c.uploadWhen}</span>
-          <div>
-            <div className="row">
-              <Toggle
-                checked={game.uploadOnGameExit}
-                disabled={!game.hasGameProcess}
-                onChange={(v) =>
-                  api.updateGame(game.key, { uploadOnGameExit: v }).then(onChanged, (e) => ui.toast(errorText(e), "bad"))
-                }
-              />
-              <span>{c.uploadOnExit}</span>
-            </div>
-            <p className="muted small">
-              {game.hasGameProcess ? c.uploadOnExitHint(game.waitFor.length ? game.waitFor : game.defaultWaitFor) : c.uploadNeedsProcess}
-            </p>
+          <div className="row">
+            <Toggle
+              checked={game.uploadOnGameExit}
+              disabled={!game.hasGameProcess}
+              onChange={(v) =>
+                api.updateGame(game.key, { uploadOnGameExit: v }).then(onChanged, (e) => ui.toast(errorText(e), "bad"))
+              }
+            />
+            <span>{c.uploadOnExit}</span>
+            <Hint text={game.hasGameProcess ? c.uploadOnExitHint(game.waitFor.length ? game.waitFor : game.defaultWaitFor) : c.uploadNeedsProcess} />
           </div>
         </label>
         <label>
-          <span>{c.saves}</span>
+          <span>
+            {c.saves} <Hint text={c.savesHint} />
+          </span>
           <div className="field-stack">
             <textarea
               className="input mono"
@@ -648,8 +1033,10 @@ function Config({
               <Button small icon="folder" onClick={addFolder}>
                 {c.addFolder}
               </Button>
+              <button className="link small" onClick={() => api.openPath(pcgwSaves(game.ludusaviTitle ?? game.name)).catch(() => undefined)}>
+                {t.saveFinder.pcgw}
+              </button>
             </div>
-            <span className="muted small">{c.savesHint}</span>
           </div>
         </label>
         <label>
@@ -688,7 +1075,7 @@ function Config({
           <Button kind="primary" onClick={save}>
             {c.save}
           </Button>
-          <Button kind="danger" icon="trash" onClick={remove}>
+          <Button icon="unlink" onClick={remove}>
             {c.remove}
           </Button>
         </div>
@@ -722,7 +1109,7 @@ function SaveScan({ game, onAdd, onClose }: { game: GameView; onAdd: (patterns: 
 
   const add = async () => {
     try {
-      onAdd(await Promise.all([...picked].map((p) => api.folderToPattern(p, game.exe))));
+      onAdd(await Promise.all([...picked].map((p) => list?.find((c) => c.path === p)?.pattern ?? api.folderToPattern(p, game.exe))));
       onClose();
     } catch (e) {
       ui.toast(errorText(e), "bad");

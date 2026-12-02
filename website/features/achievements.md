@@ -11,9 +11,12 @@
 | shadPS4、Lantern Engine | PS4 游戏 | 读取模拟器的奖杯记录。Bloodborne（Lantern）打开 Ludonimbus 后自动关联 |
 | RPCS3 | PS3 游戏 | 读取 RPCS3 的奖杯记录 |
 | PS4 移植版 | 从 PS4 版移植的 PC 游戏 | 读取移植版文件夹里原版游戏的奖杯文件 |
-| RetroAchievements | RetroArch、DuckStation、PCSX2、PPSSPP、Dolphin 等支持 RetroAchievements 的模拟器 | 在「设置 → 成就」连接你的 RetroAchievements 账号 |
+| RetroAchievements | RetroArch、DuckStation、PCSX2、PPSSPP、Dolphin 等支持 RetroAchievements 的模拟器 | 在「设置 → 账号」连接你的 RetroAchievements 账号 |
 | 存档规则（TrophyNX） | Ryujinx 上的 Switch 游戏、Switch 重编译游戏、Cemu 上的旷野之息 | 根据存档内容判断。规则来自社区项目 TrophyNX，运行时下载，离线时用缓存 |
 | 存档规则（Ludonimbus） | 时之笛（Longshot） | Ludonimbus 自带的规则 |
+| Xbox | Xbox 应用（Game Pass）版的游戏 | 在「设置 → 账号」登录 Xbox，这个账号玩过的游戏自动关联（在主机上解锁的也算） |
+
+![设置 → 账号](/screenshots/zh-CN/settings-accounts.png)
 
 存档规则不带成就图标，这些成就显示游戏自己的图标：Steam 里的图标、在 Ludonimbus 里选的图标，或者游戏程序里的图标；都没有时显示一个奖杯符号。
 

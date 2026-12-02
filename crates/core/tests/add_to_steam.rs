@@ -40,14 +40,7 @@ fn add_found_game_to_steam() {
     };
     // Without any save rule it refuses.
     assert!(games::add_found(&found, FoundChoice::default()).is_err());
-    let g = games::add_found(
-        &found,
-        FoundChoice {
-            saves: vec!["{install}/Saves/**".into()],
-            ..Default::default()
-        },
-    )
-    .unwrap();
+    let g = games::add_found(&found, FoundChoice { saves: vec!["{install}/Saves/**".into()], ..Default::default() }).unwrap();
     assert_eq!(g.key, "celeste");
     assert_eq!(g.exe.as_deref(), Some(exe.as_path()));
     assert!(g.steam.is_none());
@@ -58,13 +51,21 @@ fn add_found_game_to_steam() {
     games::set_art("celeste", "cover", &img).unwrap();
     games::set_art("celeste", "icon", &img).unwrap();
     assert!(localart::file("celeste", "cover").unwrap().ends_with("cover.jpg"));
+    // Only the known kinds: a name from a URL can't lead to another file.
+    assert!(localart::file("celeste", "../celeste/cover").is_none());
 
     // Add to Steam: a shortcut that launches through the wrapper.
     let appid = games::add_to_steam("celeste", "42").unwrap();
     let sc = steam::find_shortcut(&root, "42", appid).unwrap().unwrap();
     assert_eq!(sc.name, "Celeste");
     assert_eq!(sc.wrapped_key().as_deref(), Some("celeste"));
-    assert!(sc.exe.ends_with("ludonimbus-run.exe"));
+    // Windows: the shortcut starts the wrapper; Linux: the game, with the
+    // wrapper in front of %command% (so Proton keeps working).
+    if cfg!(windows) {
+        assert!(sc.exe.ends_with("ludonimbus-run.exe"));
+    } else {
+        assert!(sc.exe.ends_with("Celeste.exe") && sc.launch_options.contains("%command%"), "{} {}", sc.exe, sc.launch_options);
+    }
     assert!(sc.icon.ends_with(&format!("{appid}_icon.jpg")), "{}", sc.icon);
     assert!(steam::art(&root, "42", appid).cover.unwrap().ends_with(format!("{appid}p.jpg")));
     let cfg = config::load().unwrap();
@@ -79,10 +80,7 @@ fn add_found_game_to_steam() {
     let sc = steam::find_shortcut(&root, "42", appid).unwrap().unwrap();
     assert!(sc.exe.ends_with("Celeste.exe"));
     games::steam_enable("celeste").unwrap();
-    assert_eq!(
-        steam::find_shortcut(&root, "42", appid).unwrap().unwrap().wrapped_key().as_deref(),
-        Some("celeste")
-    );
+    assert_eq!(steam::find_shortcut(&root, "42", appid).unwrap().unwrap().wrapped_key().as_deref(), Some("celeste"));
 
     // Removing it from Steam deletes the shortcut and its artwork.
     games::remove_from_steam("celeste").unwrap();

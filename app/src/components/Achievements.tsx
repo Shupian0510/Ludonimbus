@@ -1,25 +1,20 @@
 // Achievements in the app: the game page's "Achievements" tab, the
 // Settings panel (RetroAchievements account, popups) and the small fallback
 // popup window (`index.html?toast`). Backend: app/src-tauri/src/achievements.rs.
-import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errorText, inTauri } from "../api";
 import { AchievementItem, achievementsApi, AchievementSettings, AchievementsView, Candidate, RaGame, ToastPayload } from "../achievementsApi";
-import { relTime } from "../format";
 import { msg, useT } from "../i18n";
-import { Badge, Button, Icon, Spinner, Toggle, useUi } from "./ui";
+import { DeviceChip, PlatformMark, Stat, When } from "./kit";
+import { useTauriEvent } from "../useTauriEvent";
+import { Badge, Button, focusAnchor, Hint, Icon, Skeleton, Spinner, Toggle, useUi } from "./ui";
 
 const RA_KEYS_URL = "https://retroachievements.org/settings";
 
 function useAchievementsChanged(key: string | null, reload: () => void) {
-  useEffect(() => {
-    if (!inTauri) return;
-    let off: (() => void) | undefined;
-    listen<string>("achievements-changed", (e) => {
-      if (!key || e.payload === key) reload();
-    }).then((u) => (off = u));
-    return () => off?.();
-  }, [key, reload]);
+  useTauriEvent<string>("achievements-changed", (k) => {
+    if (!key || k === key) reload();
+  });
 }
 
 function open(url: string) {
@@ -59,7 +54,7 @@ export function GameAchievements({ gameKey }: { gameKey: string }) {
     };
   }, [gameKey, wantGameIcon]);
 
-  if (!view) return <Spinner />;
+  if (!view) return <Skeleton count={4} />;
   if (!view.source) return <LinkSource gameKey={gameKey} onLinked={setView} />;
 
   const pct = Math.floor((100 * view.unlocked) / Math.max(1, view.total));
@@ -77,7 +72,8 @@ export function GameAchievements({ gameKey }: { gameKey: string }) {
     }
   };
   const unlink = async () => {
-    const ok = await ui.confirm({ title: a.unlink, text: a.unlinkConfirm, confirm: a.unlink, danger: true });
+    // Linking again finds the same achievements: asked at the button.
+    const ok = await ui.confirm({ title: a.unlink, text: a.unlinkConfirm, confirm: a.unlink, danger: true, anchor: focusAnchor() });
     if (!ok) return;
     await achievementsApi.unlink(gameKey);
     ui.toast(msg().achievements.unlinked);
@@ -106,20 +102,21 @@ export function GameAchievements({ gameKey }: { gameKey: string }) {
         <div className="ach-progress">
           <div style={{ width: `${pct}%` }} />
         </div>
-        <p className="muted small">
-          {view.sourceLabel && a.from(view.sourceLabel + (view.title ? ` · ${view.title}` : ""))}
-          {view.checkedAt && ` · ${a.checked(relTime(view.checkedAt))}`}
+        <p className="ach-facts">
+          {view.sourceLabel && <PlatformMark label={view.sourceLabel} />}
+          {view.title && <span className="muted small">{view.title}</span>}
+          {view.checkedAt && (
+            <Stat icon="sync" title={a.checkedTitle}>
+              <When at={view.checkedAt} />
+            </Stat>
+          )}
+          {noNames && <Hint text={a.noNames} />}
         </p>
         {view.lastError && <p className="health health-warn">{view.lastError}</p>}
-        {noNames && <p className="muted small">{a.noNames}</p>}
         <div className="ach-popup">
           <Toggle checked={view.popup} onChange={setPopup} />
-          <div>
-            <div>{a.popup}</div>
-            <div className="muted small">
-              {a.popupHint} {a.popupHints[view.source] ?? ""}
-            </div>
-          </div>
+          <span>{a.popup}</span>
+          <Hint text={`${a.popupHint} ${a.popupHints[view.source] ?? ""}`.trim()} />
         </div>
       </section>
       {view.items.length === 0 ? (
@@ -181,9 +178,9 @@ function Row({ gameKey, item, fallback }: { gameKey: string; item: AchievementIt
         <div className="muted small">{secret ? a.hiddenDesc : item.description}</div>
       </div>
       {item.unlockedAt && (
-        <div className="ach-meta muted small">
-          <div>{new Date(item.unlockedAt).toLocaleString()}</div>
-          {item.deviceName && <div>{a.onDevice(item.deviceName)}</div>}
+        <div className="ach-meta">
+          <When at={item.unlockedAt} />
+          {item.deviceName && <DeviceChip name={item.deviceName} />}
         </div>
       )}
     </div>
@@ -199,10 +196,13 @@ function LinkSource({ gameKey, onLinked }: { gameKey: string; onLinked: (v: Achi
   const [raGames, setRaGames] = useState<RaGame[] | null>(null);
   const [raId, setRaId] = useState("");
   const [working, setWorking] = useState(false);
+  /** The RA game this one most likely is (PSP, GameCube, Wii), from the games played there. */
+  const [raGuess, setRaGuess] = useState<RaGame | null>(null);
 
   useEffect(() => {
     achievementsApi.candidates(gameKey).then(setCandidates, () => setCandidates([]));
     achievementsApi.settings().then(setSettings, () => {});
+    achievementsApi.raSuggest(gameKey).then(setRaGuess, () => setRaGuess(null));
   }, [gameKey]);
 
   const link = async (fn: () => Promise<AchievementsView>) => {
@@ -236,8 +236,8 @@ function LinkSource({ gameKey, onLinked }: { gameKey: string; onLinked: (v: Achi
         <div className="panel-head">
           <Icon name="star" />
           <h3>{a.noSource}</h3>
+          <Hint text={a.noSourceHint} />
         </div>
-        <p className="muted small">{a.noSourceHint}</p>
         {candidates === null && <Spinner />}
         {candidates && candidates.length > 0 && (
           <>
@@ -261,20 +261,41 @@ function LinkSource({ gameKey, onLinked }: { gameKey: string; onLinked: (v: Achi
           <Button small icon="folder" onClick={pick} disabled={working}>
             {a.pickFile}
           </Button>
+          <Hint text={a.pickFileHint} />
         </div>
-        <p className="muted small">{a.pickFileHint}</p>
       </section>
 
       <section className="panel">
         <div className="panel-head">
           <Icon name="star" />
           <h3>{a.ra}</h3>
+          <Hint text={a.raHint} />
         </div>
-        <p className="muted small">{a.raHint}</p>
         {settings && !settings.raConnected ? (
           <p className="muted small">{a.raNeedsAccount}</p>
         ) : (
           <>
+            {raGuess && (
+              <>
+                <h4>
+                  {a.raGuess} <Hint text={a.raGuessHint} />
+                </h4>
+                <div className="ach-candidate">
+                  <div>
+                    <div>
+                      {raGuess.title} <Badge tone="muted">{raGuess.console}</Badge>
+                    </div>
+                    <span className="add-facts">
+                      <Stat icon="star">{a.raPlayed(raGuess.achieved, raGuess.total)}</Stat>
+                      {raGuess.lastPlayed && <When at={raGuess.lastPlayed} />}
+                    </span>
+                  </div>
+                  <Button small kind="primary" icon="check" disabled={working} onClick={() => linkRa(raGuess.id)}>
+                    {a.link}
+                  </Button>
+                </div>
+              </>
+            )}
             {raGames === null ? (
               <div className="row">
                 <Button small icon="search" onClick={loadRa}>
@@ -290,9 +311,9 @@ function LinkSource({ gameKey, onLinked }: { gameKey: string; onLinked: (v: Achi
                       <div>
                         {g.title} <Badge tone="muted">{g.console}</Badge>
                       </div>
-                      <span className="muted small">
-                        {a.raPlayed(g.achieved, g.total)}
-                        {g.lastPlayed && ` · ${relTime(g.lastPlayed)}`}
+                      <span className="add-facts">
+                        <Stat icon="star">{a.raPlayed(g.achieved, g.total)}</Stat>
+                        {g.lastPlayed && <When at={g.lastPlayed} />}
                       </span>
                     </div>
                     <Button small kind="primary" icon="check" disabled={working} onClick={() => linkRa(g.id)}>
@@ -326,9 +347,6 @@ export function AchievementSettingsPanel() {
   const a = t.achievements;
   const ui = useUi();
   const [s, setS] = useState<AchievementSettings | null>(null);
-  const [user, setUser] = useState("");
-  const [key, setKey] = useState("");
-  const [working, setWorking] = useState(false);
   const [ps4Key, setPs4Key] = useState("");
 
   const load = useCallback(() => achievementsApi.settings().then(setS, () => setS(null)), []);
@@ -341,24 +359,6 @@ export function AchievementSettingsPanel() {
     const v = { ...s, ...next };
     setS(v);
     await achievementsApi.saveSettings(v.steamPopup, v.fallbackPopup);
-  };
-  const connect = async () => {
-    setWorking(true);
-    try {
-      const p = await achievementsApi.raConnect(user, key);
-      ui.toast(msg().achievements.raConnected(p.user));
-      setKey("");
-      await load();
-    } catch (e) {
-      ui.toast(errorText(e), "bad");
-    } finally {
-      setWorking(false);
-    }
-  };
-  const disconnect = async () => {
-    await achievementsApi.raDisconnect();
-    ui.toast(msg().achievements.raDisconnected);
-    load();
   };
   const savePs4Key = async (key: string) => {
     try {
@@ -384,8 +384,8 @@ export function AchievementSettingsPanel() {
       <div className="panel-head">
         <Icon name="star" />
         <h3>{a.settingsTitle}</h3>
+        <Hint text={a.settingsHint} />
       </div>
-      <p className="muted small">{a.settingsHint}</p>
       <label className="ach-toggle">
         <Toggle checked={s.steamPopup} onChange={(v) => save({ steamPopup: v })} />
         <span>{a.steamPopupDefault}</span>
@@ -393,8 +393,7 @@ export function AchievementSettingsPanel() {
       <label className="ach-toggle">
         <Toggle checked={s.fallbackPopup} onChange={(v) => save({ fallbackPopup: v })} />
         <span>
-          {a.fallback}
-          <span className="muted small"> {a.fallbackHint}</span>
+          {a.fallback} <Hint text={a.fallbackHint} />
         </span>
       </label>
       <div className="row">
@@ -406,11 +405,12 @@ export function AchievementSettingsPanel() {
         </Button>
       </div>
 
-      <h4>{a.ps4Key}</h4>
+      <h4>
+        {a.ps4Key} <Hint text={a.ps4KeyHint} />
+      </h4>
       <p className="muted small">
         {s.ps4KeySource === "shadps4" ? a.ps4KeyFromShadps4 : s.ps4KeySource === "settings" ? a.ps4KeySet : a.ps4KeyNone}
       </p>
-      <p className="muted small">{a.ps4KeyHint}</p>
       {s.ps4KeySource !== "shadps4" && (
         <>
           <label>
@@ -430,7 +430,49 @@ export function AchievementSettingsPanel() {
         </>
       )}
 
-      <h4>{a.raAccount}</h4>
+    </section>
+  );
+}
+
+/** The RetroAchievements account (Settings → Accounts): its user name and Web API key, kept in the credential store. */
+export function RaAccount() {
+  const t = useT();
+  const a = t.achievements;
+  const ui = useUi();
+  const [s, setS] = useState<AchievementSettings | null>(null);
+  const [user, setUser] = useState("");
+  const [key, setKey] = useState("");
+  const [working, setWorking] = useState(false);
+  const load = useCallback(() => achievementsApi.settings().then(setS, () => setS(null)), []);
+  useEffect(() => {
+    load();
+  }, [load]);
+  if (!s) return null;
+  const connect = async () => {
+    setWorking(true);
+    try {
+      const p = await achievementsApi.raConnect(user, key);
+      ui.toast(msg().achievements.raConnected(p.user));
+      setKey("");
+      await load();
+    } catch (e) {
+      ui.toast(errorText(e), "bad");
+    } finally {
+      setWorking(false);
+    }
+  };
+  const disconnect = async () => {
+    await achievementsApi.raDisconnect();
+    ui.toast(msg().achievements.raDisconnected);
+    load();
+  };
+  return (
+    <section className="panel form" id="settings-ra">
+      <div className="panel-head">
+        <Icon name="trophy" />
+        <h3>RetroAchievements</h3>
+        <Hint text={a.raKeyHelp} />
+      </div>
       {s.raConnected && s.raUser ? (
         <div className="row">
           <Badge tone="ok">{a.raConnected(s.raUser)}</Badge>
@@ -440,7 +482,6 @@ export function AchievementSettingsPanel() {
         </div>
       ) : (
         <>
-          <p className="muted small">{a.raKeyHelp}</p>
           <div className="row">
             <Button small kind="ghost" icon="locate" onClick={() => open(RA_KEYS_URL)}>
               {a.raOpenKeys}

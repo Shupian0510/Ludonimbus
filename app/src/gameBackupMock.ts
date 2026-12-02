@@ -1,12 +1,56 @@
 // Browser preview data for game backups and the speed test.
-import type { BackupInfo, PartKind, PartSummary, SpeedReport, VersionSummary } from "./gameBackupApi";
+import type {
+  BackupExternal,
+  BackupFile,
+  BackupInfo,
+  BackupNeeded,
+  CloudEntry,
+  PartKind,
+  PartSummary,
+  PreviewPart,
+  SpeedPhase,
+  SpeedReport,
+  VersionSummary,
+} from "./gameBackupApi";
 import { currentLang } from "./i18n";
 
 const MB = 1024 * 1024;
+const GB = 1024 ** 3;
+
+/** Files kept out of the upload, by game; whether the line about old versions was closed. */
+const mockExternal: Record<string, { [key in string]: BackupExternal }> = {};
+let legacyDismissed = false;
+
+/** The game's big files (Game files → Files not uploaded). */
+function bigFiles(key: string): BackupFile[] {
+  return key === "bloodborne-lantern"
+    ? [
+        { logical: "{content}/CUSA00900/dvdroot_ps4/main.pkg", path: "D:\\PS4\\CUSA00900\\dvdroot_ps4\\main.pkg", size: 21.1 * GB },
+        { logical: "{content}/CUSA00900/eboot.bin", path: "D:\\PS4\\CUSA00900\\eboot.bin", size: 52 * MB },
+      ]
+    : [{ logical: "{program}/romfs.bin", path: "C:\\Users\\me\\Desktop\\Switch\\fefw-recomp-0.2.7\\romfs.bin", size: 14.6 * GB }];
+}
+
+/** The user's cloud, from the top of the drive. */
+const mockDrive: Record<string, CloudEntry[]> = {
+  "": [
+    { name: "Documents", isDir: true, size: 0 },
+    { name: "Games", isDir: true, size: 0 },
+    { name: "readme.txt", isDir: false, size: 1200 },
+  ],
+  Games: [
+    { name: "PS4", isDir: true, size: 0 },
+    { name: "Switch", isDir: true, size: 0 },
+  ],
+  "Games/PS4": [{ name: "main.pkg", isDir: false, size: 21.1 * GB }],
+  "Games/Switch": [{ name: "romfs.bin", isDir: false, size: 14.6 * GB }],
+  Documents: [],
+};
+
 const L = (zh: string, en: string) => (currentLang() === "en" ? en : zh);
 const delay = <T>(v: T, ms = 300) => new Promise<T>((r) => setTimeout(() => r(v), ms));
 
-function phase(threads: number, mbps: number, objects: number, capped = false) {
+function phase(threads: number, mbps: number, objects: number, capped = false): SpeedPhase {
   const bytes = objects * 8 * MB;
   return { threads, bytes, objects, secs: bytes / (mbps * MB), bytesPerSec: mbps * MB, capped, error: null };
 }
@@ -35,7 +79,6 @@ const speed: SpeedReport = {
 };
 
 const ago = (h: number) => new Date(Date.now() - h * 3600_000).toISOString();
-const GB = 1024 ** 3;
 
 function part(kind: PartKind, name: string, version: string | null, totalSize: number): PartSummary {
   return { kind, name, version, totalSize, fileCount: 100 };
@@ -44,6 +87,7 @@ function part(kind: PartKind, name: string, version: string | null, totalSize: n
 function version(id: string, hoursAgo: number, device: string, components: PartSummary[]): VersionSummary {
   const total = components.reduce((n, c) => n + c.totalSize, 0);
   return {
+    format: 2,
     id,
     game: "",
     name: "",
@@ -56,6 +100,8 @@ function version(id: string, hoursAgo: number, device: string, components: PartS
     storedSize: total * 0.8,
     newBytes: total * 0.05,
     fileCount: 1832,
+    manifestHash: id,
+    manifestSize: 40_000,
     comment: "",
   };
 }
@@ -93,11 +139,16 @@ function info(key: string): BackupInfo {
     keep: 2,
     exclude: [],
     defaultExclude: ["**/*.log", "**/*.dmp", "**/*.tmp", "**/crashdumps/**", "**/shadercache/**", "**/shader_cache/**"],
-    firmwareAvailable: missing,
-    firmware: false,
     skip: [],
     extraContent: [],
     byParts: key !== "celeste",
+    notEligible: null,
+    programOptional: false,
+    withProgram: false,
+    external: mockExternal[key] ?? {},
+    outsideUnsupported: null,
+    // An old version that still has the emulator in it.
+    legacy: missing && !legacyDismissed ? { versions: ["01JB1"], bytes: 0.3 * GB, canDelete: false } : null,
     job: null,
     pendingRestore: null,
     restore: versions.length
@@ -124,7 +175,7 @@ export async function gameBackupMock(cmd: string, args: Record<string, unknown>)
     case "game_backup_info":
       return delay(info(key));
     case "game_backup_preview":
-      return delay(
+      return delay<PreviewPart[]>(
         (key === "bloodborne-lantern" ? lantern : fefw).map((p) => ({
           kind: p.kind,
           name: p.name,
@@ -144,6 +195,47 @@ export async function gameBackupMock(cmd: string, args: Record<string, unknown>)
       return delay(null);
     case "game_backup_pick_file":
       return delay(null);
+    case "game_backup_set": {
+      const patch = args.patch as { external?: { [key in string]: BackupExternal }; legacyDismissed?: boolean };
+      if (patch.external) mockExternal[key] = patch.external;
+      if (patch.legacyDismissed) legacyDismissed = true;
+      return delay(undefined);
+    }
+    case "game_backup_files":
+      return delay(bigFiles(key), 400);
+    case "game_backup_cloud_list":
+      return delay(mockDrive[String(args.dir)] ?? [], 350);
+    case "game_backup_cloud_match": {
+      const dir = String(args.dir);
+      const found: Record<string, string> = {};
+      for (const f of bigFiles(key)) {
+        const name = f.path.split("\\").pop()!;
+        const hit = Object.entries(mockDrive).find(([d, list]) => (d === dir || d.startsWith(dir ? `${dir}/` : "")) && list.some((e) => e.name === name && e.size === f.size));
+        if (hit) found[f.logical] = hit[0] ? `${hit[0]}/${name}` : name;
+      }
+      return delay(found, 600);
+    }
+    case "game_backup_pick_attachment":
+      return delay("C:\\Users\\me\\Downloads\\how-to-get-it.txt");
+    case "game_backup_needs": {
+      // Files kept by checksum alone are asked for.
+      const ext = mockExternal[key] ?? {};
+      const needed: BackupNeeded[] = bigFiles(key)
+        .filter((f) => ext[f.logical] && ext[f.logical].cloud === null)
+        .map((f) => ({
+          logical: f.logical,
+          name: f.path.split("\\").pop()!,
+          size: f.size,
+          hash: "0".repeat(64),
+          cloud: null,
+          attachment: ext[f.logical].attachment ? { id: "1".repeat(64), name: ext[f.logical].attachment!.split("\\").pop()!, size: 900 } : null,
+        }));
+      return delay(needed);
+    }
+    case "game_backup_check_file":
+      return delay(true, 500);
+    case "game_backup_open_attachment":
+      return delay("C:\\Users\\me\\AppData\\Local\\Temp\\Ludonimbus-attachments\\how-to-get-it.txt");
     default:
       return delay(undefined);
   }

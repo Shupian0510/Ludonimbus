@@ -1,10 +1,23 @@
-// The version history of a game's cloud saves, shown in a Steam dialog when
-// the Ludonimbus status item is clicked. Restoring runs in the Ludonimbus app;
-// the play bar follows its progress like any other sync.
+// The saves of a game in the cloud, shown in a Steam dialog when the
+// Ludonimbus status item is clicked, in the app's words: "current", "kept",
+// "make current". Making one current runs in the Ludonimbus app; the play bar
+// follows its progress like any other sync.
 
-import { DialogBody, DialogButton, DialogButtonPrimary, DialogFooter, DialogHeader, ModalRoot, showModal } from 'millennium';
+import { ConfirmModal, DialogBody, DialogButton, DialogButtonPrimary, DialogFooter, DialogHeader, ModalRoot, showModal } from 'millennium';
 import { useEffect, useState } from 'react';
-import { bytes, dateTime, parseReply, Snapshot, SnapshotList, t } from './status';
+import { bytes, currentAccount, dateTime, isGame, parseReply, Snapshot, SnapshotList, StoreState, t } from './status';
+
+/** The game the dialog is about. */
+export interface VersionsOf {
+	gameKey: string;
+	appId: string;
+	name: string;
+	store: StoreState | null;
+	/** Offer "hand to Ludonimbus" (backup only, and the app can do it through this plugin). */
+	canTakeOver: boolean;
+}
+
+const sleep = (ms: number) => new Promise((r) => window.setTimeout(r, ms));
 
 type Load = { state: 'loading' } | { state: 'error'; message: string } | { state: 'ok'; list: SnapshotList };
 
@@ -18,6 +31,7 @@ function errorMessage(reply: unknown): string | null {
 function Row({
 	s,
 	list,
+	steamToo,
 	confirming,
 	onRestore,
 	onConfirm,
@@ -25,6 +39,8 @@ function Row({
 }: {
 	s: Snapshot;
 	list: SnapshotList;
+	/** Steam Cloud syncs the game as well. */
+	steamToo: boolean;
 	confirming: boolean;
 	onRestore: () => void;
 	onConfirm: () => void;
@@ -32,7 +48,8 @@ function Row({
 }) {
 	const m = t();
 	const isHead = s.id === list.headId;
-	const isCurrent = s.id === list.lastSyncedId;
+	// The save whose content the saves here are (API 7): none when they changed since. An older app only knows the one synced last.
+	const isCurrent = list.currentId !== undefined ? s.id === list.currentId : s.id === list.lastSyncedId;
 	return (
 		<div className="ludonimbus-version" data-current={isCurrent ? '1' : '0'}>
 			<div className="ludonimbus-version-main">
@@ -42,7 +59,7 @@ function Row({
 						{s.deviceName}
 						{s.deviceId === list.deviceId ? m.thisPc : ''}
 					</span>
-					{isHead && <span className="ludonimbus-tag">{m.latest}</span>}
+					{isHead && !isCurrent && <span className="ludonimbus-tag">{m.latest}</span>}
 					{isCurrent && <span className="ludonimbus-tag ludonimbus-tag-blue">{m.current}</span>}
 					{s.locked && <span className="ludonimbus-tag">{m.locked}</span>}
 				</div>
@@ -53,7 +70,8 @@ function Row({
 				{confirming && (
 					<div className="ludonimbus-version-confirm">
 						<div>
-							<b>{m.restoreTitle}</b> {m.restoreText(s.deviceName, dateTime(s.createdAt))} {m.restoreSafe}
+							<b>{m.restoreTitle}</b> {m.restoreText(s.deviceName, dateTime(s.createdAt), list.line)}
+							{steamToo ? ` ${m.restoreSteam}` : ''}
 						</div>
 						<div className="ludonimbus-version-actions">
 							<DialogButtonPrimary onClick={onConfirm}>{m.confirmRestore}</DialogButtonPrimary>
@@ -71,22 +89,60 @@ function Row({
 	);
 }
 
-function VersionsDialog({
-	gameKey,
-	name,
-	closeModal,
-	onStarted,
-}: {
-	gameKey: string;
-	name: string;
-	closeModal?: () => void;
-	onStarted: () => void;
-}) {
+function VersionsDialog({ of, win, closeModal, onStarted }: { of: VersionsOf; win: Window | null; closeModal?: () => void; onStarted: () => void }) {
+	const { gameKey, name } = of;
 	const m = t();
 	const [load, setLoad] = useState<Load>({ state: 'loading' });
 	const [confirm, setConfirm] = useState<string | null>(null);
 	const [message, setMessage] = useState<string | null>(null);
 	const [working, setWorking] = useState(false);
+	const [store, setStore] = useState(of.store);
+	const [canTakeOver, setCanTakeOver] = useState(of.canTakeOver);
+
+	/**
+	 * Hand the game to Ludonimbus: it runs in the app (the plugin turns Steam
+	 * Cloud off when the app asks), and the dialog follows it to the end.
+	 */
+	const takeOver = async () => {
+		setWorking(true);
+		setMessage(m.takingOver);
+		const err = errorMessage(parseReply(await backend.take_over(gameKey)));
+		if (err) {
+			setWorking(false);
+			setMessage(m.cantTakeOver(err));
+			return;
+		}
+		onStarted();
+		for (let i = 0; i < 80; i++) {
+			await sleep(1500);
+			const s = parseReply(await backend.get_status(of.appId, currentAccount(), false));
+			if (!isGame(s) || s.phase !== 'idle') continue;
+			if (s.store === 'managed') {
+				setStore('managed');
+				setCanTakeOver(false);
+				setMessage(m.takenOver);
+			} else {
+				setMessage(m.cantTakeOver(s.lastError ?? m.cantRead));
+			}
+			break;
+		}
+		setWorking(false);
+	};
+
+	/** Steam's own confirmation: this turns a protection off. */
+	const askTakeOver = () => {
+		showModal(
+			<ConfirmModal
+				strTitle={m.takeOverTitle}
+				strDescription={m.takeOverText}
+				strOKButtonText={m.takeOverDo}
+				strCancelButtonText={m.cancel}
+				onOK={() => void takeOver()}
+			/>,
+			win ?? window,
+			{ strTitle: m.takeOverTitle, bNeverPopOut: true },
+		);
+	};
 
 	useEffect(() => {
 		backend
@@ -140,6 +196,7 @@ function VersionsDialog({
 								key={s.id}
 								s={s}
 								list={list}
+								steamToo={store === 'backup'}
 								confirming={confirm === s.id}
 								onRestore={() => setConfirm(s.id)}
 								onConfirm={() => !working && restore(s.id)}
@@ -152,6 +209,11 @@ function VersionsDialog({
 			</DialogBody>
 			<DialogFooter>
 				<div className="ludonimbus-versions-footer">
+					{canTakeOver && (
+						<DialogButton onClick={askTakeOver} disabled={working || !!list?.busy}>
+							{m.takeOver}
+						</DialogButton>
+					)}
 					<DialogButton onClick={syncNow} disabled={!!list?.busy}>
 						{m.syncNow}
 					</DialogButton>
@@ -170,10 +232,10 @@ function VersionsDialog({
 	);
 }
 
-/** Show the version history over the given Steam window. */
-export function showVersions(win: Window | null, gameKey: string, name: string, onStarted: () => void): void {
-	showModal(<VersionsDialog gameKey={gameKey} name={name} onStarted={onStarted} />, win ?? window, {
-		strTitle: t().versionsTitle(name),
+/** Show the saves over the given Steam window. */
+export function showVersions(win: Window | null, of: VersionsOf, onStarted: () => void): void {
+	showModal(<VersionsDialog of={of} win={win} onStarted={onStarted} />, win ?? window, {
+		strTitle: t().versionsTitle(of.name),
 		bNeverPopOut: true,
 	});
 }

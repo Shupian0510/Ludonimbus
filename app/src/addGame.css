@@ -1,0 +1,534 @@
+/* "Add game": the game platforms (Platforms.tsx), the Steam list
+   (SteamGames.tsx) and the scan's small parts (AddGame.tsx). Kept apart from
+   styles.css; built on its colour and size variables. Lists follow
+   docs/ui-design.md §4: rows of one height, columns, nothing wrapping. */
+
+/* --- Platforms: one at a time, picked by its logo ------------------------ */
+.ag-platforms {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  /* Switching to a platform with less to show doesn't make the window jump. */
+  min-height: min(440px, 62vh);
+}
+.ag-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+.ag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 12px 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.02);
+  color: var(--text-2);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+.ag-chip:hover {
+  border-color: var(--accent-2);
+  color: var(--text);
+}
+.ag-chip.on {
+  border-color: var(--accent);
+  background: rgba(56, 189, 248, 0.14);
+  color: #fff;
+  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.08);
+}
+.ag-chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.ag-chip .src-logo {
+  border-radius: 4px;
+}
+.ag-chip-count {
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: 9px;
+  background: rgba(125, 143, 163, 0.16);
+  color: var(--text-2);
+  font-size: 11.5px;
+  line-height: 18px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.ag-chip.on .ag-chip-count {
+  background: rgba(56, 189, 248, 0.22);
+  color: #fff;
+}
+/* A platform not found on this PC: there, but quiet. */
+.ag-chip.missing {
+  border-style: dashed;
+  background: transparent;
+  color: var(--muted);
+}
+.ag-chip.missing.on {
+  border-style: solid;
+  color: var(--text);
+}
+
+/* The platform in front: it comes in softly when switched. */
+.ag-pane {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+@keyframes ag-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.ag-scanning {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.ag-scanning .spinner,
+.ag-cell .spinner,
+.ag-busy .spinner {
+  width: 14px;
+  height: 14px;
+}
+
+/* --- Rows: one height, columns --------------------------------------------- */
+.ag-list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: rgba(14, 17, 24, 0.35);
+  overflow: hidden auto;
+  max-height: 56vh;
+}
+.ag-row {
+  display: grid;
+  align-items: center;
+  gap: 14px;
+  /* One height in a list that scrolls too: a flex item would shrink to its icon. */
+  flex: none;
+  height: 58px;
+  padding: 0 16px;
+  border-top: 1px solid var(--line);
+  transition: background-color 0.12s ease;
+}
+.ag-row:first-child {
+  border-top: 0;
+}
+.ag-row:hover {
+  background: rgba(56, 189, 248, 0.05);
+}
+/* Steam: icon, name, Steam Cloud, busy, the control. */
+.ag-row-steam {
+  grid-template-columns: 32px minmax(0, 1fr) 120px 16px auto;
+}
+/* A platform's game in "Add game": tick, icon, name, saves, action. */
+.ag-row-game {
+  grid-template-columns: 18px 32px minmax(0, 1fr) 150px 170px;
+  cursor: default;
+}
+.ag-row-game:has(input[type="checkbox"]) {
+  cursor: pointer;
+}
+.ag-row.picked {
+  background: rgba(14, 165, 233, 0.12);
+  box-shadow: inset 3px 0 0 var(--accent-2);
+}
+.ag-row.added .ag-name,
+.ag-row.added .ag-icon {
+  opacity: 0.6;
+}
+.ag-check {
+  display: grid;
+  place-items: center;
+}
+.ag-check input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent-2);
+  cursor: pointer;
+}
+.ag-action {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--sp-2);
+}
+.ag-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  font-size: var(--fs-body);
+}
+.ag-cell {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.ag-busy {
+  display: grid;
+  place-items: center;
+}
+.ag-none {
+  margin: 0;
+  padding: var(--sp-4);
+  text-align: center;
+}
+
+/* A game's small icon: the one Steam keeps, its program's, or its first letter. */
+.ag-icon {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 7px;
+  object-fit: cover;
+  background: var(--panel-2);
+}
+.ag-icon-letter {
+  display: inline-grid;
+  place-items: center;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+/* --- A platform: where it is, what it installed (Platforms.tsx) ---------- */
+.pf-pane {
+  gap: var(--sp-4);
+}
+.pf-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+}
+.pf-head h3,
+.pf-missing h3 {
+  margin: 0;
+  font-size: var(--fs-title);
+}
+.pf-head .spinner {
+  width: 14px;
+  height: 14px;
+}
+.pf-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+/* Its program's folder and the folders chosen for it, one line each. */
+.pf-places {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.pf-place {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  padding: 4px 6px 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-inset);
+}
+.pf-place .path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pf-place-icon {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+.pf-places > .row {
+  margin-top: 2px;
+}
+/* Where it is: one quiet line, opened to change it. */
+.pf-where > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  color: var(--muted);
+  font-size: var(--fs-small);
+  cursor: pointer;
+  list-style: none;
+}
+.pf-where > summary::-webkit-details-marker {
+  display: none;
+}
+.pf-where > summary::before {
+  content: "▸";
+  font-size: 10px;
+  transition: transform var(--dur-1) ease;
+}
+.pf-where[open] > summary::before {
+  transform: rotate(90deg);
+}
+.pf-where > summary .path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pf-where[open] > summary {
+  margin-bottom: var(--sp-2);
+}
+/* Above the list: filtering by name, ticking all. */
+.pf-list-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+.pf-list-head:not(:has(*)) {
+  display: none;
+}
+.pf-filter {
+  width: 240px;
+}
+/* The footer's setup: what a Steam game is added as, adding to Steam too. */
+.pf-as {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-small);
+  color: var(--text-2);
+}
+.pf-also {
+  font-size: var(--fs-small);
+}
+.pf-none {
+  margin: 0;
+}
+/* Not found: what it is, and the two ways to find it. */
+.pf-missing {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-3);
+  padding: var(--sp-3) 0;
+}
+.pf-missing h3 {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.pf-missing .field {
+  width: 100%;
+}
+/* Settings → other game platforms: the name, then its places. */
+.pf-field-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* --- Tags --------------------------------------------------------------- */
+/* The platform a game belongs to, and "not installed", as one small tag. */
+.ag-tag {
+  display: inline-flex;
+  align-items: stretch;
+  height: 20px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.ag-tag > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+}
+.ag-tag-main {
+  color: var(--text-2);
+  background: rgba(125, 143, 163, 0.12);
+}
+.ag-tag-main:has(.src-logo) {
+  padding-left: 4px;
+}
+.ag-tag-state {
+  color: var(--warn-text);
+  background: rgba(240, 176, 74, 0.08);
+}
+.ag-tag-main + .ag-tag-state {
+  border-left: 1px solid var(--line);
+}
+
+.ag-to-platforms {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+/* 其他游戏: adding by hand (a program or game file, a folder, saves alone, a
+   folder to scan), one row above the list; links to the other two tabs. */
+.ag-hand {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.ag-elsewhere {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+.ag-elsewhere .link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* A game just added (NewGameSetup.tsx): its cover and name, then one row per
+   thing left to set (saves, Steam, cover) and the way out. */
+.ngs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  animation: ag-in var(--dur-3) var(--ease-out);
+}
+.ngs-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+}
+.ngs-cover.sync-thumb {
+  width: 54px;
+  height: 72px;
+  border-radius: var(--radius-sm);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.32);
+}
+.ngs-head-text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+}
+.ngs-head-text > b {
+  font-size: var(--fs-big);
+  line-height: 1.2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+.ngs-added {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--ok-text);
+  font-size: var(--fs-small);
+}
+.ngs-steps {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-1);
+  overflow: hidden;
+}
+.ngs-step {
+  display: grid;
+  grid-template-columns: 24px 92px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: 56px;
+  padding: 8px var(--sp-4);
+  border-top: 1px solid var(--line-subtle);
+}
+.ngs-step:first-child {
+  border-top: 0;
+}
+.ngs-step.todo {
+  background: rgba(56, 189, 248, 0.04);
+}
+.ngs-state {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  color: var(--muted);
+  border: 1px solid var(--line);
+}
+.ngs-state.ok {
+  color: var(--ok-text);
+  border-color: transparent;
+  background: var(--ok-soft);
+}
+.ngs-state.todo {
+  color: var(--info-text);
+  border-color: transparent;
+  background: var(--info-soft);
+}
+.ngs-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-2);
+  font-size: var(--fs-small);
+}
+.ngs-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+}
+.ngs-action {
+  display: flex;
+  justify-content: flex-end;
+}
+.ngs-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ag-pane,
+  .ngs {
+    animation: none;
+  }
+  .ag-chip,
+  .ag-row {
+    transition: none;
+  }
+}

@@ -5,10 +5,11 @@
 //! Paths are `/`-separated and relative to the store's root folder, e.g.
 //! `games/fe/snapshots/01J….zip`. They never start or end with `/`.
 
-use anyhow::Result;
+use anyhow::{bail, Result};
+use chrono::{DateTime, Utc};
 use std::path::Path;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Entry {
     /// File or folder name (last path segment).
     pub name: String,
@@ -16,6 +17,19 @@ pub struct Entry {
     pub size: u64,
     /// Changes whenever the content changes (ETag, or mtime + size).
     pub tag: String,
+    /// When the file was last written, by the cloud's clock, as its listing
+    /// says (no request of its own). `None` when the backend's listing
+    /// doesn't say: S3's folders, a WebDAV server that leaves it out.
+    pub modified: Option<DateTime<Utc>>,
+}
+
+impl Entry {
+    /// Whether the listing shows the file written less than `within` ago.
+    /// `false` when its time is not known. A time ahead of this device's
+    /// clock counts as recent.
+    pub fn written_within(&self, within: chrono::Duration, now: DateTime<Utc>) -> bool {
+        self.modified.is_some_and(|t| now - t < within)
+    }
 }
 
 pub trait Store: Send + Sync {
@@ -52,15 +66,47 @@ pub trait Store: Send + Sync {
 
 /// Join path segments with `/`, skipping empty ones.
 pub fn join(parts: &[&str]) -> String {
-    parts
-        .iter()
-        .flat_map(|p| p.split('/'))
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join("/")
+    parts.iter().flat_map(|p| p.split('/')).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("/")
+}
+
+/// Whether `name` can be one segment of a path: not `.` or `..`, and
+/// nothing a file system takes for another separator or a drive (`/`, `\`,
+/// `:`), nor a NUL. The names Ludonimbus gives files never have them.
+pub fn is_safe_name(name: &str) -> bool {
+    !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\', ':', '\0'])
+}
+
+/// Refuse a path that could lead out of the store's root folder. Paths
+/// Ludonimbus makes never do, but parts of some come from files in the
+/// cloud (a game record's folders, a manifest's packs), and a cloud anyone
+/// else can write to may say anything. Empty segments are left to the
+/// stores, which skip them: they lead nowhere else.
+pub fn check_path(path: &str) -> Result<()> {
+    if !path.split('/').filter(|s| !s.is_empty()).all(is_safe_name) {
+        bail!(crate::tr!("云端的路径不安全：{path}", "Unsafe path in the cloud: {path}"));
+    }
+    Ok(())
 }
 
 /// Name of the temporary file used while uploading `path`.
 pub fn temp_name(path: &str) -> String {
     format!("{path}.lntmp")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn written_within_goes_by_the_listing_time() {
+        let now = DateTime::parse_from_rfc3339("2026-11-27T12:00:00Z").unwrap().with_timezone(&Utc);
+        let at = |h: i64| Entry { name: "x".into(), modified: Some(now - chrono::Duration::hours(h)), ..Default::default() };
+        let day = chrono::Duration::hours(24);
+        assert!(at(1).written_within(day, now));
+        assert!(!at(25).written_within(day, now));
+        // Ahead of this device's clock: recent.
+        assert!(at(-3).written_within(day, now));
+        // Not known: not recent.
+        assert!(!Entry::default().written_within(day, now));
+    }
 }

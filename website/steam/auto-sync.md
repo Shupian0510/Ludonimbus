@@ -2,15 +2,17 @@
 
 已经在 Steam 里的非 Steam 游戏，打开「Steam 自动同步」后，从 Steam 启动就会自动同步存档：启动前拉取云端较新的存档，退出后上传。
 
+Steam 商店装的游戏不用这个开关，见 [Steam 装的游戏](./steam-cloud.md)。
+
 ## 开启
 
-1. 在游戏库里点开游戏，找到「Steam 自动同步」一栏，打开右边的开关。
+1. 在游戏库里点开游戏，操作栏下面就是「Steam 自动同步」卡片，打开右边的开关。一个游戏有几个版本时，先在进度的版本卡片里点要从 Steam 启动的那个版本的名字，打开它的页面。
 2. Steam 正在运行时，会提示「需要暂时关闭 Steam」：Steam 运行时会覆盖对快捷方式的修改，所以 Ludonimbus 会先关闭 Steam，改好后再自动重新打开。点「关闭 Steam 并继续」。
 3. 显示「从 Steam 启动时会自动同步」就好了。
 
-![游戏详情页：Steam 自动同步](/screenshots/zh-CN/game-detail-steam.png)
+![游戏页：操作栏下面的「Steam 自动同步」](/screenshots/zh-CN/game-detail.png)
 
-还不在 Steam 里的游戏没有这个开关，而是「加入 Steam…」按钮，见[一键加入 Steam](./add-to-steam.md)。
+还不在 Steam 里的游戏没有这个开关，而是「加入 Steam…」按钮（游戏库里卡片的右键菜单里也有），见[一键加入 Steam](./add-to-steam.md)。
 
 ## 开启后有什么变化
 

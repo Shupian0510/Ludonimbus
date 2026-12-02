@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
+use ts_rs::TS;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -27,9 +28,85 @@ pub struct AppConfig {
     pub onboarding: Onboarding,
     /// Steam screenshots of linked games in the cloud.
     pub screenshots: ScreenshotMode,
+    /// Handheld mode: the launch wrapper asks its questions in a full-screen
+    /// window instead of system dialogs, and "Off" also keeps Ludonimbus
+    /// from opening in the handheld view by itself (see [`crate::handheld`]).
+    pub handheld: HandheldMode,
+    /// The Switch client's connection over the local network (see
+    /// [`crate::nxlan`]). Off unless the user turns it on.
+    pub nx_lan: bool,
+    /// Games on this device keep their saves to themselves unless told
+    /// otherwise: a game that hasn't synced here yet gets a save line of its
+    /// own instead of joining the one its other devices share
+    /// (docs/archive/plan-v2.md, section 7).
+    pub independent_saves: bool,
+    /// Before playing, how long the launch wrapper waits for the cloud at
+    /// most; then the game starts with the saves on this device. A newer
+    /// version that is being downloaded by then is waited for, unless the
+    /// user says not to (docs/archive/plan-v2.md, section 5.5).
+    pub launch_wait_secs: u64,
+    /// After playing, how long the launch wrapper waits for the upload; the
+    /// rest is done in the background.
+    pub exit_wait_secs: u64,
+    /// After playing, always wait until the upload is done (for someone who
+    /// turns the device off right after).
+    pub wait_for_upload: bool,
+    /// While the app is in the tray, a system notification when a game that
+    /// isn't brought up to date by itself gets newer saves in the cloud
+    /// (docs/archive/plan-positioning.md, section 6). On unless turned off.
+    pub cloud_newer_notifications: bool,
+    /// Games Steam installs from now on are backed up by themselves
+    /// ([`crate::steamcloud::backup_new`]): Steam Cloud keeps syncing them,
+    /// Ludonimbus keeps a history.
+    pub steam_auto_backup: bool,
+    /// Starting with the computer was turned on by default once on this
+    /// device (the app's `autostart.rs`). Whether it is on is the system's
+    /// own setting; this only keeps the default from coming back after the
+    /// user turned it off.
+    pub autostart_applied: bool,
+    /// Folders a game platform's games are in that its own records don't
+    /// name, by platform ([`crate::stores::PLATFORMS`], never Steam): picked
+    /// by the user, or found on a drive by "find again"
+    /// ([`crate::stores::find_dirs`]). The games there are read as that
+    /// platform's ([`crate::stores::chosen_games`]). Stays on this PC.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub platform_dirs: BTreeMap<String, Vec<PathBuf>>,
+    /// The library's collections in Steam, through the Steam plugin
+    /// ([`crate::steamcollections`]).
+    pub steam_collections: SteamCollections,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// The library's collections (「收藏夹」) synced with Steam's, both ways, by the
+/// Steam plugin ([`crate::steamcollections`]): ★ Favorites with Steam's own,
+/// each collection with Steam's of the same name, and one collection in
+/// Steam that holds every game of the library.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SteamCollections {
+    pub enabled: bool,
+    /// The name of the collection in Steam with every game of the library
+    /// (renamed there, the new name comes back here).
+    pub name: String,
+}
+
+impl Default for SteamCollections {
+    fn default() -> Self {
+        SteamCollections { enabled: true, name: "Ludonimbus".into() }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum HandheldMode {
+    /// When Steam starts the game from Big Picture / Game Mode, or the Xbox
+    /// full screen experience is on.
+    #[default]
+    Auto,
+    On,
+    Off,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum ScreenshotMode {
     /// Screenshots stay on this PC (they can take a lot of cloud space).
@@ -41,7 +118,7 @@ pub enum ScreenshotMode {
     Sync,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Onboarding {
     /// When the guide was finished or closed; `None` = not seen yet.
@@ -50,10 +127,16 @@ pub struct Onboarding {
     pub usage: Vec<String>,
 }
 
+/// The configuration's version. 2 since 1.0: a game may say which save line
+/// it shares and through which folders. Older versions of Ludonimbus read a
+/// newer file as it is and leave out what they don't know when they write
+/// it.
+pub const VERSION: u32 = 2;
+
 impl Default for AppConfig {
     fn default() -> Self {
         AppConfig {
-            version: 1,
+            version: VERSION,
             device: DeviceConfig::generate(),
             cloud: CloudConfig::None,
             steam: SteamConfig::default(),
@@ -64,6 +147,17 @@ impl Default for AppConfig {
             language: "system".into(),
             onboarding: Onboarding::default(),
             screenshots: ScreenshotMode::Off,
+            handheld: HandheldMode::Auto,
+            nx_lan: false,
+            independent_saves: false,
+            launch_wait_secs: 10,
+            exit_wait_secs: 10,
+            wait_for_upload: false,
+            cloud_newer_notifications: true,
+            steam_auto_backup: false,
+            autostart_applied: false,
+            platform_dirs: BTreeMap::new(),
+            steam_collections: SteamCollections::default(),
         }
     }
 }
@@ -83,18 +177,25 @@ impl Default for DeviceConfig {
 
 impl DeviceConfig {
     pub fn generate() -> Self {
-        let name = std::env::var("COMPUTERNAME")
-            .ok()
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| crate::tr!("我的电脑", "My PC"));
-        DeviceConfig {
-            id: format!("d-{}", ulid::Ulid::new().to_string().to_lowercase()),
-            name,
-        }
+        // A known handheld goes by its model (a Steam Deck's host name is
+        // "steamdeck" on every one), else the computer's name.
+        let name = crate::handheld::device().or_else(host_name).unwrap_or_else(|| crate::tr!("我的电脑", "My PC"));
+        DeviceConfig { id: format!("d-{}", ulid::Ulid::new().to_string().to_lowercase()), name }
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+/// The computer's name: `COMPUTERNAME` on Windows; on Linux `HOSTNAME` (set
+/// by interactive shells only) or `/etc/hostname`.
+fn host_name() -> Option<String> {
+    let env = |k: &str| std::env::var(k).ok();
+    env("COMPUTERNAME")
+        .or_else(|| env("HOSTNAME"))
+        .or_else(|| if cfg!(unix) { std::fs::read_to_string("/etc/hostname").ok() } else { None })
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, TS)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum CloudConfig {
     #[default]
@@ -153,6 +254,44 @@ pub enum CloudConfig {
         #[serde(default = "default_drive_folder")]
         folder: String,
     },
+    /// Baidu Netdisk through the same OpenList server, signed in on
+    /// OpenList's token page (its own Baidu app, so no app of one's own is
+    /// needed); the tokens live in OpenList's data folder and are renewed
+    /// through OpenList's token service.
+    BaiduOpenList {
+        #[serde(default = "default_drive_folder")]
+        folder: String,
+    },
+}
+
+/// Which kind of cloud a [`CloudConfig`] is: the `kind` it has in JSON
+/// (and [`crate::cloud::kind_id`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum CloudKind {
+    None,
+    LocalFolder,
+    GoogleDrive,
+    WebDav,
+    S3,
+    BaiduPan,
+    Quark,
+    BaiduOpenList,
+}
+
+impl CloudConfig {
+    pub fn kind(&self) -> CloudKind {
+        match self {
+            CloudConfig::None => CloudKind::None,
+            CloudConfig::LocalFolder { .. } => CloudKind::LocalFolder,
+            CloudConfig::GoogleDrive { .. } => CloudKind::GoogleDrive,
+            CloudConfig::WebDav { .. } => CloudKind::WebDav,
+            CloudConfig::S3 { .. } => CloudKind::S3,
+            CloudConfig::BaiduPan { .. } => CloudKind::BaiduPan,
+            CloudConfig::Quark { .. } => CloudKind::Quark,
+            CloudConfig::BaiduOpenList { .. } => CloudKind::BaiduOpenList,
+        }
+    }
 }
 
 fn default_drive_folder() -> String {
@@ -168,7 +307,7 @@ pub struct SteamConfig {
     pub account: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Retention {
     /// Always keep this many newest automatic snapshots.
@@ -179,10 +318,7 @@ pub struct Retention {
 
 impl Default for Retention {
     fn default() -> Self {
-        Retention {
-            keep_recent: 20,
-            keep_daily_days: 30,
-        }
+        Retention { keep_recent: 20, keep_daily_days: 30 }
     }
 }
 
@@ -191,7 +327,16 @@ impl Default for Retention {
 pub struct GameEntry {
     /// Stable id shared by all devices; also the cloud folder name.
     pub key: String,
+    /// What the game is called on screen and in Steam: the user can change
+    /// it any time, and nothing is matched by it once changed ([`Self::title`]).
     pub name: String,
+    /// The name the game's sources know it by (its rule, the emulator's
+    /// list, Ludusavi's database, the store), kept when the user renames it:
+    /// versions, save locations and artwork are matched by it
+    /// ([`crate::games::match_name`]). `None`: never renamed since 1.0, so
+    /// `name` is that name still.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     /// Built-in adapter providing the save rules (see `adapters/builtin.yaml`).
     pub adapter: Option<String>,
     /// Real game executable (what the Steam shortcut used to launch).
@@ -210,16 +355,119 @@ pub struct GameEntry {
     pub roots: BTreeMap<String, String>,
     /// Resolve saves through Ludusavi's database instead of patterns.
     pub ludusavi_title: Option<String>,
+    /// The save locations of `ludusavi_title` in Ludusavi's database, as
+    /// patterns like `saves` (worked out on this device from the database's
+    /// rules, [`crate::games::ludusavi_saves`]). A scan still asks Ludusavi;
+    /// a restore writes only files under these, the user's own `saves`, or
+    /// files a scan finds now. Patterns the user adds stay in `saves`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub ludusavi_saves: Vec<String>,
+    /// What `ludusavi_saves` were worked out from (Ludusavi's version and
+    /// database, the title, the game's folders here), so they are worked
+    /// out again once that changes. `None`: not yet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ludusavi_from: Option<String>,
     /// Upload when the game process exits instead of waiting for the
     /// launcher to close. `None` = the adapter's default.
     pub upload_on_game_exit: Option<bool>,
     pub steam: Option<SteamLink>,
+    /// A game installed through Steam itself (not a non-Steam shortcut,
+    /// that is [`GameEntry::steam`]): whether Steam Cloud or Ludonimbus
+    /// keeps its saves (docs/archive/plan-v2.md, section 8; [`crate::steamcloud`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub store: Option<StoreLink>,
     #[serde(default = "yes")]
     pub auto_sync: bool,
     /// Library group chosen by the user (e.g. an emulator's name for a game
     /// added with its own save folders); `None` = the detected source, see
     /// [`crate::games::source`].
     pub source: Option<String>,
+    /// Which game this is, set by the user: entries with the same value are
+    /// versions of one game in the save library (`solo:…` = not the same as
+    /// any other). `None` = worked out from [`crate::savelib::ids`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub game: Option<String>,
+    /// The save line this version follows in the cloud: `main` is the one
+    /// the game's devices share, any other a line of its own
+    /// (docs/archive/plan-v2.md, section 7). `None`: nothing was chosen; it is the
+    /// shared line, unless the device's default says otherwise the first
+    /// time the game syncs ([`AppConfig::independent_saves`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<String>,
+    /// The game record in the connected cloud whose saves this version
+    /// continues, once it turned out to be a version of a game the cloud
+    /// has under another key (docs/archive/plan-v2.md, section 6). `None`: the
+    /// record named like its key. Forgotten when another cloud is connected.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub record: Option<String>,
+    /// Which folder of the save line it shares is which folder of this
+    /// version, when it keeps the same saves elsewhere than the version the
+    /// line began with ([`crate::bind`]). Empty: its files are the line's
+    /// as they are. Goes with `record`, and is forgotten with it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub bind: Vec<crate::bind::Bind>,
+    /// Save lines of the game the user chose not to share with this
+    /// version, by the files they hold ([`crate::cloud::v2::Line::def`]):
+    /// not suggested again.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub declined: Vec<String>,
+    /// The game platform that installed it on this device (one of
+    /// [`crate::stores::PLATFORMS`] but Steam, whose games say so by
+    /// [`GameEntry::store`]), when it was added from that platform's list or
+    /// a scan learned it later. The Games page sorts games by it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub installed_by: Option<String>,
+    /// The game on SteamGridDB the user took artwork from: the artwork
+    /// picker searches for it, and automatic artwork comes from it
+    /// ([`crate::autoart`]). Its name there is often English while the
+    /// game's own name, the one Steam shows, is the user's language.
+    /// `None`: found by the game's name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub art_game: Option<ArtGame>,
+    /// The user's corrections to the game's playtime (the game page's
+    /// playtime panel, [`crate::playfix`]): clocks not to count, titles to
+    /// count that weren't matched. Carried in the cloud's card, so every
+    /// device counts the same.
+    #[serde(skip_serializing_if = "PlaytimeFix::is_empty")]
+    pub playtime_fix: PlaytimeFix,
+}
+
+/// Corrections to a game's playtime ([`GameEntry::playtime_fix`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PlaytimeFix {
+    /// Clocks not counted, by their id: `source|scope|title`, the scope being
+    /// the account a count is kept for, or `@<device id>` for a device's own
+    /// ([`crate::playtime`]).
+    pub excluded: Vec<String>,
+    /// Titles of a platform counted for the game too.
+    pub linked: Vec<PlaytimeLink>,
+    /// When it was last changed: the newest of the devices' wins.
+    pub at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+impl PlaytimeFix {
+    pub fn is_empty(&self) -> bool {
+        self.excluded.is_empty() && self.linked.is_empty() && self.at.is_none()
+    }
+}
+
+/// A title of a platform the user counts for a game: a Steam app id, a
+/// console title id or disc id, an Epic app name, an Xbox title id.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaytimeLink {
+    /// Who counts it: `steam`, `epic`, `xbox`, an emulator rule.
+    pub source: String,
+    pub title: String,
+}
+
+/// A game on SteamGridDB ([`GameEntry::art_game`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtGame {
+    pub id: u64,
+    pub name: String,
 }
 
 fn yes() -> bool {
@@ -250,6 +498,54 @@ pub struct OriginalShortcut {
     pub icon: String,
 }
 
+/// A game installed through Steam, in the library. Its three states: not
+/// syncing by itself (`auto_sync` off) is Steam's; [`StoreMode::Backup`]
+/// keeps versions of what Steam Cloud syncs; [`StoreMode::Managed`] syncs
+/// it like any other game, with Steam Cloud off for it.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct StoreLink {
+    /// The Steam account (the folder name under `userdata`).
+    pub account: String,
+    pub appid: u32,
+    pub mode: StoreMode,
+    /// The game's launch options in Steam go through the wrapper
+    /// (`"<runner>" --game <key> -- %command%`). Stays set when the game
+    /// goes back to backup only by itself: the wrapper does no harm there.
+    pub wrapper: bool,
+    /// The launch options before the wrapper was put in, given back on
+    /// hand-back. `None`: there were none.
+    pub original_options: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StoreMode {
+    /// Steam Cloud stays on; Ludonimbus stores versions and never writes
+    /// into the game's saves by itself.
+    #[default]
+    Backup,
+    /// Steam Cloud is off for the game; Ludonimbus pulls and uploads.
+    Managed,
+}
+
+impl GameEntry {
+    /// Forget what was settled about this game in the cloud that is
+    /// connected: another cloud knows nothing of it.
+    pub fn forget_cloud(&mut self) {
+        self.record = None;
+        self.bind.clear();
+        self.declined.clear();
+    }
+
+    /// A game installed through Steam whose saves Steam Cloud keeps:
+    /// Ludonimbus records their history and writes nothing into them by
+    /// itself (docs/archive/plan-v2.md, section 8.2).
+    pub fn backup_only(&self) -> bool {
+        self.store.as_ref().is_some_and(|s| s.mode != StoreMode::Managed)
+    }
+}
+
 impl AppConfig {
     pub fn game(&self, key: &str) -> Option<&GameEntry> {
         self.games.iter().find(|g| g.key == key)
@@ -266,10 +562,7 @@ impl AppConfig {
 }
 
 fn lock() -> Result<FileLock> {
-    FileLock::acquire(
-        &paths::data_dir().join("config.lock"),
-        Duration::from_secs(10),
-    )
+    FileLock::acquire(&paths::data_dir().join("config.lock"), Duration::from_secs(10))
 }
 
 fn read_file() -> Result<Option<AppConfig>> {
@@ -277,23 +570,79 @@ fn read_file() -> Result<Option<AppConfig>> {
     if !path.exists() {
         return Ok(None);
     }
-    let text = std::fs::read_to_string(&path)
-        .with_context(|| crate::tr!("无法读取配置文件 {}", "Can't read the configuration file {}", path.display()))?;
-    let cfg: AppConfig = serde_json::from_str(&text)
-        .with_context(|| crate::tr!("配置文件格式错误 {}", "The configuration file is malformed: {}", path.display()))?;
+    let bytes = util::read_retrying(&path).with_context(|| crate::tr!("无法读取配置文件 {}", "Can't read the configuration file {}", path.display()))?;
+    let text = String::from_utf8_lossy(&bytes);
+    let cfg: AppConfig =
+        serde_json::from_str(&text).with_context(|| crate::tr!("配置文件格式错误 {}", "The configuration file is malformed: {}", path.display()))?;
     // Every program reads the configuration first, so this keeps texts made
     // in Rust in the user's language (also after it changes in Settings).
     crate::i18n::set(&cfg.language);
     Ok(Some(cfg))
 }
 
+/// The first time this version changes a configuration an older one wrote,
+/// that file is kept next to it as `config.v1.json`: what to put back when
+/// going back to the older version (docs/archive/plan-v2.md, 12.4). Kept once, and
+/// never changed afterwards.
+fn keep_older(path: &std::path::Path) {
+    let copy = path.with_file_name("config.v1.json");
+    if copy.exists() {
+        return;
+    }
+    let Ok(text) = std::fs::read_to_string(path) else { return };
+    let older =
+        serde_json::from_str::<serde_json::Value>(&text).ok().and_then(|v| v.get("version").and_then(|n| n.as_u64())).is_some_and(|n| n < u64::from(VERSION));
+    if older {
+        let _ = std::fs::write(copy, text);
+    }
+}
+
 fn write_file(cfg: &AppConfig) -> Result<()> {
-    util::atomic_write(&paths::config_file(), &serde_json::to_vec_pretty(cfg)?)
+    let path = paths::config_file();
+    keep_older(&path);
+    let mut cfg = cfg.clone();
+    cfg.version = VERSION;
+    util::atomic_write(&path, &serde_json::to_vec_pretty(&cfg)?)
+}
+
+thread_local! {
+    /// While set ([`scratch`]), [`load`] and [`update`] on this thread read
+    /// and change this copy, and nothing is written.
+    static SCRATCH: std::cell::RefCell<Option<AppConfig>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Clears [`SCRATCH`] when [`scratch`] ends, also on an error or a panic.
+struct ScratchGuard;
+
+impl Drop for ScratchGuard {
+    fn drop(&mut self) {
+        SCRATCH.with(|s| s.borrow_mut().take());
+    }
+}
+
+/// Run `f` against a copy of the configuration that is never written: what
+/// it adds or changes exists only in the copy, which is returned with `f`'s
+/// result. How the entry a game outside the library would be is worked out
+/// by the same code that adds one ([`crate::installs::entry`]). Only this
+/// thread sees the copy.
+pub fn scratch<T>(f: impl FnOnce() -> Result<T>) -> Result<(T, AppConfig)> {
+    if SCRATCH.with(|s| s.borrow().is_some()) {
+        return Err(anyhow!("a scratch configuration is already in use on this thread"));
+    }
+    let start = load()?;
+    SCRATCH.with(|s| *s.borrow_mut() = Some(start));
+    let _guard = ScratchGuard;
+    let out = f()?;
+    let cfg = SCRATCH.with(|s| s.borrow().clone()).unwrap_or_default();
+    Ok((out, cfg))
 }
 
 /// Load the configuration, creating (and persisting) defaults on first run so
 /// the device id stays stable.
 pub fn load() -> Result<AppConfig> {
+    if let Some(cfg) = SCRATCH.with(|s| s.borrow().clone()) {
+        return Ok(cfg);
+    }
     if let Some(cfg) = read_file()? {
         return Ok(cfg);
     }
@@ -306,11 +655,42 @@ pub fn load() -> Result<AppConfig> {
     Ok(cfg)
 }
 
-/// Read-modify-write under the config lock.
+/// Read-modify-write under the config lock (of the [`scratch`] copy while
+/// there is one: nothing is written then).
 pub fn update<T>(f: impl FnOnce(&mut AppConfig) -> Result<T>) -> Result<T> {
+    if let Some(mut cfg) = SCRATCH.with(|s| s.borrow().clone()) {
+        let out = f(&mut cfg)?;
+        SCRATCH.with(|s| *s.borrow_mut() = Some(cfg));
+        return Ok(out);
+    }
     let _guard = lock()?;
     let mut cfg = read_file()?.unwrap_or_default();
     let out = f(&mut cfg)?;
     write_file(&cfg)?;
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cloud_kind_is_the_kind_its_config_has_in_json() {
+        let s = String::new;
+        let all = [
+            CloudConfig::None,
+            CloudConfig::LocalFolder { path: PathBuf::from("cloud") },
+            CloudConfig::GoogleDrive { client_id: s(), client_secret: s(), folder: s(), account: None },
+            CloudConfig::WebDav { url: s(), username: s(), folder: s() },
+            CloudConfig::S3 { endpoint: s(), region: s(), bucket: s(), prefix: s(), access_key_id: s(), path_style: false },
+            CloudConfig::BaiduPan { app_key: s(), secret_key: s(), app_name: s(), account: None },
+            CloudConfig::Quark { folder: s() },
+            CloudConfig::BaiduOpenList { folder: s() },
+        ];
+        for c in &all {
+            let kind = serde_json::to_value(c.kind()).unwrap();
+            assert_eq!(kind, serde_json::to_value(c).unwrap()["kind"]);
+            assert_eq!(kind, crate::cloud::kind_id(c));
+        }
+    }
 }

@@ -50,11 +50,12 @@ Google Drive 桌面版可以同步一个文件夹，只有一个游戏时也许�
 
 ```text
 Ludonimbus/devices/<设备>.json            每台电脑一个小文件
+Ludonimbus/presence/<设备>.json           这台电脑有哪些游戏（没有路径）
 Ludonimbus/games/<游戏>/game.json         游戏信息
 Ludonimbus/games/<游戏>/snapshots/*.zip   每个版本一个 zip
 ```
 
-每个版本都是普通的 zip，即使不用 Ludonimbus 也能拿回存档。旧的自动版本会自动清理，手动备份和锁定的版本永久保留。
+存档放在普通的 zip 里（不超过 16 MB 的存档，每一份就是一个完整的 zip），即使不用 Ludonimbus 也能拿回来。旧的自动历史会自动清理，备份一直留着。
 
 ## 多台电脑
 

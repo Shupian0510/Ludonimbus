@@ -110,7 +110,7 @@ function sidebarZh(): DefaultTheme.SidebarItem[] {
         { text: '怎么选', link: '/clouds/' },
         { text: 'Google Drive', link: '/clouds/google-drive' },
         { text: '夸克网盘（实验性）', link: '/clouds/quark' },
-        { text: '百度网盘（审核中）', link: '/clouds/baidu' },
+        { text: '百度网盘', link: '/clouds/baidu' },
         { text: 'WebDAV：坚果云、NAS、OpenList', link: '/clouds/webdav' },
         { text: 'S3 兼容存储', link: '/clouds/s3' },
         { text: '本地 / 同步文件夹', link: '/clouds/folder' },
@@ -120,12 +120,13 @@ function sidebarZh(): DefaultTheme.SidebarItem[] {
     {
       text: '添加游戏',
       items: [
-        { text: '扫描本机', link: '/games/scan' },
+        { text: '从本机添加', link: '/games/scan' },
         { text: '找存档向导', link: '/games/save-finder' },
         { text: '扫描文件夹', link: '/games/scan-folder' },
         { text: '手动添加', link: '/games/manual' },
         { text: '游戏位置变了', link: '/games/moved' },
         { text: '游戏来源与分组', link: '/games/sources' },
+        { text: '整理游戏库', link: '/games/organize' },
       ],
     },
     {
@@ -135,6 +136,7 @@ function sidebarZh(): DefaultTheme.SidebarItem[] {
         { text: '一键加入 Steam', link: '/steam/add-to-steam' },
         { text: '封面与 SteamGridDB', link: '/steam/artwork' },
         { text: '在 Steam 里显示云存档状态', link: '/steam/status-in-steam' },
+        { text: 'Steam 装的游戏', link: '/steam/steam-cloud' },
       ],
     },
     {
@@ -150,7 +152,9 @@ function sidebarZh(): DefaultTheme.SidebarItem[] {
       text: '同步与存档',
       items: [
         { text: '同步怎样工作', link: '/sync/how-it-works' },
-        { text: '版本历史', link: '/sync/versions' },
+        { text: '存档', link: '/sync/versions' },
+        { text: '同一个游戏的几个版本', link: '/sync/game-versions' },
+        { text: '存档转换', link: '/sync/convert' },
         { text: '存档冲突', link: '/sync/conflicts' },
         { text: '离线游玩', link: '/sync/offline' },
         { text: '多台设备', link: '/sync/devices' },
@@ -165,11 +169,20 @@ function sidebarZh(): DefaultTheme.SidebarItem[] {
       ],
     },
     {
+      text: '其他平台',
+      items: [
+        { text: '掌机和手柄界面', link: '/platforms/handheld' },
+        { text: 'Linux 和 Steam Deck（预览）', link: '/platforms/linux' },
+        { text: 'Switch 主机（预览）', link: '/platforms/switch' },
+      ],
+    },
+    {
       text: '参考',
       items: [
         { text: '设置项说明', link: '/reference/settings' },
         { text: '常见问题与故障排查', link: '/reference/faq' },
         { text: '隐私政策', link: '/privacy' },
+        { text: '服务条款', link: '/terms' },
         { text: '更新日志', link: '/reference/changelog' },
         { text: '参与贡献', link: '/reference/contributing' },
       ],
@@ -195,7 +208,7 @@ function sidebarEn(): DefaultTheme.SidebarItem[] {
         { text: 'Choosing a cloud', link: '/en/clouds/' },
         { text: 'Google Drive', link: '/en/clouds/google-drive' },
         { text: 'Quark (experimental)', link: '/en/clouds/quark' },
-        { text: 'Baidu Netdisk (in review)', link: '/en/clouds/baidu' },
+        { text: 'Baidu Netdisk', link: '/en/clouds/baidu' },
         { text: 'WebDAV: NAS, Nextcloud, OpenList', link: '/en/clouds/webdav' },
         { text: 'S3-compatible storage', link: '/en/clouds/s3' },
         { text: 'Local / synced folder', link: '/en/clouds/folder' },
@@ -205,12 +218,13 @@ function sidebarEn(): DefaultTheme.SidebarItem[] {
     {
       text: 'Adding games',
       items: [
-        { text: 'Scan this PC', link: '/en/games/scan' },
+        { text: 'From this PC', link: '/en/games/scan' },
         { text: 'Save finder', link: '/en/games/save-finder' },
         { text: 'Scan folder', link: '/en/games/scan-folder' },
         { text: 'Add manually', link: '/en/games/manual' },
         { text: 'When a game moves', link: '/en/games/moved' },
         { text: 'Game sources and groups', link: '/en/games/sources' },
+        { text: 'Organizing the library', link: '/en/games/organize' },
       ],
     },
     {
@@ -220,6 +234,7 @@ function sidebarEn(): DefaultTheme.SidebarItem[] {
         { text: 'Add to Steam', link: '/en/steam/add-to-steam' },
         { text: 'Artwork and SteamGridDB', link: '/en/steam/artwork' },
         { text: 'Cloud status inside Steam', link: '/en/steam/status-in-steam' },
+        { text: 'Games Steam installed', link: '/en/steam/steam-cloud' },
       ],
     },
     {
@@ -235,7 +250,9 @@ function sidebarEn(): DefaultTheme.SidebarItem[] {
       text: 'Sync and saves',
       items: [
         { text: 'How sync works', link: '/en/sync/how-it-works' },
-        { text: 'Version history', link: '/en/sync/versions' },
+        { text: 'Saves', link: '/en/sync/versions' },
+        { text: 'Several versions of one game', link: '/en/sync/game-versions' },
+        { text: 'Save conversion', link: '/en/sync/convert' },
         { text: 'Conflicts', link: '/en/sync/conflicts' },
         { text: 'Playing offline', link: '/en/sync/offline' },
         { text: 'Multiple devices', link: '/en/sync/devices' },
@@ -250,11 +267,20 @@ function sidebarEn(): DefaultTheme.SidebarItem[] {
       ],
     },
     {
+      text: 'Other platforms',
+      items: [
+        { text: 'Handhelds and the controller view', link: '/en/platforms/handheld' },
+        { text: 'Linux and Steam Deck (preview)', link: '/en/platforms/linux' },
+        { text: 'Switch console (preview)', link: '/en/platforms/switch' },
+      ],
+    },
+    {
       text: 'Reference',
       items: [
         { text: 'Settings', link: '/en/reference/settings' },
         { text: 'FAQ and troubleshooting', link: '/en/reference/faq' },
         { text: 'Privacy policy', link: '/en/privacy' },
+        { text: 'Terms of service', link: '/en/terms' },
         { text: 'Changelog', link: '/en/reference/changelog' },
         { text: 'Contributing', link: '/en/reference/contributing' },
       ],
@@ -265,11 +291,12 @@ function sidebarEn(): DefaultTheme.SidebarItem[] {
 export default defineConfig({
   base,
   title: 'Ludonimbus',
-  // Pages are served as .html (privacy.html must keep its address: Google
-  // OAuth and Baidu's review link to it).
+  // Pages are served as .html (privacy.html must keep its address: the
+  // Google OAuth consent screen links to it).
   cleanUrls: false,
   srcExclude: ['README.md', 'SCREENSHOTS.md', 'parts/**'],
   head: [
+    ['link', { rel: 'icon', href: `${base}favicon.ico`, sizes: 'any' }],
     ['link', { rel: 'icon', href: `${base}app-icon.svg`, type: 'image/svg+xml' }],
     ['meta', { name: 'theme-color', content: '#1a9fff' }],
     ...(googleSiteVerification
@@ -342,7 +369,7 @@ export default defineConfig({
         lastUpdated: { text: '最后更新于' },
         editLink: { pattern: `${repo}/edit/main/website/:path`, text: '在 GitHub 上改进这一页' },
         footer: {
-          message: `<a href="${base}privacy.html">隐私政策</a> · <a href="${repo}">GitHub</a> · <a href="${repo}/issues">反馈问题</a> · MIT 许可`,
+          message: `<a href="${base}privacy.html">隐私政策</a> · <a href="${base}terms.html">服务条款</a> · <a href="${repo}">GitHub</a> · <a href="${repo}/issues">反馈问题</a> · MIT 许可`,
           copyright: '© 2026 Shupian0510',
         },
         outline: { label: '本页内容', level: [2, 3] },
@@ -384,7 +411,7 @@ export default defineConfig({
         lastUpdated: { text: 'Last updated' },
         editLink: { pattern: `${repo}/edit/main/website/:path`, text: 'Improve this page on GitHub' },
         footer: {
-          message: `<a href="${base}en/privacy.html">Privacy policy</a> · <a href="${repo}">GitHub</a> · <a href="${repo}/issues">Report a problem</a> · MIT licensed`,
+          message: `<a href="${base}en/privacy.html">Privacy policy</a> · <a href="${base}en/terms.html">Terms of service</a> · <a href="${repo}">GitHub</a> · <a href="${repo}/issues">Report a problem</a> · MIT licensed`,
           copyright: '© 2026 Shupian0510',
         },
         outline: { label: 'On this page', level: [2, 3] },
@@ -393,7 +420,9 @@ export default defineConfig({
   },
 
   themeConfig: {
-    logo: '/app-icon.svg',
+    // The small icon and the logo's pixel wordmark (scripts/brand-assets.mjs), for each theme.
+    logo: { light: '/logo-light.svg', dark: '/logo-dark.svg', alt: 'Ludonimbus' },
+    siteTitle: false,
     socialLinks: [{ icon: 'github', link: repo }],
     search: {
       provider: 'local',

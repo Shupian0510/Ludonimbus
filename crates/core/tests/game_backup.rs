@@ -7,7 +7,7 @@
 //!   versions, deleting and cleaning up, locks, damaged chunks, fixing paths,
 //!   the cache of big files;
 //! - two Wii U games sharing one Cemu: program, game files (with the update
-//!   in Cemu's MLC), settings and firmware as separate components, the
+//!   in Cemu's MLC) and settings as separate components (never the keys), the
 //!   emulator stored once, a renamed big file not uploaded again, restoring
 //!   to new folders, reusing an installed emulator, rewriting the launch
 //!   options, cleaning up across games;
@@ -28,17 +28,15 @@ use std::collections::HashSet;
 use std::convert::Infallible;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 fn start_dav() -> u16 {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async move {
-            let handler = dav_server::DavHandler::builder()
-                .filesystem(dav_server::memfs::MemFs::new())
-                .locksystem(dav_server::fakels::FakeLs::new())
-                .build_handler();
+            let handler =
+                dav_server::DavHandler::builder().filesystem(dav_server::memfs::MemFs::new()).locksystem(dav_server::fakels::FakeLs::new()).build_handler();
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             tx.send(listener.local_addr().unwrap().port()).unwrap();
             loop {
@@ -49,9 +47,7 @@ fn start_dav() -> u16 {
                         let handler = handler.clone();
                         async move { Ok::<_, Infallible>(handler.handle(req).await) }
                     });
-                    let _ = hyper::server::conn::http1::Builder::new()
-                        .serve_connection(hyper_util::rt::TokioIo::new(stream), service)
-                        .await;
+                    let _ = hyper::server::conn::http1::Builder::new().serve_connection(hyper_util::rt::TokioIo::new(stream), service).await;
                 });
             }
         });
@@ -90,7 +86,7 @@ fn created(o: Outcome) -> (Summary, usize, usize, u64) {
 }
 
 fn to(program: &Path, content: Option<&Path>) -> Targets {
-    Targets { program: program.to_path_buf(), restore_program: true, content: content.map(Path::to_path_buf) }
+    Targets { program: program.to_path_buf(), restore_program: true, content: content.map(Path::to_path_buf), ..Default::default() }
 }
 
 fn restore_to(store: &dyn Store, key: &str, s: &Summary, t: &Targets) -> restore::Report {
@@ -98,12 +94,8 @@ fn restore_to(store: &dyn Store, key: &str, s: &Summary, t: &Targets) -> restore
 }
 
 fn files_in(p: &Path) -> Vec<PathBuf> {
-    let mut v: Vec<PathBuf> = walkdir::WalkDir::new(p)
-        .into_iter()
-        .flatten()
-        .filter(|e| e.file_type().is_file())
-        .map(|e| e.path().strip_prefix(p).unwrap().to_path_buf())
-        .collect();
+    let mut v: Vec<PathBuf> =
+        walkdir::WalkDir::new(p).into_iter().flatten().filter(|e| e.file_type().is_file()).map(|e| e.path().strip_prefix(p).unwrap().to_path_buf()).collect();
     v.sort();
     v
 }
@@ -112,9 +104,9 @@ fn same_file(a: &Path, b: &Path) {
     assert_eq!(std::fs::read(a).unwrap(), std::fs::read(b).unwrap(), "{} vs {}", a.display(), b.display());
 }
 
-/// Every chunk in the cloud belongs to a committed version of some game,
-/// and every version's chunks are there.
-fn chunks_match_versions(store: &dyn Store) {
+/// The chunks the committed versions of all games use, and the chunks in
+/// the cloud.
+fn used_and_present(store: &dyn Store) -> (HashSet<String>, HashSet<String>) {
     let mut used = HashSet::new();
     for g in remote::list_games(store).unwrap() {
         for s in remote::list_versions(store, &g).unwrap() {
@@ -123,8 +115,23 @@ fn chunks_match_versions(store: &dyn Store) {
             }
         }
     }
-    let present: HashSet<String> = remote::list_chunks(store).unwrap().into_keys().collect();
+    (used, remote::list_chunks(store).unwrap().into_keys().collect())
+}
+
+/// Every chunk in the cloud belongs to a committed version of some game,
+/// and every version's chunks are there.
+fn chunks_match_versions(store: &dyn Store) {
+    let (used, present) = used_and_present(store);
     assert_eq!(present, used);
+}
+
+/// Make every chunk in a local cloud folder look written two days ago:
+/// cleaning up leaves the chunks of the last day alone.
+fn age_chunks(cloud: &Path) {
+    for e in std::fs::read_dir(cloud.join(remote::chunks_dir())).unwrap().flatten() {
+        let f = std::fs::File::options().write(true).open(e.path()).unwrap();
+        f.set_modified(SystemTime::now() - Duration::from_secs(48 * 3600)).unwrap();
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -276,12 +283,20 @@ fn pc_game_part(tmp: &Path, store: &dyn Store) {
     write(&big_path, &random(9 * 1024 * 1024, 11));
     std::fs::OpenOptions::new().write(true).open(&big_path).unwrap().set_modified(t).unwrap();
 
-    // Keep 2: older versions and the chunks only they used go away.
+    // Keep 2: older versions go away. The chunks only they used were all
+    // written in the last day, so they stay for now...
     write(&root.join("data/patch.txt"), b"version 1.3");
-    let Outcome::Created { version: v6, pruned, .. } = run(store, &g, &opts(Some(2))) else { panic!() };
+    let Outcome::Created { version: v6, pruned, freed, .. } = run(store, &g, &opts(Some(2))) else { panic!() };
     assert_eq!(pruned, vec![v1.id.clone(), v2.id.clone(), v3.id.clone(), v4.id.clone()]);
     let ids: Vec<String> = remote::list_versions(store, "zelda").unwrap().into_iter().map(|s| s.id).collect();
     assert_eq!(ids, vec![v5.id.clone(), v6.id.clone()]);
+    let (used, present) = used_and_present(store);
+    assert!(freed == 0 && present.is_superset(&used) && present.len() > used.len(), "{freed} bytes freed");
+    // ...and go in a cleanup a day later.
+    let cloud = tmp.join("cloud");
+    age_chunks(&cloud);
+    let gc = remote::collect_garbage(store, ("d-a", "PC-a"), None, &|_, _| {}).unwrap();
+    assert_eq!((gc.deleted_chunks, gc.recent_chunks), (present.len() - used.len(), 0), "{gc:?}");
     chunks_match_versions(store);
 
     // Deleting a version, then cleaning up.
@@ -303,8 +318,7 @@ fn pc_game_part(tmp: &Path, store: &dyn Store) {
     // A damaged chunk is caught when restoring.
     let m7 = remote::read_manifest(store, "zelda", &v7).unwrap();
     let victim_id = m7.components[0].chunks[0].h.clone();
-    let cloud = tmp.join("cloud");
-    let victim = cloud.join(remote::chunk_path(&victim_id).replace('/', "\\"));
+    let victim = cloud.join(remote::chunk_path(&victim_id));
     let good = std::fs::read(&victim).unwrap();
     let mut bad = good.clone();
     let last = bad.len() - 1;
@@ -324,6 +338,82 @@ fn pc_game_part(tmp: &Path, store: &dyn Store) {
     let fix = install::fix_paths("zelda", &m1, &to(&r1, None)).unwrap();
     assert_eq!(fix.shortcut, install::ShortcutFix::NotLinked);
     assert_eq!(config::load().unwrap().game("zelda").unwrap().exe.as_deref(), Some(r1.join("game.exe").as_path()));
+
+    // A restore that stops and goes on leaves the files that were already
+    // right alone the second time too (not downloaded again).
+    let r5 = tmp.join("restored5");
+    for f in ["game.exe", "data/big.pak"] {
+        write(&r5.join(f), &std::fs::read(root.join(f)).unwrap());
+    }
+    let cancel = AtomicBool::new(false);
+    let err = restore::restore(store, "zelda", &v7, &to(&r5, None), 2, &cancel, &|p| {
+        if p.phase == "downloading" && p.done > 600_000 {
+            cancel.store(true, Ordering::SeqCst);
+        }
+    })
+    .unwrap_err();
+    assert!(is_cancelled(&err), "{err:#}");
+    let rep = restore_to(store, "zelda", &v7, &to(&r5, None));
+    assert!(rep.resumed_chunks > 0, "{rep:?}");
+    assert_eq!((rep.kept, rep.files), (2, v7.file_count - 2), "{rep:?}");
+    same_pc_tree(&root, &r5);
+
+    // A file that is wrong after downloading (here: longer than it should
+    // be) is written again from the start.
+    let r6 = tmp.join("restored6");
+    let spoiled = AtomicBool::new(false);
+    let exe = r6.join("game.exe");
+    let (_, rep) = restore::restore(store, "zelda", &v7, &to(&r6, None), 2, &AtomicBool::new(false), &|p| {
+        if p.phase == "verifying" && !spoiled.swap(true, Ordering::SeqCst) {
+            use std::io::Write;
+            std::fs::OpenOptions::new().append(true).open(&exe).unwrap().write_all(b"trailing bytes").unwrap();
+        }
+    })
+    .unwrap();
+    assert_eq!(rep.repaired_files, 1);
+    same_pc_tree(&root, &r6);
+}
+
+/// Cleaning up never deletes chunks of a version it can't read.
+fn unreadable_versions_part(store: &dyn Store) {
+    let versions = remote::list_versions(store, "zelda").unwrap();
+    let (old, new) = (&versions[0], &versions[1]);
+    let chunks_of = |s: &Summary| -> HashSet<String> {
+        remote::read_manifest(store, "zelda", s).unwrap().components.into_iter().flat_map(|c| c.chunks).map(|c| c.h).collect()
+    };
+    let only_old: Vec<String> = chunks_of(old).difference(&chunks_of(new)).cloned().collect();
+    assert!(!only_old.is_empty());
+    let all_there = || {
+        let present = remote::list_chunks(store).unwrap();
+        only_old.iter().all(|h| present.contains_key(h))
+    };
+    let gc = || remote::collect_garbage(store, ("d-a", "PC-a"), None, &|_, _| {}).unwrap();
+    let dir = "gamebackup/games/zelda/versions";
+    let (summary_path, manifest_path) = (format!("{dir}/{}.json", old.id), format!("{dir}/{}.manifest", old.id));
+    let (summary, manifest) = (store.read(&summary_path).unwrap().unwrap(), store.read(&manifest_path).unwrap().unwrap());
+
+    // A summary that can't be read: the version isn't listed, its chunks stay.
+    store.write(&summary_path, b"{ not json").unwrap();
+    assert_eq!(remote::list_versions(store, "zelda").unwrap().len(), 1);
+    let report = gc();
+    assert!(!report.postponed && all_there(), "{report:?}");
+    // Its manifest can't be read either: nothing is deleted, and it says which.
+    store.write(&manifest_path, b"damaged").unwrap();
+    let report = gc();
+    assert!(report.postponed && report.reason.as_deref().is_some_and(|r| r.contains(&old.id)), "{report:?}");
+    assert!(all_there());
+    store.write(&summary_path, &summary).unwrap();
+    store.write(&manifest_path, &manifest).unwrap();
+
+    // A manifest from a newer Ludonimbus may keep chunks where this one doesn't look.
+    let newer = format!("{dir}/01ZZZZZZZZZZZZZZZZZZZZZZZZ.manifest");
+    store.write(&newer, &zstd::bulk::compress(br#"{"format": 99, "parts": []}"#, 3).unwrap()).unwrap();
+    assert!(gc().postponed);
+    store.remove(&newer).unwrap();
+
+    let report = gc();
+    assert_eq!((report.postponed, report.deleted_chunks), (false, 0), "{report:?}");
+    chunks_match_versions(store);
 }
 
 // ---------------------------------------------------------------------------
@@ -381,7 +471,7 @@ fn emulator_part(tmp: &Path, store: &dyn Store) {
     // The parts, before backing up.
     let plan = components::plan(&botw, &components::Options::default()).unwrap();
     let kinds: Vec<Kind> = plan.iter().map(|c| c.kind).collect();
-    assert_eq!(kinds, vec![Kind::Program, Kind::Content, Kind::Config], "firmware only when ticked");
+    assert_eq!(kinds, vec![Kind::Content, Kind::Config], "the emulator is downloaded from its makers; keys and firmware are never a part");
     let content = plan.iter().find(|c| c.kind == Kind::Content).unwrap();
     let logical: Vec<&str> = content.files.iter().map(|f| f.logical.as_str()).collect();
     assert_eq!(
@@ -395,36 +485,20 @@ fn emulator_part(tmp: &Path, store: &dyn Store) {
         ]
     );
     assert_eq!(content.version.as_deref(), Some("v208"));
-    let program = plan.iter().find(|c| c.kind == Kind::Program).unwrap();
-    assert_eq!(program.name, "Cemu");
-    assert_eq!(program.version.as_deref(), Some("2.6"));
-    let prog: Vec<&str> = program.files.iter().map(|f| f.logical.as_str()).collect();
-    assert_eq!(
-        prog,
-        vec!["{program}/Cemu.exe", "{program}/gameProfiles/default/x.ini", "{program}/graphicPacks/pack/rules.txt", "{program}/settings.xml"],
-        "no saves, other games' files, ROMs, caches, keys or this game's settings"
-    );
     let config = plan.iter().find(|c| c.kind == Kind::Config).unwrap();
     assert_eq!(config.files.iter().map(|f| f.logical.as_str()).collect::<Vec<_>>(), vec!["{program}/gameProfiles/0005000010101c00.ini"]);
-    let with_fw = components::plan(&botw, &components::Options { firmware: true, ..Default::default() }).unwrap();
-    let fw = with_fw.iter().find(|c| c.kind == Kind::Firmware).unwrap();
-    assert_eq!(fw.files.iter().map(|f| f.logical.as_str()).collect::<Vec<_>>(), vec!["{program}/keys.txt"]);
+    assert!(plan.iter().all(|c| c.files.iter().all(|f| !f.logical.ends_with("keys.txt"))), "Cemu's keys are never backed up");
 
-    // Back up both games: the emulator is stored once.
+    // Back up both games: each one's own files only.
     let (b1, _, _, _) = created(run(store, &botw, &opts(Some(2))));
     let chunks_after_botw = remote::list_chunks(store).unwrap().len();
     let (k1, _, _, _) = created(run(store, &mk8, &opts(Some(2))));
     let mb = remote::read_manifest(store, "botw", &b1).unwrap();
     let mk = remote::read_manifest(store, "mk8", &k1).unwrap();
-    assert_eq!(mb.component(Kind::Program).unwrap().chunks, mk.component(Kind::Program).unwrap().chunks);
-    let own: HashSet<&String> = mk
-        .components
-        .iter()
-        .filter(|c| c.kind != Kind::Program)
-        .flat_map(|c| c.chunks.iter().map(|c| &c.h))
-        .collect();
+    assert!(mb.component(Kind::Program).is_none() && mk.component(Kind::Program).is_none(), "no emulator in either");
+    let own: HashSet<&String> = mk.components.iter().flat_map(|c| c.chunks.iter().map(|c| &c.h)).collect();
     assert_eq!(remote::list_chunks(store).unwrap().len(), chunks_after_botw + own.len(), "mk8 added only its own chunks");
-    assert_eq!(b1.components.iter().map(|c| c.version.clone()).collect::<Vec<_>>(), vec![Some("2.6".into()), Some("v208".into()), None]);
+    assert_eq!(b1.components.iter().map(|c| c.version.clone()).collect::<Vec<_>>(), vec![Some("v208".into()), None]);
 
     // A renamed big file is not uploaded again.
     std::fs::rename(roms.join("Zelda/content/big.bin"), roms.join("Zelda/content/big2.bin")).unwrap();
@@ -436,7 +510,7 @@ fn emulator_part(tmp: &Path, store: &dyn Store) {
     let new_roms = tmp.join("new/ROMs");
     let rep = restore_to(store, "botw", &b2, &to(&new_emu, Some(&new_roms)));
     assert_eq!(rep.kept, 0);
-    same_file(&emu.join("Cemu.exe"), &new_emu.join("Cemu.exe"));
+    assert!(!new_emu.join("Cemu.exe").exists(), "the emulator isn't in the backup");
     same_file(&roms.join("Zelda/content/big2.bin"), &new_roms.join("Zelda/content/big2.bin"));
     same_file(
         &emu.join("portable/mlc01/usr/title/0005000e/10101c00/content/up.bin"),
@@ -444,23 +518,34 @@ fn emulator_part(tmp: &Path, store: &dyn Store) {
     );
     same_file(&emu.join("gameProfiles/0005000010101c00.ini"), &new_emu.join("gameProfiles/0005000010101c00.ini"));
     // Left out (their folders come back empty, like in the original).
-    for f in ["keys.txt", "games/Other.wua", "shaderCache/transferable/x.bin", "portable/mlc01/usr/save/00050000/10101c00/user/80000001/save.dat", "portable/mlc01/usr/title/0005000e/aaaaaaaa/content/up.bin"] {
+    for f in [
+        "keys.txt",
+        "games/Other.wua",
+        "shaderCache/transferable/x.bin",
+        "portable/mlc01/usr/save/00050000/10101c00/user/80000001/save.dat",
+        "portable/mlc01/usr/title/0005000e/aaaaaaaa/content/up.bin",
+    ] {
         assert!(!new_emu.join(f).exists(), "{f}");
     }
 
-    // The second game on that PC: the emulator is already there and is kept.
+    // The second game on that PC: its own files.
     let rep = restore_to(store, "mk8", &k1, &to(&new_emu, Some(&new_roms)));
-    assert_eq!(rep.kept, mk.component(Kind::Program).unwrap().files.len());
+    assert_eq!(rep.kept, 0);
     same_file(&roms.join("Kart/content/big.bin"), &new_roms.join("Kart/content/big.bin"));
     // Keeping a different program that is installed: only the game's own parts.
     let other_emu = tmp.join("other/Cemu");
     write(&other_emu.join("Cemu.exe"), b"another version");
-    let rep = restore_to(store, "mk8", &k1, &Targets { program: other_emu.clone(), restore_program: false, content: Some(tmp.join("other/ROMs")) });
+    let rep = restore_to(
+        store,
+        "mk8",
+        &k1,
+        &Targets { program: other_emu.clone(), restore_program: false, content: Some(tmp.join("other/ROMs")), ..Default::default() },
+    );
     assert_eq!(std::fs::read(other_emu.join("Cemu.exe")).unwrap(), b"another version");
     assert!(other_emu.join("portable/mlc01/usr/title/0005000e/1010ec00/content/up.bin").is_file());
     assert!(rep.files > 0);
 
-    // The game now starts the restored emulator with the restored disc.
+    // The game now starts its emulator with the restored disc.
     config::update(|c| {
         c.games.push(botw.clone());
         Ok(())
@@ -470,19 +555,21 @@ fn emulator_part(tmp: &Path, store: &dyn Store) {
     let fix = install::fix_paths("botw", &mb2, &to(&new_emu, Some(&new_roms))).unwrap();
     assert!(fix.args_changed);
     let g = config::load().unwrap().game("botw").unwrap().clone();
-    assert_eq!(g.exe.as_deref(), Some(new_emu.join("Cemu.exe").as_path()));
+    assert_eq!(g.exe.as_deref(), botw.exe.as_deref(), "the emulator stays the one installed (it isn't in the backup)");
     let unify = |s: String| s.replace('/', "\\").to_lowercase();
     assert!(unify(g.args.clone()).contains(&unify(new_roms.join("Zelda").join("code").display().to_string())), "{}", g.args);
     assert_eq!(ludonimbus_core::gamebackup::content_dir_for("cemu"), Some(new_roms.clone()));
 
-    // Deleting every version of one game keeps the chunks the other uses.
+    // Deleting every version of one game keeps the chunks the other uses
+    // (a day later, when the cleanup no longer leaves new chunks alone).
     for s in remote::list_versions(store, "botw").unwrap() {
         remote::delete_version(store, "botw", &s.id).unwrap();
     }
+    age_chunks(&tmp.join("cloud"));
     remote::collect_garbage(store, ("d-a", "PC-a"), None, &|_, _| {}).unwrap();
     chunks_match_versions(store);
     restore_to(store, "mk8", &k1, &to(&tmp.join("third/Cemu"), Some(&tmp.join("third/ROMs"))));
-    same_file(&emu.join("Cemu.exe"), &tmp.join("third/Cemu/Cemu.exe"));
+    same_file(&roms.join("Kart/content/big.bin"), &tmp.join("third/ROMs/Kart/content/big.bin"));
 }
 
 // ---------------------------------------------------------------------------
@@ -518,7 +605,11 @@ fn settings_file_part(tmp: &Path, store: &dyn Store) {
     })
     .unwrap();
 
-    let (v, _, _, _) = created(run(store, &g, &opts(None)));
+    // Its program only when asked for (RecompLauncher downloads it again).
+    let plan = components::plan(&g, &components::Options::default()).unwrap();
+    assert!(plan.iter().all(|c| c.kind != Kind::Program), "no program by default");
+    let with_program = BackupOptions { components: components::Options { with_program: true, ..Default::default() }, ..opts(None) };
+    let (v, _, _, _) = created(run(store, &g, &with_program));
     let m = remote::read_manifest(store, "fefw", &v).unwrap();
     let paths = |k: Kind| m.component(k).map(|c| c.files.iter().map(|f| f.p.clone()).collect::<Vec<_>>()).unwrap_or_default();
     assert_eq!(paths(Kind::Content), ["{content}/exefs/main", "{content}/romfs/data.bin", "{content}/romfs/sub/a.txt"]);
@@ -555,6 +646,7 @@ fn game_backup_end_to_end() {
     std::fs::create_dir_all(tmp.path().join("cloud")).unwrap();
     let store = LocalFolder::new(tmp.path().join("cloud"));
     pc_game_part(tmp.path(), &store);
+    unreadable_versions_part(&store);
     emulator_part(tmp.path(), &store);
     settings_file_part(tmp.path(), &store);
 

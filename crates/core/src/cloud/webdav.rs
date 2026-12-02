@@ -6,13 +6,21 @@
 //! `GET`, `MOVE` and `DELETE`, with Basic authentication. Uploads go to a
 //! temporary name and are moved into place, so a half-uploaded file is never
 //! visible under its real name. Servers that refuse `MOVE` get a direct `PUT`.
+//!
+//! A server that answers busy or failing (429, 5xx) is asked again after a
+//! short wait ([`retry::send`]) for `PROPFIND`, `GET`, `PUT` (a whole file:
+//! a second one stores the same) and `DELETE` (a missing file is no error).
+//! Never for `MKCOL` or `MOVE`: when the answer to one that went through is
+//! lost, the second one fails, or moves away what is there by then.
 
-use super::store::{temp_name, Entry, Store};
+use super::retry;
+use super::store::{check_path, is_safe_name, temp_name, Entry, Store};
 use super::Unavailable;
 use anyhow::{anyhow, bail, Context, Result};
 use base64::Engine;
+use chrono::{DateTime, Utc};
 use std::collections::HashSet;
-use std::io::Read;
+use std::io::{Read, Seek};
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -50,6 +58,8 @@ pub struct WebDav {
     known_dirs: Mutex<HashSet<String>>,
     /// Upload to a temporary name and rename it (see [`WebDav::direct_uploads`]).
     atomic: bool,
+    /// Ask a busy server again (see [`WebDav::without_retries`]).
+    retries: bool,
 }
 
 /// One `<response>` of a multistatus document.
@@ -60,6 +70,7 @@ pub struct DavItem {
     pub is_dir: bool,
     pub size: u64,
     pub etag: String,
+    /// `getlastmodified` as the server wrote it ([`http_time`] reads it).
     pub modified: String,
     pub quota_used: Option<u64>,
     pub quota_available: Option<u64>,
@@ -70,12 +81,26 @@ enum Body<'a> {
     File(&'a Path),
 }
 
+/// What one `PUT` sends: the bytes, or the opened file and its length.
+enum Payload<'a> {
+    Bytes(&'a [u8]),
+    File(std::fs::File, u64),
+}
+
 fn decode(s: &str) -> String {
     percent_encoding::percent_decode_str(s).decode_utf8_lossy().into_owned()
 }
 
 fn segments(path: &str) -> impl Iterator<Item = &str> {
     path.split('/').filter(|s| !s.is_empty())
+}
+
+/// A `getlastmodified` value: an HTTP date (`Fri, 27 Nov 2026 10:00:00
+/// GMT`), or the ISO 8601 a few servers write instead. `None` when it is
+/// missing or neither.
+pub fn http_time(s: &str) -> Option<DateTime<Utc>> {
+    let s = s.trim();
+    DateTime::parse_from_rfc2822(s).or_else(|_| DateTime::parse_from_rfc3339(s)).ok().map(|t| t.with_timezone(&Utc))
 }
 
 /// Parse a `207 Multi-Status` body.
@@ -102,11 +127,7 @@ pub fn parse_multistatus(xml: &str) -> Result<Vec<DavItem>> {
             quota_available: None,
         };
         for ps in resp.children().filter(|n| dav(n, "propstat")) {
-            let ok = ps
-                .children()
-                .find(|n| dav(n, "status"))
-                .and_then(|n| n.text())
-                .is_none_or(|s| s.contains(" 200"));
+            let ok = ps.children().find(|n| dav(n, "status")).and_then(|n| n.text()).is_none_or(|s| s.contains(" 200"));
             if !ok {
                 continue;
             }
@@ -137,11 +158,21 @@ fn fail(e: ureq::Error) -> anyhow::Error {
             let body: String = resp.into_string().unwrap_or_default().chars().take(300).collect();
             match code {
                 401 => anyhow!(crate::tr!("WebDAV 用户名或密码不对（401）", "Wrong WebDAV username or password (401)")),
-                403 => anyhow!(crate::tr!("WebDAV 服务器拒绝了操作（403），请检查账号是否有这个文件夹的读写权限", "The WebDAV server refused (403). Check that the account can read and write this folder")),
-                404 => anyhow!(crate::tr!("WebDAV 地址不存在（404），请检查地址和文件夹", "The WebDAV address doesn't exist (404). Check the address and folder")),
-                405 => anyhow!(crate::tr!("WebDAV 服务器不支持这个操作（405），请确认地址指向的是 WebDAV 服务", "The WebDAV server doesn't support this (405). Make sure the address points to a WebDAV service")),
+                403 => anyhow!(crate::tr!(
+                    "WebDAV 服务器拒绝了操作（403），请检查账号是否有这个文件夹的读写权限",
+                    "The WebDAV server refused (403). Check that the account can read and write this folder"
+                )),
+                404 => {
+                    anyhow!(crate::tr!("WebDAV 地址不存在（404），请检查地址和文件夹", "The WebDAV address doesn't exist (404). Check the address and folder"))
+                }
+                405 => anyhow!(crate::tr!(
+                    "WebDAV 服务器不支持这个操作（405），请确认地址指向的是 WebDAV 服务",
+                    "The WebDAV server doesn't support this (405). Make sure the address points to a WebDAV service"
+                )),
                 507 => anyhow!(crate::tr!("WebDAV 空间不足（507）", "Not enough space on the WebDAV server (507)")),
-                429 | 503 => anyhow!(Unavailable(crate::tr!("WebDAV 服务器繁忙或请求太频繁（{code}）", "The WebDAV server is busy or got too many requests ({code})"))),
+                429 | 503 => {
+                    anyhow!(Unavailable(crate::tr!("WebDAV 服务器繁忙或请求太频繁（{code}）", "The WebDAV server is busy or got too many requests ({code})")))
+                }
                 c if c >= 500 && body.trim().is_empty() => anyhow!(Unavailable(crate::tr!("WebDAV 服务器错误 {c}", "WebDAV server error {c}"))),
                 c if c >= 500 => anyhow!(Unavailable(crate::tr!("WebDAV 服务器错误 {c}：{}", "WebDAV server error {c}: {}", body.trim()))),
                 c => anyhow!(crate::tr!("WebDAV 返回错误 {c}：{body}", "WebDAV returned error {c}: {body}")),
@@ -161,7 +192,12 @@ fn fail(e: ureq::Error) -> anyhow::Error {
 
 impl WebDav {
     pub fn new(url: &str, username: &str, password: &str, folder: &str, timeout: Duration) -> Result<Self> {
-        let mut server = Url::parse(url.trim()).map_err(|_| anyhow!(crate::tr!("WebDAV 地址格式不对，应类似 https://example.com/dav/", "The WebDAV address looks wrong; it should look like https://example.com/dav/")))?;
+        let mut server = Url::parse(url.trim()).map_err(|_| {
+            anyhow!(crate::tr!(
+                "WebDAV 地址格式不对，应类似 https://example.com/dav/",
+                "The WebDAV address looks wrong; it should look like https://example.com/dav/"
+            ))
+        })?;
         if !matches!(server.scheme(), "http" | "https") {
             bail!(crate::tr!("WebDAV 地址需要以 http:// 或 https:// 开头", "The WebDAV address needs to start with http:// or https://"));
         }
@@ -174,10 +210,7 @@ impl WebDav {
             let p = format!("{}/", server.path());
             server.set_path(&p);
         }
-        let auth = format!(
-            "Basic {}",
-            base64::engine::general_purpose::STANDARD.encode(format!("{username}:{password}"))
-        );
+        let auth = format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(format!("{username}:{password}")));
         Ok(WebDav {
             server,
             folder: segments(folder).map(str::to_string).collect(),
@@ -188,14 +221,28 @@ impl WebDav {
                 .timeout_read(timeout.max(Duration::from_secs(20)))
                 .timeout_write(timeout.max(Duration::from_secs(20)))
                 .build(),
-            bulk: ureq::AgentBuilder::new()
-                .timeout_connect(timeout)
-                .timeout_read(Duration::from_secs(300))
-                .timeout_write(Duration::from_secs(300))
-                .build(),
+            bulk: ureq::AgentBuilder::new().timeout_connect(timeout).timeout_read(Duration::from_secs(300)).timeout_write(Duration::from_secs(300)).build(),
             known_dirs: Mutex::new(HashSet::new()),
             atomic: true,
+            retries: true,
         })
+    }
+
+    /// Nutstore (Jianguoyun): its WebDAV takes app passwords only.
+    fn is_nutstore(&self) -> bool {
+        self.server.host_str().is_some_and(|h| h.contains("jianguoyun") || h.contains("nutstore"))
+    }
+
+    /// [`fail`], with Nutstore's own reason for a 401: people try their
+    /// login password there.
+    fn error(&self, e: ureq::Error) -> anyhow::Error {
+        if self.is_nutstore() && matches!(e, ureq::Error::Status(401, _)) {
+            return anyhow!(crate::tr!(
+                "坚果云拒绝了这个账号或密码（401）：要用「安全选项 → 第三方应用管理」里生成的应用密码，不是登录密码",
+                "Nutstore refused this account or password (401): it takes an app password from Security Options → Third-party App Management, not your login password"
+            ));
+        }
+        fail(e)
     }
 
     /// Upload straight to the final name instead of a temporary file that
@@ -207,7 +254,19 @@ impl WebDav {
         self
     }
 
+    /// Send every request once, also when the server answers busy. For a
+    /// store that decides itself when to try again: Quark through OpenList,
+    /// which answers 5xx when Quark can't be reached.
+    pub fn without_retries(mut self) -> Self {
+        self.retries = false;
+        self
+    }
+
     /// URL of a path below the data folder (`dir` adds a trailing slash).
+    /// Each segment is escaped (`/`, `\`, `%` too) and `.` or `..` is
+    /// dropped, so no URL leads out of the folder; the [`Store`] methods
+    /// refuse such paths before they get here ([`check_path`]), rather than
+    /// act on another file than the one asked for.
     fn url(&self, path: &str, dir: bool) -> Url {
         let mut u = self.server.clone();
         {
@@ -227,31 +286,46 @@ impl WebDav {
         agent.request_url(method, url).set("Authorization", &self.auth)
     }
 
-    fn propfind(&self, url: &Url, depth: &str, body: &str) -> Result<Option<Vec<DavItem>>> {
+    /// Send a request once. `send` builds and sends it.
+    fn once(&self, method: &str, url: &Url, send: impl FnOnce() -> Result<ureq::Response, ureq::Error>) -> Result<ureq::Response, ureq::Error> {
         let t = Instant::now();
-        let res = self
-            .req(&self.agent, "PROPFIND", url)
-            .set("Depth", depth)
-            .set("Content-Type", "application/xml; charset=utf-8")
-            .send_string(body);
-        trace("PROPFIND", url, t, &res);
+        let res = send();
+        trace(method, url, t, &res);
+        res
+    }
+
+    /// Send a request that does the same when it arrives twice, and again
+    /// while the server answers busy ([`retry::send`]). `send` builds and
+    /// sends the whole request each time.
+    fn idempotent(&self, method: &str, url: &Url, mut send: impl FnMut() -> Result<ureq::Response, ureq::Error>) -> Result<ureq::Response, ureq::Error> {
+        let mut try_once = || self.once(method, url, &mut send);
+        if self.retries {
+            retry::send(&format!("WebDAV {method} {}", url.path()), try_once)
+        } else {
+            try_once()
+        }
+    }
+
+    fn propfind(&self, url: &Url, depth: &str, body: &str) -> Result<Option<Vec<DavItem>>> {
+        let res = self.idempotent("PROPFIND", url, || {
+            self.req(&self.agent, "PROPFIND", url).set("Depth", depth).set("Content-Type", "application/xml; charset=utf-8").send_string(body)
+        });
         match res {
             Ok(r) => Ok(Some(parse_multistatus(&r.into_string()?)?)),
             Err(ureq::Error::Status(404, _)) => Ok(None),
-            Err(e) => Err(fail(e)),
+            Err(e) => Err(self.error(e)),
         }
     }
 
     fn mkcol(&self, url: &Url) -> Result<()> {
-        let t = Instant::now();
-        let res = self.req(&self.agent, "MKCOL", url).call();
-        trace("MKCOL", url, t, &res);
-        match res {
+        // Once: a second MKCOL after a lost answer finds the folder there,
+        // which not every server answers with a status taken as fine here.
+        match self.once("MKCOL", url, || self.req(&self.agent, "MKCOL", url).call()) {
             Ok(_) => Ok(()),
             // 405: already exists. Some servers answer 301 (redirect to the
             // existing folder) or 409 when it exists as well.
             Err(ureq::Error::Status(301 | 405, _)) => Ok(()),
-            Err(e) => Err(fail(e)),
+            Err(e) => Err(self.error(e)),
         }
     }
 
@@ -319,49 +393,51 @@ impl WebDav {
         }
         let mut created = false;
         loop {
-            let t = Instant::now();
-            let res = match body {
-                Body::Bytes(b) => self
-                    .req(&self.bulk, "PUT", &url)
-                    .set("Content-Type", "application/octet-stream")
-                    .send_bytes(b),
+            let payload = match body {
+                Body::Bytes(b) => Payload::Bytes(b),
                 Body::File(p) => {
                     let f = std::fs::File::open(p).with_context(|| crate::tr!("无法读取 {}", "Can't read {}", p.display()))?;
                     let len = f.metadata()?.len();
-                    // An explicit length avoids chunked uploads, which some
-                    // WebDAV servers reject.
-                    self.req(&self.bulk, "PUT", &url)
-                        .set("Content-Type", "application/octet-stream")
-                        .set("Content-Length", &len.to_string())
-                        .send(f)
+                    Payload::File(f, len)
                 }
             };
-            trace("PUT", &url, t, &res);
+            let res = self.idempotent("PUT", &url, || {
+                let req = self.req(&self.bulk, "PUT", &url).set("Content-Type", "application/octet-stream");
+                match &payload {
+                    Payload::Bytes(b) => req.send_bytes(b),
+                    Payload::File(f, len) => {
+                        // Each try sends the file from its start. One that
+                        // can't be wound back would arrive short, and the
+                        // length makes the server turn it down.
+                        let mut f = f;
+                        let _ = f.rewind();
+                        // An explicit length avoids chunked uploads, which
+                        // some WebDAV servers reject.
+                        req.set("Content-Length", &len.to_string()).send(f)
+                    }
+                }
+            });
             match res {
                 Ok(_) => return Ok(()),
                 Err(ureq::Error::Status(404 | 409, _)) if !created => {
                     self.ensure_parents(path)?;
                     created = true;
                 }
-                Err(e) => return Err(fail(e)),
+                Err(e) => return Err(self.error(e)),
             }
         }
     }
 
     /// `Ok(false)` when the server does not support moving files.
     fn rename(&self, from: &str, to: &str) -> Result<bool> {
-        let t = Instant::now();
         let url = self.url(from, false);
-        let res = self
-            .req(&self.agent, "MOVE", &url)
-            .set("Destination", self.url(to, false).as_str())
-            .set("Overwrite", "T")
-            .call();
-        trace("MOVE", &url, t, &res);
+        // Once: after a lost answer the file is already moved, and a second
+        // MOVE fails or moves away what is in its place by then.
+        let res = self.once("MOVE", &url, || self.req(&self.agent, "MOVE", &url).set("Destination", self.url(to, false).as_str()).set("Overwrite", "T").call());
         match res {
             Ok(_) => Ok(true),
             Err(ureq::Error::Status(403 | 405 | 501 | 502, _)) => Ok(false),
-            Err(e) => Err(fail(e)),
+            Err(e) => Err(self.error(e)),
         }
     }
 
@@ -385,14 +461,11 @@ impl WebDav {
     }
 
     fn get(&self, agent: &ureq::Agent, path: &str) -> Result<Option<ureq::Response>> {
-        let t = Instant::now();
         let url = self.url(path, false);
-        let res = self.req(agent, "GET", &url).call();
-        trace("GET", &url, t, &res);
-        match res {
+        match self.idempotent("GET", &url, || self.req(agent, "GET", &url).call()) {
             Ok(r) => Ok(Some(r)),
             Err(ureq::Error::Status(404, _)) => Ok(None),
-            Err(e) => Err(fail(e)),
+            Err(e) => Err(self.error(e)),
         }
     }
 }
@@ -421,6 +494,7 @@ impl Store for WebDav {
     }
 
     fn list(&self, dir: &str) -> Result<Vec<Entry>> {
+        check_path(dir)?;
         let url = self.url(dir, true);
         let Some(items) = self.propfind(&url, "1", PROPFIND_LIST)? else {
             return Ok(Vec::new());
@@ -432,8 +506,11 @@ impl Store for WebDav {
             .filter(|i| i.path.trim_end_matches('/') != me)
             .filter_map(|i| {
                 let name = i.path.trim_end_matches('/').rsplit('/').next()?.to_string();
-                (!name.is_empty()).then(|| Entry {
+                // The server says what the names are: one no path may have
+                // (`..`, a `\`) is no file of ours.
+                is_safe_name(&name).then(|| Entry {
                     tag: if i.etag.is_empty() { format!("{}|{}", i.modified, i.size) } else { i.etag.clone() },
+                    modified: http_time(&i.modified),
                     name,
                     is_dir: i.is_dir,
                     size: i.size,
@@ -443,18 +520,16 @@ impl Store for WebDav {
     }
 
     fn read(&self, path: &str) -> Result<Option<Vec<u8>>> {
+        check_path(path)?;
         let Some(r) = self.get(&self.agent, path)? else { return Ok(None) };
         let mut buf = Vec::new();
-        r.into_reader()
-            .read_to_end(&mut buf)
-            .map_err(|e| anyhow!(Unavailable(e.to_string())))?;
+        r.into_reader().read_to_end(&mut buf).map_err(|e| anyhow!(Unavailable(e.to_string())))?;
         Ok(Some(buf))
     }
 
     fn download(&self, path: &str, dest: &Path) -> Result<()> {
-        let r = self
-            .get(&self.bulk, path)?
-            .ok_or_else(|| anyhow!(crate::tr!("云端找不到文件 {path}", "File not found in the cloud: {path}")))?;
+        check_path(path)?;
+        let r = self.get(&self.bulk, path)?.ok_or_else(|| anyhow!(crate::tr!("云端找不到文件 {path}", "File not found in the cloud: {path}")))?;
         let tmp = dest.with_extension("download");
         let mut out = std::fs::File::create(&tmp).with_context(|| crate::tr!("无法写入 {}", "Can't write {}", tmp.display()))?;
         std::io::copy(&mut r.into_reader(), &mut out).map_err(|e| anyhow!(Unavailable(e.to_string())))?;
@@ -464,21 +539,21 @@ impl Store for WebDav {
     }
 
     fn write(&self, path: &str, data: &[u8]) -> Result<()> {
+        check_path(path)?;
         self.put_atomic(path, Body::Bytes(data))
     }
 
     fn upload(&self, path: &str, src: &Path) -> Result<()> {
+        check_path(path)?;
         self.put_atomic(path, Body::File(src))
     }
 
     fn remove(&self, path: &str) -> Result<()> {
-        let t = Instant::now();
+        check_path(path)?;
         let url = self.url(path, false);
-        let res = self.req(&self.agent, "DELETE", &url).call();
-        trace("DELETE", &url, t, &res);
-        match res {
+        match self.idempotent("DELETE", &url, || self.req(&self.agent, "DELETE", &url).call()) {
             Ok(_) | Err(ureq::Error::Status(404, _)) => Ok(()),
-            Err(e) => Err(fail(e)),
+            Err(e) => Err(self.error(e)),
         }
     }
 
@@ -519,13 +594,39 @@ mod tests {
     }
 
     #[test]
+    fn reads_the_time_a_listing_gives() {
+        let at = DateTime::parse_from_rfc3339("2026-11-27T10:00:05Z").unwrap().with_timezone(&Utc);
+        assert_eq!(http_time("Fri, 27 Nov 2026 10:00:05 GMT"), Some(at));
+        assert_eq!(http_time(" Fri, 27 Nov 2026 11:00:05 +0100 "), Some(at));
+        assert_eq!(http_time("2026-11-27T10:00:05Z"), Some(at));
+        assert_eq!(http_time(""), None);
+        assert_eq!(http_time("yesterday"), None);
+
+        let xml = r#"<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"><d:response><d:href>/dav/a.zip</d:href><d:propstat>
+            <d:prop><d:getlastmodified>Fri, 27 Nov 2026 10:00:05 GMT</d:getlastmodified></d:prop><d:status>HTTP/1.1 200 OK</d:status>
+            </d:propstat></d:response></d:multistatus>"#;
+        assert_eq!(http_time(&parse_multistatus(xml).unwrap()[0].modified), Some(at));
+    }
+
+    #[test]
+    fn nutstore_says_why_a_password_is_refused() {
+        let jgy = WebDav::new("https://dav.jianguoyun.com/dav/", "me@example.com", "x", "Ludonimbus", Duration::from_secs(5)).unwrap();
+        let other = WebDav::new("https://nas.local:5006/", "me", "x", "Ludonimbus", Duration::from_secs(5)).unwrap();
+        let refused = || ureq::Error::Status(401, ureq::Response::new(401, "Unauthorized", "").unwrap());
+        assert!(jgy.is_nutstore() && !other.is_nutstore());
+        assert!(format!("{:#}", jgy.error(refused())).contains("401"));
+        assert_ne!(format!("{:#}", jgy.error(refused())), format!("{:#}", other.error(refused())), "Nutstore names the app password");
+    }
+
+    #[test]
     fn builds_urls_below_the_folder() {
         let d = WebDav::new("https://dav.example.com/dav", "u", "p", "Ludo nimbus/sub", Duration::from_secs(5)).unwrap();
         assert_eq!(d.url("", true).as_str(), "https://dav.example.com/dav/Ludo%20nimbus/sub/");
-        assert_eq!(
-            d.url("games/x/snapshots/1.zip", false).as_str(),
-            "https://dav.example.com/dav/Ludo%20nimbus/sub/games/x/snapshots/1.zip"
-        );
+        assert_eq!(d.url("games/x/snapshots/1.zip", false).as_str(), "https://dav.example.com/dav/Ludo%20nimbus/sub/games/x/snapshots/1.zip");
         assert_eq!(d.label(), "https://dav.example.com/dav/Ludo nimbus/sub");
+        // No segment leads out of the folder, however it is written.
+        for (path, url) in [("games/../../x", "games/x"), (r"games\..\x", "games%5C..%5Cx"), ("games/%2e%2e/x", "games/%252e%252e/x")] {
+            assert_eq!(d.url(path, false).as_str(), format!("https://dav.example.com/dav/Ludo%20nimbus/sub/{url}"), "{path}");
+        }
     }
 }

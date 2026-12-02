@@ -5,16 +5,19 @@
 //! ```text
 //! %APPDATA%\Ludonimbus\achievements\settings.json    RA user, per-game sources, popup settings
 //! %APPDATA%\Ludonimbus\achievements\<key>.json       cached definitions + merged unlocks
-//! cloud: games/<key>/achievements/<device-id>.json   this device's unlocks (append-only)
-//!        games/<key>/achievements/schema.json        definitions (icons stay local)
+//! cloud: games/<folder>/achievements/<device-id>.json   this device's unlocks (append-only)
+//!        games/<folder>/achievements/schema.json        definitions (icons stay local)
 //! ```
+//!
+//! `<folder>`: every folder of the game's record is read, one is written
+//! to ([`crate::cloud::gamedata`]).
 //!
 //! - [`retro`]  RetroAchievements Web API (read-only, user's own key)
 //! - [`trophy`] PS trophy files: shadPS4, Lantern Engine, RPCS3
 //! - [`detect`] finds a trophy source for a game from its adapter
 //! - [`cloud`]  per-device unlock files in the cloud
 //!
-//! Plan and research: `docs/plan-achievements.md`.
+//! Plan and research: `docs/archive/plan-achievements.md`.
 
 pub mod cloud;
 pub mod detect;
@@ -32,9 +35,11 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+use ts_rs::TS;
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash, TS)]
 #[serde(rename_all = "lowercase")]
+#[ts(rename = "AchievementSource")]
 pub enum SourceKind {
     Retroachievements,
     Shadps4,
@@ -44,6 +49,9 @@ pub enum SourceKind {
     Ps4port,
     /// Save rules (TrophyNX format).
     Rules,
+    /// The Xbox network ([`crate::xboxlive`]): the signed-in account's
+    /// achievements of an Xbox title (`source_id`: its title id).
+    Xbox,
 }
 
 impl SourceKind {
@@ -55,6 +63,7 @@ impl SourceKind {
             SourceKind::Rpcs3 => "RPCS3",
             SourceKind::Ps4port => "PS4 port",
             SourceKind::Rules => "TrophyNX",
+            SourceKind::Xbox => "Xbox",
         }
     }
 }
@@ -69,7 +78,7 @@ pub fn binding_label(b: &Binding) -> &'static str {
     }
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, TS)]
 #[serde(rename_all = "lowercase")]
 pub enum Grade {
     Platinum,
@@ -92,7 +101,7 @@ impl Grade {
 }
 
 /// Where a game's achievements come from.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Binding {
     pub source: SourceKind,
@@ -119,6 +128,11 @@ pub struct Settings {
     /// Default for [`Binding::popup`].
     pub steam_popup: bool,
     /// Ludonimbus's own topmost window when Steam could not show the popup.
+    /// Off unless the user turns it on: in a full-screen game Steam often
+    /// shows its popup later than the plugin can confirm, and both appeared.
+    /// Stored under a new name so settings files from 0.6 (which wrote the
+    /// old default `fallbackPopup: true`) start with it off too.
+    #[serde(rename = "ownPopup")]
     pub fallback_popup: bool,
     /// Games the user unlinked: never linked automatically again.
     pub unlinked: BTreeSet<String>,
@@ -135,7 +149,7 @@ impl Default for Settings {
             ra_ulid: None,
             games: BTreeMap::new(),
             steam_popup: true,
-            fallback_popup: true,
+            fallback_popup: false,
             unlinked: BTreeSet::new(),
             ps4_trophy_key: None,
         }
@@ -246,12 +260,7 @@ impl GameDb {
             _ => {
                 self.unlocks.insert(
                     u.id.clone(),
-                    Record {
-                        unlocked_at: u.unlocked_at,
-                        hardcore: u.hardcore,
-                        device: device.to_string(),
-                        device_name: device_name.to_string(),
-                    },
+                    Record { unlocked_at: u.unlocked_at, hardcore: u.hardcore, device: device.to_string(), device_name: device_name.to_string() },
                 );
                 true
             }
@@ -293,10 +302,7 @@ fn lock() -> Result<FileLock> {
 }
 
 fn read_json<T: for<'de> Deserialize<'de> + Default>(path: &Path) -> T {
-    std::fs::read(path)
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default()
+    std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
 pub fn settings() -> Settings {
@@ -376,7 +382,21 @@ pub fn scan(cfg: &AppConfig, game: &GameEntry, binding: &Binding) -> Result<Scan
         SourceKind::Retroachievements => retro::scan(&settings(), binding),
         SourceKind::Shadps4 | SourceKind::Lantern | SourceKind::Rpcs3 | SourceKind::Ps4port => trophy::scan(cfg, game, binding),
         SourceKind::Rules => rules::scan(cfg, game, binding),
+        SourceKind::Xbox => xbox_scan(binding),
     }
+}
+
+/// The Xbox network's achievements of the title `binding.source_id`, as
+/// the signed-in account has them.
+fn xbox_scan(binding: &Binding) -> Result<Scan> {
+    let list = crate::xboxlive::achievements(&binding.source_id)?;
+    let title = crate::xboxlive::cache().titles.into_iter().find(|t| t.title_id == binding.source_id).map(|t| t.name);
+    let unlocks = list.iter().filter_map(|a| a.unlocked.map(|at| Unlock { id: a.id.clone(), unlocked_at: at, hardcore: false })).collect();
+    let achievements = list
+        .into_iter()
+        .map(|a| Achievement { id: a.id, name: a.name, description: a.description, icon: a.icon, hidden: a.hidden, points: a.gamerscore, grade: None })
+        .collect();
+    Ok(Scan { schema: Some(Schema { source: SourceKind::Xbox, source_id: binding.source_id.clone(), title, achievements }), unlocks, quiet: Vec::new() })
 }
 
 /// Files that change when an achievement unlocks (watched while the game runs).
@@ -454,9 +474,15 @@ pub fn after_exit(ctx: &crate::sync::Ctx, game: &GameEntry) {
 }
 
 /// Merge other devices' records and upload this device's. Errors are logged.
+/// Nothing while syncing is paused ([`crate::pause`]): the next one after it
+/// catches up.
 pub fn sync_cloud(ctx: &crate::sync::Ctx, key: &str) {
+    if crate::pause::is_paused() {
+        return;
+    }
     let Ok(cloud) = ctx.cloud() else { return };
-    if let Err(e) = cloud::sync(cloud.files(), key, &ctx.cfg.device.id, &ctx.cfg.device.name) {
+    let result = crate::cloud::gamedata::Folders::of(cloud, key).and_then(|at| cloud::sync(cloud.files(), &at, &ctx.cfg.device.id, &ctx.cfg.device.name));
+    if let Err(e) = result {
         log(format!("{key}: achievement cloud sync failed: {e:#}"));
     }
 }
@@ -479,8 +505,9 @@ pub fn placeholder(id: &str) -> Achievement {
 // ---------------------------------------------------------------------------
 // View
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(rename = "AchievementItem")]
 pub struct ItemView {
     pub id: String,
     pub name: String,
@@ -497,8 +524,9 @@ pub struct ItemView {
     pub device_name: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(rename = "AchievementsView")]
 pub struct GameView {
     pub key: String,
     pub source: Option<SourceKind>,
@@ -519,13 +547,12 @@ pub struct GameView {
 }
 
 fn item(a: &Achievement, r: Option<&Record>) -> ItemView {
-    let local = a.icon.as_deref().filter(|i| !is_web(i));
     ItemView {
         id: a.id.clone(),
         name: a.name.clone(),
         description: a.description.clone(),
         icon_url: a.icon.clone().filter(|i| is_web(i)),
-        has_icon: local.is_some_and(|p| Path::new(p).is_file()),
+        has_icon: local_icon(a).is_some(),
         hidden: a.hidden,
         points: a.points,
         grade: a.grade,
@@ -587,11 +614,16 @@ pub fn view(key: &str) -> GameView {
 
 /// The local icon file of an achievement, if any.
 pub fn icon_path(key: &str, id: &str) -> Option<PathBuf> {
-    let db = load_db(key);
-    let a = db.find(id)?;
-    let p = a.icon.as_deref().filter(|i| !is_web(i))?;
-    let p = PathBuf::from(p);
-    p.is_file().then_some(p)
+    local_icon(load_db(key).find(id)?)
+}
+
+/// An achievement's icon on this PC. Only an image: the path was written by
+/// this PC's own scan of the trophy files (the cloud's copy of the
+/// definitions has no local paths), and an image is all it may point at.
+fn local_icon(a: &Achievement) -> Option<PathBuf> {
+    let p = PathBuf::from(a.icon.as_deref().filter(|i| !is_web(i))?);
+    let image = matches!(p.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref(), Some("png" | "jpg" | "jpeg" | "webp" | "ico"));
+    (image && p.is_file()).then_some(p)
 }
 
 /// Largest icon file sent as a `data:` URL.
@@ -627,9 +659,7 @@ pub fn game_icon(cfg: &AppConfig, g: &GameEntry) -> Option<PathBuf> {
         return Some(f);
     }
     let shortcut = steam.as_ref().and_then(|(r, l)| crate::steam::find_shortcut(r, &l.account, l.appid).ok().flatten());
-    shortcut
-        .and_then(|sc| icon_file(Path::new(sc.icon.trim())))
-        .or_else(|| g.exe.as_deref().and_then(icon_file))
+    shortcut.and_then(|sc| icon_file(Path::new(sc.icon.trim()))).or_else(|| g.exe.as_deref().and_then(icon_file))
 }
 
 /// [`game_icon`] of the game `key`.
@@ -640,10 +670,16 @@ pub fn game_icon_path(key: &str) -> Option<PathBuf> {
 
 /// `data:` URL of a local icon (PNG / JPEG / WebP / ICO), for pages that can't read files.
 pub fn icon_data_url(path: &Path) -> Result<String> {
+    image_data_url(path, ICON_MAX)
+}
+
+/// `data:` URL of a local image (PNG / JPEG / WebP / ICO) of at most `max`
+/// bytes, for pages that can't read files.
+pub fn image_data_url(path: &Path, max: u64) -> Result<String> {
     use base64::Engine;
     let bytes = std::fs::read(path)?;
-    if bytes.len() as u64 > ICON_MAX {
-        bail!("icon too large");
+    if bytes.len() as u64 > max {
+        bail!("image too large");
     }
     let mime = if bytes.starts_with(&[0xFF, 0xD8]) {
         "image/jpeg"
@@ -663,6 +699,18 @@ mod tests {
 
     fn t(s: &str) -> DateTime<Utc> {
         s.parse().unwrap()
+    }
+
+    #[test]
+    fn ludonimbus_own_popup_is_off_unless_turned_on() {
+        assert!(!Settings::default().fallback_popup);
+        // A settings file from 0.6 wrote the old default under the old name.
+        let old: Settings = serde_json::from_str(r#"{"steamPopup":true,"fallbackPopup":true}"#).unwrap();
+        assert!(!old.fallback_popup);
+        assert!(old.steam_popup);
+        // Turned on in 1.0: kept.
+        let on: Settings = serde_json::from_str(&serde_json::to_string(&Settings { fallback_popup: true, ..Settings::default() }).unwrap()).unwrap();
+        assert!(on.fallback_popup);
     }
 
     #[test]

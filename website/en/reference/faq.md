@@ -8,11 +8,11 @@ It uploads, but it can't pull before launch. With Ludonimbus in the tray, it not
 
 ### I played on two PCs and now there's a conflict. What do I do?
 
-Before the game starts, Ludonimbus asks whether to use the cloud's saves or this PC's. Both are kept in the version history, so you can restore the other one at any time. See [Conflicts](../sync/conflicts.md).
+Before the game starts, Ludonimbus asks whether to use the cloud's saves or this PC's. Both stay on the game's Saves tab, so you can make the other one current at any time. See [Conflicts](../sync/conflicts.md).
 
 ### Can I use Baidu Netdisk, Aliyun Drive or Quark?
 
-Quark connects in one click with a QR code (experimental); see [Quark](../clouds/quark.md). One-click Baidu Netdisk sign-in is ready and waiting for Baidu's open-platform review; it will come in a new version once approved. Until then, and for Aliyun Drive (which has no official API for individual developers), connect through [OpenList](https://github.com/OpenListTeam/OpenList) / AList: mount your netdisk in OpenList, then connect Ludonimbus to OpenList over WebDAV with the folder inside the mounted netdisk. See [WebDAV → OpenList / AList](../clouds/webdav.md#openlist).
+Quark connects in one click with a QR code (experimental); see [Quark](../clouds/quark.md). Baidu Netdisk and Aliyun Drive have no one-click sign-in; connect them through [OpenList](https://github.com/OpenListTeam/OpenList) / AList: mount your netdisk in OpenList, then connect Ludonimbus to OpenList over WebDAV with the folder inside the mounted netdisk. See [WebDAV → OpenList / AList](../clouds/webdav.md#openlist).
 
 ### Can I switch the interface to English or Chinese?
 
@@ -46,9 +46,9 @@ Only the non-Steam shortcuts you turned auto-sync on for, or that it added to St
 
 Turn off "Steam auto-sync" on each game's page so its Steam shortcut goes back to how it was. Your saves and versions stay in the cloud. See [Download and install → Uninstall](../guide/install.md#uninstall).
 
-### Does it support macOS or Linux?
+### Does it support macOS, Linux or the Steam Deck?
 
-Only Windows for now.
+Windows 10 / 11 is the main platform. Since 1.0 there is a Linux, Steam Deck and DroidDeck version (preview), see [Linux and Steam Deck](../platforms/linux.md); for the Switch console see [Switch console](../platforms/switch.md). macOS isn't supported yet.
 
 ## Troubleshooting
 
@@ -86,4 +86,11 @@ When reporting a problem, the relevant log helps a lot (have a look first and re
 
 ### Still stuck? {#still-stuck}
 
-Open an issue on [GitHub Issues](https://github.com/Shupian0510/Ludonimbus/issues) with your Ludonimbus version (Settings → About), the cloud you use, the game and the steps, plus the relevant logs.
+Report it from Ludonimbus: for a game recognised wrongly, "Recognised wrongly…" in the game card's menu or the game page's More; when a conversion rule is missing or Find the saves finds nothing, the "Report…" link there; anything else, Feedback at the bottom of the sidebar (or in Settings → About), where you first pick what it's about: a missing rule, a misdetected game, saves not found, a conversion that fails, or something else. It's the quickest way to report a game the built-in rules don't cover yet. Ludonimbus writes in the version, system, kind of cloud, the game and the latest log lines (with your user name in paths, e-mail addresses and tokens taken out), and once you've read and changed it:
+
+- "Send to the developer" needs no GitHub account and opens a public issue on GitHub; it can attach the game's saves, for the developer only and deleted after 90 days (see the [privacy policy](../privacy.md#problem-reports)).
+- "Open on GitHub" opens GitHub's new-issue page with the text already on the clipboard: paste it and submit.
+
+![Report a problem](/screenshots/en/report.png)
+
+You can also open an issue on [GitHub Issues](https://github.com/Shupian0510/Ludonimbus/issues) yourself, with your Ludonimbus version (Settings → About), the cloud you use, the game and the steps, plus the relevant logs.

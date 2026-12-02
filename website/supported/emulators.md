@@ -7,13 +7,13 @@ Ludonimbus 内置了 19 个模拟器的存档规则，便携版和安装版都�
 | 方式 | 意思 | 什么时候用 |
 |---|---|---|
 | **按游戏** | 每个游戏单独一份存档和版本历史 | 模拟器支持时推荐。恢复一个游戏的旧版本不会影响其他游戏 |
-| **整个模拟器** | 模拟器里所有游戏的存档一起同步 | 记忆卡是所有游戏共用的（PCSX2）、存档和本机用户档案绑定的（yuzu 系 Switch 模拟器），或者你只想简单地整体备份 |
+| **整个模拟器** | 模拟器里所有游戏的存档一起同步 | 记忆卡是所有游戏共用的（PCSX2），或者你只想简单地整体备份 |
 
 同一个模拟器只能二选一：整个同步，或者逐个游戏同步。
 
 ### 怎么按游戏添加
 
-- **扫描本机**：「添加游戏 → 扫描本机」会把模拟器里有存档的游戏逐个列出来（来源「模拟器里的存档」），不需要先建 Steam 快捷方式。能找到游戏文件时（Ryujinx、Dolphin 的游戏文件夹，Cemu 的游戏列表），加入 Steam 后会直接启动这个游戏。
+- **扫描**：「添加游戏 → 扫描文件夹」会把模拟器里有存档的游戏逐个列出来（来源「模拟器里的存档」），不需要先建 Steam 快捷方式。能找到游戏文件时（Ryujinx、Eden 等 Switch 模拟器和 Dolphin 的游戏文件夹，Cemu 的游戏列表），加入 Steam 后会直接启动这个游戏。
 - **带游戏文件的 Steam 快捷方式**：例如 Steam ROM Manager 生成的快捷方式。Ludonimbus 从光盘镜像、游戏文件夹或 NSP / XCI 读出游戏 ID，只同步这个游戏的存档。
 - 只打开模拟器本身的快捷方式（或者手动添加时选模拟器程序），会把整个模拟器的存档一起同步。
 
@@ -24,12 +24,13 @@ Ludonimbus 内置了 19 个模拟器的存档规则，便携版和安装版都�
 | [Dolphin](#dolphin) | GameCube / Wii | 按游戏 |
 | [Cemu](#cemu) | Wii U | 按游戏 |
 | [Azahar、Citra、Lime3DS](#azahar) | 3DS | 按游戏 |
-| [Ryujinx](#ryujinx) | Switch | 按游戏 |
-| [Eden、Citron、Sudachi、Suyu、yuzu](#yuzu) | Switch | 整个模拟器 |
+| [Ryujinx / Ryubing](#ryujinx) | Switch | 按游戏 |
+| [Eden、Citron、Sudachi、Suyu、yuzu](#yuzu) | Switch | 按游戏 |
 | [RPCS3](#rpcs3) | PS3 | 按游戏 |
 | [shadPS4](#shadps4) | PS4 | 按游戏 |
 | [PPSSPP](#ppsspp) | PSP | 按游戏 |
 | [Vita3K](#vita3k) | PS Vita | 按游戏 |
+| [Project64](#project64) | N64 | 按游戏 |
 | [PCSX2](#pcsx2) | PS2 | 整个模拟器 |
 | [DuckStation](#duckstation) | PS1 | 整个模拟器 |
 | [Xenia](#xenia) | Xbox 360 | 整个模拟器 |
@@ -57,9 +58,10 @@ Ludonimbus 内置了 19 个模拟器的存档规则，便携版和安装版都�
 - **存档在哪**：`user\`（便携版），或 `%APPDATA%\Azahar`（`Citra`、`Lime3DS`），下面的 `sdmc\Nintendo 3DS\…\title\<标题 ID>\data`
 - **注意**：按游戏同步只包含游戏自己的存档；扩展数据（extdata）是几个游戏可能共用的，只在整个模拟器同步时包含。
 
-## Ryujinx {#ryujinx}
+## Ryujinx / Ryubing {#ryujinx}
 
 - **平台**：Switch　**方式**：按游戏
+- **Ryubing**：Ryujinx 的后续版本用同一套规则，1.2 及以后的版本在 Ludonimbus 里显示为 Ryubing；Linux 上也认 Flatpak 版（`io.github.ryubing.Ryujinx`）。
 - **存档在哪**：`portable\`（便携版）或 `%APPDATA%\Ryujinx`，下面的 `bis\user\save\<编号>`
 - **注意**：
   - 存档编号是每台电脑按创建顺序分配的，Ludonimbus 在每台电脑上查当前用户档案（Ryujinx 里最后打开的那个）的这个游戏的存档。
@@ -69,9 +71,16 @@ Ludonimbus 内置了 19 个模拟器的存档规则，便携版和安装版都�
 
 ## Eden、Citron、Sudachi、Suyu、yuzu {#yuzu}
 
-- **平台**：Switch（yuzu 包括 torzu 等分支）　**方式**：整个模拟器
-- **存档在哪**：`user\`（便携版）或 `%APPDATA%\<模拟器名>`，下面的 `nand\user\save` 和用户头像
-- **注意**：这些模拟器的存档文件夹和本机的用户档案绑定，分开同步换电脑后会对不上，所以连同用户档案整个一起同步。
+- **平台**：Switch（yuzu 包括 torzu 等分支）　**方式**：按游戏
+- **存档在哪**：`user\`（便携版）或 `%APPDATA%\<模拟器名>`，下面的 `nand\user\save\0000000000000000\<用户 ID>\<标题 ID>`
+- **注意**：
+  - 每台电脑按模拟器设置里当前选中的用户档案找这个游戏的存档；所有用户共用的设备存档也一起同步。
+  - 在模拟器设置里把 NAND 文件夹移到别处，或者用 Eden 的「存档数据目录」把存档放到另一个文件夹，按游戏同步会到那里找。整个模拟器同步只认默认的 `nand` 文件夹。
+  - 模拟器自己记的游戏时间（`play_time` 文件夹）算进[游戏时间](../features/playtime.md)。
+  - 和 Ryujinx 用同一套存档：同一个游戏在 Ryujinx 和这几个模拟器之间、换电脑以后都能接着玩，见[同一个游戏的几个版本](../sync/game-versions.md)。
+  - 游戏 ID 的读法和 Ryujinx 一样，需要时用模拟器 `keys` 文件夹里的 `prod.keys`。
+  - 模拟器写在每个存档文件夹里的 `.yuzu_save_size` 不同步。
+  - 整个模拟器同步时包括所有用户的存档和用户档案。
 
 ## RPCS3 {#rpcs3}
 
@@ -88,6 +97,12 @@ Ludonimbus 内置了 19 个模拟器的存档规则，便携版和安装版都�
 
 - **平台**：PSP　**方式**：按游戏
 - **存档在哪**：`memstick\PSP\SAVEDATA\<游戏 ID>…`（便携版），或 `文档\PPSSPP\PSP\SAVEDATA`
+
+## Project64 {#project64}
+
+- **平台**：N64　**方式**：按游戏（按 ROM 里的游戏名认出是哪个游戏）
+- **存档在哪**：程序文件夹的 `Save\<游戏名>.eep / .sra / .fla / .mpk`
+- **和重编译版互转**：有规则的游戏（比如《魔吉拉的假面》和 Zelda 64: Recompiled）可以在「存档转换」或「跨平台」里把存档转过去，Ludonimbus 会处理两边不同的字节顺序。
 
 ## Vita3K {#vita3k}
 

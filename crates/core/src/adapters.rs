@@ -23,8 +23,11 @@ pub enum Kind {
     Emulator,
 }
 
+/// One rule in `adapters/*.yaml`. Unknown fields are refused, here and in
+/// the parts below, so a misspelt one fails the tests instead of being
+/// ignored. The files are built into the program: no other version reads them.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Adapter {
     pub key: String,
     pub name: String,
@@ -40,6 +43,10 @@ pub struct Adapter {
     pub recomplauncher: Vec<String>,
     #[serde(default)]
     pub roots: BTreeMap<String, String>,
+    /// Linux: roots that differ there (XDG folders, Flatpak), replacing the
+    /// ones in `roots` (docs/archive/plan-platforms.md §1.4).
+    #[serde(default, skip_serializing)]
+    pub roots_linux: BTreeMap<String, String>,
     #[serde(default)]
     pub saves: Vec<String>,
     #[serde(default)]
@@ -106,7 +113,7 @@ pub struct Adapter {
 
 /// Places read from a settings file.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PathsFrom {
     /// The settings file, `{root}/…`.
     pub file: String,
@@ -123,7 +130,7 @@ pub struct PathsFrom {
 
 /// A launcher that builds the game on this PC.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Build {
     /// The program to open to build it, `{root}/…`.
     #[serde(default)]
@@ -135,7 +142,7 @@ pub struct Build {
 
 /// Add-on folders, each with a description file listing the games it is for.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Packs {
     /// `{root}/…` holding the add-ons.
     pub dir: String,
@@ -174,10 +181,17 @@ impl Adapter {
     pub fn is_emulator(&self) -> bool {
         self.kind == Kind::Emulator
     }
+
+    /// Whether one game's saves mean the same thing in both rules, so a
+    /// game can move between them: the Switch emulators (their per-game
+    /// saves are `{nxsave-…}` / `{nxdevice-…}`, found by each on its own PC).
+    pub fn shares_game_saves(&self, other: &Adapter) -> bool {
+        self.key == other.key || (self.game_id.as_deref() == Some("switch") && other.game_id.as_deref() == Some("switch"))
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Matcher {
     /// Exe file names, or paths relative to the folder `{install}` stands for
     /// (`game/xc2.exe`). `*` matches any characters within one name.
@@ -189,6 +203,38 @@ pub struct Matcher {
     /// Only when the launch options contain this (case-insensitive).
     #[serde(default)]
     pub args: Option<String>,
+    /// Linux: program names (`dolphin-emu`, `ryujinx*.appimage`) and Flatpak
+    /// app ids (`org.DolphinEmu.dolphin-emu`). `*` as in `exe`.
+    #[serde(default, deserialize_with = "one_or_many")]
+    pub linux: Vec<String>,
+}
+
+/// Names a Linux program goes by for `linux` patterns: its file name, an
+/// AppImage's name without version (`Ryujinx-1.2.3-x64.AppImage` →
+/// `ryujinx`), an EmuDeck launcher's (`launchers/ryujinx.sh` → `ryujinx`),
+/// and the app id of `flatpak run <id>`.
+fn linux_names(exe: &Path, args: &str) -> Vec<String> {
+    let file = exe.file_name().map(|f| f.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let mut out = vec![file.clone()];
+    if let Some(stem) = file.strip_suffix(".appimage") {
+        out.push(stem.split(['-', '_', '.']).next().unwrap_or(stem).to_string());
+    }
+    // EmuDeck's launchers (`~/Emulation/tools/launchers/ryujinx.sh`), which
+    // Steam ROM Manager's shortcuts start: by the program they launch.
+    if let Some(stem) = file.strip_suffix(".sh") {
+        if exe.parent().and_then(|p| p.file_name()).is_some_and(|n| n.eq_ignore_ascii_case("launchers")) {
+            out.push(stem.to_string());
+        }
+    }
+    if file == "flatpak" {
+        let a = crate::util::split_args(args);
+        if let Some(i) = a.iter().position(|x| x == "run") {
+            if let Some(id) = a[i + 1..].iter().find(|x| !x.starts_with('-')) {
+                out.push(id.to_lowercase());
+            }
+        }
+    }
+    out
 }
 
 fn one_or_many<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
@@ -205,14 +251,14 @@ fn one_or_many<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error>
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Quiesce {
     #[serde(default)]
     pub absent: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Relocate {
     pub exe: String,
     #[serde(default)]
@@ -232,9 +278,12 @@ pub fn builtin() -> &'static [Adapter] {
     CELL.get_or_init(|| {
         let mut all: Vec<Adapter> = Vec::new();
         for (file, text) in FILES {
-            let list: Vec<Adapter> =
-                serde_yaml::from_str(text).unwrap_or_else(|e| panic!("adapters/{file} must be valid: {e}"));
-            for a in list {
+            let list: Vec<Adapter> = serde_yaml::from_str(text).unwrap_or_else(|e| panic!("adapters/{file} must be valid: {e}"));
+            for mut a in list {
+                if cfg!(unix) {
+                    let linux = std::mem::take(&mut a.roots_linux);
+                    a.roots.extend(linux);
+                }
                 // A generated rule never replaces a hand-written one.
                 if !all.iter().any(|x| x.key == a.key) {
                     all.push(a);
@@ -283,12 +332,7 @@ pub fn detect_with(exe: &Path, args: &str) -> Option<Detected> {
     if let Some(d) = crate::recomplauncher::detect(exe, args) {
         return Some(d);
     }
-    let comps: Vec<String> = exe
-        .to_string_lossy()
-        .split(['\\', '/'])
-        .filter(|c| !c.is_empty())
-        .map(str::to_lowercase)
-        .collect();
+    let comps: Vec<String> = exe.to_string_lossy().split(['\\', '/']).filter(|c| !c.is_empty()).map(str::to_lowercase).collect();
     let args_l = args.to_lowercase();
     let mut best: Option<(usize, &'static Adapter, usize)> = None;
     for a in builtin() {
@@ -312,12 +356,19 @@ pub fn detect_with(exe: &Path, args: &str) -> Option<Detected> {
             }
             // Deeper paths, exact names, and extra conditions are more specific.
             let literal: usize = parts.iter().map(|p| p.chars().filter(|&c| c != '*').count()).sum();
-            let score = parts.len() * 10_000
-                + literal
-                + if m.sibling.is_some() { 5_000 } else { 0 }
-                + if m.args.is_some() { 5_000 } else { 0 };
+            let score = parts.len() * 10_000 + literal + if m.sibling.is_some() { 5_000 } else { 0 } + if m.args.is_some() { 5_000 } else { 0 };
             if best.as_ref().is_none_or(|(s, _, _)| score > *s) {
                 best = Some((score, a, parts.len()));
+            }
+        }
+    }
+    if best.is_none() && cfg!(unix) {
+        let names = linux_names(exe, args);
+        for a in builtin() {
+            let Some(m) = &a.matcher else { continue };
+            if m.linux.iter().any(|p| names.iter().any(|n| wildcard(&p.to_lowercase(), n))) {
+                best = Some((1, a, 1));
+                break;
             }
         }
     }
@@ -388,6 +439,18 @@ mod tests {
     }
 
     #[test]
+    fn linux_program_names() {
+        assert_eq!(linux_names(Path::new("/opt/Ryujinx-1.2.3-x64.AppImage"), ""), vec!["ryujinx-1.2.3-x64.appimage".to_string(), "ryujinx".into()]);
+        assert_eq!(linux_names(Path::new("/home/deck/Emulation/tools/launchers/ryujinx.sh"), ""), vec!["ryujinx.sh".to_string(), "ryujinx".into()]);
+        assert_eq!(linux_names(Path::new("/home/deck/scripts/ryujinx.sh"), ""), vec!["ryujinx.sh".to_string()]);
+        assert_eq!(
+            linux_names(Path::new("/usr/bin/flatpak"), "run --branch=stable org.DolphinEmu.dolphin-emu -e /roms/x.iso")[1],
+            "org.dolphinemu.dolphin-emu"
+        );
+        assert!(builtin().iter().any(|a| a.matcher.as_ref().is_some_and(|m| !m.linux.is_empty())));
+    }
+
+    #[test]
     fn wildcards() {
         assert!(wildcard("duckstation*.exe", "duckstation-qt-x64-releaseltcg.exe"));
         assert!(wildcard("*.exe", "a.exe"));
@@ -413,9 +476,10 @@ mod tests {
                 m.exe.iter().find(|e| e.contains('/') && !e.contains('*')).map(|e| (a, e.clone()))
             })
             .expect("some generated rule has a nested exe");
-        let exe = PathBuf::from(r"E:\Recomps\Release").join(nested.1.replace('/', "\\"));
+        let release = PathBuf::from(if cfg!(windows) { r"E:\Recomps\Release" } else { "/mnt/e/Recomps/Release" });
+        let exe = release.join(crate::util::native_sep(&nested.1));
         let d = detect_with(&exe, "").unwrap();
-        assert_eq!(d.install.as_deref(), Some(Path::new(r"E:\Recomps\Release")), "{}", nested.0.key);
+        assert_eq!(d.install.as_deref(), Some(release.as_path()), "{}", nested.0.key);
     }
 
     #[test]

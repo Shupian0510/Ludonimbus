@@ -9,21 +9,21 @@ use ludonimbus_core::{config, logger, paths, steam};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Emitter, Manager};
+use ts_rs::TS;
 
 type CmdResult<T> = std::result::Result<T, String>;
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> CmdResult<T> {
-    tauri::async_runtime::spawn_blocking(f)
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| format!("{e:#}"))
+    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?.map_err(|e| format!("{e:#}"))
 }
 
 fn log(msg: impl AsRef<str>) {
     logger::log("steam-plugin", msg);
 }
 
-/// The packed plugin shipped with this app (`LUDONIMBUS_PLUGIN` overrides it in development).
+/// The packed plugin shipped with this app (`LUDONIMBUS_PLUGIN` overrides it
+/// in development). None for the empty stand-in of builds without it (ARM
+/// Linux, where Millennium doesn't run, and compile checks).
 pub fn bundled(app: &AppHandle) -> Option<PathBuf> {
     if let Ok(p) = std::env::var("LUDONIMBUS_PLUGIN") {
         if !p.trim().is_empty() {
@@ -31,7 +31,7 @@ pub fn bundled(app: &AppHandle) -> Option<PathBuf> {
         }
     }
     let p = app.path().resource_dir().ok()?.join("millennium").join(millennium::PLUGIN_FILE);
-    p.is_file().then_some(p)
+    std::fs::metadata(&p).is_ok_and(|m| m.is_file() && m.len() > 0).then_some(p)
 }
 
 /// At startup: replace an installed plugin from an older app version. Takes
@@ -50,8 +50,9 @@ pub fn refresh_installed(app: &AppHandle) {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(rename = "SteamPluginStatus")]
 pub struct PluginView {
     steam_root: Option<String>,
     steam_running: bool,
@@ -83,17 +84,20 @@ pub async fn steam_plugin_status(app: AppHandle) -> CmdResult<PluginView> {
     .await
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
-struct Progress {
+#[ts(rename = "SteamPluginProgress")]
+pub(crate) struct Progress {
     /// "download" | "install"
+    #[ts(type = r#""download" | "install""#)]
     stage: &'static str,
     done: u64,
     total: u64,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(rename = "SteamPluginInstall")]
 pub struct InstallResult {
     /// Millennium version installed by this run, if any.
     millennium_installed: Option<String>,
@@ -108,7 +112,7 @@ fn with_steam_closed<T>(root: &Path, f: impl FnOnce() -> Result<T>) -> Result<(T
     }
     let out = f();
     if was_running {
-        if let Err(e) = std::process::Command::new(root.join("steam.exe")).spawn() {
+        if let Err(e) = steam::launch(root) {
             log(format!("could not restart Steam: {e}"));
         }
     }
@@ -118,6 +122,8 @@ fn with_steam_closed<T>(root: &Path, f: impl FnOnce() -> Result<T>) -> Result<(T
 #[tauri::command]
 pub async fn steam_plugin_install(app: AppHandle, close_steam: bool) -> CmdResult<InstallResult> {
     blocking(move || {
+        // Millennium goes into Steam's folder with Steam closed: not from the Flatpak.
+        steam::outside_sandbox()?;
         let cfg = config::load()?;
         let root = steam::root(&cfg).ok_or_else(|| anyhow!(ludonimbus_core::tr!("没有找到 Steam", "Steam not found")))?;
         let src = bundled(&app).ok_or_else(|| anyhow!(ludonimbus_core::tr!("这个版本的 Ludonimbus 没有附带 Steam 插件", "This build of Ludonimbus doesn't include the Steam plugin")))?;

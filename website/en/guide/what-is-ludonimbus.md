@@ -4,7 +4,7 @@ Steam Cloud only works for games bought in the Steam store. The emulators, recom
 
 Ludonimbus gives these games the Steam Cloud experience: **newer saves are pulled before the game starts from Steam, new saves are uploaded after it exits, and every version is kept.** Saves live in **your own** Google Drive, NAS, WebDAV / S3 storage or any folder. There are no third-party servers.
 
-![Library](/screenshots/en/library-grid.png)
+![Game library](/screenshots/en/library-grid.png)
 
 ## Which games it is for
 
@@ -28,7 +28,7 @@ upload the new saves as a new version
 
 Once [Steam auto-sync](../steam/auto-sync.md) is on for a game, its Steam shortcut first starts a small Ludonimbus program, `ludonimbus-run`, which syncs before and after the game. The shortcut's name, icon, artwork and play time stay the same; you keep pressing Play in Steam as usual.
 
-Every upload is a new **version**: an append-only zip snapshot that records the device, the time and the previous version. Any sync can be undone; see [Version history](../sync/versions.md).
+Every upload leaves a **save** in the cloud: once written it is never changed, and it records the device, the time and which save it follows. Any sync can be undone; see [Saves](../sync/versions.md).
 
 When you close the window, Ludonimbus stays in the system tray. If you start a game outside Steam, it notices when the game exits and backs it up. It cannot pull before launch in that case, so start games from Steam to get the newest saves first.
 
@@ -38,6 +38,7 @@ Saves go wherever you chose in Settings → Cloud, inside a `Ludonimbus` folder:
 
 ```text
 Ludonimbus/devices/<device>.json            one small file per PC
+Ludonimbus/presence/<device>.json           which games that PC has (no paths)
 Ludonimbus/games/<game>/game.json           game info
 Ludonimbus/games/<game>/snapshots/*.zip     one zip per version
 ```

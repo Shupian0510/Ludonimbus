@@ -14,3 +14,9 @@ Thumbs.db
 .claude/
 *.tsbuildinfo
 /secrets.local.env
+# The report relay (services/report-relay): its build and its settings on the server.
+/services/report-relay/target/
+/services/report-relay/.env
+
+# Python bytecode (the Decky backend run outside Decky)
+__pycache__/

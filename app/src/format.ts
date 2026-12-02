@@ -1,4 +1,4 @@
-import type { Health, Outcome, Status, Trigger } from "./api";
+import type { Health, Outcome, PlaytimeSummary, Skip, Status, Trigger } from "./api";
 import { msg } from "./i18n";
 
 export function bytes(n: number): string {
@@ -33,6 +33,28 @@ export function duration(secs: number): string {
   return f.hours(h >= 100 ? String(Math.round(h)) : h.toFixed(1));
 }
 
+/**
+ * Where a game's playtime comes from, `[name, seconds]`, adding up to the
+ * total: each platform's own count (Steam, Ryujinx…) and what Ludonimbus
+ * recorded where nothing counts. Empty when it is only what Ludonimbus recorded.
+ */
+export function playtimeSources(p: PlaytimeSummary): Array<[string, number]> {
+  const list = (p.sources ?? []).filter((x) => x.secs > 0);
+  if (list.length === 0 || (list.length === 1 && list[0].source === "ludonimbus")) return [];
+  return list.map((x) => [x.source === "ludonimbus" ? msg().game.playtimeTracked : x.name, x.secs]);
+}
+
+/** Shown when hovering a game's playtime: where it comes from, then each device. */
+export function playtimeTip(p: PlaytimeSummary): string {
+  const g = msg().game;
+  const lines = [g.playtimeTitle];
+  const sources = playtimeSources(p);
+  for (const [name, secs] of sources) lines.push(g.playtimeSource(name, duration(secs)));
+  if (sources.length > 0 && p.devices.length > 0) lines.push("", g.playtimeDevices);
+  for (const d of p.devices) lines.push(g.playtimeDevice(d.deviceName, duration(d.secs), d.thisDevice));
+  return lines.join("\n");
+}
+
 export function dateTime(iso: string | number): string {
   const d = typeof iso === "number" ? new Date(iso * 1000) : new Date(iso);
   const p = (n: number) => String(n).padStart(2, "0");
@@ -48,6 +70,7 @@ const statusTone: Record<Status, "ok" | "info" | "warn" | "bad" | "muted"> = {
   localChanged: "info",
   cloudNewer: "info",
   canRestore: "info",
+  savesMissing: "warn",
   notUploaded: "info",
   conflict: "warn",
   offline: "muted",
@@ -56,8 +79,23 @@ const statusTone: Record<Status, "ok" | "info" | "warn" | "bad" | "muted"> = {
   error: "bad",
 };
 
-export function statusInfo(s: Status): { label: string; tone: "ok" | "info" | "warn" | "bad" | "muted" } {
-  return { label: msg().format.status[s], tone: statusTone[s] };
+/** The icon beside a status's word (the one map of them, kit.tsx's `statusVisual` too): a tick for synced, an arrow for saves on their way up or down. */
+const statusIcons: Record<Status, string> = {
+  synced: "check",
+  localChanged: "upload",
+  notUploaded: "upload",
+  cloudNewer: "download",
+  canRestore: "download",
+  savesMissing: "warn",
+  conflict: "warn",
+  offline: "cloud",
+  noCloud: "cloud",
+  empty: "file",
+  error: "warn",
+};
+
+export function statusInfo(s: Status): { label: string; tone: "ok" | "info" | "warn" | "bad" | "muted"; icon: string } {
+  return { label: msg().format.status[s], tone: statusTone[s], icon: statusIcons[s] };
 }
 
 export function outcomeText(o: Outcome, name?: string): string {
@@ -79,6 +117,27 @@ export function outcomeText(o: Outcome, name?: string): string {
       return f.noCloud;
     case "offline":
       return f.offline(o.message);
+    case "skipped":
+      return f.skipped(name, skipText(o.why));
+    case "changed":
+      return f.changed(name);
+  }
+}
+
+/** Why a sync left a newer version in the cloud (`Outcome` "skipped"). */
+export function skipText(why: Skip): string {
+  const s = msg().format.skip;
+  switch (why.kind) {
+    case "steamCloud":
+      return s.steamCloud;
+    case "xboxContainers":
+      return s.xboxContainers;
+    case "tooNew":
+      return s.tooNew(why.version || "?");
+    case "notByItself":
+      return s.notByItself;
+    case "savesMissing":
+      return s.savesMissing;
   }
 }
 

@@ -46,16 +46,13 @@ pub fn games(a: &Adapter, install: Option<&Path>) -> Vec<SavedGame> {
     let r = roots(a, install);
     let dir = |root: &str| r.get(root).filter(|p| p.is_dir()).cloned();
     // The folder the per-game saves are in.
-    let save_root = a
-        .game_saves
-        .values()
-        .flatten()
-        .next()
-        .and_then(|t| spec::split_pattern(t).ok())
-        .map(|(root, _)| root)
-        .unwrap_or_default();
+    let save_root = a.game_saves.values().flatten().next().and_then(|t| spec::split_pattern(t).ok()).map(|(root, _)| root).unwrap_or_default();
     let mut out = match a.game_id.as_deref() {
-        Some("switch") => dir("emu").map(|emu| ryujinx(&emu)).unwrap_or_default(),
+        Some("switch") => match (dir("emu"), dir("user")) {
+            (Some(emu), _) => ryujinx(&emu),
+            (None, Some(user)) => yuzu(&user),
+            (None, None) => Vec::new(),
+        },
         Some(kind) => match dir(&save_root) {
             None => Vec::new(),
             Some(base) => match kind {
@@ -77,17 +74,13 @@ pub fn games(a: &Adapter, install: Option<&Path>) -> Vec<SavedGame> {
 }
 
 fn subdirs(p: &Path) -> Vec<PathBuf> {
-    let mut v: Vec<PathBuf> = std::fs::read_dir(p)
-        .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect())
-        .unwrap_or_default();
+    let mut v: Vec<PathBuf> = std::fs::read_dir(p).map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect()).unwrap_or_default();
     v.sort();
     v
 }
 
 fn files_in(p: &Path) -> Vec<PathBuf> {
-    let mut v: Vec<PathBuf> = std::fs::read_dir(p)
-        .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.is_file()).collect())
-        .unwrap_or_default();
+    let mut v: Vec<PathBuf> = std::fs::read_dir(p).map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.is_file()).collect()).unwrap_or_default();
     v.sort();
     v
 }
@@ -180,10 +173,7 @@ fn dolphin(emu: &Path) -> Vec<SavedGame> {
     // Discs in Dolphin's game folders: launch options that start each game.
     let discs = game_files(&dolphin_iso_paths(emu), &["iso", "gcm", "rvz", "wia", "wbfs", "ciso"]);
     if !discs.is_empty() && !out.is_empty() {
-        let ids: HashMap<String, PathBuf> = discs
-            .iter()
-            .filter_map(|p| emulators::gc_wii(p).map(|g| (format!("{}:{}", g.variant, g.id), p.clone())))
-            .collect();
+        let ids: HashMap<String, PathBuf> = discs.iter().filter_map(|p| emulators::gc_wii(p).map(|g| (format!("{}:{}", g.variant, g.id), p.clone()))).collect();
         for g in &mut out {
             let hit = match g.game.variant.as_str() {
                 "gc" => ids.get(&format!("gc:{}", g.game.id)),
@@ -220,9 +210,35 @@ fn wii_banner_title(p: &Path) -> Option<String> {
     (!s.is_empty()).then_some(s)
 }
 
-/// `ISOPath0…` in Dolphin's `Config/Dolphin.ini`.
+/// Dolphin's `Dolphin.ini`: in `Config` inside its user folder (Windows,
+/// portable). On Linux the settings live apart from the data folder, in the
+/// XDG config folder (`~/.config/dolphin-emu`), and for the Flatpak in
+/// `config/dolphin-emu` beside its `data/dolphin-emu`.
+fn dolphin_ini(emu: &Path, xdg_config: Option<&Path>) -> Option<PathBuf> {
+    let mut candidates = vec![emu.join("Config").join("Dolphin.ini")];
+    if cfg!(unix) {
+        if let Some(app) = emu.parent().filter(|d| d.file_name().is_some_and(|n| n == "data")).and_then(Path::parent) {
+            candidates.push(app.join("config").join("dolphin-emu").join("Dolphin.ini"));
+        }
+        if let Some(cfg) = xdg_config {
+            candidates.push(cfg.join("dolphin-emu").join("Dolphin.ini"));
+        }
+    }
+    candidates.into_iter().find(|p| p.is_file())
+}
+
+/// The folder with Dolphin's settings (and its `TimePlayed.ini`), when its
+/// `Dolphin.ini` is there ([`dolphin_ini`]).
+pub(crate) fn dolphin_config_dir(emu: &Path) -> Option<PathBuf> {
+    let xdg = spec::builtin_roots(None).get("xdgconfig").cloned();
+    dolphin_ini(emu, xdg.as_deref()).and_then(|p| p.parent().map(Path::to_path_buf))
+}
+
+/// `ISOPath0…` in Dolphin's `Dolphin.ini` ([`dolphin_ini`]).
 fn dolphin_iso_paths(emu: &Path) -> Vec<PathBuf> {
-    let Ok(text) = std::fs::read_to_string(emu.join("Config").join("Dolphin.ini")) else { return Vec::new() };
+    let xdg = spec::builtin_roots(None).get("xdgconfig").cloned();
+    let Some(ini) = dolphin_ini(emu, xdg.as_deref()) else { return Vec::new() };
+    let Ok(text) = std::fs::read_to_string(ini) else { return Vec::new() };
     text.lines()
         .filter_map(|l| {
             let (k, v) = l.split_once('=')?;
@@ -270,7 +286,7 @@ fn cemu(mlc: &Path, roots: &BTreeMap<String, PathBuf>) -> Vec<SavedGame> {
     out
 }
 
-fn xml_text(block: &str, tag: &str) -> Option<String> {
+pub(crate) fn xml_text(block: &str, tag: &str) -> Option<String> {
     let open = block.find(&format!("<{tag}"))?;
     let start = open + block[open..].find('>')? + 1;
     if block[open..start].ends_with("/>") {
@@ -398,32 +414,46 @@ fn retroarch(saves: &Path) -> Vec<SavedGame> {
         }
     }
     stems.sort();
-    stems
-        .into_iter()
-        .map(|s| SavedGame::new(EmuGame::new(s.clone(), "default", &[("stem", emulators::escape_glob(&s))], None).named(Some(s))))
-        .collect()
+    stems.into_iter().map(|s| SavedGame::new(EmuGame::new(s.clone(), "default", &[("stem", emulators::escape_glob(&s))], None).named(Some(s)))).collect()
 }
 
 // ---------------------------------------------------------------------------
-// Ryujinx
+// Switch: Ryujinx and the yuzu family
 
 fn ryujinx(emu: &Path) -> Vec<SavedGame> {
+    let found = switch_saved(switch::saves(emu), |t| switch::game_name(emu, t));
+    switch_launch_args(found, &[emu.join("system").join("prod.keys")], &ryujinx_game_dirs(emu))
+}
+
+/// Eden, Citron, Sudachi, Suyu, yuzu (`user`: the emulator's user folder).
+fn yuzu(user: &Path) -> Vec<SavedGame> {
+    let found = switch_saved(switch::yuzu_saves(user), |_| None);
+    let dirs: Vec<PathBuf> = switch::yuzu_game_dirs(user).into_iter().filter(|d| d.is_dir()).collect();
+    switch_launch_args(found, &[user.join("keys").join("prod.keys")], &dirs)
+}
+
+/// One entry per game with files in its save.
+fn switch_saved(saves: Vec<switch::NxSave>, name: impl Fn(u64) -> Option<String>) -> Vec<SavedGame> {
     let mut out: Vec<SavedGame> = Vec::new();
-    for s in switch::saves(emu) {
+    for s in saves {
         if out.iter().any(|g| g.game.id == format!("{:016X}", s.title)) || !has_files(&s.dir) {
             continue;
         }
-        out.push(SavedGame::new(emulators::switch_emu_game(s.title, None).named(switch::game_name(emu, s.title))));
+        out.push(SavedGame::new(emulators::switch_emu_game(s.title, None).named(name(s.title))));
     }
+    out
+}
+
+/// Game files in the emulator's game folders: launch options that start each game.
+fn switch_launch_args(mut out: Vec<SavedGame>, keys: &[PathBuf], game_dirs: &[PathBuf]) -> Vec<SavedGame> {
     if out.is_empty() {
         return out;
     }
-    // Game files in Ryujinx's game folders: launch options that start each game.
-    let mut keys = vec![emu.join("system").join("prod.keys")];
+    let mut keys = keys.to_vec();
     if let Some(h) = dirs::home_dir() {
         keys.push(h.join(".switch").join("prod.keys"));
     }
-    let files = game_files(&ryujinx_game_dirs(emu), &["nsp", "xci", "nsz", "xcz"]);
+    let files = game_files(game_dirs, &["nsp", "xci", "nsz", "xcz"]);
     for f in files {
         if out.iter().all(|g| !g.args.is_empty()) {
             break;
@@ -431,6 +461,10 @@ fn ryujinx(emu: &Path) -> Vec<SavedGame> {
         let Some(t) = switch::title_id(&f, &keys) else { continue };
         if let Some(g) = out.iter_mut().find(|g| g.args.is_empty() && g.game.id == format!("{t:016X}")) {
             g.args = format!("\"{}\"", f.display());
+            // The yuzu family keeps no names: the game file's name is one.
+            if g.game.name.is_none() {
+                g.game.name = f.file_stem().map(|s| crate::emulibrary::clean_name(&s.to_string_lossy())).filter(|n| !n.is_empty());
+            }
             g.game.source = Some(f);
         }
     }
@@ -439,16 +473,80 @@ fn ryujinx(emu: &Path) -> Vec<SavedGame> {
 
 /// `game_dirs` in Ryujinx's `Config.json`.
 fn ryujinx_game_dirs(emu: &Path) -> Vec<PathBuf> {
-    let Some(v) = std::fs::read_to_string(emu.join("Config.json"))
-        .ok()
-        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-    else {
+    let Some(v) = std::fs::read_to_string(emu.join("Config.json")).ok().and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok()) else {
         return Vec::new();
     };
-    v["game_dirs"]
-        .as_array()
-        .map(|a| a.iter().filter_map(|d| d.as_str()).map(PathBuf::from).filter(|p| p.is_dir()).collect())
-        .unwrap_or_default()
+    v["game_dirs"].as_array().map(|a| a.iter().filter_map(|d| d.as_str()).map(PathBuf::from).filter(|p| p.is_dir()).collect()).unwrap_or_default()
+}
+
+// ---------------------------------------------------------------------------
+// Every game an emulator knows, saves or not ([`crate::emulibrary`])
+
+/// The kinds of game files an emulator with this game id starts (none for
+/// emulators whose games aren't single files: PS3 and PS4 folders, Vita
+/// installs, RetroArch's many consoles).
+pub fn game_exts(game_id: Option<&str>) -> &'static [&'static str] {
+    match game_id {
+        Some("switch") => &["nsp", "xci", "nsz", "xcz"],
+        Some("gc-wii") => &["iso", "gcm", "rvz", "wia", "wbfs", "ciso", "gcz"],
+        Some("wiiu") => &["rpx", "wua", "wud", "wux"],
+        Some("3ds") => &["3ds", "cci", "cxi"],
+        Some("psp") => &["iso", "cso", "pbp", "chd"],
+        _ => &[],
+    }
+}
+
+/// The folders an emulator keeps its games in, from its own settings:
+/// Ryujinx's and the yuzu family's game folders, Azahar's and Citra's,
+/// Dolphin's ISO paths, PPSSPP's current folder and its recent games'.
+pub fn game_dirs(a: &Adapter, roots: &BTreeMap<String, PathBuf>) -> Vec<PathBuf> {
+    let dir = |root: &str| roots.get(root).filter(|p| p.is_dir()).cloned();
+    let mut out = match a.game_id.as_deref() {
+        Some("switch") => match (dir("emu"), dir("user")) {
+            (Some(emu), _) => ryujinx_game_dirs(&emu),
+            (None, Some(user)) => switch::yuzu_game_dirs(&user),
+            (None, None) => Vec::new(),
+        },
+        Some("3ds") => dir("user").map(|u| switch::yuzu_game_dirs(&u)).unwrap_or_default(),
+        Some("gc-wii") => dir("emu").map(|e| dolphin_iso_paths(&e)).unwrap_or_default(),
+        Some("psp") => dir("emu").map(|e| ppsspp_dirs(&e)).unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    out.retain(|d| d.is_dir());
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Game files of an emulator's kinds in `dirs`, four folders deep (at most 5000).
+pub fn find_game_files(a: &Adapter, dirs: &[PathBuf]) -> Vec<PathBuf> {
+    let exts = game_exts(a.game_id.as_deref());
+    if exts.is_empty() {
+        return Vec::new();
+    }
+    game_files(dirs, exts)
+}
+
+/// PPSSPP's folders, from `ppsspp.ini` in the memory stick's `PSP/SYSTEM`:
+/// `CurrentDirectory`, and the folder of each recent game.
+fn ppsspp_dirs(memstick: &Path) -> Vec<PathBuf> {
+    let Ok(text) = std::fs::read_to_string(memstick.join("PSP").join("SYSTEM").join("ppsspp.ini")) else { return Vec::new() };
+    let mut out = Vec::new();
+    let mut section = String::new();
+    for line in text.trim_start_matches('\u{feff}').lines().map(str::trim) {
+        if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            section = name.to_string();
+            continue;
+        }
+        let Some((k, v)) = line.split_once('=') else { continue };
+        let (k, v) = (k.trim(), PathBuf::from(v.trim()));
+        if section == "General" && k == "CurrentDirectory" {
+            out.push(v);
+        } else if section == "Recent" && k.starts_with("FileName") {
+            out.extend(v.parent().map(Path::to_path_buf));
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -461,6 +559,30 @@ mod tests {
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(&p, bytes).unwrap();
         p
+    }
+
+    #[test]
+    fn dolphin_settings_beside_the_data_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        // Windows and portable: Config inside the user folder.
+        let user = tmp.path().join("Dolphin").join("User");
+        write(&user, "Config/Dolphin.ini", b"[General]\nISOPath0 = x\n");
+        assert_eq!(dolphin_ini(&user, None), Some(user.join("Config").join("Dolphin.ini")));
+        // Linux: the XDG config folder; the Flatpak keeps it beside data/.
+        let flatpak = tmp.path().join("org.DolphinEmu.dolphin-emu");
+        let data = flatpak.join("data").join("dolphin-emu");
+        std::fs::create_dir_all(&data).unwrap();
+        let in_flatpak = write(&flatpak, "config/dolphin-emu/Dolphin.ini", b"[General]\n");
+        let xdg = tmp.path().join("xdg");
+        let in_xdg = write(&xdg, "dolphin-emu/Dolphin.ini", b"[General]\n");
+        let native = tmp.path().join("share").join("dolphin-emu");
+        std::fs::create_dir_all(&native).unwrap();
+        if cfg!(unix) {
+            assert_eq!(dolphin_ini(&data, None), Some(in_flatpak));
+            assert_eq!(dolphin_ini(&native, Some(&xdg)), Some(in_xdg));
+        } else {
+            assert_eq!(dolphin_ini(&data, Some(&xdg)), None, "Windows keeps it in Config");
+        }
     }
 
     fn gci(code: &str, maker: &str, name: &str) -> Vec<u8> {
@@ -517,7 +639,11 @@ mod tests {
         let install = tmp.path().join("ZeldaBW").join("Cemu");
         let mlc = tmp.path().join("ZeldaBW").join("MLC");
         write(&mlc, "usr/save/00050000/101c9300/user/80000001/game_data.sav", b"x");
-        write(&mlc, "usr/save/00050000/101c9300/meta/meta.xml", b"<menu><longname_en type=\"string\">The Legend of Zelda\nBreath of the Wild</longname_en></menu>");
+        write(
+            &mlc,
+            "usr/save/00050000/101c9300/meta/meta.xml",
+            b"<menu><longname_en type=\"string\">The Legend of Zelda\nBreath of the Wild</longname_en></menu>",
+        );
         write(&mlc, "usr/save/00050000/10101c00/meta/meta.xml", b"<menu/>");
         let code = tmp.path().join("Games").join("BotW").join("code");
         let rpx = write(&code, "U-King.rpx", b"x");
@@ -575,12 +701,14 @@ mod tests {
         assert_eq!((list[0].game.id.as_str(), list[0].game.name.as_deref()), ("ULUS10041", Some("Lord of Arcana")));
         assert_eq!(list[0].game.saves(a), vec!["{emu}/PSP/SAVEDATA/ULUS10041*/**".to_string()]);
 
-        // RPCS3 is always portable.
-        let rp = tmp.path().join("rpcs3");
-        write(&rp, "dev_hdd0/home/00000001/savedata/BLUS30443-AUTOSAVE/PARAM.SFO", &sfo("Demon's Souls"));
-        let list = games(adapters::find("rpcs3").unwrap(), Some(&rp));
-        assert_eq!(list[0].game.name.as_deref(), Some("Demon's Souls"));
-        assert!(games(adapters::find("rpcs3").unwrap(), None).is_empty(), "no install, no RPCS3 folder");
+        // RPCS3 is always portable on Windows (on Linux it uses ~/.config/rpcs3).
+        if cfg!(windows) {
+            let rp = tmp.path().join("rpcs3");
+            write(&rp, "dev_hdd0/home/00000001/savedata/BLUS30443-AUTOSAVE/PARAM.SFO", &sfo("Demon's Souls"));
+            let list = games(adapters::find("rpcs3").unwrap(), Some(&rp));
+            assert_eq!(list[0].game.name.as_deref(), Some("Demon's Souls"));
+            assert!(games(adapters::find("rpcs3").unwrap(), None).is_empty(), "no install, no RPCS3 folder");
+        }
 
         // shadPS4 and Vita3K.
         let sh = tmp.path().join("shadPS4");
@@ -593,7 +721,11 @@ mod tests {
         let list = games(adapters::find("vita3k").unwrap(), Some(&v));
         assert_eq!(list[0].game.name.as_deref(), Some("Persona 4 Golden"));
 
-        // RetroArch: one game per save file name, in core folders too.
+        // RetroArch: one game per save file name, in core folders too
+        // (portable on Windows; ~/.config/retroarch on Linux).
+        if !cfg!(windows) {
+            return;
+        }
         let ra = tmp.path().join("RetroArch");
         write(&ra, "saves/Super Metroid (Japan, USA) [!].srm", b"x");
         write(&ra, "saves/mGBA/Pokemon Emerald.srm", b"x");

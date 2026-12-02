@@ -16,16 +16,24 @@ Interface language: "Same as Windows", 简体中文 or English; it applies right
 
 ![Settings → Language](/screenshots/en/settings-language.png)
 
-### This PC and sync
+### General & sync
 
 | Setting | Default | What it does |
 |---|---|---|
-| Device name | The computer name | The name shown in the version history, conflict prompts and the Devices page. With several PCs, pick names you'll recognise |
-| Keep recent automatic versions | 20 | Older automatic versions beyond this number are cleaned up |
-| Plus one per day, kept for | 30 days | On top of the above, one version per day is kept for this many days |
-| Network timeout | 8 seconds | If the cloud can't be reached before a game starts, wait this long and then start the game (uploading after exit) |
+| Pause auto-sync | Off | When on, this device neither uploads nor takes saves; they queue on this PC and go up in order once you continue. While paused, a line at the top of the game library has "Resume syncing" |
+| Recently deleted | — | Games deleted from the library (see [Organizing the library](../games/organize.md#delete)) and the deleted saves of every game, which can be put back for 30 days (each game's own saves are on its Saves tab) |
+| Automatic saves | The last 20, plus one a day for 30 days | Automatic saves beyond that (the automatic history on the Saves tab) are cleaned up. Backups stay for good, see [Saves](../sync/versions.md) |
+| Network timeout | 8 seconds | The longest one request to the cloud may take |
+| Wait for the cloud | 10 seconds | The longest a game waits for the cloud before it starts. When time is up the game starts and this round syncs after exit instead; a download of newer saves is waited for (you can choose "Play with this PC's saves") |
+| Wait for the upload | 10 seconds | The longest the upload is waited for after a game exits. After that it carries on in the background and Steam shows the game as stopped |
+| Always wait until it's done | Off | When on, quitting a game waits until the upload is done. For devices you shut down or put to sleep right after playing |
+| New games keep own saves | Off | When on, games added to this device from now on keep their own saves instead of sharing progress with other devices. Games that already sync are not changed; each game can be changed on its page, see [Multiple devices](../sync/devices.md#independent) |
 
-Manual backups and locked versions are kept forever, regardless of the two settings above. Click "Save" when done.
+The waiting times are explained in [How sync works](../sync/how-it-works.md#waiting). The switches apply at once; for the rest, click "Save" when done.
+
+### Devices
+
+The devices connected to the same cloud, this PC first. This PC can be renamed ("Rename"; the name shows in the list of saves and in conflict prompts, so with several devices pick names you'll recognise); a device you no longer use can be removed ("Remove"), which only deletes its entry in the cloud and keeps its saves. See [Multiple devices](../sync/devices.md#devices).
 
 ### Steam
 
@@ -33,8 +41,14 @@ Manual backups and locked versions are kept forever, regardless of the two setti
 |---|---|
 | Steam location | The Steam folder Ludonimbus uses, detected automatically. With several Steam installs, or when none was found: "Quick scan" looks in the registry and the usual folders on each drive (click one if it finds several); "Choose again…" lets you pick the folder Steam is installed in (it has `steam.exe`). After picking one by hand, "Detect automatically" goes back |
 | Steam account | With several Steam accounts, which account's shortcuts Ludonimbus reads and changes |
+| Steam games | How many are backed up and how many are synced. "Choose…" opens the list where each game is set to "Don't back up", "Back up" or "Sync". See [Games Steam installed](../steam/steam-cloud.md) |
 | Screenshot sync | Off (default) / Upload this PC's screenshots / Upload, and download other PCs' screenshots; see [Screenshot sync](../features/screenshots.md) |
+| Steam collection | On ("Ludonimbus"): a collection in Steam holds every library game that is in Steam, renamed here or in Steam; favorites and collections sync with Steam both ways too. Needs the Steam plugin. Turning it off deletes that collection in Steam; the games stay. See [Organizing the library](../games/organize.md#steam) |
 | Launch wrapper | Where `ludonimbus-run.exe` is. If it says `ludonimbus-run.exe` can't be found, Steam auto-sync won't work; reinstall Ludonimbus |
+
+### Other game platforms
+
+One row each for Xbox, Epic Games, GOG, EA, Ubisoft Connect, Rockstar Games, Amazon Games and Battle.net: where its program is, and the folders chosen for it. "Scan for it" looks in the folders it usually uses on each drive; "Choose manually…" / "Add a folder…" picks the folder it installs games to; ✕ stops reading a chosen folder. The games in these folders show up under Add game → Platform games. See [Add games from this PC](../games/scan.md#platforms).
 
 ### Show cloud save status in Steam
 
@@ -77,17 +91,19 @@ Open the "Settings" tab on a game's page.
 | Setting | What it does |
 |---|---|
 | Name | The name shown in Ludonimbus |
-| Source group | The library groups games by this name; leave empty to detect it automatically. See [Game sources and groups](../games/sources.md) |
-| Auto-sync | When off, starting / quitting the game no longer syncs; manual actions (Sync now, backups) still work |
+| Source group | The game library groups games by this name; leave empty to detect it automatically. See [Game sources and groups](../games/sources.md) |
+| Auto-sync | When off, starting / quitting the game no longer syncs; manual actions (Sync, backups) still work. It can also be changed from the "This PC" menu of the version strip on the game page |
 | Upload timing | Tick "Upload when the game process exits, without waiting for the launcher to close" for launchers that stay open; needs "Game process" |
 | Save locations | Folders or files to sync, one per line. Leave empty to use the built-in rule (the grey hint shows what it uses). "Find saves…" lists folders with a similar name to tick and add; "Add folder…" lets you pick one |
 | Exclude | Files not to sync, written the same way. "Exclude folder…" adds a folder you pick |
 | Game process | The game's real process name, for example `game.exe`, used to tell whether it's still running. Leave empty to use the built-in rule. "Choose program…" adds the file name of a program you pick |
 | Launch options | Extra arguments passed to the game |
 
-Click "Save settings" when done. The game id is shown at the bottom; your PCs find the same cloud saves through it, see [Multiple devices](../sync/devices.md).
+Click "Save settings" when done. The game's id on this device is shown at the bottom.
 
-"Remove from Ludonimbus" only removes the game from Ludonimbus on this PC. Its saves and version history stay in the cloud, so adding it again brings them back. A Steam shortcut made by Ludonimbus is deleted too.
+When this version shares progress with other versions (see [Several versions of one game](../sync/game-versions.md)), changing its save locations undoes the folders that were matched: it goes back to its own progress, and is asked about once more if the new location matches.
+
+"Stop managing" at the bottom only makes Ludonimbus stop handling the game: the save files on this PC aren't deleted and the game plays as before, but nothing is uploaded, synced or checked any more. The saves already in the cloud stay; the game turns grey in the game library and can be restored from the cloud at any time. A Steam shortcut made by Ludonimbus is deleted too.
 
 ### Writing save locations
 

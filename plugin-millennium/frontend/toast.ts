@@ -11,7 +11,7 @@
 //     the game being played).
 // These are internal, undocumented APIs. Everything is looked up by name at
 // run time; when something is missing the app is told, and it shows its own
-// popup window instead. See docs/plan-achievements.md, section 4.
+// popup window instead. See docs/archive/plan-achievements.md, section 4.
 
 export interface AchievementEvent {
 	seq: number;
@@ -144,8 +144,10 @@ export class AchievementToasts {
 	private async tick(): Promise<void> {
 		try {
 			const reply = parse(await backend.get_events(String(this.seq)));
-			if (!reply.error) {
+			if (!reply.error && !this.stopped) {
 				for (const ev of reply.events ?? []) await this.show(ev);
+				// Always the app's number, also when it is lower (an app from before
+				// numbers continued across restarts): what follows is then seen.
 				if (typeof reply.seq === 'number') this.seq = reply.seq;
 			}
 		} catch {

@@ -18,10 +18,8 @@ fn start_server() -> u16 {
     std::thread::spawn(move || {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async move {
-            let handler = dav_server::DavHandler::builder()
-                .filesystem(dav_server::memfs::MemFs::new())
-                .locksystem(dav_server::fakels::FakeLs::new())
-                .build_handler();
+            let handler =
+                dav_server::DavHandler::builder().filesystem(dav_server::memfs::MemFs::new()).locksystem(dav_server::fakels::FakeLs::new()).build_handler();
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             tx.send(listener.local_addr().unwrap().port()).unwrap();
             loop {
@@ -32,9 +30,7 @@ fn start_server() -> u16 {
                         let handler = handler.clone();
                         async move { Ok::<_, Infallible>(handler.handle(req).await) }
                     });
-                    let _ = hyper::server::conn::http1::Builder::new()
-                        .serve_connection(hyper_util::rt::TokioIo::new(stream), service)
-                        .await;
+                    let _ = hyper::server::conn::http1::Builder::new().serve_connection(hyper_util::rt::TokioIo::new(stream), service).await;
                 });
             }
         });
@@ -43,11 +39,7 @@ fn start_server() -> u16 {
 }
 
 fn dav_config(port: u16, folder: &str) -> CloudConfig {
-    CloudConfig::WebDav {
-        url: format!("http://127.0.0.1:{port}/"),
-        username: "player".into(),
-        folder: folder.into(),
-    }
+    CloudConfig::WebDav { url: format!("http://127.0.0.1:{port}/"), username: "player".into(), folder: folder.into() }
 }
 
 fn dav_store(port: u16, folder: &str) -> Box<dyn Store> {
@@ -70,6 +62,8 @@ fn meta(game: &str, id: &str, parent: Option<&str>, comment: &str) -> SnapshotMe
         app_version: "test".into(),
         comment: comment.into(),
         locked: false,
+        game_version: None,
+        installed_version: None,
     }
 }
 
@@ -129,6 +123,7 @@ fn layout_and_migration(port: u16, tmp: &Path) {
         .put_game(&CloudGame {
             key: "fe".into(),
             name: "火焰纹章".into(),
+            title: None,
             adapter: Some("fe-fortunes-weave".into()),
             saves: vec![],
             exclude: vec![],
@@ -136,6 +131,9 @@ fn layout_and_migration(port: u16, tmp: &Path) {
             roots: BTreeMap::new(),
             ludusavi_title: None,
             source: None,
+            ids: vec![],
+            game: None,
+            playtime_fix: Default::default(),
         })
         .unwrap();
     local
@@ -145,6 +143,10 @@ fn layout_and_migration(port: u16, tmp: &Path) {
             os: "windows".into(),
             app_version: "test".into(),
             last_seen: chrono::Utc::now(),
+            layout: 0,
+            installs: Vec::new(),
+            kind: None,
+            extra: Default::default(),
         })
         .unwrap();
     let ids = ["01AAA", "01BBB", "01CCC"];
@@ -154,17 +156,17 @@ fn layout_and_migration(port: u16, tmp: &Path) {
         let parent = (i > 0).then(|| ids[i - 1]);
         local.upload(&meta("fe", id, parent, &format!("note {i}")), &zip).unwrap();
     }
-    // A game whose definition never reached the cloud is still copied when
-    // the device knows it.
+    // A game whose definition never reached the cloud is copied all the same.
     let zip = tmp.join("orphan.zip");
     write_file(&zip, b"zip-orphan");
     local.upload(&meta("orphan", "01DDD", None, ""), &zip).unwrap();
 
     let dav = Repo::new(dav_store(port, "migrated"));
     let mut seen = Vec::new();
-    let report = migrate::copy_all(&local, &dav, &["orphan".to_string()], |p| seen.push(p.done)).unwrap();
+    let report = migrate::copy_all(local.store(), dav.store(), ("d-a", "PC-A"), |p| seen.push(p.done)).unwrap();
     assert_eq!((report.games, report.copied, report.skipped), (2, 4, 0));
-    assert_eq!(seen.last(), Some(&4));
+    // Progress counts files: a zip and a manifest for each version.
+    assert_eq!(seen.last(), Some(&8));
 
     let list = dav.list_snapshots("fe").unwrap();
     assert_eq!(list.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ids);
@@ -186,7 +188,7 @@ fn layout_and_migration(port: u16, tmp: &Path) {
     assert_eq!(dav.list_snapshots("fe").unwrap(), list);
 
     // Running the copy again skips everything.
-    let again = migrate::copy_all(&local, &dav, &["orphan".to_string()], |_| {}).unwrap();
+    let again = migrate::copy_all(local.store(), dav.store(), ("d-a", "PC-A"), |_| {}).unwrap();
     assert_eq!((again.copied, again.skipped), (0, 4));
 
     // Edited metadata is picked up even though older copies are cached.
@@ -205,11 +207,7 @@ fn layout_and_migration(port: u16, tmp: &Path) {
 
     // An unreachable server is reported as "offline", not as a hard error.
     let gone = cloud::build_store(
-        &CloudConfig::WebDav {
-            url: "http://127.0.0.1:9/".into(),
-            username: "x".into(),
-            folder: "x".into(),
-        },
+        &CloudConfig::WebDav { url: "http://127.0.0.1:9/".into(), username: "x".into(), folder: "x".into() },
         Some("x"),
         Duration::from_secs(3),
     )

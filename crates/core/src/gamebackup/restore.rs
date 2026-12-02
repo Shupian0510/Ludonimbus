@@ -1,6 +1,7 @@
 //! Restore a game backup version: each component goes to its place
 //! (`{program}` and `{content}` to the folders the user picked, the user
-//! folders to this PC's). Files already there with the right content are
+//! folders to this PC's, there only into the folders the game's rule names).
+//! Files already there with the right content are
 //! kept, so an emulator that is already installed isn't written again.
 //! Chunks are downloaded in parallel, checked against their names and
 //! written at their offsets (one chunk can span many small files). Finished
@@ -8,11 +9,12 @@
 //! version to the same places continues. At the end every written file is
 //! checked against its hash.
 
-use super::components::Bases;
-use super::format::{Component, Kind, Manifest, Summary};
+use super::components::{self, Bases};
+use super::format::{Attachment, Component, Kind, Manifest, Summary};
+use super::scan::path_key;
 use super::{chunk, remote, retry, Cancelled};
 use crate::cloud::store::Store;
-use crate::{paths, util};
+use crate::{adapters, paths, spec, util};
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -21,9 +23,10 @@ use std::path::{Component as PathPart, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
+use ts_rs::TS;
 
 /// Where a restore puts things.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Targets {
     /// The program's folder (or the whole folder). Also where the game's
@@ -33,6 +36,86 @@ pub struct Targets {
     pub restore_program: bool,
     /// The folder for the game's own files; `None` = don't restore them.
     pub content: Option<PathBuf>,
+    /// Files kept outside the chunks that the user picked on this PC, by
+    /// their place in the backup ([`needs`]); each is checked against its hash.
+    #[serde(default)]
+    pub provided: BTreeMap<String, PathBuf>,
+}
+
+/// A file only the user can give a restore: kept outside the chunks, not
+/// in its place already, and not (or no longer) in the cloud as it was.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(rename = "BackupNeeded")]
+pub struct Needed {
+    /// Its place in the backup: the key in [`Targets::provided`].
+    pub logical: String,
+    pub name: String,
+    pub size: u64,
+    /// BLAKE3 of its content ([`hash_file`]).
+    pub hash: String,
+    /// Where it was in the cloud, when the backup pointed there.
+    pub cloud: Option<String>,
+    pub attachment: Option<Attachment>,
+}
+
+/// Whether a component is restored to `t`.
+fn wanted(kind: Kind, t: &Targets) -> bool {
+    match kind {
+        Kind::Program | Kind::Folder => t.restore_program,
+        Kind::Content => t.content.is_some(),
+        Kind::Config | Kind::Firmware => true,
+    }
+}
+
+/// Whether the drive `outside` has a file at `path` of `size` bytes (a game
+/// file a backup points at). Listings are kept in `seen` by folder.
+pub fn cloud_has(outside: &dyn Store, path: &str, size: u64, seen: &mut HashMap<String, Vec<crate::cloud::store::Entry>>) -> bool {
+    let (dir, name) = path.trim_matches('/').rsplit_once('/').unwrap_or(("", path.trim_matches('/')));
+    if !seen.contains_key(dir) {
+        let listing = outside.list(dir).unwrap_or_default();
+        seen.insert(dir.to_string(), listing);
+    }
+    seen[dir].iter().any(|e| !e.is_dir && e.name == name && e.size == size)
+}
+
+/// The files of a restore of `summary` to `targets` that the user has to
+/// pick ([`Needed`]): those kept outside the chunks that are neither in
+/// their place with the right content, nor picked already, nor in the
+/// cloud (`outside`) where the backup pointed.
+pub fn needs(store: &dyn Store, outside: Option<&dyn Store>, key: &str, summary: &Summary, targets: &Targets) -> Result<Vec<Needed>> {
+    let m = remote::read_manifest(store, key, summary)?;
+    let place = Placement::new(&m, targets, &super::settings(key).extra_content);
+    let mut seen = HashMap::new();
+    let mut out = Vec::new();
+    for c in m.components.iter().filter(|c| wanted(c.kind, targets)) {
+        for (_, f, x) in c.externals() {
+            if targets.provided.contains_key(&f.p) {
+                continue;
+            }
+            let dest = place.resolve(&f.p)?;
+            let in_place = std::fs::metadata(&dest).is_ok_and(|md| md.is_file() && md.len() == f.s) && hash_file(&dest).is_ok_and(|h| h == f.h);
+            if in_place || x.cloud.as_deref().zip(outside).is_some_and(|(path, o)| cloud_has(o, path, f.s, &mut seen)) {
+                continue;
+            }
+            let name = f.p.rsplit('/').next().unwrap_or(&f.p).to_string();
+            out.push(Needed { logical: f.p.clone(), name, size: f.s, hash: f.h.clone(), cloud: x.cloud.clone(), attachment: x.attachment.clone() });
+        }
+    }
+    Ok(out)
+}
+
+/// An attachment of a backup, downloaded into `dir` under its own name
+/// (only its last part, nothing that leaves `dir`).
+pub fn fetch_attachment(store: &dyn Store, a: &Attachment, dir: &Path) -> Result<PathBuf> {
+    let obj = store.read(&remote::chunk_path(&a.id))?.ok_or_else(|| anyhow!(crate::tr!("云端没有这个附件了", "The attachment is no longer in the cloud")))?;
+    let raw = chunk::decode(&obj, &a.id, a.size)?;
+    let name: String = a.name.rsplit(['/', '\\']).next().unwrap_or_default().chars().filter(|c| !c.is_control() && !"<>:\"|?*".contains(*c)).collect();
+    let name = name.trim().trim_start_matches('.');
+    let path = safe_join(dir, if name.is_empty() { "attachment" } else { name })?;
+    std::fs::create_dir_all(dir)?;
+    std::fs::write(&path, raw)?;
+    Ok(path)
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -65,6 +148,10 @@ struct Journal {
     targets: Option<Targets>,
     /// (component, chunk) pairs written.
     done: Vec<(usize, usize)>,
+    /// (component, file) pairs that were already right and are left alone
+    /// (`None` in journals of earlier versions).
+    #[serde(default)]
+    kept: Option<Vec<(usize, usize)>>,
 }
 
 fn journal_file(key: &str) -> PathBuf {
@@ -83,11 +170,7 @@ pub fn safe_join(target: &Path, rel: &str) -> Result<PathBuf> {
     let mut out = target.to_path_buf();
     for part in rel.split('/') {
         let p = Path::new(part);
-        let ok = !part.is_empty()
-            && part != "."
-            && part != ".."
-            && !part.contains(['\\', ':'])
-            && p.components().all(|c| matches!(c, PathPart::Normal(_)));
+        let ok = !part.is_empty() && part != "." && part != ".." && !part.contains(['\\', ':']) && p.components().all(|c| matches!(c, PathPart::Normal(_)));
         if !ok {
             bail!(crate::tr!("备份里有不安全的路径：{rel}", "The backup has an unsafe path: {rel}"));
         }
@@ -103,10 +186,14 @@ pub fn resolve_target(chosen: &Path, original: &str) -> PathBuf {
     if empty {
         return chosen.to_path_buf();
     }
-    let name = Path::new(original.trim_end_matches(['\\', '/']))
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .filter(|n| !n.is_empty())
+    // The folder's name, whichever system the backup was made on; never
+    // `..` (the parent of the chosen folder) or a drive.
+    let name = original
+        .trim_end_matches(['\\', '/'])
+        .rsplit(['\\', '/'])
+        .next()
+        .filter(|n| !n.is_empty() && *n != "." && *n != ".." && !n.contains(':'))
+        .map(str::to_string)
         .unwrap_or_else(|| "Game".into());
     // Picking the backed-up folder itself (it still has files): restore into it.
     if chosen.file_name().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(&name)) {
@@ -135,24 +222,88 @@ pub fn free_space(_: &Path) -> Option<u64> {
     None
 }
 
+/// An absolute path made of plain names only (on a drive or a network share
+/// on Windows): no `.`, `..` or stream names (`a:b`).
+fn plain_absolute(p: &Path) -> bool {
+    use std::path::Prefix;
+    p.is_absolute()
+        && p.components().all(|c| match c {
+            PathPart::Prefix(x) => matches!(x.kind(), Prefix::Disk(_) | Prefix::UNC(..)),
+            PathPart::RootDir => true,
+            PathPart::Normal(n) => !n.to_string_lossy().contains(':'),
+            _ => false,
+        })
+}
+
+/// Whether `p` is `dir` or inside it.
+fn inside(p: &Path, dir: &Path) -> bool {
+    let (p, d) = (path_key(p), path_key(dir));
+    let d = d.trim_end_matches(std::path::MAIN_SEPARATOR);
+    p == d || p.starts_with(&format!("{d}{}", std::path::MAIN_SEPARATOR))
+}
+
 /// The bases of a restore: the picked folders, this PC's user folders, and
-/// `{extraN}` folders where they were when their drive exists (else inside
-/// the game files' folder).
+/// `{extraN}` folders. An extra folder goes back where it was when that is a
+/// plain absolute path on a drive this PC has, outside this PC's user
+/// folders (programs that start with Windows or the shell live there, and
+/// a backup never has extra folders there) unless inside a picked folder;
+/// otherwise it goes into a folder of its name inside the game files' folder.
 pub fn bases_for(m: &Manifest, t: &Targets) -> Bases {
     let mut b = Bases::new(Some(&t.program), t.content.as_deref());
     let fallback = t.content.clone().unwrap_or_else(|| t.program.clone());
+    let users = b.user_folders();
+    let picked: Vec<&Path> = std::iter::once(t.program.as_path()).chain(t.content.as_deref()).collect();
     for c in &m.components {
         for (name, orig) in &c.bases {
-            if name.starts_with("extra") && b.get(name).is_none() {
+            // Only `extra0`, `extra1`…: the name is a folder name below.
+            if components::is_extra(name) && b.get(name).is_none() {
                 let p = PathBuf::from(orig);
                 // The drive of the folder (`D:\` of `D:\Games\x`).
                 let drive: PathBuf = p.components().take(2).collect();
-                let drive_ok = p.has_root() && drive.exists();
-                b.set(name, if drive_ok { p } else { fallback.join(name) });
+                let back = plain_absolute(&p) && drive.exists() && (picked.iter().any(|d| inside(&p, d)) || !users.iter().any(|u| inside(&p, u)));
+                b.set(name, if back { p } else { fallback.join(name) });
             }
         }
     }
     b
+}
+
+/// Where each file of a restore goes. In the user folders (AppData,
+/// Documents, home) files go only into the folders the game's rule names
+/// there (`{appdata}/Ryujinx`, a launcher's settings folder) and the files
+/// and folders this PC's backup settings add to the game: programs that
+/// start with Windows or the shell live in the user folders too, so a
+/// damaged, foreign or tampered-with backup must not put files anywhere
+/// else there. Such files go into a folder named after the user folder
+/// inside the game files' folder instead.
+struct Placement {
+    bases: Bases,
+    user_dirs: Vec<PathBuf>,
+    fallback: PathBuf,
+}
+
+impl Placement {
+    fn new(m: &Manifest, t: &Targets, extra_content: &[PathBuf]) -> Placement {
+        let bases = bases_for(m, t);
+        let mut user_dirs = m.adapter.as_deref().and_then(adapters::find).map(|a| components::rule_user_dirs(a, &bases)).unwrap_or_default();
+        user_dirs.extend(extra_content.iter().map(|p| spec::normalize(p)));
+        Placement { bases, user_dirs, fallback: t.content.clone().unwrap_or_else(|| t.program.clone()) }
+    }
+
+    fn resolve(&self, logical: &str) -> Result<PathBuf> {
+        let p = self.bases.resolve(logical)?;
+        match components::split(logical) {
+            Some((name, rest)) if components::is_user_base(name) && !self.user_dirs.iter().any(|d| inside(&p, d)) => {
+                let dir = self.fallback.join(name);
+                if rest.is_empty() {
+                    Ok(dir)
+                } else {
+                    safe_join(&dir, rest)
+                }
+            }
+            _ => Ok(p),
+        }
+    }
 }
 
 /// Where each chunk's bytes go: (file index, offset in file, offset in chunk, length).
@@ -165,7 +316,8 @@ fn spans(c: &Component) -> Vec<Vec<(usize, u64, usize, usize)>> {
         let mut v = Vec::new();
         let mut i = offsets.partition_point(|&o| o <= start).saturating_sub(1);
         while i < c.files.len() && offsets[i] < end {
-            let (fo, fs) = (offsets[i], c.files[i].s);
+            // A file kept outside the chunks takes no bytes of the stream.
+            let (fo, fs) = (offsets[i], c.files[i].stream_size());
             let from = start.max(fo);
             let to = end.min(fo + fs);
             if to > from {
@@ -213,6 +365,7 @@ struct Run<'a> {
     progress: &'a (dyn Fn(&Progress) + Sync),
     started: Instant,
     done: Mutex<HashSet<(usize, usize)>>,
+    kept: Vec<(usize, usize)>,
     last_flush: Mutex<Instant>,
 }
 
@@ -224,7 +377,7 @@ impl Run<'_> {
     fn flush(&self) -> Result<()> {
         let mut done: Vec<(usize, usize)> = self.done.lock().unwrap().iter().copied().collect();
         done.sort_unstable();
-        let j = Journal { version: self.version.clone(), targets: Some(self.targets.clone()), done };
+        let j = Journal { version: self.version.clone(), targets: Some(self.targets.clone()), done, kept: Some(self.kept.clone()) };
         util::atomic_write(&journal_file(self.key), &serde_json::to_vec(&j)?)
     }
 
@@ -235,13 +388,9 @@ impl Run<'_> {
                 continue;
             }
             let p = &part.paths[fi];
-            let mut f = std::fs::OpenOptions::new()
-                .write(true)
-                .open(p)
-                .with_context(|| crate::tr!("无法写入 {}", "Can't write {}", p.display()))?;
+            let mut f = std::fs::OpenOptions::new().write(true).open(p).with_context(|| crate::tr!("无法写入 {}", "Can't write {}", p.display()))?;
             f.seek(SeekFrom::Start(file_off))?;
-            f.write_all(&raw[chunk_off..chunk_off + len])
-                .with_context(|| crate::tr!("无法写入 {}", "Can't write {}", p.display()))?;
+            f.write_all(&raw[chunk_off..chunk_off + len]).with_context(|| crate::tr!("无法写入 {}", "Can't write {}", p.display()))?;
         }
         Ok(())
     }
@@ -356,6 +505,22 @@ pub fn restore(
     cancel: &AtomicBool,
     progress: &(dyn Fn(&Progress) + Sync),
 ) -> Result<(Manifest, Report)> {
+    restore_with(store, None, key, summary, targets, threads, cancel, progress)
+}
+
+/// [`restore`], with the files the backup points at in the user's cloud
+/// downloaded from `outside` ([`crate::cloud::outside_store`]).
+#[allow(clippy::too_many_arguments)]
+pub fn restore_with(
+    store: &dyn Store,
+    outside: Option<&dyn Store>,
+    key: &str,
+    summary: &Summary,
+    targets: &Targets,
+    threads: usize,
+    cancel: &AtomicBool,
+    progress: &(dyn Fn(&Progress) + Sync),
+) -> Result<(Manifest, Report)> {
     let started = Instant::now();
     (progress)(&Progress { phase: "preparing", done: 0, total: 0, elapsed_secs: 0.0 });
     if targets.program.as_os_str().is_empty() || targets.content.as_ref().is_some_and(|c| c.as_os_str().is_empty()) {
@@ -363,31 +528,20 @@ pub fn restore(
     }
     let m = remote::read_manifest(store, key, summary)?;
     let resuming = pending(key).is_some_and(|(v, t)| v == m.id && &t == targets);
-    let bases = bases_for(&m, targets);
+    let place = Placement::new(&m, targets, &super::settings(key).extra_content);
 
     let mut parts = Vec::new();
     for c in &m.components {
-        let wanted = match c.kind {
-            Kind::Program | Kind::Folder => targets.restore_program,
-            Kind::Content => targets.content.is_some(),
-            Kind::Config | Kind::Firmware => true,
-        };
-        if !wanted {
+        if !wanted(c.kind, targets) {
             continue;
         }
-        let paths = c.files.iter().map(|f| bases.resolve(&f.p)).collect::<Result<Vec<_>>>()?;
+        let paths = c.files.iter().map(|f| place.resolve(&f.p)).collect::<Result<Vec<_>>>()?;
         parts.push(Part { c, spans: spans(c), needed: vec![true; paths.len()], paths });
     }
 
-    let done: HashSet<(usize, usize)> = if resuming {
-        std::fs::read(journal_file(key))
-            .ok()
-            .and_then(|b| serde_json::from_slice::<Journal>(&b).ok())
-            .map(|j| j.done.into_iter().filter(|&(pi, ci)| pi < parts.len() && ci < parts[pi].c.chunks.len()).collect())
-            .unwrap_or_default()
-    } else {
-        HashSet::new()
-    };
+    let journal = if resuming { std::fs::read(journal_file(key)).ok().and_then(|b| serde_json::from_slice::<Journal>(&b).ok()) } else { None };
+    let done: HashSet<(usize, usize)> =
+        journal.as_ref().map(|j| j.done.iter().copied().filter(|&(pi, ci)| pi < parts.len() && ci < parts[pi].c.chunks.len()).collect()).unwrap_or_default();
     let resumed_chunks = done.len();
     let mut run = Run {
         store,
@@ -400,51 +554,82 @@ pub fn restore(
         progress,
         started,
         done: Mutex::new(done),
+        kept: Vec::new(),
         last_flush: Mutex::new(Instant::now()),
     };
+    let full_size =
+        |pi: usize, fi: usize, parts: &[Part]| std::fs::metadata(&parts[pi].paths[fi]).is_ok_and(|md| md.is_file() && md.len() == parts[pi].c.files[fi].s);
 
-    // Files already there with the right content stay as they are.
-    let mut kept = 0;
-    if !resuming {
-        let existing: Vec<(usize, usize)> = run
-            .parts
-            .iter()
-            .enumerate()
-            .flat_map(|(pi, p)| {
-                p.paths
-                    .iter()
-                    .enumerate()
-                    .filter(|(fi, path)| std::fs::metadata(path).is_ok_and(|md| md.is_file() && md.len() == p.c.files[*fi].s))
-                    .map(move |(fi, _)| (pi, fi))
-            })
-            .collect();
-        let wrong: HashSet<(usize, usize)> = run.check("checking", &existing)?.into_iter().collect();
-        for (pi, fi) in existing {
-            if !wrong.contains(&(pi, fi)) {
-                run.parts[pi].needed[fi] = false;
-                kept += 1;
+    // Files already there with the right content stay as they are. Resuming,
+    // those the first try found are still there; the files it was writing
+    // have their full size but not their content yet, so they aren't hashed
+    // again (a journal from before the list was kept: they are).
+    let kept_before = journal
+        .and_then(|j| j.kept)
+        .map(|k| k.into_iter().filter(|&(pi, fi)| pi < run.parts.len() && fi < run.parts[pi].paths.len() && full_size(pi, fi, &run.parts)).collect::<Vec<_>>());
+    run.kept = match kept_before {
+        Some(k) => k,
+        None => {
+            let existing: Vec<(usize, usize)> = run
+                .parts
+                .iter()
+                .enumerate()
+                .flat_map(|(pi, p)| (0..p.paths.len()).map(move |fi| (pi, fi)))
+                .filter(|&(pi, fi)| full_size(pi, fi, &run.parts))
+                .collect();
+            let wrong: HashSet<(usize, usize)> = run.check("checking", &existing)?.into_iter().collect();
+            existing.into_iter().filter(|x| !wrong.contains(x)).collect()
+        }
+    };
+    for &(pi, fi) in &run.kept {
+        run.parts[pi].needed[fi] = false;
+    }
+    let kept = run.kept.len();
+
+    // Files kept outside the chunks: each needs somewhere to come from
+    // before anything is written.
+    enum From {
+        Picked(PathBuf),
+        Cloud(String),
+    }
+    let mut seen = HashMap::new();
+    let mut outside_files: Vec<(usize, usize, From)> = Vec::new();
+    let mut missing = Vec::new();
+    for (pi, p) in run.parts.iter().enumerate() {
+        for (fi, f, x) in p.c.externals().filter(|(fi, ..)| p.needed[*fi]) {
+            if let Some(picked) = targets.provided.get(&f.p) {
+                outside_files.push((pi, fi, From::Picked(picked.clone())));
+            } else if let Some(path) = x.cloud.as_deref().filter(|path| outside.is_some_and(|o| cloud_has(o, path, f.s, &mut seen))) {
+                outside_files.push((pi, fi, From::Cloud(path.to_string())));
+            } else {
+                missing.push(f.p.rsplit('/').next().unwrap_or(&f.p).to_string());
             }
         }
-        // Enough space for what will be written, per drive.
-        let mut need: HashMap<String, (PathBuf, u64)> = HashMap::new();
-        for p in &run.parts {
-            for (fi, path) in p.paths.iter().enumerate().filter(|(fi, _)| p.needed[*fi]) {
-                let drive = path.components().next().map(|c| c.as_os_str().to_string_lossy().to_lowercase()).unwrap_or_default();
-                let e = need.entry(drive).or_insert((path.clone(), 0));
-                e.1 += p.c.files[fi].s;
-            }
+    }
+    if !missing.is_empty() {
+        bail!(crate::tr!("恢复需要你提供 {} 个文件：{}", "The restore needs {} files from you: {}", missing.len(), missing.join(", ")));
+    }
+
+    // Enough space for what will be written, per drive. A file that already
+    // has its full size (an interrupted restore made it) takes no more.
+    let mut need: HashMap<String, (PathBuf, u64)> = HashMap::new();
+    for (pi, p) in run.parts.iter().enumerate() {
+        for (fi, path) in p.paths.iter().enumerate().filter(|&(fi, _)| p.needed[fi] && !full_size(pi, fi, &run.parts)) {
+            let drive = path.components().next().map(|c| c.as_os_str().to_string_lossy().to_lowercase()).unwrap_or_default();
+            let e = need.entry(drive).or_insert((path.clone(), 0));
+            e.1 += p.c.files[fi].s;
         }
-        for (path, bytes) in need.values() {
-            if let Some(free) = free_space(path) {
-                if free < bytes + 64 * 1024 * 1024 {
-                    bail!(crate::tr!(
-                        "{} 所在的磁盘空间不够：需要 {} MB，只剩 {} MB",
-                        "Not enough space on the disk of {}: {} MB needed, {} MB free",
-                        path.display(),
-                        bytes / 1_048_576 + 64,
-                        free / 1_048_576
-                    ));
-                }
+    }
+    for (path, bytes) in need.values() {
+        if let Some(free) = free_space(path) {
+            if free < bytes + 64 * 1024 * 1024 {
+                bail!(crate::tr!(
+                    "{} 所在的磁盘空间不够：需要 {} MB，只剩 {} MB",
+                    "Not enough space on the disk of {}: {} MB needed, {} MB free",
+                    path.display(),
+                    bytes / 1_048_576 + 64,
+                    free / 1_048_576
+                ));
             }
         }
     }
@@ -452,11 +637,12 @@ pub fn restore(
     // Folders and files to write.
     for c in m.components.iter().filter(|c| run.parts.iter().any(|p| std::ptr::eq(p.c, *c))) {
         for d in &c.dirs {
-            std::fs::create_dir_all(bases.resolve(d)?)?;
+            std::fs::create_dir_all(place.resolve(d)?)?;
         }
     }
     for p in &run.parts {
-        for (fi, path) in p.paths.iter().enumerate().filter(|(fi, _)| p.needed[*fi]) {
+        // Files kept outside the chunks take their place only once checked (below).
+        for (fi, path) in p.paths.iter().enumerate().filter(|(fi, _)| p.needed[*fi] && p.c.files[*fi].x.is_none()) {
             if let Some(parent) = path.parent() {
                 std::fs::create_dir_all(parent).with_context(|| crate::tr!("无法创建文件夹 {}", "Can't create the folder {}", parent.display()))?;
             }
@@ -475,16 +661,58 @@ pub fn restore(
         run.parts
             .iter()
             .enumerate()
-            .flat_map(|(pi, p)| {
-                (0..p.c.chunks.len()).filter(move |&ci| p.spans[ci].iter().any(|s| p.needed[s.0])).map(move |ci| (pi, ci))
-            })
+            .flat_map(|(pi, p)| (0..p.c.chunks.len()).filter(move |&ci| p.spans[ci].iter().any(|s| p.needed[s.0])).map(move |ci| (pi, ci)))
             .filter(|x| !done.contains(x))
             .collect()
     };
     run.download(&todo)?;
 
-    let written: Vec<(usize, usize)> =
-        run.parts.iter().enumerate().flat_map(|(pi, p)| (0..p.paths.len()).filter(move |&fi| p.needed[fi]).map(move |fi| (pi, fi))).collect();
+    // Then the files kept outside the chunks: copied from where the user
+    // picked them or downloaded from where the backup points in the cloud,
+    // next to their place first, and moved there only with the right content.
+    let outside_total: u64 = outside_files.iter().map(|(pi, fi, _)| run.parts[*pi].c.files[*fi].s).sum();
+    let mut outside_done = 0;
+    for (pi, fi, from) in &outside_files {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(anyhow!(Cancelled));
+        }
+        let (f, dest) = (&run.parts[*pi].c.files[*fi], &run.parts[*pi].paths[*fi]);
+        run.report("copying", outside_done, outside_total);
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent).with_context(|| crate::tr!("无法创建文件夹 {}", "Can't create the folder {}", parent.display()))?;
+        }
+        let part = dest.with_file_name(format!("{}.ludonimbus-part", dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
+        let got = match from {
+            From::Picked(src) => std::fs::copy(src, &part).map(|_| ()).with_context(|| crate::tr!("无法复制 {}", "Can't copy {}", src.display())),
+            From::Cloud(path) => retry(cancel, || outside.expect("checked above").download(path, &part)),
+        };
+        if got.is_err() || !hash_file(&part).is_ok_and(|h| h == f.h) {
+            let _ = std::fs::remove_file(&part);
+            got?;
+            bail!(match from {
+                From::Picked(src) => crate::tr!(
+                    "{} 不是备份里的那个文件（内容不一样），请选对的文件",
+                    "{} isn't the file in the backup (its content differs). Choose the right file",
+                    src.display()
+                ),
+                From::Cloud(path) => crate::tr!(
+                    "云盘里的 {} 和备份时不一样了，请自己选这个文件",
+                    "{} in the cloud has changed since the backup. Choose this file yourself",
+                    path
+                ),
+            });
+        }
+        std::fs::rename(&part, dest).with_context(|| crate::tr!("无法写入 {}", "Can't write {}", dest.display()))?;
+        outside_done += f.s;
+    }
+
+    // The rest is checked once more, and what went wrong downloaded again.
+    let written: Vec<(usize, usize)> = run
+        .parts
+        .iter()
+        .enumerate()
+        .flat_map(|(pi, p)| (0..p.paths.len()).filter(move |&fi| p.needed[fi] && p.c.files[fi].x.is_none()).map(move |fi| (pi, fi)))
+        .collect();
     let bad = run.check("verifying", &written)?;
     let repaired_files = bad.len();
     if !bad.is_empty() {
@@ -505,6 +733,13 @@ pub fn restore(
                 done.remove(x);
             }
         }
+        // The damaged files start over at their right size, so nothing that
+        // made them wrong (bytes past the end, a file gone) is left.
+        for &(pi, fi) in &bad {
+            let path = &run.parts[pi].paths[fi];
+            let file = std::fs::File::create(path).with_context(|| crate::tr!("无法创建 {}", "Can't create {}", path.display()))?;
+            file.set_len(run.parts[pi].c.files[fi].s)?;
+        }
         run.download(&redo)?;
         let still = run.check("verifying", &bad)?;
         if let Some(&(pi, fi)) = still.first() {
@@ -519,7 +754,8 @@ pub fn restore(
 
     run.report("finishing", 0, 0);
     let mut bytes = 0;
-    for &(pi, fi) in &written {
+    let all_written: Vec<(usize, usize)> = written.iter().copied().chain(outside_files.iter().map(|(pi, fi, _)| (*pi, *fi))).collect();
+    for &(pi, fi) in &all_written {
         let f = &run.parts[pi].c.files[fi];
         bytes += f.s;
         if let Ok(file) = std::fs::OpenOptions::new().write(true).open(&run.parts[pi].paths[fi]) {
@@ -527,7 +763,7 @@ pub fn restore(
         }
     }
     let _ = std::fs::remove_file(journal_file(key));
-    let report = Report { files: written.len(), kept, bytes, resumed_chunks, repaired_files };
+    let report = Report { files: all_written.len(), kept, bytes, resumed_chunks, repaired_files };
     Ok((m, report))
 }
 
@@ -554,5 +790,91 @@ mod tests {
         let named = tmp.path().join("Zelda");
         std::fs::create_dir_all(named.join("x")).unwrap();
         assert_eq!(resolve_target(&named, "D:\\Old\\Zelda"), named);
+        // Never the parent of the chosen folder, nor a drive.
+        for odd in ["D:\\Old\\..", "/old/..", "D:\\Old\\.", "D:", "C:\\"] {
+            assert_eq!(resolve_target(&chosen, odd), chosen.join("Game"), "{odd}");
+        }
+    }
+
+    fn manifest(bases: &[(&str, String)]) -> Manifest {
+        Manifest {
+            format: super::super::format::FORMAT,
+            id: "01J0000000000000000000000A".into(),
+            game: "g".into(),
+            name: "G".into(),
+            created_at: chrono::Utc::now(),
+            device_id: "d-1".into(),
+            device_name: "PC".into(),
+            app_version: "test".into(),
+            adapter: None,
+            args: String::new(),
+            chunking: super::super::chunker::Params::default(),
+            user_exclude: Vec::new(),
+            components: vec![Component {
+                kind: Kind::Content,
+                name: "G".into(),
+                version: None,
+                bases: bases.iter().map(|(k, v)| (k.to_string(), v.clone())).collect(),
+                exe: None,
+                source: None,
+                build: None,
+                files: Vec::new(),
+                dirs: Vec::new(),
+                chunks: Vec::new(),
+                total_size: 0,
+            }],
+            total_size: 0,
+            stored_size: 0,
+            new_bytes: 0,
+            comment: String::new(),
+        }
+    }
+
+    #[test]
+    fn extra_folders_go_back_only_to_plain_places_outside_the_user_folders() {
+        // Only paths: nothing is created.
+        let out = PathBuf::from(if cfg!(windows) { "C:\\Ludonimbus-test-not-there" } else { "/tmp/ludonimbus-test-not-there" });
+        let home = dirs::home_dir().unwrap();
+        let prog = home.join("Games").join("Prog");
+        let sep = std::path::MAIN_SEPARATOR;
+        let m = manifest(&[
+            ("extra0", out.display().to_string()),
+            ("extra1", format!("{}{sep}a{sep}..{sep}..{sep}Windows", out.display())),
+            ("extra2", home.join("Startup-ish").display().to_string()),
+            ("extra3", prog.join("sub").display().to_string()),
+            ("extra4", "relative".into()),
+            ("extra/../../x", out.display().to_string()),
+        ]);
+        let content = out.join("ROMs");
+        let b = bases_for(&m, &Targets { program: prog.clone(), restore_program: true, content: Some(content.clone()), ..Default::default() });
+        assert_eq!(b.get("extra0"), Some(&out));
+        assert_eq!(b.get("extra1"), Some(&content.join("extra1")), "no `..`");
+        assert_eq!(b.get("extra2"), Some(&content.join("extra2")), "not in the user folders");
+        assert_eq!(b.get("extra3"), Some(&prog.join("sub")), "unless inside a picked folder");
+        assert_eq!(b.get("extra4"), Some(&content.join("extra4")));
+        assert!(b.get("extra/../../x").is_none() && b.resolve("{extra/../../x}/f").is_err());
+    }
+
+    #[test]
+    fn files_in_the_user_folders_go_only_where_the_rule_or_this_pc_says() {
+        // Only paths: nothing is created.
+        let tmp = tempfile::tempdir().unwrap();
+        let (prog, games, home) = (tmp.path().join("Ryujinx"), tmp.path().join("Games"), tmp.path().join("home"));
+        let appdata = tmp.path().join("AppData");
+        let mut bases = Bases::new(Some(&prog), Some(&games));
+        bases.set("appdata", appdata.clone());
+        bases.set("home", home.clone());
+        let mut user_dirs = components::rule_user_dirs(adapters::find("ryujinx").unwrap(), &bases);
+        // "More files that belong to the game" in this PC's backup settings.
+        user_dirs.push(home.join("ROMs"));
+        let place = Placement { bases, user_dirs, fallback: games.clone() };
+        let at = |base: &Path, rel: &str| rel.split('/').fold(base.to_path_buf(), |p, s| p.join(s));
+        assert_eq!(place.resolve("{appdata}/Ryujinx/system/prod.keys").unwrap(), at(&appdata, "Ryujinx/system/prod.keys"));
+        assert_eq!(place.resolve("{home}/ROMs/a.iso").unwrap(), at(&home, "ROMs/a.iso"));
+        assert_eq!(place.resolve("{program}/Ryujinx.exe").unwrap(), at(&prog, "Ryujinx.exe"));
+        let startup = "Microsoft/Windows/Start Menu/Programs/Startup/x.exe";
+        assert_eq!(place.resolve(&format!("{{appdata}}/{startup}")).unwrap(), at(&games, &format!("appdata/{startup}")));
+        assert_eq!(place.resolve("{home}/.bashrc").unwrap(), at(&games, "home/.bashrc"));
+        assert!(place.resolve("{appdata}/../x").is_err());
     }
 }

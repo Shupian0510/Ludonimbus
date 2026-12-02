@@ -1,16 +1,25 @@
-import { useCallback, useEffect, useState } from "react";
-import { AccountInfo, api, CloudKind, errorText, ScreenshotMode, Settings, SteamAccount, UpdateInfo } from "../api";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { AccountInfo, api, CloudKind, errorText, type Overview, ScreenshotMode, Settings, SteamAccount, UpdateInfo } from "../api";
 import { bytes } from "../format";
 import { SgdbKeyForm } from "./ArtPicker";
-import { CloudOptions, MigrateBanner } from "./CloudForms";
+import { BaiduRevokeHelp, CloudOptions, MigrateBanner } from "./CloudForms";
+import { DevicesPanel } from "./DevicesPanel";
+import { RecentlyDeleted } from "./RecentlyDeleted";
+import { SteamGamesRow } from "./SteamGames";
+import { OtherPlatformsPanel, SteamRootField } from "./Platforms";
 import { SteamPluginPanel } from "./SteamPlugin";
+import { HandheldPanel } from "./HandheldPanel";
+import { NxPanel } from "./NxPanel";
 import { SpeedTestPanel } from "./SpeedTest";
+import { AccountsPanel } from "./AccountsPanel";
 import { AchievementSettingsPanel } from "./Achievements";
-import { Badge, Button, Icon, PathChoice, PathField, samePath, Spinner, useUi } from "./ui";
+import { Meter } from "./kit";
+import { Badge, Button, Drawer, Hint, Icon, Spinner, Toggle, useUi } from "./ui";
 import { UpdateDialog } from "./Update";
+import { ReportDialog } from "./ReportDialog";
 import { LANGS, LangPref, msg, useI18n, useT } from "../i18n";
 import { DISCORD_URL, docsUrl, GITHUB_URL } from "../links";
-import { scene, SCENE_SETTINGS } from "../scene";
+import { scene, sceneIs, SCENE_SETTINGS } from "../scene";
 
 export function cloudName(kind: CloudKind): string {
   return msg().cloudNames[kind];
@@ -30,37 +39,92 @@ function currentLabel(s: Settings): string {
     case "baiduPan":
       return c.account ?? "";
     case "quark":
+    case "baiduOpenList":
       return c.folder;
     default:
       return "";
   }
 }
 
-export function SettingsPage({ onChanged, onGuide }: { onChanged: () => Promise<void>; onGuide: () => void }) {
+export type SettingsSection = "cloud" | "general" | "devices" | "steam" | "handheld" | "media" | "accounts" | "about";
+
+function sectionForScene(s: string | null): SettingsSection | null {
+  if (!s || !(s in SCENE_SETTINGS)) return null;
+  const target = SCENE_SETTINGS[s];
+  if (!target) return "cloud";
+  if (target.startsWith("settings-cloud") || target.startsWith("cloud-") || target === "settings-speed") return "cloud";
+  if (target === "settings-language" || target === "settings-general") return "general";
+  if (target === "settings-devices") return "devices";
+  if (target.startsWith("settings-steam")) return "steam";
+  if (target === "settings-sgdb" || target === "settings-achievements") return "media";
+  if (target === "settings-xbox") return "accounts";
+  if (target === "settings-handheld" || target === "settings-switch") return "handheld";
+  if (target === "settings-about") return "about";
+  return "cloud";
+}
+
+export function SettingsPage({
+  initialSection,
+  overview,
+  onChanged,
+  onGamesChanged,
+  onGuide,
+  onHandheld,
+}: {
+  initialSection?: SettingsSection;
+  /** The library (whether syncing is paused, the games of 「最近删除」); null while it loads. */
+  overview: Overview | null;
+  onChanged: () => Promise<void>;
+  /** A deleted save was put back: load the library again and look at these games. */
+  onGamesChanged: (keys: string[]) => Promise<void>;
+  onGuide: () => void;
+  onHandheld?: () => void;
+}) {
   const ui = useUi();
   const { t, lang } = useI18n();
   const st = t.settings;
+  const [section, setSection] = useState<SettingsSection>(() => sectionForScene(scene()) ?? initialSection ?? "cloud");
   const [s, setS] = useState<Settings | null>(null);
+  const [trashOpen, setTrashOpen] = useState(false);
+  const [reporting, setReporting] = useState(() => sceneIs("report"));
   const [account, setAccount] = useState<AccountInfo | null>(null);
   const [accountError, setAccountError] = useState<string | null>(null);
   const [steamAccounts, setSteamAccounts] = useState<SteamAccount[]>([]);
-  const [deviceName, setDeviceName] = useState("");
   const [keepRecent, setKeepRecent] = useState(20);
   const [keepDaily, setKeepDaily] = useState(30);
   const [timeout, setTimeoutSecs] = useState(8);
+  const [launchWait, setLaunchWait] = useState(10);
+  const [exitWait, setExitWait] = useState(10);
+  const [collectionName, setCollectionName] = useState("");
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
 
+  useEffect(() => {
+    if (initialSection) setSection(initialSection);
+  }, [initialSection]);
+
+  // Only the latest load shows: after switching clouds, a slow answer about
+  // the previous one must not overwrite the new one.
+  const loadSeq = useRef(0);
   const load = useCallback(async () => {
+    const seq = ++loadSeq.current;
+    const latest = () => seq === loadSeq.current;
     const v = await api.settings();
+    if (!latest()) return;
     setS(v);
-    setDeviceName(v.deviceName);
     setKeepRecent(v.retention.keepRecent);
     setKeepDaily(v.retention.keepDailyDays);
     setTimeoutSecs(v.networkTimeoutSecs);
+    setLaunchWait(v.launchWaitSecs);
+    setExitWait(v.exitWaitSecs);
+    setCollectionName(v.steamCollections.name);
     setAccount(null);
     setAccountError(null);
-    if (v.cloud.kind !== "none") api.cloudAccount().then(setAccount, (e) => setAccountError(errorText(e)));
-    api.steamAccounts().then((r) => setSteamAccounts(r.accounts), () => undefined);
+    if (v.cloud.kind !== "none")
+      api.cloudAccount().then(
+        (a) => latest() && setAccount(a),
+        (e) => latest() && setAccountError(errorText(e)),
+      );
+    api.steamAccounts().then((r) => latest() && setSteamAccounts(r.accounts), () => undefined);
   }, []);
 
   useEffect(() => {
@@ -90,7 +154,15 @@ export function SettingsPage({ onChanged, onGuide }: { onChanged: () => Promise<
   const disconnect = async () => {
     const ok = await ui.confirm({
       title: st.disconnectTitle,
-      text: st.disconnectText,
+      text:
+        s.cloud.kind === "baiduPan" ? (
+          <>
+            <p>{st.disconnectText}</p>
+            <p className="muted">{st.disconnectBaidu}</p>
+          </>
+        ) : (
+          st.disconnectText
+        ),
       confirm: st.disconnect,
       danger: true,
     });
@@ -105,11 +177,25 @@ export function SettingsPage({ onChanged, onGuide }: { onChanged: () => Promise<
 
   const saveGeneral = async () => {
     try {
-      await api.saveSettings({ deviceName, keepRecent, keepDailyDays: keepDaily, networkTimeoutSecs: timeout });
+      // The device's name is set in 「设备」 (it renames the device's card in the cloud too).
+      await api.saveSettings({ keepRecent, keepDailyDays: keepDaily, networkTimeoutSecs: timeout, launchWaitSecs: launchWait, exitWaitSecs: exitWait });
       await done(msg().settings.saved);
     } catch (e) {
       ui.toast(errorText(e), "bad");
     }
+  };
+
+  /** The library's collection in Steam renamed here: the plugin renames it there. */
+  const saveCollectionName = () => {
+    const name = collectionName.trim();
+    if (!name || name === s.steamCollections.name) {
+      setCollectionName(s.steamCollections.name);
+      return;
+    }
+    api.saveSettings({ steamCollectionsName: name }).then(
+      () => done(msg().settings.saved),
+      (e) => ui.toast(errorText(e), "bad"),
+    );
   };
 
   const checkUpdate = async () => {
@@ -122,6 +208,23 @@ export function SettingsPage({ onChanged, onGuide }: { onChanged: () => Promise<
     }
   };
 
+  const sections: { id: SettingsSection; icon: string; label: string; dot?: "warn" | "ok" }[] = [
+    {
+      id: "cloud",
+      icon: "cloud",
+      label: st.sections.cloud,
+      dot: s.cloud.kind === "none" || !!accountError ? "warn" : undefined,
+    },
+    // Right under the cloud: signing in to the game platforms is easy to miss further down.
+    { id: "accounts", icon: "gamepad", label: st.sections.accounts },
+    { id: "general", icon: "sliders", label: st.sections.general },
+    { id: "devices", icon: "devices", label: st.sections.devices },
+    { id: "steam", icon: "steam", label: st.sections.steam },
+    { id: "handheld", icon: "dev-handheld", label: st.sections.handheld },
+    { id: "media", icon: "trophy", label: st.sections.media },
+    { id: "about", icon: "info", label: st.sections.about },
+  ];
+
   return (
     <div className="page settings">
       <header className="page-head">
@@ -131,254 +234,348 @@ export function SettingsPage({ onChanged, onGuide }: { onChanged: () => Promise<
         </div>
       </header>
 
-      <section className="panel" id="settings-cloud">
-        <div className="panel-head">
-          <Icon name="cloud" />
-          <h3>{st.cloud}</h3>
-          {s.cloud.kind === "none" ? <Badge tone="muted">{t.cloudNames.none}</Badge> : accountError ? <Badge tone="warn">{t.library.needsAttention}</Badge> : <Badge tone="ok">{st.connected}</Badge>}
-        </div>
+      <div className="set-wrap">
+        <nav className="set-nav" aria-label={st.title}>
+          {sections.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className={`set-tab${section === item.id ? " on" : ""}`}
+              aria-current={section === item.id ? "page" : undefined}
+              onClick={() => setSection(item.id)}
+            >
+              <Icon name={item.icon} size={16} />
+              <span className="set-tab-label">{item.label}</span>
+              {item.dot && <i className={`set-dot set-dot-${item.dot}`} aria-hidden />}
+            </button>
+          ))}
+        </nav>
 
-        <MigrateBanner settings={s} done={done} />
+        <div className="set-body" key={section}>
+          {section === "cloud" && (
+            <>
+              <section className="panel" id="settings-cloud">
+                <div className="panel-head">
+                  <Icon name="cloud" />
+                  <h3>{st.cloud}</h3>
+                  {s.cloud.kind === "none" ? <Badge tone="muted">{t.cloudNames.none}</Badge> : accountError ? <Badge tone="warn">{t.library.needsAttention}</Badge> : <Badge tone="ok">{st.connected}</Badge>}
+                </div>
 
-        {s.cloud.kind !== "none" && (
-          <div className="cloud-current">
-            <div>
-              <b>{t.cloudNames[s.cloud.kind]}</b>
-              <div className="muted small">
-                {account ? account.label : currentLabel(s)}
-                {account?.used != null && account.total != null && ` · ${st.used(bytes(account.used), bytes(account.total))}`}
+                <MigrateBanner settings={s} done={done} />
+
+                {s.cloud.kind !== "none" && (
+                  <>
+                    <div className="cloud-current">
+                      <b>{t.cloudNames[s.cloud.kind]}</b>
+                      <span className="muted small">{account ? account.label : currentLabel(s)}</span>
+                      {account?.used != null && account.total != null && <Meter used={account.used} total={account.total} title={st.used(bytes(account.used), bytes(account.total))} />}
+                      {s.cloud.kind === "googleDrive" && <Hint text={st.googleWhere(s.cloud.folder)} />}
+                      {s.cloud.kind === "baiduPan" && <Hint text={st.baiduWhere(s.cloud.appName || s.baiduAppName)} />}
+                      <span className="grow" />
+                      <Button small kind="danger" onClick={disconnect}>
+                        {st.disconnect}
+                      </Button>
+                    </div>
+                    {accountError && <div className="health health-warn">{accountError}</div>}
+                    {s.cloud.kind === "baiduPan" && <BaiduRevokeHelp folder={s.cloud.appName || s.baiduAppName} />}
+                  </>
+                )}
+
+                <CloudOptions settings={s} done={done} />
+              </section>
+
+              <SpeedTestPanel hasCloud={s.cloud.kind !== "none"} />
+            </>
+          )}
+
+          {section === "general" && (
+            <>
+              <LanguagePanel />
+
+              <section className="panel form" id="settings-general">
+                <div className="panel-head">
+                  <Icon name="sliders" />
+                  <h3>{st.general}</h3>
+                </div>
+                {overview && (
+                  // What the Sync Center's switch did: no uploads, no downloads on this device until it goes on again.
+                  <div className="field">
+                    <span>
+                      {st.syncPaused} <Hint text={t.library.pausedHint} />
+                    </span>
+                    <div className="row">
+                      <Toggle
+                        checked={!!overview.paused}
+                        onChange={(v) => api.setSyncPaused(v).then(() => onChanged(), (e) => ui.toast(errorText(e), "bad"))}
+                      />
+                    </div>
+                  </div>
+                )}
+                {overview && overview.cloud.kind !== "none" && (
+                  <div className="field">
+                    <span>
+                      {t.trash.title} <Hint text={t.trash.hint} />
+                    </span>
+                    <div className="row">
+                      <Button small icon="trash" onClick={() => setTrashOpen(true)}>
+                        {t.trash.open}
+                      </Button>
+                    </div>
+                  </div>
+                )}
+                <label>
+                  <span>
+                    {st.keepRecent} <Hint text={st.keepHint} />
+                  </span>
+                  <div className="row">
+                    <input className="input num" type="number" min={1} max={500} value={keepRecent} onChange={(e) => setKeepRecent(Number(e.target.value))} />
+                    <span className="muted small">{st.keepMid}</span>
+                    <input className="input num" type="number" min={0} max={3650} value={keepDaily} onChange={(e) => setKeepDaily(Number(e.target.value))} />
+                    <span className="muted small">{st.keepEnd}</span>
+                  </div>
+                </label>
+                <label>
+                  <span>
+                    {st.timeout} <Hint text={st.timeoutHint} />
+                  </span>
+                  <div className="row">
+                    <input className="input num" type="number" min={3} max={120} value={timeout} onChange={(e) => setTimeoutSecs(Number(e.target.value))} />
+                    <span className="muted small">{st.seconds}</span>
+                  </div>
+                </label>
+                <label>
+                  <span>
+                    {st.launchWait} <Hint text={st.launchWaitHint} />
+                  </span>
+                  <div className="row">
+                    <input className="input num" type="number" min={0} max={600} value={launchWait} onChange={(e) => setLaunchWait(Number(e.target.value))} />
+                    <span className="muted small">{st.seconds}</span>
+                  </div>
+                </label>
+                <div className="field">
+                  <span>
+                    {st.exitWait} <Hint text={st.exitWaitHint} />
+                  </span>
+                  <div className="row">
+                    <input className="input num" type="number" min={0} max={600} value={exitWait} onChange={(e) => setExitWait(Number(e.target.value))} disabled={s.waitForUpload} />
+                    <span className="muted small">{st.seconds}</span>
+                    <Toggle checked={s.waitForUpload} onChange={(v) => api.saveSettings({ waitForUpload: v }).then(() => done(msg().settings.saved), (e) => ui.toast(errorText(e), "bad"))} />
+                    <span>{st.waitForUpload}</span>
+                    <Hint text={st.waitForUploadHint} />
+                  </div>
+                </div>
+                <div className="field">
+                  <span>
+                    {st.independentSaves} <Hint text={st.independentSavesHint} />
+                  </span>
+                  <div className="row">
+                    <Toggle checked={s.independentSaves} onChange={(v) => api.saveSettings({ independentSaves: v }).then(() => done(msg().settings.saved), (e) => ui.toast(errorText(e), "bad"))} />
+                  </div>
+                </div>
+                {s.autostart != null && (
+                  <div className="field">
+                    <span>
+                      {st.autostart} <Hint text={st.autostartHint} />
+                    </span>
+                    <div className="row">
+                      <Toggle checked={s.autostart} onChange={(v) => api.saveSettings({ autostart: v }).then(() => done(msg().settings.saved), (e) => ui.toast(errorText(e), "bad"))} />
+                    </div>
+                  </div>
+                )}
+                <div className="field">
+                  <span>
+                    {t.policy.notifySetting} <Hint text={t.policy.notifySettingHint} />
+                  </span>
+                  <div className="row">
+                    <Toggle
+                      checked={s.cloudNewerNotifications}
+                      onChange={(v) => api.saveSettings({ cloudNewerNotifications: v }).then(() => done(msg().settings.saved), (e) => ui.toast(errorText(e), "bad"))}
+                    />
+                  </div>
+                </div>
+                <div className="row">
+                  <Button kind="primary" onClick={saveGeneral}>
+                    {t.common.save}
+                  </Button>
+                </div>
+              </section>
+            </>
+          )}
+
+          {section === "devices" && (
+            <section className="panel" id="settings-devices">
+              <div className="panel-head">
+                <Icon name="devices" />
+                <h3>{st.sections.devices}</h3>
+                <Hint text={st.devicesHint} />
               </div>
-              {accountError && <div className="health health-warn">{accountError}</div>}
-              {s.cloud.kind === "googleDrive" && <div className="muted small">{st.googleWhere(s.cloud.folder)}</div>}
-              {s.cloud.kind === "baiduPan" && (
-                <div className="muted small">{st.baiduWhere(s.cloud.appName || s.baiduAppName)}</div>
-              )}
-            </div>
-            <Button kind="danger" onClick={disconnect}>
-              {st.disconnect}
-            </Button>
-          </div>
-        )}
+              <DevicesPanel hasCloud={s.cloud.kind !== "none"} deviceId={s.deviceId} onChanged={onChanged} />
+            </section>
+          )}
 
-        <CloudOptions settings={s} done={done} />
-      </section>
+          {section === "steam" && (
+            <>
+              <section className="panel form" id="settings-steam">
+                <div className="panel-head">
+                  <Icon name="steam" />
+                  <h3>Steam</h3>
+                </div>
+                <SteamRootField settings={s} done={done} />
+                <SteamGamesRow key={`${s.steamRoot ?? ""}/${s.steamAccount ?? ""}`} onChanged={onChanged} />
+                {steamAccounts.length > 0 && (
+                  <label>
+                    <span>{t.addToSteam.account}</span>
+                    <select
+                      className="input select"
+                      value={s.steamAccount ?? ""}
+                      onChange={async (e) => {
+                        await api.saveSettings({ steamAccount: e.target.value });
+                        await done(msg().settings.steamSwitched);
+                      }}
+                    >
+                      {steamAccounts.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.persona ?? a.accountName ?? a.id}{st.shortcutCount(a.shortcutCount)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                <label>
+                  <span>
+                    {t.screenshots.mode} <Hint text={st.screenshotsHint} />
+                  </span>
+                  <select
+                    className="input select"
+                    value={s.screenshots}
+                    onChange={async (e) => {
+                      await api.saveSettings({ screenshots: e.target.value as ScreenshotMode });
+                      await done(msg().settings.saved);
+                    }}
+                  >
+                    {(["off", "upload", "sync"] as const).map((m) => (
+                      <option key={m} value={m}>
+                        {t.screenshots.modes[m]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <div className="field" id="settings-steam-collection">
+                  <span>
+                    {st.steamCollection} <Hint text={st.steamCollectionHint} />
+                  </span>
+                  <div className="row">
+                    <Toggle
+                      checked={s.steamCollections.enabled}
+                      onChange={(v) => api.saveSettings({ steamCollectionsEnabled: v }).then(() => done(msg().settings.saved), (e) => ui.toast(errorText(e), "bad"))}
+                    />
+                    <input
+                      className="input"
+                      value={collectionName}
+                      maxLength={64}
+                      disabled={!s.steamCollections.enabled}
+                      aria-label={st.steamCollectionName}
+                      onChange={(e) => setCollectionName(e.target.value)}
+                      onBlur={saveCollectionName}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") e.currentTarget.blur();
+                        if (e.key === "Escape") setCollectionName(s.steamCollections.name);
+                      }}
+                    />
+                  </div>
+                </div>
+                <label>
+                  <span>{st.runner}</span>
+                  <div>
+                    <code className="path">{s.runnerPath}</code>
+                    {!s.runnerExists && <div className="health health-warn">{st.runnerMissing}</div>}
+                  </div>
+                </label>
+              </section>
 
-      <SpeedTestPanel hasCloud={s.cloud.kind !== "none"} />
+              <OtherPlatformsPanel />
+              <SteamPluginPanel key={s.steamRoot ?? ""} />
+            </>
+          )}
 
-      <LanguagePanel />
+          {section === "handheld" && (
+            <>
+              <HandheldPanel onHandheld={onHandheld} />
+              <NxPanel />
+            </>
+          )}
 
-      <section className="panel form">
-        <div className="panel-head">
-          <Icon name="devices" />
-          <h3>{st.general}</h3>
+          {section === "accounts" && <AccountsPanel />}
+          {section === "media" && (
+            <>
+              <SgdbPanel />
+              <AchievementSettingsPanel />
+            </>
+          )}
+
+          {section === "about" && (
+            <section className="panel form" id="settings-about">
+              <div className="panel-head">
+                <Icon name="info" />
+                <h3>{st.about}</h3>
+              </div>
+              <label>
+                <span>{st.version}</span>
+                <div className="row">
+                  <span>Ludonimbus {s.version}</span>
+                  <Button small icon="download" onClick={checkUpdate}>
+                    {st.checkUpdate}
+                  </Button>
+                </div>
+              </label>
+              <label>
+                <span>{st.links}</span>
+                <div className="row">
+                  <button className="link" onClick={() => api.openPath(docsUrl(lang))}>
+                    {st.docs}
+                  </button>
+                  <button className="link" onClick={() => api.openPath(GITHUB_URL)}>
+                    GitHub
+                  </button>
+                  <button className="link" onClick={() => setReporting(true)}>
+                    {st.feedback}
+                  </button>
+                  {DISCORD_URL && (
+                    <button className="link" onClick={() => api.openPath(DISCORD_URL)}>
+                      Discord
+                    </button>
+                  )}
+                  <button className="link" onClick={onGuide}>
+                    {st.reopenGuide}
+                  </button>
+                </div>
+              </label>
+              <label>
+                <span>{st.dataDir}</span>
+                <button className="link" onClick={() => api.openPath(s.dataDir)}>
+                  {s.dataDir}
+                </button>
+              </label>
+              <label>
+                <span>Ludusavi</span>
+                <span className="muted">{s.ludusavi ?? st.ludusaviMissing}</span>
+              </label>
+              <label>
+                <span>{st.deviceId}</span>
+                <code>{s.deviceId}</code>
+              </label>
+            </section>
+          )}
         </div>
-        <label>
-          <span>{st.deviceName}</span>
-          <input className="input" value={deviceName} onChange={(e) => setDeviceName(e.target.value)} />
-        </label>
-        <label>
-          <span>{st.keepRecent}</span>
-          <div className="row">
-            <input className="input num" type="number" min={1} max={500} value={keepRecent} onChange={(e) => setKeepRecent(Number(e.target.value))} />
-            <span className="muted small">{st.keepMid}</span>
-            <input className="input num" type="number" min={0} max={3650} value={keepDaily} onChange={(e) => setKeepDaily(Number(e.target.value))} />
-            <span className="muted small">{st.keepEnd}</span>
-          </div>
-        </label>
-        <label>
-          <span>{st.timeout}</span>
-          <div className="row">
-            <input className="input num" type="number" min={3} max={120} value={timeout} onChange={(e) => setTimeoutSecs(Number(e.target.value))} />
-            <span className="muted small">{st.timeoutHint}</span>
-          </div>
-        </label>
-        <div className="row">
-          <Button kind="primary" onClick={saveGeneral}>
-            {t.common.save}
-          </Button>
-        </div>
-      </section>
-
-      <section className="panel form">
-        <div className="panel-head">
-          <Icon name="steam" />
-          <h3>Steam</h3>
-        </div>
-        <SteamRootField settings={s} done={done} />
-        {steamAccounts.length > 0 && (
-          <label>
-            <span>{t.addToSteam.account}</span>
-            <select
-              className="input select"
-              value={s.steamAccount ?? ""}
-              onChange={async (e) => {
-                await api.saveSettings({ steamAccount: e.target.value });
-                await done(msg().settings.steamSwitched);
-              }}
-            >
-              {steamAccounts.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.persona ?? a.accountName ?? a.id}{st.shortcutCount(a.shortcutCount)}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-        <label>
-          <span>{t.screenshots.mode}</span>
-          <div>
-            <select
-              className="input select"
-              value={s.screenshots}
-              onChange={async (e) => {
-                await api.saveSettings({ screenshots: e.target.value as ScreenshotMode });
-                await done(msg().settings.saved);
-              }}
-            >
-              {(["off", "upload", "sync"] as const).map((m) => (
-                <option key={m} value={m}>
-                  {t.screenshots.modes[m]}
-                </option>
-              ))}
-            </select>
-            <div className="muted small">{st.screenshotsHint}</div>
-          </div>
-        </label>
-        <label>
-          <span>{st.runner}</span>
-          <div>
-            <code className="path">{s.runnerPath}</code>
-            {!s.runnerExists && <div className="health health-warn">{st.runnerMissing}</div>}
-          </div>
-        </label>
-      </section>
-
-      <SteamPluginPanel key={s.steamRoot ?? ""} />
-
-      <AchievementSettingsPanel />
-
-      <SgdbPanel />
-
-      <section className="panel form">
-        <div className="panel-head">
-          <Icon name="settings" />
-          <h3>{st.about}</h3>
-        </div>
-        <label>
-          <span>{st.version}</span>
-          <div className="row">
-            <span>Ludonimbus {s.version}</span>
-            <Button small icon="download" onClick={checkUpdate}>
-              {st.checkUpdate}
-            </Button>
-          </div>
-        </label>
-        <label>
-          <span>{st.links}</span>
-          <div className="row">
-            <button className="link" onClick={() => api.openPath(docsUrl(lang))}>
-              {st.docs}
-            </button>
-            <button className="link" onClick={() => api.openPath(GITHUB_URL)}>
-              GitHub
-            </button>
-            <button className="link" onClick={() => api.openPath(`${GITHUB_URL}/issues`)}>
-              {st.feedback}
-            </button>
-            {DISCORD_URL && (
-              <button className="link" onClick={() => api.openPath(DISCORD_URL)}>
-                Discord
-              </button>
-            )}
-            <button className="link" onClick={onGuide}>
-              {st.reopenGuide}
-            </button>
-          </div>
-        </label>
-        <label>
-          <span>{st.dataDir}</span>
-          <button className="link" onClick={() => api.openPath(s.dataDir)}>
-            {s.dataDir}
-          </button>
-        </label>
-        <label>
-          <span>Ludusavi</span>
-          <span className="muted">{s.ludusavi ?? st.ludusaviMissing}</span>
-        </label>
-        <label>
-          <span>{st.deviceId}</span>
-          <code>{s.deviceId}</code>
-        </label>
-      </section>
+      </div>
       {update && <UpdateDialog info={update} onClose={() => setUpdate(null)} />}
-    </div>
-  );
-}
-
-/** Where Steam is installed: auto-detected, found by a scan, or picked by hand. */
-function SteamRootField({ settings: s, done }: { settings: Settings; done: (msg: string) => Promise<void> }) {
-  const ui = useUi();
-  const t = useT();
-  const st = t.settings;
-  const [choices, setChoices] = useState<PathChoice[] | null>(null);
-
-  const use = async (path: string | null) => {
-    try {
-      const now = await api.steamSetRoot(path);
-      setChoices(null);
-      await done(path === null ? msg().settings.steamBackedAuto : msg().settings.steamSet(now ?? path));
-    } catch (e) {
-      ui.toast(errorText(e), "bad");
-    }
-  };
-
-  const scan = async () => {
-    try {
-      const found = await api.steamFindRoots();
-      if (found.length === 0) {
-        setChoices(null);
-        ui.toast(msg().settings.steamNoneFound, "warn");
-      } else if (found.length === 1 && samePath(found[0], s.steamRoot)) {
-        setChoices(null);
-        ui.toast(msg().settings.steamOnlyCurrent, "info");
-      } else if (found.length === 1) {
-        await use(found[0]);
-      } else {
-        setChoices(found.map((path) => ({ path })));
-      }
-    } catch (e) {
-      ui.toast(errorText(e), "bad");
-    }
-  };
-
-  const pick = async () => {
-    const dir = await api.pickFolder(msg().settings.steamPickTitle, s.steamRoot);
-    if (dir) await use(dir);
-  };
-
-  return (
-    <div className="field">
-      <span>{st.steamRoot}</span>
-      <PathField
-        path={s.steamRoot}
-        empty={t.steamPlugin.noSteam}
-        badge={s.steamRoot && <Badge tone={s.steamRootCustom ? "info" : "muted"}>{s.steamRootCustom ? st.steamCustom : st.steamAuto}</Badge>}
-        onScan={scan}
-        onPick={pick}
-        choices={choices}
-        onChoose={(c) => use(c.path)}
-      >
-        {s.steamRoot && (
-          <Button small kind="ghost" onClick={() => api.openPath(s.steamRoot!).catch((e) => ui.toast(errorText(e), "bad"))}>
-            {st.open}
-          </Button>
-        )}
-        {s.steamRootCustom && (
-          <Button small kind="ghost" onClick={() => use(null)}>
-            {st.steamBackAuto}
-          </Button>
-        )}
-      </PathField>
+      {reporting && <ReportDialog kind="feedback" onClose={() => setReporting(false)} />}
+      {trashOpen && overview && (
+        // Deleted saves of every game, beside the settings: putting one back is instant and shows in its game.
+        <Drawer title={t.trash.title} onClose={() => setTrashOpen(false)} width={620}>
+          <RecentlyDeleted overview={overview} onChanged={onGamesChanged} />
+        </Drawer>
+      )}
     </div>
   );
 }
@@ -399,11 +596,11 @@ function SgdbPanel() {
       <div className="panel-head">
         <Icon name="library" />
         <h3>{st.sgdbTitle}</h3>
+        <Hint text={st.sgdbOn} />
         {status.hasKey && <Badge tone="ok">{st.sgdbSet}</Badge>}
       </div>
       {status.hasKey ? (
-        <div className="row space">
-          <p className="muted small">{st.sgdbOn}</p>
+        <div className="row">
           <Button
             small
             kind="ghost"

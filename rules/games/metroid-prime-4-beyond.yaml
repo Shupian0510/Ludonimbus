@@ -1,0 +1,20 @@
+# Metroid Prime 4: Beyond: both recompilations keep the files a Switch save
+# manager exports in Metroid Prime 4 Beyond_data/save/user (save.bin).
+# How a game's rule is written: rules/README.md.
+id: metroid-prime-4-beyond
+name: "Metroid Prime 4: Beyond"
+ids:
+  - nx:010019A01E2F2000
+  - adapter:mp4-recomp
+lines:
+  - id: main
+    platforms:
+      switch: { saves: "{nxsave}" }
+      mp4-recomp: { saves: Metroid Prime 4 Beyond_data/save/user }
+    checked:
+      mp4-recomp-switch: >-
+        untested. linuxopt/mp4-recomp and PlagueDrRiess/salsburysteaks READMEs
+        (2026-12-01): "Using your Switch save: export it with a save manager
+        on a homebrew-enabled Switch (JKSV or Checkpoint), close the game,
+        back up the existing `save.bin`, and copy the exported files into that
+        folder" (…/save/user/). Not yet tried with Ludonimbus.

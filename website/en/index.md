@@ -13,8 +13,8 @@ hero:
     alt: Ludonimbus
   actions:
     - theme: brand
-      text: Download for Windows
-      link: https://github.com/Shupian0510/Ludonimbus/releases/latest
+      text: Download
+      link: /en/guide/install
     - theme: alt
       text: Quick start
       link: /en/guide/quick-start
@@ -38,9 +38,19 @@ features:
     linkText: Steam integration
   - icon: 🧩
     title: Emulators, per game
-    details: 19 emulators (Dolphin, Ryujinx, Cemu, RPCS3, PCSX2…), most of them synced game by game. Emulator updates don't break sync.
+    details: 20 emulators (Dolphin, Ryujinx, Eden, Cemu, RPCS3, Project64…), most of them synced game by game, each with a Manage panel. Emulator updates don't break sync.
     link: /en/emulator-cloud-saves/
     linkText: Emulator save sync
+  - icon: 🔁
+    title: One card per game, saves converted
+    details: The Steam, Xbox app, Epic, GOG, emulator and Switch versions of a game sit on one card; saves can move to another version to keep playing, with a copy kept first.
+    link: /en/sync/game-versions
+    linkText: Several versions of one game
+  - icon: 🕹️
+    title: PCs, handhelds and the Switch
+    details: Windows, Linux, Steam Deck and DroidDeck, plus a big screen mode for controllers; the Switch console syncs through your PC, or straight to the cloud while the PC is off.
+    link: /en/guide/install
+    linkText: Download and install
   - icon: 🛠️
     title: Recomps and ports
     details: 140+ recompiled games and ports, such as Zelda 64, Ship of Harkinian and Unleashed Recompiled, are recognised by their program.
@@ -48,7 +58,7 @@ features:
     linkText: Recompiled game saves
   - icon: 🕘
     title: Version history
-    details: Every version records the time, device and trigger. Restore it, export it as a zip, lock it or add a note. Manual backups are kept forever.
+    details: Every save records the time, the device and where it came from. Restore it, turn it into a backup, name it or export it for a friend. Old automatic history is cleaned up; backups stay.
     link: /en/sync/versions
     linkText: Version history
   - icon: 🤝
@@ -72,7 +82,7 @@ features:
 
 ## Built for the games Steam Cloud leaves out
 
-Steam Cloud only syncs games bought in the Steam store. Everything else you add to your library with "Add a Non-Steam Game" keeps its saves on one PC, where a reinstall, an emulator update or a new PC can lose them.
+Steam Cloud only syncs games bought in the Steam store. Everything else you add to your Steam library with "Add a Non-Steam Game" keeps its saves on one PC, where a reinstall, an emulator update or a new PC can lose them.
 
 <div class="home-cards">
 
@@ -88,11 +98,11 @@ Steam Cloud only syncs games bought in the Steam store. Everything else you add 
 ## How it works
 
 1. **Connect a cloud**: Google Drive, a NAS over WebDAV, S3-compatible storage, Quark or any folder.
-2. **Add games**: "Scan this PC" finds Steam shortcuts, store games, emulator saves and PC games with known save locations.
+2. **Add games**: "Add game" finds the games your game platforms installed, non-Steam games in Steam, emulator saves and PC games with known save locations.
 3. **Turn on Steam auto-sync**: the game's Steam shortcut now syncs before and after the game. Its name, artwork and play time stay the same.
 4. **Play as usual**: press Play in Steam on any PC. The newest saves are already there.
 
-![The Ludonimbus library](/screenshots/en/library-grid.png)
+![The Ludonimbus game library](/screenshots/en/library-grid.png)
 
 ## More than a backup tool
 

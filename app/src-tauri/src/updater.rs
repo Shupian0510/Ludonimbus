@@ -9,8 +9,9 @@ use ludonimbus_core::{config, logger};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 use tauri_plugin_updater::UpdaterExt;
+use ts_rs::TS;
 
-#[derive(Serialize)]
+#[derive(Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateInfo {
     current: String,
@@ -20,9 +21,10 @@ pub struct UpdateInfo {
     date: Option<String>,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
-struct Progress {
+#[ts(rename = "UpdateProgress")]
+pub(crate) struct Progress {
     downloaded: u64,
     total: Option<u64>,
 }
@@ -32,20 +34,10 @@ pub async fn check_update(app: AppHandle) -> Result<UpdateInfo, String> {
     let current = app.package_info().version.to_string();
     let updater = app.updater().map_err(|e| e.to_string())?;
     match updater.check().await {
-        Ok(Some(u)) => Ok(UpdateInfo {
-            current,
-            available: true,
-            version: Some(u.version.clone()),
-            notes: u.body.clone(),
-            date: u.date.map(|d| d.to_string()),
-        }),
-        Ok(None) => Ok(UpdateInfo {
-            current,
-            available: false,
-            version: None,
-            notes: None,
-            date: None,
-        }),
+        Ok(Some(u)) => {
+            Ok(UpdateInfo { current, available: true, version: Some(u.version.clone()), notes: u.body.clone(), date: u.date.map(|d| d.to_string()) })
+        }
+        Ok(None) => Ok(UpdateInfo { current, available: false, version: None, notes: None, date: None }),
         Err(e) => {
             logger::log("updater", format!("check failed: {e}"));
             Err(ludonimbus_core::tr!("检查更新失败：{e}", "Couldn't check for updates: {e}"))
@@ -55,6 +47,13 @@ pub async fn check_update(app: AppHandle) -> Result<UpdateInfo, String> {
 
 #[tauri::command]
 pub async fn install_update(app: AppHandle) -> Result<(), String> {
+    // A Flatpak can't replace itself: a newer one is installed over it.
+    if ludonimbus_core::paths::in_flatpak() {
+        return Err(ludonimbus_core::tr!(
+            "Flatpak 版不能在应用里更新：下载新的 Ludonimbus.flatpak，用 flatpak install 覆盖安装",
+            "The Flatpak can't update itself: download the new Ludonimbus.flatpak and install it over this one with flatpak install"
+        ));
+    }
     // The installer replaces ludonimbus-run.exe, which is in use while a game
     // launched from Steam is running.
     if let Ok(cfg) = config::load() {
@@ -84,6 +83,10 @@ pub async fn install_update(app: AppHandle) -> Result<(), String> {
             logger::log("updater", format!("install failed: {e}"));
             ludonimbus_core::tr!("更新失败：{e}", "Update failed: {e}")
         })?;
+    // Linux: the background service runs the AppImage that was just replaced.
+    if cfg!(target_os = "linux") {
+        ludonimbus_core::service::restart_after_update();
+    }
     // On Windows the installer takes over and exits the app; elsewhere restart.
     app.restart();
 }

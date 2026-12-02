@@ -17,7 +17,7 @@ Emulators keep their saves in their own folders, often in a different place for 
 | Cemu | Wii U | Per game |
 | Azahar, Citra, Lime3DS | 3DS | Per game |
 | Ryujinx | Switch | Per game |
-| Eden, Citron, Sudachi, Suyu, yuzu | Switch | Whole emulator |
+| Eden, Citron, Sudachi, Suyu, yuzu | Switch | Per game |
 | RPCS3 | PS3 | Per game |
 | shadPS4 | PS4 | Per game |
 | PPSSPP | PSP | Per game |
@@ -32,7 +32,7 @@ Both portable and installed versions are found. Where each emulator keeps its sa
 ## Per game or the whole emulator
 
 - **Per game**: each game gets its own saves and version history. Restoring an old version of one game doesn't touch the others. This is the default wherever it is supported.
-- **Whole emulator**: all of the emulator's saves sync together. It is used where saves can't be separated: PCSX2 and DuckStation memory cards are shared by every game, and the yuzu family of Switch emulators ties saves to the local user profile.
+- **Whole emulator**: all of the emulator's saves sync together. It is used where saves can't be separated: PCSX2 and DuckStation memory cards are shared by every game.
 
 ## What is synced, and what isn't
 
@@ -46,11 +46,11 @@ Ludonimbus never edits your saves: uploading packs a copy, and restoring puts a 
 
 ## Adding emulated games
 
-- **Scan this PC**: "Add game → Scan this PC" lists every game that already has saves inside an emulator, without needing a Steam shortcut first. When the game file can be found (Ryujinx's and Dolphin's game folders, Cemu's game list), adding it to Steam starts that game directly.
+- **Scan**: "Add game → Scan folders" lists every game that already has saves inside an emulator, without needing a Steam shortcut first. When the game file can be found (Ryujinx's and Dolphin's game folders, Cemu's game list), adding it to Steam starts that game directly.
 - **Steam ROM Manager shortcuts**: when a Steam shortcut starts a game file, Ludonimbus reads the game ID from the disc image, game folder or NSP / XCI and syncs only that game's saves.
 - **A shortcut that opens the emulator** syncs the whole emulator.
 
-![Scan this PC, listing games with saves inside emulators](/screenshots/en/add-game-scan.png)
+![Add game, listing games with saves inside emulators](/screenshots/en/add-game-scan.png)
 
 ## Emulator updates don't break sync
 
@@ -72,4 +72,4 @@ Yes, per game, as long as saves are in the `saves` folder inside the RetroArch f
 Use the [save finder](../games/save-finder.md) to pick its save folder, or contribute a rule to [`adapters/emulators.yaml`](https://github.com/Shupian0510/Ludonimbus/blob/main/adapters/emulators.yaml).
 
 **Does it work with EmuDeck or on a Steam Deck?**
-Ludonimbus runs on Windows 10 and 11 only for now. On Windows it works with emulators installed any way, including portable builds.
+Yes. The Linux version knows EmuDeck's folders (`~/Emulation/tools`, `~/Applications`), installed Flatpak emulators and the shortcuts Steam ROM Manager creates; see [Linux and Steam Deck](../platforms/linux.md). On Windows it works with emulators installed any way, including portable builds.

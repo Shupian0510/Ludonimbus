@@ -1,29 +1,103 @@
 name: CI
 
+# Runs for every pull request, and for every push to dev (the next version)
+# and main (the released version). The whole pipeline is described in
+# docs/release-process.md.
+#
+# "ok" is the one check the branch rules require. It always reports, also
+# when a change only touches documentation and the builds are skipped.
 on:
   push:
-    branches: [main]
-    paths-ignore: ["docs/**", "website/**", "**/*.md", "LICENSE"]
+    branches: [main, dev]
   pull_request:
-    paths-ignore: ["docs/**", "website/**", "**/*.md", "LICENSE"]
   workflow_dispatch:
+    inputs:
+      build:
+        description: "Also build the installers from this branch (development build)"
+        type: boolean
+        default: false
 
-# A newer push to the same branch / PR cancels the run in progress.
+# A newer push to the same pull request cancels the run in progress. Runs on
+# dev and main always finish: each of them leaves a development build.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Changes to documentation alone skip the builds. When it is unclear what
+  # changed, the builds run.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: filter
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          code=true
+          if [ -n "$BASE" ] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            if ! git diff --name-only "$BASE" "$GITHUB_SHA" | grep -qvE '^(docs/|website/)|\.md$|^LICENSE$'; then
+              code=false
+            fi
+          fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "code changed: $code"
+
+  # Cheap checks that every change gets, documentation included.
+  meta:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pull requests into main come from dev, hotfix/* or docs/*
+        if: github.event_name == 'pull_request' && github.base_ref == 'main'
+        env:
+          HEAD: ${{ github.head_ref }}
+        run: |
+          case "$HEAD" in
+            dev|hotfix/*|docs/*) ;;
+            *)
+              echo "::error::New work goes into dev. Change this pull request's base branch to dev (Edit, next to the title). main only takes releases (dev), fixes of the released version (hotfix/*) and corrections of its documentation (docs/*)."
+              exit 1
+              ;;
+          esac
+      - name: Versions match
+        shell: pwsh
+        run: ./scripts/check-versions.ps1
+      - name: Changelog has a bilingual entry for this version
+        shell: pwsh
+        run: ./scripts/changelog-section.ps1 -Version (./scripts/check-versions.ps1) | Out-Null
+      # The documentation site is deployed from main (docs.yml); building it
+      # here catches dead links and a broken changelog page before that.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+      - name: Documentation site builds
+        working-directory: website
+        run: |
+          npm ci
+          npm run build
+
   test:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
       - uses: Swatinem/rust-cache@v2
         with:
           # .cargo/config.toml holds the build profiles, which rust-cache does not hash itself.
           shared-key: debug-build-${{ hashFiles('.cargo/config.toml') }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          # Pull requests read the cache of the branch they go into.
+          save-if: ${{ github.event_name == 'push' }}
       - uses: actions/setup-node@v4
         with:
           node-version: 20
@@ -31,12 +105,6 @@ jobs:
           cache-dependency-path: |
             app/package-lock.json
             plugin-millennium/package-lock.json
-      - name: Versions match
-        shell: pwsh
-        run: ./scripts/check-versions.ps1
-      - name: Changelog has a bilingual entry for this version
-        shell: pwsh
-        run: ./scripts/changelog-section.ps1 -Version (./scripts/check-versions.ps1) | Out-Null
       - name: Install frontend dependencies
         working-directory: app
         run: npm ci
@@ -45,17 +113,118 @@ jobs:
       - name: Frontend build
         working-directory: app
         run: npm run build
+      # Also builds and type-checks the Steam plugin (scripts/build-plugin.ps1).
       - name: Desktop app compiles
         shell: pwsh
         run: |
           ./scripts/prepare-sidecars.ps1
           cargo build -p ludonimbus-app
+      # Needs the frontend build and the sidecars above, so it is not part of
+      # the workspace tests.
+      - name: Desktop app tests
+        run: cargo test -p ludonimbus-app
+      # The web UI's types for what it and Rust send each other are generated
+      # from the Rust types into app/src/bindings (docs/development.md).
+      # Generating them again must change nothing, and add no file.
+      - name: Generated TypeScript types are up to date
+        shell: bash
+        run: |
+          cargo test -p ludonimbus-app export_bindings
+          git add --intent-to-add app/src/bindings
+          if ! git diff --exit-code app/src/bindings; then
+            echo "::error::app/src/bindings is out of date: run 'cargo test -p ludonimbus-app export_bindings' and commit the result."
+            exit 1
+          fi
+      # Windows-only code is linted here, the rest on Linux too.
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
 
-  # Installer for every commit on main, kept as a workflow artifact for 14
-  # days. Not a release: the auto-updater never offers it. It also keeps the
-  # release-profile cache warm for release.yml.
-  dev-build:
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+  # Linux (Steam Deck / SteamOS): the same tests, the desktop app must
+  # compile, and the Decky plugin must type-check and build.
+  linux:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Formatting (rustfmt.toml)
+        run: cargo fmt --all --check
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: linux-debug-build-${{ hashFiles('.cargo/config.toml') }}
+          save-if: ${{ github.event_name == 'push' }}
+          # The report relay is a workspace of its own (services/report-relay).
+          workspaces: |
+            .
+            services/report-relay
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: |
+            app/package-lock.json
+            plugin-decky/package-lock.json
+      - name: System libraries for the desktop app
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libsoup-3.0-dev libssl-dev libdbus-1-dev
+      - name: Rust tests
+        run: cargo test --locked --workspace --exclude ludonimbus-app
+      - name: Install frontend dependencies
+        working-directory: app
+        run: npm ci
+      - name: Frontend build
+        working-directory: app
+        run: npm run build
+      - name: Desktop app compiles
+        run: |
+          bash scripts/prepare-sidecars.sh --stand-ins
+          cargo build --locked -p ludonimbus-app
+      - name: Desktop app tests
+        run: cargo test --locked -p ludonimbus-app
+      - name: Clippy
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Decky plugin
+        working-directory: plugin-decky
+        run: |
+          npm ci
+          npm run check
+          npm run build
+      # The report relay runs on the developer's server, built from its own
+      # folder (services/report-relay/Dockerfile): not part of the workspace.
+      - name: Report relay
+        run: |
+          cargo fmt --manifest-path services/report-relay/Cargo.toml --check
+          cargo clippy --locked --manifest-path services/report-relay/Cargo.toml --all-targets -- -D warnings
+          cargo test --locked --manifest-path services/report-relay/Cargo.toml
+
+  ok:
+    if: always()
+    needs: [changes, meta, test, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every check passed or was skipped
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "results: $RESULTS"
+          for r in $RESULTS; do
+            case "$r" in
+              success|skipped) ;;
+              *) exit 1 ;;
+            esac
+          done
+
+  # Development build: the Windows installer for every change that lands on
+  # dev or main, kept as a workflow artifact. Not a release: it is not on the
+  # Releases page and the auto-updater never offers it. Its version is the
+  # one in the tree plus "-dev.<run number>" (scripts/set-build-version.ps1).
+  windows-build:
+    needs: [changes, ok]
+    if: needs.changes.outputs.code == 'true' && (github.event_name == 'push' || inputs.build)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -64,6 +233,7 @@ jobs:
         with:
           # .cargo/config.toml holds the build profiles, which rust-cache does not hash itself.
           shared-key: release-build-${{ hashFiles('.cargo/config.toml') }}
+          save-if: ${{ github.event_name == 'push' }}
       - uses: actions/setup-node@v4
         with:
           node-version: 20
@@ -71,11 +241,23 @@ jobs:
           cache-dependency-path: |
             app/package-lock.json
             plugin-millennium/package-lock.json
+      - name: Version of this build
+        id: version
+        shell: pwsh
+        run: |
+          $version = ./scripts/set-build-version.ps1 -Suffix "dev.${{ github.run_number }}"
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
       - name: Build installer
         shell: pwsh
         env:
           LUDONIMBUS_GOOGLE_CLIENT_ID: ${{ secrets.LUDONIMBUS_GOOGLE_CLIENT_ID }}
           LUDONIMBUS_GOOGLE_CLIENT_SECRET: ${{ secrets.LUDONIMBUS_GOOGLE_CLIENT_SECRET }}
+          LUDONIMBUS_GOOGLE_TV_CLIENT_ID: ${{ secrets.LUDONIMBUS_GOOGLE_TV_CLIENT_ID }}
+          LUDONIMBUS_GOOGLE_TV_CLIENT_SECRET: ${{ secrets.LUDONIMBUS_GOOGLE_TV_CLIENT_SECRET }}
+          # The Microsoft app Xbox signs in with (a public client id: a variable or a secret).
+          LUDONIMBUS_MSA_CLIENT_ID: ${{ vars.LUDONIMBUS_MSA_CLIENT_ID || secrets.LUDONIMBUS_MSA_CLIENT_ID }}
+          # The report relay that "Send to the developer" goes through (services/report-relay); builds without it open GitHub's issue page.
+          LUDONIMBUS_REPORT_URL: ${{ vars.LUDONIMBUS_REPORT_URL }}
           LUDONIMBUS_BAIDU_APP_KEY: ${{ secrets.LUDONIMBUS_BAIDU_APP_KEY }}
           LUDONIMBUS_BAIDU_SECRET_KEY: ${{ secrets.LUDONIMBUS_BAIDU_SECRET_KEY }}
           LUDONIMBUS_BAIDU_APP_NAME: ${{ secrets.LUDONIMBUS_BAIDU_APP_NAME }}
@@ -85,12 +267,117 @@ jobs:
           npm ci
           npx tauri build
           if ($LASTEXITCODE -ne 0) { throw "tauri build failed" }
-      - name: Short commit id
-        id: sha
-        shell: pwsh
-        run: '"short=$("${{ github.sha }}".Substring(0, 7))" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8'
       - uses: actions/upload-artifact@v4
         with:
-          name: Ludonimbus-dev-${{ steps.sha.outputs.short }}
+          name: Ludonimbus-dev.${{ github.run_number }}-windows
           path: target/release/bundle/nsis/*.exe
-          retention-days: 14
+          retention-days: 30
+
+  # The same for Linux / Steam Deck: the AppImage, the launch wrapper and the
+  # background service with the install script, and the Decky plugin.
+  linux-build:
+    needs: [changes, ok]
+    if: needs.changes.outputs.code == 'true' && (github.event_name == 'push' || inputs.build)
+    uses: ./.github/workflows/linux-package.yml
+    with:
+      version-suffix: dev.${{ github.run_number }}
+      artifact: Ludonimbus-dev.${{ github.run_number }}-linux
+      retention-days: 30
+      save-cache: ${{ github.event_name == 'push' }}
+    secrets: inherit
+
+  # The same for ARM devices (DroidDeck, ARM laptops): the AppImage and the
+  # tarball for aarch64.
+  linux-build-arm:
+    needs: [changes, ok]
+    if: needs.changes.outputs.code == 'true' && (github.event_name == 'push' || inputs.build)
+    uses: ./.github/workflows/linux-package.yml
+    with:
+      version-suffix: dev.${{ github.run_number }}
+      artifact: Ludonimbus-dev.${{ github.run_number }}-linux-arm
+      retention-days: 30
+      save-cache: ${{ github.event_name == 'push' }}
+      arch: aarch64
+    secrets: inherit
+
+  # The Flatpak of the desktop app (packaging/flatpak), made from the Linux
+  # build's .deb and background service: a workflow artifact, not on
+  # Flathub. What works inside its sandbox: docs/development.md, "Flatpak".
+  linux-flatpak:
+    needs: [changes, linux-build]
+    if: needs.changes.outputs.code == 'true' && (github.event_name == 'push' || inputs.build)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Ludonimbus-dev.${{ github.run_number }}-linux
+          path: linux
+      - name: flatpak-builder and the GNOME runtime
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder
+          # Ubuntu 24.04 restricts unprivileged user namespaces, which
+          # bubblewrap (Flatpak's sandbox) needs.
+          sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0 || true
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          # The runtime-version of the manifest.
+          flatpak install --user -y --noninteractive flathub org.gnome.Platform//49 org.gnome.Sdk//49
+      - name: Stage the app
+        working-directory: packaging/flatpak
+        run: |
+          set -euo pipefail
+          # Flathub's shared modules (libayatana-appindicator for the tray icon), at a fixed commit.
+          git clone --quiet https://github.com/flathub/shared-modules shared-modules
+          git -C shared-modules checkout --quiet 34add58f536223b780a3c9f077980cdaa51fc81f
+          # Those modules build with CMake, whose GNUInstallDirs picks /app/lib64
+          # in the GNOME 49 SDK: pkg-config and the dynamic loader only look in
+          # /app/lib, so the next module couldn't find libayatana-ido. Install
+          # them to lib.
+          python3 - <<'PY'
+          import json
+          path = 'shared-modules/libayatana-appindicator/libayatana-appindicator-gtk3.json'
+          with open(path) as f:
+              root = json.load(f)
+          def to_lib(module):
+              if isinstance(module, dict):
+                  if module.get('buildsystem', '').startswith('cmake'):
+                      module.setdefault('config-opts', []).append('-DCMAKE_INSTALL_LIBDIR=lib')
+                  for sub in module.get('modules', []):
+                      to_lib(sub)
+          to_lib(root)
+          with open(path, 'w') as f:
+              json.dump(root, f, indent=2)
+          PY
+          mkdir -p unpacked stage/icons stage/lib
+          # `ls a b` exits 2 when one of them is missing, which pipefail turned
+          # into a failed step even though the other matched.
+          deb="$(find "$GITHUB_WORKSPACE/linux" -name '*.deb' -print -quit)"
+          if [ -z "$deb" ]; then echo "::error::no .deb in the Linux artifact"; find "$GITHUB_WORKSPACE/linux"; exit 1; fi
+          (cd unpacked && ar x "$deb" && tar -xf data.tar.*)
+          cp unpacked/usr/bin/ludonimbus-app unpacked/usr/bin/ludonimbus-run unpacked/usr/bin/ludusavi stage/
+          cp -r unpacked/usr/lib/Ludonimbus stage/lib/
+          tar -xzf "$GITHUB_WORKSPACE/linux/Ludonimbus-linux-x86_64.tar.gz" -C unpacked
+          cp unpacked/Ludonimbus-linux-x86_64/ludonimbus-agent stage/
+          icons="$GITHUB_WORKSPACE/app/src-tauri/icons"
+          cp "$icons/32x32.png" "$icons/128x128.png" stage/icons/
+          cp "$icons/128x128@2x.png" stage/icons/256x256.png
+      - name: Build the bundle
+        working-directory: packaging/flatpak
+        run: |
+          flatpak-builder --user --force-clean --repo=repo build io.github.shupian0510.ludonimbus.yml
+          flatpak build-bundle repo Ludonimbus.flatpak io.github.shupian0510.ludonimbus
+      - name: Every library resolves in the sandbox
+        working-directory: packaging/flatpak
+        run: |
+          flatpak install --user -y --noninteractive ./Ludonimbus.flatpak
+          flatpak run --command=sh io.github.shupian0510.ludonimbus -c 'ldd /app/bin/ludonimbus-app /app/bin/ludonimbus-agent /app/bin/ludonimbus-run' | tee ldd.txt
+          if grep -q "not found" ldd.txt; then
+            echo "::error::libraries missing inside the Flatpak sandbox"
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Ludonimbus-dev.${{ github.run_number }}-flatpak
+          path: packaging/flatpak/Ludonimbus.flatpak
+          retention-days: 30

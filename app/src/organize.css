@@ -1,0 +1,279 @@
+/*
+ * Organizing the save library and a game's saves (docs/ui-design.md §3):
+ * 「收藏」 and 「置顶」 beside a game's name, choosing several things at once
+ * (the bulk bar, its glass is in flow.css), and the saves tab's branch tree
+ * (SaveTree.tsx). Loaded after flow.css.
+ */
+
+/* 「收藏」「置顶」 ------------------------------------------------------------ */
+.card-flags {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+}
+.flag-pin,
+.flag-fav,
+.flag-auto {
+  display: inline-flex;
+}
+/* Online auto-sync on (sync/auto.rs): the other devices' progress comes by itself. */
+.flag-auto {
+  color: var(--accent);
+}
+.flag-pin {
+  color: var(--accent);
+}
+.flag-fav {
+  color: var(--warn);
+}
+.flag-fav svg,
+.chip-fav svg {
+  fill: currentColor;
+}
+.cell-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.cell-title > b {
+  min-width: 0;
+}
+.chip.chip-fav {
+  color: var(--warn-text);
+}
+.chip.chip-fav svg {
+  color: var(--warn);
+}
+
+/* Choosing several (「选择」) ------------------------------------------------- */
+.tick {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 5px;
+  border: 1.5px solid var(--line-strong);
+  color: #fff;
+  transition:
+    background-color var(--dur-1) ease,
+    border-color var(--dur-1) ease;
+}
+.tick.on {
+  background: var(--primary);
+  border-color: var(--primary);
+}
+.tick.on svg {
+  animation: pop-in var(--dur-2) var(--ease-spring);
+}
+.card.picked .cover,
+.card.picked:hover .cover {
+  transform: scale(0.965);
+  box-shadow:
+    0 0 0 2px var(--primary),
+    0 0 0 6px rgba(24, 116, 216, 0.22),
+    0 8px 20px -6px rgba(0, 0, 0, 0.55);
+}
+.card.picked .card-name {
+  color: #fff;
+}
+.tr.picked,
+.save.picked {
+  background: rgba(24, 116, 216, 0.12);
+  border-color: rgba(56, 189, 248, 0.45);
+}
+.tr.picked:hover,
+.save.picked:hover {
+  background: rgba(24, 116, 216, 0.18);
+}
+/* The row chooses: the tick takes the place of nothing, the columns stay where they are. */
+.save-main.save-pick {
+  position: relative;
+  padding-left: 40px;
+  cursor: pointer;
+}
+.save-main.save-pick:hover {
+  background: rgba(255, 255, 255, 0.02);
+}
+.save-main.save-pick > .tick {
+  position: absolute;
+  left: 14px;
+  top: 50%;
+  margin-top: -8px;
+}
+
+/* The bar of a choice: what can be done to all of them. */
+.bulk-bar {
+  position: sticky;
+  bottom: 18px;
+  z-index: var(--z-sticky);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: fit-content;
+  max-width: 100%;
+  /* Left, so the Toasts on the right don't cover its actions. */
+  margin: 18px auto 0 0;
+  padding: 7px 7px 7px 16px;
+  border-width: 1px;
+  border-style: solid;
+  border-radius: var(--radius-xl);
+  animation: rise-in var(--dur-3) var(--ease-out);
+}
+.bulk-count {
+  font-weight: 600;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.bulk-bar > .link {
+  font-size: var(--fs-small);
+  white-space: nowrap;
+}
+.bulk-sep {
+  width: 1px;
+  align-self: stretch;
+  margin: 4px 2px;
+  background: var(--line);
+}
+.bulk-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+/* Several lines in one result (a batch: how many, and why the rest weren't). */
+.toast-text {
+  white-space: pre-line;
+}
+
+/* The saves tab's head: how to see them, and choosing several ----------------- */
+.saves-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  margin: 0 2px;
+}
+.saves-bar-end {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* The branch tree (「分支树」) ------------------------------------------------- */
+.save-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  animation: rise-in var(--dur-3) var(--ease-out);
+}
+.tree-row {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+}
+.tree-row > .save {
+  flex: 1;
+  min-width: 0;
+}
+/* One height for every save's line, so the dot beside it sits in its middle (SaveTree.tsx NODE_Y). */
+.tree-row .save-row {
+  min-height: 44px;
+}
+/* Half the gap above and below, so the lines of one row meet the next. */
+.tree-cell {
+  position: relative;
+  flex: none;
+  margin: -3px 0;
+}
+.lane-0 {
+  --lane: var(--accent);
+}
+.lane-1 {
+  --lane: var(--flow-2, #8b9cff);
+}
+.lane-2 {
+  --lane: var(--ok);
+}
+.lane-3 {
+  --lane: var(--warn);
+}
+.lane-4 {
+  --lane: var(--text-2);
+}
+.tl {
+  position: absolute;
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: var(--lane);
+  opacity: 0.8;
+}
+.tl.v {
+  top: 0;
+  bottom: 0;
+}
+.tl.up {
+  top: 0;
+  height: 26px;
+}
+.tl.down {
+  top: 26px;
+  bottom: 0;
+}
+/* Saves before it were cleaned up by the keep rules. */
+.tl.tail {
+  top: 34px;
+  height: 14px;
+  width: 0;
+  background: none;
+  border-left: 2px dashed var(--lane);
+  opacity: 0.5;
+}
+.tree-joins {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+.tree-joins path {
+  fill: none;
+  stroke: var(--lane);
+  stroke-width: 2;
+  opacity: 0.8;
+}
+.tree-node {
+  position: absolute;
+  top: 26px;
+  width: 10px;
+  height: 10px;
+  margin: -5px 0 0 -5px;
+  border-radius: 50%;
+  background: var(--lane);
+  box-shadow: 0 0 0 3px var(--bg);
+}
+/* A backup: a diamond. */
+.tree-node.kept {
+  border-radius: 2px;
+  transform: rotate(45deg) scale(0.9);
+  background: var(--warn);
+}
+/* Kept beside the history before a restore replaced it: hollow. */
+.tree-node.side {
+  background: var(--bg);
+  border: 2px solid var(--lane);
+}
+/* Where this device is. */
+.tree-node.current {
+  width: 14px;
+  height: 14px;
+  margin: -7px 0 0 -7px;
+  background: var(--ok);
+  box-shadow:
+    0 0 0 3px var(--bg),
+    0 0 0 5px rgba(52, 211, 153, 0.35);
+}

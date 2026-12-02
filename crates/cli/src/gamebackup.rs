@@ -54,21 +54,8 @@ pub fn speed(a: SpeedArgs) -> Result<()> {
     let provider = gamebackup::open(&cfg)?;
     let store = provider.files();
     const MB: u64 = 1024 * 1024;
-    let opts = speedtest::SpeedOptions {
-        total_bytes: a.mb * MB,
-        object_bytes: a.object_mb * MB,
-        threads: a.threads,
-        max_secs: a.max_secs,
-    };
-    eprintln!(
-        "测速：{}（{}），每轮 {} MB，对象 {} MB，并行 {} 线程，每轮最多 {} 秒",
-        store.label(),
-        store.kind(),
-        a.mb,
-        a.object_mb,
-        a.threads,
-        a.max_secs
-    );
+    let opts = speedtest::SpeedOptions { total_bytes: a.mb * MB, object_bytes: a.object_mb * MB, threads: a.threads, max_secs: a.max_secs };
+    eprintln!("测速：{}（{}），每轮 {} MB，对象 {} MB，并行 {} 线程，每轮最多 {} 秒", store.label(), store.kind(), a.mb, a.object_mb, a.threads, a.max_secs);
     let last = Mutex::new(String::new());
     let progress = |p: &speedtest::SpeedProgress| {
         let line = if p.phase == "cleanup" {
@@ -76,13 +63,7 @@ pub fn speed(a: SpeedArgs) -> Result<()> {
         } else if p.total_bytes == 0 {
             p.phase.to_string()
         } else {
-            format!(
-                "{:<16} {:>9} / {:<9} {:>5.1}s",
-                p.phase,
-                human(p.done_bytes),
-                human(p.total_bytes),
-                p.elapsed_secs
-            )
+            format!("{:<16} {:>9} / {:<9} {:>5.1}s", p.phase, human(p.done_bytes), human(p.total_bytes), p.elapsed_secs)
         };
         let mut l = last.lock().unwrap();
         if *l != line {
@@ -105,11 +86,7 @@ pub fn speed(a: SpeedArgs) -> Result<()> {
     println!("{}", phase_line("上传 并行", &r.upload_parallel));
     println!("{}", phase_line("下载 单线程", &r.download_serial));
     println!("{}", phase_line("下载 并行", &r.download_parallel));
-    let eta = |bytes: u64, bps: f64| {
-        speedtest::eta_secs(bytes, bps)
-            .map(|s| format!("{:.1} 小时", s as f64 / 3600.0))
-            .unwrap_or_else(|| "-".into())
-    };
+    let eta = |bytes: u64, bps: f64| speedtest::eta_secs(bytes, bps).map(|s| format!("{:.1} 小时", s as f64 / 3600.0)).unwrap_or_else(|| "-".into());
     println!(
         "估算          10 GB 上传 {}，下载 {}；50 GB 上传 {}，下载 {}",
         eta(10 << 30, r.upload_bps),
@@ -129,7 +106,7 @@ pub fn speed(a: SpeedArgs) -> Result<()> {
 
 #[derive(clap::Subcommand)]
 pub enum Cmd {
-    /// Back up a game: its program, game files, settings (and firmware with --firmware)
+    /// Back up a game: its program, game files and settings (never keys or firmware)
     Backup {
         key: String,
         /// The program's folder, or the whole folder (default: the game's folder)
@@ -143,9 +120,6 @@ pub enum Cmd {
         /// Extra exclude pattern, relative to the program's folder (repeatable)
         #[arg(long = "exclude")]
         exclude: Vec<String>,
-        /// Also back up keys, firmware and BIOS
-        #[arg(long)]
-        firmware: bool,
         /// Show the parts and sizes without backing up
         #[arg(long)]
         dry_run: bool,
@@ -220,7 +194,7 @@ fn parts(list: &[gamebackup::format::ComponentSummary]) -> String {
 }
 
 /// The parts a backup of `key` would have, from this PC only (no cloud).
-fn dry_run(cfg: &config::AppConfig, key: &str, root: Option<std::path::PathBuf>, exclude: Vec<String>, firmware: bool) -> Result<()> {
+fn dry_run(cfg: &config::AppConfig, key: &str, root: Option<std::path::PathBuf>, exclude: Vec<String>) -> Result<()> {
     let g = cfg.require_game(key)?.clone();
     let mut comp = gamebackup::options(&gamebackup::settings(key), None);
     if root.is_some() {
@@ -229,7 +203,6 @@ fn dry_run(cfg: &config::AppConfig, key: &str, root: Option<std::path::PathBuf>,
     if !exclude.is_empty() {
         comp.user_exclude = exclude;
     }
-    comp.firmware |= firmware;
     for c in gamebackup::components::plan(&g, &comp)? {
         println!(
             "{:<9} {:<28} {:<12} {:>6} 个文件 {:>9}（排除 {} 个，{}）",
@@ -261,14 +234,14 @@ fn dry_run(cfg: &config::AppConfig, key: &str, root: Option<std::path::PathBuf>,
 pub fn run(cmd: Cmd) -> Result<()> {
     use gamebackup::{backup, install, remote, restore};
     let cfg = config::load()?;
-    if let Cmd::Backup { key, root, exclude, firmware, dry_run: true, .. } = cmd {
-        return dry_run(&cfg, &key, root, exclude, firmware);
+    if let Cmd::Backup { key, root, exclude, dry_run: true, .. } = cmd {
+        return dry_run(&cfg, &key, root, exclude);
     }
     let provider = gamebackup::open(&cfg)?;
     let store = provider.files();
     let cancel = AtomicBool::new(false);
     match cmd {
-        Cmd::Backup { key, root, threads, keep, exclude, firmware, .. } => {
+        Cmd::Backup { key, root, threads, keep, exclude, .. } => {
             let g = cfg.require_game(&key)?.clone();
             let s = gamebackup::settings(&key);
             let latest = gamebackup::latest(store, &key).ok().flatten();
@@ -279,7 +252,6 @@ pub fn run(cmd: Cmd) -> Result<()> {
             if !exclude.is_empty() {
                 comp.user_exclude = exclude;
             }
-            comp.firmware |= firmware;
             let opts = backup::BackupOptions {
                 components: comp,
                 threads: threads.unwrap_or_else(|| gamebackup::default_threads(store.kind())),
@@ -290,9 +262,11 @@ pub fn run(cmd: Cmd) -> Result<()> {
                     None => s.keep_count(),
                 },
                 comment: String::new(),
+                external: s.external.clone(),
             };
             let show = line_progress();
-            let out = backup::backup(store, &g, &cfg.device, &opts, &cancel, &|p| show(p.phase, p.done, p.total));
+            let outside = if s.external.values().any(|x| x.cloud.is_some()) { ludonimbus_core::cloud::outside_store(&cfg).ok() } else { None };
+            let out = backup::backup_with(store, outside.as_deref(), &g, &cfg.device, &opts, &cancel, &|p| show(p.phase, p.done, p.total));
             eprintln!();
             println!("{}", serde_json::to_string_pretty(&out?)?);
         }
@@ -317,8 +291,13 @@ pub fn run(cmd: Cmd) -> Result<()> {
             let program_base = m.components.iter().find_map(|c| c.bases.get("program")).cloned().unwrap_or_default();
             let program = if keep_program { to.clone() } else { restore::resolve_target(&to, &program_base) };
             let content = m.component(gamebackup::format::Kind::Content).map(|_| content.unwrap_or_else(|| to.parent().unwrap_or(&to).to_path_buf()));
-            let targets = restore::Targets { program, restore_program: !keep_program, content };
-            eprintln!("恢复 {}：程序到 {}，游戏文件到 {}", s.id, targets.program.display(), targets.content.as_ref().map(|c| c.display().to_string()).unwrap_or("-".into()));
+            let targets = restore::Targets { program, restore_program: !keep_program, content, ..Default::default() };
+            eprintln!(
+                "恢复 {}：程序到 {}，游戏文件到 {}",
+                s.id,
+                targets.program.display(),
+                targets.content.as_ref().map(|c| c.display().to_string()).unwrap_or("-".into())
+            );
             let show = line_progress();
             let threads = threads.unwrap_or_else(|| gamebackup::default_threads(store.kind()));
             let result = restore::restore(store, &key, &s, &targets, threads, &cancel, &|p| show(p.phase, p.done, p.total));
@@ -340,10 +319,20 @@ pub fn run(cmd: Cmd) -> Result<()> {
             remote::delete_version(store, &key, &version)?;
             let gc = remote::collect_garbage(store, (&cfg.device.id, &cfg.device.name), Some(&key), &|_, _| {})?;
             lock.release()?;
-            if gc.postponed {
+            if let Some(reason) = gc.reason.as_deref().filter(|_| gc.postponed) {
+                println!("已删除 {version}；不再使用的数据块下次再清理：{reason}");
+            } else if gc.postponed {
                 println!("已删除 {version}；有设备正在备份，不再使用的数据块下次再清理");
             } else {
                 println!("已删除 {version}，清理了 {} 个数据块（{}）", gc.deleted_chunks, human(gc.freed_bytes));
+                if gc.recent_chunks > 0 {
+                    println!(
+                        "{} 个不再使用的数据块（{}）是最近 {} 小时内上传的，下次清理时再删",
+                        gc.recent_chunks,
+                        human(gc.recent_bytes),
+                        remote::CHUNK_GRACE_HOURS
+                    );
+                }
             }
         }
         Cmd::Check { key, version } => {

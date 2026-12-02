@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Quark + OpenList real-account check (docs/plan-phase3.md section 1.4).
+  Quark + OpenList real-account check (docs/archive/plan-phase3.md section 1.4).
 
 .DESCRIPTION
   Downloads OpenList (pinned version, sha256 checked), starts it on 127.0.0.1

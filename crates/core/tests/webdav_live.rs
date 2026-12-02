@@ -34,6 +34,8 @@ fn meta(id: &str, parent: Option<&str>) -> SnapshotMeta {
         app_version: "e0".into(),
         comment: String::new(),
         locked: false,
+        game_version: None,
+        installed_version: None,
     }
 }
 
@@ -131,6 +133,10 @@ fn webdav_live() {
         os: "windows".into(),
         app_version: "e0".into(),
         last_seen: chrono::Utc::now(),
+        layout: 0,
+        installs: Vec::new(),
+        kind: None,
+        extra: Default::default(),
     })
     .unwrap();
     repo.put_device(&DeviceInfo {
@@ -139,6 +145,10 @@ fn webdav_live() {
         os: "windows".into(),
         app_version: "e0".into(),
         last_seen: chrono::Utc::now(),
+        layout: 0,
+        installs: Vec::new(),
+        kind: None,
+        extra: Default::default(),
     })
     .unwrap();
     let devices = repo.list_devices().unwrap();

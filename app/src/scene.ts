@@ -20,11 +20,25 @@ export const SCENE_GAME: Record<string, string> = {
   "game-detail-conflict": "bloodborne-lantern",
   "game-detail-pending": "zelda-oot-longshot",
   versions: "zelda-oot-longshot",
+  "save-sources": "celeste",
+  "game-newer": "celeste",
+  // The save migration screen, opened on the newer progress of another version.
+  migrate: "celeste",
+  "migrate-xbox": "denshattack-xbox",
+  "migrate-pick": "denshattack-xbox",
+  "cloud-game": "hollow-knight",
   "game-settings": "zelda-oot-longshot",
   "art-picker": "fe-fortunes-weave",
   "game-screenshots": "zelda-oot-longshot",
   "game-achievements": "bloodborne-lantern",
   "game-files": "fe-fortunes-weave",
+  "game-steam-settings": "slay-the-spire",
+  // Steam zeroed the shortcut's playtime: the offer to put it back.
+  "game-steam-playtime": "zelda-oot-longshot",
+  // The library's own samples (mock.ts `libraryExtras`): a Steam game set to 「不备份」, and the Steam
+  // version of a game whose Xbox version was added first, opened as the current one.
+  "game-not-backed-up": "elden-ring",
+  "game-current-version": "denshattack-2",
 };
 
 /** Settings scenes and the section they scroll to. */
@@ -35,21 +49,35 @@ export const SCENE_SETTINGS: Record<string, string | null> = {
   "settings-cloud-folder": "settings-cloud",
   "settings-cloud-migrate": "settings-cloud",
   "settings-cloud-webdav": "cloud-webdav",
+  "settings-cloud-nutstore": "cloud-nutstore",
   "settings-cloud-s3": "cloud-s3",
   "settings-cloud-quark": "cloud-quark",
   "settings-language": "settings-language",
+  "settings-devices": "settings-devices",
   "settings-sgdb": "settings-sgdb",
+  "settings-steam": "settings-steam",
   "settings-steam-plugin": "settings-steam-plugin",
   "settings-achievements": "settings-achievements",
+  "settings-accounts": "settings-xbox",
   "settings-speed": "settings-speed",
+  // Big screen & Switch as on Linux: the Decky plugin and the background service.
+  "settings-linux": "settings-handheld",
+  // The Switch panel: a paired Switch with direct cloud access.
+  "settings-switch": "settings-switch",
+  // Settings → About with the report dialog open.
+  report: "settings-about",
 };
 
 /** "Add game" scenes and their tab. */
-export const SCENE_ADD: Record<string, "scan" | "cloud" | "ludusavi" | "manual"> = {
-  "add-game-scan": "scan",
-  "add-game-scan-folder": "scan",
-  "add-game-cloud": "cloud",
-  "add-game-manual": "manual",
-  "save-finder": "scan",
-  "add-to-steam": "scan",
+export const SCENE_ADD: Record<string, "platforms" | "emulators" | "others"> = {
+  "add-game-platforms": "platforms",
+  "add-game-setup": "platforms",
+  "add-game-scan": "others",
+  "add-game-scan-folder": "others",
+  "add-game-manual": "others",
+  "save-finder": "others",
+  "add-to-steam": "others",
+  "add-game-emulator": "emulators",
+  "add-game-emulator-games": "emulators",
+  "add-game-file": "others",
 };

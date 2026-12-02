@@ -1,8 +1,58 @@
 # 更新日志 / Changelog
 
-每个版本的说明会原样显示在 GitHub Release 页面和应用内的更新提示里。每一节都必须同时包含 `### 中文` 和 `### English`，发版时会自动检查。发版流程见 [docs/release-process.md](docs/release-process.md)。
+每个版本的说明会原样显示在 GitHub Release 页面和应用内的更新提示里。每一节都必须同时包含 `### 中文` 和 `### English`，CI 每次都会检查。最上面一节是还没发布的下一个版本，随改动一点点写满。发版流程见 [docs/release-process.md](docs/release-process.md)。
 
-Each section is shown as-is on the GitHub Release page and in the in-app update prompt. Every section must contain both `### 中文` and `### English`; this is checked when releasing. See [docs/release-process.md](docs/release-process.md).
+Each section is shown as-is on the GitHub Release page and in the in-app update prompt. Every section must contain both `### 中文` and `### English`; CI checks this every time. The top section is the next, unreleased version and fills up as changes land. See [docs/release-process.md](docs/release-process.md).
+
+## 1.0.0
+
+### 中文
+
+Ludonimbus 1.0 来了！它现在是你的个人云端游戏数据中心：存档、游戏时间、成就和截图，都放在你自己的云盘里。从 Steam 启动的游戏照样自动同步；其他平台、其他版本之间什么时候换存档，由你决定。
+
+这次的主要新功能：
+
+- 一个游戏一张卡：同一个游戏的 Steam、Xbox、Epic、GOG、模拟器和 Switch 版本放在一起，各自的进度都留着。别的版本玩得更远时会提醒你，点一下就能接着玩。
+- 存档转换：把存档带到同一个游戏的另一个版本，比如 Xbox 应用和 Steam 之间、Switch 和 Ryujinx / Eden 之间、星露谷物语的电脑版和 Switch 版之间。写入前会先留一份，随时能撤销。
+- 联网自动同步：给一个游戏打开以后，你在别的设备上玩出的新进度会在后台自动取回来，不从 Steam 启动也一样。
+- 模拟器更好用：选一个文件夹，就列出模拟器里的全部游戏，还没存档的也能加；每个模拟器一个管理面板，换模拟器程序时所有游戏跟着走。
+- 游戏时间看得明白：Steam、Xbox、Epic 和各个模拟器记的时间合在一起，同一段只算一次；点开能看到每部分从哪来，算错或漏算了可以自己改。登录 Xbox 和 Epic 账号后，它们记的时间也算进来，Xbox 的成就也一起显示。
+- 和 Steam 更合得来：游戏一键加入 Steam，Steam 开着也不用关，封面、背景和 Logo 自动配好；在 Ludonimbus 里改名，Steam 里跟着改；Steam 少记了游戏时间、成就显示不对时，点一下就能恢复；收藏和收藏夹会和 Steam 双向同步，拖动卡片就能整理游戏库。
+- 大屏幕模式：用手柄操作的界面，掌机和电视都合适，选好游戏直接开玩。
+- 更多设备：Linux、Steam Deck 和 DroidDeck 都能用了（预览）；Switch 自制软件版现在也能不经过电脑，直接把存档备份到云盘（预览）。
+- 游戏本体也能备份：模拟器游戏、重编译游戏和你自己添加的游戏，可以连游戏本体一起放进云盘，Switch 游戏还会带上更新和 DLC。
+- 百度网盘可以直接用百度账号登录了（实验性）。
+- 遇到问题点一下就能反馈：认错了游戏、找不到存档、缺少转换规则时，侧栏左下角的「反馈」会帮你写好报告，不需要 GitHub 账号。
+- 全新的像素风图标，界面也更清爽了。
+
+升级说明
+
+- 从 0.6 升级什么都不用做：游戏、存档和游戏时间都会带过来，云端原来的文件一个都不动。请把所有设备都更新到 1.0，还在 0.6 的设备看不到 1.0 存的存档。
+- Windows 安装包暂时还没有代码签名。安装时如果 Windows 提示「已保护你的电脑」，点「更多信息」→「仍要运行」。
+
+### English
+
+Ludonimbus 1.0 is here! It's now your personal cloud hub for game data: saves, play time, achievements and screenshots, all in your own cloud storage. Games you start from Steam still sync by themselves, and you decide when saves move between platforms and versions.
+
+What's new:
+
+- One card per game: the Steam, Xbox, Epic, GOG, emulator and Switch versions of a game sit together, each keeping its own progress. When another version has played further, Ludonimbus tells you, and one click carries on from there.
+- Save conversion: take your saves to another version of the same game, such as between the Xbox app and Steam, between a Switch and Ryujinx or Eden, or between Stardew Valley on PC and on Switch. Your current save is kept first, so you can always undo.
+- Online auto-sync: turn it on for a game and the progress you make on your other devices is fetched in the background, even when you don't start the game from Steam.
+- Better emulator support: pick a folder and see every game the emulator has, even ones without saves yet. Each emulator gets a panel of its own, and when you switch to another build of an emulator, all its games follow.
+- Play time that adds up: what Steam, Xbox, Epic and your emulators counted is put together, with no hour counted twice. Open it to see where the time comes from, and fix anything counted wrong or missed. Sign in to Xbox and Epic and their play time counts too, with your Xbox achievements alongside.
+- Friendlier with Steam: add games to Steam in one click without closing Steam, with covers, backgrounds and logos picked for you. Rename a game in Ludonimbus and Steam follows. If Steam loses play time or shows achievements wrong, one click puts them right. Favorites and collections sync both ways with Steam, and you can arrange your library by dragging cards.
+- Big screen mode: a controller-friendly interface for handhelds and TVs. Pick a game and play.
+- More devices: Linux, Steam Deck and DroidDeck (preview). The Switch homebrew app can now back up your saves straight to your cloud, without a PC (preview).
+- Back up the games themselves: emulator games, recompiled games and games you added yourself can go to your cloud too, Switch games with their updates and DLC.
+- Baidu Netdisk: sign in with your Baidu account (experimental).
+- Report a problem in one click: when a game is recognized wrong, saves can't be found or a conversion is missing, Feedback at the bottom of the sidebar writes the report for you, no GitHub account needed.
+- A new pixel-art icon and a cleaner look.
+
+Upgrading
+
+- Nothing to do when upgrading from 0.6: your games, saves and play time come along, and none of the old files in your cloud are touched. Please update all your devices to 1.0: a device still on 0.6 can't see saves made by 1.0.
+- The Windows installer isn't code-signed yet. If Windows says it protected your PC, click More info → Run anyway.
 
 ## 0.6.2
 

@@ -1,12 +1,12 @@
 //! `ludonimbus` command line: scripting and troubleshooting.
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use clap::{Parser, Subcommand};
 use ludonimbus_core::cloud::{self, oauth};
 use ludonimbus_core::config::{self, CloudConfig};
 use ludonimbus_core::snapshot::{self, Trigger};
 use ludonimbus_core::sync::{self, Ctx, Resolution};
-use ludonimbus_core::{discover, games, ludusavi, paths, steam};
+use ludonimbus_core::{discover, games, join, ludusavi, paths, steam, steamcloud};
 use std::path::PathBuf;
 
 mod gamebackup;
@@ -42,9 +42,44 @@ enum Cmd {
     Snapshots { key: String },
     /// Restore a snapshot (current saves are protected first)
     Restore { key: String, id: String },
+    /// Show the save line a game could share with a version that keeps the
+    /// same saves in other folders, or answer
+    Join {
+        key: String,
+        /// Share that line from here on (then sync with it)
+        #[arg(long, conflicts_with_all = ["decline", "leave"])]
+        accept: bool,
+        /// Don't suggest that line again
+        #[arg(long, conflicts_with = "leave")]
+        decline: bool,
+        /// Stop sharing: back to this version's own line
+        #[arg(long)]
+        leave: bool,
+    },
+    /// Show the save lines of a game, or make it follow another one on this
+    /// device
+    Lines {
+        key: String,
+        /// Share saves with the game's other devices
+        #[arg(long, conflicts_with_all = ["own", "follow"])]
+        shared: bool,
+        /// Keep this device's saves to itself
+        #[arg(long, conflicts_with = "follow")]
+        own: bool,
+        /// Follow the line another device keeps to itself (its id)
+        #[arg(long)]
+        follow: Option<String>,
+        /// A name for this device's own line
+        #[arg(long, requires = "own")]
+        name: Option<String>,
+    },
     /// Steam integration
     #[command(subcommand)]
     Steam(SteamCmd),
+    /// Games installed through Steam: backup only, taking over from Steam
+    /// Cloud, handing back
+    #[command(subcommand)]
+    SteamCloud(SteamCloudCmd),
     /// Cloud provider
     #[command(subcommand)]
     Cloud(CloudCmd),
@@ -74,6 +109,19 @@ enum Cmd {
     /// Game backups: the game's own files in the cloud
     #[command(subcommand)]
     GameBackup(gamebackup::Cmd),
+    /// Games' rules (rules/games/)
+    #[command(subcommand)]
+    Rules(RulesCmd),
+}
+
+#[derive(Subcommand)]
+enum RulesCmd {
+    /// Look over game rule files before they go in: their fields and their
+    /// sample saves (rules/README.md)
+    Check {
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -106,6 +154,89 @@ enum SteamCmd {
     Repair { key: String },
     /// Check every linked shortcut
     Health,
+}
+
+#[derive(Subcommand)]
+enum SteamCloudCmd {
+    /// Games Steam installed, and how each stands
+    List,
+    /// Add games Steam installed (backup only)
+    Add {
+        #[arg(required = true)]
+        appids: Vec<u32>,
+    },
+    /// How a game stands with Steam Cloud
+    Status { key: String },
+    /// Let Ludonimbus keep a game's saves (Steam Cloud must be off for it)
+    TakeOver {
+        key: String,
+        /// Leave the launch options alone: the game is synced in the
+        /// background while it isn't running
+        #[arg(long)]
+        no_wrapper: bool,
+    },
+    /// Give a game back to Steam Cloud
+    HandBack { key: String },
+    /// Add every game Steam installed whose save location is known (backup only)
+    BackupAll,
+    /// Take over every game that is backup only (Steam Cloud must be off for all games)
+    TakeOverAll {
+        #[arg(long)]
+        no_wrapper: bool,
+    },
+    /// Give every game back to Steam Cloud
+    HandBackAll,
+}
+
+fn print_done(list: &[steamcloud::Done]) {
+    for d in list {
+        let key = d.key.as_deref().unwrap_or("-");
+        match &d.error {
+            None => println!("{:<10} {key}  完成", d.appid),
+            Some(e) => println!("{:<10} {key}  失败：{e}", d.appid),
+        }
+    }
+}
+
+fn steam_cloud(cmd: SteamCloudCmd) -> Result<()> {
+    match cmd {
+        SteamCloudCmd::List => {
+            for a in steamcloud::apps(&config::load()?) {
+                println!(
+                    "{:<10} {:<40} {:<8} {:<16} {}{}",
+                    a.appid,
+                    a.name,
+                    format!("{:?}", a.state),
+                    a.sync_state.unwrap_or_else(|| "-".into()),
+                    if !a.cloud_used {
+                        "[没有 Steam 云] "
+                    } else if a.cloud_enabled {
+                        ""
+                    } else {
+                        "[Steam 云已关] "
+                    },
+                    a.key.map(|k| format!("[已添加: {k}]")).unwrap_or_default()
+                );
+            }
+        }
+        SteamCloudCmd::Add { appids } => print_done(&steamcloud::add_many(&config::load()?, &appids)),
+        SteamCloudCmd::Status { key } => {
+            let cfg = config::load()?;
+            println!("{}", serde_json::to_string_pretty(&steamcloud::status(&cfg, cfg.require_game(&key)?)?)?);
+        }
+        SteamCloudCmd::TakeOver { key, no_wrapper } => {
+            let g = steamcloud::take_over(&Ctx::load()?, &key, !no_wrapper)?;
+            println!("已接管「{}」：存档由 Ludonimbus 同步", g.name);
+        }
+        SteamCloudCmd::HandBack { key } => {
+            let g = steamcloud::hand_back(&Ctx::load()?, &key)?;
+            println!("已把「{}」交还给 Steam 云：请在 Steam 里重新打开它的云存档", g.name);
+        }
+        SteamCloudCmd::BackupAll => print_done(&steamcloud::backup_all(&config::load()?)),
+        SteamCloudCmd::TakeOverAll { no_wrapper } => print_done(&steamcloud::take_over_all(&Ctx::load()?, !no_wrapper)?),
+        SteamCloudCmd::HandBackAll => print_done(&steamcloud::hand_back_all(&Ctx::load()?)),
+    }
+    Ok(())
 }
 
 #[derive(Subcommand)]
@@ -179,7 +310,11 @@ pub(crate) fn human(bytes: u64) -> String {
         v /= 1024.0;
         i += 1;
     }
-    if i == 0 { format!("{bytes} B") } else { format!("{v:.1} {}", U[i]) }
+    if i == 0 {
+        format!("{bytes} B")
+    } else {
+        format!("{v:.1} {}", U[i])
+    }
 }
 
 fn read_secret(prompt: &str) -> Result<String> {
@@ -257,9 +392,9 @@ fn run(cli: Cli) -> Result<()> {
             let ctx = Ctx::load()?;
             let g = ctx.game(&key)?;
             let res = if use_local {
-                Resolution::UseLocal
+                Resolution::UseLocal(None)
             } else if use_cloud {
-                Resolution::UseCloud
+                Resolution::UseCloud(None)
             } else {
                 Resolution::Auto
             };
@@ -294,6 +429,66 @@ fn run(cli: Cli) -> Result<()> {
             let g = ctx.game(&key)?;
             println!("{}", serde_json::to_string_pretty(&sync::restore(&ctx, &g, &id)?)?);
         }
+        Cmd::Join { key, accept, decline, leave } => {
+            let ctx = Ctx::load()?;
+            let g = ctx.game(&key)?;
+            if leave {
+                println!("{}", serde_json::to_string_pretty(&join::leave(&ctx, &g)?)?);
+                return Ok(());
+            }
+            let Some(s) = join::suggestion(&ctx, &g)? else {
+                println!("没有可以共用的存档线");
+                return Ok(());
+            };
+            println!("{}", serde_json::to_string_pretty(&s)?);
+            if accept {
+                println!("{}", serde_json::to_string_pretty(&join::accept(&ctx, &g, &s)?)?);
+            } else if decline {
+                join::decline(&key, &s.def)?;
+            }
+        }
+        Cmd::Lines { key, shared, own, follow, name } => {
+            let choice = match (shared, own, follow) {
+                (true, _, _) => Some(sync::LineChoice::Shared),
+                (_, true, _) => Some(sync::LineChoice::Independent { name }),
+                (_, _, Some(line)) => Some(sync::LineChoice::Follow { line }),
+                _ => None,
+            };
+            if let Some(choice) = choice {
+                let ctx = Ctx::load()?;
+                let g = ctx.game(&key)?;
+                println!("{}", serde_json::to_string_pretty(&sync::use_line(&ctx, &g, choice)?)?);
+            }
+            let ctx = Ctx::load()?;
+            let g = ctx.game(&key)?;
+            for l in sync::lines(&ctx, &g)? {
+                println!(
+                    "{} {:<10} {:<20} {}",
+                    if l.current { "*" } else { " " },
+                    l.id,
+                    if l.shared { "共用".to_string() } else { l.name },
+                    l.devices.join(", ")
+                );
+            }
+        }
+        Cmd::SteamCloud(cmd) => steam_cloud(cmd)?,
+        Cmd::Rules(RulesCmd::Check { files }) => {
+            let mut bad = 0;
+            for f in &files {
+                let c = ludonimbus_core::crosssaves::check_file(f).with_context(|| f.display().to_string())?;
+                println!("{} {}", if c.problems.is_empty() { "ok" } else { "✗ " }, f.display());
+                for n in &c.notes {
+                    println!("    {n}");
+                }
+                for p in &c.problems {
+                    println!("  ✗ {p}");
+                }
+                bad += usize::from(!c.problems.is_empty());
+            }
+            if bad > 0 {
+                bail!("{bad} of {} rule file(s) need changes", files.len());
+            }
+        }
         Cmd::Steam(cmd) => match cmd {
             SteamCmd::Accounts => {
                 let cfg = config::load()?;
@@ -325,11 +520,7 @@ fn run(cli: Cli) -> Result<()> {
             }
             SteamCmd::Add { appid, account, name, adapter, saves } => {
                 let account = account_or_default(account)?;
-                let g = games::add_from_shortcut(
-                    &account,
-                    appid,
-                    games::NewGame { name, adapter, saves, key: None, ludusavi_title: None },
-                )?;
+                let g = games::add_from_shortcut(&account, appid, games::NewGame { name, adapter, saves, key: None, ludusavi_title: None })?;
                 println!("已添加 {}（{}）", g.name, g.key);
             }
             SteamCmd::Enable { key } => {
@@ -362,29 +553,11 @@ fn run(cli: Cli) -> Result<()> {
                 let c = CloudConfig::WebDav { url, username: user, folder };
                 connect_store(c)?;
             }
-            CloudCmd::S3 {
-                endpoint,
-                region,
-                bucket,
-                prefix,
-                access_key,
-                path_style,
-            } => {
-                let c = CloudConfig::S3 {
-                    endpoint,
-                    region,
-                    bucket,
-                    prefix,
-                    access_key_id: access_key,
-                    path_style,
-                };
+            CloudCmd::S3 { endpoint, region, bucket, prefix, access_key, path_style } => {
+                let c = CloudConfig::S3 { endpoint, region, bucket, prefix, access_key_id: access_key, path_style };
                 connect_store(c)?;
             }
-            CloudCmd::Baidu {
-                app_key,
-                secret_key,
-                app_name,
-            } => {
+            CloudCmd::Baidu { app_key, secret_key, app_name } => {
                 let cancel = std::sync::atomic::AtomicBool::new(false);
                 let name = cloud::connect_baidu(
                     &app_key,
@@ -410,17 +583,10 @@ fn run(cli: Cli) -> Result<()> {
                         println!("[{}/{}] {}", p.done + 1, p.total, p.game);
                     }
                 })?;
-                println!(
-                    "已复制 {} 个版本（{}），{} 个已存在而跳过，涉及 {} 个游戏",
-                    r.copied,
-                    human(r.bytes),
-                    r.skipped,
-                    r.games
-                );
+                println!("已复制 {} 个版本（{}），{} 个已存在而跳过，涉及 {} 个游戏", r.copied, human(r.bytes), r.skipped, r.games);
             }
             CloudCmd::Google { client_id, client_secret } => {
-                let client = oauth::GoogleClient::resolve(&client_id, &client_secret)
-                    .ok_or_else(|| anyhow!("需要 --client-id（发布版会内置）"))?;
+                let client = oauth::GoogleClient::resolve(&client_id, &client_secret).ok_or_else(|| anyhow!("需要 --client-id（发布版会内置）"))?;
                 println!("请在打开的浏览器中登录 Google 账号…");
                 let auth = oauth::authorize(&client, std::time::Duration::from_secs(300))?;
                 oauth::store_refresh_token(&auth.refresh_token)?;
@@ -479,12 +645,14 @@ fn run(cli: Cli) -> Result<()> {
                 list.extend(discover::ludusavi_scan(&cfg)?);
             }
             for f in &list {
-                let rule = f
-                    .adapter_name
-                    .clone()
-                    .or_else(|| f.ludusavi_title.as_ref().map(|t| format!("Ludusavi: {t}")))
-                    .unwrap_or_else(|| "需要指定存档".into());
+                let rule =
+                    f.adapter_name.clone().or_else(|| f.ludusavi_title.as_ref().map(|t| format!("Ludusavi: {t}"))).unwrap_or_else(|| "需要指定存档".into());
                 let mut flags = Vec::new();
+                if let Some(p) = &f.platform {
+                    flags.push(format!("{}{}", ludonimbus_core::stores::name(p), if f.not_installed { "（没装）" } else { "" }));
+                } else if f.not_installed {
+                    flags.push("没装".to_string());
+                }
                 if f.steam_cloud {
                     flags.push("Steam 云存档".to_string());
                 }

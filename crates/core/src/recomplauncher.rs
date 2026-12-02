@@ -24,11 +24,31 @@ pub struct Installed {
     pub more_save_places: Vec<String>,
 }
 
+/// A game file RecompLauncher found in its ROM folders (the originals some
+/// recomps read, which emulators can start as well).
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+pub struct Rom {
+    pub path: PathBuf,
+    /// The console, as RecompLauncher names it (`switch`…).
+    pub system: String,
+    /// The file's title, e.g. `MONSTER HUNTER GENERATIONS ULTIMATE [0100770008dd8000][v0]`.
+    pub title: String,
+}
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(default)]
+struct Settings {
+    rom_dirs: Vec<PathBuf>,
+}
+
 #[derive(Debug, Deserialize, Default)]
 #[serde(default)]
 struct Library {
     installed: BTreeMap<String, Installed>,
     project_aliases: BTreeMap<String, String>,
+    roms: Vec<Rom>,
+    settings: Settings,
 }
 
 /// Whether `exe` is RecompLauncher itself.
@@ -80,6 +100,34 @@ pub fn installed(launcher: Option<&Path>) -> Vec<Installed> {
     out
 }
 
+/// The game files RecompLauncher found, that are still there.
+pub fn roms(launcher: Option<&Path>) -> Vec<Rom> {
+    let mut out: Vec<Rom> = Vec::new();
+    for dir in data_dirs(launcher) {
+        let Some(lib) = read_library(&dir) else { continue };
+        for r in lib.roms {
+            if r.path.is_file() && !out.iter().any(|x| x.path == r.path) {
+                out.push(r);
+            }
+        }
+    }
+    out
+}
+
+/// The folders RecompLauncher looks for game files in.
+pub fn rom_dirs(launcher: Option<&Path>) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    for dir in data_dirs(launcher) {
+        let Some(lib) = read_library(&dir) else { continue };
+        for d in lib.settings.rom_dirs {
+            if d.is_dir() && !out.contains(&d) {
+                out.push(d);
+            }
+        }
+    }
+    out
+}
+
 /// The installed game a `--play` id names (following renamed ids).
 pub fn find_installed(launcher: Option<&Path>, id: &str) -> Option<Installed> {
     for dir in data_dirs(launcher) {
@@ -104,11 +152,7 @@ pub fn detect(exe: &Path, args: &str) -> Option<Detected> {
     }
     let id = play_id(args)?;
     let adapter = adapters::find_recomplauncher(&id)?;
-    Some(Detected {
-        adapter,
-        install: find_installed(Some(exe), &id).map(|g| g.path),
-        via_recomplauncher: true,
-    })
+    Some(Detected { adapter, install: find_installed(Some(exe), &id).map(|g| g.path), via_recomplauncher: true })
 }
 
 /// A save place picked in RecompLauncher, in Ludonimbus' syntax.
@@ -142,8 +186,8 @@ mod tests {
         assert_eq!(play_id("--play zelda64recomp").as_deref(), Some("zelda64recomp"));
         assert_eq!(play_id("--fullscreen --play \"project-helix--fe2\"").as_deref(), Some("project-helix--fe2"));
         assert_eq!(play_id("--bigpicture"), None);
-        assert!(is_launcher(Path::new(r"C:\Apps\RecompLauncher\recomplauncher.exe")));
-        assert!(!is_launcher(Path::new(r"C:\Games\Zelda64Recompiled.exe")));
+        assert!(is_launcher(Path::new("C:/Apps/RecompLauncher/recomplauncher.exe")));
+        assert!(!is_launcher(Path::new("C:/Games/Zelda64Recompiled.exe")));
         assert_eq!(convert_place("{local}/Zelda64Recompiled/saves/").as_deref(), Some("{localappdata}/Zelda64Recompiled/saves"));
         assert_eq!(convert_place("{data}/saves").as_deref(), Some("{install}/recompdata/saves"));
         assert_eq!(convert_place("{localx}/a"), None);

@@ -2,8 +2,10 @@
 //!
 //! Launchers often start the real game and exit immediately, so the game is
 //! started inside a Windows Job Object and we wait until the job has no
-//! active processes. Process-name watching is the fallback for games that
-//! escape the job.
+//! active processes. On Linux the wrapper becomes a "child subreaper":
+//! processes whose parent exits are handed to it instead of init, so it can
+//! wait until none of its descendants is left (Proton's wine processes
+//! included). Process-name watching is the fallback for games that escape.
 
 use anyhow::{Context, Result};
 use std::path::Path;
@@ -15,7 +17,11 @@ pub fn process_names() -> Vec<String> {
     {
         win::process_names()
     }
-    #[cfg(not(windows))]
+    #[cfg(unix)]
+    {
+        unix::process_names()
+    }
+    #[cfg(not(any(windows, unix)))]
     {
         Vec::new()
     }
@@ -34,15 +40,64 @@ pub fn pid_alive(pid: u32) -> bool {
     {
         win::pid_alive(pid)
     }
-    #[cfg(not(windows))]
+    #[cfg(unix)]
+    {
+        unix::pid_alive(pid)
+    }
+    #[cfg(not(any(windows, unix)))]
     {
         let _ = pid;
         false
     }
 }
 
+/// When the process `pid` started, as a number that only means something
+/// compared with another one from here: a process id is reused once its
+/// process is gone, its start time tells the two apart. `None` when it
+/// can't be told.
+pub fn started(pid: u32) -> Option<u64> {
+    #[cfg(windows)]
+    {
+        win::started(pid)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        unix::started(pid)
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        let _ = pid;
+        None
+    }
+}
+
+/// Linux: let the wrapper finish its work when Steam ends the game (its
+/// "Exit game" sends SIGTERM to the whole process tree): the signal is
+/// noted, the game exits, and the saves are still uploaded. Where stopping
+/// is safe, the wrapper asks [`termination_requested`]. The game's own
+/// handling of the signal is its own: a caught signal is back to the
+/// default in a program that is started, and nothing is blocked.
+pub fn defer_termination() {
+    #[cfg(unix)]
+    unix::defer_sigterm();
+}
+
+/// Whether this process was asked to stop since [`defer_termination`]
+/// (Linux: SIGTERM). Always `false` where there is no such signal.
+pub fn termination_requested() -> bool {
+    #[cfg(unix)]
+    {
+        unix::terminated()
+    }
+    #[cfg(not(unix))]
+    {
+        false
+    }
+}
+
 /// Start the game and block until it (and everything it spawned) has exited.
-/// Returns the exit code of the started process.
+/// Returns the exit code of the started process. `envs` are set for the
+/// game on top of this process's environment.
 ///
 /// With `on_game_exit`, the `wait_for` processes (the real game) are watched
 /// while the launcher is still open, and the callback runs every time the
@@ -50,20 +105,21 @@ pub fn pid_alive(pid: u32) -> bool {
 pub fn launch_and_wait(
     exe: &Path,
     args: &[String],
+    envs: &[(String, String)],
     work_dir: &Path,
     wait_for: &[String],
     mut on_game_exit: Option<&mut dyn FnMut()>,
     log: &dyn Fn(&str),
 ) -> Result<i32> {
     let mut cmd = std::process::Command::new(exe);
-    cmd.args(args).current_dir(work_dir);
+    cmd.args(args).envs(envs.iter().map(|(k, v)| (k, v))).current_dir(work_dir);
 
     #[cfg(windows)]
     let job = win::Job::new().ok();
+    #[cfg(target_os = "linux")]
+    let subreaper = unix::become_subreaper();
 
-    let mut child = cmd
-        .spawn()
-        .with_context(|| crate::tr!("无法启动 {}", "Couldn't start {}", exe.display()))?;
+    let mut child = cmd.spawn().with_context(|| crate::tr!("无法启动 {}", "Couldn't start {}", exe.display()))?;
     log(&format!("started pid {}", child.id()));
 
     #[cfg(windows)]
@@ -77,7 +133,9 @@ pub fn launch_and_wait(
         },
         None => false,
     };
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    let tracked = subreaper;
+    #[cfg(not(any(windows, target_os = "linux")))]
     let tracked = false;
 
     let started = Instant::now();
@@ -101,7 +159,14 @@ pub fn launch_and_wait(
             (Some(j), true) => j.active_processes() > 0,
             _ => exit.is_none(),
         };
-        #[cfg(not(windows))]
+        #[cfg(target_os = "linux")]
+        let active = if tracked {
+            unix::reap_orphans(child.id());
+            exit.is_none() || unix::live_descendants(std::process::id(), child.id()) > 0
+        } else {
+            exit.is_none()
+        };
+        #[cfg(not(any(windows, target_os = "linux")))]
         let active = exit.is_none();
 
         if watch_game {
@@ -112,9 +177,7 @@ pub fn launch_and_wait(
                 game_seen = true;
                 game_ever_seen = true;
                 game_gone_since = None;
-            } else if game_seen
-                && game_gone_since.get_or_insert_with(Instant::now).elapsed() >= Duration::from_secs(3)
-            {
+            } else if game_seen && game_gone_since.get_or_insert_with(Instant::now).elapsed() >= Duration::from_secs(3) {
                 game_seen = false;
                 game_gone_since = None;
                 if active {
@@ -131,7 +194,7 @@ pub fn launch_and_wait(
         std::thread::sleep(Duration::from_millis(if watch_game { 1000 } else { 500 }));
     }
     if tracked {
-        log("job is empty");
+        log("all started processes have exited");
     }
     let (code, main_lifetime) = match exit {
         Some(e) => e,
@@ -180,10 +243,7 @@ pub fn wait_quiesce(patterns: &[std::path::PathBuf], max: Duration) {
     }
     let start = Instant::now();
     loop {
-        let busy = patterns
-            .iter()
-            .flat_map(|p| matching_files(p))
-            .any(|f| file_in_use(&f));
+        let busy = patterns.iter().flat_map(|p| matching_files(p)).any(|f| file_in_use(&f));
         if !busy || start.elapsed() > max {
             return;
         }
@@ -198,11 +258,7 @@ fn matching_files(pattern: &Path) -> Vec<std::path::PathBuf> {
     };
     let dir_end = s[..idx].rfind('/').unwrap_or(0);
     let dir = std::path::PathBuf::from(&s[..dir_end]);
-    let Ok(glob) = globset::GlobBuilder::new(&s)
-        .case_insensitive(true)
-        .literal_separator(true)
-        .build()
-    else {
+    let Ok(glob) = globset::GlobBuilder::new(&s).case_insensitive(true).literal_separator(true).build() else {
         return Vec::new();
     };
     let m = glob.compile_matcher();
@@ -247,7 +303,7 @@ mod tests {
         // A leftover lock file nobody holds open does not block.
         assert!(!file_in_use(&lock));
         let start = Instant::now();
-        wait_quiesce(&[pattern.clone()], Duration::from_secs(5));
+        wait_quiesce(std::slice::from_ref(&pattern), Duration::from_secs(5));
         assert!(start.elapsed() < Duration::from_secs(1));
         // While a process holds it open, it counts as busy.
         let held = std::fs::File::open(&lock).unwrap();
@@ -263,10 +319,7 @@ mod tests {
         let game = tmp.path().join("ln-fake-game.exe");
         std::fs::copy(r"C:\Windows\System32\PING.EXE", &game).unwrap();
         // The "launcher" starts the game, then stays open ~6 s.
-        let script = format!(
-            "start /b {} -n 2 127.0.0.1 >nul & ping -n 7 127.0.0.1 >nul",
-            game.display()
-        );
+        let script = format!("start /b {} -n 2 127.0.0.1 >nul & ping -n 7 127.0.0.1 >nul", game.display());
         let calls = std::cell::Cell::new(0);
         let launcher_done = std::cell::Cell::new(false);
         let mut cb = || {
@@ -277,6 +330,7 @@ mod tests {
         let code = launch_and_wait(
             Path::new(r"C:\Windows\System32\cmd.exe"),
             &["/c".to_string(), script],
+            &[],
             tmp.path(),
             &["ln-fake-game.exe".to_string()],
             Some(&mut cb),
@@ -290,22 +344,35 @@ mod tests {
         // The game was seen running, so no extra "wait for it to appear" delay.
         assert!(start.elapsed() < Duration::from_secs(10));
     }
+
+    #[test]
+    fn the_game_gets_the_variables_given_for_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let env = [("LUDONIMBUS_TEST_CODE".to_string(), "7".to_string())];
+        let cmd = Path::new(r"C:\Windows\System32\cmd.exe");
+        let code = launch_and_wait(cmd, &["/c".to_string(), "exit %LUDONIMBUS_TEST_CODE%".to_string()], &env, tmp.path(), &[], None, &|_| {}).unwrap();
+        assert_eq!(code, 7);
+    }
+
+    #[test]
+    fn a_process_it_may_not_look_at_is_still_running() {
+        assert!(pid_alive(std::process::id()));
+        // "System" (pid 4) is always there, and a process that isn't an
+        // administrator's may not open it.
+        assert!(pid_alive(4));
+        assert!(!pid_alive(u32::MAX - 3));
+    }
 }
 
 #[cfg(windows)]
 mod win {
     use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
-    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
-    };
+    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ACCESS_DENIED, HANDLE, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS};
     use windows_sys::Win32::System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, JobObjectBasicAccountingInformation,
-        QueryInformationJobObject, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectBasicAccountingInformation, QueryInformationJobObject, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
     };
-    use windows_sys::Win32::System::Threading::{
-        GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
-    };
+    use windows_sys::Win32::System::Threading::{GetExitCodeProcess, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
 
     pub struct Job(HANDLE);
 
@@ -382,12 +449,176 @@ mod win {
         unsafe {
             let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
             if h.is_null() {
-                return false;
+                // Denied: the process is there, it just isn't ours to look at
+                // (another user's, or one guarded by an anti-cheat). A process
+                // that is gone gives "invalid parameter".
+                return GetLastError() == ERROR_ACCESS_DENIED;
             }
             let mut code = 0u32;
             let ok = GetExitCodeProcess(h, &mut code);
             CloseHandle(h);
             ok != 0 && code == STILL_ACTIVE
+        }
+    }
+
+    /// The creation time of the process, in 100 ns units.
+    pub fn started(pid: u32) -> Option<u64> {
+        use windows_sys::Win32::Foundation::FILETIME;
+        unsafe {
+            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if h.is_null() {
+                return None;
+            }
+            let zero = || FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+            let (mut created, mut exited, mut kernel, mut user) = (zero(), zero(), zero(), zero());
+            let ok = GetProcessTimes(h, &mut created, &mut exited, &mut kernel, &mut user);
+            CloseHandle(h);
+            (ok != 0).then(|| (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime))
+        }
+    }
+}
+
+#[cfg(unix)]
+mod unix {
+    use std::collections::HashMap;
+
+    /// `(pid, parent pid, state)` of every process, from `/proc/<pid>/stat`.
+    fn table() -> Vec<(u32, u32, char)> {
+        let Ok(rd) = std::fs::read_dir("/proc") else { return Vec::new() };
+        rd.flatten()
+            .filter_map(|e| e.file_name().to_str()?.parse::<u32>().ok())
+            .filter_map(|pid| {
+                let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+                // `pid (name) S ppid …`; the name may hold spaces and parentheses.
+                let rest = &stat[stat.rfind(')')? + 2..];
+                let mut it = rest.split_whitespace();
+                let state = it.next()?.chars().next()?;
+                let ppid = it.next()?.parse().ok()?;
+                Some((pid, ppid, state))
+            })
+            .collect()
+    }
+
+    /// Names of the running processes, lowercase: the short name, the full
+    /// program name, and for Windows games under Proton / Wine the `.exe`
+    /// on their command line (that's what the game's rules list).
+    pub fn process_names() -> Vec<String> {
+        let mut out = Vec::new();
+        let Ok(rd) = std::fs::read_dir("/proc") else { return out };
+        for e in rd.flatten() {
+            let Some(pid) = e.file_name().to_str().and_then(|s| s.parse::<u32>().ok()) else { continue };
+            if let Ok(comm) = std::fs::read_to_string(format!("/proc/{pid}/comm")) {
+                out.push(comm.trim().to_lowercase());
+            }
+            let Ok(cmd) = std::fs::read(format!("/proc/{pid}/cmdline")) else { continue };
+            for (i, arg) in cmd.split(|&b| b == 0).filter(|a| !a.is_empty()).enumerate() {
+                let arg = String::from_utf8_lossy(arg);
+                let name = arg.rsplit(['/', '\\']).next().unwrap_or(&arg).to_lowercase();
+                if i == 0 || name.ends_with(".exe") {
+                    out.push(name);
+                }
+            }
+        }
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    pub fn pid_alive(pid: u32) -> bool {
+        match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+            Ok(stat) => stat.rfind(')').and_then(|i| stat[i + 2..].chars().next()).is_some_and(|s| s != 'Z'),
+            Err(_) => false,
+        }
+    }
+
+    /// When the process started, in clock ticks since boot (`starttime`,
+    /// the 22nd field of `/proc/<pid>/stat`).
+    #[cfg(target_os = "linux")]
+    pub fn started(pid: u32) -> Option<u64> {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        // After `pid (name) ` come the fields from the 3rd on.
+        stat[stat.rfind(')')? + 2..].split_whitespace().nth(19)?.parse().ok()
+    }
+
+    /// Become the reaper of our orphaned descendants (Linux 3.4+).
+    #[cfg(target_os = "linux")]
+    pub fn become_subreaper() -> bool {
+        unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1 as libc::c_ulong, 0, 0, 0) == 0 }
+    }
+
+    /// Live (not zombie) processes below `root`, other than ones we don't
+    /// wait for. `main` is the started process (std waits for it itself).
+    pub fn live_descendants(root: u32, main: u32) -> usize {
+        let t = table();
+        let parent: HashMap<u32, (u32, char)> = t.iter().map(|&(p, pp, s)| (p, (pp, s))).collect();
+        t.iter()
+            .filter(|&&(pid, _, state)| state != 'Z' && pid != root)
+            .filter(|&&(pid, _, _)| {
+                let mut cur = pid;
+                for _ in 0..64 {
+                    match parent.get(&cur) {
+                        Some(&(pp, _)) if pp == root => return true,
+                        Some(&(pp, _)) if pp > 1 => cur = pp,
+                        _ => return false,
+                    }
+                }
+                false
+            })
+            .filter(|&&(pid, _, _)| pid != main || pid_alive(main))
+            .count()
+    }
+
+    /// Collect the exit status of orphans handed to us (not the started
+    /// process: `Child` collects that one).
+    pub fn reap_orphans(main: u32) {
+        let me = std::process::id();
+        for (pid, ppid, state) in table() {
+            if ppid == me && state == 'Z' && pid != main {
+                let mut status = 0;
+                unsafe {
+                    libc::waitpid(pid as libc::pid_t, &mut status, libc::WNOHANG);
+                }
+            }
+        }
+    }
+
+    static TERM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+    extern "C" fn on_term(_: libc::c_int) {
+        TERM.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// A handler, not "ignore": an ignored signal would stay ignored in the
+    /// game started from here, a handled one is back to the default there.
+    pub fn defer_sigterm() {
+        unsafe {
+            libc::signal(libc::SIGTERM, on_term as *const () as libc::sighandler_t);
+        }
+    }
+
+    pub fn terminated() -> bool {
+        TERM.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn sees_itself() {
+            assert!(pid_alive(std::process::id()));
+            assert!(!pid_alive(u32::MAX - 1));
+            let names = process_names();
+            assert!(!names.is_empty());
+        }
+
+        #[test]
+        fn sigterm_is_noted_and_the_process_goes_on() {
+            defer_sigterm();
+            unsafe {
+                libc::raise(libc::SIGTERM);
+            }
+            assert!(terminated());
         }
     }
 }

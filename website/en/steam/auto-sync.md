@@ -2,15 +2,17 @@
 
 For non-Steam games that are already in Steam, turn on "Steam auto-sync" and their saves sync whenever you start them from Steam: newer saves are pulled before the game starts, and new saves are uploaded after it exits.
 
+Games installed from the Steam store don't use this switch, see [Games Steam installed](./steam-cloud.md).
+
 ## Turn it on
 
-1. Open the game in the library and find the "Steam auto-sync" section; switch it on.
+1. Open the game in the game library: the "Steam auto-sync" card is right under the action bar; switch it on. For a game with several versions, first open the one you start from Steam: click its name on its version card in the progress.
 2. If Steam is running, Ludonimbus explains that it needs to close Steam briefly: Steam overwrites shortcut changes made while it runs, so Ludonimbus closes it, makes the change and reopens it. Confirm.
 3. The section now says the game syncs automatically when started from Steam.
 
-![Game page: Steam auto-sync](/screenshots/en/game-detail-steam.png)
+![The game page: Steam auto-sync under the action bar](/screenshots/en/game-detail.png)
 
-Games that aren't in Steam yet have an "Add to Steam…" button instead; see [Add to Steam](./add-to-steam.md).
+Games that aren't in Steam yet have an "Add to Steam…" button instead (a card's right-click menu in the game library has it too); see [Add to Steam](./add-to-steam.md).
 
 ## What changes
 

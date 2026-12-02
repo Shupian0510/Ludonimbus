@@ -1,23 +1,31 @@
 //! [OpenList](https://github.com/OpenListTeam/OpenList) (AGPL-3.0), run by
-//! Ludonimbus to reach Quark through WebDAV.
+//! Ludonimbus to reach Quark and Baidu Netdisk through WebDAV.
 //!
-//! Quark has no API for third-party apps; OpenList's Quark driver talks to
-//! the Quark web API with the cookie of a signed-in browser. Ludonimbus
-//! downloads the official OpenList release once (version and SHA-256 pinned
-//! here), runs it hidden on 127.0.0.1 with a random admin password, mounts
-//! Quark at [`QUARK_MOUNT`] and adds a WebDAV-only user limited to the
-//! Ludonimbus folder. OpenList is not modified or bundled.
+//! - Quark has no API for third-party apps; OpenList's Quark driver talks to
+//!   the Quark web API with the cookie of a signed-in browser.
+//! - Baidu Netdisk has an open API, but only for apps Baidu reviewed:
+//!   OpenList's BaiduNetdisk driver uses the app of OpenList's token service
+//!   (api.oplist.org, "online API"), which also renews its tokens. The
+//!   sign-in comes from that service's page ([`TOKEN_PAGE`],
+//!   [`baidu_token_from`]).
 //!
-//! Layout under `%APPDATA%\Ludonimbus\openlist`:
+//! Ludonimbus downloads the official OpenList release once (version and
+//! SHA-256 pinned here, for Windows x64 and Linux x64 / arm64), runs it
+//! hidden on 127.0.0.1 with a random admin password, mounts the drive at
+//! [`QUARK_MOUNT`] or [`BAIDU_MOUNT`] and adds a WebDAV-only user limited to
+//! the Ludonimbus folder of the drive in use. OpenList is not modified or
+//! bundled.
+//!
+//! Layout under `%APPDATA%\Ludonimbus\openlist` (`~/.config/Ludonimbus/openlist`):
 //!
 //! ```text
-//! v4.2.10/openlist.exe   the program
-//! data/                  OpenList's config.json and database (holds the Quark cookie)
+//! v4.2.10/openlist(.exe) the program
+//! data/                  OpenList's config.json and database (holds the sign-ins)
 //! ludonimbus.json        port and pid of the running server
 //! ```
 //!
 //! Passwords (admin, WebDAV user) are kept in the Windows Credential Manager.
-//! See docs/plan-phase3.md section 1 for the measurements behind the
+//! See docs/archive/plan-phase3.md section 1 for the measurements behind the
 //! listing cache and the forced refreshes.
 
 use crate::cloud::{secrets, Unavailable};
@@ -33,15 +41,43 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 pub const VERSION: &str = "v4.2.10";
-pub const ASSET: &str = "openlist-windows-amd64.zip";
-pub const SHA256: &str = "e5317fb186a541558421ffebd4b0b9579d0292f9e884025f0b85994bbf6c7c81";
-/// Size of [`ASSET`] in bytes (shown before downloading).
-pub const SIZE: u64 = 59_999_218;
+
+/// The release file for this system, its SHA-256 and size in bytes (the
+/// size is shown before downloading): GitHub's asset digests of
+/// [`VERSION`].
+#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+mod asset {
+    pub const ASSET: &str = "openlist-linux-arm64.tar.gz";
+    pub const SHA256: &str = "7a66e2db1beb761cae38f7b7af4ca9c780adccef647d7919adcda9fc25bf45a0";
+    pub const SIZE: u64 = 56_352_425;
+}
+#[cfg(all(target_os = "linux", not(target_arch = "aarch64")))]
+mod asset {
+    pub const ASSET: &str = "openlist-linux-amd64.tar.gz";
+    pub const SHA256: &str = "060dee6fc8adfa79688a35760d218581a64b00cd10359edec097a8de82cef849";
+    pub const SIZE: u64 = 59_576_582;
+}
+#[cfg(not(target_os = "linux"))]
+mod asset {
+    pub const ASSET: &str = "openlist-windows-amd64.zip";
+    pub const SHA256: &str = "e5317fb186a541558421ffebd4b0b9579d0292f9e884025f0b85994bbf6c7c81";
+    pub const SIZE: u64 = 59_999_218;
+}
+pub use asset::{ASSET, SHA256, SIZE};
+
+/// The program's file name in the release.
+const PROGRAM: &str = if cfg!(windows) { "openlist.exe" } else { "openlist" };
 pub const PROJECT_URL: &str = "https://github.com/OpenListTeam/OpenList";
 pub const LICENSE: &str = "AGPL-3.0";
 
 /// Where Quark is mounted inside OpenList.
 pub const QUARK_MOUNT: &str = "/quark";
+/// Where Baidu Netdisk is mounted inside OpenList.
+pub const BAIDU_MOUNT: &str = "/baidu";
+/// OpenList's token service: its page signs in to Baidu with OpenList's own
+/// app and gives back the tokens; the driver renews them there.
+pub const TOKEN_PAGE: &str = "https://api.oplist.org/";
+const TOKEN_RENEW: &str = "https://api.oplist.org/baiduyun/renewapi";
 const WEBDAV_USER: &str = "ludonimbus";
 /// Minutes OpenList keeps directory listings. Its own writes update the
 /// cache; folders that other devices write to are refreshed before reading.
@@ -59,7 +95,7 @@ pub fn home() -> PathBuf {
 }
 
 pub fn exe() -> PathBuf {
-    home().join(VERSION).join("openlist.exe")
+    home().join(VERSION).join(PROGRAM)
 }
 
 /// Credential Manager entry for one of OpenList's passwords (tied to the
@@ -86,10 +122,7 @@ struct State {
 }
 
 fn load_state() -> State {
-    std::fs::read(state_path())
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default()
+    std::fs::read(state_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
 fn save_state(s: &State) -> Result<()> {
@@ -178,20 +211,62 @@ fn download(progress: &dyn Fn(u64, u64)) -> Result<PathBuf> {
     let actual: String = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
     if actual != SHA256 {
         let _ = std::fs::remove_file(&part);
-        bail!(tr!(
-            "下载的 OpenList 校验失败（SHA-256 不一致），请稍后重试",
-            "The downloaded OpenList failed its check (SHA-256 mismatch). Try again later"
-        ));
+        bail!(tr!("下载的 OpenList 校验失败（SHA-256 不一致），请稍后重试", "The downloaded OpenList failed its check (SHA-256 mismatch). Try again later"));
     }
     let dest = home().join(ASSET);
     std::fs::rename(&part, &dest)?;
     Ok(dest)
 }
 
+/// Take the program out of the release: a zip on Windows, a tar.gz on
+/// Linux (unpacked with the system's `tar`).
+fn extract(archive: &Path) -> Result<()> {
+    if ASSET.ends_with(".zip") {
+        return extract_zip(archive);
+    }
+    let tmp = home().join("unpack");
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp)?;
+    let status = Command::new("tar").arg("-xzf").arg(archive).arg("-C").arg(&tmp).stdin(Stdio::null()).status();
+    let program = walk_files(&tmp).into_iter().find(|p| p.file_name().is_some_and(|n| n == PROGRAM));
+    let result = match (status, program) {
+        (Ok(s), Some(p)) if s.success() => {
+            let bytes = std::fs::read(&p)?;
+            util::atomic_write(&exe(), &bytes).and_then(|()| make_executable(&exe()))
+        }
+        _ => Err(anyhow!(tr!("OpenList 安装包已损坏", "The OpenList package is damaged"))),
+    };
+    let _ = std::fs::remove_dir_all(&tmp);
+    result
+}
+
+/// Every file below `dir`.
+fn walk_files(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            out.extend(walk_files(&p));
+        } else {
+            out.push(p);
+        }
+    }
+    out
+}
+
+fn make_executable(p: &Path) -> Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o755))?;
+    }
+    let _ = p;
+    Ok(())
+}
+
 /// Take `openlist.exe` out of the release zip.
-fn extract(zip_path: &Path) -> Result<()> {
-    let mut zip = zip::ZipArchive::new(std::fs::File::open(zip_path)?)
-        .context(tr!("OpenList 安装包已损坏", "The OpenList package is damaged"))?;
+fn extract_zip(zip_path: &Path) -> Result<()> {
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(zip_path)?).context(tr!("OpenList 安装包已损坏", "The OpenList package is damaged"))?;
     let index = (0..zip.len())
         .find(|&i| {
             zip.by_index(i)
@@ -287,10 +362,7 @@ pub struct Running {
 /// (the cloud counts as offline, so a game still starts).
 pub fn ensure_running() -> Result<Running> {
     if !installed() {
-        bail!(tr!(
-            "夸克网盘需要的 OpenList 组件不见了，请在设置里重新连接夸克网盘",
-            "The OpenList component Quark needs is missing. Reconnect Quark in Settings"
-        ));
+        bail!(tr!("网盘需要的 OpenList 组件不见了，请在设置里重新连接", "The OpenList component this cloud needs is missing. Reconnect it in Settings"));
     }
     let st = load_state();
     if st.port != 0 && ping(st.port) {
@@ -311,9 +383,7 @@ pub fn ensure_running() -> Result<Running> {
     if !st.admin_created {
         cmd.env("OPENLIST_ADMIN_PASSWORD", admin_password()?);
     }
-    let child = cmd
-        .spawn()
-        .map_err(|e| anyhow!(Unavailable(tr!("无法启动 OpenList：{e}", "Couldn't start OpenList: {e}"))))?;
+    let child = cmd.spawn().map_err(|e| anyhow!(Unavailable(tr!("无法启动 OpenList：{e}", "Couldn't start OpenList: {e}"))))?;
     let pid = child.id();
     let started = Instant::now();
     while !ping(port) {
@@ -336,8 +406,15 @@ pub fn ensure_running() -> Result<Running> {
 }
 
 fn kill(pid: u32) {
-    let mut cmd = Command::new("taskkill");
-    cmd.args(["/F", "/FI", &format!("PID eq {pid}"), "/FI", "IMAGENAME eq openlist.exe"]);
+    let mut cmd = if cfg!(windows) {
+        let mut c = Command::new("taskkill");
+        c.args(["/F", "/FI", &format!("PID eq {pid}"), "/FI", "IMAGENAME eq openlist.exe"]);
+        c
+    } else {
+        let mut c = Command::new("kill");
+        c.arg(pid.to_string());
+        c
+    };
     hidden(&mut cmd);
     let _ = cmd.status();
 }
@@ -386,12 +463,35 @@ pub struct Api {
     token: String,
 }
 
+/// An answer from OpenList that is not a success. It reads as before; the
+/// code is kept for [`is_session_expired`].
+#[derive(Debug)]
+struct Refused {
+    code: i64,
+    text: String,
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.text)
+    }
+}
+impl std::error::Error for Refused {}
+
 /// OpenList answers HTTP 200 with `{ code, message, data }`.
 fn unwrap_reply(v: Value, what: &str) -> Result<Value> {
     if v["code"].as_i64() == Some(200) {
         return Ok(v["data"].clone());
     }
-    bail!("OpenList {what}: {}", v["message"].as_str().unwrap_or("?"))
+    Err(anyhow!(Refused { code: v["code"].as_i64().unwrap_or(0), text: format!("OpenList {what}: {}", v["message"].as_str().unwrap_or("?")) }))
+}
+
+/// Whether OpenList turned a call down because its own sign-in (the admin
+/// token, which lasts 48 hours) is no longer valid. Code 401 is only ever
+/// OpenList's own session; a Quark sign-in that stopped working comes back
+/// with another code (see [`is_login_error`]).
+pub fn is_session_expired(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| c.downcast_ref::<Refused>().is_some_and(|r| r.code == 401))
 }
 
 impl Api {
@@ -401,20 +501,14 @@ impl Api {
 
     /// Sign in with a known admin password (see [`crate::cloud::quark`]).
     pub fn login_as(port: u16, password: &str) -> Result<Api> {
-        let agent = ureq::AgentBuilder::new()
-            .timeout_connect(Duration::from_secs(5))
-            .timeout_read(Duration::from_secs(60))
-            .build();
+        let agent = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(5)).timeout_read(Duration::from_secs(60)).build();
         let base = format!("http://127.0.0.1:{port}");
         let v: Value = agent
             .post(&format!("{base}/api/auth/login"))
             .send_json(json!({ "username": "admin", "password": password }))
             .map_err(|e| anyhow!(Unavailable(format!("OpenList: {e}"))))?
             .into_json()?;
-        let token = unwrap_reply(v, "login")?["token"]
-            .as_str()
-            .ok_or_else(|| anyhow!("OpenList login: no token"))?
-            .to_string();
+        let token = unwrap_reply(v, "login")?["token"].as_str().ok_or_else(|| anyhow!("OpenList login: no token"))?.to_string();
         Ok(Api { base, agent, token })
     }
 
@@ -430,7 +524,7 @@ impl Api {
 
     /// Any `/api/fs/…` call (`list`, `get`, `copy`, `remove`…) on the whole
     /// mounted drive, for checks and game backups that use files already in
-    /// the drive (docs/plan-game-backup.md, section 10).
+    /// the drive (docs/archive/plan-game-backup.md, section 10).
     pub fn fs(&self, op: &str, body: Value) -> Result<Value> {
         self.call("POST", &format!("/api/fs/{op}"), Some(body))
     }
@@ -453,9 +547,7 @@ impl Api {
     /// The storage mounted at `mount`, if any.
     pub fn storage(&self, mount: &str) -> Result<Option<Value>> {
         let list = self.call("GET", "/api/admin/storage/list", None)?;
-        Ok(list["content"]
-            .as_array()
-            .and_then(|a| a.iter().find(|s| s["mount_path"].as_str() == Some(mount)).cloned()))
+        Ok(list["content"].as_array().and_then(|a| a.iter().find(|s| s["mount_path"].as_str() == Some(mount)).cloned()))
     }
 
     /// Create or update the storage at `mount` and wait until it works.
@@ -497,12 +589,7 @@ impl Api {
 
     /// List `path` straight from the drive (and refresh OpenList's cache).
     pub fn refresh(&self, path: &str) -> Result<()> {
-        self.call(
-            "POST",
-            "/api/fs/list",
-            Some(json!({ "path": path, "password": "", "page": 1, "per_page": 1, "refresh": true })),
-        )
-        .map(|_| ())
+        self.call("POST", "/api/fs/list", Some(json!({ "path": path, "password": "", "page": 1, "per_page": 1, "refresh": true }))).map(|_| ())
     }
 
     /// Create (or reset) the WebDAV-only user limited to `base_path`, with a
@@ -510,9 +597,7 @@ impl Api {
     pub fn ensure_webdav_user(&self, base_path: &str) -> Result<()> {
         let password = random_secret();
         let users = self.call("GET", "/api/admin/user/list", None)?;
-        let existing = users["content"]
-            .as_array()
-            .and_then(|a| a.iter().find(|u| u["username"].as_str() == Some(WEBDAV_USER)).cloned());
+        let existing = users["content"].as_array().and_then(|a| a.iter().find(|u| u["username"].as_str() == Some(WEBDAV_USER)).cloned());
         let mut body = existing.clone().unwrap_or_else(|| json!({ "username": WEBDAV_USER, "role": 0 }));
         body["password"] = json!(password);
         body["base_path"] = json!(base_path);
@@ -526,22 +611,21 @@ impl Api {
 
 /// The WebDAV user's password.
 pub fn webdav_password() -> Result<String> {
-    secrets::load(&key("webdav"))?.ok_or_else(|| {
-        anyhow!(tr!(
-            "找不到夸克网盘的连接信息，请在设置里重新连接夸克网盘",
-            "The Quark connection details are missing. Reconnect Quark in Settings"
-        ))
-    })
+    secrets::load(&key("webdav"))?
+        .ok_or_else(|| anyhow!(tr!("找不到网盘的连接信息，请在设置里重新连接", "The cloud's connection details are missing. Reconnect it in Settings")))
 }
 
 pub const fn webdav_user() -> &'static str {
     WEBDAV_USER
 }
 
-/// True for OpenList / Quark errors that mean the Quark sign-in no longer works.
+/// True for OpenList errors that mean the drive's sign-in no longer works
+/// (Quark's cookie, Baidu's tokens).
 pub fn is_login_error(e: &str) -> bool {
     let e = e.to_lowercase();
-    ["require login", "not login", "login first", "401", "guest", "cookie"].iter().any(|k| e.contains(k))
+    ["require login", "not login", "login first", "401", "guest", "cookie", "refresh token", "refresh_token", "invalid_grant", "expired token"]
+        .iter()
+        .any(|k| e.contains(k))
 }
 
 /// Mount Quark with the cookie of a signed-in browser, create `folder` and
@@ -553,13 +637,68 @@ pub fn connect_quark(cookie: &str, folder: &str) -> Result<()> {
         "cookie": cookie, "root_folder_id": "0", "order_by": "none", "order_direction": "asc",
         "use_transcoding_address": false, "only_list_video_file": false,
     });
-    api.put_storage(QUARK_MOUNT, "Quark", addition).map_err(|e| {
-        anyhow!(tr!(
-            "OpenList 无法用这个登录信息访问夸克网盘：{e}",
-            "OpenList couldn't open Quark with this sign-in: {e}"
-        ))
-    })?;
+    api.put_storage(QUARK_MOUNT, "Quark", addition)
+        .map_err(|e| anyhow!(tr!("OpenList 无法用这个登录信息访问夸克网盘：{e}", "OpenList couldn't open Quark with this sign-in: {e}")))?;
     let base = format!("{QUARK_MOUNT}/{}", folder.trim_matches('/'));
+    api.mkdir(&base)?;
+    api.ensure_webdav_user(&base)
+}
+
+/// What OpenList's BaiduNetdisk driver gets: the refresh token, renewed
+/// through OpenList's token service ("online API"), official downloads.
+/// Every field is given: OpenList fills in its defaults only in its own
+/// web page, not for storages made through its API.
+pub fn baidu_addition(refresh_token: &str) -> Value {
+    json!({
+        "root_folder_path": "/", "order_by": "name", "order_direction": "asc", "download_api": "official",
+        "use_online_api": true, "api_url_address": TOKEN_RENEW, "client_id": "", "client_secret": "",
+        "custom_crack_ua": "netdisk", "refresh_token": refresh_token, "upload_thread": "3", "upload_timeout": 60,
+        "upload_api": "https://d.pcs.baidu.com", "use_dynamic_upload_api": true, "custom_upload_part_size": 0,
+        "low_bandwith_upload_mode": false, "only_list_video_file": false,
+    })
+}
+
+/// The refresh token in the address the token page ends on after signing
+/// in to Baidu: `https://api.oplist.org/#<base64 of JSON>` with
+/// `refresh_token` in it. `None` for any other address.
+pub fn baidu_token_from(url: &str) -> Option<String> {
+    use base64::Engine;
+    let rest = url.strip_prefix(TOKEN_PAGE)?;
+    let fragment = rest.strip_prefix('#')?;
+    let fragment = urlencoding_decode(fragment);
+    let bytes = base64::engine::general_purpose::STANDARD.decode(fragment.trim()).ok()?;
+    let v: Value = serde_json::from_slice(&bytes).ok()?;
+    v["refresh_token"].as_str().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string)
+}
+
+/// `%2B`-style escapes undone (a browser may escape `+`, `/` or `=` in an
+/// address's fragment).
+fn urlencoding_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Some(v) = std::str::from_utf8(&b[i + 1..i + 3]).ok().and_then(|h| u8::from_str_radix(h, 16).ok()) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Mount Baidu Netdisk with the refresh token of OpenList's token page,
+/// create `folder` and the WebDAV user limited to it.
+pub fn connect_baidu(refresh_token: &str, folder: &str) -> Result<()> {
+    let run = ensure_running()?;
+    let api = Api::login(run.port)?;
+    api.put_storage(BAIDU_MOUNT, "BaiduNetdisk", baidu_addition(refresh_token))
+        .map_err(|e| anyhow!(tr!("OpenList 无法用这个登录信息访问百度网盘：{e}", "OpenList couldn't open Baidu Netdisk with this sign-in: {e}")))?;
+    let base = format!("{BAIDU_MOUNT}/{}", folder.trim_matches('/'));
     api.mkdir(&base)?;
     api.ensure_webdav_user(&base)
 }
@@ -577,5 +716,51 @@ mod tests {
     fn login_errors() {
         assert!(is_login_error("failed to list objs: require login [guest]"));
         assert!(!is_login_error("object not found"));
+    }
+
+    #[test]
+    fn an_expired_openlist_session_is_told_apart() {
+        let expired = unwrap_reply(json!({ "code": 401, "message": "token is expired", "data": null }), "/api/fs/list").unwrap_err();
+        assert!(is_session_expired(&expired));
+        assert!(is_session_expired(&expired.context("refresh")));
+        // It reads as before, and not like a Quark sign-in that stopped working.
+        let text = format!("{:#}", unwrap_reply(json!({ "code": 401, "message": "token is expired" }), "/api/fs/list").unwrap_err());
+        assert_eq!(text, "OpenList /api/fs/list: token is expired");
+        assert!(!is_login_error(&text));
+
+        let quark = unwrap_reply(json!({ "code": 500, "message": "failed to list objs: require login [guest]" }), "/api/fs/list").unwrap_err();
+        assert!(!is_session_expired(&quark));
+        assert!(is_login_error(&format!("{quark:#}")));
+        assert!(!is_session_expired(&anyhow!("token is expired")));
+        assert_eq!(unwrap_reply(json!({ "code": 200, "data": { "a": 1 } }), "x").unwrap(), json!({ "a": 1 }));
+    }
+}
+
+#[cfg(test)]
+mod baidu_tests {
+    use super::*;
+    use base64::Engine;
+
+    #[test]
+    fn the_token_page_hands_back_the_refresh_token() {
+        let json = r#"{"access_token":"a.b","refresh_token":"122.abc+/=","driver_txt":"baiduyun_go"}"#;
+        let b64 = base64::engine::general_purpose::STANDARD.encode(json);
+        assert_eq!(baidu_token_from(&format!("{TOKEN_PAGE}#{b64}")).as_deref(), Some("122.abc+/="));
+        let escaped = b64.replace('+', "%2B").replace('/', "%2F").replace('=', "%3D");
+        assert_eq!(baidu_token_from(&format!("{TOKEN_PAGE}#{escaped}")).as_deref(), Some("122.abc+/="), "escaped by the browser");
+        assert_eq!(baidu_token_from(TOKEN_PAGE), None, "the start page");
+        assert_eq!(baidu_token_from("https://openapi.baidu.com/oauth/2.0/authorize#x"), None);
+        let failed = base64::engine::general_purpose::STANDARD.encode(r#"{"message_err":"denied"}"#);
+        assert_eq!(baidu_token_from(&format!("{TOKEN_PAGE}#{failed}")), None);
+    }
+
+    #[test]
+    fn the_baidu_storage_renews_through_the_online_api() {
+        let a = baidu_addition("rt");
+        assert_eq!(a["refresh_token"], "rt");
+        assert_eq!(a["use_online_api"], true);
+        assert_eq!(a["api_url_address"], TOKEN_RENEW);
+        assert_eq!(a["download_api"], "official");
+        assert!(is_login_error("failed to refresh token: invalid_grant"));
     }
 }

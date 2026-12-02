@@ -5,9 +5,11 @@ use super::{Binding, SourceKind};
 use crate::config::GameEntry;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
+use ts_rs::TS;
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(rename = "AchievementCandidate")]
 pub struct Candidate {
     pub binding: Binding,
     /// Game title from the trophy files, when known.
@@ -41,10 +43,8 @@ pub fn candidates(g: &GameEntry) -> Vec<Candidate> {
     // Lantern Engine (Bloodborne): its own trophy log next to the saves.
     if let Some(dir) = install.as_ref().filter(|d| adapter_is(g, "bloodborne-lantern") || d.join("Lantern Engine.exe").is_file()) {
         let user = dir.join("user");
-        let npwr = trophy::lantern_game_dir()
-            .and_then(|d| trophy::npbind_id(&d))
-            .or_else(|| trophy::shadps4_sets(&user).into_iter().next())
-            .unwrap_or_default();
+        let npwr =
+            trophy::lantern_game_dir().and_then(|d| trophy::npbind_id(&d)).or_else(|| trophy::shadps4_sets(&user).into_iter().next()).unwrap_or_default();
         out.push(Candidate {
             binding: Binding { source: SourceKind::Lantern, source_id: npwr, path: Some(user.clone()), popup: None },
             title: Some(g.name.clone()),
@@ -136,6 +136,22 @@ pub fn candidates(g: &GameEntry) -> Vec<Candidate> {
                 Ok(None) => {}
                 Err(e) => super::log(format!("{}: achievement rules unavailable: {e:#}", g.key)),
             }
+        }
+    }
+
+    // An Xbox app game the signed-in Xbox account played: its achievements
+    // on the Xbox network, the only ones it has.
+    if crate::games::source(g).kind == crate::games::SourceKind::Xbox {
+        let xbox = crate::xboxlive::cache();
+        // Some titles report no total in the title history but have earned
+        // achievements all the same (Denshattack!): those count too.
+        if let Some(t) = crate::xboxlive::title_of(&xbox, g).filter(|t| t.total > 0 || t.achieved > 0) {
+            out.push(Candidate {
+                binding: Binding { source: SourceKind::Xbox, source_id: t.title_id.clone(), path: None, popup: None },
+                title: Some(t.name.clone()).filter(|n| !n.is_empty()),
+                location: "Xbox".to_string(),
+                sure: true,
+            });
         }
     }
 

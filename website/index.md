@@ -13,8 +13,8 @@ hero:
     alt: Ludonimbus
   actions:
     - theme: brand
-      text: 下载 Windows 版
-      link: https://github.com/Shupian0510/Ludonimbus/releases/latest
+      text: 下载
+      link: /guide/install
     - theme: alt
       text: 快速上手
       link: /guide/quick-start
@@ -38,9 +38,19 @@ features:
     linkText: Steam 集成
   - icon: 🧩
     title: 模拟器按游戏同步
-    details: Dolphin、Ryujinx、Cemu、RPCS3、PCSX2 等 19 个模拟器，大部分可以逐个游戏同步，模拟器更新也不断档。
+    details: Dolphin、Ryujinx、Eden、Cemu、RPCS3、Project64 等 20 个模拟器，大部分可以逐个游戏同步，每个模拟器一个管理面板，模拟器更新也不断档。
     link: /emulator-cloud-saves/
     linkText: 模拟器存档同步
+  - icon: 🔁
+    title: 一个游戏一张卡，存档能转换
+    details: 同一个游戏的 Steam、Xbox 应用、Epic、GOG、模拟器和 Switch 版本放在一张卡里；存档可以转到另一个版本接着玩，写入前先留一份。
+    link: /sync/game-versions
+    linkText: 同一个游戏的几个版本
+  - icon: 🕹️
+    title: 电脑、掌机和 Switch
+    details: Windows、Linux、Steam Deck 和 DroidDeck，加上手柄操作的大屏幕模式；Switch 主机经电脑同步，电脑关着时也能直连云盘。
+    link: /guide/install
+    linkText: 下载与安装
   - icon: 🛠️
     title: 重编译 / 移植游戏
     details: Zelda 64、Ship of Harkinian、Unleashed Recompiled 等 140 多个重编译和移植游戏，按游戏程序自动认出。
@@ -48,12 +58,12 @@ features:
     linkText: 重编译游戏云存档
   - icon: 🕘
     title: 版本历史
-    details: 每个版本都记录时间、设备和来源，可以恢复、导出 zip、锁定、写备注。旧版本自动清理，手动备份永久保留。
+    details: 每一份存档都记着时间、设备和来源，可以恢复、转为备份、起名字、导出给朋友。旧的自动历史自动清理，备份一直留着。
     link: /sync/versions
     linkText: 版本历史
   - icon: 🤝
     title: 冲突时两份都留
-    details: 两台电脑都改过存档时让你选择用哪一份，没选的那份也留在版本历史里。连不上云端也能照常玩。
+    details: 两台设备都改过存档时让你选择用哪一份，没选的那份也留着。连不上云端也能照常玩。
     link: /sync/conflicts
     linkText: 存档冲突
   - icon: 🔍
@@ -72,7 +82,7 @@ features:
 
 ## 专为 Steam 云存档管不到的游戏
 
-Steam 云存档只同步 Steam 商店里买的游戏。用「添加非 Steam 游戏」加进游戏库的其他游戏，存档只留在一台电脑上：重装游戏、更新模拟器或者换电脑时，很容易就丢了。
+Steam 云存档只同步 Steam 商店里买的游戏。用「添加非 Steam 游戏」加进 Steam 游戏库的其他游戏，存档只留在一台电脑上：重装游戏、更新模拟器或者换电脑时，很容易就丢了。
 
 <div class="home-cards">
 
@@ -88,7 +98,7 @@ Steam 云存档只同步 Steam 商店里买的游戏。用「添加非 Steam 游
 ## 怎样工作
 
 1. **连接云盘**：Google Drive、夸克网盘、通过 WebDAV 连接的 NAS 或坚果云、S3 兼容存储，或者任意文件夹。
-2. **添加游戏**：「扫描本机」会找出 Steam 快捷方式、各商店装的游戏、模拟器里的存档，以及存档位置已知的 PC 游戏。
+2. **添加游戏**：「添加游戏」会找出各游戏平台装的游戏、Steam 里的非 Steam 游戏、模拟器里的存档，以及存档位置已知的 PC 游戏。
 3. **开启 Steam 自动同步**：游戏的 Steam 快捷方式从此会在游戏前后同步，名称、封面和游戏时间都不变。
 4. **照常玩**：在任何一台电脑上从 Steam 点「开始游戏」，最新的存档已经在了。
 

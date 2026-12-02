@@ -17,7 +17,7 @@ description: 在多台电脑之间同步模拟器存档，按游戏保留版本�
 | Cemu | Wii U | 按游戏 |
 | Azahar、Citra、Lime3DS | 3DS | 按游戏 |
 | Ryujinx | Switch | 按游戏 |
-| Eden、Citron、Sudachi、Suyu、yuzu | Switch | 整个模拟器 |
+| Eden、Citron、Sudachi、Suyu、yuzu | Switch | 按游戏 |
 | RPCS3 | PS3 | 按游戏 |
 | shadPS4 | PS4 | 按游戏 |
 | PPSSPP | PSP | 按游戏 |
@@ -32,7 +32,7 @@ description: 在多台电脑之间同步模拟器存档，按游戏保留版本�
 ## 按游戏还是整个模拟器
 
 - **按游戏**：每个游戏单独一份存档和版本历史，恢复一个游戏的旧版本不会影响其他游戏。模拟器支持时默认用这种方式。
-- **整个模拟器**：模拟器里所有游戏的存档一起同步。用在存档没法拆开的情况：PCSX2 和 DuckStation 的记忆卡是所有游戏共用的，yuzu 系 Switch 模拟器的存档和本机用户档案绑定。
+- **整个模拟器**：模拟器里所有游戏的存档一起同步。用在存档没法拆开的情况：PCSX2 和 DuckStation 的记忆卡是所有游戏共用的。
 
 ## 同步什么、不同步什么
 
@@ -46,11 +46,11 @@ Ludonimbus 从不改动你的存档：上传时打包一份副本，恢复时把
 
 ## 怎么添加模拟器游戏
 
-- **扫描本机**：「添加游戏 → 扫描本机」会把模拟器里已有存档的游戏逐个列出来，不需要先建 Steam 快捷方式。能找到游戏文件时（Ryujinx、Dolphin 的游戏文件夹，Cemu 的游戏列表），加入 Steam 后会直接启动这个游戏。
+- **扫描**：「添加游戏 → 扫描文件夹」会把模拟器里已有存档的游戏逐个列出来，不需要先建 Steam 快捷方式。能找到游戏文件时（Ryujinx、Dolphin 的游戏文件夹，Cemu 的游戏列表），加入 Steam 后会直接启动这个游戏。
 - **Steam ROM Manager 建的快捷方式**：快捷方式启动的是游戏文件时，Ludonimbus 从光盘镜像、游戏文件夹或 NSP / XCI 读出游戏 ID，只同步这个游戏的存档。
 - **只打开模拟器本身的快捷方式**会把整个模拟器的存档一起同步。
 
-![扫描本机：列出模拟器里有存档的游戏](/screenshots/zh-CN/add-game-scan.png)
+![添加游戏：列出模拟器里有存档的游戏](/screenshots/zh-CN/add-game-scan.png)
 
 ## 模拟器更新不断档
 
@@ -72,4 +72,4 @@ Ryujinx 的存档文件夹编号是每台电脑按创建顺序分配的，同一
 用[找存档向导](../games/save-finder.md)选它的存档文件夹，或者给 [`adapters/emulators.yaml`](https://github.com/Shupian0510/Ludonimbus/blob/main/adapters/emulators.yaml) 贡献一条规则。
 
 **支持 EmuDeck 或 Steam Deck 吗？**
-Ludonimbus 目前只支持 Windows 10 和 11。在 Windows 上，不管模拟器怎么装的（包括便携版）都能用。
+支持。Linux 版认得 EmuDeck 的目录（`~/Emulation/tools`、`~/Applications`）、装好的 Flatpak 模拟器和 Steam ROM Manager 建的快捷方式，见 [Linux 和 Steam Deck](../platforms/linux.md)。在 Windows 上，不管模拟器怎么装的（包括便携版）都能用。

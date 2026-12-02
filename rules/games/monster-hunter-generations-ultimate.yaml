@@ -1,0 +1,23 @@
+# Monster Hunter Generations Ultimate keeps two files in its save data,
+# `system` and `system_backup`: on the Switch (and Ryujinx, Eden) and in
+# MHGU Recomp's save_0 alike.
+# How a game's rule is written: rules/README.md.
+id: monster-hunter-generations-ultimate
+name: Monster Hunter Generations Ultimate
+names:
+  zh-CN: 怪物猎人 XX
+ids:
+  - nx:0100770008DD8000
+  - adapter:mhgurecomp
+lines:
+  - id: main
+    files: "system*"
+    platforms:
+      switch: { saves: "{nxsave}" }
+      mhgurecomp: { saves: MHGURecomp/save/save_0 }
+    checked:
+      mhgurecomp-switch: >-
+        untested. morerokk/MHGURecomp README (2026-12-01): "To import your
+        existing saves from the Switch, put the `system` and `system_backup`
+        files in %APPDATA%\MHGURecomp\save\save_0\". Not yet tried with
+        Ludonimbus.

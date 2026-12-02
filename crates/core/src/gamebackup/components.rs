@@ -1,7 +1,8 @@
-//! Which parts a game backup has (docs/plan-game-backup.md, section 8):
+//! Which parts a game backup has (docs/archive/plan-game-backup.md, section 8):
 //! the program (emulator, recompilation), the game's own files (disc image,
-//! ROM, updates, DLC), its settings and mods, firmware, or for games the
-//! rules don't describe, the whole folder.
+//! ROM, updates, DLC), its settings and mods, or for games the rules don't
+//! describe, the whole folder. Keys, firmware, BIOS and the console's own
+//! storage are never part of any of them ([`super::guard`]).
 //!
 //! Every file gets a logical path starting with a base: `{program}` (the
 //! program's folder), `{content}` (the folder holding the game's files),
@@ -10,6 +11,7 @@
 //! `{content}` to the folders the user picks, and the others to this PC's.
 
 use super::format::Kind;
+use super::guard::Guard;
 use super::scan::{self, path_key, ScannedFile};
 use super::version;
 use crate::adapters::{self, Adapter, Packs, PathsFrom};
@@ -26,6 +28,45 @@ use std::path::{Path, PathBuf};
 const ROMS: &str = "**/*.{iso,chd,cso,rvz,gcz,wia,wbfs,wad,nsp,nsz,xci,xcz,wua,wux,z64,n64,v64,sfc,smc,gba,gbc,nds,3ds,cia,cci,pbp,cue,zip,7z}";
 
 const USER_BASES: [&str; 4] = ["appdata", "localappdata", "documents", "home"];
+
+/// `{appdata}`, `{localappdata}`, `{documents}` or `{home}`: this PC's.
+pub fn is_user_base(name: &str) -> bool {
+    USER_BASES.contains(&name)
+}
+
+/// `{extra0}`, `{extra1}`…: folders outside every other base.
+pub fn is_extra(name: &str) -> bool {
+    name.strip_prefix("extra").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Folders in the user folders that a rule names: the first folder below a
+/// user folder in each of its roots and patterns (`{appdata}/Ryujinx`,
+/// `{documents}/Dolphin Emulator`, the folder of a launcher's settings
+/// file). A restore writes into the user folders only inside these.
+pub fn rule_user_dirs(a: &Adapter, bases: &Bases) -> Vec<PathBuf> {
+    let mut templates: Vec<&str> = a.roots.values().flat_map(|t| t.split('|')).collect();
+    templates.extend(a.game_files.values().chain(a.game_config.values()).flatten().map(String::as_str));
+    templates.extend(a.firmware.iter().chain(&a.user_files).map(String::as_str));
+    templates.extend(a.user_files_from.iter().chain(&a.config_from).map(|pf| pf.file.as_str()));
+    templates.extend(a.game_packs.iter().map(|p| p.dir.as_str()));
+    let mut out = Vec::new();
+    for t in templates {
+        let Ok((root, rest)) = spec::split_pattern(t) else { continue };
+        // Linux rules name the same folders by their XDG names.
+        let root = match root.as_str() {
+            "xdgconfig" => "appdata",
+            "xdgdata" => "localappdata",
+            r => r,
+        };
+        let first = rest.split('/').next().unwrap_or_default();
+        if let Some(dir) = bases.get(root).filter(|_| is_user_base(root)) {
+            if !first.is_empty() && !first.contains(['*', '?', '[', '{', '<']) {
+                out.push(dir.join(first));
+            }
+        }
+    }
+    out
+}
 
 /// Folders the bases stand for.
 #[derive(Debug, Clone, Default)]
@@ -59,6 +100,11 @@ impl Bases {
         self.map.get(name)
     }
 
+    /// This PC's user folders.
+    pub fn user_folders(&self) -> Vec<PathBuf> {
+        self.map.iter().filter(|(k, _)| is_user_base(k)).map(|(_, v)| v.clone()).collect()
+    }
+
     /// `{base}/rel` for an absolute path: the deepest base that holds it; a
     /// new `{extraN}` (its parent folder) when none does.
     pub fn tokenize(&mut self, abs: &Path) -> String {
@@ -69,7 +115,7 @@ impl Bases {
             .iter()
             .filter_map(|(name, base)| {
                 let b = path_key(base);
-                (key == b || key.starts_with(&format!("{b}\\"))).then_some((name.clone(), base.clone(), b.len()))
+                (key == b || key.starts_with(&format!("{b}{}", std::path::MAIN_SEPARATOR))).then_some((name.clone(), base.clone(), b.len()))
             })
             .max_by_key(|(_, _, len)| *len);
         let (name, base) = match best {
@@ -92,10 +138,7 @@ impl Bases {
     /// The absolute path of `{base}/rel`.
     pub fn resolve(&self, logical: &str) -> Result<PathBuf> {
         let (name, rest) = split(logical).ok_or_else(|| anyhow!(crate::tr!("备份里有无效的路径：{logical}", "The backup has an invalid path: {logical}")))?;
-        let base = self
-            .map
-            .get(name)
-            .ok_or_else(|| anyhow!(crate::tr!("不知道恢复到哪里：{{{name}}}", "Don't know where to restore {{{name}}}")))?;
+        let base = self.map.get(name).ok_or_else(|| anyhow!(crate::tr!("不知道恢复到哪里：{{{name}}}", "Don't know where to restore {{{name}}}")))?;
         if rest.is_empty() {
             Ok(base.clone())
         } else {
@@ -140,12 +183,12 @@ pub struct Options {
     pub root: Option<PathBuf>,
     /// Exclude patterns relative to the program's folder.
     pub user_exclude: Vec<String>,
-    /// Back up keys, firmware and BIOS.
-    pub firmware: bool,
     /// Parts not to back up.
     pub skip: Vec<Kind>,
     /// More files or folders that are part of the game (a ROM the rules don't know).
     pub extra_content: Vec<PathBuf>,
+    /// A recompilation's program goes along too ([`super::GameSettings::with_program`]).
+    pub with_program: bool,
 }
 
 /// A component ready to back up.
@@ -221,13 +264,7 @@ fn files_under(p: &Path) -> Vec<PathBuf> {
     if !p.is_dir() {
         return Vec::new();
     }
-    walkdir::WalkDir::new(p)
-        .follow_links(false)
-        .into_iter()
-        .flatten()
-        .filter(|e| e.file_type().is_file())
-        .map(|e| e.path().to_path_buf())
-        .collect()
+    walkdir::WalkDir::new(p).follow_links(false).into_iter().flatten().filter(|e| e.file_type().is_file()).map(|e| e.path().to_path_buf()).collect()
 }
 
 /// `{root}/rest` patterns as patterns relative to `dir`, for those whose
@@ -241,7 +278,7 @@ fn rel_patterns(dir: &Path, patterns: &[String], roots: &BTreeMap<String, PathBu
         let rk = path_key(&r);
         let prefix = if rk == d {
             String::new()
-        } else if let Some(sub) = rk.strip_prefix(&format!("{d}\\")) {
+        } else if let Some(sub) = rk.strip_prefix(&format!("{d}{}", std::path::MAIN_SEPARATOR)) {
             globset::escape(&sub.replace('\\', "/"))
         } else {
             continue;
@@ -394,7 +431,9 @@ pub fn build_of(adapter: Option<&Adapter>, root: &Path, roots: &BTreeMap<String,
     let rule = adapter.and_then(|a| a.build.as_ref());
     let mut launcher = rule.and_then(|b| b.launcher.as_deref()).and_then(|l| spec::expand(l, roots).ok()).filter(|p| p.is_file());
     let mut output: Vec<String> = rule.map(|b| b.output.clone()).unwrap_or_default();
-    let manifest = std::fs::read(root.join("recomplauncher.json")).ok().and_then(|b| serde_json::from_str::<serde_json::Value>(String::from_utf8_lossy(&b).trim_start_matches('\u{feff}')).ok());
+    let manifest = std::fs::read(root.join("recomplauncher.json"))
+        .ok()
+        .and_then(|b| serde_json::from_str::<serde_json::Value>(String::from_utf8_lossy(&b).trim_start_matches('\u{feff}')).ok());
     if let Some(prepare) = manifest.as_ref().map(|v| &v["prepare"]) {
         let strings = |v: &serde_json::Value| v.as_array().into_iter().flatten().filter_map(|x| x.as_str().map(str::to_string)).collect::<Vec<_>>();
         if launcher.is_none() {
@@ -420,9 +459,7 @@ fn pack_dirs(packs: &Packs, roots: &BTreeMap<String, PathBuf>, g: Option<&EmuGam
         .filter(|e| {
             // Not always UTF-8 (comments in other encodings): read leniently.
             let text = String::from_utf8_lossy(&std::fs::read(e.path()).unwrap_or_default()).into_owned();
-            ini_values(&text, std::slice::from_ref(&packs.key))
-                .iter()
-                .any(|v| v.split(',').any(|x| x.trim().eq_ignore_ascii_case(&id)))
+            ini_values(&text, std::slice::from_ref(&packs.key)).iter().any(|v| v.split(',').any(|x| x.trim().eq_ignore_ascii_case(&id)))
         })
         .filter_map(|e| e.path().parent().map(Path::to_path_buf))
         .collect()
@@ -448,17 +485,18 @@ struct Builder<'a> {
     bases: Bases,
     taken: HashSet<String>,
     saves: &'a HashSet<String>,
+    guard: Guard,
     out: Vec<Planned>,
 }
 
 impl Builder<'_> {
     /// A component made of single files (pattern matches), skipping files
-    /// another component already took.
+    /// another component already took and files the guard keeps out.
     fn add_files(&mut self, kind: Kind, name: String, version: Option<String>, files: Vec<PathBuf>, source: Option<&Path>) {
         let mut list = Vec::new();
         for f in files {
             let k = path_key(&f);
-            if self.saves.contains(&k) || !self.taken.insert(k) {
+            if self.saves.contains(&k) || self.guard.denies(&f) || !self.taken.insert(k) {
                 continue;
             }
             let Ok(meta) = std::fs::metadata(&f) else { continue };
@@ -475,13 +513,19 @@ impl Builder<'_> {
         skip.extend(self.saves.iter().cloned());
         let sc = scan::scan_skip(dir, exclude, &skip)?;
         let mut list = Vec::new();
+        let (mut excluded_files, mut excluded_bytes) = (sc.excluded_files, sc.excluded_bytes);
         for ScannedFile { abs, size, mtime, nanos, .. } in sc.files {
+            if self.guard.denies(&abs) {
+                excluded_files += 1;
+                excluded_bytes += size;
+                continue;
+            }
             self.taken.insert(path_key(&abs));
             list.push(PlannedFile { logical: self.bases.tokenize(&abs), abs, size, mtime, nanos });
         }
         let dirs = sc.dirs.iter().map(|d| self.bases.tokenize(&dir.join(d))).collect();
         let exe = exe.filter(|e| e.starts_with(dir)).map(|e| self.bases.tokenize(e));
-        self.push(kind, name, version, list, dirs, exe, None, (sc.excluded_files, sc.excluded_bytes, sc.skipped_links));
+        self.push(kind, name, version, list, dirs, exe, None, (excluded_files, excluded_bytes, sc.skipped_links));
         Ok(())
     }
 
@@ -501,33 +545,29 @@ impl Builder<'_> {
             return;
         }
         files.sort_by(|a, b| a.logical.cmp(&b.logical));
-        let bases = self
-            .bases
-            .recorded(files.iter().map(|f| f.logical.as_str()).chain(dirs.iter().map(String::as_str)).chain(source.iter().map(String::as_str)));
+        let bases =
+            self.bases.recorded(files.iter().map(|f| f.logical.as_str()).chain(dirs.iter().map(String::as_str)).chain(source.iter().map(String::as_str)));
         self.out.push(Planned { kind, name, version, files, dirs, exe, source, bases, build: None, excluded_files, excluded_bytes, skipped_links });
     }
 }
 
 fn mtime(meta: &std::fs::Metadata) -> (i64, u32) {
-    meta.modified()
-        .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|d| (d.as_secs() as i64, d.subsec_nanos()))
-        .unwrap_or((0, 0))
+    meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| (d.as_secs() as i64, d.subsec_nanos())).unwrap_or((0, 0))
 }
 
 /// What a backup of `game` contains: its components in a fixed order
-/// (content, config, firmware, then the program or whole folder).
+/// (content, config, then the program or whole folder).
 pub fn plan(game: &GameEntry, opts: &Options) -> Result<Vec<Planned>> {
+    if let Some(why) = super::not_eligible(game) {
+        return Err(anyhow!(why));
+    }
     let root = opts
         .root
         .clone()
         .or_else(|| spec::install_dir(game))
         .ok_or_else(|| anyhow!(crate::tr!("不知道游戏文件夹，请先设置游戏位置", "The game's folder is unknown. Set the game location first")))?;
     let adapter = game.adapter.as_deref().and_then(adapters::find);
-    let saves: HashSet<String> = snapshot::scan(game)
-        .map(|(files, _)| files.iter().map(|f| path_key(&f.abs)).collect())
-        .unwrap_or_default();
+    let saves: HashSet<String> = snapshot::scan_own(game).map(|(files, _)| files.iter().map(|f| path_key(&f.abs)).collect()).unwrap_or_default();
     let roots = match adapter {
         Some(a) => emugames::roots(a, Some(&root)),
         None => spec::builtin_roots(Some(&root)),
@@ -543,7 +583,8 @@ pub fn plan(game: &GameEntry, opts: &Options) -> Result<Vec<Planned>> {
         .as_deref()
         .and_then(Path::parent)
         .map(Path::to_path_buf);
-    let mut b = Builder { bases: Bases::new(Some(&root), content_base.as_deref()), taken: HashSet::new(), saves: &saves, out: Vec::new() };
+    let guard = Guard::new(adapter, &roots);
+    let mut b = Builder { bases: Bases::new(Some(&root), content_base.as_deref()), taken: HashSet::new(), saves: &saves, guard, out: Vec::new() };
     let skip = |k: Kind| opts.skip.contains(&k);
 
     // Content: the disc image / game folder, the rule's game files, the
@@ -563,6 +604,13 @@ pub fn plan(game: &GameEntry, opts: &Options) -> Result<Vec<Planned>> {
     }
     for p in &opts.extra_content {
         content.extend(files_under(p));
+    }
+    // A Switch game: its update and DLC beside the base game.
+    if let (Some(g), Some(a)) = (&emu_game, emu.filter(|a| a.game_id.as_deref() == Some("switch"))) {
+        if let (Ok(base), Some(file)) = (u64::from_str_radix(&g.id, 16), g.source.as_deref().filter(|s| s.is_file())) {
+            let ryujinx = (a.key == "ryujinx").then(|| roots.get("emu").cloned()).flatten();
+            content.extend(super::switchfiles::extras(base, file, ryujinx.as_deref()));
+        }
     }
     if !skip(Kind::Content) {
         let version = emu_game
@@ -593,13 +641,8 @@ pub fn plan(game: &GameEntry, opts: &Options) -> Result<Vec<Planned>> {
         } else {
             b.add_files(Kind::Config, crate::tr!("设置和 mods", "Settings and mods"), None, files, None);
         }
-        // Firmware: only when ticked; never part of the program either way.
-        let fw: Vec<PathBuf> = a.firmware.iter().flat_map(|p| glob_files(p, &roots)).collect();
-        if opts.firmware && !skip(Kind::Firmware) {
-            b.add_files(Kind::Firmware, crate::tr!("密钥和固件", "Keys and firmware"), None, fw, None);
-        } else {
-            b.taken.extend(fw.iter().map(|p| path_key(p)));
-        }
+        // Keys and firmware are never backed up: the guard keeps them out of
+        // every part, the program included.
     }
 
     // The program, or the whole folder.
@@ -620,7 +663,10 @@ pub fn plan(game: &GameEntry, opts: &Options) -> Result<Vec<Planned>> {
                 exclude.extend(rel_patterns(&root, &a.program_exclude, &roots));
                 exclude.push(ROMS.to_string());
             }
-            if !skip(Kind::Program) {
+            // An emulator is downloaded again from its makers, never backed
+            // up; a recompilation's program only when asked for (its
+            // launcher downloads it again).
+            if !a.is_emulator() && opts.with_program && !skip(Kind::Program) {
                 let version = version::program(&root, game.exe.as_deref(), a.is_emulator());
                 b.add_dir(Kind::Program, program_name(a), version, &root, &exclude, game.exe.as_deref())?;
             }
@@ -664,16 +710,17 @@ mod tests {
 
     #[test]
     fn bases_take_the_deepest_folder() {
-        let mut b = Bases::new(Some(Path::new("D:\\Emu\\Cemu")), Some(Path::new("D:\\Emu")));
-        assert_eq!(b.tokenize(Path::new("D:\\Emu\\Cemu\\Cemu.exe")), "{program}/Cemu.exe");
-        assert_eq!(b.tokenize(Path::new("D:\\Emu\\Game\\code\\a.rpx")), "{content}/Game/code/a.rpx");
-        assert_eq!(b.tokenize(Path::new("E:\\Other\\x.bin")), "{extra0}/x.bin");
-        assert_eq!(b.tokenize(Path::new("E:\\Other\\y.bin")), "{extra0}/y.bin");
+        let p = crate::util::test_path;
+        let mut b = Bases::new(Some(&p("D:\\Emu\\Cemu")), Some(&p("D:\\Emu")));
+        assert_eq!(b.tokenize(&p("D:\\Emu\\Cemu\\Cemu.exe")), "{program}/Cemu.exe");
+        assert_eq!(b.tokenize(&p("D:\\Emu\\Game\\code\\a.rpx")), "{content}/Game/code/a.rpx");
+        assert_eq!(b.tokenize(&p("E:\\Other\\x.bin")), "{extra0}/x.bin");
+        assert_eq!(b.tokenize(&p("E:\\Other\\y.bin")), "{extra0}/y.bin");
         assert_eq!(b.recorded(["{program}/a", "{extra0}/x.bin", "{appdata}/z"].into_iter()).len(), 2);
-        let mut r = Bases::new(Some(Path::new("C:\\New\\Cemu")), Some(Path::new("C:\\ROMs")));
-        r.set("extra0", PathBuf::from("C:\\ROMs\\extra0"));
-        assert_eq!(r.resolve("{content}/Game/code/a.rpx").unwrap(), PathBuf::from("C:\\ROMs\\Game\\code\\a.rpx"));
-        assert_eq!(r.resolve("{extra0}/x.bin").unwrap(), PathBuf::from("C:\\ROMs\\extra0\\x.bin"));
+        let mut r = Bases::new(Some(&p("C:\\New\\Cemu")), Some(&p("C:\\ROMs")));
+        r.set("extra0", p("C:\\ROMs\\extra0"));
+        assert_eq!(r.resolve("{content}/Game/code/a.rpx").unwrap(), p("C:\\ROMs\\Game\\code\\a.rpx"));
+        assert_eq!(r.resolve("{extra0}/x.bin").unwrap(), p("C:\\ROMs\\extra0\\x.bin"));
         assert!(r.resolve("{nope}/x").is_err());
         assert!(r.resolve("{program}/../x").is_err());
     }
@@ -696,9 +743,10 @@ mod tests {
 
     #[test]
     fn relative_patterns_for_roots_inside_the_folder() {
-        let roots = BTreeMap::from([("install".to_string(), PathBuf::from("D:\\Emu")), ("mlc".to_string(), PathBuf::from("D:\\Emu\\mlc01"))]);
+        let p = crate::util::test_path;
+        let roots = BTreeMap::from([("install".to_string(), p("D:\\Emu")), ("mlc".to_string(), p("D:\\Emu\\mlc01"))]);
         let pats = vec!["{mlc}/usr/title/**".to_string(), "{install}/log.txt".to_string(), "{mlc}".to_string()];
-        assert_eq!(rel_patterns(Path::new("D:\\Emu"), &pats, &roots), vec!["mlc01/usr/title/**", "log.txt", "mlc01"]);
-        assert!(rel_patterns(Path::new("D:\\Other"), &pats, &roots).is_empty());
+        assert_eq!(rel_patterns(&p("D:\\Emu"), &pats, &roots), vec!["mlc01/usr/title/**", "log.txt", "mlc01"]);
+        assert!(rel_patterns(&p("D:\\Other"), &pats, &roots).is_empty());
     }
 }

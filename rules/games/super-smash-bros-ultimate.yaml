@@ -1,0 +1,22 @@
+# Super Smash Bros. Ultimate's save data is one `save_data` folder; OpenSmash
+# Ultimate keeps the same folder in its saves/save.
+# How a game's rule is written: rules/README.md.
+id: super-smash-bros-ultimate
+name: Super Smash Bros. Ultimate
+names:
+  zh-CN: 任天堂明星大乱斗 特别版
+ids:
+  - nx:01006A800016E000
+  - adapter:ssbu-recomp
+lines:
+  - id: main
+    platforms:
+      switch: { saves: "{nxsave}" }
+      ssbu-recomp: { saves: saves/save }
+    checked:
+      ssbu-recomp-switch: >-
+        untested. OpenSmash-Ultimate/ssbu-recomp README (2026-12-01): the game
+        keeps its saves in build\saves\save\ "as a `save_data` folder holding
+        `system_data.bin`, `mii`, `spirits` and `stage`"; a save from a Switch
+        (JKSV, Checkpoint), yuzu, Eden or Ryujinx is that folder as it is. Not
+        yet tried with Ludonimbus.

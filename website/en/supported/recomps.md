@@ -2,8 +2,8 @@
 
 Ludonimbus recognises 140+ recompilations and ports by their program and knows where they keep their saves, so you don't have to look.
 
-- Games installed with [RecompLauncher](https://recomplauncher.com/) are listed directly by "Scan this PC", and Steam shortcuts made by RecompLauncher are recognised.
-- For games installed any other way, scan your Steam shortcuts with "Scan this PC", use "Scan folder…", or pick the game program in "Add manually".
+- Games installed with [RecompLauncher](https://recomplauncher.com/) are listed directly under "Add game → Scan folders", and Steam shortcuts made by RecompLauncher are recognised.
+- For games installed any other way: shortcuts you added to Steam are listed there too; for games kept elsewhere click "Scan folder…", or pick the game program in "Add manually".
 
 ## Popular projects with checked save locations
 

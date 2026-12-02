@@ -8,6 +8,7 @@
 #   LUDONIMBUS_BAIDU_APP_KEY=...                (Baidu Netdisk open platform app)
 #   LUDONIMBUS_BAIDU_SECRET_KEY=...
 #   LUDONIMBUS_BAIDU_APP_NAME=Ludonimbus        (the registered app name)
+#   LUDONIMBUS_MSA_CLIENT_ID=...                (Microsoft app for the Xbox sign-in, docs/development.md)
 #   TAURI_SIGNING_PRIVATE_KEY_PASSWORD=...      (updater signing key password)
 # The updater signing key defaults to %USERPROFILE%\.tauri\ludonimbus.key.
 #
@@ -28,6 +29,11 @@ if ($env:LUDONIMBUS_GOOGLE_CLIENT_ID) {
     Write-Host "Google OAuth client will be built in."
 } else {
     Write-Warning "LUDONIMBUS_GOOGLE_CLIENT_ID is not set: users will have to enter their own Client ID."
+}
+if ($env:LUDONIMBUS_MSA_CLIENT_ID) {
+    Write-Host "Microsoft app for the Xbox sign-in will be built in."
+} else {
+    Write-Warning "LUDONIMBUS_MSA_CLIENT_ID is not set: the build has no Xbox account."
 }
 if ($env:LUDONIMBUS_BAIDU_APP_KEY -and $env:LUDONIMBUS_BAIDU_SECRET_KEY) {
     Write-Host "Baidu Netdisk app will be built in."

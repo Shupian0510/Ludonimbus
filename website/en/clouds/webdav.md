@@ -1,6 +1,6 @@
 # WebDAV: NAS, Nextcloud, OpenList
 
-WebDAV is a standard protocol supported by many clouds and NAS systems. Synology, QNAP, Nextcloud and Jianguoyun have it built in; Baidu Netdisk, Aliyun Drive, Quark and others can be mounted in OpenList / AList and reached through its WebDAV server.
+WebDAV is a standard protocol supported by many clouds and NAS systems. Synology, QNAP, Nextcloud and Jianguoyun have it built in; Baidu Netdisk, Aliyun Drive and others can be mounted in OpenList / AList and reached through its WebDAV server.
 
 ## Steps
 
@@ -23,14 +23,15 @@ If your NAS has no trusted HTTPS certificate (for example a self-signed one), "T
 
 ## Jianguoyun {#jianguoyun}
 
-| Field | Value |
-|---|---|
-| Address | `https://dav.jianguoyun.com/dav/` |
-| User name | Your Jianguoyun account e-mail |
-| Password | An **app password**, not your sign-in password |
-| Folder | `Ludonimbus` (created at the top of your Jianguoyun) |
+Jianguoyun (Nutstore) has a card of its own in Settings → Cloud, with three steps:
 
-To create an app password, sign in on the Jianguoyun website, open Account info → Security → Third-party apps, add an app (any name, such as Ludonimbus) and copy the generated password.
+1. Click "Open", sign in on the Jianguoyun website and go to Security Options.
+2. Under Third-party App Management, add an app named Ludonimbus and copy the generated password.
+3. Back in Ludonimbus, enter your Jianguoyun account (email or phone number) and that **app password** (not your sign-in password), then Connect.
+
+Saves go into a `Ludonimbus` folder at the top of your Jianguoyun; you can change it on the card. Jianguoyun refuses your sign-in password (401), and Ludonimbus says to use an app password. To stop using it, delete the app under Third-party App Management and the password no longer works.
+
+Jianguoyun limits WebDAV requests: in the background Ludonimbus looks for new progress at most once every 5 minutes, and waits a little and tries again when Jianguoyun turns a request away for the moment.
 
 The free plan has monthly upload and download limits, which are usually enough for saves.
 
@@ -76,7 +77,7 @@ Create app passwords in Nextcloud under Personal settings → Security → Devic
 Since 0.5, Quark [connects in one click](./quark.md): Ludonimbus downloads and runs OpenList itself, with nothing to set up. The steps below are for when you already run OpenList or want another netdisk.
 :::
 
-[OpenList](https://github.com/OpenListTeam/OpenList) (a community fork of AList) can mount Baidu Netdisk, Aliyun Drive, Quark and many other netdisks and serve them over WebDAV. These netdisks have no official API for individual developers (Baidu's one-click sign-in is still in review), so OpenList is how to use them today.
+[OpenList](https://github.com/OpenListTeam/OpenList) (a community fork of AList) can mount Baidu Netdisk, Aliyun Drive, Quark and many other netdisks and serve them over WebDAV. Ludonimbus has no direct connection to Baidu Netdisk or Aliyun Drive, so OpenList is how to use them today. OpenList is an independent third-party open-source tool; whether using it fits a netdisk's user agreement is for you to judge.
 
 1. Install and run OpenList (the Windows program or Docker), open its admin page and add your netdisk as a storage, following OpenList's documentation. Note the mount path, for example `/Quark`.
 2. The OpenList user you connect with needs WebDAV read and manage permissions (the admin account has them).

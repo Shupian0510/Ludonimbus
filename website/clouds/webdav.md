@@ -1,6 +1,6 @@
 # WebDAV：坚果云、NAS、Nextcloud、OpenList
 
-WebDAV 是很多网盘和 NAS 都支持的标准协议。坚果云、群晖、威联通、Nextcloud 都自带 WebDAV；百度网盘、阿里云盘、夸克等可以先挂载到 OpenList / AList，再通过它的 WebDAV 接入。
+WebDAV 是很多网盘和 NAS 都支持的标准协议。坚果云、群晖、威联通、Nextcloud 都自带 WebDAV；百度网盘、阿里云盘等可以先挂载到 OpenList / AList，再通过它的 WebDAV 接入。
 
 ## 通用步骤
 
@@ -23,14 +23,15 @@ WebDAV 是很多网盘和 NAS 都支持的标准协议。坚果云、群晖、�
 
 ## 坚果云 {#jianguoyun}
 
-| 项目 | 填写 |
-|---|---|
-| 地址 | `https://dav.jianguoyun.com/dav/` |
-| 用户名 | 坚果云账号邮箱 |
-| 密码 | **应用密码**，不是登录密码 |
-| 文件夹 | `Ludonimbus`（会在坚果云根目录下创建） |
+「设置 → 云盘」里坚果云有单独一张卡，按上面写的三步做：
 
-生成应用密码：登录坚果云网页版，打开「账户信息 → 安全选项 → 第三方应用管理」，添加一个应用（名字随便填，例如 Ludonimbus），复制生成的密码。
+1. 点「打开」，在浏览器里登录坚果云网页版，进入「安全选项」。
+2. 在「第三方应用管理」里添加应用，名称填 Ludonimbus，复制生成的密码。
+3. 回到 Ludonimbus，填坚果云账号（邮箱或手机号）和这个**应用密码**（不是登录密码），点「连接」。
+
+存档放在坚果云根目录下的 `Ludonimbus` 文件夹，卡片里可以改。用登录密码时坚果云会拒绝（401），Ludonimbus 会提示换成应用密码。不想用了，在「第三方应用管理」里删掉这个应用，密码就作废了。
+
+坚果云限制 WebDAV 的请求次数，Ludonimbus 在后台查新进度时每 5 分钟最多一次请求；坚果云暂时拒绝时会等一下再试。
 
 坚果云免费版每月有上传和下载流量限制，存档不大的话一般够用。
 
@@ -76,7 +77,7 @@ WebDAV 是很多网盘和 NAS 都支持的标准协议。坚果云、群晖、�
 0.5 起夸克网盘可以[一键连接](./quark.md)，Ludonimbus 会自己下载并运行 OpenList，不需要手动配置。下面的步骤适合已经在用 OpenList、或者要接入其他网盘的情况。
 :::
 
-[OpenList](https://github.com/OpenListTeam/OpenList)（AList 的社区分支）可以把百度网盘、阿里云盘、夸克等网盘挂载成一个 WebDAV 服务。这些网盘没有面向个人开发者的官方接口（百度网盘的一键登录还在审核中），用 OpenList 是目前接入它们的办法。
+[OpenList](https://github.com/OpenListTeam/OpenList)（AList 的社区分支）可以把百度网盘、阿里云盘、夸克等网盘挂载成一个 WebDAV 服务。Ludonimbus 没有直接接入百度网盘和阿里云盘，用 OpenList 是目前接入它们的办法。OpenList 是独立的第三方开源工具，是否符合对应网盘的用户协议由你自己判断。
 
 1. 安装并运行 OpenList（Windows 程序或 Docker 都可以），打开它的管理页面，按 OpenList 的文档添加你的网盘存储，记下挂载路径（例如 `/夸克`）。
 2. 用来连接的 OpenList 用户要有 WebDAV 的读取和管理权限（管理员账号默认都有）。

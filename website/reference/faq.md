@@ -8,11 +8,11 @@
 
 ### 两台电脑都玩过，存档冲突了怎么办？
 
-启动游戏前会弹窗让你选择使用云端还是本机的那份。两份都会保存在版本历史里，选错了也可以随时恢复。见[存档冲突](../sync/conflicts.md)。
+启动游戏前会弹窗让你选择使用云端还是本机的那份。两份都会留在游戏的「存档」页签里，选错了随时可以设回去。见[存档冲突](../sync/conflicts.md)。
 
 ### 能用百度网盘、阿里云盘或夸克吗？
 
-夸克网盘可以扫码一键连接（实验性），见[夸克网盘](../clouds/quark.md)。百度网盘一键登录已经开发完成，正在等待百度开放平台审核，通过后会在新版本中开放。在此之前，以及阿里云盘（没有面向个人开发者的官方接口），都可以通过 [OpenList](https://github.com/OpenListTeam/OpenList) / AList 接入：先在 OpenList 里挂载你的网盘，再在 Ludonimbus 里用 WebDAV 连接 OpenList，文件夹写在挂载的网盘下面。见 [WebDAV → OpenList / AList](../clouds/webdav.md#openlist)。坚果云自带 WebDAV，可以直接连接。
+夸克网盘可以扫码一键连接（实验性），见[夸克网盘](../clouds/quark.md)。坚果云自带 WebDAV，可以直接连接。百度网盘和阿里云盘没有一键登录，可以通过 [OpenList](https://github.com/OpenListTeam/OpenList) / AList 接入：先在 OpenList 里挂载你的网盘，再在 Ludonimbus 里用 WebDAV 连接 OpenList，文件夹写在挂载的网盘下面。见 [WebDAV → OpenList / AList](../clouds/webdav.md#openlist)。
 
 ### 界面能换成英文吗？
 
@@ -46,9 +46,9 @@
 
 在每个游戏的详情页关闭「Steam 自动同步」，Steam 快捷方式会恢复成原来的样子。云端的存档和版本都会保留。见[下载与安装 → 卸载](../guide/install.md#uninstall)。
 
-### 支持 macOS 或 Linux 吗？
+### 支持 macOS、Linux 或 Steam Deck 吗？
 
-目前只支持 Windows。
+Windows 10 / 11 是主要平台。从 1.0 开始有 Linux、Steam Deck 和 DroidDeck 版（预览），见 [Linux 和 Steam Deck](../platforms/linux.md)；Switch 主机见 [Switch 主机](../platforms/switch.md)。macOS 暂时不支持。
 
 ## 故障排查
 
@@ -86,4 +86,11 @@
 
 ### 还是不行 {#still-stuck}
 
-到 [GitHub Issues](https://github.com/Shupian0510/Ludonimbus/issues) 反馈，写上 Ludonimbus 版本（「设置 → 关于」）、用的云盘、出问题的游戏和步骤，附上相关日志。
+在 Ludonimbus 里报告：游戏认错了，在游戏卡片的菜单或游戏页「更多」里点「识别有误…」；存档转换缺少规则、找存档什么都没找到时，那里有「报告…」；其他问题点侧栏左下角的「反馈」（或「设置 → 关于」里的「反馈问题」），先选要反馈什么：缺少规则、识别有误、找不到存档、转换不了，或其他问题。内置规则还没覆盖到的游戏，用它报告最快。Ludonimbus 会写好版本、系统、云盘类型、游戏和最近的日志（去掉了路径里的用户名、邮箱和令牌），你看过、改过以后：
+
+- 「发给开发者」：不需要 GitHub 账号，在 GitHub 上建一个公开的 issue；可以附上这个游戏的存档，只给开发者看，90 天后删除（见[隐私政策](../privacy.md#report)）。
+- 「在 GitHub 提交」：打开 GitHub 的新 issue 页，正文已经在剪贴板里，粘贴后提交。
+
+![报告问题](/screenshots/zh-CN/report.png)
+
+也可以直接到 [GitHub Issues](https://github.com/Shupian0510/Ludonimbus/issues) 反馈，写上 Ludonimbus 版本（「设置 → 关于」）、用的云盘、出问题的游戏和步骤，附上相关日志。

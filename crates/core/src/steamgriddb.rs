@@ -10,6 +10,7 @@ use serde_json::Value;
 use std::io::Read;
 use std::path::PathBuf;
 use std::time::Duration;
+use ts_rs::TS;
 
 const API: &str = "https://www.steamgriddb.com/api/v2";
 const KEYRING_USER: &str = "steamgriddb-api-key";
@@ -27,7 +28,7 @@ pub fn clear_key() -> Result<()> {
     secrets::clear(KEYRING_USER)
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct SgdbGame {
     pub id: u64,
@@ -36,7 +37,7 @@ pub struct SgdbGame {
     pub verified: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct SgdbImage {
     pub id: u64,
@@ -50,10 +51,7 @@ pub struct SgdbImage {
 }
 
 fn agent() -> ureq::Agent {
-    ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(10))
-        .timeout_read(Duration::from_secs(30))
-        .build()
+    ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(10)).timeout_read(Duration::from_secs(30)).build()
 }
 
 fn get(key: &str, path: &str, query: &[(&str, &str)]) -> Result<Value> {
@@ -75,6 +73,15 @@ fn get(key: &str, path: &str, query: &[(&str, &str)]) -> Result<Value> {
     }
 }
 
+fn game_of(g: &Value) -> Option<SgdbGame> {
+    Some(SgdbGame {
+        id: g["id"].as_u64()?,
+        name: g["name"].as_str()?.to_string(),
+        year: g["release_date"].as_i64().and_then(|t| chrono::DateTime::from_timestamp(t, 0)).map(|d| d.format("%Y").to_string().parse().unwrap_or(0)),
+        verified: g["verified"].as_bool().unwrap_or(false),
+    })
+}
+
 /// Search games by name.
 pub fn search(key: &str, term: &str) -> Result<Vec<SgdbGame>> {
     let term = term.trim();
@@ -83,27 +90,55 @@ pub fn search(key: &str, term: &str) -> Result<Vec<SgdbGame>> {
     }
     let encoded: String = url::form_urlencoded::byte_serialize(term.as_bytes()).collect();
     let v = get(key, &format!("/search/autocomplete/{}", encoded.replace('+', "%20")), &[])?;
-    Ok(v["data"]
-        .as_array()
-        .map(|a| {
-            a.iter()
-                .filter_map(|g| {
-                    Some(SgdbGame {
-                        id: g["id"].as_u64()?,
-                        name: g["name"].as_str()?.to_string(),
-                        year: g["release_date"]
-                            .as_i64()
-                            .and_then(|t| chrono::DateTime::from_timestamp(t, 0))
-                            .map(|d| d.format("%Y").to_string().parse().unwrap_or(0)),
-                        verified: g["verified"].as_bool().unwrap_or(false),
-                    })
-                })
-                .collect()
-        })
-        .unwrap_or_default())
+    Ok(v["data"].as_array().map(|a| a.iter().filter_map(game_of).collect()).unwrap_or_default())
 }
 
-/// Images of one kind (`cover`, `wide`, `hero`, `logo`, `icon`) for a game.
+/// A name written in one piece, split into its words: "AlanWake2" →
+/// "Alan Wake 2", "Hollow_Knight" → "Hollow Knight". `None` when there is
+/// nothing to split (SteamGridDB's search wants the words apart).
+pub fn spaced(name: &str) -> Option<String> {
+    let mut out = String::new();
+    let mut prev: Option<char> = None;
+    for c in name.trim().chars() {
+        let c = if c == '_' || c == '.' { ' ' } else { c };
+        if let Some(p) = prev {
+            let boundary = (p.is_lowercase() && c.is_uppercase()) || (p.is_alphabetic() && c.is_ascii_digit()) || (p.is_ascii_digit() && c.is_alphabetic());
+            if boundary && !out.ends_with(' ') {
+                out.push(' ');
+            }
+        }
+        if !(c == ' ' && out.ends_with(' ')) {
+            out.push(c);
+        }
+        prev = Some(c);
+    }
+    let out = out.trim().to_string();
+    (!out.is_empty() && out != name.trim()).then_some(out)
+}
+
+/// [`search`]; when it finds nothing, again with the name's words apart
+/// ([`spaced`]): a game named after its folder or program ("AlanWake2").
+pub fn search_loose(key: &str, term: &str) -> Result<Vec<SgdbGame>> {
+    let found = search(key, term)?;
+    match spaced(term) {
+        Some(s) if found.is_empty() => search(key, &s),
+        _ => Ok(found),
+    }
+}
+
+/// The game with a Steam app id (`None`: SteamGridDB doesn't know it).
+pub fn game_by_steam(key: &str, appid: u32) -> Result<Option<SgdbGame>> {
+    let v = get(key, &format!("/games/steam/{appid}"), &[])?;
+    Ok(game_of(&v["data"]))
+}
+
+/// The image people like most: the highest score, the first of equals.
+pub fn most_popular(images: &[SgdbImage]) -> Option<&SgdbImage> {
+    images.iter().enumerate().max_by_key(|(i, img)| (img.score, std::cmp::Reverse(*i))).map(|(_, img)| img)
+}
+
+/// Images of one kind (`cover`, `wide`, `hero`, `logo`, `icon`) for a
+/// game, the most popular (highest score) first.
 pub fn images(key: &str, game_id: u64, kind: &str) -> Result<Vec<SgdbImage>> {
     let (path, dims) = match kind {
         "cover" => ("grids", Some("600x900,342x482,660x930")),
@@ -137,7 +172,7 @@ pub fn images(key: &str, game_id: u64, kind: &str) -> Result<Vec<SgdbImage>> {
                 .collect()
         })
         .unwrap_or_default();
-    out.sort_by(|a, b| b.score.cmp(&a.score));
+    out.sort_by_key(|a| std::cmp::Reverse(a.score));
     Ok(out)
 }
 
@@ -148,10 +183,7 @@ pub fn download(url: &str) -> Result<PathBuf> {
     if parsed.scheme() != "https" || !(host == "steamgriddb.com" || host.ends_with(".steamgriddb.com")) {
         bail!(crate::tr!("只能从 SteamGridDB 下载图片", "Images can only be downloaded from SteamGridDB"));
     }
-    let resp = agent()
-        .get(url)
-        .call()
-        .map_err(|e| anyhow!(crate::tr!("下载图片失败：{e}", "Couldn't download the image: {e}")))?;
+    let resp = agent().get(url).call().map_err(|e| anyhow!(crate::tr!("下载图片失败：{e}", "Couldn't download the image: {e}")))?;
     let ext = match resp.content_type() {
         "image/jpeg" => "jpg",
         "image/webp" => "webp",
@@ -162,4 +194,21 @@ pub fn download(url: &str) -> Result<PathBuf> {
     let dest = paths::staging_dir().join(format!("sgdb-{}.{ext}", ulid::Ulid::new()));
     std::fs::write(&dest, &buf)?;
     Ok(dest)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn splits_names_written_in_one_piece() {
+        assert_eq!(spaced("AlanWake2").as_deref(), Some("Alan Wake 2"));
+        assert_eq!(spaced("HollowKnightSilksong").as_deref(), Some("Hollow Knight Silksong"));
+        assert_eq!(spaced("Hollow_Knight").as_deref(), Some("Hollow Knight"));
+        assert_eq!(spaced("2064ReadOnlyMemories").as_deref(), Some("2064 Read Only Memories"));
+        // Nothing to split: capitals in a row stay together, words already apart stay.
+        assert_eq!(spaced("Alan Wake 2"), None);
+        assert_eq!(spaced("FTL"), None);
+        assert_eq!(spaced("火焰纹章"), None);
+    }
 }

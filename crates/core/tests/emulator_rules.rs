@@ -67,8 +67,8 @@ fn rules_end_to_end() {
     let dolphin = tmp.path().join("Emu").join("Dolphin").join("Dolphin.exe");
     write(&dolphin, b"exe");
     let user = dolphin.parent().unwrap().join("User");
-    write(&user.join(r"Wii\title\00010000\524d4745\data\GameData.bin"), b"galaxy");
-    write(&user.join(r"Wii\title\00010000\534f5545\data\skyward.bin"), b"other game");
+    write(&user.join(r"Wii/title/00010000/524d4745/data/GameData.bin"), b"galaxy");
+    write(&user.join(r"Wii/title/00010000/534f5545/data/skyward.bin"), b"other game");
     let disc = tmp.path().join("ROMs").join("Super Mario Galaxy.iso");
     write(&disc, &wii_disc("RMGE01"));
     let galaxy = shortcut("Super Mario Galaxy", &dolphin, &format!("-b -e \"{}\"", disc.display()));
@@ -111,11 +111,11 @@ fn rules_end_to_end() {
     let ryujinx = tmp.path().join("Emu").join("Ryujinx").join("Ryujinx.exe");
     write(&ryujinx, b"exe");
     let portable = ryujinx.parent().unwrap().join("portable");
-    write(&portable.join(r"bis\user\save\0000000000000001\0\save.dat"), b"zelda");
-    write(&portable.join(r"bis\system\save\8000000000000000\0\imkvdb.arc"), b"index");
-    write(&portable.join(r"bis\system\save\8000000000000000\.lock"), b"");
-    write(&portable.join(r"system\Profiles.json"), b"{}");
-    write(&portable.join(r"system\prod.keys"), b"secret");
+    write(&portable.join(r"bis/user/save/0000000000000001/0/save.dat"), b"zelda");
+    write(&portable.join(r"bis/system/save/8000000000000000/0/imkvdb.arc"), b"index");
+    write(&portable.join(r"bis/system/save/8000000000000000/.lock"), b"");
+    write(&portable.join(r"system/Profiles.json"), b"{}");
+    write(&portable.join(r"system/prod.keys"), b"secret");
     let botw = shortcut("Zelda BotW", &ryujinx, "\"D:\\Switch\\BotW.nsp\"");
     let mk8 = shortcut("Mario Kart 8", &ryujinx, "\"D:\\Switch\\MK8.nsp\"");
     let g = games::add_from_shortcut("42", botw, new_game()).unwrap();
@@ -142,17 +142,16 @@ fn rules_end_to_end() {
         .find_map(|a| {
             let exe = a.matcher.as_ref()?.exe.iter().find(|e| e.contains('/') && !e.contains('*'))?.clone();
             let save = a.saves.iter().find(|s| {
-                s.strip_prefix("{install}/")
-                    .is_some_and(|rest| !rest.contains(['*', '?']) && !rest.rsplit('/').next().unwrap_or("").contains('.'))
+                s.strip_prefix("{install}/").is_some_and(|rest| !rest.contains(['*', '?']) && !rest.rsplit('/').next().unwrap_or("").contains('.'))
             })?;
             a.skip_junk.then(|| (a, exe, save.strip_prefix("{install}/").unwrap().to_string()))
         })
         .expect("a generated rule with a nested exe and a save folder");
     let (adapter, rel_exe, save_dir) = rule;
     let release = tmp.path().join("Recomps").join("Release");
-    let exe = release.join(rel_exe.replace('/', "\\"));
+    let exe = release.join(ludonimbus_core::util::native_sep(&rel_exe));
     write(&exe, b"exe");
-    let saves = release.join(save_dir.replace('/', "\\"));
+    let saves = release.join(ludonimbus_core::util::native_sep(&save_dir));
     write(&saves.join("slot1.sav"), b"progress");
     write(&saves.join("debug.log"), b"noise");
     write(&saves.join("crash.dmp"), b"noise");

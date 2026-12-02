@@ -1,9 +1,11 @@
-//! Passwords and secret keys of WebDAV / S3 clouds, kept in the Windows
-//! Credential Manager (never in `config.json`). Google Drive keeps its
-//! refresh token separately, see [`super::oauth`].
+//! Passwords and secret keys of WebDAV / S3 clouds, the Baidu Netdisk sign-in
+//! and the SecretKey of an own Baidu app, kept in the system's credential
+//! store (never in `config.json`, see [`crate::credstore`]). Google Drive
+//! keeps its refresh token separately, see [`super::oauth`]; [`release`]
+//! lets go of it as well.
 
 use crate::config::CloudConfig;
-use anyhow::{anyhow, Context, Result};
+use anyhow::Result;
 
 const SERVICE: &str = "Ludonimbus";
 
@@ -15,37 +17,22 @@ fn trim_url(s: &str) -> &str {
 pub fn user_for(cloud: &CloudConfig) -> Option<String> {
     match cloud {
         CloudConfig::WebDav { url, username, .. } => Some(format!("webdav:{}@{}", username.trim(), trim_url(url))),
-        CloudConfig::S3 { endpoint, access_key_id, .. } => {
-            Some(format!("s3:{}@{}", access_key_id.trim(), trim_url(endpoint)))
-        }
+        CloudConfig::S3 { endpoint, access_key_id, .. } => Some(format!("s3:{}@{}", access_key_id.trim(), trim_url(endpoint))),
         CloudConfig::BaiduPan { .. } => Some(super::baidu::KEYRING_USER.to_string()),
         _ => None,
     }
 }
 
-fn entry(user: &str) -> Result<keyring::Entry> {
-    Ok(keyring::Entry::new(SERVICE, user)?)
-}
-
 pub fn store(user: &str, secret: &str) -> Result<()> {
-    entry(user)?
-        .set_password(secret)
-        .context(crate::tr!("无法把密码保存到 Windows 凭据管理器", "Couldn't save the password to Windows Credential Manager"))
+    crate::credstore::set(SERVICE, user, secret)
 }
 
 pub fn load(user: &str) -> Result<Option<String>> {
-    match entry(user)?.get_password() {
-        Ok(s) => Ok(Some(s)),
-        Err(keyring::Error::NoEntry) => Ok(None),
-        Err(e) => Err(anyhow!(crate::tr!("无法读取保存的密码：{e}", "Couldn't read the saved password: {e}"))),
-    }
+    crate::credstore::get(SERVICE, user)
 }
 
 pub fn clear(user: &str) -> Result<()> {
-    match entry(user)?.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-        Err(e) => Err(anyhow!(crate::tr!("无法删除保存的密码：{e}", "Couldn't delete the saved password: {e}"))),
-    }
+    crate::credstore::delete(SERVICE, user)
 }
 
 pub fn load_for(cloud: &CloudConfig) -> Result<Option<String>> {
@@ -55,10 +42,31 @@ pub fn load_for(cloud: &CloudConfig) -> Result<Option<String>> {
     }
 }
 
+/// Whether letting go of `dropped` lets go of the Google sign-in: there is
+/// one for every Google Drive cloud ([`super::oauth`]), and none of `keep`
+/// is one.
+fn drops_google_sign_in(dropped: &CloudConfig, keep: &[&CloudConfig]) -> bool {
+    let google = |c: &CloudConfig| matches!(c, CloudConfig::GoogleDrive { .. });
+    google(dropped) && !keep.iter().any(|k| google(k))
+}
+
 /// Forget the secret of `dropped` unless one of `keep` uses the same one.
+/// For Google Drive that is the refresh token, which would otherwise stay
+/// in the credential store after the user moved to another cloud.
 pub fn release(dropped: &CloudConfig, keep: &[&CloudConfig]) {
-    // Quark's sign-in lives in OpenList's data folder.
-    if matches!(dropped, CloudConfig::Quark { .. }) && !keep.iter().any(|k| matches!(k, CloudConfig::Quark { .. })) {
+    if drops_google_sign_in(dropped, keep) {
+        let _ = super::oauth::clear_refresh_token();
+        return;
+    }
+    if let CloudConfig::BaiduPan { app_key, .. } = dropped {
+        let same_app = |k: &&CloudConfig| matches!(k, CloudConfig::BaiduPan { app_key: a, .. } if a.trim() == app_key.trim());
+        if !app_key.trim().is_empty() && !keep.iter().any(same_app) {
+            let _ = clear(&super::baidu::app_secret_user(app_key));
+        }
+    }
+    // Quark's and Baidu's sign-ins through OpenList live in its data folder.
+    let openlist = |c: &CloudConfig| matches!(c, CloudConfig::Quark { .. } | CloudConfig::BaiduOpenList { .. });
+    if openlist(dropped) && !keep.iter().any(|k| openlist(k)) {
         crate::openlist::forget();
         return;
     }
@@ -67,4 +75,26 @@ pub fn release(dropped: &CloudConfig, keep: &[&CloudConfig]) {
         return;
     }
     let _ = clear(&user);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn drive(account: &str) -> CloudConfig {
+        CloudConfig::GoogleDrive { client_id: String::new(), client_secret: String::new(), folder: "Ludonimbus".into(), account: Some(account.into()) }
+    }
+
+    #[test]
+    fn the_google_sign_in_goes_with_the_last_google_drive() {
+        let folder = CloudConfig::LocalFolder { path: "D:/Sync".into() };
+        // Moved on from Drive: the copy it was kept for is done or declined.
+        assert!(drops_google_sign_in(&drive("a"), &[&folder]));
+        assert!(drops_google_sign_in(&drive("a"), &[]));
+        // Still in use, as the current cloud or the one to copy from.
+        assert!(!drops_google_sign_in(&drive("a"), &[&drive("b")]));
+        assert!(!drops_google_sign_in(&drive("a"), &[&folder, &drive("a")]));
+        // Other clouds have nothing to do with it.
+        assert!(!drops_google_sign_in(&folder, &[]));
+    }
 }

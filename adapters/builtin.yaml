@@ -23,7 +23,7 @@
 #   relocate   游戏换到新文件夹（比如解压了新版本）时怎么自动找到它
 #   uploadOnGameExit  游戏进程（waitFor）一退出就上传，不等一直开着的启动器关闭
 #
-# 游戏本体备份（docs/plan-game-backup.md 第 8 节）用的字段：
+# 游戏本体备份（docs/archive/plan-game-backup.md 第 8 节）用的字段：
 #   userFiles       玩家自己提供的文件（原版 ROM、从自己主机导出的游戏数据）
 #   userFilesFrom / configFrom
 #                   某个设置文件里写的位置：{ file: 设置文件, ini: [键] 或 json: [键路径，* 代表每一项], also: [旁边的位置，如 ../exefs] }
@@ -174,6 +174,69 @@
   match: { exe: gk.exe, args: "--game jak2" }
   saves: ["{appdata}/OpenGOAL/jak2/saves/**"]
   waitFor: [gk.exe]
+
+# Switch 游戏的重编译版：存档和 Switch 上的是同样的文件（各项目 README 写明的），
+# 和 Switch、Ryujinx、Eden 的同一个游戏共用进度见 rules/games/。
+# 位置都来自项目自己的文档或 recomplauncher.json（2026-12-01 核对）。
+
+# morerokk/MHGURecomp：%APPDATA%\MHGURecomp\save\（Linux ~/.local/share/MHGURecomp/save/），
+# 存档本身是 save_0\ 里的 system 和 system_backup；好友码 friends-id.bin 也在 save\ 里。
+- key: mhgurecomp
+  name: Monster Hunter Generations Ultimate
+  platform: MHGU Recomp（Switch）
+  recomplauncher: [mhgurecomp]
+  match: { exe: [mhgurecomp.exe, mhgurecomp] }
+  saves: ["{appdata}/MHGURecomp/save/**", "{localappdata}/MHGURecomp/save/**"]
+  waitFor: [mhgurecomp.exe, mhgurecomp]
+
+# OpenSmash-Ultimate/ssbu-recomp：build\saves\save\（或安装位置下的 saves\save\），
+# 里面是 Switch 存档的 save_data 文件夹；saves\ 下的 save.work.<数字> 是临时文件。
+- key: ssbu-recomp
+  name: Super Smash Bros. Ultimate
+  platform: OpenSmash Ultimate（Switch）
+  recomplauncher: [ssbu-recomp]
+  match: { exe: [ssbu_native.exe, ssbu_user.exe] }
+  saves: ["{install}/saves/save/**", "{install}/build/saves/save/**"]
+  waitFor: [ssbu_native.exe, ssbu_user.exe]
+
+# Hexveil404/PokeZ-ARecomp：lasrecomp.exe 旁边的 save\save_0\，「和 Switch 上的一样，不用转换」。
+- key: pokez-arecomp
+  name: "Pokémon Legends: Z-A"
+  platform: ZA Recomp（Switch）
+  recomplauncher: [pokez-arecomp]
+  match: { exe: lasrecomp.exe }
+  saves: ["{install}/save/**"]
+  waitFor: [lasrecomp.exe]
+
+# linuxopt/mp4-recomp（Linux：~/.local/share/MetroidPrime4Recomp/…）和
+# PlagueDrRiess/salsburysteaks（Windows：程序旁边）：Metroid Prime 4 Beyond_data\save\user\。
+- key: mp4-recomp
+  name: "Metroid Prime 4: Beyond"
+  platform: Metroid Prime 4 Recomp（Switch）
+  recomplauncher: [mp4-recomp, salsburysteaks]
+  match: { exe: "Metroid Prime 4 Beyond.exe" }
+  saves: ["{install}/Metroid Prime 4 Beyond_data/save/**", "{localappdata}/MetroidPrime4Recomp/Metroid Prime 4 Beyond_data/save/**"]
+  waitFor: ["Metroid Prime 4 Beyond.exe"]
+
+# Ramasanjaya22/SkywardRecomp（docs/saves.md）：数据目录下的 save\save_0\：wiiking2.sav、skip.dat、
+# 每个存档位的截图和 .flagsx 附属文件。
+- key: skywardrecomp
+  name: "The Legend of Zelda: Skyward Sword HD"
+  platform: Skyward Recomp（Switch）
+  recomplauncher: [skywardrecomp]
+  match: { exe: skywardrecomp.exe }
+  saves: ["{install}/save/save_0/**"]
+  waitFor: [skywardrecomp.exe]
+
+# blocker-3/HWDER（docs/playing.md）：hwder.exe 旁边的 save\，主机的存档结构（zmha.bin）；
+# Linux 在 ~/.local/share/HWDER/save。
+- key: hwder
+  name: "Hyrule Warriors: Definitive Edition"
+  platform: HWDER（Switch）
+  recomplauncher: [hwder]
+  match: { exe: hwder.exe }
+  saves: ["{install}/save/**", "{localappdata}/HWDER/save/**"]
+  waitFor: [hwder.exe]
 
 - key: opengoal-jak3
   name: Jak 3

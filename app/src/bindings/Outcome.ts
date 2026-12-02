@@ -1,0 +1,17 @@
+// Generated from the Rust types by ts-rs. Don't edit: change the Rust type, then run `cargo test -p ludonimbus-app export_bindings` (docs/development.md).
+import type { Skip } from "./Skip";
+import type { SnapshotSummary } from "./SnapshotSummary";
+
+export type Outcome = { "kind": "upToDate" } | { "kind": "uploaded", id: string, } | { "kind": "queued", id: string, reason: string, } | { "kind": "pulled", id: string, device: string, createdAt: string, } | { "kind": "conflict", localFiles: number, localSize: number, 
+/**
+ * The content of the saves here, for the choice ([`Seen::local`]).
+ */
+localHash: string, 
+/**
+ * When the newest save file here was written.
+ */
+localAt: string | null, 
+/**
+ * The cloud's side of the choice ([`Seen::cloud`]).
+ */
+cloud: SnapshotSummary, } | { "kind": "skipped", why: Skip, cloud: SnapshotSummary, } | { "kind": "changed", cloud: SnapshotSummary | null, local: boolean, } | { "kind": "nothingToSave" } | { "kind": "noCloud" } | { "kind": "offline", message: string, };

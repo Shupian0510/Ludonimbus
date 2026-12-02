@@ -1,14 +1,16 @@
-import { listen } from "@tauri-apps/api/event";
 import { useEffect, useState } from "react";
 import { AccountInfo, api, BaiduDeviceCode, CloudConfig, errorText, MigrateProgress, OpenListInfo, S3Config, Settings, WebDavConfig } from "../api";
 import { bytes } from "../format";
 import { Messages, msg, useI18n, useT } from "../i18n";
+import { BAIDU_AUTHORIZATIONS_URL, docsUrl } from "../links";
 import { scene, sceneIs } from "../scene";
-import { Button, PathChoice, PathField, Toggle, useUi } from "./ui";
+import { useTauriEvent } from "../useTauriEvent";
+import { Button, Hint, Menu, PathChoice, PathField, ProgressBar, Toggle, useUi } from "./ui";
 
-type Preset<T> = { label: string; apply: (c: T) => T; hint: string };
+export type Preset<T> = { label: string; apply: (c: T) => T; hint: string };
 
-function webdavPresets(t: Messages): Preset<WebDavConfig>[] {
+/** Common WebDAV servers (also the big screen's cloud setup). */
+export function webdavPresets(t: Messages): Preset<WebDavConfig>[] {
   const p = t.cloud.presets;
   return [
     { label: p.jianguoyun.label, apply: (c) => ({ ...c, url: "https://dav.jianguoyun.com/dav/" }), hint: p.jianguoyun.hint },
@@ -30,7 +32,8 @@ function webdavPresets(t: Messages): Preset<WebDavConfig>[] {
   ];
 }
 
-function s3Presets(t: Messages): Preset<S3Config>[] {
+/** Common S3-compatible stores (also the big screen's cloud setup). */
+export function s3Presets(t: Messages): Preset<S3Config>[] {
   const p = t.cloud.presets;
   return [
     { label: p.minio.label, apply: (c) => ({ ...c, endpoint: `http://<${p.nasAddress}>:9000`, region: "", pathStyle: true }), hint: p.minio.hint },
@@ -126,7 +129,8 @@ export function WebDavOption({
 }) {
   const t = useT();
   const c = t.cloud;
-  const current = settings.cloud.kind === "webDav" ? settings.cloud : null;
+  // A Nutstore connection belongs to its own card (NutstoreOption).
+  const current = settings.cloud.kind === "webDav" && !isNutstore(settings.cloud.url) ? settings.cloud : null;
   const start = preset ? webdavPresets(t).find((p) => p.label === preset) : undefined;
   const blank: WebDavConfig = { kind: "webDav", url: "", username: "", folder: "Ludonimbus" };
   // Browser preview (docs screenshot): the form filled in with the first preset.
@@ -145,15 +149,15 @@ export function WebDavOption({
     <div className="cloud-option" id={preset ? undefined : "cloud-webdav"}>
       <div className="cloud-option-head">
         <b>{start ? `${start.label} (WebDAV)` : "WebDAV"}</b>
-        <span className="muted small">{start ? start.hint : c.webdavIntro}</span>
-      </div>
-      {!open ? (
-        <div className="row">
-          <Button icon="cloud" onClick={() => setOpen(true)}>
-            {c.webdavOpen}
+        <Hint text={start ? start.hint : c.webdavIntro} />
+        <span className="grow" />
+        {!open && (
+          <Button small icon="cloud" onClick={() => setOpen(true)}>
+            {c.fill}
           </Button>
-        </div>
-      ) : (
+        )}
+      </div>
+      {open && (
         <>
           <PresetRow
             presets={webdavPresets(t)}
@@ -173,7 +177,9 @@ export function WebDavOption({
               <input className="input" value={cfg.username} onChange={(e) => setCfg({ ...cfg, username: e.target.value })} autoComplete="off" />
             </label>
             <label>
-              <span>{c.password}</span>
+              <span>
+                {c.password} <Hint text={c.webdavNote} />
+              </span>
               <input
                 className="input"
                 type="password"
@@ -188,10 +194,106 @@ export function WebDavOption({
               <input className="input mono" value={cfg.folder} onChange={(e) => setCfg({ ...cfg, folder: e.target.value })} placeholder="Ludonimbus" />
             </label>
           </div>
-          <p className="muted small">{c.webdavNote}</p>
           <Result result={result} />
           <div className="row">
             <Button kind="primary" icon="cloud" onClick={() => connect(cfg, password, "WebDAV")} disabled={!ready || busy !== null || (current != null && isSame(current, cfg) && password === "")}>
+              {busy === "connect" ? c.connecting : current ? c.saveChanges : c.connect}
+            </Button>
+            <Button onClick={() => test(cfg, password)} disabled={!ready || busy !== null}>
+              {busy === "test" ? c.testing : c.test}
+            </Button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** Nutstore's WebDAV address. */
+export const NUTSTORE_DAV = "https://dav.jianguoyun.com/dav/";
+/** Nutstore's security page, where app passwords are made (third-party app management). */
+export const NUTSTORE_SECURITY = "https://www.jianguoyun.com/d/home#/safety";
+
+/** A WebDAV address of Nutstore (also its enterprise and international hosts). */
+export function isNutstore(url: string): boolean {
+  return /jianguoyun|nutstore/i.test(url);
+}
+
+/**
+ * Nutstore (坚果云) in three steps: open its security page, add an app
+ * password named Ludonimbus there, paste it with the account here. Nutstore's
+ * one-click sign-in is only for apps Nutstore registered (its Obsidian
+ * plugin's), so this is the way in for everyone else. Underneath it is the
+ * WebDAV connection; a Ludonimbus folder already there is taken over as
+ * with any cloud.
+ */
+export function NutstoreOption({ settings, done }: { settings: Settings; done: (msg: string) => Promise<void> }) {
+  const t = useT();
+  const c = t.cloud;
+  const n = c.nutstore;
+  const current = settings.cloud.kind === "webDav" && isNutstore(settings.cloud.url) ? settings.cloud : null;
+  // Browser preview (docs screenshot): the card open with an account.
+  const demo = sceneIs("settings-cloud-nutstore");
+  const [open, setOpen] = useState(!!current || demo);
+  const [user, setUser] = useState(current?.username ?? (demo ? "player@example.com" : ""));
+  const [folder, setFolder] = useState(current?.folder ?? "Ludonimbus");
+  const [password, setPassword] = useState("");
+  const { busy, result, test, connect } = useConnect(settings, done);
+  const cfg: WebDavConfig = { kind: "webDav", url: current?.url ?? NUTSTORE_DAV, username: user.trim(), folder: folder.trim() || "Ludonimbus" };
+  const saved = current != null && current.username === cfg.username;
+  const ready = cfg.username !== "" && (password !== "" || saved);
+  const unchanged = current != null && isSame(current, cfg) && password === "";
+
+  return (
+    <div className="cloud-option" id="cloud-nutstore">
+      <div className="cloud-option-head">
+        <b>{n.title}</b>
+        <Hint text={n.hint} />
+        <span className="grow" />
+        {!open && (
+          <Button small icon="cloud" onClick={() => setOpen(true)}>
+            {c.fill}
+          </Button>
+        )}
+      </div>
+      {open && (
+        <>
+          <ol className="nutstore-steps">
+            <li>
+              <span>{n.step1}</span>
+              <Button small icon="link" onClick={() => api.openPath(NUTSTORE_SECURITY).catch(() => undefined)}>
+                {n.openPage}
+              </Button>
+            </li>
+            <li>{n.step2}</li>
+            <li>{n.step3}</li>
+          </ol>
+          <div className="form compact">
+            <label>
+              <span>{n.account}</span>
+              <input className="input" value={user} onChange={(e) => setUser(e.target.value)} autoComplete="off" placeholder={n.accountPlaceholder} />
+            </label>
+            <label>
+              <span>
+                {n.appPassword} <Hint text={n.appPasswordHint} />
+              </span>
+              <input
+                className="input"
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder={saved ? c.savedKeep : ""}
+                autoComplete="new-password"
+              />
+            </label>
+            <label>
+              <span>{c.folder}</span>
+              <input className="input mono" value={folder} onChange={(e) => setFolder(e.target.value)} placeholder="Ludonimbus" />
+            </label>
+          </div>
+          <Result result={result} />
+          <div className="row">
+            <Button kind="primary" icon="cloud" onClick={() => connect(cfg, password, n.title)} disabled={!ready || busy !== null || unchanged}>
               {busy === "connect" ? c.connecting : current ? c.saveChanges : c.connect}
             </Button>
             <Button onClick={() => test(cfg, password)} disabled={!ready || busy !== null}>
@@ -226,15 +328,15 @@ export function S3Option({ settings, done }: { settings: Settings; done: (msg: s
     <div className="cloud-option">
       <div className="cloud-option-head">
         <b id="cloud-s3">{t.cloudNames.s3}</b>
-        <span className="muted small">{c.s3Intro}</span>
-      </div>
-      {!open ? (
-        <div className="row">
-          <Button icon="cloud" onClick={() => setOpen(true)}>
-            {c.s3Open}
+        <Hint text={c.s3Intro} />
+        <span className="grow" />
+        {!open && (
+          <Button small icon="cloud" onClick={() => setOpen(true)}>
+            {c.fill}
           </Button>
-        </div>
-      ) : (
+        )}
+      </div>
+      {open && (
         <>
           <PresetRow
             presets={s3Presets(t)}
@@ -266,7 +368,9 @@ export function S3Option({ settings, done }: { settings: Settings; done: (msg: s
               <input className="input mono" value={cfg.accessKeyId} onChange={(e) => setCfg({ ...cfg, accessKeyId: e.target.value })} autoComplete="off" />
             </label>
             <label>
-              <span>Secret Key</span>
+              <span>
+                Secret Key <Hint text={c.s3Note} />
+              </span>
               <input
                 className="input mono"
                 type="password"
@@ -277,14 +381,14 @@ export function S3Option({ settings, done }: { settings: Settings; done: (msg: s
               />
             </label>
             <label>
-              <span>{c.pathStyle}</span>
+              <span>
+                {c.pathStyle} <Hint text={c.pathStyleHint} />
+              </span>
               <div className="row">
                 <Toggle checked={cfg.pathStyle} onChange={(v) => setCfg({ ...cfg, pathStyle: v })} />
-                <span className="muted small">{c.pathStyleHint}</span>
               </div>
             </label>
           </div>
-          <p className="muted small">{c.s3Note}</p>
           <Result result={result} />
           <div className="row">
             <Button kind="primary" icon="cloud" onClick={() => connect(cfg, secret, t.app.cloud.s3)} disabled={!ready || busy !== null || (current != null && isSame(current, cfg) && secret === "")}>
@@ -300,12 +404,39 @@ export function S3Option({ settings, done }: { settings: Settings; done: (msg: s
   );
 }
 
+/** How to withdraw Ludonimbus's access to Baidu Netdisk, in the app and on Baidu's side. */
+export function BaiduRevokeHelp({ folder }: { folder: string }) {
+  const { t, lang } = useI18n();
+  const b = t.cloud.baidu;
+  return (
+    <details className="revoke-help">
+      <summary>{b.revoke}</summary>
+      <ol>
+        <li>{b.revokeApp}</li>
+        <li>
+          {b.revokeBaidu}{" "}
+          <button className="link small" onClick={() => api.openPath(BAIDU_AUTHORIZATIONS_URL).catch(() => undefined)}>
+            {b.revokeOpen}
+          </button>
+        </li>
+        <li>{b.revokeData(folder)}</li>
+      </ol>
+      <button className="link small" onClick={() => api.openPath(docsUrl(lang, lang === "en" ? "privacy.html#baidu-netdisk" : "privacy.html#baidu")).catch(() => undefined)}>
+        {b.revokeMore}
+      </button>
+    </details>
+  );
+}
+
 export function BaiduOption({ settings, done }: { settings: Settings; done: (msg: string) => Promise<void> }) {
   const ui = useUi();
   const t = useT();
   const b = t.cloud.baidu;
   const current = settings.cloud.kind === "baiduPan" ? settings.cloud : null;
+  const c = t.cloud;
   const needApp = !settings.baiduBuiltin;
+  // Without a built-in app, its fields show once asked for.
+  const [open, setOpen] = useState(!!current?.appKey);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [appKey, setAppKey] = useState(current?.appKey ?? "");
   const [secretKey, setSecretKey] = useState(current?.secretKey ?? "");
@@ -314,11 +445,7 @@ export function BaiduOption({ settings, done }: { settings: Settings; done: (msg
   const [waiting, setWaiting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    let off: (() => void) | undefined;
-    listen<BaiduDeviceCode>("baidu-device-code", (e) => setCode(e.payload)).then((u) => (off = u), () => undefined);
-    return () => off?.();
-  }, []);
+  useTauriEvent<BaiduDeviceCode>("baidu-device-code", setCode);
 
   const folder = appName.trim() || settings.baiduAppName;
   const pageUrl = (c: BaiduDeviceCode) => `${c.verificationUrl}${c.verificationUrl.includes("?") ? "&" : "?"}code=${c.userCode}`;
@@ -345,22 +472,39 @@ export function BaiduOption({ settings, done }: { settings: Settings; done: (msg
   };
 
   return (
-    <div className="cloud-option">
+    <div className="cloud-option" id="cloud-baidu-own">
       <div className="cloud-option-head">
         <b>{t.cloudNames.baiduPan}</b>
-        <span className="muted small">{b.intro(folder)}</span>
+        <span className="badge badge-muted">{t.cloud.baiduOpenList.ownAppBadge}</span>
+        <Hint text={b.intro(folder)} />
+        <span className="grow" />
+        {/* Distinct keys: the connect button stays "busy" for the whole sign-in,
+            and the cancel button must not inherit that state. */}
+        {waiting ? (
+          <Button key="cancel" small onClick={() => void api.cloudCancelLogin()}>
+            {t.common.cancel}
+          </Button>
+        ) : needApp && !open ? (
+          <Button key="fill" small icon="cloud" onClick={() => setOpen(true)}>
+            {c.fill}
+          </Button>
+        ) : (
+          <Button key="connect" small icon="cloud" onClick={connect} disabled={needApp && (!appKey.trim() || !secretKey.trim())}>
+            {current ? c.reconnect : c.connect}
+          </Button>
+        )}
+        {!needApp && !waiting && <Menu title={t.saves.more} items={[{ label: b.own, checked: showAdvanced, onClick: () => setShowAdvanced((v) => !v) }]} />}
       </div>
-      {(needApp || showAdvanced) && !waiting && (
+      {(needApp ? open : showAdvanced) && !waiting && (
         <div className="form compact">
-          {needApp && (
-            <p className="muted small">{b.dev}</p>
-          )}
           <label>
-            <span>AppKey</span>
+            <span>AppKey {needApp && <Hint text={b.dev} />}</span>
             <input className="input mono" value={appKey} onChange={(e) => setAppKey(e.target.value)} autoComplete="off" />
           </label>
           <label>
-            <span>SecretKey</span>
+            <span>
+              SecretKey <Hint text={b.secretNote} />
+            </span>
             <input className="input mono" type="password" value={secretKey} onChange={(e) => setSecretKey(e.target.value)} autoComplete="new-password" />
           </label>
           <label>
@@ -391,24 +535,6 @@ export function BaiduOption({ settings, done }: { settings: Settings; done: (msg
         </div>
       )}
       {error && <div className="health health-warn">{error}</div>}
-      <div className="row">
-        {/* Distinct keys: the connect button stays "busy" for the whole sign-in,
-            and the cancel button must not inherit that state. */}
-        {waiting ? (
-          <Button key="cancel" onClick={() => void api.cloudCancelLogin()}>
-            {t.common.cancel}
-          </Button>
-        ) : (
-          <Button key="connect" kind="primary" icon="cloud" onClick={connect} disabled={needApp && (!appKey.trim() || !secretKey.trim())}>
-            {current ? b.reconnect : b.connect}
-          </Button>
-        )}
-        {!needApp && !waiting && (
-          <button className="link small" onClick={() => setShowAdvanced((v) => !v)}>
-            {showAdvanced ? t.settings.collapse : b.own}
-          </button>
-        )}
-      </div>
     </div>
   );
 }
@@ -421,11 +547,7 @@ export function MigrateBanner({ settings, done }: { settings: Settings; done: (m
   const [progress, setProgress] = useState<MigrateProgress | null>(null);
   const [running, setRunning] = useState(false);
 
-  useEffect(() => {
-    let off: (() => void) | undefined;
-    listen<MigrateProgress>("cloud-migrate-progress", (e) => setProgress(e.payload)).then((u) => (off = u), () => undefined);
-    return () => off?.();
-  }, []);
+  useTauriEvent<MigrateProgress>("cloud-migrate-progress", setProgress);
 
   const prev = settings.previousCloud;
   if (!prev) return null;
@@ -461,13 +583,12 @@ export function MigrateBanner({ settings, done }: { settings: Settings; done: (m
   return (
     <div className="migrate-banner">
       <div>
-        <b>{mg.title}</b>
-        <div className="muted small">{mg.text(prev.name)}</div>
+        <span>
+          <b>{mg.title}</b> <Hint text={mg.text(prev.name)} />
+        </span>
         {running && (
           <div className="update-progress">
-            <div className="bar">
-              <span style={{ width: `${pct}%` }} />
-            </div>
+            <ProgressBar value={progress && progress.total > 0 ? pct / 100 : null} />
             <span className="muted small">
               {progress && progress.total > 0 ? mg.progress(Math.min(progress.done + 1, progress.total), progress.total, progress.game) : t.steamPlugin.preparing}
             </span>
@@ -475,10 +596,10 @@ export function MigrateBanner({ settings, done }: { settings: Settings; done: (m
         )}
       </div>
       <div className="row">
-        <Button kind="primary" icon="upload" onClick={copy} disabled={running}>
+        <Button small kind="primary" icon="upload" onClick={copy} disabled={running}>
           {running ? mg.copying : mg.copy}
         </Button>
-        <Button kind="ghost" onClick={skip} disabled={running}>
+        <Button small kind="ghost" onClick={skip} disabled={running}>
           {mg.no}
         </Button>
       </div>
@@ -490,6 +611,7 @@ export function GoogleOption({ settings, done }: { settings: Settings; done: (ms
   const ui = useUi();
   const t = useT();
   const st = t.settings;
+  const c = t.cloud;
   const current = settings.cloud.kind === "googleDrive" ? settings.cloud : null;
   const [clientId, setClientId] = useState(current?.clientId ?? "");
   const [clientSecret, setClientSecret] = useState(current?.clientSecret ?? "");
@@ -513,13 +635,17 @@ export function GoogleOption({ settings, done }: { settings: Settings; done: (ms
     <div className="cloud-option">
       <div className="cloud-option-head">
         <b>Google Drive</b>
-        <span className="muted small">{st.googleIntro}</span>
+        <Hint text={st.googleIntro} />
+        <span className="grow" />
+        <Button small icon="cloud" onClick={connect} disabled={connecting || (needClientId && !clientId.trim())}>
+          {connecting ? st.googleWaiting : current ? c.reconnect : c.connect}
+        </Button>
+        {!needClientId && <Menu title={t.saves.more} items={[{ label: st.googleOwn, checked: showAdvanced, onClick: () => setShowAdvanced((v) => !v) }]} />}
       </div>
       {(needClientId || showAdvanced) && (
         <div className="form compact">
-          {needClientId && <p className="muted small">{st.googleDev}</p>}
           <label>
-            <span>Client ID</span>
+            <span>Client ID {needClientId && <Hint text={st.googleDev} />}</span>
             <input className="input mono" value={clientId} onChange={(e) => setClientId(e.target.value)} placeholder="xxxx.apps.googleusercontent.com" />
           </label>
           <label>
@@ -528,16 +654,6 @@ export function GoogleOption({ settings, done }: { settings: Settings; done: (ms
           </label>
         </div>
       )}
-      <div className="row">
-        <Button kind="primary" icon="cloud" onClick={connect} disabled={connecting || (needClientId && !clientId.trim())}>
-          {connecting ? st.googleWaiting : current ? st.googleReconnect : st.googleConnect}
-        </Button>
-        {!needClientId && (
-          <button className="link small" onClick={() => setShowAdvanced((v) => !v)}>
-            {showAdvanced ? st.collapse : st.googleOwn}
-          </button>
-        )}
-      </div>
     </div>
   );
 }
@@ -598,24 +714,21 @@ export function FolderOption({ settings, done, note }: { settings: Settings; don
     <div className="cloud-option">
       <div className="cloud-option-head">
         <b>{t.cloudNames.localFolder}</b>
-        <span className="muted small">{st.folderIntro}</span>
+        <Hint text={st.folderIntro} />
+        <span className="grow" />
+        <Button small icon="folder" onClick={pick}>
+          {current ? t.pathField.repick : t.saveFinder.pickFolder}
+        </Button>
+        <Menu
+          title={t.saves.more}
+          items={[
+            { label: t.pathField.scan, icon: "search", onClick: scan },
+            ...(current ? [{ label: st.open, icon: "folder", onClick: () => api.openPath(current).catch((e) => ui.toast(errorText(e), "bad")) }] : []),
+          ]}
+        />
       </div>
       {note && <p className="health health-warn small">{note}</p>}
-      <PathField
-        path={current}
-        onScan={scan}
-        onPick={pick}
-        pickText={current ? undefined : t.saveFinder.pickFolder}
-        choices={choices}
-        choicesText={st.folderFound}
-        onChoose={choose}
-      >
-        {current && (
-          <Button small kind="ghost" onClick={() => api.openPath(current).catch((e) => ui.toast(errorText(e), "bad"))}>
-            {st.open}
-          </Button>
-        )}
-      </PathField>
+      {(current || choices) && <PathField path={current} choices={choices} choicesText={st.folderFound} onChoose={choose} />}
     </div>
   );
 }
@@ -634,28 +747,39 @@ export function CloudOptions({
   guide?: { multiDevice: boolean };
 }) {
   const { t, lang } = useI18n();
-  const [more, setMore] = useState(false);
+  const [more, setMore] = useState(!guide && !!scene());
   const k = settings.cloud.kind;
-  // Baidu needs an app approved on the Baidu open platform: builds without
-  // one hide the option (except for development, or when already connected).
-  const baidu = settings.baiduBuiltin || k === "baiduPan" || (import.meta.env.DEV && !scene());
+  // There is no built-in Baidu app (it would need Baidu's review), so the
+  // option only shows in development or when already connected with one's
+  // own app.
+  const [ownApp, setOwnApp] = useState(false);
+  const baidu = settings.baiduBuiltin || k === "baiduPan" || ownApp || (import.meta.env.DEV && !scene());
   const folderNote = guide?.multiDevice ? t.onboarding.cloud.folderMultiDevice : undefined;
   const all = {
     google: <GoogleOption key={`google-${k}`} settings={settings} done={done} />,
     folder: <FolderOption key="folder" settings={settings} done={done} note={folderNote} />,
     baidu: baidu ? <BaiduOption key={`baidu-${k}`} settings={settings} done={done} /> : null,
     quark: <QuarkOption key={`quark-${k}`} settings={settings} done={done} />,
+    baiduOpenList: <BaiduOpenListOption key={`baidu-openlist-${k}`} settings={settings} done={done} onOwnApp={baidu ? undefined : () => setOwnApp(true)} />,
     webdav: <WebDavOption key={`webdav-${k}`} settings={settings} done={done} />,
-    jianguoyun: <WebDavOption key={`jgy-${k}`} settings={settings} done={done} preset={t.cloud.presets.jianguoyun.label} />,
+    jianguoyun: <NutstoreOption key={`jgy-${k}`} settings={settings} done={done} />,
     s3: <S3Option key={`s3-${k}`} settings={settings} done={done} />,
   };
   if (!guide) {
-    return <div className="cloud-options">{[all.google, all.folder, all.baidu, all.quark, all.webdav, all.s3]}</div>;
+    // With a cloud connected, the rest (and its own details) are one click away.
+    if (k !== "none" && !more) {
+      return (
+        <button className="link small cloud-change" onClick={() => setMore(true)}>
+          {t.cloud.change}
+        </button>
+      );
+    }
+    return <div className="cloud-options">{[all.google, all.folder, all.baiduOpenList, all.baidu, all.quark, all.jianguoyun, all.webdav, all.s3]}</div>;
   }
   const [first, rest] =
     lang === "zh-CN"
-      ? [[all.quark, all.jianguoyun, all.google], [all.baidu, all.webdav, all.s3, all.folder]]
-      : [[all.google, all.webdav, all.folder], [all.s3, all.quark, all.baidu]];
+      ? [[all.baiduOpenList, all.quark, all.jianguoyun], [all.google, all.baidu, all.webdav, all.s3, all.folder]]
+      : [[all.google, all.webdav, all.folder], [all.s3, all.quark, all.jianguoyun, all.baiduOpenList, all.baidu]];
   return (
     <div className="cloud-options">
       {first}
@@ -670,15 +794,46 @@ export function CloudOptions({
   );
 }
 
-/**
- * Quark through OpenList: download the component once (with consent), then
- * sign in on Quark's own page in a private window.
- */
+/** The drives Ludonimbus reaches through the OpenList it runs. */
+type OpenListDrive = "quark" | "baiduOpenList";
+
+/** Quark through OpenList: sign in on Quark's own page in a private window. */
 export function QuarkOption({ settings, done }: { settings: Settings; done: (msg: string) => Promise<void> }) {
+  return <OpenListOption drive="quark" settings={settings} done={done} />;
+}
+
+/**
+ * Baidu Netdisk through OpenList: sign in on Baidu's page for the app of
+ * OpenList's token service (api.oplist.org), which also renews the tokens,
+ * so no Baidu app of one's own is needed. `onOwnApp` shows the card for
+ * one's own app instead.
+ */
+export function BaiduOpenListOption({ settings, done, onOwnApp }: { settings: Settings; done: (msg: string) => Promise<void>; onOwnApp?: () => void }) {
+  return <OpenListOption drive="baiduOpenList" settings={settings} done={done} onOwnApp={onOwnApp} />;
+}
+
+/**
+ * A drive through OpenList: download the component once (with consent),
+ * then sign in in a private window.
+ */
+function OpenListOption({
+  drive,
+  settings,
+  done,
+  onOwnApp,
+}: {
+  drive: OpenListDrive;
+  settings: Settings;
+  done: (msg: string) => Promise<void>;
+  onOwnApp?: () => void;
+}) {
   const ui = useUi();
   const t = useT();
   const q = t.cloud.quark;
-  const current = settings.cloud.kind === "quark";
+  const c = t.cloud;
+  const name = t.cloudNames[drive];
+  const intro = drive === "quark" ? q.intro : c.baiduOpenList.intro;
+  const current = settings.cloud.kind === drive;
   const [info, setInfo] = useState<OpenListInfo | null>(null);
   const [stage, setStage] = useState<"idle" | "download" | "login">("idle");
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
@@ -686,15 +841,13 @@ export function QuarkOption({ settings, done }: { settings: Settings; done: (msg
 
   useEffect(() => {
     api.openlistStatus().then(setInfo, () => setInfo(null));
-    let off: (() => void) | undefined;
-    listen<{ done: number; total: number }>("openlist-progress", (e) => setProgress(e.payload)).then((u) => (off = u), () => undefined);
-    return () => off?.();
   }, []);
+  useTauriEvent<{ done: number; total: number }>("openlist-progress", setProgress);
 
   const confirmSwitch = async () => {
     if (settings.cloud.kind === "none" || current) return true;
     const m = msg().cloud;
-    return ui.confirm({ title: m.switchTitle(msg().cloudNames.quark), text: m.switchText, confirm: m.switch });
+    return ui.confirm({ title: m.switchTitle(msg().cloudNames[drive]), text: m.switchText, confirm: m.switch });
   };
 
   const connect = async (zip?: string | null) => {
@@ -708,8 +861,8 @@ export function QuarkOption({ settings, done }: { settings: Settings; done: (msg
         setInfo(await api.openlistStatus());
       }
       setStage("login");
-      const label = await api.cloudConnectQuark();
-      await done(msg().cloud.connected(msg().cloudNames.quark, label));
+      const label = drive === "quark" ? await api.cloudConnectQuark() : await api.cloudConnectBaiduOpenList();
+      await done(msg().cloud.connected(msg().cloudNames[drive], label));
     } catch (e) {
       const text = errorText(e);
       if (!text.includes("已取消") && !/cancel/i.test(text)) setError(text);
@@ -726,54 +879,47 @@ export function QuarkOption({ settings, done }: { settings: Settings; done: (msg
   const pct = progress && progress.total > 0 ? Math.floor((progress.done / progress.total) * 100) : 0;
 
   return (
-    <div className="cloud-option" id="cloud-quark">
+    <div className="cloud-option" id={`cloud-${drive}`}>
       <div className="cloud-option-head">
-        <b>
-          {t.cloudNames.quark} <span className="badge badge-muted">{q.experimental}</span>
-        </b>
-        <span className="muted small">{q.intro}</span>
+        <b>{name}</b>
+        <span className="badge badge-muted">{q.experimental}</span>
+        {/* What is downloaded, from where and under which licence, with the rest. */}
+        <Hint text={info && !info.installed ? `${intro}\n\n${q.needComponent(bytes(info.size), info.license)}` : intro} />
+        <span className="grow" />
+        {stage === "login" ? (
+          <Button key="cancel" small onClick={() => void api.cloudCancelLogin()}>
+            {t.common.cancel}
+          </Button>
+        ) : (
+          <Button key="connect" small icon="cloud" onClick={() => connect()} disabled={stage !== "idle" || !info}>
+            {current ? c.reconnect : info?.installed ? c.connect : q.downloadConnect}
+          </Button>
+        )}
+        {info && stage === "idle" && (
+          <Menu
+            title={t.saves.more}
+            items={[
+              ...(info.installed ? [] : [{ label: q.pickZip, icon: "folder", onClick: pickZip }]),
+              ...(onOwnApp ? [{ label: c.baiduOpenList.ownApp, onClick: onOwnApp }] : []),
+              { label: q.project, onClick: () => api.openPath(info.project) },
+            ]}
+          />
+        )}
       </div>
-      {info && !info.installed && stage === "idle" && (
-        <p className="muted small">
-          {q.needComponent(bytes(info.size), info.license)}{" "}
-          <button className="link small" onClick={() => api.openPath(info.project)}>
-            {q.project}
-          </button>
-        </p>
-      )}
       {stage === "download" && (
         <div className="update-progress">
-          <div className="bar">
-            <span style={{ width: `${pct || 3}%` }} />
-          </div>
+          <ProgressBar value={pct ? pct / 100 : null} />
           <span className="muted small">
             {progress && progress.total > 0 ? q.downloading(pct, bytes(progress.done), bytes(progress.total)) : q.preparing}
           </span>
         </div>
       )}
       {stage === "login" && (
-        <div className="banner banner-info">
-          <span className="spinner" />
-          <span>{q.waiting}</span>
+        <div className="row muted small">
+          <span className="spinner" /> {drive === "quark" ? q.waiting : c.baiduOpenList.waiting}
         </div>
       )}
       {error && <div className="health health-warn small">{error}</div>}
-      <div className="row">
-        {stage === "login" ? (
-          <Button key="cancel" onClick={() => void api.cloudCancelLogin()}>
-            {t.common.cancel}
-          </Button>
-        ) : (
-          <Button key="connect" kind="primary" icon="cloud" onClick={() => connect()} disabled={stage !== "idle" || !info}>
-            {current ? q.relogin : info?.installed ? q.connect : q.downloadConnect}
-          </Button>
-        )}
-        {info && !info.installed && stage === "idle" && (
-          <button className="link small" onClick={pickZip}>
-            {q.pickZip}
-          </button>
-        )}
-      </div>
     </div>
   );
 }

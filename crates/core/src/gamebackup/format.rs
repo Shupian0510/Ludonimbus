@@ -1,9 +1,16 @@
-//! Manifests and summaries of game backup versions (format 2).
+//! Manifests and summaries of game backup versions (formats 2 and 3).
 //!
 //! A version is two files: `<id>.manifest` (zstd-compressed JSON listing
 //! every component with its files and chunks) and `<id>.json` (a small
 //! summary, written last as the commit marker, holding the manifest's
 //! BLAKE3 hash).
+//!
+//! Format 3 adds files kept outside the chunks ([`External`]): one already
+//! in the user's cloud, or one whose hash alone is kept, with perhaps a
+//! small attachment that helps get it again. A version is written as
+//! format 3 only when it has such files, so versions without them stay
+//! readable by builds that know format 2 alone; those builds refuse a
+//! format 3 version instead of restoring it wrongly.
 //!
 //! A component is one part of a game that is versioned and placed on its
 //! own: the program (emulator, recompilation), the game's files (ROM, disc
@@ -17,8 +24,12 @@ use anyhow::{anyhow, bail, Result};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use ts_rs::TS;
 
-pub const FORMAT: u32 = 2;
+/// The newest format this build reads and writes.
+pub const FORMAT: u32 = 3;
+/// Versions without files kept outside the chunks are written in this one.
+pub const PLAIN_FORMAT: u32 = 2;
 
 /// One file, in stream order. Short field names keep manifests of games with
 /// tens of thousands of files small.
@@ -35,10 +46,51 @@ pub struct FileEntry {
     /// Nanoseconds of the modification time.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub n: u32,
+    /// Kept outside the chunks (format 3): not part of the stream.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x: Option<External>,
+}
+
+impl FileEntry {
+    /// Its bytes in the component's stream: none for a file kept outside.
+    pub fn stream_size(&self) -> u64 {
+        if self.x.is_some() {
+            0
+        } else {
+            self.s
+        }
+    }
 }
 
 fn is_zero(n: &u32) -> bool {
     *n == 0
+}
+
+/// Where a file that is not in the chunks comes from when restoring. Its
+/// hash and size are in the [`FileEntry`] all the same: whatever restores
+/// it is checked against them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct External {
+    /// Its place in the user's cloud, outside Ludonimbus's folder, from the
+    /// top of the drive (`/`-separated); none when only its hash is kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cloud: Option<String>,
+    /// A small file the user added that helps get it again, opened with the
+    /// system's program when restoring.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attachment: Option<Attachment>,
+}
+
+/// An attachment, stored like a chunk (`gamebackup/chunks/<id>`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(rename = "BackupAttachment")]
+pub struct Attachment {
+    /// BLAKE3 of its content: the chunk's name.
+    pub id: String,
+    /// Its file name, as the user had it.
+    pub name: String,
+    pub size: u64,
 }
 
 /// One chunk of a component's stream, in order.
@@ -52,8 +104,9 @@ pub struct ChunkRef {
     pub z: u64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, PartialOrd, Ord, Hash, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(rename = "PartKind")]
 pub enum Kind {
     /// Emulator, recompilation, port.
     Program,
@@ -98,25 +151,25 @@ pub struct Component {
 }
 
 impl Component {
-    /// Offset of every file in the stream (same order as `files`).
+    /// Offset of every file in the stream (same order as `files`); a file
+    /// kept outside the chunks takes no room there.
     pub fn file_offsets(&self) -> Vec<u64> {
         let mut out = Vec::with_capacity(self.files.len());
         let mut at = 0;
         for f in &self.files {
             out.push(at);
-            at += f.s;
+            at += f.stream_size();
         }
         out
     }
 
+    /// Files kept outside the chunks.
+    pub fn externals(&self) -> impl Iterator<Item = (usize, &FileEntry, &External)> {
+        self.files.iter().enumerate().filter_map(|(i, f)| f.x.as_ref().map(|x| (i, f, x)))
+    }
+
     pub fn summary(&self) -> ComponentSummary {
-        ComponentSummary {
-            kind: self.kind,
-            name: self.name.clone(),
-            version: self.version.clone(),
-            total_size: self.total_size,
-            file_count: self.files.len(),
-        }
+        ComponentSummary { kind: self.kind, name: self.name.clone(), version: self.version.clone(), total_size: self.total_size, file_count: self.files.len() }
     }
 }
 
@@ -152,8 +205,9 @@ pub struct Manifest {
     pub comment: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(rename = "PartSummary")]
 pub struct ComponentSummary {
     pub kind: Kind,
     pub name: String,
@@ -163,8 +217,9 @@ pub struct ComponentSummary {
     pub file_count: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(rename = "VersionSummary")]
 pub struct Summary {
     pub format: u32,
     pub id: String,
@@ -219,11 +274,7 @@ impl Manifest {
     /// Read a `.manifest` checked against its summary.
     pub fn decode(bytes: &[u8], summary: &Summary) -> Result<Manifest> {
         if blake3::hash(bytes).to_hex().as_str() != summary.manifest_hash {
-            bail!(crate::tr!(
-                "版本 {} 的清单已损坏（哈希不一致）",
-                "The manifest of version {} is damaged (hash mismatch)",
-                summary.id
-            ));
+            bail!(crate::tr!("版本 {} 的清单已损坏（哈希不一致）", "The manifest of version {} is damaged (hash mismatch)", summary.id));
         }
         let json = zstd::stream::decode_all(bytes).map_err(|e| anyhow!(e))?;
         let v: serde_json::Value = serde_json::from_slice(&json)?;
@@ -235,14 +286,20 @@ impl Manifest {
                 summary.id
             ));
         }
-        if format < FORMAT {
-            bail!(crate::tr!(
-                "版本 {} 是测试版做的旧格式，请删掉它重新备份",
-                "Version {} uses an old test format. Delete it and back up again",
-                summary.id
-            ));
+        if format < PLAIN_FORMAT {
+            bail!(crate::tr!("版本 {} 是测试版做的旧格式，请删掉它重新备份", "Version {} uses an old test format. Delete it and back up again", summary.id));
         }
         Ok(serde_json::from_value(v)?)
+    }
+
+    /// The format a manifest with these components is written in: format 3
+    /// only when a file is kept outside the chunks.
+    pub fn format_for(components: &[Component]) -> u32 {
+        if components.iter().any(|c| c.externals().next().is_some()) {
+            FORMAT
+        } else {
+            PLAIN_FORMAT
+        }
     }
 }
 
@@ -273,8 +330,8 @@ mod tests {
                 source: Some("{content}/g.wua".into()),
                 build: None,
                 files: vec![
-                    FileEntry { p: "{content}/a".into(), s: 3, h: "x".into(), m: 1, n: 0 },
-                    FileEntry { p: "{content}/b/c".into(), s: 5, h: "y".into(), m: 2, n: 7 },
+                    FileEntry { p: "{content}/a".into(), s: 3, h: "x".into(), m: 1, n: 0, x: None },
+                    FileEntry { p: "{content}/b/c".into(), s: 5, h: "y".into(), m: 2, n: 7, x: None },
                 ],
                 dirs: vec!["{content}/empty".into()],
                 chunks: vec![ChunkRef { h: "z".into(), s: 8, z: 14 }],
@@ -299,5 +356,23 @@ mod tests {
         let mut bad = bytes.clone();
         bad[0] ^= 1;
         assert!(Manifest::decode(&bad, &summary).is_err());
+    }
+
+    #[test]
+    fn files_kept_outside_take_no_room_in_the_stream_and_need_format_3() {
+        let mut m = sample();
+        assert_eq!(Manifest::format_for(&m.components), PLAIN_FORMAT);
+        let c = &mut m.components[0];
+        c.files.insert(1, FileEntry { p: "{content}/big.iso".into(), s: 1 << 30, h: "w".into(), m: 3, n: 0, x: Some(External::default()) });
+        assert_eq!(c.file_offsets(), vec![0, 3, 3], "the file after it starts where it would without it");
+        assert_eq!(c.externals().map(|(i, ..)| i).collect::<Vec<_>>(), vec![1]);
+        assert_eq!(Manifest::format_for(&m.components), FORMAT);
+        // Written and read back with what it says.
+        m.format = FORMAT;
+        let (bytes, summary) = m.encode().unwrap();
+        let back = Manifest::decode(&bytes, &summary).unwrap();
+        assert_eq!(back.components[0].files[1].x, Some(External::default()));
+        // A plain file doesn't write the field at all (format 2 builds read it).
+        assert!(!serde_json::to_string(&back.components[0].files[0]).unwrap().contains("\"x\":"));
     }
 }

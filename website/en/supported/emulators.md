@@ -7,13 +7,13 @@ Ludonimbus has built-in save rules for 19 emulators and finds both portable and 
 | Mode | What it means | When to use it |
 |---|---|---|
 | **Per game** | Each game has its own saves and version history | Recommended where supported. Restoring one game's old version doesn't touch the others |
-| **Whole emulator** | The saves of every game in the emulator sync together | Memory cards shared by all games (PCSX2), saves tied to the local user profile (the yuzu family of Switch emulators), or you just want a simple full backup |
+| **Whole emulator** | The saves of every game in the emulator sync together | Memory cards shared by all games (PCSX2), or you just want a simple full backup |
 
 For each emulator it's one or the other: the whole emulator, or game by game.
 
 ### Adding games one by one
 
-- **Scan this PC**: "Add game → Scan this PC" lists every game that has saves inside an emulator (source "Saves in an emulator"), without needing a Steam shortcut. When the game file can be found (Ryujinx's and Dolphin's game folders, Cemu's game list), adding it to Steam starts that game directly.
+- **Scan**: "Add game → Scan folders" lists every game that has saves inside an emulator (source "Saves in an emulator"), without needing a Steam shortcut. When the game file can be found (the game folders of Ryujinx, Eden and the other Switch emulators, and Dolphin; Cemu's game list), adding it to Steam starts that game directly.
 - **Steam shortcuts that start a game file**, for example ones made by Steam ROM Manager: Ludonimbus reads the game ID from the disc image, game folder or NSP / XCI and syncs only that game's saves.
 - A shortcut that only opens the emulator (or picking the emulator program in "Add manually") syncs the whole emulator.
 
@@ -24,12 +24,13 @@ For each emulator it's one or the other: the whole emulator, or game by game.
 | [Dolphin](#dolphin) | GameCube / Wii | Per game |
 | [Cemu](#cemu) | Wii U | Per game |
 | [Azahar, Citra, Lime3DS](#azahar) | 3DS | Per game |
-| [Ryujinx](#ryujinx) | Switch | Per game |
-| [Eden, Citron, Sudachi, Suyu, yuzu](#yuzu) | Switch | Whole emulator |
+| [Ryujinx / Ryubing](#ryujinx) | Switch | Per game |
+| [Eden, Citron, Sudachi, Suyu, yuzu](#yuzu) | Switch | Per game |
 | [RPCS3](#rpcs3) | PS3 | Per game |
 | [shadPS4](#shadps4) | PS4 | Per game |
 | [PPSSPP](#ppsspp) | PSP | Per game |
 | [Vita3K](#vita3k) | PS Vita | Per game |
+| [Project64](#project64) | N64 | Per game |
 | [PCSX2](#pcsx2) | PS2 | Whole emulator |
 | [DuckStation](#duckstation) | PS1 | Whole emulator |
 | [Xenia](#xenia) | Xbox 360 | Whole emulator |
@@ -57,9 +58,10 @@ Under "Where saves are" below, the portable location (next to the emulator progr
 - **Where saves are**: `user\` (portable) or `%APPDATA%\Azahar` (`Citra`, `Lime3DS`), then `sdmc\Nintendo 3DS\…\title\<title ID>\data`
 - **Notes**: per-game sync covers the game's own saves; extra data (extdata), which games may share, is only included in whole-emulator mode.
 
-## Ryujinx {#ryujinx}
+## Ryujinx / Ryubing {#ryujinx}
 
 - **Platform**: Switch　**Mode**: per game
+- **Ryubing**: Ryujinx's successor uses the same rule; versions 1.2 and later show as Ryubing in Ludonimbus, and on Linux its Flatpak (`io.github.ryubing.Ryujinx`) is found too.
 - **Where saves are**: `portable\` (portable) or `%APPDATA%\Ryujinx`, then `bis\user\save\<number>`
 - **Notes**:
   - Save numbers are assigned per PC in the order saves are created, so on each PC Ludonimbus looks up the save of the current user profile (the one last opened in Ryujinx) for that game.
@@ -69,9 +71,16 @@ Under "Where saves are" below, the portable location (next to the emulator progr
 
 ## Eden, Citron, Sudachi, Suyu, yuzu {#yuzu}
 
-- **Platform**: Switch (yuzu includes forks such as torzu)　**Mode**: whole emulator
-- **Where saves are**: `user\` (portable) or `%APPDATA%\<emulator name>`, then `nand\user\save` and the user avatars
-- **Notes**: these emulators tie save folders to the local user profile, so saves synced separately wouldn't line up on another PC; the whole emulator is synced together with the user profiles.
+- **Platform**: Switch (yuzu includes forks such as torzu)　**Mode**: per game
+- **Where saves are**: `user\` (portable) or `%APPDATA%\<emulator name>`, then `nand\user\save\0000000000000000\<user ID>\<title ID>`
+- **Notes**:
+  - On each PC, Ludonimbus finds the game's save for the user profile currently selected in the emulator's settings; the device save shared by all profiles is synced too.
+  - When the NAND folder was moved in the emulator's settings, or Eden's "Save Data Directory" puts saves in another folder, per-game sync looks there. Whole-emulator sync only uses the default `nand` folder.
+  - The play time the emulator counts itself (its `play_time` folder) adds to [play time](../features/playtime.md).
+  - Saves are the same as in Ryujinx: one game carries on between Ryujinx and these emulators, and on another PC. See [Several versions of one game](../sync/game-versions.md).
+  - The game ID is read the same way as for Ryujinx, using the `prod.keys` in the emulator's `keys` folder when needed.
+  - The `.yuzu_save_size` file the emulator writes into each save folder isn't synced.
+  - Whole-emulator mode includes every user's saves and the user profiles.
 
 ## RPCS3 {#rpcs3}
 
@@ -88,6 +97,12 @@ Under "Where saves are" below, the portable location (next to the emulator progr
 
 - **Platform**: PSP　**Mode**: per game
 - **Where saves are**: `memstick\PSP\SAVEDATA\<game ID>…` (portable), or `Documents\PPSSPP\PSP\SAVEDATA`
+
+## Project64 {#project64}
+
+- **Platform**: N64　**Mode**: per game (told apart by the game's name in the ROM)
+- **Where saves are**: `Save\<game name>.eep / .sra / .fla / .mpk` in the program's folder
+- **To and from recompilations**: games with a rule (Majora's Mask and Zelda 64: Recompiled, for one) convert in Convert saves or Cross-platform; Ludonimbus deals with the two sides' different byte order.
 
 ## Vita3K {#vita3k}
 

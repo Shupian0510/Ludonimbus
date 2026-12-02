@@ -15,6 +15,7 @@
 //! | `ps4` | serial in the path, or `sce_sys/param.sfo` | `<id>` |
 //! | `psp` | ISO `UMD_DATA.BIN`, EBOOT.PBP / folder `PARAM.SFO`, serial in the path | `<id>` |
 //! | `vita` | `-r <id>`, or serial in the launch options | `<id>` |
+//! | `n64` | the ROM's header (`.z64`, `.v64`, `.n64`: any byte order) | `<name>` (internal name, as Project64 names saves) `<code>` (game code, NZSE) |
 //! | `rom` | the content file's name (RetroArch) | `<stem>` |
 //! | `switch` | title id in the file name, or the NSP / XCI ([`crate::switch`]) | `<id>` |
 
@@ -112,8 +113,9 @@ pub fn identify_any(a: &Adapter, exe: &Path, args: &str) -> Option<EmuGame> {
         "ps4" => paths.iter().find_map(|p| ps4(p)).or_else(|| serial_in(args).map(|s| serial_game(&s, None))),
         "psp" => paths.iter().find_map(|p| psp(p)).or_else(|| serial_in(args).map(|s| serial_game(&s, None))),
         "vita" => vita(&toks),
+        "n64" => paths.iter().find_map(|p| n64(p)),
         "rom" => rom(&toks, &paths),
-        "switch" => switch_game(exe, args, &paths),
+        "switch" => switch_game(a, exe, args, &paths),
         _ => None,
     };
     // No way to identify it: the file the launch options name is still the game.
@@ -122,6 +124,32 @@ pub fn identify_any(a: &Adapter, exe: &Path, args: &str) -> Option<EmuGame> {
         let stem = p.file_stem()?.to_string_lossy().into_owned();
         Some(EmuGame::new(stem.clone(), "default", &[("stem", escape_glob(&stem))], Some(p)))
     })
+}
+
+/// How an emulator starts one game file: Dolphin `-b -e "<file>"`, Cemu
+/// `-g "<file>"`, the others the file alone. `None` where the file alone
+/// doesn't start a game (RetroArch needs a core, Vita3K a title id).
+pub fn launch_args(a: &Adapter, file: &Path) -> Option<String> {
+    let f = file.display();
+    match a.game_id.as_deref()? {
+        "gc-wii" => Some(format!("-b -e \"{f}\"")),
+        "wiiu" => Some(format!("-g \"{f}\"")),
+        "rom" | "vita" => None,
+        _ => Some(format!("\"{f}\"")),
+    }
+}
+
+/// Which game a game file (a disc image, an .nsp, an .rpx…) is for this
+/// emulator, when the file says so; a file only named like a game isn't
+/// recognised. `exe`: the emulator (where it keeps its keys).
+pub fn identify_file(a: &Adapter, exe: &Path, file: &Path) -> Option<EmuGame> {
+    if !file.is_file() {
+        return None;
+    }
+    let g = identify_any(a, exe, &launch_args(a, file)?)?;
+    // What identify_any falls back to: the file's name.
+    let by_name = g.vars.len() == 1 && g.vars.contains_key("stem");
+    (!by_name && !g.saves(a).is_empty()).then_some(g)
 }
 
 /// Launch options split like a command line; `--opt=value` also yields `value`.
@@ -189,10 +217,25 @@ fn ext_lower(p: &Path) -> String {
 // ---------------------------------------------------------------------------
 // Roots an emulator's own settings decide
 
+/// How a Switch emulator stores saves, told by its rule's data-folder root.
+enum NxLayout<'a> {
+    /// `{emu}`: saves numbered per PC through a save index.
+    Ryujinx(&'a Path),
+    /// `{user}`: saves at fixed paths per profile.
+    Yuzu(&'a Path),
+}
+
+fn nx_layout<'a>(a: &Adapter, roots: &'a BTreeMap<String, PathBuf>) -> Option<NxLayout<'a>> {
+    if a.game_id.as_deref() != Some("switch") {
+        return None;
+    }
+    roots.get("emu").map(|p| NxLayout::Ryujinx(p.as_path())).or_else(|| roots.get("user").map(|p| NxLayout::Yuzu(p.as_path())))
+}
+
 /// Roots read from an emulator's settings and data on this PC, overriding
 /// the rule's defaults: the MLC folder picked in Cemu's first-run wizard,
-/// and Ryujinx's per-PC save folders for the `{nxsave-…}` / `{nxdevice-…}`
-/// roots used by `saves`.
+/// and the Switch emulators' per-PC save folders for the `{nxsave-…}` /
+/// `{nxdevice-…}` roots used by `saves`.
 pub fn config_roots(a: &Adapter, known: &BTreeMap<String, PathBuf>, saves: &[String]) -> BTreeMap<String, PathBuf> {
     let mut out = BTreeMap::new();
     if a.key == "cemu" {
@@ -200,15 +243,15 @@ pub fn config_roots(a: &Adapter, known: &BTreeMap<String, PathBuf>, saves: &[Str
             out.insert("mlc".to_string(), p);
         }
     }
-    if a.game_id.as_deref() == Some("switch") {
-        if let Some(emu) = known.get("emu") {
-            for s in saves {
-                let Ok((root, _)) = crate::spec::split_pattern(s) else { continue };
-                if let Some((kind, title)) = switch::parse_root(&root) {
-                    let p = switch::find_save(emu, kind, title).unwrap_or_else(|| switch::pending_dir(emu, kind, title));
-                    out.insert(root, p);
-                }
-            }
+    if let Some(layout) = nx_layout(a, known) {
+        for s in saves {
+            let Ok((root, _)) = crate::spec::split_pattern(s) else { continue };
+            let Some((kind, title)) = switch::parse_root(&root) else { continue };
+            let p = match layout {
+                NxLayout::Ryujinx(emu) => switch::find_save(emu, kind, title).unwrap_or_else(|| switch::pending_dir(emu, kind, title)),
+                NxLayout::Yuzu(user) => switch::yuzu_save(user, kind, title).unwrap_or_else(|| switch::yuzu_pending_dir(user, kind, title)),
+            };
+            out.insert(root, p);
         }
     }
     out
@@ -218,17 +261,33 @@ pub fn config_roots(a: &Adapter, known: &BTreeMap<String, PathBuf>, saves: &[Str
 /// PC doesn't have yet (Ryujinx numbers saves per PC). The emulator must be
 /// closed for that.
 pub fn prepare_restore(a: &Adapter, roots: &mut BTreeMap<String, PathBuf>, used: &[String]) -> anyhow::Result<()> {
-    if a.game_id.as_deref() != Some("switch") {
-        return Ok(());
-    }
-    let Some(emu) = roots.get("emu").cloned() else { return Ok(()) };
+    let emu = match nx_layout(a, roots) {
+        Some(NxLayout::Ryujinx(emu)) => emu.to_path_buf(),
+        Some(NxLayout::Yuzu(_)) => {
+            // Fixed paths, created as files are written; only a profile is needed.
+            if used.iter().any(|n| switch::parse_root(n).is_some() && roots.get(n).is_some_and(|p| switch::is_pending(p))) {
+                anyhow::bail!(crate::tr!(
+                    "请先打开一次 {}，建好一个用户：这个游戏的存档要放在用户名下",
+                    "Open {} once and set up a user first: this game's save belongs to a user",
+                    a.name
+                ));
+            }
+            return Ok(());
+        }
+        None => return Ok(()),
+    };
     for name in used {
         let Some((kind, title)) = switch::parse_root(name) else { continue };
         if roots.get(name).is_some_and(|p| !switch::is_pending(p)) {
             continue;
         }
         if is_running(a) {
-            anyhow::bail!(crate::tr!("请先关闭 {}：这台电脑上还没有这个游戏的存档，要在 {} 的存档索引里新建", "Close {} first: this PC has no save for this game yet, and one has to be created in {}'s save index", a.name, a.name));
+            anyhow::bail!(crate::tr!(
+                "请先关闭 {}：这台电脑上还没有这个游戏的存档，要在 {} 的存档索引里新建",
+                "Close {} first: this PC has no save for this game yet, and one has to be created in {}'s save index",
+                a.name,
+                a.name
+            ));
         }
         let p = switch::create_save(&emu, kind, title)?;
         roots.insert(name.clone(), p);
@@ -239,7 +298,7 @@ pub fn prepare_restore(a: &Adapter, roots: &mut BTreeMap<String, PathBuf>, used:
 /// After a restore: Ryujinx keeps a working copy of each save next to the
 /// committed one; make it match what was restored.
 pub fn finish_restore(a: &Adapter, roots: &BTreeMap<String, PathBuf>) -> anyhow::Result<()> {
-    if a.game_id.as_deref() != Some("switch") {
+    if !matches!(nx_layout(a, roots), Some(NxLayout::Ryujinx(_))) {
         return Ok(());
     }
     for (name, p) in roots {
@@ -329,12 +388,7 @@ pub fn gc_wii(path: &Path) -> Option<EmuGame> {
     }
     let id = String::from_utf8_lossy(id).to_string();
     let id4hex: String = id.bytes().take(4).map(|b| format!("{b:02x}")).collect();
-    Some(EmuGame::new(
-        id.clone(),
-        kind,
-        &[("id4", id[0..4].to_string()), ("maker", id[4..6].to_string()), ("id4hex", id4hex), ("id", id.clone())],
-        Some(path),
-    ))
+    Some(EmuGame::new(id.clone(), kind, &[("id4", id[0..4].to_string()), ("maker", id[4..6].to_string()), ("id4hex", id4hex), ("id", id.clone())], Some(path)))
 }
 
 // ---------------------------------------------------------------------------
@@ -484,11 +538,7 @@ pub fn ps3(path: &Path) -> Option<EmuGame> {
     }
     let dir = if path.is_file() { path.parent()? } else { path };
     // EBOOT.BIN lives in <game>/USRDIR; discs keep the game in PS3_GAME.
-    let cands = [
-        dir.join("PARAM.SFO"),
-        dir.join("PS3_GAME").join("PARAM.SFO"),
-        dir.parent().map(|p| p.join("PARAM.SFO")).unwrap_or_default(),
-    ];
+    let cands = [dir.join("PARAM.SFO"), dir.join("PS3_GAME").join("PARAM.SFO"), dir.parent().map(|p| p.join("PARAM.SFO")).unwrap_or_default()];
     cands.iter().filter(|p| p.is_file()).find_map(|p| sfo_file_id(p)).map(|id| serial_game(&id, Some(path)))
 }
 
@@ -510,9 +560,7 @@ pub fn psp(path: &Path) -> Option<EmuGame> {
             .and_then(|b| String::from_utf8_lossy(&b).split('|').next().map(|s| s.trim().replace('-', "")))
             .filter(|s| serial_in(s).is_some()),
         "pbp" => pbp_sfo(path).and_then(|s| sfo_value(&s, "DISC_ID")),
-        _ if path.is_dir() => [path.join("PSP_GAME").join("PARAM.SFO"), path.join("PARAM.SFO")]
-            .iter()
-            .find_map(|p| sfo_file_id(p)),
+        _ if path.is_dir() => [path.join("PSP_GAME").join("PARAM.SFO"), path.join("PARAM.SFO")].iter().find_map(|p| sfo_file_id(p)),
         _ => None,
     };
     id.or_else(|| serial_in(&path.to_string_lossy())).map(|id| serial_game(&id, Some(path)))
@@ -565,9 +613,7 @@ pub fn iso_root_file(path: &Path, name: &str) -> Option<Vec<u8>> {
 /// Vita3K: `-r <id>` / `--installed-path <id>`, or a serial in the options.
 fn vita(toks: &[String]) -> Option<EmuGame> {
     let flag = toks.windows(2).find(|w| w[0] == "-r" || w[0] == "--installed-path").map(|w| w[1].clone());
-    flag.filter(|s| serial_in(s).is_some())
-        .or_else(|| serial_in(&toks.join(" ")))
-        .map(|id| serial_game(&id, None))
+    flag.filter(|s| serial_in(s).is_some()).or_else(|| serial_in(&toks.join(" "))).map(|id| serial_game(&id, None))
 }
 
 // ---------------------------------------------------------------------------
@@ -588,16 +634,28 @@ pub fn ryujinx_dirs(exe: &Path) -> Vec<PathBuf> {
     out
 }
 
-fn switch_game(exe: &Path, args: &str, paths: &[PathBuf]) -> Option<EmuGame> {
-    let dirs = ryujinx_dirs(exe);
-    let mut keys: Vec<PathBuf> = dirs.iter().map(|d| d.join("system").join("prod.keys")).collect();
+/// A Switch emulator's data folders for this exe: Ryujinx's, or the yuzu
+/// family's `user` folder candidates (portable first).
+fn switch_dirs(a: &Adapter, exe: &Path) -> Vec<PathBuf> {
+    if a.roots.contains_key("emu") {
+        return ryujinx_dirs(exe);
+    }
+    let known = crate::spec::builtin_roots(exe.parent());
+    a.roots
+        .get("user")
+        .map(|t| t.split('|').filter_map(|alt| crate::spec::expand(alt.trim(), &known).ok()).filter(|p| p.is_dir()).collect())
+        .unwrap_or_default()
+}
+
+fn switch_game(a: &Adapter, exe: &Path, args: &str, paths: &[PathBuf]) -> Option<EmuGame> {
+    let dirs = switch_dirs(a, exe);
+    // Ryujinx keeps keys in system/, the yuzu family in keys/.
+    let mut keys: Vec<PathBuf> = dirs.iter().flat_map(|d| [d.join("system").join("prod.keys"), d.join("keys").join("prod.keys")]).collect();
     if let Some(h) = dirs::home_dir() {
         keys.push(h.join(".switch").join("prod.keys"));
     }
-    let (title, source) = paths
-        .iter()
-        .find_map(|p| switch::title_id(p, &keys).map(|t| (t, Some(p.as_path()))))
-        .or_else(|| switch::title_in_text(args).map(|t| (t, None)))?;
+    let (title, source) =
+        paths.iter().find_map(|p| switch::title_id(p, &keys).map(|t| (t, Some(p.as_path())))).or_else(|| switch::title_in_text(args).map(|t| (t, None)))?;
     let name = dirs.iter().find_map(|d| switch::game_name(d, title));
     Some(switch_emu_game(title, source).named(name))
 }
@@ -610,6 +668,37 @@ pub fn switch_emu_game(title: u64, source: Option<&Path>) -> EmuGame {
 // RetroArch
 
 /// The content file (not the core or a config file) and its name.
+/// An N64 ROM's header in big-endian order, from any of the three orders
+/// ROM files come in: `.z64` as it is, `.v64` with 16-bit halves swapped,
+/// `.n64` with 32-bit words reversed (told apart by the first word).
+fn n64_header(raw: [u8; 0x40]) -> Option<[u8; 0x40]> {
+    let mut h = raw;
+    match raw[..4] {
+        [0x80, 0x37, 0x12, 0x40] => {}
+        [0x37, 0x80, 0x40, 0x12] => h.as_chunks_mut::<2>().0.iter_mut().for_each(|w| w.swap(0, 1)),
+        [0x40, 0x12, 0x37, 0x80] => h.as_chunks_mut::<4>().0.iter_mut().for_each(|w| w.reverse()),
+        _ => return None,
+    }
+    Some(h)
+}
+
+/// An N64 game by its ROM: the internal name (bytes 0x20–0x33, what
+/// Project64 names its save files) and the game code (0x3B–0x3E, NZSE).
+fn n64(p: &Path) -> Option<EmuGame> {
+    if !["z64", "v64", "n64", "rom"].contains(&ext_lower(p).as_str()) {
+        return None;
+    }
+    let mut raw = [0u8; 0x40];
+    File::open(p).ok()?.read_exact(&mut raw).ok()?;
+    let h = n64_header(raw)?;
+    let name = String::from_utf8_lossy(&h[0x20..0x34]).trim_end_matches(['\0', ' ']).trim().to_string();
+    let code: String = h[0x3B..0x3F].iter().map(|&b| b as char).collect();
+    if name.is_empty() || !code.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return None;
+    }
+    Some(EmuGame::new(code.clone(), "default", &[("name", escape_glob(&name)), ("code", code)], Some(p)).named(Some(name)))
+}
+
 fn rom(toks: &[String], paths: &[PathBuf]) -> Option<EmuGame> {
     let skip: Vec<&String> = toks
         .windows(2)
@@ -632,14 +721,35 @@ pub(crate) fn hex_id_in(text: &str, prefix: &str) -> Option<String> {
     (0..b.len().saturating_sub(15)).rev().find_map(|i| {
         let w = &b[i..i + 16];
         let edge_ok = (i == 0 || !b[i - 1].is_ascii_hexdigit()) && (i + 16 == b.len() || !b[i + 16].is_ascii_hexdigit());
-        (edge_ok && w.iter().all(u8::is_ascii_hexdigit) && text[i..i + 16].to_lowercase().starts_with(prefix))
-            .then(|| text[i..i + 16].to_string())
+        (edge_ok && w.iter().all(u8::is_ascii_hexdigit) && text[i..i + 16].to_lowercase().starts_with(prefix)).then(|| text[i..i + 16].to_string())
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_n64_rom_in_any_byte_order() {
+        let mut z64 = [0u8; 0x40];
+        z64[..4].copy_from_slice(&[0x80, 0x37, 0x12, 0x40]);
+        z64[0x20..0x34].copy_from_slice(b"ZELDA MAJORA'S MASK ");
+        z64[0x3B..0x3F].copy_from_slice(b"NZSE");
+        let mut v64 = z64;
+        v64.as_chunks_mut::<2>().0.iter_mut().for_each(|w| w.swap(0, 1));
+        let mut n64r = z64;
+        n64r.as_chunks_mut::<4>().0.iter_mut().for_each(|w| w.reverse());
+        let tmp = tempfile::tempdir().unwrap();
+        for (ext, bytes) in [("z64", z64), ("v64", v64), ("n64", n64r)] {
+            let p = tmp.path().join(format!("Majora.{ext}"));
+            std::fs::write(&p, bytes).unwrap();
+            let g = n64(&p).unwrap_or_else(|| panic!("{ext}"));
+            assert_eq!((g.id.as_str(), g.vars["code"].as_str(), g.name.as_deref()), ("NZSE", "NZSE", Some("ZELDA MAJORA'S MASK")), "{ext}");
+        }
+        let junk = tmp.path().join("junk.z64");
+        std::fs::write(&junk, [0u8; 0x40]).unwrap();
+        assert!(n64(&junk).is_none(), "no N64 header");
+    }
     use crate::adapters;
 
     fn write(dir: &Path, rel: &str, bytes: &[u8]) -> PathBuf {
@@ -647,6 +757,29 @@ mod tests {
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(&p, bytes).unwrap();
         p
+    }
+
+    #[test]
+    fn game_files_picked_by_hand() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dolphin = adapters::find("dolphin").unwrap();
+        let exe = write(tmp.path(), "Dolphin/Dolphin.exe", b"");
+        let iso = write(tmp.path(), "Games/Melee.iso", &gc_header("GALE01", false));
+        assert_eq!(launch_args(dolphin, &iso).unwrap(), format!("-b -e \"{}\"", iso.display()));
+        assert_eq!(launch_args(adapters::find("cemu").unwrap(), &iso).unwrap(), format!("-g \"{}\"", iso.display()));
+        assert_eq!(launch_args(adapters::find("ryujinx").unwrap(), &iso).unwrap(), format!("\"{}\"", iso.display()));
+        // RetroArch needs a core besides the file.
+        assert!(launch_args(adapters::find("retroarch").unwrap(), &iso).is_none());
+        let g = identify_file(dolphin, &exe, &iso).expect("a GameCube disc");
+        assert_eq!((g.id.as_str(), g.variant.as_str()), ("GALE01", "gc"));
+        // Named like a game is not recognised as one.
+        let other = write(tmp.path(), "Games/Melee (copy).rvz", b"not a disc");
+        assert!(identify_file(dolphin, &exe, &other).is_none());
+        assert!(identify_file(dolphin, &exe, &tmp.path().join("missing.iso")).is_none());
+        // As a game to add: the emulator, the game's saves, how to start it.
+        let f = crate::discover::game_file_with(dolphin, &exe, &iso).unwrap();
+        assert_eq!((f.source.as_str(), f.adapter.as_deref()), ("emulator", Some("dolphin")));
+        assert!(!f.saves.is_empty() && f.args.contains("Melee.iso"), "{f:?}");
     }
 
     fn gc_header(id: &str, wii: bool) -> Vec<u8> {

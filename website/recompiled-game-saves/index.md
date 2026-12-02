@@ -47,8 +47,8 @@ Ludonimbus 按游戏程序自动认出 140 多个重编译 / 移植游戏，知�
 
 ## 怎么添加
 
-- 用 **RecompLauncher** 安装的游戏，「扫描本机」时会直接列出来；RecompLauncher 建的 Steam 快捷方式也能认出。
-- 其他方式装的，用「扫描本机」扫描 Steam 快捷方式，或者对存放游戏的文件夹「扫描文件夹…」，也可以在「手动添加」里选游戏程序。
+- 用 **RecompLauncher** 安装的游戏，「添加游戏 → 扫描文件夹」里会直接列出来；RecompLauncher 建的 Steam 快捷方式也能认出。
+- 其他方式装的：加进 Steam 的快捷方式也列在那里；放在别处的，点「扫描文件夹…」选存放游戏的文件夹，也可以在「手动添加」里选游戏程序。
 - 还不在 Steam 里的游戏，可以[一键加入 Steam](../steam/add-to-steam.md)，封面从 SteamGridDB 配好，第一次启动就开始同步。
 
 ![添加游戏：扫描存放重编译 / 移植游戏的文件夹](/screenshots/zh-CN/add-game-scan-folder.png)

@@ -6,11 +6,15 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[lints]
+workspace = true
+
 [dependencies]
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 chrono.workspace = true
+ts-rs.workspace = true
 serde_yaml = "0.9"
 ulid = "1"
 blake3 = "1"
@@ -32,7 +36,20 @@ crc32fast = "1"
 notify = "9.0.0"
 aes = "0.8"
 zstd = { version = "0.13", default-features = false }
+# Reading compressed saves for their game version (crosssaves.rs).
+flate2 = "1"
 ico = "0.6"
+# The Switch client's LAN connection (nxlan.rs): HTTPS with a self-signed certificate.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rcgen = "0.13"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+# Linux: passwords go to the Secret Service (KWallet / GNOME Keyring) when
+# there is one, else to a file only this user can read (see credstore.rs).
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.52"
@@ -44,6 +61,15 @@ windows-sys = { version = "0.59", features = [
   "Win32_System_Threading",
   "Win32_System_Diagnostics_ToolHelp",
   "Win32_Storage_FileSystem",
+  # Whether the Xbox full screen experience is on, and handing the
+  # foreground to the launch wrapper's question window (handheld.rs, prompt.rs).
+  "Win32_System_LibraryLoader",
+  "Win32_UI_WindowsAndMessaging",
+  # Whether this is a laptop (a battery of its own), for the device record (handheld.rs).
+  "Win32_System_Power",
+  # Telling the shell that the app's icon changed after an update (shellicons.rs).
+  "Win32_UI_Shell",
+  "Win32_System_Com",
 ] }
 
 [dev-dependencies]

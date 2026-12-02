@@ -3,3 +3,6 @@
 *.png binary
 *.ico binary
 *.icns binary
+*.zip binary
+# A compressed save, as Stardew Valley on the Switch writes it.
+rules/games/stardew-valley/switch/Farm_1/Farm_1 binary

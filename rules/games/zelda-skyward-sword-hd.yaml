@@ -1,0 +1,24 @@
+# The Legend of Zelda: Skyward Sword HD: the save is wiiking2.sav, with skip.dat;
+# Skyward Recomp keeps both in save/save_0 and imports them from emulators.
+# Its own screenshots and .flagsx files there stay on the PC.
+# How a game's rule is written: rules/README.md.
+id: zelda-skyward-sword-hd
+name: "The Legend of Zelda: Skyward Sword HD"
+names:
+  zh-CN: 塞尔达传说 御天之剑 HD
+ids:
+  - nx:01002DA013484000
+  - adapter:skywardrecomp
+lines:
+  - id: main
+    files: "{wiiking2.sav,skip.dat}"
+    platforms:
+      switch: { saves: "{nxsave}" }
+      skywardrecomp: { saves: save/save_0 }
+    checked:
+      skywardrecomp-switch: >-
+        untested. Ramasanjaya22/SkywardRecomp docs/saves.md (2026-12-01):
+        saves under <data root>/save/save_0/: `wiiking2.sav` (the save),
+        `skip.dat`, screenshots for slots 0-3 and side files ending in
+        `.flagsx`; Import save… / Export save… read and write emulators' save
+        folders (Eden, Ryujinx). Not yet tried with Ludonimbus.

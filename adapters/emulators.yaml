@@ -7,17 +7,20 @@
 #   saves      认不出是哪个游戏时（例如只打开了模拟器）同步整个模拟器的存档
 #   gameId     怎么认出快捷方式启动的是哪个游戏，见 crates/core/src/emulators.rs
 #   gameSaves  一个游戏的存档，<占位符> 由游戏 ID 填入；按游戏类型分组（default，或 gc / wii）
+#   match.linux / rootsLinux  Linux 上的程序名（含 AppImage、Flatpak 应用 ID）和存档位置（XDG 文件夹 {xdgconfig} / {xdgdata}、Flatpak 的 ~/.var/app），见 docs/archive/plan-platforms.md 1.4
 #
-# 游戏本体备份（docs/plan-game-backup.md 第 8 节）用的字段：
+# 游戏本体备份（docs/archive/plan-game-backup.md 第 8 节）用的字段：
 #   gameFiles       除了快捷方式指向的光盘镜像 / 游戏文件夹以外，这个游戏自己的文件（更新、DLC），写法同 gameSaves
 #   gameConfig      这个游戏自己的设置、材质包、mods，写法同 gameSaves
 #   programExclude  备份模拟器程序时去掉的、属于所有游戏的数据（装进模拟器的游戏、主机存储、缓存）
-#   firmware        密钥、固件、BIOS：用户在卡片里勾选后才备份
+#   firmware        密钥、固件、BIOS、主机系统存储：游戏本体备份从不包含它们（见 crates/core/src/gamebackup/guard.rs）
+#   每条 kind: emulator 规则都必须写 programExclude 和 firmware（没有就写 []），测试会检查
 #   gamePacks       附加包文件夹（Cemu 的图形包）：说明文件里列出这个游戏 ID 的，算作这个游戏的设置和 mods
 #
 # 只同步存档：不含密钥、固件、着色器缓存、即时存档（state）。
-# Switch 模拟器的存档文件夹和本机的用户档案、存档编号绑定，换到另一台电脑后对不上：
-# Ryujinx 按游戏同步时在每台电脑上查存档编号（没有就新建），其他 Switch 模拟器整个一起同步（连同用户档案）。
+# Switch 模拟器按游戏同步时用 {nxsave-<标题 ID>}（当前用户的存档）和 {nxdevice-<标题 ID>}（设备存档）两个路径根，
+# 每台电脑按自己的模拟器找：Ryujinx 查存档编号（没有就新建），yuzu 系（Eden 等）按用户 ID 和标题 ID 拼出固定路径。
+# 所以同一个游戏在 Ryujinx 和 Eden 之间也能互通，见 crates/core/src/switch.rs。整个模拟器一起同步时连同用户档案。
 
 # --- 任天堂 ---------------------------------------------------------------
 
@@ -25,7 +28,8 @@
   name: Dolphin
   kind: emulator
   platform: GameCube / Wii 模拟器
-  match: { exe: [Dolphin.exe, DolphinQt2.exe, DolphinWX.exe] }
+  match: { exe: [Dolphin.exe, DolphinQt2.exe, DolphinWX.exe], linux: [dolphin-emu, dolphin-emu-nogui, "dolphin*.appimage", org.DolphinEmu.dolphin-emu] }
+  rootsLinux: { emu: "{install}/User|{home}/.var/app/org.DolphinEmu.dolphin-emu/data/dolphin-emu|{xdgdata}/dolphin-emu" }
   roots: { emu: "{install}/User|{documents}/Dolphin Emulator|{appdata}/Dolphin Emulator" }
   saves:
     - "{emu}/GC/*/Card ?/**"
@@ -49,13 +53,14 @@
     - "{emu}/Logs/**"
     - "{emu}/Load/**"
     - "{emu}/GameSettings/**"
-  firmware: ["{emu}/GC/*/IPL.bin", "{emu}/Wii/title/00000001/**", "{emu}/Wii/sys/**"]
+  firmware: ["{emu}/GC/*/IPL.bin", "{emu}/Wii/title/00000001/**", "{emu}/Wii/sys/**", "{emu}/Wii/keys.bin", "{emu}/Wii/*.pem"]
 
 - key: cemu
   name: Cemu
   kind: emulator
   platform: Wii U 模拟器
-  match: { exe: Cemu.exe }
+  match: { exe: Cemu.exe, linux: [cemu, "cemu*.appimage", info.cemu.Cemu] }
+  rootsLinux: { mlc: "{install}/portable/mlc01|{home}/.var/app/info.cemu.Cemu/data/Cemu/mlc01|{xdgdata}/Cemu/mlc01" }
   roots: { mlc: "{install}/portable/mlc01|{install}/mlc01|{appdata}/Cemu/mlc01" }
   saves: ["{mlc}/usr/save/**"]
   gameId: wiiu
@@ -74,7 +79,8 @@
   name: Azahar
   kind: emulator
   platform: 3DS 模拟器
-  match: { exe: [azahar.exe, azahar-qt.exe] }
+  match: { exe: [azahar.exe, azahar-qt.exe], linux: [azahar, azahar-qt, "azahar*.appimage", org.azahar_emu.Azahar] }
+  rootsLinux: { user: "{install}/user|{home}/.var/app/org.azahar_emu.Azahar/data/azahar-emu|{xdgdata}/azahar-emu" }
   roots: { user: "{install}/user|{appdata}/Azahar" }
   saves: &n3ds-saves
     - "{user}/sdmc/Nintendo 3DS/*/*/title/*/*/data/**"
@@ -82,32 +88,52 @@
   gameId: 3ds
   gameSaves: &n3ds-game
     default: ["{user}/sdmc/Nintendo 3DS/*/*/title/<high>/<low>/data/**"]
+  programExclude: &n3ds-program
+    - "{user}/sdmc/**"
+    - "{user}/nand/**"
+    - "{user}/sysdata/**"
+    - "{user}/load/**"
+    - "{user}/dump/**"
+    - "{user}/shaders/**"
+    - "{user}/states/**"
+    - "{user}/screenshots/**"
+    - "{user}/log/**"
+    - "{user}/cheats/**"
+  firmware: &n3ds-firmware ["{user}/sysdata/**", "{user}/nand/**"]
 
 - key: citra
   name: Citra
   kind: emulator
   platform: 3DS 模拟器
-  match: { exe: [citra-qt.exe, citra.exe] }
+  match: { exe: [citra-qt.exe, citra.exe], linux: [citra-qt, citra, "citra*.appimage"] }
+  rootsLinux: { user: "{install}/user|{xdgdata}/citra-emu" }
   roots: { user: "{install}/user|{appdata}/Citra" }
   saves: *n3ds-saves
   gameId: 3ds
   gameSaves: *n3ds-game
+  programExclude: *n3ds-program
+  firmware: *n3ds-firmware
 
 - key: lime3ds
   name: Lime3DS
   kind: emulator
   platform: 3DS 模拟器
-  match: { exe: [lime3ds-gui.exe, lime3ds.exe, lime-qt.exe] }
+  match: { exe: [lime3ds-gui.exe, lime3ds.exe, lime-qt.exe], linux: [lime3ds-gui, lime3ds, "lime3ds*.appimage"] }
+  rootsLinux: { user: "{install}/user|{xdgdata}/lime3ds-emu" }
   roots: { user: "{install}/user|{appdata}/Lime3DS" }
   saves: *n3ds-saves
   gameId: 3ds
   gameSaves: *n3ds-game
+  programExclude: *n3ds-program
+  firmware: *n3ds-firmware
 
 - key: ryujinx
   name: Ryujinx
   kind: emulator
   platform: Switch 模拟器
-  match: { exe: [Ryujinx.exe, Ryujinx.Ava.exe] }
+  # Ryubing（Ryujinx 的后续版本）用这同一条规则；1.2 及以后的版本在应用里显示为 Ryubing（emulibrary::display_name）
+  match: { exe: [Ryujinx.exe, Ryujinx.Ava.exe], linux: [ryujinx, "ryujinx*.appimage", io.github.ryubing.Ryujinx, org.ryujinx.Ryujinx] }
+  rootsLinux: { emu: "{install}/portable|{home}/.var/app/io.github.ryubing.Ryujinx/config/Ryujinx|{home}/.var/app/org.ryujinx.Ryujinx/config/Ryujinx|{xdgconfig}/Ryujinx" }
   roots: { emu: "{install}/portable|{appdata}/Ryujinx" }
   # 整个模拟器：存档按本机分配的编号存放，编号表在 bis/system/save/8000000000000000
   saves:
@@ -131,43 +157,88 @@
   name: Eden
   kind: emulator
   platform: Switch 模拟器
-  match: { exe: eden.exe }
+  match: { exe: eden.exe, linux: [eden, "eden*.appimage"] }
+  rootsLinux: { user: "{install}/user|{xdgdata}/eden" }
   roots: { user: "{install}/user|{appdata}/eden" }
+  # 整个模拟器：所有用户的存档，连同用户档案。只认默认位置 {user}/nand：
+  # 云端已有的版本按这个写法记文件，换写法会让旧版本恢复不了
   saves: &yuzu-saves
     - "{user}/nand/user/save/**"
     - "{user}/nand/system/save/8000000000000010/su/avators/**"
+  # 单个游戏：和 Ryujinx 用同一套路径根，<存档文件夹>/0000000000000000/<用户 ID>/<标题 ID>。
+  # 存档文件夹按模拟器的设置找：NAND 文件夹的 user/save（设置里可以把 NAND 移走），
+  # 或者 Eden「存档数据目录」指定的文件夹里的 user/save，见 crates/core/src/switch.rs
+  gameId: switch
+  gameSaves: &yuzu-game-saves
+    default: ["{nxsave-<id>}/**", "{nxdevice-<id>}/**"]
+  # 游戏本体备份：主机存储、装进模拟器的内容、模组和缓存属于所有游戏，不算模拟器程序
+  programExclude: &yuzu-program
+    - "{user}/nand/**"
+    - "{user}/sdmc/**"
+    - "{user}/keys/**"
+    - "{user}/sysdata/**"
+    - "{user}/load/**"
+    - "{user}/dump/**"
+    - "{user}/shader/**"
+    - "{user}/cache/**"
+    - "{user}/log/**"
+    - "{user}/screenshots/**"
+    - "{user}/amiibo/**"
+    - "{user}/tas/**"
+    - "{user}/play_time/**"
+  firmware: &yuzu-firmware ["{user}/keys/**", "{user}/sysdata/**", "{user}/nand/system/**"]
 
 - key: citron
   name: Citron
   kind: emulator
   platform: Switch 模拟器
-  match: { exe: citron.exe }
+  match: { exe: citron.exe, linux: [citron, "citron*.appimage"] }
+  rootsLinux: { user: "{install}/user|{xdgdata}/citron" }
   roots: { user: "{install}/user|{appdata}/citron" }
   saves: *yuzu-saves
+  gameId: switch
+  gameSaves: *yuzu-game-saves
+  programExclude: *yuzu-program
+  firmware: *yuzu-firmware
 
 - key: sudachi
   name: Sudachi
   kind: emulator
   platform: Switch 模拟器
-  match: { exe: sudachi.exe }
+  match: { exe: sudachi.exe, linux: [sudachi, "sudachi*.appimage"] }
+  rootsLinux: { user: "{install}/user|{xdgdata}/sudachi" }
   roots: { user: "{install}/user|{appdata}/sudachi" }
   saves: *yuzu-saves
+  gameId: switch
+  gameSaves: *yuzu-game-saves
+  programExclude: *yuzu-program
+  firmware: *yuzu-firmware
 
 - key: suyu
   name: Suyu
   kind: emulator
   platform: Switch 模拟器
-  match: { exe: suyu.exe }
+  match: { exe: suyu.exe, linux: [suyu, "suyu*.appimage"] }
+  rootsLinux: { user: "{install}/user|{xdgdata}/suyu" }
   roots: { user: "{install}/user|{appdata}/suyu" }
   saves: *yuzu-saves
+  gameId: switch
+  gameSaves: *yuzu-game-saves
+  programExclude: *yuzu-program
+  firmware: *yuzu-firmware
 
 - key: yuzu
   name: yuzu
   kind: emulator
   platform: Switch 模拟器（含 torzu 等分支）
-  match: { exe: yuzu.exe }
+  match: { exe: yuzu.exe, linux: [yuzu, "yuzu*.appimage", org.yuzu_emu.yuzu] }
+  rootsLinux: { user: "{install}/user|{home}/.var/app/org.yuzu_emu.yuzu/data/yuzu|{xdgdata}/yuzu" }
   roots: { user: "{install}/user|{appdata}/yuzu" }
   saves: *yuzu-saves
+  gameId: switch
+  gameSaves: *yuzu-game-saves
+  programExclude: *yuzu-program
+  firmware: *yuzu-firmware
 
 # --- 索尼 -----------------------------------------------------------------
 
@@ -175,20 +246,23 @@
   name: shadPS4
   kind: emulator
   platform: PS4 模拟器
-  match: { exe: shadPS4.exe }
+  match: { exe: shadPS4.exe, linux: [shadps4, "shadps4*.appimage", net.shadps4.shadPS4] }
+  rootsLinux: { user: "{install}/user|{xdgdata}/shadPS4" }
   roots: { user: "{install}/user|{appdata}/shadPS4" }
   saves: ["{user}/savedata/**"]
   gameId: ps4
   gameSaves:
     default: ["{user}/savedata/1/<id>/**"]
   programExclude: ["{user}/savedata/**", "{user}/shader/**", "{user}/log/**", "{user}/screenshots/**", "{user}/sys_modules/**"]
-  firmware: ["{user}/sys_modules/**"]
+  # config.toml 里有用户填的奖杯密钥（TrophyKey）
+  firmware: ["{user}/sys_modules/**", "{user}/config.toml"]
 
 - key: rpcs3
   name: RPCS3
   kind: emulator
   platform: PS3 模拟器
-  match: { exe: rpcs3.exe }
+  match: { exe: rpcs3.exe, linux: [rpcs3, "rpcs3*.appimage", net.rpcs3.RPCS3] }
+  rootsLinux: { install: "{home}/.var/app/net.rpcs3.RPCS3/config/rpcs3|{xdgconfig}/rpcs3" }
   saves: ["{install}/dev_hdd0/home/00000001/savedata/**"]
   gameId: ps3
   gameSaves:
@@ -199,46 +273,107 @@
   gameConfig:
     default: ["{install}/config/custom_configs/config_<id>.yml"]
   programExclude: ["{install}/dev_hdd0/**", "{install}/dev_hdd1/**", "{install}/dev_flash/**", "{install}/dev_usb000/**", "{install}/cache/**", "{install}/games/**", "{install}/config/custom_configs/**"]
-  firmware: ["{install}/dev_flash/**"]
+  # exdata 里是数字版游戏的授权文件
+  firmware: ["{install}/dev_flash/**", "{install}/dev_hdd0/home/*/exdata/**"]
 
 - key: pcsx2
   name: PCSX2
   kind: emulator
   platform: PS2 模拟器
-  match: { exe: "pcsx2*.exe" }
+  match: { exe: "pcsx2*.exe", linux: ["pcsx2*", net.pcsx2.PCSX2] }
+  rootsLinux: { cards: "{install}/memcards|{home}/.var/app/net.pcsx2.PCSX2/config/PCSX2/memcards|{xdgconfig}/PCSX2/memcards" }
   # 记忆卡是所有游戏共用的，只能整体同步
   roots: { cards: "{install}/memcards|{documents}/PCSX2/memcards" }
   saves: ["{cards}/**"]
+  programExclude:
+    - "{install}/bios/**"
+    - "{install}/memcards/**"
+    - "{install}/sstates/**"
+    - "{install}/snaps/**"
+    - "{install}/cache/**"
+    - "{install}/covers/**"
+    - "{install}/logs/**"
+    - "{install}/textures/**"
+    - "{install}/videos/**"
+    - "{install}/cheats/**"
+  firmware: ["{install}/bios/**", "{documents}/PCSX2/bios/**"]
 
 - key: duckstation
   name: DuckStation
   kind: emulator
   platform: PS1 模拟器
-  match: { exe: "duckstation*.exe" }
+  match: { exe: "duckstation*.exe", linux: ["duckstation*", org.duckstation.DuckStation] }
+  rootsLinux: { cards: "{install}/memcards|{home}/.var/app/org.duckstation.DuckStation/data/duckstation/memcards|{xdgdata}/duckstation/memcards" }
   roots: { cards: "{install}/memcards|{documents}/DuckStation/memcards|{localappdata}/DuckStation/memcards" }
   saves: ["{cards}/**"]
+  programExclude:
+    - "{install}/bios/**"
+    - "{install}/memcards/**"
+    - "{install}/savestates/**"
+    - "{install}/screenshots/**"
+    - "{install}/cache/**"
+    - "{install}/covers/**"
+    - "{install}/shaders/**"
+    - "{install}/dump/**"
+    - "{install}/textures/**"
+  firmware: ["{install}/bios/**", "{documents}/DuckStation/bios/**", "{localappdata}/DuckStation/bios/**"]
 
 - key: ppsspp
   name: PPSSPP
   kind: emulator
   platform: PSP 模拟器
-  match: { exe: "PPSSPPWindows*.exe" }
+  match: { exe: "PPSSPPWindows*.exe", linux: [ppsspp, ppssppsdl, ppssppqt, "ppsspp*.appimage", org.ppsspp.PPSSPP] }
+  rootsLinux: { emu: "{install}/memstick|{home}/.var/app/org.ppsspp.PPSSPP/config/ppsspp|{xdgconfig}/ppsspp" }
   roots: { emu: "{install}/memstick|{documents}/PPSSPP|{install}/memstick" }
   saves: ["{emu}/PSP/SAVEDATA/**"]
   gameId: psp
   gameSaves:
     default: ["{emu}/PSP/SAVEDATA/<id>*/**"]
+  # 记忆棒里的存档、即时存档、装进去的游戏和材质属于所有游戏；PSP 不需要密钥和 BIOS
+  programExclude:
+    - "{emu}/PSP/SAVEDATA/**"
+    - "{emu}/PSP/PPSSPP_STATE/**"
+    - "{emu}/PSP/GAME/**"
+    - "{emu}/PSP/TEXTURES/**"
+    - "{emu}/PSP/Cheats/**"
+    - "{emu}/PSP/SCREENSHOT/**"
+    - "{emu}/PSP/SYSTEM/CACHE/**"
+  firmware: []
 
 - key: vita3k
   name: Vita3K
   kind: emulator
   platform: PS Vita 模拟器
-  match: { exe: Vita3K.exe }
+  match: { exe: Vita3K.exe, linux: [vita3k, "vita3k*.appimage"] }
+  rootsLinux: { ux0: "{install}/ux0|{xdgdata}/Vita3K/Vita3K/ux0" }
   roots: { ux0: "{install}/ux0|{appdata}/Vita3K/Vita3K/ux0" }
   saves: ["{ux0}/user/00/savedata/**"]
   gameId: vita
   gameSaves:
     default: ["{ux0}/user/00/savedata/<id>/**"]
+  # os0 / vs0 / sa0 / pd0 是固件；ux0/license 和 work.bin 是授权文件
+  programExclude:
+    - "{ux0}/**"
+    - "{install}/os0/**"
+    - "{install}/vs0/**"
+    - "{install}/sa0/**"
+    - "{install}/pd0/**"
+    - "{install}/ur0/**"
+    - "{install}/tm0/**"
+    - "{install}/cache/**"
+    - "{install}/shaderlog/**"
+    - "{install}/logs/**"
+  firmware:
+    - "{install}/os0/**"
+    - "{install}/vs0/**"
+    - "{install}/sa0/**"
+    - "{install}/pd0/**"
+    - "{appdata}/Vita3K/Vita3K/os0/**"
+    - "{appdata}/Vita3K/Vita3K/vs0/**"
+    - "{appdata}/Vita3K/Vita3K/sa0/**"
+    - "{appdata}/Vita3K/Vita3K/pd0/**"
+    - "{ux0}/license/**"
+    - "{ux0}/app/*/sce_sys/package/work.bin"
 
 # --- 微软 -----------------------------------------------------------------
 
@@ -254,6 +389,30 @@
     - "{content}/*/*/00000001/**"
     - "{content}/*/profile/**"
     - "{content}/0000000000000000/FFFE07D1/**"
+  # content 里是所有游戏的存档、DLC 和更新；Xbox 360 模拟器不需要密钥和 BIOS
+  programExclude: ["{content}/**", "{install}/cache/**", "{install}/cache0/**", "{install}/cache1/**", "{install}/screenshots/**", "{install}/xenia.log"]
+  firmware: []
+
+# --- N64 -------------------------------------------------------------------
+
+# 存档在程序文件夹的 Save 里，按 ROM 的内部名字命名：<name>.eep / .sra / .fla / .mpk。
+# SRAM 和 FlashRAM 按 32 位字倒序存（和 mupen64plus 一样），见 crates/core/src/convert/n64.rs
+- key: project64
+  name: Project64
+  kind: emulator
+  platform: N64 模拟器
+  match: { exe: [Project64.exe] }
+  saves: ["{install}/Save/**"]
+  gameId: n64
+  gameSaves:
+    default: ["{install}/Save/<name>.*"]
+  # 存档、即时存档、截图、设置属于所有游戏；N64 不需要密钥和 BIOS
+  programExclude:
+    - "{install}/Save/**"
+    - "{install}/Screenshots/**"
+    - "{install}/Config/**"
+    - "{install}/Logs/**"
+  firmware: []
 
 # --- 多平台 ---------------------------------------------------------------
 
@@ -261,8 +420,20 @@
   name: RetroArch
   kind: emulator
   platform: 多平台模拟器
-  match: { exe: retroarch.exe }
+  match: { exe: retroarch.exe, linux: [retroarch, org.libretro.RetroArch] }
+  rootsLinux: { install: "{home}/.var/app/org.libretro.RetroArch/config/retroarch|{xdgconfig}/retroarch" }
   saves: ["{install}/saves/**"]
   gameId: rom
   gameSaves:
     default: ["{install}/saves/**/<stem>.*"]
+  # system 是 BIOS 和固件
+  programExclude:
+    - "{install}/saves/**"
+    - "{install}/states/**"
+    - "{install}/system/**"
+    - "{install}/screenshots/**"
+    - "{install}/logs/**"
+    - "{install}/thumbnails/**"
+    - "{install}/downloads/**"
+    - "{install}/cache/**"
+  firmware: ["{install}/system/**"]

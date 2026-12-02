@@ -1,19 +1,97 @@
-import React from "react";
+import React, { useEffect, useRef, useState } from "react";
 import ReactDOM from "react-dom/client";
-import { api } from "./api";
+import "@fontsource-variable/inter";
+import { type ActivityHandle, startActivity } from "./activity";
+import { api, LaunchInfo, PlatformMark, PromptRequest } from "./api";
 import App from "./App";
+import type { NxInboxNews } from "./bindings";
 import { AchievementToast } from "./components/Achievements";
-import { UiProvider } from "./components/ui";
-import { asPref, I18nProvider, LangPref } from "./i18n";
+import { UiProvider, useUi } from "./components/ui";
+import { Handheld } from "./handheld/Handheld";
+import { Prompt } from "./handheld/Prompt";
+import { asPref, I18nProvider, LangPref, msg } from "./i18n";
+import { nxInbox, setNxInbox } from "./nxInbox";
+import { useTauriEvent } from "./useTauriEvent";
 import "./styles.css";
+import "./overlays.css";
+import "./theme.css";
+import "./flow.css";
+import "./organize.css";
 
-function render(lang: LangPref) {
+/** The handheld view and the launch questions are zoomed to the screen (handheld.rs). */
+function useHandheldZoom(on: boolean) {
+  useEffect(() => {
+    api.handheldZoom(on).catch(() => undefined);
+  }, [on]);
+}
+
+/**
+ * The Switches' inboxes, in either view (nxInbox.ts): while backups are being
+ * taken in, the activity line (the desktop) or a toast (the big screen, which
+ * has no activity line); then a toast with what came of it.
+ */
+function useNxInboxNews(view: "desktop" | "handheld") {
+  const ui = useUi();
+  const working = useRef<ActivityHandle | null>(null);
+  useTauriEvent<NxInboxNews>("nx-inbox", (n) => {
+    const before = nxInbox();
+    setNxInbox(n);
+    const m = msg().nx;
+    if (n.taking) {
+      working.current ??= startActivity(m.inboxActivity, { detail: n.device ?? undefined });
+      if (view === "handheld" && n.waiting > 0) ui.toast(m.inboxTaking(n.waiting, n.device), "info");
+      return;
+    }
+    working.current?.end();
+    working.current = null;
+    if (n.error) ui.toast(m.inboxFailed(n.error), "bad");
+    else if (n.taken > 0) ui.toast(m.inboxTaken(n.taken, n.device), "ok");
+    else if (n.refused === 0 && before?.taking && before.waiting === 0) ui.toast(m.inboxNothing, "info");
+    if (n.refused > 0) ui.toast(m.inboxRefused(n.refused), "warn");
+  });
+}
+
+/** The desktop view or the handheld view (the window can switch between them). */
+function Shell({ start }: { start: "desktop" | "handheld" }) {
+  const [view, setView] = useState(start);
+  useHandheldZoom(view === "handheld");
+  useNxInboxNews(view);
+  // Opened again from the Xbox full screen experience or Steam Big Picture.
+  useTauriEvent("show-handheld", () => setView("handheld"));
+  // Every way into the big screen goes full screen (the sidebar's, a second
+  // start from a controller interface, a start in it): the way back to the
+  // desktop view leaves it, or the window stays full screen with no way to
+  // make it smaller.
+  if (view === "handheld")
+    return (
+      <Handheld
+        onDesktop={() => {
+          api.setFullscreen(false).catch(() => undefined);
+          setView("desktop");
+        }}
+      />
+    );
+  return (
+    <App
+      onHandheld={() => {
+        api.setFullscreen(true).catch(() => undefined);
+        setView("handheld");
+      }}
+    />
+  );
+}
+
+function Question({ request, platforms }: { request: PromptRequest; platforms: Record<string, PlatformMark> }) {
+  // Full screen it is zoomed to the screen; a window on the desktop isn't.
+  useHandheldZoom(!request.dialog);
+  return <Prompt request={request} platforms={platforms} />;
+}
+
+function render(lang: LangPref, launch: LaunchInfo) {
   ReactDOM.createRoot(document.getElementById("root")!).render(
     <React.StrictMode>
       <I18nProvider initial={lang}>
-        <UiProvider>
-          <App />
-        </UiProvider>
+        <UiProvider>{launch.mode === "prompt" && launch.prompt ? <Question request={launch.prompt} platforms={launch.platforms ?? {}} /> : <Shell start={launch.mode === "handheld" ? "handheld" : "desktop"} />}</UiProvider>
       </I18nProvider>
     </React.StrictMode>,
   );
@@ -26,8 +104,8 @@ if (toastWindow) {
   ReactDOM.createRoot(document.getElementById("root")!).render(<AchievementToast />);
 } else {
   // Read the saved language first so the window never flashes the other one.
-  api.language().then(
-    (l) => render(asPref(l)),
-    () => render("system"),
+  const desktop: LaunchInfo = { mode: "desktop", prompt: null, platforms: {} };
+  Promise.all([api.language().then(asPref, () => "system" as LangPref), api.launchMode().catch(() => desktop)]).then(([lang, launch]) =>
+    render(lang, launch),
   );
 }

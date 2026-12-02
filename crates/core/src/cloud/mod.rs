@@ -1,33 +1,53 @@
-//! Cloud storage providers.
+//! Cloud storage.
 //!
-//! Layout (same for every provider):
+//! Layout 2 (docs/archive/plan-v2.md, section 3; same for every kind of cloud):
 //! ```text
+//! <root>/format.json
+//! <root>/library/<game id>.json                    game records
 //! <root>/devices/<device-id>.json
-//! <root>/games/<game-key>/game.json
-//! <root>/games/<game-key>/snapshots/<ULID>.zip   (+ <ULID>.json metadata)
-//! <root>/games/<game-key>/playtime/<device-id>.json
-//! <root>/games/<game-key>/screenshots/<device-id>/<name>.jpg (+ thumbnails/)
+//! <root>/games/<folder>/saves/<line>/<ULID>.json   manifests (+ pins, index.json, trash/)
+//! <root>/games/<folder>/packs/<pack>.zip           their content
+//! <root>/games/<folder>/game.json                  the save rules, as 0.6 wrote them
+//! <root>/games/<folder>/snapshots/<ULID>.zip       (+ .json) what 0.6 wrote, left where it is
+//! <root>/games/<folder>/playtime/<device-id>.json
+//! <root>/games/<folder>/achievements/<device-id>.json (+ schema.json)
+//! <root>/games/<folder>/screenshots/<device-id>/<name>.jpg (+ thumbnails/)
+//! <root>/games/<folder>/art/art.json               (+ the images)
 //! ```
-//! Snapshots are immutable and append-only; there is no mutable "head"
-//! pointer, the newest mainline snapshot is the head.
 //!
-//! Google Drive implements [`CloudProvider`] directly (it is id-based and
-//! stores snapshot summaries in file properties). Every other backend only
-//! implements the small path-based [`store::Store`] trait and gets the layout
-//! from [`repo::Repo`]. Data that is not a save snapshot (playtime,
-//! screenshots, ...) goes through [`CloudProvider::files`], the same folder
-//! seen as a path-based [`store::Store`], so it works on every backend.
+//! Every backend, Google Drive included, only implements the small
+//! path-based [`store::Store`] trait. [`Cloud`] is what the program talks
+//! to: the store, the layout on top of it ([`saves`], [`library`],
+//! [`upgrade`]) and what this device remembers of it. Data that is not a
+//! save snapshot (playtime, screenshots, ...) goes through [`Cloud::files`],
+//! in the folders [`gamedata`] says: all of the game's to read, one to write.
+//!
+//! [`repo::Repo`] and [`CloudProvider`] are the layout of 0.6, kept as it
+//! was: tests use them to act as a device that has not been updated.
 
 pub mod baidu;
+pub mod cached;
+pub mod client;
+pub mod decide;
+pub mod gamedata;
 pub mod gdrive;
+pub mod library;
+pub mod line;
 pub mod local;
+pub mod memory;
 pub mod migrate;
 pub mod oauth;
+pub mod packs;
 pub mod quark;
 pub mod repo;
+pub mod retention;
+pub mod retry;
 pub mod s3;
+pub mod saves;
 pub mod secrets;
 pub mod store;
+pub mod upgrade;
+pub mod v2;
 pub mod webdav;
 
 use crate::config::{self, AppConfig, CloudConfig, GameEntry};
@@ -40,6 +60,9 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 use store::Store;
+use ts_rs::TS;
+
+pub use client::{own_line_id, wanted_line, Cloud, OpenLine};
 
 /// The cloud cannot be reached right now (offline, timeout, folder missing).
 #[derive(Debug)]
@@ -71,7 +94,7 @@ pub fn is_not_configured(e: &anyhow::Error) -> bool {
     e.chain().any(|c| c.downcast_ref::<NotConfigured>().is_some())
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceInfo {
     pub id: String,
@@ -79,14 +102,69 @@ pub struct DeviceInfo {
     pub os: String,
     pub app_version: String,
     pub last_seen: DateTime<Utc>,
+    /// The newest cloud layout this device's Ludonimbus knows; 0 in a record
+    /// written by 0.6.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub layout: u32,
+    /// The save lines this device syncs, and where it is on each.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub installs: Vec<DeviceInstall>,
+    /// What kind of device it is, from its hardware ([`crate::handheld::device_kind`]):
+    /// "desktop", "laptop", "handheld", "deck" or "switch". Records of older
+    /// versions don't say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub kind: Option<String>,
+    /// Fields a newer version wrote that this one doesn't know: kept as they
+    /// are when this version rewrites the record (renaming another device).
+    #[serde(flatten)]
+    #[ts(skip)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+/// One game on a device, as other devices need to know it: retention keeps
+/// the snapshot each device synced last ([`retention::DeviceBase`]).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DeviceInstall {
+    /// Id of the game record.
+    pub game: String,
+    pub line: String,
+    /// The folder the line is written to: what names the line for good.
+    pub dir: String,
+    /// The snapshot this device synced last, and when.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub synced: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub synced_at: Option<DateTime<Utc>>,
+    /// What the game runs on there ([`crate::sync::platform`]), so other
+    /// devices can show who is on a line with what.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    #[ts(as = "Option<_>", optional)]
+    pub platform: String,
+    /// The snapshots versions waiting on that device take files from: kept
+    /// for it like `synced`, until those versions are uploaded.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<_>", optional)]
+    pub borrows: Vec<String>,
 }
 
 /// Game definition stored in the cloud so other devices can recognise it.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct CloudGame {
     pub key: String,
     pub name: String,
+    /// The name its sources know it by, when the user renamed it
+    /// ([`GameEntry::title`]): other devices match its versions by it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     #[serde(default)]
     pub adapter: Option<String>,
     #[serde(default)]
@@ -103,6 +181,17 @@ pub struct CloudGame {
     /// in the same group.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+    /// What identifies the game on any platform (`nx:…`, `ludusavi:…`,
+    /// `xbox:…`, `name:…`), so other devices can tell versions of the same
+    /// game apart from other games (see [`crate::savelib`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ids: Vec<String>,
+    /// The user's "same game as" link ([`GameEntry::game`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub game: Option<String>,
+    /// The user's corrections to its playtime ([`GameEntry::playtime_fix`]).
+    #[serde(default, skip_serializing_if = "crate::config::PlaytimeFix::is_empty")]
+    pub playtime_fix: crate::config::PlaytimeFix,
 }
 
 impl From<&GameEntry> for CloudGame {
@@ -110,6 +199,7 @@ impl From<&GameEntry> for CloudGame {
         CloudGame {
             key: g.key.clone(),
             name: g.name.clone(),
+            title: g.title.clone(),
             adapter: g.adapter.clone(),
             saves: g.saves.clone(),
             exclude: g.exclude.clone(),
@@ -117,11 +207,34 @@ impl From<&GameEntry> for CloudGame {
             roots: g.roots.clone(),
             ludusavi_title: g.ludusavi_title.clone(),
             source: g.source.clone(),
+            ids: crate::savelib::ids(g),
+            game: g.game.clone(),
+            playtime_fix: g.playtime_fix.clone(),
         }
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+/// How long a deleted version stays in 「最近删除」 before it is purged.
+pub const TRASH_DAYS: i64 = 30;
+
+/// A version the user deleted: hidden from the history on every device and
+/// restorable until it is purged [`TRASH_DAYS`] after `deleted_at`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TrashedSnapshot {
+    pub snapshot: SnapshotSummary,
+    pub deleted_at: DateTime<Utc>,
+    /// Name of the device it was deleted on.
+    #[serde(default)]
+    pub deleted_by: String,
+    /// Why, when the user didn't delete it: `incomplete` for a version that
+    /// missed a content pack nobody could put back
+    /// ([`saves::retire`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountInfo {
     pub label: String,
@@ -136,7 +249,19 @@ pub trait CloudProvider: Send + Sync {
     fn get_meta(&self, game: &str, id: &str) -> Result<SnapshotMeta>;
     fn upload(&self, meta: &SnapshotMeta, zip: &Path) -> Result<()>;
     fn download(&self, game: &str, id: &str, dest: &Path) -> Result<()>;
+    /// Delete a snapshot for good (retention of automatic snapshots).
     fn delete(&self, game: &str, id: &str) -> Result<()>;
+    /// Move a snapshot to 「最近删除」: it disappears from the history on
+    /// every device (older Ludonimbus versions included) but its files stay
+    /// in the Ludonimbus folder until [`CloudProvider::purge`]. `by` is the
+    /// device name shown next to it.
+    fn trash(&self, game: &str, id: &str, by: &str) -> Result<()>;
+    /// Snapshots in 「最近删除」, newest deletion first.
+    fn list_trash(&self, game: &str) -> Result<Vec<TrashedSnapshot>>;
+    /// Put a snapshot from 「最近删除」 back into the history.
+    fn untrash(&self, game: &str, id: &str) -> Result<()>;
+    /// Delete a snapshot in 「最近删除」 for good.
+    fn purge(&self, game: &str, id: &str) -> Result<()>;
     /// Update comment / lock flag.
     fn update_meta(&self, meta: &SnapshotMeta) -> Result<()>;
     fn put_device(&self, device: &DeviceInfo) -> Result<()>;
@@ -153,28 +278,21 @@ pub fn timeout(cfg: &AppConfig) -> Duration {
     Duration::from_secs(cfg.network_timeout_secs.max(3))
 }
 
-/// Open the configured provider. `Ok(None)` when no cloud is configured.
-pub fn open(cfg: &AppConfig) -> Result<Option<Box<dyn CloudProvider>>> {
-    open_config(&cfg.cloud, timeout(cfg))
+/// Open the configured cloud. `Ok(None)` when no cloud is configured.
+pub fn open(cfg: &AppConfig) -> Result<Option<Cloud>> {
+    match &cfg.cloud {
+        CloudConfig::None => Ok(None),
+        other => Ok(Some(Cloud::new(build_store(other, None, timeout(cfg))?, &cfg.device.id, &cfg.device.name).for_config(cfg))),
+    }
 }
 
-/// Open any cloud configuration with its saved credentials.
-pub fn open_config(cloud: &CloudConfig, timeout: Duration) -> Result<Option<Box<dyn CloudProvider>>> {
-    match cloud {
-        CloudConfig::None => Ok(None),
-        CloudConfig::GoogleDrive {
-            client_id,
-            client_secret,
-            folder,
-            ..
-        } => {
-            let client = oauth::GoogleClient::resolve(client_id, client_secret)
-                .ok_or_else(|| anyhow!(crate::tr!("Google Drive 缺少 OAuth Client ID，请在设置里填写", "Google Drive has no OAuth Client ID. Enter one in Settings")))?;
-            let token = oauth::load_refresh_token()?
-                .ok_or_else(|| anyhow!(crate::tr!("Google Drive 登录已失效，请在设置里重新连接", "The Google Drive sign-in has expired. Reconnect in Settings")))?;
-            Ok(Some(Box::new(gdrive::GoogleDrive::new(client, token, folder.clone(), timeout))))
-        }
-        other => Ok(Some(Box::new(repo::Repo::new(build_store(other, None, timeout)?)))),
+/// Bring the connected cloud to the current layout if 0.6 wrote it, without
+/// waiting for the first sync to do it. Does nothing when there is no cloud
+/// or it is up to date; the app calls this in the background when it starts.
+pub fn upgrade_if_needed(cfg: &AppConfig) -> Result<()> {
+    match open(cfg)? {
+        Some(cloud) => cloud.writable(),
+        None => Ok(()),
     }
 }
 
@@ -214,8 +332,65 @@ impl<T: Store + ?Sized> Store for Box<T> {
     }
 }
 
+/// The user's own files in the connected cloud, outside Ludonimbus's
+/// folder: game files already there, which a game backup points at instead
+/// of uploading them again (docs/archive/plan-game-backup.md, section 10). Paths
+/// start at the top of the drive: the folder above a local or synced folder,
+/// the WebDAV address entered (Nutstore's too), the whole S3 bucket, the
+/// whole Quark or Baidu drive in OpenList. The error says why a cloud can't.
+pub fn outside_store(cfg: &AppConfig) -> Result<Box<dyn Store>> {
+    let timeout = timeout(cfg);
+    let secret = |missing: &str| -> Result<String> {
+        secrets::load_for(&cfg.cloud)?.ok_or_else(|| anyhow!(crate::tr!("{missing}，请在设置里重新连接", "{missing}. Reconnect in Settings")))
+    };
+    Ok(match &cfg.cloud {
+        CloudConfig::LocalFolder { path } => Box::new(local::LocalFolder::new(path.parent().map(Path::to_path_buf).unwrap_or_else(|| path.clone()))),
+        CloudConfig::WebDav { url, username, .. } => Box::new(webdav::WebDav::new(
+            url,
+            username,
+            &secret(&crate::tr!("找不到保存的 WebDAV 密码", "The saved WebDAV password is missing"))?,
+            "",
+            timeout,
+        )?),
+        CloudConfig::S3 { endpoint, region, bucket, access_key_id, path_style, .. } => Box::new(s3::S3::new(
+            endpoint,
+            region,
+            bucket,
+            "",
+            access_key_id,
+            &secret(&crate::tr!("找不到保存的 S3 Secret Key", "The saved S3 Secret Key is missing"))?,
+            *path_style,
+            timeout,
+        )?),
+        CloudConfig::Quark { .. } => Box::new(quark::whole_drive(crate::openlist::QUARK_MOUNT, timeout)?),
+        CloudConfig::BaiduOpenList { .. } => Box::new(quark::whole_drive(crate::openlist::BAIDU_MOUNT, timeout)?),
+        other => match outside_unsupported(other) {
+            Some(why) => bail!(why),
+            None => return Err(anyhow!(NotConfigured)),
+        },
+    })
+}
+
+/// Why game files already in this cloud can't be used, if they can't
+/// ([`outside_store`]).
+pub fn outside_unsupported(cloud: &CloudConfig) -> Option<String> {
+    match cloud {
+        CloudConfig::GoogleDrive { .. } => Some(crate::tr!(
+            "Google Drive 只让 Ludonimbus 看到它自己建的文件，用不了云盘里已有的游戏文件",
+            "Google Drive lets Ludonimbus see only the files it created itself, so game files already in it can't be used"
+        )),
+        CloudConfig::BaiduPan { .. } => Some(crate::tr!(
+            "用自己的百度应用连接时，百度只让应用读写「我的应用数据」里的文件；用百度账号登录（经 OpenList）就能用网盘里已有的游戏文件",
+            "Connected with your own Baidu app, Baidu lets it read and write only its own folder under My app data; signed in with your Baidu account (through OpenList), game files already in the drive can be used"
+        )),
+        CloudConfig::None => Some(crate::tr!("还没有连接云盘", "No cloud is connected yet")),
+        _ => None,
+    }
+}
+
 /// Build a path-based store. `secret` overrides the saved password / key
-/// (used to test new settings before saving them).
+/// (used to test new settings before saving them); clouds signed in to in
+/// the browser (Google Drive, Baidu Netdisk) always use their saved sign-in.
 pub fn build_store(cloud: &CloudConfig, secret: Option<&str>, timeout: Duration) -> Result<Box<dyn Store>> {
     let secret = |missing: &str| -> Result<String> {
         match secret {
@@ -232,14 +407,7 @@ pub fn build_store(cloud: &CloudConfig, secret: Option<&str>, timeout: Duration)
             folder,
             timeout,
         )?),
-        CloudConfig::S3 {
-            endpoint,
-            region,
-            bucket,
-            prefix,
-            access_key_id,
-            path_style,
-        } => Box::new(s3::S3::new(
+        CloudConfig::S3 { endpoint, region, bucket, prefix, access_key_id, path_style } => Box::new(s3::S3::new(
             endpoint,
             region,
             bucket,
@@ -249,25 +417,30 @@ pub fn build_store(cloud: &CloudConfig, secret: Option<&str>, timeout: Duration)
             *path_style,
             timeout,
         )?),
-        CloudConfig::BaiduPan {
-            app_key,
-            secret_key,
-            app_name,
-            ..
-        } => {
-            let client = baidu::BaiduClient::resolve(app_key, secret_key, app_name)
-                .ok_or_else(|| anyhow!(crate::tr!("百度网盘缺少应用的 AppKey / SecretKey，请在设置里填写", "Baidu Netdisk is missing the app's AppKey / SecretKey. Enter them in Settings")))?;
-            let token = baidu::load_token()?.ok_or_else(|| anyhow!(crate::tr!("百度网盘登录已失效，请在设置里重新连接", "The Baidu Netdisk sign-in has expired. Reconnect in Settings")))?;
-            Box::new(baidu::BaiduPan::new(
-                client,
-                baidu::Endpoints::default(),
-                token,
-                baidu::TokenSink::Keyring,
-                timeout,
-            ))
+        CloudConfig::BaiduPan { app_key, secret_key, app_name, .. } => {
+            let secret_key = baidu::saved_app_secret(app_key, secret_key)?;
+            let client = baidu::BaiduClient::resolve(app_key, &secret_key, app_name).ok_or_else(|| {
+                anyhow!(crate::tr!(
+                    "百度网盘缺少应用的 AppKey / SecretKey，请在设置里填写",
+                    "Baidu Netdisk is missing the app's AppKey / SecretKey. Enter them in Settings"
+                ))
+            })?;
+            let token = baidu::load_token()?
+                .ok_or_else(|| anyhow!(crate::tr!("百度网盘登录已失效，请在设置里重新连接", "The Baidu Netdisk sign-in has expired. Reconnect in Settings")))?;
+            Box::new(baidu::BaiduPan::new(client, baidu::Endpoints::default(), token, baidu::TokenSink::Keyring, timeout))
         }
         CloudConfig::Quark { folder } => Box::new(quark::Quark::open(folder, timeout)?),
-        CloudConfig::None | CloudConfig::GoogleDrive { .. } => bail!(crate::tr!("这种云盘不能这样打开", "This kind of cloud can't be opened this way")),
+        CloudConfig::BaiduOpenList { folder } => Box::new(quark::Quark::open_at(crate::openlist::BAIDU_MOUNT, folder, timeout)?),
+        CloudConfig::GoogleDrive { client_id, client_secret, folder, .. } => {
+            let client = oauth::GoogleClient::resolve(client_id, client_secret).ok_or_else(|| {
+                anyhow!(crate::tr!("Google Drive 缺少 OAuth Client ID，请在设置里填写", "Google Drive has no OAuth Client ID. Enter one in Settings"))
+            })?;
+            let token = oauth::load_refresh_token()?.ok_or_else(|| {
+                anyhow!(crate::tr!("Google Drive 登录已失效，请在设置里重新连接", "The Google Drive sign-in has expired. Reconnect in Settings"))
+            })?;
+            Box::new(gdrive::GoogleDrive::new(client, token, folder.clone(), timeout))
+        }
+        CloudConfig::None => return Err(anyhow!(NotConfigured)),
     })
 }
 
@@ -286,11 +459,17 @@ pub fn probe_store(store: &dyn Store) -> Result<AccountInfo> {
     let result = (|| -> Result<()> {
         let listed = store.list("").context(crate::tr!("列出文件夹失败", "Couldn't list the folder"))?;
         if !listed.iter().any(|e| e.name == name) {
-            bail!(crate::tr!("写入的测试文件没有出现在文件列表里，这个服务器可能不完全兼容", "The test file didn't show up in the folder listing; this server may not be fully compatible"));
+            bail!(crate::tr!(
+                "写入的测试文件没有出现在文件列表里，这个服务器可能不完全兼容",
+                "The test file didn't show up in the folder listing; this server may not be fully compatible"
+            ));
         }
         let back = store.read(&name).context(crate::tr!("读取测试文件失败", "Couldn't read the test file back"))?;
         if back.as_deref() != Some(data.as_bytes()) {
-            bail!(crate::tr!("读回来的测试文件内容不一致，这个服务器可能不完全兼容", "The test file read back differently; this server may not be fully compatible"));
+            bail!(crate::tr!(
+                "读回来的测试文件内容不一致，这个服务器可能不完全兼容",
+                "The test file read back differently; this server may not be fully compatible"
+            ));
         }
         Ok(())
     })();
@@ -298,11 +477,7 @@ pub fn probe_store(store: &dyn Store) -> Result<AccountInfo> {
     result?;
     removed.context(crate::tr!("删除测试文件失败", "Couldn't delete the test file"))?;
     let (used, total) = store.quota().unwrap_or((None, None));
-    Ok(AccountInfo {
-        label: store.label(),
-        used,
-        total,
-    })
+    Ok(AccountInfo { label: store.label(), used, total })
 }
 
 /// Sign in to Baidu Netdisk with the device-code flow and test access to the
@@ -337,8 +512,24 @@ pub fn connect_quark(cookie: &str) -> Result<String> {
     Ok(label)
 }
 
+/// Mount Baidu Netdisk in OpenList with the refresh token of OpenList's
+/// token page, check the Ludonimbus folder and switch to it. OpenList must
+/// be installed.
+pub fn connect_baidu_openlist(refresh_token: &str) -> Result<String> {
+    let folder = "Ludonimbus".to_string();
+    crate::openlist::connect_baidu(refresh_token, &folder)?;
+    let cloud = CloudConfig::BaiduOpenList { folder };
+    let store = build_store(&cloud, None, Duration::from_secs(30))?;
+    store.check()?;
+    let label = store.label();
+    switch_to(cloud, None)?;
+    Ok(label)
+}
+
 /// Sign in to Baidu Netdisk, save the token and switch to it. Empty app
-/// fields use the app built into the release. Returns the account name.
+/// fields use the app built into the release; an empty SecretKey with an
+/// AppKey reuses the saved one. The SecretKey of an own app goes to the
+/// credential store, never into `config.json`. Returns the account name.
 pub fn connect_baidu(
     app_key: &str,
     secret_key: &str,
@@ -346,28 +537,81 @@ pub fn connect_baidu(
     on_code: impl FnOnce(&baidu::DeviceCode),
     cancel: &std::sync::atomic::AtomicBool,
 ) -> Result<String> {
-    let client = baidu::BaiduClient::resolve(app_key, secret_key, app_name)
+    let cfg = config::load()?;
+    let secret_key = if secret_key.trim().is_empty() {
+        let legacy = match &cfg.cloud {
+            CloudConfig::BaiduPan { app_key: k, secret_key, .. } if k.trim() == app_key.trim() => secret_key.as_str(),
+            _ => "",
+        };
+        baidu::saved_app_secret(app_key, legacy)?
+    } else {
+        secret_key.trim().to_string()
+    };
+    let client = baidu::BaiduClient::resolve(app_key, &secret_key, app_name)
         .ok_or_else(|| anyhow!(crate::tr!("请先填写百度网盘应用的 AppKey 和 SecretKey", "Enter the Baidu Netdisk app's AppKey and SecretKey first")))?;
-    let timeout = timeout(&config::load()?).max(Duration::from_secs(15));
+    let timeout = timeout(&cfg).max(Duration::from_secs(15));
     let (token, name, _) = baidu_sign_in(&client, &baidu::Endpoints::default(), on_code, cancel, timeout)?;
     baidu::store_token(&token)?;
-    switch_to(
-        CloudConfig::BaiduPan {
-            app_key: app_key.trim().to_string(),
-            secret_key: secret_key.trim().to_string(),
-            app_name: app_name.trim().to_string(),
-            account: Some(name.clone()),
-        },
-        None,
-    )?;
+    let app_key = app_key.trim().to_string();
+    if !app_key.is_empty() {
+        secrets::store(&baidu::app_secret_user(&app_key), &secret_key)?;
+    }
+    // Signing in with another app replaces the old one's SecretKey.
+    if let CloudConfig::BaiduPan { app_key: old, .. } = &cfg.cloud {
+        if !old.trim().is_empty() && old.trim() != app_key {
+            let _ = secrets::clear(&baidu::app_secret_user(old));
+        }
+    }
+    switch_to(CloudConfig::BaiduPan { app_key, secret_key: String::new(), app_name: app_name.trim().to_string(), account: Some(name.clone()) }, None)?;
     Ok(name)
 }
 
+/// Move the SecretKey of an own Baidu app out of a `config.json` written
+/// before 0.6.3 into the credential store. Runs at start-up.
+pub fn move_secrets_out_of_config() -> Result<()> {
+    let cfg = config::load()?;
+    let legacy = |c: &CloudConfig| matches!(c, CloudConfig::BaiduPan { app_key, secret_key, .. } if !app_key.trim().is_empty() && !secret_key.is_empty());
+    if !legacy(&cfg.cloud) && !cfg.previous_cloud.as_ref().is_some_and(legacy) {
+        return Ok(());
+    }
+    config::update(|c| {
+        for cloud in std::iter::once(&mut c.cloud).chain(c.previous_cloud.as_mut()) {
+            if let CloudConfig::BaiduPan { app_key, secret_key, .. } = cloud {
+                if !app_key.trim().is_empty() && !secret_key.is_empty() {
+                    secrets::store(&baidu::app_secret_user(app_key), secret_key.trim())?;
+                    secret_key.clear();
+                }
+            }
+        }
+        Ok(())
+    })
+}
+
+/// Forget what this device knows of the cloud it was connected to.
+///
+/// What each game synced last (`last_synced_*`, `counter`) stays, and so do
+/// `replaced` and the queue (`pending`): they name versions by id, and
+/// copying the old cloud over ([`migrate_previous`]) keeps the ids, so they
+/// are as true in the new cloud once it has the history. Until it has, the
+/// version they name is simply not in the line: a sync compares vectors and
+/// asks before anything is overwritten, an undo says the version isn't
+/// there, and what waits in the queue is this device's saves, uploaded to
+/// the new cloud. What goes is what was about the old cloud itself: what
+/// was cached of its lines (with the manifest a large save's next upload
+/// would build on, so the first upload to the new cloud is complete), the
+/// question of a conflict among its newest versions (the next sync asks
+/// again if the new cloud has one), the last error, and which artwork was
+/// uploaded there (the new cloud has none of it).
 fn reset_markers() -> Result<()> {
+    crate::savelib::forget();
+    client::forget();
     state::update(|s| {
         for g in s.games.values_mut() {
             g.cloud_def_uploaded = false;
             g.last_check = None;
+            g.conflict = None;
+            g.last_error = None;
+            g.art_pushed.clear();
         }
     })
 }
@@ -381,6 +625,10 @@ pub fn switch_to(new: CloudConfig, secret: Option<&str>) -> Result<()> {
     }
     let dropped = config::update(|c| {
         let old = std::mem::replace(&mut c.cloud, new.clone());
+        // Which record a game belongs to is about the cloud that was left.
+        if old != new {
+            c.games.iter_mut().for_each(GameEntry::forget_cloud);
+        }
         // Google Drive and Baidu keep one sign-in each: switching accounts
         // replaces it, so there is nothing to copy from.
         let same_sign_in = matches!(
@@ -388,6 +636,7 @@ pub fn switch_to(new: CloudConfig, secret: Option<&str>) -> Result<()> {
             (CloudConfig::GoogleDrive { .. }, CloudConfig::GoogleDrive { .. })
                 | (CloudConfig::BaiduPan { .. }, CloudConfig::BaiduPan { .. })
                 | (CloudConfig::Quark { .. }, CloudConfig::Quark { .. })
+                | (CloudConfig::BaiduOpenList { .. }, CloudConfig::BaiduOpenList { .. })
         );
         if old == CloudConfig::None || old == new || same_sign_in {
             return Ok(None);
@@ -412,10 +661,6 @@ pub fn switch_to(new: CloudConfig, secret: Option<&str>) -> Result<()> {
 /// the cloud is kept.
 pub fn disconnect() -> Result<()> {
     let cfg = config::load()?;
-    let is_google = |c: &CloudConfig| matches!(c, CloudConfig::GoogleDrive { .. });
-    if is_google(&cfg.cloud) || cfg.previous_cloud.as_ref().is_some_and(is_google) {
-        let _ = oauth::clear_refresh_token();
-    }
     secrets::release(&cfg.cloud, &[]);
     if let Some(p) = &cfg.previous_cloud {
         secrets::release(p, &[]);
@@ -423,6 +668,7 @@ pub fn disconnect() -> Result<()> {
     config::update(|c| {
         c.cloud = CloudConfig::None;
         c.previous_cloud = None;
+        c.games.iter_mut().for_each(GameEntry::forget_cloud);
         Ok(())
     })?;
     reset_markers()
@@ -433,10 +679,6 @@ pub fn dismiss_previous() -> Result<()> {
     let cfg = config::load()?;
     let Some(prev) = cfg.previous_cloud.clone() else { return Ok(()) };
     secrets::release(&prev, &[&cfg.cloud]);
-    // The Google sign-in is no longer needed once we moved away from Drive.
-    if matches!(prev, CloudConfig::GoogleDrive { .. }) && !matches!(cfg.cloud, CloudConfig::GoogleDrive { .. }) {
-        let _ = oauth::clear_refresh_token();
-    }
     config::update(|c| {
         c.previous_cloud = None;
         Ok(())
@@ -448,10 +690,12 @@ pub fn dismiss_previous() -> Result<()> {
 pub fn migrate_previous(progress: impl FnMut(&migrate::Progress)) -> Result<migrate::Report> {
     let cfg = config::load()?;
     let prev = cfg.previous_cloud.clone().ok_or_else(|| anyhow!(crate::tr!("没有需要复制的旧云盘", "There's no old cloud to copy from")))?;
-    let from = open_config(&prev, timeout(&cfg))?.ok_or_else(|| anyhow!(crate::tr!("没有需要复制的旧云盘", "There's no old cloud to copy from")))?;
-    let to = open(&cfg)?.ok_or_else(|| anyhow!(NotConfigured))?;
-    let keys: Vec<String> = cfg.games.iter().map(|g| g.key.clone()).collect();
-    let report = migrate::copy_all(from.as_ref(), to.as_ref(), &keys, progress)?;
+    if prev == CloudConfig::None || cfg.cloud == CloudConfig::None {
+        bail!(crate::tr!("没有需要复制的旧云盘", "There's no old cloud to copy from"));
+    }
+    let from = build_store(&prev, None, timeout(&cfg))?;
+    let to = build_store(&cfg.cloud, None, timeout(&cfg))?;
+    let report = migrate::copy_all(from.as_ref(), to.as_ref(), (&cfg.device.id, &cfg.device.name), progress)?;
     dismiss_previous()?;
     reset_markers()?;
     Ok(report)
@@ -467,6 +711,7 @@ pub fn kind_id(cloud: &CloudConfig) -> &'static str {
         CloudConfig::S3 { .. } => "s3",
         CloudConfig::BaiduPan { .. } => "baiduPan",
         CloudConfig::Quark { .. } => "quark",
+        CloudConfig::BaiduOpenList { .. } => "baiduOpenList",
     }
 }
 
@@ -474,22 +719,81 @@ pub fn kind_id(cloud: &CloudConfig) -> &'static str {
 pub fn kind_name(cloud: &CloudConfig) -> &'static str {
     let en = crate::i18n::is_en();
     match cloud {
-        CloudConfig::None => if en { "Not connected" } else { "未连接" },
-        CloudConfig::LocalFolder { .. } => if en { "Local / synced folder" } else { "本地 / 同步文件夹" },
+        CloudConfig::None => {
+            if en {
+                "Not connected"
+            } else {
+                "未连接"
+            }
+        }
+        CloudConfig::LocalFolder { .. } => {
+            if en {
+                "Local / synced folder"
+            } else {
+                "本地 / 同步文件夹"
+            }
+        }
         CloudConfig::GoogleDrive { .. } => "Google Drive",
         CloudConfig::WebDav { .. } => "WebDAV",
-        CloudConfig::S3 { .. } => if en { "S3-compatible storage" } else { "S3 兼容存储" },
-        CloudConfig::BaiduPan { .. } => if en { "Baidu Netdisk" } else { "百度网盘" },
-        CloudConfig::Quark { .. } => if en { "Quark" } else { "夸克网盘" },
+        CloudConfig::S3 { .. } => {
+            if en {
+                "S3-compatible storage"
+            } else {
+                "S3 兼容存储"
+            }
+        }
+        CloudConfig::BaiduPan { .. } => {
+            if en {
+                "Baidu Netdisk"
+            } else {
+                "百度网盘"
+            }
+        }
+        CloudConfig::Quark { .. } => {
+            if en {
+                "Quark"
+            } else {
+                "夸克网盘"
+            }
+        }
+        CloudConfig::BaiduOpenList { .. } => {
+            if en {
+                "Baidu Netdisk"
+            } else {
+                "百度网盘"
+            }
+        }
     }
 }
 
 pub fn device_info(cfg: &AppConfig) -> DeviceInfo {
+    let state = state::load();
+    let installs = cfg
+        .games
+        .iter()
+        .filter_map(|g| {
+            let st = state.games.get(&g.key)?;
+            let line = st.line.as_ref()?;
+            Some(DeviceInstall {
+                game: line.game.clone(),
+                line: line.line.clone(),
+                dir: line.dir().to_string(),
+                synced: st.last_synced_id.clone(),
+                synced_at: st.last_sync_at,
+                platform: crate::sync::platform(g),
+                borrows: crate::sync::queued_bases(&g.key),
+            })
+        })
+        .collect();
     DeviceInfo {
         id: cfg.device.id.clone(),
         name: cfg.device.name.clone(),
         os: format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
         app_version: crate::APP_VERSION.to_string(),
         last_seen: Utc::now(),
+        layout: v2::LAYOUT,
+        installs,
+        kind: Some(crate::handheld::device_kind().to_string()),
+        extra: Default::default(),
     }
 }

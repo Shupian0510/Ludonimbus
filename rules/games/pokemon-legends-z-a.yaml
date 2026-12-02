@@ -1,0 +1,22 @@
+# Pokémon Legends: Z-A: ZA Recomp keeps the game's own save files in save/save_0,
+# the same as on the Switch. A save of update 2.0 needs that update on both sides.
+# How a game's rule is written: rules/README.md.
+id: pokemon-legends-z-a
+name: "Pokémon Legends: Z-A"
+names:
+  zh-CN: 宝可梦传说 Z-A
+ids:
+  - nx:0100F43008C44000
+  - adapter:pokez-arecomp
+lines:
+  - id: main
+    platforms:
+      switch: { saves: "{nxsave}" }
+      pokez-arecomp: { saves: save/save_0 }
+    checked:
+      pokez-arecomp-switch: >-
+        untested. Hexveil404/PokeZ-ARecomp README (2026-12-01): "Saves are the
+        game's own files, kept in `save/save_0/` next to `lasrecomp.exe`. They
+        are the same as on the Switch, so they move between the two without
+        conversion"; a JKSV backup "holds a file named `main`". Not yet tried
+        with Ludonimbus.

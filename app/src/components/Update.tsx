@@ -1,9 +1,9 @@
-import { listen } from "@tauri-apps/api/event";
-import { useEffect, useState } from "react";
-import { api, errorText, inTauri, UpdateInfo } from "../api";
+import { useState } from "react";
+import { api, errorText, UpdateInfo, UpdateProgress } from "../api";
 import { bytes } from "../format";
 import { currentLang, useT } from "../i18n";
-import { Button, Modal, useUi } from "./ui";
+import { useTauriEvent } from "../useTauriEvent";
+import { Button, Modal, ProgressBar, useUi } from "./ui";
 
 /**
  * Release notes hold both halves of the changelog ("### 中文" and
@@ -21,14 +21,9 @@ export function UpdateDialog({ info, onClose }: { info: UpdateInfo; onClose: () 
   const ui = useUi();
   const t = useT();
   const [installing, setInstalling] = useState(false);
-  const [progress, setProgress] = useState<{ downloaded: number; total: number | null } | null>(null);
+  const [progress, setProgress] = useState<UpdateProgress | null>(null);
 
-  useEffect(() => {
-    if (!inTauri) return;
-    let un: (() => void) | undefined;
-    listen<{ downloaded: number; total: number | null }>("update-progress", (e) => setProgress(e.payload)).then((u) => (un = u));
-    return () => un?.();
-  }, []);
+  useTauriEvent<UpdateProgress>("update-progress", setProgress);
 
   const install = async () => {
     setInstalling(true);
@@ -46,6 +41,7 @@ export function UpdateDialog({ info, onClose }: { info: UpdateInfo; onClose: () 
     <Modal
       title={t.update.title(info.version)}
       onClose={() => !installing && onClose()}
+      busy={installing}
       footer={
         <>
           <Button kind="ghost" onClick={onClose} disabled={installing}>
@@ -61,9 +57,7 @@ export function UpdateDialog({ info, onClose }: { info: UpdateInfo; onClose: () 
       {info.notes ? <div className="release-notes">{localNotes(info.notes)}</div> : <p className="muted">{t.update.noNotes}</p>}
       {installing && (
         <div className="update-progress">
-          <div className="bar">
-            <span style={{ width: `${pct ?? 5}%` }} />
-          </div>
+          <ProgressBar value={pct == null ? null : pct / 100} />
           <span className="muted small">
             {progress
               ? t.update.downloaded(bytes(progress.downloaded), progress.total ? bytes(progress.total) : null)

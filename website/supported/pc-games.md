@@ -4,15 +4,15 @@
 
 ## 怎么添加
 
-- **扫描本机**：会用 Ludusavi 查找这台电脑上所有已经有存档的游戏（来源「找到存档」），大约需要半分钟。找到存档的游戏，Ludonimbus 还会去 Epic、GOG、Xbox、EA、Ubisoft 等平台的安装目录和常用游戏文件夹里找游戏程序。见[扫描本机](../games/scan.md)。
-- **Ludusavi 数据库**：「添加游戏 → Ludusavi 数据库」里按游戏英文名搜索，适合还没扫描到、或者本机还没有存档的游戏。第一次搜索会下载数据库，稍等片刻。见[手动添加](../games/manual.md#ludusavi)。
+- **扫描**：「添加游戏 → 扫描文件夹」会用 Ludusavi 查找这台电脑上所有已经有存档的游戏（来源「找到存档」），大约需要半分钟。找到存档的游戏，Ludonimbus 还会去 Epic、GOG、Xbox、EA、Ubisoft 等平台的安装目录和常用游戏文件夹里找游戏程序。见[从本机添加游戏](../games/scan.md)。
+- **按名字找**：还没扫描到、或者本机还没有存档的游戏，用[手动添加](../games/manual.md)，在[找存档向导](../games/save-finder.md)里按游戏英文名搜索 Ludusavi 数据库。第一次搜索会下载数据库，稍等片刻。
 - 数据库里没有的游戏：用[找存档向导](../games/save-finder.md)，从常见位置里挑、「玩一下再找」，或者手动指定存档文件夹。
 
 ## 平台游戏
 
 | 平台 | 说明 |
 |---|---|
-| Epic、GOG | 「扫描本机」会列出它们安装的游戏 |
+| Epic、GOG | 「添加游戏 → 游戏平台」列出它们安装的游戏 |
 | Xbox 应用（PC Game Pass） | 能加进 Steam，通过游戏文件夹里的 `gamelaunchhelper.exe` 启动，见[一键加入 Steam](../steam/add-to-steam.md#xbox) |
 | Steam 商店游戏 | 装在 Steam 里、Steam 云已经在同步的游戏会单独列出，一般不需要再添加 |
 

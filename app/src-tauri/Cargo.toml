@@ -5,6 +5,9 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[lints]
+workspace = true
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
@@ -14,12 +17,24 @@ anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 chrono.workspace = true
+ts-rs.workspace = true
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-single-instance = "2"
 tauri-plugin-updater = "2"
 rfd = "0.15"
 opener = { version = "0.7", features = ["reveal"] }
-tiny_http = "0.12"
 percent-encoding = "2"
-rand = "0.8"
 tokio = { version = "1", features = ["time"] }
+# Starting with the computer (autostart.rs): what tauri-plugin-autostart
+# wraps, used directly to keep the entry per user and its path quoted.
+auto-launch = "0.6"
+# QR codes on the big screen (commands/bigscreen.rs): a page or a code for the phone.
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+
+# System notifications (notify.rs): the version Tauri itself uses.
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Data_Xml_Dom", "Foundation", "UI_Notifications"] }
+
+# The big screen's controllers on Linux, read by the app itself (pads.rs): pure Rust, no system library.
+[target.'cfg(target_os = "linux")'.dependencies]
+evdev = "0.12"

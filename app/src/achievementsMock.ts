@@ -1,5 +1,5 @@
 // Browser-preview answers for the achievements commands (see mock.ts).
-import type { AchievementItem, AchievementSettings, AchievementsView, Candidate, RaGame, ToastPayload } from "./achievementsApi";
+import type { AchievementItem, AchievementSettings, AchievementsView, Candidate, RaGame, RaProfile, ToastPayload } from "./achievementsApi";
 
 const lang = (() => {
   const fromUrl = new URLSearchParams(location.search).get("lang");
@@ -109,7 +109,7 @@ const oot: AchievementsView = {
   ],
 };
 
-const settings: AchievementSettings = { raUser: null, raConnected: false, steamPopup: true, fallbackPopup: true, ps4KeySource: null };
+const settings: AchievementSettings = { raUser: null, raConnected: false, steamPopup: true, fallbackPopup: false, ps4KeySource: null };
 const views: Record<string, AchievementsView> = { "bloodborne-lantern": bloodborne, "zelda-oot-longshot": oot };
 
 const none = (key: string): AchievementsView => ({
@@ -173,7 +173,7 @@ export async function mockAchievements(cmd: string, args: Record<string, unknown
     case "ra_connect":
       settings.raUser = args.user as string;
       settings.raConnected = true;
-      return delay({ user: args.user, ulid: null, avatar: null, points: 1234 }, 600);
+      return delay<RaProfile>({ user: args.user as string, ulid: null, avatar: null, points: 1234 }, 600);
     case "ra_disconnect":
       settings.raUser = null;
       settings.raConnected = false;
@@ -184,6 +184,11 @@ export async function mockAchievements(cmd: string, args: Record<string, unknown
         { id: "1", title: "Sonic the Hedgehog", console: "Mega Drive", icon: null, lastPlayed: ago(30), achieved: 23, total: 23 },
       ];
       return delay(g, 500);
+    }
+    case "ra_suggest": {
+      // Melee is on the RetroAchievements list: suggested for the Dolphin version.
+      const guess: RaGame = { id: "5678", title: "Super Smash Bros. Melee", console: "GameCube", icon: null, lastPlayed: ago(60 * 24 * 3), achieved: 12, total: 50 };
+      return delay(args.key === "dolphin-gale01" ? guess : null, 400);
     }
     case "achievement_toast_next": {
       // ?toast in the browser preview shows one sample popup.

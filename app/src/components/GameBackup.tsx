@@ -1,9 +1,8 @@
 // Game page → "Game files": back up the game's parts (program, game files,
 // settings, firmware, or the whole folder) to the cloud, restore them to
-// folders of choice, see and delete versions (docs/plan-game-backup.md).
-import { listen } from "@tauri-apps/api/event";
+// folders of choice, see and delete versions (docs/archive/plan-game-backup.md).
 import { useCallback, useEffect, useState } from "react";
-import { api, errorText, GameView, inTauri } from "../api";
+import { api, errorText, GameView } from "../api";
 import { bytes, dateTime } from "../format";
 import "../gameBackup.css";
 import {
@@ -11,6 +10,7 @@ import {
   BackupFinished,
   BackupInfo,
   BackupJob,
+  BackupNeeded,
   etaSecs,
   gameBackupApi,
   PartKind,
@@ -21,9 +21,12 @@ import {
   VersionSummary,
 } from "../gameBackupApi";
 import { msg, useT } from "../i18n";
+import { useTauriEvent } from "../useTauriEvent";
 import { duration } from "./SpeedTest";
 import { withSteamClosed } from "./steamAction";
-import { Badge, Button, Icon, Modal, Spinner, useUi } from "./ui";
+import { DeviceChip, Stat, When } from "./kit";
+import { OutsideFilesDialog } from "./GameBackupOutside";
+import { Alert, Badge, Button, Hint, Icon, Modal, ProgressBar, Spinner, useUi } from "./ui";
 
 const startJob = (kind: BackupJob["kind"], target: string | null = null): BackupJob => ({
   kind,
@@ -60,6 +63,7 @@ export function GameBackupPanel({ game, onChanged }: { game: GameView; onChanged
   const [showOptions, setShowOptions] = useState(false);
   const [excludeText, setExcludeText] = useState("");
   const [needShortcut, setNeedShortcut] = useState(false);
+  const [outsideOpen, setOutsideOpen] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -85,30 +89,24 @@ export function GameBackupPanel({ game, onChanged }: { game: GameView; onChanged
     gameBackupApi.takeInstall(key).then((yes) => yes && setRestoreOpen(true), () => undefined);
   }, [key]);
 
-  useEffect(() => {
-    if (!inTauri) return;
-    const off: Array<() => void> = [];
-    listen<{ key: string; job: BackupJob }>("game-backup-progress", (e) => {
-      if (e.payload.key === key) setJob(e.payload.job);
-    }).then((u) => off.push(u));
-    listen<BackupFinished>("game-backup-finished", (e) => {
-      const f = e.payload;
-      if (f.key !== key) return;
-      setJob(null);
-      ui.toast(f.message, f.ok ? "ok" : f.cancelled ? "info" : "bad");
-      const fix = (f.outcome as { fix?: { shortcut?: string } } | null)?.fix;
-      if (f.kind === "restore" && fix?.shortcut === "needsSteamClosed") setNeedShortcut(true);
-      load();
-      if (f.kind === "restore") onChanged();
-    }).then((u) => off.push(u));
-    listen<string>("game-backup-install", (e) => {
-      if (e.payload === key) {
-        gameBackupApi.takeInstall(key);
-        setRestoreOpen(true);
-      }
-    }).then((u) => off.push(u));
-    return () => off.forEach((u) => u());
-  }, [key, load, onChanged, ui]);
+  useTauriEvent<{ key: string; job: BackupJob }>("game-backup-progress", (p) => {
+    if (p.key === key) setJob(p.job);
+  });
+  useTauriEvent<BackupFinished>("game-backup-finished", (f) => {
+    if (f.key !== key) return;
+    setJob(null);
+    ui.toast(f.message, f.ok ? "ok" : f.cancelled ? "info" : "bad");
+    const fix = (f.outcome as { fix?: { shortcut?: string } } | null)?.fix;
+    if (f.kind === "restore" && fix?.shortcut === "needsSteamClosed") setNeedShortcut(true);
+    load();
+    if (f.kind === "restore") onChanged();
+  });
+  useTauriEvent<string>("game-backup-install", (k) => {
+    if (k === key) {
+      gameBackupApi.takeInstall(key);
+      setRestoreOpen(true);
+    }
+  });
 
   const run = async (f: () => Promise<unknown>) => {
     try {
@@ -172,6 +170,17 @@ export function GameBackupPanel({ game, onChanged }: { game: GameView; onChanged
   const toggleSkip = (k: PartKind, on: boolean) =>
     run(() => save({ skip: on ? info.skip.filter((x) => x !== k) : [...info.skip, k] }));
 
+  /** Old versions that still carry an emulator or firmware: deleted together, once confirmed. */
+  const removeLegacy = async () => {
+    const legacy = info.legacy;
+    if (!legacy) return;
+    const ok = await ui.confirm({ title: c.legacyTitle, text: c.legacyText(legacy.versions.length), confirm: c.delete, danger: true });
+    if (!ok) return;
+    await gameBackupApi.removeVersions(key, legacy.versions);
+    setJob(startJob("delete"));
+  };
+  const outsideCount = Object.keys(info.external).length;
+
   const badge =
     info.exeMissing && latest ? (
       <Badge tone="warn">{c.missing}</Badge>
@@ -186,10 +195,13 @@ export function GameBackupPanel({ game, onChanged }: { game: GameView; onChanged
       <div className="panel-head">
         <Icon name="upload" />
         <h3>{c.title}</h3>
+        <Hint text={c.intro} />
         {info.hasCloud && badge}
       </div>
 
-      {!info.hasCloud ? (
+      {info.notEligible && !info.versions.length ? (
+        <p className="muted small">{info.notEligible}</p>
+      ) : !info.hasCloud ? (
         <p className="muted small">{c.noCloud}</p>
       ) : (
         <>
@@ -201,8 +213,23 @@ export function GameBackupPanel({ game, onChanged }: { game: GameView; onChanged
               </Button>
             </div>
           )}
-          {!latest && <p className="muted small">{c.intro}</p>}
           {info.error && <div className="health health-warn">{c.cloudError(info.error)}</div>}
+          {info.legacy && !busy && (
+            <Alert
+              tone="info"
+              hint={info.legacy.canDelete ? undefined : c.legacyBackupFirst}
+              action={
+                info.legacy.canDelete ? (
+                  <Button small icon="trash" onClick={() => run(removeLegacy)}>
+                    {c.legacyDelete}
+                  </Button>
+                ) : undefined
+              }
+              onClose={() => run(() => save({ legacyDismissed: true }))}
+            >
+              {c.legacy(info.legacy.versions.length, bytes(info.legacy.bytes))}
+            </Alert>
+          )}
 
           <div className="row">
             <span className="muted small">{info.byParts ? c.programFolder : c.folder}</span>
@@ -223,7 +250,10 @@ export function GameBackupPanel({ game, onChanged }: { game: GameView; onChanged
               {preview ? (
                 preview.map((p) => (
                   <div key={p.kind} className="small">
-                    <b>{c.kind[p.kind]}</b> {p.kind === "program" ? p.name : ""} {p.version ?? ""} · {c.previewLine(p.files, bytes(p.bytes))}
+                    <b>{c.kind[p.kind]}</b> {p.kind === "program" ? p.name : ""} {p.version && <span className="version-tag">{p.version}</span>}{" "}
+                    <Stat icon="file" title={c.previewLine(p.files, bytes(p.bytes))}>
+                      {bytes(p.bytes)}
+                    </Stat>
                     {p.excludedFiles > 0 && <span className="muted">{c.previewExcluded(p.excludedFiles, bytes(p.excludedBytes))}</span>}
                   </div>
                 ))
@@ -236,10 +266,18 @@ export function GameBackupPanel({ game, onChanged }: { game: GameView; onChanged
           )}
 
           {latest && (
-            <div className="small">
-              {c.latest(dateTime(latest.createdAt), latest.deviceName, bytes(latest.totalSize))}
-              <span className="muted"> · {c.stored(bytes(info.storedBytes))}</span>
-              <div className="muted">{partsText(latest.components)}</div>
+            // The newest backup: when, from which device, how big; what the cloud holds in all.
+            <div className="gb-latest">
+              <Stat icon="upload" title={c.latestTitle}>
+                <When at={latest.createdAt} />
+              </Stat>
+              <DeviceChip name={latest.deviceName} />
+              <Stat icon="file" title={partsText(latest.components)}>
+                {bytes(latest.totalSize)}
+              </Stat>
+              <Stat icon="cloud" title={c.stored(bytes(info.storedBytes))}>
+                {bytes(info.storedBytes)}
+              </Stat>
             </div>
           )}
           {slowText && <div className="health health-warn">{slowText}</div>}
@@ -285,7 +323,7 @@ export function GameBackupPanel({ game, onChanged }: { game: GameView; onChanged
             <JobProgress job={job} onStop={() => run(() => gameBackupApi.cancel(key))} />
           ) : (
             <div className="row">
-              <Button kind="primary" icon="upload" disabled={!info.rootExists || game.running} onClick={() => run(startBackup)}>
+              <Button icon="upload" disabled={!info.rootExists || game.running} onClick={() => run(startBackup)}>
                 {latest ? c.update : c.backup}
               </Button>
               {latest && (
@@ -308,9 +346,10 @@ export function GameBackupPanel({ game, onChanged }: { game: GameView; onChanged
             <div className="gb-versions">
               {info.versions.map((v) => (
                 <div key={v.id} className="gb-version">
-                  <span className="grow">
-                    {dateTime(v.createdAt)} · {v.deviceName} · {bytes(v.totalSize)}
-                    <span className="muted small"> — {partsText(v.components)}</span>
+                  <span className="grow gb-latest" title={partsText(v.components)}>
+                    <When at={v.createdAt} />
+                    <DeviceChip name={v.deviceName} />
+                    <Stat icon="file">{bytes(v.totalSize)}</Stat>
                   </span>
                   <Button small kind="ghost" icon="trash" disabled={busy} title={c.delete} onClick={() => run(() => remove(v))} />
                 </div>
@@ -332,8 +371,8 @@ export function GameBackupPanel({ game, onChanged }: { game: GameView; onChanged
                   <option value={0}>{c.keepAll}</option>
                 </select>
                 <span className="muted small">{info.keep === 0 ? "" : c.keepUnit}</span>
+                <Hint text={c.keepHint} />
               </div>
-              <div className="muted small">{c.keepHint}</div>
             </div>
           )}
 
@@ -341,28 +380,31 @@ export function GameBackupPanel({ game, onChanged }: { game: GameView; onChanged
             <div className="gb-versions">
               {info.byParts ? (
                 <>
-                  <b className="small">{c.parts}</b>
-                  {(["program", "content", "config"] as PartKind[]).map((k) => (
+                  <b className="small">
+                    {c.parts} <Hint text={c.partsHint} />
+                  </b>
+                  {(["content", "config"] as PartKind[]).map((k) => (
                     <label key={k} className="row gb-check-inline">
                       <input type="checkbox" checked={!info.skip.includes(k)} disabled={busy} onChange={(e) => toggleSkip(k, e.target.checked)} />
                       <span className="small">{c.kind[k]}</span>
                     </label>
                   ))}
-                  {info.firmwareAvailable && (
+                  {/* A recompilation's program only when asked for; an emulator never (it comes from its makers). */}
+                  {info.programOptional && (
                     <label className="row gb-check-inline">
-                      <input type="checkbox" checked={info.firmware} disabled={busy} onChange={(e) => run(() => save({ firmware: e.target.checked }))} />
-                      <span className="small">{c.firmware}</span>
+                      <input type="checkbox" checked={info.withProgram} disabled={busy} onChange={(e) => run(() => save({ withProgram: e.target.checked }))} />
+                      <span className="small">{c.withProgram}</span>
+                      <Hint text={c.withProgramHint} />
                     </label>
                   )}
-                  {info.firmwareAvailable && <div className="muted small">{c.firmwareHint}</div>}
-                  <div className="muted small">{c.partsHint}</div>
                 </>
               ) : (
                 <div className="muted small">{c.wholeFolder}</div>
               )}
 
-              <b className="small">{c.extra}</b>
-              <div className="muted small">{c.extraHint}</div>
+              <b className="small">
+                {c.extra} <Hint text={c.extraHint} />
+              </b>
               {info.extraContent.map((p) => (
                 <div key={p} className="row">
                   <code className="path grow">{p}</code>
@@ -398,10 +440,20 @@ export function GameBackupPanel({ game, onChanged }: { game: GameView; onChanged
                 </Button>
               </div>
 
-              <b className="small">{c.excludeTitle}</b>
-              <div className="muted small">{c.excludeHint}</div>
+              <b className="small">
+                {c.outside} <Hint text={c.outsideHint} />
+              </b>
+              <div className="row">
+                <span className="small grow">{c.outsideCount(outsideCount)}</span>
+                <Button small disabled={busy} onClick={() => setOutsideOpen(true)}>
+                  {c.outsideEdit}
+                </Button>
+              </div>
+
+              <b className="small">
+                {c.excludeTitle} <Hint text={`${c.excludeHint}\n\n${c.defaults(info.defaultExclude.join("  "))}`} />
+              </b>
               <textarea className="input" rows={3} value={excludeText} onChange={(e) => setExcludeText(e.target.value)} />
-              <div className="muted small">{c.defaults(info.defaultExclude.join("  "))}</div>
               <div className="row">
                 <Button
                   small
@@ -422,6 +474,20 @@ export function GameBackupPanel({ game, onChanged }: { game: GameView; onChanged
         </>
       )}
 
+      {outsideOpen && (
+        <OutsideFilesDialog
+          gameKey={key}
+          external={info.external}
+          unsupported={info.outsideUnsupported}
+          onClose={() => setOutsideOpen(false)}
+          onSave={(external) =>
+            run(async () => {
+              await save({ external });
+              setOutsideOpen(false);
+            })
+          }
+        />
+      )}
       {restoreOpen && info.versions.length > 0 && (
         <RestoreDialog
           gameKey={key}
@@ -454,9 +520,7 @@ function JobProgress({ job, onStop }: { job: BackupJob; onStop: () => void }) {
           {c.stop}
         </Button>
       </div>
-      <div className="bar">
-        <span style={{ width: `${pct}%` }} />
-      </div>
+      <ProgressBar value={job.total > 0 ? pct / 100 : null} />
       {withBytes && job.total > 0 && (
         <div className="muted small">
           {job.kind === "backup" ? c.read(bytes(job.done), bytes(job.total)) : c.got(bytes(job.done), bytes(job.total))}
@@ -504,15 +568,42 @@ function RestoreDialog({
   }, [programChosen, original]);
 
   const program = useInstalled && d?.installedProgram ? d.installedProgram : programTarget;
-  const ready = (!hasProgram || !!program) && (!hasContent || !!contentDir);
+  const placed = (!hasProgram || !!program) && (!hasContent || !!contentDir);
+  /** Files kept out of the upload that the user picks on this PC, by their place in the backup. */
+  const [provided, setProvided] = useState<{ [key in string]: string }>({});
+  const [needed, setNeeded] = useState<BackupNeeded[] | null>(null);
+  const targets: Targets = {
+    // Settings kept next to the program need its folder even when the program isn't restored.
+    program: program ?? d?.installedProgram ?? contentDir,
+    restoreProgram: hasProgram && !(useInstalled && d?.installedProgram),
+    content: hasContent ? contentDir : null,
+    provided,
+  };
+  const where = `${version.id}|${targets.program}|${targets.restoreProgram}|${targets.content}`;
+  useEffect(() => {
+    setNeeded(null);
+    if (!placed) return;
+    let live = true;
+    gameBackupApi.needs(gameKey, version.id, { ...targets, provided: {} }).then(
+      (n) => live && setNeeded(n),
+      () => live && setNeeded([]),
+    );
+    return () => void (live = false);
+  }, [where, placed]);
+  const ready = placed && !!needed && needed.every((n) => provided[n.logical]);
+
+  const pickNeeded = async (n: BackupNeeded) => {
+    try {
+      const path = await gameBackupApi.pickFile(null);
+      if (!path) return;
+      if (await gameBackupApi.checkFile(path, n.size, n.hash)) setProvided((p) => ({ ...p, [n.logical]: path }));
+      else ui.toast(r.wrongFile(n.name), "bad");
+    } catch (e) {
+      ui.toast(errorText(e), "bad");
+    }
+  };
 
   const start = async () => {
-    const targets: Targets = {
-      // Settings kept next to the program need its folder even when the program isn't restored.
-      program: program ?? d?.installedProgram ?? contentDir,
-      restoreProgram: hasProgram && !(useInstalled && d?.installedProgram),
-      content: hasContent ? contentDir : null,
-    };
     try {
       await gameBackupApi.restore(gameKey, version.id, targets, fix);
       onStarted(targets.content ?? targets.program);
@@ -604,6 +695,35 @@ function RestoreDialog({
               >
                 {r.pick}
               </Button>
+            </div>
+          </div>
+        )}
+        {needed && needed.length > 0 && (
+          <div className="field">
+            <span>
+              {r.provide} <Hint text={r.provideHint} />
+            </span>
+            <div className="gb-versions">
+              {needed.map((n) => (
+                <div key={n.logical} className="row">
+                  <span className="small grow" title={provided[n.logical] ?? n.logical}>
+                    {provided[n.logical] && <Icon name="check" size={14} />} {n.name} · {bytes(n.size)}
+                  </span>
+                  {n.attachment && (
+                    <Button
+                      small
+                      kind="ghost"
+                      icon="file"
+                      onClick={() => gameBackupApi.openAttachment(gameKey, version.id, n.logical).catch((e) => ui.toast(errorText(e), "bad"))}
+                    >
+                      {r.attachment}
+                    </Button>
+                  )}
+                  <Button small onClick={() => pickNeeded(n)}>
+                    {provided[n.logical] ? r.changeFile : r.pickFile}
+                  </Button>
+                </div>
+              ))}
             </div>
           </div>
         )}

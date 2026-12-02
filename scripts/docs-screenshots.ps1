@@ -32,16 +32,21 @@ $Repo = Split-Path -Parent $PSScriptRoot
 
 $all = @(
     # Library, game page
-    "library-grid", "library-sources", "game-detail", "game-detail-steam", "game-detail-conflict", "game-detail-pending",
-    "versions", "game-settings", "art-picker", "game-screenshots", "game-achievements", "game-files",
+    "library-grid", "library-pending", "library-handheld", "library-sources", "library-list", "library-differ", "game-detail", "game-detail-steam", "game-detail-conflict", "game-detail-pending",
+    "game-newer", "versions", "save-sources", "game-settings", "art-picker", "game-screenshots", "game-achievements", "game-files", "game-steam-settings", "cloud-game",
+    # Save conversion; the launch questions as desktop windows; the handheld game screen
+    "convert", "prompt-newer", "prompt-conflict", "handheld-game",
     # Settings
     "settings", "settings-cloud", "settings-cloud-google", "settings-cloud-folder", "settings-cloud-migrate",
-    "settings-cloud-webdav", "settings-cloud-s3", "settings-cloud-quark", "settings-language", "settings-sgdb",
-    "settings-steam-plugin", "settings-achievements", "settings-speed",
+    "settings-cloud-webdav", "settings-cloud-s3", "settings-cloud-quark", "settings-language", "settings-devices", "settings-sgdb",
+    "settings-steam", "settings-steam-plugin", "settings-achievements", "settings-speed", "settings-cloud-nutstore", "settings-accounts",
+    "settings-linux", "settings-switch", "report",
     # Add game
-    "add-game-scan", "add-game-scan-folder", "add-game-cloud", "add-game-manual", "save-finder", "add-to-steam",
+    "add-game-platforms", "add-game-setup", "add-game-scan", "add-game-scan-folder", "add-game-manual", "save-finder", "add-to-steam",
+    "add-game-emulator", "add-game-emulator-games", "add-game-file",
     # First-run guide
-    "guide-welcome", "guide-usage", "guide-cloud", "guide-art", "guide-steam", "guide-done"
+    # First device: a game from the scan, its saves, its first backup; a device joining a cloud: its games, taking them
+    "guide-welcome", "guide-cloud", "guide-pick", "guide-saves", "guide-first", "guide-games", "guide-take", "guide-joined", "guide-done"
 )
 if ($Scenes.Count -eq 0) { $Scenes = $all }
 

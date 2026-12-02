@@ -1,0 +1,887 @@
+//! Steam itself, through the Steam plugins (API 5; docs/steam-plugin.md,
+//! "Steam Cloud through the plugin").
+//!
+//! The plugins run inside Steam and can read and change what Steam's own
+//! settings say about a game (`SteamClient.Apps`): its Steam Cloud switch
+//! and its launch options; and (API 7) set its artwork while Steam runs
+//! ([`crate::steamart`]). Where Steam keeps the switch on disk isn't
+//! documented, and Steam rewrites its files while it runs, so asking Steam
+//! is the reliable way. The plugins are clients of the local API, so
+//! Ludonimbus asks through a queue: a request waits here until a plugin's
+//! next poll ([`poll`]) takes it; the plugin reads first (the switch is a
+//! toggle, not a setter), changes only what differs, reads again and
+//! answers with what Steam says now ([`done`]).
+//!
+//! A plugin also reports, on its own, what Steam says about the games
+//! Steam installed that are in the library ([`report`]), whenever that
+//! changes. Those reports are kept in `steam-plugin.json` in the data
+//! folder, so that other programs (the launch wrapper) read them too
+//! ([`fresh`]). One counts only while the plugin that sent it still polls:
+//! with Steam closed (or the plugin gone), Steam's files count again.
+//!
+//! Older plugins never poll: they don't advertise anything, and everything
+//! goes through Steam's files as before.
+
+use super::lock;
+use crate::config::AppConfig;
+use crate::{logger, paths, steam, util};
+use anyhow::{anyhow, bail, Result};
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
+use std::sync::{Condvar, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+use ts_rs::TS;
+
+fn log(msg: impl AsRef<str>) {
+    logger::log("steamplugin", msg);
+}
+
+/// A plugin that polled this long ago is still there (it polls every 2 s).
+const CONNECTED: Duration = Duration::from_secs(10);
+/// How often a plugin's last poll is written down for other programs.
+const SEEN_WRITE_SECS: i64 = 20;
+/// A plugin whose last poll written down is older than this is gone, and
+/// its reports no longer count.
+const SEEN_ALIVE_SECS: i64 = 60;
+/// Plugins and reports not heard of for this long are dropped from the file.
+const FORGET_SECS: i64 = 7 * 24 * 3600;
+/// How long a request waits for a plugin to take it.
+const TAKE_WAIT: Duration = Duration::from_secs(10);
+/// How long a plugin has to answer a request it took (it waits up to 5 s for
+/// Steam to show a change).
+const ANSWER_WAIT: Duration = Duration::from_secs(25);
+/// How long a plugin has to answer an artwork request it took: Steam takes
+/// an image at once, and Steam's files are written when it doesn't
+/// ([`crate::steamart`]), so the user isn't kept waiting long.
+const ART_ANSWER_WAIT: Duration = Duration::from_secs(8);
+
+/// What a plugin can do in Steam. Plugins before API 7 send only the first two.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(rename = "SteamPluginCaps")]
+pub struct Caps {
+    /// Read and turn a game's Steam Cloud switch.
+    pub cloud: bool,
+    /// Read and set a game's launch options while Steam runs.
+    pub launch_options: bool,
+    /// Set and clear a game's custom artwork while Steam runs
+    /// (`SetCustomArtworkForApp`, `ClearCustomArtworkForApp`; API 7).
+    pub artwork: bool,
+    /// Set a shortcut's icon while Steam runs (`SetShortcutIcon`; API 7).
+    pub shortcut_icon: bool,
+    /// Read and change Steam's collections and favourites while Steam runs
+    /// (`collectionStore`; API 8, [`crate::steamcollections`]).
+    #[serde(default)]
+    pub collections: bool,
+    /// Add a non-Steam shortcut while Steam runs (`AddShortcut`; API 9).
+    #[serde(default)]
+    pub add_shortcut: bool,
+    /// Rename a shortcut while Steam runs (`SetShortcutName`; API 10).
+    #[serde(default)]
+    pub shortcut_name: bool,
+}
+
+impl Caps {
+    /// `cloud,launchOptions,artwork,shortcutIcon,collections,addShortcut` as a plugin sends it.
+    pub fn parse(s: &str) -> Caps {
+        let has = |w: &str| s.split(',').any(|c| c.trim() == w);
+        Caps {
+            cloud: has("cloud"),
+            launch_options: has("launchOptions"),
+            artwork: has("artwork"),
+            shortcut_icon: has("shortcutIcon"),
+            collections: has("collections"),
+            add_shortcut: has("addShortcut"),
+            shortcut_name: has("shortcutName"),
+        }
+    }
+
+    fn or(self, o: Caps) -> Caps {
+        Caps {
+            cloud: self.cloud || o.cloud,
+            launch_options: self.launch_options || o.launch_options,
+            artwork: self.artwork || o.artwork,
+            shortcut_icon: self.shortcut_icon || o.shortcut_icon,
+            collections: self.collections || o.collections,
+            add_shortcut: self.add_shortcut || o.add_shortcut,
+            shortcut_name: self.shortcut_name || o.shortcut_name,
+        }
+    }
+}
+
+/// What Steam itself says about one game, as a plugin read it from the
+/// game's app details.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppReport {
+    /// The game has Steam Cloud at all (`bCloudAvailable`).
+    pub available: bool,
+    /// The account's switch for every game (`bCloudEnabledForAccount`).
+    pub account_enabled: bool,
+    /// The game's own switch (`bCloudEnabledForApp`).
+    pub app_enabled: bool,
+    /// How Steam Cloud stands with the game (`eCloudStatus`): 3 synchronized,
+    /// 4 checking, 5 out of sync, 6 uploading, 7 downloading, 8 failed,
+    /// 9 conflict, 10 pending elsewhere; 0–2 say nothing.
+    pub status: Option<u32>,
+    /// The game's launch options (`strLaunchOptions`); `None` when the
+    /// plugin couldn't read them.
+    pub launch_options: Option<String>,
+    /// The plugin run that read it.
+    #[serde(default)]
+    pub session: String,
+    pub at: DateTime<Utc>,
+}
+
+impl AppReport {
+    /// Steam Cloud syncs the game's saves.
+    pub fn on(&self) -> bool {
+        self.available && self.account_enabled && self.app_enabled
+    }
+
+    /// Whether Steam is done syncing the game with Steam Cloud, when the
+    /// status says so either way.
+    pub fn synced(&self) -> Option<bool> {
+        match self.status {
+            Some(3) => Some(true),
+            Some(4..=10) => Some(false),
+            _ => None,
+        }
+    }
+
+    /// The same content (who read it and when aside).
+    fn same(&self, o: &AppReport) -> bool {
+        (self.available, self.account_enabled, self.app_enabled, self.status, &self.launch_options)
+            == (o.available, o.account_enabled, o.app_enabled, o.status, &o.launch_options)
+    }
+
+    /// From the query of a report or an answer: `available`, `accountEnabled`,
+    /// `appEnabled` (1 or 0), `status`, `launchOptions` (escaped; absent when
+    /// unknown). `None` when the switches are missing.
+    pub(crate) fn from_query(q: impl Fn(&str) -> Option<String>, session: &str) -> Option<AppReport> {
+        let flag = |name: &str| q(name).map(|v| v == "1" || v == "true");
+        Some(AppReport {
+            available: flag("available")?,
+            account_enabled: flag("accountEnabled")?,
+            app_enabled: flag("appEnabled")?,
+            status: q("status").and_then(|s| s.parse().ok()),
+            launch_options: q("launchOptions"),
+            session: session.to_string(),
+            at: Utc::now(),
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// steam-plugin.json: what other programs read
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SeenPlugin {
+    kind: String,
+    version: String,
+    caps: Caps,
+    account: Option<String>,
+    seen_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Seen {
+    /// By session.
+    #[serde(default)]
+    plugins: BTreeMap<String, SeenPlugin>,
+    /// By `<account>/<appid>`.
+    #[serde(default)]
+    apps: BTreeMap<String, AppReport>,
+}
+
+fn seen_file() -> PathBuf {
+    paths::data_dir().join("steam-plugin.json")
+}
+
+fn read_seen() -> Seen {
+    std::fs::read(seen_file()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+fn write_seen(seen: &mut Seen) {
+    let now = Utc::now();
+    seen.plugins.retain(|_, p| (now - p.seen_at).num_seconds() < FORGET_SECS);
+    let sessions: Vec<String> = seen.plugins.keys().cloned().collect();
+    seen.apps.retain(|_, r| sessions.contains(&r.session));
+    match serde_json::to_vec_pretty(&seen) {
+        Ok(bytes) => {
+            if let Err(e) = util::atomic_write(&seen_file(), &bytes) {
+                log(format!("couldn't write steam-plugin.json: {e:#}"));
+            }
+        }
+        Err(e) => log(format!("couldn't write steam-plugin.json: {e}")),
+    }
+}
+
+fn app_key(account: &str, appid: u32) -> String {
+    format!("{account}/{appid}")
+}
+
+/// What a plugin that still polls last said about the game `appid` of
+/// `account`; `None` without one (no plugin, Steam closed, an older
+/// plugin): then Steam's files count.
+pub fn fresh(account: &str, appid: u32) -> Option<AppReport> {
+    fresh_in(&read_seen(), account, appid)
+}
+
+fn fresh_in(seen: &Seen, account: &str, appid: u32) -> Option<AppReport> {
+    let r = seen.apps.get(&app_key(account, appid))?;
+    let p = seen.plugins.get(&r.session)?;
+    ((Utc::now() - p.seen_at).num_seconds() < SEEN_ALIVE_SECS).then(|| r.clone())
+}
+
+/// [`fresh`] for many games with one read of the file.
+pub struct Fresh(Seen);
+
+impl Fresh {
+    pub fn load() -> Fresh {
+        Fresh(read_seen())
+    }
+
+    pub fn get(&self, account: &str, appid: u32) -> Option<AppReport> {
+        fresh_in(&self.0, account, appid)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The queue (this process: the one serving the local API)
+
+/// What Ludonimbus asks a plugin to do with a game.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Want {
+    /// Read what Steam says now.
+    Read,
+    /// Turn its Steam Cloud switch on or off (read first, toggle if needed).
+    Cloud(bool),
+    /// Set its launch options (`""`: none).
+    LaunchOptions(String),
+    /// Use an image as its custom artwork of one of Steam's asset types
+    /// (`ELibraryAssetType`, [`crate::steamart::asset_type`]). The plugin
+    /// fetches the image with [`image`] (API 7).
+    Artwork { asset: u32, image: PathBuf },
+    /// Clear its custom artwork of one asset type: Steam's own shows again (API 7).
+    ClearArtwork { asset: u32 },
+    /// Point a shortcut's icon at an image (`""`: Steam's default; API 7).
+    ShortcutIcon(String),
+    /// Add a non-Steam shortcut (the request's appid is 0): the answer
+    /// carries the appid Steam gave it (API 9).
+    AddShortcut { name: String, exe: String, start_dir: String, launch_options: String },
+    /// Rename a shortcut (its appid stays; API 10).
+    ShortcutName(String),
+}
+
+struct Ask {
+    id: u64,
+    account: String,
+    appid: u32,
+    want: Want,
+    queued: Instant,
+}
+
+/// A request a plugin took and hasn't answered yet.
+#[derive(Clone)]
+struct Taken {
+    at: Instant,
+    account: String,
+    appid: u32,
+    /// The plugin run that took it.
+    session: String,
+    /// The image of an artwork request, for [`image`].
+    image: Option<PathBuf>,
+}
+
+/// A plugin's answer to a request.
+struct Answer {
+    ok: bool,
+    error: Option<String>,
+    report: Option<AppReport>,
+    /// The appid of a shortcut it added.
+    appid: Option<u32>,
+}
+
+struct Live {
+    caps: Caps,
+    account: Option<String>,
+    last: Instant,
+    /// How its sync of the collections stood at its last poll.
+    collections: Option<String>,
+}
+
+#[derive(Default)]
+struct Hub {
+    next: u64,
+    waiting: Vec<Ask>,
+    /// Taken by a plugin, not answered yet.
+    taken: HashMap<u64, Taken>,
+    answers: HashMap<u64, Answer>,
+    /// The plugins polling this process, by session.
+    live: HashMap<String, Live>,
+    /// When each session's last poll was written down.
+    written: HashMap<String, Instant>,
+}
+
+struct Shared {
+    hub: Mutex<Hub>,
+    changed: Condvar,
+}
+
+fn shared() -> &'static Shared {
+    static S: OnceLock<Shared> = OnceLock::new();
+    S.get_or_init(|| Shared { hub: Mutex::new(Hub::default()), changed: Condvar::new() })
+}
+
+/// What a plugin says about itself when it polls.
+#[derive(Debug, Clone, Default)]
+pub struct Hello {
+    pub session: String,
+    pub kind: String,
+    pub version: String,
+    pub caps: Caps,
+    /// The Steam account signed in (the `userdata` folder name), as the
+    /// plugin read it; it may not know (`None`, `""`) or be wrong (`"0"`).
+    pub account: Option<String>,
+    /// How its sync of the collections stands (API 8,
+    /// [`crate::steamcollections`]): `wait`, `ok`, `err:<why>`…; written to
+    /// the log when it changes.
+    pub collections: Option<String>,
+}
+
+/// The account a plugin works for: the one it says, when that is one (never
+/// 0); else the one Steam itself says is signed in (`steam_says`), when it
+/// does. `None`: nobody knows.
+fn known_account(said: Option<&str>, steam_says: impl FnOnce() -> Option<String>) -> Option<String> {
+    said.and_then(steam::account_id).or_else(steam_says)
+}
+
+/// Tests: who Steam says is signed in, instead of asking it (`""`: nobody).
+static PRETEND_SIGNED_IN: Mutex<Option<String>> = Mutex::new(None);
+
+#[doc(hidden)]
+pub fn pretend_signed_in(account: &str) {
+    *lock(&PRETEND_SIGNED_IN) = Some(account.to_string());
+}
+
+/// Who Steam says is signed in here ([`steam::signed_in_account`]).
+fn signed_in(cfg: Option<&AppConfig>) -> Option<String> {
+    if let Some(a) = lock(&PRETEND_SIGNED_IN).clone() {
+        return steam::account_id(&a);
+    }
+    steam::signed_in_account(cfg.and_then(steam::root).as_deref())
+}
+
+/// A plugin polls: it is connected, takes the requests for its account, and
+/// learns which games to report. `resend`: this process hasn't heard from
+/// this plugin run before, so it should send its reports again (they may
+/// have changed while Ludonimbus wasn't listening).
+pub(crate) fn poll(hello: Hello, cfg: Option<&AppConfig>) -> Value {
+    // A plugin that doesn't know its account (or says 0, as one did while
+    // Steam's page wasn't ready): the one Steam says is signed in.
+    let said = hello.account.clone();
+    let account = known_account(said.as_deref(), || signed_in(cfg));
+    let hello = Hello { account, ..hello };
+    let s = shared();
+    let mut hub = lock(&s.hub);
+    let now = Instant::now();
+    let live = Live { caps: hello.caps, account: hello.account.clone(), last: now, collections: hello.collections.clone() };
+    let before = hub.live.insert(hello.session.clone(), live);
+    let resend = before.is_none();
+    if before.as_ref().is_some_and(|b| b.account != hello.account) {
+        log(format!("{} plugin {}: account now {:?}", hello.kind, hello.session, hello.account));
+    }
+    if let Some(cs) = hello.collections.as_deref().filter(|cs| before.as_ref().map(|b| b.collections.as_deref()) != Some(Some(*cs))) {
+        log(format!("{} plugin {}: collections {cs}", hello.kind, hello.session));
+    }
+    hub.live.retain(|_, l| now.duration_since(l.last) < Duration::from_secs(600));
+    // Written down for other programs now and then: when it is new, and while
+    // they have reports of it to go by.
+    let due = hub.written.get(&hello.session).is_none_or(|t| now.duration_since(*t).as_secs() as i64 >= SEEN_WRITE_SECS);
+    if due {
+        hub.written.insert(hello.session.clone(), now);
+        let mut seen = read_seen();
+        if !seen.plugins.contains_key(&hello.session) || seen.apps.values().any(|r| r.session == hello.session) {
+            seen.plugins.insert(
+                hello.session.clone(),
+                SeenPlugin { kind: hello.kind.clone(), version: hello.version.clone(), caps: hello.caps, account: hello.account.clone(), seen_at: Utc::now() },
+            );
+            write_seen(&mut seen);
+        }
+    }
+    if resend {
+        let steam_says = if said.as_deref().and_then(steam::account_id) == hello.account { String::new() } else { format!(", Steam says {:?}", hello.account) };
+        log(format!("{} plugin {} connected ({:?}, account {:?}{steam_says})", hello.kind, hello.version, hello.caps, said));
+    }
+    let (take, keep): (Vec<Ask>, Vec<Ask>) =
+        std::mem::take(&mut hub.waiting).into_iter().partition(|a| takes_for(hello.account.as_deref(), a) && can(hello.caps, &a.want));
+    hub.waiting = keep;
+    let requests: Vec<Value> = take
+        .iter()
+        .map(|a| {
+            let mut v = json!({ "id": a.id, "appid": a.appid, "account": a.account });
+            match &a.want {
+                Want::Read => v["kind"] = json!("read"),
+                Want::Cloud(on) => {
+                    v["kind"] = json!("cloud");
+                    v["on"] = json!(on);
+                }
+                Want::LaunchOptions(o) => {
+                    v["kind"] = json!("launchOptions");
+                    v["value"] = json!(o);
+                }
+                Want::Artwork { asset, .. } => {
+                    v["kind"] = json!("artwork");
+                    v["asset"] = json!(asset);
+                }
+                Want::ClearArtwork { asset } => {
+                    v["kind"] = json!("clearArtwork");
+                    v["asset"] = json!(asset);
+                }
+                Want::ShortcutIcon(path) => {
+                    v["kind"] = json!("shortcutIcon");
+                    v["path"] = json!(path);
+                }
+                Want::ShortcutName(name) => {
+                    v["kind"] = json!("shortcutName");
+                    v["name"] = json!(name);
+                }
+                Want::AddShortcut { name, exe, start_dir, launch_options } => {
+                    v["kind"] = json!("addShortcut");
+                    v["name"] = json!(name);
+                    v["exe"] = json!(exe);
+                    v["startDir"] = json!(start_dir);
+                    v["launchOptions"] = json!(launch_options);
+                }
+            }
+            v
+        })
+        .collect();
+    for a in &take {
+        let image = match &a.want {
+            Want::Artwork { image, .. } => Some(image.clone()),
+            _ => None,
+        };
+        hub.taken.insert(a.id, Taken { at: now, account: a.account.clone(), appid: a.appid, session: hello.session.clone(), image });
+    }
+    drop(hub);
+    if !take.is_empty() {
+        s.changed.notify_all();
+    }
+    let watch: Vec<u32> = cfg
+        .map(|c| c.games.iter().filter_map(|g| g.store.as_ref()).filter(|l| hello.account.as_deref().is_none_or(|a| a == l.account)).map(|l| l.appid).collect())
+        .unwrap_or_default();
+    json!({ "requests": requests, "watch": watch, "resend": resend, "apiVersion": super::API_VERSION })
+}
+
+/// Whether a plugin signed in to `plugin` takes a request: the requests for
+/// its account; when it doesn't know its account, all of them but artwork,
+/// which Steam sets for the user signed in.
+fn takes_for(plugin: Option<&str>, a: &Ask) -> bool {
+    match plugin {
+        Some(acc) => acc == a.account,
+        None => !matches!(a.want, Want::Artwork { .. } | Want::ClearArtwork { .. } | Want::ShortcutIcon(_) | Want::ShortcutName(_) | Want::AddShortcut { .. }),
+    }
+}
+
+/// Whether a plugin that can do `caps` takes a request: an older plugin
+/// never gets one it doesn't know.
+fn can(caps: Caps, want: &Want) -> bool {
+    match want {
+        Want::Read | Want::Cloud(_) => caps.cloud,
+        Want::LaunchOptions(_) => caps.launch_options,
+        Want::Artwork { .. } | Want::ClearArtwork { .. } => caps.artwork,
+        Want::ShortcutIcon(_) => caps.shortcut_icon,
+        Want::AddShortcut { .. } => caps.add_shortcut,
+        Want::ShortcutName(_) => caps.shortcut_name,
+    }
+}
+
+/// The account the polls of plugin run `session` work for ([`poll`]).
+pub(crate) fn session_account(session: &str) -> Option<String> {
+    lock(&shared().hub).live.get(session).and_then(|l| l.account.clone())
+}
+
+/// The image of artwork request `id`, for the plugin run `session` that
+/// took it and hasn't answered yet; `None` for any other request.
+pub(crate) fn image(id: u64, session: &str) -> Option<PathBuf> {
+    let hub = lock(&shared().hub);
+    hub.taken.get(&id).filter(|t| t.session == session).and_then(|t| t.image.clone())
+}
+
+/// A plugin says what Steam says about a game now (on its own, or with an
+/// answer). Written down when it changed.
+pub(crate) fn report(account: &str, appid: u32, report: AppReport) {
+    let s = shared();
+    let _hub = lock(&s.hub);
+    let mut seen = read_seen();
+    let key = app_key(account, appid);
+    if seen.apps.get(&key).is_some_and(|r| r.session == report.session && r.same(&report)) {
+        return;
+    }
+    // The plugin that sends it is there now (also before its first poll was
+    // written down).
+    seen.plugins.entry(report.session.clone()).or_default().seen_at = Utc::now();
+    seen.apps.insert(key, report);
+    write_seen(&mut seen);
+}
+
+/// A plugin answers request `id`, with what Steam says about the game
+/// afterwards. Unknown ids (timed out) are ignored.
+pub(crate) fn done(id: u64, ok: bool, error: Option<String>, with: Option<AppReport>, added: Option<u32>) {
+    let s = shared();
+    let Some(Taken { account, appid, .. }) = lock(&s.hub).taken.get(&id).cloned() else { return };
+    if let Some(r) = &with {
+        report(&account, appid, r.clone());
+    }
+    let mut hub = lock(&s.hub);
+    if hub.taken.remove(&id).is_none() {
+        return;
+    }
+    hub.answers.insert(id, Answer { ok, error, report: with, appid: added });
+    drop(hub);
+    s.changed.notify_all();
+}
+
+/// What a plugin connected to this process can do for the games of
+/// `account`; `None` when none is (none polled in the last seconds, or one
+/// signed in to another account).
+pub fn connected(account: &str) -> Option<Caps> {
+    live_caps(|a| a.is_none_or(|a| a == account)).filter(|c| c.cloud)
+}
+
+/// What the plugins connected to this process and signed in to `account`
+/// (they said so) can do together, whatever that is; `None` when none is.
+/// Artwork goes only to these: Steam sets it for the user signed in.
+pub fn connected_caps(account: &str) -> Option<Caps> {
+    live_caps(|a| a == Some(account))
+}
+
+fn live_caps(account: impl Fn(Option<&str>) -> bool) -> Option<Caps> {
+    let hub = lock(&shared().hub);
+    let now = Instant::now();
+    hub.live.values().filter(|l| now.duration_since(l.last) < CONNECTED && account(l.account.as_deref())).map(|l| l.caps).reduce(Caps::or)
+}
+
+/// Ask a plugin to do `want` with the game `appid` of `account`, and wait
+/// for its answer: what Steam says afterwards.
+pub fn ask(account: &str, appid: u32, want: Want) -> Result<AppReport> {
+    exchange(account, appid, want, ANSWER_WAIT)?
+        .ok_or_else(|| anyhow!(crate::tr!("Steam 插件没有说 Steam 现在的设置", "The Steam plugin didn't say what Steam's settings are now")))
+}
+
+/// Ask a plugin to do `want` with the game `appid` of `account` and wait
+/// until it says it is done: an artwork request, answered without what
+/// Steam says about the game.
+pub fn ask_done(account: &str, appid: u32, want: Want) -> Result<()> {
+    exchange(account, appid, want, ANSWER_WAIT).map(|_| ())
+}
+
+/// [`ask_done`] for artwork: a plugin that took it has [`ART_ANSWER_WAIT`]
+/// to answer.
+pub fn ask_art(account: &str, appid: u32, want: Want) -> Result<()> {
+    exchange(account, appid, want, ART_ANSWER_WAIT).map(|_| ())
+}
+
+/// A plugin signed in to `account` can rename shortcuts while Steam runs.
+pub fn can_rename_shortcut(account: &str) -> bool {
+    connected_caps(account).is_some_and(|c| c.shortcut_name)
+}
+
+/// Rename a shortcut of `account` through a plugin, while Steam runs.
+pub fn rename_shortcut(account: &str, appid: u32, name: &str) -> Result<()> {
+    exchange(account, appid, Want::ShortcutName(name.into()), ART_ANSWER_WAIT).map(|_| ())
+}
+
+/// A plugin signed in to `account` can add shortcuts while Steam runs.
+pub fn can_add_shortcut(account: &str) -> bool {
+    connected_caps(account).is_some_and(|c| c.add_shortcut)
+}
+
+/// Add a non-Steam shortcut to `account` through a plugin, while Steam
+/// runs: the appid Steam gave it.
+pub fn add_shortcut(account: &str, name: &str, exe: &str, start_dir: &str, launch_options: &str) -> Result<u32> {
+    let want = Want::AddShortcut { name: name.into(), exe: exe.into(), start_dir: start_dir.into(), launch_options: launch_options.into() };
+    exchange_answer(account, 0, want, ANSWER_WAIT)?
+        .appid
+        .filter(|a| *a != 0)
+        .ok_or_else(|| anyhow!(crate::tr!("Steam 插件没有说新快捷方式的编号", "The Steam plugin didn't say the new shortcut's number")))
+}
+
+/// Queue `want` for a plugin and wait for its answer, with what Steam says
+/// about the game afterwards when the plugin sent that.
+fn exchange(account: &str, appid: u32, want: Want, answer_wait: Duration) -> Result<Option<AppReport>> {
+    exchange_answer(account, appid, want, answer_wait).map(|a| a.report)
+}
+
+/// Queue `want` and wait for the plugin's whole answer.
+fn exchange_answer(account: &str, appid: u32, want: Want, answer_wait: Duration) -> Result<Answer> {
+    let s = shared();
+    let mut hub = lock(&s.hub);
+    hub.next += 1;
+    let id = hub.next;
+    hub.waiting.push(Ask { id, account: account.to_string(), appid, want: want.clone(), queued: Instant::now() });
+    loop {
+        if let Some(a) = hub.answers.remove(&id) {
+            drop(hub);
+            if !a.ok {
+                bail!(crate::tr!(
+                    "Steam 插件没能完成：{}",
+                    "The Steam plugin couldn't do it: {}",
+                    a.error.unwrap_or_else(|| crate::tr!("没有说明原因", "no reason given"))
+                ));
+            }
+            return Ok(a);
+        }
+        let now = Instant::now();
+        let late = match hub.taken.get(&id) {
+            Some(t) => now.duration_since(t.at) > answer_wait,
+            None => hub.waiting.iter().find(|a| a.id == id).is_none_or(|a| now.duration_since(a.queued) > TAKE_WAIT),
+        };
+        if late {
+            let asked = Ask { id, account: account.to_string(), appid, want: want.clone(), queued: now };
+            let why = unanswered(&hub.live, now, &asked, hub.taken.contains_key(&id));
+            let plugins = hub
+                .live
+                .iter()
+                .map(|(session, l)| format!("{session} {:?} {:?} {}s ago", l.account, l.caps, now.duration_since(l.last).as_secs()))
+                .collect::<Vec<_>>()
+                .join("; ");
+            hub.waiting.retain(|a| a.id != id);
+            hub.taken.remove(&id);
+            drop(hub);
+            log(format!("{account}/{appid}: no answer from the Steam plugin to {want:?}: {why:?} (plugins: {plugins})"));
+            bail!(why.message());
+        }
+        hub = s.changed.wait_timeout(hub, Duration::from_millis(250)).unwrap_or_else(|e| e.into_inner()).0;
+    }
+}
+
+/// Why a request got no answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Unanswered {
+    /// No plugin polled in the last seconds: Steam is closed, the plugin is
+    /// off, or it is one that never polls.
+    NoPlugin,
+    /// The plugins polling are signed in to other accounts.
+    OtherAccount,
+    /// The plugins polling don't know their account, and this needs it
+    /// (artwork, which Steam sets for the user signed in).
+    UnknownAccount,
+    /// The plugins of the account can't do this (older ones).
+    CantDo,
+    /// A plugin that can polls, and didn't take it in time (busy).
+    NotTaken,
+    /// A plugin took it and didn't answer in time.
+    NoAnswer,
+}
+
+impl Unanswered {
+    fn message(self) -> String {
+        match self {
+            Unanswered::NoPlugin => crate::tr!(
+                "没有 Steam 插件连着 Ludonimbus。请确认 Steam 开着、插件已启用，再试一次",
+                "No Steam plugin is connected to Ludonimbus. Make sure Steam is open and the plugin is enabled, then try again"
+            ),
+            Unanswered::OtherAccount => crate::tr!(
+                "Steam 现在登录的不是这个游戏所在的账号。在 Steam 里换到那个账号再试",
+                "Steam is signed in to another account than the one this game is in. Switch to that account in Steam and try again"
+            ),
+            Unanswered::UnknownAccount => crate::tr!(
+                "Steam 插件还不知道 Steam 登录的是哪个账号。稍等一下再试；一直这样就重启 Steam",
+                "The Steam plugin can't tell yet which account is signed in to Steam. Wait a moment and try again; if it keeps happening, restart Steam"
+            ),
+            Unanswered::CantDo => {
+                crate::tr!("Steam 插件版本太旧，做不了这件事。请更新插件再试", "The Steam plugin is too old for this. Update it, then try again")
+            }
+            Unanswered::NotTaken => {
+                crate::tr!("Steam 插件正忙，没有接这个请求。稍后再试", "The Steam plugin was busy and didn't take the request. Try again in a moment")
+            }
+            Unanswered::NoAnswer => crate::tr!(
+                "Steam 插件接了请求，但没有回应。再试一次；一直这样就重启 Steam",
+                "The Steam plugin took the request but didn't answer. Try again; if it keeps happening, restart Steam"
+            ),
+        }
+    }
+}
+
+/// Why `ask` got no answer, from the plugins polling (`live`) and whether
+/// one of them took it.
+fn unanswered(live: &HashMap<String, Live>, now: Instant, ask: &Ask, taken: bool) -> Unanswered {
+    if taken {
+        return Unanswered::NoAnswer;
+    }
+    let alive: Vec<&Live> = live.values().filter(|l| now.duration_since(l.last) < CONNECTED).collect();
+    if alive.is_empty() {
+        return Unanswered::NoPlugin;
+    }
+    let mine: Vec<&&Live> = alive.iter().filter(|l| takes_for(l.account.as_deref(), ask)).collect();
+    if mine.is_empty() {
+        return if alive.iter().any(|l| l.account.is_none()) { Unanswered::UnknownAccount } else { Unanswered::OtherAccount };
+    }
+    if !mine.iter().any(|l| can(l.caps, &ask.want)) {
+        return Unanswered::CantDo;
+    }
+    Unanswered::NotTaken
+}
+
+/// Steam, live, through the plugin connected to this process
+/// ([`crate::steamcloud::SteamHands`]).
+#[derive(Debug, Clone, Copy)]
+pub struct Plugin {
+    pub caps: Caps,
+}
+
+impl Plugin {
+    /// The plugin connected for the games of `account`, when one is and can
+    /// turn Steam Cloud switches.
+    pub fn for_account(account: &str) -> Option<Plugin> {
+        connected(account).map(|caps| Plugin { caps })
+    }
+}
+
+impl crate::steamcloud::SteamHands for Plugin {
+    fn sets_launch_options(&self) -> bool {
+        self.caps.launch_options
+    }
+
+    fn read(&self, account: &str, appid: u32) -> Result<AppReport> {
+        ask(account, appid, Want::Read)
+    }
+
+    fn set_cloud(&self, account: &str, appid: u32, on: bool) -> Result<AppReport> {
+        ask(account, appid, Want::Cloud(on))
+    }
+
+    fn set_launch_options(&self, account: &str, appid: u32, options: &str) -> Result<AppReport> {
+        if !self.caps.launch_options {
+            return Err(anyhow!("the Steam plugin can't set launch options"));
+        }
+        ask(account, appid, Want::LaunchOptions(options.to_string()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn r(available: bool, account: bool, app: bool, status: Option<u32>) -> AppReport {
+        AppReport { available, account_enabled: account, app_enabled: app, status, launch_options: None, session: "s".into(), at: Utc::now() }
+    }
+
+    #[test]
+    fn reports() {
+        assert!(r(true, true, true, None).on());
+        assert!(!r(false, true, true, None).on());
+        assert!(!r(true, false, true, None).on());
+        assert!(!r(true, true, false, None).on());
+        assert_eq!(r(true, true, true, Some(3)).synced(), Some(true));
+        assert_eq!(r(true, true, true, Some(9)).synced(), Some(false));
+        assert_eq!(r(true, true, true, Some(2)).synced(), None);
+        assert_eq!(r(true, true, true, Some(1)).synced(), None);
+        assert_eq!(Caps::parse("cloud,launchOptions"), Caps { cloud: true, launch_options: true, ..Caps::default() });
+        assert_eq!(Caps::parse("cloud"), Caps { cloud: true, ..Caps::default() });
+        assert!(Caps::parse("cloud,collections").collections && !Caps::parse("cloud").collections);
+        assert_eq!(Caps::parse(""), Caps::default());
+        assert_eq!(
+            Caps::parse("cloud,launchOptions,artwork,shortcutIcon"),
+            Caps { cloud: true, launch_options: true, artwork: true, shortcut_icon: true, collections: false, add_shortcut: false, shortcut_name: false }
+        );
+        assert!(Caps::parse("cloud,addShortcut").add_shortcut && !Caps::parse("cloud,shortcutIcon").add_shortcut);
+        // API 10: renaming, only for a plugin that says it can.
+        assert!(Caps::parse("cloud,shortcutName").shortcut_name);
+        assert!(!can(Caps::parse("cloud,addShortcut"), &Want::ShortcutName("Hades".into())));
+        assert!(can(Caps::parse("shortcutName"), &Want::ShortcutName("Hades".into())));
+        assert!(!can(
+            Caps::parse("cloud,shortcutIcon"),
+            &Want::AddShortcut { name: String::new(), exe: String::new(), start_dir: String::new(), launch_options: String::new() }
+        ));
+        // What an older version wrote down still reads.
+        let old: Caps = serde_json::from_str(r#"{"cloud":true,"launchOptions":false}"#).unwrap();
+        assert_eq!(old, Caps { cloud: true, ..Caps::default() });
+        // An older plugin never takes a request it doesn't know.
+        let old = Caps::parse("cloud,launchOptions");
+        let art = Want::Artwork { asset: 0, image: PathBuf::from("x.png") };
+        assert!(
+            can(old, &Want::Cloud(true)) && !can(old, &art) && !can(old, &Want::ClearArtwork { asset: 0 }) && !can(old, &Want::ShortcutIcon(String::new()))
+        );
+        let new = Caps::parse("artwork,shortcutIcon");
+        assert!(can(new, &art) && can(new, &Want::ShortcutIcon(String::new())) && !can(new, &Want::Read));
+        let q = |pairs: &'static [(&'static str, &'static str)]| move |n: &str| pairs.iter().find(|(k, _)| *k == n).map(|(_, v)| v.to_string());
+        let got =
+            AppReport::from_query(q(&[("available", "1"), ("accountEnabled", "1"), ("appEnabled", "0"), ("status", "3"), ("launchOptions", "-x")]), "abc")
+                .unwrap();
+        assert_eq!((got.on(), got.status, got.launch_options.as_deref(), got.session.as_str()), (false, Some(3), Some("-x"), "abc"));
+        assert!(AppReport::from_query(q(&[("available", "1")]), "abc").is_none());
+    }
+
+    #[test]
+    fn a_plugin_works_for_a_real_account() {
+        let steam = || Some("1436336854".to_string());
+        let nobody = || None;
+        // Its own word, when it is an account; Steam isn't asked then.
+        assert_eq!(known_account(Some("222"), || panic!("asked Steam")).as_deref(), Some("222"));
+        // Not one (0 as a plugin said while Steam's page wasn't ready, empty,
+        // missing): who Steam says is signed in, when it says.
+        for said in [Some("0"), Some(""), None] {
+            assert_eq!(known_account(said, steam).as_deref(), Some("1436336854"), "{said:?}");
+            assert_eq!(known_account(said, nobody), None, "{said:?}");
+        }
+    }
+
+    fn ask(account: &str, want: Want) -> Ask {
+        Ask { id: 1, account: account.into(), appid: 813230, want, queued: Instant::now() }
+    }
+
+    #[test]
+    fn requests_go_to_the_plugin_of_their_account() {
+        let art = Want::Artwork { asset: 0, image: PathBuf::from("x.png") };
+        assert!(takes_for(Some("1"), &ask("1", Want::Read)));
+        assert!(!takes_for(Some("0"), &ask("1", Want::Read)));
+        assert!(takes_for(Some("1"), &ask("1", art.clone())));
+        // Not knowing its account: everything but artwork.
+        assert!(takes_for(None, &ask("1", Want::Cloud(false))));
+        assert!(!takes_for(None, &ask("1", art)));
+        assert!(!takes_for(None, &ask("1", Want::ShortcutIcon(String::new()))));
+    }
+
+    #[test]
+    fn an_unanswered_request_says_why() {
+        let now = Instant::now();
+        let all = Caps::parse("cloud,launchOptions,artwork,shortcutIcon");
+        let live = |plugins: &[(Option<&str>, Caps, u64)]| -> HashMap<String, Live> {
+            plugins
+                .iter()
+                .enumerate()
+                .map(|(i, (account, caps, ago))| {
+                    (format!("s{i}"), Live { caps: *caps, account: account.map(str::to_string), last: now - Duration::from_secs(*ago), collections: None })
+                })
+                .collect()
+        };
+        let read = ask("1436336854", Want::Read);
+        let art = ask("1436336854", Want::ClearArtwork { asset: 0 });
+        // Nobody polls (or only long ago).
+        assert_eq!(unanswered(&live(&[]), now, &read, false), Unanswered::NoPlugin);
+        assert_eq!(unanswered(&live(&[(Some("1436336854"), all, 60)]), now, &read, false), Unanswered::NoPlugin);
+        // Signed in to another account.
+        assert_eq!(unanswered(&live(&[(Some("0"), all, 1)]), now, &read, false), Unanswered::OtherAccount);
+        // Not knowing its account: no artwork.
+        assert_eq!(unanswered(&live(&[(None, all, 1)]), now, &art, false), Unanswered::UnknownAccount);
+        // An older plugin of the account.
+        assert_eq!(unanswered(&live(&[(Some("1436336854"), Caps::parse("cloud,launchOptions"), 1)]), now, &art, false), Unanswered::CantDo);
+        // The right one polls and didn't take it; or took it and didn't answer.
+        assert_eq!(unanswered(&live(&[(Some("1436336854"), all, 1)]), now, &read, false), Unanswered::NotTaken);
+        assert_eq!(unanswered(&live(&[(Some("1436336854"), all, 1)]), now, &read, true), Unanswered::NoAnswer);
+        // Every reason has words.
+        for why in [Unanswered::NoPlugin, Unanswered::OtherAccount, Unanswered::UnknownAccount, Unanswered::CantDo, Unanswered::NotTaken, Unanswered::NoAnswer]
+        {
+            assert!(!why.message().is_empty());
+        }
+    }
+}

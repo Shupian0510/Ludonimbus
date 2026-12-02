@@ -6,18 +6,21 @@ Besides the saves, you can back up the game itself to your cloud. After deleting
 
 ## What's backed up
 
-Use the "Game files" card on the game's page. It backs up the game's folder **without saves, logs and caches** (saves sync separately).
+Use the "Game files" card on the game's page. Only **third-party games** are backed up: emulated games, recompiled games and games you added yourself. Games a store installed (Steam, Epic, GOG, the Xbox app, EA, Ubisoft) download from that store again and have no such card. Backups leave out **saves, logs and caches** (saves sync separately).
 
 Emulator and recompiled games are backed up in parts:
 
 | Part | Contents |
 |---|---|
-| Program | The emulator or the recompiled program |
 | Game files | Disc images, ROMs, game folders, updates, DLC |
 | Settings and mods | This game's settings, graphic packs, mods |
-| Keys and firmware | Only when "Also back up keys, firmware and BIOS" is ticked in the backup settings (Cemu, Ryujinx, Dolphin, shadPS4, RPCS3) |
+| Program (recompiled games only, off by default) | The recompiled program: RecompLauncher downloads it again; tick it in the backup settings if you want it |
 
-- When several games share an emulator, the emulator is uploaded once.
+- The emulator itself isn't backed up: download it from its makers again; a restore uses the emulator on that PC.
+- Switch games take their update and DLC along: the update Ryujinx uses (else the newest), and updates and DLC next to the base game whose file names carry its title ids.
+- Games you added by hand still back up their whole folder.
+- Keys, firmware, BIOS and a console's system storage (NAND and the like) are never backed up, not even next to a ROM.
+- Older versions with an emulator program or firmware in them still restore. The card says so once and can "Delete old versions…" to free the space (once a newer version is there).
 - What a recompiled game's launcher builds itself isn't backed up; the launcher builds it again after a restore. A few games (fefw recomp, for example) need you to run the launcher once after restoring to build it.
 - "Calculate size" lists each part's file count and size without uploading anything. The backup settings can leave a part out.
 
@@ -27,12 +30,29 @@ Emulator and recompiled games are backed up in parts:
 - Later, "Update backup" splits the game files into chunks by content and **uploads only what changed**; with no changes it tells you so.
 - Each backup is a version. The newest 2 are kept by default and older ones are deleted after a successful backup; change this in the backup settings. Content shared by versions is stored once.
 
+## Files not uploaded
+
+Game files are often in your cloud already (a folder you keep games in, say), so they needn't go up again. Backup settings → Files not uploaded → Settings… lists the files of 1 MB and more, and each can be:
+
+| Choice | Backing up | Restoring |
+|---|---|---|
+| Upload | uploaded as usual | downloaded from the backup |
+| In the cloud | only where it is in your cloud is kept | downloaded from there and checked |
+| Checksum only | only its checksum is kept | you choose the file on this PC; it's checked to be the same one, then copied into place |
+
+- "Find in the cloud…": choose the folder in your cloud that holds games, and Ludonimbus finds the matching files by name and size.
+- Clouds that work: local or synced folders (in the folder above it), WebDAV (Nutstore too; below the address you entered), S3 (the whole bucket), and Quark and Baidu Netdisk through OpenList (the whole drive). Google Drive lets Ludonimbus see only the files it created, and your own Baidu app can read and write only its own folder, so those two can't; the settings say so.
+- Every backup looks at the copy in the cloud again: if it changed or went away, the file is uploaded as usual.
+- A file kept by checksum can have a small attachment (4 MB at most), such as a note on how to get it again. Restoring can "Open attachment" with the system's program.
+- Files a restore needs from you are listed under "Files you provide" in its dialog; it starts once they're all chosen.
+
 ## Restore and install from the cloud
 
 - "Restore…" lists the parts in the version. For the program you can keep the emulator already on this PC or restore the backed-up one; pick where to install it and where to put the game files.
 - When the game files aren't on this PC, the card says "Not on this PC" and offers "Install from the cloud…".
 - With "Afterwards, point Ludonimbus and the Steam shortcut at the new place and pull the saves" ticked, the game's location and launch options are fixed for you and the saves are pulled.
 - A stopped restore can be picked up again with "Continue restoring" on the card. Files already on this PC with the same content aren't touched.
+- Big screen mode's game page has Game files too: "Back up game files", and "Restore game files" to where they were last time. When a restore needs a folder chosen or files provided, restore in desktop mode.
 
 ## In Steam
 

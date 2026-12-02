@@ -46,11 +46,12 @@ Saves are in a **Ludonimbus** folder that you can browse and download on the Dri
 
 ```text
 Ludonimbus/devices/<device>.json            one small file per PC
+Ludonimbus/presence/<device>.json           which games that PC has (no paths)
 Ludonimbus/games/<game>/game.json           game info
 Ludonimbus/games/<game>/snapshots/*.zip     one zip per version
 ```
 
-Each version is an ordinary zip, so you can get your saves back even without Ludonimbus. Old automatic versions are cleaned up; manual backups and locked versions are kept.
+Saves are stored in ordinary zips (for saves up to 16 MB, each one is a complete zip), so you can get them back even without Ludonimbus. Old automatic history is cleaned up; backups stay.
 
 ## Several PCs
 

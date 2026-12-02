@@ -1,22 +1,51 @@
 -- Ludonimbus Steam plugin backend.
 --
 -- Talks to the Ludonimbus desktop app (running in the tray) through its local
--- API. The app writes the port and a per-launch token to
--- %APPDATA%\Ludonimbus\agent.json; it is read again on every call, so a
--- restarted app is picked up without reloading Steam. The plugin holds no
--- cloud credentials and does no syncing itself.
+-- API. The app writes the port and a per-launch token to agent.json in its
+-- data folder (%APPDATA%\Ludonimbus on Windows, ~/.config/Ludonimbus on
+-- Linux); it is read again on every call, so a restarted app is picked up
+-- without reloading Steam. The plugin holds no cloud credentials and does no
+-- syncing itself.
 
 local http       = require("http")
 local json       = require("json")
 local logger     = require("logger")
 local millennium = require("millennium")
 
-local function agent_file()
+local function set(value)
+    return value ~= nil and value ~= ""
+end
+
+-- The same folder as `paths::data_dir()` in crates/core: LUDONIMBUS_HOME,
+-- else the system's config folder (dirs::config_dir) + "Ludonimbus".
+local function data_dir()
+    local home = os.getenv("LUDONIMBUS_HOME")
+    if set(home) and home:match("%S") then
+        return home
+    end
     local appdata = os.getenv("APPDATA")
-    if not appdata or appdata == "" then
+    if set(appdata) then
+        return appdata .. "\\Ludonimbus"
+    end
+    -- Linux: XDG_CONFIG_HOME when it is an absolute path, else ~/.config.
+    local xdg = os.getenv("XDG_CONFIG_HOME")
+    if set(xdg) and xdg:sub(1, 1) == "/" then
+        return xdg .. "/Ludonimbus"
+    end
+    local user = os.getenv("HOME")
+    if set(user) then
+        return user .. "/.config/Ludonimbus"
+    end
+    return nil
+end
+
+local function agent_file()
+    local dir = data_dir()
+    if not dir then
         return nil
     end
-    return appdata .. "\\Ludonimbus\\agent.json"
+    local sep = dir:find("\\", 1, true) and "\\" or "/"
+    return dir .. sep .. "agent.json"
 end
 
 local function read_agent()
@@ -50,7 +79,9 @@ local function request(method, path)
     local url = "http://127.0.0.1:" .. tostring(math.floor(info.port)) .. path
     local res, err = http.request(url, {
         method = method,
-        data = method == "POST" and "" or nil,
+        -- Not empty: Millennium sets no body for "", and curl then uploads
+        -- one in chunks read from Steam's stdin (older apps refused that).
+        data = method == "POST" and "{}" or nil,
         headers = { Authorization = "Bearer " .. info.token },
         timeout = 20,
         follow_redirects = false,
@@ -275,6 +306,99 @@ function ack_event(seq, shown, reason)
     end
     local how = shown == "steam" and "steam" or "failed"
     return request("POST", "/v1/achievements/events/" .. s .. "/ack?shown=" .. how .. "&reason=" .. urlencode(reason))
+end
+
+-- Steam's hands (API 5) ------------------------------------------------------
+-- The frontend reads and changes Steam's own settings of a game (Steam Cloud
+-- switch, launch options; artwork from API 7) when the app asks; these
+-- forward the asking and the answers. Queries come escaped from the
+-- frontend: only URL-safe characters get through.
+
+local function query_part(value)
+    local q = tostring(value or "")
+    if #q <= 6000 and q:match("^[%w%-_%.~%%=&]*$") then
+        return q
+    end
+    return nil
+end
+
+---@ffi
+--- Take what the app asks of Steam, and say what this plugin can do.
+---@param query string
+---@return string
+function plugin_poll(query)
+    local q = query_part(query)
+    if not q then
+        return failure("bad_request")
+    end
+    return request("GET", "/v1/steam/plugin/poll?" .. q)
+end
+
+---@ffi
+--- The image of an artwork request this plugin run took (API 7): { data, mime }.
+---@param id string
+---@param query string
+---@return string
+function plugin_art(id, query)
+    local i = digits(id)
+    local q = query_part(query)
+    if not i or not q then
+        return failure("bad_request")
+    end
+    return request("GET", "/v1/steam/plugin/art/" .. i .. "?" .. q)
+end
+
+---@ffi
+--- Answer a request, with what Steam says about the game now.
+---@param id string
+---@param query string
+---@return string
+function plugin_done(id, query)
+    local i = digits(id)
+    local q = query_part(query)
+    if not i or not q then
+        return failure("bad_request")
+    end
+    return request("POST", "/v1/steam/plugin/done/" .. i .. "?" .. q)
+end
+
+---@ffi
+--- Say what Steam says about a game (its Steam Cloud switch, launch options).
+---@param appid string
+---@param query string
+---@return string
+function plugin_report(appid, query)
+    local id = digits(appid)
+    local q = query_part(query)
+    if not id or not q then
+        return failure("bad_request")
+    end
+    return request("POST", "/v1/steam/apps/" .. id .. "/report?" .. q)
+end
+
+---@ffi
+--- The library's collections and Steam's (API 8): what changed in Steam goes
+--- to the app, the answer says how Steam should be.
+---@param query string
+---@return string
+function plugin_collections(query)
+    local q = query_part(query)
+    if not q then
+        return failure("bad_request")
+    end
+    return request("POST", "/v1/steam/plugin/collections?" .. q)
+end
+
+---@ffi
+--- Hand a backed-up Steam game to Ludonimbus: Steam Cloud off, Ludonimbus syncs it.
+---@param key string
+---@return string
+function take_over(key)
+    local k = key_part(key)
+    if not k then
+        return failure("bad_request")
+    end
+    return request("POST", "/v1/games/" .. k .. "/steam-cloud/take-over")
 end
 
 local function on_load()

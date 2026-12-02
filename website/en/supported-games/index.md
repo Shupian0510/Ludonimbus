@@ -24,7 +24,7 @@ Everything runs on **Windows 10 / 11 (64-bit)** with Steam installed.
 | Cemu | Wii U | Per game; reads the MLC folder you set in Cemu |
 | Azahar, Citra, Lime3DS | 3DS | Per game |
 | Ryujinx | Switch | Per game; finds the save of the current user profile on each PC |
-| Eden, Citron, Sudachi, Suyu, yuzu | Switch | Whole emulator (saves are tied to the local user profile) |
+| Eden, Citron, Sudachi, Suyu, yuzu | Switch | Per game; the same saves as Ryujinx, so one game carries on between them |
 | RPCS3 | PS3 | Per game |
 | shadPS4 | PS4 | Per game |
 | PPSSPP | PSP | Per game |
@@ -44,7 +44,7 @@ Popular projects include:
 - **Mario**: Ghostship, sm64ex, sm64coopdx, SpaghettiKart, Super Mario Bros. Remastered
 - **Others**: Starship (Star Fox 64), Perfect Dark, Unleashed Recompiled (Sonic Unleashed), OpenGOAL (Jak 1–3), Banjo: Recompiled, Donkey Kong 64: Recompiled, fefw recomp (Fire Emblem: Fortune's Weave), Lantern Engine (Bloodborne)
 
-The rest come from [RecompLauncher](https://recomplauncher.com/)'s catalog. Games installed with RecompLauncher are listed directly by "Scan this PC". More: [recompiled game saves](../recompiled-game-saves/index.md) · [save locations](../supported/recomps.md).
+The rest come from [RecompLauncher](https://recomplauncher.com/)'s catalog. Games installed with RecompLauncher are listed directly under "Add game → Scan folders". More: [recompiled game saves](../recompiled-game-saves/index.md) · [save locations](../supported/recomps.md).
 
 ## PC games {#pc-games}
 
@@ -52,7 +52,7 @@ Save locations for regular PC games come from [Ludusavi](https://github.com/mtke
 
 | Where the game comes from | What works |
 |---|---|
-| Epic, GOG | "Scan this PC" lists the games they installed |
+| Epic, GOG | "Add game → Game platforms" lists the games they installed |
 | Xbox app (PC Game Pass) | Can be added to Steam and started through `gamelaunchhelper.exe`; see [Add to Steam](../steam/add-to-steam.md#xbox) |
 | EA, Ubisoft and other stores | Found by their saves; Ludonimbus looks for the game program in the stores' install folders |
 | DRM-free and other games | Found by their saves, or searched by name in the Ludusavi database |
@@ -72,8 +72,8 @@ The [save finder](../games/save-finder.md) helps with any other game:
 ## Not supported yet
 
 - Games that keep their saves **in the Windows registry** (the scan lists them separately).
-- **macOS, Linux and the Steam Deck**: Ludonimbus is Windows-only for now.
-- Syncing the games themselves, screenshots or play time (play time sync is on the [roadmap](https://github.com/Shupian0510/Ludonimbus#roadmap)).
+- **macOS**: Ludonimbus runs on Windows, Linux (Steam Deck and DroidDeck included) and the Switch console; macOS isn't supported yet.
+- The game files of games installed by a store (download them from the store again); an emulator's keys, firmware and BIOS are never backed up, see [Game files backup](../features/game-backup.md).
 
 ## Add a game or emulator
 

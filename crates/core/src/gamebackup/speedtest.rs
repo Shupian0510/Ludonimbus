@@ -15,6 +15,7 @@ use serde::Serialize;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
+use ts_rs::TS;
 
 pub const PREFIX: &str = ".ludonimbus-speed-";
 const MIB: u64 = 1024 * 1024;
@@ -33,17 +34,13 @@ pub struct SpeedOptions {
 
 impl Default for SpeedOptions {
     fn default() -> Self {
-        SpeedOptions {
-            total_bytes: 200 * MIB,
-            object_bytes: 8 * MIB,
-            threads: 4,
-            max_secs: 90,
-        }
+        SpeedOptions { total_bytes: 200 * MIB, object_bytes: 8 * MIB, threads: 4, max_secs: 90 }
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(rename = "SpeedPhase")]
 pub struct PhaseResult {
     pub threads: usize,
     pub bytes: u64,
@@ -55,7 +52,7 @@ pub struct PhaseResult {
     pub error: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum Verdict {
     /// Fine for game backups (both directions at least 5 MB/s).
@@ -68,7 +65,7 @@ pub enum Verdict {
     Failed,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct SpeedReport {
     pub kind: String,
@@ -92,10 +89,11 @@ pub struct SpeedReport {
     pub notes: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct SpeedProgress {
     /// latency | uploadSerial | uploadParallel | downloadSerial | downloadParallel | cleanup
+    #[ts(type = r#""latency" | "uploadSerial" | "uploadParallel" | "downloadSerial" | "downloadParallel" | "cleanup""#)]
     pub phase: &'static str,
     pub done_bytes: u64,
     pub total_bytes: u64,
@@ -170,13 +168,7 @@ impl Run<'_> {
 
     /// Run `job(i)` for object `0..count` on `threads` workers until done,
     /// cancelled, failed or out of time. `job` returns the bytes it moved.
-    fn phase(
-        &self,
-        phase: &'static str,
-        threads: usize,
-        count: usize,
-        job: &(dyn Fn(usize) -> Result<u64> + Sync),
-    ) -> PhaseResult {
+    fn phase(&self, phase: &'static str, threads: usize, count: usize, job: &(dyn Fn(usize) -> Result<u64> + Sync)) -> PhaseResult {
         let total = count as u64 * self.opts.object_bytes;
         let next = AtomicUsize::new(0);
         let done = AtomicU64::new(0);
@@ -184,14 +176,8 @@ impl Run<'_> {
         let error: Mutex<Option<String>> = Mutex::new(None);
         let started = Instant::now();
         let deadline = started + Duration::from_secs(self.opts.max_secs.max(1));
-        let report = |bytes: u64| {
-            (self.progress)(&SpeedProgress {
-                phase,
-                done_bytes: bytes,
-                total_bytes: total,
-                elapsed_secs: started.elapsed().as_secs_f64(),
-            })
-        };
+        let report =
+            |bytes: u64| (self.progress)(&SpeedProgress { phase, done_bytes: bytes, total_bytes: total, elapsed_secs: started.elapsed().as_secs_f64() });
         report(0);
         let finished = Mutex::new(started);
         std::thread::scope(|s| {
@@ -297,12 +283,7 @@ impl Run<'_> {
                         failed.lock().unwrap().push(format!("{name}: {e:#}"));
                     }
                     let n = done.fetch_add(1, Ordering::SeqCst) + 1;
-                    (self.progress)(&SpeedProgress {
-                        phase: "cleanup",
-                        done_bytes: n,
-                        total_bytes: total,
-                        elapsed_secs: started.elapsed().as_secs_f64(),
-                    });
+                    (self.progress)(&SpeedProgress { phase: "cleanup", done_bytes: n, total_bytes: total, elapsed_secs: started.elapsed().as_secs_f64() });
                 });
             }
         });
@@ -322,17 +303,9 @@ pub fn run(store: &dyn Store, opts: &SpeedOptions, cancel: &AtomicBool, progress
         threads: opts.threads.clamp(1, 16),
         max_secs: opts.max_secs.max(1),
     };
-    let run = Run {
-        store,
-        id: ulid::Ulid::new().to_string().to_lowercase(),
-        opts: opts.clone(),
-        cancel,
-        progress,
-        written: Mutex::new(Vec::new()),
-    };
+    let run = Run { store, id: ulid::Ulid::new().to_string().to_lowercase(), opts: opts.clone(), cancel, progress, written: Mutex::new(Vec::new()) };
     if let Ok(old) = store.list("") {
-        let leftovers: Vec<String> =
-            old.into_iter().filter(|e| !e.is_dir && e.name.starts_with(PREFIX)).map(|e| e.name).collect();
+        let leftovers: Vec<String> = old.into_iter().filter(|e| !e.is_dir && e.name.starts_with(PREFIX)).map(|e| e.name).collect();
         let _ = run.cleanup(&leftovers);
     }
 
@@ -382,9 +355,7 @@ pub fn run(store: &dyn Store, opts: &SpeedOptions, cancel: &AtomicBool, progress
     })();
     let written = std::mem::take(&mut *run.written.lock().unwrap());
     report.cleanup_error = run.cleanup(&written);
-    let best = |a: &Option<PhaseResult>, b: &Option<PhaseResult>| {
-        a.iter().chain(b.iter()).map(|p| p.bytes_per_sec).fold(0.0, f64::max)
-    };
+    let best = |a: &Option<PhaseResult>, b: &Option<PhaseResult>| a.iter().chain(b.iter()).map(|p| p.bytes_per_sec).fold(0.0, f64::max);
     report.upload_bps = best(&report.upload_serial, &report.upload_parallel);
     report.download_bps = best(&report.download_serial, &report.download_parallel);
     report.verdict = verdict(report.upload_bps, report.download_bps, result.is_err());
