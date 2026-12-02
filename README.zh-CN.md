@@ -23,6 +23,8 @@
   <a href="README.md">English</a>
   &nbsp;·&nbsp;
   <a href="https://github.com/Shupian0510/Ludonimbus/issues">反馈问题</a>
+  &nbsp;·&nbsp;
+  <a href="https://discord.gg/Y6vJfBtfeF">Discord</a>
 </p>
 
 ---
@@ -233,7 +235,7 @@ ludonimbus-run：从你的云盘拉取较新的存档
 
 ## 参与开发
 
-欢迎提交 [Issue](https://github.com/Shupian0510/Ludonimbus/issues) 和 Pull Request，尤其是新的模拟器 / 游戏存档规则。从源码构建和开发说明见 [`docs/development.md`](docs/development.md)。
+欢迎提交 [Issue](https://github.com/Shupian0510/Ludonimbus/issues) 和 Pull Request，尤其是新的模拟器 / 游戏存档规则。提问、建议和预览版测试可以来 [Discord](https://discord.gg/Y6vJfBtfeF)（有中文频道）。从源码构建和开发说明见 [`docs/development.md`](docs/development.md)。
 
 ## 致谢
 
