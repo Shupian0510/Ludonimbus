@@ -494,7 +494,7 @@
 
 1. Ryujinx 和 Eden 的同一个游戏：同一张卡、各自一条线。在 Ryujinx 里玩完，Eden 版的游戏页有「Ryujinx 有更新的进度」，「取回」以后接得上；版本条菜单里有「和 Ryujinx 共用进度」，打开以后自动接上。
 1b. 在 Eden 的设置里把存档数据目录（或 NAND 目录）改到另一个文件夹，让 Eden 把存档搬过去：Eden 版的游戏照常同步，「存档」页签的存档位置是新文件夹，「取回」写到新文件夹。改回默认后也照常。（自动测试：`switch` 的 `yuzu_family_moved_folders`）
-2. **Switch 主机**（要 Switch 客户端 0.3.0：Ludonimbus-NX 的 `dev` 分支，CI 产物 `ludonimbus-nro`；0.2.0 没有直连云盘，0.1.0 配不上对）。在 emuMMC 上做，先用 JKSV 备份。只有一台 Switch 时，「第二台 Switch」用同名的第二个用户，或者另一个 emuMMC。
+2. **Switch 主机**（要 Switch 客户端 0.3.0：[Ludonimbus-NX v0.3.0](https://github.com/Shupian0510/Ludonimbus-NX/releases/tag/v0.3.0) 的 `ludonimbus.nro`；0.2.0 没有直连云盘，0.1.0 配不上对）。在 emuMMC 上做，先用 JKSV 备份。只有一台 Switch 时，「第二台 Switch」用同名的第二个用户，或者另一个 emuMMC。
    - 界面和 Switch 自己的菜单一样：左边每个同步的使用者一个页签，然后是「设置」「关于」；主机语言是简体中文时界面是中文。Y 全部备份，X 刷新，A 打开游戏，+ 退出，在左边栏按 B 会问要不要退出。游戏有图标和名字。
    - 配对：列表里选电脑（或「输入电脑的地址…」），核对 16 位证书指纹后点「一致」，用数字键盘输入配对码。在电脑的「设置 → Switch」里改名，Switch 上 X 刷新后「设置」里是新名字。
    - 游戏页「备份」：「已备份」→「正在上传…」→「已备份」。再点是「已经备份过了」。

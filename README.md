@@ -77,7 +77,7 @@ From [Releases](https://github.com/Shupian0510/Ludonimbus/releases/latest):
 | Linux (x86-64) | `Ludonimbus-x.y.z-x86_64.AppImage` | Preview; a Flatpak too |
 | Linux (ARM64), DroidDeck | `Ludonimbus-x.y.z-aarch64.AppImage` | Preview; DroidDeck's "Import from GitHub" picks it |
 | Steam Deck | the x86-64 AppImage | Preview; install the Decky plugin under Settings → Big screen & Switch |
-| Switch (Atmosphère) | `ludonimbus.nro` from [Ludonimbus-NX](https://github.com/Shupian0510/Ludonimbus-NX) | Copy to `sdmc:/switch/`, pair under Settings → Switch on the PC |
+| Switch (Atmosphère) | `ludonimbus.nro` from [Ludonimbus-NX](https://github.com/Shupian0510/Ludonimbus-NX/releases/latest) | Copy to `sdmc:/switch/`, pair under Settings → Big screen & Switch on the PC |
 
 Ludonimbus offers one-click updates when a new version is out (Windows and AppImage). Step-by-step instructions for each platform: [installation](https://shupian0510.github.io/Ludonimbus/en/guide/install.html).
 

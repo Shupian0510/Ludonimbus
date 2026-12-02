@@ -7,7 +7,7 @@ Ludonimbus is downloaded from [GitHub Releases](https://github.com/Shupian0510/L
 | Windows 10 / 11 (64-bit) | `Ludonimbus_x.y.z_x64-setup.exe` |
 | Linux (x86-64), Steam Deck | `Ludonimbus-x.y.z-x86_64.AppImage` (a Flatpak too, preview) |
 | Linux (ARM64), DroidDeck | `Ludonimbus-x.y.z-aarch64.AppImage` |
-| Switch (Atmosphère) | `ludonimbus.nro` from [Ludonimbus-NX](https://github.com/Shupian0510/Ludonimbus-NX) |
+| Switch (Atmosphère) | `ludonimbus.nro` from [Ludonimbus-NX](https://github.com/Shupian0510/Ludonimbus-NX/releases/latest) |
 
 ## Windows
 
