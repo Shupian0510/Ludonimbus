@@ -255,6 +255,7 @@ mod tests {
             source: None,
             ids: Vec::new(),
             game: None,
+            playtime_fix: Default::default(),
         }
     }
 

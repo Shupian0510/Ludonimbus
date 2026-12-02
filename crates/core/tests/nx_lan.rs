@@ -567,6 +567,7 @@ fn a_switch_takes_another_platforms_save_through_the_rule() {
         source: None,
         ids: vec![],
         game: None,
+        playtime_fix: Default::default(),
     };
     cloud.put_game(&pc).unwrap();
     let steam = sync::queue_files(

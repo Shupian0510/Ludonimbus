@@ -1,4 +1,5 @@
 // Generated from the Rust types by ts-rs. Don't edit: change the Rust type, then run `cargo test -p ludonimbus-app export_bindings` (docs/development.md).
+import type { PlaytimeFix } from "./PlaytimeFix";
 
 /**
  * Game definition stored in the cloud so other devices can recognise it.
@@ -23,4 +24,8 @@ ids?: Array<string>,
 /**
  * The user's "same game as" link ([`GameEntry::game`]).
  */
-game?: string | null, };
+game?: string | null, 
+/**
+ * The user's corrections to its playtime ([`GameEntry::playtime_fix`]).
+ */
+playtimeFix?: PlaytimeFix, };

@@ -387,6 +387,14 @@ export const api = {
     invoke<void>("steam_set_enabled", { key, enabled, closeSteam }),
   /** Give the game's Steam shortcut the name it should have now (after a rename): live through the Steam plugin when it can, else with Steam closed (`STEAM_RUNNING` unless `closeSteam`). */
   steamRename: (key: string, closeSteam: boolean) => invoke<boolean>("steam_rename", { key, closeSteam }),
+  /** The playtime panel (core playfix.rs): where the game's time comes from, and the corrections. */
+  playtimeDetail: (key: string) => invoke<import("./bindings").PlaytimeBreakdown>("playtime_detail", { key }),
+  playtimeSources: (key: string) => invoke<import("./bindings").PlaytimeLinkSource[]>("playtime_sources", { key }),
+  playtimeCandidates: (key: string, source: string) => invoke<import("./bindings").PlaytimeCandidate[]>("playtime_candidates", { key, source }),
+  /** Leave a clock out of the game's time (`on`), or count it again. */
+  playtimeExclude: (key: string, id: string, on: boolean) => invoke<import("./bindings").PlaytimeBreakdown>("playtime_exclude", { key, id, on }),
+  /** Count a title of a platform for the game (`on`), or stop. */
+  playtimeLink: (key: string, source: string, title: string, on: boolean) => invoke<import("./bindings").PlaytimeBreakdown>("playtime_link", { key, source, title, on }),
   steamRepair: (key: string, closeSteam: boolean) => invoke<void>("steam_repair", { key, closeSteam }),
   /** Steam shows clearly less time for the game's shortcut than it had counted (it zeroed the count); null: it doesn't. */
   steamPlaytimeGap: (key: string) => invoke<SteamPlaytimeGap | null>("steam_playtime_gap", { key }),

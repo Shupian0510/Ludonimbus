@@ -1585,6 +1585,40 @@ const mockNx = {
   cloudKind: "googleDrive",
 };
 
+
+// The playtime panel's sample data: one game's clocks, what the user left out and added.
+const mockPlaytimeState = new Map<string, { out: Set<string>; links: Array<{ source: string; title: string }> }>();
+function mockPlaytimeEntry(key: string) {
+  let e = mockPlaytimeState.get(key);
+  if (!e) mockPlaytimeState.set(key, (e = { out: new Set(), links: [] }));
+  return e;
+}
+const mockPlaytimeOut = (key: string) => mockPlaytimeEntry(key).out;
+const mockPlaytimeLinks = (key: string) => mockPlaytimeEntry(key).links;
+function mockPlaytimeDetail(key: string) {
+  const g = overview.games.find((x) => x.key === key);
+  const total = g?.playtime.totalSecs || 36000;
+  const out = mockPlaytimeOut(key);
+  const linkSecs: Record<string, number> = { "1145360": 61200, "3000000001": 5400, "413150": 900, "1717113201": 7200 };
+  const clocks = [
+    { id: "steam|12345678|504230", source: "steam", name: "Steam", title: "504230", titleName: g?.name ?? "Celeste", device: null, secs: Math.round(total * 0.6), excluded: false, linked: false },
+    { id: "steam|12345678|999999", source: "steam", name: "Steam", title: "999999", titleName: "Celeste Demo", device: null, secs: 1800, excluded: false, linked: false },
+    { id: "ryujinx|@d1|0100abcd00001000", source: "ryujinx", name: "Ryujinx", title: "0100abcd00001000", titleName: null, device: "LAPTOP", secs: Math.round(total * 0.3), excluded: false, linked: false },
+    ...mockPlaytimeLinks(key).map((l) => ({ id: `${l.source}|12345678|${l.title}`, source: l.source, name: l.source === "steam" ? "Steam" : "Xbox", title: l.title, titleName: null, device: null, secs: linkSecs[l.title] ?? 600, excluded: false, linked: true })),
+  ].map((c) => ({ ...c, excluded: out.has(c.id) }));
+  const tracked = Math.round(total * 0.1);
+  const counted = clocks.filter((c) => !c.excluded).reduce((n, c) => n + c.secs, 0);
+  return {
+    totalSecs: counted + tracked,
+    clocks: clocks.sort((a, b) => Number(a.excluded) - Number(b.excluded) || b.secs - a.secs),
+    trackedSecs: tracked,
+    devices: [
+      { device: "d0", deviceName: "DESKTOP-MAIN", secs: tracked, lastPlayed: null, thisDevice: true },
+      { device: "d1", deviceName: "LAPTOP", secs: Math.round(total * 0.3), lastPlayed: null, thisDevice: false },
+    ],
+  };
+}
+
 export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}): Promise<unknown> {
   const key = args.key as string;
   switch (cmd) {
@@ -2182,6 +2216,37 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       return delay(false);
     case "steam_rename":
       return delay(true);
+    case "playtime_detail":
+    case "playtime_exclude":
+    case "playtime_link": {
+      if (cmd === "playtime_exclude") {
+        const out = mockPlaytimeOut(key);
+        if (args.on) out.add(args.id as string);
+        else out.delete(args.id as string);
+      }
+      if (cmd === "playtime_link") {
+        const links = mockPlaytimeLinks(key);
+        const at = links.findIndex((l) => l.source === args.source && l.title === args.title);
+        if (at >= 0) links.splice(at, 1);
+        if (args.on) links.push({ source: args.source as string, title: args.title as string });
+      }
+      return delay(mockPlaytimeDetail(key), cmd === "playtime_detail" ? 250 : 400);
+    }
+    case "playtime_sources":
+      return delay([
+        { source: "steam", name: "Steam" },
+        { source: "xbox", name: "Xbox" },
+      ]);
+    case "playtime_candidates":
+      return delay(
+        args.source === "steam"
+          ? [
+              { source: "steam", title: "1145360", name: "Hades", secs: 61200 },
+              { source: "steam", title: "3000000001", name: "Celeste (Mods)", secs: 5400 },
+              { source: "steam", title: "413150", name: null, secs: 900 },
+            ].filter((c) => !mockPlaytimeLinks(key).some((l) => l.title === c.title))
+          : [{ source: "xbox", title: "1717113201", name: "Celeste", secs: 7200 }].filter((c) => !mockPlaytimeLinks(key).some((l) => l.title === c.title)),
+      );
     case "dismiss_newer":
       newerDismissed.add(String(args.id));
       return delay(undefined);

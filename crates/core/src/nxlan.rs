@@ -1500,6 +1500,7 @@ fn switch_def(title: u64, name: String) -> CloudGame {
         source: None,
         ids: vec![format!("nx:{title:016X}")],
         game: None,
+        playtime_fix: Default::default(),
     }
 }
 

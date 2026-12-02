@@ -106,6 +106,7 @@ fn stardew_valley_between_switch_and_pc() {
         source: None,
         ids: vec![format!("nx:{}", TITLE.to_uppercase())],
         game: None,
+        playtime_fix: Default::default(),
     })
     .unwrap();
     let meta = sync::queue_files(
@@ -268,6 +269,7 @@ fn stardew_valley_between_switch_and_pc() {
             source: None,
             ids: vec!["nx:0100770008DD8000".into()],
             game: None,
+            playtime_fix: Default::default(),
         })
         .unwrap();
     assert!(transfer::plan_version(&ctx, "stardew", &from_pc, "nx-0100770008dd8000", None).is_err());
