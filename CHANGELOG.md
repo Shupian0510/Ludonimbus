@@ -18,6 +18,7 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 - 在 Linux 上，Windows 游戏的存档到 Steam 给它建的 Proton 文件夹里找，写法和 Windows 上一样，两边可以用同一份云存档。
 - 扫描文件夹能认出更多游戏，电脑上也一样：程序放在 bind 这类子文件夹里的、多套了一两层文件夹的、文件夹名带版本号或者是中文的。
 - 存档放在「保存的游戏」这类文件夹、文件夹名字又和游戏对不上的 Steam 游戏（比如《闪之轨迹 III》）现在也能备份了。以前加进来却一直找不到存档的，在游戏页的「设置」里点「不再管理」，再从 Steam 游戏里重新备份。
+- 游戏库：检查完存档、「所有存档安全」出现时，上面的按钮不会再被挤到下一行；窗口最大化或全屏时，游戏和游戏页的内容铺满整个宽度，右边不再空一块。
 
 ### English
 
@@ -31,6 +32,7 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 - On Linux, a Windows game's saves are looked for in the Proton folder Steam makes for it and kept the same way as on Windows, so both can use the same cloud saves.
 - Scanning a folder recognizes more games, on PC too: ones whose program is in a subfolder like bind, a folder or two further down, or in a folder named with a version or in another language.
 - Steam games that keep their saves in Saved Games or a similar folder whose name doesn't match the game (such as Trails of Cold Steel III) can now be backed up. For a game added earlier whose saves were never found, choose "Stop managing" on its Settings tab, then back it up again from the Steam games.
+- Library: the buttons at the top no longer move to a second line when "All saves safe" appears after the saves are checked, and in a maximized or full-screen window the games and a game's page fill the whole width instead of leaving the right side empty.
 
 ## 1.0.1
 

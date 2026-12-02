@@ -368,7 +368,6 @@ p {
 }
 .page {
   padding: 26px 32px 48px;
-  max-width: 1500px;
 }
 .page-head {
   display: flex;
@@ -1533,7 +1532,6 @@ textarea.input.report-body {
 }
 .detail-body {
   padding: 20px 32px 48px;
-  max-width: 1300px;
 }
 .cards2 {
   display: grid;

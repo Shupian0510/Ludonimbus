@@ -30,6 +30,7 @@
 3. 向 `dev` 提 PR。标题用一句英文说清做了什么（合并后它就是 `dev` 上的提交信息）。
 4. CI 的 `ok` 通过后，用 **Squash and merge** 合并，删掉分支。
 5. 合并后 CI 会用 `dev` 打一个开发版安装包（Actions 的构建产物，不是正式发布），要试的人从那里下载。
+6. 清理本机：`./scripts/clean-workspace.ps1` 看会删什么，`-Apply` 删掉合并完的 worktree 和过大、闲置的编译输出（见 [docs/development.md](docs/development.md) 的「磁盘空间」）。
 
 ## 对 PR 的要求
 
@@ -80,6 +81,7 @@ Neither long-lived branch takes direct or forced pushes.
 3. Open a pull request into `dev`. The title says in one sentence what it does; it becomes the commit message on `dev`.
 4. When the `ok` check passes, merge with **Squash and merge** and delete the branch.
 5. CI then builds a development installer from `dev` (a workflow artifact, not a release).
+6. Clean up your PC: `./scripts/clean-workspace.ps1` shows what it would remove, `-Apply` removes merged worktrees and oversized or idle build output (see 磁盘空间 in [docs/development.md](docs/development.md)).
 
 **What a pull request needs**
 

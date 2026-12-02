@@ -1806,15 +1806,18 @@ export function Library({
 
   return (
     <div className="page">
-      <header className="page-head">
-        <div>
+      <header className="page-head lib-head">
+        <div className="head-title">
           <h1>{t.library.title}</h1>
           <div className="page-sub-row">
             <span className="muted">{t.library.subtitle(allCards.length)}</span>
             {statusesReady && overview.cloud.kind !== "none" && !overview.paused && !overview.cloud.error && allCards.length > 0 && waiting.size === 0 && differing.length === 0 && (
-              <span className="vault-safe">
+              <span className="vault-safe" title={`${t.library.allSafe} · ${t.library.allSafeReady}`}>
                 <Icon name="shield" size={13} />
-                {t.library.allSafe}
+                <span className="vault-safe-text">
+                  {t.library.allSafe}
+                  <span className="vault-safe-more"> · {t.library.allSafeReady}</span>
+                </span>
               </span>
             )}
           </div>

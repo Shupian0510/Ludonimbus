@@ -45,7 +45,15 @@
 6. Stop session：〔核实〕 DroidDeck 能正常结束会话，没有卡住。
 7. 再导入一个别的版本、删掉旧的：从 Steam **应该**还能打开 Ludonimbus。
 
-## T4：从 Steam 下载的游戏、从 Decky 加入
+## T4：游戏库的页头和全屏宽度
+
+已在浏览器预览里量过：980–2194 宽、中文和英文，「所有存档安全」出现前后按钮的位置不变。
+
+1. 默认大小的窗口打开 Ludonimbus，看着它检查完：「所有存档安全」出现时，右边的搜索和按钮**应该**一动不动，不换行。
+2. 最大化：封面**应该**一直铺到右边，`添加游戏` 和最右一列对齐。列表视图也一样。打开一个游戏：各页签的内容**应该**和操作栏右边的状态对齐。
+3. 缩到最小的窗口：按钮**应该**仍在标题右边一行，胶囊只剩盾牌，悬停显示全文。
+
+## T5：从 Steam 下载的游戏、从 Decky 加入
 
 自动测试：`local_api.rs` 的 `endpoints`（加入 Steam 装的游戏和快捷方式、认不出存档、Steam 的工具和商店客户端不能加）、`steam_shortcuts.rs`（哪些是工具、同一个游戏在两个库里）、`stores/droiddeck.rs`、`paths.rs` 的 `drives_of_linux_and_steamos`、`headless.rs` 的 `follows_games_played_without_the_wrapper`。DroidDeck 的路径按它的源码和 2026-12-02 的会话日志核对：Steam 在 `/root/.local/share/Steam`（当时一个库、35 个应用），另加的库在 `/mnt/droiddeck-lib/<编号>`，存储卡 `/mnt/droiddeck-sd`，商店的游戏在 `/root/Games/Stores` 和 `/mnt/droiddeck-stores`，x86-64 的 Steam 在 `/root/.droiddeck-x64`。
 
