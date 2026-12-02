@@ -23,7 +23,7 @@ use ludonimbus_core::playtime::{self, Via};
 use ludonimbus_core::snapshot::Trigger;
 use ludonimbus_core::steamcloud::{self, Polled};
 use ludonimbus_core::sync::{self, Ctx, Outcome, Resolution};
-use ludonimbus_core::{config, logger, paths, process, spec, steam};
+use ludonimbus_core::{config, logger, paths, played, spec, steam};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -48,10 +48,10 @@ pub fn runner_active(key: &str) -> bool {
 }
 
 /// Whether the game is being played: through the launch wrapper, or started
-/// any other way (directly, by an emulator, by the Xbox app), by the
-/// process names core goes by ([`watch_names`]).
+/// any other way (directly, by an emulator, by the Xbox app, by Steam), as
+/// core sees it ([`played::Playing`]).
 pub fn game_running(g: &config::GameEntry) -> bool {
-    runner_active(&g.key) || process::is_running(&watch_names(g))
+    played::now(g)
 }
 
 fn record_playtime(cfg: &config::AppConfig, g: &config::GameEntry, start: DateTime<Utc>, via: Via) {
@@ -85,14 +85,14 @@ pub fn sync_screenshots(app: &AppHandle, only: Option<String>) -> Result<ludonim
         Ok(None) => return Ok(total),
         Err(e) => return Err(format!("{e:#}")),
     };
-    let procs = process::process_names();
+    let playing = played::Playing::look();
     let log = |m: String| logger::log("screenshots", m);
     let mut last_error = None;
     for g in cfg.games.iter().filter(|g| g.steam.is_some()) {
         if only.as_deref().is_some_and(|k| k != g.key) {
             continue;
         }
-        if runner_active(&g.key) || watch_names(g).iter().any(|n| procs.contains(n)) {
+        if playing.of(g) {
             continue;
         }
         match ludonimbus_core::screenshots::sync(cloud.files(), &cfg, g, &log) {
@@ -126,11 +126,6 @@ fn sync_screenshots_later(app: &AppHandle, key: &str) {
         std::thread::sleep(Duration::from_secs(15));
         let _ = sync_screenshots(&app, Some(key));
     });
-}
-
-/// Process names that mean "this game is running" (as core has them).
-pub fn watch_names(g: &config::GameEntry) -> Vec<String> {
-    catchup::watch_names(g)
 }
 
 fn vdf_stamp(cfg: &config::AppConfig) -> Option<SystemTime> {
@@ -209,7 +204,7 @@ impl Backlog {
     }
 
     /// Called every tick of the watcher.
-    fn tick(&mut self, app: &AppHandle, cfg: &config::AppConfig, procs: &[String]) {
+    fn tick(&mut self, app: &AppHandle, cfg: &config::AppConfig, playing: &played::Playing) {
         if self.running.load(Ordering::SeqCst) {
             return;
         }
@@ -230,7 +225,7 @@ impl Backlog {
         }
         // Not while it is played or synced: the wrapper's own syncs come first.
         let free = |key: &str| {
-            let up = cfg.game(key).is_some_and(|g| watch_names(g).iter().any(|n| procs.contains(n)));
+            let up = cfg.game(key).is_some_and(|g| playing.without_wrapper(g));
             !runner_active(key) && !up && !crate::busy::is_busy(key) && !sync::sync_running(key)
         };
         let owed: Vec<String> = sync::owed_keys().into_iter().filter(|k| free(k)).collect();
@@ -358,7 +353,7 @@ impl Unwrapped {
     }
 
     /// Called every tick of the watcher.
-    fn tick(&mut self, app: &AppHandle, cfg: &config::AppConfig, procs: &[String]) {
+    fn tick(&mut self, app: &AppHandle, cfg: &config::AppConfig, playing: &played::Playing) {
         if self.running.load(Ordering::SeqCst) {
             return;
         }
@@ -374,10 +369,7 @@ impl Unwrapped {
             .games
             .iter()
             .filter(|g| g.auto_sync && g.store.as_ref().is_some_and(|s| s.mode == config::StoreMode::Managed && !s.wrapper))
-            .filter(|g| {
-                let up = watch_names(g).iter().any(|n| procs.contains(n));
-                !runner_active(&g.key) && !up && !crate::busy::is_busy(&g.key) && !sync::sync_running(&g.key)
-            })
+            .filter(|g| !playing.of(g) && !crate::busy::is_busy(&g.key) && !sync::sync_running(&g.key))
             .cloned()
             .collect();
         if games.is_empty() {
@@ -473,10 +465,10 @@ impl AutoPull {
     }
 
     /// Called every tick of the watcher.
-    fn tick(&mut self, app: &AppHandle, cfg: &config::AppConfig, procs: &[String]) {
+    fn tick(&mut self, app: &AppHandle, cfg: &config::AppConfig, playing: &played::Playing) {
         let now = Instant::now();
         for g in &cfg.games {
-            if runner_active(&g.key) || watch_names(g).iter().any(|n| procs.contains(n)) {
+            if playing.of(g) {
                 self.up_at.insert(g.key.clone(), now);
             }
         }
@@ -635,14 +627,14 @@ pub fn spawn(app: AppHandle) {
             std::thread::sleep(Duration::from_secs(3));
             tick += 1;
             let Ok(cfg) = config::load() else { continue };
-            let procs = process::process_names();
+            let playing = played::Playing::look();
             let mut changed = false;
 
             for g in &cfg.games {
                 let runner = catchup::wrapper(&g.key);
-                let game_up = watch_names(g).iter().any(|n| procs.contains(n));
+                let game_up = playing.without_wrapper(g);
                 let eff = spec::effective(g);
-                let game_proc_up = eff.wait_for.iter().any(|n| procs.contains(&n.to_lowercase()));
+                let game_proc_up = eff.wait_for.iter().any(|n| playing.runs(n));
                 let game_proc_ended = if game_proc_up {
                     game_procs.insert(g.key.clone());
                     false
@@ -706,9 +698,9 @@ pub fn spawn(app: AppHandle) {
                 }
             }
 
-            backlog.tick(&app, &cfg, &procs);
-            unwrapped.tick(&app, &cfg, &procs);
-            auto_pull.tick(&app, &cfg, &procs);
+            backlog.tick(&app, &cfg, &playing);
+            unwrapped.tick(&app, &cfg, &playing);
+            auto_pull.tick(&app, &cfg, &playing);
 
             if tick.is_multiple_of(5) {
                 let stamp = vdf_stamp(&cfg);

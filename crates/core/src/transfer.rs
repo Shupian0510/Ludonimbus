@@ -463,6 +463,10 @@ pub trait Probe {
     fn wrapper(&self, key: &str) -> bool;
     /// Whether this app is syncing the game `key` now.
     fn busy(&self, key: &str) -> bool;
+    /// Whether Steam says it runs the game.
+    fn steam(&self, _g: &GameEntry) -> bool {
+        false
+    }
 }
 
 /// This PC as it is (without this app's syncs, which only the app knows).
@@ -477,6 +481,9 @@ impl Probe for System {
     }
     fn busy(&self, _key: &str) -> bool {
         false
+    }
+    fn steam(&self, g: &GameEntry) -> bool {
+        crate::localapi::plugin::Running::load().says(g) == Some(true)
     }
 }
 
@@ -509,6 +516,9 @@ fn running_as(g: &GameEntry, probe: &dyn Probe, running: &[String]) -> Option<St
     let exe = g.exe.as_deref().and_then(|e| e.file_name()).map(|n| n.to_string_lossy().into_owned());
     if let Some(name) = catchup::watch_names(g).into_iter().find(|n| running.contains(n)) {
         return Some(exe.filter(|e| e.eq_ignore_ascii_case(&name)).unwrap_or(name));
+    }
+    if probe.steam(g) {
+        return Some(exe.unwrap_or_else(|| "Steam".to_string()));
     }
     probe.wrapper(&g.key).then(|| exe.unwrap_or_else(|| crate::tr!("启动器", "the launcher")))
 }

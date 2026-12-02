@@ -55,7 +55,7 @@ ludonimbus-agent ┘   （没有窗口的后台服务：Steam Deck 游戏模式�
 | GET | `/v1/games/{key}/newer` | （API 3）同一个游戏的另一个版本（例如 Steam 版和重编译版）在云端有更新的存档时返回 `{ key, name, label, snapshot }`，否则 `null` |
 | POST | `/v1/games/{key}/newer/{id}/apply` | （API 3）在后台把这份存档应用到这个游戏，立即返回 `{ started: true }`；`{id}` 不是 `newer` 给的那份时 404，游戏运行中或正在同步时 409 |
 | POST | `/v1/games/{key}/newer/{id}/dismiss` | （API 3）这份不再提示 |
-| GET | `/v1/steam/plugin/poll?session=&kind=&version=&caps=&account=&cs=` | （API 5）插件每 2 秒问一次：报上自己能做什么（`caps`：`cloud`、`launchOptions`，API 7 起还有 `artwork`、`shortcutIcon`，API 8 起还有 `collections`，API 9 起还有 `addShortcut`，API 10 起还有 `shortcutName`），取走等着它的请求。`cs`（API 8）是它同步收藏夹走到哪了（`noapi`、`nobackend`、`wait`、`more`、`ok`、`err:<原因>`），变了就写进 `steamplugin.log`。返回 `{ requests: [{ id, appid, account, kind: "read" \| "cloud" \| "launchOptions" \| "artwork" \| "clearArtwork" \| "shortcutIcon" \| "shortcutName" \| "addShortcut", on?, value?, asset?, path?, name?, exe?, startDir?, launchOptions? }], watch: [appid…], resend, apiVersion }`。见下面「经插件改 Steam 的设置」和「Steam 里的封面」 |
+| GET | `/v1/steam/plugin/poll?session=&kind=&version=&caps=&account=&cs=&run=` | （API 5）插件每 2 秒问一次：报上自己能做什么（`caps`：`cloud`、`launchOptions`，API 7 起还有 `artwork`、`shortcutIcon`，API 8 起还有 `collections`，API 9 起还有 `addShortcut`，API 10 起还有 `shortcutName`），取走等着它的请求。`cs`（API 8）是它同步收藏夹走到哪了（`noapi`、`nobackend`、`wait`、`more`、`ok`、`err:<原因>`），变了就写进 `steamplugin.log`。`run`（API 12，只有 Decky 插件带）是 Steam 正在运行的游戏的 appid，逗号隔开，没有在运行的就是空的，读不到时不带，见下面「Steam 正在运行什么」。返回 `{ requests: [{ id, appid, account, kind: "read" \| "cloud" \| "launchOptions" \| "artwork" \| "clearArtwork" \| "shortcutIcon" \| "shortcutName" \| "addShortcut", on?, value?, asset?, path?, name?, exe?, startDir?, launchOptions? }], watch: [appid…], resend, apiVersion }`。见下面「经插件改 Steam 的设置」和「Steam 里的封面」 |
 | GET | `/v1/steam/plugin/art/{id}?session=` | （API 7）插件取走的 `artwork` 请求的图片 `{ data, mime }`（base64；`image/png`、`image/jpeg`、`image/webp`）。只给取走它、还没回答的那次插件运行（`session`），否则 404；最大 6 MiB |
 | POST | `/v1/steam/plugin/done/{id}?session=&ok=1\|0&error=&<报告>` | （API 5）插件做完一个请求，带上 Steam 现在的设置（封面的请求不带） |
 | POST | `/v1/steam/apps/{appid}/report?session=&account=&<报告>` | （API 5）插件主动报告 `watch` 里的游戏在 Steam 里的设置（变了才报） |
@@ -104,13 +104,21 @@ ludonimbus-agent ┘   （没有窗口的后台服务：Steam Deck 游戏模式�
   "backlog": null,                 // API 4：玩完后还没传完的：{ state: "uploading" | "waiting", versions, bytes }
   "paused": false,                 // API 6：这台设备暂停了同步
   "appid": 3000000001,             // API 6：这台设备启动它用的 Steam app id（快捷方式的，或 Steam 装的游戏的）
-  "apiVersion": 11
+  "apiVersion": 12
 }
 ```
 
 `apiVersion` 从 0.6 起是 2，0.7 是 3，1.0 是 8（4–7 是 1.0 的测试版）。`status` 多了 `savesMissing`（API 6）：这台设备同步过这个游戏的存档，现在一个文件都找不到了（删了，或者存档所在的 SD 卡没插）。不会把空的存档当成最新版本上传，玩完后和后台的同步也不会自己写回去；用户点「立即同步」/「取回」时取回最新的一份，经 Steam 启动时包装器在启动前照常取回。旧插件不认识这个值时什么都不显示。插件按它决定点击状态项是打开版本列表（2 起）还是打开 Ludonimbus（旧版应用）。
 
 `phase` 的来源：提供接口的程序自己正在同步（桌面应用里界面、本机接口、托盘监视共用一把锁，同一个游戏不会同时跑两个同步）→ `syncing`；`ludonimbus-run` 在 `running/<key>.json` 里写的阶段 → `preLaunch` / `playing` / `uploading`；否则看游戏进程是否在运行。
+
+### Steam 正在运行什么（API 12）
+
+Decky 插件每次 `poll` 带上 Steam 自己列出的正在运行的游戏（`Router.RunningApps`），Steam 装的和快捷方式都有，不用 `RegisterForAppLifetimeNotifications`（它对快捷方式常常只给 0）。实现在 `localapi::plugin::Running`，谁在玩由 `crates/core/src/played.rs` 统一判断：
+
+- 「游戏在运行」= 包装器的标记，或者它的程序在运行，或者 Steam 说它在运行。应用、后台服务、接口都用这一处（`played::Playing`），所以启动器打开的、程序名对不上的游戏，同步、取回、「设为当前」也不会在玩的时候动它的存档。
+- 后台服务跟着每个没走包装器的游戏（`played::Played`）：Steam 说的先算数，说退出就是退出，哪怕还开着崩溃报告之类的程序；插件没连上时退回按程序名看。Steam 说在运行、隔一次再看还没有包装器，才算没走包装器。
+- 写进 `steam-plugin.json`（变了马上写，有游戏在运行时每 20 秒写一次），大屏幕这样的别的程序也读得到；60 秒没更新就不算。
 
 ### 两个程序
 
@@ -123,7 +131,7 @@ ludonimbus-agent ┘   （没有窗口的后台服务：Steam Deck 游戏模式�
 | `open`、`gamebackup`、`gamebackup/install` | 有 | 404（没有窗口） |
 | 成就 | 托盘里的检测线程往事件队列里放新解锁 | 读得到成就列表和图标，但不检测新解锁，`events` 一直是空的 |
 | 等着上传的 | 托盘的监视：交过来的玩完后同步、上传队列 | 同样的两件事，每 3 分钟一次，继续同步后马上一次（API 6 起） |
-| 不经过包装器启动的游戏（多是 Steam 装的） | 托盘的监视：退出后记时长、在后台同步一次 | 每 15 秒看一次，退出后一样；看到它启动就先记下「欠一次玩完后的同步」，会话连同后台服务一起被关掉时，下次启动补上（1.0.2 起） |
+| 不经过包装器启动的游戏（多是 Steam 装的） | 托盘的监视：退出后记时长、在后台同步一次 | Steam 说在运行什么（每 5 秒看一次），再按程序名看（每 15 秒，Steam 在说的时候每分钟），退出后一样；看到它启动就先记下「欠一次玩完后的同步」，会话连同后台服务一起被关掉时，下次启动补上（1.0.2 起） |
 | Steam 装的游戏 | 新装的自动备份、不经包装器的取回更新的存档 | 同样，每 10 分钟（1.0.2 起） |
 
 ### 暂停同步（API 6）
