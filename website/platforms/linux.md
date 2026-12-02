@@ -63,7 +63,7 @@ DroidDeck 自己管 Decky，不用终端，也不用密码：
 2. 在 Ludonimbus 里点「Decky 插件」那一行的「安装」：插件直接装进 DroidDeck 的 Decky。
 3. 在 DroidDeck 里点 **Stop session**，再打开 Steam：快捷菜单 → Decky 里就有 Ludonimbus。
 
-DroidDeck 里没有后台服务（它没有 systemd），所以面板只在 Ludonimbus 开着时有数据：从 Steam 打开 Ludonimbus 以后，回到 Steam 时不要退出它。「保存 ZIP」在 DroidDeck 里存到安卓的 Download 文件夹，也可以用 **More → Decky → From ZIP** 导入。
+DroidDeck 没有 systemd，后台服务由 Decky 插件自己运行：Steam 打开时启动，Steam 关闭时停下，不用先打开 Ludonimbus。在 DroidDeck 里换一个版本的 AppImage 以后，从 DroidDeck 打开一次 Ludonimbus（Steam 关着时），Steam 游戏库里的 Ludonimbus 就会用新的。「保存 ZIP」在 DroidDeck 里存到安卓的 Download 文件夹，也可以用 **More → Decky → From ZIP** 导入。
 
 ## 和 Windows 版的差别
 

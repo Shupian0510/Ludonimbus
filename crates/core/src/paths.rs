@@ -194,6 +194,41 @@ pub fn exe_dir() -> PathBuf {
 /// File name of the Steam launch wrapper on this system.
 pub const RUNNER_NAME: &str = if cfg!(windows) { "ludonimbus-run.exe" } else { "ludonimbus-run" };
 
+/// The script that opens Ludonimbus from a place that stays the same, kept
+/// beside the launch wrapper on Linux ([`install_runner`]).
+pub const OPENER_NAME: &str = "ludonimbus-open";
+
+/// [`OPENER_NAME`]. The app noted where it is (`app-path`); DroidDeck's
+/// import of it is gone once another version is imported in its place, and
+/// the newest is opened then, DroidDeck's way (its environment for graphics
+/// and, for an x86 build, FEX). The background service of a native build
+/// needs none of that.
+#[cfg(unix)]
+const OPENER: &str = r#"#!/bin/sh
+# Opens Ludonimbus, wherever it is now. Ludonimbus writes this file itself
+# when it starts: changes to it are lost.
+bin=$(dirname "$(readlink -f "$0")")
+apps=${LUDONIMBUS_DROIDDECK_APPS:-/opt/appimages/user}
+run=${LUDONIMBUS_DROIDDECK_RUN:-/usr/local/bin/droiddeck-appimage-run}
+app=$(cat "$bin/app-path" 2>/dev/null)
+if [ ! -x "$app" ]; then
+  app=$(ls -td "$apps"/ludonimbus*/app/AppRun 2>/dev/null | head -n 1)
+fi
+if [ ! -x "$app" ]; then
+  echo "Ludonimbus isn't where it was: open it once" >&2
+  exit 127
+fi
+case "$app" in
+  "$apps"/*/app/AppRun)
+    dir=${app%/app/AppRun}
+    if [ -x "$run" ] && ! { [ "$1" = --agent ] && [ "$(cat "$dir/arch" 2>/dev/null)" = arm64 ]; }; then
+      exec "$run" "$dir" "$@"
+    fi
+    ;;
+esac
+exec "$app" "$@"
+"#;
+
 /// What an AppImage's runtime sets for the app's own GTK and libraries:
 /// other programs started from it would load those and break.
 const APPIMAGE_VARS: &[&str] = &[
@@ -240,16 +275,28 @@ pub const FLATPAK_ID: &str = "io.github.shupian0510.ludonimbus";
 /// How to start Ludonimbus again from outside, as a Steam shortcut does: the
 /// program and the arguments before Ludonimbus's own. Inside an AppImage the
 /// running program is in a temporary mount that is gone once it exits, so it
-/// is the AppImage file itself (`APPIMAGE`); inside the Flatpak,
-/// `flatpak run <id>`; else this program.
+/// is the AppImage file itself (`APPIMAGE`); unpacked, as DroidDeck keeps
+/// it, the opener ([`install_runner`]), which finds where that is now;
+/// inside the Flatpak, `flatpak run <id>`; else this program.
 pub fn self_command() -> std::io::Result<(PathBuf, Vec<String>)> {
-    self_command_from(|k| std::env::var(k).ok(), in_flatpak(), std::env::current_exe)
+    let opener = data_dir().join("bin").join(OPENER_NAME);
+    self_command_from(|k| std::env::var(k).ok(), in_flatpak(), std::env::current_exe, Some(opener).filter(|p| p.is_file()))
+}
+
+/// The AppRun of the folder an AppImage was unpacked into, which the
+/// program `exe` runs from (DroidDeck unpacks the ones it imports, each
+/// into a folder of its own). WebKit finds its own processes only when it is
+/// started that way, never from the program itself.
+fn unpacked(exe: &std::path::Path) -> Option<PathBuf> {
+    let bin = exe.parent().filter(|d| d.ends_with("usr/bin"))?;
+    Some(bin.parent()?.parent()?.join("AppRun")).filter(|p| p.is_file())
 }
 
 fn self_command_from(
     var: impl Fn(&str) -> Option<String>,
     flatpak: bool,
     exe: impl FnOnce() -> std::io::Result<PathBuf>,
+    opener: Option<PathBuf>,
 ) -> std::io::Result<(PathBuf, Vec<String>)> {
     if let Some(image) = var("APPIMAGE").filter(|p| !p.trim().is_empty()) {
         return Ok((PathBuf::from(image), Vec::new()));
@@ -257,7 +304,8 @@ fn self_command_from(
     if flatpak {
         return Ok((PathBuf::from("/usr/bin/flatpak"), vec!["run".into(), FLATPAK_ID.into()]));
     }
-    Ok((exe()?, Vec::new()))
+    let exe = exe()?;
+    Ok((unpacked(&exe).map(|run| opener.unwrap_or(run)).unwrap_or(exe), Vec::new()))
 }
 
 /// The Steam launch wrapper: next to the current executable on Windows; on
@@ -286,7 +334,7 @@ fn has_runner(dir: &std::path::Path) -> bool {
     std::fs::metadata(dir.join(RUNNER_NAME)).is_ok_and(|m| m.is_file() && m.len() > 0)
 }
 
-/// Linux / macOS: keep the wrapper (and a note where the app is) in
+/// Linux / macOS: keep the wrapper, the opener (and a note where the app is) in
 /// `<data>/bin`, outside the AppImage, which is only mounted while it runs
 /// and may be moved: Steam's launch options must keep pointing at it. And
 /// Ludusavi beside it: the wrapper syncs the games whose saves Ludusavi
@@ -296,9 +344,18 @@ pub fn install_runner() -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     let bin = data_dir().join("bin");
     std::fs::create_dir_all(&bin)?;
-    let app = std::env::var_os("APPIMAGE").map(PathBuf::from).or_else(|| std::env::current_exe().ok());
+    let here = || std::env::current_exe().ok().map(|exe| unpacked(&exe).unwrap_or(exe));
+    let app = std::env::var_os("APPIMAGE").map(PathBuf::from).or_else(here);
     if let Some(app) = app {
         std::fs::write(bin.join("app-path"), app.to_string_lossy().as_bytes())?;
+    }
+    // Not from the Flatpak: where it is means nothing outside its sandbox.
+    let opener = bin.join(OPENER_NAME);
+    if !in_flatpak() && std::fs::read(&opener).ok().as_deref() != Some(OPENER.as_bytes()) {
+        let tmp = bin.join(format!("{OPENER_NAME}.{}.new", std::process::id()));
+        std::fs::write(&tmp, OPENER)?;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
+        std::fs::rename(&tmp, &opener)?;
     }
     let same = |a: &std::path::Path, b: &std::path::Path| match (std::fs::metadata(a), std::fs::metadata(b)) {
         (Ok(x), Ok(y)) => x.len() == y.len() && x.modified().ok() <= y.modified().ok(),
@@ -391,11 +448,77 @@ mod self_tests {
     fn ludonimbus_starts_again_from_its_appimage_or_flatpak() {
         let env = |pairs: &'static [(&'static str, &'static str)]| move |k: &str| pairs.iter().find(|(n, _)| *n == k).map(|(_, v)| v.to_string());
         let here = || Ok(PathBuf::from("/tmp/.mount_LudoXyz/usr/bin/ludonimbus-app"));
-        let (exe, args) = self_command_from(env(&[("APPIMAGE", "/home/deck/Applications/Ludonimbus.AppImage")]), false, here).unwrap();
+        let (exe, args) = self_command_from(env(&[("APPIMAGE", "/home/deck/Applications/Ludonimbus.AppImage")]), false, here, None).unwrap();
         assert_eq!((exe, args.len()), (PathBuf::from("/home/deck/Applications/Ludonimbus.AppImage"), 0), "the AppImage, not its mount");
-        let (exe, args) = self_command_from(env(&[]), true, here).unwrap();
+        let (exe, args) = self_command_from(env(&[]), true, here, None).unwrap();
         assert_eq!((exe, args), (PathBuf::from("/usr/bin/flatpak"), vec!["run".to_string(), FLATPAK_ID.to_string()]));
-        let (exe, _) = self_command_from(env(&[]), false, || Ok(PathBuf::from("C:/Program Files/Ludonimbus/ludonimbus-app.exe"))).unwrap();
+        let (exe, _) = self_command_from(env(&[]), false, || Ok(PathBuf::from("C:/Program Files/Ludonimbus/ludonimbus-app.exe")), None).unwrap();
         assert_eq!(exe, PathBuf::from("C:/Program Files/Ludonimbus/ludonimbus-app.exe"));
+    }
+
+    /// DroidDeck: the AppImage is a folder; from its program WebKit starts
+    /// nothing, and the folder is another one after the next import.
+    #[test]
+    fn an_unpacked_appimage_is_opened_by_its_opener() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = tmp.path().join("ludonimbus-1-0-2-aarch64").join("app");
+        let exe = app.join("usr").join("bin").join("ludonimbus-app");
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::write(&exe, b"x").unwrap();
+        // A program in some usr/bin, no AppImage.
+        assert_eq!(self_command_from(|_| None, false, || Ok(exe.clone()), None).unwrap().0, exe);
+        std::fs::write(app.join("AppRun"), b"x").unwrap();
+        assert_eq!(self_command_from(|_| None, false, || Ok(exe.clone()), None).unwrap().0, app.join("AppRun"));
+        let opener = tmp.path().join("bin").join(OPENER_NAME);
+        assert_eq!(self_command_from(|_| None, false, || Ok(exe.clone()), Some(opener.clone())).unwrap().0, opener);
+        // Mounted, not unpacked: the AppImage file.
+        assert_eq!(
+            self_command_from(|k| (k == "APPIMAGE").then(|| "/x/L.AppImage".into()), false, || Ok(exe), Some(opener)).unwrap().0,
+            PathBuf::from("/x/L.AppImage")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_opener_finds_ludonimbus_where_it_is_now() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let script = |p: &std::path::Path, text: &str| {
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+            std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        let (apps, bin) = (tmp.path().join("apps"), tmp.path().join("bin"));
+        let opener = bin.join(OPENER_NAME);
+        script(&opener, OPENER);
+        let run = tmp.path().join("droiddeck-appimage-run");
+        let open = |args: &[&str]| {
+            let out =
+                std::process::Command::new(&opener).args(args).env("LUDONIMBUS_DROIDDECK_APPS", &apps).env("LUDONIMBUS_DROIDDECK_RUN", &run).output().unwrap();
+            (out.status.code(), String::from_utf8_lossy(&out.stdout).trim().to_string())
+        };
+        // Nowhere.
+        assert_eq!(open(&["--handheld"]).0, Some(127));
+        // The AppImage file the app noted.
+        let image = tmp.path().join("Ludonimbus.AppImage");
+        script(&image, "#!/bin/sh\necho image \"$@\"\n");
+        std::fs::write(bin.join("app-path"), image.to_string_lossy().as_bytes()).unwrap();
+        assert_eq!(open(&["--handheld"]), (Some(0), "image --handheld".into()));
+        // DroidDeck's import of an older version is gone: the newest one, its way.
+        std::fs::write(bin.join("app-path"), apps.join("ludonimbus-1-0-0-amd64/app/AppRun").to_string_lossy().as_bytes()).unwrap();
+        for (id, mtime) in [("ludonimbus-1-0-1-aarch64", 1_000_000_000), ("ludonimbus-1-0-2-aarch64", 2_000_000_000)] {
+            let app_run = apps.join(id).join("app").join("AppRun");
+            script(&app_run, &format!("#!/bin/sh\necho {id} \"$@\"\n"));
+            std::fs::write(apps.join(id).join("arch"), "arm64\n").unwrap();
+            let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(mtime);
+            std::fs::File::options().write(true).open(&app_run).unwrap().set_modified(at).unwrap();
+        }
+        assert_eq!(open(&["--handheld"]), (Some(0), "ludonimbus-1-0-2-aarch64 --handheld".into()), "without DroidDeck's starter");
+        script(&run, "#!/bin/sh\necho run \"${1##*/}\" \"$2\"\n");
+        assert_eq!(open(&["--handheld"]), (Some(0), "run ludonimbus-1-0-2-aarch64 --handheld".into()));
+        // The background service of a native build needs no graphics; an x86 one needs FEX.
+        assert_eq!(open(&["--agent"]), (Some(0), "ludonimbus-1-0-2-aarch64 --agent".into()));
+        std::fs::write(apps.join("ludonimbus-1-0-2-aarch64").join("arch"), "x86_64\n").unwrap();
+        assert_eq!(open(&["--agent"]), (Some(0), "run ludonimbus-1-0-2-aarch64 --agent".into()));
     }
 }

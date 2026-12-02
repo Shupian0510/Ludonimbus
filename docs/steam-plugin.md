@@ -190,7 +190,8 @@ Steam 里快捷方式的名字只是给人看的，跟着 Ludonimbus 里的游�
 - 「取回」和「使用云端存档」带上看到的那份和本机存档（API 7），有 `writeNotes` 时先用 Steam 的对话框说一遍再做。连的是 API 7 以前的应用时照旧（不带，也没有那几行）。
 - 暂停同步 / 继续同步。
 - 收藏夹和 Steam 同步（API 8，`src/collections.ts`），和 Millennium 插件一样，见上面「收藏夹」。
-- Ludonimbus 连不上时：「启动 Ludonimbus」，后端运行 `systemctl --user start ludonimbus-agent.service`（插件后端没有用户会话，所以带上 `XDG_RUNTIME_DIR` 和会话总线；以 root 运行时用 `--machine=<用户>@`），等它回应最多 15 秒；没装服务、启动失败、启动了但没回应时分别说明。
+- 没有 systemd 时（DroidDeck）插件一加载就自己运行后台服务（`~/.config/Ludonimbus/bin/ludonimbus-open --agent --parent <插件后端的 pid>`，去掉 Decky 的 `LD_LIBRARY_PATH`），插件卸载或后端没了它就停；有 systemd 但没装服务时，「启动 Ludonimbus」也这样运行。
+- Ludonimbus 连不上时：「启动 Ludonimbus」，装了服务的话后端运行 `systemctl --user start ludonimbus-agent.service`（插件后端没有用户会话，所以带上 `XDG_RUNTIME_DIR` 和会话总线；以 root 运行时用 `--machine=<用户>@`），等它回应最多 15 秒；没装服务、启动失败、启动了但没回应时分别说明。
 - 面板打开时等 `/v1/changes`，有变化才重新读；旧应用退回每 5 秒一次。
 
 ## 插件

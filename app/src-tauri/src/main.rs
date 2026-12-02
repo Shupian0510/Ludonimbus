@@ -70,7 +70,7 @@ fn main() {
     // user service of an AppImage on its own runs (core::service).
     if std::env::args().skip(1).any(|a| a == ludonimbus_core::service::AGENT_ARG) {
         ludonimbus_core::paths::use_host_folders();
-        ludonimbus_core::headless::run(false);
+        ludonimbus_core::headless::run(false, ludonimbus_core::headless::parent_arg(std::env::args().skip(1)));
         return;
     }
     // Linux: `--uninstall` (from a terminal) removes Ludonimbus from this

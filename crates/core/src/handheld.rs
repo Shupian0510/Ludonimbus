@@ -386,9 +386,14 @@ pub fn own_shortcut(app: &std::path::Path, args: &[String]) -> crate::steam::New
 /// AppImage points into its temporary mount (`/tmp/.mount_…`), gone once it
 /// exits; one made before the AppImage installed itself
 /// ([`crate::selfinstall`]) starts the file that was downloaded, which may
-/// be an old version.
+/// be an old version. Where the AppImage is unpacked (DroidDeck) anything but
+/// the opener: the program in one import's folder, which doesn't open on its
+/// own and is gone after the next import.
 pub fn own_shortcut_stale(shortcut_exe: &str, exe: &std::path::Path) -> bool {
     let old = crate::util::unquote(shortcut_exe);
+    if exe.file_name().is_some_and(|n| n == crate::paths::OPENER_NAME) {
+        return !crate::util::same_path(&old, &exe.to_string_lossy());
+    }
     if old.contains("/.mount_") {
         return true;
     }
@@ -412,6 +417,14 @@ pub fn fix_own_shortcut(root: &std::path::Path, account: &str) -> anyhow::Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_own_shortcut_uses_the_opener_where_appimages_are_unpacked() {
+        let opener = std::path::Path::new("/root/.config/Ludonimbus/bin/ludonimbus-open");
+        assert!(own_shortcut_stale("\"/opt/appimages/user/ludonimbus-1-0-0-dev-241-amd64/app/usr/bin//ludonimbus-app\"", opener));
+        assert!(own_shortcut_stale("\"/root/Downloads/Ludonimbus.AppImage\"", opener));
+        assert!(!own_shortcut_stale("\"/root/.config/Ludonimbus/bin/ludonimbus-open\"", opener));
+    }
 
     #[test]
     fn the_own_shortcut_follows_the_installed_appimage() {

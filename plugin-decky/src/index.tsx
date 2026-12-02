@@ -135,7 +135,7 @@ const TEXT = {
     start: "启动 Ludonimbus",
     starting: "正在启动…",
     startFailed: {
-      notInstalled: "后台服务没有安装：在桌面模式里运行 Linux 下载包里的 install-linux.sh。",
+      notInstalled: "先打开一次 Ludonimbus，再回到这里。",
       failed: (detail: string) => `启动失败：${detail}`,
       noAnswer: (detail: string) => `后台服务启动了，但没有回应（${detail}）。`,
     },
@@ -215,7 +215,7 @@ const TEXT = {
     start: "Start Ludonimbus",
     starting: "Starting…",
     startFailed: {
-      notInstalled: "The background service isn't installed: in desktop mode, run install-linux.sh from the Linux download.",
+      notInstalled: "Open Ludonimbus once, then come back here.",
       failed: (detail: string) => `Couldn't start it: ${detail}`,
       noAnswer: (detail: string) => `The background service started but doesn't answer (${detail}).`,
     },

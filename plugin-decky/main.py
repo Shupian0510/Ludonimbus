@@ -5,12 +5,18 @@ wrote `agent.json`), adding its token. Both serve the same API
 
 In Game Mode the desktop app doesn't run, so when nothing answers the panel
 offers to start the background service (`systemctl --user start
-ludonimbus-agent.service`, the unit scripts/install-linux.sh writes)."""
+ludonimbus-agent.service`). Where it isn't set up, and where there is no
+systemd at all (DroidDeck), the plugin runs the service itself, with the
+opener Ludonimbus keeps beside its launch wrapper
+(`~/.config/Ludonimbus/bin/ludonimbus-open --agent`): without systemd as
+soon as the plugin is loaded. It stops when the plugin does."""
 
 import asyncio
 import json
 import os
+import pwd
 import subprocess
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -33,9 +39,16 @@ def _user() -> str:
     return getattr(decky, "DECKY_USER", None) or os.environ.get("USER") or os.path.basename(_home())
 
 
+def _config() -> str:
+    return os.environ.get("XDG_CONFIG_HOME") or os.path.join(_home(), ".config")
+
+
 def _agent_file() -> str:
-    config = os.environ.get("XDG_CONFIG_HOME") or os.path.join(_home(), ".config")
-    return os.path.join(config, "Ludonimbus", "agent.json")
+    return os.path.join(_config(), "Ludonimbus", "agent.json")
+
+
+def _opener() -> str:
+    return os.path.join(_config(), "Ludonimbus", "bin", "ludonimbus-open")
 
 
 def _agent():
@@ -102,8 +115,52 @@ def _systemctl(*args: str):
 
 
 def _service_installed() -> bool:
-    unit = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(_home(), ".config"), "systemd", "user", SERVICE)
-    return os.path.isfile(unit)
+    return os.path.isfile(os.path.join(_config(), "systemd", "user", SERVICE))
+
+
+def _systemd() -> bool:
+    return os.path.isdir("/run/systemd/system")
+
+
+# The background service this plugin runs itself.
+_own: "subprocess.Popen | None" = None
+_lock = threading.Lock()
+
+
+def _run_agent():
+    """Run the background service: None, or why it couldn't be started."""
+    global _own
+    if _own is not None and _own.poll() is None:
+        return None
+    env = dict(os.environ)
+    # Decky's own Python libraries (PyInstaller's), which other programs must not load.
+    env.pop("LD_LIBRARY_PATH", None)
+    if env.get("LD_LIBRARY_PATH_ORIG"):
+        env["LD_LIBRARY_PATH"] = env["LD_LIBRARY_PATH_ORIG"]
+    env["HOME"] = _home()
+    kw = {}
+    if os.geteuid() == 0 and _user() != "root":
+        try:
+            u = pwd.getpwnam(_user())
+            kw = {"user": u.pw_uid, "group": u.pw_gid, "extra_groups": []}
+            env["USER"] = env["LOGNAME"] = u.pw_name
+        except KeyError:
+            pass
+    try:
+        # Games run beside it: syncing yields the CPU to them.
+        cmd = ["nice", "-n", "10", _opener(), "--agent", "--parent", str(os.getpid())]
+        _own = subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, **kw)
+    except (OSError, subprocess.SubprocessError) as e:
+        return str(e)
+    decky.logger.info("running the background service (pid %s)", _own.pid)
+    return None
+
+
+def _stop_agent():
+    global _own
+    if _own is not None and _own.poll() is None:
+        _own.terminate()
+    _own = None
 
 
 def _answers() -> bool:
@@ -111,21 +168,38 @@ def _answers() -> bool:
 
 
 def _start():
-    """The blocking part of `Plugin.start_service`."""
+    """The blocking part of `Plugin.start_service`, one at a time (the plugin
+    starts the service when it is loaded, the panel's button may too)."""
+    with _lock:
+        return _start_now()
+
+
+def _start_now():
     if _answers():
         return {"ok": True, "already": True}
-    if not _service_installed():
+    unit = _service_installed() and _systemd()
+    if unit:
+        code, said = _systemctl("start", SERVICE)
+    elif os.access(_opener(), os.X_OK):
+        said = _run_agent()
+        code = 0 if said is None else 1
+    else:
         return {"ok": False, "error": "notInstalled", "detail": ""}
-    code, said = _systemctl("start", SERVICE)
     if code != 0:
-        decky.logger.error("systemctl --user start %s: %s", SERVICE, said)
+        decky.logger.error("the background service: %s", said)
         return {"ok": False, "error": "failed", "detail": said}
     for _ in range(START_WAIT_SECS * 2):
         if _answers():
             return {"ok": True, "already": False}
+        if not unit and _own is not None and _own.poll() is not None:
+            break
         time.sleep(0.5)
-    _, state = _systemctl("is-active", SERVICE)
-    decky.logger.error("%s started but doesn't answer (%s)", SERVICE, state)
+    if unit:
+        _, state = _systemctl("is-active", SERVICE)
+    else:
+        code = _own.poll() if _own is not None else None
+        state = "running" if code is None else f"exit {code}"
+    decky.logger.error("the background service started but doesn't answer (%s)", state)
     return {"ok": False, "error": "noAnswer", "detail": state}
 
 
@@ -144,7 +218,10 @@ class Plugin:
 
     async def _main(self):
         decky.logger.info("Ludonimbus plugin loaded; agent file: %s", _agent_file())
+        # No systemd (DroidDeck): nothing else runs the background service.
+        if not _systemd():
+            asyncio.get_running_loop().run_in_executor(None, _start)
 
     async def _unload(self):
-        pass
+        _stop_agent()
 

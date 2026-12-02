@@ -113,10 +113,20 @@ fn backlog(busy: &Busy, cfg: &AppConfig) -> bool {
     ok
 }
 
-/// Run the background service: forever, or with `once` only the sessions
-/// of terminated launch wrappers and back. Call
-/// [`crate::paths::use_host_folders`] first.
-pub fn run(once: bool) {
+/// What names the process the service belongs to: it stops when that one is
+/// gone (Decky's plugin starts it where there is no systemd).
+pub const PARENT_ARG: &str = "--parent";
+
+/// The process named by [`PARENT_ARG`] in the program's arguments.
+pub fn parent_arg(args: impl Iterator<Item = String>) -> Option<u32> {
+    let args: Vec<String> = args.collect();
+    args.iter().position(|a| a == PARENT_ARG).and_then(|i| args.get(i + 1)?.parse().ok())
+}
+
+/// Run the background service: forever (while the process `parent` is
+/// there, when given), or with `once` only the sessions of terminated
+/// launch wrappers and back. Call [`crate::paths::use_host_folders`] first.
+pub fn run(once: bool, parent: Option<u32>) {
     log(format!("ludonimbus-agent {} starting", crate::APP_VERSION));
     #[cfg(unix)]
     if let Err(e) = crate::paths::install_runner() {
@@ -153,6 +163,10 @@ pub fn run(once: bool) {
     let backlog_running = Arc::new(AtomicBool::new(false));
     let mut was_paused = pause::is_paused();
     loop {
+        if let Some(p) = parent.filter(|p| !std::path::Path::new(&format!("/proc/{p}")).exists()) {
+            log(format!("stopping: process {p}, which started it, is gone"));
+            return;
+        }
         // The desktop app runs: it does all of this itself.
         let owner = localapi::live_owner();
         let app_runs = owner.is_some_and(|p| p != me);

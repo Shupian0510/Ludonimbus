@@ -30,3 +30,17 @@
 7. 〔核实〕 「玩一下再找」：DroidDeck / 游戏模式里按了以后切到 Steam 打开游戏，存档后退出，回来按「完成」，**应该**列出刚写入的文件夹。已经在 Steam 里的游戏**应该**自己启动。
 8. Deck 的桌面模式：「添加游戏 → 其他游戏」的「选择程序或游戏文件…」**应该**能看到 .exe。
 9. 〔核实〕 DroidDeck 上「正在用 Ludusavi 查找…」大约要多久（用 DroidDeck 默认的 aarch64 包；x86-64 包走 FEX，会慢一些），期间界面能不能正常操作。
+
+## T3：DroidDeck 从 Steam 打开、Decky 面板
+
+自动测试：`paths.rs` 的 `an_unpacked_appimage_is_opened_by_its_opener`、`the_opener_finds_ludonimbus_where_it_is_now`、`handheld.rs` 的 `the_own_shortcut_uses_the_opener_where_appimages_are_unpacked`。2026-12-02 在 WSL 里按 DroidDeck 的方式（解开的 AppImage、AppRun、没有 `APPIMAGE`）跑过：旧快捷方式打开一次就改好，换一个导入目录后还能打开，Decky 后端没有 systemd 时带起后台服务、退出或被杀后它也停。
+
+用户反馈（rc.37）：从 Steam 大屏幕启动不了 Ludonimbus（快捷方式指着以前导入的 `/opt/appimages/user/ludonimbus-1-0-0-dev-241-amd64`；而且那里的程序不经过 AppRun，WebKit 起不来）；Decky 面板说后台服务没有安装。
+
+1. 在 DroidDeck 里 Stop session，导入候选版，从 DroidDeck 打开一次 Ludonimbus，再关掉。
+2. 打开 Steam，从游戏库打开 Ludonimbus：**应该**能打开。〔核实〕 打不开时看 DroidDeck 的会话日志里 `ludonimbus-open` 那几行。
+3. Ludonimbus 设置 › Steam 里「Decky 插件」如果写着「有新版本」，点「更新」，Stop session 后再打开 Steam。
+4. 不打开 Ludonimbus，直接开快捷菜单 › Decky › Ludonimbus：**应该**列出游戏，不显示「Ludonimbus 没有运行」。〔核实〕 还是没有运行的话，点「启动 Ludonimbus」，把下面那行字发我。
+5. 从 Steam 启动一个在 Ludonimbus 里的游戏：面板**应该**显示它的云存档，「立即同步」能用。
+6. Stop session：〔核实〕 DroidDeck 能正常结束会话，没有卡住。
+7. 再导入一个别的版本、删掉旧的：从 Steam **应该**还能打开 Ludonimbus。

@@ -12,6 +12,7 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 - 大屏幕里添加游戏：「扫描文件夹…」能看到游戏程序（.exe），选程序或游戏自己的文件夹都能加；认不出存档的游戏也会列出来，按 A 用手柄找存档，很可能的位置已经勾上；加完可以马上加入 Steam。
 - 大屏幕的文件浏览器打开时，高亮有时落在「取消」上，按 A 就关掉了，看起来像选了没反应。现在总是先落在第一个文件夹上。
 - 在 Deck 上只从 Steam 打开 Ludonimbus 时，更新后启动游戏用的程序也会跟着更新；从大屏幕加进 Steam 的游戏，不会再因为关掉 Ludonimbus 而启动不了。
+- DroidDeck：从 Steam 能打开 Ludonimbus 了，换了 AppImage 版本也一样；Decky 插件自己运行后台服务，不用先打开 Ludonimbus。以前加到 Steam 的，从 DroidDeck 打开一次 Ludonimbus（Steam 关着时）就会自动改好。
 - 在 Linux 上，Windows 游戏的存档到 Steam 给它建的 Proton 文件夹里找，写法和 Windows 上一样，两边可以用同一份云存档。
 - 扫描文件夹能认出更多游戏，电脑上也一样：程序放在 bind 这类子文件夹里的、多套了一两层文件夹的、文件夹名带版本号或者是中文的。
 - 存档放在「保存的游戏」这类文件夹、文件夹名字又和游戏对不上的 Steam 游戏（比如《闪之轨迹 III》）现在也能备份了。以前加进来却一直找不到存档的，在游戏页的「设置」里点「不再管理」，再从 Steam 游戏里重新备份。
@@ -22,6 +23,7 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 - Adding games in big screen mode: "Scan a folder…" shows game programs (.exe), and you can choose a program or a game's own folder. Games whose saves aren't recognized are listed too: press A to find them with the controller, with the likely place already ticked, and put the game into Steam right after adding it.
 - The big screen's file browser sometimes opened with Cancel highlighted, so pressing A closed it and nothing seemed to happen. The first folder is highlighted now.
 - On the Deck, when Ludonimbus is only opened from Steam, the program that starts games is updated along with it, and games put into Steam from the big screen no longer fail to start once Ludonimbus is closed.
+- DroidDeck: Ludonimbus opens from Steam, also after another version of the AppImage is imported, and the Decky plugin runs the background service itself, without opening Ludonimbus first. If you added it to Steam before, open Ludonimbus from DroidDeck once (with Steam closed) and it is put right.
 - On Linux, a Windows game's saves are looked for in the Proton folder Steam makes for it and kept the same way as on Windows, so both can use the same cloud saves.
 - Scanning a folder recognizes more games, on PC too: ones whose program is in a subfolder like bind, a folder or two further down, or in a folder named with a version or in another language.
 - Steam games that keep their saves in Saved Games or a similar folder whose name doesn't match the game (such as Trails of Cold Steel III) can now be backed up. For a game added earlier whose saves were never found, choose "Stop managing" on its Settings tab, then back it up again from the Steam games.
