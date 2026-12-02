@@ -77,6 +77,7 @@ export type * from "./LineList";
 export type * from "./LineMember";
 export type * from "./LocalFile";
 export type * from "./LocalFiles";
+export type * from "./Located";
 export type * from "./MatchBy";
 export type * from "./MigrateProgress";
 export type * from "./MigrateReport";

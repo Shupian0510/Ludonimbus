@@ -95,6 +95,7 @@ fn roots(v: &mut impl TypeVisitor) {
     // Scanning, finding saves, artwork, adding games to Steam
     v.visit::<discover::Found>();
     v.visit::<discover::GameFolder>();
+    v.visit::<discover::Located>();
     v.visit::<discover::EmulatorHere>();
     v.visit::<library::PlatformView>();
     v.visit::<library::PlatformFind>();

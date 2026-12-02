@@ -2,8 +2,8 @@
 //! there, with or without a Steam shortcut, so each can be synced on its
 //! own. Names come from the saves or the emulator's game list. Where the
 //! emulator says where the game file is (Ryujinx's and Dolphin's game
-//! folders, Cemu's game list), the launch options that start it are filled
-//! in too.
+//! folders, Cemu's game list, the folders PPSSPP and Azahar know), the
+//! launch options that start it are filled in too.
 
 use crate::adapters::Adapter;
 use crate::emulators::{self, EmuGame};
@@ -70,7 +70,30 @@ pub fn games(a: &Adapter, install: Option<&Path>) -> Vec<SavedGame> {
         None => Vec::new(),
     };
     out.retain(|g| !g.game.saves(a).is_empty());
+    match a.game_id.as_deref() {
+        Some("psp") => fill_launch_args(a, &mut out, &r, emulators::psp),
+        Some("3ds") => fill_launch_args(a, &mut out, &r, emulators::n3ds),
+        _ => {}
+    }
     out
+}
+
+/// Game files in the folders the emulator's settings name: launch options
+/// that start each game.
+fn fill_launch_args(a: &Adapter, out: &mut [SavedGame], roots: &BTreeMap<String, PathBuf>, identify: impl Fn(&Path) -> Option<EmuGame>) {
+    if out.is_empty() {
+        return;
+    }
+    for f in find_game_files(a, &game_dirs(a, roots)) {
+        if out.iter().all(|g| !g.args.is_empty()) {
+            break;
+        }
+        let Some(id) = identify(&f).map(|g| g.id) else { continue };
+        if let Some(g) = out.iter_mut().find(|g| g.args.is_empty() && g.game.id.eq_ignore_ascii_case(&id)) {
+            g.args = emulators::launch_args(a, &f).unwrap_or_default();
+            g.game.source = Some(f);
+        }
+    }
 }
 
 fn subdirs(p: &Path) -> Vec<PathBuf> {
@@ -528,7 +551,9 @@ pub fn find_game_files(a: &Adapter, dirs: &[PathBuf]) -> Vec<PathBuf> {
 }
 
 /// PPSSPP's folders, from `ppsspp.ini` in the memory stick's `PSP/SYSTEM`:
-/// `CurrentDirectory`, and the folder of each recent game.
+/// `CurrentDirectory`, the pinned folders, and the folder of each recent
+/// game. Not a whole drive or the home folder, where its file browser may
+/// have been left.
 fn ppsspp_dirs(memstick: &Path) -> Vec<PathBuf> {
     let Ok(text) = std::fs::read_to_string(memstick.join("PSP").join("SYSTEM").join("ppsspp.ini")) else { return Vec::new() };
     let mut out = Vec::new();
@@ -539,13 +564,16 @@ fn ppsspp_dirs(memstick: &Path) -> Vec<PathBuf> {
             continue;
         }
         let Some((k, v)) = line.split_once('=') else { continue };
-        let (k, v) = (k.trim(), PathBuf::from(v.trim()));
-        if section == "General" && k == "CurrentDirectory" {
+        // Written with `/` on Windows too.
+        let (k, v) = (k.trim(), PathBuf::from(crate::util::native_sep(v.trim())));
+        if (section == "General" && k == "CurrentDirectory") || section == "PinnedPaths" {
             out.push(v);
         } else if section == "Recent" && k.starts_with("FileName") {
             out.extend(v.parent().map(Path::to_path_buf));
         }
     }
+    let home = dirs::home_dir();
+    out.retain(|d| d.parent().is_some_and(|p| !p.as_os_str().is_empty()) && Some(d) != home.as_ref());
     out
 }
 
@@ -700,6 +728,23 @@ mod tests {
         assert_eq!(list.len(), 1);
         assert_eq!((list[0].game.id.as_str(), list[0].game.name.as_deref()), ("ULUS10041", Some("Lord of Arcana")));
         assert_eq!(list[0].game.saves(a), vec!["{emu}/PSP/SAVEDATA/ULUS10041*/**".to_string()]);
+
+        assert!(list[0].args.is_empty(), "no folder with its disc image");
+        // The disc image in a folder its settings name, however they write the path.
+        let iso = write(&tmp.path().join("PSP"), "Lord of Arcana [ULUS10041].iso", b"iso");
+        let dir = iso.parent().unwrap().to_string_lossy().replace('\\', "/");
+        write(&pp, "memstick/PSP/SYSTEM/ppsspp.ini", format!("[Recent]\nFileName0 = {dir}/Other.iso\n").as_bytes());
+        let list = games(a, Some(&pp));
+        assert_eq!(list[0].args, format!("\"{}\"", iso.display()));
+        assert_eq!(list[0].game.source.as_deref(), Some(iso.as_path()));
+        // Its file browser left at a drive's root or the home folder: not searched.
+        let home = dirs::home_dir().unwrap().to_string_lossy().replace('\\', "/");
+        write(
+            &pp,
+            "memstick/PSP/SYSTEM/ppsspp.ini",
+            format!("[General]\nCurrentDirectory = {home}\n[Recent]\nFileName0 = /Game.iso\nFileName1 = C:/Game.iso\n").as_bytes(),
+        );
+        assert_eq!(ppsspp_dirs(&pp.join("memstick")), Vec::<PathBuf>::new());
 
         // RPCS3 is always portable on Windows (on Linux it uses ~/.config/rpcs3).
         if cfg!(windows) {

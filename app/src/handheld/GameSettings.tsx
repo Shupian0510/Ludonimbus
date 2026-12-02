@@ -70,23 +70,27 @@ export function GameSettings({
   const health = healthText(game.health);
   const xboxProtected = !!game.exe && XBOX_DIR.test(game.exe) && !XBOX_HELPER.test(game.exe);
 
-  const setExe = async (exe: string) => {
+  const setExe = async (exe: string, file: string | null = null) => {
     try {
-      await api.setGameExe(game.key, exe);
+      await api.setGameExe(game.key, exe, file);
       ui.toast(msg().game.locationUpdated, "ok");
       await onChanged();
     } catch (e) {
       ui.toast(errorText(e), "bad");
     }
   };
-  /** Near the old location, or in the stores when there is none yet; used once the user says so. */
+  /** Near the old location; in the stores, or with its emulator, when there is none yet. Used once the user says so. */
   const findExe = async () => {
     try {
       const found = await api.relocateAuto(game.key);
       const m = msg().game;
-      if (!found) return ui.toast(game.exe ? m.notFoundMoved : m.notFoundAnywhere, "info");
-      if (game.exe && found.toLowerCase() === game.exe.toLowerCase()) return ui.toast(m.alreadyHere, "info");
-      if (await ask({ title: game.exe ? m.foundNewTitle : m.foundTitle, text: found, confirm: m.useLocation })) await setExe(found);
+      const emulator = game.source.kind === "emulator" ? game.source.name : null;
+      if (!found) return ui.toast(emulator && !game.playable ? m.notFoundEmulator(emulator) : game.exe ? m.notFoundMoved : m.notFoundAnywhere, "info");
+      const onlyFile = !!game.exe && found.exe.toLowerCase() === game.exe.toLowerCase();
+      if (onlyFile && !found.file) return ui.toast(m.alreadyHere, "info");
+      const title = onlyFile ? m.foundFileTitle : game.exe ? m.foundNewTitle : m.foundTitle;
+      const text = [onlyFile ? null : found.exe, found.file].filter(Boolean).join("\n");
+      if (await ask({ title, text, confirm: m.useLocation })) await setExe(found.exe, found.file);
     } catch (e) {
       ui.toast(errorText(e), "bad");
     }

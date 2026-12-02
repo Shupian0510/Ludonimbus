@@ -567,8 +567,7 @@ pub fn playable(g: &GameEntry) -> bool {
     if !exe.is_file() {
         return false;
     }
-    // Game files have an extension; switches such as `/fullscreen` don't.
-    util::split_args(&g.args).iter().map(Path::new).filter(|p| p.is_absolute() && p.extension().is_some()).all(Path::exists)
+    missing_files(&g.args).is_empty()
 }
 
 pub fn update_game(key: &str, f: impl FnOnce(&mut GameEntry) -> Result<()>) -> Result<GameEntry> {
@@ -704,6 +703,43 @@ fn keep(found: Vec<(String, String, Option<Vec<String>>, String)>) -> Result<usi
 }
 
 /// Point a game at a new executable (after an update / move).
+/// Where a game of an emulator is: its emulator's program, and the game
+/// file it starts ([`crate::discover::locate_game`]). The rest of its
+/// launch options stays as it is.
+pub fn set_location(key: &str, exe: &Path, file: Option<&Path>) -> Result<GameEntry> {
+    let g = set_exe(key, exe)?;
+    let (Some(file), Some(a)) = (file, g.adapter.as_deref().and_then(adapters::find)) else { return Ok(g) };
+    let args = args_with_file(a, &g.args, file);
+    update_game(key, |g| {
+        g.args = args;
+        Ok(())
+    })
+}
+
+/// `args` starting `file`: in place of the game files that are gone, or the
+/// emulator's own launch options when there are none yet.
+fn args_with_file(a: &Adapter, args: &str, file: &Path) -> String {
+    if args.trim().is_empty() {
+        return emulators::launch_args(a, file).unwrap_or_default();
+    }
+    missing_files(args).iter().fold(args.to_string(), |s, gone| s.replace(gone.as_str(), &file.to_string_lossy()))
+}
+
+/// The game files launch options name that aren't here.
+fn missing_files(args: &str) -> Vec<String> {
+    util::split_args(args).into_iter().filter(|t| is_game_file(Path::new(t)) && !Path::new(t).exists()).collect()
+}
+
+/// Game files have an extension; switches such as `/fullscreen` don't.
+fn is_game_file(p: &Path) -> bool {
+    p.is_absolute() && p.extension().is_some()
+}
+
+/// An emulator's game whose game file isn't set, or is gone.
+pub fn wants_game_file(g: &GameEntry) -> bool {
+    g.adapter.as_deref().and_then(adapters::find).is_some_and(Adapter::is_emulator) && (g.args.trim().is_empty() || !missing_files(&g.args).is_empty())
+}
+
 pub fn set_exe(key: &str, exe: &Path) -> Result<GameEntry> {
     if !exe.is_file() {
         bail!(crate::tr!("文件不存在：{}", "The file doesn't exist: {}", exe.display()));
@@ -711,7 +747,15 @@ pub fn set_exe(key: &str, exe: &Path) -> Result<GameEntry> {
     // An Xbox app game's own program cannot be started from outside.
     let exe = &crate::xbox::launchable(exe.to_path_buf());
     refuse_own_program(Some(exe))?;
+    // A game known by its saves gets its emulator: with the game file that
+    // emulator knows, so that starting it starts the game.
+    let cfg = config::load()?;
+    let first = cfg.game(key).filter(|g| g.exe.is_none() && g.args.trim().is_empty() && wants_game_file(g));
+    let args = first.and_then(|g| crate::emulibrary::game_file(&cfg, g, exe, &crate::emulibrary::Outside::here())).map(|(_, args)| args);
     update_game(key, |g| {
+        if let Some(args) = args {
+            g.args = args;
+        }
         let old_dir = g.exe.as_ref().and_then(|e| e.parent().map(Path::to_path_buf));
         g.exe = Some(exe.to_path_buf());
         // Explicit folders that pointed at the old location follow the exe.
