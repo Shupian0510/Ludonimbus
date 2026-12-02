@@ -295,12 +295,15 @@ export function cardsOf(overview: Overview): Card[] {
   });
 }
 
-/** A card being dragged: where the pointer is, and where it would go (a collection's chip, or beside another card). */
+/**
+ * A card being dragged: where the pointer is, and where it would go (a
+ * collection's chip, 「收藏」, a new collection, or beside another card).
+ */
 interface Drag {
   key: string;
   x: number;
   y: number;
-  over: { kind: "col"; name: string } | { kind: "card"; key: string; after: boolean } | null;
+  over: { kind: "col"; name: string } | { kind: "new" } | { kind: "card"; key: string; after: boolean } | null;
 }
 
 /** Where cards stand on a shelf: all on it, some, none. */
@@ -349,7 +352,8 @@ const artOf = (m: Member) => viewOf(m).art;
 export function Cover({ name, cover }: { name: string; cover: string | null }) {
   const [failed, setFailed] = useState(false);
   if (cover && !failed) {
-    return <img src={cover} alt="" loading="lazy" decoding="async" onError={() => setFailed(true)} />;
+    // Not the browser's own image drag: dragging a card is the library's (pressCard).
+    return <img src={cover} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setFailed(true)} />;
   }
   const initial = name.trim().slice(0, 1).toUpperCase();
   return (
@@ -1292,12 +1296,15 @@ export function Library({
     return reorder(card, list[j].key, by > 0);
   };
 
-  /** Where a dragged card would go: a collection's chip (any order), or beside another card (「自定义」, same section). */
+  /**
+   * Where a dragged card would go: a collection's chip, 「收藏」 or a new
+   * collection (any order), or beside another card of its section (in any
+   * order: dropped there, the library goes to 「自定义」 in the order shown).
+   */
   const dropAt = (x: number, y: number, card: Card): Drag["over"] => {
     const el = document.elementFromPoint(x, y) as HTMLElement | null;
     const chip = el?.closest<HTMLElement>("[data-col]");
-    if (chip) return { kind: "col", name: chip.dataset.col! };
-    if (sortBy !== "custom") return null;
+    if (chip) return chip.dataset.col === "+" ? { kind: "new" } : { kind: "col", name: chip.dataset.col! };
     const over = el?.closest<HTMLElement>(".card[data-key]");
     const key = over?.dataset.key;
     if (!over || !key || key === card.key) return null;
@@ -1307,33 +1314,86 @@ export function Library({
     return { kind: "card", key, after: x > r.left + r.width / 2 };
   };
 
-  /** A card pressed: dragged once it moves 6 px, else the press is a click. */
+  /** A card dropped on 「＋ 新收藏夹」: named, then put in it. */
+  const dropInNew = async (card: Card) => {
+    const raw = await ui.prompt({ title: t.collections.newTitle, text: t.collections.hint, confirm: t.common.save });
+    const name = raw === null ? null : colName(raw);
+    if (name) await shelve([card], colTag(name), true);
+  };
+
+  /**
+   * A card pressed: dragged once it moves 6 px, else the press is a click.
+   * The pointer is captured, so the drag goes on outside the window's
+   * parts, and ends cleanly if the system takes the pointer away; near the
+   * top or bottom of the page it scrolls.
+   */
   const pressCard = (e: React.PointerEvent<HTMLElement>, card: Card) => {
     if (e.button !== 0 || selecting || (e.target as HTMLElement).closest("button, a, input, select, .card-more, .card-act")) return;
+    const target = e.currentTarget;
+    const pointer = e.pointerId;
     dragFrom.current = { key: card.key, x: e.clientX, y: e.clientY, on: false };
+    const scroller = target.closest<HTMLElement>(".main");
     const move = (ev: PointerEvent) => {
       const f = dragFrom.current;
-      if (!f) return;
+      if (!f || ev.pointerId !== pointer) return;
       if (!f.on && Math.hypot(ev.clientX - f.x, ev.clientY - f.y) < 6) return;
-      f.on = true;
+      if (!f.on) {
+        f.on = true;
+        try {
+          target.setPointerCapture(pointer);
+        } catch {
+          /* the window's listeners still follow it */
+        }
+      }
+      window.getSelection()?.removeAllRanges();
+      if (scroller) {
+        const r = scroller.getBoundingClientRect();
+        if (ev.clientY < r.top + 48) scroller.scrollBy({ top: -18 });
+        else if (ev.clientY > r.bottom - 48) scroller.scrollBy({ top: 18 });
+      }
       setDrag({ key: card.key, x: ev.clientX, y: ev.clientY, over: dropAt(ev.clientX, ev.clientY, card) });
     };
-    const up = (ev: PointerEvent) => {
+    const end = (ev: PointerEvent | null, drop: boolean) => {
+      if (ev && ev.pointerId !== pointer) return;
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", cancel);
+      window.removeEventListener("keydown", escape, true);
       const f = dragFrom.current;
       dragFrom.current = null;
       if (!f?.on) return;
-      // The click that ends a drag doesn't open the card.
+      // The click that ends a drag doesn't open the card (after Esc: the click of the release still to come).
       dragged.current = true;
-      setTimeout(() => (dragged.current = false), 0);
-      const over = dropAt(ev.clientX, ev.clientY, card);
+      if (ev) setTimeout(() => (dragged.current = false), 0);
+      else window.addEventListener("pointerup", () => setTimeout(() => (dragged.current = false), 0), { once: true, capture: true });
+      const over = drop && ev ? dropAt(ev.clientX, ev.clientY, card) : null;
       setDrag(null);
       if (over?.kind === "col") void shelve([card], over.name === "★" ? "favorite" : colTag(over.name), true);
-      else if (over?.kind === "card") void reorder(card, over.key, over.after);
+      else if (over?.kind === "new") void dropInNew(card);
+      else if (over?.kind === "card") {
+        // Beside another card in another order: 「自定义」 from now on, as the cards stood.
+        if (sortBy !== "custom") setSortSaved("custom");
+        void reorder(card, over.key, over.after);
+      }
+    };
+    const up = (ev: PointerEvent) => end(ev, true);
+    const cancel = (ev: PointerEvent) => end(ev, false);
+    // Esc while dragging: nothing changes (and nothing else hears it).
+    const escape = (ev: KeyboardEvent) => {
+      if (ev.key !== "Escape" || !dragFrom.current?.on) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      try {
+        target.releasePointerCapture(pointer);
+      } catch {
+        /* not captured */
+      }
+      end(null, false);
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", cancel);
+    window.addEventListener("keydown", escape, true);
   };
 
   const pick = (key: string) =>
@@ -1602,6 +1662,7 @@ export function Library({
             onKeyDown={(e) => openOnKey(e, c.key)}
             onContextMenu={(e) => openMenu(e, c)}
             onPointerDown={(e) => pressCard(e, c)}
+            onDragStart={(e) => e.preventDefault()}
             title={hint(c)}
             aria-pressed={selecting ? on : undefined}
           >
@@ -1926,6 +1987,13 @@ export function Library({
                 <span className="chip-count">{x.n}</span>
               </button>
             ))}
+            {/* While a card is dragged: drop it here for a new collection, named after the drop. */}
+            {drag && (
+              <span data-col="+" className={`chip chip-col chip-new${drag.over?.kind === "new" ? " drop-over" : ""}`}>
+                <Icon name="plus" size={13} />
+                {t.collections.newChip}
+              </span>
+            )}
           </div>
           {platformFilter && <PlatformFilter list={categories} active={active} total={sorted.length} onPick={setFilterSaved} />}
           {sorted.length > 1 && <SortMenu value={sortBy} onPick={setSortSaved} />}

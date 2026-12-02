@@ -1281,6 +1281,16 @@ select.input option {
 .card.drop-after::after {
   right: -8px;
 }
+/* Shown while a card is dragged: drop it for a new collection. */
+.chip.chip-new {
+  border-style: dashed;
+  color: var(--text-2);
+}
+/* Dragging a card is the library's, never the browser's own image drag. */
+.card img {
+  -webkit-user-drag: none;
+  user-select: none;
+}
 .chip.drop-over {
   border-color: var(--accent);
   background: rgba(56, 189, 248, 0.16);
