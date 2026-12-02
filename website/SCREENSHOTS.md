@@ -62,7 +62,9 @@ The script captures more scenes than the pages use. Commit only the images a pag
 
 示例数据做不出来，需要在装了 Ludonimbus 和 Steam 的电脑上截（中文、英文系统各一张；没有英文环境时英文页面先用中文图）。
 
-已有：`quark-login-window`、`steam-play-bar-status`、`steam-library-artwork`（.webp）、`sgdb-api-page`，放在 `public/screenshots/zh-CN/`，英文页面暂时共用。`steam-play-bar-status` 以后可以补一张 Ludonimbus 切到 English 时的英文版。暂缺：`smartscreen-warning`（截图的电脑关闭了 SmartScreen）、`runner-conflict`、`runner-game-moved`。
+已有：`quark-login-window`、`steam-play-bar-status`、`steam-library-artwork`（.webp）、`sgdb-api-page`，放在 `public/screenshots/zh-CN/`，英文页面暂时共用；`steam/status-in-steam` 的英文页面改用 `public/showcase/steam-page.webp`（插件是英文的）。
+
+**展示图 / Showcase**：`public/showcase/` 里是维护者电脑上的真实截图（英文界面），给 README 和文档站首页用：`library`、`save-conversion`、`game-page`、`steam-page`、`version-history`、`big-screen`、`artwork`（.webp，宽 1600）。不是脚本生成的，`docs-screenshots.ps1` 不会覆盖它们。换图时先把账号邮箱、电脑名、带用户名的路径换成示例（`player@example.com`、`DESKTOP-MAIN`、`C:\Games\…`）。暂缺：`smartscreen-warning`（截图的电脑关闭了 SmartScreen）、`runner-conflict`、`runner-game-moved`。
 
 | 场景名 | 页面 | 截什么 |
 |---|---|---|

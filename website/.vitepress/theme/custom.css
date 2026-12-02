@@ -74,6 +74,40 @@
   line-height: 1.6;
 }
 
+/* Real screenshots (public/showcase/) as a gallery, a caption under each. */
+.home-shots ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr));
+  gap: 32px 28px;
+  margin: 24px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.home-shots li,
+.home-shots li + li {
+  margin: 0;
+  color: var(--vp-c-text-2);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.home-shots img,
+.home-content > p > img {
+  display: block;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 12px;
+}
+
+/* One frame size, top of each screenshot, so the rows line up. */
+.home-shots img {
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+  object-position: top left;
+  margin-bottom: 10px;
+}
+
 .home-cards li a {
   font-size: 16px;
   text-decoration: none;
