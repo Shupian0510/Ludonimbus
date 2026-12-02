@@ -43,21 +43,21 @@ interface Details {
 interface Ask {
 	id: number;
 	appid: number;
-	kind: 'read' | 'cloud' | 'launchOptions' | 'artwork' | 'clearArtwork' | 'shortcutIcon' | 'addShortcut';
+	kind: 'read' | 'cloud' | 'launchOptions' | 'artwork' | 'clearArtwork' | 'shortcutIcon' | 'shortcutName' | 'addShortcut';
 	on?: boolean;
 	value?: string;
 	/** Steam's ELibraryAssetType: 0 capsule, 1 hero, 2 logo, 3 header. */
 	asset?: number;
 	/** The icon file of a shortcut. */
 	path?: string;
-	/** A new shortcut (API 9). */
+	/** A new shortcut (API 9), or a shortcut's new name (API 10). */
 	name?: string;
 	exe?: string;
 	startDir?: string;
 	launchOptions?: string;
 }
 
-const ART_KINDS = ['artwork', 'clearArtwork', 'shortcutIcon'];
+const ART_KINDS = ['artwork', 'clearArtwork', 'shortcutIcon', 'shortcutName'];
 
 interface Poll {
 	requests?: Ask[];
@@ -81,6 +81,7 @@ export function capabilities(): string[] {
 		if (typeof a.SetCustomArtworkForApp === 'function' && typeof a.ClearCustomArtworkForApp === 'function') out.push('artwork');
 		if (typeof a.SetShortcutIcon === 'function') out.push('shortcutIcon');
 		if (typeof a.AddShortcut === 'function') out.push('addShortcut');
+		if (typeof a.SetShortcutName === 'function') out.push('shortcutName');
 	}
 	if (canCollections()) out.push('collections');
 	return out;
@@ -323,6 +324,9 @@ export class SteamHands {
 				await within(apps.SetCustomArtworkForApp(appid, img.data, img.ext, Number(ask.asset)), 5000, 'SetCustomArtworkForApp');
 			} else if (ask.kind === 'clearArtwork') {
 				await within(apps.ClearCustomArtworkForApp(appid, Number(ask.asset)), 5000, 'ClearCustomArtworkForApp');
+			} else if (ask.kind === 'shortcutName') {
+				// A game renamed in Ludonimbus (API 10): the shortcut keeps its appid.
+				apps.SetShortcutName(appid, ask.name ?? '');
 			} else {
 				apps.SetShortcutIcon(appid, ask.path ?? '');
 			}

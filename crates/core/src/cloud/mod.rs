@@ -161,6 +161,10 @@ pub struct DeviceInstall {
 pub struct CloudGame {
     pub key: String,
     pub name: String,
+    /// The name its sources know it by, when the user renamed it
+    /// ([`GameEntry::title`]): other devices match its versions by it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     #[serde(default)]
     pub adapter: Option<String>,
     #[serde(default)]
@@ -185,6 +189,9 @@ pub struct CloudGame {
     /// The user's "same game as" link ([`GameEntry::game`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub game: Option<String>,
+    /// The user's corrections to its playtime ([`GameEntry::playtime_fix`]).
+    #[serde(default, skip_serializing_if = "crate::config::PlaytimeFix::is_empty")]
+    pub playtime_fix: crate::config::PlaytimeFix,
 }
 
 impl From<&GameEntry> for CloudGame {
@@ -192,6 +199,7 @@ impl From<&GameEntry> for CloudGame {
         CloudGame {
             key: g.key.clone(),
             name: g.name.clone(),
+            title: g.title.clone(),
             adapter: g.adapter.clone(),
             saves: g.saves.clone(),
             exclude: g.exclude.clone(),
@@ -201,6 +209,7 @@ impl From<&GameEntry> for CloudGame {
             source: g.source.clone(),
             ids: crate::savelib::ids(g),
             game: g.game.clone(),
+            playtime_fix: g.playtime_fix.clone(),
         }
     }
 }

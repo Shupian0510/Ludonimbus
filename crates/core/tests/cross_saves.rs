@@ -96,6 +96,7 @@ fn stardew_valley_between_switch_and_pc() {
     c.put_game(&CloudGame {
         key: switch_key.clone(),
         name: "Stardew Valley".into(),
+        title: None,
         adapter: None,
         saves: vec![format!("{{nxsave-{TITLE}}}/**"), format!("{{nxdevice-{TITLE}}}/**")],
         exclude: vec![],
@@ -105,6 +106,7 @@ fn stardew_valley_between_switch_and_pc() {
         source: None,
         ids: vec![format!("nx:{}", TITLE.to_uppercase())],
         game: None,
+        playtime_fix: Default::default(),
     })
     .unwrap();
     let meta = sync::queue_files(
@@ -257,6 +259,7 @@ fn stardew_valley_between_switch_and_pc() {
         .put_game(&CloudGame {
             key: "nx-0100770008dd8000".into(),
             name: "Monster Hunter".into(),
+            title: None,
             adapter: None,
             saves: vec!["{nxsave-0100770008dd8000}/**".into()],
             exclude: vec![],
@@ -266,6 +269,7 @@ fn stardew_valley_between_switch_and_pc() {
             source: None,
             ids: vec!["nx:0100770008DD8000".into()],
             game: None,
+            playtime_fix: Default::default(),
         })
         .unwrap();
     assert!(transfer::plan_version(&ctx, "stardew", &from_pc, "nx-0100770008dd8000", None).is_err());

@@ -1487,6 +1487,7 @@ fn switch_def(title: u64, name: String) -> CloudGame {
     CloudGame {
         key: format!("nx-{title:016x}"),
         name,
+        title: None,
         adapter: None,
         saves: vec![
             format!("{{{}}}/**", switch::root_name(switch::SaveKind::Account, title)),
@@ -1499,6 +1500,7 @@ fn switch_def(title: u64, name: String) -> CloudGame {
         source: None,
         ids: vec![format!("nx:{title:016X}")],
         game: None,
+        playtime_fix: Default::default(),
     }
 }
 

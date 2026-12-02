@@ -554,6 +554,17 @@ pub fn set_shortcut_icon(root: &Path, account: &str, appid: u32, icon: &Path) ->
     set_shortcut_icon_field(root, account, appid, &icon.to_string_lossy())
 }
 
+/// Rename a shortcut in Steam's file (Steam closed): its appid stays, so
+/// its artwork, playtime and collections stay with it. `Ok(false)`: it had
+/// that name already.
+pub fn rename_shortcut(root: &Path, account: &str, appid: u32, name: &str) -> Result<bool> {
+    if find_shortcut(root, account, appid)?.is_some_and(|s| s.name == name) {
+        return Ok(false);
+    }
+    edit_shortcut(root, account, appid, |e| e.set_str("AppName", name))?;
+    Ok(true)
+}
+
 /// Set a shortcut's `icon` field as [`Shortcut::icon`] reads it (`""`:
 /// none, Steam shows the program's own).
 pub fn set_shortcut_icon_field(root: &Path, account: &str, appid: u32, icon: &str) -> Result<()> {
@@ -1289,6 +1300,23 @@ mod tests {
                 ]),
             )]),
         )])
+    }
+
+    /// A rename changes the shortcut's name and nothing else: its appid
+    /// (its artwork, playtime, collections) stays.
+    #[test]
+    fn a_renamed_shortcut_keeps_its_appid() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("Steam");
+        let cfgdir = root.join("userdata").join("123").join("config");
+        std::fs::create_dir_all(&cfgdir).unwrap();
+        std::fs::write(cfgdir.join("shortcuts.vdf"), vdf::write(&shortcut_doc())).unwrap();
+        let appid = APPID as u32;
+        assert!(rename_shortcut(&root, "123", appid, "Fire Emblem: Fortune's Weave").unwrap());
+        let sc = find_shortcut(&root, "123", appid).unwrap().unwrap();
+        assert_eq!((sc.appid, sc.name.as_str(), sc.launch_options.as_str()), (appid, "Fire Emblem: Fortune's Weave", "--fullscreen"));
+        assert!(!rename_shortcut(&root, "123", appid, "Fire Emblem: Fortune's Weave").unwrap(), "it has that name");
+        assert!(rename_shortcut(&root, "123", appid + 1, "x").is_err(), "not there");
     }
 
     #[test]

@@ -13,7 +13,11 @@ import type { StatusReport } from "./StatusReport";
 import type { SteamView } from "./SteamView";
 import type { StoreView } from "./StoreView";
 
-export type GameView = { key: string, name: string, adapter: string | null, adapterName: string | null, platform: string | null, exe: string | null, exeExists: boolean, 
+export type GameView = { key: string, name: string, 
+/**
+ * The name it is matched by when the user renamed it (`GameEntry::title`).
+ */
+title: string | null, adapter: string | null, adapterName: string | null, platform: string | null, exe: string | null, exeExists: boolean, 
 /**
  * The game itself is on this PC; otherwise the library shows it grey,
  * as saves only (see `games::playable`).

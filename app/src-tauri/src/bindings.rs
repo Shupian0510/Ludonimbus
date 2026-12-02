@@ -67,6 +67,10 @@ fn roots(v: &mut impl TypeVisitor) {
     v.visit::<steamcloud::Done>();
     v.visit::<steamcloud::StoreStatus>();
     v.visit::<playtime::SteamGap>();
+    v.visit::<playtime::Detail>();
+    v.visit::<ludonimbus_core::playfix::Candidate>();
+    v.visit::<ludonimbus_core::playfix::LinkSource>();
+    v.visit::<config::PlaytimeFix>();
     // Settings
     v.visit::<commands::settings::SettingsView>();
     v.visit::<commands::settings::SettingsPatch>();

@@ -327,7 +327,16 @@ impl Default for Retention {
 pub struct GameEntry {
     /// Stable id shared by all devices; also the cloud folder name.
     pub key: String,
+    /// What the game is called on screen and in Steam: the user can change
+    /// it any time, and nothing is matched by it once changed ([`Self::title`]).
     pub name: String,
+    /// The name the game's sources know it by (its rule, the emulator's
+    /// list, Ludusavi's database, the store), kept when the user renames it:
+    /// versions, save locations and artwork are matched by it
+    /// ([`crate::games::match_name`]). `None`: never renamed since 1.0, so
+    /// `name` is that name still.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     /// Built-in adapter providing the save rules (see `adapters/builtin.yaml`).
     pub adapter: Option<String>,
     /// Real game executable (what the Steam shortcut used to launch).
@@ -415,6 +424,42 @@ pub struct GameEntry {
     /// `None`: found by the game's name.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub art_game: Option<ArtGame>,
+    /// The user's corrections to the game's playtime (the game page's
+    /// playtime panel, [`crate::playfix`]): clocks not to count, titles to
+    /// count that weren't matched. Carried in the cloud's card, so every
+    /// device counts the same.
+    #[serde(skip_serializing_if = "PlaytimeFix::is_empty")]
+    pub playtime_fix: PlaytimeFix,
+}
+
+/// Corrections to a game's playtime ([`GameEntry::playtime_fix`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PlaytimeFix {
+    /// Clocks not counted, by their id: `source|scope|title`, the scope being
+    /// the account a count is kept for, or `@<device id>` for a device's own
+    /// ([`crate::playtime`]).
+    pub excluded: Vec<String>,
+    /// Titles of a platform counted for the game too.
+    pub linked: Vec<PlaytimeLink>,
+    /// When it was last changed: the newest of the devices' wins.
+    pub at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+impl PlaytimeFix {
+    pub fn is_empty(&self) -> bool {
+        self.excluded.is_empty() && self.linked.is_empty() && self.at.is_none()
+    }
+}
+
+/// A title of a platform the user counts for a game: a Steam app id, a
+/// console title id or disc id, an Epic app name, an Xbox title id.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaytimeLink {
+    /// Who counts it: `steam`, `epic`, `xbox`, an emulator rule.
+    pub source: String,
+    pub title: String,
 }
 
 /// A game on SteamGridDB ([`GameEntry::art_game`]).

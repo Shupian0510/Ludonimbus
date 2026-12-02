@@ -1,6 +1,7 @@
 //! A shortcut added while Steam runs, through a Steam plugin that says it
 //! can (local API 9, `addShortcut`): the request carries the shortcut, the
 //! plugin's answer the appid Steam gave it; an older plugin never gets it.
+//! And renamed the same way (API 10, `shortcutName`).
 //! Spoken to over TCP as the plugins' backends do, with a temporary data
 //! folder; no Steam at all.
 
@@ -62,9 +63,10 @@ fn a_plugin_adds_the_shortcut_and_says_its_appid() {
     let server = localapi::start(Headless(Busy::default())).unwrap();
     let api = Api { port: server.port(), token: server.info().token };
 
-    // An older plugin: connected, but it can't add shortcuts.
+    // An older plugin: connected, but it can't add shortcuts or rename them.
     api.poll("old", "cloud,launchOptions,artwork,shortcutIcon");
     assert!(!plugin::can_add_shortcut(A));
+    assert!(!plugin::can_rename_shortcut(A));
 
     // One that can: it takes the request and answers with Steam's appid.
     let seen: Arc<Mutex<Vec<Value>>> = Arc::default();
@@ -73,7 +75,7 @@ fn a_plugin_adds_the_shortcut_and_says_its_appid() {
         let (api, seen, stop) = (api.clone(), seen.clone(), stop.clone());
         std::thread::spawn(move || {
             while !stop.load(Ordering::SeqCst) {
-                let v = api.poll("new", "cloud,launchOptions,artwork,shortcutIcon,addShortcut");
+                let v = api.poll("new", "cloud,launchOptions,artwork,shortcutIcon,addShortcut,shortcutName");
                 for req in v["requests"].as_array().cloned().unwrap_or_default() {
                     let id = req["id"].as_u64().unwrap();
                     seen.lock().unwrap().push(req);
@@ -97,6 +99,11 @@ fn a_plugin_adds_the_shortcut_and_says_its_appid() {
         (req["name"].as_str(), req["exe"].as_str(), req["startDir"].as_str(), req["launchOptions"].as_str()),
         (Some("Celeste"), Some("C:/Games/Celeste/Celeste.exe"), Some("C:/Games/Celeste"), Some("--game celeste"))
     );
+    // Renamed in Ludonimbus: the same shortcut, by its appid, gets the new name.
+    assert!(plugin::can_rename_shortcut(A));
+    plugin::rename_shortcut(A, appid, "蔚蓝 (Epic Games)").unwrap();
+    let req = seen.lock().unwrap()[1].clone();
+    assert_eq!((req["kind"].as_str(), req["appid"].as_u64(), req["name"].as_str()), (Some("shortcutName"), Some(3_000_000_001), Some("蔚蓝 (Epic Games)")));
     stop.store(true, Ordering::SeqCst);
     thread.join().unwrap();
 }

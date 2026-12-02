@@ -2,7 +2,7 @@
 
 装了 Atmosphère 的 Switch 可以通过电脑上的 Ludonimbus 同步存档：Switch 上的存档和 Ryujinx、Eden 里的同一个游戏是同一个进度，在主机上玩完，到模拟器里接着玩，反过来也行。电脑关着时，Switch 也能直接备份到云盘。
 
-Switch 上的客户端是 [Ludonimbus-NX](https://github.com/Shupian0510/Ludonimbus-NX)（预览），界面和 Switch 自带的菜单一样，主机语言是简体中文时界面就是中文。建议在 emuMMC 上用，第一次用之前先用 JKSV 之类的工具备份存档。
+Switch 上的客户端是 [Ludonimbus-NX](https://github.com/Shupian0510/Ludonimbus-NX)（预览），界面和 Switch 自带的菜单一样，主机语言是简体中文时界面就是中文。从它的 [Releases](https://github.com/Shupian0510/Ludonimbus-NX/releases/latest) 下载 `ludonimbus.nro`，放进 SD 卡的 `/switch/`，从自制软件菜单打开。建议在 emuMMC 上用，第一次用之前先用 JKSV 之类的工具备份存档。
 
 ## 怎样工作
 

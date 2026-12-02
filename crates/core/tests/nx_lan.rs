@@ -557,6 +557,7 @@ fn a_switch_takes_another_platforms_save_through_the_rule() {
     let pc = CloudGame {
         key: "stardew-valley".into(),
         name: "Stardew Valley".into(),
+        title: None,
         adapter: None,
         saves: vec!["{appdata}/StardewValley/Saves/**".into()],
         exclude: vec![],
@@ -566,6 +567,7 @@ fn a_switch_takes_another_platforms_save_through_the_rule() {
         source: None,
         ids: vec![],
         game: None,
+        playtime_fix: Default::default(),
     };
     cloud.put_game(&pc).unwrap();
     let steam = sync::queue_files(

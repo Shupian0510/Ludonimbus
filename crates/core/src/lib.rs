@@ -75,6 +75,7 @@ pub mod openlist;
 pub mod paths;
 pub mod pause;
 pub mod playclock;
+pub mod playfix;
 pub mod playtime;
 pub mod presence;
 pub mod process;

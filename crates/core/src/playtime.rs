@@ -455,7 +455,7 @@ pub struct SteamGap {
 /// `account`, in seconds (see [`Group::secs`]).
 fn steam_counted(log: &DeviceLog, account: &str, appid: u32) -> u64 {
     let installs = [Install { device: log.device.clone(), log: log.clone() }];
-    let (groups, _) = group(&installs);
+    let (groups, _) = group(&installs, &std::collections::HashSet::new());
     groups.get(&(STEAM.to_string(), account.to_string(), appid.to_string())).map(|g| g.secs()).unwrap_or(0)
 }
 
@@ -524,17 +524,30 @@ impl Group<'_> {
 /// (`@<device>` for a device's own), and the game on that platform.
 type ClockId = (String, String, String);
 
+/// A clock's id as the user's corrections name it: `source|scope|title`
+/// ([`crate::config::PlaytimeFix::excluded`]).
+pub fn clock_key(source: &str, scope: &str, title: &str) -> String {
+    format!("{source}|{scope}|{title}")
+}
+
 /// The total of a game from the logs of all its installs (each install
 /// once), grouped by where the time comes from and by device.
+#[cfg(test)]
 fn summarize(installs: &[Install], own_id: &str) -> Summary {
-    let (groups, tracked) = group(installs);
+    summarize_except(installs, own_id, &std::collections::HashSet::new())
+}
+
+/// [`summarize`] without the clocks the user said not to count (`excluded`,
+/// their [`clock_key`]s): the sessions they counted are Ludonimbus's own time.
+fn summarize_except(installs: &[Install], own_id: &str, excluded: &std::collections::HashSet<String>) -> Summary {
+    let (groups, tracked) = group(installs, excluded);
     summarize_groups(installs, own_id, groups, tracked)
 }
 
 /// What [`summarize`] adds up: each clock with its reports and the sessions
 /// it counts too, and the sessions no clock counts (with their device).
 #[allow(clippy::type_complexity)]
-fn group(installs: &[Install]) -> (BTreeMap<ClockId, Group<'_>>, Vec<(&str, &Session)>) {
+fn group<'a>(installs: &'a [Install], excluded: &std::collections::HashSet<String>) -> (BTreeMap<ClockId, Group<'a>>, Vec<(&'a str, &'a Session)>) {
     let mut groups: BTreeMap<ClockId, Group> = BTreeMap::new();
     let mut tracked: Vec<(&str, &Session)> = Vec::new();
     for i in installs {
@@ -554,13 +567,10 @@ fn group(installs: &[Install]) -> (BTreeMap<ClockId, Group<'_>>, Vec<(&str, &Ses
                 });
             }
         }
-        let ids: Vec<ClockId> = clocks
-            .iter()
-            .map(|c| {
-                let scope = if c.account.is_empty() { format!("@{}", i.device) } else { c.account.clone() };
-                (c.source.clone(), scope, c.title.clone())
-            })
-            .collect();
+        let scope_of = |c: &Clock| if c.account.is_empty() { format!("@{}", i.device) } else { c.account.clone() };
+        // Clocks the user said not to count: as if this install had never read them.
+        clocks.retain(|c| !excluded.contains(&clock_key(&c.source, &scope_of(c), &c.title)));
+        let ids: Vec<ClockId> = clocks.iter().map(|c| (c.source.clone(), scope_of(c), c.title.clone())).collect();
         for (c, id) in clocks.iter().zip(&ids) {
             let g = groups.entry(id.clone()).or_default();
             g.source = c.source.clone();
@@ -702,7 +712,89 @@ impl Games {
 /// The total of the game whose versions are `keys`, from local data (this
 /// device's files and its copies of the others'), without the network.
 pub fn summary_of(cfg: &AppConfig, keys: &[String]) -> Summary {
-    summarize(&installs(cfg, keys), &cfg.device.id)
+    summarize_except(&installs(cfg, keys), &cfg.device.id, &crate::playfix::excluded(cfg, keys))
+}
+
+/// One clock as the playtime panel shows it ([`detail`]).
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(rename = "PlaytimeClock")]
+pub struct ClockInfo {
+    /// What the user's corrections call it ([`clock_key`]).
+    pub id: String,
+    /// Who counts: `steam`, `epic`, `xbox`, an emulator rule.
+    pub source: String,
+    /// The platform's name.
+    pub name: String,
+    /// The game on that platform: a Steam app id, a title id, an app name.
+    pub title: String,
+    /// What that title is called, where the platform's files say it
+    /// ([`crate::playfix::name_titles`]).
+    pub title_name: Option<String>,
+    /// The device a device's own clock is kept on (its name); `None`: kept
+    /// for an account (Steam, Epic, Xbox), the same on every device.
+    pub device: Option<String>,
+    pub secs: u64,
+    /// The user said not to count it: not in the total.
+    pub excluded: bool,
+    /// The user counts it for the game (a title Ludonimbus didn't match).
+    pub linked: bool,
+}
+
+/// A game's playtime as the playtime panel shows it: every clock read for
+/// it (the ones not counted too), Ludonimbus's own time, the devices, and
+/// the total that counts.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(rename = "PlaytimeBreakdown")]
+pub struct Detail {
+    pub total_secs: u64,
+    pub clocks: Vec<ClockInfo>,
+    /// Sessions Ludonimbus recorded that no counted clock counts.
+    pub tracked_secs: u64,
+    pub devices: Vec<DeviceTotal>,
+}
+
+/// The playtime panel's view of the game whose versions are `keys`.
+pub fn detail_of(cfg: &AppConfig, keys: &[String]) -> Detail {
+    let installs = installs(cfg, keys);
+    let excluded = crate::playfix::excluded(cfg, keys);
+    let none = std::collections::HashSet::new();
+    let (all, _) = group(&installs, &none);
+    let name_of = |id: &str| installs.iter().find(|i| i.device == id).map(|i| i.log.device_name.clone()).unwrap_or_default();
+    let mut clocks: Vec<ClockInfo> = all
+        .iter()
+        .map(|((source, scope, title), g)| ClockInfo {
+            id: clock_key(source, scope, title),
+            source: source.clone(),
+            name: playclock::name(source),
+            title: title.clone(),
+            title_name: None,
+            device: g.device.as_deref().map(name_of),
+            secs: g.secs(),
+            excluded: excluded.contains(&clock_key(source, scope, title)),
+            linked: false,
+        })
+        .collect();
+    clocks.sort_by(|a, b| a.excluded.cmp(&b.excluded).then(b.secs.cmp(&a.secs)).then(a.id.cmp(&b.id)));
+    let s = summarize_except(&installs, &cfg.device.id, &excluded);
+    let tracked_secs = s.sources.iter().find(|x| x.source == TRACKED).map_or(0, |x| x.secs);
+    Detail { total_secs: s.total_secs, clocks, tracked_secs, devices: s.devices }
+}
+
+/// This device's log of the game `key` without the clock of `source` and
+/// `title` it read (a title the user stopped counting): reading never drops
+/// a clock by itself. Whether it had one.
+pub fn forget_clock(key: &str, source: &str, title: &str) -> Result<bool> {
+    let Some(mut log) = load_local(key) else { return Ok(false) };
+    let before = log.clocks.len();
+    log.clocks.retain(|c| !(c.source == source && c.title.eq_ignore_ascii_case(title)));
+    if log.clocks.len() == before {
+        return Ok(false);
+    }
+    log.updated_at = Utc::now();
+    save_local(key, &log)?;
+    Ok(true)
 }
 
 /// The total of the game `key` is a version of, over all its versions and
@@ -825,6 +917,7 @@ pub fn upload_quietly(cfg: &AppConfig, key: &str, log: impl Fn(String)) {
 mod tests {
     use super::*;
     use chrono::Duration;
+    use std::collections::HashSet;
 
     fn t0() -> DateTime<Utc> {
         DateTime::parse_from_rfc3339("2026-11-01T00:00:00Z").unwrap().with_timezone(&Utc)
@@ -881,6 +974,29 @@ mod tests {
         // The imported minutes are Steam's, kept for the account: on no device.
         assert_eq!((s.devices[0].device.as_str(), s.devices[0].secs), ("a", 180));
         assert_eq!(s.devices[1].secs, 3600);
+    }
+
+    /// A clock the user said isn't the game's is out of the total, on every
+    /// device's report of it; the sessions it counted are Ludonimbus's own.
+    #[test]
+    fn a_clock_left_out_counts_nothing() {
+        let mut a = log("a", None, &[600]);
+        let mut wrong = clock(STEAM, "42", "999", 7200, -1);
+        wrong.only = Some(Via::Steam);
+        a.clocks.push(wrong.clone());
+        let mut b = log("b", None, &[]);
+        b.clocks.push(clock(STEAM, "42", "999", 7300, 2));
+        b.clocks.push(clock("ryujinx", "", "0100abcd", 1800, 0));
+        let installs = [install("a", a), install("b", b)];
+        let all = summarize(&installs, "a");
+        let out = HashSet::from([clock_key(STEAM, "42", "999")]);
+        let fixed = summarize_except(&installs, "a", &out);
+        assert!(all.total_secs > fixed.total_secs);
+        assert_eq!(source(&fixed, STEAM), 0);
+        assert_eq!((source(&fixed, "ryujinx"), source(&fixed, TRACKED)), (1800, 600), "the session from Steam is Ludonimbus's own now");
+        // A device's own clock is named with its device.
+        let own = HashSet::from([clock_key("ryujinx", "@b", "0100abcd")]);
+        assert_eq!(source(&summarize_except(&installs, "a", &own), "ryujinx"), 0);
     }
 
     #[test]
