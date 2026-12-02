@@ -602,6 +602,10 @@ export const handheld: typeof Zh.handheld = {
   deckyTitle: "Decky plugin",
   deckyHint:
     "Save status, sync now and conflicts in Game Mode's quick access menu. Installing opens a terminal that asks for your password (sudo); without Decky Loader its official installer runs first. Or save the ZIP and install it from Decky's developer settings.",
+  deckyHintDroid:
+    "Save status, sync now and conflicts in Steam's quick access menu. Install Decky Loader in DroidDeck's More › Decky and turn on Enable, then Install: Ludonimbus puts the plugin straight in, no terminal or password.",
+  deckyDroidLoader: "First install Decky Loader in DroidDeck's More › Decky and turn on Enable.",
+  deckyDroidDone: "Installed. In DroidDeck, tap Stop session, then open Steam again: Ludonimbus is in the quick access menu › Decky.",
   deckyIn: "Installed",
   deckyOld: "Update available",
   deckyNot: "Not installed",
@@ -611,7 +615,7 @@ export const handheld: typeof Zh.handheld = {
   deckySave: "Save ZIP",
   deckyTerminal: "A terminal opened: type your password when asked, then come back here.",
   deckySaved: (path: string) => `Saved to ${path}. In Game Mode open Decky › Settings › Developer and choose "Install Plugin from ZIP File".`,
-  deckySavedDroid: (path: string) => `Saved to ${path}. Import it in DroidDeck as a plugin ZIP.`,
+  deckySavedDroid: (path: string) => `Saved to ${path}. In DroidDeck, tap Stop session, open More › Decky › From ZIP and pick it in Download.`,
   serviceTitle: "Background service",
   serviceHint: "The desktop app doesn't run in Game Mode: the background service keeps uploading saves after playing and screenshots, and gives the Decky plugin its data.",
   serviceRunning: "Running",

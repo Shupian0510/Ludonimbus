@@ -151,11 +151,13 @@ export function SettingsPage({
       ui.toast(msg().handheld.steamAdded, "ok");
       load();
     });
-  // Linux: the Decky plugin (a terminal asks for the password) and the background service.
+  // Linux: the Decky plugin (a terminal asks for the password; in DroidDeck it goes straight in) and the background service.
   const deckyInstall = () =>
     run(async () => {
+      const direct = !!info?.decky?.direct;
       const lingering = await api.deckyInstall();
-      ui.toast(lingering === false ? msg().handheld.serviceLinger : msg().handheld.deckyTerminal);
+      if (direct) ui.toast(msg().handheld.deckyDroidDone, "ok");
+      else ui.toast(lingering === false ? msg().handheld.serviceLinger : msg().handheld.deckyTerminal);
       load();
     });
   const deckySave = () =>
@@ -277,12 +279,12 @@ export function SettingsPage({
                 key: "decky",
                 label: h.deckyTitle,
                 icon: "download",
-                value: info.decky.installed != null ? (info.decky.installed === info.decky.bundled ? h.deckyIn : h.deckyOld) : info.decky.loader || info.decky.droiddeck ? h.deckyNot : h.deckyNoLoader,
-                help: h.guide.deckyWhy,
-                disabled: !info.decky.terminal || info.decky.installed === info.decky.bundled,
+                value: info.decky.installed != null ? (info.decky.installed === info.decky.bundled ? h.deckyIn : h.deckyOld) : info.decky.loader ? h.deckyNot : h.deckyNoLoader,
+                help: info.decky.droiddeck && !info.decky.loader ? h.deckyDroidLoader : h.guide.deckyWhy,
+                disabled: !(info.decky.terminal || info.decky.direct) || info.decky.installed === info.decky.bundled,
                 onPress: () => void deckyInstall(),
               },
-              { key: "deckyzip", label: h.deckySave, icon: "archive", help: h.deckyHint, onPress: () => void deckySave() },
+              { key: "deckyzip", label: h.deckySave, icon: "archive", help: info.decky.droiddeck ? h.deckyHintDroid : h.deckyHint, onPress: () => void deckySave() },
             ]
           : []),
         ...(info?.service.systemd

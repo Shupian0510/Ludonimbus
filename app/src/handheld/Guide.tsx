@@ -255,8 +255,11 @@ export function Guide({ overview, onChanged, onFinish }: { overview: Overview; o
   };
   const deckyInstall = async () => {
     try {
+      // DroidDeck: straight into its Decky; elsewhere a terminal asks for the password.
+      const direct = !!info?.decky?.direct;
       const lingering = await api.deckyInstall();
-      ui.toast(lingering === false ? msg().handheld.serviceLinger : msg().handheld.deckyTerminal);
+      if (direct) ui.toast(msg().handheld.deckyDroidDone, "ok");
+      else ui.toast(lingering === false ? msg().handheld.serviceLinger : msg().handheld.deckyTerminal);
       await loadInfo();
     } catch (e) {
       ui.toast(errorText(e), "bad");
@@ -314,7 +317,8 @@ export function Guide({ overview, onChanged, onFinish }: { overview: Overview; o
   const deckyCurrent = d?.installed != null && d.installed === d.bundled;
   // The device step starts on the first thing left to set up, else on Next.
   const steamTodo = overview.steamFound && !!info && !info.inSteam;
-  const firstTodo = steamTodo ? "steam" : d?.terminal && !deckyCurrent ? "decky" : sv?.systemd && !sv.running ? "service" : "next";
+  const deckyCanInstall = !!d && (d.terminal || d.direct) && !deckyCurrent;
+  const firstTodo = steamTodo ? "steam" : deckyCanInstall ? "decky" : sv?.systemd && !sv.running ? "service" : "next";
 
   return (
     <div className="hh-guide">
@@ -575,15 +579,15 @@ export function Guide({ overview, onChanged, onFinish }: { overview: Overview; o
               <div className="hh-setup-row">
                 <span>
                   <b>{h.deckyTitle}</b>
-                  <span className="muted">{g.deckyWhy}</span>
+                  <span className="muted">{d.droiddeck && !d.loader ? h.deckyDroidLoader : g.deckyWhy}</span>
                 </span>
                 <span className="hh-row tight">
                   {d.installed != null ? (
                     <Badge tone={deckyCurrent ? "ok" : "warn"}>{deckyCurrent ? h.deckyIn : h.deckyOld}</Badge>
                   ) : (
-                    <Badge tone="muted">{d.loader || d.droiddeck ? h.deckyNot : h.deckyNoLoader}</Badge>
+                    <Badge tone="muted">{d.loader ? h.deckyNot : h.deckyNoLoader}</Badge>
                   )}
-                  {d.terminal && !deckyCurrent && (
+                  {deckyCanInstall && (
                     <button data-nav data-autofocus={firstTodo === "decky" || undefined} onClick={() => void deckyInstall()}>
                       <Icon name="download" size={20} /> {d.installed == null ? h.deckyInstall : h.deckyUpdate}
                     </button>

@@ -50,8 +50,11 @@ export function HandheldPanel({ onHandheld }: { onHandheld?: () => void }) {
 
   const deckyInstall = async () => {
     try {
+      // DroidDeck: straight into its Decky; elsewhere a terminal asks for the password.
+      const direct = !!info?.decky?.direct;
       const lingering = await api.deckyInstall();
-      ui.toast(lingering === false ? msg().handheld.serviceLinger : msg().handheld.deckyTerminal);
+      if (direct) ui.toast(msg().handheld.deckyDroidDone, "ok");
+      else ui.toast(lingering === false ? msg().handheld.serviceLinger : msg().handheld.deckyTerminal);
       await load();
     } catch (e) {
       ui.toast(errorText(e), "bad");
@@ -112,15 +115,15 @@ export function HandheldPanel({ onHandheld }: { onHandheld?: () => void }) {
       {d && (
         <label>
           <span>
-            {h.deckyTitle} <Hint text={h.deckyHint} />
+            {h.deckyTitle} <Hint text={d.droiddeck ? h.deckyHintDroid : h.deckyHint} />
           </span>
           <div className="row">
             {d.installed != null ? (
               <Badge tone={deckyCurrent ? "ok" : "warn"}>{deckyCurrent ? h.deckyIn : h.deckyOld}</Badge>
             ) : (
-              <Badge tone="muted">{d.loader || d.droiddeck ? h.deckyNot : h.deckyNoLoader}</Badge>
+              <Badge tone="muted">{d.loader ? h.deckyNot : h.deckyNoLoader}</Badge>
             )}
-            {d.terminal && !deckyCurrent && (
+            {(d.terminal || d.direct) && !deckyCurrent && (
               <Button small icon="download" onClick={deckyInstall}>
                 {d.installed == null ? h.deckyInstall : h.deckyUpdate}
               </Button>
@@ -131,6 +134,7 @@ export function HandheldPanel({ onHandheld }: { onHandheld?: () => void }) {
           </div>
         </label>
       )}
+      {d?.droiddeck && !d.loader && <p className="muted small">{h.deckyDroidLoader}</p>}
       {saved && <p className="muted small">{d?.droiddeck ? h.deckySavedDroid(saved) : h.deckySaved(saved)}</p>}
       {sv?.systemd && (
         <label>

@@ -615,6 +615,10 @@ export const handheld = {
   deckyTitle: "Decky 插件",
   deckyHint:
     "在游戏模式的快捷菜单里看存档状态、立即同步、处理冲突。安装会打开终端，按提示输入你的密码（sudo）；没装 Decky Loader 时先用它的官方安装器装上。也可以保存 ZIP，从 Decky 的开发者设置里安装。",
+  deckyHintDroid:
+    "在 Steam 的快捷菜单里看存档状态、立即同步、处理冲突。先在 DroidDeck 的 More › Decky 里装好 Decky Loader、打开 Enable，再点「安装」：Ludonimbus 直接把插件放进去，不用终端和密码。",
+  deckyDroidLoader: "先在 DroidDeck 的 More › Decky 里安装 Decky Loader，并打开 Enable。",
+  deckyDroidDone: "装好了。在 DroidDeck 里点 Stop session，再打开 Steam，快捷菜单 › Decky 里就有 Ludonimbus。",
   deckyIn: "已安装",
   deckyOld: "有新版本",
   deckyNot: "未安装",
@@ -624,7 +628,7 @@ export const handheld = {
   deckySave: "保存 ZIP",
   deckyTerminal: "终端已打开：按提示输入密码，装好后回到这里。",
   deckySaved: (path: string) => `已保存到 ${path}。在游戏模式里打开 Decky › 设置 › 开发者，选「从 ZIP 文件安装插件」。`,
-  deckySavedDroid: (path: string) => `已保存到 ${path}。在 DroidDeck 里从 ZIP 导入这个插件。`,
+  deckySavedDroid: (path: string) => `已保存到 ${path}。在 DroidDeck 里点 Stop session，打开 More › Decky › From ZIP，在 Download 里选它。`,
   serviceTitle: "后台服务",
   serviceHint: "游戏模式里桌面版不运行：后台服务接着上传玩完的存档和截图，并给 Decky 插件提供数据。",
   serviceRunning: "运行中",

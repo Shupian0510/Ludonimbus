@@ -223,7 +223,11 @@ pub struct DeckyInfo {
     bundled: String,
     /// A terminal can be opened to install it (see decky::terminal).
     terminal: bool,
-    /// Running in DroidDeck: its own import of plugin ZIP files.
+    /// Ludonimbus puts the plugin into Decky itself, no terminal or
+    /// password (DroidDeck, see decky::direct).
+    direct: bool,
+    /// Running in DroidDeck: Decky Loader comes from its More › Decky, and
+    /// a saved ZIP goes to Android's Download for its From ZIP.
     droiddeck: bool,
 }
 
@@ -258,6 +262,7 @@ pub async fn handheld_info(app: AppHandle) -> CmdResult<HandheldInfo> {
                     installed: hb.as_deref().and_then(decky::installed_in),
                     bundled,
                     terminal: decky::terminal().is_some(),
+                    direct: hb.as_deref().is_some_and(decky::direct),
                     droiddeck: handheld::droiddeck(),
                 }
             }),
@@ -271,11 +276,16 @@ pub async fn handheld_info(app: AppHandle) -> CmdResult<HandheldInfo> {
 /// from a terminal, where the user types their password. The background
 /// service goes on first where it isn't set up: the plugin talks to it in
 /// Game Mode. `Some(lingering)` when it was set up here (see
-/// service::install).
+/// service::install). In DroidDeck the plugin goes straight into its Decky
+/// (decky::direct; no systemd there for the service): `None`.
 #[tauri::command]
 pub async fn decky_install(app: AppHandle) -> CmdResult<Option<bool>> {
     blocking(move || {
         let (zip, _) = bundled_decky(&app).ok_or_else(|| anyhow!("this build carries no Decky plugin"))?;
+        if let Some(hb) = decky::homebrew().filter(|hb| decky::direct(hb)) {
+            decky::install_direct(&zip, &hb)?;
+            return Ok(None);
+        }
         let s = service::state();
         let lingering = if s.systemd && !s.installed { Some(service::install()?) } else { None };
         let loader = decky::homebrew().as_deref().is_some_and(decky::loader_in);
@@ -285,7 +295,8 @@ pub async fn decky_install(app: AppHandle) -> CmdResult<Option<bool>> {
     .await
 }
 
-/// Copy the Decky plugin's ZIP file to Downloads; where it went.
+/// Copy the Decky plugin's ZIP file to Downloads (DroidDeck: Android's);
+/// where it went.
 #[tauri::command]
 pub async fn decky_save_zip(app: AppHandle) -> CmdResult<String> {
     blocking(move || {
