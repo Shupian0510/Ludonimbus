@@ -22,6 +22,15 @@ export const report = {
   missingRule: "报告缺少的规则",
   unconvertible: "报告这个问题",
   notFound: "报告找不到的存档",
+  kindLabel: "要反馈什么",
+  kinds: { missingRule: "缺少规则", misdetected: "识别有误", saveNotFound: "找不到存档", unconvertible: "转换不了", feedback: "其他问题" },
+  kindHints: {
+    missingRule: "哪个游戏、哪个版本（模拟器、重编译、商店）没有存档规则或转换规则：写上游戏名，存档在哪里也写上（知道的话）。",
+    misdetected: "认错了游戏、版本或平台，或者把两个游戏当成了一个：写上是哪个游戏、应该是什么。",
+    saveNotFound: "游戏的存档没找到，或者找到的不对：写上游戏名和存档其实在哪里。",
+    unconvertible: "两个版本之间的存档转换不了，或者转换后游戏读不出来：写上是哪两个版本。",
+    feedback: "别的问题或建议，写上发生了什么。",
+  },
 };
 
 /** The window's own title bar (TitleBar.tsx). */
@@ -132,6 +141,7 @@ export const app = {
     media: "成就与截图",
     settings: "设置",
     handheld: "大屏幕模式",
+    feedback: "反馈",
     collapse: "收起侧栏",
     expand: "展开侧栏",
   },

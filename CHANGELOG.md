@@ -98,6 +98,9 @@ Ludonimbus 现在是你的个人云端游戏数据中心：存档、游戏时间
 - 新增：「设置 → 账号」里也能登录 Epic Games（在 Epic 自己的登录页上，窗口不保存任何东西），Epic 装的游戏算上 Epic 记的游戏时间。Epic 没有读成就的公开接口，所以不读成就。
 - 改进：Epic 和 GOG 装的游戏按平台自己的安装记录认出是哪个版本，装在自己选的文件夹里也一样；同一台电脑上 Steam 版和 Epic 版都装了时，Epic 版不再把 Steam 账号文件夹里的存档当成自己的。
 - 修复：在安卓的 DroidDeck 中打开 Ludonimbus 的 x86-64 AppImage 时，窗口空白或启动后立即退出。
+- 新增：侧栏左下角「反馈」：先选要反馈什么（缺少规则、识别有误、找不到存档、转换不了、其他问题），Ludonimbus 写好它知道的情况，看过改过后发给开发者或在 GitHub 提交。自定义规则没覆盖到的游戏，用它报告最快。
+- 改进：游戏库卡片上的状态写出文字并带图标（✓ 已同步、↑ 待上传、⚠ 冲突…），不再只是一个圆点；大屏幕的状态也用图标。
+- 改进：「Ludonimbus」这几个字用标志的像素字，和 Steam 里的图一样（侧栏、大屏幕、网站顶栏）。
 - 改进：游戏名随时能改，改的只是显示的名字，Ludonimbus 和 Steam 里都跟着变（Steam 开着时经 Steam 插件直接改，插件没连上时问一次要不要关 Steam）；认出它的其他版本、找存档、配封面仍按它原来的名字（数据库里的），改名不会把它和其他版本拆开。
 - 改进：游戏页的 Steam 卡片写出 Steam 里加入的是哪个版本（带它的图标：Xbox、Epic、模拟器、重编译启动器各不相同）和 Steam 里叫什么，不一样时一键改过来；随时能「修复快捷方式」（Ludonimbus 建的快捷方式在 Steam 里没了就重新建）、「改名」，Steam 少记了时长时能「恢复时长」；同一个游戏的另一个版本在 Steam 里时也写出来，点一下打开它。
 - 修复：DroidDeck 里大屏幕只有十字键能用：Linux 上 Ludonimbus 自己读手柄的全部按键（WebKitGTK 只认得一部分的手柄也是），只在它的窗口在前面时才算。DroidDeck 的桌面模式里没有手柄，在那里打开 Ludonimbus 默认是桌面界面；大屏幕也能用触摸和鼠标操作：点顶上的分区、返回、菜单键，底部的按键提示点一下就等于按那个键。Flatpak 版也能用手柄了。
@@ -243,6 +246,9 @@ Other platforms
 - New: sign in to Epic Games in Settings → Accounts too (on Epic's own login page, in a window that keeps nothing), and games the Epic Games Launcher installed add the play time Epic counted. Epic has no public way to read achievements, so they aren't read.
 - Improved: games the Epic Games Launcher or GOG installed are told apart by the platform's own install records, also in a folder of your choosing; with the Steam and Epic versions of a game on one PC, the Epic version no longer takes the saves in the Steam account's folder for its own.
 - Fixed: the x86-64 AppImage could open a blank window or quit at startup in DroidDeck on Android.
+- New: Feedback at the bottom of the sidebar: pick what it's about (a missing rule, a misdetected game, saves not found, a conversion that fails, something else), and Ludonimbus writes in what it knows for you to read, change and send to the developer or open on GitHub. The quickest way to report a game the built-in rules don't cover yet.
+- Improved: a library card says its status in words with an icon (✓ Synced, ↑ Not uploaded, ⚠ Conflict…), not just a dot; the big screen's statuses have icons too.
+- Improved: the name "Ludonimbus" is set in the logo's pixel letters, as on its Steam images (sidebar, big screen, the website's header).
 - Improved: rename a game any time: only the name shown changes, in Ludonimbus and in Steam (through the Steam plugin while Steam runs, or asked once to close Steam without it); its other versions, saves and artwork are still found by its original name (the databases'), so a rename never parts it from its other versions.
 - Improved: the game page's Steam card says which version is in Steam (with its icon: Xbox, Epic, an emulator or a recompilation's launcher each have their own) and what Steam calls it, with a click to put it right when it differs; Repair shortcut is always there (a shortcut Ludonimbus made that's gone from Steam is made again), so is Rename, and Restore play time when Steam counts less than it had; another version of the game in Steam is said too, a click away.
 - Fixed: in DroidDeck only the d-pad worked in the big screen: on Linux Ludonimbus reads all of a controller's buttons itself (also of one WebKitGTK knows only part of), counted only while its window is in front. DroidDeck's desktop mode has no controller, so Ludonimbus opened there starts in the desktop view; and the big screen works by touch and mouse too: tap a section at the top, Back or the menu button, and a button hint at the bottom does what its button does. Controllers work in the Flatpak too.

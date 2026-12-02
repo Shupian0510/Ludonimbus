@@ -57,15 +57,15 @@ export function statusOf(game: GameView, check?: StatusReport, checking?: boolea
 }
 
 /**
- * The status on a card: a dot in the status's colour, named on hover. In
- * words when something waits for the user, or when nothing of the game is
- * kept (「不备份」).
+ * The status on a card: an icon in the status's colour and its word
+ * (`✓ 已同步`), cut short on a narrow card and whole on hover (with the
+ * version, when the card has several).
  */
 function StatusDot({ state }: { state: CardState }) {
   return (
     <span className={`status-dot status-${state.tone}`} title={state.title}>
-      <i />
-      {(state.actionable || state.said) && <span className="status-text">{state.label}</span>}
+      <Icon name={state.icon} size={12} />
+      <span className="status-text">{state.label}</span>
     </span>
   );
 }
@@ -78,6 +78,8 @@ function StatusDot({ state }: { state: CardState }) {
 export interface CardState {
   label: string;
   tone: Tone;
+  /** The icon beside the word. */
+  icon: string;
   actionable: boolean;
   /** Said in words on the card though nothing waits: a Steam game set to 「不备份」. */
   said?: boolean;
@@ -91,23 +93,24 @@ function memberState(m: Member, check: StatusReport | undefined, checking: boole
   const t = msg();
   const s = t.format.status;
   const g = m.game;
-  if (!g) return { label: t.savelib.cloudOnly, tone: "muted", actionable: false, rank: 90 };
+  if (!g) return { label: t.savelib.cloudOnly, tone: "muted", icon: "cloud", actionable: false, rank: 90 };
   // 「不备份」: nothing to settle, nothing synced; below every version Ludonimbus does keep.
-  if (notBackedUp(g) && !g.running) return { label: t.library.idle, tone: "muted", actionable: false, said: true, rank: 85 };
+  if (notBackedUp(g) && !g.running) return { label: t.library.idle, tone: "muted", icon: "eye", actionable: false, said: true, rank: 85 };
   const st = check?.status;
   if (!g.running) {
-    if (st === "conflict" || g.conflict) return { label: s.conflict, tone: "warn", actionable: true, rank: 1 };
-    if (st === "savesMissing") return { label: s.savesMissing, tone: "warn", actionable: true, rank: 2 };
-    if (st === "error") return { label: s.error, tone: "bad", actionable: true, rank: 3 };
+    if (st === "conflict" || g.conflict) return { label: s.conflict, tone: "warn", icon: "warn", actionable: true, rank: 1 };
+    if (st === "savesMissing") return { label: s.savesMissing, tone: "warn", icon: "warn", actionable: true, rank: 2 };
+    if (st === "error") return { label: s.error, tone: "bad", icon: "warn", actionable: true, rank: 3 };
     // Another device has newer saves that don't come by themselves: 「同步」, said with whose they are.
-    if (st === "cloudNewer" && !g.autoPull) return { label: check?.head ? t.hub.updatedOn(check.head.deviceName) : s.cloudNewer, tone: "info", actionable: true, rank: 4 };
-    if (st === "canRestore" && !g.autoPull) return { label: s.canRestore, tone: "info", actionable: true, rank: 4 };
+    if (st === "cloudNewer" && !g.autoPull)
+      return { label: check?.head ? t.hub.updatedOn(check.head.deviceName) : s.cloudNewer, tone: "info", icon: "download", actionable: true, rank: 4 };
+    if (st === "canRestore" && !g.autoPull) return { label: s.canRestore, tone: "info", icon: "download", actionable: true, rank: 4 };
   }
-  if (g.running) return { label: t.library.running, tone: "info", actionable: false, rank: 10 };
-  if (st === "cloudNewer" || st === "canRestore") return { label: `${s[st]} · ${t.hub.autoPulled}`, tone: "info", actionable: false, rank: 11 };
+  if (g.running) return { label: t.library.running, tone: "info", icon: "play", actionable: false, rank: 10 };
+  if (st === "cloudNewer" || st === "canRestore") return { label: `${s[st]} · ${t.hub.autoPulled}`, tone: "info", icon: "download", actionable: false, rank: 11 };
   // Saves here the cloud doesn't have yet go up by themselves: said, never asked.
-  if (waitsToUpload(g, check)) return { label: st === "notUploaded" ? s.notUploaded : s.localChanged, tone: "info", actionable: false, rank: 12 };
-  if (!check) return { label: checking ? t.library.checking : t.library.notChecked, tone: "muted", actionable: false, rank: 40 };
+  if (waitsToUpload(g, check)) return { label: st === "notUploaded" ? s.notUploaded : s.localChanged, tone: "info", icon: "upload", actionable: false, rank: 12 };
+  if (!check) return { label: checking ? t.library.checking : t.library.notChecked, tone: "muted", icon: checking ? "sync" : "clock", actionable: false, rank: 40 };
   const info = statusInfo(check.status);
   return { ...info, actionable: false, rank: info.tone === "ok" ? 20 : 30 };
 }

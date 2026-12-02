@@ -8,6 +8,7 @@ import type { Overview } from "../api";
 import type { ArtView } from "../bindings/ArtView";
 import { currentLang, useT } from "../i18n";
 import { useWindowVisible } from "../useWindowVisible";
+import { Wordmark } from "../components/Wordmark";
 import { Glyph, touchOnly, usePress } from "./nav";
 
 /** The big screen's sections, in the bar: LB / RB go through them. */
@@ -51,7 +52,7 @@ export function Bar({
     <header className="hh-topbar">
       <span className="hh-brand">
         <img src="/app-icon-small.svg" alt="" />
-        <span>Ludonimbus</span>
+        <Wordmark cell={3} />
       </span>
       {section ? (
         <nav className="hh-sections" aria-label={h.sectionsLabel}>
