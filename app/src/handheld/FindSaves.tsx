@@ -4,6 +4,7 @@
 // folder picked with the file browser, recording what changes while the game
 // is played, another name to look up.
 import { useEffect, useState } from "react";
+import type { SaveCandidate, SaveTitle } from "../api";
 import { useSaveFinder, type FinderChoice, type FinderGame } from "../components/useSaveFinder";
 import { Icon, Spinner } from "../components/ui";
 import { bytes, dateTime } from "../format";
@@ -35,6 +36,30 @@ export function FindSaves({ game, onDone, onBack }: { game: FinderGame; onDone: 
   useButtons({ y: () => void add(), x: () => setTyping("name"), b: onBack });
 
   const meta = (parts: Array<string | false | null>) => parts.filter(Boolean).join(" · ");
+  const titleRow = (x: SaveTitle) => (
+    <button key={x.title} data-nav className={`hh-list-row hh-find${finder.title === x.title ? " on" : ""}`} onClick={() => finder.pickTitle(x.title)} aria-pressed={finder.title === x.title}>
+      <span>{finder.title === x.title ? "☑" : "☐"}</span>
+      <span className="k">
+        {x.title}
+        <small>{meta([f.ludusavi, x.reason, x.likely && (x.files > 0 ? f.filesHere(x.files) : f.noFilesYet)])}</small>
+      </span>
+      {x.likely && <span className="hh-likely">{f.likely}</span>}
+    </button>
+  );
+  const folderRow = (c: SaveCandidate) => (
+    <button key={c.pattern} data-nav className={`hh-list-row hh-find${finder.picked.has(c.path) ? " on" : ""}`} onClick={() => finder.toggle(c)} aria-pressed={finder.picked.has(c.path)}>
+      <span>{finder.picked.has(c.path) ? "☑" : "☐"}</span>
+      <span className="k">
+        <span className="mono">{c.path}</span>
+        <small>{meta([c.reason, c.files > 0 ? `${t.library.files(c.files)} · ${bytes(c.bytes)}` : f.noFilesYet, c.modified && dateTime(c.modified)])}</small>
+      </span>
+      {c.likely && <span className="hh-likely">{f.likely}</span>}
+    </button>
+  );
+  const rows = [...finder.titles, ...(finder.folders ?? [])];
+  const likely = rows.filter((x) => x.likely);
+  const others = rows.filter((x) => !x.likely);
+
   return (
     <>
       <main className="hh-main">
@@ -42,26 +67,9 @@ export function FindSaves({ game, onDone, onBack }: { game: FinderGame; onDone: 
         <p className="hh-path mono">{game.exe ?? game.install}</p>
         {finder.nothing && <p className="muted">{h.findNone}</p>}
         <div className="hh-list">
-          {finder.titles.map((x) => (
-            <button key={x.title} data-nav className={`hh-list-row hh-find${finder.title === x.title ? " on" : ""}`} onClick={() => finder.pickTitle(x.title)} aria-pressed={finder.title === x.title}>
-              <span>{finder.title === x.title ? "☑" : "☐"}</span>
-              <span className="k">
-                {x.title}
-                <small>{meta([f.ludusavi, x.reason, x.likely && (x.files > 0 ? f.filesHere(x.files) : f.noFilesYet)])}</small>
-              </span>
-              {x.likely && <span className="hh-likely">{f.likely}</span>}
-            </button>
-          ))}
-          {(finder.folders ?? []).map((c) => (
-            <button key={c.pattern} data-nav className={`hh-list-row hh-find${finder.picked.has(c.path) ? " on" : ""}`} onClick={() => finder.toggle(c)} aria-pressed={finder.picked.has(c.path)}>
-              <span>{finder.picked.has(c.path) ? "☑" : "☐"}</span>
-              <span className="k">
-                <span className="mono">{c.path}</span>
-                <small>{meta([c.reason, c.files > 0 ? `${t.library.files(c.files)} · ${bytes(c.bytes)}` : f.noFilesYet, c.modified && dateTime(c.modified)])}</small>
-              </span>
-              {c.likely && <span className="hh-likely">{f.likely}</span>}
-            </button>
-          ))}
+          {/* The likely ones first: the rest of Ludusavi's similar names can be a long way off. */}
+          {likely.map((x) => ("title" in x ? titleRow(x) : folderRow(x)))}
+          {others.map((x) => ("title" in x ? titleRow(x) : folderRow(x)))}
         </div>
         {finder.loading && (
           <div className="hh-center">
