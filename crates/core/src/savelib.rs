@@ -320,9 +320,58 @@ fn save_cache(c: &Cached) -> Result<()> {
     util::atomic_write(&cache_file(), &serde_json::to_vec(c)?)
 }
 
+/// One change of this device's copy of the list at a time (in this
+/// process): a fetch ending while a card's shelves are set must not write
+/// over them.
+static COPY: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn copy_lock() -> std::sync::MutexGuard<'static, ()> {
+    COPY.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// What changed in this device's copy while the cloud was read (`before` to
+/// `now`), put over what the reading found (`read`): it was done here in
+/// the meantime, so it is newer than what was read before it.
+fn keep_changes<V: PartialEq + Clone>(read: &mut BTreeMap<String, V>, before: &BTreeMap<String, V>, now: &BTreeMap<String, V>) {
+    let keys: std::collections::BTreeSet<&String> = before.keys().chain(now.keys()).collect();
+    for key in keys {
+        match (before.get(key), now.get(key)) {
+            (b, n) if b == n => {}
+            (_, Some(v)) => {
+                read.insert(key.clone(), v.clone());
+            }
+            (_, None) => {
+                read.remove(key);
+            }
+        }
+    }
+}
+
+/// [`keep_changes`] for the list of games, by key: a game defined, changed
+/// or taken out here while the cloud was read stays so.
+fn keep_game_changes(read: Vec<CloudGame>, before: &[CloudGame], now: &[CloudGame]) -> Vec<CloudGame> {
+    let by_key = |list: &[CloudGame]| -> BTreeMap<String, serde_json::Value> {
+        list.iter().map(|g| (g.key.clone(), serde_json::to_value(g).unwrap_or_default())).collect()
+    };
+    let (b, n) = (by_key(before), by_key(now));
+    let changed: std::collections::BTreeSet<String> = b.keys().chain(n.keys()).filter(|k| b.get(*k) != n.get(*k)).cloned().collect();
+    if changed.is_empty() {
+        return read;
+    }
+    let mine = |key: &str| now.iter().find(|g| g.key == key).cloned();
+    let mut out: Vec<CloudGame> = read.into_iter().filter_map(|g| if changed.contains(&g.key) { mine(&g.key) } else { Some(g) }).collect();
+    for g in now.iter().filter(|g| changed.contains(&g.key)) {
+        if !out.iter().any(|x| x.key == g.key) {
+            out.push(g.clone());
+        }
+    }
+    out
+}
+
 /// Add a game this device just defined in the cloud to the copy of the
 /// list, so it's known before the next fetch.
 pub fn remember(cfg: &AppConfig, game: &CloudGame) {
+    let _copy = copy_lock();
     let mut c = cached(cfg);
     if c.fetched_at.is_none() {
         return;
@@ -335,6 +384,7 @@ pub fn remember(cfg: &AppConfig, game: &CloudGame) {
 /// Put the tags of cards just written ([`crate::shelf::set`]) into the copy
 /// of the list, so they show before the next fetch.
 pub fn remember_tags(cfg: &AppConfig, tags: &BTreeMap<String, Vec<String>>) {
+    let _copy = copy_lock();
     let mut c = cached(cfg);
     if c.fetched_at.is_none() && c.games.is_empty() {
         c.scope = scope(&cfg.cloud);
@@ -357,6 +407,7 @@ pub fn forget_games(cfg: &AppConfig, keys: &[String]) {
     for key in keys.iter().filter(|k| cfg.game(k).is_none()) {
         crate::localart::remove_all(key);
     }
+    let _copy = copy_lock();
     let mut c = cached(cfg);
     if c.games.is_empty() && c.tags.is_empty() {
         return;
@@ -381,14 +432,18 @@ pub fn forget() {
 /// another device ([`GameEntry::game`]) are taken over for games on this
 /// device that have none.
 pub fn refresh(cfg: &AppConfig, cloud: &Cloud) -> Result<Cached> {
+    // This device's copy as the reading starts. A slow cloud takes a minute
+    // to read; what changes in the copy meanwhile (a card's shelves set, a
+    // game defined) was done here since, and stays over what was read.
+    let before = cached(cfg);
     let games = cloud.list_games()?;
     // The shelves are an extra: the list stands without them.
     let tags = cloud.record_tags().unwrap_or_else(|e| {
         crate::logger::log("app", format!("reading the cards' shelves failed: {e:#}"));
-        cached(cfg).tags
+        before.tags.clone()
     });
     // From the same reading of the records (no other request).
-    let kinds = cloud.record_kinds().unwrap_or_else(|_| cached(cfg).kinds);
+    let kinds = cloud.record_kinds().unwrap_or_else(|_| before.kinds.clone());
     // Which of this device's games have online auto-sync on, the same way.
     if let Ok(autos) = cloud.record_autos() {
         let _ = crate::sync::auto::remember(&autos);
@@ -396,10 +451,18 @@ pub fn refresh(cfg: &AppConfig, cloud: &Cloud) -> Result<Cached> {
     // Which devices have which games: an extra too.
     let presence = crate::presence::read_all(cloud.files()).unwrap_or_else(|e| {
         crate::logger::log("app", format!("reading which games the devices have failed: {e:#}"));
-        cached(cfg).presence
+        before.presence.clone()
     });
-    let c = Cached { fetched_at: Some(Utc::now()), scope: scope(&cfg.cloud), games, tags, kinds, presence };
-    save_cache(&c)?;
+    let c = {
+        let _copy = copy_lock();
+        let now = cached(cfg);
+        let mut tags = tags;
+        keep_changes(&mut tags, &before.tags, &now.tags);
+        let games = keep_game_changes(games, &before.games, &now.games);
+        let c = Cached { fetched_at: Some(Utc::now()), scope: scope(&cfg.cloud), games, tags, kinds, presence };
+        save_cache(&c)?;
+        c
+    };
     let adopt: Vec<(String, String)> = c
         .games
         .iter()
@@ -552,6 +615,7 @@ fn set_links(cloud: Option<&Cloud>, keys: &[String], value: &str) -> Result<()> 
         cloud.put_game(cg)?;
     }
     let cfg = config::load()?;
+    let _copy = copy_lock();
     let before = cached(&cfg);
     save_cache(&Cached { fetched_at: Some(Utc::now()), scope: scope(&cfg.cloud), games: list, ..before })
 }
@@ -746,5 +810,33 @@ mod tests {
         // The Switch itself is its own source in the library.
         assert_eq!(games::source(&switch).kind, games::SourceKind::Console);
         assert_eq!(games::source(&switch).name.as_deref(), Some("Switch"));
+    }
+
+    /// Shelves set here while the cloud was being read (a slow cloud takes
+    /// a minute) stay over what the reading found from before them; what
+    /// didn't change here is as the cloud has it.
+    #[test]
+    fn what_changed_here_during_a_fetch_stays() {
+        let tags = |pairs: &[(&str, &[&str])]| -> BTreeMap<String, Vec<String>> {
+            pairs.iter().map(|(k, t)| (k.to_string(), t.iter().map(|s| s.to_string()).collect())).collect()
+        };
+        let before = tags(&[("oot", &["col:重编译", "pinned"]), ("hades", &["favorite"]), ("celeste", &["col:RPG"])]);
+        // Here meanwhile: a collection deleted (oot), a favourite set (zelda).
+        let now = tags(&[("oot", &["pinned"]), ("hades", &["favorite"]), ("celeste", &["col:RPG"]), ("zelda", &["favorite"])]);
+        // What the reading found, from before those; and another device's change (celeste).
+        let mut read = tags(&[("oot", &["col:重编译", "pinned"]), ("hades", &["favorite"]), ("celeste", &["col:RPG", "favorite"])]);
+        keep_changes(&mut read, &before, &now);
+        assert_eq!(read, tags(&[("oot", &["pinned"]), ("hades", &["favorite"]), ("celeste", &["col:RPG", "favorite"]), ("zelda", &["favorite"])]));
+        // A card whose last tag was taken off here.
+        let mut read = tags(&[("hades", &["favorite"])]);
+        keep_changes(&mut read, &tags(&[("hades", &["favorite"])]), &tags(&[]));
+        assert!(read.is_empty());
+
+        // Games: one renamed here, one taken out, one defined.
+        let game = |key: &str, name: &str| CloudGame::from(&entry(key, name, &[], Some(name), None));
+        let before = vec![game("a", "A"), game("b", "B"), game("c", "C")];
+        let now = vec![game("a", "A"), game("b", "B2"), game("d", "D")];
+        let kept = keep_game_changes(vec![game("a", "A"), game("b", "B"), game("c", "C"), game("e", "E")], &before, &now);
+        assert_eq!(kept.iter().map(|g| (g.key.as_str(), g.name.as_str())).collect::<Vec<_>>(), [("a", "A"), ("b", "B2"), ("e", "E"), ("d", "D")]);
     }
 }

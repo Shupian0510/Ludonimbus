@@ -1197,8 +1197,15 @@ export function Library({
     }
   };
 
-  /** Rename a collection on every card in it (`to` null: remove it; the games stay). */
+  /**
+   * Rename a collection on every card in it (`to` null: remove it; the games
+   * stay). Shown at once (a slow cloud takes a while to write every card), as
+   * it was again when it fails.
+   */
   const retag = async (from: string, to: string | null) => {
+    const list = allCards.filter((c) => c.collections.includes(from));
+    markShelf(list, colTag(from), false);
+    if (to) markShelf(list, colTag(to), true);
     try {
       await api.retagShelf(colTag(from), to ? colTag(to) : null);
       if (colOnly === from) setColSaved(to);
@@ -1206,6 +1213,9 @@ export function Library({
       await onChanged([]);
     } catch (e) {
       ui.toast(errorText(e), "bad");
+    } finally {
+      markShelf(list, colTag(from), undefined);
+      if (to) markShelf(list, colTag(to), undefined);
     }
   };
 

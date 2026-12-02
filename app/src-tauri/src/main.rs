@@ -203,6 +203,9 @@ fn main() {
             }
             // On by default once; kept pointing at this program (autostart.rs).
             autostart::apply_at_start();
+            // Windows goes on showing a replaced program's old icon (the
+            // taskbar, the Start menu, the desktop): told once per version.
+            std::thread::spawn(ludonimbus_core::shellicons::refresh_once);
             // Leftovers of 1.0's release candidates: a Switch's own save line
             // added without an emulator, beside the emulator's game that syncs
             // it (games.rs). Before anything reads the library.
