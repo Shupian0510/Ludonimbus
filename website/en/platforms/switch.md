@@ -2,7 +2,7 @@
 
 A Switch running Atmosphère can sync its saves through Ludonimbus on your PC. The saves on the console and the same game in Ryujinx or Eden are one progress: play on the console, continue in the emulator, and the other way round. While the PC is off, the Switch can back up straight to the cloud too.
 
-The client on the Switch is [Ludonimbus-NX](https://github.com/Shupian0510/Ludonimbus-NX) (preview). It looks and works like the Switch's own menus, in English, or in Chinese when the console's language is Simplified Chinese. Use it on emuMMC, and back your saves up with a tool such as JKSV before the first time.
+The client on the Switch is [Ludonimbus-NX](https://github.com/Shupian0510/Ludonimbus-NX) (preview). It looks and works like the Switch's own menus, in English, or in Chinese when the console's language is Simplified Chinese. Download `ludonimbus.nro` from its [Releases](https://github.com/Shupian0510/Ludonimbus-NX/releases/latest), copy it to `/switch/` on the SD card and open it from the homebrew menu. Use it on emuMMC, and back your saves up with a tool such as JKSV before the first time.
 
 ## How it works
 
