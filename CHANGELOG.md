@@ -9,10 +9,12 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 ### 中文
 
 - DroidDeck 里一键装 Decky 插件：在 DroidDeck 的 More → Decky 装好 Decky Loader 以后，点 Ludonimbus 的「安装」就直接把插件放进去，不用终端，也不用密码。「保存 ZIP」也改成存到安卓的 Download 文件夹，DroidDeck 的 From ZIP 能直接选到。
+- Ludonimbus 有 Discord 社区了（有中文频道）：首次使用引导的最后一步和「设置」里都能一键加入，提问、反馈和抢先试用预览版都可以来。
 
 ### English
 
 - One-click Decky plugin in DroidDeck: once Decky Loader is set up in DroidDeck's More → Decky, Ludonimbus's Install puts the plugin straight in, with no terminal or password. "Save ZIP" now saves to Android's Download folder, where DroidDeck's From ZIP finds it.
+- Ludonimbus has a Discord community: join it from the last step of the first-run guide or from Settings, for questions, feedback and early preview builds.
 
 ## 1.0.0
 
