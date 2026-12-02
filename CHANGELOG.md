@@ -15,6 +15,8 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 - 大屏幕的「添加游戏」和新手引导里有了从 Steam 下载的游戏：按 A 勾选，或者按 X 全选，一次加入。设置里可以打开「新装的 Steam 游戏自动备份」。DroidDeck 里放在存储卡和别的 Steam 库里的游戏也能找到。
 - Decky 面板：打开的游戏不在游戏库里时，按「加入 Ludonimbus」就能加进来，不用去桌面模式。在游戏模式里直接从 Steam 启动的游戏，退出后也会自动备份；游戏什么时候开始、什么时候结束由 Steam 说了算，从启动器打开的、程序名对不上的也不会漏。
 - Decky 面板里就能打开启动前同步，不用关 Steam：加入游戏时选「同步」，或者对已经在库里的按「启动前也同步」，以后启动前先取回最新的存档。Steam 商店的游戏在玩的时候也能选，退出游戏、Steam 云同步完以后自动改好。装了 Decky 插件时，大屏幕里开关「Steam 自动同步」、加入 Steam 也不用关 Steam 了。
+- Steam Deck、DroidDeck 和其他 Linux 设备上，不退出游戏也会备份：游戏存档后过一会儿上传一份，Deck 睡眠前也会，拿起别的设备就能接着玩；Decky 面板里随时可以按「立即备份」。只读存档，不往游戏里写；同一局只留最后一份，设置里可以关掉。
+- 睡眠的时间不再算进游戏时间：游戏开着放一晚上，只记真正玩的；游戏开着时没电、关机的，记到最后在玩的时候。
 - DroidDeck：从 Steam 能打开 Ludonimbus 了，换了 AppImage 版本也一样；Decky 插件自己运行后台服务，不用先打开 Ludonimbus。以前加到 Steam 的，从 DroidDeck 打开一次 Ludonimbus（Steam 关着时）就会自动改好。
 - 在 Linux 上，Windows 游戏的存档到 Steam 给它建的 Proton 文件夹里找，写法和 Windows 上一样，两边可以用同一份云存档。
 - 扫描文件夹能认出更多游戏，电脑上也一样：程序放在 bind 这类子文件夹里的、多套了一两层文件夹的、文件夹名带版本号或者是中文的。
@@ -31,6 +33,8 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 - Games downloaded through Steam are in the big screen's "Add games" and in its first-run guide: press A to tick them, or X to tick everything, and add them together. Settings can back up Steam games installed from now on by themselves. In DroidDeck, games on a card or in another Steam library are found too.
 - Decky panel: when the game you opened isn't in the library, "Add to Ludonimbus" adds it, without going to desktop mode. Games started directly from Steam in Game Mode are backed up after you quit them; Steam itself says when a game starts and ends, so one opened by a launcher, or whose program has another name, isn't missed.
 - Sync before launch can be turned on right in the Decky panel, with Steam open: choose Sync when adding a game, or press "Sync before launch too" for one in the library, and the newest saves are taken before it starts. A Steam store game can be chosen while you play it; it's switched once you quit and Steam Cloud is done. With the Decky plugin, turning "Steam auto-sync" on or off and adding games to Steam from the big screen no longer close Steam either.
+- On the Steam Deck, DroidDeck and other Linux devices, games are backed up without quitting them: a while after a game saved, and before the Deck sleeps, its saves are uploaded, so you can go on with another device; "Back up now" in the Decky panel does it at any time. The saves are only read, nothing is written into the game; only the last one of a session stays, and Settings can turn it off.
+- Time asleep no longer counts as play time: leave a game open overnight and only the time you played is recorded. When the battery runs out or the device is turned off with a game open, it counts up to the last moment you played.
 - DroidDeck: Ludonimbus opens from Steam, also after another version of the AppImage is imported, and the Decky plugin runs the background service itself, without opening Ludonimbus first. If you added it to Steam before, open Ludonimbus from DroidDeck once (with Steam closed) and it is put right.
 - On Linux, a Windows game's saves are looked for in the Proton folder Steam makes for it and kept the same way as on Windows, so both can use the same cloud saves.
 - Scanning a folder recognizes more games, on PC too: ones whose program is in a subfolder like bind, a folder or two further down, or in a folder named with a version or in another language.

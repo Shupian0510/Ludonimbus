@@ -17,6 +17,10 @@
 //! | the newest snapshot of each platform | the saves tab shows it (section 10.2) |
 //! | the snapshot a device synced last, until that device has not been seen for 90 days | the base of that device's next upload |
 //!
+//! A snapshot made while the game was played ([`crate::sync::checkpoint`]) is
+//! let go once a later one of the same device follows it, unless one of the
+//! reasons above keeps it: only the last of a session says how it ended.
+//!
 //! Everything else is an automatic snapshot: the newest 20 stay, and the
 //! newest of each day for 30 days (both numbers from the settings,
 //! [`config::Retention`]). This is the rule of 0.6 (`sync::prune`) and it
@@ -53,6 +57,8 @@ pub const DEVICE_DAYS: i64 = 90;
 
 /// The trigger of a backup the user made by hand.
 const MANUAL: &str = "manual";
+/// The trigger of a snapshot made while the game was played.
+const PLAYING: &str = "playing";
 /// What 0.6 sets in a snapshot's own file when the user locks it.
 const LOCKED: &str = "locked";
 
@@ -189,10 +195,16 @@ pub fn plan(view: &LineView, bases: &[DeviceBase], policy: &Policy, now: DateTim
     // What the user asked to keep is never an automatic snapshot. All the
     // rest are, the ones kept above and the ones on the side included: this
     // is the list 0.6 counts its 20 and its days in.
+    // One made while the game was played, which a later one of the device
+    // followed: not one of them either, it takes no place among the 20.
+    let passed = |s: &IndexEntry| {
+        let follows = |o: &&IndexEntry| !o.is_side() && o.device_id == s.device_id && o.vv.compare(&s.vv) == vv::Order::Newer;
+        s.trigger == PLAYING && !s.is_side() && all.iter().any(follows)
+    };
     let mut autos: Vec<&IndexEntry> = Vec::new();
     for s in all.iter().rev() {
         let asked = asked_for(s);
-        if asked.is_empty() {
+        if asked.is_empty() && !passed(s) {
             autos.push(s);
         }
         for reason in asked {

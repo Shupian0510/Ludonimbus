@@ -48,6 +48,9 @@ pub struct SettingsView {
     wait_for_upload: bool,
     /// In the tray: a notification when a game gets newer saves in the cloud.
     cloud_newer_notifications: bool,
+    /// Games are backed up while they are played, too; `null` where that
+    /// isn't done (Windows), and the switch is hidden.
+    backup_while_playing: Option<bool>,
     /// Games Steam installs from now on are backed up by themselves.
     steam_auto_backup: bool,
     /// The library's collection in Steam (through the Steam plugin).
@@ -108,6 +111,7 @@ pub async fn get_settings() -> CmdResult<SettingsView> {
             exit_wait_secs: cfg.exit_wait_secs,
             wait_for_upload: cfg.wait_for_upload,
             cloud_newer_notifications: cfg.cloud_newer_notifications,
+            backup_while_playing: ludonimbus_core::checkpoints::supported().then_some(cfg.backup_while_playing),
             steam_auto_backup: cfg.steam_auto_backup,
             steam_collections: cfg.steam_collections.clone(),
             autostart: crate::autostart::is_on(),
@@ -132,6 +136,7 @@ pub struct SettingsPatch {
     exit_wait_secs: Option<u64>,
     wait_for_upload: Option<bool>,
     cloud_newer_notifications: Option<bool>,
+    backup_while_playing: Option<bool>,
     steam_auto_backup: Option<bool>,
     /// The library's collection in Steam: on or off (off deletes it in Steam).
     steam_collections_enabled: Option<bool>,
@@ -222,6 +227,9 @@ pub async fn save_settings(patch: SettingsPatch) -> CmdResult<()> {
             }
             if let Some(v) = patch.cloud_newer_notifications {
                 c.cloud_newer_notifications = v;
+            }
+            if let Some(v) = patch.backup_while_playing {
+                c.backup_while_playing = v;
             }
             if let Some(v) = patch.steam_auto_backup {
                 c.steam_auto_backup = v;

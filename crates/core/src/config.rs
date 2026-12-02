@@ -59,6 +59,10 @@ pub struct AppConfig {
     /// ([`crate::steamcloud::backup_new`]): Steam Cloud keeps syncing them,
     /// Ludonimbus keeps a history.
     pub steam_auto_backup: bool,
+    /// Upload the saves of a game while it is played, too
+    /// ([`crate::checkpoints`]): the background service on Linux, for a
+    /// handheld that is put to sleep with the game open.
+    pub backup_while_playing: bool,
     /// Starting with the computer was turned on by default once on this
     /// device (the app's `autostart.rs`). Whether it is on is the system's
     /// own setting; this only keeps the default from coming back after the
@@ -155,6 +159,7 @@ impl Default for AppConfig {
             wait_for_upload: false,
             cloud_newer_notifications: true,
             steam_auto_backup: false,
+            backup_while_playing: true,
             autostart_applied: false,
             platform_dirs: BTreeMap::new(),
             steam_collections: SteamCollections::default(),

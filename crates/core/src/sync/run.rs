@@ -330,7 +330,9 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
         if s.line.view.needs_index && !matches!(outcome, Outcome::Uploaded { .. }) && cloud.access().is_ok_and(|a| a == v2::Access::ReadWrite) {
             let _ = line::write_index(cloud.files(), s.line.place.dir(), &s.line.cache, cloud.device_id());
         }
-        if matches!(outcome, Outcome::Uploaded { .. }) {
+        // After a session some of which was uploaded while it was played,
+        // also when its last save was: the ones in between are let go.
+        if matches!(outcome, Outcome::Uploaded { .. }) || (st.made_playing && matches!(outcome, Outcome::UpToDate)) {
             clean_if_due(ctx, cloud, &game.key);
         }
         if let Err(e) = cloud.look_again(&game.key) {

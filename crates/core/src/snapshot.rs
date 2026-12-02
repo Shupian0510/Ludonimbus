@@ -25,6 +25,8 @@ pub enum Trigger {
     PreLaunch,
     /// Uploaded after the background watcher saw the game exit.
     Passive,
+    /// Uploaded while the game was being played ([`crate::sync::checkpoint`]).
+    Playing,
     /// Uploaded by "sync now" in the app / CLI.
     SyncNow,
     /// Created by the user.
@@ -49,6 +51,7 @@ impl Trigger {
             Trigger::AutoExit => "auto-exit",
             Trigger::PreLaunch => "pre-launch",
             Trigger::Passive => "passive",
+            Trigger::Playing => "playing",
             Trigger::SyncNow => "sync-now",
             Trigger::Manual => "manual",
             Trigger::Restore => "restore",
@@ -64,6 +67,7 @@ impl Trigger {
             "auto-exit" => Trigger::AutoExit,
             "pre-launch" => Trigger::PreLaunch,
             "passive" => Trigger::Passive,
+            "playing" => Trigger::Playing,
             "sync-now" => Trigger::SyncNow,
             "manual" => Trigger::Manual,
             "restore" => Trigger::Restore,

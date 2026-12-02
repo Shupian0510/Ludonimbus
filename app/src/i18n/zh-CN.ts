@@ -64,6 +64,7 @@ export const format = {
     "auto-exit": "退出游戏后自动",
     "pre-launch": "启动前补传",
     passive: "后台检测到退出",
+    playing: "玩的时候",
     "sync-now": "手动同步",
     manual: "手动备份",
     restore: "恢复",
@@ -2155,6 +2156,8 @@ export const achievements = {
 export const policy = {
   notifySetting: "云端有更新时通知",
   notifySettingHint: "Ludonimbus 在托盘里时，不经 Steam 启动的游戏在云端有了更新的存档（别的设备玩过），弹一条系统通知。点一下打开这个游戏，按「同步」。",
+  playingSetting: "玩的时候也备份",
+  playingSettingHint: "游戏存档后过一会儿上传一份，设备睡眠前也会。游戏没退出，别的设备也能接着玩。只读存档，不往游戏里写。",
   differ: (n: number) => `${n} 个游戏和云端不一样`,
   review: "处理",
   notNow: "先不管",

@@ -22,6 +22,7 @@ A row shows the platform's logo, the time, the device, the play time when it was
 |---|---|
 | After the game exited | A game started from Steam exited and its saves were uploaded |
 | Exit seen in the background | A game started outside Steam exited and the tray app uploaded its saves |
+| While playing | Uploaded without quitting the game (Steam Deck and other Linux devices); only the last one of a session stays, see [Linux and Steam Deck](../platforms/linux.md#playing) |
 | Uploaded before launch | Saves that couldn't be uploaded earlier, sent before the next launch |
 | Synced by hand | You clicked "Sync" |
 | Manual backup | You clicked "Back up" |

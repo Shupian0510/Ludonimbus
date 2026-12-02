@@ -301,6 +301,53 @@ fn a_long_history_keeps_the_newest_20_and_one_per_day() {
 }
 
 #[test]
+fn of_a_session_only_the_last_one_made_while_playing_stays() {
+    let mut l = Line::new();
+    let first = l.add("d-a", "steam", ago(40, 0), "auto-exit");
+    // Yesterday's session, uploaded three times while it was played, then as
+    // it was quit.
+    let passed: Vec<String> = [6, 5, 4].map(|h| l.add("d-a", "steam", ago(1, h), "playing")).into();
+    let quit = l.add("d-a", "steam", ago(1, 3), "auto-exit");
+    // Today's, on the handheld: it was put to sleep, and is played on.
+    let on_b = l.add("d-b", "deck", ago(0, 5), "playing");
+    let p = decide(&l.view(), &[], &Policy::default());
+    assert_eq!(p.delete, passed);
+    assert_eq!(why(&p, &on_b), [Reason::Head, Reason::PlatformLatest, Reason::Recent, Reason::Daily]);
+    assert_eq!(kept(&p), BTreeSet::from([first.clone(), quit.clone(), on_b.clone()]));
+
+    // Another device played on from it: it stays, the session there has no
+    // later version of its own.
+    let on_a = l.add("d-a", "steam", ago(0, 4), "playing");
+    let p = decide(&l.view(), &[], &Policy::default());
+    assert_eq!(p.delete, passed);
+    assert!(!why(&p, &on_b).is_empty() && !why(&p, &on_a).is_empty());
+
+    // They take none of the places of the others.
+    let two = Policy { keep_recent: 2, keep_daily_days: 0, device_days: 90 };
+    assert_eq!(kept(&decide(&l.view(), &[], &two)), BTreeSet::from([on_b.clone(), on_a.clone()]));
+    let quit_b = l.add("d-b", "deck", ago(0, 3), "auto-exit");
+    let p = decide(&l.view(), &[], &two);
+    assert!(p.delete.contains(&on_b) && !why(&p, &on_a).is_empty() && !why(&p, &quit_b).is_empty());
+
+    // What another reason keeps stays: the user pinned it, a device was
+    // last there, or the saves of a side that went another way.
+    l.pin(&passed[0], "before the boss");
+    let p = decide(&l.view(), &[base("d-c", &passed[1], now())], &Policy::default());
+    assert_eq!(why(&p, &passed[0]), [Reason::Kept]);
+    assert_eq!(why(&p, &passed[1]), [Reason::DeviceBase]);
+    assert!(p.delete.contains(&passed[2]));
+    // One beside the others isn't followed by them.
+    let mut l = Line::new();
+    let common = l.add("d-a", "steam", ago(2, 0), "auto-exit");
+    let from = l.last.clone();
+    let fork = l.put("d-a", "steam", ago(1, 0), "playing", Vv::next([&from], "d-a", 0));
+    let other = l.put("d-b", "steam", ago(0, 20), "auto-exit", Vv::next([&from], "d-b", 0));
+    let p = decide(&l.view(), &[], &NO_AUTOMATIC);
+    assert_eq!(p.delete, [common]);
+    assert!(!why(&p, &fork).is_empty() && !why(&p, &other).is_empty());
+}
+
+#[test]
 fn days_are_utc_days() {
     let at = |day, hour, minute| Utc.with_ymd_and_hms(2026, 11, day, hour, minute, 0).unwrap();
     let mut l = Line::new();

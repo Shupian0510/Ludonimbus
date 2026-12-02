@@ -12,6 +12,8 @@
 //     backed up;
 //   - syncing a game before launch from now on, with Steam open (API 12): a
 //     shortcut at once, a game Steam installed once it has ended;
+//   - backing up a game while it runs (API 12), also before the device sleeps
+//     (sleep.ts);
 //   - pausing syncing on this device, and going on;
 //   - when Ludonimbus doesn't answer: starting its background service.
 // What it shows is read again when the app says something changed (a
@@ -22,6 +24,7 @@ import { ButtonItem, ConfirmModal, PanelSection, PanelSectionRow, Router, showMo
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FaCloud } from "react-icons/fa";
 import { SteamHands } from "./hands";
+import { beforeSleep } from "./sleep";
 
 type Reply<T> = { ok: boolean; status: number; body: T & { error?: string } };
 const request = callable<[method: string, path: string], Reply<any>>("request");
@@ -195,6 +198,17 @@ const TEXT = {
     backlogWaiting: "没连上，稍后再传",
     backlogQueued: (size: string) => `等待上传${size ? `（${size}）` : ""}`,
     backedUp: "已备份",
+    backUpNow: "立即备份",
+    backUpNote: "游戏不用退出。",
+    backingUp: "正在备份…",
+    backUpDone: {
+      uploaded: "已上传现在的存档",
+      unchanged: "存档没有新的改动",
+      writing: "游戏正在写存档，过一会儿再试",
+      held: "云端有更新的存档，退出游戏后再选",
+      later: "退出游戏后上传",
+      offline: "没连上云盘，过一会儿再试",
+    } as Record<string, string>,
     syncNow: "立即同步",
     syncAll: "全部同步",
     syncAllStarted: "已开始全部同步",
@@ -297,6 +311,17 @@ const TEXT = {
     backlogWaiting: "Couldn't reach the cloud; trying again later",
     backlogQueued: (size: string) => `Waiting to upload${size ? ` (${size})` : ""}`,
     backedUp: "Backed up",
+    backUpNow: "Back up now",
+    backUpNote: "Without quitting the game.",
+    backingUp: "Backing up…",
+    backUpDone: {
+      uploaded: "Uploaded the saves as they are now",
+      unchanged: "The saves haven't changed",
+      writing: "The game is saving; try again in a moment",
+      held: "The cloud has newer saves; choose after you quit",
+      later: "Uploaded after you quit",
+      offline: "Couldn't reach the cloud; try again in a while",
+    } as Record<string, string>,
     syncNow: "Sync now",
     syncAll: "Sync all",
     syncAllStarted: "Syncing all games",
@@ -699,6 +724,16 @@ function Current({ appid, listed, paused, full }: { appid: number; listed: Liste
     void load();
   };
 
+  /** Upload the saves of the game that runs, as they are now (API 12). */
+  const [backingUp, setBackingUp] = useState(false);
+  const backUp = async (key: string) => {
+    setBackingUp(true);
+    const r = await request("POST", `/v1/games/${key}/checkpoint`);
+    setBackingUp(false);
+    toast(r.ok ? (t.backUpDone[r.body?.kept] ?? "") : (r.body?.error ?? String(r.status)));
+    void load();
+  };
+
   /** Steam's own confirmation: this turns a protection off. */
   const askTakeOver = (key: string) =>
     showModal(
@@ -760,6 +795,12 @@ function Current({ appid, listed, paused, full }: { appid: number; listed: Liste
         </ButtonItem>
       </PanelSectionRow>
     </>
+  ) : backingUp || (status.phase === "playing" && (status.apiVersion ?? 0) >= 12) ? (
+    <PanelSectionRow>
+      <ButtonItem layout="below" description={t.backUpNote} disabled={paused || backingUp} onClick={() => void backUp(key)}>
+        {backingUp ? t.backingUp : t.backUpNow}
+      </ButtonItem>
+    </PanelSectionRow>
   ) : (
     <PanelSectionRow>
       <ButtonItem
@@ -1017,11 +1058,15 @@ export default definePlugin(() => {
   // Runs while the plugin is loaded, not only while the menu is open: the
   // app may ask for Steam's settings at any time.
   hands.start();
+  const awake = beforeSleep(() => void request("POST", "/v1/sleep").catch(() => undefined));
   return {
     name: "Ludonimbus",
     titleView: <div className={staticClasses.Title}>Ludonimbus</div>,
     content: <Panel />,
     icon: <FaCloud />,
-    onDismount: () => hands.stop(),
+    onDismount: () => {
+      awake();
+      hands.stop();
+    },
   };
 });
