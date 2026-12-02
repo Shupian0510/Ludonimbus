@@ -504,6 +504,9 @@ fn game_files_of(v: &serde_yaml::Value) -> GameFiles {
 /// files. A title that is another's alias gets the other's. A title the
 /// manifest doesn't have is missing.
 pub fn game_files(titles: &HashSet<String>) -> HashMap<String, GameFiles> {
+    if titles.is_empty() {
+        return HashMap::new();
+    }
     let text = std::fs::read_to_string(paths::ludusavi_config_dir().join("manifest.yaml")).unwrap_or_default();
     parse_game_files(&text, titles)
 }
@@ -666,7 +669,7 @@ enum Part {
 }
 
 /// `name` in a pattern, matching itself only.
-fn escape_name(name: &str) -> String {
+pub(crate) fn escape_name(name: &str) -> String {
     let mut out = String::with_capacity(name.len());
     for c in name.chars() {
         match c {

@@ -8,7 +8,11 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 
 ### 中文
 
+- 存档放在「保存的游戏」这类文件夹、文件夹名字又和游戏对不上的 Steam 游戏（比如《闪之轨迹 III》的 `保存的游戏\FALCOM\ed8_psv3`），现在也能备份了：Ludonimbus 按 Steam 自己记下的同步文件找到存档文件夹。Ludusavi 数据库没下载下来、不认识这个游戏，或者记的是另一个版本的位置，都能找到；找存档向导也会把这个文件夹排在第一个。只备份 Steam 同步的那几类文件，旁边的日志不算。之前加进来却一直找不到存档的，在游戏页的「设置」里点「不再管理」，再从 Steam 游戏里重新备份。
+
 ### English
+
+- Steam games that keep their saves in Saved Games or a similar folder whose name doesn't match the game (Trails of Cold Steel III: `Saved Games\FALCOM\ed8_psv3`) can now be backed up: Ludonimbus finds the save folder from the files Steam itself notes it syncs. This works when Ludusavi's database couldn't be downloaded, doesn't know the game, or names another edition's folder, and the save finder lists that folder first. Only the kinds of files Steam syncs are backed up, not the logs next to them. For a game added earlier whose saves were never found, choose "Stop managing" on its Settings tab, then back it up again from the Steam games.
 
 ## 1.0.1
 

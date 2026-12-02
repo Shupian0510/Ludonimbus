@@ -36,6 +36,7 @@ pub mod achievements;
 pub mod adapters;
 pub mod artsync;
 pub mod autoart;
+pub mod autocloud;
 pub mod bind;
 pub mod browse;
 pub mod catchup;
