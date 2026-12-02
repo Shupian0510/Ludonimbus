@@ -347,26 +347,28 @@ jobs:
             --release-notes-url "https://github.com/${GITHUB_REPOSITORY}/releases/tag/${GITHUB_REF_NAME}" \
             --submit
 
-  # Post the release notes (English, then Chinese) to the Discord #updates
-  # channel. Needs the DISCORD_RELEASE_WEBHOOK secret (that channel's webhook
-  # URL); skipped without it.
+  # Post the release notes to Discord: English to #updates, Chinese to #更新.
+  # Needs the DISCORD_RELEASE_WEBHOOK / DISCORD_RELEASE_WEBHOOK_ZH secrets
+  # (those channels' webhook URLs); a language without one is skipped, and the
+  # job without both.
   discord:
     needs: publish
     runs-on: ubuntu-latest
     env:
-      DISCORD_RELEASE_WEBHOOK: ${{ secrets.DISCORD_RELEASE_WEBHOOK }}
+      HAS_WEBHOOK: ${{ secrets.DISCORD_RELEASE_WEBHOOK != '' || secrets.DISCORD_RELEASE_WEBHOOK_ZH != '' }}
     steps:
       - uses: actions/checkout@v4
-        if: env.DISCORD_RELEASE_WEBHOOK != ''
+        if: env.HAS_WEBHOOK == 'true'
         with:
           sparse-checkout: scripts
       - name: Post the release notes to Discord
-        if: env.DISCORD_RELEASE_WEBHOOK != ''
+        if: env.HAS_WEBHOOK == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_RELEASE_WEBHOOK }}
+          DISCORD_WEBHOOK_URL_ZH: ${{ secrets.DISCORD_RELEASE_WEBHOOK_ZH }}
         run: |
           set -euo pipefail
           gh release view "$TAG" --json name,tagName,body,url > release.json
