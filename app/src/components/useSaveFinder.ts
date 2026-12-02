@@ -64,8 +64,9 @@ export function useSaveFinder(game: FinderGame, onDone: (c: FinderChoice) => Pro
 
   // The likely one is ticked once both lists are in, so finding the saves is
   // one click when Ludonimbus is sure: Ludusavi's entry with saves here, else
-  // a likely folder with saves, else Ludusavi's entry found by name. The user
-  // can untick it; nothing is used before 「添加」.
+  // a likely folder with saves, else Ludusavi's entry found by name, else
+  // where the game's engine says it will save (not played here yet). The
+  // user can untick it; nothing is used before 「添加」.
   const autoPicked = useRef(false);
   useEffect(() => {
     if (autoPicked.current || !titles || !suggestions || title !== null || picked.size > 0) return;
@@ -73,9 +74,11 @@ export function useSaveFinder(game: FinderGame, onDone: (c: FinderChoice) => Pro
     const withFiles = titles.find((x) => x.likely && x.files > 0);
     const folder = suggestions.find((c) => c.likely && c.files > 0);
     const byName = titles.find((x) => x.likely);
+    const unplayed = suggestions.find((c) => c.likely);
     if (withFiles) setTitle(withFiles.title);
     else if (folder) setPicked(new Map([[folder.path, folder]]));
     else if (byName) setTitle(byName.title);
+    else if (unplayed) setPicked(new Map([[unplayed.path, unplayed]]));
   }, [titles, suggestions, title, picked]);
 
   /** The game's entry in Ludusavi's database and folders exclude each other. */

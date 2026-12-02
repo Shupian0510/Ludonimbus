@@ -17,12 +17,12 @@
 
 ## T2：Steam Deck / DroidDeck 上添加游戏
 
-自动测试：`gamefolder.rs`（哪个文件夹是游戏、它可能叫什么）、`add_games.rs` 的 `games_of_a_folder_are_found_and_recognised`、`ludusavi_is_found_and_asked_on_linux`（只在 Linux）、`windows_games_on_linux_save_in_their_proton_prefix`、`ludusavi.rs` 的 `finds_the_bundled_program`、`spec.rs` 的 `windows_folders_of_a_game_not_in_steam_yet`。真实的 Ludusavi Linux 程序没有在测试里跑过。
+自动测试：`gamefolder.rs`（哪个文件夹是游戏、它可能叫什么）、`add_games.rs` 的 `games_of_a_folder_are_found_and_recognised`、`ludusavi_is_found_and_asked_on_linux`（只在 Linux）、`windows_games_on_linux_save_in_their_proton_prefix`、`ludusavi.rs` 的 `finds_the_bundled_program`、`spec.rs` 的 `windows_folders_of_a_game_not_in_steam_yet`。2026-12-02 在 WSL 里用真实的 AppImage（rc.35）和里面的 Ludusavi 0.31.0 跑过：包装器旁边有 `ludusavi`，五个样例游戏认出四个（带版本号、中文名 + Steam 应用 ID、`x64` 子文件夹），Proton 前缀里的存档能备份、删掉、取回；大屏幕（虚拟屏幕 + 键盘）从选 .exe 到加入 Steam 走通。没有真的 Steam、Proton 和手柄。
 
 用户反馈：DroidDeck 里「扫描文件夹」看不到 .exe，选游戏的文件夹也加不了。
 
 1. DroidDeck，大屏幕：设置 → 关于（或桌面界面的设置）里 Ludusavi **应该**有版本号，不是「未找到」。〔核实〕 `~/.config/Ludonimbus/bin` 里有 `ludusavi`。
-2. 添加游戏 → 扫描文件夹…：上面一排**应该**有「安卓存储」；打开游戏所在的文件夹，**应该**能看到 .exe。
+2. 添加游戏 → 扫描文件夹…：上面一排**应该**有「安卓存储」；高亮**应该**在第一个文件夹上（不在「取消」上，多开几次看看）；打开游戏所在的文件夹，**应该**能看到 .exe。
 3. 在游戏自己的文件夹按 X：Ludusavi 认识的游戏**应该**排在最前并勾上，Y 加入；不认识的**应该**直接打开「存档在哪里」，很可能的位置已经勾上（没玩过的写「还没有存档」）。
 4. 在 .exe 上按 A：和第 3 步一样的结果。选放很多游戏的文件夹：一个游戏一行，没识别的在「需要指定存档位置」里。
 5. 加完**应该**问要不要加入 Steam；加入后从 Steam 启动，存一次档退出，游戏页**应该**有存档、能同步。〔核实〕 存档是不是在 `steamapps/compatdata/<编号>/pfx/drive_c/users/steamuser` 下面；同一个游戏在电脑上加过的，两边能互相取回。

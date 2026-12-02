@@ -48,7 +48,6 @@ export function Browse({
       (l) => {
         if (!live) return;
         setList(l);
-        requestAnimationFrame(focusFirst);
       },
       (e) => {
         if (!live) return;
@@ -60,6 +59,13 @@ export function Browse({
     return () => void (live = false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [at, hidden]);
+
+  // Once the list is drawn: before that the only button to highlight is Cancel, and A would close the browser.
+  useEffect(() => {
+    if (!list) return;
+    const id = requestAnimationFrame(focusFirst);
+    return () => cancelAnimationFrame(id);
+  }, [list]);
 
   const up = () => list?.parent && setAt(list.parent);
   const pickHere = () => list && mode === "folder" && onPick(list.path);
