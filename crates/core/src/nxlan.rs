@@ -238,19 +238,20 @@ fn update_devices<T>(f: impl FnOnce(&mut Vec<Paired>) -> T) -> Result<T> {
     Ok(out)
 }
 
-/// Forget a paired Switch: its token stops working, and so does the
-/// Google Drive sign-in it had of its own.
+/// Forget a paired Switch: its token stops working, and the Switch deletes
+/// the cloud's sign-in it was given when it next asks this PC (401).
 pub fn remove_device(id: &str) -> Result<()> {
-    google_revoke(id);
+    google_forget(id);
     update_devices(|list| list.retain(|d| d.id != id))
 }
 
 /// Let a paired Switch reach the cloud itself, or stop it (protocol 4).
-/// Turning it off revokes the Google Drive sign-in made for it; a WebDAV
-/// password or S3 key it was given stays valid until the owner changes it.
+/// Turned off, the Switch deletes what it was given when it next asks this
+/// PC (403). Until then a Google Drive sign-in stays valid ([`google_forget`]),
+/// as does a WebDAV password or S3 key until the owner changes it.
 pub fn set_direct(id: &str, on: bool) -> Result<()> {
     if !on {
-        google_revoke(id);
+        google_forget(id);
     }
     update_devices(|list| list.iter_mut().find(|d| d.id == id).map(|d| d.direct = on))?.ok_or_else(|| anyhow!("unknown device"))
 }
@@ -287,7 +288,7 @@ fn google_key(id: &str) -> String {
 
 /// Sign in to Google Drive for this Switch: the same app as this PC's, its
 /// own refresh token (`drive.file`: only Ludonimbus's files), which the
-/// Switch gets with the cloud's settings and which is revoked on its own.
+/// Switch gets with the cloud's settings.
 pub fn google_authorize(id: &str) -> Result<()> {
     let cfg = config::load()?;
     let config::CloudConfig::GoogleDrive { client_id, client_secret, .. } = &cfg.cloud else {
@@ -306,12 +307,13 @@ pub fn google_authorize(id: &str) -> Result<()> {
     crate::cloud::secrets::store(&google_key(id), &got.refresh_token)
 }
 
-/// Revoke and forget the Google Drive sign-in made for this Switch, if any.
-pub fn google_revoke(id: &str) {
-    if let Ok(Some(token)) = crate::cloud::secrets::load(&google_key(id)) {
-        let _ = ureq::post("https://oauth2.googleapis.com/revoke").timeout(Duration::from_secs(15)).send_form(&[("token", token.as_str())]);
-        let _ = crate::cloud::secrets::clear(&google_key(id));
-    }
+/// Forget the Google Drive sign-in made for this Switch, if any. It is not
+/// revoked with Google: revoking one sign-in takes back what the account
+/// granted the whole Google Cloud project, which signs out every device of
+/// the account (the PCs, and the handhelds connected with a code).
+/// <https://developers.google.com/identity/protocols/oauth2/native-app#tokenrevoke>
+fn google_forget(id: &str) {
+    let _ = crate::cloud::secrets::clear(&google_key(id));
 }
 
 /// Why a Switch can't reach this cloud itself, if it can't: only WebDAV
@@ -2482,5 +2484,43 @@ mod tests {
         assert_eq!(body, b"body");
         let mut body = Vec::new();
         assert!(read_body(&mut &b"sho"[..], &mut body, 4, None).is_err(), "shorter than it said");
+    }
+
+    /// Turning direct access off and removing a Switch drop this PC's copy of
+    /// the Google Drive sign-in made for it, and only that one.
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn a_switchs_google_sign_in_is_forgotten_here() {
+        use crate::cloud::secrets;
+        let mut env = crate::paths::TestEnv::new();
+        let tmp = tempfile::tempdir().unwrap();
+        env.set("LUDONIMBUS_HOME", tmp.path());
+        // In the system's credential store: ids nobody else uses, cleared below.
+        let ids: Vec<String> = ["a", "b"].iter().map(|n| format!("test-{n}-{}", ulid::Ulid::new())).collect();
+        struct Clear<'a>(&'a [String]);
+        impl Drop for Clear<'_> {
+            fn drop(&mut self) {
+                for id in self.0 {
+                    let _ = secrets::clear(&google_key(id));
+                }
+            }
+        }
+        let _clear = Clear(&ids);
+        let (a, b) = (ids[0].as_str(), ids[1].as_str());
+        let sign_in = |id: &str| {
+            let paired = json!({ "id": id, "name": "Switch", "tokenHash": "", "pairedAt": Utc::now(), "lastSeen": null, "users": [], "direct": true });
+            update_devices(|list| list.push(serde_json::from_value(paired).unwrap())).unwrap();
+            secrets::store(&google_key(id), "refresh-token").unwrap();
+        };
+        sign_in(a);
+        sign_in(b);
+
+        set_direct(a, false).unwrap();
+        assert!(!has_google(a) && has_google(b));
+        set_direct(b, true).unwrap();
+        assert!(has_google(b), "kept while direct access is on");
+        remove_device(b).unwrap();
+        assert!(!has_google(b));
+        assert_eq!(devices().iter().map(|d| d.id.as_str()).collect::<Vec<_>>(), [a]);
     }
 }
