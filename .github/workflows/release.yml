@@ -1,8 +1,9 @@
 name: Release
 
 # Push a tag like v1.0.0 (on main) to build the Windows installer and the
-# Linux download, sign them, create the GitHub Release, and publish
-# latest.json for in-app updates. docs/release-process.md has the steps.
+# Linux AppImages, sign them, create the GitHub Release (its text ends with
+# each platform's download link and install guide), and publish latest.json
+# for in-app updates. docs/release-process.md has the steps.
 #
 # Rehearsal: run this workflow by hand (Actions → Release → Run workflow) on
 # any branch. It builds everything the same way, as version
@@ -68,14 +69,20 @@ jobs:
           "installer=Ludonimbus_${version}_x64-setup.exe" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
       # release-notes.md feeds latest.json (the in-app dialog splits it at
-      # "### English"); release-body.md is the GitHub Release text.
+      # "### English"); release-body.md is the GitHub Release text: the notes,
+      # then after a "---" each platform's download link with its install
+      # guide (scripts/release-downloads.mjs, also in the Discord posts) and
+      # the code signing policy.
       - name: Release notes from CHANGELOG.md (must be bilingual)
         shell: pwsh
         run: |
           $notes = (./scripts/changelog-section.ps1 -Version "${{ steps.version.outputs.base }}") -join "`n"
           Set-Content -Path release-notes.md -Value $notes -Encoding utf8NoBOM -NoNewline
+          $downloads = (node scripts/release-downloads.mjs --version "${{ steps.version.outputs.version }}" --repo "${{ github.repository }}") -join "`n"
+          if ($LASTEXITCODE -ne 0 -or -not $downloads) { throw "release-downloads.mjs failed" }
+          $notes += "`n`n---`n`n$downloads"
           if ($env:SIGN -eq 'true') {
-            $notes += "`n`n---`n`n[Code signing policy](https://github.com/${{ github.repository }}#code-signing-policy)"
+            $notes += "`n`n[Code signing policy](https://github.com/${{ github.repository }}#code-signing-policy)"
           }
           Set-Content -Path release-body.md -Value $notes -Encoding utf8NoBOM -NoNewline
 
@@ -313,9 +320,10 @@ jobs:
             gh release delete "$TAG" --yes
           fi
           # Upload as a draft first, so the updater never sees a release without latest.json.
+          # Linux is one file per architecture: the AppImage installs itself
+          # (core::selfinstall); the tarball stays a CI artifact.
           gh release create "$TAG" \
             windows/*.exe windows/*.sig windows/latest.json \
-            linux/Ludonimbus-linux-x86_64.tar.gz linux-arm/Ludonimbus-linux-aarch64.tar.gz \
             linux/Ludonimbus-*-x86_64.AppImage linux-arm/Ludonimbus-*-aarch64.AppImage \
             linux/Ludonimbus-decky.zip \
             --verify-tag --draft --title "Ludonimbus $TAG" --notes-file windows/release-body.md

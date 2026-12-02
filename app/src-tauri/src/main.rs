@@ -73,6 +73,34 @@ fn main() {
         ludonimbus_core::headless::run(false);
         return;
     }
+    // Linux: `--uninstall` (from a terminal) removes Ludonimbus from this
+    // device; settings and sync records stay (core::selfinstall).
+    #[cfg(target_os = "linux")]
+    if std::env::args().skip(1).any(|a| a == ludonimbus_core::selfinstall::UNINSTALL_ARG) {
+        match autostart::remove() {
+            Ok(true) => println!("{}", tr!("已关闭开机启动", "Removed starting with the computer")),
+            Ok(false) => {}
+            Err(e) => println!("! {e:#}"),
+        }
+        for line in ludonimbus_core::selfinstall::uninstall() {
+            println!("{line}");
+        }
+        return;
+    }
+    // Linux: an AppImage opened from anywhere installs itself into the home
+    // folder and starts from there, or starts the installed copy when that
+    // one is as new (core::selfinstall). Not for the launch wrapper's
+    // questions, which it starts from the installed copy already.
+    #[cfg(target_os = "linux")]
+    if !matches!(handheld::mode(), handheld::Mode::Prompt(_)) {
+        if let ludonimbus_core::selfinstall::Outcome::Start { path, fresh } = ludonimbus_core::selfinstall::at_start(include_bytes!("../icons/128x128@2x.png"))
+        {
+            let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+            if ludonimbus_core::selfinstall::start_instead(&path, &args, fresh) {
+                return;
+            }
+        }
+    }
     // DroidDeck's x86 runtime can lack the OpenGL ES library that WebKit
     // loads for accelerated compositing. Set the fallback before GTK starts.
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
@@ -152,6 +180,15 @@ fn main() {
             if cfg!(target_os = "linux") {
                 std::thread::spawn(|| {
                     let log = |m: String| ludonimbus_core::logger::log("app", m);
+                    // Just installed by the AppImage that was opened: the
+                    // background service, which syncs in Game Mode, goes on.
+                    let s = ludonimbus_core::service::state();
+                    if ludonimbus_core::selfinstall::just_installed() && s.systemd && !s.installed {
+                        match ludonimbus_core::service::install() {
+                            Ok(lingering) => log(format!("the background service is on (keeps running after logging out: {lingering})")),
+                            Err(e) => log(format!("could not set up the background service: {e:#}")),
+                        }
+                    }
                     match ludonimbus_core::service::follow_appimage() {
                         Ok(true) => log("the background service runs this AppImage now".into()),
                         Ok(false) => {}

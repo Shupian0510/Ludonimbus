@@ -137,6 +137,7 @@ fn roots(v: &mut impl TypeVisitor) {
     v.visit::<ludonimbus_core::browse::DirListing>();
     v.visit::<handheld::LaunchInfo>();
     v.visit::<handheld::HandheldInfo>();
+    v.visit::<handheld::DeckyInstalled>();
     v.visit::<config::HandheldMode>();
     v.visit::<pads::Pad>();
     v.visit::<savelib::Newer>();

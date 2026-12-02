@@ -5,13 +5,26 @@
 // language, notifications, recently deleted, the big screen, Steam, the
 // Switch, updates, a report); the desktop view keeps the finer settings.
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
-import { api, errorText, type HandheldInfo, type HandheldMode, type Overview, type Settings as SettingsData, type TrashedSnapshot } from "../api";
+import {
+  api,
+  errorText,
+  type HandheldInfo,
+  type HandheldMode,
+  type Overview,
+  type Settings as SettingsData,
+  type TrashedSnapshot,
+  type UpdateInfo,
+  type UpdateProgress,
+} from "../api";
 import type { DeviceInfo } from "../bindings/DeviceInfo";
 import type { NxStatus } from "../bindings/NxStatus";
+import { deckyCanInstall, deckyDone } from "../components/decky";
 import { DeviceChip, When } from "../components/kit";
 import { Icon, Spinner, useUi } from "../components/ui";
 import { bytes } from "../format";
 import { LANGS, type LangPref, msg, useI18n } from "../i18n";
+import { DISCORD_URL } from "../links";
+import { useTauriEvent } from "../useTauriEvent";
 import { Accounts } from "./Accounts";
 import { Dialog } from "./Dialog";
 import { Keyboard } from "./Keyboard";
@@ -78,6 +91,16 @@ export function SettingsPage({
   const [sounds, setSounds] = useSounds();
   const shown = useLayout();
   const [layoutChoice, setLayoutChoice] = useState<Layout | null>(chosenLayout());
+  // A new version: the row installs it with one press (no tray or desktop in Game Mode).
+  const [upd, setUpd] = useState<UpdateInfo | null>(null);
+  const [updating, setUpdating] = useState(false);
+  const [progress, setProgress] = useState<UpdateProgress | null>(null);
+  useTauriEvent<UpdateProgress>("update-progress", setProgress);
+  useEffect(() => {
+    api.checkUpdate().then(setUpd, () => undefined);
+  }, []);
+  // The Discord community: its QR code, to open on a phone.
+  const [community, setCommunity] = useState<string | null>(null);
 
   const load = useCallback(() => {
     api.handheldInfo().then(setInfo, () => undefined);
@@ -137,10 +160,28 @@ export function SettingsPage({
       await api.setLanguage(p);
       setPref(p);
     });
+  // Known to be there: download and install it (the app reopens). Else look again.
   const update = () =>
     run(async () => {
-      const u = await api.checkUpdate();
-      ui.toast(u.available ? `Ludonimbus ${u.version ?? ""}` : msg().settings.upToDate(u.current), u.available ? "info" : "ok");
+      if (updating) return;
+      if (!upd?.available) {
+        const u = await api.checkUpdate();
+        setUpd(u);
+        ui.toast(u.available ? msg().handheld.updateReady(u.version ?? "") : msg().settings.upToDate(u.current), u.available ? "info" : "ok");
+        return;
+      }
+      setUpdating(true);
+      try {
+        await api.installUpdate();
+      } catch (e) {
+        setUpdating(false);
+        setProgress(null);
+        throw e;
+      }
+    });
+  const openCommunity = () =>
+    run(async () => {
+      setCommunity(await api.qrSvg(DISCORD_URL));
     });
   const addToSteam = () =>
     run(async () => {
@@ -151,13 +192,10 @@ export function SettingsPage({
       ui.toast(msg().handheld.steamAdded, "ok");
       load();
     });
-  // Linux: the Decky plugin (a terminal asks for the password; in DroidDeck it goes straight in) and the background service.
+  // Linux: the Decky plugin (Decky Loader or DroidDeck's Decky takes it straight in, else a terminal asks for the password) and the background service.
   const deckyInstall = () =>
     run(async () => {
-      const direct = !!info?.decky?.direct;
-      const lingering = await api.deckyInstall();
-      if (direct) ui.toast(msg().handheld.deckyDroidDone, "ok");
-      else ui.toast(lingering === false ? msg().handheld.serviceLinger : msg().handheld.deckyTerminal);
+      deckyDone(await api.deckyInstall(), ui);
       load();
     });
   const deckySave = () =>
@@ -268,9 +306,9 @@ export function SettingsPage({
           key: "steam",
           label: h.steamTitle,
           icon: "steam",
-          value: info ? (info.inSteam ? h.steamIn : h.steamNot) : undefined,
-          help: h.steamHelp,
-          disabled: !!info?.inSteam,
+          value: info ? (info.inSteam?.stale ? h.steamStale : info.inSteam ? h.steamIn : h.steamNot) : undefined,
+          help: info?.inSteam?.stale ? h.steamStaleHint : h.steamHelp,
+          disabled: !!info?.inSteam && !info.inSteam.stale,
           onPress: () => void addToSteam(),
         },
         ...(info?.decky
@@ -281,7 +319,7 @@ export function SettingsPage({
                 icon: "download",
                 value: info.decky.installed != null ? (info.decky.installed === info.decky.bundled ? h.deckyIn : h.deckyOld) : info.decky.loader ? h.deckyNot : h.deckyNoLoader,
                 help: info.decky.droiddeck && !info.decky.loader ? h.deckyDroidLoader : h.guide.deckyWhy,
-                disabled: !(info.decky.terminal || info.decky.direct) || info.decky.installed === info.decky.bundled,
+                disabled: !deckyCanInstall(info.decky) || info.decky.installed === info.decky.bundled,
                 onPress: () => void deckyInstall(),
               },
               { key: "deckyzip", label: h.deckySave, icon: "archive", help: info.decky.droiddeck ? h.deckyHintDroid : h.deckyHint, onPress: () => void deckySave() },
@@ -316,7 +354,22 @@ export function SettingsPage({
     {
       title: h.setGroups.about,
       rows: [
-        { key: "update", label: h.checkUpdate, icon: "download", value: settings ? `Ludonimbus ${settings.version}` : undefined, help: h.updateHelp, onPress: () => void update() },
+        {
+          key: "update",
+          label: upd?.available && upd.version ? h.updateTo(upd.version) : h.checkUpdate,
+          icon: "download",
+          value: updating
+            ? progress
+              ? t.update.downloaded(bytes(progress.downloaded), progress.total ? bytes(progress.total) : null)
+              : h.updating
+            : settings
+              ? `Ludonimbus ${settings.version}`
+              : undefined,
+          help: upd?.available && upd.version ? h.updateReady(upd.version) : h.updateHelp,
+          disabled: updating,
+          onPress: () => void update(),
+        },
+        { key: "community", label: h.community, icon: "chat", value: DISCORD_URL.replace(/^https?:\/\//, ""), help: h.communityHelp, onPress: () => void openCommunity() },
         { key: "report", label: t.settings.feedback, icon: "flag", help: t.report.privacy, onPress: () => setReporting(true) },
         { key: "guide", label: h.guide.again, icon: "sparkles", help: h.guideHelp, onPress: onGuide },
         { key: "desktop", label: h.toDesktop, icon: "devices", help: h.desktopHelp, onPress: onDesktop },
@@ -404,6 +457,19 @@ export function SettingsPage({
         />
       )}
       {reporting && <ReportBig kind="feedback" gameKey={null} onClose={() => setReporting(false)} />}
+      {community && (
+        <Dialog
+          title={h.community}
+          onClose={() => setCommunity(null)}
+          buttons={[
+            { b: "a", label: h.communityOpen, onPress: () => void api.openPath(DISCORD_URL).catch((e) => ui.toast(errorText(e), "bad")) },
+            { b: "b", label: h.back, onPress: () => setCommunity(null) },
+          ]}
+        >
+          <img className="hh-qr" src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(community)}`} alt={DISCORD_URL} />
+          <p className="muted">{DISCORD_URL.replace(/^https?:\/\//, "")}</p>
+        </Dialog>
+      )}
       {pairing && nx?.pairingCode && (
         <Dialog title={t.nx.codeTitle} onClose={() => void nxStopPairing()} buttons={[{ b: "b", label: h.cancel, onPress: () => void nxStopPairing() }]}>
           <p className="hh-code">{nx.pairingCode}</p>

@@ -23,6 +23,11 @@ terminal: boolean,
  */
 direct: boolean, 
 /**
+ * Decky Loader runs and answers: it installs the plugin itself, no
+ * terminal or password (see core::deckyapi).
+ */
+api: boolean, 
+/**
  * Running in DroidDeck: Decky Loader comes from its More › Decky, and
  * a saved ZIP goes to Android's Download for its From ZIP.
  */

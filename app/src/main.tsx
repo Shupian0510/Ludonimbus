@@ -52,10 +52,15 @@ function useNxInboxNews(view: "desktop" | "handheld") {
 }
 
 /** The desktop view or the handheld view (the window can switch between them). */
-function Shell({ start }: { start: "desktop" | "handheld" }) {
+function Shell({ start, installed }: { start: "desktop" | "handheld"; installed: boolean }) {
   const [view, setView] = useState(start);
   useHandheldZoom(view === "handheld");
   useNxInboxNews(view);
+  // Linux: the AppImage that was opened just installed itself and started this copy.
+  const ui = useUi();
+  useEffect(() => {
+    if (installed) ui.toast(msg().update.installedHere, "ok");
+  }, [installed, ui]);
   // Opened again from the Xbox full screen experience or Steam Big Picture.
   useTauriEvent("show-handheld", () => setView("handheld"));
   // Every way into the big screen goes full screen (the sidebar's, a second
@@ -91,7 +96,7 @@ function render(lang: LangPref, launch: LaunchInfo) {
   ReactDOM.createRoot(document.getElementById("root")!).render(
     <React.StrictMode>
       <I18nProvider initial={lang}>
-        <UiProvider>{launch.mode === "prompt" && launch.prompt ? <Question request={launch.prompt} platforms={launch.platforms ?? {}} /> : <Shell start={launch.mode === "handheld" ? "handheld" : "desktop"} />}</UiProvider>
+        <UiProvider>{launch.mode === "prompt" && launch.prompt ? <Question request={launch.prompt} platforms={launch.platforms ?? {}} /> : <Shell start={launch.mode === "handheld" ? "handheld" : "desktop"} installed={!!launch.installed} />}</UiProvider>
       </I18nProvider>
     </React.StrictMode>,
   );
@@ -104,7 +109,7 @@ if (toastWindow) {
   ReactDOM.createRoot(document.getElementById("root")!).render(<AchievementToast />);
 } else {
   // Read the saved language first so the window never flashes the other one.
-  const desktop: LaunchInfo = { mode: "desktop", prompt: null, platforms: {} };
+  const desktop: LaunchInfo = { mode: "desktop", prompt: null, platforms: {}, installed: false };
   Promise.all([api.language().then(asPref, () => "system" as LangPref), api.launchMode().catch(() => desktop)]).then(([lang, launch]) =>
     render(lang, launch),
   );

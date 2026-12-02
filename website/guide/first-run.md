@@ -66,6 +66,16 @@
 
 ![首次使用引导：这台设备接上了](/screenshots/zh-CN/guide-joined.png)
 
+## 设置这台设备 {#device}
+
+找到 Steam 的电脑和 Linux 设备，在最后一页之前还有一步：
+
+- **从 Steam 游戏库打开 Ludonimbus**：点「加到 Steam 并继续」，Ludonimbus 就在 Steam 游戏库里了，在 Steam 大屏幕和 Steam Deck 的游戏模式里从游戏库打开，直接进[大屏幕模式](../platforms/handheld.md)。Steam 开着时，装了 Steam 插件就直接加进去；没装的话先问一句，再关闭并重新打开 Steam。
+- **Decky 插件**（Linux）：点「安装」，Decky Loader 自己装好，不用终端和密码，见 [Decky 插件](../platforms/linux.md#decky)。
+- **后台服务**（Linux）：游戏模式里替桌面版同步。AppImage 自己安装时已经开好；没开的话点「开启」。
+
+这一步也可以跳过，以后都在「设置 → 大屏幕与 Switch」里。
+
 ## 引导里没有的
 
 封面（SteamGridDB）在游戏页的「更换封面」里，见[封面与 SteamGridDB](../steam/artwork.md)；Steam 插件和掌机在「设置」里，见[在 Steam 里显示云存档状态](../steam/status-in-steam.md)和[掌机和手柄界面](../platforms/handheld.md)。

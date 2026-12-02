@@ -14,6 +14,7 @@ import type {
   CloudGameInfo,
   CloudLibrary,
   CollectionStats,
+  DeckyInstalled,
   DeviceGames,
   DeviceInfo,
   DirListing,
@@ -94,6 +95,8 @@ export type {
   CloudOnlyView,
   CollectionStats,
   ConflictInfo,
+  DeckyInfo,
+  DeckyInstalled,
   DeviceGames,
   DeviceHas,
   DeviceInfo,
@@ -347,7 +350,7 @@ export const api = {
   setHandheldMode: (mode: HandheldMode) => invoke<void>("set_handheld_mode", { mode }),
   steamAddLudonimbus: (account: string, closeSteam: boolean) => invoke<number>("steam_add_ludonimbus", { account, closeSteam }),
   /** Opens a terminal that installs the Decky plugin; whether the background service, set up first, keeps running after logging out (null: it was there). */
-  deckyInstall: () => invoke<boolean | null>("decky_install"),
+  deckyInstall: () => invoke<DeckyInstalled>("decky_install"),
   /** Where the Decky plugin's ZIP file went. */
   deckySaveZip: () => invoke<string>("decky_save_zip"),
   /** Whether the background service keeps running after logging out. */

@@ -64,8 +64,10 @@ git merge origin/main
 - `Ludonimbus_X.Y.Z_x64-setup.exe`：Windows 安装包（附带 Steam 插件 `millennium/ludonimbus.star`），配置了 SignPath 时带 Authenticode 签名
 - `Ludonimbus_X.Y.Z_x64-setup.exe.sig`：更新签名
 - `latest.json`：自动更新读取的版本信息，说明文字来自 CHANGELOG.md
-- `Ludonimbus-linux-x86_64.tar.gz`：Linux / Steam Deck 下载包（AppImage、启动包装器、后台服务、安装脚本）
-- `Ludonimbus-decky.zip`：Decky 插件
+- `Ludonimbus-X.Y.Z-x86_64.AppImage`、`Ludonimbus-X.Y.Z-aarch64.AppImage`：Linux / Steam Deck / DroidDeck，各一个文件，打开就自己安装（`core::selfinstall`）；更新签名写进 `latest.json`
+- `Ludonimbus-decky.zip`：Decky 插件（应用里一键安装；这个文件给手动安装用）
+
+Release 的说明是 CHANGELOG.md 的那一节，后面在 `---` 之后附上每个平台的下载链接和对应的安装说明（[`scripts/release-downloads.mjs`](../scripts/release-downloads.mjs)，Discord 的帖子用同一份）；改了发布的文件名或安装文档的标题时一起改它。Linux 的 tar 包（启动包装器、后台服务、安装脚本）只留在 CI 产物里，Flatpak 任务要用。
 
 ## 修已发布的版本
 
@@ -95,7 +97,7 @@ git merge origin/main
 
 ## Discord
 
-Release 发布后，`release.yml` 的 `discord` 任务把这个版本的更新说明发到 Discord：英文发到 `#updates`，中文发到 `#更新`（`scripts/discord-release.mjs`）。成员进服时在新成员引导里选语言，只看得到自己选的语言的频道（两种都选就两个都看得到）。每种语言一条普通消息：大标题、列表里冒号前的小标题加粗、末尾是下载链接；超过 Discord 一条消息的 2000 字符时，在换行处截断并附上完整说明的链接。
+Release 发布后，`release.yml` 的 `discord` 任务把这个版本的更新说明发到 Discord：英文发到 `#updates`，中文发到 `#更新`（`scripts/discord-release.mjs`）。成员进服时在新成员引导里选语言，只看得到自己选的语言的频道（两种都选就两个都看得到）。每种语言一条普通消息：大标题、列表里冒号前的小标题加粗、末尾是每个平台的下载链接和安装说明；超过 Discord 一条消息的 2000 字符时，在换行处截断并附上完整说明的链接。
 
 - 需要 `DISCORD_RELEASE_WEBHOOK`（英文）和 `DISCORD_RELEASE_WEBHOOK_ZH`（中文，见下面的 Secrets）；少一个就只发另一种语言，两个都没有时这个任务直接跳过。
 - 发出去之前想看看样子：`gh release view v1.0.0 --json name,tagName,body,url > release.json`，然后 `node scripts/discord-release.mjs release.json --dry-run`。
@@ -182,7 +184,7 @@ Linux 下载包只有一份构建定义（[`linux-package.yml`](../.github/workf
 - **Releasing.** Tidy the current section of `CHANGELOG.md` on `dev` → `gh workflow run release.yml --ref dev` and test the candidate → `./scripts/release.ps1` opens the pull request `dev → main` (merge with **Create a merge commit**) → on `main`, `./scripts/release.ps1 -Tag` → afterwards merge `main` back into `dev` and set the next version with `./scripts/bump-version.ps1`.
 - **Hotfix.** Branch `hotfix/*` from `main`, bump the patch version, pull request into `main`, tag, then merge `main` back into `dev`.
 - **Documentation site.** Deployed from `main`. Documentation of new features goes into `dev` with the feature and goes live with the release; corrections for the released version go through `docs/*` into `main`.
-- **Release contents.** Windows installer, its updater signature and `latest.json`; `Ludonimbus-linux-x86_64.tar.gz`; `Ludonimbus-decky.zip`. Code signing through SignPath pauses the release twice for approval (see [code-signing.md](code-signing.md)).
+- **Release contents.** Windows installer, its updater signature and `latest.json`; one AppImage per architecture (x86_64, aarch64), which installs itself; `Ludonimbus-decky.zip`. The release text is the CHANGELOG section followed, after a `---`, by each platform's download link and install guide (`scripts/release-downloads.mjs`, also used for the Discord posts). The Linux tarball stays a CI artifact (the Flatpak job uses it). Code signing through SignPath pauses the release twice for approval (see [code-signing.md](code-signing.md)).
 - **winget.** The package is `Shupian0510.Ludonimbus`. After each release, the `winget` job runs Komac (pinned version and SHA-256) to open an update pull request on microsoft/winget-pkgs. It needs the `WINGET_TOKEN` secret and is skipped without it.
 - **Discord.** After each release, the `discord` job posts the version's notes with `scripts/discord-release.mjs`: English to `#updates`, Chinese to `#更新` (members see the channel of the language they picked in the server's onboarding). Each is one wide message with Discord formatting, cut with a link to the full notes past Discord's 2000 characters. It needs the `DISCORD_RELEASE_WEBHOOK` and `DISCORD_RELEASE_WEBHOOK_ZH` secrets (those channels' webhook URLs); a language without one is skipped, and the job without both. Preview a message with `node scripts/discord-release.mjs release.json --dry-run`. Don't also add a GitHub webhook for Discord in the repository settings, or every release is posted twice.
 - **Repository settings.** A ruleset on each of `main` and `dev` (pull request, `ok` check, no force push, no deletion, no bypass list; 0 approvals until there is a second maintainer). Secrets are not available to pull requests from forks; tests don't need them.

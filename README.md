@@ -107,15 +107,14 @@ Use cases: [cloud saves for non-Steam games](https://shupian0510.github.io/Ludon
 
 From [Releases](https://github.com/Shupian0510/Ludonimbus/releases/latest):
 
-| Device | Download | Notes |
-|---|---|---|
-| Windows 10 / 11 (64-bit) | `Ludonimbus_x.y.z_x64-setup.exe` | Installs for the current user, no administrator rights needed |
-| Linux (x86-64) | `Ludonimbus-x.y.z-x86_64.AppImage` | Preview |
-| Linux (ARM64), DroidDeck | `Ludonimbus-x.y.z-aarch64.AppImage` | Preview; DroidDeck's "Import from GitHub" picks it |
-| Steam Deck | the x86-64 AppImage | Preview; install the Decky plugin under Settings → Big screen & Switch |
-| Switch (Atmosphère) | `ludonimbus.nro` from [Ludonimbus-NX](https://github.com/Shupian0510/Ludonimbus-NX/releases/latest) | Copy to `sdmc:/switch/`, pair under Settings → Big screen & Switch on the PC |
+| Device | Download | How to install | Notes |
+|---|---|---|---|
+| Windows 10 / 11 (64-bit) | `Ludonimbus_x.y.z_x64-setup.exe` | [Windows](https://shupian0510.github.io/Ludonimbus/en/guide/install.html#windows) | Installs for the current user, no administrator rights needed |
+| Linux (x86-64), Steam Deck | `Ludonimbus-x.y.z-x86_64.AppImage` | [Linux and Steam Deck](https://shupian0510.github.io/Ludonimbus/en/guide/install.html#linux) | Preview; one file that installs itself, Decky plugin with one click |
+| Linux (ARM64), DroidDeck | `Ludonimbus-x.y.z-aarch64.AppImage` | [DroidDeck](https://shupian0510.github.io/Ludonimbus/en/guide/install.html#droiddeck) | Preview; DroidDeck's "Import from GitHub" picks it |
+| Switch (Atmosphère) | `ludonimbus.nro` from [Ludonimbus-NX](https://github.com/Shupian0510/Ludonimbus-NX/releases/latest) | [Switch](https://shupian0510.github.io/Ludonimbus/en/guide/install.html#switch) | Copy to `sdmc:/switch/`, pair under Settings → Big screen & Switch on the PC |
 
-Ludonimbus offers one-click updates when a new version is out (Windows and AppImage). Step-by-step instructions for each platform: [installation](https://shupian0510.github.io/Ludonimbus/en/guide/install.html).
+Ludonimbus offers one-click updates when a new version is out (Windows and Linux, also in big screen mode). Each release's notes list the files for every platform with their install guides; all of them: [installation](https://shupian0510.github.io/Ludonimbus/en/guide/install.html).
 
 > The Windows installer isn't code-signed yet, so you may see warnings while downloading or installing:
 >
