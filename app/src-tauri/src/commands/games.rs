@@ -124,8 +124,13 @@ pub async fn update_game(key: String, patch: GamePatch) -> CmdResult<()> {
             }
         }
         games::update_game(&key, |g| {
-            if let Some(n) = patch.name.filter(|n| !n.trim().is_empty()) {
-                g.name = n.trim().to_string();
+            // A new name to show: the first rename keeps the old one as the name it is matched by
+            // (versions, save locations, artwork; `games::rename`). Steam's follows (`steam_rename`).
+            if let Some(n) = patch.name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty() && *n != g.name) {
+                if g.title.is_none() {
+                    g.title = Some(g.name.clone());
+                }
+                g.name = n;
             }
             if let Some(s) = saves {
                 if s.is_empty() && g.adapter.is_none() && g.ludusavi_title.is_none() {

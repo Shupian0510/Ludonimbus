@@ -79,6 +79,9 @@ pub struct Caps {
     /// Add a non-Steam shortcut while Steam runs (`AddShortcut`; API 9).
     #[serde(default)]
     pub add_shortcut: bool,
+    /// Rename a shortcut while Steam runs (`SetShortcutName`; API 10).
+    #[serde(default)]
+    pub shortcut_name: bool,
 }
 
 impl Caps {
@@ -92,6 +95,7 @@ impl Caps {
             shortcut_icon: has("shortcutIcon"),
             collections: has("collections"),
             add_shortcut: has("addShortcut"),
+            shortcut_name: has("shortcutName"),
         }
     }
 
@@ -103,6 +107,7 @@ impl Caps {
             shortcut_icon: self.shortcut_icon || o.shortcut_icon,
             collections: self.collections || o.collections,
             add_shortcut: self.add_shortcut || o.add_shortcut,
+            shortcut_name: self.shortcut_name || o.shortcut_name,
         }
     }
 }
@@ -270,6 +275,8 @@ pub enum Want {
     /// Add a non-Steam shortcut (the request's appid is 0): the answer
     /// carries the appid Steam gave it (API 9).
     AddShortcut { name: String, exe: String, start_dir: String, launch_options: String },
+    /// Rename a shortcut (its appid stays; API 10).
+    ShortcutName(String),
 }
 
 struct Ask {
@@ -441,6 +448,10 @@ pub(crate) fn poll(hello: Hello, cfg: Option<&AppConfig>) -> Value {
                     v["kind"] = json!("shortcutIcon");
                     v["path"] = json!(path);
                 }
+                Want::ShortcutName(name) => {
+                    v["kind"] = json!("shortcutName");
+                    v["name"] = json!(name);
+                }
                 Want::AddShortcut { name, exe, start_dir, launch_options } => {
                     v["kind"] = json!("addShortcut");
                     v["name"] = json!(name);
@@ -475,7 +486,7 @@ pub(crate) fn poll(hello: Hello, cfg: Option<&AppConfig>) -> Value {
 fn takes_for(plugin: Option<&str>, a: &Ask) -> bool {
     match plugin {
         Some(acc) => acc == a.account,
-        None => !matches!(a.want, Want::Artwork { .. } | Want::ClearArtwork { .. } | Want::ShortcutIcon(_) | Want::AddShortcut { .. }),
+        None => !matches!(a.want, Want::Artwork { .. } | Want::ClearArtwork { .. } | Want::ShortcutIcon(_) | Want::ShortcutName(_) | Want::AddShortcut { .. }),
     }
 }
 
@@ -488,6 +499,7 @@ fn can(caps: Caps, want: &Want) -> bool {
         Want::Artwork { .. } | Want::ClearArtwork { .. } => caps.artwork,
         Want::ShortcutIcon(_) => caps.shortcut_icon,
         Want::AddShortcut { .. } => caps.add_shortcut,
+        Want::ShortcutName(_) => caps.shortcut_name,
     }
 }
 
@@ -575,6 +587,16 @@ pub fn ask_done(account: &str, appid: u32, want: Want) -> Result<()> {
 /// to answer.
 pub fn ask_art(account: &str, appid: u32, want: Want) -> Result<()> {
     exchange(account, appid, want, ART_ANSWER_WAIT).map(|_| ())
+}
+
+/// A plugin signed in to `account` can rename shortcuts while Steam runs.
+pub fn can_rename_shortcut(account: &str) -> bool {
+    connected_caps(account).is_some_and(|c| c.shortcut_name)
+}
+
+/// Rename a shortcut of `account` through a plugin, while Steam runs.
+pub fn rename_shortcut(account: &str, appid: u32, name: &str) -> Result<()> {
+    exchange(account, appid, Want::ShortcutName(name.into()), ART_ANSWER_WAIT).map(|_| ())
 }
 
 /// A plugin signed in to `account` can add shortcuts while Steam runs.
@@ -769,9 +791,13 @@ mod tests {
         assert_eq!(Caps::parse(""), Caps::default());
         assert_eq!(
             Caps::parse("cloud,launchOptions,artwork,shortcutIcon"),
-            Caps { cloud: true, launch_options: true, artwork: true, shortcut_icon: true, collections: false, add_shortcut: false }
+            Caps { cloud: true, launch_options: true, artwork: true, shortcut_icon: true, collections: false, add_shortcut: false, shortcut_name: false }
         );
         assert!(Caps::parse("cloud,addShortcut").add_shortcut && !Caps::parse("cloud,shortcutIcon").add_shortcut);
+        // API 10: renaming, only for a plugin that says it can.
+        assert!(Caps::parse("cloud,shortcutName").shortcut_name);
+        assert!(!can(Caps::parse("cloud,addShortcut"), &Want::ShortcutName("Hades".into())));
+        assert!(can(Caps::parse("shortcutName"), &Want::ShortcutName("Hades".into())));
         assert!(!can(
             Caps::parse("cloud,shortcutIcon"),
             &Want::AddShortcut { name: String::new(), exe: String::new(), start_dir: String::new(), launch_options: String::new() }

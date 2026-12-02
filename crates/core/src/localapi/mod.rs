@@ -95,7 +95,9 @@ use std::time::{Duration, Instant};
 /// (`POST /v1/steam/plugin/collections`, [`crate::steamcollections`]).
 /// API 9: new shortcuts while Steam runs (request `addShortcut` for plugins
 /// that say they can; the answer's `appid` is the one Steam gave it).
-pub const API_VERSION: u32 = 9;
+/// API 10: a shortcut renamed while Steam runs (request `shortcutName`, its
+/// `name`, for plugins that say they can): a game renamed in Ludonimbus.
+pub const API_VERSION: u32 = 10;
 
 fn log(msg: impl AsRef<str>) {
     logger::log("agent", msg);

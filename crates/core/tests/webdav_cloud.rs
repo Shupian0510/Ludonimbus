@@ -123,6 +123,7 @@ fn layout_and_migration(port: u16, tmp: &Path) {
         .put_game(&CloudGame {
             key: "fe".into(),
             name: "火焰纹章".into(),
+            title: None,
             adapter: Some("fe-fortunes-weave".into()),
             saves: vec![],
             exclude: vec![],

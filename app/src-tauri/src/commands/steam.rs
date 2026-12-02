@@ -86,6 +86,20 @@ pub async fn steam_set_enabled(key: String, enabled: bool, close_steam: bool) ->
     blocking(move || with_steam_closed(close_steam, || if enabled { games::steam_enable(&key) } else { games::steam_disable(&key) })).await
 }
 
+/// Give the game's Steam shortcut the name it should have now (after a
+/// rename, [`games::steam_rename`]): through the Steam plugin while Steam
+/// runs when it can, else in Steam's file, closing and reopening Steam when
+/// `close_steam` (`STEAM_RUNNING` when not). Whether the name changed.
+#[tauri::command]
+pub async fn steam_rename(key: String, close_steam: bool) -> CmdResult<bool> {
+    blocking(move || match games::steam_rename(&key) {
+        Ok(r) => Ok(r.unwrap_or(false)),
+        Err(e) if format!("{e:#}").contains("STEAM_RUNNING") => with_steam_closed(close_steam, || games::steam_rename(&key)).map(|r| r.unwrap_or(false)),
+        Err(e) => Err(e),
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn steam_repair(key: String, close_steam: bool) -> CmdResult<()> {
     blocking(move || with_steam_closed(close_steam, || games::steam_repair(&key))).await

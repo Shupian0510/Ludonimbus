@@ -29,4 +29,8 @@ collections: boolean,
 /**
  * Add a non-Steam shortcut while Steam runs (`AddShortcut`; API 9).
  */
-addShortcut: boolean, };
+addShortcut: boolean, 
+/**
+ * Rename a shortcut while Steam runs (`SetShortcutName`; API 10).
+ */
+shortcutName: boolean, };

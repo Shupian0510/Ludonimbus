@@ -220,11 +220,16 @@ fn appids(g: &GameEntry) -> (Option<u32>, Option<u32>) {
     (steam, appid)
 }
 
-/// The names a game is searched for on SteamGridDB: its own, then the
-/// title Ludusavi's database knows it by.
+/// The names a game is searched for on SteamGridDB: the one its sources
+/// know it by ([`games::match_name`]: a name the user gave it says nothing
+/// to SteamGridDB), then the title Ludusavi's database knows it by, then
+/// the name shown.
 fn names(g: &GameEntry) -> Vec<&str> {
-    let mut out = vec![g.name.as_str()];
-    out.extend(g.ludusavi_title.as_deref().filter(|t| *t != g.name));
+    let mut out = vec![games::match_name(g)];
+    out.extend(g.ludusavi_title.as_deref());
+    out.push(g.name.as_str());
+    let mut seen = std::collections::HashSet::new();
+    out.retain(|n| !n.trim().is_empty() && seen.insert(n.to_lowercase()));
     out
 }
 
@@ -362,7 +367,8 @@ pub fn sweep(cfg: &AppConfig, cloud: impl FnOnce() -> Option<Cloud>, src: &dyn S
 /// Switch names it in the console's language and an emulator or a PC
 /// version often in English.
 fn cloud_names<'a>(cfg: &'a AppConfig, cg: &'a CloudGame, cards: &'a [CloudGame], family: &HashMap<String, String>) -> Vec<&'a str> {
-    let mut out = vec![cg.name.as_str()];
+    let mut out: Vec<&str> = cg.title.as_deref().into_iter().collect();
+    out.push(cg.name.as_str());
     out.extend(cg.ludusavi_title.as_deref());
     if let Some(f) = family.get(&cg.key) {
         let same = |key: &str| key != cg.key && family.get(key) == Some(f);
