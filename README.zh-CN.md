@@ -10,21 +10,28 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Shupian0510/Ludonimbus/releases/latest"><img alt="最新版本" src="https://img.shields.io/github/v/release/Shupian0510/Ludonimbus?label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC&color=1a9fff"></a>
-  <img alt="Windows · Linux · Steam Deck" src="https://img.shields.io/badge/Windows%20%C2%B7%20Linux%20%C2%B7%20Steam%20Deck-0078d4">
-  <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-4c1"></a>
+  <a href="https://github.com/Shupian0510/Ludonimbus/releases/latest"><img alt="下载" src="https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD-1a9fff?style=for-the-badge&logo=github&logoColor=white"></a>
+  &nbsp;
+  <a href="https://discord.gg/Y6vJfBtfeF"><img alt="加入 Discord" src="https://img.shields.io/badge/%E5%8A%A0%E5%85%A5%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white"></a>
+  &nbsp;
+  <a href="https://shupian0510.github.io/Ludonimbus/"><img alt="官网与文档" src="https://img.shields.io/badge/%E5%AE%98%E7%BD%91%E4%B8%8E%E6%96%87%E6%A1%A3-2b3a55?style=for-the-badge&logo=readthedocs&logoColor=white"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Shupian0510/Ludonimbus/releases/latest"><b>下载</b></a>
-  &nbsp;·&nbsp;
-  <a href="https://shupian0510.github.io/Ludonimbus/">官网与文档</a>
-  &nbsp;·&nbsp;
+  <a href="https://github.com/Shupian0510/Ludonimbus/releases/latest"><img alt="最新版本" src="https://img.shields.io/github/v/release/Shupian0510/Ludonimbus?label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC&color=1a9fff"></a>
+  <img alt="Windows · Linux · Steam Deck" src="https://img.shields.io/badge/Windows%20%C2%B7%20Linux%20%C2%B7%20Steam%20Deck-0078d4">
+  <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-4c1"></a>
+  <a href="https://discord.gg/Y6vJfBtfeF"><img alt="Discord" src="https://img.shields.io/badge/%E4%BA%A4%E6%B5%81-Discord-5865F2?logo=discord&logoColor=white"></a>
+</p>
+
+<p align="center">
   <a href="README.md">English</a>
   &nbsp;·&nbsp;
   <a href="https://github.com/Shupian0510/Ludonimbus/issues">反馈问题</a>
-  &nbsp;·&nbsp;
-  <a href="https://discord.gg/Y6vJfBtfeF">Discord</a>
+</p>
+
+<p align="center">
+  <img src="website/public/showcase/library.webp" width="900" alt="Ludonimbus 的游戏库：每个游戏的封面、同步状态和游戏时间">
 </p>
 
 ---
@@ -52,6 +59,17 @@ Ludonimbus 是免费开源的工具，把这些都放进**你自己的**云盘�
 - **冲突时两份都留**：两台设备都改过存档时让你选择用哪一份，没选的也留着。判断新旧不看电脑的时钟。
 - **离线也能玩**：连不上云端就直接启动游戏，联网后自动补传。
 
+<table>
+  <tr>
+    <td width="50%"><img src="website/public/showcase/save-conversion.webp" alt="在一个游戏的 Xbox 应用版和 Steam 版之间转换存档"></td>
+    <td width="50%"><img src="website/public/showcase/version-history.webp" alt="一个游戏的存档版本历史和分支图"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>存档转换</b>：Xbox 应用版的存档拿到 Steam 版接着玩，反过来也行</sub></td>
+    <td align="center"><sub><b>版本历史</b>：每份存档都留着，哪一份都能恢复</sub></td>
+  </tr>
+</table>
+
 **游戏库**
 
 - **添加游戏不用自己找存档**：Steam、Xbox 应用、Epic、GOG、EA、Ubisoft 等平台装的游戏按平台列出；模拟器选文件夹就列出它的所有游戏（还没存档的也行）；重编译游戏、独立 PC 游戏和本机已有存档的上万款游戏自动认出。认不出的游戏可以「玩一下再找」。
@@ -61,6 +79,17 @@ Ludonimbus 是免费开源的工具，把这些都放进**你自己的**云盘�
 - **游戏时间、成就和截图**：Steam、Xbox、Epic、Ryujinx、Eden、Cemu、PPSSPP、Dolphin 自己记的游戏时间合在一起，同一段时间只算一次，看得到每部分从哪来，算错、漏算的可以自己改；Steam、Xbox 和 RetroAchievements 的成就；Steam 截图同步到云端。
 - **游戏本体备份**：模拟器游戏、重编译游戏和自己添加的游戏可以把游戏本体也备份到云盘（Switch 游戏带上更新和 DLC），从不包含密钥、固件和 BIOS；云盘里已经有的文件只记位置不重复上传。
 
+<table>
+  <tr>
+    <td width="50%"><img src="website/public/showcase/game-page.webp" alt="一个游戏的页面，列出 Ryujinx、Cemu 和 Switch 三个版本"></td>
+    <td width="50%"><img src="website/public/showcase/artwork.webp" alt="从 SteamGridDB 挑选游戏封面"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>一个游戏一张卡</b>：Ryujinx、Cemu 和 Switch 版本并排放着</sub></td>
+    <td align="center"><sub><b>封面图</b>：封面、Logo 和背景，Ludonimbus 和 Steam 里都用上</sub></td>
+  </tr>
+</table>
+
 **到处都能用**
 
 - **Windows、Linux、Steam Deck 和 DroidDeck**（Linux 版是预览）：Linux 有 x86-64 和 ARM64 的 AppImage；Steam Deck 和 DroidDeck 上一键装 Decky 插件，游戏模式里后台同步，快捷菜单里看状态、处理冲突。
@@ -68,6 +97,11 @@ Ludonimbus 是免费开源的工具，把这些都放进**你自己的**云盘�
 - **Switch 主机**（自制软件，预览）：和 Switch 自带菜单一样的界面，经电脑同步；电脑关着时也能直连云盘备份。
 - **一键反馈**：侧栏左下角的「反馈」：认错游戏、缺少转换规则、找不到存档时，写好一份去掉了个人信息的报告，不需要 GitHub 账号就能发给开发者。
 - **中文 / English**：界面跟随系统语言，也可以在设置里切换。第一次打开时有引导。
+
+<p align="center">
+  <img src="website/public/showcase/big-screen.webp" width="760" alt="大屏幕模式：用手柄操作，适合掌机和电视"><br>
+  <sub><b>大屏幕模式</b>：为手柄设计，掌机和电视都合适</sub>
+</p>
 
 ## 下载与安装
 
@@ -104,6 +138,10 @@ Ludonimbus 是免费开源的工具，把这些都放进**你自己的**云盘�
 关闭窗口后 Ludonimbus 会留在系统托盘，默认开机启动，在后台上传新存档。每种云盘和功能的详细步骤见[使用文档](https://shupian0510.github.io/Ludonimbus/guide/quick-start.html)。
 
 ## 在 Steam 里显示云存档状态
+
+<p align="center">
+  <img src="website/public/showcase/steam-page.webp" width="760" alt="Steam 游戏页上显示 Ludonimbus 云存档状态：已是最新，带同步按钮">
+</p>
 
 打开「设置 → Steam」，点「一键安装」Steam 插件（Windows 用 [Millennium](https://github.com/SteamClientHomebrew/Millennium)，Steam Deck 用 [Decky](https://decky.xyz/)）。之后：
 

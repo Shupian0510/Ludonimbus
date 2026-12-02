@@ -10,21 +10,28 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Shupian0510/Ludonimbus/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Shupian0510/Ludonimbus?label=latest&color=1a9fff"></a>
-  <img alt="Windows · Linux · Steam Deck" src="https://img.shields.io/badge/Windows%20%C2%B7%20Linux%20%C2%B7%20Steam%20Deck-0078d4">
-  <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-4c1"></a>
+  <a href="https://github.com/Shupian0510/Ludonimbus/releases/latest"><img alt="Download" src="https://img.shields.io/badge/Download-1a9fff?style=for-the-badge&logo=github&logoColor=white"></a>
+  &nbsp;
+  <a href="https://discord.gg/Y6vJfBtfeF"><img alt="Join the Discord" src="https://img.shields.io/badge/Join%20the%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white"></a>
+  &nbsp;
+  <a href="https://shupian0510.github.io/Ludonimbus/en/"><img alt="Documentation" src="https://img.shields.io/badge/Docs-2b3a55?style=for-the-badge&logo=readthedocs&logoColor=white"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Shupian0510/Ludonimbus/releases/latest"><b>Download</b></a>
-  &nbsp;·&nbsp;
-  <a href="https://shupian0510.github.io/Ludonimbus/en/">Website</a>
-  &nbsp;·&nbsp;
+  <a href="https://github.com/Shupian0510/Ludonimbus/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Shupian0510/Ludonimbus?label=latest&color=1a9fff"></a>
+  <img alt="Windows · Linux · Steam Deck" src="https://img.shields.io/badge/Windows%20%C2%B7%20Linux%20%C2%B7%20Steam%20Deck-0078d4">
+  <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-4c1"></a>
+  <a href="https://discord.gg/Y6vJfBtfeF"><img alt="Discord" src="https://img.shields.io/badge/chat-Discord-5865F2?logo=discord&logoColor=white"></a>
+</p>
+
+<p align="center">
   <a href="README.zh-CN.md">简体中文</a>
   &nbsp;·&nbsp;
   <a href="https://github.com/Shupian0510/Ludonimbus/issues">Report a problem</a>
-  &nbsp;·&nbsp;
-  <a href="https://discord.gg/Y6vJfBtfeF">Discord</a>
+</p>
+
+<p align="center">
+  <img src="website/public/showcase/library.webp" width="900" alt="The Ludonimbus game library: covers of every game with their sync status and play time">
 </p>
 
 ---
@@ -52,6 +59,17 @@ Use cases: [cloud saves for non-Steam games](https://shupian0510.github.io/Ludon
 - **Conflicts keep both sides**: when two devices both changed the saves, you choose which one to use, and the other is kept. Which one is newer is never decided by the PC's clock.
 - **Works offline**: if the cloud can't be reached, the game starts anyway; saves are uploaded once you're back online.
 
+<table>
+  <tr>
+    <td width="50%"><img src="website/public/showcase/save-conversion.webp" alt="Save conversion between the Xbox app and Steam versions of a game"></td>
+    <td width="50%"><img src="website/public/showcase/version-history.webp" alt="Version history of a game's saves, with a branch tree"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>Save conversion</b>: carry saves from the Xbox app to Steam, and back</sub></td>
+    <td align="center"><sub><b>Version history</b>: every save kept, restore any of them</sub></td>
+  </tr>
+</table>
+
 **Library**
 
 - **Add games without hunting for saves**: games installed by Steam, the Xbox app, Epic, GOG, EA, Ubisoft and others, listed by platform; an emulator's folder lists all its games, even those without saves yet; recompiled games, standalone PC games and thousands of games with saves on this PC are recognised. For the rest, "play and find" lists the folders a game just wrote to.
@@ -61,6 +79,17 @@ Use cases: [cloud saves for non-Steam games](https://shupian0510.github.io/Ludon
 - **Play time, achievements and screenshots**: play time counted by Steam, Xbox, Epic, Ryujinx, Eden, Cemu, PPSSPP and Dolphin, each hour counted once, with where each part comes from and a fix for anything counted wrong or missed; achievements from Steam, Xbox and RetroAchievements; Steam screenshots in your cloud.
 - **Game files backup**: emulated games, recompiled games and games you added can have their game files backed up too (Switch games with their update and DLC), never with keys, firmware or BIOS; files already in your cloud are referenced instead of uploaded again.
 
+<table>
+  <tr>
+    <td width="50%"><img src="website/public/showcase/game-page.webp" alt="A game's page with its Ryujinx, Cemu and Switch versions"></td>
+    <td width="50%"><img src="website/public/showcase/artwork.webp" alt="Choosing a game's cover from SteamGridDB"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>One card per game</b>: the Ryujinx, Cemu and Switch versions side by side</sub></td>
+    <td align="center"><sub><b>Artwork</b>: covers, logos and backgrounds, in Ludonimbus and in Steam</sub></td>
+  </tr>
+</table>
+
 **Everywhere you play**
 
 - **Windows, Linux, Steam Deck and DroidDeck** (Linux in preview): x86-64 and ARM64 AppImages for Linux; on Steam Deck and DroidDeck the Decky plugin installs in one click, syncs in Game Mode, and shows status and conflicts in the quick access menu.
@@ -68,6 +97,11 @@ Use cases: [cloud saves for non-Steam games](https://shupian0510.github.io/Ludon
 - **Switch console** (homebrew, preview): an app that looks and works like the Switch's own menus, syncing through your PC, or straight to the cloud while the PC is off.
 - **One-click feedback**: Feedback at the bottom of the sidebar, for a misdetected game, a missing conversion rule or saves that weren't found: a report without personal data goes to the developer, no GitHub account needed.
 - **English and Chinese**: the interface follows the system language and can be switched in Settings. A first-run guide helps you get started.
+
+<p align="center">
+  <img src="website/public/showcase/big-screen.webp" width="760" alt="Big screen mode for controllers, on handhelds and TVs"><br>
+  <sub><b>Big screen mode</b>: made for controllers, on handhelds and TVs</sub>
+</p>
 
 ## Download and install
 
@@ -104,6 +138,10 @@ Ludonimbus offers one-click updates when a new version is out (Windows and AppIm
 When you close the window, Ludonimbus stays in the system tray; it starts with your computer by default and uploads new saves in the background. Detailed steps for each cloud and feature: [documentation](https://shupian0510.github.io/Ludonimbus/en/guide/quick-start.html).
 
 ## Cloud save status inside Steam
+
+<p align="center">
+  <img src="website/public/showcase/steam-page.webp" width="760" alt="A game's page in Steam showing Ludonimbus cloud saves: up to date, with a sync button">
+</p>
 
 Under Settings → Steam, click "Install" for the Steam plugin ([Millennium](https://github.com/SteamClientHomebrew/Millennium) on Windows, [Decky](https://decky.xyz/) on Steam Deck). Then:
 
