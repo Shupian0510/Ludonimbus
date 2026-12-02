@@ -55,7 +55,7 @@ ludonimbus-agent ┘   （没有窗口的后台服务：Steam Deck 游戏模式�
 | GET | `/v1/games/{key}/newer` | （API 3）同一个游戏的另一个版本（例如 Steam 版和重编译版）在云端有更新的存档时返回 `{ key, name, label, snapshot }`，否则 `null` |
 | POST | `/v1/games/{key}/newer/{id}/apply` | （API 3）在后台把这份存档应用到这个游戏，立即返回 `{ started: true }`；`{id}` 不是 `newer` 给的那份时 404，游戏运行中或正在同步时 409 |
 | POST | `/v1/games/{key}/newer/{id}/dismiss` | （API 3）这份不再提示 |
-| GET | `/v1/steam/plugin/poll?session=&kind=&version=&caps=&account=&cs=` | （API 5）插件每 2 秒问一次：报上自己能做什么（`caps`：`cloud`、`launchOptions`，API 7 起还有 `artwork`、`shortcutIcon`，API 8 起还有 `collections`，API 9 起还有 `addShortcut`），取走等着它的请求。`cs`（API 8）是它同步收藏夹走到哪了（`noapi`、`nobackend`、`wait`、`more`、`ok`、`err:<原因>`），变了就写进 `steamplugin.log`。返回 `{ requests: [{ id, appid, account, kind: "read" \| "cloud" \| "launchOptions" \| "artwork" \| "clearArtwork" \| "shortcutIcon" \| "addShortcut", on?, value?, asset?, path?, name?, exe?, startDir?, launchOptions? }], watch: [appid…], resend, apiVersion }`。见下面「经插件改 Steam 的设置」和「Steam 里的封面」 |
+| GET | `/v1/steam/plugin/poll?session=&kind=&version=&caps=&account=&cs=` | （API 5）插件每 2 秒问一次：报上自己能做什么（`caps`：`cloud`、`launchOptions`，API 7 起还有 `artwork`、`shortcutIcon`，API 8 起还有 `collections`，API 9 起还有 `addShortcut`，API 10 起还有 `shortcutName`），取走等着它的请求。`cs`（API 8）是它同步收藏夹走到哪了（`noapi`、`nobackend`、`wait`、`more`、`ok`、`err:<原因>`），变了就写进 `steamplugin.log`。返回 `{ requests: [{ id, appid, account, kind: "read" \| "cloud" \| "launchOptions" \| "artwork" \| "clearArtwork" \| "shortcutIcon" \| "shortcutName" \| "addShortcut", on?, value?, asset?, path?, name?, exe?, startDir?, launchOptions? }], watch: [appid…], resend, apiVersion }`。见下面「经插件改 Steam 的设置」和「Steam 里的封面」 |
 | GET | `/v1/steam/plugin/art/{id}?session=` | （API 7）插件取走的 `artwork` 请求的图片 `{ data, mime }`（base64；`image/png`、`image/jpeg`、`image/webp`）。只给取走它、还没回答的那次插件运行（`session`），否则 404；最大 6 MiB |
 | POST | `/v1/steam/plugin/done/{id}?session=&ok=1\|0&error=&<报告>` | （API 5）插件做完一个请求，带上 Steam 现在的设置（封面的请求不带） |
 | POST | `/v1/steam/apps/{appid}/report?session=&account=&<报告>` | （API 5）插件主动报告 `watch` 里的游戏在 Steam 里的设置（变了才报） |
@@ -163,6 +163,10 @@ Decky 面板不再每 5 秒问一次状态，而是等 `GET /v1/changes`：服�
 ### Steam 开着时加快捷方式（API 9，1.0）
 
 游戏模式里关不了 Steam，桌面上关 Steam 也打断人。插件 `caps` 里有 `addShortcut`（Steam 有 `SteamClient.Apps.AddShortcut`）、Steam 正开着、插件登录的就是这个账号时（`steam::can_add_live`），「加到 Steam」（游戏的，和 Ludonimbus 自己的）不关 Steam：Ludonimbus 排一个 `addShortcut` 请求（`appid` 是 0，带 `name`、`exe`、`startDir`、`launchOptions`），插件调 `AddShortcut(name, exe, startDir, launchOptions)`，各版本 Steam 从参数里取的东西不一样，所以再分别调 `SetShortcutName`、`SetShortcutExe`、`SetShortcutStartDir`（路径带引号）和 `SetAppLaunchOptions`，回答时 `done` 带上 Steam 给的 `appid`。之后的图片照常写进 grid 文件夹，再用 `artwork` / `shortcutIcon` 请求让 Steam 马上显示（失败也没关系，文件在，Steam 下次启动会读）。插件没连上或是旧的时照旧：关掉 Steam，写 `shortcuts.vdf`。Ludonimbus 自己的快捷方式只在还没有时经插件加；已经有一个时（要替换）照旧关 Steam。
+
+### Steam 开着时改快捷方式的名字（API 10，1.0）
+
+Steam 里快捷方式的名字只是给人看的，跟着 Ludonimbus 里的游戏名走（`games::steam_name`：游戏名，库里还有别的版本时后面括号写版本）；Steam 认快捷方式只认 appid，改名不动 appid，封面、时长、收藏夹都还在。游戏改名后（或游戏页 Steam 卡片的「改名」「修复快捷方式」），插件 `caps` 里有 `shortcutName`（Steam 有 `SteamClient.Apps.SetShortcutName`）、Steam 正开着、插件登录的就是这个账号时（`plugin::can_rename_shortcut`），Ludonimbus 排一个 `shortcutName` 请求（带 `name`），插件调 `SetShortcutName(appid, name)`，和图片请求一样回答 `done`。插件没连上或是旧的时：问一次要不要关 Steam，关了以后改 `shortcuts.vdf` 的 `AppName`，再打开 Steam。
 
 ### 收藏夹（API 8，1.0）
 

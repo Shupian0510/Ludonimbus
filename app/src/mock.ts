@@ -546,6 +546,7 @@ function game(key: string, name: string, appid: number, platform: string, exe: s
   const g: GameView = {
     key,
     name,
+    title: null,
     adapter: key,
     adapterName: name,
     platform,
@@ -564,7 +565,8 @@ function game(key: string, name: string, appid: number, platform: string, exe: s
     hasGameProcess: key === "zelda-oot-longshot",
     ludusaviTitle: null,
     autoSync: true,
-    steam: { account: "12345678", appid, enabled: true, created: false },
+    // `?scene=steam-name-stale`: Steam's file still has the name from before a rename.
+    steam: { account: "12345678", appid, enabled: true, created: false, name: mockScene === "steam-name-stale" ? `${name} (old)` : name, wanted: name },
     health: { state: "ok" },
     art: { cover: art(appid, "p.png"), wide: null, hero: art(appid, "_hero.png"), logo: art(appid, "_logo.png"), icon: art(appid, "_icon.png") },
     running: false,
@@ -673,7 +675,8 @@ const overview: Overview = {
   deviceKind: "desktop",
   cloud: { kind: "googleDrive", label: "player@example.com", error: null },
   steamFound: true,
-  steamRunning: true,
+  // `?scene=steam-name-stale`: Steam closed, so its file says the name it has.
+  steamRunning: mockScene !== "steam-name-stale",
   cloudFetchedAt: ago(2),
   paused: null,
   // Hollow Knight was added on the laptop only; so was Celeste's GOG version
@@ -1419,7 +1422,7 @@ function mockSteamStatus(key: string): SteamCloudStatus {
     steamRunning: true,
     wrapper: a?.state === "managed" && !mockNoWrapper.has(key) ? "ok" : null,
     // A Steam plugin is connected (not in the docs screenshots, which show the manual steps).
-    plugin: mockScene ? null : { cloud: true, launchOptions: true, artwork: true, shortcutIcon: true, collections: true, addShortcut: true },
+    plugin: mockScene ? null : { cloud: true, launchOptions: true, artwork: true, shortcutIcon: true, collections: true, addShortcut: true, shortcutName: true },
   };
 }
 
@@ -2211,6 +2214,8 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       return delay(mockScene === "library-switch-inbox" ? { device: "Switch", waiting: 2, taking: false, taken: 0, refused: 0, error: null } : null);
     case "pads_start":
       return delay(false);
+    case "steam_rename":
+      return delay(true);
     case "playtime_detail":
     case "playtime_exclude":
     case "playtime_link": {
@@ -2483,7 +2488,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
               platform: null,
               ludusaviTitle: f.ludusaviTitle,
               // Found as a Steam shortcut: it is in Steam already.
-              steam: f.steamAppid != null ? { account: f.steamAccount ?? "12345678", appid: f.steamAppid, enabled: true, created: false } : null,
+              steam: f.steamAppid != null ? { account: f.steamAccount ?? "12345678", appid: f.steamAppid, enabled: true, created: false, name: f.name, wanted: f.name } : null,
               health: { state: f.steamAppid != null ? "ok" : "notLinked" },
               art: { cover: null, wide: null, hero: null, logo: null, icon: null },
               source: { kind: f.emulator ? "emulator" : f.platform === "xbox" ? "xbox" : "pc", name: f.emulator ?? null, detail: null, label: null, logo: null },
@@ -2810,7 +2815,12 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     case "update_game": {
       const g = overview.games.find((x) => x.key === key);
       const patch = args.patch as GamePatch;
-      if (g && patch.name?.trim()) g.name = patch.name.trim();
+      // A rename keeps the old name as the one it is matched by; Steam's shortcut follows (steam_rename).
+      if (g && patch.name?.trim() && patch.name.trim() !== g.name) {
+        g.title ??= g.name;
+        g.name = patch.name.trim();
+        if (g.steam) g.steam = { ...g.steam, name: g.name, wanted: g.name };
+      }
       if (g && patch.autoSync !== undefined) g.autoSync = patch.autoSync;
       if (g && patch.source !== undefined) g.source = { ...g.source, label: patch.source.trim() || null };
       return delay(undefined);

@@ -351,6 +351,7 @@ fn main() {
             commands::steam::steam_shortcuts,
             commands::steam::steam_set_enabled,
             commands::steam::steam_repair,
+            commands::steam::steam_rename,
             commands::steam::steam_playtime_gap,
             commands::playtime::playtime_detail,
             commands::playtime::playtime_sources,

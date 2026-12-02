@@ -161,6 +161,10 @@ pub struct DeviceInstall {
 pub struct CloudGame {
     pub key: String,
     pub name: String,
+    /// The name its sources know it by, when the user renamed it
+    /// ([`GameEntry::title`]): other devices match its versions by it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     #[serde(default)]
     pub adapter: Option<String>,
     #[serde(default)]
@@ -195,6 +199,7 @@ impl From<&GameEntry> for CloudGame {
         CloudGame {
             key: g.key.clone(),
             name: g.name.clone(),
+            title: g.title.clone(),
             adapter: g.adapter.clone(),
             saves: g.saves.clone(),
             exclude: g.exclude.clone(),

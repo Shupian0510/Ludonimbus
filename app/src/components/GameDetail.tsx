@@ -11,7 +11,7 @@ import { ArtPicker } from "./ArtPicker";
 import { GameBackupPanel } from "./GameBackup";
 import { PlatformFolders } from "./PlatformFolders";
 import { statusOf } from "./Library";
-import { DeviceChip, Pill, Stat, When } from "./kit";
+import { DeviceChip, Pill, PlatformMark, Stat, When } from "./kit";
 import { PlaytimePanel } from "./PlaytimePanel";
 import { SaveCandidates } from "./SaveFinder";
 import { Alert, Badge, Button, Drawer, focusAnchor, Hint, Icon, Menu, type MenuItem, Modal, PathField, samePath, Skeleton, Spinner, Toggle, useUi } from "./ui";
@@ -31,6 +31,37 @@ type Tab = "versions" | "files" | "config" | "screenshots" | "achievements";
 /** Xbox app games start through this; their own programs are protected. */
 const XBOX_HELPER = /gamelaunchhelper\.exe$/i;
 const XBOX_DIR = /[\\/](XboxGames|WindowsApps|ModifiableWindowsApps)[\\/]/i;
+
+/**
+ * Steam changes need Steam closed unless the Steam plugin makes them live:
+ * tried as they are, then asked once and done with Steam closed (the
+ * backend closes and reopens it). `okText` is said when it worked.
+ */
+function useSteamAction(onChanged: () => Promise<void>) {
+  const ui = useUi();
+  return async (f: (closeSteam: boolean) => Promise<void>, okText: string) => {
+    try {
+      await f(false);
+      ui.toast(okText);
+    } catch (e) {
+      const text = errorText(e);
+      if (!text.includes("STEAM_RUNNING")) {
+        ui.toast(text, "bad");
+        return;
+      }
+      const m = msg().steamAction;
+      const ok = await ui.confirm({ title: m.title, text: m.text, confirm: m.confirm });
+      if (!ok) return;
+      try {
+        await f(true);
+        ui.toast(okText);
+      } catch (e2) {
+        ui.toast(errorText(e2), "bad");
+      }
+    }
+    await onChanged();
+  };
+}
 
 export function GameDetail({
   game,
@@ -248,28 +279,19 @@ export function GameDetail({
     moreItems.splice(moreItems.length - 2, 0, ...lineMore);
   }
 
-  /** Steam changes need Steam closed; ask once and let the backend close/reopen it. */
-  const steamAction = async (f: (closeSteam: boolean) => Promise<void>, okText: string) => {
+  const steamAction = useSteamAction(onChanged);
+  /** A new name to show here and in Steam (the name it is matched by stays: GameEntry::title). */
+  const renameInSteam = async () => {
+    const r = msg().game.steamRename;
+    const name = await ui.prompt({ title: r.title, text: r.text, value: game.name, confirm: r.confirm });
+    if (!name?.trim() || name.trim() === game.name) return;
     try {
-      await f(false);
-      ui.toast(okText);
+      await api.updateGame(game.key, { name: name.trim() });
     } catch (e) {
-      const text = errorText(e);
-      if (!text.includes("STEAM_RUNNING")) {
-        ui.toast(text, "bad");
-        return;
-      }
-      const m = msg().steamAction;
-      const ok = await ui.confirm({ title: m.title, text: m.text, confirm: m.confirm });
-      if (!ok) return;
-      try {
-        await f(true);
-        ui.toast(okText);
-      } catch (e2) {
-        ui.toast(errorText(e2), "bad");
-      }
+      ui.toast(errorText(e), "bad");
+      return;
     }
-    await onChanged();
+    await steamAction((close) => api.steamRename(game.key, close).then(() => undefined), r.done);
   };
 
   const removeFromSteam = async () => {
@@ -559,15 +581,61 @@ export function GameDetail({
                     <Icon name={steamTone === "ok" ? "check" : steamTone === "off" ? "info" : "warn"} size={15} />
                     {game.health.state === "ok" ? g.steamStateOn : game.health.state === "disabled" ? g.steamStateOff : health.text}
                   </p>
-                  <div className="row">
+                  {/* Which version is in Steam (its mark: Ryujinx's, Epic's, a recompilation's…), and what Steam calls it. */}
+                  <p className="steam-meta">
+                    {several && me && (
+                      <span className="steam-meta-item">
+                        <span className="muted">{g.steamIsVersion}</span>
+                        <PlatformMark mark={{ label: versionLabel, logo: me.source.logo }} strong />
+                      </span>
+                    )}
+                    <span className="steam-meta-item">
+                      <span className="muted">{g.steamNamedLabel}</span>
+                      <b className="steam-name">{game.steam.wanted}</b>
+                    </span>
+                  </p>
+                  {!overview.steamRunning && game.steam.name != null && game.steam.name !== game.steam.wanted && (
+                    <p className="steam-state warn">
+                      <Icon name="warn" size={15} />
+                      {g.steamNameStale(game.steam.name)}
+                      <Button small onClick={() => steamAction((close) => api.steamRename(game.key, close).then(() => undefined), g.steamRename.done)}>
+                        {g.steamRename.update}
+                      </Button>
+                    </p>
+                  )}
+                  <div className="row wrap">
                     {game.health.state === "ok" && (
                       <Button small icon="play" onClick={startFromSteam} disabled={game.running} title={g.startFromSteamTitle}>
                         {g.startFromSteam}
                       </Button>
                     )}
-                    {health.fixable && (
-                      <Button kind="primary" small icon="check" onClick={() => steamAction((close) => api.steamRepair(game.key, close), msg().game.repaired)}>
-                        {g.repair}
+                    <Button
+                      kind={health.fixable ? "primary" : undefined}
+                      small
+                      icon="check"
+                      title={g.repairShortcutTitle}
+                      onClick={() => steamAction((close) => api.steamRepair(game.key, close), msg().game.repaired)}
+                    >
+                      {g.repairShortcut}
+                    </Button>
+                    <Button small icon="edit" onClick={renameInSteam}>
+                      {g.steamRename.button}
+                    </Button>
+                    {steamGap && (
+                      <Button
+                        small
+                        icon="clock"
+                        disabled={game.running}
+                        title={g.steamPlaytime.hint(duration(steamGap.steamMinutes * 60), duration(steamGap.expectedMinutes * 60))}
+                        onClick={async () => {
+                          await steamAction(
+                            (close) => api.steamPlaytimeRestore(game.key, close).then(() => undefined),
+                            g.steamPlaytime.restored(duration(steamGap.expectedMinutes * 60)),
+                          );
+                          setGapTick((n) => n + 1);
+                        }}
+                      >
+                        {g.steamPlaytime.restoreButton}
                       </Button>
                     )}
                     {game.steam.created && (
@@ -584,6 +652,19 @@ export function GameDetail({
                 </p>
               ) : (
                 <>
+                  {/* Another version of the game is in Steam: said with its mark, a click away. */}
+                  {family
+                    .filter((m) => m.key !== game.key && (m.game?.steam || m.game?.store))
+                    .map((m) => (
+                      <p key={m.key} className="steam-state other">
+                        <Icon name="steam" size={15} />
+                        <span className="muted">{g.steamOtherVersion}</span>
+                        <PlatformMark mark={{ label: variantLabel(m), logo: m.source.logo }} strong />
+                        <Button small kind="ghost" onClick={() => onOpen(m.key)}>
+                          {g.openThatVersion}
+                        </Button>
+                      </p>
+                    ))}
                   <p className="steam-state off">
                     <Icon name="info" size={15} />
                     {game.exe && game.exeExists ? g.addSteamHint : g.addSteamNeedsExe}
@@ -806,6 +887,7 @@ function Config({
 
   const lines = (s: string) => s.split("\n").map((l) => l.trim()).filter(Boolean);
 
+  const steamAction = useSteamAction(onChanged);
   const save = async () => {
     try {
       await api.updateGame(game.key, { name, saves: lines(saves), exclude: lines(exclude), waitFor: lines(waitFor), args, source });
@@ -813,6 +895,11 @@ function Config({
       await onChanged();
     } catch (e) {
       ui.toast(errorText(e), "bad");
+      return;
+    }
+    // Renamed: Steam's shortcut follows (asked first when Steam must close for it).
+    if (game.steam && name.trim() && name.trim() !== game.name) {
+      await steamAction((close) => api.steamRename(game.key, close).then(() => undefined), msg().game.steamRename.done);
     }
   };
 
@@ -852,7 +939,9 @@ function Config({
     <>
       <div className="panel form">
         <label>
-          <span>{t.saveFinder.name}</span>
+          <span>
+            {t.saveFinder.name} <Hint text={game.title && game.title !== game.name ? c.nameMatched(game.title) : c.nameHint} />
+          </span>
           <input className="input" value={name} onChange={(e) => setName(e.target.value)} />
         </label>
         <label>

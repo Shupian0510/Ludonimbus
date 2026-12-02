@@ -4,7 +4,12 @@ import type { PlaytimeFix } from "./PlaytimeFix";
 /**
  * Game definition stored in the cloud so other devices can recognise it.
  */
-export type CloudGame = { key: string, name: string, adapter: string | null, saves: Array<string>, exclude: Array<string>, waitFor: Array<string>, roots: { [key in string]: string }, ludusaviTitle: string | null, 
+export type CloudGame = { key: string, name: string, 
+/**
+ * The name its sources know it by, when the user renamed it
+ * ([`GameEntry::title`]): other devices match its versions by it.
+ */
+title?: string | null, adapter: string | null, saves: Array<string>, exclude: Array<string>, waitFor: Array<string>, roots: { [key in string]: string }, ludusaviTitle: string | null, 
 /**
  * The library group the user chose, so other devices show the game
  * in the same group.

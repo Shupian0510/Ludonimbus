@@ -929,10 +929,66 @@ pub fn add_to_steam(key: &str, account: &str) -> Result<u32> {
     Ok(appid)
 }
 
+/// The name a game is matched by (versions, save locations, artwork): the
+/// one its sources know it by, kept when the user renames it
+/// ([`GameEntry::title`]), else its name.
+pub fn match_name(g: &GameEntry) -> &str {
+    g.title.as_deref().filter(|t| !t.trim().is_empty()).unwrap_or(&g.name)
+}
+
+/// Give a game another name to show (here, on the other devices, and in
+/// Steam once [`steam_rename`] runs). The first rename keeps the name it had
+/// as the one it is matched by ([`GameEntry::title`]), so its versions,
+/// save locations and artwork are found as before.
+pub fn rename(key: &str, name: &str) -> Result<GameEntry> {
+    let name = name.trim().to_string();
+    if name.is_empty() {
+        bail!(crate::tr!("名字不能为空", "The name can't be empty"));
+    }
+    update_game(key, |g| {
+        if g.name != name {
+            if g.title.is_none() {
+                g.title = Some(g.name.clone());
+            }
+            g.name = name.clone();
+        }
+        Ok(())
+    })
+}
+
+/// The name a game's Steam shortcut should have now ([`shortcut_name`]).
+pub fn steam_name(cfg: &AppConfig, g: &GameEntry) -> String {
+    shortcut_name(cfg, g)
+}
+
+/// Give a game's Steam shortcut the name it should have ([`steam_name`]):
+/// through the Steam plugin while Steam runs when it can (`Ok(Some(true))`),
+/// else in Steam's file, which needs Steam closed (`STEAM_RUNNING` while it
+/// runs). `Ok(Some(false))`: it had that name; `Ok(None)`: not in Steam as a
+/// shortcut. Its appid stays, so its artwork and playtime stay with it.
+pub fn steam_rename(key: &str) -> Result<Option<bool>> {
+    let cfg = config::load()?;
+    let g = cfg.require_game(key)?.clone();
+    let Some(link) = g.steam.clone() else { return Ok(None) };
+    let name = shortcut_name(&cfg, &g);
+    if steam::is_running() && crate::localapi::plugin::can_rename_shortcut(&link.account) {
+        crate::localapi::plugin::rename_shortcut(&link.account, link.appid, &name)?;
+        crate::logger::log("steam", format!("{key}: shortcut {} renamed to {name} through the Steam plugin", link.appid));
+        return Ok(Some(true));
+    }
+    let root = steam::root(&cfg).ok_or_else(|| anyhow!(crate::tr!("没有找到 Steam", "Steam not found")))?;
+    let changed = steam::rename_shortcut(&root, &link.account, link.appid, &name)?;
+    if changed {
+        crate::logger::log("steam", format!("{key}: shortcut {} renamed to {name}", link.appid));
+    }
+    Ok(Some(changed))
+}
+
 /// The name of a game's Steam shortcut. With another version of it in the
 /// library (the Steam store's, an emulator's), the version follows in
 /// brackets, so Steam's list tells them apart: `Hollow Knight (Ryujinx)`.
-/// Steam knows a shortcut by its appid, never by its name.
+/// Steam knows a shortcut by its appid, never by its name, and the name
+/// follows the game's ([`steam_rename`]).
 fn shortcut_name(cfg: &AppConfig, g: &GameEntry) -> String {
     let families = crate::savelib::index(cfg, &[]);
     let family = families.get(&g.key);
@@ -1062,6 +1118,15 @@ pub fn steam_disable(key: &str) -> Result<()> {
 /// Fix a shortcut that was edited / recreated / moved: adopt its new target
 /// as the game exe and wrap it again.
 pub fn steam_repair(key: &str) -> Result<()> {
+    steam_fix_launch(key)?;
+    // Repaired, or nothing to repair: the shortcut gets its name back too.
+    steam_rename(key).map(|_| ())
+}
+
+/// The launching part of [`steam_repair`]: the shortcut goes through
+/// Ludonimbus again, found again by its program when its appid changed, or
+/// made again when it was Ludonimbus's own and is gone from Steam.
+fn steam_fix_launch(key: &str) -> Result<()> {
     let cfg = config::load()?;
     let g = cfg.require_game(key)?.clone();
     let root = steam::root(&cfg).ok_or_else(|| anyhow!(crate::tr!("没有找到 Steam", "Steam not found")))?;
@@ -1090,7 +1155,16 @@ pub fn steam_repair(key: &str) -> Result<()> {
                 }
                 Ok(())
             })?;
-            steam_repair(key)
+            steam_fix_launch(key)
+        }
+        // Ludonimbus made it: made again (a new appid; the artwork goes with it).
+        steam::Health::ShortcutMissing { candidate_appid: None } if g.steam.as_ref().is_some_and(|l| l.created) => {
+            let account = g.steam.as_ref().map(|l| l.account.clone()).unwrap_or_default();
+            update_game(key, |e| {
+                e.steam = None;
+                Ok(())
+            })?;
+            add_to_steam(key, &account).map(|_| ())
         }
         steam::Health::ShortcutMissing { candidate_appid: None } => {
             bail!(crate::tr!(
@@ -1152,6 +1226,39 @@ mod tests {
         named.source = Some("Mods".into());
         let cfg = AppConfig { games: vec![steam, named.clone()], ..Default::default() };
         assert_eq!(shortcut_name(&cfg, &named), "Hollow Knight (Mods)");
+    }
+
+    /// A new name is only shown: the first rename keeps the old one as the
+    /// name the game is matched by, so its versions stay together, and the
+    /// shortcut's name follows the new one.
+    #[test]
+    fn a_rename_keeps_the_name_it_is_matched_by() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut env = crate::paths::TestEnv::new();
+        env.set("LUDONIMBUS_HOME", tmp.path().join("home"));
+        let steam = GameEntry { key: "hk".into(), name: "Hollow Knight".into(), store: Some(Default::default()), ..Default::default() };
+        let epic = GameEntry { key: "hk-epic".into(), name: "Hollow Knight".into(), installed_by: Some("epic".into()), ..Default::default() };
+        config::update(|c| {
+            c.games = vec![steam.clone(), epic.clone()];
+            Ok(())
+        })
+        .unwrap();
+        let family = |cfg: &AppConfig| crate::savelib::index(cfg, &[]);
+        let cfg = config::load().unwrap();
+        assert_eq!(family(&cfg).get("hk-epic"), family(&cfg).get("hk"), "one game by its name");
+
+        let renamed = rename("hk-epic", "  空洞骑士  ").unwrap();
+        assert_eq!((renamed.name.as_str(), renamed.title.as_deref()), ("空洞骑士", Some("Hollow Knight")));
+        assert_eq!(match_name(&renamed), "Hollow Knight");
+        let cfg = config::load().unwrap();
+        assert_eq!(family(&cfg).get("hk-epic"), family(&cfg).get("hk"), "still one game");
+        assert_eq!(shortcut_name(&cfg, &renamed), "空洞骑士 (Epic Games)");
+        // Renamed again: it is still matched by the first name.
+        assert_eq!(rename("hk-epic", "HK").unwrap().title.as_deref(), Some("Hollow Knight"));
+        assert!(rename("hk-epic", "   ").is_err());
+        // The cloud's copy carries it to the other devices.
+        let cg = crate::cloud::CloudGame::from(&config::load().unwrap().games[1]);
+        assert_eq!(crate::savelib::entry_of(&cg).title.as_deref(), Some("Hollow Knight"));
     }
 
     #[test]

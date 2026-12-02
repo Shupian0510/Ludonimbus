@@ -96,6 +96,7 @@ fn stardew_valley_between_switch_and_pc() {
     c.put_game(&CloudGame {
         key: switch_key.clone(),
         name: "Stardew Valley".into(),
+        title: None,
         adapter: None,
         saves: vec![format!("{{nxsave-{TITLE}}}/**"), format!("{{nxdevice-{TITLE}}}/**")],
         exclude: vec![],
@@ -258,6 +259,7 @@ fn stardew_valley_between_switch_and_pc() {
         .put_game(&CloudGame {
             key: "nx-0100770008dd8000".into(),
             name: "Monster Hunter".into(),
+            title: None,
             adapter: None,
             saves: vec!["{nxsave-0100770008dd8000}/**".into()],
             exclude: vec![],

@@ -385,6 +385,8 @@ export const api = {
   qrSvg: (text: string) => invoke<string>("qr_svg", { text }),
   steamSetEnabled: (key: string, enabled: boolean, closeSteam: boolean) =>
     invoke<void>("steam_set_enabled", { key, enabled, closeSteam }),
+  /** Give the game's Steam shortcut the name it should have now (after a rename): live through the Steam plugin when it can, else with Steam closed (`STEAM_RUNNING` unless `closeSteam`). */
+  steamRename: (key: string, closeSteam: boolean) => invoke<boolean>("steam_rename", { key, closeSteam }),
   /** The playtime panel (core playfix.rs): where the game's time comes from, and the corrections. */
   playtimeDetail: (key: string) => invoke<import("./bindings").PlaytimeBreakdown>("playtime_detail", { key }),
   playtimeSources: (key: string) => invoke<import("./bindings").PlaytimeLinkSource[]>("playtime_sources", { key }),
