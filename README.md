@@ -23,6 +23,8 @@
   <a href="README.zh-CN.md">简体中文</a>
   &nbsp;·&nbsp;
   <a href="https://github.com/Shupian0510/Ludonimbus/issues">Report a problem</a>
+  &nbsp;·&nbsp;
+  <a href="https://discord.gg/Y6vJfBtfeF">Discord</a>
 </p>
 
 ---
@@ -233,7 +235,7 @@ More questions and troubleshooting: [FAQ and troubleshooting](https://shupian051
 
 ## Contributing
 
-Issues and pull requests are welcome, especially new emulator and game save rules. Building from source and development notes: [`docs/development.md`](docs/development.md).
+Issues and pull requests are welcome, especially new emulator and game save rules. Questions, ideas and preview builds: [Discord](https://discord.gg/Y6vJfBtfeF). Building from source and development notes: [`docs/development.md`](docs/development.md).
 
 ## Credits
 

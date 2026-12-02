@@ -423,7 +423,10 @@ export default defineConfig({
     // The small icon and the logo's pixel wordmark (scripts/brand-assets.mjs), for each theme.
     logo: { light: '/logo-light.svg', dark: '/logo-dark.svg', alt: 'Ludonimbus' },
     siteTitle: false,
-    socialLinks: [{ icon: 'github', link: repo }],
+    socialLinks: [
+      { icon: 'github', link: repo },
+      { icon: 'discord', link: 'https://discord.gg/Y6vJfBtfeF' },
+    ],
     search: {
       provider: 'local',
       options: {
