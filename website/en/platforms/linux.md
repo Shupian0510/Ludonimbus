@@ -33,7 +33,7 @@ With just the AppImage, turn the background service on in Settings → Big scree
 
 In DroidDeck on Android, "Import from GitHub" picks the latest ARM64 AppImage: use that one. You can also import the x86-64 AppImage from **Desktop → Add app → AppImage** with `Use FEX` left at `Auto`; Ludonimbus then turns off accelerated compositing for its window to avoid blank windows and startup crashes.
 
-In DroidDeck it opens in [big screen mode](./handheld.md), the device is named DroidDeck by default and shows as a handheld in the device list.
+In DroidDeck it opens in [big screen mode](./handheld.md), the device is named DroidDeck by default and shows as a handheld in the device list. For the Decky plugin, see [In DroidDeck](#decky-droiddeck).
 
 ## First setup
 
@@ -55,9 +55,19 @@ With [Decky Loader](https://decky.xyz/) installed, you can add a Ludonimbus pane
 
 In Desktop Mode, open Settings → Big screen & Switch (or use big screen mode's guide or settings) and click Install on the "Decky plugin" row: a terminal opens, type your password (sudo) when asked and it's done. Without Decky Loader, the same terminal runs its official installer first (choose Release). If you haven't set a password on the Deck yet, run `passwd` in a terminal first.
 
-No terminal: click "Save ZIP" and the plugin goes to your Downloads folder; in Game Mode open Decky's settings → Developer, choose "Install Plugin from ZIP File" and pick the file. In DroidDeck, use its own import of plugin ZIP files.
+No terminal: click "Save ZIP" and the plugin goes to your Downloads folder; in Game Mode open Decky's settings → Developer, choose "Install Plugin from ZIP File" and pick the file.
 
 If the panel says Ludonimbus isn't running: check that the "Background service" row says Running, or open Ludonimbus once in Desktop Mode.
+
+#### In DroidDeck {#decky-droiddeck}
+
+DroidDeck manages Decky itself, with no terminal and no password:
+
+1. In DroidDeck, tap **Stop session**, open **More → Decky**, set Release channel to **Stable**, install Decky Loader and turn on **Enable**.
+2. In Ludonimbus, click Install on the "Decky plugin" row: the plugin goes straight into DroidDeck's Decky.
+3. In DroidDeck, tap **Stop session** and open Steam again: Ludonimbus is in the Quick Access Menu → Decky.
+
+DroidDeck has no background service (there's no systemd), so the panel only has data while Ludonimbus is open: after opening Ludonimbus from Steam, don't quit it when you go back to Steam. In DroidDeck, "Save ZIP" puts the file in Android's Download folder, and **More → Decky → From ZIP** can import it too.
 
 ## Differences from Windows
 

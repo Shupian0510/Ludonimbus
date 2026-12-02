@@ -33,7 +33,7 @@
 
 在安卓的 DroidDeck 里，「从 GitHub 导入」会选最新的 ARM64 AppImage，直接用它。也可以用 **Desktop → Add app → AppImage** 导入 x86-64 AppImage，`Use FEX` 保持 `Auto`；这时 Ludonimbus 会自动关闭界面的加速合成，避免启动时白屏或退出。
 
-在 DroidDeck 里打开时直接是[大屏幕模式](./handheld.md)，设备名默认是 DroidDeck，在设备列表里显示成掌机。
+在 DroidDeck 里打开时直接是[大屏幕模式](./handheld.md)，设备名默认是 DroidDeck，在设备列表里显示成掌机。Decky 插件的装法见[在 DroidDeck 里](#decky-droiddeck)。
 
 ## 第一次设置
 
@@ -55,9 +55,19 @@
 
 在桌面模式里打开「设置 → 大屏幕与 Switch」（或者在大屏幕模式的新手引导、设置里），点「Decky 插件」那一行的「安装」：会打开终端，按提示输入你的密码（sudo）就装好了。还没装 Decky Loader 的话，同一个终端里先用它的官方安装器装上（选 Release）。还没给 Deck 设过密码时，先在终端里运行 `passwd` 设一个。
 
-不想用终端：点「保存 ZIP」，插件存到「下载」文件夹；在游戏模式里打开 Decky 的设置 → 开发者，选「从 ZIP 文件安装插件」，选这个文件。DroidDeck 里用它自己的「从 ZIP 导入插件」。
+不想用终端：点「保存 ZIP」，插件存到「下载」文件夹；在游戏模式里打开 Decky 的设置 → 开发者，选「从 ZIP 文件安装插件」，选这个文件。
 
 面板显示「Ludonimbus 没有运行」时：看一下「后台服务」那一行是不是「运行中」，或者在桌面模式里打开一次 Ludonimbus。
+
+#### 在 DroidDeck 里 {#decky-droiddeck}
+
+DroidDeck 自己管 Decky，不用终端，也不用密码：
+
+1. 在 DroidDeck 里点 **Stop session**，打开 **More → Decky**，Release channel 选 **Stable**，装上 Decky Loader，再打开 **Enable**。
+2. 在 Ludonimbus 里点「Decky 插件」那一行的「安装」：插件直接装进 DroidDeck 的 Decky。
+3. 在 DroidDeck 里点 **Stop session**，再打开 Steam：快捷菜单 → Decky 里就有 Ludonimbus。
+
+DroidDeck 里没有后台服务（它没有 systemd），所以面板只在 Ludonimbus 开着时有数据：从 Steam 打开 Ludonimbus 以后，回到 Steam 时不要退出它。「保存 ZIP」在 DroidDeck 里存到安卓的 Download 文件夹，也可以用 **More → Decky → From ZIP** 导入。
 
 ## 和 Windows 版的差别
 

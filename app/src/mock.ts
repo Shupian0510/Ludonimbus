@@ -2253,16 +2253,24 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     case "handheld_info": {
       // A handheld only where the docs screenshots show one (the library's line about it: ?scene=library-handheld);
       // the big screen's guide on a Steam Deck that has Decky Loader and isn't in Steam yet (?scene=handheld-guide).
+      // DroidDeck with its Decky Loader (?scene=settings-droiddeck), or without it (?scene=settings-droiddeck-noloader).
       const deck = mockScene === "handheld-guide";
+      const droid = mockScene.startsWith("settings-droiddeck");
+      const droidLoader = mockScene === "settings-droiddeck";
       const linux = mockScene === "settings-linux" || deck;
       return delay<HandheldInfo>({
-        device: deck ? "Steam Deck OLED" : !mockScene || mockScene.includes("handheld") ? "ROG Ally" : null,
+        device: deck ? "Steam Deck OLED" : droid ? "DroidDeck" : !mockScene || mockScene.includes("handheld") ? "ROG Ally" : null,
         steamGamepadUi: false,
         mode: mockHandheldMode,
         inSteam: null,
         xboxFse: false,
-        // Linux only: ?scene=settings-linux.
-        decky: linux ? { loader: true, installed: null, bundled: "1.0.0", terminal: true, droiddeck: false } : null,
+        // Linux only: ?scene=settings-linux, ?scene=settings-droiddeck.
+        decky: droid
+          ? { loader: droidLoader, installed: null, bundled: "1.1.0", terminal: false, direct: droidLoader, droiddeck: true }
+          : linux
+            ? { loader: true, installed: null, bundled: "1.0.0", terminal: true, direct: false, droiddeck: false }
+            : null,
+        // DroidDeck has no systemd.
         service: { systemd: linux, installed: false, running: false },
       });
     }

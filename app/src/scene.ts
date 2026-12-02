@@ -62,6 +62,9 @@ export const SCENE_SETTINGS: Record<string, string | null> = {
   "settings-speed": "settings-speed",
   // Big screen & Switch as on Linux: the Decky plugin and the background service.
   "settings-linux": "settings-handheld",
+  // The same in DroidDeck, with its Decky Loader and without it: Install puts the plugin straight in.
+  "settings-droiddeck": "settings-handheld",
+  "settings-droiddeck-noloader": "settings-handheld",
   // The Switch panel: a paired Switch with direct cloud access.
   "settings-switch": "settings-switch",
   // Settings → About with the report dialog open.

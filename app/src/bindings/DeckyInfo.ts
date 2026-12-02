@@ -18,6 +18,12 @@ bundled: string,
  */
 terminal: boolean, 
 /**
- * Running in DroidDeck: its own import of plugin ZIP files.
+ * Ludonimbus puts the plugin into Decky itself, no terminal or
+ * password (DroidDeck, see decky::direct).
+ */
+direct: boolean, 
+/**
+ * Running in DroidDeck: Decky Loader comes from its More › Decky, and
+ * a saved ZIP goes to Android's Download for its From ZIP.
  */
 droiddeck: boolean, };
