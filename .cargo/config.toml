@@ -1,5 +1,15 @@
 # Build profiles live here rather than in Cargo.toml so CI can key its Rust
 # cache on this file without the version bump in Cargo.toml invalidating it.
+[profile.dev]
+# Line numbers in backtraces and nothing more. Every integration test is a
+# program of its own with its own copy of the debug info: with full debug info
+# one build of the test suite is 14.7 GB and takes 76 s, like this it is
+# 5.0 GB and 47 s. For a debugger: CARGO_PROFILE_DEV_DEBUG=full.
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 [profile.release]
 # No LTO: it barely changes this app's size (most of the installer is
 # Ludusavi) but makes every release build minutes slower.

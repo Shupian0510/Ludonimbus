@@ -21,3 +21,12 @@ cargo clippy --workspace --all-targets -- -D warnings
 ```
 
 If Rust IPC/event structs change, also run `cargo test -p ludonimbus-app export_bindings` and commit updates in `app/src/bindings/`.
+
+## Disk Space
+
+Build output grows by gigabytes per worktree and cargo never deletes any of it. Rules (details: [docs/development.md](docs/development.md), 磁盘空间):
+
+- One worktree per piece of work, next to the repository: `git worktree add ../Ludonimbus-wt/<name> -b <branch> origin/dev`. Never copy the repository into a scratch or temp folder and build it there.
+- When its pull request is merged, run `./scripts/clean-workspace.ps1` (report only), read what it would remove, then `./scripts/clean-workspace.ps1 -Apply`. It removes finished worktrees, idle or oversized build folders and WSL leftovers; it keeps anything uncommitted, unmerged, open or recently used.
+- In WSL build into `~/target/ludonimbus`; name throwaway test folders `~/ludo-<topic>/<name>-<unix time>` so the cleanup recognizes them.
+- Don't run `cargo clean` in the main checkout: `target/` also holds packages put there for testing.
