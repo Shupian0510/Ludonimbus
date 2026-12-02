@@ -102,7 +102,20 @@ Steam Cloud only syncs games bought in the Steam store. Everything else you add 
 3. **Turn on Steam auto-sync**: the game's Steam shortcut now syncs before and after the game. Its name, artwork and play time stay the same.
 4. **Play as usual**: press Play in Steam on any PC. The newest saves are already there.
 
-![The Ludonimbus game library](/screenshots/en/library-grid.png)
+![The Ludonimbus game library: every game with its sync status and play time](/showcase/library.webp)
+
+## See it in action
+
+<div class="home-shots">
+
+- ![Save conversion between the Xbox app and Steam versions of a game](/showcase/save-conversion.webp)<br>**Save conversion**: carry saves from the Xbox app to Steam, and back.
+- ![A game page with its Ryujinx, Cemu and Switch versions](/showcase/game-page.webp)<br>**One card per game**: the Ryujinx, Cemu and Switch versions side by side.
+- ![A game page in Steam with the Ludonimbus cloud save status](/showcase/steam-page.webp)<br>**Status inside Steam**: up to date, uploading or in conflict, with a sync button.
+- ![Version history of a game, with a branch tree](/showcase/version-history.webp)<br>**Version history**: every save kept, restore any of them.
+- ![Big screen mode for controllers](/showcase/big-screen.webp)<br>**Big screen mode**: made for controllers, on handhelds and TVs.
+- ![Choosing a cover from SteamGridDB](/showcase/artwork.webp)<br>**Artwork**: covers, logos and backgrounds, in Ludonimbus and in Steam.
+
+</div>
 
 ## More than a backup tool
 

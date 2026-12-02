@@ -102,7 +102,20 @@ Steam 云存档只同步 Steam 商店里买的游戏。用「添加非 Steam 游
 3. **开启 Steam 自动同步**：游戏的 Steam 快捷方式从此会在游戏前后同步，名称、封面和游戏时间都不变。
 4. **照常玩**：在任何一台电脑上从 Steam 点「开始游戏」，最新的存档已经在了。
 
-![Ludonimbus 游戏库](/screenshots/zh-CN/library-grid.png)
+![Ludonimbus 游戏库：每个游戏的同步状态和游戏时间](/showcase/library.webp)
+
+## 看看它的样子
+
+<div class="home-shots">
+
+- ![在 Xbox 应用版和 Steam 版之间转换存档](/showcase/save-conversion.webp)<br>**存档转换**：Xbox 应用版的存档拿到 Steam 版接着玩，反过来也行。
+- ![一个游戏的页面，列出 Ryujinx、Cemu 和 Switch 三个版本](/showcase/game-page.webp)<br>**一个游戏一张卡**：Ryujinx、Cemu 和 Switch 版本并排放着。
+- ![Steam 游戏页上的 Ludonimbus 云存档状态](/showcase/steam-page.webp)<br>**Steam 里看状态**：已是最新、正在上传还是有冲突，旁边就是同步按钮。
+- ![一个游戏的存档版本历史和分支图](/showcase/version-history.webp)<br>**版本历史**：每份存档都留着，哪一份都能恢复。
+- ![用手柄操作的大屏幕模式](/showcase/big-screen.webp)<br>**大屏幕模式**：为手柄设计，掌机和电视都合适。
+- ![从 SteamGridDB 挑选封面](/showcase/artwork.webp)<br>**封面图**：封面、Logo 和背景，Ludonimbus 和 Steam 里都用上。
+
+</div>
 
 ## 不只是备份工具
 

@@ -2,7 +2,7 @@
 
 Once installed, the play bar of every Ludonimbus-managed game in your Steam library gets a "Ludonimbus cloud saves" item, next to "Last played" and "Play time".
 
-![Ludonimbus cloud save status on a Steam game page](/screenshots/zh-CN/steam-play-bar-status.png)
+![Ludonimbus cloud save status on a Steam game page](/showcase/steam-page.webp)
 
 - It updates live while launching, playing and uploading, for example "up to date · 5 minutes ago", "game running, uploads after exit", "uploading saves…" or "conflict, click to choose which to keep".
 - Click the button on the right to sync now. Click the status itself for the game's [saves](../sync/versions.md#restore-from-steam), where you can restore any of them (the plugin's button for it is "Make current"); with a save conflict or a broken shortcut it opens Ludonimbus instead.
