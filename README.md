@@ -54,9 +54,9 @@ Use cases: [cloud saves for non-Steam games](https://shupian0510.github.io/Ludon
 
 - **Add games without hunting for saves**: games installed by Steam, the Xbox app, Epic, GOG, EA, Ubisoft and others, listed by platform; an emulator's folder lists all its games, even those without saves yet; recompiled games, standalone PC games and thousands of games with saves on this PC are recognised. For the rest, "play and find" lists the folders a game just wrote to.
 - **One place per emulator**: each emulator has a Manage panel: change its program once for all its games, add game folders, and add new games by themselves once they have saves.
-- **One-click Add to Steam**: games that aren't in Steam (Xbox app games too) are added in one click, with Steam still running. Cover, background, logo and icon are set from SteamGridDB automatically or by you, and follow you to Steam and your other devices.
-- **Organized like Steam**: favourites, collections and your own order, synced both ways with Steam's collections.
-- **Play time, achievements and screenshots**: play time counted by Steam, Xbox, Epic, Ryujinx, Eden, Cemu, PPSSPP and Dolphin, each hour counted once; achievements from Steam, Xbox and RetroAchievements; Steam screenshots in your cloud.
+- **One-click Add to Steam**: games that aren't in Steam (Xbox app games too) are added in one click, with Steam still running. Cover, background, logo and icon are set from SteamGridDB automatically or by you, and follow you to Steam and your other devices. Rename a game and Steam follows; if Steam loses play time or shows achievements wrong, one click puts them right.
+- **Organized like Steam**: favourites, collections and your own order (drag the cards), synced both ways with Steam's collections.
+- **Play time, achievements and screenshots**: play time counted by Steam, Xbox, Epic, Ryujinx, Eden, Cemu, PPSSPP and Dolphin, each hour counted once, with where each part comes from and a fix for anything counted wrong or missed; achievements from Steam, Xbox and RetroAchievements; Steam screenshots in your cloud.
 - **Game files backup**: emulated games, recompiled games and games you added can have their game files backed up too (Switch games with their update and DLC), never with keys, firmware or BIOS; files already in your cloud are referenced instead of uploaded again.
 
 **Everywhere you play**
@@ -64,7 +64,7 @@ Use cases: [cloud saves for non-Steam games](https://shupian0510.github.io/Ludon
 - **Windows, Linux, Steam Deck and DroidDeck** (Linux in preview): x86-64 and ARM64 AppImages for Linux; on Steam Deck and DroidDeck the Decky plugin installs in one click, syncs in Game Mode, and shows status and conflicts in the quick access menu.
 - **Big screen mode**: an interface for controllers, on handhelds and TVs, with the glyphs of your controller and Play right there.
 - **Switch console** (homebrew, preview): an app that looks and works like the Switch's own menus, syncing through your PC, or straight to the cloud while the PC is off.
-- **One-click reports**: for a misdetected game, a missing conversion rule or saves that weren't found, a report without personal data goes to the developer, no GitHub account needed.
+- **One-click feedback**: Feedback at the bottom of the sidebar, for a misdetected game, a missing conversion rule or saves that weren't found: a report without personal data goes to the developer, no GitHub account needed.
 - **English and Chinese**: the interface follows the system language and can be switched in Settings. A first-run guide helps you get started.
 
 ## Download and install
@@ -74,7 +74,7 @@ From [Releases](https://github.com/Shupian0510/Ludonimbus/releases/latest):
 | Device | Download | Notes |
 |---|---|---|
 | Windows 10 / 11 (64-bit) | `Ludonimbus_x.y.z_x64-setup.exe` | Installs for the current user, no administrator rights needed |
-| Linux (x86-64) | `Ludonimbus-x.y.z-x86_64.AppImage` | Preview; a Flatpak too |
+| Linux (x86-64) | `Ludonimbus-x.y.z-x86_64.AppImage` | Preview |
 | Linux (ARM64), DroidDeck | `Ludonimbus-x.y.z-aarch64.AppImage` | Preview; DroidDeck's "Import from GitHub" picks it |
 | Steam Deck | the x86-64 AppImage | Preview; install the Decky plugin under Settings → Big screen & Switch |
 | Switch (Atmosphère) | `ludonimbus.nro` from [Ludonimbus-NX](https://github.com/Shupian0510/Ludonimbus-NX/releases/latest) | Copy to `sdmc:/switch/`, pair under Settings → Big screen & Switch on the PC |

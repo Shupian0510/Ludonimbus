@@ -54,9 +54,9 @@ Ludonimbus 是免费开源的工具，把这些都放进**你自己的**云盘�
 
 - **添加游戏不用自己找存档**：Steam、Xbox 应用、Epic、GOG、EA、Ubisoft 等平台装的游戏按平台列出；模拟器选文件夹就列出它的所有游戏（还没存档的也行）；重编译游戏、独立 PC 游戏和本机已有存档的上万款游戏自动认出。认不出的游戏可以「玩一下再找」。
 - **模拟器一个入口**：每个模拟器一个「管理」面板：换模拟器程序时所有游戏跟着换，添加游戏文件夹，新游戏有了存档就自动加入。
-- **一键加入 Steam**：不在 Steam 里的游戏（包括 Xbox 应用的游戏）点一下就能加进 Steam，Steam 开着也不用关。封面、背景、Logo 和图标可以从 SteamGridDB 自动配好或自己挑，换了的图会同步到 Steam 和其他设备。
-- **像 Steam 一样整理**：收藏、收藏夹、自定义顺序，和 Steam 的收藏夹双向同步。
-- **游戏时间、成就和截图**：Steam、Xbox、Epic、Ryujinx、Eden、Cemu、PPSSPP、Dolphin 自己记的游戏时间合在一起，同一段时间只算一次；Steam、Xbox 和 RetroAchievements 的成就；Steam 截图同步到云端。
+- **一键加入 Steam**：不在 Steam 里的游戏（包括 Xbox 应用的游戏）点一下就能加进 Steam，Steam 开着也不用关。封面、背景、Logo 和图标可以从 SteamGridDB 自动配好或自己挑，换了的图会同步到 Steam 和其他设备。游戏改了名，Steam 里跟着改；Steam 少记了游戏时间、成就显示不对时，点一下就能恢复。
+- **像 Steam 一样整理**：收藏、收藏夹、自定义顺序（拖动卡片就行），和 Steam 的收藏夹双向同步。
+- **游戏时间、成就和截图**：Steam、Xbox、Epic、Ryujinx、Eden、Cemu、PPSSPP、Dolphin 自己记的游戏时间合在一起，同一段时间只算一次，看得到每部分从哪来，算错、漏算的可以自己改；Steam、Xbox 和 RetroAchievements 的成就；Steam 截图同步到云端。
 - **游戏本体备份**：模拟器游戏、重编译游戏和自己添加的游戏可以把游戏本体也备份到云盘（Switch 游戏带上更新和 DLC），从不包含密钥、固件和 BIOS；云盘里已经有的文件只记位置不重复上传。
 
 **到处都能用**
@@ -64,7 +64,7 @@ Ludonimbus 是免费开源的工具，把这些都放进**你自己的**云盘�
 - **Windows、Linux、Steam Deck 和 DroidDeck**（Linux 版是预览）：Linux 有 x86-64 和 ARM64 的 AppImage；Steam Deck 和 DroidDeck 上一键装 Decky 插件，游戏模式里后台同步，快捷菜单里看状态、处理冲突。
 - **大屏幕模式**：用手柄操作的界面，掌机和电视都适用，按键图标跟着手柄变，能直接开始游戏。
 - **Switch 主机**（自制软件，预览）：和 Switch 自带菜单一样的界面，经电脑同步；电脑关着时也能直连云盘备份。
-- **一键报告问题**：认错游戏、缺少转换规则、找不到存档时，写好一份去掉了个人信息的报告，不需要 GitHub 账号就能发给开发者。
+- **一键反馈**：侧栏左下角的「反馈」：认错游戏、缺少转换规则、找不到存档时，写好一份去掉了个人信息的报告，不需要 GitHub 账号就能发给开发者。
 - **中文 / English**：界面跟随系统语言，也可以在设置里切换。第一次打开时有引导。
 
 ## 下载与安装
@@ -74,7 +74,7 @@ Ludonimbus 是免费开源的工具，把这些都放进**你自己的**云盘�
 | 设备 | 下载 | 说明 |
 |---|---|---|
 | Windows 10 / 11（64 位） | `Ludonimbus_x.y.z_x64-setup.exe` | 装在当前用户下，不需要管理员权限 |
-| Linux（x86-64） | `Ludonimbus-x.y.z-x86_64.AppImage` | 预览；也有 Flatpak 包 |
+| Linux（x86-64） | `Ludonimbus-x.y.z-x86_64.AppImage` | 预览 |
 | Linux（ARM64）、DroidDeck | `Ludonimbus-x.y.z-aarch64.AppImage` | 预览；DroidDeck 的「从 GitHub 导入」会选它 |
 | Steam Deck | x86-64 的 AppImage | 预览；在「设置 → 大屏幕与 Switch」一键装 Decky 插件 |
 | Switch（Atmosphère） | [Ludonimbus-NX](https://github.com/Shupian0510/Ludonimbus-NX/releases/latest) 的 `ludonimbus.nro` | 放进 `sdmc:/switch/`，在电脑的「设置 → 大屏幕与 Switch」里配对 |
