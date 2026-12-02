@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Installs Ludonimbus on Linux, Steam Deck (SteamOS) and Bazzite, into your
 # home folder: no root, works on read-only systems (docs/archive/plan-platforms.md
-# §1.5, §2.1). Run it from the folder of the Linux download:
+# §1.5, §2.1). Since 1.0.1 releases publish only the AppImage, which installs
+# itself into the same place when opened (core::selfinstall); this script
+# stays for the Flatpak's background service and for the CI tarball. Run it
+# from the folder of that tarball:
 #
 #   ./install-linux.sh              install or update
 #   ./install-linux.sh --flatpak    only the background service, for the Flatpak of Ludonimbus

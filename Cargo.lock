@@ -2769,14 +2769,14 @@ dependencies = [
 
 [[package]]
 name = "ludonimbus-agent"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "ludonimbus-core",
 ]
 
 [[package]]
 name = "ludonimbus-app"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "auto-launch",
@@ -2800,7 +2800,7 @@ dependencies = [
 
 [[package]]
 name = "ludonimbus-cli"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2812,7 +2812,7 @@ dependencies = [
 
 [[package]]
 name = "ludonimbus-core"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "aes",
  "anyhow",
@@ -2857,7 +2857,7 @@ dependencies = [
 
 [[package]]
 name = "ludonimbus-runner"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "chrono",

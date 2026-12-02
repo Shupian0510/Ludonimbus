@@ -44,6 +44,7 @@ import {
   Link2,
   List,
   Lock,
+  MessageCircle,
   Monitor,
   MoreHorizontal,
   PanelLeftClose,
@@ -128,6 +129,8 @@ const lucideIcons: Record<string, LucideIcon> = {
   image: Image,
   transfer: ArrowLeftRight,
   link: Link2,
+  /** The community (Discord) in About. */
+  chat: MessageCircle,
   more: MoreHorizontal,
   chevron: ChevronRight,
   down: ChevronDown,

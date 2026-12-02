@@ -3,12 +3,18 @@
 //! resources ([`RESOURCE`]): whether they are installed, and installing the
 //! plugin (Settings › Big screen & Switch).
 //!
-//! Decky's plugin folder belongs to root, so the plugin goes there from a
-//! terminal, where the user types their sudo password; without Decky Loader
-//! the same terminal runs Decky's own installer first. Where no terminal can
-//! be opened (the Flatpak's sandbox, DroidDeck) the ZIP file goes to
-//! Downloads instead, for Decky's "Install plugin from ZIP file" (Developer
-//! settings) or DroidDeck's import of plugin ZIP files.
+//! Decky's plugin folder belongs to root. Where Decky Loader runs, Decky
+//! itself writes the plugin there, asked through its local server
+//! ([`crate::deckyapi`]): one click, no terminal or password. Without Decky
+//! Loader (or when its server refuses), a terminal does it, where the user
+//! types their sudo password, running Decky's own installer first when it is
+//! missing. DroidDeck sets Decky up itself (its More › Decky) in a home that
+//! belongs to the user Ludonimbus runs as, with no sudo or systemd, so there
+//! the plugin goes straight into the plugin folder ([`direct`],
+//! [`install_direct`]). Where none of these works (the Flatpak's sandbox)
+//! the ZIP file goes to Downloads instead, for Decky's "Install plugin from
+//! ZIP file" (Developer settings) or DroidDeck's From ZIP, which picks from
+//! Android's storage ([`save_zip`]).
 
 use anyhow::{anyhow, Context, Result};
 use std::io::Read;
@@ -24,6 +30,9 @@ pub const ZIP_NAME: &str = "Ludonimbus-decky.zip";
 /// The plugin's folder: in the ZIP file and in `~/homebrew/plugins`.
 const PLUGIN_DIR: &str = "Ludonimbus";
 
+/// The plugin's name, as its `plugin.json` says and Decky Loader knows it.
+pub const PLUGIN_NAME: &str = "Ludonimbus";
+
 /// Decky Loader's installer, as its wiki gives it for a terminal
 /// (wiki.deckbrew.xyz, "Install").
 pub const INSTALLER: &str = "https://github.com/SteamDeckHomebrew/decky-installer/releases/latest/download/install_release.sh";
@@ -33,9 +42,14 @@ pub fn homebrew() -> Option<PathBuf> {
     dirs::home_dir().map(|h| h.join("homebrew"))
 }
 
-/// Decky Loader is installed under `homebrew`.
+/// Decky Loader is installed under `homebrew`. DroidDeck keeps the plugin
+/// folder when its loader is removed, so there only the loader counts.
 pub fn loader_in(homebrew: &Path) -> bool {
-    homebrew.join("services").join("PluginLoader").is_file() || homebrew.join("plugins").is_dir()
+    loader_at(homebrew, crate::handheld::droiddeck())
+}
+
+fn loader_at(homebrew: &Path, droiddeck: bool) -> bool {
+    homebrew.join("services").join("PluginLoader").is_file() || (!droiddeck && homebrew.join("plugins").is_dir())
 }
 
 /// The version of Ludonimbus's plugin in Decky, if it is there ("" when its
@@ -118,7 +132,8 @@ const TERMINALS: &[(&str, &[&str])] = &[
 ];
 
 /// A terminal that can be opened: Linux, outside the Flatpak (its sandbox
-/// can't start programs of the system) and DroidDeck (no desktop).
+/// can't start programs of the system) and DroidDeck (it has a terminal, but
+/// no sudo or systemd for [`script`]; [`direct`] does it there).
 pub fn terminal() -> Option<(PathBuf, &'static [&'static str])> {
     if !cfg!(target_os = "linux") || crate::paths::in_flatpak() || crate::handheld::droiddeck() {
         return None;
@@ -140,12 +155,85 @@ pub fn install(zip: &Path, loader: bool) -> Result<()> {
     Ok(())
 }
 
+/// The plugin can go straight into Decky's plugin folder, without a
+/// terminal: in DroidDeck, whose Decky (set up from its More › Decky) lives
+/// in this user's home, with no sudo or systemd. A Steam Deck's plugin folder
+/// belongs to root: there the terminal does it ([`install`]).
+pub fn direct(homebrew: &Path) -> bool {
+    crate::handheld::droiddeck() && direct_at(homebrew)
+}
+
+/// Decky Loader is in `homebrew`, and this user may write there and in its
+/// plugin folder.
+fn direct_at(homebrew: &Path) -> bool {
+    let plugins = homebrew.join("plugins");
+    loader_at(homebrew, true) && writable(homebrew) && (!plugins.exists() || writable(&plugins))
+}
+
+/// A file can be made in `dir` (the probe is removed again).
+fn writable(dir: &Path) -> bool {
+    let probe = dir.join(format!(".ludonimbus-probe-{}", std::process::id()));
+    let made = std::fs::OpenOptions::new().write(true).create_new(true).open(&probe).is_ok();
+    if made {
+        let _ = std::fs::remove_file(&probe);
+    }
+    made
+}
+
+/// Install the plugin from `zip` straight into `homebrew`'s plugin folder
+/// (see [`direct`]), replacing the one there. It is unpacked next to the
+/// folder first and renamed into place, so a broken ZIP or a full disk
+/// leaves the old plugin as it was. Decky loads it when it next starts (in
+/// DroidDeck: with the next Steam session).
+pub fn install_direct(zip: &Path, homebrew: &Path) -> Result<()> {
+    let plugins = homebrew.join("plugins");
+    std::fs::create_dir_all(&plugins).with_context(|| plugins.display().to_string())?;
+    let staging = homebrew.join(".ludonimbus-decky");
+    let result = swap_in(zip, &staging, &plugins.join(PLUGIN_DIR), &homebrew.join(".ludonimbus-decky-old"));
+    let _ = std::fs::remove_dir_all(&staging);
+    result
+}
+
+/// Unpack `zip` into `staging` and rename its plugin to `target`; the plugin
+/// that was there waits in `old` until the new one is in place.
+fn swap_in(zip: &Path, staging: &Path, target: &Path, old: &Path) -> Result<()> {
+    let src = unpack(zip, staging)?;
+    let _ = std::fs::remove_dir_all(old);
+    let had = target.exists();
+    if had {
+        std::fs::rename(target, old).with_context(|| target.display().to_string())?;
+    }
+    if let Err(e) = std::fs::rename(&src, target) {
+        if had {
+            let _ = std::fs::rename(old, target);
+        }
+        return Err(e).with_context(|| target.display().to_string());
+    }
+    let _ = std::fs::remove_dir_all(old);
+    Ok(())
+}
+
 /// Copy the plugin's ZIP file to Downloads (replacing an older one); where
-/// it went.
+/// it went. In DroidDeck that is Android's Download folder
+/// (`~/Storage/Download`, there while DroidDeck may use the device's
+/// storage): its From ZIP picks from Android's storage, and `~/Downloads`
+/// leads there only once DroidDeck's desktop has run.
 pub fn save_zip(zip: &Path) -> Result<PathBuf> {
-    let dir = dirs::download_dir().or_else(|| dirs::home_dir().map(|h| h.join("Downloads"))).context("no Downloads folder")?;
-    std::fs::create_dir_all(&dir)?;
-    let out = dir.join(ZIP_NAME);
+    let home = dirs::home_dir();
+    let android = home.as_ref().filter(|_| crate::handheld::droiddeck()).map(|h| h.join("Storage").join("Download"));
+    let downloads = dirs::download_dir().or_else(|| home.map(|h| h.join("Downloads"))).context("no Downloads folder")?;
+    save_zip_in(zip, android.as_deref(), &downloads)
+}
+
+fn save_zip_in(zip: &Path, android: Option<&Path>, downloads: &Path) -> Result<PathBuf> {
+    if let Some(dir) = android.filter(|d| d.is_dir()) {
+        let out = dir.join(ZIP_NAME);
+        if std::fs::copy(zip, &out).is_ok() {
+            return Ok(out);
+        }
+    }
+    std::fs::create_dir_all(downloads)?;
+    let out = downloads.join(ZIP_NAME);
     std::fs::copy(zip, &out).with_context(|| out.display().to_string())?;
     Ok(out)
 }
@@ -177,16 +265,64 @@ mod tests {
         assert_eq!(zip_version(&tmp.path().join("empty.zip")), None, "the stand-in of compile checks");
 
         let hb = tmp.path().join("homebrew");
-        assert!(!loader_in(&hb));
+        assert!(!loader_at(&hb, false));
         assert_eq!(installed_in(&hb), None);
         let src = unpack(&zip, &tmp.path().join("unpacked")).unwrap();
         assert!(src.join("dist").join("index.js").is_file());
         std::fs::create_dir_all(hb.join("plugins")).unwrap();
-        assert!(loader_in(&hb));
+        assert!(loader_at(&hb, false));
+        assert!(!loader_at(&hb, true), "DroidDeck keeps the plugin folder when its loader is removed");
+        std::fs::create_dir_all(hb.join("services")).unwrap();
+        std::fs::write(hb.join("services").join("PluginLoader"), b"\x7fELF").unwrap();
+        assert!(loader_at(&hb, true));
         std::fs::create_dir_all(hb.join("plugins").join(PLUGIN_DIR)).unwrap();
         assert_eq!(installed_in(&hb).as_deref(), Some(""), "there, version unknown");
         std::fs::copy(src.join("package.json"), hb.join("plugins").join(PLUGIN_DIR).join("package.json")).unwrap();
         assert_eq!(installed_in(&hb).as_deref(), Some("1.0.0"));
+    }
+
+    #[test]
+    fn installs_straight_into_a_decky_this_user_may_write() {
+        let tmp = tempfile::tempdir().unwrap();
+        let hb = tmp.path().join("homebrew");
+        assert!(!direct_at(&hb), "no Decky Loader");
+        std::fs::create_dir_all(hb.join("services")).unwrap();
+        std::fs::write(hb.join("services").join("PluginLoader"), b"\x7fELF").unwrap();
+        assert!(direct_at(&hb), "DroidDeck's Decky before its first plugin");
+        assert!(std::fs::read_dir(&hb).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().starts_with(".ludonimbus-probe")), "the probe is gone");
+
+        let old = tmp.path().join("old.zip");
+        plugin_zip(&old, "1.0.0");
+        install_direct(&old, &hb).unwrap();
+        assert_eq!(installed_in(&hb).as_deref(), Some("1.0.0"));
+        assert!(direct_at(&hb), "and with its plugin folder");
+
+        let new = tmp.path().join(ZIP_NAME);
+        plugin_zip(&new, "1.1.0");
+        install_direct(&new, &hb).unwrap();
+        assert_eq!(installed_in(&hb).as_deref(), Some("1.1.0"));
+        assert!(hb.join("plugins").join(PLUGIN_DIR).join("dist").join("index.js").is_file());
+        let left: Vec<String> = std::fs::read_dir(&hb).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        assert!(left.iter().all(|n| !n.starts_with(".ludonimbus")), "no staging or old copy left: {left:?}");
+
+        let broken = tmp.path().join("broken.zip");
+        std::fs::write(&broken, b"").unwrap();
+        assert!(install_direct(&broken, &hb).is_err());
+        assert_eq!(installed_in(&hb).as_deref(), Some("1.1.0"), "a broken ZIP leaves the plugin there");
+    }
+
+    #[test]
+    fn the_zip_goes_to_androids_download_when_droiddeck_has_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        let zip = tmp.path().join("bundled.zip");
+        plugin_zip(&zip, "1.1.0");
+        let android = tmp.path().join("Storage").join("Download");
+        let downloads = tmp.path().join("Downloads");
+        assert_eq!(save_zip_in(&zip, Some(&android), &downloads).unwrap(), downloads.join(ZIP_NAME), "no Android storage: ~/Downloads");
+        std::fs::create_dir_all(&android).unwrap();
+        assert_eq!(save_zip_in(&zip, Some(&android), &downloads).unwrap(), android.join(ZIP_NAME));
+        assert_eq!(zip_version(&android.join(ZIP_NAME)).as_deref(), Some("1.1.0"));
+        assert_eq!(save_zip_in(&zip, None, &downloads).unwrap(), downloads.join(ZIP_NAME), "not DroidDeck");
     }
 
     #[test]

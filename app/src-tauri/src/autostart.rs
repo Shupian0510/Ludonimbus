@@ -62,20 +62,7 @@ fn quoted(program: &str, desktop_entry: bool) -> String {
     if !desktop_entry {
         return format!("\"{program}\"");
     }
-    let mut s = String::from("\"");
-    for c in program.chars() {
-        match c {
-            '"' | '`' | '$' => {
-                s.push_str("\\\\");
-                s.push(c);
-            }
-            '\\' => s.push_str("\\\\\\\\"),
-            '%' => s.push_str("%%"),
-            c => s.push(c),
-        }
-    }
-    s.push('"');
-    s
+    ludonimbus_core::selfinstall::desktop_exec_word(program)
 }
 
 fn launcher() -> Result<AutoLaunch> {
@@ -120,6 +107,18 @@ pub fn set(on: bool) -> Result<()> {
     })?;
     log(format!("start with the computer: {}", if on { "on" } else { "off" }));
     Ok(())
+}
+
+/// Remove the entry, leaving the setting as it is (`--uninstall` on Linux).
+/// Whether there was one.
+#[cfg(target_os = "linux")]
+pub fn remove() -> Result<bool> {
+    let l = launcher()?;
+    if !l.is_enabled()? {
+        return Ok(false);
+    }
+    l.disable()?;
+    Ok(true)
 }
 
 /// What a start does with the entry.

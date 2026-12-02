@@ -599,9 +599,16 @@ export const handheld: typeof Zh.handheld = {
   detected: (name) =>
     `This device is a ${name}. Questions when a game starts can show in a full-screen window, and Ludonimbus's controller view can be opened from the Steam library. Opened in the Xbox full screen experience or Steam Big Picture, Ludonimbus goes straight to the controller view; on the desktop, docked to a monitor, it opens the desktop view as usual.`,
   steamUpdate: "Add again",
+  steamStale: "Needs adding again",
+  steamStaleHint: "Ludonimbus in Steam still opens the file you downloaded: adding it again opens the installed one.",
   deckyTitle: "Decky plugin",
   deckyHint:
-    "Save status, sync now and conflicts in Game Mode's quick access menu. Installing opens a terminal that asks for your password (sudo); without Decky Loader its official installer runs first. Or save the ZIP and install it from Decky's developer settings.",
+    "Save status, sync now and conflicts in Game Mode's quick access menu. With Decky Loader, Install puts it in right away, no terminal or password; without it, Install opens a terminal where Decky Loader's official installer runs first (it asks for your password). Or save the ZIP and install it from Decky's developer settings.",
+  deckyLoaderDone: "Installed in Decky: Ludonimbus is in Game Mode's quick access menu (…) › Decky.",
+  deckyHintDroid:
+    "Save status, sync now and conflicts in Steam's quick access menu. Install Decky Loader in DroidDeck's More › Decky and turn on Enable, then Install: Ludonimbus puts the plugin straight in, no terminal or password.",
+  deckyDroidLoader: "First install Decky Loader in DroidDeck's More › Decky and turn on Enable.",
+  deckyDroidDone: "Installed. In DroidDeck, tap Stop session, then open Steam again: Ludonimbus is in the quick access menu › Decky.",
   deckyIn: "Installed",
   deckyOld: "Update available",
   deckyNot: "Not installed",
@@ -611,7 +618,7 @@ export const handheld: typeof Zh.handheld = {
   deckySave: "Save ZIP",
   deckyTerminal: "A terminal opened: type your password when asked, then come back here.",
   deckySaved: (path: string) => `Saved to ${path}. In Game Mode open Decky › Settings › Developer and choose "Install Plugin from ZIP File".`,
-  deckySavedDroid: (path: string) => `Saved to ${path}. Import it in DroidDeck as a plugin ZIP.`,
+  deckySavedDroid: (path: string) => `Saved to ${path}. In DroidDeck, tap Stop session, open More › Decky › From ZIP and pick it in Download.`,
   serviceTitle: "Background service",
   serviceHint: "The desktop app doesn't run in Game Mode: the background service keeps uploading saves after playing and screenshots, and gives the Decky plugin its data.",
   serviceRunning: "Running",
@@ -683,6 +690,13 @@ export const handheld: typeof Zh.handheld = {
   steamHelp: "Add Ludonimbus to your Steam library: opened from it in Game Mode or Big Picture, it starts in the big screen.",
   switchCount: (n: number) => (n === 0 ? "None paired yet" : n === 1 ? "1 paired" : `${n} paired`),
   updateHelp: "Look for a new version.",
+  updateTo: (v) => `Update to ${v}`,
+  updateReady: (v) => `Version ${v} is available: press A to download and install it; Ludonimbus reopens when done. Your saves and settings are not affected.`,
+  updating: "Downloading the update; Ludonimbus reopens when it's installed…",
+  updateFound: (v) => `Version ${v} is available: update it with one press in Settings › About.`,
+  community: "Discord community",
+  communityHelp: "Ask questions, report problems and see new versions announced. Scan the code with your phone to join, or open it in a browser.",
+  communityOpen: "Open in a browser",
   guideHelp: "Go through the first-run guide again: connect a cloud, add games, sign in to accounts, set up this device.",
   desktopHelp: "Switch to the desktop view, for a mouse and keyboard. Big screen mode in the sidebar brings you back.",
   quitHelp: "Close big screen mode and go back to the desktop view; Ludonimbus keeps syncing from the tray.",
@@ -1040,6 +1054,7 @@ export const update: typeof Zh.update = {
   connecting: "Connecting…",
   installingNow: " · installing; Ludonimbus restarts when done",
   note: "Updating closes Ludonimbus and reopens it when the install is done. The installer's signature is verified; your saves and settings are not affected.",
+  installedHere: "Installed on this device: Ludonimbus is in your application menu, and updates install from within the app.",
 };
 
 export const screenshots: typeof Zh.screenshots = {
@@ -1985,6 +2000,9 @@ export const onboarding: typeof Zh.onboarding = {
     title: "Connect your game platform accounts (optional)",
     lead: "Signed in, games from the Xbox app and from Epic show the play time those platforms counted (on Xbox, console time too), and Xbox games their achievements. The sign-in stays on this device and never goes through the developer's server.",
     later: "You can sign in or out later under Settings → Accounts.",
+  },
+  device: {
+    addAndNext: "Add to Steam and continue",
   },
   done: {
     firstTitle: "First backup done",

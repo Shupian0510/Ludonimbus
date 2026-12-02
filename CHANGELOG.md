@@ -4,6 +4,26 @@
 
 Each section is shown as-is on the GitHub Release page and in the in-app update prompt. Every section must contain both `### 中文` and `### English`; CI checks this every time. The top section is the next, unreleased version and fills up as changes land. See [docs/release-process.md](docs/release-process.md).
 
+## 1.0.1
+
+### 中文
+
+- Steam Deck 和 Linux 只要下载一个 AppImage：第一次打开时它会把自己装好，加进应用菜单、开好后台服务，以后在应用里一键更新。不用再解压，也不用在桌面模式的终端里运行脚本。
+- Decky 插件一键安装：Steam Deck 上装了 Decky Loader 时，点「安装」就装好，不用终端，也不用密码。DroidDeck 里在 More → Decky 装好 Decky Loader 以后也是一键；「保存 ZIP」改成存到安卓的 Download 文件夹，DroidDeck 的 From ZIP 能直接选到。
+- 新手引导多了一步「设置这台设备」：一键把 Ludonimbus 加到 Steam 游戏库，在 Steam 大屏幕和游戏模式里直接打开它；Linux 上顺便装好 Decky 插件、开好后台服务。
+- 大屏幕模式里也能一键更新：有新版本时会提示，在 设置 › 关于 按一下就下载安装。
+- Ludonimbus 有 Discord 社区了（有中文频道）：新手引导的最后一页、设置 › 关于和大屏幕的设置里都能加入（大屏幕里扫码），提问、反馈和抢先试用预览版都可以来。
+- 每个版本的发布说明里直接列出各平台的下载和对应的安装说明。
+
+### English
+
+- Steam Deck and Linux need just one AppImage: the first time you open it, it installs itself, adds itself to the application menu and turns on the background service, and from then on it updates from within the app. No more unpacking, and no script to run in a Desktop Mode terminal.
+- One-click Decky plugin: on a Steam Deck with Decky Loader, Install puts it in right away, with no terminal or password. In DroidDeck it's one click too once Decky Loader is set up in More → Decky, and "Save ZIP" now saves to Android's Download folder, where DroidDeck's From ZIP finds it.
+- The first-run guide has a new "Set up this device" step: add Ludonimbus to your Steam library in one click, to open it from Big Picture and Game Mode; on Linux it also installs the Decky plugin and turns on the background service.
+- One-click updates in big screen mode too: when a new version is out you're told, and one press in Settings › About downloads and installs it.
+- Ludonimbus has a Discord community: join it from the last page of the first-run guide, Settings › About or the big screen's settings (scan the code), for questions, feedback and early preview builds.
+- Each release's notes now list the download for every platform with its install guide.
+
 ## 1.0.0
 
 ### 中文

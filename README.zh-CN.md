@@ -107,15 +107,14 @@ Ludonimbus 是免费开源的工具，把这些都放进**你自己的**云盘�
 
 从 [Releases](https://github.com/Shupian0510/Ludonimbus/releases/latest) 下载：
 
-| 设备 | 下载 | 说明 |
-|---|---|---|
-| Windows 10 / 11（64 位） | `Ludonimbus_x.y.z_x64-setup.exe` | 装在当前用户下，不需要管理员权限 |
-| Linux（x86-64） | `Ludonimbus-x.y.z-x86_64.AppImage` | 预览 |
-| Linux（ARM64）、DroidDeck | `Ludonimbus-x.y.z-aarch64.AppImage` | 预览；DroidDeck 的「从 GitHub 导入」会选它 |
-| Steam Deck | x86-64 的 AppImage | 预览；在「设置 → 大屏幕与 Switch」一键装 Decky 插件 |
-| Switch（Atmosphère） | [Ludonimbus-NX](https://github.com/Shupian0510/Ludonimbus-NX/releases/latest) 的 `ludonimbus.nro` | 放进 `sdmc:/switch/`，在电脑的「设置 → 大屏幕与 Switch」里配对 |
+| 设备 | 下载 | 安装说明 | 说明 |
+|---|---|---|---|
+| Windows 10 / 11（64 位） | `Ludonimbus_x.y.z_x64-setup.exe` | [Windows](https://shupian0510.github.io/Ludonimbus/guide/install.html#windows) | 装在当前用户下，不需要管理员权限 |
+| Linux（x86-64）、Steam Deck | `Ludonimbus-x.y.z-x86_64.AppImage` | [Linux 和 Steam Deck](https://shupian0510.github.io/Ludonimbus/guide/install.html#linux) | 预览；一个文件，打开就自己安装，Decky 插件一键装好 |
+| Linux（ARM64）、DroidDeck | `Ludonimbus-x.y.z-aarch64.AppImage` | [DroidDeck](https://shupian0510.github.io/Ludonimbus/guide/install.html#droiddeck) | 预览；DroidDeck 的「从 GitHub 导入」会选它 |
+| Switch（Atmosphère） | [Ludonimbus-NX](https://github.com/Shupian0510/Ludonimbus-NX/releases/latest) 的 `ludonimbus.nro` | [Switch](https://shupian0510.github.io/Ludonimbus/guide/install.html#switch) | 放进 `sdmc:/switch/`，在电脑的「设置 → 大屏幕与 Switch」里配对 |
 
-以后有新版本时，Ludonimbus 会提示你一键更新（Windows 和 AppImage）。各个平台的详细步骤见[安装文档](https://shupian0510.github.io/Ludonimbus/guide/install.html)。
+以后有新版本时，Ludonimbus 会提示你一键更新（Windows 和 Linux，大屏幕模式里也一样）。每个版本的发布说明里都列着各平台的文件和对应的安装说明；全部步骤见[安装文档](https://shupian0510.github.io/Ludonimbus/guide/install.html)。
 
 > Windows 安装包暂未进行代码签名，下载和安装时可能会被拦一下：
 >

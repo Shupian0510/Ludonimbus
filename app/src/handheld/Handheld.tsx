@@ -101,6 +101,18 @@ function Shell({ onDesktop }: { onDesktop: () => void }) {
       () => undefined,
     );
   }, [overview]);
+  // A new version, said once a little after opening: Settings › About installs it with one press.
+  const ui = useUi();
+  useEffect(() => {
+    if (!inTauri) return;
+    const id = setTimeout(() => {
+      api.checkUpdate().then(
+        (u) => u.available && u.version && ui.toast(msg().handheld.updateFound(u.version), "info"),
+        () => undefined,
+      );
+    }, 6000);
+    return () => clearTimeout(id);
+  }, [ui]);
   // What the backend does by itself (a sync after playing, auto-sync, a game added) shows at once.
   useTauriEvent("sync-finished", () => void reload());
   useTauriEvent("library-changed", () => void reload());

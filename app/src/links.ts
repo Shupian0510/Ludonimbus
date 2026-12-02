@@ -4,7 +4,7 @@ import type { Lang } from "./i18n";
 export const GITHUB_URL = "https://github.com/Shupian0510/Ludonimbus";
 
 /** Community chat; the first-run guide and Settings show it once this is set. */
-export const DISCORD_URL = "";
+export const DISCORD_URL = "https://discord.gg/Y6vJfBtfeF";
 
 const DOCS = "https://shupian0510.github.io/Ludonimbus/";
 

@@ -612,9 +612,16 @@ export const handheld = {
   detected: (name: string) =>
     `这台设备是 ${name}。游戏启动时的提示可以用全屏窗口显示，Ludonimbus 的手柄界面可以从 Steam 游戏库打开。在 Xbox 全屏体验或 Steam 大屏幕模式里打开 Ludonimbus 时直接进手柄界面；接上显示器在桌面上用时照常是桌面界面。`,
   steamUpdate: "重新添加",
+  steamStale: "需要重新添加",
+  steamStaleHint: "Steam 里的 Ludonimbus 还在打开下载的那个文件：重新添加后打开装好的这一个。",
   deckyTitle: "Decky 插件",
   deckyHint:
-    "在游戏模式的快捷菜单里看存档状态、立即同步、处理冲突。安装会打开终端，按提示输入你的密码（sudo）；没装 Decky Loader 时先用它的官方安装器装上。也可以保存 ZIP，从 Decky 的开发者设置里安装。",
+    "在游戏模式的快捷菜单里看存档状态、立即同步、处理冲突。装了 Decky Loader 时点「安装」就装好，不用终端和密码；还没装 Decky Loader 时「安装」打开终端，先用它的官方安装器装上（要输入你的密码）。也可以保存 ZIP，从 Decky 的开发者设置里安装。",
+  deckyLoaderDone: "已装进 Decky：游戏模式的快捷菜单（…）› Decky 里就有 Ludonimbus。",
+  deckyHintDroid:
+    "在 Steam 的快捷菜单里看存档状态、立即同步、处理冲突。先在 DroidDeck 的 More › Decky 里装好 Decky Loader、打开 Enable，再点「安装」：Ludonimbus 直接把插件放进去，不用终端和密码。",
+  deckyDroidLoader: "先在 DroidDeck 的 More › Decky 里安装 Decky Loader，并打开 Enable。",
+  deckyDroidDone: "装好了。在 DroidDeck 里点 Stop session，再打开 Steam，快捷菜单 › Decky 里就有 Ludonimbus。",
   deckyIn: "已安装",
   deckyOld: "有新版本",
   deckyNot: "未安装",
@@ -624,7 +631,7 @@ export const handheld = {
   deckySave: "保存 ZIP",
   deckyTerminal: "终端已打开：按提示输入密码，装好后回到这里。",
   deckySaved: (path: string) => `已保存到 ${path}。在游戏模式里打开 Decky › 设置 › 开发者，选「从 ZIP 文件安装插件」。`,
-  deckySavedDroid: (path: string) => `已保存到 ${path}。在 DroidDeck 里从 ZIP 导入这个插件。`,
+  deckySavedDroid: (path: string) => `已保存到 ${path}。在 DroidDeck 里点 Stop session，打开 More › Decky › From ZIP，在 Download 里选它。`,
   serviceTitle: "后台服务",
   serviceHint: "游戏模式里桌面版不运行：后台服务接着上传玩完的存档和截图，并给 Decky 插件提供数据。",
   serviceRunning: "运行中",
@@ -700,6 +707,13 @@ export const handheld = {
   steamHelp: "把 Ludonimbus 加到 Steam 游戏库，游戏模式和 Steam 大屏幕里从游戏库打开它，直接进大屏幕。",
   switchCount: (n: number) => (n === 0 ? "还没有配对" : `已配对 ${n} 台`),
   updateHelp: "看看有没有新版本。",
+  updateTo: (v: string) => `更新到 ${v}`,
+  updateReady: (v: string) => `新版本 ${v} 可用：按 A 下载并安装，装好后自动重新打开。存档和设置不受影响。`,
+  updating: "正在下载更新，装好后自动重新打开…",
+  updateFound: (v: string) => `新版本 ${v} 可用：在 设置 › 关于 里一键更新。`,
+  community: "Discord 社区",
+  communityHelp: "提问、反馈问题、看新版本公告。用手机扫码加入，或者在浏览器里打开。",
+  communityOpen: "在浏览器里打开",
   guideHelp: "从头走一遍新手引导：连接云盘、加游戏、登录账号、设置这台设备。",
   desktopHelp: "换成桌面界面，用鼠标和键盘。之后可以在侧栏「大屏幕模式」回来。",
   quitHelp: "关掉大屏幕模式回到桌面界面；Ludonimbus 照常在托盘里同步。",
@@ -1070,6 +1084,7 @@ export const update = {
   connecting: "正在连接…",
   installingNow: " · 正在安装，完成后会自动重启",
   note: "更新会关闭 Ludonimbus，安装完成后自动重新打开。安装包经过签名校验，存档和设置不受影响。",
+  installedHere: "已安装到这台设备：应用菜单里有 Ludonimbus，以后在应用里一键更新。",
 };
 
 export const screenshots = {
@@ -2018,6 +2033,10 @@ export const onboarding = {
     title: "连接游戏平台账号（可选）",
     lead: "登录后，Xbox 应用版和 Epic 装的游戏会显示平台自己记的游戏时间（Xbox 也算上在主机上玩的），Xbox 的游戏还有成就。登录只保存在这台设备上，不经过开发者的服务器。",
     later: "以后在「设置 → 账号」里也能登录或退出。",
+  },
+  /** 「设置这台设备」：把 Ludonimbus 加到 Steam（Linux 上还有 Decky 插件和后台服务）。 */
+  device: {
+    addAndNext: "加到 Steam 并继续",
   },
   done: {
     firstTitle: "第一份备份完成",

@@ -9,7 +9,7 @@ Ludonimbus is downloaded from [GitHub Releases](https://github.com/Shupian0510/L
 | Linux (ARM64), DroidDeck | `Ludonimbus-x.y.z-aarch64.AppImage` |
 | Switch (Atmosphère) | `ludonimbus.nro` from [Ludonimbus-NX](https://github.com/Shupian0510/Ludonimbus-NX/releases/latest) |
 
-## Windows
+## Windows {#windows}
 
 1. Download `Ludonimbus_x.y.z_x64-setup.exe` and run it. It installs for the current user and **does not need administrator rights**.
 2. Open Ludonimbus and follow the [Quick start](./quick-start.md). It starts with your computer by default and syncs from the tray.
@@ -35,18 +35,26 @@ The installer is not code-signed yet, so it may be stopped on the way:
 Code-signing certificates cost money every year. Ludonimbus has applied for the free code signing that SignPath Foundation offers open-source projects; installers released after the approval will be signed (see the [Code signing policy](#code-signing-policy)). Until then, the installer is built automatically by GitHub Actions from the [public source code](https://github.com/Shupian0510/Ludonimbus), and you can build it yourself too.
 :::
 
-## Linux and Steam Deck
+## Linux and Steam Deck {#linux}
 
-1. Download the AppImage for your architecture, make it executable (Properties → "Allow executing file as program" in the file manager, or `chmod +x`) and open it.
-2. On a Steam Deck: open it in Desktop Mode, and under Settings → Big screen & Switch click "Install the Decky plugin". Type your password when the terminal asks (Decky Loader is installed first with its official installer if needed). From then on it syncs in Game Mode, and the quick access menu shows status and conflicts.
+There is one file: the AppImage. It installs itself: nothing to unpack, no script to run in a terminal.
 
-More (Flatpak, the background service, games on the SD card, EmuDeck): [Linux and Steam Deck](../platforms/linux.md).
+1. On a Steam Deck, switch to Desktop Mode first. Download the AppImage for your architecture (`x86_64` for a Steam Deck and most PCs).
+2. In the file manager, right-click it → Properties → Permissions, tick "Is executable" (or `chmod +x`), then double-click it.
+3. Ludonimbus installs itself in your home folder (`~/.local/share/ludonimbus`), adds "Ludonimbus" to the application menu, turns on the background service and opens from where it was installed. You can delete the downloaded file afterwards.
+4. The last step of the [first-run guide](./first-run.md), "Set up this device": click "Add to Steam and continue" to open Ludonimbus from the library in Game Mode; with [Decky Loader](https://decky.xyz/), click Install on the Decky plugin row: one click, no terminal or password.
 
-## DroidDeck
+Later versions update from within the app with one click. More (syncing in Game Mode, the Decky plugin, games on the SD card, EmuDeck): [Linux and Steam Deck](../platforms/linux.md).
 
-In DroidDeck, "Import from GitHub" this repository; it picks the ARM64 AppImage. For the Decky plugin, "Save ZIP" under Settings → Big screen & Switch and import it in DroidDeck's plugin import. Opened in DroidDeck, Ludonimbus starts in [big screen mode](../platforms/handheld.md).
+## DroidDeck {#droiddeck}
 
-## Switch console
+1. In DroidDeck, "Import from GitHub" this repository (`Shupian0510/Ludonimbus`); it picks the ARM64 AppImage.
+2. Opened in DroidDeck, Ludonimbus starts in [big screen mode](../platforms/handheld.md): go through its first-run guide with the controller.
+3. The Decky plugin: install Decky Loader in DroidDeck's **More → Decky** and turn on **Enable**, then click Install in Ludonimbus's guide or under Settings → Steam: the plugin goes straight into DroidDeck's Decky. No Desktop Mode, no script.
+
+Details: [Linux and Steam Deck › DroidDeck](../platforms/linux.md#droiddeck).
+
+## Switch console {#switch}
 
 Copy `ludonimbus.nro` to `/switch/` on the SD card, open it from the homebrew menu and pair it with Ludonimbus on your PC. See [Switch console](../platforms/switch.md).
 
@@ -69,6 +77,7 @@ Ludonimbus shows its interface in English when the system uses a language other 
 When a new version is out, the Ludonimbus sidebar shows "New version x.y.z available". Open it to read what changed:
 
 - "Update and restart" downloads and installs it, then reopens Ludonimbus. The installer's signature is verified, and your saves and settings are not affected. AppImages update the same way, and the background service moves to the new version.
+- In big screen mode (Game Mode, handhelds), it's in Settings › About: with a new version out, the row says "Update to x.y.z", and one press downloads and installs it.
 - "Later" reminds you next time.
 - You can also click "Check for updates" in Settings → About.
 
@@ -80,6 +89,6 @@ Before uninstalling, put Steam back the way it was:
 
 1. On each game's page, turn off "Steam auto-sync"; its Steam shortcut goes back to how it was. For games Ludonimbus added to Steam, click "Remove from Steam". Steam games synced by Ludonimbus go back to Back up or Don't back up first, which turns their Steam Cloud on again.
 2. If you installed the Steam plugin, click "Remove plugin" in Settings → Steam.
-3. On Windows, uninstall Ludonimbus in Windows Settings → Apps; on Linux, delete the AppImage.
+3. On Windows, uninstall Ludonimbus in Windows Settings → Apps. On Linux, run `~/.local/share/ludonimbus/Ludonimbus.AppImage --uninstall` once in a terminal: it removes the background service, the application menu entry, the launch wrapper and the program itself (and, while Steam is closed, Ludonimbus in the Steam library).
 
 Your saves and versions stay in the cloud; reinstall Ludonimbus and connect the same cloud to get them back. Local settings and sync records are in `%APPDATA%\Ludonimbus` (Linux: `~/.config/Ludonimbus`); delete that folder if you no longer need it.

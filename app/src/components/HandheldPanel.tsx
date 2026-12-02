@@ -4,6 +4,7 @@
 import { useEffect, useState } from "react";
 import { api, errorText, HandheldInfo, HandheldMode } from "../api";
 import { msg, useT } from "../i18n";
+import { deckyCanInstall, deckyDone } from "./decky";
 import { withSteamClosed } from "./steamAction";
 import { Badge, Button, Hint, Icon, useUi } from "./ui";
 
@@ -50,8 +51,8 @@ export function HandheldPanel({ onHandheld }: { onHandheld?: () => void }) {
 
   const deckyInstall = async () => {
     try {
-      const lingering = await api.deckyInstall();
-      ui.toast(lingering === false ? msg().handheld.serviceLinger : msg().handheld.deckyTerminal);
+      // Decky Loader or DroidDeck's Decky takes it straight in; else a terminal asks for the password.
+      deckyDone(await api.deckyInstall(), ui);
       await load();
     } catch (e) {
       ui.toast(errorText(e), "bad");
@@ -103,7 +104,16 @@ export function HandheldPanel({ onHandheld }: { onHandheld?: () => void }) {
           {h.steamTitle} <Hint text={h.xboxHow} />
         </span>
         <div className="row">
-          {info?.inSteam ? <Badge tone="ok">{h.steamIn}</Badge> : <Badge tone="muted">{h.steamNot}</Badge>}
+          {info?.inSteam?.stale ? (
+            <>
+              <Badge tone="warn">{h.steamStale}</Badge>
+              <Hint text={h.steamStaleHint} />
+            </>
+          ) : info?.inSteam ? (
+            <Badge tone="ok">{h.steamIn}</Badge>
+          ) : (
+            <Badge tone="muted">{h.steamNot}</Badge>
+          )}
           <Button small icon="steam" onClick={addToSteam}>
             {info?.inSteam ? h.steamUpdate : h.steamAdd}
           </Button>
@@ -112,15 +122,15 @@ export function HandheldPanel({ onHandheld }: { onHandheld?: () => void }) {
       {d && (
         <label>
           <span>
-            {h.deckyTitle} <Hint text={h.deckyHint} />
+            {h.deckyTitle} <Hint text={d.droiddeck ? h.deckyHintDroid : h.deckyHint} />
           </span>
           <div className="row">
             {d.installed != null ? (
               <Badge tone={deckyCurrent ? "ok" : "warn"}>{deckyCurrent ? h.deckyIn : h.deckyOld}</Badge>
             ) : (
-              <Badge tone="muted">{d.loader || d.droiddeck ? h.deckyNot : h.deckyNoLoader}</Badge>
+              <Badge tone="muted">{d.loader ? h.deckyNot : h.deckyNoLoader}</Badge>
             )}
-            {d.terminal && !deckyCurrent && (
+            {deckyCanInstall(d) && !deckyCurrent && (
               <Button small icon="download" onClick={deckyInstall}>
                 {d.installed == null ? h.deckyInstall : h.deckyUpdate}
               </Button>
@@ -131,6 +141,7 @@ export function HandheldPanel({ onHandheld }: { onHandheld?: () => void }) {
           </div>
         </label>
       )}
+      {d?.droiddeck && !d.loader && <p className="muted small">{h.deckyDroidLoader}</p>}
       {saved && <p className="muted small">{d?.droiddeck ? h.deckySavedDroid(saved) : h.deckySaved(saved)}</p>}
       {sv?.systemd && (
         <label>

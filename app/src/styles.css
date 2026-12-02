@@ -5687,6 +5687,31 @@ code.sample {
   gap: 12px;
   margin: 12px 0;
 }
+/* Its device step: Ludonimbus in Steam, the Decky plugin, the background service; a row each. */
+.ob-device {
+  display: grid;
+  gap: 8px;
+  margin: 14px 0 12px;
+}
+.ob-device-row {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background: var(--panel);
+}
+.ob-device-row > svg {
+  color: var(--text-2);
+}
+.ob-device-row > div:nth-child(2) {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
 
 /* Big screen: achievements & shots, add games ---------------------------- */
 .hh-ach-row {

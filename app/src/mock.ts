@@ -52,6 +52,7 @@ import type {
   PlatformView,
   HandheldInfo,
   HandheldMode,
+  DeckyInstalled,
   LaunchInfo,
   ReportDraft,
   ReportKind,
@@ -2172,6 +2173,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
             dialog,
           },
           platforms: platformMarks,
+          installed: false,
         });
       if (q.has("prompt"))
         return delay<LaunchInfo>({
@@ -2199,8 +2201,10 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
             dialog,
           },
           platforms: platformMarks,
+          installed: false,
         });
-      return delay<LaunchInfo>({ mode: q.has("handheld") ? "handheld" : "desktop", prompt: null, platforms: {} });
+      // `?installed`: the AppImage just installed itself (Linux).
+      return delay<LaunchInfo>({ mode: q.has("handheld") ? "handheld" : "desktop", prompt: null, platforms: {}, installed: q.has("installed") });
     }
     case "prompt_answer":
       console.info("prompt answer:", args.choice);
@@ -2253,16 +2257,25 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     case "handheld_info": {
       // A handheld only where the docs screenshots show one (the library's line about it: ?scene=library-handheld);
       // the big screen's guide on a Steam Deck that has Decky Loader and isn't in Steam yet (?scene=handheld-guide).
+      // DroidDeck with its Decky Loader (?scene=settings-droiddeck), or without it (?scene=settings-droiddeck-noloader).
       const deck = mockScene === "handheld-guide";
-      const linux = mockScene === "settings-linux" || deck;
+      const droid = mockScene.startsWith("settings-droiddeck");
+      const droidLoader = mockScene === "settings-droiddeck";
+      // `?linux`: a Steam Deck in desktop mode (Decky Loader there, the background service off).
+      const linux = mockScene === "settings-linux" || deck || new URLSearchParams(location.search).has("linux");
       return delay<HandheldInfo>({
-        device: deck ? "Steam Deck OLED" : !mockScene || mockScene.includes("handheld") ? "ROG Ally" : null,
+        device: deck ? "Steam Deck OLED" : droid ? "DroidDeck" : !mockScene || mockScene.includes("handheld") ? "ROG Ally" : null,
         steamGamepadUi: false,
         mode: mockHandheldMode,
         inSteam: null,
         xboxFse: false,
-        // Linux only: ?scene=settings-linux.
-        decky: linux ? { loader: true, installed: null, bundled: "1.0.0", terminal: true, droiddeck: false } : null,
+        // Linux only: ?scene=settings-linux, ?scene=settings-droiddeck.
+        decky: droid
+          ? { loader: droidLoader, installed: null, bundled: "1.0.1", terminal: false, direct: droidLoader, api: droidLoader, droiddeck: true }
+          : linux
+            ? { loader: true, installed: null, bundled: "1.0.1", terminal: true, direct: false, api: true, droiddeck: false }
+            : null,
+        // DroidDeck has no systemd.
         service: { systemd: linux, installed: false, running: false },
       });
     }
@@ -2270,7 +2283,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       mockHandheldMode = args.mode as HandheldMode;
       return delay(undefined);
     case "decky_install":
-      return delay(null);
+      return delay<DeckyInstalled>({ how: mockScene.startsWith("settings-droiddeck") ? "direct" : "loader", lingering: null }, 900);
     case "decky_save_zip":
       return delay("/home/deck/Downloads/Ludonimbus-decky.zip");
     case "service_install":
