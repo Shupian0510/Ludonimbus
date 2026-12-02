@@ -4108,6 +4108,43 @@ button.member:hover {
 .hh .hh-chip.on {
   border-color: var(--accent);
 }
+/* A place a game's saves may be (handheld/FindSaves.tsx): a tick, the place with why it is offered under it, 「很可能」. */
+.hh .hh-find .k {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.hh .hh-find .mono {
+  font-size: 0.85em;
+}
+.hh .hh-find small {
+  color: var(--muted);
+  font-size: 15px;
+}
+.hh-likely {
+  flex: none;
+  align-self: center;
+  color: var(--accent);
+  font-size: 15px;
+}
+.hh-add-lists {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  margin-top: 18px;
+}
+.hh-add-lists h2 {
+  margin: 0 0 12px;
+}
+.hh-scanning {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+}
 .hh .hh-chip.missing {
   color: var(--muted);
 }

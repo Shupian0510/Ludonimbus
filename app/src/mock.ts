@@ -120,6 +120,19 @@ const BROWSE_TREE: Record<string, Array<[string, boolean]>> = {
   "/home/deck/Games": [
     ["Celeste", true],
     ["Hollow Knight", true],
+    ["Some Indie", true],
+  ],
+  "/home/deck/Games/Celeste": [
+    ["Content", true],
+    ["Celeste.exe", false],
+  ],
+  "/home/deck/Games/Hollow Knight": [
+    ["hollow_knight_Data", true],
+    ["hollow_knight.exe", false],
+  ],
+  "/home/deck/Games/Some Indie": [
+    ["SomeIndie_Data", true],
+    ["SomeIndie.exe", false],
   ],
   "/run/media/deck/SD": [
     ["Emulation", true],
@@ -1206,6 +1219,15 @@ const folderScan: Found[] = [
   found("folder:D:\\Games\\Hades\\x64\\Hades.exe", "Hades", "folder", { exe: "D:\\Games\\Hades\\x64\\Hades.exe", install: "D:\\Games\\Hades", ludusaviTitle: "Hades" }),
   found("folder:D:\\Games\\Some Indie\\SomeIndie.exe", "Some Indie", "folder", { exe: "D:\\Games\\Some Indie\\SomeIndie.exe", install: "D:\\Games\\Some Indie" }),
 ];
+
+/** The sample Steam Deck's games folder (BROWSE_TREE), scanned whole or a game's own folder. */
+function deckFolder(path: string): Found[] | null {
+  if (!path.startsWith("/home/deck/Games")) return null;
+  const at = (name: string, exe: string, title: string | null) =>
+    found(`folder:/home/deck/Games/${name}/${exe}`, name, "folder", { exe: `/home/deck/Games/${name}/${exe}`, install: `/home/deck/Games/${name}`, ...(title ? { ludusaviTitle: title } : {}) });
+  const all = [at("Celeste", "Celeste.exe", "Celeste"), at("Hollow Knight", "hollow_knight.exe", "Hollow Knight"), at("Some Indie", "SomeIndie.exe", null)];
+  return path === "/home/deck/Games" ? all : all.filter((f) => path.startsWith(f.install!));
+}
 
 const sgdbCovers = [art(4079546474, "p.png"), art(2661209017, "p.jpg"), art(4000695018, "p.png")];
 const sgdbHeroes = [art(4079546474, "_hero.png"), art(2661209017, "_hero.png"), art(4000695018, "_hero.jpg")];
@@ -2453,7 +2475,9 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       // Quicker in the guide's scenes, which go through several steps for their screenshot.
       return delay(ludusaviScan, guideScene ? 600 : 2500);
     case "scan_folder":
-      return delay(folderScan, 600);
+      return delay(deckFolder(args.path as string) ?? folderScan, 600);
+    case "program_found":
+      return delay(deckFolder((args.path as string).replace(/[/][^/]*$/, ""))?.[0] ?? folderScan[1], 300);
     case "game_folders":
       return delay<GameFolder[]>([
         { label: "Steam C:", path: "C:\\Program Files (x86)\\Steam\\steamapps\\common" },

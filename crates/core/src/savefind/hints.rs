@@ -504,7 +504,8 @@ pub fn steam_appid(exe: Option<&Path>, install: Option<&Path>) -> Option<u32> {
     let dirs = game_dirs(exe, install);
     let from_file = dirs.iter().find_map(|d| {
         let text = std::fs::read_to_string(d.join("steam_appid.txt")).ok()?;
-        text.split_whitespace().next()?.parse::<u32>().ok().filter(|id| *id > 0)
+        // 480 is the app Steam gives developers to try things with.
+        text.split_whitespace().next()?.parse::<u32>().ok().filter(|id| *id > 0 && *id != 480)
     });
     from_file.or_else(|| dirs.iter().find_map(|d| appid_from_library(d)))
 }
@@ -532,6 +533,14 @@ fn appid_from_library(dir: &Path) -> Option<u32> {
         below = Some(a);
     }
     None
+}
+
+/// The app id and the Proton prefix of a game Steam installed
+/// (`steamapps/common/<folder>` → `steamapps/compatdata/<app id>/pfx`).
+pub fn steam_install(dir: &Path) -> Option<(u32, PathBuf)> {
+    let id = appid_from_library(dir)?;
+    let apps = dir.ancestors().find(|a| eq_name(a, "common") && a.parent().is_some_and(|p| eq_name(p, "steamapps")))?.parent()?;
+    Some((id, apps.join("compatdata").join(id.to_string()).join("pfx")))
 }
 
 /// The game's Steam Cloud folders: `<userdata>/<account>/<appid>/remote`,

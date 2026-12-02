@@ -461,6 +461,7 @@ fn main() {
             library::scan_quick,
             library::scan_ludusavi,
             library::scan_folder,
+            library::program_found,
             library::game_folders,
             library::add_found,
             library::detect_adapter,

@@ -459,6 +459,8 @@ export const api = {
   scanQuick: () => invoke<Found[]>("scan_quick"),
   scanLudusavi: () => invoke<Found[]>("scan_ludusavi"),
   scanFolder: (path: string) => invoke<Found[]>("scan_folder", { path }),
+  /** The game a program the user picked starts, as a scan finds one. */
+  programFound: (path: string) => invoke<Found | null>("program_found", { path }),
   gameFolders: () => invoke<GameFolder[]>("game_folders"),
   addFound: (found: Found, choice: { name?: string; saves?: string[]; ludusaviTitle?: string | null; exe?: string | null } = {}) =>
     invoke<string>("add_found", {

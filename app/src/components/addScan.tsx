@@ -39,6 +39,8 @@ export function mergeFound(lists: Found[][], ludusavi: Found[]): Found[] {
       const rule = f.adapter && f.saves?.length ? `${f.adapter}|${f.saves.join("|")}` : null;
       const prev = (run && runs.get(run)) || (rule && rules.get(rule));
       if (prev) {
+        // Found by its folder too, which told its title.
+        if (!prev.adapter && !prev.saves?.length) prev.ludusaviTitle = prev.ludusaviTitle ?? f.ludusaviTitle;
         // Found in an emulator's data folder, then again with the emulator's exe: keep how to start it.
         if (!prev.exe && f.exe) {
           Object.assign(prev, { exe: f.exe, install: f.install, args: f.args });

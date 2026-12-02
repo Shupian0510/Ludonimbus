@@ -9,7 +9,8 @@
 // source), and X opens its options (Sheet.tsx). Handheld users start here, so
 // it has its own first-run guide (Guide.tsx), connects every cloud
 // (CloudSetup.tsx) and picks folders and programs with its own file browser
-// (Browse.tsx). The save finder stays in the desktop view.
+// (Browse.tsx). Changing the save folders of a
+// game in the library stays in the desktop view.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { achievementsApi } from "../achievementsApi";
 import { api, errorText, GameDevices, inTauri, Overview, PlatformMark as Mark, SaveSource, SaveSources, seenOf, Settings as SettingsData, SnapshotList, SnapshotSummary, StatusReport, TransferPlan } from "../api";
@@ -194,6 +195,7 @@ function Shell({ onDesktop }: { onDesktop: () => void }) {
       {overview && screen.name === "media" && <Media overview={overview} onOpen={open} onBack={() => go("library")} onSection={step} />}
       {overview && screen.name === "add" && (
         <AddGames
+          onChanged={reload}
           onDone={async () => {
             await reload();
             go("library");

@@ -728,6 +728,7 @@ export const handheld: typeof Zh.handheld = {
     showHidden: "Show hidden",
     hideHidden: "Hide hidden",
     empty: "No folders here",
+    emptyBoth: "No folders or game programs here",
     emptyFiles: "No files to choose here",
     more: "Too many files: only the first 2000 are listed",
   },
@@ -785,15 +786,25 @@ export const handheld: typeof Zh.handheld = {
   noAchievements: "No games with achievements linked yet",
   noScreenshots: "No screenshots yet",
   addGames: "Add games",
-  addIntro: "Games found on this device that aren't in the library. A ticks them, Y adds them together.",
+  addIntro: "Games found on this device that aren't in the library. A ticks them, Y adds them together; where the saves aren't known yet, A finds them.",
   addNothing: "No games found that aren't in the library",
   addEmulator: "Add an emulator…",
-  addEmulatorTitle: "Choose the emulator's folder (a portable one works too)",
+  addEmulatorTitle: "Choose the emulator's program or its folder (a portable one works too)",
   scanFolder: "Scan a folder…",
-  scanFolderTitle: "Choose a folder to scan (an SD card, a games folder)",
+  scanFolderTitle: "Choose a folder with games, or a game's program",
   scanningFolder: "Scanning…",
-  scanned: (n) => `Found ${n} ${plural(n, "game", "games")}, ticked`,
+  scanned: (n, unknown) =>
+    unknown === 0
+      ? `Found ${n} ${plural(n, "game", "games")}, ticked`
+      : n === 0
+        ? `Found ${unknown} ${plural(unknown, "game", "games")} whose saves are still to be found`
+        : `Found ${n} ${plural(n, "game", "games")}, ticked, and ${unknown} whose saves are still to be found`,
   scanNone: "No games found in this folder",
+  scanAdded: "The games here are in the library already",
+  findSaves: (name) => `Where ${name} keeps its saves`,
+  findNone: "This game's saves weren't found: play and find them, choose the folder, or look it up by another name.",
+  findByName: "Look up another name",
+  findWatching: "Recording file changes. Open the game from Steam, save once and quit, then come back here and press Done.",
   emuTitles: (name) => `${name}'s games`,
   emuNone: "This emulator has no games yet",
   inLibrary: "In the library",
