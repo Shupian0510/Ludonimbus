@@ -1,9 +1,10 @@
 //! Where Ludonimbus keeps its own files.
 //!
 //! Everything lives under `%APPDATA%\Ludonimbus` unless the `LUDONIMBUS_HOME`
-//! environment variable points somewhere else (used by tests).
+//! environment variable points somewhere else (used by tests). A test never
+//! gets the real folder, whatever the variable says ([`is_test_program`]).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub fn data_dir() -> PathBuf {
     if let Ok(p) = std::env::var("LUDONIMBUS_HOME") {
@@ -11,7 +12,36 @@ pub fn data_dir() -> PathBuf {
             return PathBuf::from(p);
         }
     }
+    if is_test_program() {
+        return std::env::temp_dir().join(format!("ludonimbus-test-{}", std::process::id()));
+    }
     dirs::config_dir().unwrap_or_else(|| PathBuf::from(".")).join("Ludonimbus")
+}
+
+/// Whether this process is a test of this repository (an example, a copy of
+/// either) and not one of Ludonimbus's programs. Such a process never works
+/// on the user's data ([`data_dir`]) nor on their sign-ins
+/// ([`crate::credstore`]).
+///
+/// Tests set `LUDONIMBUS_HOME`, and that isn't enough: the variable is the
+/// whole process's, and a thread can outlive the test that set it. On
+/// 2026-12-02 a run of the unit tests read the settings from a test's
+/// folder, which had none, and wrote them after the variable was gone: an
+/// empty `config.json` over the developer's real one, sign-in and library
+/// gone. So without the variable a test gets a folder of its own.
+///
+/// Only a debug build (and this crate's own tests) asks. The programs users
+/// get always answer no.
+pub fn is_test_program() -> bool {
+    static IS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *IS.get_or_init(|| cfg!(test) || (cfg!(debug_assertions) && std::env::current_exe().is_ok_and(|e| !is_program_of_ours(&e))))
+}
+
+/// One of the programs this repository builds, by its name. A test's is
+/// `sync_v2-<hash>`, or `ludonimbus-<hash>` for a program's own tests.
+fn is_program_of_ours(exe: &Path) -> bool {
+    const NAMES: [&str; 4] = ["ludonimbus", "ludonimbus-app", "ludonimbus-run", "ludonimbus-agent"];
+    exe.file_stem().and_then(|s| s.to_str()).is_some_and(|s| NAMES.iter().any(|n| n.eq_ignore_ascii_case(s)))
 }
 
 /// Running inside the Flatpak sandbox (it has `/.flatpak-info`).
@@ -403,10 +433,19 @@ impl TestEnv {
     }
 
     pub(crate) fn set(&mut self, name: &'static str, value: impl AsRef<std::ffi::OsStr>) {
+        self.remember(name);
+        std::env::set_var(name, value);
+    }
+
+    pub(crate) fn unset(&mut self, name: &'static str) {
+        self.remember(name);
+        std::env::remove_var(name);
+    }
+
+    fn remember(&mut self, name: &'static str) {
         if !self.old.iter().any(|(n, _)| *n == name) {
             self.old.push((name, std::env::var_os(name)));
         }
-        std::env::set_var(name, value);
     }
 }
 
@@ -425,6 +464,26 @@ impl Drop for TestEnv {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Whatever a test forgets to set, it never works on the user's data.
+    #[test]
+    fn a_test_never_gets_the_real_data_folder() {
+        let mut env = TestEnv::new();
+        env.unset("LUDONIMBUS_HOME");
+        assert!(is_test_program());
+        assert!(data_dir().starts_with(std::env::temp_dir()), "{}", data_dir().display());
+        assert_ne!(data_dir(), dirs::config_dir().unwrap().join("Ludonimbus"));
+    }
+
+    #[test]
+    fn programs_are_told_from_their_tests() {
+        for own in ["ludonimbus-app.exe", "ludonimbus-run", "Ludonimbus-Agent.exe", "ludonimbus"] {
+            assert!(is_program_of_ours(&Path::new("target").join("debug").join(own)), "{own}");
+        }
+        for other in ["ludonimbus_core-0123456789abcdef.exe", "ludonimbus-0123456789abcdef", "sync_v2-0123456789abcdef.exe", "dev_lib.exe", "scan_probe"] {
+            assert!(!is_program_of_ours(Path::new(other)), "{other}");
+        }
+    }
 
     #[test]
     fn drives_of_linux_and_steamos() {

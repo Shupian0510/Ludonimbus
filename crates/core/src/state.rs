@@ -240,8 +240,9 @@ fn yes() -> bool {
     true
 }
 
-fn lock() -> Result<FileLock> {
-    FileLock::acquire(&paths::data_dir().join("state.lock"), Duration::from_secs(10))
+/// The lock of the state file `path`.
+fn lock(path: &std::path::Path) -> Result<FileLock> {
+    FileLock::acquire(&path.with_file_name("state.lock"), Duration::from_secs(10))
 }
 
 /// The state as the file has it. No file is an empty state. A file that
@@ -249,11 +250,10 @@ fn lock() -> Result<FileLock> {
 /// [`util::read_retrying`] waits) is an error: an empty state written back
 /// over it would forget every game's sync. One that isn't valid JSON is kept
 /// beside it as `state.json.broken`, and the state starts empty.
-fn try_read() -> Result<State> {
-    let path = paths::state_file();
-    match util::read_retrying(&path) {
+fn try_read(path: &std::path::Path) -> Result<State> {
+    match util::read_retrying(path) {
         Ok(bytes) => Ok(serde_json::from_slice(&bytes).unwrap_or_else(|e| {
-            let _ = std::fs::copy(&path, path.with_extension("json.broken"));
+            let _ = std::fs::copy(path, path.with_extension("json.broken"));
             crate::logger::log("sync", format!("{} isn't valid ({e}); kept as state.json.broken, starting empty", path.display()));
             State::default()
         })),
@@ -264,7 +264,7 @@ fn try_read() -> Result<State> {
 
 /// [`try_read`] for looking only: an unreadable file looks empty.
 fn read() -> State {
-    try_read().unwrap_or_default()
+    try_read(&paths::state_file()).unwrap_or_default()
 }
 
 pub fn load() -> State {
@@ -276,10 +276,12 @@ pub fn game(key: &str) -> GameState {
 }
 
 pub fn update<T>(f: impl FnOnce(&mut State) -> T) -> Result<T> {
-    let _guard = lock()?;
-    let mut s = try_read()?;
+    // Named once: what is read and what is written are the same file.
+    let path = paths::state_file();
+    let _guard = lock(&path)?;
+    let mut s = try_read(&path)?;
     let out = f(&mut s);
-    util::atomic_write(&paths::state_file(), &serde_json::to_vec_pretty(&s)?)?;
+    util::atomic_write(&path, &serde_json::to_vec_pretty(&s)?)?;
     Ok(out)
 }
 

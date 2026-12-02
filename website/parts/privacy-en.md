@@ -58,7 +58,7 @@ Ludonimbus has no built-in Baidu Netdisk app. This applies only if you connect B
 | Data | Purpose | Where it is kept |
 |---|---|---|
 | Authorization tokens (access / refresh token) | Access Baidu Netdisk on your behalf | Only in the Windows Credential Manager on your computer; deleted when you disconnect |
-| Netdisk nickname | Show the connected account in Settings | Local settings file `%APPDATA%\Ludonimbus\config.json` |
+| Netdisk nickname | Show the connected account in Settings | Local settings file `%APPDATA%\Ludonimbus\config.json`, and its copy `config.last.json` in the same folder (what lost settings are put back from; removed from both when you disconnect) |
 | Used / total space | Show storage use in Settings | Not stored; read when Settings opens |
 | The saves and related data you choose to sync | Backup, restore and sync between your own computers | The folder 我的应用数据/Ludonimbus (My App Data/Ludonimbus) in your Baidu Netdisk |
 
