@@ -393,7 +393,15 @@ fn refusals() {
     let send = |raw: &str| api.raw(raw.as_bytes()).map(|(s, _)| s);
     assert_eq!(send("GARBAGE\r\n\r\n").unwrap(), 400);
     assert_eq!(send(&format!("GET /v1/ping HTTP/1.1\r\n{host}{auth}Content-Length: {}\r\n\r\n", 1 << 20)).unwrap(), 413);
-    assert_eq!(send(&format!("POST /v1/games/x/sync HTTP/1.1\r\n{host}{auth}Transfer-Encoding: chunked\r\n\r\n0\r\n\r\n")).unwrap(), 411);
+    // A body in chunks (Millennium's HTTP client sends a POST without data
+    // this way): read through the last chunk and ignored.
+    let ack = "POST /v1/achievements/events/1/ack HTTP/1.1";
+    assert_eq!(send(&format!("{ack}\r\n{host}{auth}Transfer-Encoding: chunked\r\n\r\n0\r\n\r\n")).unwrap(), 200);
+    assert_eq!(send(&format!("{ack}\r\n{host}{auth}Transfer-Encoding: chunked\r\n\r\n2;x=y\r\n{{}}\r\n1\r\n \r\n0\r\nX-Trailer: 1\r\n\r\n")).unwrap(), 200);
+    assert_eq!(send(&format!("{ack}\r\n{host}{auth}Transfer-Encoding: chunked\r\n\r\nzz\r\n\r\n")).unwrap(), 400);
+    assert_eq!(send(&format!("{ack}\r\n{host}{auth}Transfer-Encoding: chunked\r\n\r\n2\r\n{{}}xx0\r\n\r\n")).unwrap(), 400);
+    assert_eq!(send(&format!("{ack}\r\n{host}{auth}Transfer-Encoding: chunked\r\n\r\n{:x}\r\n", 1 << 20)).unwrap(), 413);
+    assert_eq!(send(&format!("{ack}\r\n{host}{auth}Transfer-Encoding: gzip\r\n\r\n")).unwrap(), 501);
     let endless = format!("GET /v1/ping HTTP/1.1\r\n{host}X-Long: {}\r\n\r\n", "a".repeat(64 * 1024));
     assert!(send(&endless).map_or(true, |s| s == 431));
     // A small body is read and ignored.

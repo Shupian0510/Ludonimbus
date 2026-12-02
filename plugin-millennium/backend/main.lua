@@ -79,7 +79,9 @@ local function request(method, path)
     local url = "http://127.0.0.1:" .. tostring(math.floor(info.port)) .. path
     local res, err = http.request(url, {
         method = method,
-        data = method == "POST" and "" or nil,
+        -- Not empty: Millennium sets no body for "", and curl then uploads
+        -- one in chunks read from Steam's stdin (older apps refused that).
+        data = method == "POST" and "{}" or nil,
         headers = { Authorization = "Bearer " .. info.token },
         timeout = 20,
         follow_redirects = false,
