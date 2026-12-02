@@ -345,7 +345,6 @@ html.window-hidden *::after {
 
 .page {
   padding: 26px 32px 52px;
-  max-width: 1520px;
 }
 
 .page-head h1 {
@@ -358,6 +357,8 @@ html.window-hidden *::after {
   align-items: center;
   flex-wrap: wrap;
   gap: 10px;
+  /* As tall as the 「所有存档安全」 pill, so nothing moves when it comes. */
+  min-height: 22px;
   margin-top: 5px;
   font-size: 13px;
 }
@@ -365,13 +366,62 @@ html.window-hidden *::after {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 2px 10px;
+  height: 22px;
+  padding: 0 10px;
+  white-space: nowrap;
+  animation: fade-in var(--dur-3) ease backwards;
   border-radius: 999px;
   background: var(--ok-soft);
   border: 1px solid rgba(52, 211, 153, 0.24);
   color: var(--ok-text);
   font-size: 12px;
   font-weight: 600;
+}
+
+/* The library's head keeps its one row whatever its state says: the widths
+   below are fixed, so a pill or a count that comes after syncing can't push the
+   buttons to another line. The pill takes the room its side has (its full
+   words, the short ones, the shield), the search gives way to a count. */
+.lib-head .head-title {
+  flex: 3 1 110px;
+}
+.lib-head h1 {
+  white-space: nowrap;
+}
+.lib-head .page-sub-row {
+  container-type: inline-size;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+.lib-head .head-actions {
+  flex: 1 1 590px;
+  min-width: 0;
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+}
+.lib-head .head-actions > * {
+  flex: none;
+}
+.lib-head .head-actions > .search {
+  flex: 0 1 224px;
+  min-width: 90px;
+}
+.lib-head .search input {
+  width: 100%;
+  min-width: 0;
+}
+@container (max-width: 290px) {
+  .vault-safe-more {
+    display: none;
+  }
+}
+@container (max-width: 204px) {
+  .vault-safe {
+    padding: 0 7px;
+  }
+  .vault-safe-text {
+    display: none;
+  }
 }
 
 /* Flat Buttons, Inputs, Toggles, Segments & Tabs --------------------------- */
@@ -1559,6 +1609,13 @@ select.input option {
   }
   .search input {
     width: 145px;
+  }
+  /* On a row of their own, the actions fill it. */
+  .lib-head .head-actions {
+    gap: 8px;
+  }
+  .lib-head .head-actions > .search {
+    flex-grow: 1;
   }
   .set-wrap {
     grid-template-columns: 184px minmax(0, 1fr);

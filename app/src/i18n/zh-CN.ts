@@ -204,7 +204,8 @@ export const library = {
   idle: "不备份",
   idleHint: "这个 Steam 游戏选了「不备份」：Steam 云照常同步，Ludonimbus 不备份也不同步它的存档。以前备份的历史还在云端，打开游戏能看到，也能重新备份。",
   /** 游戏库顶部「现在可以放心开始游戏吗」状态摘要 */
-  allSafe: "所有存档安全 · 可以放心开始游戏",
+  allSafe: "所有存档安全",
+  allSafeReady: "可以放心开始游戏",
   waitingSummary: (n: number) => `${n} 个游戏等你处理`,
   openGame: "查看对比",
   sort: {
