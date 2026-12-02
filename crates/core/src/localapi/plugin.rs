@@ -19,11 +19,15 @@
 //! ([`fresh`]). One counts only while the plugin that sent it still polls:
 //! with Steam closed (or the plugin gone), Steam's files count again.
 //!
+//! With every poll it also says which games Steam runs now (API 12,
+//! [`Running`]): a game that starts without the launch wrapper is noticed by
+//! that, whatever its program is called, and so is its end.
+//!
 //! Older plugins never poll: they don't advertise anything, and everything
 //! goes through Steam's files as before.
 
 use super::lock;
-use crate::config::AppConfig;
+use crate::config::{AppConfig, GameEntry};
 use crate::{logger, paths, steam, util};
 use anyhow::{anyhow, bail, Result};
 use chrono::{DateTime, Utc};
@@ -186,6 +190,9 @@ struct SeenPlugin {
     caps: Caps,
     account: Option<String>,
     seen_at: DateTime<Utc>,
+    /// The games Steam runs, as it said last (API 12).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    running: Option<Vec<u32>>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -253,6 +260,58 @@ impl Fresh {
 }
 
 // ---------------------------------------------------------------------------
+// What Steam runs
+
+/// The games Steam runs now, as the plugins that still poll say: the ones
+/// polling this process, else (in another program) what they said last to
+/// the one serving the local API.
+#[derive(Debug, Clone, Default)]
+pub struct Running {
+    /// By the account signed in.
+    by_account: Vec<(String, Vec<u32>)>,
+}
+
+impl Running {
+    pub fn load() -> Running {
+        let hub = lock(&shared().hub);
+        // Plugins poll this process (or did until now): what they say here
+        // is all there is. One that stopped left nothing to go by.
+        if !hub.live.is_empty() {
+            let now = Instant::now();
+            return Running::of(hub.live.values().filter(|l| now.duration_since(l.last) < CONNECTED).map(|l| (l.account.clone(), l.running.clone())));
+        }
+        drop(hub);
+        Running::in_file(&read_seen(), Utc::now())
+    }
+
+    fn in_file(seen: &Seen, now: DateTime<Utc>) -> Running {
+        let alive = seen.plugins.values().filter(|p| (now - p.seen_at).num_seconds() < SEEN_ALIVE_SECS);
+        Running::of(alive.map(|p| (p.account.clone(), p.running.clone())))
+    }
+
+    fn of(plugins: impl Iterator<Item = (Option<String>, Option<Vec<u32>>)>) -> Running {
+        Running { by_account: plugins.filter_map(|(account, running)| Some((account?, running?))).collect() }
+    }
+
+    /// Some plugin says what Steam runs.
+    pub fn says_something(&self) -> bool {
+        !self.by_account.is_empty()
+    }
+
+    /// Whether Steam runs the game; `None`: it isn't in Steam, or no plugin
+    /// signed in to its account says.
+    pub fn says(&self, g: &GameEntry) -> Option<bool> {
+        let shortcut = g.steam.as_ref().map(|l| (&l.account, l.appid));
+        let store = g.store.as_ref().map(|l| (&l.account, l.appid));
+        shortcut
+            .into_iter()
+            .chain(store)
+            .flat_map(|(account, appid)| self.by_account.iter().filter(move |(a, _)| a == account).map(move |(_, apps)| apps.contains(&appid)))
+            .reduce(|a, b| a || b)
+    }
+}
+
+// ---------------------------------------------------------------------------
 // The queue (this process: the one serving the local API)
 
 /// What Ludonimbus asks a plugin to do with a game.
@@ -314,6 +373,8 @@ struct Live {
     last: Instant,
     /// How its sync of the collections stood at its last poll.
     collections: Option<String>,
+    /// The games Steam runs, when it says (API 12).
+    running: Option<Vec<u32>>,
 }
 
 #[derive(Default)]
@@ -353,6 +414,8 @@ pub struct Hello {
     /// [`crate::steamcollections`]): `wait`, `ok`, `err:<why>`…; written to
     /// the log when it changes.
     pub collections: Option<String>,
+    /// The games Steam runs now (API 12, [`Running`]); `None`: it doesn't say.
+    pub running: Option<Vec<u32>>,
 }
 
 /// The account a plugin works for: the one it says, when that is one (never
@@ -391,9 +454,13 @@ pub(crate) fn poll(hello: Hello, cfg: Option<&AppConfig>) -> Value {
     let s = shared();
     let mut hub = lock(&s.hub);
     let now = Instant::now();
-    let live = Live { caps: hello.caps, account: hello.account.clone(), last: now, collections: hello.collections.clone() };
+    let live = Live { caps: hello.caps, account: hello.account.clone(), last: now, collections: hello.collections.clone(), running: hello.running.clone() };
     let before = hub.live.insert(hello.session.clone(), live);
     let resend = before.is_none();
+    // What Steam runs changed: other programs read it at once, and the
+    // panels show it.
+    let told = hello.running.is_some() && before.as_ref().is_none_or(|b| b.running != hello.running);
+    let runs = hello.running.as_ref().is_some_and(|r| !r.is_empty());
     if before.as_ref().is_some_and(|b| b.account != hello.account) {
         log(format!("{} plugin {}: account now {:?}", hello.kind, hello.session, hello.account));
     }
@@ -404,16 +471,24 @@ pub(crate) fn poll(hello: Hello, cfg: Option<&AppConfig>) -> Value {
     // Written down for other programs now and then: when it is new, and while
     // they have reports of it to go by.
     let due = hub.written.get(&hello.session).is_none_or(|t| now.duration_since(*t).as_secs() as i64 >= SEEN_WRITE_SECS);
-    if due {
+    if due || told {
         hub.written.insert(hello.session.clone(), now);
         let mut seen = read_seen();
-        if !seen.plugins.contains_key(&hello.session) || seen.apps.values().any(|r| r.session == hello.session) {
-            seen.plugins.insert(
-                hello.session.clone(),
-                SeenPlugin { kind: hello.kind.clone(), version: hello.version.clone(), caps: hello.caps, account: hello.account.clone(), seen_at: Utc::now() },
-            );
+        if told || runs || !seen.plugins.contains_key(&hello.session) || seen.apps.values().any(|r| r.session == hello.session) {
+            let plugin = SeenPlugin {
+                kind: hello.kind.clone(),
+                version: hello.version.clone(),
+                caps: hello.caps,
+                account: hello.account.clone(),
+                seen_at: Utc::now(),
+                running: hello.running.clone(),
+            };
+            seen.plugins.insert(hello.session.clone(), plugin);
             write_seen(&mut seen);
         }
+    }
+    if told && !resend {
+        log(format!("{} plugin {}: Steam runs {:?}", hello.kind, hello.session, hello.running.as_deref().unwrap_or_default()));
     }
     if resend {
         let steam_says = if said.as_deref().and_then(steam::account_id) == hello.account { String::new() } else { format!(", Steam says {:?}", hello.account) };
@@ -473,6 +548,9 @@ pub(crate) fn poll(hello: Hello, cfg: Option<&AppConfig>) -> Value {
     drop(hub);
     if !take.is_empty() {
         s.changed.notify_all();
+    }
+    if told {
+        super::changes::notify();
     }
     let watch: Vec<u32> = cfg
         .map(|c| c.games.iter().filter_map(|g| g.store.as_ref()).filter(|l| hello.account.as_deref().is_none_or(|a| a == l.account)).map(|l| l.appid).collect())
@@ -835,6 +913,42 @@ mod tests {
         }
     }
 
+    #[test]
+    fn what_steam_runs() {
+        use crate::config::{SteamLink, StoreLink};
+        let shortcut =
+            |account: &str, appid: u32| GameEntry { steam: Some(SteamLink { account: account.into(), appid, ..Default::default() }), ..Default::default() };
+        let store =
+            |account: &str, appid: u32| GameEntry { store: Some(StoreLink { account: account.into(), appid, ..Default::default() }), ..Default::default() };
+        let of = |plugins: &[(Option<&str>, Option<&[u32]>)]| Running::of(plugins.iter().map(|(a, r)| (a.map(str::to_string), r.map(<[u32]>::to_vec))));
+        let none = of(&[(Some("1"), None)]);
+        assert!(!none.says_something());
+        assert_eq!(none.says(&store("1", 10)), None, "an older plugin doesn't say");
+        let r = of(&[(Some("1"), Some(&[10, 0x8000_0001])), (None, Some(&[99])), (Some("2"), Some(&[]))]);
+        assert!(r.says_something());
+        assert_eq!((r.says(&store("1", 10)), r.says(&store("1", 11))), (Some(true), Some(false)));
+        assert_eq!((r.says(&shortcut("1", 0x8000_0001)), r.says(&shortcut("2", 0x8000_0001))), (Some(true), Some(false)));
+        assert_eq!(r.says(&store("3", 10)), None, "nobody is signed in to that account");
+        assert_eq!(r.says(&GameEntry::default()), None, "not in Steam");
+
+        // Another program reads it while the plugin still polls.
+        let now = Utc::now();
+        let plugin = |ago: i64, running: Option<Vec<u32>>| SeenPlugin {
+            account: Some("1".into()),
+            seen_at: now - chrono::Duration::seconds(ago),
+            running,
+            ..Default::default()
+        };
+        let mut seen = Seen::default();
+        seen.plugins.insert("old".into(), plugin(300, Some(vec![11])));
+        seen.plugins.insert("now".into(), plugin(5, Some(vec![10])));
+        let r = Running::in_file(&seen, now);
+        assert_eq!((r.says(&store("1", 10)), r.says(&store("1", 11))), (Some(true), Some(false)));
+        // What an older version wrote down still reads.
+        let old: SeenPlugin = serde_json::from_str(r#"{"kind":"decky","version":"1","caps":{},"account":"1","seenAt":"2026-12-02T00:00:00Z"}"#).unwrap();
+        assert_eq!(old.running, None);
+    }
+
     fn ask(account: &str, want: Want) -> Ask {
         Ask { id: 1, account: account.into(), appid: 813230, want, queued: Instant::now() }
     }
@@ -860,7 +974,10 @@ mod tests {
                 .iter()
                 .enumerate()
                 .map(|(i, (account, caps, ago))| {
-                    (format!("s{i}"), Live { caps: *caps, account: account.map(str::to_string), last: now - Duration::from_secs(*ago), collections: None })
+                    (
+                        format!("s{i}"),
+                        Live { caps: *caps, account: account.map(str::to_string), last: now - Duration::from_secs(*ago), collections: None, running: None },
+                    )
                 })
                 .collect()
         };

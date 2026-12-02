@@ -10,7 +10,7 @@ use anyhow::{anyhow, bail, Result};
 use ludonimbus_core::config::{self, GameEntry};
 use ludonimbus_core::gamebackup::format::{Kind, Manifest, Summary};
 use ludonimbus_core::gamebackup::{self, backup, components, install, remote, restore, scan, speedtest};
-use ludonimbus_core::{logger, process, tr};
+use ludonimbus_core::{logger, tr};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
@@ -675,7 +675,7 @@ pub async fn game_backup_pick_file(start: Option<String>) -> CmdResult<Option<St
 // Backup / restore / delete
 
 fn running(g: &GameEntry) -> bool {
-    watcher::runner_active(&g.key) || process::is_running(&watcher::watch_names(g))
+    watcher::game_running(g)
 }
 
 #[tauri::command]

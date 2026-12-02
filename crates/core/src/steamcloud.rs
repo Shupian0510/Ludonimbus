@@ -34,7 +34,7 @@ use crate::localapi::plugin::{self, AppReport, Caps};
 use crate::snapshot::{self, Trigger};
 use crate::steam::{self, AppCloud, InstalledApp, WrapperHealth};
 use crate::sync::{self, Ctx, Outcome, Resolution, Status};
-use crate::{catchup, discover, logger, ludusavi, paths, process, state};
+use crate::{catchup, discover, logger, ludusavi, paths, played, state};
 use anyhow::{anyhow, bail, Result};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
@@ -88,7 +88,7 @@ fn entry_of<'a>(cfg: &'a AppConfig, account: &str, appid: u32) -> Option<&'a Gam
 
 /// Why the game can't change hands now: it is being played or synced.
 fn busy(game: &GameEntry) -> Option<String> {
-    if catchup::runner_phase(&game.key).is_some() || process::is_running(&catchup::watch_names(game)) {
+    if catchup::runner_phase(&game.key).is_some() || played::now(game) {
         return Some(crate::tr!("游戏正在运行，退出游戏后再改", "The game is running; change this after you quit"));
     }
     if sync::sync_running(&game.key) {

@@ -858,6 +858,8 @@ mod steam_plugin {
             caps: Caps::parse(&text(req, "caps", 200).unwrap_or_default()),
             account: account(req),
             collections: text(req, "cs", 300).filter(|cs| !cs.is_empty()),
+            // Empty: Steam runs nothing. Missing: this plugin doesn't say.
+            running: text(req, "run", 400).map(|r| r.split(',').filter_map(|a| a.trim().parse().ok()).collect()),
         };
         Ok(plugin::poll(hello, config::load().ok().as_ref()))
     }
