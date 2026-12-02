@@ -82,11 +82,14 @@ if (en + zh > BUDGET) {
   else enMax = zhMax = half;
 }
 
+// Discord folds embeds that share a url into the first one (that's how its
+// image galleries work), which would hide the Chinese part. Each part links to
+// its own heading on the release page instead.
 const embeds = [];
 if (english) {
   embeds.push({
     title: `What's new in Ludonimbus ${version}`,
-    url,
+    url: `${url}#english`,
     color: COLOR,
     description: fit(english, Math.min(enMax, MAX_DESCRIPTION), `[Full release notes](${url})`),
   });
@@ -94,7 +97,7 @@ if (english) {
 if (chinese) {
   embeds.push({
     title: `Ludonimbus ${version} 更新内容`,
-    url,
+    url: `${url}#${encodeURIComponent("中文")}`,
     color: COLOR,
     description: fit(chinese, Math.min(zhMax, MAX_DESCRIPTION), `[完整更新说明](${url})`),
   });
