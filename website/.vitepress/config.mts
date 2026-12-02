@@ -420,7 +420,9 @@ export default defineConfig({
   },
 
   themeConfig: {
-    logo: '/app-icon.svg',
+    // The small icon and the logo's pixel wordmark (scripts/brand-assets.mjs), for each theme.
+    logo: { light: '/logo-light.svg', dark: '/logo-dark.svg', alt: 'Ludonimbus' },
+    siteTitle: false,
     socialLinks: [{ icon: 'github', link: repo }],
     search: {
       provider: 'local',

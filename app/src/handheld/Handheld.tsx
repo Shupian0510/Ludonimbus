@@ -225,18 +225,19 @@ function WideArt({ card }: { card: Card }) {
 }
 
 /** How a card's game stands, in a word: running, not backed up, its last check, or only in the cloud. */
-function cardStatus(c: Card): { tone: "ok" | "warn" | "bad" | "info" | "muted"; label: string } {
+/** How a card stands, in a word with its icon (never only a dot). */
+function cardStatus(c: Card): { tone: "ok" | "warn" | "bad" | "info" | "muted"; label: string; icon: string } {
   const t = msg();
   const g = c.main.game;
   return g?.running
-    ? { tone: "info", label: t.library.running }
+    ? { tone: "info", label: t.library.running, icon: "play" }
     : g && notBackedUp(g)
-      ? { tone: "muted", label: t.library.idle }
+      ? { tone: "muted", label: t.library.idle, icon: "eye" }
       : g?.lastCheck
         ? statusInfo(g.lastCheck.status)
         : g
-          ? { tone: "muted", label: t.library.notChecked }
-          : { tone: "muted", label: t.savelib.cloudOnly };
+          ? { tone: "muted", label: t.library.notChecked, icon: "clock" }
+          : { tone: "muted", label: t.savelib.cloudOnly, icon: "cloud" };
 }
 
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -267,7 +268,9 @@ function Hero({ card, deviceName }: { card: Card; deviceName: string }) {
       </span>
       {v.art.logo && !logoFailed ? <img className="hh-hero-logo" src={v.art.logo} alt={card.name} onError={() => setLogoFailed(true)} /> : <h1 className="hh-hero-name">{card.name}</h1>}
       <p className="hh-hero-meta">
-        <Pill tone={status.tone}>{status.label}</Pill>
+        <Pill tone={status.tone} icon={status.icon}>
+          {status.label}
+        </Pill>
         {g?.lastSyncAt && (
           <span className="hh-fact" title={t.kit.lastSync}>
             <Icon name="cloud" size={20} />
@@ -366,7 +369,9 @@ function Library({
         </div>
         <div className="hh-card-name">{c.name}</div>
         <div className="hh-card-sub">
-          <Pill tone={status.tone}>{status.label}</Pill>
+          <Pill tone={status.tone} icon={status.icon}>
+          {status.label}
+        </Pill>
           {c.secs > 0 && <span className="muted">{duration(c.secs)}</span>}
         </div>
       </button>
@@ -762,7 +767,11 @@ function Game({
     );
   }
   const backups = data ? data.snapshots.filter((s) => s.locked).length : 0;
-  const status = game ? (check ? statusInfo(check.status) : { tone: "muted" as const, label: t.library.notChecked }) : { tone: "muted" as const, label: t.savelib.cloudOnly };
+  const status = game
+    ? check
+      ? statusInfo(check.status)
+      : { tone: "muted" as const, label: t.library.notChecked, icon: "clock" }
+    : { tone: "muted" as const, label: t.savelib.cloudOnly, icon: "cloud" };
   const playtime = game?.playtime.totalSecs ?? cloud?.playtime?.totalSecs ?? 0;
 
   return (
@@ -917,7 +926,9 @@ function Game({
           </div>
           <aside className="hh-panel" aria-label={h.details}>
             <h2>
-              <Pill tone={status.tone}>{status.label}</Pill>
+              <Pill tone={status.tone} icon={status.icon}>
+          {status.label}
+        </Pill>
             </h2>
             <dl>
               {game && (

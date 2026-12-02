@@ -10,24 +10,9 @@ import { Hint, Icon } from "./ui";
 
 export type Tone = "ok" | "info" | "warn" | "bad" | "muted";
 
-/** Single source of truth for a sync status's tone, icon, and label. */
-const STATUS_ICON: Record<Status, string> = {
-  synced: "check",
-  localChanged: "upload",
-  cloudNewer: "download",
-  canRestore: "download",
-  savesMissing: "warn",
-  notUploaded: "upload",
-  conflict: "warn",
-  offline: "cloud",
-  noCloud: "cloud",
-  empty: "file",
-  error: "warn",
-};
-
+/** A sync status's tone, icon, and label (format.ts `statusInfo` keeps the one map). */
 export function statusVisual(status: Status): { tone: Tone; icon: string; label: string } {
-  const info = statusInfo(status);
-  return { ...info, icon: STATUS_ICON[status] ?? "cloud" };
+  return statusInfo(status);
 }
 
 /** A state: a coloured indicator dot (and optional icon) paired with its label. */
