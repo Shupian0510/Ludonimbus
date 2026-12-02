@@ -23,6 +23,7 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 - 存档放在「保存的游戏」这类文件夹、文件夹名字又和游戏对不上的 Steam 游戏（比如《闪之轨迹 III》）现在也能备份了。以前加进来却一直找不到存档的，在游戏页的「设置」里点「不再管理」，再从 Steam 游戏里重新备份。
 - 电脑上用安装程序装的模拟器（比如 PPSSPP）能自动找到了，PSP 和 3DS 游戏会连游戏文件（ISO 等）一起认出来。以前只认到存档的游戏，在游戏页点「自动查找」就能设好程序和游戏文件；游戏文件换了地方也能这样找回来。
 - 游戏库：检查完存档、「所有存档安全」出现时，上面的按钮不会再被挤到下一行；窗口最大化或全屏时，游戏和游戏页的内容铺满整个宽度，右边不再空一块。
+- Google Drive：移除一台 Switch 或关掉它的「直连云盘」，不会再让电脑、掌机等所有设备一起退出 Google 登录。已经被退出的设备重新连接一次就好；几台设备可以同时登录，互不影响。
 
 ### English
 
@@ -41,6 +42,7 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 - Steam games that keep their saves in Saved Games or a similar folder whose name doesn't match the game (such as Trails of Cold Steel III) can now be backed up. For a game added earlier whose saves were never found, choose "Stop managing" on its Settings tab, then back it up again from the Steam games.
 - Emulators put on a PC by an installer (PPSSPP, for example) are found by themselves, and PSP and 3DS games come with their game file (an ISO and so on). For a game that was only recognized by its saves, "Find automatically" on its page sets the program and the game file; it also finds a game file that was moved.
 - Library: the buttons at the top no longer move to a second line when "All saves safe" appears after the saves are checked, and in a maximized or full-screen window the games and a game's page fill the whole width instead of leaving the right side empty.
+- Google Drive: removing a Switch, or turning off its direct cloud access, no longer signs every device (PCs, handhelds) out of Google. Connect a device that was signed out once more; several devices can stay signed in at the same time.
 
 ## 1.0.1
 

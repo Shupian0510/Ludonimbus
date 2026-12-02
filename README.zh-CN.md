@@ -198,7 +198,7 @@ ludonimbus-run：从你的云盘拉取较新的存档
 - **存档只在你的设备和你的云盘之间传输**，开发者没有存档服务器，也收集不到任何数据。
 - **Google Drive 只能访问 Ludonimbus 自己创建的文件**，存档在你 Drive 里的「Ludonimbus」文件夹，网页版也能直接查看和下载。
 - **密码和登录只保存在本机**：WebDAV / S3 的密码在系统的凭据存储里；夸克、百度网盘的登录在只监听本机的 OpenList 里；Xbox、Epic 的登录也只在这台设备上。百度的令牌经 OpenList 的令牌服务刷新。
-- **Switch 直连云盘**的连接信息加密存在 SD 卡上，用的是只有这台 Switch 有的密钥；Google Drive 给每台 Switch 单独登录，电脑上关掉直连就撤销。
+- **Switch 直连云盘**的连接信息加密存在 SD 卡上，用的是只有这台 Switch 有的密钥；Google Drive 给每台 Switch 单独登录；电脑上关掉直连后，Switch 下次连上电脑时删掉它。
 - **报告问题只在你点了才发**：发之前能看到并修改全文，路径里的用户名、邮箱和令牌已经去掉；经开发者服务器发出的报告会公开在 GitHub 上，附带的存档只给开发者看，90 天后删除。
 - **Steam 插件只负责显示和改快捷方式**：它通过本机接口和 Ludonimbus 通信，接口只监听本机，需要每次启动随机生成的令牌，不接触你的网盘账号。
 - 详见[隐私政策](https://shupian0510.github.io/Ludonimbus/privacy.html)。

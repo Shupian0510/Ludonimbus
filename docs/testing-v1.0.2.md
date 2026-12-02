@@ -92,7 +92,17 @@
 5. 已经在库里、没打开同步的非 Steam 游戏：面板**应该**有「启动前也同步」，按一下**应该**成功，不关 Steam。
 6. 从 Steam 打开 Ludonimbus 大屏幕，游戏页 X › 「Steam 自动同步」关、再开；添加一个游戏并加入 Steam：**应该**都不提示关闭 Steam。〔核实〕 新加的快捷方式能启动（Windows 游戏要有 Proton）。
 
-## T8：玩的时候上传、睡眠前上传
+## T8：移除 Switch 不再让其他设备退出 Google
+
+自动测试：`nxlan.rs` 的 `a_switchs_google_sign_in_is_forgotten_here`（关掉直连、移除 Switch 时只删这台电脑上那一份）。用户反馈（1.0.1）：Google Drive 总是被挤掉。原因是移除 Switch 或关掉直连时找 Google 撤销了它的令牌，Google 会连带撤销所有设备的。
+
+1. 电脑和另一台设备（掌机或另一台电脑）都用同一个 Google 账号连好，给 Switch 打开「直连云盘」，在浏览器里登录，Switch 连一次电脑。
+2. 在电脑上关掉这台 Switch 的「直连云盘」，**等一个多小时**（手里的访问令牌一小时内照样能用），或者退出两台设备上的 Ludonimbus 再打开：两台**都应该**还能同步，没有「Google 登录已失效」。
+3. Switch 连一次电脑（「同步方式」是「自动」）：Switch 的设置里「直连云盘」**应该**是关着的。
+4. 要比 0.3.0 新的 Switch 客户端（[Ludonimbus-NX#9](https://github.com/Shupian0510/Ludonimbus-NX/pull/9)）：再打开直连（浏览器会再登录一次），Switch 连上一次，「同步方式」选「只用直连云盘」。退出电脑上的 Ludonimbus，Switch 选「重新连接」：**应该**照样直连云盘，多等不到两秒。打开电脑上的 Ludonimbus，关掉这台 Switch 的直连，Switch 再选「重新连接」：**应该**连不上云盘，提示先在电脑上打开直连。
+5. 再打开直连（浏览器会再登录一次），然后移除这台 Switch，重新打开两台设备上的 Ludonimbus：**应该**都还能同步。
+
+## T9：玩的时候上传、睡眠前上传
 
 自动测试：`sync_playing.rs`（两台设备：玩的时候上传、只读只加、断网不排队、云端更新时不动、一局只留最后一份、Steam 云的游戏、0.6 的云盘等退出）、`checkpoints.rs` 和 `sync/playing.rs`（什么时候传）、`v2_retention.rs`、`local_api.rs`（`checkpoint`、`sleep`）、`handheld_catchup.rs` 和 `played.rs`（睡眠不算游戏时间）。2026-12-02 在 WSL 里用真实的后台服务和包装器跑过：游戏开着 88 秒后自己上传了一份；「立即备份」和睡眠前各一份；退出后只剩最后一份；把后台服务、包装器和游戏一起冻住 45 秒（DroidDeck 睡眠就是这样），游戏时间少记了这 41 秒。没有真的睡眠，也没有真的 Steam。
 
