@@ -357,13 +357,16 @@ pub fn steam_shortcut(root: &std::path::Path, account: &str) -> Option<crate::st
     list.into_iter().find(|s| crate::discover::is_own_program(std::path::Path::new(&s.exe)) && s.launch_options.contains(HANDHELD_ARG))
 }
 
-/// Add a Steam shortcut that opens Ludonimbus's handheld screen (replacing
-/// an older one, e.g. after Ludonimbus moved). Steam must be closed.
+/// Add a Steam shortcut that opens Ludonimbus's handheld screen, or point
+/// the one that is there at `app` (after Ludonimbus moved): it keeps its
+/// images and what else Steam keeps by its appid. Steam must be closed.
 pub fn add_to_steam(root: &std::path::Path, account: &str, app: &std::path::Path, args: &[String]) -> anyhow::Result<u32> {
+    let sc = own_shortcut(app, args);
     if let Some(old) = steam_shortcut(root, account) {
-        crate::steam::remove_shortcut(root, account, old.appid)?;
+        crate::steam::set_shortcut_target(root, account, old.appid, &sc.exe, &sc.start_dir, &sc.launch_options)?;
+        return Ok(old.appid);
     }
-    crate::steam::add_shortcut(root, account, &own_shortcut(app, args))
+    crate::steam::add_shortcut(root, account, &sc)
 }
 
 /// The shortcut to Ludonimbus's handheld screen, started by `app` with

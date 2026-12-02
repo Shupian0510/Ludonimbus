@@ -138,6 +138,13 @@ pub fn run(once: bool, parent: Option<u32>) {
         }
         return;
     }
+    // Started by Decky's plugin, beside games: syncing yields the CPU to them
+    // (the service's unit says so for systemd).
+    #[cfg(unix)]
+    if parent.is_some() {
+        // SAFETY: only this process's own priority.
+        unsafe { libc::nice(10) };
+    }
     let busy = Busy::default();
     let server = match localapi::start(Headless { busy: busy.clone() }) {
         Ok(s) => s,

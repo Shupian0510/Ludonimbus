@@ -37,10 +37,10 @@
 
 用户反馈（rc.37）：从 Steam 大屏幕启动不了 Ludonimbus（快捷方式指着以前导入的 `/opt/appimages/user/ludonimbus-1-0-0-dev-241-amd64`；而且那里的程序不经过 AppRun，WebKit 起不来）；Decky 面板说后台服务没有安装。
 
-1. 在 DroidDeck 里 Stop session，导入候选版，从 DroidDeck 打开一次 Ludonimbus，再关掉。
+1. 在 DroidDeck 里 Stop session，导入候选版，从 DroidDeck 打开一次 Ludonimbus（Steam 关着），再关掉。再打开 Steam：Ludonimbus 的图标、封面和背景图**应该**都在（rc.39 修快捷方式时丢过）。
 2. 打开 Steam，从游戏库打开 Ludonimbus：**应该**能打开。〔核实〕 打不开时看 DroidDeck 的会话日志里 `ludonimbus-open` 那几行。
-3. Ludonimbus 设置 › Steam 里「Decky 插件」如果写着「有新版本」，点「更新」，Stop session 后再打开 Steam。
-4. 不打开 Ludonimbus，直接开快捷菜单 › Decky › Ludonimbus：**应该**列出游戏，不显示「Ludonimbus 没有运行」。〔核实〕 还是没有运行的话，点「启动 Ludonimbus」，把下面那行字发我。
+3. Ludonimbus 设置 › Steam 里「Decky 插件」**应该**是「有新版本」（从 rc.40 起候选版的插件带候选版的版本号），点「更新」，Stop session 后再打开 Steam。
+4. 不打开 Ludonimbus，直接开快捷菜单 › Decky › Ludonimbus：**应该**列出游戏，不显示「Ludonimbus 没有运行」。〔核实〕 还是没有运行的话：按钮下面的「插件 x.y.z」是不是这个候选版；点「启动 Ludonimbus」，Steam 会弹出原因，把它和 `~/homebrew/logs/Ludonimbus` 里的日志（插件的、`background-service.log`）发我。
 5. 从 Steam 启动一个在 Ludonimbus 里的游戏：面板**应该**显示它的云存档，「立即同步」能用。
 6. Stop session：〔核实〕 DroidDeck 能正常结束会话，没有卡住。
 7. 再导入一个别的版本、删掉旧的：从 Steam **应该**还能打开 Ludonimbus。
