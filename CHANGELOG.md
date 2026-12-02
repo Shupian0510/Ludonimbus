@@ -4,6 +4,12 @@
 
 Each section is shown as-is on the GitHub Release page and in the in-app update prompt. Every section must contain both `### 中文` and `### English`; CI checks this every time. The top section is the next, unreleased version and fills up as changes land. See [docs/release-process.md](docs/release-process.md).
 
+## 1.1.0
+
+### 中文
+
+### English
+
 ## 1.0.1
 
 ### 中文
