@@ -185,6 +185,9 @@ pub struct CloudGame {
     /// The user's "same game as" link ([`GameEntry::game`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub game: Option<String>,
+    /// The user's corrections to its playtime ([`GameEntry::playtime_fix`]).
+    #[serde(default, skip_serializing_if = "crate::config::PlaytimeFix::is_empty")]
+    pub playtime_fix: crate::config::PlaytimeFix,
 }
 
 impl From<&GameEntry> for CloudGame {
@@ -201,6 +204,7 @@ impl From<&GameEntry> for CloudGame {
             source: g.source.clone(),
             ids: crate::savelib::ids(g),
             game: g.game.clone(),
+            playtime_fix: g.playtime_fix.clone(),
         }
     }
 }

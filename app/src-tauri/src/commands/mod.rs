@@ -16,6 +16,7 @@ pub mod emulators;
 pub mod games;
 pub mod lines;
 pub mod overview;
+pub mod playtime;
 pub mod report;
 pub mod saves;
 pub mod screenshots;

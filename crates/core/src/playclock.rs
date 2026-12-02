@@ -174,7 +174,338 @@ pub fn read(cfg: &AppConfig, game: &GameEntry, cache: &mut Cache) -> Vec<Reading
             }
         }
     }
+    // Titles the user counts for the game (its playtime panel) that weren't read already.
+    for link in &game.playtime_fix.linked {
+        if !out.iter().any(|r| r.source == link.source && r.title.eq_ignore_ascii_case(&link.title)) {
+            out.extend(read_title(cfg, game, &link.source, &link.title, cache));
+        }
+    }
     out
+}
+
+// ---------------------------------------------------------------------------
+// Titles the user counts for a game, and the ones that can be
+// (the game page's playtime panel, [`crate::playfix`])
+
+/// A title a source counted time for, as the playtime panel offers it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Titled {
+    pub title: String,
+    /// What it is called, where the source's files say it (Steam's installed
+    /// games and shortcuts, the Xbox network); `None`: only its id is known.
+    pub name: Option<String>,
+    pub secs: u64,
+}
+
+/// The sources whose titles can be counted for `game` on this device: the
+/// game's own emulator (whose count covers everything it ran), else the
+/// platforms that keep a count for an account (Steam, Epic, Xbox). A
+/// shortcut's Steam count is never offered beside an emulator's or a
+/// store's: the two would count the same time ([`rank`]).
+pub fn link_sources(cfg: &AppConfig, game: &GameEntry) -> Vec<String> {
+    if let Some(a) = game.adapter.as_deref().and_then(adapters::find).filter(|a| a.is_emulator()) {
+        let counts = matches!(a.key.as_str(), "ryujinx" | "cemu" | "ppsspp" | "dolphin") || a.game_id.as_deref() == Some("switch");
+        return if counts { vec![a.key.clone()] } else { Vec::new() };
+    }
+    let mut out = Vec::new();
+    if steam::root(cfg).is_some() {
+        out.push(STEAM.to_string());
+    }
+    if crate::epicaccount::cache().account.is_some() {
+        out.push("epic".into());
+    }
+    if crate::xboxlive::cache().account.is_some() {
+        out.push("xbox".into());
+    }
+    out
+}
+
+/// The Steam account a game's Steam counts are read for: its shortcut's or
+/// its store install's, else the one Steam uses here.
+fn steam_account(cfg: &AppConfig, game: &GameEntry, root: &Path) -> Option<String> {
+    game.steam.as_ref().map(|l| l.account.clone()).or_else(|| game.store.as_ref().map(|l| l.account.clone())).or_else(|| steam::default_account(cfg, root))
+}
+
+/// The emulator `source`'s folders, for a title the user counts for `game`:
+/// the game's own (its roots) when it runs there, else the emulator's usual ones.
+fn source_roots(game: &GameEntry, a: &Adapter) -> BTreeMap<String, PathBuf> {
+    if game.adapter.as_deref() == Some(a.key.as_str()) {
+        roots(game, a)
+    } else {
+        roots(&GameEntry { adapter: Some(a.key.clone()), ..Default::default() }, a)
+    }
+}
+
+/// The count of one title of `source` that the user counts for `game`: a
+/// Steam app (an id of 2³¹ and up is a shortcut's), a console title id or
+/// disc id in its emulator's files, an Epic app name, an Xbox title id.
+pub fn read_title(cfg: &AppConfig, game: &GameEntry, source: &str, title: &str, cache: &mut Cache) -> Option<Reading> {
+    match source {
+        STEAM => {
+            let root = steam::root(cfg)?;
+            let account = steam_account(cfg, game, &root)?;
+            let appid: u32 = title.trim().parse().ok()?;
+            let doc = cache.localconfig(steam::localconfig_path(&root, &account))?;
+            let shortcut = appid >= 0x8000_0000;
+            let (minutes, last) = if shortcut { steam_shortcut(doc, appid)? } else { steam_app(doc, &appid.to_string())? };
+            Some(Reading {
+                source: STEAM.into(),
+                account,
+                title: appid.to_string(),
+                secs: minutes * 60,
+                last_played: last,
+                only: shortcut.then_some(Via::Steam),
+            })
+        }
+        "epic" => {
+            let (epic, _) = cache.epic.get_or_insert_with(|| (crate::epicaccount::cache(), Vec::new()));
+            let account = epic.account.as_ref()?.account_id.clone();
+            let secs = *epic.playtime.get(title)?;
+            Some(Reading { source: "epic".into(), account, title: title.to_string(), secs, last_played: None, only: None })
+        }
+        "xbox" => {
+            let xbox = cache.xbox.get_or_insert_with(crate::xboxlive::cache);
+            let account = xbox.account.as_ref()?.xuid.clone();
+            let t = xbox.titles.iter().find(|t| t.title_id == title)?;
+            Some(Reading { source: "xbox".into(), account, title: t.title_id.clone(), secs: t.minutes? * 60, last_played: t.last_played, only: None })
+        }
+        _ => {
+            let a = adapters::find(source).filter(|a| a.is_emulator())?;
+            let roots = source_roots(game, a);
+            let hex = || u64::from_str_radix(title.trim(), 16).ok();
+            match a.key.as_str() {
+                "ryujinx" => ryujinx_title(&roots, title),
+                "ppsspp" => ppsspp_title(&roots, title),
+                "dolphin" => dolphin_title(&roots, title),
+                "cemu" => {
+                    let settings =
+                        crate::emulators::cemu_settings(&roots).and_then(|f| std::fs::read(f).ok()).map(|b| String::from_utf8_lossy(&b).into_owned());
+                    cemu_title(&roots, &settings.as_deref().map(cemu_game_cache).unwrap_or_default(), hex()?)
+                }
+                _ if a.game_id.as_deref() == Some("switch") => yuzu_title(a, &roots, hex()?),
+                _ => None,
+            }
+        }
+    }
+}
+
+/// The titles `source` counted time for (this device's emulator files, or
+/// the account's counts), with their names where known, most played first:
+/// what the playtime panel offers to count for `game`.
+pub fn titles(cfg: &AppConfig, game: &GameEntry, source: &str, cache: &mut Cache) -> Vec<Titled> {
+    let mut out: Vec<Titled> = match source {
+        STEAM => {
+            let Some(root) = steam::root(cfg) else { return Vec::new() };
+            let Some(account) = steam_account(cfg, game, &root) else { return Vec::new() };
+            let mut names: HashMap<u32, String> = steam::installed_apps(&root).into_iter().map(|a| (a.appid, a.name)).collect();
+            if let Ok((_, shortcuts)) = steam::read_shortcuts(&root, &account) {
+                names.extend(shortcuts.into_iter().map(|s| (s.appid, s.name)));
+            }
+            let Some(doc) = cache.localconfig(steam::localconfig_path(&root, &account)) else { return Vec::new() };
+            let apps = doc
+                .get("UserLocalConfigStore")
+                .and_then(|d| d.get("Software"))
+                .and_then(|d| d.get("Valve"))
+                .and_then(|d| d.get("Steam"))
+                .and_then(|d| d.get("apps"));
+            apps.map(|a| a.entries().to_vec())
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|(key, entry)| {
+                    let minutes: u64 = entry.get("Playtime")?.as_str()?.trim().parse().ok().filter(|m| *m > 0)?;
+                    // A shortcut's block is its app id as a signed number.
+                    let appid = key.trim().parse::<i64>().ok().map(|n| n as u32)?;
+                    Some(Titled { title: appid.to_string(), name: names.get(&appid).cloned(), secs: minutes * 60 })
+                })
+                .collect()
+        }
+        "epic" => {
+            let (epic, _) = cache.epic.get_or_insert_with(|| (crate::epicaccount::cache(), Vec::new()));
+            epic.playtime.iter().filter(|(_, s)| **s > 0).map(|(app, secs)| Titled { title: app.clone(), name: None, secs: *secs }).collect()
+        }
+        "xbox" => {
+            let xbox = cache.xbox.get_or_insert_with(crate::xboxlive::cache);
+            xbox.titles
+                .iter()
+                .filter_map(|t| {
+                    Some(Titled { title: t.title_id.clone(), name: Some(t.name.clone()).filter(|n| !n.is_empty()), secs: t.minutes.filter(|m| *m > 0)? * 60 })
+                })
+                .collect()
+        }
+        _ => emulator_titles(game, source),
+    };
+    out.sort_by(|a, b| b.secs.cmp(&a.secs).then(a.title.cmp(&b.title)));
+    out.truncate(400);
+    out
+}
+
+/// Every title an emulator counted time for on this device.
+fn emulator_titles(game: &GameEntry, source: &str) -> Vec<Titled> {
+    let Some(a) = adapters::find(source).filter(|a| a.is_emulator()) else { return Vec::new() };
+    let roots = source_roots(game, a);
+    let id = |t: String, secs: u64| Titled { title: t, name: None, secs };
+    match a.key.as_str() {
+        "ryujinx" => {
+            let Some(dir) = roots.get("emu").map(|e| e.join("games")) else { return Vec::new() };
+            std::fs::read_dir(dir)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter_map(|e| {
+                    let name = e.file_name().to_string_lossy().to_lowercase();
+                    let bytes = std::fs::read(e.path().join("gui").join("metadata.json")).ok()?;
+                    let (secs, _) = ryujinx_metadata(&bytes)?;
+                    let title =
+                        serde_json::from_slice::<serde_json::Value>(&bytes).ok().and_then(|v| v.get("title").and_then(|t| t.as_str()).map(str::to_string));
+                    (secs > 0).then(|| Titled { title: name, name: title.filter(|t| !t.is_empty()), secs })
+                })
+                .collect()
+        }
+        "ppsspp" => {
+            let Some(ini) = roots.get("emu").and_then(|e| std::fs::read_to_string(e.join("PSP").join("SYSTEM").join("ppsspp.ini")).ok()) else {
+                return Vec::new();
+            };
+            ini_section(&ini, "PlayTime")
+                .into_iter()
+                .filter_map(|(k, v)| Some(id(k.to_uppercase(), v.split(',').next()?.trim().parse().ok().filter(|s| *s > 0)?)))
+                .collect()
+        }
+        "dolphin" => {
+            let Some(ini) =
+                roots.get("emu").and_then(|e| crate::emugames::dolphin_config_dir(e)).and_then(|d| std::fs::read_to_string(d.join("TimePlayed.ini")).ok())
+            else {
+                return Vec::new();
+            };
+            ini_section(&ini, "TimePlayed")
+                .into_iter()
+                .filter_map(|(k, v)| Some(id(k.to_uppercase(), v.parse::<u64>().ok().map(|ms| ms / 1000).filter(|s| *s > 0)?)))
+                .collect()
+        }
+        "cemu" => {
+            let settings = crate::emulators::cemu_settings(&roots).and_then(|f| std::fs::read(f).ok()).map(|b| String::from_utf8_lossy(&b).into_owned());
+            let cache = settings.as_deref().map(cemu_game_cache).unwrap_or_default();
+            let mut titles: Vec<u64> = cache.iter().map(|e| e.title).collect();
+            if let Some(bytes) = roots.get("mlc").and_then(|m| std::fs::read(m.join("usr/save/system/pdm/80000001/PlayStats.dat")).ok()) {
+                titles.extend(cemu_play_titles(&bytes));
+            }
+            titles.sort_unstable();
+            titles.dedup();
+            titles.into_iter().filter_map(|t| cemu_title(&roots, &cache, t)).filter(|r| r.secs > 0).map(|r| id(r.title, r.secs)).collect()
+        }
+        _ if a.game_id.as_deref() == Some("switch") => {
+            let Some(dir) = roots.get("user").map(|u| u.join("play_time")) else { return Vec::new() };
+            let mut by: BTreeMap<u64, u64> = BTreeMap::new();
+            for f in std::fs::read_dir(&dir)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("bin")))
+            {
+                let Ok(bytes) = std::fs::read(&f) else { continue };
+                for r in bytes.as_chunks::<16>().0 {
+                    let title = u64::from_le_bytes(r[0..8].try_into().unwrap_or([0; 8]));
+                    let secs = u64::from_le_bytes(r[8..16].try_into().unwrap_or([0; 8]));
+                    *by.entry(title).or_default() += secs;
+                }
+            }
+            by.into_iter().filter(|(t, s)| *t != 0 && *s > 0).map(|(t, s)| id(format!("{t:016x}"), s)).collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod link_tests {
+    use super::*;
+
+    /// A game counted under a title the saves don't name: PPSSPP's and
+    /// Dolphin's lists offer every title with time, and the one picked is
+    /// read like the game's own.
+    #[test]
+    fn titles_an_emulator_counted_and_one_picked() {
+        let tmp = tempfile::tempdir().unwrap();
+        let emu = tmp.path().join("ppsspp");
+        std::fs::create_dir_all(emu.join("PSP").join("SYSTEM")).unwrap();
+        std::fs::write(
+            emu.join("PSP").join("SYSTEM").join("ppsspp.ini"),
+            "[General]
+x = 1
+[PlayTime]
+ULUS10391 = 5400,1764000000
+NPJH50001 = 60,0
+ULES00000 = 0,0
+",
+        )
+        .unwrap();
+        let game = GameEntry {
+            key: "kh".into(),
+            adapter: Some("ppsspp".into()),
+            roots: [("emu".to_string(), emu.display().to_string())].into(),
+            ..Default::default()
+        };
+        let listed = emulator_titles(&game, "ppsspp");
+        assert_eq!(listed.iter().map(|t| (t.title.as_str(), t.secs)).collect::<Vec<_>>(), [("ULUS10391", 5400), ("NPJH50001", 60)]);
+        let r = read_title(&AppConfig::default(), &game, "ppsspp", "ulus10391", &mut Cache::default()).unwrap();
+        assert_eq!((r.source.as_str(), r.title.as_str(), r.secs, r.account.as_str()), ("ppsspp", "ULUS10391", 5400, ""));
+        // Counted for the game: read with its own clocks.
+        let linked = GameEntry {
+            playtime_fix: crate::config::PlaytimeFix {
+                linked: vec![crate::config::PlaytimeLink { source: "ppsspp".into(), title: "NPJH50001".into() }],
+                ..Default::default()
+            },
+            ..game
+        };
+        let read = read(&AppConfig::default(), &linked, &mut Cache::default());
+        assert!(read.iter().any(|r| r.title == "NPJH50001" && r.secs == 60), "{read:?}");
+    }
+
+    #[test]
+    fn steam_apps_with_time_by_their_names() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("Steam");
+        let account = "42";
+        let cfgdir = root.join("userdata").join(account).join("config");
+        std::fs::create_dir_all(&cfgdir).unwrap();
+        std::fs::write(
+            cfgdir.join("localconfig.vdf"),
+            r#""UserLocalConfigStore" { "Software" { "Valve" { "Steam" { "apps" {
+                "367520" { "Playtime" "600" }
+                "-215420822" { "Playtime" "30" }
+                "400" { "Playtime" "0" }
+            } } } } }"#,
+        )
+        .unwrap();
+        let apps = root.join("steamapps");
+        std::fs::create_dir_all(&apps).unwrap();
+        std::fs::write(
+            apps.join("appmanifest_367520.acf"),
+            "\"AppState\" { \"appid\" \"367520\" \"name\" \"Hollow Knight\" \"installdir\" \"Hollow Knight\" }",
+        )
+        .unwrap();
+        let mut cfg = AppConfig::default();
+        cfg.steam.root = Some(root.clone());
+        cfg.steam.account = Some(account.into());
+        let game = GameEntry { key: "hk".into(), ..Default::default() };
+        let listed = titles(&cfg, &game, STEAM, &mut Cache::default());
+        assert_eq!(listed[0], Titled { title: "367520".into(), name: Some("Hollow Knight".into()), secs: 36000 });
+        // A shortcut's block, by its signed number: its app id.
+        assert_eq!(listed[1].title, (-215420822i32 as u32).to_string());
+        assert_eq!(listed.len(), 2, "no time, not offered");
+        let r = read_title(&cfg, &game, STEAM, &(-215420822i32 as u32).to_string(), &mut Cache::default()).unwrap();
+        assert_eq!((r.secs, r.only), (1800, Some(Via::Steam)));
+    }
+}
+
+/// The title ids in Cemu 2's `PlayStats.dat` ([`cemu_play_stats`]).
+fn cemu_play_titles(bytes: &[u8]) -> Vec<u64> {
+    let be32 = |b: &[u8]| u32::from_be_bytes([b[0], b[1], b[2], b[3]]);
+    let Some(head) = bytes.get(..4) else { return Vec::new() };
+    let count = be32(head) as usize;
+    bytes
+        .get(4..)
+        .map(|b| b.as_chunks::<0x14>().0.iter().take(count).map(|e| ((be32(&e[0..4]) as u64) << 32) | be32(&e[4..8]) as u64).collect())
+        .unwrap_or_default()
 }
 
 /// The emulator's folders on this device, as the rule and the emulator's own
@@ -225,8 +556,11 @@ pub fn steam_shortcut_minutes(text: &str, appid: u32) -> Option<u64> {
 // Ryujinx
 
 fn ryujinx(game: &GameEntry, roots: &BTreeMap<String, PathBuf>) -> Option<Reading> {
-    let title = crate::games::switch_title(&game.saves)?;
-    let id = format!("{title:016x}");
+    ryujinx_title(roots, &format!("{:016x}", crate::games::switch_title(&game.saves)?))
+}
+
+fn ryujinx_title(roots: &BTreeMap<String, PathBuf>, id: &str) -> Option<Reading> {
+    let id = id.to_lowercase();
     let file = roots.get("emu")?.join("games").join(&id).join("gui").join("metadata.json");
     let (secs, last_played) = ryujinx_metadata(&std::fs::read(file).ok()?)?;
     Some(Reading { source: "ryujinx".into(), account: String::new(), title: id, secs, last_played, only: None })
@@ -266,7 +600,10 @@ fn timespan(s: &str) -> Option<u64> {
 // The yuzu family
 
 fn yuzu(game: &GameEntry, a: &Adapter, roots: &BTreeMap<String, PathBuf>) -> Option<Reading> {
-    let title = crate::games::switch_title(&game.saves)?;
+    yuzu_title(a, roots, crate::games::switch_title(&game.saves)?)
+}
+
+fn yuzu_title(a: &Adapter, roots: &BTreeMap<String, PathBuf>, title: u64) -> Option<Reading> {
     let secs = yuzu_play_time(&roots.get("user")?.join("play_time"), title)?;
     Some(Reading { source: a.key.clone(), account: String::new(), title: format!("{title:016x}"), secs, last_played: None, only: None })
 }
@@ -337,7 +674,11 @@ fn ppsspp_play_time(ini: &str, id: &str) -> Option<(u64, Option<DateTime<Utc>>)>
 }
 
 fn ppsspp(game: &GameEntry, roots: &BTreeMap<String, PathBuf>) -> Option<Reading> {
-    let id = psp_game_id(&game.saves)?;
+    ppsspp_title(roots, &psp_game_id(&game.saves)?)
+}
+
+fn ppsspp_title(roots: &BTreeMap<String, PathBuf>, id: &str) -> Option<Reading> {
+    let id = id.to_uppercase();
     let ini = std::fs::read_to_string(roots.get("emu")?.join("PSP").join("SYSTEM").join("ppsspp.ini")).ok()?;
     let (secs, last_played) = ppsspp_play_time(&ini, &id)?;
     Some(Reading { source: "ppsspp".into(), account: String::new(), title: id, secs, last_played, only: None })
@@ -380,10 +721,13 @@ fn dolphin_play_time(ini: &str, id: &str) -> Option<(String, u64)> {
 }
 
 fn dolphin(game: &GameEntry, roots: &BTreeMap<String, PathBuf>) -> Option<Reading> {
-    let id = dolphin_game_id(&game.saves)?;
+    dolphin_title(roots, &dolphin_game_id(&game.saves)?)
+}
+
+fn dolphin_title(roots: &BTreeMap<String, PathBuf>, id: &str) -> Option<Reading> {
     let dir = crate::emugames::dolphin_config_dir(roots.get("emu")?)?;
     let ini = std::fs::read_to_string(dir.join("TimePlayed.ini")).ok()?;
-    let (title, secs) = dolphin_play_time(&ini, &id)?;
+    let (title, secs) = dolphin_play_time(&ini, id)?;
     Some(Reading { source: "dolphin".into(), account: String::new(), title, secs, last_played: None, only: None })
 }
 
@@ -398,6 +742,10 @@ fn cemu(game: &GameEntry, roots: &BTreeMap<String, PathBuf>) -> Option<Reading> 
         let file = game.args.split('"').nth(1)?.trim().to_lowercase().replace('/', "\\");
         cache.iter().find(|e| e.path.to_lowercase().replace('/', "\\") == file).map(|e| e.title)
     })?;
+    cemu_title(roots, &cache, title)
+}
+
+fn cemu_title(roots: &BTreeMap<String, PathBuf>, cache: &[CemuEntry], title: u64) -> Option<Reading> {
     let legacy = cache.iter().find(|e| e.title == title);
     let stats =
         roots.get("mlc").and_then(|m| std::fs::read(m.join("usr/save/system/pdm/80000001/PlayStats.dat")).ok()).and_then(|b| cemu_play_stats(&b, title));

@@ -305,6 +305,38 @@ export const collections = {
   removed: (name: string) => `已删除收藏夹「${name}」`,
 };
 
+/** 游戏页的「游戏时间」面板：时间从哪里来，算错、漏算时怎么改（PlaytimePanel.tsx）。 */
+export const playtimePanel = {
+  title: "游戏时间",
+  hint: "Steam、Epic、Xbox 记的时间是账号的，几台设备只算一次；模拟器记的是每台设备自己的。同一段时间几个地方都记了只算一次。",
+  sources: "来源",
+  nothing: "还没有记到游戏时间。",
+  forAccount: "账号",
+  onDevice: (device: string) => `在 ${device}`,
+  titleId: (source: string, id: string) => (source === "steam" ? `应用 ${id}` : id),
+  linkedTag: "手动算上",
+  leftOutTag: "不算",
+  leaveOut: "不算",
+  leaveOutTitle: "这不是这个游戏的时间：不算在总时间里（其他设备也不算）",
+  countAgain: "算上",
+  unlink: "不再算",
+  leftOut: "这一项不算了",
+  countedAgain: "这一项又算上了",
+  unlinked: "不再算这一项",
+  tracked: "自己记的游戏时段",
+  trackedHint: "没有平台或模拟器记时间时，Ludonimbus 自己记下从启动到退出的时间。",
+  devices: "设备",
+  devicesHint: "每台设备上玩的：Ludonimbus 记的时段和那台设备上模拟器记的时间。账号记的时间不属于哪台设备。",
+  thisDevice: "本机",
+  missing: "漏算了？",
+  missingHint: "选平台，再从它记了时间的游戏里挑出这个游戏：比如 Steam 里的另一个应用编号、模拟器里存档对不上的那个游戏编号。挑出来的会算进总时间，其他设备也一样。",
+  noSources: "这台设备上没有能挑的平台。",
+  search: "搜索名字或编号",
+  noTitles: "没有别的记了时间的游戏。",
+  add: "算上",
+  linked: (title: string) => `已把「${title}」算上`,
+};
+
 /** 云端有存档、这台电脑上也装了的游戏：游戏库里提示一次的那一行、勾选导入的列表、灰卡上的「导入」（CloudFound.tsx）。 */
 export const cloudFound = {
   line: (n: number) => `这台电脑上装了 ${n} 个云端已有存档的游戏`,
@@ -1594,6 +1626,8 @@ export const game = {
   syncNow: "同步",
   openSaves: "打开存档文件夹",
   playtimeTitle: "所有平台和设备的游戏时间",
+  playtimeOpen: "看游戏时间从哪里来；算错了、漏算了可以改",
+  playtimeNone: "游戏时间",
   playtimeSource: (name: string, time: string) => `${name}：${time}`,
   playtimeTracked: "Ludonimbus 记录",
   playtimeDevices: "按设备（Ludonimbus 记录的和模拟器的）",

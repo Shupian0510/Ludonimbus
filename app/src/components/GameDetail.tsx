@@ -12,6 +12,7 @@ import { GameBackupPanel } from "./GameBackup";
 import { PlatformFolders } from "./PlatformFolders";
 import { statusOf } from "./Library";
 import { DeviceChip, Pill, Stat, When } from "./kit";
+import { PlaytimePanel } from "./PlaytimePanel";
 import { SaveCandidates } from "./SaveFinder";
 import { Alert, Badge, Button, Drawer, focusAnchor, Hint, Icon, Menu, type MenuItem, Modal, PathField, samePath, Skeleton, Spinner, Toggle, useUi } from "./ui";
 import { ReportDialog } from "./ReportDialog";
@@ -113,7 +114,7 @@ export function GameDetail({
   }, [game.key, game.steam?.appid, game.running, versionsKey, gapTick]);
   const [heroFailed, setHeroFailed] = useState(false);
   const [logoFailed, setLogoFailed] = useState(false);
-  const [dialog, setDialog] = useState<"art" | "steam" | "takeover" | null>(sceneIs("art-picker") ? "art" : null);
+  const [dialog, setDialog] = useState<"art" | "steam" | "takeover" | "playtime" | null>(sceneIs("art-picker") ? "art" : sceneIs("playtime-panel") ? "playtime" : null);
   useEffect(() => setHeroFailed(false), [game.art.hero]);
   useEffect(() => setLogoFailed(false), [game.art.logo]);
 
@@ -430,11 +431,11 @@ export function GameDetail({
               {bytes(check.localSize)}
             </Stat>
           )}
-          {game.playtime.totalSecs > 0 && (
-            <Stat icon="clock" title={playtimeTip(game.playtime)}>
-              {duration(game.playtime.totalSecs)}
-            </Stat>
-          )}
+          {/* Where the time comes from, and the fixes when it's counted wrongly or missed: the playtime panel. */}
+          <button type="button" className="stat stat-btn" title={game.playtime.totalSecs > 0 ? playtimeTip(game.playtime) : g.playtimeOpen} onClick={() => setDialog("playtime")}>
+            <Icon name="clock" size={14} />
+            {game.playtime.totalSecs > 0 ? duration(game.playtime.totalSecs) : g.playtimeNone}
+          </button>
         </div>
       </div>
 
@@ -687,6 +688,7 @@ export function GameDetail({
         {tab === "achievements" && <GameAchievements gameKey={game.key} />}
       </div>
 
+      {dialog === "playtime" && <PlaytimePanel gameKey={game.key} onClose={() => setDialog(null)} onChanged={() => void onChanged()} />}
       {dialog === "art" && (
         // A Drawer: each pick applies at once, and the page beside it shows the new artwork.
         <Drawer title={g.artTitle(game.name)} onClose={() => setDialog(null)} width={640}>

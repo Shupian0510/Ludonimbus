@@ -407,11 +407,23 @@ pub fn refresh(cfg: &AppConfig, cloud: &Cloud) -> Result<Cached> {
             cfg.game(&cg.key).filter(|g| g.game.is_none()).map(|_| (cg.key.clone(), link))
         })
         .collect();
-    if !adopt.is_empty() {
+    // Playtime corrections made on another device since this one's.
+    let fixes: Vec<(String, crate::config::PlaytimeFix)> = c
+        .games
+        .iter()
+        .filter(|cg| cg.playtime_fix.at.is_some())
+        .filter_map(|cg| cfg.game(&cg.key).filter(|g| g.playtime_fix.at < cg.playtime_fix.at).map(|_| (cg.key.clone(), cg.playtime_fix.clone())))
+        .collect();
+    if !adopt.is_empty() || !fixes.is_empty() {
         config::update(|cfg| {
             for (key, link) in &adopt {
                 if let Some(g) = cfg.game_mut(key) {
                     g.game = Some(link.clone());
+                }
+            }
+            for (key, fix) in &fixes {
+                if let Some(g) = cfg.game_mut(key) {
+                    g.playtime_fix = fix.clone();
                 }
             }
             Ok(())
@@ -434,6 +446,7 @@ pub fn entry_of(cg: &CloudGame) -> GameEntry {
         ludusavi_title: cg.ludusavi_title.clone(),
         source: cg.source.clone(),
         game: cg.game.clone(),
+        playtime_fix: cg.playtime_fix.clone(),
         auto_sync: true,
         ..Default::default()
     }

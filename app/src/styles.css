@@ -5979,3 +5979,100 @@ code.sample {
 .steam-card.on .panel-head > svg:first-child {
   color: var(--accent);
 }
+
+/* The game page's playtime: a button that opens its panel (PlaytimePanel.tsx). */
+.stat.stat-btn {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  border-radius: 999px;
+}
+@media (hover: hover) {
+  .stat.stat-btn:hover {
+    background: var(--surface-hover);
+    color: var(--text);
+  }
+}
+/* The playtime panel: where the time comes from (each clock, Ludonimbus's own sessions, the devices) and the fixes. */
+.pt {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+.pt section h4 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+.pt-total {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 26px;
+}
+.pt-total b {
+  font-variant-numeric: tabular-nums;
+}
+.pt-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  background: var(--panel-2);
+  margin-bottom: 6px;
+}
+.pt-row.off {
+  opacity: 0.55;
+}
+.pt-row.off .pt-time {
+  text-decoration: line-through;
+}
+.pt-what {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  min-width: 0;
+}
+.pt-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pt-time {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.pt-tag {
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  background: var(--accent-soft, rgba(56, 189, 248, 0.16));
+  color: var(--accent-text, var(--accent));
+}
+.pt-tag.off {
+  background: var(--panel);
+  color: var(--text-2);
+}
+.pt-sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.pt-browse {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.pt-browse .input {
+  margin-bottom: 4px;
+}

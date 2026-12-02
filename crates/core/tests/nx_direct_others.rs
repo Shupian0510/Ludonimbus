@@ -115,6 +115,7 @@ fn a_direct_switch_is_offered_the_games_other_versions() {
             source: None,
             ids: vec![],
             game: None,
+            playtime_fix: Default::default(),
         })
         .unwrap();
     let steam = sync::queue_files(

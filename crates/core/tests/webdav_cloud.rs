@@ -132,6 +132,7 @@ fn layout_and_migration(port: u16, tmp: &Path) {
             source: None,
             ids: vec![],
             game: None,
+            playtime_fix: Default::default(),
         })
         .unwrap();
     local
