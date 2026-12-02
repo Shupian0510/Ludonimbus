@@ -134,7 +134,6 @@ Linux 下载包只有一份构建定义（[`linux-package.yml`](../.github/workf
 - 必须通过 PR 修改；必须通过状态检查 `ok`；禁止强制推送；禁止删除分支。
 - 需要的审批数是 0。有第二个维护者后改成 1，并加上 `CODEOWNERS`。
 - 没有绕过名单，仓库所有者也要走 PR。真有紧急情况，管理员可以在设置里临时停用规则，用完再打开。
-- `main` 的规则在 1.0 合并进去之前不要求 `ok`：`main` 上现在还是 0.6 的工作流，没有这个检查。1.0 发布后给它加上。
 
 **谁能做什么**：
 
@@ -174,4 +173,4 @@ Linux 下载包只有一份构建定义（[`linux-package.yml`](../.github/workf
 - **Documentation site.** Deployed from `main`. Documentation of new features goes into `dev` with the feature and goes live with the release; corrections for the released version go through `docs/*` into `main`.
 - **Release contents.** Windows installer, its updater signature and `latest.json`; `Ludonimbus-linux-x86_64.tar.gz`; `Ludonimbus-decky.zip`. Code signing through SignPath pauses the release twice for approval (see [code-signing.md](code-signing.md)).
 - **winget.** The package is `Shupian0510.Ludonimbus`. After each release, the `winget` job runs Komac (pinned version and SHA-256) to open an update pull request on microsoft/winget-pkgs. It needs the `WINGET_TOKEN` secret and is skipped without it.
-- **Repository settings.** A ruleset on each of `main` and `dev` (pull request, `ok` check, no force push, no deletion, no bypass list; 0 approvals until there is a second maintainer). Until 1.0 is merged, `main` still has the 0.6 workflow and its ruleset doesn't require `ok`. Secrets are not available to pull requests from forks; tests don't need them.
+- **Repository settings.** A ruleset on each of `main` and `dev` (pull request, `ok` check, no force push, no deletion, no bypass list; 0 approvals until there is a second maintainer). Secrets are not available to pull requests from forks; tests don't need them.
