@@ -187,14 +187,17 @@ pub async fn set_game_exe(key: String, path: String) -> CmdResult<()> {
     blocking(move || games::set_exe(&key, Path::new(&path)).map(|_| ())).await
 }
 
+/// What starts a game, by extension. On Linux also the Windows programs
+/// Proton runs (its file dialogs tell upper and lower case apart); one
+/// without an extension is under "All files".
+const PROGRAMS: &[&str] = if cfg!(windows) { &["exe", "bat", "cmd", "lnk"] } else { &["exe", "EXE", "Exe", "AppImage", "appimage", "sh", "x86_64", "x86"] };
+
 #[tauri::command]
 pub async fn pick_exe(start: Option<String>) -> CmdResult<Option<String>> {
     blocking(move || {
-        // Linux programs are AppImages, scripts or files without an extension.
-        let programs: &[&str] = if cfg!(windows) { &["exe", "bat", "cmd", "lnk"] } else { &["AppImage", "appimage", "sh"] };
         let mut d = rfd::FileDialog::new()
             .set_title(ludonimbus_core::tr!("选择游戏程序", "Choose the game's program"))
-            .add_filter(ludonimbus_core::tr!("程序", "Programs"), programs)
+            .add_filter(ludonimbus_core::tr!("程序", "Programs"), PROGRAMS)
             .add_filter(ludonimbus_core::tr!("所有文件", "All files"), &["*"]);
         if let Some(s) = start.map(PathBuf::from).and_then(|p| p.ancestors().find(|a| a.is_dir()).map(Path::to_path_buf)) {
             d = d.set_directory(s);
@@ -218,7 +221,7 @@ pub async fn pick_game_file(start: Option<String>, programs: bool) -> CmdResult<
     blocking(move || {
         let mut d = rfd::FileDialog::new();
         d = if programs {
-            let mut both: Vec<&str> = vec!["exe", "bat", "cmd", "lnk"];
+            let mut both: Vec<&str> = PROGRAMS.to_vec();
             both.extend_from_slice(GAME_FILES);
             d.set_title(ludonimbus_core::tr!("选择游戏程序或游戏文件", "Choose the game's program or game file"))
                 .add_filter(ludonimbus_core::tr!("程序和游戏文件", "Programs and game files"), &both)

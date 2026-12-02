@@ -279,8 +279,9 @@ pub fn runner_exe() -> PathBuf {
 
 /// Linux / macOS: keep the wrapper (and a note where the app is) in
 /// `<data>/bin`, outside the AppImage, which is only mounted while it runs
-/// and may be moved: Steam's launch options must keep pointing at it.
-/// Called by the app when it starts.
+/// and may be moved: Steam's launch options must keep pointing at it. And
+/// Ludusavi beside it: the wrapper syncs the games whose saves Ludusavi
+/// finds. Called by the app and the background service when they start.
 #[cfg(unix)]
 pub fn install_runner() -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
@@ -290,19 +291,23 @@ pub fn install_runner() -> std::io::Result<()> {
     if let Some(app) = app {
         std::fs::write(bin.join("app-path"), app.to_string_lossy().as_bytes())?;
     }
-    let src = exe_dir().join(RUNNER_NAME);
-    let dest = bin.join(RUNNER_NAME);
     let same = |a: &std::path::Path, b: &std::path::Path| match (std::fs::metadata(a), std::fs::metadata(b)) {
         (Ok(x), Ok(y)) => x.len() == y.len() && x.modified().ok() <= y.modified().ok(),
         _ => false,
     };
-    if src.is_file() && !same(&src, &dest) {
-        let tmp = bin.join(format!("{RUNNER_NAME}.new"));
-        std::fs::copy(&src, &tmp)?;
-        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
-        std::fs::rename(&tmp, &dest)?;
-    }
-    Ok(())
+    let keep = |name: &str| -> std::io::Result<()> {
+        let (src, dest) = (exe_dir().join(name), bin.join(name));
+        // An empty file is a development build's stand-in.
+        if std::fs::metadata(&src).is_ok_and(|m| m.is_file() && m.len() > 0) && !same(&src, &dest) {
+            let tmp = bin.join(format!("{name}.new"));
+            std::fs::copy(&src, &tmp)?;
+            std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
+            std::fs::rename(&tmp, &dest)?;
+        }
+        Ok(())
+    };
+    keep(RUNNER_NAME)?;
+    keep(crate::ludusavi::PROGRAM)
 }
 
 /// For tests of this crate that set environment variables (`LUDONIMBUS_HOME`

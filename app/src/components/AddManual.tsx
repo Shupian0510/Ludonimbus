@@ -29,7 +29,8 @@ function nameFromExe(exe: string): string {
   return exe.split(/[\\/]/).pop()!.replace(/\.exe$/i, "");
 }
 
-const isProgram = (p: string) => /\.(exe|bat|cmd|lnk)$/i.test(p);
+/** A program, on Linux too: an AppImage, a script, a file without an extension. */
+const isProgram = (p: string) => /\.(exe|bat|cmd|lnk|appimage|sh|x86_64|x86)$/i.test(p) || (p.startsWith("/") && !/\.[^/]+$/.test(p));
 /** The file a game's launch options start (`"D:\…\Game.nsp"`, `-b -e "…"`), by its name. */
 const fileOf = (args: string) => args.match(/"([^"]+)"/)?.[1]?.split(/[\\/]/).pop() ?? null;
 /** The game id at the end of an emulator game's scan id. */

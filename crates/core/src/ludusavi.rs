@@ -1,6 +1,6 @@
 //! Ludusavi as a save-location database.
 //!
-//! The bundled `ludusavi.exe` runs headless with its own configuration folder
+//! The bundled Ludusavi (`ludusavi.exe`, `ludusavi` on Linux and macOS) runs headless with its own configuration folder
 //! (`%APPDATA%\Ludonimbus\ludusavi`), so it never touches the user's own
 //! Ludusavi setup. We use it to search its manifest and to resolve the save
 //! files of PC games; packing and syncing is done by Ludonimbus.
@@ -12,6 +12,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// File name of the bundled Ludusavi on this system.
+pub const PROGRAM: &str = if cfg!(windows) { "ludusavi.exe" } else { "ludusavi" };
+
 pub fn exe_path() -> Option<PathBuf> {
     if let Ok(p) = std::env::var("LUDONIMBUS_LUDUSAVI") {
         let p = PathBuf::from(p);
@@ -19,15 +22,29 @@ pub fn exe_path() -> Option<PathBuf> {
             return Some(p);
         }
     }
-    let sidecar = paths::exe_dir().join("ludusavi.exe");
-    if sidecar.is_file() {
-        return Some(sidecar);
+    let mut dirs = vec![paths::exe_dir()];
+    // The launch wrapper Steam starts is outside the AppImage: Ludusavi's
+    // copy beside it ([`paths::install_runner`]).
+    if cfg!(unix) {
+        dirs.push(paths::data_dir().join("bin"));
     }
-    std::env::var_os("PATH").and_then(|path| std::env::split_paths(&path).map(|d| d.join("ludusavi.exe")).find(|p| p.is_file()))
+    if let Some(path) = std::env::var_os("PATH") {
+        dirs.extend(std::env::split_paths(&path));
+    }
+    exe_in(&dirs)
+}
+
+/// The first Ludusavi in `dirs` (an empty file is a build's stand-in, not a program).
+fn exe_in(dirs: &[PathBuf]) -> Option<PathBuf> {
+    dirs.iter().map(|d| d.join(PROGRAM)).find(|p| std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() > 0))
+}
+
+fn not_found() -> anyhow::Error {
+    anyhow!(crate::tr!("没有找到 Ludusavi", "Ludusavi not found"))
 }
 
 fn command(exe: &Path) -> Command {
-    let mut cmd = Command::new(exe);
+    let mut cmd = paths::host_command(exe);
     cmd.arg("--config").arg(paths::ludusavi_config_dir()).arg("--try-manifest-update");
     #[cfg(windows)]
     {
@@ -50,7 +67,7 @@ fn run_json(mut cmd: Command) -> Result<Value> {
 
 pub fn version() -> Option<String> {
     let exe = exe_path()?;
-    let mut cmd = Command::new(exe);
+    let mut cmd = paths::host_command(exe);
     cmd.arg("--version");
     #[cfg(windows)]
     {
@@ -63,7 +80,7 @@ pub fn version() -> Option<String> {
 
 /// Search game titles in Ludusavi's manifest.
 pub fn search(query: &str) -> Result<Vec<String>> {
-    let exe = exe_path().ok_or_else(|| anyhow!(crate::tr!("没有找到 ludusavi.exe", "ludusavi.exe not found")))?;
+    let exe = exe_path().ok_or_else(not_found)?;
     let input = json!({
         "requests": [ { "findTitle": { "names": [query], "fuzzy": true, "multiple": true } } ]
     });
@@ -85,7 +102,7 @@ pub fn find_titles(names: &[String]) -> Result<Vec<Option<String>>> {
         return Ok(Vec::new());
     }
     let exact = (|| -> Result<Vec<Option<String>>> {
-        let exe = exe_path().ok_or_else(|| anyhow!(crate::tr!("没有找到 ludusavi.exe", "ludusavi.exe not found")))?;
+        let exe = exe_path().ok_or_else(not_found)?;
         let requests: Vec<Value> = names.iter().map(|n| json!({ "findTitle": { "names": [n], "normalized": true } })).collect();
         let mut cmd = command(&exe);
         cmd.arg("api").arg(json!({ "requests": requests }).to_string());
@@ -197,7 +214,7 @@ pub struct ScanGame {
 /// Every game in Ludusavi's database that has saves on this PC. Takes about a
 /// minute (it checks tens of thousands of games).
 pub fn scan_all() -> Result<Vec<ScanGame>> {
-    let exe = exe_path().ok_or_else(|| anyhow!(crate::tr!("没有找到 ludusavi.exe", "ludusavi.exe not found")))?;
+    let exe = exe_path().ok_or_else(not_found)?;
     let mut cmd = command(&exe);
     cmd.args(["backup", "--preview", "--api"]);
     parse_scan(&run_json(cmd)?)
@@ -360,7 +377,8 @@ pub fn resolve_files(title: &str) -> Result<Vec<PathBuf>> {
 /// Like [`resolve_files`], looking inside a Proton / Wine prefix too (a
 /// Windows game on Linux).
 pub fn resolve_files_in(title: &str, wine_prefix: Option<&std::path::Path>) -> Result<Vec<PathBuf>> {
-    let exe = exe_path().ok_or_else(|| anyhow!("没有找到 ludusavi.exe，无法查找「{title}」的存档"))?;
+    let exe = exe_path()
+        .ok_or_else(|| anyhow!(crate::tr!("没有找到 Ludusavi，无法查找「{title}」的存档", "Ludusavi not found: can't look for the saves of \"{title}\"")))?;
     let mut cmd = command(&exe);
     cmd.args(["backup", "--preview", "--api"]);
     if let Some(p) = wine_prefix.filter(|p| p.is_dir()) {
@@ -397,7 +415,7 @@ pub fn file_counts(titles: &[String]) -> Result<HashMap<String, usize>> {
     if titles.is_empty() {
         return Ok(HashMap::new());
     }
-    let exe = exe_path().ok_or_else(|| anyhow!(crate::tr!("没有找到 ludusavi.exe", "ludusavi.exe not found")))?;
+    let exe = exe_path().ok_or_else(not_found)?;
     let mut cmd = command(&exe);
     cmd.args(["backup", "--preview", "--api"]).args(titles);
     Ok(parse_scan(&run_json(cmd)?)?.into_iter().map(|g| (g.title, g.files.len())).collect())
@@ -1288,6 +1306,25 @@ Unrelated:
         let klaus = &m["-KLAUS-"];
         assert_eq!(klaus.install_dirs, ["1979"]);
         assert_eq!(klaus.files, vec![FileRule { path: "<base>/save".into(), when: vec![When { os: Some("windows".into()), store: Some("steam".into()) }] }]);
+    }
+
+    /// On Linux the program has no `.exe`: it was looked for as one, so no
+    /// game's saves were ever found there.
+    #[test]
+    fn finds_the_bundled_program() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, b) = (tmp.path().join("a"), tmp.path().join("b"));
+        for d in [&a, &b] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let dirs = [a.clone(), b.clone()];
+        assert_eq!(exe_in(&dirs), None);
+        // A build's empty stand-in isn't it.
+        std::fs::write(a.join(PROGRAM), b"").unwrap();
+        std::fs::write(b.join(PROGRAM), b"x").unwrap();
+        assert_eq!(exe_in(&dirs), Some(b.join(PROGRAM)));
+        // The name the packages give it.
+        assert_eq!(PROGRAM, if cfg!(windows) { "ludusavi.exe" } else { "ludusavi" });
     }
 
     #[test]

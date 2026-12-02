@@ -1259,6 +1259,13 @@ fn write_files(
     // Resolve every destination first so nothing is written if a root is missing.
     let mut plan = Vec::with_capacity(kept.len());
     for (fe, path, below) in kept {
+        if spec::unplaced(game, path) {
+            bail!(crate::tr!(
+                "「{}」还没有加入 Steam：它的存档在 Steam 给它建的 Proton 文件夹里，加入 Steam 以后才知道写到哪里。什么也没有写入",
+                "\"{}\" isn't in Steam yet: its saves go into the Proton folder Steam makes for it, so add it to Steam first. Nothing was written",
+                game.name
+            ));
+        }
         let dest = resolve_logical(&roots, path)?;
         if through_link(&dest, below) {
             skipped.push(&fe.path);

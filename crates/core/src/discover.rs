@@ -7,7 +7,7 @@
 
 use crate::adapters::Adapter;
 use crate::config::{AppConfig, GameEntry};
-use crate::{adapters, emugames, emulators, games, ludusavi, paths, recomplauncher, snapshot, steam, stores, util, xbox};
+use crate::{adapters, emugames, emulators, gamefolder, games, ludusavi, paths, recomplauncher, savefind, snapshot, steam, stores, util, xbox};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -176,6 +176,7 @@ pub fn quick(cfg: &AppConfig) -> Vec<Found> {
         .collect();
     push_new_emulator_games(&mut out, emulator_games(&programs, true));
     attach_ludusavi_titles(&mut out);
+    shortcut_titles(&mut out);
     xbox_containers(&mut out);
     store_saves(&mut out);
     mark_added(cfg, &mut out);
@@ -930,15 +931,21 @@ pub(crate) fn is_junk_exe(path: &Path) -> bool {
     JUNK_EXE.iter().any(|j| stem.starts_with(j) || stem.ends_with(j))
 }
 
+/// A folder of redistributables, not of a game (`name` in lowercase).
+pub(crate) fn is_junk_dir(name: &str) -> bool {
+    JUNK_DIRS.contains(&name)
+}
+
 /// Pick the most likely game executable in a folder (up to 3 levels deep):
-/// prefer exes whose name matches the folder, then shallow ones, then big ones.
+/// prefer exes whose name matches the folder, then shallow ones, then big
+/// ones. On Linux a game's own Linux program counts when there is no Windows one.
 pub fn pick_exe(dir: &Path) -> Option<PathBuf> {
     // Xbox app games: their own programs are protected.
     if let Some(helper) = xbox::launch_helper(dir) {
         return Some(helper);
     }
     let folder = match_key(&dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
-    let mut best: Option<(i64, PathBuf)> = None;
+    let mut best: Option<(bool, i64, PathBuf)> = None;
     for entry in walkdir::WalkDir::new(dir)
         .max_depth(4)
         .into_iter()
@@ -946,9 +953,10 @@ pub fn pick_exe(dir: &Path) -> Option<PathBuf> {
         .flatten()
     {
         let p = entry.path();
-        if !entry.file_type().is_file() || p.extension().is_none_or(|x| !x.eq_ignore_ascii_case("exe")) || is_junk_exe(p) || is_own_program(p) {
+        if !entry.file_type().is_file() || !gamefolder::is_program(p) {
             continue;
         }
+        let windows = gamefolder::is_exe(p);
         let stem = match_key(&p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default());
         let size = entry.metadata().map(|m| m.len()).unwrap_or(0) as i64;
         let mut score = (size / (1024 * 1024)).min(200);
@@ -961,11 +969,11 @@ pub fn pick_exe(dir: &Path) -> Option<PathBuf> {
             score += 200;
         }
         score -= entry.depth() as i64 * 100;
-        if best.as_ref().is_none_or(|(s, _)| score > *s) {
-            best = Some((score, p.to_path_buf()));
+        if best.as_ref().is_none_or(|(w, s, _)| (windows, score) > (*w, *s)) {
+            best = Some((windows, score, p.to_path_buf()));
         }
     }
-    best.map(|(_, p)| p)
+    best.map(|(_, _, p)| p)
 }
 
 /// A folder name that says nothing about the game: a build output folder, or
@@ -991,27 +999,12 @@ fn rule_exe(dir: &Path) -> Option<PathBuf> {
         .map(|e| e.path().to_path_buf())
 }
 
-/// Games in a folder: each sub-folder (or the folder itself when it holds
-/// executables directly) becomes one candidate.
+/// Games in a folder the user picked: the folder itself when it is a
+/// game's, else the games in the folders below it
+/// ([`gamefolder::game_dirs`]).
 pub fn folder_scan(cfg: &AppConfig, dir: &Path) -> Vec<Found> {
-    let mut dirs = Vec::new();
-    let has_exe_here = std::fs::read_dir(dir)
-        .map(|rd| {
-            rd.flatten().any(|e| {
-                let p = e.path();
-                p.is_file() && p.extension().is_some_and(|x| x.eq_ignore_ascii_case("exe")) && !is_junk_exe(&p) && !is_own_program(&p)
-            })
-        })
-        .unwrap_or(false);
-    if has_exe_here {
-        dirs.push(dir.to_path_buf());
-    } else if let Ok(rd) = std::fs::read_dir(dir) {
-        let mut subs: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
-        subs.sort();
-        dirs.extend(subs);
-    }
     let mut out = Vec::new();
-    for d in dirs {
+    for d in gamefolder::game_dirs(dir) {
         let Some(mut exe) = pick_exe(&d) else { continue };
         // A bundle (e.g. a launcher next to an emulator): the program a
         // built-in rule knows tells where the saves are.
@@ -1020,32 +1013,119 @@ pub fn folder_scan(cfg: &AppConfig, dir: &Path) -> Vec<Found> {
                 exe = e;
             }
         }
-        let detected = adapters::detect_with(&exe, "");
-        let folder = d.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let name = match &detected {
-            Some(x) if !x.adapter.is_emulator() => x.adapter.name.clone(),
-            // An emulator in a folder named after a game ("ZeldaBW") keeps that
-            // name; build folders ("publish", "Dolphin-x64") get the emulator's.
-            Some(x) if generic_folder(&folder, &x.adapter.name) => x.adapter.name.clone(),
-            _ => folder,
-        };
-        let mut f = found("folder", format!("folder:{}", exe.display()), name);
-        f.adapter = detected.as_ref().map(|x| x.adapter.key.clone());
-        // `{install}` of a rule is the exe's folder unless the rule says otherwise.
-        let install = match &detected {
-            Some(x) => x.install.clone().or_else(|| exe.parent().map(Path::to_path_buf)),
-            None => Some(d.clone()),
-        };
-        f.install = install.map(|p| p.to_string_lossy().into_owned());
-        f.exe = Some(exe.to_string_lossy().into_owned());
-        out.push(f);
+        out.push(folder_found(&d, &exe));
     }
+    finish_folder_scan(cfg, out)
+}
+
+/// The game started by the program `exe` the user picked, as a result to
+/// add like a scanned one.
+pub fn program_found(cfg: &AppConfig, exe: &Path) -> Option<Found> {
+    if is_own_program(exe) || !exe.is_file() {
+        return None;
+    }
+    let f = folder_found(&gamefolder::game_dir_of(exe), exe);
+    let id = f.id.clone();
+    finish_folder_scan(cfg, vec![f]).into_iter().find(|x| x.id == id)
+}
+
+/// The game in the folder `d`, started by `exe`.
+fn folder_found(d: &Path, exe: &Path) -> Found {
+    let detected = adapters::detect_with(exe, "");
+    let folder = gamefolder::folder_name(d);
+    let name = match &detected {
+        Some(x) if !x.adapter.is_emulator() => x.adapter.name.clone(),
+        // An emulator in a folder named after a game ("ZeldaBW") keeps that
+        // name; build folders ("publish", "Dolphin-x64") get the emulator's.
+        Some(x) if generic_folder(&folder, &x.adapter.name) => x.adapter.name.clone(),
+        _ => folder,
+    };
+    let mut f = found("folder", format!("folder:{}", exe.display()), name);
+    f.adapter = detected.as_ref().map(|x| x.adapter.key.clone());
+    // `{install}` of a rule is the exe's folder unless the rule says otherwise.
+    let install = match &detected {
+        Some(x) => x.install.clone().or_else(|| exe.parent().map(Path::to_path_buf)),
+        None => Some(d.to_path_buf()),
+    };
+    f.install = install.map(|p| p.to_string_lossy().into_owned());
+    f.exe = Some(exe.to_string_lossy().into_owned());
+    f
+}
+
+/// Their titles in Ludusavi's database, the emulators' games, and which of
+/// them the library has.
+fn finish_folder_scan(cfg: &AppConfig, mut out: Vec<Found>) -> Vec<Found> {
+    folder_titles(&mut out);
     // The games of emulators found here that have saves in their data folders.
     let programs: Vec<PathBuf> = out.iter().filter_map(|f| f.exe.as_deref().map(PathBuf::from)).collect();
     push_new_emulator_games(&mut out, emulator_games(&programs, false));
     attach_ludusavi_titles(&mut out);
     mark_added(cfg, &mut out);
     out
+}
+
+/// Games in Steam under a name Ludusavi's database doesn't know (one the
+/// user gave them): by what else names the game of the Windows program they start.
+fn shortcut_titles(list: &mut [Found]) {
+    let unknown = |f: &Found| f.source == "steam" && f.adapter.is_none() && f.saves.is_empty() && f.ludusavi_title.is_none() && f.added_key.is_none();
+    let mut probes: Vec<(usize, Found)> = Vec::new();
+    for (i, f) in list.iter().enumerate().filter(|(_, f)| unknown(f)) {
+        if let Some(exe) = f.exe.as_deref().map(Path::new).filter(|e| gamefolder::is_exe(e) && e.is_file()) {
+            let dir = gamefolder::game_dir_of(exe);
+            probes.push((i, Found { exe: f.exe.clone(), install: Some(dir.to_string_lossy().into_owned()), ..Default::default() }));
+        }
+    }
+    if probes.is_empty() {
+        return;
+    }
+    let (at, mut probes): (Vec<usize>, Vec<Found>) = probes.into_iter().unzip();
+    folder_titles(&mut probes);
+    for (i, p) in at.into_iter().zip(probes) {
+        list[i].ludusavi_title = p.ludusavi_title;
+    }
+}
+
+/// Look up games found in folders in Ludusavi's database by everything that
+/// names them: the Steam app id in their files, then each name
+/// ([`gamefolder::names`]) until one is known. A folder whose name says more
+/// than the game's ("Hades v1.0") gives the game the name that was known.
+fn folder_titles(list: &mut [Found]) {
+    let mut asked: Vec<(usize, String)> = Vec::new();
+    let mut ids: HashMap<usize, u32> = HashMap::new();
+    for (i, f) in list.iter().enumerate() {
+        let (Some(exe), Some(install)) = (f.exe.as_deref().map(Path::new), f.install.as_deref().map(Path::new)) else { continue };
+        if f.adapter.is_some() {
+            continue;
+        }
+        if let Some(id) = savefind::hints::steam_appid(Some(exe), Some(install)) {
+            ids.insert(i, id);
+        }
+        asked.extend(gamefolder::names(install, exe).into_iter().map(|n| (i, n)));
+    }
+    let names: Vec<String> = asked.iter().map(|(_, n)| n.clone()).collect();
+    let found = ludusavi::find_titles(&names).unwrap_or_default();
+    // After the names: looking them up is what downloads the database.
+    let by_id = match ids.is_empty() {
+        true => HashMap::new(),
+        false => ludusavi::titles_by_steam_id(&ids.values().copied().collect()),
+    };
+    for ((i, name), title) in asked.into_iter().zip(found) {
+        let Some(title) = title else { continue };
+        let f = &mut list[i];
+        if f.ludusavi_title.is_some() {
+            continue;
+        }
+        if name != f.name && gamefolder::clean_name(&f.name) == name {
+            f.match_key = match_key(&name);
+            f.name = name;
+        }
+        f.ludusavi_title = Some(title);
+    }
+    for (i, id) in ids {
+        if let Some(t) = by_id.get(&id) {
+            list[i].ludusavi_title = Some(t.clone());
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------

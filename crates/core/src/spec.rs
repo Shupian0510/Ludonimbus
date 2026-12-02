@@ -124,6 +124,26 @@ pub fn proton_prefix(game: &GameEntry) -> Option<PathBuf> {
     Some(root.join("steamapps").join("compatdata").join(link.appid.to_string()).join("pfx"))
 }
 
+/// Where the file `logical` of a Windows game goes on this device isn't
+/// known yet (Linux): it is in one of Windows' own folders, which for this
+/// game are in the Proton prefix Steam makes, and the game isn't in Steam
+/// (nor inside another launcher's prefix). Linux's folders of those names
+/// aren't where the game looks.
+pub fn unplaced(game: &GameEntry, logical: &str) -> bool {
+    let Some(exe) = game.exe.as_deref().filter(|e| cfg!(unix) && crate::gamefolder::is_exe(e)) else { return false };
+    let Some((root, rest)) = logical.split_once('/') else { return false };
+    let windows = match root {
+        "appdata" | "localappdata" | "documents" => true,
+        "home" => ["AppData/", "Documents/", "My Documents/", "Saved Games/"].iter().any(|d| rest.starts_with(d)),
+        _ => false,
+    };
+    windows
+        && !game.roots.contains_key(root)
+        && !rest.contains("/drive_c/")
+        && proton_prefix(game).is_none()
+        && crate::savefind::hints::wine_prefix_of(exe).is_none()
+}
+
 /// `{steamuser}` for a game installed through Steam: the Steam account's
 /// folder on this device, `<Steam>/userdata/<account>`. Steam Cloud saves
 /// are below it (`{steamuser}/<appid>/remote/…`), and resolve on each device
@@ -398,6 +418,23 @@ mod tests {
         assert_eq!(expand_root("{nope}/x|{appdata}/y", &known).unwrap(), tmp.path().join("Roaming").join("y"));
         assert!(expand_root("{nope}/x", &known).is_err());
         assert_eq!(expand("{install}/../Saves", &known).unwrap(), tmp.path().join("Saves"));
+    }
+
+    #[test]
+    fn windows_folders_of_a_game_not_in_steam_yet() {
+        let windows = GameEntry { key: "x".into(), exe: Some(PathBuf::from("/home/deck/Games/X/X.exe")), ..Default::default() };
+        for p in ["localappdata/X/a.sav", "home/AppData/LocalLow/Co/X/a.dat", "home/Saved Games/X/a.sav", "documents/My Games/X/a.sav"] {
+            assert_eq!(unplaced(&windows, p), cfg!(unix), "{p}");
+        }
+        // Its own folder, another launcher's prefix, Linux's own places.
+        for p in ["install/save/a.sav", "home/Games/Heroic/Prefixes/X/drive_c/users/deck/AppData/Local/X/a.sav", "xdgdata/X/a.sav", "home/.x/a.sav"] {
+            assert!(!unplaced(&windows, p), "{p}");
+        }
+        // A Linux game; one in Steam; a root the user set.
+        let native = GameEntry { exe: Some(PathBuf::from("/home/deck/Games/X/x.x86_64")), ..windows.clone() };
+        assert!(!unplaced(&native, "localappdata/X/a.sav"));
+        let own = GameEntry { roots: BTreeMap::from([("localappdata".to_string(), "/games/x".to_string())]), ..windows };
+        assert!(!unplaced(&own, "localappdata/X/a.sav"));
     }
 
     #[test]

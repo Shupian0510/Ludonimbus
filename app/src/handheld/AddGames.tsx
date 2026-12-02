@@ -1,27 +1,61 @@
 // Big screen: adding games with a controller (the desktop's 「添加游戏」):
-// the quick scan's games that aren't in the library, ticked with A and added
-// together with Y; a folder to scan (an SD card, a games folder) and an
+// the games found on this device that aren't in the library (the quick scan,
+// then Ludusavi's), ticked with A and added together with Y; the ones whose
+// saves aren't known yet, which A finds (FindSaves.tsx). A folder to scan
+// (an SD card, a games folder, one game's) or a game's program, and an
 // emulator by its folder (a portable one too: every game it knows, with or
-// without saves yet), both picked with the big screen's own file browser.
-// Finding a game's saves by hand stays in the desktop view.
-import { useEffect, useState } from "react";
+// without saves yet), all picked with the big screen's own file browser.
+// Games just added go into Steam next, when the user wants: on Linux that is
+// where a Windows game runs and has its saves.
+import { useEffect, useMemo, useState } from "react";
 import { api, errorText, type Found } from "../api";
 import type { Probe } from "../bindings";
 import { forgetScan, quickScan } from "../cloudImport";
+import { groupOf, mergeFound, savesKnown, scanLudusaviOnce, steamable } from "../components/addScan";
 import { usePlatforms } from "../components/Platforms";
 import { Icon, Spinner, useUi } from "../components/ui";
 import { msg, useT } from "../i18n";
 import { Browse } from "./Browse";
+import { FindSaves } from "./FindSaves";
+import { addGamesToSteam } from "./gameActions";
 import { focusFirst, Hints, useButtons } from "./nav";
+import { useAsk } from "./Sheet";
 
-/** A game worth offering: not added, installed, its saves known or findable. */
-const offered = (f: Found) => !f.addedKey && !f.registryOnly && !f.notInstalled && (f.saves.length > 0 || !!f.ludusaviTitle || !!f.adapter);
+const NONE: Set<string> = new Set();
 
-export function AddGames({ onDone, onBack, onSection }: { onDone: () => Promise<void>; onBack: () => void; onSection: (d: number) => void }) {
+/** The programs the browser lists beside the folders (Windows games run with Proton). */
+const PROGRAMS = ["exe", "x86_64", "x86", "appimage"];
+
+/** A game worth offering: not added, installed, and not one Steam keeps itself. */
+const offered = (f: Found) => {
+  if (f.addedKey || f.notInstalled || f.storeGame || f.storeAppid != null) return false;
+  const group = groupOf(f, NONE);
+  return group === "ready" || group === "needs";
+};
+
+export function AddGames({
+  onChanged,
+  onDone,
+  onBack,
+  onSection,
+}: {
+  /** A game was added, more may follow. */
+  onChanged: () => Promise<void>;
+  onDone: () => Promise<void>;
+  onBack: () => void;
+  onSection: (d: number) => void;
+}) {
   const t = useT();
   const h = t.handheld;
   const ui = useUi();
-  const [found, setFound] = useState<Found[] | null>(null);
+  const { ask, dialog } = useAsk();
+  const [quick, setQuick] = useState<Found[] | null>(null);
+  const [ludusavi, setLudusavi] = useState<Found[] | null>(null);
+  /** Found in folders the user scanned, or programs they picked. */
+  const [folders, setFolders] = useState<Found[]>([]);
+  /** Added while this page is open. */
+  const [done, setDone] = useState<Set<string>>(new Set());
+  const [finding, setFinding] = useState<Found | null>(null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [adding, setAdding] = useState(false);
   const [browsing, setBrowsing] = useState<"scan" | "emulator" | null>(null);
@@ -29,20 +63,30 @@ export function AddGames({ onDone, onBack, onSection }: { onDone: () => Promise<
   /** An emulator picked by its folder: every game it knows. */
   const [probe, setProbe] = useState<Probe | null>(null);
   const platforms = usePlatforms();
-  const where = (f: Found) => f.emulator ?? f.adapterName ?? platforms?.find((x) => x.key === f.platform)?.name ?? f.platform ?? f.source;
+  const where = (f: Found) => f.emulator ?? f.adapterName ?? platforms?.find((x) => x.key === f.platform)?.name ?? f.platform ?? t.addGame.source[f.source];
   useEffect(() => {
-    quickScan().then(
-      (list) => setFound(list.filter(offered)),
-      (e) => {
-        ui.toast(errorText(e), "bad");
-        setFound([]);
-      },
-    );
+    quickScan().then(setQuick, (e) => {
+      ui.toast(errorText(e), "bad");
+      setQuick([]);
+    });
+    scanLudusaviOnce().then(setLudusavi, () => setLudusavi([]));
   }, []);
+  /** The user's own folders' games first; the same game found twice once (a Steam shortcut keeps its shortcut). */
+  const found = useMemo(() => {
+    if (!quick) return null;
+    const mine = new Set(folders.map((f) => f.exe));
+    return mergeFound([quick, folders], ludusavi ?? [])
+      .filter((f) => offered(f) && !done.has(f.id))
+      .sort((a, b) => Number(mine.has(b.exe)) - Number(mine.has(a.exe)));
+  }, [quick, folders, ludusavi, done]);
+  const ready = (found ?? []).filter(savesKnown);
+  const needs = (found ?? []).filter((f) => !savesKnown(f));
+  /** The first game the user pointed to: highlighted once it is found. */
+  const first = [...ready, ...needs].find((f) => folders.some((x) => x.exe === f.exe))?.id;
   useEffect(() => {
     const id = requestAnimationFrame(focusFirst);
     return () => cancelAnimationFrame(id);
-  }, [found, probe]);
+  }, [quick, folders, probe, finding]);
   const toggle = (id: string) =>
     setPicked((s) => {
       const n = new Set(s);
@@ -64,37 +108,78 @@ export function AddGames({ onDone, onBack, onSection }: { onDone: () => Promise<
         ui.toast(errorText(e), "bad");
       }
     } else {
-      for (const f of (found ?? []).filter((x) => picked.has(x.id))) {
+      const pairs: Array<{ key: string; f: Found }> = [];
+      for (const f of ready.filter((x) => picked.has(x.id))) {
         try {
-          await api.addFound(f);
+          pairs.push({ key: await api.addFound(f), f });
           added++;
         } catch (e) {
           ui.toast(`${f.name}: ${errorText(e)}`, "bad");
         }
       }
       forgetScan();
+      await offerSteam(pairs);
     }
     setAdding(false);
     if (added > 0) ui.toast(msg().handheld.added(added), "ok");
     await onDone();
   };
 
-  /** A folder's games join the list, ticked. */
+  /** Games just added that can go into Steam: asked once. */
+  const offerSteam = async (pairs: Array<{ key: string; f: Found }>) => {
+    const list = pairs.filter((p) => steamable(p.f));
+    if (list.length === 0) return;
+    try {
+      if (!(await api.steamAccounts()).selected) return;
+      const a = msg().addGame;
+      const title = list.length === 1 ? a.notInSteamOne(list[0].f.name) : a.notInSteamMany(list.length);
+      if (!(await ask({ title, text: a.notInSteamHint, confirm: msg().game.addSteam }))) return;
+      const results = await addGamesToSteam(list.map((p) => p.key), ask);
+      const bad = results?.find((r) => r.error);
+      if (bad?.error) ui.toast(bad.error, "bad");
+    } catch (e) {
+      ui.toast(errorText(e), "bad");
+    }
+  };
+
+  /** Games the user pointed to join the list: the ones that can be added ticked, one whose saves aren't known looked for at once. */
+  const join = (more: Found[]) => {
+    const known = [...(quick ?? []), ...folders];
+    // A Steam shortcut of the same program stands for it, with the title the folder gave.
+    const mine = more.map((f) => {
+      const k = known.find((x) => x.id === f.id || (!!x.exe && x.exe === f.exe));
+      return k ? { ...k, ludusaviTitle: k.ludusaviTitle ?? (savesKnown(k) ? null : f.ludusaviTitle) } : f;
+    });
+    const fresh = mine.filter(offered);
+    setFolders((list) => [...mine.filter((f) => !list.some((x) => x.id === f.id)), ...list]);
+    setPicked((s) => new Set([...s, ...fresh.filter(savesKnown).map((f) => f.id)]));
+    const m = msg().handheld;
+    if (fresh.length === 1 && !savesKnown(fresh[0])) return setFinding(fresh[0]);
+    const unknown = fresh.filter((f) => !savesKnown(f)).length;
+    if (fresh.length) ui.toast(m.scanned(fresh.length - unknown, unknown), "ok");
+    else ui.toast(more.length ? m.scanAdded : m.scanNone, "warn");
+  };
   const scanFolder = async (dir: string) => {
     setBrowsing(null);
     setScanningFolder(true);
     try {
-      const more = (await api.scanFolder(dir)).filter(offered);
-      setFound((list) => {
-        const known = new Set((list ?? []).map((f) => f.id));
-        return [...more.filter((f) => !known.has(f.id)), ...(list ?? [])];
-      });
-      setPicked((s) => new Set([...s, ...more.map((f) => f.id)]));
-      ui.toast(more.length ? msg().handheld.scanned(more.length) : msg().handheld.scanNone, more.length ? "ok" : "warn");
+      join(await api.scanFolder(dir));
     } catch (e) {
       ui.toast(errorText(e), "bad");
     } finally {
       setScanningFolder(false);
+    }
+  };
+  /** A program: an emulator's goes on to its games. */
+  const pickProgram = async (exe: string) => {
+    const adapter = await api.detectAdapter(exe).catch(() => null);
+    if (adapter?.emulator) return pickEmulator(exe);
+    setBrowsing(null);
+    try {
+      const f = await api.programFound(exe);
+      join(f ? [f] : []);
+    } catch (e) {
+      ui.toast(errorText(e), "bad");
     }
   };
 
@@ -121,6 +206,45 @@ export function AddGames({ onDone, onBack, onSection }: { onDone: () => Promise<
     lb: probe ? undefined : () => onSection(-1),
     rb: probe ? undefined : () => onSection(1),
   });
+
+  const row = (f: Found, unknown: boolean) => (
+    <button
+      key={f.id}
+      data-nav
+      data-autofocus={f.id === first || undefined}
+      className={`hh-list-row${picked.has(f.id) ? " on" : ""}`}
+      onClick={() => (unknown ? setFinding(f) : toggle(f.id))}
+      aria-pressed={unknown ? undefined : picked.has(f.id)}
+    >
+      {unknown ? <Icon name="search" size={20} /> : picked.has(f.id) ? "☑ " : "☐ "}
+      {f.name}
+      <span className="muted"> · {unknown ? (f.exe?.split(/[\\/]/).pop() ?? where(f)) : where(f)}</span>
+    </button>
+  );
+
+  if (finding) {
+    return (
+      <>
+        <FindSaves
+          key={finding.id}
+          game={{ name: finding.name, exe: finding.exe, install: finding.install, args: finding.args }}
+          onBack={() => setFinding(null)}
+          onDone={async (c) => {
+            const key = await api.addFound(finding, { name: c.name, saves: c.saves, ludusaviTitle: c.ludusaviTitle });
+            forgetScan();
+            ui.toast(msg().addGame.added(c.name), "ok");
+            await offerSteam([{ key, f: { ...finding, name: c.name } }]);
+            setDone((s) => new Set(s).add(finding.id));
+            setFinding(null);
+            // The last one: to the library. Others are ticked or wait for their saves.
+            if (picked.size === 0 && needs.length <= 1) await onDone();
+            else await onChanged();
+          }}
+        />
+        {dialog}
+      </>
+    );
+  }
 
   const titles = probe ? probe.titles.filter((x) => !x.ignored).sort((a, b) => Number(b.hasSaves) - Number(a.hasSaves) || a.name.localeCompare(b.name)) : [];
 
@@ -169,17 +293,21 @@ export function AddGames({ onDone, onBack, onSection }: { onDone: () => Promise<
               <div className="hh-center">
                 <Spinner />
               </div>
-            ) : found.length === 0 ? (
-              <p className="hh-center muted">{h.addNothing}</p>
             ) : (
-              <div className="hh-list">
-                {found.map((f) => (
-                  <button key={f.id} data-nav className={`hh-list-row${picked.has(f.id) ? " on" : ""}`} onClick={() => toggle(f.id)} aria-pressed={picked.has(f.id)}>
-                    {picked.has(f.id) ? "☑ " : "☐ "}
-                    {f.name}
-                    <span className="muted"> · {where(f)}</span>
-                  </button>
-                ))}
+              <div className="hh-add-lists">
+                {found.length === 0 && ludusavi && <p className="hh-center muted">{h.addNothing}</p>}
+                {ready.length > 0 && <div className="hh-list">{ready.map((f) => row(f, false))}</div>}
+                {needs.length > 0 && (
+                  <section>
+                    <h2>{t.addGame.groupNeeds(needs.length)}</h2>
+                    <div className="hh-list">{needs.map((f) => row(f, true))}</div>
+                  </section>
+                )}
+                {!ludusavi && (
+                  <p className="muted hh-scanning">
+                    <Spinner /> {t.addGame.scanning}
+                  </p>
+                )}
               </div>
             )}
           </>
@@ -197,10 +325,13 @@ export function AddGames({ onDone, onBack, onSection }: { onDone: () => Promise<
         <Browse
           title={browsing === "scan" ? h.scanFolderTitle : h.addEmulatorTitle}
           mode="folder"
+          exts={PROGRAMS}
           onCancel={() => setBrowsing(null)}
           onPick={(p) => void (browsing === "scan" ? scanFolder(p) : pickEmulator(p))}
+          onFile={(p) => void (browsing === "scan" ? pickProgram(p) : pickEmulator(p))}
         />
       )}
+      {dialog}
     </>
   );
 }

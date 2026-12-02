@@ -323,8 +323,13 @@ pub fn add_from_shortcut(account: &str, appid: u32, opts: NewGame) -> Result<Gam
     .map(added)
 }
 
-/// Add a game that is not in Steam (or linked later).
+/// Add a game that is not in Steam (or linked later). On Linux a Windows
+/// program one Steam shortcut starts is added with it ([`proton_shortcut`]).
 pub fn add_custom(name: &str, exe: Option<PathBuf>, saves: Vec<String>, ludusavi_title: Option<String>, key: Option<String>) -> Result<GameEntry> {
+    if let Some((account, appid)) = exe.as_deref().filter(|_| key.is_none()).and_then(proton_shortcut) {
+        let name = Some(name.to_string());
+        return add_from_shortcut(&account, appid, NewGame { name, adapter: None, saves, key: None, ludusavi_title });
+    }
     add_custom_with(name, exe, "", None, saves, ludusavi_title, key)
 }
 
@@ -820,7 +825,12 @@ fn add_found_as(f: &Found, c: FoundChoice) -> Result<GameEntry> {
         ));
     }
     let title = if has_rule || !saves.is_empty() { None } else { title };
-    let g = add_custom_with(&name, exe.clone(), &f.args, rule, saves, title, None)?;
+    let g = match exe.as_deref().and_then(proton_shortcut) {
+        Some((account, appid)) => {
+            add_from_shortcut(&account, appid, NewGame { name: Some(name), adapter: rule.map(str::to_string), saves, key: None, ludusavi_title: title })?
+        }
+        None => add_custom_with(&name, exe.clone(), &f.args, rule, saves, title, None)?,
+    };
     let install = f.install.as_ref().map(PathBuf::from).filter(|i| i.is_dir());
     let exe_dir = exe.as_deref().and_then(Path::parent).map(Path::to_path_buf);
     update_game(&g.key, |e| {
@@ -830,6 +840,23 @@ fn add_found_as(f: &Found, c: FoundChoice) -> Result<GameEntry> {
         Ok(())
     })
     .map(added)
+}
+
+/// The Steam shortcut that starts the Windows program `exe` (Linux), when
+/// there is just one and no game has it: a game added by its program keeps
+/// it, since its saves are in the Proton prefix of that shortcut.
+fn proton_shortcut(exe: &Path) -> Option<(String, u32)> {
+    if !cfg!(unix) || !crate::gamefolder::is_exe(exe) {
+        return None;
+    }
+    let cfg = config::load().ok()?;
+    let account = steam::default_account(&cfg, &steam::root(&cfg)?)?;
+    let mut list = shortcut_candidates(&cfg, &account)
+        .ok()?
+        .into_iter()
+        .filter(|c| c.added_key.is_none() && c.wrapped_key.is_none() && crate::util::same_path(&c.exe, &exe.to_string_lossy()));
+    let one = list.next()?;
+    list.next().is_none().then_some((account, one.appid))
 }
 
 /// Add one game found in an emulator's data folder: the emulator rule with
