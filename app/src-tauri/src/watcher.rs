@@ -19,6 +19,7 @@
 
 use chrono::{DateTime, Utc};
 use ludonimbus_core::catchup::{self, Wrapper};
+use ludonimbus_core::localapi;
 use ludonimbus_core::playtime::{self, Via};
 use ludonimbus_core::snapshot::Trigger;
 use ludonimbus_core::steamcloud::{self, Polled};
@@ -412,6 +413,33 @@ impl Unwrapped {
     }
 }
 
+/// Games 「同步」 was chosen for inside Steam: handed over once they have
+/// ended ([`steamcloud::finish_wanted`]).
+#[derive(Default)]
+struct Wanted {
+    tries: Arc<Mutex<steamcloud::Wanted>>,
+    running: Arc<AtomicBool>,
+}
+
+impl Wanted {
+    /// Called every tick of the watcher.
+    fn tick(&self, app: &AppHandle, cfg: &config::AppConfig) {
+        let due = !ludonimbus_core::pause::is_paused() && !self.tries.lock().unwrap_or_else(|e| e.into_inner()).due(cfg).is_empty();
+        if !due || self.running.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let (app, cfg, tries, running) = (app.clone(), cfg.clone(), self.tries.clone(), self.running.clone());
+        std::thread::spawn(move || {
+            let begin = |key: &str| crate::busy::begin(key).map(|g| Box::new(g) as localapi::Guard);
+            for (key, result) in steamcloud::finish_wanted(&Ctx::from_config(cfg), &tries, &steamcloud::plugin_hands, &begin) {
+                logger::log("watcher", format!("{key}: switched to sync: {:?}", result.map(|_| ()).map_err(|e| format!("{e:#}"))));
+                let _ = app.emit("library-changed", ());
+            }
+            running.store(false, Ordering::SeqCst);
+        });
+    }
+}
+
 /// After a game (or the emulator it runs in) was last seen running, the
 /// background waits this long before writing into its saves.
 const AUTO_QUIET: Duration = Duration::from_secs(2 * 60);
@@ -619,6 +647,7 @@ pub fn spawn(app: AppHandle) {
         // Games whose real game process (`waitFor`) is up, for upload-on-game-exit.
         let mut game_procs: HashSet<String> = HashSet::new();
         let mut last_vdf: Option<SystemTime> = None;
+        let wanted = Wanted::default();
         let mut backlog = Backlog::new();
         let mut unwrapped = Unwrapped::new();
         let mut auto_pull = AutoPull::new();
@@ -698,6 +727,7 @@ pub fn spawn(app: AppHandle) {
                 }
             }
 
+            wanted.tick(&app, &cfg);
             backlog.tick(&app, &cfg, &playing);
             unwrapped.tick(&app, &cfg, &playing);
             auto_pull.tick(&app, &cfg, &playing);

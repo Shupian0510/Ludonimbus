@@ -985,11 +985,8 @@ mod tests {
         let by_file = GameEntry { saves: vec![], args: r#"-g "C:\Games\Zelda\code\U-King.rpx""#.into(), steam: None, ..botw.clone() };
         assert_eq!(read(&cfg, &by_file, &mut cache)[0].secs, 4200);
 
-        let store = |appid| GameEntry {
-            key: "animal-well".into(),
-            store: Some(StoreLink { account: "42".into(), appid, mode: Default::default(), wrapper: false, original_options: None }),
-            ..Default::default()
-        };
+        let store =
+            |appid| GameEntry { key: "animal-well".into(), store: Some(StoreLink { account: "42".into(), appid, ..Default::default() }), ..Default::default() };
         let r = read(&cfg, &store(813230), &mut cache);
         assert_eq!((r[0].account.as_str(), r[0].title.as_str(), r[0].secs, r[0].only), ("42", "813230", 71 * 60, None));
         assert_eq!(r[0].last_played.unwrap().timestamp(), 1777543494);

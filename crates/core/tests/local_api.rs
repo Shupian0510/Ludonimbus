@@ -201,7 +201,10 @@ fn endpoints() {
     let (s, v) = api.get(&format!("/v1/steam/apps/{APPID}?account=123&refresh=1"));
     assert_eq!((s, v["status"].as_str()), (200, Some("notUploaded")));
     assert!(v["checkedAt"].is_string());
-    assert_eq!(api.get("/v1/steam/apps/42").1, json!({ "managed": false, "addable": false, "name": null, "apiVersion": 12 }));
+    assert_eq!(
+        api.get("/v1/steam/apps/42").1,
+        json!({ "managed": false, "addable": false, "name": null, "kind": "shortcut", "steamCloud": false, "apiVersion": 12 })
+    );
     assert_eq!(api.get("/v1/steam/apps/abc").0, 400);
     // What the game is doing.
     fake.running.lock().unwrap().insert(KEY.into());
@@ -326,7 +329,10 @@ fn endpoints() {
         write(apps.join("common").join(name).join("Game.exe"), "exe");
     }
     let status = |id: u32| api.get(&format!("/v1/steam/apps/{id}?account=123")).1;
-    assert_eq!((status(4000)["addable"].as_bool(), status(4000)["name"].as_str()), (Some(true), Some("Known Game")));
+    assert_eq!(
+        (status(4000)["addable"].as_bool(), status(4000)["name"].as_str(), status(4000)["kind"].as_str()),
+        (Some(true), Some("Known Game"), Some("store"))
+    );
     assert_eq!(status(4002)["addable"].as_bool(), Some(false), "one of Steam's tools");
     let add = |id: u32| api.post(&format!("/v1/steam/apps/{id}/add?account=123"));
     let (s, v) = add(4000);

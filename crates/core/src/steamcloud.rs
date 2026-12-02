@@ -39,6 +39,7 @@ use anyhow::{anyhow, bail, Result};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 use ts_rs::TS;
 
 fn log(msg: impl AsRef<str>) {
@@ -657,6 +658,7 @@ pub fn take_over(ctx: &Ctx, key: &str, wrapper: bool) -> Result<GameEntry> {
     let entry = games::update_game(key, |g| {
         if let Some(s) = g.store.as_mut() {
             s.mode = StoreMode::Managed;
+            s.wants_sync = false;
             if wrapper {
                 s.wrapper = true;
                 s.original_options = original.clone();
@@ -770,6 +772,7 @@ pub fn take_over_through(ctx: &Ctx, key: &str, wrapper: bool, hands: &dyn SteamH
     let entry = games::update_game(key, |g| {
         if let Some(s) = g.store.as_mut() {
             s.mode = StoreMode::Managed;
+            s.wants_sync = false;
             if wrapper {
                 s.wrapper = true;
                 s.original_options = original.clone();
@@ -782,14 +785,161 @@ pub fn take_over_through(ctx: &Ctx, key: &str, wrapper: bool, hands: &dyn SteamH
     Ok(entry)
 }
 
+// ------------------------------------------------- 「同步」 from inside Steam
+
+/// 「同步」 was chosen for a game Steam installed, inside Steam: it is handed
+/// over ([`finish_wanted`]) once it has ended and Steam Cloud is done with
+/// it. `false` takes that back.
+pub fn want_sync(key: &str, on: bool) -> Result<GameEntry> {
+    let game = config::load()?.require_game(key)?.clone();
+    let link = store_link(&game)?;
+    let already = link.mode == StoreMode::Managed && link.wrapper && game.auto_sync;
+    let want = on && !already;
+    let entry = games::update_game(key, |g| {
+        if let Some(s) = g.store.as_mut() {
+            s.wants_sync = want;
+        }
+        if want {
+            g.auto_sync = true;
+        }
+        Ok(())
+    })?;
+    log(format!("{key}: to be synced by Ludonimbus {}", if want { "once it has ended" } else { "no more (or it is already)" }));
+    Ok(entry)
+}
+
+/// How long a game that waits is left alone after a try.
+const WANTED_AGAIN: Duration = Duration::from_secs(30);
+/// Tries that failed for something else than Steam Cloud not being done,
+/// until it is given up.
+const WANTED_TRIES: u32 = 5;
+
+/// The tries of [`finish_wanted`], from one call to the next.
+#[derive(Default)]
+pub struct Wanted {
+    next: HashMap<String, Instant>,
+    failed: HashMap<String, u32>,
+}
+
+impl Wanted {
+    /// Games that wait and may be tried now.
+    pub fn due<'a>(&self, cfg: &'a AppConfig) -> Vec<&'a GameEntry> {
+        let now = Instant::now();
+        let waits = |g: &&GameEntry| g.auto_sync && g.store.as_ref().is_some_and(|s| s.wants_sync);
+        cfg.games.iter().filter(waits).filter(|g| self.next.get(&g.key).is_none_or(|t| now >= *t)).collect()
+    }
+
+    /// Settled: nothing is left of its tries.
+    fn forget(&mut self, key: &str) {
+        self.next.remove(key);
+        self.failed.remove(key);
+    }
+
+    /// Tests: every game may be tried again now.
+    #[doc(hidden)]
+    pub fn at_once(&mut self) {
+        self.next.clear();
+    }
+
+    /// A try failed: whether it is given up now.
+    fn note(&mut self, key: &str, e: &anyhow::Error) -> bool {
+        self.next.insert(key.to_string(), Instant::now() + WANTED_AGAIN);
+        // Steam takes a moment to finish with Steam Cloud after a game.
+        if format!("{e:#}").contains("STEAM_NOT_SYNCED") {
+            return false;
+        }
+        let n = self.failed.entry(key.to_string()).or_default();
+        *n += 1;
+        *n >= WANTED_TRIES
+    }
+}
+
+/// Steam's own hands for the games of an account, when a plugin is connected.
+pub type HandsFor<'a> = &'a dyn Fn(&str) -> Option<Box<dyn SteamHands>>;
+
+/// The plugin connected for `account` ([`HandsFor`]).
+pub fn plugin_hands(account: &str) -> Option<Box<dyn SteamHands>> {
+    plugin::Plugin::for_account(account).map(|p| Box::new(p) as Box<dyn SteamHands>)
+}
+
+/// Hand over the games 「同步」 was chosen for inside Steam ([`want_sync`]),
+/// through the plugin there (`hands`): the ones that aren't being played nor
+/// synced (`begin` claims one). Tried again until it works; one that keeps
+/// failing stays as it is, with the reason where the panel shows it. Returns
+/// what became of each that is settled.
+pub fn finish_wanted(
+    ctx: &Ctx,
+    tries: &std::sync::Mutex<Wanted>,
+    hands: HandsFor,
+    begin: &dyn Fn(&str) -> Option<crate::localapi::Guard>,
+) -> Vec<(String, Result<GameEntry>)> {
+    let lock = || tries.lock().unwrap_or_else(|e| e.into_inner());
+    let mut out = Vec::new();
+    let due: Vec<GameEntry> = lock().due(&ctx.cfg).into_iter().cloned().collect();
+    for g in due {
+        let Some(link) = g.store.as_ref() else { continue };
+        if busy(&g).is_some() {
+            continue;
+        }
+        let Some(hands) = hands(&link.account) else { continue };
+        let Some(_guard) = begin(&g.key) else { continue };
+        match take_over_through(ctx, &g.key, hands.sets_launch_options(), &*hands) {
+            Ok(entry) => {
+                lock().forget(&g.key);
+                out.push((g.key.clone(), Ok(entry)));
+            }
+            Err(e) => {
+                log(format!("{}: not handed over yet: {e:#}", g.key));
+                if !lock().note(&g.key, &e) {
+                    continue;
+                }
+                lock().forget(&g.key);
+                let _ = want_sync(&g.key, false);
+                let why = crate::tr!("没有改成同步：{}", "Not switched to sync: {}", plain(&e));
+                let _ = state::update_game(&g.key, |s| s.last_error = Some(why.clone()));
+                out.push((g.key.clone(), Err(e)));
+            }
+        }
+    }
+    out
+}
+
+/// An error in words, without the code in front of it (`STEAM_RUNNING: …`).
+pub fn plain(e: &anyhow::Error) -> String {
+    let text = format!("{e:#}");
+    match text.split_once(": ") {
+        Some((code, rest)) if !code.is_empty() && code.chars().all(|c| c.is_ascii_uppercase() || c == '_') => rest.to_string(),
+        _ => text,
+    }
+}
+
+/// Steam Cloud keeps the game's saves on this device, as far as Steam says.
+pub fn kept_by_steam(cfg: &AppConfig, account: &str, appid: u32) -> bool {
+    let Some(root) = steam::root(cfg) else { return true };
+    match plugin::fresh(account, appid) {
+        Some(r) => r.available,
+        None => steam::app_cloud(&root, account, appid).used,
+    }
+}
+
 /// Put back the launch options a game Steam installed had before the
 /// wrapper went in, while they still go through it for this game (changed
-/// in Steam since, they are the user's and stay). Needs Steam closed then
-/// (`STEAM_RUNNING:`). Without Steam on this device there is nothing to put
-/// back.
+/// in Steam since, they are the user's and stay): through the Steam plugin
+/// while Steam runs when it can, else in Steam's file, which needs Steam
+/// closed (`STEAM_RUNNING:`). Without Steam on this device there is nothing
+/// to put back.
 pub(crate) fn give_back_options(cfg: &AppConfig, game: &GameEntry) -> Result<()> {
     let Some(link) = game.store.as_ref().filter(|s| s.wrapper) else { return Ok(()) };
     let Some(root) = steam::root(cfg) else { return Ok(()) };
+    if let Some(hands) = plugin::Plugin::for_account(&link.account).filter(|h| h.caps.launch_options) {
+        let now = hands.read(&link.account, link.appid)?;
+        if let Some(w) = now.launch_options.as_deref().and_then(steam::parse_wrapped).filter(|w| w.key == game.key) {
+            let before = link.original_options.clone().or_else(|| Some(w.original).filter(|o| !o.is_empty()));
+            set_options_through(&hands, link, before.as_deref().unwrap_or_default())?;
+            log(format!("{}: launch options given back through Steam", game.key));
+        }
+        return Ok(());
+    }
     let now = steam::launch_options(&root, &link.account, link.appid)?;
     let Some(w) = now.as_deref().and_then(steam::parse_wrapped).filter(|w| w.key == game.key) else { return Ok(()) };
     let before = link.original_options.clone().or_else(|| Some(w.original).filter(|o| !o.is_empty()));
@@ -812,6 +962,7 @@ pub fn hand_back(ctx: &Ctx, key: &str) -> Result<GameEntry> {
     let entry = games::update_game(key, |g| {
         if let Some(s) = g.store.as_mut() {
             s.mode = StoreMode::Backup;
+            s.wants_sync = false;
             s.wrapper = false;
             s.original_options = None;
         }
@@ -852,6 +1003,7 @@ pub fn hand_back_through(ctx: &Ctx, key: &str, hands: &dyn SteamHands) -> Result
     let entry = games::update_game(key, |g| {
         if let Some(s) = g.store.as_mut() {
             s.mode = StoreMode::Backup;
+            s.wants_sync = false;
             s.wrapper = false;
             s.original_options = None;
         }

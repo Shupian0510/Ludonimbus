@@ -1148,13 +1148,26 @@ pub fn choose_art_in_steam(key: &str, kind: &str, stored: &Path, hands: &dyn cra
     Ok(outcome)
 }
 
-/// Make the Steam shortcut launch through `ludonimbus-run`.
+/// Whether turning Steam auto-sync on or off for the game needs nothing
+/// closed now: a Steam plugin sets the shortcut's launch options while Steam
+/// runs ([`steam::options_live`]).
+pub fn steam_live(key: &str) -> bool {
+    let link = config::load().ok().and_then(|c| c.game(key).and_then(|g| g.steam.clone()));
+    link.is_some_and(|l| steam::options_live(&l.account).is_some())
+}
+
+/// Make the Steam shortcut launch through `ludonimbus-run`: through the
+/// Steam plugin while Steam runs when it can ([`steam_live`]), else in
+/// Steam's file, which needs Steam closed (`STEAM_RUNNING`).
 pub fn steam_enable(key: &str) -> Result<()> {
     let cfg = config::load()?;
     let g = cfg.require_game(key)?;
     let link = g.steam.clone().ok_or_else(|| anyhow!(crate::tr!("这个游戏没有关联 Steam 快捷方式", "This game isn't linked to a Steam shortcut")))?;
     let root = steam::root(&cfg).ok_or_else(|| anyhow!(crate::tr!("没有找到 Steam", "Steam not found")))?;
-    let original = steam::wrap(&root, &link.account, link.appid, key, &paths::runner_exe())?;
+    let original = match steam::options_live(&link.account) {
+        Some(hands) => steam::wrap_live(&hands, &root, &link.account, link.appid, key, &paths::runner_exe())?,
+        None => steam::wrap(&root, &link.account, link.appid, key, &paths::runner_exe())?,
+    };
     update_game(key, |e| {
         if let Some(l) = e.steam.as_mut() {
             l.enabled = true;
@@ -1167,14 +1180,19 @@ pub fn steam_enable(key: &str) -> Result<()> {
     Ok(())
 }
 
-/// Restore the Steam shortcut to launch the game directly.
+/// Restore the Steam shortcut to launch the game directly (while Steam runs
+/// when its plugin can, as [`steam_enable`]).
 pub fn steam_disable(key: &str) -> Result<()> {
     let cfg = config::load()?;
     let g = cfg.require_game(key)?.clone();
     let link = g.steam.clone().ok_or_else(|| anyhow!(crate::tr!("这个游戏没有关联 Steam 快捷方式", "This game isn't linked to a Steam shortcut")))?;
     let root = steam::root(&cfg).ok_or_else(|| anyhow!(crate::tr!("没有找到 Steam", "Steam not found")))?;
-    if steam::find_shortcut(&root, &link.account, link.appid)?.is_some() {
-        steam::unwrap(&root, &link.account, link.appid, &g, link.original.as_ref())?;
+    match steam::options_live(&link.account) {
+        Some(hands) => steam::unwrap_live(&hands, &root, &link.account, link.appid, key)?,
+        None if steam::find_shortcut(&root, &link.account, link.appid)?.is_some() => {
+            steam::unwrap(&root, &link.account, link.appid, &g, link.original.as_ref())?
+        }
+        None => {}
     }
     update_game(key, |e| {
         if let Some(l) = e.steam.as_mut() {

@@ -23,6 +23,10 @@
 //! [`Running`]): a game that starts without the launch wrapper is noticed by
 //! that, whatever its program is called, and so is its end.
 //!
+//! A program that serves no API itself (the big screen) asks the plugins
+//! through the one that does ([`super::client`]): what it can ask and what
+//! comes back is the same.
+//!
 //! Older plugins never poll: they don't advertise anything, and everything
 //! goes through Steam's files as before.
 
@@ -315,7 +319,8 @@ impl Running {
 // The queue (this process: the one serving the local API)
 
 /// What Ludonimbus asks a plugin to do with a game.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Want {
     /// Read what Steam says now.
     Read,
@@ -359,12 +364,12 @@ struct Taken {
 }
 
 /// A plugin's answer to a request.
-struct Answer {
+pub(crate) struct Answer {
     ok: bool,
     error: Option<String>,
-    report: Option<AppReport>,
+    pub(crate) report: Option<AppReport>,
     /// The appid of a shortcut it added.
-    appid: Option<u32>,
+    pub(crate) appid: Option<u32>,
 }
 
 struct Live {
@@ -552,8 +557,16 @@ pub(crate) fn poll(hello: Hello, cfg: Option<&AppConfig>) -> Value {
     if told {
         super::changes::notify();
     }
+    // The games whose settings it reports: the ones Steam installed, and the
+    // shortcuts that go through the wrapper (Linux, where that is in their
+    // launch options).
+    let mine = |account: &str| hello.account.as_deref().is_none_or(|a| a == account);
     let watch: Vec<u32> = cfg
-        .map(|c| c.games.iter().filter_map(|g| g.store.as_ref()).filter(|l| hello.account.as_deref().is_none_or(|a| a == l.account)).map(|l| l.appid).collect())
+        .map(|c| {
+            let store = c.games.iter().filter_map(|g| g.store.as_ref()).filter(|l| mine(&l.account)).map(|l| l.appid);
+            let shortcuts = c.games.iter().filter_map(|g| g.steam.as_ref()).filter(|l| !cfg!(windows) && l.enabled && mine(&l.account)).map(|l| l.appid);
+            store.chain(shortcuts).collect()
+        })
         .unwrap_or_default();
     json!({ "requests": requests, "watch": watch, "resend": resend, "apiVersion": super::API_VERSION })
 }
@@ -627,18 +640,84 @@ pub(crate) fn done(id: u64, ok: bool, error: Option<String>, with: Option<AppRep
     s.changed.notify_all();
 }
 
-/// What a plugin connected to this process can do for the games of
-/// `account`; `None` when none is (none polled in the last seconds, or one
-/// signed in to another account).
+/// What a plugin connected to Ludonimbus can do for the games of `account`;
+/// `None` when none is (none polled in the last seconds, or one signed in to
+/// another account).
 pub fn connected(account: &str) -> Option<Caps> {
+    connected_here(account).or_else(|| remote::caps(account).connected)
+}
+
+/// [`connected`], of the plugins that poll this process.
+pub(crate) fn connected_here(account: &str) -> Option<Caps> {
     live_caps(|a| a.is_none_or(|a| a == account)).filter(|c| c.cloud)
 }
 
-/// What the plugins connected to this process and signed in to `account`
-/// (they said so) can do together, whatever that is; `None` when none is.
-/// Artwork goes only to these: Steam sets it for the user signed in.
+/// What the plugins connected to Ludonimbus and signed in to `account` (they
+/// said so) can do together, whatever that is; `None` when none is. Artwork
+/// goes only to these: Steam sets it for the user signed in.
 pub fn connected_caps(account: &str) -> Option<Caps> {
+    caps_here(account).or_else(|| remote::caps(account).signed_in)
+}
+
+/// [`connected_caps`], of the plugins that poll this process.
+pub(crate) fn caps_here(account: &str) -> Option<Caps> {
     live_caps(|a| a == Some(account))
+}
+
+/// Plugins poll this process: it serves the API they know.
+fn polled_here() -> bool {
+    let now = Instant::now();
+    lock(&shared().hub).live.values().any(|l| now.duration_since(l.last) < CONNECTED)
+}
+
+/// The plugins that poll another program here (the background service, while
+/// the big screen runs): asked through its API.
+mod remote {
+    use super::*;
+    use crate::localapi::client::{escape, Client};
+
+    #[derive(Debug, Clone, Copy, Default, Deserialize)]
+    #[serde(rename_all = "camelCase", default)]
+    pub(super) struct RemoteCaps {
+        pub(super) connected: Option<Caps>,
+        pub(super) signed_in: Option<Caps>,
+    }
+
+    /// How long what they can do is taken for granted.
+    const KNOWN_FOR: Duration = Duration::from_secs(2);
+
+    /// What they can do for `account`; nothing without such a program.
+    pub(super) fn caps(account: &str) -> RemoteCaps {
+        static KNOWN: Mutex<Option<(Instant, String, RemoteCaps)>> = Mutex::new(None);
+        let mut known = lock(&KNOWN);
+        if let Some((at, a, caps)) = known.as_ref() {
+            if a == account && at.elapsed() < KNOWN_FOR {
+                return *caps;
+            }
+        }
+        let caps = Client::other()
+            .and_then(|c| c.get(&format!("/v1/steam/plugin/caps?account={}", escape(account)), Duration::from_secs(3)).ok())
+            .and_then(|v| serde_json::from_value(v).ok())
+            .unwrap_or_default();
+        *known = Some((Instant::now(), account.to_string(), caps));
+        caps
+    }
+
+    /// Ask them; `None` without such a program.
+    pub(super) fn ask(account: &str, appid: u32, want: &Want, answer_wait: Duration) -> Option<Result<Answer>> {
+        let client = Client::other()?;
+        Some((|| {
+            let want = escape(&serde_json::to_string(want)?);
+            let path = format!("/v1/steam/plugin/ask?account={}&appid={appid}&wait={}&want={want}", escape(account), answer_wait.as_secs());
+            let v = client.post(&path, TAKE_WAIT + answer_wait + Duration::from_secs(5))?;
+            Ok(Answer {
+                ok: true,
+                error: None,
+                report: serde_json::from_value(v["report"].clone()).ok(),
+                appid: serde_json::from_value(v["appid"].clone()).ok(),
+            })
+        })())
+    }
 }
 
 fn live_caps(account: impl Fn(Option<&str>) -> bool) -> Option<Caps> {
@@ -698,8 +777,23 @@ fn exchange(account: &str, appid: u32, want: Want, answer_wait: Duration) -> Res
     exchange_answer(account, appid, want, answer_wait).map(|a| a.report)
 }
 
-/// Queue `want` and wait for the plugin's whole answer.
+/// Queue `want` and wait for the plugin's whole answer; through the program
+/// the plugins poll, when that is another one.
 fn exchange_answer(account: &str, appid: u32, want: Want, answer_wait: Duration) -> Result<Answer> {
+    if !polled_here() {
+        if let Some(answer) = remote::ask(account, appid, &want, answer_wait) {
+            return answer;
+        }
+    }
+    exchange_here(account, appid, want, answer_wait)
+}
+
+/// The longest another program may let a plugin take to answer.
+const ANSWER_WAIT_MAX: Duration = Duration::from_secs(40);
+
+/// [`exchange_answer`] of the plugins that poll this process.
+pub(crate) fn exchange_here(account: &str, appid: u32, want: Want, answer_wait: Duration) -> Result<Answer> {
+    let answer_wait = answer_wait.min(ANSWER_WAIT_MAX);
     let s = shared();
     let mut hub = lock(&s.hub);
     hub.next += 1;
@@ -910,6 +1004,25 @@ mod tests {
         for said in [Some("0"), Some(""), None] {
             assert_eq!(known_account(said, steam).as_deref(), Some("1436336854"), "{said:?}");
             assert_eq!(known_account(said, nobody), None, "{said:?}");
+        }
+    }
+
+    #[test]
+    fn what_is_asked_reads_back_in_another_program() {
+        for want in [
+            Want::Read,
+            Want::Cloud(false),
+            Want::LaunchOptions("\"/x y/ludonimbus-run\" --game a -- %command%".into()),
+            Want::Artwork { asset: 3, image: PathBuf::from("a.png") },
+            Want::ClearArtwork { asset: 1 },
+            Want::ShortcutIcon(String::new()),
+            Want::ShortcutName("塞尔达".into()),
+            Want::AddShortcut { name: "n".into(), exe: "e".into(), start_dir: "d".into(), launch_options: "-x".into() },
+        ] {
+            let text = serde_json::to_string(&want).unwrap();
+            assert_eq!(serde_json::from_str::<Want>(&text).unwrap(), want, "{text}");
+            let raw = crate::localapi::client::escape(&text);
+            assert!(raw.chars().all(|c| c.is_ascii_alphanumeric() || "-_.~%".contains(c)), "{raw}");
         }
     }
 

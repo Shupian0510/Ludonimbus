@@ -339,6 +339,7 @@ fn games_installed_through_steam() {
     by_steams_notes(root);
     new_installs(root);
     through_steam(root, &runner);
+    chosen_inside_steam(root, &runner);
 }
 
 /// "Back up games Steam installs from now on": the games installed when it
@@ -429,6 +430,95 @@ impl SteamHands for FakeHands {
         self.now.lock().unwrap().launch_options = Some(options.to_string());
         Ok(self.now())
     }
+}
+
+/// 「同步」 chosen for a game inside Steam: it waits until the game is free and
+/// Steam Cloud is done with it, then it is taken over through the plugin; one
+/// that keeps failing stays as it is, with the reason.
+fn chosen_inside_steam(root: &Path, runner: &Path) {
+    use std::sync::Arc;
+    struct Shared(Arc<FakeHands>);
+    impl SteamHands for Shared {
+        fn sets_launch_options(&self) -> bool {
+            self.0.sets_launch_options()
+        }
+        fn read(&self, a: &str, i: u32) -> Result<AppReport> {
+            self.0.read(a, i)
+        }
+        fn set_cloud(&self, a: &str, i: u32, on: bool) -> Result<AppReport> {
+            self.0.set_cloud(a, i, on)
+        }
+        fn set_launch_options(&self, a: &str, i: u32, o: &str) -> Result<AppReport> {
+            self.0.set_launch_options(a, i, o)
+        }
+    }
+    let store = Logged::default();
+    let d = Device::new(root, &store, "W");
+    d.add();
+    d.steam.save("slot1.sav", "w1");
+    d.steam.set_sync_state("synchronized");
+    uploaded(d.sync());
+    let tries = Mutex::new(steamcloud::Wanted::default());
+    let free = |_: &str| Some(Box::new(()) as ludonimbus_core::localapi::Guard);
+    let run = |hands: &Arc<FakeHands>, begin: &dyn Fn(&str) -> Option<ludonimbus_core::localapi::Guard>| {
+        tries.lock().unwrap().at_once();
+        let with = |_: &str| Some(Box::new(Shared(hands.clone())) as Box<dyn SteamHands>);
+        steamcloud::finish_wanted(&d.ctx(), &tries, &with, begin)
+    };
+    let wants = || d.entry().store.unwrap().wants_sync;
+    let hands = Arc::new(FakeHands::new(true));
+
+    // Nothing was chosen: nothing happens.
+    assert!(run(&hands, &free).is_empty() && hands.calls().is_empty());
+    assert!(steamcloud::want_sync(KEY, true).unwrap().store.unwrap().wants_sync);
+    // Written down, so it is done later whatever happens to this program.
+    assert!(wants() && d.mode() == StoreMode::Backup);
+    // Being synced, or no plugin: it waits.
+    assert!(run(&hands, &|_| None).is_empty() && hands.calls().is_empty());
+    assert!(steamcloud::finish_wanted(&d.ctx(), &tries, &|_| None, &free).is_empty());
+    // Steam is still syncing it with Steam Cloud: as often as that takes.
+    hands.now.lock().unwrap().status = Some(6);
+    for _ in 0..8 {
+        assert!(run(&hands, &free).is_empty());
+    }
+    assert!(wants() && d.mode() == StoreMode::Backup);
+    // Not again at once by itself.
+    let with = |_: &str| Some(Box::new(Shared(hands.clone())) as Box<dyn SteamHands>);
+    hands.calls();
+    assert!(steamcloud::finish_wanted(&d.ctx(), &tries, &with, &free).is_empty() && hands.calls().is_empty());
+    // Done: handed over, with the wrapper in the launch options.
+    hands.now.lock().unwrap().status = Some(3);
+    let done = run(&hands, &free);
+    assert!(done.len() == 1 && done[0].0 == KEY && done[0].1.is_ok(), "{done:?}");
+    let link = d.entry().store.unwrap();
+    assert_eq!((link.mode, link.wrapper, link.wants_sync), (StoreMode::Managed, true, false));
+    assert_eq!(hands.now().launch_options.as_deref(), Some(steam::wrapper_options(runner, KEY, USER_OPTIONS).as_str()));
+    assert!(run(&hands, &free).is_empty());
+    // Chosen again: nothing left to do.
+    assert!(!steamcloud::want_sync(KEY, true).unwrap().store.unwrap().wants_sync);
+    steamcloud::hand_back_through(&d.ctx(), KEY, &*hands).unwrap();
+
+    // Taken back before it was done.
+    steamcloud::want_sync(KEY, true).unwrap();
+    steamcloud::want_sync(KEY, false).unwrap();
+    hands.calls();
+    assert!(run(&hands, &free).is_empty() && hands.calls().is_empty());
+
+    // Steam doesn't take the launch options: given up after a few tries, as it was.
+    let failing = Arc::new(FakeHands { options_fail: true, ..FakeHands::new(true) });
+    steamcloud::want_sync(KEY, true).unwrap();
+    let mut given_up = Vec::new();
+    for n in 1..=8 {
+        given_up = run(&failing, &free);
+        if !given_up.is_empty() {
+            assert_eq!(n, 5);
+            break;
+        }
+    }
+    assert!(given_up.len() == 1 && given_up[0].1.is_err());
+    assert!(!wants() && d.mode() == StoreMode::Backup && failing.now().app_enabled);
+    let why = ludonimbus_core::state::game(KEY).last_error.unwrap();
+    assert!(why.contains("Not switched to sync") && why.contains("didn't take them"), "{why}");
 }
 
 /// Taking over and handing back with a Steam plugin: Steam turns Steam Cloud

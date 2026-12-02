@@ -29,7 +29,7 @@ fn device(tmp: &Path, id: &str, minutes: u32) -> AppConfig {
     cfg.games.push(GameEntry {
         key: "celeste".into(),
         name: "Celeste".into(),
-        store: Some(StoreLink { account: "42".into(), appid: 504230, mode: Default::default(), wrapper: false, original_options: None }),
+        store: Some(StoreLink { account: "42".into(), appid: 504230, ..Default::default() }),
         ..Default::default()
     });
     std::env::set_var("LUDONIMBUS_HOME", tmp.join(id).join("home"));
