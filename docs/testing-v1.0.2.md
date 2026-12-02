@@ -17,7 +17,7 @@
 
 ## T2：Steam Deck / DroidDeck 上添加游戏
 
-自动测试：`gamefolder.rs`（哪个文件夹是游戏、它可能叫什么）、`add_games.rs` 的 `games_of_a_folder_are_found_and_recognised`、`ludusavi_is_found_and_asked_on_linux`（只在 Linux）、`windows_games_on_linux_save_in_their_proton_prefix`、`ludusavi.rs` 的 `finds_the_bundled_program`、`spec.rs` 的 `windows_folders_of_a_game_not_in_steam_yet`。2026-12-02 在 WSL 里用真实的 AppImage（rc.35）和里面的 Ludusavi 0.31.0 跑过：包装器旁边有 `ludusavi`，五个样例游戏认出四个（带版本号、中文名 + Steam 应用 ID、`x64` 子文件夹），Proton 前缀里的存档能备份、删掉、取回；大屏幕（虚拟屏幕 + 键盘）从选 .exe 到加入 Steam 走通。没有真的 Steam、Proton 和手柄。
+自动测试：`gamefolder.rs`（哪个文件夹是游戏、它可能叫什么）、`add_games.rs` 的 `games_of_a_folder_are_found_and_recognised`、`ludusavi_is_found_and_asked_on_linux`（只在 Linux）、`windows_games_on_linux_save_in_their_proton_prefix`、`ludusavi.rs` 的 `finds_the_bundled_program`、`spec.rs` 的 `windows_folders_of_a_game_not_in_steam_yet`。2026-12-02 在 WSL 里用真实的 AppImage（rc.35）和里面的 Ludusavi 0.31.0 跑过：包装器旁边有 `ludusavi`，五个样例游戏认出四个（带版本号、中文名 + Steam 应用 ID、`x64` 子文件夹），Proton 前缀里的存档能备份、删掉、取回；大屏幕（虚拟屏幕 + 键盘）从选 .exe 到加入 Steam 走通。没有真的 Steam、Proton 和手柄。以上都是 x86-64 包；aarch64 包（DroidDeck 用的）在 CI 的 ARM 机器上只检查包装器和 Ludusavi 能放好、能运行。
 
 用户反馈：DroidDeck 里「扫描文件夹」看不到 .exe，选游戏的文件夹也加不了。
 
@@ -29,4 +29,4 @@
 6. 没加入 Steam 就按「取回」：**应该**提示先加入 Steam，什么也没有写入。
 7. 〔核实〕 「玩一下再找」：DroidDeck / 游戏模式里按了以后切到 Steam 打开游戏，存档后退出，回来按「完成」，**应该**列出刚写入的文件夹。已经在 Steam 里的游戏**应该**自己启动。
 8. Deck 的桌面模式：「添加游戏 → 其他游戏」的「选择程序或游戏文件…」**应该**能看到 .exe。
-9. 〔核实〕 DroidDeck 上「正在用 Ludusavi 查找…」大约要多久（x86 版在模拟层里跑会慢一些），期间界面能不能正常操作。
+9. 〔核实〕 DroidDeck 上「正在用 Ludusavi 查找…」大约要多久（用 DroidDeck 默认的 aarch64 包；x86-64 包走 FEX，会慢一些），期间界面能不能正常操作。
