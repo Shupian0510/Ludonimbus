@@ -138,6 +138,17 @@ fn main() {
         .setup(move |app| {
             // Reading the configuration applies the interface language.
             let _ = config::load();
+            // Linux: the wrapper Steam's launch options point at lives outside
+            // the AppImage, with Ludusavi beside it. The big screen's own start
+            // too: where Ludonimbus is only opened from Steam (DroidDeck, which
+            // has no background service) nothing else puts them in place or
+            // renews them after an update.
+            #[cfg(unix)]
+            if !matches!(handheld::mode(), handheld::Mode::Prompt(_)) {
+                if let Err(e) = ludonimbus_core::paths::install_runner() {
+                    ludonimbus_core::logger::log("app", format!("could not install the launch wrapper: {e}"));
+                }
+            }
             if !desktop {
                 if let Some(w) = app.get_webview_window("main") {
                     if handheld::prompt_dialog() {
@@ -168,11 +179,6 @@ fn main() {
             }
             // Ludonimbus's own shortcut, added by an older version, gets its Steam images.
             handheld::own_art_at_start(app.handle());
-            // Linux: the wrapper Steam's launch options point at lives outside the AppImage.
-            #[cfg(unix)]
-            if let Err(e) = ludonimbus_core::paths::install_runner() {
-                ludonimbus_core::logger::log("app", format!("could not install the launch wrapper: {e}"));
-            }
             // Linux: the background service an AppImage set up follows this
             // AppImage; Ludonimbus's own Steam shortcut, made inside an
             // AppImage by an older build, points into its temporary mount:

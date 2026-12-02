@@ -261,20 +261,29 @@ fn self_command_from(
 }
 
 /// The Steam launch wrapper: next to the current executable on Windows; on
-/// Linux and macOS the copy in `<data>/bin` (see [`install_runner`]).
+/// Linux and macOS the copy in `<data>/bin` (see [`install_runner`]), made
+/// now when it isn't there yet: the one in an AppImage is in its temporary
+/// mount, which Steam's launch options must never point at.
 pub fn runner_exe() -> PathBuf {
     if let Ok(p) = std::env::var("LUDONIMBUS_RUNNER") {
         if !p.trim().is_empty() {
             return PathBuf::from(p);
         }
     }
-    if cfg!(unix) {
+    #[cfg(unix)]
+    {
         let copy = data_dir().join("bin").join(RUNNER_NAME);
-        if copy.is_file() {
+        if copy.is_file() || (has_runner(&exe_dir()) && install_runner().is_ok() && copy.is_file()) {
             return copy;
         }
     }
     exe_dir().join(RUNNER_NAME)
+}
+
+/// The wrapper is in `dir` (an empty file is a development build's stand-in).
+#[cfg(unix)]
+fn has_runner(dir: &std::path::Path) -> bool {
+    std::fs::metadata(dir.join(RUNNER_NAME)).is_ok_and(|m| m.is_file() && m.len() > 0)
 }
 
 /// Linux / macOS: keep the wrapper (and a note where the app is) in
@@ -299,7 +308,8 @@ pub fn install_runner() -> std::io::Result<()> {
         let (src, dest) = (exe_dir().join(name), bin.join(name));
         // An empty file is a development build's stand-in.
         if std::fs::metadata(&src).is_ok_and(|m| m.is_file() && m.len() > 0) && !same(&src, &dest) {
-            let tmp = bin.join(format!("{name}.new"));
+            // A name of its own: the app and the background service may start together.
+            let tmp = bin.join(format!("{name}.{}.new", std::process::id()));
             std::fs::copy(&src, &tmp)?;
             std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
             std::fs::rename(&tmp, &dest)?;
