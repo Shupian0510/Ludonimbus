@@ -93,6 +93,15 @@ git merge origin/main
 - 微软的检查没通过时（比如安装包被误报），PR 会被打上标签并等待处理，需要去 PR 里看一下。
 - Komac 的版本固定在 `release.yml` 的 `KOMAC_VERSION` / `KOMAC_SHA256`；升级时两个一起改，哈希取自该版本 Release 里的 `SHA256SUMS`。
 
+## Discord
+
+Release 发布后，`release.yml` 的 `discord` 任务把这个版本的更新说明发到 Discord 的 `#updates` 频道：一条消息，先英文、后中文，每部分太长时截断并附上完整说明的链接（`scripts/discord-release.mjs`）。
+
+- 需要 `DISCORD_RELEASE_WEBHOOK`（见下面的 Secrets）；没有配置时这个任务直接跳过。
+- 发出去之前想看看样子：`gh release view v1.0.0 --json name,tagName,body,url > release.json`，然后 `node scripts/discord-release.mjs release.json --dry-run`。
+- 发失败时 Release 本身不受影响；修好以后在 Actions 里重新运行这个任务即可。
+- 不要再在仓库的 Settings → Webhooks 里给 Discord 加 GitHub webhook：它只发版本号和链接，和这个任务一起会推两条。
+
 ## 版本号和更新日志
 
 - 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)：修 bug 升补丁号，加功能升次版本号。1.0 之后，不兼容的改动（包括云端文件布局）升主版本号。
@@ -123,6 +132,7 @@ git merge origin/main
 | 手动运行 Release | 候选版：和正式版一样构建，不签名、不发布 | [`release.yml`](../.github/workflows/release.yml) |
 | 推送 `v*` 标签 | 标签与版本号一致、更新日志双语齐全，然后编译、代码签名（配置了 SignPath 时）、生成更新签名、发布 Release 和 `latest.json` | `release.yml` |
 | Release 发布后 | 给 winget-pkgs 提更新 PR（需要 `WINGET_TOKEN`） | `release.yml` 的 `winget` |
+| Release 发布后 | 把更新说明发到 Discord 的 `#updates`（需要 `DISCORD_RELEASE_WEBHOOK`） | `release.yml` 的 `discord` |
 | 推送到 `main` 且改了 `website/` | 部署文档站 | [`docs.yml`](../.github/workflows/docs.yml) |
 
 Linux 下载包只有一份构建定义（[`linux-package.yml`](../.github/workflows/linux-package.yml)），开发版和正式版都调用它。
@@ -151,6 +161,7 @@ Linux 下载包只有一份构建定义（[`linux-package.yml`](../.github/workf
 | `LUDONIMBUS_BAIDU_APP_KEY` / `LUDONIMBUS_BAIDU_SECRET_KEY` / `LUDONIMBUS_BAIDU_APP_NAME` | 内置的百度网盘应用。没有设置：官方构建不内置（见 [baidu-netdisk-setup.md](baidu-netdisk-setup.md)） |
 | `TAURI_SIGNING_PRIVATE_KEY` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | 更新签名私钥。**私钥丢失后无法再给已安装的用户推送更新**，本地备份在 `%USERPROFILE%\.tauri\ludonimbus.key` |
 | `WINGET_TOKEN` | 给 winget-pkgs 提 PR 用的 GitHub token：classic token，只勾 `public_repo`（Komac 不支持 fine-grained token）。它能写你所有的公开仓库，建议设过期时间，到期后换新的 |
+| `DISCORD_RELEASE_WEBHOOK` | Discord `#updates` 频道的 webhook 地址（频道设置 → Integrations → Webhooks → New Webhook → Copy Webhook URL）。拿到它的人都能往这个频道发消息，泄露了就在 Discord 里删掉这个 webhook、新建一个再填 |
 | `SIGNPATH_API_TOKEN` | SignPath 代码签名的 API token，和 Variables 里的 `SIGNPATH_ORGANIZATION_ID`（以及可选的 `SIGNPATH_PROJECT_SLUG`、`SIGNPATH_SIGNING_POLICY_SLUG`）一起配置，见 [code-signing.md](code-signing.md#2-通过后配置)；没配置时安装包不签名 |
 
 来自 fork 的 PR 读不到这些 Secrets。测试不需要它们；开发版和正式版只在本仓库的分支和标签上构建。
@@ -173,4 +184,5 @@ Linux 下载包只有一份构建定义（[`linux-package.yml`](../.github/workf
 - **Documentation site.** Deployed from `main`. Documentation of new features goes into `dev` with the feature and goes live with the release; corrections for the released version go through `docs/*` into `main`.
 - **Release contents.** Windows installer, its updater signature and `latest.json`; `Ludonimbus-linux-x86_64.tar.gz`; `Ludonimbus-decky.zip`. Code signing through SignPath pauses the release twice for approval (see [code-signing.md](code-signing.md)).
 - **winget.** The package is `Shupian0510.Ludonimbus`. After each release, the `winget` job runs Komac (pinned version and SHA-256) to open an update pull request on microsoft/winget-pkgs. It needs the `WINGET_TOKEN` secret and is skipped without it.
+- **Discord.** After each release, the `discord` job posts the version's notes (English, then Chinese, each cut with a link to the full notes when too long) to the Discord `#updates` channel with `scripts/discord-release.mjs`. It needs the `DISCORD_RELEASE_WEBHOOK` secret (that channel's webhook URL) and is skipped without it. Preview a message with `node scripts/discord-release.mjs release.json --dry-run`. Don't also add a GitHub webhook for Discord in the repository settings, or every release is posted twice.
 - **Repository settings.** A ruleset on each of `main` and `dev` (pull request, `ok` check, no force push, no deletion, no bypass list; 0 approvals until there is a second maintainer). Secrets are not available to pull requests from forks; tests don't need them.

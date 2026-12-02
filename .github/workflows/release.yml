@@ -346,3 +346,28 @@ jobs:
             --urls "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/Ludonimbus_${version}_x64-setup.exe" \
             --release-notes-url "https://github.com/${GITHUB_REPOSITORY}/releases/tag/${GITHUB_REF_NAME}" \
             --submit
+
+  # Post the release notes (English, then Chinese) to the Discord #updates
+  # channel. Needs the DISCORD_RELEASE_WEBHOOK secret (that channel's webhook
+  # URL); skipped without it.
+  discord:
+    needs: publish
+    runs-on: ubuntu-latest
+    env:
+      DISCORD_RELEASE_WEBHOOK: ${{ secrets.DISCORD_RELEASE_WEBHOOK }}
+    steps:
+      - uses: actions/checkout@v4
+        if: env.DISCORD_RELEASE_WEBHOOK != ''
+        with:
+          sparse-checkout: scripts
+      - name: Post the release notes to Discord
+        if: env.DISCORD_RELEASE_WEBHOOK != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_RELEASE_WEBHOOK }}
+        run: |
+          set -euo pipefail
+          gh release view "$TAG" --json name,tagName,body,url > release.json
+          node scripts/discord-release.mjs release.json
