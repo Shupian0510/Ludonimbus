@@ -327,7 +327,16 @@ impl Default for Retention {
 pub struct GameEntry {
     /// Stable id shared by all devices; also the cloud folder name.
     pub key: String,
+    /// What the game is called on screen and in Steam: the user can change
+    /// it any time, and nothing is matched by it once changed ([`Self::title`]).
     pub name: String,
+    /// The name the game's sources know it by (its rule, the emulator's
+    /// list, Ludusavi's database, the store), kept when the user renames it:
+    /// versions, save locations and artwork are matched by it
+    /// ([`crate::games::match_name`]). `None`: never renamed since 1.0, so
+    /// `name` is that name still.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     /// Built-in adapter providing the save rules (see `adapters/builtin.yaml`).
     pub adapter: Option<String>,
     /// Real game executable (what the Steam shortcut used to launch).

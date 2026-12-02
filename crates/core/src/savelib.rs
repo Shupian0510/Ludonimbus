@@ -68,7 +68,8 @@ pub fn known_scopes() -> std::collections::BTreeSet<String> {
 pub fn ids(g: &GameEntry) -> Vec<String> {
     let mut out = Vec::new();
     let scope = save_scope(g);
-    push_common(&mut out, &g.saves, g.ludusavi_title.as_deref(), &g.name, &scope);
+    // By the name its sources know it by: a rename doesn't part it from its other versions.
+    push_common(&mut out, &g.saves, g.ludusavi_title.as_deref(), games::match_name(g), &scope);
     if let Some(p) = g.exe.as_deref().and_then(xbox::package_name) {
         out.push(format!("xbox:{}", p.to_lowercase()));
     }
@@ -84,7 +85,7 @@ pub fn cloud_ids(cg: &CloudGame) -> Vec<String> {
     let mut out: Vec<String> = cg.ids.iter().filter(|i| !i.starts_with("name:") && !i.starts_with("fmt:")).cloned().collect();
     let mut again = Vec::new();
     let scope = save_scope(&entry_of(cg));
-    push_common(&mut again, &cg.saves, cg.ludusavi_title.as_deref(), &cg.name, &scope);
+    push_common(&mut again, &cg.saves, cg.ludusavi_title.as_deref(), cg.title.as_deref().unwrap_or(&cg.name), &scope);
     for id in again {
         if !out.contains(&id) {
             out.push(id);
@@ -426,6 +427,7 @@ pub fn entry_of(cg: &CloudGame) -> GameEntry {
     GameEntry {
         key: cg.key.clone(),
         name: cg.name.clone(),
+        title: cg.title.clone(),
         adapter: cg.adapter.clone(),
         saves: cg.saves.clone(),
         exclude: cg.exclude.clone(),

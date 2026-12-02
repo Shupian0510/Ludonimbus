@@ -33,6 +33,12 @@ pub struct SteamView {
     enabled: bool,
     /// Created by Ludonimbus ("Add to Steam"), so it can be removed again.
     created: bool,
+    /// The shortcut's name in Steam's file (`None`: not read). While Steam
+    /// runs it can be older than what the Steam plugin set.
+    name: Option<String>,
+    /// The name it should have: the game's, with the version when other
+    /// versions are in the library (`games::steam_name`).
+    wanted: String,
 }
 
 #[derive(Serialize, TS)]
@@ -40,6 +46,8 @@ pub struct SteamView {
 pub struct GameView {
     key: String,
     name: String,
+    /// The name it is matched by when the user renamed it (`GameEntry::title`).
+    title: Option<String>,
     adapter: Option<String>,
     adapter_name: Option<String>,
     platform: Option<String>,
@@ -196,6 +204,7 @@ fn game_view(
     GameView {
         key: g.key.clone(),
         name: g.name.clone(),
+        title: g.title.clone(),
         adapter: g.adapter.clone(),
         adapter_name: adapter.map(|a| a.name.clone()),
         platform: adapter.and_then(|a| a.platform_label()),
@@ -214,7 +223,14 @@ fn game_view(
         has_game_process: !eff.wait_for.is_empty(),
         ludusavi_title: g.ludusavi_title.clone(),
         auto_sync: g.auto_sync,
-        steam: g.steam.as_ref().map(|l| SteamView { account: l.account.clone(), appid: l.appid, enabled: l.enabled, created: l.created }),
+        steam: g.steam.as_ref().map(|l| SteamView {
+            account: l.account.clone(),
+            appid: l.appid,
+            enabled: l.enabled,
+            created: l.created,
+            name: steam::root(cfg).and_then(|r| steam::find_shortcut(&r, &l.account, l.appid).ok().flatten()).map(|s| s.name),
+            wanted: games::steam_name(cfg, g),
+        }),
         health: steam::health(cfg, g),
         art,
         running: watcher::runner_active(&g.key) || names.iter().any(|n| procs.contains(n)),

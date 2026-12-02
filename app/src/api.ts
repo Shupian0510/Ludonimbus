@@ -385,6 +385,8 @@ export const api = {
   qrSvg: (text: string) => invoke<string>("qr_svg", { text }),
   steamSetEnabled: (key: string, enabled: boolean, closeSteam: boolean) =>
     invoke<void>("steam_set_enabled", { key, enabled, closeSteam }),
+  /** Give the game's Steam shortcut the name it should have now (after a rename): live through the Steam plugin when it can, else with Steam closed (`STEAM_RUNNING` unless `closeSteam`). */
+  steamRename: (key: string, closeSteam: boolean) => invoke<boolean>("steam_rename", { key, closeSteam }),
   steamRepair: (key: string, closeSteam: boolean) => invoke<void>("steam_repair", { key, closeSteam }),
   /** Steam shows clearly less time for the game's shortcut than it had counted (it zeroed the count); null: it doesn't. */
   steamPlaytimeGap: (key: string) => invoke<SteamPlaytimeGap | null>("steam_playtime_gap", { key }),

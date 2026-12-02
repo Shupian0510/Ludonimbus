@@ -643,6 +643,7 @@ mod tests {
         CloudGame {
             key: key.into(),
             name: name.into(),
+            title: None,
             adapter: None,
             saves: Vec::new(),
             exclude: Vec::new(),

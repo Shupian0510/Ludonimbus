@@ -106,6 +106,7 @@ fn a_direct_switch_is_offered_the_games_other_versions() {
         .put_game(&CloudGame {
             key: "stardew-valley".into(),
             name: "Stardew Valley".into(),
+            title: None,
             adapter: None,
             saves: vec!["{appdata}/StardewValley/Saves/**".into()],
             exclude: vec![],

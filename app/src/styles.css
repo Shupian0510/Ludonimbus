@@ -5979,3 +5979,34 @@ code.sample {
 .steam-card.on .panel-head > svg:first-child {
   color: var(--accent);
 }
+/* Which version is in Steam (its mark) and what Steam calls it; another version in Steam, a click away. */
+.steam-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin: -6px 0 14px;
+  font-size: 13px;
+}
+.steam-meta-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.steam-name {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.steam-state.other {
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.steam-state.warn .btn {
+  margin-left: auto;
+}
+.steam-card .row {
+  flex-wrap: wrap;
+}
