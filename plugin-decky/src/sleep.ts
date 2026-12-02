@@ -27,7 +27,11 @@ export function beforeSleep(fn: () => void): () => void {
   let on: Registered = null;
   try {
     on = (SteamClient as any)?.System?.RegisterForOnSuspendRequest?.(fn);
-    on ??= suspendModule()?.RegisterForNotifyRequestSuspend?.(fn);
+    // Steam's services are answered: 1 is "OK".
+    on ??= suspendModule()?.RegisterForNotifyRequestSuspend?.(() => {
+      fn();
+      return 1;
+    });
   } catch {
     /* this Steam doesn't say */
   }

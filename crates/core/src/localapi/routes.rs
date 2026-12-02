@@ -403,11 +403,6 @@ fn appid_of(g: &GameEntry) -> Option<u32> {
     g.steam.as_ref().map(|l| l.appid).filter(|a| *a != 0).or_else(|| g.store.as_ref().map(|s| s.appid))
 }
 
-fn cache_check(key: &str, report: &StatusReport) {
-    let v = serde_json::to_value(report).ok();
-    let _ = state::update_game(key, |g| g.last_check = v);
-}
-
 fn steam_app_status(host: &dyn Host, appid: u32, account: Option<&str>, refresh: bool) -> ApiResult {
     let cfg = config::load()?;
     let Some(g) = steam::game_of_app(&cfg, appid, account).cloned() else {
@@ -536,7 +531,7 @@ fn game_status(host: &dyn Host, cfg: AppConfig, g: GameEntry, refresh: bool) -> 
     if refresh && stale && phase == "idle" {
         let ctx = Ctx::from_config(cfg.clone());
         let r = sync::check(&ctx, &g);
-        cache_check(&g.key, &r);
+        sync::note_check(&g.key, &r);
         report = Some(r);
         st = state::game(&g.key);
     }
@@ -678,7 +673,7 @@ fn games_list(host: &Arc<dyn Host>, refresh: bool) -> ApiResult {
                 if host.is_busy(&g.key) || host.game_running(&g) {
                     continue;
                 }
-                cache_check(&g.key, &sync::check(&ctx, &g));
+                sync::note_check(&g.key, &sync::check(&ctx, &g));
                 changes::notify();
             }
         });
@@ -737,7 +732,7 @@ fn start_sync_all(host: &Arc<dyn Host>) -> ApiResult {
             let result = sync::upload(&ctx, &g);
             log(format!("{}: sync all from Steam {:?}", g.key, result.as_ref().map_err(|e| format!("{e:#}"))));
             note_result(&g.key, &result);
-            cache_check(&g.key, &sync::check(&ctx, &g));
+            sync::note_check(&g.key, &sync::check(&ctx, &g));
             host.finished(&g, &result);
             drop(guard);
             changes::notify();
@@ -859,7 +854,7 @@ fn in_background(
             let result = work(&ctx, &g);
             log(format!("{}: {what} from Steam {:?}", g.key, result.as_ref().map_err(|e| format!("{e:#}"))));
             note_result(&g.key, &result);
-            cache_check(&g.key, &sync::check(&ctx, &g));
+            sync::note_check(&g.key, &sync::check(&ctx, &g));
             host.finished(&g, &result);
             drop(guard);
             changes::notify();
@@ -966,6 +961,7 @@ mod steam_plugin {
             collections: text(req, "cs", 300).filter(|cs| !cs.is_empty()),
             // Empty: Steam runs nothing. Missing: this plugin doesn't say.
             running: text(req, "run", 400).map(|r| r.split(',').filter_map(|a| a.trim().parse().ok()).collect()),
+            notice: text(req, "notice", 20).and_then(|n| n.parse().ok()),
         };
         Ok(plugin::poll(hello, config::load().ok().as_ref()))
     }

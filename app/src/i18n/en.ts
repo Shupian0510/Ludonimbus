@@ -2125,7 +2125,7 @@ export const achievements: typeof Zh.achievements = {
 export const policy: typeof Zh.policy = {
   notifySetting: "Notify about newer saves in the cloud",
   notifySettingHint:
-    'While Ludonimbus is in the tray, a system notification when a game that doesn\'t start through Steam gets newer saves in the cloud (another device played it). Click it to open the game, then choose "Sync".',
+    'While Ludonimbus is in the tray, a system notification when a game that doesn\'t start through Steam gets newer saves in the cloud (another device played it). Click it to open the game, then choose "Sync". Also when a game is open here and another device has newer progress; in the Steam Deck\'s Game Mode the Decky plugin shows it as a Steam notification.',
   playingSetting: "Back up while playing",
   playingSettingHint:
     "A while after the game saved, and before the device sleeps, its saves are uploaded: you can go on elsewhere without quitting it here. The saves are only read, nothing is written into the game.",

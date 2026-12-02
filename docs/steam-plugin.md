@@ -55,7 +55,7 @@ ludonimbus-agent ┘   （没有窗口的后台服务：Steam Deck 游戏模式�
 | GET | `/v1/games/{key}/newer` | （API 3）同一个游戏的另一个版本（例如 Steam 版和重编译版）在云端有更新的存档时返回 `{ key, name, label, snapshot }`，否则 `null` |
 | POST | `/v1/games/{key}/newer/{id}/apply` | （API 3）在后台把这份存档应用到这个游戏，立即返回 `{ started: true }`；`{id}` 不是 `newer` 给的那份时 404，游戏运行中或正在同步时 409 |
 | POST | `/v1/games/{key}/newer/{id}/dismiss` | （API 3）这份不再提示 |
-| GET | `/v1/steam/plugin/poll?session=&kind=&version=&caps=&account=&cs=&run=` | （API 5）插件每 2 秒问一次：报上自己能做什么（`caps`：`cloud`、`launchOptions`，API 7 起还有 `artwork`、`shortcutIcon`，API 8 起还有 `collections`，API 9 起还有 `addShortcut`，API 10 起还有 `shortcutName`），取走等着它的请求。`cs`（API 8）是它同步收藏夹走到哪了（`noapi`、`nobackend`、`wait`、`more`、`ok`、`err:<原因>`），变了就写进 `steamplugin.log`。`run`（API 12，只有 Decky 插件带）是 Steam 正在运行的游戏的 appid，逗号隔开，没有在运行的就是空的，读不到时不带，见下面「Steam 正在运行什么」。返回 `{ requests: [{ id, appid, account, kind: "read" \| "cloud" \| "launchOptions" \| "artwork" \| "clearArtwork" \| "shortcutIcon" \| "shortcutName" \| "addShortcut", on?, value?, asset?, path?, name?, exe?, startDir?, launchOptions? }], watch: [appid…], resend, apiVersion }`。见下面「经插件改 Steam 的设置」和「Steam 里的封面」 |
+| GET | `/v1/steam/plugin/poll?session=&kind=&version=&caps=&account=&cs=&run=&notice=` | （API 5）插件每 2 秒问一次：报上自己能做什么（`caps`：`cloud`、`launchOptions`，API 7 起还有 `artwork`、`shortcutIcon`，API 8 起还有 `collections`，API 9 起还有 `addShortcut`，API 10 起还有 `shortcutName`），取走等着它的请求。`cs`（API 8）是它同步收藏夹走到哪了（`noapi`、`nobackend`、`wait`、`more`、`ok`、`err:<原因>`），变了就写进 `steamplugin.log`。`run`（API 12，只有 Decky 插件带）是 Steam 正在运行的游戏的 appid，逗号隔开，没有在运行的就是空的，读不到时不带，见下面「Steam 正在运行什么」。`notice`（API 12，只有 Decky 插件带）是它最后显示的那条提示的 `seq`，带了的话返回值里多一个 `notices`，见下面「在 Steam 里提示」。返回 `{ requests: [{ id, appid, account, kind: "read" \| "cloud" \| "launchOptions" \| "artwork" \| "clearArtwork" \| "shortcutIcon" \| "shortcutName" \| "addShortcut", on?, value?, asset?, path?, name?, exe?, startDir?, launchOptions? }], watch: [appid…], resend, apiVersion }`。见下面「经插件改 Steam 的设置」和「Steam 里的封面」 |
 | GET | `/v1/steam/plugin/art/{id}?session=` | （API 7）插件取走的 `artwork` 请求的图片 `{ data, mime }`（base64；`image/png`、`image/jpeg`、`image/webp`）。只给取走它、还没回答的那次插件运行（`session`），否则 404；最大 6 MiB |
 | POST | `/v1/steam/plugin/done/{id}?session=&ok=1\|0&error=&<报告>` | （API 5）插件做完一个请求，带上 Steam 现在的设置（封面的请求不带） |
 | POST | `/v1/steam/apps/{appid}/report?session=&account=&<报告>` | （API 5）插件主动报告 `watch` 里的游戏在 Steam 里的设置（变了才报） |
@@ -136,6 +136,20 @@ Decky 插件每次 `poll` 带上 Steam 自己列出的正在运行的游戏（`R
 - **睡眠前**：Decky 插件监听 Steam 的睡眠请求（`src/sleep.ts`：`SteamClient.System.RegisterForOnSuspendRequest`，没有时找 Steam 页面里的 `RegisterForNotifyRequestSuspend`），调 `/v1/sleep`；有 systemd 时后台服务用 `systemd-inhibit --mode=delay` 请它等一下（系统一般最多等 5 秒）。DroidDeck 的睡眠是从外面把整个会话停住，插件听不到，靠平时那几次。
 - **不在 Windows 上自动做**：Windows 上别的程序开着文件时，游戏可能换不掉它。
 - **睡眠不算游戏时间**：后台服务、包装器、应用的循环发现两次之间的时钟多走了 30 秒以上，就是睡眠（`process::rest`），从这一局里扣掉（`played::Sitting`）。包装器每分钟重写一次标记（`aliveAt`、`asleepSecs`），和会话一起没了的（没电、关机），这一局记到最后一次。
+
+### 在 Steam 里提示（API 12）
+
+只在要用户处理时弹 Steam 自己的通知，一切正常时不说话。实现在 `crates/core/src/notices.rs`：提示排在提供接口的程序里（最多 10 条、留 30 分钟），插件下次 `poll` 取走（`notices: [{ seq, kind, key, title, text }]`），显示后在下一次 `poll` 的 `notice` 里说看到哪一条了；文字由应用按界面语言给，点一下打开快捷菜单的 Decky 页。同一件事只说一次，程序重新启动也一样（`notified.json`，和托盘的通知共用）。
+
+| `kind` | 什么时候 |
+|---|---|
+| `conflict` | 后台的同步发现两边都有新的进度。包装器自己会问的不重复说 |
+| `notUploaded` | 玩完 4 分钟存档还没传上去（有网络时），带上原因；一局只说一次 |
+| `newer` | 游戏开着，别的设备上有更新的进度：先退出再启动（启动前会取回的），或者先退出、取回、再启动。跟着设置「云端有更新时通知」 |
+| `store` | 没能改成同步，或者 Steam 云又打开了 |
+| `other` | 应用开着时（游戏模式里桌面通知显示不出来）它要说的 |
+
+「别的设备」的消息从 `crates/core/src/news.rs` 来，托盘应用和后台服务共用：每隔几分钟列一次 `devices/`（`sync::auto::Doorbell`），有人传了新的就看那几个游戏；游戏开始 30 秒后、唤醒 10 秒后也看一次，没连上就 30 秒后再看（最多 10 次）。开着的游戏只看、不写；没开着的、打开了「联网自动同步」的在关了两分钟后同步。后台服务在没有游戏开着、也没有打开联网自动同步的游戏时，15 分钟看一次。
 
 ### 没有接口的程序怎么用插件（API 12）
 
@@ -220,6 +234,7 @@ Steam 里快捷方式的名字只是给人看的，跟着 Ludonimbus 里的游�
 - 正在玩（或最近启动）的游戏：封面（`art/wide`，没有时 `art/cover`）、状态、立即同步 / 取回 / 冲突二选一（两份各一行：云端的设备和时间、本机的时间和大小；按钮下面一行说选了会怎样）、「保留这一份」、另一个版本的更新存档、版本列表和「设为当前」（先用 Steam 的对话框确认，说法和应用里一样：换掉这里的存档、会影响哪些设备、现在的先保留）、「改成同步」（只备份的 Steam 游戏）。玩的时候不显示「等待上传」（欠着的是玩完后的那一次）。
 - 正在玩的游戏（没有时是 Steam 里打开着页面的那个）不在游戏库里：「加入 Ludonimbus」（API 11），不知道存档在哪里时写原因，去 Ludonimbus 的「添加游戏」里指定。连的是 API 11 以前的应用时照旧只写一句话。
 - 启动前也同步（API 12，插件连着时）：没走包装器的快捷方式和没有 Steam 云的 Steam 游戏有「启动前也同步」，备份中的 Steam 游戏有「改成同步」（玩的时候也能按，退出后才改，可以「不改了」）；加入游戏时在 Steam 的对话框里一起选「同步」还是「只备份」。
+- 提示（API 12）：`notices` 用 Steam 的通知显示，见上面「在 Steam 里提示」。
 - 玩的时候（API 12）：那个按钮是「立即备份」（`checkpoint`），用 Steam 的通知说结果；睡眠前自己来一次，见上面「玩的时候上传」。
 - 全部游戏（API 6）：每个游戏一行（图标、名字、状态），一个按钮：立即同步，云端更新或本机存档不见了时「取回」，冲突时「选一份…」（Steam 的对话框：两份的事实、用云端的 / 用本机的）；上面是「全部同步」。需要处理的排在前面。
 - 「取回」和「使用云端存档」带上看到的那份和本机存档（API 7），有 `writeNotes` 时先用 Steam 的对话框说一遍再做。连的是 API 7 以前的应用时照旧（不带，也没有那几行）。

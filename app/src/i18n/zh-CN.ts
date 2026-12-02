@@ -2155,7 +2155,7 @@ export const achievements = {
 /** 写进本机的方针（docs/archive/plan-positioning.md）：同步、和云端不一样的游戏、全部同步、共用进度、通知。 */
 export const policy = {
   notifySetting: "云端有更新时通知",
-  notifySettingHint: "Ludonimbus 在托盘里时，不经 Steam 启动的游戏在云端有了更新的存档（别的设备玩过），弹一条系统通知。点一下打开这个游戏，按「同步」。",
+  notifySettingHint: "Ludonimbus 在托盘里时，不经 Steam 启动的游戏在云端有了更新的存档（别的设备玩过），弹一条系统通知。点一下打开这个游戏，按「同步」。游戏正开着而别的设备上有更新的进度时也会说；Steam Deck 的游戏模式里由 Decky 插件用 Steam 的通知说。",
   playingSetting: "玩的时候也备份",
   playingSettingHint: "游戏存档后过一会儿上传一份，设备睡眠前也会。游戏没退出，别的设备也能接着玩。只读存档，不往游戏里写。",
   differ: (n: number) => `${n} 个游戏和云端不一样`,

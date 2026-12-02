@@ -17,6 +17,9 @@
 //!   minutes and right after syncing goes on again.
 //! - The saves of a game that is being played, uploaded a while after it
 //!   saved and before the device sleeps ([`crate::checkpoints`]).
+//! - The other devices' news ([`crate::news`]: online auto-sync, a game open
+//!   here that another device moved on), and what the user is told inside
+//!   Steam ([`crate::notices`]).
 //! - Games played without the launch wrapper (games Steam installed, mostly:
 //!   Game Mode starts them itself): their sessions and the sync after each
 //!   ([`follow`]), by what the Steam plugin says Steam runs and by the
@@ -35,12 +38,16 @@ use crate::checkpoints;
 use crate::config::{AppConfig, GameEntry, StoreMode};
 use crate::localapi::plugin::Running;
 use crate::localapi::{self, Busy, Guard, Host};
+use crate::news::{self, Told};
+use crate::notices::{self, Kind, Teller};
 use crate::played::{Played, Playing, Signs, Sitting};
 use crate::playtime::{self, Via};
+use crate::state;
 use crate::steamcloud::{self, Polled, Wanted};
 use crate::sync::{self, Ctx, Kept};
-use crate::{catchup, config, logger, pause, process};
+use crate::{catchup, config, logger, pause, process, tr};
 use chrono::Utc;
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -56,6 +63,9 @@ const PROGRAMS_BESIDE_STEAM: Duration = Duration::from_secs(60);
 const TICK: Duration = Duration::from_secs(5);
 /// After the device slept: the network takes a moment to come back.
 const AFTER_WAKING: Duration = Duration::from_secs(10);
+/// A game that started is looked at this long after: its launch wrapper is
+/// done by then, mostly.
+const AFTER_START: Duration = Duration::from_secs(30);
 /// How often Steam's games are looked at ([`steam_games`]).
 const STEAM_EVERY: Duration = Duration::from_secs(10 * 60);
 
@@ -128,6 +138,8 @@ fn backlog(busy: &Busy, cfg: &AppConfig) -> bool {
             }
             Err(e) => {
                 log(format!("{key}: post-exit (handed over) failed: {e:#}"));
+                // Why, for the panel and the notice.
+                let _ = state::update_game(key, |s| s.last_error = Some(format!("{e:#}")));
                 ok = false;
             }
         }
@@ -206,11 +218,34 @@ fn steam_games(busy: &Busy, cfg: &AppConfig) {
         match steamcloud::poll(&ctx, g) {
             Ok(Polled::Nothing) => {}
             Ok(Polled::Offline) => return,
-            Ok(Polled::Demoted(_)) => log(format!("{}: Steam Cloud is on again; backup only from now on", g.key)),
+            Ok(Polled::Demoted(_)) => {
+                log(format!("{}: Steam Cloud is on again; backup only from now on", g.key));
+                notices::push(
+                    Kind::Store,
+                    g,
+                    tr!("Steam 云存档又打开了，之后只备份它的存档。", "Steam Cloud is on again; from now on its saves are only backed up."),
+                );
+            }
             Ok(Polled::Synced(out)) => log(format!("{}: background sync (no wrapper) {out:?}", g.key)),
             Err(e) => log(format!("{}: background sync (no wrapper) failed: {e:#}", g.key)),
         }
     }
+}
+
+/// What the rounds of [`news`] tell: the panels show it; a game that is open
+/// here while another device moved on is said at once, where that is on
+/// (`notices_on`).
+fn hear(t: Told, notices_on: bool) {
+    if let Told::Checked { game, report, up } = t {
+        sync::note_check(&game.key, report);
+        if let Some((id, text)) = notices::newer_elsewhere(game, report).filter(|_| up && notices_on) {
+            if notices::once(format!("open:{}", game.key), &id) {
+                log(format!("{}: {text}", game.key));
+                notices::push(Kind::Newer, game, text);
+            }
+        }
+    }
+    localapi::changes::notify();
 }
 
 /// What names the process the service belongs to: it stops when that one is
@@ -270,6 +305,8 @@ pub fn run(once: bool, parent: Option<u32>) {
     let mut next_backlog = Instant::now() + Duration::from_secs(20);
     let backlog_running = Arc::new(AtomicBool::new(false));
     let mut checkpoints = checkpoints::Background::default();
+    let mut news = news::Background::new(true);
+    let mut told = Teller::default();
     let mut next_programs = Instant::now();
     let mut next_steam = Instant::now() + Duration::from_secs(90);
     let steam_running = Arc::new(AtomicBool::new(false));
@@ -305,6 +342,8 @@ pub fn run(once: bool, parent: Option<u32>) {
         let paused = pause::is_paused();
         if !app_runs {
             if let Ok(cfg) = config::load() {
+                // What there was before is known; what is found from here on is news.
+                told.begin();
                 catchup::stale_runners(&cfg, None, &|m| log(m));
                 let steam = Running::load();
                 let programs = Instant::now() >= next_programs;
@@ -317,13 +356,25 @@ pub fn run(once: bool, parent: Option<u32>) {
                 }
                 // Read only when it is time for a look.
                 let playing = cfg.games.iter().filter_map(|g| Some((g.clone(), catchup::runner_sitting(&g.key).or_else(|| lock(&played).sitting(&g.key))?)));
-                let begin = busy.clone();
-                let told = |_: &str, r: &anyhow::Result<Kept>| {
-                    if matches!(r, Ok(Kept::Uploaded)) {
-                        localapi::changes::notify();
-                    }
+                let (begin, asker) = (busy.clone(), news.asker());
+                let done = move |key: &str, r: &anyhow::Result<Kept>| match r {
+                    Ok(Kept::Uploaded) => localapi::changes::notify(),
+                    // The cloud has something else: what, and is it told?
+                    Ok(Kept::Held) => asker.ask(key, Duration::ZERO),
+                    _ => {}
                 };
-                checkpoints.tick(&cfg, playing, move |key| begin.begin(key), told);
+                checkpoints.tick(&cfg, playing, move |key| begin.begin(key), done);
+                // The other devices' news, and what to tell inside Steam.
+                let up: HashSet<String> = lock(&played).keys().map(str::to_string).collect();
+                for key in told.started(&up) {
+                    news.asker().ask(&key, AFTER_START);
+                }
+                let begin = busy.clone();
+                let notices_on = cfg.cloud_newer_notifications;
+                news.tick(&cfg, &up, &|key| busy.is_busy(key) || sync::sync_running(key), move |key| begin.begin(key), move |t| hear(t, notices_on));
+                if !paused {
+                    told.look(&cfg, &up);
+                }
                 if Instant::now() >= next_steam && !steam_running.swap(true, Ordering::SeqCst) {
                     next_steam = Instant::now() + STEAM_EVERY;
                     let (busy, running, cfg) = (busy.clone(), steam_running.clone(), cfg.clone());
@@ -337,8 +388,12 @@ pub fn run(once: bool, parent: Option<u32>) {
                 if due && !wanted_running.swap(true, Ordering::SeqCst) {
                     let (busy, running, wanted, cfg) = (busy.clone(), wanted_running.clone(), wanted.clone(), cfg.clone());
                     std::thread::spawn(move || {
-                        for (key, result) in steamcloud::finish_wanted(&Ctx::from_config(cfg), &wanted, &steamcloud::plugin_hands, &|key| busy.begin(key)) {
-                            log(format!("{key}: switched to sync: {:?}", result.map(|_| ()).map_err(|e| format!("{e:#}"))));
+                        let ctx = Ctx::from_config(cfg);
+                        for (key, result) in steamcloud::finish_wanted(&ctx, &wanted, &steamcloud::plugin_hands, &|key| busy.begin(key)) {
+                            log(format!("{key}: switched to sync: {:?}", result.as_ref().map(|_| ()).map_err(|e| format!("{e:#}"))));
+                            if let (Err(e), Some(g)) = (&result, ctx.cfg.game(&key)) {
+                                notices::push(Kind::Store, g, tr!("没有改成同步：{}", "Not switched to sync: {}", steamcloud::plain(e)));
+                            }
                             localapi::changes::notify();
                         }
                         running.store(false, Ordering::SeqCst);
@@ -373,8 +428,10 @@ pub fn run(once: bool, parent: Option<u32>) {
         if !slept.is_zero() {
             log(format!("awake again after {}s", slept.as_secs()));
             lock(&played).slept(slept);
-            // What waits goes up once the network is back.
+            // What waits goes up once the network is back; and what did the
+            // other devices do meanwhile?
             next_backlog = next_backlog.min(Instant::now() + AFTER_WAKING);
+            news.wake(AFTER_WAKING);
         }
     }
 }

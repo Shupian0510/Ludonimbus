@@ -22,6 +22,8 @@
 use chrono::{DateTime, Utc};
 use ludonimbus_core::catchup::{self, Wrapper};
 use ludonimbus_core::localapi;
+use ludonimbus_core::news::{self, Told};
+use ludonimbus_core::notices::{self, Teller};
 use ludonimbus_core::played::Sitting;
 use ludonimbus_core::playtime::{self, Via};
 use ludonimbus_core::snapshot::Trigger;
@@ -169,6 +171,12 @@ fn background_sync(app: &AppHandle, cfg: &config::AppConfig, g: &config::GameEnt
         );
     });
 }
+
+/// After the device slept: the network takes a moment to come back.
+const AFTER_WAKING: Duration = Duration::from_secs(10);
+/// A game that started is looked at this long after: its launch wrapper is
+/// done by then, mostly.
+const AFTER_START: Duration = Duration::from_secs(30);
 
 /// The first look at the backlog after the app starts.
 const BACKLOG_FIRST: Duration = Duration::from_secs(10);
@@ -443,16 +451,6 @@ impl Wanted {
     }
 }
 
-/// After a game (or the emulator it runs in) was last seen running, the
-/// background waits this long before writing into its saves.
-const AUTO_QUIET: Duration = Duration::from_secs(2 * 60);
-/// How often the cards are read again for the games' choices of online
-/// auto-sync (the records that changed only).
-const AUTO_LEARN: Duration = Duration::from_secs(15 * 60);
-/// Every game with online auto-sync is looked at this often anyway, rung or
-/// not: a device that couldn't rewrite its record is caught up with.
-const AUTO_FULL: Duration = Duration::from_secs(60 * 60);
-
 /// Look for news now instead of at the next round (the window came to the
 /// front).
 static AUTO_WAKE: AtomicBool = AtomicBool::new(false);
@@ -462,130 +460,35 @@ pub fn wake_auto_pull() {
     AUTO_WAKE.store(true, Ordering::SeqCst);
 }
 
-/// Online auto-sync and the other devices' news, in the background
-/// (`sync::auto`). Every few minutes (by cloud: `auto::every`), one listing
-/// of `devices/` tells which save lines another device moved on
-/// (`auto::Doorbell`).
-/// - A game on such a line whose line has auto-sync on is synced: a newer
-///   version is written when it simply continues the saves here, once the
-///   game has been closed for two minutes. A conflict is left for the user
-///   and told.
-/// - Any other game on such a line is checked, so that the tray tells the
-///   user its cloud has newer saves (`notify::after_check`): the checks of
-///   the window don't run while it is hidden.
-struct AutoPull {
-    next: Instant,
-    learned: Option<Instant>,
-    full: Option<Instant>,
-    /// When each game was last seen running.
-    up_at: HashMap<String, Instant>,
-    bell: Arc<Mutex<sync::auto::Doorbell>>,
-    running: Arc<AtomicBool>,
-}
-
-impl AutoPull {
-    fn new() -> AutoPull {
-        AutoPull {
-            next: Instant::now() + BACKLOG_FIRST,
-            learned: None,
-            full: None,
-            up_at: HashMap::new(),
-            bell: Arc::new(Mutex::new(sync::auto::Doorbell::default())),
-            running: Arc::new(AtomicBool::new(false)),
+/// What the rounds of [`news`] tell: the window and the tray
+/// ([`crate::notify`]).
+fn hear(app: &AppHandle, notify: bool, told: Told) {
+    match told {
+        Told::Choices => {
+            let _ = app.emit("library-changed", ());
         }
-    }
-
-    /// Called every tick of the watcher.
-    fn tick(&mut self, app: &AppHandle, cfg: &config::AppConfig, playing: &played::Playing) {
-        let now = Instant::now();
-        for g in &cfg.games {
-            if playing.of(g) {
-                self.up_at.insert(g.key.clone(), now);
-            }
-        }
-        if self.running.load(Ordering::SeqCst) {
-            return;
-        }
-        let woken = AUTO_WAKE.swap(false, Ordering::SeqCst);
-        if (!woken && now < self.next) || ludonimbus_core::pause::is_paused() || cfg.cloud == config::CloudConfig::None {
-            return;
-        }
-        self.next = now + sync::auto::every(&cfg.cloud);
-        let learn = self.learned.is_none_or(|t| now - t >= AUTO_LEARN);
-        if learn {
-            self.learned = Some(now);
-        }
-        let full = self.full.is_none_or(|t| now - t >= AUTO_FULL);
-        if full {
-            self.full = Some(now);
-        }
-        let quiet: HashSet<String> = cfg
-            .games
-            .iter()
-            .filter(|g| self.up_at.get(&g.key).is_none_or(|t| now - *t >= AUTO_QUIET))
-            .filter(|g| !crate::busy::is_busy(&g.key) && !sync::sync_running(&g.key))
-            .map(|g| g.key.clone())
-            .collect();
-        self.running.store(true, Ordering::SeqCst);
-        let (app, cfg, running, bell) = (app.clone(), cfg.clone(), self.running.clone(), self.bell.clone());
-        std::thread::spawn(move || {
-            auto_round(&app, cfg, &bell, &quiet, learn, full);
-            running.store(false, Ordering::SeqCst);
-        });
-    }
-}
-
-/// One round of [`AutoPull`].
-fn auto_round(app: &AppHandle, cfg: config::AppConfig, bell: &Mutex<sync::auto::Doorbell>, quiet: &HashSet<String>, learn: bool, full: bool) {
-    let ctx = Ctx::from_config(cfg);
-    let Ok(cloud) = ctx.cloud() else { return };
-    if learn {
-        match sync::auto::learn(&ctx) {
-            Ok(changed) if !changed.is_empty() => {
-                let _ = app.emit("library-changed", ());
-            }
-            Ok(_) => {}
-            Err(e) => logger::log("watcher", format!("reading the cards for online auto-sync failed: {e:#}")),
-        }
-    }
-    let rung = match bell.lock().unwrap_or_else(|e| e.into_inner()).look(cloud.files(), &ctx.cfg.device.id) {
-        Ok(r) => r,
-        // Offline: the next round looks again.
-        Err(_) => return,
-    };
-    let notices = ctx.cfg.cloud_newer_notifications;
-    for g in &ctx.cfg.games {
-        let st = ludonimbus_core::state::game(&g.key);
-        let Some(line) = st.line.as_ref() else { continue };
-        let news = rung.as_ref().is_some_and(|r| r.contains(line.dir()));
-        if sync::auto::on(g) {
-            // The first look and the hourly one cover every such game.
-            if !(news || full || rung.is_none()) || !quiet.contains(&g.key) || st.conflict.is_some() {
-                continue;
-            }
-            let Some(_busy) = crate::busy::begin(&g.key) else { continue };
-            match sync::sync(&ctx, g, Resolution::Auto, Trigger::Passive) {
-                Ok(out) => {
-                    match &out {
-                        Outcome::Pulled { device, .. } => crate::notify::auto_pulled(app, notices, g, device),
-                        Outcome::Conflict { .. } => {
-                            let cloud_id = ludonimbus_core::state::game(&g.key).conflict.map(|c| c.cloud_id).unwrap_or_default();
-                            crate::notify::auto_conflict(app, notices, g, &cloud_id);
-                        }
-                        _ => {}
-                    }
-                    if !matches!(out, Outcome::UpToDate | Outcome::NothingToSave) {
-                        logger::log("watcher", format!("{}: online auto-sync {out:?}", g.key));
-                        let _ = app.emit("sync-finished", SyncEvent { key: g.key.clone(), name: g.name.clone(), outcome: Some(out), error: None });
-                    }
+        Told::Synced(g, Ok(out)) => {
+            match out {
+                Outcome::Pulled { device, .. } => crate::notify::auto_pulled(app, notify, g, device),
+                Outcome::Conflict { .. } => {
+                    let cloud_id = ludonimbus_core::state::game(&g.key).conflict.map(|c| c.cloud_id).unwrap_or_default();
+                    crate::notify::auto_conflict(app, notify, g, &cloud_id);
                 }
-                Err(e) => logger::log("watcher", format!("{}: online auto-sync failed: {e:#}", g.key)),
+                _ => {}
             }
-        } else if news && g.auto_sync && !crate::commands::overview::auto_pull(g) {
-            // Another device moved on: the tray says so (once per version).
-            let report = sync::check(&ctx, g);
-            crate::commands::saves::cache_check(&g.key, &report);
-            crate::notify::after_check(app, notices, g, &report);
+            if !matches!(out, Outcome::UpToDate | Outcome::NothingToSave) {
+                let _ = app.emit("sync-finished", SyncEvent { key: g.key.clone(), name: g.name.clone(), outcome: Some(out.clone()), error: None });
+            }
+        }
+        Told::Synced(_, Err(_)) => {}
+        // Another device moved on: the tray says so (once per version).
+        Told::Checked { game, report, up } => {
+            sync::note_check(&game.key, report);
+            if up {
+                crate::notify::while_open(app, notify, game, report);
+            } else {
+                crate::notify::after_check(app, notify, game, report);
+            }
         }
     }
 }
@@ -653,9 +556,10 @@ pub fn spawn(app: AppHandle) {
         let wanted = Wanted::default();
         let mut backlog = Backlog::new();
         let mut unwrapped = Unwrapped::new();
-        let mut auto_pull = AutoPull::new();
+        let mut news = news::Background::new(false);
         let mut tick: u64 = 0;
         let mut checkpoints = checkpoints::Background::default();
+        let mut teller = Teller::default();
         loop {
             let slept = process::rest(Duration::from_secs(3));
             seen_at.values_mut().for_each(|s| s.slept(slept));
@@ -735,11 +639,14 @@ pub fn spawn(app: AppHandle) {
             // Uploads while a game is played, where that is done (Linux).
             let up = cfg.games.iter().filter_map(|g| Some((g.clone(), catchup::runner_sitting(&g.key).or_else(|| seen_at.get(&g.key).copied())?)));
             let told = {
-                let app = app.clone();
-                move |key: &str, r: &anyhow::Result<sync::Kept>| {
-                    if matches!(r, Ok(sync::Kept::Uploaded)) {
+                let (app, asker) = (app.clone(), news.asker());
+                move |key: &str, r: &anyhow::Result<sync::Kept>| match r {
+                    Ok(sync::Kept::Uploaded) => {
                         let _ = app.emit("sync-finished", SyncEvent { key: key.to_string(), name: String::new(), outcome: None, error: None });
                     }
+                    // The cloud has something else: what, and is it told?
+                    Ok(sync::Kept::Held) => asker.ask(key, Duration::ZERO),
+                    _ => {}
                 }
             };
             checkpoints.tick(&cfg, up, |key| crate::busy::begin(key).map(|g| Box::new(g) as localapi::Guard), told);
@@ -747,7 +654,28 @@ pub fn spawn(app: AppHandle) {
             wanted.tick(&app, &cfg);
             backlog.tick(&app, &cfg, &playing);
             unwrapped.tick(&app, &cfg, &playing);
-            auto_pull.tick(&app, &cfg, &playing);
+            if AUTO_WAKE.swap(false, Ordering::SeqCst) {
+                news.wake(Duration::ZERO);
+            } else if !slept.is_zero() {
+                news.wake(AFTER_WAKING);
+            }
+            let open: HashSet<String> = cfg.games.iter().filter(|g| playing.of(g)).map(|g| g.key.clone()).collect();
+            teller.begin();
+            for key in teller.started(&open) {
+                news.asker().ask(&key, AFTER_START);
+            }
+            let (hearing, notify) = (app.clone(), cfg.cloud_newer_notifications);
+            news.tick(
+                &cfg,
+                &open,
+                &|key| crate::busy::is_busy(key) || sync::sync_running(key),
+                |key| crate::busy::begin(key).map(|g| Box::new(g) as localapi::Guard),
+                move |t| hear(&hearing, notify, t),
+            );
+            // In Game Mode with the app open: what the agent would tell there.
+            if cfg!(target_os = "linux") && notices::plugin_here() && !ludonimbus_core::pause::is_paused() {
+                teller.look(&cfg, &open);
+            }
 
             if tick.is_multiple_of(5) {
                 let stamp = vdf_stamp(&cfg);

@@ -14,16 +14,18 @@
 //     shortcut at once, a game Steam installed once it has ended;
 //   - backing up a game while it runs (API 12), also before the device sleeps
 //     (sleep.ts);
+//   - a notification of Steam's own where there is something to do (API 12):
+//     it opens this menu;
 //   - pausing syncing on this device, and going on;
 //   - when Ludonimbus doesn't answer: starting its background service.
 // What it shows is read again when the app says something changed (a
 // long poll, `GET /v1/changes`, API 6); an older app is asked every few
 // seconds instead. Everything works with the controller.
 import { callable, definePlugin, toaster, useQuickAccessVisible as apiQuickAccessVisible } from "@decky/api";
-import { ButtonItem, ConfirmModal, PanelSection, PanelSectionRow, Router, showModal, staticClasses, useQuickAccessVisible as uiQuickAccessVisible } from "@decky/ui";
+import { ButtonItem, ConfirmModal, Navigation, PanelSection, PanelSectionRow, QuickAccessTab, Router, showModal, staticClasses, useQuickAccessVisible as uiQuickAccessVisible } from "@decky/ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FaCloud } from "react-icons/fa";
-import { SteamHands } from "./hands";
+import { SteamHands, type Notice } from "./hands";
 import { beforeSleep } from "./sleep";
 
 type Reply<T> = { ok: boolean; status: number; body: T & { error?: string } };
@@ -45,8 +47,25 @@ function runningApps(): number[] | null {
   return null;
 }
 
-/** Steam's Steam Cloud switches and launch options, for Ludonimbus (API 5), and what Steam runs (API 12). */
-const hands = new SteamHands(request, runningApps);
+/** A notification of Steam's own; pressing it opens the quick access menu on Decky's tab. */
+function tell(n: Notice) {
+  toaster.toast({
+    title: n.title || "Ludonimbus",
+    body: n.text,
+    icon: <FaCloud />,
+    duration: 8000,
+    onClick: () => {
+      try {
+        Navigation.OpenQuickAccessMenu(QuickAccessTab.Decky);
+      } catch {
+        /* this Steam has no such menu */
+      }
+    },
+  });
+}
+
+/** Steam's Steam Cloud switches and launch options, for Ludonimbus (API 5), what Steam runs and what to tell in Steam (API 12). */
+const hands = new SteamHands(request, runningApps, tell);
 
 /** Whether the quick access menu is open (older loaders: @decky/ui's copy). */
 const useQuickAccessVisible: () => boolean = apiQuickAccessVisible ?? uiQuickAccessVisible ?? (() => true);

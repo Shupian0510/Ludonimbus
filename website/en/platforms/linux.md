@@ -57,6 +57,8 @@ Questions that need your choice at launch (a [conflict](../sync/conflicts.md), f
 
 With [Decky Loader](https://decky.xyz/) installed, you can add a Ludonimbus panel to the Quick Access Menu: the current game's cloud save status, "Sync now", resolving a conflict, the list of saves and "Make current". If the game isn't in the library yet, "Add to Ludonimbus" adds it; choose Sync and from then on the newest saves are taken before it starts and uploaded after you quit (a Steam store game is switched to sync once you quit it). For a game already in the library, "Sync before launch too" does the same. Steam stays open. While a game runs the button is "Back up now", without quitting it.
 
+A Steam notification tells you when there's something to do, and opens the panel when pressed: two different progresses, saves still not uploaded a while after playing, or newer progress on another device while the game is open here. Nothing pops up while all is well; the last kind follows "Notify about newer saves in the cloud" in Settings.
+
 In the first-run guide's "Set up this device", or under Settings → Big screen & Switch (big screen mode: Settings › Steam), click Install on the "Decky plugin" row: Decky Loader installs the plugin itself, with no terminal and no password. Installed in Game Mode, the panel shows right away; installed in Desktop Mode, it shows once you switch to Game Mode.
 
 Without Decky Loader, Install opens a terminal that runs its official installer first (choose Release), which asks for your password (sudo); if you haven't set a password on the Deck yet, run `passwd` in a terminal first. Or install Decky Loader by the instructions on [decky.xyz](https://decky.xyz/) first, then come back and install the plugin with one click.
