@@ -5,7 +5,7 @@ Ludonimbus 都在 [GitHub Releases](https://github.com/Shupian0510/Ludonimbus/re
 | 设备 | 下载 |
 |---|---|
 | Windows 10 / 11（64 位） | `Ludonimbus_x.y.z_x64-setup.exe` |
-| Linux（x86-64）、Steam Deck | `Ludonimbus-x.y.z-x86_64.AppImage`（另有 Flatpak 包，预览） |
+| Linux（x86-64）、Steam Deck | `Ludonimbus-x.y.z-x86_64.AppImage`（预览） |
 | Linux（ARM64）、DroidDeck | `Ludonimbus-x.y.z-aarch64.AppImage` |
 | Switch（Atmosphère） | [Ludonimbus-NX](https://github.com/Shupian0510/Ludonimbus-NX/releases/latest) 的 `ludonimbus.nro` |
 
