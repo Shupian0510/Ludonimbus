@@ -38,7 +38,7 @@ Switch 上「设置 → 同步方式」选怎么同步：「自动」（电脑�
 - **备份**直接放进云盘里这台 Switch 的收件箱，显示「已备份（等电脑收进）」。电脑上的 Ludonimbus 开着时每 5 分钟（或点「现在收取」）把它们收进存档历史，游戏库顶上会提示有几个在等、收完收进了几个；Switch 回到局域网时会让电脑当场收下。只有 Switch 有的游戏，电脑会自动给它配封面（需要 SteamGridDB API Key）。
 - **取回存档**能取这个使用者最新的一份，以及电脑上 Ryujinx、Eden、重编译版和 PC 版（有规则的游戏，例如星露谷物语）各自最新的一份。这些都是电脑提前为它准备好的，需要转换的已经转换好。更早的版本要等电脑开着再取；电脑还没准备好的，Switch 会提示要通过电脑取。
 
-支持 WebDAV（含坚果云）、S3 和 Google Drive。Google Drive 会在浏览器里给这台 Switch 单独登录一次，关掉直连或移除这台 Switch 时撤销；WebDAV 密码和 S3 密钥电脑撤销不了，需要时到云盘那边改。夸克、百度网盘和电脑上的文件夹只能经电脑，开关是灰的，写着原因。
+支持 WebDAV（含坚果云）、S3 和 Google Drive。Google Drive 会在浏览器里给这台 Switch 单独登录一次。关掉直连或移除这台 Switch 后，它下次连上电脑时会删掉手里的连接信息；在那之前这些信息仍然有效（选了「只用直连云盘」的 Switch 不问电脑，先在它的「同步方式」里改成「自动」）。Switch 丢了的话，WebDAV 密码和 S3 密钥到云盘那边改；Google Drive 在 [myaccount.google.com/permissions](https://myaccount.google.com/permissions) 里移除 Ludonimbus，这会让所有设备都退出登录，各自重新连接一次即可（Google 不能只撤销一台设备）。夸克、百度网盘和电脑上的文件夹只能经电脑，开关是灰的，写着原因。
 
 ## 和其他版本
 

@@ -22,7 +22,8 @@ See the [Privacy policy](../privacy.md).
 
 - Sign-in expired, or another account: click "Reconnect Google Drive".
 - No longer needed: click "Disconnect" on the right of the cloud section. This only stops syncing on this PC and deletes the sign-in token from it; your saves and versions stay in the cloud.
-- To revoke access completely, remove Ludonimbus at [myaccount.google.com/permissions](https://myaccount.google.com/permissions).
+- To revoke access completely, remove Ludonimbus at [myaccount.google.com/permissions](https://myaccount.google.com/permissions). This signs out every device.
+- Several devices can be signed in to the same account without affecting each other.
 - To delete all cloud data, delete the "Ludonimbus" folder in Google Drive.
 
 ## Use your own client ID (advanced)
