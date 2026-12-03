@@ -27,7 +27,7 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 - 从云端找回游戏库（换电脑、重装、设置丢了以后）：Ryujinx、Cemu 等模拟器里的游戏，《时之笛》这样的重编译游戏和移植版，都能自动对上，不用再手动添加。以前就从 Steam 启动的游戏接回原来的样子，Steam 里的快捷方式照样能用，不会多出一个；同名的别的版本（Xbox 版、移植版）不会再被当成同一个。
 - 从云端导入时，每个游戏写着走到哪一步、下载了多少；几个游戏一起取，快多了，也可以放到后台继续。新手引导里也一样。
 - 设置丢过、重装过的电脑会变成一台新设备，以前它的游戏时间会和原来那台加在一起算两遍，现在认得出是同一台。
-- 放在桌面或别的文件夹里的便携版模拟器（Eden、Ryujinx 等）能自动找到了，「添加游戏」里显示它们自己的图标。
+- 放在桌面或别的文件夹里的便携版模拟器（Eden、Ryujinx 等）能自动找到了，「添加游戏」里显示它们自己的图标。Switch 游戏的更新包和 DLC 不会再被当成启动游戏的文件。
 - Google Drive：移除一台 Switch 或关掉它的「直连云盘」，不会再让电脑、掌机等所有设备一起退出 Google 登录。已经被退出的设备重新连接一次就好；几台设备可以同时登录，互不影响。
 
 ### English
@@ -51,7 +51,7 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 - Getting the library back from the cloud (on a new PC, after reinstalling, after the settings were lost): games in Ryujinx, Cemu and other emulators, and recompilations and ports such as Ocarina of Time, are matched by themselves, with nothing to add by hand. Games that started from Steam before come back as they were: their shortcut keeps working and no second one is made. Another version of the same name (the Xbox app's, a port) is no longer taken for the same game.
 - Importing from the cloud shows how far each game is and how much is downloaded, takes several games at a time, which is much faster, and can go on in the background. The first-run guide does the same.
 - A PC whose settings were lost becomes a new device, and its play time was counted together with the old one's, twice. It is recognized as the same PC now.
-- Portable emulators on the desktop or in another folder (Eden, Ryujinx and so on) are found by themselves, and "Add game" shows them with their own icons.
+- Portable emulators on the desktop or in another folder (Eden, Ryujinx and so on) are found by themselves, and "Add game" shows them with their own icons. A Switch game's update or DLC is no longer taken for the file that starts it.
 - Google Drive: removing a Switch, or turning off its direct cloud access, no longer signs every device (PCs, handhelds) out of Google. Connect a device that was signed out once more; several devices can stay signed in at the same time.
 
 ## 1.0.1

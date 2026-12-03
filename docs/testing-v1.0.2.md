@@ -125,7 +125,7 @@
 3. 从 Steam 原来的快捷方式启动时之笛、怪物猎人 GU：**应该**直接进游戏，退出后上传。游戏页的「Steam 自动同步」**应该**是开着的，Steam 里**不应该**多出第二个快捷方式。
 4. 旷野之息（Ryujinx）：存档**应该**接着 Switch 那张卡；Switch 上再玩一次，电脑**应该**能取到。
 5. 上次恢复过的火焰纹章、Doom Eternal、Alan Wake 2、Gears of War、Bloodborne：游戏页**应该**显示已加入 Steam，关掉再打开「Steam 自动同步」，从 Steam 启动正常。
-6. 「添加游戏 › 模拟器游戏」：Eden、PPSSPP、Ryujinx、Cemu、Dolphin、shadPS4 **应该**有自己的图标和程序，没有「没找到程序」。
+6. 「添加游戏 › 模拟器游戏」：Eden、PPSSPP、Ryujinx、Cemu、Dolphin、shadPS4 **应该**有自己的图标和程序，没有「没找到程序」；Eden 里的 Stardew Valley **应该**就叫这个名字，游戏文件是本体（`…8000` 的 `.nsp`），不是 `[UPD]`。
 7. 游戏时间：火焰纹章、Denshattack!、怪物猎人 GU 的总时间**应该**和设置丢掉以前差不多，不是两倍；点时间看明细，**不应该**同时有「PC」和「DESKTOP-…」两份。
 8. 退出 Ludonimbus，把 `%APPDATA%\Ludonimbus\config.json` 改名（别删），再打开：**应该**和原来一样，不用重新登录，游戏都在。试完删掉改名的那一份就行。
 9. 换一台电脑（或另一个 Windows 账户）第一次连上云盘：引导里勾好游戏，「从云端恢复进度」**应该**马上开始、每个有进度，「在后台继续」能到下一步。
