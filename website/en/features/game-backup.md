@@ -32,18 +32,18 @@ Emulator and recompiled games are backed up in parts:
 
 ## Files not uploaded
 
-Game files are often in your cloud already (a folder you keep games in, say), so they needn't go up again. Backup settings → Files not uploaded → Settings… lists the files of 1 MB and more, and each can be:
+Game files are often in your cloud already (a folder you keep games in, say), so they needn't go up again. "Change…" next to Big files on the card lists the files of 1 MB and more, and each can be:
 
 | Choice | Backing up | Restoring |
 |---|---|---|
 | Upload | uploaded as usual | downloaded from the backup |
-| In the cloud | only where it is in your cloud is kept | downloaded from there and checked |
-| Checksum only | only its checksum is kept | you choose the file on this PC; it's checked to be the same one, then copied into place |
+| Already in my cloud | only where it is in your cloud is kept | downloaded from there and checked |
+| Don't upload | only its checksum is kept | you choose the file on this PC; it's checked to be the same one, then copied into place |
 
 - "Find in the cloud…": choose the folder in your cloud that holds games, and Ludonimbus finds the matching files by name and size.
 - Clouds that work: local or synced folders (in the folder above it), WebDAV (Nutstore too; below the address you entered), S3 (the whole bucket), and Quark and Baidu Netdisk through OpenList (the whole drive). Google Drive lets Ludonimbus see only the files it created, and your own Baidu app can read and write only its own folder, so those two can't; the settings say so.
 - Every backup looks at the copy in the cloud again: if it changed or went away, the file is uploaded as usual.
-- A file kept by checksum can have a small attachment (4 MB at most), such as a note on how to get it again. Restoring can "Open attachment" with the system's program.
+- A file that isn't uploaded can have a small attachment (4 MB at most), such as a .torrent or a note on how to get it again. Restoring can "Open attachment" with the system's program.
 - Files a restore needs from you are listed under "Files you provide" in its dialog; it starts once they're all chosen.
 
 ## Restore and install from the cloud
@@ -51,8 +51,9 @@ Game files are often in your cloud already (a folder you keep games in, say), so
 - "Restore…" lists the parts in the version. For the program you can keep the emulator already on this PC or restore the backed-up one; pick where to install it and where to put the game files.
 - When the game files aren't on this PC, the card says "Not on this PC" and offers "Install from the cloud…".
 - With "Afterwards, point Ludonimbus and the Steam shortcut at the new place and pull the saves" ticked, the game's location and launch options are fixed for you and the saves are pulled.
+- An emulator's game restored on a device that didn't have it yet gets this device's emulator and the restored game file, ready to start. When the emulator isn't found, Ludonimbus says so: install it, then choose its program on the game's page.
 - A stopped restore can be picked up again with "Continue restoring" on the card. Files already on this PC with the same content aren't touched.
-- Big screen mode's game page has Game files too: "Back up game files", and "Restore game files" to where they were last time. When a restore needs a folder chosen or files provided, restore in desktop mode.
+- Big screen mode's game page has Game files too: "Back up game files", and "Restore game files" to where they were last time. Choosing a folder, opening an attachment and providing files work there too.
 
 ## In Steam
 

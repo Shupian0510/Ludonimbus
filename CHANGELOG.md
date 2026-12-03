@@ -16,6 +16,9 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 - 有 Steam 云、只是还没在这台设备上同步过的游戏，不再写成「没有 Steam 云」，默认只备份。
 - Steam Deck 和其他 Linux：连接 Google Drive 时浏览器能打开了，装成 Flatpak 的也能；打不开时会说出来，不会一直等着。打开文件夹、从 Ludonimbus 启动 Steam 和游戏也更可靠。
 - Steam Deck 和其他 Linux：下载新版本的 AppImage 打开，马上就是新版本。以前旧版本还在托盘里的话，打开的仍是旧窗口，重新登录后才换过来；后台服务也是。
+- Google Drive：换一台设备恢复游戏本体，不再说云端缺少数据块。第一次备份时同名文件夹被建了几个，现在当作一个来读，已经备份的不用重传。
+- 模拟器的游戏恢复到新设备后，会接上本机的模拟器和恢复的游戏文件，可以直接启动。
+- 「游戏本体」卡片上就能选大文件怎么备份：上传、用云盘里已有的，或者不上传并附上种子、下载说明这样的小文件。大屏幕里恢复时也能打开附件。
 
 ### English
 
@@ -27,6 +30,9 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 - A game with Steam Cloud that just hasn't synced on this device yet is no longer shown as "No Steam Cloud", and is backed up only by default.
 - Steam Deck and other Linux: the browser opens when you connect Google Drive, also one installed as a Flatpak; when none can be opened, Ludonimbus says so instead of waiting. Opening folders and starting Steam or games from Ludonimbus is more reliable too.
 - Steam Deck and other Linux: opening a newer AppImage switches to it right away. With the older version still in the tray, its window came up instead, until the next login; the background service stayed the older one too.
+- Google Drive: restoring game files on another device no longer says chunks are missing. The first backup could make several folders of one name; they are now read as one, and nothing needs to go up again.
+- An emulator's game restored on a new device gets this device's emulator and the restored game file, ready to start.
+- The Game files card itself has how big files are backed up: uploaded, as a copy already in your cloud, or left out with a small file such as a torrent or download notes. Big screen mode opens that file too when restoring.
 
 ## 1.0.2
 

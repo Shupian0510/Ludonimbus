@@ -1,13 +1,16 @@
 //! After a restore: point the game (and its Steam shortcut) at the restored
-//! program and game files, then pull its saves from the cloud.
+//! program and game files, then pull its saves from the cloud. An emulator's
+//! game restored on a device that didn't have it yet gets this device's
+//! emulator and the game file it starts.
 
 use super::components::{self, split, Bases};
 use super::format::{Kind, Manifest};
 use super::restore::{bases_for, Targets};
+use crate::adapters::Adapter;
 use crate::config::{self, GameEntry};
 use crate::snapshot::Trigger;
 use crate::sync::{self, Ctx, Outcome, Resolution};
-use crate::{adapters, emugames, games, util};
+use crate::{adapters, discover, emugames, emulators, games, util};
 use anyhow::Result;
 use serde::Serialize;
 use std::collections::HashSet;
@@ -35,6 +38,8 @@ pub struct FixReport {
     pub exe: Option<String>,
     /// The launch options changed (the game's files moved).
     pub args_changed: bool,
+    /// The emulator that starts the game isn't on this device (its name).
+    pub emulator_missing: Option<String>,
     /// Settings files that now name the new places (each kept as
     /// `<name>.ludonimbus-bak` first).
     pub settings: Vec<String>,
@@ -51,6 +56,28 @@ fn original(m: &Manifest, logical: &str) -> Option<PathBuf> {
         p.push(part);
     }
     Some(p)
+}
+
+/// Whether launch options name a file or folder that isn't here, by a full
+/// path of this system or of another. (`/fullscreen` is a switch.)
+fn names_missing(args: &str) -> bool {
+    util::split_args(args).iter().any(|t| {
+        let drive = matches!(t.as_bytes(), [d, b':', b'\\' | b'/', ..] if d.is_ascii_alphabetic());
+        let unix = t.strip_prefix('/').is_some_and(|rest| rest.contains('/'));
+        (drive || unix) && !Path::new(t).exists()
+    })
+}
+
+/// The launch options that start the restored game file `new` (`old` where
+/// it was backed up) on a device whose own don't: the backed-up ones with
+/// the file's new place, from the same system and when everything they name
+/// is here, else the emulator's own way to start a file.
+fn launch_args(a: &Adapter, m: &Manifest, old: &Path, new: &Path) -> Option<String> {
+    let moved = replace_path(&m.args, old, new);
+    if old.is_absolute() && !moved.trim().is_empty() && !names_missing(&moved) {
+        return Some(moved);
+    }
+    emulators::launch_args(a, new).filter(|_| new.is_file())
 }
 
 /// Replace `old` with `new` in launch options, ignoring case and the
@@ -205,9 +232,40 @@ pub fn fix_paths(key: &str, m: &Manifest, targets: &Targets) -> Result<FixReport
     if let (Some(a), Some(c)) = (&g.adapter, &targets.content) {
         super::remember_content_dir(a, c);
     }
+    let (g, linked, emulator_missing) = match &moved_source {
+        Some((old, new)) => start_restored(g, m, old, new)?,
+        None => (g, false, None),
+    };
+    args_changed |= linked;
     let settings = fix_settings(&g, m, &bases, &targets.program);
     let shortcut = fix_shortcut(&g);
-    Ok(FixReport { exe: g.exe.as_ref().map(|e| e.display().to_string()), args_changed, settings, shortcut })
+    Ok(FixReport { exe: g.exe.as_ref().map(|e| e.display().to_string()), args_changed, emulator_missing, settings, shortcut })
+}
+
+/// An emulator's game whose file was restored to `new`: with this device's
+/// emulator when it has none, and launch options that start the file when
+/// its own start nothing here (a game this device only knew from the cloud).
+/// The game, whether its launch options changed, and the emulator's name when
+/// it isn't on this device.
+fn start_restored(mut g: GameEntry, m: &Manifest, old: &Path, new: &Path) -> Result<(GameEntry, bool, Option<String>)> {
+    let Some(a) = g.adapter.as_deref().and_then(adapters::find).filter(|a| a.is_emulator()) else { return Ok((g, false, None)) };
+    let mut linked = false;
+    if games::wants_game_file(&g) || names_missing(&g.args) {
+        if let Some(args) = launch_args(a, m, old, new).filter(|args| args != &g.args) {
+            g = games::update_game(&g.key, |g| {
+                g.args = args;
+                Ok(())
+            })?;
+            linked = true;
+        }
+    }
+    if g.exe.as_ref().is_some_and(|e| e.is_file()) {
+        return Ok((g, linked, None));
+    }
+    match discover::locate_game(&config::load()?, &g) {
+        Some(l) => Ok((games::set_exe(&g.key, &l.exe)?, linked, None)),
+        None => Ok((g, linked, Some(a.name.clone()))),
+    }
 }
 
 fn fix_shortcut(g: &GameEntry) -> ShortcutFix {
@@ -248,6 +306,19 @@ mod tests {
         // Another folder whose name starts the same is left alone.
         assert_eq!(replace_path("-g D:\\ROMs\\WiiU\\Zelda2\\x.rpx", old, new), "-g D:\\ROMs\\WiiU\\Zelda2\\x.rpx");
         assert_eq!(replace_path("D:\\ROMs\\WiiU\\Zelda", old, new), "E:\\Games\\Zelda");
+    }
+
+    #[test]
+    fn launch_options_of_another_system_name_places_that_are_not_here() {
+        let tmp = tempfile::tempdir().unwrap();
+        let here = tmp.path().join("Peace Walker.iso");
+        std::fs::write(&here, b"x").unwrap();
+        assert!(names_missing(r#""Q:\not there\x.iso""#));
+        assert!(names_missing("-e Q:/not-there/x.iso"));
+        assert!(names_missing("/not/there/x.iso"));
+        assert!(!names_missing(&format!("--fullscreen /f \"{}\"", here.display())));
+        assert!(!names_missing(""));
+        assert!(!names_missing("a b"));
     }
 
     #[test]

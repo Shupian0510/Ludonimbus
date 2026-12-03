@@ -97,26 +97,32 @@ impl Drive {
         v
     }
 
-    /// The searches the store makes: `name='…'`, `'…' in parents`,
-    /// `mimeType='…'` and `trashed=false`, joined by `and`.
-    fn search(&self, q: &str) -> Vec<Value> {
+    /// The searches the store makes: `name='…'`, `'…' in parents` (or
+    /// several in brackets, joined by `or`), `mimeType='…'` and
+    /// `trashed=false`, joined by `and`. `None`: a folder that isn't there,
+    /// which Drive answers with a 404.
+    fn search(&self, q: &str) -> Option<Vec<Value>> {
         let mut name = None;
-        let mut parent = None;
+        let mut parents: Vec<String> = Vec::new();
         let mut folders_only = false;
         for clause in q.split(" and ") {
             let quoted = |s: &str| s.trim_matches('\'').replace("\\'", "'");
             if let Some(v) = clause.strip_prefix("name=") {
                 name = Some(quoted(v));
-            } else if let Some(v) = clause.strip_suffix(" in parents") {
-                parent = Some(quoted(v));
+            } else if clause.ends_with(" in parents") || clause.ends_with(" in parents)") {
+                parents = clause.trim_matches(['(', ')']).split(" or ").map(|p| quoted(p.strip_suffix(" in parents").unwrap())).collect();
             } else if clause == format!("mimeType='{FOLDER}'") {
                 folders_only = true;
             } else {
                 assert_eq!(clause, "trashed=false", "unexpected search {q}");
             }
         }
-        let parent = parent.expect("searches are within a folder");
-        self.files.iter().filter(|f| f.parent == parent && name.as_ref().is_none_or(|n| &f.name == n) && (!folders_only || f.folder)).map(Self::json).collect()
+        assert!(!parents.is_empty(), "searches are within a folder");
+        if parents.iter().any(|p| p != "root" && !self.files.iter().any(|f| f.folder && &f.id == p)) {
+            return None;
+        }
+        let hit = |f: &&File| parents.contains(&f.parent) && name.as_ref().is_none_or(|n| &f.name == n) && (!folders_only || f.folder);
+        Some(self.files.iter().filter(hit).map(Self::json).collect())
     }
 
     fn handle(&mut self, method: &str, url: &str, headers: &HashMap<String, String>, body: &[u8]) -> Reply {
@@ -161,7 +167,10 @@ impl Drive {
 
         let not_found = || (404, vec![], error(404, "notFound").into_bytes());
         match (method, path.as_str()) {
-            ("GET", "/drive/v3/files") => ok(json!({ "files": self.search(&q["q"]) })),
+            ("GET", "/drive/v3/files") => match self.search(&q["q"]) {
+                Some(files) => ok(json!({ "files": files })),
+                None => not_found(),
+            },
             ("POST", "/drive/v3/files") => {
                 let meta: Value = serde_json::from_slice(body).unwrap();
                 assert_eq!(meta["mimeType"], FOLDER);
@@ -227,6 +236,26 @@ impl Drive {
         }
     }
 
+    /// A folder or file put there as another device would have.
+    fn put(&mut self, parent: &str, name: &str, data: Option<&[u8]>) -> String {
+        let now = self.tick();
+        let id = format!("x{now}");
+        self.files.push(File {
+            id: id.clone(),
+            name: name.into(),
+            parent: parent.into(),
+            folder: data.is_none(),
+            data: data.unwrap_or_default().to_vec(),
+            created: now,
+            modified: now,
+        });
+        id
+    }
+
+    fn id_of(&self, name: &str) -> String {
+        self.files.iter().find(|f| f.name == name).unwrap().id.clone()
+    }
+
     fn named(&self, name: &str) -> usize {
         self.files.iter().filter(|f| f.name == name).count()
     }
@@ -281,19 +310,23 @@ fn google_drive() {
     std::env::set_var("LUDONIMBUS_HOME", tmp.path().join("home"));
     let (base, drive) = start_drive();
     let renewals = Arc::new(AtomicUsize::new(0));
-    let client = GoogleClient { id: "client-id".into(), secret: String::new() };
-    let store = GoogleDrive::new(client, "refresh-token".into(), "Ludonimbus".into(), Duration::from_secs(10)).with_servers(
-        &format!("{base}/drive/v3"),
-        &format!("{base}/upload/drive/v3"),
-        {
-            let (drive, renewals) = (drive.clone(), renewals.clone());
-            move |_| {
-                let tok = format!("tok-{}", renewals.fetch_add(1, Ordering::SeqCst) + 1);
-                drive.lock().unwrap().tokens.insert(tok.clone());
-                Ok((tok, 3600))
-            }
-        },
-    );
+    // Opening the cloud again, as another process does: only what is on disk is remembered.
+    let open = || {
+        let client = GoogleClient { id: "client-id".into(), secret: String::new() };
+        GoogleDrive::new(client, "refresh-token".into(), "Ludonimbus".into(), Duration::from_secs(10)).with_servers(
+            &format!("{base}/drive/v3"),
+            &format!("{base}/upload/drive/v3"),
+            {
+                let (drive, renewals) = (drive.clone(), renewals.clone());
+                move |_| {
+                    let tok = format!("tok-{}", renewals.fetch_add(1, Ordering::SeqCst) + 1);
+                    drive.lock().unwrap().tokens.insert(tok.clone());
+                    Ok((tok, 3600))
+                }
+            },
+        )
+    };
+    let store = open();
     let renewed = || renewals.load(Ordering::SeqCst);
 
     // Folders are made on the way; a file written is read back.
@@ -389,4 +422,73 @@ fn google_drive() {
     store.remove("games/fe/packs/big.zip").unwrap();
     assert_eq!(store.read("games/fe/packs/big.zip").unwrap(), None);
     assert_eq!(drive.lock().unwrap().named("big.zip"), 0);
+
+    // A new folder several threads need at once is made once: the first game
+    // backup's uploads each made a `chunks` folder.
+    std::thread::scope(|s| {
+        for i in 0..8 {
+            let store = &store;
+            s.spawn(move || store.write(&format!("gamebackup/chunks/{i}"), b"chunk").unwrap());
+        }
+    });
+    for folder in ["gamebackup", "chunks"] {
+        assert_eq!(drive.lock().unwrap().named(folder), 1, "{folder}");
+    }
+
+    // What 1.0.2 left: several folders of one name, this device remembering
+    // the newest in its cache file, its chunks there. A device that looks
+    // them up finds what is in all of them; new files go into the oldest.
+    let names = |store: &GoogleDrive, dir: &str| {
+        let mut n: Vec<String> = store.list(dir).unwrap().into_iter().map(|e| e.name).collect();
+        n.sort();
+        n
+    };
+    let (oldest, newest) = {
+        let mut d = drive.lock().unwrap();
+        let games = d.id_of("games");
+        let oldest = d.put(&games, "saves", None);
+        d.put(&oldest, "a", Some(b"in the oldest"));
+        d.put(&games, "saves", None);
+        let newest = d.put(&games, "saves", None);
+        d.put(&newest, "b", Some(b"in the newest"));
+        // A folder in each of them: one folder as well.
+        let (x, y) = (d.put(&oldest, "line", None), d.put(&newest, "line", None));
+        d.put(&x, "1", Some(b"one"));
+        d.put(&y, "2", Some(b"two"));
+        (oldest, newest)
+    };
+    let cache = tmp.path().join("home").join("gdrive-folders.json");
+    let mut kept: Value = serde_json::from_slice(&std::fs::read(&cache).unwrap()).unwrap();
+    kept["folders"] = json!({ "games": drive.lock().unwrap().id_of("games"), "games/saves": newest });
+    kept.as_object_mut().unwrap().remove("paths");
+    std::fs::write(&cache, kept.to_string()).unwrap();
+    let store = open();
+    assert_eq!(names(&store, "games/saves"), ["a", "b", "line"]);
+    assert_eq!(names(&store, "games/saves/line"), ["1", "2"]);
+    for (path, body) in [("a", "in the oldest"), ("b", "in the newest"), ("line/1", "one"), ("line/2", "two")] {
+        assert_eq!(store.read(&format!("games/saves/{path}")).unwrap().unwrap(), body.as_bytes());
+    }
+    // Replaced where it is, removed wherever it is, new ones in the oldest.
+    store.write("games/saves/b", b"replaced").unwrap();
+    store.write("games/saves/c", b"new").unwrap();
+    store.remove("games/saves/a").unwrap();
+    {
+        let d = drive.lock().unwrap();
+        let parent = |name: &str| d.files.iter().find(|f| f.name == name).map(|f| f.parent.clone());
+        assert_eq!((parent("a"), parent("b"), parent("c")), (None, Some(newest.clone()), Some(oldest.clone())));
+    }
+    // The next process remembers all of them: no search for folders.
+    let store = open();
+    store.list("games").unwrap();
+    let before = drive.lock().unwrap().count("GET /drive/v3/files");
+    assert_eq!(names(&store, "games/saves"), ["b", "c", "line"]);
+    assert_eq!(drive.lock().unwrap().count("GET /drive/v3/files"), before + 1);
+
+    // One of them deleted in Drive since: looked up again, not an error.
+    drive.lock().unwrap().files.retain(|f| f.id != newest && f.parent != newest);
+    assert_eq!(names(&store, "games/saves"), ["c", "line"]);
+    assert_eq!(store.read("games/saves/line/1").unwrap().unwrap(), b"one");
+    assert_eq!(store.read("games/saves/b").unwrap(), None);
+    store.write("games/saves/line/3", b"three").unwrap();
+    assert_eq!(names(&store, "games/saves/line"), ["1", "3"]);
 }
