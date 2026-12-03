@@ -32,7 +32,7 @@
 
 use super::lock;
 use crate::config::{AppConfig, GameEntry};
-use crate::{logger, paths, steam, util};
+use crate::{logger, notices, paths, steam, util};
 use anyhow::{anyhow, bail, Result};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -421,6 +421,9 @@ pub struct Hello {
     pub collections: Option<String>,
     /// The games Steam runs now (API 12, [`Running`]); `None`: it doesn't say.
     pub running: Option<Vec<u32>>,
+    /// The last notice it showed (API 12, [`crate::notices`]); `None`: it
+    /// shows none.
+    pub notice: Option<u64>,
 }
 
 /// The account a plugin works for: the one it says, when that is one (never
@@ -568,7 +571,11 @@ pub(crate) fn poll(hello: Hello, cfg: Option<&AppConfig>) -> Value {
             store.chain(shortcuts).collect()
         })
         .unwrap_or_default();
-    json!({ "requests": requests, "watch": watch, "resend": resend, "apiVersion": super::API_VERSION })
+    let mut body = json!({ "requests": requests, "watch": watch, "resend": resend, "apiVersion": super::API_VERSION });
+    if let Some(shown) = hello.notice {
+        body["notices"] = json!(notices::waiting(shown));
+    }
+    body
 }
 
 /// Whether a plugin signed in to `plugin` takes a request: the requests for

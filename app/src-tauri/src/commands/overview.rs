@@ -79,7 +79,7 @@ pub struct GameView {
     last_error: Option<String>,
     pending: usize,
     /// The last check of the game, as `check_game` returned it (kept as JSON
-    /// in the game's state, `saves::cache_check`).
+    /// in the game's state, `sync::note_check`).
     #[ts(as = "Option<sync::StatusReport>")]
     last_check: Option<serde_json::Value>,
     /// The game's playtime over all its versions and devices (from local

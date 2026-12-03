@@ -13,6 +13,8 @@
 //     change, and answering with what Steam says now;
 //   - for the games Steam installed that are in Ludonimbus ("watch"), the
 //     plugin reports what Steam says whenever it changes;
+//   - the poll's answer carries what to tell the user in Steam (API 12,
+//     `notices`): shown once each, and the next poll says which was the last;
 //   - with every poll it says which games Steam runs (API 12): that is how
 //     Ludonimbus knows of a game that starts without it, and of its end;
 //   - collections (API 8, collections.ts): the library's collections and
@@ -253,6 +255,15 @@ function within<T>(p: Promise<T> | T, ms: number, what: string): Promise<T> {
   });
 }
 
+/** What the user is told in Steam (API 12). */
+export interface Notice {
+  seq: number;
+  kind: "conflict" | "notUploaded" | "newer" | "store" | "other";
+  key: string;
+  title: string;
+  text: string;
+}
+
 export class SteamHands {
   private readonly session = randomId();
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -265,11 +276,14 @@ export class SteamHands {
   private readonly collections = new CollectionSync();
   /** The app answered the last poll: it understands API 5. */
   connected = false;
+  /** The last notice shown (API 12). */
+  private noticed = 0;
 
-  /** `runs`: the games Steam runs now; `null` when this Steam doesn't say. */
+  /** `runs`: the games Steam runs now; `null` when this Steam doesn't say. `tell` shows a notice. */
   constructor(
     private readonly call: Call,
     private readonly runs: () => number[] | null = () => null,
+    private readonly tell: (n: Notice) => void = () => undefined,
   ) {}
 
   start(): void {
@@ -309,7 +323,7 @@ export class SteamHands {
         this.unwatchAll();
       }
       // `cs`: how the sync of the collections stands, for the app's log.
-      const q = query({ session: this.session, kind: "decky", version: VERSION, caps: capabilities().join(","), account, cs: this.collections.state || undefined, run: this.runs()?.join(",") });
+      const q = query({ session: this.session, kind: "decky", version: VERSION, caps: capabilities().join(","), account, cs: this.collections.state || undefined, run: this.runs()?.join(","), notice: this.noticed });
       const r = await this.call("GET", `/v1/steam/plugin/poll?${q}`);
       if (!r.ok) {
         this.connected = false;
@@ -319,6 +333,11 @@ export class SteamHands {
         this.connected = true;
         if (r.body?.resend) this.sent.clear();
         this.watch(r.body?.watch ?? []);
+        for (const n of (r.body?.notices ?? []) as Notice[]) {
+          if (n.seq <= this.noticed) continue;
+          this.noticed = n.seq;
+          this.tell(n);
+        }
         for (const ask of (r.body?.requests ?? []) as Ask[]) await this.handle(ask);
         await this.flush();
         // In the background: Steam saving a collection must not hold up the poll.
