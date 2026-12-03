@@ -3,7 +3,7 @@
 // from the Rust types (src/bindings, docs/development.md).
 import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { inTauri } from "./api";
-import type { BackupFile, BackupInfo, BackupJob, BackupNeeded, BackupSettingsPatch, CloudEntry, CloudPicked, PreviewPart, SpeedReport, Targets } from "./bindings";
+import type { BackupFile, BackupInfo, BackupJob, BackupRestoreFile, BackupSettingsPatch, CloudEntry, CloudPicked, PreviewPart, SpeedReport, Targets } from "./bindings";
 
 export type {
   BackupAttachment,
@@ -13,7 +13,7 @@ export type {
   BackupInfo,
   BackupJob,
   BackupLegacy,
-  BackupNeeded,
+  BackupRestoreFile,
   CloudEntry,
   CloudPicked,
   BackupSettingsPatch as SettingsPatch,
@@ -58,9 +58,18 @@ export const gameBackupApi = {
   /** Google Drive: the same among files the user picks in the browser (Google's picker). */
   cloudPick: (key: string) => invoke<CloudPicked>("game_backup_cloud_pick", { key }),
   pickAttachment: () => invoke<string | null>("game_backup_pick_attachment"),
-  /** What a restore needs from the user, checking a picked file, an attachment. */
-  needs: (key: string, version: string, targets: Targets) => invoke<BackupNeeded[]>("game_backup_needs", { key, version, targets }),
-  checkFile: (path: string, size: number, hash: string) => invoke<boolean>("game_backup_check_file", { path, size, hash }),
+  /** A restore's big files and where they come from, those the user has to choose first. */
+  sources: (key: string, version: string, targets: Targets) => invoke<BackupRestoreFile[]>("game_backup_sources", { key, version, targets }),
+  /** A restore's big files among `paths` on this device (without them, files picked now); by content. `cloudCancelLogin` stops it. */
+  restoreHere: (key: string, version: string, targets: Targets, paths: string[] | null) =>
+    invoke<CloudPicked>("game_backup_restore_here", { key, version, targets, paths }),
+  /** The same in the cloud, among `paths` or, with `dir`, below it. `want`: the file a copy is chosen for. */
+  restoreMatch: (key: string, version: string, targets: Targets, want: string | null, dir: string | null, paths: string[]) =>
+    invoke<CloudPicked>("game_backup_restore_match", { key, version, targets, want, dir, paths }),
+  /** The same in Google Drive, among files picked in the browser. */
+  restorePick: (key: string, version: string, targets: Targets, want: string | null) =>
+    invoke<CloudPicked>("game_backup_restore_pick", { key, version, targets, want }),
+  /** Download an attachment and open it. */
   openAttachment: (key: string, version: string, logical: string) => invoke<string>("game_backup_open_attachment", { key, version, logical }),
   removeVersions: (key: string, versions: string[]) => invoke<void>("game_backup_delete_versions", { key, versions }),
 };

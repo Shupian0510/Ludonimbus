@@ -15,7 +15,36 @@ import { Alert, Button, Hint, Icon, Modal, Spinner, useUi } from "./ui";
 
 type Choice = "upload" | "cloud" | "hash";
 const choiceOf = (x: BackupExternal | undefined): Choice => (!x ? "upload" : x.cloud !== null ? "cloud" : "hash");
-const nameOf = (p: string) => p.split(/[\\/]/).pop() ?? p;
+export const nameOf = (p: string) => p.split(/[\\/]/).pop() ?? p;
+
+/** Waiting for files to be chosen and compared. `stop` drops it: the choice isn't wanted any more. */
+export function usePicking() {
+  const ui = useUi();
+  const [picking, setPicking] = useState(false);
+  const stopped = useRef(false);
+  const busy = useRef(false);
+  const stop = () => {
+    stopped.current = true;
+    if (busy.current) void api.cloudCancelLogin();
+  };
+  useEffect(() => stop, []);
+  const pick = async (work: () => Promise<CloudPicked>, done: (chosen: CloudPicked) => void) => {
+    if (busy.current) return;
+    stopped.current = false;
+    busy.current = true;
+    setPicking(true);
+    try {
+      const chosen = await work();
+      if (!stopped.current) done(chosen);
+    } catch (e) {
+      if (!stopped.current) ui.toast(errorText(e), "bad");
+    } finally {
+      busy.current = false;
+      setPicking(false);
+    }
+  };
+  return { picking, pick, stop };
+}
 
 export function OutsideFilesDialog({
   gameKey,
@@ -38,10 +67,7 @@ export function OutsideFilesDialog({
   const [draft, setDraft] = useState<{ [key in string]: BackupExternal }>(() => ({ ...external }));
   /** Browsing the cloud, for one file's copy (its place in the backup) or any. */
   const [browse, setBrowse] = useState<{ want: string | null } | null>(null);
-  /** Waiting for the files chosen and compared; `stopped`: no longer wanted. */
-  const [picking, setPicking] = useState(false);
-  const stopped = useRef(false);
-  const picks = useRef(false);
+  const { picking, pick, stop } = usePicking();
 
   useEffect(() => {
     gameBackupApi.files(gameKey).then(setFiles, (e) => {
@@ -50,34 +76,16 @@ export function OutsideFilesDialog({
     });
   }, [gameKey]);
 
-  const stop = () => {
-    stopped.current = true;
-    if (picks.current) void api.cloudCancelLogin();
-  };
-  useEffect(() => stop, []);
-
   /** Take the game's files among those chosen: one that was asked for (its place in the backup), and any without a choice yet. `byFile`: files were chosen, not a folder. */
-  const match = async (want: string | null, byFile: boolean, chosen: () => Promise<CloudPicked>) => {
-    if (picks.current) return;
-    stopped.current = false;
-    picks.current = true;
-    setPicking(true);
-    try {
-      const { picked, found } = await chosen();
-      if (stopped.current) return;
+  const match = (want: string | null, byFile: boolean, chosen: () => Promise<CloudPicked>) =>
+    pick(chosen, ({ picked, found }) => {
       const taken = Object.entries(found).filter(([k]) => k === want || !draft[k]);
       setDraft((d) => ({ ...d, ...Object.fromEntries(taken.map(([k, cloud]) => [k, { cloud, attachment: d[k]?.attachment ?? null }])) }));
       const name = byFile && want !== null && !found[want] ? nameOf(files?.find((f) => f.logical === want)?.path ?? want) : null;
       if (picked === 0 && google) ui.toast(o.nothingPicked, "info");
       else if (name !== null) ui.toast(o.notSame(name), "bad");
       else ui.toast(o.found(taken.length), taken.length ? "ok" : "info");
-    } catch (e) {
-      if (!stopped.current) ui.toast(errorText(e), "bad");
-    } finally {
-      picks.current = false;
-      setPicking(false);
-    }
-  };
+    });
 
   const choose = (want: string | null) => (google ? void match(want, true, () => gameBackupApi.cloudPick(gameKey)) : setBrowse({ want }));
 
@@ -204,7 +212,7 @@ export function OutsideFilesDialog({
 }
 
 /** The user's cloud from the top of the drive: folders to walk, one to choose, or files. */
-function CloudBrowser({ onPick, onBack }: { onPick: (dir: string | null, paths: string[]) => void; onBack: () => void }) {
+export function CloudBrowser({ onPick, onBack }: { onPick: (dir: string | null, paths: string[]) => void; onBack: () => void }) {
   const t = useT();
   const o = t.gameBackup.outside;
   const [dir, setDir] = useState("");

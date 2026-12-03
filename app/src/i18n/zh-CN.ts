@@ -768,7 +768,7 @@ export const handheld = {
     chooseWhere: "这台设备上还不知道恢复到哪里：选一个文件夹。",
     chooseProgram: "选游戏放在哪…",
     chooseContent: "选游戏文件放在哪…",
-    provideTitle: (n: number) => `有 ${n} 个文件当时没有上传，要你提供：`,
+    provideTitle: (n: number) => `有 ${n} 个文件要你选：`,
     provideFile: (name: string) => `选「${name}」`,
   },
   /** 大屏幕自己的文件浏览器（handheld/Browse.tsx）。 */

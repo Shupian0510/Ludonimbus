@@ -80,6 +80,22 @@ pub struct External {
     /// system's program when restoring.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attachment: Option<Attachment>,
+    /// A few pieces of its content, to tell a copy by.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pieces: Vec<Piece>,
+}
+
+/// A piece of a file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Piece {
+    /// Where it starts in the file.
+    #[serde(rename = "o")]
+    pub from: u64,
+    #[serde(rename = "s")]
+    pub len: u64,
+    /// BLAKE3 of it.
+    #[serde(rename = "h")]
+    pub hash: String,
 }
 
 /// An attachment, stored like a chunk (`gamebackup/chunks/<id>`).

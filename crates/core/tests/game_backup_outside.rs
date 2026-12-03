@@ -12,7 +12,7 @@ use ludonimbus_core::gamebackup::backup::{self, BackupOptions, Outcome};
 use ludonimbus_core::gamebackup::chunker::Params;
 use ludonimbus_core::gamebackup::format::{Summary, FORMAT, PLAIN_FORMAT};
 use ludonimbus_core::gamebackup::restore::{self, Targets};
-use ludonimbus_core::gamebackup::{components, remote, ExternalSetting};
+use ludonimbus_core::gamebackup::{components, remote, sources, ExternalSetting};
 use rand::{RngCore, SeedableRng};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -45,6 +45,7 @@ fn to(dir: &Path, provided: &[(&str, &Path)]) -> Targets {
         restore_program: true,
         content: None,
         provided: provided.iter().map(|(k, v)| (k.to_string(), v.to_path_buf())).collect(),
+        ..Default::default()
     }
 }
 
@@ -110,10 +111,10 @@ fn game_files_kept_outside_the_chunks() {
 
     // Restoring: the disc comes from the drive, the movie only from the user.
     let r1 = tmp.path().join("restored1");
-    let needed = restore::needs(&store, Some(&outside), "zelda", &v1, &to(&r1, &[])).unwrap();
+    let needed = sources::needs(&store, Some(&outside), "zelda", &v1, &to(&r1, &[])).unwrap();
     assert_eq!(needed.iter().map(|n| n.logical.as_str()).collect::<Vec<_>>(), vec![movie_at.as_str()]);
     assert_eq!(needed[0].attachment.as_ref(), Some(&attached));
-    let without_drive = restore::needs(&store, None, "zelda", &v1, &to(&r1, &[])).unwrap();
+    let without_drive = sources::needs(&store, None, "zelda", &v1, &to(&r1, &[])).unwrap();
     assert_eq!(without_drive.len(), 2, "without the drive, the disc is needed too");
     let err = restore_to(&store, &outside, &v1, &to(&r1, &[])).unwrap_err();
     assert!(format!("{err:#}").contains("movie.bik"), "{err:#}");
@@ -134,7 +135,7 @@ fn game_files_kept_outside_the_chunks() {
     for f in ["game.exe", "data/disc.iso", "data/movie.bik"] {
         assert_eq!(std::fs::read(r1.join(f)).unwrap(), std::fs::read(root.join(f)).unwrap(), "{f}");
     }
-    assert!(restore::needs(&store, Some(&outside), "zelda", &v1, &to(&r1, &[])).unwrap().is_empty(), "in place now");
+    assert!(sources::needs(&store, Some(&outside), "zelda", &v1, &to(&r1, &[])).unwrap().is_empty(), "in place now");
 
     // The copy in the drive changed: the disc is uploaded this time.
     write(&drive.join("Games/Zelda/disc.iso"), &random(310_000, 4));

@@ -30,6 +30,7 @@ pub mod install;
 pub mod remote;
 pub mod restore;
 pub mod scan;
+pub mod sources;
 pub mod speedtest;
 pub mod switchfiles;
 pub mod version;

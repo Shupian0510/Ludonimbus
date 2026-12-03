@@ -7,6 +7,7 @@
 //! not reliably, so a few places of the file are read and compared
 //! ([`find_in`]); a restore still checks all of it.
 
+use super::format::Piece;
 use super::{components, Cancelled};
 use crate::cloud::gdrive::Picked;
 use crate::cloud::is_unavailable;
@@ -144,40 +145,72 @@ fn same(outside: &dyn Store, path: &str, local: &mut std::fs::File, size: u64, c
     Ok(Some(true))
 }
 
-/// The game's files that are among those of the cloud: their place in the
-/// backup → the copy's place in the cloud. In a cloud that gives whole files
-/// only, the one of the same name and size.
-pub fn find_in(outside: &dyn Store, files: &[GameFile], there: &[CloudFile], cancel: &AtomicBool) -> Result<BTreeMap<String, String>> {
-    let name = |p: &str| p.rsplit(['/', '\\']).next().unwrap_or(p).to_lowercase();
-    let one = |f: &GameFile| -> Result<Option<String>> {
-        let mine = f.path.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
-        let mut of_size: Vec<&CloudFile> = there.iter().filter(|c| c.size == f.size).collect();
-        // The same name first.
-        of_size.sort_by_key(|c| name(&c.path) != mine);
-        of_size.truncate(MAX_CANDIDATES);
-        if of_size.is_empty() {
-            return Ok(None);
+/// The pieces of the local file at `path` a copy of it is told by.
+pub fn pieces(path: &Path, size: u64) -> Result<Vec<Piece>> {
+    let mut file = std::fs::File::open(path)?;
+    let mut buf = vec![0u8; size.min(SAMPLE) as usize];
+    places(size)
+        .into_iter()
+        .map(|from| {
+            file.seek(SeekFrom::Start(from))?;
+            file.read_exact(&mut buf)?;
+            Ok(Piece { from, len: buf.len() as u64, hash: blake3::hash(&buf).to_hex().to_string() })
+        })
+        .collect()
+}
+
+/// Whether the file at `path` in the cloud has these pieces. `None`: nothing
+/// to tell by, or this cloud gives whole files only.
+pub fn has_pieces(outside: &dyn Store, path: &str, pieces: &[Piece], cancel: &AtomicBool) -> Result<Option<bool>> {
+    for p in pieces {
+        stop(cancel)?;
+        let there = match outside.open_part(path, p.from, Some(p.len)) {
+            None => return Ok(None),
+            Some(opened) => match opened? {
+                None => return Ok(Some(false)),
+                Some(part) => match part::bytes(part, p.from, p.len as usize)? {
+                    None => return Ok(None),
+                    Some(b) => b,
+                },
+            },
+        };
+        if blake3::hash(&there).to_hex().as_str() != p.hash {
+            return Ok(Some(false));
         }
-        let mut local = std::fs::File::open(&f.path).with_context(|| crate::tr!("无法读取 {}", "Can't read {}", f.path.display()))?;
-        for c in of_size {
-            if same(outside, &c.path, &mut local, f.size, cancel)?.unwrap_or_else(|| name(&c.path) == mine) {
-                return Ok(Some(c.path.clone()));
-            }
-        }
-        Ok(None)
-    };
-    // A few at a time: most of it is waiting for the cloud.
+    }
+    Ok((!pieces.is_empty()).then_some(true))
+}
+
+fn name_of(path: &str) -> &str {
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
+}
+
+pub fn same_name(path: &str, name: &str) -> bool {
+    name_of(path).to_lowercase() == name.to_lowercase()
+}
+
+/// The files of this size, the same name first.
+pub fn candidates<'a>(there: &'a [CloudFile], size: u64, name: &str) -> Vec<&'a CloudFile> {
+    let mut of_size: Vec<&CloudFile> = there.iter().filter(|c| c.size == size).collect();
+    of_size.sort_by_key(|c| !same_name(&c.path, name));
+    of_size.truncate(MAX_CANDIDATES);
+    of_size
+}
+
+/// What `one` finds for each of `items`, a few at a time: most of it is
+/// waiting for the cloud.
+pub fn each<T: Sync>(items: &[T], one: impl Fn(&T) -> Result<Option<(String, String)>> + Sync) -> Result<BTreeMap<String, String>> {
     let next = AtomicUsize::new(0);
     let found = Mutex::new(Ok(BTreeMap::new()));
     std::thread::scope(|s| {
-        for _ in 0..files.len().min(4) {
+        for _ in 0..items.len().min(4) {
             s.spawn(|| {
-                while let Some(f) = files.get(next.fetch_add(1, Ordering::SeqCst)) {
-                    let got = one(f);
+                while let Some(item) = items.get(next.fetch_add(1, Ordering::SeqCst)) {
+                    let got = one(item);
                     let mut found = found.lock().unwrap_or_else(|e| e.into_inner());
                     let Ok(all) = found.as_mut() else { return };
                     match got {
-                        Ok(Some(path)) => drop(all.insert(f.logical.clone(), path)),
+                        Ok(Some((k, v))) => drop(all.insert(k, v)),
                         Ok(None) => {}
                         Err(e) => {
                             *found = Err(e);
@@ -191,15 +224,50 @@ pub fn find_in(outside: &dyn Store, files: &[GameFile], there: &[CloudFile], can
     found.into_inner().unwrap_or_else(|e| e.into_inner())
 }
 
+/// The game's files that are among those of the cloud: their place in the
+/// backup → the copy's place in the cloud. In a cloud that gives whole files
+/// only, the one of the same name and size.
+pub fn find_in(outside: &dyn Store, files: &[GameFile], there: &[CloudFile], cancel: &AtomicBool) -> Result<BTreeMap<String, String>> {
+    each(files, |f| {
+        let mine = f.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let of_size = candidates(there, f.size, &mine);
+        if of_size.is_empty() {
+            return Ok(None);
+        }
+        let mut local = std::fs::File::open(&f.path).with_context(|| crate::tr!("无法读取 {}", "Can't read {}", f.path.display()))?;
+        for c in of_size {
+            if same(outside, &c.path, &mut local, f.size, cancel)?.unwrap_or_else(|| same_name(&c.path, &mine)) {
+                return Ok(Some((f.logical.clone(), c.path.clone())));
+            }
+        }
+        Ok(None)
+    })
+}
+
+/// BLAKE3 of a file, as in manifests ([`super::restore::hash_file`]).
+pub fn blake3_of(path: &Path, cancel: &AtomicBool) -> Result<String> {
+    let mut hash = blake3::Hasher::new();
+    read_all(path, cancel, |b| {
+        hash.update(b);
+    })?;
+    Ok(hash.finalize().to_hex().to_string())
+}
+
 fn md5_of(path: &Path, cancel: &AtomicBool) -> Result<String> {
-    let mut file = std::fs::File::open(path).with_context(|| crate::tr!("无法读取 {}", "Can't read {}", path.display()))?;
     let mut hash = Md5::new();
+    read_all(path, cancel, |b| hash.update(b))?;
+    Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+fn read_all(path: &Path, cancel: &AtomicBool, mut take: impl FnMut(&[u8])) -> Result<()> {
+    let failed = || crate::tr!("无法读取 {}", "Can't read {}", path.display());
+    let mut file = std::fs::File::open(path).with_context(failed)?;
     let mut buf = vec![0u8; 1 << 20];
     loop {
         stop(cancel)?;
-        match file.read(&mut buf)? {
-            0 => return Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect()),
-            n => hash.update(&buf[..n]),
+        match file.read(&mut buf).with_context(failed)? {
+            0 => return Ok(()),
+            n => take(&buf[..n]),
         }
     }
 }
