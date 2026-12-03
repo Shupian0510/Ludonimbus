@@ -75,6 +75,8 @@ pub mod logger;
 pub mod logos;
 pub mod ludusavi;
 pub mod millennium;
+pub mod news;
+pub mod notices;
 pub mod nxlan;
 pub mod openlist;
 pub mod paths;

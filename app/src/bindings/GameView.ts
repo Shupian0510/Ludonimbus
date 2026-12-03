@@ -29,7 +29,7 @@ playable: boolean, install: string | null, args: string, saves: Array<string>, e
 uploadOnGameExit: boolean, hasGameProcess: boolean, ludusaviTitle: string | null, autoSync: boolean, steam: SteamView | null, health: Health, art: ArtView, running: boolean, lastSyncAt: string | null, lastSyncedDevice: string | null, conflict: ConflictInfo | null, lastError: string | null, pending: number, 
 /**
  * The last check of the game, as `check_game` returned it (kept as JSON
- * in the game's state, `saves::cache_check`).
+ * in the game's state, `sync::note_check`).
  */
 lastCheck: StatusReport | null, 
 /**

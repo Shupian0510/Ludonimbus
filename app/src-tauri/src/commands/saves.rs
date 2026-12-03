@@ -16,17 +16,12 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use ts_rs::TS;
 
-pub(crate) fn cache_check(key: &str, report: &StatusReport) {
-    let v = serde_json::to_value(report).ok();
-    let _ = state::update_game(key, |g| g.last_check = v);
-}
-
 #[tauri::command]
 pub async fn check_game(app: tauri::AppHandle, key: String) -> CmdResult<StatusReport> {
     blocking(move || {
         with_game(&key, |ctx, g| {
             let r = sync::check(ctx, g);
-            cache_check(&key, &r);
+            sync::note_check(&key, &r);
             crate::notify::after_check(&app, ctx.cfg.cloud_newer_notifications, g, &r);
             Ok(r)
         })
@@ -52,7 +47,7 @@ pub async fn upload_game(key: String) -> CmdResult<UploadResult> {
         let running = ludonimbus_core::tr!("游戏正在运行，退出游戏后会自动同步", "The game is running; saves sync after you quit");
         let outcome = with_free_game(&key, running, sync::upload)?;
         let check = with_game(&key, |ctx, g| Ok(sync::check(ctx, g)))?;
-        cache_check(&key, &check);
+        sync::note_check(&key, &check);
         Ok(UploadResult { outcome, check })
     })
     .await

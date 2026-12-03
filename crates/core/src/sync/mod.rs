@@ -246,6 +246,12 @@ pub struct StatusReport {
     pub incomplete: bool,
 }
 
+/// Keep what a check found, for whoever shows the game next.
+pub fn note_check(key: &str, report: &StatusReport) {
+    let v = serde_json::to_value(report).ok();
+    let _ = state::update_game(key, |g| g.last_check = v);
+}
+
 /// What the user saw when they chose between the saves here and the
 /// cloud's (a conflict card, 「取回」, the question before launch): the
 /// cloud's version they were shown ([`StatusReport::head`], or the one an

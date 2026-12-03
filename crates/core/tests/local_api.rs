@@ -411,6 +411,7 @@ fn endpoints() {
 
     panel(&api, &fake, &game_dir);
     while_played(&api, &fake, &game_dir);
+    told_in_steam(&api);
 
     // Nothing else.
     assert_eq!(api.get("/v1/nothing").0, 404);
@@ -591,6 +592,29 @@ fn while_played(api: &Api, fake: &Fake, game_dir: &Path) {
     assert_eq!(api.get("/v1/sleep").0, 404, "only POST");
     assert_eq!(versions(), before + 1);
     fake.running.lock().unwrap().clear();
+}
+
+/// API 12: what the user is told in Steam comes with the plugin's poll, until
+/// the plugin says it showed it.
+fn told_in_steam(api: &Api) {
+    use ludonimbus_core::notices::{self, Kind};
+    let poll = |notice: &str| {
+        let (s, v) = api.get(&format!("/v1/steam/plugin/poll?session=told-1&kind=decky&version=1.0.2&caps=cloud&account=123{notice}"));
+        assert_eq!(s, 200, "{v}");
+        v["notices"].clone()
+    };
+    let g = config::load().unwrap().game(KEY).cloned().unwrap();
+    notices::push(Kind::Newer, &g, "newer elsewhere");
+    assert_eq!(poll(""), Value::Null, "a plugin that shows none");
+    let told = poll("&notice=0");
+    let n = &told[0];
+    assert_eq!(
+        (n["kind"].as_str(), n["key"].as_str(), n["title"].as_str(), n["text"].as_str()),
+        (Some("newer"), Some(KEY), Some("Test Game"), Some("newer elsewhere"))
+    );
+    assert_eq!(poll("&notice=0"), told, "until it was shown");
+    assert_eq!(poll(&format!("&notice={}", n["seq"])), json!([]));
+    assert!(notices::plugin_here());
 }
 
 /// API 6, the Steam Deck's panel: every game, a game by its key, keeping a
