@@ -9,7 +9,7 @@ use crate::{show_main, watcher};
 use anyhow::{anyhow, bail, Result};
 use ludonimbus_core::config::{self, GameEntry};
 use ludonimbus_core::gamebackup::format::{Kind, Manifest, Summary};
-use ludonimbus_core::gamebackup::{self, backup, components, install, remote, restore, scan, speedtest};
+use ludonimbus_core::gamebackup::{self, backup, components, copies, install, remote, restore, scan, speedtest};
 use ludonimbus_core::{logger, tr};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -499,23 +499,25 @@ const OUTSIDE_MIN: u64 = 1 << 20;
 
 /// The game's files (its own files, or the whole folder) that could be kept
 /// outside the chunks: 1 MB and bigger, biggest first.
+fn big_files(key: &str) -> Result<Vec<components::PlannedFile>> {
+    let g = game(key)?;
+    let s = gamebackup::settings(key);
+    let mut out: Vec<_> = components::plan(&g, &gamebackup::options(&s, None))?
+        .into_iter()
+        .filter(|c| matches!(c.kind, Kind::Content | Kind::Folder))
+        .flat_map(|c| c.files)
+        .filter(|f| f.size >= OUTSIDE_MIN)
+        .collect();
+    out.sort_by(|a, b| b.size.cmp(&a.size).then(a.logical.cmp(&b.logical)));
+    out.truncate(200);
+    Ok(out)
+}
+
+/// [`big_files`], for the dialog.
 #[tauri::command]
 pub async fn game_backup_files(key: String) -> CmdResult<Vec<BackupFile>> {
-    blocking(move || {
-        let g = game(&key)?;
-        let s = gamebackup::settings(&key);
-        let mut out: Vec<BackupFile> = components::plan(&g, &gamebackup::options(&s, None))?
-            .into_iter()
-            .filter(|c| matches!(c.kind, Kind::Content | Kind::Folder))
-            .flat_map(|c| c.files)
-            .filter(|f| f.size >= OUTSIDE_MIN)
-            .map(|f| BackupFile { logical: f.logical, path: f.abs.display().to_string(), size: f.size })
-            .collect();
-        out.sort_by(|a, b| b.size.cmp(&a.size).then(a.logical.cmp(&b.logical)));
-        out.truncate(200);
-        Ok(out)
-    })
-    .await
+    blocking(move || Ok(big_files(&key)?.into_iter().map(|f| BackupFile { logical: f.logical, path: f.abs.display().to_string(), size: f.size }).collect()))
+        .await
 }
 
 /// One entry of a folder in the user's cloud, outside Ludonimbus's folder.
@@ -576,6 +578,32 @@ pub async fn game_backup_cloud_match(key: String, dir: String) -> CmdResult<BTre
                 found.get(&(name, f.size)).map(|path| (f.logical, path.clone()))
             })
             .collect())
+    })
+    .await
+}
+
+/// What the user picked in their Google Drive.
+#[derive(Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudPicked {
+    /// How many files.
+    picked: usize,
+    /// The game's files among them, by content: their place in the backup →
+    /// the copy's place in the cloud.
+    found: BTreeMap<String, String>,
+}
+
+/// Let the user pick files in Google's picker, in the browser, and find the
+/// game's among them. Nothing is saved; the dialog shows them first.
+/// `cloud_cancel_login` stops waiting.
+#[tauri::command]
+pub async fn game_backup_cloud_pick(key: String) -> CmdResult<CloudPicked> {
+    use crate::commands::cloud::LOGIN_CANCEL;
+    LOGIN_CANCEL.store(false, std::sync::atomic::Ordering::SeqCst);
+    blocking(move || {
+        let files: Vec<copies::GameFile> = big_files(&key)?.into_iter().map(Into::into).collect();
+        let picked = ludonimbus_core::cloud::pick_google_files(&config::load()?, Duration::from_secs(900), &LOGIN_CANCEL)?;
+        Ok(CloudPicked { picked: picked.len(), found: copies::find(&files, &picked, &LOGIN_CANCEL)? })
     })
     .await
 }

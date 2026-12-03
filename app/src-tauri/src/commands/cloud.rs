@@ -90,7 +90,7 @@ pub async fn cloud_migrate(app: tauri::AppHandle) -> CmdResult<cloud::migrate::R
     .await
 }
 
-static LOGIN_CANCEL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub(crate) static LOGIN_CANCEL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Sign in to Baidu Netdisk (device code). The code and QR code are sent to
 /// the UI as `baidu-device-code` and the approval page opens in the browser.

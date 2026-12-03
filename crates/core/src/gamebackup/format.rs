@@ -72,7 +72,8 @@ fn is_zero(n: &u32) -> bool {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct External {
     /// Its place in the user's cloud, outside Ludonimbus's folder, from the
-    /// top of the drive (`/`-separated); none when only its hash is kept.
+    /// top of the drive (`/`-separated; of a file in Google Drive, its id and
+    /// its name); none when only its hash is kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cloud: Option<String>,
     /// A small file the user added that helps get it again, opened with the

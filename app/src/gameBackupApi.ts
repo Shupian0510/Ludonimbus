@@ -3,7 +3,7 @@
 // from the Rust types (src/bindings, docs/development.md).
 import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { inTauri } from "./api";
-import type { BackupFile, BackupInfo, BackupJob, BackupNeeded, BackupSettingsPatch, CloudEntry, PreviewPart, SpeedReport, Targets } from "./bindings";
+import type { BackupFile, BackupInfo, BackupJob, BackupNeeded, BackupSettingsPatch, CloudEntry, CloudPicked, PreviewPart, SpeedReport, Targets } from "./bindings";
 
 export type {
   BackupAttachment,
@@ -53,6 +53,8 @@ export const gameBackupApi = {
   files: (key: string) => invoke<BackupFile[]>("game_backup_files", { key }),
   cloudList: (dir: string) => invoke<CloudEntry[]>("game_backup_cloud_list", { dir }),
   cloudMatch: (key: string, dir: string) => invoke<Record<string, string>>("game_backup_cloud_match", { key, dir }),
+  /** Google Drive: the user picks files in the browser (Google's picker); the game's among them, by content. `cloudCancelLogin` stops waiting. */
+  cloudPick: (key: string) => invoke<CloudPicked>("game_backup_cloud_pick", { key }),
   pickAttachment: () => invoke<string | null>("game_backup_pick_attachment"),
   /** What a restore needs from the user, checking a picked file, an attachment. */
   needs: (key: string, version: string, targets: Targets) => invoke<BackupNeeded[]>("game_backup_needs", { key, version, targets }),

@@ -554,6 +554,7 @@ fn main() {
             gamebackup::game_backup_files,
             gamebackup::game_backup_cloud_list,
             gamebackup::game_backup_cloud_match,
+            gamebackup::game_backup_cloud_pick,
             gamebackup::game_backup_pick_attachment,
             gamebackup::game_backup_needs,
             gamebackup::game_backup_check_file,

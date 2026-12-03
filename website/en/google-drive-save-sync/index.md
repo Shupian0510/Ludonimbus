@@ -34,7 +34,7 @@ Then add games and turn on Steam auto-sync; see the [Quick start](../guide/quick
 
 ## What Ludonimbus can see in your Drive
 
-- **Only the files Ludonimbus itself created**, through Google's `drive.file` permission. It cannot see or change anything else in your Drive.
+- **Only the files Ludonimbus itself created**, through Google's `drive.file` permission. It cannot see or change anything else in your Drive, except that it reads files you [choose in Google's picker](../features/game-backup.md) for a game-file backup.
 - The sign-in token is stored in the Windows Credential Manager on your PC.
 - There are no Ludonimbus servers in between: saves travel directly between your PC and Google.
 

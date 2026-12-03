@@ -6,8 +6,8 @@
 export type BackupExternal = { 
 /**
  * Its place in the user's cloud, outside Ludonimbus's folder, from the
- * top of the drive; `None` = only its hash is kept, and restoring asks
- * for the file.
+ * top of the drive (Google Drive: the file's id and its name); `None` =
+ * only its hash is kept, and restoring asks for the file.
  */
 cloud: string | null, 
 /**

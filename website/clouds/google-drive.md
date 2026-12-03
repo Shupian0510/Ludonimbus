@@ -14,7 +14,7 @@
 
 ## Ludonimbus 能看到什么
 
-- **只能访问 Ludonimbus 自己创建的文件**（Google 的 `drive.file` 权限），看不到也改不了你 Drive 里的其他任何文件。
+- **只能访问 Ludonimbus 自己创建的文件**（Google 的 `drive.file` 权限），看不到也改不了你 Drive 里的其他文件。唯一的例外是备份游戏本体时你自己[在 Google 的选择器里选的文件](../features/game-backup.md)，只读取。
 - 存档在你 Drive 里的「Ludonimbus」文件夹，网页版 Drive 也能直接查看和下载。每个版本是一个普通的 zip。
 - 登录凭据保存在本机的 Windows 凭据管理器里。
 
