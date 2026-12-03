@@ -38,10 +38,10 @@ pub(crate) fn retry_wait(attempt: u32, retry_after: Option<&str>, now: DateTime<
     (wait <= LONGEST_WAIT).then_some(wait)
 }
 
-/// HTTP statuses that turn a request away for the moment: too many requests,
-/// or a server failing.
+/// HTTP statuses that turn a request away for the moment: a file another
+/// request is using (WebDAV), too many requests, or a server failing.
 pub(crate) fn busy_status(code: u16) -> bool {
-    matches!(code, 429 | 500 | 502 | 503 | 504)
+    matches!(code, 423 | 429 | 500 | 502 | 503 | 504)
 }
 
 /// Send the request `request` builds and sends, again while the server
@@ -98,7 +98,7 @@ mod tests {
 
     #[test]
     fn busy_statuses() {
-        for code in [429, 500, 502, 503, 504] {
+        for code in [423, 429, 500, 502, 503, 504] {
             assert!(busy_status(code), "{code}");
         }
         for code in [400, 401, 403, 404, 405, 409, 501, 507] {

@@ -132,6 +132,135 @@ fn big_file(dir: &std::path::Path) -> (std::path::PathBuf, Vec<u8>) {
 // ---------------------------------------------------------------------------
 // WebDAV
 
+/// Nutstore's answer for what it refuses.
+fn nutstore_error(code: &str, message: &str) -> Reply {
+    let body = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?><d:error xmlns:d=\"DAV:\" xmlns:s=\"http://ns.jianguoyun.com\"><s:exception>{code}</s:exception><s:message>{message}</s:message></d:error>"
+    );
+    hyper::Response::builder().status(409).body(Full::new(Bytes::from(body))).unwrap()
+}
+
+/// A WebDAV server with the two ways of Nutstore's that others don't have:
+/// `MOVE` never replaces a file, and a path whose folder's folder is missing
+/// is a 409 (404 only when the folder above it is there).
+fn start_nutstore() -> (u16, State) {
+    let dav = dav_server::DavHandler::builder().filesystem(dav_server::memfs::MemFs::new()).locksystem(dav_server::fakels::FakeLs::new()).build_handler();
+    let state = State::default();
+    let handle: Handle = Arc::new(move |req: hyper::Request<Incoming>| -> Answer {
+        let dav = dav.clone();
+        Box::pin(async move {
+            let there = |path: String| {
+                let dav = dav.clone();
+                async move {
+                    let req = hyper::Request::builder().method("PROPFIND").uri(path).header("Depth", "0").body(Full::new(Bytes::new())).unwrap();
+                    dav.handle(req).await.status().is_success()
+                }
+            };
+            if req.method().as_str() == "MOVE" {
+                let to = req.headers().get("destination").unwrap().to_str().unwrap();
+                let to = url::Url::parse(to).unwrap().path().to_string();
+                if there(to.clone()).await {
+                    return nutstore_error("DuplicateName", &format!("The object on path {to} existed"));
+                }
+            }
+            if matches!(req.method().as_str(), "PROPFIND" | "GET" | "DELETE") {
+                let path = req.uri().path().trim_end_matches('/').to_string();
+                let parent = path.rsplit_once('/').map_or("", |(p, _)| p).to_string();
+                if !parent.is_empty() && !there(format!("{parent}/")).await {
+                    return nutstore_error("AncestorsNotFound", "The ancestors of this operation does not exist");
+                }
+            }
+            let (parts, body) = dav.handle(req).await.into_parts();
+            let body = body.collect().await.map(|b| b.to_bytes()).unwrap_or_default();
+            hyper::Response::from_parts(parts, Full::new(body))
+        })
+    });
+    (serve(state.clone(), handle), state)
+}
+
+/// Nutstore: a version whose pack is in the cloud already (an upload that
+/// broke off after it) goes up again, records are written over, and a folder
+/// nobody made yet is an empty one.
+#[test]
+fn webdav_on_a_server_whose_move_replaces_nothing() {
+    home();
+    let tmp = tempfile::tempdir().unwrap();
+    let (src, data) = big_file(tmp.path());
+    let (port, server) = start_nutstore();
+    let open = || WebDav::new(&format!("http://127.0.0.1:{port}/"), "u", "p", "Ludonimbus", Duration::from_secs(10)).unwrap();
+    let count = |prefix: &str| server.lock().unwrap().count(prefix);
+    for dav in [open(), open().direct_uploads()] {
+        let home = if count("PUT") == 0 { "games/a" } else { "games/b" };
+        let path = |name: &str| format!("{home}/{name}");
+        dav.check().unwrap();
+
+        // Nothing there yet, on any level.
+        assert!(dav.list(&path("lines/main/snapshots")).unwrap().is_empty());
+        assert_eq!(dav.read(&path("lines/main/index.json")).unwrap(), None);
+        dav.remove(&path("lines/main/index.json")).unwrap();
+        assert!(dav.download(&path("packs/01A.zip"), &tmp.path().join("x.zip")).is_err());
+
+        dav.upload(&path("packs/01A.zip"), &src).unwrap();
+        dav.upload(&path("packs/01A.zip"), &src).unwrap();
+        assert_eq!(dav.read(&path("packs/01A.zip")).unwrap(), Some(data.clone()));
+        for text in ["one", "two", "three"] {
+            dav.write(&path("index.json"), text.as_bytes()).unwrap();
+            assert_eq!(dav.read(&path("index.json")).unwrap().as_deref(), Some(text.as_bytes()));
+        }
+        let names: Vec<String> = dav.list(&path("packs")).unwrap().into_iter().chain(dav.list(home).unwrap()).map(|e| e.name).collect();
+        assert!(!names.iter().any(|n| n.ends_with(".lntmp")), "no temporary files are left behind: {names:?}");
+    }
+    // Once it is known that `MOVE` doesn't work, it isn't tried any more:
+    // the first pack went in by it, the second upload was refused.
+    assert_eq!(count("MOVE"), 2);
+}
+
+/// OpenList: a `MOVE` fails while anything else writes to its database, and
+/// a path another request is using is locked.
+#[test]
+fn webdav_on_a_server_whose_move_fails() {
+    home();
+    let (port, server) = start_dav();
+    let dav = WebDav::new(&format!("http://127.0.0.1:{port}/"), "u", "p", "Ludonimbus", Duration::from_secs(10)).unwrap();
+    let count = |prefix: &str| server.lock().unwrap().count(prefix);
+    dav.check().unwrap();
+    dav.write("games/fe/a.json", b"one").unwrap();
+    assert_eq!(count("MOVE"), 1);
+
+    server.lock().unwrap().trouble.push_back(Trouble { matches: "MOVE", status: 500, retry_after: None, body: "Internal Server Error" });
+    dav.write("games/fe/a.json", b"two").unwrap();
+    assert_eq!(dav.read("games/fe/a.json").unwrap().as_deref(), Some(&b"two"[..]));
+    assert_eq!(dav.list("games/fe").unwrap().len(), 1, "no temporary file is left behind");
+    dav.write("games/fe/a.json", b"three").unwrap();
+    assert_eq!(dav.read("games/fe/a.json").unwrap().as_deref(), Some(&b"three"[..]));
+    assert_eq!(count("MOVE"), 2);
+
+    // Locked for a moment: an upload, and the folder for another.
+    server.lock().unwrap().busy("PUT", 423, Some("0"));
+    let before = count("PUT");
+    dav.write("games/fe/a.json", b"four").unwrap();
+    assert_eq!(count("PUT") - before, 2);
+    server.lock().unwrap().busy("MKCOL", 423, Some("0"));
+    let before = count("MKCOL");
+    dav.write("games/new/a.json", b"one").unwrap();
+    assert_eq!(dav.read("games/new/a.json").unwrap().as_deref(), Some(&b"one"[..]));
+    // `games` (there, 405), then `games/new` ... the locked one once more.
+    assert!(count("MKCOL") - before >= 2);
+
+    // Locked for longer: it waits in the queue like any other bad moment.
+    for _ in 0..3 {
+        server.lock().unwrap().busy("PUT", 423, Some("0"));
+    }
+    let err = dav.write("games/fe/a.json", b"five").unwrap_err();
+    assert!(cloud::is_unavailable(&err), "{err:#}");
+
+    // A 409 that doesn't say the folders are missing is an error, not a file
+    // that isn't there.
+    server.lock().unwrap().trouble.push_back(Trouble { matches: "GET", status: 409, retry_after: None, body: "<e><message>Something else</message></e>" });
+    let err = format!("{:#}", dav.read("games/fe/a.json").unwrap_err());
+    assert!(err.contains("409") && err.contains("Something else") && !err.contains('<'), "{err}");
+}
+
 fn start_dav() -> (u16, State) {
     let dav = dav_server::DavHandler::builder().filesystem(dav_server::memfs::MemFs::new()).locksystem(dav_server::fakels::FakeLs::new()).build_handler();
     let state = State::default();

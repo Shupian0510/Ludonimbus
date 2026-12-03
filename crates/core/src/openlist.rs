@@ -531,14 +531,26 @@ impl Api {
 
     /// Upload a small file to `path` through OpenList's own API.
     pub fn put_file(&self, path: &str, data: &[u8]) -> Result<()> {
+        self.put(path, data.len() as u64, data)
+    }
+
+    /// Upload `len` bytes to `path` through OpenList's own API, replacing
+    /// what is there and making the folders above it. OpenList answers once
+    /// the drive has it all, hence the long wait.
+    pub fn put(&self, path: &str, len: u64, data: impl Read) -> Result<()> {
         let encoded = percent_encoding::utf8_percent_encode(path, percent_encoding::NON_ALPHANUMERIC).to_string();
-        let v: Value = self
-            .agent
+        let wait = Duration::from_secs(300);
+        let v: Value = ureq::AgentBuilder::new()
+            .timeout_connect(Duration::from_secs(5))
+            .timeout_read(wait)
+            .timeout_write(wait)
+            .build()
             .put(&format!("{}/api/fs/put", self.base))
             .set("Authorization", &self.token)
             .set("File-Path", &encoded)
             .set("Content-Type", "application/octet-stream")
-            .send_bytes(data)
+            .set("Content-Length", &len.to_string())
+            .send(data)
             .map_err(|e| anyhow!(Unavailable(format!("OpenList /api/fs/put: {e}"))))?
             .into_json()?;
         unwrap_reply(v, "/api/fs/put").map(|_| ())
@@ -623,9 +635,20 @@ pub const fn webdav_user() -> &'static str {
 /// (Quark's cookie, Baidu's tokens).
 pub fn is_login_error(e: &str) -> bool {
     let e = e.to_lowercase();
-    ["require login", "not login", "login first", "401", "guest", "cookie", "refresh token", "refresh_token", "invalid_grant", "expired token"]
-        .iter()
-        .any(|k| e.contains(k))
+    // A number of its own: the errors of uploads name the file, and the ids
+    // in file names hold any digits.
+    e.split(|c: char| !c.is_ascii_alphanumeric()).any(|word| word == "401")
+        || ["require login", "not login", "login first", "guest", "cookie", "refresh token", "refresh_token", "invalid_grant", "expired token"]
+            .iter()
+            .any(|k| e.contains(k))
+}
+
+/// Baidu's error number in an error of OpenList's BaiduNetdisk driver:
+/// `req: [https://pan.baidu.com/…] ,errno: 31034, refer to …`.
+pub fn baidu_errno(e: &str) -> Option<i64> {
+    let rest = e.split_once("errno:")?.1.trim_start();
+    let end = rest.char_indices().find(|&(i, c)| !(c.is_ascii_digit() || (i == 0 && c == '-'))).map_or(rest.len(), |(i, _)| i);
+    rest[..end].parse().ok()
 }
 
 /// Mount Quark with the cookie of a signed-in browser, create `folder` and
@@ -716,6 +739,19 @@ mod tests {
     fn login_errors() {
         assert!(is_login_error("failed to list objs: require login [guest]"));
         assert!(!is_login_error("object not found"));
+        assert!(is_login_error("request failed: 401 Unauthorized"));
+        assert!(!is_login_error("failed to make dir [/Ludonimbus/games/01M84010ZK]: errno: 31034"));
+    }
+
+    #[test]
+    fn baidu_error_numbers() {
+        let told =
+            |n: &str| format!("OpenList /api/fs/put: req: [https://pan.baidu.com/rest/2.0/xpan/file] ,errno: {n}, refer to https://pan.baidu.com/union/doc/");
+        assert_eq!(baidu_errno(&told("31034")), Some(31034));
+        assert_eq!(baidu_errno(&told("-10")), Some(-10));
+        assert_eq!(baidu_errno("errno:2"), Some(2));
+        assert_eq!(baidu_errno("errno: ?"), None);
+        assert_eq!(baidu_errno("object not found"), None);
     }
 
     #[test]

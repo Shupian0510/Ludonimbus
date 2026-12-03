@@ -207,6 +207,12 @@ fn is_rate_limited(code: i64) -> bool {
     matches!(code, 20012 | 31034)
 }
 
+/// The error for a Baidu error number that OpenList passed on, where the
+/// number says more than that it didn't work: too many requests, no space.
+pub(super) fn told_apart(code: i64) -> Option<anyhow::Error> {
+    (is_rate_limited(code) || code == -10).then(|| errno_error(code, &Value::Null, ""))
+}
+
 /// User-facing error for a Baidu error number.
 fn errno_error(code: i64, v: &Value, app_name: &str) -> anyhow::Error {
     let msg = ["errmsg", "error_msg", "show_msg"].iter().find_map(|k| v.get(*k).and_then(Value::as_str)).unwrap_or("").to_string();
