@@ -32,6 +32,17 @@ export function forgetScan() {
   scanned = null;
 }
 
+/** The cloud's games that are installed on this PC, by their key: looked up now, once (the library keeps its own up to date, [`useCloudMatches`]). */
+export async function findHere(games: CloudOnlyView[]): Promise<Map<string, Found>> {
+  // The games Steam installed aren't the scan's.
+  const [found, installs] = await Promise.all([quickScan().catch(() => []), api.otherInstalls(null).catch(() => [])]);
+  return matchCloud(
+    games,
+    found.filter((f) => !f.notInstalled),
+    installs,
+  );
+}
+
 /** A game the cloud has that is installed here, and the game found here it is. */
 export interface CloudMatch {
   game: CloudOnlyView;

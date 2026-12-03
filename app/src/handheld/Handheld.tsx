@@ -14,8 +14,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { achievementsApi } from "../achievementsApi";
 import { api, errorText, GameDevices, type ImportProgress, inTauri, Overview, PlatformMark as Mark, SaveSource, SaveSources, seenOf, Settings as SettingsData, SnapshotList, SnapshotSummary, StatusReport, TransferPlan } from "../api";
-import { forgetScan, quickScan } from "../cloudImport";
-import { matchCloud } from "../cloudMatch";
+import { findHere, forgetScan } from "../cloudImport";
 import { importProgress, startImport } from "../importRun";
 import { cardsOf, type Card } from "../components/Library";
 import { familyOf, variantLabel } from "../components/SaveLibrary";
@@ -724,16 +723,16 @@ function Game({
   };
 
   /**
-   * A game only in the cloud: added here (with its program when the scan
-   * finds it, else as saves where its rule keeps them) and its progress taken,
-   * as the first-run guide does for a device joining the cloud.
+   * A game only in the cloud: added here (as the game installed here it is,
+   * else as saves where its rule keeps them) and its progress taken, as the
+   * first-run guide does for a device joining the cloud.
    */
   const restoreHere = async () => {
     if (!cloud) return;
     setBusy(true);
     try {
-      const found = (await quickScan().catch(() => [])).filter((f) => !f.notInstalled);
-      const [end] = await startImport([{ game: cloud, found: matchCloud(overview.cloudOnly, found).get(cloud.key) }]);
+      const here = await findHere(overview.cloudOnly);
+      const [end] = await startImport([{ game: cloud, found: here.get(cloud.key) }]);
       forgetScan();
       const s = end.step;
       if (s.kind === "failed") ui.toast(s.message, "bad");

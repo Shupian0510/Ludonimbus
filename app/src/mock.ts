@@ -2471,7 +2471,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
             overview.cloudOnly.splice(at, 1);
             checks[i.key] = report(i.key, "synced", 3, size);
             snapshots[i.key] = [snap(`01${i.key.slice(0, 4).toUpperCase()}`, 60 * 20, "LAPTOP", "auto-exit", size, 3)];
-            const exe = i.exe ?? i.found?.exe ?? "";
+            const exe = i.exe ?? i.found?.exe ?? (i.found?.storeAppid != null ? `D:\\SteamLibrary\\steamapps\\common\\${co.name}\\game.exe` : "");
             overview.games.push(game(i.key, co.name, 0, "", exe, ["{ludusavi}"], { adapter: co.adapter, adapterName: co.adapterName, platform: co.platform, ludusaviTitle: co.name, steam: null, family: co.family, source: co.source, playtime: co.playtime, exeExists: !!exe, playable: !!exe }));
           }
         }
