@@ -1,14 +1,16 @@
 //! Finding games on this PC: Steam non-Steam shortcuts (all accounts), Epic,
-//! GOG and Xbox app installs, games installed with RecompLauncher, games
-//! with saves in emulators' data folders, games Ludusavi finds saves for,
-//! and games in a folder the user picks. Results from different sources can
+//! GOG and Xbox app installs, games installed with RecompLauncher,
+//! recompilations unpacked or installed on their own, games with saves in
+//! emulators' data folders, games Ludusavi finds saves for, and games in a
+//! folder the user picks. Results from different sources can
 //! describe the same game; `match_key`, `exe` and (for emulator games) the
 //! rule and save patterns let the caller merge them.
 
 use crate::adapters::Adapter;
 use crate::config::{AppConfig, GameEntry};
 use crate::{
-    adapters, emugames, emulators, emulibrary, gamefolder, games, ludusavi, paths, recomplauncher, relocate, savefind, snapshot, steam, stores, util, xbox,
+    adapters, emugames, emulators, emulibrary, gamefolder, games, ludusavi, paths, ranprograms, recomplauncher, relocate, savefind, savelib, snapshot, steam,
+    stores, util, wrapped, xbox,
 };
 use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
@@ -97,6 +99,17 @@ pub struct Found {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub icon: Option<String>,
+    /// The key it was managed under on this device before: its Steam
+    /// shortcut still goes through Ludonimbus, and the library doesn't have
+    /// it any more ([`wrapped`]). Added again, it keeps that key.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub wrapped_key: Option<String>,
+    /// The cloud's game whose saves it continued under that key, when that
+    /// one has another key (an emulator's game on the Switch's own card).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub record: Option<String>,
     /// Where its platform keeps the saves it syncs (the Epic Games
     /// Launcher's cloud save folder), as save patterns: used when no rule
     /// and no Ludusavi title know the game ([`quick`]).
@@ -179,6 +192,13 @@ pub fn quick(cfg: &AppConfig) -> Vec<Found> {
     more.extend(stores::chosen_games(cfg));
     more.extend(recomplauncher_games(None).into_iter().filter(|f| !in_steam.contains(f.id.trim_start_matches("recomplauncher:"))));
     for f in more {
+        // A shortcut managed here before whose program isn't known any more:
+        // the game its platform installed in the folder it starts in.
+        if let Some(o) = out.iter_mut().find(|o| starts_in(o, &f)) {
+            seen.extend(f.exe.as_deref().map(util::norm_path));
+            (o.exe, o.platform, o.platform_id, o.launch_uri) = (f.exe, f.platform, f.platform_id, f.launch_uri);
+            continue;
+        }
         // The same game may already be in Steam as a non-Steam shortcut:
         // that one stands for it, as a game of its platform.
         if let Some(exe) = f.exe.as_deref().map(util::norm_path) {
@@ -193,14 +213,12 @@ pub fn quick(cfg: &AppConfig) -> Vec<Found> {
         }
         out.push(f);
     }
+    let here = rule_programs();
+    push_rule_games(&mut out, &here);
     // Emulator games: in the data folders of emulators in Steam, in the
-    // library or installed on this device, and in each emulator's usual folders.
-    let programs: Vec<PathBuf> = out
-        .iter()
-        .filter_map(|f| f.exe.as_deref().map(PathBuf::from))
-        .chain(cfg.games.iter().filter_map(|g| g.exe.clone()))
-        .chain(emulator_programs())
-        .collect();
+    // library or elsewhere on this device, and in each emulator's usual folders.
+    let programs: Vec<PathBuf> =
+        out.iter().filter_map(|f| f.exe.as_deref().map(PathBuf::from)).chain(cfg.games.iter().filter_map(|g| g.exe.clone())).chain(here).collect();
     push_new_emulator_games(&mut out, emulator_games(&programs, true));
     attach_ludusavi_titles(&mut out);
     shortcut_titles(&mut out);
@@ -208,6 +226,18 @@ pub fn quick(cfg: &AppConfig) -> Vec<Found> {
     store_saves(&mut out);
     mark_added(cfg, &mut out);
     out
+}
+
+/// Whether `o`, a shortcut managed here before ([`managed_before`]) whose
+/// program isn't known, starts in the folder the game `f` is installed in.
+fn starts_in(o: &Found, f: &Found) -> bool {
+    if o.wrapped_key.is_none() || o.exe.is_some() || o.adapter.is_some() || f.platform.is_none() {
+        return false;
+    }
+    let Some(dir) = o.install.as_deref().filter(|d| !d.trim().is_empty()).map(util::norm_path) else { return false };
+    let Some(exe) = f.exe.as_deref().map(Path::new) else { return false };
+    let homes = [f.install.clone().filter(|d| !d.trim().is_empty()), exe.parent().map(|p| p.to_string_lossy().into_owned())];
+    homes.into_iter().flatten().map(|h| util::norm_path(&h)).any(|h| dir == h || dir.starts_with(&format!("{h}{}", std::path::MAIN_SEPARATOR)))
 }
 
 /// The games the platforms' own records name, Steam's aside: Epic's
@@ -286,11 +316,36 @@ pub fn epic_save_pattern(folder: &str) -> Option<String> {
 }
 
 /// Add emulator games that no result (e.g. a Steam shortcut that starts the
-/// game) already stands for.
+/// game) already stands for. Such a result gets what the emulator says of
+/// the game and it doesn't: how to start it, its saves here.
 fn push_new_emulator_games(out: &mut Vec<Found>, games: Vec<Found>) {
     for f in games {
-        if !out.iter().any(|o| !o.saves.is_empty() && o.adapter == f.adapter && o.saves == f.saves) {
+        let Some(o) = out.iter_mut().find(|o| !o.saves.is_empty() && o.adapter == f.adapter && o.saves == f.saves) else {
             out.push(f);
+            continue;
+        };
+        if o.exe.is_none() {
+            (o.exe, o.install, o.args) = (f.exe, f.install, f.args);
+        } else if o.args.trim().is_empty() && matches!((&o.exe, &f.exe), (Some(a), Some(b)) if util::same_path(a, b)) {
+            o.args = f.args;
+        }
+        if o.save_files == 0 {
+            (o.save_files, o.save_bytes, o.save_sample) = (f.save_files, f.save_bytes, f.save_sample);
+        }
+    }
+}
+
+/// Games with a rule of their own (recompilations, ports) whose program is
+/// on this device and that nothing else lists: installed on their own,
+/// unpacked somewhere. Of several copies the first (installed, then the one
+/// unpacked last).
+fn push_rule_games(out: &mut Vec<Found>, programs: &[PathBuf]) {
+    for p in programs {
+        let Some(a) = adapters::detect(p).filter(|a| !a.is_emulator()) else { continue };
+        let listed =
+            out.iter().any(|f| f.adapter.as_deref() == Some(a.key.as_str()) || f.exe.as_deref().is_some_and(|e| util::same_path(e, &p.to_string_lossy())));
+        if !listed && p.is_file() {
+            out.push(folder_found(&gamefolder::game_dir_of(p), p));
         }
     }
 }
@@ -314,23 +369,25 @@ pub struct EmulatorHere {
 }
 
 /// Programs on this device that may be emulators: Steam shortcuts, the
-/// library's games, and the emulators kept or installed here.
+/// library's games, and the emulators kept, installed or run here.
 fn known_programs(cfg: &AppConfig) -> Vec<PathBuf> {
     steam_shortcuts(cfg)
         .iter()
         .filter_map(|f| f.exe.as_deref().map(PathBuf::from))
         .chain(cfg.games.iter().filter_map(|g| g.exe.clone()))
-        .chain(emulator_programs())
+        .chain(rule_programs())
         .collect()
 }
 
-/// The emulators the user added, the ones on other drives (a Steam Deck's
-/// SD card), and the installed ones.
-fn emulator_programs() -> Vec<PathBuf> {
+/// The programs a built-in rule knows, wherever they are on this device: the
+/// emulators the user added, the ones on other drives (a Steam Deck's SD
+/// card), what is installed, and what the user ran (unpacked anywhere).
+fn rule_programs() -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = emulibrary::load().into_iter().map(|e| e.exe).collect();
     out.extend(drive_programs(&paths::extra_drives()));
     out.extend(linux_programs());
     out.extend(windows_programs());
+    out.extend(ranprograms::known());
     out
 }
 
@@ -492,13 +549,22 @@ fn steam_shortcuts(cfg: &AppConfig) -> Vec<Found> {
         accounts.retain(|a| *a != def);
         accounts.insert(0, def);
     }
-    let mut out = Vec::new();
+    let cached = savelib::cached(cfg);
+    let mut out: Vec<Found> = Vec::new();
     let mut seen = HashSet::new();
     for account in accounts {
         let Ok(list) = games::shortcut_candidates(cfg, &account) else { continue };
         for c in list {
             if c.wrapped_key.is_some() && c.added_key.is_none() {
-                // Wrapped by a Ludonimbus installation that is not this one.
+                // Managed here before, and not in the library any more: once,
+                // and instead of a plain shortcut to it in another account.
+                if let Some(f) = managed_before(cfg, &account, &c, &cached).filter(|f| !out.iter().any(|o| o.wrapped_key == f.wrapped_key)) {
+                    let emulator = f.adapter.as_deref().and_then(adapters::find).is_some_and(Adapter::is_emulator);
+                    if let Some(exe) = f.exe.as_deref().filter(|_| !emulator || !f.args.trim().is_empty()) {
+                        seen.insert(format!("{}\0{}", util::norm_path(exe), f.args.trim()));
+                    }
+                    out.push(f);
+                }
                 continue;
             }
             // Ludonimbus itself (the handheld screen's shortcut).
@@ -538,6 +604,49 @@ fn steam_shortcuts(cfg: &AppConfig) -> Vec<Found> {
     out
 }
 
+/// A shortcut that goes through Ludonimbus for a game the library doesn't
+/// have ([`wrapped`]): the game it starts, described by what the cloud knows
+/// of its key and what the shortcut was before. `None` once another one
+/// stands for the same key.
+fn managed_before(cfg: &AppConfig, account: &str, c: &games::ShortcutCandidate, cached: &savelib::Cached) -> Option<Found> {
+    let key = c.wrapped_key.clone()?;
+    let root = steam::root(cfg)?;
+    let sc = steam::find_shortcut(&root, account, c.appid).ok().flatten()?;
+    let before = wrapped::before(account, &sc);
+    // The cloud's game of that key; else the one a device says it continues.
+    let have = cached.presence.iter().flat_map(|p| &p.games).find(|h| h.key == key && h.added && !h.record.is_empty() && h.record != key);
+    let record = have.map(|h| h.record.clone()).filter(|r| cached.games.iter().any(|g| g.key == *r));
+    let def = cached.games.iter().find(|g| g.key == key).or_else(|| cached.games.iter().find(|g| Some(&g.key) == record.as_ref()));
+    let named = have.and_then(|h| h.platform.split_once(':')).map(|(_, rule)| rule.to_string());
+    let rule = def.and_then(|d| d.adapter.clone()).or(named).filter(|r| adapters::find(r).is_some());
+    let exe = wrapped::program(&before, rule.as_deref().and_then(adapters::find));
+    let args = before.original.launch_options.clone();
+    let rec = exe.as_deref().and_then(|e| games::recognize(e, &args, rule.as_deref()));
+    // Named as the cloud's game of that key is, else as in Steam.
+    let name = match def.filter(|d| d.key == key) {
+        Some(d) => d.name.clone(),
+        None if c.name_corrupted => rec.as_ref().map(games::Recognized::default_name).or_else(|| def.map(|d| d.name.clone())).unwrap_or_else(|| key.clone()),
+        None => c.name.clone(),
+    };
+    let mut f = found("steam", format!("steam:{account}:{}", c.appid), name);
+    f.adapter = rec.as_ref().map(|r| r.adapter.key.clone()).or(rule);
+    f.adapter_name = match (&rec, f.adapter.as_deref().and_then(adapters::find)) {
+        (Some(r), _) => Some(r.label()),
+        (None, Some(a)) => Some(adapters::label(a, None)),
+        _ => None,
+    };
+    f.saves = def.map(|d| d.saves.clone()).filter(|s| !s.is_empty()).or_else(|| rec.as_ref().map(games::Recognized::saves)).unwrap_or_default();
+    f.ludusavi_title = def.and_then(|d| d.ludusavi_title.clone());
+    f.exe = exe.map(|e| e.to_string_lossy().into_owned());
+    f.install = (!before.original.start_dir.is_empty()).then(|| before.original.start_dir.clone());
+    f.args = args;
+    f.steam_account = Some(account.to_string());
+    f.steam_appid = Some(c.appid);
+    f.wrapped_key = Some(key);
+    f.record = record;
+    Some(f)
+}
+
 /// The account to look in: the given one, else the one in use.
 fn steam_account(cfg: &AppConfig, account: Option<&str>) -> Option<String> {
     account.map(str::to_string).or_else(|| steam::default_account(cfg, &steam::root(cfg)?))
@@ -570,6 +679,12 @@ pub fn add_steam_game(cfg: &AppConfig, account: Option<&str>, appid: u32) -> Res
     attach_ludusavi_titles(&mut list);
     shortcut_titles(&mut list);
     let mut f = list.remove(0);
+    // Managed here before, and its program isn't known any more ([`quick`]).
+    if f.wrapped_key.is_some() && f.exe.is_none() {
+        if let Some(p) = platform_records().into_iter().find(|p| starts_in(&f, p)) {
+            (f.exe, f.platform, f.platform_id, f.launch_uri) = (p.exe, p.platform, p.platform_id, p.launch_uri);
+        }
+    }
     // The store DroidDeck installed it from.
     if let Some(p) =
         stores::installed_games().into_iter().find(|p| p.exe.is_some() && p.exe.as_deref().map(util::norm_path) == f.exe.as_deref().map(util::norm_path))
@@ -1457,9 +1572,10 @@ pub fn linux_programs() -> Vec<PathBuf> {
     out
 }
 
-/// Emulator programs where Windows keeps them: the folders of programs
-/// registered for uninstall (an installer's PPSSPP), of Program Files and
-/// the user's own `Programs`, and Scoop's.
+/// Programs a built-in rule knows where Windows keeps programs: the folders
+/// of the ones registered for uninstall (an installer's PPSSPP), of Program
+/// Files and the user's own `Programs` (a recompilation's launcher), and
+/// Scoop's.
 pub fn windows_programs() -> Vec<PathBuf> {
     if !cfg!(windows) {
         return Vec::new();
@@ -1478,8 +1594,8 @@ pub fn windows_programs() -> Vec<PathBuf> {
     programs_in(&dirs)
 }
 
-/// The emulators whose program is right in one of `dirs`: of each, the
-/// program its rule names first.
+/// The programs built-in rules know right in one of `dirs` (emulators,
+/// recompilations): of each rule, the program it names first.
 pub fn programs_in(dirs: &[PathBuf]) -> Vec<PathBuf> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();
@@ -1490,7 +1606,7 @@ pub fn programs_in(dirs: &[PathBuf]) -> Vec<PathBuf> {
             if !p.extension().is_some_and(|x| x.eq_ignore_ascii_case("exe")) || is_junk_exe(&p) {
                 continue;
             }
-            let Some(a) = adapters::detect(&p).filter(|a| a.is_emulator()) else { continue };
+            let Some(a) = adapters::detect(&p) else { continue };
             let rank = (adapters::program_rank(a, &p), p);
             if best.get(a.key.as_str()).is_none_or(|b| rank < *b) {
                 best.insert(&a.key, rank);
@@ -1610,9 +1726,20 @@ pub struct Located {
 
 /// Find a game of the library: where it is installed when it has no program
 /// yet (added from its saves), near the old place when it moved. A game of
-/// an emulator is found with the emulator, never as the PC game of that name.
+/// an emulator is found with the emulator, never as the PC game of that
+/// name; one with a rule of its own (a recompilation) by that rule's
+/// program, wherever it is.
 pub fn locate_game(cfg: &AppConfig, g: &GameEntry) -> Option<Located> {
     let plain = |exe: PathBuf| Located { exe, file: None };
+    if let Some(a) = g.adapter.as_deref().and_then(adapters::find).filter(|a| !a.is_emulator()) {
+        let moved = g.exe.as_ref().and_then(|_| relocate::find_candidate(g));
+        return match &g.exe {
+            Some(e) if e.is_file() => moved,
+            Some(_) => moved.or_else(|| locate_by_rule(cfg, a, &g.key)),
+            None => locate_by_rule(cfg, a, &g.key).or_else(|| locate_install(cfg, g)),
+        }
+        .map(plain);
+    }
     if let Some(a) = g.adapter.as_deref().and_then(adapters::find).filter(|a| a.is_emulator()) {
         let outside = emulibrary::Outside::here();
         // Its emulator is here: the game file may not be.
@@ -1631,6 +1758,24 @@ pub fn locate_game(cfg: &AppConfig, g: &GameEntry) -> Option<Located> {
         return relocate::find_candidate(g).map(plain);
     }
     locate_install(cfg, g).map(plain)
+}
+
+/// The program of the rule `a` on this device: the one its Steam shortcut
+/// started before it went through Ludonimbus (as the game `key`), the one
+/// RecompLauncher installed, else one installed or unpacked on its own.
+fn locate_by_rule(cfg: &AppConfig, a: &Adapter, key: &str) -> Option<PathBuf> {
+    let is = |p: &Path| p.is_file() && adapters::detect(p).is_some_and(|d| d.key == a.key);
+    let shortcut = wrapped::all(cfg).into_iter().find(|w| w.key == key).and_then(|w| wrapped::program(&wrapped::before(&w.account, &w.shortcut), Some(a)));
+    shortcut
+        .filter(|p| is(p))
+        .or_else(|| {
+            recomplauncher_games(None)
+                .into_iter()
+                .filter(|f| f.adapter.as_deref() == Some(a.key.as_str()))
+                .find_map(|f| f.exe.map(PathBuf::from))
+                .filter(|p| p.is_file())
+        })
+        .or_else(|| rule_programs().into_iter().find(|p| is(p)))
 }
 
 /// The emulator among `programs` a game runs in, with the game file it
@@ -1677,6 +1822,32 @@ mod tests {
         assert_eq!(match_key("Hollow Knight™"), "hollowknight");
         assert_eq!(match_key("火焰纹章：万缕千丝"), "火焰纹章万缕千丝");
         assert_eq!(match_key("The Witcher 3: Wild Hunt"), "thewitcher3wildhunt");
+    }
+
+    #[test]
+    fn a_shortcut_whose_program_is_unknown_is_the_game_installed_in_its_folder() {
+        let at = |p: &str| util::test_path(p).to_string_lossy().into_owned();
+        let shortcut = Found { wrapped_key: Some("alanwake2".into()), install: Some(at(r"D:\EpicGames\AlanWake2")), ..Default::default() };
+        let epic = Found {
+            platform: Some("epic".into()),
+            exe: Some(at(r"D:\EpicGames\AlanWake2\AlanWake2.exe")),
+            install: Some(at(r"D:\EpicGames\AlanWake2")),
+            ..Default::default()
+        };
+        assert!(starts_in(&shortcut, &epic));
+        // Its program is further down, and the shortcut starts in there.
+        let deep = Found { exe: Some(at(r"D:\EpicGames\AlanWake2\Bin\Win64\Game.exe")), ..epic.clone() };
+        let in_there = Found { install: Some(at(r"D:\EpicGames\AlanWake2\Bin\Win64")), ..shortcut.clone() };
+        assert!(starts_in(&in_there, &deep) && starts_in(&in_there, &epic));
+        // Another folder, the one above, one whose name only starts the same.
+        for dir in [r"D:\EpicGames", r"D:\EpicGames\AlanWake2Demo", r"D:\Other"] {
+            assert!(!starts_in(&Found { install: Some(at(dir)), ..shortcut.clone() }, &epic), "{dir}");
+        }
+        // Not one managed before, one whose program is known, an emulator's game.
+        assert!(!starts_in(&Found { wrapped_key: None, ..shortcut.clone() }, &epic));
+        assert!(!starts_in(&Found { exe: Some(at(r"D:\EpicGames\AlanWake2\x.exe")), ..shortcut.clone() }, &epic));
+        assert!(!starts_in(&Found { adapter: Some("ryujinx".into()), ..shortcut.clone() }, &epic));
+        assert!(!starts_in(&Found { install: None, ..shortcut }, &epic));
     }
 
     #[test]

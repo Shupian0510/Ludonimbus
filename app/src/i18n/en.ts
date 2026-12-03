@@ -334,12 +334,38 @@ export const cloudFound: typeof Zh.cloudFound = {
   intro: "Tick the games to add to the library. Progress already on this PC is never overwritten.",
   willTake: "Takes the cloud's saves",
   willCompare: "Saves here too: compare after importing",
+  willSteam: "Joins the library; saves Steam Cloud keeps stay as they are",
   chosen: (n, total) => `${n} of ${total} selected`,
   importN: (n) => `Import ${n}`,
-  done: (n, taken) =>
-    taken === n
-      ? `${n} ${plural(n, "game", "games")} imported, saves taken`
-      : `${n} ${plural(n, "game", "games")} imported; ${n - taken} also ${plural(n - taken, "has", "have")} progress here: open ${plural(n - taken, "it", "them")} to compare`,
+  titleRunning: "Restoring from the cloud",
+  titleDone: "Import finished",
+  running: (done, n) => `Restoring from the cloud: ${done} of ${n}`,
+  inBackground: "Continue in the background",
+  finish: "Done",
+  view: "View",
+  step: {
+    waiting: "Waiting",
+    checking: "Comparing",
+    downloading: (done, total) => `${done} of ${total}`,
+    applying: "Writing",
+    taken: "Saves taken",
+    same: "Same as the cloud",
+    ahead: "Newer here, uploaded by itself",
+    compare: "Progress here too",
+    added: "Added",
+    failed: "Not done",
+  },
+  compare: "Compare",
+  compareHint: "This PC has progress of its own, and neither side was touched. Open its page to see both side by side and choose.",
+  done: (r) =>
+    [
+      `${r.added} ${plural(r.added, "game", "games")} imported`,
+      r.taken > 0 ? `saves of ${r.taken} taken` : "",
+      r.compare > 0 ? `${r.compare} ${plural(r.compare, "has", "have")} progress here too, for you to compare` : "",
+      r.failed > 0 ? `${r.failed} not done` : "",
+    ]
+      .filter(Boolean)
+      .join("; "),
   importOne: "Import",
   here: "Installed here",
 };
@@ -770,8 +796,6 @@ export const handheld: typeof Zh.handheld = {
     cloudEmpty: "The cloud has no games yet: back up one of this device's games first.",
     pickLead: "Games found on this device. Add the rest later with Add games in the menu.",
     pickNone: "Later, Add games in the menu adds an emulator or scans a folder.",
-    toTake: "Can be restored",
-    upToDate: "Up to date",
     deviceTitle: "Set up this device",
     deviceLead: "To make Ludonimbus easier to use on this device. All of it can be changed later in Settings.",
     deviceLeadNamed: (name) => `This device is a ${name}. All of this can be changed later in Settings.`,
@@ -2011,11 +2035,7 @@ export const onboarding: typeof Zh.onboarding = {
   },
   take: {
     title: "Restore your progress from the cloud",
-    lead: "The cloud has newer saves of these games than this PC, or this PC has none yet.",
-    takeAll: (n) => `Restore ${n}`,
-    taken: "Restored",
-    conflictHint: "Both this PC and the cloud changed: choose which to keep on the game's page",
-    nothing: "Nothing to restore: everything is up to date",
+    lead: "Saves that aren't here yet, or are older than the cloud's, become the cloud's. Other progress on this PC stays as it is.",
   },
   accounts: {
     title: "Connect your game platform accounts (optional)",

@@ -1445,11 +1445,55 @@ select.input option {
   border-color: rgba(56, 189, 248, 0.42);
   background: var(--panel-2);
 }
+/* While they come: how far each one is, at the end of its row. */
+.cf-row.static {
+  cursor: default;
+}
+.cf-row.static:hover {
+  border-color: var(--line-subtle);
+}
 .cf-text {
   display: flex;
   flex-direction: column;
+  flex: 1;
   gap: 4px;
   min-width: 0;
+}
+.cf-state {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 7px;
+  flex: none;
+  max-width: 48%;
+  white-space: nowrap;
+}
+.cf-state.ok {
+  color: var(--ok-text);
+}
+.cf-state.warn {
+  color: var(--warn-text);
+}
+.cf-state.bad {
+  color: var(--bad-text);
+}
+.cf-state .spinner {
+  width: 14px;
+  height: 14px;
+}
+.cf-state .progress-bar {
+  width: 96px;
+  height: 6px;
+}
+.cf-bytes {
+  font-variant-numeric: tabular-nums;
+}
+/* The library's line while they come in the background. */
+.cf-linebar {
+  width: 160px;
+}
+.cf-linebar .progress-bar {
+  height: 6px;
 }
 .cf-text b {
   overflow: hidden;

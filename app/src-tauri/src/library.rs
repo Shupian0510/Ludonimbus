@@ -32,7 +32,8 @@ fn offer_found(mut found: Vec<Found>) -> Vec<Found> {
     }
     // Emulator games show their emulator's own icon.
     for f in found.iter_mut().filter(|f| f.emulator.is_some()) {
-        f.logo = f.exe.as_deref().and_then(|e| logos::of_exe(Path::new(e))).and_then(|p| crate::art::logo_url(&p));
+        let exe = f.exe.as_deref().map(Path::new);
+        f.logo = f.adapter.as_deref().and_then(|a| logos::of_program(a, exe)).and_then(|p| crate::art::logo_url(&p));
     }
     // A platform's games: its program's icon, and each game's own (the one
     // Steam keeps of a Steam game, else its program's).
@@ -258,8 +259,8 @@ pub async fn emulators_here() -> CmdResult<Vec<discover::EmulatorHere>> {
         for e in &mut list {
             if let Some(exe) = &e.exe {
                 offer_exe(exe);
-                e.logo = logos::of_exe(Path::new(exe)).and_then(|p| crate::art::logo_url(&p));
             }
+            e.logo = logos::of_program(&e.key, e.exe.as_deref().map(Path::new)).and_then(|p| crate::art::logo_url(&p));
         }
         Ok(list)
     })

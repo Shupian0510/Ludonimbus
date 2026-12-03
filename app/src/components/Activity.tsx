@@ -61,7 +61,7 @@ export function ActivityLine({ mini }: { mini?: boolean }) {
   const count = a.total != null && a.total > 1 ? t.hub.activity.of(Math.min(a.done + 1, a.total), a.total) : "";
   const text = [a.label, count].filter(Boolean).join(" ");
   // The drop fills as the work goes; half full when there is nothing to count.
-  const level = a.total != null && a.total > 0 ? Math.min(1, a.done / a.total) : 0.5;
+  const level = a.total != null && a.total > 0 ? Math.min(1, (a.part ?? a.done) / a.total) : 0.5;
   return (
     <div className="activity-line" role="status" title={mini ? [text, a.detail].filter(Boolean).join(" · ") : a.detail}>
       <span className="activity-orb" aria-hidden>

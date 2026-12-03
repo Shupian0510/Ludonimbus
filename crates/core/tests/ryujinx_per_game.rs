@@ -103,7 +103,7 @@ fn ryujinx_per_game() {
         },
     )
     .unwrap();
-    let g = games::add_from_shortcut("42", appid, NewGame { name: None, adapter: None, saves: vec![], key: None, ludusavi_title: None }).unwrap();
+    let g = games::add_from_shortcut("42", appid, NewGame::default()).unwrap();
     assert_eq!(g.name, "MONSTER HUNTER GENERATIONS ULTIMATE", "named as Ryujinx shows it");
     assert_eq!(g.adapter.as_deref(), Some("ryujinx"));
     assert_eq!(g.saves, vec!["{nxsave-0100770008dd8000}/**".to_string(), "{nxdevice-0100770008dd8000}/**".to_string()]);
@@ -165,7 +165,6 @@ fn ryujinx_per_game() {
         },
     )
     .unwrap();
-    let err =
-        games::add_from_shortcut("42", plain, NewGame { name: None, adapter: None, saves: vec![], key: None, ludusavi_title: None }).unwrap_err().to_string();
+    let err = games::add_from_shortcut("42", plain, NewGame::default()).unwrap_err().to_string();
     assert!(err.contains("单独同步") || err.contains("on their own"), "{err}");
 }

@@ -349,9 +349,40 @@ export const cloudFound = {
   intro: "勾选要加进游戏库的游戏。本机已有的进度不会被覆盖。",
   willTake: "取回云端的存档",
   willCompare: "本机也有存档：导入后对比",
+  willSteam: "加进来；Steam 云管着的存档不动",
   chosen: (n: number, total: number) => `已选 ${n} / ${total}`,
   importN: (n: number) => `导入 ${n} 个`,
-  done: (n: number, taken: number) => (taken === n ? `已导入 ${n} 个游戏，存档已取回` : `已导入 ${n} 个游戏；${n - taken} 个本机也有进度，打开它对比`),
+  /** 开始导入以后：对话框的标题、走到哪儿了。 */
+  titleRunning: "正在从云端恢复",
+  titleDone: "导入完成",
+  running: (done: number, n: number) => `正在从云端恢复 ${done} / ${n}`,
+  inBackground: "在后台继续",
+  finish: "完成",
+  view: "查看",
+  /** 一个游戏走到哪儿了，和它的结果。 */
+  step: {
+    waiting: "等待中",
+    checking: "正在核对",
+    downloading: (done: string, total: string) => `${done} / ${total}`,
+    applying: "正在写入",
+    taken: "已取回",
+    same: "和云端一样",
+    ahead: "本机更新，会自动上传",
+    compare: "本机也有进度",
+    added: "已加入",
+    failed: "没完成",
+  },
+  compare: "对比",
+  compareHint: "这台电脑上也玩出了别的进度，两边都没动。打开它的页面并排对比，再选用哪一份。",
+  done: (r: { added: number; taken: number; compare: number; failed: number }) =>
+    [
+      `已导入 ${r.added} 个游戏`,
+      r.taken > 0 ? `取回了 ${r.taken} 个的存档` : "",
+      r.compare > 0 ? `${r.compare} 个本机也有进度，等你对比` : "",
+      r.failed > 0 ? `${r.failed} 个没完成` : "",
+    ]
+      .filter(Boolean)
+      .join("；"),
   importOne: "导入",
   here: "本机已装",
 };
@@ -792,8 +823,6 @@ export const handheld = {
     cloudEmpty: "云盘里还没有游戏：先备份这台设备上的一个游戏。",
     pickLead: "这台设备上找到的游戏。其余的以后在菜单的「添加游戏」里加。",
     pickNone: "以后可以在菜单的「添加游戏」里添加模拟器，或者扫描一个文件夹。",
-    toTake: "可以恢复",
-    upToDate: "已是最新",
     deviceTitle: "设置这台设备",
     deviceLead: "让 Ludonimbus 在这台设备上用得更顺手。这些以后都能在设置里改。",
     deviceLeadNamed: (name: string) => `这台设备是 ${name}。下面这些以后都能在设置里改。`,
@@ -2040,11 +2069,7 @@ export const onboarding = {
   },
   take: {
     title: "从云端恢复进度",
-    lead: "这些游戏的存档云盘里比这里新，或者这里还没有。",
-    takeAll: (n: number) => `恢复 ${n} 个`,
-    taken: "已恢复",
-    conflictHint: "这里和云盘各有改动：在游戏页里选用哪一份",
-    nothing: "没有要恢复的，都已是最新",
+    lead: "这里还没有的、比云盘里旧的存档，换成云盘里的；这里另有进度的不动。",
   },
   accounts: {
     title: "连接游戏平台账号（可选）",

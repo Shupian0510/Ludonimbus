@@ -310,6 +310,12 @@ fn installed(root: &std::path::Path, appid: u32) -> Result<InstalledApp> {
 /// name none of them (another edition of the game, saving elsewhere). Fails
 /// when none of them knows.
 pub fn add(cfg: &AppConfig, account: &str, appid: u32, choice: FoundChoice, kept_by_steam: bool) -> Result<GameEntry> {
+    add_as(cfg, account, appid, choice, kept_by_steam, None).map(games::added)
+}
+
+/// [`add`] under the key its saves have in the cloud (`key`). Save locations
+/// from Ludusavi's database aren't worked out yet ([`games::added`]).
+pub fn add_as(cfg: &AppConfig, account: &str, appid: u32, choice: FoundChoice, kept_by_steam: bool, key: Option<&str>) -> Result<GameEntry> {
     let root = steam_root(cfg)?;
     let app = installed(&root, appid)?;
     let title = match &choice.ludusavi_title {
@@ -318,7 +324,7 @@ pub fn add(cfg: &AppConfig, account: &str, appid: u32, choice: FoundChoice, kept
         None => None,
     };
     let known = ludusavi::game_files(&title.iter().cloned().collect());
-    insert(&root, account, &app, title, choice, mode_for(&root, account, appid, kept_by_steam), &known).map(games::added)
+    insert(&root, account, &app, title, choice, mode_for(&root, account, appid, kept_by_steam), &known, key)
 }
 
 /// The game `appid`, when Steam installed it here. `None` for Steam's own tools.
@@ -413,7 +419,7 @@ fn mode_for(root: &std::path::Path, account: &str, appid: u32, kept_by_steam: bo
 /// configuration (where its saves are: see [`add`]; `known` holds the
 /// entries of Ludusavi's database for the titles). Its program is the one in
 /// its folder that looks most like the game: the background knows it is
-/// running by its name.
+/// running by its name. `key`: the one its saves have in the cloud.
 fn insert(
     root: &Path,
     account: &str,
@@ -422,6 +428,7 @@ fn insert(
     choice: FoundChoice,
     mode: StoreMode,
     known: &HashMap<String, ludusavi::GameFiles>,
+    key: Option<&str>,
 ) -> Result<GameEntry> {
     let name = Some(choice.name.trim()).filter(|n| !n.is_empty()).map(str::to_string).unwrap_or_else(|| app.name.clone());
     let exe = choice.exe.clone().or_else(|| discover::pick_exe(&app.install_dir));
@@ -455,9 +462,7 @@ fn insert(
         if let Some(a) = adapter {
             games::check_emulator_overlap(cfg, a, &saves)?;
         }
-        let base = adapter.filter(|a| !a.is_emulator()).map(|a| a.key.clone()).unwrap_or_else(|| games::slugify(&name));
-        let entry = GameEntry {
-            key: games::unique_key(cfg, &base),
+        let mut entry = GameEntry {
             name: name.clone(),
             adapter: adapter.map(|a| a.key.clone()),
             exe: exe.clone(),
@@ -471,6 +476,12 @@ fn insert(
             store: Some(StoreLink { account: account.to_string(), appid: app.appid, mode, ..StoreLink::default() }),
             auto_sync: true,
             ..Default::default()
+        };
+        let base = adapter.filter(|a| !a.is_emulator()).map(|a| a.key.clone()).unwrap_or_else(|| games::slugify(&name));
+        entry.key = match key {
+            Some(k) if cfg.game(k).is_none() => k.to_string(),
+            Some(k) => bail!(crate::tr!("本机已经有一个 id 为 {k} 的游戏", "This PC already has a game with id {k}")),
+            None => games::free_key(cfg, &base, &entry),
         };
         cfg.games.push(entry.clone());
         let how = if mode == StoreMode::Managed { "managed (Steam Cloud doesn't keep it)" } else { "backup only" };
@@ -494,7 +505,7 @@ pub fn add_many(cfg: &AppConfig, appids: &[u32]) -> Vec<Done> {
         .iter()
         .map(|&appid| {
             let result = match all.iter().find(|a| a.appid == appid) {
-                Some(app) => insert(&root, &account, app, titles.remove(&appid), FoundChoice::default(), mode_for(&root, &account, appid, false), &known),
+                Some(app) => insert(&root, &account, app, titles.remove(&appid), FoundChoice::default(), mode_for(&root, &account, appid, false), &known, None),
                 None => Err(not_installed(appid)),
             };
             Done::of(appid, None, result)

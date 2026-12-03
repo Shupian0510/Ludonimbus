@@ -102,6 +102,26 @@ fn push_format(out: &mut Vec<String>, scope: &str) {
     }
 }
 
+/// Whether the cloud's game `c` is this very version of the game `g`: the
+/// same game, on the same kind of thing (the same emulator or port, a PC
+/// game that keeps its saves the way this one does: the Xbox app's keeps
+/// them in containers of its own, as the devices that have it say).
+pub fn is_version(cached: &Cached, c: &CloudGame, g: &GameEntry) -> bool {
+    let theirs = entry_of(c);
+    let rule = |a: &Option<String>| a.as_deref().map(str::to_lowercase);
+    if rule(&theirs.adapter) != rule(&g.adapter) || save_scope(&theirs) != save_scope(g) {
+        return false;
+    }
+    let known = cloud_ids(c);
+    if !ids(g).iter().any(|i| known.contains(i)) {
+        return false;
+    }
+    let xbox = |p: &str| p == "pc:xbox";
+    let mine = xbox(&crate::sync::platform(g));
+    let mut said = cached.presence.iter().flat_map(|p| &p.games).filter(|h| h.key == c.key && h.added && !h.platform.is_empty()).peekable();
+    said.peek().is_none() || said.any(|h| xbox(&h.platform) == mine)
+}
+
 fn push_common(out: &mut Vec<String>, saves: &[String], ludusavi: Option<&str>, name: &str, scope: &str) {
     if let Some(t) = games::switch_title(saves) {
         out.push(format!("nx:{t:016X}"));

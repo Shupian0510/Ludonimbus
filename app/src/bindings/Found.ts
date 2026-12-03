@@ -90,4 +90,15 @@ logo?: string,
  * The game's own icon (its program's, the one Steam keeps), filled in
  * by the app.
  */
-icon?: string, };
+icon?: string, 
+/**
+ * The key it was managed under on this device before: its Steam
+ * shortcut still goes through Ludonimbus, and the library doesn't have
+ * it any more ([`wrapped`]). Added again, it keeps that key.
+ */
+wrappedKey?: string, 
+/**
+ * The cloud's game whose saves it continued under that key, when that
+ * one has another key (an emulator's game on the Switch's own card).
+ */
+record?: string, };

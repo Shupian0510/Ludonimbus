@@ -8,14 +8,15 @@
 // back, and finishing it counts as done for the desktop guide too (Settings
 // opens it again).
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, type CloudOnlyView, errorText, type Found, type HandheldInfo, type Overview, seenOf, type Settings, type StatusReport, type SteamCloudApp } from "../api";
+import { api, type CloudOnlyView, errorText, type Found, type HandheldInfo, type Overview, type Settings, type StatusReport, type SteamCloudApp } from "../api";
 import type { LocalFiles } from "../bindings";
 import { groupOf, mergeFound, scanLudusaviOnce } from "../components/addScan";
 import { deckyCanInstall, deckyDone } from "../components/decky";
-import { matchOf, takeable } from "../components/Onboarding";
-import { steamGame } from "../cloudImport";
+import { importText } from "../components/CloudFound";
+import { matchCloud, steamGame } from "../cloudMatch";
 import { Badge, Icon, Spinner, useUi } from "../components/ui";
 import { bytes, outcomeText } from "../format";
+import { isEnd, startImport, useImportRows } from "../importRun";
 import { LANGS, msg, useI18n } from "../i18n";
 import { Accounts } from "./Accounts";
 import { CloudSetup } from "./CloudSetup";
@@ -24,14 +25,6 @@ import { Keyboard } from "./Keyboard";
 import { focusFirst, Hints, useButtons } from "./nav";
 
 type Step = "welcome" | "cloud" | "pick" | "saves" | "games" | "take" | "accounts" | "device" | "done";
-
-/** A cloud game added here by the guide, and how it stands. */
-interface Joined {
-  key: string;
-  name: string;
-  check?: StatusReport;
-  taken?: boolean;
-}
 
 const WELCOME_ICONS = ["cloud", "steam", "transfer"];
 
@@ -108,10 +101,11 @@ export function Guide({ overview, onChanged, onFinish }: { overview: Overview; o
   const [busy, setBusy] = useState(false);
 
   // A device joining: the cloud's games ticked (the ones found here, until the user ticks), added and taken.
-  const matches = useMemo(() => new Map((cloudGames ?? []).map((c) => [c.key, matchOf(c, found)])), [cloudGames, found]);
+  const matches = useMemo(() => matchCloud(cloudGames ?? [], found), [cloudGames, found]);
   const [ticked, setTicked] = useState<Set<string> | null>(null);
   const chosen = useMemo(() => ticked ?? new Set((cloudGames ?? []).filter((c) => matches.get(c.key)).map((c) => c.key)), [ticked, cloudGames, matches]);
-  const [joined, setJoined] = useState<Joined[]>([]);
+  const [joined, setJoined] = useState<string[]>([]);
+  const importRows = useImportRows();
 
   // This device: Ludonimbus in Steam, the Decky plugin and the background service (Linux), its name.
   const [info, setInfo] = useState<HandheldInfo | null>(null);
@@ -201,54 +195,13 @@ export function Guide({ overview, onChanged, onFinish }: { overview: Overview; o
     }
   };
 
+  /** The ticked games: they join the library, and their progress is taken as they come. */
   const addChosen = async () => {
-    setBusy(true);
-    const out: Joined[] = [];
-    const failed: string[] = [];
-    for (const c of (cloudGames ?? []).filter((x) => chosen.has(x.key))) {
-      const f = matches.get(c.key);
-      try {
-        // A game Steam installed is added as Steam's (its saves stay Steam Cloud's).
-        const key =
-          f?.storeAppid != null
-            ? await api.addFound(f)
-            : f?.steamAccount && f.steamAppid != null
-              ? await api.addFromCloud(c.key, f.steamAccount, f.steamAppid, null)
-              : await api.addFromCloud(c.key, null, null, f?.exe ?? null);
-        out.push({ key, name: c.name });
-      } catch (e) {
-        failed.push(`${c.name}: ${errorText(e)}`);
-      }
-    }
-    if (failed.length) ui.toast(failed.join("\n"), "bad");
-    await onChanged();
-    setJoined(await Promise.all(out.map(async (j) => ({ ...j, check: await api.check(j.key).catch(() => undefined) }))));
-    setBusy(false);
+    const list = (cloudGames ?? []).filter((x) => chosen.has(x.key)).map((game) => ({ game, found: matches.get(game.key) }));
+    setJoined(list.map((x) => x.game.key));
     setStep("take");
-  };
-
-  const takeAll = async () => {
-    setBusy(true);
-    let failed = false;
-    for (const j of joined.filter((x) => takeable(x.check) && !x.taken)) {
-      try {
-        // The cloud's save shown, bound to it: changed since, nothing is written.
-        const res = await api.sync(j.key, "cloud", seenOf(j.check));
-        const check = await api.check(j.key).catch(() => j.check);
-        if (res.kind === "pulled" || res.kind === "upToDate") setJoined((all) => all.map((x) => (x.key === j.key ? { ...x, taken: true, check } : x)));
-        else {
-          if (res.kind !== "conflict") ui.toast(outcomeText(res, j.name), res.kind === "offline" ? "bad" : "warn");
-          setJoined((all) => all.map((x) => (x.key === j.key ? { ...x, check } : x)));
-          failed = true;
-        }
-      } catch (e) {
-        ui.toast(`${j.name}: ${errorText(e)}`, "bad");
-        failed = true;
-      }
-    }
+    await startImport(list);
     await onChanged();
-    setBusy(false);
-    if (!failed) setStep("accounts");
   };
 
   const addToSteam = async () => {
@@ -316,9 +269,10 @@ export function Guide({ overview, onChanged, onFinish }: { overview: Overview; o
     y: skippable ? skip : undefined,
   });
 
-  const toTake = joined.filter((j) => takeable(j.check) && !j.taken);
-  const conflicts = joined.filter((j) => j.check?.status === "conflict");
-  const takenCount = joined.filter((j) => j.taken).length;
+  const coming = joined.flatMap((k) => (importRows[k] ? [importRows[k]] : []));
+  const stillComing = coming.some((r) => !isEnd(r.step));
+  const conflicts = coming.filter((r) => r.step.kind === "compare");
+  const takenCount = coming.filter((r) => r.step.kind === "taken").length;
   const d = info?.decky;
   const sv = info?.service;
   const deckyCurrent = d?.installed != null && d.installed === d.bundled;
@@ -503,39 +457,27 @@ export function Guide({ overview, onChanged, onFinish }: { overview: Overview; o
       {step === "take" && (
         <main className="hh-main">
           <h2>{o.take.title}</h2>
-          <p className="muted">{toTake.length > 0 ? o.take.lead : o.take.nothing}</p>
+          <p className="muted">{o.take.lead}</p>
           <div className="hh-list">
-            {joined.map((j) => (
-              <div key={j.key} className="hh-take-row">
+            {coming.map((r) => (
+              <div key={r.key} className="hh-take-row">
                 <div className="hh-file-row">
-                  <b>{j.name}</b>
-                  {j.taken ? (
-                    <Badge tone="ok">{o.take.taken}</Badge>
-                  ) : j.check?.status === "conflict" ? (
-                    <Badge tone="warn">{o.take.conflictHint}</Badge>
-                  ) : j.check?.status === "error" ? (
-                    <Badge tone="bad">{t.format.status.error}</Badge>
-                  ) : takeable(j.check) ? (
-                    <Badge tone="info">{g.toTake}</Badge>
-                  ) : (
-                    <Badge tone="muted">{g.upToDate}</Badge>
-                  )}
+                  <b>{r.name}</b>
+                  <span className="cf-state">
+                    {!isEnd(r.step) && r.step.kind !== "waiting" && <Spinner />}
+                    <Badge tone={r.step.kind === "failed" ? "bad" : r.step.kind === "compare" ? "warn" : isEnd(r.step) ? "ok" : "muted"}>{importText(r.step)}</Badge>
+                  </span>
                 </div>
-                {/* Why it can't be taken: said, not just flagged. */}
-                {!j.taken && j.check?.message && <p className="muted small">{j.check.message}</p>}
+                {/* Why it wasn't taken: said, not just flagged. */}
+                {r.step.kind === "failed" && <p className="muted small">{r.step.message}</p>}
+                {r.step.kind === "compare" && <p className="muted small">{t.cloudFound.compareHint}</p>}
               </div>
             ))}
           </div>
           <div className="hh-row">
-            {toTake.length > 0 ? (
-              <button data-nav data-autofocus className="primary" disabled={busy} onClick={() => void takeAll()}>
-                <Icon name="download" size={20} /> {o.take.takeAll(toTake.length)}
-              </button>
-            ) : (
-              <button data-nav data-autofocus className="primary" onClick={() => setStep("accounts")}>
-                {o.next}
-              </button>
-            )}
+            <button data-nav data-autofocus className="primary" onClick={() => setStep("accounts")}>
+              {stillComing ? t.cloudFound.inBackground : o.next}
+            </button>
           </div>
         </main>
       )}

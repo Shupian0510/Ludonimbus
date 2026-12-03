@@ -10,12 +10,12 @@ import { useState } from "react";
 import { api, errorText, type Overview, seenOf, type StatusReport } from "../api";
 import { bytes, outcomeText } from "../format";
 import { msg, useT } from "../i18n";
+import { takeable } from "../syncRule";
 import { AddToSteam } from "./AddToSteam";
 import { ArtPicker } from "./ArtPicker";
 import { GameTag, savesKnown, steamable } from "./gameTags";
 import { DeviceChip, Stat, When } from "./kit";
 import { Cover } from "./Library";
-import { takeable } from "./Onboarding";
 import { Button, Hint, Icon, Spinner, useUi } from "./ui";
 
 /** One row: what it is about, where it stands (done or still to do), and its one button. */

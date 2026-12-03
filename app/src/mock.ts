@@ -51,6 +51,8 @@ import type {
   PlatformFind,
   PlatformView,
   HandheldInfo,
+  ImportItem,
+  ImportProgress,
   HandheldMode,
   DeckyInstalled,
   LaunchInfo,
@@ -1186,6 +1188,21 @@ const quickScan: Found[] = [
   found("ea:Titanfall2", "Titanfall 2", "ea", { exe: "C:\\Program Files\\EA Games\\Titanfall2\\Titanfall2.exe", install: "C:\\Program Files\\EA Games\\Titanfall2", ludusaviTitle: "Titanfall 2", installStore: "ea", platform: "ea", platformId: "Titanfall2" }),
   found("ubisoft:3539", L("刺客信条：起源", "Assassin's Creed Origins"), "ubisoft", { exe: "D:\\Ubisoft\\Assassin's Creed Origins\\ACOrigins.exe", install: "D:\\Ubisoft\\Assassin's Creed Origins", installStore: "ubisoft", platform: "ubisoft", platformId: "3539", launchUri: "uplay://launch/3539/0" }),
 ];
+
+// A library to restore (scenes `library-import`, `library-importing`): the cloud's games installed here, of every kind.
+if (mockScene === "library-import" || mockScene === "library-importing") {
+  const add = (key: string, name: string, source: Partial<CloudOnlyView["source"]>, extra: Partial<CloudOnlyView>, f: Partial<Found>) => {
+    overview.cloudOnly.push(cloudGame(key, name, key, { kind: "pc", name: null, detail: null, label: null, logo: null, ...source }, extra));
+    quickScan.push(found(`folder:${key}`, name, "folder", f));
+  };
+  add("zelda-mm", "The Legend of Zelda: Majora's Mask", { kind: "recomp" }, { adapter: "zelda64recomp", platform: L("Zelda 64: Recompiled（N64）", "Zelda 64: Recompiled (N64)"), ludusaviTitle: null }, { exe: "D:\\Recomp\\Zelda64Recompiled.exe", adapter: "zelda64recomp" });
+  add("mhgu", "MONSTER HUNTER GENERATIONS ULTIMATE", { kind: "emulator", name: "Ryujinx" }, { adapter: "ryujinx", adapterName: "Ryujinx", platform: L("Switch 模拟器", "Switch emulator"), ludusaviTitle: null, saves: ["{nxsave-0100770008dd8000}/**"] }, { exe: "D:\\Ryujinx\\Ryujinx.exe", adapter: "ryujinx", emulator: "Ryujinx", saves: ["{nxsave-0100770008dd8000}/**"], saveFiles: 2 });
+  add("forza", "Forza Horizon 6", { kind: "xbox" }, { installedBy: "xbox" }, { source: "xbox", platform: "xbox", exe: "C:\\XboxGames\\Forza\\Content\\gamelaunchhelper.exe" });
+  add("metaphor", "Metaphor: ReFantazio", {}, { installedBy: "epic" }, { source: "epic", platform: "epic", exe: "D:\\EpicGames\\Metaphor\\METAPHOR.exe" });
+  add("witcher", "The Witcher: Enhanced Edition", {}, { installedBy: "gog" }, { source: "gog", platform: "gog", exe: "D:\\GOG Games\\The Witcher\\witcher.exe" });
+  // A port of the same name is another version: Ryujinx's stays Ryujinx's.
+  quickScan.unshift(found("recomplauncher:mhgurecomp", "Monster Hunter Generations Ultimate", "recomplauncher", { exe: "D:\\Recomp\\mhgurecomp.exe", adapter: "mhgurecomp" }));
+}
 
 /** Games of `quickScan` the mock library has under another key (see `scan_quick`). */
 const inLibrary: Record<string, string> = {
@@ -2435,6 +2452,60 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
         overview.games.push(game(key, co.name, 0, "", exe, ["{ludusavi}"], { adapter: null, adapterName: null, platform: null, ludusaviTitle: co.name, steam: null, family: co.family, source: co.source, playtime: co.playtime, exeExists: !!exe, playable: !!exe }));
       }
       return delay(key, 300);
+    }
+    case "import_games": {
+      // Like the app: all of them are added first, then their saves come a few at a time, each telling how far it is.
+      const items = args.items as ImportItem[];
+      const say = (p: ImportProgress) => window.dispatchEvent(new CustomEvent(mockEventName("import-progress"), { detail: p }));
+      const ends: ImportProgress[] = [];
+      // Docs screenshots stop in the middle.
+      const still = mockScene === "library-importing";
+      for (const i of items) {
+        const size = 4e5 + (i.key.length % 5) * 9e5;
+        if (guideScene) guideAdd(i.key, guideCloud.find((x) => x.key === i.key)?.name ?? i.key, 0, 0);
+        else {
+          const at = overview.cloudOnly.findIndex((x) => x.key === i.key);
+          const co = overview.cloudOnly[at];
+          if (co && !still) {
+            overview.cloudOnly.splice(at, 1);
+            checks[i.key] = report(i.key, "synced", 3, size);
+            snapshots[i.key] = [snap(`01${i.key.slice(0, 4).toUpperCase()}`, 60 * 20, "LAPTOP", "auto-exit", size, 3)];
+            const exe = i.exe ?? i.found?.exe ?? "";
+            overview.games.push(game(i.key, co.name, 0, "", exe, ["{ludusavi}"], { adapter: co.adapter, adapterName: co.adapterName, platform: co.platform, ludusaviTitle: co.name, steam: null, family: co.family, source: co.source, playtime: co.playtime, exeExists: !!exe, playable: !!exe }));
+          }
+        }
+        say({ key: i.key, added: i.key, step: { kind: "waiting" } });
+      }
+      const one = async (i: ImportItem, n: number) => {
+        const at = (step: ImportProgress["step"]) => say({ key: i.key, added: i.key, step });
+        at({ kind: "checking" });
+        await delay(undefined, 500 + n * 120);
+        const total = 4e5 + (i.key.length % 5) * 9e5;
+        for (let k = 1; k <= 4; k++) {
+          at({ kind: "downloading", done: (total * k) / 4, total });
+          if (still && n === 1) return new Promise<void>(() => undefined);
+          await delay(undefined, 260);
+        }
+        at({ kind: "applying" });
+        await delay(undefined, 200);
+        // One of them has progress of its own here, one isn't reached.
+        const step: ImportProgress["step"] =
+          n === 2 && items.length > 3
+            ? { kind: "compare" }
+            : n === 3 && items.length > 4
+              ? { kind: "failed", message: L("云端暂时无法访问：Google 服务器错误 500", "The cloud can't be reached right now: Google server error 500") }
+              : { kind: "taken" };
+        if (step.kind === "compare") checks[i.key] = report(i.key, "conflict", 3, total);
+        ends.push({ key: i.key, added: i.key, step });
+        at(step);
+      };
+      const queue = items.map((i, n) => [i, n] as const);
+      await Promise.all(
+        Array.from({ length: 3 }, async () => {
+          for (let next = queue.shift(); next; next = queue.shift()) await one(next[0], next[1]);
+        }),
+      );
+      return items.map((i) => ends.find((e) => e.key === i.key)!);
     }
     case "cloud_games":
       return delay<CloudGame[]>([{ key: "hollow-knight", name: "Hollow Knight", adapter: null, saves: [], exclude: [], waitFor: [], roots: {}, ludusaviTitle: "Hollow Knight" }]);

@@ -295,10 +295,19 @@ pub fn read_shortcuts(root: &Path, account: &str) -> Result<(vdf::Value, Vec<Sho
     if !path.exists() {
         return Ok((vdf::Value::Map(vec![(b"shortcuts".to_vec(), vdf::Value::Map(vec![]))]), Vec::new()));
     }
-    let bytes = std::fs::read(&path).with_context(|| crate::tr!("无法读取 {}", "Can't read {}", path.display()))?;
+    read_shortcuts_file(&path)
+}
+
+fn read_shortcuts_file(path: &Path) -> Result<(vdf::Value, Vec<Shortcut>)> {
+    let bytes = std::fs::read(path).with_context(|| crate::tr!("无法读取 {}", "Can't read {}", path.display()))?;
     let doc = vdf::parse(&bytes).with_context(|| crate::tr!("无法解析 {}", "Can't parse {}", path.display()))?;
     let list = doc.get("shortcuts").map(|s| s.entries().iter().map(|(k, v)| to_shortcut(k, v)).collect()).unwrap_or_default();
     Ok((doc, list))
+}
+
+/// The shortcuts in a copy of Steam's file ([`paths::steam_backups_dir`]).
+pub(crate) fn shortcuts_in(path: &Path) -> Result<Vec<Shortcut>> {
+    Ok(read_shortcuts_file(path)?.1)
 }
 
 pub fn find_shortcut(root: &Path, account: &str, appid: u32) -> Result<Option<Shortcut>> {
@@ -949,7 +958,7 @@ pub fn unwrap(root: &Path, account: &str, appid: u32, game: &GameEntry, original
         .exe
         .as_ref()
         .map(|p| p.to_string_lossy().into_owned())
-        .or_else(|| original.map(|o| o.exe.clone()))
+        .or_else(|| original.map(|o| o.exe.clone()).filter(|e| !e.trim().is_empty()))
         .ok_or_else(|| anyhow!(crate::tr!("不知道原来的游戏程序路径", "The original program path is unknown")))?;
     let start_dir = game
         .work_dir

@@ -5,7 +5,7 @@ use crate::cloud::CloudGame;
 use crate::config::{self, AppConfig, GameEntry, OriginalShortcut, SteamLink};
 use crate::discover::Found;
 use crate::emulators::{self, EmuGame};
-use crate::{localart, ludusavi, paths, spec, steam, util};
+use crate::{localart, ludusavi, paths, savelib, spec, steam, util, wrapped};
 use anyhow::{anyhow, bail, Result};
 use serde::Serialize;
 use std::collections::HashSet;
@@ -32,11 +32,15 @@ pub fn slugify(name: &str) -> String {
     }
 }
 
-pub fn unique_key(cfg: &AppConfig, base: &str) -> String {
-    if cfg.game(base).is_none() {
-        return base.to_string();
-    }
-    (2..).map(|i| format!("{base}-{i}")).find(|k| cfg.game(k).is_none()).expect("infinite iterator")
+/// A key for `game`, which is being added: `base`, else `base-2`…: none
+/// the library has, and none under which the cloud keeps another game or
+/// another version of this one (Cemu's, when this is Ryujinx's), whose
+/// history its saves would go into. The key the cloud keeps this very
+/// version under is fine: it continues there.
+pub fn free_key(cfg: &AppConfig, base: &str, game: &GameEntry) -> String {
+    let cached = savelib::cached(cfg);
+    let free = |k: &String| cfg.game(k).is_none() && cached.games.iter().find(|c| c.key == *k).is_none_or(|c| savelib::is_version(&cached, c, game));
+    std::iter::once(base.to_string()).chain((2..).map(|i| format!("{base}-{i}"))).find(free).expect("infinite iterator")
 }
 
 /// Names that Steam stored broken (e.g. U+FFFD from a bad encoding).
@@ -217,7 +221,9 @@ pub fn shortcut_candidates(cfg: &AppConfig, account: &str) -> Result<Vec<Shortcu
         .into_iter()
         .map(|s| {
             let rec = recognize(Path::new(&s.exe), &s.launch_options, None);
-            let added_key = cfg.games.iter().find(|g| g.steam.as_ref().is_some_and(|l| l.appid == s.appid && l.account == account)).map(|g| g.key.clone());
+            let linked = cfg.games.iter().find(|g| g.steam.as_ref().is_some_and(|l| l.appid == s.appid && l.account == account)).map(|g| g.key.clone());
+            // Or it starts a game of the library that doesn't know of it.
+            let added_key = linked.or_else(|| s.wrapped_key().filter(|k| cfg.game(k).is_some()));
             let corrupted = looks_corrupted(&s.name);
             let suggested = match (corrupted, &rec) {
                 (true, Some(r)) => r.default_name(),
@@ -245,6 +251,7 @@ pub fn shortcut_candidates(cfg: &AppConfig, account: &str) -> Result<Vec<Shortcu
         .collect())
 }
 
+#[derive(Debug, Clone, Default)]
 pub struct NewGame {
     pub name: Option<String>,
     pub adapter: Option<String>,
@@ -253,20 +260,49 @@ pub struct NewGame {
     pub key: Option<String>,
     /// Find saves through Ludusavi's database.
     pub ludusavi_title: Option<String>,
+    /// A shortcut that goes through Ludonimbus already ([`wrapped`]): its
+    /// program and launch options, where what it had isn't known any more.
+    pub exe: Option<PathBuf>,
+    pub args: String,
 }
 
-/// Add a game from a Steam shortcut.
+/// Add a game from a Steam shortcut. One that goes through Ludonimbus
+/// already, for a game the library doesn't have (the settings were lost,
+/// Ludonimbus was installed anew), is added under the key it starts: the
+/// shortcut goes on working, and nothing in Steam is changed.
 pub fn add_from_shortcut(account: &str, appid: u32, opts: NewGame) -> Result<GameEntry> {
+    add_from_shortcut_entry(account, appid, opts).map(added)
+}
+
+/// [`add_from_shortcut`] without what follows it ([`added`]).
+fn add_from_shortcut_entry(account: &str, appid: u32, opts: NewGame) -> Result<GameEntry> {
     let cfg = config::load()?;
     let root = steam::root(&cfg).ok_or_else(|| anyhow!(crate::tr!("没有找到 Steam", "Steam not found")))?;
-    let sc =
+    let mut sc =
         steam::find_shortcut(&root, account, appid)?.ok_or_else(|| anyhow!(crate::tr!("找不到这个 Steam 快捷方式", "This Steam shortcut wasn't found")))?;
-    if sc.wrapped_key().is_some() {
-        bail!(crate::tr!("这个快捷方式已经由 Ludonimbus 接管，但本机配置里没有它。请在 Steam 里把目标改回游戏程序后再添加。", "Ludonimbus already took over this shortcut, but it's missing from this PC's configuration. Point the shortcut back at the game's program in Steam, then add it again."));
-    }
-    let exe = PathBuf::from(&sc.exe);
-    refuse_own_program(Some(&exe))?;
-    let rec = recognize(&exe, &sc.launch_options, opts.adapter.as_deref());
+    let managed = sc.wrapped_key();
+    let mut link = SteamLink { account: account.to_string(), appid, enabled: false, original: None, created: false };
+    let exe = match &managed {
+        None => Some(PathBuf::from(&sc.exe)),
+        Some(key) => {
+            if let Some(g) = cfg.game(key) {
+                bail!(crate::tr!("「{}」已经添加过了", "\"{}\" is already added", g.name));
+            }
+            if opts.key.as_ref().is_some_and(|k| k != key) {
+                bail!(crate::tr!("这个快捷方式启动的是 Ludonimbus 的另一个游戏（{key}）", "This shortcut starts another game of Ludonimbus ({key})"));
+            }
+            // As it was before: what it starts, how, and where.
+            let before = wrapped::before(account, &sc);
+            let exe = wrapped::program(&before, opts.adapter.as_deref().and_then(adapters::find)).or_else(|| opts.exe.clone());
+            let options = before.original.launch_options.clone();
+            sc.launch_options = if options.trim().is_empty() { opts.args.clone() } else { options };
+            sc.start_dir = before.original.start_dir.clone();
+            (link.enabled, link.created, link.original) = (true, before.created, Some(before.original));
+            exe
+        }
+    };
+    refuse_own_program(exe.as_deref())?;
+    let rec = exe.as_deref().and_then(|e| recognize(e, &sc.launch_options, opts.adapter.as_deref()));
     // The recognized rule is the chosen one, or a Switch emulator standing in for it.
     let adapter_key = rec.as_ref().map(|r| r.adapter.key.clone()).or_else(|| opts.adapter.clone());
     let adapter = adapter_key.as_deref().and_then(adapters::find);
@@ -295,17 +331,10 @@ pub fn add_from_shortcut(account: &str, appid: u32, opts: NewGame) -> Result<Gam
         if let Some(a) = adapter {
             check_emulator_overlap(cfg, a, &saves)?;
         }
-        // An emulator rule is shared by many games: name the entry after the game.
-        let base = opts.key.clone().or_else(|| adapter.filter(|a| !a.is_emulator()).map(|a| a.key.clone())).unwrap_or_else(|| slugify(&name));
-        let key = if opts.key.is_some() { base } else { unique_key(cfg, &base) };
-        if cfg.game(&key).is_some() {
-            bail!(crate::tr!("本机已经有一个 id 为 {key} 的游戏", "This PC already has a game with id {key}"));
-        }
-        let entry = GameEntry {
-            key,
+        let mut entry = GameEntry {
             name,
             adapter: adapter_key.clone(),
-            exe: Some(exe.clone()),
+            exe: exe.clone(),
             args: sc.launch_options.clone(),
             work_dir,
             install: install.clone(),
@@ -313,14 +342,19 @@ pub fn add_from_shortcut(account: &str, appid: u32, opts: NewGame) -> Result<Gam
             ludusavi_title: if adapter.is_none() && saves.is_empty() { opts.ludusavi_title.clone() } else { None },
             // RecompLauncher may stay open after the game: upload when the game exits.
             upload_on_game_exit: via_launcher.then_some(true),
-            steam: Some(SteamLink { account: account.to_string(), appid, enabled: false, original: None, created: false }),
+            steam: Some(link.clone()),
             auto_sync: true,
             ..Default::default()
         };
+        // An emulator rule is shared by many games: name the entry after the game.
+        let base = adapter.filter(|a| !a.is_emulator()).map(|a| a.key.clone()).unwrap_or_else(|| slugify(&entry.name));
+        entry.key = managed.clone().or_else(|| opts.key.clone()).unwrap_or_else(|| free_key(cfg, &base, &entry));
+        if cfg.game(&entry.key).is_some() {
+            bail!(crate::tr!("本机已经有一个 id 为 {} 的游戏", "This PC already has a game with id {}", entry.key));
+        }
         cfg.games.push(entry.clone());
         Ok(entry)
     })
-    .map(added)
 }
 
 /// Add a game that is not in Steam (or linked later). On Linux a Windows
@@ -328,7 +362,7 @@ pub fn add_from_shortcut(account: &str, appid: u32, opts: NewGame) -> Result<Gam
 pub fn add_custom(name: &str, exe: Option<PathBuf>, saves: Vec<String>, ludusavi_title: Option<String>, key: Option<String>) -> Result<GameEntry> {
     if let Some((account, appid)) = exe.as_deref().filter(|_| key.is_none()).and_then(proton_shortcut) {
         let name = Some(name.to_string());
-        return add_from_shortcut(&account, appid, NewGame { name, adapter: None, saves, key: None, ludusavi_title });
+        return add_from_shortcut(&account, appid, NewGame { name, saves, ludusavi_title, ..Default::default() });
     }
     add_custom_with(name, exe, "", None, saves, ludusavi_title, key)
 }
@@ -367,13 +401,7 @@ pub fn add_custom_with(
         if let Some(r) = &rec {
             check_emulator_overlap(cfg, r.adapter, &saves)?;
         }
-        let key = match key {
-            Some(k) if cfg.game(&k).is_none() => k,
-            Some(k) => bail!(crate::tr!("本机已经有一个 id 为 {k} 的游戏", "This PC already has a game with id {k}")),
-            None => unique_key(cfg, &slugify(name)),
-        };
-        let entry = GameEntry {
-            key,
+        let mut entry = GameEntry {
             name: name.to_string(),
             adapter: rec.as_ref().map(|r| r.adapter.key.clone()),
             exe,
@@ -384,6 +412,11 @@ pub fn add_custom_with(
             upload_on_game_exit: rec.as_ref().is_some_and(|r| r.via_recomplauncher).then_some(true),
             auto_sync: true,
             ..Default::default()
+        };
+        entry.key = match key {
+            Some(k) if cfg.game(&k).is_none() => k,
+            Some(k) => bail!(crate::tr!("本机已经有一个 id 为 {k} 的游戏", "This PC already has a game with id {k}")),
+            None => free_key(cfg, &slugify(name), &entry),
         };
         cfg.games.push(entry.clone());
         Ok(entry)
@@ -441,28 +474,120 @@ pub fn drop_hostless_switch_games() -> Result<Vec<String>> {
 /// Recreate a game known to the cloud on this device.
 pub fn add_from_cloud(cg: &CloudGame, account: Option<&str>, appid: Option<u32>, exe: Option<PathBuf>) -> Result<GameEntry> {
     if let (Some(account), Some(appid)) = (account, appid) {
-        let g = add_from_shortcut(
-            account,
-            appid,
-            NewGame {
-                name: Some(cg.name.clone()),
-                adapter: cg.adapter.clone(),
-                saves: cg.saves.clone(),
-                key: Some(cg.key.clone()),
-                ludusavi_title: cg.ludusavi_title.clone(),
-            },
-        )?;
-        return update_game(&g.key, |e| {
-            e.exclude = cg.exclude.clone();
-            e.wait_for = cg.wait_for.clone();
-            e.roots = cg.roots.clone();
-            e.ludusavi_title = cg.ludusavi_title.clone();
-            e.source = cg.source.clone();
-            e.game = cg.game.clone();
-            Ok(())
-        })
-        .map(added);
+        return add_cloud_shortcut(cg, account, appid, NewGame::default()).map(added);
     }
+    add_from_cloud_entry(cg, exe).map(added)
+}
+
+/// [`add_from_cloud`] with the program `exe` (`None`: its saves alone),
+/// without what follows it ([`added`]).
+pub(crate) fn add_from_cloud_entry(cg: &CloudGame, exe: Option<PathBuf>) -> Result<GameEntry> {
+    // The Switch's own card, and one of its emulators: the game as it is there.
+    let emulator = exe.as_deref().and_then(adapters::detect).filter(|a| a.is_emulator() && a.game_id.as_deref() == Some("switch"));
+    if let (Some(exe), Some(a), true) = (&exe, emulator, on_console(cg)) {
+        let probe = GameEntry { adapter: Some(a.key.clone()), saves: cg.saves.clone(), exe: Some(exe.clone()), ..Default::default() };
+        let args = crate::emulibrary::game_file(&config::load()?, &probe, exe, &crate::emulibrary::Outside::here()).map(|(_, args)| args);
+        let f = Found { adapter: probe.adapter, saves: probe.saves, args: args.unwrap_or_default(), ..Default::default() };
+        let g = add_emulator_game(&f, cg.name.clone(), Some(exe.clone()))?;
+        return update_game(&g.key, |e| {
+            e.record = Some(cg.key.clone());
+            Ok(())
+        });
+    }
+    insert_from_cloud(cg, exe, "", None)
+}
+
+/// A card of a Switch's own saves (Ludonimbus for Switch): on a PC they are
+/// an emulator's.
+fn on_console(cg: &CloudGame) -> bool {
+    cg.adapter.is_none() && switch_saves(&cg.saves)
+}
+
+/// [`add_from_cloud`] with the game of this device the scan found it to be
+/// ([`Found`]): its program, how it is started and its Steam shortcut come
+/// along. Where nothing is shared with the cloud's version but the saves
+/// (the Switch's own card, played here in an emulator), the game gets a key
+/// of its own and continues that card. Save locations from Ludusavi's
+/// database aren't worked out yet ([`refresh_ludusavi_saves`]).
+pub fn add_from_cloud_as(cg: &CloudGame, f: &Found) -> Result<GameEntry> {
+    // A game Steam installed: Steam's own, under the key its saves have in the cloud.
+    if let Some(appid) = f.store_appid {
+        let cfg = config::load()?;
+        let (_, account) = crate::steamcloud::steam_account(&cfg)?;
+        let choice = FoundChoice { name: cg.name.clone(), ludusavi_title: cg.ludusavi_title.clone(), ..Default::default() };
+        let g = crate::steamcloud::add_as(&cfg, &account, appid, choice, f.steam_cloud, Some(&cg.key))?;
+        return update_game(&g.key, |e| {
+            copy_choices(e, cg);
+            Ok(())
+        });
+    }
+    let console = on_console(cg);
+    let exe = f.exe.as_ref().map(PathBuf::from);
+    let g = match (&f.steam_account, f.steam_appid) {
+        (Some(account), Some(appid)) => {
+            let opts = NewGame { exe: exe.clone(), args: f.args.clone(), ..Default::default() };
+            if console {
+                let opts = NewGame { name: Some(f.name.clone()), adapter: f.adapter.clone(), saves: f.saves.clone(), ..opts };
+                add_from_shortcut_entry(account, appid, opts)?
+            } else {
+                add_cloud_shortcut(cg, account, appid, opts)?
+            }
+        }
+        _ if console => add_emulator_game(f, f.name.clone(), exe.clone())?,
+        _ => insert_from_cloud(cg, exe.clone(), &f.args, f.adapter.as_deref())?,
+    };
+    let exe_dir = exe.as_deref().and_then(Path::parent).map(Path::to_path_buf);
+    let install = f.install.as_ref().map(PathBuf::from).filter(|i| i.is_dir() && Some(i) != exe_dir.as_ref());
+    update_game(&g.key, |e| {
+        if e.install.is_none() && f.steam_appid.is_none() {
+            e.install = install.clone();
+        }
+        if e.installed_by.is_none() {
+            e.installed_by = installed_by(f);
+        }
+        if console {
+            // Its saves go on on the Switch's card.
+            e.record = Some(cg.key.clone());
+        }
+        Ok(())
+    })
+}
+
+/// The cloud's game `cg` as the Steam shortcut `appid`.
+fn add_cloud_shortcut(cg: &CloudGame, account: &str, appid: u32, opts: NewGame) -> Result<GameEntry> {
+    let opts = NewGame {
+        name: Some(cg.name.clone()),
+        adapter: cg.adapter.clone(),
+        saves: cg.saves.clone(),
+        key: Some(cg.key.clone()),
+        ludusavi_title: cg.ludusavi_title.clone(),
+        ..opts
+    };
+    let g = add_from_shortcut_entry(account, appid, opts)?;
+    update_game(&g.key, |e| {
+        copy_choices(e, cg);
+        e.exclude = cg.exclude.clone();
+        e.wait_for = cg.wait_for.clone();
+        e.roots = cg.roots.clone();
+        e.ludusavi_title = cg.ludusavi_title.clone();
+        Ok(())
+    })
+}
+
+/// What the user chose for the cloud's game `cg`, taken over: its group, its
+/// "same game" link, the name it is matched by, its playtime corrections.
+fn copy_choices(e: &mut GameEntry, cg: &CloudGame) {
+    e.source = cg.source.clone();
+    e.game = cg.game.clone();
+    e.title = cg.title.clone();
+    e.playtime_fix = cg.playtime_fix.clone();
+}
+
+/// The cloud's game `cg` with the program `exe`, started with `args`.
+fn insert_from_cloud(cg: &CloudGame, exe: Option<PathBuf>, args: &str, rule: Option<&str>) -> Result<GameEntry> {
+    let exe = exe.map(crate::xbox::launchable);
+    refuse_own_program(exe.as_deref())?;
+    let forced = cg.adapter.as_deref().or(rule);
     config::update(|cfg| {
         if cfg.game(&cg.key).is_some() {
             bail!(crate::tr!("本机已经添加过「{}」", "\"{}\" is already added on this PC", cg.name));
@@ -470,7 +595,7 @@ pub fn add_from_cloud(cg: &CloudGame, account: Option<&str>, appid: Option<u32>,
         let rec = exe
             .as_deref()
             .filter(|_| cg.saves.is_empty() || cg.adapter.as_deref().and_then(adapters::find).is_some_and(Adapter::is_emulator))
-            .and_then(|e| recognize(e, "", cg.adapter.as_deref()));
+            .and_then(|e| recognize(e, args, forced));
         // A Switch game from another emulator uses the one picked here.
         let adapter = rec.as_ref().map(|r| r.adapter.key.clone()).or_else(|| cg.adapter.clone());
         if let Some(a) = adapter.as_deref().and_then(adapters::find) {
@@ -483,27 +608,14 @@ pub fn add_from_cloud(cg: &CloudGame, account: Option<&str>, appid: Option<u32>,
                 cg.name
             ));
         }
-        let install = rec.and_then(|r| r.install);
-        let entry = GameEntry {
-            key: cg.key.clone(),
-            name: cg.name.clone(),
-            adapter,
-            install,
-            exe,
-            saves: cg.saves.clone(),
-            exclude: cg.exclude.clone(),
-            wait_for: cg.wait_for.clone(),
-            roots: cg.roots.clone(),
-            ludusavi_title: cg.ludusavi_title.clone(),
-            auto_sync: true,
-            source: cg.source.clone(),
-            game: cg.game.clone(),
-            ..Default::default()
-        };
+        let mut entry = savelib::entry_of(cg);
+        entry.adapter = adapter;
+        entry.install = rec.and_then(|r| r.install);
+        entry.exe = exe.clone();
+        entry.args = if exe.is_some() { args.to_string() } else { String::new() };
         cfg.games.push(entry.clone());
         Ok(entry)
     })
-    .map(added)
 }
 
 /// What kind of program a game runs on, for the library's source badges
@@ -646,15 +758,20 @@ pub fn refresh_ludusavi_saves(only: Option<&str>) -> Result<usize> {
     keep(todo.into_iter().map(|(g, title, places, stamp)| (g.key.clone(), title.clone(), derive(g, &title, files.get(&title), &places), stamp)).collect())
 }
 
-/// [`refresh_ludusavi_saves`] for a game just added, which a failure
-/// doesn't undo.
+/// What follows adding a game, none of which undoes it when it fails: its
+/// save locations from Ludusavi's database ([`refresh_ludusavi_saves`]), and
+/// the Steam shortcut that goes through Ludonimbus for it already
+/// ([`wrapped::relink`]).
 pub(crate) fn added(entry: GameEntry) -> GameEntry {
     if entry.ludusavi_title.is_some() {
         if let Err(e) = refresh_ludusavi_saves(Some(&entry.key)) {
             crate::logger::log("sync", format!("{}: no save locations from Ludusavi's database yet: {e:#}", entry.key));
         }
     }
-    entry
+    match wrapped::relink(Some(&entry.key)) {
+        Ok(keys) if !keys.is_empty() => config::load().ok().and_then(|c| c.game(&entry.key).cloned()).unwrap_or(entry),
+        _ => entry,
+    }
 }
 
 fn places_of(game: &GameEntry, stores: Vec<(String, PathBuf)>) -> Result<ludusavi::Places> {
@@ -851,11 +968,24 @@ fn add_found_as(f: &Found, c: FoundChoice) -> Result<GameEntry> {
         return crate::steamcloud::add(&cfg, &account, appid, FoundChoice { name, ludusavi_title: title, ..c }, f.steam_cloud);
     }
     if let (Some(account), Some(appid)) = (&f.steam_account, f.steam_appid) {
-        return add_from_shortcut(account, appid, NewGame { name: Some(name), adapter: f.adapter.clone(), saves: c.saves, key: None, ludusavi_title: title });
+        let opts = NewGame { name: Some(name), adapter: f.adapter.clone(), saves: c.saves, ludusavi_title: title, ..Default::default() };
+        if f.wrapped_key.is_none() {
+            return add_from_shortcut(account, appid, opts);
+        }
+        // Managed here before: as the scan found it.
+        let saves = if opts.saves.is_empty() { f.saves.clone() } else { opts.saves };
+        let g = add_from_shortcut(account, appid, NewGame { saves, exe: f.exe.as_ref().map(PathBuf::from), args: f.args.clone(), ..opts })?;
+        return match &f.record {
+            Some(r) => update_game(&g.key, |e| {
+                e.record = Some(r.clone());
+                Ok(())
+            }),
+            None => Ok(g),
+        };
     }
     let exe = c.exe.or_else(|| f.exe.as_ref().map(PathBuf::from));
     if f.source == "emulator" && c.saves.is_empty() {
-        return add_emulator_game(f, name, exe);
+        return add_emulator_game(f, name, exe).map(added);
     }
     // The rule the scan found (by exe, or by RecompLauncher's catalog id).
     let rule = f.adapter.as_deref().filter(|k| adapters::find(k).is_some());
@@ -870,9 +1000,11 @@ fn add_found_as(f: &Found, c: FoundChoice) -> Result<GameEntry> {
     }
     let title = if has_rule || !saves.is_empty() { None } else { title };
     let g = match exe.as_deref().and_then(proton_shortcut) {
-        Some((account, appid)) => {
-            add_from_shortcut(&account, appid, NewGame { name: Some(name), adapter: rule.map(str::to_string), saves, key: None, ludusavi_title: title })?
-        }
+        Some((account, appid)) => add_from_shortcut(
+            &account,
+            appid,
+            NewGame { name: Some(name), adapter: rule.map(str::to_string), saves, ludusavi_title: title, ..Default::default() },
+        )?,
         None => add_custom_with(&name, exe.clone(), &f.args, rule, saves, title, None)?,
     };
     let install = f.install.as_ref().map(PathBuf::from).filter(|i| i.is_dir());
@@ -920,9 +1052,7 @@ fn add_emulator_game(f: &Found, name: String, exe: Option<PathBuf>) -> Result<Ga
     let install = f.install.as_ref().map(PathBuf::from).filter(|i| i.is_dir() && Some(i) != exe_dir.as_ref());
     config::update(|cfg| {
         check_emulator_overlap(cfg, a, &f.saves)?;
-        let key = unique_key(cfg, &slugify(&name));
-        let entry = GameEntry {
-            key,
+        let mut entry = GameEntry {
             name: name.clone(),
             adapter: Some(a.key.clone()),
             args: if exe.is_some() { f.args.clone() } else { String::new() },
@@ -932,6 +1062,7 @@ fn add_emulator_game(f: &Found, name: String, exe: Option<PathBuf>) -> Result<Ga
             auto_sync: true,
             ..Default::default()
         };
+        entry.key = free_key(cfg, &slugify(&name), &entry);
         cfg.games.push(entry.clone());
         Ok(entry)
     })

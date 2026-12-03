@@ -2,16 +2,20 @@
 //! the cloud), changing and removing them, and the pickers and Ludusavi
 //! lookups the forms use. Scanning this PC for games is in `library.rs`.
 
-use super::{blocking, CmdResult};
+use super::{blocking, hold_free, CmdResult};
 use anyhow::{anyhow, bail};
 use ludonimbus_core::cloud::CloudGame;
+use ludonimbus_core::cloudimport::{self, Step};
 use ludonimbus_core::config;
 use ludonimbus_core::discover::{self, Located};
+use ludonimbus_core::snapshot::Trigger;
 use ludonimbus_core::state;
-use ludonimbus_core::sync::Ctx;
-use ludonimbus_core::{games, join, ludusavi, spec};
+use ludonimbus_core::sync::{self, Ctx};
+use ludonimbus_core::{games, join, ludusavi, savelib, spec};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use tauri::Emitter;
 use ts_rs::TS;
 
 #[tauri::command]
@@ -24,7 +28,7 @@ pub async fn add_from_shortcut(
     key: Option<String>,
 ) -> CmdResult<String> {
     blocking(move || {
-        let g = games::add_from_shortcut(&account, appid, games::NewGame { name, adapter, saves, key, ludusavi_title: None })?;
+        let g = games::add_from_shortcut(&account, appid, games::NewGame { name, adapter, saves, key, ..Default::default() })?;
         crate::autoart::kick();
         Ok(adopt_cloud_key(g.key))
     })
@@ -74,16 +78,40 @@ pub async fn cloud_games() -> CmdResult<Vec<CloudGame>> {
 pub async fn add_from_cloud(key: String, account: Option<String>, appid: Option<u32>, exe: Option<String>) -> CmdResult<String> {
     blocking(move || {
         let ctx = Ctx::load()?;
-        let cg = ctx
-            .cloud()?
-            .list_games()?
-            .into_iter()
-            .find(|g| g.key == key)
-            .ok_or_else(|| anyhow!(ludonimbus_core::tr!("云端找不到这个游戏", "This game wasn't found in the cloud")))?;
+        let cg = cloudimport::definition(&ctx, &savelib::cached(&ctx.cfg).games, &key)?;
         let g = games::add_from_cloud(&cg, account.as_deref(), appid, exe.map(PathBuf::from))?;
         // The cloud's artwork first, then what it has none of.
         crate::autoart::kick();
         Ok(g.key)
+    })
+    .await
+}
+
+/// Bring games the cloud has onto this device, several at once
+/// ([`cloudimport`]). How far each is comes as `import-progress`; where each
+/// ended, as the result.
+#[tauri::command]
+pub async fn import_games(app: tauri::AppHandle, items: Vec<cloudimport::Item>) -> CmdResult<Vec<cloudimport::Progress>> {
+    blocking(move || {
+        let shown = AtomicBool::new(false);
+        let ends = cloudimport::run(
+            &items,
+            &|ctx, g, resolution, gate| {
+                let running = ludonimbus_core::tr!("游戏正在运行，退出游戏后会自动同步", "The game is running; saves sync after you quit");
+                let _busy = hold_free(g, running)?;
+                sync::sync_with(ctx, g, resolution, Trigger::SyncNow, gate)
+            },
+            &|p| {
+                // All of them are in the library by then: their cards show.
+                if matches!(p.step, Step::Checking) && !shown.swap(true, Ordering::SeqCst) {
+                    let _ = app.emit("library-changed", ());
+                }
+                let _ = app.emit("import-progress", p);
+            },
+        )?;
+        // The cloud's artwork first, then what it has none of.
+        crate::autoart::kick();
+        Ok(ends)
     })
     .await
 }

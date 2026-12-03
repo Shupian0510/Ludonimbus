@@ -1,7 +1,7 @@
 // How a game syncs by itself on this device, said as what happens rather
 // than as a switch's name (docs/archive/plan-positioning.md §2): who uploads when,
 // and whether newer saves in the cloud come here by themselves.
-import type { GameView, Overview } from "./api";
+import type { GameView, Overview, StatusReport } from "./api";
 import { msg } from "./i18n";
 
 /**
@@ -26,6 +26,9 @@ import { msg } from "./i18n";
  *   stays in the cloud.
  */
 export type SyncRule = "paused" | "off" | "steamLaunch" | "background" | "steamCloud" | "onExit" | "online" | "byHand" | "none";
+
+/** Saves the cloud's newer saves can simply replace: none here, or an older version of the line (as an import takes them, core cloudimport.rs). */
+export const takeable = (c?: StatusReport) => !!c && (c.status === "canRestore" || c.status === "cloudNewer" || c.status === "savesMissing") && !c.tooNew;
 
 /** Xbox app games start through this, which every one of them shares: the tray doesn't go by it. */
 const XBOX_HELPER = /gamelaunchhelper\.exe$/i;
