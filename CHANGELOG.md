@@ -13,6 +13,7 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 - 添加 Steam 游戏时，存档位置还不知道的，可以直接点「找存档位置…」。
 - 有 Steam 云、只是还没在这台设备上同步过的游戏，不再写成「没有 Steam 云」，默认只备份。
 - Steam Deck 和其他 Linux：连接 Google Drive 时浏览器能打开了，装成 Flatpak 的也能；打不开时会说出来，不会一直等着。打开文件夹、从 Ludonimbus 启动 Steam 和游戏也更可靠。
+- Steam Deck 和其他 Linux：下载新版本的 AppImage 打开，马上就是新版本。以前旧版本还在托盘里的话，打开的仍是旧窗口，重新登录后才换过来。
 
 ### English
 
@@ -21,6 +22,7 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 - Adding a Steam game whose saves aren't known yet leads straight to "Find the saves…".
 - A game with Steam Cloud that just hasn't synced on this device yet is no longer shown as "No Steam Cloud", and is backed up only by default.
 - Steam Deck and other Linux: the browser opens when you connect Google Drive, also one installed as a Flatpak; when none can be opened, Ludonimbus says so instead of waiting. Opening folders and starting Steam or games from Ludonimbus is more reliable too.
+- Steam Deck and other Linux: opening a newer AppImage switches to it right away. With the older version still in the tray, its window came up instead, until the next login.
 
 ## 1.0.2
 
