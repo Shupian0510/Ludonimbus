@@ -1581,7 +1581,7 @@ export const cloud: typeof Zh.cloud = {
   s3Note: "The Secret Key is kept in Windows Credential Manager.",
   baidu: {
     intro: (folder) =>
-      `Sign in with your Baidu account. Saves go in "我的应用数据/${folder}" (My App Data) on your drive, and Ludonimbus can only access that folder. Baidu throttles downloads for non-members, so pulling large saves takes a while.`,
+      `Sign in with your Baidu account. Saves go in "我的应用数据/${folder}" (My App Data) on your drive, and Ludonimbus writes only to that folder. Baidu throttles downloads for non-members, so pulling large saves takes a while.`,
     dev: "This build has no built-in Baidu app. Create your own app on the Baidu Netdisk open platform as described in docs/baidu-netdisk-setup.md and enter its AppKey, SecretKey and app name here.",
     appName: "App name",
     qrAlt: "Baidu Netdisk sign-in QR code",

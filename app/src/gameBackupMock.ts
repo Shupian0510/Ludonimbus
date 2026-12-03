@@ -43,7 +43,10 @@ const mockDrive: Record<string, CloudEntry[]> = {
     { name: "Switch", isDir: true, size: 0 },
   ],
   "Games/PS4": [{ name: "main.pkg", isDir: false, size: 21.1 * GB }],
-  "Games/Switch": [{ name: "romfs.bin", isDir: false, size: 14.6 * GB }],
+  "Games/Switch": [
+    { name: "Fire Emblem (EU).bin", isDir: false, size: 14.6 * GB },
+    { name: "update.nsp", isDir: false, size: 2.1 * GB },
+  ],
   Documents: [],
 };
 
@@ -128,7 +131,8 @@ function info(key: string): BackupInfo {
   const missing = key === "bloodborne-lantern";
   return {
     hasCloud: true,
-    cloudKind: "googleDrive",
+    // "?cloud=quark": a cloud with folders to choose from.
+    cloudKind: (new URLSearchParams(location.search).get("cloud") ?? "googleDrive") as BackupInfo["cloudKind"],
     slow: false,
     root,
     rootExists: !missing,
@@ -146,7 +150,6 @@ function info(key: string): BackupInfo {
     programOptional: false,
     withProgram: false,
     external: mockExternal[key] ?? {},
-    outsideUnsupported: null,
     // An old version that still has the emulator in it.
     legacy: missing && !legacyDismissed ? { versions: ["01JB1"], bytes: 0.3 * GB, canDelete: false } : null,
     job: null,
@@ -206,14 +209,15 @@ export async function gameBackupMock(cmd: string, args: Record<string, unknown>)
     case "game_backup_cloud_list":
       return delay(mockDrive[String(args.dir)] ?? [], 350);
     case "game_backup_cloud_match": {
-      const dir = String(args.dir);
+      const dir = args.dir as string | null;
+      const all = Object.entries(mockDrive).flatMap(([d, list]) => list.filter((e) => !e.isDir).map((e) => ({ path: d ? `${d}/${e.name}` : e.name, size: e.size })));
+      const there = all.filter((e) => (dir === null ? (args.paths as string[]).includes(e.path) : !dir || e.path.startsWith(`${dir}/`)));
       const found: Record<string, string> = {};
       for (const f of bigFiles(key)) {
-        const name = f.path.split("\\").pop()!;
-        const hit = Object.entries(mockDrive).find(([d, list]) => (d === dir || d.startsWith(dir ? `${dir}/` : "")) && list.some((e) => e.name === name && e.size === f.size));
-        if (hit) found[f.logical] = hit[0] ? `${hit[0]}/${name}` : name;
+        const hit = there.find((e) => e.size === f.size);
+        if (hit) found[f.logical] = hit.path;
       }
-      return delay(found, 600);
+      return delay({ picked: there.length, found }, 2000);
     }
     case "game_backup_cloud_pick": {
       const big = bigFiles(key);

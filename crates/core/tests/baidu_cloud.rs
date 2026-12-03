@@ -8,7 +8,8 @@
 use http_body_util::{BodyExt, Full};
 use hyper::body::Bytes;
 use ludonimbus_core::cloud::baidu::{BaiduClient, BaiduPan, Endpoints, TokenSink};
-use ludonimbus_core::cloud::store::Store;
+use ludonimbus_core::cloud::part;
+use ludonimbus_core::cloud::store::{ReadOnly, Store};
 use ludonimbus_core::cloud::{self, migrate, repo::Repo, CloudProvider};
 use ludonimbus_core::snapshot::{SnapshotMeta, Trigger};
 use md5::{Digest, Md5};
@@ -49,6 +50,8 @@ struct Mock {
     /// Requests to fail with a bare HTTP status, by method (`commit` for the
     /// create that ends an upload).
     busy: Vec<(&'static str, u16)>,
+    /// The app may list and download outside its own folder.
+    reads_all: bool,
 }
 
 fn md5hex(b: &[u8]) -> String {
@@ -81,6 +84,11 @@ impl Mock {
         p == APP || p.starts_with(&format!("{APP}/"))
     }
 
+    /// Whether the app may list `p`.
+    fn listed(&self, p: &str) -> bool {
+        self.reads_all || Self::allowed(p)
+    }
+
     fn handle(
         &mut self,
         method: &str,
@@ -88,6 +96,7 @@ impl Mock {
         q: &HashMap<String, String>,
         form: &HashMap<String, String>,
         ua: &str,
+        range: &str,
         body: &[u8],
         ctype: &str,
     ) -> (u16, Vec<(String, String)>, Vec<u8>) {
@@ -141,7 +150,13 @@ impl Mock {
         if let Some(id) = path.strip_prefix("/real/") {
             let id: u64 = id.parse().unwrap();
             return match self.files.values().find(|f| f.1 == id) {
-                Some(f) => (200, vec![], f.0.clone()),
+                Some(f) => match range.strip_prefix("bytes=").and_then(|r| r.split_once('-')) {
+                    Some((from, to)) => {
+                        let end = to.parse::<usize>().map_or(f.0.len(), |to| f.0.len().min(to + 1));
+                        (206, vec![], f.0[from.parse::<usize>().unwrap()..end].to_vec())
+                    }
+                    None => (200, vec![], f.0.clone()),
+                },
                 None => (404, vec![], vec![]),
             };
         }
@@ -160,7 +175,7 @@ impl Mock {
             ("/rest/2.0/xpan/nas", "uinfo") => ok(json!({"errno": 0, "baidu_name": "player", "netdisk_name": "玩家", "vip_type": 0, "uk": 1})),
             ("/rest/2.0/xpan/file", "list") => {
                 let dir = get("dir");
-                if !Self::allowed(&dir) {
+                if !self.listed(&dir) {
                     return ok(json!({"errno": -7}));
                 }
                 if !self.dirs.contains(&dir) {
@@ -316,10 +331,11 @@ fn start_mock() -> (String, Arc<Mutex<Mock>>) {
                             let path = req.uri().path().to_string();
                             let q = parse_pairs(req.uri().query().unwrap_or("").as_bytes());
                             let ua = req.headers().get("user-agent").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+                            let range = req.headers().get("range").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
                             let ctype = req.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
                             let body = req.into_body().collect().await.unwrap().to_bytes();
                             let form = if ctype.starts_with("application/x-www-form-urlencoded") { parse_pairs(&body) } else { HashMap::new() };
-                            let (status, headers, out) = st.lock().unwrap().handle(&method, &path, &q, &form, &ua, &body, &ctype);
+                            let (status, headers, out) = st.lock().unwrap().handle(&method, &path, &q, &form, &ua, &range, &body, &ctype);
                             let mut resp = hyper::Response::builder().status(status);
                             for (k, v) in headers {
                                 resp = resp.header(k, v);
@@ -425,6 +441,36 @@ fn baidu_cloud() {
     assert_eq!(std::fs::read(&back).unwrap(), big);
     s.remove("games/fe/snapshots/big.zip").unwrap();
     assert!(s.list("games/fe/snapshots").unwrap().is_empty());
+
+    // Game files already in the netdisk, outside the app's folder: read
+    // where Baidu allows it, said plainly where it doesn't, never written.
+    {
+        let mut m = mock.lock().unwrap();
+        m.dirs.insert("/游戏".into());
+        m.files.insert("/游戏/disc.iso".into(), (big.clone(), 777, 1));
+        m.files.insert("/top.iso".into(), (big[..5].to_vec(), 778, 1));
+    }
+    let drive = ReadOnly(BaiduPan::new(client("Ludonimbus"), ep.clone(), s.token(), TokenSink::Memory, timeout).whole_drive());
+    let err = format!("{:#}", drive.list("").unwrap_err());
+    assert!(err.contains("改用百度账号登录") || err.contains("Sign in with your Baidu account"), "{err}");
+    mock.lock().unwrap().reads_all = true;
+    let mut top: Vec<String> = drive.list("").unwrap().into_iter().map(|e| e.name).collect();
+    top.sort();
+    assert_eq!(top, ["apps", "top.iso", "游戏"]);
+    assert_eq!(drive.list("游戏").unwrap()[0].size, big.len() as u64);
+    assert_eq!(drive.read("top.iso").unwrap().unwrap(), &big[..5]);
+    let p = drive.open_part("游戏/disc.iso", 4_000_000, Some(1000)).unwrap().unwrap().unwrap();
+    assert_eq!(part::bytes(p, 4_000_000, 1000).unwrap().unwrap(), &big[4_000_000..4_001_000]);
+    assert!(drive.open_part("游戏/none.iso", 0, None).unwrap().unwrap().is_none());
+    drive.download_while("游戏/disc.iso", &back, &|_| Ok(())).unwrap();
+    assert_eq!(std::fs::read(&back).unwrap(), big);
+    assert!(drive.write("游戏/x", b"x").is_err() && drive.remove("游戏/disc.iso").is_err());
+    {
+        let mut m = mock.lock().unwrap();
+        m.reads_all = false;
+        m.dirs.remove("/游戏");
+        m.files.retain(|p, _| p.starts_with("/apps/"));
+    }
     assert!(s.download("games/fe/snapshots/big.zip", &back).is_err());
 
     // The server revokes the access token: the store refreshes once (the

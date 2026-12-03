@@ -7,6 +7,7 @@ use chrono::{DateTime, Utc};
 use http_body_util::{BodyExt, Full};
 use hyper::body::{Bytes, Incoming};
 use ludonimbus_core::cloud;
+use ludonimbus_core::cloud::part;
 use ludonimbus_core::cloud::s3::S3;
 use ludonimbus_core::cloud::store::{Entry, Store};
 use ludonimbus_core::cloud::webdav::WebDav;
@@ -478,6 +479,19 @@ fn webdav_listing_times_and_busy_answers() {
 /// Objects by key: content and when it was written.
 type Objects = Arc<Mutex<BTreeMap<String, (Vec<u8>, DateTime<Utc>)>>>;
 
+/// Parts of the file at `path`, whose content is `data`, and all of it.
+fn parts_of(store: &dyn Store, path: &str, data: &[u8], tmp: &std::path::Path) {
+    let bytes = |from: u64, len: usize| part::bytes(store.open_part(path, from, Some(len as u64)).unwrap().unwrap().unwrap(), from, len).unwrap().unwrap();
+    assert_eq!(bytes(0, 10), &data[..10]);
+    assert_eq!(bytes(100_000, 1000), &data[100_000..101_000]);
+    let rest = store.open_part(path, 250_000, None).unwrap().unwrap().unwrap();
+    assert_eq!((rest.from, rest.len), (250_000, Some(data.len() as u64 - 250_000)));
+    assert!(store.open_part("games/fe/none.zip", 5, None).unwrap().unwrap().is_none());
+    let dest = tmp.join("whole");
+    store.download_while(path, &dest, &|_| Ok(())).unwrap();
+    assert_eq!(std::fs::read(&dest).unwrap(), data);
+}
+
 fn s3_error(status: u16, code: &str) -> Reply {
     let body = format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><Error><Code>{code}</Code><Message>{code}</Message></Error>");
     hyper::Response::builder().status(status).body(Full::new(Bytes::from(body))).unwrap()
@@ -486,7 +500,7 @@ fn s3_error(status: u16, code: &str) -> Reply {
 /// What the S3 stand-in answers: ListObjectsV2 with `delimiter=/`, and
 /// GET, PUT (checking the content against its signed hash) and DELETE of
 /// objects, path style, in bucket `b`.
-fn s3_answer(objects: &Objects, method: &str, uri: &hyper::Uri, sha: Option<&str>, body: &[u8]) -> Reply {
+fn s3_answer(objects: &Objects, method: &str, uri: &hyper::Uri, sha: Option<&str>, range: Option<&str>, body: &[u8]) -> Reply {
     let ok = |status: u16, body: Vec<u8>| hyper::Response::builder().status(status).body(Full::new(Bytes::from(body))).unwrap();
     let path = percent_encoding::percent_decode_str(uri.path()).decode_utf8_lossy().into_owned();
     let mut objects = objects.lock().unwrap();
@@ -520,7 +534,13 @@ fn s3_answer(objects: &Objects, method: &str, uri: &hyper::Uri, sha: Option<&str
     let Some(key) = path.strip_prefix("/b/") else { return s3_error(404, "NoSuchBucket") };
     match method {
         "GET" => match objects.get(key) {
-            Some((data, _)) => ok(200, data.clone()),
+            Some((data, _)) => match range.and_then(|r| r.strip_prefix("bytes=")).and_then(|r| r.split_once('-')) {
+                Some((from, to)) => {
+                    let end = to.parse::<usize>().map_or(data.len(), |to| data.len().min(to + 1));
+                    ok(206, data[from.parse::<usize>().unwrap()..end].to_vec())
+                }
+                None => ok(200, data.clone()),
+            },
             None => s3_error(404, "NoSuchKey"),
         },
         "PUT" => {
@@ -548,11 +568,12 @@ fn start_s3() -> (u16, State) {
             let (method, uri) = (req.method().to_string(), req.uri().clone());
             let signed = req.headers().get("authorization").and_then(|v| v.to_str().ok()).is_some_and(|v| v.starts_with("AWS4-HMAC-SHA256 "));
             let sha = req.headers().get("x-amz-content-sha256").and_then(|v| v.to_str().ok()).map(str::to_string);
+            let range = req.headers().get("range").and_then(|v| v.to_str().ok()).map(str::to_string);
             let body = req.into_body().collect().await.unwrap().to_bytes();
             if !signed {
                 return s3_error(403, "AccessDenied");
             }
-            s3_answer(&objects, &method, &uri, sha.as_deref(), &body)
+            s3_answer(&objects, &method, &uri, sha.as_deref(), range.as_deref(), &body)
         })
     });
     (serve(state.clone(), handle), state)
@@ -597,6 +618,7 @@ fn s3_listing_times_and_busy_answers() {
     server.lock().unwrap().busy("PUT", 503, Some("0"));
     let before = count("PUT");
     s3.upload("games/fe/big.zip", &src).unwrap();
+    parts_of(&s3, "games/fe/big.zip", &data, tmp.path());
     assert_eq!(count("PUT") - before, 2);
     assert_eq!(s3.read("games/fe/big.zip").unwrap(), Some(data));
 

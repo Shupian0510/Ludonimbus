@@ -1,4 +1,4 @@
-Effective date: December 3, 2026 (updates the December 2, 2026 version: for a backup of game files, you can choose files already in your Drive in Google's file picker, and Ludonimbus reads those files)
+Effective date: December 3, 2026 (updates the December 2, 2026 version: for a backup of game files, you can choose files already in your cloud, and Ludonimbus reads those files: in Google's file picker for Google Drive, in Ludonimbus for other clouds, also when connected with your own Baidu app)
 
 Ludonimbus is an open-source desktop application, mainly for Windows and also for Linux and the Steam Deck, that backs up and syncs game save files. It runs entirely on your computer. Normally it contacts no server run by the developer: the developer runs one service, which forwards problem reports, and it is used only when you report a problem and click "Send to the developer" (see [Problem reports](#problem-reports)). Apart from reports you send this way, the developer does not collect, receive, or store any of your data.
 
@@ -48,6 +48,16 @@ Ludonimbus's use and transfer of information received from Google APIs adheres t
 - If you turn on "Reach the cloud directly" for a Switch (off by default, per Switch), this computer hands that Switch your cloud's sign-in over the encrypted local connection (a WebDAV app password, an S3 key, or a Google sign-in made in the browser for that Switch alone). The Switch keeps it encrypted on its SD card with its own console's key, and while the computer is off it goes to your cloud itself: its backups go into its own folder there, and the computer takes them into the save library when it runs next. Saves travel only between the Switch and your cloud, never through the developer's servers. When you turn it off or remove the Switch, the computer deletes its own copy of the Google sign-in made for the Switch, and the Switch deletes the connection it was given the next time it connects to the computer; until then that stays valid. To end it right away, change the WebDAV password or S3 key at the cloud, or for Google remove Ludonimbus at [myaccount.google.com/permissions](https://myaccount.google.com/permissions) (Google can't revoke a single device, so every device is signed out).
 - A `.lnsave` file you export from the Saves tab holds the save files themselves and the game's name, its identifiers on each platform, the platform, the time and the game version. It holds no device name, device ID, account or local folders. It stays where you save it, and you decide whom to give it to.
 
+## Game files already in your cloud {#files-in-cloud}
+
+For a backup of game files you can click "Choose from the cloud…" to say that a big file is already in your cloud and needn't be uploaded. Only then does Ludonimbus look outside its own folder (in Google Drive it sees only the files you choose in Google's file picker, as described above):
+
+- It lists the folders you open in the dialog and, with "Find in this folder", that folder and those below it.
+- Of files of the same size as your game's, it reads a few short parts to compare them.
+- For the files it recognizes, it keeps their place in your cloud, size and checksum in the backup; later backups check that they are still there, and restoring downloads them.
+
+These files are only read. They are never changed, moved or deleted, and not sent anywhere else.
+
 ## Baidu Netdisk {#baidu-netdisk}
 
 Ludonimbus has no built-in Baidu Netdisk app. This applies only if you connect Baidu Netdisk with an app you registered on the Baidu Netdisk open platform yourself; the folder in your netdisk and the name shown in Baidu's authorization list are your app's name, with Ludonimbus used as the example below.
@@ -65,7 +75,7 @@ Ludonimbus has no built-in Baidu Netdisk app. This applies only if you connect B
 
 The account-info API also returns fields such as the membership type; Ludonimbus neither stores nor uses them. The app folder (`/apps/Ludonimbus` in the netdisk) holds compressed copies of your saves with the information of each save (time, device name, file names, sizes, checksums, game version, a name you gave it), one small file per device (device name, operating system, app version, which games it has), the game definitions and records (identifiers on each platform, where the saves are kept, shelves), and, if you turn those features on, play time, Steam screenshots, custom artwork, achievement records and game backups.
 
-**Access scope.** Ludonimbus only reads and writes that one folder and never lists, reads, changes or deletes any other file in your netdisk. Baidu's open platform also restricts apps to their own folder on the server side, and Ludonimbus drops `..` from paths so that no path can point outside it.
+**Access scope.** Ludonimbus writes only to that one folder and never changes or deletes any other file in your netdisk; normally it lists and reads only that folder too. The one exception is when you [choose game files already in your cloud](#files-in-cloud): it then lists the folders you open and reads the files you choose. Apart from that, Ludonimbus drops `..` from paths so that no path can point outside the folder, and Baidu's open platform restricts where an app may write on the server side.
 
 **Revoking access.**
 

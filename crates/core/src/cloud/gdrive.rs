@@ -27,6 +27,7 @@
 //! in it needs neither.
 
 use super::oauth::{self, describe, GoogleClient};
+use super::part::{self, not_there, Opened, Part};
 use super::retry::{busy_status, retry_wait};
 use super::store::{Entry, Store};
 use super::Unavailable;
@@ -37,7 +38,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
@@ -988,20 +989,13 @@ impl GoogleDrive {
 
     /// Start downloading a file's content. `None` when the file is gone.
     fn media(&self, file_id: &str) -> Result<Option<ureq::Response>> {
-        self.media_from(file_id, 0)
+        self.media_part(file_id, 0, None)
     }
 
-    /// [`Self::media`], leaving out the first `skip` bytes when Drive does.
-    fn media_from(&self, file_id: &str, skip: u64) -> Result<Option<ureq::Response>> {
+    /// [`Self::media`], `len` bytes (or all) from `from` on when Drive does that.
+    fn media_part(&self, file_id: &str, from: u64, len: Option<u64>) -> Result<Option<ureq::Response>> {
         let url = format!("{}/files/{file_id}?alt=media&supportsAllDrives=true", self.api);
-        let get = |auth: &str| {
-            let req = self.bulk.get(&url).set("Authorization", auth);
-            if skip > 0 {
-                req.set("Range", &format!("bytes={skip}-")).call()
-            } else {
-                req.call()
-            }
-        };
+        let get = |auth: &str| part::ranged(self.bulk.get(&url).set("Authorization", auth), from, len).call();
         match self.send(true, get)? {
             Ok(r) => Ok(Some(r)),
             Err(ureq::Error::Status(404, _)) => Ok(None),
@@ -1296,9 +1290,6 @@ impl Picked {
 /// account. A path is a file's id and its name ([`Picked::path`]).
 pub struct PickedFiles(GoogleDrive);
 
-/// Tries in a row that get no byte before a download gives up.
-const PICKED_TRIES: u32 = 3;
-
 impl PickedFiles {
     pub fn new(drive: GoogleDrive) -> PickedFiles {
         PickedFiles(drive)
@@ -1357,11 +1348,6 @@ impl PickedFiles {
     fn read_only<T>() -> Result<T> {
         bail!(crate::tr!("选的文件只能读取", "The files chosen are only read"))
     }
-
-    fn not_there(path: &str) -> anyhow::Error {
-        let name = path.rsplit('/').next().unwrap_or(path);
-        anyhow!(crate::tr!("云端找不到 {name}", "{name} wasn't found in the cloud"))
-    }
 }
 
 impl Store for PickedFiles {
@@ -1399,58 +1385,18 @@ impl Store for PickedFiles {
     }
 
     fn download(&self, path: &str, dest: &Path) -> Result<()> {
-        self.download_while(path, dest, &|_| Ok(()))
+        match part::download(path, dest, &|_| Ok(()), &|from| self.open_part(path, from, None))? {
+            true => Ok(()),
+            false => Err(not_there(path)),
+        }
     }
 
-    /// A download that breaks off goes on where it was.
-    fn download_while(&self, path: &str, dest: &Path, go: &dyn Fn(u64) -> Result<()>) -> Result<()> {
+    fn open_part(&self, path: &str, from: u64, len: Option<u64>) -> Opened {
         let id = Self::id_in(path);
         if !is_file_id(id) {
-            return Err(Self::not_there(path));
+            return Some(Ok(None));
         }
-        let mut out = std::fs::File::create(dest)?;
-        let mut at = 0u64;
-        let mut buf = vec![0u8; 256 * 1024];
-        let mut tries = 0;
-        loop {
-            go(at)?;
-            let began = at;
-            // `Ok`: all there. `Err`: the connection, after `at` bytes.
-            let broke = match self.0.media_from(id, at) {
-                Ok(None) => return Err(Self::not_there(path)),
-                Err(e) if super::is_unavailable(&e) => Some(e),
-                Err(e) => return Err(e),
-                Ok(Some(resp)) => {
-                    if at > 0 && resp.status() != 206 {
-                        // From the start again.
-                        at = 0;
-                        out.set_len(0)?;
-                        out.seek(SeekFrom::Start(0))?;
-                    }
-                    let end = resp.header("Content-Length").and_then(|n| n.parse::<u64>().ok()).map(|n| at + n);
-                    let mut body = resp.into_reader();
-                    loop {
-                        match body.read(&mut buf) {
-                            Ok(0) if end.is_some_and(|end| at < end) => break Some(anyhow!(Unavailable("the connection ended early".into()))),
-                            Ok(0) => break None,
-                            Ok(n) => {
-                                out.write_all(&buf[..n])?;
-                                at += n as u64;
-                                go(at)?;
-                            }
-                            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
-                            Err(e) => break Some(anyhow!(Unavailable(e.to_string()))),
-                        }
-                    }
-                }
-            };
-            let Some(e) = broke else { return Ok(()) };
-            tries = if at > began { 0 } else { tries + 1 };
-            if tries >= PICKED_TRIES {
-                return Err(e);
-            }
-            std::thread::sleep(Duration::from_secs(1));
-        }
+        Some(self.0.media_part(id, from, len).map(|r| r.map(|r| Part::of(r, from))))
     }
 
     fn write(&self, _path: &str, _data: &[u8]) -> Result<()> {
