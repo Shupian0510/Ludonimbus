@@ -19,6 +19,7 @@
 //! single-use, so refreshes are serialized across processes with a file lock
 //! and the new pair is saved right away.
 
+use super::part::{self, Opened, Part};
 use super::store::{join, Entry, Store};
 use super::Unavailable;
 use crate::lockfile::FileLock;
@@ -420,6 +421,14 @@ impl BaiduPan {
         }
     }
 
+    /// The whole netdisk instead of the app's folder, for game files already
+    /// in it ([`super::outside_store`]). An app may list and download
+    /// anywhere, but write only to its own folder.
+    pub fn whole_drive(mut self) -> Self {
+        self.root = String::new();
+        self
+    }
+
     pub fn token(&self) -> Token {
         self.token.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
@@ -449,7 +458,11 @@ impl BaiduPan {
     fn full(&self, path: &str) -> String {
         let rel = join(&[path]).split('/').filter(|s| *s != "." && *s != "..").collect::<Vec<_>>().join("/");
         if rel.is_empty() {
-            self.root.clone()
+            if self.root.is_empty() {
+                "/".into()
+            } else {
+                self.root.clone()
+            }
         } else {
             format!("{}/{rel}", self.root)
         }
@@ -528,7 +541,7 @@ impl BaiduPan {
                 std::thread::sleep(Duration::from_secs(tries));
                 continue;
             }
-            return Err(errno_error(code, &v, &self.client.app_name));
+            return Err(self.refused(code, &v));
         }
     }
 
@@ -716,7 +729,7 @@ impl BaiduPan {
         if let Some(id) = self.fs_ids.lock().unwrap_or_else(|e| e.into_inner()).get(full) {
             return Ok(Some(*id));
         }
-        let (dir, _) = full.rsplit_once('/').unwrap_or(("/", full));
+        let dir = full.rsplit_once('/').map(|(d, _)| d).filter(|d| !d.is_empty()).unwrap_or("/");
         let Some(items) = self.list_full(dir)? else { return Ok(None) };
         let mut ids = self.fs_ids.lock().unwrap_or_else(|e| e.into_inner());
         for it in &items {
@@ -735,16 +748,21 @@ impl BaiduPan {
     /// tried. The file is reported missing only when that listing doesn't
     /// have it: "missing" makes a sync decide things.
     fn open(&self, path: &str, agent: &ureq::Agent) -> Result<Option<ureq::Response>> {
+        self.open_with(path, agent, &|req| req)
+    }
+
+    /// [`Self::open`], with the request for the download changed by `with`.
+    fn open_with(&self, path: &str, agent: &ureq::Agent, with: &dyn Fn(ureq::Request) -> ureq::Request) -> Result<Option<ureq::Response>> {
         let full = self.full(path);
         let known = self.fs_ids.lock().unwrap_or_else(|e| e.into_inner()).get(&full).copied();
         if let Some(id) = known {
-            if let Some(r) = self.open_id(id, agent)? {
+            if let Some(r) = self.open_id(id, agent, with)? {
                 return Ok(Some(r));
             }
             self.fs_ids.lock().unwrap_or_else(|e| e.into_inner()).remove(&full);
         }
         let Some(id) = self.fs_id(&full)? else { return Ok(None) };
-        match self.open_id(id, agent)? {
+        match self.open_id(id, agent, with)? {
             Some(r) => Ok(Some(r)),
             None => {
                 self.fs_ids.lock().unwrap_or_else(|e| e.into_inner()).remove(&full);
@@ -758,7 +776,7 @@ impl BaiduPan {
 
     /// Open the download of the file with this id; `None` when Baidu has no
     /// such file (any more).
-    fn open_id(&self, id: u64, agent: &ureq::Agent) -> Result<Option<ureq::Response>> {
+    fn open_id(&self, id: u64, agent: &ureq::Agent, with: &dyn Fn(ureq::Request) -> ureq::Request) -> Result<Option<ureq::Response>> {
         let ids = format!("[{id}]");
         let v = self.call(&[-9, 31190, -3], |t| {
             self.agent.get(&self.api_url("/rest/2.0/xpan/multimedia", &[("method", "filemetas"), ("fsids", ids.as_str()), ("dlink", "1")], t)).call()
@@ -767,14 +785,26 @@ impl BaiduPan {
         let Some(dlink) = dlink else { return Ok(None) };
         let token = self.access_token(false)?;
         let sep = if dlink.contains('?') { '&' } else { '?' };
-        match agent.get(&format!("{dlink}{sep}access_token={token}")).call() {
+        match with(agent.get(&format!("{dlink}{sep}access_token={token}"))).call() {
             Ok(r) => Ok(Some(r)),
             Err(ureq::Error::Status(404, _)) => Ok(None),
             Err(e) => {
                 let v = json_of(Err(e))?;
-                Err(errno_error(errno(&v), &v, &self.client.app_name))
+                Err(self.refused(errno(&v), &v))
             }
         }
+    }
+
+    /// [`errno_error`], in the whole netdisk saying what to do about an app
+    /// that may read its own folder only.
+    fn refused(&self, code: i64, v: &Value) -> anyhow::Error {
+        if self.root.is_empty() && matches!(code, 20020 | 31064 | -7) {
+            return anyhow!(crate::tr!(
+                "百度不让这个应用读「我的应用数据」以外的文件（{code}）。在「设置 → 云盘」里改用百度账号登录，就能用网盘里已有的文件",
+                "Baidu doesn't let this app read files outside its own folder ({code}). Sign in with your Baidu account in Settings → Cloud to use files already in the netdisk"
+            ));
+        }
+        errno_error(code, v, &self.client.app_name)
     }
 }
 
@@ -901,6 +931,10 @@ impl Store for BaiduPan {
         drop(out);
         std::fs::rename(&tmp, dest)?;
         Ok(())
+    }
+
+    fn open_part(&self, path: &str, from: u64, len: Option<u64>) -> Opened {
+        Some(self.open_with(path, &self.bulk, &|req| part::ranged(req, from, len)).map(|r| r.map(|r| Part::of(r, from))))
     }
 
     fn write(&self, path: &str, data: &[u8]) -> Result<()> {

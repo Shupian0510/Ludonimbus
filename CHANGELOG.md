@@ -20,6 +20,7 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 - 模拟器的游戏恢复到新设备后，会接上本机的模拟器和恢复的游戏文件，可以直接启动。
 - 「游戏本体」卡片上就能选大文件怎么备份：上传、用云盘里已有的，或者不上传并附上种子、下载说明这样的小文件。大屏幕里恢复时也能打开附件。
 - 游戏文件已经在 Google Drive 里的，可以「从 Google Drive 选…」，不用再传一遍：在浏览器里选，Ludonimbus 按内容认出这个游戏的文件，也只能看到你选的这些。
+- 其他云盘也是「从云盘选…」：选文件夹或者几个文件，按内容认，名字不一样也可以；用自己的百度应用连接的现在也能用。夸克、百度马上能看到刚放进去的文件。恢复时下载断了会接着下，有进度，可以取消。
 
 ### English
 
@@ -35,6 +36,7 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 - An emulator's game restored on a new device gets this device's emulator and the restored game file, ready to start.
 - The Game files card itself has how big files are backed up: uploaded, as a copy already in your cloud, or left out with a small file such as a torrent or download notes. Big screen mode opens that file too when restoring.
 - Game files already in your Google Drive needn't go up again: "Choose from Google Drive…" picks them in the browser. Ludonimbus tells this game's files by content, and sees only the files you choose.
+- The other clouds have "Choose from the cloud…": choose a folder or a few files, told by content whatever they're called; your own Baidu app works too now. Files just put into Quark or Baidu Netdisk show up at once. Restoring goes on with a download that broke off, with progress and Cancel.
 
 ## 1.0.2
 

@@ -13,6 +13,7 @@
 //! Never for `MKCOL` or `MOVE`: when the answer to one that went through is
 //! lost, the second one fails, or moves away what is there by then.
 
+use super::part::{self, Opened, Part};
 use super::retry;
 use super::store::{check_path, is_safe_name, temp_name, Entry, Store};
 use super::Unavailable;
@@ -461,8 +462,12 @@ impl WebDav {
     }
 
     fn get(&self, agent: &ureq::Agent, path: &str) -> Result<Option<ureq::Response>> {
+        self.get_with(agent, path, |req| req)
+    }
+
+    fn get_with(&self, agent: &ureq::Agent, path: &str, with: impl Fn(ureq::Request) -> ureq::Request) -> Result<Option<ureq::Response>> {
         let url = self.url(path, false);
-        match self.idempotent("GET", &url, || self.req(agent, "GET", &url).call()) {
+        match self.idempotent("GET", &url, || with(self.req(agent, "GET", &url)).call()) {
             Ok(r) => Ok(Some(r)),
             Err(ureq::Error::Status(404, _)) => Ok(None),
             Err(e) => Err(self.error(e)),
@@ -536,6 +541,14 @@ impl Store for WebDav {
         drop(out);
         std::fs::rename(&tmp, dest)?;
         Ok(())
+    }
+
+    fn open_part(&self, path: &str, from: u64, len: Option<u64>) -> Opened {
+        let open = || {
+            check_path(path)?;
+            Ok(self.get_with(&self.bulk, path, |req| part::ranged(req, from, len))?.map(|r| Part::of(r, from)))
+        };
+        Some(open())
     }
 
     fn write(&self, path: &str, data: &[u8]) -> Result<()> {

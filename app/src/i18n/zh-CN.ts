@@ -1609,7 +1609,7 @@ export const cloud = {
   s3Note: "Secret Key 保存在 Windows 凭据管理器里。",
   baidu: {
     intro: (folder: string) =>
-      `用百度账号授权登录。存档放在你网盘的「我的应用数据/${folder}」文件夹里，Ludonimbus 只能访问这个文件夹。非会员下载会被百度限速，拉取较大的存档时要多等一会儿。`,
+      `用百度账号授权登录。存档放在你网盘的「我的应用数据/${folder}」文件夹里，Ludonimbus 只写这个文件夹。非会员下载会被百度限速，拉取较大的存档时要多等一会儿。`,
     dev: "这个版本没有内置百度网盘应用。按 docs/baidu-netdisk-setup.md 在百度网盘开放平台创建自己的应用，把 AppKey、SecretKey 和应用名称填在这里。",
     appName: "应用名称",
     qrAlt: "百度网盘授权二维码",

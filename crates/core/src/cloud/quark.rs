@@ -12,7 +12,8 @@
 //!   through its parent's (cached) listing, so a folder another device created
 //!   is only found after refreshing its parent: see [`refresh_walk`].
 
-use super::store::{Entry, Store};
+use super::part::Opened;
+use super::store::{join, Entry, Store};
 use super::webdav::WebDav;
 use super::Unavailable;
 use crate::openlist::{self, Api};
@@ -38,16 +39,6 @@ fn refresh_walk(dir: &str, try_one: &mut dyn FnMut(&str) -> Result<bool>) -> Res
     refresh_walk(Quark::parent(dir), try_one)?;
     try_one(dir)?;
     Ok(())
-}
-
-/// The whole drive mounted at `mount`, for game files already in it
-/// ([`super::outside_store`]): OpenList's WebDAV as its admin (on this PC
-/// only), since the Ludonimbus user sees only the Ludonimbus folder. Game
-/// backups only list and download through it.
-pub fn whole_drive(mount: &str, timeout: Duration) -> Result<WebDav> {
-    let run = openlist::ensure_running()?;
-    let admin = openlist::admin_password()?;
-    WebDav::new(&format!("http://127.0.0.1:{}/dav/", run.port), "admin", &admin, mount.trim_matches('/'), timeout)
 }
 
 pub struct Quark {
@@ -93,6 +84,18 @@ impl Quark {
         })
     }
 
+    /// The whole drive mounted at `mount`, for game files already in it
+    /// ([`super::outside_store`]): OpenList's WebDAV as its admin (on this
+    /// PC only), since the Ludonimbus user sees only the Ludonimbus folder.
+    /// Listed fresh like the Ludonimbus folder is: the files there come from
+    /// other apps, which OpenList's cache hears nothing of.
+    pub fn whole_drive(mount: &'static str, timeout: Duration) -> Result<Quark> {
+        let run = openlist::ensure_running()?;
+        let admin = openlist::admin_password()?;
+        let dav = WebDav::new(&format!("http://127.0.0.1:{}/dav/", run.port), "admin", &admin, mount.trim_matches('/'), timeout)?.without_retries();
+        Ok(Quark { dav, mount, port: run.port, admin, folder: String::new(), api: Mutex::new(None), refreshed: Mutex::new(HashMap::new()) })
+    }
+
     /// List `dir` (relative to the Ludonimbus folder) straight from Quark,
     /// so OpenList's cache has what other devices wrote.
     fn refresh(&self, dir: &str) -> Result<()> {
@@ -117,10 +120,7 @@ impl Quark {
 
     /// One forced listing; `Ok(false)` when OpenList doesn't find the folder.
     fn refresh_one(&self, dir: &str) -> Result<bool> {
-        let mut path = format!("{}/{}", self.mount, self.folder);
-        if !dir.is_empty() {
-            path = format!("{path}/{dir}");
-        }
+        let path = format!("/{}", join(&[self.mount, &self.folder, dir]));
         let mut done = self.api()?.refresh(&path);
         if done.as_ref().is_err_and(openlist::is_session_expired) {
             // OpenList's own sign-in ran out while this store was open (it
@@ -202,6 +202,13 @@ impl Store for Quark {
     fn download(&self, path: &str, dest: &Path) -> Result<()> {
         self.refresh(Self::parent(path))?;
         self.dav.download(path, dest)
+    }
+
+    fn open_part(&self, path: &str, from: u64, len: Option<u64>) -> Opened {
+        if let Err(e) = self.refresh(Self::parent(path)) {
+            return Some(Err(e));
+        }
+        self.dav.open_part(path, from, len)
     }
 
     fn write(&self, path: &str, data: &[u8]) -> Result<()> {
@@ -310,6 +317,7 @@ mod tests {
         logins: u32,
         token: String,
         quark_signed_out: bool,
+        listed: Vec<String>,
     }
 
     impl FakeApi {
@@ -325,7 +333,11 @@ mod tests {
                 "/api/fs/list" if self.quark_signed_out => {
                     serde_json::json!({ "code": 500, "message": "failed get objs: failed to list objs: require login [guest]", "data": null })
                 }
-                "/api/fs/list" => serde_json::json!({ "code": 200, "message": "success", "data": { "content": [], "total": 0 } }),
+                "/api/fs/list" => {
+                    let body: serde_json::Value = serde_json::from_str(body).unwrap();
+                    self.listed.push(body["path"].as_str().unwrap().to_string());
+                    serde_json::json!({ "code": 200, "message": "success", "data": { "content": [], "total": 0 } })
+                }
                 other => panic!("unexpected request {other}"),
             }
         }
@@ -373,6 +385,16 @@ mod tests {
             api: Mutex::new(None),
             refreshed: Mutex::new(HashMap::new()),
         }
+    }
+
+    #[test]
+    fn the_whole_drive_is_listed_from_its_top() {
+        let (port, api) = start_fake_api();
+        let drive = Quark { folder: String::new(), ..quark_at(port) };
+        drive.refresh_one("").unwrap();
+        drive.refresh_one("Games/PSP").unwrap();
+        quark_at(port).refresh_one("games").unwrap();
+        assert_eq!(api.lock().unwrap().listed, ["/quark", "/quark/Games/PSP", "/quark/Ludonimbus/games"]);
     }
 
     #[test]

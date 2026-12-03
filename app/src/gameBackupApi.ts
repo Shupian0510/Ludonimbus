@@ -15,6 +15,7 @@ export type {
   BackupLegacy,
   BackupNeeded,
   CloudEntry,
+  CloudPicked,
   BackupSettingsPatch as SettingsPatch,
   PartKind,
   PartSummary,
@@ -49,11 +50,12 @@ export const gameBackupApi = {
   job: (key: string) => invoke<BackupJob | null>("game_backup_job", { key }),
   takeInstall: (key: string) => invoke<boolean>("game_backup_take_install", { key }),
   pickFile: (start?: string | null) => invoke<string | null>("game_backup_pick_file", { start: start ?? null }),
-  /** Files kept outside the chunks (docs/archive/plan-game-backup.md, section 10): the candidates, the user's cloud, a match by name and size. */
+  /** Files kept outside the chunks (docs/archive/plan-game-backup.md, section 10): the candidates, the user's cloud. */
   files: (key: string) => invoke<BackupFile[]>("game_backup_files", { key }),
   cloudList: (dir: string) => invoke<CloudEntry[]>("game_backup_cloud_list", { dir }),
-  cloudMatch: (key: string, dir: string) => invoke<Record<string, string>>("game_backup_cloud_match", { key, dir }),
-  /** Google Drive: the user picks files in the browser (Google's picker); the game's among them, by content. `cloudCancelLogin` stops waiting. */
+  /** The game's files among `paths` in the cloud or, with `dir`, below it; by content. `cloudCancelLogin` stops it. */
+  cloudMatch: (key: string, dir: string | null, paths: string[]) => invoke<CloudPicked>("game_backup_cloud_match", { key, dir, paths }),
+  /** Google Drive: the same among files the user picks in the browser (Google's picker). */
   cloudPick: (key: string) => invoke<CloudPicked>("game_backup_cloud_pick", { key }),
   pickAttachment: () => invoke<string | null>("game_backup_pick_attachment"),
   /** What a restore needs from the user, checking a picked file, an attachment. */

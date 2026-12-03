@@ -5,6 +5,7 @@
 //! Paths are `/`-separated and relative to the store's root folder, e.g.
 //! `games/fe/snapshots/01J….zip`. They never start or end with `/`.
 
+use super::part::{self, Opened};
 use anyhow::{bail, Result};
 use chrono::{DateTime, Utc};
 use std::path::Path;
@@ -50,12 +51,21 @@ pub trait Store: Send + Sync {
     fn read(&self, path: &str) -> Result<Option<Vec<u8>>>;
     /// Stream a file to `dest`. Errors when it does not exist.
     fn download(&self, path: &str, dest: &Path) -> Result<()>;
+    /// A file opened from byte `from` on, for `len` bytes or to its end
+    /// (`Ok(None)`: it isn't there). `None` = a store that gives whole files
+    /// only.
+    fn open_part(&self, _path: &str, _from: u64, _len: Option<u64>) -> Opened {
+        None
+    }
     /// Like [`Store::download`], for a file that takes a while: `go` hears
-    /// how many bytes are there as they come, and its error ends it. A store
-    /// that doesn't do this asks `go` once, before it starts.
+    /// how many bytes are there as they come, and its error ends it. One
+    /// that breaks off goes on where it was. A store that gives whole files
+    /// only asks `go` once, before it starts.
     fn download_while(&self, path: &str, dest: &Path, go: &dyn Fn(u64) -> Result<()>) -> Result<()> {
-        go(0)?;
-        self.download(path, dest)
+        match part::download(path, dest, go, &|from| self.open_part(path, from, None))? {
+            true => Ok(()),
+            false => self.download(path, dest),
+        }
     }
     /// The file at `path`, in a store that knows its files one by one and
     /// has no folders to list. `None` = a store with folders ([`Store::list`]).
@@ -73,6 +83,55 @@ pub trait Store: Send + Sync {
     /// caching (cheap local folders).
     fn cache_scope(&self) -> Option<String> {
         None
+    }
+}
+
+/// A store that is only read: the user's own files ([`super::outside_store`]).
+pub struct ReadOnly<S>(pub S);
+
+impl<S> ReadOnly<S> {
+    fn refuse<T>() -> Result<T> {
+        bail!(crate::tr!("这里的文件只能读取", "Files here are only read"))
+    }
+}
+
+impl<S: Store> Store for ReadOnly<S> {
+    fn kind(&self) -> &'static str {
+        self.0.kind()
+    }
+    fn label(&self) -> String {
+        self.0.label()
+    }
+    /// Nothing to make sure of: a folder that is missing is not made.
+    fn check(&self) -> Result<()> {
+        self.0.list("").map(|_| ())
+    }
+    fn list(&self, dir: &str) -> Result<Vec<Entry>> {
+        self.0.list(dir)
+    }
+    fn read(&self, path: &str) -> Result<Option<Vec<u8>>> {
+        self.0.read(path)
+    }
+    fn download(&self, path: &str, dest: &Path) -> Result<()> {
+        self.0.download(path, dest)
+    }
+    fn open_part(&self, path: &str, from: u64, len: Option<u64>) -> Opened {
+        self.0.open_part(path, from, len)
+    }
+    fn download_while(&self, path: &str, dest: &Path, go: &dyn Fn(u64) -> Result<()>) -> Result<()> {
+        self.0.download_while(path, dest, go)
+    }
+    fn stat(&self, path: &str) -> Option<Result<Option<Entry>>> {
+        self.0.stat(path)
+    }
+    fn write(&self, _path: &str, _data: &[u8]) -> Result<()> {
+        Self::refuse()
+    }
+    fn upload(&self, _path: &str, _src: &Path) -> Result<()> {
+        Self::refuse()
+    }
+    fn remove(&self, _path: &str) -> Result<()> {
+        Self::refuse()
     }
 }
 

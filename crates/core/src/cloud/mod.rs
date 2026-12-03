@@ -38,6 +38,7 @@ pub mod memory;
 pub mod migrate;
 pub mod oauth;
 pub mod packs;
+pub mod part;
 pub mod quark;
 pub mod repo;
 pub mod retention;
@@ -322,6 +323,9 @@ impl<T: Store + ?Sized> Store for Box<T> {
     fn download_while(&self, path: &str, dest: &Path, go: &dyn Fn(u64) -> Result<()>) -> Result<()> {
         (**self).download_while(path, dest, go)
     }
+    fn open_part(&self, path: &str, from: u64, len: Option<u64>) -> part::Opened {
+        (**self).open_part(path, from, len)
+    }
     fn stat(&self, path: &str) -> Option<Result<Option<store::Entry>>> {
         (**self).stat(path)
     }
@@ -344,23 +348,24 @@ impl<T: Store + ?Sized> Store for Box<T> {
 /// of uploading them again (docs/archive/plan-game-backup.md, section 10). Paths
 /// start at the top of the drive: the folder above a local or synced folder,
 /// the WebDAV address entered (Nutstore's too), the whole S3 bucket, the
-/// whole Quark or Baidu drive in OpenList. Of a Google Drive, only the files
-/// the user picked ([`pick_google_files`]). The error says why a cloud can't.
+/// whole Quark or Baidu drive. Of a Google Drive, only the files the user
+/// picked ([`pick_google_files`]). All of it is only read.
 pub fn outside_store(cfg: &AppConfig) -> Result<Box<dyn Store>> {
+    use store::ReadOnly;
     let timeout = timeout(cfg);
     let secret = |missing: &str| -> Result<String> {
         secrets::load_for(&cfg.cloud)?.ok_or_else(|| anyhow!(crate::tr!("{missing}，请在设置里重新连接", "{missing}. Reconnect in Settings")))
     };
     Ok(match &cfg.cloud {
-        CloudConfig::LocalFolder { path } => Box::new(local::LocalFolder::new(path.parent().map(Path::to_path_buf).unwrap_or_else(|| path.clone()))),
-        CloudConfig::WebDav { url, username, .. } => Box::new(webdav::WebDav::new(
+        CloudConfig::LocalFolder { path } => Box::new(ReadOnly(local::LocalFolder::new(path.parent().map(Path::to_path_buf).unwrap_or_else(|| path.clone())))),
+        CloudConfig::WebDav { url, username, .. } => Box::new(ReadOnly(webdav::WebDav::new(
             url,
             username,
             &secret(&crate::tr!("找不到保存的 WebDAV 密码", "The saved WebDAV password is missing"))?,
             "",
             timeout,
-        )?),
-        CloudConfig::S3 { endpoint, region, bucket, access_key_id, path_style, .. } => Box::new(s3::S3::new(
+        )?)),
+        CloudConfig::S3 { endpoint, region, bucket, access_key_id, path_style, .. } => Box::new(ReadOnly(s3::S3::new(
             endpoint,
             region,
             bucket,
@@ -369,30 +374,29 @@ pub fn outside_store(cfg: &AppConfig) -> Result<Box<dyn Store>> {
             &secret(&crate::tr!("找不到保存的 S3 Secret Key", "The saved S3 Secret Key is missing"))?,
             *path_style,
             timeout,
-        )?),
-        CloudConfig::Quark { .. } => Box::new(quark::whole_drive(crate::openlist::QUARK_MOUNT, timeout)?),
-        CloudConfig::BaiduOpenList { .. } => Box::new(quark::whole_drive(crate::openlist::BAIDU_MOUNT, timeout)?),
+        )?)),
+        CloudConfig::Quark { .. } => Box::new(ReadOnly(quark::Quark::whole_drive(crate::openlist::QUARK_MOUNT, timeout)?)),
+        CloudConfig::BaiduOpenList { .. } => Box::new(ReadOnly(quark::Quark::whole_drive(crate::openlist::BAIDU_MOUNT, timeout)?)),
+        CloudConfig::BaiduPan { app_key, secret_key, app_name, .. } => Box::new(ReadOnly(baidu_pan(app_key, secret_key, app_name, timeout)?.whole_drive())),
         CloudConfig::GoogleDrive { client_id, client_secret, folder, .. } => {
             Box::new(gdrive::PickedFiles::new(google_drive(client_id, client_secret, folder, timeout)?))
         }
-        other => match outside_unsupported(other) {
-            Some(why) => bail!(why),
-            None => return Err(anyhow!(NotConfigured)),
-        },
+        CloudConfig::None => return Err(anyhow!(NotConfigured)),
     })
 }
 
-/// Why game files already in this cloud can't be used, if they can't
-/// ([`outside_store`]).
-pub fn outside_unsupported(cloud: &CloudConfig) -> Option<String> {
-    match cloud {
-        CloudConfig::BaiduPan { .. } => Some(crate::tr!(
-            "用自己的百度应用连接时，百度只让应用读写「我的应用数据」里的文件；用百度账号登录（经 OpenList）就能用网盘里已有的游戏文件",
-            "Connected with your own Baidu app, Baidu lets it read and write only its own folder under My app data; signed in with your Baidu account (through OpenList), game files already in the drive can be used"
-        )),
-        CloudConfig::None => Some(crate::tr!("还没有连接云盘", "No cloud is connected yet")),
-        _ => None,
-    }
+/// Baidu Netdisk with the saved sign-in of a Baidu app.
+fn baidu_pan(app_key: &str, secret_key: &str, app_name: &str, timeout: Duration) -> Result<baidu::BaiduPan> {
+    let secret_key = baidu::saved_app_secret(app_key, secret_key)?;
+    let client = baidu::BaiduClient::resolve(app_key, &secret_key, app_name).ok_or_else(|| {
+        anyhow!(crate::tr!(
+            "百度网盘缺少应用的 AppKey / SecretKey，请在设置里填写",
+            "Baidu Netdisk is missing the app's AppKey / SecretKey. Enter them in Settings"
+        ))
+    })?;
+    let token = baidu::load_token()?
+        .ok_or_else(|| anyhow!(crate::tr!("百度网盘登录已失效，请在设置里重新连接", "The Baidu Netdisk sign-in has expired. Reconnect in Settings")))?;
+    Ok(baidu::BaiduPan::new(client, baidu::Endpoints::default(), token, baidu::TokenSink::Keyring, timeout))
 }
 
 fn google_client(client_id: &str, client_secret: &str) -> Result<oauth::GoogleClient> {
@@ -451,18 +455,7 @@ pub fn build_store(cloud: &CloudConfig, secret: Option<&str>, timeout: Duration)
             *path_style,
             timeout,
         )?),
-        CloudConfig::BaiduPan { app_key, secret_key, app_name, .. } => {
-            let secret_key = baidu::saved_app_secret(app_key, secret_key)?;
-            let client = baidu::BaiduClient::resolve(app_key, &secret_key, app_name).ok_or_else(|| {
-                anyhow!(crate::tr!(
-                    "百度网盘缺少应用的 AppKey / SecretKey，请在设置里填写",
-                    "Baidu Netdisk is missing the app's AppKey / SecretKey. Enter them in Settings"
-                ))
-            })?;
-            let token = baidu::load_token()?
-                .ok_or_else(|| anyhow!(crate::tr!("百度网盘登录已失效，请在设置里重新连接", "The Baidu Netdisk sign-in has expired. Reconnect in Settings")))?;
-            Box::new(baidu::BaiduPan::new(client, baidu::Endpoints::default(), token, baidu::TokenSink::Keyring, timeout))
-        }
+        CloudConfig::BaiduPan { app_key, secret_key, app_name, .. } => Box::new(baidu_pan(app_key, secret_key, app_name, timeout)?),
         CloudConfig::Quark { folder } => Box::new(quark::Quark::open(folder, timeout)?),
         CloudConfig::BaiduOpenList { folder } => Box::new(quark::Quark::open_at(crate::openlist::BAIDU_MOUNT, folder, timeout)?),
         CloudConfig::GoogleDrive { client_id, client_secret, folder, .. } => Box::new(google_drive(client_id, client_secret, folder, timeout)?),
