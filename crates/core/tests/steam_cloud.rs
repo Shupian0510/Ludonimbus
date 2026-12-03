@@ -975,6 +975,26 @@ fn by_steams_settings(root: &Path) {
     };
     let add = |appid: u32| steamcloud::add(&d.cfg(), ACCOUNT, appid, FoundChoice::default(), false);
 
+    // A rule for this very app goes before what the database and Steam
+    // say, not before what the user chose.
+    let rules = r#"
+- { name: Fake, steam: [1000, 1001], saves: ["{install}/ByRule/**"], exclude: ["{install}/ByRule/*.log"] }
+- { name: Known, steam: [3000], ludusavi: Some Title }
+"#;
+    let files = [("adapters/steam-games.yaml".to_string(), rules.to_string())].into();
+    ludonimbus_core::rulepack::use_for_tests(ludonimbus_core::rulepack::Pack { version: 4_000_000_000, files });
+    let ruled = add(APPID).unwrap();
+    assert_eq!((ruled.saves.clone(), ruled.exclude.clone()), (vec!["{install}/ByRule/**".to_string()], vec!["{install}/ByRule/*.log".to_string()]));
+    games::remove(&ruled.key).unwrap();
+    let chosen = FoundChoice { saves: vec!["{install}/Mine/**".into()], ..Default::default() };
+    let chosen = steamcloud::add(&d.cfg(), ACCOUNT, APPID, chosen, false).unwrap();
+    assert_eq!((chosen.saves.clone(), chosen.exclude.is_empty()), (vec!["{install}/Mine/**".to_string()], true));
+    games::remove(&chosen.key).unwrap();
+    let titled = add(KNOWN).unwrap();
+    assert_eq!((titled.saves.is_empty(), titled.ludusavi_title.as_deref()), (true, Some("Some Title")));
+    games::remove(&titled.key).unwrap();
+    ludonimbus_core::rulepack::use_for_tests(ludonimbus_core::rulepack::Pack { version: 4_000_000_001, files: Default::default() });
+
     // Nothing known: said so, for the user to point at the saves.
     let done = steamcloud::add_many(&d.cfg(), &[OTHER]);
     assert!(done[0].saves_unknown && done[0].key.is_none(), "{done:?}");

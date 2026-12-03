@@ -319,8 +319,8 @@ fn installed(root: &std::path::Path, appid: u32) -> Result<InstalledApp> {
 /// backup only when Steam Cloud keeps it (Steam's files say so, or the
 /// caller knows, `kept_by_steam`: a scan found its saves in Steam's cloud
 /// folder), managed otherwise. Where its saves are: what the user chose
-/// (`choice.saves`), else a built-in rule that knows its program, else
-/// Ludusavi's database (`choice.ludusavi_title`, else by its app id, then
+/// (`choice.saves`), else a built-in rule that knows its program or its
+/// app id ([`crate::steamrules`]), else Ludusavi's database (`choice.ludusavi_title`, else by its app id, then
 /// by its name), else the folders Steam syncs for the game, as it notes
 /// them or as its developer set them up ([`steam_saves`]). Those go before
 /// Ludusavi's database when its rules name none of them (another edition of
@@ -513,7 +513,13 @@ fn insert(
     let mut saves = if choice.saves.is_empty() { rec.as_ref().map(games::Recognized::saves).unwrap_or_default() } else { choice.saves.clone() };
     let mut title = title.filter(|_| rec.is_none() && saves.is_empty());
     let mut exclude = Vec::new();
-    if rec.is_none() && saves.is_empty() {
+    // A rule for this very app, unless the user chose.
+    let rule = crate::steamrules::of(app.appid).filter(|_| rec.is_none() && saves.is_empty() && choice.ludusavi_title.is_none());
+    if let Some(r) = rule {
+        (saves, exclude) = (r.saves.clone(), r.exclude.clone());
+        title = r.ludusavi.clone().filter(|_| r.saves.is_empty());
+    }
+    if rule.is_none() && rec.is_none() && saves.is_empty() {
         let link = StoreLink { account: account.to_string(), appid: app.appid, mode, ..StoreLink::default() };
         let probe = GameEntry { exe: exe.clone(), install: Some(app.install_dir.clone()), store: Some(link), ..Default::default() };
         let by_steam = steam_saves(root, &probe).instead_of(&probe, title.as_deref().map(|t| (t, known.get(t))), choice.ludusavi_title.is_some());
