@@ -71,7 +71,7 @@
 
   /* Typography */
   --fs-big: 23px;
-  font-family: "Inter Variable", "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", system-ui, -apple-system, sans-serif;
+  font-family: "Inter Variable", "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", var(--font-cjk-linux), system-ui, -apple-system, sans-serif;
   font-feature-settings: "cv05" 1;
 }
 

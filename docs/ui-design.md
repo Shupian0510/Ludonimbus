@@ -64,7 +64,7 @@
 
 ### 2.2 字体、间距、圆角与层级
 
-- **字体栈**：自托管离线可变字体 `@fontsource-variable/inter`（在 [`app/src/main.tsx`](../app/src/main.tsx) 引入，符合 Tauri `font-src 'self' data:` CSP）+ `"Segoe UI Variable Text", "Segoe UI Variable", "Microsoft YaHei UI", "PingFang SC", system-ui`。
+- **字体栈**：自托管离线可变字体 `@fontsource-variable/inter`（在 [`app/src/main.tsx`](../app/src/main.tsx) 引入，符合 Tauri `font-src 'self' data:` CSP）+ `"Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", var(--font-cjk-linux), system-ui`。`--font-cjk-linux`（[`styles.css`](../app/src/styles.css)：Noto Sans CJK SC、思源黑体、文泉驿）一定排在 `system-ui` / `sans-serif` 前面：Noto Sans CJK 没有 600 字重，SteamOS 会给系统字体挑 Noto Serif 的 SemiBold（中文变成衬线、日文字形）。等宽的列表里它排在 `monospace` 后面，不换掉英文等宽字。新写 `font-family` 时照这两种顺序带上它。
 - **字号阶梯**：`--fs-caption` 11.5px · `--fs-small` 12.5px · `--fs-body` 14px · `--fs-title` 16px · `--fs-big` 22px（存档对比主时间）· `--fs-page` 26px（页面标题）。
 - **数字对齐**：时间、文件大小、时长、计数一律启用 `font-variant-numeric: tabular-nums`。
 - **间距**：4px 步进（`--sp-1: 4px` … `--sp-6: 32px`）；页面内边距 `26px 32px 52px`，窄窗（`≤ 1060px`，最小支持窗口 `980×620`）自动收敛为 `20px 22px 40px`，侧栏从 `232px` 收窄至 `204px`。
