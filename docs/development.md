@@ -133,6 +133,8 @@ cargo run -p ludonimbus-cli -- game-backup backup botw --dry-run        # 会备
 
 日志在 `%APPDATA%\Ludonimbus\logs\`：`runner.log`（从 Steam 启动时）、`sync.log`、`watcher.log`（托盘后台监视）、`agent.log`（本机接口）、`steam-plugin.log`（安装 / 更新插件）、`gamebackup.log`（游戏本体的备份、恢复、删除）。
 
+联网请求一律从 `ludonimbus_core::web::builder()` 开始，不用 `ureq` 自己的（clippy 会拦）：它除了内置的 Mozilla 根证书，也信任系统证书库，开着 GitHub 加速器、会扫描 HTTPS 的杀毒软件或公司代理的电脑才连得上（#245）。
+
 手动测试清单：[testing-v0.1.md](archive/testing-v0.1.md)、[testing-v0.2.md](archive/testing-v0.2.md)、[testing-v0.3.md](archive/testing-v0.3.md)、[testing-v0.4.md](archive/testing-v0.4.md)。
 
 ### 磁盘空间

@@ -285,12 +285,12 @@ impl WebDav {
             folder: segments(folder).map(str::to_string).collect(),
             username: username.to_string(),
             auth,
-            agent: ureq::AgentBuilder::new()
+            agent: crate::web::builder()
                 .timeout_connect(timeout)
                 .timeout_read(timeout.max(Duration::from_secs(20)))
                 .timeout_write(timeout.max(Duration::from_secs(20)))
                 .build(),
-            bulk: ureq::AgentBuilder::new().timeout_connect(timeout).timeout_read(Duration::from_secs(300)).timeout_write(Duration::from_secs(300)).build(),
+            bulk: crate::web::builder().timeout_connect(timeout).timeout_read(Duration::from_secs(300)).timeout_write(Duration::from_secs(300)).build(),
             known_dirs: Mutex::new(HashSet::new()),
             atomic: AtomicBool::new(true),
             retries: true,

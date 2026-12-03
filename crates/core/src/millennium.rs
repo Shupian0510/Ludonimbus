@@ -14,7 +14,7 @@
 //! Millennium rewrites its config when Steam exits, so enabling the plugin
 //! must happen while Steam is closed.
 
-use crate::util;
+use crate::{util, web};
 use anyhow::{anyhow, bail, Context, Result};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -151,7 +151,7 @@ pub struct Release {
 }
 
 fn agent() -> ureq::Agent {
-    ureq::AgentBuilder::new()
+    web::builder()
         .timeout_connect(Duration::from_secs(15))
         .timeout_read(Duration::from_secs(60))
         .user_agent(&format!("Ludonimbus/{}", crate::APP_VERSION))
@@ -164,7 +164,7 @@ pub fn latest_release() -> Result<Release> {
         .get(LATEST_RELEASE_API)
         .set("Accept", "application/vnd.github+json")
         .call()
-        .map_err(|e| anyhow!(crate::tr!("无法获取 Millennium 的最新版本：{e}", "Couldn't get the latest Millennium version: {e}")))?
+        .map_err(|e| anyhow!(crate::tr!("无法获取 Millennium 的最新版本：{}", "Couldn't get the latest Millennium version: {}", web::reason(&e))))?
         .into_json()?;
     parse_release(&v)
 }
@@ -203,12 +203,13 @@ pub fn download(release: &Release, dir: &Path, progress: &dyn Fn(u64, u64)) -> R
         &agent
             .get(&release.sha256_url)
             .call()
-            .map_err(|e| anyhow!(crate::tr!("无法下载 Millennium 校验文件：{e}", "Couldn't download Millennium's checksum file: {e}")))?
+            .map_err(|e| anyhow!(crate::tr!("无法下载 Millennium 校验文件：{}", "Couldn't download Millennium's checksum file: {}", web::reason(&e))))?
             .into_string()?,
     )?;
     std::fs::create_dir_all(dir)?;
     let dest = dir.join(&release.zip_name);
-    let resp = agent.get(&release.zip_url).call().map_err(|e| anyhow!(crate::tr!("无法下载 Millennium：{e}", "Couldn't download Millennium: {e}")))?;
+    let resp =
+        agent.get(&release.zip_url).call().map_err(|e| anyhow!(crate::tr!("无法下载 Millennium：{}", "Couldn't download Millennium: {}", web::reason(&e))))?;
     let total = resp.header("Content-Length").and_then(|s| s.parse().ok()).unwrap_or(release.size);
     let mut reader = resp.into_reader().take(MAX_DOWNLOAD + 1);
     let mut file = std::fs::File::create(&dest).with_context(|| crate::tr!("无法写入 {}", "Can't write {}", dest.display()))?;

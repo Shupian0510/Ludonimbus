@@ -370,7 +370,7 @@ pub fn send(kind: Kind, title: &str, body: &str, game: Option<&GameEntry>, with_
     }
     let body = clip(body, MAX_TEXT);
     let out = Outgoing { kind: kind.label(), title, body: &body, version: crate::APP_VERSION, files };
-    let answer: Answer = ureq::AgentBuilder::new()
+    let answer: Answer = crate::web::builder()
         .timeout(std::time::Duration::from_secs(60))
         .build()
         .post(url)

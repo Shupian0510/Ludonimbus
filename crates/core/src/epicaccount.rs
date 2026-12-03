@@ -38,7 +38,7 @@ const KEYRING_USER: &str = "epic-refresh-token";
 const REFRESH_HOURS: i64 = 1;
 
 fn agent() -> ureq::Agent {
-    ureq::AgentBuilder::new().timeout(std::time::Duration::from_secs(20)).user_agent(&format!("Ludonimbus/{}", crate::APP_VERSION)).build()
+    crate::web::builder().timeout(std::time::Duration::from_secs(20)).user_agent(&format!("Ludonimbus/{}", crate::APP_VERSION)).build()
 }
 
 fn basic() -> String {

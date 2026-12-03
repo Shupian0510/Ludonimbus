@@ -109,7 +109,7 @@ fn download_cdn(url: &str) -> Result<Option<PathBuf>> {
     if parsed.scheme() != "https" || !host.ends_with(".steamstatic.com") {
         bail!("not Steam's CDN: {url}");
     }
-    let agent = ureq::AgentBuilder::new().timeout_connect(std::time::Duration::from_secs(10)).timeout_read(std::time::Duration::from_secs(30)).build();
+    let agent = crate::web::builder().timeout_connect(std::time::Duration::from_secs(10)).timeout_read(std::time::Duration::from_secs(30)).build();
     let resp = match agent.get(url).call() {
         Ok(r) => r,
         Err(ureq::Error::Status(403 | 404, _)) => return Ok(None),
