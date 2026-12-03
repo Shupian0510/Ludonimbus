@@ -298,7 +298,7 @@ pub async fn steam_cloud_open_properties(key: String) -> CmdResult<()> {
             .store
             .as_ref()
             .ok_or_else(|| anyhow!(ludonimbus_core::tr!("「{}」不是从 Steam 安装的游戏", "\"{}\" isn't a game installed through Steam", game.name)))?;
-        opener::open(format!("steam://gameproperties/{}", link.appid))?;
+        ludonimbus_core::hostopen::open(format!("steam://gameproperties/{}", link.appid))?;
         Ok(())
     })
     .await

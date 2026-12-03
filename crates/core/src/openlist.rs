@@ -227,7 +227,7 @@ fn extract(archive: &Path) -> Result<()> {
     let tmp = home().join("unpack");
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp)?;
-    let status = Command::new("tar").arg("-xzf").arg(archive).arg("-C").arg(&tmp).stdin(Stdio::null()).status();
+    let status = paths::host_command("tar").arg("-xzf").arg(archive).arg("-C").arg(&tmp).stdin(Stdio::null()).status();
     let program = walk_files(&tmp).into_iter().find(|p| p.file_name().is_some_and(|n| n == PROGRAM));
     let result = match (status, program) {
         (Ok(s), Some(p)) if s.success() => {
@@ -322,7 +322,7 @@ fn configure(port: u16) -> Result<()> {
     if !path.exists() {
         std::fs::create_dir_all(data_dir())?;
         // Any command creates the default config.json and database.
-        let mut cmd = Command::new(exe());
+        let mut cmd = paths::host_command(exe());
         cmd.arg("admin").arg("--data").arg(data_dir()).current_dir(home());
         hidden(&mut cmd);
         let _ = cmd.status();
@@ -375,7 +375,7 @@ pub fn ensure_running() -> Result<Running> {
     }
     let port = free_port(st.port)?;
     configure(port)?;
-    let mut cmd = Command::new(exe());
+    let mut cmd = paths::host_command(exe());
     cmd.arg("server").arg("--data").arg(data_dir()).current_dir(home());
     hidden(&mut cmd);
     // Since 4.2 the admin user is only created on the first start, and only

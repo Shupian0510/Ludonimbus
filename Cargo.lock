@@ -2806,7 +2806,6 @@ dependencies = [
  "chrono",
  "clap",
  "ludonimbus-core",
- "opener",
  "serde_json",
 ]
 

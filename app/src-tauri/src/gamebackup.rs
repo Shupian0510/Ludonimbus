@@ -649,7 +649,7 @@ pub async fn game_backup_open_attachment(key: String, version: String, logical: 
         let path = restore::fetch_attachment(store, &a, &dir)?;
         let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
         if OPENABLE.contains(&ext.as_str()) {
-            opener::open(&path).map_err(|e| anyhow!("{e}"))?;
+            ludonimbus_core::hostopen::open(&path)?;
         } else {
             opener::reveal(&path).map_err(|e| anyhow!("{e}"))?;
         }

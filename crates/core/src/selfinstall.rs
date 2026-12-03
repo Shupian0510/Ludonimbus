@@ -278,14 +278,10 @@ pub fn at_start(icon: &[u8]) -> Outcome {
 }
 
 /// Start `path` with `args` in place of this process, which then quits:
-/// without the AppImage's own variables, and marked so it never hands over
-/// again. Whether it started.
+/// marked so it never hands over again. Whether it started.
 pub fn start_instead(path: &Path, args: &[std::ffi::OsString], fresh: bool) -> bool {
     let mut cmd = crate::paths::host_command(path);
     cmd.args(args).env(HANDED_OVER_VAR, "1");
-    for var in ["APPIMAGE", "APPDIR", "ARGV0", "OWD"] {
-        cmd.env_remove(var);
-    }
     if fresh {
         cmd.env(JUST_INSTALLED_VAR, "1");
     }

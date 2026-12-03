@@ -649,9 +649,9 @@ fn steam_command(root: &Path) -> std::process::Command {
     }
     let on_path = std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join("steam").is_file()));
     if on_path || !root.join("steam.sh").is_file() {
-        std::process::Command::new("steam")
+        crate::paths::host_command("steam")
     } else {
-        std::process::Command::new(root.join("steam.sh"))
+        crate::paths::host_command(root.join("steam.sh"))
     }
 }
 

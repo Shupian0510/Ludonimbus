@@ -267,9 +267,13 @@ esac
 exec "$app" "$@"
 "#;
 
-/// What an AppImage's runtime sets for the app's own GTK and libraries:
-/// other programs started from it would load those and break.
+/// What an AppImage's runtime sets for the app's own GTK and libraries, and
+/// about itself: other programs started from it would load those and break.
 const APPIMAGE_VARS: &[&str] = &[
+    "APPDIR",
+    "APPIMAGE",
+    "ARGV0",
+    "OWD",
     "LD_LIBRARY_PATH",
     "GTK_DATA_PREFIX",
     "GTK_EXE_PREFIX",
@@ -280,31 +284,61 @@ const APPIMAGE_VARS: &[&str] = &[
     "GDK_BACKEND",
     "GDK_PIXBUF_MODULEDIR",
     "GDK_PIXBUF_MODULE_FILE",
+    "GI_TYPELIB_PATH",
     "GIO_MODULE_DIR",
     "GIO_EXTRA_MODULES",
     "GSETTINGS_SCHEMA_DIR",
+    "GST_PLUGIN_SYSTEM_PATH",
+    "GST_PLUGIN_SYSTEM_PATH_1_0",
+    "PERLLIB",
+    "PYTHONDONTWRITEBYTECODE",
     "PYTHONHOME",
     "PYTHONPATH",
     "QT_PLUGIN_PATH",
 ];
 
 /// A program of the system, started from Ludonimbus: inside an AppImage
-/// without [`APPIMAGE_VARS`] and the AppImage's own folders in
-/// `XDG_DATA_DIRS`.
+/// without [`APPIMAGE_VARS`], and with `PATH` and `XDG_DATA_DIRS` as they
+/// were outside it.
 pub fn host_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
     let mut cmd = std::process::Command::new(program);
-    if let Some(appdir) = std::env::var_os("APPDIR") {
+    if let Some(appdir) = std::env::var_os("APPDIR").filter(|d| !d.is_empty()) {
         for name in APPIMAGE_VARS {
             cmd.env_remove(name);
         }
-        if let Some(dirs) = std::env::var_os("XDG_DATA_DIRS") {
-            let keep: Vec<PathBuf> = std::env::split_paths(&dirs).filter(|d| !d.starts_with(&appdir)).collect();
-            if let Ok(v) = std::env::join_paths(keep) {
-                cmd.env("XDG_DATA_DIRS", v);
-            }
+        type Outside = fn(&std::ffi::OsStr, &Path) -> Option<std::ffi::OsString>;
+        for (name, outside) in [("PATH", outside_path as Outside), ("XDG_DATA_DIRS", outside_data_dirs)] {
+            let Some(inside) = std::env::var_os(name) else { continue };
+            match outside(&inside, Path::new(&appdir)) {
+                Some(v) => cmd.env(name, v),
+                None => cmd.env_remove(name),
+            };
         }
     }
     cmd
+}
+
+/// `PATH` without the AppImage's own folders; `None` when nothing is left.
+fn outside_path(dirs: &std::ffi::OsStr, appdir: &Path) -> Option<std::ffi::OsString> {
+    let keep = std::env::split_paths(dirs).filter(|d| !d.as_os_str().is_empty() && !d.starts_with(appdir));
+    std::env::join_paths(keep).ok().filter(|v| !v.is_empty())
+}
+
+/// `XDG_DATA_DIRS` without the AppImage's own folders and the `/usr/share`
+/// its GTK start script puts after them, before what was there: with that one
+/// in front, SteamOS's "Install Firefox" in `/usr/share` went before the
+/// Firefox that is installed as a Flatpak. `None` when there was nothing (the
+/// system's default).
+fn outside_data_dirs(dirs: &std::ffi::OsStr, appdir: &Path) -> Option<std::ffi::OsString> {
+    let all: Vec<PathBuf> = std::env::split_paths(dirs).collect();
+    let mut rest = match all.iter().rposition(|d| d.starts_with(appdir)) {
+        Some(last) => &all[last + 1..],
+        None => return Some(dirs.to_os_string()),
+    };
+    if rest.first().is_some_and(|d| d == Path::new("/usr/share")) {
+        rest = &rest[1..];
+    }
+    std::env::join_paths(rest.iter().filter(|d| !d.as_os_str().is_empty())).ok().filter(|v| !v.is_empty())
 }
 
 /// The Flatpak's app id.
@@ -516,6 +550,26 @@ mod tests {
 #[cfg(test)]
 mod self_tests {
     use super::*;
+
+    /// As seen on SteamOS 3.8 (2026-12-02), where signing in to Google Drive
+    /// opened nothing.
+    #[cfg(unix)]
+    #[test]
+    fn programs_of_the_system_get_the_folders_from_outside_the_appimage() {
+        let appdir = Path::new("/tmp/.mount_LudoXyz");
+        let data = |v: &str| outside_data_dirs(v.as_ref(), appdir).map(|v| v.into_string().unwrap());
+        let flatpak = "/home/deck/.local/share/flatpak/exports/share:/var/lib/flatpak/exports/share:/usr/local/share:/usr/share";
+        assert_eq!(
+            data(&format!("/tmp/.mount_LudoXyz/usr/share/:/tmp/.mount_LudoXyz/usr/share:/usr/share:{flatpak}")).as_deref(),
+            Some(flatpak),
+            "the /usr/share in front is the AppImage's: the Flatpaks come first again"
+        );
+        assert_eq!(data("/tmp/.mount_LudoXyz/usr/share/:/tmp/.mount_LudoXyz/usr/share:/usr/share:"), None, "it wasn't set");
+        assert_eq!(data("/usr/share:/opt/share").as_deref(), Some("/usr/share:/opt/share"), "nothing of the AppImage's in it");
+        let path = |v: &str| outside_path(v.as_ref(), appdir).map(|v| v.into_string().unwrap());
+        assert_eq!(path("/tmp/.mount_LudoXyz/usr/bin/:/tmp/.mount_LudoXyz/bin/:/usr/local/bin:/usr/bin").as_deref(), Some("/usr/local/bin:/usr/bin"));
+        assert_eq!(path("/tmp/.mount_LudoXyz/usr/bin/"), None);
+    }
 
     #[test]
     fn ludonimbus_starts_again_from_its_appimage_or_flatpak() {
