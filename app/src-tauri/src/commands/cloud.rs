@@ -109,7 +109,7 @@ pub async fn cloud_connect_baidu(app: tauri::AppHandle, app_key: String, secret_
             &app_name,
             |code| {
                 let _ = app.emit("baidu-device-code", code.clone());
-                let _ = opener::open_browser(code.browser_url());
+                let _ = ludonimbus_core::hostopen::browser(code.browser_url());
             },
             &LOGIN_CANCEL,
         )

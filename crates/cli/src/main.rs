@@ -569,7 +569,7 @@ fn run(cli: Cli) -> Result<()> {
                         if !code.qrcode_url.is_empty() {
                             println!("也可以用百度网盘 App 扫描二维码：{}", code.qrcode_url);
                         }
-                        let _ = opener::open_browser(code.browser_url());
+                        let _ = ludonimbus_core::hostopen::browser(code.browser_url());
                         println!("等待授权…");
                     },
                     &cancel,

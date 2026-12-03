@@ -203,7 +203,7 @@ fn show(app: &AppHandle, title: &str, body: &str, key: Option<String>) -> anyhow
 /// the Decky plugin when it is there ([`notices`]).
 #[cfg(target_os = "linux")]
 fn show(app: &AppHandle, title: &str, body: &str, key: Option<String>) -> anyhow::Result<()> {
-    use std::process::Command;
+    use ludonimbus_core::paths::host_command;
     if notices::plugin_here() {
         notices::push_as(notices::Kind::Other, key.as_deref().unwrap_or_default(), title, body);
         return Ok(());
@@ -211,7 +211,7 @@ fn show(app: &AppHandle, title: &str, body: &str, key: Option<String>) -> anyhow
     let (app, title, body) = (app.clone(), title.to_string(), body.to_string());
     let action = format!("--action=default={}", tr!("打开", "Open"));
     std::thread::spawn(move || {
-        let out = Command::new("notify-send").args(["--app-name=Ludonimbus", action.as_str(), "--wait", "--", title.as_str(), body.as_str()]).output();
+        let out = host_command("notify-send").args(["--app-name=Ludonimbus", action.as_str(), "--wait", "--", title.as_str(), body.as_str()]).output();
         match out {
             Ok(o) if o.status.success() => {
                 if String::from_utf8_lossy(&o.stdout).trim() == "default" {
@@ -219,7 +219,7 @@ fn show(app: &AppHandle, title: &str, body: &str, key: Option<String>) -> anyhow
                 }
             }
             _ => {
-                let _ = Command::new("notify-send").args(["--app-name=Ludonimbus", "--", title.as_str(), body.as_str()]).status();
+                let _ = host_command("notify-send").args(["--app-name=Ludonimbus", "--", title.as_str(), body.as_str()]).status();
             }
         }
     });

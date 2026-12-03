@@ -8,10 +8,11 @@
 //! systemd (`install-linux.sh --flatpak` does it there, with the Flatpak's
 //! `ludonimbus-agent`).
 
+use crate::paths::host_command;
 use anyhow::{anyhow, Context, Result};
 use serde::Serialize;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use ts_rs::TS;
 
 /// The user service's name: the Decky plugin starts it by this name.
@@ -35,7 +36,7 @@ fn unit_file() -> Option<PathBuf> {
 }
 
 fn systemctl(args: &[&str]) -> bool {
-    Command::new("systemctl").arg("--user").args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
+    host_command("systemctl").arg("--user").args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
 }
 
 /// Where the service stands; all `false` off Linux and in the Flatpak.
@@ -120,12 +121,12 @@ pub fn install() -> Result<bool> {
 /// Lingering is on for this user, or could be turned on without a password.
 fn linger() -> bool {
     let Some(user) = std::env::var("USER").ok().filter(|u| !u.is_empty()) else { return false };
-    let on = Command::new("loginctl")
+    let on = host_command("loginctl")
         .args(["show-user", &user, "-p", "Linger", "--value"])
         .stderr(Stdio::null())
         .output()
         .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "yes");
-    on || Command::new("loginctl")
+    on || host_command("loginctl")
         .args(["--no-ask-password", "enable-linger", &user])
         .stdout(Stdio::null())
         .stderr(Stdio::null())

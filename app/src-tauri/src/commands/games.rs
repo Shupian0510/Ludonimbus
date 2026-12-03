@@ -308,7 +308,7 @@ pub async fn launch_game(key: String) -> CmdResult<()> {
             .map(|s| s.appid as u64)
             .or_else(|| g.steam.as_ref().filter(|l| l.enabled).map(|l| ludonimbus_core::screenshots::shortcut_gameid(l.appid)));
         if let Some(id) = steam_id {
-            opener::open(format!("steam://rungameid/{id}"))?;
+            ludonimbus_core::hostopen::open(format!("steam://rungameid/{id}"))?;
             return Ok(());
         }
         if g.exe.is_none() {
@@ -317,7 +317,7 @@ pub async fn launch_game(key: String) -> CmdResult<()> {
                 "This game's program isn't known yet: choose it in the game's Settings tab in desktop mode"
             ));
         }
-        std::process::Command::new(ludonimbus_core::paths::runner_exe()).args(["--game", &key]).spawn()?;
+        ludonimbus_core::paths::host_command(ludonimbus_core::paths::runner_exe()).args(["--game", &key]).spawn()?;
         Ok(())
     })
     .await

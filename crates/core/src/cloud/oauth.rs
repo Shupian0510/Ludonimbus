@@ -202,7 +202,7 @@ pub fn authorize_until(client: &GoogleClient, timeout: Duration, cancel: &Atomic
             ("prompt", "consent"),
         ],
     )?;
-    opener::open_browser(url.as_str()).context(crate::tr!("无法打开浏览器", "Couldn't open the browser"))?;
+    crate::hostopen::browser(url.as_str()).context(crate::tr!("无法打开浏览器", "Couldn't open the browser"))?;
 
     listener.set_nonblocking(true)?;
     let deadline = Instant::now() + timeout;

@@ -63,6 +63,7 @@ pub mod games;
 pub mod gvas;
 pub mod handheld;
 pub mod headless;
+pub mod hostopen;
 pub mod i18n;
 pub mod installs;
 pub mod join;
