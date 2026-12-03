@@ -15,6 +15,9 @@
 //!   writes to the database meanwhile (4.2.10: 41 of 48 `MOVE`s made beside
 //!   other requests) or when the netdisk doesn't list the copy at once.
 //!
+//! Nutstore lists at most 750 entries at a time, and says in a `Link` header
+//! where the next ones are ([`WebDav::propfind_all`]).
+//!
 //! A server that answers busy, locked or failing (423, 429, 5xx) is asked
 //! again after a short wait ([`retry::send`]) for `PROPFIND`, `GET`, `PUT` (a
 //! whole file: a second one stores the same) and `DELETE` (a missing file is
@@ -86,6 +89,10 @@ pub struct DavItem {
     pub quota_used: Option<u64>,
     pub quota_available: Option<u64>,
 }
+
+/// Most pages of one listing that are followed (750 entries each on
+/// Nutstore): a server that always has one more doesn't hold us forever.
+const MAX_PAGES: usize = 1000;
 
 enum Body<'a> {
     Bytes(&'a [u8]),
@@ -184,6 +191,27 @@ fn reason(body: &str) -> String {
 /// over what is there.
 fn is_missing(code: u16, body: &str) -> bool {
     code == 404 || (code == 409 && body.contains("AncestorsNotFound"))
+}
+
+/// The target of `rel="next"` among `Link` headers (RFC 8288), where a
+/// listing that comes in pages goes on:
+/// `<https://dav.jianguoyun.com/dav/…?…>; rel="next"`.
+fn next_link<'a>(headers: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
+    for header in headers {
+        let mut rest = header;
+        while let Some((target, after)) = rest.split_once('<').and_then(|(_, r)| r.split_once('>')) {
+            let params = after.split('<').next().unwrap_or("");
+            let next = params
+                .split([';', ','])
+                .filter_map(|p| p.split_once('='))
+                .any(|(k, v)| k.trim().eq_ignore_ascii_case("rel") && v.trim().trim_matches('"').split_whitespace().any(|r| r.eq_ignore_ascii_case("next")));
+            if next {
+                return Some(target);
+            }
+            rest = after;
+        }
+    }
+    None
 }
 
 /// Turn a ureq error into a user-facing message; network problems and
@@ -348,11 +376,55 @@ impl WebDav {
     }
 
     fn propfind(&self, url: &Url, depth: &str, body: &str) -> Result<Option<Vec<DavItem>>> {
+        Ok(self.propfind_page(url, depth, body)?.map(|(items, _)| items))
+    }
+
+    /// What is in the folder at `url`, all pages of it. Never only some of
+    /// them: what a listing doesn't have is taken to be gone, uploaded again
+    /// or cleaned up after.
+    ///
+    /// Of the link to the next page only the query is used, on the URL of the
+    /// first. Nutstore's link has the folder's path in it encoded twice, and
+    /// it is up to us, not to the server, where the password is sent.
+    fn propfind_all(&self, url: &Url, body: &str) -> Result<Option<Vec<DavItem>>> {
+        let Some((mut items, mut next)) = self.propfind_page(url, "1", body)? else { return Ok(None) };
+        if next.is_none() {
+            return Ok(Some(items));
+        }
+        let mut seen: HashSet<String> = items.iter().map(|i| i.path.clone()).collect();
+        let mut pages = 1;
+        while let Some(query) = next {
+            let lost = || anyhow!(crate::tr!("WebDAV 文件夹没有列全（第 {pages} 页之后）", "The WebDAV folder wasn't listed in full (after page {pages})"));
+            if query.is_empty() || pages >= MAX_PAGES {
+                return Err(lost());
+            }
+            let mut at = url.clone();
+            at.set_query(Some(&query));
+            // Gone between two pages: the next listing tells.
+            let Some((more, then)) = self.propfind_page(&at, "1", body)? else { return Err(anyhow!(Unavailable(lost().to_string()))) };
+            let before = seen.len();
+            items.extend(more.into_iter().filter(|i| seen.insert(i.path.clone())));
+            // The same again, or nothing, with yet another page after it.
+            if then.is_some() && seen.len() == before {
+                return Err(lost());
+            }
+            next = then;
+            pages += 1;
+        }
+        Ok(Some(items))
+    }
+
+    /// One answer to `PROPFIND`, and the query of the next page's URL when it
+    /// says there is one (empty when it has none).
+    fn propfind_page(&self, url: &Url, depth: &str, body: &str) -> Result<Option<(Vec<DavItem>, Option<String>)>> {
         let res = self.idempotent("PROPFIND", url, || {
             self.req(&self.agent, "PROPFIND", url).set("Depth", depth).set("Content-Type", "application/xml; charset=utf-8").send_string(body)
         });
         match res {
-            Ok(r) => Ok(Some(parse_multistatus(&r.into_string()?)?)),
+            Ok(r) => {
+                let next = next_link(r.all("link")).map(|to| url.join(to).ok().and_then(|u| u.query().map(str::to_string)).unwrap_or_default());
+                Ok(Some((parse_multistatus(&r.into_string()?)?, next)))
+            }
             Err(e) => self.missing(e).map(|()| None),
         }
     }
@@ -575,7 +647,7 @@ impl Store for WebDav {
     fn list(&self, dir: &str) -> Result<Vec<Entry>> {
         check_path(dir)?;
         let url = self.url(dir, true);
-        let Some(items) = self.propfind(&url, "1", PROPFIND_LIST)? else {
+        let Some(items) = self.propfind_all(&url, PROPFIND_LIST)? else {
             return Ok(Vec::new());
         };
         let me = decode(url.path());
@@ -716,6 +788,17 @@ mod tests {
         assert!(is_missing(404, ""));
         assert!(is_missing(409, "<s:exception>AncestorsNotFound</s:exception>"));
         assert!(!is_missing(409, xml) && !is_missing(409, "") && !is_missing(500, "AncestorsNotFound"));
+    }
+
+    #[test]
+    fn finds_the_next_page_of_a_listing() {
+        let nutstore = r#"<https://dav.jianguoyun.com/dav/a%2520b/?marker=x%2Fy>; rel="next""#;
+        assert_eq!(next_link([nutstore]), Some("https://dav.jianguoyun.com/dav/a%2520b/?marker=x%2Fy"));
+        assert_eq!(next_link([r#"<?p=1>; rel="prev first", <?p=3,4>; title="a, b"; REL = "last Next""#]), Some("?p=3,4"));
+        assert_eq!(next_link(["<?p=1>; rel=prev", "<?p=3>; rel=next"]), Some("?p=3"));
+        assert_eq!(next_link([r#"<https://nas.local/style.css>; rel="preload", <?p=2>; rev="next""#]), None);
+        assert_eq!(next_link(["", "next", "<?p=2", "<>"]), None);
+        assert_eq!(next_link([]), None);
     }
 
     #[test]
