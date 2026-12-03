@@ -12,7 +12,7 @@ use ludonimbus_core::config::{DeviceConfig, GameEntry};
 use ludonimbus_core::gamebackup::backup::{self, BackupOptions, Outcome};
 use ludonimbus_core::gamebackup::chunker::Params;
 use ludonimbus_core::gamebackup::restore::{self, Targets};
-use ludonimbus_core::gamebackup::{components, copies, is_cancelled, ExternalSetting};
+use ludonimbus_core::gamebackup::{components, copies, is_cancelled, sources, ExternalSetting};
 use md5::{Digest, Md5};
 use rand::{RngCore, SeedableRng};
 use serde_json::json;
@@ -164,7 +164,7 @@ fn picked_files_of_google_drive() {
     drive.lock().unwrap().files.get_mut("1Disc-_").unwrap().name = "Renamed.iso".into();
     drive.lock().unwrap().cut = Some(300_000);
     let there = tmp.path().join("restored");
-    assert!(restore::needs(&store, Some(&picked), "zelda", &version, &to(&there)).unwrap().is_empty());
+    assert!(sources::needs(&store, Some(&picked), "zelda", &version, &to(&there)).unwrap().is_empty());
     restore::restore_with(&store, Some(&picked), "zelda", &version, &to(&there), 2, &AtomicBool::new(false), &|_| {}).unwrap();
     assert_eq!(std::fs::read(there.join("data/disc.iso")).unwrap(), disc);
     assert_eq!(drive.lock().unwrap().downloads, ["1Disc-_ 0", "1Disc-_ 300000"], "it went on where it was");
@@ -185,7 +185,7 @@ fn picked_files_of_google_drive() {
 
     // Changed there, in the trash, gone: the next backup uploads it, and a
     // restore asks for it.
-    let needed = || restore::needs(&store, Some(&picked), "zelda", &version, &to(&tmp.path().join("other"))).unwrap().len();
+    let needed = || sources::needs(&store, Some(&picked), "zelda", &version, &to(&tmp.path().join("other"))).unwrap().len();
     drive.lock().unwrap().files.get_mut("1Disc-_").unwrap().data.push(0);
     assert_eq!(needed(), 1);
     drive.lock().unwrap().files.get_mut("1Disc-_").unwrap().data.pop();

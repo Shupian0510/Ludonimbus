@@ -38,7 +38,7 @@ Game files are often in your cloud already (a folder you keep games in, say), so
 |---|---|---|
 | Upload | uploaded as usual | downloaded from the backup |
 | Already in my cloud | only where it is in your cloud is kept | downloaded from there and checked |
-| Don't upload | only its checksum is kept | you choose the file on this PC; it's checked to be the same one, then copied into place |
+| Don't upload | only its checksum is kept | you choose the file on this device or in your cloud; it's checked to be the same one, then put into place |
 
 - "Choose from the cloud…": choose the folder that holds your games, or tick one or more files. Ludonimbus takes those of the same size and compares their start, end and a few places in between to tell this game's files, whatever they're called. At most 300 folders are looked into, so choose one close to the files. A file changed in one small place (a patched disc image, say) may look the same that way, so "Upload" is safer for it; restoring checks all of it. With a server that can't give parts of files (a few WebDAV servers), files are told by name and size.
 - "Choose from Google Drive…" takes its place when you're connected to Google Drive. Google's file picker opens in the browser; use the account Ludonimbus is connected to, and choose one or more files. Ludonimbus tells this game's files by a checksum of their whole content, whatever they're called. It sees only the files you choose, and only reads them. Renaming or moving them in Drive later is fine (other clouds go by their place: choose a file again after moving it), and other devices needn't choose them again to restore.
@@ -46,7 +46,15 @@ Game files are often in your cloud already (a folder you keep games in, say), so
 - Clouds that work: local or synced folders (in the folder above it), WebDAV (Nutstore too; below the address you entered), S3 (the whole bucket), Quark and Baidu Netdisk (the whole drive), and Google Drive (the files you choose). Connected with your own Baidu app, it is up to Baidu whether that app may read outside its own folder; if not, Ludonimbus says so, and signing in with your Baidu account works.
 - Every backup looks at the copy in the cloud again: if it changed or went away, the file is uploaded as usual.
 - A file that isn't uploaded can have a small attachment (4 MB at most), such as a .torrent or a note on how to get it again. Restoring can "Open attachment" with the system's program.
-- Files a restore needs from you are listed under "Files you provide" in its dialog; it starts once they're all chosen.
+
+## Restore with files you already have
+
+Big files needn't be downloaded from the backup. "Use files I have…" next to Big files in the restore dialog lists them, and each can come from a file on this device or in your cloud instead:
+
+- "Choose on this device…" and "Choose from the cloud…" ("Choose from Google Drive…" when that's connected) take several files at once; Ludonimbus tells which is which by content, whatever they're called. This works for files uploaded to the backup, files already in your cloud and files that weren't uploaded.
+- A file on this device is checked completely when you choose it. One in the cloud is compared in a few places first and checked completely once downloaded. A wrong one is never put in place. Backups made before 1.1.0 kept nothing to compare for files that weren't uploaded: in the cloud those are told by name and size, or by size when you choose one file just for it.
+- Files that aren't in the backup (not uploaded, or the copy in the cloud was moved, renamed or removed) show as "N files need to be chosen"; the restore starts once they all are.
+- Big screen mode has "Use files I have…" too: pick a file, then where it comes from. Choosing from Google Drive needs a browser; where Game Mode has none, choose in desktop mode or on a PC.
 
 ## Restore and install from the cloud
 
@@ -55,7 +63,7 @@ Game files are often in your cloud already (a folder you keep games in, say), so
 - With "Afterwards, point Ludonimbus and the Steam shortcut at the new place and pull the saves" ticked, the game's location and launch options are fixed for you and the saves are pulled.
 - An emulator's game restored on a device that didn't have it yet gets this device's emulator and the restored game file, ready to start. When the emulator isn't found, Ludonimbus says so: install it, then choose its program on the game's page.
 - A stopped restore can be picked up again with "Continue restoring" on the card. Files already on this PC with the same content aren't touched.
-- Big screen mode's game page has Game files too: "Back up game files", and "Restore game files" to where they were last time. Choosing a folder, opening an attachment and providing files work there too.
+- Big screen mode's game page has Game files too: "Back up game files", and "Restore game files" to where they were last time. Choosing a folder, opening an attachment and using files you have work there too.
 
 ## In Steam
 

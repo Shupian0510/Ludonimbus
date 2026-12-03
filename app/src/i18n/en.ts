@@ -745,7 +745,7 @@ export const handheld: typeof Zh.handheld = {
     chooseWhere: "This device doesn't know where to restore them yet: choose a folder.",
     chooseProgram: "Choose where the game goes…",
     chooseContent: "Choose where the game files go…",
-    provideTitle: (n) => `${n} ${n === 1 ? "file wasn't" : "files weren't"} uploaded back then and ${n === 1 ? "has" : "have"} to come from you:`,
+    provideTitle: (n) => `${n} ${n === 1 ? "file needs" : "files need"} to be chosen:`,
     provideFile: (name) => `Choose "${name}"`,
   },
   browse: {

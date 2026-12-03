@@ -36,31 +36,18 @@ pub struct Targets {
     pub restore_program: bool,
     /// The folder for the game's own files; `None` = don't restore them.
     pub content: Option<PathBuf>,
-    /// Files kept outside the chunks that the user picked on this PC, by
-    /// their place in the backup ([`needs`]); each is checked against its hash.
+    /// Files whose copy the user chose on this device, by their place in the
+    /// backup ([`super::sources`]); each is checked against its hash.
     #[serde(default)]
     pub provided: BTreeMap<String, PathBuf>,
-}
-
-/// A file only the user can give a restore: kept outside the chunks, not
-/// in its place already, and not (or no longer) in the cloud as it was.
-#[derive(Debug, Clone, PartialEq, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(rename = "BackupNeeded")]
-pub struct Needed {
-    /// Its place in the backup: the key in [`Targets::provided`].
-    pub logical: String,
-    pub name: String,
-    pub size: u64,
-    /// BLAKE3 of its content ([`hash_file`]).
-    pub hash: String,
-    /// Where it was in the cloud, when the backup pointed there.
-    pub cloud: Option<String>,
-    pub attachment: Option<Attachment>,
+    /// The same with a copy in the user's cloud: its place there
+    /// ([`crate::cloud::outside_store`]).
+    #[serde(default)]
+    pub from_cloud: BTreeMap<String, String>,
 }
 
 /// Whether a component is restored to `t`.
-fn wanted(kind: Kind, t: &Targets) -> bool {
+pub(super) fn wanted_kind(kind: Kind, t: &Targets) -> bool {
     match kind {
         Kind::Program | Kind::Folder => t.restore_program,
         Kind::Content => t.content.is_some(),
@@ -87,32 +74,6 @@ pub fn cloud_has(outside: &dyn Store, path: &str, size: u64, seen: &mut HashMap<
         seen.insert(dir.to_string(), listing);
     }
     seen[dir].iter().any(|e| !e.is_dir && e.name == name && e.size == size)
-}
-
-/// The files of a restore of `summary` to `targets` that the user has to
-/// pick ([`Needed`]): those kept outside the chunks that are neither in
-/// their place with the right content, nor picked already, nor in the
-/// cloud (`outside`) where the backup pointed.
-pub fn needs(store: &dyn Store, outside: Option<&dyn Store>, key: &str, summary: &Summary, targets: &Targets) -> Result<Vec<Needed>> {
-    let m = remote::read_manifest(store, key, summary)?;
-    let place = Placement::new(&m, targets, &super::settings(key).extra_content);
-    let mut seen = HashMap::new();
-    let mut out = Vec::new();
-    for c in m.components.iter().filter(|c| wanted(c.kind, targets)) {
-        for (_, f, x) in c.externals() {
-            if targets.provided.contains_key(&f.p) {
-                continue;
-            }
-            let dest = place.resolve(&f.p)?;
-            let in_place = std::fs::metadata(&dest).is_ok_and(|md| md.is_file() && md.len() == f.s) && hash_file(&dest).is_ok_and(|h| h == f.h);
-            if in_place || x.cloud.as_deref().zip(outside).is_some_and(|(path, o)| cloud_has(o, path, f.s, &mut seen)) {
-                continue;
-            }
-            let name = f.p.rsplit('/').next().unwrap_or(&f.p).to_string();
-            out.push(Needed { logical: f.p.clone(), name, size: f.s, hash: f.h.clone(), cloud: x.cloud.clone(), attachment: x.attachment.clone() });
-        }
-    }
-    Ok(out)
 }
 
 /// An attachment of a backup, downloaded into `dir` under its own name
@@ -286,21 +247,21 @@ pub fn bases_for(m: &Manifest, t: &Targets) -> Bases {
 /// damaged, foreign or tampered-with backup must not put files anywhere
 /// else there. Such files go into a folder named after the user folder
 /// inside the game files' folder instead.
-struct Placement {
+pub(super) struct Placement {
     bases: Bases,
     user_dirs: Vec<PathBuf>,
     fallback: PathBuf,
 }
 
 impl Placement {
-    fn new(m: &Manifest, t: &Targets, extra_content: &[PathBuf]) -> Placement {
+    pub(super) fn new(m: &Manifest, t: &Targets, extra_content: &[PathBuf]) -> Placement {
         let bases = bases_for(m, t);
         let mut user_dirs = m.adapter.as_deref().and_then(adapters::find).map(|a| components::rule_user_dirs(a, &bases)).unwrap_or_default();
         user_dirs.extend(extra_content.iter().map(|p| spec::normalize(p)));
         Placement { bases, user_dirs, fallback: t.content.clone().unwrap_or_else(|| t.program.clone()) }
     }
 
-    fn resolve(&self, logical: &str) -> Result<PathBuf> {
+    pub(super) fn resolve(&self, logical: &str) -> Result<PathBuf> {
         let p = self.bases.resolve(logical)?;
         match components::split(logical) {
             Some((name, rest)) if components::is_user_base(name) && !self.user_dirs.iter().any(|d| inside(&p, d)) => {
@@ -317,7 +278,7 @@ impl Placement {
 }
 
 /// Where each chunk's bytes go: (file index, offset in file, offset in chunk, length).
-fn spans(c: &Component) -> Vec<Vec<(usize, u64, usize, usize)>> {
+pub(super) fn spans(c: &Component) -> Vec<Vec<(usize, u64, usize, usize)>> {
     let offsets = c.file_offsets();
     let mut out = Vec::with_capacity(c.chunks.len());
     let mut start = 0u64;
@@ -362,6 +323,15 @@ struct Part<'a> {
     spans: Vec<Vec<(usize, u64, usize, usize)>>,
     /// Files to write (the others are already right).
     needed: Vec<bool>,
+    /// Files whose copy the user chose.
+    chosen: Vec<bool>,
+}
+
+impl Part<'_> {
+    /// Whether the file is written from the backup's chunks.
+    fn is_chunked(&self, fi: usize) -> bool {
+        self.needed[fi] && !self.chosen[fi] && self.c.files[fi].x.is_none()
+    }
 }
 
 struct Run<'a> {
@@ -394,7 +364,7 @@ impl Run<'_> {
     fn write_chunk(&self, pi: usize, ci: usize, raw: &[u8]) -> Result<()> {
         let part = &self.parts[pi];
         for &(fi, file_off, chunk_off, len) in &part.spans[ci] {
-            if !part.needed[fi] {
+            if !part.is_chunked(fi) {
                 continue;
             }
             let p = &part.paths[fi];
@@ -542,11 +512,12 @@ pub fn restore_with(
 
     let mut parts = Vec::new();
     for c in &m.components {
-        if !wanted(c.kind, targets) {
+        if !wanted_kind(c.kind, targets) {
             continue;
         }
         let paths = c.files.iter().map(|f| place.resolve(&f.p)).collect::<Result<Vec<_>>>()?;
-        parts.push(Part { c, spans: spans(c), needed: vec![true; paths.len()], paths });
+        let chosen = c.files.iter().map(|f| targets.provided.contains_key(&f.p) || targets.from_cloud.contains_key(&f.p)).collect();
+        parts.push(Part { c, spans: spans(c), needed: vec![true; paths.len()], chosen, paths });
     }
 
     let journal = if resuming { std::fs::read(journal_file(key)).ok().and_then(|b| serde_json::from_slice::<Journal>(&b).ok()) } else { None };
@@ -596,8 +567,8 @@ pub fn restore_with(
     }
     let kept = run.kept.len();
 
-    // Files kept outside the chunks: each needs somewhere to come from
-    // before anything is written.
+    // Files kept outside the chunks, and those whose copy the user chose:
+    // each needs somewhere to come from before anything is written.
     enum From {
         Picked(PathBuf),
         Cloud(String),
@@ -606,10 +577,11 @@ pub fn restore_with(
     let mut outside_files: Vec<(usize, usize, From)> = Vec::new();
     let mut missing = Vec::new();
     for (pi, p) in run.parts.iter().enumerate() {
-        for (fi, f, x) in p.c.externals().filter(|(fi, ..)| p.needed[*fi]) {
+        for (fi, f) in p.c.files.iter().enumerate().filter(|&(fi, f)| p.needed[fi] && (p.chosen[fi] || f.x.is_some())) {
+            let path = targets.from_cloud.get(&f.p).or(f.x.as_ref().and_then(|x| x.cloud.as_ref()));
             if let Some(picked) = targets.provided.get(&f.p) {
                 outside_files.push((pi, fi, From::Picked(picked.clone())));
-            } else if let Some(path) = x.cloud.as_deref().filter(|path| outside.is_some_and(|o| cloud_has(o, path, f.s, &mut seen))) {
+            } else if let Some(path) = path.filter(|path| outside.is_some_and(|o| cloud_has(o, path, f.s, &mut seen))) {
                 outside_files.push((pi, fi, From::Cloud(path.to_string())));
             } else {
                 missing.push(f.p.rsplit('/').next().unwrap_or(&f.p).to_string());
@@ -624,7 +596,7 @@ pub fn restore_with(
     // has its full size (an interrupted restore made it) takes no more.
     let mut need: HashMap<String, (PathBuf, u64)> = HashMap::new();
     for (pi, p) in run.parts.iter().enumerate() {
-        for (fi, path) in p.paths.iter().enumerate().filter(|&(fi, _)| p.needed[fi] && !full_size(pi, fi, &run.parts)) {
+        for (fi, path) in p.paths.iter().enumerate().filter(|&(fi, _)| p.needed[fi] && !(p.is_chunked(fi) && full_size(pi, fi, &run.parts))) {
             let drive = path.components().next().map(|c| c.as_os_str().to_string_lossy().to_lowercase()).unwrap_or_default();
             let e = need.entry(drive).or_insert((path.clone(), 0));
             e.1 += p.c.files[fi].s;
@@ -651,8 +623,8 @@ pub fn restore_with(
         }
     }
     for p in &run.parts {
-        // Files kept outside the chunks take their place only once checked (below).
-        for (fi, path) in p.paths.iter().enumerate().filter(|(fi, _)| p.needed[*fi] && p.c.files[*fi].x.is_none()) {
+        // The others take their place only once checked (below).
+        for (fi, path) in p.paths.iter().enumerate().filter(|(fi, _)| p.is_chunked(*fi)) {
             if let Some(parent) = path.parent() {
                 std::fs::create_dir_all(parent).with_context(|| crate::tr!("无法创建文件夹 {}", "Can't create the folder {}", parent.display()))?;
             }
@@ -671,15 +643,15 @@ pub fn restore_with(
         run.parts
             .iter()
             .enumerate()
-            .flat_map(|(pi, p)| (0..p.c.chunks.len()).filter(move |&ci| p.spans[ci].iter().any(|s| p.needed[s.0])).map(move |ci| (pi, ci)))
+            .flat_map(|(pi, p)| (0..p.c.chunks.len()).filter(move |&ci| p.spans[ci].iter().any(|s| p.is_chunked(s.0))).map(move |ci| (pi, ci)))
             .filter(|x| !done.contains(x))
             .collect()
     };
     run.download(&todo)?;
 
-    // Then the files kept outside the chunks: copied from where the user
-    // picked them or downloaded from where the backup points in the cloud,
-    // next to their place first, and moved there only with the right content.
+    // Then the others: copied from where the user picked them or downloaded
+    // from their cloud (where the backup points, or the copy they chose), next
+    // to their place first, and moved there only with the right content.
     let outside_total: u64 = outside_files.iter().map(|(pi, fi, _)| run.parts[*pi].c.files[*fi].s).sum();
     let mut outside_done = 0;
     for (pi, fi, from) in &outside_files {
@@ -719,6 +691,11 @@ pub fn restore_with(
                     "{} isn't the file in the backup (its content differs). Choose the right file",
                     src.display()
                 ),
+                From::Cloud(path) if run.parts[*pi].chosen[*fi] => crate::tr!(
+                    "云盘里选的 {} 不是备份里的那个文件（内容不一样），请选对的文件",
+                    "{}, chosen in the cloud, isn't the file in the backup (its content differs). Choose the right file",
+                    path.rsplit('/').next().unwrap_or(path)
+                ),
                 From::Cloud(path) => crate::tr!(
                     "云盘里的 {} 和备份时不一样了，请自己选这个文件",
                     "{} in the cloud has changed since the backup. Choose this file yourself",
@@ -731,12 +708,8 @@ pub fn restore_with(
     }
 
     // The rest is checked once more, and what went wrong downloaded again.
-    let written: Vec<(usize, usize)> = run
-        .parts
-        .iter()
-        .enumerate()
-        .flat_map(|(pi, p)| (0..p.paths.len()).filter(move |&fi| p.needed[fi] && p.c.files[fi].x.is_none()).map(move |fi| (pi, fi)))
-        .collect();
+    let written: Vec<(usize, usize)> =
+        run.parts.iter().enumerate().flat_map(|(pi, p)| (0..p.paths.len()).filter(move |&fi| p.is_chunked(fi)).map(move |fi| (pi, fi))).collect();
     let bad = run.check("verifying", &written)?;
     let repaired_files = bad.len();
     if !bad.is_empty() {

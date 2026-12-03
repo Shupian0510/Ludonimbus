@@ -18,7 +18,12 @@ restoreProgram: boolean,
  */
 content: string | null, 
 /**
- * Files kept outside the chunks that the user picked on this PC, by
- * their place in the backup ([`needs`]); each is checked against its hash.
+ * Files whose copy the user chose on this device, by their place in the
+ * backup ([`super::sources`]); each is checked against its hash.
  */
-provided: { [key in string]: string }, };
+provided: { [key in string]: string }, 
+/**
+ * The same with a copy in the user's cloud: its place there
+ * ([`crate::cloud::outside_store`]).
+ */
+fromCloud: { [key in string]: string }, };
