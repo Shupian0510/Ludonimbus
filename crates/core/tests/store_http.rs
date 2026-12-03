@@ -214,6 +214,116 @@ fn webdav_on_a_server_whose_move_replaces_nothing() {
     assert_eq!(count("MOVE"), 2);
 }
 
+/// How a server of [`start_paged`] goes wrong.
+#[derive(Clone, Copy, PartialEq)]
+enum Paging {
+    Right,
+    /// Every page is the first.
+    Same,
+    /// The last page leads to the first again.
+    Round,
+    /// The link has no position in it.
+    NoQuery,
+    /// Always one more page with one more file.
+    Endless,
+}
+
+/// A WebDAV server that lists a folder of `files` files `size` at a time, as
+/// Nutstore does: each page has the folder itself, and the link to the next
+/// one its path encoded twice and a position that must stay as it is. Its
+/// host is one nothing may be sent to.
+fn start_paged(files: usize, size: usize, paging: Paging) -> (u16, State) {
+    let state = State::default();
+    let handle: Handle = Arc::new(move |req: hyper::Request<Incoming>| -> Answer {
+        Box::pin(async move {
+            let path = req.uri().path().to_string();
+            let query = req.uri().query().unwrap_or("").to_string();
+            assert_eq!((req.method().as_str(), req.headers()["depth"].to_str().unwrap()), ("PROPFIND", "1"));
+            assert!(req.headers()["authorization"].to_str().unwrap().starts_with("Basic "));
+            let body = req.into_body().collect().await.unwrap().to_bytes();
+            assert!(body.starts_with(b"<?xml"), "every page is asked for the same");
+            let from: usize = match query.as_str() {
+                "" => 0,
+                q => q.strip_prefix("mk=%2Fp%3D").expect(q).parse().unwrap(),
+            };
+            let from = if paging == Paging::Same { 0 } else { from };
+            let last = if paging == Paging::Endless { usize::MAX } else { files };
+            let to = (from + size).min(last);
+            let file = |n: usize| {
+                format!("<d:response><d:href>{path}{n}.zip</d:href><d:propstat><d:prop><d:resourcetype/><d:getcontentlength>{n}</d:getcontentlength></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>")
+            };
+            let me = format!("<d:response><d:href>{path}</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>");
+            let xml = format!("<d:multistatus xmlns:d=\"DAV:\">{me}{}</d:multistatus>", (from..to).map(file).collect::<String>());
+            let next = match to < last {
+                true => Some(to),
+                false => (paging == Paging::Round).then_some(0),
+            };
+            let mut r = hyper::Response::builder().status(207);
+            if let Some(next) = next {
+                let twice = path.replace('%', "%25");
+                let query = if paging == Paging::NoQuery { String::new() } else { format!("?mk=%2Fp%3D{next}") };
+                r = r.header("Link", format!("<https://elsewhere.invalid{twice}{query}>; rel=\"next\""));
+            }
+            r.body(Full::new(Bytes::from(xml))).unwrap()
+        })
+    });
+    (serve(state.clone(), handle), state)
+}
+
+/// Nutstore lists 750 entries at a time: a folder is listed in full, or the
+/// listing fails.
+#[test]
+fn webdav_listing_in_pages() {
+    home();
+    let list = |files: usize, size: usize, paging: Paging, trouble: Option<Trouble>| {
+        let (port, server) = start_paged(files, size, paging);
+        server.lock().unwrap().trouble.extend(trouble);
+        let dav = WebDav::new(&format!("http://127.0.0.1:{port}/dav/"), "u", "p", "我的 存档", Duration::from_secs(10)).unwrap();
+        let listed = dav.list("packs");
+        let log = server.lock().unwrap().log.clone();
+        (listed, log)
+    };
+    let page = |query: &str| format!("PROPFIND /dav/%E6%88%91%E7%9A%84%20%E5%AD%98%E6%A1%A3/packs/{query}");
+    let at = |n: usize| page(&format!("?mk=%2Fp%3D{n}"));
+    let trouble = |matches: &'static str, status: u16, body: &'static str| Some(Trouble { matches, status, retry_after: Some("0"), body });
+    const SECOND: &str = "PROPFIND /dav/%E6%88%91%E7%9A%84%20%E5%AD%98%E6%A1%A3/packs/?mk=%2Fp%3D2";
+
+    // One page, with and without room left on it; none at all.
+    for files in [0, 2] {
+        let (listed, log) = list(files, 2, Paging::Right, None);
+        assert_eq!((listed.unwrap().len(), log), (files, vec![page("")]));
+    }
+    // Several, asked of this server only.
+    let (listed, log) = list(5, 2, Paging::Right, None);
+    let names: Vec<(String, u64)> = listed.unwrap().into_iter().map(|e| (e.name, e.size)).collect();
+    assert_eq!(names, (0..5).map(|n| (format!("{n}.zip"), n)).collect::<Vec<_>>());
+    assert_eq!(log, [page(""), at(2), at(4)]);
+    let (listed, log) = list(2000, 750, Paging::Right, None);
+    assert_eq!((listed.unwrap().len(), log.len()), (2000, 3));
+
+    // A page that is turned away for the moment is asked for again, and no
+    // page is left out.
+    let (listed, log) = list(5, 2, Paging::Right, trouble(SECOND, 503, ""));
+    assert_eq!((listed.unwrap().len(), log.len()), (5, 4));
+    let (listed, _) = list(5, 2, Paging::Right, trouble(SECOND, 403, ""));
+    assert!(!cloud::is_unavailable(&listed.unwrap_err()));
+    // Not an empty folder either, nor only the first page of one.
+    for (status, body) in [(404, ""), (409, "<e><exception>AncestorsNotFound</exception></e>")] {
+        let (listed, _) = list(5, 2, Paging::Right, trouble(SECOND, status, body));
+        assert!(cloud::is_unavailable(&listed.unwrap_err()), "{status}");
+    }
+    let (listed, _) = list(5, 2, Paging::Right, trouble(SECOND, 207, "<d:multistatus"));
+    assert!(listed.is_err());
+
+    // Pages that lead nowhere.
+    for (paging, most) in [(Paging::Same, 2), (Paging::Round, 4), (Paging::NoQuery, 1), (Paging::Endless, 1000)] {
+        let (listed, log) = list(5, 2, paging, None);
+        let err = format!("{:#}", listed.unwrap_err());
+        assert!(err.contains("没有列全") || err.contains("in full"), "{err}");
+        assert_eq!(log.len(), most);
+    }
+}
+
 /// OpenList: a `MOVE` fails while anything else writes to its database, and
 /// a path another request is using is locked.
 #[test]

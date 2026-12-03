@@ -21,6 +21,7 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 - 「游戏本体」卡片上就能选大文件怎么备份：上传、用云盘里已有的，或者不上传并附上种子、下载说明这样的小文件。大屏幕里恢复时也能打开附件。
 - 游戏文件已经在 Google Drive 里的，可以「从 Google Drive 选…」，不用再传一遍：在浏览器里选，Ludonimbus 按内容认出这个游戏的文件，也只能看到你选的这些。
 - 坚果云：不再报 409（DuplicateName）。它不许用新文件换掉同名的旧文件，存档的更新和传到一半的版本就一直传不上去。
+- 坚果云：一个文件夹里超过 750 个文件也能列全。以前只看到前 750 个，大的游戏本体传完总说云端缺少数据块，备份不成。
 - OpenList（百度网盘、夸克等）：几个请求撞在一起时不再报 500、423。换文件不再用它容易失败的移动操作；一键连接的百度网盘和夸克，上传失败会换一种方式再试，还不行就写明网盘说了什么。
 
 ### English
@@ -38,6 +39,7 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 - The Game files card itself has how big files are backed up: uploaded, as a copy already in your cloud, or left out with a small file such as a torrent or download notes. Big screen mode opens that file too when restoring.
 - Game files already in your Google Drive needn't go up again: "Choose from Google Drive…" picks them in the browser. Ludonimbus tells this game's files by content, and sees only the files you choose.
 - Nutstore: no more 409 (DuplicateName). It doesn't let a new file take an old one's place, so updates to saves and versions that were partly uploaded never went up.
+- Nutstore: folders of more than 750 files are listed in full. Only the first 750 were seen, so a big game-file backup always ended with chunks missing in the cloud.
 - OpenList (Baidu Netdisk, Quark and others): requests that coincide no longer end in 500 or 423. Files are replaced without its move, which fails easily; with one-click Baidu Netdisk and Quark, a failed upload is tried another way, and if that fails too, what the netdisk said is shown.
 
 ## 1.0.2
