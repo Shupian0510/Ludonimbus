@@ -25,7 +25,7 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 
 /// The `folders` value for a Switch game's save data itself.
 pub const NXSAVE: &str = "{nxsave}";
@@ -213,16 +213,27 @@ pub fn add_rule(name: &str, text: &str) {
     ADDED.lock().unwrap_or_else(|e| e.into_inner()).push((name.to_string(), text.to_string()));
 }
 
+/// The rules: the built-in ones, and newer ones that came since the release
+/// ([`crate::rulepack`]) in front of them.
 pub fn rules() -> &'static [Rule] {
-    static R: OnceLock<Vec<Rule>> = OnceLock::new();
-    R.get_or_init(|| {
+    static R: crate::rulepack::Cached<Vec<Rule>> = crate::rulepack::Cached::new();
+    R.get(|| {
+        let mut all: Vec<Rule> = Vec::new();
+        for (name, text) in crate::rulepack::files_in("rules/games") {
+            match parse(&name, &text) {
+                Ok(r) if r.folders.values().all(|f| !f.contains(['\\', ':']) && f.split('/').all(|c| c != "..")) => all.push(r),
+                Ok(_) => crate::logger::log("rules", format!("{name}: not used: it names a place it may not")),
+                Err(e) => crate::logger::log("rules", format!("not used: {e:#}")),
+            }
+        }
         let added = ADDED.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        GAME_RULES
-            .iter()
-            .map(|(name, text)| (name.to_string(), text.to_string()))
-            .chain(added)
-            .map(|(name, text)| parse(&name, &text).unwrap_or_else(|e| panic!("rules/games: {e:#}")))
-            .collect()
+        for (name, text) in GAME_RULES.iter().map(|(name, text)| (name.to_string(), text.to_string())).chain(added) {
+            let rule = parse(&name, &text).unwrap_or_else(|e| panic!("rules/games: {e:#}"));
+            if !all.iter().any(|r| r.id == rule.id) {
+                all.push(rule);
+            }
+        }
+        all
     })
 }
 

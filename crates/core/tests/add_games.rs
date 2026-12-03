@@ -224,6 +224,23 @@ fn folders_steam_auto_cloud_syncs_come_first_whatever_their_names() {
     assert!(same(&list[0].path, &saves) && list[0].likely, "{list:#?}");
     assert!(list[0].pattern.ends_with("/Saved Games/FALCOM/ed8_psv3/**/*.{bmp,dat}"), "{list:#?}");
     assert_eq!(list[0].files, 2, "the log isn't one Steam syncs");
+
+    // Never synced here: the folder its developer set up in Steam, before
+    // the first save too.
+    fs::remove_file(&cache).unwrap();
+    let steam = look.steam_userdata.as_ref().unwrap().parent().unwrap().to_path_buf();
+    fs::create_dir_all(steam.join("appcache")).unwrap();
+    let set_up = r#""appinfo" { "ufs" { "quota" "1" "maxnumfiles" "1" "savefiles" {
+        "0" { "root" "WinSavedGames" "path" "Falcom/ed8_psv3" "pattern" "*.dat" }
+        "1" { "root" "WinSavedGames" "path" "Falcom/ed8_psv3" "pattern" "*.bmp" }
+    } } }"#;
+    fs::write(steam.join("appcache").join("appinfo.vdf"), ludonimbus_core::appinfo::write_for_tests(&[(991270, set_up)])).unwrap();
+    let list = savefind::suggest_in(&look, "The Legend of Heroes: Trails of Cold Steel III", Some(&exe), Some(&dir));
+    assert!(same(&list[0].path, &saves) && list[0].likely && list[0].files == 2, "{list:#?}");
+    assert!(list[0].pattern.ends_with("/ed8_psv3/*.{bmp,dat}"), "{list:#?}");
+    fs::remove_dir_all(&saves).unwrap();
+    let list = savefind::suggest_in(&look, "The Legend of Heroes: Trails of Cold Steel III", Some(&exe), Some(&dir));
+    assert!(list[0].likely && list[0].files == 0 && list[0].path.ends_with("ed8_psv3"), "{list:#?}");
 }
 
 #[test]

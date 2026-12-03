@@ -8,7 +8,7 @@ Ludonimbus 不提供存储空间，存档放在你自己的云盘里。同一时
 
 | 云盘 | 连接方式 | 适合 | 注意 |
 |---|---|---|---|
-| [Google Drive](./google-drive.md) | 浏览器登录 | 能访问 Google 的用户 | 免费 15 GB；只能访问 Ludonimbus 自己建的文件 |
+| [Google Drive](./google-drive.md) | 浏览器登录 | 能访问 Google 的用户 | 免费 15 GB；只能访问 Ludonimbus 自己建的和你选的文件 |
 | [夸克网盘](./quark.md) | 夸克 App 扫码 | 国内用户，已经在用夸克 | 实验性；通过 Ludonimbus 自动运行的 OpenList 连接，上传比其他云盘慢（每个版本约 10 秒） |
 | [坚果云](./webdav.md#jianguoyun) | WebDAV，账号 + 应用密码 | 国内用户，最省事 | 免费版每月有上传 / 下载流量限制 |
 | [群晖 / 威联通 NAS](./webdav.md#synology) | WebDAV（或 MinIO） | 家里有 NAS | 在外面用需要能从外网访问 NAS |

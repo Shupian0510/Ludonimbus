@@ -8,10 +8,11 @@
 //! systemd (`install-linux.sh --flatpak` does it there, with the Flatpak's
 //! `ludonimbus-agent`).
 
+use crate::paths::host_command;
 use anyhow::{anyhow, Context, Result};
 use serde::Serialize;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use ts_rs::TS;
 
 /// The user service's name: the Decky plugin starts it by this name.
@@ -35,7 +36,7 @@ fn unit_file() -> Option<PathBuf> {
 }
 
 fn systemctl(args: &[&str]) -> bool {
-    Command::new("systemctl").arg("--user").args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
+    host_command("systemctl").arg("--user").args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
 }
 
 /// Where the service stands; all `false` off Linux and in the Flatpak.
@@ -120,12 +121,12 @@ pub fn install() -> Result<bool> {
 /// Lingering is on for this user, or could be turned on without a password.
 fn linger() -> bool {
     let Some(user) = std::env::var("USER").ok().filter(|u| !u.is_empty()) else { return false };
-    let on = Command::new("loginctl")
+    let on = host_command("loginctl")
         .args(["show-user", &user, "-p", "Linger", "--value"])
         .stderr(Stdio::null())
         .output()
         .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "yes");
-    on || Command::new("loginctl")
+    on || host_command("loginctl")
         .args(["--no-ask-password", "enable-linger", &user])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -141,17 +142,38 @@ fn ours(unit: &str, agent: &std::path::Path) -> bool {
     unit.contains(AGENT_ARG) || exec_program(unit).is_some_and(|p| std::path::Path::new(&p) == agent)
 }
 
+/// The AppImage this program runs from.
+fn this_appimage() -> Option<String> {
+    std::env::var("APPIMAGE").ok().filter(|p| !p.trim().is_empty())
+}
+
+/// The unit runs `image` as the background service.
+fn follows(unit: &str, image: &str) -> bool {
+    unit.contains(AGENT_ARG) && exec_program(unit).as_deref() == Some(image)
+}
+
+/// The process of the running service, when it is the one that runs this
+/// AppImage ([`crate::takeover::renew_service`]).
+pub(crate) fn process_of_this_appimage() -> Option<u32> {
+    let image = this_appimage()?;
+    let unit = std::fs::read_to_string(unit_file()?).ok()?;
+    if !follows(&unit, &image) {
+        return None;
+    }
+    let out = host_command("systemctl").args(["--user", "show", UNIT, "-p", "MainPID", "--value"]).stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
+    String::from_utf8_lossy(&out.stdout).trim().parse().ok().filter(|pid| *pid != 0)
+}
+
 /// At start: the service follows the AppImage that runs now (it was moved,
 /// a newer one sits elsewhere, or the service still runs the separate
 /// background program of an older install), so it never runs a file that is
 /// gone or an older version. `Ok(true)` when it was rewritten.
 pub fn follow_appimage() -> Result<bool> {
-    let Some(image) = std::env::var("APPIMAGE").ok().filter(|p| !p.trim().is_empty()) else { return Ok(false) };
+    let Some(image) = this_appimage() else { return Ok(false) };
     let Some(file) = unit_file().filter(|f| f.is_file()) else { return Ok(false) };
     let unit = std::fs::read_to_string(&file)?;
     let agent = crate::paths::data_dir().join("bin").join("ludonimbus-agent");
-    let follows = unit.contains(AGENT_ARG) && exec_program(&unit).as_deref() == Some(image.as_str());
-    if !ours(&unit, &agent) || follows || !state().systemd {
+    if !ours(&unit, &agent) || follows(&unit, &image) || !state().systemd {
         return Ok(false);
     }
     std::fs::write(&file, unit_text(&command()?))?;
@@ -173,8 +195,8 @@ pub fn remove() -> Result<bool> {
     Ok(true)
 }
 
-/// After an in-app update replaced the AppImage: the running service still
-/// runs the old one, so it starts again (only if it runs).
+/// After a newer AppImage took the place of the one the running service
+/// was started from: it starts again (only if it runs).
 pub fn restart_after_update() {
     if state().installed {
         let _ = systemctl(&["try-restart", UNIT]);
@@ -199,6 +221,14 @@ mod tests {
             Some("/home/deck/.config/Ludonimbus/bin/ludonimbus-agent")
         );
         assert_eq!(exec_program("[Unit]\n"), None);
+    }
+
+    #[test]
+    fn only_a_unit_that_runs_this_appimage_follows_it() {
+        let unit = unit_text(&["/home/deck/L.AppImage".into(), AGENT_ARG.into()]);
+        assert!(follows(&unit, "/home/deck/L.AppImage"));
+        assert!(!follows(&unit, "/home/deck/Other.AppImage"));
+        assert!(!follows("[Service]\nExecStart=/home/deck/.config/Ludonimbus/bin/ludonimbus-agent\n", "/home/deck/L.AppImage"));
     }
 
     #[test]

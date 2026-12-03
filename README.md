@@ -196,7 +196,7 @@ For games added to Steam, the shortcut first starts Ludonimbus's small helper `l
 ## Privacy and security
 
 - **Saves only travel between your devices and your cloud.** The developer has no save servers and collects no data.
-- **Google Drive access is limited to files Ludonimbus created.** Your saves are in a "Ludonimbus" folder in your Drive, viewable and downloadable on the web.
+- **Google Drive access is limited to files Ludonimbus created**, and ones you choose in Google's picker for a game-file backup. Your saves are in a "Ludonimbus" folder in your Drive, viewable and downloadable on the web.
 - **Passwords and sign-ins stay on this device**: WebDAV / S3 passwords in the system's credential store; Quark and Baidu sign-ins in an OpenList that only listens on this PC; Xbox and Epic sign-ins too. Baidu tokens are refreshed through OpenList's token service.
 - **A Switch with direct cloud access** keeps the connection encrypted on its SD card, with a key only that Switch has; Google Drive gets a sign-in for that Switch alone. After you turn direct access off on the PC, the Switch deletes it the next time it connects to the PC.
 - **Reports are sent only when you click**: you see and can edit the whole text first, with user names, emails and tokens removed from paths. Reports sent through the developer's server become public GitHub issues; attached saves are seen by the developer only and deleted after 90 days.

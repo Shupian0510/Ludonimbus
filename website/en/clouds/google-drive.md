@@ -12,7 +12,7 @@ Use your own Google account; saves are kept in your Google Drive.
 
 ## What Ludonimbus can see
 
-- **Only the files Ludonimbus itself created** (Google's `drive.file` permission). It cannot see or change any other file in your Drive.
+- **Only the files Ludonimbus itself created** (Google's `drive.file` permission). It cannot see or change other files in your Drive. The one exception is a file you [choose in Google's picker](../features/game-backup.md) for a game-file backup, which it only reads.
 - Saves are in a "Ludonimbus" folder in your Drive; you can browse and download them on the Drive website. Each version is an ordinary zip.
 - The sign-in token is stored in the Windows Credential Manager on your PC.
 

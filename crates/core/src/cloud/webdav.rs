@@ -5,14 +5,27 @@
 //! Only plain HTTP verbs are used: `PROPFIND` (depth 0/1), `MKCOL`, `PUT`,
 //! `GET`, `MOVE` and `DELETE`, with Basic authentication. Uploads go to a
 //! temporary name and are moved into place, so a half-uploaded file is never
-//! visible under its real name. Servers that refuse `MOVE` get a direct `PUT`.
+//! visible under its real name. Servers whose `MOVE` doesn't work get a
+//! direct `PUT` ([`move_failed`]), for the rest of the store's life:
+//! - Nutstore never replaces a file with `MOVE` (409 `DuplicateName`). Its
+//!   `PUT` shows the new content only once all of it has arrived, so it gets
+//!   direct `PUT`s from the start (and half the requests of its quota).
+//! - OpenList since 4.2.8 copies the file around inside a transaction of its
+//!   SQLite database for every `MOVE`, and answers 500 when anything else
+//!   writes to the database meanwhile (4.2.10: 41 of 48 `MOVE`s made beside
+//!   other requests) or when the netdisk doesn't list the copy at once.
 //!
-//! A server that answers busy or failing (429, 5xx) is asked again after a
-//! short wait ([`retry::send`]) for `PROPFIND`, `GET`, `PUT` (a whole file:
-//! a second one stores the same) and `DELETE` (a missing file is no error).
-//! Never for `MKCOL` or `MOVE`: when the answer to one that went through is
-//! lost, the second one fails, or moves away what is there by then.
+//! Nutstore lists at most 750 entries at a time, and says in a `Link` header
+//! where the next ones are ([`WebDav::propfind_all`]).
+//!
+//! A server that answers busy, locked or failing (423, 429, 5xx) is asked
+//! again after a short wait ([`retry::send`]) for `PROPFIND`, `GET`, `PUT` (a
+//! whole file: a second one stores the same) and `DELETE` (a missing file is
+//! no error). Never for `MOVE`: when the answer to one that went through is
+//! lost, the second one fails, or moves away what is there by then. `MKCOL`
+//! only when it was locked, which did nothing.
 
+use super::part::{self, Opened, Part};
 use super::retry;
 use super::store::{check_path, is_safe_name, temp_name, Entry, Store};
 use super::Unavailable;
@@ -22,6 +35,7 @@ use chrono::{DateTime, Utc};
 use std::collections::HashSet;
 use std::io::{Read, Seek};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use url::Url;
@@ -57,7 +71,8 @@ pub struct WebDav {
     /// Folders known to exist (relative paths, `""` = root folder).
     known_dirs: Mutex<HashSet<String>>,
     /// Upload to a temporary name and rename it (see [`WebDav::direct_uploads`]).
-    atomic: bool,
+    /// Off from the first `MOVE` that didn't work.
+    atomic: AtomicBool,
     /// Ask a busy server again (see [`WebDav::without_retries`]).
     retries: bool,
 }
@@ -75,6 +90,10 @@ pub struct DavItem {
     pub quota_used: Option<u64>,
     pub quota_available: Option<u64>,
 }
+
+/// Most pages of one listing that are followed (750 entries each on
+/// Nutstore): a server that always has one more doesn't hold us forever.
+const MAX_PAGES: usize = 1000;
 
 enum Body<'a> {
     Bytes(&'a [u8]),
@@ -150,12 +169,58 @@ pub fn parse_multistatus(xml: &str) -> Result<Vec<DavItem>> {
     Ok(out)
 }
 
+/// Whether a `MOVE` answered with `code` means that this server can't put
+/// the file in its place, and a direct `PUT` should. Not when it is busy
+/// (429, 503, 504), full (507) or doesn't know us (401): a `PUT` fares no
+/// better.
+fn move_failed(code: u16) -> bool {
+    matches!(code, 403 | 405 | 409 | 412 | 423 | 500 | 501 | 502)
+}
+
+/// What a failed answer says, in a form to show: the message of the XML that
+/// Nutstore and SabreDAV (Nextcloud) answer, else the text as it is.
+fn reason(body: &str) -> String {
+    let message = roxmltree::Document::parse(body)
+        .ok()
+        .and_then(|d| d.descendants().find(|n| n.is_element() && n.tag_name().name() == "message").and_then(|n| n.text()).map(str::to_string));
+    message.as_deref().unwrap_or(body).trim().chars().take(300).collect()
+}
+
+/// Whether the answer says there is nothing at that path: 404, or Nutstore's
+/// 409 when the folder above the file's folder is missing too. Any other 409
+/// is not a missing file: taking it for one would have a file written anew
+/// over what is there.
+fn is_missing(code: u16, body: &str) -> bool {
+    code == 404 || (code == 409 && body.contains("AncestorsNotFound"))
+}
+
+/// The target of `rel="next"` among `Link` headers (RFC 8288), where a
+/// listing that comes in pages goes on:
+/// `<https://dav.jianguoyun.com/dav/…?…>; rel="next"`.
+fn next_link<'a>(headers: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
+    for header in headers {
+        let mut rest = header;
+        while let Some((target, after)) = rest.split_once('<').and_then(|(_, r)| r.split_once('>')) {
+            let params = after.split('<').next().unwrap_or("");
+            let next = params
+                .split([';', ','])
+                .filter_map(|p| p.split_once('='))
+                .any(|(k, v)| k.trim().eq_ignore_ascii_case("rel") && v.trim().trim_matches('"').split_whitespace().any(|r| r.eq_ignore_ascii_case("next")));
+            if next {
+                return Some(target);
+            }
+            rest = after;
+        }
+    }
+    None
+}
+
 /// Turn a ureq error into a user-facing message; network problems and
 /// server-side failures become [`Unavailable`].
 fn fail(e: ureq::Error) -> anyhow::Error {
     match e {
         ureq::Error::Status(code, resp) => {
-            let body: String = resp.into_string().unwrap_or_default().chars().take(300).collect();
+            let body = reason(&resp.into_string().unwrap_or_default());
             match code {
                 401 => anyhow!(crate::tr!("WebDAV 用户名或密码不对（401）", "Wrong WebDAV username or password (401)")),
                 403 => anyhow!(crate::tr!(
@@ -170,11 +235,15 @@ fn fail(e: ureq::Error) -> anyhow::Error {
                     "The WebDAV server doesn't support this (405). Make sure the address points to a WebDAV service"
                 )),
                 507 => anyhow!(crate::tr!("WebDAV 空间不足（507）", "Not enough space on the WebDAV server (507)")),
+                423 => anyhow!(Unavailable(crate::tr!(
+                    "WebDAV 上的文件正被另一个操作占用（423）",
+                    "Another operation is using the file on the WebDAV server (423)"
+                ))),
                 429 | 503 => {
                     anyhow!(Unavailable(crate::tr!("WebDAV 服务器繁忙或请求太频繁（{code}）", "The WebDAV server is busy or got too many requests ({code})")))
                 }
-                c if c >= 500 && body.trim().is_empty() => anyhow!(Unavailable(crate::tr!("WebDAV 服务器错误 {c}", "WebDAV server error {c}"))),
-                c if c >= 500 => anyhow!(Unavailable(crate::tr!("WebDAV 服务器错误 {c}：{}", "WebDAV server error {c}: {}", body.trim()))),
+                c if c >= 500 && body.is_empty() => anyhow!(Unavailable(crate::tr!("WebDAV 服务器错误 {c}", "WebDAV server error {c}"))),
+                c if c >= 500 => anyhow!(Unavailable(crate::tr!("WebDAV 服务器错误 {c}：{}", "WebDAV server error {c}: {}", body))),
                 c => anyhow!(crate::tr!("WebDAV 返回错误 {c}：{body}", "WebDAV returned error {c}: {body}")),
             }
         }
@@ -211,7 +280,7 @@ impl WebDav {
             server.set_path(&p);
         }
         let auth = format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(format!("{username}:{password}")));
-        Ok(WebDav {
+        let dav = WebDav {
             server,
             folder: segments(folder).map(str::to_string).collect(),
             username: username.to_string(),
@@ -223,9 +292,10 @@ impl WebDav {
                 .build(),
             bulk: ureq::AgentBuilder::new().timeout_connect(timeout).timeout_read(Duration::from_secs(300)).timeout_write(Duration::from_secs(300)).build(),
             known_dirs: Mutex::new(HashSet::new()),
-            atomic: true,
+            atomic: AtomicBool::new(true),
             retries: true,
-        })
+        };
+        Ok(if dav.is_nutstore() { dav.direct_uploads() } else { dav })
     }
 
     /// Nutstore (Jianguoyun): its WebDAV takes app passwords only.
@@ -247,10 +317,10 @@ impl WebDav {
 
     /// Upload straight to the final name instead of a temporary file that
     /// is renamed afterwards. Only for servers whose uploads are atomic
-    /// themselves (OpenList in front of Quark: a file only appears once its
-    /// upload has finished), where the extra rename is slow.
+    /// themselves (Nutstore; OpenList in front of Quark: a file only appears
+    /// once its upload has finished), where the extra rename is slow or fails.
     pub fn direct_uploads(mut self) -> Self {
-        self.atomic = false;
+        self.atomic = AtomicBool::new(false);
         self
     }
 
@@ -307,25 +377,99 @@ impl WebDav {
     }
 
     fn propfind(&self, url: &Url, depth: &str, body: &str) -> Result<Option<Vec<DavItem>>> {
+        Ok(self.propfind_page(url, depth, body)?.map(|(items, _)| items))
+    }
+
+    /// What is in the folder at `url`, all pages of it. Never only some of
+    /// them: what a listing doesn't have is taken to be gone, uploaded again
+    /// or cleaned up after.
+    ///
+    /// Of the link to the next page only the query is used, on the URL of the
+    /// first. Nutstore's link has the folder's path in it encoded twice, and
+    /// it is up to us, not to the server, where the password is sent.
+    fn propfind_all(&self, url: &Url, body: &str) -> Result<Option<Vec<DavItem>>> {
+        let Some((mut items, mut next)) = self.propfind_page(url, "1", body)? else { return Ok(None) };
+        if next.is_none() {
+            return Ok(Some(items));
+        }
+        let mut seen: HashSet<String> = items.iter().map(|i| i.path.clone()).collect();
+        let mut pages = 1;
+        while let Some(query) = next {
+            let lost = || anyhow!(crate::tr!("WebDAV 文件夹没有列全（第 {pages} 页之后）", "The WebDAV folder wasn't listed in full (after page {pages})"));
+            if query.is_empty() || pages >= MAX_PAGES {
+                return Err(lost());
+            }
+            let mut at = url.clone();
+            at.set_query(Some(&query));
+            // Gone between two pages: the next listing tells.
+            let Some((more, then)) = self.propfind_page(&at, "1", body)? else { return Err(anyhow!(Unavailable(lost().to_string()))) };
+            let before = seen.len();
+            items.extend(more.into_iter().filter(|i| seen.insert(i.path.clone())));
+            // The same again, or nothing, with yet another page after it.
+            if then.is_some() && seen.len() == before {
+                return Err(lost());
+            }
+            next = then;
+            pages += 1;
+        }
+        Ok(Some(items))
+    }
+
+    /// One answer to `PROPFIND`, and the query of the next page's URL when it
+    /// says there is one (empty when it has none).
+    fn propfind_page(&self, url: &Url, depth: &str, body: &str) -> Result<Option<(Vec<DavItem>, Option<String>)>> {
         let res = self.idempotent("PROPFIND", url, || {
             self.req(&self.agent, "PROPFIND", url).set("Depth", depth).set("Content-Type", "application/xml; charset=utf-8").send_string(body)
         });
         match res {
-            Ok(r) => Ok(Some(parse_multistatus(&r.into_string()?)?)),
-            Err(ureq::Error::Status(404, _)) => Ok(None),
-            Err(e) => Err(self.error(e)),
+            Ok(r) => {
+                let next = next_link(r.all("link")).map(|to| url.join(to).ok().and_then(|u| u.query().map(str::to_string)).unwrap_or_default());
+                Ok(Some((parse_multistatus(&r.into_string()?)?, next)))
+            }
+            Err(e) => self.missing(e).map(|()| None),
+        }
+    }
+
+    /// `Ok` when the error only says that there is nothing at the path
+    /// ([`is_missing`]).
+    fn missing(&self, e: ureq::Error) -> Result<()> {
+        match e {
+            ureq::Error::Status(404, _) => Ok(()),
+            ureq::Error::Status(409, r) => {
+                let body = r.into_string().unwrap_or_default();
+                if is_missing(409, &body) {
+                    return Ok(());
+                }
+                Err(match ureq::Response::new(409, "Conflict", &body) {
+                    Ok(r) => self.error(ureq::Error::Status(409, r)),
+                    Err(e) => self.error(e),
+                })
+            }
+            e => Err(self.error(e)),
         }
     }
 
     fn mkcol(&self, url: &Url) -> Result<()> {
-        // Once: a second MKCOL after a lost answer finds the folder there,
-        // which not every server answers with a status taken as fine here.
-        match self.once("MKCOL", url, || self.req(&self.agent, "MKCOL", url).call()) {
-            Ok(_) => Ok(()),
-            // 405: already exists. Some servers answer 301 (redirect to the
-            // existing folder) or 409 when it exists as well.
-            Err(ureq::Error::Status(301 | 405, _)) => Ok(()),
-            Err(e) => Err(self.error(e)),
+        let mut attempt = 0;
+        loop {
+            // Once: a second MKCOL after a lost answer finds the folder there,
+            // which not every server answers with a status taken as fine here.
+            match self.once("MKCOL", url, || self.req(&self.agent, "MKCOL", url).call()) {
+                Ok(_) => return Ok(()),
+                // 405: already exists. Some servers answer 301 (redirect to the
+                // existing folder) or 409 when it exists as well.
+                Err(ureq::Error::Status(301 | 405, _)) => return Ok(()),
+                // Locked: nothing was done. OpenList answers it while another
+                // request makes the same folder or uploads into it.
+                Err(ureq::Error::Status(423, r)) if self.retries => match retry::retry_wait(attempt, r.header("Retry-After"), Utc::now()) {
+                    Some(wait) => {
+                        attempt += 1;
+                        std::thread::sleep(wait);
+                    }
+                    None => return Err(self.error(ureq::Error::Status(423, r))),
+                },
+                Err(e) => return Err(self.error(e)),
+            }
         }
     }
 
@@ -428,7 +572,7 @@ impl WebDav {
         }
     }
 
-    /// `Ok(false)` when the server does not support moving files.
+    /// `Ok(false)` when the server can't move the file there ([`move_failed`]).
     fn rename(&self, from: &str, to: &str) -> Result<bool> {
         let url = self.url(from, false);
         // Once: after a lost answer the file is already moved, and a second
@@ -436,13 +580,16 @@ impl WebDav {
         let res = self.once("MOVE", &url, || self.req(&self.agent, "MOVE", &url).set("Destination", self.url(to, false).as_str()).set("Overwrite", "T").call());
         match res {
             Ok(_) => Ok(true),
-            Err(ureq::Error::Status(403 | 405 | 501 | 502, _)) => Ok(false),
+            Err(ureq::Error::Status(code, _)) if move_failed(code) => {
+                crate::logger::log("cloud", format!("WebDAV MOVE of {}: HTTP {code}; uploading without it", url.path()));
+                Ok(false)
+            }
             Err(e) => Err(self.error(e)),
         }
     }
 
     fn put_atomic(&self, path: &str, body: Body) -> Result<()> {
-        if !self.atomic {
+        if !self.atomic.load(Ordering::Relaxed) {
             return self.put(path, &body);
         }
         let tmp = temp_name(path);
@@ -450,8 +597,14 @@ impl WebDav {
         match self.rename(&tmp, path) {
             Ok(true) => Ok(()),
             Ok(false) => {
+                // The file first: what is cleaned up can wait, and whatever
+                // the failed MOVE left in its place is replaced.
+                let put = self.put(path, &body);
+                if put.is_ok() {
+                    self.atomic.store(false, Ordering::Relaxed);
+                }
                 let _ = self.remove(&tmp);
-                self.put(path, &body)
+                put
             }
             Err(e) => {
                 let _ = self.remove(&tmp);
@@ -461,11 +614,14 @@ impl WebDav {
     }
 
     fn get(&self, agent: &ureq::Agent, path: &str) -> Result<Option<ureq::Response>> {
+        self.get_with(agent, path, |req| req)
+    }
+
+    fn get_with(&self, agent: &ureq::Agent, path: &str, with: impl Fn(ureq::Request) -> ureq::Request) -> Result<Option<ureq::Response>> {
         let url = self.url(path, false);
-        match self.idempotent("GET", &url, || self.req(agent, "GET", &url).call()) {
+        match self.idempotent("GET", &url, || with(self.req(agent, "GET", &url)).call()) {
             Ok(r) => Ok(Some(r)),
-            Err(ureq::Error::Status(404, _)) => Ok(None),
-            Err(e) => Err(self.error(e)),
+            Err(e) => self.missing(e).map(|()| None),
         }
     }
 }
@@ -496,7 +652,7 @@ impl Store for WebDav {
     fn list(&self, dir: &str) -> Result<Vec<Entry>> {
         check_path(dir)?;
         let url = self.url(dir, true);
-        let Some(items) = self.propfind(&url, "1", PROPFIND_LIST)? else {
+        let Some(items) = self.propfind_all(&url, PROPFIND_LIST)? else {
             return Ok(Vec::new());
         };
         let me = decode(url.path());
@@ -538,6 +694,14 @@ impl Store for WebDav {
         Ok(())
     }
 
+    fn open_part(&self, path: &str, from: u64, len: Option<u64>) -> Opened {
+        let open = || {
+            check_path(path)?;
+            Ok(self.get_with(&self.bulk, path, |req| part::ranged(req, from, len))?.map(|r| Part::of(r, from)))
+        };
+        Some(open())
+    }
+
     fn write(&self, path: &str, data: &[u8]) -> Result<()> {
         check_path(path)?;
         self.put_atomic(path, Body::Bytes(data))
@@ -552,8 +716,8 @@ impl Store for WebDav {
         check_path(path)?;
         let url = self.url(path, false);
         match self.idempotent("DELETE", &url, || self.req(&self.agent, "DELETE", &url).call()) {
-            Ok(_) | Err(ureq::Error::Status(404, _)) => Ok(()),
-            Err(e) => Err(self.error(e)),
+            Ok(_) => Ok(()),
+            Err(e) => self.missing(e),
         }
     }
 
@@ -616,6 +780,38 @@ mod tests {
         assert!(jgy.is_nutstore() && !other.is_nutstore());
         assert!(format!("{:#}", jgy.error(refused())).contains("401"));
         assert_ne!(format!("{:#}", jgy.error(refused())), format!("{:#}", other.error(refused())), "Nutstore names the app password");
+    }
+
+    #[test]
+    fn nutstore_is_uploaded_to_directly() {
+        let direct = |url: &str| !WebDav::new(url, "me", "x", "Ludonimbus", Duration::from_secs(5)).unwrap().atomic.into_inner();
+        assert!(direct("https://dav.jianguoyun.com/dav/"));
+        assert!(!direct("https://nas.local:5006/"));
+    }
+
+    #[test]
+    fn a_failed_answer_is_told_by_its_message() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="no"?><d:error xmlns:d="DAV:" xmlns:s="http://ns.jianguoyun.com"><s:exception>DuplicateName</s:exception><s:message>The object on path /games/a.zip existed</s:message></d:error>"#;
+        assert_eq!(reason(xml), "The object on path /games/a.zip existed");
+        assert_eq!(reason(" Internal Server Error "), "Internal Server Error");
+        assert_eq!(reason("<d:error xmlns:d=\"DAV:\"/>"), "<d:error xmlns:d=\"DAV:\"/>");
+        assert_eq!(reason(&"x".repeat(900)).len(), 300);
+        assert_eq!(reason(""), "");
+
+        assert!(is_missing(404, ""));
+        assert!(is_missing(409, "<s:exception>AncestorsNotFound</s:exception>"));
+        assert!(!is_missing(409, xml) && !is_missing(409, "") && !is_missing(500, "AncestorsNotFound"));
+    }
+
+    #[test]
+    fn finds_the_next_page_of_a_listing() {
+        let nutstore = r#"<https://dav.jianguoyun.com/dav/a%2520b/?marker=x%2Fy>; rel="next""#;
+        assert_eq!(next_link([nutstore]), Some("https://dav.jianguoyun.com/dav/a%2520b/?marker=x%2Fy"));
+        assert_eq!(next_link([r#"<?p=1>; rel="prev first", <?p=3,4>; title="a, b"; REL = "last Next""#]), Some("?p=3,4"));
+        assert_eq!(next_link(["<?p=1>; rel=prev", "<?p=3>; rel=next"]), Some("?p=3"));
+        assert_eq!(next_link([r#"<https://nas.local/style.css>; rel="preload", <?p=2>; rev="next""#]), None);
+        assert_eq!(next_link(["", "next", "<?p=2", "<>"]), None);
+        assert_eq!(next_link([]), None);
     }
 
     #[test]

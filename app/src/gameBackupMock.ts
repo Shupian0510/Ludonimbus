@@ -3,7 +3,7 @@ import type {
   BackupExternal,
   BackupFile,
   BackupInfo,
-  BackupNeeded,
+  BackupRestoreFile,
   CloudEntry,
   PartKind,
   PartSummary,
@@ -21,7 +21,7 @@ const GB = 1024 ** 3;
 const mockExternal: Record<string, { [key in string]: BackupExternal }> = {};
 let legacyDismissed = false;
 
-/** The game's big files (Game files → Files not uploaded). */
+/** The game's big files (Game files → Big files). */
 function bigFiles(key: string): BackupFile[] {
   return key === "bloodborne-lantern"
     ? [
@@ -43,7 +43,10 @@ const mockDrive: Record<string, CloudEntry[]> = {
     { name: "Switch", isDir: true, size: 0 },
   ],
   "Games/PS4": [{ name: "main.pkg", isDir: false, size: 21.1 * GB }],
-  "Games/Switch": [{ name: "romfs.bin", isDir: false, size: 14.6 * GB }],
+  "Games/Switch": [
+    { name: "Fire Emblem (EU).bin", isDir: false, size: 14.6 * GB },
+    { name: "update.nsp", isDir: false, size: 2.1 * GB },
+  ],
   Documents: [],
 };
 
@@ -128,7 +131,8 @@ function info(key: string): BackupInfo {
   const missing = key === "bloodborne-lantern";
   return {
     hasCloud: true,
-    cloudKind: "googleDrive",
+    // "?cloud=quark": a cloud with folders to choose from.
+    cloudKind: (new URLSearchParams(location.search).get("cloud") ?? "googleDrive") as BackupInfo["cloudKind"],
     slow: false,
     root,
     rootExists: !missing,
@@ -146,7 +150,6 @@ function info(key: string): BackupInfo {
     programOptional: false,
     withProgram: false,
     external: mockExternal[key] ?? {},
-    outsideUnsupported: null,
     // An old version that still has the emulator in it.
     legacy: missing && !legacyDismissed ? { versions: ["01JB1"], bytes: 0.3 * GB, canDelete: false } : null,
     job: null,
@@ -205,35 +208,47 @@ export async function gameBackupMock(cmd: string, args: Record<string, unknown>)
       return delay(bigFiles(key), 400);
     case "game_backup_cloud_list":
       return delay(mockDrive[String(args.dir)] ?? [], 350);
+    case "game_backup_restore_match":
     case "game_backup_cloud_match": {
-      const dir = String(args.dir);
+      const dir = args.dir as string | null;
+      const all = Object.entries(mockDrive).flatMap(([d, list]) => list.filter((e) => !e.isDir).map((e) => ({ path: d ? `${d}/${e.name}` : e.name, size: e.size })));
+      const there = all.filter((e) => (dir === null ? (args.paths as string[]).includes(e.path) : !dir || e.path.startsWith(`${dir}/`)));
       const found: Record<string, string> = {};
       for (const f of bigFiles(key)) {
-        const name = f.path.split("\\").pop()!;
-        const hit = Object.entries(mockDrive).find(([d, list]) => (d === dir || d.startsWith(dir ? `${dir}/` : "")) && list.some((e) => e.name === name && e.size === f.size));
-        if (hit) found[f.logical] = hit[0] ? `${hit[0]}/${name}` : name;
+        const hit = there.find((e) => e.size === f.size);
+        if (hit) found[f.logical] = hit.path;
       }
-      return delay(found, 600);
+      return delay({ picked: there.length, found }, 2000);
+    }
+    case "game_backup_restore_pick":
+    case "game_backup_cloud_pick": {
+      const big = bigFiles(key);
+      return delay({ picked: 1, found: big.length ? { [big[0].logical]: `1AbCdEfGhIjKlMnOp/${big[0].path.split("\\").pop()!}` } : {} }, 4000);
     }
     case "game_backup_pick_attachment":
       return delay("C:\\Users\\me\\Downloads\\how-to-get-it.txt");
-    case "game_backup_needs": {
+    case "game_backup_sources": {
       // Files kept by checksum alone are asked for.
       const ext = mockExternal[key] ?? {};
-      const needed: BackupNeeded[] = bigFiles(key)
-        .filter((f) => ext[f.logical] && ext[f.logical].cloud === null)
-        .map((f) => ({
+      const files = bigFiles(key).map((f): BackupRestoreFile => {
+        const x = ext[f.logical];
+        return {
           logical: f.logical,
           name: f.path.split("\\").pop()!,
           size: f.size,
-          hash: "0".repeat(64),
-          cloud: null,
-          attachment: ext[f.logical].attachment ? { id: "1".repeat(64), name: ext[f.logical].attachment!.split("\\").pop()!, size: 900 } : null,
-        }));
-      return delay(needed);
+          source: !x ? "backup" : x.cloud !== null ? "cloud" : "user",
+          cloud: x?.cloud ?? null,
+          attachment: x?.attachment ? { id: "1".repeat(64), name: x.attachment.split("\\").pop()!, size: 900 } : null,
+        };
+      });
+      return delay(files.sort((a, b) => Number(b.source === "user") - Number(a.source === "user")));
     }
-    case "game_backup_check_file":
-      return delay(true, 500);
+    case "game_backup_restore_here": {
+      // The big screen's file browser names a file; the system's dialog "picks" the right one.
+      const paths = (args.paths as string[] | null) ?? [`D:\\Downloads\\${bigFiles(key)[0].path.split("\\").pop()!}`];
+      const hit = bigFiles(key).find((f) => paths.some((p) => p.endsWith(f.path.split("\\").pop()!)));
+      return delay({ picked: paths.length, found: hit ? { [hit.logical]: paths[0] } : {} }, 1500);
+    }
     case "game_backup_open_attachment":
       return delay("C:\\Users\\me\\AppData\\Local\\Temp\\Ludonimbus-attachments\\how-to-get-it.txt");
     default:

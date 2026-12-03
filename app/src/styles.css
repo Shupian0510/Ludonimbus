@@ -73,7 +73,10 @@
   --z-toast: 80;
   --z-tooltip: 90;
   color-scheme: dark;
-  font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
+  /* Linux's Chinese sans serifs. Before system-ui and sans-serif: for a weight
+     such as 600, which Noto Sans CJK doesn't have, those give Noto Serif's. */
+  --font-cjk-linux: "Noto Sans CJK SC", "Noto Sans SC", "Source Han Sans SC", "Source Han Sans CN", "WenQuanYi Micro Hei";
+  font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", "Inter Variable", var(--font-cjk-linux), system-ui, sans-serif;
   font-size: 14px;
   color: var(--text);
   background: var(--bg);
@@ -111,7 +114,7 @@ summary,
 }
 code,
 .mono {
-  font-family: "Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace;
+  font-family: "Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace, var(--font-cjk-linux);
   font-size: 12.5px;
 }
 h1,
@@ -122,7 +125,7 @@ h3 {
   letter-spacing: -0.005em;
 }
 h1 {
-  font-family: "Segoe UI Variable Display", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
+  font-family: "Segoe UI Variable Display", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", "Inter Variable", var(--font-cjk-linux), system-ui, sans-serif;
   letter-spacing: -0.012em;
 }
 p {
@@ -599,7 +602,7 @@ textarea.input {
 /* One-click report (ReportDialog.tsx): the text the user reads before it goes out. */
 textarea.input.report-body {
   min-height: 200px;
-  font-family: "Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace;
+  font-family: "Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace, var(--font-cjk-linux);
   font-size: 12px;
   line-height: 1.5;
 }
@@ -3135,7 +3138,7 @@ details.scan-group[open] > summary {
 html.toast-window, html.toast-window body, html.toast-window #root { background: transparent !important; overflow: hidden; }
 .ach-toast { position: fixed; inset: 6px; display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-radius: 6px;
   background: linear-gradient(135deg, rgba(36, 52, 72, 0.97), rgba(12, 14, 19, 0.97)); color: #fff; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
-  border: 1px solid rgba(56, 189, 248, 0.35); animation: ach-in 0.35s ease-out; font-family: "Segoe UI", "Microsoft YaHei UI", sans-serif; }
+  border: 1px solid rgba(56, 189, 248, 0.35); animation: ach-in 0.35s ease-out; font-family: "Segoe UI", "Microsoft YaHei UI", "Inter Variable", var(--font-cjk-linux), sans-serif; }
 .ach-toast.leaving { animation: ach-out 0.5s ease-in forwards; }
 .ach-toast img, .ach-toast .ach-noicon { width: 64px; height: 64px; border-radius: 4px; flex: none; object-fit: cover; background: rgba(255, 255, 255, 0.08); }
 .ach-toast-text { min-width: 0; }
@@ -3922,7 +3925,7 @@ button.member:hover {
   clip-path: inset(50%);
 }
 .hh-path {
-  font-family: "Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace;
+  font-family: "Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace, var(--font-cjk-linux);
   font-size: 15px;
   color: var(--text-2);
   word-break: break-all;

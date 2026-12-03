@@ -82,7 +82,11 @@ fn follow_this_appimage() {
     }
     match ludonimbus_core::service::follow_appimage() {
         Ok(true) => log("the background service runs this AppImage now".into()),
-        Ok(false) => {}
+        // A newer AppImage in the same place: the service runs the old one on.
+        // On its own thread, as it waits for the service's syncs.
+        Ok(false) => {
+            std::thread::spawn(ludonimbus_core::takeover::renew_service);
+        }
         Err(e) => log(format!("could not point the background service at this AppImage: {e:#}")),
     }
     let Ok(cfg) = config::load() else { return };
@@ -154,6 +158,11 @@ fn main() {
     // the controller interface it sees goes to the running one this way.
     if desktop {
         ludonimbus_core::handheld::note_shell_hint();
+    }
+    // Linux: the older copy in the tray, which would take this start over.
+    #[cfg(target_os = "linux")]
+    if desktop {
+        ludonimbus_core::takeover::replace_running();
     }
     let mut builder = tauri::Builder::default();
     // The handheld screen and the wrapper's questions run as their own
@@ -439,6 +448,7 @@ fn main() {
             commands::steam::steam_cloud_take_over_all,
             // Settings
             commands::settings::get_settings,
+            commands::settings::update_rules,
             commands::settings::get_onboarding,
             commands::settings::finish_onboarding,
             commands::settings::get_language,
@@ -544,9 +554,12 @@ fn main() {
             gamebackup::game_backup_files,
             gamebackup::game_backup_cloud_list,
             gamebackup::game_backup_cloud_match,
+            gamebackup::game_backup_cloud_pick,
             gamebackup::game_backup_pick_attachment,
-            gamebackup::game_backup_needs,
-            gamebackup::game_backup_check_file,
+            gamebackup::game_backup_sources,
+            gamebackup::game_backup_restore_here,
+            gamebackup::game_backup_restore_match,
+            gamebackup::game_backup_restore_pick,
             gamebackup::game_backup_open_attachment,
             gamebackup::game_backup_cancel,
             gamebackup::game_backup_job,

@@ -8,7 +8,7 @@
 // back, and finishing it counts as done for the desktop guide too (Settings
 // opens it again).
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, type CloudOnlyView, errorText, type Found, type HandheldInfo, type Overview, type Settings, type StatusReport, type SteamCloudApp } from "../api";
+import { api, type CloudOnlyView, errorText, type Found, type HandheldInfo, type OtherInstall, type Overview, type Settings, type StatusReport, type SteamCloudApp } from "../api";
 import type { LocalFiles } from "../bindings";
 import { groupOf, mergeFound, scanLudusaviOnce } from "../components/addScan";
 import { deckyCanInstall, deckyDone } from "../components/decky";
@@ -79,9 +79,12 @@ export function Guide({ overview, onChanged, onFinish }: { overview: Overview; o
     api.scanQuick().then(setQuick, () => setQuick([]));
     scanLudusaviOnce().then(setLudusavi, () => setLudusavi([]));
     api.steamCloudApps().then(setApps, () => undefined);
+    api.otherInstalls(null).then(setInstalls, () => undefined);
   }, [path, step]);
   // With the games Steam installed that the scans didn't name.
   const [apps, setApps] = useState<SteamCloudApp[]>([]);
+  // And which game each of them is, for the cloud's games: the names alone may differ.
+  const [installs, setInstalls] = useState<OtherInstall[]>([]);
   const found = useMemo(() => {
     const list = mergeFound([quick ?? []], ludusavi ?? []);
     const seen = new Set(list.map((f) => f.storeAppid));
@@ -101,7 +104,7 @@ export function Guide({ overview, onChanged, onFinish }: { overview: Overview; o
   const [busy, setBusy] = useState(false);
 
   // A device joining: the cloud's games ticked (the ones found here, until the user ticks), added and taken.
-  const matches = useMemo(() => matchCloud(cloudGames ?? [], found), [cloudGames, found]);
+  const matches = useMemo(() => matchCloud(cloudGames ?? [], found, installs), [cloudGames, found, installs]);
   const [ticked, setTicked] = useState<Set<string> | null>(null);
   const chosen = useMemo(() => ticked ?? new Set((cloudGames ?? []).filter((c) => matches.get(c.key)).map((c) => c.key)), [ticked, cloudGames, matches]);
   const [joined, setJoined] = useState<string[]>([]);

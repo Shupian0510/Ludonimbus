@@ -19,6 +19,7 @@ export function Browse({
   start,
   onPick,
   onFile,
+  list: from,
   onCancel,
 }: {
   title: string;
@@ -30,6 +31,8 @@ export function Browse({
   onPick: (path: string) => void;
   /** `folder` mode: files are listed too, and one was picked. */
   onFile?: (path: string) => void;
+  /** Folders that aren't this device's (the user's cloud): what one holds, the top for null. */
+  list?: (path: string | null) => Promise<DirListing>;
   onCancel: () => void;
 }) {
   const t = useT();
@@ -39,12 +42,15 @@ export function Browse({
   const [list, setList] = useState<DirListing | null>(null);
   const [error, setError] = useState<string | null>(null);
   const files = mode === "file" || !!onFile ? (exts ?? ["*"]) : null;
+  const hereLabel = from ? t.gameBackup.outside.useFolder : b.pickHere;
   const pickFile = mode === "file" ? onPick : onFile;
+
+  const read = (path: string | null) => (from ? from(path) : api.browseDir(path, files, hidden));
 
   useEffect(() => {
     let live = true;
     setError(null);
-    api.browseDir(at, files, hidden).then(
+    read(at).then(
       (l) => {
         if (!live) return;
         setList(l);
@@ -53,7 +59,7 @@ export function Browse({
         if (!live) return;
         setError(errorText(e));
         // Somewhere that can't be opened (gone, no permission): back to the start.
-        if (list === null) api.browseDir(null, files, hidden).then((l) => live && setList(l), () => undefined);
+        if (list === null && at !== null) read(null).then((l) => live && setList(l), () => undefined);
       },
     );
     return () => void (live = false);
@@ -69,7 +75,7 @@ export function Browse({
 
   const up = () => list?.parent && setAt(list.parent);
   const pickHere = () => list && mode === "folder" && onPick(list.path);
-  useButtons({ b: onCancel, lb: up, x: pickHere, y: () => setHidden((h) => !h) });
+  useButtons({ b: onCancel, lb: up, x: pickHere, y: () => !from && setHidden((h) => !h) });
 
   return (
     <div className="hh-dialog-back" data-nav-scope>
@@ -106,14 +112,14 @@ export function Browse({
                 <Icon name={e.dir ? "folder" : "file"} size={20} /> {e.name}
               </button>
             ))}
-            {list.entries.length === 0 && <p className="muted">{mode === "file" ? b.emptyFiles : files ? b.emptyBoth : b.empty}</p>}
+            {list.entries.length === 0 && <p className="muted">{from ? t.gameBackup.outside.empty : mode === "file" ? b.emptyFiles : files ? b.emptyBoth : b.empty}</p>}
             {list.more && <p className="muted">{b.more}</p>}
           </div>
         )}
         <div className="hh-dialog-buttons">
           {mode === "folder" && (
             <button data-nav className="primary" onClick={pickHere} disabled={!list}>
-              <Glyph b="x" /> {b.pickHere}
+              <Glyph b="x" /> {hereLabel}
             </button>
           )}
           <button data-nav onClick={onCancel}>
@@ -123,9 +129,9 @@ export function Browse({
         <Hints
           items={[
             ["a", pickFile ? b.openOrPick : b.open],
-            ...(mode === "folder" ? ([["x", b.pickHere]] as Array<["x", string]>) : []),
+            ...(mode === "folder" ? ([["x", hereLabel]] as Array<["x", string]>) : []),
             ["lb", b.up],
-            ["y", hidden ? b.hideHidden : b.showHidden],
+            ...(from ? [] : ([["y", hidden ? b.hideHidden : b.showHidden]] as Array<["y", string]>)),
             ["b", t.handheld.cancel],
           ]}
         />

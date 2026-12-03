@@ -501,9 +501,11 @@ gamebackup/cleanup.json                          正在清理（全局锁）
 
 - 文件条目多一个可选字段 `x`（`External`）：`cloud` 是它在云盘里的位置（从「整个网盘」的顶层算），没有 `cloud` 就是只记校验值；`attachment` 是用户附的小文件（最多 4 MB），**按数据块存**（`chunks/<BLAKE3>`），清理时和数据块一起按「有没有版本在用」处理。
 - 有 `x` 的文件不占切块流（`stream_size` 为 0）。有这种文件的版本写成**格式 3**，没有的照旧写格式 2：只认格式 2 的版本拒绝格式 3 的版本，而不是恢复错。
-- 「整个网盘」（`cloud::outside_store`）：本地或同步文件夹的上一级、WebDAV 填的地址（含坚果云）、S3 整个桶、OpenList 里整个夸克或百度网盘（OpenList 的管理员 WebDAV，只在本机）。Google Drive（`drive.file`）和自己的百度应用（只能读写应用目录）不支持，`outside_unsupported` 写明原因。
+- 「整个网盘」（`cloud::outside_store`）：本地或同步文件夹的上一级、WebDAV 填的地址（含坚果云）、S3 整个桶、OpenList 里整个夸克或百度网盘（OpenList 的管理员 WebDAV，只在本机）。Google Drive（`drive.file`）和自己的百度应用（只能读写应用目录）不支持，`outside_unsupported` 写明原因。**1.1.0 起都支持**：Google Drive 用 Picker 选文件，按编号读；自己的百度应用读整个网盘；全部只读（`store::ReadOnly`），夸克和百度列目录时让 OpenList 重新读。
 - 备份：在云盘里的文件按「同一位置、同样大小」核对，对不上就照常上传（`uploaded_instead`）；每次备份都重新核对，上一个版本指向的那份变了，组件就重新备份。只记校验值的文件读一遍算 BLAKE3（大文件按路径、大小、修改时间缓存），不上传。
 - 恢复：`restore::needs` 列出要用户提供的文件（不在原位、没选、云盘里也没有一样的）；`Targets.provided` 是用户选的文件，复制前后都按 BLAKE3 核对，放到旁边的临时文件里，对了才挪到位。
+- 1.1.0：选文件或文件夹，同样大小的抽查几处内容（`copies::find_in`），Google Drive 比 MD5；恢复时的下载能接着下（`cloud/part.rs`）。
+- 1.1.0：恢复时每个大文件（8 MB 以上的和不在数据块里的）可以换成用户选的一份（`sources.rs`，`Targets::provided` / `from_cloud`）。本机的比 BLAKE3；云盘里的比几段：上传过的文件取整块都在它里面的数据块，不在数据块里的取备份时记下的 `External::pieces`。选了的文件不下载数据块，放进去之前完整核对。
 - 没做：「复制一份」、压缩包作为来源、通过 Ludonimbus 下载（B2）、官方发布包（B3）。
 
 ### 10.5 怎么确认「对得上」

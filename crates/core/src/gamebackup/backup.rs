@@ -10,7 +10,7 @@ use super::cache::FileCache;
 use super::chunker::{Chunker, Params};
 use super::components::{self, Planned, PlannedFile};
 use super::format::{Attachment, ChunkRef, Component, External, FileEntry, Manifest, Summary};
-use super::{chunk, remote, restore, retry, Cancelled, ExternalSetting, MAX_ATTACHMENT};
+use super::{chunk, copies, remote, restore, retry, Cancelled, ExternalSetting, MAX_ATTACHMENT};
 use crate::cloud::store::Store;
 use crate::config::{DeviceConfig, GameEntry};
 use anyhow::{anyhow, bail, Context, Result};
@@ -466,7 +466,8 @@ fn upload_and_commit(
                     };
                     up.read.fetch_add(f.size, Ordering::Relaxed);
                     outside_hashes.insert(i, hash);
-                    outside_x.insert(i, External { cloud: want.cloud.clone(), attachment });
+                    let pieces = copies::pieces(&f.abs, f.size).with_context(|| crate::tr!("无法读取 {}", "Can't read {}", f.abs.display()))?;
+                    outside_x.insert(i, External { cloud: want.cloud.clone(), attachment, pieces });
                 }
                 let stream: Vec<PlannedFile> = p.files.iter().enumerate().filter(|(i, _)| !outside_x.contains_key(i)).map(|(_, f)| f.clone()).collect();
                 let mut chunks = Vec::new();

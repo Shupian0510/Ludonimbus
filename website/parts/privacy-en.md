@@ -1,4 +1,4 @@
-Effective date: December 2, 2026 (updates the December 1, 2026 version: the app on the Switch contacts GitHub to check for new versions of itself; turning off a Switch's direct cloud access, or removing it, no longer makes the computer revoke the Google sign-in made for it, because Google then signs out every device)
+Effective date: December 3, 2026 (updates the December 2, 2026 version: for backing up and restoring game files, you can choose files already in your cloud, and Ludonimbus reads those files: in Google's file picker for Google Drive, in Ludonimbus for other clouds, also when connected with your own Baidu app)
 
 Ludonimbus is an open-source desktop application, mainly for Windows and also for Linux and the Steam Deck, that backs up and syncs game save files. It runs entirely on your computer. Normally it contacts no server run by the developer: the developer runs one service, which forwards problem reports, and it is used only when you report a problem and click "Send to the developer" (see [Problem reports](#problem-reports)). Apart from reports you send this way, the developer does not collect, receive, or store any of your data.
 
@@ -6,14 +6,15 @@ Ludonimbus is an open-source desktop application, mainly for Windows and also fo
 
 If you choose to connect Google Drive, Ludonimbus asks for these permissions:
 
-- `https://www.googleapis.com/auth/drive.file` — to create, read, update, and delete **only the files that Ludonimbus itself creates** in your Google Drive. It cannot see or change any other file in your Drive.
+- `https://www.googleapis.com/auth/drive.file` — to create, read, update, and delete **only the files that Ludonimbus itself creates** in your Google Drive, and to access **files you choose yourself in Google's file picker**. It cannot see or change any other file in your Drive.
 - `openid` and `email` — to show which Google account is connected inside the app.
 
 ## How the data is used
 
 - Ludonimbus creates a folder named `Ludonimbus` in your Google Drive and stores in it: compressed copies of your game save files; information about each save (which device, when, file names, sizes, checksums, the game version that wrote it, a name you gave it); a record per game (its name, its identifiers on each platform, where its saves are kept, the shelves you put it on such as "Finished"); and a small file per device with its device name, operating system, app version and which games it has.
 - These files are used only to provide the app's features: restoring a save, showing the list of saves, and syncing between your own devices.
-- Your email address is only displayed in the app's settings.
+- If you choose files already in your Drive in Google's file picker when backing up or restoring game files, Ludonimbus reads their names, sizes, checksums and a few short parts to tell which are the game's files. A backup keeps the matching files' ids, names and checksums, and restoring downloads them. Ludonimbus does not change or delete these files.
+- Your email address is only displayed in the app's settings, and given to Google when its file picker is opened, so that it uses the same account.
 
 ## How the data is stored
 
@@ -41,11 +42,21 @@ Ludonimbus's use and transfer of information received from Google APIs adheres t
 - If you sign in to Xbox in Settings → Accounts, you enter a code on Microsoft's own page; Ludonimbus only receives the token Microsoft issues to it (scoped to `XboxLive.signin` and staying signed in) and uses it to ask the Xbox network (xboxlive.com) for the games you played, their play time and your achievements. The refresh token is kept in the credential store and what was read stays on this device; neither goes through the developer's servers. Signing out in Settings deletes the token, and you can also revoke it in your [Microsoft account's app permissions](https://account.live.com/consent/Manage).
 - If you sign in to Epic Games in Settings → Accounts, you sign in on Epic's own login page (the window Ludonimbus opens keeps no cookies or history). Ludonimbus exchanges the result for your token with the Epic Games Launcher's public client and uses it to ask Epic for your play time in each game. The refresh token is kept in the credential store and what was read stays on this device; neither goes through the developer's servers. Signing out in Settings deletes the token.
 - If you enter a RetroAchievements user name and Web API key, Ludonimbus uses them to ask retroachievements.org for your achievements in the games you linked and for those games' achievement lists, and downloads the achievement icons. The key is stored in the Windows Credential Manager and can be deleted in Settings.
-- Ludonimbus connects to GitHub to check for new versions of itself, lets Ludusavi download its game database from GitHub, downloads Millennium from its official GitHub releases when you install the Steam plugin, and downloads the open-source TrophyNX achievement rules for Switch games (the request holds only the game's Switch title id). The app on the Switch (from 0.4.0) also asks GitHub for a newer version when it opens, which can be turned off in its About. These requests contain no save data or account information.
+- Ludonimbus connects to GitHub to check for new versions of itself, downloads new game rules from GitHub once a day (the request holds nothing about you; when GitHub can't be reached, they come from jsDelivr's mirror; Settings → About turns this off), lets Ludusavi download its game database from GitHub, downloads Millennium from its official GitHub releases when you install the Steam plugin, and downloads the open-source TrophyNX achievement rules for Switch games (the request holds only the game's Switch title id). The app on the Switch (from 0.4.0) also asks GitHub for a newer version when it opens, which can be turned off in its About. These requests contain no save data or account information.
 - Ludonimbus reads the shortcuts, library and Steam Cloud settings in your Steam folder, to add games and to tell whether Steam Cloud syncs a game. When you turn on auto-sync or choose "Sync" for a game Steam installed, it changes that game's shortcut or launch options, keeping a copy of the original file on your computer. All of this stays on your computer.
 - If you turn on "Allow Switch connections" (off by default), Ludonimbus accepts connections from the Switch consoles you paired, on your local network only, encrypted and with the certificate checked. Saves the Switch sends go to your cloud as described above; the pairing is kept only on your computer.
 - If you turn on "Reach the cloud directly" for a Switch (off by default, per Switch), this computer hands that Switch your cloud's sign-in over the encrypted local connection (a WebDAV app password, an S3 key, or a Google sign-in made in the browser for that Switch alone). The Switch keeps it encrypted on its SD card with its own console's key, and while the computer is off it goes to your cloud itself: its backups go into its own folder there, and the computer takes them into the save library when it runs next. Saves travel only between the Switch and your cloud, never through the developer's servers. When you turn it off or remove the Switch, the computer deletes its own copy of the Google sign-in made for the Switch, and the Switch deletes the connection it was given the next time it connects to the computer; until then that stays valid. To end it right away, change the WebDAV password or S3 key at the cloud, or for Google remove Ludonimbus at [myaccount.google.com/permissions](https://myaccount.google.com/permissions) (Google can't revoke a single device, so every device is signed out).
 - A `.lnsave` file you export from the Saves tab holds the save files themselves and the game's name, its identifiers on each platform, the platform, the time and the game version. It holds no device name, device ID, account or local folders. It stays where you save it, and you decide whom to give it to.
+
+## Game files already in your cloud {#files-in-cloud}
+
+When backing up or restoring game files you can click "Choose from the cloud…" to say that a big file is already in your cloud: a backup then needn't upload it, and a restore downloads it from there. Only then does Ludonimbus look outside its own folder (in Google Drive it sees only the files you choose in Google's file picker, as described above):
+
+- It lists the folders you open in the dialog and, with "Find in this folder", that folder and those below it.
+- Of files of the same size as your game's (or, when restoring, the backup's), it reads a few short parts to compare them.
+- For the files it recognizes when backing up, it keeps their place in your cloud, size and checksum in the backup; later backups check that they are still there, and restoring downloads them.
+
+These files are only read. They are never changed, moved or deleted, and not sent anywhere else.
 
 ## Baidu Netdisk {#baidu-netdisk}
 
@@ -64,7 +75,7 @@ Ludonimbus has no built-in Baidu Netdisk app. This applies only if you connect B
 
 The account-info API also returns fields such as the membership type; Ludonimbus neither stores nor uses them. The app folder (`/apps/Ludonimbus` in the netdisk) holds compressed copies of your saves with the information of each save (time, device name, file names, sizes, checksums, game version, a name you gave it), one small file per device (device name, operating system, app version, which games it has), the game definitions and records (identifiers on each platform, where the saves are kept, shelves), and, if you turn those features on, play time, Steam screenshots, custom artwork, achievement records and game backups.
 
-**Access scope.** Ludonimbus only reads and writes that one folder and never lists, reads, changes or deletes any other file in your netdisk. Baidu's open platform also restricts apps to their own folder on the server side, and Ludonimbus drops `..` from paths so that no path can point outside it.
+**Access scope.** Ludonimbus writes only to that one folder and never changes or deletes any other file in your netdisk; normally it lists and reads only that folder too. The one exception is when you [choose game files already in your cloud](#files-in-cloud): it then lists the folders you open and reads the files you choose. Apart from that, Ludonimbus drops `..` from paths so that no path can point outside the folder, and Baidu's open platform restricts where an app may write on the server side.
 
 **Revoking access.**
 

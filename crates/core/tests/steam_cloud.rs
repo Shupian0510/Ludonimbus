@@ -337,6 +337,7 @@ fn games_installed_through_steam() {
     without_steam_cloud(root, &runner);
     batches(root);
     by_steams_notes(root);
+    by_steams_settings(root);
     new_installs(root);
     through_steam(root, &runner);
     chosen_inside_steam(root, &runner);
@@ -953,6 +954,105 @@ fn by_steams_notes(root: &Path) {
     note(OTHER, &["SF_SAVE_GAME0.sav"]);
     let err = format!("{:#}", steamcloud::add(&d.cfg(), ACCOUNT, OTHER, FoundChoice::default(), false).unwrap_err());
     assert!(err.contains("save location"), "{err}");
+}
+
+/// A game Steam never synced here, which nothing else knows (another
+/// edition under an app id of its own: the Asian Trails of Cold Steel III):
+/// where its developer told Steam Cloud to look.
+fn by_steams_settings(root: &Path) {
+    let store = Logged::default();
+    let d = Device::new(root, &store, "SettingsOfSteam");
+    let game_dir = |name: &str| d.steam.root.join("steamapps").join("common").join(name);
+    let set_up = |apps: &[(u32, &str)]| {
+        let dir = d.steam.root.join("appcache");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("appinfo.vdf"), ludonimbus_core::appinfo::write_for_tests(apps)).unwrap();
+    };
+    let ufs = |path: &str| {
+        format!(
+            r#""appinfo" {{ "ufs" {{ "quota" "1000" "maxnumfiles" "10" "savefiles" {{ "0" {{ "root" "gameinstall" "path" "{path}" "pattern" "*.dat" }} }} }} }}"#
+        )
+    };
+    let add = |appid: u32| steamcloud::add(&d.cfg(), ACCOUNT, appid, FoundChoice::default(), false);
+
+    // A rule for this very app goes before what the database and Steam
+    // say, not before what the user chose.
+    let rules = r#"
+- { name: Fake, steam: [1000, 1001], saves: ["{install}/ByRule/**"], exclude: ["{install}/ByRule/*.log"] }
+- { name: Known, steam: [3000], ludusavi: Some Title }
+"#;
+    let files = [("adapters/steam-games.yaml".to_string(), rules.to_string())].into();
+    ludonimbus_core::rulepack::use_for_tests(ludonimbus_core::rulepack::Pack { version: 4_000_000_000, files });
+    let ruled = add(APPID).unwrap();
+    assert_eq!((ruled.saves.clone(), ruled.exclude.clone()), (vec!["{install}/ByRule/**".to_string()], vec!["{install}/ByRule/*.log".to_string()]));
+    games::remove(&ruled.key).unwrap();
+    let chosen = FoundChoice { saves: vec!["{install}/Mine/**".into()], ..Default::default() };
+    let chosen = steamcloud::add(&d.cfg(), ACCOUNT, APPID, chosen, false).unwrap();
+    assert_eq!((chosen.saves.clone(), chosen.exclude.is_empty()), (vec!["{install}/Mine/**".to_string()], true));
+    games::remove(&chosen.key).unwrap();
+    let titled = add(KNOWN).unwrap();
+    assert_eq!((titled.saves.is_empty(), titled.ludusavi_title.as_deref()), (true, Some("Some Title")));
+    games::remove(&titled.key).unwrap();
+    ludonimbus_core::rulepack::use_for_tests(ludonimbus_core::rulepack::Pack { version: 4_000_000_001, files: Default::default() });
+
+    // Nothing known: said so, for the user to point at the saves.
+    let done = steamcloud::add_many(&d.cfg(), &[OTHER]);
+    assert!(done[0].saves_unknown && done[0].key.is_none(), "{done:?}");
+    let (other, saves) = (ufs("Saves"), ufs("Profile"));
+    set_up(&[(OTHER, &other), (KNOWN, &saves)]);
+    // Before it ever saved. Steam Cloud will keep it, so it is backed up only.
+    let entry = add(OTHER).unwrap();
+    assert_eq!((entry.saves.clone(), entry.ludusavi_title.clone()), (vec!["{install}/Saves/*.dat".to_string()], None));
+    assert_eq!(entry.store.as_ref().unwrap().mode, StoreMode::Backup);
+    write(&game_dir("Other Game").join("Saves").join("save000.dat"), "s");
+    write(&game_dir("Other Game").join("Saves").join("debug.log"), "l");
+    let (files, _) = snapshot::scan_own(&entry).unwrap();
+    assert_eq!(files.into_iter().map(|f| f.logical).collect::<Vec<_>>(), ["install/Saves/save000.dat"]);
+
+    // All of a folder: not the file Steam marks it with, which is there
+    // before the game ever saved.
+    let all = ufs("All").replace("*.dat", "*");
+    set_up(&[(OTHER, &other), (KNOWN, &saves), (APPID, &all)]);
+    write(&game_dir("Fake Game").join("All").join("steam_autocloud.vdf"), "m");
+    let whole = add(APPID).unwrap();
+    assert_eq!(whole.saves, ["{install}/All/**"]);
+    assert!(snapshot::scan_own(&whole).unwrap().0.is_empty());
+    write(&game_dir("Fake Game").join("All").join("a").join("slot"), "s");
+    assert_eq!(snapshot::scan_own(&whole).unwrap().0.len(), 1);
+
+    // With Steam Cloud off, Steam won't: synced like any other game, until
+    // it is on again.
+    games::remove(&entry.key).unwrap();
+    d.steam.set_shared(ALL_OFF);
+    let entry = add(OTHER).unwrap();
+    assert_eq!(entry.store.as_ref().unwrap().mode, StoreMode::Managed);
+    assert!(steamcloud::recheck(&d.cfg(), &entry).unwrap().is_none());
+    d.steam.set_shared("");
+    let back = steamcloud::recheck(&d.cfg(), &entry).unwrap().expect("backup only again");
+    assert_eq!(back.store.unwrap().mode, StoreMode::Backup);
+
+    // Ludusavi's database has the game by this app id: it goes first while
+    // no file says otherwise, and no more once one does.
+    let manifest = |steam: &str| format!("Known Game:\n  files:\n    \"<base>/OtherEdition\": {{}}\n{steam}");
+    let database = |steam: &str| write(&d.home.join("ludusavi").join("manifest.yaml"), &manifest(steam));
+    database("  steam:\n    id: 3000\n");
+    let known = add(KNOWN).unwrap();
+    assert_eq!((known.saves.is_empty(), known.ludusavi_title.as_deref()), (true, Some("Known Game")));
+    games::remove(&known.key).unwrap();
+    // It has it as another edition's: what is set up for this one goes first.
+    database("  id:\n    steamExtra:\n      - 3000\n  steam:\n    id: 9999\n");
+    let known = add(KNOWN).unwrap();
+    assert_eq!((known.saves.clone(), known.ludusavi_title.clone()), (vec!["{install}/Profile/*.dat".to_string()], None));
+    games::remove(&known.key).unwrap();
+    // Unless the user chose the title.
+    let choice = FoundChoice { ludusavi_title: Some("Known Game".into()), ..Default::default() };
+    let known = steamcloud::add(&d.cfg(), ACCOUNT, KNOWN, choice, false).unwrap();
+    assert_eq!((known.saves.is_empty(), known.ludusavi_title.as_deref()), (true, Some("Known Game")));
+    games::remove(&known.key).unwrap();
+    database("  steam:\n    id: 3000\n");
+    write(&game_dir("Known Game").join("Profile").join("p.dat"), "p");
+    let known = add(KNOWN).unwrap();
+    assert_eq!((known.saves.clone(), known.ludusavi_title.clone()), (vec!["{install}/Profile/*.dat".to_string()], None));
 }
 
 /// All backup only; all taken over (only with Steam Cloud off for every

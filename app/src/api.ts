@@ -77,6 +77,7 @@ import type {
   SyncFolder,
   TransferPlan,
   TrashedSnapshot,
+  RulesStatus,
   UpdateInfo,
 } from "./bindings";
 
@@ -191,6 +192,7 @@ export type {
   TrashedSnapshot,
   Trigger,
   UnsentSave,
+  RulesStatus,
   UpdateInfo,
   UpdateProgress,
 } from "./bindings";
@@ -553,6 +555,7 @@ export const api = {
   finishOnboarding: (usage: string[]) => invoke<void>("finish_onboarding", { usage }),
   setLanguage: (language: string) => invoke<void>("set_language", { language }),
   checkUpdate: () => invoke<UpdateInfo>("check_update"),
+  updateRules: () => invoke<RulesStatus>("update_rules"),
   installUpdate: () => invoke<void>("install_update"),
   /** 「全部同步」 for one game: upload what changed here, write nothing into its saves, and say how it stands. */
   uploadGame: (key: string) => invoke<UploadResult>("upload_game", { key }),

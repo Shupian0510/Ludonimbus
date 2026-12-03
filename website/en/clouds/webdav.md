@@ -80,7 +80,7 @@ Since 0.5, Quark [connects in one click](./quark.md): Ludonimbus downloads and r
 [OpenList](https://github.com/OpenListTeam/OpenList) (a community fork of AList) can mount Baidu Netdisk, Aliyun Drive, Quark and many other netdisks and serve them over WebDAV. Ludonimbus has no direct connection to Baidu Netdisk or Aliyun Drive, so OpenList is how to use them today. OpenList is an independent third-party open-source tool; whether using it fits a netdisk's user agreement is for you to judge.
 
 1. Install and run OpenList (the Windows program or Docker), open its admin page and add your netdisk as a storage, following OpenList's documentation. Note the mount path, for example `/Quark`.
-2. The OpenList user you connect with needs WebDAV read and manage permissions (the admin account has them).
+2. The OpenList user you connect with needs the WebDAV read and manage permissions ticked. Check the admin account too: recent OpenList gives it only read.
 3. In Ludonimbus, click "OpenList / AList":
 
 | Field | Value |

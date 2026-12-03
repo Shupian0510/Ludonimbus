@@ -149,14 +149,14 @@ cargo run -p ludonimbus-cli -- game-backup backup botw --dry-run        # 会备
 ```powershell
 ./scripts/clean-workspace.ps1                   # 只列出会删什么，不动任何东西
 ./scripts/clean-workspace.ps1 -Apply            # 清理
-./scripts/clean-workspace.ps1 -InstallSchedule  # 每天 04:30 自动清理（计划任务），-RemoveSchedule 取消
+./scripts/clean-workspace.ps1 -Apply -Done ../Ludonimbus-wt/<名字>  # 这个 worktree 用完了：不等它闲置（在主检出里运行）
 ./scripts/clean-workspace.ps1 -CompactWsl       # 管理员终端：关闭 WSL，把里面空出来的空间还给 Windows
 ```
 
 | 清理什么 | 条件 |
 |---|---|
-| worktree（分支留着） | PR 已合并，而且 HEAD 就是合并的那个提交；没有未提交的改动；12 小时没用；被忽略的文件只有能重新生成的 |
-| 编译输出（`target/debug`、`target/release` 等） | 超过 10 GB 且 2 小时没用，或 3 天没用；没有 cargo 在编译 |
+| worktree（分支留着） | PR 已合并，而且 HEAD 就是合并的那个提交；没有未提交的改动；12 小时没用（`-Done` 指定的不用等）；被忽略的文件只有能重新生成的 |
+| 编译输出（`target/debug`、`target/release` 等） | 超过 10 GB 且 30 分钟没用，或 3 天没用；没有 cargo 在编译 |
 | 临时文件夹里的仓库副本的编译输出 | 同上 |
 | WSL 里的 `~/target/ludonimbus*` | 同上（`clean-workspace.sh`，在 Linux 上可以直接运行） |
 | WSL 里的测试文件夹 `~/ludo-<主题>/<名字>-<Unix 时间>` | 3 天前的 |

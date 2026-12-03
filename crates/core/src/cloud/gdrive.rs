@@ -14,17 +14,25 @@
 //! [`DriveFile::beats`] says which of them counts and every operation
 //! follows it, so all devices read the same one.
 //!
+//! The same goes for folders, and a folder that counts must not hide what is
+//! in the others of its name: up to 1.0.2 the parallel uploads of the first
+//! game backup made a `chunks` folder each, the device went on with the one
+//! it remembered, and other devices looked in the oldest. So all folders of
+//! one name are one folder: new files go into the one that counts, and
+//! whatever is in any of them is found.
+//!
 //! Finding a file by name is a request of its own, and so is asking whether
 //! a folder is still there. What Drive said a moment ago is kept in a
 //! [`Memo`], so that listing a folder and then reading or writing a few files
 //! in it needs neither.
 
 use super::oauth::{self, describe, GoogleClient};
+use super::part::{self, not_there, Opened, Part};
 use super::retry::{busy_status, retry_wait};
 use super::store::{Entry, Store};
 use super::Unavailable;
 use crate::{paths, util};
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -45,6 +53,11 @@ const FILE_FIELDS: &str = "id,name,size,mimeType,md5Checksum,createdTime,modifie
 const SIMPLE_UPLOAD_MAX: usize = 5 * 1024 * 1024;
 /// What a create or an update asks Drive to answer with.
 const WRITTEN_FIELDS: &str = "id,trashed";
+
+/// How long the folder ids kept on disk are used before Drive is asked again
+/// which folders have that name: another device may have made one at the
+/// same moment (see the top of this file).
+const FOLDERS_KEPT: i64 = 7 * 24 * 3600;
 
 /// Whether Drive turned a request away for the moment. Drive also says
 /// "too many requests" with a 403 and a rate-limit reason; the daily limit
@@ -235,8 +248,12 @@ pub struct GoogleDrive {
     token: Mutex<Option<(String, SystemTime)>>,
     /// Id of the app folder in My Drive, looked up once per process.
     root: Mutex<Option<String>>,
-    /// Sub-folder path (e.g. `games/x/snapshots`) → id, below `root`.
-    folders: Mutex<HashMap<String, String>>,
+    /// Sub-folder path (e.g. `games/x/snapshots`) → the folders of that
+    /// path, below `root`.
+    folders: Mutex<HashMap<String, Folders>>,
+    /// Held while a folder is looked up and made: threads that need the same
+    /// new folder make it once.
+    making: Mutex<()>,
     /// The account's e-mail address (or name), once [`Store::quota`] has
     /// asked Drive for it.
     account: Mutex<Option<String>>,
@@ -250,7 +267,35 @@ struct FolderCache {
     #[serde(default)]
     owner: String,
     root: String,
-    folders: HashMap<String, String>,
+    /// (Files written up to 1.0.2 have one id per path, in `folders`. They
+    /// are not read: the others of that name would stay hidden.)
+    #[serde(default)]
+    paths: HashMap<String, Folders>,
+}
+
+/// The folders a path stands for.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+struct Folders {
+    /// The one that counts first: new files and folders go there.
+    ids: Vec<String>,
+    /// When Drive was asked (Unix seconds).
+    asked: i64,
+}
+
+impl Folders {
+    /// Asked too long ago (or by a clock ahead of this one).
+    fn stale(&self, now: i64) -> bool {
+        !(0..FOLDERS_KEPT).contains(&(now - self.asked))
+    }
+}
+
+/// The part of a search that names the folders to look in.
+fn in_folders(ids: &[String]) -> String {
+    let one = |id: &String| format!("'{}' in parents", esc(id));
+    match ids {
+        [id] => one(id),
+        _ => format!("({})", ids.iter().map(one).collect::<Vec<_>>().join(" or ")),
+    }
 }
 
 impl FolderCache {
@@ -415,10 +460,11 @@ fn body_json(resp: ureq::Response) -> Result<Value> {
     resp.into_json().map_err(|e| anyhow!(Unavailable(e.to_string())))
 }
 
-/// A write did not reach a place readers find: Drive no longer has the file
-/// or folder it named (404), or has the folder in its trash. It reads like
-/// the error it stands for. `put` looks for it to ask Drive about the folder
-/// again instead of trusting the [`Memo`].
+/// Drive no longer has a file or folder a request named (404), or a write
+/// landed in a folder in Drive's trash, where readers don't find it. It reads
+/// like the error it stands for. `put` and [`GoogleDrive::looking_again`]
+/// look for it to ask Drive about the folder again instead of trusting what
+/// was remembered.
 #[derive(Debug)]
 struct Gone(String);
 
@@ -433,9 +479,9 @@ fn is_gone(e: &anyhow::Error) -> bool {
     e.chain().any(|c| c.downcast_ref::<Gone>().is_some())
 }
 
-/// [`drive_error`] for a create or an update: the same message, with a 404
-/// marked as [`Gone`].
-fn write_error(e: ureq::Error) -> anyhow::Error {
+/// [`drive_error`] for a create, an update or a search: the same message, with
+/// a 404 marked as [`Gone`].
+fn missing_error(e: ureq::Error) -> anyhow::Error {
     let gone = matches!(e, ureq::Error::Status(404, _));
     let err = drive_error(e);
     if gone {
@@ -588,6 +634,7 @@ impl GoogleDrive {
             token: Mutex::new(None),
             root: Mutex::new(None),
             folders: Mutex::new(HashMap::new()),
+            making: Mutex::new(()),
             account: Mutex::new(None),
             memo: Mutex::new(Memo::default()),
         }
@@ -604,7 +651,7 @@ impl GoogleDrive {
 
     fn save_cache(&self) {
         let Some(root) = self.root.lock().unwrap_or_else(|e| e.into_inner()).clone() else { return };
-        let cache = FolderCache { owner: self.owner.clone(), root, folders: self.folders.lock().unwrap_or_else(|e| e.into_inner()).clone() };
+        let cache = FolderCache { owner: self.owner.clone(), root, paths: self.folders.lock().unwrap_or_else(|e| e.into_inner()).clone() };
         if let Ok(bytes) = serde_json::to_vec_pretty(&cache) {
             let _ = util::atomic_write(&cache_file(), &bytes);
         }
@@ -638,14 +685,26 @@ impl GoogleDrive {
     /// trashed cached folder is never written into. The check is left out
     /// while the [`Memo`] has the folder as alive; `put` deals with a folder
     /// that went away since.
-    fn writable_folder(&self, parts: &[&str]) -> Result<String> {
-        let id = self.folder_id(parts, true)?.expect("created");
-        let known_alive = self.memo.lock().unwrap_or_else(|e| e.into_inner()).is_alive(&id, Instant::now());
-        if known_alive || self.folder_alive(&id)? {
-            return Ok(id);
+    fn writable_folder(&self, parts: &[&str]) -> Result<Vec<String>> {
+        let ids = self.folder_ids(parts, true)?.expect("created");
+        let known_alive = self.memo.lock().unwrap_or_else(|e| e.into_inner()).is_alive(&ids[0], Instant::now());
+        if known_alive || self.folder_alive(&ids[0])? {
+            return Ok(ids);
         }
         self.forget_folders();
-        Ok(self.folder_id(parts, true)?.expect("created"))
+        Ok(self.folder_ids(parts, true)?.expect("created"))
+    }
+
+    /// Do `f`, and once more with the folders looked up again when Drive no
+    /// longer has one that was remembered.
+    fn looking_again<T>(&self, f: impl Fn() -> Result<T>) -> Result<T> {
+        match f() {
+            Err(e) if is_gone(&e) => {
+                self.forget_folders();
+                f()
+            }
+            done => done,
+        }
     }
 
     /// The `Authorization` value, with a new access token when the one held
@@ -731,7 +790,8 @@ impl GoogleDrive {
                 params.push(("pageToken", p.clone()));
             }
             let url = url::Url::parse_with_params(&format!("{}/files", self.api), &params)?;
-            let v = body_json(self.send(true, |auth| self.agent.get(url.as_str()).set("Authorization", auth).call())?.map_err(drive_error)?)?;
+            // A 404 is a folder of the search that Drive no longer has.
+            let v = body_json(self.send(true, |auth| self.agent.get(url.as_str()).set("Authorization", auth).call())?.map_err(missing_error)?)?;
             out.extend(v["files"].as_array().into_iter().flatten().map(DriveFile::parse));
             match v["nextPageToken"].as_str() {
                 Some(t) => page = Some(t.to_string()),
@@ -755,6 +815,10 @@ impl GoogleDrive {
         if let Some(r) = self.root.lock().unwrap_or_else(|e| e.into_inner()).clone() {
             return Ok(Some(r));
         }
+        let _making = self.making.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(r) = self.root.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+            return Ok(Some(r));
+        }
         let q = format!("name='{}' and 'root' in parents and mimeType='{FOLDER_MIME}' and trashed=false", esc(&self.folder));
         let id = match pick(self.query(&q)?) {
             Some((f, _)) => f.id,
@@ -767,7 +831,8 @@ impl GoogleDrive {
             let mut folders = self.folders.lock().unwrap_or_else(|e| e.into_inner());
             folders.clear();
             if same_root {
-                folders.extend(disk.folders);
+                let now = Utc::now().timestamp();
+                folders.extend(disk.paths.into_iter().filter(|(_, f)| !f.ids.is_empty() && !f.stale(now)));
             }
         }
         *self.root.lock().unwrap_or_else(|e| e.into_inner()) = Some(id.clone());
@@ -779,68 +844,92 @@ impl GoogleDrive {
         Ok(Some(id))
     }
 
-    /// Resolve (optionally creating) a folder path below the app folder.
-    fn folder_id(&self, parts: &[&str], create: bool) -> Result<Option<String>> {
-        let Some(mut parent) = self.root_id(create)? else {
+    /// Resolve (optionally creating) a folder path below the app folder: the
+    /// folders it stands for, the one that counts first.
+    fn folder_ids(&self, parts: &[&str], create: bool) -> Result<Option<Vec<String>>> {
+        let Some(root) = self.root_id(create)? else {
             return Ok(None);
         };
+        let mut parents = vec![root];
         let mut path = String::new();
+        let known = |path: &str| self.folders.lock().unwrap_or_else(|e| e.into_inner()).get(path).map(|f| f.ids.clone());
         for name in parts {
             if !path.is_empty() {
                 path.push('/');
             }
             path.push_str(name);
-            if let Some(id) = self.folders.lock().unwrap_or_else(|e| e.into_inner()).get(&path).cloned() {
-                parent = id;
+            if let Some(ids) = known(&path) {
+                parents = ids;
                 continue;
             }
-            let q = format!("name='{}' and '{}' in parents and mimeType='{FOLDER_MIME}' and trashed=false", esc(name), esc(&parent));
-            let id = match pick(self.query(&q)?) {
-                Some((f, _)) => f.id,
-                None if create => self.create_folder(name, &parent)?,
-                None => return Ok(None),
-            };
-            self.folders.lock().unwrap_or_else(|e| e.into_inner()).insert(path.clone(), id.clone());
+            let _making = self.making.lock().unwrap_or_else(|e| e.into_inner());
+            // Another thread looked it up, or made it, meanwhile.
+            if let Some(ids) = known(&path) {
+                parents = ids;
+                continue;
+            }
+            let asked = Utc::now().timestamp();
+            let q = format!("name='{}' and {} and mimeType='{FOLDER_MIME}' and trashed=false", esc(name), in_folders(&parents));
+            let mut ids = current_first(self.query(&q)?.iter().collect());
+            if ids.is_empty() {
+                if !create {
+                    return Ok(None);
+                }
+                let made = self.create_folder(name, &parents[0])?;
+                // Another device may have made it at the same moment: then
+                // the older of the two counts for both.
+                ids = current_first(self.query(&q)?.iter().collect());
+                if !ids.contains(&made) {
+                    ids.push(made);
+                }
+            }
+            self.folders.lock().unwrap_or_else(|e| e.into_inner()).insert(path.clone(), Folders { ids: ids.clone(), asked });
             self.save_cache();
-            parent = id;
+            parents = ids;
         }
-        Ok(Some(parent))
+        Ok(Some(parents))
     }
 
-    /// Every file (not folder) called `name` directly in a folder: more than
-    /// one when devices created it at the same moment.
-    fn named(&self, parent: &str, name: &str) -> Result<Vec<DriveFile>> {
+    /// Every file (not folder) called `name` directly in the folders of one
+    /// path: more than one when devices created it at the same moment.
+    fn named(&self, folders: &[String], name: &str) -> Result<Vec<DriveFile>> {
         let asked = Instant::now();
-        let q = format!("name='{}' and '{}' in parents and trashed=false", esc(name), esc(parent));
+        let q = format!("name='{}' and {} and trashed=false", esc(name), in_folders(folders));
         let files: Vec<DriveFile> = self.query(&q)?.into_iter().filter(|f| !f.is_folder).collect();
         let ids = current_first(files.iter().collect());
         let mut memo = self.memo.lock().unwrap_or_else(|e| e.into_inner());
         // Only an answer with a file in it shows the folder alive: Drive
-        // finds nothing in a folder that is in its trash.
-        if !ids.is_empty() {
-            memo.saw_alive(parent, asked);
+        // finds nothing in a folder that is in its trash. (Of several
+        // folders, it doesn't say which the file is in.)
+        if !ids.is_empty() && folders.len() == 1 {
+            memo.saw_alive(&folders[0], asked);
         }
-        memo.named(parent, name, ids, asked);
+        memo.named(&folders[0], name, ids, asked);
         Ok(files)
     }
 
     /// Start downloading the file a path stands for. `None` when there is no
     /// such file.
     fn fetch(&self, path: &str) -> Result<Option<ureq::Response>> {
+        self.looking_again(|| self.fetch_once(path))
+    }
+
+    fn fetch_once(&self, path: &str) -> Result<Option<ureq::Response>> {
         let (parts, name) = split_path(path);
-        let Some(folder) = self.folder_id(&parts, false)? else {
+        let Some(folders) = self.folder_ids(&parts, false)? else {
             return Ok(None);
         };
-        let known = self.memo.lock().unwrap_or_else(|e| e.into_inner()).ids(&folder, name, Instant::now());
+        let folder = &folders[0];
+        let known = self.memo.lock().unwrap_or_else(|e| e.into_inner()).ids(folder, name, Instant::now());
         if let Some(id) = known.and_then(|ids| ids.into_iter().next()) {
             if let Some(resp) = self.media(&id)? {
                 return Ok(Some(resp));
             }
             // Deleted since Drive named it. That says nothing about the
             // name, which may have a new file by now: ask.
-            self.memo.lock().unwrap_or_else(|e| e.into_inner()).forget(&folder);
+            self.memo.lock().unwrap_or_else(|e| e.into_inner()).forget(folder);
         }
-        let Some((current, _)) = pick(self.named(&folder, name)?) else {
+        let Some((current, _)) = pick(self.named(&folders, name)?) else {
             return Ok(None);
         };
         self.media(&current.id)
@@ -859,7 +948,7 @@ impl GoogleDrive {
             .send(true, |auth| {
                 start.clone().set("Authorization", auth).set("X-Upload-Content-Type", mime).set("X-Upload-Content-Length", &len).send_json(meta.clone())
             })?
-            .map_err(write_error)?;
+            .map_err(missing_error)?;
         let location =
             resp.header("Location").ok_or_else(|| anyhow!(crate::tr!("Google Drive 没有返回上传地址", "Google Drive returned no upload address")))?.to_string();
         let put = self.bulk.put(&location).set("Content-Type", mime);
@@ -870,7 +959,7 @@ impl GoogleDrive {
                 put.set("Content-Length", &len).send(file.take(size))
             }
         };
-        body_json(sent.map_err(write_error)?)
+        body_json(sent.map_err(missing_error)?)
     }
 
     /// Create a file and give its id.
@@ -892,7 +981,7 @@ impl GoogleDrive {
             let url = format!("{}/files/{file_id}?uploadType=media&fields={WRITTEN_FIELDS}", self.upload);
             body_json(
                 self.send(true, |auth| self.bulk.request("PATCH", &url).set("Authorization", auth).set("Content-Type", mime).send_bytes(&bytes))?
-                    .map_err(write_error)?,
+                    .map_err(missing_error)?,
             )?
         };
         not_in_trash(&written)
@@ -900,8 +989,14 @@ impl GoogleDrive {
 
     /// Start downloading a file's content. `None` when the file is gone.
     fn media(&self, file_id: &str) -> Result<Option<ureq::Response>> {
-        let url = format!("{}/files/{file_id}?alt=media", self.api);
-        match self.send(true, |auth| self.bulk.get(&url).set("Authorization", auth).call())? {
+        self.media_part(file_id, 0, None)
+    }
+
+    /// [`Self::media`], `len` bytes (or all) from `from` on when Drive does that.
+    fn media_part(&self, file_id: &str, from: u64, len: Option<u64>) -> Result<Option<ureq::Response>> {
+        let url = format!("{}/files/{file_id}?alt=media&supportsAllDrives=true", self.api);
+        let get = |auth: &str| part::ranged(self.bulk.get(&url).set("Authorization", auth), from, len).call();
+        match self.send(true, get)? {
             Ok(r) => Ok(Some(r)),
             Err(ureq::Error::Status(404, _)) => Ok(None),
             Err(e) => Err(drive_error(e)),
@@ -926,34 +1021,38 @@ impl GoogleDrive {
             // What was remembered about the folder is forgotten by now, so
             // this time Drive is asked about both, and the folder is made
             // again if need be.
-            Err(e) if is_gone(&e) => self.put_once(path, body),
+            Err(e) if is_gone(&e) => {
+                self.forget_folders();
+                self.put_once(path, body)
+            }
             done => done,
         }
     }
 
     fn put_once(&self, path: &str, body: Body) -> Result<()> {
         let (parts, name) = split_path(path);
-        let folder = self.writable_folder(&parts)?;
+        let folders = self.writable_folder(&parts)?;
+        let folder = folders[0].as_str();
         let mime = mime_for(name);
         let started = Instant::now();
-        let target = self.memo.lock().unwrap_or_else(|e| e.into_inner()).target(&folder, name, started);
+        let target = self.memo.lock().unwrap_or_else(|e| e.into_inner()).target(folder, name, started);
         let (current, others) = match target {
             Target::Update { current, others } => (Some(current), others),
             Target::Create => (None, Vec::new()),
-            Target::Ask => match pick(self.named(&folder, name)?) {
+            Target::Ask => match pick(self.named(&folders, name)?) {
                 Some((current, others)) => (Some(current.id), others.into_iter().map(|f| f.id).collect()),
                 None => (None, Vec::new()),
             },
         };
         let written = match current {
             Some(id) => self.update_content(&id, mime, body).map(|()| id),
-            None => self.create_file(&folder, name, mime, body),
+            None => self.create_file(folder, name, mime, body),
         };
         let id = match written {
             Ok(id) => id,
             Err(e) => {
                 if is_gone(&e) {
-                    self.memo.lock().unwrap_or_else(|e| e.into_inner()).forget(&folder);
+                    self.memo.lock().unwrap_or_else(|e| e.into_inner()).forget(folder);
                 }
                 return Err(e);
             }
@@ -968,8 +1067,11 @@ impl GoogleDrive {
             }
         }
         let mut memo = self.memo.lock().unwrap_or_else(|e| e.into_inner());
-        memo.saw_alive(&folder, started);
-        memo.named(&folder, name, ids, started);
+        // A file that was replaced may be in another folder of that name.
+        if folders.len() == 1 {
+            memo.saw_alive(folder, started);
+        }
+        memo.named(folder, name, ids, started);
         Ok(())
     }
 }
@@ -1049,20 +1151,23 @@ impl Store for GoogleDrive {
 
     fn list(&self, dir: &str) -> Result<Vec<Entry>> {
         let parts: Vec<&str> = dir.split('/').filter(|s| !s.is_empty()).collect();
-        let Some(folder) = self.folder_id(&parts, false)? else {
+        let Some((folders, asked, files)) = self.looking_again(|| {
+            let Some(folders) = self.folder_ids(&parts, false)? else { return Ok(None) };
+            let asked = Instant::now();
+            let files = self.query(&format!("{} and trashed=false", in_folders(&folders)))?;
+            Ok(Some((folders, asked, files)))
+        })?
+        else {
             return Ok(Vec::new());
         };
-        let asked = Instant::now();
-        let q = format!("'{}' in parents and trashed=false", esc(&folder));
-        let files = self.query(&q)?;
         {
             let mut memo = self.memo.lock().unwrap_or_else(|e| e.into_inner());
             // An empty listing does not show the folder alive: that is also
             // what Drive answers for a folder in its trash.
-            if !files.is_empty() {
-                memo.saw_alive(&folder, asked);
+            if !files.is_empty() && folders.len() == 1 {
+                memo.saw_alive(&folders[0], asked);
             }
-            memo.listed(&folder, ids_by_name(&files), asked);
+            memo.listed(&folders[0], ids_by_name(&files), asked);
         }
         Ok(one_per_name(files).into_iter().map(|f| Entry { name: f.name, is_dir: f.is_folder, size: f.size, tag: f.tag, modified: f.modified }).collect())
     }
@@ -1105,31 +1210,7 @@ impl Store for GoogleDrive {
     }
 
     fn remove(&self, path: &str) -> Result<()> {
-        let (parts, name) = split_path(path);
-        let Some(folder) = self.folder_id(&parts, false)? else {
-            return Ok(());
-        };
-        let known = self.memo.lock().unwrap_or_else(|e| e.into_inner()).ids(&folder, name, Instant::now());
-        if let Some(ids) = known {
-            let mut all_there = true;
-            for id in &ids {
-                all_there &= self.delete_file(id)?;
-            }
-            if all_there {
-                self.memo.lock().unwrap_or_else(|e| e.into_inner()).forget_name(&folder, name);
-                return Ok(());
-            }
-            // One of them was gone already, so something else has changed
-            // this name since Drive named its files: ask what is there now.
-            self.memo.lock().unwrap_or_else(|e| e.into_inner()).forget(&folder);
-        }
-        // Every file of that name: a duplicate left behind would turn up as
-        // the file again.
-        for f in self.named(&folder, name)? {
-            self.delete_file(&f.id)?;
-        }
-        self.memo.lock().unwrap_or_else(|e| e.into_inner()).forget_name(&folder, name);
-        Ok(())
+        self.looking_again(|| self.remove_once(path))
     }
 
     fn cache_scope(&self) -> Option<String> {
@@ -1146,9 +1227,206 @@ impl Store for GoogleDrive {
     }
 }
 
+impl GoogleDrive {
+    fn remove_once(&self, path: &str) -> Result<()> {
+        let (parts, name) = split_path(path);
+        let Some(folders) = self.folder_ids(&parts, false)? else {
+            return Ok(());
+        };
+        let folder = &folders[0];
+        let known = self.memo.lock().unwrap_or_else(|e| e.into_inner()).ids(folder, name, Instant::now());
+        if let Some(ids) = known {
+            let mut all_there = true;
+            for id in &ids {
+                all_there &= self.delete_file(id)?;
+            }
+            if all_there {
+                self.memo.lock().unwrap_or_else(|e| e.into_inner()).forget_name(folder, name);
+                return Ok(());
+            }
+            // One of them was gone already, so something else has changed
+            // this name since Drive named its files: ask what is there now.
+            self.memo.lock().unwrap_or_else(|e| e.into_inner()).forget(folder);
+        }
+        // Every file of that name: a duplicate left behind would turn up as
+        // the file again.
+        for f in self.named(&folders, name)? {
+            self.delete_file(&f.id)?;
+        }
+        self.memo.lock().unwrap_or_else(|e| e.into_inner()).forget_name(folder, name);
+        Ok(())
+    }
+}
+
+/// Whether `s` can be the id of a file in Drive.
+pub fn is_file_id(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 200 && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
+/// A file of the user's Drive that they picked ([`super::pick_google_files`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Picked {
+    pub id: String,
+    pub name: String,
+    pub size: u64,
+    /// Of its content. `None`: nothing to download (a folder, a Google
+    /// document).
+    pub md5: Option<String>,
+}
+
+impl Picked {
+    /// Where [`PickedFiles`] finds it: by its id, wherever it is in the Drive
+    /// and whatever it is called then. The name is for people to read.
+    pub fn path(&self) -> String {
+        let name: String = self.name.chars().map(|c| if matches!(c, '/' | '\\' | ':') || c.is_control() { '_' } else { c }).collect();
+        let name = if matches!(name.trim(), "" | "." | "..") { "_" } else { name.as_str() };
+        format!("{}/{name}", self.id)
+    }
+}
+
+/// The files of the user's Drive that they picked, as a [`Store`] to read
+/// ([`super::outside_store`]): `drive.file` covers the files Ludonimbus made
+/// and those the user picked for it, with any of its sign-ins of that
+/// account. A path is a file's id and its name ([`Picked::path`]).
+pub struct PickedFiles(GoogleDrive);
+
+impl PickedFiles {
+    pub fn new(drive: GoogleDrive) -> PickedFiles {
+        PickedFiles(drive)
+    }
+
+    /// The file with this id. `None`: gone, in the trash, or not picked for
+    /// Ludonimbus in this account.
+    fn find(&self, id: &str) -> Result<Option<DriveFile>> {
+        if !is_file_id(id) {
+            return Ok(None);
+        }
+        let d = &self.0;
+        let url = format!("{}/files/{id}?fields={FILE_FIELDS},trashed&supportsAllDrives=true", d.api);
+        match d.send(true, |auth| d.agent.get(&url).set("Authorization", auth).call())? {
+            Ok(r) => {
+                let v = body_json(r)?;
+                Ok((!v["trashed"].as_bool().unwrap_or(false)).then(|| DriveFile::parse(&v)))
+            }
+            Err(ureq::Error::Status(404, _)) => Ok(None),
+            Err(e) => Err(drive_error(e)),
+        }
+    }
+
+    /// The files just picked. Read with the sign-in kept on this device: it
+    /// has to see them, as the other devices' will.
+    pub fn picked(&self, ids: &[String]) -> Result<Vec<Picked>> {
+        let mut out = Vec::new();
+        for id in ids {
+            let mut found = self.find(id)?;
+            // Drive may take a moment to let the app see it.
+            for wait in [1, 2] {
+                if found.is_some() || !out.is_empty() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_secs(wait));
+                found = self.find(id)?;
+            }
+            if let Some(f) = found {
+                let md5 = (!f.is_folder && f.tag.len() == 32).then_some(f.tag);
+                out.push(Picked { id: id.clone(), name: f.name, size: f.size, md5 });
+            }
+        }
+        if out.is_empty() && !ids.is_empty() {
+            bail!(crate::tr!(
+                "Ludonimbus 看不到选的文件：请用 Ludonimbus 连接的那个 Google 账号选",
+                "Ludonimbus can't see the files chosen: choose them with the Google account Ludonimbus is connected to"
+            ));
+        }
+        Ok(out)
+    }
+
+    fn id_in(path: &str) -> &str {
+        path.trim_start_matches('/').split('/').next().unwrap_or_default()
+    }
+
+    fn read_only<T>() -> Result<T> {
+        bail!(crate::tr!("选的文件只能读取", "The files chosen are only read"))
+    }
+}
+
+impl Store for PickedFiles {
+    fn kind(&self) -> &'static str {
+        self.0.kind()
+    }
+
+    fn label(&self) -> String {
+        self.0.label()
+    }
+
+    fn check(&self) -> Result<()> {
+        self.0.quota().map(|_| ())
+    }
+
+    /// The picked files aren't in any folder of this store.
+    fn list(&self, _dir: &str) -> Result<Vec<Entry>> {
+        Ok(Vec::new())
+    }
+
+    fn stat(&self, path: &str) -> Option<Result<Option<Entry>>> {
+        let entry = |f: DriveFile| Entry { name: f.name, is_dir: f.is_folder, size: f.size, tag: f.tag, modified: f.modified };
+        Some(self.find(Self::id_in(path)).map(|f| f.map(entry)))
+    }
+
+    fn read(&self, path: &str) -> Result<Option<Vec<u8>>> {
+        let id = Self::id_in(path);
+        if !is_file_id(id) {
+            return Ok(None);
+        }
+        let Some(resp) = self.0.media(id)? else { return Ok(None) };
+        let mut buf = Vec::new();
+        copy_body(resp.into_reader(), &mut buf)?;
+        Ok(Some(buf))
+    }
+
+    fn download(&self, path: &str, dest: &Path) -> Result<()> {
+        match part::download(path, dest, &|_| Ok(()), &|from| self.open_part(path, from, None))? {
+            true => Ok(()),
+            false => Err(not_there(path)),
+        }
+    }
+
+    fn open_part(&self, path: &str, from: u64, len: Option<u64>) -> Opened {
+        let id = Self::id_in(path);
+        if !is_file_id(id) {
+            return Some(Ok(None));
+        }
+        Some(self.0.media_part(id, from, len).map(|r| r.map(|r| Part::of(r, from))))
+    }
+
+    fn write(&self, _path: &str, _data: &[u8]) -> Result<()> {
+        Self::read_only()
+    }
+
+    fn upload(&self, _path: &str, _src: &Path) -> Result<()> {
+        Self::read_only()
+    }
+
+    fn remove(&self, _path: &str) -> Result<()> {
+        Self::read_only()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picked_file_is_found_by_its_id() {
+        let picked = |name: &str| Picked { id: "1Ab-_c".into(), name: name.into(), size: 1, md5: None }.path();
+        assert_eq!(picked("Peace Walker.iso"), "1Ab-_c/Peace Walker.iso");
+        assert_eq!(picked("a/b:c\\d"), "1Ab-_c/a_b_c_d");
+        assert_eq!(picked(".."), "1Ab-_c/_");
+        for p in ["1Ab-_c/Peace Walker.iso", "/1Ab-_c/x", "1Ab-_c"] {
+            assert_eq!(PickedFiles::id_in(p), "1Ab-_c");
+        }
+        assert!(is_file_id("1Ab-_c") && !is_file_id("") && !is_file_id("a b") && !is_file_id("..") && !is_file_id("a?x=1"));
+    }
 
     fn body(reason: &str, message: &str) -> String {
         json!({ "error": { "code": 403, "message": message, "errors": [{ "domain": "global", "reason": reason, "message": message }] } }).to_string()
@@ -1432,17 +1710,34 @@ mod tests {
     #[test]
     fn the_folder_cache_belongs_to_one_sign_in() {
         let mine = drive("token-a", "Ludonimbus");
-        let cache = FolderCache { owner: mine.owner.clone(), root: "1RootFolderId".into(), folders: HashMap::new() };
+        let cache = FolderCache { owner: mine.owner.clone(), root: "1RootFolderId".into(), paths: HashMap::new() };
         assert_eq!(cache.root_for(&mine.owner), Some("1RootFolderId".into()));
         // The same sign-in opened again reads it; another account or another
         // folder name does not.
         assert_eq!(cache.root_for(&drive("token-a", "Ludonimbus").owner), Some("1RootFolderId".into()));
         assert_eq!(cache.root_for(&drive("token-b", "Ludonimbus").owner), None);
         assert_eq!(cache.root_for(&drive("token-a", "Other").owner), None);
-        // A cache file written before the owner was recorded.
-        let old: FolderCache = serde_json::from_str(r#"{ "root": "1RootFolderId", "folders": {} }"#).unwrap();
+        // A cache file written before the owner was recorded, with one id per
+        // path: the paths are looked up again.
+        let old: FolderCache = serde_json::from_str(r#"{ "root": "1RootFolderId", "folders": { "games": "1Games" } }"#).unwrap();
         assert_eq!(old.root_for(&mine.owner), None);
+        assert!(old.paths.is_empty());
         assert_eq!(FolderCache::default().root_for(""), None);
+    }
+
+    #[test]
+    fn folder_ids_are_looked_up_again_after_a_week() {
+        let f = Folders { ids: strings(&["1"]), asked: 1_790_000_000 };
+        assert!(!f.stale(f.asked) && !f.stale(f.asked + FOLDERS_KEPT - 1));
+        assert!(f.stale(f.asked + FOLDERS_KEPT));
+        // A clock that was ahead.
+        assert!(f.stale(f.asked - 1));
+    }
+
+    #[test]
+    fn a_search_looks_in_all_folders_of_a_name() {
+        assert_eq!(in_folders(&strings(&["1"])), "'1' in parents");
+        assert_eq!(in_folders(&strings(&["1", "2"])), "('1' in parents or '2' in parents)");
     }
 
     #[test]
@@ -1679,7 +1974,7 @@ mod tests {
 
     #[test]
     fn a_write_that_drive_answers_with_404_is_marked() {
-        let gone = write_error(status(404, "notFound", "File not found: 1LineFolderId."));
+        let gone = missing_error(status(404, "notFound", "File not found: 1LineFolderId."));
         assert!(is_gone(&gone));
         // It reads like any other answer from Drive.
         assert!(gone.to_string().contains("404"));
@@ -1687,9 +1982,9 @@ mod tests {
         // Found also when a caller has said what it was doing.
         assert!(is_gone(&gone.context("upload")));
 
-        let full = write_error(status(403, "storageQuotaExceeded", "The Drive storage quota has been exceeded."));
+        let full = missing_error(status(403, "storageQuotaExceeded", "The Drive storage quota has been exceeded."));
         assert!(!is_gone(&full));
-        let down = write_error(status(503, "backendError", "Backend Error"));
+        let down = missing_error(status(503, "backendError", "Backend Error"));
         assert!(!is_gone(&down));
         assert!(crate::cloud::is_unavailable(&down));
         // The same answer to a request that is not a write is not marked.

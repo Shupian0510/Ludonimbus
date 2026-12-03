@@ -2769,14 +2769,14 @@ dependencies = [
 
 [[package]]
 name = "ludonimbus-agent"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "ludonimbus-core",
 ]
 
 [[package]]
 name = "ludonimbus-app"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "auto-launch",
@@ -2800,19 +2800,18 @@ dependencies = [
 
 [[package]]
 name = "ludonimbus-cli"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "chrono",
  "clap",
  "ludonimbus-core",
- "opener",
  "serde_json",
 ]
 
 [[package]]
 name = "ludonimbus-core"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "aes",
  "anyhow",
@@ -2831,6 +2830,7 @@ dependencies = [
  "keyring",
  "libc",
  "md-5",
+ "minisign-verify",
  "notify",
  "opener",
  "percent-encoding",
@@ -2857,7 +2857,7 @@ dependencies = [
 
 [[package]]
 name = "ludonimbus-runner"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "chrono",

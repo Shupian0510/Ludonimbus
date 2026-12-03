@@ -7,6 +7,7 @@ use chrono::{DateTime, Utc};
 use http_body_util::{BodyExt, Full};
 use hyper::body::{Bytes, Incoming};
 use ludonimbus_core::cloud;
+use ludonimbus_core::cloud::part;
 use ludonimbus_core::cloud::s3::S3;
 use ludonimbus_core::cloud::store::{Entry, Store};
 use ludonimbus_core::cloud::webdav::WebDav;
@@ -131,6 +132,245 @@ fn big_file(dir: &std::path::Path) -> (std::path::PathBuf, Vec<u8>) {
 // ---------------------------------------------------------------------------
 // WebDAV
 
+/// Nutstore's answer for what it refuses.
+fn nutstore_error(code: &str, message: &str) -> Reply {
+    let body = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?><d:error xmlns:d=\"DAV:\" xmlns:s=\"http://ns.jianguoyun.com\"><s:exception>{code}</s:exception><s:message>{message}</s:message></d:error>"
+    );
+    hyper::Response::builder().status(409).body(Full::new(Bytes::from(body))).unwrap()
+}
+
+/// A WebDAV server with the two ways of Nutstore's that others don't have:
+/// `MOVE` never replaces a file, and a path whose folder's folder is missing
+/// is a 409 (404 only when the folder above it is there).
+fn start_nutstore() -> (u16, State) {
+    let dav = dav_server::DavHandler::builder().filesystem(dav_server::memfs::MemFs::new()).locksystem(dav_server::fakels::FakeLs::new()).build_handler();
+    let state = State::default();
+    let handle: Handle = Arc::new(move |req: hyper::Request<Incoming>| -> Answer {
+        let dav = dav.clone();
+        Box::pin(async move {
+            let there = |path: String| {
+                let dav = dav.clone();
+                async move {
+                    let req = hyper::Request::builder().method("PROPFIND").uri(path).header("Depth", "0").body(Full::new(Bytes::new())).unwrap();
+                    dav.handle(req).await.status().is_success()
+                }
+            };
+            if req.method().as_str() == "MOVE" {
+                let to = req.headers().get("destination").unwrap().to_str().unwrap();
+                let to = url::Url::parse(to).unwrap().path().to_string();
+                if there(to.clone()).await {
+                    return nutstore_error("DuplicateName", &format!("The object on path {to} existed"));
+                }
+            }
+            if matches!(req.method().as_str(), "PROPFIND" | "GET" | "DELETE") {
+                let path = req.uri().path().trim_end_matches('/').to_string();
+                let parent = path.rsplit_once('/').map_or("", |(p, _)| p).to_string();
+                if !parent.is_empty() && !there(format!("{parent}/")).await {
+                    return nutstore_error("AncestorsNotFound", "The ancestors of this operation does not exist");
+                }
+            }
+            let (parts, body) = dav.handle(req).await.into_parts();
+            let body = body.collect().await.map(|b| b.to_bytes()).unwrap_or_default();
+            hyper::Response::from_parts(parts, Full::new(body))
+        })
+    });
+    (serve(state.clone(), handle), state)
+}
+
+/// Nutstore: a version whose pack is in the cloud already (an upload that
+/// broke off after it) goes up again, records are written over, and a folder
+/// nobody made yet is an empty one.
+#[test]
+fn webdav_on_a_server_whose_move_replaces_nothing() {
+    home();
+    let tmp = tempfile::tempdir().unwrap();
+    let (src, data) = big_file(tmp.path());
+    let (port, server) = start_nutstore();
+    let open = || WebDav::new(&format!("http://127.0.0.1:{port}/"), "u", "p", "Ludonimbus", Duration::from_secs(10)).unwrap();
+    let count = |prefix: &str| server.lock().unwrap().count(prefix);
+    for dav in [open(), open().direct_uploads()] {
+        let home = if count("PUT") == 0 { "games/a" } else { "games/b" };
+        let path = |name: &str| format!("{home}/{name}");
+        dav.check().unwrap();
+
+        // Nothing there yet, on any level.
+        assert!(dav.list(&path("lines/main/snapshots")).unwrap().is_empty());
+        assert_eq!(dav.read(&path("lines/main/index.json")).unwrap(), None);
+        dav.remove(&path("lines/main/index.json")).unwrap();
+        assert!(dav.download(&path("packs/01A.zip"), &tmp.path().join("x.zip")).is_err());
+
+        dav.upload(&path("packs/01A.zip"), &src).unwrap();
+        dav.upload(&path("packs/01A.zip"), &src).unwrap();
+        assert_eq!(dav.read(&path("packs/01A.zip")).unwrap(), Some(data.clone()));
+        for text in ["one", "two", "three"] {
+            dav.write(&path("index.json"), text.as_bytes()).unwrap();
+            assert_eq!(dav.read(&path("index.json")).unwrap().as_deref(), Some(text.as_bytes()));
+        }
+        let names: Vec<String> = dav.list(&path("packs")).unwrap().into_iter().chain(dav.list(home).unwrap()).map(|e| e.name).collect();
+        assert!(!names.iter().any(|n| n.ends_with(".lntmp")), "no temporary files are left behind: {names:?}");
+    }
+    // Once it is known that `MOVE` doesn't work, it isn't tried any more:
+    // the first pack went in by it, the second upload was refused.
+    assert_eq!(count("MOVE"), 2);
+}
+
+/// How a server of [`start_paged`] goes wrong.
+#[derive(Clone, Copy, PartialEq)]
+enum Paging {
+    Right,
+    /// Every page is the first.
+    Same,
+    /// The last page leads to the first again.
+    Round,
+    /// The link has no position in it.
+    NoQuery,
+    /// Always one more page with one more file.
+    Endless,
+}
+
+/// A WebDAV server that lists a folder of `files` files `size` at a time, as
+/// Nutstore does: each page has the folder itself, and the link to the next
+/// one its path encoded twice and a position that must stay as it is. Its
+/// host is one nothing may be sent to.
+fn start_paged(files: usize, size: usize, paging: Paging) -> (u16, State) {
+    let state = State::default();
+    let handle: Handle = Arc::new(move |req: hyper::Request<Incoming>| -> Answer {
+        Box::pin(async move {
+            let path = req.uri().path().to_string();
+            let query = req.uri().query().unwrap_or("").to_string();
+            assert_eq!((req.method().as_str(), req.headers()["depth"].to_str().unwrap()), ("PROPFIND", "1"));
+            assert!(req.headers()["authorization"].to_str().unwrap().starts_with("Basic "));
+            let body = req.into_body().collect().await.unwrap().to_bytes();
+            assert!(body.starts_with(b"<?xml"), "every page is asked for the same");
+            let from: usize = match query.as_str() {
+                "" => 0,
+                q => q.strip_prefix("mk=%2Fp%3D").expect(q).parse().unwrap(),
+            };
+            let from = if paging == Paging::Same { 0 } else { from };
+            let last = if paging == Paging::Endless { usize::MAX } else { files };
+            let to = (from + size).min(last);
+            let file = |n: usize| {
+                format!("<d:response><d:href>{path}{n}.zip</d:href><d:propstat><d:prop><d:resourcetype/><d:getcontentlength>{n}</d:getcontentlength></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>")
+            };
+            let me = format!("<d:response><d:href>{path}</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>");
+            let xml = format!("<d:multistatus xmlns:d=\"DAV:\">{me}{}</d:multistatus>", (from..to).map(file).collect::<String>());
+            let next = match to < last {
+                true => Some(to),
+                false => (paging == Paging::Round).then_some(0),
+            };
+            let mut r = hyper::Response::builder().status(207);
+            if let Some(next) = next {
+                let twice = path.replace('%', "%25");
+                let query = if paging == Paging::NoQuery { String::new() } else { format!("?mk=%2Fp%3D{next}") };
+                r = r.header("Link", format!("<https://elsewhere.invalid{twice}{query}>; rel=\"next\""));
+            }
+            r.body(Full::new(Bytes::from(xml))).unwrap()
+        })
+    });
+    (serve(state.clone(), handle), state)
+}
+
+/// Nutstore lists 750 entries at a time: a folder is listed in full, or the
+/// listing fails.
+#[test]
+fn webdav_listing_in_pages() {
+    home();
+    let list = |files: usize, size: usize, paging: Paging, trouble: Option<Trouble>| {
+        let (port, server) = start_paged(files, size, paging);
+        server.lock().unwrap().trouble.extend(trouble);
+        let dav = WebDav::new(&format!("http://127.0.0.1:{port}/dav/"), "u", "p", "我的 存档", Duration::from_secs(10)).unwrap();
+        let listed = dav.list("packs");
+        let log = server.lock().unwrap().log.clone();
+        (listed, log)
+    };
+    let page = |query: &str| format!("PROPFIND /dav/%E6%88%91%E7%9A%84%20%E5%AD%98%E6%A1%A3/packs/{query}");
+    let at = |n: usize| page(&format!("?mk=%2Fp%3D{n}"));
+    let trouble = |matches: &'static str, status: u16, body: &'static str| Some(Trouble { matches, status, retry_after: Some("0"), body });
+    const SECOND: &str = "PROPFIND /dav/%E6%88%91%E7%9A%84%20%E5%AD%98%E6%A1%A3/packs/?mk=%2Fp%3D2";
+
+    // One page, with and without room left on it; none at all.
+    for files in [0, 2] {
+        let (listed, log) = list(files, 2, Paging::Right, None);
+        assert_eq!((listed.unwrap().len(), log), (files, vec![page("")]));
+    }
+    // Several, asked of this server only.
+    let (listed, log) = list(5, 2, Paging::Right, None);
+    let names: Vec<(String, u64)> = listed.unwrap().into_iter().map(|e| (e.name, e.size)).collect();
+    assert_eq!(names, (0..5).map(|n| (format!("{n}.zip"), n)).collect::<Vec<_>>());
+    assert_eq!(log, [page(""), at(2), at(4)]);
+    let (listed, log) = list(2000, 750, Paging::Right, None);
+    assert_eq!((listed.unwrap().len(), log.len()), (2000, 3));
+
+    // A page that is turned away for the moment is asked for again, and no
+    // page is left out.
+    let (listed, log) = list(5, 2, Paging::Right, trouble(SECOND, 503, ""));
+    assert_eq!((listed.unwrap().len(), log.len()), (5, 4));
+    let (listed, _) = list(5, 2, Paging::Right, trouble(SECOND, 403, ""));
+    assert!(!cloud::is_unavailable(&listed.unwrap_err()));
+    // Not an empty folder either, nor only the first page of one.
+    for (status, body) in [(404, ""), (409, "<e><exception>AncestorsNotFound</exception></e>")] {
+        let (listed, _) = list(5, 2, Paging::Right, trouble(SECOND, status, body));
+        assert!(cloud::is_unavailable(&listed.unwrap_err()), "{status}");
+    }
+    let (listed, _) = list(5, 2, Paging::Right, trouble(SECOND, 207, "<d:multistatus"));
+    assert!(listed.is_err());
+
+    // Pages that lead nowhere.
+    for (paging, most) in [(Paging::Same, 2), (Paging::Round, 4), (Paging::NoQuery, 1), (Paging::Endless, 1000)] {
+        let (listed, log) = list(5, 2, paging, None);
+        let err = format!("{:#}", listed.unwrap_err());
+        assert!(err.contains("没有列全") || err.contains("in full"), "{err}");
+        assert_eq!(log.len(), most);
+    }
+}
+
+/// OpenList: a `MOVE` fails while anything else writes to its database, and
+/// a path another request is using is locked.
+#[test]
+fn webdav_on_a_server_whose_move_fails() {
+    home();
+    let (port, server) = start_dav();
+    let dav = WebDav::new(&format!("http://127.0.0.1:{port}/"), "u", "p", "Ludonimbus", Duration::from_secs(10)).unwrap();
+    let count = |prefix: &str| server.lock().unwrap().count(prefix);
+    dav.check().unwrap();
+    dav.write("games/fe/a.json", b"one").unwrap();
+    assert_eq!(count("MOVE"), 1);
+
+    server.lock().unwrap().trouble.push_back(Trouble { matches: "MOVE", status: 500, retry_after: None, body: "Internal Server Error" });
+    dav.write("games/fe/a.json", b"two").unwrap();
+    assert_eq!(dav.read("games/fe/a.json").unwrap().as_deref(), Some(&b"two"[..]));
+    assert_eq!(dav.list("games/fe").unwrap().len(), 1, "no temporary file is left behind");
+    dav.write("games/fe/a.json", b"three").unwrap();
+    assert_eq!(dav.read("games/fe/a.json").unwrap().as_deref(), Some(&b"three"[..]));
+    assert_eq!(count("MOVE"), 2);
+
+    // Locked for a moment: an upload, and the folder for another.
+    server.lock().unwrap().busy("PUT", 423, Some("0"));
+    let before = count("PUT");
+    dav.write("games/fe/a.json", b"four").unwrap();
+    assert_eq!(count("PUT") - before, 2);
+    server.lock().unwrap().busy("MKCOL", 423, Some("0"));
+    let before = count("MKCOL");
+    dav.write("games/new/a.json", b"one").unwrap();
+    assert_eq!(dav.read("games/new/a.json").unwrap().as_deref(), Some(&b"one"[..]));
+    // `games` (there, 405), then `games/new` ... the locked one once more.
+    assert!(count("MKCOL") - before >= 2);
+
+    // Locked for longer: it waits in the queue like any other bad moment.
+    for _ in 0..3 {
+        server.lock().unwrap().busy("PUT", 423, Some("0"));
+    }
+    let err = dav.write("games/fe/a.json", b"five").unwrap_err();
+    assert!(cloud::is_unavailable(&err), "{err:#}");
+
+    // A 409 that doesn't say the folders are missing is an error, not a file
+    // that isn't there.
+    server.lock().unwrap().trouble.push_back(Trouble { matches: "GET", status: 409, retry_after: None, body: "<e><message>Something else</message></e>" });
+    let err = format!("{:#}", dav.read("games/fe/a.json").unwrap_err());
+    assert!(err.contains("409") && err.contains("Something else") && !err.contains('<'), "{err}");
+}
+
 fn start_dav() -> (u16, State) {
     let dav = dav_server::DavHandler::builder().filesystem(dav_server::memfs::MemFs::new()).locksystem(dav_server::fakels::FakeLs::new()).build_handler();
     let state = State::default();
@@ -239,6 +479,19 @@ fn webdav_listing_times_and_busy_answers() {
 /// Objects by key: content and when it was written.
 type Objects = Arc<Mutex<BTreeMap<String, (Vec<u8>, DateTime<Utc>)>>>;
 
+/// Parts of the file at `path`, whose content is `data`, and all of it.
+fn parts_of(store: &dyn Store, path: &str, data: &[u8], tmp: &std::path::Path) {
+    let bytes = |from: u64, len: usize| part::bytes(store.open_part(path, from, Some(len as u64)).unwrap().unwrap().unwrap(), from, len).unwrap().unwrap();
+    assert_eq!(bytes(0, 10), &data[..10]);
+    assert_eq!(bytes(100_000, 1000), &data[100_000..101_000]);
+    let rest = store.open_part(path, 250_000, None).unwrap().unwrap().unwrap();
+    assert_eq!((rest.from, rest.len), (250_000, Some(data.len() as u64 - 250_000)));
+    assert!(store.open_part("games/fe/none.zip", 5, None).unwrap().unwrap().is_none());
+    let dest = tmp.join("whole");
+    store.download_while(path, &dest, &|_| Ok(())).unwrap();
+    assert_eq!(std::fs::read(&dest).unwrap(), data);
+}
+
 fn s3_error(status: u16, code: &str) -> Reply {
     let body = format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><Error><Code>{code}</Code><Message>{code}</Message></Error>");
     hyper::Response::builder().status(status).body(Full::new(Bytes::from(body))).unwrap()
@@ -247,7 +500,7 @@ fn s3_error(status: u16, code: &str) -> Reply {
 /// What the S3 stand-in answers: ListObjectsV2 with `delimiter=/`, and
 /// GET, PUT (checking the content against its signed hash) and DELETE of
 /// objects, path style, in bucket `b`.
-fn s3_answer(objects: &Objects, method: &str, uri: &hyper::Uri, sha: Option<&str>, body: &[u8]) -> Reply {
+fn s3_answer(objects: &Objects, method: &str, uri: &hyper::Uri, sha: Option<&str>, range: Option<&str>, body: &[u8]) -> Reply {
     let ok = |status: u16, body: Vec<u8>| hyper::Response::builder().status(status).body(Full::new(Bytes::from(body))).unwrap();
     let path = percent_encoding::percent_decode_str(uri.path()).decode_utf8_lossy().into_owned();
     let mut objects = objects.lock().unwrap();
@@ -281,7 +534,13 @@ fn s3_answer(objects: &Objects, method: &str, uri: &hyper::Uri, sha: Option<&str
     let Some(key) = path.strip_prefix("/b/") else { return s3_error(404, "NoSuchBucket") };
     match method {
         "GET" => match objects.get(key) {
-            Some((data, _)) => ok(200, data.clone()),
+            Some((data, _)) => match range.and_then(|r| r.strip_prefix("bytes=")).and_then(|r| r.split_once('-')) {
+                Some((from, to)) => {
+                    let end = to.parse::<usize>().map_or(data.len(), |to| data.len().min(to + 1));
+                    ok(206, data[from.parse::<usize>().unwrap()..end].to_vec())
+                }
+                None => ok(200, data.clone()),
+            },
             None => s3_error(404, "NoSuchKey"),
         },
         "PUT" => {
@@ -309,11 +568,12 @@ fn start_s3() -> (u16, State) {
             let (method, uri) = (req.method().to_string(), req.uri().clone());
             let signed = req.headers().get("authorization").and_then(|v| v.to_str().ok()).is_some_and(|v| v.starts_with("AWS4-HMAC-SHA256 "));
             let sha = req.headers().get("x-amz-content-sha256").and_then(|v| v.to_str().ok()).map(str::to_string);
+            let range = req.headers().get("range").and_then(|v| v.to_str().ok()).map(str::to_string);
             let body = req.into_body().collect().await.unwrap().to_bytes();
             if !signed {
                 return s3_error(403, "AccessDenied");
             }
-            s3_answer(&objects, &method, &uri, sha.as_deref(), &body)
+            s3_answer(&objects, &method, &uri, sha.as_deref(), range.as_deref(), &body)
         })
     });
     (serve(state.clone(), handle), state)
@@ -358,6 +618,7 @@ fn s3_listing_times_and_busy_answers() {
     server.lock().unwrap().busy("PUT", 503, Some("0"));
     let before = count("PUT");
     s3.upload("games/fe/big.zip", &src).unwrap();
+    parts_of(&s3, "games/fe/big.zip", &data, tmp.path());
     assert_eq!(count("PUT") - before, 2);
     assert_eq!(s3.read("games/fe/big.zip").unwrap(), Some(data));
 

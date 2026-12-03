@@ -10,6 +10,7 @@
 //! again after a short wait when the service answers busy or failing
 //! ([`retry::send`]). Each try is signed anew.
 
+use super::part::{self, Opened, Part};
 use super::retry;
 use super::store::{Entry, Store};
 use super::Unavailable;
@@ -262,8 +263,12 @@ impl S3 {
     }
 
     fn get(&self, agent: &ureq::Agent, path: &str) -> Result<Option<ureq::Response>> {
+        self.get_with(agent, path, |req| req)
+    }
+
+    fn get_with(&self, agent: &ureq::Agent, path: &str, with: impl Fn(ureq::Request) -> ureq::Request) -> Result<Option<ureq::Response>> {
         let key = self.key(path);
-        match self.send("GET", &key, || self.request(agent, "GET", &key, &[], EMPTY_SHA256).call()) {
+        match self.send("GET", &key, || with(self.request(agent, "GET", &key, &[], EMPTY_SHA256)).call()) {
             Ok(r) => Ok(Some(r)),
             Err(ureq::Error::Status(404, _)) => Ok(None),
             Err(e) => Err(fail(e)),
@@ -376,6 +381,10 @@ impl Store for S3 {
         drop(out);
         std::fs::rename(&tmp, dest)?;
         Ok(())
+    }
+
+    fn open_part(&self, path: &str, from: u64, len: Option<u64>) -> Opened {
+        Some(self.get_with(&self.bulk, path, |req| part::ranged(req, from, len)).map(|r| r.map(|r| Part::of(r, from))))
     }
 
     fn write(&self, path: &str, data: &[u8]) -> Result<()> {

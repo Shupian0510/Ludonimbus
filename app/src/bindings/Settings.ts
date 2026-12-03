@@ -57,6 +57,15 @@ backupWhilePlaying: boolean | null,
  */
 steamAutoBackup: boolean, 
 /**
+ * Newer game rules are downloaded once a day.
+ */
+ruleUpdates: boolean, 
+/**
+ * When the game rules in use were last changed (seconds since 1970); 0
+ * when not known.
+ */
+rulesVersion: number, 
+/**
  * The library's collection in Steam (through the Steam plugin).
  */
 steamCollections: SteamCollections, 

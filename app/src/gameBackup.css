@@ -51,6 +51,9 @@
   flex-wrap: nowrap;
   cursor: pointer;
 }
+.gb-needed {
+  color: var(--warn-text);
+}
 .gb-parts {
   display: flex;
   flex-direction: column;

@@ -208,6 +208,16 @@ export function SettingsPage({
     }
   };
 
+  const rulesDate = (version: number) => new Date(version * 1000).toLocaleDateString(lang, { year: "numeric", month: "long", day: "numeric" });
+  const updateRules = async () => {
+    try {
+      const r = await api.updateRules();
+      done(r.updated ? msg().settings.rulesNew(rulesDate(r.version)) : msg().settings.rulesCurrent);
+    } catch (e) {
+      ui.toast(errorText(e), "bad");
+    }
+  };
+
   const sections: { id: SettingsSection; icon: string; label: string; dot?: "warn" | "ok" }[] = [
     {
       id: "cloud",
@@ -541,6 +551,21 @@ export function SettingsPage({
                   </Button>
                 </div>
               </label>
+              <div className="field">
+                <span>
+                  {st.rules} <Hint text={st.rulesHint} />
+                </span>
+                <div className="row">
+                  {s.rulesVersion > 0 && <span>{st.rulesOf(rulesDate(s.rulesVersion))}</span>}
+                  <Button small icon="download" onClick={updateRules}>
+                    {st.checkUpdate}
+                  </Button>
+                  <span className="row">
+                    <Toggle checked={s.ruleUpdates} onChange={(v) => api.saveSettings({ ruleUpdates: v }).then(() => done(msg().settings.saved), (e) => ui.toast(errorText(e), "bad"))} />
+                    {st.rulesAuto}
+                  </span>
+                </div>
+              </div>
               <label>
                 <span>{st.links}</span>
                 <div className="row">

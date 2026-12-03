@@ -181,97 +181,15 @@ pub fn authorize(client: &GoogleClient, timeout: Duration) -> Result<Authorized>
 /// [`authorize`] that also stops when `cancel` is set (the big screen's
 /// Cancel, for a browser that never came up).
 pub fn authorize_until(client: &GoogleClient, timeout: Duration, cancel: &AtomicBool) -> Result<Authorized> {
-    let listener = TcpListener::bind("127.0.0.1:0").context(crate::tr!("无法启动本地回调端口", "Couldn't open the local sign-in callback port"))?;
-    let port = listener.local_addr()?.port();
-    let redirect = format!("http://127.0.0.1:{port}");
-    let verifier = Alphanumeric.sample_string(&mut rand::thread_rng(), 64);
-    let challenge = b64url(&Sha256::digest(verifier.as_bytes()));
-    let state = Alphanumeric.sample_string(&mut rand::thread_rng(), 24);
-
-    let url = url::Url::parse_with_params(
-        AUTH_URL,
-        &[
-            ("client_id", client.id.as_str()),
-            ("redirect_uri", redirect.as_str()),
-            ("response_type", "code"),
-            ("scope", SCOPES),
-            ("code_challenge", challenge.as_str()),
-            ("code_challenge_method", "S256"),
-            ("state", state.as_str()),
-            ("access_type", "offline"),
-            ("prompt", "consent"),
-        ],
+    let local = Loopback::open()?;
+    let url = local.url(client, SCOPES, &[("access_type", "offline"), ("prompt", "consent")])?;
+    let answer = local.ask(
+        &url,
+        timeout,
+        cancel,
+        &crate::tr!("Google Drive 已连接，可以关闭此页面并回到 Ludonimbus。", "Google Drive is connected. You can close this page and go back to Ludonimbus."),
     )?;
-    opener::open_browser(url.as_str()).context(crate::tr!("无法打开浏览器", "Couldn't open the browser"))?;
-
-    listener.set_nonblocking(true)?;
-    let deadline = Instant::now() + timeout;
-    let code = loop {
-        if Instant::now() > deadline {
-            bail!(crate::tr!("等待 Google 登录超时", "Timed out waiting for the Google sign-in"));
-        }
-        if cancel.load(Ordering::SeqCst) {
-            bail!(crate::tr!("已取消", "Cancelled"));
-        }
-        match listener.accept() {
-            Ok((stream, _)) => {
-                // Whatever reaches the port and isn't this sign-in's answer is
-                // answered and otherwise ignored: any program or web page on
-                // this PC can connect, and must neither end the sign-in nor
-                // put anything of its own on the page.
-                let _ = stream.set_nonblocking(false);
-                let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-                let mut line = String::new();
-                let read = stream.try_clone().and_then(|s| BufReader::new(s).take(8 * 1024).read_line(&mut line));
-                let answer = if read.is_ok() { callback(&line, &state) } else { Callback::Other };
-                let mut s = stream;
-                match answer {
-                    Callback::Other => {
-                        // e.g. /favicon.ico
-                        let _ = s.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
-                    }
-                    Callback::Mismatch => {
-                        // An old sign-in's tab, say: this one goes on.
-                        page(&mut s, false, &crate::tr!("回调校验失败，请重试", "The sign-in callback didn't match. Please try again"));
-                    }
-                    Callback::Denied(err) => {
-                        let msg = crate::tr!("登录被取消或失败：{err}", "Sign-in was cancelled or failed: {err}");
-                        page(&mut s, false, &msg);
-                        bail!(msg);
-                    }
-                    Callback::Code(code) => {
-                        page(
-                            &mut s,
-                            true,
-                            &crate::tr!(
-                                "Google Drive 已连接，可以关闭此页面并回到 Ludonimbus。",
-                                "Google Drive is connected. You can close this page and go back to Ludonimbus."
-                            ),
-                        );
-                        break code;
-                    }
-                }
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                std::thread::sleep(Duration::from_millis(100));
-            }
-            Err(e) => return Err(e.into()),
-        }
-    };
-
-    let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(30)).build();
-    let resp: serde_json::Value = agent
-        .post(TOKEN_URL)
-        .send_form(&[
-            ("code", code.as_str()),
-            ("client_id", client.id.as_str()),
-            ("client_secret", client.secret.as_str()),
-            ("redirect_uri", redirect.as_str()),
-            ("grant_type", "authorization_code"),
-            ("code_verifier", verifier.as_str()),
-        ])
-        .map_err(describe)?
-        .into_json()?;
+    let resp = local.exchange(client, &answer.code)?;
     if !grants_drive(&resp) {
         return Err(no_drive_scope());
     }
@@ -279,6 +197,147 @@ pub fn authorize_until(client: &GoogleClient, timeout: Duration, cancel: &Atomic
         resp["refresh_token"].as_str().ok_or_else(|| anyhow!(crate::tr!("Google 没有返回 refresh token", "Google returned no refresh token")))?.to_string();
     let email = resp["id_token"].as_str().and_then(email_from_id_token);
     Ok(Authorized { refresh_token, email })
+}
+
+/// Let the user pick files of their Drive in Google's own picker, in the
+/// browser: the ids of the files picked, which this app may read from then
+/// on, on every device signed in to that account. Needs the Google Picker
+/// API enabled in the client's Cloud project (docs/google-oauth-setup.md).
+/// `account`: whose Drive to show.
+///
+/// The picker comes with a consent of its own for `drive.file` alone. The
+/// sign-in kept on this device stays the one used: an `online` consent has
+/// no refresh token that would count towards Google's limit of them, and the
+/// access token that comes with it just runs out. (Never revoke it: that
+/// signs out every device.)
+pub fn pick_files(client: &GoogleClient, account: Option<&str>, timeout: Duration, cancel: &AtomicBool) -> Result<Vec<String>> {
+    let local = Loopback::open()?;
+    let url = local.url(client, DRIVE_SCOPE, &picker_params(account))?;
+    let answer = local.ask(
+        &url,
+        timeout,
+        cancel,
+        &crate::tr!("文件已选好，可以关闭此页面并回到 Ludonimbus。", "The files are chosen. You can close this page and go back to Ludonimbus."),
+    )?;
+    // Google's steps for the picker include it.
+    if !grants_drive(&local.exchange(client, &answer.code)?) {
+        return Err(no_drive_scope());
+    }
+    Ok(answer.picked)
+}
+
+fn picker_params(account: Option<&str>) -> Vec<(&'static str, &str)> {
+    let mut params = vec![("access_type", "online"), ("prompt", "consent"), ("trigger_onepick", "true"), ("allow_multiple", "true")];
+    params.extend(account.map(|a| ("login_hint", a)));
+    params
+}
+
+/// The local end of a browser sign-in: a port Google sends the browser back
+/// to, and what makes the answer this sign-in's (`state`, PKCE).
+struct Loopback {
+    listener: TcpListener,
+    redirect: String,
+    verifier: String,
+    state: String,
+}
+
+/// What Google sent back through the browser.
+#[derive(Debug, PartialEq)]
+struct Answer {
+    code: String,
+    /// The files picked ([`pick_files`]).
+    picked: Vec<String>,
+}
+
+impl Loopback {
+    fn open() -> Result<Loopback> {
+        let listener = TcpListener::bind("127.0.0.1:0").context(crate::tr!("无法启动本地回调端口", "Couldn't open the local sign-in callback port"))?;
+        let redirect = format!("http://127.0.0.1:{}", listener.local_addr()?.port());
+        let mut rng = rand::thread_rng();
+        Ok(Loopback { listener, redirect, verifier: Alphanumeric.sample_string(&mut rng, 64), state: Alphanumeric.sample_string(&mut rng, 24) })
+    }
+
+    fn url(&self, client: &GoogleClient, scope: &str, more: &[(&str, &str)]) -> Result<url::Url> {
+        let challenge = b64url(&Sha256::digest(self.verifier.as_bytes()));
+        let params = [
+            ("client_id", client.id.as_str()),
+            ("redirect_uri", self.redirect.as_str()),
+            ("response_type", "code"),
+            ("scope", scope),
+            ("code_challenge", challenge.as_str()),
+            ("code_challenge_method", "S256"),
+            ("state", self.state.as_str()),
+        ];
+        Ok(url::Url::parse_with_params(AUTH_URL, params.iter().chain(more))?)
+    }
+
+    /// Open `url` in the browser and wait for the answer. `done`: what its
+    /// page says then.
+    fn ask(&self, url: &url::Url, timeout: Duration, cancel: &AtomicBool, done: &str) -> Result<Answer> {
+        crate::hostopen::browser(url.as_str()).context(crate::tr!("无法打开浏览器", "Couldn't open the browser"))?;
+        self.listener.set_nonblocking(true)?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            if Instant::now() > deadline {
+                bail!(crate::tr!("等待 Google 的页面超时", "Timed out waiting for Google's page"));
+            }
+            if cancel.load(Ordering::SeqCst) {
+                bail!(crate::tr!("已取消", "Cancelled"));
+            }
+            match self.listener.accept() {
+                Ok((stream, _)) => {
+                    // Whatever reaches the port and isn't this sign-in's answer is
+                    // answered and otherwise ignored: any program or web page on
+                    // this PC can connect, and must neither end the sign-in nor
+                    // put anything of its own on the page.
+                    let _ = stream.set_nonblocking(false);
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+                    let mut line = String::new();
+                    // Room for the ids of a few hundred picked files.
+                    let read = stream.try_clone().and_then(|s| BufReader::new(s).take(64 * 1024).read_line(&mut line));
+                    let answer = if read.is_ok() { callback(&line, &self.state) } else { Callback::Other };
+                    let mut s = stream;
+                    match answer {
+                        Callback::Other => {
+                            // e.g. /favicon.ico
+                            let _ = s.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                        }
+                        Callback::Mismatch => {
+                            // An old sign-in's tab, say: this one goes on.
+                            page(&mut s, false, &crate::tr!("回调校验失败，请重试", "The sign-in callback didn't match. Please try again"));
+                        }
+                        Callback::Denied(err) => {
+                            let msg = crate::tr!("在 Google 的页面上被取消或失败：{err}", "Cancelled or failed on Google's page: {err}");
+                            page(&mut s, false, &msg);
+                            bail!(msg);
+                        }
+                        Callback::Done(answer) => {
+                            page(&mut s, true, done);
+                            return Ok(answer);
+                        }
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+    }
+
+    /// Trade the answer's code for tokens.
+    fn exchange(&self, client: &GoogleClient, code: &str) -> Result<serde_json::Value> {
+        let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(30)).build();
+        let form = [
+            ("code", code),
+            ("client_id", client.id.as_str()),
+            ("client_secret", client.secret.as_str()),
+            ("redirect_uri", self.redirect.as_str()),
+            ("grant_type", "authorization_code"),
+            ("code_verifier", self.verifier.as_str()),
+        ];
+        Ok(agent.post(TOKEN_URL).send_form(&form).map_err(describe)?.into_json()?)
+    }
 }
 
 /// What a request to the loopback port is, for the sign-in with `state`.
@@ -290,7 +349,7 @@ enum Callback {
     Mismatch,
     /// Google says the user cancelled, or the sign-in failed.
     Denied(String),
-    Code(String),
+    Done(Answer),
 }
 
 /// Read the request line of a request to the loopback port. Only the answer
@@ -301,7 +360,11 @@ fn callback(request_line: &str, state: &str) -> Callback {
     let get = |k: &str| parsed.query_pairs().find(|(n, _)| n == k).map(|(_, v)| v.into_owned());
     match (get("state"), get("error"), get("code")) {
         (Some(s), Some(e), _) if s == state => Callback::Denied(e),
-        (Some(s), None, Some(c)) if s == state && !c.is_empty() => Callback::Code(c),
+        (Some(s), None, Some(code)) if s == state && !code.is_empty() => {
+            let picked = get("picked_file_ids").unwrap_or_default();
+            let picked = picked.split(',').map(str::trim).filter(|id| super::gdrive::is_file_id(id)).map(str::to_string).collect();
+            Callback::Done(Answer { code, picked })
+        }
         (None, None, None) => Callback::Other,
         _ => Callback::Mismatch,
     }
@@ -417,7 +480,11 @@ mod tests {
     fn only_this_sign_ins_answer_counts() {
         let st = "Zq3abcdefghijklmnopqrstu";
         let line = |q: &str| format!("GET /?{q} HTTP/1.1\r\n");
-        assert_eq!(callback(&line(&format!("state={st}&code=4/0Ab&scope=x")), st), Callback::Code("4/0Ab".into()));
+        let done = |picked: &[&str]| Callback::Done(Answer { code: "4/0Ab".into(), picked: picked.iter().map(|s| s.to_string()).collect() });
+        assert_eq!(callback(&line(&format!("state={st}&code=4/0Ab&scope=x")), st), done(&[]));
+        // The files picked: ids and nothing that isn't one.
+        let picked = "picked_file_ids=1MuWds-_Vq%2C..%2F..%2Fx%2C,1YpCV";
+        assert_eq!(callback(&line(&format!("{picked}&state={st}&code=4/0Ab")), st), done(&["1MuWds-_Vq", "1YpCV"]));
         assert_eq!(callback(&line(&format!("error=access_denied&state={st}")), st), Callback::Denied("access_denied".into()));
         // Another page on this PC can't end the sign-in: without the state,
         // or with another one, an error or a code is not this sign-in's.
@@ -428,6 +495,20 @@ mod tests {
         assert_eq!(callback("GET /favicon.ico HTTP/1.1\r\n", st), Callback::Other);
         assert_eq!(callback("", st), Callback::Other);
         assert_eq!(callback("GET http://[bad HTTP/1.1", st), Callback::Other);
+    }
+
+    #[test]
+    fn the_picker_asks_for_files_alone() {
+        let client = GoogleClient { id: "id.apps.googleusercontent.com".into(), secret: String::new() };
+        let local = Loopback::open().unwrap();
+        let url = local.url(&client, DRIVE_SCOPE, &picker_params(Some("me+x@example.com"))).unwrap();
+        let all: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
+        for (k, v) in [("scope", DRIVE_SCOPE), ("trigger_onepick", "true"), ("prompt", "consent"), ("access_type", "online"), ("allow_multiple", "true")] {
+            assert_eq!(all.get(k).map(String::as_str), Some(v), "{k}");
+        }
+        assert_eq!(all["login_hint"], "me+x@example.com");
+        assert_eq!((all["redirect_uri"].as_str(), all["state"].as_str()), (local.redirect.as_str(), local.state.as_str()));
+        assert!(!picker_params(None).iter().any(|(k, _)| *k == "login_hint"));
     }
 
     #[test]

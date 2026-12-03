@@ -320,13 +320,13 @@ pub async fn open_path(path: String) -> CmdResult<()> {
     blocking(move || {
         if let Ok(url) = tauri::Url::parse(&path) {
             if matches!(url.scheme(), "http" | "https") {
-                opener::open_browser(url.as_str())?;
+                ludonimbus_core::hostopen::browser(url.as_str())?;
                 return Ok(());
             }
         }
         let p = PathBuf::from(&path);
         if p.is_absolute() && p.is_dir() {
-            opener::open(&p)?;
+            ludonimbus_core::hostopen::open(&p)?;
         } else if p.is_absolute() && p.is_file() {
             opener::reveal(&p)?;
         } else {
@@ -350,7 +350,7 @@ pub async fn open_save_folder(key: String) -> CmdResult<()> {
             let literal: PathBuf = rest.split('/').take_while(|c| !c.contains(['*', '?', '[', '{'])).fold(base, |p, c| p.join(c));
             let target = literal.ancestors().find(|a| a.is_dir()).map(Path::to_path_buf);
             if let Some(t) = target {
-                opener::open(&t)?;
+                ludonimbus_core::hostopen::open(&t)?;
                 return Ok(());
             }
         }

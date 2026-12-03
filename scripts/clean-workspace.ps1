@@ -4,8 +4,9 @@
 #
 #   ./scripts/clean-workspace.ps1                  report only, changes nothing
 #   ./scripts/clean-workspace.ps1 -Apply           clean
-#   ./scripts/clean-workspace.ps1 -InstallSchedule clean every day at 04:30 (Windows Task Scheduler)
-#   ./scripts/clean-workspace.ps1 -RemoveSchedule
+#   ./scripts/clean-workspace.ps1 -Apply -Done <worktree>
+#                                                  clean, and don't wait for that worktree to be idle:
+#                                                  you have finished with it (run this from another folder)
 #   ./scripts/clean-workspace.ps1 -CompactWsl      give the space freed inside WSL back to Windows:
 #                                                  shuts WSL down; needs an administrator terminal
 #
@@ -14,7 +15,7 @@
 #      exactly the commit that was merged, not used for -IdleHours, and no
 #      ignored files other than build output. The branch stays.
 #   2. Cargo's build folders (target/debug, target/release, ...) over -MaxTargetGB
-#      and not used for 2 hours, or not used for -IdleDays. Anything else in
+#      and not used for 30 minutes, or not used for -IdleDays. Anything else in
 #      target/ (packages put there for a test) stays.
 #   3. WSL's crash dumps (%TEMP%\wsl-crashes) older than a day.
 #   4. Inside WSL: clean-workspace.sh.
@@ -26,17 +27,15 @@ param(
     [int]$IdleHours = 12,
     [int]$IdleDays = 3,
     [switch]$NoWsl,
-    [switch]$CompactWsl,
-    [switch]$InstallSchedule,
-    [switch]$RemoveSchedule
+    [string]$Done,
+    [switch]$CompactWsl
 )
 $ErrorActionPreference = "Stop"
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 # Reading the state of another worktree must not touch its index.
 $env:GIT_OPTIONAL_LOCKS = "0"
 
-$TaskName = "Ludonimbus workspace cleanup"
-$BusyHours = 2
+$BusyMinutes = 30
 $root = Split-Path -Parent $PSScriptRoot
 $now = Get-Date
 $script:freed = 0L
@@ -139,14 +138,15 @@ function Format-Ago([timespan]$span) {
     else { "{0:n0} min ago" -f $span.TotalMinutes }
 }
 
-function Clear-Target($target) {
+function Clear-Target($target, [switch]$Finished) {
     if (-not (Test-Path -LiteralPath $target) -or -not (Test-CargoTarget $target)) { return }
     $used = Get-CargoLastUse $target
     if (-not $used) { return }
     $bytes = Get-Size $target
     $idle = $now - $used
-    if ($idle.TotalDays -ge $IdleDays) { $why = "not used for {0:n0} days" -f $idle.TotalDays }
-    elseif ($bytes -ge $MaxTargetGB * 1GB -and $idle.TotalHours -ge $BusyHours) { $why = "over $MaxTargetGB GB" }
+    if ($Finished) { $why = "done" }
+    elseif ($idle.TotalDays -ge $IdleDays) { $why = "not used for {0:n0} days" -f $idle.TotalDays }
+    elseif ($bytes -ge $MaxTargetGB * 1GB -and $idle.TotalMinutes -ge $BusyMinutes) { $why = "over $MaxTargetGB GB" }
     else { Say "keep" $bytes $target "used $(Format-Ago $idle), limit $MaxTargetGB GB"; return }
     foreach ($dir in @(Get-CargoProfiles $target)) {
         if (-not (Test-Path -LiteralPath $dir.FullName)) { continue }
@@ -154,29 +154,6 @@ function Clear-Target($target) {
         if (Test-Building $dir.FullName) { Say "keep" $size $dir.FullName "a build is running" }
         else { Remove-Folder $dir.FullName $size $why }
     }
-}
-
-# ---------------------------------------------------------------- schedule
-
-if ($RemoveSchedule) {
-    Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
-    Write-Host "Removed the scheduled task '$TaskName'."
-    return
-}
-if ($InstallSchedule) {
-    $log = Join-Path $env:LOCALAPPDATA "ludonimbus-dev\clean-workspace.log"
-    New-Item -ItemType Directory -Force (Split-Path $log) | Out-Null
-    $command = "& '$PSCommandPath' -Apply *> '$log'"
-    # conhost --headless: no window flashes up.
-    $pwsh = (Get-Command pwsh).Source
-    $action = New-ScheduledTaskAction -Execute "conhost.exe" -Argument "--headless `"$pwsh`" -NoProfile -ExecutionPolicy Bypass -Command `"$command`""
-    $trigger = New-ScheduledTaskTrigger -Daily -At "04:30"
-    $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Hours 1) -AllowStartIfOnBatteries
-    Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings -Force `
-        -Description "Runs scripts/clean-workspace.ps1 -Apply of the Ludonimbus repository." | Out-Null
-    Write-Host "Every day at 04:30 (or the next time the PC is on): $PSCommandPath -Apply"
-    Write-Host "The last run's output: $log"
-    return
 }
 
 # ---------------------------------------------------------------- WSL disk
@@ -191,7 +168,7 @@ function Get-WslDisk {
 }
 
 if ($CompactWsl) {
-    $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole("Administrators")
+    $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
     if (-not $admin) { throw "Run this in a terminal opened as administrator (diskpart needs it)." }
     $disks = @(Get-WslDisk)
     foreach ($disk in $disks) { wsl.exe -d $disk.Distro -u root -- fstrim / }
@@ -200,9 +177,13 @@ if ($CompactWsl) {
     foreach ($disk in $disks) {
         $file = New-TemporaryFile
         # Attached read-only: compacting only drops blocks that are empty.
-        "select vdisk file=`"$($disk.Path)`"", "attach vdisk readonly", "compact vdisk", "detach vdisk" | Set-Content $file
+        $select = "select vdisk file=`"$($disk.Path)`""
+        $select, "attach vdisk readonly", "compact vdisk" | Set-Content $file
         diskpart /s $file.FullName
         $code = $LASTEXITCODE
+        # Also when that failed: WSL can't start while the disk is attached here.
+        $select, "detach vdisk noerr" | Set-Content $file
+        diskpart /s $file.FullName | Out-Null
         Remove-Item $file
         $after = (Get-Item -LiteralPath $disk.Path).Length
         if ($code) { throw "diskpart failed ($code) on $($disk.Path)" }
@@ -235,6 +216,11 @@ foreach ($line in git -C $root worktree list --porcelain) {
     elseif ($line -match '^locked') { $current.Locked = $true }
 }
 $main = $worktrees[0]
+if ($Done) {
+    $Done = (Resolve-Path -LiteralPath $Done).Path.TrimEnd('')
+    if ($Done -notin @($worktrees | Select-Object -Skip 1).Path) { throw "$Done is not a worktree of this repository (the main checkout is never done)" }
+    if ($Done -eq [IO.Path]::GetFullPath($root)) { throw "Run the copy of this script in $($main.Path): the one in $Done can't remove its own folder" }
+}
 
 # The merged pull request whose last commit is exactly this one. A branch that
 # only equals dev is a new one, not a finished one.
@@ -275,7 +261,7 @@ function Get-KeepReason($worktree, $pull) {
         foreach ($dir in @(Get-CargoProfiles $target)) { if (Test-Building $dir.FullName) { return "a build is running" } }
     }
     $idle = $now - (Get-WorktreeLastUse $worktree)
-    if ($idle.TotalHours -lt $IdleHours) { return "used $(Format-Ago $idle)" }
+    if ($worktree.Path -ne $Done -and $idle.TotalHours -lt $IdleHours) { return "used $(Format-Ago $idle)" }
     $null
 }
 
@@ -309,7 +295,7 @@ foreach ($worktree in $worktrees | Select-Object -Skip 1) {
 Write-Host "`nBuild folders"
 foreach ($worktree in $worktrees) {
     if ($worktree.Path -in $gone) { continue }
-    Clear-Target (Join-Path $worktree.Path "target")
+    Clear-Target (Join-Path $worktree.Path "target") -Finished:($worktree.Path -eq $Done)
     Clear-Target (Join-Path $worktree.Path "services\report-relay\target")
 }
 # Copies of the repository in agents' scratch folders are never registered as
@@ -343,7 +329,7 @@ if ($dumps) {
 if (-not $NoWsl -and (Get-WslDisk)) {
     Write-Host "`nInside WSL"
     $sh = wsl.exe wslpath -a ($PSScriptRoot -replace '\\', '/')
-    $options = @("--max-gb", $MaxTargetGB, "--idle-days", $IdleDays, "--busy-hours", $BusyHours)
+    $options = @("--max-gb", $MaxTargetGB, "--idle-days", $IdleDays, "--busy-minutes", $BusyMinutes)
     if ($Apply) { $options += "--apply" }
     wsl.exe -- bash "$sh/clean-workspace.sh" @options
     if ($LASTEXITCODE) { Say "FAILED" $null "clean-workspace.sh" "exit $LASTEXITCODE" }

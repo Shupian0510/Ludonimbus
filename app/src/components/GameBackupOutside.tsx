@@ -1,31 +1,62 @@
-// Game page → Game files → Backup settings → "Files not uploaded"
+// Game page → Game files → "Big files"
 // (docs/archive/plan-game-backup.md, section 10): big files the backup keeps out of
 // the upload, either pointing at their copy already in the user's cloud
 // (restoring downloads it from there) or by checksum alone (restoring asks
-// for the file and checks it), with perhaps a small attachment.
-import { useEffect, useState } from "react";
-import { errorText } from "../api";
+// for the file and checks it), with perhaps a small attachment. The user
+// chooses a folder or files of the cloud, and the game's are told by content.
+// Google Drive shows Ludonimbus no folders: there the files are chosen in
+// Google's picker, in the browser.
+import { useEffect, useRef, useState } from "react";
+import { api, errorText } from "../api";
 import { bytes } from "../format";
-import { BackupExternal, BackupFile, CloudEntry, gameBackupApi } from "../gameBackupApi";
+import { BackupExternal, BackupFile, CloudEntry, CloudPicked, gameBackupApi } from "../gameBackupApi";
 import { useT } from "../i18n";
 import { Alert, Button, Hint, Icon, Modal, Spinner, useUi } from "./ui";
 
 type Choice = "upload" | "cloud" | "hash";
-/** `cloud: ""`: in the cloud, but no file picked there yet. */
 const choiceOf = (x: BackupExternal | undefined): Choice => (!x ? "upload" : x.cloud !== null ? "cloud" : "hash");
-const nameOf = (p: string) => p.split(/[\\/]/).pop() ?? p;
+export const nameOf = (p: string) => p.split(/[\\/]/).pop() ?? p;
+
+/** Waiting for files to be chosen and compared. `stop` drops it: the choice isn't wanted any more. */
+export function usePicking() {
+  const ui = useUi();
+  const [picking, setPicking] = useState(false);
+  const stopped = useRef(false);
+  const busy = useRef(false);
+  const stop = () => {
+    stopped.current = true;
+    if (busy.current) void api.cloudCancelLogin();
+  };
+  useEffect(() => stop, []);
+  const pick = async (work: () => Promise<CloudPicked>, done: (chosen: CloudPicked) => void) => {
+    if (busy.current) return;
+    stopped.current = false;
+    busy.current = true;
+    setPicking(true);
+    try {
+      const chosen = await work();
+      if (!stopped.current) done(chosen);
+    } catch (e) {
+      if (!stopped.current) ui.toast(errorText(e), "bad");
+    } finally {
+      busy.current = false;
+      setPicking(false);
+    }
+  };
+  return { picking, pick, stop };
+}
 
 export function OutsideFilesDialog({
   gameKey,
   external,
-  unsupported,
+  google,
   onSave,
   onClose,
 }: {
   gameKey: string;
   external: { [key in string]: BackupExternal };
-  /** Why files already in this cloud can't be used (null: they can). */
-  unsupported: string | null;
+  /** Google Drive: files are chosen in the browser. */
+  google: boolean;
   onSave: (external: { [key in string]: BackupExternal }) => Promise<void>;
   onClose: () => void;
 }) {
@@ -34,8 +65,9 @@ export function OutsideFilesDialog({
   const ui = useUi();
   const [files, setFiles] = useState<BackupFile[] | null>(null);
   const [draft, setDraft] = useState<{ [key in string]: BackupExternal }>(() => ({ ...external }));
-  /** Browsing the cloud: to pick one file's copy (its place in the backup), or a folder to find copies in (null). */
-  const [browse, setBrowse] = useState<{ pick: string | null } | null>(null);
+  /** Browsing the cloud, for one file's copy (its place in the backup) or any. */
+  const [browse, setBrowse] = useState<{ want: string | null } | null>(null);
+  const { picking, pick, stop } = usePicking();
 
   useEffect(() => {
     gameBackupApi.files(gameKey).then(setFiles, (e) => {
@@ -43,6 +75,19 @@ export function OutsideFilesDialog({
       setFiles([]);
     });
   }, [gameKey]);
+
+  /** Take the game's files among those chosen: one that was asked for (its place in the backup), and any without a choice yet. `byFile`: files were chosen, not a folder. */
+  const match = (want: string | null, byFile: boolean, chosen: () => Promise<CloudPicked>) =>
+    pick(chosen, ({ picked, found }) => {
+      const taken = Object.entries(found).filter(([k]) => k === want || !draft[k]);
+      setDraft((d) => ({ ...d, ...Object.fromEntries(taken.map(([k, cloud]) => [k, { cloud, attachment: d[k]?.attachment ?? null }])) }));
+      const name = byFile && want !== null && !found[want] ? nameOf(files?.find((f) => f.logical === want)?.path ?? want) : null;
+      if (picked === 0 && google) ui.toast(o.nothingPicked, "info");
+      else if (name !== null) ui.toast(o.notSame(name), "bad");
+      else ui.toast(o.found(taken.length), taken.length ? "ok" : "info");
+    });
+
+  const choose = (want: string | null) => (google ? void match(want, true, () => gameBackupApi.cloudPick(gameKey)) : setBrowse({ want }));
 
   const set = (logical: string, x: BackupExternal | null) =>
     setDraft((d) => {
@@ -52,14 +97,11 @@ export function OutsideFilesDialog({
       return next;
     });
 
-  const choose = (f: BackupFile, c: Choice) => {
+  const change = (f: BackupFile, c: Choice) => {
     const had = draft[f.logical];
     if (c === "upload") set(f.logical, null);
     else if (c === "hash") set(f.logical, { cloud: null, attachment: had?.attachment ?? null });
-    else {
-      set(f.logical, { cloud: had?.cloud ?? "", attachment: had?.attachment ?? null });
-      if (!had?.cloud) setBrowse({ pick: f.logical });
-    }
+    else choose(f.logical);
   };
 
   const attach = async (f: BackupFile) => {
@@ -71,31 +113,16 @@ export function OutsideFilesDialog({
     }
   };
 
-  const picked = async (path: string) => {
-    const pick = browse?.pick;
-    setBrowse(null);
-    if (pick) {
-      set(pick, { cloud: path, attachment: draft[pick]?.attachment ?? null });
-      return;
-    }
-    try {
-      const found = await gameBackupApi.cloudMatch(gameKey, path);
-      const n = Object.keys(found).filter((k) => !draft[k] || draft[k].cloud === "").length;
-      setDraft((d) => {
-        const next = { ...d };
-        for (const [k, cloud] of Object.entries(found)) if (!next[k] || next[k].cloud === "") next[k] = { cloud, attachment: null };
-        return next;
-      });
-      ui.toast(o.found(n), n ? "ok" : "info");
-    } catch (e) {
-      ui.toast(errorText(e), "bad");
-    }
-  };
-
-  const unfinished = Object.values(draft).some((x) => x.cloud === "");
-
   if (browse) {
-    return <CloudBrowser pickFile={!!browse.pick} onPick={picked} onBack={() => setBrowse(null)} />;
+    return (
+      <CloudBrowser
+        onPick={(dir, paths) => {
+          setBrowse(null);
+          void match(browse.want, dir === null, () => gameBackupApi.cloudMatch(gameKey, dir, paths));
+        }}
+        onBack={() => setBrowse(null)}
+      />
+    );
   }
   return (
     <Modal
@@ -105,25 +132,33 @@ export function OutsideFilesDialog({
       footer={
         <>
           <Button onClick={onClose}>{t.common.cancel}</Button>
-          <Button kind="primary" disabled={unfinished || !files} onClick={() => onSave(draft)}>
+          <Button kind="primary" disabled={!files || picking} onClick={() => onSave(draft)}>
             {t.common.save}
           </Button>
         </>
       }
     >
       <p className="muted small">{o.intro}</p>
-      {unsupported ? (
-        <Alert tone="info">{unsupported}</Alert>
+      {picking ? (
+        <div className="row">
+          <Spinner />
+          <span className="muted small grow">{google ? o.picking : o.comparing}</span>
+          <Button key="stop" small onClick={stop}>
+            {t.common.cancel}
+          </Button>
+        </div>
       ) : (
         <div className="row">
-          <Button small icon="search" onClick={() => setBrowse({ pick: null })}>
-            {o.find}
+          <Button key="pick" small icon="cloud" disabled={!files?.length} onClick={() => choose(null)}>
+            {google ? o.pickFiles : o.find}
           </Button>
-          <Hint text={o.findHint} />
+          <Hint text={google ? o.pickHint : o.findHint} />
         </div>
       )}
       {!files ? (
         <Spinner />
+      ) : files.length === 0 ? (
+        <p className="muted small">{o.none}</p>
       ) : (
         <div className="gb-outside">
           {files.map((f) => {
@@ -137,17 +172,15 @@ export function OutsideFilesDialog({
                   </span>
                   <span className="muted small">{bytes(f.size)}</span>
                 </div>
-                <select className="input select" value={c} onChange={(e) => choose(f, e.target.value as Choice)}>
+                <select className="input select" value={c} disabled={picking} onChange={(e) => change(f, e.target.value as Choice)}>
                   <option value="upload">{o.upload}</option>
-                  <option value="cloud" disabled={!!unsupported}>
-                    {o.inCloud}
-                  </option>
+                  <option value="cloud">{o.inCloud}</option>
                   <option value="hash">{o.hashOnly}</option>
                 </select>
                 {c === "cloud" && (
                   <div className="row gb-outside-more">
-                    {x?.cloud ? <code className="path grow">{x.cloud}</code> : <span className="muted small grow">{o.noPath}</span>}
-                    <Button small onClick={() => setBrowse({ pick: f.logical })}>
+                    <code className="path grow">{google ? nameOf(x?.cloud ?? "") : x?.cloud}</code>
+                    <Button small disabled={picking} onClick={() => choose(f.logical)}>
                       {o.choose}
                     </Button>
                   </div>
@@ -178,13 +211,14 @@ export function OutsideFilesDialog({
   );
 }
 
-/** The user's cloud from the top of the drive: folders to walk, a file or a folder to pick. */
-function CloudBrowser({ pickFile, onPick, onBack }: { pickFile: boolean; onPick: (path: string) => void; onBack: () => void }) {
+/** The user's cloud from the top of the drive: folders to walk, one to choose, or files. */
+export function CloudBrowser({ onPick, onBack }: { onPick: (dir: string | null, paths: string[]) => void; onBack: () => void }) {
   const t = useT();
   const o = t.gameBackup.outside;
   const [dir, setDir] = useState("");
   const [entries, setEntries] = useState<CloudEntry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [chosen, setChosen] = useState<string[]>([]);
 
   useEffect(() => {
     let live = true;
@@ -199,6 +233,7 @@ function CloudBrowser({ pickFile, onPick, onBack }: { pickFile: boolean; onPick:
 
   const parts = dir ? dir.split("/") : [];
   const join = (name: string) => (dir ? `${dir}/${name}` : name);
+  const toggle = (path: string) => setChosen((c) => (c.includes(path) ? c.filter((x) => x !== path) : [...c, path]));
   return (
     <Modal
       title={o.browseTitle}
@@ -207,8 +242,12 @@ function CloudBrowser({ pickFile, onPick, onBack }: { pickFile: boolean; onPick:
       footer={
         <>
           <Button onClick={onBack}>{o.back}</Button>
-          {!pickFile && (
-            <Button kind="primary" icon="search" onClick={() => onPick(dir)}>
+          {chosen.length ? (
+            <Button key="files" kind="primary" onClick={() => onPick(null, chosen)}>
+              {o.useFiles(chosen.length)}
+            </Button>
+          ) : (
+            <Button key="folder" kind="primary" icon="search" disabled={!entries} onClick={() => onPick(dir, [])}>
               {o.useFolder}
             </Button>
           )}
@@ -243,11 +282,11 @@ function CloudBrowser({ pickFile, onPick, onBack }: { pickFile: boolean; onPick:
                 <span className="grow">{e.name}</span>
               </button>
             ) : (
-              <button key={e.name} className="gb-cloud-item" disabled={!pickFile} onClick={() => onPick(join(e.name))}>
-                <Icon name="file" size={14} />
+              <label key={e.name} className="gb-cloud-item">
+                <input type="checkbox" checked={chosen.includes(join(e.name))} onChange={() => toggle(join(e.name))} />
                 <span className="grow">{e.name}</span>
                 <span className="muted small">{bytes(e.size)}</span>
-              </button>
+              </label>
             ),
           )}
         </div>

@@ -7,9 +7,9 @@
 use crate::commands::{blocking, CmdResult};
 use crate::{show_main, watcher};
 use anyhow::{anyhow, bail, Result};
-use ludonimbus_core::config::{self, GameEntry};
+use ludonimbus_core::config::{self, CloudConfig, GameEntry};
 use ludonimbus_core::gamebackup::format::{Kind, Manifest, Summary};
-use ludonimbus_core::gamebackup::{self, backup, components, install, remote, restore, scan, speedtest};
+use ludonimbus_core::gamebackup::{self, backup, components, copies, install, remote, restore, scan, sources, speedtest};
 use ludonimbus_core::{logger, tr};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -268,8 +268,6 @@ pub struct Info {
     with_program: bool,
     /// Files kept outside the chunks, by their place in the backup.
     external: BTreeMap<String, gamebackup::ExternalSetting>,
-    /// Why game files already in this cloud can't be used (none: they can).
-    outside_unsupported: Option<String>,
     /// Old versions that still have an emulator or firmware in them, until
     /// the user closes the line about them.
     legacy: Option<LegacyInfo>,
@@ -370,7 +368,6 @@ fn info(key: &str) -> Result<Info> {
         program_optional: adapter.is_some_and(|a| !a.is_emulator()),
         with_program: s.with_program,
         external: s.external.clone(),
-        outside_unsupported: ludonimbus_core::cloud::outside_unsupported(&cfg.cloud),
         legacy: None,
         job: job(key),
         pending_restore: restore::pending(key).map(|(version, targets)| PendingView { version, targets }),
@@ -499,21 +496,24 @@ const OUTSIDE_MIN: u64 = 1 << 20;
 
 /// The game's files (its own files, or the whole folder) that could be kept
 /// outside the chunks: 1 MB and bigger, biggest first.
+fn big_files(key: &str) -> Result<Vec<components::PlannedFile>> {
+    let g = game(key)?;
+    let s = gamebackup::settings(key);
+    let mut out: Vec<_> = components::plan(&g, &gamebackup::options(&s, None))?
+        .into_iter()
+        .filter(|c| matches!(c.kind, Kind::Content | Kind::Folder))
+        .flat_map(|c| c.files)
+        .filter(|f| f.size >= OUTSIDE_MIN)
+        .collect();
+    out.sort_by(|a, b| b.size.cmp(&a.size).then(a.logical.cmp(&b.logical)));
+    Ok(out)
+}
+
+/// The biggest of [`big_files`], for the dialog.
 #[tauri::command]
 pub async fn game_backup_files(key: String) -> CmdResult<Vec<BackupFile>> {
     blocking(move || {
-        let g = game(&key)?;
-        let s = gamebackup::settings(&key);
-        let mut out: Vec<BackupFile> = components::plan(&g, &gamebackup::options(&s, None))?
-            .into_iter()
-            .filter(|c| matches!(c.kind, Kind::Content | Kind::Folder))
-            .flat_map(|c| c.files)
-            .filter(|f| f.size >= OUTSIDE_MIN)
-            .map(|f| BackupFile { logical: f.logical, path: f.abs.display().to_string(), size: f.size })
-            .collect();
-        out.sort_by(|a, b| b.size.cmp(&a.size).then(a.logical.cmp(&b.logical)));
-        out.truncate(200);
-        Ok(out)
+        Ok(big_files(&key)?.into_iter().take(200).map(|f| BackupFile { logical: f.logical, path: f.abs.display().to_string(), size: f.size }).collect())
     })
     .await
 }
@@ -541,41 +541,62 @@ pub async fn game_backup_cloud_list(dir: String) -> CmdResult<Vec<CloudEntry>> {
     .await
 }
 
-/// The game's files that have a copy under `dir` in the user's cloud (same
-/// name and size, anywhere below it): their place in the backup → the
-/// copy's place in the cloud. Nothing is saved; the dialog shows them first.
+/// What the user chose in their cloud, or on this device.
+#[derive(Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudPicked {
+    /// How many files.
+    picked: usize,
+    /// The game's files among them, by content: their place in the backup →
+    /// the copy's place in the cloud.
+    found: BTreeMap<String, String>,
+}
+
+fn game_files(key: &str) -> Result<Vec<copies::GameFile>> {
+    use crate::commands::cloud::LOGIN_CANCEL;
+    LOGIN_CANCEL.store(false, std::sync::atomic::Ordering::SeqCst);
+    Ok(big_files(key)?.into_iter().map(Into::into).collect())
+}
+
+/// The game's files among `paths` in the user's cloud or, with `dir`, those
+/// anywhere below it. Nothing is saved; the dialog shows them first.
+/// `cloud_cancel_login` stops it.
 #[tauri::command]
-pub async fn game_backup_cloud_match(key: String, dir: String) -> CmdResult<BTreeMap<String, String>> {
+pub async fn game_backup_cloud_match(key: String, dir: Option<String>, paths: Vec<String>) -> CmdResult<CloudPicked> {
+    use crate::commands::cloud::LOGIN_CANCEL;
     blocking(move || {
-        let g = game(&key)?;
-        let outside = ludonimbus_core::cloud::outside_store(&config::load()?)?;
-        // Name and size → place, walking at most a few hundred folders.
-        let mut found: HashMap<(String, u64), String> = HashMap::new();
-        let mut todo = vec![dir.trim_matches('/').to_string()];
-        let mut walked = 0;
-        while let Some(d) = todo.pop() {
-            walked += 1;
-            if walked > 300 {
-                break;
-            }
-            for e in outside.list(&d)? {
-                let path = if d.is_empty() { e.name.clone() } else { format!("{d}/{}", e.name) };
-                if e.is_dir {
-                    todo.push(path);
-                } else if e.size >= OUTSIDE_MIN {
-                    found.entry((e.name.to_lowercase(), e.size)).or_insert(path);
-                }
+        let files = game_files(&key)?;
+        let cfg = config::load()?;
+        let outside = ludonimbus_core::cloud::outside_store(&cfg)?;
+        let chosen = dir.is_none();
+        let mut there = match dir {
+            Some(dir) => copies::under(&outside, &dir, OUTSIDE_MIN, &LOGIN_CANCEL)?,
+            None => copies::at(&outside, &paths)?,
+        };
+        if let Some(base) = match &cfg.cloud {
+            CloudConfig::LocalFolder { path } => path.parent(),
+            _ => None,
+        } {
+            let all = there.len();
+            there = copies::not_own(there, base, &files);
+            if chosen && there.len() < all {
+                bail!(tr!("选的是这台电脑上的游戏文件本身，不是云盘里的副本", "That is the game's own file on this computer, not a copy in the cloud"));
             }
         }
-        let s = gamebackup::settings(&key);
-        let files =
-            components::plan(&g, &gamebackup::options(&s, None))?.into_iter().filter(|c| matches!(c.kind, Kind::Content | Kind::Folder)).flat_map(|c| c.files);
-        Ok(files
-            .filter_map(|f| {
-                let name = f.abs.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
-                found.get(&(name, f.size)).map(|path| (f.logical, path.clone()))
-            })
-            .collect())
+        Ok(CloudPicked { picked: there.len(), found: copies::find_in(&outside, &files, &there, &LOGIN_CANCEL)? })
+    })
+    .await
+}
+
+/// Google Drive: let the user pick files in Google's picker, in the browser,
+/// and find the game's among them. Otherwise [`game_backup_cloud_match`].
+#[tauri::command]
+pub async fn game_backup_cloud_pick(key: String) -> CmdResult<CloudPicked> {
+    use crate::commands::cloud::LOGIN_CANCEL;
+    blocking(move || {
+        let files = game_files(&key)?;
+        let picked = ludonimbus_core::cloud::pick_google_files(&config::load()?, Duration::from_secs(900), &LOGIN_CANCEL)?;
+        Ok(CloudPicked { picked: picked.len(), found: copies::find(&files, &picked, &LOGIN_CANCEL)? })
     })
     .await
 }
@@ -603,25 +624,87 @@ fn version_of(store: &dyn ludonimbus_core::cloud::store::Store, key: &str, id: &
         .ok_or_else(|| anyhow!(tr!("云端已经没有这个版本了", "This version is no longer in the cloud")))
 }
 
-/// The files a restore of `version` to `targets` needs the user to pick.
+/// The big files of a restore of `version` to `targets`: all those the user
+/// has to choose a copy of, and the biggest of the others.
 #[tauri::command]
-pub async fn game_backup_needs(key: String, version: String, targets: restore::Targets) -> CmdResult<Vec<restore::Needed>> {
+pub async fn game_backup_sources(key: String, version: String, targets: restore::Targets) -> CmdResult<Vec<sources::RestoreFile>> {
     blocking(move || {
         let cfg = config::load()?;
         let provider = gamebackup::open(&cfg)?;
         let store = provider.files();
         let outside = ludonimbus_core::cloud::outside_store(&cfg).ok();
-        restore::needs(store, outside.as_deref(), &key, &version_of(store, &key, &version)?, &targets)
+        let all = sources::list(store, outside.as_deref(), &key, &version_of(store, &key, &version)?, &targets)?;
+        let needed = all.iter().filter(|f| f.source == sources::Source::User).count();
+        Ok(all.into_iter().take(needed.max(200)).collect())
     })
     .await
 }
 
-/// Whether the file at `path` is the one a restore needs (size, then hash).
+/// What copies of the big files of a restore are told by, and the config.
+fn restore_wanted(key: &str, version: &str, targets: &restore::Targets) -> Result<(config::AppConfig, Vec<sources::Wanted>)> {
+    use crate::commands::cloud::LOGIN_CANCEL;
+    LOGIN_CANCEL.store(false, Ordering::SeqCst);
+    let cfg = config::load()?;
+    let provider = gamebackup::open(&cfg)?;
+    let store = provider.files();
+    let wanted = sources::wanted(store, key, &version_of(store, key, version)?, targets)?;
+    Ok((cfg, wanted))
+}
+
+/// A restore's big files among `paths` on this device; without them, among
+/// those the user picks now. `cloud_cancel_login` stops it, and the two below.
 #[tauri::command]
-pub async fn game_backup_check_file(path: String, size: u64, hash: String) -> CmdResult<bool> {
+pub async fn game_backup_restore_here(key: String, version: String, targets: restore::Targets, paths: Option<Vec<String>>) -> CmdResult<CloudPicked> {
+    use crate::commands::cloud::LOGIN_CANCEL;
     blocking(move || {
-        let p = Path::new(&path);
-        Ok(std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() == size) && restore::hash_file(p).is_ok_and(|h| h == hash))
+        let paths: Vec<PathBuf> = match paths {
+            Some(p) => p.into_iter().map(PathBuf::from).collect(),
+            None => rfd::FileDialog::new().set_title(tr!("选择这个游戏的文件", "Choose this game's files")).pick_files().unwrap_or_default(),
+        };
+        if paths.is_empty() {
+            return Ok(CloudPicked { picked: 0, found: BTreeMap::new() });
+        }
+        let (_, wanted) = restore_wanted(&key, &version, &targets)?;
+        let found = sources::find_here(&wanted, &paths, &LOGIN_CANCEL)?;
+        Ok(CloudPicked { picked: paths.len(), found: found.into_iter().map(|(k, p)| (k, p.display().to_string())).collect() })
+    })
+    .await
+}
+
+/// A restore's big files among `paths` in the user's cloud or, with `dir`,
+/// those anywhere below it. `want`: the one a copy is chosen for.
+#[tauri::command]
+pub async fn game_backup_restore_match(
+    key: String,
+    version: String,
+    targets: restore::Targets,
+    want: Option<String>,
+    dir: Option<String>,
+    paths: Vec<String>,
+) -> CmdResult<CloudPicked> {
+    use crate::commands::cloud::LOGIN_CANCEL;
+    blocking(move || {
+        let (cfg, wanted) = restore_wanted(&key, &version, &targets)?;
+        let outside = ludonimbus_core::cloud::outside_store(&cfg)?;
+        let there = match dir {
+            Some(dir) => copies::under(&outside, &dir, OUTSIDE_MIN, &LOGIN_CANCEL)?,
+            None => copies::at(&outside, &paths)?,
+        };
+        Ok(CloudPicked { picked: there.len(), found: sources::find_in_cloud(&outside, &wanted, &there, want.as_deref(), &LOGIN_CANCEL)? })
+    })
+    .await
+}
+
+/// Google Drive: the same among files the user picks in Google's picker.
+#[tauri::command]
+pub async fn game_backup_restore_pick(key: String, version: String, targets: restore::Targets, want: Option<String>) -> CmdResult<CloudPicked> {
+    use crate::commands::cloud::LOGIN_CANCEL;
+    blocking(move || {
+        let (cfg, wanted) = restore_wanted(&key, &version, &targets)?;
+        let picked = ludonimbus_core::cloud::pick_google_files(&cfg, Duration::from_secs(900), &LOGIN_CANCEL)?;
+        let there: Vec<copies::CloudFile> = picked.iter().map(|p| copies::CloudFile { path: p.path(), size: p.size }).collect();
+        let outside = ludonimbus_core::cloud::outside_store(&cfg)?;
+        Ok(CloudPicked { picked: there.len(), found: sources::find_in_cloud(&outside, &wanted, &there, want.as_deref(), &LOGIN_CANCEL)? })
     })
     .await
 }
@@ -649,7 +732,7 @@ pub async fn game_backup_open_attachment(key: String, version: String, logical: 
         let path = restore::fetch_attachment(store, &a, &dir)?;
         let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
         if OPENABLE.contains(&ext.as_str()) {
-            opener::open(&path).map_err(|e| anyhow!("{e}"))?;
+            ludonimbus_core::hostopen::open(&path)?;
         } else {
             opener::reveal(&path).map_err(|e| anyhow!("{e}"))?;
         }
@@ -711,8 +794,8 @@ pub async fn game_backup_start(app: AppHandle, key: String) -> CmdResult<()> {
                     let mut m = tr!("备份完成，上传了 {} MB", "Backup finished; {} MB uploaded", uploaded / 1_048_576);
                     if *kept_outside > 0 {
                         m += &tr!(
-                            "；{} 个文件没有上传（在云盘里或只记了校验值）",
-                            "; {} files weren't uploaded (in the cloud already, or by hash)",
+                            "；{} 个文件没有上传（云盘里已有，或选了不上传）",
+                            "; {} files weren't uploaded (already in the cloud, or left out)",
                             kept_outside
                         );
                     }
@@ -775,6 +858,12 @@ pub async fn game_backup_restore(app: AppHandle, key: String, version: String, t
                 progress("fixing", 0, 0, 0, 0.0);
                 match install::fix_paths(&key, &m, &targets) {
                     Ok(f) => {
+                        if let Some(name) = &f.emulator_missing {
+                            notes.push(tr!(
+                                "这台设备上没找到 {name}：装好后在游戏页选它的程序，就能启动这个游戏",
+                                "{name} wasn't found on this device: install it, then choose its program on the game's page to start the game"
+                            ));
+                        }
                         match f.shortcut {
                             install::ShortcutFix::NeedsSteamClosed => notes.push(tr!(
                                 "Steam 正在运行，快捷方式还指向旧位置：关闭 Steam 后在这里点「更新 Steam 快捷方式」",

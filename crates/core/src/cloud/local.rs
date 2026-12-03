@@ -1,11 +1,12 @@
 //! "Cloud" in a plain folder: a NAS share, a USB drive, or a folder kept in
 //! sync by Google Drive for desktop / OneDrive. Also used by the tests.
 
+use super::part::{Opened, Part};
 use super::store::{check_path, is_safe_name, temp_name, Entry, Store};
 use super::Unavailable;
 use crate::util;
 use anyhow::{anyhow, Context, Result};
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use ts_rs::TS;
 
@@ -173,6 +174,22 @@ impl Store for LocalFolder {
         let src = self.abs(path)?;
         std::fs::copy(&src, dest).with_context(|| crate::tr!("找不到快照文件 {}", "Snapshot file not found: {}", src.display()))?;
         Ok(())
+    }
+
+    fn open_part(&self, path: &str, from: u64, len: Option<u64>) -> Opened {
+        let open = || -> Result<Option<Part>> {
+            self.check()?;
+            let mut file = match std::fs::File::open(self.abs(path)?) {
+                Ok(f) => f,
+                Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+                Err(e) => return Err(anyhow!(e).context(crate::tr!("无法读取 {path}", "Can't read {path}"))),
+            };
+            let there = file.metadata()?.len().saturating_sub(from);
+            let len = len.map_or(there, |n| n.min(there));
+            file.seek(SeekFrom::Start(from))?;
+            Ok(Some(Part { body: Box::new(file.take(len)), from, len: Some(len) }))
+        };
+        Some(open())
     }
 
     fn write(&self, path: &str, data: &[u8]) -> Result<()> {

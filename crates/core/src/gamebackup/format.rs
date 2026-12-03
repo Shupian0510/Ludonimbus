@@ -72,13 +72,30 @@ fn is_zero(n: &u32) -> bool {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct External {
     /// Its place in the user's cloud, outside Ludonimbus's folder, from the
-    /// top of the drive (`/`-separated); none when only its hash is kept.
+    /// top of the drive (`/`-separated; of a file in Google Drive, its id and
+    /// its name); none when only its hash is kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cloud: Option<String>,
     /// A small file the user added that helps get it again, opened with the
     /// system's program when restoring.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attachment: Option<Attachment>,
+    /// A few pieces of its content, to tell a copy by.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pieces: Vec<Piece>,
+}
+
+/// A piece of a file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Piece {
+    /// Where it starts in the file.
+    #[serde(rename = "o")]
+    pub from: u64,
+    #[serde(rename = "s")]
+    pub len: u64,
+    /// BLAKE3 of it.
+    #[serde(rename = "h")]
+    pub hash: String,
 }
 
 /// An attachment, stored like a chunk (`gamebackup/chunks/<id>`).

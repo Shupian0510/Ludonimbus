@@ -191,9 +191,11 @@ export function RowIcon({ src, name, size = 32 }: { src: string | null | undefin
  * yet, back up the ones Steam installs from now on by themselves, and sync
  * all backed-up ones instead. Over the Steam list in Settings and over the
  * Games page's Steam category. `onChanged`: after a change (read Steam's
- * games and the library again).
+ * games and the library again). `onUnknown`: says what backing up all of
+ * them did where it can be gone on from (games whose saves nothing knows);
+ * without it, the bar says so itself.
  */
-export function SteamBulkBar({ apps, onChanged }: { apps: SteamCloudApp[]; onChanged: () => void | Promise<void> }) {
+export function SteamBulkBar({ apps, onChanged, onUnknown }: { apps: SteamCloudApp[]; onChanged: () => void | Promise<void>; onUnknown?: (done: SteamCloudDone[]) => void | Promise<void> }) {
   const t = useT();
   const u = t.steamUse;
   const ui = useUi();
@@ -213,9 +215,10 @@ export function SteamBulkBar({ apps, onChanged }: { apps: SteamCloudApp[]; onCha
     try {
       const done = await api.steamCloudBackupAll();
       const ok = done.filter((d) => !d.error).length;
-      const left = done.filter((d) => d.error).map((d) => `${nameOf(d.appid)}：${plain(d.error)}`);
+      const left = done.filter((d) => d.error && !(onUnknown && d.savesUnknown)).map((d) => `${nameOf(d.appid)}：${plain(d.error)}`);
       ui.toast(msg().steamUse.allAdded(ok), ok > 0 || done.length === 0 ? "ok" : "warn", undefined);
       if (left.length) ui.toast(left.join("\n"), "warn");
+      await onUnknown?.(done);
       await onChanged();
     } catch (e) {
       ui.toast(plain(e), "bad");

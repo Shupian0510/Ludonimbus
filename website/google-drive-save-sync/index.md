@@ -38,7 +38,7 @@ Google Drive 桌面版可以同步一个文件夹，只有一个游戏时也许�
 
 ## Ludonimbus 能看到你 Drive 里的什么
 
-- **只能访问 Ludonimbus 自己创建的文件**（Google 的 `drive.file` 权限），看不到也改不了你 Drive 里的其他任何文件。
+- **只能访问 Ludonimbus 自己创建的文件**（Google 的 `drive.file` 权限），看不到也改不了你 Drive 里的其他文件。唯一的例外是备份游戏本体时你自己[在 Google 的选择器里选的文件](../features/game-backup.md)，只读取。
 - 登录凭据保存在本机的 Windows 凭据管理器里。
 - 中间没有 Ludonimbus 的服务器：存档直接在你的电脑和 Google 之间传输。
 

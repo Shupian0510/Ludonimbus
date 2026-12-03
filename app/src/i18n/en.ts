@@ -745,7 +745,7 @@ export const handheld: typeof Zh.handheld = {
     chooseWhere: "This device doesn't know where to restore them yet: choose a folder.",
     chooseProgram: "Choose where the game goes…",
     chooseContent: "Choose where the game files go…",
-    provideTitle: (n) => `${n} ${n === 1 ? "file wasn't" : "files weren't"} uploaded back then and ${n === 1 ? "has" : "have"} to come from you:`,
+    provideTitle: (n) => `${n} ${n === 1 ? "file needs" : "files need"} to be chosen:`,
     provideFile: (name) => `Choose "${name}"`,
   },
   browse: {
@@ -1496,6 +1496,12 @@ export const settings: typeof Zh.settings = {
   about: "About",
   version: "Version",
   checkUpdate: "Check for updates",
+  rules: "Game rules",
+  rulesHint: "Where games keep their saves, and how saves are shared and converted between platforms. New ones are downloaded once a day, without waiting for a release; they are signed, and what Ludonimbus didn't publish isn't used.",
+  rulesOf: (date) => `Rules of ${date}`,
+  rulesAuto: "Update automatically",
+  rulesNew: (date) => `Updated to the rules of ${date}`,
+  rulesCurrent: "The rules are up to date",
   dataDir: "Data folder",
   ludusaviMissing: "Not found (emulator games are fine; only adding PC games from Ludusavi's database is affected)",
   deviceId: "Device ID",
@@ -1575,7 +1581,7 @@ export const cloud: typeof Zh.cloud = {
   s3Note: "The Secret Key is kept in Windows Credential Manager.",
   baidu: {
     intro: (folder) =>
-      `Sign in with your Baidu account. Saves go in "我的应用数据/${folder}" (My App Data) on your drive, and Ludonimbus can only access that folder. Baidu throttles downloads for non-members, so pulling large saves takes a while.`,
+      `Sign in with your Baidu account. Saves go in "我的应用数据/${folder}" (My App Data) on your drive, and Ludonimbus writes only to that folder. Baidu throttles downloads for non-members, so pulling large saves takes a while.`,
     dev: "This build has no built-in Baidu app. Create your own app on the Baidu Netdisk open platform as described in docs/baidu-netdisk-setup.md and enter its AppKey, SecretKey and app name here.",
     appName: "App name",
     qrAlt: "Baidu Netdisk sign-in QR code",
@@ -1884,6 +1890,7 @@ export const addGame: typeof Zh.addGame = {
   steamCloudInstalled: "Installed in Steam, and Steam Cloud syncs its saves",
   steamCloudFolder: "Its saves are all in Steam Cloud's folder",
   pickSaves: "Find the saves…",
+  steamUnknown: (n) => `The saves of ${n} ${plural(n, "game", "games")} aren't known yet: use “Find the saves…” on the right`,
   view: "View",
   scanFolder: "Scan folder…",
   notInSteamOne: (name) => `${name} isn't in Steam yet. `,

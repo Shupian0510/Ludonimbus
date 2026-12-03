@@ -55,10 +55,6 @@ withProgram: boolean,
  */
 external: { [key in string]: BackupExternal }, 
 /**
- * Why game files already in this cloud can't be used (none: they can).
- */
-outsideUnsupported: string | null, 
-/**
  * Old versions that still have an emulator or firmware in them, until
  * the user closes the line about them.
  */

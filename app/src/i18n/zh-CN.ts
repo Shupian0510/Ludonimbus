@@ -768,7 +768,7 @@ export const handheld = {
     chooseWhere: "这台设备上还不知道恢复到哪里：选一个文件夹。",
     chooseProgram: "选游戏放在哪…",
     chooseContent: "选游戏文件放在哪…",
-    provideTitle: (n: number) => `有 ${n} 个文件当时没有上传，要你提供：`,
+    provideTitle: (n: number) => `有 ${n} 个文件要你选：`,
     provideFile: (name: string) => `选「${name}」`,
   },
   /** 大屏幕自己的文件浏览器（handheld/Browse.tsx）。 */
@@ -1524,6 +1524,12 @@ export const settings = {
   about: "关于",
   version: "版本",
   checkUpdate: "检查更新",
+  rules: "游戏规则",
+  rulesHint: "游戏的存档位置、跨平台共用和转换的规则。不用等新版本，每天自动下载新的；下载来的有签名，不是 Ludonimbus 发布的不会用。",
+  rulesOf: (date: string) => `${date}的规则`,
+  rulesAuto: "自动更新",
+  rulesNew: (date: string) => `已更新到${date}的规则`,
+  rulesCurrent: "已经是最新的规则",
   dataDir: "数据目录",
   ludusaviMissing: "未找到（不影响模拟器游戏，只影响从 Ludusavi 数据库添加 PC 游戏）",
   deviceId: "设备 id",
@@ -1603,7 +1609,7 @@ export const cloud = {
   s3Note: "Secret Key 保存在 Windows 凭据管理器里。",
   baidu: {
     intro: (folder: string) =>
-      `用百度账号授权登录。存档放在你网盘的「我的应用数据/${folder}」文件夹里，Ludonimbus 只能访问这个文件夹。非会员下载会被百度限速，拉取较大的存档时要多等一会儿。`,
+      `用百度账号授权登录。存档放在你网盘的「我的应用数据/${folder}」文件夹里，Ludonimbus 只写这个文件夹。非会员下载会被百度限速，拉取较大的存档时要多等一会儿。`,
     dev: "这个版本没有内置百度网盘应用。按 docs/baidu-netdisk-setup.md 在百度网盘开放平台创建自己的应用，把 AppKey、SecretKey 和应用名称填在这里。",
     appName: "应用名称",
     qrAlt: "百度网盘授权二维码",
@@ -1917,6 +1923,7 @@ export const addGame = {
   steamCloudInstalled: "Steam 已安装这个游戏，Steam 云在同步它的存档",
   steamCloudFolder: "存档都在 Steam 云的文件夹里",
   pickSaves: "找存档位置…",
+  steamUnknown: (n: number) => `${n} 个游戏还不知道存档位置，点右边的「找存档位置…」`,
   view: "查看",
   scanFolder: "扫描文件夹…",
   notInSteamOne: (name: string) => `「${name}」还不在 Steam 里。`,

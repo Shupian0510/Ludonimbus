@@ -1281,6 +1281,8 @@ const steamCloudApps: SteamCloudApp[] = [
 
 /** "Back up Steam games installed from now on" (Settings). */
 let mockSteamAuto = false;
+/** "Update the game rules automatically" (Settings › About). */
+let mockRuleUpdates = true;
 let mockAutostart = true;
 /** The library's collection in Steam (Settings › Steam). */
 const mockSteamCollections = { enabled: true, name: "Ludonimbus" };
@@ -1545,7 +1547,7 @@ function mockAddInstall(id: string): string {
 function mockSteamAdd(appids: number[]): SteamCloudDone[] {
   return appids.map((appid) => {
     const a = steamCloudApps.find((x) => x.appid === appid);
-    if (!a) return { appid, key: null, error: L("Steam 里没有装这个游戏", "This game isn't installed in Steam") };
+    if (!a) return { appid, key: null, error: L("Steam 里没有装这个游戏", "This game isn't installed in Steam"), savesUnknown: false };
     a.key ??= a.name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
     if (a.state === "steam") a.state = a.cloudUsed ? "backup" : "managed";
     // The backend puts it in the save library (the docs' scenes keep their library as it is).
@@ -1569,8 +1571,14 @@ function mockSteamAdd(appids: number[]): SteamCloudDone[] {
         }),
       );
     }
-    return { appid, key: a.key, error: null };
+    return { appid, key: a.key, error: null, savesUnknown: false };
   });
+}
+
+/** `mockSteamAdd`, but for MiSide: where it keeps its saves isn't known. */
+function mockSteamAddKnown(appids: number[]): SteamCloudDone[] {
+  const unknown = L("还不知道「MiSide」的存档在哪里，请先指定存档位置", `It's not known yet where "MiSide" keeps its saves. Choose the save location first`);
+  return appids.flatMap((appid) => (appid === 2527500 && !mockScene ? [{ appid, key: null, error: unknown, savesUnknown: true }] : mockSteamAdd([appid])));
 }
 
 /** Takes a game over as the backend would, or refuses with its error code. */
@@ -2070,6 +2078,8 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
         cloudNewerNotifications: true,
         backupWhilePlaying: mockScene.startsWith("handheld") ? true : null,
         steamAutoBackup: mockSteamAuto,
+        ruleUpdates: mockRuleUpdates,
+        rulesVersion: 1764633600,
         steamCollections: { ...mockSteamCollections },
         autostart: mockAutostart,
       };
@@ -2471,7 +2481,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
             overview.cloudOnly.splice(at, 1);
             checks[i.key] = report(i.key, "synced", 3, size);
             snapshots[i.key] = [snap(`01${i.key.slice(0, 4).toUpperCase()}`, 60 * 20, "LAPTOP", "auto-exit", size, 3)];
-            const exe = i.exe ?? i.found?.exe ?? "";
+            const exe = i.exe ?? i.found?.exe ?? (i.found?.storeAppid != null ? `D:\\SteamLibrary\\steamapps\\common\\${co.name}\\game.exe` : "");
             overview.games.push(game(i.key, co.name, 0, "", exe, ["{ludusavi}"], { adapter: co.adapter, adapterName: co.adapterName, platform: co.platform, ludusaviTitle: co.name, steam: null, family: co.family, source: co.source, playtime: co.playtime, exeExists: !!exe, playable: !!exe }));
           }
         }
@@ -2512,6 +2522,8 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       return delay<CloudGame[]>([{ key: "hollow-knight", name: "Hollow Knight", adapter: null, saves: [], exclude: [], waitFor: [], roots: {}, ludusaviTitle: "Hollow Knight" }]);
     case "ludusavi_search":
       return delay(["Hollow Knight", "Hollow Knight: Silksong"]);
+    case "update_rules":
+      return delay({ version: 1764720000, updated: true }, 700);
     case "check_update":
       if (mockScene) return delay<UpdateInfo>({ current: "1.0.0", available: false, version: null, notes: null, date: null });
       return delay<UpdateInfo>(
@@ -2860,21 +2872,13 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     case "pick_game_file":
       return delay(args.programs ? "D:\\Games\\Switch\\MHGU [0100770008dd8000].nsp" : "D:\\Games\\Switch\\Stardew Valley.nsp");
     case "steam_cloud_add":
-      // MiSide: where it keeps its saves isn't known.
-      return delay(
-        (args.appids as number[]).flatMap((id) =>
-          id === 2527500 && !mockScene
-            ? [{ appid: id, key: null, error: L("还不知道「MiSide」的存档在哪里，请先指定存档位置", "It's not known yet where \"MiSide\" keeps its saves. Choose the save location first") }]
-            : mockSteamAdd([id]),
-        ),
-        600,
-      );
+      return delay(mockSteamAddKnown(args.appids as number[]), 600);
     case "steam_cloud_found": {
       const a = steamCloudApps.find((x) => x.appid === args.appid);
       return delay(a ? found(`steam:${a.appid}`, a.name, "steam", { storeGame: true, storeAppid: a.appid, install: `D:\\SteamLibrary\\steamapps\\common\\${a.name}` }) : null, 200);
     }
     case "steam_cloud_backup_all":
-      return delay(mockSteamAdd(steamCloudApps.filter((a) => !a.key).map((a) => a.appid)), 900);
+      return delay(mockSteamAddKnown(steamCloudApps.filter((a) => !a.key).map((a) => a.appid)), 900);
     case "steam_cloud_status":
       return delay(mockSteamStatus(key), 200);
     case "steam_cloud_take_over":
@@ -2901,9 +2905,9 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
             try {
               if (args.viaPlugin) mockPluginCloud(a.key!, false);
               mockSteamTakeOver(a.key!);
-              return { appid: a.appid, key: a.key, error: null };
+              return { appid: a.appid, key: a.key, error: null, savesUnknown: false };
             } catch (e) {
-              return { appid: a.appid, key: a.key, error: String(e) };
+              return { appid: a.appid, key: a.key, error: String(e), savesUnknown: false };
             }
           }),
         1500,
@@ -2934,6 +2938,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     case "save_settings": {
       const patch = args.patch as SettingsPatch;
       if (patch.steamAutoBackup !== undefined) mockSteamAuto = patch.steamAutoBackup;
+      if (patch.ruleUpdates !== undefined) mockRuleUpdates = patch.ruleUpdates;
       if (patch.autostart !== undefined) mockAutostart = patch.autostart;
       if (patch.steamCollectionsEnabled !== undefined) mockSteamCollections.enabled = patch.steamCollectionsEnabled;
       if (patch.steamCollectionsName?.trim()) mockSteamCollections.name = patch.steamCollectionsName.trim().slice(0, 64);

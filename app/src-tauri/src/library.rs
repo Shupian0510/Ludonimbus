@@ -477,12 +477,12 @@ pub async fn savefind_watch_start(exe: Option<String>, args: Option<String>, ins
         // A Windows game on Linux runs with Proton: Steam starts it, or the user does.
         if let Some(exe) = exe.as_deref().filter(|e| cfg!(unix) && ludonimbus_core::gamefolder::is_exe(e)) {
             if let Some(s) = savefind::Look::here().shortcut_of(exe) {
-                opener::open(format!("steam://rungameid/{}", s.game_id))?;
+                ludonimbus_core::hostopen::open(format!("steam://rungameid/{}", s.game_id))?;
             }
             return Ok(());
         }
         if let Some(exe) = exe {
-            let mut cmd = std::process::Command::new(&exe);
+            let mut cmd = ludonimbus_core::paths::host_command(&exe);
             cmd.args(util::split_args(args.as_deref().unwrap_or("")));
             if let Some(dir) = exe.parent() {
                 cmd.current_dir(dir);
