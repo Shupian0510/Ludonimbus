@@ -1,4 +1,4 @@
-Effective date: December 2, 2026 (updates the December 1, 2026 version: the app on the Switch contacts GitHub to check for new versions of itself; turning off a Switch's direct cloud access, or removing it, no longer makes the computer revoke the Google sign-in made for it, because Google then signs out every device)
+Effective date: December 3, 2026 (updates the December 2, 2026 version: for a backup of game files, you can choose files already in your Drive in Google's file picker, and Ludonimbus reads those files)
 
 Ludonimbus is an open-source desktop application, mainly for Windows and also for Linux and the Steam Deck, that backs up and syncs game save files. It runs entirely on your computer. Normally it contacts no server run by the developer: the developer runs one service, which forwards problem reports, and it is used only when you report a problem and click "Send to the developer" (see [Problem reports](#problem-reports)). Apart from reports you send this way, the developer does not collect, receive, or store any of your data.
 
@@ -6,14 +6,15 @@ Ludonimbus is an open-source desktop application, mainly for Windows and also fo
 
 If you choose to connect Google Drive, Ludonimbus asks for these permissions:
 
-- `https://www.googleapis.com/auth/drive.file` — to create, read, update, and delete **only the files that Ludonimbus itself creates** in your Google Drive. It cannot see or change any other file in your Drive.
+- `https://www.googleapis.com/auth/drive.file` — to create, read, update, and delete **only the files that Ludonimbus itself creates** in your Google Drive, and to access **files you choose yourself in Google's file picker**. It cannot see or change any other file in your Drive.
 - `openid` and `email` — to show which Google account is connected inside the app.
 
 ## How the data is used
 
 - Ludonimbus creates a folder named `Ludonimbus` in your Google Drive and stores in it: compressed copies of your game save files; information about each save (which device, when, file names, sizes, checksums, the game version that wrote it, a name you gave it); a record per game (its name, its identifiers on each platform, where its saves are kept, the shelves you put it on such as "Finished"); and a small file per device with its device name, operating system, app version and which games it has.
 - These files are used only to provide the app's features: restoring a save, showing the list of saves, and syncing between your own devices.
-- Your email address is only displayed in the app's settings.
+- If you choose files already in your Drive in Google's file picker for a backup of game files, Ludonimbus reads their names, sizes and checksums to tell which are the game's files, keeps the matching files' ids, names and checksums in the backup, and downloads them when you restore it. Ludonimbus does not change or delete these files.
+- Your email address is only displayed in the app's settings, and given to Google when its file picker is opened, so that it uses the same account.
 
 ## How the data is stored
 

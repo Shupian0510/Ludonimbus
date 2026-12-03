@@ -127,6 +127,7 @@ fn roots(v: &mut impl TypeVisitor) {
     v.visit::<gb::restore::Needed>();
     v.visit::<gamebackup::BackupFile>();
     v.visit::<gamebackup::CloudEntry>();
+    v.visit::<gamebackup::CloudPicked>();
     v.visit::<gamebackup::JobView>();
     // The save library
     v.visit::<savelibrary::CloudLibrary>();

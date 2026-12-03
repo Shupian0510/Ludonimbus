@@ -31,13 +31,13 @@ use super::retry::{busy_status, retry_wait};
 use super::store::{Entry, Store};
 use super::Unavailable;
 use crate::{paths, util};
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::io::{ErrorKind, Read, Write};
+use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
@@ -988,8 +988,21 @@ impl GoogleDrive {
 
     /// Start downloading a file's content. `None` when the file is gone.
     fn media(&self, file_id: &str) -> Result<Option<ureq::Response>> {
-        let url = format!("{}/files/{file_id}?alt=media", self.api);
-        match self.send(true, |auth| self.bulk.get(&url).set("Authorization", auth).call())? {
+        self.media_from(file_id, 0)
+    }
+
+    /// [`Self::media`], leaving out the first `skip` bytes when Drive does.
+    fn media_from(&self, file_id: &str, skip: u64) -> Result<Option<ureq::Response>> {
+        let url = format!("{}/files/{file_id}?alt=media&supportsAllDrives=true", self.api);
+        let get = |auth: &str| {
+            let req = self.bulk.get(&url).set("Authorization", auth);
+            if skip > 0 {
+                req.set("Range", &format!("bytes={skip}-")).call()
+            } else {
+                req.call()
+            }
+        };
+        match self.send(true, get)? {
             Ok(r) => Ok(Some(r)),
             Err(ureq::Error::Status(404, _)) => Ok(None),
             Err(e) => Err(drive_error(e)),
@@ -1251,9 +1264,223 @@ impl GoogleDrive {
     }
 }
 
+/// Whether `s` can be the id of a file in Drive.
+pub fn is_file_id(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 200 && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
+/// A file of the user's Drive that they picked ([`super::pick_google_files`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Picked {
+    pub id: String,
+    pub name: String,
+    pub size: u64,
+    /// Of its content. `None`: nothing to download (a folder, a Google
+    /// document).
+    pub md5: Option<String>,
+}
+
+impl Picked {
+    /// Where [`PickedFiles`] finds it: by its id, wherever it is in the Drive
+    /// and whatever it is called then. The name is for people to read.
+    pub fn path(&self) -> String {
+        let name: String = self.name.chars().map(|c| if matches!(c, '/' | '\\' | ':') || c.is_control() { '_' } else { c }).collect();
+        let name = if matches!(name.trim(), "" | "." | "..") { "_" } else { name.as_str() };
+        format!("{}/{name}", self.id)
+    }
+}
+
+/// The files of the user's Drive that they picked, as a [`Store`] to read
+/// ([`super::outside_store`]): `drive.file` covers the files Ludonimbus made
+/// and those the user picked for it, with any of its sign-ins of that
+/// account. A path is a file's id and its name ([`Picked::path`]).
+pub struct PickedFiles(GoogleDrive);
+
+/// Tries in a row that get no byte before a download gives up.
+const PICKED_TRIES: u32 = 3;
+
+impl PickedFiles {
+    pub fn new(drive: GoogleDrive) -> PickedFiles {
+        PickedFiles(drive)
+    }
+
+    /// The file with this id. `None`: gone, in the trash, or not picked for
+    /// Ludonimbus in this account.
+    fn find(&self, id: &str) -> Result<Option<DriveFile>> {
+        if !is_file_id(id) {
+            return Ok(None);
+        }
+        let d = &self.0;
+        let url = format!("{}/files/{id}?fields={FILE_FIELDS},trashed&supportsAllDrives=true", d.api);
+        match d.send(true, |auth| d.agent.get(&url).set("Authorization", auth).call())? {
+            Ok(r) => {
+                let v = body_json(r)?;
+                Ok((!v["trashed"].as_bool().unwrap_or(false)).then(|| DriveFile::parse(&v)))
+            }
+            Err(ureq::Error::Status(404, _)) => Ok(None),
+            Err(e) => Err(drive_error(e)),
+        }
+    }
+
+    /// The files just picked. Read with the sign-in kept on this device: it
+    /// has to see them, as the other devices' will.
+    pub fn picked(&self, ids: &[String]) -> Result<Vec<Picked>> {
+        let mut out = Vec::new();
+        for id in ids {
+            let mut found = self.find(id)?;
+            // Drive may take a moment to let the app see it.
+            for wait in [1, 2] {
+                if found.is_some() || !out.is_empty() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_secs(wait));
+                found = self.find(id)?;
+            }
+            if let Some(f) = found {
+                let md5 = (!f.is_folder && f.tag.len() == 32).then_some(f.tag);
+                out.push(Picked { id: id.clone(), name: f.name, size: f.size, md5 });
+            }
+        }
+        if out.is_empty() && !ids.is_empty() {
+            bail!(crate::tr!(
+                "Ludonimbus 看不到选的文件：请用 Ludonimbus 连接的那个 Google 账号选",
+                "Ludonimbus can't see the files chosen: choose them with the Google account Ludonimbus is connected to"
+            ));
+        }
+        Ok(out)
+    }
+
+    fn id_in(path: &str) -> &str {
+        path.trim_start_matches('/').split('/').next().unwrap_or_default()
+    }
+
+    fn read_only<T>() -> Result<T> {
+        bail!(crate::tr!("选的文件只能读取", "The files chosen are only read"))
+    }
+
+    fn not_there(path: &str) -> anyhow::Error {
+        let name = path.rsplit('/').next().unwrap_or(path);
+        anyhow!(crate::tr!("云端找不到 {name}", "{name} wasn't found in the cloud"))
+    }
+}
+
+impl Store for PickedFiles {
+    fn kind(&self) -> &'static str {
+        self.0.kind()
+    }
+
+    fn label(&self) -> String {
+        self.0.label()
+    }
+
+    fn check(&self) -> Result<()> {
+        self.0.quota().map(|_| ())
+    }
+
+    /// The picked files aren't in any folder of this store.
+    fn list(&self, _dir: &str) -> Result<Vec<Entry>> {
+        Ok(Vec::new())
+    }
+
+    fn stat(&self, path: &str) -> Option<Result<Option<Entry>>> {
+        let entry = |f: DriveFile| Entry { name: f.name, is_dir: f.is_folder, size: f.size, tag: f.tag, modified: f.modified };
+        Some(self.find(Self::id_in(path)).map(|f| f.map(entry)))
+    }
+
+    fn read(&self, path: &str) -> Result<Option<Vec<u8>>> {
+        let id = Self::id_in(path);
+        if !is_file_id(id) {
+            return Ok(None);
+        }
+        let Some(resp) = self.0.media(id)? else { return Ok(None) };
+        let mut buf = Vec::new();
+        copy_body(resp.into_reader(), &mut buf)?;
+        Ok(Some(buf))
+    }
+
+    fn download(&self, path: &str, dest: &Path) -> Result<()> {
+        self.download_while(path, dest, &|_| Ok(()))
+    }
+
+    /// A download that breaks off goes on where it was.
+    fn download_while(&self, path: &str, dest: &Path, go: &dyn Fn(u64) -> Result<()>) -> Result<()> {
+        let id = Self::id_in(path);
+        if !is_file_id(id) {
+            return Err(Self::not_there(path));
+        }
+        let mut out = std::fs::File::create(dest)?;
+        let mut at = 0u64;
+        let mut buf = vec![0u8; 256 * 1024];
+        let mut tries = 0;
+        loop {
+            go(at)?;
+            let began = at;
+            // `Ok`: all there. `Err`: the connection, after `at` bytes.
+            let broke = match self.0.media_from(id, at) {
+                Ok(None) => return Err(Self::not_there(path)),
+                Err(e) if super::is_unavailable(&e) => Some(e),
+                Err(e) => return Err(e),
+                Ok(Some(resp)) => {
+                    if at > 0 && resp.status() != 206 {
+                        // From the start again.
+                        at = 0;
+                        out.set_len(0)?;
+                        out.seek(SeekFrom::Start(0))?;
+                    }
+                    let end = resp.header("Content-Length").and_then(|n| n.parse::<u64>().ok()).map(|n| at + n);
+                    let mut body = resp.into_reader();
+                    loop {
+                        match body.read(&mut buf) {
+                            Ok(0) if end.is_some_and(|end| at < end) => break Some(anyhow!(Unavailable("the connection ended early".into()))),
+                            Ok(0) => break None,
+                            Ok(n) => {
+                                out.write_all(&buf[..n])?;
+                                at += n as u64;
+                                go(at)?;
+                            }
+                            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                            Err(e) => break Some(anyhow!(Unavailable(e.to_string()))),
+                        }
+                    }
+                }
+            };
+            let Some(e) = broke else { return Ok(()) };
+            tries = if at > began { 0 } else { tries + 1 };
+            if tries >= PICKED_TRIES {
+                return Err(e);
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    }
+
+    fn write(&self, _path: &str, _data: &[u8]) -> Result<()> {
+        Self::read_only()
+    }
+
+    fn upload(&self, _path: &str, _src: &Path) -> Result<()> {
+        Self::read_only()
+    }
+
+    fn remove(&self, _path: &str) -> Result<()> {
+        Self::read_only()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picked_file_is_found_by_its_id() {
+        let picked = |name: &str| Picked { id: "1Ab-_c".into(), name: name.into(), size: 1, md5: None }.path();
+        assert_eq!(picked("Peace Walker.iso"), "1Ab-_c/Peace Walker.iso");
+        assert_eq!(picked("a/b:c\\d"), "1Ab-_c/a_b_c_d");
+        assert_eq!(picked(".."), "1Ab-_c/_");
+        for p in ["1Ab-_c/Peace Walker.iso", "/1Ab-_c/x", "1Ab-_c"] {
+            assert_eq!(PickedFiles::id_in(p), "1Ab-_c");
+        }
+        assert!(is_file_id("1Ab-_c") && !is_file_id("") && !is_file_id("a b") && !is_file_id("..") && !is_file_id("a?x=1"));
+    }
 
     fn body(reason: &str, message: &str) -> String {
         json!({ "error": { "code": 403, "message": message, "errors": [{ "domain": "global", "reason": reason, "message": message }] } }).to_string()

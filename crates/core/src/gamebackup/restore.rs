@@ -69,9 +69,19 @@ fn wanted(kind: Kind, t: &Targets) -> bool {
 }
 
 /// Whether the drive `outside` has a file at `path` of `size` bytes (a game
-/// file a backup points at). Listings are kept in `seen` by folder.
+/// file a backup points at). Listings are kept in `seen` by folder, and files
+/// the drive knows one by one by their path.
 pub fn cloud_has(outside: &dyn Store, path: &str, size: u64, seen: &mut HashMap<String, Vec<crate::cloud::store::Entry>>) -> bool {
-    let (dir, name) = path.trim_matches('/').rsplit_once('/').unwrap_or(("", path.trim_matches('/')));
+    let path = path.trim_matches('/');
+    if !seen.contains_key(path) {
+        if let Some(found) = outside.stat(path) {
+            seen.insert(path.to_string(), found.ok().flatten().into_iter().collect());
+        }
+    }
+    if let Some(one) = seen.get(path) {
+        return one.iter().any(|e| !e.is_dir && e.size == size);
+    }
+    let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
     if !seen.contains_key(dir) {
         let listing = outside.list(dir).unwrap_or_default();
         seen.insert(dir.to_string(), listing);
@@ -684,7 +694,21 @@ pub fn restore_with(
         let part = dest.with_file_name(format!("{}.ludonimbus-part", dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
         let got = match from {
             From::Picked(src) => std::fs::copy(src, &part).map(|_| ()).with_context(|| crate::tr!("无法复制 {}", "Can't copy {}", src.display())),
-            From::Cloud(path) => retry(cancel, || outside.expect("checked above").download(path, &part)),
+            From::Cloud(path) => {
+                let told = std::cell::Cell::new(Instant::now());
+                retry(cancel, || {
+                    outside.expect("checked above").download_while(path, &part, &|n| {
+                        if cancel.load(Ordering::Relaxed) {
+                            return Err(anyhow!(Cancelled));
+                        }
+                        if told.get().elapsed() >= Duration::from_millis(250) {
+                            told.set(Instant::now());
+                            run.report("copying", outside_done + n, outside_total);
+                        }
+                        Ok(())
+                    })
+                })
+            }
         };
         if got.is_err() || !hash_file(&part).is_ok_and(|h| h == f.h) {
             let _ = std::fs::remove_file(&part);
@@ -698,7 +722,7 @@ pub fn restore_with(
                 From::Cloud(path) => crate::tr!(
                     "云盘里的 {} 和备份时不一样了，请自己选这个文件",
                     "{} in the cloud has changed since the backup. Choose this file yourself",
-                    path
+                    path.rsplit('/').next().unwrap_or(path)
                 ),
             });
         }

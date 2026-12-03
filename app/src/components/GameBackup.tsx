@@ -482,6 +482,7 @@ export function GameBackupPanel({ game, onChanged }: { game: GameView; onChanged
           gameKey={key}
           external={info.external}
           unsupported={info.outsideUnsupported}
+          pick={info.cloudKind === "googleDrive"}
           onClose={() => setOutsideOpen(false)}
           onSave={(external) =>
             run(async () => {

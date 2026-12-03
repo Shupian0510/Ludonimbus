@@ -23,6 +23,7 @@ pub mod cache;
 pub mod chunk;
 pub mod chunker;
 pub mod components;
+pub mod copies;
 pub mod format;
 pub mod guard;
 pub mod install;
@@ -134,8 +135,8 @@ pub struct GameSettings {
 #[ts(rename = "BackupExternal")]
 pub struct ExternalSetting {
     /// Its place in the user's cloud, outside Ludonimbus's folder, from the
-    /// top of the drive; `None` = only its hash is kept, and restoring asks
-    /// for the file.
+    /// top of the drive (Google Drive: the file's id and its name); `None` =
+    /// only its hash is kept, and restoring asks for the file.
     pub cloud: Option<String>,
     /// A small file of the user's that helps get it again (a link, a
     /// download description), opened with the system's program when restoring.

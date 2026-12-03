@@ -215,6 +215,10 @@ export async function gameBackupMock(cmd: string, args: Record<string, unknown>)
       }
       return delay(found, 600);
     }
+    case "game_backup_cloud_pick": {
+      const big = bigFiles(key);
+      return delay({ picked: 1, found: big.length ? { [big[0].logical]: `1AbCdEfGhIjKlMnOp/${big[0].path.split("\\").pop()!}` } : {} }, 4000);
+    }
     case "game_backup_pick_attachment":
       return delay("C:\\Users\\me\\Downloads\\how-to-get-it.txt");
     case "game_backup_needs": {

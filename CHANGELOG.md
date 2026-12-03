@@ -19,6 +19,7 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 - Google Drive：换一台设备恢复游戏本体，不再说云端缺少数据块。第一次备份时同名文件夹被建了几个，现在当作一个来读，已经备份的不用重传。
 - 模拟器的游戏恢复到新设备后，会接上本机的模拟器和恢复的游戏文件，可以直接启动。
 - 「游戏本体」卡片上就能选大文件怎么备份：上传、用云盘里已有的，或者不上传并附上种子、下载说明这样的小文件。大屏幕里恢复时也能打开附件。
+- 游戏文件已经在 Google Drive 里的，可以「从 Google Drive 选…」，不用再传一遍：在浏览器里选，Ludonimbus 按内容认出这个游戏的文件，也只能看到你选的这些。
 
 ### English
 
@@ -33,6 +34,7 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 - Google Drive: restoring game files on another device no longer says chunks are missing. The first backup could make several folders of one name; they are now read as one, and nothing needs to go up again.
 - An emulator's game restored on a new device gets this device's emulator and the restored game file, ready to start.
 - The Game files card itself has how big files are backed up: uploaded, as a copy already in your cloud, or left out with a small file such as a torrent or download notes. Big screen mode opens that file too when restoring.
+- Game files already in your Google Drive needn't go up again: "Choose from Google Drive…" picks them in the browser. Ludonimbus tells this game's files by content, and sees only the files you choose.
 
 ## 1.0.2
 

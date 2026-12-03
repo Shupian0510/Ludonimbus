@@ -50,6 +50,18 @@ pub trait Store: Send + Sync {
     fn read(&self, path: &str) -> Result<Option<Vec<u8>>>;
     /// Stream a file to `dest`. Errors when it does not exist.
     fn download(&self, path: &str, dest: &Path) -> Result<()>;
+    /// Like [`Store::download`], for a file that takes a while: `go` hears
+    /// how many bytes are there as they come, and its error ends it. A store
+    /// that doesn't do this asks `go` once, before it starts.
+    fn download_while(&self, path: &str, dest: &Path, go: &dyn Fn(u64) -> Result<()>) -> Result<()> {
+        go(0)?;
+        self.download(path, dest)
+    }
+    /// The file at `path`, in a store that knows its files one by one and
+    /// has no folders to list. `None` = a store with folders ([`Store::list`]).
+    fn stat(&self, _path: &str) -> Option<Result<Option<Entry>>> {
+        None
+    }
     /// Create or replace a file atomically (readers never see half a file),
     /// creating parent folders as needed.
     fn write(&self, path: &str, data: &[u8]) -> Result<()>;

@@ -34,6 +34,7 @@ export type * from "./CloudGameInfo";
 export type * from "./CloudKind";
 export type * from "./CloudLibrary";
 export type * from "./CloudOnlyView";
+export type * from "./CloudPicked";
 export type * from "./CloudView";
 export type * from "./CollectionStats";
 export type * from "./ConflictInfo";

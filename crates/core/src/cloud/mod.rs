@@ -58,6 +58,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 use store::Store;
 use ts_rs::TS;
@@ -318,6 +319,12 @@ impl<T: Store + ?Sized> Store for Box<T> {
     fn download(&self, path: &str, dest: &Path) -> Result<()> {
         (**self).download(path, dest)
     }
+    fn download_while(&self, path: &str, dest: &Path, go: &dyn Fn(u64) -> Result<()>) -> Result<()> {
+        (**self).download_while(path, dest, go)
+    }
+    fn stat(&self, path: &str) -> Option<Result<Option<store::Entry>>> {
+        (**self).stat(path)
+    }
     fn write(&self, path: &str, data: &[u8]) -> Result<()> {
         (**self).write(path, data)
     }
@@ -337,7 +344,8 @@ impl<T: Store + ?Sized> Store for Box<T> {
 /// of uploading them again (docs/archive/plan-game-backup.md, section 10). Paths
 /// start at the top of the drive: the folder above a local or synced folder,
 /// the WebDAV address entered (Nutstore's too), the whole S3 bucket, the
-/// whole Quark or Baidu drive in OpenList. The error says why a cloud can't.
+/// whole Quark or Baidu drive in OpenList. Of a Google Drive, only the files
+/// the user picked ([`pick_google_files`]). The error says why a cloud can't.
 pub fn outside_store(cfg: &AppConfig) -> Result<Box<dyn Store>> {
     let timeout = timeout(cfg);
     let secret = |missing: &str| -> Result<String> {
@@ -364,6 +372,9 @@ pub fn outside_store(cfg: &AppConfig) -> Result<Box<dyn Store>> {
         )?),
         CloudConfig::Quark { .. } => Box::new(quark::whole_drive(crate::openlist::QUARK_MOUNT, timeout)?),
         CloudConfig::BaiduOpenList { .. } => Box::new(quark::whole_drive(crate::openlist::BAIDU_MOUNT, timeout)?),
+        CloudConfig::GoogleDrive { client_id, client_secret, folder, .. } => {
+            Box::new(gdrive::PickedFiles::new(google_drive(client_id, client_secret, folder, timeout)?))
+        }
         other => match outside_unsupported(other) {
             Some(why) => bail!(why),
             None => return Err(anyhow!(NotConfigured)),
@@ -375,10 +386,6 @@ pub fn outside_store(cfg: &AppConfig) -> Result<Box<dyn Store>> {
 /// ([`outside_store`]).
 pub fn outside_unsupported(cloud: &CloudConfig) -> Option<String> {
     match cloud {
-        CloudConfig::GoogleDrive { .. } => Some(crate::tr!(
-            "Google Drive 只让 Ludonimbus 看到它自己建的文件，用不了云盘里已有的游戏文件",
-            "Google Drive lets Ludonimbus see only the files it created itself, so game files already in it can't be used"
-        )),
         CloudConfig::BaiduPan { .. } => Some(crate::tr!(
             "用自己的百度应用连接时，百度只让应用读写「我的应用数据」里的文件；用百度账号登录（经 OpenList）就能用网盘里已有的游戏文件",
             "Connected with your own Baidu app, Baidu lets it read and write only its own folder under My app data; signed in with your Baidu account (through OpenList), game files already in the drive can be used"
@@ -386,6 +393,33 @@ pub fn outside_unsupported(cloud: &CloudConfig) -> Option<String> {
         CloudConfig::None => Some(crate::tr!("还没有连接云盘", "No cloud is connected yet")),
         _ => None,
     }
+}
+
+fn google_client(client_id: &str, client_secret: &str) -> Result<oauth::GoogleClient> {
+    oauth::GoogleClient::resolve(client_id, client_secret)
+        .ok_or_else(|| anyhow!(crate::tr!("Google Drive 缺少 OAuth Client ID，请在设置里填写", "Google Drive has no OAuth Client ID. Enter one in Settings")))
+}
+
+fn google_drive(client_id: &str, client_secret: &str, folder: &str, timeout: Duration) -> Result<gdrive::GoogleDrive> {
+    let client = google_client(client_id, client_secret)?;
+    let token = oauth::load_refresh_token()?
+        .ok_or_else(|| anyhow!(crate::tr!("Google Drive 登录已失效，请在设置里重新连接", "The Google Drive sign-in has expired. Reconnect in Settings")))?;
+    Ok(gdrive::GoogleDrive::new(client, token, folder.to_string(), timeout))
+}
+
+/// Let the user pick files of the connected Google Drive in the browser
+/// ([`oauth::pick_files`]), for [`outside_store`] to read. Waits for them;
+/// `cancel` stops.
+pub fn pick_google_files(cfg: &AppConfig, wait: Duration, cancel: &AtomicBool) -> Result<Vec<gdrive::Picked>> {
+    let CloudConfig::GoogleDrive { client_id, client_secret, folder, account } = &cfg.cloud else {
+        bail!(crate::tr!("连接的不是 Google Drive", "The cloud connected isn't Google Drive"));
+    };
+    // The big screen's client can't open a browser; the desktop app's is in
+    // the same Cloud project, so what is picked with it counts for both.
+    let client = if oauth::GoogleClient::is_tv(client_id) { google_client("", "")? } else { google_client(client_id, client_secret)? };
+    let drive = gdrive::PickedFiles::new(google_drive(client_id, client_secret, folder, timeout(cfg))?);
+    let ids = oauth::pick_files(&client, account.as_deref(), wait, cancel)?;
+    drive.picked(&ids)
 }
 
 /// Build a path-based store. `secret` overrides the saved password / key
@@ -431,15 +465,7 @@ pub fn build_store(cloud: &CloudConfig, secret: Option<&str>, timeout: Duration)
         }
         CloudConfig::Quark { folder } => Box::new(quark::Quark::open(folder, timeout)?),
         CloudConfig::BaiduOpenList { folder } => Box::new(quark::Quark::open_at(crate::openlist::BAIDU_MOUNT, folder, timeout)?),
-        CloudConfig::GoogleDrive { client_id, client_secret, folder, .. } => {
-            let client = oauth::GoogleClient::resolve(client_id, client_secret).ok_or_else(|| {
-                anyhow!(crate::tr!("Google Drive 缺少 OAuth Client ID，请在设置里填写", "Google Drive has no OAuth Client ID. Enter one in Settings"))
-            })?;
-            let token = oauth::load_refresh_token()?.ok_or_else(|| {
-                anyhow!(crate::tr!("Google Drive 登录已失效，请在设置里重新连接", "The Google Drive sign-in has expired. Reconnect in Settings"))
-            })?;
-            Box::new(gdrive::GoogleDrive::new(client, token, folder.clone(), timeout))
-        }
+        CloudConfig::GoogleDrive { client_id, client_secret, folder, .. } => Box::new(google_drive(client_id, client_secret, folder, timeout)?),
         CloudConfig::None => return Err(anyhow!(NotConfigured)),
     })
 }

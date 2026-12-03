@@ -41,7 +41,8 @@ Game files are often in your cloud already (a folder you keep games in, say), so
 | Don't upload | only its checksum is kept | you choose the file on this PC; it's checked to be the same one, then copied into place |
 
 - "Find in the cloud…": choose the folder in your cloud that holds games, and Ludonimbus finds the matching files by name and size.
-- Clouds that work: local or synced folders (in the folder above it), WebDAV (Nutstore too; below the address you entered), S3 (the whole bucket), and Quark and Baidu Netdisk through OpenList (the whole drive). Google Drive lets Ludonimbus see only the files it created, and your own Baidu app can read and write only its own folder, so those two can't; the settings say so.
+- "Choose from Google Drive…" takes its place when you're connected to Google Drive. Google's file picker opens in the browser; use the account Ludonimbus is connected to, and choose one or more files. Ludonimbus tells this game's files by their content, whatever they're called. It sees only the files you choose, and only reads them. Renaming or moving them in Drive later is fine, and other devices needn't choose them again to restore.
+- Clouds that work: local or synced folders (in the folder above it), WebDAV (Nutstore too; below the address you entered), S3 (the whole bucket), Quark and Baidu Netdisk through OpenList (the whole drive), and Google Drive (the files you choose). Your own Baidu app can read and write only its own folder, so it can't; the settings say so.
 - Every backup looks at the copy in the cloud again: if it changed or went away, the file is uploaded as usual.
 - A file that isn't uploaded can have a small attachment (4 MB at most), such as a .torrent or a note on how to get it again. Restoring can "Open attachment" with the system's program.
 - Files a restore needs from you are listed under "Files you provide" in its dialog; it starts once they're all chosen.
