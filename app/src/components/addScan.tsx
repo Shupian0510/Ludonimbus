@@ -130,6 +130,8 @@ export function useScan(onChanged: (keys: string[]) => void | Promise<void>, ove
   const [added, setAdded] = useState<Record<string, string>>({});
   const [recent, setRecent] = useState<Recent[]>([]);
   const [finder, setFinder] = useState<Found | null>(null);
+  /** Steam's games that couldn't be added: where their saves are isn't known, the user looks for them. */
+  const [steamUnknown, setSteamUnknown] = useState<Set<number>>(new Set());
   const [toSteam, setToSteam] = useState<SteamCandidate[] | null>(null);
   const started = useRef(false);
 
@@ -242,6 +244,8 @@ export function useScan(onChanged: (keys: string[]) => void | Promise<void>, ove
     setRecent,
     finder,
     setFinder,
+    steamUnknown,
+    addSteamUnknown: (appids: number[]) => setSteamUnknown((s) => new Set([...s, ...appids])),
     toSteam,
     setToSteam,
     onChanged,

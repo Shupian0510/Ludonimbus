@@ -1547,7 +1547,7 @@ function mockAddInstall(id: string): string {
 function mockSteamAdd(appids: number[]): SteamCloudDone[] {
   return appids.map((appid) => {
     const a = steamCloudApps.find((x) => x.appid === appid);
-    if (!a) return { appid, key: null, error: L("Steam 里没有装这个游戏", "This game isn't installed in Steam") };
+    if (!a) return { appid, key: null, error: L("Steam 里没有装这个游戏", "This game isn't installed in Steam"), savesUnknown: false };
     a.key ??= a.name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
     if (a.state === "steam") a.state = a.cloudUsed ? "backup" : "managed";
     // The backend puts it in the save library (the docs' scenes keep their library as it is).
@@ -1571,8 +1571,14 @@ function mockSteamAdd(appids: number[]): SteamCloudDone[] {
         }),
       );
     }
-    return { appid, key: a.key, error: null };
+    return { appid, key: a.key, error: null, savesUnknown: false };
   });
+}
+
+/** `mockSteamAdd`, but for MiSide: where it keeps its saves isn't known. */
+function mockSteamAddKnown(appids: number[]): SteamCloudDone[] {
+  const unknown = L("还不知道「MiSide」的存档在哪里，请先指定存档位置", `It's not known yet where "MiSide" keeps its saves. Choose the save location first`);
+  return appids.flatMap((appid) => (appid === 2527500 && !mockScene ? [{ appid, key: null, error: unknown, savesUnknown: true }] : mockSteamAdd([appid])));
 }
 
 /** Takes a game over as the backend would, or refuses with its error code. */
@@ -2866,21 +2872,13 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     case "pick_game_file":
       return delay(args.programs ? "D:\\Games\\Switch\\MHGU [0100770008dd8000].nsp" : "D:\\Games\\Switch\\Stardew Valley.nsp");
     case "steam_cloud_add":
-      // MiSide: where it keeps its saves isn't known.
-      return delay(
-        (args.appids as number[]).flatMap((id) =>
-          id === 2527500 && !mockScene
-            ? [{ appid: id, key: null, error: L("还不知道「MiSide」的存档在哪里，请先指定存档位置", "It's not known yet where \"MiSide\" keeps its saves. Choose the save location first") }]
-            : mockSteamAdd([id]),
-        ),
-        600,
-      );
+      return delay(mockSteamAddKnown(args.appids as number[]), 600);
     case "steam_cloud_found": {
       const a = steamCloudApps.find((x) => x.appid === args.appid);
       return delay(a ? found(`steam:${a.appid}`, a.name, "steam", { storeGame: true, storeAppid: a.appid, install: `D:\\SteamLibrary\\steamapps\\common\\${a.name}` }) : null, 200);
     }
     case "steam_cloud_backup_all":
-      return delay(mockSteamAdd(steamCloudApps.filter((a) => !a.key).map((a) => a.appid)), 900);
+      return delay(mockSteamAddKnown(steamCloudApps.filter((a) => !a.key).map((a) => a.appid)), 900);
     case "steam_cloud_status":
       return delay(mockSteamStatus(key), 200);
     case "steam_cloud_take_over":
@@ -2907,9 +2905,9 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
             try {
               if (args.viaPlugin) mockPluginCloud(a.key!, false);
               mockSteamTakeOver(a.key!);
-              return { appid: a.appid, key: a.key, error: null };
+              return { appid: a.appid, key: a.key, error: null, savesUnknown: false };
             } catch (e) {
-              return { appid: a.appid, key: a.key, error: String(e) };
+              return { appid: a.appid, key: a.key, error: String(e), savesUnknown: false };
             }
           }),
         1500,

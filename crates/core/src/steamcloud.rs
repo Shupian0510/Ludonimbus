@@ -9,9 +9,10 @@
 //! | managed ([`StoreMode::Managed`]) | the user turned Steam Cloud off for the game, and it syncs like any other: before playing through its launch options `"<runner>" --game <key> -- %command%`, or in the background for a game that can't start through the wrapper ([`poll`]) |
 //!
 //! A game Steam Cloud doesn't keep at all (Steam has noted no cloud sync of
-//! it on this device, [`steam::AppCloud::used`]) is managed from the moment
-//! it is added: there is nothing to take over from. Should Steam start
-//! syncing it later, it goes back to backup only like any other.
+//! it on this device, and it has no Steam Cloud or that is off,
+//! [`steam::AppCloud::used`]) is managed from the moment it is added: there
+//! is nothing to take over from. Should Steam start syncing it later, it
+//! goes back to backup only like any other.
 //!
 //! Without a Steam plugin Ludonimbus never flips a Steam Cloud switch: it
 //! takes a game over only once Steam's files show the switch off and
@@ -148,7 +149,7 @@ pub struct StoreApp {
     pub sync_state: Option<String>,
     /// Its own Steam Cloud switch.
     pub cloud_enabled: bool,
-    /// Steam Cloud syncs it on this device (not: the game has none).
+    /// Steam Cloud keeps it ([`AppCloud::used`]).
     pub cloud_used: bool,
     /// Its library entry syncs or backs up by itself (not: by hand only).
     pub auto_sync: bool,
@@ -263,16 +264,31 @@ pub struct Done {
     /// Its library entry, when there is one.
     pub key: Option<String>,
     pub error: Option<String>,
+    /// It wasn't added because nothing knows where its saves are: the user
+    /// can say where ([`found`]).
+    pub saves_unknown: bool,
 }
 
 impl Done {
     fn of(appid: u32, key: Option<String>, result: Result<GameEntry>) -> Done {
         match result {
-            Ok(g) => Done { appid, key: Some(g.key), error: None },
-            Err(e) => Done { appid, key, error: Some(format!("{e:#}")) },
+            Ok(g) => Done { appid, key: Some(g.key), error: None, saves_unknown: false },
+            Err(e) => Done { appid, key, error: Some(format!("{e:#}")), saves_unknown: e.is::<SavesUnknown>() },
         }
     }
 }
+
+/// Nothing knows where a game keeps its saves.
+#[derive(Debug)]
+struct SavesUnknown(String);
+
+impl std::fmt::Display for SavesUnknown {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for SavesUnknown {}
 
 /// The Ludusavi titles of games Steam installed, by app id: by the ids in
 /// Ludusavi's manifest first, then by name (one run of Ludusavi for all).
@@ -305,10 +321,10 @@ fn installed(root: &std::path::Path, appid: u32) -> Result<InstalledApp> {
 /// folder), managed otherwise. Where its saves are: what the user chose
 /// (`choice.saves`), else a built-in rule that knows its program, else
 /// Ludusavi's database (`choice.ludusavi_title`, else by its app id, then
-/// by its name), else the folders Steam notes it syncs for the game
-/// ([`steam_saves`]). Those go before Ludusavi's database when its rules
-/// name none of them (another edition of the game, saving elsewhere). Fails
-/// when none of them knows.
+/// by its name), else the folders Steam syncs for the game, as it notes
+/// them or as its developer set them up ([`steam_saves`]). Those go before
+/// Ludusavi's database when its rules name none of them (another edition of
+/// the game, saving elsewhere). Fails when none of them knows.
 pub fn add(cfg: &AppConfig, account: &str, appid: u32, choice: FoundChoice, kept_by_steam: bool) -> Result<GameEntry> {
     add_as(cfg, account, appid, choice, kept_by_steam, None).map(games::added)
 }
@@ -353,20 +369,67 @@ pub fn found(cfg: &AppConfig, appid: u32) -> Option<discover::Found> {
 }
 
 /// Where Steam Cloud keeps a game's files on this device, as Steam noted
-/// them ([`crate::autocloud`]).
+/// them and as its developer set them up ([`crate::autocloud`]).
 #[derive(Debug, Default)]
 struct SteamSaves {
-    /// The folders, as save patterns.
-    patterns: Vec<String>,
-    /// Each file Auto-Cloud syncs (not one in Steam's own folder), as a
-    /// scan names it (`home/Saved Games/…`).
-    auto_cloud: Vec<String>,
+    /// Steam's own folder, when it noted files there, as a save pattern.
+    own: Vec<String>,
+    /// The folders of the files noted that Auto-Cloud syncs, as save
+    /// patterns.
+    noted: Vec<String>,
+    /// Those files, as a scan names them (`home/Saved Games/…`).
+    noted_files: Vec<String>,
+    /// The folders set up for Auto-Cloud, as save patterns.
+    declared: Vec<String>,
+    /// A file each of those would hold, as a scan names it.
+    declared_files: Vec<String>,
+}
+
+impl SteamSaves {
+    /// Where the game saves, by what Steam says: Steam's own folder, and
+    /// what is set up for Auto-Cloud (the same on every device). A file
+    /// noted elsewhere counts too.
+    fn patterns(&self) -> Vec<String> {
+        let mut all = self.own.clone();
+        all.extend(self.declared.iter().cloned());
+        if !self.noted_files.iter().all(|f| snapshot::covers(&self.declared, f)) {
+            all.extend(self.noted.iter().cloned());
+        }
+        ludusavi::tidy(all)
+    }
+
+    /// [`SteamSaves::patterns`], when they go before `title` (Ludusavi's
+    /// title for the game `probe`, with its entry in the database), or there
+    /// is none.
+    ///
+    /// Files that are here and that Auto-Cloud syncs prove where the game
+    /// saves: a title whose rules name none of them is another edition's.
+    /// Without any file yet, only a title the database has for another app
+    /// id gives way, and not one the user chose (`chosen`).
+    fn instead_of(&self, probe: &GameEntry, title: Option<(&str, Option<&ludusavi::GameFiles>)>, chosen: bool) -> Option<Vec<String>> {
+        let patterns = self.patterns();
+        if patterns.is_empty() {
+            return None;
+        }
+        let Some((title, known)) = title else { return Some(patterns) };
+        let mut here = self.noted_files.clone();
+        if here.is_empty() && !self.declared.is_empty() {
+            let probe = GameEntry { saves: self.declared.clone(), exclude: without_marker(&self.declared), ..probe.clone() };
+            here = snapshot::scan_own(&probe).map(|(files, _)| files.into_iter().map(|f| f.logical).collect()).unwrap_or_default();
+        }
+        let names_any = |files: &[String]| ludusavi_names_any(probe, title, known, files);
+        let another = match here.is_empty() {
+            false => !names_any(&here),
+            true => !chosen && known.is_none_or(|k| k.steam_id != probe.store.as_ref().map(|s| s.appid)) && !names_any(&self.declared_files),
+        };
+        another.then_some(patterns)
+    }
 }
 
 /// The folders Steam Cloud syncs for the game `probe` (Steam installed it,
 /// Steam's folder is `root`): Auto-Cloud's (Saved Games, Documents,
-/// AppData, the game folder…) and Steam's own. Empty when Steam noted
-/// nothing for it on this device.
+/// AppData, the game folder…) and Steam's own. Empty when Steam knows of
+/// none.
 fn steam_saves(root: &Path, probe: &GameEntry) -> SteamSaves {
     let Some(link) = &probe.store else { return SteamSaves::default() };
     let app_dir = root.join("userdata").join(&link.account).join(link.appid.to_string());
@@ -377,15 +440,29 @@ fn steam_saves(root: &Path, probe: &GameEntry) -> SteamSaves {
     };
     let install = crate::spec::install_dir(probe);
     let Ok(roots) = crate::spec::resolve_roots(probe, &crate::spec::effective(probe)) else { return SteamSaves::default() };
-    let folders = crate::autocloud::folders(&app_dir, &places, install.as_deref());
+    let (own, noted): (Vec<_>, Vec<_>) =
+        crate::autocloud::folders(&app_dir, &places, install.as_deref()).into_iter().partition(|f| f.root == crate::autocloud::STEAM_FOLDER);
+    let declared = crate::appinfo::cloud(root, link.appid).map(|c| crate::autocloud::declared(&c, &link.account, &places, install.as_deref()));
+    let (declared, samples): (Vec<_>, Vec<_>) = declared.unwrap_or_default().into_iter().unzip();
+    let patterns = |folders: &[crate::autocloud::Folder]| ludusavi::tidy(folders.iter().map(|f| crate::autocloud::pattern(f, &roots)).collect());
     SteamSaves {
-        patterns: ludusavi::tidy(folders.iter().map(|f| crate::autocloud::pattern(f, &roots)).collect()),
-        auto_cloud: crate::autocloud::files(&app_dir, &places, install.as_deref())
+        own: patterns(&own),
+        noted: patterns(&noted),
+        noted_files: crate::autocloud::files(&app_dir, &places, install.as_deref())
             .iter()
             .filter(|(root, _)| *root != crate::autocloud::STEAM_FOLDER)
             .map(|(_, f)| crate::spec::tokenize(f, &roots))
             .collect(),
+        declared: patterns(&declared),
+        declared_files: samples.iter().map(|f| crate::spec::tokenize(f, &roots)).collect(),
     }
+}
+
+/// What to leave out of `patterns` that take in all of a folder Auto-Cloud
+/// syncs: the file Steam marks it with. It is there before the game ever
+/// saved, and a device with nothing else has no saves.
+fn without_marker(patterns: &[String]) -> Vec<String> {
+    patterns.iter().filter(|p| p.ends_with("/**") && !p.starts_with("{steamuser}")).map(|p| format!("{p}/steam_autocloud.vdf")).collect()
 }
 
 /// Whether Ludusavi's rules for `title` (`files`: its entry in the
@@ -404,9 +481,9 @@ fn ludusavi_names_any(probe: &GameEntry, title: &str, files: Option<&ludusavi::G
 }
 
 /// The state a game Steam installed is added in: Steam Cloud keeps its
-/// saves unless Steam has noted no cloud sync of it and nothing else says
-/// so. Then there is nothing to take over from, and it syncs like any game
-/// that isn't Steam's.
+/// saves unless Steam has noted no cloud sync of it and won't do one
+/// ([`AppCloud::used`]), and nothing else says so. Then there is nothing to
+/// take over from, and it syncs like any game that isn't Steam's.
 fn mode_for(root: &std::path::Path, account: &str, appid: u32, kept_by_steam: bool) -> StoreMode {
     if kept_by_steam || steam::app_cloud(root, account, appid).used {
         StoreMode::Backup
@@ -435,24 +512,25 @@ fn insert(
     let rec = exe.as_deref().filter(|_| choice.saves.is_empty()).and_then(|e| games::recognize(e, "", None));
     let mut saves = if choice.saves.is_empty() { rec.as_ref().map(games::Recognized::saves).unwrap_or_default() } else { choice.saves.clone() };
     let mut title = title.filter(|_| rec.is_none() && saves.is_empty());
+    let mut exclude = Vec::new();
     if rec.is_none() && saves.is_empty() {
         let link = StoreLink { account: account.to_string(), appid: app.appid, mode, ..StoreLink::default() };
         let probe = GameEntry { exe: exe.clone(), install: Some(app.install_dir.clone()), store: Some(link), ..Default::default() };
-        let steam = steam_saves(root, &probe);
-        let by_steam = !steam.patterns.is_empty() && title.as_deref().is_none_or(|t| !ludusavi_names_any(&probe, t, known.get(t), &steam.auto_cloud));
-        if by_steam {
+        let by_steam = steam_saves(root, &probe).instead_of(&probe, title.as_deref().map(|t| (t, known.get(t))), choice.ludusavi_title.is_some());
+        if let Some(patterns) = by_steam {
             if let Some(t) = title.take() {
                 log(format!("{} ({}): Ludusavi's database names none of the folders Steam Cloud syncs for \"{t}\"; going by Steam's", app.appid, app.name));
             }
-            log(format!("{} ({}): where Steam Cloud keeps its files: {}", app.appid, app.name, steam.patterns.join(", ")));
-            saves = steam.patterns;
+            log(format!("{} ({}): where Steam Cloud keeps its files: {}", app.appid, app.name, patterns.join(", ")));
+            exclude = without_marker(&patterns);
+            saves = patterns;
         }
     }
     if rec.is_none() && saves.is_empty() && title.is_none() {
-        bail!(crate::tr!(
+        return Err(anyhow::Error::new(SavesUnknown(crate::tr!(
             "还不知道「{name}」的存档在哪里，请先指定存档位置",
             "It's not known yet where \"{name}\" keeps its saves. Choose the save location first"
-        ));
+        ))));
     }
     let adapter = rec.as_ref().map(|r| r.adapter);
     config::update(|cfg| {
@@ -472,6 +550,7 @@ fn insert(
                 None => Some(app.install_dir.clone()),
             },
             saves: saves.clone(),
+            exclude: exclude.clone(),
             ludusavi_title: title.clone(),
             store: Some(StoreLink { account: account.to_string(), appid: app.appid, mode, ..StoreLink::default() }),
             auto_sync: true,
@@ -495,7 +574,7 @@ fn insert(
 pub fn add_many(cfg: &AppConfig, appids: &[u32]) -> Vec<Done> {
     let (root, account) = match steam_account(cfg) {
         Ok(x) => x,
-        Err(e) => return appids.iter().map(|&appid| Done { appid, key: None, error: Some(format!("{e:#}")) }).collect(),
+        Err(e) => return appids.iter().map(|&appid| Done { appid, key: None, error: Some(format!("{e:#}")), saves_unknown: false }).collect(),
     };
     let all = steam::installed_apps(&root);
     let wanted: Vec<&InstalledApp> = all.iter().filter(|a| appids.contains(&a.appid)).collect();

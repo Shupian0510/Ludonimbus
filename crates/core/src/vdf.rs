@@ -33,7 +33,14 @@ fn too_deep() -> anyhow::Error {
 
 pub fn parse(bytes: &[u8]) -> Result<Value> {
     let mut pos = 0;
-    parse_map(bytes, &mut pos, 0)
+    parse_map(bytes, &mut pos, 0, None)
+}
+
+/// [`parse`] for a file that keeps its keys apart (`appinfo.vdf`): each key
+/// is the number of one of `keys`.
+pub fn parse_keyed(bytes: &[u8], keys: &[Vec<u8>]) -> Result<Value> {
+    let mut pos = 0;
+    parse_map(bytes, &mut pos, 0, Some(keys))
 }
 
 fn need(b: &[u8], pos: usize, n: usize) -> Result<()> {
@@ -54,7 +61,15 @@ fn read_cstr(b: &[u8], pos: &mut usize) -> Result<Vec<u8>> {
     Ok(b[start..end].to_vec())
 }
 
-fn parse_map(b: &[u8], pos: &mut usize, depth: usize) -> Result<Value> {
+fn read_key(b: &[u8], pos: &mut usize, keys: Option<&[Vec<u8>]>) -> Result<Vec<u8>> {
+    let Some(keys) = keys else { return read_cstr(b, pos) };
+    need(b, *pos, 4)?;
+    let n = u32::from_le_bytes(b[*pos..*pos + 4].try_into()?) as usize;
+    *pos += 4;
+    keys.get(n).cloned().ok_or_else(|| anyhow!(crate::tr!("VDF 的键 {n} 不存在", "VDF key {n} doesn't exist")))
+}
+
+fn parse_map(b: &[u8], pos: &mut usize, depth: usize, keys: Option<&[Vec<u8>]>) -> Result<Value> {
     if depth > MAX_DEPTH {
         return Err(too_deep());
     }
@@ -65,9 +80,9 @@ fn parse_map(b: &[u8], pos: &mut usize, depth: usize) -> Result<Value> {
         if t == T_END {
             break;
         }
-        let key = read_cstr(b, pos)?;
+        let key = read_key(b, pos, keys)?;
         let val = match t {
-            T_MAP => parse_map(b, pos, depth + 1)?,
+            T_MAP => parse_map(b, pos, depth + 1, keys)?,
             T_STR => Value::Str(read_cstr(b, pos)?),
             T_INT => {
                 need(b, *pos, 4)?;

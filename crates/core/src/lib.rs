@@ -34,6 +34,7 @@
 
 pub mod achievements;
 pub mod adapters;
+pub mod appinfo;
 pub mod artsync;
 pub mod autoart;
 pub mod autocloud;
