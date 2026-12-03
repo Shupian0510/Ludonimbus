@@ -8,6 +8,7 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 
 ### 中文
 
+- 游戏规则不用等新版本：存档位置、跨平台共用和转换的规则每天自动更新，新支持的游戏很快就能用上。「设置 → 关于」里可以马上检查或关掉。
 - 大屏幕里从云端恢复时，Steam 装的游戏也能认出来：以前只加了存档，或者配到了别的平台的同名版本。
 - 更多 Steam 游戏直接就能备份，比如《闪之轨迹 I–IV》的亚洲版：还没用 Steam 云同步过的游戏，也能从 Steam 自己的游戏信息里知道存档在哪。
 - 添加 Steam 游戏时，存档位置还不知道的，可以直接点「找存档位置…」。
@@ -17,6 +18,7 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 
 ### English
 
+- Game rules without waiting for a release: where games save, and how saves are shared and converted between platforms, is updated once a day, so newly supported games arrive quickly. Settings → About checks right away or turns it off.
 - Restoring from the cloud in big screen mode recognizes games Steam installed too: they were added as saves only, or matched with another platform's version of the same name.
 - More Steam games can be backed up right away, such as the Asian editions of Trails of Cold Steel I–IV: where a game saves is read from what Steam knows about it, also before Steam Cloud ever synced it.
 - Adding a Steam game whose saves aren't known yet leads straight to "Find the saves…".

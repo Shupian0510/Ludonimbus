@@ -67,6 +67,9 @@ pub struct AppConfig {
     /// ([`crate::steamcloud::backup_new`]): Steam Cloud keeps syncing them,
     /// Ludonimbus keeps a history.
     pub steam_auto_backup: bool,
+    /// Newer game rules are downloaded once a day, without a release
+    /// ([`crate::rulepack`]). On unless turned off.
+    pub rule_updates: bool,
     /// Upload the saves of a game while it is played, too
     /// ([`crate::checkpoints`]): the background service on Linux, for a
     /// handheld that is put to sleep with the game open.
@@ -167,6 +170,7 @@ impl Default for AppConfig {
             wait_for_upload: false,
             cloud_newer_notifications: true,
             steam_auto_backup: false,
+            rule_updates: true,
             backup_while_playing: true,
             autostart_applied: false,
             platform_dirs: BTreeMap::new(),

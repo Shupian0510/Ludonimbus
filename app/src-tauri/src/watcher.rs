@@ -506,6 +506,8 @@ pub fn spawn(app: AppHandle) {
         std::thread::sleep(Duration::from_secs(90));
         loop {
             if let Ok(cfg) = config::load() {
+                // Newer game rules first: a game may be in them.
+                ludonimbus_core::rulepack::update_now_and_then(&cfg);
                 let steam = steamcloud::backup_new(&cfg).iter().any(|d| d.error.is_none());
                 let emulators = !ludonimbus_core::emulibrary::add_new_games(&cfg, &ludonimbus_core::emulibrary::Outside::here()).is_empty();
                 if steam || emulators {

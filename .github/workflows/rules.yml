@@ -1,0 +1,71 @@
+name: Rules
+
+# Publishes the rules main holds (adapters/, rules/games/) to the installed
+# programs, without a release: one file signed with the updater's key, on the
+# branch `rules`, which they look at once a day (crates/core/src/rulepack.rs,
+# docs/release-process.md). Merging a change of the rules into main is what
+# publishes it.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "adapters/**"
+      - "rules/games/**"
+      - "scripts/rule-pack.mjs"
+      - ".github/workflows/rules.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# One at a time, the newest last.
+concurrency:
+  group: rules
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    # By hand, too: only what main holds.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The time of the last change of the rules.
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # In a folder of its own: what is signed, and nothing beside it.
+      - name: Pack
+        run: |
+          mkdir -p "$RUNNER_TEMP/rules"
+          version="$(git log -1 --format=%ct -- adapters rules/games)"
+          node scripts/rule-pack.mjs pack --version "$version" --out "$RUNNER_TEMP/rules/pack.json"
+      - name: Sign
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then echo "::error::No updater key"; exit 1; fi
+          (cd app && npm ci --ignore-scripts && npx tauri signer sign "$RUNNER_TEMP/rules/pack.json")
+          node scripts/rule-pack.mjs seal --pack "$RUNNER_TEMP/rules/pack.json" --sig "$RUNNER_TEMP/rules/pack.json.sig" --out "$RUNNER_TEMP/rules/rules.json"
+      # The branch holds nothing but that file; a change of it is a commit.
+      - name: Publish
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin rules || true
+          if git rev-parse --verify --quiet origin/rules; then
+            git worktree add -B rules "$RUNNER_TEMP/branch" origin/rules
+          else
+            git worktree add --detach "$RUNNER_TEMP/branch"
+            git -C "$RUNNER_TEMP/branch" checkout --orphan rules
+            git -C "$RUNNER_TEMP/branch" rm -rfq .
+          fi
+          cp "$RUNNER_TEMP/rules/rules.json" "$RUNNER_TEMP/branch/rules.json"
+          cd "$RUNNER_TEMP/branch"
+          git add rules.json
+          if git diff --cached --quiet; then echo "Nothing new"; exit 0; fi
+          git commit -m "Rules of ${GITHUB_SHA::7}"
+          git push origin rules

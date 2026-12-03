@@ -1281,6 +1281,8 @@ const steamCloudApps: SteamCloudApp[] = [
 
 /** "Back up Steam games installed from now on" (Settings). */
 let mockSteamAuto = false;
+/** "Update the game rules automatically" (Settings › About). */
+let mockRuleUpdates = true;
 let mockAutostart = true;
 /** The library's collection in Steam (Settings › Steam). */
 const mockSteamCollections = { enabled: true, name: "Ludonimbus" };
@@ -2076,6 +2078,8 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
         cloudNewerNotifications: true,
         backupWhilePlaying: mockScene.startsWith("handheld") ? true : null,
         steamAutoBackup: mockSteamAuto,
+        ruleUpdates: mockRuleUpdates,
+        rulesVersion: 1764633600,
         steamCollections: { ...mockSteamCollections },
         autostart: mockAutostart,
       };
@@ -2518,6 +2522,8 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       return delay<CloudGame[]>([{ key: "hollow-knight", name: "Hollow Knight", adapter: null, saves: [], exclude: [], waitFor: [], roots: {}, ludusaviTitle: "Hollow Knight" }]);
     case "ludusavi_search":
       return delay(["Hollow Knight", "Hollow Knight: Silksong"]);
+    case "update_rules":
+      return delay({ version: 1764720000, updated: true }, 700);
     case "check_update":
       if (mockScene) return delay<UpdateInfo>({ current: "1.0.0", available: false, version: null, notes: null, date: null });
       return delay<UpdateInfo>(
@@ -2932,6 +2938,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     case "save_settings": {
       const patch = args.patch as SettingsPatch;
       if (patch.steamAutoBackup !== undefined) mockSteamAuto = patch.steamAutoBackup;
+      if (patch.ruleUpdates !== undefined) mockRuleUpdates = patch.ruleUpdates;
       if (patch.autostart !== undefined) mockAutostart = patch.autostart;
       if (patch.steamCollectionsEnabled !== undefined) mockSteamCollections.enabled = patch.steamCollectionsEnabled;
       if (patch.steamCollectionsName?.trim()) mockSteamCollections.name = patch.steamCollectionsName.trim().slice(0, 64);

@@ -149,6 +149,7 @@ export type * from "./ReportKind";
 export type * from "./ReportSave";
 export type * from "./RestoreDefaults";
 export type * from "./Retention";
+export type * from "./RulesStatus";
 export type * from "./SaveBind";
 export type * from "./SaveCandidate";
 export type * from "./SaveFormat";

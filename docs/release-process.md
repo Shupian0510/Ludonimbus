@@ -77,6 +77,24 @@ Release 的说明是 CHANGELOG.md 的那一节，后面在 `---` 之后附上每
 2. PR 到 `main`（Squash and merge），然后 `./scripts/release.ps1 -Tag`。
 3. 把 `main` 合回 `dev`（PR，Create a merge commit），让修复也进下一个版本。合并时 `dev` 的版本号和它自己的更新日志小节保持不变。
 
+## 只发规则（不发版）
+
+游戏的规则是数据，加一条不用等下一个版本：
+
+- `adapters/*.yaml`：程序和模拟器的规则、Xbox 存档、按 Steam 应用 ID 的存档位置（`steam-games.yaml`）；
+- `adapters/achievements/*.json`：存档成就；
+- `rules/games/*.yaml`：跨平台共用和转换。
+
+步骤：
+
+1. 从 `main` 拉 `rules/…`，加或改规则（同样要过 CI：格式、样例存档）。
+2. PR 到 `main`，Squash and merge。合并就是发布：[`rules.yml`](../.github/workflows/rules.yml) 把 `main` 上的规则打成一个文件，用更新签名私钥签名，推到 `rules` 分支。
+3. 把 `main` 合回 `dev`（PR，Create a merge commit）。
+
+装好的 Ludonimbus（1.1.0 起）每天下载一次（`rulepack`，设置 › 关于里可以关掉或马上检查），签名不对、不比自己内置的新都不用。它一条一条地用：键相同的盖过内置的；自己读不懂的（用了新版本才有的字段、格式）跳过，内置的照旧。**要改代码的不能这样发**：新的存档格式（`convert` 里的编解码器）、规则里的新字段、新的 Xbox 处理方式。已经发出去的规则错了，再发一次改好的；规则不能撤回，只能被更新的盖过。
+
+发版时 `dev → main` 带来的规则改动也会触发一次，旧版本的用户也能拿到其中读得懂的部分。
+
 ## 文档站
 
 `website/` 在推送到 `main` 时由 [`docs.yml`](../.github/workflows/docs.yml) 部署。

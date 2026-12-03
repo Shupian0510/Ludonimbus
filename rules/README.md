@@ -8,6 +8,10 @@ Programs (emulators, recomps, launchers) are not described here: they are in `ad
 
 模拟器、重编译游戏、启动器的规则不在这里，在 `adapters/`。
 
+Rules reach users without a release: what `main` holds is published, signed, and downloaded once a day (`docs/release-process.md`, "只发规则"). A rule that needs code (a new format) waits for a release.
+
+规则不用等发版：合并进 `main` 的规则会签名发布，装好的程序每天下载一次（`docs/release-process.md` 的「只发规则」）。要改代码的（新格式）等下一个版本。
+
 ## Adding a game / 加一个游戏
 
 1. Write `rules/games/<id>.yaml` (see below and `stardew-valley.yaml`).

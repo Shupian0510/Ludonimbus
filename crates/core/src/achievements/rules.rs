@@ -168,6 +168,13 @@ pub fn is_title(id: &str) -> bool {
 
 /// Ludonimbus's own list for an adapter key.
 pub fn bundled(key: &str) -> Option<RuleList> {
+    // A newer one that came since the release.
+    if let Some(text) = crate::rulepack::text(&format!("adapters/achievements/{key}.json")) {
+        match serde_json::from_str(&text) {
+            Ok(l) => return Some(l),
+            Err(e) => super::log(format!("{key}: newer achievement rules don't parse: {e}")),
+        }
+    }
     let (_, text) = BUNDLED.iter().find(|(k, _)| *k == key)?;
     match serde_json::from_str(text) {
         Ok(l) => Some(l),
@@ -180,7 +187,8 @@ pub fn bundled(key: &str) -> Option<RuleList> {
 
 /// The adapter key of a game that has one of Ludonimbus's own lists.
 pub fn bundled_key(g: &GameEntry) -> Option<String> {
-    g.adapter.as_deref().filter(|a| BUNDLED.iter().any(|(k, _)| k == a)).map(str::to_string)
+    let known = |a: &&str| BUNDLED.iter().any(|(k, _)| k == a) || bundled(a).is_some();
+    g.adapter.as_deref().filter(known).map(str::to_string)
 }
 
 /// The list a binding points at: a local file, Ludonimbus's own list (adapter
