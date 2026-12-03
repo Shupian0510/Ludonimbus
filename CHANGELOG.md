@@ -12,7 +12,7 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 - 恢复也能用已有的文件：大文件可以选本机或云盘里的那一份，不用从备份下载，大屏幕里也可以。从云盘取的时候断了会接着下，有进度，可以取消。
 - 换设备恢复马上能玩：模拟器的游戏会接上本机的模拟器和恢复的文件。Google Drive 不再说「云端缺少数据块」，已经备份的不用重传。
 - 大文件怎么备份，在「游戏本体」卡片上就能选：上传、用云盘里已有的，或者不上传、只附上种子或下载说明。
-- 坚果云修好了：存档更新不再报 409；超过 750 个文件的文件夹能列全，大的游戏本体也能备份成功。
+- 坚果云：更新存档改为直接上传，避开 409；超过 750 个文件的文件夹会一页页列全，大的游戏本体不会再因此说缺少数据块。
 - 百度网盘、夸克、OpenList：上传不再动不动就报 500、423。一键连接的百度网盘和夸克，失败了会换一种方式再试，还不行就写明网盘说了什么。
 - 游戏规则自动更新：存档位置、跨平台共用和转换的规则每天更新，新支持的游戏不用等新版本。「设置 → 关于」里可以马上检查或关掉。
 - 更多 Steam 游戏直接能备份：比如《闪之轨迹 I–IV》的亚洲版。没用 Steam 云同步过的也能知道存档在哪；还不知道的，点「找存档位置…」。有 Steam 云的游戏不再写成「没有 Steam 云」。
@@ -25,7 +25,7 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 - Restore with files you have: for big files, choose a copy on this device or in your cloud instead of downloading it from the backup, in big screen mode too. A cloud download that broke off goes on.
 - Restored and ready to play: emulator games get this device's emulator and the restored file. Google Drive no longer says chunks are missing; nothing needs to go up again.
 - Big files, right on the Game files card: upload them, use the copy in your cloud, or leave them out with a torrent or download notes.
-- Nutstore works again: no more 409 on save updates, and folders of over 750 files are listed in full, so big game backups finish.
+- Nutstore: saves are uploaded directly, avoiding the 409, and folders of over 750 files are listed page by page, so big game backups no longer miss chunks.
 - Baidu Netdisk, Quark, OpenList: far fewer 500 and 423 errors; one-click Baidu and Quark try a failed upload another way, and say what the netdisk answered.
 - Game rules update daily: newly supported games don't wait for a release. Settings → About checks now or turns it off.
 - More Steam games: for example the Asian Trails of Cold Steel I–IV. Saves are known even before Steam Cloud synced them, or use "Find the saves…".
