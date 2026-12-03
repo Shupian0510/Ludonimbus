@@ -1,16 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, CloudOnlyView, errorText, Found, HandheldInfo, Overview, seenOf, Settings, SnapshotSummary, StatusReport } from "../api";
+import { api, CloudOnlyView, errorText, Found, HandheldInfo, type OtherInstall, Overview, Settings, SnapshotSummary, StatusReport } from "../api";
 import type { LocalFiles } from "../bindings";
-import { bytes, outcomeText, statusInfo } from "../format";
+import { matchCloud } from "../cloudMatch";
+import { bytes, outcomeText } from "../format";
+import { isEnd, startImport, useImportRows } from "../importRun";
 import { LANGS, msg, useI18n } from "../i18n";
 import { DISCORD_URL, GITHUB_URL } from "../links";
 import { syncRuleOf, syncRuleText } from "../syncRule";
 import { EpicAccount, XboxAccount } from "./AccountsPanel";
 import { groupOf, mergeFound, scanLudusaviOnce } from "./addScan";
 import { CloudOptions } from "./CloudForms";
+import { ImportState } from "./CloudFound";
 import { deckyCanInstall, deckyDone } from "./decky";
-import { GameIcon } from "./SyncPolicy";
-import { DeviceChip, Pill, SaveCard, Stat, When } from "./kit";
+import { Pill, SaveCard, Stat, When } from "./kit";
 import { withSteamClosed } from "./steamAction";
 import { Badge, Button, Hint, Icon, Spinner, useLayer, useUi } from "./ui";
 
@@ -20,36 +22,8 @@ const WELCOME_ICONS = ["cloud", "steam", "transfer"];
 const ALL_STEPS = ["welcome", "cloud", "pick", "saves", "games", "take", "accounts", "device", "done"] as const;
 type Step = (typeof ALL_STEPS)[number];
 
-/** A game added by the guide on a device joining the cloud, and how it stands. */
-interface Joined {
-  key: string;
-  name: string;
-  check?: StatusReport;
-  taken?: boolean;
-}
-
 /** What the guide sets out to do once a cloud is connected. */
 type Path = "first" | "second";
-
-/** Names compared the way the scan matches them (`Found.matchKey`). */
-const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
-const same = (a: string | null | undefined, b: string | null | undefined) => !!a && !!b && norm(a) === norm(b);
-
-/** A game the scan found here that is a game the cloud has: the same Ludusavi title, rule and saves, or name. */
-export function matchOf(c: CloudOnlyView, found: Found[]): Found | undefined {
-  const fits = found.filter(
-    (f) =>
-      !f.registryOnly &&
-      (same(c.ludusaviTitle, f.ludusaviTitle) ||
-        (!!c.adapter && c.adapter === f.adapter && (c.source.kind !== "emulator" || c.saves.join("|") === f.saves.join("|"))) ||
-        same(c.name, f.name)),
-  );
-  // One that can be started here first.
-  return fits.find((f) => f.exe) ?? fits[0];
-}
-
-/** Saves the cloud's newer saves can simply replace (as 「全部取回」 does): none here, or an older version of the line. */
-export const takeable = (c?: StatusReport) => !!c && (c.status === "canRestore" || c.status === "cloudNewer" || c.status === "savesMissing") && !c.tooNew;
 
 /**
  * First-run guide (docs/archive/plan-v2.md §10, the 2026-11-28 review): it ends with
@@ -130,12 +104,15 @@ export function Onboarding({
   // The games on this PC: the quick scan, then Ludusavi's (slow) folded in.
   const [quick, setQuick] = useState<Found[] | null>(null);
   const [ludusavi, setLudusavi] = useState<Found[] | null>(null);
+  const [installs, setInstalls] = useState<OtherInstall[]>([]);
   const scanned = useRef(false);
   useEffect(() => {
     if (scanned.current || !path || !["pick", "games", "cloud"].includes(step)) return;
     scanned.current = true;
     api.scanQuick().then(setQuick, () => setQuick([]));
     scanLudusaviOnce().then(setLudusavi, () => setLudusavi([]));
+    // The games Steam installed, which the scans don't list.
+    api.otherInstalls(null).then(setInstalls, () => undefined);
   }, [path, step]);
   const found = useMemo(() => mergeFound([quick ?? []], ludusavi ?? []), [quick, ludusavi]);
   const library = useMemo(() => new Set(overview.games.map((g) => g.key)), [overview.games]);
@@ -154,11 +131,12 @@ export function Onboarding({
   // The Steam games' saves backed up too (beside Steam Cloud): only when ticked, Steam's games are added one by one or all at once in "Add game" otherwise.
   const [steamBackup, setSteamBackup] = useState(false);
 
-  // Second device: the cloud's games ticked (the ones found here, until the user ticks), then added and taken.
-  const matches = useMemo(() => new Map((cloudGames ?? []).map((c) => [c.key, matchOf(c, found)])), [cloudGames, found]);
+  // Second device: the cloud's games ticked (the ones found here, until the user ticks), then added and their progress taken.
+  const matches = useMemo(() => matchCloud(cloudGames ?? [], found, installs), [cloudGames, found, installs]);
   const [ticked, setTicked] = useState<Set<string> | null>(null);
   const chosen = useMemo(() => ticked ?? new Set((cloudGames ?? []).filter((c) => matches.get(c.key)).map((c) => c.key)), [ticked, cloudGames, matches]);
-  const [joined, setJoined] = useState<Joined[]>([]);
+  const [joined, setJoined] = useState<string[]>([]);
+  const importRows = useImportRows();
 
   // Browser preview (docs screenshots): each step with what led to it.
   const preview = useRef(initialStep);
@@ -175,8 +153,8 @@ export function Onboarding({
       });
     } else if ((at === "take" || at === "joined") && cloudGames) {
       preview.current = undefined;
-      addChosen().then((list) => {
-        if (at === "joined") return takeAll(list);
+      addChosen().then(() => {
+        if (at === "joined") setStep("done");
       });
     }
   });
@@ -257,64 +235,14 @@ export function Onboarding({
       ui.toast(errorText(e), "bad");
     }
   };
-  /** Add the ticked games of the cloud here: with the program found here, else as saves. */
-  const addChosen = async (): Promise<Joined[]> => {
-    const list = (cloudGames ?? []).filter((c) => chosen.has(c.key));
-    const out: Joined[] = [];
-    const failed: string[] = [];
-    for (const c of list) {
-      const f = matches.get(c.key);
-      try {
-        // A game Steam installed is added as Steam's (its saves stay Steam Cloud's), by the same name.
-        const key =
-          f?.storeAppid != null
-            ? await api.addFound(f)
-            : f?.steamAccount && f.steamAppid != null
-              ? await api.addFromCloud(c.key, f.steamAccount, f.steamAppid, null)
-              : await api.addFromCloud(c.key, null, null, f?.exe ?? null);
-        out.push({ key, name: c.name });
-      } catch (e) {
-        failed.push(`${c.name}: ${errorText(e)}`);
-      }
-    }
-    if (failed.length) ui.toast(failed.join("\n"), "bad");
-    if (steamBackup && overview.steamFound) void backUpSteamGames();
-    await onChanged();
-    const checked = await Promise.all(out.map(async (j) => ({ ...j, check: await api.check(j.key).catch(() => undefined) })));
-    setJoined(checked);
+  /** Bring the ticked games of the cloud here: with the program found here, else as saves. Their progress is taken as they come. */
+  const addChosen = async () => {
+    const list = (cloudGames ?? []).filter((c) => chosen.has(c.key)).map((game) => ({ game, found: matches.get(game.key) }));
+    setJoined(list.map((x) => x.game.key));
     setStep("take");
-    return checked;
-  };
-
-  /** Take the cloud's progress of every game whose saves here it can simply replace. */
-  const takeAll = async (list = joined) => {
-    let failed = false;
-    for (const j of list.filter((x) => takeable(x.check) && !x.taken)) {
-      try {
-        // The cloud's save this step showed, bound to it: if another device
-        // uploaded or the saves here changed since, nothing is written
-        // ("changed") and the row shows what's there now.
-        const res = await api.sync(j.key, "cloud", seenOf(j.check));
-        if (res.kind === "pulled" || res.kind === "upToDate") {
-          const check = await api.check(j.key).catch(() => j.check);
-          setJoined((all) => all.map((x) => (x.key === j.key ? { ...x, taken: true, check } : x)));
-        } else if (res.kind === "conflict") {
-          setJoined((all) => all.map((x) => (x.key === j.key ? { ...x, check: x.check && { ...x.check, status: "conflict" } } : x)));
-        } else {
-          // Changed, held back by a rule, offline…: not taken; say why and show the game as it is now.
-          ui.toast(outcomeText(res, j.name), res.kind === "offline" ? "bad" : "warn");
-          const check = await api.check(j.key).catch(() => j.check);
-          setJoined((all) => all.map((x) => (x.key === j.key ? { ...x, check } : x)));
-          failed = true;
-        }
-      } catch (e) {
-        ui.toast(`${j.name}: ${errorText(e)}`, "bad");
-        failed = true;
-      }
-    }
+    if (steamBackup && overview.steamFound) void backUpSteamGames();
+    await startImport(list);
     await onChanged();
-    // What was taken and what is left is the last step's summary.
-    if (!failed) setStep("accounts");
   };
 
   const go = (d: number) => setStep(STEPS[Math.min(STEPS.length - 1, Math.max(0, index + d))]);
@@ -383,9 +311,11 @@ export function Onboarding({
   }, []);
 
   const scanning = quick === null || ludusavi === null;
-  const toTake = joined.filter((j) => takeable(j.check) && !j.taken);
-  const conflicts = joined.filter((j) => j.check?.status === "conflict");
-  const takenCount = joined.filter((j) => j.taken).length;
+  // The cloud's games on their way here, and how they ended.
+  const coming = joined.flatMap((k) => (importRows[k] ? [importRows[k]] : []));
+  const stillComing = coming.some((r) => !isEnd(r.step));
+  const conflicts = coming.filter((r) => r.step.kind === "compare");
+  const takenCount = coming.filter((r) => r.step.kind === "taken").length;
   const backedUpGame = added ? overview.games.find((g) => g.key === added.key) : undefined;
 
   const steamLine = overview.steamFound && (
@@ -619,51 +549,25 @@ export function Onboarding({
               <h2>{o.take.title}</h2>
               <p className="muted">{o.take.lead}</p>
               <div className="ob-list">
-                {joined.map((j) => {
-                  const s = j.check ? statusInfo(j.check.status) : null;
-                  const g = overview.games.find((x) => x.key === j.key);
+                {coming.map((r) => {
+                  const c = cloudGames?.find((x) => x.key === r.key);
                   return (
-                    <div key={j.key} className="ob-row static">
-                      {g ? <GameIcon game={g} size={32} /> : <span className="ob-letter">{j.name.slice(0, 1)}</span>}
+                    <div key={r.key} className="ob-row static">
+                      {c ? <CloudIcon game={c} /> : <span className="ob-letter">{r.name.slice(0, 1)}</span>}
                       <span className="ob-row-text">
-                        <b title={j.name}>{j.name}</b>
-                        {j.check?.head && (
-                          <span className="ob-row-sub">
-                            <DeviceChip name={j.check.head.deviceName} />
-                            <When at={j.check.head.createdAt} />
-                          </span>
-                        )}
+                        <b title={r.name}>{r.name}</b>
                       </span>
                       <span className="ob-row-facts">
-                        {j.taken ? (
-                          <Pill tone="ok">{o.take.taken}</Pill>
-                        ) : j.check?.status === "conflict" ? (
-                          <span className="status-note">
-                            <Pill tone="warn">{t.game.conflictTitle}</Pill>
-                            <Hint text={o.take.conflictHint} />
-                          </span>
-                        ) : j.check?.message ? (
-                          // Why it can't be taken (an error, a rule holding it back): said, not just flagged.
-                          <span className="status-note">
-                            {s && <Pill tone={s.tone}>{s.label}</Pill>}
-                            <Hint text={j.check.message} />
-                          </span>
-                        ) : (
-                          s && <Pill tone={s.tone}>{s.label}</Pill>
-                        )}
+                        <ImportState row={r} />
                       </span>
                     </div>
                   );
                 })}
               </div>
-              {toTake.length > 0 ? (
-                <p className="caption">
-                  <Icon name="shield" size={15} />
-                  {t.kit.keptFirst}
-                </p>
-              ) : (
-                takenCount === 0 && <p className="muted small">{o.take.nothing}</p>
-              )}
+              <p className="caption">
+                <Icon name="shield" size={15} />
+                {t.kit.keptFirst}
+              </p>
             </div>
           )}
 
@@ -878,20 +782,10 @@ export function Onboarding({
           )}
           {step === "take" && (
             <>
-              {toTake.length > 0 && (
-                <Button kind="ghost" onClick={() => setStep("accounts")}>
-                  {o.skipStep}
-                </Button>
-              )}
-              {toTake.length > 0 ? (
-                <Button kind="primary" icon="download" onClick={takeAll}>
-                  {o.take.takeAll(toTake.length)}
-                </Button>
-              ) : (
-                <Button kind="primary" onClick={() => setStep("accounts")}>
-                  {o.next}
-                </Button>
-              )}
+              {stillComing && <span className="muted small grow">{t.cloudFound.running(coming.filter((r) => isEnd(r.step)).length, coming.length)}</span>}
+              <Button kind={stillComing ? "secondary" : "primary"} onClick={() => setStep("accounts")}>
+                {stillComing ? t.cloudFound.inBackground : o.next}
+              </Button>
             </>
           )}
           {step === "accounts" && (

@@ -290,10 +290,14 @@ pub fn run(once: bool, parent: Option<u32>) {
         }
     };
     log(format!("local API listening on 127.0.0.1:{}", server.port()));
-    // As the desktop app does at start: save locations from Ludusavi's
-    // database for the games it finds the saves of, so restores here are
-    // checked against them too.
+    // As the desktop app does at start: the games whose Steam shortcut goes
+    // through Ludonimbus already and that don't say so, and save locations
+    // from Ludusavi's database for the games it finds the saves of, so
+    // restores here are checked against them too.
     std::thread::spawn(|| {
+        if let Err(e) = crate::wrapped::relink(None) {
+            log(format!("linking Steam shortcuts failed: {e:#}"));
+        }
         if let Err(e) = crate::games::refresh_ludusavi_saves(None) {
             log(format!("the save locations from Ludusavi's database were not updated: {e:#}"));
         }

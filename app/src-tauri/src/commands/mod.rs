@@ -51,16 +51,24 @@ fn syncing() -> anyhow::Error {
 /// app: [`watcher::game_running`]), nor while this app syncs it already.
 /// `running` says why when it is played.
 fn with_free_game<T>(key: &str, running: String, f: impl FnOnce(&Ctx, &GameEntry) -> Result<T>) -> Result<T> {
-    if watcher::runner_active(key) {
+    let ctx = Ctx::load()?;
+    let game = ctx.game(key)?;
+    let _busy = hold_free(&game, running)?;
+    f(&ctx, &game)
+}
+
+/// The game isn't played now, nor synced by this app, and isn't until the
+/// guard goes: what [`with_free_game`] makes sure of first, for a caller with
+/// a context of its own.
+fn hold_free(g: &GameEntry, running: String) -> Result<busy::Guard> {
+    if watcher::runner_active(&g.key) {
         bail!(running);
     }
-    let _busy = busy::begin(key).ok_or_else(syncing)?;
-    with_game(key, |ctx, g| {
-        if watcher::game_running(g) {
-            bail!(running);
-        }
-        f(ctx, g)
-    })
+    let held = busy::begin(&g.key).ok_or_else(syncing)?;
+    if watcher::game_running(g) {
+        bail!(running);
+    }
+    Ok(held)
 }
 
 /// [`with_game`] for what changes a game's history in the cloud and nothing

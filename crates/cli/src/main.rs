@@ -520,7 +520,7 @@ fn run(cli: Cli) -> Result<()> {
             }
             SteamCmd::Add { appid, account, name, adapter, saves } => {
                 let account = account_or_default(account)?;
-                let g = games::add_from_shortcut(&account, appid, games::NewGame { name, adapter, saves, key: None, ludusavi_title: None })?;
+                let g = games::add_from_shortcut(&account, appid, games::NewGame { name, adapter, saves, ..Default::default() })?;
                 println!("已添加 {}（{}）", g.name, g.key);
             }
             SteamCmd::Enable { key } => {

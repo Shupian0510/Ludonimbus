@@ -56,7 +56,7 @@ Tick the ones to play on this device. Games found here use their program on this
 
 ### 4. Restore your progress from the cloud
 
-Lists the saves that are newer in the cloud than here, or that this PC doesn't have yet. Click "Restore N". The saves here are kept first, and you can undo it. Games changed on both sides aren't handled here: [choose which to keep](../sync/conflicts.md) on the game's page afterwards.
+The games you ticked join the library right away, and their saves come from the cloud several at a time; each row says how far it is and how much is downloaded. Saves that aren't here yet, or are older than the cloud's, become the cloud's; the ones replaced are kept first, and you can undo it. A game with other progress here stays as it is and says "Progress here too": [choose which to keep](../sync/conflicts.md) on its page afterwards. No need to wait: "Continue in the background" takes you to the next step.
 
 ![First-run guide: restore your progress from the cloud](/screenshots/en/guide-take.png)
 

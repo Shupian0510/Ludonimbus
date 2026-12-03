@@ -394,6 +394,8 @@ pub(crate) fn cloud_only_views(
             }
             let s = games::source(&g);
             let logo = logos::for_game(&look, adapter).and_then(|f| art::logo_url(&f)).or_else(|| fallback_logo(s.kind, store.as_deref()));
+            // A Switch's card: the devices that play it in an emulator have it too, under a key of their own.
+            let on_card = (c.adapter.is_none() && games::switch_console(&c.saves)).then_some(c.key.as_str());
             let mut source = games::Source { logo, ..s };
             if let Some(s) = &store {
                 source.label = Some(ludonimbus_core::stores::name(s).to_string());
@@ -416,7 +418,7 @@ pub(crate) fn cloud_only_views(
                 shelves: ludonimbus_core::shelf::of(cfg, shelves, &c.key),
                 last_played: lastplayed::pick(session, None, None),
                 current: false,
-                devices: presence::others_with(&cached.presence, &cfg.device.id, &c.key, None),
+                devices: presence::others_with(&cached.presence, &cfg.device.id, &c.key, on_card),
             }
         })
         .collect()
@@ -547,6 +549,8 @@ fn platform_mark(cfg: &config::AppConfig, platform: &str) -> PlatformMark {
         .iter()
         .filter(|g| sync::platform(g) == platform)
         .find_map(|g| logos::for_game(g, g.adapter.as_deref().and_then(adapters::find)))
+        // No game of it here: its program's, when that was seen here.
+        .or_else(|| if matches!(kind, "emu" | "recomp") { logos::of_rule(rule) } else { None })
         .and_then(|f| art::logo_url(&f))
         .or_else(|| match (kind, rule) {
             ("console", _) => fallback_logo(games::SourceKind::Console, None),

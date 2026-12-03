@@ -223,7 +223,8 @@ impl Outside {
 }
 
 /// A file's name as a game's name: without `[…]` / `(…)` tags, underscores
-/// and extra spaces.
+/// and extra spaces, and without a Switch title id and what dumping tools put
+/// after it (`Game-0100E65002BB8000--US--v0-`).
 pub fn clean_name(s: &str) -> String {
     let mut out = String::new();
     let mut depth = 0u32;
@@ -235,17 +236,16 @@ pub fn clean_name(s: &str) -> String {
             _ => {}
         }
     }
+    if let Some((id, at)) = emulators::hex_id_in(&out, "01").and_then(|id| out.rfind(&id).map(|at| (id, at))) {
+        let (before, after) = (&out[..at], &out[at + id.len()..]);
+        out = if before.chars().any(char::is_alphanumeric) { before } else { after }.to_string();
+    }
     out.split_whitespace().collect::<Vec<_>>().join(" ").trim_matches(|c: char| c == '-' || c.is_whitespace()).to_string()
 }
 
-/// A Switch update or DLC file (its title id in the name doesn't end in 000):
-/// never the file that starts the game.
+/// A Switch update or DLC file: never the file that starts the game.
 fn is_addon(a: &Adapter, file: &Path) -> bool {
-    if a.game_id.as_deref() != Some("switch") {
-        return false;
-    }
-    let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    emulators::hex_id_in(&name, "01").and_then(|h| u64::from_str_radix(&h, 16).ok()).is_some_and(|t| t & 0xFFF != 0)
+    a.game_id.as_deref() == Some("switch") && switch::is_addon(file)
 }
 
 /// Add a game to the list, or tell the one already there a better name.
@@ -611,6 +611,8 @@ mod tests {
         assert_eq!(clean_name("Super_Mario_Sunshine"), "Super Mario Sunshine");
         assert_eq!(clean_name("[UPD][v1.4.0][0100770008DD8800][v262144]"), "");
         assert_eq!(clean_name("Game (unbalanced"), "Game");
+        assert_eq!(clean_name("Stardew Valley-0100E65002BB8000--US--v0-"), "Stardew Valley");
+        assert_eq!(clean_name("0100E65002BB8000 - Stardew Valley"), "Stardew Valley");
     }
 
     #[test]

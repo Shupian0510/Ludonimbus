@@ -297,6 +297,16 @@ fn main() {
             });
             let handle = app.handle().clone();
             std::thread::spawn(move || steam_plugin::refresh_installed(&handle));
+            // Games whose Steam shortcut goes through Ludonimbus already and
+            // that don't say so (added again after the settings were lost).
+            let handle = app.handle().clone();
+            std::thread::spawn(move || match ludonimbus_core::wrapped::relink(None) {
+                Ok(keys) if !keys.is_empty() => {
+                    let _ = handle.emit("library-changed", ());
+                }
+                Ok(_) => {}
+                Err(e) => ludonimbus_core::logger::log("steam", format!("linking Steam shortcuts failed: {e:#}")),
+            });
             // Which platform installed the games added by hand (an Epic game
             // picked by its folder): the Games page shows its logo.
             let handle = app.handle().clone();
@@ -392,6 +402,7 @@ fn main() {
             commands::games::add_from_cloud,
             commands::games::update_game,
             commands::games::remove_game,
+            commands::games::import_games,
             commands::games::relocate_auto,
             commands::games::set_game_exe,
             commands::games::pick_exe,

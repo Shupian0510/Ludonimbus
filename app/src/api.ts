@@ -30,6 +30,8 @@ import type {
   GamePatch,
   HandheldInfo,
   HandheldMode,
+  ImportItem,
+  ImportProgress,
   ReportDraft,
   ReportKind,
   JoinSuggestion,
@@ -118,6 +120,9 @@ export type {
   GameView,
   HandheldInfo,
   HandheldMode,
+  ImportItem,
+  ImportProgress,
+  ImportStep,
   ReportDraft,
   ReportKind,
   Health,
@@ -373,6 +378,8 @@ export const api = {
   nxInboxNews: () => invoke<import("./bindings").NxInboxNews | null>("nx_inbox_news"),
   addFromCloud: (key: string, account: string | null, appid: number | null, exe: string | null) =>
     invoke<string>("add_from_cloud", { key, account, appid, exe }),
+  /** Several of the cloud's games at once, with their saves; how far each is comes as `import-progress` (importRun.ts). */
+  importGames: (items: ImportItem[]) => invoke<ImportProgress[]>("import_games", { items }),
   updateGame: (key: string, patch: GamePatch) => invoke<void>("update_game", { key, patch }),
   removeGame: (key: string) => invoke<void>("remove_game", { key }),
   relocateAuto: (key: string) => invoke<import("./bindings").Located | null>("relocate_auto", { key }),

@@ -88,6 +88,13 @@ pub fn title_in_text(text: &str) -> Option<u64> {
     crate::emulators::hex_id_in(text, "01").and_then(|h| u64::from_str_radix(&h, 16).ok()).filter(|&t| is_app_title(t)).map(base_title)
 }
 
+/// An update or DLC file: the title id in its name isn't a base game's
+/// (`…000`). Never the file that starts the game.
+pub fn is_addon(file: &Path) -> bool {
+    let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    crate::emulators::hex_id_in(&name, "01").and_then(|h| u64::from_str_radix(&h, 16).ok()).is_some_and(|t| t & 0xFFF != 0)
+}
+
 // ---------------------------------------------------------------------------
 // Title id from a game file
 
