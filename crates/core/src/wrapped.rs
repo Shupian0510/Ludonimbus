@@ -16,9 +16,9 @@
 //! had before Ludonimbus gave it one.
 
 use crate::adapters::Adapter;
-use crate::config::{self, AppConfig, OriginalShortcut, SteamLink};
+use crate::config::{self, AppConfig, GameEntry, OriginalShortcut, SteamLink};
 use crate::steam::{self, Shortcut};
-use crate::{adapters, discover, paths, steamart, xbox};
+use crate::{adapters, discover, paths, steamart, util, xbox};
 use anyhow::Result;
 use std::path::{Path, PathBuf};
 
@@ -116,6 +116,20 @@ pub fn program(b: &Before, rule: Option<&Adapter>) -> Option<PathBuf> {
         Some(a) => discover::programs_in(&[dir.to_path_buf()]).into_iter().find(|p| adapters::detect(p).is_some_and(|d| d.key == a.key)),
         // An Xbox app game: its launch helper.
         None => xbox::launch_helper(dir),
+    }
+}
+
+/// Whether the shortcut `w` is one of `game`, as far as it is known what it
+/// started: that game's program.
+pub fn may_start(w: &Wrapped, game: &GameEntry) -> bool {
+    // Steam starts the games it installed itself.
+    if game.store.is_some() {
+        return false;
+    }
+    let rule = game.adapter.as_deref().and_then(adapters::find);
+    match (program(&before(&w.account, &w.shortcut), rule), &game.exe) {
+        (Some(was), Some(exe)) => util::same_path(&was.to_string_lossy(), &exe.to_string_lossy()),
+        _ => true,
     }
 }
 

@@ -32,7 +32,7 @@ $Repo = Split-Path -Parent $PSScriptRoot
 
 $all = @(
     # Library, game page
-    "library-grid", "library-pending", "library-handheld", "library-sources", "library-list", "library-differ", "game-detail", "game-detail-steam", "game-detail-conflict", "game-detail-pending",
+    "library-grid", "library-pending", "library-handheld", "library-sources", "library-list", "library-differ", "library-import", "library-importing", "game-detail", "game-detail-steam", "game-detail-conflict", "game-detail-pending",
     "game-newer", "versions", "save-sources", "game-settings", "art-picker", "game-screenshots", "game-achievements", "game-files", "game-steam-settings", "cloud-game",
     # Save conversion; the launch questions as desktop windows; the handheld game screen
     "convert", "prompt-newer", "prompt-conflict", "handheld-game",

@@ -180,6 +180,52 @@ fn several_games_come_at_once_and_say_how_far_they_are() {
 }
 
 /// A program the launch wrapper is, as far as the shortcuts can tell.
+/// Another device uploads between the look at the saves and the take: it is
+/// looked at again, and the newest version is taken. Saves that appeared here
+/// meanwhile are never written over.
+#[test]
+fn what_changed_meanwhile_is_looked_at_again() {
+    let _one = one();
+    let dir = tempfile::tempdir().unwrap();
+    let tmp = dir.path();
+    device(tmp, "a");
+    for key in ["cloud-moves", "here-moves"] {
+        let exe = game(tmp, "a", key, Some("first"));
+        config::update(|c| {
+            c.games.push(entry(key, &exe));
+            Ok(())
+        })
+        .unwrap();
+        upload(key);
+    }
+    device(tmp, "b");
+    read_list();
+    // One game at a time: the data folder is switched to the other device's in between.
+    let bring = |key: &str, meanwhile: &(dyn Fn() + Sync)| {
+        let item = Item { key: key.into(), found: Some(found(key, &game(tmp, "b", key, None))), exe: None };
+        let take = |ctx: &Ctx, g: &GameEntry, res: Resolution, gate: &sync::Gate| {
+            meanwhile();
+            sync::sync_with(ctx, g, res, Trigger::SyncNow, gate)
+        };
+        let ends = cloudimport::run(&[item], &take, &|_| ()).unwrap();
+        (ends[0].step.clone(), fs::read_to_string(tmp.join("b").join(key).join("save").join("slot.sav")).unwrap())
+    };
+    let times = std::sync::atomic::AtomicUsize::new(0);
+    let got = bring("cloud-moves", &|| {
+        // The other device goes on, once.
+        if times.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+            device(tmp, "a");
+            write(&tmp.join("a").join("cloud-moves").join("save").join("slot.sav"), b"second");
+            upload("cloud-moves");
+            device(tmp, "b");
+        }
+    });
+    assert_eq!(got, (Step::Taken, "second".to_string()));
+    // Played here just now.
+    let got = bring("here-moves", &|| write(&tmp.join("b").join("here-moves").join("save").join("slot.sav"), b"mine"));
+    assert_eq!(got, (Step::Compare, "mine".to_string()));
+}
+
 fn runner(tmp: &Path) -> PathBuf {
     let p = tmp.join(if cfg!(windows) { "ludonimbus-run.exe" } else { "ludonimbus-run" });
     write(&p, b"runner");
@@ -298,6 +344,26 @@ fn a_game_added_without_its_shortcut_is_linked_to_it_again() {
     assert!(l.enabled && l.appid == appid && l.account == "42");
     assert_eq!(cfg.game("off").unwrap().steam.as_ref().map(|l| l.appid), Some(5));
     assert!(wrapped::relink(None).unwrap().is_empty(), "once");
+}
+
+/// A shortcut goes on starting a game by its key: another program of that
+/// name doesn't get it, the same program does, with the shortcut.
+#[test]
+fn the_key_a_shortcut_starts_stays_its_programs() {
+    let _one = one();
+    let dir = tempfile::tempdir().unwrap();
+    let tmp = dir.path();
+    let root = device(tmp, "pc");
+    let mine = game(tmp, "pc", "plain", Some("here"));
+    let appid = shortcut(&root, "Plain", &mine, "");
+    steam::wrap(&root, "42", appid, "plain", &runner(tmp)).unwrap();
+
+    let add = |exe: &Path| games::add_custom("Plain", Some(exe.to_path_buf()), vec!["{install}/save/**".into()], None, None).unwrap();
+    let other = add(&game(tmp, "elsewhere", "plain", None));
+    assert_eq!((other.key.as_str(), other.steam.is_some()), ("plain-2", false));
+    let same = add(&mine);
+    assert_eq!(same.key, "plain");
+    assert!(same.steam.is_some_and(|l| l.enabled && l.appid == appid));
 }
 
 /// The Switch's own card, continued here by an emulator's game; and a key

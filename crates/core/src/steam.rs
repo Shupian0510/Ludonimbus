@@ -12,12 +12,16 @@ use ts_rs::TS;
 
 const STEAMID64_BASE: u64 = 76561197960265728;
 
-/// Steam install folder.
+/// Steam install folder. A test program has the one it set up and no other:
+/// it never reads or changes the user's own Steam.
 pub fn root(cfg: &AppConfig) -> Option<PathBuf> {
     if let Some(r) = &cfg.steam.root {
         if r.is_dir() {
             return Some(r.clone());
         }
+    }
+    if crate::paths::is_test_program() {
+        return None;
     }
     detect_root()
 }

@@ -33,13 +33,19 @@ pub fn slugify(name: &str) -> String {
 }
 
 /// A key for `game`, which is being added: `base`, else `base-2`…: none
-/// the library has, and none under which the cloud keeps another game or
+/// the library has, none under which the cloud keeps another game or
 /// another version of this one (Cemu's, when this is Ryujinx's), whose
-/// history its saves would go into. The key the cloud keeps this very
+/// history its saves would go into, and none a Steam shortcut still starts
+/// another program by ([`wrapped`]). The key the cloud keeps this very
 /// version under is fine: it continues there.
 pub fn free_key(cfg: &AppConfig, base: &str, game: &GameEntry) -> String {
     let cached = savelib::cached(cfg);
-    let free = |k: &String| cfg.game(k).is_none() && cached.games.iter().find(|c| c.key == *k).is_none_or(|c| savelib::is_version(&cached, c, game));
+    let orphans = wrapped::orphans(cfg);
+    let free = |k: &String| {
+        cfg.game(k).is_none()
+            && cached.games.iter().find(|c| c.key == *k).is_none_or(|c| savelib::is_version(&cached, c, game))
+            && orphans.iter().find(|w| w.key == *k).is_none_or(|w| wrapped::may_start(w, game))
+    };
     std::iter::once(base.to_string()).chain((2..).map(|i| format!("{base}-{i}"))).find(free).expect("infinite iterator")
 }
 

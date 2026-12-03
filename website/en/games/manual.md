@@ -24,7 +24,7 @@ Games that aren't recognized go to the [save finder](./save-finder.md): tick one
 
 ## Emulator game {#emulator}
 
-1. Choose the emulator. The list shows the ones found on this PC and how many of their games have saves. If yours isn't listed (a portable one, for example), click "Browse…" and pick its program.
+1. Choose the emulator. The list shows the ones found on this PC and how many of their games have saves. If yours isn't listed (a portable one that has not been run yet, for example), click "Browse…" and pick its program.
 2. Tick the games to add and click "Add". Each game is backed up and synced on its own, and can be restored or used cross-platform on its own.
 3. Click "Game file…" on a row and pick that game's file (`.nsp`, `.iso`…): with it, Ludonimbus can start the game and add it to Steam.
 

@@ -180,11 +180,21 @@ fn saves_of(ctx: &Ctx, g: &GameEntry, take: Take, tell: &(dyn Fn(Step) + Sync)) 
     if g.backup_only() {
         return Ok(Step::Added);
     }
+    // When a side changed since it was looked at, nothing was written: it is
+    // looked at once more.
+    match look_and_take(ctx, g, take, tell)? {
+        Some(end) => Ok(end),
+        None => Ok(look_and_take(ctx, g, take, tell)?.unwrap_or(Step::Compare)),
+    }
+}
+
+/// [`saves_of`], once. `None`: a side changed between the look and the take.
+fn look_and_take(ctx: &Ctx, g: &GameEntry, take: Take, tell: &(dyn Fn(Step) + Sync)) -> Result<Option<Step>> {
     tell(Step::Checking);
     let mut check = sync::check(ctx, g);
     remember(&g.key, &check);
     if !takeable(&check) {
-        return Ok(match check.status {
+        return Ok(Some(match check.status {
             Status::Synced => Step::Same,
             Status::LocalChanged => Step::Ahead,
             Status::Conflict | Status::CloudNewer | Status::CanRestore | Status::SavesMissing => Step::Compare,
@@ -192,7 +202,7 @@ fn saves_of(ctx: &Ctx, g: &GameEntry, take: Take, tell: &(dyn Fn(Step) + Sync)) 
                 Step::Failed { message: check.message.unwrap_or_else(|| crate::tr!("云端暂时无法访问", "The cloud can't be reached right now")) }
             }
             Status::Empty | Status::NotUploaded | Status::NoCloud => Step::Added,
-        });
+        }));
     }
     // Bound to what was looked at: if either side changed since, nothing is written.
     let seen = check.head.as_ref().zip(check.local_hash.clone()).map(|(h, local)| Seen { cloud: h.id.clone(), local });
@@ -220,7 +230,8 @@ fn saves_of(ctx: &Ctx, g: &GameEntry, take: Take, tell: &(dyn Fn(Step) + Sync)) 
         let _ = teller.join();
         outcome
     })?;
-    Ok(match outcome {
+    Ok(Some(match outcome {
+        Outcome::Changed { .. } => return Ok(None),
         Outcome::Pulled { id, .. } => {
             taken(&mut check, &id);
             remember(&g.key, &check);
@@ -233,12 +244,12 @@ fn saves_of(ctx: &Ctx, g: &GameEntry, take: Take, tell: &(dyn Fn(Step) + Sync)) 
             }
             Step::Same
         }
-        Outcome::Conflict { .. } | Outcome::Changed { .. } | Outcome::Skipped { .. } => Step::Compare,
+        Outcome::Conflict { .. } | Outcome::Skipped { .. } => Step::Compare,
         Outcome::NothingToSave => Step::Added,
         Outcome::Uploaded { .. } | Outcome::Queued { .. } => Step::Ahead,
         Outcome::NoCloud => Step::Failed { message: crate::tr!("还没有连接云盘", "No cloud connected yet") },
         Outcome::Offline { message } => Step::Failed { message },
-    })
+    }))
 }
 
 /// The check as it is now that the saves here are the cloud's version `id`:

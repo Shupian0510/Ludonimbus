@@ -1468,6 +1468,10 @@ select.input option {
   max-width: 48%;
   white-space: nowrap;
 }
+/* The guide's rows: as wide as it is. */
+.ob-row-facts .cf-state {
+  max-width: none;
+}
 .cf-state.ok {
   color: var(--ok-text);
 }

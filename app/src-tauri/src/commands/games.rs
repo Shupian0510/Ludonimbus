@@ -3,7 +3,7 @@
 //! lookups the forms use. Scanning this PC for games is in `library.rs`.
 
 use super::{blocking, hold_free, CmdResult};
-use anyhow::{anyhow, bail};
+use anyhow::bail;
 use ludonimbus_core::cloud::CloudGame;
 use ludonimbus_core::cloudimport::{self, Step};
 use ludonimbus_core::config;
@@ -15,6 +15,7 @@ use ludonimbus_core::{games, join, ludusavi, savelib, spec};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 use tauri::Emitter;
 use ts_rs::TS;
 
@@ -97,6 +98,11 @@ pub async fn import_games(app: tauri::AppHandle, items: Vec<cloudimport::Item>) 
         let ends = cloudimport::run(
             &items,
             &|ctx, g, resolution, gate| {
+                // Online auto-sync may be at it, now that it is in the library: after that.
+                let since = Instant::now();
+                while crate::busy::is_busy(&g.key) && since.elapsed() < Duration::from_secs(60) {
+                    std::thread::sleep(Duration::from_millis(200));
+                }
                 let running = ludonimbus_core::tr!("游戏正在运行，退出游戏后会自动同步", "The game is running; saves sync after you quit");
                 let _busy = hold_free(g, running)?;
                 sync::sync_with(ctx, g, resolution, Trigger::SyncNow, gate)
