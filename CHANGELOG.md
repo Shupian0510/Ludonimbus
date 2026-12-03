@@ -8,7 +8,11 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 
 ### 中文
 
+- 大屏幕里从云端恢复时，Steam 装的游戏也能认出来：以前只加了存档，或者配到了别的平台的同名版本。
+
 ### English
+
+- Restoring from the cloud in big screen mode recognizes games Steam installed too: they were added as saves only, or matched with another platform's version of the same name.
 
 ## 1.0.2
 
