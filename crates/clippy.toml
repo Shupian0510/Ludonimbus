@@ -1,0 +1,14 @@
+# Requests go through ludonimbus_core::web::builder(), which trusts the
+# system's certificates too; ureq's own agents don't.
+disallowed-methods = [
+  { path = "ureq::AgentBuilder::new", reason = "use ludonimbus_core::web::builder()" },
+  { path = "ureq::builder", reason = "use ludonimbus_core::web::builder()" },
+  { path = "ureq::agent", reason = "use ludonimbus_core::web::builder()" },
+  { path = "ureq::request", reason = "use ludonimbus_core::web::builder()" },
+  { path = "ureq::get", reason = "use ludonimbus_core::web::builder()" },
+  { path = "ureq::head", reason = "use ludonimbus_core::web::builder()" },
+  { path = "ureq::post", reason = "use ludonimbus_core::web::builder()" },
+  { path = "ureq::put", reason = "use ludonimbus_core::web::builder()" },
+  { path = "ureq::patch", reason = "use ludonimbus_core::web::builder()" },
+  { path = "ureq::delete", reason = "use ludonimbus_core::web::builder()" },
+]

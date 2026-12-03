@@ -182,13 +182,13 @@ fn download(progress: &dyn Fn(u64, u64)) -> Result<PathBuf> {
             "Couldn't download OpenList from GitHub: {e}. You can also download {url} in a browser and choose the file"
         ))
     };
-    let resp = ureq::AgentBuilder::new()
+    let resp = crate::web::builder()
         .timeout_connect(Duration::from_secs(15))
         .timeout_read(Duration::from_secs(60))
         .build()
         .get(&url)
         .call()
-        .map_err(|e| fail(e.to_string()))?;
+        .map_err(|e| fail(crate::web::reason(&e)))?;
     let total = resp.header("Content-Length").and_then(|s| s.parse().ok()).unwrap_or(SIZE);
     let part = home().join(format!("{ASSET}.part"));
     let mut file = std::fs::File::create(&part).with_context(|| tr!("无法写入 {}", "Can't write {}", part.display()))?;
@@ -289,7 +289,7 @@ fn extract_zip(zip_path: &Path) -> Result<()> {
 static STARTED_HERE: AtomicBool = AtomicBool::new(false);
 
 fn ping(port: u16) -> bool {
-    ureq::AgentBuilder::new()
+    crate::web::builder()
         .timeout(Duration::from_millis(1500))
         .build()
         .get(&format!("http://127.0.0.1:{port}/ping"))
@@ -501,7 +501,7 @@ impl Api {
 
     /// Sign in with a known admin password (see [`crate::cloud::quark`]).
     pub fn login_as(port: u16, password: &str) -> Result<Api> {
-        let agent = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(5)).timeout_read(Duration::from_secs(60)).build();
+        let agent = crate::web::builder().timeout_connect(Duration::from_secs(5)).timeout_read(Duration::from_secs(60)).build();
         let base = format!("http://127.0.0.1:{port}");
         let v: Value = agent
             .post(&format!("{base}/api/auth/login"))
@@ -540,7 +540,7 @@ impl Api {
     pub fn put(&self, path: &str, len: u64, data: impl Read) -> Result<()> {
         let encoded = percent_encoding::utf8_percent_encode(path, percent_encoding::NON_ALPHANUMERIC).to_string();
         let wait = Duration::from_secs(300);
-        let v: Value = ureq::AgentBuilder::new()
+        let v: Value = crate::web::builder()
             .timeout_connect(Duration::from_secs(5))
             .timeout_read(wait)
             .timeout_write(wait)

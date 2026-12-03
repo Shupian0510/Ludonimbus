@@ -33,7 +33,7 @@ const RECEIVED_RESPONSE: i64 = 3;
 const EVENT: i64 = 5;
 
 fn agent(timeout: Duration) -> ureq::Agent {
-    ureq::AgentBuilder::new().timeout(timeout).build()
+    crate::web::builder().timeout(timeout).build()
 }
 
 /// The token its frontend authenticates with.

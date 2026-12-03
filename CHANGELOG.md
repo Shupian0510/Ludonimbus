@@ -8,7 +8,11 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 
 ### 中文
 
+- 开着 GitHub 加速器或会检查 HTTPS 的杀毒软件时，不再报 UnknownIssuer、「无法获取 Millennium 的最新版本」：系统信任的证书，Ludonimbus 也信任。用自己的根证书的 NAS 和公司网络同理。
+
 ### English
+
+- No more UnknownIssuer or “Couldn't get the latest Millennium version” with a GitHub accelerator or an antivirus that scans HTTPS: Ludonimbus trusts the certificates the system trusts. The same goes for a NAS or company network with its own root certificate.
 
 ## 1.1.0
 

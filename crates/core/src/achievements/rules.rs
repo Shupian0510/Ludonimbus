@@ -234,7 +234,7 @@ pub fn load_list(tid: &str, fetch: bool) -> Result<Option<RuleList>> {
     if fresh(&none) || !fetch {
         return if cache.is_file() { parse(&cache).map(Some) } else { Ok(None) };
     }
-    let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(15)).user_agent(&format!("Ludonimbus/{}", crate::APP_VERSION)).build();
+    let agent = crate::web::builder().timeout(Duration::from_secs(15)).user_agent(&format!("Ludonimbus/{}", crate::APP_VERSION)).build();
     match agent.get(&format!("{TROPHYNX_RAW}/{tid}.json")).call() {
         Ok(r) => {
             let mut body = Vec::new();
