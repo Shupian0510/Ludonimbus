@@ -9,11 +9,17 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 ### 中文
 
 - 大屏幕里从云端恢复时，Steam 装的游戏也能认出来：以前只加了存档，或者配到了别的平台的同名版本。
+- 更多 Steam 游戏直接就能备份，比如《闪之轨迹 I–IV》的亚洲版：还没用 Steam 云同步过的游戏，也能从 Steam 自己的游戏信息里知道存档在哪。
+- 添加 Steam 游戏时，存档位置还不知道的，可以直接点「找存档位置…」。
+- 有 Steam 云、只是还没在这台设备上同步过的游戏，不再写成「没有 Steam 云」，默认只备份。
 - Steam Deck 和其他 Linux：连接 Google Drive 时浏览器能打开了，装成 Flatpak 的也能；打不开时会说出来，不会一直等着。打开文件夹、从 Ludonimbus 启动 Steam 和游戏也更可靠。
 
 ### English
 
 - Restoring from the cloud in big screen mode recognizes games Steam installed too: they were added as saves only, or matched with another platform's version of the same name.
+- More Steam games can be backed up right away, such as the Asian editions of Trails of Cold Steel I–IV: where a game saves is read from what Steam knows about it, also before Steam Cloud ever synced it.
+- Adding a Steam game whose saves aren't known yet leads straight to "Find the saves…".
+- A game with Steam Cloud that just hasn't synced on this device yet is no longer shown as "No Steam Cloud", and is backed up only by default.
 - Steam Deck and other Linux: the browser opens when you connect Google Drive, also one installed as a Flatpak; when none can be opened, Ludonimbus says so instead of waiting. Opening folders and starting Steam or games from Ludonimbus is more reliable too.
 
 ## 1.0.2

@@ -1884,6 +1884,7 @@ export const addGame: typeof Zh.addGame = {
   steamCloudInstalled: "Installed in Steam, and Steam Cloud syncs its saves",
   steamCloudFolder: "Its saves are all in Steam Cloud's folder",
   pickSaves: "Find the saves…",
+  steamUnknown: (n) => `The saves of ${n} ${plural(n, "game", "games")} aren't known yet: use “Find the saves…” on the right`,
   view: "View",
   scanFolder: "Scan folder…",
   notInSteamOne: (name) => `${name} isn't in Steam yet. `,

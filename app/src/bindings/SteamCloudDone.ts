@@ -7,4 +7,9 @@ export type SteamCloudDone = { appid: number,
 /**
  * Its library entry, when there is one.
  */
-key: string | null, error: string | null, };
+key: string | null, error: string | null, 
+/**
+ * It wasn't added because nothing knows where its saves are: the user
+ * can say where ([`found`]).
+ */
+savesUnknown: boolean, };

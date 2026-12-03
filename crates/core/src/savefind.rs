@@ -300,7 +300,11 @@ pub fn suggest_in(look: &Look, name: &str, exe: Option<&Path>, install: Option<&
     }
     if let (Some(userdata), Some(appid)) = (&look.steam_userdata, hints::steam_appid(exe, install)) {
         found.extend(hints::steam_cloud(userdata, appid));
-        found.extend(hints::steam_auto_cloud(userdata, appid, &places[0], install.or_else(|| exe.and_then(Path::parent))));
+        let install = install.or_else(|| exe.and_then(Path::parent));
+        let synced = hints::steam_auto_cloud(userdata, appid, &places[0], install);
+        // A folder Steam synced here isn't offered a second time.
+        found.extend(hints::steam_declared(userdata, appid, &places[0], install).into_iter().filter(|h| !synced.iter().any(|s| s.path == h.path)));
+        found.extend(synced);
     }
     let game_dirs: Vec<&Path> = install.into_iter().chain(exe.and_then(Path::parent)).collect();
     for d in game_dirs {
