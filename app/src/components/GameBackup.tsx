@@ -265,6 +265,19 @@ export function GameBackupPanel({ game, onChanged }: { game: GameView; onChanged
             </div>
           )}
 
+          {(info.rootExists || outsideCount > 0) && (
+            // Big files: uploaded, pointing at a copy already in the cloud, or left out.
+            <div className="row">
+              <span className="muted small">
+                {c.outside} <Hint text={c.outsideHint} />
+              </span>
+              <span className="small grow">{c.outsideCount(outsideCount)}</span>
+              <Button small onClick={() => setOutsideOpen(true)} disabled={busy}>
+                {c.outsideEdit}
+              </Button>
+            </div>
+          )}
+
           {latest && (
             // The newest backup: when, from which device, how big; what the cloud holds in all.
             <div className="gb-latest">
@@ -437,16 +450,6 @@ export function GameBackupPanel({ game, onChanged }: { game: GameView; onChanged
                   }
                 >
                   {c.addFolder}
-                </Button>
-              </div>
-
-              <b className="small">
-                {c.outside} <Hint text={c.outsideHint} />
-              </b>
-              <div className="row">
-                <span className="small grow">{c.outsideCount(outsideCount)}</span>
-                <Button small disabled={busy} onClick={() => setOutsideOpen(true)}>
-                  {c.outsideEdit}
                 </Button>
               </div>
 

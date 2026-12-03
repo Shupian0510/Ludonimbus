@@ -711,8 +711,8 @@ pub async fn game_backup_start(app: AppHandle, key: String) -> CmdResult<()> {
                     let mut m = tr!("备份完成，上传了 {} MB", "Backup finished; {} MB uploaded", uploaded / 1_048_576);
                     if *kept_outside > 0 {
                         m += &tr!(
-                            "；{} 个文件没有上传（在云盘里或只记了校验值）",
-                            "; {} files weren't uploaded (in the cloud already, or by hash)",
+                            "；{} 个文件没有上传（云盘里已有，或选了不上传）",
+                            "; {} files weren't uploaded (already in the cloud, or left out)",
                             kept_outside
                         );
                     }
@@ -775,6 +775,12 @@ pub async fn game_backup_restore(app: AppHandle, key: String, version: String, t
                 progress("fixing", 0, 0, 0, 0.0);
                 match install::fix_paths(&key, &m, &targets) {
                     Ok(f) => {
+                        if let Some(name) = &f.emulator_missing {
+                            notes.push(tr!(
+                                "这台设备上没找到 {name}：装好后在游戏页选它的程序，就能启动这个游戏",
+                                "{name} wasn't found on this device: install it, then choose its program on the game's page to start the game"
+                            ));
+                        }
                         match f.shortcut {
                             install::ShortcutFix::NeedsSteamClosed => notes.push(tr!(
                                 "Steam 正在运行，快捷方式还指向旧位置：关闭 Steam 后在这里点「更新 Steam 快捷方式」",

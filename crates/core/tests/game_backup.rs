@@ -10,7 +10,8 @@
 //!   in Cemu's MLC) and settings as separate components (never the keys), the
 //!   emulator stored once, a renamed big file not uploaded again, restoring
 //!   to new folders, reusing an installed emulator, rewriting the launch
-//!   options, cleaning up across games;
+//!   options, starting a game this device only knew by its saves, cleaning up
+//!   across games;
 //! - a recompilation that its launcher builds: what it builds is left out,
 //!   the game files are where its `.ini` says, which names their new place
 //!   after a restore.
@@ -559,6 +560,40 @@ fn emulator_part(tmp: &Path, store: &dyn Store) {
     let unify = |s: String| s.replace('/', "\\").to_lowercase();
     assert!(unify(g.args.clone()).contains(&unify(new_roms.join("Zelda").join("code").display().to_string())), "{}", g.args);
     assert_eq!(ludonimbus_core::gamebackup::content_dir_for("cemu"), Some(new_roms.clone()));
+
+    // A game this device only knew by its saves, backed up on another system:
+    // it gets the emulator that is here and starts the restored file.
+    let mut elsewhere = mk.clone();
+    let there = if cfg!(windows) { "/home/deck/ROMs" } else { "Q:/ROMs" };
+    for c in &mut elsewhere.components {
+        if let Some(b) = c.bases.get_mut("content") {
+            *b = there.into();
+        }
+    }
+    elsewhere.args = format!("-f -g \"{there}/Kart/code/game.rpx\"");
+    config::update(|c| {
+        c.games.push(GameEntry { exe: None, args: String::new(), ..mk8.clone() });
+        Ok(())
+    })
+    .unwrap();
+    let fix = install::fix_paths("mk8", &elsewhere, &to(&new_emu, Some(&new_roms))).unwrap();
+    assert!(fix.args_changed && fix.emulator_missing.is_none(), "{fix:?}");
+    let g = config::load().unwrap().game("mk8").unwrap().clone();
+    assert!(g.exe.as_deref().is_some_and(|e| e.is_file() && e.ends_with("Cemu.exe")), "{:?}", g.exe);
+    let rpx = new_roms.join("Kart").join("code").join("game.rpx");
+    assert_eq!(unify(g.args.clone()), unify(format!("-g \"{}\"", rpx.display())), "another system's options are left out");
+    // From the same system the rest of them stays; a second time nothing changes.
+    let mut same_system = mk.clone();
+    same_system.args = format!("-f -g \"{}\"", roms.join("Kart").join("code").join("game.rpx").display());
+    config::update(|c| {
+        c.games.iter_mut().find(|g| g.key == "mk8").unwrap().args.clear();
+        Ok(())
+    })
+    .unwrap();
+    assert!(install::fix_paths("mk8", &same_system, &to(&new_emu, Some(&new_roms))).unwrap().args_changed);
+    let args = config::load().unwrap().game("mk8").unwrap().args.clone();
+    assert_eq!(unify(args), unify(format!("-f -g \"{}\"", rpx.display())));
+    assert!(!install::fix_paths("mk8", &same_system, &to(&new_emu, Some(&new_roms))).unwrap().args_changed);
 
     // Deleting every version of one game keeps the chunks the other uses
     // (a day later, when the cleanup no longer leaves new chunks alone).

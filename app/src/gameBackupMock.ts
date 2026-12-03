@@ -21,7 +21,7 @@ const GB = 1024 ** 3;
 const mockExternal: Record<string, { [key in string]: BackupExternal }> = {};
 let legacyDismissed = false;
 
-/** The game's big files (Game files → Files not uploaded). */
+/** The game's big files (Game files → Big files). */
 function bigFiles(key: string): BackupFile[] {
   return key === "bloodborne-lantern"
     ? [

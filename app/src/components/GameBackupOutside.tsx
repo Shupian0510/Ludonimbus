@@ -1,4 +1,4 @@
-// Game page → Game files → Backup settings → "Files not uploaded"
+// Game page → Game files → "Big files"
 // (docs/archive/plan-game-backup.md, section 10): big files the backup keeps out of
 // the upload, either pointing at their copy already in the user's cloud
 // (restoring downloads it from there) or by checksum alone (restoring asks
@@ -124,6 +124,8 @@ export function OutsideFilesDialog({
       )}
       {!files ? (
         <Spinner />
+      ) : files.length === 0 ? (
+        <p className="muted small">{o.none}</p>
       ) : (
         <div className="gb-outside">
           {files.map((f) => {

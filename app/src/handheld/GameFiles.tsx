@@ -2,7 +2,7 @@
 // with this game's settings, and restore the newest version to where its
 // files were. Where that isn't known, the folder is picked with the big
 // screen's file browser, and so are the files that weren't uploaded.
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { errorText } from "../api";
 import type { BackupNeeded } from "../bindings";
 import { Icon, ProgressBar, useUi } from "../components/ui";
@@ -137,10 +137,22 @@ export function GameFiles({ gameKey, running }: { gameKey: string; running: bool
               <p className="muted">{f.provideTitle(needed.length)}</p>
               <div className="hh-list">
                 {needed.map((n) => (
-                  <button key={n.logical} data-nav className="hh-list-row" onClick={() => setPicking({ kind: "file", logical: n.logical, name: n.name })}>
-                    <Icon name="file" size={20} /> {n.name}
-                    <span className="muted"> · {bytes(n.size)}</span>
-                  </button>
+                  <Fragment key={n.logical}>
+                    <button data-nav className="hh-list-row" onClick={() => setPicking({ kind: "file", logical: n.logical, name: n.name })}>
+                      <Icon name="file" size={20} /> {n.name}
+                      <span className="muted"> · {bytes(n.size)}</span>
+                    </button>
+                    {n.attachment && (
+                      <button
+                        data-nav
+                        className="hh-list-row"
+                        onClick={() => gameBackupApi.openAttachment(gameKey, latest.id, n.logical).catch((e) => ui.toast(errorText(e), "bad"))}
+                      >
+                        <Icon name="file" size={20} /> {t.gameBackup.restore.attachment}
+                        <span className="muted"> · {n.attachment.name}</span>
+                      </button>
+                    )}
+                  </Fragment>
                 ))}
               </div>
             </>
