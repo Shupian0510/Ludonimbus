@@ -19,8 +19,10 @@
 //! A line says which kind of install began it ([`crate::cloud::v2::Line::kind`]);
 //! this device has that in its copy of the cloud's list ([`savelib::Cached`]).
 //! Versions are told apart by their files, never by their names: an Xbox app
-//! game that keeps ordinary files, as its Steam version does, is nothing to
-//! stand in the way of.
+//! game that keeps the very files its Steam version does is nothing to stand
+//! in the way of. One without any of them is another version, also when it
+//! has no saves here yet: the other version's may be here all the same, and
+//! what this one doesn't see wouldn't be kept before it is written over.
 
 use crate::cloud::line::{self, LineView};
 use crate::cloud::saves::{self, Place};
@@ -32,6 +34,7 @@ use crate::snapshot::LocalState;
 use crate::vv::Vv;
 use crate::{savelib, stores, wgs};
 use anyhow::{bail, Result};
+use std::collections::HashSet;
 
 /// The stores whose version of a game keeps its saves in ordinary files.
 const FILES: [&str; 3] = ["steam", "epic", "gog"];
@@ -40,6 +43,20 @@ const XBOX: &str = "xbox";
 
 fn in_files(kind: &str) -> bool {
     FILES.contains(&kind)
+}
+
+/// Installs of the kinds `a` and `b` are versions of a game that keep their
+/// saves differently, unless their files say otherwise: the Xbox app's, and
+/// the one of a store that keeps ordinary files.
+fn apart(a: &str, b: &str) -> bool {
+    (a == XBOX && in_files(b)) || (in_files(a) && b == XBOX)
+}
+
+/// Whether a version has any of the files another has.
+fn share_a_file<'a>(a: impl Iterator<Item = &'a str>, b: impl Iterator<Item = &'a str>) -> bool {
+    let norm = |p: &str| p.replace('\\', "/").to_lowercase();
+    let a: HashSet<String> = a.map(norm).collect();
+    b.map(norm).any(|p| a.contains(&p))
 }
 
 /// Whether all of a version's files are in the Xbox app's containers. One
@@ -74,16 +91,20 @@ pub fn into_line(game: &GameEntry, kind: Option<&str>, local: &LocalState) -> Op
     (game.bind.is_empty() && only_containers(local_paths(local))).then(|| not_this_line(stores::name(store), stores::name(XBOX)))
 }
 
-/// Whether a version with the files `theirs` can be written for `game` as it
-/// is. An error says whose it is.
-pub fn fits(game: &GameEntry, theirs: &[&str], local: &LocalState) -> Result<()> {
+/// Whether a version with the files `theirs`, on a line that installs of the
+/// kind `line` began, can be written for `game` as it is. An error says whose
+/// it is.
+pub fn fits(game: &GameEntry, line: Option<&str>, theirs: &[&str], local: &LocalState) -> Result<()> {
     if !game.bind.is_empty() {
         return Ok(());
     }
     let kind = line_kind(game);
+    let has_containers = || !wgs::user_dirs(theirs.iter().copied()).is_empty();
     let xbox = match () {
         _ if in_files(&kind) && only_containers(theirs.iter().copied()) => true,
-        _ if kind == XBOX && only_containers(local_paths(local)) && wgs::user_dirs(theirs.iter().copied()).is_empty() => false,
+        _ if kind == XBOX && only_containers(local_paths(local)) && !has_containers() => false,
+        // Another version's line, and none of the files are this one's.
+        _ if line.is_some_and(|l| apart(l, &kind)) && !share_a_file(theirs.iter().copied(), local_paths(local)) => line == Some(XBOX),
         _ => return Ok(()),
     };
     if xbox {
@@ -115,19 +136,32 @@ pub fn look(cfg: &AppConfig, cloud: &Cloud, game: &GameEntry, place: &Place, vie
     let mut out = Look { view, over: Vec::new(), wrong: None };
     let Some(kind) = kind_of_line(cfg, place).filter(|_| game.bind.is_empty()) else { return out };
     let here = line_kind(game);
-    let theirs = |view: &LineView, e: &IndexEntry| {
-        e.platform == "pc:xbox" && saves::manifest(cloud.files(), place, view, &e.id).is_ok_and(|m| only_containers(m.files.iter().map(|f| f.path.as_str())))
+    let files_of = |view: &LineView, e: &IndexEntry| -> Option<Vec<String>> {
+        Some(saves::manifest(cloud.files(), place, view, &e.id).ok()?.files.into_iter().map(|f| f.path).collect())
     };
-    if in_files(&kind) {
+    let of_xbox = |e: &IndexEntry| e.platform == "pc:xbox";
+    if apart(&kind, &here) {
+        // Against the newest version of the line's own kind.
+        let own = out.view.snapshots.iter().rev().filter(|e| !e.is_side()).find(|e| of_xbox(e) == (kind == XBOX));
+        let others = match own.and_then(|e| files_of(&out.view, e)) {
+            Some(files) => !share_a_file(files.iter().map(String::as_str), local_paths(local)),
+            None => into_line(game, Some(&kind), local).is_some(),
+        };
+        out.wrong = others.then(|| not_this_line(stores::name(&kind), stores::name(&here)));
+    } else if in_files(&kind) {
         out.wrong = into_line(game, Some(&kind), local);
-        if out.wrong.is_none() && here != XBOX {
-            while let Some(at) = out.view.heads.iter().copied().find(|&i| out.view.snapshots.get(i).is_some_and(|e| theirs(&out.view, e))) {
-                out.over.push(out.view.snapshots[at].vv.clone());
-                out.view = without(&out.view, at);
-            }
+        let theirs = |view: &LineView, e: &IndexEntry| {
+            of_xbox(e)
+                && files_of(view, e).is_some_and(|files| {
+                    let paths = || files.iter().map(String::as_str);
+                    only_containers(paths()) || (!local.is_empty() && !share_a_file(paths(), local_paths(local)))
+                })
+        };
+        while out.wrong.is_none() {
+            let Some(at) = out.view.heads.iter().copied().find(|&i| out.view.snapshots.get(i).is_some_and(|e| theirs(&out.view, e))) else { break };
+            out.over.push(out.view.snapshots[at].vv.clone());
+            out.view = without(&out.view, at);
         }
-    } else if kind == XBOX && in_files(&here) && out.view.head_entries().any(|e| theirs(&out.view, e)) {
-        out.wrong = Some(not_this_line(stores::name(XBOX), stores::name(&here)));
     }
     out
 }
@@ -200,13 +234,22 @@ mod tests {
     #[test]
     fn a_version_of_the_other_kind_is_not_written() {
         let (xbox, files) = (containers(), vec![FILES_OF_STEAM.to_string()]);
-        let refs = |v: &[String]| -> Vec<String> { v.to_vec() };
-        let fits = |g: &GameEntry, theirs: &[String], here: &[String]| super::fits(g, &theirs.iter().map(String::as_str).collect::<Vec<_>>(), &local(here));
+        let fits = |g: &GameEntry, line: &str, theirs: &[String], here: &[String]| {
+            super::fits(g, Some(line), &theirs.iter().map(String::as_str).collect::<Vec<_>>(), &local(here))
+        };
         // Steam's version: its own, not the Xbox app's, with saves here or none.
-        assert!(fits(&steams(), &refs(&files), &files).is_ok());
-        assert!(fits(&steams(), &xbox, &files).is_err());
-        assert!(fits(&steams(), &xbox, &[]).is_err());
+        assert!(fits(&steams(), "steam", &files, &files).is_ok());
+        assert!(fits(&steams(), "steam", &files, &[]).is_ok());
+        assert!(fits(&steams(), "steam", &xbox, &files).is_err());
+        assert!(fits(&steams(), "steam", &xbox, &[]).is_err());
+        // Nor from the Xbox version's line, where a version may have ordinary files too.
+        let mut both = containers();
+        both.push("saved-games/Game/profile.bin".into());
+        assert!(fits(&steams(), "xbox", &both, &files).is_err());
+        assert!(fits(&steams(), "xbox", &both, &[]).is_err());
+        // The same files in both versions.
+        assert!(fits(&steams(), "xbox", &files, &files).is_ok());
         // Nothing says what a game of no known store is.
-        assert!(fits(&GameEntry::default(), &xbox, &[]).is_ok());
+        assert!(fits(&GameEntry::default(), "steam", &xbox, &[]).is_ok());
     }
 }

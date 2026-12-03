@@ -153,6 +153,51 @@ fn versions_of_one_game_are_kept_apart() {
     assert!(games::add_from_cloud(&of_cloud, None, None, Some(xbox_exe(tmp, "old"))).is_err());
     assert!(games::set_exe(STEAMS, &xbox_exe(tmp, "old")).is_err(), "the Xbox version's program is the other game's");
 
+    // Another PC, where each version's game was linked to the other's program
+    // and has no saves it could see yet. The other version's saves are there:
+    // nothing is written over them.
+    device(tmp, "empty");
+    write(&steam_save(tmp, "empty"), b"steam here");
+    write_containers(tmp, "empty", b"xbox here");
+    let nowhere = |g: GameEntry| GameEntry { saves: vec!["{data}/nothing-yet/**".into()], ..g };
+    add(nowhere(entry(tmp, "empty", STEAMS, xbox_exe(tmp, "empty"), true)));
+    add(nowhere(entry(tmp, "empty", XBOXS, steam_exe(tmp, "empty"), false)));
+    read_list();
+    for key in [STEAMS, XBOXS] {
+        let status = check(key);
+        assert_eq!(status.status, Status::Error, "{key}: {status:?}");
+        for res in [Resolution::Auto, Resolution::UseCloud(None)] {
+            assert!(run(key, res.clone()).is_err(), "{key} {res:?}");
+        }
+    }
+    let ctx = Ctx::load().unwrap();
+    assert!(sync::restore(&ctx, &ctx.game(STEAMS).unwrap(), &steam1).is_err());
+    assert!(sync::restore(&ctx, &ctx.game(XBOXS).unwrap(), &xbox1).is_err());
+    assert_eq!(fs::read(steam_save(tmp, "empty")).unwrap(), b"steam here");
+    assert_eq!(fs::read(xbox_save(tmp, "empty")).unwrap(), b"xbox here");
+
+    // A game whose Xbox version keeps the very files its Steam version does:
+    // one or the other, the saves are the same.
+    device(tmp, "old");
+    let shared = |name: &str, exe: PathBuf| GameEntry { saves: vec!["{data}/Shared/**".into()], ..entry(tmp, name, "shared", exe, false) };
+    let file = |name: &str| saves(tmp, name).join("Shared").join("slot.sav");
+    let other_exe = |p: PathBuf| p.with_file_name(format!("shared-{}", p.file_name().unwrap().to_string_lossy()));
+    write(&other_exe(steam_exe(tmp, "old")), b"exe");
+    add(shared("old", other_exe(steam_exe(tmp, "old"))));
+    write(&file("old"), b"on steam");
+    uploaded("shared");
+    device(tmp, "empty");
+    write(&other_exe(xbox_exe(tmp, "empty")), b"exe");
+    add(shared("empty", other_exe(xbox_exe(tmp, "empty"))));
+    write(&file("empty"), b"on xbox");
+    let cached = read_list();
+    assert_eq!(savelib::store_of(&config::load().unwrap(), &cached, "shared").as_deref(), Some("steam"));
+    assert_eq!(check("shared").status, Status::Conflict);
+    assert!(matches!(run("shared", Resolution::UseCloud(None)).unwrap(), Outcome::Pulled { .. }));
+    assert_eq!(fs::read(file("empty")).unwrap(), b"on steam");
+    write(&file("empty"), b"on xbox 2");
+    uploaded("shared");
+
     // Another PC, with the Xbox version only, where the Steam version's game
     // was linked to it.
     device(tmp, "new");

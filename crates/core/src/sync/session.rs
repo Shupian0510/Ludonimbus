@@ -159,7 +159,8 @@ impl<'a> Session<'a> {
         let manifest = saves::manifest(self.cloud.files(), &self.line.place, &self.line.view, id)?;
         let all = SnapshotMeta::of(&manifest, self.key(), None).files;
         // Another version's saves can't be used as they are.
-        crate::otherversion::fits(self.game, &all.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), local)?;
+        let kind = crate::otherversion::kind_of_line(&self.ctx.cfg, &self.line.place);
+        crate::otherversion::fits(self.game, kind.as_deref(), &all.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), local)?;
         self.gate.check()?;
         let back = self.protect(local, Trigger::PreRestore)?;
         self.gate.check()?;
