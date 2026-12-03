@@ -7,19 +7,19 @@
 #
 # It only removes
 #   - cargo's build folders under ~/target/ludonimbus*, when they are over the
-#     limit and not used for 2 hours, or not used for 3 days
+#     limit and not used for 30 minutes, or not used for 3 days
 #   - test folders named ~/ludo-*/<name>-<unix time>, 3 days old
 set -euo pipefail
 
 apply=0
 max_gb=10
-busy_hours=2
+busy_minutes=30
 idle_days=3
 while [ $# -gt 0 ]; do
   case "$1" in
     --apply) apply=1 ;;
     --max-gb) max_gb="$2"; shift ;;
-    --busy-hours) busy_hours="$2"; shift ;;
+    --busy-minutes) busy_minutes="$2"; shift ;;
     --idle-days) idle_days="$2"; shift ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
@@ -81,7 +81,7 @@ for target in "$HOME"/target/ludonimbus*/; do
   idle=$((now - $(last_used "${built[@]}")))
   if [ "$idle" -ge $((idle_days * 86400)) ]; then
     why="not used for $((idle / 86400)) days"
-  elif [ "$total" -ge $((max_gb * 1048576)) ] && [ "$idle" -ge $((busy_hours * 3600)) ]; then
+  elif [ "$total" -ge $((max_gb * 1048576)) ] && [ "$idle" -ge $((busy_minutes * 60)) ]; then
     why="over $max_gb GB"
   else
     say "keep" "$(human "$total")" "$target" "used $((idle / 60)) min ago, limit $max_gb GB"
