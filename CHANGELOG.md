@@ -8,43 +8,29 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 
 ### 中文
 
-- 游戏规则不用等新版本：存档位置、跨平台共用和转换的规则每天自动更新，新支持的游戏很快就能用上。「设置 → 关于」里可以马上检查或关掉。
-- 大屏幕里从云端恢复时，Steam 装的游戏也能认出来：以前只加了存档，或者配到了别的平台的同名版本。
-- 更多 Steam 游戏直接就能备份，比如《闪之轨迹 I–IV》的亚洲版：还没用 Steam 云同步过的游戏，也能从 Steam 自己的游戏信息里知道存档在哪。
-- 添加 Steam 游戏时，存档位置还不知道的，可以直接点「找存档位置…」。
-- Steam Deck 和其他 Linux：界面里的中文都是黑体了，以前半粗的字是宋体那样的字形。
-- 有 Steam 云、只是还没在这台设备上同步过的游戏，不再写成「没有 Steam 云」，默认只备份。
-- Steam Deck 和其他 Linux：连接 Google Drive 时浏览器能打开了，装成 Flatpak 的也能；打不开时会说出来，不会一直等着。打开文件夹、从 Ludonimbus 启动 Steam 和游戏也更可靠。
-- Steam Deck 和其他 Linux：下载新版本的 AppImage 打开，马上就是新版本。以前旧版本还在托盘里的话，打开的仍是旧窗口，重新登录后才换过来；后台服务也是。
-- Google Drive：换一台设备恢复游戏本体，不再说云端缺少数据块。第一次备份时同名文件夹被建了几个，现在当作一个来读，已经备份的不用重传。
-- 模拟器的游戏恢复到新设备后，会接上本机的模拟器和恢复的游戏文件，可以直接启动。
-- 「游戏本体」卡片上就能选大文件怎么备份：上传、用云盘里已有的，或者不上传并附上种子、下载说明这样的小文件。大屏幕里恢复时也能打开附件。
-- 游戏文件已经在 Google Drive 里的，可以「从 Google Drive 选…」，不用再传一遍：在浏览器里选，Ludonimbus 按内容认出这个游戏的文件，也只能看到你选的这些。
-- 其他云盘也是「从云盘选…」：选文件夹或者几个文件，按内容认，名字不一样也可以；用自己的百度应用连接的现在也能用。夸克、百度马上能看到刚放进去的文件。恢复时下载断了会接着下，有进度，可以取消。
-- 恢复游戏本体时也能「用已有的文件…」：大文件可以选本机或云盘里已有的那一份，不用从备份下载，大屏幕里也可以。云盘里的文件移动或改名了，恢复时重新选一下就行。
-- 坚果云：不再报 409（DuplicateName）。它不许用新文件换掉同名的旧文件，存档的更新和传到一半的版本就一直传不上去。
-- 坚果云：一个文件夹里超过 750 个文件也能列全。以前只看到前 750 个，大的游戏本体传完总说云端缺少数据块，备份不成。
-- OpenList（百度网盘、夸克等）：几个请求撞在一起时不再报 500、423。换文件不再用它容易失败的移动操作；一键连接的百度网盘和夸克，上传失败会换一种方式再试，还不行就写明网盘说了什么。
+- 游戏文件不用传两遍：云盘里已经有的大文件，备份游戏本体时直接选它就行。按内容认，改过名字也没关系。Google Drive 在浏览器里选，Ludonimbus 只看得到你选的；其他云盘选文件夹或文件。
+- 恢复也能用已有的文件：大文件可以选本机或云盘里的那一份，不用从备份下载，大屏幕里也可以。从云盘取的时候断了会接着下，有进度，可以取消。
+- 换设备恢复马上能玩：模拟器的游戏会接上本机的模拟器和恢复的文件。Google Drive 不再说「云端缺少数据块」，已经备份的不用重传。
+- 大文件怎么备份，在「游戏本体」卡片上就能选：上传、用云盘里已有的，或者不上传、只附上种子或下载说明。
+- 坚果云修好了：存档更新不再报 409；超过 750 个文件的文件夹能列全，大的游戏本体也能备份成功。
+- 百度网盘、夸克、OpenList：上传不再动不动就报 500、423。一键连接的百度网盘和夸克，失败了会换一种方式再试，还不行就写明网盘说了什么。
+- 游戏规则自动更新：存档位置、跨平台共用和转换的规则每天更新，新支持的游戏不用等新版本。「设置 → 关于」里可以马上检查或关掉。
+- 更多 Steam 游戏直接能备份：比如《闪之轨迹 I–IV》的亚洲版。没用 Steam 云同步过的也能知道存档在哪；还不知道的，点「找存档位置…」。有 Steam 云的游戏不再写成「没有 Steam 云」。
+- 大屏幕从云端恢复：认得出 Steam 装的游戏了，以前只加了存档，或者配到了别的平台的同名版本。
+- Steam Deck 和其他 Linux：连接 Google Drive 时浏览器能打开了；下载新版 AppImage 打开，马上就是新版本；界面里的中文都是黑体了。
 
 ### English
 
-- Game rules without waiting for a release: where games save, and how saves are shared and converted between platforms, is updated once a day, so newly supported games arrive quickly. Settings → About checks right away or turns it off.
-- Restoring from the cloud in big screen mode recognizes games Steam installed too: they were added as saves only, or matched with another platform's version of the same name.
-- More Steam games can be backed up right away, such as the Asian editions of Trails of Cold Steel I–IV: where a game saves is read from what Steam knows about it, also before Steam Cloud ever synced it.
-- Adding a Steam game whose saves aren't known yet leads straight to "Find the saves…".
-- Steam Deck and other Linux: Chinese text is in a sans serif throughout; semi-bold text came up in a serif font.
-- A game with Steam Cloud that just hasn't synced on this device yet is no longer shown as "No Steam Cloud", and is backed up only by default.
-- Steam Deck and other Linux: the browser opens when you connect Google Drive, also one installed as a Flatpak; when none can be opened, Ludonimbus says so instead of waiting. Opening folders and starting Steam or games from Ludonimbus is more reliable too.
-- Steam Deck and other Linux: opening a newer AppImage switches to it right away. With the older version still in the tray, its window came up instead, until the next login; the background service stayed the older one too.
-- Google Drive: restoring game files on another device no longer says chunks are missing. The first backup could make several folders of one name; they are now read as one, and nothing needs to go up again.
-- An emulator's game restored on a new device gets this device's emulator and the restored game file, ready to start.
-- The Game files card itself has how big files are backed up: uploaded, as a copy already in your cloud, or left out with a small file such as a torrent or download notes. Big screen mode opens that file too when restoring.
-- Game files already in your Google Drive needn't go up again: "Choose from Google Drive…" picks them in the browser. Ludonimbus tells this game's files by content, and sees only the files you choose.
-- The other clouds have "Choose from the cloud…": choose a folder or a few files, told by content whatever they're called; your own Baidu app works too now. Files just put into Quark or Baidu Netdisk show up at once. Restoring goes on with a download that broke off, with progress and Cancel.
-- Restoring game files can "Use files I have…" too: for big files choose the copy you already have on this device or in your cloud instead of downloading it from the backup, in big screen mode as well. A file moved or renamed in your cloud is simply chosen again.
-- Nutstore: no more 409 (DuplicateName). It doesn't let a new file take an old one's place, so updates to saves and versions that were partly uploaded never went up.
-- Nutstore: folders of more than 750 files are listed in full. Only the first 750 were seen, so a big game-file backup always ended with chunks missing in the cloud.
-- OpenList (Baidu Netdisk, Quark and others): requests that coincide no longer end in 500 or 423. Files are replaced without its move, which fails easily; with one-click Baidu Netdisk and Quark, a failed upload is tried another way, and if that fails too, what the netdisk said is shown.
+- No uploading twice: when backing up game files, choose the copy of a big file already in your cloud. It's told by content, whatever it's called. Google Drive's are picked in the browser, and Ludonimbus sees only those.
+- Restore with files you have: for big files, choose a copy on this device or in your cloud instead of downloading it from the backup, in big screen mode too. A cloud download that broke off goes on.
+- Restored and ready to play: emulator games get this device's emulator and the restored file. Google Drive no longer says chunks are missing; nothing needs to go up again.
+- Big files, right on the Game files card: upload them, use the copy in your cloud, or leave them out with a torrent or download notes.
+- Nutstore works again: no more 409 on save updates, and folders of over 750 files are listed in full, so big game backups finish.
+- Baidu Netdisk, Quark, OpenList: far fewer 500 and 423 errors; one-click Baidu and Quark try a failed upload another way, and say what the netdisk answered.
+- Game rules update daily: newly supported games don't wait for a release. Settings → About checks now or turns it off.
+- More Steam games: for example the Asian Trails of Cold Steel I–IV. Saves are known even before Steam Cloud synced them, or use "Find the saves…".
+- Big screen restore: recognizes games Steam installed.
+- Steam Deck and other Linux: the browser opens when connecting Google Drive, a newer AppImage takes over right away, and Chinese text is in a sans serif.
 
 ## 1.0.2
 
