@@ -8,11 +8,7 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 
 ### 中文
 
-- 
-
 ### English
-
-- 
 
 ## 1.1.0
 
