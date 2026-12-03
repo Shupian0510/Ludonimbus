@@ -27,6 +27,7 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 - 游戏库：检查完存档、「所有存档安全」出现时，上面的按钮不会再被挤到下一行；窗口最大化或全屏时，游戏和游戏页的内容铺满整个宽度，右边不再空一块。
 - 设置文件不见了、坏了，或者被清空了，会自动恢复成上一份：不用重新登录云盘，游戏库也还在。
 - 从云端找回游戏库（换电脑、重装、设置丢了以后）：Ryujinx、Cemu 等模拟器里的游戏，《时之笛》这样的重编译游戏和移植版，都能自动对上，不用再手动添加。以前就从 Steam 启动的游戏接回原来的样子，Steam 里的快捷方式照样能用，不会多出一个；同名的别的版本（Xbox 版、移植版）不会再被当成同一个。
+- 同一个游戏有 Steam 版和 Xbox 版（或别的平台的版本）时不会再认错：每个版本是哪个平台的，按云端它自己的存档认，分不清的不自动配；「自动查找」不再跨平台，游戏库里一个程序只能有一个游戏。万一连错了，那一版的存档不会上传，也不会写到这里；1.0.1 认错以后传上去的那一份不算数。
 - 从云端导入时，每个游戏写着走到哪一步、下载了多少；几个游戏一起取，快多了，也可以放到后台继续。新手引导里也一样。
 - 设置丢过、重装过的电脑会变成一台新设备，以前它的游戏时间会和原来那台加在一起算两遍，现在认得出是同一台。
 - 放在桌面或别的文件夹里的便携版模拟器（Eden、Ryujinx 等）能自动找到了，「添加游戏」里显示它们自己的图标。Switch 游戏的更新包和 DLC 不会再被当成启动游戏的文件。
@@ -53,6 +54,7 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 - Library: the buttons at the top no longer move to a second line when "All saves safe" appears after the saves are checked, and in a maximized or full-screen window the games and a game's page fill the whole width instead of leaving the right side empty.
 - If the settings file goes missing, is damaged or gets emptied, the last good one is put back by itself: no signing in to the cloud again, and the library is still there.
 - Getting the library back from the cloud (on a new PC, after reinstalling, after the settings were lost): games in Ryujinx, Cemu and other emulators, and recompilations and ports such as Ocarina of Time, are matched by themselves, with nothing to add by hand. Games that started from Steam before come back as they were: their shortcut keeps working and no second one is made. Another version of the same name (the Xbox app's, a port) is no longer taken for the same game.
+- A game's Steam and Xbox versions (or another platform's) are no longer mistaken for each other: which platform's a version is goes by its own saves in the cloud, and one that can't be told isn't matched by itself. "Find automatically" stays with the game's platform, and one program can't be two games of the library. Should a game be linked to the wrong version all the same, its saves aren't uploaded and nothing is written; what 1.0.1 uploaded that way doesn't count.
 - Importing from the cloud shows how far each game is and how much is downloaded, takes several games at a time, which is much faster, and can go on in the background. The first-run guide does the same.
 - A PC whose settings were lost becomes a new device, and its play time was counted together with the old one's, twice. It is recognized as the same PC now.
 - Portable emulators on the desktop or in another folder (Eden, Ryujinx and so on) are found by themselves, and "Add game" shows them with their own icons. A Switch game's update or DLC is no longer taken for the file that starts it.

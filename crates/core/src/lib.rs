@@ -79,6 +79,7 @@ pub mod news;
 pub mod notices;
 pub mod nxlan;
 pub mod openlist;
+pub mod otherversion;
 pub mod paths;
 pub mod pause;
 pub mod playclock;

@@ -337,6 +337,7 @@ fn add_from_shortcut_entry(account: &str, appid: u32, opts: NewGame) -> Result<G
         if let Some(a) = adapter {
             check_emulator_overlap(cfg, a, &saves)?;
         }
+        refuse_program_twice(cfg, exe.as_deref(), &sc.launch_options, adapter, "")?;
         let mut entry = GameEntry {
             name,
             adapter: adapter_key.clone(),
@@ -361,6 +362,31 @@ fn add_from_shortcut_entry(account: &str, appid: u32, opts: NewGame) -> Result<G
         cfg.games.push(entry.clone());
         Ok(entry)
     })
+}
+
+/// The game of the library that starts with this very program already: the
+/// same program with the same launch options is the same version of the same
+/// game. An emulator starts many games, and so does a launcher with other
+/// launch options. `key`: the game asking, which isn't meant.
+pub fn with_program<'a>(cfg: &'a AppConfig, exe: &Path, args: &str, adapter: Option<&Adapter>, key: &str) -> Option<&'a GameEntry> {
+    let emulator = |a: Option<&Adapter>| a.is_some_and(Adapter::is_emulator);
+    if emulator(adapter) {
+        return None;
+    }
+    cfg.games
+        .iter()
+        .filter(|g| g.key != key && !emulator(g.adapter.as_deref().and_then(adapters::find)))
+        .find(|g| g.args.trim() == args.trim() && g.exe.as_deref().is_some_and(|e| util::same_path(&e.to_string_lossy(), &exe.to_string_lossy())))
+}
+
+/// Fails when a game of the library has the program already
+/// ([`with_program`]): as two games its saves would be taken for two
+/// versions', each uploaded as the other's.
+fn refuse_program_twice(cfg: &AppConfig, exe: Option<&Path>, args: &str, adapter: Option<&Adapter>, key: &str) -> Result<()> {
+    if let Some(g) = exe.and_then(|e| with_program(cfg, e, args, adapter, key)) {
+        bail!(crate::tr!("游戏库里的「{}」用的就是这个程序", "\"{}\" in the library uses this very program", g.name));
+    }
+    Ok(())
 }
 
 /// Add a game that is not in Steam (or linked later). On Linux a Windows
@@ -407,6 +433,7 @@ pub fn add_custom_with(
         if let Some(r) = &rec {
             check_emulator_overlap(cfg, r.adapter, &saves)?;
         }
+        refuse_program_twice(cfg, exe.as_deref(), args, rec.as_ref().map(|r| r.adapter), "")?;
         let mut entry = GameEntry {
             name: name.to_string(),
             adapter: rec.as_ref().map(|r| r.adapter.key.clone()),
@@ -614,6 +641,7 @@ fn insert_from_cloud(cg: &CloudGame, exe: Option<PathBuf>, args: &str, rule: Opt
                 cg.name
             ));
         }
+        refuse_program_twice(cfg, exe.as_deref(), args, adapter.as_deref().and_then(adapters::find), &cg.key)?;
         let mut entry = savelib::entry_of(cg);
         entry.adapter = adapter;
         entry.install = rec.and_then(|r| r.install);
@@ -875,6 +903,9 @@ pub fn set_exe(key: &str, exe: &Path) -> Result<GameEntry> {
     let cfg = config::load()?;
     let first = cfg.game(key).filter(|g| g.exe.is_none() && g.args.trim().is_empty() && wants_game_file(g));
     let args = first.and_then(|g| crate::emulibrary::game_file(&cfg, g, exe, &crate::emulibrary::Outside::here())).map(|(_, args)| args);
+    if let Some(g) = cfg.game(key) {
+        refuse_program_twice(&cfg, Some(exe), args.as_deref().unwrap_or(&g.args), g.adapter.as_deref().and_then(adapters::find), key)?;
+    }
     update_game(key, |g| {
         if let Some(args) = args {
             g.args = args;

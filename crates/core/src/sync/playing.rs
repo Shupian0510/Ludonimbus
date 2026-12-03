@@ -221,7 +221,11 @@ fn keep(ctx: &Ctx, game: &GameEntry, terms: Terms, sitting: Option<&Sitting>, fo
         true => s.local()?,
         false => with_carried(Some(cloud), game, Some((&s.line.place, &s.line.view)), true, found)?,
     };
-    let seen = with_queue(&s.line.view, &s.line.place, &game.key);
+    let look = crate::otherversion::look(&ctx.cfg, cloud, game, &s.line.place, with_queue(&s.line.view, &s.line.place, &game.key), &local);
+    if look.wrong.is_some() {
+        return Ok(Kept::Held);
+    }
+    let seen = look.view;
     let loc = local_of(&local, &state::game(&game.key));
     let mut action = holding(decide::decide(&loc, &seen), &loc, &seen);
     // Steam Cloud decided that these saves are current.
@@ -229,7 +233,10 @@ fn keep(ctx: &Ctx, game: &GameEntry, terms: Terms, sitting: Option<&Sitting>, fo
         action = decide::settle(&loc, &seen);
     }
     let (bases, parent) = match action {
-        Action::Push { bases, parent } => (bases, parent),
+        Action::Push { mut bases, parent } => {
+            bases.extend(look.over);
+            (bases, parent)
+        }
         Action::Nothing | Action::Adopt { .. } => return Ok(Kept::Unchanged),
         Action::Pull { .. } | Action::Conflict { .. } => return Ok(Kept::Held),
     };
