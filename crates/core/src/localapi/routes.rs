@@ -6,7 +6,7 @@ use crate::achievements as ach;
 use crate::config::{self, AppConfig, GameEntry};
 use crate::snapshot::Trigger;
 use crate::sync::{self, Ctx, Outcome, Resolution, Status, StatusReport};
-use crate::{artsync, catchup, discover, games, pause, playtime, savelib, state, steam, steamcloud, tr};
+use crate::{artsync, catchup, checkpoints, discover, games, pause, playtime, savelib, state, steam, steamcloud, tr};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -208,6 +208,9 @@ fn route(host: &Arc<dyn Host>, req: &Request) -> ApiResult {
         ("GET", ["v1", "games", key, "art", kind]) => art(key, kind),
         // API 11: adding a game from inside Steam.
         ("POST", ["v1", "steam", "apps", appid, "add"]) => add_app(host.as_ref(), parse_appid(appid)?, account(), q("sync") == Some("1")),
+        // API 12: uploading while a game is played.
+        ("POST", ["v1", "sleep"]) => before_sleep(host),
+        ("POST", ["v1", "games", key, "checkpoint"]) => checkpoint(host.as_ref(), key),
         // API 12: sync before launch, through Steam while it runs.
         ("POST", ["v1", "games", key, "steam-sync"]) => {
             let on = match q("on") {
@@ -478,6 +481,49 @@ fn steam_sync(g: &GameEntry, on: bool) -> ApiResult {
     if on { games::steam_enable(&g.key) } else { games::steam_disable(&g.key) }.map_err(refused)?;
     changes::notify();
     Ok(json!({ "ok": true, "sync": if on { "on" } else { "off" } }))
+}
+
+/// `POST /v1/sleep`: the device is about to sleep. The saves of the games
+/// being played go up, as far as there is time ([`checkpoints::before_sleep`]);
+/// answers at once.
+fn before_sleep(host: &Arc<dyn Host>) -> ApiResult {
+    static GOING: AtomicBool = AtomicBool::new(false);
+    if GOING.swap(true, Ordering::SeqCst) {
+        return Ok(json!({ "started": false }));
+    }
+    let ctx = Ctx::load();
+    let host = host.clone();
+    let spawned = std::thread::Builder::new().name("localapi-sleep".into()).spawn(move || {
+        let _flag = Flag(&GOING);
+        match ctx {
+            Ok(ctx) => drop(checkpoints::before_sleep(&ctx, &|key| host.begin(key), &|key| host.sitting(key))),
+            Err(e) => log(format!("before sleep: {e:#}")),
+        }
+    });
+    if let Err(e) = spawned {
+        GOING.store(false, Ordering::SeqCst);
+        return Err(anyhow::Error::from(e).into());
+    }
+    Ok(json!({ "started": true }))
+}
+
+/// `POST /v1/games/{key}/checkpoint`: upload the saves of a game as they are
+/// now, while it runs ([`checkpoints::now`]); the answer says what came of it.
+fn checkpoint(host: &dyn Host, key: &str) -> ApiResult {
+    let ctx = Ctx::load()?;
+    let g = find_by_key(&ctx.cfg, key)?;
+    not_paused()?;
+    if !checkpoints::mid_game(&g) {
+        return Err(syncing());
+    }
+    let _guard = host.begin(key).ok_or_else(syncing)?;
+    changes::notify();
+    let result = checkpoints::now(&ctx, &g, host.sitting(key).as_ref());
+    log(format!("{key}: backed up from Steam while it is played: {:?}", result.as_ref().map_err(|e| format!("{e:#}"))));
+    let kept = result?;
+    drop(_guard);
+    changes::notify();
+    Ok(json!({ "kept": kept }))
 }
 
 /// A game's status: by its Steam app id, or (API 6) by its key.

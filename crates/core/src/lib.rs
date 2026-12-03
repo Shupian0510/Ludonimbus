@@ -40,6 +40,7 @@ pub mod autocloud;
 pub mod bind;
 pub mod browse;
 pub mod catchup;
+pub mod checkpoints;
 pub mod cloud;
 pub mod cloudimport;
 pub mod cloudtrash;

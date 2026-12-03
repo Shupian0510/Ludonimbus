@@ -31,13 +31,14 @@
 
 use anyhow::{anyhow, bail, Result};
 use ludonimbus_core::config::{self, GameEntry};
+use ludonimbus_core::played::Sitting;
 use ludonimbus_core::prompt::Request;
 use ludonimbus_core::snapshot::Trigger;
 use ludonimbus_core::sync::{self, Ctx, Gate, Outcome, Phase, Resolution};
-use ludonimbus_core::{catchup, elsewhere, games, handheld, join, logger, paths, playtime, process, prompt, relocate, spec, steamcloud, tr, util};
+use ludonimbus_core::{catchup, elsewhere, games, handheld, join, logger, playtime, process, prompt, relocate, spec, steamcloud, tr, util};
 use rfd::{MessageButtons, MessageDialog, MessageDialogResult, MessageLevel};
 use std::path::{Path, PathBuf};
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// `ludonimbus-run --finish <key>`.
@@ -1040,47 +1041,93 @@ fn join_and_take(ctx: &Ctx, game: &GameEntry, s: &join::Suggestion) -> Result<Ou
 /// `running/<key>.json`: tells the tray app (and through it the Steam plugin)
 /// that this wrapper handles the game, what it is doing, and since when the
 /// game runs (so the tray app can still count the playtime if this wrapper
-/// is terminated).
-struct RunningLock {
+/// is terminated). A thread writes it anew every minute while the game runs,
+/// and notices when the device slept.
+struct RunningLock(Arc<Mutex<Running>>);
+
+struct Running {
     path: PathBuf,
-    started: std::cell::Cell<Option<chrono::DateTime<chrono::Utc>>>,
+    phase: &'static str,
+    sitting: Option<Sitting>,
+    /// The marker was taken away: nothing writes it again.
+    gone: bool,
 }
+
+impl Running {
+    fn write(&self) {
+        if let Err(e) = catchup::write_marker(&self.path, self.phase, self.sitting.as_ref()) {
+            log(format!("can't write {} ({e:#})", self.path.display()));
+        }
+    }
+}
+
+/// How often the thread looks whether the device slept.
+const BEAT: Duration = Duration::from_secs(5);
 
 impl RunningLock {
     fn create(key: &str) -> Self {
-        let lock = RunningLock { path: paths::running_dir().join(format!("{key}.json")), started: std::cell::Cell::new(None) };
-        lock.phase("preLaunch");
+        let running = Running { path: catchup::marker_file(key), phase: "preLaunch", sitting: None, gone: false };
+        running.write();
+        let lock = RunningLock(Arc::new(Mutex::new(running)));
+        let shared = lock.0.clone();
+        // Without it the marker says when the game started, only.
+        let _ = std::thread::Builder::new().name("marker".into()).spawn(move || beat(&shared));
         lock
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Running> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// "preLaunch", "playing" or "uploading". The first "playing" marks the
     /// start of the play session.
-    ///
-    /// The marker is replaced in one step: written in place, it is empty for
-    /// a moment, and a reader that catches that moment would take this
-    /// wrapper for one that was terminated and sync the game while it runs.
-    fn phase(&self, phase: &str) {
-        if phase == "playing" && self.started.get().is_none() {
-            self.started.set(Some(chrono::Utc::now()));
+    fn phase(&self, phase: &'static str) {
+        let mut r = self.lock();
+        r.phase = phase;
+        if phase == "playing" && r.sitting.is_none() {
+            r.sitting = Some(Sitting::new(chrono::Utc::now()));
         }
-        let mut v = serde_json::json!({ "pid": std::process::id(), "phase": phase });
-        if let Some(t) = self.started.get() {
-            v["startedAt"] = serde_json::json!(t);
-        }
-        if let Err(e) = util::atomic_write(&self.path, v.to_string().as_bytes()) {
-            log(format!("can't write {} ({e:#})", self.path.display()));
-        }
+        r.write();
+    }
+
+    /// The game being played, once it is, until it is recorded.
+    fn sitting(&self) -> Option<Sitting> {
+        self.lock().sitting
     }
 
     /// Mark the session as recorded so the tray app doesn't count it again.
     fn session_recorded(&self) {
-        self.started.set(None);
+        self.lock().sitting = None;
+    }
+}
+
+/// Keeps the marker of a game being played up to date, until it is taken away.
+fn beat(shared: &Mutex<Running>) {
+    let mut written = Instant::now();
+    loop {
+        let slept = process::rest(BEAT);
+        let mut r = shared.lock().unwrap_or_else(|e| e.into_inner());
+        if r.gone {
+            return;
+        }
+        if let Some(s) = r.sitting.as_mut() {
+            s.slept(slept);
+        }
+        if !slept.is_zero() {
+            log(format!("awake again after {}s", slept.as_secs()));
+        }
+        if r.sitting.is_some() && (!slept.is_zero() || written.elapsed() >= catchup::MARKER_EVERY) {
+            written = Instant::now();
+            r.write();
+        }
     }
 }
 
 impl Drop for RunningLock {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
+        let mut r = self.lock();
+        r.gone = true;
+        let _ = std::fs::remove_file(&r.path);
     }
 }
 
@@ -1301,8 +1348,8 @@ fn run(args: &[String]) -> Result<i32> {
     let code =
         process::launch_and_wait(&launch.exe, &launch.args, &launch.envs, &launch.work_dir, &spec.wait_for, on_game_exit, &|m| log(format!("{key}: {m}")))?;
 
-    if let Some(start) = lock.started.get() {
-        match playtime::record(&ctx.cfg, &game, start, chrono::Utc::now(), playtime::Via::Steam) {
+    if let Some(sitting) = lock.sitting() {
+        match playtime::record_sitting(&ctx.cfg, &game, &sitting, chrono::Utc::now(), playtime::Via::Steam) {
             Ok(_) => lock.session_recorded(),
             Err(e) => log(format!("{key}: playtime: {e:#}")),
         }

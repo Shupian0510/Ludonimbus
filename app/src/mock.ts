@@ -2068,6 +2068,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
         exitWaitSecs: 10,
         waitForUpload: false,
         cloudNewerNotifications: true,
+        backupWhilePlaying: mockScene.startsWith("handheld") ? true : null,
         steamAutoBackup: mockSteamAuto,
         steamCollections: { ...mockSteamCollections },
         autostart: mockAutostart,

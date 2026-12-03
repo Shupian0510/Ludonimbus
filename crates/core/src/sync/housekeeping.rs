@@ -130,23 +130,30 @@ fn clean(ctx: &Ctx, cloud: &Cloud, key: &str) -> Result<saves::Cleaned> {
     saves::clean_with(cloud.files(), &mut lines, &policy, Duration::days(packs::GRACE_DAYS), now, cloud.device_id(), Some(repairs))
 }
 
-/// [`clean`], about once a day per game. Never fails a sync.
+/// [`clean`], about once a day per game, and after a session some of which was
+/// uploaded while it was played ([`super::checkpoint`]). Never fails a sync.
 pub(super) fn clean_if_due(ctx: &Ctx, cloud: &Cloud, key: &str) {
-    let Some(last) = state::game(key).cleaned_at else {
+    let st = state::game(key);
+    let due = match st.cleaned_at {
+        Some(last) => Utc::now() - last >= Duration::hours(CLEAN_EVERY_HOURS),
         // The day this device first uploads a game there is nothing to let
         // go of: the first look is a day from now.
-        let _ = state::update_game(key, |g| g.cleaned_at = Some(Utc::now()));
-        return;
+        None => {
+            let _ = state::update_game(key, |g| g.cleaned_at = Some(Utc::now()));
+            false
+        }
     };
-    if Utc::now() - last < Duration::hours(CLEAN_EVERY_HOURS) {
+    if !due && !st.made_playing {
         return;
     }
     // The same once a day: has a device still on 0.6 uploaded this game
     // where this device's line doesn't look?
-    match cloud.adopt_old_folder(key) {
-        Ok(true) => log(format!("{key}: a device on 0.6 uploaded saves; its folder is part of the line now")),
-        Ok(false) => {}
-        Err(e) => log(format!("{key}: looking at the folder of 0.6 failed: {e:#}")),
+    if due {
+        match cloud.adopt_old_folder(key) {
+            Ok(true) => log(format!("{key}: a device on 0.6 uploaded saves; its folder is part of the line now")),
+            Ok(false) => {}
+            Err(e) => log(format!("{key}: looking at the folder of 0.6 failed: {e:#}")),
+        }
     }
     match clean(ctx, cloud, key) {
         Ok(c) => {
@@ -159,7 +166,10 @@ pub(super) fn clean_if_due(ctx: &Ctx, cloud: &Cloud, key: &str) {
         }
         Err(e) => log(format!("{key}: cleaning up failed: {e:#}")),
     }
-    let _ = state::update_game(key, |g| g.cleaned_at = Some(Utc::now()));
+    let _ = state::update_game(key, |g| {
+        g.cleaned_at = Some(Utc::now());
+        g.made_playing = false;
+    });
 }
 
 /// Tell the other devices at once which version this device builds on now

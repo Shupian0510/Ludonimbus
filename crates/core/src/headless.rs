@@ -15,6 +15,8 @@
 //!   playing a wrapper handed over, and the versions in the queue (made
 //!   while the cloud couldn't be reached or syncing was paused), every few
 //!   minutes and right after syncing goes on again.
+//! - The saves of a game that is being played, uploaded a while after it
+//!   saved and before the device sleeps ([`crate::checkpoints`]).
 //! - Games played without the launch wrapper (games Steam installed, mostly:
 //!   Game Mode starts them itself): their sessions and the sync after each
 //!   ([`follow`]), by what the Steam plugin says Steam runs and by the
@@ -29,17 +31,18 @@
 //! `agent.json` and its watcher does the same work.
 
 use crate::catchup::Wrapper;
+use crate::checkpoints;
 use crate::config::{AppConfig, GameEntry, StoreMode};
 use crate::localapi::plugin::Running;
 use crate::localapi::{self, Busy, Guard, Host};
-use crate::played::{Played, Playing, Signs};
+use crate::played::{Played, Playing, Signs, Sitting};
 use crate::playtime::{self, Via};
 use crate::steamcloud::{self, Polled, Wanted};
-use crate::sync::{self, Ctx};
+use crate::sync::{self, Ctx, Kept};
 use crate::{catchup, config, logger, pause, process};
 use chrono::Utc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 /// How often the uploads that wait are looked at.
@@ -51,6 +54,8 @@ const PROGRAMS_EVERY: Duration = Duration::from_secs(15);
 const PROGRAMS_BESIDE_STEAM: Duration = Duration::from_secs(60);
 /// How often this looks at anything.
 const TICK: Duration = Duration::from_secs(5);
+/// After the device slept: the network takes a moment to come back.
+const AFTER_WAKING: Duration = Duration::from_secs(10);
 /// How often Steam's games are looked at ([`steam_games`]).
 const STEAM_EVERY: Duration = Duration::from_secs(10 * 60);
 
@@ -61,6 +66,7 @@ fn log(msg: impl AsRef<str>) {
 /// The local API's host without a window: the games this process syncs.
 struct Headless {
     busy: Busy,
+    played: Arc<Mutex<Played>>,
 }
 
 impl Host for Headless {
@@ -71,6 +77,15 @@ impl Host for Headless {
     fn is_busy(&self, key: &str) -> bool {
         self.busy.is_busy(key)
     }
+
+    fn sitting(&self, key: &str) -> Option<Sitting> {
+        catchup::runner_sitting(key).or_else(|| lock(&self.played).sitting(key))
+    }
+}
+
+/// A lock whose data stays valid when a thread panicked while holding it.
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// Uploads that wait, as the tray app's watcher does them: finish the syncs
@@ -157,10 +172,10 @@ fn follow(played: &mut Played, cfg: &AppConfig, steam: &Running, programs: bool)
             }
         }
     }
-    for (key, since) in &look.ended {
-        log(format!("{key}: ended, after {}s", (Utc::now() - *since).num_seconds()));
+    for (key, sitting) in &look.ended {
+        log(format!("{key}: ended, after {}s", sitting.played(Utc::now()).num_seconds()));
         if let Some(g) = cfg.game(key) {
-            if let Err(e) = playtime::record(cfg, g, *since, Utc::now(), Via::Direct) {
+            if let Err(e) = playtime::record_sitting(cfg, g, sitting, Utc::now(), Via::Direct) {
                 log(format!("{key}: playtime: {e:#}"));
             }
         }
@@ -231,7 +246,8 @@ pub fn run(once: bool, parent: Option<u32>) {
         unsafe { libc::nice(10) };
     }
     let busy = Busy::default();
-    let server = match localapi::start(Headless { busy: busy.clone() }) {
+    let played = Arc::new(Mutex::new(Played::default()));
+    let server = match localapi::start(Headless { busy: busy.clone(), played: played.clone() }) {
         Ok(s) => s,
         Err(e) => {
             log(format!("{e:#}"));
@@ -257,7 +273,7 @@ pub fn run(once: bool, parent: Option<u32>) {
     let mut nx: Option<crate::nxlan::Server> = None;
     let mut next_backlog = Instant::now() + Duration::from_secs(20);
     let backlog_running = Arc::new(AtomicBool::new(false));
-    let mut played = Played::default();
+    let mut checkpoints = checkpoints::Background::default();
     let mut next_programs = Instant::now();
     let mut next_steam = Instant::now() + Duration::from_secs(90);
     let steam_running = Arc::new(AtomicBool::new(false));
@@ -299,10 +315,19 @@ pub fn run(once: bool, parent: Option<u32>) {
                 if programs {
                     next_programs = Instant::now() + if steam.says_something() { PROGRAMS_BESIDE_STEAM } else { PROGRAMS_EVERY };
                 }
-                if follow(&mut played, &cfg, &steam, programs) {
+                if follow(&mut lock(&played), &cfg, &steam, programs) {
                     // Once the game has written its saves.
                     next_backlog = next_backlog.min(Instant::now() + Duration::from_secs(5));
                 }
+                // Read only when it is time for a look.
+                let playing = cfg.games.iter().filter_map(|g| Some((g.clone(), catchup::runner_sitting(&g.key).or_else(|| lock(&played).sitting(&g.key))?)));
+                let begin = busy.clone();
+                let told = |_: &str, r: &anyhow::Result<Kept>| {
+                    if matches!(r, Ok(Kept::Uploaded)) {
+                        localapi::changes::notify();
+                    }
+                };
+                checkpoints.tick(&cfg, playing, move |key| begin.begin(key), told);
                 if Instant::now() >= next_steam && !steam_running.swap(true, Ordering::SeqCst) {
                     next_steam = Instant::now() + STEAM_EVERY;
                     let (busy, running, cfg) = (busy.clone(), steam_running.clone(), cfg.clone());
@@ -312,7 +337,7 @@ pub fn run(once: bool, parent: Option<u32>) {
                     });
                 }
                 // Games 「同步」 was chosen for inside Steam, once they ended.
-                let due = !paused && !wanted.lock().unwrap_or_else(|e| e.into_inner()).due(&cfg).is_empty();
+                let due = !paused && !lock(&wanted).due(&cfg).is_empty();
                 if due && !wanted_running.swap(true, Ordering::SeqCst) {
                     let (busy, running, wanted, cfg) = (busy.clone(), wanted_running.clone(), wanted.clone(), cfg.clone());
                     std::thread::spawn(move || {
@@ -348,6 +373,12 @@ pub fn run(once: bool, parent: Option<u32>) {
             }
         }
         was_paused = paused;
-        std::thread::sleep(TICK);
+        let slept = process::rest(TICK);
+        if !slept.is_zero() {
+            log(format!("awake again after {}s", slept.as_secs()));
+            lock(&played).slept(slept);
+            // What waits goes up once the network is back.
+            next_backlog = next_backlog.min(Instant::now() + AFTER_WAKING);
+        }
     }
 }

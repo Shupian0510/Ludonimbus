@@ -147,6 +147,10 @@ pub struct GameState {
     /// When old versions and unused packs of this game were last cleaned up.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cleaned_at: Option<DateTime<Utc>>,
+    /// Versions were uploaded while it was played since then: the ones a
+    /// later version followed are let go at the end of the session.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub made_playing: bool,
     pub conflict: Option<ConflictInfo>,
     pub last_error: Option<String>,
     /// Snapshots waiting in `pending/` for the cloud to come back.
