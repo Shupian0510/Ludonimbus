@@ -10,11 +10,13 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 
 - 大屏幕里从云端恢复时，Steam 装的游戏也能认出来：以前只加了存档，或者配到了别的平台的同名版本。
 - Steam Deck 和其他 Linux：连接 Google Drive 时浏览器能打开了，装成 Flatpak 的也能；打不开时会说出来，不会一直等着。打开文件夹、从 Ludonimbus 启动 Steam 和游戏也更可靠。
+- Steam Deck 和其他 Linux：下载新版本的 AppImage 打开，马上就是新版本。以前旧版本还在托盘里的话，打开的仍是旧窗口，重新登录后才换过来。
 
 ### English
 
 - Restoring from the cloud in big screen mode recognizes games Steam installed too: they were added as saves only, or matched with another platform's version of the same name.
 - Steam Deck and other Linux: the browser opens when you connect Google Drive, also one installed as a Flatpak; when none can be opened, Ludonimbus says so instead of waiting. Opening folders and starting Steam or games from Ludonimbus is more reliable too.
+- Steam Deck and other Linux: opening a newer AppImage switches to it right away. With the older version still in the tray, its window came up instead, until the next login.
 
 ## 1.0.2
 

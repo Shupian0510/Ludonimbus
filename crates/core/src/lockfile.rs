@@ -150,6 +150,16 @@ impl FileLock {
     }
 }
 
+/// Whether the process `pid` holds one of the locks in the folder `dir`.
+pub fn held_by(dir: &Path, pid: u32) -> bool {
+    let Ok(rd) = std::fs::read_dir(dir) else { return false };
+    rd.flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "lock") && FileLock::is_held(p))
+        .filter_map(|p| std::fs::read_to_string(p).ok())
+        .any(|text| serde_json::from_str::<Holder>(&text).is_ok_and(|h| h.pid == pid))
+}
+
 /// The file whose OS lock is the lock at `path`.
 fn guard_path(path: &Path) -> PathBuf {
     let mut name = path.file_name().unwrap_or_default().to_os_string();

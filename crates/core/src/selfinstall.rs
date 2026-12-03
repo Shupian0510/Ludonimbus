@@ -3,7 +3,8 @@
 //! anywhere else (Downloads, a USB stick, an older copy), it copies itself to
 //! [`target`] — `~/.local/share/ludonimbus/Ludonimbus.AppImage`, where
 //! `install-linux.sh` put it too — and starts that copy instead ([`at_start`]);
-//! a newer copy already there is started as it is. The installed copy keeps
+//! a newer copy already there is started as it is. An older one that still
+//! runs makes room for the installed copy ([`crate::takeover`]). The installed copy keeps
 //! its menu entry and icon ([`integrate`]) and its version beside it, sets up
 //! the background service the first time ([`crate::service`]), and in-app
 //! updates replace that file. Not in DroidDeck, which keeps the AppImages it
@@ -133,7 +134,7 @@ fn compare(a: &str, b: &str) -> Ordering {
 }
 
 /// The two paths are the same file (a link to it counts).
-fn same_file(a: &Path, b: &Path) -> bool {
+pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
     match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
         (Ok(x), Ok(y)) => x == y,
         _ => a == b,

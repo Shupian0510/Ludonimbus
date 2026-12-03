@@ -155,6 +155,11 @@ fn main() {
     if desktop {
         ludonimbus_core::handheld::note_shell_hint();
     }
+    // Linux: the older copy in the tray, which would take this start over.
+    #[cfg(target_os = "linux")]
+    if desktop {
+        ludonimbus_core::takeover::replace_running();
+    }
     let mut builder = tauri::Builder::default();
     // The handheld screen and the wrapper's questions run as their own
     // process next to the tray app (see handheld.rs).

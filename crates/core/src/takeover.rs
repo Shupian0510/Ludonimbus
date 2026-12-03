@@ -1,0 +1,263 @@
+//! Linux: the installed AppImage takes the place of another one that still
+//! runs. Ludonimbus starts with the computer into the tray, so opening a
+//! newer AppImage usually finds the older one running: the new one installed
+//! itself ([`crate::selfinstall`]), its start was handed to the older one
+//! (one instance at a time), and the old window came up until the next
+//! login. Versions up to 1.0.2 know no way to be asked to quit, so the older
+//! one is ended the way a logout ends it, once it isn't syncing.
+
+use crate::{paths, process, selfinstall};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+/// How long a start waits for the older copy's syncs. Longer ones are let
+/// be: the older copy's window comes up, and the next start asks again.
+const SYNCING: Duration = Duration::from_secs(30);
+
+/// How long the older copy may take to be gone.
+const ENDING: Duration = Duration::from_secs(10);
+
+/// Before the desktop app takes its place as the one instance: when this is
+/// the installed AppImage, end any other build of the desktop app that runs
+/// from an AppImage. Never fails: whatever goes wrong is logged, and the
+/// older copy's window comes up.
+pub fn replace_running() {
+    if !cfg!(target_os = "linux") || paths::in_flatpak() || crate::handheld::droiddeck() {
+        return;
+    }
+    let installed = std::env::var_os("APPIMAGE").map(PathBuf::from).zip(selfinstall::target()).is_some_and(|(a, t)| selfinstall::same_file(&a, &t));
+    if !installed {
+        return;
+    }
+    let log = |m: String| crate::logger::log("app", m);
+    for old in others(Path::new("/proc")) {
+        match end(old, &paths::locks_dir(), SYNCING, ENDING) {
+            Ended::Gone => log(format!("another version was running (process {old}): ended, this one takes its place")),
+            Ended::Syncing => {
+                log(format!("another version is running and syncing (process {old}): it goes on"));
+                still_syncing();
+            }
+            Ended::Stays => log(format!("another version is running (process {old}) and didn't quit")),
+        }
+    }
+}
+
+/// Say why the old window comes up.
+fn still_syncing() {
+    // Applies the interface language.
+    let _ = crate::config::load();
+    let text = crate::tr!(
+        "旧版本正在同步存档。同步完以后再打开一次，就换成新版本。",
+        "The older version is syncing saves. Open Ludonimbus again once that's done to switch to the new one."
+    );
+    let _ = paths::host_command("notify-send").args(["--app-name=Ludonimbus", "--", "Ludonimbus", text.as_str()]).spawn();
+}
+
+/// A start of the desktop app, by its arguments: not the background service,
+/// the big screen or a question of the launch wrapper, which run beside it.
+fn is_desktop(args: &[String]) -> bool {
+    let others = [crate::service::AGENT_ARG, crate::handheld::HANDHELD_ARG, "--prompt", selfinstall::UNINSTALL_ARG];
+    !args.iter().any(|a| others.contains(&a.as_str()))
+}
+
+/// The entries of a `/proc` file that separates them with zero bytes.
+fn entries(file: &Path) -> Vec<String> {
+    let bytes = std::fs::read(file).unwrap_or_default();
+    bytes.split(|b| *b == 0).filter(|e| !e.is_empty()).map(|e| String::from_utf8_lossy(e).into_owned()).collect()
+}
+
+/// This user's other processes that are the desktop app of another build,
+/// run from an AppImage.
+fn others(proc: &Path) -> Vec<u32> {
+    let Ok(me) = std::fs::read_link(proc.join("self/exe")) else { return Vec::new() };
+    let Ok(rd) = std::fs::read_dir(proc) else { return Vec::new() };
+    rd.flatten()
+        .filter_map(|e| e.file_name().to_str()?.parse::<u32>().ok())
+        .filter(|pid| *pid != std::process::id())
+        .filter(|pid| {
+            let dir = proc.join(pid.to_string());
+            // Another user's process has neither a readable `exe` nor `environ`.
+            let Ok(exe) = std::fs::read_link(dir.join("exe")) else { return false };
+            exe.file_name() == me.file_name()
+                && is_desktop(entries(&dir.join("cmdline")).get(1..).unwrap_or_default())
+                && entries(&dir.join("environ")).iter().any(|v| v.strip_prefix("APPIMAGE=").is_some_and(|p| !p.is_empty()))
+                // Read through `/proc`: the file an older copy runs may have been replaced.
+                && same_bytes(&dir.join("exe"), &proc.join("self/exe")) == Some(false)
+        })
+        .collect()
+}
+
+/// Whether two files hold the same; `None` when one can't be read.
+fn same_bytes(a: &Path, b: &Path) -> Option<bool> {
+    use std::io::Read;
+    let (mut a, mut b) = (std::fs::File::open(a).ok()?, std::fs::File::open(b).ok()?);
+    if a.metadata().ok()?.len() != b.metadata().ok()?.len() {
+        return Some(false);
+    }
+    let (mut x, mut y) = (vec![0; 1 << 20], vec![0; 1 << 20]);
+    loop {
+        let n = a.read(&mut x).ok()?;
+        if n == 0 {
+            return Some(true);
+        }
+        b.read_exact(&mut y[..n]).ok()?;
+        if x[..n] != y[..n] {
+            return Some(false);
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Ended {
+    Gone,
+    /// It was syncing for all of the time given; it wasn't asked to quit.
+    Syncing,
+    Stays,
+}
+
+/// End the process `pid` once it holds none of the locks in `locks`.
+fn end(pid: u32, locks: &Path, syncing: Duration, ending: Duration) -> Ended {
+    // A process id is reused once its process is gone.
+    let started = process::started(pid);
+    let there = || process::pid_alive(pid) && process::started(pid) == started;
+    let start = Instant::now();
+    while there() && crate::lockfile::held_by(locks, pid) {
+        if start.elapsed() >= syncing {
+            return Ended::Syncing;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    if there() {
+        terminate(pid);
+    }
+    let start = Instant::now();
+    while there() {
+        if start.elapsed() >= ending {
+            return Ended::Stays;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    Ended::Gone
+}
+
+fn terminate(pid: u32) {
+    #[cfg(unix)]
+    unsafe {
+        libc::kill(pid as libc::pid_t, libc::SIGTERM);
+    }
+    #[cfg(not(unix))]
+    let _ = pid;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_runs_beside_the_desktop_app_is_left_alone() {
+        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(is_desktop(&[]));
+        assert!(is_desktop(&args(&["--autostart"])));
+        assert!(!is_desktop(&args(&["--agent"])));
+        assert!(!is_desktop(&args(&["--handheld"])));
+        assert!(!is_desktop(&args(&["--prompt", "/tmp/q.json"])));
+        assert!(!is_desktop(&args(&["--uninstall"])));
+    }
+
+    #[test]
+    fn builds_are_told_apart_by_what_the_program_holds() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = |name: &str, bytes: &[u8]| {
+            let p = tmp.path().join(name);
+            std::fs::write(&p, bytes).unwrap();
+            p
+        };
+        let mut big = vec![7u8; (1 << 20) + 5];
+        let a = file("a", &big);
+        let same = file("same", &big);
+        *big.last_mut().unwrap() = 8;
+        let other = file("other", &big);
+        assert_eq!(same_bytes(&a, &same), Some(true));
+        assert_eq!(same_bytes(&a, &other), Some(false));
+        assert_eq!(same_bytes(&a, &file("short", b"x")), Some(false));
+        assert_eq!(same_bytes(&a, &tmp.path().join("gone")), None, "not known: it isn't ended");
+    }
+
+    /// Copies of `sleep`, started as the app is.
+    #[cfg(target_os = "linux")]
+    mod on_linux {
+        use super::*;
+        use std::os::unix::fs::PermissionsExt;
+        use std::process::{Child, Command};
+
+        struct Running(Child);
+        impl Drop for Running {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+
+        /// A `sleep` of another name, so that nothing else is found.
+        fn program(dir: &Path, name: &str) -> PathBuf {
+            let p = dir.join(name);
+            std::fs::copy("/bin/sleep", &p).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            p
+        }
+
+        fn start(exe: &Path, appimage: Option<&str>) -> Running {
+            let mut cmd = Command::new(exe);
+            cmd.arg("30").env_remove("APPIMAGE");
+            if let Some(a) = appimage {
+                cmd.env("APPIMAGE", a);
+            }
+            // A test beside this one may be starting a program while the copy
+            // was still open for writing.
+            loop {
+                match cmd.spawn() {
+                    Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => std::thread::sleep(Duration::from_millis(20)),
+                    child => return Running(child.unwrap()),
+                }
+            }
+        }
+
+        #[test]
+        fn only_another_build_from_an_appimage_is_found() {
+            let tmp = tempfile::tempdir().unwrap();
+            // Named as this test program, which stands in for the new copy.
+            let name = std::env::current_exe().unwrap().file_name().unwrap().to_string_lossy().into_owned();
+            let exe = program(tmp.path(), &name);
+            let (old, not_appimage) = (start(&exe, Some("/home/deck/Old.AppImage")), start(&exe, None));
+            let unrelated = start(&program(tmp.path(), "something-else"), Some("/home/deck/Other.AppImage"));
+            // Until they run their own program, they are this one's copy.
+            std::thread::sleep(Duration::from_millis(300));
+            let found = others(Path::new("/proc"));
+            assert!(found.contains(&old.0.id()));
+            assert!(!found.contains(&not_appimage.0.id()), "a build run by hand");
+            assert!(!found.contains(&unrelated.0.id()));
+            assert!(!found.contains(&std::process::id()));
+        }
+
+        #[test]
+        fn it_is_ended_once_it_is_not_syncing() {
+            let tmp = tempfile::tempdir().unwrap();
+            let locks = tmp.path().join("locks");
+            std::fs::create_dir_all(&locks).unwrap();
+            let mut old = start(&program(tmp.path(), "old"), None);
+            let pid = old.0.id();
+            let lock = locks.join("sync-a-game.lock");
+            let held = |pid: u32| serde_json::json!({ "pid": pid, "started": process::started(pid), "long": true, "token": "t", "guarded": true }).to_string();
+            std::fs::write(&lock, held(pid)).unwrap();
+            let short = Duration::from_millis(300);
+            assert_eq!(end(pid, &locks, short, short), Ended::Syncing);
+            assert!(old.0.try_wait().unwrap().is_none(), "a sync isn't cut off");
+            // The lock of another process is none of its business.
+            std::fs::write(&lock, held(std::process::id())).unwrap();
+            // `pid_alive` is false for a zombie, so the parent here needn't wait.
+            assert_eq!(end(pid, &locks, short, Duration::from_secs(5)), Ended::Gone);
+            assert!(old.0.wait().is_ok_and(|s| !s.success()));
+            assert_eq!(end(pid, &locks, short, short), Ended::Gone, "gone already");
+        }
+    }
+}
