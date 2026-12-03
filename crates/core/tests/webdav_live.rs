@@ -100,6 +100,29 @@ fn webdav_live() {
     assert!(s.list("games/e0/snapshots").unwrap().iter().all(|e| e.name != "big.zip"));
     step("delete a file");
 
+    // Several games at once, as a library that syncs does.
+    std::thread::scope(|scope| {
+        let many: Vec<_> = (0..6)
+            .map(|n| {
+                let s = &s;
+                scope.spawn(move || {
+                    for round in 0..4 {
+                        let text = format!("{n}-{round}");
+                        let path = format!("games/many-{n}/index.json");
+                        s.write(&path, text.as_bytes()).unwrap_or_else(|e| panic!("{path}, round {round}: {e:#}"));
+                        assert_eq!(s.read(&path).unwrap().as_deref(), Some(text.as_bytes()));
+                    }
+                })
+            })
+            .collect();
+        many.into_iter().for_each(|t| t.join().unwrap());
+    });
+    for n in 0..6 {
+        let left = s.list(&format!("games/many-{n}")).unwrap();
+        assert_eq!(left.len(), 1, "no temporary files left behind: {left:?}");
+    }
+    step("24 writes from 6 threads");
+
     // The cloud layout on top: snapshots with metadata, notes, devices.
     let repo = Repo::new(cloud::build_store(&cfg, Some(&password), timeout).unwrap());
     let ids = ["01E0AAA", "01E0BBB", "01E0CCC"];

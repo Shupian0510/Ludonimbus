@@ -80,7 +80,7 @@ WebDAV 是很多网盘和 NAS 都支持的标准协议。坚果云、群晖、�
 [OpenList](https://github.com/OpenListTeam/OpenList)（AList 的社区分支）可以把百度网盘、阿里云盘、夸克等网盘挂载成一个 WebDAV 服务。Ludonimbus 没有直接接入百度网盘和阿里云盘，用 OpenList 是目前接入它们的办法。OpenList 是独立的第三方开源工具，是否符合对应网盘的用户协议由你自己判断。
 
 1. 安装并运行 OpenList（Windows 程序或 Docker 都可以），打开它的管理页面，按 OpenList 的文档添加你的网盘存储，记下挂载路径（例如 `/夸克`）。
-2. 用来连接的 OpenList 用户要有 WebDAV 的读取和管理权限（管理员账号默认都有）。
+2. 用来连接的 OpenList 用户要勾上 WebDAV 的读取和管理权限；管理员账号也要看一下，新版 OpenList 默认只有读取。
 3. 在 Ludonimbus 里点「OpenList / AList」：
 
 | 项目 | 填写 |

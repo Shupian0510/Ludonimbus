@@ -3,22 +3,26 @@
 //! [`openlist::BAIDU_MOUNT`]): both are OpenList drives behind one WebDAV
 //! user, with the same listing cache.
 //!
-//! Plain WebDAV underneath, with two changes measured on a real account
-//! (docs/archive/plan-phase3.md section 1.4):
+//! Plain WebDAV underneath, with three changes. The first two were measured
+//! on a real account (docs/archive/plan-phase3.md section 1.4):
 //! - uploads go straight to the final name: Quark uploads are atomic, and the
 //!   temporary-file rename costs about 5 s per file;
 //! - OpenList caches listings, so folders other devices write to are listed
 //!   fresh (about 0.3 s) before reading them. Quark's driver finds a folder
 //!   through its parent's (cached) listing, so a folder another device created
-//!   is only found after refreshing its parent: see [`refresh_walk`].
+//!   is only found after refreshing its parent: see [`refresh_walk`];
+//! - an upload that OpenList's WebDAV fails is tried again through OpenList's
+//!   own API ([`Quark::put`]).
 
-use super::store::{Entry, Store};
+use super::baidu;
+use super::store::{check_path, Entry, Store};
 use super::webdav::WebDav;
 use super::Unavailable;
 use crate::openlist::{self, Api};
 use crate::tr;
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, Context, Result};
 use std::collections::HashMap;
+use std::io::Read;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -115,46 +119,77 @@ impl Quark {
         Ok(api)
     }
 
+    /// A call to OpenList's API, after signing in to OpenList again, once,
+    /// when its own sign-in ran out while this store was open (it lasts 48
+    /// hours). The drive's sign-in behind it may be fine.
+    fn call<T>(&self, f: impl Fn(&Api) -> Result<T>) -> Result<T> {
+        let done = f(self.api()?.as_ref());
+        if !done.as_ref().is_err_and(openlist::is_session_expired) {
+            return done;
+        }
+        *self.api.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        f(self.api()?.as_ref())
+    }
+
+    /// Where `path` (relative to the Ludonimbus folder) is in OpenList.
+    fn full(&self, path: &str) -> String {
+        let base = format!("{}/{}", self.mount, self.folder);
+        match path.trim_matches('/') {
+            "" => base,
+            path => format!("{base}/{path}"),
+        }
+    }
+
     /// One forced listing; `Ok(false)` when OpenList doesn't find the folder.
     fn refresh_one(&self, dir: &str) -> Result<bool> {
-        let mut path = format!("{}/{}", self.mount, self.folder);
-        if !dir.is_empty() {
-            path = format!("{path}/{dir}");
-        }
-        let mut done = self.api()?.refresh(&path);
-        if done.as_ref().is_err_and(openlist::is_session_expired) {
-            // OpenList's own sign-in ran out while this store was open (it
-            // lasts 48 hours); the Quark sign-in behind it may be fine. Sign
-            // in to OpenList again, once.
-            *self.api.lock().unwrap_or_else(|e| e.into_inner()) = None;
-            done = self.api()?.refresh(&path);
-        }
-        match done {
+        match self.call(|api| api.refresh(&self.full(dir))) {
             Ok(()) => Ok(true),
-            Err(e) => {
-                let text = format!("{e:#}");
-                if text.to_lowercase().contains("not found") {
-                    Ok(false)
-                } else if openlist::is_login_error(&text) {
-                    Err(anyhow!(tr!("夸克网盘登录已失效，请在设置里重新扫码登录", "The Quark sign-in has expired. Scan the QR code again in Settings")))
-                } else if e.downcast_ref::<Unavailable>().is_some() {
-                    Err(e)
-                } else {
-                    Err(anyhow!(Unavailable(text)))
-                }
-            }
+            Err(e) if format!("{e:#}").to_lowercase().contains("not found") => Ok(false),
+            Err(e) => Err(self.refused(dir, e)),
         }
+    }
+
+    /// What an error of OpenList's API about `path` means: the drive's sign-in
+    /// ran out, a full Baidu Netdisk, or something that may pass.
+    fn refused(&self, path: &str, e: anyhow::Error) -> anyhow::Error {
+        if e.downcast_ref::<Unavailable>().is_some() {
+            return e;
+        }
+        let text = format!("{e:#}");
+        let on_baidu = self.mount == openlist::BAIDU_MOUNT;
+        // Not by the path it may name: "games/cookie-clicker".
+        let said = path.split('/').filter(|part| !part.is_empty()).fold(text.clone(), |said, part| said.replace(part, ""));
+        if openlist::is_login_error(&said) {
+            return match on_baidu {
+                true => anyhow!(tr!("百度网盘登录已失效，请在设置里重新登录", "The Baidu Netdisk sign-in has expired. Sign in again in Settings")),
+                false => anyhow!(tr!("夸克网盘登录已失效，请在设置里重新扫码登录", "The Quark sign-in has expired. Scan the QR code again in Settings")),
+            };
+        }
+        on_baidu.then(|| openlist::baidu_errno(&text)).flatten().and_then(baidu::told_apart).unwrap_or_else(|| anyhow!(Unavailable(text)))
+    }
+
+    /// Upload through OpenList's own API, for an upload its WebDAV failed:
+    /// - WebDAV looks for the file in the drive's listing once it is up, and
+    ///   answers 500 when Quark doesn't show it yet;
+    /// - WebDAV answers 423 while another request is at the same path;
+    /// - WebDAV only ever says "Internal Server Error". The API says what
+    ///   Quark or Baidu Netdisk answered.
+    fn put<R: Read>(&self, path: &str, len: u64, open: impl Fn() -> Result<R>) -> Result<()> {
+        check_path(path)?;
+        let to = self.full(path);
+        self.call(|api| api.put(&to, len, open()?)).map_err(|e| self.refused(path, e))
     }
 
     /// Writes are retried twice (after 2 s and 4 s) when Quark or OpenList
     /// fails for the moment, refreshing the parent folder in between: a
     /// folder Quark has just created may not show up in its listing yet.
     /// Reads are not retried, so a missing network doesn't hold up a game.
-    fn retry<T>(&self, path: &str, what: &str, mut f: impl FnMut() -> Result<T>) -> Result<T> {
+    /// `f` is told whether this is another try.
+    fn retry<T>(&self, path: &str, what: &str, mut f: impl FnMut(bool) -> Result<T>) -> Result<T> {
         let mut wait = Duration::from_secs(2);
         let mut attempt = 0;
         loop {
-            match f() {
+            match f(attempt > 0) {
                 Ok(v) => return Ok(v),
                 Err(e) if attempt < 2 && e.downcast_ref::<Unavailable>().is_some() => {
                     attempt += 1;
@@ -205,15 +240,24 @@ impl Store for Quark {
     }
 
     fn write(&self, path: &str, data: &[u8]) -> Result<()> {
-        self.retry(path, "write", || self.dav.write(path, data))
+        self.retry(path, "write", |again| match again {
+            false => self.dav.write(path, data),
+            true => self.put(path, data.len() as u64, || Ok(data)),
+        })
     }
 
     fn upload(&self, path: &str, src: &Path) -> Result<()> {
-        self.retry(path, "upload", || self.dav.upload(path, src))
+        self.retry(path, "upload", |again| {
+            if !again {
+                return self.dav.upload(path, src);
+            }
+            let open = || std::fs::File::open(src).with_context(|| tr!("无法读取 {}", "Can't read {}", src.display()));
+            self.put(path, open()?.metadata()?.len(), open)
+        })
     }
 
     fn remove(&self, path: &str) -> Result<()> {
-        self.retry(path, "remove", || self.dav.remove(path))
+        self.retry(path, "remove", |_| self.dav.remove(path))
     }
 
     fn cache_scope(&self) -> Option<String> {
@@ -310,11 +354,25 @@ mod tests {
         logins: u32,
         token: String,
         quark_signed_out: bool,
+        /// What the API says to an upload, when it doesn't take it.
+        put_fails: Option<&'static str>,
+        /// Uploads through the API: where to, and what.
+        put: Vec<(String, String)>,
+        /// Uploads through WebDAV, which all fail.
+        dav_puts: u32,
     }
 
     impl FakeApi {
-        fn answer(&mut self, path: &str, auth: &str, body: &str) -> serde_json::Value {
+        fn answer(&mut self, path: &str, auth: &str, file: &str, body: &str) -> serde_json::Value {
             match path {
+                "/api/fs/put" if auth != self.token => serde_json::json!({ "code": 401, "message": "token is expired", "data": null }),
+                "/api/fs/put" => match self.put_fails {
+                    Some(why) => serde_json::json!({ "code": 500, "message": why, "data": null }),
+                    None => {
+                        self.put.push((decoded(file), body.to_string()));
+                        serde_json::json!({ "code": 200, "message": "success", "data": null })
+                    }
+                },
                 "/api/auth/login" => {
                     assert!(body.contains("\"admin-password\""), "{body}");
                     self.logins += 1;
@@ -329,6 +387,10 @@ mod tests {
                 other => panic!("unexpected request {other}"),
             }
         }
+    }
+
+    fn decoded(s: &str) -> String {
+        percent_encoding::percent_decode_str(s).decode_utf8_lossy().into_owned()
     }
 
     fn start_fake_api() -> (u16, Arc<Mutex<FakeApi>>) {
@@ -350,9 +412,22 @@ mod tests {
                             async move {
                                 let path = req.uri().path().to_string();
                                 let auth = req.headers().get("authorization").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+                                let file = req.headers().get("file-path").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+                                let method = req.method().to_string();
                                 let body = req.into_body().collect().await.unwrap().to_bytes();
-                                let reply = st.lock().unwrap().answer(&path, &auth, &String::from_utf8_lossy(&body));
-                                Ok::<_, std::convert::Infallible>(hyper::Response::new(Full::new(hyper::body::Bytes::from(reply.to_string()))))
+                                let mut st = st.lock().unwrap();
+                                let (status, reply) = match method.as_str() {
+                                    // All OpenList's WebDAV ever says.
+                                    "PUT" if path.starts_with("/dav/") => {
+                                        st.dav_puts += 1;
+                                        (500, "Internal Server Error".to_string())
+                                    }
+                                    // The folder for an upload is there.
+                                    "PROPFIND" => (207, r#"<d:multistatus xmlns:d="DAV:"/>"#.to_string()),
+                                    _ => (200, st.answer(&path, &auth, &file, &String::from_utf8_lossy(&body)).to_string()),
+                                };
+                                let reply = hyper::Response::builder().status(status).body(Full::new(hyper::body::Bytes::from(reply))).unwrap();
+                                Ok::<_, std::convert::Infallible>(reply)
                             }
                         });
                         let _ = hyper::server::conn::http1::Builder::new().serve_connection(hyper_util::rt::TokioIo::new(stream), service).await;
@@ -364,15 +439,80 @@ mod tests {
     }
 
     fn quark_at(port: u16) -> Quark {
+        mounted_at(port, openlist::QUARK_MOUNT)
+    }
+
+    fn mounted_at(port: u16, mount: &'static str) -> Quark {
         Quark {
             dav: WebDav::new(&format!("http://127.0.0.1:{port}/dav/"), "ludonimbus", "webdav-password", "", Duration::from_secs(5)).unwrap().without_retries(),
-            mount: openlist::QUARK_MOUNT,
+            mount,
             port,
             admin: "admin-password".into(),
             folder: "Ludonimbus".into(),
             api: Mutex::new(None),
             refreshed: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Each try again is logged, and waits.
+    fn logs_to_a_folder_of_its_own() -> (tempfile::TempDir, crate::paths::TestEnv) {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut env = crate::paths::TestEnv::new();
+        env.set("LUDONIMBUS_HOME", tmp.path());
+        (tmp, env)
+    }
+
+    #[test]
+    fn an_upload_webdav_fails_goes_through_the_api() {
+        let (tmp, _env) = logs_to_a_folder_of_its_own();
+        let (port, api) = start_fake_api();
+        let baidu = mounted_at(port, openlist::BAIDU_MOUNT);
+        baidu.write("games/火焰/index.json", b"{}").unwrap();
+        let zip = tmp.path().join("a.zip");
+        std::fs::write(&zip, b"content").unwrap();
+        baidu.upload("games/fe/packs/01A.zip", &zip).unwrap();
+        // OpenList's own sign-in ran out meanwhile.
+        api.lock().unwrap().token = "a token issued since".into();
+        baidu.write("devices/d.json", b"[]").unwrap();
+        let api = api.lock().unwrap();
+        let put: Vec<(&str, &str)> = api.put.iter().map(|(p, b)| (p.as_str(), b.as_str())).collect();
+        assert_eq!(
+            put,
+            [
+                ("/baidu/Ludonimbus/games/火焰/index.json", "{}"),
+                ("/baidu/Ludonimbus/games/fe/packs/01A.zip", "content"),
+                ("/baidu/Ludonimbus/devices/d.json", "[]")
+            ]
+        );
+        assert_eq!((api.dav_puts, api.logins), (3, 2), "WebDAV first, every time");
+    }
+
+    #[test]
+    fn an_upload_that_fails_says_why() {
+        let (_tmp, _env) = logs_to_a_folder_of_its_own();
+        let (port, api) = start_fake_api();
+        let baidu = mounted_at(port, openlist::BAIDU_MOUNT);
+        let fails = |why| {
+            api.lock().unwrap().put_fails = Some(why);
+            baidu.put("games/fe/index.json", 2, || Ok(&b"{}"[..])).unwrap_err()
+        };
+        let e = fails("req: [https://pan.baidu.com/rest/2.0/xpan/file] ,errno: 31034, refer to https://pan.baidu.com/union/doc/");
+        assert!(super::super::is_unavailable(&e) && format!("{e:#}").contains("31034"), "{e:#}");
+        let e = fails("req: [https://pan.baidu.com/rest/2.0/xpan/file] ,errno: -10, refer to https://pan.baidu.com/union/doc/");
+        assert!(!super::super::is_unavailable(&e) && format!("{e:#}").contains("-10"), "{e:#}");
+        // A number that isn't known: as OpenList says it.
+        let e = fails("req: [https://pan.baidu.com/rest/2.0/xpan/file] ,errno: 10, refer to https://pan.baidu.com/union/doc/");
+        assert!(super::super::is_unavailable(&e) && format!("{e:#}").contains("errno: 10,"), "{e:#}");
+        let e = fails("failed to refresh token: expired");
+        let text = format!("{e:#}");
+        assert!(!super::super::is_unavailable(&e) && (text.contains("百度网盘登录已失效") || text.contains("Baidu Netdisk sign-in")), "{text}");
+        // Nothing about signing in: the game is called that.
+        let text = "failed to make dir [/baidu/Ludonimbus/games/cookie-clicker]: timeout";
+        let e = baidu.refused("games/cookie-clicker/index.json", anyhow!(text));
+        assert!(super::super::is_unavailable(&e), "{e:#}");
+        // Out of the folder: the admin's token reaches the whole drive.
+        assert!(baidu.put("../outside.json", 2, || Ok(&b"{}"[..])).is_err());
+        assert!(api.lock().unwrap().put.is_empty());
     }
 
     #[test]
