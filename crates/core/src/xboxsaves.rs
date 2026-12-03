@@ -14,7 +14,6 @@ use anyhow::Result;
 use serde::Deserialize;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::OnceLock;
 
 /// One game in `adapters/xbox-saves.yaml` (built into the program). Unknown
 /// fields are refused, so a misspelt one fails the tests.
@@ -30,9 +29,20 @@ pub struct Rule {
     pub icon_format: Option<String>,
 }
 
+/// The rules: newer ones that came since the release
+/// ([`crate::rulepack`]), then the built-in ones.
 pub fn rules() -> &'static [Rule] {
-    static R: OnceLock<Vec<Rule>> = OnceLock::new();
-    R.get_or_init(|| serde_yaml::from_str(include_str!("../../../adapters/xbox-saves.yaml")).expect("adapters/xbox-saves.yaml must be valid"))
+    static R: crate::rulepack::Cached<Vec<Rule>> = crate::rulepack::Cached::new();
+    R.get(|| {
+        let built_in: Vec<Rule> = serde_yaml::from_str(include_str!("../../../adapters/xbox-saves.yaml")).expect("adapters/xbox-saves.yaml must be valid");
+        let mut all: Vec<Rule> = Vec::new();
+        for r in crate::rulepack::entries("adapters/xbox-saves.yaml", |r: &Rule| !r.package.is_empty()).into_iter().chain(built_in) {
+            if !all.iter().any(|x| x.package.eq_ignore_ascii_case(&r.package)) {
+                all.push(r);
+            }
+        }
+        all
+    })
 }
 
 /// The rule for a package (`<family name>` or `<family name>!<app>`).

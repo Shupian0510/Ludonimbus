@@ -53,6 +53,11 @@ pub struct SettingsView {
     backup_while_playing: Option<bool>,
     /// Games Steam installs from now on are backed up by themselves.
     steam_auto_backup: bool,
+    /// Newer game rules are downloaded once a day.
+    rule_updates: bool,
+    /// When the game rules in use were last changed (seconds since 1970); 0
+    /// when not known.
+    rules_version: u64,
     /// The library's collection in Steam (through the Steam plugin).
     steam_collections: config::SteamCollections,
     /// Ludonimbus starts with the computer, in the tray; `null` where it
@@ -113,6 +118,8 @@ pub async fn get_settings() -> CmdResult<SettingsView> {
             cloud_newer_notifications: cfg.cloud_newer_notifications,
             backup_while_playing: ludonimbus_core::checkpoints::supported().then_some(cfg.backup_while_playing),
             steam_auto_backup: cfg.steam_auto_backup,
+            rule_updates: cfg.rule_updates,
+            rules_version: ludonimbus_core::rulepack::version(),
             steam_collections: cfg.steam_collections.clone(),
             autostart: crate::autostart::is_on(),
         })
@@ -138,6 +145,7 @@ pub struct SettingsPatch {
     cloud_newer_notifications: Option<bool>,
     backup_while_playing: Option<bool>,
     steam_auto_backup: Option<bool>,
+    rule_updates: Option<bool>,
     /// The library's collection in Steam: on or off (off deletes it in Steam).
     steam_collections_enabled: Option<bool>,
     /// Its name (renamed in Steam too).
@@ -234,6 +242,9 @@ pub async fn save_settings(patch: SettingsPatch) -> CmdResult<()> {
             if let Some(v) = patch.steam_auto_backup {
                 c.steam_auto_backup = v;
             }
+            if let Some(v) = patch.rule_updates {
+                c.rule_updates = v;
+            }
             if let Some(v) = patch.steam_collections_enabled {
                 c.steam_collections.enabled = v;
             }
@@ -278,4 +289,10 @@ fn previous_name(c: &CloudConfig) -> String {
     } else {
         ludonimbus_core::tr!("{}（{detail}）", "{} ({detail})", cloud::kind_name(c))
     }
+}
+
+/// Look for newer game rules now.
+#[tauri::command]
+pub async fn update_rules() -> CmdResult<ludonimbus_core::rulepack::Status> {
+    blocking(ludonimbus_core::rulepack::update).await
 }

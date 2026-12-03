@@ -92,7 +92,7 @@ Ludonimbus 设置页的百度网盘一项里，「如何解除授权？」也写
 - **Xbox**（可选）：在「设置 → 账号」里登录 Xbox 时，你在 Microsoft 自己的网页上输入代码登录，Ludonimbus 只拿到 Microsoft 发给它的令牌（权限只有 `XboxLive.signin` 和保持登录），用它向 Xbox 网络（xboxlive.com）查询你玩过的游戏、游戏时间和成就。刷新令牌保存在凭据管理器里，读到的结果保存在这台设备上，都不经过开发者的服务器；在设置里退出登录就会删除令牌。你也可以在 [Microsoft 账户的应用权限](https://account.live.com/consent/Manage) 里撤销。
 - **Epic Games**（可选）：在「设置 → 账号」里登录 Epic 时，你在 Epic 自己的登录页上登录（Ludonimbus 打开的窗口不保存 cookie 和任何记录）。Ludonimbus 用 Epic 启动器的公开客户端换到你的令牌，用它向 Epic 查询你每个游戏的游戏时间。刷新令牌保存在凭据管理器里，读到的结果保存在这台设备上，都不经过开发者的服务器；在设置里退出登录就会删除令牌。
 - **RetroAchievements**（可选）：如果你填写了 RetroAchievements 的用户名和 Web API Key，Ludonimbus 会用它们向 retroachievements.org 查询你在关联游戏上的成就和这些游戏的成就列表，并下载成就图标。Key 保存在 Windows 凭据管理器里，可以在设置里删除。
-- **GitHub**：Ludonimbus 会连接 GitHub 检查自己的新版本，让 Ludusavi 从 GitHub 下载游戏数据库，安装 Steam 插件时从 Millennium 的 GitHub 官方发布页下载它，并为 Switch 游戏下载开源项目 TrophyNX 的成就规则（请求里只有游戏的 Switch 标题 id）。Switch 上的客户端（0.4.0 起）打开时也会问 GitHub 有没有新版本，可以在它的「关于」里关掉。这些请求不包含任何存档数据或账号信息。
+- **GitHub**：Ludonimbus 会连接 GitHub 检查自己的新版本，每天从 GitHub 下载一次新的游戏规则（请求里没有你的任何信息；GitHub 连不上时改从 jsDelivr 的镜像下载；可以在「设置 → 关于」里关掉），让 Ludusavi 从 GitHub 下载游戏数据库，安装 Steam 插件时从 Millennium 的 GitHub 官方发布页下载它，并为 Switch 游戏下载开源项目 TrophyNX 的成就规则（请求里只有游戏的 Switch 标题 id）。Switch 上的客户端（0.4.0 起）打开时也会问 GitHub 有没有新版本，可以在它的「关于」里关掉。这些请求不包含任何存档数据或账号信息。
 
 ## 本机保存的数据
 

@@ -7,11 +7,12 @@
 //!   shortcut starts can be identified (see [`crate::emulators`])
 //! - `adapters/recomplauncher.yaml`: generated from RecompLauncher's catalog
 //!   by `scripts/import-recomplauncher.py`
+//!
+//! Newer ones that came since the release go first ([`crate::rulepack`]).
 
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -25,7 +26,8 @@ pub enum Kind {
 
 /// One rule in `adapters/*.yaml`. Unknown fields are refused, here and in
 /// the parts below, so a misspelt one fails the tests instead of being
-/// ignored. The files are built into the program: no other version reads them.
+/// ignored. A program that gets an entry with a field it doesn't know
+/// (one for newer programs, [`crate::rulepack`]) goes without that entry.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Adapter {
@@ -273,13 +275,20 @@ const FILES: [(&str, &str); 3] = [
     ("recomplauncher.yaml", include_str!("../../../adapters/recomplauncher.yaml")),
 ];
 
+/// Whether a rule that came between releases stays where a rule may: below
+/// a root by name.
+fn sound(a: &Adapter) -> bool {
+    let patterns = a.saves.iter().chain(&a.exclude).chain(a.game_saves.values().flatten());
+    !a.key.is_empty() && patterns.clone().all(|p| crate::rulepack::stays_below(p))
+}
+
 pub fn builtin() -> &'static [Adapter] {
-    static CELL: OnceLock<Vec<Adapter>> = OnceLock::new();
-    CELL.get_or_init(|| {
+    static CELL: crate::rulepack::Cached<Vec<Adapter>> = crate::rulepack::Cached::new();
+    CELL.get(|| {
         let mut all: Vec<Adapter> = Vec::new();
         for (file, text) in FILES {
             let list: Vec<Adapter> = serde_yaml::from_str(text).unwrap_or_else(|e| panic!("adapters/{file} must be valid: {e}"));
-            for mut a in list {
+            for mut a in crate::rulepack::entries(&format!("adapters/{file}"), sound).into_iter().chain(list) {
                 if cfg!(unix) {
                     let linux = std::mem::take(&mut a.roots_linux);
                     a.roots.extend(linux);

@@ -8,9 +8,9 @@
 
 | 分支 | 是什么 | 怎么改 |
 |---|---|---|
-| `main` | 已经发布的版本。项目首页、文档站、下载页都以它为准 | 只接受三种 PR：发版（来自 `dev`）、修已发布版本的 bug（`hotfix/*`）、改已发布版本的文档（`docs/*`） |
+| `main` | 已经发布的版本。项目首页、文档站、下载页都以它为准 | 只接受四种 PR：发版（来自 `dev`）、修已发布版本的 bug（`hotfix/*`）、改已发布版本的文档（`docs/*`）、只加或改规则（`rules/*`，合并后直接发给用户，见 [docs/release-process.md](docs/release-process.md)） |
 | `dev` | 下一个版本。所有新改动都先进这里 | PR，检查通过后合并 |
-| `feat/*` `fix/*` `ci/*` `docs/*` `hotfix/*` | 一件事一个分支 | 从 `dev` 拉；`hotfix/*` 和改已发布文档的 `docs/*` 从 `main` 拉 |
+| `feat/*` `fix/*` `ci/*` `docs/*` `hotfix/*` | 一件事一个分支 | 从 `dev` 拉；`hotfix/*`、`rules/*` 和改已发布文档的 `docs/*` 从 `main` 拉 |
 
 两个长期分支都不能直接推送，也不能强制推送。
 
@@ -68,9 +68,9 @@ How to build and test: [docs/development.md](docs/development.md). How releases 
 
 **Branches**
 
-- `main` is the released version. The project page, the documentation site and the downloads follow it. It only takes three kinds of pull requests: a release (from `dev`), a fix of the released version (`hotfix/*`), a correction of its documentation (`docs/*`).
+- `main` is the released version. The project page, the documentation site and the downloads follow it. It only takes four kinds of pull requests: a release (from `dev`), a fix of the released version (`hotfix/*`), a correction of its documentation (`docs/*`), a change of nothing but rules (`rules/*`: merging publishes them to the installed programs, see [docs/release-process.md](docs/release-process.md)).
 - `dev` is the next version. All new work goes here first.
-- One branch per piece of work: `feat/*`, `fix/*`, `ci/*`, `docs/*` from `dev`; `hotfix/*` and documentation corrections from `main`.
+- One branch per piece of work: `feat/*`, `fix/*`, `ci/*`, `docs/*` from `dev`; `hotfix/*`, `rules/*` and documentation corrections from `main`.
 
 Neither long-lived branch takes direct or forced pushes.
 

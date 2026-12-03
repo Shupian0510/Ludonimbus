@@ -444,6 +444,7 @@ fn main() {
             commands::steam::steam_cloud_take_over_all,
             // Settings
             commands::settings::get_settings,
+            commands::settings::update_rules,
             commands::settings::get_onboarding,
             commands::settings::finish_onboarding,
             commands::settings::get_language,

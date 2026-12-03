@@ -2830,6 +2830,7 @@ dependencies = [
  "keyring",
  "libc",
  "md-5",
+ "minisign-verify",
  "notify",
  "opener",
  "percent-encoding",

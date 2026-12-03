@@ -1,0 +1,34 @@
+# Steam 游戏的存档位置（按应用 ID）
+#
+# 给 Ludusavi 数据库没有、或者写错了的 Steam 游戏用：同一个游戏的亚洲版、
+# 重制版常常是另一个应用，存档在另一个文件夹。添加这个游戏时先看这里，再看
+# Ludusavi 和 Steam 自己的记录（crates/core/src/steamrules.rs）。
+#
+# 字段：
+#   name      游戏名（只给看的人）
+#   steam     应用 ID，可以有几个
+#   saves     存档，写法同 builtin.yaml（{home}、{documents}、{appdata}、
+#             {localappdata}、{install}、{steamuser}…；Proton 下是前缀里的文件夹）
+#   exclude   不算存档的（可选）
+#   ludusavi  不写 saves 时：用 Ludusavi 数据库里这个名字的条目
+#
+# 怎么核对：SteamDB 的 Cloud Saves 页（开发商设定的云存档位置）、PCGamingWiki，
+# 或者真的存一次档。PR 里写清楚是怎么核对的。
+
+# 《闪之轨迹》的亚洲版（Clouded Leopard Entertainment），和欧美版是不同的应用。
+# 位置来自它们在 Steam 里的云存档设置。
+- name: "The Legend of Heroes: Sen no Kiseki I KAI -Thors Military Academy 1204-"
+  steam: [1450120]
+  saves: ["{home}/Saved Games/Falcom/Sen_no_Kiseki_I_Kai/*.{bmp,dat}"]
+
+- name: "The Legend of Heroes: Sen no Kiseki II KAI -The Erebonian Civil War-"
+  steam: [1450090]
+  saves: ["{home}/Saved Games/Falcom/Sen_no_Kiseki_II_Kai/*.{bmp,dat}"]
+
+- name: "The Legend of Heroes: Sen no Kiseki III"
+  steam: [1450080]
+  saves: ["{home}/Saved Games/Falcom/Sen_no_Kiseki_III/*.{bmp,dat}"]
+
+- name: "The Legend of Heroes: Sen no Kiseki IV -THE END OF SAGA-"
+  steam: [1457510]
+  saves: ["{home}/Saved Games/CLE/ed8_psv4/*.{bmp,dat}"]
