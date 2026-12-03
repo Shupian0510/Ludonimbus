@@ -82,7 +82,11 @@ fn follow_this_appimage() {
     }
     match ludonimbus_core::service::follow_appimage() {
         Ok(true) => log("the background service runs this AppImage now".into()),
-        Ok(false) => {}
+        // A newer AppImage in the same place: the service runs the old one on.
+        // On its own thread, as it waits for the service's syncs.
+        Ok(false) => {
+            std::thread::spawn(ludonimbus_core::takeover::renew_service);
+        }
         Err(e) => log(format!("could not point the background service at this AppImage: {e:#}")),
     }
     let Ok(cfg) = config::load() else { return };

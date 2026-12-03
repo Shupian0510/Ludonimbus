@@ -4,7 +4,9 @@
 //! itself ([`crate::selfinstall`]), its start was handed to the older one
 //! (one instance at a time), and the old window came up until the next
 //! login. Versions up to 1.0.2 know no way to be asked to quit, so the older
-//! one is ended the way a logout ends it, once it isn't syncing.
+//! one is ended the way a logout ends it, once it isn't syncing. The
+//! background service goes on with the older one as well ([`renew_service`]):
+//! in Game Mode, where it does the syncing, for as long as the device is up.
 
 use crate::{paths, process, selfinstall};
 use std::path::{Path, PathBuf};
@@ -13,6 +15,10 @@ use std::time::{Duration, Instant};
 /// How long a start waits for the older copy's syncs. Longer ones are let
 /// be: the older copy's window comes up, and the next start asks again.
 const SYNCING: Duration = Duration::from_secs(30);
+
+/// How long the background service's syncs are waited for: nobody waits
+/// for that, and the next start of the app asks again.
+const SERVICE_SYNCING: Duration = Duration::from_secs(10 * 60);
 
 /// How long the older copy may take to be gone.
 const ENDING: Duration = Duration::from_secs(10);
@@ -42,6 +48,22 @@ pub fn replace_running() {
     }
 }
 
+/// The background service runs another build than this one, though it runs
+/// this AppImage: a newer one took the file's place since it started. It
+/// starts again once it isn't syncing. Takes as long as that does.
+pub fn renew_service() {
+    if !cfg!(target_os = "linux") || paths::in_flatpak() || crate::handheld::droiddeck() {
+        return;
+    }
+    let log = |m: &str| crate::logger::log("app", m);
+    let Some(pid) = crate::service::process_of_this_appimage().filter(|pid| another_build(Path::new("/proc"), *pid)) else { return };
+    if !wait_for_syncs(pid, &paths::locks_dir(), SERVICE_SYNCING) {
+        return log("the background service is another version and goes on syncing: it stays for now");
+    }
+    crate::service::restart_after_update();
+    log("the background service was another version: started again");
+}
+
 /// Say why the old window comes up.
 fn still_syncing() {
     // Applies the interface language.
@@ -69,22 +91,26 @@ fn entries(file: &Path) -> Vec<String> {
 /// This user's other processes that are the desktop app of another build,
 /// run from an AppImage.
 fn others(proc: &Path) -> Vec<u32> {
-    let Ok(me) = std::fs::read_link(proc.join("self/exe")) else { return Vec::new() };
     let Ok(rd) = std::fs::read_dir(proc) else { return Vec::new() };
     rd.flatten()
         .filter_map(|e| e.file_name().to_str()?.parse::<u32>().ok())
         .filter(|pid| *pid != std::process::id())
         .filter(|pid| {
             let dir = proc.join(pid.to_string());
-            // Another user's process has neither a readable `exe` nor `environ`.
-            let Ok(exe) = std::fs::read_link(dir.join("exe")) else { return false };
-            exe.file_name() == me.file_name()
-                && is_desktop(entries(&dir.join("cmdline")).get(1..).unwrap_or_default())
+            is_desktop(entries(&dir.join("cmdline")).get(1..).unwrap_or_default())
                 && entries(&dir.join("environ")).iter().any(|v| v.strip_prefix("APPIMAGE=").is_some_and(|p| !p.is_empty()))
-                // Read through `/proc`: the file an older copy runs may have been replaced.
-                && same_bytes(&dir.join("exe"), &proc.join("self/exe")) == Some(false)
+                && another_build(proc, *pid)
         })
         .collect()
+}
+
+/// The process `pid` runs this program, of another build. Not another
+/// user's: its program can't be read.
+fn another_build(proc: &Path, pid: u32) -> bool {
+    let (theirs, mine) = (proc.join(pid.to_string()).join("exe"), proc.join("self/exe"));
+    let name = |link: &Path| std::fs::read_link(link).ok().and_then(|p| p.file_name().map(|n| n.to_os_string()));
+    // Read through `/proc`: the file an older copy runs may have been replaced.
+    name(&theirs).is_some() && name(&theirs) == name(&mine) && same_bytes(&theirs, &mine) == Some(false)
 }
 
 /// Whether two files hold the same; `None` when one can't be read.
@@ -115,17 +141,26 @@ enum Ended {
     Stays,
 }
 
+/// Wait until the process `pid` holds none of the locks in `locks` (or is
+/// gone); `false` when it still does after `limit`.
+fn wait_for_syncs(pid: u32, locks: &Path, limit: Duration) -> bool {
+    let start = Instant::now();
+    while crate::lockfile::held_by(locks, pid) {
+        if start.elapsed() >= limit {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    true
+}
+
 /// End the process `pid` once it holds none of the locks in `locks`.
 fn end(pid: u32, locks: &Path, syncing: Duration, ending: Duration) -> Ended {
     // A process id is reused once its process is gone.
     let started = process::started(pid);
     let there = || process::pid_alive(pid) && process::started(pid) == started;
-    let start = Instant::now();
-    while there() && crate::lockfile::held_by(locks, pid) {
-        if start.elapsed() >= syncing {
-            return Ended::Syncing;
-        }
-        std::thread::sleep(Duration::from_millis(200));
+    if !wait_for_syncs(pid, locks, syncing) {
+        return Ended::Syncing;
     }
     if there() {
         terminate(pid);
@@ -237,6 +272,10 @@ mod tests {
             assert!(!found.contains(&not_appimage.0.id()), "a build run by hand");
             assert!(!found.contains(&unrelated.0.id()));
             assert!(!found.contains(&std::process::id()));
+            let proc = Path::new("/proc");
+            assert!(another_build(proc, not_appimage.0.id()), "the service is asked about by its process");
+            assert!(!another_build(proc, std::process::id()));
+            assert!(!another_build(proc, unrelated.0.id()));
         }
 
         #[test]
