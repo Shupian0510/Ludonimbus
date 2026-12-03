@@ -8,7 +8,7 @@
 // A platform's logo is its program's own icon (crates/core/src/logos.rs);
 // without the program, its name alone.
 import { useEffect, useMemo, useReducer, useState } from "react";
-import { api, errorText, type Found, type Overview, type PlatformView, type Settings, type SteamCloudApp } from "../api";
+import { api, errorText, type Found, type Overview, type PlatformView, type Settings, type SteamCloudApp, type SteamCloudDone } from "../api";
 import { bytes } from "../format";
 import { currentLang, msg, useT } from "../i18n";
 import { onPlatform, savesKnown, type Scan, steamable, SteamOffer } from "./addScan";
@@ -294,12 +294,14 @@ interface PlatformGame {
   key: string | null;
   /** One of Steam's own games. */
   app?: SteamCloudApp;
+  /** Where its saves are isn't known, as adding it said (one of Steam's own games). */
+  unknown?: boolean;
   /** Found by the scan (every other platform's games). */
   found?: Found;
 }
 
-/** It can be added as it is: not added yet, and its saves are known (Steam's own games always). */
-const addable = (g: PlatformGame) => !g.key && (!!g.app || (!!g.found && savesKnown(g.found)));
+/** It can be added as it is: not added yet, and its saves are known (Steam's own games: unless adding it said otherwise). */
+const addable = (g: PlatformGame) => !g.key && ((!!g.app && !g.unknown) || (!!g.found && savesKnown(g.found)));
 
 /** How a platform game's saves stand here: the files found, still looking, or not known yet. */
 function SavesState({ f, scanning }: { f: Found; scanning: boolean }) {
@@ -391,8 +393,9 @@ export function PlatformsTab({
         icon: overview.games.find((g) => g.key === x.key)?.art.icon ?? x.icon ?? null,
         key: x.key,
         app: x,
+        unknown: scan.steamUnknown.has(x.appid),
       })),
-    [steam.apps, overview.games],
+    [steam.apps, overview.games, scan.steamUnknown],
   );
 
   const gamesOf = (key: string): PlatformGame[] => (key === "steam" ? steamGames : (byPlatform.get(key) ?? []));
@@ -420,12 +423,32 @@ export function PlatformsTab({
     await Promise.all([scan.refresh(), overview.steamFound ? loadSteam() : null]);
   };
 
+  /** Looking for a game's saves: one the scan found, or one of Steam's own. */
+  const findSaves = async (g: PlatformGame) => {
+    try {
+      const f = g.found ?? (g.app ? await api.steamCloudFound(g.app.appid) : null);
+      if (f) scan.setFinder(f);
+    } catch (e) {
+      ui.toast(errorText(e), "bad");
+    }
+  };
+
+  /** Games whose saves nothing knows: their rows offer to look for them; one added alone is looked for at once. */
+  const savesToFind = async (done: SteamCloudDone[], one: PlatformGame | null) => {
+    const unknown = done.filter((d) => d.savesUnknown).map((d) => d.appid);
+    if (unknown.length === 0) return;
+    scan.addSteamUnknown(unknown);
+    if (one) await findSaves(one);
+    else ui.toast(msg().addGame.steamUnknown(unknown.length), "warn");
+  };
+
   /** Add Steam's own games, as Back up; to Sync, the ones Steam Cloud keeps go through taking them over. */
-  const addSteam = async (apps: SteamCloudApp[], as: "backup" | "sync") => {
+  const addSteam = async (apps: SteamCloudApp[], as: "backup" | "sync", one: PlatformGame | null) => {
     try {
       const done = await api.steamCloudAdd(apps.map((x) => x.appid));
       const ok = done.filter((d) => d.key && !d.error);
-      const failed = done.filter((d) => d.error).map((d) => `${apps.find((x) => x.appid === d.appid)?.name ?? d.appid}：${d.error}`);
+      await savesToFind(done, one);
+      const failed = done.filter((d) => d.error && !d.savesUnknown).map((d) => `${apps.find((x) => x.appid === d.appid)?.name ?? d.appid}：${d.error}`);
       if (ok.length === 1) ui.toast(msg().addGame.added(apps.find((x) => x.appid === ok[0].appid)?.name ?? ""));
       else if (ok.length > 1) ui.toast(msg().addGame.addedMany(ok.length));
       if (failed.length) ui.toast(failed.join("\n"), "bad");
@@ -450,7 +473,7 @@ export function PlatformsTab({
   const add = async (games: PlatformGame[], opts: { steamAs: "backup" | "sync"; toSteam: boolean }) => {
     const apps = games.flatMap((g) => (g.app ? [g.app] : []));
     const scanned = games.flatMap((g) => (g.found ? [g.found] : []));
-    if (apps.length) await addSteam(apps, opts.steamAs);
+    if (apps.length) await addSteam(apps, opts.steamAs, games.length === 1 ? games[0] : null);
     if (scanned.length) {
       const done = await addFound(scanned, opts.toSteam);
       // One game, by its own button: what's left to set for it (its saves, Steam, its cover).
@@ -524,7 +547,7 @@ export function PlatformsTab({
             </Button>
           )}
         </div>
-        {isSteam && steam.apps && steam.apps.length > 0 && <SteamBulkBar apps={steam.apps} onChanged={changed} />}
+        {isSteam && steam.apps && steam.apps.length > 0 && <SteamBulkBar apps={steam.apps} onChanged={changed} onUnknown={(done) => savesToFind(done, null)} />}
         <details className="pf-where" open={games.length === 0}>
           <summary>
             <span>{a.where}</span>
@@ -560,7 +583,7 @@ export function PlatformsTab({
                     <span className="ag-name" title={g.found?.exe ?? g.name}>
                       {g.name}
                     </span>
-                    <span className="ag-cell">{g.app ? <CloudMark app={g.app} /> : g.found && <SavesState f={g.found} scanning={scan.scanning} />}</span>
+                    <span className="ag-cell">{g.unknown && !g.key ? <span className="muted small">{a.savesUnknown}</span> : g.app ? <CloudMark app={g.app} /> : g.found && <SavesState f={g.found} scanning={scan.scanning} />}</span>
                     <span className="ag-action" onClick={(e) => e.stopPropagation()}>
                       {g.key ? (
                         <>
@@ -574,11 +597,9 @@ export function PlatformsTab({
                           {a.addOne}
                         </Button>
                       ) : (
-                        g.found && (
-                          <Button small icon="search" onClick={() => scan.setFinder(g.found!)}>
-                            {a.pickSaves}
-                          </Button>
-                        )
+                        <Button small icon="search" onClick={() => findSaves(g)}>
+                          {a.pickSaves}
+                        </Button>
                       )}
                     </span>
                   </div>

@@ -575,6 +575,23 @@ pub fn steam_auto_cloud(userdata: &Path, appid: u32, places: &Places, install: O
         .collect()
 }
 
+/// The folders the game's developer told Steam Cloud to sync
+/// ([`crate::autocloud::declared`]), known before Steam synced the game
+/// here, or the game saved.
+pub fn steam_declared(userdata: &Path, appid: u32, places: &Places, install: Option<&Path>) -> Vec<Hint> {
+    let Some(cloud) = userdata.parent().and_then(|root| crate::appinfo::cloud(root, appid)) else { return Vec::new() };
+    let mut out: Vec<Hint> = Vec::new();
+    for account in subdirs(userdata) {
+        for (f, _) in crate::autocloud::declared(&cloud, &name_of(&account), places, install) {
+            if !out.iter().any(|h| h.path == f.dir && h.files == f.files) {
+                let reason = crate::tr!("Steam 云会同步这里的存档（应用 {appid}）", "Steam Cloud would sync the saves here (app {appid})");
+                out.push(Hint { path: f.dir, files: f.files, reason, likely: true, score: 310 });
+            }
+        }
+    }
+    out
+}
+
 // ---------------------------------------------------------------------------
 // The game folder
 

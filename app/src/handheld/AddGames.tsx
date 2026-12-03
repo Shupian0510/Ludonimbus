@@ -155,9 +155,12 @@ export function AddGames({
     try {
       const results = await api.steamCloudAdd(list.map((a) => a.appid));
       const failed = new Set(results.filter((r) => r.error).map((r) => r.appid));
-      setAppsUnknown((s) => new Set([...s, ...failed]));
+      const unknown = results.filter((r) => r.savesUnknown).map((r) => r.appid);
+      const other = results.find((r) => r.error && !r.savesUnknown);
+      if (other?.error) ui.toast(other.error, "bad");
+      setAppsUnknown((s) => new Set([...s, ...unknown]));
       setDone((s) => new Set([...s, ...list.filter((a) => !failed.has(a.appid)).map(steamId)]));
-      return { added: list.length - failed.size, unknown: failed.size };
+      return { added: list.length - failed.size, unknown: unknown.length };
     } catch (e) {
       ui.toast(errorText(e), "bad");
       return { added: 0, unknown: 0 };

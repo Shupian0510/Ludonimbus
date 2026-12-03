@@ -1099,10 +1099,12 @@ pub struct AppCloud {
     /// How the last sync went (`last_sync_state`: `synchronized`,
     /// `changesincloud`, …); `None` when Steam has noted nothing.
     pub sync_state: Option<String>,
-    /// Steam has synced the game with Steam Cloud on this device: its
-    /// settings have a `cloud` block for the game, or it keeps the list of
-    /// the game's files in the cloud (`remotecache.vdf`). A game without
-    /// Steam Cloud has neither. Assumed when Steam's settings can't be read.
+    /// Steam Cloud keeps the game's saves. Steam has synced it on this
+    /// device: its settings have a `cloud` block for the game, or it keeps
+    /// the list of the game's files in the cloud (`remotecache.vdf`). Or it
+    /// will, the next time the game runs: the game has Steam Cloud
+    /// ([`crate::appinfo`]) and no switch is off. Assumed when Steam's
+    /// settings can't be read.
     pub used: bool,
     /// The game's own switch ("Keep game saves in the Steam Cloud").
     pub enabled: bool,
@@ -1155,16 +1157,19 @@ pub fn played_apps(root: &Path) -> std::collections::HashSet<u32> {
 /// Steam Cloud and the game `appid`, as Steam's files say. A switch counts
 /// as off only when it is written down as off: a missing file or key is on.
 /// A game counts as one Steam Cloud doesn't keep only when the account's
-/// settings were read and say nothing of a cloud sync of it.
+/// settings were read and say nothing of a cloud sync of it, and it has no
+/// Steam Cloud or a switch is off.
 pub fn app_cloud(root: &Path, account: &str, appid: u32) -> AppCloud {
     let id = appid.to_string();
     let local = read_text(&localconfig_path(root, account));
     let block = local.as_ref().and_then(|d| LOCAL_APPS.iter().copied().chain([id.as_str(), "cloud"]).try_fold(d, |t, k| t.get(k)));
     let sync_state = block.and_then(|c| c.get("last_sync_state")).and_then(vdf::Text::as_str).map(str::to_string);
-    let used = local.is_none() || block.is_some() || root.join("userdata").join(account).join(&id).join("remotecache.vdf").is_file();
+    let synced = local.is_none() || block.is_some() || root.join("userdata").join(account).join(&id).join("remotecache.vdf").is_file();
     let shared = read_text(&sharedconfig_path(root, account));
     let steam = shared.as_ref().and_then(|d| SHARED_STEAM.iter().try_fold(d, |t, k| t.get(k)));
-    AppCloud { sync_state, used, enabled: !game_cloud_off(steam, appid), global: !global_cloud_off(steam) }
+    let (enabled, global) = (!game_cloud_off(steam, appid), !global_cloud_off(steam));
+    let used = synced || (enabled && global && crate::appinfo::cloud(root, appid).is_some_and(|c| c.has_room()));
+    AppCloud { sync_state, used, enabled, global }
 }
 
 /// Whether Steam Cloud is on for the account as a whole (its switch for

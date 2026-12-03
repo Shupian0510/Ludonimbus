@@ -456,6 +456,8 @@ pub struct GameFiles {
     pub files: Vec<FileRule>,
     /// The names of the folders it is installed in (`installDir`).
     pub install_dirs: Vec<String>,
+    /// Its own Steam app id (not those of other editions, `steamExtra`).
+    pub steam_id: Option<u32>,
 }
 
 /// A key of the manifest as text (an install folder may be named `1979`).
@@ -515,6 +517,7 @@ fn game_files_of(v: &serde_yaml::Value) -> GameFiles {
     if let Some(dirs) = v.get("installDir").and_then(serde_yaml::Value::as_mapping) {
         out.install_dirs = dirs.keys().filter_map(key_text).collect();
     }
+    out.steam_id = v.get("steam").and_then(|s| s.get("id")).and_then(serde_yaml::Value::as_u64).and_then(|id| id.try_into().ok());
     out
 }
 

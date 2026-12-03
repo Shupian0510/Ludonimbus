@@ -18,7 +18,7 @@ syncState: string | null,
  */
 cloudEnabled: boolean, 
 /**
- * Steam Cloud syncs it on this device (not: the game has none).
+ * Steam Cloud keeps it ([`AppCloud::used`]).
  */
 cloudUsed: boolean, 
 /**

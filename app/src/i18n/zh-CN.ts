@@ -1917,6 +1917,7 @@ export const addGame = {
   steamCloudInstalled: "Steam 已安装这个游戏，Steam 云在同步它的存档",
   steamCloudFolder: "存档都在 Steam 云的文件夹里",
   pickSaves: "找存档位置…",
+  steamUnknown: (n: number) => `${n} 个游戏还不知道存档位置，点右边的「找存档位置…」`,
   view: "查看",
   scanFolder: "扫描文件夹…",
   notInSteamOne: (name: string) => `「${name}」还不在 Steam 里。`,

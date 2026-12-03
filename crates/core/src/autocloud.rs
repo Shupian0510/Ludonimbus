@@ -1,4 +1,6 @@
-//! Where Steam Cloud keeps a game's files, as Steam itself wrote them down.
+//! Where Steam Cloud keeps a game's files, as Steam itself wrote them down:
+//! the files it synced on this device, and the folders its developer told
+//! it to sync.
 //!
 //! Steam lists every file it syncs for a game in
 //! `<Steam>/userdata/<account>/<appid>/remotecache.vdf`: its path below one
@@ -19,7 +21,13 @@
 //! A game may have Steam send one of these folders elsewhere on one system
 //! (root overrides): only files found where their folder's number says are
 //! taken at their word ([`placed`]).
+//!
+//! A game Steam never synced on this device (just installed, played with
+//! Steam Cloud off) has no such records. What its developer set up in
+//! Steamworks is on the device all the same ([`crate::appinfo`]), root
+//! overrides included: [`declared`] says where those folders are here.
 
+use crate::appinfo::Cloud;
 use crate::savefind::hints::Places;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -28,6 +36,9 @@ use std::path::{Path, PathBuf};
 pub const STEAM_FOLDER: u32 = 0;
 /// Steam's number for the game's folder.
 const GAME_FOLDER: u32 = 1;
+/// The user's folder on Windows. Steam has a number for it too, which none
+/// of the files looked at has.
+const WINDOWS_HOME: u32 = u32::MAX;
 
 /// A file Steam Cloud keeps for a game: the folder it is below (Steam's
 /// number) and its path there, `/`-separated.
@@ -74,6 +85,7 @@ pub fn root_dir(root: u32, app_dir: &Path, places: &Places, install: Option<&Pat
         (4, false) => Some(places.roaming.clone()),
         (9, false) => places.saved_games.clone(),
         (12, false) => places.locallow.clone(),
+        (WINDOWS_HOME, false) => Some(places.home.clone()),
         (14, true) => Some(places.home.clone()),
         (15, true) => Some(places.local.clone()),
         (16, true) => Some(places.roaming.clone()),
@@ -169,6 +181,180 @@ pub fn folders(app_dir: &Path, places: &Places, install: Option<&Path>) -> Vec<F
         }
     }
     out
+}
+
+/// Steam's number for a folder by its name in Steamworks.
+fn root_number(name: &str) -> Option<u32> {
+    const NAMES: [(&str, u32); 10] = [
+        ("gameinstall", GAME_FOLDER),
+        ("WinMyDocuments", 2),
+        ("WinAppDataLocal", 3),
+        ("WinAppDataRoaming", 4),
+        ("WinSavedGames", 9),
+        ("WinAppDataLocalLow", 12),
+        ("WindowsHome", WINDOWS_HOME),
+        ("LinuxHome", 14),
+        ("LinuxXdgDataHome", 15),
+        ("LinuxXdgConfigHome", 16),
+    ];
+    NAMES.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, number)| *number)
+}
+
+/// The folders a game's developer told Steam to sync (Auto-Cloud,
+/// [`crate::appinfo`]), for the system the game runs on, whether or not they
+/// are there yet. `account` is the Steam account's id. A folder named after
+/// the account matches every account's, like [`folders`]. Left out: what
+/// would take in a folder other programs use too (files right in
+/// Documents, AppData… by a wildcard alone, or everything in the game's
+/// folder), and what can't be read for certain.
+///
+/// With each folder a file it would hold, made up: to see whether other
+/// rules name the same place.
+pub fn declared(cloud: &Cloud, account: &str, places: &Places, install: Option<&Path>) -> Vec<(Folder, PathBuf)> {
+    let os = if places.linux { "Linux" } else { "Windows" };
+    // By folder and the wildcards that follow it: the files in it, and
+    // those anywhere below.
+    type Globs = std::collections::BTreeSet<String>;
+    let mut groups: BTreeMap<(u32, PathBuf, String, bool), (Globs, PathBuf)> = BTreeMap::new();
+    for s in &cloud.saves {
+        if !s.platforms.is_empty() && !s.platforms.iter().any(|p| p.eq_ignore_ascii_case(os) || p.eq_ignore_ascii_case("all")) {
+            continue;
+        }
+        let (root, path) = redirected(cloud, &s.root, &s.path, os);
+        let Some(base) = root_number(&root).and_then(|n| Some((n, root_dir(n, Path::new(""), places, install)?))) else { continue };
+        let (number, base) = base;
+        let Some(names) = names_of(&path) else { continue };
+        let Some(file) = name_glob(if s.pattern.trim().is_empty() { "*" } else { s.pattern.trim() }, account, false) else { continue };
+        let Some(parts) = names.iter().enumerate().map(|(i, n)| name_glob(n, account, i == 0)).collect::<Option<Vec<_>>>() else { continue };
+        let fixed = parts.iter().position(Glob::is_wild).unwrap_or(parts.len());
+        let dir = parts[..fixed].iter().fold(base.clone(), |p, g| below(&p, &g.sample));
+        let whole = file.glob.chars().all(|c| matches!(c, '*' | '.'));
+        if fixed == 0 || places.never_offered(&dir) {
+            let game = number == GAME_FOLDER && fixed == 0;
+            let named = file.glob.split('.').next().unwrap_or_default().chars().any(char::is_alphanumeric);
+            // Every file of a type in a folder other programs use too.
+            if whole || fixed < parts.len() || !(game || named && !s.recursive) {
+                continue;
+            }
+        }
+        let wild: String = parts[fixed..].iter().map(|g| format!("{}/", g.glob)).collect();
+        let sample = parts[fixed..].iter().fold(dir.clone(), |p, g| p.join(&g.sample)).join(&file.sample);
+        let glob = if whole { "*".to_string() } else { file.glob };
+        groups.entry((number, dir, wild, s.recursive)).or_insert_with(|| (Globs::new(), sample)).0.insert(glob);
+    }
+    groups
+        .into_iter()
+        .map(|((root, dir, wild, recursive), (globs, sample))| {
+            let files = match globs.contains("*") {
+                // A pattern takes in what is below the folders it names.
+                true if wild.is_empty() => None,
+                true => Some(format!("{wild}**")),
+                false => Some(format!("{wild}{}{}", if recursive { "**/" } else { "" }, any_of(&globs))),
+            };
+            (Folder { root, dir, files }, sample)
+        })
+        .collect()
+}
+
+/// Where what is below `root`/`path` is on the system `os` (root
+/// overrides).
+fn redirected(cloud: &Cloud, root: &str, path: &str, os: &str) -> (String, String) {
+    let Some(o) = cloud.overrides.iter().find(|o| o.root.eq_ignore_ascii_case(root) && o.os.eq_ignore_ascii_case(os)) else {
+        return (root.to_string(), path.to_string());
+    };
+    let slashes = |s: &str| s.replace('\\', "/");
+    let mut path = slashes(path);
+    for (find, with) in &o.replace {
+        let (find, with) = (slashes(find), slashes(with));
+        path = match find.is_empty() {
+            true => format!("{with}/{path}"),
+            false => path.replace(&find, &with),
+        };
+    }
+    if !o.add_path.is_empty() {
+        path = format!("{}/{path}", slashes(&o.add_path));
+    }
+    (o.instead.clone(), path)
+}
+
+/// The names of a path. `None` when it could lead elsewhere.
+fn names_of(path: &str) -> Option<Vec<String>> {
+    let path = path.replace('\\', "/");
+    let names: Vec<String> = path.split('/').map(str::trim).filter(|n| !n.is_empty() && *n != ".").map(str::to_string).collect();
+    names.iter().all(|n| n != ".." && !n.contains(':')).then_some(names)
+}
+
+/// A name of Steamworks' as a wildcard, with a name it matches.
+struct Glob {
+    glob: String,
+    sample: String,
+}
+
+impl Glob {
+    fn is_wild(&self) -> bool {
+        self.glob.contains('*') || self.glob.contains('?')
+    }
+}
+
+/// A file or folder name set in Steamworks: `*` and `?` are wildcards, and
+/// the account's id ([`{64BitSteamID}`, `{Steam3AccountID}`]) matches every
+/// account's (`own`: is the account's own, where a wildcard would match any
+/// folder there is). `None` with a placeholder not known.
+fn name_glob(name: &str, account: &str, own: bool) -> Option<Glob> {
+    let id64 = account.parse::<u64>().ok().map(|id| (id + 76_561_197_960_265_728).to_string());
+    let (mut glob, mut sample) = (String::new(), String::new());
+    let mut rest = name;
+    while let Some(c) = rest.chars().next() {
+        rest = &rest[c.len_utf8()..];
+        match c {
+            '{' => {
+                let (token, after) = rest.split_once('}')?;
+                let id = match token.to_ascii_lowercase().as_str() {
+                    "64bitsteamid" => id64.clone()?,
+                    "steam3accountid" => account.to_string(),
+                    _ => return None,
+                };
+                glob.push_str(if own { &id } else { "*" });
+                sample.push_str(&id);
+                rest = after;
+            }
+            '*' | '?' => {
+                glob.push(c);
+                sample.push('x');
+            }
+            '[' | ']' | '}' | ',' => {
+                glob.push_str(&escape(&c.to_string()));
+                sample.push(c);
+            }
+            c => {
+                glob.push(c);
+                sample.push(c);
+            }
+        }
+    }
+    Some(Glob { glob, sample })
+}
+
+/// `dir`/`name`, as the folder there is spelled: Steam's settings are
+/// written for Windows, where any letter case is the same folder.
+fn below(dir: &Path, name: &str) -> PathBuf {
+    let exact = dir.join(name);
+    if exact.exists() && !cfg!(windows) {
+        return exact;
+    }
+    let same = |e: &std::fs::DirEntry| e.file_name().to_string_lossy().to_lowercase() == name.to_lowercase();
+    std::fs::read_dir(dir).into_iter().flatten().flatten().find(same).map(|e| e.path()).unwrap_or(exact)
+}
+
+/// One wildcard for several (`*.{bmp,dat}`).
+fn any_of(globs: &std::collections::BTreeSet<String>) -> String {
+    let list: Vec<&str> = globs.iter().map(String::as_str).collect();
+    let types: Option<Vec<&str>> = list.iter().map(|g| g.strip_prefix("*.").filter(|t| !t.contains('*'))).collect();
+    match (list.as_slice(), types) {
+        ([one], _) => one.to_string(),
+        (_, Some(types)) => format!("*.{{{}}}", types.join(",")),
+        _ => format!("{{{}}}", list.join(",")),
+    }
 }
 
 /// The files of the types of `names` anywhere below a folder
@@ -396,6 +582,134 @@ mod tests {
         put(&home, "Saved Games/FALCOM/ed8_psv3/save000.dat");
         let got = folders(&app, &Places::linux(&home), None);
         assert_eq!(got, vec![Folder { root: 14, dir: home.join(".config").join("Falcom"), files: Some("**/*.sav".into()) }]);
+    }
+
+    /// What a developer set up: folder, files, anywhere below.
+    fn set_up(root: &str, path: &str, pattern: &str, recursive: bool) -> crate::appinfo::SaveFiles {
+        crate::appinfo::SaveFiles { root: root.into(), path: path.into(), pattern: pattern.into(), recursive, platforms: Vec::new() }
+    }
+
+    /// What [`declared`] says of `saves` on Windows: folder below the home
+    /// folder `home` (`install` for the game's) and files.
+    fn said(saves: Vec<crate::appinfo::SaveFiles>, home: &Path) -> Vec<(String, Option<String>)> {
+        let cloud = Cloud { quota: 1, max_files: 1, saves, overrides: Vec::new() };
+        let install = home.join("install");
+        declared(&cloud, "1436336854", &Places::windows(home), Some(&install))
+            .into_iter()
+            .map(|(f, _)| (f.dir.strip_prefix(home).unwrap().to_string_lossy().replace('\\', "/"), f.files))
+            .collect()
+    }
+
+    #[test]
+    fn folders_set_up_for_a_game_never_synced_here() {
+        // The Asian edition of Trails of Cold Steel III: another app, with a
+        // folder of its own.
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("me");
+        let dir = "Falcom/Sen_no_Kiseki_III";
+        let sen3 = vec![set_up("WinSavedGames", dir, "*.dat", false), set_up("WinSavedGames", dir, "*.bmp", false)];
+        assert_eq!(said(sen3.clone(), &home), [("Saved Games/Falcom/Sen_no_Kiseki_III".into(), Some("*.{bmp,dat}".into()))]);
+        // A file it would hold, to compare other rules with.
+        let cloud = Cloud { quota: 1, max_files: 1, saves: sen3, overrides: Vec::new() };
+        let got = declared(&cloud, "1436336854", &Places::windows(&home), None);
+        assert_eq!(got[0].1, home.join("Saved Games").join("Falcom").join("Sen_no_Kiseki_III").join("x.dat"));
+        let roots = BTreeMap::from([("home".to_string(), home.clone())]);
+        assert_eq!(pattern(&got[0].0, &roots), "{home}/Saved Games/Falcom/Sen_no_Kiseki_III/*.{bmp,dat}");
+        // Not for Linux itself; a Windows game under Proton has Windows' folders.
+        assert!(declared(&cloud, "1436336854", &Places::linux(&home), None).is_empty());
+
+        // Slashes either way, files anywhere below, one system only.
+        let mut mac = set_up("WinAppDataLocal", "Mac", "*", true);
+        mac.platforms = vec!["MacOS".into()];
+        let more = vec![
+            set_up("WinAppDataLocalLow", "CherryPicker\\D1AL-ogue\\", "*.dat", true),
+            set_up("gameinstall", "/www/save", "*.*", true),
+            set_up("WinMyDocuments", "Saved Games/Hades", "Profile*.sav", false),
+            set_up("windowshome", "Documents/[StellarBlade]", "a,b.sav", false),
+            mac,
+        ];
+        assert_eq!(
+            said(more, &home),
+            [
+                ("install/www/save".into(), None),
+                ("Documents/Saved Games/Hades".into(), Some("Profile*.sav".into())),
+                ("AppData/LocalLow/CherryPicker/D1AL-ogue".into(), Some("**/*.dat".into())),
+                ("Documents/[StellarBlade]".into(), Some("a[,]b.sav".into())),
+            ]
+        );
+    }
+
+    #[test]
+    fn folders_set_up_by_account_and_shared_ones() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("me");
+        // Every account's saves; the account's own where any folder would match.
+        let accounts = vec![
+            set_up("WinAppDataRoaming", "SEGA/P5R/Steam/{64BitSteamID}/savedata", "*", true),
+            set_up("WinAppDataRoaming", "Sega/Yakuza/{Steam3AccountID}", "*.sav", true),
+            set_up("WinMyDocuments", "{Steam3AccountID}/x", "*.sav", false),
+            set_up("WinAppDataLocal", "Game", "slot_{64BitSteamID}.sav", false),
+            set_up("WinAppDataLocal", "Other/{UnknownThing}", "*", true),
+        ];
+        assert_eq!(
+            said(accounts, &home),
+            [
+                ("Documents/1436336854/x".into(), Some("*.sav".into())),
+                ("AppData/Local/Game".into(), Some("slot_*.sav".into())),
+                ("AppData/Roaming/SEGA/P5R/Steam".into(), Some("*/savedata/**".into())),
+                ("AppData/Roaming/Sega/Yakuza".into(), Some("*/**/*.sav".into())),
+            ]
+        );
+        // Files right in a folder other programs use: by name only. In the
+        // game's: never all of them.
+        let shared = vec![
+            set_up("WinMyDocuments", "", "*", false),
+            set_up("WinMyDocuments", "/", "*.json", false),
+            set_up("WinMyDocuments", "My Games", "*.sav", true),
+            set_up("WinMyDocuments", ".", "mygame.sav", false),
+            set_up("gameinstall", "", "*.*", true),
+            set_up("gameinstall", ".", "*.sav", false),
+            set_up("WinAppDataLocal", "../elsewhere", "*", true),
+            set_up("MacHome", "x", "*", true),
+        ];
+        assert_eq!(said(shared, &home), [("install".into(), Some("*.sav".into())), ("Documents".into(), Some("mygame.sav".into()))]);
+    }
+
+    #[test]
+    fn folders_set_up_elsewhere_on_a_system() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (home, install) = (tmp.path().join("me"), tmp.path().join("game"));
+        let to = |root: &str, os: &str, instead: &str, add: &str, replace: &[(&str, &str)]| crate::appinfo::Override {
+            root: root.into(),
+            os: os.into(),
+            instead: instead.into(),
+            add_path: add.into(),
+            replace: replace.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect(),
+        };
+        let dirs = |saves, overrides, places: &Places| -> Vec<PathBuf> {
+            declared(&Cloud { quota: 1, max_files: 1, saves, overrides }, "1", places, Some(&install)).into_iter().map(|(f, _)| f.dir).collect()
+        };
+        // Spiritfarer: in the game's folder, but LocalLow on Windows and
+        // ~/.config on Linux.
+        let spirit = || {
+            vec![
+                to("gameinstall", "Windows", "WinAppDataLocalLow", "Thunder Lotus Games/Spiritfarer", &[]),
+                to("gameinstall", "Linux", "LinuxHome", ".config/unity3d/Thunder Lotus Games/Spiritfarer", &[]),
+            ]
+        };
+        let saves = || vec![set_up("gameinstall", ".", "*.sav", false)];
+        let low = home.join("AppData").join("LocalLow").join("Thunder Lotus Games").join("Spiritfarer");
+        assert_eq!(dirs(saves(), spirit(), &Places::windows(&home)), [low]);
+        let unity = home.join(".config").join("unity3d").join("Thunder Lotus Games").join("Spiritfarer");
+        assert_eq!(dirs(saves(), spirit(), &Places::linux(&home)), [unity]);
+        // Hollow Knight on Linux: the path is replaced; with nothing to
+        // find, the new one goes in front.
+        let knight = || vec![set_up("WinAppDataLocalLow", "Team Cherry/Hollow Knight", "*.dat", false)];
+        let replace = [("Team Cherry/Hollow Knight", ".config/unity3d/Team Cherry/Hollow Knight")];
+        let want = home.join(".config").join("unity3d").join("Team Cherry").join("Hollow Knight");
+        assert_eq!(dirs(knight(), vec![to("WinAppDataLocalLow", "Linux", "LinuxHome", "", &replace)], &Places::linux(&home)), std::slice::from_ref(&want));
+        let front = [("", ".config/unity3d")];
+        assert_eq!(dirs(knight(), vec![to("WinAppDataLocalLow", "Linux", "LinuxHome", "", &front)], &Places::linux(&home)), [want]);
     }
 
     #[test]
