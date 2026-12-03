@@ -1802,11 +1802,32 @@ pub fn locate_in_emulators(cfg: &AppConfig, a: &Adapter, g: &GameEntry, programs
     first
 }
 
-/// The install of a game in the library that has no exe yet.
+/// The platform whose version of a game the library's `g` is, as far as it
+/// is known: its own install's, else the one its saves in the cloud are of.
+fn store_of(cfg: &AppConfig, g: &GameEntry) -> Option<String> {
+    let known = |k: &String| matches!(k.as_str(), "steam" | "epic" | "gog" | "xbox");
+    let own = Some(crate::cloud::upgrade::line_kind(g)).filter(known);
+    own.or_else(|| g.installed_by.clone().filter(known)).or_else(|| savelib::store_of(cfg, &savelib::cached(cfg), &g.key))
+}
+
+/// The installs a game of the platform `store` can be: that platform's
+/// first. The Xbox app's version of a game is another version than every
+/// other platform's, and keeps its saves differently.
+fn of_store(mut installs: Vec<Install>, store: &str) -> Vec<Install> {
+    installs.retain(|i| (i.store == "xbox" || xbox::content_dir(&i.dir).is_some()) == (store == "xbox"));
+    installs.sort_by_key(|i| i.store != store);
+    installs
+}
+
+/// The install of a game in the library that has no exe yet: of the platform
+/// its saves are of, when that is known.
 fn locate_install(cfg: &AppConfig, g: &GameEntry) -> Option<PathBuf> {
     let titles: Vec<String> = g.ludusavi_title.iter().cloned().chain([g.name.clone()]).collect();
     let manifest = ludusavi::manifest_info(&titles.iter().cloned().collect());
-    let all = installs(cfg);
+    let all = match store_of(cfg, g) {
+        Some(store) => of_store(installs(cfg), &store),
+        None => installs(cfg),
+    };
     titles.iter().find_map(|t| {
         let dirs = manifest.get(t).map(|m| m.install_dirs.clone()).unwrap_or_default();
         locate(&all, t, &dirs).map(|(_, exe)| exe)
@@ -1822,6 +1843,17 @@ mod tests {
         assert_eq!(match_key("Hollow Knight™"), "hollowknight");
         assert_eq!(match_key("火焰纹章：万缕千丝"), "火焰纹章万缕千丝");
         assert_eq!(match_key("The Witcher 3: Wild Hunt"), "thewitcher3wildhunt");
+    }
+
+    #[test]
+    fn a_game_is_found_as_the_platform_s_version_its_saves_are_of() {
+        let at =
+            |store: &str, dir: &str| Install { store: store.into(), name: "Denshattack!".into(), dir: util::test_path(dir), exe: None, by_dir_only: false };
+        let all = vec![at("xbox", r"C:\XboxGames\Denshattack!"), at("folder", r"D:\Games\Denshattack!"), at("gog", r"D:\GOG Games\Denshattack!")];
+        let stores = |store: &str| of_store(all.clone(), store).into_iter().map(|i| i.store).collect::<Vec<_>>();
+        assert_eq!(stores("xbox"), ["xbox"]);
+        assert_eq!(stores("steam"), ["folder", "gog"]);
+        assert_eq!(stores("gog"), ["gog", "folder"]);
     }
 
     #[test]

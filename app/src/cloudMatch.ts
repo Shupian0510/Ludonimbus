@@ -54,10 +54,10 @@ export function steamFound(i: OtherInstall): Found | null {
 /** The game platform a PC game found here is of; null when it is of none, or it isn't known. */
 const storeOf = (f: Found): string | null => (f.storeAppid != null ? "steam" : (f.platform ?? (f.source === "xbox" || f.installStore === "xbox" ? "xbox" : null)));
 
-/** The platforms a cloud game's saves are of, as far as its save lines and the devices that have it say. */
+/** The platforms a cloud game's saves are of: what its own save line says, else the devices that have it. */
 function storesOf(game: CloudOnlyView): Set<string> {
   const out = new Set<string>();
-  if (game.installedBy) out.add(game.installedBy);
+  if (game.installedBy) return out.add(game.installedBy);
   if (game.source.kind === "xbox") out.add("xbox");
   for (const d of game.devices) {
     if (d.added && d.platform.startsWith("pc:")) out.add(d.platform.slice("pc:".length));
@@ -65,12 +65,20 @@ function storesOf(game: CloudOnlyView): Set<string> {
   return out;
 }
 
+/** A PC game of any store: the kind of which one game can have several versions with saves of their own. */
+const isPc = (g: CloudOnlyView) => !["emulator", "console", "recomp"].includes(g.source.kind);
+
+/** The cloud's other PC versions of the same game. */
+const versionsBeside = (game: CloudOnlyView, games: CloudOnlyView[]) =>
+  isPc(game) ? games.filter((o) => o !== game && isPc(o) && (o.family === game.family || same(o.ludusaviTitle, game.ludusaviTitle) || same(o.name, game.name))) : [];
+
 /**
  * How well the game `f` found here is the cloud's `game`: the smaller the
  * better, null when it is another game or another version of it. `family`:
- * the game `f` is a version of, when that is known.
+ * the game `f` is a version of, when that is known. `beside`: the cloud's
+ * other versions of the same game.
  */
-function fit(game: CloudOnlyView, f: Found, family: string | null): number | null {
+function fit(game: CloudOnlyView, f: Found, family: string | null, beside: CloudOnlyView[]): number | null {
   if (f.registryOnly || f.addedKey) return null;
   // Managed here before, under this very key or on this card.
   if (f.wrappedKey === game.key || f.record === game.key) return 0;
@@ -94,6 +102,12 @@ function fit(game: CloudOnlyView, f: Found, family: string | null): number | nul
       // The Xbox app keeps saves in containers of its own.
       const xbox = stores.has("xbox");
       if (stores.size > 0 && (store === "xbox" ? !xbox : xbox && stores.size === 1)) return null;
+      // Another version of it could be this one just as well: not guessed, the user says which.
+      const alike = beside.some((o) => {
+        const theirs = storesOf(o);
+        return stores.size === 0 || theirs.size === 0 || theirs.has("xbox") === xbox;
+      });
+      if (alike && !(store && stores.has(store))) return null;
       return (store && stores.has(store) ? 1 : stores.size === 0 ? 2 : 3) + (title ? 0 : 0.5) + later;
     }
   }
@@ -117,8 +131,9 @@ export function matchCloud(games: CloudOnlyView[], found: Found[], installs: Oth
   }
   const pairs: { rank: number; game: CloudOnlyView; found: Found }[] = [];
   for (const game of games) {
+    const beside = versionsBeside(game, games);
     for (const f of all) {
-      const rank = fit(game, f, families.get(f) ?? null);
+      const rank = fit(game, f, families.get(f) ?? null, beside);
       if (rank !== null) pairs.push({ rank, game, found: f });
     }
   }

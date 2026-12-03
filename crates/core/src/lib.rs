@@ -77,6 +77,7 @@ pub mod ludusavi;
 pub mod millennium;
 pub mod nxlan;
 pub mod openlist;
+pub mod otherversion;
 pub mod paths;
 pub mod pause;
 pub mod playclock;

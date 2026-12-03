@@ -705,6 +705,23 @@ impl Cloud {
             .collect())
     }
 
+    /// What kind of install began each save line ([`v2::Line::kind`]), by
+    /// the line's folder: which platform's version a key's own saves are of,
+    /// also when its card has several. From the same reading of the records
+    /// as [`Cloud::record_kinds`]. Lines that don't say aren't listed.
+    pub fn line_kinds(&self) -> Result<BTreeMap<String, String>> {
+        if self.access()? == Access::Legacy {
+            return Ok(BTreeMap::new());
+        }
+        let library = self.library()?;
+        Ok(library
+            .records
+            .iter()
+            .filter_map(|r| library::resolve(&library.records, &r.id))
+            .flat_map(|card| card.lines.iter().filter_map(|l| Some((l.path.clone(), l.kind.clone()?))))
+            .collect())
+    }
+
     /// The folders of the save lines that have online auto-sync on
     /// ([`v2::Line::auto`]), over every card. From the same reading of the
     /// records as [`Cloud::record_tags`]. Nothing on a cloud of the older

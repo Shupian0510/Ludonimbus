@@ -17,7 +17,7 @@ use crate::paths;
 use crate::snapshot::{self, LocalState, SnapshotMeta, Trigger};
 use crate::state::{self, GameState};
 use crate::vv::{self, Vv};
-use anyhow::Result;
+use anyhow::{bail, Result};
 use chrono::Utc;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -309,6 +309,10 @@ fn note_line(ctx: &Ctx, game: &GameEntry, st: &GameState) -> Result<()> {
 
 /// Queue a snapshot of this device's saves.
 pub(super) fn stage_local(ctx: &Ctx, game: &GameEntry, place: &Place, view: &LineView, local: &LocalState, shot: &Shot) -> Result<Manifest> {
+    // Another version's saves don't become a version of this line.
+    if let Some(why) = crate::otherversion::into_line(game, crate::otherversion::kind_of_line(&ctx.cfg, place).as_deref(), local) {
+        bail!(why);
+    }
     let st = state::game(&game.key);
     note_line(ctx, game, &st)?;
     let device = ctx.device();

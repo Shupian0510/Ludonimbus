@@ -118,6 +118,10 @@ pub fn is_version(cached: &Cached, c: &CloudGame, g: &GameEntry) -> bool {
     }
     let xbox = |p: &str| p == "pc:xbox";
     let mine = xbox(&crate::sync::platform(g));
+    // Its own save line says which platform's it is, else the devices that have it.
+    if let Some(kind) = cached.own_kind(&c.key).filter(|k| matches!(*k, "steam" | "epic" | "gog" | "xbox")) {
+        return (kind == "xbox") == mine;
+    }
     let mut said = cached.presence.iter().flat_map(|p| &p.games).filter(|h| h.key == c.key && h.added && !h.platform.is_empty()).peekable();
     said.peek().is_none() || said.any(|h| xbox(&h.platform) == mine)
 }
@@ -236,21 +240,43 @@ pub struct Cached {
     /// the cloud has was saved on.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub kinds: BTreeMap<String, Vec<String>>,
+    /// What kind of install began each save line, by the line's folder
+    /// ([`crate::cloud::Cloud::line_kinds`]).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub line_kinds: BTreeMap<String, String>,
     /// Which games each device has, this one's too ([`crate::presence`]).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub presence: Vec<crate::presence::Presence>,
 }
 
-/// The game platform a game only the cloud has was saved on: the store
-/// (`steam`, `epic`, `gog`, `xbox`) every save line of its card began on.
-/// `None` when the lines say nothing, or name another kind of install or
-/// more than one platform: then it can't be told which version they are.
-pub fn store_of(cfg: &AppConfig, c: &Cached, key: &str) -> Option<String> {
-    let kinds = c.kinds.get(&crate::shelf::record_of(cfg, key))?;
-    match kinds.as_slice() {
-        [one] if matches!(one.as_str(), "steam" | "epic" | "gog" | "xbox") => Some(one.clone()),
-        _ => None,
+impl Cached {
+    /// What kind of install began the game's own save line: the one in the
+    /// folder named after its key. Its card may have other versions' lines
+    /// too (a game's Steam and Xbox versions are one card).
+    pub fn own_kind(&self, key: &str) -> Option<&str> {
+        self.line_kinds.get(&crate::cloud::v2::line_dir(key, crate::cloud::library::MAIN_LINE)).map(String::as_str)
     }
+
+    /// The kind of install the game's saves are from: its own line's, else
+    /// what the lines of its card say when they all say the same.
+    fn kind_of(&self, cfg: &AppConfig, key: &str) -> Option<String> {
+        if let Some(own) = self.own_kind(key) {
+            return Some(own.to_string());
+        }
+        match self.kinds.get(&crate::shelf::record_of(cfg, key)).map(Vec::as_slice) {
+            Some([one]) => Some(one.clone()),
+            _ => None,
+        }
+    }
+}
+
+/// The game platform a game only the cloud has was saved on: the store
+/// (`steam`, `epic`, `gog`, `xbox`) its own save line began on, else every
+/// save line of its card. `None` when the lines say nothing, or name another
+/// kind of install or more than one platform: then it can't be told which
+/// version it is.
+pub fn store_of(cfg: &AppConfig, c: &Cached, key: &str) -> Option<String> {
+    c.kind_of(cfg, key).filter(|k| matches!(k.as_str(), "steam" | "epic" | "gog" | "xbox"))
 }
 
 /// What a version's saves are: which versions can take them, for
@@ -305,17 +331,18 @@ pub fn files_of(g: &GameEntry) -> Option<String> {
     Some(format!("{reader}\n{}", eff.saves.join("\n")))
 }
 
-/// [`SaveFormat`] of a game only the cloud has. Its kind is what its card's
-/// save lines say, when they all say the same; lines that say nothing (made
-/// before 1.0) leave it to the game's definition, which tells an emulator's,
-/// a port's or the Switch's game but not which store a PC game is from.
+/// [`SaveFormat`] of a game only the cloud has. Its kind is what its own
+/// save line says, else its card's lines, when they all say the same; lines
+/// that say nothing (made before 1.0) leave it to the game's definition,
+/// which tells an emulator's, a port's or the Switch's game but not which
+/// store a PC game is from.
 pub fn cloud_format(cfg: &AppConfig, c: &Cached, game: &CloudGame) -> SaveFormat {
     let entry = entry_of(game);
-    let kind = match c.kinds.get(&crate::shelf::record_of(cfg, &game.key)).map(Vec::as_slice) {
-        Some([one]) => Some(one.clone()),
-        Some(_) => None,
-        None => Some(crate::cloud::upgrade::line_kind(&entry)).filter(|k| k != "pc"),
-    };
+    let kind = c.kind_of(cfg, &game.key).or_else(|| match c.kinds.contains_key(&crate::shelf::record_of(cfg, &game.key)) {
+        // The card's lines say different things.
+        true => None,
+        false => Some(crate::cloud::upgrade::line_kind(&entry)).filter(|k| k != "pc"),
+    });
     SaveFormat { kind, ..format_of(&entry) }
 }
 
@@ -464,6 +491,7 @@ pub fn refresh(cfg: &AppConfig, cloud: &Cloud) -> Result<Cached> {
     });
     // From the same reading of the records (no other request).
     let kinds = cloud.record_kinds().unwrap_or_else(|_| before.kinds.clone());
+    let line_kinds = cloud.line_kinds().unwrap_or_else(|_| before.line_kinds.clone());
     // Which of this device's games have online auto-sync on, the same way.
     if let Ok(autos) = cloud.record_autos() {
         let _ = crate::sync::auto::remember(&autos);
@@ -479,7 +507,7 @@ pub fn refresh(cfg: &AppConfig, cloud: &Cloud) -> Result<Cached> {
         let mut tags = tags;
         keep_changes(&mut tags, &before.tags, &now.tags);
         let games = keep_game_changes(games, &before.games, &now.games);
-        let c = Cached { fetched_at: Some(Utc::now()), scope: scope(&cfg.cloud), games, tags, kinds, presence };
+        let c = Cached { fetched_at: Some(Utc::now()), scope: scope(&cfg.cloud), games, tags, kinds, line_kinds, presence };
         save_cache(&c)?;
         c
     };
