@@ -8,9 +8,10 @@ use ludonimbus_core::emulibrary::{self, Added, EmuTitle, EmulatorEntry, Emulator
 use ludonimbus_core::{config, logos};
 use std::path::{Path, PathBuf};
 
-fn logo(exe: &Path) -> Option<String> {
+/// The logo of the emulator `rule`: its program's, else the one last seen.
+fn logo(rule: &str, exe: &Path) -> Option<String> {
     offer_exe(&exe.to_string_lossy());
-    logos::of_exe(exe).and_then(|p| crate::art::logo_url(&p))
+    logos::of_program(rule, Some(exe)).and_then(|p| crate::art::logo_url(&p))
 }
 
 /// The emulators on this device, with their games in the library.
@@ -19,9 +20,7 @@ pub async fn emulator_list() -> CmdResult<Vec<EmulatorView>> {
     blocking(|| {
         let mut list = emulibrary::views(&config::load()?);
         for v in &mut list {
-            if v.exe_exists {
-                v.logo = logo(&v.entry.exe);
-            }
+            v.logo = logo(&v.entry.adapter, &v.entry.exe);
         }
         Ok(list)
     })

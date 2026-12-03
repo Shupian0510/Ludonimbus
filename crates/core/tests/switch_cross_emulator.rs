@@ -116,7 +116,7 @@ fn snap(g: &GameEntry, device: &str) -> (SnapshotMeta, PathBuf) {
 }
 
 fn plain(key: Option<String>, adapter: Option<String>, saves: Vec<String>) -> NewGame {
-    NewGame { name: None, adapter, saves, key, ludusavi_title: None }
+    NewGame { adapter, saves, key, ..Default::default() }
 }
 
 #[test]

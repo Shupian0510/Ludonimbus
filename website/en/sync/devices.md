@@ -16,7 +16,11 @@ Games another device uploaded that this one doesn't have yet are grey cards unde
 
 The first time a new install connects a cloud that already holds saves, the [first-run guide](../guide/first-run.md#joining) takes you through what follows.
 
-**Installed on this PC too**: the top of the game library says once that "N games with saves in the cloud are installed on this PC". "Import…" lists them with what each will do (take the cloud's saves, or compare after importing when there are saves here too); tick the ones you want. Later, a grey card's "Import" does the same. A game with no progress here takes the cloud's saves; one with progress here too joins the library and its page shows both side by side for you to choose; saves from another platform that need converting open [Save conversion](./convert.md).
+**Installed on this PC too**: the top of the game library says once that "N games with saves in the cloud are installed on this PC". "Import…" lists them with what each will do (take the cloud's saves, or compare after importing when there are saves here too); tick the ones you want. Later, a grey card's "Import" does the same. After "Import N" they join the library right away and their saves come several at a time; each row says how far it is and how much is downloaded, and it can "Continue in the background". A game with no progress here takes the cloud's saves; one with progress here too joins the library and its page shows both side by side for you to choose; saves from another platform that need converting open [Save conversion](./convert.md).
+
+Only the version itself counts as being on this PC: an emulator's game needs the same emulator, a recompilation or port its program, the Xbox app's saves the Xbox version. A game another PC plays in an emulator on a Switch's saves counts too when that emulator is here; imported, it goes on saving to the Switch's card.
+
+**After reinstalling Ludonimbus or losing its settings**: games whose Steam shortcut already goes through Ludonimbus are in this list too. Imported, they are as they were before: the shortcut in Steam stays as it is, and no second one is made.
 
 **Option 1: restore from the cloud**
 

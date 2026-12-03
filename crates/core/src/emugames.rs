@@ -477,7 +477,7 @@ fn switch_launch_args(mut out: Vec<SavedGame>, keys: &[PathBuf], game_dirs: &[Pa
         keys.push(h.join(".switch").join("prod.keys"));
     }
     let files = game_files(game_dirs, &["nsp", "xci", "nsz", "xcz"]);
-    for f in files {
+    for f in files.into_iter().filter(|f| !switch::is_addon(f)) {
         if out.iter().all(|g| !g.args.is_empty()) {
             break;
         }
@@ -587,6 +587,20 @@ mod tests {
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(&p, bytes).unwrap();
         p
+    }
+
+    #[test]
+    fn a_switch_update_never_starts_the_game() {
+        let tmp = tempfile::tempdir().unwrap();
+        // The update's name comes first.
+        write(tmp.path(), "Stardew Valley v1.6.15.13 [0100E65002BB8800][v1310720][UPD].nsz", b"update");
+        let base = write(tmp.path(), "Stardew Valley-0100E65002BB8000--US--v0-.nsp", b"base");
+        let saved = SavedGame::new(emulators::switch_emu_game(0x0100_E650_02BB_8000, None));
+        let out = switch_launch_args(vec![saved.clone()], &[], &[tmp.path().to_path_buf()]);
+        assert_eq!((out[0].args.as_str(), out[0].game.name.as_deref()), (format!("\"{}\"", base.display()).as_str(), Some("Stardew Valley")));
+        // Only the update is here: nothing to start.
+        std::fs::remove_file(&base).unwrap();
+        assert_eq!(switch_launch_args(vec![saved], &[], &[tmp.path().to_path_buf()])[0].args, "");
     }
 
     #[test]

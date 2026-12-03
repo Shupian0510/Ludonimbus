@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { withActivity } from "./activity";
-import { api, errorText, GameView, inTauri, Overview, StatusReport, SyncEvent, UpdateInfo } from "./api";
+import { api, errorText, GameView, type ImportProgress, inTauri, Overview, StatusReport, SyncEvent, UpdateInfo } from "./api";
 import { ActivityBar, ActivityLine } from "./components/Activity";
 import { ReportDialog } from "./components/ReportDialog";
 import { Wordmark } from "./components/Wordmark";
@@ -20,6 +20,7 @@ import { UpdateDialog } from "./components/Update";
 import { outcomeText } from "./format";
 import { notBackedUp } from "./syncRule";
 import { msg, useT } from "./i18n";
+import { importProgress } from "./importRun";
 import { useTauriEvent } from "./useTauriEvent";
 import { useWindowVisible } from "./useWindowVisible";
 
@@ -163,6 +164,8 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
   );
 
   useTauriEvent("library-changed", () => scheduleRefresh());
+  // How far the cloud's games being brought here are (importRun.ts).
+  useTauriEvent<ImportProgress>("import-progress", importProgress);
   // Clicked in Steam (Millennium plugin): show that game immediately.
   useTauriEvent<string>("open-game", (key) => {
     setAdding(false);

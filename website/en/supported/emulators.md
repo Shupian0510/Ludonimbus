@@ -1,6 +1,6 @@
 # Emulators
 
-Ludonimbus has built-in save rules for 19 emulators and finds both portable and installed versions. **Only saves are synced**: keys, firmware, shader caches and save states are left alone.
+Ludonimbus has built-in save rules for 19 emulators and finds both portable and installed versions (a portable one on the desktop, say, once it has been run). **Only saves are synced**: keys, firmware, shader caches and save states are left alone.
 
 ## Game by game, or the whole emulator
 

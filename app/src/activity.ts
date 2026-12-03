@@ -14,6 +14,8 @@ export interface Activity {
   /** Steps done, and in all. No total: how far isn't known, the bar flows. */
   done: number;
   total: number | null;
+  /** How far in steps, with the parts of the ones under way (2.4 of 10): what the bar fills by. Not known: the steps done. */
+  part: number | null;
   /** The games it touches now: their cards show the line too. */
   keys: string[];
   /** Background work (checking the library): the bar only, no words. */
@@ -21,8 +23,8 @@ export interface Activity {
 }
 
 export interface ActivityHandle {
-  /** `done` of the total are through; it is on `detail` (of the games `keys`) now. */
-  step: (done: number, detail?: string, keys?: string[]) => void;
+  /** `done` of the total are through; it is on `detail` (of the games `keys`) now, `part` with what of it is done. */
+  step: (done: number, detail?: string, keys?: string[], part?: number) => void;
   end: () => void;
 }
 
@@ -37,9 +39,9 @@ function publish(next: Activity[]) {
 
 export function startActivity(label: string, opts: { total?: number; detail?: string; keys?: string[]; quiet?: boolean } = {}): ActivityHandle {
   const id = ++seq;
-  publish([...list, { id, label, detail: opts.detail, done: 0, total: opts.total ?? null, keys: opts.keys ?? [], quiet: !!opts.quiet }]);
+  publish([...list, { id, label, detail: opts.detail, done: 0, total: opts.total ?? null, part: null, keys: opts.keys ?? [], quiet: !!opts.quiet }]);
   return {
-    step: (done, detail, keys) => publish(list.map((a) => (a.id === id ? { ...a, done, detail: detail ?? a.detail, keys: keys ?? a.keys } : a))),
+    step: (done, detail, keys, part) => publish(list.map((a) => (a.id === id ? { ...a, done, part: part ?? null, detail: detail ?? a.detail, keys: keys ?? a.keys } : a))),
     end: () => publish(list.filter((a) => a.id !== id)),
   };
 }
@@ -81,6 +83,6 @@ export function progressOf(activities: Activity[]): number | null {
   const counted = activities.filter((a) => a.total != null && a.total > 0);
   if (counted.length === 0) return null;
   const total = counted.reduce((n, a) => n + a.total!, 0);
-  const done = counted.reduce((n, a) => n + Math.min(a.done, a.total!), 0);
+  const done = counted.reduce((n, a) => n + Math.min(a.part ?? a.done, a.total!), 0);
   return total > 0 ? done / total : null;
 }

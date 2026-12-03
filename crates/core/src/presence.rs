@@ -98,7 +98,9 @@ pub fn own(cfg: &AppConfig, st: &State, cloud: &[CloudGame], found: &[Found], no
         })
         .collect();
     for c in cloud.iter().filter(|c| cfg.game(&c.key).is_none()) {
-        if let Some(f) = found.iter().find(|f| f.added_key.is_none() && !f.not_installed && fits(c, f)) {
+        // The version itself before another one of the same name.
+        let here = found.iter().filter(|f| f.added_key.is_none() && !f.not_installed && fits(c, f));
+        if let Some(f) = here.min_by_key(|f| !is_it(c, f)) {
             games.push(Have { key: c.key.clone(), record: String::new(), platform: found_platform(f), added: false });
         }
     }
@@ -118,10 +120,16 @@ pub fn fits(c: &CloudGame, f: &Found) -> bool {
         let a = discover::match_key(a);
         !a.is_empty() && a == discover::match_key(b)
     };
+    is_it(c, f) || matches!((&c.ludusavi_title, &f.ludusavi_title), (Some(a), Some(b)) if same(a, b)) || same(&c.name, &f.name)
+}
+
+/// `f` is the cloud's version `c` itself: managed here under its key before,
+/// or the same rule (for an emulator, with the same saves).
+fn is_it(c: &CloudGame, f: &Found) -> bool {
     let emulator = c.adapter.as_deref().and_then(crate::adapters::find).is_some_and(|a| a.is_emulator());
-    matches!((&c.ludusavi_title, &f.ludusavi_title), (Some(a), Some(b)) if same(a, b))
+    f.wrapped_key.as_deref() == Some(c.key.as_str())
+        || f.record.as_deref() == Some(c.key.as_str())
         || (c.adapter.is_some() && c.adapter == f.adapter && (!emulator || c.saves == f.saves))
-        || same(&c.name, &f.name)
 }
 
 /// What a game found here runs on, the way [`crate::sync::platform`] says it
@@ -216,7 +224,8 @@ pub fn others_with(list: &[Presence], own_id: &str, key: &str, record: Option<&s
     let mut out: Vec<DeviceHas> = Vec::new();
     for p in list.iter().filter(|p| p.device != own_id) {
         let mut have: Vec<&Have> = p.games.iter().filter(|h| h.key == key || record.is_some_and(|r| !r.is_empty() && h.record == r)).collect();
-        have.sort_by_key(|h| !h.added);
+        // In its library before only installed; the version itself before another one on its card.
+        have.sort_by_key(|h| (!h.added, h.key != key));
         if let Some(h) = have.first() {
             out.push(DeviceHas { device: p.name.clone(), kind: p.kind.clone().unwrap_or_default(), platform: h.platform.clone(), added: h.added });
         }

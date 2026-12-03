@@ -9,6 +9,10 @@
 //! emulator installed in two folders gives the same file. Linux programs
 //! carry no icon of their own: there it is the one the desktop shows for
 //! them ([`desktop_icon_png`]).
+//!
+//! The logo last seen of each rule's program is remembered (`rules.json`
+//! beside them): an emulator whose program isn't found now (moved, on a drive
+//! that isn't there, only its saves left) still has one ([`of_rule`]).
 
 use crate::adapters::Adapter;
 use crate::config::GameEntry;
@@ -50,7 +54,67 @@ pub fn for_game(game: &GameEntry, adapter: Option<&Adapter>) -> Option<PathBuf> 
         let is_xbox = exe.is_some_and(|e| xbox::is_launch_helper(e) || xbox::content_dir(e).is_some());
         return if is_xbox { xbox_app().and_then(|e| of_exe(&e)) } else { None };
     }
-    program_exes(game, adapter?).into_iter().find_map(|e| of_exe(&e))
+    let a = adapter?;
+    match program_exes(game, a).into_iter().find_map(|e| of_exe(&e)) {
+        Some(logo) => {
+            // RecompLauncher's own icon is nobody else's.
+            if !game.exe.as_deref().is_some_and(recomplauncher::is_launcher) {
+                remember(&a.key, &logo);
+            }
+            Some(logo)
+        }
+        None => of_rule(&a.key),
+    }
+}
+
+/// The logo of the program at `exe` of the rule `key`, else the one last
+/// seen of that rule's program.
+pub fn of_program(key: &str, exe: Option<&Path>) -> Option<PathBuf> {
+    match exe.and_then(of_exe) {
+        Some(logo) => {
+            remember(key, &logo);
+            Some(logo)
+        }
+        None => of_rule(key),
+    }
+}
+
+fn rules_file() -> PathBuf {
+    dir().join("rules.json")
+}
+
+/// Rule → the name of its program's logo, as last seen, with the file it was read from.
+type Rules = (PathBuf, HashMap<String, String>);
+
+fn rules() -> std::sync::MutexGuard<'static, Option<Rules>> {
+    static RULES: OnceLock<Mutex<Option<Rules>>> = OnceLock::new();
+    let mut all = RULES.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    let path = rules_file();
+    // Read once (again when the data folder is another: tests).
+    if all.as_ref().is_none_or(|(from, _)| *from != path) {
+        let map = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        *all = Some((path, map));
+    }
+    all
+}
+
+/// The logo last seen of the program of the rule `key`.
+pub fn of_rule(key: &str) -> Option<PathBuf> {
+    let name = rules().as_ref().and_then(|(_, map)| map.get(key).cloned())?;
+    file(&name)
+}
+
+fn remember(key: &str, logo: &Path) {
+    let Some(name) = logo.file_name().and_then(|n| n.to_str()) else { return };
+    let mut all = rules();
+    let Some((path, map)) = all.as_mut() else { return };
+    if map.get(key).is_some_and(|n| n == name) {
+        return;
+    }
+    map.insert(key.to_string(), name.to_string());
+    if let Ok(bytes) = serde_json::to_vec_pretty(map) {
+        let _ = crate::util::atomic_write(path, &bytes);
+    }
 }
 
 /// Where the program can be: the shortcut's exe, unless it is RecompLauncher,

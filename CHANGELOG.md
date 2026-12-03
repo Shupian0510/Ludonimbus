@@ -24,6 +24,10 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 - 电脑上用安装程序装的模拟器（比如 PPSSPP）能自动找到了，PSP 和 3DS 游戏会连游戏文件（ISO 等）一起认出来。以前只认到存档的游戏，在游戏页点「自动查找」就能设好程序和游戏文件；游戏文件换了地方也能这样找回来。
 - 游戏库：检查完存档、「所有存档安全」出现时，上面的按钮不会再被挤到下一行；窗口最大化或全屏时，游戏和游戏页的内容铺满整个宽度，右边不再空一块。
 - 设置文件不见了、坏了，或者被清空了，会自动恢复成上一份：不用重新登录云盘，游戏库也还在。
+- 从云端找回游戏库（换电脑、重装、设置丢了以后）：Ryujinx、Cemu 等模拟器里的游戏，《时之笛》这样的重编译游戏和移植版，都能自动对上，不用再手动添加。以前就从 Steam 启动的游戏接回原来的样子，Steam 里的快捷方式照样能用，不会多出一个；同名的别的版本（Xbox 版、移植版）不会再被当成同一个。
+- 从云端导入时，每个游戏写着走到哪一步、下载了多少；几个游戏一起取，快多了，也可以放到后台继续。新手引导里也一样。
+- 设置丢过、重装过的电脑会变成一台新设备，以前它的游戏时间会和原来那台加在一起算两遍，现在认得出是同一台。
+- 放在桌面或别的文件夹里的便携版模拟器（Eden、Ryujinx 等）能自动找到了，「添加游戏」里显示它们自己的图标。Switch 游戏的更新包和 DLC 不会再被当成启动游戏的文件。
 - Google Drive：移除一台 Switch 或关掉它的「直连云盘」，不会再让电脑、掌机等所有设备一起退出 Google 登录。已经被退出的设备重新连接一次就好；几台设备可以同时登录，互不影响。
 
 ### English
@@ -44,6 +48,10 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 - Emulators put on a PC by an installer (PPSSPP, for example) are found by themselves, and PSP and 3DS games come with their game file (an ISO and so on). For a game that was only recognized by its saves, "Find automatically" on its page sets the program and the game file; it also finds a game file that was moved.
 - Library: the buttons at the top no longer move to a second line when "All saves safe" appears after the saves are checked, and in a maximized or full-screen window the games and a game's page fill the whole width instead of leaving the right side empty.
 - If the settings file goes missing, is damaged or gets emptied, the last good one is put back by itself: no signing in to the cloud again, and the library is still there.
+- Getting the library back from the cloud (on a new PC, after reinstalling, after the settings were lost): games in Ryujinx, Cemu and other emulators, and recompilations and ports such as Ocarina of Time, are matched by themselves, with nothing to add by hand. Games that started from Steam before come back as they were: their shortcut keeps working and no second one is made. Another version of the same name (the Xbox app's, a port) is no longer taken for the same game.
+- Importing from the cloud shows how far each game is and how much is downloaded, takes several games at a time, which is much faster, and can go on in the background. The first-run guide does the same.
+- A PC whose settings were lost becomes a new device, and its play time was counted together with the old one's, twice. It is recognized as the same PC now.
+- Portable emulators on the desktop or in another folder (Eden, Ryujinx and so on) are found by themselves, and "Add game" shows them with their own icons. A Switch game's update or DLC is no longer taken for the file that starts it.
 - Google Drive: removing a Switch, or turning off its direct cloud access, no longer signs every device (PCs, handhelds) out of Google. Connect a device that was signed out once more; several devices can stay signed in at the same time.
 
 ## 1.0.1
