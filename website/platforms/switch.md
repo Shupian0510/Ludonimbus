@@ -4,6 +4,8 @@
 
 Switch 上的客户端是 [Ludonimbus-NX](https://github.com/Shupian0510/Ludonimbus-NX)（预览），界面和 Switch 自带的菜单一样，主机语言是简体中文时界面就是中文。从它的 [Releases](https://github.com/Shupian0510/Ludonimbus-NX/releases/latest) 下载 `ludonimbus.nro`，放进 SD 卡的 `/switch/`，从自制软件菜单打开。建议在 emuMMC 上用，第一次用之前先用 JKSV 之类的工具备份存档。
 
+从 0.4.0 起能自己更新：打开时会问 GitHub 有没有新版本，在 Switch 上的「关于 → 更新」按一下就下载、核对校验值，然后自动重新打开。不想问的话，关掉「打开时检查更新」。0.3.0 和更早的版本要手动换一次：把新的 `ludonimbus.nro` 复制过去覆盖。
+
 ## 怎样工作
 
 - Switch 平时在**局域网**里和你的电脑通信。云盘、存档历史和冲突都由电脑上的 Ludonimbus 处理。

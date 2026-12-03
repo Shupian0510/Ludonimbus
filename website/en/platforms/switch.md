@@ -4,6 +4,8 @@ A Switch running Atmosphère can sync its saves through Ludonimbus on your PC. T
 
 The client on the Switch is [Ludonimbus-NX](https://github.com/Shupian0510/Ludonimbus-NX) (preview). It looks and works like the Switch's own menus, in English, or in Chinese when the console's language is Simplified Chinese. Download `ludonimbus.nro` from its [Releases](https://github.com/Shupian0510/Ludonimbus-NX/releases/latest), copy it to `/switch/` on the SD card and open it from the homebrew menu. Use it on emuMMC, and back your saves up with a tool such as JKSV before the first time.
 
+From 0.4.0 on it updates itself: when it opens, it asks GitHub whether there is a newer version, and About → Update on the Switch downloads it, checks its checksum and opens the new version by itself. Turn the question off with "Check for updates when opened". 0.3.0 and older are replaced by hand once: copy the new `ludonimbus.nro` over the old one.
+
 ## How it works
 
 - The Switch normally talks to your PC over the **local network**. The cloud, the history of saves and conflicts are handled by Ludonimbus on the PC.
