@@ -15,6 +15,17 @@
 //!   playing a wrapper handed over, and the versions in the queue (made
 //!   while the cloud couldn't be reached or syncing was paused), every few
 //!   minutes and right after syncing goes on again.
+//! - The saves of a game that is being played, uploaded a while after it
+//!   saved and before the device sleeps ([`crate::checkpoints`]).
+//! - The other devices' news ([`crate::news`]: online auto-sync, a game open
+//!   here that another device moved on), and what the user is told inside
+//!   Steam ([`crate::notices`]).
+//! - Games played without the launch wrapper (games Steam installed, mostly:
+//!   Game Mode starts them itself): their sessions and the sync after each
+//!   ([`follow`]), by what the Steam plugin says Steam runs and by the
+//!   running programs, keeping Steam games Ludonimbus manages without it up to
+//!   date ([`steamcloud::poll`]), and backing up the games Steam installs
+//!   from now on when the user asked for that ([`steamcloud::backup_new`]).
 //! - While syncing is paused ([`crate::pause`]) nothing goes to the cloud
 //!   from here: no backlog, no screenshots; a terminated wrapper's session is
 //!   recorded and its saves wait in the queue.
@@ -22,16 +33,41 @@
 //! It steps aside while the desktop app runs: the app writes its own
 //! `agent.json` and its watcher does the same work.
 
-use crate::config::AppConfig;
+use crate::catchup::Wrapper;
+use crate::checkpoints;
+use crate::config::{AppConfig, GameEntry, StoreMode};
+use crate::localapi::plugin::Running;
 use crate::localapi::{self, Busy, Guard, Host};
-use crate::sync::{self, Ctx};
-use crate::{catchup, config, logger, pause, process};
+use crate::news::{self, Told};
+use crate::notices::{self, Kind, Teller};
+use crate::played::{Played, Playing, Signs, Sitting};
+use crate::playtime::{self, Via};
+use crate::state;
+use crate::steamcloud::{self, Polled, Wanted};
+use crate::sync::{self, Ctx, Kept};
+use crate::{catchup, config, logger, pause, process, tr};
+use chrono::Utc;
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 /// How often the uploads that wait are looked at.
 const BACKLOG_EVERY: Duration = Duration::from_secs(3 * 60);
+/// How often the running programs are looked at ([`follow`]) while nobody
+/// says what Steam runs, and while a plugin does: then only a game started
+/// outside Steam is known by its programs.
+const PROGRAMS_EVERY: Duration = Duration::from_secs(15);
+const PROGRAMS_BESIDE_STEAM: Duration = Duration::from_secs(60);
+/// How often this looks at anything.
+const TICK: Duration = Duration::from_secs(5);
+/// After the device slept: the network takes a moment to come back.
+const AFTER_WAKING: Duration = Duration::from_secs(10);
+/// A game that started is looked at this long after: its launch wrapper is
+/// done by then, mostly.
+const AFTER_START: Duration = Duration::from_secs(30);
+/// How often Steam's games are looked at ([`steam_games`]).
+const STEAM_EVERY: Duration = Duration::from_secs(10 * 60);
 
 fn log(msg: impl AsRef<str>) {
     logger::log("agent", msg);
@@ -40,6 +76,7 @@ fn log(msg: impl AsRef<str>) {
 /// The local API's host without a window: the games this process syncs.
 struct Headless {
     busy: Busy,
+    played: Arc<Mutex<Played>>,
 }
 
 impl Host for Headless {
@@ -50,6 +87,15 @@ impl Host for Headless {
     fn is_busy(&self, key: &str) -> bool {
         self.busy.is_busy(key)
     }
+
+    fn sitting(&self, key: &str) -> Option<Sitting> {
+        catchup::runner_sitting(key).or_else(|| lock(&self.played).sitting(key))
+    }
+}
+
+/// A lock whose data stays valid when a thread panicked while holding it.
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// Uploads that wait, as the tray app's watcher does them: finish the syncs
@@ -66,9 +112,9 @@ fn backlog(busy: &Busy, cfg: &AppConfig) -> bool {
             return false;
         }
     };
-    let procs = process::process_names();
+    let playing = Playing::look();
     let free = |key: &str| {
-        let up = cfg.game(key).is_some_and(|g| catchup::watch_names(g).iter().any(|n| procs.contains(&n.to_lowercase())));
+        let up = cfg.game(key).is_some_and(|g| playing.without_wrapper(g));
         catchup::runner_phase(key).is_none() && !up && !busy.is_busy(key) && !sync::sync_running(key)
     };
     let mut ok = true;
@@ -92,6 +138,8 @@ fn backlog(busy: &Busy, cfg: &AppConfig) -> bool {
             }
             Err(e) => {
                 log(format!("{key}: post-exit (handed over) failed: {e:#}"));
+                // Why, for the panel and the notice.
+                let _ = state::update_game(key, |s| s.last_error = Some(format!("{e:#}")));
                 ok = false;
             }
         }
@@ -113,10 +161,107 @@ fn backlog(busy: &Busy, cfg: &AppConfig) -> bool {
     ok
 }
 
-/// Run the background service: forever, or with `once` only the sessions
-/// of terminated launch wrappers and back. Call
-/// [`crate::paths::use_host_folders`] first.
-pub fn run(once: bool) {
+/// Follows the games being played without the launch wrapper ([`Played`])
+/// and does what is due. The sync after playing is owed from the moment a
+/// game is seen ([`sync::owe_passive`]): Game Mode, and DroidDeck's session,
+/// may end this process together with the game, and the next one then does
+/// it. `programs`: look at the running programs too. `true` when a game
+/// ended whose sync is owed now.
+fn follow(played: &mut Played, cfg: &AppConfig, steam: &Running, programs: bool) -> bool {
+    if cfg.games.is_empty() {
+        return false;
+    }
+    let procs = if programs { process::process_names() } else { Vec::new() };
+    let runs = |g: &GameEntry| catchup::watch_names(g).iter().any(|n| procs.contains(n));
+    let signs =
+        Signs { wrapper: &|key| catchup::wrapper(key) == Wrapper::Running, steam: &|g| steam.says(g), program: if programs { Some(&runs) } else { None } };
+    let look = played.look(&cfg.games, Utc::now(), &signs);
+    for key in &look.started {
+        log(format!("{key}: started without the launch wrapper"));
+        if cfg.game(key).is_some_and(|g| g.auto_sync) {
+            if let Err(e) = sync::owe_passive(key) {
+                log(format!("{key}: can't note the sync for later ({e:#})"));
+            }
+        }
+    }
+    for (key, sitting) in &look.ended {
+        log(format!("{key}: ended, after {}s", sitting.played(Utc::now()).num_seconds()));
+        if let Some(g) = cfg.game(key) {
+            if let Err(e) = playtime::record_sitting(cfg, g, sitting, Utc::now(), Via::Direct) {
+                log(format!("{key}: playtime: {e:#}"));
+            }
+        }
+    }
+    if !(look.started.is_empty() && look.ended.is_empty()) {
+        localapi::changes::notify();
+    }
+    look.ended.iter().any(|(k, _)| sync::is_owed(k))
+}
+
+/// Steam's games, as the tray app keeps them: the ones installed since are
+/// added when the user asked for that, and a newer version in the cloud is
+/// taken for the ones Ludonimbus manages without the launch wrapper.
+fn steam_games(busy: &Busy, cfg: &AppConfig) {
+    if steamcloud::backup_new(cfg).iter().any(|d| d.error.is_none()) {
+        localapi::changes::notify();
+    }
+    if pause::is_paused() {
+        return;
+    }
+    let ctx = Ctx::from_config(cfg.clone());
+    for g in cfg.games.iter().filter(|g| g.auto_sync && g.store.as_ref().is_some_and(|s| s.mode == StoreMode::Managed && !s.wrapper)) {
+        // Not one that was played and isn't synced yet: that comes first.
+        if sync::is_owed(&g.key) || sync::sync_running(&g.key) {
+            continue;
+        }
+        let Some(_busy) = busy.begin(&g.key) else { continue };
+        match steamcloud::poll(&ctx, g) {
+            Ok(Polled::Nothing) => {}
+            Ok(Polled::Offline) => return,
+            Ok(Polled::Demoted(_)) => {
+                log(format!("{}: Steam Cloud is on again; backup only from now on", g.key));
+                notices::push(
+                    Kind::Store,
+                    g,
+                    tr!("Steam 云存档又打开了，之后只备份它的存档。", "Steam Cloud is on again; from now on its saves are only backed up."),
+                );
+            }
+            Ok(Polled::Synced(out)) => log(format!("{}: background sync (no wrapper) {out:?}", g.key)),
+            Err(e) => log(format!("{}: background sync (no wrapper) failed: {e:#}", g.key)),
+        }
+    }
+}
+
+/// What the rounds of [`news`] tell: the panels show it; a game that is open
+/// here while another device moved on is said at once, where that is on
+/// (`notices_on`).
+fn hear(t: Told, notices_on: bool) {
+    if let Told::Checked { game, report, up } = t {
+        sync::note_check(&game.key, report);
+        if let Some((id, text)) = notices::newer_elsewhere(game, report).filter(|_| up && notices_on) {
+            if notices::once(format!("open:{}", game.key), &id) {
+                log(format!("{}: {text}", game.key));
+                notices::push(Kind::Newer, game, text);
+            }
+        }
+    }
+    localapi::changes::notify();
+}
+
+/// What names the process the service belongs to: it stops when that one is
+/// gone (Decky's plugin starts it where there is no systemd).
+pub const PARENT_ARG: &str = "--parent";
+
+/// The process named by [`PARENT_ARG`] in the program's arguments.
+pub fn parent_arg(args: impl Iterator<Item = String>) -> Option<u32> {
+    let args: Vec<String> = args.collect();
+    args.iter().position(|a| a == PARENT_ARG).and_then(|i| args.get(i + 1)?.parse().ok())
+}
+
+/// Run the background service: forever (while the process `parent` is
+/// there, when given), or with `once` only the sessions of terminated
+/// launch wrappers and back. Call [`crate::paths::use_host_folders`] first.
+pub fn run(once: bool, parent: Option<u32>) {
     log(format!("ludonimbus-agent {} starting", crate::APP_VERSION));
     #[cfg(unix)]
     if let Err(e) = crate::paths::install_runner() {
@@ -128,8 +273,16 @@ pub fn run(once: bool) {
         }
         return;
     }
+    // Started by Decky's plugin, beside games: syncing yields the CPU to them
+    // (the service's unit says so for systemd).
+    #[cfg(unix)]
+    if parent.is_some() {
+        // SAFETY: only this process's own priority.
+        unsafe { libc::nice(10) };
+    }
     let busy = Busy::default();
-    let server = match localapi::start(Headless { busy: busy.clone() }) {
+    let played = Arc::new(Mutex::new(Played::default()));
+    let server = match localapi::start(Headless { busy: busy.clone(), played: played.clone() }) {
         Ok(s) => s,
         Err(e) => {
             log(format!("{e:#}"));
@@ -137,10 +290,14 @@ pub fn run(once: bool) {
         }
     };
     log(format!("local API listening on 127.0.0.1:{}", server.port()));
-    // As the desktop app does at start: save locations from Ludusavi's
-    // database for the games it finds the saves of, so restores here are
-    // checked against them too.
+    // As the desktop app does at start: the games whose Steam shortcut goes
+    // through Ludonimbus already and that don't say so, and save locations
+    // from Ludusavi's database for the games it finds the saves of, so
+    // restores here are checked against them too.
     std::thread::spawn(|| {
+        if let Err(e) = crate::wrapped::relink(None) {
+            log(format!("linking Steam shortcuts failed: {e:#}"));
+        }
         if let Err(e) = crate::games::refresh_ludusavi_saves(None) {
             log(format!("the save locations from Ludusavi's database were not updated: {e:#}"));
         }
@@ -151,8 +308,20 @@ pub fn run(once: bool) {
     let mut nx: Option<crate::nxlan::Server> = None;
     let mut next_backlog = Instant::now() + Duration::from_secs(20);
     let backlog_running = Arc::new(AtomicBool::new(false));
+    let mut checkpoints = checkpoints::Background::default();
+    let mut news = news::Background::new(true);
+    let mut told = Teller::default();
+    let mut next_programs = Instant::now();
+    let mut next_steam = Instant::now() + Duration::from_secs(90);
+    let steam_running = Arc::new(AtomicBool::new(false));
+    let wanted = Arc::new(Mutex::new(Wanted::default()));
+    let wanted_running = Arc::new(AtomicBool::new(false));
     let mut was_paused = pause::is_paused();
     loop {
+        if let Some(p) = parent.filter(|p| !std::path::Path::new(&format!("/proc/{p}")).exists()) {
+            log(format!("stopping: process {p}, which started it, is gone"));
+            return;
+        }
         // The desktop app runs: it does all of this itself.
         let owner = localapi::live_owner();
         let app_runs = owner.is_some_and(|p| p != me);
@@ -177,7 +346,63 @@ pub fn run(once: bool) {
         let paused = pause::is_paused();
         if !app_runs {
             if let Ok(cfg) = config::load() {
+                // What there was before is known; what is found from here on is news.
+                told.begin();
                 catchup::stale_runners(&cfg, None, &|m| log(m));
+                let steam = Running::load();
+                let programs = Instant::now() >= next_programs;
+                if programs {
+                    next_programs = Instant::now() + if steam.says_something() { PROGRAMS_BESIDE_STEAM } else { PROGRAMS_EVERY };
+                }
+                if follow(&mut lock(&played), &cfg, &steam, programs) {
+                    // Once the game has written its saves.
+                    next_backlog = next_backlog.min(Instant::now() + Duration::from_secs(5));
+                }
+                // Read only when it is time for a look.
+                let playing = cfg.games.iter().filter_map(|g| Some((g.clone(), catchup::runner_sitting(&g.key).or_else(|| lock(&played).sitting(&g.key))?)));
+                let (begin, asker) = (busy.clone(), news.asker());
+                let done = move |key: &str, r: &anyhow::Result<Kept>| match r {
+                    Ok(Kept::Uploaded) => localapi::changes::notify(),
+                    // The cloud has something else: what, and is it told?
+                    Ok(Kept::Held) => asker.ask(key, Duration::ZERO),
+                    _ => {}
+                };
+                checkpoints.tick(&cfg, playing, move |key| begin.begin(key), done);
+                // The other devices' news, and what to tell inside Steam.
+                let up: HashSet<String> = lock(&played).keys().map(str::to_string).collect();
+                for key in told.started(&up) {
+                    news.asker().ask(&key, AFTER_START);
+                }
+                let begin = busy.clone();
+                let notices_on = cfg.cloud_newer_notifications;
+                news.tick(&cfg, &up, &|key| busy.is_busy(key) || sync::sync_running(key), move |key| begin.begin(key), move |t| hear(t, notices_on));
+                if !paused {
+                    told.look(&cfg, &up);
+                }
+                if Instant::now() >= next_steam && !steam_running.swap(true, Ordering::SeqCst) {
+                    next_steam = Instant::now() + STEAM_EVERY;
+                    let (busy, running, cfg) = (busy.clone(), steam_running.clone(), cfg.clone());
+                    std::thread::spawn(move || {
+                        steam_games(&busy, &cfg);
+                        running.store(false, Ordering::SeqCst);
+                    });
+                }
+                // Games 「同步」 was chosen for inside Steam, once they ended.
+                let due = !paused && !lock(&wanted).due(&cfg).is_empty();
+                if due && !wanted_running.swap(true, Ordering::SeqCst) {
+                    let (busy, running, wanted, cfg) = (busy.clone(), wanted_running.clone(), wanted.clone(), cfg.clone());
+                    std::thread::spawn(move || {
+                        let ctx = Ctx::from_config(cfg);
+                        for (key, result) in steamcloud::finish_wanted(&ctx, &wanted, &steamcloud::plugin_hands, &|key| busy.begin(key)) {
+                            log(format!("{key}: switched to sync: {:?}", result.as_ref().map(|_| ()).map_err(|e| format!("{e:#}"))));
+                            if let (Err(e), Some(g)) = (&result, ctx.cfg.game(&key)) {
+                                notices::push(Kind::Store, g, tr!("没有改成同步：{}", "Not switched to sync: {}", steamcloud::plain(e)));
+                            }
+                            localapi::changes::notify();
+                        }
+                        running.store(false, Ordering::SeqCst);
+                    });
+                }
                 if !paused && last_shots.elapsed() > Duration::from_secs(30 * 60) {
                     last_shots = Instant::now();
                     for g in cfg.games.iter().filter(|g| g.steam.is_some()) {
@@ -203,6 +428,14 @@ pub fn run(once: bool) {
             }
         }
         was_paused = paused;
-        std::thread::sleep(Duration::from_secs(5));
+        let slept = process::rest(TICK);
+        if !slept.is_zero() {
+            log(format!("awake again after {}s", slept.as_secs()));
+            lock(&played).slept(slept);
+            // What waits goes up once the network is back; and what did the
+            // other devices do meanwhile?
+            next_backlog = next_backlog.min(Instant::now() + AFTER_WAKING);
+            news.wake(AFTER_WAKING);
+        }
     }
 }

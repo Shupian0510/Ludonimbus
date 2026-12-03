@@ -41,11 +41,23 @@ Emulators: scanning looks at the home folder's `Applications`, EmuDeck's `Emulat
 
 Game Mode has no windows and no tray, so the background service does the syncing: saves are pulled before a game starts from Steam and uploaded after it exits. When you end a game with "Exit game" in the Steam menu, the background service uploads what didn't get uploaded in time.
 
+### Backed up without quitting the game {#playing}
+
+A while after a game saved, once it isn't writing its saves any more, they are uploaded; before the Deck sleeps, too. So let the Deck sleep and pick up your PC: the saves taken before the game starts there are these.
+
+- The saves are only read, nothing is written into the game. Two uploads are at least five minutes apart, more for larger saves; saves over 256 MB wait until you quit the game.
+- Only the last one of a session stays, so it doesn't push out the rest of the history.
+- After playing on another device, the game still open on the Deck has the old progress: quit it and start it again to get the new one. If you play on and save, you'll choose which saves to use when you quit, see [Conflicts](../sync/conflicts.md).
+- Time asleep isn't play time.
+- Settings → General & sync → "Back up while playing" (big screen mode: Settings) turns it off. Windows doesn't have it.
+
 Questions that need your choice at launch (a [conflict](../sync/conflicts.md), for example) show as a full-screen window you can answer with the controller, see [Big screen mode](./handheld.md).
 
 ### The Decky plugin {#decky}
 
-With [Decky Loader](https://decky.xyz/) installed, you can add a Ludonimbus panel to the Quick Access Menu: the current game's cloud save status, "Sync now", resolving a conflict, the list of saves and "Make current".
+With [Decky Loader](https://decky.xyz/) installed, you can add a Ludonimbus panel to the Quick Access Menu: the current game's cloud save status, "Sync now", resolving a conflict, the list of saves and "Make current". If the game isn't in the library yet, "Add to Ludonimbus" adds it; choose Sync and from then on the newest saves are taken before it starts and uploaded after you quit (a Steam store game is switched to sync once you quit it). For a game already in the library, "Sync before launch too" does the same. Steam stays open. While a game runs the button is "Back up now", without quitting it.
+
+A Steam notification tells you when there's something to do, and opens the panel when pressed: two different progresses, saves still not uploaded a while after playing, or newer progress on another device while the game is open here. Nothing pops up while all is well; the last kind follows "Notify about newer saves in the cloud" in Settings.
 
 In the first-run guide's "Set up this device", or under Settings → Big screen & Switch (big screen mode: Settings › Steam), click Install on the "Decky plugin" row: Decky Loader installs the plugin itself, with no terminal and no password. Installed in Game Mode, the panel shows right away; installed in Desktop Mode, it shows once you switch to Game Mode.
 
@@ -63,7 +75,7 @@ DroidDeck manages Decky itself, with no terminal and no password:
 2. In Ludonimbus, click Install on the "Decky plugin" row: the plugin goes straight into DroidDeck's Decky.
 3. In DroidDeck, tap **Stop session** and open Steam again: Ludonimbus is in the Quick Access Menu → Decky.
 
-DroidDeck has no background service (there's no systemd), so the panel only has data while Ludonimbus is open: after opening Ludonimbus from Steam, don't quit it when you go back to Steam. In DroidDeck, "Save ZIP" puts the file in Android's Download folder, and **More → Decky → From ZIP** can import it too.
+DroidDeck has no systemd, so the Decky plugin runs the background service itself: it starts when Steam opens and stops when Steam closes, and you don't have to open Ludonimbus first. After importing another version of the AppImage in DroidDeck, open Ludonimbus from DroidDeck once (with Steam closed), and the Ludonimbus in your Steam library uses the new one. In DroidDeck, "Save ZIP" puts the file in Android's Download folder, and **More → Decky → From ZIP** can import it too.
 
 ## Differences from Windows
 

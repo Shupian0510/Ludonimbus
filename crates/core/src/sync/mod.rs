@@ -53,8 +53,8 @@
 //! is made of), `queue` and `publish` (the versions waiting on this device,
 //! and uploading them), `carry` (another platform's files on a line),
 //! `incomplete` (versions that miss a pack), `housekeeping` (what a sync
-//! does besides the saves), `gate` and `lock` (not waiting, one sync at a
-//! time), `versions` (what the user does with versions) and `savelines`.
+//! does besides the saves), `playing` (uploading while the game is played),
+//! `gate` and `lock` (not waiting, one sync at a time), `versions` (what the user does with versions) and `savelines`.
 
 pub mod auto;
 mod carry;
@@ -62,6 +62,7 @@ mod gate;
 mod housekeeping;
 mod incomplete;
 mod lock;
+mod playing;
 mod publish;
 mod queue;
 mod run;
@@ -73,6 +74,7 @@ pub use carry::{carried_for, saves_version, too_new};
 pub use gate::{Gate, Phase};
 pub use incomplete::{dismiss_unsent, export_unsent, unsent};
 pub use lock::{backlog, finish_owed, is_owed, lock_game, owe, owe_passive, owed_keys, sync_running, Backlog, BacklogState, GameLock};
+pub use playing::{checkpoint, Change, Checkpoint, Kept, Marks, Terms};
 pub use publish::{drop_pending, flush_pending, upload_pending};
 pub use queue::{pending_keys, pending_metas, pending_zips, queue_files, queue_files_carrying, queued_bases, Foreign};
 pub use run::{check, pulls_by_itself, sync, sync_with, upload};
@@ -242,6 +244,12 @@ pub struct StatusReport {
     /// `status` is worked out without it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub incomplete: bool,
+}
+
+/// Keep what a check found, for whoever shows the game next.
+pub fn note_check(key: &str, report: &StatusReport) {
+    let v = serde_json::to_value(report).ok();
+    let _ = state::update_game(key, |g| g.last_check = v);
 }
 
 /// What the user saw when they chose between the saves here and the

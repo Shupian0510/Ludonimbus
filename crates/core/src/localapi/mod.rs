@@ -34,7 +34,7 @@
 //! GET  /v1/games/{key}/achievements/{id}/icon             a local achievement icon as a data URL
 //! GET  /v1/achievements/events?after={seq}                new unlocks to show (see [`events`])
 //! POST /v1/achievements/events/{seq}/ack?shown=steam|failed&reason=
-//! GET  /v1/steam/plugin/poll?session=&kind=&version=&caps=&account=   a plugin takes requests for Steam (API 5, see [`plugin`])
+//! GET  /v1/steam/plugin/poll?session=&kind=&version=&caps=&account=&run=   a plugin takes requests for Steam (API 5, see [`plugin`]) and says what Steam runs (API 12)
 //! GET  /v1/steam/plugin/art/{id}?session=                 the image of an artwork request the plugin took (API 7)
 //! POST /v1/steam/plugin/done/{id}?ok=&error=&<report>     its answer, with what Steam says now (API 5)
 //! POST /v1/steam/apps/{appid}/report?session=&account=&<report>   what Steam says about a game, on its own (API 5)
@@ -47,19 +47,27 @@
 //! POST /v1/sync/pause | /v1/sync/resume                   pause syncing, or go on (API 6, see [`crate::pause`])
 //! GET  /v1/changes?after={seq}&wait={secs}                wait until something a panel shows changed (API 6, see [`changes`])
 //! GET  /v1/games/{key}/art/{kind}                         the game's cover, wide capsule, hero, logo or icon as a data URL (API 6)
+//! POST /v1/steam/apps/{appid}/add[?account={id}&sync=1]   add a game of Steam's (installed by it, or a shortcut) to the library (API 11); and sync it before launch (API 12)
+//! POST /v1/games/{key}/steam-sync?on=1|0                  sync a game before launch, through Steam while it runs (API 12)
+//! POST /v1/games/{key}/checkpoint                         upload a game's saves as they are now, while it runs (API 12)
+//! POST /v1/sleep                                          the device is about to sleep: the same for the games being played (API 12)
+//! GET  /v1/steam/plugin/caps?account={id}                 what the plugins connected here can do, for another program (API 12, see [`client`])
+//! POST /v1/steam/plugin/ask?account=&appid=&want=         ask them something of Steam, for another program (API 12)
 //! ```
 //!
 //! The answers are described in docs/steam-plugin.md.
 
 pub mod changes;
+pub mod client;
 pub mod events;
 mod http;
 pub mod plugin;
 mod routes;
 
 use crate::config::GameEntry;
+use crate::played::Sitting;
 use crate::sync::Outcome;
-use crate::{catchup, logger, paths, process, util};
+use crate::{catchup, logger, paths, played, process, util};
 use anyhow::{anyhow, Result};
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
@@ -97,7 +105,16 @@ use std::time::{Duration, Instant};
 /// that say they can; the answer's `appid` is the one Steam gave it).
 /// API 10: a shortcut renamed while Steam runs (request `shortcutName`, its
 /// `name`, for plugins that say they can): a game renamed in Ludonimbus.
-pub const API_VERSION: u32 = 10;
+/// API 11: a game of Steam's that isn't in the library can be added from
+/// inside Steam (`POST /v1/steam/apps/{appid}/add`); the status of such a
+/// game says whether it can (`addable`).
+/// API 12: a plugin says with its poll which games Steam runs (`run`,
+/// [`plugin::Running`]); a game is synced before launch without closing Steam
+/// (`steam-sync`, and `sync=1` when adding it), also for another program
+/// that asks the plugins through this API ([`client`]); the saves of a game
+/// that is being played are uploaded before the device sleeps (`sleep`), and
+/// when the user asks (`checkpoint`).
+pub const API_VERSION: u32 = 12;
 
 fn log(msg: impl AsRef<str>) {
     logger::log("agent", msg);
@@ -132,25 +149,29 @@ pub trait Host: Send + Sync + 'static {
     fn is_busy(&self, key: &str) -> bool;
 
     /// Whether the game is being played: through the launch wrapper, or
-    /// started any other way.
+    /// started any other way ([`played::Playing`]).
     fn game_running(&self, g: &GameEntry) -> bool {
-        catchup::wrapper(&g.key) == catchup::Wrapper::Running || process::is_running(&catchup::watch_names(g))
+        played::now(g)
     }
 
     /// Which of `games` are being played: [`Host::game_running`] for each,
     /// with one look at the processes for all of them.
     fn games_running(&self, games: &[GameEntry]) -> HashSet<String> {
-        let procs = process::process_names();
-        games
-            .iter()
-            .filter(|g| catchup::wrapper(&g.key) == catchup::Wrapper::Running || catchup::watch_names(g).iter().any(|n| procs.contains(&n.to_lowercase())))
-            .map(|g| g.key.clone())
-            .collect()
+        let playing = played::Playing::look();
+        games.iter().filter(|g| playing.of(g)).map(|g| g.key.clone()).collect()
+    }
+
+    /// Since when the game is being played, as far as this program knows.
+    fn sitting(&self, key: &str) -> Option<Sitting> {
+        catchup::runner_sitting(key)
     }
 
     /// A sync, restore or apply the API started has ended (the game is still
     /// marked busy while this runs).
     fn finished(&self, _g: &GameEntry, _result: &Result<Outcome>) {}
+
+    /// A game was added to the library.
+    fn library_changed(&self) {}
 
     /// Show the game in the app's window; `false` without a window (the
     /// endpoint is then not found).

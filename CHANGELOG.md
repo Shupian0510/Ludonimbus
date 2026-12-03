@@ -4,6 +4,46 @@
 
 Each section is shown as-is on the GitHub Release page and in the in-app update prompt. Every section must contain both `### 中文` and `### English`; CI checks this every time. The top section is the next, unreleased version and fills up as changes land. See [docs/release-process.md](docs/release-process.md).
 
+## 1.0.2
+
+### 中文
+
+- Steam Deck 自动认出存档：以前的 Linux 版只认识有内置规则的游戏，现在和 Windows 上一样；Windows 游戏两边可以用同一份云存档。
+- 不退出游戏也会备份（Steam Deck 和其他 Linux 设备）：游戏存档后过一会儿上传一份，Deck 睡眠前也会，拿起别的设备就能接着玩。只读存档，不往游戏里写，设置里可以关掉。
+- 设置丢了会自己恢复：设置文件不见了、坏了或者被清空了，会恢复成上一份，不用重新登录云盘，游戏库也还在。
+- 从云端找回游戏库：模拟器里的游戏、重编译游戏和移植版都能自动对上，以前从 Steam 启动的游戏接回原来的样子；每个游戏写着走到哪一步，几个一起取，快多了。
+- 同一个游戏的几个版本不再认错：Steam 版、Xbox 版各按自己的存档认。万一连错了，那一版的存档不会上传，也不会写到这里；1.0.1 认错以后传上去的那一份不算数。
+- Decky 面板：打开的游戏不在游戏库里时，按一下就能加入；启动前同步不用关 Steam 就能打开；玩的时候可以「立即备份」。
+- Steam 通知（Decky 插件）：只在要你处理时弹，比如两边都有新的进度、存档还没传上去、游戏开着而别的设备上有更新的进度。
+- 大屏幕里添加游戏：从 Steam 下载的游戏可以一次加入，设置里可以打开「新装的 Steam 游戏自动备份」；扫描文件夹能选游戏程序（.exe），认不出存档的用手柄找，加完可以马上加入 Steam。
+- 游戏模式更可靠：直接从 Steam 启动的游戏，退出后也会备份；「联网自动同步」在后台也生效；加进 Steam 的游戏，不会再因为关掉 Ludonimbus 而启动不了。
+- DroidDeck：从 Steam 能打开 Ludonimbus 了，Decky 插件自己运行后台服务，存储卡上的游戏也能找到。以前加到 Steam 的，从 DroidDeck 打开一次 Ludonimbus（Steam 关着时）就会改好。
+- 模拟器更好找：用安装程序装的（比如 PPSSPP）和放在别的文件夹里的便携版（Eden、Ryujinx 等）都能自动找到，显示它们自己的图标。PSP 和 3DS 游戏会连游戏文件一起认出来，换了地方点「自动查找」；Switch 游戏的更新包和 DLC 不会再被当成游戏。
+- 扫描文件夹能认出更多游戏：程序在子文件夹里的、多套了一两层文件夹的、文件夹名带版本号或者是中文的。
+- 存档在「保存的游戏」里的 Steam 游戏（比如《闪之轨迹 III》）能备份了：以前加进来却一直找不到存档的，在游戏页的「设置」里点「不再管理」，再从 Steam 游戏里重新备份。
+- 游戏时间更准：睡眠的时间不算进去；游戏开着没电、关机的，记到最后在玩的时候；设置丢过的电脑不会再算两遍。
+- Google Drive：移除一台 Switch 或关掉它的「直连云盘」，不会再让所有设备一起退出登录。已经被退出的设备重新连接一次就好。
+- 界面：游戏库顶上的按钮不会再被挤到下一行；窗口最大化或全屏时，内容铺满整个宽度；大屏幕的文件浏览器总是先落在第一个文件夹上。
+
+### English
+
+- Saves recognized on the Steam Deck: the Linux version only knew games with a built-in rule; now it's as on Windows, and a Windows game can use the same cloud saves on both.
+- Backed up without quitting the game (Steam Deck and other Linux devices): its saves are uploaded a while after it saved and before the Deck sleeps, so you can go on elsewhere. They're only read, nothing is written into the game, and Settings can turn it off.
+- Lost settings come back: a settings file that goes missing, is damaged or gets emptied is put back by itself. The cloud stays signed in and the library is still there.
+- Getting the library back from the cloud: games in emulators, recompilations and ports are matched by themselves, and games that started from Steam come back as they were. Each one shows how far it is, and several are taken at a time, which is much faster.
+- Versions of a game are no longer mistaken for each other: the Steam and the Xbox version each go by their own saves. Should a game be linked to the wrong one all the same, its saves aren't uploaded and nothing is written; what 1.0.1 uploaded that way doesn't count.
+- Decky panel: a game that isn't in the library is added with one press, sync before launch is turned on with Steam open, and "Back up now" works while you play.
+- Steam notifications (Decky plugin): only when there's something to do, such as two different progresses, saves that aren't uploaded yet, or newer progress on another device while the game is open here.
+- Adding games in big screen mode: games downloaded through Steam are added together, and Settings can back up Steam games installed from now on; scanning a folder lets you choose a game program (.exe), find its saves with the controller and put it into Steam right away.
+- More reliable in Game Mode: games started directly from Steam are backed up after you quit them, online auto-sync works in the background, and games put into Steam no longer fail to start once Ludonimbus is closed.
+- DroidDeck: Ludonimbus opens from Steam, the Decky plugin runs the background service itself, and games on a card are found. If you added Ludonimbus to Steam before, open it from DroidDeck once (with Steam closed) and it is put right.
+- Emulators are easier to find: ones put on a PC by an installer (PPSSPP, for example) and portable ones in another folder (Eden, Ryujinx and so on), shown with their own icons. PSP and 3DS games come with their game file, and "Find automatically" finds one that was moved; a Switch game's update or DLC is no longer taken for the game.
+- Scanning a folder recognizes more games: ones with the program in a subfolder, a folder or two further down, or in a folder named with a version or in another language.
+- Steam games that save in Saved Games (such as Trails of Cold Steel III) can be backed up: if one was added before and its saves were never found, choose "Stop managing" on its Settings tab, then back it up again from the Steam games.
+- Play time is more accurate: time asleep isn't counted, a session cut off by an empty battery counts up to the last moment you played, and a PC whose settings were lost isn't counted twice.
+- Google Drive: removing a Switch, or turning off its direct cloud access, no longer signs every device out. Connect a device that was signed out once more.
+- Interface: the library's buttons stay on one line, a maximized or full-screen window is filled, and the big screen's file browser always starts on the first folder.
+
 ## 1.0.1
 
 ### 中文

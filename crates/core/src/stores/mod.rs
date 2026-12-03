@@ -4,7 +4,8 @@
 //! Steam, the Xbox app, Epic and GOG are read in [`crate::discover`] and
 //! [`crate::steam`]; this module adds the EA app, Ubisoft Connect, the
 //! Rockstar Games Launcher, Amazon Games and Battle.net (Windows: what they
-//! register with Windows), Heroic's Epic and GOG games (Linux), and each
+//! register with Windows), Heroic's Epic and GOG games (Linux), the store
+//! games DroidDeck installed (Android, [`droiddeck`]), and each
 //! platform's own program, whose icon is the platform's logo
 //! ([`crate::logos`]; nothing is drawn).
 //!
@@ -24,6 +25,7 @@
 //! - Ubisoft Connect: `HKLM\SOFTWARE\(WOW6432Node\)Ubisoft\Launcher\Installs\<id>`
 //!   with `InstallDir`, its uninstall entry is `Uplay Install <id>`.
 
+pub mod droiddeck;
 pub mod heroic;
 #[cfg(windows)]
 mod registry;
@@ -78,6 +80,19 @@ impl Uninstall {
         (d.parent().is_some() && d.is_dir()).then_some(d)
     }
 
+    /// The folders its program may be in: the install folder, and the ones
+    /// its icon and its uninstaller are in (installers that name no folder).
+    pub fn dirs(&self) -> Vec<PathBuf> {
+        let file_dir = |s: &str| Path::new(s).parent().filter(|d| d.parent().is_some() && d.is_dir()).map(Path::to_path_buf);
+        let mut out: Vec<PathBuf> = self.dir().into_iter().collect();
+        out.extend(file_dir(self.icon.split(',').next().unwrap_or("").trim().trim_matches('"')));
+        out.extend(command_exe(&self.uninstall).and_then(|p| file_dir(&p.to_string_lossy())));
+        // Windows' own folders hold everyone's uninstallers.
+        let windows = std::env::var_os("SystemRoot").map(PathBuf::from);
+        out.retain(|d| windows.as_ref().is_none_or(|w| !d.starts_with(w)));
+        out
+    }
+
     /// The program its icon is taken from (`"C:\…\game.exe",0`), when that
     /// is a program in its folder.
     fn icon_exe(&self, dir: &Path) -> Option<PathBuf> {
@@ -99,8 +114,8 @@ pub fn uninstall_entries() -> Vec<Uninstall> {
 }
 
 /// The games of the EA app, Ubisoft Connect, the Rockstar Games Launcher,
-/// Amazon Games and Battle.net (Windows), or Heroic's (Linux), installed on
-/// this device.
+/// Amazon Games and Battle.net (Windows), or Heroic's and DroidDeck's
+/// (Linux), installed on this device.
 pub fn installed_games() -> Vec<Found> {
     installed_games_with(&uninstall_entries())
 }
@@ -116,7 +131,9 @@ pub fn installed_games_with(entries: &[Uninstall]) -> Vec<Found> {
     #[cfg(not(windows))]
     {
         let _ = entries;
-        heroic::games(&heroic::config_dirs())
+        let mut out = heroic::games(&heroic::config_dirs());
+        out.extend(droiddeck::games(&droiddeck::roots()));
+        out
     }
 }
 

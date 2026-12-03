@@ -8,24 +8,64 @@
 //     installed (backup only) to Ludonimbus (hands.ts);
 //   - every game of the library with its status: sync now or take back per
 //     game, the conflict choice for any game, and sync everything;
+//   - a game that isn't in the library: adding it (API 11), synced or
+//     backed up;
+//   - syncing a game before launch from now on, with Steam open (API 12): a
+//     shortcut at once, a game Steam installed once it has ended;
+//   - backing up a game while it runs (API 12), also before the device sleeps
+//     (sleep.ts);
+//   - a notification of Steam's own where there is something to do (API 12):
+//     it opens this menu;
 //   - pausing syncing on this device, and going on;
 //   - when Ludonimbus doesn't answer: starting its background service.
 // What it shows is read again when the app says something changed (a
 // long poll, `GET /v1/changes`, API 6); an older app is asked every few
 // seconds instead. Everything works with the controller.
 import { callable, definePlugin, toaster, useQuickAccessVisible as apiQuickAccessVisible } from "@decky/api";
-import { ButtonItem, ConfirmModal, PanelSection, PanelSectionRow, Router, showModal, staticClasses, useQuickAccessVisible as uiQuickAccessVisible } from "@decky/ui";
+import { ButtonItem, ConfirmModal, Navigation, PanelSection, PanelSectionRow, QuickAccessTab, Router, showModal, staticClasses, useQuickAccessVisible as uiQuickAccessVisible } from "@decky/ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FaCloud } from "react-icons/fa";
-import { SteamHands } from "./hands";
+import { SteamHands, type Notice } from "./hands";
+import { beforeSleep } from "./sleep";
 
 type Reply<T> = { ok: boolean; status: number; body: T & { error?: string } };
 const request = callable<[method: string, path: string], Reply<any>>("request");
 type Started = { ok: boolean; already?: boolean; error?: "notInstalled" | "failed" | "noAnswer"; detail?: string };
 const startService = callable<[], Started>("start_service");
+const about = callable<[], { version: string; systemd: boolean; opener: boolean; log: string }>("about");
 
-/** Steam's Steam Cloud switches and launch options, for Ludonimbus (API 5). */
-const hands = new SteamHands(request);
+/** The games Steam runs now, as Steam lists them; `null` when this Steam doesn't say (API 12). */
+function runningApps(): number[] | null {
+  try {
+    const router = Router as any;
+    const list = router?.RunningApps;
+    if (list && typeof list.length === "number") return Array.from(list as ArrayLike<any>, (a) => Number(a?.appid)).filter((id) => id > 0);
+    if (router && "MainRunningApp" in router) return router.MainRunningApp?.appid ? [Number(router.MainRunningApp.appid)] : [];
+  } catch {
+    /* Steam isn't ready */
+  }
+  return null;
+}
+
+/** A notification of Steam's own; pressing it opens the quick access menu on Decky's tab. */
+function tell(n: Notice) {
+  toaster.toast({
+    title: n.title || "Ludonimbus",
+    body: n.text,
+    icon: <FaCloud />,
+    duration: 8000,
+    onClick: () => {
+      try {
+        Navigation.OpenQuickAccessMenu(QuickAccessTab.Decky);
+      } catch {
+        /* this Steam has no such menu */
+      }
+    },
+  });
+}
+
+/** Steam's Steam Cloud switches and launch options, for Ludonimbus (API 5), what Steam runs and what to tell in Steam (API 12). */
+const hands = new SteamHands(request, runningApps, tell);
 
 /** Whether the quick access menu is open (older loaders: @decky/ui's copy). */
 const useQuickAccessVisible: () => boolean = apiQuickAccessVisible ?? uiQuickAccessVisible ?? (() => true);
@@ -72,6 +112,15 @@ interface Shown {
 
 interface Status extends Shown {
   managed: boolean;
+  /** API 11, for a game that isn't in the library: it can be added from here. */
+  addable?: boolean;
+  /** API 12, for such a game: Steam installed it or it is a shortcut; Steam Cloud keeps its saves. */
+  kind?: "store" | "shortcut";
+  steamCloud?: boolean;
+  /** It starts through Ludonimbus: synced before launch. */
+  steamEnabled?: boolean;
+  /** API 12: 「同步」 was chosen for it; it waits until the game has ended. */
+  wantsSync?: boolean;
   key: string;
   name: string;
   phase: Phase;
@@ -134,18 +183,51 @@ const TEXT = {
     notRunning: "Ludonimbus 没有运行。",
     start: "启动 Ludonimbus",
     starting: "正在启动…",
+    plugin: (version: string) => `插件 ${version}`,
     startFailed: {
-      notInstalled: "后台服务没有安装：在桌面模式里运行 Linux 下载包里的 install-linux.sh。",
+      notInstalled: "先打开一次 Ludonimbus，再回到这里。",
       failed: (detail: string) => `启动失败：${detail}`,
       noAnswer: (detail: string) => `后台服务启动了，但没有回应（${detail}）。`,
     },
     noGame: "先启动一个游戏，这里会显示它的云存档。",
-    notManaged: "这个游戏不在 Ludonimbus 里（在桌面模式里添加）。",
+    notManaged: "这个游戏不在 Ludonimbus 里。",
+    notManagedOld: "这个游戏不在 Ludonimbus 里（在桌面模式里添加）。",
+    add: "加入 Ludonimbus",
+    adding: "正在加入…",
+    added: (name: string) => `已加入「${name}」，退出游戏后自动备份`,
+    addedSync: (name: string) => `已加入「${name}」，退出游戏后自动上传`,
+    addedBefore: (name: string) => `已加入「${name}」，下次启动前先取回最新的存档`,
+    addedWaiting: (name: string) => `已加入「${name}」，退出游戏后改成同步`,
+    addTitle: (name: string) => `加入「${name}」`,
+    addCloud: "同步：退出游戏后关掉它的 Steam 云存档，之后由 Ludonimbus 在启动前取回最新的存档、退出后上传。\n只备份：Steam 云照常同步，Ludonimbus 另存一份历史。",
+    addStore: "启动前取回最新的存档，退出后上传。会改这个游戏在 Steam 里的启动选项。",
+    addShortcut: "同步：启动前取回最新的存档，退出后上传。会改这个快捷方式的启动选项。\n只备份：退出后上传，不往游戏里写。",
+    addSync: "同步",
+    addBackup: "只备份",
+    syncError: (why: string) => `没能打开启动前同步：${why}`,
+    before: "启动前也同步",
+    beforeNote: "启动前先取回最新的存档。会改它在 Steam 里的启动选项。",
+    beforeOn: "下次启动前先取回最新的存档",
+    waiting: "退出游戏后改成同步。",
+    waitingOff: "不改了",
+    waitingStopped: "保持备份",
+    addElsewhere: "可以在 Ludonimbus 的「添加游戏」里指定存档位置。",
     steamKeeps: "这个游戏的存档由 Steam 云管。",
     backlogUploading: (size: string) => `正在后台上传${size ? `（${size}）` : ""}`,
     backlogWaiting: "没连上，稍后再传",
     backlogQueued: (size: string) => `等待上传${size ? `（${size}）` : ""}`,
     backedUp: "已备份",
+    backUpNow: "立即备份",
+    backUpNote: "游戏不用退出。",
+    backingUp: "正在备份…",
+    backUpDone: {
+      uploaded: "已上传现在的存档",
+      unchanged: "存档没有新的改动",
+      writing: "游戏正在写存档，过一会儿再试",
+      held: "云端有更新的存档，退出游戏后再选",
+      later: "退出游戏后上传",
+      offline: "没连上云盘，过一会儿再试",
+    } as Record<string, string>,
     syncNow: "立即同步",
     syncAll: "全部同步",
     syncAllStarted: "已开始全部同步",
@@ -214,18 +296,51 @@ const TEXT = {
     notRunning: "Ludonimbus isn't running.",
     start: "Start Ludonimbus",
     starting: "Starting…",
+    plugin: (version: string) => `Plugin ${version}`,
     startFailed: {
-      notInstalled: "The background service isn't installed: in desktop mode, run install-linux.sh from the Linux download.",
+      notInstalled: "Open Ludonimbus once, then come back here.",
       failed: (detail: string) => `Couldn't start it: ${detail}`,
       noAnswer: (detail: string) => `The background service started but doesn't answer (${detail}).`,
     },
     noGame: "Start a game and its cloud saves show here.",
-    notManaged: "This game isn't in Ludonimbus (add it in desktop mode).",
+    notManaged: "This game isn't in Ludonimbus.",
+    notManagedOld: "This game isn't in Ludonimbus (add it in desktop mode).",
+    add: "Add to Ludonimbus",
+    adding: "Adding…",
+    added: (name: string) => `Added ${name}; it's backed up after you quit it`,
+    addedSync: (name: string) => `Added ${name}; its saves are uploaded after you quit it`,
+    addedBefore: (name: string) => `Added ${name}; the newest saves are taken before it starts next time`,
+    addedWaiting: (name: string) => `Added ${name}; it's switched to sync once you quit it`,
+    addTitle: (name: string) => `Add ${name}`,
+    addCloud: "Sync: once you quit the game, its Steam Cloud saves are turned off; from then on Ludonimbus takes the newest saves before it starts and uploads them after you quit.\nBack up only: Steam Cloud goes on as it is, and Ludonimbus keeps a history.",
+    addStore: "Takes the newest saves before it starts and uploads them after you quit. This changes the game's launch options in Steam.",
+    addShortcut: "Sync: takes the newest saves before it starts and uploads them after you quit. This changes the shortcut's launch options.\nBack up only: uploads them after you quit and writes nothing into the game.",
+    addSync: "Sync",
+    addBackup: "Back up only",
+    syncError: (why: string) => `Couldn't turn on syncing before launch: ${why}`,
+    before: "Sync before launch too",
+    beforeNote: "Takes the newest saves before it starts. This changes its launch options in Steam.",
+    beforeOn: "The newest saves are taken before it starts next time",
+    waiting: "Switched to sync once you quit the game.",
+    waitingOff: "Don't switch",
+    waitingStopped: "Stays backed up",
+    addElsewhere: "You can choose the save location in Ludonimbus, under Add games.",
     steamKeeps: "Steam Cloud keeps this game's saves.",
     backlogUploading: (size: string) => `Uploading in the background${size ? ` (${size})` : ""}`,
     backlogWaiting: "Couldn't reach the cloud; trying again later",
     backlogQueued: (size: string) => `Waiting to upload${size ? ` (${size})` : ""}`,
     backedUp: "Backed up",
+    backUpNow: "Back up now",
+    backUpNote: "Without quitting the game.",
+    backingUp: "Backing up…",
+    backUpDone: {
+      uploaded: "Uploaded the saves as they are now",
+      unchanged: "The saves haven't changed",
+      writing: "The game is saving; try again in a moment",
+      held: "The cloud has newer saves; choose after you quit",
+      later: "Uploaded after you quit",
+      offline: "Couldn't reach the cloud; try again in a while",
+    } as Record<string, string>,
     syncNow: "Sync now",
     syncAll: "Sync all",
     syncAllStarted: "Syncing all games",
@@ -307,10 +422,17 @@ const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 const toast = (body: string) => toaster.toast({ title: "Ludonimbus", body });
 
-/** The game running now, else the one Steam started last. */
+/** The game running now, else the one whose page is open in Steam. */
 function currentAppId(): number | null {
   const app = (Router as any).MainRunningApp;
-  return app?.appid ? Number(app.appid) : null;
+  if (app?.appid) return Number(app.appid);
+  try {
+    const path: unknown = (Router as any).WindowStore?.GamepadUIMainWindowInstance?.m_history?.location?.pathname;
+    const id = typeof path === "string" ? Number(/[/]library[/]app[/]([0-9]+)/.exec(path)?.[1]) : NaN;
+    return id > 0 ? id : null;
+  } catch {
+    return null;
+  }
 }
 
 let lastAppId: number | null = null;
@@ -422,8 +544,9 @@ function useArt(key: string, kind: "cover" | "wide" | "icon", version: number | 
 // ---------------------------------------------------------------------------
 // What a game's status says
 
-function stateText(t: Text, s: { status: string | null; store?: string | null; backlog?: Backlog | null }): string {
-  const b = s.backlog;
+function stateText(t: Text, s: { status: string | null; store?: string | null; backlog?: Backlog | null; phase?: Phase }): string {
+  // What is due after playing is said once it was played.
+  const b = s.phase === "playing" ? null : s.backlog;
   // Played, and the cloud doesn't have it yet: said first.
   if (b) return b.state === "uploading" ? t.backlogUploading(mb(b.bytes)) : s.status === "offline" ? t.backlogWaiting : t.backlogQueued(mb(b.bytes));
   if (s.store === "steam") return t.steamCloud;
@@ -577,6 +700,59 @@ function Current({ appid, listed, paused, full }: { appid: number; listed: Liste
     void load();
   };
 
+  /** Into the library, with the saves Ludonimbus knows for it (API 11). */
+  const [adding, setAdding] = useState(false);
+  const [addError, setAddError] = useState<string | null>(null);
+  useEffect(() => setAddError(null), [appid]);
+  const add = async (sync: boolean) => {
+    setAdding(true);
+    setAddError(null);
+    const r = await request("POST", `/v1/steam/apps/${appid}/add${sync ? "?sync=1" : ""}`);
+    setAdding(false);
+    if (r.ok) {
+      const name = r.body?.name ?? "";
+      const how = r.body?.sync === "on" ? t.addedBefore : r.body?.sync === "waiting" ? t.addedWaiting : r.body?.store === "backup" ? t.added : t.addedSync;
+      toast(how(name));
+      if (r.body?.syncError) toast(t.syncError(r.body.syncError));
+    } else if (shown.current === appid) setAddError(r.body?.error ?? String(r.status));
+    wantDetails.current = true;
+    void load();
+  };
+  /** Synced or only backed up: asked once, in Steam's own dialog (API 12, while Ludonimbus can change Steam's settings). */
+  const askAdd = (s: Status) => {
+    if ((s.apiVersion ?? 0) < 12 || !hands.connected) return void add(false);
+    const choice = s.kind === "shortcut" ? t.addShortcut : s.steamCloud ? t.addCloud : t.addStore;
+    const both = s.kind === "shortcut" || !!s.steamCloud;
+    showModal(
+      <ConfirmModal
+        strTitle={t.addTitle(s.name ?? "")}
+        strDescription={choice}
+        strOKButtonText={both ? t.addSync : t.add}
+        {...(both ? { strMiddleButtonText: t.addBackup, onMiddleButton: () => void add(false) } : {})}
+        strCancelButtonText={t.cancel}
+        onOK={() => void add(true)}
+      />,
+    );
+  };
+
+  /** Synced before launch from now on, or no more (API 12). */
+  const steamSync = async (key: string, on: boolean) => {
+    const r = await request("POST", `/v1/games/${key}/steam-sync?on=${on ? 1 : 0}`);
+    if (!r.ok) toast(on ? t.syncError(r.body?.error ?? String(r.status)) : (r.body?.error ?? String(r.status)));
+    else toast(r.body?.sync === "waiting" ? (status?.phase === "playing" ? t.waiting : t.takingOver) : on ? t.beforeOn : t.waitingStopped);
+    void load();
+  };
+
+  /** Upload the saves of the game that runs, as they are now (API 12). */
+  const [backingUp, setBackingUp] = useState(false);
+  const backUp = async (key: string) => {
+    setBackingUp(true);
+    const r = await request("POST", `/v1/games/${key}/checkpoint`);
+    setBackingUp(false);
+    toast(r.ok ? (t.backUpDone[r.body?.kept] ?? "") : (r.body?.error ?? String(r.status)));
+    void load();
+  };
+
   /** Steam's own confirmation: this turns a protection off. */
   const askTakeOver = (key: string) =>
     showModal(
@@ -585,12 +761,31 @@ function Current({ appid, listed, paused, full }: { appid: number; listed: Liste
         strDescription={t.takeOverText}
         strOKButtonText={t.takeOver}
         strCancelButtonText={t.cancel}
-        onOK={() => void takeOver(key)}
+        onOK={() => void ((status?.apiVersion ?? 0) >= 12 ? steamSync(key, true) : takeOver(key))}
       />,
     );
 
   if (!status) return <PanelSection><PanelSectionRow>…</PanelSectionRow></PanelSection>;
-  if (!status.managed) return <PanelSection><PanelSectionRow>{t.notManaged}</PanelSectionRow></PanelSection>;
+  if (!status.managed) {
+    const old = status.addable === undefined;
+    return (
+      <PanelSection title={status.name ?? undefined}>
+        <PanelSectionRow>{old ? t.notManagedOld : t.notManaged}</PanelSectionRow>
+        {addError && (
+          <PanelSectionRow>
+            {addError} {t.addElsewhere}
+          </PanelSectionRow>
+        )}
+        {status.addable && (
+          <PanelSectionRow>
+            <ButtonItem layout="below" disabled={adding} onClick={() => askAdd(status)}>
+              {adding ? t.adding : t.add}
+            </ButtonItem>
+          </PanelSectionRow>
+        )}
+      </PanelSection>
+    );
+  }
   if (status.store === "steam") return <PanelSection title={status.name}><PanelSectionRow>{t.steamKeeps}</PanelSectionRow></PanelSection>;
 
   const busy = status.phase !== "idle";
@@ -619,6 +814,12 @@ function Current({ appid, listed, paused, full }: { appid: number; listed: Liste
         </ButtonItem>
       </PanelSectionRow>
     </>
+  ) : backingUp || (status.phase === "playing" && (status.apiVersion ?? 0) >= 12) ? (
+    <PanelSectionRow>
+      <ButtonItem layout="below" description={t.backUpNote} disabled={paused || backingUp} onClick={() => void backUp(key)}>
+        {backingUp ? t.backingUp : t.backUpNow}
+      </ButtonItem>
+    </PanelSectionRow>
   ) : (
     <PanelSectionRow>
       <ButtonItem
@@ -664,10 +865,27 @@ function Current({ appid, listed, paused, full }: { appid: number; listed: Liste
             </ButtonItem>
           </PanelSectionRow>
         )}
-        {status.store === "backup" && (status.apiVersion ?? 0) >= 5 && hands.connected && (
+        {status.store === "backup" && (status.apiVersion ?? 0) >= 5 && hands.connected && !status.wantsSync && (
           <PanelSectionRow>
-            <ButtonItem layout="below" disabled={stopped} onClick={() => askTakeOver(key)}>
+            <ButtonItem layout="below" disabled={paused || (busy && (status.apiVersion ?? 0) < 12)} onClick={() => askTakeOver(key)}>
               {t.takeOver}
+            </ButtonItem>
+          </PanelSectionRow>
+        )}
+        {status.wantsSync && (
+          <>
+            <PanelSectionRow>{status.phase === "playing" ? t.waiting : t.takingOver}</PanelSectionRow>
+            <PanelSectionRow>
+              <ButtonItem layout="below" onClick={() => void steamSync(key, false)}>
+                {t.waitingOff}
+              </ButtonItem>
+            </PanelSectionRow>
+          </>
+        )}
+        {(status.apiVersion ?? 0) >= 12 && hands.connected && !status.steamEnabled && !status.wantsSync && (!status.store || status.store === "managed") && (
+          <PanelSectionRow>
+            <ButtonItem layout="below" description={t.beforeNote} disabled={paused} onClick={() => void steamSync(key, true)}>
+              {t.before}
             </ButtonItem>
           </PanelSectionRow>
         )}
@@ -764,6 +982,10 @@ function Panel() {
   const [down, setDown] = useState(false);
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
+  const [version, setVersion] = useState("");
+  useEffect(() => {
+    if (down) about().then((a) => setVersion(a.version), () => undefined);
+  }, [down]);
   const appid = currentAppId() ?? lastAppId;
   if (appid) lastAppId = appid;
   const t = text(lib?.lang);
@@ -798,7 +1020,10 @@ function Panel() {
     setStarting(false);
     if (!r.ok) {
       const f = t.startFailed;
-      setStartError(r.error === "notInstalled" ? f.notInstalled : r.error === "noAnswer" ? f.noAnswer(r.detail ?? "") : f.failed(r.detail ?? ""));
+      const why = r.error === "notInstalled" ? f.notInstalled : r.error === "noAnswer" ? f.noAnswer(r.detail ?? "") : f.failed(r.detail ?? "");
+      setStartError(why);
+      // Also as Steam's own notice: on-screen controls can cover the panel.
+      toast(why);
       return;
     }
     refreshed.current = false;
@@ -809,12 +1034,12 @@ function Panel() {
     return (
       <PanelSection>
         <PanelSectionRow>{t.notRunning}</PanelSectionRow>
+        {startError && <PanelSectionRow>{startError}</PanelSectionRow>}
         <PanelSectionRow>
-          <ButtonItem layout="below" disabled={starting} onClick={start}>
+          <ButtonItem layout="below" disabled={starting} onClick={start} description={version ? t.plugin(version) : undefined}>
             {starting ? t.starting : t.start}
           </ButtonItem>
         </PanelSectionRow>
-        {startError && <PanelSectionRow>{startError}</PanelSectionRow>}
       </PanelSection>
     );
   }
@@ -852,11 +1077,15 @@ export default definePlugin(() => {
   // Runs while the plugin is loaded, not only while the menu is open: the
   // app may ask for Steam's settings at any time.
   hands.start();
+  const awake = beforeSleep(() => void request("POST", "/v1/sleep").catch(() => undefined));
   return {
     name: "Ludonimbus",
     titleView: <div className={staticClasses.Title}>Ludonimbus</div>,
     content: <Panel />,
     icon: <FaCloud />,
-    onDismount: () => hands.stop(),
+    onDismount: () => {
+      awake();
+      hands.stop();
+    },
   };
 });

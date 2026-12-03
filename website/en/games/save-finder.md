@@ -10,6 +10,7 @@ The finder lists the likely locations together, with the surest ones marked "Lik
 
 - Games with the same or a similar name in the **Ludusavi database**. It knows the save locations of well over ten thousand PC games (data from PCGamingWiki); pick the game and you don't need to choose folders yourself.
 - **Where the game's engine or Steam keeps saves**: Unity, Unreal, Godot, Ren'Py, GameMaker and RPG Maker games save in fixed places, listed even before you've played.
+- **Folders Steam Cloud syncs**: for a game Steam installed, Steam itself notes which files it syncs and where they are (Saved Games, Documents, AppData or the game folder), so the folder is found even when its name is nothing like the game's, such as `Saved Games\FALCOM\ed8_psv3` for Trails of Cold Steel III. Only the kinds of files Steam syncs count, not logs next to them.
 - **Common save locations**: folders in Documents, Saved Games, AppData and the game folder whose names resemble the game, most recently changed first.
 
 Each candidate shows the number of files, size, last change and a few sample file names.

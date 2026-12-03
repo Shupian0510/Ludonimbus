@@ -7,7 +7,7 @@ use anyhow::{anyhow, bail, Result};
 use ludonimbus_core::config;
 use ludonimbus_core::localapi::plugin;
 use ludonimbus_core::sync::Ctx;
-use ludonimbus_core::{games, playtime, process, steam, steamcloud, util};
+use ludonimbus_core::{games, playtime, steam, steamcloud, util};
 use serde::Serialize;
 use std::path::Path;
 use ts_rs::TS;
@@ -83,7 +83,15 @@ pub(crate) fn with_steam_closed<T>(close_steam: bool, f: impl FnOnce() -> Result
 
 #[tauri::command]
 pub async fn steam_set_enabled(key: String, enabled: bool, close_steam: bool) -> CmdResult<()> {
-    blocking(move || with_steam_closed(close_steam, || if enabled { games::steam_enable(&key) } else { games::steam_disable(&key) })).await
+    blocking(move || {
+        let set = || if enabled { games::steam_enable(&key) } else { games::steam_disable(&key) };
+        // A Steam plugin can while Steam runs: nothing is closed (Game Mode).
+        if games::steam_live(&key) {
+            return set();
+        }
+        with_steam_closed(close_steam, set)
+    })
+    .await
 }
 
 /// Give the game's Steam shortcut the name it should have now (after a
@@ -125,7 +133,7 @@ pub async fn steam_playtime_restore(key: String, close_steam: bool) -> CmdResult
     blocking(move || {
         let cfg = config::load()?;
         let g = cfg.game(&key).cloned().ok_or_else(|| anyhow!(ludonimbus_core::tr!("找不到这个游戏", "Game not found")))?;
-        if watcher::runner_active(&g.key) || process::is_running(&watcher::watch_names(&g)) {
+        if watcher::game_running(&g) {
             bail!(ludonimbus_core::tr!("游戏正在运行，退出游戏后再恢复", "The game is running. Quit it first"));
         }
         with_steam_closed(close_steam, || playtime::restore_steam(&cfg, &g))
@@ -191,6 +199,12 @@ pub async fn steam_cloud_add(appids: Vec<u32>) -> CmdResult<Vec<steamcloud::Done
         Ok(done)
     })
     .await
+}
+
+/// A game Steam installed, as a result of the scan: to look for its saves.
+#[tauri::command]
+pub async fn steam_cloud_found(appid: u32) -> CmdResult<Option<ludonimbus_core::discover::Found>> {
+    blocking(move || Ok(steamcloud::found(&config::load()?, appid))).await
 }
 
 #[tauri::command]

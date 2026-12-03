@@ -635,6 +635,12 @@ pub fn created(account: &str, appid: u32, kind: &str, written: &Path, icon: Opti
     save(account, appid, &kept)
 }
 
+/// The icon field a shortcut had before Ludonimbus gave it an image: the
+/// game's program, for one Ludonimbus made.
+pub fn icon_before(account: &str, appid: u32) -> Option<String> {
+    load(account, appid).kinds.get("icon").and_then(|e| e.icon.clone()).filter(|i| !i.trim().is_empty())
+}
+
 /// Forget what was kept for a shortcut that is gone.
 pub fn forget(account: &str, appid: u32) {
     if account.chars().all(|c| c.is_ascii_digit()) && !account.is_empty() {

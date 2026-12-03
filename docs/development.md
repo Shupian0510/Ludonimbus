@@ -107,6 +107,8 @@ cd tests/host && make && ./unit_test /tmp/unit   # 共用部分的 Linux 版（�
 
 **Switch 局域网接口**：协议见 [nx-protocol.md](nx-protocol.md)；`crates/core/tests/nx_lan.rs` 按 Switch 的角色走一遍，不用 TLS。要试真正的 HTTPS，在设置里打开「允许 Switch 连接」，然后 `curl -k https://127.0.0.1:47716/nx/v1/hello`。
 
+**测试不碰真实数据**：调试版里，名字不是 `ludonimbus`、`ludonimbus-app`、`ludonimbus-run`、`ludonimbus-agent` 的程序（测试、example、它们的副本）没设 `LUDONIMBUS_HOME` 时用 `%TEMP%\ludonimbus-test-<进程号>`，账号凭据也放在那里，不进系统的凭据管理器（`paths::is_test_program`）；Steam 只有测试在配置里写的那一个（`steam.root`），不去找用户自己的。测试仍然要自己设 `LUDONIMBUS_HOME`（core 的单元测试用 `paths::TestEnv`），否则几个测试会共用一个文件夹。以前没有这一层：2026-12-02 循环跑单元测试时，一份空配置写到了开发机真实的 `config.json` 上。
+
 写测试时注意：Linux 上 `\` 不是路径分隔符，`tmp.join(r"a\b")` 会建出一个名字里带反斜杠的文件。测试里的路径用 `/`（Windows 也认）；需要绝对路径的 Windows 例子用 `util::test_path(r"D:\Emu")`，在 Linux 上会变成 `/d/Emu`。代码里比较、拼接路径用 `util::same_path` / `util::native_sep` / `std::path::MAIN_SEPARATOR`，不要写死 `\`。
 
 ## 测试与排查
@@ -132,6 +134,35 @@ cargo run -p ludonimbus-cli -- game-backup backup botw --dry-run        # 会备
 日志在 `%APPDATA%\Ludonimbus\logs\`：`runner.log`（从 Steam 启动时）、`sync.log`、`watcher.log`（托盘后台监视）、`agent.log`（本机接口）、`steam-plugin.log`（安装 / 更新插件）、`gamebackup.log`（游戏本体的备份、恢复、删除）。
 
 手动测试清单：[testing-v0.1.md](archive/testing-v0.1.md)、[testing-v0.2.md](archive/testing-v0.2.md)、[testing-v0.3.md](archive/testing-v0.3.md)、[testing-v0.4.md](archive/testing-v0.4.md)。
+
+### 磁盘空间
+
+编译输出是磁盘占用的大头，而且只增不减：
+
+- `crates/core/tests` 里每个文件都是一个单独的程序，各带一份 core 和调试信息。`.cargo/config.toml` 因此只留行号（出错时的调用栈仍有文件名和行号），依赖不带调试信息；要用调试器时设 `CARGO_PROFILE_DEV_DEBUG=full`。
+- cargo 从不删旧的输出。版本号、依赖、功能组合一变就是一套新文件；`test`、`clippy`、桌面应用又各是一套。
+- 每个 worktree 有自己的 `target/`（不能共用：不同 worktree 的 core 同名，会链接错）。
+- WSL 的虚拟磁盘只会变大：里面删了文件，Windows 这边的 `ext4.vhdx` 不会跟着变小。
+
+`clean-workspace.ps1`（需要 PowerShell 7）管这些：
+
+```powershell
+./scripts/clean-workspace.ps1                   # 只列出会删什么，不动任何东西
+./scripts/clean-workspace.ps1 -Apply            # 清理
+./scripts/clean-workspace.ps1 -InstallSchedule  # 每天 04:30 自动清理（计划任务），-RemoveSchedule 取消
+./scripts/clean-workspace.ps1 -CompactWsl       # 管理员终端：关闭 WSL，把里面空出来的空间还给 Windows
+```
+
+| 清理什么 | 条件 |
+|---|---|
+| worktree（分支留着） | PR 已合并，而且 HEAD 就是合并的那个提交；没有未提交的改动；12 小时没用；被忽略的文件只有能重新生成的 |
+| 编译输出（`target/debug`、`target/release` 等） | 超过 10 GB 且 2 小时没用，或 3 天没用；没有 cargo 在编译 |
+| 临时文件夹里的仓库副本的编译输出 | 同上 |
+| WSL 里的 `~/target/ludonimbus*` | 同上（`clean-workspace.sh`，在 Linux 上可以直接运行） |
+| WSL 里的测试文件夹 `~/ludo-<主题>/<名字>-<Unix 时间>` | 3 天前的 |
+| `%TEMP%\wsl-crashes` 里的崩溃转储（一个约 1.3 GB） | 1 天前的 |
+
+不删的：主检出、当前的 worktree、上锁的 worktree、`target/` 里别的东西（给人测试的安装包）、有程序打开着的文件夹。删除前先取下目录联接（junction），不会顺着 `node_modules` 删到主检出。主检出里不要用 `cargo clean`，它会连 `target/` 里的安装包一起删。
 
 ## 文档站
 

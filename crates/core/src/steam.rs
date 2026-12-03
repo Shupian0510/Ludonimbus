@@ -12,12 +12,16 @@ use ts_rs::TS;
 
 const STEAMID64_BASE: u64 = 76561197960265728;
 
-/// Steam install folder.
+/// Steam install folder. A test program has the one it set up and no other:
+/// it never reads or changes the user's own Steam.
 pub fn root(cfg: &AppConfig) -> Option<PathBuf> {
     if let Some(r) = &cfg.steam.root {
         if r.is_dir() {
             return Some(r.clone());
         }
+    }
+    if crate::paths::is_test_program() {
+        return None;
     }
     detect_root()
 }
@@ -42,8 +46,25 @@ pub fn detect_root() -> Option<PathBuf> {
     }
     #[cfg(not(windows))]
     {
-        unix_roots().into_iter().find(|p| is_root(p))
+        let (first, x64) = (unix_roots().into_iter().find(|p| is_root(p)), droiddeck_x64_root().filter(|p| is_root(p)));
+        match (first, x64) {
+            (Some(a), Some(b)) => Some(if used_at(&b) > used_at(&a) { b } else { a }),
+            (a, b) => a.or(b),
+        }
     }
+}
+
+/// DroidDeck (Android) keeps the x86-64 Steam client, when that is the one
+/// chosen instead of the ARM64 one, in a folder of its own.
+#[cfg(not(windows))]
+fn droiddeck_x64_root() -> Option<PathBuf> {
+    Some(dirs::home_dir()?.join(".droiddeck-x64").join(".local").join("share").join("Steam"))
+}
+
+/// When the client in `root` was last used: Steam writes its settings while it runs.
+#[cfg(not(windows))]
+fn used_at(root: &Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(root.join("config").join("config.vdf")).ok()?.modified().ok()
 }
 
 /// Where Steam keeps its files on Linux: the native install (and the
@@ -219,7 +240,7 @@ fn most_recent_user(loginusers_vdf: &str) -> Option<String> {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Shortcut {
     pub index: String,
@@ -278,10 +299,19 @@ pub fn read_shortcuts(root: &Path, account: &str) -> Result<(vdf::Value, Vec<Sho
     if !path.exists() {
         return Ok((vdf::Value::Map(vec![(b"shortcuts".to_vec(), vdf::Value::Map(vec![]))]), Vec::new()));
     }
-    let bytes = std::fs::read(&path).with_context(|| crate::tr!("无法读取 {}", "Can't read {}", path.display()))?;
+    read_shortcuts_file(&path)
+}
+
+fn read_shortcuts_file(path: &Path) -> Result<(vdf::Value, Vec<Shortcut>)> {
+    let bytes = std::fs::read(path).with_context(|| crate::tr!("无法读取 {}", "Can't read {}", path.display()))?;
     let doc = vdf::parse(&bytes).with_context(|| crate::tr!("无法解析 {}", "Can't parse {}", path.display()))?;
     let list = doc.get("shortcuts").map(|s| s.entries().iter().map(|(k, v)| to_shortcut(k, v)).collect()).unwrap_or_default();
     Ok((doc, list))
+}
+
+/// The shortcuts in a copy of Steam's file ([`paths::steam_backups_dir`]).
+pub(crate) fn shortcuts_in(path: &Path) -> Result<Vec<Shortcut>> {
+    Ok(read_shortcuts_file(path)?.1)
 }
 
 pub fn find_shortcut(root: &Path, account: &str, appid: u32) -> Result<Option<Shortcut>> {
@@ -313,9 +343,25 @@ pub struct InstalledApp {
     pub install_dir: PathBuf,
 }
 
-/// Store games installed in any Steam library (`appmanifest_<id>.acf`).
+impl InstalledApp {
+    /// One of Steam's own tools, not a game: Proton, the Linux runtimes, FEX
+    /// (Steam on ARM), the redistributables, SteamVR. Compatibility tools
+    /// say so themselves (`toolmanifest.vdf`).
+    pub fn is_tool(&self) -> bool {
+        const TOOLS: [u32; 5] = [228980, 250820, 1070560, 1391110, 3127680];
+        let proton = self.name.strip_prefix("Proton ").is_some_and(|rest| {
+            rest.starts_with(|c: char| c.is_ascii_digit())
+                || ["Experimental", "Hotfix", "Next", "BattlEye", "EasyAntiCheat"].iter().any(|w| rest.starts_with(w))
+        });
+        TOOLS.contains(&self.appid) || proton || self.name.starts_with("Steam Linux Runtime") || self.install_dir.join("toolmanifest.vdf").is_file()
+    }
+}
+
+/// Store games installed in any Steam library (`appmanifest_<id>.acf`),
+/// each once: a library can be reached twice (DroidDeck mounts the same
+/// card under two names).
 pub fn installed_apps(root: &Path) -> Vec<InstalledApp> {
-    let mut out = Vec::new();
+    let mut out: Vec<InstalledApp> = Vec::new();
     for lib in library_folders(root) {
         let apps = lib.join("steamapps");
         let Ok(rd) = std::fs::read_dir(&apps) else { continue };
@@ -330,7 +376,13 @@ pub fn installed_apps(root: &Path) -> Vec<InstalledApp> {
             let Some(state) = doc.get("AppState") else { continue };
             let field = |k: &str| state.get(k).and_then(vdf::Text::as_str).unwrap_or("").to_string();
             let Ok(appid) = field("appid").parse::<u32>() else { continue };
-            out.push(InstalledApp { appid, name: field("name"), install_dir: apps.join("common").join(field("installdir")) });
+            let app = InstalledApp { appid, name: field("name"), install_dir: apps.join("common").join(field("installdir")) };
+            match out.iter_mut().find(|a| a.appid == appid) {
+                // Left over in one library, installed in the other.
+                Some(a) if !a.install_dir.is_dir() && app.install_dir.is_dir() => *a = app,
+                Some(_) => {}
+                None => out.push(app),
+            }
         }
     }
     out
@@ -563,6 +615,16 @@ pub fn rename_shortcut(root: &Path, account: &str, appid: u32, name: &str) -> Re
     }
     edit_shortcut(root, account, appid, |e| e.set_str("AppName", name))?;
     Ok(true)
+}
+
+/// Point a shortcut at another program. The entry stays, so its artwork,
+/// playtime and collections stay with it.
+pub fn set_shortcut_target(root: &Path, account: &str, appid: u32, exe: &str, start_dir: &str, launch_options: &str) -> Result<()> {
+    edit_shortcut(root, account, appid, |e| {
+        e.set_str("Exe", &util::quote(exe));
+        e.set_str("StartDir", &if start_dir.is_empty() { String::new() } else { util::quote(start_dir) });
+        e.set_str("LaunchOptions", launch_options);
+    })
 }
 
 /// Set a shortcut's `icon` field as [`Shortcut::icon`] reads it (`""`:
@@ -837,13 +899,70 @@ fn wrapper_at(s: &str) -> Option<(String, String, &str)> {
     Some((runner.to_string(), key.to_string(), rest))
 }
 
+/// The Steam plugin that sets the launch options of `account`'s shortcuts
+/// while Steam runs, when one can. On Linux, where that is all it takes to
+/// send a shortcut through the wrapper ([`wrap`]); on Windows its program is
+/// changed too, in Steam's file.
+pub fn options_live(account: &str) -> Option<crate::localapi::plugin::Plugin> {
+    if cfg!(windows) {
+        return None;
+    }
+    crate::localapi::plugin::connected_caps(account).filter(|c| c.launch_options).map(|caps| crate::localapi::plugin::Plugin { caps })
+}
+
+/// Set a shortcut's launch options through Steam itself and check that they
+/// read back as set.
+fn set_options_live(hands: &dyn crate::steamcloud::SteamHands, account: &str, appid: u32, options: &str) -> Result<()> {
+    let after = hands.set_launch_options(account, appid, options)?;
+    if after.launch_options.as_deref().map(str::trim) != Some(options.trim()) {
+        bail!(crate::tr!(
+            "Steam 没有改过来启动选项。请在 Steam 里看一下这个游戏的属性，再试一次",
+            "Steam didn't take the launch options. Look at the game's properties in Steam and try again"
+        ));
+    }
+    crate::logger::log("steam", format!("shortcut {appid}: launch options set through the Steam plugin"));
+    Ok(())
+}
+
+/// What Steam has for a shortcut's launch options now, through its plugin;
+/// what its file says when the plugin can't read them.
+fn options_now(hands: &dyn crate::steamcloud::SteamHands, account: &str, appid: u32, in_file: Option<&Shortcut>) -> Result<String> {
+    Ok(hands.read(account, appid)?.launch_options.or_else(|| in_file.map(|s| s.launch_options.clone())).unwrap_or_default())
+}
+
+/// [`wrap`] while Steam runs, through its plugin ([`options_live`]): the
+/// wrapper goes into the launch options. Returns the original fields.
+pub fn wrap_live(hands: &dyn crate::steamcloud::SteamHands, root: &Path, account: &str, appid: u32, key: &str, runner: &Path) -> Result<OriginalShortcut> {
+    if !runner.is_file() {
+        bail!(crate::tr!("找不到启动包装器 {}", "The launch wrapper {} is missing", runner.display()));
+    }
+    let sc = find_shortcut(root, account, appid).ok().flatten();
+    let current = options_now(hands, account, appid, sc.as_ref())?;
+    set_options_live(hands, account, appid, &wrapper_options(runner, key, &current))?;
+    let before = parse_wrapped(&current).map_or(current, |w| w.original);
+    let sc = sc.unwrap_or_default();
+    Ok(OriginalShortcut { exe: sc.exe, start_dir: sc.start_dir, launch_options: before, icon: sc.icon })
+}
+
+/// [`unwrap`] while Steam runs, through its plugin: the launch options without
+/// the wrapper. Ones that no longer go through it for this game are the
+/// user's and stay.
+pub fn unwrap_live(hands: &dyn crate::steamcloud::SteamHands, root: &Path, account: &str, appid: u32, key: &str) -> Result<()> {
+    let sc = find_shortcut(root, account, appid).ok().flatten();
+    let current = options_now(hands, account, appid, sc.as_ref())?;
+    match parse_wrapped(&current).filter(|w| w.key == key) {
+        Some(w) => set_options_live(hands, account, appid, &w.original),
+        None => Ok(()),
+    }
+}
+
 /// Restore the shortcut fields saved by [`wrap`], pointing at the current exe.
 pub fn unwrap(root: &Path, account: &str, appid: u32, game: &GameEntry, original: Option<&OriginalShortcut>) -> Result<()> {
     let exe = game
         .exe
         .as_ref()
         .map(|p| p.to_string_lossy().into_owned())
-        .or_else(|| original.map(|o| o.exe.clone()))
+        .or_else(|| original.map(|o| o.exe.clone()).filter(|e| !e.trim().is_empty()))
         .ok_or_else(|| anyhow!(crate::tr!("不知道原来的游戏程序路径", "The original program path is unknown")))?;
     let start_dir = game
         .work_dir
@@ -917,7 +1036,11 @@ pub fn health(cfg: &AppConfig, game: &GameEntry) -> Health {
         Ok((_, s)) => s,
         Err(_) => return Health::NoSteam,
     };
-    let Some(sc) = shortcuts.iter().find(|s| s.appid == link.appid) else {
+    // What Steam itself says now, through its plugin: it writes its file
+    // later (Linux, where the wrapper is in the launch options).
+    let live = if cfg!(windows) || !link.enabled { None } else { crate::localapi::plugin::fresh(&link.account, link.appid).and_then(|r| r.launch_options) };
+    let in_file = shortcuts.iter().find(|s| s.appid == link.appid).cloned();
+    let Some(mut sc) = in_file.or_else(|| live.is_some().then(Shortcut::default)) else {
         // Look for a shortcut pointing at the same game.
         let candidate = shortcuts
             .iter()
@@ -927,6 +1050,9 @@ pub fn health(cfg: &AppConfig, game: &GameEntry) -> Health {
     };
     if !link.enabled {
         return Health::Disabled;
+    }
+    if let Some(options) = live {
+        sc.launch_options = options;
     }
     match sc.wrapper() {
         Some((runner, k)) if k == game.key => {
@@ -1231,6 +1357,62 @@ mod tests {
         assert_eq!(key(0x8000_0001, None), Some("a"));
         assert_eq!(key(646570, Some("333")), Some("c"));
         assert_eq!(key(413150, None), None);
+    }
+
+    /// A shortcut's launch options in Steam, as a plugin reads and sets them.
+    struct Options(std::sync::Mutex<String>, bool);
+
+    impl crate::steamcloud::SteamHands for Options {
+        fn sets_launch_options(&self) -> bool {
+            true
+        }
+        fn read(&self, _: &str, _: u32) -> Result<crate::localapi::plugin::AppReport> {
+            Ok(crate::localapi::plugin::AppReport {
+                available: false,
+                account_enabled: true,
+                app_enabled: false,
+                status: None,
+                launch_options: Some(self.0.lock().unwrap().clone()),
+                session: String::new(),
+                at: chrono::Utc::now(),
+            })
+        }
+        fn set_cloud(&self, a: &str, i: u32, _: bool) -> Result<crate::localapi::plugin::AppReport> {
+            self.read(a, i)
+        }
+        fn set_launch_options(&self, a: &str, i: u32, options: &str) -> Result<crate::localapi::plugin::AppReport> {
+            if self.1 {
+                *self.0.lock().unwrap() = options.to_string();
+            }
+            self.read(a, i)
+        }
+    }
+
+    #[test]
+    fn a_shortcut_goes_through_the_wrapper_while_steam_runs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("Steam");
+        let runner = tmp.path().join("ludonimbus-run");
+        std::fs::write(&runner, b"x").unwrap();
+        let hands = Options(std::sync::Mutex::new("MANGOHUD=1 %command% -x".into()), true);
+        // Not in Steam's file yet (it writes it later): nothing is needed from there.
+        let original = wrap_live(&hands, &root, "1", 0x8000_0001, "g", &runner).unwrap();
+        assert_eq!(original.launch_options, "MANGOHUD=1 %command% -x");
+        let now = hands.0.lock().unwrap().clone();
+        assert_eq!(now, wrapper_options(&runner, "g", "MANGOHUD=1 %command% -x"));
+        // Again: never one wrapper inside another.
+        let original = wrap_live(&hands, &root, "1", 0x8000_0001, "g", &runner).unwrap();
+        assert_eq!((original.launch_options.as_str(), hands.0.lock().unwrap().as_str()), ("MANGOHUD=1 %command% -x", now.as_str()));
+        // Another game's, or the user's own: left alone.
+        unwrap_live(&hands, &root, "1", 0x8000_0001, "other").unwrap();
+        assert_eq!(*hands.0.lock().unwrap(), now);
+        unwrap_live(&hands, &root, "1", 0x8000_0001, "g").unwrap();
+        assert_eq!(*hands.0.lock().unwrap(), "MANGOHUD=1 %command% -x");
+        unwrap_live(&hands, &root, "1", 0x8000_0001, "g").unwrap();
+        // Steam doesn't take them: said so.
+        let deaf = Options(std::sync::Mutex::new(String::new()), false);
+        assert!(wrap_live(&deaf, &root, "1", 0x8000_0001, "g", &runner).is_err());
+        assert!(wrap_live(&hands, &root, "1", 0x8000_0001, "g", &tmp.path().join("gone")).is_err());
     }
 
     #[test]

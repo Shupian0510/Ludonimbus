@@ -13,7 +13,8 @@
 //!   `Game.exe`).
 //! - **Steam**: the game's app id (`steam_appid.txt`, or the app manifest of
 //!   the library it is installed in) names its Steam Cloud folder,
-//!   `userdata/<account>/<appid>/remote`.
+//!   `userdata/<account>/<appid>/remote`, and the folders Steam Auto-Cloud
+//!   syncs for it, which Steam notes beside it ([`crate::autocloud`]).
 //! - **The game folder**: folders whose names say "save".
 //! - **Wine / Proton prefixes**: the user folders inside the prefix a game
 //!   runs in, and the prefixes Heroic, Lutris and Bottles keep (Linux).
@@ -117,6 +118,9 @@ impl Places {
             }
             if let Some(d) = dirs::data_local_dir() {
                 p.local = d;
+            }
+            if let Some(d) = crate::paths::saved_games_dir() {
+                p.saved_games = Some(d);
             }
             p
         } else {
@@ -500,7 +504,8 @@ pub fn steam_appid(exe: Option<&Path>, install: Option<&Path>) -> Option<u32> {
     let dirs = game_dirs(exe, install);
     let from_file = dirs.iter().find_map(|d| {
         let text = std::fs::read_to_string(d.join("steam_appid.txt")).ok()?;
-        text.split_whitespace().next()?.parse::<u32>().ok().filter(|id| *id > 0)
+        // 480 is the app Steam gives developers to try things with.
+        text.split_whitespace().next()?.parse::<u32>().ok().filter(|id| *id > 0 && *id != 480)
     });
     from_file.or_else(|| dirs.iter().find_map(|d| appid_from_library(d)))
 }
@@ -530,6 +535,14 @@ fn appid_from_library(dir: &Path) -> Option<u32> {
     None
 }
 
+/// The app id and the Proton prefix of a game Steam installed
+/// (`steamapps/common/<folder>` → `steamapps/compatdata/<app id>/pfx`).
+pub fn steam_install(dir: &Path) -> Option<(u32, PathBuf)> {
+    let id = appid_from_library(dir)?;
+    let apps = dir.ancestors().find(|a| eq_name(a, "common") && a.parent().is_some_and(|p| eq_name(p, "steamapps")))?.parent()?;
+    Some((id, apps.join("compatdata").join(id.to_string()).join("pfx")))
+}
+
 /// The game's Steam Cloud folders: `<userdata>/<account>/<appid>/remote`,
 /// where Steam keeps what it syncs (the bookkeeping beside it is not saves).
 pub fn steam_cloud(userdata: &Path, appid: u32) -> Vec<Hint> {
@@ -538,6 +551,27 @@ pub fn steam_cloud(userdata: &Path, appid: u32) -> Vec<Hint> {
         .map(|account| account.join(appid.to_string()).join("remote"))
         .filter(|p| has_files(p))
         .map(|p| hint(p, crate::tr!("Steam 云存档的文件夹（应用 {appid}）", "Steam Cloud's folder (app {appid})"), false, 240))
+        .collect()
+}
+
+/// The folders Steam Cloud syncs for the game outside its own folder
+/// (Auto-Cloud: Saved Games, Documents, AppData, the game folder…), as
+/// Steam noted the files it keeps ([`crate::autocloud`]): where the game
+/// saves, for certain, whatever the folders are called. `places` are the
+/// user folders the game runs with, `install` its folder.
+pub fn steam_auto_cloud(userdata: &Path, appid: u32, places: &Places, install: Option<&Path>) -> Vec<Hint> {
+    subdirs(userdata)
+        .into_iter()
+        .map(|account| account.join(appid.to_string()))
+        .flat_map(|app| crate::autocloud::folders(&app, places, install))
+        .filter(|f| f.root != crate::autocloud::STEAM_FOLDER)
+        .map(|f| Hint {
+            path: f.dir,
+            files: f.files,
+            reason: crate::tr!("Steam 云在同步这里的存档（应用 {appid}）", "Steam Cloud syncs the saves here (app {appid})"),
+            likely: true,
+            score: 320,
+        })
         .collect()
 }
 
@@ -829,6 +863,17 @@ mod tests {
         let hints = steam_cloud(&userdata, 4242);
         assert_eq!(hints.len(), 1);
         assert!(hints[0].path.ends_with("remote"));
+
+        // Auto-Cloud: the folder Steam syncs in Saved Games, named nothing
+        // like the game, for certain; Steam's own folder stays the hint above.
+        let home = tmp.path().join("me");
+        let cache = "\"4242\"\n{\n\t\"FALCOM/ed8_psv3/save000.dat\"\n\t{\n\t\t\"root\"\t\t\"9\"\n\t}\n\t\"save.dat\"\n\t{\n\t\t\"root\"\t\t\"0\"\n\t}\n}\n";
+        fs::write(userdata.join("1001").join("4242").join("remotecache.vdf"), cache).unwrap();
+        mk(&home.join("Saved Games").join("FALCOM").join("ed8_psv3").join("save000.dat"));
+        let auto = steam_auto_cloud(&userdata, 4242, &Places::windows(&home), Some(&game));
+        assert_eq!(auto.len(), 1, "{auto:?}");
+        assert_eq!(auto[0].path, home.join("Saved Games").join("FALCOM").join("ed8_psv3"));
+        assert_eq!((auto[0].files.as_deref(), auto[0].likely), (Some("**/*.dat"), true));
     }
 
     #[test]

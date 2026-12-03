@@ -9,6 +9,11 @@
 //!   at the folders that changed (ignoring caches, logs and other programs'
 //!   usual noise).
 //!
+//! On Linux a Windows game runs with Proton: its Documents, AppData and so
+//! on are in the prefix Steam keeps for it, and its save patterns are the
+//! same as on Windows (`{localappdata}/Game/**`), whether Steam has the
+//! game already or it is added there later.
+//!
 //! All of them only suggest: the user picks what is used.
 
 pub mod hints;
@@ -89,11 +94,12 @@ fn tokens(name: &str, exe: Option<&Path>, install: Option<&Path>) -> Vec<String>
 }
 
 /// Size, file count, newest change and a few names of a folder (bounded);
-/// with `files`, of the matching files directly in it.
+/// with `files`, of the matching files directly in it (anywhere below it
+/// for `**/…`).
 fn describe(dir: &Path, files: Option<&str>) -> (usize, u64, Option<DateTime<Utc>>, Vec<String>) {
     let glob = files.and_then(|f| globset::Glob::new(&f.to_lowercase()).ok()).map(|g| g.compile_matcher());
     let (mut count, mut bytes, mut newest, mut sample) = (0usize, 0u64, None::<std::time::SystemTime>, Vec::new());
-    let depth = if glob.is_some() { 1 } else { 5 };
+    let depth = if files.is_some_and(|f| !f.starts_with("**/")) { 1 } else { 5 };
     for e in walkdir::WalkDir::new(dir).max_depth(depth).into_iter().flatten().take(5000) {
         if !e.file_type().is_file() {
             continue;
@@ -121,10 +127,27 @@ fn describe(dir: &Path, files: Option<&str>) -> (usize, u64, Option<DateTime<Utc
 /// by `exe`: under the most specific root, `{install}` being the program's
 /// folder.
 pub fn pattern_for(path: &Path, exe: Option<&Path>, files: Option<&str>) -> String {
+    let windows = exe.filter(|e| cfg!(unix) && crate::gamefolder::is_exe(e)).and_then(|e| Look::here().windows_places(e));
+    pattern_in(&roots_of(exe, windows.as_ref()), path, files)
+}
+
+/// The roots save patterns of a game started by `exe` are written under;
+/// `windows`: the Windows folders it runs with, where those aren't this
+/// device's own (Proton).
+fn roots_of(exe: Option<&Path>, windows: Option<&Places>) -> BTreeMap<String, PathBuf> {
     let install = exe.and_then(Path::parent).map(Path::to_path_buf);
-    let roots = crate::spec::builtin_roots(install.as_deref());
+    let mut roots = crate::spec::builtin_roots(install.as_deref());
+    if let Some(w) = windows {
+        for (name, path) in [("home", &w.home), ("appdata", &w.roaming), ("localappdata", &w.local), ("documents", &w.documents)] {
+            roots.insert(name.to_string(), path.clone());
+        }
+    }
+    roots
+}
+
+fn pattern_in(roots: &BTreeMap<String, PathBuf>, path: &Path, files: Option<&str>) -> String {
     let same = roots.iter().find(|(_, p)| crate::util::same_path(&p.to_string_lossy(), &path.to_string_lossy())).map(|(n, _)| n.clone());
-    let logical = same.unwrap_or_else(|| crate::spec::tokenize(path, &roots));
+    let logical = same.unwrap_or_else(|| crate::spec::tokenize(path, roots));
     let (root, rest) = logical.split_once('/').unwrap_or((&logical, ""));
     let tail = files.unwrap_or("**");
     if rest.is_empty() {
@@ -146,18 +169,78 @@ pub struct Look {
     /// Other drives whose launchers' prefixes to look in too (Linux: a
     /// Steam Deck's SD card, see [`crate::paths::extra_drives`]).
     pub drives: Vec<PathBuf>,
+    /// The Windows programs Steam's shortcuts start with Proton (Linux).
+    pub proton: Vec<Proton>,
 }
+
+/// A Windows program one of Steam's shortcuts starts (Linux).
+#[derive(Debug, Clone)]
+pub struct Proton {
+    pub exe: PathBuf,
+    /// The Proton prefix it runs in: there once it was started.
+    pub prefix: PathBuf,
+    /// What `steam://rungameid/` starts it by.
+    pub game_id: u64,
+}
+
+/// What a Windows user folder is called in messages and patterns while the
+/// prefix a game will run in isn't known (it isn't in Steam yet).
+const NO_PREFIX_HOME: &str = "C:/users/steamuser";
 
 impl Look {
     pub fn here() -> Look {
-        let steam = crate::config::load().ok().and_then(|c| crate::steam::root(&c));
+        let cfg = crate::config::load().unwrap_or_default();
+        let steam = crate::steam::root(&cfg);
         Look {
             places: Places::here(),
-            steam_userdata: steam.map(|r| r.join("userdata")),
+            steam_userdata: steam.as_ref().map(|r| r.join("userdata")),
             prefixes_home: if cfg!(windows) { None } else { dirs::home_dir() },
             drives: crate::paths::extra_drives(),
+            proton: steam.filter(|_| cfg!(unix)).map(|r| proton_programs(&r)).unwrap_or_default(),
         }
     }
+
+    /// How Steam starts the Windows program `exe`: one of its shortcuts.
+    pub fn shortcut_of(&self, exe: &Path) -> Option<&Proton> {
+        self.proton.iter().find(|p| crate::util::same_path(&p.exe.to_string_lossy(), &exe.to_string_lossy()))
+    }
+
+    /// The Proton prefix Steam runs `exe` in.
+    fn steam_prefix(&self, exe: &Path) -> Option<PathBuf> {
+        self.shortcut_of(exe).map(|p| p.prefix.clone()).or_else(|| hints::steam_install(exe.parent()?).map(|(_, p)| p))
+    }
+
+    /// The Windows folders `exe` runs with, where they aren't this device's
+    /// own: those of the prefix Steam keeps for it, or, for one that isn't
+    /// in Steam yet, the same without a place on this device. `None` for a
+    /// Linux program, on Windows, and for a game installed inside another
+    /// launcher's prefix, which that launcher runs.
+    pub fn windows_places(&self, exe: &Path) -> Option<Places> {
+        if !self.places.linux || !crate::gamefolder::is_exe(exe) {
+            return None;
+        }
+        match self.steam_prefix(exe) {
+            Some(p) => Some(Places::windows(&p.join("drive_c").join("users").join("steamuser"))),
+            None if hints::wine_prefix_of(exe).is_some() => None,
+            None => Some(Places::windows(Path::new(NO_PREFIX_HOME))),
+        }
+    }
+}
+
+/// The Windows programs the shortcuts of every Steam account here start,
+/// with the Proton prefix of each.
+fn proton_programs(root: &Path) -> Vec<Proton> {
+    let mut out = Vec::new();
+    for a in crate::steam::accounts(root) {
+        for s in crate::steam::read_shortcuts(root, &a.id).map(|(_, l)| l).unwrap_or_default() {
+            let exe = PathBuf::from(&s.exe);
+            if crate::gamefolder::is_exe(&exe) {
+                let prefix = root.join("steamapps").join("compatdata").join(s.appid.to_string()).join("pfx");
+                out.push(Proton { exe, prefix, game_id: crate::screenshots::shortcut_gameid(s.appid) });
+            }
+        }
+    }
+    out
 }
 
 /// Folders that may hold the game's saves, best first.
@@ -187,13 +270,17 @@ pub fn suggest_in(look: &Look, name: &str, exe: Option<&Path>, install: Option<&
     };
 
     // A Windows game on Linux keeps its saves in its Wine / Proton prefix:
-    // the one it is installed in comes first, then a launcher's prefix named
-    // like the game.
+    // the one Steam runs it in or it is installed in comes first, then a
+    // launcher's prefix named like the game.
     let mut places: Vec<Places> = Vec::new();
+    let windows = exe.and_then(|e| look.windows_places(e));
     let own_prefix = exe.or(install).and_then(hints::wine_prefix_of);
-    if let Some(p) = &own_prefix {
-        places.extend(hints::prefix_user_dirs(p).iter().map(|u| Places::windows(u)));
+    match (&windows, &own_prefix) {
+        (Some(w), _) => places.push(w.clone()),
+        (None, Some(p)) => places.extend(hints::prefix_user_dirs(p).iter().map(|u| Places::windows(u))),
+        (None, None) => {}
     }
+    let roots = roots_of(exe, windows.as_ref());
     places.push(look.places.clone());
     if let Some(home) = &look.prefixes_home {
         for (prefix, _) in hints::launcher_prefixes_on(home, &look.drives) {
@@ -213,6 +300,7 @@ pub fn suggest_in(look: &Look, name: &str, exe: Option<&Path>, install: Option<&
     }
     if let (Some(userdata), Some(appid)) = (&look.steam_userdata, hints::steam_appid(exe, install)) {
         found.extend(hints::steam_cloud(userdata, appid));
+        found.extend(hints::steam_auto_cloud(userdata, appid, &places[0], install.or_else(|| exe.and_then(Path::parent))));
     }
     let game_dirs: Vec<&Path> = install.into_iter().chain(exe.and_then(Path::parent)).collect();
     for d in game_dirs {
@@ -267,7 +355,7 @@ pub fn suggest_in(look: &Look, name: &str, exe: Option<&Path>, install: Option<&
     let mut out: Vec<(i64, Candidate)> = Vec::new();
     for h in found {
         let p = h.path.to_string_lossy().into_owned();
-        let pattern = pattern_for(&h.path, exe, h.files.as_deref());
+        let pattern = pattern_in(&roots, &h.path, h.files.as_deref());
         if out.iter().any(|(_, c)| c.pattern == pattern) || places.iter().any(|pl| pl.never_offered(&h.path)) {
             continue;
         }
@@ -367,14 +455,39 @@ pub fn is_noise(path: &Path) -> bool {
     steam_client || NOISE_DIRS.iter().any(|d| lower.contains(d)) || NOISE_EXTS.iter().any(|e| lower.ends_with(e)) || lower.ends_with("player.log")
 }
 
+/// Where a game started by `exe` may write its saves: the usual folders and
+/// its own; with Proton (Linux), the users' folders of its prefix, or of
+/// every prefix Steam keeps while which one it runs in isn't known.
+pub fn watch_roots(exe: Option<&Path>, install: Option<&Path>) -> Vec<PathBuf> {
+    let mut out = save_roots();
+    out.extend(install.map(Path::to_path_buf));
+    if let Some(e) = exe.filter(|e| cfg!(unix) && crate::gamefolder::is_exe(e)) {
+        match Look::here().steam_prefix(e) {
+            Some(p) => out.push(p.join("drive_c").join("users")),
+            None => {
+                let libraries = crate::config::load().ok().and_then(|c| crate::steam::root(&c)).map(|r| crate::steam::library_folders(&r)).unwrap_or_default();
+                for l in libraries {
+                    let Ok(rd) = std::fs::read_dir(l.join("steamapps").join("compatdata")) else { continue };
+                    out.extend(rd.flatten().map(|e| e.path().join("pfx").join("drive_c").join("users")).filter(|p| p.is_dir()));
+                }
+            }
+        }
+    }
+    out
+}
+
 /// Records file changes under some folders until stopped.
 pub struct Watch {
     _watcher: notify::RecommendedWatcher,
     changes: Arc<Mutex<BTreeMap<PathBuf, usize>>>,
+    /// Folders that weren't there yet (the Proton prefix of a game started
+    /// for the first time): looked through once it was played.
+    late: Vec<PathBuf>,
 }
 
 impl Watch {
-    /// Start watching `roots` recursively (missing folders are skipped).
+    /// Start watching `roots` recursively (missing folders are looked
+    /// through at the end, when they are there by then).
     pub fn start(roots: &[PathBuf]) -> Result<Watch> {
         let changes: Arc<Mutex<BTreeMap<PathBuf, usize>>> = Arc::default();
         let sink = changes.clone();
@@ -403,17 +516,25 @@ impl Watch {
             }
         })
         .context(crate::tr!("无法开始记录文件变化", "Couldn't start recording file changes"))?;
+        let mut late = Vec::new();
         for r in roots {
             if r.is_dir() {
                 let _ = watcher.watch(r, RecursiveMode::Recursive);
+            } else {
+                late.push(r.clone());
             }
         }
-        Ok(Watch { _watcher: watcher, changes })
+        Ok(Watch { _watcher: watcher, changes, late })
     }
 
     /// Changed files so far (existing regular files only).
     pub fn changed_files(&self) -> Vec<PathBuf> {
-        self.changes.lock().unwrap().keys().filter(|p| p.is_file()).cloned().collect()
+        let mut out: Vec<PathBuf> = self.changes.lock().unwrap().keys().filter(|p| p.is_file()).cloned().collect();
+        for r in &self.late {
+            let files = walkdir::WalkDir::new(r).into_iter().flatten().filter(|e| e.file_type().is_file() && !is_noise(e.path())).take(2000);
+            out.extend(files.map(|e| e.into_path()).filter(|p| !self.changes.lock().unwrap().contains_key(p)));
+        }
+        out
     }
 
     /// Stop and turn the changes into folder suggestions for a game started
@@ -443,14 +564,16 @@ pub fn folders_from_changes(files: &[PathBuf], exe: Option<&Path>) -> Vec<Candid
             kept.push((key, path, n));
         }
     }
-    let here = Places::here();
+    let look = Look::here();
+    let windows = exe.and_then(|e| look.windows_places(e));
+    let roots = roots_of(exe, windows.as_ref());
     let mut out: Vec<Candidate> = kept
         .into_iter()
-        .filter(|(_, path, _)| !here.never_offered(path))
+        .filter(|(_, path, _)| !look.places.never_offered(path) && !windows.as_ref().is_some_and(|w| w.never_offered(path)))
         .map(|(_, path, n)| {
             let (files, bytes, modified, sample) = describe(&path, None);
             Candidate {
-                pattern: pattern_for(&path, exe, None),
+                pattern: pattern_in(&roots, &path, None),
                 path: path.to_string_lossy().into_owned(),
                 files,
                 bytes,

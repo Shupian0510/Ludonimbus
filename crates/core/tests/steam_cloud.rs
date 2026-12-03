@@ -336,8 +336,10 @@ fn games_installed_through_steam() {
     taking_over(root, &runner);
     without_steam_cloud(root, &runner);
     batches(root);
+    by_steams_notes(root);
     new_installs(root);
     through_steam(root, &runner);
+    chosen_inside_steam(root, &runner);
 }
 
 /// "Back up games Steam installs from now on": the games installed when it
@@ -428,6 +430,95 @@ impl SteamHands for FakeHands {
         self.now.lock().unwrap().launch_options = Some(options.to_string());
         Ok(self.now())
     }
+}
+
+/// 「同步」 chosen for a game inside Steam: it waits until the game is free and
+/// Steam Cloud is done with it, then it is taken over through the plugin; one
+/// that keeps failing stays as it is, with the reason.
+fn chosen_inside_steam(root: &Path, runner: &Path) {
+    use std::sync::Arc;
+    struct Shared(Arc<FakeHands>);
+    impl SteamHands for Shared {
+        fn sets_launch_options(&self) -> bool {
+            self.0.sets_launch_options()
+        }
+        fn read(&self, a: &str, i: u32) -> Result<AppReport> {
+            self.0.read(a, i)
+        }
+        fn set_cloud(&self, a: &str, i: u32, on: bool) -> Result<AppReport> {
+            self.0.set_cloud(a, i, on)
+        }
+        fn set_launch_options(&self, a: &str, i: u32, o: &str) -> Result<AppReport> {
+            self.0.set_launch_options(a, i, o)
+        }
+    }
+    let store = Logged::default();
+    let d = Device::new(root, &store, "W");
+    d.add();
+    d.steam.save("slot1.sav", "w1");
+    d.steam.set_sync_state("synchronized");
+    uploaded(d.sync());
+    let tries = Mutex::new(steamcloud::Wanted::default());
+    let free = |_: &str| Some(Box::new(()) as ludonimbus_core::localapi::Guard);
+    let run = |hands: &Arc<FakeHands>, begin: &dyn Fn(&str) -> Option<ludonimbus_core::localapi::Guard>| {
+        tries.lock().unwrap().at_once();
+        let with = |_: &str| Some(Box::new(Shared(hands.clone())) as Box<dyn SteamHands>);
+        steamcloud::finish_wanted(&d.ctx(), &tries, &with, begin)
+    };
+    let wants = || d.entry().store.unwrap().wants_sync;
+    let hands = Arc::new(FakeHands::new(true));
+
+    // Nothing was chosen: nothing happens.
+    assert!(run(&hands, &free).is_empty() && hands.calls().is_empty());
+    assert!(steamcloud::want_sync(KEY, true).unwrap().store.unwrap().wants_sync);
+    // Written down, so it is done later whatever happens to this program.
+    assert!(wants() && d.mode() == StoreMode::Backup);
+    // Being synced, or no plugin: it waits.
+    assert!(run(&hands, &|_| None).is_empty() && hands.calls().is_empty());
+    assert!(steamcloud::finish_wanted(&d.ctx(), &tries, &|_| None, &free).is_empty());
+    // Steam is still syncing it with Steam Cloud: as often as that takes.
+    hands.now.lock().unwrap().status = Some(6);
+    for _ in 0..8 {
+        assert!(run(&hands, &free).is_empty());
+    }
+    assert!(wants() && d.mode() == StoreMode::Backup);
+    // Not again at once by itself.
+    let with = |_: &str| Some(Box::new(Shared(hands.clone())) as Box<dyn SteamHands>);
+    hands.calls();
+    assert!(steamcloud::finish_wanted(&d.ctx(), &tries, &with, &free).is_empty() && hands.calls().is_empty());
+    // Done: handed over, with the wrapper in the launch options.
+    hands.now.lock().unwrap().status = Some(3);
+    let done = run(&hands, &free);
+    assert!(done.len() == 1 && done[0].0 == KEY && done[0].1.is_ok(), "{done:?}");
+    let link = d.entry().store.unwrap();
+    assert_eq!((link.mode, link.wrapper, link.wants_sync), (StoreMode::Managed, true, false));
+    assert_eq!(hands.now().launch_options.as_deref(), Some(steam::wrapper_options(runner, KEY, USER_OPTIONS).as_str()));
+    assert!(run(&hands, &free).is_empty());
+    // Chosen again: nothing left to do.
+    assert!(!steamcloud::want_sync(KEY, true).unwrap().store.unwrap().wants_sync);
+    steamcloud::hand_back_through(&d.ctx(), KEY, &*hands).unwrap();
+
+    // Taken back before it was done.
+    steamcloud::want_sync(KEY, true).unwrap();
+    steamcloud::want_sync(KEY, false).unwrap();
+    hands.calls();
+    assert!(run(&hands, &free).is_empty() && hands.calls().is_empty());
+
+    // Steam doesn't take the launch options: given up after a few tries, as it was.
+    let failing = Arc::new(FakeHands { options_fail: true, ..FakeHands::new(true) });
+    steamcloud::want_sync(KEY, true).unwrap();
+    let mut given_up = Vec::new();
+    for n in 1..=8 {
+        given_up = run(&failing, &free);
+        if !given_up.is_empty() {
+            assert_eq!(n, 5);
+            break;
+        }
+    }
+    assert!(given_up.len() == 1 && given_up[0].1.is_err());
+    assert!(!wants() && d.mode() == StoreMode::Backup && failing.now().app_enabled);
+    let why = ludonimbus_core::state::game(KEY).last_error.unwrap();
+    assert!(why.contains("Not switched to sync") && why.contains("didn't take them"), "{why}");
 }
 
 /// Taking over and handing back with a Steam plugin: Steam turns Steam Cloud
@@ -814,6 +905,54 @@ fn without_steam_cloud(root: &Path, runner: &Path) {
     // Handed back: no launch options again, as before the wrapper.
     steamcloud::hand_back(&n.ctx(), &key).unwrap();
     assert_eq!(steam::launch_options(&n.steam.root, ACCOUNT, OTHER).unwrap(), None);
+}
+
+/// Where the saves are when nothing else knows: the files Steam notes it
+/// syncs for the game (`remotecache.vdf`), here in the game's folder (the
+/// user folders are this PC's own). Ludusavi's database goes first unless
+/// its rules name none of those folders (another edition's), and a noted
+/// file that isn't where Steam's note says counts for nothing.
+fn by_steams_notes(root: &Path) {
+    let store = Logged::default();
+    let d = Device::new(root, &store, "S");
+    let note = |appid: u32, paths: &[&str]| {
+        let body: String = paths.iter().map(|p| format!("\t\"{p}\"\n\t{{\n\t\t\"root\"\t\t\"1\"\n\t\t\"size\"\t\t\"2\"\n\t}}\n")).collect();
+        write(&d.steam.userdata().join(appid.to_string()).join("remotecache.vdf"), &format!("\"{appid}\"\n{{\n\t\"ChangeNumber\"\t\t\"3\"\n{body}}}\n"));
+    };
+    let game_dir = |name: &str| d.steam.root.join("steamapps").join("common").join(name);
+
+    // Nothing knows the game: Steam's notes say where, for the types of
+    // files Steam syncs there (the log beside them isn't a save).
+    note(APPID, &["Saves/slot1.sav", "Saves/slot2.sav"]);
+    for f in ["slot1.sav", "slot2.sav", "Player.log"] {
+        write(&game_dir("Fake Game").join("Saves").join(f), "s");
+    }
+    let entry = steamcloud::add(&d.cfg(), ACCOUNT, APPID, FoundChoice::default(), false).unwrap();
+    assert_eq!((entry.saves.clone(), entry.ludusavi_title.clone()), (vec!["{install}/Saves/**/*.sav".to_string()], None));
+    assert_eq!(entry.store.as_ref().unwrap().mode, StoreMode::Backup);
+    let (files, _) = snapshot::scan_own(&entry).unwrap();
+    let mut found: Vec<String> = files.into_iter().map(|f| f.logical).collect();
+    found.sort();
+    assert_eq!(found, ["install/Saves/slot1.sav", "install/Saves/slot2.sav"]);
+
+    // Ludusavi's database knows the game, but its rules name another
+    // edition's folder: Steam's notes go first.
+    write(&d.home.join("ludusavi").join("manifest.yaml"), "Known Game:\n  files:\n    \"<base>/OtherEdition\": {}\n  steam:\n    id: 3000\n");
+    note(KNOWN, &["Profile/p.dat"]);
+    write(&game_dir("Known Game").join("Profile").join("p.dat"), "p");
+    let known = steamcloud::add(&d.cfg(), ACCOUNT, KNOWN, FoundChoice::default(), false).unwrap();
+    assert_eq!((known.saves.clone(), known.ludusavi_title.clone()), (vec!["{install}/Profile/**/*.dat".to_string()], None));
+    // Its rules name the folder Steam syncs: the database, as before.
+    games::remove(&known.key).unwrap();
+    write(&d.home.join("ludusavi").join("manifest.yaml"), "Known Game:\n  files:\n    \"<base>/Profile\": {}\n  steam:\n    id: 3000\n");
+    let known = steamcloud::add(&d.cfg(), ACCOUNT, KNOWN, FoundChoice::default(), false).unwrap();
+    assert_eq!((known.saves.is_empty(), known.ludusavi_title.as_deref()), (true, Some("Known Game")));
+
+    // A file Steam notes in the game's folder that is kept elsewhere (Steam
+    // sends that folder somewhere else on this system): nothing to go by.
+    note(OTHER, &["SF_SAVE_GAME0.sav"]);
+    let err = format!("{:#}", steamcloud::add(&d.cfg(), ACCOUNT, OTHER, FoundChoice::default(), false).unwrap_err());
+    assert!(err.contains("save location"), "{err}");
 }
 
 /// All backup only; all taken over (only with Steam Cloud off for every

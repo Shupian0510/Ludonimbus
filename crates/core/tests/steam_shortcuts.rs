@@ -95,4 +95,25 @@ fn shortcuts_art_and_libraries() {
     assert_eq!(apps[0].appid, 367520);
     assert_eq!(apps[0].name, "Hollow Knight");
     assert!(apps[0].install_dir.ends_with("steamapps/common/Hollow Knight"));
+    assert!(!apps[0].is_tool());
+
+    // Left over in the first library, installed in the second: once, where it is.
+    let acf = |id: u32, name: &str| format!("\"AppState\"\n{{\n\t\"appid\"\t\t\"{id}\"\n\t\"name\"\t\t\"{name}\"\n\t\"installdir\"\t\t\"{name}\"\n}}\n");
+    fs::write(root.join("steamapps").join("appmanifest_367520.acf"), acf(367520, "Hollow Knight")).unwrap();
+    fs::create_dir_all(lib2.join("steamapps").join("common").join("Hollow Knight")).unwrap();
+    // Steam's own tools: by name, by id, and by what they say themselves.
+    fs::write(lib2.join("steamapps").join("appmanifest_2805730.acf"), acf(2805730, "Proton 9.0 (Beta)")).unwrap();
+    fs::write(lib2.join("steamapps").join("appmanifest_228980.acf"), acf(228980, "Steamworks Common Redistributables")).unwrap();
+    fs::write(lib2.join("steamapps").join("appmanifest_77.acf"), acf(77, "GE-Proton")).unwrap();
+    let tool = lib2.join("steamapps").join("common").join("GE-Proton");
+    fs::create_dir_all(&tool).unwrap();
+    fs::write(tool.join("toolmanifest.vdf"), b"\"manifest\" {}").unwrap();
+    // A game whose name only starts alike.
+    fs::write(lib2.join("steamapps").join("appmanifest_78.acf"), acf(78, "Proton Pulse")).unwrap();
+    let apps = steam::installed_apps(&root);
+    assert_eq!(apps.len(), 5);
+    assert!(apps.iter().find(|a| a.appid == 367520).unwrap().install_dir.starts_with(&lib2));
+    let mut games: Vec<u32> = apps.iter().filter(|a| !a.is_tool()).map(|a| a.appid).collect();
+    games.sort();
+    assert_eq!(games, vec![78, 367520]);
 }

@@ -108,6 +108,19 @@ jobs:
           cd app
           npm ci
           npx tauri build --bundles appimage,deb
+      # The package itself, on this architecture, in a home of its own: the
+      # background service puts the launch wrapper and Ludusavi outside the
+      # AppImage, where Steam starts them, and Ludusavi runs from there (1.0.1
+      # never found it on Linux, and nothing here would have said so).
+      - name: The launch wrapper and Ludusavi outside the AppImage
+        run: |
+          home="$(mktemp -d)"
+          image="$(find target/release/bundle/appimage -name '*.AppImage' -print -quit)"
+          timeout 30 env -i HOME="$home" PATH=/usr/bin:/bin APPIMAGE_EXTRACT_AND_RUN=1 "$image" --agent || true
+          bin="$home/.config/Ludonimbus/bin"
+          ls -la "$bin"
+          test -x "$bin/ludonimbus-run"
+          env -i HOME="$home" PATH=/usr/bin:/bin "$bin/ludusavi" --version
       - name: Pack the Linux download
         env:
           ARCH: ${{ inputs.arch }}

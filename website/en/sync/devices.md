@@ -16,7 +16,11 @@ Games another device uploaded that this one doesn't have yet are grey cards unde
 
 The first time a new install connects a cloud that already holds saves, the [first-run guide](../guide/first-run.md#joining) takes you through what follows.
 
-**Installed on this PC too**: the top of the game library says once that "N games with saves in the cloud are installed on this PC". "Import…" lists them with what each will do (take the cloud's saves, or compare after importing when there are saves here too); tick the ones you want. Later, a grey card's "Import" does the same. A game with no progress here takes the cloud's saves; one with progress here too joins the library and its page shows both side by side for you to choose; saves from another platform that need converting open [Save conversion](./convert.md).
+**Installed on this PC too**: the top of the game library says once that "N games with saves in the cloud are installed on this PC". "Import…" lists them with what each will do (take the cloud's saves, or compare after importing when there are saves here too); tick the ones you want. Later, a grey card's "Import" does the same. After "Import N" they join the library right away and their saves come several at a time; each row says how far it is and how much is downloaded, and it can "Continue in the background". A game with no progress here takes the cloud's saves; one with progress here too joins the library and its page shows both side by side for you to choose; saves from another platform that need converting open [Save conversion](./convert.md).
+
+Only the version itself counts as being on this PC: an emulator's game needs the same emulator, a recompilation or port its program, the Xbox app's saves the Xbox version. When the cloud has several versions of a game and it can't be told which one is installed here, none is matched by itself: open the grey card and choose. A game another PC plays in an emulator on a Switch's saves counts too when that emulator is here; imported, it goes on saving to the Switch's card.
+
+**After reinstalling Ludonimbus or losing its settings**: games whose Steam shortcut already goes through Ludonimbus are in this list too. Imported, they are as they were before: the shortcut in Steam stays as it is, and no second one is made.
 
 **Option 1: restore from the cloud**
 
@@ -56,9 +60,10 @@ Removing a device removes its list too.
 By default only games started from Steam take the other devices' progress by themselves; for the others (started directly, in an emulator, recomps) you're told when the cloud has something newer and you click "Sync". To keep a game up to date across devices by itself: click "This PC" on the game page's version bar and turn on "Online auto-sync".
 
 - The devices joined together in the version bar (one save line) share the switch: turning it on on any of them is the same. A small icon on the game library's cards marks the games that have it on.
-- When another device played, this device brings its new progress here in the background: Ludonimbus in the tray looks every few minutes (1 minute for a local folder; 3 for WebDAV, S3 and Google Drive; 5 for Jianguoyun; 10 for Baidu Netdisk and Quark), and right away when the window comes to the front.
+- When another device played, this device brings its new progress here in the background: Ludonimbus in the tray looks every few minutes (1 minute for a local folder; 3 for WebDAV, S3 and Google Drive; 5 for Jianguoyun; 10 for Baidu Netdisk and Quark), and right away when the window comes to the front. In the Steam Deck's Game Mode the background service does it, and looks right away after waking too.
 - **It writes only when nothing can be lost**: once the game (and its emulator) has been closed for two minutes, the saves here haven't changed since the last sync, and the cloud's version comes after them. The saves here are kept first; "Undo" is on the game page for a day, and in the toast.
 - Both devices changed the saves: nothing is written, and you're asked to choose; auto-sync carries on after that.
+- While a game is open here and another device has newer progress, nothing is written and you're told to quit it first, whether or not online auto-sync is on ("Notify about newer saves in the cloud" in Settings turns that off).
 - Where it can't be on, the menu says why: Steam Cloud keeps the game's saves; the Xbox app's saves (writing into the Xbox app is experimental and only done when you say so); the game syncs by hand on this device; it hasn't synced once yet.
 - Another version of the same game (the Steam version here, the Epic one there) is on another save line: choose "Share progress with …" in the menu first, so they are one line; versions whose saves need converting can't sync by themselves, use [Save conversion](./convert.md).
 

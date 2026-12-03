@@ -3,7 +3,8 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 
 import { busyKeys, useActivities } from "../activity";
 import { api, type EmulatorView, errorText, type GameSource, type GameView, type HandheldInfo, type Overview, type Shelf, type StatusReport } from "../api";
 import { type Category, categorize, categoryList, KINDS } from "../category";
-import { addMatch, type CloudMatch, markOffered, offeredKeys, restoreFromCloud, useCloudMatches } from "../cloudImport";
+import { type CloudMatch, forgetScan, markOffered, offeredKeys, useCloudMatches } from "../cloudImport";
+import { dropBatch, importBatch, startImport, useImportBatch } from "../importRun";
 import { between, spread } from "../order";
 import { bytes, duration, playtimeTip, relTime, statusInfo } from "../format";
 import { currentLang, msg, useT } from "../i18n";
@@ -14,7 +15,7 @@ import { AddToSteam } from "./AddToSteam";
 import { EmulatorPanel } from "./EmulatorPanel";
 import { ArtPicker } from "./ArtPicker";
 import { ReportDialog } from "./ReportDialog";
-import { CloudFoundLine, CloudImportDialog, importOutcome } from "./CloudFound";
+import { CloudFoundLine, CloudImportDialog, ImportLine, importOutcome, importSummary } from "./CloudFound";
 import { colName, CollectionsDialog, colTag } from "./Collections";
 import { CategoryTag, savesKnown, steamable } from "./gameTags";
 import { PlatformLogo, usePlatforms } from "./Platforms";
@@ -878,7 +879,12 @@ export function Library({
   // The cloud's games installed here: the line naming the new ones, the list it opens.
   const matches = useCloudMatches(overview);
   const [offered, setOffered] = useState(offeredKeys);
-  const [importing, setImporting] = useState<CloudMatch[] | null>(null);
+  // The list of games found here, to tick; the ones of it that come now (they go on when it is closed), and whether they are shown.
+  const [listing, setListing] = useState<CloudMatch[] | null>(null);
+  const batch = useImportBatch();
+  const [showBatch, setShowBatch] = useState(false);
+  const batchShown = useRef(false);
+  batchShown.current = showBatch;
   const actions = useSaveActions({ onOpen, onChanged });
   // The games something is being done to right now: a line under their cover.
   const working = busyKeys(useActivities());
@@ -893,6 +899,16 @@ export function Library({
       setSettling(differing);
     }
   }, [statusesReady, differing]);
+
+  // Docs screenshots: the list of games found here, to tick or on their way.
+  const importScene = useRef(sceneIs("library-import", "library-importing"));
+  useEffect(() => {
+    if (!importScene.current || matches.size < 3) return;
+    importScene.current = false;
+    const all = [...matches.values()];
+    if (sceneIs("library-importing")) void importMany(all);
+    else setListing(all);
+  });
 
   const setViewSaved = (v: "grid" | "list") => {
     setView(v);
@@ -1021,9 +1037,8 @@ export function Library({
     return [...by.values()].sort((a, b) => a.group.order - b.group.order || a.group.label.localeCompare(b.group.label, currentLang()));
   }, [cards, categoryOf]);
   // The cloud's games installed here whose saves fit as they are: imported with one click. The new ones are named once.
-  const importable = useMemo(() => [...matches.values()].filter((m) => m.same), [matches]);
-  const fresh = useMemo(() => importable.filter((m) => !offered.has(m.game.key)), [importable, offered]);
-  const matchOf = (c: Card): CloudMatch | undefined => (c.here ? undefined : c.members.map((m) => matches.get(m.key)).find((m) => m?.same));
+  const fresh = useMemo(() => [...matches.values()].filter((m) => !offered.has(m.game.key)), [matches, offered]);
+  const matchOf = (c: Card): CloudMatch | undefined => (c.here ? undefined : c.members.map((m) => matches.get(m.key)).find((m) => !!m));
   const dismissFresh = () => {
     markOffered(fresh.map((m) => m.game.key));
     setOffered(offeredKeys());
@@ -1430,15 +1445,29 @@ export function Library({
    * ones here; otherwise its page shows both to compare.
    */
   const importOne = async (m: CloudMatch) => {
-    try {
-      const r = await restoreFromCloud(m.game, () => addMatch(m.game, m.found));
-      ui.toast(r.restored ? msg().savelib.added(m.game.name) : msg().savelib.addedOnly(m.game.name), r.restored ? "ok" : "info");
-      markOffered([m.game.key]);
-      setOffered(offeredKeys());
-      await onChanged([r.key]);
-    } catch (e) {
-      ui.toast(errorText(e), "bad");
+    const [end] = await startImport([m]);
+    forgetScan();
+    const s = end.step;
+    if (s.kind === "failed") ui.toast(`${m.game.name}: ${s.message}`, "bad");
+    else ui.toast(s.kind === "taken" || s.kind === "same" ? msg().savelib.added(m.game.name) : msg().savelib.addedOnly(m.game.name), s.kind === "compare" ? "info" : "ok");
+    markOffered([m.game.key]);
+    setOffered(offeredKeys());
+    await onChanged([]);
+  };
+
+  /** 〔导入 N 个〕 of the list: they come, and go on when it is closed; how it ended is a message then. */
+  const importMany = async (chosen: CloudMatch[]) => {
+    setListing(null);
+    setShowBatch(true);
+    dismissFresh();
+    const ends = await importBatch(chosen);
+    forgetScan();
+    if (!batchShown.current) {
+      const r = importSummary(ends);
+      ui.toast(r.text, r.tone);
+      dropBatch();
     }
+    await onChanged([]);
   };
 
   /** Where a section starts, under a divider: the Steam games set to 「不备份」, the grey saves (only in the cloud). */
@@ -1806,15 +1835,18 @@ export function Library({
 
   return (
     <div className="page">
-      <header className="page-head">
-        <div>
+      <header className="page-head lib-head">
+        <div className="head-title">
           <h1>{t.library.title}</h1>
           <div className="page-sub-row">
             <span className="muted">{t.library.subtitle(allCards.length)}</span>
             {statusesReady && overview.cloud.kind !== "none" && !overview.paused && !overview.cloud.error && allCards.length > 0 && waiting.size === 0 && differing.length === 0 && (
-              <span className="vault-safe">
+              <span className="vault-safe" title={`${t.library.allSafe} · ${t.library.allSafeReady}`}>
                 <Icon name="shield" size={13} />
-                {t.library.allSafe}
+                <span className="vault-safe-text">
+                  {t.library.allSafe}
+                  <span className="vault-safe-more"> · {t.library.allSafeReady}</span>
+                </span>
               </span>
             )}
           </div>
@@ -1911,7 +1943,11 @@ export function Library({
 
       <SwitchInboxLine />
       <HandheldLine />
-      {fresh.length > 0 && <CloudFoundLine count={fresh.length} onReview={() => setImporting(fresh)} onDismiss={dismissFresh} />}
+      {batch?.running && !showBatch ? (
+        <ImportLine keys={batch.list.map((x) => x.game.key)} onOpen={() => setShowBatch(true)} />
+      ) : (
+        fresh.length > 0 && !batch?.running && <CloudFoundLine count={fresh.length} onReview={() => setListing(fresh)} onDismiss={dismissFresh} />
+      )}
       {differBanner && (
         <DifferBanner
           games={differing}
@@ -2073,17 +2109,22 @@ export function Library({
         />
       )}
       {drag && <DragGhost card={allCards.find((c) => c.key === drag.key)} x={drag.x} y={drag.y} />}
-      {importing && (
+      {(listing || (showBatch && batch)) && (
         <CloudImportDialog
-          matches={importing}
-          onClose={() => {
-            setImporting(null);
-            dismissFresh();
+          matches={listing ?? []}
+          running={listing ? null : (batch?.list ?? [])}
+          onImport={(chosen) => void importMany(chosen)}
+          onOpen={(key) => {
+            setShowBatch(false);
+            if (!batch?.running) dropBatch();
+            onOpen(key);
           }}
-          onDone={async (keys) => {
-            setImporting(null);
+          onClose={() => {
             dismissFresh();
-            await onChanged(keys);
+            if (listing) return setListing(null);
+            // Coming still: they go on, and a line in the library says how far.
+            setShowBatch(false);
+            if (!batch?.running) dropBatch();
           }}
         />
       )}

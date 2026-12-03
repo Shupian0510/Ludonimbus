@@ -14,8 +14,8 @@ use chrono::Utc;
 use ludonimbus_core::achievements::{self as ach, detect, retro, Binding, GameView, NewUnlock, SourceKind};
 use ludonimbus_core::config::{self, AppConfig, GameEntry};
 use ludonimbus_core::localapi::events::{self, Event};
+use ludonimbus_core::logger;
 use ludonimbus_core::sync::Ctx;
-use ludonimbus_core::{logger, process};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
 use std::hash::{Hash, Hasher};
@@ -196,7 +196,7 @@ fn fingerprint(g: &GameEntry, b: &Binding) -> u64 {
 }
 
 fn is_running(g: &GameEntry) -> bool {
-    watcher::runner_active(&g.key) || process::is_running(&watcher::watch_names(g))
+    watcher::game_running(g)
 }
 
 /// Read a game's source; announce new unlocks when asked to.

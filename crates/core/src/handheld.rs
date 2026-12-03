@@ -357,13 +357,16 @@ pub fn steam_shortcut(root: &std::path::Path, account: &str) -> Option<crate::st
     list.into_iter().find(|s| crate::discover::is_own_program(std::path::Path::new(&s.exe)) && s.launch_options.contains(HANDHELD_ARG))
 }
 
-/// Add a Steam shortcut that opens Ludonimbus's handheld screen (replacing
-/// an older one, e.g. after Ludonimbus moved). Steam must be closed.
+/// Add a Steam shortcut that opens Ludonimbus's handheld screen, or point
+/// the one that is there at `app` (after Ludonimbus moved): it keeps its
+/// images and what else Steam keeps by its appid. Steam must be closed.
 pub fn add_to_steam(root: &std::path::Path, account: &str, app: &std::path::Path, args: &[String]) -> anyhow::Result<u32> {
+    let sc = own_shortcut(app, args);
     if let Some(old) = steam_shortcut(root, account) {
-        crate::steam::remove_shortcut(root, account, old.appid)?;
+        crate::steam::set_shortcut_target(root, account, old.appid, &sc.exe, &sc.start_dir, &sc.launch_options)?;
+        return Ok(old.appid);
     }
-    crate::steam::add_shortcut(root, account, &own_shortcut(app, args))
+    crate::steam::add_shortcut(root, account, &sc)
 }
 
 /// The shortcut to Ludonimbus's handheld screen, started by `app` with
@@ -386,9 +389,14 @@ pub fn own_shortcut(app: &std::path::Path, args: &[String]) -> crate::steam::New
 /// AppImage points into its temporary mount (`/tmp/.mount_…`), gone once it
 /// exits; one made before the AppImage installed itself
 /// ([`crate::selfinstall`]) starts the file that was downloaded, which may
-/// be an old version.
+/// be an old version. Where the AppImage is unpacked (DroidDeck) anything but
+/// the opener: the program in one import's folder, which doesn't open on its
+/// own and is gone after the next import.
 pub fn own_shortcut_stale(shortcut_exe: &str, exe: &std::path::Path) -> bool {
     let old = crate::util::unquote(shortcut_exe);
+    if exe.file_name().is_some_and(|n| n == crate::paths::OPENER_NAME) {
+        return !crate::util::same_path(&old, &exe.to_string_lossy());
+    }
     if old.contains("/.mount_") {
         return true;
     }
@@ -412,6 +420,14 @@ pub fn fix_own_shortcut(root: &std::path::Path, account: &str) -> anyhow::Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_own_shortcut_uses_the_opener_where_appimages_are_unpacked() {
+        let opener = std::path::Path::new("/root/.config/Ludonimbus/bin/ludonimbus-open");
+        assert!(own_shortcut_stale("\"/opt/appimages/user/ludonimbus-1-0-0-dev-241-amd64/app/usr/bin//ludonimbus-app\"", opener));
+        assert!(own_shortcut_stale("\"/root/Downloads/Ludonimbus.AppImage\"", opener));
+        assert!(!own_shortcut_stale("\"/root/.config/Ludonimbus/bin/ludonimbus-open\"", opener));
+    }
 
     #[test]
     fn the_own_shortcut_follows_the_installed_appimage() {

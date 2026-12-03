@@ -267,6 +267,20 @@ export function SettingsPage({
               },
             ]
           : []),
+        // Linux: where a running game's saves can be read without getting in its way.
+        ...(settings?.backupWhilePlaying != null
+          ? [
+              {
+                key: "playing",
+                label: t.policy.playingSetting,
+                icon: "cloud" as const,
+                toggle: true,
+                on: settings.backupWhilePlaying,
+                help: t.policy.playingSettingHint,
+                onPress: () => void save({ backupWhilePlaying: !settings.backupWhilePlaying }),
+              },
+            ]
+          : []),
         ...(settings?.autostart != null
           ? [{ key: "autostart", label: t.settings.autostart, icon: "play", toggle: true, on: settings.autostart, help: t.settings.autostartHint, onPress: () => void save({ autostart: !settings.autostart }) }]
           : []),
@@ -311,6 +325,19 @@ export function SettingsPage({
           disabled: !!info?.inSteam && !info.inSteam.stale,
           onPress: () => void addToSteam(),
         },
+        ...(settings && overview.steamFound
+          ? [
+              {
+                key: "steamauto",
+                label: t.steamUse.autoNew,
+                icon: "archive" as const,
+                toggle: true,
+                on: settings.steamAutoBackup,
+                help: t.steamUse.autoNewHint,
+                onPress: () => void save({ steamAutoBackup: !settings.steamAutoBackup }),
+              },
+            ]
+          : []),
         ...(info?.decky
           ? [
               {

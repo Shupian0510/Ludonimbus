@@ -24,7 +24,7 @@ fn wii_disc(id: &str) -> Vec<u8> {
 }
 
 fn new_game() -> NewGame {
-    NewGame { name: None, adapter: None, saves: vec![], key: None, ludusavi_title: None }
+    NewGame::default()
 }
 
 fn logical(key: &str) -> Vec<String> {

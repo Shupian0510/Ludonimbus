@@ -322,7 +322,8 @@
   name: PPSSPP
   kind: emulator
   platform: PSP 模拟器
-  match: { exe: "PPSSPPWindows*.exe", linux: [ppsspp, ppssppsdl, ppssppqt, "ppsspp*.appimage", org.ppsspp.PPSSPP] }
+  # 安装版 32 位和 64 位程序放在一起：前面的优先
+  match: { exe: [PPSSPPWindows64.exe, PPSSPPWindows.exe, "PPSSPPWindows*.exe"], linux: [ppsspp, ppssppsdl, ppssppqt, "ppsspp*.appimage", org.ppsspp.PPSSPP] }
   rootsLinux: { emu: "{install}/memstick|{home}/.var/app/org.ppsspp.PPSSPP/config/ppsspp|{xdgconfig}/ppsspp" }
   roots: { emu: "{install}/memstick|{documents}/PPSSPP|{install}/memstick" }
   saves: ["{emu}/PSP/SAVEDATA/**"]

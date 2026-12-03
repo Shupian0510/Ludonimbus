@@ -6,12 +6,12 @@ use crate::achievements as ach;
 use crate::config::{self, AppConfig, GameEntry};
 use crate::snapshot::Trigger;
 use crate::sync::{self, Ctx, Outcome, Resolution, Status, StatusReport};
-use crate::{artsync, catchup, games, pause, playtime, savelib, state, steam, steamcloud, tr};
+use crate::{artsync, catchup, checkpoints, discover, games, pause, playtime, savelib, state, steam, steamcloud, tr};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// A cached status younger than this is returned as is, even with `refresh=1`.
@@ -171,6 +171,9 @@ fn route(host: &Arc<dyn Host>, req: &Request) -> ApiResult {
         ("GET", ["v1", "steam", "plugin", "art", id]) => steam_plugin::art(req, id),
         ("POST", ["v1", "steam", "plugin", "done", id]) => steam_plugin::done(req, id),
         ("POST", ["v1", "steam", "plugin", "collections"]) => steam_plugin::collections(req),
+        // API 12: what a program without an API of its own asks the plugins.
+        ("GET", ["v1", "steam", "plugin", "caps"]) => steam_plugin::caps(req),
+        ("POST", ["v1", "steam", "plugin", "ask"]) => steam_plugin::ask(req),
         ("POST", ["v1", "steam", "apps", appid, "report"]) => steam_plugin::report(req, parse_appid(appid)?),
         ("POST", ["v1", "games", key, "steam-cloud", "take-over"]) => steam_plugin::take_over(host, key),
         // API 6: the Steam Deck's panel.
@@ -203,6 +206,21 @@ fn route(host: &Arc<dyn Host>, req: &Request) -> ApiResult {
             Ok(changes::wait(host.as_ref(), after, Duration::from_secs(wait)))
         }
         ("GET", ["v1", "games", key, "art", kind]) => art(key, kind),
+        // API 11: adding a game from inside Steam.
+        ("POST", ["v1", "steam", "apps", appid, "add"]) => add_app(host.as_ref(), parse_appid(appid)?, account(), q("sync") == Some("1")),
+        // API 12: uploading while a game is played.
+        ("POST", ["v1", "sleep"]) => before_sleep(host),
+        ("POST", ["v1", "games", key, "checkpoint"]) => checkpoint(host.as_ref(), key),
+        // API 12: sync before launch, through Steam while it runs.
+        ("POST", ["v1", "games", key, "steam-sync"]) => {
+            let on = match q("on") {
+                Some("1") => true,
+                Some("0") => false,
+                _ => return Err(ApiError::new(400, "bad on")),
+            };
+            let g = find_by_key(&config::load()?, key)?;
+            steam_sync(&g, on)
+        }
         _ => Err(ApiError::new(404, "not found")),
     }
 }
@@ -330,6 +348,8 @@ struct GameStatus {
     health: String,
     /// A game Steam installed: who keeps its saves (API 4).
     store: Option<steamcloud::State>,
+    /// 「同步」 was chosen for it; it waits until it has ended (API 12).
+    wants_sync: bool,
     /// What is left to do in the background after playing (API 4).
     backlog: Option<sync::Backlog>,
     /// What is happening right now: idle | syncing | preLaunch | playing | uploading.
@@ -383,17 +403,122 @@ fn appid_of(g: &GameEntry) -> Option<u32> {
     g.steam.as_ref().map(|l| l.appid).filter(|a| *a != 0).or_else(|| g.store.as_ref().map(|s| s.appid))
 }
 
-fn cache_check(key: &str, report: &StatusReport) {
-    let v = serde_json::to_value(report).ok();
-    let _ = state::update_game(key, |g| g.last_check = v);
-}
-
 fn steam_app_status(host: &dyn Host, appid: u32, account: Option<&str>, refresh: bool) -> ApiResult {
     let cfg = config::load()?;
     let Some(g) = steam::game_of_app(&cfg, appid, account).cloned() else {
-        return Ok(json!({ "managed": false }));
+        // API 11: whether it can be added from inside Steam, and what it is
+        // called; API 12: whether Steam installed it, and keeps its saves.
+        let name = discover::steam_game_name(&cfg, account, appid);
+        let store = steamcloud::installed_game(&cfg, appid).is_some();
+        let account = account.map(str::to_string).or_else(|| steamcloud::steam_account(&cfg).ok().map(|(_, a)| a));
+        let cloud = store && account.is_some_and(|a| steamcloud::kept_by_steam(&cfg, &a, appid));
+        return Ok(json!({
+            "managed": false,
+            "addable": name.is_some(),
+            "name": name,
+            "kind": if store { "store" } else { "shortcut" },
+            "steamCloud": cloud,
+            "apiVersion": API_VERSION,
+        }));
     };
     game_status(host, cfg, g, refresh)
+}
+
+/// `POST /v1/steam/apps/{appid}/add`: into the library with the saves known
+/// for it ([`discover::add_steam_game`]), one at a time; with `sync`, synced
+/// before launch from then on ([`steam_sync`]; a game that can't be is added
+/// all the same, and the answer says why). Already there: its key.
+fn add_app(host: &dyn Host, appid: u32, account: Option<&str>, sync: bool) -> ApiResult {
+    static ADDING: Mutex<()> = Mutex::new(());
+    let _one = super::lock(&ADDING);
+    let cfg = config::load()?;
+    let answer = |g: &GameEntry| {
+        let mut v = json!({ "ok": true, "key": g.key, "name": g.name, "store": g.store.as_ref().map(|_| steamcloud::state(g)) });
+        if sync {
+            match steam_sync(g, true) {
+                Ok(s) => v["sync"] = s["sync"].clone(),
+                Err(e) => v["syncError"] = json!(e.message),
+            }
+        }
+        v
+    };
+    if let Some(g) = steam::game_of_app(&cfg, appid, account) {
+        return Ok(answer(g));
+    }
+    if discover::steam_game_name(&cfg, account, appid).is_none() {
+        return Err(ApiError::new(404, tr!("Steam 里没有这个游戏", "This game isn't in Steam")));
+    }
+    // Where it keeps its saves isn't known, mostly: the user points to them in Ludonimbus.
+    let g = discover::add_steam_game(&cfg, account, appid).map_err(|e| ApiError::new(409, format!("{e:#}")))?;
+    log(format!("{}: added from inside Steam (app {appid})", g.key));
+    let answer = answer(&g);
+    host.library_changed();
+    changes::notify();
+    Ok(answer)
+}
+
+/// `POST /v1/games/{key}/steam-sync`: whether the game is synced before it
+/// starts, without closing Steam. A shortcut goes through the wrapper at
+/// once (`on`, `off`). A game Steam installed is handed over once it has
+/// ended and Steam Cloud is done with it (`waiting`; `off` takes that back,
+/// and a game handed over already is handed back in Ludonimbus).
+fn steam_sync(g: &GameEntry, on: bool) -> ApiResult {
+    let refused = |e: anyhow::Error| ApiError::new(409, steamcloud::plain(&e));
+    if g.store.is_some() {
+        let entry = steamcloud::want_sync(&g.key, on).map_err(refused)?;
+        let waits = entry.store.as_ref().is_some_and(|s| s.wants_sync);
+        changes::notify();
+        return Ok(json!({ "ok": true, "sync": if waits { "waiting" } else if on { "on" } else { "off" } }));
+    }
+    if g.steam.is_none() {
+        return Err(ApiError::new(409, tr!("「{}」不在 Steam 里", "\"{}\" isn't in Steam", g.name)));
+    }
+    if on { games::steam_enable(&g.key) } else { games::steam_disable(&g.key) }.map_err(refused)?;
+    changes::notify();
+    Ok(json!({ "ok": true, "sync": if on { "on" } else { "off" } }))
+}
+
+/// `POST /v1/sleep`: the device is about to sleep. The saves of the games
+/// being played go up, as far as there is time ([`checkpoints::before_sleep`]);
+/// answers at once.
+fn before_sleep(host: &Arc<dyn Host>) -> ApiResult {
+    static GOING: AtomicBool = AtomicBool::new(false);
+    if GOING.swap(true, Ordering::SeqCst) {
+        return Ok(json!({ "started": false }));
+    }
+    let ctx = Ctx::load();
+    let host = host.clone();
+    let spawned = std::thread::Builder::new().name("localapi-sleep".into()).spawn(move || {
+        let _flag = Flag(&GOING);
+        match ctx {
+            Ok(ctx) => drop(checkpoints::before_sleep(&ctx, &|key| host.begin(key), &|key| host.sitting(key))),
+            Err(e) => log(format!("before sleep: {e:#}")),
+        }
+    });
+    if let Err(e) = spawned {
+        GOING.store(false, Ordering::SeqCst);
+        return Err(anyhow::Error::from(e).into());
+    }
+    Ok(json!({ "started": true }))
+}
+
+/// `POST /v1/games/{key}/checkpoint`: upload the saves of a game as they are
+/// now, while it runs ([`checkpoints::now`]); the answer says what came of it.
+fn checkpoint(host: &dyn Host, key: &str) -> ApiResult {
+    let ctx = Ctx::load()?;
+    let g = find_by_key(&ctx.cfg, key)?;
+    not_paused()?;
+    if !checkpoints::mid_game(&g) {
+        return Err(syncing());
+    }
+    let _guard = host.begin(key).ok_or_else(syncing)?;
+    changes::notify();
+    let result = checkpoints::now(&ctx, &g, host.sitting(key).as_ref());
+    log(format!("{key}: backed up from Steam while it is played: {:?}", result.as_ref().map_err(|e| format!("{e:#}"))));
+    let kept = result?;
+    drop(_guard);
+    changes::notify();
+    Ok(json!({ "kept": kept }))
 }
 
 /// A game's status: by its Steam app id, or (API 6) by its key.
@@ -406,7 +531,7 @@ fn game_status(host: &dyn Host, cfg: AppConfig, g: GameEntry, refresh: bool) -> 
     if refresh && stale && phase == "idle" {
         let ctx = Ctx::from_config(cfg.clone());
         let r = sync::check(&ctx, &g);
-        cache_check(&g.key, &r);
+        sync::note_check(&g.key, &r);
         report = Some(r);
         st = state::game(&g.key);
     }
@@ -422,6 +547,7 @@ fn game_status(host: &dyn Host, cfg: AppConfig, g: GameEntry, refresh: bool) -> 
         steam_enabled: g.steam.as_ref().is_some_and(|l| l.enabled) || g.store.as_ref().is_some_and(|l| l.wrapper),
         health,
         store: g.store.as_ref().map(|_| steamcloud::state(&g)),
+        wants_sync: g.store.as_ref().is_some_and(|s| s.wants_sync),
         backlog: sync::backlog(&g.key),
         phase,
         status: report.as_ref().map(|r| r.status),
@@ -547,7 +673,7 @@ fn games_list(host: &Arc<dyn Host>, refresh: bool) -> ApiResult {
                 if host.is_busy(&g.key) || host.game_running(&g) {
                     continue;
                 }
-                cache_check(&g.key, &sync::check(&ctx, &g));
+                sync::note_check(&g.key, &sync::check(&ctx, &g));
                 changes::notify();
             }
         });
@@ -606,7 +732,7 @@ fn start_sync_all(host: &Arc<dyn Host>) -> ApiResult {
             let result = sync::upload(&ctx, &g);
             log(format!("{}: sync all from Steam {:?}", g.key, result.as_ref().map_err(|e| format!("{e:#}"))));
             note_result(&g.key, &result);
-            cache_check(&g.key, &sync::check(&ctx, &g));
+            sync::note_check(&g.key, &sync::check(&ctx, &g));
             host.finished(&g, &result);
             drop(guard);
             changes::notify();
@@ -728,7 +854,7 @@ fn in_background(
             let result = work(&ctx, &g);
             log(format!("{}: {what} from Steam {:?}", g.key, result.as_ref().map_err(|e| format!("{e:#}"))));
             note_result(&g.key, &result);
-            cache_check(&g.key, &sync::check(&ctx, &g));
+            sync::note_check(&g.key, &sync::check(&ctx, &g));
             host.finished(&g, &result);
             drop(guard);
             changes::notify();
@@ -833,6 +959,9 @@ mod steam_plugin {
             caps: Caps::parse(&text(req, "caps", 200).unwrap_or_default()),
             account: account(req),
             collections: text(req, "cs", 300).filter(|cs| !cs.is_empty()),
+            // Empty: Steam runs nothing. Missing: this plugin doesn't say.
+            running: text(req, "run", 400).map(|r| r.split(',').filter_map(|a| a.trim().parse().ok()).collect()),
+            notice: text(req, "notice", 20).and_then(|n| n.parse().ok()),
         };
         Ok(plugin::poll(hello, config::load().ok().as_ref()))
     }
@@ -864,6 +993,24 @@ mod steam_plugin {
         let report = report_of(req, &session).ok_or_else(|| ApiError::new(400, "bad report"))?;
         plugin::report(&account, appid, report);
         Ok(json!({ "ok": true }))
+    }
+
+    /// What the plugins that poll this process can do for an account, for
+    /// another program (API 12, [`crate::localapi::client`]).
+    pub(super) fn caps(req: &Request) -> ApiResult {
+        let account = account(req).ok_or_else(|| ApiError::new(400, "bad account"))?;
+        Ok(json!({ "connected": plugin::connected_here(&account), "signedIn": plugin::caps_here(&account) }))
+    }
+
+    /// Asks them for another program (API 12): the plugin's answer, or why
+    /// there is none.
+    pub(super) fn ask(req: &Request) -> ApiResult {
+        let account = account(req).ok_or_else(|| ApiError::new(400, "bad account"))?;
+        let appid = text(req, "appid", 12).and_then(|v| v.parse::<u32>().ok()).ok_or_else(|| ApiError::new(400, "bad appid"))?;
+        let want: plugin::Want = text(req, "want", 12 * 1024).and_then(|w| serde_json::from_str(&w).ok()).ok_or_else(|| ApiError::new(400, "bad want"))?;
+        let wait = Duration::from_secs(text(req, "wait", 4).and_then(|w| w.parse().ok()).unwrap_or(25));
+        let answer = plugin::exchange_here(&account, appid, want, wait).map_err(|e| ApiError::new(409, format!("{e:#}")))?;
+        Ok(json!({ "report": answer.report, "appid": answer.appid }))
     }
 
     /// The library's collections and Steam's (API 8): what changed in Steam

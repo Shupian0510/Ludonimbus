@@ -1,7 +1,15 @@
 //! User configuration stored at `%APPDATA%\Ludonimbus\config.json`.
+//!
+//! **A configuration that is lost comes back.** Everything the user set up is
+//! in this one file: which cloud, every game and where it is, this device's
+//! id. So each time it is written with something to lose in it, a copy is
+//! kept beside it (`config.last.json`). A `config.json` that is gone, isn't
+//! valid, or was replaced by an empty one is put back from that copy the
+//! next time it is read ([`load`]): no sign-in to repeat, no library to
+//! add again, and the device stays the same device to its cloud.
 
 use crate::{lockfile::FileLock, paths, util};
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -59,6 +67,10 @@ pub struct AppConfig {
     /// ([`crate::steamcloud::backup_new`]): Steam Cloud keeps syncing them,
     /// Ludonimbus keeps a history.
     pub steam_auto_backup: bool,
+    /// Upload the saves of a game while it is played, too
+    /// ([`crate::checkpoints`]): the background service on Linux, for a
+    /// handheld that is put to sleep with the game open.
+    pub backup_while_playing: bool,
     /// Starting with the computer was turned on by default once on this
     /// device (the app's `autostart.rs`). Whether it is on is the system's
     /// own setting; this only keeps the default from coming back after the
@@ -155,6 +167,7 @@ impl Default for AppConfig {
             wait_for_upload: false,
             cloud_newer_notifications: true,
             steam_auto_backup: false,
+            backup_while_playing: true,
             autostart_applied: false,
             platform_dirs: BTreeMap::new(),
             steam_collections: SteamCollections::default(),
@@ -516,6 +529,11 @@ pub struct StoreLink {
     /// The launch options before the wrapper was put in, given back on
     /// hand-back. `None`: there were none.
     pub original_options: Option<String>,
+    /// 「同步」 was chosen for it inside Steam, and it waits: handed over once
+    /// the game has ended and Steam Cloud is done with it
+    /// ([`crate::steamcloud::finish_wanted`]).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub wants_sync: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -561,23 +579,137 @@ impl AppConfig {
     }
 }
 
-fn lock() -> Result<FileLock> {
-    FileLock::acquire(&paths::data_dir().join("config.lock"), Duration::from_secs(10))
+/// The files of one operation, named once: what is read and what is
+/// written are in the same folder, whatever happens to the data folder's
+/// name in between (tests change it, see [`paths::is_test_program`]).
+struct Files {
+    config: PathBuf,
+    /// The last configuration that had something to lose ([`Files::write`]).
+    last: PathBuf,
+    /// The copy of another device's configuration that `last` had before.
+    before: PathBuf,
+    lock: PathBuf,
 }
 
-fn read_file() -> Result<Option<AppConfig>> {
-    let path = paths::config_file();
-    if !path.exists() {
-        return Ok(None);
+/// What `config.json` is now.
+enum Read {
+    Missing,
+    /// It isn't valid (the message says how).
+    Malformed(anyhow::Error),
+    There(AppConfig),
+}
+
+impl Files {
+    fn here() -> Files {
+        let config = paths::config_file();
+        Files {
+            last: config.with_file_name("config.last.json"),
+            before: config.with_file_name("config.before.json"),
+            lock: config.with_file_name("config.lock"),
+            config,
+        }
     }
-    let bytes = util::read_retrying(&path).with_context(|| crate::tr!("无法读取配置文件 {}", "Can't read the configuration file {}", path.display()))?;
-    let text = String::from_utf8_lossy(&bytes);
-    let cfg: AppConfig =
-        serde_json::from_str(&text).with_context(|| crate::tr!("配置文件格式错误 {}", "The configuration file is malformed: {}", path.display()))?;
-    // Every program reads the configuration first, so this keeps texts made
-    // in Rust in the user's language (also after it changes in Settings).
-    crate::i18n::set(&cfg.language);
-    Ok(Some(cfg))
+
+    fn lock(&self) -> Result<FileLock> {
+        FileLock::acquire(&self.lock, Duration::from_secs(10))
+    }
+
+    /// A file that can't be read (another program keeps it open) is an
+    /// error: it isn't lost.
+    fn read(&self) -> Result<Read> {
+        let bytes = match util::read_retrying(&self.config) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Read::Missing),
+            Err(e) => {
+                return Err(anyhow::Error::new(e).context(crate::tr!("无法读取配置文件 {}", "Can't read the configuration file {}", self.config.display())))
+            }
+        };
+        Ok(match serde_json::from_str::<AppConfig>(&String::from_utf8_lossy(&bytes)) {
+            Ok(cfg) => {
+                // Every program reads the configuration first, so this keeps texts made
+                // in Rust in the user's language (also after it changes in Settings).
+                crate::i18n::set(&cfg.language);
+                Read::There(cfg)
+            }
+            Err(e) => Read::Malformed(anyhow::Error::new(e).context(crate::tr!(
+                "配置文件格式错误 {}",
+                "The configuration file is malformed: {}",
+                self.config.display()
+            ))),
+        })
+    }
+
+    /// The copy, when it holds something to put back.
+    fn copy(&self) -> Option<AppConfig> {
+        let cfg: AppConfig = serde_json::from_slice(&std::fs::read(&self.last).ok()?).ok()?;
+        has_something(&cfg).then_some(cfg)
+    }
+
+    /// Read under the lock: `config.json`, put back from the copy if it was
+    /// lost. `None`: there is none, and nothing to put back.
+    fn read_whole(&self) -> Result<Option<AppConfig>> {
+        match self.read()? {
+            Read::There(cfg) if !is_empty(&cfg) => Ok(Some(cfg)),
+            // An empty one is this device's own unless the copy is another's.
+            Read::There(cfg) => Ok(Some(match self.copy().filter(|c| c.device.id != cfg.device.id) {
+                Some(copy) => self.put_back(copy, "had been replaced by an empty one")?,
+                None => cfg,
+            })),
+            Read::Missing => self.copy().map(|copy| self.put_back(copy, "was missing")).transpose(),
+            Read::Malformed(e) => match self.copy() {
+                Some(copy) => {
+                    // What is in it stays, to look at.
+                    std::fs::copy(&self.config, self.config.with_file_name("config.json.broken"))?;
+                    Ok(Some(self.put_back(copy, &format!("wasn't valid ({e:#}; kept as config.json.broken)"))?))
+                }
+                None => Err(e),
+            },
+        }
+    }
+
+    fn put_back(&self, copy: AppConfig, why: &str) -> Result<AppConfig> {
+        self.write(&copy)?;
+        crate::i18n::set(&copy.language);
+        crate::logger::log(
+            "app",
+            format!("config.json {why}: put back from config.last.json ({} games, cloud {})", copy.games.len(), crate::cloud::kind_id(&copy.cloud)),
+        );
+        Ok(copy)
+    }
+
+    fn write(&self, cfg: &AppConfig) -> Result<()> {
+        keep_older(&self.config);
+        let mut cfg = cfg.clone();
+        cfg.version = VERSION;
+        let bytes = serde_json::to_vec_pretty(&cfg)?;
+        util::atomic_write(&self.config, &bytes)?;
+        if has_something(&cfg) {
+            // Another device's copy (one this configuration took the place
+            // of without it being put back) isn't written over.
+            if self.copy().is_some_and(|c| c.device.id != cfg.device.id) {
+                let _ = std::fs::rename(&self.last, &self.before);
+            }
+            if let Err(e) = util::atomic_write(&self.last, &bytes) {
+                crate::logger::log("app", format!("the copy of config.json wasn't written: {e:#}"));
+            }
+        } else if self.copy().is_some_and(|c| c.device.id == cfg.device.id) {
+            // The user disconnected the cloud and removed the last game:
+            // nothing of it stays behind.
+            let _ = std::fs::remove_file(&self.last);
+        }
+        Ok(())
+    }
+}
+
+/// Something the user would miss: a cloud, games.
+fn has_something(cfg: &AppConfig) -> bool {
+    cfg.cloud != CloudConfig::None || !cfg.games.is_empty()
+}
+
+/// A configuration nobody has used: no cloud, no game, the first-run guide
+/// not seen.
+fn is_empty(cfg: &AppConfig) -> bool {
+    !has_something(cfg) && cfg.previous_cloud.is_none() && cfg.onboarding.done_at.is_none()
 }
 
 /// The first time this version changes a configuration an older one wrote,
@@ -595,14 +727,6 @@ fn keep_older(path: &std::path::Path) {
     if older {
         let _ = std::fs::write(copy, text);
     }
-}
-
-fn write_file(cfg: &AppConfig) -> Result<()> {
-    let path = paths::config_file();
-    keep_older(&path);
-    let mut cfg = cfg.clone();
-    cfg.version = VERSION;
-    util::atomic_write(&path, &serde_json::to_vec_pretty(&cfg)?)
 }
 
 thread_local! {
@@ -638,20 +762,24 @@ pub fn scratch<T>(f: impl FnOnce() -> Result<T>) -> Result<(T, AppConfig)> {
 }
 
 /// Load the configuration, creating (and persisting) defaults on first run so
-/// the device id stays stable.
+/// the device id stays stable. One that was lost is put back (see the
+/// module's notes).
 pub fn load() -> Result<AppConfig> {
     if let Some(cfg) = SCRATCH.with(|s| s.borrow().clone()) {
         return Ok(cfg);
     }
-    if let Some(cfg) = read_file()? {
-        return Ok(cfg);
+    let files = Files::here();
+    match files.read()? {
+        // As it nearly always is; an empty one is, too, while there is no copy of another.
+        Read::There(cfg) if !is_empty(&cfg) || !files.last.exists() => return Ok(cfg),
+        _ => {}
     }
-    let _guard = lock()?;
-    if let Some(cfg) = read_file()? {
+    let _guard = files.lock()?;
+    if let Some(cfg) = files.read_whole()? {
         return Ok(cfg);
     }
     let cfg = AppConfig::default();
-    write_file(&cfg)?;
+    files.write(&cfg)?;
     Ok(cfg)
 }
 
@@ -663,10 +791,11 @@ pub fn update<T>(f: impl FnOnce(&mut AppConfig) -> Result<T>) -> Result<T> {
         SCRATCH.with(|s| *s.borrow_mut() = Some(cfg));
         return Ok(out);
     }
-    let _guard = lock()?;
-    let mut cfg = read_file()?.unwrap_or_default();
+    let files = Files::here();
+    let _guard = files.lock()?;
+    let mut cfg = files.read_whole()?.unwrap_or_default();
     let out = f(&mut cfg)?;
-    write_file(&cfg)?;
+    files.write(&cfg)?;
     Ok(out)
 }
 

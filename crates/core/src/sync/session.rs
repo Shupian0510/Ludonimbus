@@ -156,15 +156,18 @@ impl<'a> Session<'a> {
         if target.is_incomplete() {
             bail!(incomplete_error());
         }
-        let back = self.protect(local, Trigger::PreRestore)?;
-        self.gate.check()?;
         let manifest = saves::manifest(self.cloud.files(), &self.line.place, &self.line.view, id)?;
+        let all = SnapshotMeta::of(&manifest, self.key(), None).files;
+        // Another version's saves can't be used as they are.
+        let kind = crate::otherversion::kind_of_line(&self.ctx.cfg, &self.line.place);
+        crate::otherversion::fits(self.game, kind.as_deref(), &all.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), local)?;
+        self.gate.check()?;
+        let back = self.protect(local, Trigger::PreRestore)?;
         self.gate.check()?;
         // A version that shares the line through bindings needs a folder
         // for every file; one that shares another platform's line through a
         // rule gets the files its bindings name, the rest are that
         // platform's.
-        let all = SnapshotMeta::of(&manifest, self.key(), None).files;
         crate::join::no_place(self.game, &all)?;
         let wanted = crate::join::held(self.game, &all);
         let only: Option<Vec<String>> = (wanted.len() != all.len()).then(|| wanted.iter().map(|f| f.path.clone()).collect());

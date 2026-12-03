@@ -21,6 +21,21 @@ export function versionName(overview: Overview, key: string): string | null {
   return members.length > 1 && me ? variantLabel(me) : null;
 }
 
+/**
+ * Games into Steam under the account in use, with artwork when there is a
+ * SteamGridDB key. `null`: no Steam here, or the user said no to closing it.
+ */
+export async function addGamesToSteam(keys: string[], ask: (q: Question) => Promise<boolean>) {
+  const accounts = await api.steamAccounts();
+  const account = accounts.selected;
+  if (!account) return null;
+  const art = await api.sgdbStatus().then(
+    (s) => s.hasKey,
+    () => false,
+  );
+  return withSteamClosedAsk(ask, (close) => api.steamAddGames(keys, account, art, close));
+}
+
 export function useGameActions({
   overview,
   gameKey,
@@ -78,17 +93,11 @@ export function useGameActions({
   const addSteam = () =>
     run(async () => {
       if (!game) return;
-      const accounts = await api.steamAccounts();
-      if (!accounts.selected) {
+      if (!(await api.steamAccounts()).selected) {
         ui.toast(msg().handheld.steamNone, "bad");
         return;
       }
-      const art = await api.sgdbStatus().then(
-        (s) => s.hasKey,
-        () => false,
-      );
-      const account = accounts.selected;
-      const results = await withSteamClosedAsk(ask, (close) => api.steamAddGames([game.key], account, art, close));
+      const results = await addGamesToSteam([game.key], ask);
       if (!results) return;
       const bad = results.find((r) => r.error);
       ui.toast(bad?.error ?? msg().addToSteam.addedOne(game.name), bad ? "bad" : "ok");

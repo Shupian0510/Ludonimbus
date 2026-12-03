@@ -2,15 +2,21 @@
 //! the cloud), changing and removing them, and the pickers and Ludusavi
 //! lookups the forms use. Scanning this PC for games is in `library.rs`.
 
-use super::{blocking, CmdResult};
-use anyhow::{anyhow, bail};
+use super::{blocking, hold_free, CmdResult};
+use anyhow::bail;
 use ludonimbus_core::cloud::CloudGame;
+use ludonimbus_core::cloudimport::{self, Step};
 use ludonimbus_core::config;
+use ludonimbus_core::discover::{self, Located};
+use ludonimbus_core::snapshot::Trigger;
 use ludonimbus_core::state;
-use ludonimbus_core::sync::Ctx;
-use ludonimbus_core::{games, join, ludusavi, relocate, spec};
+use ludonimbus_core::sync::{self, Ctx};
+use ludonimbus_core::{games, join, ludusavi, savelib, spec};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+use tauri::Emitter;
 use ts_rs::TS;
 
 #[tauri::command]
@@ -23,7 +29,7 @@ pub async fn add_from_shortcut(
     key: Option<String>,
 ) -> CmdResult<String> {
     blocking(move || {
-        let g = games::add_from_shortcut(&account, appid, games::NewGame { name, adapter, saves, key, ludusavi_title: None })?;
+        let g = games::add_from_shortcut(&account, appid, games::NewGame { name, adapter, saves, key, ..Default::default() })?;
         crate::autoart::kick();
         Ok(adopt_cloud_key(g.key))
     })
@@ -73,16 +79,45 @@ pub async fn cloud_games() -> CmdResult<Vec<CloudGame>> {
 pub async fn add_from_cloud(key: String, account: Option<String>, appid: Option<u32>, exe: Option<String>) -> CmdResult<String> {
     blocking(move || {
         let ctx = Ctx::load()?;
-        let cg = ctx
-            .cloud()?
-            .list_games()?
-            .into_iter()
-            .find(|g| g.key == key)
-            .ok_or_else(|| anyhow!(ludonimbus_core::tr!("云端找不到这个游戏", "This game wasn't found in the cloud")))?;
+        let cg = cloudimport::definition(&ctx, &savelib::cached(&ctx.cfg).games, &key)?;
         let g = games::add_from_cloud(&cg, account.as_deref(), appid, exe.map(PathBuf::from))?;
         // The cloud's artwork first, then what it has none of.
         crate::autoart::kick();
         Ok(g.key)
+    })
+    .await
+}
+
+/// Bring games the cloud has onto this device, several at once
+/// ([`cloudimport`]). How far each is comes as `import-progress`; where each
+/// ended, as the result.
+#[tauri::command]
+pub async fn import_games(app: tauri::AppHandle, items: Vec<cloudimport::Item>) -> CmdResult<Vec<cloudimport::Progress>> {
+    blocking(move || {
+        let shown = AtomicBool::new(false);
+        let ends = cloudimport::run(
+            &items,
+            &|ctx, g, resolution, gate| {
+                // Online auto-sync may be at it, now that it is in the library: after that.
+                let since = Instant::now();
+                while crate::busy::is_busy(&g.key) && since.elapsed() < Duration::from_secs(60) {
+                    std::thread::sleep(Duration::from_millis(200));
+                }
+                let running = ludonimbus_core::tr!("游戏正在运行，退出游戏后会自动同步", "The game is running; saves sync after you quit");
+                let _busy = hold_free(g, running)?;
+                sync::sync_with(ctx, g, resolution, Trigger::SyncNow, gate)
+            },
+            &|p| {
+                // All of them are in the library by then: their cards show.
+                if matches!(p.step, Step::Checking) && !shown.swap(true, Ordering::SeqCst) {
+                    let _ = app.emit("library-changed", ());
+                }
+                let _ = app.emit("import-progress", p);
+            },
+        )?;
+        // The cloud's artwork first, then what it has none of.
+        crate::autoart::kick();
+        Ok(ends)
     })
     .await
 }
@@ -171,30 +206,31 @@ pub async fn remove_game(key: String) -> CmdResult<()> {
 }
 
 #[tauri::command]
-pub async fn relocate_auto(key: String) -> CmdResult<Option<String>> {
+pub async fn relocate_auto(key: String) -> CmdResult<Option<Located>> {
     blocking(move || {
         let cfg = config::load()?;
-        let g = cfg.require_game(&key)?;
-        // No exe yet (added from its saves): look for where it is installed.
-        let found = if g.exe.is_none() { ludonimbus_core::discover::locate_game(&cfg, g) } else { relocate::find_candidate(g) };
-        Ok(found.map(|p| p.display().to_string()))
+        Ok(discover::locate_game(&cfg, cfg.require_game(&key)?))
     })
     .await
 }
 
+/// `file`: the game file an emulator starts, where "find" found one.
 #[tauri::command]
-pub async fn set_game_exe(key: String, path: String) -> CmdResult<()> {
-    blocking(move || games::set_exe(&key, Path::new(&path)).map(|_| ())).await
+pub async fn set_game_exe(key: String, path: String, file: Option<String>) -> CmdResult<()> {
+    blocking(move || games::set_location(&key, Path::new(&path), file.as_deref().map(Path::new)).map(|_| ())).await
 }
+
+/// What starts a game, by extension. On Linux also the Windows programs
+/// Proton runs (its file dialogs tell upper and lower case apart); one
+/// without an extension is under "All files".
+const PROGRAMS: &[&str] = if cfg!(windows) { &["exe", "bat", "cmd", "lnk"] } else { &["exe", "EXE", "Exe", "AppImage", "appimage", "sh", "x86_64", "x86"] };
 
 #[tauri::command]
 pub async fn pick_exe(start: Option<String>) -> CmdResult<Option<String>> {
     blocking(move || {
-        // Linux programs are AppImages, scripts or files without an extension.
-        let programs: &[&str] = if cfg!(windows) { &["exe", "bat", "cmd", "lnk"] } else { &["AppImage", "appimage", "sh"] };
         let mut d = rfd::FileDialog::new()
             .set_title(ludonimbus_core::tr!("选择游戏程序", "Choose the game's program"))
-            .add_filter(ludonimbus_core::tr!("程序", "Programs"), programs)
+            .add_filter(ludonimbus_core::tr!("程序", "Programs"), PROGRAMS)
             .add_filter(ludonimbus_core::tr!("所有文件", "All files"), &["*"]);
         if let Some(s) = start.map(PathBuf::from).and_then(|p| p.ancestors().find(|a| a.is_dir()).map(Path::to_path_buf)) {
             d = d.set_directory(s);
@@ -218,7 +254,7 @@ pub async fn pick_game_file(start: Option<String>, programs: bool) -> CmdResult<
     blocking(move || {
         let mut d = rfd::FileDialog::new();
         d = if programs {
-            let mut both: Vec<&str> = vec!["exe", "bat", "cmd", "lnk"];
+            let mut both: Vec<&str> = PROGRAMS.to_vec();
             both.extend_from_slice(GAME_FILES);
             d.set_title(ludonimbus_core::tr!("选择游戏程序或游戏文件", "Choose the game's program or game file"))
                 .add_filter(ludonimbus_core::tr!("程序和游戏文件", "Programs and game files"), &both)

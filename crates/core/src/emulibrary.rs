@@ -223,7 +223,8 @@ impl Outside {
 }
 
 /// A file's name as a game's name: without `[…]` / `(…)` tags, underscores
-/// and extra spaces.
+/// and extra spaces, and without a Switch title id and what dumping tools put
+/// after it (`Game-0100E65002BB8000--US--v0-`).
 pub fn clean_name(s: &str) -> String {
     let mut out = String::new();
     let mut depth = 0u32;
@@ -235,17 +236,16 @@ pub fn clean_name(s: &str) -> String {
             _ => {}
         }
     }
+    if let Some((id, at)) = emulators::hex_id_in(&out, "01").and_then(|id| out.rfind(&id).map(|at| (id, at))) {
+        let (before, after) = (&out[..at], &out[at + id.len()..]);
+        out = if before.chars().any(char::is_alphanumeric) { before } else { after }.to_string();
+    }
     out.split_whitespace().collect::<Vec<_>>().join(" ").trim_matches(|c: char| c == '-' || c.is_whitespace()).to_string()
 }
 
-/// A Switch update or DLC file (its title id in the name doesn't end in 000):
-/// never the file that starts the game.
+/// A Switch update or DLC file: never the file that starts the game.
 fn is_addon(a: &Adapter, file: &Path) -> bool {
-    if a.game_id.as_deref() != Some("switch") {
-        return false;
-    }
-    let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    emulators::hex_id_in(&name, "01").and_then(|h| u64::from_str_radix(&h, 16).ok()).is_some_and(|t| t & 0xFFF != 0)
+    a.game_id.as_deref() == Some("switch") && switch::is_addon(file)
 }
 
 /// Add a game to the list, or tell the one already there a better name.
@@ -360,6 +360,18 @@ pub fn titles(
     v
 }
 
+/// The game file of library game `g` in the emulator at `exe`, with the
+/// launch options that start it: one the emulator knows or that is in the
+/// game folders the user added.
+pub fn game_file(cfg: &AppConfig, g: &GameEntry, exe: &Path, outside: &Outside) -> Option<(PathBuf, String)> {
+    let a = detect(exe).filter(|a| Some(a.key.as_str()) == g.adapter.as_deref())?;
+    let extra = load().into_iter().find(|e| same(&e.exe, exe)).map(|e| e.game_dirs).unwrap_or_default();
+    titles(a, exe, &install_dir(exe), &extra, &[], cfg, outside)
+        .into_iter()
+        .find(|t| !t.args.is_empty() && t.found.as_ref().is_some_and(|f| f.saves(a) == g.saves))
+        .and_then(|t| Some((t.file?, t.args)))
+}
+
 // ---------------------------------------------------------------------------
 // What the user does
 
@@ -389,15 +401,15 @@ pub fn find_program(path: &Path) -> Option<PathBuf> {
     if path.is_file() {
         return detect(path).map(|_| path.to_path_buf());
     }
-    let mut found: Vec<(usize, PathBuf)> = walkdir::WalkDir::new(path)
+    let mut found: Vec<(usize, usize, PathBuf)> = walkdir::WalkDir::new(path)
         .max_depth(2)
         .into_iter()
         .flatten()
-        .filter(|e| e.file_type().is_file() && detect(e.path()).is_some())
-        .map(|e| (e.depth(), e.path().to_path_buf()))
+        .filter(|e| e.file_type().is_file())
+        .filter_map(|e| detect(e.path()).map(|a| (e.depth(), adapters::program_rank(a, e.path()), e.path().to_path_buf())))
         .collect();
     found.sort();
-    found.into_iter().next().map(|(_, p)| p)
+    found.into_iter().next().map(|(_, _, p)| p)
 }
 
 /// Find the emulator in `path` (its folder, or its program) and every game it knows.
@@ -599,6 +611,8 @@ mod tests {
         assert_eq!(clean_name("Super_Mario_Sunshine"), "Super Mario Sunshine");
         assert_eq!(clean_name("[UPD][v1.4.0][0100770008DD8800][v262144]"), "");
         assert_eq!(clean_name("Game (unbalanced"), "Game");
+        assert_eq!(clean_name("Stardew Valley-0100E65002BB8000--US--v0-"), "Stardew Valley");
+        assert_eq!(clean_name("0100E65002BB8000 - Stardew Valley"), "Stardew Valley");
     }
 
     #[test]

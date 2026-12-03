@@ -3,13 +3,13 @@
 //! collection's shelves and totals.
 
 use super::{blocking, CmdResult};
-use crate::{art, watcher};
+use crate::art;
 use ludonimbus_core::cloud;
 use ludonimbus_core::config::{self, AppConfig, CloudConfig, CloudKind, GameEntry};
 use ludonimbus_core::state::{self, ConflictInfo};
 use ludonimbus_core::sync::{self, Ctx};
 use ludonimbus_core::{
-    adapters, artsync, games, lastplayed, localart, logos, pause, playtime, presence, process, savelib, spec, steam, steamcloud, steamlibcache,
+    adapters, artsync, games, lastplayed, localart, logos, pause, played, playtime, presence, savelib, spec, steam, steamcloud, steamlibcache,
 };
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
@@ -79,7 +79,7 @@ pub struct GameView {
     last_error: Option<String>,
     pending: usize,
     /// The last check of the game, as `check_game` returned it (kept as JSON
-    /// in the game's state, `saves::cache_check`).
+    /// in the game's state, `sync::note_check`).
     #[ts(as = "Option<sync::StatusReport>")]
     last_check: Option<serde_json::Value>,
     /// The game's playtime over all its versions and devices (from local
@@ -179,7 +179,7 @@ fn installed_by(g: &GameEntry) -> Option<String> {
 fn game_view(
     cfg: &AppConfig,
     g: &GameEntry,
-    procs: &[String],
+    playing: &played::Playing,
     families: &HashMap<String, String>,
     playtimes: &Playtimes,
     shelves: &BTreeMap<String, Vec<String>>,
@@ -199,7 +199,6 @@ fn game_view(
         })
     };
     let art = ArtView { cover: pick("cover"), wide: pick("wide"), hero: pick("hero"), logo: pick("logo"), icon: pick("icon") };
-    let names = watcher::watch_names(g);
     let last_played = last_played_of(root.as_deref(), g, st.last_check.as_ref());
     GameView {
         key: g.key.clone(),
@@ -233,7 +232,7 @@ fn game_view(
         }),
         health: steam::health(cfg, g),
         art,
-        running: watcher::runner_active(&g.key) || names.iter().any(|n| procs.contains(n)),
+        running: playing.of(g),
         replaced: st
             .replaced
             .as_ref()
@@ -395,6 +394,8 @@ pub(crate) fn cloud_only_views(
             }
             let s = games::source(&g);
             let logo = logos::for_game(&look, adapter).and_then(|f| art::logo_url(&f)).or_else(|| fallback_logo(s.kind, store.as_deref()));
+            // A Switch's card: the devices that play it in an emulator have it too, under a key of their own.
+            let on_card = (c.adapter.is_none() && games::switch_console(&c.saves)).then_some(c.key.as_str());
             let mut source = games::Source { logo, ..s };
             if let Some(s) = &store {
                 source.label = Some(ludonimbus_core::stores::name(s).to_string());
@@ -417,7 +418,7 @@ pub(crate) fn cloud_only_views(
                 shelves: ludonimbus_core::shelf::of(cfg, shelves, &c.key),
                 last_played: lastplayed::pick(session, None, None),
                 current: false,
-                devices: presence::others_with(&cached.presence, &cfg.device.id, &c.key, None),
+                devices: presence::others_with(&cached.presence, &cfg.device.id, &c.key, on_card),
             }
         })
         .collect()
@@ -478,13 +479,13 @@ pub async fn get_overview() -> CmdResult<Overview> {
     crate::autoart::kick_now_and_then();
     blocking(|| {
         let cfg = config::load()?;
-        let procs = process::process_names();
+        let playing = played::Playing::look();
         let cached = savelib::cached(&cfg);
         let families = savelib::index(&cfg, &cached.games);
         let playtimes = Playtimes::new(&cfg, &families);
         // An entry for Ludonimbus itself (added before scans left it out) stays hidden.
         let mut games: Vec<GameView> =
-            cfg.games.iter().filter(|g| !games::is_ludonimbus(g)).map(|g| game_view(&cfg, g, &procs, &families, &playtimes, &cached.tags)).collect();
+            cfg.games.iter().filter(|g| !games::is_ludonimbus(g)).map(|g| game_view(&cfg, g, &playing, &families, &playtimes, &cached.tags)).collect();
         let mut cloud_only = cloud_only_views(&cfg, &cached, &families, &playtimes, false);
         let deleted = cloud_only_views(&cfg, &cached, &families, &playtimes, true);
         mark_current(&mut games, &mut cloud_only);
@@ -494,7 +495,7 @@ pub async fn get_overview() -> CmdResult<Overview> {
             device_kind: ludonimbus_core::handheld::device_kind().to_string(),
             cloud: cloud_view(&cfg),
             steam_found: steam::root(&cfg).is_some(),
-            steam_running: procs.iter().any(|p| p == steam::PROCESS),
+            steam_running: playing.runs(steam::PROCESS),
             games,
             cloud_only,
             deleted,
@@ -548,6 +549,8 @@ fn platform_mark(cfg: &config::AppConfig, platform: &str) -> PlatformMark {
         .iter()
         .filter(|g| sync::platform(g) == platform)
         .find_map(|g| logos::for_game(g, g.adapter.as_deref().and_then(adapters::find)))
+        // No game of it here: its program's, when that was seen here.
+        .or_else(|| if matches!(kind, "emu" | "recomp") { logos::of_rule(rule) } else { None })
         .and_then(|f| art::logo_url(&f))
         .or_else(|| match (kind, rule) {
             ("console", _) => fallback_logo(games::SourceKind::Console, None),

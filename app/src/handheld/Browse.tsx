@@ -2,8 +2,10 @@
 // emulator, a folder to scan, where game files go) or a file with the
 // controller, where the system's file dialog needs a mouse or doesn't come up
 // at all (Steam's Game Mode). A opens a folder or picks a file, X picks the
-// folder shown, LB goes up, Y shows hidden folders, B cancels. The places row
-// starts from the home folder, a drive, an SD card or a USB drive.
+// folder shown, LB goes up, Y shows hidden folders, B cancels. Picking a
+// folder may list files too (`onFile`: the programs of a games folder),
+// picked with A. The places row starts from the home folder, a drive, an SD
+// card or a USB drive.
 import { useEffect, useState } from "react";
 import { api, errorText, type DirListing } from "../api";
 import { Icon, Spinner } from "../components/ui";
@@ -16,15 +18,18 @@ export function Browse({
   exts,
   start,
   onPick,
+  onFile,
   onCancel,
 }: {
   title: string;
   /** `folder`: pick the folder shown; `file`: pick one of the files listed. */
   mode: "folder" | "file";
-  /** The files listed in `file` mode, by extension ("" none, "*" any). */
+  /** The files listed, by extension ("" none, "*" any): in `file` mode, and in `folder` mode with `onFile`. */
   exts?: string[];
   start?: string | null;
   onPick: (path: string) => void;
+  /** `folder` mode: files are listed too, and one was picked. */
+  onFile?: (path: string) => void;
   onCancel: () => void;
 }) {
   const t = useT();
@@ -33,26 +38,34 @@ export function Browse({
   const [hidden, setHidden] = useState(false);
   const [list, setList] = useState<DirListing | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const files = mode === "file" || !!onFile ? (exts ?? ["*"]) : null;
+  const pickFile = mode === "file" ? onPick : onFile;
 
   useEffect(() => {
     let live = true;
     setError(null);
-    api.browseDir(at, mode === "file" ? (exts ?? ["*"]) : null, hidden).then(
+    api.browseDir(at, files, hidden).then(
       (l) => {
         if (!live) return;
         setList(l);
-        requestAnimationFrame(focusFirst);
       },
       (e) => {
         if (!live) return;
         setError(errorText(e));
         // Somewhere that can't be opened (gone, no permission): back to the start.
-        if (list === null) api.browseDir(null, mode === "file" ? (exts ?? ["*"]) : null, hidden).then((l) => live && setList(l), () => undefined);
+        if (list === null) api.browseDir(null, files, hidden).then((l) => live && setList(l), () => undefined);
       },
     );
     return () => void (live = false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [at, hidden]);
+
+  // Once the list is drawn: before that the only button to highlight is Cancel, and A would close the browser.
+  useEffect(() => {
+    if (!list) return;
+    const id = requestAnimationFrame(focusFirst);
+    return () => cancelAnimationFrame(id);
+  }, [list]);
 
   const up = () => list?.parent && setAt(list.parent);
   const pickHere = () => list && mode === "folder" && onPick(list.path);
@@ -88,12 +101,12 @@ export function Browse({
                 data-nav
                 data-autofocus={i === 0 || undefined}
                 className={`hh-list-row${e.dir ? "" : " file"}`}
-                onClick={() => (e.dir ? setAt(e.path) : mode === "file" && onPick(e.path))}
+                onClick={() => (e.dir ? setAt(e.path) : pickFile?.(e.path))}
               >
                 <Icon name={e.dir ? "folder" : "file"} size={20} /> {e.name}
               </button>
             ))}
-            {list.entries.length === 0 && <p className="muted">{mode === "file" ? b.emptyFiles : b.empty}</p>}
+            {list.entries.length === 0 && <p className="muted">{mode === "file" ? b.emptyFiles : files ? b.emptyBoth : b.empty}</p>}
             {list.more && <p className="muted">{b.more}</p>}
           </div>
         )}
@@ -109,7 +122,7 @@ export function Browse({
         </div>
         <Hints
           items={[
-            ["a", mode === "file" ? b.openOrPick : b.open],
+            ["a", pickFile ? b.openOrPick : b.open],
             ...(mode === "folder" ? ([["x", b.pickHere]] as Array<["x", string]>) : []),
             ["lb", b.up],
             ["y", hidden ? b.hideHidden : b.showHidden],

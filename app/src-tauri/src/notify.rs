@@ -13,15 +13,14 @@
 //! the library. The watcher's round of online auto-sync (`sync::auto`) checks
 //! the games another device just uploaded, so this works with the window
 //! hidden too; it also says when auto-sync brought saves here
-//! ([`auto_pulled`]) and when it found a conflict ([`auto_conflict`]).
+//! ([`auto_pulled`]), when it found a conflict ([`auto_conflict`]), and when
+//! another device moved on a game that is open here ([`while_open`]).
 
 use crate::commands::overview::auto_pull;
 use chrono::{DateTime, Utc};
 use ludonimbus_core::config::GameEntry;
 use ludonimbus_core::sync::{Status, StatusReport};
-use ludonimbus_core::{logger, paths, tr, util};
-use std::collections::BTreeMap;
-use std::path::PathBuf;
+use ludonimbus_core::{logger, notices, tr};
 use std::sync::Mutex;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
@@ -43,35 +42,11 @@ struct Queue {
 }
 
 static QUEUE: Mutex<Queue> = Mutex::new(Queue { items: Vec::new(), flushing: false });
-/// The versions told about (or seen in the open app), by game: kept on
-/// this device so that a restart doesn't tell them again.
-static SEEN: Mutex<()> = Mutex::new(());
 
 /// How long checks are gathered before they are told.
 const GATHER: Duration = Duration::from_secs(3);
 /// More games than this at once are one notification.
 const ONE_BY_ONE: usize = 3;
-
-fn seen_file() -> PathBuf {
-    paths::data_dir().join("notified.json")
-}
-
-fn seen() -> BTreeMap<String, String> {
-    std::fs::read(seen_file()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
-}
-
-/// Note the versions now known, game by game. Whether any is new.
-fn note_seen(items: &[(String, String)]) -> Vec<bool> {
-    let _guard = SEEN.lock().unwrap_or_else(|e| e.into_inner());
-    let mut all = seen();
-    let fresh: Vec<bool> = items.iter().map(|(k, id)| all.insert(k.clone(), id.clone()).as_ref() != Some(id)).collect();
-    if fresh.iter().any(|f| *f) {
-        if let Ok(bytes) = serde_json::to_vec(&all) {
-            let _ = util::atomic_write(&seen_file(), &bytes);
-        }
-    }
-    fresh
-}
 
 /// Whether the user is looking at the app: its window is shown and not
 /// minimized. The game's status says it there.
@@ -89,10 +64,10 @@ pub fn after_check(app: &AppHandle, enabled: bool, g: &GameEntry, report: &Statu
     let newer = Newer { key: g.key.clone(), name: g.name.clone(), id: head.id.clone(), device: head.device_name.clone(), at: head.created_at };
     if !enabled || looking(app) {
         // Shown in the app (or not wanted): not told again later.
-        note_seen(&[(newer.key, newer.id)]);
+        notices::note_told(&[(newer.key, newer.id)]);
         return;
     }
-    if seen().get(&newer.key) == Some(&newer.id) {
+    if notices::told().get(&newer.key) == Some(&newer.id) {
         return;
     }
     let mut q = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
@@ -115,7 +90,7 @@ pub fn after_check(app: &AppHandle, enabled: bool, g: &GameEntry, report: &Statu
 }
 
 fn tell(app: &AppHandle, items: Vec<Newer>) {
-    let fresh = note_seen(&items.iter().map(|n| (n.key.clone(), n.id.clone())).collect::<Vec<_>>());
+    let fresh = notices::note_told(&items.iter().map(|n| (n.key.clone(), n.id.clone())).collect::<Vec<_>>());
     let items: Vec<Newer> = items.into_iter().zip(fresh).filter_map(|(n, f)| f.then_some(n)).collect();
     if items.is_empty() {
         return;
@@ -124,7 +99,12 @@ fn tell(app: &AppHandle, items: Vec<Newer>) {
         items
             .iter()
             .map(|n| {
-                show(app, &tr!("《{}》云端有更新", "Newer saves of {} in the cloud", n.name), &format!("{} · {}", n.device, ago(n.at)), Some(n.key.clone()))
+                show(
+                    app,
+                    &tr!("《{}》云端有更新", "Newer saves of {} in the cloud", n.name),
+                    &format!("{} · {}", n.device, notices::ago(n.at)),
+                    Some(n.key.clone()),
+                )
             })
             .collect()
     } else {
@@ -142,7 +122,7 @@ fn tell(app: &AppHandle, items: Vec<Newer>) {
 /// both changed: nothing was written, and the game waits for the user's
 /// choice. Told while the app sits in the tray, once per cloud version.
 pub fn auto_conflict(app: &AppHandle, enabled: bool, g: &GameEntry, cloud_id: &str) {
-    if !enabled || looking(app) || !note_seen(&[(format!("conflict:{}", g.key), cloud_id.to_string())])[0] {
+    if !enabled || looking(app) || !notices::once(format!("conflict:{}", g.key), cloud_id) {
         return;
     }
     let title = tr!("《{}》在两台设备上都改过", "{} changed on two devices", g.name);
@@ -166,14 +146,16 @@ pub fn auto_pulled(app: &AppHandle, enabled: bool, g: &GameEntry, device: &str) 
     }
 }
 
-/// How long ago, in a few words.
-fn ago(at: DateTime<Utc>) -> String {
-    let mins = (Utc::now() - at).num_minutes().max(0);
-    match mins {
-        0 => tr!("刚刚", "just now"),
-        1..=59 => tr!("{} 分钟前", "{} min ago", mins),
-        60..=1439 => tr!("{} 小时前", "{} h ago", mins / 60),
-        _ => tr!("{} 天前", "{} days ago", mins / 1440),
+/// Another device moved on while the game is open here: what it goes on from
+/// is the old progress. Told once per version, also while the window is shown
+/// (the game is in front of it).
+pub fn while_open(app: &AppHandle, enabled: bool, g: &GameEntry, report: &StatusReport) {
+    let Some((id, text)) = notices::newer_elsewhere(g, report) else { return };
+    if !enabled || !notices::once(format!("open:{}", g.key), &id) {
+        return;
+    }
+    if let Err(e) = show(app, &tr!("《{}》", "{}", g.name), &text, Some(g.key.clone())) {
+        logger::log("notify", format!("the notification wasn't shown: {e:#}"));
     }
 }
 
@@ -217,10 +199,15 @@ fn show(app: &AppHandle, title: &str, body: &str, key: Option<String>) -> anyhow
 
 /// Through `notify-send` (libnotify), which waits for a click on the
 /// notification and says so. One that can't take an action shows the
-/// notification without it.
+/// notification without it. In Game Mode, where nothing shows those, through
+/// the Decky plugin when it is there ([`notices`]).
 #[cfg(target_os = "linux")]
 fn show(app: &AppHandle, title: &str, body: &str, key: Option<String>) -> anyhow::Result<()> {
     use std::process::Command;
+    if notices::plugin_here() {
+        notices::push_as(notices::Kind::Other, key.as_deref().unwrap_or_default(), title, body);
+        return Ok(());
+    }
     let (app, title, body) = (app.clone(), title.to_string(), body.to_string());
     let action = format!("--action=default={}", tr!("打开", "Open"));
     std::thread::spawn(move || {

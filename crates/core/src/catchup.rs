@@ -9,12 +9,14 @@
 //! - Screenshots of the game just played are uploaded.
 
 use crate::config::AppConfig;
+use crate::played::Sitting;
 use crate::playtime::{self, Via};
 use crate::snapshot::Trigger;
 use crate::sync::{self, Ctx, Resolution};
-use crate::{paths, process};
+use crate::{paths, process, util};
+use anyhow::Result;
 use chrono::{DateTime, Utc};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// The local API that runs (`agent.json`): the tray app's, or the headless
@@ -44,14 +46,48 @@ pub fn desktop_app_running() -> bool {
     local_api().is_some_and(|i| !i.headless)
 }
 
+/// The marker of a game's launch wrapper.
+pub fn marker_file(key: &str) -> PathBuf {
+    paths::running_dir().join(format!("{key}.json"))
+}
+
+/// A wrapper writes its marker anew this often while its game runs: one that
+/// is terminated together with everything else (the battery is empty, the
+/// session ends) was last there then.
+pub const MARKER_EVERY: Duration = Duration::from_secs(60);
+
+/// Write the marker of this process, the wrapper of a game: what it is doing,
+/// and `sitting`, the game being played, once it is.
+///
+/// The marker is replaced in one step: written in place, it is empty for a
+/// moment, and a reader that catches that moment would take this wrapper for
+/// one that was terminated and sync the game while it runs.
+pub fn write_marker(path: &Path, phase: &str, sitting: Option<&Sitting>) -> Result<()> {
+    let mut v = serde_json::json!({ "pid": std::process::id(), "phase": phase });
+    if let Some(s) = sitting {
+        v["startedAt"] = serde_json::json!(s.since);
+        v["asleepSecs"] = serde_json::json!(s.asleep.num_seconds());
+        v["aliveAt"] = serde_json::json!(Utc::now());
+    }
+    util::atomic_write(path, v.to_string().as_bytes())
+}
+
 /// What the launch wrapper of a game is doing: "preLaunch", "playing" or
 /// "uploading"; `None` when none is running. A marker being replaced right
 /// now counts as "playing": a wrapper is there.
 pub fn runner_phase(key: &str) -> Option<String> {
-    match read_marker(&paths::running_dir().join(format!("{key}.json"))) {
+    match read_marker(&marker_file(key)) {
         Marker::None => None,
         Marker::Unknown => Some("playing".to_string()),
         Marker::Read { pid, phase, .. } => wrapper_alive(pid).then(|| phase.unwrap_or_else(|| "playing".to_string())),
+    }
+}
+
+/// The game a wrapper runs, since when.
+pub fn runner_sitting(key: &str) -> Option<Sitting> {
+    match read_marker(&marker_file(key)) {
+        Marker::Read { pid, sitting, .. } if wrapper_alive(pid) => sitting,
+        _ => None,
     }
 }
 
@@ -80,7 +116,7 @@ enum Marker {
     /// What the wrapper wrote. `pid` 0: there was nothing to read in it,
     /// and it is too old to be in the middle of being written (its writer
     /// died while writing it).
-    Read { pid: u32, started: Option<DateTime<Utc>>, phase: Option<String> },
+    Read { pid: u32, sitting: Option<Sitting>, alive: Option<DateTime<Utc>>, phase: Option<String> },
 }
 
 /// Whether a launch wrapper handles a game, as its marker tells.
@@ -91,16 +127,16 @@ pub enum Wrapper {
     /// Its process runs, or its marker is being written right now.
     Running,
     /// Its marker is left behind but its process is gone: it was terminated
-    /// before it finished (and before it uploaded). `started` is when the
-    /// game started, when the wrapper wrote it (0.6.0 and later).
-    Gone { started: Option<DateTime<Utc>> },
+    /// before it finished (and before it uploaded). The game it ran, when it
+    /// got that far, and until when ([`MARKER_EVERY`]).
+    Gone { sitting: Option<Sitting>, until: DateTime<Utc> },
 }
 
 /// Whether a launch wrapper handles the game `key`. A marker that can't be
 /// read is a wrapper that is there unless it hasn't changed for a minute
 /// ([`read_marker`]).
 pub fn wrapper(key: &str) -> Wrapper {
-    wrapper_at(&paths::running_dir().join(format!("{key}.json")))
+    wrapper_at(&marker_file(key))
 }
 
 fn wrapper_at(path: &Path) -> Wrapper {
@@ -108,8 +144,15 @@ fn wrapper_at(path: &Path) -> Wrapper {
         Marker::None => Wrapper::None,
         Marker::Unknown => Wrapper::Running,
         Marker::Read { pid, .. } if wrapper_alive(pid) => Wrapper::Running,
-        Marker::Read { started, .. } => Wrapper::Gone { started },
+        Marker::Read { sitting, alive, .. } => Wrapper::Gone { sitting, until: ended_at(alive, Utc::now()) },
     }
+}
+
+/// Until when a wrapper that is gone was there: now, when it was a moment
+/// ago (Steam's "Stop" is noticed at once); else when it last said so. One
+/// before 1.0.2 didn't say: until now.
+fn ended_at(alive: Option<DateTime<Utc>>, now: DateTime<Utc>) -> DateTime<Utc> {
+    alive.filter(|t| now - *t > chrono::Duration::from_std(MARKER_EVERY * 2).unwrap_or_default()).unwrap_or(now)
 }
 
 /// A marker that couldn't be read for this long is no longer being written.
@@ -130,9 +173,12 @@ fn read_marker(path: &Path) -> Marker {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Marker::None,
             Ok(text) => {
                 if let Ok(v @ serde_json::Value::Object(_)) = serde_json::from_str::<serde_json::Value>(&text) {
+                    let at = |name: &str| serde_json::from_value::<DateTime<Utc>>(v[name].clone()).ok();
+                    let asleep = chrono::Duration::try_seconds(v["asleepSecs"].as_i64().unwrap_or(0)).unwrap_or_default();
                     return Marker::Read {
                         pid: v["pid"].as_u64().unwrap_or(0) as u32,
-                        started: serde_json::from_value(v["startedAt"].clone()).ok(),
+                        sitting: at("startedAt").map(|since| Sitting { since, asleep }),
+                        alive: at("aliveAt"),
                         phase: v["phase"].as_str().map(str::to_string),
                     };
                 }
@@ -142,7 +188,7 @@ fn read_marker(path: &Path) -> Marker {
     }
     let age = std::fs::metadata(path).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
     match age {
-        Some(age) if age > MARKER_WRITTEN_WITHIN => Marker::Read { pid: 0, started: None, phase: None },
+        Some(age) if age > MARKER_WRITTEN_WITHIN => Marker::Read { pid: 0, sitting: None, alive: None, phase: None },
         _ => Marker::Unknown,
     }
 }
@@ -171,15 +217,15 @@ pub fn stale_runners(cfg: &AppConfig, except: Option<&str>, log: &dyn Fn(String)
             continue;
         }
         // Being written counts as running: looked at again next time.
-        let Wrapper::Gone { started } = wrapper_at(&path) else { continue };
+        let Wrapper::Gone { sitting, until } = wrapper_at(&path) else { continue };
         let claimed = path.with_extension("claimed");
         if std::fs::rename(&path, &claimed).is_err() {
             continue;
         }
         if let Some(g) = cfg.game(&key) {
             log(format!("{key}: its launch wrapper was terminated; finishing the session"));
-            if let Some(start) = started {
-                if let Err(e) = playtime::record(cfg, g, start, Utc::now(), Via::Steam) {
+            if let Some(s) = sitting {
+                if let Err(e) = playtime::record_sitting(cfg, g, &s, until, Via::Steam) {
                     log(format!("{key}: playtime: {e:#}"));
                 }
             }
@@ -247,9 +293,9 @@ mod tests {
         assert!(matches!(read_marker(&path), Marker::None));
         std::fs::write(&path, r#"{"pid":1234,"phase":"uploading","startedAt":"2026-11-27T10:00:00Z"}"#).unwrap();
         match read_marker(&path) {
-            Marker::Read { pid, started, phase } => {
+            Marker::Read { pid, sitting, alive, phase } => {
                 assert_eq!(pid, 1234);
-                assert!(started.is_some());
+                assert!(sitting.is_some_and(|s| s.asleep.is_zero()) && alive.is_none());
                 assert_eq!(phase.as_deref(), Some("uploading"));
             }
             _ => panic!("expected what the wrapper wrote"),
@@ -278,14 +324,44 @@ mod tests {
         // Caught while it is written: still there, never terminated.
         std::fs::write(&path, r#"{"pid":12"#).unwrap();
         assert_eq!(wrapper_at(&path), Wrapper::Running);
-        // Its process is gone: terminated, with when the game started.
-        std::fs::write(&path, r#"{"pid":4000000000,"phase":"playing","startedAt":"2026-11-27T10:00:00Z"}"#).unwrap();
+        // Its process is gone: terminated, with when the game started, and
+        // when it was last there.
         let started = "2026-11-27T10:00:00Z".parse::<DateTime<Utc>>().unwrap();
-        assert_eq!(wrapper_at(&path), Wrapper::Gone { started: Some(started) });
+        std::fs::write(&path, r#"{"pid":4000000000,"phase":"playing","startedAt":"2026-11-27T10:00:00Z","asleepSecs":600,"aliveAt":"2026-11-27T11:00:00Z"}"#)
+            .unwrap();
+        let Wrapper::Gone { sitting: Some(s), until } = wrapper_at(&path) else { panic!("its process is gone") };
+        assert_eq!((s.since, s.played(until).num_minutes()), (started, 50));
+        // One before 1.0.2 says when it started only.
+        std::fs::write(&path, r#"{"pid":4000000000,"phase":"playing","startedAt":"2026-11-27T10:00:00Z"}"#).unwrap();
+        let Wrapper::Gone { sitting, until } = wrapper_at(&path) else { panic!("its process is gone") };
+        assert_eq!(sitting, Some(Sitting::new(started)));
+        assert!((Utc::now() - until).num_seconds() < 60);
+        // Gone a moment ago: until now.
+        let now = Utc::now();
+        assert_eq!(ended_at(Some(now - chrono::Duration::seconds(50)), now), now);
+        let earlier = now - chrono::Duration::hours(3);
+        assert_eq!(ended_at(Some(earlier), now), earlier);
         // Unreadable for over a minute: its writer died while writing it.
         std::fs::write(&path, "").unwrap();
         let old = std::time::SystemTime::now() - Duration::from_secs(120);
         std::fs::File::options().write(true).open(&path).unwrap().set_modified(old).unwrap();
-        assert_eq!(wrapper_at(&path), Wrapper::Gone { started: None });
+        assert!(matches!(wrapper_at(&path), Wrapper::Gone { sitting: None, .. }));
+    }
+
+    #[test]
+    fn a_marker_as_the_wrapper_writes_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("celeste.json");
+        write_marker(&path, "preLaunch", None).unwrap();
+        assert!(matches!(read_marker(&path), Marker::Read { sitting: None, alive: None, .. }));
+        let s = Sitting { since: Utc::now() - chrono::Duration::hours(2), asleep: chrono::Duration::minutes(90) };
+        write_marker(&path, "playing", Some(&s)).unwrap();
+        match read_marker(&path) {
+            Marker::Read { pid, sitting: Some(read), alive: Some(alive), phase } => {
+                assert_eq!((pid, read), (std::process::id(), s));
+                assert!((Utc::now() - alive).num_seconds() < 60 && phase.as_deref() == Some("playing"));
+            }
+            _ => panic!("expected what was written"),
+        }
     }
 }

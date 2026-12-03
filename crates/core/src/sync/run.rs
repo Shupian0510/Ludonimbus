@@ -217,7 +217,18 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
     let st = state::game(&game.key);
     let before = st.last_synced_id.clone();
     let local_size = local.total_size;
-    let seen = with_queue(&s.line.view, &s.line.place, &game.key);
+    // What another version of the game left on the line doesn't count, and
+    // an install of another version has nothing to do with it.
+    let look = crate::otherversion::look(&ctx.cfg, cloud, game, &s.line.place, with_queue(&s.line.view, &s.line.place, &game.key), &local);
+    if let Some(why) = look.wrong {
+        bail!(why);
+    }
+    let (seen, others) = (look.view, look.over);
+    // An upload goes over it, so the line has one newest version again.
+    let over = |mut bases: Vec<crate::vv::Vv>| {
+        bases.extend(others.iter().cloned());
+        bases
+    };
     let loc = local_of(&local, &st);
     let mut action = holding(decide::decide(&loc, &seen), &loc, &seen);
     // A side the user picked, from what they saw: only while that holds.
@@ -301,10 +312,12 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
             let Action::Push { bases, parent } = decide::settle(&loc, &seen) else { return Ok(Outcome::NothingToSave) };
             let comment = crate::tr!("冲突时选择保留本地存档", "Kept this PC's saves in a conflict");
             let local = s.over_all(local)?;
-            s.push(&local, Shot { bases, parent, trigger: Some(Trigger::SyncNow), comment, ..Shot::default() }, launching)?
+            s.push(&local, Shot { bases: over(bases), parent, trigger: Some(Trigger::SyncNow), comment, ..Shot::default() }, launching)?
         }
         (Action::Pull { id }, Resolution::Auto) => s.pull_or_hold(&local, &id, &loc)?,
-        (Action::Push { bases, parent }, Resolution::Auto) => s.push(&local, Shot { bases, parent, trigger: Some(trigger), ..Shot::default() }, launching)?,
+        (Action::Push { bases, parent }, Resolution::Auto) => {
+            s.push(&local, Shot { bases: over(bases), parent, trigger: Some(trigger), ..Shot::default() }, launching)?
+        }
         (Action::Conflict { candidates, local_is_candidate }, Resolution::Auto) => s.conflict(&local, &candidates, local_is_candidate, trigger)?,
     };
     // The version this device builds on changed: for a large save the other
@@ -330,7 +343,9 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
         if s.line.view.needs_index && !matches!(outcome, Outcome::Uploaded { .. }) && cloud.access().is_ok_and(|a| a == v2::Access::ReadWrite) {
             let _ = line::write_index(cloud.files(), s.line.place.dir(), &s.line.cache, cloud.device_id());
         }
-        if matches!(outcome, Outcome::Uploaded { .. }) {
+        // After a session some of which was uploaded while it was played,
+        // also when its last save was: the ones in between are let go.
+        if matches!(outcome, Outcome::Uploaded { .. }) || (st.made_playing && matches!(outcome, Outcome::UpToDate)) {
             clean_if_due(ctx, cloud, &game.key);
         }
         if let Err(e) = cloud.look_again(&game.key) {
@@ -568,6 +583,13 @@ pub fn check(ctx: &Ctx, game: &GameEntry) -> StatusReport {
     };
     report.local_hash = Some(local.hash.clone());
     report.snapshot_count = view.snapshots.len();
+    // As a sync sees the line: without what another version left on it.
+    let look = crate::otherversion::look(&ctx.cfg, cloud, game, &line.place, view, &local);
+    if look.wrong.is_some() {
+        report.message = look.wrong;
+        return report;
+    }
+    let view = look.view;
     report.incomplete = view.newest_is_incomplete();
     let loc = local_of(&local, &st);
     let action = holding(decide::decide(&loc, &view), &loc, &view);

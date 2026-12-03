@@ -27,6 +27,11 @@ fn root() -> &'static Path {
     ROOT.get_or_init(|| {
         let t = tempfile::tempdir().unwrap();
         std::env::set_var("LUDONIMBUS_HOME", t.path().join("home"));
+        // A file that can't run: the real Ludusavi (beside the app once it
+        // was built) knows games these tests' names happen to be.
+        let ludusavi = t.path().join("no-ludusavi");
+        std::fs::write(&ludusavi, b"x").unwrap();
+        std::env::set_var("LUDONIMBUS_LUDUSAVI", ludusavi);
         t
     })
     .path()
@@ -186,17 +191,20 @@ fn endpoints() {
 
     // Ping.
     let (s, v) = api.get("/v1/ping");
-    assert_eq!((s, v["app"].as_str(), v["apiVersion"].as_u64(), v["headless"].as_bool()), (200, Some("ludonimbus"), Some(10), Some(false)));
+    assert_eq!((s, v["app"].as_str(), v["apiVersion"].as_u64(), v["headless"].as_bool()), (200, Some("ludonimbus"), Some(12), Some(false)));
 
     // Status of the shortcut: cached until asked to refresh.
     let (s, v) = api.get(&format!("/v1/steam/apps/{APPID}"));
     assert_eq!((s, v["managed"].as_bool(), v["key"].as_str(), v["phase"].as_str()), (200, Some(true), Some(KEY), Some("idle")));
-    assert_eq!((v["status"].clone(), v["apiVersion"].as_u64(), v["steamEnabled"].as_bool()), (Value::Null, Some(10), Some(true)));
+    assert_eq!((v["status"].clone(), v["apiVersion"].as_u64(), v["steamEnabled"].as_bool()), (Value::Null, Some(12), Some(true)));
     assert_eq!((v["paused"].as_bool(), v["appid"].as_u64()), (Some(false), Some(APPID as u64)));
     let (s, v) = api.get(&format!("/v1/steam/apps/{APPID}?account=123&refresh=1"));
     assert_eq!((s, v["status"].as_str()), (200, Some("notUploaded")));
     assert!(v["checkedAt"].is_string());
-    assert_eq!(api.get("/v1/steam/apps/42").1, json!({ "managed": false }));
+    assert_eq!(
+        api.get("/v1/steam/apps/42").1,
+        json!({ "managed": false, "addable": false, "name": null, "kind": "shortcut", "steamCloud": false, "apiVersion": 12 })
+    );
     assert_eq!(api.get("/v1/steam/apps/abc").0, 400);
     // What the game is doing.
     fake.running.lock().unwrap().insert(KEY.into());
@@ -307,6 +315,59 @@ fn endpoints() {
     assert_eq!(api.get(&format!("{unknown}/gamebackup")).0, 404);
     assert_eq!(api.post(&format!("/v1/games/{KEY}/gamebackup/install")), (200, json!({ "ok": true })));
 
+    // Adding a game from inside Steam (API 11): one Steam installed, and a shortcut.
+    let write = |p: std::path::PathBuf, text: &str| {
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    };
+    let manifest = ludonimbus_core::paths::data_dir().join("ludusavi").join("manifest.yaml");
+    write(manifest, "Known Game:\n  files:\n    <base>/save: {}\n  steam:\n    id: 4000\n");
+    let apps = root().join("steam").join("steamapps");
+    for (id, name) in [(4000, "Known Game"), (4001, "Nobody Knows It"), (4002, "Proton 9.0")] {
+        let acf = format!("\"AppState\"\n{{\n\t\"appid\"\t\t\"{id}\"\n\t\"name\"\t\t\"{name}\"\n\t\"installdir\"\t\t\"{name}\"\n}}\n");
+        write(apps.join(format!("appmanifest_{id}.acf")), &acf);
+        write(apps.join("common").join(name).join("Game.exe"), "exe");
+    }
+    let status = |id: u32| api.get(&format!("/v1/steam/apps/{id}?account=123")).1;
+    assert_eq!(
+        (status(4000)["addable"].as_bool(), status(4000)["name"].as_str(), status(4000)["kind"].as_str()),
+        (Some(true), Some("Known Game"), Some("store"))
+    );
+    assert_eq!(status(4002)["addable"].as_bool(), Some(false), "one of Steam's tools");
+    let add = |id: u32| api.post(&format!("/v1/steam/apps/{id}/add?account=123"));
+    let (s, v) = add(4000);
+    assert_eq!((s, v["key"].as_str(), v["name"].as_str(), v["store"].as_str()), (200, Some("known-game"), Some("Known Game"), Some("backup")), "{v}");
+    assert_eq!((status(4000)["managed"].as_bool(), status(4000)["key"].as_str()), (Some(true), Some("known-game")));
+    assert_eq!(add(4000).1["key"].as_str(), Some("known-game"), "there already");
+    let (s, v) = add(4001);
+    assert_eq!((s, v["error"].as_str().is_some_and(|e| e.contains("Nobody Knows It"))), (409, true), "{v}");
+    assert_eq!((add(4002).0, add(9).0, add(0).0), (404, 404, 404));
+    assert_eq!(api.get("/v1/steam/apps/4000/add").0, 404, "only POST");
+    let steam = root().join("steam");
+    std::fs::create_dir_all(steam.join("userdata").join("123").join("config")).unwrap();
+    let shortcut = |name: &str, exe: &str| {
+        let new = ludonimbus_core::steam::NewShortcut {
+            name: name.into(),
+            exe: exe.into(),
+            start_dir: String::new(),
+            launch_options: String::new(),
+            icon: String::new(),
+        };
+        ludonimbus_core::steam::add_shortcut(&steam, "123", &new).unwrap()
+    };
+    let unknown_game = root().join("unknown").join("Unknown.exe");
+    write(unknown_game.clone(), "exe");
+    let id = shortcut("Unknown", &unknown_game.to_string_lossy());
+    assert_eq!((status(id)["addable"].as_bool(), status(id)["name"].as_str()), (Some(true), Some("Unknown")));
+    assert_eq!(add(id).0, 409, "where it saves isn't known");
+    let client = shortcut("Epic Games Launcher", "/usr/local/bin/droiddeck-epic-steam");
+    assert_eq!(status(client)["addable"].as_bool(), Some(false), "a store's client is no game");
+    config::update(|c| {
+        c.games.retain(|g| g.key != "known-game");
+        Ok(())
+    })
+    .unwrap();
+
     // Achievements of the game page, and icons.
     let (s, v) = api.get(&format!("/v1/steam/apps/{APPID}/achievements?account=123"));
     assert_eq!((s, v["managed"].as_bool(), v["name"].as_str()), (200, Some(true), Some("Test Game")));
@@ -349,6 +410,8 @@ fn endpoints() {
     assert_eq!(api.post(&format!("/v1/achievements/events/{}/ack?shown=maybe", ev.seq)).0, 400);
 
     panel(&api, &fake, &game_dir);
+    while_played(&api, &fake, &game_dir);
+    told_in_steam(&api);
 
     // Nothing else.
     assert_eq!(api.get("/v1/nothing").0, 404);
@@ -467,7 +530,7 @@ fn agent_file() {
     assert!(path.starts_with(root()));
     server.publish().unwrap();
     let info = localapi::read_agent_file().unwrap();
-    assert_eq!((info.port, info.token.len(), info.pid, info.api_version, info.headless), (server.port(), 64, std::process::id(), 10, true));
+    assert_eq!((info.port, info.token.len(), info.pid, info.api_version, info.headless), (server.port(), 64, std::process::id(), 12, true));
     let raw: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     assert!(raw["apiVersion"].is_u64() && raw["token"].is_string(), "the plugins read camelCase: {raw}");
     assert_eq!(localapi::live_owner(), Some(std::process::id()));
@@ -494,6 +557,66 @@ fn agent_file() {
     std::fs::remove_file(&path).unwrap();
 }
 
+/// API 12: uploading a game's saves while it runs, when the user asks or the
+/// device goes to sleep.
+fn while_played(api: &Api, fake: &Fake, game_dir: &Path) {
+    let path = format!("/v1/games/{KEY}/checkpoint");
+    let versions = || api.get(&format!("/v1/games/{KEY}/snapshots")).1["snapshots"].as_array().unwrap().len();
+    let before = versions();
+    fake.running.lock().unwrap().insert(KEY.into());
+    assert_eq!(api.post("/v1/games/no-such-game/checkpoint").0, 404);
+    assert_eq!(api.get(&path).0, 404, "only POST");
+    // Not beside another sync of it, its wrapper's before and after it, or
+    // while syncing is paused.
+    let held = fake.busy.begin(KEY).unwrap();
+    assert_eq!(api.post(&path).0, 409);
+    drop(held);
+    let marker = ludonimbus_core::catchup::marker_file(KEY);
+    ludonimbus_core::catchup::write_marker(&marker, "uploading", None).unwrap();
+    assert_eq!(api.post(&path).0, 409);
+    std::fs::remove_file(&marker).unwrap();
+    ludonimbus_core::pause::pause().unwrap();
+    assert_eq!(api.post(&path).0, 409);
+    ludonimbus_core::pause::resume().unwrap();
+    // Saved a moment ago: as soon as the game is done writing.
+    assert_eq!(api.post(&path), (200, json!({ "kept": "unchanged" })));
+    std::fs::write(game_dir.join("save").join("slot1.sav"), b"while it runs").unwrap();
+    assert_eq!(api.post(&path), (200, json!({ "kept": "uploaded" })));
+    assert_eq!(versions(), before + 1);
+    assert!(!fake.busy.is_busy(KEY));
+    assert_eq!(api.get(&format!("/v1/games/{KEY}/snapshots")).1["snapshots"][0]["trigger"], "playing");
+    // Before sleep: in the background, the answer comes at once. Nothing runs.
+    let t = Instant::now();
+    assert_eq!(api.post("/v1/sleep"), (200, json!({ "started": true })));
+    assert!(t.elapsed() < Duration::from_secs(5));
+    assert_eq!(api.get("/v1/sleep").0, 404, "only POST");
+    assert_eq!(versions(), before + 1);
+    fake.running.lock().unwrap().clear();
+}
+
+/// API 12: what the user is told in Steam comes with the plugin's poll, until
+/// the plugin says it showed it.
+fn told_in_steam(api: &Api) {
+    use ludonimbus_core::notices::{self, Kind};
+    let poll = |notice: &str| {
+        let (s, v) = api.get(&format!("/v1/steam/plugin/poll?session=told-1&kind=decky&version=1.0.2&caps=cloud&account=123{notice}"));
+        assert_eq!(s, 200, "{v}");
+        v["notices"].clone()
+    };
+    let g = config::load().unwrap().game(KEY).cloned().unwrap();
+    notices::push(Kind::Newer, &g, "newer elsewhere");
+    assert_eq!(poll(""), Value::Null, "a plugin that shows none");
+    let told = poll("&notice=0");
+    let n = &told[0];
+    assert_eq!(
+        (n["kind"].as_str(), n["key"].as_str(), n["title"].as_str(), n["text"].as_str()),
+        (Some("newer"), Some(KEY), Some("Test Game"), Some("newer elsewhere"))
+    );
+    assert_eq!(poll("&notice=0"), told, "until it was shown");
+    assert_eq!(poll(&format!("&notice={}", n["seq"])), json!([]));
+    assert!(notices::plugin_here());
+}
+
 /// API 6, the Steam Deck's panel: every game, a game by its key, keeping a
 /// save, syncing everything, pausing, waiting for changes, artwork.
 fn panel(api: &Api, fake: &Fake, game_dir: &Path) {
@@ -502,7 +625,7 @@ fn panel(api: &Api, fake: &Fake, game_dir: &Path) {
 
     // Every game of the library, from what this device has.
     let (s, v) = api.get("/v1/games?refresh=1");
-    assert_eq!((s, v["paused"].as_bool(), v["apiVersion"].as_u64()), (200, Some(false), Some(10)), "{v}");
+    assert_eq!((s, v["paused"].as_bool(), v["apiVersion"].as_u64()), (200, Some(false), Some(12)), "{v}");
     let games = v["games"].as_array().unwrap();
     assert_eq!(games.len(), 1);
     let g = &games[0];

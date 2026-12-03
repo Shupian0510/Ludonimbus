@@ -30,6 +30,8 @@ import type {
   GamePatch,
   HandheldInfo,
   HandheldMode,
+  ImportItem,
+  ImportProgress,
   ReportDraft,
   ReportKind,
   JoinSuggestion,
@@ -118,6 +120,9 @@ export type {
   GameView,
   HandheldInfo,
   HandheldMode,
+  ImportItem,
+  ImportProgress,
+  ImportStep,
   ReportDraft,
   ReportKind,
   Health,
@@ -373,10 +378,13 @@ export const api = {
   nxInboxNews: () => invoke<import("./bindings").NxInboxNews | null>("nx_inbox_news"),
   addFromCloud: (key: string, account: string | null, appid: number | null, exe: string | null) =>
     invoke<string>("add_from_cloud", { key, account, appid, exe }),
+  /** Several of the cloud's games at once, with their saves; how far each is comes as `import-progress` (importRun.ts). */
+  importGames: (items: ImportItem[]) => invoke<ImportProgress[]>("import_games", { items }),
   updateGame: (key: string, patch: GamePatch) => invoke<void>("update_game", { key, patch }),
   removeGame: (key: string) => invoke<void>("remove_game", { key }),
-  relocateAuto: (key: string) => invoke<string | null>("relocate_auto", { key }),
-  setGameExe: (key: string, path: string) => invoke<void>("set_game_exe", { key, path }),
+  relocateAuto: (key: string) => invoke<import("./bindings").Located | null>("relocate_auto", { key }),
+  /** `file`: the game file its emulator starts, when `relocateAuto` found one. */
+  setGameExe: (key: string, path: string, file: string | null = null) => invoke<void>("set_game_exe", { key, path, file }),
   pickExe: (start?: string | null) => invoke<string | null>("pick_exe", { start: start ?? null }),
   pickFolder: (title?: string, start?: string | null) =>
     invoke<string | null>("pick_folder", { title: title ?? null, start: start ?? null }),
@@ -407,6 +415,8 @@ export const api = {
   steamCloudApps: () => invoke<SteamCloudApp[]>("steam_cloud_apps"),
   /** Add games Steam installed, backup only. */
   steamCloudAdd: (appids: number[]) => invoke<SteamCloudDone[]>("steam_cloud_add", { appids }),
+  /** A game Steam installed as the scan's results are: to look for its saves. */
+  steamCloudFound: (appid: number) => invoke<Found | null>("steam_cloud_found", { appid }),
   steamCloudStatus: (key: string) => invoke<SteamCloudStatus>("steam_cloud_status", { key }),
   /**
    * Let Ludonimbus keep the game's saves. Without `viaPlugin` Steam Cloud must be off for it already;
@@ -459,6 +469,8 @@ export const api = {
   scanQuick: () => invoke<Found[]>("scan_quick"),
   scanLudusavi: () => invoke<Found[]>("scan_ludusavi"),
   scanFolder: (path: string) => invoke<Found[]>("scan_folder", { path }),
+  /** The game a program the user picked starts, as a scan finds one. */
+  programFound: (path: string) => invoke<Found | null>("program_found", { path }),
   gameFolders: () => invoke<GameFolder[]>("game_folders"),
   addFound: (found: Found, choice: { name?: string; saves?: string[]; ludusaviTitle?: string | null; exe?: string | null } = {}) =>
     invoke<string>("add_found", {

@@ -48,6 +48,11 @@ waitForUpload: boolean,
  */
 cloudNewerNotifications: boolean, 
 /**
+ * Games are backed up while they are played, too; `null` where that
+ * isn't done (Windows), and the switch is hidden.
+ */
+backupWhilePlaying: boolean | null, 
+/**
  * Games Steam installs from now on are backed up by themselves.
  */
 steamAutoBackup: boolean, 

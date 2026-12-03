@@ -593,6 +593,13 @@ impl Cloud {
         Ok(self.access()? == Access::Legacy)
     }
 
+    /// Whether writing to the cloud first takes a while: 0.6 wrote games into
+    /// it, which [`Cloud::writable`] upgrades. One nobody has used yet is
+    /// ready at once.
+    pub fn has_to_be_upgraded(&self) -> Result<bool> {
+        Ok(self.is_legacy()? && self.store.list("games")?.iter().any(|e| e.is_dir))
+    }
+
     /// Make sure this build may write to the cloud; a cloud that 0.6 wrote
     /// is upgraded first ([`upgrade::run`]). Every function that writes
     /// save data calls this.
@@ -695,6 +702,23 @@ impl Cloud {
                 kinds.dedup();
                 (!kinds.is_empty()).then(|| (r.id.clone(), kinds))
             })
+            .collect())
+    }
+
+    /// What kind of install began each save line ([`v2::Line::kind`]), by
+    /// the line's folder: which platform's version a key's own saves are of,
+    /// also when its card has several. From the same reading of the records
+    /// as [`Cloud::record_kinds`]. Lines that don't say aren't listed.
+    pub fn line_kinds(&self) -> Result<BTreeMap<String, String>> {
+        if self.access()? == Access::Legacy {
+            return Ok(BTreeMap::new());
+        }
+        let library = self.library()?;
+        Ok(library
+            .records
+            .iter()
+            .filter_map(|r| library::resolve(&library.records, &r.id))
+            .flat_map(|card| card.lines.iter().filter_map(|l| Some((l.path.clone(), l.kind.clone()?))))
             .collect())
     }
 

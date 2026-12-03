@@ -23,13 +23,9 @@ pub fn refresh_once() {
 
 #[cfg(windows)]
 mod win {
-    use std::ffi::OsString;
-    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    use std::os::windows::ffi::OsStrExt;
     use std::path::PathBuf;
-    use windows_sys::Win32::System::Com::CoTaskMemFree;
-    use windows_sys::Win32::UI::Shell::{
-        FOLDERID_Desktop, SHChangeNotify, SHGetKnownFolderPath, SHCNE_ASSOCCHANGED, SHCNE_UPDATEITEM, SHCNF_FLUSH, SHCNF_IDLIST, SHCNF_PATHW,
-    };
+    use windows_sys::Win32::UI::Shell::{FOLDERID_Desktop, SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNE_UPDATEITEM, SHCNF_FLUSH, SHCNF_IDLIST, SHCNF_PATHW};
 
     /// The shortcuts the installer makes are called after the product.
     const SHORTCUT: &str = "Ludonimbus.lnk";
@@ -71,25 +67,7 @@ mod win {
 
     /// The user's desktop folder, wherever it was moved (OneDrive).
     fn desktop() -> Option<PathBuf> {
-        let mut raw: windows_sys::core::PWSTR = std::ptr::null_mut();
-        // SAFETY: the shell allocates the string for the out pointer; it is
-        // freed below.
-        let hr = unsafe { SHGetKnownFolderPath(&FOLDERID_Desktop, 0, std::ptr::null_mut(), &mut raw) };
-        let path = if hr >= 0 && !raw.is_null() {
-            let mut len = 0;
-            // SAFETY: a NUL-terminated wide string from the shell.
-            unsafe {
-                while *raw.add(len) != 0 {
-                    len += 1;
-                }
-                Some(PathBuf::from(OsString::from_wide(std::slice::from_raw_parts(raw, len))))
-            }
-        } else {
-            None
-        };
-        // SAFETY: freed once, whether the call succeeded or not (null is fine).
-        unsafe { CoTaskMemFree(raw as *const _) };
-        path
+        crate::paths::known_folder(&FOLDERID_Desktop)
     }
 
     #[cfg(test)]

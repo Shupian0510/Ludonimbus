@@ -107,6 +107,10 @@ fn places() -> Vec<Place> {
             }
         }
     } else {
+        // DroidDeck: the Android device's own storage, where games are copied to.
+        if let Some(s) = dirs::home_dir().map(|h| h.join("Storage")).filter(|s| crate::handheld::droiddeck() && s.is_dir()) {
+            out.push(Place { label: crate::tr!("安卓存储", "Android storage"), path: s.display().to_string() });
+        }
         let user = std::env::var("USER").unwrap_or_default();
         for base in ["/run/media", "/media", "/mnt"] {
             for d in subdirs(Path::new(base)) {

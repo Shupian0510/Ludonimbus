@@ -34,11 +34,12 @@ use crate::localapi::plugin::{self, AppReport, Caps};
 use crate::snapshot::{self, Trigger};
 use crate::steam::{self, AppCloud, InstalledApp, WrapperHealth};
 use crate::sync::{self, Ctx, Outcome, Resolution, Status};
-use crate::{catchup, discover, logger, ludusavi, paths, process, state};
+use crate::{catchup, discover, logger, ludusavi, paths, played, state};
 use anyhow::{anyhow, bail, Result};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 use ts_rs::TS;
 
 fn log(msg: impl AsRef<str>) {
@@ -88,7 +89,7 @@ fn entry_of<'a>(cfg: &'a AppConfig, account: &str, appid: u32) -> Option<&'a Gam
 
 /// Why the game can't change hands now: it is being played or synced.
 fn busy(game: &GameEntry) -> Option<String> {
-    if catchup::runner_phase(&game.key).is_some() || process::is_running(&catchup::watch_names(game)) {
+    if catchup::runner_phase(&game.key).is_some() || played::now(game) {
         return Some(crate::tr!("游戏正在运行，退出游戏后再改", "The game is running; change this after you quit"));
     }
     if sync::sync_running(&game.key) {
@@ -158,11 +159,18 @@ pub struct StoreApp {
     pub icon: Option<String>,
 }
 
+/// The games Steam installed, without its own tools (Proton, runtimes…).
+fn games_in(root: &Path) -> Vec<InstalledApp> {
+    let mut apps = steam::installed_apps(root);
+    apps.retain(|a| !a.is_tool());
+    apps
+}
+
 /// The games Steam installed, for the account in use, by name.
 pub fn apps(cfg: &AppConfig) -> Vec<StoreApp> {
     let Ok((root, account)) = steam_account(cfg) else { return Vec::new() };
     let fresh = plugin::Fresh::load();
-    let mut out: Vec<StoreApp> = steam::installed_apps(&root)
+    let mut out: Vec<StoreApp> = games_in(&root)
         .into_iter()
         .map(|a| {
             let entry = entry_of(cfg, &account, a.appid);
@@ -297,8 +305,17 @@ fn installed(root: &std::path::Path, appid: u32) -> Result<InstalledApp> {
 /// folder), managed otherwise. Where its saves are: what the user chose
 /// (`choice.saves`), else a built-in rule that knows its program, else
 /// Ludusavi's database (`choice.ludusavi_title`, else by its app id, then
-/// by its name). Fails when none of them knows.
+/// by its name), else the folders Steam notes it syncs for the game
+/// ([`steam_saves`]). Those go before Ludusavi's database when its rules
+/// name none of them (another edition of the game, saving elsewhere). Fails
+/// when none of them knows.
 pub fn add(cfg: &AppConfig, account: &str, appid: u32, choice: FoundChoice, kept_by_steam: bool) -> Result<GameEntry> {
+    add_as(cfg, account, appid, choice, kept_by_steam, None).map(games::added)
+}
+
+/// [`add`] under the key its saves have in the cloud (`key`). Save locations
+/// from Ludusavi's database aren't worked out yet ([`games::added`]).
+pub fn add_as(cfg: &AppConfig, account: &str, appid: u32, choice: FoundChoice, kept_by_steam: bool, key: Option<&str>) -> Result<GameEntry> {
     let root = steam_root(cfg)?;
     let app = installed(&root, appid)?;
     let title = match &choice.ludusavi_title {
@@ -306,7 +323,84 @@ pub fn add(cfg: &AppConfig, account: &str, appid: u32, choice: FoundChoice, kept
         None if choice.saves.is_empty() => titles(&[&app]).remove(&appid),
         None => None,
     };
-    insert(account, &app, title, choice, mode_for(&root, account, appid, kept_by_steam)).map(games::added)
+    let known = ludusavi::game_files(&title.iter().cloned().collect());
+    insert(&root, account, &app, title, choice, mode_for(&root, account, appid, kept_by_steam), &known, key)
+}
+
+/// The game `appid`, when Steam installed it here. `None` for Steam's own tools.
+pub fn installed_game(cfg: &AppConfig, appid: u32) -> Option<InstalledApp> {
+    installed(&steam_root(cfg).ok()?, appid).ok().filter(|a| !a.is_tool())
+}
+
+/// The game `appid` Steam installed ([`installed_game`]) as a result to add
+/// like a scanned one, with its program and folder: to look for saves
+/// nothing knows.
+pub fn found(cfg: &AppConfig, appid: u32) -> Option<discover::Found> {
+    let app = installed_game(cfg, appid)?;
+    Some(discover::Found {
+        id: format!("steam:{appid}"),
+        match_key: discover::match_key(&app.name),
+        source: "steam".into(),
+        platform: Some("steam".into()),
+        install_store: Some("steam".into()),
+        exe: discover::pick_exe(&app.install_dir).map(|e| e.to_string_lossy().into_owned()),
+        install: Some(app.install_dir.to_string_lossy().into_owned()),
+        name: app.name,
+        store_game: true,
+        store_appid: Some(appid),
+        ..Default::default()
+    })
+}
+
+/// Where Steam Cloud keeps a game's files on this device, as Steam noted
+/// them ([`crate::autocloud`]).
+#[derive(Debug, Default)]
+struct SteamSaves {
+    /// The folders, as save patterns.
+    patterns: Vec<String>,
+    /// Each file Auto-Cloud syncs (not one in Steam's own folder), as a
+    /// scan names it (`home/Saved Games/…`).
+    auto_cloud: Vec<String>,
+}
+
+/// The folders Steam Cloud syncs for the game `probe` (Steam installed it,
+/// Steam's folder is `root`): Auto-Cloud's (Saved Games, Documents,
+/// AppData, the game folder…) and Steam's own. Empty when Steam noted
+/// nothing for it on this device.
+fn steam_saves(root: &Path, probe: &GameEntry) -> SteamSaves {
+    let Some(link) = &probe.store else { return SteamSaves::default() };
+    let app_dir = root.join("userdata").join(&link.account).join(link.appid.to_string());
+    // A Windows game under Proton writes into its prefix's user folders.
+    let places = match crate::spec::proton_prefix(probe) {
+        Some(pfx) => crate::savefind::hints::Places::windows(&pfx.join("drive_c").join("users").join("steamuser")),
+        None => crate::savefind::hints::Places::here(),
+    };
+    let install = crate::spec::install_dir(probe);
+    let Ok(roots) = crate::spec::resolve_roots(probe, &crate::spec::effective(probe)) else { return SteamSaves::default() };
+    let folders = crate::autocloud::folders(&app_dir, &places, install.as_deref());
+    SteamSaves {
+        patterns: ludusavi::tidy(folders.iter().map(|f| crate::autocloud::pattern(f, &roots)).collect()),
+        auto_cloud: crate::autocloud::files(&app_dir, &places, install.as_deref())
+            .iter()
+            .filter(|(root, _)| *root != crate::autocloud::STEAM_FOLDER)
+            .map(|(_, f)| crate::spec::tokenize(f, &roots))
+            .collect(),
+    }
+}
+
+/// Whether Ludusavi's rules for `title` (`files`: its entry in the
+/// database) are for this edition of the game `probe`: they name the
+/// folder of one of the files Auto-Cloud syncs for it (`steam`), or it
+/// syncs none (a scan of Ludusavi's looks in Steam's own folder of every
+/// Steam game, whatever its rules say).
+fn ludusavi_names_any(probe: &GameEntry, title: &str, files: Option<&ludusavi::GameFiles>, steam: &[String]) -> bool {
+    if steam.is_empty() {
+        return true;
+    }
+    let Some(files) = files else { return false };
+    let Ok(roots) = crate::spec::resolve_roots(probe, &crate::spec::effective(probe)) else { return true };
+    let patterns = ludusavi::save_patterns(files, title, &ludusavi::Places::of(probe, roots, ludusavi::stores()));
+    steam.iter().any(|f| snapshot::covers(&patterns, f))
 }
 
 /// The state a game Steam installed is added in: Steam Cloud keeps its
@@ -322,14 +416,38 @@ fn mode_for(root: &std::path::Path, account: &str, appid: u32, kept_by_steam: bo
 }
 
 /// Make the library entry for a game Steam installed and put it in the
-/// configuration. Its program is the one in its folder that looks most like
-/// the game: the background knows it is running by its name.
-fn insert(account: &str, app: &InstalledApp, title: Option<String>, choice: FoundChoice, mode: StoreMode) -> Result<GameEntry> {
+/// configuration (where its saves are: see [`add`]; `known` holds the
+/// entries of Ludusavi's database for the titles). Its program is the one in
+/// its folder that looks most like the game: the background knows it is
+/// running by its name. `key`: the one its saves have in the cloud.
+fn insert(
+    root: &Path,
+    account: &str,
+    app: &InstalledApp,
+    title: Option<String>,
+    choice: FoundChoice,
+    mode: StoreMode,
+    known: &HashMap<String, ludusavi::GameFiles>,
+    key: Option<&str>,
+) -> Result<GameEntry> {
     let name = Some(choice.name.trim()).filter(|n| !n.is_empty()).map(str::to_string).unwrap_or_else(|| app.name.clone());
     let exe = choice.exe.clone().or_else(|| discover::pick_exe(&app.install_dir));
     let rec = exe.as_deref().filter(|_| choice.saves.is_empty()).and_then(|e| games::recognize(e, "", None));
-    let saves = if choice.saves.is_empty() { rec.as_ref().map(games::Recognized::saves).unwrap_or_default() } else { choice.saves.clone() };
-    let title = title.filter(|_| rec.is_none() && saves.is_empty());
+    let mut saves = if choice.saves.is_empty() { rec.as_ref().map(games::Recognized::saves).unwrap_or_default() } else { choice.saves.clone() };
+    let mut title = title.filter(|_| rec.is_none() && saves.is_empty());
+    if rec.is_none() && saves.is_empty() {
+        let link = StoreLink { account: account.to_string(), appid: app.appid, mode, ..StoreLink::default() };
+        let probe = GameEntry { exe: exe.clone(), install: Some(app.install_dir.clone()), store: Some(link), ..Default::default() };
+        let steam = steam_saves(root, &probe);
+        let by_steam = !steam.patterns.is_empty() && title.as_deref().is_none_or(|t| !ludusavi_names_any(&probe, t, known.get(t), &steam.auto_cloud));
+        if by_steam {
+            if let Some(t) = title.take() {
+                log(format!("{} ({}): Ludusavi's database names none of the folders Steam Cloud syncs for \"{t}\"; going by Steam's", app.appid, app.name));
+            }
+            log(format!("{} ({}): where Steam Cloud keeps its files: {}", app.appid, app.name, steam.patterns.join(", ")));
+            saves = steam.patterns;
+        }
+    }
     if rec.is_none() && saves.is_empty() && title.is_none() {
         bail!(crate::tr!(
             "还不知道「{name}」的存档在哪里，请先指定存档位置",
@@ -344,9 +462,7 @@ fn insert(account: &str, app: &InstalledApp, title: Option<String>, choice: Foun
         if let Some(a) = adapter {
             games::check_emulator_overlap(cfg, a, &saves)?;
         }
-        let base = adapter.filter(|a| !a.is_emulator()).map(|a| a.key.clone()).unwrap_or_else(|| games::slugify(&name));
-        let entry = GameEntry {
-            key: games::unique_key(cfg, &base),
+        let mut entry = GameEntry {
             name: name.clone(),
             adapter: adapter.map(|a| a.key.clone()),
             exe: exe.clone(),
@@ -360,6 +476,12 @@ fn insert(account: &str, app: &InstalledApp, title: Option<String>, choice: Foun
             store: Some(StoreLink { account: account.to_string(), appid: app.appid, mode, ..StoreLink::default() }),
             auto_sync: true,
             ..Default::default()
+        };
+        let base = adapter.filter(|a| !a.is_emulator()).map(|a| a.key.clone()).unwrap_or_else(|| games::slugify(&name));
+        entry.key = match key {
+            Some(k) if cfg.game(k).is_none() => k.to_string(),
+            Some(k) => bail!(crate::tr!("本机已经有一个 id 为 {k} 的游戏", "This PC already has a game with id {k}")),
+            None => games::free_key(cfg, &base, &entry),
         };
         cfg.games.push(entry.clone());
         let how = if mode == StoreMode::Managed { "managed (Steam Cloud doesn't keep it)" } else { "backup only" };
@@ -378,11 +500,12 @@ pub fn add_many(cfg: &AppConfig, appids: &[u32]) -> Vec<Done> {
     let all = steam::installed_apps(&root);
     let wanted: Vec<&InstalledApp> = all.iter().filter(|a| appids.contains(&a.appid)).collect();
     let mut titles = titles(&wanted);
+    let known = ludusavi::game_files(&titles.values().cloned().collect());
     let done = appids
         .iter()
         .map(|&appid| {
             let result = match all.iter().find(|a| a.appid == appid) {
-                Some(app) => insert(&account, app, titles.remove(&appid), FoundChoice::default(), mode_for(&root, &account, appid, false)),
+                Some(app) => insert(&root, &account, app, titles.remove(&appid), FoundChoice::default(), mode_for(&root, &account, appid, false), &known, None),
                 None => Err(not_installed(appid)),
             };
             Done::of(appid, None, result)
@@ -401,7 +524,7 @@ pub fn add_many(cfg: &AppConfig, appids: &[u32]) -> Vec<Done> {
 /// are reported.
 pub fn backup_all(cfg: &AppConfig) -> Vec<Done> {
     let Ok((root, account)) = steam_account(cfg) else { return Vec::new() };
-    let new: Vec<u32> = steam::installed_apps(&root).iter().filter(|a| entry_of(cfg, &account, a.appid).is_none()).map(|a| a.appid).collect();
+    let new: Vec<u32> = games_in(&root).iter().filter(|a| entry_of(cfg, &account, a.appid).is_none()).map(|a| a.appid).collect();
     add_many(cfg, &new)
 }
 
@@ -429,7 +552,7 @@ pub fn backup_new(cfg: &AppConfig) -> Vec<Done> {
         return Vec::new();
     }
     let Ok((root, account)) = steam_account(cfg) else { return Vec::new() };
-    let installed: Vec<u32> = steam::installed_apps(&root).iter().map(|a| a.appid).collect();
+    let installed: Vec<u32> = games_in(&root).iter().map(|a| a.appid).collect();
     let seen = state::load().steam_seen;
     let new = fresh(&installed, &seen, |id| entry_of(cfg, &account, id).is_some());
     if let Err(e) = state::update(|s| s.steam_seen.extend(installed.iter().copied())) {
@@ -546,6 +669,7 @@ pub fn take_over(ctx: &Ctx, key: &str, wrapper: bool) -> Result<GameEntry> {
     let entry = games::update_game(key, |g| {
         if let Some(s) = g.store.as_mut() {
             s.mode = StoreMode::Managed;
+            s.wants_sync = false;
             if wrapper {
                 s.wrapper = true;
                 s.original_options = original.clone();
@@ -659,6 +783,7 @@ pub fn take_over_through(ctx: &Ctx, key: &str, wrapper: bool, hands: &dyn SteamH
     let entry = games::update_game(key, |g| {
         if let Some(s) = g.store.as_mut() {
             s.mode = StoreMode::Managed;
+            s.wants_sync = false;
             if wrapper {
                 s.wrapper = true;
                 s.original_options = original.clone();
@@ -671,14 +796,161 @@ pub fn take_over_through(ctx: &Ctx, key: &str, wrapper: bool, hands: &dyn SteamH
     Ok(entry)
 }
 
+// ------------------------------------------------- 「同步」 from inside Steam
+
+/// 「同步」 was chosen for a game Steam installed, inside Steam: it is handed
+/// over ([`finish_wanted`]) once it has ended and Steam Cloud is done with
+/// it. `false` takes that back.
+pub fn want_sync(key: &str, on: bool) -> Result<GameEntry> {
+    let game = config::load()?.require_game(key)?.clone();
+    let link = store_link(&game)?;
+    let already = link.mode == StoreMode::Managed && link.wrapper && game.auto_sync;
+    let want = on && !already;
+    let entry = games::update_game(key, |g| {
+        if let Some(s) = g.store.as_mut() {
+            s.wants_sync = want;
+        }
+        if want {
+            g.auto_sync = true;
+        }
+        Ok(())
+    })?;
+    log(format!("{key}: to be synced by Ludonimbus {}", if want { "once it has ended" } else { "no more (or it is already)" }));
+    Ok(entry)
+}
+
+/// How long a game that waits is left alone after a try.
+const WANTED_AGAIN: Duration = Duration::from_secs(30);
+/// Tries that failed for something else than Steam Cloud not being done,
+/// until it is given up.
+const WANTED_TRIES: u32 = 5;
+
+/// The tries of [`finish_wanted`], from one call to the next.
+#[derive(Default)]
+pub struct Wanted {
+    next: HashMap<String, Instant>,
+    failed: HashMap<String, u32>,
+}
+
+impl Wanted {
+    /// Games that wait and may be tried now.
+    pub fn due<'a>(&self, cfg: &'a AppConfig) -> Vec<&'a GameEntry> {
+        let now = Instant::now();
+        let waits = |g: &&GameEntry| g.auto_sync && g.store.as_ref().is_some_and(|s| s.wants_sync);
+        cfg.games.iter().filter(waits).filter(|g| self.next.get(&g.key).is_none_or(|t| now >= *t)).collect()
+    }
+
+    /// Settled: nothing is left of its tries.
+    fn forget(&mut self, key: &str) {
+        self.next.remove(key);
+        self.failed.remove(key);
+    }
+
+    /// Tests: every game may be tried again now.
+    #[doc(hidden)]
+    pub fn at_once(&mut self) {
+        self.next.clear();
+    }
+
+    /// A try failed: whether it is given up now.
+    fn note(&mut self, key: &str, e: &anyhow::Error) -> bool {
+        self.next.insert(key.to_string(), Instant::now() + WANTED_AGAIN);
+        // Steam takes a moment to finish with Steam Cloud after a game.
+        if format!("{e:#}").contains("STEAM_NOT_SYNCED") {
+            return false;
+        }
+        let n = self.failed.entry(key.to_string()).or_default();
+        *n += 1;
+        *n >= WANTED_TRIES
+    }
+}
+
+/// Steam's own hands for the games of an account, when a plugin is connected.
+pub type HandsFor<'a> = &'a dyn Fn(&str) -> Option<Box<dyn SteamHands>>;
+
+/// The plugin connected for `account` ([`HandsFor`]).
+pub fn plugin_hands(account: &str) -> Option<Box<dyn SteamHands>> {
+    plugin::Plugin::for_account(account).map(|p| Box::new(p) as Box<dyn SteamHands>)
+}
+
+/// Hand over the games 「同步」 was chosen for inside Steam ([`want_sync`]),
+/// through the plugin there (`hands`): the ones that aren't being played nor
+/// synced (`begin` claims one). Tried again until it works; one that keeps
+/// failing stays as it is, with the reason where the panel shows it. Returns
+/// what became of each that is settled.
+pub fn finish_wanted(
+    ctx: &Ctx,
+    tries: &std::sync::Mutex<Wanted>,
+    hands: HandsFor,
+    begin: &dyn Fn(&str) -> Option<crate::localapi::Guard>,
+) -> Vec<(String, Result<GameEntry>)> {
+    let lock = || tries.lock().unwrap_or_else(|e| e.into_inner());
+    let mut out = Vec::new();
+    let due: Vec<GameEntry> = lock().due(&ctx.cfg).into_iter().cloned().collect();
+    for g in due {
+        let Some(link) = g.store.as_ref() else { continue };
+        if busy(&g).is_some() {
+            continue;
+        }
+        let Some(hands) = hands(&link.account) else { continue };
+        let Some(_guard) = begin(&g.key) else { continue };
+        match take_over_through(ctx, &g.key, hands.sets_launch_options(), &*hands) {
+            Ok(entry) => {
+                lock().forget(&g.key);
+                out.push((g.key.clone(), Ok(entry)));
+            }
+            Err(e) => {
+                log(format!("{}: not handed over yet: {e:#}", g.key));
+                if !lock().note(&g.key, &e) {
+                    continue;
+                }
+                lock().forget(&g.key);
+                let _ = want_sync(&g.key, false);
+                let why = crate::tr!("没有改成同步：{}", "Not switched to sync: {}", plain(&e));
+                let _ = state::update_game(&g.key, |s| s.last_error = Some(why.clone()));
+                out.push((g.key.clone(), Err(e)));
+            }
+        }
+    }
+    out
+}
+
+/// An error in words, without the code in front of it (`STEAM_RUNNING: …`).
+pub fn plain(e: &anyhow::Error) -> String {
+    let text = format!("{e:#}");
+    match text.split_once(": ") {
+        Some((code, rest)) if !code.is_empty() && code.chars().all(|c| c.is_ascii_uppercase() || c == '_') => rest.to_string(),
+        _ => text,
+    }
+}
+
+/// Steam Cloud keeps the game's saves on this device, as far as Steam says.
+pub fn kept_by_steam(cfg: &AppConfig, account: &str, appid: u32) -> bool {
+    let Some(root) = steam::root(cfg) else { return true };
+    match plugin::fresh(account, appid) {
+        Some(r) => r.available,
+        None => steam::app_cloud(&root, account, appid).used,
+    }
+}
+
 /// Put back the launch options a game Steam installed had before the
 /// wrapper went in, while they still go through it for this game (changed
-/// in Steam since, they are the user's and stay). Needs Steam closed then
-/// (`STEAM_RUNNING:`). Without Steam on this device there is nothing to put
-/// back.
+/// in Steam since, they are the user's and stay): through the Steam plugin
+/// while Steam runs when it can, else in Steam's file, which needs Steam
+/// closed (`STEAM_RUNNING:`). Without Steam on this device there is nothing
+/// to put back.
 pub(crate) fn give_back_options(cfg: &AppConfig, game: &GameEntry) -> Result<()> {
     let Some(link) = game.store.as_ref().filter(|s| s.wrapper) else { return Ok(()) };
     let Some(root) = steam::root(cfg) else { return Ok(()) };
+    if let Some(hands) = plugin::Plugin::for_account(&link.account).filter(|h| h.caps.launch_options) {
+        let now = hands.read(&link.account, link.appid)?;
+        if let Some(w) = now.launch_options.as_deref().and_then(steam::parse_wrapped).filter(|w| w.key == game.key) {
+            let before = link.original_options.clone().or_else(|| Some(w.original).filter(|o| !o.is_empty()));
+            set_options_through(&hands, link, before.as_deref().unwrap_or_default())?;
+            log(format!("{}: launch options given back through Steam", game.key));
+        }
+        return Ok(());
+    }
     let now = steam::launch_options(&root, &link.account, link.appid)?;
     let Some(w) = now.as_deref().and_then(steam::parse_wrapped).filter(|w| w.key == game.key) else { return Ok(()) };
     let before = link.original_options.clone().or_else(|| Some(w.original).filter(|o| !o.is_empty()));
@@ -701,6 +973,7 @@ pub fn hand_back(ctx: &Ctx, key: &str) -> Result<GameEntry> {
     let entry = games::update_game(key, |g| {
         if let Some(s) = g.store.as_mut() {
             s.mode = StoreMode::Backup;
+            s.wants_sync = false;
             s.wrapper = false;
             s.original_options = None;
         }
@@ -741,6 +1014,7 @@ pub fn hand_back_through(ctx: &Ctx, key: &str, hands: &dyn SteamHands) -> Result
     let entry = games::update_game(key, |g| {
         if let Some(s) = g.store.as_mut() {
             s.mode = StoreMode::Backup;
+            s.wants_sync = false;
             s.wrapper = false;
             s.original_options = None;
         }

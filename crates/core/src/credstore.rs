@@ -3,6 +3,8 @@
 //! GNOME Keyring) when there is one. Steam Deck Game Mode and other
 //! sessions without a Secret Service get a file only this user can read
 //! (`credentials.json`, mode 0600) instead (docs/archive/plan-platforms.md §1.1).
+//! A test never reads or changes the user's sign-ins: its go to that file in
+//! its own data folder ([`crate::paths::is_test_program`]).
 
 use anyhow::{anyhow, Result};
 
@@ -10,7 +12,7 @@ fn entry(service: &str, user: &str) -> Result<keyring::Entry> {
     Ok(keyring::Entry::new(service, user)?)
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", debug_assertions, test))]
 mod file {
     use crate::{lockfile::FileLock, paths, util};
     use anyhow::Result;
@@ -52,8 +54,18 @@ mod file {
     }
 }
 
+/// Where a test's secrets go instead of the system's store.
+#[cfg(any(debug_assertions, test))]
+fn in_test(service: &str, user: &str) -> Option<String> {
+    crate::paths::is_test_program().then(|| format!("{service}/{user}"))
+}
+
 /// The saved secret, if any.
 pub fn get(service: &str, user: &str) -> Result<Option<String>> {
+    #[cfg(any(debug_assertions, test))]
+    if let Some(id) = in_test(service, user) {
+        return Ok(file::get(&id));
+    }
     let res = entry(service, user).and_then(|e| match e.get_password() {
         Ok(s) => Ok(Some(s)),
         Err(keyring::Error::NoEntry) => Ok(None),
@@ -73,6 +85,10 @@ pub fn get(service: &str, user: &str) -> Result<Option<String>> {
 
 /// Save a secret (replacing the old one).
 pub fn set(service: &str, user: &str, secret: &str) -> Result<()> {
+    #[cfg(any(debug_assertions, test))]
+    if let Some(id) = in_test(service, user) {
+        return file::set(&id, Some(secret));
+    }
     let res =
         entry(service, user).and_then(|e| e.set_password(secret).map_err(|e| anyhow!(crate::tr!("无法保存密码：{e}", "Couldn't save the password: {e}"))));
     #[cfg(target_os = "linux")]
@@ -90,6 +106,10 @@ pub fn set(service: &str, user: &str, secret: &str) -> Result<()> {
 
 /// Forget a secret.
 pub fn delete(service: &str, user: &str) -> Result<()> {
+    #[cfg(any(debug_assertions, test))]
+    if let Some(id) = in_test(service, user) {
+        return file::set(&id, None);
+    }
     let res = entry(service, user).and_then(|e| match e.delete_credential() {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
         Err(e) => Err(anyhow!(crate::tr!("无法删除保存的密码：{e}", "Couldn't delete the saved password: {e}"))),

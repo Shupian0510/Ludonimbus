@@ -1,5 +1,6 @@
 // Steam's hands for Ludonimbus (local API 5 and 7, docs/steam-plugin.md), the
-// same as the Millennium plugin's frontend/hands.ts: what Steam itself says
+// same as the Millennium plugin's frontend/hands.ts, and what Steam runs (API
+// 12, the Decky plugin only): what Steam itself says
 // about a game's Steam Cloud switch and launch options, and changing them
 // when Ludonimbus asks (after the user confirmed it); and (API 7) setting a
 // game's artwork changed in Ludonimbus. In Game Mode Steam can't be closed
@@ -12,6 +13,10 @@
 //     change, and answering with what Steam says now;
 //   - for the games Steam installed that are in Ludonimbus ("watch"), the
 //     plugin reports what Steam says whenever it changes;
+//   - the poll's answer carries what to tell the user in Steam (API 12,
+//     `notices`): shown once each, and the next poll says which was the last;
+//   - with every poll it says which games Steam runs (API 12): that is how
+//     Ludonimbus knows of a game that starts without it, and of its end;
 //   - collections (API 8, collections.ts): the library's collections and
 //     Steam's are kept the same, every few seconds while the app answers.
 // Older apps answer the poll with "not found": the plugin then polls slowly
@@ -36,6 +41,18 @@ interface Details {
   bCloudEnabledForApp: boolean;
   eCloudStatus?: number;
   strLaunchOptions?: string;
+  /** A non-Steam shortcut: its program, and its own launch options. */
+  strShortcutExe?: string;
+  strShortcutLaunchOptions?: string;
+}
+
+/** A non-Steam shortcut's id: Steam gives them from here on. */
+const isShortcut = (appid: number) => appid >= 0x80000000;
+
+/** The launch options Steam has: a shortcut's are its own, which Steam also shows as the app's. */
+function optionsOf(appid: number, d: Details): string | undefined {
+  if (!isShortcut(appid)) return d.strLaunchOptions;
+  return d.strShortcutLaunchOptions || d.strLaunchOptions || (d.strShortcutLaunchOptions ?? d.strLaunchOptions);
 }
 
 interface Ask {
@@ -182,17 +199,38 @@ function query(params: Record<string, Param>): string {
     .join("&");
 }
 
-function reportOf(d: Details): Record<string, Param> {
+function reportOf(appid: number, d: Details): Record<string, Param> {
+  const options = optionsOf(appid, d);
   return {
     available: !!d.bCloudAvailable,
     accountEnabled: !!d.bCloudEnabledForAccount,
     appEnabled: !!d.bCloudEnabledForApp,
     status: typeof d.eCloudStatus === "number" ? d.eCloudStatus : undefined,
-    launchOptions: typeof d.strLaunchOptions === "string" ? d.strLaunchOptions : undefined,
+    launchOptions: typeof options === "string" ? options : undefined,
   };
 }
 
-const signature = (d: Details) => JSON.stringify(reportOf(d));
+const signature = (appid: number, d: Details) => JSON.stringify(reportOf(appid, d));
+
+/**
+ * Set an app's launch options and wait until Steam shows them. A shortcut has
+ * a setter of its own; Steam versions that don't show what it set take the
+ * one for every app.
+ */
+async function setOptions(appid: number, want: string, before: Details): Promise<{ d: Details; ok: boolean }> {
+  const apps = steamApps();
+  const shows = (d: Details) => (isShortcut(appid) ? [d.strShortcutLaunchOptions ?? "", d.strLaunchOptions ?? ""].includes(want) : (d.strLaunchOptions ?? "") === want);
+  const setters: Array<(appid: number, options: string) => void> = [];
+  if (isShortcut(appid) && typeof apps.SetShortcutLaunchOptions === "function") setters.push((a, o) => apps.SetShortcutLaunchOptions(a, o));
+  if (typeof apps.SetAppLaunchOptions === "function") setters.push((a, o) => apps.SetAppLaunchOptions(a, o));
+  let d = before;
+  for (const set of setters) {
+    set(appid, want);
+    d = (await details(appid, shows, setters.length > 1 ? CHANGE_WAIT_MS / 2 : CHANGE_WAIT_MS)) ?? d;
+    if (shows(d)) return { d, ok: true };
+  }
+  return { d, ok: false };
+}
 
 const randomId = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
 
@@ -217,6 +255,15 @@ function within<T>(p: Promise<T> | T, ms: number, what: string): Promise<T> {
   });
 }
 
+/** What the user is told in Steam (API 12). */
+export interface Notice {
+  seq: number;
+  kind: "conflict" | "notUploaded" | "newer" | "store" | "other";
+  key: string;
+  title: string;
+  text: string;
+}
+
 export class SteamHands {
   private readonly session = randomId();
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -229,8 +276,15 @@ export class SteamHands {
   private readonly collections = new CollectionSync();
   /** The app answered the last poll: it understands API 5. */
   connected = false;
+  /** The last notice shown (API 12). */
+  private noticed = 0;
 
-  constructor(private readonly call: Call) {}
+  /** `runs`: the games Steam runs now; `null` when this Steam doesn't say. `tell` shows a notice. */
+  constructor(
+    private readonly call: Call,
+    private readonly runs: () => number[] | null = () => null,
+    private readonly tell: (n: Notice) => void = () => undefined,
+  ) {}
 
   start(): void {
     if (this.running || capabilities().length === 0) return;
@@ -269,7 +323,7 @@ export class SteamHands {
         this.unwatchAll();
       }
       // `cs`: how the sync of the collections stands, for the app's log.
-      const q = query({ session: this.session, kind: "decky", version: VERSION, caps: capabilities().join(","), account, cs: this.collections.state || undefined });
+      const q = query({ session: this.session, kind: "decky", version: VERSION, caps: capabilities().join(","), account, cs: this.collections.state || undefined, run: this.runs()?.join(","), notice: this.noticed });
       const r = await this.call("GET", `/v1/steam/plugin/poll?${q}`);
       if (!r.ok) {
         this.connected = false;
@@ -279,6 +333,11 @@ export class SteamHands {
         this.connected = true;
         if (r.body?.resend) this.sent.clear();
         this.watch(r.body?.watch ?? []);
+        for (const n of (r.body?.notices ?? []) as Notice[]) {
+          if (n.seq <= this.noticed) continue;
+          this.noticed = n.seq;
+          this.tell(n);
+        }
         for (const ask of (r.body?.requests ?? []) as Ask[]) await this.handle(ask);
         await this.flush();
         // In the background: Steam saving a collection must not hold up the poll.
@@ -326,9 +385,9 @@ export class SteamHands {
   private async flush(): Promise<void> {
     if (!this.connected) return;
     for (const [appid, d] of this.latest) {
-      const sig = signature(d);
+      const sig = signature(appid, d);
       if (this.sent.get(appid) === sig) continue;
-      const r = await this.call("POST", `/v1/steam/apps/${appid}/report?${query({ session: this.session, account: this.account, ...reportOf(d) })}`);
+      const r = await this.call("POST", `/v1/steam/apps/${appid}/report?${query({ session: this.session, account: this.account, ...reportOf(appid, d) })}`);
       if (r.ok) this.sent.set(appid, sig);
     }
   }
@@ -412,13 +471,15 @@ export class SteamHands {
         }
       } else if (ask.kind === "launchOptions") {
         const want = ask.value ?? "";
-        if ((d.strLaunchOptions ?? "") === want) {
+        if ((optionsOf(appid, d) ?? "") === want) {
           ok = true;
         } else {
-          steamApps().SetAppLaunchOptions(appid, want);
-          d = (await details(appid, (x) => (x.strLaunchOptions ?? "") === want)) ?? d;
-          ok = (d.strLaunchOptions ?? "") === want;
+          const set = await setOptions(appid, want, d);
+          d = set.d;
+          ok = set.ok;
           if (!ok) error = "launch options did not change";
+          // What was set is what Steam starts it with, whichever of the two shows it.
+          else if (isShortcut(appid)) d = { ...d, strShortcutLaunchOptions: want, strLaunchOptions: want };
         }
       } else {
         error = `unknown request ${String(ask.kind)}`;
@@ -429,8 +490,8 @@ export class SteamHands {
     }
     if (d && this.watching.has(appid)) {
       this.latest.set(appid, d);
-      this.sent.set(appid, signature(d));
+      this.sent.set(appid, signature(appid, d));
     }
-    await this.call("POST", `/v1/steam/plugin/done/${ask.id}?${query({ session: this.session, ok, error: error || undefined, ...(d ? reportOf(d) : {}) })}`);
+    await this.call("POST", `/v1/steam/plugin/done/${ask.id}?${query({ session: this.session, ok, error: error || undefined, ...(d ? reportOf(appid, d) : {}) })}`);
   }
 }

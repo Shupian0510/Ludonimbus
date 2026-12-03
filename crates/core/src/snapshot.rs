@@ -25,6 +25,8 @@ pub enum Trigger {
     PreLaunch,
     /// Uploaded after the background watcher saw the game exit.
     Passive,
+    /// Uploaded while the game was being played ([`crate::sync::checkpoint`]).
+    Playing,
     /// Uploaded by "sync now" in the app / CLI.
     SyncNow,
     /// Created by the user.
@@ -49,6 +51,7 @@ impl Trigger {
             Trigger::AutoExit => "auto-exit",
             Trigger::PreLaunch => "pre-launch",
             Trigger::Passive => "passive",
+            Trigger::Playing => "playing",
             Trigger::SyncNow => "sync-now",
             Trigger::Manual => "manual",
             Trigger::Restore => "restore",
@@ -64,6 +67,7 @@ impl Trigger {
             "auto-exit" => Trigger::AutoExit,
             "pre-launch" => Trigger::PreLaunch,
             "passive" => Trigger::Passive,
+            "playing" => Trigger::Playing,
             "sync-now" => Trigger::SyncNow,
             "manual" => Trigger::Manual,
             "restore" => Trigger::Restore,
@@ -428,6 +432,12 @@ impl Locations {
         let (root, rel) = logical.split_once('/')?;
         self.saves.iter().filter(|at| at.root.eq_ignore_ascii_case(root) && self.holds(at, rel)).map(|at| literal(&at.rest).count()).max()
     }
+}
+
+/// Whether a scan of the save `patterns` would find the file `logical`
+/// (`root/relative path`).
+pub fn covers(patterns: &[String], logical: &str) -> bool {
+    Locations::new(patterns, &[]).is_ok_and(|l| l.find(logical).is_some())
 }
 
 /// Whether `dest`, or one of the `below` folders above it, is a link (a
@@ -1253,6 +1263,13 @@ fn write_files(
     // Resolve every destination first so nothing is written if a root is missing.
     let mut plan = Vec::with_capacity(kept.len());
     for (fe, path, below) in kept {
+        if spec::unplaced(game, path) {
+            bail!(crate::tr!(
+                "「{}」还没有加入 Steam：它的存档在 Steam 给它建的 Proton 文件夹里，加入 Steam 以后才知道写到哪里。什么也没有写入",
+                "\"{}\" isn't in Steam yet: its saves go into the Proton folder Steam makes for it, so add it to Steam first. Nothing was written",
+                game.name
+            ));
+        }
         let dest = resolve_logical(&roots, path)?;
         if through_link(&dest, below) {
             skipped.push(&fe.path);

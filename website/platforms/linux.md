@@ -41,11 +41,23 @@
 
 游戏模式里没有窗口和托盘，同步由后台服务负责：从 Steam 启动游戏前拉取，退出后上传。用 Steam 菜单里的「退出游戏」结束游戏时，没来得及上传的存档由后台服务补传。
 
+### 不退出游戏也备份 {#playing}
+
+游戏存档以后过一会儿，没再写存档了，就上传一份；Deck 睡眠前也会上传。所以让 Deck 直接睡眠，拿起电脑就能接着玩：在电脑上启动游戏前取到的就是这一份。
+
+- 只读存档，不往游戏里写。两次上传之间至少隔 5 分钟，存档越大隔得越久；超过 256 MB 的存档等退出游戏后再传。
+- 同一局只留最后一份，不会挤掉别的历史。
+- 在别的设备上玩过以后，Deck 上那个还开着的游戏里是旧的进度：先退出它，再重新启动，就会取回新的。要是接着玩、又存了档，退出时会让你选用哪一份，见[存档冲突](../sync/conflicts.md)。
+- 睡眠的时间不算游戏时间。
+- 「设置 → 常规与同步 → 玩的时候也备份」（大屏幕模式：设置）可以关掉。Windows 上没有这一项。
+
 启动时需要你选择的提示（例如[存档冲突](../sync/conflicts.md)）用全屏窗口显示，可以用手柄选，见[大屏幕模式](./handheld.md)。
 
 ### Decky 插件 {#decky}
 
-装了 [Decky Loader](https://decky.xyz/) 的话，可以在快捷菜单里加一个 Ludonimbus 面板：当前游戏的云存档状态、「立即同步」、处理冲突、存档列表和「设为当前」。
+装了 [Decky Loader](https://decky.xyz/) 的话，可以在快捷菜单里加一个 Ludonimbus 面板：当前游戏的云存档状态、「立即同步」、处理冲突、存档列表和「设为当前」。游戏还不在游戏库里时，按「加入 Ludonimbus」就加进来，选「同步」的话以后启动前先取回最新的存档、退出后上传（Steam 商店的游戏在退出后改成同步）；已经在库里的，按「启动前也同步」。都不用关 Steam。玩的时候那个按钮是「立即备份」，不用退出游戏。
+
+需要你处理时会弹一条 Steam 通知，点一下打开面板：两边都有新的进度、玩完一会儿了还没传上去、游戏开着而别的设备上有更新的进度。一切正常时不打扰；最后一种跟着设置里的「云端有更新时通知」。
 
 在新手引导的「设置这台设备」，或者「设置 → 大屏幕与 Switch」（大屏幕模式：设置 › Steam）里，点「Decky 插件」那一行的「安装」：Decky Loader 自己把插件装好，不用终端，也不用密码。在游戏模式里装的，面板马上出现；在桌面模式里装的，切到游戏模式后出现。
 
@@ -63,7 +75,7 @@ DroidDeck 自己管 Decky，不用终端，也不用密码：
 2. 在 Ludonimbus 里点「Decky 插件」那一行的「安装」：插件直接装进 DroidDeck 的 Decky。
 3. 在 DroidDeck 里点 **Stop session**，再打开 Steam：快捷菜单 → Decky 里就有 Ludonimbus。
 
-DroidDeck 里没有后台服务（它没有 systemd），所以面板只在 Ludonimbus 开着时有数据：从 Steam 打开 Ludonimbus 以后，回到 Steam 时不要退出它。「保存 ZIP」在 DroidDeck 里存到安卓的 Download 文件夹，也可以用 **More → Decky → From ZIP** 导入。
+DroidDeck 没有 systemd，后台服务由 Decky 插件自己运行：Steam 打开时启动，Steam 关闭时停下，不用先打开 Ludonimbus。在 DroidDeck 里换一个版本的 AppImage 以后，从 DroidDeck 打开一次 Ludonimbus（Steam 关着时），Steam 游戏库里的 Ludonimbus 就会用新的。「保存 ZIP」在 DroidDeck 里存到安卓的 Download 文件夹，也可以用 **More → Decky → From ZIP** 导入。
 
 ## 和 Windows 版的差别
 

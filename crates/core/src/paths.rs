@@ -1,9 +1,10 @@
 //! Where Ludonimbus keeps its own files.
 //!
 //! Everything lives under `%APPDATA%\Ludonimbus` unless the `LUDONIMBUS_HOME`
-//! environment variable points somewhere else (used by tests).
+//! environment variable points somewhere else (used by tests). A test never
+//! gets the real folder, whatever the variable says ([`is_test_program`]).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub fn data_dir() -> PathBuf {
     if let Ok(p) = std::env::var("LUDONIMBUS_HOME") {
@@ -11,7 +12,36 @@ pub fn data_dir() -> PathBuf {
             return PathBuf::from(p);
         }
     }
+    if is_test_program() {
+        return std::env::temp_dir().join(format!("ludonimbus-test-{}", std::process::id()));
+    }
     dirs::config_dir().unwrap_or_else(|| PathBuf::from(".")).join("Ludonimbus")
+}
+
+/// Whether this process is a test of this repository (an example, a copy of
+/// either) and not one of Ludonimbus's programs. Such a process never works
+/// on the user's data ([`data_dir`]) nor on their sign-ins
+/// ([`crate::credstore`]).
+///
+/// Tests set `LUDONIMBUS_HOME`, and that isn't enough: the variable is the
+/// whole process's, and a thread can outlive the test that set it. On
+/// 2026-12-02 a run of the unit tests read the settings from a test's
+/// folder, which had none, and wrote them after the variable was gone: an
+/// empty `config.json` over the developer's real one, sign-in and library
+/// gone. So without the variable a test gets a folder of its own.
+///
+/// Only a debug build (and this crate's own tests) asks. The programs users
+/// get always answer no.
+pub fn is_test_program() -> bool {
+    static IS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *IS.get_or_init(|| cfg!(test) || (cfg!(debug_assertions) && std::env::current_exe().is_ok_and(|e| !is_program_of_ours(&e))))
+}
+
+/// One of the programs this repository builds, by its name. A test's is
+/// `sync_v2-<hash>`, or `ludonimbus-<hash>` for a program's own tests.
+fn is_program_of_ours(exe: &Path) -> bool {
+    const NAMES: [&str; 4] = ["ludonimbus", "ludonimbus-app", "ludonimbus-run", "ludonimbus-agent"];
+    exe.file_stem().and_then(|s| s.to_str()).is_some_and(|s| NAMES.iter().any(|n| n.eq_ignore_ascii_case(s)))
 }
 
 /// Running inside the Flatpak sandbox (it has `/.flatpak-info`).
@@ -85,6 +115,49 @@ pub fn decoded_dir() -> PathBuf {
     ensure(data_dir().join("decoded"))
 }
 
+/// The user's Saved Games folder (Windows), wherever it was moved: games
+/// keep saves there, and Steam Cloud syncs it (see [`crate::autocloud`]).
+pub fn saved_games_dir() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        known_folder(&windows_sys::Win32::UI::Shell::FOLDERID_SavedGames)
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+/// A folder of the user's that Windows knows by its id (`FOLDERID_…`),
+/// where it is now (the user may have moved it, to OneDrive or another
+/// drive).
+#[cfg(windows)]
+pub(crate) fn known_folder(id: &windows_sys::core::GUID) -> Option<PathBuf> {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::System::Com::CoTaskMemFree;
+    use windows_sys::Win32::UI::Shell::SHGetKnownFolderPath;
+    let mut raw: windows_sys::core::PWSTR = std::ptr::null_mut();
+    // SAFETY: the shell allocates the string for the out pointer; it is
+    // freed below.
+    let hr = unsafe { SHGetKnownFolderPath(id, 0, std::ptr::null_mut(), &mut raw) };
+    let path = if hr >= 0 && !raw.is_null() {
+        let mut len = 0;
+        // SAFETY: a NUL-terminated wide string from the shell.
+        unsafe {
+            while *raw.add(len) != 0 {
+                len += 1;
+            }
+            Some(PathBuf::from(OsString::from_wide(std::slice::from_raw_parts(raw, len))))
+        }
+    } else {
+        None
+    };
+    // SAFETY: freed once, whether the call succeeded or not (null is fine).
+    unsafe { CoTaskMemFree(raw as *const _) };
+    path
+}
+
 /// Where Linux and SteamOS mount drives besides the system one: SD cards
 /// and USB drives under `/run/media/<user>/<label>` (older SteamOS mounts
 /// the SD card as `/run/media/mmcblk0p1`), fixed drives under `/var/mnt`
@@ -111,8 +184,10 @@ pub fn extra_drives() -> Vec<PathBuf> {
 /// [`extra_drives`] under `bases`. A base named `media` holds drives
 /// directly (`mmcblk0p1`) or a user's folder of drives (`deck/<label>`): the
 /// user's folder is looked into, and every other folder there is a drive.
-/// The other bases hold drives directly. A drive reached twice (`/mnt` is
-/// `/var/mnt` on some systems) counts once; at most [`MAX_DRIVES`].
+/// The other bases hold drives directly; DroidDeck (Android) keeps its extra
+/// Steam libraries and store folders one level deeper, and mounts its card
+/// under an old name too. A drive reached twice (`/mnt` is `/var/mnt` on
+/// some systems) counts once; at most [`MAX_DRIVES`].
 pub fn drives_under(bases: &[PathBuf], user: Option<&str>) -> Vec<PathBuf> {
     fn subdirs(dir: &std::path::Path) -> Vec<PathBuf> {
         let mut v: Vec<PathBuf> = std::fs::read_dir(dir).map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect()).unwrap_or_default();
@@ -129,9 +204,15 @@ pub fn drives_under(bases: &[PathBuf], user: Option<&str>) -> Vec<PathBuf> {
     };
     for base in bases {
         let media = base.file_name().is_some_and(|n| n == "media");
-        for d in subdirs(base) {
-            let users_folder = media && user.is_some_and(|u| d.file_name().is_some_and(|n| n == u));
-            if users_folder {
+        let here = subdirs(base);
+        let named = |d: &std::path::Path, name: &str| d.file_name().is_some_and(|n| n == name);
+        for d in &here {
+            let d = d.clone();
+            if named(&d, "bannerlator-sd") && here.iter().any(|o| named(o, "droiddeck-sd")) {
+                continue;
+            }
+            let users_folder = media && user.is_some_and(|u| named(&d, u));
+            if users_folder || named(&d, "droiddeck-lib") || named(&d, "droiddeck-stores") {
                 for drive in subdirs(&d) {
                     add(drive, &mut out);
                 }
@@ -150,6 +231,41 @@ pub fn exe_dir() -> PathBuf {
 
 /// File name of the Steam launch wrapper on this system.
 pub const RUNNER_NAME: &str = if cfg!(windows) { "ludonimbus-run.exe" } else { "ludonimbus-run" };
+
+/// The script that opens Ludonimbus from a place that stays the same, kept
+/// beside the launch wrapper on Linux ([`install_runner`]).
+pub const OPENER_NAME: &str = "ludonimbus-open";
+
+/// [`OPENER_NAME`]. The app noted where it is (`app-path`); DroidDeck's
+/// import of it is gone once another version is imported in its place, and
+/// the newest is opened then, DroidDeck's way (its environment for graphics
+/// and, for an x86 build, FEX). The background service of a native build
+/// needs none of that.
+#[cfg(unix)]
+const OPENER: &str = r#"#!/bin/sh
+# Opens Ludonimbus, wherever it is now. Ludonimbus writes this file itself
+# when it starts: changes to it are lost.
+bin=$(dirname "$(readlink -f "$0")")
+apps=${LUDONIMBUS_DROIDDECK_APPS:-/opt/appimages/user}
+run=${LUDONIMBUS_DROIDDECK_RUN:-/usr/local/bin/droiddeck-appimage-run}
+app=$(cat "$bin/app-path" 2>/dev/null)
+if [ ! -x "$app" ]; then
+  app=$(ls -td "$apps"/ludonimbus*/app/AppRun 2>/dev/null | head -n 1)
+fi
+if [ ! -x "$app" ]; then
+  echo "Ludonimbus isn't where it was: open it once" >&2
+  exit 127
+fi
+case "$app" in
+  "$apps"/*/app/AppRun)
+    dir=${app%/app/AppRun}
+    if [ -x "$run" ] && ! { [ "$1" = --agent ] && [ "$(cat "$dir/arch" 2>/dev/null)" = arm64 ]; }; then
+      exec "$run" "$dir" "$@"
+    fi
+    ;;
+esac
+exec "$app" "$@"
+"#;
 
 /// What an AppImage's runtime sets for the app's own GTK and libraries:
 /// other programs started from it would load those and break.
@@ -197,16 +313,28 @@ pub const FLATPAK_ID: &str = "io.github.shupian0510.ludonimbus";
 /// How to start Ludonimbus again from outside, as a Steam shortcut does: the
 /// program and the arguments before Ludonimbus's own. Inside an AppImage the
 /// running program is in a temporary mount that is gone once it exits, so it
-/// is the AppImage file itself (`APPIMAGE`); inside the Flatpak,
-/// `flatpak run <id>`; else this program.
+/// is the AppImage file itself (`APPIMAGE`); unpacked, as DroidDeck keeps
+/// it, the opener ([`install_runner`]), which finds where that is now;
+/// inside the Flatpak, `flatpak run <id>`; else this program.
 pub fn self_command() -> std::io::Result<(PathBuf, Vec<String>)> {
-    self_command_from(|k| std::env::var(k).ok(), in_flatpak(), std::env::current_exe)
+    let opener = data_dir().join("bin").join(OPENER_NAME);
+    self_command_from(|k| std::env::var(k).ok(), in_flatpak(), std::env::current_exe, Some(opener).filter(|p| p.is_file()))
+}
+
+/// The AppRun of the folder an AppImage was unpacked into, which the
+/// program `exe` runs from (DroidDeck unpacks the ones it imports, each
+/// into a folder of its own). WebKit finds its own processes only when it is
+/// started that way, never from the program itself.
+fn unpacked(exe: &std::path::Path) -> Option<PathBuf> {
+    let bin = exe.parent().filter(|d| d.ends_with("usr/bin"))?;
+    Some(bin.parent()?.parent()?.join("AppRun")).filter(|p| p.is_file())
 }
 
 fn self_command_from(
     var: impl Fn(&str) -> Option<String>,
     flatpak: bool,
     exe: impl FnOnce() -> std::io::Result<PathBuf>,
+    opener: Option<PathBuf>,
 ) -> std::io::Result<(PathBuf, Vec<String>)> {
     if let Some(image) = var("APPIMAGE").filter(|p| !p.trim().is_empty()) {
         return Ok((PathBuf::from(image), Vec::new()));
@@ -214,52 +342,77 @@ fn self_command_from(
     if flatpak {
         return Ok((PathBuf::from("/usr/bin/flatpak"), vec!["run".into(), FLATPAK_ID.into()]));
     }
-    Ok((exe()?, Vec::new()))
+    let exe = exe()?;
+    Ok((unpacked(&exe).map(|run| opener.unwrap_or(run)).unwrap_or(exe), Vec::new()))
 }
 
 /// The Steam launch wrapper: next to the current executable on Windows; on
-/// Linux and macOS the copy in `<data>/bin` (see [`install_runner`]).
+/// Linux and macOS the copy in `<data>/bin` (see [`install_runner`]), made
+/// now when it isn't there yet: the one in an AppImage is in its temporary
+/// mount, which Steam's launch options must never point at.
 pub fn runner_exe() -> PathBuf {
     if let Ok(p) = std::env::var("LUDONIMBUS_RUNNER") {
         if !p.trim().is_empty() {
             return PathBuf::from(p);
         }
     }
-    if cfg!(unix) {
+    #[cfg(unix)]
+    {
         let copy = data_dir().join("bin").join(RUNNER_NAME);
-        if copy.is_file() {
+        if copy.is_file() || (has_runner(&exe_dir()) && install_runner().is_ok() && copy.is_file()) {
             return copy;
         }
     }
     exe_dir().join(RUNNER_NAME)
 }
 
-/// Linux / macOS: keep the wrapper (and a note where the app is) in
+/// The wrapper is in `dir` (an empty file is a development build's stand-in).
+#[cfg(unix)]
+fn has_runner(dir: &std::path::Path) -> bool {
+    std::fs::metadata(dir.join(RUNNER_NAME)).is_ok_and(|m| m.is_file() && m.len() > 0)
+}
+
+/// Linux / macOS: keep the wrapper, the opener (and a note where the app is) in
 /// `<data>/bin`, outside the AppImage, which is only mounted while it runs
-/// and may be moved: Steam's launch options must keep pointing at it.
-/// Called by the app when it starts.
+/// and may be moved: Steam's launch options must keep pointing at it. And
+/// Ludusavi beside it: the wrapper syncs the games whose saves Ludusavi
+/// finds. Called by the app and the background service when they start.
 #[cfg(unix)]
 pub fn install_runner() -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     let bin = data_dir().join("bin");
     std::fs::create_dir_all(&bin)?;
-    let app = std::env::var_os("APPIMAGE").map(PathBuf::from).or_else(|| std::env::current_exe().ok());
+    let here = || std::env::current_exe().ok().map(|exe| unpacked(&exe).unwrap_or(exe));
+    let app = std::env::var_os("APPIMAGE").map(PathBuf::from).or_else(here);
     if let Some(app) = app {
         std::fs::write(bin.join("app-path"), app.to_string_lossy().as_bytes())?;
     }
-    let src = exe_dir().join(RUNNER_NAME);
-    let dest = bin.join(RUNNER_NAME);
+    // Not from the Flatpak: where it is means nothing outside its sandbox.
+    let opener = bin.join(OPENER_NAME);
+    if !in_flatpak() && std::fs::read(&opener).ok().as_deref() != Some(OPENER.as_bytes()) {
+        let tmp = bin.join(format!("{OPENER_NAME}.{}.new", std::process::id()));
+        std::fs::write(&tmp, OPENER)?;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
+        std::fs::rename(&tmp, &opener)?;
+    }
     let same = |a: &std::path::Path, b: &std::path::Path| match (std::fs::metadata(a), std::fs::metadata(b)) {
         (Ok(x), Ok(y)) => x.len() == y.len() && x.modified().ok() <= y.modified().ok(),
         _ => false,
     };
-    if src.is_file() && !same(&src, &dest) {
-        let tmp = bin.join(format!("{RUNNER_NAME}.new"));
-        std::fs::copy(&src, &tmp)?;
-        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
-        std::fs::rename(&tmp, &dest)?;
-    }
-    Ok(())
+    let keep = |name: &str| -> std::io::Result<()> {
+        let (src, dest) = (exe_dir().join(name), bin.join(name));
+        // An empty file is a development build's stand-in.
+        if std::fs::metadata(&src).is_ok_and(|m| m.is_file() && m.len() > 0) && !same(&src, &dest) {
+            // A name of its own: the app and the background service may start together.
+            let tmp = bin.join(format!("{name}.{}.new", std::process::id()));
+            std::fs::copy(&src, &tmp)?;
+            std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
+            std::fs::rename(&tmp, &dest)?;
+        }
+        Ok(())
+    };
+    keep(RUNNER_NAME)?;
+    keep(crate::ludusavi::PROGRAM)
 }
 
 /// For tests of this crate that set environment variables (`LUDONIMBUS_HOME`
@@ -280,10 +433,19 @@ impl TestEnv {
     }
 
     pub(crate) fn set(&mut self, name: &'static str, value: impl AsRef<std::ffi::OsStr>) {
+        self.remember(name);
+        std::env::set_var(name, value);
+    }
+
+    pub(crate) fn unset(&mut self, name: &'static str) {
+        self.remember(name);
+        std::env::remove_var(name);
+    }
+
+    fn remember(&mut self, name: &'static str) {
         if !self.old.iter().any(|(n, _)| *n == name) {
             self.old.push((name, std::env::var_os(name)));
         }
-        std::env::set_var(name, value);
     }
 }
 
@@ -303,6 +465,26 @@ impl Drop for TestEnv {
 mod tests {
     use super::*;
 
+    /// Whatever a test forgets to set, it never works on the user's data.
+    #[test]
+    fn a_test_never_gets_the_real_data_folder() {
+        let mut env = TestEnv::new();
+        env.unset("LUDONIMBUS_HOME");
+        assert!(is_test_program());
+        assert!(data_dir().starts_with(std::env::temp_dir()), "{}", data_dir().display());
+        assert_ne!(data_dir(), dirs::config_dir().unwrap().join("Ludonimbus"));
+    }
+
+    #[test]
+    fn programs_are_told_from_their_tests() {
+        for own in ["ludonimbus-app.exe", "ludonimbus-run", "Ludonimbus-Agent.exe", "ludonimbus"] {
+            assert!(is_program_of_ours(&Path::new("target").join("debug").join(own)), "{own}");
+        }
+        for other in ["ludonimbus_core-0123456789abcdef.exe", "ludonimbus-0123456789abcdef", "sync_v2-0123456789abcdef.exe", "dev_lib.exe", "scan_probe"] {
+            assert!(!is_program_of_ours(Path::new(other)), "{other}");
+        }
+    }
+
     #[test]
     fn drives_of_linux_and_steamos() {
         let tmp = tempfile::tempdir().unwrap();
@@ -318,7 +500,13 @@ mod tests {
         assert_eq!(drives_under(&bases, Some("deck")), vec![made[1].clone(), made[2].clone(), made[0].clone(), made[3].clone(), made[4].clone()]);
         assert_eq!(drives_under(&bases, Some("someone")), vec![media.join("deck"), made[0].clone(), made[3].clone(), made[4].clone()]);
         // A drive reached twice counts once (`/mnt` is `/var/mnt` on some systems).
-        assert_eq!(drives_under(&[mnt.clone(), mnt], None), vec![made[4].clone()]);
+        assert_eq!(drives_under(&[mnt.clone(), mnt.clone()], None), vec![made[4].clone()]);
+        // DroidDeck's mounts: its card once, its libraries and store folders each.
+        for d in ["droiddeck-sd", "bannerlator-sd", "droiddeck-lib/1", "droiddeck-lib/2", "droiddeck-stores/ABCD-1234"] {
+            std::fs::create_dir_all(mnt.join(d)).unwrap();
+        }
+        let expected = ["data", "droiddeck-lib/1", "droiddeck-lib/2", "droiddeck-sd", "droiddeck-stores/ABCD-1234"].map(|d| mnt.join(d));
+        assert_eq!(drives_under(&[mnt], None), expected);
         if !cfg!(target_os = "linux") {
             assert!(extra_drives().is_empty());
         }
@@ -333,11 +521,77 @@ mod self_tests {
     fn ludonimbus_starts_again_from_its_appimage_or_flatpak() {
         let env = |pairs: &'static [(&'static str, &'static str)]| move |k: &str| pairs.iter().find(|(n, _)| *n == k).map(|(_, v)| v.to_string());
         let here = || Ok(PathBuf::from("/tmp/.mount_LudoXyz/usr/bin/ludonimbus-app"));
-        let (exe, args) = self_command_from(env(&[("APPIMAGE", "/home/deck/Applications/Ludonimbus.AppImage")]), false, here).unwrap();
+        let (exe, args) = self_command_from(env(&[("APPIMAGE", "/home/deck/Applications/Ludonimbus.AppImage")]), false, here, None).unwrap();
         assert_eq!((exe, args.len()), (PathBuf::from("/home/deck/Applications/Ludonimbus.AppImage"), 0), "the AppImage, not its mount");
-        let (exe, args) = self_command_from(env(&[]), true, here).unwrap();
+        let (exe, args) = self_command_from(env(&[]), true, here, None).unwrap();
         assert_eq!((exe, args), (PathBuf::from("/usr/bin/flatpak"), vec!["run".to_string(), FLATPAK_ID.to_string()]));
-        let (exe, _) = self_command_from(env(&[]), false, || Ok(PathBuf::from("C:/Program Files/Ludonimbus/ludonimbus-app.exe"))).unwrap();
+        let (exe, _) = self_command_from(env(&[]), false, || Ok(PathBuf::from("C:/Program Files/Ludonimbus/ludonimbus-app.exe")), None).unwrap();
         assert_eq!(exe, PathBuf::from("C:/Program Files/Ludonimbus/ludonimbus-app.exe"));
+    }
+
+    /// DroidDeck: the AppImage is a folder; from its program WebKit starts
+    /// nothing, and the folder is another one after the next import.
+    #[test]
+    fn an_unpacked_appimage_is_opened_by_its_opener() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = tmp.path().join("ludonimbus-1-0-2-aarch64").join("app");
+        let exe = app.join("usr").join("bin").join("ludonimbus-app");
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::write(&exe, b"x").unwrap();
+        // A program in some usr/bin, no AppImage.
+        assert_eq!(self_command_from(|_| None, false, || Ok(exe.clone()), None).unwrap().0, exe);
+        std::fs::write(app.join("AppRun"), b"x").unwrap();
+        assert_eq!(self_command_from(|_| None, false, || Ok(exe.clone()), None).unwrap().0, app.join("AppRun"));
+        let opener = tmp.path().join("bin").join(OPENER_NAME);
+        assert_eq!(self_command_from(|_| None, false, || Ok(exe.clone()), Some(opener.clone())).unwrap().0, opener);
+        // Mounted, not unpacked: the AppImage file.
+        assert_eq!(
+            self_command_from(|k| (k == "APPIMAGE").then(|| "/x/L.AppImage".into()), false, || Ok(exe), Some(opener)).unwrap().0,
+            PathBuf::from("/x/L.AppImage")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_opener_finds_ludonimbus_where_it_is_now() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let script = |p: &std::path::Path, text: &str| {
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+            std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        let (apps, bin) = (tmp.path().join("apps"), tmp.path().join("bin"));
+        let opener = bin.join(OPENER_NAME);
+        script(&opener, OPENER);
+        let run = tmp.path().join("droiddeck-appimage-run");
+        let open = |args: &[&str]| {
+            let out =
+                std::process::Command::new(&opener).args(args).env("LUDONIMBUS_DROIDDECK_APPS", &apps).env("LUDONIMBUS_DROIDDECK_RUN", &run).output().unwrap();
+            (out.status.code(), String::from_utf8_lossy(&out.stdout).trim().to_string())
+        };
+        // Nowhere.
+        assert_eq!(open(&["--handheld"]).0, Some(127));
+        // The AppImage file the app noted.
+        let image = tmp.path().join("Ludonimbus.AppImage");
+        script(&image, "#!/bin/sh\necho image \"$@\"\n");
+        std::fs::write(bin.join("app-path"), image.to_string_lossy().as_bytes()).unwrap();
+        assert_eq!(open(&["--handheld"]), (Some(0), "image --handheld".into()));
+        // DroidDeck's import of an older version is gone: the newest one, its way.
+        std::fs::write(bin.join("app-path"), apps.join("ludonimbus-1-0-0-amd64/app/AppRun").to_string_lossy().as_bytes()).unwrap();
+        for (id, mtime) in [("ludonimbus-1-0-1-aarch64", 1_000_000_000), ("ludonimbus-1-0-2-aarch64", 2_000_000_000)] {
+            let app_run = apps.join(id).join("app").join("AppRun");
+            script(&app_run, &format!("#!/bin/sh\necho {id} \"$@\"\n"));
+            std::fs::write(apps.join(id).join("arch"), "arm64\n").unwrap();
+            let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(mtime);
+            std::fs::File::options().write(true).open(&app_run).unwrap().set_modified(at).unwrap();
+        }
+        assert_eq!(open(&["--handheld"]), (Some(0), "ludonimbus-1-0-2-aarch64 --handheld".into()), "without DroidDeck's starter");
+        script(&run, "#!/bin/sh\necho run \"${1##*/}\" \"$2\"\n");
+        assert_eq!(open(&["--handheld"]), (Some(0), "run ludonimbus-1-0-2-aarch64 --handheld".into()));
+        // The background service of a native build needs no graphics; an x86 one needs FEX.
+        assert_eq!(open(&["--agent"]), (Some(0), "ludonimbus-1-0-2-aarch64 --agent".into()));
+        std::fs::write(apps.join("ludonimbus-1-0-2-aarch64").join("arch"), "x86_64\n").unwrap();
+        assert_eq!(open(&["--agent"]), (Some(0), "run ludonimbus-1-0-2-aarch64 --agent".into()));
     }
 }

@@ -32,7 +32,8 @@ fn offer_found(mut found: Vec<Found>) -> Vec<Found> {
     }
     // Emulator games show their emulator's own icon.
     for f in found.iter_mut().filter(|f| f.emulator.is_some()) {
-        f.logo = f.exe.as_deref().and_then(|e| logos::of_exe(Path::new(e))).and_then(|p| crate::art::logo_url(&p));
+        let exe = f.exe.as_deref().map(Path::new);
+        f.logo = f.adapter.as_deref().and_then(|a| logos::of_program(a, exe)).and_then(|p| crate::art::logo_url(&p));
     }
     // A platform's games: its program's icon, and each game's own (the one
     // Steam keeps of a Steam game, else its program's).
@@ -258,8 +259,8 @@ pub async fn emulators_here() -> CmdResult<Vec<discover::EmulatorHere>> {
         for e in &mut list {
             if let Some(exe) = &e.exe {
                 offer_exe(exe);
-                e.logo = logos::of_exe(Path::new(exe)).and_then(|p| crate::art::logo_url(&p));
             }
+            e.logo = logos::of_program(&e.key, e.exe.as_deref().map(Path::new)).and_then(|p| crate::art::logo_url(&p));
         }
         Ok(list)
     })
@@ -371,6 +372,13 @@ pub async fn scan_folder(path: String) -> CmdResult<Vec<Found>> {
     .await
 }
 
+/// The game the program at `path` starts, as a scan would have found it
+/// (`None`: not a game, like Ludonimbus's own programs).
+#[tauri::command]
+pub async fn program_found(path: String) -> CmdResult<Option<Found>> {
+    blocking(move || Ok(discover::program_found(&config::load()?, Path::new(&path)).and_then(|f| offer_found(vec![f]).pop()))).await
+}
+
 /// Add a scanned game. Empty `saves` / missing title use what the scan found.
 #[tauri::command]
 pub async fn add_found(found: Found, name: String, saves: Vec<String>, ludusavi_title: Option<String>, exe: Option<String>) -> CmdResult<String> {
@@ -464,10 +472,15 @@ pub async fn savefind_watch_start(exe: Option<String>, args: Option<String>, ins
             bail!(ludonimbus_core::tr!("只启动你选择的程序：{}", "Only programs you chose are started: {}", exe.display()));
         }
         let install = install.map(PathBuf::from).or_else(|| exe.as_deref().and_then(Path::parent).map(Path::to_path_buf));
-        let mut roots = savefind::save_roots();
-        roots.extend(install.clone());
-        let watch = savefind::Watch::start(&roots)?;
+        let watch = savefind::Watch::start(&savefind::watch_roots(exe.as_deref(), install.as_deref()))?;
         *WATCH.lock().unwrap() = Some((watch, exe.clone()));
+        // A Windows game on Linux runs with Proton: Steam starts it, or the user does.
+        if let Some(exe) = exe.as_deref().filter(|e| cfg!(unix) && ludonimbus_core::gamefolder::is_exe(e)) {
+            if let Some(s) = savefind::Look::here().shortcut_of(exe) {
+                opener::open(format!("steam://rungameid/{}", s.game_id))?;
+            }
+            return Ok(());
+        }
         if let Some(exe) = exe {
             let mut cmd = std::process::Command::new(&exe);
             cmd.args(util::split_args(args.as_deref().unwrap_or("")));

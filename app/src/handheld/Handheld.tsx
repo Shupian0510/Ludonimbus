@@ -9,13 +9,15 @@
 // source), and X opens its options (Sheet.tsx). Handheld users start here, so
 // it has its own first-run guide (Guide.tsx), connects every cloud
 // (CloudSetup.tsx) and picks folders and programs with its own file browser
-// (Browse.tsx). The save finder stays in the desktop view.
+// (Browse.tsx). Changing the save folders of a
+// game in the library stays in the desktop view.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { achievementsApi } from "../achievementsApi";
-import { api, errorText, GameDevices, inTauri, Overview, PlatformMark as Mark, SaveSource, SaveSources, seenOf, Settings as SettingsData, SnapshotList, SnapshotSummary, StatusReport, TransferPlan } from "../api";
-import { quickScan } from "../cloudImport";
+import { api, errorText, GameDevices, type ImportProgress, inTauri, Overview, PlatformMark as Mark, SaveSource, SaveSources, seenOf, Settings as SettingsData, SnapshotList, SnapshotSummary, StatusReport, TransferPlan } from "../api";
+import { forgetScan, quickScan } from "../cloudImport";
+import { matchCloud } from "../cloudMatch";
+import { importProgress, startImport } from "../importRun";
 import { cardsOf, type Card } from "../components/Library";
-import { matchOf, takeable } from "../components/Onboarding";
 import { familyOf, variantLabel } from "../components/SaveLibrary";
 import { arrange, syncedOf } from "../components/Saves";
 import { versionOf } from "../components/SaveSources";
@@ -116,6 +118,8 @@ function Shell({ onDesktop }: { onDesktop: () => void }) {
   // What the backend does by itself (a sync after playing, auto-sync, a game added) shows at once.
   useTauriEvent("sync-finished", () => void reload());
   useTauriEvent("library-changed", () => void reload());
+  // How far the cloud's games being brought here are (importRun.ts).
+  useTauriEvent<ImportProgress>("import-progress", importProgress);
   useTauriEvent("game-stopped", () => void reload());
 
   const go = (s: Section) => setScreen({ name: s });
@@ -194,6 +198,7 @@ function Shell({ onDesktop }: { onDesktop: () => void }) {
       {overview && screen.name === "media" && <Media overview={overview} onOpen={open} onBack={() => go("library")} onSection={step} />}
       {overview && screen.name === "add" && (
         <AddGames
+          onChanged={reload}
           onDone={async () => {
             await reload();
             go("library");
@@ -727,22 +732,14 @@ function Game({
     if (!cloud) return;
     setBusy(true);
     try {
-      const f = matchOf(cloud, await quickScan().catch(() => []));
-      const key =
-        f?.storeAppid != null
-          ? await api.addFound(f)
-          : f?.steamAccount && f.steamAppid != null
-            ? await api.addFromCloud(cloud.key, f.steamAccount, f.steamAppid, null)
-            : await api.addFromCloud(cloud.key, null, null, f?.exe ?? null);
-      const now = await api.check(key);
-      if (takeable(now)) {
-        const res = await api.sync(key, "cloud", seenOf(now));
-        ui.toast(outcomeText(res, cloud.name), res.kind === "pulled" || res.kind === "upToDate" ? "ok" : "warn");
-      }
+      const found = (await quickScan().catch(() => [])).filter((f) => !f.notInstalled);
+      const [end] = await startImport([{ game: cloud, found: matchCloud(overview.cloudOnly, found).get(cloud.key) }]);
+      forgetScan();
+      const s = end.step;
+      if (s.kind === "failed") ui.toast(s.message, "bad");
+      else ui.toast(s.kind === "taken" || s.kind === "same" ? msg().savelib.added(cloud.name) : msg().savelib.addedOnly(cloud.name), s.kind === "compare" ? "warn" : "ok");
       await onChanged();
-      onOpen(key);
-    } catch (e) {
-      ui.toast(errorText(e), "bad");
+      if (end.added) onOpen(end.added);
     } finally {
       setBusy(false);
     }

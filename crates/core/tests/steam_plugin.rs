@@ -10,7 +10,7 @@
 use ludonimbus_core::config::{self, AppConfig, GameEntry, StoreLink, StoreMode};
 use ludonimbus_core::localapi::plugin::{self, Caps, Want};
 use ludonimbus_core::localapi::{self, Busy, Guard, Host};
-use ludonimbus_core::{steam, steamcloud};
+use ludonimbus_core::{played, steam, steamcloud};
 use serde_json::Value;
 use std::io::{Read, Write};
 use std::net::TcpStream;
@@ -150,8 +150,44 @@ fn steam_through_the_plugin() {
     plugin::pretend_signed_in("");
     exchange(&api);
     collections(&api);
+    running(&api);
     account_zero(&api);
     recheck_precedence(&api, tmp.path());
+}
+
+/// What Steam runs (API 12) goes along with a poll: such a game is being
+/// played, whatever its program is called, here and (written down) for other
+/// programs; a plugin that stops saying so leaves it to the programs again.
+fn running(api: &Api) {
+    let poll = |run: &str| {
+        let (s, v) = api.request("GET", &format!("/v1/steam/plugin/poll?session=s1&kind=test&version=1.0.0&caps=cloud%2ClaunchOptions&account={ACCOUNT}{run}"));
+        assert_eq!(s, 200, "{v}");
+    };
+    let game = |key: &str| config::load().unwrap().game(key).cloned().unwrap();
+    let phase = |appid: u32| api.request("GET", &format!("/v1/steam/apps/{appid}?account={ACCOUNT}")).1["phase"].as_str().map(str::to_string);
+    let file = || -> Value { serde_json::from_slice(&std::fs::read(localapi::agent_file().with_file_name("steam-plugin.json")).unwrap()).unwrap() };
+    // An older plugin says nothing.
+    poll("");
+    assert!(!plugin::Running::load().says_something());
+    assert_eq!((phase(APPID).as_deref(), played::now(&game(KEY))), (Some("idle"), false));
+    // Steam runs one of the two.
+    poll(&format!("&run={APPID}%2C769"));
+    let says = plugin::Running::load();
+    assert_eq!((says.says(&game(KEY)), says.says(&game(BACKED_KEY))), (Some(true), Some(false)));
+    assert_eq!((phase(APPID).as_deref(), phase(BACKED).as_deref()), (Some("playing"), Some("idle")));
+    assert!(played::now(&game(KEY)) && !played::now(&game(BACKED_KEY)));
+    assert_eq!(file()["plugins"]["s1"]["running"], serde_json::json!([APPID, 769]));
+    // While it runs, its saves aren't touched from inside Steam.
+    assert_eq!(api.request("POST", &format!("/v1/games/{KEY}/sync")).0, 409);
+    // Steam runs nothing: that is said too.
+    poll("&run=");
+    assert_eq!(plugin::Running::load().says(&game(KEY)), Some(false));
+    assert_eq!((phase(APPID).as_deref(), file()["plugins"]["s1"]["running"].clone()), (Some("idle"), serde_json::json!([])));
+    // The plugin of another account says nothing about this one's games.
+    poll("");
+    let (s, _) = api.request("GET", &format!("/v1/steam/plugin/poll?session=s-other&kind=test&caps=cloud&account=222222222&run={APPID}"));
+    assert_eq!(s, 200);
+    assert_eq!(plugin::Running::load().says(&game(KEY)), None);
 }
 
 /// The library's collections and Steam's (API 8): the plugin hears how Steam
@@ -214,7 +250,7 @@ fn exchange(api: &Api) {
     // told to send its reports (this program hasn't heard from it before).
     let v = api.poll("s1", ACCOUNT);
     assert_eq!(v["resend"].as_bool(), Some(true));
-    assert_eq!(v["apiVersion"].as_u64(), Some(10));
+    assert_eq!(v["apiVersion"].as_u64(), Some(12));
     let mut watch: Vec<u64> = v["watch"].as_array().unwrap().iter().map(|x| x.as_u64().unwrap()).collect();
     watch.sort();
     assert_eq!(watch, [APPID as u64, BACKED as u64]);
@@ -244,6 +280,47 @@ fn exchange(api: &Api) {
     // Without an account, from a plugin run that never polled (one that polls
     // reports for the account it works for: account_zero).
     assert_eq!(api.request("POST", &format!("/v1/steam/apps/{APPID}/report?session=s-new&available=1&accountEnabled=1&appEnabled=1")).0, 400);
+
+    // Another program here asks through the API (API 12): what the plugins
+    // can do, and something of Steam, with the plugin's answer.
+    let (s, v) = api.request("GET", &format!("/v1/steam/plugin/caps?account={ACCOUNT}"));
+    assert_eq!((s, v["connected"]["launchOptions"].as_bool(), v["signedIn"]["cloud"].as_bool()), (200, Some(true), Some(true)), "{v}");
+    let (s, v) = api.request("GET", "/v1/steam/plugin/caps?account=222222222");
+    assert_eq!((s, v["connected"].clone(), v["signedIn"].clone()), (200, Value::Null, Value::Null), "{v}");
+    let want = enc(&serde_json::to_string(&Want::LaunchOptions("-x \"y z\"".into())).unwrap());
+    let asker = api.clone();
+    let asking = std::thread::spawn(move || asker.request("POST", &format!("/v1/steam/plugin/ask?account={ACCOUNT}&appid={APPID}&wait=10&want={want}")));
+    let plugin = plugin_answers(api, "s1", |_| format!("ok=1&available=1&accountEnabled=1&appEnabled=1&status=3&launchOptions={}", enc("-x \"y z\"")));
+    let req = plugin.join().unwrap();
+    assert_eq!((req["kind"].as_str(), req["value"].as_str()), (Some("launchOptions"), Some("-x \"y z\"")));
+    let (s, v) = asking.join().unwrap();
+    assert_eq!((s, v["report"]["launchOptions"].as_str()), (200, Some("-x \"y z\"")), "{v}");
+    // The plugin couldn't: said so, in its words. And what isn't a request.
+    let want = enc("\"read\"");
+    let asker = api.clone();
+    let asking = std::thread::spawn(move || asker.request("POST", &format!("/v1/steam/plugin/ask?account={ACCOUNT}&appid={APPID}&want={want}")));
+    plugin_answers(api, "s1", |_| "ok=0&error=nope".into()).join().unwrap();
+    let (s, v) = asking.join().unwrap();
+    assert!(s == 409 && v["error"].as_str().unwrap().contains("nope"), "{s} {v}");
+    for bad in ["want=%22fly%22", "want=read", ""] {
+        assert_eq!(api.request("POST", &format!("/v1/steam/plugin/ask?account={ACCOUNT}&appid={APPID}&{bad}")).0, 400, "{bad}");
+    }
+    assert_eq!(api.request("POST", "/v1/steam/plugin/ask?appid=1&want=%22read%22").0, 400, "no account");
+    // What it said last is what counts for the rest.
+    api.request(
+        "POST",
+        &format!("/v1/steam/apps/{APPID}/report?session=s1&account={ACCOUNT}&available=1&accountEnabled=1&appEnabled=1&status=3&launchOptions=-novid"),
+    );
+
+    // Synced before launch (API 12): a game Steam installed waits for it; a
+    // key nobody has, and a bad word.
+    let (s, v) = api.request("POST", &format!("/v1/games/{BACKED_KEY}/steam-sync?on=1"));
+    assert_eq!((s, v["sync"].as_str()), (200, Some("waiting")), "{v}");
+    assert_eq!(api.request("GET", &format!("/v1/steam/apps/{BACKED}?account={ACCOUNT}")).1["wantsSync"].as_bool(), Some(true));
+    let (s, v) = api.request("POST", &format!("/v1/games/{BACKED_KEY}/steam-sync?on=0"));
+    assert_eq!((s, v["sync"].as_str()), (200, Some("off")), "{v}");
+    assert_eq!(api.request("POST", "/v1/games/no-such-game/steam-sync?on=1").0, 404);
+    assert_eq!(api.request("POST", &format!("/v1/games/{BACKED_KEY}/steam-sync?on=maybe")).0, 400);
 
     // Turning Steam Cloud off: a plugin of another account doesn't get the
     // request; this account's plugin does, and answers with Steam's new state.

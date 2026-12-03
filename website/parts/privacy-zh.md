@@ -1,4 +1,4 @@
-生效日期：2026 年 12 月 1 日（2026 年 11 月 27 日版的更新：增加[反馈报告](#report)，只在你点「发给开发者」时经开发者的服务器发出；补充 Xbox、Epic 账号和经 OpenList 连接的百度网盘）
+生效日期：2026 年 12 月 2 日（2026 年 12 月 1 日版的更新：关掉一台 Switch 的直连云盘或移除它时，单独给它的 Google 登录不再由电脑撤销，因为 Google 会连带让所有设备退出登录）
 
 Ludonimbus 是一款开源的桌面应用（Windows 为主，也支持 Linux / Steam Deck），用来备份和同步游戏存档，完全在你的电脑上运行。平时它不连接开发者的任何服务器：开发者只运营一个转发反馈报告的服务，只有你在报告问题时点「发给开发者」才会用到（见[反馈报告](#report)）。除了你这样主动发出的报告，开发者不收集、接收或保存你的任何数据。应用不包含广告、统计分析或遥测。
 
@@ -25,7 +25,7 @@ Ludonimbus 对通过 Google API 获得的信息的使用和传输，遵守 [Goog
 你的选择：
 
 - 随时可以在 Ludonimbus「设置 → 云盘」里断开 Google Drive，这会删除你电脑上保存的登录凭据。
-- 在 [myaccount.google.com/permissions](https://myaccount.google.com/permissions) 撤销应用的访问权限。
+- 在 [myaccount.google.com/permissions](https://myaccount.google.com/permissions) 撤销应用的访问权限，所有设备都会退出登录。
 - 删除 Google Drive 里的 `Ludonimbus` 文件夹，即可删除应用存储的全部数据。
 
 ## 百度网盘 {#baidu}
@@ -43,7 +43,7 @@ Ludonimbus 没有内置的百度网盘应用。只有当你用自己在百度网
 | 数据 | 用途 | 保存在哪里 |
 |---|---|---|
 | 授权凭据（access token / refresh token） | 代表你访问百度网盘 | 只保存在你电脑的 Windows 凭据管理器里，断开时删除 |
-| 网盘昵称 | 在设置页显示当前连接的账号 | 本机配置文件 `%APPDATA%\Ludonimbus\config.json` |
+| 网盘昵称 | 在设置页显示当前连接的账号 | 本机配置文件 `%APPDATA%\Ludonimbus\config.json`，和同一文件夹里的副本 `config.last.json`（配置丢失时从它恢复；断开时两处都去掉） |
 | 网盘已用 / 总容量 | 在设置页显示空间用量 | 不保存，每次打开设置页时读取 |
 | 你选择同步的存档等数据（见下） | 备份、恢复、在你自己的多台电脑之间同步 | 你百度网盘的「我的应用数据/Ludonimbus」文件夹 |
 
@@ -100,7 +100,7 @@ Ludonimbus 设置页的百度网盘一项里，「如何解除授权？」也写
 
 - **Steam 的本机文件**：Ludonimbus 读取 Steam 文件夹里的快捷方式、游戏库和云存档设置，用来添加游戏、判断 Steam 云是否在同步某个游戏。开启自动同步，或者给一个 Steam 游戏选「同步」时，它会修改这个游戏的快捷方式或启动选项，改之前在本机留一份原来的文件。这些都只发生在本机，不会发送给任何人。
 - **Switch 主机的局域网连接**（可选，默认关闭）：打开「允许 Switch 连接」后，Ludonimbus 在你的局域网里接收配对过的 Switch 的连接（加密，并核对证书）。Switch 传来的存档按上面的方式存进你的云盘；配对信息只保存在本机。
-- **Switch 直连云盘**（可选，每台 Switch 单独打开，默认关闭）：打开后，这台电脑经加密的局域网连接把云盘的连接信息交给那台 Switch（WebDAV 的应用密码、S3 的密钥，或者在浏览器里给这台 Switch 单独登录的 Google 账号），Switch 用自己主机的密钥加密存在它的 SD 卡上，电脑不开时自己连你的云盘：备份放进云盘里它自己的文件夹，电脑下次运行时收进存档库。存档只在 Switch 和你的云盘之间传输，不经过开发者的服务器。关掉直连或取消配对时，单独给 Switch 的 Google 登录会被撤销；WebDAV 密码和 S3 密钥需要你自己去改。
+- **Switch 直连云盘**（可选，每台 Switch 单独打开，默认关闭）：打开后，这台电脑经加密的局域网连接把云盘的连接信息交给那台 Switch（WebDAV 的应用密码、S3 的密钥，或者在浏览器里给这台 Switch 单独登录的 Google 账号），Switch 用自己主机的密钥加密存在它的 SD 卡上，电脑不开时自己连你的云盘：备份放进云盘里它自己的文件夹，电脑下次运行时收进存档库。存档只在 Switch 和你的云盘之间传输，不经过开发者的服务器。关掉直连或移除这台 Switch 时，电脑删除自己保存的那份给 Switch 的 Google 登录，Switch 下次连上电脑时删除它手里的连接信息；在那之前这些信息仍然有效。想让它们马上失效：WebDAV 密码和 S3 密钥到云盘那边改；Google 在 [myaccount.google.com/permissions](https://myaccount.google.com/permissions) 里移除 Ludonimbus（Google 不能只撤销一台设备，所有设备都会退出登录）。
 - **导出的存档**：在「存档」页签里导出的 `.lnsave` 文件里是存档文件本身，以及游戏名、游戏在各平台上的标识、平台、时间和游戏版本；不包含你的设备名、设备 id、账号或本机文件夹。这个文件只保存在你选择的位置，发给谁由你决定。
 
 ## 反馈报告 {#report}

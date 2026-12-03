@@ -8,11 +8,13 @@
 // from a backup, and the saves themselves.
 import { useEffect, useMemo, useState } from "react";
 import { api, CloudGameInfo, CloudOnlyView, errorText, type Found, type OtherInstall, Overview, ShortcutView, type SteamCloudApp } from "../api";
-import { addMatch, forgetScan, quickScan, restoreFromCloud } from "../cloudImport";
+import { forgetScan, quickScan } from "../cloudImport";
+import { matchCloud, steamGame } from "../cloudMatch";
 import { bytes, duration, playtimeSources, playtimeTip } from "../format";
+import { startImport, useImportRows } from "../importRun";
 import { msg, useT } from "../i18n";
 import { AccountPicker, useAccounts } from "./AddGame";
-import { matchOf } from "./Onboarding";
+import { importText } from "./CloudFound";
 import { familyOf, variantLabel, VersionBar } from "./SaveLibrary";
 import { Saves } from "./Saves";
 import { TakeOverDialog } from "./SteamCloud";
@@ -61,7 +63,9 @@ export function CloudGameDetail({
     );
     return () => void (live = false);
   }, []);
-  const match = useMemo(() => (found ? matchOf(game, found.filter((f) => !f.addedKey && !f.notInstalled)) : undefined), [found, game]);
+  // Matched over all of the cloud's games: one found here stands for one of them.
+  const match = useMemo(() => (found ? matchCloud(overview.cloudOnly, found.filter((f) => !f.notInstalled)).get(game.key) : undefined), [found, game.key, overview.cloudOnly]);
+  const row = useImportRows()[game.key];
   // The version Steam installed here (Steam's games aren't the quick scan's):
   // an install outside the library that is this game, and how Steam Cloud
   // stands with it.
@@ -98,22 +102,43 @@ export function CloudGameDetail({
   const onThisPc = family.filter((m) => !!m.game);
 
   /**
-   * 「恢复」: the game joins this PC (`add`), then the cloud's saves are
-   * written where it keeps them. Only saves that can simply be replaced
-   * (none here, or an older version): a game that already has other progress
-   * here opens on its page with both sides instead, nothing written.
+   * 「恢复」: the game joins this PC, as the one found here or with the
+   * program picked, then the cloud's saves are written where it keeps them.
+   * Only saves that can simply be replaced (none here, or an older version):
+   * a game that already has other progress here opens on its page with both
+   * sides instead, nothing written.
    */
-  const restore = async (add: () => Promise<string>) => {
-    try {
-      const { key, restored } = await restoreFromCloud(game, add);
-      ui.toast(restored ? msg().savelib.added(game.name) : msg().savelib.addedOnly(game.name), restored ? "ok" : "info");
-      await onAdded(key);
-    } catch (e) {
-      ui.toast(errorText(e), "bad");
-    }
+  const restore = async (as: { found?: Found; exe?: string }) => {
+    const [end] = await startImport([{ game, ...as }]);
+    forgetScan();
+    const s = end.step;
+    if (s.kind === "failed") ui.toast(s.message, "bad");
+    else ui.toast(s.kind === "taken" || s.kind === "same" ? msg().savelib.added(game.name) : msg().savelib.addedOnly(game.name), s.kind === "compare" ? "info" : "ok");
+    if (end.added) await onAdded(end.added);
   };
 
-  const restoreChosen = () => restore(() => addMatch(game, chosen === "found" && match ? match : null, chosen === "picked" ? picked : null));
+  const restoreChosen = () => restore({ found: chosen === "found" ? match : undefined, exe: chosen === "picked" && picked ? picked : undefined });
+
+  /** Into a shortcut the scan didn't match by itself: it keeps its place in Steam. */
+  const restoreShortcut = (sc: ShortcutView) =>
+    restore({
+      found: {
+        ...steamGame(0, sc.suggestedName),
+        id: `steam:${sc.account}:${sc.appid}`,
+        platform: undefined,
+        storeGame: false,
+        storeAppid: null,
+        installStore: null,
+        exe: sc.wrappedKey ? null : sc.exe,
+        args: sc.wrappedKey ? "" : sc.launchOptions,
+        install: sc.startDir || null,
+        steamAccount: sc.account,
+        steamAppid: sc.appid,
+        adapter: sc.adapter,
+        saves: sc.saves,
+        wrappedKey: sc.wrappedKey ?? undefined,
+      },
+    });
 
   /**
    * Into the version Steam installed: it joins the library as Steam's own
@@ -276,7 +301,7 @@ export function CloudGameDetail({
                 {mode === "sync" ? s.restoreSteamSync : s.restoreSteamBackup}
               </Button>
             ) : (
-              <Button kind="primary" icon="download" onClick={restoreChosen} busyText={t.hub.activity.restoring}>
+              <Button kind="primary" icon="download" onClick={restoreChosen} busyText={row ? importText(row.step) : t.hub.activity.restoring}>
                 {t.saves.makeCurrent}
               </Button>
             )}
@@ -342,9 +367,10 @@ export function CloudGameDetail({
       {shortcuts && (
         <PickShortcut
           onClose={() => setShortcuts(false)}
+          gameKey={game.key}
           onPick={(sc) => {
             setShortcuts(false);
-            void restore(() => api.addFromCloud(game.key, sc.account, sc.appid, null));
+            void restoreShortcut(sc);
           }}
         />
       )}
@@ -352,8 +378,8 @@ export function CloudGameDetail({
   );
 }
 
-/** A non-Steam game in Steam that the scan didn't match by name: the saves are restored into it, and it keeps its shortcut. */
-function PickShortcut({ onClose, onPick }: { onClose: () => void; onPick: (sc: ShortcutView) => void }) {
+/** A non-Steam game in Steam that the scan didn't match by name: the saves are restored into it, and it keeps its shortcut. One that goes through Ludonimbus already is another game's, unless it starts this one. */
+function PickShortcut({ gameKey, onClose, onPick }: { gameKey: string; onClose: () => void; onPick: (sc: ShortcutView) => void }) {
   const t = useT();
   const s = t.savelib;
   const { accounts, account, setAccount } = useAccounts();
@@ -363,7 +389,7 @@ function PickShortcut({ onClose, onPick }: { onClose: () => void; onPick: (sc: S
     if (account) api.steamShortcuts(account).then(setShortcuts, () => setShortcuts([]));
   }, [account]);
 
-  const free = shortcuts.filter((x) => !x.addedKey && !x.wrappedKey);
+  const free = shortcuts.filter((x) => !x.addedKey && (!x.wrappedKey || x.wrappedKey === gameKey));
   return (
     <Modal title={s.pickShortcut} onClose={onClose}>
       <div className="row space">

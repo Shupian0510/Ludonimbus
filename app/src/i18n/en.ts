@@ -63,6 +63,7 @@ export const format: typeof Zh.format = {
     "auto-exit": "After the game exited",
     "pre-launch": "Uploaded before launch",
     passive: "Exit seen in the background",
+    playing: "While playing",
     "sync-now": "Synced by hand",
     manual: "Manual backup",
     restore: "Restored",
@@ -194,7 +195,8 @@ export const library: typeof Zh.library = {
   idle: "Not backed up",
   idleHint:
     "This Steam game is set to \"Don't back up\": Steam Cloud keeps syncing and Ludonimbus neither backs up nor syncs its saves. What was backed up before stays in the cloud; open the game to see it, or to back it up again.",
-  allSafe: "All saves safe · Ready to play",
+  allSafe: "All saves safe",
+  allSafeReady: "Ready to play",
   waitingSummary: (n) => `${n} ${plural(n, "game needs", "games need")} attention`,
   openGame: "Compare",
   sort: {
@@ -333,12 +335,38 @@ export const cloudFound: typeof Zh.cloudFound = {
   intro: "Tick the games to add to the library. Progress already on this PC is never overwritten.",
   willTake: "Takes the cloud's saves",
   willCompare: "Saves here too: compare after importing",
+  willSteam: "Joins the library; saves Steam Cloud keeps stay as they are",
   chosen: (n, total) => `${n} of ${total} selected`,
   importN: (n) => `Import ${n}`,
-  done: (n, taken) =>
-    taken === n
-      ? `${n} ${plural(n, "game", "games")} imported, saves taken`
-      : `${n} ${plural(n, "game", "games")} imported; ${n - taken} also ${plural(n - taken, "has", "have")} progress here: open ${plural(n - taken, "it", "them")} to compare`,
+  titleRunning: "Restoring from the cloud",
+  titleDone: "Import finished",
+  running: (done, n) => `Restoring from the cloud: ${done} of ${n}`,
+  inBackground: "Continue in the background",
+  finish: "Done",
+  view: "View",
+  step: {
+    waiting: "Waiting",
+    checking: "Comparing",
+    downloading: (done, total) => `${done} of ${total}`,
+    applying: "Writing",
+    taken: "Saves taken",
+    same: "Same as the cloud",
+    ahead: "Newer here, uploaded by itself",
+    compare: "Progress here too",
+    added: "Added",
+    failed: "Not done",
+  },
+  compare: "Compare",
+  compareHint: "This PC has progress of its own, and neither side was touched. Open its page to see both side by side and choose.",
+  done: (r) =>
+    [
+      `${r.added} ${plural(r.added, "game", "games")} imported`,
+      r.taken > 0 ? `saves of ${r.taken} taken` : "",
+      r.compare > 0 ? `${r.compare} ${plural(r.compare, "has", "have")} progress here too, for you to compare` : "",
+      r.failed > 0 ? `${r.failed} not done` : "",
+    ]
+      .filter(Boolean)
+      .join("; "),
   importOne: "Import",
   here: "Installed here",
 };
@@ -728,6 +756,7 @@ export const handheld: typeof Zh.handheld = {
     showHidden: "Show hidden",
     hideHidden: "Hide hidden",
     empty: "No folders here",
+    emptyBoth: "No folders or game programs here",
     emptyFiles: "No files to choose here",
     more: "Too many files: only the first 2000 are listed",
   },
@@ -768,8 +797,6 @@ export const handheld: typeof Zh.handheld = {
     cloudEmpty: "The cloud has no games yet: back up one of this device's games first.",
     pickLead: "Games found on this device. Add the rest later with Add games in the menu.",
     pickNone: "Later, Add games in the menu adds an emulator or scans a folder.",
-    toTake: "Can be restored",
-    upToDate: "Up to date",
     deviceTitle: "Set up this device",
     deviceLead: "To make Ludonimbus easier to use on this device. All of it can be changed later in Settings.",
     deviceLeadNamed: (name) => `This device is a ${name}. All of this can be changed later in Settings.`,
@@ -785,15 +812,29 @@ export const handheld: typeof Zh.handheld = {
   noAchievements: "No games with achievements linked yet",
   noScreenshots: "No screenshots yet",
   addGames: "Add games",
-  addIntro: "Games found on this device that aren't in the library. A ticks them, Y adds them together.",
+  addIntro: "Games found on this device that aren't in the library. A ticks them, Y adds them together; where the saves aren't known yet, A finds them.",
   addNothing: "No games found that aren't in the library",
   addEmulator: "Add an emulator…",
-  addEmulatorTitle: "Choose the emulator's folder (a portable one works too)",
+  addEmulatorTitle: "Choose the emulator's program or its folder (a portable one works too)",
   scanFolder: "Scan a folder…",
-  scanFolderTitle: "Choose a folder to scan (an SD card, a games folder)",
+  scanFolderTitle: "Choose a folder with games, or a game's program",
   scanningFolder: "Scanning…",
-  scanned: (n) => `Found ${n} ${plural(n, "game", "games")}, ticked`,
+  scanned: (n, unknown) =>
+    unknown === 0
+      ? `Found ${n} ${plural(n, "game", "games")}, ticked`
+      : n === 0
+        ? `Found ${unknown} ${plural(unknown, "game", "games")} whose saves are still to be found`
+        : `Found ${n} ${plural(n, "game", "games")}, ticked, and ${unknown} whose saves are still to be found`,
   scanNone: "No games found in this folder",
+  scanAdded: "The games here are in the library already",
+  steamInstalled: (n) => `Installed by Steam (${n})`,
+  steamUnknown: (n) => (n === 1 ? "Where one Steam game keeps its saves isn't known: press A on it below" : `Where ${n} Steam games keep their saves isn't known: press A on them below`),
+  tickAll: "Tick all",
+  tickNone: "Untick all",
+  findSaves: (name) => `Where ${name} keeps its saves`,
+  findNone: "This game's saves weren't found: play and find them, choose the folder, or look it up by another name.",
+  findByName: "Look up another name",
+  findWatching: "Recording file changes. Open the game from Steam, save once and quit, then come back here and press Done.",
   emuTitles: (name) => `${name}'s games`,
   emuNone: "This emulator has no games yet",
   inLibrary: "In the library",
@@ -841,8 +882,8 @@ export const nx: typeof Zh.nx = {
   userOff: "Don't sync",
   direct: "Reach the cloud directly",
   directHint:
-    "While the PC is off, the Switch goes to the cloud itself: its backups go into its own \"inbox\" there and the PC takes them into the save library when it runs next; the PC puts each game's newest save in its \"outbox\", where the Switch takes them from. When the PC is on the same network, the Switch goes through it as before. Once on, the Switch gets the cloud's sign-in the next time it connects to the PC (an app password for Nutstore or other WebDAV, an S3 key, or a Google sign-in made for this Switch alone), kept encrypted on its SD card. Turning it off revokes the Google sign-in made for the Switch; a WebDAV password or S3 key you change yourself.",
-  directGoogle: "Turning it on signs in to Google Drive for this Switch alone in the browser; it can be revoked on its own without affecting this PC.",
+    "While the PC is off, the Switch goes to the cloud itself: its backups go into its own \"inbox\" there and the PC takes them into the save library when it runs next; the PC puts each game's newest save in its \"outbox\", where the Switch takes them from. When the PC is on the same network, the Switch goes through it as before. Once on, the Switch gets the cloud's sign-in the next time it connects to the PC (an app password for Nutstore or other WebDAV, an S3 key, or a Google sign-in made for this Switch alone), kept encrypted on its SD card. Turned off, the Switch deletes it the next time it connects to the PC. If the Switch is lost: change the WebDAV password or S3 key at the cloud; for Google, remove Ludonimbus under your account's third-party apps and services (every device signs in again).",
+  directGoogle: "Turning it on signs in to Google Drive for this Switch alone in the browser.",
   inboxLast: (when, taken, refused) =>
     `Last taken in: ${when}${taken ? `, ${taken} ${plural(taken, "backup", "backups")} taken` : ""}${refused ? `, ${refused} refused (the Switch says why)` : ""}`,
   inboxNever: "The PC hasn't gone through its inbox yet: the Switch gets the sign-in the next time it connects to the PC, then its inbox is taken in every 5 minutes.",
@@ -1606,11 +1647,16 @@ export const game: typeof Zh.game = {
   foundNearHint: "Use this location? If the new folder has no saves, they are restored from the cloud on the next launch.",
   foundExe: (name) => `Found the program of ${name} on this PC:`,
   foundExeHint: "Use this location? Ludonimbus can then tell when the game is running, and you can add it to Steam.",
+  foundIn: (name, emulator) => `Found ${name} on this PC, run with ${emulator}:`,
+  foundNoFile: (emulator) => `The game file wasn't found, so starting it only opens ${emulator}.`,
+  foundFileTitle: "Found the game file",
+  foundFile: (name) => `The game file of ${name}:`,
   useLocation: "Use this location",
   locationUpdated: "Game location updated",
   notFoundMoved: "No new location found near the old one. Use \"Choose again…\" to pick it.",
   alreadyHere: "The location found is the current one",
   notFoundAnywhere: "This game wasn't found in Steam, Xbox, Epic, GOG or installed programs",
+  notFoundEmulator: (emulator) => `${emulator} or this game's file wasn't found. You can choose the ${emulator} program yourself.`,
   changeArt: "Change artwork",
   syncing: "Syncing…",
   syncNow: "Sync",
@@ -1990,11 +2036,7 @@ export const onboarding: typeof Zh.onboarding = {
   },
   take: {
     title: "Restore your progress from the cloud",
-    lead: "The cloud has newer saves of these games than this PC, or this PC has none yet.",
-    takeAll: (n) => `Restore ${n}`,
-    taken: "Restored",
-    conflictHint: "Both this PC and the cloud changed: choose which to keep on the game's page",
-    nothing: "Nothing to restore: everything is up to date",
+    lead: "Saves that aren't here yet, or are older than the cloud's, become the cloud's. Other progress on this PC stays as it is.",
   },
   accounts: {
     title: "Connect your game platform accounts (optional)",
@@ -2103,7 +2145,10 @@ export const achievements: typeof Zh.achievements = {
 export const policy: typeof Zh.policy = {
   notifySetting: "Notify about newer saves in the cloud",
   notifySettingHint:
-    'While Ludonimbus is in the tray, a system notification when a game that doesn\'t start through Steam gets newer saves in the cloud (another device played it). Click it to open the game, then choose "Sync".',
+    'While Ludonimbus is in the tray, a system notification when a game that doesn\'t start through Steam gets newer saves in the cloud (another device played it). Click it to open the game, then choose "Sync". Also when a game is open here and another device has newer progress; in the Steam Deck\'s Game Mode the Decky plugin shows it as a Steam notification.',
+  playingSetting: "Back up while playing",
+  playingSettingHint:
+    "A while after the game saved, and before the device sleeps, its saves are uploaded: you can go on elsewhere without quitting it here. The saves are only read, nothing is written into the game.",
   differ: (n) => `${n} ${plural(n, "game differs", "games differ")} from the cloud`,
   review: "Review",
   notNow: "Not now",

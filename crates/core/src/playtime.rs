@@ -24,6 +24,8 @@
 //! - A session counts once: under the clock of its install that counts it
 //!   too (an emulator's counts everything it ran, a shortcut's only what
 //!   started from Steam), else as Ludonimbus's own time.
+//! - A device that goes on under another id (its settings were lost) is one
+//!   device: its logs under both ids have the same sessions ([`one_device`]).
 //! - Nothing comes from saves, their times or the playtime a version of the
 //!   saves carries (that is only shown, [`crate::cloud::v2::PLAYTIME`]).
 //!
@@ -37,6 +39,7 @@ use crate::cloud::gamedata::{self, Folders};
 use crate::cloud::store::{join, Store};
 use crate::config::{AppConfig, GameEntry};
 use crate::playclock::{self, Reading, STEAM};
+use crate::played::Sitting;
 use crate::{paths, savelib, util};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
@@ -404,7 +407,14 @@ pub fn ensure(cfg: &AppConfig, game: &GameEntry) -> Result<DeviceLog> {
 
 /// Record a finished session. Returns `false` when it was too short to count.
 pub fn record(cfg: &AppConfig, game: &GameEntry, start: DateTime<Utc>, end: DateTime<Utc>, via: Via) -> Result<bool> {
-    let secs = (end - start).num_seconds();
+    record_sitting(cfg, game, &Sitting::new(start), end, via)
+}
+
+/// [`record`] a game's sitting that ended at `end`: without the time the
+/// device slept meanwhile.
+pub fn record_sitting(cfg: &AppConfig, game: &GameEntry, sitting: &Sitting, end: DateTime<Utc>, via: Via) -> Result<bool> {
+    let start = sitting.since;
+    let secs = sitting.played(end).num_seconds();
     if secs < MIN_SESSION_SECS {
         return Ok(false);
     }
@@ -669,7 +679,31 @@ fn installs(cfg: &AppConfig, keys: &[String]) -> Vec<Install> {
             }
         }
     }
-    logs.into_iter().map(|((device, _), log)| Install { device, log }).collect()
+    each_device_once(logs.into_iter().map(|((device, _), log)| Install { device, log }).collect(), own)
+}
+
+/// Whether the logs of two device ids are one device's. One whose settings
+/// were lost goes on under another id with the log it had: both have the
+/// same sessions, or the same reading of a clock, to the instant.
+fn one_device(a: &DeviceLog, b: &DeviceLog) -> bool {
+    a.sessions.iter().any(|x| b.sessions.iter().any(|y| (x.start, x.end, x.secs) == (y.start, y.end, y.secs)))
+        || a.clocks.iter().any(|x| b.clocks.iter().any(|y| y.same(&x.source, &x.account, &x.title) && (x.at, x.secs) == (y.at, y.secs)))
+}
+
+/// The logs of one device under several ids put together ([`one_device`]):
+/// as this device's (`own`), else under the id it wrote last.
+fn each_device_once(mut list: Vec<Install>, own: &str) -> Vec<Install> {
+    list.sort_by_key(|i| (i.device != own, std::cmp::Reverse(i.log.updated_at)));
+    let mut out: Vec<Install> = Vec::new();
+    for i in list {
+        match out.iter_mut().find(|o| o.device != i.device && one_device(&o.log, &i.log)) {
+            Some(o) => {
+                o.log.merge(&i.log);
+            }
+            None => out.push(i),
+        }
+    }
+    out
 }
 
 /// Which keys are versions of one game: the library's families
@@ -1039,6 +1073,32 @@ mod tests {
         assert_eq!(s.total_secs, 13478 + 600 + 3600);
         assert_eq!(s.sources, vec![SourceTotal { source: "ryujinx".into(), name: "Ryujinx".into(), secs: 13478 + 600 + 3600 }]);
         assert_eq!((s.devices[0].secs, s.devices[1].secs), (13478 + 600, 3600));
+    }
+
+    #[test]
+    fn a_device_that_goes_on_under_another_id_is_one_device() {
+        let total = |list: Vec<Install>, own: &str| summarize(&each_device_once(list, own), own);
+        // Its log, and what it wrote under the id it had before: the same sessions and readings, and one more since.
+        let mut old = log("old", None, &[]);
+        old.sessions = vec![session(0, 1800, Via::Direct), session(3, 600, Via::Steam)];
+        old.clocks.push(clock("ryujinx", "", "0100770008dd8000", 13478, 4));
+        let mut new = DeviceLog { device: "new".into(), updated_at: old.updated_at + Duration::hours(1), ..old.clone() };
+        new.sessions.push(session(6, 300, Via::Steam));
+        let s = total(vec![install("old", old.clone()), install("new", new.clone())], "new");
+        assert_eq!(s.total_secs, 13478 + 300);
+        assert_eq!((s.devices.len(), s.devices[0].device.as_str(), s.devices[0].this_device), (1, "new", true));
+        // Seen from another device: under the id it wrote last.
+        let mine = log("mine", None, &[60]);
+        let s = total(vec![install("mine", mine), install("old", old.clone()), install("new", new.clone())], "mine");
+        assert_eq!(s.total_secs, 13478 + 300 + 60);
+        assert_eq!(s.devices.iter().map(|d| d.device.as_str()).collect::<Vec<_>>(), ["mine", "new"]);
+        // Only an emulator's count, which Ludonimbus saw nothing of: the reading says it.
+        let only = |id: &str| DeviceLog { sessions: Vec::new(), device: id.into(), ..old.clone() };
+        assert_eq!(total(vec![install("old", only("old")), install("new", only("new"))], "new").total_secs, 13478);
+        // Two devices that read the same count each for itself are two.
+        let mut other = only("other");
+        other.clocks[0].at += Duration::milliseconds(1);
+        assert_eq!(total(vec![install("old", only("old")), install("other", other)], "old").total_secs, 2 * 13478);
     }
 
     #[test]

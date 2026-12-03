@@ -65,12 +65,46 @@ pub fn show_main<R: Runtime>(app: &AppHandle<R>) {
 /// a desktop without one): closing the window quits, or nothing would.
 static NO_TRAY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Linux: the background service an AppImage set up follows this
+/// AppImage; Ludonimbus's own Steam shortcut, made inside an
+/// AppImage by an older build, points into its temporary mount:
+/// put it right while Steam is closed.
+fn follow_this_appimage() {
+    let log = |m: String| ludonimbus_core::logger::log("app", m);
+    // Just installed by the AppImage that was opened: the
+    // background service, which syncs in Game Mode, goes on.
+    let s = ludonimbus_core::service::state();
+    if ludonimbus_core::selfinstall::just_installed() && s.systemd && !s.installed {
+        match ludonimbus_core::service::install() {
+            Ok(lingering) => log(format!("the background service is on (keeps running after logging out: {lingering})")),
+            Err(e) => log(format!("could not set up the background service: {e:#}")),
+        }
+    }
+    match ludonimbus_core::service::follow_appimage() {
+        Ok(true) => log("the background service runs this AppImage now".into()),
+        Ok(false) => {}
+        Err(e) => log(format!("could not point the background service at this AppImage: {e:#}")),
+    }
+    let Ok(cfg) = config::load() else { return };
+    if ludonimbus_core::steam::is_running() {
+        return;
+    }
+    let Some(root) = ludonimbus_core::steam::root(&cfg) else { return };
+    for a in ludonimbus_core::steam::accounts(&root) {
+        match ludonimbus_core::handheld::fix_own_shortcut(&root, &a.id) {
+            Ok(true) => log(format!("Steam account {}: Ludonimbus's shortcut points at the AppImage again", a.id)),
+            Ok(false) => {}
+            Err(e) => log(format!("could not put Ludonimbus's Steam shortcut right: {e:#}")),
+        }
+    }
+}
+
 fn main() {
     // `--agent`: the background service instead of the window, what the
     // user service of an AppImage on its own runs (core::service).
     if std::env::args().skip(1).any(|a| a == ludonimbus_core::service::AGENT_ARG) {
         ludonimbus_core::paths::use_host_folders();
-        ludonimbus_core::headless::run(false);
+        ludonimbus_core::headless::run(false, ludonimbus_core::headless::parent_arg(std::env::args().skip(1)));
         return;
     }
     // Linux: `--uninstall` (from a terminal) removes Ludonimbus from this
@@ -138,6 +172,17 @@ fn main() {
         .setup(move |app| {
             // Reading the configuration applies the interface language.
             let _ = config::load();
+            // Linux: the wrapper Steam's launch options point at lives outside
+            // the AppImage, with Ludusavi beside it. The big screen's own start
+            // too: where Ludonimbus is only opened from Steam (DroidDeck, which
+            // has no background service) nothing else puts them in place or
+            // renews them after an update.
+            #[cfg(unix)]
+            if !matches!(handheld::mode(), handheld::Mode::Prompt(_)) {
+                if let Err(e) = ludonimbus_core::paths::install_runner() {
+                    ludonimbus_core::logger::log("app", format!("could not install the launch wrapper: {e}"));
+                }
+            }
             if !desktop {
                 if let Some(w) = app.get_webview_window("main") {
                     if handheld::prompt_dialog() {
@@ -153,6 +198,10 @@ fn main() {
                     let _ = w.show();
                     let _ = w.set_focus();
                 }
+                // Opened from Steam: its shortcut's images, shown once Steam starts again.
+                if *handheld::mode() == handheld::Mode::Handheld {
+                    handheld::own_art_at_start(app.handle());
+                }
                 return Ok(());
             }
             // Opened from the Xbox full screen experience or Steam Big
@@ -166,48 +215,15 @@ fn main() {
             if let Err(e) = ludonimbus_core::cloud::move_secrets_out_of_config() {
                 ludonimbus_core::logger::log("app", format!("could not move the Baidu SecretKey to the credential store: {e:#}"));
             }
-            // Ludonimbus's own shortcut, added by an older version, gets its Steam images.
-            handheld::own_art_at_start(app.handle());
-            // Linux: the wrapper Steam's launch options point at lives outside the AppImage.
-            #[cfg(unix)]
-            if let Err(e) = ludonimbus_core::paths::install_runner() {
-                ludonimbus_core::logger::log("app", format!("could not install the launch wrapper: {e}"));
-            }
-            // Linux: the background service an AppImage set up follows this
-            // AppImage; Ludonimbus's own Steam shortcut, made inside an
-            // AppImage by an older build, points into its temporary mount:
-            // put it right while Steam is closed.
-            if cfg!(target_os = "linux") {
-                std::thread::spawn(|| {
-                    let log = |m: String| ludonimbus_core::logger::log("app", m);
-                    // Just installed by the AppImage that was opened: the
-                    // background service, which syncs in Game Mode, goes on.
-                    let s = ludonimbus_core::service::state();
-                    if ludonimbus_core::selfinstall::just_installed() && s.systemd && !s.installed {
-                        match ludonimbus_core::service::install() {
-                            Ok(lingering) => log(format!("the background service is on (keeps running after logging out: {lingering})")),
-                            Err(e) => log(format!("could not set up the background service: {e:#}")),
-                        }
-                    }
-                    match ludonimbus_core::service::follow_appimage() {
-                        Ok(true) => log("the background service runs this AppImage now".into()),
-                        Ok(false) => {}
-                        Err(e) => log(format!("could not point the background service at this AppImage: {e:#}")),
-                    }
-                    let Ok(cfg) = config::load() else { return };
-                    if ludonimbus_core::steam::is_running() {
-                        return;
-                    }
-                    let Some(root) = ludonimbus_core::steam::root(&cfg) else { return };
-                    for a in ludonimbus_core::steam::accounts(&root) {
-                        match ludonimbus_core::handheld::fix_own_shortcut(&root, &a.id) {
-                            Ok(true) => log(format!("Steam account {}: Ludonimbus's shortcut points at the AppImage again", a.id)),
-                            Ok(false) => {}
-                            Err(e) => log(format!("could not put Ludonimbus's Steam shortcut right: {e:#}")),
-                        }
-                    }
-                });
-            }
+            // One after the other: both change Steam's shortcuts.
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                if cfg!(target_os = "linux") {
+                    follow_this_appimage();
+                }
+                // Ludonimbus's own shortcut, added by an older version, gets its Steam images.
+                handheld::own_art_at_start(&handle);
+            });
             let menu = tray_menu(app.handle())?;
             let mut tray = TrayIconBuilder::with_id("main")
                 .tooltip("Ludonimbus")
@@ -281,6 +297,16 @@ fn main() {
             });
             let handle = app.handle().clone();
             std::thread::spawn(move || steam_plugin::refresh_installed(&handle));
+            // Games whose Steam shortcut goes through Ludonimbus already and
+            // that don't say so (added again after the settings were lost).
+            let handle = app.handle().clone();
+            std::thread::spawn(move || match ludonimbus_core::wrapped::relink(None) {
+                Ok(keys) if !keys.is_empty() => {
+                    let _ = handle.emit("library-changed", ());
+                }
+                Ok(_) => {}
+                Err(e) => ludonimbus_core::logger::log("steam", format!("linking Steam shortcuts failed: {e:#}")),
+            });
             // Which platform installed the games added by hand (an Epic game
             // picked by its folder): the Games page shows its logo.
             let handle = app.handle().clone();
@@ -376,6 +402,7 @@ fn main() {
             commands::games::add_from_cloud,
             commands::games::update_game,
             commands::games::remove_game,
+            commands::games::import_games,
             commands::games::relocate_auto,
             commands::games::set_game_exe,
             commands::games::pick_exe,
@@ -403,6 +430,7 @@ fn main() {
             commands::steam::steam_set_root,
             commands::steam::steam_cloud_apps,
             commands::steam::steam_cloud_add,
+            commands::steam::steam_cloud_found,
             commands::steam::steam_cloud_status,
             commands::steam::steam_cloud_take_over,
             commands::steam::steam_cloud_hand_back,
@@ -461,6 +489,7 @@ fn main() {
             library::scan_quick,
             library::scan_ludusavi,
             library::scan_folder,
+            library::program_found,
             library::game_folders,
             library::add_found,
             library::detect_adapter,

@@ -1,4 +1,4 @@
-Effective date: December 1, 2026 (updates the November 27, 2026 version: [problem reports](#problem-reports), which go through the developer's server only when you click "Send to the developer"; Xbox and Epic accounts; Baidu Netdisk through OpenList)
+Effective date: December 2, 2026 (updates the December 1, 2026 version: turning off a Switch's direct cloud access, or removing it, no longer makes the computer revoke the Google sign-in made for it, because Google then signs out every device)
 
 Ludonimbus is an open-source desktop application, mainly for Windows and also for Linux and the Steam Deck, that backs up and syncs game save files. It runs entirely on your computer. Normally it contacts no server run by the developer: the developer runs one service, which forwards problem reports, and it is used only when you report a problem and click "Send to the developer" (see [Problem reports](#problem-reports)). Apart from reports you send this way, the developer does not collect, receive, or store any of your data.
 
@@ -30,7 +30,7 @@ Ludonimbus's use and transfer of information received from Google APIs adheres t
 ## Your choices
 
 - Disconnect Google Drive at any time in Ludonimbus under Settings → Cloud. This deletes the stored sign-in token from your computer.
-- Revoke the app's access at [myaccount.google.com/permissions](https://myaccount.google.com/permissions).
+- Revoke the app's access at [myaccount.google.com/permissions](https://myaccount.google.com/permissions). This signs out every device.
 - Delete all data the app stored in your Drive by deleting the `Ludonimbus` folder in Google Drive.
 - If you use a local or synced folder instead of Google Drive, no Google data is involved.
 - If you connect Baidu Netdisk, see [Baidu Netdisk](#baidu-netdisk) below.
@@ -44,7 +44,7 @@ Ludonimbus's use and transfer of information received from Google APIs adheres t
 - Ludonimbus connects to GitHub to check for new versions of itself, lets Ludusavi download its game database from GitHub, downloads Millennium from its official GitHub releases when you install the Steam plugin, and downloads the open-source TrophyNX achievement rules for Switch games (the request holds only the game's Switch title id). These requests contain no save data or account information.
 - Ludonimbus reads the shortcuts, library and Steam Cloud settings in your Steam folder, to add games and to tell whether Steam Cloud syncs a game. When you turn on auto-sync or choose "Sync" for a game Steam installed, it changes that game's shortcut or launch options, keeping a copy of the original file on your computer. All of this stays on your computer.
 - If you turn on "Allow Switch connections" (off by default), Ludonimbus accepts connections from the Switch consoles you paired, on your local network only, encrypted and with the certificate checked. Saves the Switch sends go to your cloud as described above; the pairing is kept only on your computer.
-- If you turn on "Reach the cloud directly" for a Switch (off by default, per Switch), this computer hands that Switch your cloud's sign-in over the encrypted local connection (a WebDAV app password, an S3 key, or a Google sign-in made in the browser for that Switch alone). The Switch keeps it encrypted on its SD card with its own console's key, and while the computer is off it goes to your cloud itself: its backups go into its own folder there, and the computer takes them into the save library when it runs next. Saves travel only between the Switch and your cloud, never through the developer's servers. Turning it off or unpairing revokes the Google sign-in made for the Switch; a WebDAV password or S3 key you change yourself.
+- If you turn on "Reach the cloud directly" for a Switch (off by default, per Switch), this computer hands that Switch your cloud's sign-in over the encrypted local connection (a WebDAV app password, an S3 key, or a Google sign-in made in the browser for that Switch alone). The Switch keeps it encrypted on its SD card with its own console's key, and while the computer is off it goes to your cloud itself: its backups go into its own folder there, and the computer takes them into the save library when it runs next. Saves travel only between the Switch and your cloud, never through the developer's servers. When you turn it off or remove the Switch, the computer deletes its own copy of the Google sign-in made for the Switch, and the Switch deletes the connection it was given the next time it connects to the computer; until then that stays valid. To end it right away, change the WebDAV password or S3 key at the cloud, or for Google remove Ludonimbus at [myaccount.google.com/permissions](https://myaccount.google.com/permissions) (Google can't revoke a single device, so every device is signed out).
 - A `.lnsave` file you export from the Saves tab holds the save files themselves and the game's name, its identifiers on each platform, the platform, the time and the game version. It holds no device name, device ID, account or local folders. It stays where you save it, and you decide whom to give it to.
 
 ## Baidu Netdisk {#baidu-netdisk}
@@ -58,7 +58,7 @@ Ludonimbus has no built-in Baidu Netdisk app. This applies only if you connect B
 | Data | Purpose | Where it is kept |
 |---|---|---|
 | Authorization tokens (access / refresh token) | Access Baidu Netdisk on your behalf | Only in the Windows Credential Manager on your computer; deleted when you disconnect |
-| Netdisk nickname | Show the connected account in Settings | Local settings file `%APPDATA%\Ludonimbus\config.json` |
+| Netdisk nickname | Show the connected account in Settings | Local settings file `%APPDATA%\Ludonimbus\config.json`, and its copy `config.last.json` in the same folder (what lost settings are put back from; removed from both when you disconnect) |
 | Used / total space | Show storage use in Settings | Not stored; read when Settings opens |
 | The saves and related data you choose to sync | Backup, restore and sync between your own computers | The folder 我的应用数据/Ludonimbus (My App Data/Ludonimbus) in your Baidu Netdisk |
 

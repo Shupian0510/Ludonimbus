@@ -51,6 +51,8 @@ import type {
   PlatformFind,
   PlatformView,
   HandheldInfo,
+  ImportItem,
+  ImportProgress,
   HandheldMode,
   DeckyInstalled,
   LaunchInfo,
@@ -120,6 +122,19 @@ const BROWSE_TREE: Record<string, Array<[string, boolean]>> = {
   "/home/deck/Games": [
     ["Celeste", true],
     ["Hollow Knight", true],
+    ["Some Indie", true],
+  ],
+  "/home/deck/Games/Celeste": [
+    ["Content", true],
+    ["Celeste.exe", false],
+  ],
+  "/home/deck/Games/Hollow Knight": [
+    ["hollow_knight_Data", true],
+    ["hollow_knight.exe", false],
+  ],
+  "/home/deck/Games/Some Indie": [
+    ["SomeIndie_Data", true],
+    ["SomeIndie.exe", false],
   ],
   "/run/media/deck/SD": [
     ["Emulation", true],
@@ -1174,6 +1189,21 @@ const quickScan: Found[] = [
   found("ubisoft:3539", L("刺客信条：起源", "Assassin's Creed Origins"), "ubisoft", { exe: "D:\\Ubisoft\\Assassin's Creed Origins\\ACOrigins.exe", install: "D:\\Ubisoft\\Assassin's Creed Origins", installStore: "ubisoft", platform: "ubisoft", platformId: "3539", launchUri: "uplay://launch/3539/0" }),
 ];
 
+// A library to restore (scenes `library-import`, `library-importing`): the cloud's games installed here, of every kind.
+if (mockScene === "library-import" || mockScene === "library-importing") {
+  const add = (key: string, name: string, source: Partial<CloudOnlyView["source"]>, extra: Partial<CloudOnlyView>, f: Partial<Found>) => {
+    overview.cloudOnly.push(cloudGame(key, name, key, { kind: "pc", name: null, detail: null, label: null, logo: null, ...source }, extra));
+    quickScan.push(found(`folder:${key}`, name, "folder", f));
+  };
+  add("zelda-mm", "The Legend of Zelda: Majora's Mask", { kind: "recomp" }, { adapter: "zelda64recomp", platform: L("Zelda 64: Recompiled（N64）", "Zelda 64: Recompiled (N64)"), ludusaviTitle: null }, { exe: "D:\\Recomp\\Zelda64Recompiled.exe", adapter: "zelda64recomp" });
+  add("mhgu", "MONSTER HUNTER GENERATIONS ULTIMATE", { kind: "emulator", name: "Ryujinx" }, { adapter: "ryujinx", adapterName: "Ryujinx", platform: L("Switch 模拟器", "Switch emulator"), ludusaviTitle: null, saves: ["{nxsave-0100770008dd8000}/**"] }, { exe: "D:\\Ryujinx\\Ryujinx.exe", adapter: "ryujinx", emulator: "Ryujinx", saves: ["{nxsave-0100770008dd8000}/**"], saveFiles: 2 });
+  add("forza", "Forza Horizon 6", { kind: "xbox" }, { installedBy: "xbox" }, { source: "xbox", platform: "xbox", exe: "C:\\XboxGames\\Forza\\Content\\gamelaunchhelper.exe" });
+  add("metaphor", "Metaphor: ReFantazio", {}, { installedBy: "epic" }, { source: "epic", platform: "epic", exe: "D:\\EpicGames\\Metaphor\\METAPHOR.exe" });
+  add("witcher", "The Witcher: Enhanced Edition", {}, { installedBy: "gog" }, { source: "gog", platform: "gog", exe: "D:\\GOG Games\\The Witcher\\witcher.exe" });
+  // A port of the same name is another version: Ryujinx's stays Ryujinx's.
+  quickScan.unshift(found("recomplauncher:mhgurecomp", "Monster Hunter Generations Ultimate", "recomplauncher", { exe: "D:\\Recomp\\mhgurecomp.exe", adapter: "mhgurecomp" }));
+}
+
 /** Games of `quickScan` the mock library has under another key (see `scan_quick`). */
 const inLibrary: Record<string, string> = {
   "steam:12345678:3220011223": "dolphin-rmge01",
@@ -1206,6 +1236,15 @@ const folderScan: Found[] = [
   found("folder:D:\\Games\\Hades\\x64\\Hades.exe", "Hades", "folder", { exe: "D:\\Games\\Hades\\x64\\Hades.exe", install: "D:\\Games\\Hades", ludusaviTitle: "Hades" }),
   found("folder:D:\\Games\\Some Indie\\SomeIndie.exe", "Some Indie", "folder", { exe: "D:\\Games\\Some Indie\\SomeIndie.exe", install: "D:\\Games\\Some Indie" }),
 ];
+
+/** The sample Steam Deck's games folder (BROWSE_TREE), scanned whole or a game's own folder. */
+function deckFolder(path: string): Found[] | null {
+  if (!path.startsWith("/home/deck/Games")) return null;
+  const at = (name: string, exe: string, title: string | null) =>
+    found(`folder:/home/deck/Games/${name}/${exe}`, name, "folder", { exe: `/home/deck/Games/${name}/${exe}`, install: `/home/deck/Games/${name}`, ...(title ? { ludusaviTitle: title } : {}) });
+  const all = [at("Celeste", "Celeste.exe", "Celeste"), at("Hollow Knight", "hollow_knight.exe", "Hollow Knight"), at("Some Indie", "SomeIndie.exe", null)];
+  return path === "/home/deck/Games" ? all : all.filter((f) => path.startsWith(f.install!));
+}
 
 const sgdbCovers = [art(4079546474, "p.png"), art(2661209017, "p.jpg"), art(4000695018, "p.png")];
 const sgdbHeroes = [art(4079546474, "_hero.png"), art(2661209017, "_hero.png"), art(4000695018, "_hero.jpg")];
@@ -2029,6 +2068,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
         exitWaitSecs: 10,
         waitForUpload: false,
         cloudNewerNotifications: true,
+        backupWhilePlaying: mockScene.startsWith("handheld") ? true : null,
         steamAutoBackup: mockSteamAuto,
         steamCollections: { ...mockSteamCollections },
         autostart: mockAutostart,
@@ -2414,6 +2454,60 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       }
       return delay(key, 300);
     }
+    case "import_games": {
+      // Like the app: all of them are added first, then their saves come a few at a time, each telling how far it is.
+      const items = args.items as ImportItem[];
+      const say = (p: ImportProgress) => window.dispatchEvent(new CustomEvent(mockEventName("import-progress"), { detail: p }));
+      const ends: ImportProgress[] = [];
+      // Docs screenshots stop in the middle.
+      const still = mockScene === "library-importing";
+      for (const i of items) {
+        const size = 4e5 + (i.key.length % 5) * 9e5;
+        if (guideScene) guideAdd(i.key, guideCloud.find((x) => x.key === i.key)?.name ?? i.key, 0, 0);
+        else {
+          const at = overview.cloudOnly.findIndex((x) => x.key === i.key);
+          const co = overview.cloudOnly[at];
+          if (co && !still) {
+            overview.cloudOnly.splice(at, 1);
+            checks[i.key] = report(i.key, "synced", 3, size);
+            snapshots[i.key] = [snap(`01${i.key.slice(0, 4).toUpperCase()}`, 60 * 20, "LAPTOP", "auto-exit", size, 3)];
+            const exe = i.exe ?? i.found?.exe ?? "";
+            overview.games.push(game(i.key, co.name, 0, "", exe, ["{ludusavi}"], { adapter: co.adapter, adapterName: co.adapterName, platform: co.platform, ludusaviTitle: co.name, steam: null, family: co.family, source: co.source, playtime: co.playtime, exeExists: !!exe, playable: !!exe }));
+          }
+        }
+        say({ key: i.key, added: i.key, step: { kind: "waiting" } });
+      }
+      const one = async (i: ImportItem, n: number) => {
+        const at = (step: ImportProgress["step"]) => say({ key: i.key, added: i.key, step });
+        at({ kind: "checking" });
+        await delay(undefined, 500 + n * 120);
+        const total = 4e5 + (i.key.length % 5) * 9e5;
+        for (let k = 1; k <= 4; k++) {
+          at({ kind: "downloading", done: (total * k) / 4, total });
+          if (still && n === 1) return new Promise<void>(() => undefined);
+          await delay(undefined, 260);
+        }
+        at({ kind: "applying" });
+        await delay(undefined, 200);
+        // One of them has progress of its own here, one isn't reached.
+        const step: ImportProgress["step"] =
+          n === 2 && items.length > 3
+            ? { kind: "compare" }
+            : n === 3 && items.length > 4
+              ? { kind: "failed", message: L("云端暂时无法访问：Google 服务器错误 500", "The cloud can't be reached right now: Google server error 500") }
+              : { kind: "taken" };
+        if (step.kind === "compare") checks[i.key] = report(i.key, "conflict", 3, total);
+        ends.push({ key: i.key, added: i.key, step });
+        at(step);
+      };
+      const queue = items.map((i, n) => [i, n] as const);
+      await Promise.all(
+        Array.from({ length: 3 }, async () => {
+          for (let next = queue.shift(); next; next = queue.shift()) await one(next[0], next[1]);
+        }),
+      );
+      return items.map((i) => ends.find((e) => e.key === i.key)!);
+    }
     case "cloud_games":
       return delay<CloudGame[]>([{ key: "hollow-knight", name: "Hollow Knight", adapter: null, saves: [], exclude: [], waitFor: [], roots: {}, ludusaviTitle: "Hollow Knight" }]);
     case "ludusavi_search":
@@ -2453,7 +2547,9 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       // Quicker in the guide's scenes, which go through several steps for their screenshot.
       return delay(ludusaviScan, guideScene ? 600 : 2500);
     case "scan_folder":
-      return delay(folderScan, 600);
+      return delay(deckFolder(args.path as string) ?? folderScan, 600);
+    case "program_found":
+      return delay(deckFolder((args.path as string).replace(/[/][^/]*$/, ""))?.[0] ?? folderScan[1], 300);
     case "game_folders":
       return delay<GameFolder[]>([
         { label: "Steam C:", path: "C:\\Program Files (x86)\\Steam\\steamapps\\common" },
@@ -2764,7 +2860,19 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     case "pick_game_file":
       return delay(args.programs ? "D:\\Games\\Switch\\MHGU [0100770008dd8000].nsp" : "D:\\Games\\Switch\\Stardew Valley.nsp");
     case "steam_cloud_add":
-      return delay(mockSteamAdd(args.appids as number[]), 600);
+      // MiSide: where it keeps its saves isn't known.
+      return delay(
+        (args.appids as number[]).flatMap((id) =>
+          id === 2527500 && !mockScene
+            ? [{ appid: id, key: null, error: L("还不知道「MiSide」的存档在哪里，请先指定存档位置", "It's not known yet where \"MiSide\" keeps its saves. Choose the save location first") }]
+            : mockSteamAdd([id]),
+        ),
+        600,
+      );
+    case "steam_cloud_found": {
+      const a = steamCloudApps.find((x) => x.appid === args.appid);
+      return delay(a ? found(`steam:${a.appid}`, a.name, "steam", { storeGame: true, storeAppid: a.appid, install: `D:\\SteamLibrary\\steamapps\\common\\${a.name}` }) : null, 200);
+    }
     case "steam_cloud_backup_all":
       return delay(mockSteamAdd(steamCloudApps.filter((a) => !a.key).map((a) => a.appid)), 900);
     case "steam_cloud_status":
@@ -2813,10 +2921,16 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     case "set_game_exe": {
       const g = overview.games.find((x) => x.key === key);
       if (g) Object.assign(g, { exe: args.path as string, exeExists: true, playable: true });
+      if (g && args.file) Object.assign(g, { args: `"${args.file as string}"` });
       return delay(undefined);
     }
-    case "relocate_auto":
-      return delay(key === "starfield" ? null : "C:\\Users\\me\\Desktop\\Switch\\fefw-recomp-0.2.8\\fefw.exe");
+    case "relocate_auto": {
+      const g = overview.games.find((x) => x.key === key);
+      // An emulator's game without its game file: found in the emulator's folders.
+      if (g?.source.kind === "emulator" && !g.playable)
+        return delay({ exe: g.exe ?? "C:\\Program Files\\PPSSPP\\PPSSPPWindows64.exe", file: `D:\\ROMs\\${g.name}.iso` });
+      return delay(key === "starfield" ? null : { exe: "C:\\Users\\me\\Desktop\\Switch\\fefw-recomp-0.2.8\\fefw.exe", file: null });
+    }
     case "save_settings": {
       const patch = args.patch as SettingsPatch;
       if (patch.steamAutoBackup !== undefined) mockSteamAuto = patch.steamAutoBackup;
