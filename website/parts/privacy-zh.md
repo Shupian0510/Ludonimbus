@@ -19,7 +19,7 @@ Ludonimbus 是一款开源的桌面应用（Windows 为主，也支持 Linux / S
 - 你的邮箱地址只会显示在应用的设置页里；打开 Google 的文件选择器时也会告诉 Google，好让它直接用这个账号。
 - 在 Ludonimbus 里删除的存档会留在 `Ludonimbus` 文件夹里，30 天内可以在 Ludonimbus 的「最近删除」里放回，之后由 Ludonimbus 彻底删除。
 
-数据怎么保存：数据通过 HTTPS 在你的电脑和 Google 服务器之间直接传输，不经过开发者的任何服务器。Google 登录凭据保存在你电脑的 Windows 凭据管理器里（Linux 上是系统密钥环）。
+数据怎么保存：数据通过 HTTPS 在你的电脑和 Google 服务器之间直接传输，不经过开发者的任何服务器。Google 登录凭据保存在你电脑的 Windows 凭据管理器里（Linux 上是系统密钥环；Steam Deck 等有游戏模式的系统，以及没有密钥环时，是只有你的账户能读的本机文件）。
 
 Ludonimbus 对通过 Google API 获得的信息的使用和传输，遵守 [Google API 服务用户数据政策](https://developers.google.com/terms/api-services-user-data-policy)，包括其中的"有限使用"要求。
 
@@ -80,7 +80,7 @@ Ludonimbus 设置页的百度网盘一项里，「如何解除授权？」也写
 
 连接时要填写你的应用的 AppKey、SecretKey 和应用名称：
 
-- **SecretKey** 只保存在你电脑的 Windows 凭据管理器里（Linux 上是系统密钥环；没有密钥环时是只有你的账户能读的本机文件），不写进配置文件；断开或换用其他应用时删除。
+- **SecretKey** 只保存在你电脑的 Windows 凭据管理器里（Linux 上是系统密钥环；Steam Deck 等有游戏模式的系统，以及没有密钥环时，是只有你的账户能读的本机文件），不写进配置文件；断开或换用其他应用时删除。
 - **AppKey 和应用名称**保存在本机配置文件里，它们不是机密信息。
 - 这三项只会发给百度（登录和刷新授权时发给 `openapi.baidu.com`），不会发给 Ludonimbus 开发者或任何第三方服务器。
 
