@@ -4,6 +4,16 @@
 
 Each section is shown as-is on the GitHub Release page and in the in-app update prompt. Every section must contain both `### 中文` and `### English`; CI checks this every time. The top section is the next, unreleased version and fills up as changes land. See [docs/release-process.md](docs/release-process.md).
 
+## 1.1.1
+
+### 中文
+
+- Steam Deck 游戏模式里不再一直提示「找不到保存的 WebDAV 密码」：在桌面模式里填的密码和登录以前存在 KWallet 里，游戏模式读不到；现在存进只有你的账户能读的本机文件，两种模式都能用。坚果云和其他 WebDAV、S3、Google Drive 等登录都是这样。已经存进 KWallet 的，更新后在桌面模式里打开一次 Ludonimbus 就转过来了，或者重新连接一次。Bazzite 等有游戏模式的系统也一样。
+
+### English
+
+- Steam Deck: Game Mode no longer keeps saying "The saved WebDAV password is missing". Passwords and sign-ins entered in Desktop Mode were kept in KWallet, which Game Mode can't reach; they now go into a file only your account can read, which both modes use. That covers Nutstore and other WebDAV, S3, and sign-ins such as Google Drive. Ones already in KWallet move over the first time you open Ludonimbus in Desktop Mode after the update, or when you reconnect. The same goes for Bazzite and other systems with Game Mode.
+
 ## 1.1.0
 
 ### 中文
