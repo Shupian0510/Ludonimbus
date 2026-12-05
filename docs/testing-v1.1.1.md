@@ -1,7 +1,7 @@
 # 1.1.1 实测清单
 
 > 这份清单在真实设备上做一遍（候选版 `1.1.1-rc.N`，[release-process.md](release-process.md)）。
-> 自动测试覆盖了逻辑；这里测的是自动测试碰不到的东西：真实的 Steam Deck 和游戏模式。出了问题时要发的东西和 [1.0 的清单](testing-v1.0.md#开始之前)一样；标了 **〔核实〕** 的步骤，结果不管是哪种都告诉我。
+> 自动测试覆盖了逻辑；这里测的是自动测试碰不到的东西：真实的 Steam Deck 和游戏模式、真实网络里的证书、真实的 InfiniCloud 账号。出了问题时要发的东西和 [1.0 的清单](testing-v1.0.md#开始之前)一样；标了 **〔核实〕** 的步骤，结果不管是哪种都告诉我。
 
 ## T1：游戏模式里读得到保存的密码
 
@@ -15,3 +15,21 @@
 4. 桌面模式里断开坚果云再连上：`secret-tool search --all service Ludonimbus` **不应该**再列出这个账号（或者在「KDE 钱包管理器」里看），游戏模式照常。
 5. Google Drive（如果用）：在桌面模式里登录的，游戏模式里**不应该**说登录已失效。
 6. 〔核实〕 只在游戏模式里更新的：1.1.0 在桌面模式里连好，在游戏模式的大屏幕里更新到 1.1.1，一直不进桌面模式。**应该**还会提示一次找不到密码，重新连接一次以后就不再提示。
+
+## T2：开着 GitHub 加速器也取得到 Millennium
+
+用户报告（#245）：「无法获取 Millennium 的最新版本：… invalid peer certificate: UnknownIssuer」。那台电脑上有程序（Watt Toolkit 之类的 GitHub 加速器，或会扫描 HTTPS 的杀毒软件）把 GitHub 的证书换成自己根证书签的，根证书装在 Windows 的证书库里；浏览器认这个库，Ludonimbus 的请求只认编译进去的 Mozilla 根证书。现在所有请求两样都认；谁都不担保的证书照旧拒绝，Millennium 和 OpenList 的下载会用看得懂的话说出来。
+
+自动测试：`crates/core/tests/system_certificates.rs`（用自己根证书的服务器：根证书在库里能连，不在库里拒绝，运行中装进库里下一次就能连）。Windows 上用真实的证书库取过、下载并校验过 Millennium；badssl 的不受信任根证书、自签名、过期的主机都拒绝。没有在装了真加速器的电脑上试过。
+
+1. 平常的电脑和 Deck：云同步、封面、规则更新照常，**不应该**出现证书错误（T1 的同步也算）。
+2. 〔核实〕 有 GitHub 加速器的电脑，开着加速 GitHub：设置里「安装 Millennium 和 Ludonimbus 插件」点「下载并安装」（或 Millennium 需要更新时更新），**应该**下载并装好，不再报 UnknownIssuer。
+
+## T3：InfiniCloud 同步得了
+
+用户报告（#248）：InfiniCloud（原 TeraCLOUD）连接测试通过，同步时却报「WebDAV 服务器拒绝了操作（403），请检查账号是否有这个文件夹的读写权限」。往还没有的文件夹里放文件，InfiniCloud 回答 403（标准是 409，别的服务器回 404 或 409），被当成了没有权限。现在 403 时先看文件夹在不在：不在就建好再传一次，在就照旧报 403。
+
+自动测试：`crates/core/tests/store_http.rs`（像 InfiniCloud 那样回答的替身服务器；改之前报的正是用户看到的那句）。没有用真的 InfiniCloud 账号试过。
+
+1. 〔核实〕 有 InfiniCloud 账号的话：用 WebDAV 连上（连接测试通过），同步一个游戏：**应该**上传成功，InfiniCloud 的网页里**应该**看得到这个游戏的文件夹。
+2. 坚果云（T1 在用）照常同步。
