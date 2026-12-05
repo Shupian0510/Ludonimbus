@@ -371,6 +371,93 @@ fn webdav_on_a_server_whose_move_fails() {
     assert!(err.contains("409") && err.contains("Something else") && !err.contains('<'), "{err}");
 }
 
+/// A WebDAV server that refuses a file in a folder that isn't there with
+/// 403, where others answer 404 or 409. InfiniCloud (TeraCLOUD) does
+/// (issue 248); everything else it answers as the standard says.
+fn start_infinicloud() -> (u16, State) {
+    let dav = dav_server::DavHandler::builder().filesystem(dav_server::memfs::MemFs::new()).locksystem(dav_server::fakels::FakeLs::new()).build_handler();
+    let state = State::default();
+    let handle: Handle = Arc::new(move |req: hyper::Request<Incoming>| -> Answer {
+        let dav = dav.clone();
+        Box::pin(async move {
+            if req.method() == hyper::Method::PUT {
+                let folder = req.uri().path().rsplit_once('/').map_or("", |(p, _)| p).to_string();
+                let look = hyper::Request::builder().method("PROPFIND").uri(format!("{folder}/")).header("Depth", "0").body(Full::new(Bytes::new())).unwrap();
+                if !dav.handle(look).await.status().is_success() {
+                    let _ = req.into_body().collect().await;
+                    return hyper::Response::builder().status(403).body(Full::new(Bytes::from("Forbidden"))).unwrap();
+                }
+            }
+            let (parts, body) = dav.handle(req).await.into_parts();
+            let body = body.collect().await.map(|b| b.to_bytes()).unwrap_or_default();
+            hyper::Response::from_parts(parts, Full::new(body))
+        })
+    });
+    (serve(state.clone(), handle), state)
+}
+
+/// InfiniCloud: the connection test writes into the folder it has just
+/// made, but sync's first files go into folders nobody made yet. Those are
+/// made then, and the file is written; an account that may really not
+/// write there is still told so.
+#[test]
+fn webdav_on_a_server_that_refuses_files_in_missing_folders() {
+    home();
+    let tmp = tempfile::tempdir().unwrap();
+    let (src, data) = big_file(tmp.path());
+    let (port, server) = start_infinicloud();
+    let open = || WebDav::new(&format!("http://127.0.0.1:{port}/"), "u", "p", "Ludonimbus", Duration::from_secs(10)).unwrap();
+    let mark = || server.lock().unwrap().log.len();
+    let since = |from: usize| server.lock().unwrap().log[from..].to_vec();
+    let refuse = |matches: &'static str, status: u16| server.lock().unwrap().trouble.push_back(Trouble { matches, status, retry_after: None, body: "" });
+
+    let dav = open();
+    cloud::probe_store(&dav).unwrap();
+
+    // Refused, the folder looked at and made, the file written.
+    let from = mark();
+    dav.write("library/a.json", b"one").unwrap();
+    let (put, moved) = ("PUT /Ludonimbus/library/a.json.lntmp", "MOVE /Ludonimbus/library/a.json.lntmp");
+    assert_eq!(since(from), [put, "PROPFIND /Ludonimbus/library/", "MKCOL /Ludonimbus/library/", put, moved]);
+    // Folders in folders; uploads without a rename; a big file, whose
+    // folder is looked at before it is sent.
+    dav.write("games/a/saves/main/01A.json", b"two").unwrap();
+    open().direct_uploads().write("games/b/saves/main/01B.json", b"three").unwrap();
+    dav.upload("games/a/packs/01A.zip", &src).unwrap();
+    let written: [(&str, &[u8]); 4] =
+        [("library/a.json", b"one"), ("games/a/saves/main/01A.json", b"two"), ("games/b/saves/main/01B.json", b"three"), ("games/a/packs/01A.zip", &data)];
+    for (path, content) in written {
+        assert_eq!(dav.read(path).unwrap().as_deref(), Some(content), "{path}");
+    }
+    // A folder made once is written to straight away.
+    let from = mark();
+    dav.write("library/a.json", b"four").unwrap();
+    assert_eq!(since(from), [put, moved]);
+
+    // An account that may not write there is told so, after one look at the
+    // folder when it isn't known to be there.
+    for (store, asked) in [(&dav, 1), (&open(), 2)] {
+        refuse("PUT /Ludonimbus/library/", 403);
+        let from = mark();
+        let err = format!("{:#}", store.write("library/a.json", b"five").unwrap_err());
+        assert!(err.contains("403"), "{err}");
+        assert_eq!(since(from).len(), asked, "{:?}", since(from));
+    }
+    assert_eq!(dav.read("library/a.json").unwrap().as_deref(), Some(&b"four"[..]));
+
+    // A server that refuses to make a folder that is there already, where
+    // others answer 405: it is there, which is all that was asked.
+    for status in [403, 409] {
+        refuse("MKCOL /Ludonimbus/games/", status);
+        open().write(&format!("games/c{status}/a.json"), b"six").unwrap();
+    }
+    // One that isn't there stays refused.
+    refuse("MKCOL /Ludonimbus/games/d/", 403);
+    let err = format!("{:#}", open().write("games/d/a.json", b"seven").unwrap_err());
+    assert!(err.contains("403"), "{err}");
+    assert!(server.lock().unwrap().trouble.is_empty());
+}
+
 fn start_dav() -> (u16, State) {
     let dav = dav_server::DavHandler::builder().filesystem(dav_server::memfs::MemFs::new()).locksystem(dav_server::fakels::FakeLs::new()).build_handler();
     let state = State::default();
