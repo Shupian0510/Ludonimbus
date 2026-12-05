@@ -10,11 +10,13 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 
 - 开着 GitHub 加速器或会检查 HTTPS 的杀毒软件时，不再报 UnknownIssuer、「无法获取 Millennium 的最新版本」：系统信任的证书，Ludonimbus 也信任。用自己的根证书的 NAS 和公司网络同理。
 - InfiniCloud（原 TeraCLOUD）：连接测试通过、同步却说没有这个文件夹的读写权限（403），修好了。往还没有的文件夹里写文件时它回答 403，Ludonimbus 现在会建好文件夹再写一次。
+- 设备的时钟慢了时，后加的另一个版本不再顶替游戏原来的卡片，问「共用进度？」时先问的仍是共用的那份存档。
 
 ### English
 
 - No more UnknownIssuer or “Couldn't get the latest Millennium version” with a GitHub accelerator or an antivirus that scans HTTPS: Ludonimbus trusts the certificates the system trusts. The same goes for a NAS or company network with its own root certificate.
 - InfiniCloud (formerly TeraCLOUD): syncing no longer says the account can't write the folder (403) after the connection test passed. It answers 403 for a file in a folder that isn't there yet; Ludonimbus now makes the folder and tries again.
+- On a device whose clock is behind, another version added later no longer takes over the game's card; "Share the progress?" still asks about the shared saves first.
 
 ## 1.1.0
 

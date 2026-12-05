@@ -41,7 +41,7 @@
 use super::store::Store;
 use super::v2::{self, Extra, GameRecord, Line, SCOPE_SHARED};
 use anyhow::{anyhow, bail, Result};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, Utc};
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
@@ -244,6 +244,21 @@ fn key(id: &str) -> String {
 /// from before records said so); the smaller id settles a tie.
 fn seniority(a: &GameRecord, b: &GameRecord) -> Ordering {
     a.created_at.cmp(&b.created_at).then_with(|| a.id.cmp(&b.id))
+}
+
+/// When a new record of the game known by `ids` says it was made
+/// ([`GameRecord::created_at`]): `now`, or just after the newest card of
+/// that game in `records` when that one says it was made at `now` or later.
+/// The record is made after every card the device sees, and the one made
+/// first stays ([`seniority`]); but the clock of the device that made a
+/// card may be ahead of this one's, or this one's set back since.
+pub fn made_at(records: &[GameRecord], ids: &[String], now: DateTime<Utc>) -> DateTime<Utc> {
+    let strong: HashSet<String> = ids.iter().filter(|id| is_strong(id)).map(|id| key(id)).collect();
+    let newest = live(records).filter(|r| r.ids.iter().any(|id| is_strong(id) && strong.contains(&key(id)))).filter_map(|r| r.created_at).max();
+    match newest {
+        Some(t) if t >= now => t + Duration::milliseconds(1),
+        _ => now,
+    }
 }
 
 /// What the library knows about a game with certain ids.
@@ -1427,6 +1442,26 @@ mod tests {
         ]);
         let pairs: Vec<(&str, &str)> = out.iter().map(|d| (d.survivor.id.as_str(), d.losers[0].id.as_str())).collect();
         assert_eq!(pairs, [("a-2", "a-1"), ("z-1", "z-2")]);
+    }
+
+    #[test]
+    fn a_record_made_now_is_younger_than_the_cards_it_sees() {
+        let hades = ["steam:1145360", "name:hades"];
+        let records =
+            [record("hades", &hades, Some(10)), merged_into(&record("hades-old", &hades, Some(30)), "hades"), record("celeste", &["steam:504230"], Some(50))];
+        // A clock that is right, or ahead: the time it says.
+        assert_eq!(made_at(&records, &strings(&hades), at(20)), at(20));
+        // Behind the card's (another device's clock, or this one's set back
+        // since): just after the card, so that the card stays.
+        let made = made_at(&records, &strings(&hades), at(5));
+        assert_eq!(made, at(10) + Duration::milliseconds(1));
+        let mine = GameRecord { created_at: Some(made), ..record("hades-gog", &hades, None) };
+        assert_eq!(dedupe(&[records[0].clone(), mine])[0].survivor.id, "hades");
+        // Only cards of the same game, by a strong id: not a merged record,
+        // another game, or a game with the same name.
+        assert_eq!(made_at(&records, &strings(&["steam:1145360"]), at(20)), at(20));
+        assert_eq!(made_at(&records, &strings(&["name:hades"]), at(1)), at(1));
+        assert_eq!(made_at(&records, &strings(&["steam:999"]), at(1)), at(1));
     }
 
     #[test]
