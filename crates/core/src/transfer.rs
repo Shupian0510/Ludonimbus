@@ -683,6 +683,7 @@ fn local(ctx: &Ctx, key: &str) -> Result<Loaded> {
         locked: false,
         game_version: None,
         installed_version: None,
+        scanned: None,
     };
     Ok(Loaded { def: CloudGame::from(&g), meta, files, zip: None })
 }

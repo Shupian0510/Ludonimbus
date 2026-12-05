@@ -17,4 +17,12 @@ gameVersion?: string | null,
  * snapshot: an emulated game's update, a recompilation's release, an
  * Xbox app package's version, a program's own version.
  */
-installedVersion?: string | null, };
+installedVersion?: string | null, 
+/**
+ * The folders the device that made the snapshot looked for saves in,
+ * as `root/path` in the snapshot's own paths ([`SCANNED`]). A file
+ * outside all of them is one that device never saw, not one the
+ * snapshot lacks, and a restore leaves it ([`write_files`]). `None`
+ * from a Ludonimbus before 1.2, or files handed over from elsewhere.
+ */
+scanned?: Array<string>, };

@@ -392,6 +392,8 @@ export const api = {
     invoke<string | null>("pick_folder", { title: title ?? null, start: start ?? null }),
   folderToPattern: (path: string, exe?: string | null) =>
     invoke<string>("folder_to_pattern", { path, exe: exe ?? null }),
+  /** Where the cloud's saves the game page asks about go on this device (`GameView.unplaced`); the caller syncs after. */
+  placeSavesHere: (key: string, folder: string) => invoke<void>("place_saves_here", { key, folder }),
   /** The big screen's file browser: a folder's folders and the files with one of `exts` ("" no extension, "*" any; null: folders only). */
   browseDir: (path: string | null, exts: string[] | null, hidden: boolean) => invoke<DirListing>("browse_dir", { path, exts, hidden }),
   /** A web address as a QR code (an SVG image), for a step done on a phone. */

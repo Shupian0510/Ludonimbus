@@ -1679,6 +1679,13 @@ export const game: typeof Zh.game = {
   incomplete: "Newest save incomplete",
   incompleteHint:
     "Part of the files of the newest save in the cloud is missing, so this device keeps its own saves for now. A device that has those files puts them back when it syncs; then the save syncs as usual.",
+  unplaced: {
+    short: (files) => `${files} save file${files === 1 ? "" : "s"} in the cloud have no place on this device yet`,
+    hint: (device, there) =>
+      `On ${device} they are in ${there}. Save locations belong to each device: choose the folder this game keeps its saves in on this device, and they sync there from now on. Other devices aren't affected.`,
+    choose: "Choose save folder…",
+    pickTitle: "The folder this game keeps its saves in on this device",
+  },
   conflictTitle: "Both changed",
   conflictHint: "This device and another one both played, and the saves differ. Pick one to go on with; the other stays under Saves and can be restored at any time.",
   cloudSide: "Cloud",
@@ -1789,9 +1796,9 @@ export const game: typeof Zh.game = {
     excludeFolder: "Exclude folder…",
     excludePickTitle: "Choose a folder not to sync",
     pickProcess: "Choose program…",
-    savesHint: "One per line, starting with {install} (the game folder), {appdata}, {localappdata}, {documents} or {home}. Leave empty to use the built-in rule.",
+    savesHint: "One per line, starting with {install} (the game folder), {appdata}, {localappdata}, {documents} or {home}. Leave empty to use the built-in rule. They apply to this device only; other devices have their own.",
     savesHintLudusavi:
-      "One per line, starting with {install} (the game folder), {appdata}, {localappdata}, {documents} or {home}. Leave empty to use the locations in Ludusavi's database; once you write some, only those are used. A {ludusavi} line stands for the database's locations: keep it to use both.",
+      "One per line, starting with {install} (the game folder), {appdata}, {localappdata}, {documents} or {home}. Leave empty to use the locations in Ludusavi's database; once you write some, only those are used. A {ludusavi} line stands for the database's locations: keep it to use both. They apply to this device only; other devices have their own.",
     exclude: "Exclude",
     process: "Game process",
     builtinProcess: (procs) => `Using the built-in rule: ${procs.join(", ")}`,

@@ -210,7 +210,7 @@ fn a_restore_writes_only_under_the_save_patterns() {
             ("drive-c/Windows/System32/evil.dll", "not a save"),
         ],
     );
-    snapshot::apply_dir(&from, &files, &game).unwrap();
+    snapshot::apply_dir(&from, &files, &Default::default(), &game).unwrap();
     assert_eq!(listing(&s.install), ["game.exe", "save/slot1.sav"]);
     assert_eq!(listing(&s.elsewhere), ["documents/Fake Extra/notes.txt", "home/Saved Games/Fake Game/profile.dat"]);
     assert_eq!(listed("fake").ludusavi_saves, ["{home}/Saved Games/Fake Game", "{install}/save"]);
@@ -218,10 +218,10 @@ fn a_restore_writes_only_under_the_save_patterns() {
     // A save made later in the same folder is one too; nothing of the
     // version is a save: nothing is written.
     let files = version(&from, &[("install/save/slot2.sav", "later")]);
-    snapshot::apply_dir(&from, &files, &listed("fake")).unwrap();
+    snapshot::apply_dir(&from, &files, &Default::default(), &listed("fake")).unwrap();
     assert!(s.install.join("save").join("slot2.sav").is_file());
     let outside = version(&from, &[("install/version.dll", "not a save"), ("home/.bashrc", "not a save")]);
-    let err = snapshot::apply_dir(&from, &outside, &listed("fake")).unwrap_err();
+    let err = snapshot::apply_dir(&from, &outside, &Default::default(), &listed("fake")).unwrap_err();
     assert!(format!("{err:#}").contains("install/version.dll"), "{err:#}");
     assert!(!s.install.join("version.dll").exists());
 
@@ -239,7 +239,7 @@ fn without_patterns_a_restore_is_as_before() {
     // by, so the files go where they say (and the log says why).
     let unknown = s.game("unknown", "Unknown Game");
     let files = version(&from, &[("install/save/slot1.sav", "progress"), ("install/extra.cfg", "anything")]);
-    snapshot::apply_dir(&from, &files, &unknown).unwrap();
+    snapshot::apply_dir(&from, &files, &Default::default(), &unknown).unwrap();
     assert_eq!(listing(&s.install), ["extra.cfg", "game.exe", "save/slot1.sav"]);
     assert!(snapshot::outside_saves(&unknown, ["install/extra.cfg"]).unwrap().is_none());
     let log = fs::read_to_string(s.base.join("data").join("logs").join("sync.log")).unwrap();
@@ -248,7 +248,7 @@ fn without_patterns_a_restore_is_as_before() {
     // No database on this device at all: the same.
     fs::remove_file(s.base.join("data").join("ludusavi").join("manifest.yaml")).unwrap();
     let files = version(&from, &[("install/other.cfg", "anything")]);
-    snapshot::apply_dir(&from, &files, &s.game("fake", "Fake Game")).unwrap();
+    snapshot::apply_dir(&from, &files, &Default::default(), &s.game("fake", "Fake Game")).unwrap();
     assert!(s.install.join("other.cfg").is_file());
     assert_eq!(games::refresh_ludusavi_saves(None).unwrap(), 0);
 }

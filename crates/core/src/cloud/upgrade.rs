@@ -261,7 +261,11 @@ pub fn scope_of_format(format: &str) -> Option<&str> {
 ///
 /// Left out on purpose: what a named folder stands for on a device
 /// (`roots`: the name is in the patterns, the place is the device's own),
-/// the files a game leaves out, and everything about how it is started.
+/// the files a game leaves out, everything about how it is started, and the
+/// line that keeps Ludusavi's locations beside the game's own
+/// ([`crate::spec::LUDUSAVI`]): the title stands for those, and a game that
+/// had a title and locations of its own got that line by an upgrade
+/// (`config::upgrade`) without its saves changing.
 ///
 /// Two versions of a game that keep the same saves in different places get
 /// different answers and stay on lines of their own. That is the safe side:
@@ -274,7 +278,7 @@ pub fn line_def(game: &CloudGame) -> String {
         }
     }
     let tidy = |s: &str| s.trim().replace('\\', "/").trim_end_matches('/').to_lowercase();
-    let mut saves: Vec<String> = game.saves.iter().map(|p| tidy(p)).filter(|p| !p.is_empty()).collect();
+    let mut saves: Vec<String> = game.saves.iter().filter(|p| !crate::spec::is_ludusavi(p)).map(|p| tidy(p)).filter(|p| !p.is_empty()).collect();
     saves.sort();
     saves.dedup();
     let adapter = game.adapter.as_deref().map(tidy).unwrap_or_default();
@@ -789,6 +793,11 @@ mod tests {
         assert_eq!(line_def(&ludusavi("Hades")), line_def(&ludusavi(" hades ")));
         assert_ne!(line_def(&ludusavi("Hades")), line_def(&ludusavi("Hades II")));
         assert_ne!(line_def(&ludusavi("Hades")), line_def(&pc(&[])));
+        // The line that keeps Ludusavi's locations beside a game's own: the
+        // title stands for them, so a game the upgrade gave it keeps its line.
+        let own = CloudGame { saves: strings(&["{documents}/Hades/**"]), ..ludusavi("Hades") };
+        assert_eq!(line_def(&CloudGame { saves: strings(&["{ludusavi}", "{documents}/Hades/**"]), ..own.clone() }), line_def(&own));
+        assert_eq!(line_def(&CloudGame { saves: strings(&["{ludusavi}"]), ..ludusavi("Hades") }), line_def(&ludusavi("Hades")));
         let xbox = CloudGame { ids: strings(&["xbox:supergiantgames.hades"]), ..ludusavi("Hades") };
         assert_ne!(line_def(&xbox), line_def(&ludusavi("Hades")));
         let fe = with_adapter("fe", "FE", "fe-fortunes-weave", &[]);

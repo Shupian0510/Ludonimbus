@@ -471,6 +471,15 @@ pub struct GameEntry {
     /// as they are. Goes with `record`, and is forgotten with it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub bind: Vec<crate::bind::Bind>,
+    /// Which folder of the game's own save line is which folder on this
+    /// device, where the line holds them under other paths
+    /// ([`crate::placement`]). Save locations belong to the device: another
+    /// device may keep the same saves in quite another folder, and its
+    /// versions name them by its paths. Worked out from the files, or what
+    /// the user chose; only used while the game reads its line as it is
+    /// (`bind` empty). Never sent to the cloud.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub folders_here: Vec<crate::bind::Bind>,
     /// Save lines of the game the user chose not to share with this
     /// version, by the files they hold ([`crate::cloud::v2::Line::def`]):
     /// not suggested again.

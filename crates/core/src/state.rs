@@ -180,6 +180,27 @@ pub struct GameState {
     /// ([`crate::sync`]'s set-aside), until the user dismisses them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub unsent: Vec<Unsent>,
+    /// A version from the cloud whose saves have no folder on this device:
+    /// the game page asks where they go ([`crate::placement`]). Cleared
+    /// once saves of the cloud were written here, or the user answered.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unplaced: Option<Unplaced>,
+}
+
+/// Saves of a version from the cloud that have no folder on this device
+/// ([`GameState::unplaced`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Unplaced {
+    /// The folder that holds them, as the version names it (`root/path`).
+    pub folder: String,
+    /// That folder on the device that made the version, as a path there,
+    /// when the version says (`D:\Games\X\saves`).
+    pub there: Option<String>,
+    /// The name of that device.
+    pub device: String,
+    /// How many of the version's files are in it.
+    pub files: usize,
 }
 
 /// When artwork was last picked automatically for a game.

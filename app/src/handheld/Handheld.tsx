@@ -10,7 +10,8 @@
 // it has its own first-run guide (Guide.tsx), connects every cloud
 // (CloudSetup.tsx) and picks folders and programs with its own file browser
 // (Browse.tsx). Changing the save folders of a
-// game in the library stays in the desktop view.
+// game in the library stays in the desktop view; choosing the folder for the
+// cloud's saves that have none here yet (`game.unplaced`) is on its page.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { achievementsApi } from "../achievementsApi";
 import { api, errorText, GameDevices, type ImportProgress, inTauri, Overview, PlatformMark as Mark, SaveSource, SaveSources, seenOf, Settings as SettingsData, SnapshotList, SnapshotSummary, StatusReport, TransferPlan } from "../api";
@@ -29,6 +30,7 @@ import { sceneIs } from "../scene";
 import { notBackedUp } from "../syncRule";
 import { useTauriEvent } from "../useTauriEvent";
 import { AddGames } from "./AddGames";
+import { Browse } from "./Browse";
 import { CloudSetup } from "./CloudSetup";
 import { ConvertPage, PlanNotes } from "./ConvertPage";
 import { Dialog } from "./Dialog";
@@ -69,10 +71,11 @@ function Shell({ onDesktop }: { onDesktop: () => void }) {
   const h = t.handheld;
   const [overview, setOverview] = useState<Overview | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // Browser preview: ?handheld&scene=handheld-game opens a game with saves from elsewhere,
-  // handheld-cloud the cloud's options (docs screenshots); handheld-guide the guide (below).
+  // Browser preview: ?handheld&scene=handheld-game opens a game with saves from elsewhere
+  // (handheld-unplaced: whose saves have no folder here yet), handheld-cloud the cloud's
+  // options (docs screenshots); handheld-guide the guide (below).
   const [screen, setScreen] = useState<Screen>(() =>
-    sceneIs("handheld-game") ? { name: "game", key: "celeste", from: "library" } : sceneIs("handheld-cloud") ? { name: "cloud" } : { name: "library" },
+    sceneIs("handheld-game", "handheld-unplaced") ? { name: "game", key: "celeste", from: "library" } : sceneIs("handheld-cloud") ? { name: "cloud" } : { name: "library" },
   );
 
   const reload = useCallback(async () => {
@@ -583,6 +586,8 @@ function Game({
   const [sheet, setSheet] = useState<null | "options" | "collections">(null);
   const [typing, setTyping] = useState<null | "backup" | "collection">(null);
   const [reporting, setReporting] = useState(false);
+  // Choosing the folder here for the cloud's saves that have none (`game.unplaced`).
+  const [placing, setPlacing] = useState(false);
   const version = versionName(overview, gameKey);
   const [logoFailed, setLogoFailed] = useState(false);
   // Started through Steam (a game Steam installed, one added to Steam) or Ludonimbus's launcher (its program known).
@@ -624,6 +629,19 @@ function Game({
     } finally {
       setBusy(false);
     }
+  };
+
+  /** The folder picked takes the cloud's saves on this device from now on (for this device only); then they come down. */
+  const placeSaves = async (dir: string) => {
+    if (!game) return;
+    setPlacing(false);
+    try {
+      await api.placeSavesHere(game.key, dir);
+    } catch (e) {
+      ui.toast(errorText(e), "bad");
+      return;
+    }
+    await sync();
   };
 
   const makeCurrent = async (s: SnapshotSummary) => {
@@ -808,6 +826,20 @@ function Game({
             {art?.logo && !logoFailed ? <img className="hh-hero-logo" src={art.logo} alt={name} onError={() => setLogoFailed(true)} /> : <h1 className="hh-hero-name">{name}</h1>}
             {game && !game.playable && <p className="muted">{h.notInstalled}</p>}
             {!game && cloud && <p className="muted">{h.cloudOnly}</p>}
+            {game?.unplaced && (
+              // The cloud's saves have no folder on this device, and nothing says which (placement.rs): the user picks it.
+              <div className="hh-banner warn">
+                <p>
+                  <b>{t.game.unplaced.short(game.unplaced.files)}</b>
+                </p>
+                <p className="muted">{t.game.unplaced.hint(game.unplaced.device, game.unplaced.there ?? game.unplaced.folder)}</p>
+                <div className="hh-row">
+                  <button data-nav data-autofocus onClick={() => setPlacing(true)} disabled={busy || game.running}>
+                    <Icon name="folder" size={22} /> {t.game.unplaced.choose}
+                  </button>
+                </div>
+              </div>
+            )}
             {newer && (
               <div className="hh-banner">
                 <SaveCompare
@@ -1079,6 +1111,9 @@ function Game({
             { label: h.newCollection, icon: "plus", gap: collections.length > 0, onPress: () => (setSheet(null), setTyping("collection")) },
           ]}
         />
+      )}
+      {placing && game && (
+        <Browse title={t.game.unplaced.pickTitle} mode="folder" start={game.install} onCancel={() => setPlacing(false)} onPick={(p) => void placeSaves(p)} />
       )}
       {typing === "backup" && (
         <Keyboard

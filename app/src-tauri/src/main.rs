@@ -418,6 +418,7 @@ fn main() {
             commands::games::pick_game_file,
             commands::games::pick_folder,
             commands::games::folder_to_pattern,
+            commands::games::place_saves_here,
             // The big screen's own file browser and QR codes
             commands::bigscreen::browse_dir,
             commands::bigscreen::qr_svg,

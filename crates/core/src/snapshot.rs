@@ -127,6 +127,14 @@ pub struct SnapshotMeta {
     /// Xbox app package's version, a program's own version.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub installed_version: Option<String>,
+    /// The folders the device that made the snapshot looked for saves in,
+    /// as `root/path` in the snapshot's own paths ([`SCANNED`]). A file
+    /// outside all of them is one that device never saw, not one the
+    /// snapshot lacks, and a restore leaves it ([`write_files`]). `None`
+    /// from a Ludonimbus before 1.2, or files handed over from elsewhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub scanned: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, TS)]
@@ -182,6 +190,10 @@ pub struct SnapshotSummary {
 /// ride along as an extra field, because applying a save of another version
 /// of the game still reads them.
 pub const ROOTS: &str = "roots";
+
+/// The folders a snapshot was scanned from ([`SnapshotMeta::scanned`]): an
+/// extra field of layout 2, which older versions keep and don't read.
+pub const SCANNED: &str = "scanned";
 
 impl SnapshotSummary {
     /// A snapshot of a save line as the app lists it. A kept save shows as
@@ -241,6 +253,7 @@ impl SnapshotMeta {
             locked: summary.locked,
             game_version: manifest.game_version.clone(),
             installed_version: manifest.installed_version.clone(),
+            scanned: manifest.extra.get(SCANNED).and_then(|v| serde_json::from_value::<Vec<String>>(v.clone()).ok()),
         }
     }
 }
@@ -509,6 +522,130 @@ pub fn outside_saves<'a>(game: &GameEntry, paths: impl IntoIterator<Item = &'a s
     ))
 }
 
+/// The folder `folder` (`root/path`) as a path on the device whose roots
+/// were `roots` (a version's [`SnapshotMeta::roots`]), to show the user:
+/// `D:\Games\X` for `drive-d/Games/X`. `None` for a root the version
+/// doesn't say.
+pub fn path_there(roots: &BTreeMap<String, String>, folder: &str) -> Option<String> {
+    let (root, rest) = folder.split_once('/').unwrap_or((folder, ""));
+    let windows = |base: &str| base.contains('\\') || base.as_bytes().get(1) == Some(&b':');
+    let (base, sep) = match roots.get(root) {
+        Some(base) => (base.trim_end_matches(['\\', '/']).to_string(), if windows(base) { '\\' } else { '/' }),
+        None => match root.strip_prefix("drive-") {
+            Some(letter) if letter.len() == 1 => (format!("{}:", letter.to_uppercase()), '\\'),
+            _ if root == "abs" => (String::new(), '/'),
+            _ => return None,
+        },
+    };
+    if rest.is_empty() {
+        return Some(if base.is_empty() || base.ends_with(':') { format!("{base}{sep}") } else { base });
+    }
+    Some(format!("{base}{sep}{}", rest.replace('/', &sep.to_string())))
+}
+
+/// Where a save location starts walking: its root and the folders after it
+/// that hold no wildcard, as `root/path`.
+fn base_of(at: &Location) -> String {
+    std::iter::once(at.root.as_str()).chain(literal(&at.rest)).collect::<Vec<_>>().join("/")
+}
+
+/// The line's files among `paths` (`root/path`, of a version of the game's
+/// own line) that have no place on this device: no save location here
+/// holds them where the folders here put them
+/// ([`crate::placement::to_here`]). For a game that goes by Ludusavi's
+/// database, a file a scan finds now has one. Unsafe paths are left out (a
+/// restore refuses them anyway), and so is everything when the game has no
+/// locations to go by ([`restore_locations`]). Empty for a version that
+/// shares another one's line: its bindings say ([`no_place_for`]).
+pub fn away(game: &GameEntry, paths: &[String]) -> Result<Vec<String>> {
+    if !game.bind.is_empty() {
+        return Ok(Vec::new());
+    }
+    let spec = spec::effective(game);
+    let Some(wanted) = restore_locations(game, &spec)? else { return Ok(Vec::new()) };
+    let (found, roots) = match spec.ludusavi_title {
+        Some(_) => scan_own(game).map(|(files, roots)| (places_of(&files), roots)).unwrap_or_default(),
+        None => Default::default(),
+    };
+    Ok(paths
+        .iter()
+        .filter(|p| validate_logical(p).is_ok())
+        .filter(|p| {
+            let here = crate::placement::to_here(&game.folders_here, p);
+            wanted.find(&here).is_none() && !found_at(&found, &roots, &here)
+        })
+        .cloned()
+        .collect())
+}
+
+/// Where the save locations here start (`root/path`), Ludusavi's too for a
+/// game that goes by its database: folders a scan here reads as they are.
+pub fn bases_here(game: &GameEntry) -> Vec<String> {
+    match restore_locations(game, &spec::effective(game)) {
+        Ok(Some(w)) => w.saves.iter().map(base_of).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Where the game's own save locations here start ([`GameEntry::saves`]:
+/// what the user said, never a rule's or Ludusavi's), those whose root is
+/// a folder on this device and that hold none of `paths` but `away` where
+/// the folders here put them: where files that have no place yet may go
+/// ([`crate::placement::work_out`]).
+pub fn free_bases(game: &GameEntry, paths: &[String], away: &[String]) -> Vec<String> {
+    let own: Vec<String> = game.saves.iter().filter(|s| !spec::is_ludusavi(s)).cloned().collect();
+    let Ok(locations) = Locations::new(&own, &[]) else { return Vec::new() };
+    let roots = spec::resolve_roots(game, &spec::effective(game)).unwrap_or_default();
+    let away: HashSet<String> = away.iter().map(|p| p.to_lowercase()).collect();
+    let placed: Vec<String> = paths.iter().filter(|p| !away.contains(&p.to_lowercase())).map(|p| crate::placement::to_here(&game.folders_here, p)).collect();
+    let mut out: Vec<String> = Vec::new();
+    for at in &locations.saves {
+        let base = base_of(at);
+        let usable = spec::resolve_root_name(&at.root, &roots).is_some_and(|p| p.is_dir());
+        if !usable || placed.iter().any(|p| bind::is_within(&base, p)) || out.iter().any(|b| b.eq_ignore_ascii_case(&base)) {
+            continue;
+        }
+        out.push(base);
+    }
+    out
+}
+
+/// The folders a scan of `game` here looks for saves in, by the line's
+/// paths ([`SnapshotMeta::scanned`]): where each save location starts,
+/// Ludusavi's too for a game that goes by its database, and the folder of
+/// every file found (`local`). For a version that shares another one's
+/// line, the line's folders its bindings name: it reads nothing else of it.
+pub fn scanned_folders(game: &GameEntry, local: &LocalState) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    if game.bind.is_empty() {
+        let spec = spec::effective(game);
+        let mut patterns = spec.saves.clone();
+        if spec.ludusavi_title.is_some() {
+            patterns.extend(crate::games::ludusavi_saves(game).unwrap_or_default());
+        }
+        let here = &game.folders_here;
+        for at in Locations::new(&patterns, &[]).map(|l| l.saves).unwrap_or_default() {
+            let base = base_of(&at);
+            // The folders here below it are the line's folders they stand for.
+            out.extend(here.iter().filter(|b| bind::is_within(&base, &b.local)).map(|b| b.canon.clone()));
+            out.push(bind::to_canon(here, &base).unwrap_or(base));
+        }
+    } else {
+        out.extend(game.bind.iter().map(|b| b.canon.clone()));
+    }
+    out.extend(local.entries.iter().filter_map(|e| e.path.rsplit_once('/')).map(|(dir, _)| dir.to_string()));
+    // Each once, and none that another one holds.
+    out.sort_by_key(|f| (f.split('/').count(), f.to_lowercase()));
+    let mut kept: Vec<String> = Vec::new();
+    for f in out {
+        if !kept.iter().any(|k| bind::is_within(k, &f)) {
+            kept.push(f);
+        }
+    }
+    kept.sort_by_key(|f| f.to_lowercase());
+    kept
+}
+
 fn mtime_of(meta: &std::fs::Metadata) -> i64 {
     meta.modified().ok().map(|t| DateTime::<Utc>::from(t).timestamp()).unwrap_or(0)
 }
@@ -521,7 +658,10 @@ fn rel_slash(base: &Path, p: &Path) -> Option<String> {
 /// Find the save files of a game on this device, under the paths of the
 /// save line it syncs with. For a version that shares the line of one that
 /// keeps the same saves elsewhere ([`GameEntry::bind`]), those are the
-/// line's paths, and files outside every binding are not among them.
+/// line's paths, and files outside every binding are not among them. A game
+/// that reads its own line names the files in a folder that stands for one
+/// of the line's ([`GameEntry::folders_here`]) by the line's path, and the
+/// others by their own ([`crate::placement`]).
 ///
 /// A version bound through the Xbox app's containers ([`Codec::Wgs`]) has
 /// the containers' files among them, under the names the game's other
@@ -530,7 +670,16 @@ fn rel_slash(base: &Path, p: &Path) -> Option<String> {
 pub fn scan(game: &GameEntry) -> Result<(Vec<LocalFile>, BTreeMap<String, PathBuf>)> {
     let (files, roots) = scan_own(game)?;
     if game.bind.is_empty() {
-        return Ok((files, roots));
+        if game.folders_here.is_empty() {
+            return Ok((files, roots));
+        }
+        let mut out: BTreeMap<String, LocalFile> = BTreeMap::new();
+        for mut f in files {
+            let Some(line) = crate::placement::to_line(&game.folders_here, &f.logical) else { continue };
+            f.logical = line;
+            out.insert(f.logical.to_lowercase(), f);
+        }
+        return Ok((out.into_values().collect(), roots));
     }
     from_newer(game)?;
     let found = match bind::has_wgs(&game.bind) {
@@ -719,6 +868,12 @@ pub fn scan_own(game: &GameEntry) -> Result<(Vec<LocalFile>, BTreeMap<String, Pa
 
     for at in &wanted.saves {
         let root = &at.root;
+        // Beside Ludusavi's locations, one of the user's that this device
+        // can't place (a root it doesn't have) is left out: the others
+        // still are the saves. Scans are frequent, so it isn't logged.
+        if spec.ludusavi_title.is_some() && spec::resolve_root_name(root, &roots).is_none() {
+            continue;
+        }
         let base = spec::resolve_root_name(root, &roots).ok_or_else(|| {
             // A Switch game's saves live in an emulator's NAND: without one there is nowhere to put them.
             if root.starts_with("nxsave") || root.starts_with("nxdevice") {
@@ -839,6 +994,7 @@ pub fn build(
         locked: false,
         game_version: crate::crosssaves::local_version(game, &local.files, &local.roots),
         installed_version: crate::gamebackup::version::installed(game),
+        scanned: Some(scanned_folders(game, local)),
     };
     let zip_path = paths::staging_dir().join(format!("{id}.zip"));
     write_zip(&zip_path, local, &meta)?;
@@ -896,6 +1052,7 @@ pub fn build_from_files(
         locked: false,
         game_version,
         installed_version: None,
+        scanned: None,
     };
     let zip_path = paths::staging_dir().join(format!("{id}.zip"));
     let file = File::create(&zip_path)?;
@@ -987,7 +1144,8 @@ pub fn resolve_logical(roots: &BTreeMap<String, PathBuf>, logical: &str) -> Resu
 /// it back.
 pub fn apply(zip_path: &Path, meta: &SnapshotMeta, game: &GameEntry) -> Result<()> {
     let mut archive = zip::ZipArchive::new(File::open(zip_path)?)?;
-    apply_with(&meta.files, game, &mut |path, out| {
+    let how = Restore { scanned: meta.scanned.as_deref(), keep_places: false };
+    apply_with(&meta.files, &how, game, &mut |path, out| {
         let mut entry =
             archive.by_name(&format!("files/{path}")).map_err(|_| anyhow!(crate::tr!("快照中缺少文件 {}", "The snapshot is missing the file {}", path)))?;
         std::io::copy(&mut entry, out)?;
@@ -995,10 +1153,21 @@ pub fn apply(zip_path: &Path, meta: &SnapshotMeta, game: &GameEntry) -> Result<(
     })
 }
 
+/// What a restore knows of the version beside its files.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Restore<'a> {
+    /// The folders its device looked for saves in ([`SnapshotMeta::scanned`]).
+    pub scanned: Option<&'a [String]>,
+    /// Folders worked out here for its files are noted for later
+    /// ([`crate::placement::place`]): it is the line's newest version, whose
+    /// paths the next ones keep. Otherwise they serve this restore only.
+    pub keep_places: bool,
+}
+
 /// [`apply`], from a folder that holds the snapshot's files as
 /// `<dir>/<path>` (what [`crate::cloud::saves::fetch`] leaves).
-pub fn apply_dir(dir: &Path, files: &[FileEntry], game: &GameEntry) -> Result<()> {
-    apply_with(files, game, &mut |path, out| {
+pub fn apply_dir(dir: &Path, files: &[FileEntry], how: &Restore, game: &GameEntry) -> Result<()> {
+    apply_with(files, how, game, &mut |path, out| {
         let src = resolve_in(dir, path)?;
         let mut file = File::open(&src).map_err(|_| anyhow!(crate::tr!("快照中缺少文件 {}", "The snapshot is missing the file {}", path)))?;
         std::io::copy(&mut file, out)?;
@@ -1007,27 +1176,31 @@ pub fn apply_dir(dir: &Path, files: &[FileEntry], game: &GameEntry) -> Result<()
 }
 
 /// `content(path, out)` writes the content of the snapshot's file `path`.
-fn apply_with(files: &[FileEntry], game: &GameEntry, content: &mut dyn FnMut(&str, &mut File) -> Result<()>) -> Result<()> {
+fn apply_with(files: &[FileEntry], how: &Restore, game: &GameEntry, content: &mut dyn FnMut(&str, &mut File) -> Result<()>) -> Result<()> {
     from_newer(game)?;
     if bind::has_wgs(&game.bind) {
-        return apply_coded(files, game, content);
+        return apply_coded(files, how.scanned, game, content);
     }
+    // Folders of this device for files of the version that have none yet.
+    let placed = crate::placement::place(game, files, how.keep_places)?;
+    let game = placed.as_ref().unwrap_or(game);
     let (current, roots) = scan(game).unwrap_or_else(|_| {
         let s = spec::effective(game);
         (Vec::new(), spec::resolve_roots(game, &s).unwrap_or_default())
     });
     // Where each file is in this version of the game: its path in the save
-    // line, or the folder bound to it.
+    // line, the folder here that stands for its folder, or the folder bound
+    // to it.
     let mut own = Vec::with_capacity(files.len());
     for fe in files {
+        validate_logical(&fe.path)?;
         if game.bind.is_empty() {
-            own.push(fe.path.clone());
+            own.push(crate::placement::to_here(&game.folders_here, &fe.path));
         } else {
-            validate_logical(&fe.path)?;
             own.push(bind::to_local(&game.bind, &fe.path).ok_or_else(|| no_place_here(game, &fe.path))?);
         }
     }
-    write_files(files, &own, current, roots, game, content)
+    write_files(files, &own, how.scanned, current, roots, game, content)
 }
 
 fn no_place_here(game: &GameEntry, path: &str) -> anyhow::Error {
@@ -1091,7 +1264,7 @@ fn put_back(e: anyhow::Error, begun: Vec<wgs::Replacement>, say_unchanged: bool)
 ///   ([`wgs::Replacement`]).
 /// - Plain files the version has besides are written afterwards, all or
 ///   nothing as ever; when that fails, the containers are put back too.
-fn apply_coded(files: &[FileEntry], game: &GameEntry, content: &mut dyn FnMut(&str, &mut File) -> Result<()>) -> Result<()> {
+fn apply_coded(files: &[FileEntry], scanned: Option<&[String]>, game: &GameEntry, content: &mut dyn FnMut(&str, &mut File) -> Result<()>) -> Result<()> {
     let refuse = |msg: String| anyhow!(msg).context(unchanged());
     let (own, roots) = scan_own(game)?;
     let found = decode(own)?;
@@ -1208,7 +1381,7 @@ fn apply_coded(files: &[FileEntry], game: &GameEntry, content: &mut dyn FnMut(&s
         })
         .collect();
     if !plain.is_empty() || !current.is_empty() {
-        if let Err(e) = write_files(&plain, &plain_own, current, roots, game, content) {
+        if let Err(e) = write_files(&plain, &plain_own, scanned, current, roots, game, content) {
             // The error says how the plain files were left.
             return Err(put_back(e, begun, false));
         }
@@ -1237,6 +1410,7 @@ fn apply_coded(files: &[FileEntry], game: &GameEntry, content: &mut dyn FnMut(&s
 fn write_files(
     files: &[FileEntry],
     own: &[String],
+    scanned: Option<&[String]>,
     current: Vec<LocalFile>,
     mut roots: BTreeMap<String, PathBuf>,
     game: &GameEntry,
@@ -1273,6 +1447,8 @@ fn write_files(
     }
     // Resolve every destination first so nothing is written if a root is missing.
     let mut plan = Vec::with_capacity(kept.len());
+    // Where the version's files are on this device: saves there stay.
+    let mut keep: HashSet<String> = HashSet::with_capacity(kept.len());
     for (fe, path, below) in kept {
         if spec::unplaced(game, path) {
             bail!(crate::tr!(
@@ -1282,6 +1458,7 @@ fn write_files(
             ));
         }
         let dest = resolve_logical(&roots, path)?;
+        keep.insert(crate::util::norm_path(&dest.to_string_lossy()));
         if through_link(&dest, below) {
             skipped.push(&fe.path);
             continue;
@@ -1302,7 +1479,6 @@ fn write_files(
             ));
         }
     }
-    let keep: HashSet<String> = files.iter().map(|f| f.path.to_lowercase()).collect();
     // One file per place. A scan never gives two names that differ in case
     // only, but a version something else wrote might, and on Windows they
     // are one file: the later one wins, as it always did.
@@ -1404,8 +1580,12 @@ fn write_files(
             }
         }
     }
+    // A save here the version lacks goes, where the version's device
+    // looked for saves: elsewhere it is one that device never saw.
+    let looked = looked_in(game, scanned, wanted.as_ref(), &roots, &plan);
     for f in current {
-        if !keep.contains(&f.logical.to_lowercase()) {
+        let at = crate::util::norm_path(&f.abs.to_string_lossy());
+        if !keep.contains(&at) && looked.iter().any(|base| under(base, &at)) {
             let _ = std::fs::remove_file(&f.abs);
         }
     }
@@ -1413,6 +1593,52 @@ fn write_files(
         crate::emulators::finish_restore(a, &roots)?;
     }
     Ok(())
+}
+
+/// The folder `folder` (`root/path`) on this device: `None` when its root
+/// isn't known here, or it isn't a safe path.
+fn resolve_folder(roots: &BTreeMap<String, PathBuf>, folder: &str) -> Option<PathBuf> {
+    if folder.contains(['\\', ':']) {
+        return None;
+    }
+    let (root, rest) = folder.split_once('/').unwrap_or((folder, ""));
+    if root.is_empty() || rest.split('/').any(|c| c == "." || c == "..") {
+        return None;
+    }
+    let base = spec::resolve_root_name(root, roots)?;
+    Some(rest.split('/').filter(|c| !c.is_empty()).fold(base, |p, c| p.join(c)))
+}
+
+/// Whether `path` is the folder `base` or below it (both from
+/// [`crate::util::norm_path`]).
+fn under(base: &str, path: &str) -> bool {
+    let sep = std::path::MAIN_SEPARATOR;
+    path.strip_prefix(base).is_some_and(|rest| rest.is_empty() || rest.starts_with(sep) || base.ends_with(sep))
+}
+
+/// The folders on this device (from [`crate::util::norm_path`]) in which a
+/// restore removes the saves the version lacks: those the version's device
+/// looked for saves in (`scanned`), where they are here
+/// ([`crate::placement::folders_here`]). Without that record (a version of
+/// a Ludonimbus before 1.2, files from elsewhere): the save locations here
+/// (`wanted`) that got a file of the version, or the folders that did.
+fn looked_in(
+    game: &GameEntry,
+    scanned: Option<&[String]>,
+    wanted: Option<&Locations>,
+    roots: &BTreeMap<String, PathBuf>,
+    plan: &[(&FileEntry, PathBuf)],
+) -> Vec<String> {
+    let norm = |p: &Path| crate::util::norm_path(&p.to_string_lossy());
+    let resolved = |folders: Vec<String>| -> Vec<String> { folders.iter().filter_map(|f| resolve_folder(roots, f)).map(|p| norm(&p)).collect() };
+    if let Some(scanned) = scanned {
+        return resolved(scanned.iter().flat_map(|f| crate::placement::folders_here(game, f)).collect());
+    }
+    let written: Vec<String> = plan.iter().map(|(_, dest)| norm(dest)).collect();
+    match wanted {
+        Some(w) => resolved(w.saves.iter().map(base_of).collect()).into_iter().filter(|base| written.iter().any(|w| under(base, w))).collect(),
+        None => plan.iter().filter_map(|(_, dest)| dest.parent()).map(norm).collect(),
+    }
 }
 
 /// Keep a copy of a snapshot on this PC (safety net for pre-restore copies).

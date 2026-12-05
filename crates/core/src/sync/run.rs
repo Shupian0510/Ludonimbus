@@ -153,7 +153,7 @@ fn run(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Trigger, ga
 pub(super) fn fresh(ctx: &Ctx, game: &GameEntry) -> GameEntry {
     let now = config::load().ok().and_then(|c| c.game(&game.key).cloned());
     let Some(now) = now else { return game.clone() };
-    let game = GameEntry { record: now.record, bind: now.bind, declined: now.declined, store: now.store, ..game.clone() };
+    let game = GameEntry { record: now.record, bind: now.bind, folders_here: now.folders_here, declined: now.declined, store: now.store, ..game.clone() };
     if let Ok(cloud) = ctx.cloud() {
         cloud.know(&game);
     }
@@ -179,11 +179,16 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
     let joined = crate::join::auto(cloud, game);
     let game = joined.as_ref().unwrap_or(game);
     let launching = trigger == Trigger::PreLaunch;
-    let mut s = match Session::open(ctx, cloud, game) {
-        Ok(s) => s,
+    let line = match cloud.open(&game.key) {
+        Ok(l) => l,
         Err(e) if cloud::is_unavailable(&e) => return offline(ctx, game, trigger, e),
         Err(e) => return Err(e),
     };
+    // Saves here, first sync here: the line's folders this device keeps
+    // elsewhere are settled before anything is scanned and compared.
+    let placed = crate::placement::first_look(cloud, game, &line, true);
+    let game = placed.as_ref().unwrap_or(game);
+    let mut s = Session::over(ctx, cloud, game, line)?;
     s.gate = gate.clone();
     // Given up while the line was read: nothing more happens.
     gate.check()?;
@@ -201,6 +206,10 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
         }
         gate.check()?;
         gate.set_phase(Phase::Checking);
+    }
+    // Nowhere to put the line's saves here: the game page asks where.
+    if let Some(e) = crate::placement::nowhere(cloud, game, &s.line) {
+        return Err(e);
     }
     let local = s.local()?;
     // A version of the line that misses a pack, which this device can make
@@ -569,6 +578,20 @@ pub fn check(ctx: &Ctx, game: &GameEntry) -> StatusReport {
             report.message = Some(format!("{e:#}"));
             return report;
         }
+    };
+    // Saves here that are the line's in other folders, as the first sync
+    // will find them (nothing is noted by a check): compared as the same.
+    // Not looked for when they are the line's newest as they are.
+    let same = line.view.usable().head_entries().last().is_none_or(|h| h.content_hash == local.hash);
+    let placed = if same || local.files.is_empty() { None } else { crate::placement::first_look(cloud, game, &line, false) };
+    let (game, local) = match placed.as_ref().map(|g| (g, snapshot::local_state(g))) {
+        Some((g, Ok(l))) => {
+            report.local_files = l.files.len();
+            report.local_size = l.total_size;
+            report.local_at = l.modified();
+            (g, l)
+        }
+        _ => (game, local),
     };
     // Another platform's files that go with the saves here, for a version
     // that shares that platform's line through a rule. Nothing is fetched

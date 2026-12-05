@@ -84,6 +84,7 @@ pub mod openlist;
 pub mod otherversion;
 pub mod paths;
 pub mod pause;
+pub mod placement;
 pub mod playclock;
 pub mod played;
 pub mod playfix;

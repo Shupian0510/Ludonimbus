@@ -405,7 +405,7 @@ fn not_single_files(root: &Path) {
     assert_eq!(paths, ["install/Saves/Slot1/--containerDisplayName.chunk", "install/Saves/Slot1/Data.chunk"]);
     let before = tree(&dir);
     let (from, version) = version_of(&[("install/Saves/Slot1/--containerDisplayName.chunk", "Slot1"), ("install/Saves/Slot1/Data.chunk", "ONE")]);
-    let err = snapshot::apply_dir(&from, &version, &game).unwrap_err();
+    let err = snapshot::apply_dir(&from, &version, &Default::default(), &game).unwrap_err();
     assert!(format!("{err:#}").contains("--containerDisplayName.chunk"), "{err:#}");
     assert_eq!(tree(&dir), before);
 
@@ -416,7 +416,7 @@ fn not_single_files(root: &Path) {
     assert_eq!(snapshot::scan(&game).unwrap().0.len(), 1);
     let before = tree(&dir);
     let (from, version) = version_of(&[("install/Saves/Slot1", "ONE")]);
-    let err = snapshot::apply_dir(&from, &version, &game).unwrap_err();
+    let err = snapshot::apply_dir(&from, &version, &Default::default(), &game).unwrap_err();
     assert!(format!("{err:#}").contains("isn't a single file"), "{err:#}");
     assert_eq!(tree(&dir), before);
 }

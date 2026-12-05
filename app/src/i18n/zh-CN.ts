@@ -1706,6 +1706,13 @@ export const game = {
   tooNewHint: "旧版本的游戏读不了新版本的存档。先把这里的游戏更新到同一个版本，再到「存档」里恢复它。",
   incomplete: "最新存档不完整",
   incompleteHint: "云端最新的一份存档缺少部分文件，这台设备先用自己的存档。有这些文件的设备同步时会补上，补上以后照常同步。",
+  unplaced: {
+    short: (files: number) => `云端有 ${files} 个存档文件，不知道放在这台设备的哪里`,
+    hint: (device: string, there: string) =>
+      `它们在「${device}」上放在 ${there}。存档位置是每台设备自己的：选这台设备上这个游戏放存档的文件夹，以后就同步到那里，别的设备不受影响。`,
+    choose: "选择存档文件夹…",
+    pickTitle: "这台设备上放这个游戏存档的文件夹",
+  },
   conflictTitle: "两边都改过",
   conflictHint: "这台设备和别的设备各玩过，存档各不相同。选一份接着玩；没选的那份也会留在「存档」里，随时可以恢复。",
   cloudSide: "云端",
@@ -1823,9 +1830,9 @@ export const game = {
     excludeFolder: "排除文件夹…",
     excludePickTitle: "选择不需要同步的文件夹",
     pickProcess: "选择程序…",
-    savesHint: "每行一个，以 {install}（游戏目录）、{appdata}、{localappdata}、{documents}、{home} 开头。留空则使用内置规则。",
+    savesHint: "每行一个，以 {install}（游戏目录）、{appdata}、{localappdata}、{documents}、{home} 开头。留空则使用内置规则。只对这台设备有效，别的设备有自己的。",
     savesHintLudusavi:
-      "每行一个，以 {install}（游戏目录）、{appdata}、{localappdata}、{documents}、{home} 开头。留空则使用 Ludusavi 数据库里的位置；写了就只用写的这些。{ludusavi} 一行代表数据库里的位置，留着它就两边都用。",
+      "每行一个，以 {install}（游戏目录）、{appdata}、{localappdata}、{documents}、{home} 开头。留空则使用 Ludusavi 数据库里的位置；写了就只用写的这些。{ludusavi} 一行代表数据库里的位置，留着它就两边都用。只对这台设备有效，别的设备有自己的。",
     exclude: "排除",
     process: "游戏进程",
     builtinProcess: (procs: string[]) => `使用内置规则：${procs.join("、")}`,

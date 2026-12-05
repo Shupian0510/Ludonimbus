@@ -103,6 +103,8 @@ Open the "Settings" tab on a game's page.
 
 Click "Save settings" when done. The game's id on this device is shown at the bottom.
 
+Save locations apply to this device only: other devices have their own, and the cloud's saves go into each device's, see [Each device's own save locations](../sync/devices.md#locations).
+
 When this version shares progress with other versions (see [Several versions of one game](../sync/game-versions.md)), changing its save locations undoes the folders that were matched: it goes back to its own progress, and is asked about once more if the new location matches.
 
 "Stop managing" at the bottom only makes Ludonimbus stop handling the game: the save files on this PC aren't deleted and the game plays as before, but nothing is uploaded, synced or checked any more. The saves already in the cloud stay; the game turns grey in the game library and can be restored from the cloud at any time. A Steam shortcut made by Ludonimbus is deleted too.
