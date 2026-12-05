@@ -13,15 +13,74 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Clone, Default)]
 pub struct SaveSpec {
     pub roots: BTreeMap<String, String>,
+    /// The save locations as patterns: the user's own when they wrote any,
+    /// otherwise the rule's. Never [`LUDUSAVI`].
     pub saves: Vec<String>,
     pub exclude: Vec<String>,
     pub wait_for: Vec<String>,
     pub quiesce_absent: Vec<String>,
+    /// The title whose saves Ludusavi's database says where to find, when
+    /// they are among the game's save locations: the game has no locations
+    /// of its own, or keeps Ludusavi's with the [`LUDUSAVI`] line. `None`
+    /// once the user's own locations replace them, whatever the game's
+    /// [`GameEntry::ludusavi_title`] (which still says what the game is).
     pub ludusavi_title: Option<String>,
     pub upload_on_game_exit: bool,
 }
 
-/// Merge adapter rules with the user's overrides.
+/// The line among a game's own save locations that stands for where
+/// Ludusavi's database says the saves of its title are
+/// ([`GameEntry::ludusavi_title`]). The user's own locations replace
+/// Ludusavi's, as they replace a rule's; with this line the game keeps
+/// Ludusavi's as well.
+pub const LUDUSAVI: &str = "{ludusavi}";
+
+/// Whether `line`, one of a game's save locations, is [`LUDUSAVI`].
+pub fn is_ludusavi(line: &str) -> bool {
+    split_pattern(line).is_ok_and(|(root, rest)| root.eq_ignore_ascii_case("ludusavi") && rest.is_empty())
+}
+
+/// Check the save locations and exclusions the user wrote for `game`: each
+/// starts with a root, and [`LUDUSAVI`] is only for a game whose title is in
+/// Ludusavi's database, on a line of its own, and never an exclusion.
+pub fn check_patterns(game: &GameEntry, saves: &[String], exclude: &[String]) -> Result<()> {
+    for p in saves {
+        let (root, rest) = split_pattern(p)?;
+        if !root.eq_ignore_ascii_case("ludusavi") {
+            continue;
+        }
+        if !rest.is_empty() {
+            bail!(crate::tr!("{{ludusavi}} 要单独写一行：{p}", "{{ludusavi}} goes on a line of its own: {p}"));
+        }
+        if game.ludusavi_title.is_none() {
+            bail!(crate::tr!(
+                "「{}」不是按 Ludusavi 的数据库找存档的游戏，不能写 {{ludusavi}}",
+                "\"{}\" doesn't find its saves through Ludusavi's database, so {{ludusavi}} can't be used",
+                game.name
+            ));
+        }
+    }
+    for p in exclude {
+        if split_pattern(p)?.0.eq_ignore_ascii_case("ludusavi") {
+            bail!(crate::tr!("排除里不能写 {{ludusavi}}：{p}", "{{ludusavi}} can't be excluded: {p}"));
+        }
+    }
+    Ok(())
+}
+
+/// The save locations as a game keeps them: [`LUDUSAVI`] once, and none
+/// at all when it is the only line (that is what an empty list means).
+pub fn tidy_saves(saves: Vec<String>) -> Vec<String> {
+    if saves.iter().all(|s| is_ludusavi(s)) {
+        return Vec::new();
+    }
+    let mut seen = false;
+    saves.into_iter().filter(|s| !is_ludusavi(s) || !std::mem::replace(&mut seen, true)).collect()
+}
+
+/// Merge adapter rules with the user's overrides. The user's own save
+/// locations replace the rule's, and the ones of Ludusavi's database unless
+/// they keep the [`LUDUSAVI`] line.
 pub fn effective(game: &GameEntry) -> SaveSpec {
     let adapter = game.adapter.as_deref().and_then(adapters::find);
     let mut spec = SaveSpec::default();
@@ -36,8 +95,10 @@ pub fn effective(game: &GameEntry) -> SaveSpec {
     for (k, v) in &game.roots {
         spec.roots.insert(k.clone(), v.clone());
     }
-    if !game.saves.is_empty() {
-        spec.saves = game.saves.clone();
+    let own: Vec<String> = game.saves.iter().filter(|s| !is_ludusavi(s)).cloned().collect();
+    let keeps_ludusavi = own.len() < game.saves.len();
+    if !own.is_empty() {
+        spec.saves = own;
     }
     spec.exclude.extend(game.exclude.iter().cloned());
     for w in &game.wait_for {
@@ -52,7 +113,7 @@ pub fn effective(game: &GameEntry) -> SaveSpec {
             spec.wait_for = crate::xbox::game_processes(content);
         }
     }
-    spec.ludusavi_title = game.ludusavi_title.clone();
+    spec.ludusavi_title = game.ludusavi_title.clone().filter(|_| game.saves.is_empty() || keeps_ludusavi);
     if let Some(v) = game.upload_on_game_exit {
         spec.upload_on_game_exit = v;
     }
@@ -379,6 +440,60 @@ mod tests {
     fn splits() {
         assert_eq!(split_pattern("{install}/save/**").unwrap(), ("install".into(), "save/**".into()));
         assert!(split_pattern("C:/x").is_err());
+    }
+
+    fn ludusavi_game(saves: &[&str]) -> GameEntry {
+        GameEntry {
+            name: "Fake Game".into(),
+            ludusavi_title: Some("Fake Game".into()),
+            saves: saves.iter().map(|s| s.to_string()).collect(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn own_save_locations_replace_ludusavis_unless_its_line_stays() {
+        // Nothing of its own: where Ludusavi's database says.
+        let spec = effective(&ludusavi_game(&[]));
+        assert_eq!(spec.ludusavi_title.as_deref(), Some("Fake Game"));
+        assert!(spec.saves.is_empty());
+
+        // The user's own folder: only that.
+        let spec = effective(&ludusavi_game(&["{steamuser}/123/remote/**"]));
+        assert_eq!(spec.ludusavi_title, None);
+        assert_eq!(spec.saves, ["{steamuser}/123/remote/**"]);
+
+        // With Ludusavi's line: both, and the line itself is no pattern.
+        let spec = effective(&ludusavi_game(&["{ludusavi}", "{documents}/Extra/**"]));
+        assert_eq!(spec.ludusavi_title.as_deref(), Some("Fake Game"));
+        assert_eq!(spec.saves, ["{documents}/Extra/**"]);
+        let spec = effective(&ludusavi_game(&["{Ludusavi}/"]));
+        assert_eq!(spec.ludusavi_title.as_deref(), Some("Fake Game"));
+        assert!(spec.saves.is_empty());
+
+        // A game that isn't in Ludusavi's database: the line means nothing.
+        let custom = GameEntry { ludusavi_title: None, ..ludusavi_game(&["{ludusavi}", "{install}/save"]) };
+        let spec = effective(&custom);
+        assert_eq!(spec.ludusavi_title, None);
+        assert_eq!(spec.saves, ["{install}/save"]);
+    }
+
+    #[test]
+    fn ludusavis_line_is_checked_and_kept_once() {
+        let game = ludusavi_game(&[]);
+        let s = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        check_patterns(&game, &s(&["{ludusavi}", "{install}/save/**"]), &s(&["{install}/save/cache"])).unwrap();
+        // Not part of a path, not excluded, not for a game Ludusavi doesn't know.
+        assert!(check_patterns(&game, &s(&["{ludusavi}/save"]), &[]).is_err());
+        assert!(check_patterns(&game, &[], &s(&["{ludusavi}"])).is_err());
+        let custom = GameEntry { ludusavi_title: None, ..game.clone() };
+        assert!(check_patterns(&custom, &s(&["{ludusavi}"]), &[]).is_err());
+        assert!(check_patterns(&game, &s(&["C:/Saves"]), &[]).is_err());
+
+        assert!(tidy_saves(s(&["{ludusavi}"])).is_empty());
+        assert!(tidy_saves(s(&["{ludusavi}", " {LUDUSAVI} "])).is_empty());
+        assert_eq!(tidy_saves(s(&["{ludusavi}", "{install}/a", "{ludusavi}"])), ["{ludusavi}", "{install}/a"]);
+        assert_eq!(tidy_saves(s(&["{install}/a"])), ["{install}/a"]);
     }
 
     #[test]

@@ -9,10 +9,12 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 ### 中文
 
 - 设备的时钟慢了时，后加的另一个版本不再顶替游戏原来的卡片，问「共用进度？」时先问的仍是共用的那份存档。
+- 按 Ludusavi 数据库找存档的游戏，在「设置」里写了存档位置，就按写的同步（以前写了不起作用，同步的还是数据库里的位置）。想同时保留数据库的位置，留一行 `{ludusavi}`；以前就写过存档位置的游戏，更新后会自动加上这一行，原来同步的文件一个不少，不需要可以删掉。「排除」对数据库找到的文件也有效了。
 
 ### English
 
 - On a device whose clock is behind, another version added later no longer takes over the game's card; "Share the progress?" still asks about the shared saves first.
+- For games whose saves Ludusavi's database finds, the save locations you write in Settings are now the ones synced (before, they made no difference and the database's were synced). To keep the database's as well, keep a `{ludusavi}` line; games that already had their own locations get this line when you update, so nothing they synced is left out, and you can remove it. "Exclude" now applies to the files the database finds too.
 
 ## 1.1.1
 

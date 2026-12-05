@@ -572,10 +572,14 @@ function game(key: string, name: string, appid: number, platform: string, exe: s
     install: exe.replace(/\\[^\\]+$/, ""),
     args: "",
     saves,
+    // Worked out from the rest below, as overview.rs does.
+    ownSaves: [],
+    byLudusavi: false,
     exclude: [],
     waitFor: [],
     customSaves: false,
-    defaultSaves: saves,
+    // `{ludusavi}` here only marks a game Ludusavi finds the saves of.
+    defaultSaves: saves.filter((s) => s !== "{ludusavi}"),
     defaultWaitFor: key === "zelda-oot-longshot" ? ["longshot.exe"] : [],
     uploadOnGameExit: key === "zelda-oot-longshot",
     hasGameProcess: key === "zelda-oot-longshot",
@@ -614,6 +618,9 @@ function game(key: string, name: string, appid: number, platform: string, exe: s
     ...extra,
   };
   if (!extra.format) g.format = mockFormat(g);
+  // The list the game keeps (spec::effective): its own replaces Ludusavi's unless {ludusavi} stays in it.
+  if (g.customSaves && !extra.ownSaves) g.ownSaves = g.saves;
+  if (extra.byLudusavi === undefined) g.byLudusavi = !!g.ludusaviTitle && !g.adapter && (!g.customSaves || g.ownSaves.includes("{ludusavi}"));
   return g;
 }
 

@@ -16,6 +16,10 @@ Save locations for regular PC games come from [Ludusavi](https://github.com/mtke
 | Xbox app (PC Game Pass) | Can be added to Steam and started through `gamelaunchhelper.exe` in the game folder; see [Add to Steam](../steam/add-to-steam.md#xbox) |
 | Steam store games | Games installed in Steam that Steam Cloud already syncs are listed apart; you normally don't need to add them |
 
+## When the database's locations are wrong
+
+Write the right save locations in the game's Settings tab: once you write some, only those are synced. To keep the database's locations as well, keep a `{ludusavi}` line; see [Writing save locations](../reference/settings.md#ludusavi-line). Reporting it in Ludonimbus, or correcting it on PCGamingWiki, fixes it for everyone.
+
 ## Not supported
 
 - Games that keep their saves **in the registry** can't be synced yet (the scan lists them separately as "Saves in the registry").

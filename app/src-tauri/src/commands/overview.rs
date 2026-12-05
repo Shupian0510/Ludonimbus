@@ -59,9 +59,17 @@ pub struct GameView {
     install: Option<String>,
     args: String,
     saves: Vec<String>,
+    /// The save locations as the game keeps them (`{ludusavi}` when it
+    /// keeps Ludusavi's beside the user's own): what its settings edit.
+    own_saves: Vec<String>,
+    /// Ludusavi's database says where its saves are, alone or beside the
+    /// user's own locations (`spec::SaveSpec::ludusavi_title`).
+    by_ludusavi: bool,
     exclude: Vec<String>,
     wait_for: Vec<String>,
     custom_saves: bool,
+    /// What an empty list of save locations means: the rule's, or for a
+    /// game in Ludusavi's database the locations it gives on this PC.
     default_saves: Vec<String>,
     default_wait_for: Vec<String>,
     /// Effective: upload when the game process exits, not when the launcher closes.
@@ -213,10 +221,16 @@ fn game_view(
         install: spec::install_dir(g).map(|p| p.display().to_string()),
         args: g.args.clone(),
         saves: eff.saves.clone(),
+        own_saves: g.saves.clone(),
+        by_ludusavi: eff.ludusavi_title.is_some(),
         exclude: g.exclude.clone(),
         wait_for: g.wait_for.clone(),
         custom_saves: !g.saves.is_empty(),
-        default_saves: adapter.map(|a| a.saves.clone()).unwrap_or_default(),
+        default_saves: match adapter {
+            Some(a) => a.saves.clone(),
+            None if g.ludusavi_title.is_some() => g.ludusavi_saves.clone(),
+            None => Vec::new(),
+        },
         default_wait_for: adapter.map(|a| a.wait_for.clone()).unwrap_or_default(),
         upload_on_game_exit: eff.upload_on_game_exit,
         has_game_process: !eff.wait_for.is_empty(),

@@ -145,11 +145,10 @@ fn clean(list: Vec<String>) -> Vec<String> {
 #[tauri::command]
 pub async fn update_game(key: String, patch: GamePatch) -> CmdResult<()> {
     blocking(move || {
-        let saves = patch.saves.map(clean);
+        // The user's own save locations replace the rule's and Ludusavi's (`spec::effective`).
+        let saves = patch.saves.map(clean).map(spec::tidy_saves);
         let exclude = patch.exclude.map(clean);
-        for p in saves.iter().flatten().chain(exclude.iter().flatten()) {
-            spec::split_pattern(p)?;
-        }
+        spec::check_patterns(config::load()?.require_game(&key)?, saves.as_deref().unwrap_or_default(), exclude.as_deref().unwrap_or_default())?;
         // Folders matched with another version's say where the files were:
         // with another save location the game keeps its saves apart again.
         if let Some(new) = &saves {

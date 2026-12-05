@@ -903,6 +903,9 @@ function Files({ game }: { game: GameView }) {
   );
 }
 
+/** The save-location line that keeps Ludusavi's locations beside the user's own (`spec::LUDUSAVI`). */
+const LUDUSAVI_LINE = "{ludusavi}";
+
 function Config({
   game,
   allGames,
@@ -921,7 +924,10 @@ function Config({
   const [source, setSource] = useState(game.source.label ?? "");
   // Suggestions: the groups already in the library (emulators, the user's own…).
   const sourceNames = useMemo(() => groupBySource(allGames).groups.map((e) => e.group.label), [allGames]);
-  const [saves, setSaves] = useState(game.customSaves ? game.saves.join("\n") : "");
+  // The game's own list ({ludusavi} included), which replaces the rule's or Ludusavi's locations.
+  const [saves, setSaves] = useState(game.customSaves ? game.ownSaves.join("\n") : "");
+  // Empty means the locations in Ludusavi's database (not a rule's).
+  const fromLudusavi = !game.adapter && !!game.ludusaviTitle;
   const [exclude, setExclude] = useState(game.exclude.join("\n"));
   const [waitFor, setWaitFor] = useState(game.waitFor.join("\n"));
   const [args, setArgs] = useState(game.args);
@@ -945,17 +951,20 @@ function Config({
   };
 
   const [scanning, setScanning] = useState(false);
-  const append = (set: (f: (s: string) => string) => void, items: string[]) =>
+  /** Adds `items` to a list; an empty one starts as what it means (`empty`). */
+  const append = (set: (f: (s: string) => string) => void, items: string[], empty: string[] = []) =>
     set((s) => {
-      const have = lines(s);
+      const have = lines(s).length ? lines(s) : empty;
       const add = items.filter((i) => !have.some((h) => h.toLowerCase() === i.toLowerCase()));
       return [...have, ...add].join("\n");
     });
+  // Adding a folder keeps what the list stood for: Ludusavi's locations stay, as {ludusavi}.
+  const appendSaves = (items: string[]) => append(setSaves, items, fromLudusavi ? [LUDUSAVI_LINE] : []);
 
   const addFolder = async () => {
     const dir = await api.pickFolder(msg().saveFinder.pickTitle, game.install);
     if (!dir) return;
-    append(setSaves, [await api.folderToPattern(dir, game.exe)]);
+    appendSaves([await api.folderToPattern(dir, game.exe)]);
   };
 
   const excludeFolder = async () => {
@@ -1032,14 +1041,20 @@ function Config({
         </label>
         <label>
           <span>
-            {c.saves} <Hint text={c.savesHint} />
+            {c.saves} <Hint text={fromLudusavi ? c.savesHintLudusavi : c.savesHint} />
           </span>
           <div className="field-stack">
             <textarea
               className="input mono"
               rows={3}
               value={saves}
-              placeholder={game.defaultSaves.length ? c.builtinSaves(game.defaultSaves) : "{install}/save/**"}
+              placeholder={
+                fromLudusavi
+                  ? c.ludusaviSaves(game.defaultSaves)
+                  : game.defaultSaves.length
+                    ? c.builtinSaves(game.defaultSaves)
+                    : "{install}/save/**"
+              }
               onChange={(e) => setSaves(e.target.value)}
             />
             <div className="row">
@@ -1098,7 +1113,7 @@ function Config({
         <p className="muted small">{c.gameId(game.key)}</p>
       </div>
       {/* Outside the form: its label grid would squash the candidate rows. */}
-      {scanning && <SaveScan game={game} onAdd={(p) => append(setSaves, p)} onClose={() => setScanning(false)} />}
+      {scanning && <SaveScan game={game} onAdd={appendSaves} onClose={() => setScanning(false)} />}
     </>
   );
 }
