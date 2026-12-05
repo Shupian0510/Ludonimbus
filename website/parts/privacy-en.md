@@ -19,7 +19,7 @@ If you choose to connect Google Drive, Ludonimbus asks for these permissions:
 ## How the data is stored
 
 - Data is transferred directly between your computer and Google's servers over HTTPS. It never passes through any server run by the developer.
-- The Google sign-in token is stored on your computer in the Windows Credential Manager (the system keyring on Linux). App settings and sync state are stored locally in `%APPDATA%\Ludonimbus` (`~/.config/Ludonimbus` on Linux); logs stay on your computer, except the latest lines in a problem report you send (with your user name and the like taken out, see [Problem reports](#problem-reports)).
+- The Google sign-in token is stored on your computer in the Windows Credential Manager (on Linux the system keyring, or a file only your account can read on a Steam Deck and other systems with Game Mode, or when there is no keyring). App settings and sync state are stored locally in `%APPDATA%\Ludonimbus` (`~/.config/Ludonimbus` on Linux); logs stay on your computer, except the latest lines in a problem report you send (with your user name and the like taken out, see [Problem reports](#problem-reports)).
 - Saves you delete in Ludonimbus stay in the `Ludonimbus` folder. You can put them back under Recently deleted in Ludonimbus for 30 days; after that Ludonimbus deletes them for good.
 
 ## Sharing
@@ -91,7 +91,7 @@ The Baidu Netdisk entry in Ludonimbus's Settings explains both steps under "How 
 - To delete everything Ludonimbus stored in Baidu Netdisk, delete the folder 我的应用数据/Ludonimbus. Revoking access does not delete these files by itself.
 - All of these deletions happen only inside 我的应用数据/Ludonimbus.
 
-**Your Baidu app's keys.** You enter your app's AppKey, SecretKey and app name to connect. The SecretKey is kept only in the Windows Credential Manager (the system keyring on Linux, or a file only your account can read when there is none) and is never written to the settings file; it is deleted when you disconnect or switch to another app. The AppKey and app name are not secret and are kept in the local settings file. All three are sent only to Baidu (`openapi.baidu.com`, when signing in and renewing the authorization), never to the Ludonimbus developer or any third party.
+**Your Baidu app's keys.** You enter your app's AppKey, SecretKey and app name to connect. The SecretKey is kept only in the Windows Credential Manager (the system keyring on Linux, or a file only your account can read on a Steam Deck and other systems with Game Mode, or when there is no keyring) and is never written to the settings file; it is deleted when you disconnect or switch to another app. The AppKey and app name are not secret and are kept in the local settings file. All three are sent only to Baidu (`openapi.baidu.com`, when signing in and renewing the authorization), never to the Ludonimbus developer or any third party.
 
 ## Problem reports {#problem-reports}
 
