@@ -27,10 +27,12 @@ use chrono::Utc;
 /// Keep the saves as they are now for good, under a name (a kept save).
 ///
 /// When the cloud already has a version with this content, that one is
-/// kept. Otherwise a version is uploaded: the newest of the line when the
-/// saves here are what the line would get next anyway, and beside the
-/// history when not (the cloud has something newer, or there is a conflict
-/// to settle), so that keeping a save never decides anything for the user.
+/// kept; not one marked as missing a pack, which can't be restored, so
+/// keeping it would keep nothing. Otherwise a version is uploaded: the
+/// newest of the line when the saves here are what the line would get next
+/// anyway, and beside the history when not (the cloud has something newer,
+/// or there is a conflict to settle), so that keeping a save never decides
+/// anything for the user.
 pub fn backup_now(ctx: &Ctx, game: &GameEntry, comment: &str) -> Result<Outcome> {
     let _lock = lock_game(&game.key, &Gate::default())?;
     let game = &fresh(ctx, game);
@@ -64,7 +66,7 @@ pub fn backup_now(ctx: &Ctx, game: &GameEntry, comment: &str) -> Result<Outcome>
     };
     flush(cloud, &mut s.line, Some(game), None)?;
     let local = with_carried(Some(cloud), game, Some((&s.line.place, &s.line.view)), true, local)?;
-    let same = s.line.view.snapshots.iter().rev().find(|x| x.content_hash == local.hash).map(|x| x.id.clone());
+    let same = s.line.view.snapshots.iter().rev().find(|x| x.content_hash == local.hash && !x.is_incomplete()).map(|x| x.id.clone());
     let outcome = if let Some(id) = same {
         ready_to_write(cloud, &mut s.line, Some(game))?;
         saves::keep(cloud.files(), &s.line.place, &s.line.view, &id, comment, cloud.device_id(), Utc::now())?;

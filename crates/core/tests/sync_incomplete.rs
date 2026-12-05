@@ -238,6 +238,8 @@ fn versions_that_miss_a_pack() {
     nowhere(&tmp.path().join("nowhere"));
     broken_newest(&tmp.path().join("broken"));
     let_go(&tmp.path().join("let-go"));
+    kept_before_replaced(&tmp.path().join("kept"));
+    kept_by_hand(&tmp.path().join("by-hand"));
 }
 
 /// A device tells the others at once which version it builds on, when that
@@ -466,4 +468,66 @@ fn let_go(root: &Path) {
     c.activate();
     assert_eq!(pulled(run(&store, Trigger::PreLaunch)), v3);
     assert_eq!(c.saves(), a.saves());
+}
+
+/// Two versions of a small save from A. B's saves are still the first one,
+/// whose pack has gone from the cloud since: a third device, C, asked for
+/// that version, and it is marked. Returns the cloud, B (the active device),
+/// C and both versions.
+fn first_version_gone(root: &Path) -> (Net, Device, Device, String, String) {
+    let store = Net::default();
+    let a = Device::new(root, "PC-A");
+    a.small("one");
+    let v1 = uploaded(run(&store, Trigger::AutoExit));
+    let b = Device::new(root, "PC-B");
+    assert_eq!(pulled(run(&store, Trigger::PreLaunch)), v1);
+    a.activate();
+    a.small("two");
+    let v2 = uploaded(run(&store, Trigger::AutoExit));
+    store.remove_all(&format!("{v1}.zip"));
+    let c = Device::new(root, "PC-C");
+    let on_c = ctx(&store);
+    assert!(sync::restore(&on_c, &on_c.game(KEY).unwrap(), &v1).is_err());
+    assert_eq!(store.marks(), BTreeSet::from([v1.clone()]));
+    b.activate();
+    (store, b, c, v1, v2)
+}
+
+/// Every pack of version `id` is in the cloud.
+fn assert_whole(store: &Net, id: &str) {
+    for pack in manifest(store, id).packs() {
+        assert!(store.has(&format!("{pack}.zip")), "{id} refers to {pack}, which is gone");
+    }
+}
+
+/// Saves that are about to be replaced are kept first, unless the cloud has
+/// them already. A version that misses a pack has nothing, whatever its
+/// content was: the saves here go up beside the history, and the replacement
+/// can be taken back.
+fn kept_before_replaced(root: &Path) {
+    let (store, b, _, v1, v2) = first_version_gone(root);
+    // Before playing, so nothing is put back first.
+    assert_eq!(pulled(run(&store, Trigger::PreLaunch)), v2);
+    assert_eq!(b.saves()["slot1.sav"], b"two");
+    let replaced = sync::undoable(KEY).expect("what was here can be had back");
+    assert_ne!(replaced.back, v1, "a version that misses a pack is no copy of the saves");
+    assert_whole(&store, &replaced.back);
+    let here = ctx(&store);
+    sync::undo(&here, &here.game(KEY).unwrap()).unwrap();
+    assert_eq!(b.saves()["slot1.sav"], b"one");
+}
+
+/// The same for the saves the user keeps by hand (「备份」): the version that
+/// misses a pack isn't kept in their place.
+fn kept_by_hand(root: &Path) {
+    let (store, b, c, v1, _) = first_version_gone(root);
+    let here = ctx(&store);
+    let kept = uploaded(sync::backup_now(&here, &here.game(KEY).unwrap(), "before the boss").unwrap());
+    assert_ne!(kept, v1);
+    assert_whole(&store, &kept);
+    // And it can be had back, on a device that never had those saves.
+    c.activate();
+    let on_c = ctx(&store);
+    sync::restore(&on_c, &on_c.game(KEY).unwrap(), &kept).unwrap();
+    assert_eq!(c.saves(), b.saves());
 }

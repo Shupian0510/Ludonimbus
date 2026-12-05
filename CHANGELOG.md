@@ -13,6 +13,7 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 - 存档位置是每台设备自己的：游戏设置里写的位置只对这台设备有效，不再随云端带到别的设备。别的设备的存档恢复到这台设备时，放进这台设备的存档位置：文件名对得上的自动放进对应的文件夹，只有一个空着的存档位置就放进那里；都说不清时什么也不写，游戏页提示选择这台设备上的存档文件夹，选一次以后就同步到那里。
 - 按 Ludusavi 数据库找存档的游戏，数据库里查不到它在这台设备上的存档位置时，恢复存档不再按存档自带的路径直接写文件：只写进你在「存档位置」里写的文件夹和这台设备上已经找到的存档文件。文件都在一个文件夹里时，游戏页请你选择这台设备上的存档文件夹；否则什么也不写，并说明原因。这种情况下，别人分享的存档（.lnsave）也不再收下。
 - 恢复别的设备的存档时，不再删掉那台设备根本不同步的文件夹里的文件（比如只有这台设备加的模组配置）。
+- 云端标着「不完整」的存档不再被当成本机存档的备份：本机存档被云端的存档换掉之前、点「备份」时、Switch 取回云端存档之前，内容和它一样的本机存档也照常存上去，换掉以后「撤销」得回来。
 
 ### English
 
@@ -21,6 +22,7 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 - Save locations belong to each device: the locations written in a game's settings apply to this device only and no longer travel to other devices through the cloud. Saves from another device go into this device's save locations: into the matching folder when the file names match, into the one empty save location when there is one. When nothing says, nothing is written and the game page asks for the save folder on this device; choose it once and the saves sync there from then on.
 - For games whose saves Ludusavi's database finds, when the database says nothing about the game on this device, restoring no longer writes files wherever the save's own paths point: only files under the save locations you wrote, and save files already found on this device, are written. When the files are all in one folder, the game page asks for the save folder on this device; otherwise nothing is written and the message says why. A save someone shared (.lnsave) isn't taken in either in that case.
 - Restoring another device's saves no longer deletes files in folders that device doesn't sync at all (a mod's settings only this device added, say).
+- A save in the cloud that is marked incomplete no longer counts as the backup of the saves on this device: before the cloud's saves replace them, when you back up by hand, and before a Switch takes the cloud's saves, saves with the same content are uploaded all the same, so the replacement can be undone.
 
 ## 1.1.1
 

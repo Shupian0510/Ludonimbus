@@ -125,12 +125,13 @@ impl<'a> Session<'a> {
     /// Save the saves here beside the history, unless the cloud already has
     /// the same content. Always a complete copy, and one stays on this
     /// device too. Returns the version that holds them (none when there are
-    /// no saves here).
+    /// no saves here). A version marked as missing a pack holds nothing:
+    /// with the same content in one of those, the saves here still go up.
     pub(super) fn protect(&mut self, local: &LocalState, trigger: Trigger) -> Result<Option<String>> {
         if local.is_empty() {
             return Ok(None);
         }
-        if let Some(same) = self.line.view.snapshots.iter().find(|s| s.content_hash == local.hash) {
+        if let Some(same) = self.line.view.snapshots.iter().find(|s| s.content_hash == local.hash && !s.is_incomplete()) {
             return Ok(Some(same.id.clone()));
         }
         let shot = Shot { parent: state::game(self.key()).last_synced_id, trigger: Some(trigger), side: true, ..Shot::default() };
