@@ -2769,14 +2769,14 @@ dependencies = [
 
 [[package]]
 name = "ludonimbus-agent"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "ludonimbus-core",
 ]
 
 [[package]]
 name = "ludonimbus-app"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "anyhow",
  "auto-launch",
@@ -2800,7 +2800,7 @@ dependencies = [
 
 [[package]]
 name = "ludonimbus-cli"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2811,7 +2811,7 @@ dependencies = [
 
 [[package]]
 name = "ludonimbus-core"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "aes",
  "anyhow",
@@ -2838,6 +2838,7 @@ dependencies = [
  "rcgen",
  "roxmltree",
  "rustls",
+ "rustls-native-certs",
  "serde",
  "serde_json",
  "serde_yaml",
@@ -2849,6 +2850,7 @@ dependencies = [
  "ureq",
  "url",
  "walkdir",
+ "webpki-roots 1.0.12",
  "windows-sys 0.59.0",
  "winreg 0.52.0",
  "zip 2.6.1",
@@ -2857,7 +2859,7 @@ dependencies = [
 
 [[package]]
 name = "ludonimbus-runner"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "anyhow",
  "chrono",

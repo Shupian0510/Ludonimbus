@@ -18,6 +18,10 @@
 //! Nutstore lists at most 750 entries at a time, and says in a `Link` header
 //! where the next ones are ([`WebDav::propfind_all`]).
 //!
+//! InfiniCloud (TeraCLOUD) refuses a file in a folder that isn't there with
+//! 403, where others answer 404 or 409. Whether the folder is there tells
+//! that from an account that may not write in it ([`WebDav::put`]).
+//!
 //! A server that answers busy, locked or failing (423, 429, 5xx) is asked
 //! again after a short wait ([`retry::send`]) for `PROPFIND`, `GET`, `PUT` (a
 //! whole file: a second one stores the same) and `DELETE` (a missing file is
@@ -285,12 +289,12 @@ impl WebDav {
             folder: segments(folder).map(str::to_string).collect(),
             username: username.to_string(),
             auth,
-            agent: ureq::AgentBuilder::new()
+            agent: crate::web::builder()
                 .timeout_connect(timeout)
                 .timeout_read(timeout.max(Duration::from_secs(20)))
                 .timeout_write(timeout.max(Duration::from_secs(20)))
                 .build(),
-            bulk: ureq::AgentBuilder::new().timeout_connect(timeout).timeout_read(Duration::from_secs(300)).timeout_write(Duration::from_secs(300)).build(),
+            bulk: crate::web::builder().timeout_connect(timeout).timeout_read(Duration::from_secs(300)).timeout_write(Duration::from_secs(300)).build(),
             known_dirs: Mutex::new(HashSet::new()),
             atomic: AtomicBool::new(true),
             retries: true,
@@ -457,8 +461,18 @@ impl WebDav {
             match self.once("MKCOL", url, || self.req(&self.agent, "MKCOL", url).call()) {
                 Ok(_) => return Ok(()),
                 // 405: already exists. Some servers answer 301 (redirect to the
-                // existing folder) or 409 when it exists as well.
+                // existing folder) when it exists as well.
                 Err(ureq::Error::Status(301 | 405, _)) => return Ok(()),
+                // Others 403 or 409, which otherwise say that the account may
+                // not make it or that a folder above it is missing: whether it
+                // is there tells.
+                Err(ureq::Error::Status(code @ (403 | 409), r)) => {
+                    let refused = self.error(ureq::Error::Status(code, r));
+                    return match self.propfind(url, "0", PROPFIND_LIST)? {
+                        Some(_) => Ok(()),
+                        None => Err(refused),
+                    };
+                }
                 // Locked: nothing was done. OpenList answers it while another
                 // request makes the same folder or uploads into it.
                 Err(ureq::Error::Status(423, r)) if self.retries => match retry::retry_wait(attempt, r.header("Retry-After"), Utc::now()) {
@@ -510,21 +524,22 @@ impl WebDav {
     }
 
     /// Make sure the folder holding `path` exists: one `PROPFIND` the first
-    /// time, `MKCOL`s only when it is missing.
-    fn ensure_parent_exists(&self, path: &str) -> Result<()> {
+    /// time, `MKCOL`s only when it is missing. `true` when it was missing.
+    fn ensure_parent_exists(&self, path: &str) -> Result<bool> {
         let segs: Vec<&str> = segments(path).collect();
         let parent = segs[..segs.len().saturating_sub(1)].join("/");
         if self.known_dirs.lock().unwrap().contains(&parent) {
-            return Ok(());
+            return Ok(false);
         }
         if self.propfind(&self.url(&parent, true), "0", PROPFIND_LIST)?.is_some() {
             let mut known = self.known_dirs.lock().unwrap();
             for i in 0..segs.len() {
                 known.insert(segs[..i].join("/"));
             }
-            return Ok(());
+            return Ok(false);
         }
-        self.ensure_parents(path)
+        self.ensure_parents(path)?;
+        Ok(true)
     }
 
     fn put(&self, path: &str, body: &Body) -> Result<()> {
@@ -565,6 +580,15 @@ impl WebDav {
                 Ok(_) => return Ok(()),
                 Err(ureq::Error::Status(404 | 409, _)) if !created => {
                     self.ensure_parents(path)?;
+                    created = true;
+                }
+                // InfiniCloud's answer for a missing folder, and any server's
+                // for an account that may not write there: the folder tells.
+                Err(ureq::Error::Status(403, r)) if !created => {
+                    let refused = self.error(ureq::Error::Status(403, r));
+                    if !self.ensure_parent_exists(path)? {
+                        return Err(refused);
+                    }
                     created = true;
                 }
                 Err(e) => return Err(self.error(e)),

@@ -22,6 +22,9 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 globset = "0.4"
 walkdir = "2"
 ureq = { version = "2", features = ["json"] }
+# The root certificates requests trust (web.rs): Mozilla's and the system's.
+webpki-roots = "1"
+rustls-native-certs = "0.8"
 sha2 = "0.10"
 md-5 = "0.10"
 base64 = "0.22"
@@ -40,7 +43,7 @@ zstd = { version = "0.13", default-features = false }
 # Reading compressed saves for their game version (crosssaves.rs).
 flate2 = "1"
 ico = "0.6"
-# The Switch client's LAN connection (nxlan.rs): HTTPS with a self-signed certificate.
+# Requests (web.rs), and the Switch client's LAN connection (nxlan.rs): HTTPS with a self-signed certificate.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rcgen = "0.13"
 

@@ -32,7 +32,7 @@ impl Client {
 
     /// The answer, or (as the error) what it says went wrong.
     fn call(&self, method: &str, path: &str, timeout: Duration) -> Result<Value> {
-        let agent = ureq::AgentBuilder::new().timeout(timeout).build();
+        let agent = crate::web::builder().timeout(timeout).build();
         let url = format!("http://127.0.0.1:{}{path}", self.port);
         let answer = agent.request(method, &url).set("Authorization", &format!("Bearer {}", self.token)).call();
         match answer {

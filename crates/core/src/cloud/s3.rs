@@ -209,12 +209,12 @@ impl S3 {
             key_id: key_id.trim().to_string(),
             secret: secret.to_string(),
             path_style,
-            agent: ureq::AgentBuilder::new()
+            agent: crate::web::builder()
                 .timeout_connect(timeout)
                 .timeout_read(timeout.max(Duration::from_secs(20)))
                 .timeout_write(timeout.max(Duration::from_secs(20)))
                 .build(),
-            bulk: ureq::AgentBuilder::new().timeout_connect(timeout).timeout_read(Duration::from_secs(300)).timeout_write(Duration::from_secs(300)).build(),
+            bulk: crate::web::builder().timeout_connect(timeout).timeout_read(Duration::from_secs(300)).timeout_write(Duration::from_secs(300)).build(),
         })
     }
 

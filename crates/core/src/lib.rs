@@ -124,6 +124,7 @@ pub mod transfer;
 pub mod util;
 pub mod vdf;
 pub mod vv;
+pub mod web;
 pub mod wgs;
 pub mod wrapped;
 pub mod xbox;

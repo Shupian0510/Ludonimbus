@@ -221,7 +221,7 @@ pub fn use_for_tests(pack: Pack) {
 }
 
 fn download(url: &str) -> Result<Vec<u8>> {
-    let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(20)).user_agent(&format!("Ludonimbus/{}", crate::APP_VERSION)).build();
+    let agent = crate::web::builder().timeout(Duration::from_secs(20)).user_agent(&format!("Ludonimbus/{}", crate::APP_VERSION)).build();
     let mut body = Vec::new();
     std::io::Read::read_to_end(&mut std::io::Read::take(agent.get(url).call()?.into_reader(), LARGEST + 1), &mut body)?;
     if body.len() as u64 > LARGEST {

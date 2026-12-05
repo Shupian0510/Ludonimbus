@@ -157,7 +157,7 @@ pub fn store_token(t: &Token) -> Result<()> {
 }
 
 fn agent(timeout: Duration) -> ureq::Agent {
-    ureq::AgentBuilder::new()
+    crate::web::builder()
         .timeout_connect(timeout)
         .timeout_read(timeout.max(Duration::from_secs(20)))
         .timeout_write(timeout.max(Duration::from_secs(20)))
@@ -166,7 +166,7 @@ fn agent(timeout: Duration) -> ureq::Agent {
 }
 
 fn bulk_agent(timeout: Duration) -> ureq::Agent {
-    ureq::AgentBuilder::new().timeout_connect(timeout).timeout_read(Duration::from_secs(300)).timeout_write(Duration::from_secs(300)).user_agent(UA).build()
+    crate::web::builder().timeout_connect(timeout).timeout_read(Duration::from_secs(300)).timeout_write(Duration::from_secs(300)).user_agent(UA).build()
 }
 
 /// JSON body of a response, also for HTTP error statuses (Baidu often puts
