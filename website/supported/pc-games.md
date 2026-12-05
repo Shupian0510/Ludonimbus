@@ -16,6 +16,10 @@
 | Xbox 应用（PC Game Pass） | 能加进 Steam，通过游戏文件夹里的 `gamelaunchhelper.exe` 启动，见[一键加入 Steam](../steam/add-to-steam.md#xbox) |
 | Steam 商店游戏 | 装在 Steam 里、Steam 云已经在同步的游戏会单独列出，一般不需要再添加 |
 
+## 数据库的位置不对时
+
+在游戏页的「设置」页签里写上正确的存档位置：写了就只同步写的这些。想同时保留数据库里的位置，留一行 `{ludusavi}`，见[存档位置的写法](../reference/settings.md#ludusavi-line)。也欢迎在 Ludonimbus 里反馈，或者到 PCGamingWiki 改正，所有人就都对了。
+
 ## 不支持的情况
 
 - **存档在注册表里**的游戏，暂不支持同步（扫描时单独列为「存档在注册表里」）。

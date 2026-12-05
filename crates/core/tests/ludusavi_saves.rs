@@ -1,8 +1,9 @@
 //! Games whose saves Ludusavi finds get save patterns from the rules of
 //! their title in Ludusavi's database, kept with the game: filled in for a
 //! game that has none yet, once, and again when the database changes, with
-//! the patterns the user added kept. A restore of such a game writes only
-//! files under them (or files a scan finds now), as for any other game.
+//! the locations the user added beside them (`{ludusavi}`) kept. A restore
+//! of such a game writes only files under them (or files a scan finds now),
+//! as for any other game.
 //!
 //! Everything is in a temporary folder: the data directory, Ludusavi's
 //! database (a few lines standing in for its manifest) and the game's
@@ -168,8 +169,8 @@ fn an_existing_game_gets_its_save_patterns_once() {
 #[test]
 fn a_new_database_brings_new_patterns_and_keeps_the_users() {
     let s = Setup::new();
-    // The user added a folder of their own.
-    add(GameEntry { saves: vec!["{documents}/Fake Extra/**".into()], ..s.game("fake", "Fake Game") });
+    // The user added a folder of their own beside Ludusavi's.
+    add(GameEntry { saves: vec!["{ludusavi}".into(), "{documents}/Fake Extra/**".into()], ..s.game("fake", "Fake Game") });
     games::refresh_ludusavi_saves(None).unwrap();
     assert_eq!(listed("fake").ludusavi_saves, ["{home}/Saved Games/Fake Game", "{install}/save"]);
 
@@ -179,7 +180,7 @@ fn a_new_database_brings_new_patterns_and_keeps_the_users() {
     assert_eq!(games::refresh_ludusavi_saves(Some("fake")).unwrap(), 1);
     let g = listed("fake");
     assert_eq!(g.ludusavi_saves, ["{home}/Saved Games/Fake Game", "{install}/profiles/*.dat"]);
-    assert_eq!(g.saves, ["{documents}/Fake Extra/**"]);
+    assert_eq!(g.saves, ["{ludusavi}", "{documents}/Fake Extra/**"]);
 
     // A database without the title keeps what the game had.
     s.manifest("Other Game:\n  files:\n    \"<home>/Other\": {}\n", "three");
@@ -192,8 +193,8 @@ fn a_restore_writes_only_under_the_save_patterns() {
     let s = Setup::new();
     let from = s.base.join("version");
     // In the library, without patterns yet: the restore works them out and
-    // keeps them.
-    add(GameEntry { saves: vec!["{documents}/Fake Extra/**".into()], ..s.game("fake", "Fake Game") });
+    // keeps them. The user added a folder of their own beside Ludusavi's.
+    add(GameEntry { saves: vec!["{ludusavi}".into(), "{documents}/Fake Extra/**".into()], ..s.game("fake", "Fake Game") });
     let game = listed("fake");
     let files = version(
         &from,

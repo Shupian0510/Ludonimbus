@@ -1741,7 +1741,7 @@ export function Library({
   const detailOf = (c: Card) => {
     const g = c.main.game;
     return g
-      ? (g.platform ?? g.adapterName ?? (g.ludusaviTitle ? t.library.ludusavi : t.library.custom))
+      ? (g.platform ?? g.adapterName ?? (g.byLudusavi ? t.library.ludusavi : t.library.custom))
       : (c.main.cloud?.platform ?? c.main.cloud?.adapterName ?? t.savelib.cloudOnly);
   };
 

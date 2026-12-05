@@ -22,7 +22,22 @@ title: string | null, adapter: string | null, adapterName: string | null, platfo
  * The game itself is on this PC; otherwise the library shows it grey,
  * as saves only (see `games::playable`).
  */
-playable: boolean, install: string | null, args: string, saves: Array<string>, exclude: Array<string>, waitFor: Array<string>, customSaves: boolean, defaultSaves: Array<string>, defaultWaitFor: Array<string>, 
+playable: boolean, install: string | null, args: string, saves: Array<string>, 
+/**
+ * The save locations as the game keeps them (`{ludusavi}` when it
+ * keeps Ludusavi's beside the user's own): what its settings edit.
+ */
+ownSaves: Array<string>, 
+/**
+ * Ludusavi's database says where its saves are, alone or beside the
+ * user's own locations (`spec::SaveSpec::ludusavi_title`).
+ */
+byLudusavi: boolean, exclude: Array<string>, waitFor: Array<string>, customSaves: boolean, 
+/**
+ * What an empty list of save locations means: the rule's, or for a
+ * game in Ludusavi's database the locations it gives on this PC.
+ */
+defaultSaves: Array<string>, defaultWaitFor: Array<string>, 
 /**
  * Effective: upload when the game process exits, not when the launcher closes.
  */

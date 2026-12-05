@@ -181,7 +181,7 @@ export function NewGameSetup({
   }
 
   const known = savesKnown(g);
-  const savesFrom = g.adapterName ? s.byRule(g.adapterName) : g.ludusaviTitle ? s.byLudusavi(g.ludusaviTitle) : s.byYou;
+  const savesFrom = g.adapterName ? s.byRule(g.adapterName) : g.byLudusavi && g.ludusaviTitle ? s.byLudusavi(g.ludusaviTitle) : s.byYou;
   const canSteam = steamable(g);
 
   return (

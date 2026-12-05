@@ -143,10 +143,51 @@ pub struct Onboarding {
 }
 
 /// The configuration's version. 2 since 1.0: a game may say which save line
-/// it shares and through which folders. Older versions of Ludonimbus read a
-/// newer file as it is and leave out what they don't know when they write
-/// it.
-pub const VERSION: u32 = 2;
+/// it shares and through which folders. 3 since 1.2: a game's own save
+/// locations replace those of Ludusavi's database ([`upgrade`]). Older
+/// versions of Ludonimbus read a newer file as it is and leave out what they
+/// don't know when they write it.
+pub const VERSION: u32 = 3;
+
+/// Bring a configuration an older version wrote up to this one. Before 3,
+/// a scan of a game with a title in Ludusavi's database read only what
+/// Ludusavi found, whatever save locations the user had added, and a
+/// restore allowed both: such a game gets the [`crate::spec::LUDUSAVI`]
+/// line at the top of its locations, so it keeps Ludusavi's and theirs, and
+/// the user sees both and can take out either. Says which games changed.
+///
+/// A file goes on saying an older version until the first write ([`Files::write`]),
+/// so this runs on every read until then and gives the same result each
+/// time. An older Ludonimbus that writes the file again makes it older: a
+/// game that has since dropped the line gets it back when this version
+/// reads it, and keeps Ludusavi's locations rather than lose them.
+fn upgrade(cfg: &mut AppConfig) -> Vec<String> {
+    let mut changed = Vec::new();
+    if cfg.version >= 3 {
+        return changed;
+    }
+    for g in &mut cfg.games {
+        if g.ludusavi_title.is_some() && !g.saves.is_empty() && !g.saves.iter().any(|s| crate::spec::is_ludusavi(s)) {
+            g.saves.insert(0, crate::spec::LUDUSAVI.to_string());
+            changed.push(g.key.clone());
+        }
+    }
+    changed
+}
+
+/// [`upgrade`] a configuration just read, saying in the log once in a
+/// while which games it changed (it runs on every read until the file is
+/// written again).
+fn read_upgraded(cfg: &mut AppConfig) {
+    static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let changed = upgrade(cfg);
+    if !changed.is_empty() && !SAID.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        crate::logger::log(
+            "app",
+            format!("these games keep the save locations of Ludusavi's database next to their own ({{ludusavi}}): {}", changed.join(", ")),
+        );
+    }
+}
 
 impl Default for AppConfig {
     fn default() -> Self {
@@ -364,19 +405,26 @@ pub struct GameEntry {
     pub work_dir: Option<PathBuf>,
     /// Game folder for `{install}`; defaults to the exe folder.
     pub install: Option<PathBuf>,
-    /// Save patterns; when non-empty they replace the adapter's.
+    /// Save patterns; when non-empty they replace the adapter's, and the
+    /// locations of `ludusavi_title` in Ludusavi's database unless the
+    /// [`crate::spec::LUDUSAVI`] line is among them ([`crate::spec::effective`]).
     pub saves: Vec<String>,
     pub exclude: Vec<String>,
     pub wait_for: Vec<String>,
     /// Extra named roots usable in patterns, e.g. `{"data": "{appdata}/Foo"}`.
     pub roots: BTreeMap<String, String>,
-    /// Resolve saves through Ludusavi's database instead of patterns.
+    /// The game's title in Ludusavi's database: what it is (other versions,
+    /// artwork and its kind are matched by it), and where its saves are
+    /// while it has no `saves` of its own, or keeps Ludusavi's with the
+    /// [`crate::spec::LUDUSAVI`] line.
     pub ludusavi_title: Option<String>,
     /// The save locations of `ludusavi_title` in Ludusavi's database, as
     /// patterns like `saves` (worked out on this device from the database's
-    /// rules, [`crate::games::ludusavi_saves`]). A scan still asks Ludusavi;
-    /// a restore writes only files under these, the user's own `saves`, or
-    /// files a scan finds now. Patterns the user adds stay in `saves`.
+    /// rules, [`crate::games::ludusavi_saves`]). While they are the game's
+    /// (see `ludusavi_title`), a scan still asks Ludusavi, and a restore
+    /// writes only files under these, the user's own `saves`, or files a
+    /// scan finds now. Shown in the game's settings as what an empty list
+    /// means.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub ludusavi_saves: Vec<String>,
     /// What `ludusavi_saves` were worked out from (Ludusavi's version and
@@ -629,7 +677,8 @@ impl Files {
             }
         };
         Ok(match serde_json::from_str::<AppConfig>(&String::from_utf8_lossy(&bytes)) {
-            Ok(cfg) => {
+            Ok(mut cfg) => {
+                read_upgraded(&mut cfg);
                 // Every program reads the configuration first, so this keeps texts made
                 // in Rust in the user's language (also after it changes in Settings).
                 crate::i18n::set(&cfg.language);
@@ -645,7 +694,8 @@ impl Files {
 
     /// The copy, when it holds something to put back.
     fn copy(&self) -> Option<AppConfig> {
-        let cfg: AppConfig = serde_json::from_slice(&std::fs::read(&self.last).ok()?).ok()?;
+        let mut cfg: AppConfig = serde_json::from_slice(&std::fs::read(&self.last).ok()?).ok()?;
+        read_upgraded(&mut cfg);
         has_something(&cfg).then_some(cfg)
     }
 

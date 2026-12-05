@@ -1813,6 +1813,7 @@ export const game = {
     uploadNeedsProcess: "需要先在下面的「游戏进程」里填写游戏真正的进程名。",
     saves: "存档位置",
     builtinSaves: (saves: string[]) => `使用内置规则：\n${saves.join("\n")}`,
+    ludusaviSaves: (saves: string[]) => (saves.length ? `使用 Ludusavi 数据库里的位置：\n${saves.join("\n")}` : "使用 Ludusavi 数据库里的位置"),
     addFolder: "添加文件夹…",
     scanSaves: "查找存档…",
     scanTitle: "查找存档位置",
@@ -1823,6 +1824,8 @@ export const game = {
     excludePickTitle: "选择不需要同步的文件夹",
     pickProcess: "选择程序…",
     savesHint: "每行一个，以 {install}（游戏目录）、{appdata}、{localappdata}、{documents}、{home} 开头。留空则使用内置规则。",
+    savesHintLudusavi:
+      "每行一个，以 {install}（游戏目录）、{appdata}、{localappdata}、{documents}、{home} 开头。留空则使用 Ludusavi 数据库里的位置；写了就只用写的这些。{ludusavi} 一行代表数据库里的位置，留着它就两边都用。",
     exclude: "排除",
     process: "游戏进程",
     builtinProcess: (procs: string[]) => `使用内置规则：${procs.join("、")}`,

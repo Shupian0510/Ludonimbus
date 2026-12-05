@@ -424,6 +424,13 @@ impl Locations {
         (at.rest.is_empty() || at.matcher.is_match(rel)) && !self.exclude.get(&at.root).is_some_and(|x| x.is_match(rel)) && !is_leftover(Path::new(rel))
     }
 
+    /// Whether the file `logical` (`root/relative path`) is left out of the
+    /// saves, wherever it was found (Ludusavi's files too).
+    fn excluded(&self, logical: &str) -> bool {
+        let Some((root, rel)) = logical.split_once('/') else { return false };
+        self.exclude.iter().any(|(r, x)| r.eq_ignore_ascii_case(root) && x.is_match(rel))
+    }
+
     /// Whether a scan would find the file `logical` (`root/relative path`,
     /// a safe one) among the saves, and if so how many folders of its path
     /// the scan follows links in: those of the longest wildcard-free start
@@ -449,12 +456,13 @@ fn through_link(dest: &Path, below: usize) -> bool {
 }
 
 /// The save locations a version of `game` may be written to on this device
-/// (see [`write_files`]). For a game whose saves Ludusavi finds, those of
-/// its title in Ludusavi's database ([`crate::games::ludusavi_saves`]) and
-/// the user's own; a file a scan finds there now is one too, which the
-/// caller checks. `None` when that game has none: Ludusavi's database isn't
-/// on this device, or it has nothing for the title here. The log says why,
-/// and its files are written as they are.
+/// (see [`write_files`]): the ones a scan reads ([`scan_own`]). For a game
+/// that goes by Ludusavi's database ([`spec::SaveSpec::ludusavi_title`]),
+/// those of its title there ([`crate::games::ludusavi_saves`]) and the
+/// user's own beside them; a file a scan finds there now is one too, which
+/// the caller checks. `None` when that game has none: Ludusavi's database
+/// isn't on this device, or it has nothing for the title here. The log
+/// says why, and its files are written as they are.
 fn restore_locations(game: &GameEntry, spec: &spec::SaveSpec) -> Result<Option<Locations>> {
     if spec.ludusavi_title.is_none() {
         return Locations::of(spec).map(Some);
@@ -485,10 +493,10 @@ fn found_at(found: &HashSet<String>, roots: &BTreeMap<String, PathBuf>, logical:
 
 /// The paths among `paths` (this version's own, `root/relative path`) a
 /// scan of this device would never find: unsafe ones, ones under none of
-/// the game's save locations, and ones left out of them. For a game whose
-/// saves Ludusavi finds, the locations are those of its title in
-/// Ludusavi's database, and a file a scan finds now is never outside. `None`
-/// when that game has no locations to go by ([`restore_locations`]).
+/// the game's save locations, and ones left out of them. For a game that
+/// goes by Ludusavi's database, the locations include those of its title
+/// there, and a file a scan finds now is never outside. `None` when that
+/// game has no locations to go by ([`restore_locations`]).
 pub fn outside_saves<'a>(game: &GameEntry, paths: impl IntoIterator<Item = &'a str>) -> Result<Option<Vec<String>>> {
     let spec = spec::effective(game);
     let Some(wanted) = restore_locations(game, &spec)? else { return Ok(None) };
@@ -677,13 +685,20 @@ pub fn no_place_for(game: &GameEntry, files: &[FileEntry]) -> Vec<String> {
 }
 
 /// Find the save files of a game on this device, under the paths this
-/// version itself keeps them at.
+/// version itself keeps them at: its save locations, and the files
+/// Ludusavi finds for a game that goes by its database
+/// ([`spec::SaveSpec::ludusavi_title`]). What the game leaves out is left
+/// out of both.
 pub fn scan_own(game: &GameEntry) -> Result<(Vec<LocalFile>, BTreeMap<String, PathBuf>)> {
     let spec = spec::effective(game);
     let mut roots = spec::resolve_roots(game, &spec)?;
+    if spec.saves.is_empty() && spec.ludusavi_title.is_none() {
+        bail!(crate::tr!("「{}」还没有设置存档位置", "\"{}\" has no save location yet", game.name));
+    }
+    let wanted = Locations::of(&spec)?;
+    let mut out: BTreeMap<String, LocalFile> = BTreeMap::new();
 
     if let Some(title) = &spec.ludusavi_title {
-        let mut out = BTreeMap::new();
         let found = ludusavi::resolve_files_in(title, spec::proton_prefix(game).as_deref())?;
         for abs in crate::storefiles::of_version(game, found) {
             let logical = spec::tokenize(&abs, &roots);
@@ -691,21 +706,17 @@ pub fn scan_own(game: &GameEntry) -> Result<(Vec<LocalFile>, BTreeMap<String, Pa
             if let Some(p) = spec::resolve_root_name(&root_name, &roots) {
                 roots.entry(root_name).or_insert(p);
             }
+            if wanted.excluded(&logical) {
+                continue;
+            }
             if let Ok(meta) = std::fs::metadata(&abs) {
                 if meta.is_file() && !is_leftover(&abs) {
                     out.insert(logical.to_lowercase(), LocalFile { logical, size: meta.len(), mtime: mtime_of(&meta), abs });
                 }
             }
         }
-        return Ok((out.into_values().collect(), roots));
     }
 
-    if spec.saves.is_empty() {
-        bail!(crate::tr!("「{}」还没有设置存档位置", "\"{}\" has no save location yet", game.name));
-    }
-
-    let wanted = Locations::of(&spec)?;
-    let mut out: BTreeMap<String, LocalFile> = BTreeMap::new();
     for at in &wanted.saves {
         let root = &at.root;
         let base = spec::resolve_root_name(root, &roots).ok_or_else(|| {

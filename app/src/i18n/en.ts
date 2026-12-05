@@ -1779,6 +1779,7 @@ export const game: typeof Zh.game = {
     uploadNeedsProcess: "Enter the game's real process name under \"Game process\" below first.",
     saves: "Save location",
     builtinSaves: (saves) => `Using the built-in rule:\n${saves.join("\n")}`,
+    ludusaviSaves: (saves) => (saves.length ? `Using the locations in Ludusavi's database:\n${saves.join("\n")}` : "Using the locations in Ludusavi's database"),
     addFolder: "Add folder…",
     scanSaves: "Find saves…",
     scanTitle: "Find the save location",
@@ -1789,6 +1790,8 @@ export const game: typeof Zh.game = {
     excludePickTitle: "Choose a folder not to sync",
     pickProcess: "Choose program…",
     savesHint: "One per line, starting with {install} (the game folder), {appdata}, {localappdata}, {documents} or {home}. Leave empty to use the built-in rule.",
+    savesHintLudusavi:
+      "One per line, starting with {install} (the game folder), {appdata}, {localappdata}, {documents} or {home}. Leave empty to use the locations in Ludusavi's database; once you write some, only those are used. A {ludusavi} line stands for the database's locations: keep it to use both.",
     exclude: "Exclude",
     process: "Game process",
     builtinProcess: (procs) => `Using the built-in rule: ${procs.join(", ")}`,
