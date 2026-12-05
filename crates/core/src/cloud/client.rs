@@ -874,7 +874,6 @@ impl Cloud {
                     false => self.store.list(&v2::legacy_dir(game_of(key)))?.iter().any(|e| !e.is_dir && e.name.ends_with(".json")),
                 };
                 let mut record = upgrade::record_for(game_of(key), def.or(stored.as_ref()), None, has_old);
-                record.created_at = Some(now);
                 // Which kind of install begins its line: only the same kind
                 // continues it by itself ([`library::line_to_join`]).
                 if let Some(kind) = self.new_kind(key) {
@@ -886,6 +885,11 @@ impl Cloud {
             }
         };
         library::add_ids(&mut record.ids, &ids);
+        if created {
+            // After the card it may join, whatever this device's clock says:
+            // else this record would stay and the card be merged into it.
+            record.created_at = Some(library::made_at(&library.records, &record.ids, now));
+        }
         if !record.lines.iter().any(|l| l.id == want) {
             // A line of this device's own holds the files this version
             // keeps; for a game the device doesn't define, those of the

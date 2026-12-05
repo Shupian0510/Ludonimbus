@@ -3,11 +3,12 @@
 //! because the data directory is chosen through an environment variable.
 
 use anyhow::Result;
+use chrono::{Duration, Utc};
 use ludonimbus_core::bind::Bind;
 use ludonimbus_core::cloud::library::{self, LibraryCache};
 use ludonimbus_core::cloud::memory::Memory;
 use ludonimbus_core::cloud::store::{Entry, Store};
-use ludonimbus_core::cloud::v2::GameRecord;
+use ludonimbus_core::cloud::v2::{self, GameRecord};
 use ludonimbus_core::cloud::Cloud;
 use ludonimbus_core::config::{self, AppConfig, CloudConfig, GameEntry};
 use ludonimbus_core::join::{self, Fit};
@@ -220,6 +221,7 @@ fn versions_that_keep_their_saves_elsewhere() {
     let root = tmp.path();
     asked_once(root);
     a_file_with_no_folder(root);
+    a_card_from_a_clock_ahead(root);
 }
 
 /// One version uploads first; a version of another store joins its line
@@ -439,4 +441,27 @@ fn a_file_with_no_folder(root: &Path) {
     // A's line is as it was.
     assert!(matches!(a.sync(), Outcome::UpToDate));
     assert_eq!(a.read("save/slot1.sav").as_deref(), Some("a2"));
+}
+
+/// The card was made on a device whose clock is ahead of this one's (or
+/// this one's has been set back since, as WSL does now and then): a version
+/// with a line of its own, added here later, still goes onto that card. It
+/// doesn't become the card itself, with the card that was there first
+/// merged into it.
+fn a_card_from_a_clock_ahead(root: &Path) {
+    let store = Logged::default();
+    let a = Device::new(root, &store, "C-A", "lore", "lore", &["save"]);
+    a.write("save/slot1.sav", "a1");
+    uploaded(a.sync());
+    let mut card = store.record("lore");
+    card.created_at = Some(Utc::now() + Duration::hours(1));
+    store.inner.write(&v2::game_record_path("lore"), &serde_json::to_vec(&card).unwrap()).unwrap();
+
+    let b = Device::new(root, &store, "C-B", "lore-gog", "lore", &["profile"]);
+    b.write("profile/slot1.sav", "b1");
+    uploaded(b.sync());
+    assert_eq!(store.record("lore-gog").merged_into.as_deref(), Some("lore"));
+    let card = store.record("lore");
+    assert_eq!(card.merged_into, None);
+    assert_eq!(card.lines.iter().map(|l| l.id.as_str()).collect::<Vec<_>>(), ["main", "main-lore-gog"]);
 }
