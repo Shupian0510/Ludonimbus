@@ -197,7 +197,16 @@ mod tests {
 
     fn local(paths: &[String]) -> LocalState {
         let files = paths.iter().map(|p| LocalFile { logical: p.clone(), abs: p.into(), size: 1, mtime: 0 }).collect();
-        LocalState { files, entries: Vec::new(), hash: "h".into(), total_size: 1, roots: Default::default(), carried: Vec::new(), carried_files: Vec::new() }
+        LocalState {
+            files,
+            entries: Vec::new(),
+            hash: "h".into(),
+            total_size: 1,
+            roots: Default::default(),
+            carried: Vec::new(),
+            carried_files: Vec::new(),
+            left_out: Vec::new(),
+        }
     }
 
     fn steams() -> GameEntry {

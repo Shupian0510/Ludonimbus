@@ -185,6 +185,25 @@ pub struct GameState {
     /// once saves of the cloud were written here, or the user answered.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unplaced: Option<Unplaced>,
+    /// Files of the version this device is at that are not among the game's
+    /// saves here ([`GameState::left_out_now`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub left_out: Option<LeftOut>,
+}
+
+/// Files of a version that are not among the game's saves on this device:
+/// a restore of it left them out (no save location here holds them), and so
+/// they were never written here. The device is at that version all the
+/// same: its saves are compared with them along, and a version it makes
+/// takes them over as they are (`sync`'s carry). A file that is not here
+/// says nothing about whether it was deleted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LeftOut {
+    /// The version they are files of. They count while the device is at it.
+    pub of: String,
+    /// Their paths in the save line.
+    pub paths: Vec<String>,
 }
 
 /// Saves of a version from the cloud that have no folder on this device
@@ -240,6 +259,15 @@ impl GameState {
     /// What this device synced last, for [`crate::cloud::decide`].
     pub fn base(&self) -> Option<Base> {
         Some(Base { id: self.last_synced_id.clone()?, vv: self.last_synced_vv.clone(), content_hash: self.last_synced_hash.clone().unwrap_or_default() })
+    }
+
+    /// The files of the version this device is at that are not among the
+    /// game's saves here ([`LeftOut`]), by their paths in the save line.
+    pub fn left_out_now(&self) -> &[String] {
+        match &self.left_out {
+            Some(l) if Some(&l.of) == self.last_synced_id.as_ref() => &l.paths,
+            _ => &[],
+        }
     }
 }
 

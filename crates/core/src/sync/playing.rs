@@ -30,7 +30,7 @@ use crate::cloud;
 use crate::cloud::decide::{self, Action};
 use crate::config::GameEntry;
 use crate::played::Sitting;
-use crate::snapshot::{LocalFile, LocalState, Trigger};
+use crate::snapshot::{self, LocalFile, LocalState, Trigger};
 use crate::state;
 use anyhow::Result;
 use chrono::Utc;
@@ -175,8 +175,14 @@ pub fn checkpoint(ctx: &Ctx, game: &GameEntry, terms: Terms, sitting: Option<&Si
     }
     let _lock = lock_game(&game.key, &Gate::default())?;
     let game = &crate::steamcloud::rechecked(&ctx.cfg, fresh(ctx, game));
-    // Here first: nothing is asked of the cloud while nothing changed.
-    let found = local_here(None, game, None, false)?;
+    // Here first: nothing is asked of the cloud while nothing changed. What
+    // goes along with the saves here can't always be said without it (the
+    // version this device is at wasn't kept): the saves alone then, which
+    // count as changed, and the cloud says the rest below.
+    let found = match local_here(None, game, None, false) {
+        Ok(found) => found,
+        Err(_) => snapshot::local_state(game)?,
+    };
     let marks = Marks::of(&found.files);
     let kept = keep(ctx, game, terms, sitting, found, &marks)?;
     Ok(Checkpoint { kept, marks })

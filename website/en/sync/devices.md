@@ -57,6 +57,8 @@ The same goes for a game whose saves Ludusavi's database finds: when the databas
 
 Restoring another device's saves cleans up only the folders that device syncs too; save locations only this device has stay as they are. When you add a game from the cloud, another device's save locations come along only where this device has that folder.
 
+A device's save locations may cover only part of a game's saves: the desktop syncs one more folder, say, and the handheld has no place for it. That device syncs the part it has as usual; the versions it makes take the files it doesn't hold over as they are, so every version in the cloud is whole and the other devices keep those files. Once you give them a save location on this device, restore the cloud's newest version from the [version history](./versions.md) to get them.
+
 ## Which devices have a game {#which}
 
 Each device keeps one small list of its own in the cloud: the games in its library, plus the games installed there that the cloud has too but that weren't added. The list holds no folder paths; it's written at most every ten minutes when it changed, and at least once a day.
