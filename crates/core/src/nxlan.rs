@@ -1919,7 +1919,8 @@ fn route(req: &Req, parts: &[&str], device: &Paired) -> Result<Resp> {
                     (mapped, refs)
                 }
             };
-            // A backup the cloud already holds isn't stored twice.
+            // A backup the cloud already holds isn't stored twice. One that
+            // misses a pack holds nothing.
             let hash = match carried.is_empty() {
                 true => snapshot::files_hash(&files),
                 false => {
@@ -1936,7 +1937,7 @@ fn route(req: &Req, parts: &[&str], device: &Paired) -> Result<Resp> {
                     snapshot::content_hash(&entries)
                 }
             };
-            if let Some(same) = all.iter().find(|s| backup && s.content_hash == hash) {
+            if let Some(same) = all.iter().find(|s| backup && !s.incomplete && s.content_hash == hash) {
                 return Ok(ok_json(json!({ "id": same.id, "key": card, "existing": true })));
             }
             let meta = sync::queue_files_carrying(
