@@ -473,23 +473,25 @@ fn through_link(dest: &Path, below: usize) -> bool {
 /// that goes by Ludusavi's database ([`spec::SaveSpec::ludusavi_title`]),
 /// those of its title there ([`crate::games::ludusavi_saves`]) and the
 /// user's own beside them; a file a scan finds there now is one too, which
-/// the caller checks. `None` when that game has none: Ludusavi's database
-/// isn't on this device, or it has nothing for the title here. The log
-/// says why, and its files are written as they are.
-fn restore_locations(game: &GameEntry, spec: &spec::SaveSpec) -> Result<Option<Locations>> {
+/// the caller checks. When Ludusavi's database isn't on this device, or has
+/// nothing for the title here ([`locations_unknown`]), the user's own are
+/// all there is: nothing says where the other files go, so they go nowhere.
+fn restore_locations(game: &GameEntry, spec: &spec::SaveSpec) -> Result<Locations> {
     if spec.ludusavi_title.is_none() {
-        return Locations::of(spec).map(Some);
+        return Locations::of(spec);
     }
-    match crate::games::ludusavi_saves(game) {
-        Ok(mut patterns) => {
-            patterns.extend(spec.saves.iter().cloned());
-            Locations::new(&patterns, &spec.exclude).map(Some)
-        }
-        Err(why) => {
-            crate::logger::log("sync", format!("{}: where its files go is not checked: {why}", game.key));
-            Ok(None)
-        }
-    }
+    let mut patterns = crate::games::ludusavi_saves(game).unwrap_or_default();
+    patterns.extend(spec.saves.iter().cloned());
+    Locations::new(&patterns, &spec.exclude)
+}
+
+/// Why nothing says where the saves of a game that goes by Ludusavi's
+/// database are on this device ([`crate::games::ludusavi_saves`]): the
+/// database isn't here yet, or it has nothing for the title on this system.
+/// `None` for any other game, and when they are known.
+pub fn locations_unknown(game: &GameEntry) -> Option<String> {
+    spec::effective(game).ludusavi_title.as_ref()?;
+    crate::games::ludusavi_saves(game).err()
 }
 
 /// The files a scan found (`current`) by where they are, to compare places
@@ -508,18 +510,15 @@ fn found_at(found: &HashSet<String>, roots: &BTreeMap<String, PathBuf>, logical:
 /// scan of this device would never find: unsafe ones, ones under none of
 /// the game's save locations, and ones left out of them. For a game that
 /// goes by Ludusavi's database, the locations include those of its title
-/// there, and a file a scan finds now is never outside. `None` when that
-/// game has no locations to go by ([`restore_locations`]).
-pub fn outside_saves<'a>(game: &GameEntry, paths: impl IntoIterator<Item = &'a str>) -> Result<Option<Vec<String>>> {
+/// there, and a file a scan finds now is never outside.
+pub fn outside_saves<'a>(game: &GameEntry, paths: impl IntoIterator<Item = &'a str>) -> Result<Vec<String>> {
     let spec = spec::effective(game);
-    let Some(wanted) = restore_locations(game, &spec)? else { return Ok(None) };
+    let wanted = restore_locations(game, &spec)?;
     let (found, roots) = match spec.ludusavi_title {
         Some(_) => scan_own(game).map(|(files, roots)| (places_of(&files), roots)).unwrap_or_default(),
         None => Default::default(),
     };
-    Ok(Some(
-        paths.into_iter().filter(|p| validate_logical(p).is_err() || (wanted.find(p).is_none() && !found_at(&found, &roots, p))).map(str::to_string).collect(),
-    ))
+    Ok(paths.into_iter().filter(|p| validate_logical(p).is_err() || (wanted.find(p).is_none() && !found_at(&found, &roots, p))).map(str::to_string).collect())
 }
 
 /// The folder `folder` (`root/path`) as a path on the device whose roots
@@ -554,15 +553,14 @@ fn base_of(at: &Location) -> String {
 /// holds them where the folders here put them
 /// ([`crate::placement::to_here`]). For a game that goes by Ludusavi's
 /// database, a file a scan finds now has one. Unsafe paths are left out (a
-/// restore refuses them anyway), and so is everything when the game has no
-/// locations to go by ([`restore_locations`]). Empty for a version that
-/// shares another one's line: its bindings say ([`no_place_for`]).
+/// restore refuses them anyway). Empty for a version that shares another
+/// one's line: its bindings say ([`no_place_for`]).
 pub fn away(game: &GameEntry, paths: &[String]) -> Result<Vec<String>> {
     if !game.bind.is_empty() {
         return Ok(Vec::new());
     }
     let spec = spec::effective(game);
-    let Some(wanted) = restore_locations(game, &spec)? else { return Ok(Vec::new()) };
+    let wanted = restore_locations(game, &spec)?;
     let (found, roots) = match spec.ludusavi_title {
         Some(_) => scan_own(game).map(|(files, roots)| (places_of(&files), roots)).unwrap_or_default(),
         None => Default::default(),
@@ -581,10 +579,7 @@ pub fn away(game: &GameEntry, paths: &[String]) -> Result<Vec<String>> {
 /// Where the save locations here start (`root/path`), Ludusavi's too for a
 /// game that goes by its database: folders a scan here reads as they are.
 pub fn bases_here(game: &GameEntry) -> Vec<String> {
-    match restore_locations(game, &spec::effective(game)) {
-        Ok(Some(w)) => w.saves.iter().map(base_of).collect(),
-        _ => Vec::new(),
-    }
+    restore_locations(game, &spec::effective(game)).map(|w| w.saves.iter().map(base_of).collect()).unwrap_or_default()
 }
 
 /// Where the game's own save locations here start ([`GameEntry::saves`]:
@@ -1405,8 +1400,10 @@ fn apply_coded(files: &[FileEntry], scanned: Option<&[String]>, game: &GameEntry
 /// left out and named in the log; when that is every file, nothing is
 /// written. A game whose saves Ludusavi finds goes by the save locations of
 /// its title in Ludusavi's database, and a file the scan before the restore
-/// found is written where it is. When that game has no locations, its
-/// files are written as they are ([`restore_locations`]).
+/// found is written where it is. When the database says nothing for that
+/// game here ([`locations_unknown`]), those files and the ones under the
+/// user's own locations are all that is written; when that is none of
+/// them, the error says that its save locations aren't known yet.
 fn write_files(
     files: &[FileEntry],
     own: &[String],
@@ -1419,23 +1416,32 @@ fn write_files(
     let spec = spec::effective(game);
     let wanted = restore_locations(game, &spec)?;
     // Where the files Ludusavi finds now are.
-    let found = match (&wanted, &spec.ludusavi_title) {
-        (Some(_), Some(_)) => places_of(&current),
-        _ => HashSet::new(),
+    let found = match spec.ludusavi_title {
+        Some(_) => places_of(&current),
+        None => HashSet::new(),
+    };
+    let not_in_steam = || {
+        crate::tr!(
+            "「{}」还没有加入 Steam：它的存档在 Steam 给它建的 Proton 文件夹里，加入 Steam 以后才知道写到哪里。什么也没有写入",
+            "\"{}\" isn't in Steam yet: its saves go into the Proton folder Steam makes for it, so add it to Steam first. Nothing was written",
+            game.name
+        )
     };
     // Each file, and how many folders above it a link must not be in
     // (none to check for a file a scan found where it is).
     let mut skipped: Vec<&str> = Vec::new();
+    // One left out is in a Windows folder this game has none of here yet.
+    let mut awaits_steam = false;
     let mut kept: Vec<(&FileEntry, &String, usize)> = Vec::with_capacity(files.len());
     for (fe, path) in files.iter().zip(own) {
         validate_logical(path)?;
-        match &wanted {
-            None => kept.push((fe, path, 0)),
-            Some(w) => match w.find(path) {
-                Some(walk) => kept.push((fe, path, path.split('/').count().saturating_sub(walk + 1))),
-                None if found_at(&found, &roots, path) => kept.push((fe, path, 0)),
-                None => skipped.push(&fe.path),
-            },
+        match wanted.find(path) {
+            Some(walk) => kept.push((fe, path, path.split('/').count().saturating_sub(walk + 1))),
+            None if found_at(&found, &roots, path) => kept.push((fe, path, 0)),
+            None => {
+                awaits_steam |= spec::unplaced(game, path);
+                skipped.push(&fe.path);
+            }
         }
     }
     let adapter = game.adapter.as_deref().and_then(crate::adapters::find);
@@ -1451,11 +1457,7 @@ fn write_files(
     let mut keep: HashSet<String> = HashSet::with_capacity(kept.len());
     for (fe, path, below) in kept {
         if spec::unplaced(game, path) {
-            bail!(crate::tr!(
-                "「{}」还没有加入 Steam：它的存档在 Steam 给它建的 Proton 文件夹里，加入 Steam 以后才知道写到哪里。什么也没有写入",
-                "\"{}\" isn't in Steam yet: its saves go into the Proton folder Steam makes for it, so add it to Steam first. Nothing was written",
-                game.name
-            ));
+            bail!(not_in_steam());
         }
         let dest = resolve_logical(&roots, path)?;
         keep.insert(crate::util::norm_path(&dest.to_string_lossy()));
@@ -1471,6 +1473,17 @@ fn write_files(
             format!("{}: left out {} file(s) of the version that are not among its saves on this device: {}", game.key, skipped.len(), skipped.join(", ")),
         );
         if plan.is_empty() {
+            if awaits_steam {
+                bail!(not_in_steam());
+            }
+            if let Some(why) = locations_unknown(game) {
+                crate::logger::log("sync", format!("{}: nothing says where its saves are on this device: {why}", game.key));
+                bail!(crate::tr!(
+                    "还不知道「{}」在这台设备上把存档放在哪里：Ludusavi 的数据库里查不到。在游戏设置的「存档位置」里加上这台设备放存档的文件夹，再试一次。什么也没有写入",
+                    "Where \"{}\" keeps its saves on this device isn't known yet: Ludusavi's database doesn't say. Add the folder this device keeps the saves in to the game's \"Save locations\" and try again. Nothing was written",
+                    game.name
+                ));
+            }
             bail!(crate::tr!(
                 "这个版本的文件都不在「{}」在这台设备上的存档位置里（例如 {}），什么也没有写入",
                 "None of the version's files are among the save locations of \"{}\" on this device (such as {}), so nothing was written",
@@ -1582,7 +1595,7 @@ fn write_files(
     }
     // A save here the version lacks goes, where the version's device
     // looked for saves: elsewhere it is one that device never saw.
-    let looked = looked_in(game, scanned, wanted.as_ref(), &roots, &plan);
+    let looked = looked_in(game, scanned, &wanted, &roots, &plan);
     for f in current {
         let at = crate::util::norm_path(&f.abs.to_string_lossy());
         if !keep.contains(&at) && looked.iter().any(|base| under(base, &at)) {
@@ -1621,11 +1634,11 @@ fn under(base: &str, path: &str) -> bool {
 /// looked for saves in (`scanned`), where they are here
 /// ([`crate::placement::folders_here`]). Without that record (a version of
 /// a Ludonimbus before 1.2, files from elsewhere): the save locations here
-/// (`wanted`) that got a file of the version, or the folders that did.
+/// (`wanted`) that got a file of the version.
 fn looked_in(
     game: &GameEntry,
     scanned: Option<&[String]>,
-    wanted: Option<&Locations>,
+    wanted: &Locations,
     roots: &BTreeMap<String, PathBuf>,
     plan: &[(&FileEntry, PathBuf)],
 ) -> Vec<String> {
@@ -1635,10 +1648,7 @@ fn looked_in(
         return resolved(scanned.iter().flat_map(|f| crate::placement::folders_here(game, f)).collect());
     }
     let written: Vec<String> = plan.iter().map(|(_, dest)| norm(dest)).collect();
-    match wanted {
-        Some(w) => resolved(w.saves.iter().map(base_of).collect()).into_iter().filter(|base| written.iter().any(|w| under(base, w))).collect(),
-        None => plan.iter().filter_map(|(_, dest)| dest.parent()).map(norm).collect(),
-    }
+    resolved(wanted.saves.iter().map(base_of).collect()).into_iter().filter(|base| written.iter().any(|w| under(base, w))).collect()
 }
 
 /// Keep a copy of a snapshot on this PC (safety net for pre-restore copies).

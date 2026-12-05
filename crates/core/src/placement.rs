@@ -240,6 +240,12 @@ pub fn place(game: &GameEntry, files: &[FileEntry], keep: bool) -> Result<Option
     if away.len() < paths.len() {
         return Ok(None);
     }
+    // A Windows game Ludusavi's database says nothing of here because it
+    // isn't in Steam yet: Steam makes the folders its saves go into, and
+    // the restore says so. No folder of the user's stands for those.
+    if snapshot::locations_unknown(game).is_some() && away.iter().any(|p| crate::spec::unplaced(game, &to_here(&game.folders_here, p))) {
+        return Ok(None);
+    }
     // The user says where, for files that are all in one folder of their
     // own. Anything else is no game's saves here, and the restore says so.
     let taken = snapshot::bases_here(game);

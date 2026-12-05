@@ -53,6 +53,8 @@ A game can keep its saves in a different place on each device: on drive D: on th
 - When this device has one empty save location, they go there.
 - When nothing says, nothing is written, and the game page says "N save files in the cloud have no place on this device yet". Choose the folder once with "Choose save folder…" and they sync there from then on.
 
+The same goes for a game whose saves Ludusavi's database finds: when the database says nothing about it on this device, Ludonimbus never writes files where the saves' own paths point. It asks for the save folder, or writes nothing and says why. Writing the folder this device keeps the saves in under the game's save locations settles it.
+
 Restoring another device's saves cleans up only the folders that device syncs too; save locations only this device has stay as they are. When you add a game from the cloud, another device's save locations come along only where this device has that folder.
 
 ## Which devices have a game {#which}

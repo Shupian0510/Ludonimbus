@@ -183,7 +183,7 @@ fn which_paths_a_scan_would_find() {
         // No safe path at all.
         "drive-d/Saves/../evil.sav",
     ];
-    let outside = snapshot::outside_saves(&game, paths.iter().copied()).unwrap().unwrap();
+    let outside = snapshot::outside_saves(&game, paths.iter().copied()).unwrap();
     assert_eq!(outside, paths[4..]);
     // A game whose saves Ludusavi finds: `ludusavi_saves.rs`.
 }
