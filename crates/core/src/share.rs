@@ -141,18 +141,7 @@ fn no_place(share: &Share, game: &GameEntry) -> Result<Vec<String>> {
             Some((f.path.as_str(), local?))
         })
         .collect();
-    let outside = match snapshot::outside_saves(game, own.iter().map(|(_, l)| l.as_str()))? {
-        Some(outside) => outside,
-        // Ludusavi finds the saves, and its database has no save locations
-        // of the game here: only the roots can be checked.
-        None => {
-            let roots = snapshot::scan(game).map(|(_, roots)| roots).unwrap_or_default();
-            if roots.is_empty() {
-                return Ok(out);
-            }
-            own.iter().filter(|(_, l)| !roots.keys().any(|r| r.eq_ignore_ascii_case(l.split('/').next().unwrap_or_default()))).map(|(_, l)| l.clone()).collect()
-        }
-    };
+    let outside = snapshot::outside_saves(game, own.iter().map(|(_, l)| l.as_str()))?;
     for (path, local) in &own {
         if outside.contains(local) && !out.iter().any(|o| o == path) {
             out.push(path.to_string());
@@ -171,6 +160,14 @@ pub fn import(ctx: &Ctx, game: &GameEntry, path: &Path) -> Result<SnapshotMeta> 
     }
     let alien = no_place(&share, game)?;
     if !alien.is_empty() {
+        // Nothing to check its files against: not a matter of its format.
+        if snapshot::locations_unknown(game).is_some() {
+            bail!(crate::tr!(
+                "还不知道「{}」在这台设备上把存档放在哪里，没法核对这份存档的文件。先在游戏设置的「存档位置」里加上这台设备放存档的文件夹",
+                "Where \"{}\" keeps its saves on this device isn't known yet, so this save's files can't be checked. Add the folder this device keeps the saves in to the game's \"Save locations\" first",
+                game.name
+            ));
+        }
         bail!(crate::tr!(
             "这份存档和这个版本的存档格式不一样：{} 个文件在这里没有对应的位置（如 {}）",
             "This save isn't in the format of this version of the game: {} files have no place here (e.g. {})",

@@ -3,7 +3,8 @@
 //! game that has none yet, once, and again when the database changes, with
 //! the locations the user added beside them (`{ludusavi}`) kept. A restore
 //! of such a game writes only files under them (or files a scan finds now),
-//! as for any other game.
+//! as for any other game; when the database says nothing for the game on
+//! this device, a version's own paths are no reason to write anything.
 //!
 //! Everything is in a temporary folder: the data directory, Ludusavi's
 //! database (a few lines standing in for its manifest) and the game's
@@ -11,10 +12,12 @@
 //! fails and a restore goes by the patterns alone.
 
 use ludonimbus_core::config::{self, GameEntry};
-use ludonimbus_core::games;
 use ludonimbus_core::snapshot::{self, FileEntry};
+use ludonimbus_core::sync::Ctx;
+use ludonimbus_core::{games, placement, savelib, share};
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -227,28 +230,94 @@ fn a_restore_writes_only_under_the_save_patterns() {
 
     // What a shared save would bring: the same check.
     let paths = ["install/save/slot1.sav", "home/Saved Games/Fake Game/x.sav", "install/version.dll", "home/.bashrc"];
-    let out = snapshot::outside_saves(&listed("fake"), paths.iter().copied()).unwrap().unwrap();
+    let out = snapshot::outside_saves(&listed("fake"), paths.iter().copied()).unwrap();
     assert_eq!(out, ["install/version.dll", "home/.bashrc"]);
 }
 
+/// A save shared by someone, as its file says: `share.json` and the files.
+fn shared_save(dest: &Path, game: &GameEntry, files: &[(&str, &str)]) {
+    let list: Vec<FileEntry> = files.iter().map(|(path, content)| entry(path, content)).collect();
+    let info = share::Share {
+        format: share::FORMAT,
+        name: game.name.clone(),
+        ids: savelib::ids(game),
+        platform: String::new(),
+        created_at: chrono::Utc::now(),
+        game_version: None,
+        note: String::new(),
+        total_size: list.iter().map(|f| f.size).sum(),
+        files: list,
+        app_version: "test".into(),
+    };
+    let mut zip = zip::ZipWriter::new(fs::File::create(dest).unwrap());
+    let plain = zip::write::SimpleFileOptions::default();
+    for (path, content) in files {
+        zip.start_file(format!("files/{path}"), plain).unwrap();
+        zip.write_all(content.as_bytes()).unwrap();
+    }
+    zip.start_file("share.json", plain).unwrap();
+    zip.write_all(&serde_json::to_vec(&info).unwrap()).unwrap();
+    zip.finish().unwrap();
+}
+
 #[test]
-fn without_patterns_a_restore_is_as_before() {
+fn without_save_locations_nothing_goes_where_a_version_says() {
     let s = Setup::new();
     let from = s.base.join("version");
-    // Ludusavi's database doesn't have the title: no save locations to go
-    // by, so the files go where they say (and the log says why).
+    let said = |err: &anyhow::Error| format!("{err:#}");
+    // Ludusavi's database doesn't have the title: nothing says where the
+    // game's saves are on this device, and a version's own paths don't
+    // either. Files in several places: nothing is written, and why is said.
     let unknown = s.game("unknown", "Unknown Game");
-    let files = version(&from, &[("install/save/slot1.sav", "progress"), ("install/extra.cfg", "anything")]);
-    snapshot::apply_dir(&from, &files, &Default::default(), &unknown).unwrap();
-    assert_eq!(listing(&s.install), ["extra.cfg", "game.exe", "save/slot1.sav"]);
-    assert!(snapshot::outside_saves(&unknown, ["install/extra.cfg"]).unwrap().is_none());
+    assert!(snapshot::locations_unknown(&unknown).is_some());
+    let files = version(
+        &from,
+        &[
+            ("install/save/slot1.sav", "progress"),
+            ("install/version.dll", "anything"),
+            ("drive-c/Windows/System32/evil.dll", "anything"),
+            ("home/.bashrc", "anything"),
+        ],
+    );
+    let err = snapshot::apply_dir(&from, &files, &Default::default(), &unknown).unwrap_err();
+    assert!(placement::place_needed(&err).is_none(), "{}", said(&err));
+    assert_eq!(listing(&s.install), ["game.exe"]);
+    assert_eq!(listing(&s.elsewhere), Vec::<String>::new());
     let log = fs::read_to_string(s.base.join("data").join("logs").join("sync.log")).unwrap();
-    assert!(log.contains("unknown: where its files go is not checked"), "{log}");
+    assert!(log.contains("unknown: nothing says where its saves are on this device"), "{log}");
+    assert_eq!(snapshot::outside_saves(&unknown, ["install/extra.cfg"]).unwrap(), ["install/extra.cfg"]);
+
+    // All in one folder: the user is asked which folder here is theirs.
+    let files = version(&from, &[("install/save/slot1.sav", "progress"), ("install/save/slot2.sav", "more")]);
+    let err = snapshot::apply_dir(&from, &files, &Default::default(), &unknown).unwrap_err();
+    let asked = placement::place_needed(&err).unwrap_or_else(|| panic!("{}", said(&err)));
+    assert_eq!((asked.folder.as_str(), asked.files), ("install/save", 2));
+    assert_eq!(listing(&s.install), ["game.exe"]);
+
+    // A save someone shared isn't taken in: there is nothing to check its
+    // files against. Refused before the cloud is asked for anything.
+    let file = s.base.join(format!("friend.{}", share::EXT));
+    assert!(!savelib::ids(&unknown).is_empty());
+    shared_save(&file, &unknown, &[("install/save/slot1.sav", "a friend's"), ("install/version.dll", "anything")]);
+    let offline = Ctx::from_config(config::load().unwrap());
+    let err = share::import(&offline, &unknown, &file).unwrap_err();
+    assert!(said(&err).contains("Unknown Game"), "{}", said(&err));
+
+    // With a save location of the user's own, what is under it is written,
+    // and nothing else.
+    let own = GameEntry { saves: vec!["{ludusavi}".into(), "{install}/save/**".into()], ..unknown.clone() };
+    let files = version(&from, &[("install/save/slot1.sav", "progress"), ("install/version.dll", "anything")]);
+    snapshot::apply_dir(&from, &files, &Default::default(), &own).unwrap();
+    assert_eq!(listing(&s.install), ["game.exe", "save/slot1.sav"]);
+    assert_eq!(snapshot::outside_saves(&own, ["install/save/slot2.sav", "install/version.dll"]).unwrap(), ["install/version.dll"]);
 
     // No database on this device at all: the same.
     fs::remove_file(s.base.join("data").join("ludusavi").join("manifest.yaml")).unwrap();
-    let files = version(&from, &[("install/other.cfg", "anything")]);
-    snapshot::apply_dir(&from, &files, &Default::default(), &s.game("fake", "Fake Game")).unwrap();
-    assert!(s.install.join("other.cfg").is_file());
+    let fake = s.game("fake", "Fake Game");
+    assert!(snapshot::locations_unknown(&fake).is_some());
+    let files = version(&from, &[("install/other.cfg", "anything"), ("home/Saved Games/Fake Game/profile.dat", "anything")]);
+    assert!(snapshot::apply_dir(&from, &files, &Default::default(), &fake).is_err());
+    assert!(!s.install.join("other.cfg").exists());
+    assert_eq!(listing(&s.elsewhere), Vec::<String>::new());
     assert_eq!(games::refresh_ludusavi_saves(None).unwrap(), 0);
 }
