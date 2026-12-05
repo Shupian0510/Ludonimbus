@@ -22,7 +22,7 @@ pub fn api_key() -> Result<Option<String>> {
 }
 
 fn agent() -> ureq::Agent {
-    ureq::AgentBuilder::new().timeout(Duration::from_secs(20)).user_agent(&format!("Ludonimbus/{}", crate::APP_VERSION)).build()
+    crate::web::builder().timeout(Duration::from_secs(20)).user_agent(&format!("Ludonimbus/{}", crate::APP_VERSION)).build()
 }
 
 fn get(endpoint: &str, key: &str, params: &[(&str, &str)]) -> Result<Value> {

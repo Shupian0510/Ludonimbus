@@ -51,7 +51,7 @@ pub struct SgdbImage {
 }
 
 fn agent() -> ureq::Agent {
-    ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(10)).timeout_read(Duration::from_secs(30)).build()
+    crate::web::builder().timeout_connect(Duration::from_secs(10)).timeout_read(Duration::from_secs(30)).build()
 }
 
 fn get(key: &str, path: &str, query: &[(&str, &str)]) -> Result<Value> {

@@ -50,7 +50,7 @@ pub fn client_id() -> Option<&'static str> {
 }
 
 fn agent() -> ureq::Agent {
-    ureq::AgentBuilder::new().timeout(std::time::Duration::from_secs(20)).user_agent(&format!("Ludonimbus/{}", crate::APP_VERSION)).build()
+    crate::web::builder().timeout(std::time::Duration::from_secs(20)).user_agent(&format!("Ludonimbus/{}", crate::APP_VERSION)).build()
 }
 
 fn need_client() -> Result<&'static str> {

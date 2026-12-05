@@ -119,7 +119,7 @@ fn parse_device_poll(status: u16, v: &serde_json::Value) -> Result<DevicePoll> {
 /// limited input devices): `on_code` gets the code to show, then this waits
 /// while the user enters it on another device, until it expires or `cancel`.
 pub fn authorize_device(client: &GoogleClient, on_code: impl FnOnce(&DeviceCode), cancel: &AtomicBool) -> Result<Authorized> {
-    let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(30)).build();
+    let agent = crate::web::builder().timeout(Duration::from_secs(30)).build();
     let v: serde_json::Value = agent.post(DEVICE_URL).send_form(&[("client_id", client.id.as_str()), ("scope", SCOPES)]).map_err(describe)?.into_json()?;
     let code = parse_device_code(&v)?;
     on_code(&code);
@@ -327,7 +327,7 @@ impl Loopback {
 
     /// Trade the answer's code for tokens.
     fn exchange(&self, client: &GoogleClient, code: &str) -> Result<serde_json::Value> {
-        let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(30)).build();
+        let agent = crate::web::builder().timeout(Duration::from_secs(30)).build();
         let form = [
             ("code", code),
             ("client_id", client.id.as_str()),
