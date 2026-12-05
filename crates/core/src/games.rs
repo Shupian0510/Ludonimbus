@@ -586,12 +586,46 @@ pub fn add_from_cloud_as(cg: &CloudGame, f: &Found) -> Result<GameEntry> {
     })
 }
 
+/// The save locations of the cloud's game `cg` this device takes over.
+/// Save locations belong to the device that wrote them: one in the user's
+/// own folders or on a drive (`{home}`, `{documents}`, `{drive-…}`…) is
+/// taken over only where this device has that folder too. Those that go by
+/// the game's folder or a rule's (`{install}`, an emulator's) say where the
+/// game keeps its saves on every device, and stay. With none of its own
+/// left, the game goes by its rule or Ludusavi's database, and the game
+/// page asks where its saves are when nothing says ([`crate::placement`]).
+fn saves_here(cg: &CloudGame) -> Vec<String> {
+    let (kept, left): (Vec<String>, Vec<String>) = cg.saves.iter().cloned().partition(|p| on_this_device(p));
+    if !left.is_empty() {
+        crate::logger::log("sync", format!("{}: left out save locations of another device: {left:?}", cg.key));
+    }
+    spec::tidy_saves(kept)
+}
+
+/// Whether the save location `pattern` of another device is one here: any
+/// that goes by the game's or a rule's folder, and one in the user's own
+/// folders or on a drive when this device has that folder.
+fn on_this_device(pattern: &str) -> bool {
+    let Ok((root, rest)) = spec::split_pattern(pattern) else { return true };
+    let drive = root.strip_prefix("drive-").is_some_and(|l| l.len() == 1);
+    let users = ["home", "appdata", "localappdata", "documents", "xdgconfig", "xdgdata"];
+    if !drive && root != "abs" && !users.contains(&root.as_str()) {
+        return true;
+    }
+    // A drive letter is a Windows device's; `abs` a Linux or macOS one's.
+    if (drive && !cfg!(windows)) || (root == "abs" && cfg!(windows)) {
+        return false;
+    }
+    let Some(base) = spec::resolve_root_name(&root, &spec::builtin_roots(None)) else { return false };
+    rest.split('/').filter(|c| !c.is_empty()).take_while(|c| !c.contains(['*', '?', '[', '{'])).fold(base, |p, c| p.join(c)).is_dir()
+}
+
 /// The cloud's game `cg` as the Steam shortcut `appid`.
 fn add_cloud_shortcut(cg: &CloudGame, account: &str, appid: u32, opts: NewGame) -> Result<GameEntry> {
     let opts = NewGame {
         name: Some(cg.name.clone()),
         adapter: cg.adapter.clone(),
-        saves: cg.saves.clone(),
+        saves: saves_here(cg),
         key: Some(cg.key.clone()),
         ludusavi_title: cg.ludusavi_title.clone(),
         ..opts
@@ -621,13 +655,14 @@ fn insert_from_cloud(cg: &CloudGame, exe: Option<PathBuf>, args: &str, rule: Opt
     let exe = exe.map(crate::xbox::launchable);
     refuse_own_program(exe.as_deref())?;
     let forced = cg.adapter.as_deref().or(rule);
+    let saves = saves_here(cg);
     config::update(|cfg| {
         if cfg.game(&cg.key).is_some() {
             bail!(crate::tr!("本机已经添加过「{}」", "\"{}\" is already added on this PC", cg.name));
         }
         let rec = exe
             .as_deref()
-            .filter(|_| cg.saves.is_empty() || cg.adapter.as_deref().and_then(adapters::find).is_some_and(Adapter::is_emulator))
+            .filter(|_| saves.is_empty() || cg.adapter.as_deref().and_then(adapters::find).is_some_and(Adapter::is_emulator))
             .and_then(|e| recognize(e, args, forced));
         // A Switch game from another emulator uses the one picked here.
         let adapter = rec.as_ref().map(|r| r.adapter.key.clone()).or_else(|| cg.adapter.clone());
@@ -643,6 +678,7 @@ fn insert_from_cloud(cg: &CloudGame, exe: Option<PathBuf>, args: &str, rule: Opt
         }
         refuse_program_twice(cfg, exe.as_deref(), args, adapter.as_deref().and_then(adapters::find), &cg.key)?;
         let mut entry = savelib::entry_of(cg);
+        entry.saves = saves.clone();
         entry.adapter = adapter;
         entry.install = rec.and_then(|r| r.install);
         entry.exe = exe.clone();
@@ -1437,6 +1473,21 @@ fn steam_fix_launch(key: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn another_devices_save_locations_come_along_only_where_their_folder_is_here() {
+        // The game's folder and an emulator's say where the saves are on every device.
+        assert!(on_this_device("{install}/save/**"));
+        assert!(on_this_device("{emu}/saves/*.srm"));
+        // The user's own folders: one this device has.
+        assert!(on_this_device("{home}/**"));
+        assert!(!on_this_device("{home}/ludonimbus-no-such-folder-6f1c2e/**"));
+        assert!(!on_this_device("{documents}/ludonimbus-no-such-folder-6f1c2e/Saves/*.sav"));
+        // A drive letter is a Windows device's, an absolute path a Linux or macOS one's.
+        assert_eq!(on_this_device("{drive-c}/**"), cfg!(windows));
+        assert!(!on_this_device("{drive-q}/ludonimbus-no-such-folder-6f1c2e/**"));
+        assert_eq!(on_this_device("{abs}/**"), cfg!(unix));
+    }
 
     #[test]
     fn a_switch_line_without_an_emulator_goes_when_an_emulator_has_it() {

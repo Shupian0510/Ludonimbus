@@ -25,6 +25,7 @@ import type {
   UnsentSave,
   UploadResult,
 } from "./api";
+import type { Unplaced } from "./bindings";
 import type {
   AccountInfo,
   AdapterInfo,
@@ -290,6 +291,9 @@ const mockEpic: EpicStatus = {
 let mockEpicCancelled = false;
 /** Games whose line has online auto-sync on (sync/auto.rs). */
 const mockAuto = new Set<string>(["celeste"]);
+// `?scene=game-detail-unplaced`: Celeste's newest save comes from a device that keeps it in a folder this one doesn't have (placement.rs).
+let mockUnplaced: Unplaced | null =
+  mockScene === "game-detail-unplaced" || mockScene === "handheld-unplaced" ? { folder: "drive-d/Games/Celeste/Saves", there: "D:\\Games\\Celeste\\Saves", device: "LAPTOP", files: 3 } : null;
 /** The other devices that have a game, from their lists of games (presence.rs): a Steam Deck that added it, a handheld or laptop that only installed it. */
 const mockGameDevices: Record<string, GameDevices["devices"]> = {
   celeste: [
@@ -1687,6 +1691,8 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
         const g = o.games.find((x) => x.key === "zelda-oot-longshot")!;
         g.pending = 2;
       }
+      const unplacedGame = o.games.find((x) => x.key === "celeste");
+      if (mockUnplaced && unplacedGame) unplacedGame.unplaced = mockUnplaced;
       for (const g of o.games) {
         g.store = mockStore(g);
         // Like overview.rs: Steam's own games say Steam installed them.
@@ -2203,7 +2209,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       if (mockScene === "prompt-newer") q.set("prompt", "newer");
       if (mockScene === "prompt-conflict") q.set("prompt", "conflict");
       if (mockScene.startsWith("prompt-")) q.set("window", "");
-      if (mockScene === "handheld-game") q.set("handheld", "");
+      if (mockScene === "handheld-game" || mockScene === "handheld-unplaced") q.set("handheld", "");
       const dialog = q.has("window");
       if (q.get("prompt") === "newer")
         return delay<LaunchInfo>({
@@ -2692,6 +2698,9 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       );
     case "folder_to_pattern":
       return delay(args.path as string);
+    case "place_saves_here":
+      mockUnplaced = null;
+      return delay(undefined);
     case "sgdb_status":
       return delay<SgdbStatus>({ hasKey: !["settings-sgdb", "guide-art"].includes(mockScene), keyPage: "https://www.steamgriddb.com/profile/preferences/api" });
     case "sgdb_set_key":

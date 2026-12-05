@@ -12,6 +12,7 @@ import type { SaveFormat } from "./SaveFormat";
 import type { StatusReport } from "./StatusReport";
 import type { SteamView } from "./SteamView";
 import type { StoreView } from "./StoreView";
+import type { Unplaced } from "./Unplaced";
 
 export type GameView = { key: string, name: string, 
 /**
@@ -81,6 +82,11 @@ xboxContainers: boolean,
  * can still be undone (`sync::undo`).
  */
 replaced: ReplacedView | null, 
+/**
+ * Saves of a version from the cloud that have no folder on this device
+ * yet: the game page asks where they go (`placement`).
+ */
+unplaced?: Unplaced, 
 /**
  * For a game Steam installed: who keeps its saves.
  */

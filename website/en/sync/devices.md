@@ -45,6 +45,16 @@ Click "Add game" in the game library and [add](../games/scan.md) the games on th
 - When you're done on one device, let the game exit normally and finish uploading; then start it from Steam on the other, which pulls the newest saves first.
 - If both devices changed the saves, you get a [conflict](./conflicts.md) and both are kept.
 
+## Each device's own save locations {#locations}
+
+A game can keep its saves in a different place on each device: on drive D: on the desktop, in the user folder on the handheld. The [save locations](../reference/settings.md#per-game) in a game's settings apply to this device only and are never sent to other devices. What syncs is the saves, and on another device they go into that device's save locations:
+
+- When this device has saves of the game already and the file names match, they go into the matching folder by themselves.
+- When this device has one empty save location, they go there.
+- When nothing says, nothing is written, and the game page says "N save files in the cloud have no place on this device yet". Choose the folder once with "Choose save folder…" and they sync there from then on.
+
+Restoring another device's saves cleans up only the folders that device syncs too; save locations only this device has stay as they are. When you add a game from the cloud, another device's save locations come along only where this device has that folder.
+
 ## Which devices have a game {#which}
 
 Each device keeps one small list of its own in the cloud: the games in its library, plus the games installed there that the cloud has too but that weren't added. The list holds no folder paths; it's written at most every ten minutes when it changed, and at least once a day.

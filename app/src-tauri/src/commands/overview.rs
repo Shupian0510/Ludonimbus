@@ -110,6 +110,11 @@ pub struct GameView {
     /// The last time saves of the cloud replaced the ones here, while that
     /// can still be undone (`sync::undo`).
     replaced: Option<ReplacedView>,
+    /// Saves of a version from the cloud that have no folder on this device
+    /// yet: the game page asks where they go (`placement`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    unplaced: Option<state::Unplaced>,
     /// For a game Steam installed: who keeps its saves.
     store: Option<StoreView>,
     /// The game platform that installed it on this device (`steam`, `xbox`,
@@ -252,6 +257,7 @@ fn game_view(
             .as_ref()
             .filter(|r| st.last_synced_id.as_deref() == Some(r.now.as_str()))
             .map(|r| ReplacedView { device: r.device.clone(), at: r.at }),
+        unplaced: st.unplaced,
         last_sync_at: st.last_sync_at,
         last_synced_device: st.last_synced_device,
         conflict: st.conflict,

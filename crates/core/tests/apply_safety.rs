@@ -70,13 +70,13 @@ fn all_or_nothing() {
     // A file whose content is not what the version says: nothing changes.
     before(&[]);
     let wrong = vec![entry("a.sav", "A2"), entry("b.sav", "something else")];
-    let err = snapshot::apply_dir(&from, &wrong, &game).unwrap_err();
+    let err = snapshot::apply_dir(&from, &wrong, &Default::default(), &game).unwrap_err();
     assert!(format!("{err:#}").contains("install/save/b.sav"), "{err:#}");
     assert_eq!(listing(&saves), here);
 
     // A file the version has that the download doesn't: nothing changes.
     let missing = vec![entry("a.sav", "A2"), entry("d.sav", "D2")];
-    assert!(snapshot::apply_dir(&from, &missing, &game).is_err());
+    assert!(snapshot::apply_dir(&from, &missing, &Default::default(), &game).is_err());
     assert_eq!(listing(&saves), here);
 
     // A file that can't be put in place (a folder is where it goes): the
@@ -85,7 +85,7 @@ fn all_or_nothing() {
     fs::create_dir_all(saves.join("b.sav")).unwrap();
     fs::write(saves.join("a.sav"), "A1").unwrap();
     fs::write(saves.join("c.sav"), "C1").unwrap();
-    assert!(snapshot::apply_dir(&from, &version, &game).is_err());
+    assert!(snapshot::apply_dir(&from, &version, &Default::default(), &game).is_err());
     assert_eq!(listing(&saves), pairs(&[("a.sav", "A1"), ("b.sav/", ""), ("c.sav", "C1")]));
 
     // What a write that was cut short left behind is not a save, and is
@@ -96,7 +96,7 @@ fn all_or_nothing() {
     names.sort();
     assert_eq!(names, ["install/save/a.sav", "install/save/b.sav", "install/save/c.sav"]);
 
-    snapshot::apply_dir(&from, &version, &game).unwrap();
+    snapshot::apply_dir(&from, &version, &Default::default(), &game).unwrap();
     // The saves are exactly the version's: its files, and none of the others.
     assert_eq!(listing(&saves), pairs(&[("a.sav", "A2"), ("b.sav", "B2")]));
     assert_eq!(snapshot::local_state(&game).unwrap().hash, snapshot::content_hash(&version));
@@ -109,7 +109,7 @@ fn all_or_nothing() {
         // The download folder is on a file system that ignores case too.
         before(&[]);
         let twice: Vec<FileEntry> = twice.iter().map(|f| FileEntry { hash: String::new(), ..f.clone() }).collect();
-        snapshot::apply_dir(&from, &twice, &game).unwrap();
+        snapshot::apply_dir(&from, &twice, &Default::default(), &game).unwrap();
         assert_eq!(listing(&saves), pairs(&[("A.SAV", "A3"), ("b.sav", "B2")]));
         fs::write(from.join("install/save/a.sav"), "A2").unwrap();
     } else {
@@ -119,6 +119,6 @@ fn all_or_nothing() {
     // A version of 0.6 that doesn't say what a file's content is still applies.
     before(&[]);
     let unhashed: Vec<FileEntry> = version.iter().map(|f| FileEntry { hash: String::new(), ..f.clone() }).collect();
-    snapshot::apply_dir(&from, &unhashed, &game).unwrap();
+    snapshot::apply_dir(&from, &unhashed, &Default::default(), &game).unwrap();
     assert_eq!(listing(&saves), pairs(&[("a.sav", "A2"), ("b.sav", "B2")]));
 }

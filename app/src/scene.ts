@@ -19,6 +19,8 @@ export const SCENE_GAME: Record<string, string> = {
   "game-detail-steam": "zelda-oot-longshot",
   "game-detail-conflict": "bloodborne-lantern",
   "game-detail-pending": "zelda-oot-longshot",
+  // The cloud's newest save comes from a folder this device doesn't have: the notice that asks where saves go here.
+  "game-detail-unplaced": "celeste",
   versions: "zelda-oot-longshot",
   "save-sources": "celeste",
   "game-newer": "celeste",

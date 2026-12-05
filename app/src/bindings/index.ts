@@ -209,6 +209,7 @@ export type * from "./TransferItem";
 export type * from "./TransferPlan";
 export type * from "./TrashedSnapshot";
 export type * from "./Trigger";
+export type * from "./Unplaced";
 export type * from "./UnsentSave";
 export type * from "./UpdateInfo";
 export type * from "./UpdateProgress";

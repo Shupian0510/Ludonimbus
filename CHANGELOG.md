@@ -10,11 +10,15 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 
 - 设备的时钟慢了时，后加的另一个版本不再顶替游戏原来的卡片，问「共用进度？」时先问的仍是共用的那份存档。
 - 按 Ludusavi 数据库找存档的游戏，在「设置」里写了存档位置，就按写的同步（以前写了不起作用，同步的还是数据库里的位置）。想同时保留数据库的位置，留一行 `{ludusavi}`；以前就写过存档位置的游戏，更新后会自动加上这一行，原来同步的文件一个不少，不需要可以删掉。「排除」对数据库找到的文件也有效了。
+- 存档位置是每台设备自己的：游戏设置里写的位置只对这台设备有效，不再随云端带到别的设备。别的设备的存档恢复到这台设备时，放进这台设备的存档位置：文件名对得上的自动放进对应的文件夹，只有一个空着的存档位置就放进那里；都说不清时什么也不写，游戏页提示选择这台设备上的存档文件夹，选一次以后就同步到那里。
+- 恢复别的设备的存档时，不再删掉那台设备根本不同步的文件夹里的文件（比如只有这台设备加的模组配置）。
 
 ### English
 
 - On a device whose clock is behind, another version added later no longer takes over the game's card; "Share the progress?" still asks about the shared saves first.
 - For games whose saves Ludusavi's database finds, the save locations you write in Settings are now the ones synced (before, they made no difference and the database's were synced). To keep the database's as well, keep a `{ludusavi}` line; games that already had their own locations get this line when you update, so nothing they synced is left out, and you can remove it. "Exclude" now applies to the files the database finds too.
+- Save locations belong to each device: the locations written in a game's settings apply to this device only and no longer travel to other devices through the cloud. Saves from another device go into this device's save locations: into the matching folder when the file names match, into the one empty save location when there is one. When nothing says, nothing is written and the game page asks for the save folder on this device; choose it once and the saves sync there from then on.
+- Restoring another device's saves no longer deletes files in folders that device doesn't sync at all (a mod's settings only this device added, say).
 
 ## 1.1.1
 

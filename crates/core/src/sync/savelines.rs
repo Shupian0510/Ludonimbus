@@ -266,20 +266,31 @@ pub fn take_from(ctx: &Ctx, game: &GameEntry, line: &str, id: &str) -> Result<Ou
     let before = state::game(&game.key).last_synced_id;
     let back = s.protect(&local, Trigger::PreRestore)?;
     let manifest = saves::manifest(cloud.files(), &place, &view, id)?;
-    let all = SnapshotMeta::of(&manifest, &game.key, None).files;
+    let meta = SnapshotMeta::of(&manifest, &game.key, None);
+    let all = meta.files.clone();
     crate::join::no_place(game, &all)?;
     let files = crate::join::held(game, &all);
+    // Another line's version: folders worked out for it serve this copy only.
+    let how = snapshot::Restore { scanned: meta.scanned.as_deref(), keep_places: false };
     let only: Option<Vec<String>> = (files.len() != all.len()).then(|| files.iter().map(|f| f.path.clone()).collect());
     let work = paths::staging_dir().join(format!("take-{id}"));
     let _ = std::fs::remove_dir_all(&work);
     let dir = work.join("files");
-    let result =
-        saves::fetch(cloud.files(), &place, &view, &manifest, only.as_deref(), &dir, &work.join("packs")).and_then(|_| snapshot::apply_dir(&dir, &files, game));
+    let result = saves::fetch(cloud.files(), &place, &view, &manifest, only.as_deref(), &dir, &work.join("packs"))
+        .and_then(|_| snapshot::apply_dir(&dir, &files, &how, game));
     let _ = std::fs::remove_dir_all(&work);
     if let Some(missing) = result.as_ref().err().and_then(packs::missing_pack) {
         let pack = missing.pack.clone();
         let mut cache = cloud::line::LineCache { snapshots: view.snapshots.iter().map(|s| (s.id.clone(), s.clone())).collect(), ..Default::default() };
         note_missing(cloud, &place, &mut cache, Some(&mut view), id, &pack);
+    }
+    // The game page asks only for the line this device follows: for a copy
+    // from another line, the user adds the folder to the game's locations.
+    if result.as_ref().err().and_then(crate::placement::place_needed).is_some() {
+        bail!(crate::tr!(
+            "这个版本的存档文件在这台设备上没有对应的文件夹。在游戏设置的「存档位置」里加上这台设备放存档的文件夹，再试一次。什么也没有写入",
+            "The save files of this version have no folder on this device. Add the folder this device keeps the saves in to the game's \"Save locations\" and try again. Nothing was written"
+        ));
     }
     result?;
     log(format!("{}: took {id} of the line {line} ({})", game.key, target.device_name));

@@ -153,7 +153,7 @@ fn a_restore_writes_where_a_scan_looks() {
             entry(path, content)
         })
         .collect();
-    snapshot::apply_dir(&from, &files, &game).unwrap();
+    snapshot::apply_dir(&from, &files, &Default::default(), &game).unwrap();
     assert_eq!(fs::read_to_string(s.roots.join("documents/Real/save2.sav")).unwrap(), "later");
     // Ludusavi's location is no longer the game's: left as it is.
     assert_eq!(fs::read_to_string(s.roots.join("home/OldPlace/settings.ini")).unwrap(), "old");

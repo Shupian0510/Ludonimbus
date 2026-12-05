@@ -202,6 +202,12 @@ export function GameDetail({
   /** While it runs, the bar at the top of the window and this game's card say so. */
   const working = <T,>(label: string, f: () => Promise<T>) => withActivity(label, { detail: game.name, keys: [game.key] }, f);
   const syncNow = () => run(() => working(t.hub.activity.syncing, () => api.sync(game.key)), after);
+  /** The cloud's saves have no place on this device (`game.unplaced`): the folder picked becomes theirs here, for this device only, and they come down. */
+  const placeSaves = async () => {
+    const dir = await api.pickFolder(g.unplaced.pickTitle, game.install);
+    if (!dir) return;
+    await run(() => api.placeSavesHere(game.key, dir), syncNow);
+  };
   /** A side picked from the cards: it carries what they showed, and is done only while that holds. */
   const choose = (side: "local" | "cloud") =>
     run(() => working(side === "cloud" ? t.hub.activity.syncing : t.hub.activity.uploading, () => api.sync(game.key, side, seenOf(check))), after);
@@ -504,7 +510,21 @@ export function GameDetail({
           </Alert>
         )}
         {check?.message && check.status !== "conflict" && <Alert tone={check.status === "offline" ? "info" : "bad"}>{check.message}</Alert>}
-        {game.lastError && check?.status !== "offline" && <Alert tone="bad">{g.lastError(game.lastError)}</Alert>}
+        {game.unplaced && (
+          <Alert
+            tone="warn"
+            icon="folder"
+            hint={g.unplaced.hint(game.unplaced.device, game.unplaced.there ?? game.unplaced.folder)}
+            action={
+              <Button small kind="primary" icon="folder" onClick={placeSaves} disabled={game.running}>
+                {g.unplaced.choose}
+              </Button>
+            }
+          >
+            {g.unplaced.short(game.unplaced.files)}
+          </Alert>
+        )}
+        {game.lastError && !game.unplaced && check?.status !== "offline" && <Alert tone="bad">{g.lastError(game.lastError)}</Alert>}
         {game.pending > 0 && (
           <Alert tone="info" icon="cloud">
             {g.pending(game.pending)}

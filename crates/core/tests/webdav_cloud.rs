@@ -64,6 +64,7 @@ fn meta(game: &str, id: &str, parent: Option<&str>, comment: &str) -> SnapshotMe
         locked: false,
         game_version: None,
         installed_version: None,
+        scanned: None,
     }
 }
 

@@ -95,14 +95,14 @@ fn only_files_a_scan_would_find_are_written() {
             ("abs/etc/profile", "not a save"),
         ],
     );
-    snapshot::apply_dir(&from, &files, &game).unwrap();
+    snapshot::apply_dir(&from, &files, &Default::default(), &game).unwrap();
     assert_eq!(listing(&install), ["game.exe", "save/slot1.sav"]);
     assert_eq!(listing(&elsewhere), Vec::<String>::new());
 
     // Nothing of the version is a save here: nothing is written, and the
     // saves stay as they are.
     let outside = version(&from, &[("install/version.dll", "not a save"), ("home/.bashrc", "not a save")]);
-    let err = snapshot::apply_dir(&from, &outside, &game).unwrap_err();
+    let err = snapshot::apply_dir(&from, &outside, &Default::default(), &game).unwrap_err();
     assert!(format!("{err:#}").contains("install/version.dll"), "{err:#}");
     assert_eq!(listing(&install), ["game.exe", "save/slot1.sav"]);
     assert_eq!(read(&install.join("save/slot1.sav")), "progress");
@@ -113,7 +113,7 @@ fn only_files_a_scan_would_find_are_written() {
     fs::create_dir_all(&away).unwrap();
     link(&away, &install.join("save").join("linked"));
     let files = version(&from, &[("install/save/slot1.sav", "progress 2"), ("install/save/linked/run.bat", "not a save")]);
-    snapshot::apply_dir(&from, &files, &game).unwrap();
+    snapshot::apply_dir(&from, &files, &Default::default(), &game).unwrap();
     assert_eq!(listing(&away), Vec::<String>::new());
     assert_eq!(read(&install.join("save/slot1.sav")), "progress 2");
 
@@ -128,7 +128,7 @@ fn only_files_a_scan_would_find_are_written() {
     let game2 = GameEntry { key: "restore-moved".into(), exe: Some(install2.join("game.exe")), ..game.clone() };
     // Made on another device, whose game is in another folder.
     let files = version(&from, &[("install/save/slot1.sav", "on another drive")]);
-    snapshot::apply_dir(&from, &files, &game2).unwrap();
+    snapshot::apply_dir(&from, &files, &Default::default(), &game2).unwrap();
     assert_eq!(read(&moved.join("slot1.sav")), "on another drive");
     assert_eq!(snapshot::scan(&game2).unwrap().0.len(), 1);
 
@@ -142,7 +142,7 @@ fn only_files_a_scan_would_find_are_written() {
         ..game.clone()
     };
     let files = version(&from, &[("appdata/Game/Saves/slot1.sav", "bound"), ("appdata/Game/Plugins/version.dll", "not a save")]);
-    snapshot::apply_dir(&from, &files, &bound).unwrap();
+    snapshot::apply_dir(&from, &files, &Default::default(), &bound).unwrap();
     assert_eq!(read(&install.join("save/slot1.sav")), "bound");
     assert!(!install.join("version.dll").exists());
     assert_eq!(listing(&elsewhere), Vec::<String>::new());
@@ -151,7 +151,7 @@ fn only_files_a_scan_would_find_are_written() {
     // there gives) go there; elsewhere on that drive, nothing.
     let on_drive = GameEntry { key: "restore-drive".into(), saves: vec!["{drive-q}/Saves/**".into()], exclude: Vec::new(), ..game.clone() };
     let files = version(&from, &[("drive-q/Saves/slot1.sav", "on q"), ("drive-q/Startup/run.bat", "not a save")]);
-    snapshot::apply_dir(&from, &files, &on_drive).unwrap();
+    snapshot::apply_dir(&from, &files, &Default::default(), &on_drive).unwrap();
     assert_eq!(listing(&elsewhere), ["drive-q/Saves/slot1.sav"]);
 }
 

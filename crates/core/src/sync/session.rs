@@ -22,13 +22,17 @@ use crate::snapshot::{self, LocalState, SnapshotMeta, SnapshotSummary, Trigger};
 use crate::state::{self, ConflictInfo};
 use anyhow::{anyhow, bail, Result};
 use chrono::Utc;
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 /// One game's save line, opened for a sync.
 pub(super) struct Session<'a> {
     ctx: &'a Ctx,
     cloud: &'a Cloud,
-    game: &'a GameEntry,
+    /// After a restore of the line's newest version noted folders here
+    /// ([`crate::placement`]), the game with them: what this session
+    /// uploads next keeps the line's paths.
+    game: Cow<'a, GameEntry>,
     pub(super) line: OpenLine,
     /// Whoever waits for this sync, and whether they still do.
     pub(super) gate: Gate,
@@ -39,7 +43,13 @@ impl<'a> Session<'a> {
     /// a session reads or writes the cloud for the game.
     pub(super) fn open(ctx: &'a Ctx, cloud: &'a Cloud, game: &'a GameEntry) -> Result<Session<'a>> {
         crate::pause::check()?;
-        Ok(Session { ctx, cloud, game, line: cloud.open(&game.key)?, gate: Gate::default() })
+        Ok(Session { ctx, cloud, game: Cow::Borrowed(game), line: cloud.open(&game.key)?, gate: Gate::default() })
+    }
+
+    /// [`Session::open`] with the game's line as the caller just read it.
+    pub(super) fn over(ctx: &'a Ctx, cloud: &'a Cloud, game: &'a GameEntry, line: OpenLine) -> Result<Session<'a>> {
+        crate::pause::check()?;
+        Ok(Session { ctx, cloud, game: Cow::Borrowed(game), line, gate: Gate::default() })
     }
 
     fn key(&self) -> &str {
@@ -48,19 +58,19 @@ impl<'a> Session<'a> {
 
     /// The saves here as the line compares them ([`local_here`]).
     pub(super) fn local(&self) -> Result<LocalState> {
-        local_here(Some(self.cloud), self.game, Some((&self.line.place, &self.line.view)), true)
+        local_here(Some(self.cloud), &self.game, Some((&self.line.place, &self.line.view)), true)
     }
 
     /// The saves here, about to become the newest version over every head
     /// (the user chose them in a conflict): another platform's files go
     /// along from the newest version, not from the one this device was at.
     pub(super) fn over_all(&self, local: LocalState) -> Result<LocalState> {
-        if crate::join::by_rule(self.game).is_none() {
+        if crate::join::by_rule(&self.game).is_none() {
             return Ok(local);
         }
         let Some(head) = self.line.view.head_entries().last() else { return Ok(local) };
         let manifest = saves::manifest(self.cloud.files(), &self.line.place, &self.line.view, &head.id)?;
-        let (refs, files) = carry(Some(self.cloud), self.game, Some((&self.line.place, &self.line.view)), &manifest, true)?;
+        let (refs, files) = carry(Some(self.cloud), &self.game, Some((&self.line.place, &self.line.view)), &manifest, true)?;
         // In place of what went along before.
         Ok(local.carrying(refs, files))
     }
@@ -89,7 +99,7 @@ impl<'a> Session<'a> {
         if shot.base.as_ref().is_some_and(gone) {
             shot.base = None;
         }
-        let manifest = stage_local(self.ctx, self.game, &self.line.place, &self.line.view, local, &shot)?;
+        let manifest = stage_local(self.ctx, &self.game, &self.line.place, &self.line.view, local, &shot)?;
         let id = manifest.id.clone();
         if launching && self.cloud.is_legacy().unwrap_or(false) {
             let reason = crate::tr!("云端要先升级到新的格式，这一局结束后再上传", "The cloud has to be upgraded first; this is uploaded after the game");
@@ -102,7 +112,7 @@ impl<'a> Session<'a> {
             return Ok(Outcome::Queued { id, reason: GaveUp.to_string() });
         }
         self.gate.set_phase(Phase::Uploading);
-        match flush(self.cloud, &mut self.line, Some(self.game), Some(local.pack_files())) {
+        match flush(self.cloud, &mut self.line, Some(&*self.game), Some(local.pack_files())) {
             Ok(_) => Ok(Outcome::Uploaded { id }),
             Err(e) if must_wait(&e) => {
                 log(format!("{}: queued {id} ({e:#})", self.key()));
@@ -124,14 +134,14 @@ impl<'a> Session<'a> {
             return Ok(Some(same.id.clone()));
         }
         let shot = Shot { parent: state::game(self.key()).last_synced_id, trigger: Some(trigger), side: true, ..Shot::default() };
-        let manifest = stage_local(self.ctx, self.game, &self.line.place, &self.line.view, local, &shot)?;
+        let manifest = stage_local(self.ctx, &self.game, &self.line.place, &self.line.view, local, &shot)?;
         keep_local_copy(self.key(), &manifest)?;
         // Nobody waits any more: it waits in the queue.
         if self.gate.given_up() {
             return Ok(Some(manifest.id));
         }
         self.gate.set_phase(Phase::Uploading);
-        match flush(self.cloud, &mut self.line, Some(self.game), Some(local.pack_files())) {
+        match flush(self.cloud, &mut self.line, Some(&*self.game), Some(local.pack_files())) {
             Ok(_) => {
                 log(format!("{}: protected local saves as {} ({})", self.key(), manifest.id, manifest.trigger));
                 Ok(Some(manifest.id))
@@ -157,19 +167,42 @@ impl<'a> Session<'a> {
             bail!(incomplete_error());
         }
         let manifest = saves::manifest(self.cloud.files(), &self.line.place, &self.line.view, id)?;
-        let all = SnapshotMeta::of(&manifest, self.key(), None).files;
+        let meta = SnapshotMeta::of(&manifest, self.key(), None);
+        let all = meta.files.clone();
         // Another version's saves can't be used as they are.
         let kind = crate::otherversion::kind_of_line(&self.ctx.cfg, &self.line.place);
-        crate::otherversion::fits(self.game, kind.as_deref(), &all.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), local)?;
-        self.gate.check()?;
-        let back = self.protect(local, Trigger::PreRestore)?;
-        self.gate.check()?;
+        crate::otherversion::fits(&self.game, kind.as_deref(), &all.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), local)?;
         // A version that shares the line through bindings needs a folder
         // for every file; one that shares another platform's line through a
         // rule gets the files its bindings name, the rest are that
         // platform's.
-        crate::join::no_place(self.game, &all)?;
-        let wanted = crate::join::held(self.game, &all);
+        crate::join::no_place(&self.game, &all)?;
+        let wanted = crate::join::held(&self.game, &all);
+        // Where its files go on this device, before anything is fetched or
+        // kept: when the user has to say, nothing happens until they did.
+        // Folders worked out for the line's newest version are kept, since
+        // the next versions have its paths; an older one's serve this
+        // restore only.
+        let keep_places = self.line.view.head_entries().any(|h| h.id == id);
+        let placed = match crate::placement::place(&self.game, &wanted, keep_places) {
+            Ok(placed) => placed,
+            Err(e) => {
+                if let Some(p) = crate::placement::place_needed(&e) {
+                    let unplaced = state::Unplaced {
+                        folder: p.folder.clone(),
+                        there: snapshot::path_there(&meta.roots, &p.folder),
+                        device: target.device_name.clone(),
+                        files: p.files,
+                    };
+                    let _ = state::update_game(self.key(), |g| g.unplaced = Some(unplaced));
+                }
+                return Err(e);
+            }
+        };
+        self.gate.check()?;
+        let back = self.protect(local, Trigger::PreRestore)?;
+        self.gate.check()?;
+        let game = placed.as_ref().unwrap_or(&*self.game);
         let only: Option<Vec<String>> = (wanted.len() != all.len()).then(|| wanted.iter().map(|f| f.path.clone()).collect());
         let mut packs: BTreeMap<String, u64> = BTreeMap::new();
         for f in manifest.files.iter().filter(|f| only.as_ref().is_none_or(|o| o.contains(&f.path))) {
@@ -180,10 +213,11 @@ impl<'a> Session<'a> {
         let work = paths::staging_dir().join(format!("pull-{id}"));
         let _ = std::fs::remove_dir_all(&work);
         let files = work.join("files");
+        let how = snapshot::Restore { scanned: meta.scanned.as_deref(), keep_places };
         let result = saves::fetch(&store, &self.line.place, &self.line.view, &manifest, only.as_deref(), &files, &work.join("packs"))
             // Whoever waited may have stopped while it downloaded.
             .and_then(|_| if self.gate.start_applying() { Ok(()) } else { Err(GaveUp.into()) })
-            .and_then(|_| snapshot::apply_dir(&files, &wanted, self.game));
+            .and_then(|_| snapshot::apply_dir(&files, &wanted, &how, game));
         let _ = std::fs::remove_dir_all(&work);
         if let Some(missing) = result.as_ref().err().and_then(packs::missing_pack) {
             let pack = missing.pack.clone();
@@ -191,6 +225,12 @@ impl<'a> Session<'a> {
             self.line.remember();
         }
         result?;
+        if let Some(placed) = placed.filter(|_| keep_places) {
+            self.game = Cow::Owned(placed);
+        }
+        if state::game(self.key()).unplaced.is_some() {
+            let _ = state::update_game(self.key(), |g| g.unplaced = None);
+        }
         mark_synced(self.key(), id, &target.vv, &target.content_hash, &target.device_name, self.ctx.device().0)?;
         remember_base(self.key(), Some(&manifest));
         note_replaced(self.key(), back, id, &target.device_name);

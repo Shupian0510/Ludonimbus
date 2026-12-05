@@ -11,7 +11,7 @@ use ludonimbus_core::discover::{self, Located};
 use ludonimbus_core::snapshot::Trigger;
 use ludonimbus_core::state;
 use ludonimbus_core::sync::{self, Ctx};
-use ludonimbus_core::{games, join, ludusavi, savelib, spec};
+use ludonimbus_core::{games, join, ludusavi, placement, savelib, spec};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -147,6 +147,7 @@ pub async fn update_game(key: String, patch: GamePatch) -> CmdResult<()> {
     blocking(move || {
         // The user's own save locations replace the rule's and Ludusavi's (`spec::effective`).
         let saves = patch.saves.map(clean).map(spec::tidy_saves);
+        let changed_saves = saves.is_some();
         let exclude = patch.exclude.map(clean);
         spec::check_patterns(config::load()?.require_game(&key)?, saves.as_deref().unwrap_or_default(), exclude.as_deref().unwrap_or_default())?;
         // Folders matched with another version's say where the files were:
@@ -171,6 +172,9 @@ pub async fn update_game(key: String, patch: GamePatch) -> CmdResult<()> {
                     bail!(ludonimbus_core::tr!("至少需要一个存档位置", "At least one save location is needed"));
                 }
                 g.saves = s;
+                // Folders of this device that stood for the line's and are
+                // no save location any more.
+                placement::tidy(g);
             }
             if let Some(e) = exclude {
                 g.exclude = e;
@@ -192,11 +196,25 @@ pub async fn update_game(key: String, patch: GamePatch) -> CmdResult<()> {
             }
             Ok(())
         })?;
-        // Keep the cloud copy of the definition current.
-        let _ = state::update_game(&key, |s| s.cloud_def_uploaded = false);
+        // Keep the cloud copy of the definition current. Where the cloud's
+        // saves go is worked out again with the new locations.
+        let _ = state::update_game(&key, |s| {
+            s.cloud_def_uploaded = false;
+            if changed_saves {
+                s.unplaced = None;
+            }
+        });
         Ok(())
     })
     .await
+}
+
+/// The folder on this device where the saves the game page asks about go
+/// (`state::Unplaced`): it becomes a save location of the game and stands
+/// for the version's folder (`placement::place_here`). The caller syncs.
+#[tauri::command]
+pub async fn place_saves_here(key: String, folder: String) -> CmdResult<()> {
+    blocking(move || placement::place_here(&key, Path::new(&folder)).map(|_| ())).await
 }
 
 #[tauri::command]

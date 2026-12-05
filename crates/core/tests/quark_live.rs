@@ -41,6 +41,7 @@ fn meta(id: &str) -> SnapshotMeta {
         locked: false,
         game_version: None,
         installed_version: None,
+        scanned: None,
     }
 }
 

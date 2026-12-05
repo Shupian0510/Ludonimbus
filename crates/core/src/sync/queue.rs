@@ -257,7 +257,8 @@ fn playtime_now(ctx: &Ctx, key: &str) -> Option<u64> {
 
 /// Put a snapshot of `files` into the queue of `key`: complete on this
 /// device, not yet in the cloud. `carried`: files it takes over from an
-/// earlier version without having them ([`saves::draft_with`]).
+/// earlier version without having them ([`saves::draft_with`]). `scanned`:
+/// the folders the files were looked for in ([`snapshot::SCANNED`]).
 #[allow(clippy::too_many_arguments)]
 fn enqueue(
     key: &str,
@@ -266,12 +267,16 @@ fn enqueue(
     files: &[packs::LocalFile],
     carried: &[FileRef],
     roots: &BTreeMap<String, String>,
+    scanned: Option<&[String]>,
     comment: &str,
     base: Option<&Manifest>,
 ) -> Result<Manifest> {
     let mut manifest = saves::draft_with(place, draft, files, carried, base, &packs::Policy::default());
     if !roots.is_empty() {
         manifest.extra.insert(snapshot::ROOTS.to_string(), serde_json::json!(roots));
+    }
+    if let Some(scanned) = scanned {
+        manifest.extra.insert(snapshot::SCANNED.to_string(), serde_json::json!(scanned));
     }
     if !comment.trim().is_empty() {
         manifest.extra.insert(COMMENT.to_string(), comment.into());
@@ -336,7 +341,9 @@ pub(super) fn stage_local(ctx: &Ctx, game: &GameEntry, place: &Place, view: &Lin
             Played::Was(secs) => secs,
         },
     };
-    let manifest = enqueue(&game.key, place, &draft, &local.pack_files(), &local.carried, &local.used_roots(), &shot.comment, shot.base.as_ref())?;
+    let scanned = snapshot::scanned_folders(game, local);
+    let manifest =
+        enqueue(&game.key, place, &draft, &local.pack_files(), &local.carried, &local.used_roots(), Some(&scanned), &shot.comment, shot.base.as_ref())?;
     if !shot.side {
         mark_synced(&game.key, &manifest.id, &manifest.vv, &manifest.content_hash, device.1, device.0)?;
         remember_base(&game.key, Some(&manifest));
@@ -417,7 +424,7 @@ pub fn queue_files_carrying(line: &OpenLine, f: &Foreign, carried: &[FileRef]) -
             // they are.
             playtime: None,
         };
-        enqueue(f.key, &line.place, &draft, &files, carried, &BTreeMap::new(), f.comment, None)
+        enqueue(f.key, &line.place, &draft, &files, carried, &BTreeMap::new(), None, f.comment, None)
     })();
     let _ = std::fs::remove_dir_all(&work);
     Ok(SnapshotMeta::of(&result?, f.key, None))
