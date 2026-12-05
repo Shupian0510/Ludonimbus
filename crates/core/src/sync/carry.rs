@@ -1,21 +1,31 @@
-//! Another platform's files on a line. A version of a game that shares
-//! another platform's save line through a rule ([`crate::join::by_rule`])
-//! has no place for that platform's files: a version it makes carries them
-//! over from the version it is based on ([`carry`]), and the saves here are
-//! compared with them along ([`local_here`]). And a version that platform's
-//! newer game wrote may be one the game here can't load ([`too_new`]); a
-//! sync nobody chose leaves it in the cloud (`run`).
+//! Files of a line that a device doesn't hold. A version it makes carries
+//! them over from the version it is based on ([`carry`]), and the saves
+//! here are compared with them along ([`local_here`]): a file that is not
+//! here says nothing about whether it was deleted. There are two kinds:
+//!
+//! - **Another platform's.** A version of a game that shares another
+//!   platform's save line through a rule ([`crate::join::by_rule`]) has no
+//!   place for that platform's files.
+//! - **Left out.** Files of the version this device is at that are not
+//!   among the game's saves here: a restore left them out
+//!   ([`crate::state::LeftOut`]). Save locations are each device's own, so
+//!   one device may keep fewer of a game's files than another.
+//!
+//! And a version another platform's newer game wrote may be one the game
+//! here can't load ([`too_new`]); a sync nobody chose leaves it in the cloud
+//! (`run`).
 
 use super::{base_file, log, remember_base};
 use crate::cloud::line::LineView;
 use crate::cloud::saves::{self, Place};
-use crate::cloud::v2::{self, FileRef, Manifest};
+use crate::cloud::v2::{self, FileRef, IndexEntry, Manifest};
 use crate::cloud::{packs, Cloud, OpenLine};
 use crate::config::GameEntry;
 use crate::paths;
 use crate::snapshot::{self, LocalState};
 use crate::state::{self, GameState};
-use anyhow::Result;
+use anyhow::{bail, Result};
+use std::collections::HashSet;
 use std::path::PathBuf;
 
 /// The manifest of the version this device is at on the game's line, when
@@ -25,10 +35,10 @@ fn known_base(key: &str, st: &GameState) -> Option<Manifest> {
     (Some(&manifest.id) == st.last_synced_id.as_ref()).then_some(manifest)
 }
 
-/// The version of the line a version that shares another platform's line
-/// carries that platform's files over from: the one this device is at, else
-/// the line's newest. At most one read (a manifest is read once and then
-/// kept), none when this device kept the one it is at.
+/// The version of the line a new version carries over from the files this
+/// device doesn't hold: the one this device is at, else the line's newest.
+/// At most one read (a manifest is read once and then kept), none when this
+/// device kept the one it is at.
 fn carry_source(cloud: Option<&Cloud>, game: &GameEntry, st: &GameState, line: Option<(&Place, &LineView)>) -> Result<Option<Manifest>> {
     if let Some(m) = known_base(&game.key, st) {
         return Ok(Some(m));
@@ -47,10 +57,12 @@ fn carried_dir(key: &str) -> PathBuf {
     paths::data_dir().join("carried").join(key)
 }
 
-/// The files of `from` (a version of the line) that a version sharing
-/// another platform's line through a rule has no place for, as a new version
-/// of it carries them over: by reference to the pack that holds each
-/// ([`FileRef::pack`]), and nothing of them uploaded.
+/// The files of `from` (a version of the line) that this device doesn't
+/// hold, as a new version carries them over: by reference to the pack that
+/// holds each ([`FileRef::pack`]), and nothing of them uploaded. They are
+/// the files a version that shares another platform's line through a rule
+/// has no place for (those its bindings don't name), and the files
+/// `left_out` names (paths in the line).
 ///
 /// A version of the layout of 0.6 keeps its files in a zip beside its
 /// manifest, which no new version may point into (0.6 deletes those by its
@@ -64,9 +76,13 @@ pub(super) fn carry(
     game: &GameEntry,
     line: Option<(&Place, &LineView)>,
     from: &Manifest,
+    left_out: &[String],
     fetch: bool,
 ) -> Result<(Vec<FileRef>, Vec<packs::LocalFile>)> {
-    let theirs: Vec<&FileRef> = from.files.iter().filter(|f| crate::bind::to_local(&game.bind, &f.path).is_none()).collect();
+    let by_rule = crate::join::by_rule(game).is_some();
+    let named = lowercase(left_out);
+    let theirs: Vec<&FileRef> =
+        from.files.iter().filter(|f| (by_rule && crate::bind::to_local(&game.bind, &f.path).is_none()) || named.contains(&f.path.to_lowercase())).collect();
     if theirs.is_empty() {
         return Ok((Vec::new(), Vec::new()));
     }
@@ -93,7 +109,7 @@ pub(super) fn carry(
             });
             let _ = std::fs::remove_dir_all(&work);
             got?;
-            log(format!("{}: fetched {} file(s) of the line's other platform from {} to carry over", game.key, theirs.len(), from.id));
+            log(format!("{}: fetched {} file(s) this device doesn't hold from {} to carry over", game.key, theirs.len(), from.id));
             have = theirs.iter().filter_map(|f| kept(f)).collect();
         }
     }
@@ -101,13 +117,50 @@ pub(super) fn carry(
     Ok((refs, have))
 }
 
+fn lowercase(paths: &[String]) -> HashSet<String> {
+    paths.iter().map(|p| p.to_lowercase()).collect()
+}
+
+/// `local` with the files of `from` (a version of the line) going along
+/// that this device doesn't hold ([`carry`]), in place of what went along
+/// before; `left_out` are the files a restore left out here.
+///
+/// Nothing a restore left out is taken from a version that is marked as
+/// missing a pack: those files may be what is gone, this device can't put
+/// them back, and a version that names them could never be complete. The
+/// saves here then go on without them, and a device that has them brings
+/// them back with its next version.
+pub(super) fn carrying_from(
+    cloud: Option<&Cloud>,
+    game: &GameEntry,
+    line: Option<(&Place, &LineView)>,
+    from: &Manifest,
+    left_out: &[String],
+    fetch: bool,
+    local: LocalState,
+) -> Result<LocalState> {
+    let marked = line.is_some_and(|(_, view)| view.get(&from.id).is_some_and(IndexEntry::is_incomplete));
+    if marked && !left_out.is_empty() && fetch {
+        log(format!("{}: {} misses a pack; the {} file(s) of it that are not among the saves here are not taken over", game.key, from.id, left_out.len()));
+    }
+    let left_out: &[String] = if marked { &[] } else { left_out };
+    let (refs, files) = carry(cloud, game, line, from, left_out, fetch)?;
+    let named = lowercase(left_out);
+    let taken = refs.iter().map(|f| &f.path).chain(files.iter().map(|f| &f.path)).filter(|p| named.contains(&p.to_lowercase())).cloned().collect();
+    let mut local = local.carrying(refs, files);
+    local.left_out = taken;
+    Ok(local)
+}
+
 /// The saves of `game` on this device as the line compares them
-/// ([`LocalState::hash`]). For a version that shares another platform's line
-/// through a rule ([`crate::join::by_rule`]) that is its files and the other
-/// platform's files of the version it is based on ([`carry`]), as a version
-/// it uploads holds them: saves that differ from a version of the line only
-/// in that platform's files are the same saves. Every other game: its files,
-/// and no request.
+/// ([`LocalState::hash`]): its files, and the files of the version it is
+/// based on that this device doesn't hold ([`carry`]), as a version it
+/// uploads holds them. Saves that differ from a version of the line only in
+/// files this device doesn't hold are the same saves. Those are another
+/// platform's files, for a version that shares that platform's line through
+/// a rule ([`crate::join::by_rule`]), and the files a restore left out here
+/// ([`crate::state::LeftOut`]). A game with neither: its files, and no
+/// request.
 ///
 /// `line` is the game's line as just read, `fetch` whether files of a
 /// version of 0.6 may be downloaded to carry them over.
@@ -117,13 +170,30 @@ pub(super) fn local_here(cloud: Option<&Cloud>, game: &GameEntry, line: Option<(
 
 /// [`local_here`], for saves scanned already.
 pub(super) fn with_carried(cloud: Option<&Cloud>, game: &GameEntry, line: Option<(&Place, &LineView)>, fetch: bool, local: LocalState) -> Result<LocalState> {
-    if crate::join::by_rule(game).is_none() {
+    let st = state::game(&game.key);
+    // A file a restore left out that is among the saves here by now (the
+    // game got a location for it, and wrote it) is this device's.
+    let here = if st.left_out_now().is_empty() { HashSet::new() } else { local.entries.iter().map(|e| e.path.to_lowercase()).collect() };
+    let left_out: Vec<String> = st.left_out_now().iter().filter(|p| !here.contains(&p.to_lowercase())).cloned().collect();
+    if crate::join::by_rule(game).is_none() && left_out.is_empty() {
         return Ok(local);
     }
-    let st = state::game(&game.key);
-    let Some(from) = carry_source(cloud, game, &st, line)? else { return Ok(local) };
-    let (refs, files) = carry(cloud, game, line, &from, fetch)?;
-    Ok(local.carrying(refs, files))
+    let Some(from) = carry_source(cloud, game, &st, line)? else {
+        // With the line read, it has no version any more, and those files
+        // went with them. Without it (the cloud can't be reached, and the
+        // version this device is at wasn't kept), a version made now would
+        // lack them, and take them from every device that syncs it.
+        if !left_out.is_empty() && (cloud.is_none() || line.is_none()) {
+            bail!(crate::tr!(
+                "「{}」上次同步的版本里有 {} 个文件不在这台设备的存档位置里，新的版本要原样带上它们，这要先连上云端。连上以后再同步",
+                "{1} file(s) of the version of \"{0}\" this device synced last are not among its saves here. A new version takes them over as they are, and that needs the cloud first. Sync again once it can be reached",
+                game.name,
+                left_out.len()
+            ));
+        }
+        return Ok(local);
+    };
+    carrying_from(cloud, game, line, &from, &left_out, fetch, local)
 }
 
 /// For files handed to this device for a version of `game` that shares
@@ -141,7 +211,7 @@ pub fn carried_for(cloud: &Cloud, game: &GameEntry, line: &OpenLine, from: Optio
         return Ok((Vec::new(), Vec::new()));
     };
     let manifest = saves::manifest(cloud.files(), &line.place, view, id)?;
-    let (refs, files) = carry(Some(cloud), game, Some((&line.place, view)), &manifest, true)?;
+    let (refs, files) = carry(Some(cloud), game, Some((&line.place, view)), &manifest, &[], true)?;
     let mut content = Vec::with_capacity(files.len());
     for f in files {
         content.push((f.path.clone(), std::fs::read(&f.source)?));

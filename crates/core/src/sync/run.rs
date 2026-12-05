@@ -288,10 +288,18 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
         },
         (Action::Adopt { id }, _) => {
             if let Some(head) = seen.get(&id) {
-                mark_synced(&game.key, &id, &head.vv, &head.content_hash, &head.device_name, device.0)?;
+                // The saves here with what goes along are that version: the
+                // files of it that are not among them are the same ones.
+                mark_synced(&game.key, &id, &head.vv, &head.content_hash, &head.device_name, device.0, &local.left_out)?;
                 // Its manifest isn't on this device; the next upload of a
-                // large save is a complete one.
-                remember_base(&game.key, None);
+                // large save is a complete one. With files of it that are
+                // not here it is fetched: a version made while the cloud
+                // can't be reached takes them from it.
+                let manifest = match local.left_out.is_empty() {
+                    true => None,
+                    false => cloud::saves::manifest(cloud.files(), &s.line.place, &s.line.view, &id).ok(),
+                };
+                remember_base(&game.key, manifest.as_ref());
             }
             Outcome::UpToDate
         }

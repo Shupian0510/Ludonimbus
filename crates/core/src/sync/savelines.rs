@@ -3,7 +3,7 @@
 //! ([`other_saves`]), taking one of those as the progress here
 //! ([`take_from`]), and following another line ([`use_line`]).
 
-use super::carry::with_carried;
+use super::carry::{carrying_from, with_carried};
 use super::gate::Gate;
 use super::housekeeping::{best_effort_housekeeping, tell_base};
 use super::incomplete::{incomplete_error, note_missing};
@@ -292,9 +292,17 @@ pub fn take_from(ctx: &Ctx, game: &GameEntry, line: &str, id: &str) -> Result<Ou
             "The save files of this version have no folder on this device. Add the folder this device keeps the saves in to the game's \"Save locations\" and try again. Nothing was written"
         ));
     }
-    result?;
+    let left_out = result?;
     log(format!("{}: took {id} of the line {line} ({})", game.key, target.device_name));
-    let after = s.local()?;
+    // The files of that version that are not among the saves here go along
+    // from it (the game's lines share their packs): the copy is that
+    // version, not part of it beside files of the version it replaces. A
+    // version that shares another platform's line keeps that platform's
+    // files of the line it is on.
+    let after = match crate::join::by_rule(game) {
+        Some(_) => s.local()?,
+        None => carrying_from(Some(cloud), game, Some((&place, &view)), &manifest, &left_out, true, snapshot::local_state(game)?)?,
+    };
     let loc = local_of(&after, &state::game(&game.key));
     let Action::Push { bases, parent } = decide::settle(&loc, &s.line.view) else { return Ok(Outcome::NothingToSave) };
     let origin = Origin { game: place.game.clone(), line: place.line.clone(), snapshot: id.to_string(), how: "copy".to_string(), extra: v2::Extra::new() };

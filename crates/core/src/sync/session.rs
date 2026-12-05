@@ -6,7 +6,7 @@
 //! up to the caller: a sync (`run`), or what the user does with versions
 //! and save lines.
 
-use super::carry::{carry, local_here};
+use super::carry::{carrying_from, local_here};
 use super::gate::{Gate, GaveUp, Phase, Watched};
 use super::incomplete::{incomplete_error, keep_local_copy, note_missing};
 use super::publish::flush;
@@ -62,17 +62,20 @@ impl<'a> Session<'a> {
     }
 
     /// The saves here, about to become the newest version over every head
-    /// (the user chose them in a conflict): another platform's files go
-    /// along from the newest version, not from the one this device was at.
+    /// (the user chose them in a conflict): the files this device doesn't
+    /// hold (another platform's, those a restore left out here) go along
+    /// from the newest version, not from the one this device was at. The
+    /// user chose the saves that are here; what isn't here stays as the
+    /// line has it now.
     pub(super) fn over_all(&self, local: LocalState) -> Result<LocalState> {
-        if crate::join::by_rule(&self.game).is_none() {
+        if crate::join::by_rule(&self.game).is_none() && local.left_out.is_empty() {
             return Ok(local);
         }
         let Some(head) = self.line.view.head_entries().last() else { return Ok(local) };
         let manifest = saves::manifest(self.cloud.files(), &self.line.place, &self.line.view, &head.id)?;
-        let (refs, files) = carry(Some(self.cloud), &self.game, Some((&self.line.place, &self.line.view)), &manifest, true)?;
+        let left_out = local.left_out.clone();
         // In place of what went along before.
-        Ok(local.carrying(refs, files))
+        carrying_from(Some(self.cloud), &self.game, Some((&self.line.place, &self.line.view)), &manifest, &left_out, true, local)
     }
 
     fn summary(&self, id: &str) -> Option<SnapshotSummary> {
@@ -225,16 +228,21 @@ impl<'a> Session<'a> {
             note_missing(self.cloud, &self.line.place, &mut self.line.cache, Some(&mut self.line.view), id, &pack);
             self.line.remember();
         }
-        result?;
+        // The files of it that are not among the saves here: not written,
+        // and part of what this device is at all the same.
+        let left_out = result?;
         if let Some(placed) = placed.filter(|_| keep_places) {
             self.game = Cow::Owned(placed);
         }
         if state::game(self.key()).unplaced.is_some() {
             let _ = state::update_game(self.key(), |g| g.unplaced = None);
         }
-        mark_synced(self.key(), id, &target.vv, &target.content_hash, &target.device_name, self.ctx.device().0)?;
+        mark_synced(self.key(), id, &target.vv, &target.content_hash, &target.device_name, self.ctx.device().0, &left_out)?;
         remember_base(self.key(), Some(&manifest));
         note_replaced(self.key(), back, id, &target.device_name);
+        if !left_out.is_empty() {
+            log(format!("{}: {} file(s) of {id} are not among the saves here; a version made here takes them over as they are", self.key(), left_out.len()));
+        }
         log(format!("{}: pulled {id} from {}", self.key(), target.device_name));
         Ok(Outcome::Pulled { id: id.to_string(), device: target.device_name.clone(), created_at: target.created_at })
     }

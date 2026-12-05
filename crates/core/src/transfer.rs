@@ -1567,7 +1567,11 @@ fn write_all(writes: &[(PathBuf, Vec<u8>)]) -> std::result::Result<Written, (usi
 /// a write failed at; `wrote`: the saves were changed.
 fn write_work(src: &Loaded, plan: &Plan, work: Work, tgt: &GameEntry, failed_at: &RefCell<Option<String>>, wrote: &Cell<bool>) -> Result<()> {
     match work {
-        Work::Same(zip) => snapshot::apply(&zip, &src.meta, tgt)?,
+        Work::Same(zip) => {
+            // What isn't among the target's saves here is left out, and
+            // the log says which files.
+            snapshot::apply(&zip, &src.meta, tgt)?;
+        }
         Work::Xbox(dir, changes, adds) => {
             wgs::write(&dir, &changes, &adds)?;
         }

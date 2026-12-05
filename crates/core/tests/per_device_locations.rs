@@ -320,7 +320,8 @@ impl Restorer {
         fs::read_to_string(self.install.join(file)).ok()
     }
 
-    fn restore(&mut self, files: &[(&str, &str)], how: &Restore) -> Result<()> {
+    /// The files the restore left out.
+    fn restore(&mut self, files: &[(&str, &str)], how: &Restore) -> Result<Vec<String>> {
         self.n += 1;
         let dir = self.versions.join(self.n.to_string());
         let entries: Vec<FileEntry> = files
@@ -364,6 +365,19 @@ fn a_restore_removes_only_what_the_versions_device_looked_at() {
     r.restore(&[("install/save/slot1.sav", "newest")], &Restore::default()).unwrap();
     assert_eq!(r.read("save/stale.sav"), None);
     assert_eq!(r.read("mods/settings.cfg").as_deref(), Some("mine"));
+}
+
+#[test]
+fn a_restore_says_which_files_it_left_out() {
+    let _turn = take_turn();
+    // This device keeps the game's saves in `save` only.
+    let mut r = Restorer::new(&["{install}/save/**"]);
+    let left = r.restore(&[("install/save/slot1.sav", "a1"), ("install/profile/user.dat", "p1")], &Restore::default()).unwrap();
+    assert_eq!(left, ["install/profile/user.dat"]);
+    assert_eq!(r.read("save/slot1.sav").as_deref(), Some("a1"));
+    assert!(!r.install.join("profile").exists());
+    // Every file has a place: none is left out.
+    assert!(r.restore(&[("install/save/slot1.sav", "a2")], &Restore::default()).unwrap().is_empty());
 }
 
 #[test]

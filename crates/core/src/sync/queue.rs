@@ -345,7 +345,9 @@ pub(super) fn stage_local(ctx: &Ctx, game: &GameEntry, place: &Place, view: &Lin
     let manifest =
         enqueue(&game.key, place, &draft, &local.pack_files(), &local.carried, &local.used_roots(), Some(&scanned), &shot.comment, shot.base.as_ref())?;
     if !shot.side {
-        mark_synced(&game.key, &manifest.id, &manifest.vv, &manifest.content_hash, device.1, device.0)?;
+        // What went along because it is not among the saves here still
+        // isn't, in the version just made.
+        mark_synced(&game.key, &manifest.id, &manifest.vv, &manifest.content_hash, device.1, device.0, &local.left_out)?;
         remember_base(&game.key, Some(&manifest));
     }
     Ok(manifest)

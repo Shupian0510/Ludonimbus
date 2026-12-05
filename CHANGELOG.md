@@ -14,6 +14,7 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 - 按 Ludusavi 数据库找存档的游戏，数据库里查不到它在这台设备上的存档位置时，恢复存档不再按存档自带的路径直接写文件：只写进你在「存档位置」里写的文件夹和这台设备上已经找到的存档文件。文件都在一个文件夹里时，游戏页请你选择这台设备上的存档文件夹；否则什么也不写，并说明原因。这种情况下，别人分享的存档（.lnsave）也不再收下。
 - 恢复别的设备的存档时，不再删掉那台设备根本不同步的文件夹里的文件（比如只有这台设备加的模组配置）。
 - 云端标着「不完整」的存档不再被当成本机存档的备份：本机存档被云端的存档换掉之前、点「备份」时、Switch 取回云端存档之前，内容和它一样的本机存档也照常存上去，换掉以后「撤销」得回来。
+- 一台设备的存档位置只放得下游戏的一部分存档文件时（比如另一台设备多同步了一个文件夹），这台设备取回云端的存档以后不再一直显示「有改动」，不再把少了那些文件的版本传上去，也不再在没人改过存档时问该留哪一份。它存上去的版本原样带着它没有的那些文件，云端的每个版本都是完整的。
 
 ### English
 
@@ -23,6 +24,7 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 - For games whose saves Ludusavi's database finds, when the database says nothing about the game on this device, restoring no longer writes files wherever the save's own paths point: only files under the save locations you wrote, and save files already found on this device, are written. When the files are all in one folder, the game page asks for the save folder on this device; otherwise nothing is written and the message says why. A save someone shared (.lnsave) isn't taken in either in that case.
 - Restoring another device's saves no longer deletes files in folders that device doesn't sync at all (a mod's settings only this device added, say).
 - A save in the cloud that is marked incomplete no longer counts as the backup of the saves on this device: before the cloud's saves replace them, when you back up by hand, and before a Switch takes the cloud's saves, saves with the same content are uploaded all the same, so the replacement can be undone.
+- When a device's save locations hold only part of a game's save files (another device syncs one more folder, say), that device no longer shows the game as changed right after taking the cloud's saves, no longer uploads versions without those files, and no longer asks which saves to keep when nobody changed any. The versions it makes take the files it doesn't hold over as they are, so every version in the cloud is whole.
 
 ## 1.1.1
 

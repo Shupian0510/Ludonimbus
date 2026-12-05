@@ -305,14 +305,19 @@ pub struct LocalState {
     pub hash: String,
     pub total_size: u64,
     pub roots: BTreeMap<String, PathBuf>,
-    /// Files of the line that are not this version's (another platform's,
-    /// for a version that shares its line through a rule) and go with the
-    /// saves here unchanged, each naming the pack that holds it. Empty for
-    /// every other version.
+    /// Files of the line that this device doesn't hold and that go with the
+    /// saves here unchanged, each naming the pack that holds it: another
+    /// platform's (for a version that shares its line through a rule), and
+    /// those of the version this device is at that are not among the game's
+    /// saves here (`left_out`). Empty otherwise.
     pub carried: Vec<crate::cloud::v2::FileRef>,
     /// The same, for files that have to be packed anew: their content is on
     /// this device (they come from a version no new one may point into).
     pub carried_files: Vec<crate::cloud::packs::LocalFile>,
+    /// The files among those two that go along because they are not among
+    /// the game's saves on this device ([`crate::state::LeftOut`]), by
+    /// their paths in the line.
+    pub left_out: Vec<String>,
 }
 
 impl LocalState {
@@ -326,8 +331,9 @@ impl LocalState {
         self.files.iter().map(|f| f.mtime).filter(|t| *t > 0).max().and_then(|t| DateTime::<Utc>::from_timestamp(t, 0))
     }
 
-    /// These saves with another platform's files going along (`carried`,
-    /// `files`): the hash is then that of the version they make.
+    /// These saves with files of the line going along that this device
+    /// doesn't hold (`carried`, `files`): the hash is then that of the
+    /// version they make.
     pub fn carrying(mut self, carried: Vec<crate::cloud::v2::FileRef>, files: Vec<crate::cloud::packs::LocalFile>) -> LocalState {
         let mut all = self.entries.clone();
         all.extend(carried.iter().map(|f| FileEntry { path: f.path.clone(), size: f.size, hash: f.hash.clone(), mtime: f.mtime }));
@@ -958,7 +964,7 @@ pub fn local_state(game: &GameEntry) -> Result<LocalState> {
         total += f.size;
     }
     let hash = content_hash(&entries);
-    Ok(LocalState { files, entries, hash, total_size: total, roots, carried: Vec::new(), carried_files: Vec::new() })
+    Ok(LocalState { files, entries, hash, total_size: total, roots, carried: Vec::new(), carried_files: Vec::new(), left_out: Vec::new() })
 }
 
 /// Pack a snapshot zip into the staging folder.
@@ -1137,7 +1143,13 @@ pub fn resolve_logical(roots: &BTreeMap<String, PathBuf>, logical: &str) -> Resu
 /// put in place, each one's old content kept beside it until all are; a
 /// file that can't be replaced (the game has it open) puts the ones before
 /// it back.
-pub fn apply(zip_path: &Path, meta: &SnapshotMeta, game: &GameEntry) -> Result<()> {
+///
+/// Returns the files of the version that were left out, by their paths in
+/// it: those that are not among the game's saves on this device
+/// ([`write_files`]). They were not written, and the saves here are the
+/// version without them; whoever notes the device as being at the version
+/// notes them with it ([`crate::state::LeftOut`]).
+pub fn apply(zip_path: &Path, meta: &SnapshotMeta, game: &GameEntry) -> Result<Vec<String>> {
     let mut archive = zip::ZipArchive::new(File::open(zip_path)?)?;
     let how = Restore { scanned: meta.scanned.as_deref(), keep_places: false };
     apply_with(&meta.files, &how, game, &mut |path, out| {
@@ -1161,7 +1173,7 @@ pub struct Restore<'a> {
 
 /// [`apply`], from a folder that holds the snapshot's files as
 /// `<dir>/<path>` (what [`crate::cloud::saves::fetch`] leaves).
-pub fn apply_dir(dir: &Path, files: &[FileEntry], how: &Restore, game: &GameEntry) -> Result<()> {
+pub fn apply_dir(dir: &Path, files: &[FileEntry], how: &Restore, game: &GameEntry) -> Result<Vec<String>> {
     apply_with(files, how, game, &mut |path, out| {
         let src = resolve_in(dir, path)?;
         let mut file = File::open(&src).map_err(|_| anyhow!(crate::tr!("快照中缺少文件 {}", "The snapshot is missing the file {}", path)))?;
@@ -1171,7 +1183,7 @@ pub fn apply_dir(dir: &Path, files: &[FileEntry], how: &Restore, game: &GameEntr
 }
 
 /// `content(path, out)` writes the content of the snapshot's file `path`.
-fn apply_with(files: &[FileEntry], how: &Restore, game: &GameEntry, content: &mut dyn FnMut(&str, &mut File) -> Result<()>) -> Result<()> {
+fn apply_with(files: &[FileEntry], how: &Restore, game: &GameEntry, content: &mut dyn FnMut(&str, &mut File) -> Result<()>) -> Result<Vec<String>> {
     from_newer(game)?;
     if bind::has_wgs(&game.bind) {
         return apply_coded(files, how.scanned, game, content);
@@ -1259,7 +1271,12 @@ fn put_back(e: anyhow::Error, begun: Vec<wgs::Replacement>, say_unchanged: bool)
 ///   ([`wgs::Replacement`]).
 /// - Plain files the version has besides are written afterwards, all or
 ///   nothing as ever; when that fails, the containers are put back too.
-fn apply_coded(files: &[FileEntry], scanned: Option<&[String]>, game: &GameEntry, content: &mut dyn FnMut(&str, &mut File) -> Result<()>) -> Result<()> {
+fn apply_coded(
+    files: &[FileEntry],
+    scanned: Option<&[String]>,
+    game: &GameEntry,
+    content: &mut dyn FnMut(&str, &mut File) -> Result<()>,
+) -> Result<Vec<String>> {
     let refuse = |msg: String| anyhow!(msg).context(unchanged());
     let (own, roots) = scan_own(game)?;
     let found = decode(own)?;
@@ -1375,16 +1392,18 @@ fn apply_coded(files: &[FileEntry], scanned: Option<&[String]>, game: &GameEntry
             Some(f)
         })
         .collect();
+    let mut left_out = Vec::new();
     if !plain.is_empty() || !current.is_empty() {
-        if let Err(e) = write_files(&plain, &plain_own, scanned, current, roots, game, content) {
+        match write_files(&plain, &plain_own, scanned, current, roots, game, content) {
+            Ok(out) => left_out = out,
             // The error says how the plain files were left.
-            return Err(put_back(e, begun, false));
+            Err(e) => return Err(put_back(e, begun, false)),
         }
     }
     for r in begun {
         r.keep();
     }
-    Ok(())
+    Ok(left_out)
 }
 
 /// Write the version's `files` (under the line's paths) at `own` (the same
@@ -1397,13 +1416,14 @@ fn apply_coded(files: &[FileEntry], scanned: Option<&[String]>, game: &GameEntry
 /// So only files a scan here would find are written: under one of the
 /// game's save locations on this device, not left out of them, and not
 /// through a link below where the scan starts walking. Any other file is
-/// left out and named in the log; when that is every file, nothing is
-/// written. A game whose saves Ludusavi finds goes by the save locations of
-/// its title in Ludusavi's database, and a file the scan before the restore
-/// found is written where it is. When the database says nothing for that
-/// game here ([`locations_unknown`]), those files and the ones under the
-/// user's own locations are all that is written; when that is none of
-/// them, the error says that its save locations aren't known yet.
+/// left out, named in the log and returned (by its path in the version);
+/// when that is every file, nothing is written. A game whose saves Ludusavi
+/// finds goes by the save locations of its title in Ludusavi's database,
+/// and a file the scan before the restore found is written where it is.
+/// When the database says nothing for that game here
+/// ([`locations_unknown`]), those files and the ones under the user's own
+/// locations are all that is written; when that is none of them, the error
+/// says that its save locations aren't known yet.
 fn write_files(
     files: &[FileEntry],
     own: &[String],
@@ -1412,7 +1432,7 @@ fn write_files(
     mut roots: BTreeMap<String, PathBuf>,
     game: &GameEntry,
     content: &mut dyn FnMut(&str, &mut File) -> Result<()>,
-) -> Result<()> {
+) -> Result<Vec<String>> {
     let spec = spec::effective(game);
     let wanted = restore_locations(game, &spec)?;
     // Where the files Ludusavi finds now are.
@@ -1605,7 +1625,7 @@ fn write_files(
     if let Some(a) = adapter {
         crate::emulators::finish_restore(a, &roots)?;
     }
-    Ok(())
+    Ok(skipped.into_iter().map(str::to_string).collect())
 }
 
 /// The folder `folder` (`root/path`) on this device: `None` when its root

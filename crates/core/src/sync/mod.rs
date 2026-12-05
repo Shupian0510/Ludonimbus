@@ -441,8 +441,11 @@ fn must_wait(e: &anyhow::Error) -> bool {
 
 // ------------------------------------------------------------ what was synced
 
-/// Remember that this device is now at snapshot `id`.
-fn mark_synced(key: &str, id: &str, vv: &Vv, hash: &str, device_name: &str, own_device: &str) -> Result<()> {
+/// Remember that this device is now at snapshot `id`. `left_out`: the files
+/// of it that are not among the game's saves on this device
+/// ([`state::LeftOut`]); they are part of what the device is at, noted in
+/// the same step.
+fn mark_synced(key: &str, id: &str, vv: &Vv, hash: &str, device_name: &str, own_device: &str, left_out: &[String]) -> Result<()> {
     state::update_game(key, |g| {
         g.last_synced_id = Some(id.to_string());
         g.last_synced_hash = Some(hash.to_string());
@@ -452,6 +455,7 @@ fn mark_synced(key: &str, id: &str, vv: &Vv, hash: &str, device_name: &str, own_
         g.last_synced_device = Some(device_name.to_string());
         g.conflict = None;
         g.last_error = None;
+        g.left_out = (!left_out.is_empty()).then(|| state::LeftOut { of: id.to_string(), paths: left_out.to_vec() });
     })
 }
 
