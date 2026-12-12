@@ -49,9 +49,9 @@ use crate::snapshot::{SnapshotMeta, SnapshotSummary};
 use crate::state::{self, CloudSeen, GameState, LineRef};
 use crate::{logger, paths, util};
 use anyhow::{anyhow, bail, Result};
-use chrono::{Duration, Utc};
+use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -125,12 +125,73 @@ pub struct OpenLine {
 
 /// What says which game a version of this device is, and which version
 /// ([`Cloud::identity`]).
-struct Identity {
-    ids: Vec<String>,
-    format: String,
-    def: String,
-    kind: String,
-    rule: Option<&'static crate::crosssaves::Rule>,
+pub(crate) struct Identity {
+    pub ids: Vec<String>,
+    pub format: String,
+    pub def: String,
+    pub kind: String,
+    pub rule: Option<&'static crate::crosssaves::Rule>,
+}
+
+/// A save line on a card, and how a game follows it ([`library::Spot`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct LineSpot {
+    /// The record to belong to, and the line to ask for there.
+    pub record: String,
+    pub want: String,
+    pub line: v2::Line,
+    pub place: Place,
+    /// The game's cross-platform rule covers the line's platform and the
+    /// card is a game of it ([`library::rule_pair`]): for a line of another
+    /// format than the game's.
+    pub rule_pair: bool,
+}
+
+impl LineSpot {
+    /// The folder that names the line ([`v2::Line::path`]).
+    pub fn path(&self) -> &str {
+        &self.line.path
+    }
+
+    /// Whether the line is written to, or reads, the folder `dir`.
+    pub fn reads(&self, dir: &str) -> bool {
+        library::reads(&self.line, dir)
+    }
+
+    /// Whether it is the line of a player of a Switch
+    /// ([`library::is_player_line`]).
+    pub fn is_player(&self) -> bool {
+        library::is_player_line(&self.line)
+    }
+}
+
+/// A version of a game on its card ([`library::Version`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct CardVersion {
+    pub def: String,
+    pub kind: Option<String>,
+    pub player: bool,
+    pub own: Option<LineSpot>,
+    pub home: Option<LineSpot>,
+    pub choice: Option<v2::SyncChoice>,
+}
+
+impl CardVersion {
+    /// Whether installs of the kind `kind` that keep the files `def` are
+    /// this version.
+    pub fn is(&self, def: &str, kind: Option<&str>) -> bool {
+        !self.player && self.def == def && upgrade::same_kind(self.kind.as_deref(), kind)
+    }
+
+    /// Whether it syncs on the line `at`.
+    pub fn is_on(&self, at: &LineSpot) -> bool {
+        self.home.as_ref().is_some_and(|h| h.path() == at.path())
+    }
+
+    /// Whether the line `at` is the one of its own.
+    pub fn owns(&self, at: &LineSpot) -> bool {
+        self.own.as_ref().is_some_and(|o| o.path() == at.path())
+    }
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -198,6 +259,12 @@ pub fn own_line_id(device_id: &str, key: &str) -> String {
     let n = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
     let tail: String = (0..4).map(|i| LETTERS[((n >> (i * 5)) & 31) as usize] as char).collect();
     format!("solo-{tail}")
+}
+
+/// Whether `line` is one a device keeps to itself ([`own_line_id`]), this
+/// one or another.
+pub fn is_device_line(line: &str) -> bool {
+    line.starts_with("solo-")
 }
 
 /// The save line a game on this device follows: the one chosen for it
@@ -398,7 +465,7 @@ impl Cloud {
     /// What says which game `key` is and which files it keeps: its ids,
     /// the format of its saves, the fingerprint of where they are, what kind
     /// of install it is, and the cross-platform rule its saves follow.
-    fn identity(&self, key: &str) -> Option<Identity> {
+    pub(crate) fn identity(&self, key: &str) -> Option<Identity> {
         let entry = self.games.lock().unwrap().get(key).and_then(|g| g.entry.clone())?;
         let def = CloudGame::from(&entry);
         Some(Identity {
@@ -410,85 +477,155 @@ impl Cloud {
         })
     }
 
-    /// The record whose shared line the game `key` can share through
-    /// bindings confirmed on another device, and those bindings
-    /// ([`library::bound_line`]). The game records are read (not again
-    /// within a minute).
-    pub fn bound_line(&self, key: &str) -> Result<Option<(String, Vec<crate::bind::Bind>)>> {
-        if self.access()? == Access::Legacy {
-            return Ok(None);
-        }
-        let Some(me) = self.identity(key) else { return Ok(None) };
-        let library = self.library()?;
-        // A game with a record of its own has a history of its own.
-        if library::get(&library.records, key).is_some() {
-            return Ok(None);
-        }
-        Ok(library::bound_line(&library.records, &me.ids, &me.format, &me.def, &me.kind, me.rule).map(|(r, map)| (r.id.clone(), map.to_vec())))
-    }
-
-    /// The shared lines of other versions the game `key` could share
-    /// ([`library::lines_to_ask`]): the record to belong to, the line, where
-    /// it is, and the bindings another device confirmed for versions like
-    /// this one. A line of another format than the game's is one its
-    /// cross-platform rule pairs it with. Not the line it follows now.
-    pub fn lines_to_ask(&self, key: &str) -> Result<Vec<(String, v2::Line, Place, Option<Vec<crate::bind::Bind>>)>> {
+    /// The versions of the game `key` its card knows, and the line each
+    /// syncs on ([`library::versions`]). None while the cloud has no card of
+    /// the game. The game records are read (not again within a minute).
+    pub fn versions(&self, key: &str) -> Result<Vec<CardVersion>> {
         if self.access()? == Access::Legacy {
             return Ok(Vec::new());
         }
-        let Some(me) = self.identity(key) else { return Ok(Vec::new()) };
         let library = self.library()?;
-        let own = line_of(&library.records, &self.record_of(key, &library.records), &self.following(key)).map(|(_, l)| l.path.clone());
-        let mut out = Vec::new();
-        for (record, line) in library::lines_to_ask(&library.records, &me.ids, &me.format, &me.def, &me.kind, me.rule) {
-            if own.as_deref() == Some(line.path.as_str()) {
-                continue;
-            }
-            let Some((card, _)) = library::resolve_line(&library.records, &record.id, library::MAIN_LINE) else { continue };
-            let confirmed = library::binds_for(line, &me.def, Some(&me.kind)).map(<[_]>::to_vec);
-            out.push((record.id.clone(), line.clone(), Place::of(card, line), confirmed));
-        }
-        Ok(out)
+        let records = &library.records;
+        let me = self.identity(key);
+        let Some(card) = self.card_of(key, me.as_ref(), records) else { return Ok(Vec::new()) };
+        let spot = |s: library::Spot| LineSpot {
+            record: s.record.id.clone(),
+            want: s.want.to_string(),
+            line: s.line.clone(),
+            place: Place::of(card, s.line),
+            rule_pair: me.as_ref().is_some_and(|me| me.rule.is_some_and(|rule| library::rule_pair(records, s.record, s.line, rule, &me.format))),
+        };
+        Ok(library::versions(records, card)
+            .into_iter()
+            .map(|v| CardVersion {
+                def: v.def.to_string(),
+                kind: v.kind.map(str::to_string),
+                player: v.is_player(),
+                own: v.own.map(spot),
+                home: v.home.map(spot),
+                choice: v.choice.cloned(),
+            })
+            .collect())
     }
 
-    /// Which files the shared line of the game `key` holds
-    /// ([`v2::Line::def`]), where the line says.
-    pub fn shared_def(&self, key: &str) -> Result<Option<String>> {
+    /// The folders of every save line of the game's card, the ones devices
+    /// keep to themselves too.
+    pub fn card_dirs(&self, key: &str) -> Result<BTreeSet<String>> {
+        if self.access()? == Access::Legacy {
+            return Ok(BTreeSet::new());
+        }
         let library = self.library()?;
-        let id = self.record_of(key, &library.records);
-        Ok(line_of(&library.records, &id, library::MAIN_LINE).and_then(|(_, l)| l.def.clone()))
+        let card = self.card_of(key, self.identity(key).as_ref(), &library.records);
+        Ok(card.iter().flat_map(|c| &c.lines).flat_map(|l| std::iter::once(&l.path).chain(&l.also)).cloned().collect())
+    }
+
+    /// The card of the game `key` among `records`: the one it belongs to,
+    /// else the one a strong id of it finds (`me`, for a version of it the
+    /// cloud has nothing of yet).
+    fn card_of<'a>(&self, key: &str, me: Option<&Identity>, records: &'a [v2::GameRecord]) -> Option<&'a v2::GameRecord> {
+        library::resolve(records, &self.record_of(key, records)).or_else(|| match library::find(records, &me?.ids) {
+            library::Match::Record(card) => Some(card),
+            _ => None,
+        })
+    }
+
+    /// The line of another version that the version `key` shares through
+    /// bindings, as the game's card has it ([`library::Version::home`]): a
+    /// line of the device's own begun from there holds the same files.
+    fn shared_line(&self, key: &str, records: &[v2::GameRecord]) -> Option<v2::Line> {
+        let me = self.identity(key).filter(|_| self.is_bound(key))?;
+        let card = self.card_of(key, Some(&me), records)?;
+        let mine = library::versions(records, card).into_iter().find(|v| v.is(&me.def, Some(&me.kind)))?;
+        mine.home.map(|at| at.line.clone())
+    }
+
+    /// The folder of the save line the game `key` follows now
+    /// ([`v2::Line::path`]). None while the cloud has no such line.
+    pub fn line_path(&self, key: &str) -> Result<Option<String>> {
+        if self.access()? == Access::Legacy {
+            return Ok(None);
+        }
+        let library = self.library()?;
+        let record = self.record_of(key, &library.records);
+        Ok(line_of(&library.records, &record, &self.following(key)).map(|(_, l)| l.path.clone()))
+    }
+
+    /// Whether the card of the game `key` says which of its versions sync
+    /// ([`v2::GameRecord::sync`]).
+    pub fn has_choices(&self, key: &str) -> Result<bool> {
+        if self.access()? == Access::Legacy {
+            return Ok(false);
+        }
+        let library = self.library()?;
+        Ok(self.card_of(key, self.identity(key).as_ref(), &library.records).is_some_and(|c| !c.sync.is_empty()))
+    }
+
+    /// Whether the cloud has a record named `id`, merged into another or
+    /// not.
+    pub fn has_record(&self, id: &str) -> Result<bool> {
+        Ok(self.access()? != Access::Legacy && library::get(&self.library()?.records, id).is_some())
+    }
+
+    /// Set on the card `card` (the id of a record that is part of it) which
+    /// lines versions of the game sync on ([`library::choose`]), and how ones
+    /// that share a line take part in it (`binds`, by the line's folder), in
+    /// one write. The choices are made here and now: after every choice the
+    /// card has, whatever the clocks say. Returns when that is.
+    pub fn set_sync(&self, card: &str, choices: &[v2::SyncChoice], binds: &[(String, v2::LineBind)]) -> Result<DateTime<Utc>> {
+        self.writable()?;
+        self.forget_library();
+        let library = self.library()?;
+        let Some(card) = library::resolve(&library.records, card) else {
+            bail!(crate::tr!("云端还没有这个游戏的记录，先同步一次", "The cloud has no record of this game yet. Sync it once first"));
+        };
+        let now = Utc::now();
+        let at = card.sync.iter().map(|c| c.at).max().map_or(now, |last| now.max(last + Duration::milliseconds(1)));
+        let choices: Vec<v2::SyncChoice> = choices.iter().map(|c| v2::SyncChoice { by: self.device_name.clone(), at, ..c.clone() }).collect();
+        let mut next = card.clone();
+        library::choose(&mut next, &choices);
+        for (path, bind) in binds {
+            if let Some(l) = next.lines.iter_mut().find(|l| library::reads(l, path)) {
+                let same = |b: &v2::LineBind| b.def == bind.def && b.kind == bind.kind;
+                if !l.binds.iter().any(|b| same(b) && b.map == bind.map) {
+                    l.binds.retain(|b| !same(b));
+                    l.binds.push(bind.clone());
+                }
+            }
+        }
+        if next != *card {
+            library::save(&self.store, &next, &self.device_id, now)?;
+            self.forget_library();
+        }
+        Ok(at)
+    }
+
+    /// Begin a save line for `game`'s own version, in a record of its own
+    /// with an id nobody has: for a version that goes back to a line of its
+    /// own ([`crate::versions`]) while the record named like its key is
+    /// another version's. Returns the record to belong to; its line is on
+    /// the game's card, as with any version's ([`Cloud::place_to_write`]).
+    pub fn begin(&self, game: &GameEntry) -> Result<String> {
+        self.writable()?;
+        let library = self.library()?;
+        let now = Utc::now();
+        let mut record = upgrade::record_for(&library::new_id(&game.name), Some(&CloudGame::from(game)), None, false);
+        for l in record.lines.iter_mut() {
+            l.kind = Some(upgrade::line_kind(game));
+        }
+        record.created_at = Some(library::made_at(&library.records, &record.ids, now));
+        let saved = library::save(&self.store, &record, &self.device_id, now)?;
+        self.forget_library();
+        let id = saved.id.clone();
+        let mut all = library.records.clone();
+        all.push(saved);
+        self.merge_duplicates(&all)?;
+        Ok(id)
     }
 
     /// Read a save line that is not the one a game of this device follows.
     /// Nothing of it is remembered.
     pub fn peek(&self, place: &Place) -> Result<LineView> {
         saves::open(&self.store, place, &mut LineCache::default())
-    }
-
-    /// Note on the shared line of `record` how versions that keep their
-    /// saves the way `def` says, installs of the kind `kind`, take part in
-    /// it ([`v2::Line::binds`]), so the next device with such a version
-    /// shares it too. Only for what a user chose ([`crate::join::accept`]).
-    pub fn add_bind(&self, record: &str, def: &str, kind: &str, map: &[crate::bind::Bind]) -> Result<()> {
-        self.writable()?;
-        self.forget_library();
-        let library = self.library()?;
-        let Some((card, line)) = library::resolve_line(&library.records, record, library::MAIN_LINE) else {
-            bail!(crate::tr!("云端还没有这条存档线", "The cloud doesn't have this save line yet"));
-        };
-        let kind = Some(kind.to_string());
-        if line.binds.iter().any(|b| b.def == def && b.kind == kind && b.map == map) {
-            return Ok(());
-        }
-        let mut card = card.clone();
-        let path = line.path.clone();
-        if let Some(l) = card.lines.iter_mut().find(|l| l.path == path) {
-            l.binds.retain(|b| b.def != def || b.kind != kind);
-            l.binds.push(v2::LineBind { def: def.to_string(), kind, map: map.to_vec(), extra: v2::Extra::new() });
-        }
-        library::save(&self.store, &card, &self.device_id, Utc::now())?;
-        self.forget_library();
-        Ok(())
     }
 
     /// Whether the game `key` continues the saves of another game's card.
@@ -650,6 +787,12 @@ impl Cloud {
         let library = Arc::new(library::load(&self.store, &mut LibraryCache::default())?);
         *kept = Some((Instant::now(), library.clone()));
         Ok(library)
+    }
+
+    /// Whether the game records are at hand: [`Cloud::library`] costs
+    /// nothing now.
+    pub fn library_at_hand(&self) -> bool {
+        self.library.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|(at, _)| at.elapsed() < LIBRARY_FRESH)
     }
 
     /// After a record was written: the next look reads them again.
@@ -894,9 +1037,10 @@ impl Cloud {
             // A line of this device's own holds the files this version
             // keeps; for a game the device doesn't define, those of the
             // game's shared line.
-            let like = record.lines.iter().find(|l| l.id == library::MAIN_LINE).or_else(|| record.lines.first());
-            // A version that reads the shared line through bindings writes
-            // the line's files to its own line too.
+            let shared = self.shared_line(key, &library.records);
+            let like = shared.as_ref().or_else(|| record.lines.iter().find(|l| l.id == library::MAIN_LINE)).or_else(|| record.lines.first());
+            // A version that reads another's line through bindings writes
+            // that line's files to its own line too.
             let def = def.filter(|_| !self.is_bound(key));
             let format = def.map(upgrade::line_format).or_else(|| like.map(|l| l.format.clone()));
             let files = def.map(upgrade::line_def).or_else(|| like.and_then(|l| l.def.clone()));
@@ -951,7 +1095,7 @@ impl Cloud {
         let library = self.library()?;
         let id = self.record_of(key, &library.records);
         let Some((record, line)) = line_of(&library.records, &id, &want) else {
-            bail!(crate::tr!("云端还没有这条存档线", "The cloud doesn't have this save line yet"));
+            bail!(crate::tr!("云端还没有这台设备的存档", "The cloud doesn't have this device's saves yet"));
         };
         let name = Some(name.trim().to_string()).filter(|n| !n.is_empty());
         if line.name == name {
@@ -978,8 +1122,20 @@ impl Cloud {
         let library = self.library()?;
         let id = self.record_of(key, &library.records);
         let Some(record) = library::resolve(&library.records, &id) else { return Ok(Vec::new()) };
-        let Some((_, shared)) = line_of(&library.records, &id, library::MAIN_LINE) else { return Ok(record.lines.clone()) };
-        let fits = |l: &v2::Line| l.format == shared.format && (l.def.is_none() || shared.def.is_none() || l.def == shared.def);
+        // The line it follows says which files those are, and the shared line
+        // of its record: not for a version that shares another's line, which
+        // may be one of a card whose own shared line is a third version's.
+        let here = line_of(&library.records, &id, &self.following(key)).map(|(_, l)| l.clone());
+        let main = || line_of(&library.records, &id, library::MAIN_LINE).map(|(_, l)| l.clone());
+        let like: Vec<v2::Line> = match (self.is_bound(key), here) {
+            (true, Some(here)) => vec![here],
+            (true, None) => self.shared_line(key, &library.records).or_else(main).into_iter().collect(),
+            (false, here) => here.into_iter().chain(main()).collect(),
+        };
+        if like.is_empty() {
+            return Ok(record.lines.clone());
+        }
+        let fits = |l: &v2::Line| like.iter().any(|x| l.format == x.format && (l.def.is_none() || x.def.is_none() || l.def == x.def));
         Ok(record.lines.iter().filter(|l| fits(l)).cloned().collect())
     }
 
@@ -1227,8 +1383,8 @@ pub fn summaries(view: &LineView) -> Vec<SnapshotSummary> {
         let Some(origin) = view.snapshots[i].origin.as_ref() else { continue };
         if origin.how == "copy" {
             out[i].comment = match origin.line == library::MAIN_LINE {
-                true => crate::tr!("来自共用的存档", "From the shared saves"),
-                false => crate::tr!("来自另一条存档线", "From another save line"),
+                true => crate::tr!("来自和其他设备同步的存档", "From the saves synced with the other devices"),
+                false => crate::tr!("来自另一个版本或设备的存档", "From another version's or device's saves"),
             };
             continue;
         }

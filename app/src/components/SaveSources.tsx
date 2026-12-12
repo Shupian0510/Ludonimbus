@@ -29,8 +29,13 @@ export function sourceWhat(src: SaveSource): string {
   return src.kind === "device" ? m.deviceHint : src.kind === "shared" ? m.sharedHint : m.versionHint;
 }
 
+/** How a save of this source is converted to be used here; null when it is the same files, in other folders or not. */
+export function convertedHow(src: SaveSource): string | null {
+  return src.take.kind === "convert" && src.take.how !== "files" ? msg().sources.convertHint(src.take.how) : null;
+}
+
 /**
- * Taking a save of another source here ("取回到这里"). A line, or another
+ * Taking a save of another source here (「用这份存档」). A line, or another
  * version, that keeps the same files (the Switch's own saves of a game and
  * Ryujinx's or Eden's: `take` is `copy`) is asked once and taken as it is;
  * another version's save in other files goes through the save migration

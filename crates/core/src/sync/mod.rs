@@ -77,8 +77,9 @@ pub use lock::{backlog, finish_owed, is_owed, lock_game, owe, owe_passive, owed_
 pub use playing::{checkpoint, Change, Checkpoint, Kept, Marks, Terms};
 pub use publish::{drop_pending, flush_pending, upload_pending};
 pub use queue::{pending_keys, pending_metas, pending_zips, queue_files, queue_files_carrying, queued_bases, Foreign};
+pub(crate) use run::fresh;
 pub use run::{check, pulls_by_itself, sync, sync_with, upload};
-pub(crate) use savelines::{flush_queue, start_over};
+pub(crate) use savelines::{flush_queue, resume, start_over, tell_devices};
 pub use savelines::{line_kind, lines, other_saves, take_from, use_line, LineChoice, LineInfo, LineKind, LineMember, OtherSave};
 pub use versions::{
     apply_external, backup_now, delete_snapshot, delete_snapshots, deleted_snapshots, export_snapshot, keep_snapshots, purge_deleted, restore, restore_deleted,
@@ -90,7 +91,7 @@ use crate::cloud::line::LineView;
 use crate::cloud::v2::{IndexEntry, Manifest};
 use crate::cloud::{self, packs, Cloud};
 use crate::config::{self, AppConfig, GameEntry};
-use crate::snapshot::{LocalState, SnapshotSummary};
+use crate::snapshot::{self, LocalState, SnapshotSummary};
 use crate::state::{self, GameState};
 use crate::vv::Vv;
 use crate::{logger, paths, util};
@@ -465,6 +466,7 @@ fn mark_synced(key: &str, id: &str, vv: &Vv, hash: &str, device_name: &str, own_
         g.last_synced_device = Some(device_name.to_string());
         g.conflict = None;
         g.last_error = None;
+        g.behind = None;
         g.left_out = (!left_out.is_empty()).then(|| state::LeftOut { of: id.to_string(), paths: left_out.to_vec() });
     })
 }
@@ -524,7 +526,13 @@ fn base_vv(st: &GameState, view: &LineView) -> Vv {
 }
 
 fn local_of(local: &LocalState, st: &GameState) -> Local {
-    Local { content_hash: (!local.is_empty()).then(|| local.hash.clone()), base: st.base() }
+    // Come to this line from another with saves it already goes on from: an
+    // older version of it, unchanged ([`crate::versions`]).
+    let behind = || {
+        let same = st.behind.as_deref() == Some(snapshot::content_hash(&local.entries).as_str());
+        (st.behind.is_some() && same).then(|| decide::Base { content_hash: local.hash.clone(), ..Default::default() })
+    };
+    Local { content_hash: (!local.is_empty()).then(|| local.hash.clone()), base: st.base().or_else(behind) }
 }
 
 /// A device whose saves are still the version it synced last, while that

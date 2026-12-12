@@ -193,12 +193,9 @@ fn name_of(g: &GameEntry, kind: Option<&str>, platform: &str) -> String {
     }
 }
 
-/// Whether the line `s` offers to share is the line of `source`: the
-/// record it names, whose shared line it is, is that line now. The game
-/// records were read for the suggestion (not again within a minute).
-pub fn offers(ctx: &Ctx, source: &Source, s: &crate::join::Suggestion) -> bool {
-    let Ok(library) = ctx.cloud().and_then(|c| c.library()) else { return false };
-    library::resolve_line(&library.records, &s.record, MAIN_LINE).is_some_and(|(_, l)| l.path == source.dir)
+/// Whether the line `s` offers to share is the line of `source`.
+pub fn offers(source: &Source, s: &crate::join::Suggestion) -> bool {
+    s.dir == source.dir
 }
 
 /// The other versions of `game` in the library: on this device, then only
@@ -276,7 +273,7 @@ fn line_at<'a>(records: &'a [v2::GameRecord], dir: &str) -> Option<&'a v2::Line>
 pub fn sources(ctx: &Ctx, game: &GameEntry) -> Result<Vec<Source>> {
     let cloud = ctx.cloud()?;
     let mine = cloud.place(&game.key)?;
-    let independent_here = cloud.following(&game.key) != MAIN_LINE;
+    let independent_here = cloud::is_device_line(&cloud.following(&game.key));
     let mut seen: Vec<String> = vec![mine.dir().to_string()];
     let mut out: Vec<Source> = Vec::new();
 
@@ -292,7 +289,7 @@ pub fn sources(ctx: &Ctx, game: &GameEntry) -> Result<Vec<Source>> {
         };
         let name = match kind {
             Kind::Device => line.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| first.device_name.clone()),
-            Kind::Shared => crate::tr!("共用的存档", "Shared saves"),
+            Kind::Shared => crate::tr!("其他设备的存档", "The other devices' saves"),
             Kind::Version => line.kind.as_deref().map(kind_name).unwrap_or_else(|| platform_name(&platform)),
         };
         out.push(Source {
@@ -465,7 +462,7 @@ pub struct Question {
     pub take_note: String,
     /// Keep playing with the save here (and don't ask about that save again).
     pub keep: String,
-    /// Share the progress from now on ("共用进度", [`crate::join::accept`]).
+    /// Take it, and sync the two from now on ([`crate::join::accept`]).
     pub join: String,
     /// The two saves for the question window to show side by side.
     pub compare: crate::prompt::Compare,
@@ -556,7 +553,12 @@ pub fn question(game: &GameEntry, n: &Newer, joinable: bool, notes: &[String], n
     };
     // A full-width bracket has its own space.
     let mut text = format!("{}\n{}", first.join(" · "), second.replace("） · ", "）· "));
-    if let Take::Convert { .. } = n.source.take {
+    let converted = match &n.source.take {
+        // The same files in other folders: nothing about them changes.
+        Take::Convert { how } if how != "files" => how.as_str(),
+        _ => "",
+    };
+    if !converted.is_empty() {
         text.push_str("\n\n");
         text.push_str(&crate::tr!(
             "两个版本的存档放法不同，会转换成这个版本的。",
@@ -581,14 +583,11 @@ pub fn question(game: &GameEntry, n: &Newer, joinable: bool, notes: &[String], n
         take: take.trim().to_string(),
         take_note: crate::tr!("这里现在的存档会先保留，可以撤销", "The saves here are kept first; you can undo it"),
         keep: keep.trim().to_string(),
-        join: if joinable { crate::tr!("以后自动接上", "Always continue from there") } else { String::new() },
+        join: if joinable { crate::tr!("用它，以后一直同步", "Use it and keep both in sync") } else { String::new() },
         compare: crate::prompt::Compare {
             there: side(&n.source.name, there, true),
             here: n.here.as_ref().map(|h| side(&n.here_name, h, false)),
-            convert: match &n.source.take {
-                Take::Convert { how } => how.clone(),
-                _ => String::new(),
-            },
+            convert: converted.to_string(),
             notes: notes.to_vec(),
             conflict: false,
         },

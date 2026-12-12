@@ -1,6 +1,6 @@
 # Steam 装的游戏
 
-从 Steam 商店买的游戏也可以交给 Ludonimbus：给 Steam 云存档再留一份带历史的备份，或者干脆由 Ludonimbus 同步，让 Steam 版和其他平台、其他设备共用同一个进度。
+从 Steam 商店买的游戏也可以交给 Ludonimbus：给 Steam 云存档再留一份带历史的备份，或者干脆由 Ludonimbus 同步，让 Steam 版和其他版本、其他设备同步同一份进度。
 
 ## 三个选项
 
@@ -10,7 +10,7 @@
 |---|---|---|
 | **不备份** | 不碰这个游戏，Steam 云照常同步 | 不需要存档历史的游戏 |
 | **备份** | Steam 云照常同步。Ludonimbus 在游戏退出后另存一份历史，**从不改游戏的存档** | 想要存档历史和回档，其余照旧 |
-| **同步** | 由 Ludonimbus 同步，代替 Steam 云：从 Steam 启动前下载最新存档，退出后上传 | 想和 Xbox 版、模拟器版、别的账号的设备共用进度，或者用[独立存档](../sync/devices.md#independent) |
+| **同步** | 由 Ludonimbus 同步，代替 Steam 云：从 Steam 启动前下载最新存档，退出后上传 | 想和 Xbox 版、别的商店的版本、别的账号的设备同步，或者让[某台设备各玩各的](../sync/devices.md#independent) |
 
 没有 Steam 云的游戏只有两项：「不管」和「同步」。选「同步」就和非 Steam 游戏一样，由 Ludonimbus 同步。
 
@@ -85,5 +85,5 @@ Steam 游戏列表上面那一行右边的「更多 → 备份中的全部改成
 ## 换着玩
 
 - **同一个 Steam 账号、几台设备**：每台都选「同步」，就和其他游戏一样接着玩。
-- **Steam 版和 Xbox 版、模拟器版**：见[同一个游戏的几个版本](../sync/game-versions.md)。
-- **一个账号、几个人各玩各的**：每个人的设备选「这台设备独立」，见[多台设备](../sync/devices.md#independent)。
+- **Steam 版和 Xbox 版、别的商店的版本**：先在 Steam 版这里选「同步」，再在游戏页的「同步」一行打开那个版本，见[同一个游戏的几个版本](../sync/game-versions.md)。
+- **一个账号、几个人各玩各的**：每个人的设备都选「同步」，再在游戏页的「同步」一行关掉本机的开关，见[多台设备](../sync/devices.md#independent)。

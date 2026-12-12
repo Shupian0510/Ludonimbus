@@ -32,7 +32,7 @@ import { msg, useT } from "../i18n";
 import { cmpOf, Delta, DeviceChip, PlayDelta, playedOf, SourceHead, When } from "./kit";
 import { MigrateDialog } from "./Migrate";
 import { membersOf } from "./SaveLibrary";
-import { sourceWhat, useTakeHere, versionOf } from "./SaveSources";
+import { convertedHow, sourceWhat, useTakeHere, versionOf } from "./SaveSources";
 import { layoutTree, TreeCell } from "./SaveTree";
 import { Alert, Badge, BulkBar, Button, Empty, Hint, Icon, Menu, MenuItem, Skeleton, Tick, useUi } from "./ui";
 
@@ -789,8 +789,8 @@ export function Saves({
             device={src.kind === "device"}
             devices={src.devices}
             latest={src.snapshots[0]?.createdAt}
-            convert={src.take.kind === "convert" ? t.sources.convertHint(src.take.how) : null}
-            tag={src.kind === "device" ? t.sources.ownTag : src.kind === "shared" ? t.sources.sharedTag : null}
+            convert={convertedHow(src)}
+            tag={src.kind === "device" ? t.sources.ownTag : null}
             hint={sourceWhat(src)}
           />
           {src.snapshots.map((s) => sourceRow(src, s))}

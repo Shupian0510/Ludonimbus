@@ -376,10 +376,18 @@ export function SettingsPage({
                 </div>
                 <div className="field">
                   <span>
-                    {st.independentSaves} <Hint text={st.independentSavesHint} />
+                    {st.syncNew} <Hint text={st.syncNewHint} />
                   </span>
                   <div className="row">
-                    <Toggle checked={s.independentSaves} onChange={(v) => api.saveSettings({ independentSaves: v }).then(() => done(msg().settings.saved), (e) => ui.toast(errorText(e), "bad"))} />
+                    <Toggle checked={!s.independentSaves} onChange={(v) => api.saveSettings({ independentSaves: !v }).then(() => done(msg().settings.saved), (e) => ui.toast(errorText(e), "bad"))} />
+                  </div>
+                </div>
+                <div className="field">
+                  <span>
+                    {st.crossSync} <Hint text={st.crossSyncHint} />
+                  </span>
+                  <div className="row">
+                    <Toggle checked={s.crossSync} onChange={(v) => api.saveSettings({ crossSync: v }).then(() => done(msg().settings.saved), (e) => ui.toast(errorText(e), "bad"))} />
                   </div>
                 </div>
                 {s.autostart != null && (

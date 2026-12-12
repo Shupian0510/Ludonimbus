@@ -9,7 +9,7 @@ Switch 上的客户端是 [Ludonimbus-NX](https://github.com/Shupian0510/Ludonim
 ## 怎样工作
 
 - Switch 平时在**局域网**里和你的电脑通信。云盘、存档历史和冲突都由电脑上的 Ludonimbus 处理。
-- 在 Ludonimbus 里，Switch 是另一台设备；它的存档和模拟器里的那个游戏在同一张游戏卡上。几台 Switch 上同名的使用者共用存档。
+- 在 Ludonimbus 里，Switch 是另一台设备；它的存档和模拟器里的那个游戏在同一张游戏卡上。几台 Switch 上同名的使用者互相同步。
 - Switch 上的客户端读写的是系统里的存档本身，不需要 `prod.keys`。游戏在这台 Switch 上还没有这个使用者的存档时，取回存档会自动建好；存档空间不够时自动扩大。
 
 ## 在电脑上打开
@@ -19,7 +19,7 @@ Switch 上的客户端是 [Ludonimbus-NX](https://github.com/Shupian0510/Ludonim
 3. 在 Switch 上打开 Ludonimbus，从列表里选这台电脑，核对证书指纹。列表里没有时（有的路由器不转发局域网广播），选「输入电脑的地址…」，地址在电脑的「设置 → 大屏幕与 Switch」里写着。
 4. 在电脑上点「配对新的 Switch」，把显示的配对码输进 Switch。配对码 5 分钟内有效，输错 5 次后失效。之后 Switch 只认这台电脑。
 
-「设置 → 大屏幕与 Switch」里列出配对过的 Switch：改名、选哪些使用者同步、是否和其他 Switch 上同名的使用者共用存档、移除。
+「设置 → 大屏幕与 Switch」里列出配对过的 Switch：改名、选哪些使用者同步、是否和其他 Switch 上同名的使用者同步、移除。
 
 ![设置 → Switch](/screenshots/zh-CN/settings-switch.png)
 
@@ -44,7 +44,7 @@ Switch 上「设置 → 同步方式」选怎么同步：「自动」（电脑�
 
 ## 和其他版本
 
-- **Switch 模拟器**：同一个游戏在主机、Ryujinx 和 Eden 之间共用进度。
-- **重编译版**：怪物猎人 XX、任天堂明星大乱斗 特别版、宝可梦传说 Z-A、Metroid Prime 4、塞尔达传说 御天之剑 HD 和 Hyrule Warriors DE 的重编译版和 Switch 共用存档，见[同一个游戏的几个版本](../sync/game-versions.md)。
-- **PC 版**：存档格式通常不同，各存各的。规则列表里的游戏（例如星露谷物语）可以互相使用，会自动转换，见[同一个游戏的几个版本](../sync/game-versions.md#rule)。
+- **Switch 模拟器**：同一个游戏在主机、Ryujinx 和 Eden 之间默认一起同步：后加入的那个接着已有的进度玩。已经各有各的进度的，在电脑上游戏页的「同步」一行打开；这台 Switch 上有几个使用者时，也在那里选和哪一个同步。
+- **重编译版**：怪物猎人 XX、任天堂明星大乱斗 特别版、宝可梦传说 Z-A、Metroid Prime 4、塞尔达传说 御天之剑 HD 和 Hyrule Warriors DE 的重编译版和 Switch 版存的是同样的文件，也默认一起同步，见[同一个游戏的几个版本](../sync/game-versions.md#rule)。
+- **PC 版**：存档格式通常不同，不能一起同步。规则列表里的游戏（例如星露谷物语）可以用[存档转换](../sync/convert.md)把进度带过来，转换是自动的，见[同一个游戏的几个版本](../sync/game-versions.md#rule)。
 - 在模拟器上用更新版本的游戏存的档，主机上的旧版本游戏可能读不了：先把主机上的游戏更新到同一个版本。

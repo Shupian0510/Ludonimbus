@@ -402,47 +402,67 @@ export const savelib = {
   /** 游戏库卡片上的版本：最近玩的那个是当前版本。 */
   current: "当前：最近玩的版本",
   played: (when: string) => `上次玩：${when}`,
-  manual: "手动",
-  /** 游戏页的「设备」一行（版本条）：每一组前面一个词说它是什么。 */
+  /** 游戏页的「同步」一行（SyncRow.tsx）：用线连着的同步同一份进度，能开关的上面有开关。 */
+  syncRow: "同步",
+  syncHint:
+    "用线连着的，同步同一份进度。点开关打开或关闭。\n默认打开：同一个版本在你的各台设备之间，和存档通用的其他版本、其他平台（比如 Switch 和模拟器）。别的商店的版本可以自己打开。\n两边进度不一样时由你选，不会直接覆盖。",
+  syncRowSteam: "Steam 云同步",
+  syncHintSteam: "这个版本在你的设备之间由 Steam 云同步，Ludonimbus 只备份它的存档。要和别的版本同步，先在下面的 Steam 卡片上选「同步」。",
+  hereOnly: (name: string) => `${name}（这台设备）`,
+  hereOn: "这台设备在和其他设备同步。关掉后，进度只留在这台设备上，云端照样备份",
+  hereOff: "这台设备没有同步：进度只留在这台设备上，云端照样备份。打开后接着和其他设备同步",
+  hereFew: "这台设备只和连着的设备同步。关掉后，进度只留在这台设备上，云端照样备份",
+  /** 别的设备只和这台设备同步（它们跟着这台设备自己的进度）：只能从它们那边关掉。 */
+  hereFollowed: (names: string) => `${names} 只和这台设备同步。要分开，在 ${names} 上关掉同步`,
+  hereFirst: "先打开这台设备的同步",
+  deviceOn: (name: string) => `和 ${name} 同步同一份进度`,
+  deviceOthers: (name: string) => `${name} 在和别的设备同步，没有和这台设备同步`,
+  deviceOff: (name: string) => `${name} 关掉了同步，要在那台设备上打开`,
+  deviceCount: (n: number) => `${n} 台设备`,
+  comma: "、",
+  offTag: "已关",
+  /** 跟在一台设备的名字后面。 */
+  offAfter: "（已关）",
+  /** 另一个版本在一句话里的叫法；`player`：Switch 上的使用者。 */
+  versionName: (label: string, player: string | null) => (player ? `${label} 上「${player}」的存档` : `${label} 版`),
+  versionOn: (name: string) => `在和${gap(name)}同步。关掉后，两边各留各的进度`,
+  versionOff: (name: string) => `没有和${gap(name)}同步。打开后同步同一份进度，两边不一样时由你选`,
+  /** 不能打开的版本：一两个字说为什么，悬停和点击说清楚，`action` 是能做的事。 */
+  block: {
+    convert: { tag: "需转换", title: (name: string) => `${name}的存档格式不同，不能直接同步。用「存档转换」把进度带过来`, action: "存档转换" },
+    xbox: { tag: "从 Xbox 版打开", title: () => "Xbox 版把存档放在自己的容器里，要在装了 Xbox 版的电脑上，从 Xbox 版的页面打开同步", action: "打开 Xbox 版" },
+    format: { tag: "不通用", title: (name: string) => `没有规则说明${gap(name)}的存档这里能用，不能同步`, action: "" },
+    steamCloud: { tag: "Steam 云", title: () => "Steam 云在同步 Steam 版的存档，Ludonimbus 只备份它。先把 Steam 版改成「同步」，才能和别的版本同步", action: "去改" },
+  },
+  waitTag: "待同步",
+  waitDevice: (name: string) => `${name} 的游戏库里有这个游戏，在那台设备上同步一次后就能连上`,
+  waitHere: (name: string) => `${name}还没同步过，同步一次后就能连上`,
+  /** 只有几台设备互相同步时，在「更多」里。 */
+  syncOnlyWith: (name: string) => `只和 ${name} 同步`,
+  /** 只在云端的游戏：哪些设备有它。 */
   devices: "设备",
-  capShared: "共用进度",
-  capOwn: "单独存",
-  capElsewhere: "也有这个游戏",
-  linesHint: "有这个游戏的设备。「共用进度」里的设备用同一份存档；「单独存」的各存各的；「也有这个游戏」是游戏库里有它、还没在这里同步过的设备（「未加入」是装了但没加入游戏库）。存档不是这个版本的程序存的，设备前面写着是什么程序。点「本机」改这台设备怎么存。",
-  lineSharedTitle: "这些设备共用同一个进度",
-  /** 也有这个游戏、但不在任何一条存档线上的设备（它们的游戏清单里有）。 */
-  elsewhereTitle: "这些设备也有这个游戏",
-  deviceAdded: (name: string) => `在 ${name} 的游戏库里`,
-  deviceInstalled: (name: string) => `${name} 上装了这个游戏，还没加入游戏库`,
-  lineOwnTitle: (name: string) => (name ? `「${name}」：只属于这些设备的进度` : "只属于这些设备的进度"),
-  changeHere: "这台设备怎么存",
-  lineShared: "和其他设备共用",
-  lineOwn: "这台设备独立",
-  lineFollow: (name: string) => `跟随「${name}」`,
-  lineChanged: "已切换",
-  /** 联网自动同步（sync/auto.rs）：存档线上所有设备一起开关。 */
+  devicesHint: "有这个游戏的设备。把存档恢复到这台电脑后，可以设置和谁同步。",
+  deviceAdded: (name: string) => `${name} 的游戏库里有这个游戏`,
+  deviceInstalled: (name: string) => `${name} 上装了这个游戏，还没加入那台设备的游戏库`,
+  /** 联网自动同步（sync/auto.rs）：一起同步的设备一起开关。 */
   autoPull: "联网自动同步",
   autoPullHint:
-    "游戏页「设备」一行里共用进度的设备，在后台自动取回彼此的新进度：游戏关掉两分钟以后、这里的存档没改过时才写入，写入前留一份，游戏页可以撤销。两边都改过时不动，等你选。这条线上的设备一起开关。别的版本先选「和 X 版共用进度」。",
+    "同步的其他设备有了新进度时，在后台自动取回来。游戏关掉两分钟以后、这里的存档没改过时才写入，写入前留一份，游戏页可以撤销。两边都改过时不动，等你选。对游戏页「同步」一行里连在一起的设备一起生效。",
   autoPullOn: "已开启联网自动同步",
   autoPullOff: "已关闭联网自动同步",
-  autoTag: "自动",
   autoTagTitle: "联网自动同步：其他设备的新进度会自动取回",
   autoBlocked: {
     noCloud: "先连接云盘",
     steamCloud: "Steam 云在管这个游戏的存档",
     xboxApp: "Xbox 应用的存档不会自动写入",
     manual: "这台设备上这个游戏是手动同步",
-    notSynced: "先同步一次，云端才有它的存档线",
+    notSynced: "先同步一次，云端才有它的存档",
   },
   pulledFrom: (game: string, device: string) => `《${game}》已取回 ${device} 的存档`,
   autoSync: "自动同步",
   autoOn: "已开启自动同步",
   autoOff: "已改为手动同步",
-  backupOn: "已改为备份",
   editSaves: "改存档位置…",
-  leaveJoin: "和其他版本分开存",
-  left: "已分开",
   split: "拆成单独的游戏",
   undo: "撤销",
   running: "游戏正在运行",
@@ -512,13 +532,13 @@ export const savelib = {
 
 /** 跨平台：同一个游戏的不同版本（平台）之间用存档（Migrate.tsx，docs/archive/plan-migration.md）。 */
 export const migration = {
-  titleTake: "跨平台：用到这里",
+  titleTake: "跨平台：用这份存档",
   titleSend: "跨平台：发到另一个版本",
   /** 两个版本的存档是同一种文件（Switch 和 Ryujinx、Eden）：直接替换，不是跨平台。 */
-  titleTakeSame: "用到这里",
+  titleTakeSame: "用这份存档",
   titleSendSame: "发到另一个版本",
   versionOf: (store: string) => `${store} 版`,
-  takeHere: "用到这里",
+  takeHere: "用这份存档",
   sendTo: (name: string) => `发到「${name}」`,
   here: "这里",
   localNow: "本机现在",
@@ -588,7 +608,7 @@ export const migration = {
   outsideHint: "直接写进这个版本，它不会加进游戏库",
   xbox: "写进 Xbox 存档容器（实验性）",
   xboxAfter: "之后先断网进一次游戏、存一次档",
-  doneTake: "已用到这里",
+  doneTake: "已换成这份存档",
   doneSend: (name: string) => `已发到「${name}」`,
   failed: "没有完成",
   failedAt: (file: string) => `出错的文件：${file}`,
@@ -879,6 +899,9 @@ export const handheld = {
   about: "关于",
   checkUpdate: "检查更新",
   devicesTitle: "有这个游戏的设备",
+  /** 游戏页的「同步」：没有一个连着；游戏设置里那几行下面的说明，选中哪一行就说哪一行的。 */
+  syncNone: "没有和其他设备同步",
+  syncNote: "连在一起的，同步同一份进度。",
   autoSync: "联网自动同步",
   achievementsOf: (n: number, total: number) => `成就 ${n} / ${total}`,
 };
@@ -904,9 +927,9 @@ export const nx = {
   renameText: "Switch 上、版本历史里和其他 Switch 上都显示这个名字。",
   users: "使用者",
   usersHint:
-    "Switch 上每个使用者的存档分开备份。几台 Switch 上同名的使用者共用一份存档：在一台上玩过，另一台会显示「有更新的进度」，可以同步过来。「分成不同使用者」后，这台 Switch 上的这个使用者单独存。第一个同步的使用者的存档还会和电脑上的版本比较新旧。",
+    "Switch 上每个使用者的存档分开备份。几台 Switch 上同名的使用者互相同步：在一台上玩过，另一台会显示「有更新的进度」，可以同步过来。选「分成不同使用者」后，这台 Switch 上的这个使用者不和别的 Switch 同步。第一个同步的使用者的存档还会和电脑上的版本比较新旧。",
   noUsers: "在 Switch 上打开一次 Ludonimbus，这里会列出它的使用者。",
-  userShared: "和同名的使用者共用",
+  userShared: "和同名的使用者同步",
   userSeparate: "分成不同使用者",
   userOff: "不同步",
   direct: "直连云盘",
@@ -1080,7 +1103,7 @@ export const steamCloud = {
 export const steamUse = {
   title: "Steam 游戏",
   panelTitle: "Steam 云存档",
-  hint: "备份：Steam 云照常同步，Ludonimbus 另存一份历史，从不改游戏的存档。\n同步：由 Ludonimbus 同步，代替 Steam 云：从 Steam 启动前下载最新存档，退出后上传，还能和别的平台、别的设备共用进度。\n不备份：Ludonimbus 不碰这个游戏。",
+  hint: "备份：Steam 云照常同步，Ludonimbus 另存一份历史，从不改游戏的存档。\n同步：由 Ludonimbus 同步，代替 Steam 云：从 Steam 启动前下载最新存档，退出后上传，还能和别的平台、别的设备同步。\n不备份：Ludonimbus 不碰这个游戏。",
   none: "不备份",
   leave: "不管",
   backup: "备份",
@@ -1168,15 +1191,15 @@ export const saves = {
   makeCurrent: "恢复",
   makeCurrentTitle: "恢复这份存档？",
   makeCurrentText: (name: string, device: string, at: string) => `「${name}」在这台设备上的存档会换成 ${device} 在 ${at} 存的这一份。`,
-  /** What making a save current does beyond this device, by whose line the game follows (sync::LineKind). */
+  /** What making a save current does beyond this device, by who it syncs with (sync::LineKind). The Steam plugins say the same. */
   makeCurrentReach: {
-    shared: "它也会成为共用的最新进度：共用这个存档的其他设备之后拿到的就是它。",
-    own: "这台设备单独存，其他设备不受影响。",
-    follow: "它也会成为这条存档线的最新进度：跟着这条线的设备之后拿到的就是它。",
+    shared: "和这台设备同步的其他设备，之后拿到的也是它。",
+    own: "这台设备没有和其他设备同步，它们不受影响。",
+    follow: "和这台设备同步的那台设备，之后拿到的也是它。",
   },
-  /** Set as current here, while the version that shares it waits for the cloud. */
+  /** Set as current here, while the upload that brings it to the others waits for the cloud. */
   madeCurrentQueued: (shared: boolean): string =>
-    shared ? "已在这台设备恢复；云端暂时连不上，连上后才会成为共用的进度" : "已在这台设备恢复；云端暂时连不上，稍后上传",
+    shared ? "已在这台设备恢复；云端暂时连不上，连上后其他设备才会拿到" : "已在这台设备恢复；云端暂时连不上，稍后上传",
   xboxNote: "写入 Xbox 版是实验性的（Xbox 应用的云同步可能把存档换回去），这里现在的存档会先保留一份。",
   tooNew: (version: string) => `这份存档是游戏 ${version} 存的，比这里的新。旧版本的游戏读不了新版本的存档：先把这里的游戏更新到 ${version}。`,
   madeCurrent: "已恢复",
@@ -1260,21 +1283,6 @@ export const collection = {
   games: "游戏",
   achievements: "成就",
   achievementsHint: (unlocked: number, total: number) => `解锁了 ${unlocked} 个，一共 ${total} 个（本机认得出成就的游戏）`,
-};
-
-/** 游戏页上「和另一个版本共用存档」的那一行（docs/archive/plan-v2.md 第 6 节「问一次」）。 */
-export const join = {
-  text: (device: string) => `和 ${device} 上的版本是同一份存档。共用进度？`,
-  textRule: (from: string) => `${from} 版和这个版本的存档是通用的。共用进度？`,
-  byRule: (rule: string) => `按「${rule}」的规则`,
-  others: (n: number, from: string) => `${n} 个文件是 ${from} 版自己的（比如设置），不会改动`,
-  share: "共用",
-  no: "不是",
-  shared: "已共用",
-  declined: "不再提示",
-  matched: (n: number) => `对上 ${n} 个文件`,
-  outside: (n: number) => `${n} 个文件不在其中，以后不再上传：`,
-  confirmed: "别的设备上已经确认过",
 };
 
 export const art = {
@@ -1489,7 +1497,7 @@ export const settings = {
   languageSystem: "跟随系统",
   general: "常规与同步",
   syncPaused: "暂停自动同步",
-  devicesHint: "连接到同一个云盘的设备。改名会同步到云盘；移除只删掉那台设备在云盘里的登记，它传过的存档和历史都会保留。哪些设备共用一个游戏的进度，在游戏页的版本条上看。",
+  devicesHint: "连接到同一个云盘的设备。改名会同步到云盘；移除只删掉那台设备在云盘里的登记，它传过的存档和历史都会保留。一个游戏和哪些设备同步，在它的页面上「同步」那一行看和改。",
   keepRecent: "自动存档留最近",
   keepMid: "个，另外每天 1 个，留",
   keepEnd: "天",
@@ -1501,8 +1509,10 @@ export const settings = {
   exitWaitHint: "游戏退出后最多等上传这么久。超过以后上传转到后台继续，Steam 里游戏显示为已停止。",
   waitForUpload: "一直等到传完",
   waitForUploadHint: "适合玩完马上关机或休眠的设备。",
-  independentSaves: "新游戏独立存档",
-  independentSavesHint: "打开后，这台设备上新添加的游戏各存各的，不和其他设备共用进度。已经在同步的游戏不变；每个游戏可以在游戏页单独改。",
+  syncNew: "新游戏自动同步",
+  syncNewHint: "在这台设备上加入的游戏，自动和其他设备上的同一个版本同步。关掉后，新加入的游戏不会自己和别的设备同步，要在游戏页的「同步」一行打开。已经在同步的游戏不变。",
+  crossSync: "跨版本、跨平台自动同步",
+  crossSyncHint: "存档通用的版本（例如 Switch 和电脑上的模拟器，由游戏规则确认）自动连在一起同步。关掉后，要在游戏页的「同步」一行打开。别的商店的版本始终由你在那里打开。已经在同步的游戏不变。",
   autostart: "开机时启动",
   autostartHint: "登录后 Ludonimbus 在托盘里启动，不打开窗口，在后台同步存档。",
   timeout: "网络超时",
@@ -1531,7 +1541,7 @@ export const settings = {
   version: "版本",
   checkUpdate: "检查更新",
   rules: "游戏规则",
-  rulesHint: "游戏的存档位置、跨平台共用和转换的规则。不用等新版本，每天自动下载新的；下载来的有签名，不是 Ludonimbus 发布的不会用。",
+  rulesHint: "游戏的存档在哪里、哪些版本的存档通用、不通用的怎么转换。不用等新版本，每天自动下载新的；下载来的有签名，不是 Ludonimbus 发布的不会用。",
   rulesOf: (date: string) => `${date}的规则`,
   rulesAuto: "自动更新",
   rulesNew: (date: string) => `已更新到${date}的规则`,
@@ -1808,7 +1818,7 @@ export const game = {
     fixed: {
       emulator: "跟随模拟器的设置",
       xbox: "由 Xbox 应用决定",
-      shared: "和别的版本共用存档，分开以后才能更换",
+      shared: "正在和别的版本同步，关掉同步后才能更换",
     },
   },
   ok: "正常",
@@ -2088,7 +2098,7 @@ export const onboarding = {
     connected: (name: string) => `已连接 ${name}`,
     other: "改用其他云盘",
     more: "更多云盘…",
-    folderMultiDevice: "只有这个文件夹本身会被同步到其他设备时（例如 OneDrive、Google Drive 电脑版的文件夹），多台设备才能共用存档。",
+    folderMultiDevice: "只有这个文件夹本身会被同步到其他设备时（例如 OneDrive、Google Drive 电脑版的文件夹），多台设备才能同步存档。",
     privacy: "密码和登录凭据只保存在本机的 Windows 凭据管理器里。",
     reading: "正在看云盘里有什么…",
     hasGames: (n: number) => `云盘里已经有 ${n} 个游戏`,
@@ -2232,7 +2242,7 @@ export const achievements = {
   toastTest: "测试",
 };
 
-/** 写进本机的方针（docs/archive/plan-positioning.md）：同步、和云端不一样的游戏、全部同步、共用进度、通知。 */
+/** 写进本机的方针（docs/archive/plan-positioning.md）：同步、和云端不一样的游戏、全部同步、通知。 */
 export const policy = {
   notifySetting: "云端有更新时通知",
   notifySettingHint: "Ludonimbus 在托盘里时，不经 Steam 启动的游戏在云端有了更新的存档（别的设备玩过），弹一条系统通知。点一下打开这个游戏，按「同步」。游戏正开着而别的设备上有更新的进度时也会说；Steam Deck 的游戏模式里由 Decky 插件用 Steam 的通知说。",
@@ -2244,30 +2254,24 @@ export const policy = {
   dialogTitle: "和云端不一样的游戏",
   dialogLead: "替换之前，这里现在的存档会先保留。",
   dialogHint:
-    "云端有更新：别的设备玩过，这里还是旧的存档。两边都改过：这里和别的设备各玩了。「同步」换成云端最新的，「用本机的」把这里的传成最新，「这台设备单独存」以后这台设备各存各的。同步前这里现在的存档会先保留，可以撤销。",
+    "云端有更新：别的设备玩过，这里还是旧的存档。两边都改过：这里和别的设备各玩了。「同步」换成云端最新的，「用本机的」把这里的传成最新，「关掉同步」以后这个游戏的进度只留在这台设备上。同步前这里现在的存档会先保留，可以撤销。",
   take: "同步",
   takeTitle: "换成云端最新的存档，这里现在的先保留，可以撤销",
   takeAll: (n: number) => `全部同步（${n}）`,
   takeAllTitle: "同步所有只是旧版本的游戏（这里没有改过）",
   keepLocal: "用本机的",
   keepLocalTitle: "把这里的存档传成最新的，云端原来的留在历史里",
-  ownLine: "这台设备单独存",
-  ownLineTitle: "以后这台设备的存档单独存一条线，不和其他设备共用；云端的进度不动",
+  ownLine: "关掉同步",
+  ownLineTitle: "这个游戏的进度只留在这台设备上，云端照样备份；其他设备的进度不动",
   taken: (name: string) => `已同步《${name}》的存档`,
   kept: (name: string) => `《${name}》用了本机的存档`,
   keptQueued: (name: string) => `《${name}》用了本机的存档；云端暂时连不上，稍后上传`,
   same: (name: string) => `《${name}》这里的存档和云端那份已经一样了`,
-  separate: (name: string) => `《${name}》以后这台设备单独存`,
+  separate: (name: string) => `《${name}》已关掉同步，进度只留在这台设备上`,
   allDone: "都处理好了",
   syncAll: "全部同步",
   syncAllTitle: "上传每个游戏在本机的新存档；别的设备更新过的之后列出来，由你确认后同步",
   everything: "所有游戏",
-  share: (label: string) => `和 ${label} 版共用进度`,
-  shareHint: (label: string) => `打开后，在 ${label} 版玩到的进度这里会接着用，反过来也一样。只在两个版本的存档通用时出现；随时可以在这个菜单里分开。`,
-  shareTitle: (label: string) => `和 ${label} 版共用进度？`,
-  shareText: "以后两个版本跟同一个进度。这里现在的存档会先保留，可以撤销。",
-  shareConfirm: "共用",
-  shared: (label: string) => `已和 ${label} 版共用进度`,
 };
 
 /** 中文和英文、数字之间留一个空格：名字开头或结尾是字母、数字时补上。 */
@@ -2278,25 +2282,21 @@ export const sources = {
   here: "这里",
   hereName: (name: string) => `${name}（这里）`,
   hereHint: "这个版本在这台设备上跟的存档：当前的、保留的和自动存档。",
-  versionHint: "游戏另一个版本（另一个商店、平台或模拟器）的存档。跨平台用到这里时，会写成这个版本的存档。",
-  deviceHint: "另一台设备单独存的存档，不会自动同步到这里。",
-  sharedHint: "其他设备共用的存档。这台设备现在单独存。",
+  versionHint: "游戏另一个版本（另一个商店、平台或模拟器）的存档。在这里用它时，会写成这个版本的存档。",
+  deviceHint: "那台设备关掉了这个游戏的同步，它的存档不会自己到这里来。",
+  sharedHint: "其他设备在同步的存档。这台设备关掉了同步，它们不会自己到这里来。",
   convert: "需要转换",
   convertHint: (how: string): string =>
-    how === "xbox"
-      ? "要在 Xbox 应用的存档容器和普通文件之间转换。"
-      : how === "rule"
-        ? "按这个游戏的跨平台规则，放进这个版本的存档文件夹。"
-        : "两个版本的存档放在不同的地方，会按文件名放进这个版本的存档文件夹。",
-  takeHere: "用到这里",
-  ownTag: "单独存",
-  sharedTag: "共用",
-  takeTitle: "用到这里？",
+    how === "xbox" ? "要在 Xbox 应用的存档容器和普通文件之间转换。" : "按这个游戏的跨平台规则，放进这个版本的存档文件夹。",
+  /** 换成这一份，只这一次：两边要一直一样，在「同步」那一行打开。 */
+  takeHere: "用这份存档",
+  /** After the device's name: its saves stay with it. */
+  ownTag: "同步已关",
+  takeTitle: "用这份存档？",
   /** `device`: where it was saved, when the source isn't named after it already. */
   takeText: (game: string, source: string, device: string | null, at: string) =>
     `「${game}」在这台设备上的存档会换成${gap(source)}在 ${device ? `${device} ` : ""}${at} 的这一份，现在的会先保留，可以撤销。`,
-  taken: "已用到这里",
-  take: "同步",
+  taken: "已换成这份存档",
   notNow: "不用",
 };
 
@@ -2361,7 +2361,7 @@ export const syncRule = {
     steamCloud: "Steam 云照常同步这个游戏的存档。Ludonimbus 在游戏退出后另存一份历史，从不写进存档。",
     onExit: "游戏退出后，托盘里的 Ludonimbus 上传新存档。别的设备玩过时这里显示「云端有更新」，按「同步」才换过来。加入 Steam 后，从 Steam 启动时会自己同步。",
     online:
-      "开着联网自动同步：游戏退出后上传；和这台设备共用进度的设备（游戏页的「设备」一行）玩过以后，Ludonimbus 在后台把新进度取回来。只在游戏关掉两分钟以后、这里的存档没改过时才写入，换之前的存档留着，游戏页可以撤销。两边都改过时不动，等你选。",
+      "开着联网自动同步：游戏退出后上传；和这台设备连在一起的设备（游戏页的「同步」一行）玩过以后，Ludonimbus 在后台把新进度取回来。只在游戏关掉两分钟以后、这里的存档没改过时才写入，换之前的存档留着，游戏页可以撤销。两边都改过时不动，等你选。",
     byHand: "还不知道这个游戏的程序，Ludonimbus 看不到它什么时候退出。在「设置」页签里选上游戏程序后，退出时会自己上传。",
     none: "这个 Steam 游戏选了「不备份」：Steam 云照常同步，Ludonimbus 不备份也不同步它的存档。以前备份的历史还在云端，「存档」页签里能看到。按「重新备份」改回来。",
   },

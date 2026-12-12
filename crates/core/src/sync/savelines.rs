@@ -50,8 +50,27 @@ pub(crate) fn start_over(key: &str) -> Result<()> {
         g.last_error = None;
         g.replaced = None;
         g.auto = false;
+        g.behind = None;
     })?;
     remember_base(key, None);
+    Ok(())
+}
+
+/// The game is back on a line it left ([`crate::versions`]), which had the
+/// version `left` as its newest then. When that is still so, nobody went on
+/// there, and the saves here are what came after it: the next sync uploads
+/// them on top, without a question. Otherwise it is a first sync like any
+/// other.
+pub(crate) fn resume(cloud: &Cloud, key: &str, left: Option<&str>) -> Result<()> {
+    let Some(left) = left else { return Ok(()) };
+    let line = cloud.open(key)?;
+    let usable = line.view.usable();
+    let heads: Vec<_> = usable.head_entries().collect();
+    if let [head] = heads[..] {
+        if head.id == left {
+            super::mark_synced(key, &head.id, &head.vv, &head.content_hash, &head.device_name, cloud.device_id(), &[])?;
+        }
+    }
     Ok(())
 }
 
@@ -93,7 +112,7 @@ pub struct LineMember {
 /// section 7).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LineChoice {
-    /// The line the game's devices share.
+    /// The line the devices with this version of the game share.
     Shared,
     /// A line of this device's own. `name` is what other devices see it as;
     /// without one, the device's name.
@@ -120,7 +139,7 @@ pub enum LineKind {
 /// what this device chose and remembers.
 pub fn line_kind(cfg: &config::AppConfig, game: &GameEntry) -> LineKind {
     let want = cloud::wanted_line(cfg, game, Some(&state::game(&game.key)));
-    if want == library::MAIN_LINE {
+    if !cloud::is_device_line(&want) {
         LineKind::Shared
     } else if want == cloud::own_line_id(&cfg.device.id, &game.key) {
         LineKind::Own
@@ -174,7 +193,8 @@ pub fn lines(ctx: &Ctx, game: &GameEntry) -> Result<Vec<LineInfo>> {
             LineInfo {
                 id: l.id.clone(),
                 name: l.name.clone().unwrap_or_default(),
-                shared: l.scope != v2::SCOPE_INDEPENDENT,
+                // A player's line of a Switch, while the game syncs on it.
+                shared: l.scope != v2::SCOPE_INDEPENDENT || (current && !cloud::is_device_line(&l.id)),
                 current,
                 devices: names(&members),
                 members,
@@ -249,7 +269,7 @@ pub fn take_from(ctx: &Ctx, game: &GameEntry, line: &str, id: &str) -> Result<Ou
     let mut s = Session::open(ctx, cloud, game)?;
     flush(cloud, &mut s.line, Some(game), None)?;
     let Some((_, place)) = cloud.other_lines(&game.key)?.into_iter().find(|(l, _)| l.id == line) else {
-        bail!(crate::tr!("云端没有这条存档线", "The cloud doesn't have this save line"));
+        bail!(crate::tr!("云端没有这份存档了", "The cloud doesn't have these saves any more"));
     };
     let mut view = cloud.peek(&place)?;
     let target = view.get(id).cloned().ok_or_else(|| anyhow!(crate::tr!("云端找不到这个版本", "This version wasn't found in the cloud")))?;
@@ -336,8 +356,10 @@ fn set_line(key: &str, line: &str) -> Result<()> {
 ///   with the saves that are here now (a new line begins with them). The
 ///   version says which one of the line it left it was, and a large save
 ///   brings no content along that the cloud already has.
-/// - [`LineChoice::Shared`], [`LineChoice::Follow`]: as on a device that
-///   syncs the game for the first time. Saves that differ from the line's
+/// - [`LineChoice::Shared`]: the line the devices with this version of the
+///   game sync on, which may be another version's ([`crate::versions`]).
+///   This one and [`LineChoice::Follow`]: as on a device that syncs the
+///   game for the first time. Saves that differ from the line's
 ///   newest version are a conflict the user settles ([`Outcome::Conflict`],
 ///   then [`sync`] with the choice); the side that loses stays in the cloud.
 ///
@@ -345,13 +367,25 @@ fn set_line(key: &str, line: &str) -> Result<()> {
 /// (`Independent` with one), and settles the choice: the device's default
 /// no longer applies to this game.
 pub fn use_line(ctx: &Ctx, game: &GameEntry, choice: LineChoice) -> Result<Outcome> {
+    if crate::pause::is_paused() {
+        return Err(crate::pause::Paused.into());
+    }
     let _lock = lock_game(&game.key, &Gate::default())?;
     let game = &fresh(ctx, game);
     let cloud = ctx.cloud()?;
     let key = game.key.as_str();
     let from = cloud.following(key);
+    if choice == LineChoice::Shared && cloud::is_device_line(&from) {
+        flush_queue(cloud, game)?;
+        let game = &crate::versions::rejoin(ctx, game)?;
+        log(format!("{key}: syncs with the other devices again (was on {from})"));
+        let outcome = sync(ctx, game, Resolution::Auto, Trigger::SyncNow)?;
+        tell_devices(ctx, cloud);
+        return Ok(outcome);
+    }
     let to = match &choice {
-        LineChoice::Shared => library::MAIN_LINE.to_string(),
+        // Already: on the shared line of its record, or of a player.
+        LineChoice::Shared => from.clone(),
         LineChoice::Independent { .. } => cloud::own_line_id(cloud.device_id(), key),
         LineChoice::Follow { line } => line.clone(),
     };
@@ -365,7 +399,7 @@ pub fn use_line(ctx: &Ctx, game: &GameEntry, choice: LineChoice) -> Result<Outco
         // Another platform's files go along to the line it continues on.
         local = with_carried(Some(cloud), game, Some((&old.place, &old.view)), true, local)?;
         if to != library::MAIN_LINE && !matches!(choice, LineChoice::Independent { .. }) && !cloud.lines_of(key)?.iter().any(|l| l.id == to) {
-            bail!(crate::tr!("云端没有这条存档线", "The cloud doesn't have this save line"));
+            bail!(crate::tr!("云端没有这份存档了", "The cloud doesn't have these saves any more"));
         }
         let st = state::game(key);
         let origin = st.last_synced_id.clone().map(|snapshot| Origin {
@@ -410,10 +444,16 @@ pub fn use_line(ctx: &Ctx, game: &GameEntry, choice: LineChoice) -> Result<Outco
         }
         _ => sync(ctx, game, Resolution::Auto, Trigger::SyncNow)?,
     };
-    // The other devices list who is on which line: tell them now rather
-    // than at the next of this device's regular updates.
-    if !staying && cloud.put_device(&cloud::device_info(&ctx.cfg)).is_ok() {
-        let _ = state::update(|s| s.device_seen_at = Some(Utc::now()));
+    if !staying {
+        tell_devices(ctx, cloud);
     }
     Ok(outcome)
+}
+
+/// The other devices list who is on which line: tell them now rather than at
+/// the next of this device's regular updates.
+pub(crate) fn tell_devices(ctx: &Ctx, cloud: &Cloud) {
+    if cloud.put_device(&cloud::device_info(&ctx.cfg)).is_ok() {
+        let _ = state::update(|s| s.device_seen_at = Some(Utc::now()));
+    }
 }

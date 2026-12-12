@@ -86,6 +86,11 @@
 //! side do not count as history here: that is where the saves of a conflict
 //! nobody answered yet are kept, and finding them there must not answer it.
 //!
+//! **A base that names no version.** A device that comes to the line with
+//! saves another device already settled the question for
+//! ([`crate::versions`]) passes a base without an id and without a vector:
+//! unchanged, and contained in every head. It pulls.
+//!
 //! **After a conflict.** [`settle`] gives the push that ends it: built on
 //! every head, so the new snapshot contains them all and is the only head
 //! afterwards (section 5.2, last paragraph). [`next_vv`] turns the bases of
@@ -103,6 +108,8 @@ use serde::{Deserialize, Serialize};
 /// adopted.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Base {
+    /// Empty when the saves here are known to be an older version of the
+    /// line without any sync on it ([`crate::state::GameState::behind`]).
     pub id: String,
     /// Empty when the device doesn't know it (state written by 0.6): the
     /// line is then asked, by `id`.
@@ -248,11 +255,35 @@ pub fn settle(local: &Local, line: &LineView) -> Action {
             bases.push(vv);
         }
     }
-    let parent = match &local.base {
+    let parent = match local.base.as_ref().filter(|b| !b.id.is_empty()) {
         Some(base) => Some(base.id.clone()),
         None => line.head_entries().last().map(|h| h.id.clone()),
     };
     Action::Push { bases, parent }
+}
+
+/// The push that puts the saves here beside the heads instead of on top of
+/// them: built on the version they were made from alone, so every head stays
+/// one, and whoever syncs the line next chooses. No transfer when they are
+/// a head already, and `Nothing` without saves here or when they are an
+/// older version of the line, unchanged.
+pub fn beside(local: &Local, line: &LineView) -> Action {
+    let Some(mine) = local.content_hash.as_deref() else { return Action::Nothing };
+    if let Some(head) = line.head_entries().find(|h| h.content_hash == mine) {
+        return match local.base.as_ref().is_some_and(|b| b.id == head.id) {
+            true => Action::Nothing,
+            false => Action::Adopt { id: head.id.clone() },
+        };
+    }
+    match &local.base {
+        Some(base) if base.content_hash == mine => Action::Nothing,
+        Some(base) => {
+            let vv = base_vv(base, line);
+            Action::Push { bases: (!vv.is_empty()).then_some(vv).into_iter().collect(), parent: (!base.id.is_empty()).then(|| base.id.clone()) }
+        }
+        None if line.snapshots.iter().any(|s| !s.is_side() && s.content_hash == mine) => Action::Nothing,
+        None => Action::Push { bases: Vec::new(), parent: None },
+    }
 }
 
 /// The vector of the snapshot a push writes on `device`. `counter` is the

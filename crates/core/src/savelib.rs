@@ -496,6 +496,10 @@ pub fn refresh(cfg: &AppConfig, cloud: &Cloud) -> Result<Cached> {
     if let Ok(autos) = cloud.record_autos() {
         let _ = crate::sync::auto::remember(&autos);
     }
+    // And which of them were set to sync with another version elsewhere.
+    if let Err(e) = crate::versions::learn(cfg, cloud) {
+        crate::logger::log("app", format!("reading which versions sync failed: {e:#}"));
+    }
     // Which devices have which games: an extra too.
     let presence = crate::presence::read_all(cloud.files()).unwrap_or_else(|e| {
         crate::logger::log("app", format!("reading which games the devices have failed: {e:#}"));

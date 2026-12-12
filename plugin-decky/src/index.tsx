@@ -272,10 +272,10 @@ const TEXT = {
     restoreText: (device: string, at: string, line?: string) =>
       `这台设备上的存档会换成 ${device} 在 ${at} 存的这一份。${
         line === "own"
-          ? "这台设备单独存，其他设备不受影响。"
+          ? "这台设备没有和其他设备同步，它们不受影响。"
           : line === "follow"
-            ? "它也会成为这条存档线的最新进度：跟着这条线的设备之后拿到的就是它。"
-            : "它也会成为共用的最新进度：共用这个存档的其他设备之后拿到的就是它。"
+            ? "和这台设备同步的那台设备，之后拿到的也是它。"
+            : "和这台设备同步的其他设备，之后拿到的也是它。"
       }这里现在的存档会先保留，可以撤销。`,
     lastSync: (when: string, device: string) => `上次同步 ${when}${device ? ` · ${device}` : ""}`,
     never: "从未同步",
@@ -407,10 +407,10 @@ const TEXT = {
     restoreText: (device: string, at: string, line?: string) =>
       `The saves on this device are replaced by the ones ${device} saved at ${at}. ${
         line === "own"
-          ? "This device keeps its own saves; other devices aren't affected."
+          ? "This device doesn't sync with the others, so they aren't affected."
           : line === "follow"
-            ? "They also become the newest progress of this save line: the devices that follow it get them next."
-            : "They also become the shared progress: the other devices that share these saves get them next."
+            ? "The device that syncs with this one gets them next."
+            : "The other devices that sync with this one get them next."
       } The saves here are kept first; you can undo it.`,
     lastSync: (when: string, device: string) => `Last sync ${when}${device ? ` · ${device}` : ""}`,
     never: "Never synced",

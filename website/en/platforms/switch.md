@@ -9,7 +9,7 @@ From 0.4.0 on it updates itself: when it opens, it asks GitHub whether there is 
 ## How it works
 
 - The Switch normally talks to your PC over the **local network**. The cloud, the history of saves and conflicts are handled by Ludonimbus on the PC.
-- In Ludonimbus the Switch is one more device; its saves are on the same card as that game in the emulator. Users with the same name share saves across your Switches.
+- In Ludonimbus the Switch is one more device; its saves are on the same card as that game in the emulator. Users with the same name sync with each other across your Switches.
 - The client reads and writes the saves the system holds; it doesn't need `prod.keys`. When a game has no save of that user on this Switch yet, taking a save makes one; a save too small for what's written is made bigger.
 
 ## Turning it on, on the PC
@@ -19,7 +19,7 @@ From 0.4.0 on it updates itself: when it opens, it asks GitHub whether there is 
 3. Open Ludonimbus on the Switch, pick this PC from the list and compare the certificate fingerprint. If it isn't listed (some routers don't pass broadcasts on), choose "Enter the PC's address…": the address is shown on the PC under Settings → Big screen & Switch.
 4. Click "Pair a new Switch" on the PC and type the pairing code on the Switch. The code is good for 5 minutes and stops working after 5 wrong tries. After that the Switch only accepts this PC.
 
-Settings → Big screen & Switch lists the paired consoles: rename one, choose which users sync and whether they share saves with users of the same name on your other Switches, or remove it.
+Settings → Big screen & Switch lists the paired consoles: rename one, choose which users sync and whether they sync with users of the same name on your other Switches, or remove it.
 
 ![Settings → Switch](/screenshots/en/settings-switch.png)
 
@@ -44,7 +44,7 @@ Works with WebDAV (Nutstore too), S3 and Google Drive. Google Drive gets a sign-
 
 ## With the other versions
 
-- **Switch emulators**: the same game shares progress between the console, Ryujinx and Eden.
-- **Recompilations**: the recompilations of Monster Hunter Generations Ultimate, Super Smash Bros. Ultimate, Pokémon Legends: Z-A, Metroid Prime 4, The Legend of Zelda: Skyward Sword HD and Hyrule Warriors: Definitive Edition share saves with the Switch, see [Several versions of one game](../sync/game-versions.md).
-- **The PC version**: its save format is usually different, so the two are kept apart. Games in the rule list (such as Stardew Valley) can use each other's saves, converted automatically, see [Several versions of one game](../sync/game-versions.md#rule).
+- **Switch emulators**: the same game syncs between the console, Ryujinx and Eden by default: the one added later goes on from the progress there is. Where each already has progress of its own, turn it on in the "Sync" row on the game's page on the PC; with several users on this Switch, that is also where you choose which one to sync with.
+- **Recompilations**: the recompilations of Monster Hunter Generations Ultimate, Super Smash Bros. Ultimate, Pokémon Legends: Z-A, Metroid Prime 4, The Legend of Zelda: Skyward Sword HD and Hyrule Warriors: Definitive Edition keep the same files as the Switch version and sync with it by default too, see [Several versions of one game](../sync/game-versions.md#rule).
+- **The PC version**: its save format is usually different, so the two can't sync. For games in the rule list (such as Stardew Valley), [Save conversion](../sync/convert.md) brings the progress over and converts it for you, see [Several versions of one game](../sync/game-versions.md#rule).
 - A save made by a newer version of the game in an emulator may not be readable by an older version on the console: update the game on the console to the same version first.

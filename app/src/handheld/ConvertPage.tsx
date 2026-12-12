@@ -6,7 +6,7 @@
 // to), then 转换… shows where the files go and writes them. What the target
 // had is kept first; the conversions into games outside the library can be
 // taken back at the bottom.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api, errorText, type KeptConversion, type MigrationRequest, type OtherInstall, type Overview, type SnapshotSummary, type TransferPlan } from "../api";
 import { convertGroups, defaultSource, defaultTarget, fits, type Group, type Version, whereOf } from "../components/Convert";
 import { blockerText } from "../components/Migrate";
@@ -20,7 +20,8 @@ import { Keyboard } from "./Keyboard";
 import { focusFirst, Hints, useButtons } from "./nav";
 import { useAsk } from "./Sheet";
 
-export function ConvertPage({ overview, onSection, onBack, onChanged }: { overview: Overview; onSection: (d: number) => void; onBack: () => void; onChanged: () => Promise<void> }) {
+/** `family`: opened on this game (the 「同步」 switches in its settings lead here); B then goes back to where that was. */
+export function ConvertPage({ overview, family, onSection, onBack, onChanged }: { overview: Overview; family?: string; onSection: (d: number) => void; onBack: () => void; onChanged: () => Promise<void> }) {
   const t = useT();
   const c = t.convert;
   const h = t.handheld;
@@ -47,6 +48,7 @@ export function ConvertPage({ overview, onSection, onBack, onChanged }: { overvi
   const q = query.trim().toLowerCase();
   const shown = (groups ?? []).filter((g) => !q || g.name.toLowerCase().includes(q));
   const group = shown.find((g) => g.key === open) ?? null;
+  const came = !!family && group?.key === `f:${family}`;
   const from = group?.versions.find((v) => v.id === fromId);
   const to = group?.versions.find((v) => v.id === toId);
   useEffect(() => {
@@ -54,7 +56,7 @@ export function ConvertPage({ overview, onSection, onBack, onChanged }: { overvi
     return () => cancelAnimationFrame(id);
   }, [open, groups === null]);
   useButtons(
-    group ? { b: () => setOpen(null) } : { b: () => (query ? setQuery("") : onBack()), y: () => setTyping(true), lb: () => onSection(-1), rb: () => onSection(1) },
+    group ? { b: () => (came ? onBack() : setOpen(null)) } : { b: () => (query ? setQuery("") : onBack()), y: () => setTyping(true), lb: () => onSection(-1), rb: () => onSection(1) },
   );
 
   /** A version only in the cloud: its newest save read, to take from. */
@@ -77,6 +79,14 @@ export function ConvertPage({ overview, onSection, onBack, onChanged }: { overvi
     setFromId(defaultSource(g, target)?.id ?? null);
     g.versions.forEach(need);
   };
+  // Opened on one game: its default way, once the list is read.
+  const wanted = useRef(family && `f:${family}`);
+  useEffect(() => {
+    const g = groups?.find((x) => x.key === wanted.current);
+    if (!g) return;
+    wanted.current = undefined;
+    openGroup(g);
+  }, [groups]);
   // Picking in one row the version the other has turns the way round; one that doesn't fit gives way to one that does.
   const pickFrom = (g: Group, v: Version) => {
     let target = v.id === toId ? g.versions.find((x) => x.id === fromId && x.here) : to;

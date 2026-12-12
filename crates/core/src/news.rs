@@ -9,6 +9,9 @@
 //!   and told.
 //! - Any other game on such a line that doesn't come by itself is checked, so
 //!   that the user can be told its cloud has newer saves.
+//! - A game whose version was set on another device to sync with another
+//!   version ([`crate::versions`]) goes to that line, once it has been closed
+//!   for two minutes.
 //! - A game that is open here is checked and never written: it goes on from
 //!   what it has in memory, so the user is told to start it again
 //!   ([`crate::notices::newer_elsewhere`]). Also a while after it started,
@@ -24,7 +27,7 @@ use crate::localapi::Guard;
 use crate::snapshot::Trigger;
 use crate::sync::auto::{self, Doorbell};
 use crate::sync::{self, Ctx, Outcome, Resolution, StatusReport};
-use crate::{logger, pause, played, state};
+use crate::{logger, pause, played, state, versions};
 use anyhow::Result;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -61,7 +64,8 @@ const TRIES: u32 = 10;
 pub enum Told<'a> {
     /// The games' choices of online auto-sync changed.
     Choices,
-    /// What online auto-sync of a game came to.
+    /// What a sync in the background came to: online auto-sync, or going to
+    /// the line set for the game on another device.
     Synced(&'a GameEntry, &'a Result<Outcome>),
     /// What a game on a line another device moved on is like now; `up`: it is
     /// open here.
@@ -78,7 +82,8 @@ pub struct Round {
     pub quiet: HashSet<String>,
     /// Look at the doorbell, and at what it says.
     pub regular: bool,
-    /// Read the cards again for the games' choices of online auto-sync.
+    /// Read the cards again for the games' choices of online auto-sync, and
+    /// for which versions sync with each other.
     pub learn: bool,
     /// Look at every game with online auto-sync.
     pub full: bool,
@@ -95,6 +100,10 @@ pub fn round(ctx: &Ctx, bell: &Mutex<Doorbell>, r: &Round, begin: &dyn Fn(&str) 
             Ok(_) => {}
             Err(e) => log(format!("reading the cards for online auto-sync failed: {e:#}")),
         }
+        // The same reading of the records.
+        if let Err(e) = versions::learn(&ctx.cfg, cloud) {
+            log(format!("reading the cards for which versions sync failed: {e:#}"));
+        }
     }
     let rung = match r.regular {
         true => match lock(bell).look(cloud.files(), &ctx.cfg.device.id) {
@@ -107,6 +116,19 @@ pub fn round(ctx: &Ctx, bell: &Mutex<Doorbell>, r: &Round, begin: &dyn Fn(&str) 
     let mut reached = true;
     for g in &ctx.cfg.games {
         let st = state::game(&g.key);
+        if r.learn && st.to_follow.is_some() && st.conflict.is_none() && g.auto_sync && r.quiet.contains(&g.key) && !r.up.contains(&g.key) {
+            // Set to sync on another line, on another device: there it goes.
+            // A newer version waiting there is taken as the game allows.
+            if let Some(_guard) = begin(&g.key).filter(|_| !played::now(g)) {
+                let result = sync::sync(ctx, g, Resolution::Auto, Trigger::Passive);
+                match &result {
+                    Ok(out) => log(format!("{}: set to sync on another line: {out:?}", g.key)),
+                    Err(e) => log(format!("{}: set to sync on another line, which failed: {e:#}", g.key)),
+                }
+                tell(Told::Synced(g, &result));
+                continue;
+            }
+        }
         let Some(line) = st.line.as_ref() else { continue };
         // The first look: anything may have changed.
         let first = rung.is_none();

@@ -764,7 +764,21 @@ pub fn take_over(ctx: &Ctx, key: &str, wrapper: bool) -> Result<GameEntry> {
         Ok(())
     })?;
     log(format!("{key}: taken over from Steam Cloud ({})", if wrapper { "through the wrapper" } else { "without the wrapper" }));
+    tell(ctx, &entry);
     Ok(entry)
+}
+
+/// The other devices are told now that Ludonimbus syncs the game here:
+/// other versions of it can sync with this one from here on
+/// ([`crate::versions`]).
+fn tell(ctx: &Ctx, entry: &GameEntry) {
+    let mut cfg = ctx.cfg.clone();
+    if let Some(g) = cfg.game_mut(&entry.key) {
+        *g = entry.clone();
+    }
+    if let Err(e) = ctx.cloud().and_then(|cloud| cloud.put_device(&crate::cloud::device_info(&cfg))) {
+        log(format!("{}: the other devices are told later: {e:#}", entry.key));
+    }
 }
 
 /// Why a change in Steam didn't read back.
@@ -878,6 +892,7 @@ pub fn take_over_through(ctx: &Ctx, key: &str, wrapper: bool, hands: &dyn SteamH
         Ok(())
     })?;
     log(format!("{key}: taken over from Steam Cloud through Steam ({})", if wrapper { "through the wrapper" } else { "without the wrapper" }));
+    tell(ctx, &entry);
     Ok(entry)
 }
 

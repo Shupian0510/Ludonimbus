@@ -19,11 +19,12 @@ import { Alert, Badge, Button, Drawer, IconButton, focusAnchor, Hint, Icon, Menu
 import { ReportDialog } from "./ReportDialog";
 import { Screenshots } from "./Screenshots";
 import { Saves, useSnapshotList } from "./Saves";
-import { familyOf, UndoRow, useSaveLine, VersionBarView, VersionSwitch, variantLabel } from "./SaveLibrary";
+import { familyOf, UndoRow, useVersions, VersionSwitch, variantLabel } from "./SaveLibrary";
 import { Progress } from "./Progress";
 import { SavePlaces } from "./SavePlaces";
-import { handBack, TakeOverDialog } from "./SteamCloud";
+import { TakeOverDialog } from "./SteamCloud";
 import { SteamGamePanel, useOf, useSteamUse } from "./SteamGames";
+import { SyncRow, useGameSync } from "./SyncRow";
 import { GameAchievements } from "./Achievements";
 import { useSaveActions } from "./saveActions";
 import { withActivity } from "../activity";
@@ -74,6 +75,7 @@ export function GameDetail({
   setup,
   onBack,
   onOpen,
+  onConvert,
   onChanged,
   onRemoved,
 }: {
@@ -87,6 +89,8 @@ export function GameDetail({
   onBack: () => void;
   /** Open another game's page (another version of this game). */
   onOpen: (key: string) => void;
+  /** Open 「存档转换」 on this game. */
+  onConvert: () => void;
   onChanged: () => Promise<void>;
   onRemoved: () => Promise<void>;
 }) {
@@ -276,19 +280,25 @@ export function GameDetail({
       await onChanged();
     },
   });
-  // Who has the game's saves (the version bar): shown only when another device has it; otherwise its
-  // settings (auto-sync, online auto-sync, save folders, sharing with or splitting from another version,
-  // linking one) are in 「更多」.
-  const line = useSaveLine({
+  // Who the game syncs with, each with a switch (the 「同步」 row). Its other settings (auto-sync, online
+  // auto-sync, save folders, splitting it off, linking another version) are in 「更多」.
+  const sync = useGameSync({
     overview,
     current: game.key,
     disabled: game.running,
+    onChanged: () => after(),
+    onOpen,
+    onConvert,
+    onTakeOver: () => setDialog("takeover"),
+  });
+  const versions = useVersions({
+    overview,
+    current: game.key,
     onChanged: () => after(),
     onEditSaves: () => {
       setTab("config");
       setTimeout(() => document.querySelector(".detail-body .tabs")?.scrollIntoView({ block: "start" }), 0);
     },
-    store: game.store ? { onTakeOver: () => setDialog("takeover"), onHandBack: () => handBack(ui, game, () => after()) } : undefined,
   });
   // A folder opened from here: the user may put other saves in it. Back in this window, the game is looked at again.
   const lookedIn = useRef(false);
@@ -324,11 +334,10 @@ export function GameDetail({
     });
   // 「识别有误…」 before 「不再管理」, as on the card's menu.
   moreItems.splice(moreItems.length - 1, 0, { label: t.report.misdetected, icon: "flag", onClick: () => setReporting(true) });
-  // Before 「识别有误…」: 「关联其他版本…」, always here. No other device has the game: the devices row isn't
-  // shown, and what its 「本机」 menu held is here too (a Steam game's three choices are on its Steam card already).
-  const lineMore: MenuItem[] = [...(line.crowd ? [] : game.store ? line.restItems : line.gameItems), { label: t.savelib.link, icon: "link", onClick: line.openLink }];
-  lineMore[0] = { ...lineMore[0], divider: true };
-  moreItems.splice(moreItems.length - 2, 0, ...lineMore);
+  // Before 「识别有误…」: how it syncs, then 「关联其他版本…」.
+  const syncMore: MenuItem[] = [...sync.few, ...versions.items, { label: t.savelib.link, icon: "link", onClick: versions.openLink }];
+  syncMore[0] = { ...syncMore[0], divider: true };
+  moreItems.splice(moreItems.length - 2, 0, ...syncMore);
 
   const steamAction = useSteamAction(onChanged);
   /** A new name to show here and in Steam (the name it is matched by stays: GameEntry::title). */
@@ -492,7 +501,7 @@ export function GameDetail({
       </div>
 
       {/* The game's versions: the lit one is this page; another opens with a click. */}
-      <VersionSwitch overview={overview} current={game.key} onOpen={onOpen} fresh={line.fresh} adding={line.adding} onAdd={line.add} />
+      <VersionSwitch overview={overview} current={game.key} onOpen={onOpen} fresh={versions.fresh} adding={versions.adding} onAdd={versions.add} />
 
       <div className="actionbar">
         {/* One word for it everywhere: 同步. Another device's update is taken (its saves missing here: restored from the cloud); otherwise it looks both ways. Uploading needs no button: it happens by itself. A Steam game set to 「不备份」 has nothing to sync: its one button about backups turns backing up on again (no named backup beside it: Ludonimbus leaves the game alone until then). */}
@@ -644,7 +653,8 @@ export function GameDetail({
           onDone={() => after()}
         />
 
-        {line.crowd ? <VersionBarView overview={overview} line={line} links={false} /> : line.dialog}
+        <SyncRow sync={sync} />
+        {versions.dialog}
         <UndoRow game={game} onChanged={() => after()} />
 
         {/* What is used most, right under the bar: where its saves are and where it is itself (one row), then starting it from Steam (which syncs it). Said for the version this page is about. */}

@@ -1,13 +1,14 @@
 // The save library (docs/archive/plan-phase5.md §5): versions of one game (a Steam,
 // Xbox, emulator version… on this PC or only in the cloud), linking them by
-// hand. Moving saves from one version to another is the save migration
-// screen (Migrate.tsx).
+// hand. Which of them sync with each other is the page's 「同步」 row
+// (SyncRow.tsx); moving saves from one version to another is the save
+// migration screen (Migrate.tsx).
 import { useEffect, useMemo, useState } from "react";
-import { api, CloudOnlyView, errorText, GameDevices, GameSource, GameView, JoinSuggestion, LineMember, OtherInstall, Outcome, Overview, PlatformMarks, SaveLine, ShareOffer } from "../api";
+import { api, CloudOnlyView, errorText, GameDevices, GameSource, GameView, OtherInstall, Overview } from "../api";
 import { outcomeText } from "../format";
 import { currentLang, msg, useT } from "../i18n";
 import { DeviceChip, learnDeviceKinds, PlatformMark, When } from "./kit";
-import { Button, Hint, Icon, Menu, MenuItem, Modal, useUi } from "./ui";
+import { Button, Hint, Icon, MenuItem, Modal, useUi } from "./ui";
 
 /** One version of a game in the library. */
 export interface Member {
@@ -35,7 +36,6 @@ export function familyOf(overview: Overview, key: string): Member[] {
   return all.filter((m) => m.family === fam);
 }
 
-/** The store of a version installed here that isn't in the library. */
 /** The platform an install comes from, by name (`Epic Games`). */
 export const storeName = (i: OtherInstall) => i.storeName || (i.store === "steam" ? "Steam" : "Xbox");
 
@@ -163,41 +163,34 @@ export function VersionSwitch({
   );
 }
 
-type LineProps = {
+/**
+ * What the pages do with the versions of a game and how this one syncs:
+ * versions installed here and not added, linking another version, splitting
+ * this one off, and `items`, the settings of its syncing that aren't a
+ * switch of the 「同步」 row (SyncRow.tsx), for the page's 「更多」. A game
+ * Steam installed has its three choices on its Steam card.
+ */
+export function useVersions({
+  overview,
+  current,
+  onChanged,
+  onEditSaves,
+}: {
   overview: Overview;
   current: string;
-  /** The game is running: its save line can't be changed now. */
-  disabled?: boolean;
   onChanged: () => Promise<void>;
   /** Show where the game's save folders are set. */
   onEditSaves?: () => void;
-  /** For a game Steam installed: taking it over from Steam Cloud, giving it back. */
-  store?: { onTakeOver: () => void; onHandBack: () => void | Promise<unknown> };
-};
-
-/**
- * Who has a game's saves and what can be changed about this device's (the
- * version bar's data): the save lines with the devices on them, the devices
- * whose lists have the game but that are on no line, the menu of this
- * device's mark, versions installed here and not added, and linking another
- * version. `crowd`: another device is on a line or has the game, so the bar
- * says something the page doesn't; the game page shows it only then, and
- * puts `gameItems` in its 「更多」 otherwise.
- */
-export function useSaveLine({ overview, current, disabled, onChanged, onEditSaves, store }: LineProps) {
+}) {
   const t = useT();
   const s = t.savelib;
   const ui = useUi();
   const [linking, setLinking] = useState(false);
-  const [lines, setLines] = useState<{ lines: SaveLine[]; platforms: PlatformMarks } | null>(null);
   const members = familyOf(overview, current);
   const me = members.find((m) => m.key === current);
   const game = me?.game;
-  const hasCloud = overview.cloud.kind !== "none";
-  // Read again when a sync changed where the game is, and after a change made here.
-  const stamp = game?.lastSyncAt ?? "";
-  const [tick, setTick] = useState(0);
   // The same game installed here but not in the library (a Steam version left to Steam Cloud): one click adds it.
+  const [tick, setTick] = useState(0);
   const [installs] = useOtherInstalls(current, `${tick}/${members.length}`);
   const fresh = installs.filter((i) => i.same);
   const [adding, setAdding] = useState(false);
@@ -210,58 +203,10 @@ export function useSaveLine({ overview, current, disabled, onChanged, onEditSave
     setAdding(false);
   };
 
-  // The other devices that have the game, as their lists of games say: the ones on no line yet get a mark of their own.
-  const [devs, setDevs] = useState<GameDevices | null>(null);
-  useEffect(() => {
-    if (!hasCloud) return setDevs(null);
-    let live = true;
-    api.gameDevices(current).then(
-      (d) => {
-        learnDeviceKinds(d.devices.map((x) => ({ name: x.device, kind: x.kind })));
-        if (live) setDevs(d);
-      },
-      () => live && setDevs(null),
-    );
-    return () => void (live = false);
-  }, [current, hasCloud, tick]);
-
-  useEffect(() => {
-    if (!game || !hasCloud) return setLines(null);
-    let live = true;
-    api.lineMembers(current).then(
-      (l) => {
-        learnDeviceKinds(l.lines.flatMap((x) => x.members.map((m) => ({ name: m.device, kind: m.kind }))));
-        if (live) setLines(l);
-      },
-      () => live && setLines(null),
-    );
-    return () => void (live = false);
-  }, [current, hasCloud, !game, stamp, tick]);
-
-  // 「共用进度」 with another version, an advanced choice: only where the two versions' saves are compatible.
-  const [offer, setOffer] = useState<ShareOffer | null>(null);
-  const joined = !!game?.joined;
-  useEffect(() => {
-    if (!game || !hasCloud || joined) return setOffer(null);
-    let live = true;
-    api.shareOffer(current).then(
-      (o) => live && setOffer(o),
-      () => live && setOffer(null),
-    );
-    return () => void (live = false);
-  }, [current, hasCloud, !game, joined, tick]);
-  const share = async (o: ShareOffer) => {
-    const p = msg().policy;
-    if (!(await ui.confirm({ title: p.shareTitle(o.label), text: p.shareText, confirm: p.shareConfirm }))) return;
-    await done(() => api.joinAnswer(current, "accept", o.suggestion), p.shared(o.label));
-  };
-
-  const done = async (f: () => Promise<Outcome | null | void>, ok: string) => {
+  const done = async (f: () => Promise<void>, ok: string) => {
     try {
-      const o = await f();
-      const plain = !o || o.kind === "upToDate" || o.kind === "uploaded";
-      ui.toast(plain ? ok : outcomeText(o, me?.name), !o || plain ? "ok" : o.kind === "conflict" ? "warn" : "info");
-      setTick((n) => n + 1);
+      await f();
+      ui.toast(ok);
       await onChanged();
     } catch (e) {
       ui.toast(errorText(e), "bad");
@@ -281,75 +226,25 @@ export function useSaveLine({ overview, current, disabled, onChanged, onEditSave
     }
   };
 
-  const mine = lines?.lines.find((l) => l.current);
-  // Named like the other devices' marks, by what the saves are made on.
-  const hereLabel = (me && lines?.platforms[mine?.members.find((m) => m.here)?.platform ?? ""]?.label) || (me ? variantLabel(me) : "");
-  // Which line this device is on (only worth a choice with other devices), how it syncs (a Steam game's
-  // three choices are also on its page's Steam card), then the game's other settings.
-  const lineItems: MenuItem[] = [];
-  const modeItems: MenuItem[] = [];
-  const restItems: MenuItem[] = [];
+  const items: MenuItem[] = [];
   if (game) {
-    const why = disabled ? s.running : undefined;
-    if (lines && mine) {
-      lineItems.push({ label: s.lineShared, checked: mine.shared, disabled, title: why, onClick: () => (mine.shared ? undefined : done(() => api.useLine(current, { kind: "shared" }), msg().savelib.lineChanged)) });
-      // On a line with other devices that isn't the shared one: this device follows theirs (or they follow its own).
-      const alone = !mine.shared && !mine.members.some((m) => !m.here);
-      lineItems.push({ label: s.lineOwn, checked: alone, disabled, title: why, onClick: () => (alone ? undefined : done(() => api.useLine(current, { kind: "independent" }), msg().savelib.lineChanged)) });
-      if (!mine.shared && !alone) lineItems.push({ label: s.lineFollow(mine.name || mine.devices.join(", ")), checked: true, onClick: () => undefined });
-      for (const l of lines.lines.filter((l) => !l.shared && !l.current)) {
-        lineItems.push({ label: s.lineFollow(l.name || l.devices.join(", ")), disabled, title: why, onClick: () => done(() => api.useLine(current, { kind: "follow", line: l.id }), msg().savelib.lineChanged) });
-      }
-    }
-    const auto = (on: boolean, ok: string) => done(() => api.updateGame(current, { autoSync: on }), ok);
-    const mode = game.store?.mode;
-    if (mode && store) {
-      // A game Steam installed: synced by Ludonimbus, backed up beside Steam Cloud, or left alone (the same words as everywhere).
-      modeItems.push({
-        label: t.steamUse.sync,
-        checked: mode === "managed" && game.autoSync,
-        disabled: disabled && mode !== "managed",
-        title: disabled && mode !== "managed" ? why : undefined,
-        onClick: () => (mode !== "managed" ? store.onTakeOver() : game.autoSync ? undefined : auto(true, msg().savelib.autoOn)),
-      });
-      modeItems.push({
-        label: t.steamUse.backup,
-        checked: mode === "backup",
-        disabled: disabled && mode === "managed",
-        title: disabled && mode === "managed" ? why : undefined,
-        onClick: () => (mode === "managed" ? store.onHandBack() : mode === "steam" ? auto(true, msg().savelib.backupOn) : undefined),
-      });
-      modeItems.push({ label: t.steamUse.none, checked: !game.autoSync, onClick: () => (game.autoSync ? auto(false, msg().savelib.autoOff) : undefined) });
-    } else {
-      modeItems.push({ label: s.autoSync, checked: game.autoSync, onClick: () => auto(!game.autoSync, game.autoSync ? msg().savelib.autoOff : msg().savelib.autoOn) });
-    }
-    // Online auto-sync of the line (sync/auto.rs): for every device on it. Turned off even where it couldn't be turned on now.
-    if (hasCloud) {
-      const blocked = game.auto.blocked;
-      restItems.push({
+    if (!game.store) items.push({ label: s.autoSync, checked: game.autoSync, onClick: () => done(() => api.updateGame(current, { autoSync: !game.autoSync }), game.autoSync ? msg().savelib.autoOff : msg().savelib.autoOn) });
+    // Online auto-sync (sync/auto.rs): for every device it syncs with. Turned off even where it couldn't be turned on now.
+    if (overview.cloud.kind !== "none") {
+      const { on, blocked } = game.auto;
+      const why = blocked && !on ? s.autoBlocked[blocked] : undefined;
+      items.push({
         label: s.autoPull,
-        checked: game.auto.on,
-        hint: blocked && !game.auto.on ? s.autoBlocked[blocked] : s.autoPullHint,
-        disabled: !!blocked && !game.auto.on,
-        title: blocked && !game.auto.on ? s.autoBlocked[blocked] : undefined,
-        onClick: () => done(() => api.setAutoSync(current, !game.auto.on), game.auto.on ? msg().savelib.autoPullOff : msg().savelib.autoPullOn),
+        checked: on,
+        hint: why ?? s.autoPullHint,
+        disabled: !!why,
+        title: why,
+        onClick: () => done(() => api.setAutoSync(current, !on), on ? msg().savelib.autoPullOff : msg().savelib.autoPullOn),
       });
     }
-    if (onEditSaves) restItems.push({ label: s.editSaves, onClick: onEditSaves });
-    if (game.joined) restItems.push({ label: s.leaveJoin, disabled, title: why, onClick: () => done(() => api.joinAnswer(current, "leave"), msg().savelib.left) });
-    else if (offer) restItems.push({ label: t.policy.share(offer.label), hint: t.policy.shareHint(offer.label), divider: true, disabled, title: why, onClick: () => share(offer) });
-    if (members.length > 1) restItems.push({ label: s.split, onClick: split });
+    if (onEditSaves) items.push({ label: s.editSaves, onClick: onEditSaves });
+    if (members.length > 1) items.push({ label: s.split, onClick: split });
   }
-  const gameItems = [...modeItems, ...restItems];
-  if (lineItems.length > 0 && gameItems.length > 0) gameItems[0] = { ...gameItems[0], divider: true };
-  const menu = [...lineItems, ...gameItems];
-
-  // Lines somebody is on; before the cloud answers, just this device.
-  const groups = (lines?.lines.filter((l) => l.members.length > 0) ?? []).sort((a, b) => Number(b.current) - Number(a.current));
-  // Devices whose lists have the game but that are on no line here (none yet, or their record is older).
-  const onLines = new Set(groups.flatMap((l) => l.members.map((m) => m.device)));
-  const elsewhere = devs?.devices.filter((d) => !onLines.has(d.device)) ?? [];
-  const crowd = groups.some((l) => l.members.some((m) => !m.here)) || elsewhere.length > 0;
 
   const dialog =
     linking && me ? (
@@ -364,122 +259,57 @@ export function useSaveLine({ overview, current, disabled, onChanged, onEditSave
       />
     ) : null;
 
-  return { me, game, members, lines, devs, groups, elsewhere, crowd, hereLabel, menu, gameItems, restItems, fresh, adding, add, split, openLink: () => setLinking(true), dialog };
+  return { members, items, fresh, adding, add, split, openLink: () => setLinking(true), dialog };
 }
-
-export type SaveLineState = ReturnType<typeof useSaveLine>;
 
 /**
- * Who has this game's saves, on its page (docs/archive/plan-v2.md, 10.2): one mark
- * for each platform on each device. The ones joined together share one
- * progress; a device that keeps its saves to itself stands apart. This
- * device's mark opens what can be changed about it. Other versions of the
- * game (other keys) follow; click one to open its page.
+ * On the page of a game only the cloud has: the devices that have it, as
+ * their lists of games say, then linking it with another version and
+ * splitting it off. Who it syncs with is set once it is on this device.
  */
-export function VersionBar(props: LineProps) {
-  const line = useSaveLine(props);
-  return <VersionBarView {...props} line={line} />;
-}
-
-/** The version bar drawn from its data (`useSaveLine`); the game page reads the data itself to put the menu in 「更多」 when the bar has nothing to say. */
-export function VersionBarView({
-  overview,
-  line,
-  links = true,
-}: {
-  overview: Overview;
-  line: SaveLineState;
-  /** 「关联其他版本…」 at the end (the game page has it in 「更多」 instead). */
-  links?: boolean;
-}) {
-  const t = useT();
-  const s = t.savelib;
-  const { me, game, members, lines, devs, groups, elsewhere, hereLabel, menu, split, openLink, dialog } = line;
-
-  // Each mark is a device. What its saves are made on (the program's own icon and name) is said only
-  // where it isn't what this page's version runs on: the same name on every mark says nothing.
-  const platformOf = (id: string, marks: PlatformMarks | undefined) => {
-    const mark = marks?.[id];
-    return mark && mark.label !== hereLabel ? <PlatformMark mark={mark} size={15} /> : null;
-  };
-  const hereMark = me && (
-    <>
-      <DeviceChip name={overview.deviceName} label={s.here} here />
-      {!game?.autoSync && game && <span className="member-tag">{game.store ? t.library.idle : s.manual}</span>}
-      {game?.autoSync && game.auto.on && (
-        <span className="member-tag" title={s.autoTagTitle}>
-          {s.autoTag}
-        </span>
-      )}
-      {game?.autoSync && game.store?.mode === "backup" && <span className="member-tag">{t.steamUse.backup}</span>}
-      <Icon name="down" size={12} />
-    </>
-  );
-  const mark = (m: LineMember, i: number) =>
-    m.here && game ? (
-      <Menu key="here" className="member here" title={s.changeHere} items={menu}>
-        {hereMark}
-      </Menu>
-    ) : (
-      <span key={`${m.device}/${m.platform}/${i}`} className="member">
-        {platformOf(m.platform, lines?.platforms)}
-        <DeviceChip name={m.device} kind={m.kind} />
-      </span>
+export function CloudDevices({ overview, current, onChanged }: { overview: Overview; current: string; onChanged: () => Promise<void> }) {
+  const s = useT().savelib;
+  const versions = useVersions({ overview, current, onChanged });
+  const [devs, setDevs] = useState<GameDevices["devices"]>([]);
+  useEffect(() => {
+    let live = true;
+    api.gameDevices(current).then(
+      (d) => {
+        learnDeviceKinds(d.devices.map((x) => ({ name: x.device, kind: x.kind })));
+        if (live) setDevs(d.devices);
+      },
+      () => live && setDevs([]),
     );
-  /** What a group of marks is, in a word before them. */
-  const cap = (icon: string, text: string) => (
-    <span className="line-cap">
-      <Icon name={icon} size={12} />
-      {text}
-    </span>
-  );
-  const shown = !!game || groups.length > 0 || elsewhere.length > 0;
-
+    return () => void (live = false);
+  }, [current]);
   return (
-    <div className="version-bar">
-      {shown && (
-        <span className="version-bar-label">
-          {s.devices} <Hint text={s.linesHint} />
-        </span>
+    <div className="gsync">
+      {devs.length > 0 && (
+        <>
+          <span className="gsync-label">
+            {s.devices} <Hint text={s.devicesHint} />
+          </span>
+          <div className="gsync-list">
+            {devs.map((d) => (
+              <span key={d.device} className="gsync-chip" title={d.added ? s.deviceAdded(d.device) : s.deviceInstalled(d.device)}>
+                <DeviceChip name={d.device} kind={d.kind} />
+                {!d.added && <span className="gsync-tag">{s.notAdded}</span>}
+              </span>
+            ))}
+          </div>
+        </>
       )}
-      {game && groups.length === 0 && (
-        <span className="line-group">
-          <Menu className="member here" title={s.changeHere} items={menu}>
-            {hereMark}
-          </Menu>
-        </span>
-      )}
-      {groups.map((l) => (
-        <span key={l.id} className={`line-group${l.shared ? "" : " own"}`} title={l.shared ? s.lineSharedTitle : s.lineOwnTitle(l.name)}>
-          {l.shared ? l.members.some((m) => !m.here) && cap("link", s.capShared) : cap("unlink", s.capOwn)}
-          {[...l.members].sort((a, b) => Number(b.here) - Number(a.here)).map(mark)}
-        </span>
-      ))}
-      {elsewhere.length > 0 && (
-        <span className="line-group elsewhere" title={s.elsewhereTitle}>
-          {cap("library", s.capElsewhere)}
-          {elsewhere.map((d) => (
-            <span key={d.device} className="member">
-              {platformOf(d.platform, devs?.platforms)}
-              <DeviceChip name={d.device} kind={d.kind} title={d.added ? s.deviceAdded(d.device) : s.deviceInstalled(d.device)} />
-              {!d.added && <span className="member-tag">{s.notAdded}</span>}
-            </span>
-          ))}
-        </span>
-      )}
-      {links && (
-        <div className="version-bar-actions">
-          <button className="link" onClick={openLink}>
-            <Icon name="link" size={14} /> {s.link}
+      <div className="gsync-actions">
+        <button className="link" onClick={versions.openLink}>
+          <Icon name="link" size={14} /> {s.link}
+        </button>
+        {versions.members.length > 1 && (
+          <button className="link" onClick={versions.split}>
+            {s.split}
           </button>
-          {!game && members.length > 1 && (
-            <button className="link" onClick={split}>
-              {s.split}
-            </button>
-          )}
-        </div>
-      )}
-      {dialog}
+        )}
+      </div>
+      {versions.dialog}
     </div>
   );
 }
@@ -519,63 +349,6 @@ export function UndoRow({ game, onChanged }: { game: GameView; onChanged: () => 
       </span>
       <Button small kind="ghost" onClick={undo} disabled={busy || game.running} title={game.running ? t.savelib.running : undefined}>
         {t.saves.undo}
-      </Button>
-    </div>
-  );
-}
-
-/**
- * One line under the strip when the cloud has a save line this version
- * could share although it keeps its saves in other folders ("asked once",
- * docs/archive/plan-v2.md section 6). The details are behind the "?".
- */
-export function JoinRow({ gameKey, name, disabled, onChanged }: { gameKey: string; name: string; disabled?: boolean; onChanged: () => Promise<void> }) {
-  const t = useT();
-  const j = t.join;
-  const ui = useUi();
-  const [s, setS] = useState<JoinSuggestion | null>(null);
-  useEffect(() => {
-    let live = true;
-    api.joinSuggestion(gameKey).then(
-      (v) => live && setS(v),
-      () => live && setS(null),
-    );
-    return () => void (live = false);
-  }, [gameKey]);
-  if (!s || s.fit !== "ready") return null;
-
-  const answer = async (a: "accept" | "decline") => {
-    try {
-      const o = await api.joinAnswer(gameKey, a, s);
-      setS(null);
-      const m = msg().join;
-      if (!o) ui.toast(m.declined, "info");
-      else ui.toast(o.kind === "upToDate" || o.kind === "uploaded" ? m.shared : outcomeText(o, name), o.kind === "conflict" ? "warn" : "ok");
-      await onChanged();
-    } catch (e) {
-      ui.toast(errorText(e), "bad");
-    }
-  };
-  const detail = [
-    ...(s.rule ? [j.byRule(s.rule)] : []),
-    ...s.binds.map((b) => b.local),
-    j.matched(s.matched),
-    ...(s.rule && s.others ? [j.others(s.others, s.from ?? "")] : []),
-    ...(s.outside.length > 0 ? [j.outside(s.outside.length), ...s.outside.slice(0, 5)] : []),
-    ...(s.confirmed ? [j.confirmed] : []),
-  ].join("\n");
-
-  return (
-    <div className="banner banner-info join-row">
-      <Icon name="link" />
-      <span>
-        {s.rule && s.from ? j.textRule(s.from) : j.text(s.device)} <Hint text={detail} />
-      </span>
-      <Button small kind="primary" onClick={() => answer("accept")} disabled={disabled} title={disabled ? t.savelib.running : undefined}>
-        {j.share}
-      </Button>
-      <Button small kind="ghost" onClick={() => answer("decline")}>
-        {j.no}
       </Button>
     </div>
   );

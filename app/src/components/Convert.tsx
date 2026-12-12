@@ -254,7 +254,8 @@ function VersionSelect({ label, value, options, onPick, scanning }: { label: str
   );
 }
 
-export function Convert({ overview, onChanged }: { overview: Overview; onChanged: (keys: string[]) => Promise<void> }) {
+/** `family`: opened on this game (its page's 「同步」 row leads here). */
+export function Convert({ overview, family, onChanged }: { overview: Overview; family?: string; onChanged: (keys: string[]) => Promise<void> }) {
   const t = useT();
   const c = t.convert;
   const ui = useUi();
@@ -354,6 +355,16 @@ export function Convert({ overview, onChanged }: { overview: Overview; onChanged
     setFromId(defaultSource(g, target)?.id ?? null);
     g.versions.forEach(need);
   };
+
+  // Opened on one game: its default way, once the list is read.
+  const wanted = useRef(family && `f:${family}`);
+  useEffect(() => {
+    const g = groups?.find((x) => x.key === wanted.current);
+    if (!g) return;
+    wanted.current = undefined;
+    openGroup(g);
+    requestAnimationFrame(() => document.getElementById(`cv-${g.key}`)?.scrollIntoView({ block: "center" }));
+  }, [groups]);
 
   const fromSnap = (v: Version | undefined) => (v?.member && !v.member.game ? latest[v.member.key] : undefined);
   /** A version only in the cloud can be read once its newest save is known. */
@@ -510,7 +521,7 @@ export function Convert({ overview, onChanged }: { overview: Overview; onChanged
           {shown.map((g) => {
             const isOpen = g.key === open;
             return (
-              <section key={g.key} className={`panel cv-game${isOpen ? " open" : ""}`}>
+              <section key={g.key} id={`cv-${g.key}`} className={`panel cv-game${isOpen ? " open" : ""}`}>
                 <button type="button" className="cv-head" onClick={() => openGroup(g)} aria-expanded={isOpen}>
                   <span className="sync-thumb">
                     <Cover name={g.name} cover={g.cover} />

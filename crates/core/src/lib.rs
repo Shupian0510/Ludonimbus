@@ -126,6 +126,7 @@ pub mod takeover;
 pub mod transfer;
 pub mod util;
 pub mod vdf;
+pub mod versions;
 pub mod vv;
 pub mod web;
 pub mod wgs;

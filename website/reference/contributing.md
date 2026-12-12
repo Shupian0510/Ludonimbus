@@ -11,7 +11,7 @@ Ludonimbus 是开源项目（MIT 许可），欢迎提交 [Issue](https://github
 | [`adapters/builtin.yaml`](https://github.com/Shupian0510/Ludonimbus/blob/main/adapters/builtin.yaml) | 重编译 / 移植游戏 |
 | [`adapters/emulators.yaml`](https://github.com/Shupian0510/Ludonimbus/blob/main/adapters/emulators.yaml) | 模拟器 |
 | `adapters/recomplauncher.yaml` | 从 RecompLauncher 目录自动生成，**不要手改**；要修正某个游戏，在 `builtin.yaml` 写同一个 key 的规则 |
-| [`rules/games/<id>.yaml`](https://github.com/Shupian0510/Ludonimbus/tree/main/rules) | 一个游戏一个文件：它在几个平台上（比如 Switch 和 PC）存的是同样的文件，这几个版本可以共用进度 |
+| [`rules/games/<id>.yaml`](https://github.com/Shupian0510/Ludonimbus/tree/main/rules) | 一个游戏一个文件：它在几个平台上（比如 Switch 和 PC）存的是同样的文件，这几个版本默认一起同步 |
 
 一条游戏规则大概是这样：
 

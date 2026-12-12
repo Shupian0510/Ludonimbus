@@ -16,7 +16,7 @@ import { useT } from "../i18n";
 import { sceneIs } from "../scene";
 import { ConvertChip, playedOf, SaveCompare, Side } from "./kit";
 import { currentOf, syncedOf } from "./Saves";
-import { useTakeHere } from "./SaveSources";
+import { convertedHow, useTakeHere } from "./SaveSources";
 import { Button, Hint, Icon } from "./ui";
 
 export function Progress({
@@ -222,7 +222,7 @@ export function Progress({
 
   // Newer progress in another version: take it, or say no (it isn't offered again).
   if (newer) {
-    const convert = newer.source.take.kind === "convert" ? m.convertHint(newer.source.take.how) : null;
+    const convert = convertedHow(newer.source);
     return (
       <section className="progress decide">
         <SaveCompare
@@ -231,7 +231,7 @@ export function Progress({
             action: (
               <span className="progress-actions">
                 <Button kind="primary" onClick={() => take(newer.source, newer.snapshot)} disabled={game.running} title={running}>
-                  {m.take}
+                  {m.takeHere}
                 </Button>
                 <Button
                   kind="ghost"

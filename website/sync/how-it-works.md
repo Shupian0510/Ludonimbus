@@ -105,6 +105,6 @@ Ludonimbus 的同步和 Steam 云存档一样：**启动前拉取，退出后上
 
 ## 同一个游戏的几个版本
 
-Steam 版、Xbox 版、模拟器里的版本，存档格式相同的会自动共用同一个进度，见[同一个游戏的几个版本](./game-versions.md)。Steam 商店装的游戏见 [Steam 装的游戏](../steam/steam-cloud.md)。
+同一个游戏的几个版本，存档通用的默认一起同步（例如 Switch 主机和模拟器），别的商店的版本可以自己打开，见[同一个游戏的几个版本](./game-versions.md)。Steam 商店装的游戏见 [Steam 装的游戏](../steam/steam-cloud.md)。
 
 存档怎么查看、备份和清理，见[存档](./versions.md)。

@@ -3,7 +3,7 @@
 //! override it, and whole stories of two devices.
 
 use chrono::{TimeZone, Utc};
-use ludonimbus_core::cloud::decide::{decide, next_vv, settle, Action, Base, Local, Status};
+use ludonimbus_core::cloud::decide::{beside, decide, next_vv, settle, Action, Base, Local, Status};
 use ludonimbus_core::cloud::line::{self, LineCache, LineView};
 use ludonimbus_core::cloud::memory::Memory;
 use ludonimbus_core::cloud::store::Store;
@@ -309,6 +309,41 @@ fn changes_on_both_sides_are_a_conflict() {
     assert_eq!(a.sync(), asked);
     assert_eq!(a.saves(), "a2");
     assert_eq!(cloud.view().head().unwrap().content_hash, "b2");
+}
+
+/// Saves put beside the heads: every head stays one, and the other device is
+/// asked instead of taking them.
+#[test]
+fn saves_beside_the_head_leave_the_choice_to_the_other_device() {
+    let cloud = Cloud::new();
+    let (mut a, mut b) = two(&cloud);
+    b.play("b2");
+    b.sync();
+    // The same saves on both sides: nothing to put anywhere.
+    a.play("b2");
+    assert_eq!(beside(&a.local(), &cloud.view()), adopt(&b.base_id()));
+
+    a.play("a2");
+    for (made, saves) in ["a2", "a3"].into_iter().enumerate() {
+        a.play(saves);
+        let view = cloud.view();
+        let action = beside(&a.local(), &view);
+        assert_eq!(action, Action::Push { bases: vec![vv(&[("d-a", 1 + made as u64)])], parent: Some(a.base_id()) });
+        a.perform(&action, &view);
+        assert_eq!(beside(&a.local(), &cloud.view()), Action::Nothing, "{saves} is there now");
+    }
+    let heads: Vec<String> = cloud.view().head_entries().map(|h| h.content_hash.clone()).collect();
+    assert_eq!(heads, ["b2", "a3"], "the last one here replaced the one before it");
+    assert_eq!(b.decide(), conflict(&[&b.base_id(), &a.base_id()], false));
+    assert_eq!(b.saves(), "b2");
+
+    // Without a base: an older version of the line is one it has, anything
+    // else is new to it. Without saves there is nothing.
+    let older = Device::with(&cloud, "d-c", "v1", None);
+    assert_eq!(beside(&older.local(), &cloud.view()), Action::Nothing);
+    let new = Device::with(&cloud, "d-c", "c1", None);
+    assert_eq!(beside(&new.local(), &cloud.view()), Action::Push { bases: vec![], parent: None });
+    assert_eq!(beside(&Device::new(&cloud, "d-c").local(), &cloud.view()), Action::Nothing);
 }
 
 /// The row the table of section 5.2 leaves out: nothing changed here, but
