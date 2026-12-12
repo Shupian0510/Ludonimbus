@@ -3320,7 +3320,8 @@ html.toast-window, html.toast-window body, html.toast-window #root { background:
 .gsync-node.others + .gsync-node.others {
   margin-left: 14px;
 }
-/* The line to the mark before it, with an end on each of the two. It is drawn from there when it is turned on. */
+/* The line to the mark before it, with an end on each of the two. The mark slides into place at the same pace
+   (useFlip), so the line is drawn from its side: from the other one it would lie over that one's switch on the way. */
 .gsync-node::before {
   content: "";
   position: absolute;
@@ -3334,7 +3335,7 @@ html.toast-window, html.toast-window body, html.toast-window #root { background:
     radial-gradient(circle at calc(100% - 4px) 4px, var(--link) 3px, transparent 3.5px),
     linear-gradient(var(--link), var(--link)) 4px 3px / calc(100% - 8px) 2px no-repeat;
   transform: scaleX(0);
-  transform-origin: left;
+  transform-origin: right;
   pointer-events: none;
   transition: transform var(--dur-3) var(--ease-out);
 }
