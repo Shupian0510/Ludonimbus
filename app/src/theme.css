@@ -781,14 +781,6 @@ select.input option {
 .savecard-open:hover > svg {
   color: var(--text);
 }
-.progress-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 8px;
-  color: var(--muted);
-  font-size: 12px;
-}
 .savecard-role {
   width: 22px;
   height: 22px;

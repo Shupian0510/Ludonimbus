@@ -1399,20 +1399,23 @@ textarea.input.report-body {
 .detail {
   min-height: 100%;
 }
-/* Wide, as the art is drawn (Steam's backgrounds are about 3:1), within bounds so the progress and the
-   settings used most stay near the top; it fades into the page at the bottom (theme.css .hero-shade). */
+/* Wide and low (4:1; Steam's backgrounds are about 3:1, so a little is cut above and below), within bounds
+   so the versions and the settings used most stay near the top; it fades into the page at the bottom
+   (theme.css .hero-shade). The width is set: with an automatic width, a height held at its maximum would
+   narrow the art instead of cutting it, and leave the page's right side bare in a wide window. */
 .hero {
   position: relative;
-  aspect-ratio: 32 / 9;
-  min-height: 220px;
-  max-height: 420px;
+  width: 100%;
+  aspect-ratio: 4 / 1;
+  min-height: 200px;
+  max-height: 320px;
   overflow: hidden;
   background: var(--bg) center / cover no-repeat;
 }
 /* Only a cover to show, blurred: no need to be tall. */
 .hero.hero-plain {
   aspect-ratio: auto;
-  height: 220px;
+  height: 200px;
 }
 .hero-plain::before {
   content: "";
@@ -1556,15 +1559,12 @@ textarea.input.report-body {
 .cards2 .panel {
   margin-bottom: 0;
 }
-.cards2-col {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
+.cards2 > .panel {
   min-width: 0;
 }
-/* The left card is as tall as the two beside it: what can be done sits at its bottom edge, level with theirs. */
-.cards2 > .panel > .card-foot {
-  margin-top: auto;
+/* The game page: where the saves are and where the game is share a row; Steam, the third card, lies under them, as wide as both. */
+.cards2 > :nth-child(3) {
+  grid-column: 1 / -1;
 }
 /*
  * A place on this device, the same in every card of the game page (a save
@@ -1580,11 +1580,19 @@ textarea.input.report-body {
   flex-direction: column;
   gap: 12px;
 }
+/* One line when the card is wide enough for it (the path takes what the rest leaves); else the path, and the rest under it. */
 .place {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
   min-width: 0;
+}
+.place > .path,
+.place > p {
+  flex: 999 1 420px;
+  min-width: 0;
+  margin: 0;
 }
 .place-foot,
 .card-foot {
@@ -1592,6 +1600,16 @@ textarea.input.report-body {
   align-items: center;
   gap: 8px;
   min-height: 30px;
+}
+.place-foot {
+  flex: 1 1 auto;
+}
+/* Two cards in a row are equally tall: when a path takes more lines in one, its last row still sits at the bottom edge, level with the other card. */
+.cards2 .panel > .place:last-child,
+.cards2 .panel > .place-list:last-child,
+.cards2 .place-list:last-child > .place:last-child {
+  flex: 1;
+  align-content: space-between;
 }
 .place-note {
   display: inline-flex;
@@ -3417,26 +3435,6 @@ button.member:hover {
   gap: 4px;
   font-size: 13px;
 }
-.chip.chip-missing img {
-  filter: grayscale(1);
-  opacity: 0.6;
-}
-.chip.chip-missing:not(.on) {
-  color: var(--muted);
-}
-/* A version installed here that isn't in the library yet: click to add it. */
-/* On a game's page: the version of the game played last, when the page shows another one. */
-.chip.chip-current:not(.on) {
-  box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.5);
-}
-.chip.chip-add {
-  border-style: dashed;
-  background: transparent;
-  color: var(--muted);
-}
-.chip.chip-add:hover:not(:disabled) {
-  color: var(--text);
-}
 .pick-list {
   display: flex;
   flex-direction: column;
@@ -5184,11 +5182,6 @@ code.sample {
   margin: 0 2px 12px;
   color: var(--warn-text);
 }
-.progress-cards {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
-  gap: var(--sp-3);
-}
 .progress-actions {
   display: inline-flex;
   align-items: center;
@@ -6206,8 +6199,13 @@ code.sample {
 .steam-state.warn .btn {
   margin-left: auto;
 }
-.steam-card .row {
+.steam-card .row,
+.steam-card .card-foot {
   flex-wrap: wrap;
+}
+.steam-card .card-rows {
+  flex: 1 1 320px;
+  max-width: 560px;
 }
 
 /* The game page's playtime: a button that opens its panel (PlaytimePanel.tsx). */
@@ -6307,20 +6305,95 @@ code.sample {
   margin-bottom: 4px;
 }
 
-/* A wide window: the game page's three cards (Steam, save folders, the game's program) side by side, what can be done level at their bottom edge. */
-@media (min-width: 1700px) {
-  .cards2 {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-  .cards2-col {
-    display: contents;
-  }
-  .cards2 .panel > .place:last-child,
-  .cards2 .panel > .place-list:last-child,
-  .cards2 .place-list:last-child > .place:last-child {
-    flex: 1;
-  }
-  .cards2 .place:last-child > .place-foot {
-    margin-top: auto;
+/*
+ * The versions of a game, at the top of its page between the art and the
+ * action bar (VersionSwitch): one tab each with its program's icon. The lit
+ * one is the page's version (a tonal fill, as a selected segment in
+ * Material 3); the others open theirs; a dashed one adds a version that is
+ * installed here and not in the library.
+ */
+.vswitch {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 12px 32px 0;
+  background: var(--bg);
+}
+.vswitch-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.vswitch-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.vtab {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  max-width: 260px;
+  padding: 0 14px 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-1) ease,
+    border-color var(--dur-1) ease,
+    color var(--dur-1) ease,
+    transform var(--dur-1) var(--ease-out);
+}
+.vtab > svg,
+.vtab > img {
+  flex: none;
+}
+.vtab-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vtab:hover:not(.on):not(:disabled) {
+  background: var(--surface-hover);
+  border-color: var(--line-strong);
+  color: var(--text);
+}
+.vtab:active:not(.on):not(:disabled) {
+  transform: scale(0.97);
+}
+.vtab.on {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--text);
+  cursor: default;
+}
+.vtab.on > svg:first-child {
+  color: var(--accent);
+}
+/* Not on this device (only in the cloud, or its game isn't installed): its icon is faint. */
+.vtab.away:not(.on) > img {
+  filter: grayscale(1);
+  opacity: 0.6;
+}
+.vtab.add {
+  border-style: dashed;
+  color: var(--muted);
+}
+.vtab:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+@media (max-width: 1060px) {
+  .vswitch {
+    padding: 10px 22px 0;
   }
 }

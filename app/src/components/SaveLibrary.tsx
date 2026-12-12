@@ -87,6 +87,82 @@ export function variantLabel(m: Member): string {
   return msg().source.kinds[s.kind];
 }
 
+/**
+ * The mark of a version on its tab: its program's own icon; where this
+ * device has none, a plain icon for the kind of thing it runs on (never a
+ * drawn store logo; Steam's mark is the app's own).
+ */
+function VersionLogo({ logo, label, kind }: { logo?: string | null; label: string; kind: GameSource["kind"] }) {
+  const [failed, setFailed] = useState(false);
+  if (logo && !failed) return <img className="src-logo" src={logo} alt="" width={18} height={18} onError={() => setFailed(true)} />;
+  return <Icon name={label === "Steam" ? "steam" : kind === "console" ? "dev-switch" : kind === "emulator" || kind === "recomp" ? "gamepad" : "devices"} size={16} />;
+}
+
+/**
+ * The versions of a game, one tab each, at the top of its page: the lit one
+ * is the version the page is about; a click on another opens that version's
+ * page. A version installed here and not added is a dashed tab that adds it.
+ * Nothing when the game has one version. Saves are taken from one version
+ * to another in 「存档转换」, not here.
+ */
+export function VersionSwitch({
+  overview,
+  current,
+  onOpen,
+  fresh = [],
+  adding = false,
+  onAdd,
+}: {
+  overview: Overview;
+  current: string;
+  onOpen: (key: string) => void;
+  /** Versions installed here and not added. */
+  fresh?: OtherInstall[];
+  adding?: boolean;
+  onAdd?: (i: OtherInstall) => void;
+}) {
+  const s = useT().savelib;
+  const members = familyOf(overview, current);
+  if (members.length < 2 && fresh.length === 0) return null;
+  return (
+    <nav className="vswitch" aria-label={s.switchTitle}>
+      <span className="vswitch-label">
+        {s.switchTitle} <Hint text={s.switchHint} />
+      </span>
+      <div className="vswitch-list">
+        {members.map((m) => {
+          const label = variantLabel(m);
+          const on = m.key === current;
+          const where = m.cloud ? s.cloudOnly : m.playable ? s.here : s.notInstalled;
+          const played = (m.game ?? m.cloud)?.current && members.length > 1;
+          return (
+            <button
+              key={m.key}
+              type="button"
+              className={`vtab${on ? " on" : ""}${m.cloud || !m.playable ? " away" : ""}`}
+              aria-current={on ? "page" : undefined}
+              onClick={on ? undefined : () => onOpen(m.key)}
+              title={[on ? s.thisVersion : s.openVersion, played ? s.current : "", where].filter(Boolean).join("\n")}
+            >
+              <VersionLogo logo={m.source.logo} label={label} kind={m.source.kind} />
+              <span className="vtab-name">{label}</span>
+              {m.cloud && <Icon name="cloud" size={13} />}
+            </button>
+          );
+        })}
+        {onAdd &&
+          fresh.map((i) => (
+            <button key={i.id} type="button" className="vtab add" disabled={adding} onClick={() => onAdd(i)} title={`${s.freshCard}\n${s.addInstallTitle(i.store)}`}>
+              <Icon name="plus" size={14} />
+              <VersionLogo logo={i.logo} label={storeName(i)} kind="pc" />
+              <span className="vtab-name">{storeName(i)}</span>
+            </button>
+          ))}
+      </div>
+    </nav>
+  );
+}
+
 type LineProps = {
   overview: Overview;
   current: string;
@@ -300,7 +376,7 @@ export type SaveLineState = ReturnType<typeof useSaveLine>;
  * device's mark opens what can be changed about it. Other versions of the
  * game (other keys) follow; click one to open its page.
  */
-export function VersionBar(props: LineProps & { onOpen: (key: string) => void; chips?: boolean }) {
+export function VersionBar(props: LineProps) {
   const line = useSaveLine(props);
   return <VersionBarView {...props} line={line} />;
 }
@@ -308,24 +384,17 @@ export function VersionBar(props: LineProps & { onOpen: (key: string) => void; c
 /** The version bar drawn from its data (`useSaveLine`); the game page reads the data itself to put the menu in 「更多」 when the bar has nothing to say. */
 export function VersionBarView({
   overview,
-  current,
-  onOpen,
   line,
-  chips = true,
   links = true,
 }: {
   overview: Overview;
-  current: string;
-  onOpen: (key: string) => void;
   line: SaveLineState;
-  /** The other versions' chips (the game page has them in its progress cards instead). */
-  chips?: boolean;
   /** 「关联其他版本…」 at the end (the game page has it in 「更多」 instead). */
   links?: boolean;
 }) {
   const t = useT();
   const s = t.savelib;
-  const { me, game, members, lines, devs, groups, elsewhere, hereLabel, menu, fresh, adding, add, split, openLink, dialog } = line;
+  const { me, game, members, lines, devs, groups, elsewhere, hereLabel, menu, split, openLink, dialog } = line;
 
   // Each mark is a device. What its saves are made on (the program's own icon and name) is said only
   // where it isn't what this page's version runs on: the same name on every mark says nothing.
@@ -365,7 +434,6 @@ export function VersionBarView({
     </span>
   );
   const shown = !!game || groups.length > 0 || elsewhere.length > 0;
-  const others = members.filter((m) => m.key !== current);
 
   return (
     <div className="version-bar">
@@ -398,28 +466,6 @@ export function VersionBarView({
             </span>
           ))}
         </span>
-      )}
-      {chips && (others.length > 0 || fresh.length > 0) && (
-        <div className="chips">
-          {others.length > 0 &&
-            (game ? others : members).map((m) => (
-              <button
-                key={m.key}
-                className={`chip${m.key === current ? " on" : ""}${m.playable ? "" : " chip-missing"}${(m.game ?? m.cloud)?.current ? " chip-current" : ""}`}
-                onClick={() => onOpen(m.key)}
-                title={`${s.openVersion}\n${(m.game ?? m.cloud)?.current ? `${s.current}\n` : ""}${m.cloud ? s.cloudOnly : m.playable ? s.here : s.notInstalled}`}
-              >
-                <PlatformMark mark={m.source.logo ? { label: variantLabel(m), logo: m.source.logo } : null} label={variantLabel(m)} size={15} />
-                {m.cloud && <Icon name="cloud" size={13} />}
-              </button>
-            ))}
-          {fresh.map((i) => (
-            <button key={i.id} className="chip chip-add" disabled={adding} onClick={() => add(i)} title={`${s.notAdded}\n${s.addInstallTitle(i.store)}`}>
-              <Icon name="plus" size={12} />
-              <PlatformMark mark={i.logo ? { label: storeName(i), logo: i.logo } : null} label={storeName(i)} size={15} />
-            </button>
-          ))}
-        </div>
       )}
       {links && (
         <div className="version-bar-actions">
