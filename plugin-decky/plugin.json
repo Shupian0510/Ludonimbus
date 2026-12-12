@@ -5,7 +5,7 @@
   "api_version": 1,
   "publish": {
     "tags": ["saves", "cloud", "sync"],
-    "description": "Cloud saves for non-Steam games: status, sync now, conflicts and version history from the quick access menu.",
+    "description": "Cloud saves for non-Steam games: status, sync now, conflicts and version history from the quick access menu. Needs the Ludonimbus app, which the panel can download and install.",
     "image": "https://raw.githubusercontent.com/Shupian0510/Ludonimbus/main/app/src-tauri/icons/128x128@2x.png"
   }
 }

@@ -17,7 +17,9 @@
 //   - a notification of Steam's own where there is something to do (API 12):
 //     it opens this menu;
 //   - pausing syncing on this device, and going on;
-//   - when Ludonimbus doesn't answer: starting its background service.
+//   - when Ludonimbus doesn't answer: starting its background service;
+//   - where Ludonimbus isn't installed, downloading and installing it; and
+//     opening it while no cloud is connected (setup.tsx).
 // What it shows is read again when the app says something changed (a
 // long poll, `GET /v1/changes`, API 6); an older app is asked every few
 // seconds instead. Everything works with the controller.
@@ -26,13 +28,20 @@ import { ButtonItem, ConfirmModal, Navigation, PanelSection, PanelSectionRow, Qu
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FaCloud } from "react-icons/fa";
 import { SteamHands, type Notice } from "./hands";
+import { NoCloud, Setup, installing, useInstall, watchInstall, whyNot } from "./setup";
 import { beforeSleep } from "./sleep";
 
 type Reply<T> = { ok: boolean; status: number; body: T & { error?: string } };
 const request = callable<[method: string, path: string], Reply<any>>("request");
 type Started = { ok: boolean; already?: boolean; error?: "notInstalled" | "failed" | "noAnswer"; detail?: string };
 const startService = callable<[], Started>("start_service");
-const about = callable<[], { version: string; systemd: boolean; opener: boolean; log: string }>("about");
+/** What main.py knows while nothing answers. `installed`: the app is on this device; `droiddeck`: DroidDeck installs it. */
+interface About {
+  version: string;
+  installed: boolean;
+  droiddeck: boolean;
+}
+const about = callable<[], About>("about");
 
 /** The games Steam runs now, as Steam lists them; `null` when this Steam doesn't say (API 12). */
 function runningApps(): number[] | null {
@@ -48,7 +57,7 @@ function runningApps(): number[] | null {
 }
 
 /** A notification of Steam's own; pressing it opens the quick access menu on Decky's tab. */
-function tell(n: Notice) {
+function tell(n: Pick<Notice, "title" | "text">) {
   toaster.toast({
     title: n.title || "Ludonimbus",
     body: n.text,
@@ -158,6 +167,8 @@ interface Listed extends Shown {
 interface Library {
   games: Listed[];
   paused: boolean;
+  /** API 13: a cloud is connected. */
+  cloud?: boolean;
   lang: string;
   apiVersion: number;
 }
@@ -188,6 +199,31 @@ const TEXT = {
       notInstalled: "先打开一次 Ludonimbus，再回到这里。",
       failed: (detail: string) => `启动失败：${detail}`,
       noAnswer: (detail: string) => `后台服务启动了，但没有回应（${detail}）。`,
+    },
+    setup: {
+      missing: "这里只是面板，同步存档要靠 Ludonimbus 应用，这台设备上还没有安装。",
+      get: "下载并安装",
+      from: "从 GitHub 下载，约 110 MB",
+      download: "正在下载…",
+      check: "正在检查签名…",
+      install: "正在安装…",
+      background: "可以先关掉菜单，装好后会通知你。",
+      done: (version: string) => `已安装 Ludonimbus ${version}`,
+      failed: {
+        offline: (detail) => `连不上 GitHub：${detail}`,
+        github: (detail) => `GitHub 上没有拿到：${detail}`,
+        noBuild: (detail) => `最新版本还不能从这里安装（${detail}）。`,
+        space: (mb) => `空间不够，需要 ${mb} MB。`,
+        signature: () => "下载的文件没有通过签名检查，已经删除。",
+        start: (detail) => `已经安装，但后台服务没有回应（${detail}）。`,
+        failed: (detail) => `没有装上：${detail}`,
+      } as Record<string, (detail: string) => string>,
+      again: "重试",
+      byHand: "怎样自己安装",
+      droiddeck: "在 DroidDeck 里「从 GitHub 导入」Ludonimbus，打开一次，再回到这里。",
+      noCloud: "还没有连接云盘。",
+      open: "打开 Ludonimbus",
+      opening: "正在打开…",
     },
     noGame: "先启动一个游戏，这里会显示它的云存档。",
     notManaged: "这个游戏不在 Ludonimbus 里。",
@@ -302,6 +338,31 @@ const TEXT = {
       failed: (detail: string) => `Couldn't start it: ${detail}`,
       noAnswer: (detail: string) => `The background service started but doesn't answer (${detail}).`,
     },
+    setup: {
+      missing: "This is only the panel. The Ludonimbus app syncs the saves, and it isn't installed on this device yet.",
+      get: "Download and install",
+      from: "From GitHub, about 110 MB",
+      download: "Downloading…",
+      check: "Checking the signature…",
+      install: "Installing…",
+      background: "You can close the menu; you're told when it's done.",
+      done: (version: string) => `Ludonimbus ${version} is installed`,
+      failed: {
+        offline: (detail) => `Couldn't reach GitHub: ${detail}`,
+        github: (detail) => `GitHub didn't have it: ${detail}`,
+        noBuild: (detail) => `The newest version can't be installed from here yet (${detail}).`,
+        space: (mb) => `Not enough space: it needs ${mb} MB.`,
+        signature: () => "The download didn't pass the signature check and was deleted.",
+        start: (detail) => `It's installed, but the background service doesn't answer (${detail}).`,
+        failed: (detail) => `Couldn't install it: ${detail}`,
+      } as Record<string, (detail: string) => string>,
+      again: "Try again",
+      byHand: "How to install it yourself",
+      droiddeck: "In DroidDeck, use Import from GitHub for Ludonimbus, open it once, then come back here.",
+      noCloud: "No cloud is connected yet.",
+      open: "Open Ludonimbus",
+      opening: "Opening…",
+    },
     noGame: "Start a game and its cloud saves show here.",
     notManaged: "This game isn't in Ludonimbus.",
     notManagedOld: "This game isn't in Ludonimbus (add it in desktop mode).",
@@ -405,7 +466,7 @@ const TEXT = {
     cantTakeOver: (reason: string) => `Not handed over: ${reason}`,
   },
 };
-type Text = (typeof TEXT)["en"];
+export type Text = (typeof TEXT)["en"];
 
 /** Ludonimbus's language when it answered, else Steam's. */
 let lang = navigator.language?.toLowerCase().startsWith("zh") ? "zh-CN" : "en";
@@ -422,14 +483,17 @@ const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 const toast = (body: string) => toaster.toast({ title: "Ludonimbus", body });
 
+/** Ludonimbus's own screen in Steam, which the panel opens: not a game. */
+const ownScreen = (appid: number) => (window as any).appStore?.GetAppOverviewByAppID?.(appid)?.display_name === "Ludonimbus";
+
 /** The game running now, else the one whose page is open in Steam. */
 function currentAppId(): number | null {
   const app = (Router as any).MainRunningApp;
-  if (app?.appid) return Number(app.appid);
+  if (app?.appid && !ownScreen(Number(app.appid))) return Number(app.appid);
   try {
     const path: unknown = (Router as any).WindowStore?.GamepadUIMainWindowInstance?.m_history?.location?.pathname;
     const id = typeof path === "string" ? Number(/[/]library[/]app[/]([0-9]+)/.exec(path)?.[1]) : NaN;
-    return id > 0 ? id : null;
+    return id > 0 && !ownScreen(id) ? id : null;
   } catch {
     return null;
   }
@@ -982,10 +1046,7 @@ function Panel() {
   const [down, setDown] = useState(false);
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
-  const [version, setVersion] = useState("");
-  useEffect(() => {
-    if (down) about().then((a) => setVersion(a.version), () => undefined);
-  }, [down]);
+  const [here, setHere] = useState<About | null>(null);
   const appid = currentAppId() ?? lastAppId;
   if (appid) lastAppId = appid;
   const t = text(lib?.lang);
@@ -1012,6 +1073,10 @@ function Panel() {
     if (visible) refreshed.current = false;
   }, [visible]);
   useLive(visible, load);
+  const install = useInstall(load);
+  useEffect(() => {
+    if (down && visible) about().then(setHere, () => setHere({ version: "", installed: true, droiddeck: false }));
+  }, [down, visible, install.step]);
 
   const start = async () => {
     setStarting(true);
@@ -1030,25 +1095,28 @@ function Panel() {
     void load();
   };
 
-  if (down) {
+  if (down && here && (!here.installed || installing(install))) return <Setup t={t} lang={lang} p={install} droiddeck={here.droiddeck} version={here.version} />;
+  if (down && here) {
     return (
       <PanelSection>
         <PanelSectionRow>{t.notRunning}</PanelSectionRow>
         {startError && <PanelSectionRow>{startError}</PanelSectionRow>}
         <PanelSectionRow>
-          <ButtonItem layout="below" disabled={starting} onClick={start} description={version ? t.plugin(version) : undefined}>
+          <ButtonItem layout="below" disabled={starting} onClick={start} description={here.version ? t.plugin(here.version) : undefined}>
             {starting ? t.starting : t.start}
           </ButtonItem>
         </PanelSectionRow>
       </PanelSection>
     );
   }
-  if (lib === undefined) return <PanelSection><PanelSectionRow>…</PanelSectionRow></PanelSection>;
+  if (down || lib === undefined) return <PanelSection><PanelSectionRow>…</PanelSectionRow></PanelSection>;
 
   const paused = !!lib?.paused;
+  const noCloud = lib?.cloud === false;
   const listed = (appid && lib?.games.find((g) => g.appid === appid)) || null;
   return (
     <>
+      {noCloud && <NoCloud t={t} call={request} toast={toast} />}
       {paused && (
         <PanelSection title={t.paused}>
           <PanelSectionRow>
@@ -1058,9 +1126,9 @@ function Panel() {
           </PanelSectionRow>
         </PanelSection>
       )}
-      {appid ? <Current appid={appid} listed={listed} paused={paused} full={!!lib} /> : <PanelSection><PanelSectionRow>{t.noGame}</PanelSectionRow></PanelSection>}
+      {appid ? <Current appid={appid} listed={listed} paused={paused} full={!!lib} /> : !noCloud && <PanelSection><PanelSectionRow>{t.noGame}</PanelSectionRow></PanelSection>}
       {lib && <Games lib={lib} t={t} />}
-      {lib && !paused && (
+      {lib && !paused && !noCloud && (
         <PanelSection>
           <PanelSectionRow>
             <ButtonItem layout="below" onClick={() => void post("/v1/sync/pause", t.paused)}>
@@ -1078,6 +1146,12 @@ export default definePlugin(() => {
   // app may ask for Steam's settings at any time.
   hands.start();
   const awake = beforeSleep(() => void request("POST", "/v1/sleep").catch(() => undefined));
+  // How installing ended, as Steam's own notice: the menu may be closed by then.
+  const unwatch = watchInstall((p) => {
+    const t = text();
+    tell({ title: "", text: p.step === "done" ? t.setup.done(p.version) : whyNot(t, p) });
+    if (p.step === "done") hands.wake();
+  });
   return {
     name: "Ludonimbus",
     titleView: <div className={staticClasses.Title}>Ludonimbus</div>,
@@ -1085,6 +1159,7 @@ export default definePlugin(() => {
     icon: <FaCloud />,
     onDismount: () => {
       awake();
+      unwatch();
       hands.stop();
     },
   };

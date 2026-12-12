@@ -235,6 +235,7 @@ class Installing(unittest.TestCase):
             mock.patch.object(main, "RELEASES", self.server.url),
             mock.patch.object(main, "KEY", release_key()),
             mock.patch.object(main, "PAUSES", (0.01, 0.01)),
+            mock.patch.object(main, "FIRST_PAUSES", (0.01,)),
             mock.patch.object(main, "SPARE", 0),
             mock.patch.object(main, "_start", lambda: self.started),
             mock.patch.dict(os.environ, {"LD_LIBRARY_PATH": "/tmp/_MEI1", "LANG": "C.UTF-8"}),

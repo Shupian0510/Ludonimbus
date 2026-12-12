@@ -376,6 +376,8 @@ pub fn uninstall() -> Vec<String> {
             Err(e) => out.push(format!("! {done}: {e:#}")),
         }
     }
+    // Read first: every line is in the language chosen there.
+    let cfg = crate::config::load().ok();
     let mut out = Vec::new();
     note(&mut out, crate::service::remove(), crate::tr!("已停止并移除后台服务", "Stopped and removed the background service"));
     if let Some((entry, icon)) = menu_paths() {
@@ -384,7 +386,7 @@ pub fn uninstall() -> Vec<String> {
     }
     let bin = crate::paths::data_dir().join("bin");
     note(&mut out, remove_dir(&bin), crate::tr!("已移除启动包装器（{}）", "Removed the launch wrapper ({})", bin.display()));
-    if let Some(root) = crate::config::load().ok().and_then(|cfg| crate::steam::root(&cfg)) {
+    if let Some(root) = cfg.and_then(|cfg| crate::steam::root(&cfg)) {
         let accounts = crate::steam::accounts(&root);
         let ours: Vec<(String, u32)> = accounts.iter().filter_map(|a| crate::handheld::steam_shortcut(&root, &a.id).map(|s| (a.id.clone(), s.appid))).collect();
         if !ours.is_empty() && crate::steam::is_running() {

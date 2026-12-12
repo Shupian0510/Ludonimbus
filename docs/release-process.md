@@ -64,7 +64,7 @@ git merge origin/main
 - `Ludonimbus_X.Y.Z_x64-setup.exe`：Windows 安装包（附带 Steam 插件 `millennium/ludonimbus.star`），配置了 SignPath 时带 Authenticode 签名
 - `Ludonimbus_X.Y.Z_x64-setup.exe.sig`：更新签名
 - `latest.json`：自动更新读取的版本信息，说明文字来自 CHANGELOG.md
-- `Ludonimbus-X.Y.Z-x86_64.AppImage`、`Ludonimbus-X.Y.Z-aarch64.AppImage`：Linux / Steam Deck / DroidDeck，各一个文件，打开就自己安装（`core::selfinstall`）；更新签名写进 `latest.json`
+- `Ludonimbus-X.Y.Z-x86_64.AppImage`、`Ludonimbus-X.Y.Z-aarch64.AppImage`：Linux / Steam Deck / DroidDeck，各一个文件，打开就自己安装（`core::selfinstall`）；更新签名写进 `latest.json`。Decky 面板的「下载并安装」也从这里取（`plugin-decky/main.py`）：文件名、`latest.json` 的格式、更新公钥要改时，装在外面的旧插件还按旧的来
 - `Ludonimbus-decky.zip`：Decky 插件（应用里一键安装；这个文件给手动安装用）
 
 Release 的说明是 CHANGELOG.md 的那一节，后面在 `---` 之后附上每个平台的下载链接和对应的安装说明（[`scripts/release-downloads.mjs`](../scripts/release-downloads.mjs)，Discord 的帖子用同一份）；改了发布的文件名或安装文档的标题时一起改它。Linux 的 tar 包（启动包装器、后台服务、安装脚本）只留在 CI 产物里，Flatpak 任务要用。

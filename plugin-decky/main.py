@@ -298,9 +298,11 @@ KEY = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDk5NUY4Qjk5OUJGNkZDQ
 # The first version that installs itself when told to (`--install`).
 FIRST = (1, 2, 0)
 # A connection that stands still this long is made again, going on where it stopped;
-# after these pauses without a single byte more, it is given up.
-STALLED_SECS = 20
+# after these pauses without a single byte more, it is given up: sooner
+# before the download, when the user is looking at whether it begins.
+STALLED_SECS = 15
 PAUSES = (2, 4, 8, 15)
+FIRST_PAUSES = (1,)
 # The most `latest.json` and the AppImage (about 110 MB) may be.
 MOST_JSON = 1 << 20
 MOST = 600 << 20
@@ -496,7 +498,7 @@ class _Install:
             if other != name:
                 os.remove(os.path.join(folder, other))
         self.step("download", version=version)
-        self.fetch(web, f"{RELEASES}/download/v{version}/{name}", file, MOST, show=True)
+        self.fetch(web, f"{RELEASES}/download/v{version}/{name}", file, MOST, PAUSES, show=True)
         self.step("check")
         digest = hashlib.blake2b()
         with open(file, "rb") as f:
@@ -520,7 +522,7 @@ class _Install:
             os.remove(file)
         except OSError:
             pass
-        self.fetch(web, f"{RELEASES}/latest/download/latest.json", file, MOST_JSON)
+        self.fetch(web, f"{RELEASES}/latest/download/latest.json", file, MOST_JSON, FIRST_PAUSES)
         try:
             with open(file, "r", encoding="utf-8") as f:
                 release = json.load(f)
@@ -532,9 +534,10 @@ class _Install:
             raise _Failed("noBuild", f"v{version}")
         return version, signature
 
-    def fetch(self, web, url: str, file: str, most: int, show: bool = False):
+    def fetch(self, web, url: str, file: str, most: int, pauses: tuple, show: bool = False):
         """`url` into `file`, going on where it stopped whenever the
-        connection breaks; with `show`, the panel sees how far it is."""
+        connection breaks, after `pauses`; with `show`, the panel sees how
+        far it is."""
         have = os.path.getsize(file) if os.path.exists(file) else 0
         failed = 0
         with open(file, "ab") as f:
@@ -582,9 +585,9 @@ class _Install:
                         raise _Failed("offline", why) from e
                 failed = 0 if have > before else failed + 1
                 decky.logger.warning("downloading %s stopped at %s bytes: %s", url, have, why)
-                if failed > len(PAUSES):
+                if failed > len(pauses):
                     raise _Failed("offline", why)
-                if self.stop.wait(PAUSES[max(failed - 1, 0)]):
+                if self.stop.wait(pauses[max(failed - 1, 0)]):
                     raise _Stopped
 
     def run_appimage(self, file: str):
