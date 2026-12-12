@@ -14,6 +14,11 @@ installed: string | null,
  */
 bundled: string, 
 /**
+ * The plugin in Decky is that version or a later one, nothing to
+ * install (see decky::up_to_date).
+ */
+current: boolean, 
+/**
  * A terminal can be opened to install it (see decky::terminal).
  */
 terminal: boolean, 

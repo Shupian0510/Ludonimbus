@@ -228,6 +228,9 @@ pub struct DeckyInfo {
     installed: Option<String>,
     /// The version of the plugin this app carries.
     bundled: String,
+    /// The plugin in Decky is that version or a later one, nothing to
+    /// install (see decky::up_to_date).
+    current: bool,
     /// A terminal can be opened to install it (see decky::terminal).
     terminal: bool,
     /// Ludonimbus puts the plugin into Decky itself, no terminal or
@@ -274,9 +277,11 @@ pub async fn handheld_info(app: AppHandle) -> CmdResult<HandheldInfo> {
             xbox_fse: handheld::xbox_fse(),
             decky: bundled_decky(&app).map(|(_, bundled)| {
                 let hb = decky::homebrew();
+                let installed = hb.as_deref().and_then(decky::installed_in);
                 DeckyInfo {
                     loader: hb.as_deref().is_some_and(decky::loader_in),
-                    installed: hb.as_deref().and_then(decky::installed_in),
+                    current: installed.as_deref().is_some_and(|v| decky::up_to_date(v, &bundled)),
+                    installed,
                     bundled,
                     terminal: decky::terminal().is_some(),
                     direct: hb.as_deref().is_some_and(decky::direct),

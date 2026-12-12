@@ -79,7 +79,7 @@ export function HandheldPanel({ onHandheld }: { onHandheld?: () => void }) {
 
   const d = info?.decky;
   const sv = info?.service;
-  const deckyCurrent = d?.installed != null && d.installed === d.bundled;
+  const deckyCurrent = !!d?.current;
 
   return (
     <section className="panel form" id="settings-handheld">
