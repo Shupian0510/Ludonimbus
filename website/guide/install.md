@@ -44,6 +44,8 @@ Ludonimbus 都在 [GitHub Releases](https://github.com/Shupian0510/Ludonimbus/re
 3. Ludonimbus 把自己装进主目录（`~/.local/share/ludonimbus`）、在应用菜单里加上「Ludonimbus」、开启后台服务，然后从装好的位置打开。下载的那个文件之后可以删掉。
 4. [首次使用引导](./first-run.md)的最后一步「设置这台设备」：点「加到 Steam 并继续」，游戏模式里就能从游戏库打开 Ludonimbus；装了 [Decky Loader](https://decky.xyz/) 时，Decky 插件那一行点「安装」，一键装好，不用终端和密码。
 
+反过来也行：先有了 Ludonimbus 的 Decky 插件时，在它的面板里按「下载并安装」，不用切到桌面模式，见[先装了插件](../platforms/linux.md#decky-first)。
+
 以后的新版本在应用里一键更新。更多（游戏模式里怎么同步、Decky 插件、SD 卡上的游戏、EmuDeck）见 [Linux 和 Steam Deck](../platforms/linux.md)。
 
 ## DroidDeck {#droiddeck}

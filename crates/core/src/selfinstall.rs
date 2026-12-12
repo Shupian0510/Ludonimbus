@@ -9,12 +9,22 @@
 //! the background service the first time ([`crate::service`]), and in-app
 //! updates replace that file. Not in DroidDeck, which keeps the AppImages it
 //! imported itself and starts them from its own list, nor in the Flatpak.
+//! `--install` does the same without a window ([`install_without_window`]):
+//! the Decky plugin runs it on the AppImage it downloaded, in Game Mode.
 //! `--uninstall` takes it away again ([`uninstall`]); settings and sync
 //! records stay.
 
-use anyhow::{Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
+
+/// `<the AppImage> --install`: install it, as opening it does, without a
+/// window ([`install_without_window`]).
+pub const INSTALL_ARG: &str = "--install";
+
+/// `--install --lang zh-CN` (or `en`): the interface language a device
+/// nobody has used yet starts with ([`crate::config::first_language`]).
+pub const LANG_ARG: &str = "--lang";
 
 /// `<the AppImage> --uninstall`: remove Ludonimbus from this device.
 pub const UNINSTALL_ARG: &str = "--uninstall";
@@ -278,6 +288,60 @@ pub fn at_start(icon: &[u8]) -> Outcome {
     }
 }
 
+/// `--install`: what opening this AppImage for the first time does, without
+/// a window: the program into the home folder, its menu entry, the launch
+/// wrapper, and the background service where there is systemd (elsewhere the
+/// Decky plugin runs it). An AppImage anywhere else only copies itself there
+/// (unless the copy there is as new), and that copy does the rest, started
+/// the same way: the wrapper and Ludusavi come out of the AppImage that
+/// runs. `icon` is the menu entry's, `args` this program's arguments. The
+/// exit code: the installed copy says itself what went wrong there.
+pub fn install_without_window(icon: &[u8], args: &[String]) -> Result<i32> {
+    let lang = args.iter().position(|a| a == LANG_ARG).and_then(|i| args.get(i + 1));
+    if let Some(lang) = lang {
+        // What goes wrong is said in it too.
+        crate::i18n::set(lang);
+    }
+    if !cfg!(target_os = "linux") || crate::paths::in_flatpak() || crate::handheld::droiddeck() {
+        bail!(crate::tr!("Ludonimbus 在这里不能自己安装", "Ludonimbus can't install itself here"));
+    }
+    let current = std::env::var_os("APPIMAGE")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .ok_or_else(|| anyhow!(crate::tr!("只有 AppImage 能自己安装", "Only the AppImage installs itself")))?;
+    let target = target().context("no home folder")?;
+    let step = decide(same_file(&current, &target), target.is_file(), installed_version(&target).as_deref(), crate::APP_VERSION);
+    if step != Step::Here {
+        if std::env::var_os(HANDED_OVER_VAR).is_some() {
+            bail!("{} was started in place of {}", current.display(), target.display());
+        }
+        if step == Step::Install {
+            install(&current, &target, crate::APP_VERSION)?;
+            crate::logger::log("app", format!("installed {} to {}", current.display(), target.display()));
+        }
+        let done = crate::paths::host_command(&target)
+            .args(args)
+            .env(HANDED_OVER_VAR, "1")
+            .status()
+            .with_context(|| crate::tr!("无法启动 {}", "Could not start {}", target.display()))?;
+        return Ok(done.code().unwrap_or(1));
+    }
+    write_version(&target, crate::APP_VERSION)?;
+    if let Some(lang) = lang {
+        crate::config::first_language(lang)?;
+    }
+    integrate(&target, icon)?;
+    #[cfg(unix)]
+    crate::paths::install_runner().with_context(|| crate::tr!("无法放好启动包装器", "Could not put the launch wrapper in place"))?;
+    if crate::service::state().systemd {
+        // One that is there and runs an AppImage kept elsewhere, or one that is gone, runs this one.
+        crate::service::follow_appimage()?;
+        let lingering = crate::service::install()?;
+        crate::logger::log("app", format!("the background service is on (keeps running after logging out: {lingering})"));
+    }
+    Ok(0)
+}
+
 /// Start `path` with `args` in place of this process, which then quits:
 /// marked so it never hands over again. Whether it started.
 pub fn start_instead(path: &Path, args: &[std::ffi::OsString], fresh: bool) -> bool {
@@ -312,6 +376,8 @@ pub fn uninstall() -> Vec<String> {
             Err(e) => out.push(format!("! {done}: {e:#}")),
         }
     }
+    // Read first: every line is in the language chosen there.
+    let cfg = crate::config::load().ok();
     let mut out = Vec::new();
     note(&mut out, crate::service::remove(), crate::tr!("已停止并移除后台服务", "Stopped and removed the background service"));
     if let Some((entry, icon)) = menu_paths() {
@@ -320,7 +386,7 @@ pub fn uninstall() -> Vec<String> {
     }
     let bin = crate::paths::data_dir().join("bin");
     note(&mut out, remove_dir(&bin), crate::tr!("已移除启动包装器（{}）", "Removed the launch wrapper ({})", bin.display()));
-    if let Some(root) = crate::config::load().ok().and_then(|cfg| crate::steam::root(&cfg)) {
+    if let Some(root) = cfg.and_then(|cfg| crate::steam::root(&cfg)) {
         let accounts = crate::steam::accounts(&root);
         let ours: Vec<(String, u32)> = accounts.iter().filter_map(|a| crate::handheld::steam_shortcut(&root, &a.id).map(|s| (a.id.clone(), s.appid))).collect();
         if !ours.is_empty() && crate::steam::is_running() {

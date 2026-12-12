@@ -103,6 +103,10 @@ fn follow_this_appimage() {
     }
 }
 
+/// The icon of an installed AppImage's entry in the application menu.
+#[cfg(target_os = "linux")]
+const MENU_ICON: &[u8] = include_bytes!("../icons/128x128@2x.png");
+
 fn main() {
     // `--agent`: the background service instead of the window, what the
     // user service of an AppImage on its own runs (core::service).
@@ -110,6 +114,17 @@ fn main() {
         ludonimbus_core::paths::use_host_folders();
         ludonimbus_core::headless::run(false, ludonimbus_core::headless::parent_arg(std::env::args().skip(1)));
         return;
+    }
+    // Linux: `--install` installs this AppImage without opening a window: the
+    // Decky plugin runs it on the one it downloaded, in Game Mode, and shows
+    // the last line when it fails (core::selfinstall).
+    #[cfg(target_os = "linux")]
+    if std::env::args().skip(1).any(|a| a == ludonimbus_core::selfinstall::INSTALL_ARG) {
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        std::process::exit(ludonimbus_core::selfinstall::install_without_window(MENU_ICON, &args).unwrap_or_else(|e| {
+            eprintln!("{e:#}");
+            1
+        }));
     }
     // Linux: `--uninstall` (from a terminal) removes Ludonimbus from this
     // device; settings and sync records stay (core::selfinstall).
@@ -131,8 +146,7 @@ fn main() {
     // questions, which it starts from the installed copy already.
     #[cfg(target_os = "linux")]
     if !matches!(handheld::mode(), handheld::Mode::Prompt(_)) {
-        if let ludonimbus_core::selfinstall::Outcome::Start { path, fresh } = ludonimbus_core::selfinstall::at_start(include_bytes!("../icons/128x128@2x.png"))
-        {
+        if let ludonimbus_core::selfinstall::Outcome::Start { path, fresh } = ludonimbus_core::selfinstall::at_start(MENU_ICON) {
             let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
             if ludonimbus_core::selfinstall::start_instead(&path, &args, fresh) {
                 return;

@@ -61,7 +61,7 @@ ludonimbus-agent ┘   （没有窗口的后台服务：Steam Deck 游戏模式�
 | POST | `/v1/steam/apps/{appid}/report?session=&account=&<报告>` | （API 5）插件主动报告 `watch` 里的游戏在 Steam 里的设置（变了才报） |
 | POST | `/v1/steam/plugin/collections?session=&account=&d=&error=` | （API 8）插件同步收藏夹：`d` 是 Steam 里上次同步以来的变化（JSON `{ add: [[tag, appid]…], remove, rename: [["col:旧", "col:新"]…], name?, deleted? }`，`tag` 是 `favorite` 或 `col:<名字>`；不带就只问），`error` 是插件上次在 Steam 里出的错（只写进日志）。不带 `account`（插件读不到 Steam 登录的账号）时用这次插件运行 `poll` 时定下的账号，都不知道时 400。返回 `{ applied, more, account, want: { enabled, name, apps, cards, favorite, collections: { 名字: [appid…] } } }`，`account` 是按哪个账号回答的；`d` 不是 JSON 时 400。见下面「收藏夹」 |
 | POST | `/v1/games/{key}/steam-cloud/take-over` | （API 5）Steam 游戏页上的「改成同步」：只给「只备份」的游戏，插件连着时在后台接管，立即返回 `{ started: true }`；不是只备份、插件没连上、游戏在运行或在同步时 409 |
-| GET | `/v1/games?refresh=1` | （API 6）游戏库里的每个游戏，只用本机有的（不问云端）：`{ games: [{ key, name, appid, autoSync, store, backlog, phase, status, lastSyncAt, lastSyncedDevice, cloudHead, local, writeNotes, pending, conflict, lastError, checkedAt, cover, wide }], paused, lang, apiVersion }`（`cloudHead`、`local`、`writeNotes` 是 API 7，和状态里的一样）。`status` 是上次检查的结果；`cover` / `wide` 是封面 / 横幅图片文件的时间（秒），没有时 `null`。`refresh=1` 时，缓存超过 10 分钟的游戏在后台一个接一个重新检查（同时只有一轮） |
+| GET | `/v1/games?refresh=1` | （API 6）游戏库里的每个游戏，只用本机有的（不问云端）：`{ games: [{ key, name, appid, autoSync, store, backlog, phase, status, lastSyncAt, lastSyncedDevice, cloudHead, local, writeNotes, pending, conflict, lastError, checkedAt, cover, wide }], paused, cloud, lang, apiVersion }`（`cloudHead`、`local`、`writeNotes` 是 API 7，和状态里的一样；`cloud` 是 API 13，这台设备连没连云盘）。`status` 是上次检查的结果；`cover` / `wide` 是封面 / 横幅图片文件的时间（秒），没有时 `null`。`refresh=1` 时，缓存超过 10 分钟的游戏在后台一个接一个重新检查（同时只有一轮） |
 | GET | `/v1/games/{key}/status?refresh=1` | （API 6）按 key 取一个游戏的状态，返回值和 `/v1/steam/apps/{appid}` 一样 |
 | POST | `/v1/games/{key}/keep?comment=` | （API 6）「保留这一份」：在后台把现在的存档永久保留（`sync::backup_now`，备注默认「在 Steam 里保留」），立即返回 `{ started: true }`；游戏运行中或正在同步时 409。暂停同步时或连不上云端时这一份先排在本机的上传队列里 |
 | POST | `/v1/sync-all` | （API 6）「全部同步」：和应用里一样，每个游戏上传本机改过的存档，什么都不写进存档；云端更新的和冲突的留给用户一个个选。后台一个接一个，跳过运行中、正在同步的游戏。返回 `{ started: true, games }`；已经在全部同步时 409 |
@@ -74,6 +74,7 @@ ludonimbus-agent ┘   （没有窗口的后台服务：Steam Deck 游戏模式�
 | POST | `/v1/sleep` | （API 12）设备马上要睡眠：正在玩的游戏各做一次（`checkpoints::before_sleep`，关了「玩的时候也备份」时不做），马上返回 `{ started }` |
 | GET | `/v1/steam/plugin/caps?account={id}` | （API 12）给这台设备上别的程序（大屏幕、命令行）：连着这里的插件能为这个账号做什么，`{ connected, signedIn }`（没有时 `null`） |
 | POST | `/v1/steam/plugin/ask?account=&appid=&wait={秒}&want={JSON}` | （API 12）同上：让插件在 Steam 里做一件事（`plugin::Want`），等它回答，返回 `{ report, appid }`；做不到时 409，原因在 `error` 里 |
+| POST | `/v1/steam/ludonimbus?account={id}` | （API 13）Ludonimbus 自己在 Steam 里的快捷方式，给 Decky 面板打开它用：返回 `{ ok, appid, added }`。没有时经插件加一个，Steam 不用关，图片随后放上（`added` 为 `true`）；刚加过、Steam 还没写进文件的也认得，不会加两个。不带 `account` 时用 Steam 登录的账号。插件没连上、Steam 没加上时 409，没有 Steam 时 404，原因在 `error` 里 |
 | GET | `/v1/games/{key}/art/{kind}` | （API 6）游戏的图片 `{ dataUrl, version }`：`kind` 是 `cover`、`wide`、`hero`、`logo`、`icon`，和应用显示的一样（Steam 里的游戏用 Steam 的自定义图片和在 Ludonimbus 里选的之中较新的一张，否则用在 Ludonimbus 里选的；`icon` 还会用程序自己的图标）。最大 6 MiB；没有时 404，别的 `kind` 400 |
 
 `<报告>` 是 Steam 的 app details 里的几项：`available`、`accountEnabled`、`appEnabled`（`bCloudAvailable`、`bCloudEnabledForAccount`、`bCloudEnabledForApp`，1 或 0）、`status`（`eCloudStatus`）、`launchOptions`（`strLaunchOptions`，转义后的；读不到时不带）。
@@ -110,7 +111,7 @@ ludonimbus-agent ┘   （没有窗口的后台服务：Steam Deck 游戏模式�
   "paused": false,                 // API 6：这台设备暂停了同步
   "wantsSync": false,              // API 12：选了「同步」的 Steam 游戏，等退出后改
   "appid": 3000000001,             // API 6：这台设备启动它用的 Steam app id（快捷方式的，或 Steam 装的游戏的）
-  "apiVersion": 12
+  "apiVersion": 13
 }
 ```
 
@@ -229,7 +230,7 @@ Steam 里快捷方式的名字只是给人看的，跟着 Ludonimbus 里的游�
 
 ## Decky 插件（游戏模式）
 
-源码在 `plugin-decky/`：前端 `src/index.tsx`，后端 `main.py`（只读 `agent.json` 转发请求，外加启动后台服务）。快捷菜单面板里：
+源码在 `plugin-decky/`：前端 `src/index.tsx`，后端 `main.py`（读 `agent.json` 转发请求，启动后台服务，没装 Ludonimbus 时装上它）。快捷菜单面板里：
 
 - 正在玩（或最近启动）的游戏：封面（`art/wide`，没有时 `art/cover`）、状态、立即同步 / 取回 / 冲突二选一（两份各一行：云端的设备和时间、本机的时间和大小；按钮下面一行说选了会怎样）、「保留这一份」、另一个版本的更新存档、版本列表和「设为当前」（先用 Steam 的对话框确认，说法和应用里一样：换掉这里的存档、会影响哪些设备、现在的先保留）、「改成同步」（只备份的 Steam 游戏）。玩的时候不显示「等待上传」（欠着的是玩完后的那一次）。
 - 正在玩的游戏（没有时是 Steam 里打开着页面的那个）不在游戏库里：「加入 Ludonimbus」（API 11），不知道存档在哪里时写原因，去 Ludonimbus 的「添加游戏」里指定。连的是 API 11 以前的应用时照旧只写一句话。
@@ -242,7 +243,24 @@ Steam 里快捷方式的名字只是给人看的，跟着 Ludonimbus 里的游�
 - 收藏夹和 Steam 同步（API 8，`src/collections.ts`），和 Millennium 插件一样，见上面「收藏夹」。
 - 没有 systemd 时（DroidDeck）插件一加载就自己运行后台服务（`~/.config/Ludonimbus/bin/ludonimbus-open --agent --parent <插件后端的 pid>`，去掉 Decky 的 `LD_LIBRARY_PATH`），插件卸载或后端没了它就停；有 systemd 但没装服务时，「启动 Ludonimbus」也这样运行。
 - Ludonimbus 连不上时：「启动 Ludonimbus」，装了服务的话后端运行 `systemctl --user start ludonimbus-agent.service`（插件后端没有用户会话，所以带上 `XDG_RUNTIME_DIR` 和会话总线；以 root 运行时用 `--machine=<用户>@`），等它回应最多 15 秒；没装服务、启动失败、启动了但没回应时分别说明。
+- 这台设备上没有 Ludonimbus 时（插件是从插件目录或 ZIP 装的）：说清这只是面板，给一个「下载并安装」，见下面「从面板安装 Ludonimbus」。
+- 还没连接云盘时（API 13，`cloud`）：「打开 Ludonimbus」，经 `/v1/steam/ludonimbus` 拿到它的快捷方式，用 `SteamClient.Apps.RunGame` 像游戏一样打开大屏幕模式，在那里连接云盘、添加游戏。
 - 面板打开时等 `/v1/changes`，有变化才重新读；旧应用退回每 5 秒一次。
+
+### 从面板安装 Ludonimbus（1.2.0）
+
+前端是 `src/setup.tsx`，后端是 `main.py` 的 `_Install`：一个线程，前端每 0.7 秒问一次走到哪了（`install_state`），菜单关着、Steam 的页面重新加载也不影响，结束时用 Steam 的通知说。
+
+1. **下载**：读最新 Release 的 `latest.json`（应用自己更新读的那一份），下载里面写的版本、这个架构的 AppImage，放在插件的数据文件夹（`~/homebrew/data/Ludonimbus/download`）。断了从断的地方接着下；一个字节也没有多拿到、试过几次还是这样时才算失败，已经下好的部分留给「重试」。先看空间够不够。取消、装好、插件下次加载时删掉。
+2. **检查签名**：更新公钥写死在 `main.py` 里（`KEY`，和 `tauri.conf.json` 的 `plugins.updater.pubkey` 一样，有测试看着），`latest.json` 里的 minisign 签名要对得上整个文件、文件名和那条受信任的注释，对不上就删掉。Decky 自带的 Python 里没有能用的 Ed25519，所以验签是 `main.py` 里的一小段纯 Python。
+3. **安装**：运行 `<AppImage> --install --lang <Steam 的语言>`（[development.md](development.md) 的「AppImage 自己安装」），出错时面板显示它说的最后一行。
+4. **启动**：等后台服务回应（最多 15 秒，和「启动 Ludonimbus」一样）。
+
+- 1.2.0 以前的 AppImage 不认识 `--install`，最新的 Release 还是那样的时候（`FIRST`）不下载，直接说装不了。
+- 「没有 Ludonimbus」的意思：没有后台服务、没有 `bin/ludonimbus-open`，也没有 Flatpak；或者 `app-path` 里写的 AppImage 已经被删掉了。
+- DroidDeck 自己管 AppImage，面板只说怎么导入。
+- 后端以用户身份运行，不用 root；Decky 给插件设的 `LD_LIBRARY_PATH` 不传给 AppImage。Python 在 Decky 里没有默认的 CA 证书，用的是系统的和它自带的 certifi。
+- 测试是 `plugin-decky/test_main.py`（`python3 -m unittest test_main`，只在 Linux 上跑，CI 的 `linux` 任务里有）：断线续传、坏签名、别的文件名、空间、取消、安装失败，和 RFC 8032 的验签样例。
 
 ## 插件
 

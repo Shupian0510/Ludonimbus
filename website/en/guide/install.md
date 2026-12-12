@@ -44,6 +44,8 @@ There is one file: the AppImage. It installs itself: nothing to unpack, no scrip
 3. Ludonimbus installs itself in your home folder (`~/.local/share/ludonimbus`), adds "Ludonimbus" to the application menu, turns on the background service and opens from where it was installed. You can delete the downloaded file afterwards.
 4. The last step of the [first-run guide](./first-run.md), "Set up this device": click "Add to Steam and continue" to open Ludonimbus from the library in Game Mode; with [Decky Loader](https://decky.xyz/), click Install on the Decky plugin row: one click, no terminal or password.
 
+It works the other way round too: if you have Ludonimbus's Decky plugin first, press "Download and install" in its panel, without Desktop Mode, see [The plugin came first](../platforms/linux.md#decky-first).
+
 Later versions update from within the app with one click. More (syncing in Game Mode, the Decky plugin, games on the SD card, EmuDeck): [Linux and Steam Deck](../platforms/linux.md).
 
 ## DroidDeck {#droiddeck}

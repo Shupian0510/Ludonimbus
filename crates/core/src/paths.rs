@@ -229,6 +229,15 @@ pub fn exe_dir() -> PathBuf {
     std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())).unwrap_or_else(|| PathBuf::from("."))
 }
 
+/// The app's resources (Ludonimbus's own Steam images, licenses…), for the
+/// background service, which has no Tauri to ask: beside the program on
+/// Windows, in `../lib/Ludonimbus` in an AppImage. `None` without any.
+pub fn resource_dir() -> Option<PathBuf> {
+    let bin = exe_dir();
+    let dir = if cfg!(target_os = "linux") { bin.parent()?.join("lib").join("Ludonimbus") } else { bin };
+    dir.is_dir().then_some(dir)
+}
+
 /// File name of the Steam launch wrapper on this system.
 pub const RUNNER_NAME: &str = if cfg!(windows) { "ludonimbus-run.exe" } else { "ludonimbus-run" };
 

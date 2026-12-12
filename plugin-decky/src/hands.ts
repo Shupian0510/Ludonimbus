@@ -103,7 +103,7 @@ function accountOf(v: unknown): string {
  * anew: "" while unknown, never a wrong one. Steam's client's own answer
  * first (at most 2 s), then the copy Steam's page keeps (`App.m_CurrentUser`).
  */
-async function currentAccount(): Promise<string> {
+export async function currentAccount(): Promise<string> {
   try {
     const chat = (window as any).SteamClient?.WebChat;
     if (typeof chat?.GetCurrentUserAccountID === "function") {
@@ -269,6 +269,9 @@ export class SteamHands {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private flushTimer: ReturnType<typeof setTimeout> | undefined;
   private running = false;
+  /** A poll is under way; `soon`: the next one follows at the usual pace whatever comes of it. */
+  private polling = false;
+  private soon = false;
   private account = "";
   private readonly watching = new Map<number, Unregister>();
   private readonly latest = new Map<number, Details>();
@@ -299,6 +302,15 @@ export class SteamHands {
     this.unwatchAll();
   }
 
+  /** Ludonimbus was just started: ask it now, not when it is next looked for. */
+  wake(): void {
+    if (!this.running) return;
+    this.soon = true;
+    if (this.polling) return;
+    clearTimeout(this.timer);
+    void this.tick();
+  }
+
   private unwatchAll(): void {
     for (const reg of this.watching.values()) {
       try {
@@ -314,6 +326,7 @@ export class SteamHands {
 
   private async tick(): Promise<void> {
     let next = POLL_MS;
+    this.polling = true;
     try {
       // Read anew every poll: "" (unknown) rather than a wrong one, and the app
       // then goes by the account Steam itself says is signed in.
@@ -351,6 +364,9 @@ export class SteamHands {
       this.sent.clear();
       next = IDLE_POLL_MS;
     }
+    this.polling = false;
+    if (this.soon) next = POLL_MS;
+    this.soon = false;
     if (this.running) this.timer = setTimeout(() => void this.tick(), next);
   }
 

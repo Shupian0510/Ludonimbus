@@ -21,6 +21,8 @@
 - **更新**：有新版本时 Ludonimbus 会提示，点「更新并重启」就下载、替换 AppImage 并重新打开，后台服务也跟着换成新版。大屏幕模式里在「设置 › 关于」，那一行写着「更新到 x.y.z」时按一下。也可以下载新版本的 AppImage 双击打开，它会替换装好的那个。
 - **卸载**：在终端里运行一次 `~/.local/share/ludonimbus/Ludonimbus.AppImage --uninstall`。它移除后台服务、应用菜单项、启动包装器和程序本身，Steam 关着时也从 Steam 游戏库里移除 Ludonimbus。设置和同步记录留在 `~/.config/Ludonimbus`。
 
+Steam Deck 上已经有 Decky Loader 的话，也可以不进桌面模式：先装 Ludonimbus 的 Decky 插件，再从它的面板里装 Ludonimbus，见[先装了插件](#decky-first)。
+
 以前用 `install-linux.sh` 装过的不用重装：它装的位置就是这里，应用内更新照常。
 
 ### DroidDeck {#droiddeck}
@@ -65,7 +67,16 @@
 
 不想用终端：点「保存 ZIP」，插件存到「下载」文件夹；在游戏模式里打开 Decky 的设置 → 开发者，选「从 ZIP 文件安装插件」，选这个文件。
 
-面板显示「Ludonimbus 没有运行」时：看一下「后台服务」那一行是不是「运行中」，或者在桌面模式里打开一次 Ludonimbus。
+面板显示「Ludonimbus 没有运行」时：按「启动 Ludonimbus」。还是不行，就看一下设置里「后台服务」那一行是不是「运行中」，或者在桌面模式里打开一次 Ludonimbus。
+
+#### 先装了插件，还没有 Ludonimbus {#decky-first}
+
+插件只是面板，同步存档的是 Ludonimbus 应用。从插件目录（例如第三方的 DeckyHub）或者用发布页上的 `Ludonimbus-decky.zip` 装了插件、这台设备上还没有应用时，面板会告诉你：
+
+1. 按「下载并安装」。它从 GitHub 下载最新的 AppImage（约 110 MB）、核对签名、装进主目录并开启后台服务，和自己下载打开装出来的一样。可以先关掉菜单，装好后有通知；网断了会接着下，没装上时按「重试」。
+2. 按「打开 Ludonimbus」。它加进你的 Steam 游戏库，在游戏模式里打开，[新手引导](./handheld.md#第一次打开)用手柄连接云盘、添加游戏。
+
+这需要 1.2.0 或更新的版本。
 
 #### 在 DroidDeck 里 {#decky-droiddeck}
 

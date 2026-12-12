@@ -16,6 +16,7 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 - 云端标着「不完整」的存档不再被当成本机存档的备份：本机存档被云端的存档换掉之前、点「备份」时、Switch 取回云端存档之前，内容和它一样的本机存档也照常存上去，换掉以后「撤销」得回来。
 - 一台设备的存档位置只放得下游戏的一部分存档文件时（比如另一台设备多同步了一个文件夹），这台设备取回云端的存档以后不再一直显示「有改动」，不再把少了那些文件的版本传上去，也不再在没人改过存档时问该留哪一份。它存上去的版本原样带着它没有的那些文件，云端的每个版本都是完整的。
 - 某个存档位置的文件夹不见了或者读不了时（SD 卡、移动硬盘没插，文件夹改了名或被删），不再当成删了里面的存档传上去，别的设备上的也就不会跟着被删。游戏显示「本机少了部分存档」，写明是哪个文件夹，接着玩照常备份。文件夹回来就恢复正常；也可以只把不见了的从云端写回来（从 Steam 启动时自动这么做），或者选择用本机现在的。
+- Decky 插件能自己装好 Ludonimbus：先装了插件、这台设备上还没有 Ludonimbus 时，面板会说清楚，点「下载并安装」就从 GitHub 下载、核对签名、装好并开启后台服务，全程在游戏模式里，关掉菜单也会继续。还没连接云盘时，点「打开 Ludonimbus」就能在游戏模式里打开它来连接。
 - Decky 插件：从这一版起，DeckyHub（第三方的 Decky 插件目录）认得出装好的 Ludonimbus 插件，以后的新版也可以在那里更新。插件比应用新的时候，应用不再提示「有新版本」，免得点了反而换回旧的。
 
 ### English
@@ -28,6 +29,7 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 - A save in the cloud that is marked incomplete no longer counts as the backup of the saves on this device: before the cloud's saves replace them, when you back up by hand, and before a Switch takes the cloud's saves, saves with the same content are uploaded all the same, so the replacement can be undone.
 - When a device's save locations hold only part of a game's save files (another device syncs one more folder, say), that device no longer shows the game as changed right after taking the cloud's saves, no longer uploads versions without those files, and no longer asks which saves to keep when nobody changed any. The versions it makes take the files it doesn't hold over as they are, so every version in the cloud is whole.
 - When the folder of one save location is gone or can't be read (an SD card or external drive isn't connected, the folder was renamed or deleted), the saves in it are no longer uploaded as deleted, so your other devices no longer delete theirs. The game says "Some saves missing here" and names the folder, and playing on backs up as usual. Once the folder is back, all is as before; you can also write back only what is missing from the cloud (a launch from Steam does it by itself), or keep what is here now.
+- The Decky plugin can install Ludonimbus itself: when the plugin came first and Ludonimbus isn't on the device yet, the panel says so, and "Download and install" downloads it from GitHub, checks its signature, installs it and turns on the background service, all in Game Mode and with the menu closed too. While no cloud is connected, "Open Ludonimbus" opens it right in Game Mode to connect one.
 - Decky plugin: from this version on, DeckyHub, a third-party catalog of Decky plugins, recognizes the installed Ludonimbus plugin and can update it to later versions. When the plugin is newer than the app, the app no longer offers an update that would put the older one back.
 
 ## 1.1.1
