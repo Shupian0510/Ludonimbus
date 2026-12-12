@@ -7,10 +7,11 @@ use super::{blocking, restoring_while_running, with_free_game, with_free_line, w
 use anyhow::{anyhow, bail};
 use ludonimbus_core::cloud;
 use ludonimbus_core::config;
+use ludonimbus_core::saveplaces::{self, PlacesBefore, SaveFolders};
 use ludonimbus_core::snapshot::{self, SnapshotMeta, SnapshotSummary, Trigger};
 use ludonimbus_core::state;
 use ludonimbus_core::sync::{self, Ctx, LineKind, Outcome, Resolution, Seen, StatusReport};
-use ludonimbus_core::{ludusavi, savelib, share, spec};
+use ludonimbus_core::{savelib, share};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -337,30 +338,41 @@ pub async fn open_path(path: String) -> CmdResult<()> {
     .await
 }
 
+/// Open the folder with the game's saves (`saveplaces::to_open`).
 #[tauri::command]
 pub async fn open_save_folder(key: String) -> CmdResult<()> {
     blocking(move || {
         let cfg = config::load()?;
-        let g = cfg.require_game(&key)?;
-        let eff = spec::effective(g);
-        let roots = spec::resolve_roots(g, &eff)?;
-        for pattern in &eff.saves {
-            let (root, rest) = spec::split_pattern(pattern)?;
-            let Some(base) = spec::resolve_root_name(&root, &roots) else { continue };
-            let literal: PathBuf = rest.split('/').take_while(|c| !c.contains(['*', '?', '[', '{'])).fold(base, |p, c| p.join(c));
-            let target = literal.ancestors().find(|a| a.is_dir()).map(Path::to_path_buf);
-            if let Some(t) = target {
-                ludonimbus_core::hostopen::open(&t)?;
-                return Ok(());
-            }
+        match saveplaces::to_open(cfg.require_game(&key)?) {
+            Some(dir) => ludonimbus_core::hostopen::open(&dir),
+            None => bail!(ludonimbus_core::tr!("还没有找到存档文件夹", "No save folder found yet")),
         }
-        if let Some(title) = &eff.ludusavi_title {
-            if let Some(f) = ludusavi::resolve_files(title)?.first() {
-                opener::reveal(f)?;
-                return Ok(());
-            }
-        }
-        bail!(ludonimbus_core::tr!("还没有找到存档文件夹", "No save folder found yet"))
     })
     .await
+}
+
+/// The folders on this device the game's saves are in.
+#[tauri::command]
+pub async fn save_folders(key: String) -> CmdResult<SaveFolders> {
+    blocking(move || Ok(saveplaces::folders(config::load()?.require_game(&key)?))).await
+}
+
+/// The folder `folder` in the place of `from`, one of `save_folders`; `null`:
+/// beside what the game has. What the game had before, to take it back;
+/// `null` when it is that folder already.
+#[tauri::command]
+pub async fn change_save_folder(key: String, from: Option<String>, folder: String) -> CmdResult<Option<PlacesBefore>> {
+    blocking(move || saveplaces::change(&key, from.as_deref().map(Path::new), Path::new(&folder))).await
+}
+
+/// Back to the locations a rule or Ludusavi's database gives.
+#[tauri::command]
+pub async fn reset_save_folders(key: String) -> CmdResult<PlacesBefore> {
+    blocking(move || saveplaces::reset(&key)).await
+}
+
+/// Take back `change_save_folder` or `reset_save_folders`.
+#[tauri::command]
+pub async fn put_back_save_folders(key: String, before: PlacesBefore) -> CmdResult<()> {
+    blocking(move || saveplaces::put_back(&key, before)).await
 }

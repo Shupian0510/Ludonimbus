@@ -31,6 +31,7 @@ import {
   FileText,
   Flag,
   Folder,
+  FolderOpen,
   Gamepad2,
   GitBranch,
   GitCommitHorizontal,
@@ -103,6 +104,7 @@ const lucideIcons: Record<string, LucideIcon> = {
   upload: Upload,
   download: Download,
   folder: Folder,
+  "folder-open": FolderOpen,
   settings: Settings,
   devices: Monitor,
   library: Library,
@@ -1244,6 +1246,17 @@ export interface PathChoice {
   note?: string;
 }
 
+/** A path here that opens in the file manager with a click. */
+export function PathLink({ path, onOpen }: { path: string; onOpen: () => unknown }) {
+  const t = useT();
+  return (
+    <button type="button" className="path path-open" title={t.pathField.open} onClick={() => onOpen()}>
+      <span>{path}</span>
+      <Icon name="folder-open" size={15} />
+    </button>
+  );
+}
+
 /**
  * A path the user can change: shows it with "Quick scan" (look for it on
  * this PC) and "Choose again…" (a file / folder dialog) next to it. A scan
@@ -1253,6 +1266,7 @@ export function PathField({
   path,
   empty,
   badge,
+  onOpen,
   onScan,
   onPick,
   scanText,
@@ -1266,6 +1280,8 @@ export function PathField({
   /** Shown when there is no path. */
   empty?: ReactNode;
   badge?: ReactNode;
+  /** The path is there: a click on it shows it in the file manager. */
+  onOpen?: () => unknown;
   onScan?: () => Promise<unknown>;
   onPick?: () => Promise<unknown>;
   scanText?: string;
@@ -1283,7 +1299,7 @@ export function PathField({
     <div className="path-field">
       {(path || empty) && (
         <div className="path-field-value">
-          {path ? <code className="path">{path}</code> : <span className="muted">{empty}</span>}
+          {path ? onOpen ? <PathLink path={path} onOpen={onOpen} /> : <code className="path">{path}</code> : <span className="muted">{empty}</span>}
           {badge}
         </div>
       )}

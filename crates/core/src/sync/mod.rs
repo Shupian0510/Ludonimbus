@@ -480,6 +480,12 @@ fn base_file(key: &str) -> PathBuf {
     paths::data_dir().join("lines").join(format!("{key}.base.json"))
 }
 
+/// The paths in the line of the files of the version this device is at, when
+/// this device kept its manifest.
+pub(crate) fn base_paths(key: &str) -> Vec<String> {
+    carry::known_base(key, &state::game(key)).map(|m| m.files.into_iter().map(|f| f.path).collect()).unwrap_or_default()
+}
+
 /// Keep the manifest of the snapshot this device is at: the next upload of
 /// a large save sends only what changed since.
 fn remember_base(key: &str, manifest: Option<&Manifest>) {

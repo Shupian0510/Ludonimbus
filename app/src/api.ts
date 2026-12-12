@@ -49,7 +49,9 @@ import type {
   Outcome,
   Overview,
   Pause,
+  PlacesBefore,
   SaveCandidate,
+  SaveFolders,
   SaveLine,
   SaveSources,
   SaveTitle,
@@ -394,6 +396,13 @@ export const api = {
     invoke<string>("folder_to_pattern", { path, exe: exe ?? null }),
   /** Where the cloud's saves the game page asks about go on this device (`GameView.unplaced`); the caller syncs after. */
   placeSavesHere: (key: string, folder: string) => invoke<void>("place_saves_here", { key, folder }),
+  /** The folders on this device the game's saves are in. */
+  saveFolders: (key: string) => invoke<SaveFolders>("save_folders", { key }),
+  /** `folder` in the place of `from` (null: beside what there is). What it was before, for undo; null when it is that folder already. */
+  changeSaveFolder: (key: string, from: string | null, folder: string) => invoke<PlacesBefore | null>("change_save_folder", { key, from, folder }),
+  /** Back to the locations of the rule or Ludusavi's database. */
+  resetSaveFolders: (key: string) => invoke<PlacesBefore>("reset_save_folders", { key }),
+  putBackSaveFolders: (key: string, before: PlacesBefore) => invoke<void>("put_back_save_folders", { key, before }),
   /** The big screen's file browser: a folder's folders and the files with one of `exts` ("" no extension, "*" any; null: folders only). */
   browseDir: (path: string | null, exts: string[] | null, hidden: boolean) => invoke<DirListing>("browse_dir", { path, exts, hidden }),
   /** A web address as a QR code (an SVG image), for a step done on a phone. */

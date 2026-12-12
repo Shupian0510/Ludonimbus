@@ -42,6 +42,8 @@ fn roots(v: &mut impl TypeVisitor) {
     v.visit::<cloud::TrashedSnapshot>();
     v.visit::<commands::saves::BatchResult>();
     v.visit::<commands::saves::LocalFiles>();
+    v.visit::<ludonimbus_core::saveplaces::SaveFolders>();
+    v.visit::<ludonimbus_core::saveplaces::PlacesBefore>();
     // Save lines
     v.visit::<sync::LineInfo>();
     v.visit::<join::Suggestion>();

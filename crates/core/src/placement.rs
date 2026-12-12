@@ -141,7 +141,11 @@ fn fits(taken: &[String], folder: &str) -> bool {
 /// whose files here are `own`: only folders that [`fits`].
 fn worked_out(game: &GameEntry, paths: &[String], away: &[String], own: &[String]) -> Option<Vec<Bind>> {
     let taken = snapshot::bases_here(game);
-    work_out(away, own, &snapshot::free_bases(game, paths, away)).filter(|new| new.iter().all(|b| fits(&taken, &b.canon)))
+    // A location with other files of the game in it isn't free: a restore
+    // makes the folder what the version says, and would take them away.
+    let mut free = snapshot::free_bases(game, paths, away);
+    free.retain(|b| !own.iter().any(|f| bind::is_within(b, f)));
+    work_out(away, own, &free).filter(|new| new.iter().all(|b| fits(&taken, &b.canon)))
 }
 
 /// One folder is the other, or above or below it.

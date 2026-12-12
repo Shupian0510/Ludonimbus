@@ -402,6 +402,10 @@ fn main() {
             commands::saves::import_shared_save,
             commands::saves::local_files,
             commands::saves::open_path,
+            commands::saves::save_folders,
+            commands::saves::change_save_folder,
+            commands::saves::reset_save_folders,
+            commands::saves::put_back_save_folders,
             commands::saves::open_save_folder,
             commands::saves::upload_game,
             // Save lines

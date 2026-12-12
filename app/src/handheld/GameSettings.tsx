@@ -1,10 +1,11 @@
 // Big screen: a game's settings (the desktop game page's Steam and location
 // cards, and 「不再管理」): where its program is (found automatically, or
-// picked with the big screen's file browser), Steam for this version, and
-// taking it out of the library. Its save folders are set in the desktop view.
+// picked with the big screen's file browser), where its saves are (and another
+// folder in their place), Steam for this version, and taking it out of the library.
 import { useEffect, useState } from "react";
 import { achievementsApi } from "../achievementsApi";
 import { api, errorText, type Overview, type SteamPlaytimeGap } from "../api";
+import { folderNote, useSavePlaces } from "../components/SavePlaces";
 import { steamable } from "../components/gameTags";
 import { Badge, Icon, useUi } from "../components/ui";
 import { duration, healthText } from "../format";
@@ -39,6 +40,9 @@ export function GameSettings({
   const actions = useGameActions({ overview, gameKey, ask, onChanged, onRemoved });
   const game = actions.game;
   const [browsing, setBrowsing] = useState(false);
+  const places = useSavePlaces(game, game?.ownSaves.join("|") ?? "", onChanged);
+  // Picking another save folder in the place of this one (null: the first).
+  const [placing, setPlacing] = useState<{ from: string | null } | null>(null);
   // In Steam: playtime Steam lost (offered to put back), and whether the
   // achievements the plugin shows can be read again (a source linked).
   const [steamGap, setSteamGap] = useState<SteamPlaytimeGap | null>(null);
@@ -204,8 +208,35 @@ export function GameSettings({
           )}
         </section>
         <section>
-          <h2>{h.savesWhere}</h2>
-          <p className="muted">{h.savesWhereDesktop}</p>
+          <h2>{g.savePlaces.title}</h2>
+          {places.data?.fixedBy && <p className="muted">{g.savePlaces.fixed[places.data.fixedBy]}</p>}
+          {places.data?.folders.length === 0 && <p className="muted">{g.savePlaces.none}</p>}
+          <div className="hh-list">
+            {places.data?.folders.map((f) =>
+              places.data!.fixedBy ? (
+                <p key={f.path} className="hh-path">
+                  {f.path}
+                </p>
+              ) : (
+                <button key={f.path} data-nav className="hh-list-row hh-place" disabled={game.running} aria-label={g.savePlaces.changeOf(f.path)} onClick={() => setPlacing({ from: f.path })}>
+                  <Icon name="folder" size={22} />
+                  <span className="hh-place-path">{f.path}</span>
+                  <span className={f.exists ? "muted" : "hh-warn"}>{f.exists ? folderNote(f) : g.savePlaces.gone}</span>
+                  <span className="hh-place-do">{g.savePlaces.change}</span>
+                </button>
+              ),
+            )}
+            {places.data && !places.data.fixedBy && places.data.folders.length === 0 && (
+              <button data-nav className="hh-list-row" disabled={game.running} onClick={() => setPlacing({ from: null })}>
+                <Icon name="folder" size={22} /> {g.savePlaces.choose}
+              </button>
+            )}
+            {places.data?.canReset && !places.data.fixedBy && (
+              <button data-nav className="hh-list-row" disabled={game.running} onClick={() => void places.reset()}>
+                <Icon name="restore" size={22} /> {g.savePlaces.reset}
+              </button>
+            )}
+          </div>
         </section>
         <section>
           <div className="hh-list">
@@ -232,6 +263,18 @@ export function GameSettings({
           onPick={(p) => {
             setBrowsing(false);
             void setExe(p);
+          }}
+        />
+      )}
+      {placing && (
+        <Browse
+          title={g.savePlaces.pickTitle}
+          mode="folder"
+          start={placing.from ?? game.install}
+          onCancel={() => setPlacing(null)}
+          onPick={(p) => {
+            setPlacing(null);
+            void places.change(placing.from, p);
           }}
         />
       )}
