@@ -384,36 +384,50 @@ pub fn own_shortcut(app: &std::path::Path, args: &[String]) -> crate::steam::New
     }
 }
 
-/// Ludonimbus's own Steam shortcut starts another file than the installed
-/// AppImage that runs now (`exe`): one made by an older build inside an
+/// Ludonimbus's own Steam shortcut has to start the Ludonimbus that runs now
+/// (`exe`) instead of what it does: one made by an older build inside an
 /// AppImage points into its temporary mount (`/tmp/.mount_…`), gone once it
 /// exits; one made before the AppImage installed itself
 /// ([`crate::selfinstall`]) starts the file that was downloaded, which may
-/// be an old version. Where the AppImage is unpacked (DroidDeck) anything but
-/// the opener: the program in one import's folder, which doesn't open on its
-/// own and is gone after the next import.
+/// be an old version; any file that is gone, as after Ludonimbus was deleted
+/// and installed again elsewhere. Where the AppImage is unpacked (DroidDeck)
+/// anything but the opener: the program in one import's folder, which doesn't
+/// open on its own and is gone after the next import.
 pub fn own_shortcut_stale(shortcut_exe: &str, exe: &std::path::Path) -> bool {
     let old = crate::util::unquote(shortcut_exe);
     if exe.file_name().is_some_and(|n| n == crate::paths::OPENER_NAME) {
         return !crate::util::same_path(&old, &exe.to_string_lossy());
     }
-    if old.contains("/.mount_") {
+    if old.contains("/.mount_") || gone(&old, exe) {
         return true;
     }
     old.to_lowercase().ends_with(".appimage") && crate::selfinstall::target().is_some_and(|t| t == exe) && !crate::util::same_path(&old, &exe.to_string_lossy())
 }
 
-/// Point Ludonimbus's own Steam shortcut at the AppImage that runs now when
-/// it starts another file ([`own_shortcut_stale`],
-/// [`crate::paths::self_command`]). Only while Steam is closed (it writes
-/// the file itself when it runs). Whether it was put right.
+/// A file that isn't there any more, other than `exe`. The Flatpak sees
+/// little of the computer's files, so it can't tell.
+fn gone(old: &str, exe: &std::path::Path) -> bool {
+    let file = std::path::Path::new(old);
+    !crate::paths::in_flatpak() && file.is_absolute() && !file.exists() && !crate::util::same_path(old, &exe.to_string_lossy())
+}
+
+/// What Ludonimbus's own Steam shortcut, which starts `shortcut_exe`, has to
+/// start instead: the Ludonimbus that runs now
+/// ([`crate::paths::self_command`]). `None` when it is right
+/// ([`own_shortcut_stale`]).
+pub fn own_shortcut_target(shortcut_exe: &str) -> Option<crate::steam::NewShortcut> {
+    let (exe, args) = crate::paths::self_command().ok()?;
+    let wrong = !exe.to_string_lossy().contains("/.mount_") && own_shortcut_stale(shortcut_exe, &exe);
+    wrong.then(|| own_shortcut(&exe, &args))
+}
+
+/// Point Ludonimbus's own Steam shortcut at the Ludonimbus that runs now when
+/// it starts another file ([`own_shortcut_target`]). Only while Steam is
+/// closed (it writes the file itself when it runs). Whether it was put right.
 pub fn fix_own_shortcut(root: &std::path::Path, account: &str) -> anyhow::Result<bool> {
     let Some(old) = steam_shortcut(root, account) else { return Ok(false) };
-    let (exe, args) = crate::paths::self_command()?;
-    if exe.to_string_lossy().contains("/.mount_") || !own_shortcut_stale(&old.exe, &exe) {
-        return Ok(false);
-    }
-    add_to_steam(root, account, &exe, &args)?;
+    let Some(to) = own_shortcut_target(&old.exe) else { return Ok(false) };
+    crate::steam::set_shortcut_target(root, account, old.appid, &to.exe, &to.start_dir, &to.launch_options)?;
     Ok(true)
 }
 
@@ -435,9 +449,15 @@ mod tests {
         assert!(own_shortcut_stale("\"/tmp/.mount_LudoAb12/usr/bin/ludonimbus-app\"", &target), "a temporary mount");
         assert!(own_shortcut_stale("\"/home/deck/Downloads/Ludonimbus-1.0.0-x86_64.AppImage\"", &target), "the download");
         assert!(!own_shortcut_stale(&format!("\"{}\"", target.display()), &target));
-        // An AppImage kept elsewhere on purpose (not installed): left as it is.
-        let kept = std::path::Path::new("/home/deck/Apps/Ludonimbus.AppImage");
-        assert!(!own_shortcut_stale("\"/home/deck/Downloads/Ludonimbus-1.0.0-x86_64.AppImage\"", kept));
+        // An AppImage kept elsewhere on purpose (not installed): left as it
+        // is, until the file it starts is deleted.
+        let tmp = tempfile::tempdir().unwrap();
+        let (kept, other) = (tmp.path().join("Ludonimbus.AppImage"), tmp.path().join("Ludonimbus-1.0.0-x86_64.AppImage"));
+        std::fs::write(&other, b"x").unwrap();
+        assert!(!own_shortcut_stale(&format!("\"{}\"", other.display()), &kept));
+        std::fs::remove_file(&other).unwrap();
+        assert!(own_shortcut_stale(&format!("\"{}\"", other.display()), &kept));
+        assert!(!own_shortcut_stale(&format!("\"{}\"", kept.display()), &kept), "the one that runs now, whether it can be seen or not");
         let windows = std::path::Path::new(r"C:\Program Files\Ludonimbus\ludonimbus-app.exe");
         assert!(!own_shortcut_stale(r#""C:\Program Files\Ludonimbus\ludonimbus-app.exe""#, windows));
     }

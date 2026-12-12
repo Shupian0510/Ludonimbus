@@ -312,9 +312,15 @@ def _start(wait: int = START_WAIT_SECS):
         return _start_now(wait)
 
 
+def _start_again():
+    """Where only the plugin runs the service and nothing answers: it stopped,
+    or Ludonimbus has been imported since."""
+    if not _lock.locked() and time.monotonic() - _tried > RETRY_SECS and _installed():
+        _start()
+
+
 def _start_now(wait: int):
     global _tried
-    _tried = time.monotonic()
     if _answers():
         return {"ok": True, "already": True}
     unit = _service_installed() and _systemd()
@@ -323,6 +329,7 @@ def _start_now(wait: int):
     if not _installed() or not (unit or cmd):
         decky.logger.error("no Ludonimbus to start (systemd: %s, opener there: %s, the app was at %s)", _systemd(), os.path.isfile(_opener()), _noted())
         return {"ok": False, "error": "notInstalled", "detail": _noted() or _opener()}
+    _tried = time.monotonic()
     if unit:
         code, said = _systemctl("start", SERVICE)
     else:
@@ -768,9 +775,8 @@ class Plugin:
         # Off the event loop: a slow answer must not hold up Decky.
         loop = asyncio.get_running_loop()
         r = await loop.run_in_executor(None, _call, method, path)
-        # Nothing answers where only the plugin runs the service: again, not more often than it takes.
-        if r["status"] == 0 and not _systemd() and time.monotonic() - _tried > RETRY_SECS and not _lock.locked():
-            loop.run_in_executor(None, _start)
+        if r["status"] == 0 and not _systemd():
+            loop.run_in_executor(None, _start_again)
         return r
 
     async def about(self):

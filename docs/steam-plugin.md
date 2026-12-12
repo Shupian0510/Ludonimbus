@@ -74,7 +74,7 @@ ludonimbus-agent ┘   （没有窗口的后台服务：Steam Deck 游戏模式�
 | POST | `/v1/sleep` | （API 12）设备马上要睡眠：正在玩的游戏各做一次（`checkpoints::before_sleep`，关了「玩的时候也备份」时不做），马上返回 `{ started }` |
 | GET | `/v1/steam/plugin/caps?account={id}` | （API 12）给这台设备上别的程序（大屏幕、命令行）：连着这里的插件能为这个账号做什么，`{ connected, signedIn }`（没有时 `null`） |
 | POST | `/v1/steam/plugin/ask?account=&appid=&wait={秒}&want={JSON}` | （API 12）同上：让插件在 Steam 里做一件事（`plugin::Want`），等它回答，返回 `{ report, appid }`；做不到时 409，原因在 `error` 里 |
-| POST | `/v1/steam/ludonimbus?account={id}` | （API 13）Ludonimbus 自己在 Steam 里的快捷方式，给 Decky 面板打开它用：返回 `{ ok, appid, added }`。没有时经插件加一个，Steam 不用关，图片随后放上（`added` 为 `true`）；刚加过、Steam 还没写进文件的也认得，不会加两个。不带 `account` 时用 Steam 登录的账号。插件没连上、Steam 没加上时 409，没有 Steam 时 404，原因在 `error` 里 |
+| POST | `/v1/steam/ludonimbus?account={id}` | （API 13）Ludonimbus 自己在 Steam 里的快捷方式，给 Decky 面板打开它用：返回 `{ ok, appid, added }`。没有时经插件加一个，Steam 不用关，图片随后放上（`added` 为 `true`）；刚加过、Steam 还没写进文件的也认得，不会加两个。已有的那条指向的文件不在了（Ludonimbus 删掉后又装到了别处），就多给 `target`（`exe`、`startDir`、`launchOptions`），插件先照着改好再打开。不带 `account` 时用 Steam 登录的账号。插件没连上、Steam 没加上时 409，没有 Steam 时 404，原因在 `error` 里 |
 | GET | `/v1/games/{key}/art/{kind}` | （API 6）游戏的图片 `{ dataUrl, version }`：`kind` 是 `cover`、`wide`、`hero`、`logo`、`icon`，和应用显示的一样（Steam 里的游戏用 Steam 的自定义图片和在 Ludonimbus 里选的之中较新的一张，否则用在 Ludonimbus 里选的；`icon` 还会用程序自己的图标）。最大 6 MiB；没有时 404，别的 `kind` 400 |
 
 `<报告>` 是 Steam 的 app details 里的几项：`available`、`accountEnabled`、`appEnabled`（`bCloudAvailable`、`bCloudEnabledForAccount`、`bCloudEnabledForApp`，1 或 0）、`status`（`eCloudStatus`）、`launchOptions`（`strLaunchOptions`，转义后的；读不到时不带）。

@@ -117,7 +117,9 @@ use std::time::{Duration, Instant};
 /// API 13 (1.2.0): the game list says whether a cloud is connected
 /// (`cloud`); Ludonimbus's own shortcut in Steam, added when there is none
 /// (`POST /v1/steam/ludonimbus`), for the Decky panel to open it: where the
-/// plugin installed Ludonimbus in Game Mode, nothing else does.
+/// plugin installed Ludonimbus in Game Mode, nothing else does. Its `target`
+/// is what the plugin has to have it start first, where it starts a file that
+/// is gone.
 pub const API_VERSION: u32 = 13;
 
 fn log(msg: impl AsRef<str>) {

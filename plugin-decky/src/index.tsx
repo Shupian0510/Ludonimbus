@@ -202,7 +202,7 @@ const TEXT = {
       noAnswer: (detail: string) => `后台服务启动了，但没有回应（${detail}）。`,
     },
     setup: {
-      missing: "这里只是面板，同步存档要靠 Ludonimbus 应用，这台设备上还没有安装。",
+      missing: "这里只是面板，同步存档要靠 Ludonimbus 应用，这台设备上没有安装。",
       get: "下载并安装",
       from: "从 GitHub 下载，约 110 MB",
       download: "正在下载…",
@@ -343,7 +343,7 @@ const TEXT = {
       noAnswer: (detail: string) => `The background service started but doesn't answer (${detail}).`,
     },
     setup: {
-      missing: "This is only the panel. The Ludonimbus app syncs the saves, and it isn't installed on this device yet.",
+      missing: "This is only the panel. The Ludonimbus app syncs the saves, and it isn't installed on this device.",
       get: "Download and install",
       from: "From GitHub, about 110 MB",
       download: "Downloading…",

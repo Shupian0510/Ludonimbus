@@ -9,6 +9,8 @@
 
 自动测试：`plugin-decky/test_main.py`（下载、断线续传、验签、取消、安装失败；也验过真实的 1.1.1 的签名）、`crates/core/tests/steam_open_ludonimbus.rs`（快捷方式只加一个）、`config.rs` 的 `a_new_device_starts_in_the_language_steam_is_in`。2026-12-12 在 SteamOS 3.8.14 虚拟机（Decky Loader 3.3.1，Steam 的大屏幕界面）里，用开发版的 AppImage 和本地的发布服务器（测试密钥）试过：从没装过的机器、下载到一半断线、坏文件、取消、菜单关着、AppImage 被手动删掉以后重装（设置还在），用虚拟手柄从「下载并安装」一直走到引导里的「连接云盘」；对着真实的 GitHub 也按过，按预期说 1.1.1 还不能这样装。虚拟机进不了真的游戏模式，没有在 Deck 上试过。
 
+DroidDeck 也在同一台虚拟机里试过，用的是照它的源码写的假 DroidDeck：应用删掉以后，会话重启没重启，面板都给出「下载并安装」，按下去一直走到连上；不用面板、自己导入的，几秒内自动连上；Steam 里的 Ludonimbus 指向一个已经没有的文件时，「打开 Ludonimbus」先把它改对再打开。
+
 插件总是从 GitHub 的**最新正式版**下载，所以第 2–5 步要等 1.2.0 发布以后才做得了；发布以前只能看到第 1 步。
 
 1. 发布以前：Deck 上卸载 Ludonimbus（`~/.local/share/ludonimbus/Ludonimbus.AppImage --uninstall`，设置留着），插件留着。面板**应该**写着「这里只是面板……」和「下载并安装」；按下去**应该**说最新的正式版（v1.1.1）比这个插件旧。装回候选版继续测别的。

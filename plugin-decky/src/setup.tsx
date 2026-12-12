@@ -8,7 +8,7 @@
 import { callable } from "@decky/api";
 import { ButtonItem, Navigation, PanelSection, PanelSectionRow, ProgressBar } from "@decky/ui";
 import { useEffect, useState } from "react";
-import { currentAccount, type Call } from "./hands";
+import { currentAccount, pointShortcut, type Call } from "./hands";
 import type { About, Text } from "./index";
 
 /** How far installing is, as main.py says it. */
@@ -174,6 +174,8 @@ async function openLudonimbus(call: Call): Promise<string | null> {
   // Steam knows a shortcut added just now a moment later.
   const store = (window as any).appStore;
   for (let i = 0; i < 20 && store?.GetAppOverviewByAppID && !store.GetAppOverviewByAppID(appid); i++) await sleep(250);
+  // It starts a file that is gone: Ludonimbus was deleted, and installed again elsewhere.
+  if (r.body.target) await pointShortcut(appid, r.body.target);
   Navigation.CloseSideMenus();
   // Steam starts games by a number of 64 bits: a shortcut's has its app id in the upper half.
   const game = (BigInt(appid) << BigInt(32)) | BigInt(0x02000000);
