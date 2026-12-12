@@ -19,6 +19,7 @@ use super::incomplete::repair_marked;
 use super::lock::{lock_game, settle_owed};
 use super::publish::flush;
 use super::queue::{other_side, queued, stage_local, with_queue, Shot};
+use super::savelines::tell_devices;
 use super::session::Session;
 use super::{holding, local_of, log, mark_synced, must_wait, offered, remember_base, summary_of, Ctx, Outcome, Resolution, Seen, Skip, Status, StatusReport};
 use crate::cloud::decide::{self, Action, Local};
@@ -125,7 +126,20 @@ fn run(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Trigger, ga
     gate.set_phase(Phase::Checking);
     let result = gate.check().and_then(|_| {
         let _lock = lock_game(&game.key, gate)?;
-        let outcome = sync_locked(ctx, game, resolution, trigger, gate, upload)?;
+        let mut outcome = sync_locked(ctx, game, resolution.clone(), trigger, gate, upload)?;
+        // Another device set this version to sync on another line: that is
+        // where it goes on, once nothing is left to settle on this one.
+        if resolution == Resolution::Auto && follow(ctx, game, &outcome, trigger, gate) {
+            let there = sync_locked(ctx, game, resolution, trigger, gate, upload)?;
+            // Who is on which line is said once it is there: a line only
+            // counts as followed from its first sync on.
+            if trigger != Trigger::PreLaunch {
+                tell_devices(ctx, ctx.cloud()?);
+            }
+            if !matches!(there, Outcome::UpToDate) {
+                outcome = there;
+            }
+        }
         // A sync after playing that was owed is done by any sync that ends.
         if outcome.is_final() {
             settle_owed(&game.key);
@@ -142,9 +156,29 @@ fn run(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Trigger, ga
     }
 }
 
-/// The game as it is settled now. Which record it belongs to and through
-/// which folders it reads that record's line ([`GameEntry::record`],
-/// [`GameEntry::bind`]) may have changed since `game` was read: by an
+/// [`crate::versions::follow`]. What keeps it from going there (the cloud
+/// can't be reached any more) doesn't concern the sync that is done: the
+/// next one tries again.
+fn follow(ctx: &Ctx, game: &GameEntry, done: &Outcome, trigger: Trigger, gate: &Gate) -> bool {
+    if gate.given_up() {
+        return false;
+    }
+    // The cards were read for something else a moment ago: what they say now.
+    if let Some(cloud) = ctx.cloud().ok().filter(|c| c.library_at_hand()) {
+        if let Err(e) = crate::versions::notice(cloud, game) {
+            log(format!("{}: looking at the game's card failed: {e:#}", game.key));
+        }
+    }
+    crate::versions::follow(ctx, game, done, trigger == Trigger::PreLaunch).unwrap_or_else(|e| {
+        log(format!("{}: going to the line set for it failed: {e:#}", game.key));
+        false
+    })
+}
+
+/// The game as it is settled now. Which record it belongs to, which of its
+/// lines it follows and through which folders it reads that line
+/// ([`GameEntry::record`], [`GameEntry::line`], [`GameEntry::bind`]) may
+/// have changed since `game` was read: by an
 /// earlier sync in this process (the launch wrapper reads the game once,
 /// before the first), or by another process. Scanning or writing saves with
 /// what was true before would put one version's files into the line of
@@ -152,12 +186,21 @@ fn run(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Trigger, ga
 /// on this device is what counts. So it does for whether Steam Cloud keeps
 /// the saves of a game Steam installed ([`GameEntry::store`]): Steam Cloud
 /// may have been found on again since ([`crate::steamcloud::recheck`]).
-pub(super) fn fresh(ctx: &Ctx, game: &GameEntry) -> GameEntry {
+pub(crate) fn fresh(ctx: &Ctx, game: &GameEntry) -> GameEntry {
     let now = config::load().ok().and_then(|c| c.game(&game.key).cloned());
     let Some(now) = now else { return game.clone() };
-    let game = GameEntry { record: now.record, bind: now.bind, folders_here: now.folders_here, declined: now.declined, store: now.store, ..game.clone() };
+    let game = GameEntry {
+        record: now.record,
+        line: now.line,
+        bind: now.bind,
+        folders_here: now.folders_here,
+        declined: now.declined,
+        store: now.store,
+        ..game.clone()
+    };
     if let Ok(cloud) = ctx.cloud() {
         cloud.know(&game);
+        cloud.follow(&game.key, &cloud::wanted_line(&ctx.cfg, &game, Some(&state::game(&game.key))));
     }
     game
 }
@@ -176,9 +219,9 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
         Err(e) if cloud::is_not_configured(&e) => return Ok(Outcome::NoCloud),
         Err(e) => return offline(ctx, game, trigger, e),
     };
-    // A game new to this device may share a line through folders a user
-    // confirmed on another device. Settled before anything is scanned.
-    let joined = crate::join::auto(cloud, game);
+    // A game new to this device may share another version's line. Settled
+    // before anything is scanned.
+    let joined = crate::join::auto(&ctx.cfg, cloud, game);
     let game = joined.as_ref().unwrap_or(game);
     let launching = trigger == Trigger::PreLaunch;
     let line = match cloud.open(&game.key) {
@@ -278,7 +321,7 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
             action = hold(action, Skip::SavesMissing, &|a| not_into_missing(&game.key, a));
         }
         if game.backup_only() {
-            action = hold(action, Skip::SteamCloud, &|a| backup_only(&game.key, a, &loc, &seen));
+            action = hold(action, Skip::SteamCloud, &|a| backup_only(game, a, &loc, &seen));
         }
         if upload || only_uploads(game, trigger) {
             action = hold(action, Skip::NotByItself, &|a| upload_only(&game.key, a));
@@ -500,23 +543,35 @@ fn not_into_missing(key: &str, action: Action) -> Action {
 /// - A newer version in the cloud is left there: Steam Cloud brings that
 ///   progress, and once the saves here are the same, [`Action::Adopt`]
 ///   marks them synced.
-/// - Saves here that differ from what the cloud has are uploaded as the
-///   newest version, on top of every newest one, without a question.
+/// - Saves here that differ from what the cloud has are uploaded without a
+///   question ([`steam_decided`]).
 ///
 /// What the user asks for (a version from the cloud, a restore) still is
 /// done: that is not decided here.
-fn backup_only(key: &str, action: Action, local: &Local, view: &LineView) -> Action {
+fn backup_only(game: &GameEntry, action: Action, local: &Local, view: &LineView) -> Action {
     match action {
         Action::Pull { id } => {
-            log(format!("{key}: {id} in the cloud is newer; Steam Cloud keeps this game's saves, so nothing is written"));
+            log(format!("{}: {id} in the cloud is newer; Steam Cloud keeps this game's saves, so nothing is written", game.key));
             Action::Nothing
         }
-        Action::Conflict { .. } => {
-            log(format!("{key}: these saves differ from the cloud's; Steam Cloud decided they are current, so they are uploaded"));
-            decide::settle(local, view)
-        }
+        Action::Conflict { .. } => steam_decided(game, local, view),
         other => other,
     }
+}
+
+/// Where saves go that Steam Cloud keeps and that differ from the line's
+/// newest version: on top of every newest one, Steam Cloud having decided
+/// that they are current. Where one of those was made by another version of
+/// the game ([`crate::versions`]) Steam Cloud knows nothing of that
+/// progress: they go beside it, and whoever syncs that version is asked.
+pub(super) fn steam_decided(game: &GameEntry, local: &Local, view: &LineView) -> Action {
+    let ours = super::platform(game);
+    if view.usable().head_entries().all(|h| h.platform.is_empty() || h.platform == ours) {
+        log(format!("{}: these saves differ from the cloud's; Steam Cloud decided they are current, so they are uploaded", game.key));
+        return decide::settle(local, view);
+    }
+    log(format!("{}: these saves differ from another version's; Steam Cloud doesn't know that one, so they go beside it", game.key));
+    decide::beside(local, &view.usable())
 }
 
 /// Whether a sync only uploads ([`upload_only`]): one in the background

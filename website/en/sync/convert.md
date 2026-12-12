@@ -19,7 +19,7 @@ Only versions whose saves carry over are listed:
 - **The same format**: the PC versions (Steam, Xbox, Epic, GOG) among themselves; one console's emulators and the console itself, such as Ryujinx, Eden and the Switch.
 - **A rule for converting them**: such as Stardew Valley's Switch and PC versions.
 - A game's Wii U and Switch versions don't share saves, so they aren't listed, even when linked as one game by hand.
-- Versions with the very same save files need no converting: for the Switch's uploaded saves and Ryujinx's or Eden's, click "Use here" on the game page's Saves tab.
+- Versions with the very same save files need no converting: the Switch's saves and Ryujinx's or Eden's [sync with each other](./game-versions.md#defaults) by default; where they don't, click "Use this save" on the game page's Saves tab.
 - Saves in the cloud that are a version's own on this PC (both Steam's, or both the same emulator's) come back with "Import" or "Restore from cloud" in the library, not here.
 
 A version's name says which saves it has: Steam, Xbox, Cemu, Switch…
@@ -60,6 +60,7 @@ Writing into the Xbox app (Game Pass) version is experimental: only its existing
 
 These open the page too, with From and To already picked:
 
-- "Cross-platform…" on a game page's version strip;
+- a version that says "needs converting" in the "Sync" row on a game's page;
+- "More → Cross-platform…" on a save on the Saves tab;
 - restoring a game from the cloud when the cloud's saves are another platform's;
 - "Convert…" in the setup step after adding a game.

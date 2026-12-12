@@ -291,6 +291,8 @@ export function ConvertChip({ hint }: { hint: string }) {
 export interface Side {
   /** What it is called: "GOG 版", "云端", "本机". */
   name: string;
+  /** Named by where it is ("云端", "本机"), not by its version: beside a save of another version it says which one made it. */
+  byPlace?: boolean;
   /** Optional subtle origin cue ("cloud" or "local") shown in the card header. */
   role?: "cloud" | "local";
   mark?: Mark | null;
@@ -328,8 +330,8 @@ export interface Side {
   dashed?: boolean;
 }
 
-/** A save as a card: where, when (large), which device, how far played, how big. */
-export function SaveCard({ side }: { side: Side }) {
+/** A save as a card: where, when (large), which device (`made`: and the version that made it), how far played, how big. */
+export function SaveCard({ side, made }: { side: Side; made?: boolean }) {
   const t = useT();
   const k = t.kit;
   const roleIcon = side.role === "cloud" ? "cloud" : side.role === "local" ? "drive" : null;
@@ -350,7 +352,7 @@ export function SaveCard({ side }: { side: Side }) {
                 <Icon name={roleIcon} size={13} />
               </span>
             )}
-            <PlatformMark mark={side.mark} label={side.name} size={18} strong />
+            <PlatformMark mark={made ? undefined : side.mark} label={side.name} size={18} strong />
           </span>
         )}
         {side.newer ? (
@@ -373,6 +375,7 @@ export function SaveCard({ side }: { side: Side }) {
             </div>
           )}
           <div className="savecard-facts">
+            {made && <PlatformMark mark={side.mark} size={15} />}
             {side.device && <DeviceChip name={side.device} here={side.mine} />}
             {side.playtime != null && side.playtime > 0 && (
               <Stat icon="clock" title={k.playtime}>
@@ -402,16 +405,19 @@ export function SaveCard({ side }: { side: Side }) {
 /**
  * Two saves side by side: the one offered on the left, the one here on the
  * right, an arrow between when one goes to the other, or a neutral diverge
- * emblem when both sides changed (conflict).
+ * emblem when both sides changed (conflict). Versions that sync with each
+ * other share one history, so the two can be of different ones, on one
+ * device even: a side named by its place says which then.
  */
 export function SaveCompare({ there, here, arrow = true }: { there: Side; here: Side; arrow?: boolean }) {
+  const two = !!there.mark && !!here.mark && there.mark.label !== here.mark.label;
   return (
     <div className={`compare${arrow ? "" : " is-conflict"}`}>
-      <SaveCard side={there} />
+      <SaveCard side={there} made={two && there.byPlace} />
       <span className={`compare-arrow${arrow ? " flow" : " diverge"}`} aria-hidden>
         <Icon name={arrow ? "arrow" : "transfer"} size={18} />
       </span>
-      <SaveCard side={here} />
+      <SaveCard side={here} made={two && here.byPlace} />
     </div>
   );
 }

@@ -32,6 +32,10 @@ baiduAppName: string, dataDir: string, runnerPath: string, runnerExists: boolean
  */
 independentSaves: boolean, 
 /**
+ * Versions whose saves are known to fit sync with each other by themselves.
+ */
+crossSync: boolean, 
+/**
  * Before playing, how long the launch wrapper waits for the cloud.
  */
 launchWaitSecs: number, 

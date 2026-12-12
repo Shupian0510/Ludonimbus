@@ -64,7 +64,7 @@ use std::time::Duration;
 use store::Store;
 use ts_rs::TS;
 
-pub use client::{own_line_id, wanted_line, Cloud, OpenLine};
+pub use client::{is_device_line, own_line_id, wanted_line, CardVersion, Cloud, LineSpot, OpenLine};
 
 /// The cloud cannot be reached right now (offline, timeout, folder missing).
 #[derive(Debug)]
@@ -150,6 +150,19 @@ pub struct DeviceInstall {
     #[serde(skip_serializing_if = "String::is_empty")]
     #[ts(as = "Option<_>", optional)]
     pub platform: String,
+    /// Which version of the game it is ([`v2::Line::def`],
+    /// [`v2::Line::kind`]). Records of versions before 1.2 don't say.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub def: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub kind: Option<String>,
+    /// Steam Cloud keeps its saves there, and Ludonimbus only stores
+    /// versions of them ([`GameEntry::backup_only`]).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<_>", optional)]
+    pub backup_only: bool,
     /// The snapshots versions waiting on that device take files from: kept
     /// for it like `synced`, until those versions are uploaded.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -785,25 +798,27 @@ pub fn kind_name(cloud: &CloudConfig) -> &'static str {
     }
 }
 
+/// What the other devices are told about the game `g` here, which is as
+/// `st` says. None before it has synced.
+pub(crate) fn install_of(g: &GameEntry, st: &state::GameState) -> Option<DeviceInstall> {
+    let line = st.line.as_ref()?;
+    Some(DeviceInstall {
+        game: line.game.clone(),
+        line: line.line.clone(),
+        dir: line.dir().to_string(),
+        synced: st.last_synced_id.clone(),
+        synced_at: st.last_sync_at,
+        platform: crate::sync::platform(g),
+        def: Some(upgrade::line_def(&CloudGame::from(g))),
+        kind: Some(upgrade::line_kind(g)),
+        backup_only: g.backup_only(),
+        borrows: crate::sync::queued_bases(&g.key),
+    })
+}
+
 pub fn device_info(cfg: &AppConfig) -> DeviceInfo {
     let state = state::load();
-    let installs = cfg
-        .games
-        .iter()
-        .filter_map(|g| {
-            let st = state.games.get(&g.key)?;
-            let line = st.line.as_ref()?;
-            Some(DeviceInstall {
-                game: line.game.clone(),
-                line: line.line.clone(),
-                dir: line.dir().to_string(),
-                synced: st.last_synced_id.clone(),
-                synced_at: st.last_sync_at,
-                platform: crate::sync::platform(g),
-                borrows: crate::sync::queued_bases(&g.key),
-            })
-        })
-        .collect();
+    let installs = cfg.games.iter().filter_map(|g| install_of(g, state.games.get(&g.key)?)).collect();
     DeviceInfo {
         id: cfg.device.id.clone(),
         name: cfg.device.name.clone(),

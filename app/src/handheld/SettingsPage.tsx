@@ -269,6 +269,8 @@ export function SettingsPage({
         { key: "lang", label: t.settings.languageLabel, icon: "settings", value: langLabel, help: t.settings.language, onPress: () => setLangs(true) },
         ...(settings
           ? [
+              { key: "syncnew", label: t.settings.syncNew, icon: "sync" as const, toggle: true, on: !settings.independentSaves, help: t.settings.syncNewHint, onPress: () => void save({ independentSaves: !settings.independentSaves }) },
+              { key: "crosssync", label: t.settings.crossSync, icon: "link" as const, toggle: true, on: settings.crossSync, help: t.settings.crossSyncHint, onPress: () => void save({ crossSync: !settings.crossSync }) },
               {
                 key: "notify",
                 label: t.policy.notifySetting,

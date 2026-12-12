@@ -1,19 +1,21 @@
-// Big screen: a game's settings (the desktop game page's Steam and location
-// cards, and 「不再管理」): where its program is (found automatically, or
-// picked with the big screen's file browser), where its saves are (and another
-// folder in their place), Steam for this version, and taking it out of the library.
+// Big screen: a game's settings (the desktop game page's 「同步」 row, its
+// Steam and location cards, and 「不再管理」): which devices and versions it
+// syncs with, where its program is (found automatically, or picked with the
+// big screen's file browser), where its saves are (and another folder in their
+// place), Steam for this version, and taking it out of the library.
 import { useEffect, useState } from "react";
 import { achievementsApi } from "../achievementsApi";
 import { api, errorText, type Overview, type SteamPlaytimeGap } from "../api";
 import { folderNote, useSavePlaces } from "../components/SavePlaces";
+import { SyncMark, useGameSync } from "../components/SyncRow";
 import { steamable } from "../components/gameTags";
-import { Badge, Icon, useUi } from "../components/ui";
+import { Badge, Icon, Spinner, useUi } from "../components/ui";
 import { duration, healthText } from "../format";
 import { msg, useT } from "../i18n";
 import { Browse } from "./Browse";
 import { Backdrop } from "./Frame";
 import { useGameActions, versionName } from "./gameActions";
-import { focusFirst, Hints, useButtons } from "./nav";
+import { focusFirst, Hints, useButtons, useHighlight } from "./nav";
 import { useAsk, withSteamClosedAsk } from "./Sheet";
 
 const XBOX_HELPER = /gamelaunchhelper\.exe$/i;
@@ -23,12 +25,18 @@ export function GameSettings({
   overview,
   gameKey,
   onBack,
+  onOpen,
+  onConvert,
   onChanged,
   onRemoved,
 }: {
   overview: Overview;
   gameKey: string;
   onBack: () => void;
+  /** Another version's page. */
+  onOpen: (key: string) => void;
+  /** 「存档转换」, to bring another version's progress into this one. */
+  onConvert: () => void;
   onChanged: () => Promise<void>;
   onRemoved: () => Promise<void>;
 }) {
@@ -39,6 +47,9 @@ export function GameSettings({
   const { ask, dialog } = useAsk();
   const actions = useGameActions({ overview, gameKey, ask, onChanged, onRemoved });
   const game = actions.game;
+  const sync = useGameSync({ overview, current: gameKey, disabled: !!game?.running, onChanged, onOpen, onConvert });
+  // What the highlighted one of those means is said under them.
+  const at = useHighlight("data-sync");
   const [browsing, setBrowsing] = useState(false);
   const places = useSavePlaces(game, game?.ownSaves.join("|") ?? "", onChanged);
   // Picking another save folder in the place of this one (null: the first).
@@ -137,6 +148,37 @@ export function GameSettings({
     <>
       <Backdrop art={game.art} />
       <main className="hh-main hh-settings">
+        {sync.shown && (
+          <section>
+            <h2>{sync.bySteam ? t.savelib.syncRowSteam : t.savelib.syncRow}</h2>
+            <div className={`hh-list hh-syncs${sync.bySteam ? " by-steam" : ""}`}>
+              {sync.nodes.map((n, i) => (
+                <button
+                  key={n.id}
+                  data-nav
+                  data-autofocus={i === 0 || undefined}
+                  data-sync={n.id}
+                  className={`hh-list-row hh-sync ${n.joined ?? ""}`}
+                  role={n.checked === undefined ? undefined : "switch"}
+                  aria-checked={n.checked}
+                  aria-disabled={n.locked || !n.act ? true : undefined}
+                  onClick={() => (n.locked ? ui.toast(n.locked, "info") : n.act?.())}
+                >
+                  <i className="hh-sync-dot" aria-hidden />
+                  <SyncMark node={n} size={22} />
+                  <span className="hh-sync-state">{n.busy ? <Spinner /> : n.checked === undefined ? null : n.checked ? h.on : h.off}</span>
+                </button>
+              ))}
+              {sync.few.map((f) => (
+                <button key={f.label} data-nav className={`hh-list-row${f.checked ? " on" : ""}`} disabled={f.disabled} onClick={f.onClick}>
+                  {f.checked ? "● " : "○ "}
+                  {f.label}
+                </button>
+              ))}
+            </div>
+            <p className="muted hh-sync-note">{sync.nodes.find((n) => n.id === at)?.title ?? h.syncNote}</p>
+          </section>
+        )}
         <section>
           <h2>
             {g.location} {game.exe && (game.exeExists ? <Badge tone="ok">{g.ok}</Badge> : <Badge tone="warn">{g.missing}</Badge>)}
@@ -144,7 +186,7 @@ export function GameSettings({
           <p className="hh-path">{game.exe ?? g.noExe}</p>
           {game.exe && !game.exeExists && <p className="hh-warn">{g.moved}</p>}
           <div className="hh-list">
-            <button data-nav data-autofocus className="hh-list-row" onClick={() => void findExe()}>
+            <button data-nav data-autofocus={!sync.shown || undefined} className="hh-list-row" onClick={() => void findExe()}>
               <Icon name="locate" size={22} /> {g.findAuto}
             </button>
             <button data-nav className="hh-list-row" onClick={() => setBrowsing(true)}>

@@ -940,8 +940,8 @@ fn from_newer(game: &GameEntry) -> Result<()> {
         return Ok(());
     }
     bail!(crate::tr!(
-        "「{}」和别的版本共用存档的设置是更新版本的 Ludonimbus 做的，这台设备上的 Ludonimbus 需要先更新",
-        "How \"{}\" shares its saves with another version was set up by a newer Ludonimbus. Update Ludonimbus on this device first",
+        "「{}」和别的版本同步的设置是更新版本的 Ludonimbus 做的，这台设备上的 Ludonimbus 需要先更新",
+        "How \"{}\" syncs with another version was set up by a newer Ludonimbus. Update Ludonimbus on this device first",
         game.name
     ))
 }

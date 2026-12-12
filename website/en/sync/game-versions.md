@@ -1,68 +1,77 @@
 # Several versions of one game
 
-You may own a game more than once: the Steam version and the Xbox app's version, a PC version and one in an emulator, a copy on each of two PCs. Ludonimbus puts them on **one card**, and versions whose saves have the same format **share one progress automatically**.
+You may own a game more than once: the Steam version and the Xbox app's version, a PC version and one in an emulator, a copy on each of two PCs. Ludonimbus puts them on **one card**, and you decide which of them sync with each other: versions and platforms with the same saves are joined from the start, others can be turned on.
 
-## The card and the version strip
+## The "Sync" row on a game's page {#sync-row}
 
 A game has one card in the game library. The row under the cover shows the logos of the platforms it has saves for; the ones that aren't on this PC are greyed out.
 
-Open the game: the row of cards at the top holds the newest save from each place. The one this device follows is marked "Current"; every other version, and every device that keeps its own, has a card with "Use here". Below the cards, the **version strip** shows one ring per progress, listing the "platform · device" pairs that share it. Versions in the same ring share one progress; separate rings are kept apart.
+Open the game: "Versions" under the artwork switches between its versions, and a page is about one of them at a time. The **"Sync"** row further down shows which devices, and which of the other versions, this version syncs with:
 
-Click "This PC" to change how this device's version is stored:
+- **What is joined by a line** syncs one progress: play in any of them and go on in another.
+- **Every other version has a switch.** Click it to turn syncing with it on, and again to turn it off. Once off, each side keeps its own progress; nothing is deleted.
+- What has no switch, only a word or two, can't simply be synced, see [What can't sync](#blocked).
+- The first one is this device. Its switch says whether this device syncs with your other devices at all, see [Multiple devices](./devices.md#independent).
+
+The switch of another version belongs to the game, not to this device: turn it on or off on one device, and the other devices with that version follow at their next sync. The row isn't there while no other device and no other version has the game.
+
+**When you turn one on** and both sides have the same saves, they are joined at once; if the saves here are older, the newest are fetched; if each side has progress of its own, you choose which to keep, as in a [conflict](./conflicts.md), and the other stays under Saves.
+
+"More" on the action bar has the rest:
 
 | Menu item | What it does |
 |---|---|
-| Share with the other devices / Keep this device's own / Follow "…" | See [Multiple devices](./devices.md#independent) |
 | Sync automatically | Whether to sync when the game starts and exits; when off, it syncs only when you click "Sync". Games Steam installed choose "Don't back up", "Back up" or "Sync" on the game page's Steam card, see [Games Steam installed](../steam/steam-cloud.md) |
+| Online auto-sync | The other devices' new progress comes here in the background, see [Multiple devices](./devices.md#auto) |
 | Change the save location… | Opens the Settings tab to change where the saves are |
-| Keep apart from the other versions | This version goes back to its own progress |
 | Make it a game of its own | Takes it off this card, as a card of its own |
+| Link another version… | When two cards are really the same game, puts them on one card |
 
-When two cards are really the same game, click "Link another version…" on the version strip to put them on one card.
+## What is joined from the start {#defaults}
 
-## When versions share automatically
+| Versions | By default |
+|---|---|
+| The same version on your devices | Synced |
+| The same Switch game on a console and in Ryujinx, Eden and other emulators | Synced |
+| Versions the rule list says keep the same files, such as Monster Hunter Generations Ultimate on the Switch and its recompilation on PC, see [The Switch and PC versions](#rule) | Synced |
+| Another store's version, such as the Steam version and the one from GOG or Epic | Not synced; you can turn it on |
+| The Xbox app's version | Not synced; you can turn it on from the Xbox version's page, see [The Xbox app's version](#xbox) |
+| Versions with different save formats | Can't simply be synced, see [What can't sync](#blocked) |
 
-When you add a game, Ludonimbus first works out which game it is, then looks in the cloud for a progress of that game with the same save format:
+- What is synced by default is joined at the first sync of the version that comes second. If both sides have progress by then and it differs, you choose which to keep; nothing is simply overwritten.
+- Games that already keep their progress apart aren't joined by themselves. Turn them on in the "Sync" row.
+- When a Switch has saves of several users, Ludonimbus can't tell which one to join, so that is yours to turn on too. A version can sync with one of the users at a time.
+- To keep other versions and platforms from being joined by themselves, turn off Settings → "General & sync" → "Sync across versions and platforms". You can still turn them on one by one in the "Sync" row.
 
-- **Shared without asking**: the same game on the same platform on several devices; the same Switch game on a console and in the emulators; PC versions that keep their saves in the same place.
-- **Asked once**: the same game, with its saves in a different place, such as another store's version.
-- **Asked once, by a rule**: for games in the rule list that keep the same files (such as Monster Hunter Generations Ultimate on the Switch and its recompilation on PC), the Switch version (on a console or in an emulator) and the PC version keep the same files, see ["The Switch and PC versions"](#rule) below.
-- **Kept apart**: versions with different save formats (a PC version and a console version, with no rule saying they're interchangeable). They are still on one card, each with its own progress, and you can move saves by hand with ["Cross-platform"](#send).
+Games that only have the same name, and can't be told to be the same game, don't go on one card.
 
-Games that only have the same name, and can't be told to be the same game, are not merged.
+## What can't sync {#blocked}
 
-## "Share the progress?" {#ask-once}
+| It says | Why, and what to do |
+|---|---|
+| needs converting | The same progress, written differently on each side, such as Stardew Valley on the Switch and on PC. Click it to open [Save conversion](./convert.md) and bring the progress over |
+| from the Xbox version | Turn it on from the Xbox version's page, on the PC it is installed on. Click it to open that page |
+| other format | No rule says that version's saves work here, such as a Wii U version linked as the same game by hand |
+| Steam Cloud | Steam Cloud syncs the Steam version's saves, and Ludonimbus only backs them up. Change it to "Sync" on the Steam version's page first |
+| not synced yet | That device or version hasn't synced yet; sync it once to join it |
+| not added | The game is installed on that device but isn't in its library yet |
 
-When Ludonimbus needs to ask, a line appears under the version strip:
-
-> These are the same saves as the version on …. Share the progress?  [Share] [They aren't]
-
-The "?" next to it says how many files match and which folders correspond.
-
-- **Share**: this version joins that progress. If both have the same saves, they simply count as synced; if this device has an older save, the newest is fetched; if both have progress of their own, you choose which to keep, as in a [conflict](./conflicts.md), and the other stays under Saves.
-- **They aren't**: it isn't suggested again, and the two stay apart.
-
-Once confirmed on one device, the same version on your other devices joins without asking.
-
-Nothing is asked while this version has no saves on this PC yet: play it once and save first.
-
-To go back, click "Keep apart from the other versions" in the "This PC" menu of the version strip.
+Another store's version can't be turned on either while this PC has no saves of the game: play once and save first.
 
 ## The Switch and PC versions {#rule}
 
-Some games keep the same files on the Switch and on PC, and Ludonimbus's rule list says which games and where their saves are. For these games, the Switch version (in an emulator or on a console) and the PC version can share one progress.
+Some games keep the same files on the Switch and on PC, and Ludonimbus's rule list says which games and where their saves are. For these games, the Switch version (in an emulator or on a console) and the PC version sync with each other by default.
 
-- You're asked the first time: "The PC version keeps the same saves as this one. Share the progress?" (on the PC version, it names the Switch version). The "?" says which game's rule it is and how many files match.
-- Only the save files the rule names are shared. Each platform's own files, such as settings, stay where they are and aren't replaced.
+- Only the save files the rule names are synced. Each platform's own files, such as settings, stay where they are and aren't replaced.
 - An older version of a game can't read a newer save. A save made by a newer version of the game on the other platform isn't brought over by itself: the game page says so; update the game to the same version, then restore the save on the Saves tab.
 
-Some games keep the same saves written differently on each side, and the rule says how to convert them. Stardew Valley, for example: the Switch version keeps each farm's save compressed, the PC version doesn't. Such versions don't share progress; move a save across with ["Use here" or "Cross-platform"](#send): it is unpacked or packed on the way, and each side keeps its saves the way its own game writes them.
+Some games keep the same saves written differently on each side, and the rule says how to convert them. Stardew Valley, for example: the Switch version keeps each farm's save compressed, the PC version doesn't. Such versions can't sync with each other; move a save across with ["Use this save" or "Cross-platform"](#send): it is unpacked or packed on the way, and each side keeps its saves the way its own game writes them.
 
 A console's version syncs through a PC, see [Switch console](../platforms/switch.md).
 
 ## The Xbox app's version (experimental) {#xbox}
 
-Games installed by the Xbox app (Game Pass) keep their saves in a set of "container" files, named differently from the Steam version's files. Ludonimbus can turn the containers back into ordinary files, so the Xbox version can share progress with the Steam version:
+Games installed by the Xbox app (Game Pass) keep their saves in a set of "container" files, named differently from the Steam version's files. Ludonimbus can turn the containers back into ordinary files, so the Xbox version can sync with the Steam version. It doesn't by default; turn it on in the "Sync" row on the Xbox version's page:
 
 - **After playing the Xbox version**, the restored files are uploaded, and the Steam version on your other devices picks them up as usual.
 - **Writing into the Xbox version is experimental and never happens by itself.** When the cloud has newer progress, the Xbox version shows "Updated in the cloud" but nothing is written. It is written only when you click "Sync" or "Restore", or choose "Use cloud saves" in a conflict; you're told before it happens, and the saves here are kept first.
@@ -70,12 +79,12 @@ Games installed by the Xbox app (Game Pass) keep their saves in a set of "contai
 
 ## Cross-platform {#send}
 
-Two versions with different save formats can't share, but you can move saves once by hand, in either direction:
+You can also move saves once by hand between two versions that don't sync with each other, in either direction:
 
-- **Use here**: click "Use here" on another version's card at the top of the game page, or on a row of its group on the Saves tab.
-- **Send to another version**: "More → Cross-platform…" on a row of the Saves tab, or "Cross-platform…" in the "…" menu of the game page.
+- **Use this save**: on the Saves tab, click "Use this save" on a row in the other version's group. That is this once; each side goes on with its own progress afterwards.
+- **Send to another version**: "More → Cross-platform…" on a row of the Saves tab, or ["Save conversion"](./convert.md) in the sidebar.
 
-Two versions with the very same save files need no converting: the Switch's uploaded saves and Ryujinx's or Eden's, say, work as they are when the game versions match. "Use here" then asks once and replaces the saves, without the "Cross-platform" screen. A version whose saves can't be used here (another format and no rule, such as a Wii U version linked as the same game by hand) isn't on the Saves tab; the version strip still shows it.
+Two versions with the very same save files need no converting: the Switch's uploaded saves and Ryujinx's or Eden's, say, work as they are when the game versions match. "Use this save" then asks once and replaces the saves, without the "Cross-platform" screen. A version whose saves can't be used here (another format and no rule, such as a Wii U version linked as the same game by hand) isn't on the Saves tab; "Versions" and "Sync" on the game page still show it.
 
 The "Cross-platform" screen that opens says, file by file, how each one is placed:
 

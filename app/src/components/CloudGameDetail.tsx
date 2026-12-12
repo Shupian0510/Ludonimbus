@@ -15,7 +15,7 @@ import { startImport, useImportRows } from "../importRun";
 import { msg, useT } from "../i18n";
 import { AccountPicker, useAccounts } from "./AddGame";
 import { importText } from "./CloudFound";
-import { familyOf, variantLabel, VersionBar, VersionSwitch } from "./SaveLibrary";
+import { CloudDevices, familyOf, variantLabel, VersionSwitch } from "./SaveLibrary";
 import { Saves } from "./Saves";
 import { TakeOverDialog } from "./SteamCloud";
 import { Bars, DeviceChip, Stat, When } from "./kit";
@@ -331,7 +331,7 @@ export function CloudGameDetail({
           </div>
         )}
 
-        <VersionBar overview={overview} current={game.key} onChanged={onChanged} />
+        <CloudDevices overview={overview} current={game.key} onChanged={onChanged} />
 
         {(played.length > 0 || sources.length > 0) && (
           <section className="panel">

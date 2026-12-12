@@ -975,7 +975,7 @@ fn offer_newer_elsewhere(ctx: &Arc<Ctx>, game: &GameEntry, left: Duration) {
         Some(_) => {
             let (c, g) = (Arc::clone(ctx), game.clone());
             match read_within(left.saturating_sub(started.elapsed()), move || join::suggestion(&c, &g)) {
-                Some(Ok(Some(s))) if s.fit == join::Fit::Ready && elsewhere::offers(ctx, &newer.source, &s) => Some(s),
+                Some(Ok(Some(s))) if s.fit == join::Fit::Ready && elsewhere::offers(&newer.source, &s) => Some(s),
                 Some(Err(e)) => {
                     log(format!("{}: can't tell whether the versions share saves: {e:#}", game.key));
                     None
@@ -1021,7 +1021,7 @@ fn offer_newer_elsewhere(ctx: &Arc<Ctx>, game: &GameEntry, left: Duration) {
     }
 }
 
-/// Share the line of `s` from now on ("共用进度") and continue from its
+/// Sync with the version of `s` from now on and continue from its
 /// newest version: the user chose that progress, so where the saves here
 /// differ, the line's newest one is used (the saves here stay in the cloud,
 /// beside the history).

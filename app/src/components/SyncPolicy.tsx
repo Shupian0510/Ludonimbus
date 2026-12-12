@@ -71,7 +71,7 @@ export function DifferBanner({ games, onReview, onDismiss }: { games: GameView[]
 
 /**
  * The games that differ from the cloud, each with 「同步」 and, under
- * "more", 「用本机的」 and 「这台设备单独存」; 「全部同步」 for the ones whose
+ * "more", 「用本机的」 and 「关掉同步」; 「全部同步」 for the ones whose
  * saves here are just an older version. Replacing saves is what this
  * dialog is for, so no further question is asked: what matters for a write
  * is on its row, and what is replaced is kept first and can be undone on

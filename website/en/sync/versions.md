@@ -14,7 +14,7 @@ At the top is the progress this device follows, drawn as a branch tree: each sav
 - **Backups**: the saves you starred and named. They are kept for good, as diamonds.
 - The newest 12 show first; "N earlier saves" opens the rest.
 
-Further down, grouped by where they come from, are the saves from elsewhere: another version of the game (the Steam version, the Xbox version, an emulator…) and devices that keep their own saves, see [Multiple devices](./devices.md#independent).
+Further down, grouped by where they come from, are the saves from elsewhere: versions of the game that don't sync with this one (the Steam version, the Xbox version, an emulator…) and devices with their sync off (marked "Sync off"), see [Multiple devices](./devices.md#independent).
 
 A row shows the platform's logo, the time, the device, the play time when it was saved (and how much more or less than the save here), how much newer it is, and the size, each in its own column. The save put aside before this device's saves were replaced is marked "Replaced". Hover over a row for the exact time and where the save came from (the table below). Click a row to see its files.
 
@@ -38,8 +38,8 @@ A row shows the platform's logo, the time, the device, the play time when it was
 The message afterwards has "Undo". The game page also keeps a line "Replaced with …" for a day, with the same Undo, as long as you haven't saved new progress since.
 
 - It isn't available while the game is running.
-- For the saves of another version, or of a device that keeps its own, click "Use here" in their group further down. When the two versions store their saves differently this opens "Cross-platform", see [Several versions of one game](./game-versions.md#send).
-- Other devices that share the same progress get it at their next sync.
+- For the saves of another version, or of a device with its sync off, click "Use this save" in their group further down. When the two versions store their saves differently this opens "Cross-platform", see [Several versions of one game](./game-versions.md#send).
+- The other devices that sync with this one get it at their next sync.
 
 ## Backups
 

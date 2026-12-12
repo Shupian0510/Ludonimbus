@@ -6,7 +6,6 @@ import type {
   CloudOnlyView,
   Found,
   GameView,
-  JoinSuggestion,
   OtherInstall,
   OtherSave,
   Outcome,
@@ -15,9 +14,11 @@ import type {
   PlaytimeDevice,
   PlaytimeSummary,
   SaveFormat,
-  SaveLine,
   SnapshotSummary,
   StatusReport,
+  SyncDevice,
+  SyncRow,
+  SyncVersion,
   SteamCloudApp,
   SteamCloudDone,
   SteamCloudStatus,
@@ -60,7 +61,7 @@ import type {
   ReportDraft,
   ReportKind,
   GameDevices,
-  LineList,
+  GameSync,
   LocalFiles,
   MigrateReport,
   NewerVersion,
@@ -292,7 +293,7 @@ if (!mockScene) {
 
 // What each game's saves are made on, and how the app shows that (the logo
 // is the program's own icon when this PC has it).
-const mockPlatforms: Record<string, string> = { "zelda-oot-longshot": "recomp:longshot", "fe-fortunes-weave": "recomp:fefw", "bloodborne-lantern": "emu:shadps4", "doom-eternal": "pc:xbox", "slay-the-spire": "pc:steam", hades: "pc:steam" };
+const mockPlatforms: Record<string, string> = { "ryujinx-01007ef00011e000": "emu:ryujinx", "ryujinx-0100e65002bb8000": "emu:ryujinx", "cemu-botw": "emu:cemu", "dolphin-gale01": "emu:dolphin", "celeste-steam": "pc:steam", "zelda-oot-longshot": "recomp:longshot", "fe-fortunes-weave": "recomp:fefw", "bloodborne-lantern": "emu:shadps4", "doom-eternal": "pc:xbox", "slay-the-spire": "pc:steam", hades: "pc:steam" };
 /** The Xbox account (Settings → Accounts, commands/accounts.rs): signed in in the scene that shows it. */
 const mockXbox: XboxStatus = {
   available: true,
@@ -340,6 +341,10 @@ const platformMarks: PlatformMarks = {
   "pc:xbox": { label: "Xbox", logo: null },
   "pc:steam": { label: "Steam", logo: null },
   "pc:epic": { label: "Epic Games", logo: null },
+  "pc:gog": { label: "GOG", logo: null },
+  switch: { label: "Switch", logo: "/app-icon-small.svg" },
+  "emu:ryujinx": { label: "Ryujinx", logo: null },
+  "emu:cemu": { label: "Cemu", logo: null },
   "emu:dolphin": { label: "Dolphin", logo: null },
 };
 for (const [k, list] of Object.entries(snapshots)) for (const s of list) s.platform ??= mockPlatforms[k] ?? "pc";
@@ -349,10 +354,9 @@ const hereNameOf = (key: string) => (key === "celeste" ? L("PC 版", "PC version
 // The save this PC is at, where it isn't the newest one; the line each game follows here.
 const syncedId: Record<string, string> = { "bloodborne-lantern": "01BB1", "slay-the-spire": "01STS2" };
 const lineOf: Record<string, string> = {};
-const joinAnswered = new Set<string>();
 const undoTo: Record<string, string> = {};
 let made = 0;
-const headOf = (key: string) => (snapshots[key] ?? []).find((s) => s.trigger !== "pre-restore" && s.trigger !== "conflict-keep")?.id ?? null;
+const headOf = (key: string) => historyOf(key).find((s) => s.trigger !== "pre-restore" && s.trigger !== "conflict-keep")?.id ?? null;
 const kidLine = () => ({ id: "solo-9d2k", name: L("孩子的电脑", "Kid's PC") });
 const kidSave = () => snap("01KID1", 60 * 20, "KID-PC", "auto-exit", 905000, 11, { platform: "recomp:longshot", head: true });
 const newerDismissed = new Set<string>();
@@ -512,23 +516,83 @@ function mockSources(key: string): SaveSource[] {
   return [];
 }
 
-/** Who is on which save line of a game. */
-function mockLines(key: string): SaveLine[] {
-  const p = mockPlatforms[key] ?? "pc";
+/** The other devices with the same version of a game: in step, but for the kid's PC, which has its sync off. */
+const mockSame: Record<string, SyncDevice[]> = {
+  "zelda-oot-longshot": [
+    { name: "Steam Deck", kind: "deck", on: true },
+    { name: "KID-PC", kind: "desktop", on: false, line: kidLine().id },
+  ],
+  celeste: [{ name: "STEAM-DECK", kind: "deck", on: true }],
+  hades: [{ name: "Steam Deck", kind: "deck", on: true }],
+  "slay-the-spire": [{ name: "LAPTOP", kind: "laptop", on: true }],
+};
+/** Switches of the 「同步」 row turned in the preview: `<game>/<version>`. */
+const turned = new Map<string, boolean>();
+
+/** The other versions of a game: in step, off, or never (versions.rs). */
+function mockVersions(key: string): SyncVersion[] {
+  const here = (k: string): SyncDevice[] => (overview.games.some((g) => g.key === k) ? [{ name: "DESKTOP-MAIN", kind: "desktop", on: true, key: k }] : []);
+  const there = (name: string, kind: string): SyncDevice[] => [{ name, kind, on: true }];
+  const all: Record<string, SyncVersion[]> = {
+    // Another store's versions: one turned on, one off, and the Xbox app's, which only its own page turns on.
+    celeste: [
+      { id: "pc:steam", platform: "pc:steam", on: true, devices: here("celeste-steam") },
+      { id: "pc:gog", platform: "pc:gog", on: false, devices: there("LAPTOP", "laptop") },
+      { id: "xbox", platform: "pc:xbox", on: false, devices: there("ROG-ALLY", "handheld"), block: "xbox" },
+    ],
+    "celeste-steam": [{ id: "pc", platform: "pc:epic", on: true, devices: here("celeste") }],
+    "doom-eternal": [{ id: "pc:steam", platform: "pc:steam", on: false, devices: there("LAPTOP", "laptop") }],
+    "slay-the-spire": [{ id: "pc:gog", platform: "pc:gog", on: false, devices: there("GPD-Win-Mini", "handheld"), block: "steamCloud" }],
+    // The Switch's own saves are Ryujinx's very files: on by themselves. Cemu's are a Wii U's.
+    [BOTW_NX]: [
+      { id: "player", platform: "switch", name: L("小明", "Robin"), on: true, devices: there("Switch", "switch") },
+      { id: "emu:cemu", platform: "emu:cemu", on: false, devices: here("cemu-botw"), block: "format" },
+    ],
+    "cemu-botw": [
+      { id: "emu:ryujinx", platform: "emu:ryujinx", on: false, devices: here(BOTW_NX), block: "format" },
+      { id: "player", platform: "switch", name: L("小明", "Robin"), on: false, devices: there("Switch", "switch"), block: "format" },
+    ],
+    // The same farm, kept in another way: converted.
+    [STARDEW_NX]: [{ id: "pc:steam", platform: "pc:steam", on: false, devices: there("LAPTOP", "laptop"), block: "convert" }],
+    denshattack: [{ id: "xbox", platform: "pc:xbox", on: false, devices: here("denshattack-xbox"), block: "xbox" }],
+    "denshattack-xbox": [{ id: "pc:steam", platform: "pc:steam", on: false, devices: here("denshattack") }],
+  };
+  return (all[key] ?? []).filter((v) => v.devices.length > 0).map((v) => ({ ...v, on: turned.get(`${key}/${v.id}`) ?? v.on }));
+}
+
+/** The version of the 「同步」 row that another source of saves is. */
+const versionOf: Record<string, string> = { "version:nx-01007ef00011e000": "player", "version:celeste-gog": "pc:gog", "version:denshattack": "pc:steam" };
+
+/**
+ * The other sources of a game's saves. A version it syncs with isn't one: what
+ * that one saves is in this game's history (elsewhere.rs, {@link historyOf}).
+ */
+function otherSources(key: string): SaveSource[] {
+  const on = new Set(mockVersions(key).filter((v) => v.on).map((v) => v.id));
+  return (lineOf[key] ?? "main") === "main" ? mockSources(key).filter((s) => !on.has(versionOf[s.id])) : [];
+}
+
+/** The saves of the line a game is on: its own, and those of the versions it syncs with. */
+function historyOf(key: string): SnapshotSummary[] {
+  const own = snapshots[key] ?? [];
+  const on = (lineOf[key] ?? "main") === "main" ? mockVersions(key).filter((v) => v.on) : [];
+  const theirs = on.flatMap((v) => [
+    ...v.devices.flatMap((d) => (d.key ? (snapshots[d.key] ?? []) : [])),
+    ...mockSources(key).filter((s) => versionOf[s.id] === v.id).flatMap((s) => s.snapshots.map((x) => ({ ...x, head: undefined }))),
+  ]);
+  return theirs.length ? [...own, ...theirs].sort((a, b) => b.createdAt.localeCompare(a.createdAt)) : own;
+}
+
+/** Who a game syncs with (the 「同步」 row), by the line it follows here. */
+function mockSync(key: string): SyncRow {
   const at = lineOf[key] ?? "main";
-  const lines: SaveLine[] = [{ id: "main", name: "", shared: true, current: false, devices: [], members: [] }];
-  if (key === "zelda-oot-longshot") {
-    lines[0].members.push({ device: "Steam Deck", platform: p, here: false, kind: "deck" });
-    lines.push({ ...kidLine(), shared: false, current: false, devices: [], members: [{ device: "KID-PC", platform: p, here: false, kind: "laptop" }] });
-  }
-  if (key === "celeste") lines[0].members.push({ device: "LAPTOP", platform: "pc:xbox", here: false, kind: "laptop" });
-  if (key === "hades") lines[0].members.push({ device: "Steam Deck", platform: p, here: false, kind: "deck" });
-  if (at === "own") lines.push({ id: "own", name: "DESKTOP-MAIN", shared: false, current: false, devices: [], members: [] });
-  const mine = lines.find((l) => l.id === at) ?? lines[0];
-  mine.current = true;
-  mine.members.push({ device: "DESKTOP-MAIN", platform: p, here: true, kind: "desktop" });
-  for (const l of lines) l.devices = [...new Set(l.members.map((m) => m.device))];
-  return lines;
+  const few = at !== "main" && at !== "own";
+  return {
+    with: few ? "few" : at === "main" ? "everyone" : "nobody",
+    followed: false,
+    devices: (mockSame[key] ?? []).map((d) => ({ ...d, on: few ? d.line === at : d.on })),
+    versions: mockVersions(key).map((v) => ({ ...v, on: v.on && !few })).sort((a, b) => Number(b.on) - Number(a.on) || Number(!!a.block) - Number(!!b.block)),
+  };
 }
 
 const trash: Record<string, TrashedSnapshot[]> = {
@@ -681,7 +745,7 @@ function cloudGame(key: string, name: string, family: string, source: CloudOnlyV
 }
 
 /** An emulator game (no artwork in the preview: shows the name instead). */
-/** A Switch emulator's Stardew Valley: its PC version's line keeps the same saves by the game's rule. */
+/** A Switch emulator's Stardew Valley: the PC version keeps the same farm in another way, and a rule converts it. */
 const STARDEW_NX = "ryujinx-0100e65002bb8000";
 
 function emuGame(key: string, name: string, emulator: string, platform: string, exe: string, saves: string[], hours: number): GameView {
@@ -802,7 +866,6 @@ if (!mockScene || mockScene === "library-sources" || mockScene === "library-list
     emuGame("dolphin-gzle01", L("塞尔达传说：风之杖", "The Legend of Zelda: The Wind Waker"), "Dolphin", gcWii, dolphin, ["{emu}/GC/*/Card ?/01-GZLE-*.gci"], 22),
     emuGame("ryujinx-0100770008dd8000", "MONSTER HUNTER GENERATIONS ULTIMATE", "Ryujinx", L("Switch 模拟器", "Switch emulator"), ryujinx, ["{nxsave-0100770008dd8000}/**"], 64),
     emuGame("ryujinx-01006a800016e000", L("超级马力欧 奥德赛", "Super Mario Odyssey"), "Ryujinx", L("Switch 模拟器", "Switch emulator"), ryujinx, ["{nxsave-01006a800016e000}/**"], 18),
-    // Its PC version's line keeps the same saves by the game's rule: asked once (join_suggestion).
     emuGame("ryujinx-0100e65002bb8000", L("星露谷物语", "Stardew Valley"), "Ryujinx", L("Switch 模拟器", "Switch emulator"), ryujinx, ["{nxsave-0100e65002bb8000}/**"], 9),
     // The disc image it was started with is gone: saves only.
     { ...emuGame("pcsx2-slus21115", L("大神", "Okami"), "PCSX2", L("PS2 模拟器", "PS2 emulator"), "D:\\Emulators\\PCSX2\\pcsx2-qt.exe", ["{memcards}/Mcd001.ps2"], 31), playable: false },
@@ -1768,7 +1831,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       }
       // A side picked: the cloud's version shown is taken. Otherwise what changed here is uploaded.
       const seen = args.seen as { cloud: string } | null | undefined;
-      const shown = (snapshots[key] ?? []).find((s) => s.id === seen?.cloud);
+      const shown = historyOf(key).find((s) => s.id === seen?.cloud);
       if (cmd === "sync_game" && args.resolution === "cloud" && shown) {
         // Restored from a grey card: the saves here are the cloud's now.
         if (checks[key]?.status === "canRestore") checks[key] = report(key, "synced", shown.fileCount, shown.totalSize);
@@ -1783,14 +1846,19 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       if (!c || up) checks[key] = report(key, "synced", c?.localFiles ?? 3, c?.localSize ?? 12000);
       return delay<UploadResult>({ outcome: up ? { kind: "uploaded", id: "01UPLOADED" } : { kind: "upToDate" }, check: checks[key] }, 300);
     }
-    case "share_offer": {
-      const s = (await mockInvoke("join_suggestion", args)) as JoinSuggestion | null;
-      return s?.fit === "ready" ? { suggestion: s, label: s.rule ? (s.from ?? "PC") : "Steam" } : null;
+    case "game_sync":
+      return delay<GameSync>({ row: mockSync(key), platform: mockPlatforms[key] ?? "pc", platforms: platformMarks }, 200);
+    case "turn_sync": {
+      turned.set(`${key}/${args.version}`, !!args.on);
+      // The other version was played on its own: which progress to keep is asked.
+      const cloud = mockSources(key).find((s) => versionOf[s.id] === args.version)?.snapshots[0];
+      const own = snapshots[key]?.[0];
+      if (!args.on || !cloud || !own) return delay<Outcome>({ kind: "upToDate" }, 900);
+      syncedId[key] = own.id;
+      const now = { ...report(key, "conflict", own.fileCount, own.totalSize), head: cloud };
+      checks[key] = now;
+      return delay<Outcome>({ kind: "conflict", localFiles: now.localFiles, localSize: now.localSize, localHash: now.localHash ?? "", localAt: now.localAt ?? null, cloud }, 900);
     }
-    case "game_lines":
-      return delay(mockLines(key), 200);
-    case "game_line_members":
-      return delay<LineList>({ lines: mockLines(key), platforms: platformMarks }, 200);
     case "set_auto_sync": {
       const g = overview.games.find((x) => x.key === key);
       if (args.on) mockAuto.add(key);
@@ -1862,8 +1930,8 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       return delay<OtherSaves>({ saves, platforms: platformMarks }, 250);
     }
     case "save_sources": {
-      const sources = (lineOf[key] ?? "main") === "main" ? mockSources(key) : [];
-      const here = (snapshots[key] ?? []).find((s) => s.id === (syncedId[key] ?? headOf(key))) ?? null;
+      const sources = otherSources(key);
+      const here = historyOf(key).find((s) => s.id === (syncedId[key] ?? headOf(key))) ?? null;
       // The newest save of another version, when newer than the one here and not waved off.
       const candidates = sources.filter((s) => s.kind === "version" && s.take.kind !== "never" && s.snapshots[0]?.head);
       const best = candidates.sort((a, b) => b.snapshots[0].createdAt.localeCompare(a.snapshots[0].createdAt))[0];
@@ -1882,7 +1950,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       // The chosen save becomes a new, newest one made here; what was here can be taken back.
       const list = snapshots[key] ?? [];
       const g = overview.games.find((x) => x.key === key);
-      const from = cmd === "undo_replace" ? list.find((x) => x.id === undoTo[key])! : (list.find((x) => x.id === args.id) ?? kidSave());
+      const from = cmd === "undo_replace" ? list.find((x) => x.id === undoTo[key])! : (historyOf(key).find((x) => x.id === args.id) ?? kidSave());
       undoTo[key] = syncedId[key] ?? headOf(key) ?? "";
       if (g) g.replaced = { device: from.deviceName, at: new Date().toISOString() };
       const id = `01NEW${++made}`;
@@ -1921,56 +1989,6 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       } as SnapshotSummary);
       return delay(id, 600);
     }
-    case "join_suggestion": {
-      // The Xbox version here keeps the same saves as the laptop's version, in other folders.
-      const s: JoinSuggestion = {
-        record: key,
-        def: "mock",
-        device: "LAPTOP",
-        platform: "pc",
-        createdAt: ago(60 * 5),
-        confirmed: false,
-        fit: "ready",
-        // Through its save containers: the files in them under the other version's names.
-        binds: [{ canon: "home/Saved Games/id Software/DOOMEternal/base/savegame", local: "localappdata/Packages/BethesdaSoftworks.DOOMEternal-PC_3275kfvn8vcwc/SystemAppData/wgs/0009_00AB", codec: "wgs" }],
-        matched: 6,
-        onlyInLine: 0,
-        onlyHere: 1,
-        uncovered: [],
-        outside: ["savegame/crash.dmp"],
-        others: 0,
-      };
-      // A Switch emulator's version and the PC version's line: the same files by the game's rule.
-      const byRule: JoinSuggestion = {
-        record: key,
-        def: "mock-pc",
-        device: "DESKTOP-MAIN",
-        platform: "pc",
-        createdAt: ago(60 * 26),
-        confirmed: false,
-        fit: "ready",
-        binds: [{ canon: "appdata/StardewValley/Saves", local: "nxsave-0100e65002bb8000" }],
-        matched: 4,
-        onlyInLine: 0,
-        onlyHere: 0,
-        uncovered: [],
-        outside: [],
-        rule: L("星露谷物语", "Stardew Valley"),
-        from: "PC",
-        others: 2,
-      };
-      if (joinAnswered.has(key)) return delay(null, 200);
-      return delay(key === "doom-eternal" ? s : key === STARDEW_NX ? byRule : null, 200);
-    }
-    case "join_answer": {
-      joinAnswered.add(key);
-      const g = overview.games.find((x) => x.key === key);
-      if (g) {
-        g.joined = args.answer === "accept";
-        g.xboxContainers = g.joined && !!(args.suggestion as JoinSuggestion | undefined)?.binds.some((b) => b.codec === "wgs");
-      }
-      return delay<Outcome | null>(args.answer === "decline" ? null : { kind: "upToDate" }, 500);
-    }
     case "screenshot_gallery":
       return delay(mockGallery(key), 300);
     case "screenshot_fetch":
@@ -1981,7 +1999,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       return delay(undefined);
     case "list_snapshots":
       return delay<SnapshotList>({
-        snapshots: snapshots[key] ?? [],
+        snapshots: historyOf(key),
         headId: headOf(key),
         // The PC's newest save is too new for the emulator's game: this device is a version behind.
         lastSyncedId: key === STARDEW_NX ? "01SDV1" : (syncedId[key] ?? headOf(key)),
@@ -2110,6 +2128,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
         version: "1.0.0",
         screenshots: "sync",
         independentSaves: false,
+        crossSync: true,
         launchWaitSecs: 10,
         exitWaitSecs: 10,
         waitForUpload: false,
@@ -2242,19 +2261,20 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
           prompt: {
             title: L("Ludonimbus · 《Celeste》在 GOG 版有更新的进度", "Ludonimbus · Celeste has newer progress in the GOG version"),
             text: L(
-              "GOG 版 · LAPTOP · 今天 21:14 · 多玩了 1 小时\nPC 版（这里）· DESKTOP-MAIN · 今天 20:44\n\n两个版本的存档放法不同，会转换成这个版本的。",
-              "GOG version · LAPTOP · today 21:14 · 1 h more play\nPC version (here) · DESKTOP-MAIN · today 20:44\n\nThe two versions keep their saves differently; they are converted for this one.",
+              "GOG 版 · LAPTOP · 今天 21:14 · 多玩了 1 小时\nPC 版（这里）· DESKTOP-MAIN · 今天 20:44",
+              "GOG version · LAPTOP · today 21:14 · 1 h more play\nPC version (here) · DESKTOP-MAIN · today 20:44",
             ),
             level: "info",
             buttons: [
               { id: "take", label: L("用 GOG 版的进度", "Use the GOG version's progress"), key: "a", detail: L("这里现在的存档会先保留，可以撤销", "The saves here are kept first; you can undo it") },
-              { id: "join", label: L("以后自动接上", "Always continue from there"), key: "x" },
+              { id: "join", label: L("用它，以后一直同步", "Use it, keep in sync"), key: "x" },
               { id: "keep", label: L("继续用 PC 版的", "Keep the PC version's"), key: "b" },
             ],
             compare: {
               there: { name: L("GOG 版", "GOG version"), platform: "pc", device: "LAPTOP", at: ago(20), playtime: 13.5 * 3600, size: 6480, files: 3, newer: true },
               here: { name: L("PC 版", "PC version"), platform: "pc", device: "DESKTOP-MAIN", at: ago(50), playtime: 12.5 * 3600, size: 6210, files: 3, newer: false },
-              convert: "files",
+              // The same files in other folders.
+              convert: "",
               notes: [],
               conflict: false,
             },

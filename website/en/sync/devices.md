@@ -38,7 +38,7 @@ The saves go where this game keeps them. Other progress already on this PC is ne
 
 **Option 2: add the game first**
 
-Click "Add game" in the game library and [add](../games/scan.md) the games on this device. When Ludonimbus recognises one as a game the cloud already has, it continues from that progress: the same game on the same platform joins without asking, and a version that keeps its saves in a different place is asked about once, see [Several versions of one game](./game-versions.md).
+Click "Add game" in the game library and [add](../games/scan.md) the games on this device. When Ludonimbus recognises one as a game the cloud already has, it continues from that progress: the same version, and other versions and platforms with the same saves, need nothing from you; another store's version is turned on in the "Sync" row on the game's page, see [Several versions of one game](./game-versions.md#defaults).
 
 ## Switching between devices
 
@@ -63,7 +63,7 @@ A device's save locations may cover only part of a game's saves: the desktop syn
 
 Each device keeps one small list of its own in the cloud: the games in its library, plus the games installed there that the cloud has too but that weren't added. The list holds no folder paths; it's written at most every ten minutes when it changed, and at least once a day.
 
-- **The game page's version bar**: devices sharing one progress are joined together; a faint group at the end shows the other devices that have the game but don't sync it yet (one that just added it and hasn't synced, say). Ones that installed it without adding it say "not added": "Import" on the grey card on that device picks it up.
+- **The "Sync" row on the game's page**: the devices that sync with this one are joined to it by a line. One that has the game and never synced it says "not synced yet": sync it once on that device to join it. One that installed it without adding it says "not added": "Import" on the grey card on that device picks it up.
 - **Grey cloud cards**: hover one to see which devices have it.
 - **Settings → Devices**: each device says how many games it has, and how many more it installed without adding.
 
@@ -71,32 +71,28 @@ Removing a device removes its list too.
 
 ## Online auto-sync {#auto}
 
-By default only games started from Steam take the other devices' progress by themselves; for the others (started directly, in an emulator, recomps) you're told when the cloud has something newer and you click "Sync". To keep a game up to date across devices by itself: click "This PC" on the game page's version bar and turn on "Online auto-sync".
+By default only games started from Steam take the other devices' progress by themselves; for the others (started directly, in an emulator, recomps) you're told when the cloud has something newer and you click "Sync". To keep a game up to date across devices by itself: turn on "Online auto-sync" under "More" on the game's page.
 
-- The devices joined together in the version bar (one save line) share the switch: turning it on on any of them is the same. A small icon on the game library's cards marks the games that have it on.
+- The devices joined in the "Sync" row share the switch: turning it on on any of them is the same. A small icon on the game library's cards marks the games that have it on.
 - When another device played, this device brings its new progress here in the background: Ludonimbus in the tray looks every few minutes (1 minute for a local folder; 3 for WebDAV, S3 and Google Drive; 5 for Jianguoyun; 10 for Baidu Netdisk and Quark), and right away when the window comes to the front. In the Steam Deck's Game Mode the background service does it, and looks right away after waking too.
 - **It writes only when nothing can be lost**: once the game (and its emulator) has been closed for two minutes, the saves here haven't changed since the last sync, and the cloud's version comes after them. The saves here are kept first; "Undo" is on the game page for a day, and in the toast.
 - Both devices changed the saves: nothing is written, and you're asked to choose; auto-sync carries on after that.
 - While a game is open here and another device has newer progress, nothing is written and you're told to quit it first, whether or not online auto-sync is on ("Notify about newer saves in the cloud" in Settings turns that off).
 - Where it can't be on, the menu says why: Steam Cloud keeps the game's saves; the Xbox app's saves (writing into the Xbox app is experimental and only done when you say so); the game syncs by hand on this device; it hasn't synced once yet.
-- Another version of the same game (the Steam version here, the Epic one there) is on another save line: choose "Share progress with …" in the menu first, so they are one line; versions whose saves need converting can't sync by themselves, use [Save conversion](./convert.md).
+- Another version of the same game (the Steam version here, the Epic one there) that isn't joined isn't brought here by itself: turn it on in the "Sync" row first. Versions whose saves need converting can't be joined; use [Save conversion](./convert.md).
 
-## A device with its own progress {#independent}
+## Turning sync off on a device {#independent}
 
-By default all devices share one progress. To let one device play its own game (a child's PC, a handheld lent to a friend), click "This PC" on the version strip of the game page:
+The same game syncs between your devices by default. To let one device play its own game (a child's PC, a handheld lent to a friend), open the game's page on that device and turn off the switch of **this device** in the "Sync" row.
 
-| Choice | Meaning |
-|---|---|
-| Share with the other devices | The default |
-| Keep this device's own | This device saves its own progress: it doesn't take the others' and doesn't change theirs |
-| Follow "…" | Share the progress of another device that keeps its own. For example a parent's desktop and handheld share, and the child's PC is on its own |
-
-- Switching to its own progress loses nothing: the device continues from the saves it has, and the shared progress stays as it is.
-- Switching back to sharing, if this device's saves differ from the newest shared ones, you choose which to keep.
-- A device's own progress is visible on the game page and the Saves tab of the other devices, marked "Keeps its own"; "Use here" brings it over.
+- From then on the game's progress stays on this device, still backed up to the cloud with its history. It doesn't take the other devices' progress and doesn't change theirs.
+- Turning it off loses nothing: the device goes on from the saves it has, and the other devices keep their progress and go on syncing with each other.
+- When you turn it on again and the saves here differ from the newest of the other devices, you choose which to keep.
+- On the other devices' game pages, this device says "off". Its saves are on their Saves tab too, marked "Sync off"; "Use this save" brings one over, that once.
+- **Syncing with one device only**: say a parent's desktop and handheld sync with each other, and the child's PC, on the same cloud, plays its own game. Turn sync off on the desktop, then choose "Sync only with (the desktop's name)" under "More" on the game's page on the handheld.
 - Play time and achievements are recorded per device anyway.
 
-To make every game added to this device from now on keep its own saves, turn on Settings → "General & sync" → "New games keep own saves". Games that already sync are not changed.
+To keep every game added to this device from now on from syncing by itself, turn off Settings → "General & sync" → "Sync new games". Games that already sync are not changed, and each game can still be turned on in its "Sync" row.
 
 ## Devices in Settings {#devices}
 
@@ -108,7 +104,7 @@ Settings → Devices lists the devices connected to the same cloud: the kind of 
 - **Remove**: for a device you no longer use. Only its entry and its list of games in the cloud are deleted; the saves and history it uploaded stay.
 - A device still running an older Ludonimbus is marked "Needs update", see the next section.
 
-Which devices share a game's progress and which keep their own shows on the game page's version bar, see [Several versions of one game](./game-versions.md).
+Which devices a game syncs with is in the "Sync" row on its page, where you can change it too, see [Several versions of one game](./game-versions.md#sync-row).
 
 ## Upgrading from 0.6 to 1.0 {#upgrade}
 

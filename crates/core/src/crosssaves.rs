@@ -474,17 +474,19 @@ pub fn is_folder(rule: &Rule, scope: &str, dir: &str) -> bool {
     after_folder(&format!("{dir}/x"), folder).as_deref() == Some("x")
 }
 
-/// Whether the rule's two platforms `a` and `b` are known to keep the very
-/// same files, so that versions on them would share one save line without
-/// asking (docs/archive/plan-v2.md, sections 6 and 11: "直接共用").
+/// Whether versions on the rule's two platforms `a` and `b` share one save
+/// line without asking (docs/archive/plan-v2.md, sections 6 and 11:
+/// "直接共用"): the rule has both and says their saves are the same files,
+/// nothing to convert in either direction.
 ///
-/// No pair is yet: `checked` is free text, not a verdict, and every pair a
-/// rule gives is asked once ([`crate::join::suggestion`]). This is the one
-/// place where a verified pair would plug in: [`crate::join::auto`] would
-/// take the rule's bindings for such a version when no device has
-/// confirmed any.
-pub fn verified(_rule: &Rule, _a: &str, _b: &str) -> bool {
-    false
+/// Since 2026-12-12 (the owner's decision) what a rule supports is on by
+/// default: [`crate::join::auto`] takes the rule's bindings for such a
+/// version on its first sync, where the line's saves are where the rule
+/// says. `checked` stays free text for people; a pair that turns out not to
+/// keep the same files needs its rule corrected (a format, so that it is
+/// converted instead), and the user can turn the sharing off for a game.
+pub fn verified(rule: &Rule, a: &str, b: &str) -> bool {
+    a != b && rule.folders.contains_key(a) && rule.folders.contains_key(b) && conversion(rule, a, b).is_none() && conversion(rule, b, a).is_none()
 }
 
 /// `found` is a newer game version than `here` and the rule says an older

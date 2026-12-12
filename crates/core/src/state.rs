@@ -189,6 +189,21 @@ pub struct GameState {
     /// saves here ([`GameState::left_out_now`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub left_out: Option<LeftOut>,
+    /// The game went over to another save line with the others of its version
+    /// ([`crate::versions`]), and has not synced there yet: while the saves
+    /// here still have this content (the files this device holds), that line
+    /// already goes on from them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub behind: Option<String>,
+    /// When the choice of which versions sync was made that this device went
+    /// by last ([`crate::cloud::v2::SyncChoice::at`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub choice_at: Option<DateTime<Utc>>,
+    /// A choice made on another device since, when it was made: the game goes
+    /// to the line it names with the next sync that can
+    /// ([`crate::versions`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub to_follow: Option<DateTime<Utc>>,
 }
 
 /// Files of a version that are not among the game's saves on this device:

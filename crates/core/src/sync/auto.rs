@@ -93,7 +93,7 @@ pub fn set(ctx: &Ctx, game: &GameEntry, on: bool) -> Result<()> {
         bail!(crate::tr!("这个游戏还没有上传过存档，云端没有它的记录", "This game hasn't uploaded any saves yet, so the cloud has no record of it"));
     };
     let Some(line) = card.lines.iter_mut().find(|l| l.path == place.dir()) else {
-        bail!(crate::tr!("在云端找不到这个游戏的存档线", "This game's save line wasn't found in the cloud"));
+        bail!(crate::tr!("在云端找不到这个游戏的存档", "This game's saves weren't found in the cloud"));
     };
     line.auto = Some(LineAuto { on, by: ctx.cfg.device.name.clone(), at: Utc::now() });
     library::save(cloud.files(), &card, cloud.device_id(), Utc::now())?;

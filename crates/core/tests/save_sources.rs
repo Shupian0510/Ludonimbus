@@ -145,7 +145,8 @@ fn saves_by_source_and_newer_progress_elsewhere() {
     assert_eq!((c.there.name.as_str(), c.there.device.as_str(), c.there.playtime, c.there.newer), ("PC version", "PC-a", Some(3600), true));
     assert_eq!(c.there.at, Some(from_a.created_at));
     assert_eq!(c.here.as_ref().map(|h| (h.device.as_str(), h.playtime, h.newer)), Some(("PC-b", Some(600), false)));
-    assert_eq!((c.convert.as_str(), c.notes.len()), ("files", 0));
+    // The same files in another folder: that isn't called converting.
+    assert_eq!((c.convert.as_str(), c.notes.len()), ("", 0));
 
     // Taken here: kept first, the copy says where it came from and how far
     // it was played, and it can be undone. Nothing newer then.

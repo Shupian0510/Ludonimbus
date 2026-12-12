@@ -105,6 +105,15 @@ export function defaultSource(g: Group, target: Version | undefined): Version | 
   return g.versions.filter((v) => !target || fits(v, target)).sort((a, b) => played(b) - played(a))[0];
 }
 
+/** The game and the version of it with this key. */
+export function findVersion(groups: Group[] | null, key: string | undefined): [Group?, Version?] {
+  for (const g of key ? (groups ?? []) : []) {
+    const v = g.versions.find((x) => x.member?.key === key);
+    if (v) return [g, v];
+  }
+  return [];
+}
+
 /**
  * The games whose saves can go from one version to another: each card's
  * versions (and the installs here outside the library of the same game),
@@ -254,7 +263,8 @@ function VersionSelect({ label, value, options, onPick, scanning }: { label: str
   );
 }
 
-export function Convert({ overview, onChanged }: { overview: Overview; onChanged: (keys: string[]) => Promise<void> }) {
+/** `into`: opened from this version's page (its 「同步」 row leads here), to bring another's progress into it. */
+export function Convert({ overview, into, onChanged }: { overview: Overview; into?: string; onChanged: (keys: string[]) => Promise<void> }) {
   const t = useT();
   const c = t.convert;
   const ui = useUi();
@@ -345,15 +355,24 @@ export function Convert({ overview, onChanged }: { overview: Overview; onChanged
     );
   };
 
-  /** Open a game: its default way (another version's saves into the one here, Steam's first), and the cloud's newest saves read. */
-  const openGroup = (g: Group) => {
+  /** Open a game: another version's saves into `target` (by default the one here, Steam's first), and the cloud's newest saves read. */
+  const openGroup = (g: Group, target = defaultTarget(g)) => {
     if (open === g.key) return setOpen(null);
-    const target = defaultTarget(g);
     setOpen(g.key);
     setToId(target?.id ?? null);
     setFromId(defaultSource(g, target)?.id ?? null);
     g.versions.forEach(need);
   };
+
+  // Opened from a version's page: on its game, once the list is read.
+  const wanted = useRef(into);
+  useEffect(() => {
+    const [g, v] = findVersion(groups, wanted.current);
+    if (!g) return;
+    wanted.current = undefined;
+    openGroup(g, v);
+    requestAnimationFrame(() => document.getElementById(`cv-${g.key}`)?.scrollIntoView({ block: "center" }));
+  }, [groups]);
 
   const fromSnap = (v: Version | undefined) => (v?.member && !v.member.game ? latest[v.member.key] : undefined);
   /** A version only in the cloud can be read once its newest save is known. */
@@ -510,7 +529,7 @@ export function Convert({ overview, onChanged }: { overview: Overview; onChanged
           {shown.map((g) => {
             const isOpen = g.key === open;
             return (
-              <section key={g.key} className={`panel cv-game${isOpen ? " open" : ""}`}>
+              <section key={g.key} id={`cv-${g.key}`} className={`panel cv-game${isOpen ? " open" : ""}`}>
                 <button type="button" className="cv-head" onClick={() => openGroup(g)} aria-expanded={isOpen}>
                   <span className="sync-thumb">
                     <Cover name={g.name} cover={g.cover} />

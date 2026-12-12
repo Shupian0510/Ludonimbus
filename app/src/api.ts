@@ -34,10 +34,9 @@ import type {
   ImportProgress,
   ReportDraft,
   ReportKind,
-  JoinSuggestion,
   LaunchInfo,
   GameDevices,
-  LineList,
+  GameSync,
   LocalFiles,
   MigrateReport,
   NewerVersion,
@@ -52,7 +51,6 @@ import type {
   PlacesBefore,
   SaveCandidate,
   SaveFolders,
-  SaveLine,
   SaveSources,
   SaveTitle,
   ScreenshotReport,
@@ -129,12 +127,10 @@ export type {
   ReportDraft,
   ReportKind,
   Health,
-  JoinSuggestion,
   LaunchInfo,
   LineKind,
   GameDevices,
-  LineList,
-  LineMember,
+  GameSync,
   LocalFile,
   MigrateProgress,
   MigrateReport,
@@ -156,7 +152,6 @@ export type {
   SaveBind,
   SaveCandidate,
   SaveFormat,
-  SaveLine,
   SaveSource,
   SaveSources,
   SaveTake,
@@ -239,8 +234,10 @@ export const api = {
   sync: (key: string, resolution: "auto" | "local" | "cloud" = "auto", seen: Seen | null = null) =>
     invoke<Outcome>("sync_game", { key, resolution, seen }),
   backup: (key: string, comment: string) => invoke<Outcome>("backup_game", { key, comment }),
-  lines: (key: string) => invoke<SaveLine[]>("game_lines", { key }),
-  lineMembers: (key: string) => invoke<LineList>("game_line_members", { key }),
+  /** Which devices and other versions of the game this one syncs with, and which it could (「同步」 on its page). */
+  gameSync: (key: string) => invoke<GameSync>("game_sync", { key }),
+  /** Turn syncing with another version (its id in {@link gameSync}) on or off, for this version on every device. */
+  turnSync: (key: string, version: string, on: boolean) => invoke<Outcome>("turn_sync", { key, version, on }),
   /** The other devices that have this game, from their lists of games (no request to the cloud). */
   gameDevices: (key: string) => invoke<GameDevices>("game_devices", { key }),
   /** Online auto-sync of the save line the game follows here: for every device on it (sync/auto.rs). */
@@ -254,12 +251,7 @@ export const api = {
   launchGame: (key: string) => invoke<void>("launch_game", { key }),
   /** Make a version of another save line the progress here. */
   takeSave: (key: string, line: string, id: string) => invoke<Outcome>("take_save", { key, line, id }),
-  /** The line this version could share with one that keeps the same saves elsewhere; null when there is none. */
-  joinSuggestion: (key: string) => invoke<JoinSuggestion | null>("join_suggestion", { key }),
-  /** Share the suggested line (then sync with it), never suggest it again, or stop sharing. */
-  joinAnswer: (key: string, answer: "accept" | "decline" | "leave", suggestion?: JoinSuggestion) =>
-    invoke<Outcome | null>("join_answer", { key, answer, suggestion: suggestion ?? null }),
-  /** Follow another save line: the shared one, one of this device's own, or the one another device keeps. */
+  /** Who this device syncs the game with: the other devices, nobody (a line of its own), or only the devices on a line another one keeps. */
   useLine: (key: string, choice: { kind: "shared" } | { kind: "independent"; name?: string } | { kind: "follow"; line: string }) =>
     invoke<Outcome>("use_game_line", {
       key,
@@ -570,8 +562,6 @@ export const api = {
   installUpdate: () => invoke<void>("install_update"),
   /** 「全部同步」 for one game: upload what changed here, write nothing into its saves, and say how it stands. */
   uploadGame: (key: string) => invoke<UploadResult>("upload_game", { key }),
-  /** Another version's line this one can share (「共用进度」), when it fits; null otherwise. */
-  shareOffer: (key: string) => invoke<ShareOffer | null>("share_offer", { key }),
   /** Whether the main desktop window is currently visible (false while hidden in the tray). */
   windowVisible: () => (inTauri ? tauriInvoke<boolean>("window_visible") : Promise.resolve(true)),
   /** The emulators on this device, with their games in the library. */
@@ -588,8 +578,8 @@ export const api = {
   emulatorRemove: (id: string) => invoke<void>("emulator_remove", { id }),
 };
 
-export type { ShareOffer, UploadResult } from "./bindings";
-import type { ShareOffer, UploadResult } from "./bindings";
+export type { SyncBlock, SyncDevice, SyncRow, SyncVersion, UploadResult } from "./bindings";
+import type { UploadResult } from "./bindings";
 export type { Added, EmuTitle, EmulatorEntry, EmulatorView, EntryPatch, NameFrom, Probe } from "./bindings";
 import type { Added, EmuTitle, EmulatorEntry, EmulatorView, EntryPatch, Probe } from "./bindings";
 export type { KeptConversion, MatchBy, MigrationBlocker, MigrationLeft, MigrationReport, MigrationRequest, TransferItem } from "./bindings";

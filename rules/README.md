@@ -1,8 +1,8 @@
 # Game rules / 游戏规则
 
-`rules/games/<id>.yaml` is one game whose saves are the same files on several platforms: its versions there share one save line (on the first time, Ludonimbus asks once). Each file is built into the program, and comes with a small sample of the saves on each platform.
+`rules/games/<id>.yaml` is one game whose saves are the same files on several platforms: its versions there sync with each other by default, unless their saves are converted on the way (`format`). Each file is built into the program, and comes with a small sample of the saves on each platform.
 
-`rules/games/<id>.yaml` 是一个游戏的规则：它在几个平台上存的是同样的文件，这几个平台的版本可以共用一个进度（第一次会问一次）。每个文件编译进程序，旁边带一份各平台的样例存档。
+`rules/games/<id>.yaml` 是一个游戏的规则：它在几个平台上存的是同样的文件，这几个平台的版本默认一起同步，存档要转换的（写了 `format`）除外。每个文件编译进程序，旁边带一份各平台的样例存档。
 
 Programs (emulators, recomps, launchers) are not described here: they are in `adapters/`.
 
@@ -53,9 +53,9 @@ lines:
 
 ## Formats / 格式
 
-When the versions keep the same progress in different files (an N64 game's cartridge memory as a recompilation's file, an emulator's `.eep`, RetroArch's `.srm`; one save named differently on each platform; Stardew Valley's farms, compressed on the Switch), each platform names its `format`, and the line names the `canon`: the form every one of those formats decodes to and encodes from. Ludonimbus converts on the way (decode with the source's format, encode with the target's), and only then: uploads keep the files as each game wrote them. What the target's format has no place for stays behind, and the user is told before anything is written. Versions whose formats differ never share one progress ("共用进度"), since that moves files as they are.
+When the versions keep the same progress in different files (an N64 game's cartridge memory as a recompilation's file, an emulator's `.eep`, RetroArch's `.srm`; one save named differently on each platform; Stardew Valley's farms, compressed on the Switch), each platform names its `format`, and the line names the `canon`: the form every one of those formats decodes to and encodes from. Ludonimbus converts on the way (decode with the source's format, encode with the target's), and only then: uploads keep the files as each game wrote them. What the target's format has no place for stays behind, and the user is told before anything is written. Versions whose formats differ never sync with each other, since syncing moves files as they are.
 
-几个版本把同样的进度存在不同的文件里时（N64 游戏的卡带存储：重编译版的文件、模拟器的 `.eep`、RetroArch 的 `.srm`；同一个存档在各平台上名字不同；星露谷物语的农场存档在 Switch 上是压缩的），每个平台写上 `format`，这条线写上 `canon`：这些格式都能解码成、编码自的那种形式。迁移时 Ludonimbus 先用来源的格式解码，再按目标的格式编码，只在这时转换：上传时存档保持各自游戏写的样子。目标格式放不下的部分留在原处，写入前会告诉用户。格式不同的版本不会「共用进度」，因为共用是原样搬文件。
+几个版本把同样的进度存在不同的文件里时（N64 游戏的卡带存储：重编译版的文件、模拟器的 `.eep`、RetroArch 的 `.srm`；同一个存档在各平台上名字不同；星露谷物语的农场存档在 Switch 上是压缩的），每个平台写上 `format`，这条线写上 `canon`：这些格式都能解码成、编码自的那种形式。迁移时 Ludonimbus 先用来源的格式解码，再按目标的格式编码，只在这时转换：上传时存档保持各自游戏写的样子。目标格式放不下的部分留在原处，写入前会告诉用户。格式不同的版本不能一起同步，因为同步是原样搬文件。
 
 ```yaml
 lines:

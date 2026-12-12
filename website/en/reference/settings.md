@@ -28,7 +28,8 @@ Interface language: "Same as Windows", 简体中文 or English; it applies right
 | Wait for the upload | 10 seconds | The longest the upload is waited for after a game exits. After that it carries on in the background and Steam shows the game as stopped |
 | Always wait until it's done | Off | When on, quitting a game waits until the upload is done. For devices you shut down or put to sleep right after playing |
 | Back up while playing | On | Only on the Steam Deck and other Linux devices. Uploads a game's saves now and then without quitting it, and before the device sleeps, see [Linux and Steam Deck](../platforms/linux.md#playing) |
-| New games keep own saves | Off | When on, games added to this device from now on keep their own saves instead of sharing progress with other devices. Games that already sync are not changed; each game can be changed on its page, see [Multiple devices](../sync/devices.md#independent) |
+| Sync new games | On | Games added on this device sync with the same version on your other devices by themselves. When off, turn it on in the "Sync" row on the game's page. Games that already sync are not changed, see [Multiple devices](../sync/devices.md#independent) |
+| Sync across versions and platforms | On | Other versions and platforms with the same saves (a Switch and an emulator on the PC, for example) sync with each other by themselves. When off, turn it on in the "Sync" row on the game's page. Games that already sync are not changed, see [What is joined from the start](../sync/game-versions.md#defaults) |
 
 The waiting times are explained in [How sync works](../sync/how-it-works.md#waiting). The switches apply at once; for the rest, click "Save" when done.
 
@@ -78,7 +79,7 @@ Enter or delete your SteamGridDB API key. See [Artwork and SteamGridDB](../steam
 | Item | What it is |
 |---|---|
 | Version | The current version; "Check for updates" checks right away |
-| Game rules | Where games keep their saves, and how saves are shared and converted between platforms. New ones are downloaded once a day, without waiting for a release. Turn off "Update automatically", or check right away |
+| Game rules | Where games keep their saves, which versions have the same saves, and how the others are converted. New ones are downloaded once a day, without waiting for a release. Turn off "Update automatically", or check right away |
 | Data folder | `%APPDATA%\Ludonimbus`: settings, sync records and logs; click to open |
 | Ludusavi | Where the bundled Ludusavi is; "Not found" only affects adding PC games from Ludusavi's database |
 | Device id | This PC's unique id in the cloud |
@@ -94,7 +95,7 @@ Open the "Settings" tab on a game's page.
 |---|---|
 | Name | The name shown in Ludonimbus |
 | Source group | The game library groups games by this name; leave empty to detect it automatically. See [Game sources and groups](../games/sources.md) |
-| Auto-sync | When off, starting / quitting the game no longer syncs; manual actions (Sync, backups) still work. It can also be changed from the "This PC" menu of the version strip on the game page |
+| Auto-sync | When off, starting / quitting the game no longer syncs; manual actions (Sync, backups) still work. It can also be changed under "More" on the game page |
 | Upload timing | Tick "Upload when the game process exits, without waiting for the launcher to close" for launchers that stay open; needs "Game process" |
 | Save locations | Folders or files to sync, one per line. Leave empty to use the built-in rule (the grey hint shows what it uses); for a game whose saves Ludusavi's database finds, empty means the locations in the database. Once you write some, only those are synced: see [`{ludusavi}`](#ludusavi-line) below. "Find saves…" lists folders with a similar name to tick and add; "Add folder…" lets you pick one |
 | Exclude | Files not to sync, written the same way. "Exclude folder…" adds a folder you pick. It applies to this device only: other devices go on syncing their copies, and excluding files here never deletes them there. To keep the files out of the cloud, exclude them on every device |
@@ -105,7 +106,7 @@ Click "Save settings" when done. The game's id on this device is shown at the bo
 
 Save locations apply to this device only: other devices have their own, and the cloud's saves go into each device's, see [Each device's own save locations](../sync/devices.md#locations).
 
-When this version shares progress with other versions (see [Several versions of one game](../sync/game-versions.md)), changing its save locations undoes the folders that were matched: it goes back to its own progress, and is asked about once more if the new location matches.
+When this version syncs with another one (see [Several versions of one game](../sync/game-versions.md)), changing its save locations undoes the folders that were matched: its sync with that version is turned off and it goes back to its own progress. Turn it on again in the "Sync" row if you want it.
 
 "Stop managing" at the bottom only makes Ludonimbus stop handling the game: the save files on this PC aren't deleted and the game plays as before, but nothing is uploaded, synced or checked any more. The saves already in the cloud stay; the game turns grey in the game library and can be restored from the cloud at any time. A Steam shortcut made by Ludonimbus is deleted too.
 

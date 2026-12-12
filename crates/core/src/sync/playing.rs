@@ -23,7 +23,7 @@ use super::housekeeping::{best_effort_housekeeping, ring};
 use super::lock::{lock_game, sync_running};
 use super::publish::flush;
 use super::queue::{with_queue, Played, Shot};
-use super::run::fresh;
+use super::run::{fresh, steam_decided};
 use super::session::Session;
 use super::{holding, local_of, log, must_wait, Ctx, Outcome};
 use crate::cloud;
@@ -206,7 +206,7 @@ fn keep(ctx: &Ctx, game: &GameEntry, terms: Terms, sitting: Option<&Sitting>, fo
         Err(e) if cloud::is_not_configured(&e) => return Ok(Kept::Unchanged),
         Err(_) => return Ok(Kept::Offline),
     };
-    let joined = crate::join::auto(cloud, game);
+    let joined = crate::join::auto(&ctx.cfg, cloud, game);
     let game = joined.as_ref().unwrap_or(game);
     let mut s = match Session::open(ctx, cloud, game) {
         Ok(s) => s,
@@ -234,9 +234,8 @@ fn keep(ctx: &Ctx, game: &GameEntry, terms: Terms, sitting: Option<&Sitting>, fo
     let seen = look.view;
     let loc = local_of(&local, &state::game(&game.key));
     let mut action = holding(decide::decide(&loc, &seen), &loc, &seen);
-    // Steam Cloud decided that these saves are current.
     if game.backup_only() && matches!(action, Action::Conflict { .. }) {
-        action = decide::settle(&loc, &seen);
+        action = steam_decided(game, &loc, &seen);
     }
     let (bases, parent) = match action {
         Action::Push { mut bases, parent } => {

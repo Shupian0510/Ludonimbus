@@ -20,7 +20,8 @@ import { importProgress, startImport } from "../importRun";
 import { cardsOf, type Card } from "../components/Library";
 import { familyOf, variantLabel } from "../components/SaveLibrary";
 import { arrange, syncedOf } from "../components/Saves";
-import { versionOf } from "../components/SaveSources";
+import { convertedHow, versionOf } from "../components/SaveSources";
+import { SyncMark, useGameSync } from "../components/SyncRow";
 import { steamable } from "../components/gameTags";
 import { cmpOf, ConvertChip, Delta, DeviceChip, learnDeviceKinds, Pill, PlatformMark, PlayDelta, playedOf, SaveCard, SaveCompare, Side, Stat, When } from "../components/kit";
 import { Badge, Icon, Spinner, useUi } from "../components/ui";
@@ -53,6 +54,8 @@ import { Updates, useUpdateOffer } from "./Updates";
 
 type Screen =
   | { name: Section }
+  // 「存档转换」 opened on one game from its settings: back there with B.
+  | { name: "convert"; into: string; back: Screen }
   | { name: "game"; key: string; from: Section }
   | { name: "game-media"; key: string; from: Section }
   | { name: "game-settings"; key: string; from: Section }
@@ -182,6 +185,8 @@ function Shell({ onDesktop }: { onDesktop: () => void }) {
           overview={overview}
           gameKey={screen.key}
           onBack={() => setScreen({ name: "game", key: screen.key, from: screen.from })}
+          onOpen={open}
+          onConvert={() => setScreen({ name: "convert", into: screen.key, back: screen })}
           onChanged={reload}
           onRemoved={async () => {
             await reload();
@@ -192,7 +197,15 @@ function Shell({ onDesktop }: { onDesktop: () => void }) {
       {overview && screen.name === "settings" && (
         <SettingsPage overview={overview} onSection={step} onLibrary={() => go("library")} onDesktop={onDesktop} onChanged={reload} onCloud={() => setScreen({ name: "cloud" })} onGuide={() => setScreen({ name: "guide" })} newer={newer} look={look} onUpdate={offer.open} />
       )}
-      {overview && screen.name === "convert" && <ConvertPage overview={overview} onSection={step} onBack={() => go("library")} onChanged={reload} />}
+      {overview && screen.name === "convert" && (
+        <ConvertPage
+          overview={overview}
+          into={"into" in screen ? screen.into : undefined}
+          onSection={step}
+          onBack={() => ("back" in screen ? setScreen(screen.back) : go("library"))}
+          onChanged={reload}
+        />
+      )}
       {overview && screen.name === "media" && <Media overview={overview} onOpen={open} onBack={() => go("library")} onSection={step} />}
       {overview && screen.name === "add" && (
         <AddGames
@@ -570,13 +583,16 @@ function Game({
   const [check, setCheck] = useState<StatusReport | null>(game?.lastCheck ?? null);
   const conflict = !!game?.conflict || check?.status === "conflict";
   const newer = newerGone ? undefined : sources?.newer;
-  // Its achievements and the other devices that have it.
+  // Who it syncs with (switched in its settings).
+  const links = useGameSync({ overview, current: gameKey, disabled: !!game?.running, onChanged, onOpen, onConvert: () => undefined });
+  const joined = links.nodes.filter((n) => n.kind !== "here" && n.joined === "mine");
+  // Its achievements, and the devices that have a game only the cloud has here.
   const [ach, setAch] = useState<{ unlocked: number; total: number } | null>(null);
   const [devs, setDevs] = useState<GameDevices | null>(null);
   useEffect(() => {
     achievementsApi.view(gameKey).then((v) => setAch(v.source && v.total > 0 ? { unlocked: v.unlocked, total: v.total } : null), () => setAch(null));
-    if (overview.cloud.kind !== "none") api.gameDevices(gameKey).then(setDevs, () => setDevs(null));
-  }, [gameKey, overview.cloud.kind]);
+    if (!game && overview.cloud.kind !== "none") api.gameDevices(gameKey).then(setDevs, () => setDevs(null));
+  }, [gameKey, !game, overview.cloud.kind]);
   // X: its options (Sheet.tsx), with the questions they ask and what they type.
   const { ask, dialog } = useAsk();
   const actions = useGameActions({ overview, gameKey, ask, onChanged, onRemoved });
@@ -844,9 +860,9 @@ function Game({
                   there={snapSide(newer.source.name, newer.snapshot, newer.here, marks, overview.deviceId, true)}
                   here={newer.here ? { ...snapSide(newer.hereName, newer.here, null, marks, overview.deviceId), tag: t.sources.here } : { name: newer.hereName, empty: true }}
                 />
-                {newer.source.take.kind === "convert" && (
+                {convertedHow(newer.source) && (
                   <div className="hh-row">
-                    <ConvertChip hint={t.sources.convertHint(newer.source.take.how)} />
+                    <ConvertChip hint={convertedHow(newer.source)!} />
                   </div>
                 )}
                 <div className="hh-row">
@@ -855,7 +871,7 @@ function Game({
                     onClick={() => (newer.source.key ? takeHere(newer.source, newer.snapshot) : setPickedElsewhere({ source: newer.source, snapshot: newer.snapshot }))}
                     disabled={busy || game?.running}
                   >
-                    {t.sources.take}
+                    {t.sources.takeHere}
                   </button>
                   <button
                     data-nav
@@ -880,11 +896,13 @@ function Game({
                     arrow={false}
                     there={{
                       ...snapSide(t.game.cloudSide, check.head, null, marks, overview.deviceId),
+                      byPlace: true,
                       newer: !!check.localAt && Date.parse(check.head.createdAt) > Date.parse(check.localAt),
                       plain: true,
                     }}
                     here={{
                       name: t.game.localSide,
+                      byPlace: true,
                       mark: marks[sources?.herePlatform ?? ""],
                       device: overview.deviceName,
                       mine: true,
@@ -1022,7 +1040,20 @@ function Game({
                   </dd>
                 </div>
               )}
-              {devs && devs.devices.length > 0 && (
+              {links.shown && !links.loading && (
+                <div>
+                  <dt>{links.bySteam ? t.savelib.syncRowSteam : t.savelib.syncRow}</dt>
+                  <dd className="hh-dd-chips">
+                    {joined.map((n) => (
+                      <span key={n.id} className="hh-sync-mark">
+                        <SyncMark node={n} size={20} />
+                      </span>
+                    ))}
+                    {joined.length === 0 && h.syncNone}
+                  </dd>
+                </div>
+              )}
+              {!game && devs && devs.devices.length > 0 && (
                 <div>
                   <dt>{h.devicesTitle}</dt>
                   <dd className="hh-dd-chips">
@@ -1080,13 +1111,13 @@ function Game({
           <section key={src.id}>
             <h2 className="hh-source-head">
               {src.kind === "device" ? <DeviceChip name={src.name} /> : <PlatformMark mark={marks[src.platform]} label={src.name} size={24} strong />}
-              {src.kind !== "version" && <span className="line-tag">{src.kind === "device" ? t.sources.ownTag : t.sources.sharedTag}</span>}
+              {src.kind === "device" && <span className="line-tag">{t.sources.ownTag}</span>}
               {src.devices
                 .filter((d) => src.kind !== "device" || d !== src.name)
                 .map((d) => (
                   <DeviceChip key={d} name={d} />
                 ))}
-              {src.take.kind === "convert" && <ConvertChip hint={t.sources.convertHint(src.take.how)} />}
+              {convertedHow(src) && <ConvertChip hint={convertedHow(src)!} />}
             </h2>
             <div className="hh-list">
               {src.snapshots.map((s) => {
@@ -1292,9 +1323,9 @@ function ElsewhereDialog({
         there={snapSide(source.name, snapshot, here, marks, deviceId, !!here && Date.parse(snapshot.createdAt) > Date.parse(here.createdAt))}
         here={here ? snapSide(hereName, here, null, marks, deviceId) : { name: hereName, empty: true }}
       />
-      {source.take.kind === "convert" && (
+      {convertedHow(source) && (
         <div className="hh-row">
-          <ConvertChip hint={t.sources.convertHint(source.take.how)} />
+          <ConvertChip hint={convertedHow(source)!} />
         </div>
       )}
       {never && <p className="hh-warn">{never}</p>}

@@ -42,17 +42,17 @@ enum Cmd {
     Snapshots { key: String },
     /// Restore a snapshot (current saves are protected first)
     Restore { key: String, id: String },
-    /// Show the save line a game could share with a version that keeps the
-    /// same saves in other folders, or answer
+    /// Show the version of a game it could sync with (another store's,
+    /// another platform's), or answer
     Join {
         key: String,
-        /// Share that line from here on (then sync with it)
+        /// Sync with that version from here on, on every device
         #[arg(long, conflicts_with_all = ["decline", "leave"])]
         accept: bool,
         /// Don't suggest that line again
         #[arg(long, conflicts_with = "leave")]
         decline: bool,
-        /// Stop sharing: back to this version's own line
+        /// Stop: this version's devices sync on a line of their own again
         #[arg(long)]
         leave: bool,
     },
@@ -437,7 +437,7 @@ fn run(cli: Cli) -> Result<()> {
                 return Ok(());
             }
             let Some(s) = join::suggestion(&ctx, &g)? else {
-                println!("没有可以共用的存档线");
+                println!("没有能一起同步的其他版本");
                 return Ok(());
             };
             println!("{}", serde_json::to_string_pretty(&s)?);
@@ -466,7 +466,7 @@ fn run(cli: Cli) -> Result<()> {
                     "{} {:<10} {:<20} {}",
                     if l.current { "*" } else { " " },
                     l.id,
-                    if l.shared { "共用".to_string() } else { l.name },
+                    if l.shared { "和其他设备同步".to_string() } else { l.name },
                     l.devices.join(", ")
                 );
             }

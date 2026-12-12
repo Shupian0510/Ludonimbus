@@ -16,7 +16,7 @@ import { useT } from "../i18n";
 import { sceneIs } from "../scene";
 import { ConvertChip, playedOf, SaveCompare, Side } from "./kit";
 import { currentOf, syncedOf } from "./Saves";
-import { useTakeHere } from "./SaveSources";
+import { convertedHow, useTakeHere } from "./SaveSources";
 import { Button, Hint, Icon } from "./ui";
 
 export function Progress({
@@ -134,6 +134,7 @@ export function Progress({
           arrow={false}
           there={{
             ...side(g.cloudSide, cloud, null),
+            byPlace: true,
             role: "cloud",
             newer: later === "cloud",
             plain: true,
@@ -146,6 +147,7 @@ export function Progress({
           }}
           here={{
             ...localSide(g.localSide),
+            byPlace: true,
             role: "local",
             newer: later === "here",
             plain: true,
@@ -176,7 +178,7 @@ export function Progress({
         </div>
         <SaveCompare
           there={{
-            ...side(g.cloudSide, check.head, null, { newer: newerThere, role: "cloud" }),
+            ...side(g.cloudSide, check.head, null, { newer: newerThere, role: "cloud", byPlace: true }),
             action: (
               <Button kind="primary" icon="download" onClick={onTakeNewer} disabled={game.running} title={running}>
                 {sv.addTitle}
@@ -206,7 +208,7 @@ export function Progress({
       <section className="progress decide">
         <SaveCompare
           there={{
-            ...side(g.cloudSide, check.head, base, { newer: true, role: "cloud" }),
+            ...side(g.cloudSide, check.head, base, { newer: true, role: "cloud", byPlace: true }),
             action: (
               <Button kind="primary" icon="download" onClick={onTakeNewer} disabled={game.running} title={running}>
                 {t.policy.take}
@@ -222,7 +224,7 @@ export function Progress({
 
   // Newer progress in another version: take it, or say no (it isn't offered again).
   if (newer) {
-    const convert = newer.source.take.kind === "convert" ? m.convertHint(newer.source.take.how) : null;
+    const convert = convertedHow(newer.source);
     return (
       <section className="progress decide">
         <SaveCompare
@@ -231,7 +233,7 @@ export function Progress({
             action: (
               <span className="progress-actions">
                 <Button kind="primary" onClick={() => take(newer.source, newer.snapshot)} disabled={game.running} title={running}>
-                  {m.take}
+                  {m.takeHere}
                 </Button>
                 <Button
                   kind="ghost"

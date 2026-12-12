@@ -105,6 +105,6 @@ To really delete some saves, delete them in the game, or delete the files in the
 
 ## Several versions of one game
 
-The Steam version, the Xbox version and one in an emulator share one progress automatically when their saves have the same format, see [Several versions of one game](./game-versions.md). For games bought on Steam, see [Games Steam installed](../steam/steam-cloud.md).
+Versions of one game with the same saves sync with each other by default (a Switch and its emulators, for example), and another store's version can be turned on, see [Several versions of one game](./game-versions.md). For games bought on Steam, see [Games Steam installed](../steam/steam-cloud.md).
 
 To look at saves, back them up and clean them up, see [Saves](./versions.md).

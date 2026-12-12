@@ -29,6 +29,7 @@ function Compare({ compare, platforms }: { compare: PromptCompare; platforms: Re
   const offer = there.newer && !compare.conflict;
   const side = (s: PromptSide, mine: boolean, other?: PromptSide | null): Side => ({
     name: s.name,
+    byPlace: compare.conflict,
     role: mine ? "local" : "cloud",
     mark: platforms[s.platform],
     device: s.device,

@@ -1,6 +1,6 @@
 # Games Steam installed
 
-Games you bought on Steam can be handed to Ludonimbus too: to keep a second copy of what Steam Cloud syncs, with history, or to let Ludonimbus do the syncing so the Steam version shares one progress with other platforms and other devices.
+Games you bought on Steam can be handed to Ludonimbus too: to keep a second copy of what Steam Cloud syncs, with history, or to let Ludonimbus do the syncing so the Steam version syncs one progress with other versions and other devices.
 
 ## Three choices
 
@@ -10,7 +10,7 @@ Every game Steam installed has three choices, named the same everywhere:
 |---|---|---|
 | **Don't back up** | Leaves the game alone; Steam Cloud keeps syncing | Games that need no save history |
 | **Back up** | Steam Cloud keeps syncing. Ludonimbus keeps a history after the game exits and **never writes into the game's saves** | Save history and going back to an earlier save, with everything else unchanged |
-| **Sync** | Ludonimbus syncs instead of Steam Cloud: the newest saves come down before a Steam launch and go up after | Sharing progress with the Xbox version, an emulator, or a device on another account, or keeping [a device's own saves](../sync/devices.md#independent) |
+| **Sync** | Ludonimbus syncs instead of Steam Cloud: the newest saves come down before a Steam launch and go up after | Syncing with the Xbox version, another store's version or a device on another account, or letting [one device play its own game](../sync/devices.md#independent) |
 
 Games without Steam Cloud have two: "Leave" and "Sync". With "Sync", Ludonimbus syncs them like non-Steam games.
 
@@ -85,5 +85,5 @@ Before uninstalling Ludonimbus, set every synced game back to "Back up".
 ## Playing in several places
 
 - **One Steam account, several devices**: choose "Sync" on each, and continue as with any other game.
-- **The Steam version and an Xbox or emulator version**: see [Several versions of one game](../sync/game-versions.md).
-- **One account, several people playing their own game**: each person's device chooses "Keep this device's own", see [Multiple devices](../sync/devices.md#independent).
+- **The Steam version and the Xbox or another store's version**: choose "Sync" for the Steam version here first, then turn the other version on in the "Sync" row on the game's page, see [Several versions of one game](../sync/game-versions.md).
+- **One account, several people playing their own game**: choose "Sync" on each person's device, then turn off this device's switch in the "Sync" row on the game's page, see [Multiple devices](../sync/devices.md#independent).

@@ -30,7 +30,7 @@ A game with a conflict is marked "Save conflict" in the game library, and the "N
 - **Another device uploaded while you were playing.** For example, the same game was open on two devices at once. When you quit, Ludonimbus tells you that the other device also uploaded new saves: both are in the cloud, and you're asked which to use at the next launch (or you can sort it out in Ludonimbus).
 - **You chose "Play with this PC's saves" at launch.** The cloud had newer saves and you started before they were downloaded, see [How long it waits](./how-it-works.md#waiting).
 - **A new device that already has saves.** At its first sync, the saves on it differ from the newest in the cloud.
-- **Two versions start sharing progress** and each has progress of its own, see [Several versions of one game](./game-versions.md#ask-once).
+- **You turn on sync between two versions** and each has progress of its own, see [Several versions of one game](./game-versions.md#sync-row).
 
 When both sides hold exactly the same saves, it isn't a conflict.
 

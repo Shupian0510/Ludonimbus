@@ -48,6 +48,12 @@ pub struct AppConfig {
     /// own instead of joining the one its other devices share
     /// (docs/archive/plan-v2.md, section 7).
     pub independent_saves: bool,
+    /// A version of a game that is new to this device syncs by itself with
+    /// another version that keeps the same save files, as the app's rules
+    /// say: the Switch and its emulators, a game on two platforms
+    /// ([`crate::versions`]). On unless turned off; for one game the switches
+    /// on its page decide.
+    pub cross_sync: bool,
     /// Before playing, how long the launch wrapper waits for the cloud at
     /// most; then the game starts with the saves on this device. A newer
     /// version that is being downloaded by then is waited for, unless the
@@ -206,6 +212,7 @@ impl Default for AppConfig {
             handheld: HandheldMode::Auto,
             nx_lan: false,
             independent_saves: false,
+            cross_sync: true,
             launch_wait_secs: 10,
             exit_wait_secs: 10,
             wait_for_upload: false,

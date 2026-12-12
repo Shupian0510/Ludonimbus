@@ -1,5 +1,5 @@
 import { useNxInbox } from "../nxInbox";
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { busyKeys, useActivities } from "../activity";
 import { api, type EmulatorView, errorText, type GameSource, type GameView, type HandheldInfo, type Overview, type Shelf, type StatusReport } from "../api";
 import { type Category, categorize, categoryList, KINDS } from "../category";
@@ -11,6 +11,7 @@ import { currentLang, msg, useT } from "../i18n";
 import { sceneIs } from "../scene";
 import { type SourceGroup, tagText } from "../source";
 import { notBackedUp, syncRuleOf, syncRuleText } from "../syncRule";
+import { useFlip } from "../useFlip";
 import { AddToSteam } from "./AddToSteam";
 import { EmulatorPanel } from "./EmulatorPanel";
 import { ArtPicker } from "./ArtPicker";
@@ -856,7 +857,7 @@ export function Library({
   const dragged = useRef(false);
   const gridRef = useRef<HTMLDivElement>(null);
   // Cards slide to their new places when the order changes.
-  useFlip(gridRef);
+  useFlip(gridRef, ".card[data-key]");
   // Choosing several cards (「选择」): which, by card key.
   const [selecting, setSelecting] = useState(false);
   const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
@@ -2208,34 +2209,4 @@ function DragGhost({ card, x, y }: { card: Card | undefined; x: number; y: numbe
       <span className="drag-ghost-name">{card.name}</span>
     </div>
   );
-}
-
-/**
- * Cards slide from where they were to where they are when the library's
- * order changes (FLIP: their places are measured after each render, relative
- * to the container so scrolling doesn't count). Transform only; none when
- * the user asks for less motion.
- */
-function useFlip(ref: React.RefObject<HTMLElement>) {
-  const last = useRef(new Map<string, { x: number; y: number }>());
-  useLayoutEffect(() => {
-    const root = ref.current;
-    if (!root) return;
-    const base = root.getBoundingClientRect();
-    const now = new Map<string, { x: number; y: number }>();
-    const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-    root.querySelectorAll<HTMLElement>(".card[data-key]").forEach((el) => {
-      const r = el.getBoundingClientRect();
-      const p = { x: r.left - base.left, y: r.top - base.top };
-      now.set(el.dataset.key!, p);
-      const before = last.current.get(el.dataset.key!);
-      if (!before || reduce || !el.animate) return;
-      const dx = before.x - p.x;
-      const dy = before.y - p.y;
-      // Only a move between places, not the grid growing or a scroll.
-      if (Math.abs(dx) < 2 && Math.abs(dy) < 2) return;
-      el.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "translate(0, 0)" }], { duration: 260, easing: "cubic-bezier(0.22, 1, 0.36, 1)" });
-    });
-    last.current = now;
-  });
 }

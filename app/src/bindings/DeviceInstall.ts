@@ -23,6 +23,16 @@ synced?: string, syncedAt?: string,
  */
 platform?: string, 
 /**
+ * Which version of the game it is ([`v2::Line::def`],
+ * [`v2::Line::kind`]). Records of versions before 1.2 don't say.
+ */
+def?: string, kind?: string, 
+/**
+ * Steam Cloud keeps its saves there, and Ludonimbus only stores
+ * versions of them ([`GameEntry::backup_only`]).
+ */
+backupOnly?: boolean, 
+/**
  * The snapshots versions waiting on that device take files from: kept
  * for it like `synced`, until those versions are uploaded.
  */

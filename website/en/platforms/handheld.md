@@ -58,7 +58,8 @@ The guide can be skipped at any point (Y skips a step, B on the first page skips
 - **Game library**: the saves of all your games with their sync status, including the ones that are only in the cloud: open one and press "Restore to this device"; with the game found here it uses this device's program, otherwise it adds the saves alone, then takes the progress from the cloud.
 - **Game page**: when it last synced, "Sync", and the same [list of saves](../sync/versions.md) as on the desktop: pick one, A for "Restore", X for "Cross-platform…". A replacement can be undone.
 - **Conflicts**: choose "Use cloud saves" or "Use this PC's saves" right there.
-- The saves of the game's other versions, and of devices that keep their own, are in the list too: A for "Use here", X for "Cross-platform…".
+- The saves of versions that don't sync with this one, and of devices with their sync off, are in the list too: A for "Use this save", X for "Cross-platform…".
+- **Who it syncs with**: at the top of "Game settings", one row per device or version. The joined ones sync one progress; press A to turn one on or off, the same as in the ["Sync" row](../sync/game-versions.md#sync-row) on the desktop.
 - **Game files**: back up and restore. Where this device doesn't know where they go yet, a folder is picked with the file browser; files that weren't uploaded back then are picked there one by one too.
 
 Changing the save location of a game already in the library is still done in the desktop view; the big screen's settings page and menu have "Switch to the desktop view".

@@ -202,6 +202,11 @@ pub struct GameRecord {
     pub lines: Vec<Line>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
+    /// Which of the game's versions sync with each other, where a user set
+    /// it: at most one for each version, the one made last. Versions before
+    /// 1.2 keep them as they are.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sync: Vec<SyncChoice>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub notes: String,
     /// Set on the record that lost when two devices created the same game.
@@ -316,6 +321,51 @@ pub struct LineBind {
     pub map: Vec<crate::bind::Bind>,
     #[serde(flatten)]
     pub extra: Extra,
+}
+
+/// What a user set for one version of a game in the game page's 「同步」 row:
+/// the save line it syncs on, on every device that has that version
+/// ([`crate::versions`]). Without one the defaults hold.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncChoice {
+    /// The version: which files it keeps ([`Line::def`]) and what kind of
+    /// install it is ([`Line::kind`]).
+    pub def: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// On: the folder ([`Line::path`]) of the line it shares with another
+    /// version. None is off: it syncs on the line of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<String>,
+    /// Where the device that set it was on the line the version leaves. How
+    /// to go on from there was settled on that device, for every device that
+    /// was on that line no further than that. None when that device wasn't
+    /// on that line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<LineAt>,
+    /// The newest version of the version's own line when it was first turned
+    /// on. While that still is the newest, nobody went on there, and turning
+    /// it off continues that line with the saves the version has by then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left: Option<String>,
+    /// The device that set it, by name.
+    pub by: String,
+    pub at: DateTime<Utc>,
+    #[serde(flatten)]
+    pub extra: Extra,
+}
+
+/// A version of a save line, as a device that was at it names it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LineAt {
+    /// The line's folder ([`Line::path`]).
+    pub path: String,
+    pub id: String,
+    /// What that version contains; empty when the device doesn't know.
+    #[serde(default, skip_serializing_if = "Vv::is_empty")]
+    pub vv: Vv,
 }
 
 fn shared() -> String {

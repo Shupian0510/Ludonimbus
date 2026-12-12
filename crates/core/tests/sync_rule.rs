@@ -1,7 +1,9 @@
 //! A game whose saves are the same files on PC and on the Switch (its rule:
 //! [`RULE`], laid out like Stardew Valley's) shares one save line between
 //! its PC version and its Switch version (an emulator here), with the
-//! bindings the rule gives, asked once (docs/archive/plan-v2.md, section 6).
+//! bindings the rule gives: by itself on the version's first sync
+//! ([`on_by_default`]), or when the user turns it on for a version that has
+//! synced before (docs/archive/plan-v2.md, section 6).
 //! Stardew Valley itself doesn't: its farms are compressed on the Switch, so
 //! its rule converts them on the way, and such a pair is never offered a
 //! line ([`stardew_valley_is_not_offered`]).
@@ -21,6 +23,7 @@ use ludonimbus_core::join::{self, Fit};
 use ludonimbus_core::snapshot::{self, Trigger};
 use ludonimbus_core::switch::{self, SaveKind};
 use ludonimbus_core::sync::{self, Ctx, Outcome, Resolution, Skip, Status};
+use ludonimbus_core::versions;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -357,6 +360,7 @@ fn a_game_with_the_same_files_shares_one_line_between_pc_and_switch() {
     let root = tmp.path();
     pc_first(root);
     switch_first(root);
+    on_by_default(root);
     from_06(root);
     stardew_valley_is_not_offered(root);
 }
@@ -630,13 +634,82 @@ fn leave_and_decline(root: &Path, store: &Logged, s1: &Device) {
     assert!(s1.suggestion().is_none());
     assert!(matches!(s1.sync(), Outcome::UpToDate));
 
-    // The line S1 has now is on the card too. Switch versions take part in
-    // the PC's line (S2 still does), so it is the line they left: a PC
-    // version is not offered it.
+    // The line S1 has now is on the card too, and it is the Switch version's
+    // on every device: S2 goes there with its next sync, without a question.
     assert_eq!(store.record("stardew").lines.len(), 2, "{:?}", store.record("stardew").lines);
+    let s2 = Device { home: root.join("home-S2"), dir: root.join("dev-S2"), key: "stardew-eden-2".into(), store: store.clone(), switch: true, game: &FARM };
+    let ctx = s2.ctx();
+    versions::learn(&ctx.cfg, ctx.cloud().unwrap()).unwrap();
+    assert_eq!(pulled(s2.sync()), own);
+    assert!(s2.entry().bind.is_empty());
+    assert_eq!(s2.read_farm("Farm_1"), s1.read_farm("Farm_1"));
+
+    // A PC version that keeps its farms only, new to the cloud, is offered
+    // the Switch version's line: the rule says the files are the same.
     let p5 = Device::pc_with(root, store, "P5", "stardew-p5", "{data}/TestFarm/Saves/**");
     p5.farm("Farm_9", "<SaveGame>p5</SaveGame>", "1.6.15");
-    assert!(p5.suggestion().is_none_or(|s| s.rule.is_none()));
+    assert_eq!(p5.suggestion().map(|s| (s.record, s.fit, s.rule.is_some())), Some(("stardew-eden".to_string(), Fit::Ready, true)));
+}
+
+/// Syncing across the rule's platforms is on by default: a version that
+/// syncs for the first time shares the other platform's line without being
+/// asked. Different progress is a conflict, never written over. Turned off,
+/// it stays off and can be turned on again.
+fn on_by_default(root: &Path) {
+    let store = Logged::default();
+
+    // S20: the Switch version in Eden uploads first.
+    let s20 = Device::switch(root, &store, "S20", "stardew-eden");
+    s20.farm("Farm_1", "<SaveGame>farm</SaveGame>", "1.6.15");
+    write(&s20.saves().join("startup_preferences"), b"switch settings");
+    let first = uploaded(s20.sync());
+
+    // P20: the PC version with the same farm. Nobody is asked: its first
+    // sync shares the Switch version's line through the rule's bindings.
+    let p20 = Device::pc(root, &store, "P20", "stardew");
+    p20.farm("Farm_1", "<SaveGame>farm</SaveGame>", "1.6.15");
+    write(&p20.other().join("default_options"), b"pc settings");
+    assert!(matches!(p20.sync(), Outcome::UpToDate));
+    let entry = p20.entry();
+    assert_eq!(entry.bind, vec![Bind::some(NX, PC, "*/*")]);
+    assert!(entry.record.is_some() && entry.declined.is_empty());
+    assert!(!store.has_record("stardew"));
+    assert_eq!(p20.status(), Status::Synced);
+
+    // Progress goes both ways from here on.
+    p20.farm("Farm_1", "<SaveGame>farm, pc day 2</SaveGame>", "1.6.15");
+    let from_pc = uploaded(p20.sync());
+    assert_ne!(from_pc, first);
+    assert_eq!(pulled(s20.sync()), from_pc);
+    assert_eq!(s20.read_farm("Farm_1").as_deref(), Some("<SaveGame>farm, pc day 2</SaveGame>"));
+    assert_eq!(s20.read(&s20.saves().join("startup_preferences")).as_deref(), Some("switch settings"));
+
+    // P21: another PC with other progress of its own. It shares the line too,
+    // and the difference is the user's to settle: nothing is written.
+    let p21 = Device::pc(root, &store, "P21", "stardew");
+    p21.farm("Farm_1", "<SaveGame>another farm</SaveGame>", "1.6.15");
+    assert!(matches!(p21.sync(), Outcome::Conflict { .. }));
+    assert!(!p21.entry().bind.is_empty());
+    assert_eq!(p21.read_farm("Farm_1").as_deref(), Some("<SaveGame>another farm</SaveGame>"));
+
+    // Turned off on P20: a line of its own version, and it stays off.
+    let ctx = p20.ctx();
+    uploaded(join::leave(&ctx, &ctx.game(&p20.key).unwrap()).unwrap());
+    let entry = p20.entry();
+    assert!(entry.bind.is_empty() && entry.declined.len() == 1);
+    assert!(p20.suggestion().is_none());
+    assert!(matches!(p20.sync(), Outcome::UpToDate));
+    assert!(p20.entry().bind.is_empty());
+
+    // The switch is still there, and turns it on again.
+    let ctx = p20.ctx();
+    let game = ctx.game(&p20.key).unwrap();
+    let row = versions::row(&ctx, &game).unwrap();
+    let switches: Vec<_> = row.versions.iter().map(|v| (v.platform.as_str(), v.on, v.block)).collect();
+    assert_eq!(switches, [("emu:eden", false, None)]);
+    assert!(matches!(versions::turn(&ctx, &game, &row.versions[0].id, true).unwrap(), Outcome::UpToDate));
+    let entry = p20.entry();
+    assert!(!entry.bind.is_empty() && entry.declined.is_empty());
 }
 
 /// The Switch version uploads first, with files that are no PC version's;

@@ -1,22 +1,14 @@
-//! Save lines: which line a game follows on this device, sharing a line with
-//! a version that keeps the same saves in other folders (`join`), and taking
-//! the progress of another line.
+//! Who a game syncs with: the 「同步」 row of its page (`versions`), the save
+//! line it follows on this device, and taking the progress of another line.
 
 use super::overview::{platform_marks, PlatformMark};
 use super::saves::too_new_ids;
 use super::{blocking, restoring_while_running, with_free_game, with_game, CmdResult};
-use anyhow::bail;
 use ludonimbus_core::sync::{self, Outcome};
-use ludonimbus_core::{config, join, presence, savelib, state};
+use ludonimbus_core::{config, presence, savelib, state, versions};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use ts_rs::TS;
-
-/// The save lines the game can follow on this device.
-#[tauri::command]
-pub async fn game_lines(key: String) -> CmdResult<Vec<sync::LineInfo>> {
-    blocking(move || with_game(&key, sync::lines)).await
-}
 
 /// Make the game follow another save line on this device: `kind` is
 /// `shared`, `independent` (with a `name` for the line, or none) or `follow`
@@ -35,79 +27,38 @@ pub async fn use_game_line(key: String, kind: String, line: Option<String>, name
     .await
 }
 
-/// The save line the game could share with a version that keeps the same
-/// saves in other folders, and which folder is which. Nothing changes.
-#[tauri::command]
-pub async fn join_suggestion(key: String) -> CmdResult<Option<join::Suggestion>> {
-    blocking(move || with_game(&key, join::suggestion)).await
-}
-
-/// Another version's line the game can share (「共用进度」, an advanced
-/// choice in the version bar's menu), with how that version is called.
+/// A game page's 「同步」 row, with how to show the programs the versions run
+/// in.
 #[derive(Serialize, TS)]
 #[serde(rename_all = "camelCase")]
-pub struct ShareOffer {
-    suggestion: join::Suggestion,
-    /// The version whose line it is ("Xbox", "Steam", "Ryujinx").
-    label: String,
-}
-
-/// [`join_suggestion`] when it fits: the two versions' saves are the same
-/// files, or a rule says so. `None` otherwise; nothing changes.
-#[tauri::command]
-pub async fn share_offer(key: String) -> CmdResult<Option<ShareOffer>> {
-    blocking(move || {
-        with_game(&key, |ctx, g| {
-            let Some(s) = join::suggestion(ctx, g)?.filter(|s| s.fit == join::Fit::Ready) else { return Ok(None) };
-            let label = match platform_marks(&ctx.cfg, [s.platform.as_str()]).remove(&s.platform) {
-                Some(mark) => mark.label,
-                None if !s.from.is_empty() => s.from.clone(),
-                None => s.device.clone(),
-            };
-            Ok(Some(ShareOffer { suggestion: s, label }))
-        })
-    })
-    .await
-}
-
-/// What the user answered to [`join_suggestion`]: `accept` (with the
-/// suggestion) shares the line and syncs with it, `decline` (with the
-/// suggestion) never suggests it again, `leave` stops sharing.
-#[tauri::command]
-pub async fn join_answer(key: String, answer: String, suggestion: Option<join::Suggestion>) -> CmdResult<Option<Outcome>> {
-    blocking(move || {
-        if answer == "decline" {
-            let Some(s) = suggestion else { bail!("no suggestion") };
-            join::decline(&key, &s.def)?;
-            return Ok(None);
-        }
-        let running = ludonimbus_core::tr!("游戏正在运行，退出游戏后再改", "The game is running; change this after you quit");
-        with_free_game(&key, running, |ctx, g| match (answer.as_str(), &suggestion) {
-            ("accept", Some(s)) => join::accept(ctx, g, s),
-            ("leave", _) => join::leave(ctx, g),
-            _ => bail!("unknown answer"),
-        })
-        .map(Some)
-    })
-    .await
-}
-
-#[derive(Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct LineList {
-    lines: Vec<sync::LineInfo>,
+pub struct GameSync {
+    row: versions::SyncRow,
+    /// What this version runs on ([`sync::platform`]).
+    platform: String,
     platforms: BTreeMap<String, PlatformMark>,
 }
 
-/// The game's save lines, who is on each with what, and how to show that.
+/// Which devices and other versions the game syncs with, and which it could
+/// ([`versions::row`]). Nothing changes.
 #[tauri::command]
-pub async fn game_line_members(key: String) -> CmdResult<LineList> {
+pub async fn game_sync(key: String) -> CmdResult<GameSync> {
     blocking(move || {
         with_game(&key, |ctx, g| {
-            let lines = sync::lines(ctx, g)?;
-            let platforms = platform_marks(&ctx.cfg, lines.iter().flat_map(|l| l.members.iter().map(|m| m.platform.as_str())));
-            Ok(LineList { lines, platforms })
+            let row = versions::row(ctx, g)?;
+            let platforms = platform_marks(&ctx.cfg, row.versions.iter().map(|v| v.platform.as_str()));
+            Ok(GameSync { row, platform: sync::platform(g), platforms })
         })
+    })
+    .await
+}
+
+/// Turn syncing with another version of the game on or off, for this version
+/// on every device ([`versions::turn`]). `version`: its id in the row.
+#[tauri::command]
+pub async fn turn_sync(key: String, version: String, on: bool) -> CmdResult<Outcome> {
+    blocking(move || {
+        let running = ludonimbus_core::tr!("游戏正在运行，退出游戏后再改", "The game is running; change this after you quit");
+        with_free_game(&key, running, |ctx, g| versions::turn(ctx, g, &version, on))
     })
     .await
 }

@@ -3279,88 +3279,201 @@ html.toast-window, html.toast-window body, html.toast-window #root { background:
 @keyframes ach-out { to { transform: translateY(-14px); opacity: 0; } }
 
 /* Save library: versions of one game, applying saves (docs/archive/plan-phase5.md §5) */
-.version-bar {
+/* 「同步」 on a game's page (SyncRow.tsx): a mark for each device and each version. The ones that sync
+   one progress are joined by a line (.mine, this device's); with this device's sync off, the line
+   between the others is grey (.others). A dashed mark syncs with nobody. A mark with a switch on it is
+   the switch. */
+.gsync {
   display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 10px;
+  align-items: flex-start;
+  gap: 8px 14px;
   margin-bottom: 14px;
 }
-/* What the row is about: 「设备 ?」, as 「版本 ?」 over the version cards. */
-.version-bar-label {
+.gsync-label {
+  flex: none;
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  margin-right: 2px;
+  height: 32px;
   color: var(--muted);
   font-size: 12px;
 }
-.version-bar .chips {
-  margin: 0;
+.gsync-list {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
 }
-/* Who is on a save line: the ones joined in one outline share one progress;
-   a dashed outline is a line a device keeps to itself. Each outline starts
-   with a word that says so (.line-cap). */
-.line-group {
+.gsync-node {
+  --link: var(--accent);
+  position: relative;
   display: inline-flex;
-  align-items: stretch;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: rgba(56, 189, 248, 0.06);
-  color: var(--text-2);
-  font-size: 12px;
+  max-width: 100%;
 }
-.line-group.own {
-  border-style: dashed;
-  background: transparent;
+.gsync-node.others,
+.gsync.by-steam .gsync-node {
+  --link: #56637a;
 }
-/* Devices whose lists of games have it but that are on no line (presence). */
-.line-group.elsewhere {
-  border-color: rgba(125, 143, 163, 0.28);
-  background: transparent;
-  color: var(--muted);
+.gsync-node.mine + .gsync-node.mine,
+.gsync-node.others + .gsync-node.others {
+  margin-left: 14px;
 }
-.member {
+/* The line to the mark before it, with an end on each of the two. The mark slides into place at the same pace
+   (useFlip), so the line is drawn from its side: from the other one it would lie over that one's switch on the way. */
+.gsync-node::before {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  top: calc(50% - 4px);
+  right: calc(100% - 4px);
+  width: 30px;
+  height: 8px;
+  background:
+    radial-gradient(circle at 4px 4px, var(--link) 3px, transparent 3.5px),
+    radial-gradient(circle at calc(100% - 4px) 4px, var(--link) 3px, transparent 3.5px),
+    linear-gradient(var(--link), var(--link)) 4px 3px / calc(100% - 8px) 2px no-repeat;
+  transform: scaleX(0);
+  transform-origin: right;
+  pointer-events: none;
+  transition: transform var(--dur-3) var(--ease-out);
+}
+.gsync-node.mine + .gsync-node.mine::before,
+.gsync-node.others + .gsync-node.others::before {
+  transform: none;
+}
+/* Being turned on: it runs along the line until the saves are in step. */
+.gsync-node.busy::before {
+  background: repeating-linear-gradient(90deg, var(--link) 0 5px, transparent 5px 10px) 0 3px / calc(100% + 10px) 2px no-repeat;
+  animation: gsync-run 420ms linear infinite;
+}
+@keyframes gsync-run {
+  from {
+    background-position-x: -10px;
+  }
+  to {
+    background-position-x: 0;
+  }
+}
+.gsync-chip {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 3px 10px;
-  border: 0;
+  gap: 8px;
+  max-width: 100%;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 999px;
   background: transparent;
+  color: var(--muted);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+/* One tooltip: the mark's own, not those of the names on it. */
+.gsync-chip > * {
+  pointer-events: none;
+}
+.gsync-chip .pmark,
+.gsync-chip .dev {
   color: inherit;
   font-size: inherit;
-  white-space: nowrap;
 }
-.member:not(:first-child) {
-  border-left: 1px solid var(--line);
+.gsync-chip .pmark + .dev {
+  color: var(--text-2);
 }
-button.member {
-  color: var(--text);
+/* Off, and it can be turned on: plainer to see than one that can't. */
+button.gsync-chip {
+  border-color: rgba(165, 178, 197, 0.36);
+  color: var(--text-2);
   cursor: pointer;
 }
-button.member:first-child {
-  border-radius: 999px 0 0 999px;
+.gsync-node.blocked .gsync-chip {
+  border-color: var(--line-strong);
+  color: var(--muted);
 }
-button.member:last-child {
-  border-radius: 0 999px 999px 0;
+button.gsync-chip:hover {
+  border-color: var(--accent);
+  color: var(--text);
 }
-button.member:only-child {
+.gsync-node.mine .gsync-chip {
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+.gsync-node.others .gsync-chip,
+.gsync.by-steam .gsync-node.mine .gsync-chip {
+  border: 1px solid var(--line-strong);
+  background: transparent;
+  color: var(--text-2);
+}
+.gsync-node.here .gsync-chip {
+  color: var(--text);
+}
+.gsync-node.mine button.gsync-chip:hover {
+  border-color: var(--accent);
+  background: rgba(56, 189, 248, 0.2);
+}
+button.gsync-chip[role="switch"] {
+  padding-right: 9px;
+}
+button.gsync-chip[aria-disabled] {
+  cursor: default;
+}
+/* The switch on a mark: as .toggle, small. */
+.gsync-switch {
+  flex: none;
+  position: relative;
+  width: 28px;
+  height: 16px;
+  margin-left: 2px;
   border-radius: 999px;
+  background: #34405a;
+  transition: background-color var(--dur-2) ease;
 }
-button.member:hover {
-  background: rgba(56, 189, 248, 0.14);
+.gsync-switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #ffffff;
+  transition: transform var(--dur-3) var(--ease-spring);
 }
-.line-cap {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 3px 9px 3px 10px;
+[aria-checked="true"] > .gsync-switch {
+  background: var(--primary);
+}
+[aria-checked="true"] > .gsync-switch::after {
+  transform: translateX(12px);
+}
+[aria-disabled] > .gsync-switch {
+  opacity: 0.5;
+}
+/* Why a mark has no line and no switch, in a word. */
+.gsync-tag {
+  flex: none;
+  padding-left: 8px;
+  border-left: 1px solid var(--line);
   color: var(--muted);
   font-size: 11.5px;
-  white-space: nowrap;
 }
-.line-group:not(.own):not(.elsewhere) .line-cap {
+button.gsync-chip:hover .gsync-tag {
   color: var(--accent-text);
+}
+.gsync-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 32px;
+  margin-left: auto;
+}
+.gsync-actions .link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
 }
 .banner.join-row {
   padding: 8px 14px;
@@ -3423,17 +3536,6 @@ button.member:hover {
 }
 .check-line label {
   cursor: pointer;
-}
-.version-bar-actions {
-  display: flex;
-  gap: 14px;
-  margin-left: auto;
-}
-.version-bar-actions .link {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 13px;
 }
 .pick-list {
   display: flex;
@@ -4164,7 +4266,8 @@ button.member:hover {
 .hh-card.missing .hh-card-name {
   color: var(--muted);
 }
-.hh button[data-nav]:not(.hh-card):not(.hh-wide) {
+/* One `:not` with both: two of them weigh more than the looks below (the primary button, a chosen chip…), which then never show. */
+.hh button[data-nav]:not(.hh-card, .hh-wide) {
   display: inline-flex;
   align-items: center;
   gap: 10px;
@@ -4186,7 +4289,12 @@ button.member:hover {
   border-color: transparent;
   font-weight: 600;
 }
-.hh button[data-nav]:not(.hh-card):not(.hh-wide)[data-current] {
+/* The letter of a button mark is a hole in it. */
+.hh button[data-nav].primary .hh-glyph {
+  border-radius: 50%;
+  background: var(--bg);
+}
+.hh button[data-nav]:not(.hh-card, .hh-wide)[data-current] {
   outline: 3px solid var(--accent);
   outline-offset: 3px;
 }
@@ -4274,9 +4382,80 @@ button.member:hover {
   gap: 20px;
   text-align: left;
 }
-.hh .hh-list-row.on,
-.hh .hh-chip.on {
+.hh button.hh-list-row.on,
+.hh button.hh-chip.on {
   border-color: var(--accent);
+}
+/* Who a game syncs with (handheld/GameSettings.tsx): a dot for each, filled while it is on, and a
+   line down the list that joins the ones in step. */
+.hh-syncs {
+  --link: var(--accent);
+}
+.hh .hh-sync {
+  position: relative;
+  align-items: center;
+}
+.hh-sync-dot {
+  position: relative;
+  z-index: 2;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--muted);
+  border-radius: 50%;
+  background: var(--panel);
+  transition:
+    background-color var(--dur-2) ease,
+    border-color var(--dur-2) ease;
+}
+.hh-sync.others,
+.hh-syncs.by-steam .hh-sync {
+  --link: #56637a;
+}
+.hh-sync.mine .hh-sync-dot,
+.hh-sync.others .hh-sync-dot {
+  border-color: var(--link);
+  background: var(--link);
+}
+/* From the middle of the row before it to the middle of its own (8px: the list's gap). */
+.hh-sync::before {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  left: 29px;
+  top: calc(-50% - 8px);
+  width: 2px;
+  height: calc(100% + 8px);
+  background: var(--link);
+  transform: scaleY(0);
+  transform-origin: top;
+  transition: transform var(--dur-3) var(--ease-out);
+}
+.hh-sync.mine + .hh-sync.mine::before,
+.hh-sync.others + .hh-sync.others::before {
+  transform: none;
+}
+.hh-sync .gsync-tag {
+  font-size: 0.8em;
+}
+.hh-sync-state {
+  margin-left: auto;
+  color: var(--muted);
+}
+.hh-sync[aria-checked="true"] .hh-sync-state {
+  color: var(--accent);
+}
+.hh .hh-sync[aria-disabled] {
+  opacity: 1;
+}
+.hh-sync-note {
+  min-height: 1.5em;
+  white-space: pre-line;
+}
+.hh-sync-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 /* A place a game's saves may be (handheld/FindSaves.tsx): a tick, the place with why it is offered under it, 「很可能」. */
 .hh .hh-find .k {
@@ -4319,6 +4498,9 @@ button.member:hover {
   color: var(--muted);
 }
 .hh-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
   margin-top: 16px;
   padding: 14px 18px;
   border-radius: var(--radius);
@@ -4331,6 +4513,9 @@ button.member:hover {
 }
 .hh-banner p {
   margin: 0;
+}
+.hh-banner > .hh-row {
+  margin: 4px 0;
 }
 .hh-warn {
   color: #f6d49c;
@@ -4989,6 +5174,9 @@ button.member:hover {
   align-items: center;
   gap: 6px 14px;
 }
+.savecard-facts .pmark + .dev {
+  margin-left: -6px;
+}
 .savecard-action {
   margin-top: auto;
   padding-top: 2px;
@@ -5239,20 +5427,8 @@ button.member:hover {
 .hh .hh-chip {
   gap: 10px;
 }
-.hh .hh-banner .compare {
-  margin-bottom: 4px;
-}
 .hh-source-head .dev {
   font-weight: 400;
-}
-/* Version bar marks: the program, then the device. */
-.member .pmark,
-.member .dev {
-  font-size: 12px;
-}
-.member .pmark + .dev {
-  padding-left: 7px;
-  border-left: 1px solid rgba(125, 143, 163, 0.25);
 }
 .member-tag {
   padding: 0 6px;
@@ -5509,7 +5685,7 @@ code.sample {
   border-radius: 50%;
   background: var(--warn);
 }
-/* "单独存" / "共用" after a device's name in a group head. */
+/* 「同步已关」 after a device's name in a group head. */
 .line-tag {
   padding: 1px 7px;
   border-radius: 9px;
@@ -6020,7 +6196,7 @@ code.sample {
   font-size: 15px;
 }
 .hh-banner-row {
-  display: flex;
+  flex-direction: row;
   align-items: center;
   justify-content: space-between;
   gap: 20px;
