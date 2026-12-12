@@ -312,6 +312,7 @@ export function VersionBarView({
   onOpen,
   line,
   chips = true,
+  links = true,
 }: {
   overview: Overview;
   current: string;
@@ -319,15 +320,21 @@ export function VersionBarView({
   line: SaveLineState;
   /** The other versions' chips (the game page has them in its progress cards instead). */
   chips?: boolean;
+  /** 「关联其他版本…」 at the end (the game page has it in 「更多」 instead). */
+  links?: boolean;
 }) {
   const t = useT();
   const s = t.savelib;
   const { me, game, members, lines, devs, groups, elsewhere, hereLabel, menu, fresh, adding, add, split, openLink, dialog } = line;
 
-  // Each mark: what the saves are made on (the program's own icon), and on which device.
+  // Each mark is a device. What its saves are made on (the program's own icon and name) is said only
+  // where it isn't what this page's version runs on: the same name on every mark says nothing.
+  const platformOf = (id: string, marks: PlatformMarks | undefined) => {
+    const mark = marks?.[id];
+    return mark && mark.label !== hereLabel ? <PlatformMark mark={mark} size={15} /> : null;
+  };
   const hereMark = me && (
     <>
-      <PlatformMark mark={me.source.logo ? { label: hereLabel, logo: me.source.logo } : null} label={hereLabel} size={15} />
       <DeviceChip name={overview.deviceName} label={s.here} here />
       {!game?.autoSync && game && <span className="member-tag">{game.store ? t.library.idle : s.manual}</span>}
       {game?.autoSync && game.auto.on && (
@@ -346,14 +353,27 @@ export function VersionBarView({
       </Menu>
     ) : (
       <span key={`${m.device}/${m.platform}/${i}`} className="member">
-        <PlatformMark mark={lines?.platforms[m.platform]} size={15} />
+        {platformOf(m.platform, lines?.platforms)}
         <DeviceChip name={m.device} kind={m.kind} />
       </span>
     );
+  /** What a group of marks is, in a word before them. */
+  const cap = (icon: string, text: string) => (
+    <span className="line-cap">
+      <Icon name={icon} size={12} />
+      {text}
+    </span>
+  );
+  const shown = !!game || groups.length > 0 || elsewhere.length > 0;
   const others = members.filter((m) => m.key !== current);
 
   return (
     <div className="version-bar">
+      {shown && (
+        <span className="version-bar-label">
+          {s.devices} <Hint text={s.linesHint} />
+        </span>
+      )}
       {game && groups.length === 0 && (
         <span className="line-group">
           <Menu className="member here" title={s.changeHere} items={menu}>
@@ -363,22 +383,22 @@ export function VersionBarView({
       )}
       {groups.map((l) => (
         <span key={l.id} className={`line-group${l.shared ? "" : " own"}`} title={l.shared ? s.lineSharedTitle : s.lineOwnTitle(l.name)}>
+          {l.shared ? l.members.some((m) => !m.here) && cap("link", s.capShared) : cap("unlink", s.capOwn)}
           {[...l.members].sort((a, b) => Number(b.here) - Number(a.here)).map(mark)}
-          {!l.shared && <span className="line-name">{s.independent}</span>}
         </span>
       ))}
       {elsewhere.length > 0 && (
         <span className="line-group elsewhere" title={s.elsewhereTitle}>
+          {cap("library", s.capElsewhere)}
           {elsewhere.map((d) => (
             <span key={d.device} className="member">
-              <PlatformMark mark={devs?.platforms[d.platform]} size={15} />
+              {platformOf(d.platform, devs?.platforms)}
               <DeviceChip name={d.device} kind={d.kind} title={d.added ? s.deviceAdded(d.device) : s.deviceInstalled(d.device)} />
               {!d.added && <span className="member-tag">{s.notAdded}</span>}
             </span>
           ))}
         </span>
       )}
-      {(game || groups.length > 0 || elsewhere.length > 0) && <Hint text={s.linesHint} />}
       {chips && (others.length > 0 || fresh.length > 0) && (
         <div className="chips">
           {others.length > 0 &&
@@ -401,16 +421,18 @@ export function VersionBarView({
           ))}
         </div>
       )}
-      <div className="version-bar-actions">
-        <button className="link" onClick={openLink}>
-          <Icon name="link" size={14} /> {s.link}
-        </button>
-        {!game && members.length > 1 && (
-          <button className="link" onClick={split}>
-            {s.split}
+      {links && (
+        <div className="version-bar-actions">
+          <button className="link" onClick={openLink}>
+            <Icon name="link" size={14} /> {s.link}
           </button>
-        )}
-      </div>
+          {!game && members.length > 1 && (
+            <button className="link" onClick={split}>
+              {s.split}
+            </button>
+          )}
+        </div>
+      )}
       {dialog}
     </div>
   );

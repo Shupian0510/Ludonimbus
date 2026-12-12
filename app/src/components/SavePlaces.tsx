@@ -114,12 +114,12 @@ export function SavePlaces({
           )}
         </>
       ) : (
-        <ul className="save-place-list">
+        <ul className="place-list">
           {rows.map((f) => (
-            <li key={f.path} className="save-place">
+            <li key={f.path} className="place">
               {f.exists ? <PathLink path={f.path} onOpen={() => onOpen(f.path)} /> : <code className="path">{f.path}</code>}
-              <div className="save-place-foot">
-                {f.exists ? <span className="muted small">{folderNote(f)}</span> : <Badge tone="warn">{p.gone}</Badge>}
+              <div className="place-foot">
+                {f.exists ? <span className="place-note">{folderNote(f)}</span> : <Badge tone="warn">{p.gone}</Badge>}
                 <span className="grow" />
                 {!data.fixedBy && (
                   <Button small icon="edit" onClick={() => pick(f.path)} disabled={game.running} title={p.changeOf(f.path)}>

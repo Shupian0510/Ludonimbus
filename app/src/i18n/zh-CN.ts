@@ -402,8 +402,12 @@ export const savelib = {
   current: "当前：最近玩的版本",
   played: (when: string) => `上次玩：${when}`,
   manual: "手动",
-  independent: "独立",
-  linesHint: "连在一起的共用同一个进度，分开放的各存各的。点「本机」可以改。最后淡色的一组是也有这个游戏的其他设备，「未加入」是装了但没加入游戏库。",
+  /** 游戏页的「设备」一行（版本条）：每一组前面一个词说它是什么。 */
+  devices: "设备",
+  capShared: "共用进度",
+  capOwn: "单独存",
+  capElsewhere: "也有这个游戏",
+  linesHint: "有这个游戏的设备。「共用进度」里的设备用同一份存档；「单独存」的各存各的；「也有这个游戏」是游戏库里有它、还没在这里同步过的设备（「未加入」是装了但没加入游戏库）。存档不是这个版本的程序存的，设备前面写着是什么程序。点「本机」改这台设备怎么存。",
   lineSharedTitle: "这些设备共用同一个进度",
   /** 也有这个游戏、但不在任何一条存档线上的设备（它们的游戏清单里有）。 */
   elsewhereTitle: "这些设备也有这个游戏",
@@ -418,7 +422,7 @@ export const savelib = {
   /** 联网自动同步（sync/auto.rs）：存档线上所有设备一起开关。 */
   autoPull: "联网自动同步",
   autoPullHint:
-    "版本条里连在一起的设备，在后台自动取回彼此的新进度：游戏关掉两分钟以后、这里的存档没改过时才写入，写入前留一份，游戏页可以撤销。两边都改过时不动，等你选。这条线上的设备一起开关。别的版本先选「和 X 版共用进度」。",
+    "游戏页「设备」一行里共用进度的设备，在后台自动取回彼此的新进度：游戏关掉两分钟以后、这里的存档没改过时才写入，写入前留一份，游戏页可以撤销。两边都改过时不动，等你选。这条线上的设备一起开关。别的版本先选「和 X 版共用进度」。",
   autoPullOn: "已开启联网自动同步",
   autoPullOff: "已关闭联网自动同步",
   autoTag: "自动",
@@ -1754,8 +1758,9 @@ export const game = {
     restored: (unlocked: number, total: number) => `成就已重新读取：${unlocked} / ${total}，Steam 里按这份显示`,
   },
   /** Steam 卡片：加入的是哪个版本、Steam 里叫什么、改名。 */
-  steamIsVersion: "Steam 里是",
-  steamNamedLabel: "名字",
+  steamIsVersion: "加入的版本",
+  steamNamedLabel: "Steam 里的名字",
+  steamMore: "更多 Steam 操作",
   steamNameStale: (name: string) => `Steam 里现在还叫「${name}」`,
   steamOtherVersion: "Steam 里加入的是另一个版本：",
   openThatVersion: "打开那个版本",
@@ -1814,6 +1819,7 @@ export const game = {
   useHelper: "改用 gamelaunchhelper.exe",
   xboxHelper: "通过 Xbox 应用的启动程序打开游戏，Ludonimbus 会等游戏本身退出后再上传存档。",
   moved: "原来的位置不存在了（比如解压了新版本到别的文件夹）。从 Steam 启动时也会提示你，或者现在处理：",
+  movedHint: "原来的位置不存在了（比如解压了新版本到别的文件夹）。点放大镜在附近自动查找，或者点「更换…」自己选；从 Steam 启动时也会提示你。",
   findAuto: "自动查找",
   /** 本机只有存档时，游戏页顶部的说明。 */
   notHere: {
@@ -2355,7 +2361,7 @@ export const syncRule = {
     steamCloud: "Steam 云照常同步这个游戏的存档。Ludonimbus 在游戏退出后另存一份历史，从不写进存档。",
     onExit: "游戏退出后，托盘里的 Ludonimbus 上传新存档。别的设备玩过时这里显示「云端有更新」，按「同步」才换过来。加入 Steam 后，从 Steam 启动时会自己同步。",
     online:
-      "开着联网自动同步：游戏退出后上传；版本条里和这里连在一起的设备玩过以后，Ludonimbus 在后台把新进度取回来。只在游戏关掉两分钟以后、这里的存档没改过时才写入，换之前的存档留着，游戏页可以撤销。两边都改过时不动，等你选。",
+      "开着联网自动同步：游戏退出后上传；和这台设备共用进度的设备（游戏页的「设备」一行）玩过以后，Ludonimbus 在后台把新进度取回来。只在游戏关掉两分钟以后、这里的存档没改过时才写入，换之前的存档留着，游戏页可以撤销。两边都改过时不动，等你选。",
     byHand: "还不知道这个游戏的程序，Ludonimbus 看不到它什么时候退出。在「设置」页签里选上游戏程序后，退出时会自己上传。",
     none: "这个 Steam 游戏选了「不备份」：Steam 云照常同步，Ludonimbus 不备份也不同步它的存档。以前备份的历史还在云端，「存档」页签里能看到。按「重新备份」改回来。",
   },

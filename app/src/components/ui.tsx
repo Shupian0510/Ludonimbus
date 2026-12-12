@@ -64,6 +64,7 @@ import {
   Trash2,
   Trophy,
   Unlink2,
+  Wrench,
   Unlock,
   Upload,
   X,
@@ -159,6 +160,7 @@ const lucideIcons: Record<string, LucideIcon> = {
   "git-merge": GitMerge,
   bookmark: Bookmark,
   unlink: Unlink2,
+  wrench: Wrench,
   pin: Pin,
   select: SquareCheck,
   /** Report a problem (ReportDialog). */
@@ -461,6 +463,36 @@ export function Button({ children, onClick, kind = "secondary", icon, disabled, 
       {busy && <span className="spinner" />}
       {icon && <Icon name={icon} size={small ? 15 : 17} />}
       {busy && busyText ? busyText : children}
+    </button>
+  );
+}
+
+/**
+ * A button that is only an icon: its name shows on hover and is what a
+ * screen reader says. As `Button`, it spins while an async action runs and
+ * can't be clicked again until it is done.
+ */
+export function IconButton({ icon, title, onClick, disabled }: { icon: string; title: string; onClick: () => unknown; disabled?: boolean }) {
+  const [busy, setBusy] = useState(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => void (mounted.current = false);
+  }, []);
+  const click = async () => {
+    if (busy || disabled) return;
+    const r = onClick();
+    if (!(r instanceof Promise)) return;
+    setBusy(true);
+    try {
+      await r;
+    } finally {
+      if (mounted.current) setBusy(false);
+    }
+  };
+  return (
+    <button type="button" className="icon-btn" onClick={click} disabled={disabled || busy} title={title} aria-label={title} aria-busy={busy || undefined}>
+      {busy ? <span className="spinner" /> : <Icon name={icon} size={15} />}
     </button>
   );
 }
