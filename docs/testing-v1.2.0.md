@@ -75,7 +75,7 @@ DroidDeck 也在同一台虚拟机里试过，用的是照它的源码写的假 
 
 大屏幕模式打开后自己检查 Ludonimbus 和 Decky 插件有没有新版本，弹窗问一次；DroidDeck 里能在应用里更新了。
 
-自动测试：`crates/core/src/droiddeck.rs`（换成新版本、解不开时什么也不变、DroidDeck 列表里的版本跟着改）。2026-12-12 在 SteamOS 虚拟机里用测试密钥和本地的更新服务器，从 1.2.0-rc.90 更新到 1.2.0，三种情况都走通了，Decky 插件也都跟着更新：DroidDeck 的文件夹加上它自己的启动脚本、从 Steam 打开；装好的 AppImage（和 Deck 一样）；从 DroidDeck 的列表打开、普通窗口。真的 Deck、DroidDeck 和 ARM 上没有试过。
+自动测试：`crates/core/src/droiddeck.rs`（换成新版本、解不开时什么也不变、DroidDeck 列表里的版本跟着改、退出后结束启动脚本）。2026-12-12 在 SteamOS 虚拟机里用测试密钥和本地的更新服务器，从 1.2.0-rc.90 更新到 1.2.0，三种情况都走通了，Decky 插件也都跟着更新：DroidDeck 的文件夹加上它自己的启动脚本、从 Steam 打开；装好的 AppImage（和 Deck 一样）；从 DroidDeck 的列表打开、普通窗口。真的 Deck、DroidDeck 和 ARM 上没有试过。
 
 应用只看正式版，候选版之间不会提示更新，所以第 4、5 步要等 1.2.0 发布。
 
@@ -87,3 +87,4 @@ DroidDeck 也在同一台虚拟机里试过，用的是照它的源码写的假 
 4. 〔核实〕 1.2.0 发布以后，DroidDeck 里装着带这项改动的候选版，从 Steam 打开，等它弹出来，按「更新并重启」：**应该**有下载进度，然后 Ludonimbus 自己重新打开，一条消息说已更新到 1.2.0（插件旧了时还有插件那一行）；DroidDeck 的应用列表里**应该**写着 1.2.0，从列表和从 Steam 都还能打开。
 5. 〔核实〕 Deck 的游戏模式里同样更新一次。
 6. 关掉网络再打开 Ludonimbus：**不应该**有关于更新的消息。
+7. 〔核实〕 DroidDeck 里从 Steam 打开 Ludonimbus，再退出：Steam **应该**几秒内就不再显示它正在运行。

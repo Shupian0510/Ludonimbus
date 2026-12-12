@@ -1,5 +1,5 @@
-//! Updating Ludonimbus in DroidDeck (Android). DroidDeck imports an AppImage
-//! by unpacking it into a folder of its own, and starts it from there:
+//! Updating and ending Ludonimbus in DroidDeck (Android). DroidDeck imports an
+//! AppImage by unpacking it into a folder of its own, and starts it from there:
 //!
 //! ```text
 //! /opt/appimages/user/ludonimbus/
@@ -19,6 +19,8 @@
 //! Steam a game, once its process is gone. So does the background service,
 //! which the Decky plugin runs (DroidDeck has no systemd), by itself
 //! ([`Own`]), also after DroidDeck's list replaced it.
+//!
+//! And when it ends, what Steam waits for has to end with it ([`end_starter`]).
 
 use crate::paths;
 use anyhow::{anyhow, bail, Context, Result};
@@ -212,6 +214,61 @@ pub fn start_over(home: &Path) -> anyhow::Error {
     anyhow!("not on this system")
 }
 
+/// The script DroidDeck starts an imported AppImage with.
+#[cfg(target_os = "linux")]
+const STARTER: &str = "droiddeck-appimage-run";
+
+/// Ludonimbus is about to end and Steam had started it: the script between
+/// the two has to end as well. It waits until nothing runs from Ludonimbus's
+/// folder any more, and the background service does for as long as Steam:
+/// Steam would show Ludonimbus as running until it is closed itself, and the
+/// script go through all processes every other second.
+///
+/// Not when DroidDeck's list started it: the script is what the session
+/// waits for then, and no background service runs without Steam.
+pub fn end_starter() {
+    #[cfg(target_os = "linux")]
+    if crate::handheld::droiddeck() && from_steam() {
+        if let Some(pid) = starter_of(Path::new("/proc"), std::process::id()) {
+            end_waiting(pid);
+        }
+    }
+}
+
+/// Ends the script `pid` a moment from now, when this process is gone: it
+/// first notes how the app ended and puts its temporary file away.
+#[cfg(target_os = "linux")]
+fn end_waiting(pid: u32) {
+    const END: &str = r#"sleep 1; grep -qs "$2" "/proc/$1/cmdline" && kill "$1""#;
+    if let Err(e) = paths::host_command("sh").args(["-c", END, "sh"]).arg(pid.to_string()).arg(STARTER).spawn() {
+        crate::logger::log("app", format!("{STARTER}: {e}"));
+    }
+}
+
+/// Steam sets it for what it starts.
+#[cfg(target_os = "linux")]
+fn from_steam() -> bool {
+    std::env::var_os("SteamGameId").is_some_and(|id| !id.is_empty())
+}
+
+/// The closest of the processes above `pid` that is DroidDeck's script.
+#[cfg(target_os = "linux")]
+fn starter_of(proc: &Path, pid: u32) -> Option<u32> {
+    let mut at = pid;
+    // DroidDeck's own helpers may be between the two.
+    for _ in 0..8 {
+        let stat = std::fs::read_to_string(proc.join(at.to_string()).join("stat")).ok()?;
+        // `pid (name) S ppid …`; the name may hold spaces and parentheses.
+        at = stat[stat.rfind(')')? + 1..].split_whitespace().nth(1)?.parse().ok().filter(|p| *p > 1)?;
+        let args = std::fs::read(proc.join(at.to_string()).join("cmdline")).ok()?;
+        // `/bin/bash /usr/local/bin/droiddeck-appimage-run <folder> …`
+        if args.split(|b| *b == 0).take(2).any(|a| Path::new(&*String::from_utf8_lossy(a)).file_name().is_some_and(|n| n == STARTER)) {
+            return Some(at);
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -296,6 +353,52 @@ mod tests {
         // While DroidDeck's list puts one in there is none for a moment.
         std::fs::remove_dir_all(home.join("app")).unwrap();
         assert!(!own.replaced());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_script_that_started_it() {
+        let proc = tempfile::tempdir().unwrap();
+        let process = |pid: u32, parent: u32, args: &[&str]| {
+            let dir = proc.path().join(pid.to_string());
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("stat"), format!("{pid} (a (b) c) S {parent} {pid} 1 0 -1")).unwrap();
+            std::fs::write(dir.join("cmdline"), args.join("\0") + "\0").unwrap();
+        };
+        let script = "/usr/local/bin/droiddeck-appimage-run";
+        process(10, 1, &["/steam/reaper", "SteamLaunch", "--", script, "/opt/appimages/user/x"]);
+        process(11, 10, &["/bin/bash", script, "/opt/appimages/user/x", "--handheld"]);
+        process(12, 11, &["/bin/bash", "/usr/local/bin/droiddeck-game-gpu", "--", "/opt/appimages/user/x/app/AppRun"]);
+        process(13, 12, &["ludonimbus-app", "--handheld"]);
+        assert_eq!(starter_of(proc.path(), 13), Some(11), "the script, not what names it in its arguments");
+        // The background service: the Decky plugin starts that one.
+        process(20, 1, &["python3", "/root/homebrew/plugins/Ludonimbus/main.py"]);
+        process(21, 20, &["ludonimbus-app", "--agent"]);
+        assert_eq!(starter_of(proc.path(), 21), None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_script_ends_when_it_only_waits() {
+        let tmp = tempfile::tempdir().unwrap();
+        let start = |name: &str| {
+            let file = tmp.path().join(name);
+            std::fs::write(&file, "while :; do sleep 0.1; done").unwrap();
+            std::process::Command::new("sh").arg(&file).spawn().unwrap()
+        };
+        let (mut script, mut other) = (start(STARTER), start("something-else"));
+        end_waiting(script.id());
+        end_waiting(other.id());
+        let from = std::time::Instant::now();
+        while script.try_wait().unwrap().is_none() {
+            assert!(from.elapsed().as_secs() < 20, "still there");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(from.elapsed().as_millis() > 500, "not at once");
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        assert!(other.try_wait().unwrap().is_none(), "what has its number by then stays");
+        other.kill().unwrap();
+        let _ = other.wait();
     }
 
     #[cfg(target_os = "linux")]

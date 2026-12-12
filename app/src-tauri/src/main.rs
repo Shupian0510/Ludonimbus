@@ -654,6 +654,7 @@ fn main() {
                     ludonimbus_core::openlist::stop();
                 }
                 updater::go_on(app);
+                ludonimbus_core::droiddeck::end_starter();
             }
         });
 }
