@@ -11,7 +11,7 @@ import { EpicAccount, XboxAccount } from "./AccountsPanel";
 import { groupOf, mergeFound, scanLudusaviOnce } from "./addScan";
 import { CloudOptions } from "./CloudForms";
 import { ImportState } from "./CloudFound";
-import { deckyCanInstall, deckyDone } from "./decky";
+import { deckyCanInstall, deckyPutIn } from "./decky";
 import { Pill, SaveCard, Stat, When } from "./kit";
 import { withSteamClosed } from "./steamAction";
 import { Badge, Button, Hint, Icon, Spinner, useLayer, useUi } from "./ui";
@@ -280,7 +280,7 @@ export function Onboarding({
   };
   const deckyInstall = async () => {
     try {
-      deckyDone(await api.deckyInstall(), ui);
+      if (device?.decky) await deckyPutIn(device.decky, ui);
       await loadDevice();
     } catch (e) {
       ui.toast(errorText(e), "bad");

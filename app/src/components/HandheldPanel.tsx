@@ -4,7 +4,7 @@
 import { useEffect, useState } from "react";
 import { api, errorText, HandheldInfo, HandheldMode } from "../api";
 import { msg, useT } from "../i18n";
-import { deckyCanInstall, deckyDone } from "./decky";
+import { deckyCanInstall, deckyPutIn } from "./decky";
 import { withSteamClosed } from "./steamAction";
 import { Badge, Button, Hint, Icon, useUi } from "./ui";
 
@@ -52,7 +52,7 @@ export function HandheldPanel({ onHandheld }: { onHandheld?: () => void }) {
   const deckyInstall = async () => {
     try {
       // Decky Loader or DroidDeck's Decky takes it straight in; else a terminal asks for the password.
-      deckyDone(await api.deckyInstall(), ui);
+      if (info?.decky) await deckyPutIn(info.decky, ui);
       await load();
     } catch (e) {
       ui.toast(errorText(e), "bad");

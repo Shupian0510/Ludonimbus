@@ -65,11 +65,20 @@ pub struct LaunchInfo {
     /// Linux: the AppImage that was opened installed itself just now and
     /// started this copy (core::selfinstall).
     installed: bool,
+    /// The version it is now, when an update was installed in the app a
+    /// moment ago ([`crate::updater::updated_from`]).
+    updated: Option<String>,
 }
 
 impl LaunchInfo {
     fn view(mode: &'static str) -> Self {
-        LaunchInfo { mode, prompt: None, platforms: BTreeMap::new(), installed: ludonimbus_core::selfinstall::just_installed() }
+        LaunchInfo {
+            mode,
+            prompt: None,
+            platforms: BTreeMap::new(),
+            installed: ludonimbus_core::selfinstall::just_installed(),
+            updated: crate::updater::updated_from().map(|_| env!("CARGO_PKG_VERSION").to_string()),
+        }
     }
 
     fn question(req: Request) -> Self {
@@ -80,7 +89,7 @@ impl LaunchInfo {
             }
             _ => BTreeMap::new(),
         };
-        LaunchInfo { mode: "prompt", prompt: Some(req), platforms, installed: false }
+        LaunchInfo { mode: "prompt", prompt: Some(req), platforms, installed: false, updated: None }
     }
 }
 

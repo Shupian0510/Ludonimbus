@@ -4,7 +4,7 @@
 // set to. Everything a device needs is here (the cloud, the device, accounts,
 // language, notifications, recently deleted, the big screen, Steam, the
 // Switch, updates, a report); the desktop view keeps the finer settings.
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
   errorText,
@@ -13,18 +13,16 @@ import {
   type Overview,
   type Settings as SettingsData,
   type TrashedSnapshot,
-  type UpdateInfo,
-  type UpdateProgress,
 } from "../api";
 import type { DeviceInfo } from "../bindings/DeviceInfo";
 import type { NxStatus } from "../bindings/NxStatus";
-import { deckyCanInstall, deckyDone } from "../components/decky";
+import { deckyCanInstall, deckyPutIn } from "../components/decky";
 import { DeviceChip, When } from "../components/kit";
 import { Icon, Spinner, useUi } from "../components/ui";
+import { type Looked, type Newer, pluginStep } from "../components/updates";
 import { bytes } from "../format";
 import { LANGS, type LangPref, msg, useI18n } from "../i18n";
 import { DISCORD_URL } from "../links";
-import { useTauriEvent } from "../useTauriEvent";
 import { Accounts } from "./Accounts";
 import { Dialog } from "./Dialog";
 import { Keyboard } from "./Keyboard";
@@ -66,6 +64,9 @@ export function SettingsPage({
   onChanged,
   onCloud,
   onGuide,
+  newer,
+  look,
+  onUpdate,
 }: {
   overview: Overview;
   onSection: (d: number) => void;
@@ -74,6 +75,10 @@ export function SettingsPage({
   onChanged: () => Promise<void>;
   onCloud: () => void;
   onGuide: () => void;
+  newer: Newer;
+  look: () => Promise<Looked>;
+  /** Ask about what is newer (Updates.tsx). */
+  onUpdate: () => void;
 }) {
   const { t, pref, setPref } = useI18n();
   const h = t.handheld;
@@ -91,14 +96,11 @@ export function SettingsPage({
   const [sounds, setSounds] = useSounds();
   const shown = useLayout();
   const [layoutChoice, setLayoutChoice] = useState<Layout | null>(chosenLayout());
-  // A new version: the row installs it with one press (no tray or desktop in Game Mode).
-  const [upd, setUpd] = useState<UpdateInfo | null>(null);
-  const [updating, setUpdating] = useState(false);
-  const [progress, setProgress] = useState<UpdateProgress | null>(null);
-  useTauriEvent<UpdateProgress>("update-progress", setProgress);
-  useEffect(() => {
-    api.checkUpdate().then(setUpd, () => undefined);
-  }, []);
+  const [looking, setLooking] = useState(false);
+  // Something newer is known as the page opens: its row comes first, where the dot at 「设置」 leads. Found here, it stays where it is.
+  const plugin = pluginStep(newer);
+  const news = !!newer.app || !!plugin;
+  const [newsFirst] = useState(news);
   // The Discord community: its QR code, to open on a phone.
   const [community, setCommunity] = useState<string | null>(null);
 
@@ -108,7 +110,7 @@ export function SettingsPage({
     api.nxStatus().then(setNx, () => setNx(null));
     if (overview.cloud.kind !== "none") api.devices().then(setDevices, () => setDevices([]));
   }, [overview.cloud.kind]);
-  useEffect(load, [load]);
+  useEffect(load, [load, newer.decky]);
   useEffect(() => {
     const id = requestAnimationFrame(focusFirst);
     return () => cancelAnimationFrame(id);
@@ -156,25 +158,22 @@ export function SettingsPage({
       await api.setLanguage(p);
       setPref(p);
     });
-  // Known to be there: download and install it (the app reopens). Else look again.
-  const update = () =>
-    run(async () => {
-      if (updating) return;
-      if (!upd?.available) {
-        const u = await api.checkUpdate();
-        setUpd(u);
-        ui.toast(u.available ? msg().handheld.updateReady(u.version ?? "") : msg().settings.upToDate(u.current), u.available ? "info" : "ok");
-        return;
-      }
-      setUpdating(true);
-      try {
-        await api.installUpdate();
-      } catch (e) {
-        setUpdating(false);
-        setProgress(null);
-        throw e;
-      }
-    });
+  const here = useRef(false);
+  useEffect(() => {
+    here.current = true;
+    return () => void (here.current = false);
+  }, []);
+  const lookNow = async () => {
+    if (looking) return;
+    setLooking(true);
+    const r = await look();
+    // Gone on to another page: what there is is asked by itself (Updates.tsx).
+    if (!here.current) return;
+    setLooking(false);
+    if (r.newer.app || pluginStep(r.newer)) onUpdate();
+    else if (r.error) ui.toast(r.error, "bad");
+    else if (r.current) ui.toast(msg().settings.upToDate(r.current));
+  };
   const openCommunity = () =>
     run(async () => {
       setCommunity(await api.qrSvg(DISCORD_URL));
@@ -191,7 +190,7 @@ export function SettingsPage({
   // Linux: the Decky plugin (Decky Loader or DroidDeck's Decky takes it straight in, else a terminal asks for the password) and the background service.
   const deckyInstall = () =>
     run(async () => {
-      deckyDone(await api.deckyInstall(), ui);
+      if (info?.decky) await deckyPutIn(info.decky, ui);
       load();
     });
   const deckySave = () =>
@@ -222,7 +221,25 @@ export function SettingsPage({
   const mode = info?.mode ?? "auto";
   const others = (devices ?? []).filter((d) => d.id !== overview.deviceId);
 
+  const updateRow: Row = news
+    ? {
+        key: "update",
+        label: newer.app ? h.updateTo(newer.app.version ?? "") : t.app.updatePlugin,
+        icon: "download",
+        value: newer.app ? `Ludonimbus ${newer.app.current}` : `${plugin!.from} → ${plugin!.to}`,
+        help: newer.app ? (newer.app.byHand ?? h.updateReady(newer.app.version ?? "")) : undefined,
+        onPress: onUpdate,
+      }
+    : {
+        key: "update",
+        label: h.checkUpdate,
+        icon: "download",
+        value: looking ? h.looking : settings ? `Ludonimbus ${settings.version}` : undefined,
+        help: h.updateHelp,
+        onPress: () => void lookNow(),
+      };
   const groups: Group[] = [
+    ...(news && newsFirst ? [{ title: h.newer, rows: [updateRow] }] : []),
     {
       title: h.setGroups.cloud,
       rows: [
@@ -377,21 +394,7 @@ export function SettingsPage({
     {
       title: h.setGroups.about,
       rows: [
-        {
-          key: "update",
-          label: upd?.available && upd.version ? h.updateTo(upd.version) : h.checkUpdate,
-          icon: "download",
-          value: updating
-            ? progress
-              ? t.update.downloaded(bytes(progress.downloaded), progress.total ? bytes(progress.total) : null)
-              : h.updating
-            : settings
-              ? `Ludonimbus ${settings.version}`
-              : undefined,
-          help: upd?.available && upd.version ? h.updateReady(upd.version) : h.updateHelp,
-          disabled: updating,
-          onPress: () => void update(),
-        },
+        ...(news && newsFirst ? [] : [updateRow]),
         { key: "community", label: h.community, icon: "chat", value: DISCORD_URL.replace(/^https?:\/\//, ""), help: h.communityHelp, onPress: () => void openCommunity() },
         { key: "report", label: t.settings.feedback, icon: "flag", help: t.report.privacy, onPress: () => setReporting(true) },
         { key: "guide", label: h.guide.again, icon: "sparkles", help: h.guideHelp, onPress: onGuide },

@@ -151,6 +151,7 @@ export const app = {
   },
   backgroundSyncFailed: (name: string, error: string) => `「${name}」后台同步失败：${error}`,
   updateAvailable: (version: string | null) => `新版本 ${version ?? ""} 可用`,
+  updatePlugin: "更新 Decky 插件",
   cloud: {
     none: "未连接云盘",
     reconnect: "云盘需要重新连接",
@@ -656,10 +657,12 @@ export const handheld = {
   deckyHint:
     "在游戏模式的快捷菜单里看存档状态、立即同步、处理冲突。装了 Decky Loader 时点「安装」就装好，不用终端和密码；还没装 Decky Loader 时「安装」打开终端，先用它的官方安装器装上（要输入你的密码）。也可以保存 ZIP，从 Decky 的开发者设置里安装。",
   deckyLoaderDone: "已装进 Decky：游戏模式的快捷菜单（…）› Decky 里就有 Ludonimbus。",
+  deckyUpdated: (v: string) => `Decky 插件已更新到 ${v}`,
   deckyHintDroid:
     "在 Steam 的快捷菜单里看存档状态、立即同步、处理冲突。先在 DroidDeck 的 More › Decky 里装好 Decky Loader、打开 Enable，再点「安装」：Ludonimbus 直接把插件放进去，不用终端和密码。",
   deckyDroidLoader: "先在 DroidDeck 的 More › Decky 里安装 Decky Loader，并打开 Enable。",
   deckyDroidDone: "装好了。在 DroidDeck 里点 Stop session，再打开 Steam，快捷菜单 › Decky 里就有 Ludonimbus。",
+  deckyDroidUpdated: (v: string) => `Decky 插件已更新到 ${v}。在 DroidDeck 里点 Stop session，再打开 Steam 后生效。`,
   deckyIn: "已安装",
   deckyOld: "有新版本",
   deckyNot: "未安装",
@@ -743,11 +746,11 @@ export const handheld = {
   soundsHelp: "移动、按下和返回时很轻的提示音。",
   steamHelp: "把 Ludonimbus 加到 Steam 游戏库，游戏模式和 Steam 大屏幕里从游戏库打开它，直接进大屏幕。",
   switchCount: (n: number) => (n === 0 ? "还没有配对" : `已配对 ${n} 台`),
-  updateHelp: "看看有没有新版本。",
+  updateHelp: "看看 Ludonimbus 和 Decky 插件有没有新版本。",
+  looking: "正在检查…",
+  newer: "有新版本",
   updateTo: (v: string) => `更新到 ${v}`,
-  updateReady: (v: string) => `新版本 ${v} 可用：按 A 下载并安装，装好后自动重新打开。存档和设置不受影响。`,
-  updating: "正在下载更新，装好后自动重新打开…",
-  updateFound: (v: string) => `新版本 ${v} 可用：在 设置 › 关于 里一键更新。`,
+  updateReady: (v: string) => `新版本 ${v} 可用：装好后自动重新打开，存档和设置不受影响。`,
   community: "Discord 社区",
   communityHelp: "提问、反馈问题、看新版本公告。用手机扫码加入，或者在浏览器里打开。",
   communityOpen: "在浏览器里打开",
@@ -1128,6 +1131,8 @@ export const update = {
   installingNow: " · 正在安装，完成后会自动重启",
   note: "更新会关闭 Ludonimbus，安装完成后自动重新打开。安装包经过签名校验，存档和设置不受影响。",
   installedHere: "已安装到这台设备：应用菜单里有 Ludonimbus，以后在应用里一键更新。",
+  plugin: "Decky 插件会一起更新。",
+  done: (v: string) => `已更新到 ${v}`,
 };
 
 export const screenshots = {

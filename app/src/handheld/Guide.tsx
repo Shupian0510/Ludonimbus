@@ -11,7 +11,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type CloudOnlyView, errorText, type Found, type HandheldInfo, type OtherInstall, type Overview, type Settings, type StatusReport, type SteamCloudApp } from "../api";
 import type { LocalFiles } from "../bindings";
 import { groupOf, mergeFound, scanLudusaviOnce } from "../components/addScan";
-import { deckyCanInstall, deckyDone } from "../components/decky";
+import { deckyCanInstall, deckyPutIn } from "../components/decky";
 import { importText } from "../components/CloudFound";
 import { matchCloud, steamGame } from "../cloudMatch";
 import { Badge, Icon, Spinner, useUi } from "../components/ui";
@@ -222,7 +222,7 @@ export function Guide({ overview, onChanged, onFinish }: { overview: Overview; o
   const deckyInstall = async () => {
     try {
       // Decky Loader or DroidDeck's Decky takes it straight in; else a terminal asks for the password.
-      deckyDone(await api.deckyInstall(), ui);
+      if (info?.decky) await deckyPutIn(info.decky, ui);
       await loadInfo();
     } catch (e) {
       ui.toast(errorText(e), "bad");

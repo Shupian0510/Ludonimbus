@@ -16,4 +16,9 @@ platforms: { [key in string]: PlatformMark },
  * Linux: the AppImage that was opened installed itself just now and
  * started this copy (core::selfinstall).
  */
-installed: boolean, };
+installed: boolean, 
+/**
+ * The version it is now, when an update was installed in the app a
+ * moment ago ([`crate::updater::updated_from`]).
+ */
+updated: string | null, };

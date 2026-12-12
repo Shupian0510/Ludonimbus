@@ -142,6 +142,7 @@ export const app: typeof Zh.app = {
   },
   backgroundSyncFailed: (name, error) => `Background sync of ${name} failed: ${error}`,
   updateAvailable: (version) => `Version ${version ?? ""} available`,
+  updatePlugin: "Update the Decky plugin",
   cloud: {
     none: "No cloud connected",
     reconnect: "Cloud needs reconnecting",
@@ -635,10 +636,12 @@ export const handheld: typeof Zh.handheld = {
   deckyHint:
     "Save status, sync now and conflicts in Game Mode's quick access menu. With Decky Loader, Install puts it in right away, no terminal or password; without it, Install opens a terminal where Decky Loader's official installer runs first (it asks for your password). Or save the ZIP and install it from Decky's developer settings.",
   deckyLoaderDone: "Installed in Decky: Ludonimbus is in Game Mode's quick access menu (…) › Decky.",
+  deckyUpdated: (v) => `Decky plugin updated to ${v}`,
   deckyHintDroid:
     "Save status, sync now and conflicts in Steam's quick access menu. Install Decky Loader in DroidDeck's More › Decky and turn on Enable, then Install: Ludonimbus puts the plugin straight in, no terminal or password.",
   deckyDroidLoader: "First install Decky Loader in DroidDeck's More › Decky and turn on Enable.",
   deckyDroidDone: "Installed. In DroidDeck, tap Stop session, then open Steam again: Ludonimbus is in the quick access menu › Decky.",
+  deckyDroidUpdated: (v) => `Decky plugin updated to ${v}. In DroidDeck, tap Stop session, then open Steam again to use it.`,
   deckyIn: "Installed",
   deckyOld: "Update available",
   deckyNot: "Not installed",
@@ -718,11 +721,11 @@ export const handheld: typeof Zh.handheld = {
   soundsHelp: "Soft sounds as you move, press and go back.",
   steamHelp: "Add Ludonimbus to your Steam library: opened from it in Game Mode or Big Picture, it starts in the big screen.",
   switchCount: (n: number) => (n === 0 ? "None paired yet" : n === 1 ? "1 paired" : `${n} paired`),
-  updateHelp: "Look for a new version.",
+  updateHelp: "Look for a new version of Ludonimbus and its Decky plugin.",
+  looking: "Checking…",
+  newer: "Update available",
   updateTo: (v) => `Update to ${v}`,
-  updateReady: (v) => `Version ${v} is available: press A to download and install it; Ludonimbus reopens when done. Your saves and settings are not affected.`,
-  updating: "Downloading the update; Ludonimbus reopens when it's installed…",
-  updateFound: (v) => `Version ${v} is available: update it with one press in Settings › About.`,
+  updateReady: (v) => `Version ${v} is available: Ludonimbus reopens once it's installed. Your saves and settings are not affected.`,
   community: "Discord community",
   communityHelp: "Ask questions, report problems and see new versions announced. Scan the code with your phone to join, or open it in a browser.",
   communityOpen: "Open in a browser",
@@ -1094,6 +1097,8 @@ export const update: typeof Zh.update = {
   installingNow: " · installing; Ludonimbus restarts when done",
   note: "Updating closes Ludonimbus and reopens it when the install is done. The installer's signature is verified; your saves and settings are not affected.",
   installedHere: "Installed on this device: Ludonimbus is in your application menu, and updates install from within the app.",
+  plugin: "The Decky plugin is updated with it.",
+  done: (v) => `Updated to ${v}`,
 };
 
 export const screenshots: typeof Zh.screenshots = {

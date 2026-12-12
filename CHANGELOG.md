@@ -23,6 +23,9 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 - Decky 插件：从这一版起，DeckyHub（第三方的 Decky 插件目录）认得出装好的 Ludonimbus 插件，以后的新版也可以在那里更新。插件比应用新的时候，应用不再提示「有新版本」，免得点了反而换回旧的。
 - 游戏页重新排过。头图下面一行「版本」：一个版本一个带图标的页签，亮着的是这一页的版本，点别的打开那个版本的页面，本机装着还没加入的版本带「+」，点一下加入；原来那一排版本大卡片和上面的「用到这里」不再占着页面顶上（把一个版本的存档用到另一个版本，在「存档转换」里）。「设备」一行用文字写明哪些设备共用进度、哪些单独存、哪些只是也有这个游戏，不再在每台设备前重复写游戏的名字。「存档位置」和「游戏位置」并排在一行，排成一个样子：路径、状态、「更换…」；Steam 卡片在它们下面，写明「Steam 里的名字」是什么，只留一个按钮（「从 Steam 启动」，坏了时是「修复快捷方式」），其余收进「⋯」。头图矮了一些，宽窗口里也铺满整行。「关联其他版本…」总在「更多」里。
 - 大屏幕模式和 Decky 插件的消息改成屏幕中间的大弹窗，不再是右下角的小字。大屏幕模式里，做完一件事的结果几秒后自己消失，不挡操作；出错的、要你处理的、要照着做的，等你按「知道了」。Decky 插件的弹窗里，两边都有新的进度时可以直接选一份；你正在玩的时候不打断，仍然是 Steam 的通知。
+- 大屏幕模式打开后自己检查 Ludonimbus 和 Decky 插件有没有新版本，有的话弹窗写明从哪一版到哪一版、更新了什么，按一下就更新：装好后自动重新打开，插件跟着一起更新。选「以后再说」后这个版本不再弹，「设置」旁边留一个点，设置最上面能更新。桌面界面里插件旧了时，左侧栏也会提示。
+- DroidDeck 里能在应用里更新了。1.1.1 和更早的版本不行，在应用里更新以后会打不开：从那些版本更新到这一版，请在 DroidDeck 的应用列表里更新，或者重新导入新的 AppImage；已经打不开的也这样做，设置和存档都在。
+- 英文界面的大屏幕模式：在 Steam Deck 的屏幕上，右上角的时间不再被截掉一半。
 
 ### English
 
@@ -41,6 +44,9 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 - Decky plugin: from this version on, DeckyHub, a third-party catalog of Decky plugins, recognizes the installed Ludonimbus plugin and can update it to later versions. When the plugin is newer than the app, the app no longer offers an update that would put the older one back.
 - The game page has a new layout. Under the artwork is a Versions row: one tab with an icon per version; the lit one is the version this page is about, a click on another opens that version's page, and a version installed here but not added yet has a "+" and is added with one click. The row of large version cards with "Use here" no longer sits at the top of the page (saves are taken from one version to another in Save conversion). The Devices row says in words which devices share one progress, which keep their own saves and which merely have the game, and no longer repeats the game's name before every device. Save location and Game location sit side by side and look alike: the path, its state, "Change…"; the Steam card is under them, says what "Name in Steam" is, and has one button (Start from Steam, or Repair shortcut when it is broken) with the rest under "⋯". The artwork is a little lower and fills the whole row in a wide window too. "Link another version…" is always under "More".
 - Messages in big screen mode and from the Decky plugin are now large popups in the middle of the screen, no longer small text in the corner. In big screen mode, the result of what you did goes by itself after a few seconds and is never in the way; what went wrong, needs you or tells you what to do next stays until you press "Got it". The Decky plugin's popup lets you choose right there when two devices both have new progress; while you play a game it doesn't interrupt, and a Steam notification says it as before.
+- Big screen mode looks for a newer Ludonimbus and a newer Decky plugin by itself after it opens. A popup says from which version to which and what is new, and one press updates: Ludonimbus opens again when it's done, and the plugin is updated with it. After "Later" that version isn't asked about again; a dot stays at Settings, where the first row updates. The desktop sidebar also says when the plugin is out of date.
+- Ludonimbus can be updated from within the app in DroidDeck. Version 1.1.1 and older can't: after an in-app update they no longer open there. To get from those to this version, update in DroidDeck's list of apps or import the new AppImage again. That also repairs one that no longer opens, and your settings and saves are kept.
+- Big screen mode in English: the clock at the top right is no longer cut off on the Steam Deck's screen.
 
 ## 1.1.1
 

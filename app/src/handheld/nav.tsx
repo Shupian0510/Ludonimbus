@@ -127,8 +127,17 @@ function move(dir: Dir): boolean {
   return !!best;
 }
 
-/** The nearest element that scrolls, from the highlighted one up (else the page's main area). */
+/** Text in an open dialog that is longer than its place (`data-scroll`): its buttons are beside it, not in it. */
+function longText(): HTMLElement | null {
+  const scopes = document.querySelectorAll<HTMLElement>("[data-nav-scope]");
+  const el = scopes.length ? scopes[scopes.length - 1].querySelector<HTMLElement>("[data-scroll]") : null;
+  return el && el.scrollHeight > el.clientHeight ? el : null;
+}
+
+/** What the right stick scrolls: an open dialog's long text, else the nearest element that scrolls, from the highlighted one up (else the page's main area). */
 function scroller(): HTMLElement | null {
+  const text = longText();
+  if (text) return text;
   let el: HTMLElement | null = current(focusables());
   while (el) {
     const s = getComputedStyle(el);
@@ -136,6 +145,14 @@ function scroller(): HTMLElement | null {
     el = el.parentElement;
   }
   return document.querySelector<HTMLElement>(".hh-main");
+}
+
+/** When a button, a direction or the screen was last pressed. */
+let pressed = 0;
+
+/** Nothing lies over the page, and nothing was pressed for `ms`: a question that comes by itself doesn't land under a thumb. */
+export function quietFor(ms: number): boolean {
+  return isWindowVisible() && !document.querySelector("[data-nav-scope], .hh-notice") && performance.now() - pressed >= ms;
 }
 
 type Entry = { current: Handlers; global?: boolean };
@@ -337,9 +354,11 @@ export function NavRoot({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const fire = (b: Button | Dir) => {
+      pressed = performance.now();
       if (first.current[first.current.length - 1]?.current(b)) return;
       if (b === "up" || b === "down" || b === "left" || b === "right") {
         if (move(b)) blip("move");
+        else if (b === "up" || b === "down") longText()?.scrollBy({ top: b === "up" ? -90 : 90, behavior: "smooth" });
         return;
       }
       if (b === "a") {
@@ -372,6 +391,8 @@ export function NavRoot({ children }: { children: ReactNode }) {
     // Touch and mouse move the highlight too.
     const onFocus = (e: FocusEvent) => mark(e.target as Element);
     document.addEventListener("focusin", onFocus);
+    const onPointer = () => (pressed = performance.now());
+    window.addEventListener("pointerdown", onPointer, true);
 
     // Gamepad: edge-triggered buttons, held directions repeat, the right
     // stick scrolls; paused while the window is hidden.
@@ -444,6 +465,7 @@ export function NavRoot({ children }: { children: ReactNode }) {
     return () => {
       window.removeEventListener("keydown", onKey);
       document.removeEventListener("focusin", onFocus);
+      window.removeEventListener("pointerdown", onPointer, true);
       unsubVis();
       stopLoop();
     };

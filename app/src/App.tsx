@@ -17,6 +17,8 @@ import { DeviceChip, learnDeviceKinds } from "./components/kit";
 import { TitleBar } from "./components/TitleBar";
 import { Alert, Icon, Spinner, useUi } from "./components/ui";
 import { UpdateDialog } from "./components/Update";
+import { pluginStep, useUpdates } from "./components/updates";
+import { deckyPutIn } from "./components/decky";
 import { outcomeText } from "./format";
 import { notBackedUp } from "./syncRule";
 import { msg, useT } from "./i18n";
@@ -53,8 +55,7 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
   /** A category the library is asked to show (「添加游戏」 → 「在游戏库查看」). */
   const [libraryFocus, setLibraryFocus] = useState<LibraryFocus | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [update, setUpdate] = useState<UpdateInfo | null>(null);
-  const [showUpdate, setShowUpdate] = useState(false);
+  const [showUpdate, setShowUpdate] = useState<UpdateInfo | null>(null);
   const [guide, setGuide] = useState(false);
   const [statusesReady, setStatusesReady] = useState(false);
   // The sidebar's 「反馈」: report a missing rule, a misdetected game… from anywhere.
@@ -269,25 +270,21 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
     }
   };
 
-  // Check for app updates only while visible, shortly after first open and every 6 hours.
-  const lastUpdateCheck = useRef(0);
-  useEffect(() => {
-    if (!visible) return;
-    const run = () => {
-      lastUpdateCheck.current = Date.now();
-      api.checkUpdate().then(
-        (u) => setUpdate(u.available ? u : null),
-        () => undefined,
-      );
-    };
-    const elapsed = Date.now() - lastUpdateCheck.current;
-    const first = lastUpdateCheck.current === 0 ? setTimeout(run, 4000) : elapsed >= 6 * 3600 * 1000 ? setTimeout(run, 1000) : null;
-    const timer = setInterval(run, 6 * 3600 * 1000);
-    return () => {
-      if (first) clearTimeout(first);
-      clearInterval(timer);
-    };
-  }, [visible]);
+  // A newer Ludonimbus, or a newer Decky plugin in this one (Linux): a line in the sidebar, while the window shows.
+  const { newer } = useUpdates(visible);
+  const update = newer.app;
+  const plugin = update ? null : pluginStep(newer, true);
+  const [puttingIn, setPuttingIn] = useState(false);
+  const updatePlugin = async () => {
+    setPuttingIn(true);
+    try {
+      if (newer.decky) await deckyPutIn(newer.decky, ui);
+    } catch (e) {
+      ui.toast(errorText(e), "bad");
+    } finally {
+      setPuttingIn(false);
+    }
+  };
 
   // Saves here the cloud doesn't have go up by themselves while the window is
   // open (docs/archive/plan-positioning.md: uploading is always automatic): nothing
@@ -418,10 +415,16 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
               className="update-chip"
               title={t.app.updateAvailable(update.version)}
               aria-label={t.app.updateAvailable(update.version)}
-              onClick={() => setShowUpdate(true)}
+              onClick={() => setShowUpdate(update)}
             >
               <Icon name="download" size={15} />
               <span className="nav-label">{t.app.updateAvailable(update.version)}</span>
+            </button>
+          )}
+          {plugin && (
+            <button type="button" className="update-chip" title={t.app.updatePlugin} aria-label={t.app.updatePlugin} aria-busy={puttingIn} disabled={puttingIn} onClick={() => void updatePlugin()}>
+              {puttingIn ? <Spinner /> : <Icon name="download" size={15} />}
+              <span className="nav-label">{t.app.updatePlugin}</span>
             </button>
           )}
           {overview && (
@@ -588,7 +591,7 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
       </main>
       </div>
 
-      {showUpdate && update && <UpdateDialog info={update} onClose={() => setShowUpdate(false)} />}
+      {showUpdate && <UpdateDialog info={showUpdate} onClose={() => setShowUpdate(null)} />}
       {guide && overview && (
         <Onboarding
           overview={overview}

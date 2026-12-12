@@ -24,11 +24,13 @@ import { versionOf } from "../components/SaveSources";
 import { steamable } from "../components/gameTags";
 import { cmpOf, ConvertChip, Delta, DeviceChip, learnDeviceKinds, Pill, PlatformMark, PlayDelta, playedOf, SaveCard, SaveCompare, Side, Stat, When } from "../components/kit";
 import { Badge, Icon, Spinner, useUi } from "../components/ui";
+import { useUpdates } from "../components/updates";
 import { bytes, dateTime, duration, outcomeText, statusInfo } from "../format";
 import { currentLang, msg, useT } from "../i18n";
 import { sceneIs } from "../scene";
 import { notBackedUp } from "../syncRule";
 import { useTauriEvent } from "../useTauriEvent";
+import { useWindowVisible } from "../useWindowVisible";
 import { AddGames } from "./AddGames";
 import { Browse } from "./Browse";
 import { CloudSetup } from "./CloudSetup";
@@ -47,6 +49,7 @@ import { Notices } from "./Notices";
 import { ReportBig } from "./Report";
 import { SettingsPage } from "./SettingsPage";
 import { Sheet, type SheetItem, useAsk } from "./Sheet";
+import { Updates, useUpdateOffer } from "./Updates";
 
 type Screen =
   | { name: Section }
@@ -106,18 +109,10 @@ function Shell({ onDesktop }: { onDesktop: () => void }) {
       () => undefined,
     );
   }, [overview]);
-  // A new version, said once a little after opening: Settings › About installs it with one press.
-  const ui = useUi();
-  useEffect(() => {
-    if (!inTauri) return;
-    const id = setTimeout(() => {
-      api.checkUpdate().then(
-        (u) => u.available && u.version && ui.toast(msg().handheld.updateFound(u.version), "info"),
-        () => undefined,
-      );
-    }, 6000);
-    return () => clearTimeout(id);
-  }, [ui]);
+  // A newer Ludonimbus or Decky plugin: asked once a little after opening, then a dot at Settings, whose first row
+  // asks again. Browser preview: ?handheld&scene=handheld-update (Updates.tsx).
+  const { newer, look } = useUpdates(useWindowVisible() && (inTauri || sceneIs("handheld-update", "handheld-update-plugin", "handheld-update-flatpak")));
+  const offer = useUpdateOffer(newer, !!overview && isSection(screen));
   // What the backend does by itself (a sync after playing, auto-sync, a game added) shows at once.
   useTauriEvent("sync-finished", () => void reload());
   useTauriEvent("library-changed", () => void reload());
@@ -145,7 +140,7 @@ function Shell({ onDesktop }: { onDesktop: () => void }) {
 
   return (
     <div className="hh">
-      <Bar section={isSection(screen) ? screen.name : undefined} onSection={go} back={back} title={title} overview={overview} />
+      <Bar section={isSection(screen) ? screen.name : undefined} onSection={go} news={offer.news ? "settings" : undefined} back={back} title={title} overview={overview} />
       {error && <div className="hh-error">{error}</div>}
       {!overview && !error && (
         <div className="hh-center">
@@ -195,7 +190,7 @@ function Shell({ onDesktop }: { onDesktop: () => void }) {
         />
       )}
       {overview && screen.name === "settings" && (
-        <SettingsPage overview={overview} onSection={step} onLibrary={() => go("library")} onDesktop={onDesktop} onChanged={reload} onCloud={() => setScreen({ name: "cloud" })} onGuide={() => setScreen({ name: "guide" })} />
+        <SettingsPage overview={overview} onSection={step} onLibrary={() => go("library")} onDesktop={onDesktop} onChanged={reload} onCloud={() => setScreen({ name: "cloud" })} onGuide={() => setScreen({ name: "guide" })} newer={newer} look={look} onUpdate={offer.open} />
       )}
       {overview && screen.name === "convert" && <ConvertPage overview={overview} onSection={step} onBack={() => go("library")} onChanged={reload} />}
       {overview && screen.name === "media" && <Media overview={overview} onOpen={open} onBack={() => go("library")} onSection={step} />}
@@ -223,6 +218,7 @@ function Shell({ onDesktop }: { onDesktop: () => void }) {
           <p className="muted">{overview?.cloud.kind === "none" ? h.noCloud : overview?.cloud.label}</p>
         </Sheet>
       )}
+      {offer.asking && <Updates newer={newer} itself={offer.asking === "itself"} onClose={offer.close} />}
       <Notices />
     </div>
   );

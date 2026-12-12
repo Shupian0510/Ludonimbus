@@ -29,18 +29,20 @@ function Clock() {
 
 /**
  * `section`: the section shown (its tabs in the middle; `onSection` goes to
- * another); else `back` (what B goes back to) or `title` (a page of its
- * own: the guide, the cloud).
+ * another; `news`: something new waits in that one); else `back` (what B goes
+ * back to) or `title` (a page of its own: the guide, the cloud).
  */
 export function Bar({
   section,
   onSection,
+  news,
   back,
   title,
   overview,
 }: {
   section?: Section;
   onSection?: (s: Section) => void;
+  news?: Section;
   back?: string;
   title?: string;
   overview: Overview | null;
@@ -62,6 +64,7 @@ export function Bar({
           {SECTIONS.map((s) => (
             <button key={s} className={s === section ? "on" : ""} aria-current={s === section ? "page" : undefined} {...touchOnly(() => onSection?.(s))}>
               {h.sections[s]}
+              {s === news && <i className="hh-sections-dot" role="img" aria-label={h.newer} />}
             </button>
           ))}
           <button className="hh-sections-step" aria-label={h.sectionNext} {...touchOnly(() => press("rb"))}>

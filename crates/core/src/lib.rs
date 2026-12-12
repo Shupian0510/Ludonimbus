@@ -53,6 +53,7 @@ pub mod crosssaves;
 pub mod decky;
 pub mod deckyapi;
 pub mod discover;
+pub mod droiddeck;
 pub mod elsewhere;
 pub mod emugames;
 pub mod emulators;

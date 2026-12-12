@@ -62,7 +62,7 @@ export function ReportBig({ kind, gameKey, onClose }: { kind: ReportKind; gameKe
             <b>{draft.title}</b>
           </p>
           {what && <p>{what}</p>}
-          <pre className="hh-report-body">{draft.body}</pre>
+          <pre className="hh-report-body" data-scroll>{draft.body}</pre>
           <p className="muted">{draft.canSend ? r.privacy : h.reportDesktop}</p>
         </>
       )}

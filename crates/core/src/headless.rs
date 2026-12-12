@@ -31,7 +31,9 @@
 //!   recorded and its saves wait in the queue.
 //!
 //! It steps aside while the desktop app runs: the app writes its own
-//! `agent.json` and its watcher does the same work.
+//! `agent.json` and its watcher does the same work. In DroidDeck, where the
+//! Decky plugin runs it, it goes on as the newer version once an update took
+//! this one's place ([`crate::droiddeck`]).
 
 use crate::catchup::Wrapper;
 use crate::checkpoints;
@@ -279,8 +281,9 @@ pub fn run(once: bool, parent: Option<u32>) {
     // (the service's unit says so for systemd).
     #[cfg(unix)]
     if parent.is_some() {
+        // Not `nice`, which adds up when it starts itself over (below).
         // SAFETY: only this process's own priority.
-        unsafe { libc::nice(10) };
+        unsafe { libc::setpriority(libc::PRIO_PROCESS as _, 0, 10) };
     }
     let busy = Busy::default();
     let played = Arc::new(Mutex::new(Played::default()));
@@ -319,10 +322,24 @@ pub fn run(once: bool, parent: Option<u32>) {
     let wanted = Arc::new(Mutex::new(Wanted::default()));
     let wanted_running = Arc::new(AtomicBool::new(false));
     let mut was_paused = pause::is_paused();
+    let mut own = crate::droiddeck::Own::look();
     loop {
         if let Some(p) = parent.filter(|p| !std::path::Path::new(&format!("/proc/{p}")).exists()) {
             log(format!("stopping: process {p}, which started it, is gone"));
             return;
+        }
+        // DroidDeck: an update took this version's place. Not in the middle
+        // of something, nor while a game is followed here.
+        if let Some(o) = own.as_ref().filter(|o| o.replaced()) {
+            let working = [&backlog_running, &steam_running, &wanted_running].iter().any(|r| r.load(Ordering::SeqCst));
+            let playing = lock(&played).keys().next().is_some();
+            if !working && !playing && busy.is_idle() && !crate::lockfile::held_by(&crate::paths::locks_dir(), me) {
+                log("another version took this one's place: going on as that one");
+                // It is this same process: it would take the file for its own.
+                localapi::remove_agent_file();
+                log(format!("that didn't start: {:#}", o.start_over()));
+                own = None;
+            }
         }
         // The desktop app runs: it does all of this itself.
         let owner = localapi::live_owner();
