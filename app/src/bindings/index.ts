@@ -161,6 +161,7 @@ export type * from "./SaveSourceKind";
 export type * from "./SaveSources";
 export type * from "./SaveTake";
 export type * from "./SaveTitle";
+export type * from "./Scanned";
 export type * from "./ScreenshotMode";
 export type * from "./ScreenshotReport";
 export type * from "./Seen";

@@ -97,7 +97,7 @@ Open the "Settings" tab on a game's page.
 | Auto-sync | When off, starting / quitting the game no longer syncs; manual actions (Sync, backups) still work. It can also be changed from the "This PC" menu of the version strip on the game page |
 | Upload timing | Tick "Upload when the game process exits, without waiting for the launcher to close" for launchers that stay open; needs "Game process" |
 | Save locations | Folders or files to sync, one per line. Leave empty to use the built-in rule (the grey hint shows what it uses); for a game whose saves Ludusavi's database finds, empty means the locations in the database. Once you write some, only those are synced: see [`{ludusavi}`](#ludusavi-line) below. "Find saves…" lists folders with a similar name to tick and add; "Add folder…" lets you pick one |
-| Exclude | Files not to sync, written the same way. "Exclude folder…" adds a folder you pick |
+| Exclude | Files not to sync, written the same way. "Exclude folder…" adds a folder you pick. It applies to this device only: other devices go on syncing their copies, and excluding files here never deletes them there. To keep the files out of the cloud, exclude them on every device |
 | Game process | The game's real process name, for example `game.exe`, used to tell whether it's still running. Leave empty to use the built-in rule. "Choose program…" adds the file name of a program you pick |
 | Launch options | Extra arguments passed to the game |
 

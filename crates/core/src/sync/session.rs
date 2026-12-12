@@ -215,7 +215,7 @@ impl<'a> Session<'a> {
         let back = self.protect(local, Trigger::PreRestore)?;
         self.gate.check()?;
         let game = placed.clone().unwrap_or_else(|| self.game.clone().into_owned());
-        let how = snapshot::Restore { scanned: meta.scanned.as_deref(), keep_places, only_missing: false };
+        let how = snapshot::Restore { scanned: meta.scanned.as_ref(), keep_places, only_missing: false };
         // The files of it that are not among the saves here: not written,
         // and part of what this device is at all the same.
         let left_out = self.fetch_and_write(&manifest, &wanted, &how, &game)?;

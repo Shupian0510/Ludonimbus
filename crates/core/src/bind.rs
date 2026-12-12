@@ -183,6 +183,52 @@ pub fn is_within(dir: &str, path: &str) -> bool {
     below(dir, path).is_some()
 }
 
+/// The wildcards of the line that name the files which `pattern`
+/// (`root/…`, a wildcard of the version's own paths) names in the folders
+/// of `binds`. As everywhere, a wildcard that names a folder names all that
+/// is in it. One with a `/` inside braces is not followed.
+pub fn pattern_to_canon(binds: &[Bind], pattern: &str) -> Vec<String> {
+    let names: Vec<&str> = pattern.split('/').filter(|n| !n.is_empty()).collect();
+    let mut out = Vec::new();
+    for b in binds {
+        let folder = globset::escape(&b.canon);
+        out.extend(inside(&names, &b.local).into_iter().map(|rest| if rest.is_empty() { folder.clone() } else { format!("{folder}/{rest}") }));
+    }
+    out
+}
+
+/// What is left of the wildcard `names` (name by name) for the files in the
+/// folder `dir`: empty when that is all of them. More than one, since `**`
+/// stands for any number of folders: of `**/logs/*`, in the folder
+/// `x/logs`, both `*` and `**/logs/*`.
+fn inside(names: &[&str], dir: &str) -> Vec<String> {
+    // How many of the names the folders so far may have used up.
+    let mut used = vec![0];
+    for folder in dir.split('/') {
+        let mut next = Vec::new();
+        while let Some(n) = used.pop() {
+            match names.get(n) {
+                // It names a folder above this one.
+                None => next.push(n),
+                Some(&"**") => {
+                    next.push(n);
+                    used.push(n + 1);
+                }
+                Some(name) if crate::crosssaves::matches(name, folder) => next.push(n + 1),
+                Some(_) => {}
+            }
+        }
+        next.sort_unstable();
+        next.dedup();
+        used = next;
+    }
+    let rest: Vec<String> = used.into_iter().map(|n| names[n..].join("/")).collect();
+    match rest.iter().any(|r| r.is_empty() || r == "**") {
+        true => vec![String::new()],
+        false => rest,
+    }
+}
+
 /// Bindings worked out from files among which the folders `containers`
 /// hold the Xbox app's containers (as their files under the other
 /// versions' names): a binding in such a folder reads them out of the
@@ -497,6 +543,37 @@ mod tests {
         assert_eq!(uncovered(&binds, ["appdata/Game/Steam/123/x", "appdata/Game/other"]), v(&["appdata/Game/other"]));
         // Without bindings nothing has a place.
         assert_eq!(to_canon(&[], "a/b"), None);
+    }
+
+    #[test]
+    fn a_wildcard_goes_by_the_lines_folders() {
+        let binds = [b("drive-d/Games/X/saves", "home/X/saves")];
+        let line = |pattern: &str| pattern_to_canon(&binds, pattern);
+        // The folder itself, what is in it, and one above it.
+        assert_eq!(line("home/X/saves"), v(&["drive-d/Games/X/saves"]));
+        assert_eq!(line("home/X/saves/**"), v(&["drive-d/Games/X/saves"]));
+        assert_eq!(line("Home/x/Saves/*.sav"), v(&["drive-d/Games/X/saves/*.sav"]));
+        assert_eq!(line("home/X/saves/replays/**"), v(&["drive-d/Games/X/saves/replays/**"]));
+        assert_eq!(line("home/X"), v(&["drive-d/Games/X/saves"]));
+        assert_eq!(line("home/**"), v(&["drive-d/Games/X/saves"]));
+        // Elsewhere, or not that far down.
+        assert_eq!(line("home/Y/**"), v(&[]));
+        assert_eq!(line("home/X/*.sav"), v(&[]));
+        assert_eq!(line("home/X/options/**"), v(&[]));
+        // `**` stands for none, one or more of the folders on the way.
+        assert_eq!(line("home/X/**/*.log"), v(&["drive-d/Games/X/saves/**/*.log"]));
+        assert_eq!(line("home/**/saves/*.log"), v(&["drive-d/Games/X/saves/**/saves/*.log", "drive-d/Games/X/saves/*.log"]));
+        assert_eq!(line("home/**/saves/**"), v(&["drive-d/Games/X/saves"]));
+        assert_eq!(line("home/*/s?ves/a{b,c}"), v(&["drive-d/Games/X/saves/a{b,c}"]));
+        assert_eq!(line("home/*/*/*/d"), v(&["drive-d/Games/X/saves/*/d"]));
+
+        // Each folder it reaches into, by its name in the line: that name is
+        // no wildcard.
+        let two = [b("drive-d/[X]/saves", "home/X/saves"), b("drive-d/[X]/options", "home/X/options"), b("drive-d/Y", "home/Y")];
+        assert_eq!(pattern_to_canon(&two, "home/X/**/*.log"), v(&["drive-d/[[]X[]]/saves/**/*.log", "drive-d/[[]X[]]/options/**/*.log"]));
+        // A folder here whose name looks like one.
+        assert_eq!(pattern_to_canon(&[b("a/saves", "home/[X]/saves")], "home/[[]X[]]/saves/*.sav"), v(&["a/saves/*.sav"]));
+        assert_eq!(pattern_to_canon(&[], "home/**"), v(&[]));
     }
 
     #[test]

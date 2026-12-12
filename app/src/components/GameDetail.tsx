@@ -1091,7 +1091,9 @@ function Config({
           </div>
         </label>
         <label>
-          <span>{c.exclude}</span>
+          <span>
+            {c.exclude} <Hint text={c.excludeHint} />
+          </span>
           <div className="field-stack">
             <textarea className="input mono" rows={2} value={exclude} placeholder="{install}/save/cache/**" onChange={(e) => setExclude(e.target.value)} />
             <div className="row">

@@ -273,7 +273,7 @@ pub(super) fn with_carried(
             ));
         }
         // Nothing says what was in the folders that aren't there: a version
-        // made now doesn't speak for them ([`snapshot::scanned_folders`]),
+        // made now doesn't speak for them ([`snapshot::scanned`]),
         // and the other devices keep what they have in them.
         local.unread = not_there;
         return Ok(local);

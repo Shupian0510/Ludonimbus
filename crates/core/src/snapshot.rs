@@ -127,14 +127,33 @@ pub struct SnapshotMeta {
     /// Xbox app package's version, a program's own version.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub installed_version: Option<String>,
-    /// The folders the device that made the snapshot looked for saves in,
-    /// as `root/path` in the snapshot's own paths ([`SCANNED`]). A file
-    /// outside all of them is one that device never saw, not one the
-    /// snapshot lacks, and a restore leaves it ([`write_files`]). `None`
-    /// from a Ludonimbus before 1.2, or files handed over from elsewhere.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// What the device that made the snapshot looked for. `None` from a
+    /// Ludonimbus before 1.2, or files handed over from elsewhere.
+    #[serde(default, deserialize_with = "readable", skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub scanned: Option<Vec<String>>,
+    pub scanned: Option<Scanned>,
+}
+
+/// What the device that made a snapshot looked for ([`scanned`]), as
+/// wildcards of the snapshot's own paths (`root/…`, the way save locations
+/// are written): a folder is all that is in it. A file it would not have
+/// found is one that device doesn't sync, not one that was deleted there,
+/// and a restore leaves it ([`write_files`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Scanned {
+    /// The save locations it looked in.
+    pub saves: Vec<String>,
+    /// What it leaves out of them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<_>", optional)]
+    pub exclude: Vec<String>,
+}
+
+/// A [`SnapshotMeta::scanned`] written in a way this build doesn't know is
+/// as good as none: no reason not to read the snapshot.
+fn readable<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Scanned>, D::Error> {
+    Ok(serde_json::from_value(serde_json::Value::deserialize(d)?).ok())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, TS)]
@@ -191,8 +210,8 @@ pub struct SnapshotSummary {
 /// of the game still reads them.
 pub const ROOTS: &str = "roots";
 
-/// The folders a snapshot was scanned from ([`SnapshotMeta::scanned`]): an
-/// extra field of layout 2, which older versions keep and don't read.
+/// What a snapshot was made from ([`Scanned`]): an extra field of layout 2,
+/// which older versions keep and don't read.
 pub const SCANNED: &str = "scanned";
 
 impl SnapshotSummary {
@@ -253,7 +272,7 @@ impl SnapshotMeta {
             locked: summary.locked,
             game_version: manifest.game_version.clone(),
             installed_version: manifest.installed_version.clone(),
-            scanned: manifest.extra.get(SCANNED).and_then(|v| serde_json::from_value::<Vec<String>>(v.clone()).ok()),
+            scanned: manifest.extra.get(SCANNED).and_then(|v| serde_json::from_value(v.clone()).ok()),
         }
     }
 }
@@ -473,13 +492,18 @@ impl Locations {
         self.exclude.iter().any(|(r, x)| r.eq_ignore_ascii_case(root) && x.is_match(rel))
     }
 
-    /// Whether a scan would find the file `logical` (`root/relative path`,
-    /// a safe one) among the saves, and if so how many folders of its path
-    /// the scan follows links in: those of the longest wildcard-free start
-    /// among the locations that hold it.
+    /// The locations a scan finds the file `logical` (`root/relative path`,
+    /// a safe one) in.
+    fn holding(&self, logical: &str) -> Vec<&Location> {
+        let Some((root, rel)) = logical.split_once('/') else { return Vec::new() };
+        self.saves.iter().filter(|at| at.root.eq_ignore_ascii_case(root) && self.holds(at, rel)).collect()
+    }
+
+    /// Whether a scan would find the file `logical` among the saves, and if
+    /// so how many folders of its path the scan follows links in: those of
+    /// the longest wildcard-free start among the locations that hold it.
     fn find(&self, logical: &str) -> Option<usize> {
-        let (root, rel) = logical.split_once('/')?;
-        self.saves.iter().filter(|at| at.root.eq_ignore_ascii_case(root) && self.holds(at, rel)).map(|at| literal(&at.rest).count()).max()
+        self.holding(logical).iter().map(|at| literal(&at.rest).count()).max()
     }
 
     /// What it means that the scan `local` didn't find the file `own`
@@ -490,7 +514,7 @@ impl Locations {
     /// one above it is still there, so no drive is out.
     fn not_looked_for(&self, own: &str, local: &LocalState, by_ludusavi: bool) -> Option<bool> {
         let (root, rel) = own.split_once('/')?;
-        let held: Vec<&Location> = self.saves.iter().filter(|at| at.root.eq_ignore_ascii_case(root) && self.holds(at, rel)).collect();
+        let held = self.holding(own);
         // Ludusavi may have found it outside the locations its database says.
         if held.is_empty() && (!by_ludusavi || self.excluded(own)) {
             return None;
@@ -777,52 +801,63 @@ pub fn not_there(game: &GameEntry, local: &LocalState) -> Vec<PathBuf> {
     out
 }
 
-/// The folders a scan of `game` here looks for saves in, by the line's
-/// paths ([`SnapshotMeta::scanned`]): where each save location starts,
-/// Ludusavi's too for a game that goes by its database, and the folder of
-/// every file found (`local`). For a version that shares another one's
-/// line, the line's folders its bindings name: it reads nothing else of it.
-/// Not a folder that couldn't be read, nor one that isn't there while files
-/// of the line belong in it ([`LocalState::unseen`]): this device can't say
-/// what is in it.
-pub fn scanned_folders(game: &GameEntry, local: &LocalState) -> Vec<String> {
+/// What a scan of `game` here looks for, by the line's paths, for a version
+/// made of what it found (`local`; [`SnapshotMeta::scanned`]): the game's
+/// save locations, Ludusavi's too for a game that goes by its database, the
+/// folder of a file found outside them, and what the game leaves out. For a
+/// version that shares another one's line, what its bindings name: it reads
+/// nothing else of the line.
+/// No location whose folder couldn't be read, nor one whose folder isn't
+/// there while files of the line belong in it ([`LocalState::unseen`]): this
+/// device can't say what is in it.
+pub fn scanned(game: &GameEntry, local: &LocalState) -> Scanned {
     let missing: Vec<String> = local.unseen.iter().filter_map(|p| own_path(game, p)).collect();
     let looked = |folder: &str| {
         local.complete
             || resolve_folder(&local.roots, folder)
                 .is_some_and(|dir| !local.unread.iter().any(|u| within(u, &dir)) && (dir.exists() || !missing.iter().any(|p| bind::is_within(folder, p))))
     };
-    let mut out: Vec<String> = Vec::new();
+    let spec = spec::effective(game);
+    let mut saves: Vec<String> = Vec::new();
     if game.bind.is_empty() {
-        let spec = spec::effective(game);
         let mut patterns = spec.saves.clone();
         if spec.ludusavi_title.is_some() {
             patterns.extend(crate::games::ludusavi_saves(game).unwrap_or_default());
         }
-        let here = &game.folders_here;
         for at in Locations::new(&patterns, &[]).map(|l| l.saves).unwrap_or_default() {
-            let base = base_of(&at);
-            if !looked(&base) {
-                continue;
+            if looked(&base_of(&at)) {
+                saves.extend(crate::placement::pattern_to_line(&game.folders_here, &format!("{}/{}", at.root, at.rest)));
             }
-            // The folders here below it are the line's folders they stand for.
-            out.extend(here.iter().filter(|b| bind::is_within(&base, &b.local)).map(|b| b.canon.clone()));
-            out.push(bind::to_canon(here, &base).unwrap_or(base));
         }
     } else {
         // Container folders are named after the account: not by the binding.
-        out.extend(game.bind.iter().filter(|b| b.codec == Codec::Wgs || looked(&b.local)).map(|b| b.canon.clone()));
+        saves.extend(game.bind.iter().filter(|b| b.codec == Codec::Wgs || looked(&b.local)).map(|b| {
+            let folder = globset::escape(&b.canon);
+            b.files.as_ref().map_or_else(|| folder.clone(), |files| format!("{folder}/{files}"))
+        }));
     }
-    out.extend(local.entries.iter().filter_map(|e| e.path.rsplit_once('/')).map(|(dir, _)| dir.to_string()));
-    // Each once, and none that another one holds.
-    out.sort_by_key(|f| (f.split('/').count(), f.to_lowercase()));
+    let named = build_globset(&saves).unwrap_or_default();
+    saves.extend(local.entries.iter().filter(|e| !named.is_match(&e.path)).filter_map(|e| e.path.rsplit_once('/')).map(|(dir, _)| globset::escape(dir)));
+    let exclude = spec.exclude.iter().filter_map(|e| spec::split_pattern(e).ok()).map(|(root, rest)| format!("{root}/{rest}"));
+    let exclude = exclude.flat_map(|own| match game.bind.is_empty() {
+        true => crate::placement::pattern_to_line(&game.folders_here, &own),
+        false => bind::pattern_to_canon(&game.bind, &own),
+    });
+    Scanned { saves: tidy_patterns(saves), exclude: tidy_patterns(exclude.collect()) }
+}
+
+/// Wildcards (`root/…`) sorted by name, each once, and none that only names
+/// files in a folder another one names.
+fn tidy_patterns(patterns: Vec<String>) -> Vec<String> {
+    let mut all: Vec<String> = patterns.iter().map(|p| p.trim_end_matches("/**").trim_end_matches('/').to_string()).collect();
+    all.sort_by_key(|p| (p.split('/').count(), p.to_lowercase()));
     let mut kept: Vec<String> = Vec::new();
-    for f in out {
-        if !kept.iter().any(|k| bind::is_within(k, &f)) {
-            kept.push(f);
+    for p in all {
+        if !kept.iter().any(|k| bind::is_within(k, &p)) {
+            kept.push(p);
         }
     }
-    kept.sort_by_key(|f| f.to_lowercase());
+    kept.sort_by_key(|p| p.to_lowercase());
     kept
 }
 
@@ -1199,7 +1234,7 @@ pub fn build(
         locked: false,
         game_version: crate::crosssaves::local_version(game, &local.files, &local.roots),
         installed_version: crate::gamebackup::version::installed(game),
-        scanned: Some(scanned_folders(game, local)),
+        scanned: Some(scanned(game, local)),
     };
     let zip_path = paths::staging_dir().join(format!("{id}.zip"));
     write_zip(&zip_path, local, &meta)?;
@@ -1355,7 +1390,7 @@ pub fn resolve_logical(roots: &BTreeMap<String, PathBuf>, logical: &str) -> Resu
 /// notes them with it ([`crate::state::LeftOut`]).
 pub fn apply(zip_path: &Path, meta: &SnapshotMeta, game: &GameEntry) -> Result<Vec<String>> {
     let mut archive = zip::ZipArchive::new(File::open(zip_path)?)?;
-    let how = Restore { scanned: meta.scanned.as_deref(), ..Restore::default() };
+    let how = Restore { scanned: meta.scanned.as_ref(), ..Restore::default() };
     apply_with(&meta.files, &how, game, &mut |path, out| {
         let mut entry =
             archive.by_name(&format!("files/{path}")).map_err(|_| anyhow!(crate::tr!("快照中缺少文件 {}", "The snapshot is missing the file {}", path)))?;
@@ -1367,8 +1402,8 @@ pub fn apply(zip_path: &Path, meta: &SnapshotMeta, game: &GameEntry) -> Result<V
 /// What a restore knows of the version beside its files.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Restore<'a> {
-    /// The folders its device looked for saves in ([`SnapshotMeta::scanned`]).
-    pub scanned: Option<&'a [String]>,
+    /// What its device looked for ([`SnapshotMeta::scanned`]).
+    pub scanned: Option<&'a Scanned>,
     /// Folders worked out here for its files are noted for later
     /// ([`crate::placement::place`]): it is the line's newest version, whose
     /// paths the next ones keep. Otherwise they serve this restore only.
@@ -1611,7 +1646,7 @@ fn apply_coded(files: &[FileEntry], how: &Restore, game: &GameEntry, content: &m
 /// Write the version's `files` (under the line's paths) at `own` (the same
 /// files under this version's paths), all or nothing, and remove the files
 /// of `current` (the bound files here, under the line's paths) the version
-/// doesn't have.
+/// doesn't have although its device looked for them ([`Sought`]).
 ///
 /// A version comes from the cloud, from a file someone shared, from another
 /// device: its paths say where its files go, and nothing else checks them.
@@ -1826,17 +1861,23 @@ fn write_files(
             }
         }
     }
-    // A save here the version lacks goes, where the version's device
-    // looked for saves: elsewhere it is one that device never saw.
-    let looked = match how.only_missing {
-        true => Vec::new(),
-        false => looked_in(game, how.scanned, &wanted, &roots, &plan),
-    };
-    for f in current {
-        let at = crate::util::norm_path(&f.abs.to_string_lossy());
-        if !keep.contains(&at) && looked.iter().any(|base| under(base, &at)) {
-            let _ = std::fs::remove_file(&f.abs);
+    // A save here the version lacks goes when the version's device would
+    // have found it: otherwise it is one that device doesn't sync.
+    let lacking = current.iter().filter(|f| !how.only_missing && !keep.contains(&crate::util::norm_path(&f.abs.to_string_lossy())));
+    let gone: Vec<&LocalFile> = match how.scanned {
+        // None, when one of its wildcards can't be read here.
+        Some(scanned) => Sought::new(scanned, game, &roots).map(|sought| lacking.filter(|f| sought.finds(f)).collect()).unwrap_or_default(),
+        // It doesn't say (a version of a Ludonimbus before 1.2, files from
+        // elsewhere): what is in the save locations here that start in the
+        // same folder as one that holds a file of it.
+        None => {
+            let starts = |own: &str| -> Vec<String> { wanted.holding(own).into_iter().map(|at| base_of(at).to_lowercase()).collect() };
+            let got: HashSet<String> = own.iter().flat_map(|path| starts(path)).collect();
+            lacking.filter(|f| own_path(game, &f.logical).is_some_and(|own| starts(&own).iter().any(|s| got.contains(s)))).collect()
         }
+    };
+    for f in gone {
+        let _ = std::fs::remove_file(&f.abs);
     }
     if let Some(a) = adapter {
         crate::emulators::finish_restore(a, &roots)?;
@@ -1879,26 +1920,39 @@ fn under(base: &str, path: &str) -> bool {
     path.strip_prefix(base).is_some_and(|rest| rest.is_empty() || rest.starts_with(sep) || base.ends_with(sep))
 }
 
-/// The folders on this device (from [`crate::util::norm_path`]) in which a
-/// restore removes the saves the version lacks: those the version's device
-/// looked for saves in (`scanned`), where they are here
-/// ([`crate::placement::folders_here`]). Without that record (a version of
-/// a Ludonimbus before 1.2, files from elsewhere): the save locations here
-/// (`wanted`) that got a file of the version.
-fn looked_in(
-    game: &GameEntry,
-    scanned: Option<&[String]>,
-    wanted: &Locations,
-    roots: &BTreeMap<String, PathBuf>,
-    plan: &[(&FileEntry, PathBuf)],
-) -> Vec<String> {
-    let norm = |p: &Path| crate::util::norm_path(&p.to_string_lossy());
-    let resolved = |folders: Vec<String>| -> Vec<String> { folders.iter().filter_map(|f| resolve_folder(roots, f)).map(|p| norm(&p)).collect() };
-    if let Some(scanned) = scanned {
-        return resolved(scanned.iter().flat_map(|f| crate::placement::folders_here(game, f)).collect());
+/// What the version's device looked for ([`Scanned`]), to tell which of the
+/// saves here it would have found.
+struct Sought<'a> {
+    game: &'a GameEntry,
+    saves: GlobSet,
+    exclude: GlobSet,
+    /// The folders it looked in by the version's paths, and where they are
+    /// here.
+    folders: Vec<(String, PathBuf)>,
+}
+
+impl<'a> Sought<'a> {
+    fn new(scanned: &Scanned, game: &'a GameEntry, roots: &BTreeMap<String, PathBuf>) -> Result<Sought<'a>> {
+        let starts = scanned.saves.iter().map(|p| literal(p).collect::<Vec<_>>().join("/"));
+        let folders = starts.filter_map(|folder| resolve_folder(roots, &folder).map(|dir| (folder, dir))).collect();
+        Ok(Sought { game, saves: build_globset(&scanned.saves)?, exclude: build_globset(&scanned.exclude)?, folders })
     }
-    let written: Vec<String> = plan.iter().map(|(_, dest)| norm(dest)).collect();
-    resolved(wanted.saves.iter().map(base_of).collect()).into_iter().filter(|base| written.iter().any(|w| under(base, w))).collect()
+
+    /// Whether it would have found the save `f` of this device.
+    fn finds(&self, f: &LocalFile) -> bool {
+        let found = |path: &str| self.saves.is_match(path) && !self.exclude.is_match(path);
+        // In a folder here that stands for another one of the line's, a file
+        // has that one's name only. Elsewhere the version may have another
+        // name for the place it is in: `home/Documents` is `documents`, too.
+        if own_path(self.game, &f.logical).as_deref() != Some(&f.logical) {
+            return found(&f.logical);
+        }
+        let mut others = self.folders.iter().filter(|(_, dir)| within(dir, &f.abs)).map(|(folder, dir)| {
+            let below = f.abs.components().skip(dir.components().count()).map(|c| c.as_os_str().to_string_lossy());
+            std::iter::once(folder.as_str().into()).chain(below).collect::<Vec<_>>().join("/")
+        });
+        found(&f.logical) || others.any(|path| found(&path))
+    }
 }
 
 /// Keep a copy of a snapshot on this PC (safety net for pre-restore copies).
