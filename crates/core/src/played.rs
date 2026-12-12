@@ -16,6 +16,7 @@
 use crate::catchup::{self, Wrapper};
 use crate::config::GameEntry;
 use crate::localapi::plugin::Running;
+use crate::playtime::Via;
 use crate::process;
 use chrono::{DateTime, Duration, Utc};
 use std::collections::{HashMap, HashSet};
@@ -39,7 +40,12 @@ impl Playing {
 
     /// One of the game's programs runs, or Steam says that it does.
     pub fn without_wrapper(&self, g: &GameEntry) -> bool {
-        self.program(g) || self.steam.says(g) == Some(true)
+        self.program(g) || self.by_steam(g)
+    }
+
+    /// Steam says that it runs the game.
+    pub fn by_steam(&self, g: &GameEntry) -> bool {
+        self.steam.says(g) == Some(true)
     }
 
     fn program(&self, g: &GameEntry) -> bool {
@@ -113,8 +119,8 @@ pub struct Signs<'a> {
 pub struct Look {
     /// Games seen started without the launch wrapper.
     pub started: Vec<String>,
-    /// Games played without it that ended.
-    pub ended: Vec<(String, Sitting)>,
+    /// Games played without it that ended, and whether Steam ran them.
+    pub ended: Vec<(String, Sitting, Via)>,
 }
 
 /// Games being played, followed from look to look.
@@ -179,7 +185,7 @@ impl Played {
                 (Some(true), _) => {}
                 (Some(false), _) | (None, Some(false)) => {
                     self.end(key, program);
-                    out.ended.push((key.clone(), sitting));
+                    out.ended.push((key.clone(), sitting, Via::Steam));
                 }
                 // Nobody says any more (Steam or the plugin is gone), and a program of it runs.
                 (None, Some(true)) => {
@@ -192,7 +198,7 @@ impl Played {
                     self.up.insert(key.clone(), Up { by: By::Steam, sitting });
                 } else if program == Some(false) {
                     self.end(key, program);
-                    out.ended.push((key.clone(), sitting));
+                    out.ended.push((key.clone(), sitting, Via::Direct));
                 }
             }
             None if steam == Some(true) => {
@@ -250,7 +256,7 @@ mod tests {
         let runs = move |_: &GameEntry| program == Some(true);
         let looked: Option<&dyn Fn(&GameEntry) -> bool> = if program.is_some() { Some(&runs) } else { None };
         let l = p.look(&[game("g")], at(secs), &Signs { wrapper: &|_| wrapper, steam: &|_| steam, program: looked });
-        (!l.started.is_empty(), l.ended.first().map(|(_, s)| s.since.timestamp()))
+        (!l.started.is_empty(), l.ended.first().map(|(_, s, _)| s.since.timestamp()))
     }
 
     #[test]
@@ -334,7 +340,7 @@ mod tests {
         let now = p.sitting("g").unwrap();
         assert_eq!((now.since, now.played(at(8 * 3600 + 660)).num_seconds()), (at(0), 660));
         let l = p.look(&[game("g")], at(8 * 3600 + 900), &Signs { wrapper: &|_| false, steam: &|_| Some(false), program: Some(&|_| false) });
-        assert_eq!(l.ended, vec![("g".to_string(), Sitting { since: at(0), asleep: Duration::hours(8) })]);
+        assert_eq!(l.ended, vec![("g".to_string(), Sitting { since: at(0), asleep: Duration::hours(8) }, Via::Direct)]);
         assert_eq!(l.ended[0].1.played(at(8 * 3600 + 900)), Duration::seconds(900));
         // A clock that was set back meanwhile: nothing, not less than nothing.
         assert_eq!(l.ended[0].1.played(at(-100)), Duration::zero());
