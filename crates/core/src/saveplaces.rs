@@ -60,12 +60,13 @@ pub struct SaveFolders {
 #[serde(rename_all = "camelCase")]
 pub struct PlacesBefore {
     pub saves: Vec<String>,
+    pub exclude: Vec<String>,
     pub folders_here: Vec<Bind>,
 }
 
 impl PlacesBefore {
     fn of(game: &GameEntry) -> PlacesBefore {
-        PlacesBefore { saves: game.saves.clone(), folders_here: game.folders_here.clone() }
+        PlacesBefore { saves: game.saves.clone(), exclude: game.exclude.clone(), folders_here: game.folders_here.clone() }
     }
 }
 
@@ -393,6 +394,10 @@ pub fn change(key: &str, from: Option<&Path>, dir: &Path) -> Result<Option<Place
     let mut next = game.clone();
     next.saves = spec::tidy_saves(listed(&game, &t, old, &new));
     placement::tidy(&mut next);
+    if let Some(g) = old {
+        let left_out = left_out_in(&game, &next, &g.logical, &here);
+        next.exclude.extend(left_out);
+    }
     if let Some(b) = old.and_then(|g| stands_for(&game, &next, g, dir, &here)) {
         next.folders_here = placement::merged(&next.folders_here, &[b]);
     }
@@ -441,6 +446,30 @@ fn listed(game: &GameEntry, t: &Table, old: Option<&Group>, new: &[String]) -> V
     out
 }
 
+/// What the game leaves out of the folder `old`, as patterns for the folder
+/// `here` in its place (both `root/path`): without them, files the user
+/// keeps to this device would be uploaded from there. Not those that `next`
+/// (the game with its new locations) leaves out of it already.
+fn left_out_in(game: &GameEntry, next: &GameEntry, old: &str, here: &str) -> Vec<String> {
+    let seen_from = |from: &str, patterns: &[String]| -> Vec<String> {
+        let at = [Bind::files(here, from)];
+        let own = patterns.iter().filter_map(|p| spec::split_pattern(p).ok()).map(|(root, rest)| format!("{root}/{rest}"));
+        own.flat_map(|p| bind::pattern_to_canon(&at, &p)).collect()
+    };
+    let mut known = seen_from(here, &spec::effective(next).exclude);
+    let mut out = Vec::new();
+    for p in seen_from(old, &spec::effective(game).exclude) {
+        // One that names all of the folder before says nothing about this one.
+        let all = p.trim_end_matches("/**") == globset::escape(here);
+        let (root, rest) = p.split_once('/').unwrap_or((&p, ""));
+        if !all && !known.contains(&p) {
+            out.push(format!("{{{root}}}/{rest}"));
+            known.push(p);
+        }
+    }
+    out
+}
+
 /// The line's folder that `dir` (`here`, as `root/path`) stands for in the
 /// place of `old`, if it does. `next`: the game with its new locations.
 fn stands_for(game: &GameEntry, next: &GameEntry, old: &Group, dir: &Path, here: &str) -> Option<Bind> {
@@ -476,13 +505,14 @@ pub fn reset(key: &str) -> Result<PlacesBefore> {
 
 /// Take a change here back: the locations as they were.
 pub fn put_back(key: &str, before: PlacesBefore) -> Result<()> {
-    spec::check_patterns(config::load()?.require_game(key)?, &before.saves, &[])?;
+    spec::check_patterns(config::load()?.require_game(key)?, &before.saves, &before.exclude)?;
     write(key, before)
 }
 
 fn write(key: &str, places: PlacesBefore) -> Result<()> {
     games::update_game(key, |g| {
         g.saves = places.saves;
+        g.exclude = places.exclude;
         g.folders_here = places.folders_here;
         Ok(())
     })?;

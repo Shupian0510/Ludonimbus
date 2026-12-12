@@ -2725,12 +2725,12 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       const now = mockPlaces[key] ?? (from ? [from] : []);
       if (from === args.folder) return delay(null);
       mockPlaces[key] = from ? now.map((p) => (p === from ? (args.folder as string) : p)) : [...now, args.folder as string];
-      return delay<PlacesBefore>({ saves: [], foldersHere: [] });
+      return delay<PlacesBefore>({ saves: [], exclude: [], foldersHere: [] });
     }
     case "reset_save_folders":
     case "put_back_save_folders":
       delete mockPlaces[key];
-      return delay<PlacesBefore>({ saves: [], foldersHere: [] });
+      return delay<PlacesBefore>({ saves: [], exclude: [], foldersHere: [] });
     case "place_saves_here":
       mockUnplaced = null;
       return delay(undefined);

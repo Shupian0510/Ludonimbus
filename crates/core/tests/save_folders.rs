@@ -322,6 +322,37 @@ fn folders_that_are_no_save_folder_are_refused() {
     assert!(d.change("appdata/Tale", "home/Ok").is_err());
 }
 
+/// What the user leaves out of a folder is left out of the one in its place.
+#[test]
+fn what_is_left_out_stays_left_out_in_the_new_folder() {
+    let s = Setup::new();
+    let a = s.device("A", &["{appdata}/Tale/**"]);
+    a.edit(|g| g.exclude = strings(&["{appdata}/Tale/logs/**", "{appdata}/**/*.tmp", "{install}/x.ini"]));
+    a.file("appdata/Tale/slot1.sav", "1");
+    a.file("appdata/Tale/logs/a.log", "l");
+    let first = a.upload();
+    assert_eq!(first, ["appdata/Tale/slot1.sav"]);
+
+    for f in ["slot1.sav", "logs/a.log", "deep/b.tmp"] {
+        a.file(&format!("documents/Moved/{f}"), "1");
+    }
+    let before = a.change("appdata/Tale", "documents/Moved").unwrap().unwrap();
+    assert_eq!(a.shown(), [row("documents/Moved", true, 1)]);
+    assert_eq!(a.status(), Status::Synced);
+    a.file("documents/Moved/slot1.sav", "1 more");
+    assert_eq!(a.upload(), first);
+    let count = a.entry().exclude.len();
+
+    // One that names files in the new folder as it is isn't written again.
+    a.file("appdata/Other/slot1.sav", "1 more");
+    a.change("documents/Moved", "appdata/Other").unwrap();
+    assert_eq!(a.entry().exclude.len(), count + 1, "{:?}", a.entry().exclude);
+
+    a.activate();
+    saveplaces::put_back(KEY, before).unwrap();
+    assert_eq!(a.entry().exclude, ["{appdata}/Tale/logs/**", "{appdata}/**/*.tmp", "{install}/x.ini"]);
+}
+
 /// A location inside a folder that is one already: one folder to the user,
 /// and another in its place takes the place of both. Beside a single file of
 /// the game's folder, the saves' own folder stays a row of its own.

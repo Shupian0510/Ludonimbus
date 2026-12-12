@@ -4,4 +4,4 @@ import type { SaveBind } from "./SaveBind";
 /**
  * A game's save locations before a change here, to take it back ([`put_back`]).
  */
-export type PlacesBefore = { saves: Array<string>, foldersHere: Array<SaveBind>, };
+export type PlacesBefore = { saves: Array<string>, exclude: Array<string>, foldersHere: Array<SaveBind>, };
