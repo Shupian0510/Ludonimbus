@@ -1,12 +1,13 @@
 //! One game's save line, opened for a sync ([`Session`]), and the steps a
 //! sync is made of: upload the saves here ([`Session::push`]), keep them
 //! beside the history before they are replaced ([`Session::protect`]),
-//! replace them with a version from the cloud ([`Session::pull`]), or note
-//! a conflict for the user ([`Session::conflict`]). Which step is taken is
-//! up to the caller: a sync (`run`), or what the user does with versions
+//! replace them with a version from the cloud ([`Session::pull`]), write
+//! back the files that are missing among them ([`Session::bring_back`]), or
+//! note a conflict for the user ([`Session::conflict`]). Which step is taken
+//! is up to the caller: a sync (`run`), or what the user does with versions
 //! and save lines.
 
-use super::carry::{carrying_from, local_here};
+use super::carry::{carrying_from, known_base, local_here, lowercase};
 use super::gate::{Gate, GaveUp, Phase, Watched};
 use super::incomplete::{incomplete_error, keep_local_copy, note_missing};
 use super::publish::flush;
@@ -18,7 +19,7 @@ use crate::cloud::v2::{self, Manifest, Origin};
 use crate::cloud::{packs, Cloud, OpenLine};
 use crate::config::GameEntry;
 use crate::paths;
-use crate::snapshot::{self, LocalState, SnapshotMeta, SnapshotSummary, Trigger};
+use crate::snapshot::{self, FileEntry, LocalState, SnapshotMeta, SnapshotSummary, Trigger};
 use crate::state::{self, ConflictInfo};
 use anyhow::{anyhow, bail, Result};
 use chrono::Utc;
@@ -63,19 +64,26 @@ impl<'a> Session<'a> {
 
     /// The saves here, about to become the newest version over every head
     /// (the user chose them in a conflict): the files this device doesn't
-    /// hold (another platform's, those a restore left out here) go along
-    /// from the newest version, not from the one this device was at. The
-    /// user chose the saves that are here; what isn't here stays as the
-    /// line has it now.
-    pub(super) fn over_all(&self, local: LocalState) -> Result<LocalState> {
-        if crate::join::by_rule(&self.game).is_none() && local.left_out.is_empty() {
+    /// hold (another platform's, those a restore left out here, those of the
+    /// version it was at that are missing here) go along from the newest
+    /// version, not from the one this device was at. The user chose the
+    /// saves that are here; what isn't here stays as the line has it now.
+    /// Files of the newest version that this device never had are not among
+    /// them: the saves chosen are without them.
+    pub(super) fn over_all(&self, mut local: LocalState) -> Result<LocalState> {
+        if crate::join::by_rule(&self.game).is_none() && local.left_out.is_empty() && local.unseen.is_empty() {
             return Ok(local);
         }
         let Some(head) = self.line.view.head_entries().last() else { return Ok(local) };
         let manifest = saves::manifest(self.cloud.files(), &self.line.place, &self.line.view, &head.id)?;
-        let left_out = local.left_out.clone();
+        let (left_out, unseen) = (local.left_out.clone(), local.unseen.clone());
+        if !unseen.is_empty() {
+            // Nor what another device put since into a folder that isn't
+            // there: this device doesn't say that it was deleted.
+            local.unread = snapshot::not_there(&self.game, &local);
+        }
         // In place of what went along before.
-        carrying_from(Some(self.cloud), &self.game, Some((&self.line.place, &self.line.view)), &manifest, &left_out, true, local)
+        carrying_from(Some(self.cloud), &self.game, Some((&self.line.place, &self.line.view)), &manifest, &left_out, &unseen, true, local)
     }
 
     fn summary(&self, id: &str) -> Option<SnapshotSummary> {
@@ -206,31 +214,11 @@ impl<'a> Session<'a> {
         self.gate.check()?;
         let back = self.protect(local, Trigger::PreRestore)?;
         self.gate.check()?;
-        let game = placed.as_ref().unwrap_or(&*self.game);
-        let only: Option<Vec<String>> = (wanted.len() != all.len()).then(|| wanted.iter().map(|f| f.path.clone()).collect());
-        let mut packs: BTreeMap<String, u64> = BTreeMap::new();
-        for f in manifest.files.iter().filter(|f| only.as_ref().is_none_or(|o| o.contains(&f.path))) {
-            *packs.entry(f.pack.clone().unwrap_or_else(|| manifest.id.clone())).or_default() += f.size;
-        }
-        self.gate.set_phase(Phase::Downloading { done: 0, total: packs.values().sum() });
-        let store = Watched { inner: self.cloud.files(), gate: &self.gate, packs };
-        let work = paths::staging_dir().join(format!("pull-{id}"));
-        let _ = std::fs::remove_dir_all(&work);
-        let files = work.join("files");
-        let how = snapshot::Restore { scanned: meta.scanned.as_deref(), keep_places };
-        let result = saves::fetch(&store, &self.line.place, &self.line.view, &manifest, only.as_deref(), &files, &work.join("packs"))
-            // Whoever waited may have stopped while it downloaded.
-            .and_then(|_| if self.gate.start_applying() { Ok(()) } else { Err(GaveUp.into()) })
-            .and_then(|_| snapshot::apply_dir(&files, &wanted, &how, game));
-        let _ = std::fs::remove_dir_all(&work);
-        if let Some(missing) = result.as_ref().err().and_then(packs::missing_pack) {
-            let pack = missing.pack.clone();
-            note_missing(self.cloud, &self.line.place, &mut self.line.cache, Some(&mut self.line.view), id, &pack);
-            self.line.remember();
-        }
+        let game = placed.clone().unwrap_or_else(|| self.game.clone().into_owned());
+        let how = snapshot::Restore { scanned: meta.scanned.as_deref(), keep_places, only_missing: false };
         // The files of it that are not among the saves here: not written,
         // and part of what this device is at all the same.
-        let left_out = result?;
+        let left_out = self.fetch_and_write(&manifest, &wanted, &how, &game)?;
         if let Some(placed) = placed.filter(|_| keep_places) {
             self.game = Cow::Owned(placed);
         }
@@ -245,6 +233,57 @@ impl<'a> Session<'a> {
         }
         log(format!("{}: pulled {id} from {}", self.key(), target.device_name));
         Ok(Outcome::Pulled { id: id.to_string(), device: target.device_name.clone(), created_at: target.created_at })
+    }
+
+    /// Download `wanted`, the files of the version `manifest` this device
+    /// has a place for, and write them into the saves of `game`
+    /// ([`snapshot::apply_dir`], whose result this is). Nothing is written
+    /// once the waiting is given up ([`Gate`]). A version that turns out to
+    /// miss a pack is marked.
+    fn fetch_and_write(&mut self, manifest: &Manifest, wanted: &[FileEntry], how: &snapshot::Restore, game: &GameEntry) -> Result<Vec<String>> {
+        let only: Option<Vec<String>> = (wanted.len() != manifest.files.len()).then(|| wanted.iter().map(|f| f.path.clone()).collect());
+        let mut packs: BTreeMap<String, u64> = BTreeMap::new();
+        for f in manifest.files.iter().filter(|f| only.as_ref().is_none_or(|o| o.contains(&f.path))) {
+            *packs.entry(f.pack.clone().unwrap_or_else(|| manifest.id.clone())).or_default() += f.size;
+        }
+        self.gate.set_phase(Phase::Downloading { done: 0, total: packs.values().sum() });
+        let store = Watched { inner: self.cloud.files(), gate: &self.gate, packs };
+        let work = paths::staging_dir().join(format!("pull-{}", manifest.id));
+        let _ = std::fs::remove_dir_all(&work);
+        let files = work.join("files");
+        let result = saves::fetch(&store, &self.line.place, &self.line.view, manifest, only.as_deref(), &files, &work.join("packs"))
+            // Whoever waited may have stopped while it downloaded.
+            .and_then(|_| if self.gate.start_applying() { Ok(()) } else { Err(GaveUp.into()) })
+            .and_then(|_| snapshot::apply_dir(&files, wanted, how, game));
+        let _ = std::fs::remove_dir_all(&work);
+        if let Some(missing) = result.as_ref().err().and_then(packs::missing_pack) {
+            let pack = missing.pack.clone();
+            note_missing(self.cloud, &self.line.place, &mut self.line.cache, Some(&mut self.line.view), &manifest.id, &pack);
+            self.line.remember();
+        }
+        result
+    }
+
+    /// Write the files back that are missing here
+    /// ([`LocalState::unseen`]), as the version this device is at has them:
+    /// those that can be ([`snapshot::can_come_back`]). Nothing that is here
+    /// is replaced. Returns how many there were.
+    pub(super) fn bring_back(&mut self, local: &LocalState) -> Result<usize> {
+        let back = lowercase(&snapshot::can_come_back(&self.game, local));
+        let st = state::game(self.key());
+        let Some(id) = st.last_synced_id.as_deref().filter(|_| !back.is_empty()) else { return Ok(0) };
+        let manifest = match known_base(self.key(), &st) {
+            Some(m) => m,
+            None => saves::manifest(self.cloud.files(), &self.line.place, &self.line.view, id)?,
+        };
+        let mut wanted = SnapshotMeta::of(&manifest, self.key(), None).files;
+        wanted.retain(|f| back.contains(&f.path.to_lowercase()));
+        self.gate.check()?;
+        let game = self.game.clone().into_owned();
+        let how = snapshot::Restore { only_missing: true, ..Default::default() };
+        self.fetch_and_write(&manifest, &wanted, &how, &game)?;
+        log(format!("{}: wrote back {} file(s) of {id} that were missing here", self.key(), wanted.len()));
+        Ok(wanted.len())
     }
 
     /// [`Session::pull`] as a sync nobody chose for does it: a version that

@@ -279,6 +279,7 @@ const TEXT = {
       empty: "没有存档",
       noCloud: "没有连接云盘",
     } as Record<string, string>,
+    someMissing: "本机少了部分存档",
     notChecked: "还没检查",
     paused: "同步已暂停",
     pause: "暂停同步",
@@ -390,6 +391,7 @@ const TEXT = {
       empty: "No saves",
       noCloud: "No cloud",
     } as Record<string, string>,
+    someMissing: "Some saves missing here",
     notChecked: "Not checked yet",
     paused: "Syncing is paused",
     pause: "Pause syncing",
@@ -544,7 +546,7 @@ function useArt(key: string, kind: "cover" | "wide" | "icon", version: number | 
 // ---------------------------------------------------------------------------
 // What a game's status says
 
-function stateText(t: Text, s: { status: string | null; store?: string | null; backlog?: Backlog | null; phase?: Phase }): string {
+function stateText(t: Text, s: { status: string | null; store?: string | null; backlog?: Backlog | null; phase?: Phase; local?: LocalSaves | null }): string {
   // What is due after playing is said once it was played.
   const b = s.phase === "playing" ? null : s.backlog;
   // Played, and the cloud doesn't have it yet: said first.
@@ -552,6 +554,8 @@ function stateText(t: Text, s: { status: string | null; store?: string | null; b
   if (s.store === "steam") return t.steamCloud;
   if (s.store === "backup" && s.status === "synced") return t.backedUp;
   if (!s.status) return t.notChecked;
+  // The folder of some saves is gone, the others are here.
+  if (s.status === "savesMissing" && s.local?.files) return t.someMissing;
   return t.status[s.status] ?? "";
 }
 
@@ -860,7 +864,7 @@ function Current({ appid, listed, paused, full }: { appid: number; listed: Liste
         {main}
         {full && (
           <PanelSectionRow>
-            <ButtonItem layout="below" disabled={busy || status.status === "savesMissing"} onClick={() => act(`/v1/games/${key}/keep`, t.kept)}>
+            <ButtonItem layout="below" disabled={busy || (status.status === "savesMissing" && !status.local?.files)} onClick={() => act(`/v1/games/${key}/keep`, t.kept)}>
               {t.keep}
             </ButtonItem>
           </PanelSectionRow>

@@ -61,6 +61,7 @@ A dot under each card's cover in the game library shows its status; hover for th
 | Updated in the cloud | Another device uploaded newer saves. They sync by themselves before a launch from Steam, or you click "Sync" |
 | Can restore from cloud | No saves on this PC, but the cloud has some |
 | Saves missing here | The save files this device synced can't be found any more. Nothing is written back by itself: you click "Restore from cloud…" |
+| Some saves missing here | The folder of one save location is gone or can't be read while the others are here, see [A save folder that is gone](#missing) |
 | Not uploaded yet | Saves on this PC, nothing in the cloud yet |
 | Save conflict | Both sides changed; you need to choose |
 | Cloud offline | The cloud can't be reached right now |
@@ -87,6 +88,20 @@ Some games open a launcher that then opens the game, or keep writing saves for a
 Putting a save into the game's save folder (a sync or a restore) happens as a whole: each file is first written next to its place and checked, and only when all of them are right are they swapped in. If something fails or the power goes out halfway, the saves are either the new ones or exactly what they were, never half of each.
 
 Before the swap, saves on this PC that weren't uploaded yet are kept; a wrong swap can be [undone](./versions.md#make-current).
+
+## A save folder that is gone {#missing}
+
+When the folder of a save location is gone as a whole or can't be read (an SD card or external drive isn't connected, the folder was renamed or deleted), Ludonimbus doesn't take it as you deleting the saves, and your other devices keep theirs:
+
+- **All of them are gone**: nothing is uploaded, and the game says "Saves missing here".
+- **Only some are gone**: the game says "Some saves missing here", and the "?" next to that title on the game page says which folder. Playing on uploads as usual; the versions made take the missing files along as they are, so every version in the cloud is whole.
+
+Once the folder is back, all is as before and there is nothing to do. Until then you choose:
+
+- **Restore from cloud**: only what is missing is written back, the saves here stay as they are. Started from Steam, a game gets this by itself before it launches.
+- **Use this PC's saves**: what is missing counts as deleted, on your other devices too; the old saves stay under [Saves](./versions.md).
+
+To really delete some saves, delete them in the game, or delete the files in the folder and leave the folder itself: that does sync to your other devices.
 
 ## Several versions of one game
 

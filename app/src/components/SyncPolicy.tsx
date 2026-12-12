@@ -6,7 +6,7 @@
 import { useState } from "react";
 import { withActivity } from "../activity";
 import { api, errorText, seenOf, type GameView, type Outcome, type StatusReport } from "../api";
-import { outcomeText } from "../format";
+import { outcomeText, statusInfo } from "../format";
 import { msg, useT } from "../i18n";
 import { notBackedUp } from "../syncRule";
 import { DeviceChip, Pill, When } from "./kit";
@@ -161,6 +161,7 @@ export function DifferDialog({
     const head = check.head;
     const notes = writeNotes(g, check);
     const isConflict = check.status === "conflict";
+    const missing = check.status === "savesMissing";
     // Nothing to bind a choice to (the check didn't say the cloud's side or the saves here): looked at again first.
     const unbound = !seenOf(check);
     return (
@@ -173,9 +174,9 @@ export function DifferDialog({
           <Pill tone="warn" icon="warn">
             {t.game.conflictTitle}
           </Pill>
-        ) : check.status === "savesMissing" ? (
-          <Pill tone="warn" icon="warn">
-            {t.format.status.savesMissing}
+        ) : missing ? (
+          <Pill tone="warn" icon="warn" title={check.missing?.join("\n")}>
+            {statusInfo(check.status, check.localFiles).label}
           </Pill>
         ) : (
           <Pill tone="info" icon="download">
@@ -201,7 +202,8 @@ export function DifferDialog({
             disabled={!!busy}
             items={[
               ...(isConflict && onOpen ? [{ label: t.policy.take, icon: "download", title: t.policy.takeTitle, disabled: unbound, onClick: () => take(g) }] : []),
-              ...(check.localFiles > 0 ? [{ label: t.policy.keepLocal, icon: "upload", title: t.policy.keepLocalTitle, disabled: unbound, onClick: () => keepLocal(g) }] : []),
+              // With some saves missing, the ones here become all there are: what is missing is given up.
+              ...(check.localFiles > 0 ? [{ label: t.policy.keepLocal, icon: "upload", title: missing ? t.game.someMissing.keep : t.policy.keepLocalTitle, disabled: unbound, onClick: () => keepLocal(g) }] : []),
               {
                 label: t.policy.ownLine,
                 title: t.policy.ownLineTitle,

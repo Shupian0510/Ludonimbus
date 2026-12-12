@@ -54,7 +54,7 @@ export function statusOf(game: GameView, check?: StatusReport, checking?: boolea
   // A Steam game set to 「不备份」: whatever its last check said, Ludonimbus keeps nothing of it now.
   if (notBackedUp(game)) return { label: t.idle, tone: "muted" };
   if (!check) return { label: checking ? t.checking : t.notChecked, tone: "muted" };
-  return statusInfo(check.status);
+  return statusInfo(check.status, check.localFiles);
 }
 
 /**
@@ -100,7 +100,7 @@ function memberState(m: Member, check: StatusReport | undefined, checking: boole
   const st = check?.status;
   if (!g.running) {
     if (st === "conflict" || g.conflict) return { label: s.conflict, tone: "warn", icon: "warn", actionable: true, rank: 1 };
-    if (st === "savesMissing") return { label: s.savesMissing, tone: "warn", icon: "warn", actionable: true, rank: 2 };
+    if (st === "savesMissing") return { ...statusInfo(st, check?.localFiles), actionable: true, rank: 2 };
     if (st === "error") return { label: s.error, tone: "bad", icon: "warn", actionable: true, rank: 3 };
     // Another device has newer saves that don't come by themselves: 「同步」, said with whose they are.
     if (st === "cloudNewer" && !g.autoPull)
@@ -112,7 +112,7 @@ function memberState(m: Member, check: StatusReport | undefined, checking: boole
   // Saves here the cloud doesn't have yet go up by themselves: said, never asked.
   if (waitsToUpload(g, check)) return { label: st === "notUploaded" ? s.notUploaded : s.localChanged, tone: "info", icon: "upload", actionable: false, rank: 12 };
   if (!check) return { label: checking ? t.library.checking : t.library.notChecked, tone: "muted", icon: checking ? "sync" : "clock", actionable: false, rank: 40 };
-  const info = statusInfo(check.status);
+  const info = statusInfo(check.status, check.localFiles);
   return { ...info, actionable: false, rank: info.tone === "ok" ? 20 : 30 };
 }
 

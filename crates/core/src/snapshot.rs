@@ -296,7 +296,7 @@ pub struct LocalFile {
 }
 
 /// Current local saves of a game, hashed.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct LocalState {
     pub files: Vec<LocalFile>,
     pub entries: Vec<FileEntry>,
@@ -309,7 +309,8 @@ pub struct LocalState {
     /// saves here unchanged, each naming the pack that holds it: another
     /// platform's (for a version that shares its line through a rule), and
     /// those of the version this device is at that are not among the game's
-    /// saves here (`left_out`). Empty otherwise.
+    /// saves here (`left_out`) or that a scan couldn't look for (`unseen`).
+    /// Empty otherwise.
     pub carried: Vec<crate::cloud::v2::FileRef>,
     /// The same, for files that have to be packed anew: their content is on
     /// this device (they come from a version no new one may point into).
@@ -318,6 +319,17 @@ pub struct LocalState {
     /// the game's saves on this device ([`crate::state::LeftOut`]), by
     /// their paths in the line.
     pub left_out: Vec<String>,
+    /// The files among those two that go along because nothing says they
+    /// were deleted: the folder they belong in isn't there, or can't be read
+    /// ([`unseen`]). By their paths in the line. They are missing here.
+    pub unseen: Vec<String>,
+    /// Files and folders among the save locations that this device can't
+    /// say anything about: the scan couldn't read them, or they aren't there
+    /// and nothing says what was in them ([`not_there`]).
+    pub unread: Vec<PathBuf>,
+    /// The user said that these are all the saves there are
+    /// ([`LocalState::all_there_is`]).
+    pub complete: bool,
 }
 
 impl LocalState {
@@ -342,6 +354,17 @@ impl LocalState {
         self.carried = carried;
         self.carried_files = files;
         self
+    }
+
+    /// These saves when the user says that they are all there are: the files
+    /// missing here ([`LocalState::unseen`]) were deleted, and don't go along
+    /// any more.
+    pub fn all_there_is(mut self) -> LocalState {
+        let missing: HashSet<String> = std::mem::take(&mut self.unseen).iter().map(|p| p.to_lowercase()).collect();
+        let carried = self.carried.iter().filter(|f| !missing.contains(&f.path.to_lowercase())).cloned().collect();
+        let files = self.carried_files.iter().filter(|f| !missing.contains(&f.path.to_lowercase())).cloned().collect();
+        self.complete = true;
+        self.carrying(carried, files)
     }
 
     /// The saves as they go into a snapshot of layout 2: those here, and
@@ -457,6 +480,48 @@ impl Locations {
     fn find(&self, logical: &str) -> Option<usize> {
         let (root, rel) = logical.split_once('/')?;
         self.saves.iter().filter(|at| at.root.eq_ignore_ascii_case(root) && self.holds(at, rel)).map(|at| literal(&at.rest).count()).max()
+    }
+
+    /// What it means that the scan `local` didn't find the file `own`
+    /// (`root/relative path`, a safe one). `None`: it was deleted, for the
+    /// folder it belongs in is there and it isn't in it; or it is no save of
+    /// the game here any more (a location removed, an exclusion). Otherwise
+    /// nothing says so ([`unseen`]), and whether that folder was removed: the
+    /// one above it is still there, so no drive is out.
+    fn not_looked_for(&self, own: &str, local: &LocalState, by_ludusavi: bool) -> Option<bool> {
+        let (root, rel) = own.split_once('/')?;
+        let held: Vec<&Location> = self.saves.iter().filter(|at| at.root.eq_ignore_ascii_case(root) && self.holds(at, rel)).collect();
+        // Ludusavi may have found it outside the locations its database says.
+        if held.is_empty() && (!by_ludusavi || self.excluded(own)) {
+            return None;
+        }
+        let Some(base) = spec::resolve_root_name(root, &local.roots) else { return Some(false) };
+        let names: Vec<&str> = rel.split('/').collect();
+        let at = names.iter().fold(base.clone(), |p, n| p.join(n));
+        if local.unread.iter().any(|u| within(u, &at)) {
+            return Some(false);
+        }
+        if held.is_empty() {
+            return (!at.parent().is_some_and(Path::is_dir)).then_some(false);
+        }
+        // It is there after all (a drive came back, a link leads to it), or a
+        // write of ours was cut short before it was in its place.
+        if std::fs::symlink_metadata(&at).is_ok() || beside(&at, WRITING).exists() || beside(&at, REPLACED).exists() {
+            return Some(false);
+        }
+        let mut removed = false;
+        for l in held {
+            // Where the scan starts walking. A location that is one file: the
+            // folder it is in.
+            let start: Vec<&str> = literal(&l.rest).collect();
+            let walk = start.len().min(names.len() - 1);
+            let folder = start[..walk].iter().fold(base.clone(), |p, n| p.join(n));
+            if folder.is_dir() && !through_link(&at, names.len() - walk) {
+                return None;
+            }
+            removed |= std::fs::symlink_metadata(&folder).is_err() && folder.parent().is_some_and(Path::is_dir);
+        }
+        Some(removed)
     }
 }
 
@@ -611,12 +676,122 @@ pub fn free_bases(game: &GameEntry, paths: &[String], away: &[String]) -> Vec<St
     out
 }
 
+/// The path of the line's file `path` among this version's own files;
+/// `None` when it has no folder for it ([`GameEntry::bind`]).
+fn own_path(game: &GameEntry, path: &str) -> Option<String> {
+    match game.bind.is_empty() {
+        true => Some(crate::placement::to_here(&game.folders_here, path)),
+        false => bind::to_local(&game.bind, path),
+    }
+}
+
+/// A file of the version this device is at that the scan here didn't find,
+/// although nothing says it was deleted ([`unseen`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unseen {
+    /// Its path in the line.
+    pub path: String,
+    /// The folder it belongs in was removed: the one above it is still
+    /// there. Otherwise a drive may be out, or the folder can't be read.
+    pub removed: bool,
+}
+
+/// The files among `paths` (the line's; of the version this device is at,
+/// not among the saves `local` a scan found) that the scan couldn't look
+/// for: the folder they belong in isn't there (a drive that is out, a
+/// folder someone removed, a game that was moved) or can't be read. A file
+/// that isn't in a folder that is there was deleted; a folder that isn't
+/// there says nothing about the files in it.
+pub fn unseen(game: &GameEntry, local: &LocalState, paths: &[String]) -> Result<Vec<Unseen>> {
+    if paths.is_empty() {
+        return Ok(Vec::new());
+    }
+    let spec = spec::effective(game);
+    let wanted = restore_locations(game, &spec)?;
+    Ok(paths
+        .iter()
+        .filter(|p| validate_logical(p).is_ok())
+        .filter_map(|p| {
+            let removed = wanted.not_looked_for(&own_path(game, p)?, local, spec.ludusavi_title.is_some())?;
+            Some(Unseen { path: p.clone(), removed })
+        })
+        .collect())
+}
+
+/// The files missing here ([`LocalState::unseen`]) that can be written back
+/// where they belong: nothing is in their place, and the folders that
+/// aren't there can be made. Never into the Xbox app's containers.
+pub fn can_come_back(game: &GameEntry, local: &LocalState) -> Vec<String> {
+    let spec = spec::effective(game);
+    let Ok(wanted) = restore_locations(game, &spec) else { return Vec::new() };
+    if bind::has_wgs(&game.bind) {
+        return Vec::new();
+    }
+    let free = |path: &String| -> Option<bool> {
+        let own = own_path(game, path)?;
+        let walk = wanted.find(&own)?;
+        let dest = resolve_logical(&local.roots, &own).ok()?;
+        Some(!through_link(&dest, own.split('/').count().saturating_sub(walk + 1)) && is_free(&dest))
+    };
+    local.unseen.iter().filter(|p| free(p) == Some(true)).cloned().collect()
+}
+
+/// Nothing is at `dest`, and what is there of the folders above it is a
+/// folder. Not so when that can't be told (a folder that can't be read, a
+/// link that leads nowhere).
+fn is_free(dest: &Path) -> bool {
+    for (above, p) in dest.ancestors().enumerate() {
+        match std::fs::symlink_metadata(p) {
+            Ok(_) => return above > 0 && p.is_dir(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return false,
+        }
+    }
+    false
+}
+
+/// The folders on this device that the files missing here
+/// ([`LocalState::unseen`]) belong in, to show the user: where the save
+/// location that holds each starts, when that folder isn't there, else the
+/// one the file itself belongs in. None for a root this device doesn't know.
+pub fn missing_folders(game: &GameEntry, local: &LocalState) -> Vec<PathBuf> {
+    let bases = bases_here(game);
+    let mut out: Vec<PathBuf> = Vec::new();
+    for own in local.unseen.iter().filter_map(|p| own_path(game, p)) {
+        let Some((folder, _)) = own.rsplit_once('/') else { continue };
+        let starts = bases.iter().filter(|b| bind::is_within(b, folder)).filter_map(|b| resolve_folder(&local.roots, b)).filter(|p| !p.is_dir());
+        let Some(dir) = starts.min_by_key(|p| p.components().count()).or_else(|| resolve_folder(&local.roots, folder)) else { continue };
+        if !out.contains(&dir) {
+            out.push(dir);
+        }
+    }
+    out
+}
+
+/// The save locations of `game` whose folder isn't there, or can't be read:
+/// whether something was in them, only the version this device is at says.
+pub fn not_there(game: &GameEntry, local: &LocalState) -> Vec<PathBuf> {
+    let wanted = restore_locations(game, &spec::effective(game)).map(|w| w.saves).unwrap_or_default();
+    let mut out: Vec<PathBuf> = wanted.iter().filter_map(|at| resolve_folder(&local.roots, &base_of(at))).filter(|p| !p.exists()).collect();
+    out.extend(local.unread.iter().cloned());
+    out
+}
+
 /// The folders a scan of `game` here looks for saves in, by the line's
 /// paths ([`SnapshotMeta::scanned`]): where each save location starts,
 /// Ludusavi's too for a game that goes by its database, and the folder of
 /// every file found (`local`). For a version that shares another one's
 /// line, the line's folders its bindings name: it reads nothing else of it.
+/// Not a folder that couldn't be read, nor one that isn't there while files
+/// of the line belong in it ([`LocalState::unseen`]): this device can't say
+/// what is in it.
 pub fn scanned_folders(game: &GameEntry, local: &LocalState) -> Vec<String> {
+    let missing: Vec<String> = local.unseen.iter().filter_map(|p| own_path(game, p)).collect();
+    let looked = |folder: &str| {
+        local.complete
+            || resolve_folder(&local.roots, folder)
+                .is_some_and(|dir| !local.unread.iter().any(|u| within(u, &dir)) && (dir.exists() || !missing.iter().any(|p| bind::is_within(folder, p))))
+    };
     let mut out: Vec<String> = Vec::new();
     if game.bind.is_empty() {
         let spec = spec::effective(game);
@@ -627,12 +802,16 @@ pub fn scanned_folders(game: &GameEntry, local: &LocalState) -> Vec<String> {
         let here = &game.folders_here;
         for at in Locations::new(&patterns, &[]).map(|l| l.saves).unwrap_or_default() {
             let base = base_of(&at);
+            if !looked(&base) {
+                continue;
+            }
             // The folders here below it are the line's folders they stand for.
             out.extend(here.iter().filter(|b| bind::is_within(&base, &b.local)).map(|b| b.canon.clone()));
             out.push(bind::to_canon(here, &base).unwrap_or(base));
         }
     } else {
-        out.extend(game.bind.iter().map(|b| b.canon.clone()));
+        // Container folders are named after the account: not by the binding.
+        out.extend(game.bind.iter().filter(|b| b.codec == Codec::Wgs || looked(&b.local)).map(|b| b.canon.clone()));
     }
     out.extend(local.entries.iter().filter_map(|e| e.path.rsplit_once('/')).map(|(dir, _)| dir.to_string()));
     // Each once, and none that another one holds.
@@ -669,7 +848,12 @@ fn rel_slash(base: &Path, p: &Path) -> Option<String> {
 /// versions use, and never the container files themselves. Their content is
 /// kept in [`paths::decoded_dir`] while the sync reads it.
 pub fn scan(game: &GameEntry) -> Result<(Vec<LocalFile>, BTreeMap<String, PathBuf>)> {
-    let (files, roots) = scan_own(game)?;
+    scan_noting(game, &mut Vec::new())
+}
+
+/// [`scan`], with what it couldn't read in `unread` ([`LocalState::unread`]).
+fn scan_noting(game: &GameEntry, unread: &mut Vec<PathBuf>) -> Result<(Vec<LocalFile>, BTreeMap<String, PathBuf>)> {
+    let (files, roots) = scan_own_noting(game, unread)?;
     if game.bind.is_empty() {
         if game.folders_here.is_empty() {
             return Ok((files, roots));
@@ -840,6 +1024,12 @@ pub fn no_place_for(game: &GameEntry, files: &[FileEntry]) -> Vec<String> {
 /// ([`spec::SaveSpec::ludusavi_title`]). What the game leaves out is left
 /// out of both.
 pub fn scan_own(game: &GameEntry) -> Result<(Vec<LocalFile>, BTreeMap<String, PathBuf>)> {
+    scan_own_noting(game, &mut Vec::new())
+}
+
+/// [`scan_own`], with the files and folders it couldn't read in `unread`: a
+/// file in one of them isn't found, and isn't gone either.
+fn scan_own_noting(game: &GameEntry, unread: &mut Vec<PathBuf>) -> Result<(Vec<LocalFile>, BTreeMap<String, PathBuf>)> {
     let spec = spec::effective(game);
     let mut roots = spec::resolve_roots(game, &spec)?;
     if spec.saves.is_empty() && spec.ludusavi_title.is_none() {
@@ -859,10 +1049,12 @@ pub fn scan_own(game: &GameEntry) -> Result<(Vec<LocalFile>, BTreeMap<String, Pa
             if wanted.excluded(&logical) {
                 continue;
             }
-            if let Ok(meta) = std::fs::metadata(&abs) {
-                if meta.is_file() && !is_leftover(&abs) {
+            match std::fs::metadata(&abs) {
+                Ok(meta) if meta.is_file() && !is_leftover(&abs) => {
                     out.insert(logical.to_lowercase(), LocalFile { logical, size: meta.len(), mtime: mtime_of(&meta), abs });
                 }
+                Ok(_) => {}
+                Err(_) => unread.push(abs),
             }
         }
     }
@@ -889,13 +1081,21 @@ pub fn scan_own(game: &GameEntry) -> Result<(Vec<LocalFile>, BTreeMap<String, Pa
         })?;
         // Walk from the longest literal prefix to avoid scanning huge trees.
         let walk_root = literal(&at.rest).fold(base.clone(), |p, c| p.join(c));
-        if !walk_root.exists() {
-            continue;
+        match walk_root.try_exists() {
+            Ok(true) => {}
+            Ok(false) => continue,
+            Err(_) => {
+                unread.push(walk_root);
+                continue;
+            }
         }
         for entry in walkdir::WalkDir::new(&walk_root).follow_links(false) {
             let entry = match entry {
                 Ok(e) => e,
-                Err(_) => continue,
+                Err(e) => {
+                    unread.push(e.path().unwrap_or(&walk_root).to_path_buf());
+                    continue;
+                }
             };
             if !entry.file_type().is_file() {
                 continue;
@@ -908,7 +1108,10 @@ pub fn scan_own(game: &GameEntry) -> Result<(Vec<LocalFile>, BTreeMap<String, Pa
             }
             let meta = match entry.metadata() {
                 Ok(m) => m,
-                Err(_) => continue,
+                Err(_) => {
+                    unread.push(entry.path().to_path_buf());
+                    continue;
+                }
             };
             let logical = format!("{root}/{rel}");
             out.insert(logical.to_lowercase(), LocalFile { logical, abs: entry.path().to_path_buf(), size: meta.len(), mtime: mtime_of(&meta) });
@@ -956,7 +1159,8 @@ pub fn content_hash(entries: &[FileEntry]) -> String {
 
 /// Scan and hash the local saves of a game.
 pub fn local_state(game: &GameEntry) -> Result<LocalState> {
-    let (files, roots) = scan(game)?;
+    let mut unread = Vec::new();
+    let (files, roots) = scan_noting(game, &mut unread)?;
     let mut entries = Vec::with_capacity(files.len());
     let mut total = 0;
     for f in &files {
@@ -964,7 +1168,7 @@ pub fn local_state(game: &GameEntry) -> Result<LocalState> {
         total += f.size;
     }
     let hash = content_hash(&entries);
-    Ok(LocalState { files, entries, hash, total_size: total, roots, carried: Vec::new(), carried_files: Vec::new(), left_out: Vec::new() })
+    Ok(LocalState { files, entries, hash, total_size: total, roots, unread, ..LocalState::default() })
 }
 
 /// Pack a snapshot zip into the staging folder.
@@ -1151,7 +1355,7 @@ pub fn resolve_logical(roots: &BTreeMap<String, PathBuf>, logical: &str) -> Resu
 /// notes them with it ([`crate::state::LeftOut`]).
 pub fn apply(zip_path: &Path, meta: &SnapshotMeta, game: &GameEntry) -> Result<Vec<String>> {
     let mut archive = zip::ZipArchive::new(File::open(zip_path)?)?;
-    let how = Restore { scanned: meta.scanned.as_deref(), keep_places: false };
+    let how = Restore { scanned: meta.scanned.as_deref(), ..Restore::default() };
     apply_with(&meta.files, &how, game, &mut |path, out| {
         let mut entry =
             archive.by_name(&format!("files/{path}")).map_err(|_| anyhow!(crate::tr!("快照中缺少文件 {}", "The snapshot is missing the file {}", path)))?;
@@ -1169,6 +1373,9 @@ pub struct Restore<'a> {
     /// ([`crate::placement::place`]): it is the line's newest version, whose
     /// paths the next ones keep. Otherwise they serve this restore only.
     pub keep_places: bool,
+    /// Only the files that aren't here are written: none that is here is
+    /// replaced, and none removed ([`can_come_back`]).
+    pub only_missing: bool,
 }
 
 /// [`apply`], from a folder that holds the snapshot's files as
@@ -1186,7 +1393,7 @@ pub fn apply_dir(dir: &Path, files: &[FileEntry], how: &Restore, game: &GameEntr
 fn apply_with(files: &[FileEntry], how: &Restore, game: &GameEntry, content: &mut dyn FnMut(&str, &mut File) -> Result<()>) -> Result<Vec<String>> {
     from_newer(game)?;
     if bind::has_wgs(&game.bind) {
-        return apply_coded(files, how.scanned, game, content);
+        return apply_coded(files, how, game, content);
     }
     // Folders of this device for files of the version that have none yet.
     let placed = crate::placement::place(game, files, how.keep_places)?;
@@ -1207,7 +1414,7 @@ fn apply_with(files: &[FileEntry], how: &Restore, game: &GameEntry, content: &mu
             own.push(bind::to_local(&game.bind, &fe.path).ok_or_else(|| no_place_here(game, &fe.path))?);
         }
     }
-    write_files(files, &own, how.scanned, current, roots, game, content)
+    write_files(files, &own, how, current, roots, game, content)
 }
 
 fn no_place_here(game: &GameEntry, path: &str) -> anyhow::Error {
@@ -1271,12 +1478,7 @@ fn put_back(e: anyhow::Error, begun: Vec<wgs::Replacement>, say_unchanged: bool)
 ///   ([`wgs::Replacement`]).
 /// - Plain files the version has besides are written afterwards, all or
 ///   nothing as ever; when that fails, the containers are put back too.
-fn apply_coded(
-    files: &[FileEntry],
-    scanned: Option<&[String]>,
-    game: &GameEntry,
-    content: &mut dyn FnMut(&str, &mut File) -> Result<()>,
-) -> Result<Vec<String>> {
+fn apply_coded(files: &[FileEntry], how: &Restore, game: &GameEntry, content: &mut dyn FnMut(&str, &mut File) -> Result<()>) -> Result<Vec<String>> {
     let refuse = |msg: String| anyhow!(msg).context(unchanged());
     let (own, roots) = scan_own(game)?;
     let found = decode(own)?;
@@ -1394,7 +1596,7 @@ fn apply_coded(
         .collect();
     let mut left_out = Vec::new();
     if !plain.is_empty() || !current.is_empty() {
-        match write_files(&plain, &plain_own, scanned, current, roots, game, content) {
+        match write_files(&plain, &plain_own, how, current, roots, game, content) {
             Ok(out) => left_out = out,
             // The error says how the plain files were left.
             Err(e) => return Err(put_back(e, begun, false)),
@@ -1427,7 +1629,7 @@ fn apply_coded(
 fn write_files(
     files: &[FileEntry],
     own: &[String],
-    scanned: Option<&[String]>,
+    how: &Restore,
     current: Vec<LocalFile>,
     mut roots: BTreeMap<String, PathBuf>,
     game: &GameEntry,
@@ -1485,6 +1687,9 @@ fn write_files(
             skipped.push(&fe.path);
             continue;
         }
+        if how.only_missing && std::fs::symlink_metadata(&dest).is_ok() {
+            continue;
+        }
         plan.push((fe, dest));
     }
     if !skipped.is_empty() {
@@ -1519,36 +1724,43 @@ fn write_files(
     let mut plan: Vec<(&FileEntry, PathBuf)> = plan.into_iter().rev().filter(|(_, dest)| places.insert(dest.to_string_lossy().to_lowercase())).collect();
     plan.reverse();
     // 1. Written beside its place and read back: nothing is replaced yet.
+    // Every file is begun before the first is filled: should this device
+    // stop in the middle, what is beside a place says that its file wasn't
+    // deleted ([`Locations::not_looked_for`]), in a folder made just now too.
     let mut written: Vec<PathBuf> = Vec::with_capacity(plan.len());
+    let mut made: Vec<PathBuf> = Vec::new();
     let staged = (|| -> Result<()> {
-        for (fe, dest) in &plan {
+        for (_, dest) in &plan {
             if let Some(parent) = dest.parent() {
-                std::fs::create_dir_all(parent).with_context(|| crate::tr!("无法创建目录 {}", "Can't create the folder {}", parent.display()))?;
+                make_folder(parent, &mut made).with_context(|| crate::tr!("无法创建目录 {}", "Can't create the folder {}", parent.display()))?;
             }
             let tmp = beside(dest, WRITING);
             // A new file, never through a link something left under that name.
             let _ = std::fs::remove_file(&tmp);
             written.push(tmp.clone());
+            std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp).with_context(|| crate::tr!("无法写入 {}", "Can't write {}", tmp.display()))?;
+        }
+        for ((fe, dest), tmp) in plan.iter().zip(&written) {
             {
-                let mut out = std::fs::OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(&tmp)
-                    .with_context(|| crate::tr!("无法写入 {}", "Can't write {}", tmp.display()))?;
+                let mut out = std::fs::OpenOptions::new().write(true).open(tmp).with_context(|| crate::tr!("无法写入 {}", "Can't write {}", dest.display()))?;
                 content(&fe.path, &mut out)?;
                 out.flush()?;
             }
             // A version of 0.6 may not say what a file's content is.
-            if !fe.hash.is_empty() && hash_file(&tmp)? != fe.hash {
+            if !fe.hash.is_empty() && hash_file(tmp)? != fe.hash {
                 bail!(crate::tr!("{} 写到这台设备上以后读回来的内容不对", "{} read back differently after it was written to this device", fe.path));
             }
         }
         Ok(())
     })();
+    // A folder that wasn't there isn't left behind empty: that would say
+    // that the files that belong in it were deleted.
+    let unmake = || made.iter().rev().for_each(|dir| drop(std::fs::remove_dir(dir)));
     if let Err(e) = staged {
         for tmp in &written {
             let _ = std::fs::remove_file(tmp);
         }
+        unmake();
         return Err(e.context(unchanged()));
     }
     // 2. Put in place. What a file replaces stays beside it until all are.
@@ -1581,6 +1793,7 @@ fn write_files(
         for tmp in &written {
             let _ = std::fs::remove_file(tmp);
         }
+        unmake();
         return Err(match stuck.is_empty() {
             true => e.context(unchanged()),
             false => e.context(crate::tr!(
@@ -1615,7 +1828,10 @@ fn write_files(
     }
     // A save here the version lacks goes, where the version's device
     // looked for saves: elsewhere it is one that device never saw.
-    let looked = looked_in(game, scanned, &wanted, &roots, &plan);
+    let looked = match how.only_missing {
+        true => Vec::new(),
+        false => looked_in(game, how.scanned, &wanted, &roots, &plan),
+    };
     for f in current {
         let at = crate::util::norm_path(&f.abs.to_string_lossy());
         if !keep.contains(&at) && looked.iter().any(|base| under(base, &at)) {
@@ -1640,6 +1856,20 @@ fn resolve_folder(roots: &BTreeMap<String, PathBuf>, folder: &str) -> Option<Pat
     }
     let base = spec::resolve_root_name(root, roots)?;
     Some(rest.split('/').filter(|c| !c.is_empty()).fold(base, |p, c| p.join(c)))
+}
+
+/// Make the folder `dir`, and note in `made` the folders that weren't there,
+/// each after the one it is in.
+fn make_folder(dir: &Path, made: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    let missing: Vec<PathBuf> = dir.ancestors().take_while(|p| !p.exists()).map(Path::to_path_buf).collect();
+    made.extend(missing.into_iter().rev());
+    std::fs::create_dir_all(dir)
+}
+
+/// Whether `path` is the folder `dir` or below it, as this system compares
+/// file names.
+fn within(dir: &Path, path: &Path) -> bool {
+    under(&crate::util::norm_path(&dir.to_string_lossy()), &crate::util::norm_path(&path.to_string_lossy()))
 }
 
 /// Whether `path` is the folder `base` or below it (both from
