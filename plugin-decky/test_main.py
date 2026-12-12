@@ -1,9 +1,11 @@
 """Tests of main.py, the Decky plugin's backend: downloading Ludonimbus,
-checking its signature and having it install itself, against a server on
-this machine and with a shell script as the AppImage. Linux only, like
-Decky: `python3 -m unittest` in this folder. Never GitHub, Steam, systemd or
-the user's own Ludonimbus."""
+checking its signature and having it install itself (or DroidDeck import it),
+against a server on this machine and with a shell script as the AppImage; and
+finding and starting what is here. Linux only, like Decky: `python3 -m
+unittest` in this folder. Never GitHub, Steam, systemd, DroidDeck or the
+user's own Ludonimbus."""
 
+import asyncio
 import base64
 import hashlib
 import http.server
@@ -237,22 +239,25 @@ class Installing(unittest.TestCase):
             mock.patch.object(main, "PAUSES", (0.01, 0.01)),
             mock.patch.object(main, "FIRST_PAUSES", (0.01,)),
             mock.patch.object(main, "SPARE", 0),
-            mock.patch.object(main, "_start", lambda: self.started),
-            mock.patch.dict(os.environ, {"LD_LIBRARY_PATH": "/tmp/_MEI1", "LANG": "C.UTF-8"}),
+            mock.patch.object(main, "_start", lambda *_: self.started),
+            mock.patch.object(main, "DROIDDECK_APPS", os.path.join(self.home, "opt", "appimages", "user")),
+            mock.patch.object(main, "DROIDDECK_RUN", os.path.join(self.home, "droiddeck-appimage-run")),
+            mock.patch.dict(os.environ, {"LD_LIBRARY_PATH": "/tmp/_MEI1", "LANG": "C.UTF-8", "FEX_APP_CONFIG_LOCATION": "", "DD_LAUNCH_DIR": ""}),
         ]:
             patch.start()
             self.addCleanup(patch.stop)
         os.environ.pop("XDG_CONFIG_HOME", None)
         os.environ.pop("LD_LIBRARY_PATH_ORIG", None)
+        decky.DECKY_PLUGIN_VERSION = "1.2.0-rc.51"
         main._installing = main._cancelled = None
         self.release(self.PROGRAM)
 
-    def release(self, program, version=None, signature=None):
-        version = version or self.VERSION
-        name = f"Ludonimbus-{version}-{self.MACHINE}.AppImage"
+    def release(self, program, version=None, signature=None, machine=None):
+        version, machine = version or self.VERSION, machine or self.MACHINE
+        name = f"Ludonimbus-{version}-{machine}.AppImage"
         self.server.files = {
             "/latest/download/latest.json": json.dumps(
-                {"version": version, "platforms": {f"linux-{self.MACHINE}": {"signature": signature or release_signature(program, name), "url": "https://example.com/elsewhere"}}}
+                {"version": version, "platforms": {f"linux-{machine}": {"signature": signature or release_signature(program, name), "url": "https://example.com/elsewhere"}}}
             ).encode(),
             f"/download/v{version}/{name}": program,
         }
@@ -325,10 +330,13 @@ class Installing(unittest.TestCase):
             self.assertNotIn(self.NAME, self.left(), "and isn't kept")
 
     def test_what_cannot_be_installed_is_said(self):
-        # A release from before `--install`, or one without this processor's file.
-        self.release(self.PROGRAM, "1.1.1")
-        s = self.run_it()
-        self.assertEqual((s["error"], s["detail"]), ("noBuild", "v1.1.1"))
+        # A release from before `--install`, or one older than this plugin.
+        for plugin, release in [("", "1.1.1"), ("1.2.0-rc.51", "1.1.1"), ("1.10.0", "1.9.3")]:
+            decky.DECKY_PLUGIN_VERSION = plugin
+            self.release(self.PROGRAM, release)
+            s = self.run_it()
+            self.assertEqual((s["error"], s["detail"]), ("old", f"v{release}"), plugin)
+        # One without this processor's file.
         for broken in [b"<html>", b"[]", b'{"version": "9.1.0", "platforms": {}}', b'{"version": "../../x", "platforms": {}}']:
             self.server.files["/latest/download/latest.json"] = broken
             self.assertEqual(self.run_it()["error"], "noBuild", broken)
@@ -404,16 +412,122 @@ class Installing(unittest.TestCase):
         # What ended is put away.
         self.assertEqual(main._cancel_install(), main.NOTHING)
 
+    def droiddeck(self, answer=None, takes=True):
+        """DroidDeck, as its SessionService and AppImageManager do it: it takes
+        the requests out of its folder, unpacks the file into its own list
+        and says where (or `answer`). What it was asked."""
+        requests = os.path.join(self.home, "session")
+        os.makedirs(requests)
+        os.environ["DD_LAUNCH_DIR"] = requests
+        open(main.DROIDDECK_RUN, "w").close()
+        self.assertTrue(main._droiddeck())
+        asked = []
+        ended = threading.Event()
+
+        def watch():
+            while not ended.wait(0.005):
+                for name in os.listdir(requests):
+                    key = re.fullmatch(r"desktop-import-([0-9a-f]{16})\.request", name)
+                    if not key or not takes:
+                        continue
+                    with open(os.path.join(requests, name), encoding="utf-8") as f:
+                        fields = dict(line.split("=", 1) for line in f.read().splitlines())
+                    os.remove(os.path.join(requests, name))
+                    asked.append({**fields, "named": key.group(1)})
+                    said = answer
+                    if said is None:
+                        id = re.sub("[^a-z0-9]+", "-", os.path.basename(fields["path"]).removesuffix(".AppImage").lower())
+                        folder = os.path.join(main.DROIDDECK_APPS, id)
+                        os.makedirs(os.path.join(folder, "app"))
+                        shutil.copy(fields["path"], os.path.join(folder, "app", "AppRun"))
+                        os.chmod(os.path.join(folder, "app", "AppRun"), 0o755)
+                        said = f"ok {folder}"
+                    partial = os.path.join(requests, f"desktop-import-{fields['id']}.result.tmp")
+                    with open(partial, "w", encoding="utf-8") as f:
+                        f.write(said + "\n")
+                    os.replace(partial, partial.removesuffix(".tmp"))
+
+        thread = threading.Thread(target=watch, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(ended.set)
+        return asked, requests
+
+    def test_in_droiddeck_it_is_imported_there(self):
+        asked, requests = self.droiddeck()
+        self.assertFalse(main._installed())
+        self.release(self.PROGRAM, machine="aarch64")
+        s = self.run_it()
+        self.assertEqual((s["step"], s["version"], s["done"]), ("done", self.VERSION, len(self.PROGRAM)), s)
+        name = f"Ludonimbus-{self.VERSION}-aarch64.AppImage"
+        self.assertEqual(len(asked), 1)
+        self.assertEqual((asked[0]["id"], asked[0]["kind"], asked[0]["path"]), (asked[0]["named"], "appimage", os.path.realpath(os.path.join(self.folder, name))))
+        self.assertFalse(os.path.exists(os.path.join(self.home, "told")), "it isn't told to install itself")
+        self.assertTrue(main._installed())
+        folder = os.path.join(main.DROIDDECK_APPS, "ludonimbus-9-1-0-aarch64")
+        self.assertEqual(main._imported(), os.path.join(folder, "app", "AppRun"))
+        # As DroidDeck notes a release it downloaded itself: its list can update it.
+        notes = {}
+        for note in ("github-repo", "github-tag", "github-asset"):
+            with open(os.path.join(folder, note), encoding="utf-8") as f:
+                notes[note] = f.read()
+        self.assertEqual(notes, {"github-repo": "Shupian0510/Ludonimbus", "github-tag": "v9.1.0", "github-asset": name})
+        self.assertEqual((self.left(), os.listdir(requests)), ([], []), "nothing is left behind")
+
+    def test_why_droiddeck_did_not_import_it(self):
+        self.droiddeck(answer="error Not enough free space to import it")
+        self.release(self.PROGRAM, machine="aarch64")
+        s = self.run_it()
+        self.assertEqual((s["step"], s["error"], s["detail"]), ("failed", "install", "Not enough free space to import it"), s)
+        self.assertEqual(self.left(), [f"Ludonimbus-{self.VERSION}-aarch64.AppImage"], "kept for the next try")
+
+    def test_an_import_that_is_not_there_is_none(self):
+        self.droiddeck(answer="ok /opt/appimages/user/gone")
+        self.release(self.PROGRAM, machine="aarch64")
+        self.assertEqual(self.run_it()["error"], "install")
+
+    def test_a_droiddeck_that_does_not_answer(self):
+        _, requests = self.droiddeck(takes=False)
+        self.release(self.PROGRAM, machine="aarch64")
+        with mock.patch.object(main, "TAKEN_SECS", 0.1):
+            self.assertEqual(self.run_it()["error"], "droiddeck")
+        self.assertEqual(os.listdir(requests), [], "it isn't imported after all, later")
+        # A session without the folder for requests: the panel says how to do it in DroidDeck.
+        about = asyncio.run(main.Plugin().about())
+        self.assertEqual((about["droiddeck"], about["installs"]), (True, True))
+        os.environ["DD_LAUNCH_DIR"] = ""
+        about = asyncio.run(main.Plugin().about())
+        self.assertEqual((about["droiddeck"], about["installs"]), (True, False))
+        self.assertEqual(self.run_it()["error"], "droiddeck")
+
+    def test_droiddeck_needs_more_space(self):
+        self.droiddeck()
+        self.release(self.PROGRAM, machine="aarch64")
+        room = types.SimpleNamespace(free=4 * len(self.PROGRAM) - 1)
+        with mock.patch.object(main.shutil, "disk_usage", lambda _: room):
+            self.assertEqual(self.run_it()["error"], "space")
+            room.free += 1
+            self.assertEqual(self.run_it()["step"], "done")
+
 
 class WhatIsHere(unittest.TestCase):
     def setUp(self):
         self.home = tempfile.mkdtemp(prefix="ludo-decky-")
         self.addCleanup(shutil.rmtree, self.home, ignore_errors=True)
         decky.DECKY_USER_HOME = self.home
-        env = mock.patch.dict(os.environ, {"FEX_APP_CONFIG_LOCATION": ""})
-        env.start()
-        self.addCleanup(env.stop)
+        decky.DECKY_PLUGIN_LOG_DIR = self.home
+        self.apps = os.path.join(self.home, "opt", "appimages", "user")
+        for patch in [
+            mock.patch.dict(os.environ, {"FEX_APP_CONFIG_LOCATION": "", "DD_LAUNCH_DIR": ""}),
+            mock.patch.object(main, "DROIDDECK_APPS", self.apps),
+            mock.patch.object(main, "DROIDDECK_RUN", os.path.join(self.home, "droiddeck-appimage-run")),
+            mock.patch.object(main, "_systemd", lambda: False),
+        ]:
+            patch.start()
+            self.addCleanup(patch.stop)
         os.environ.pop("XDG_CONFIG_HOME", None)
+        main._own = None
+        self.addCleanup(main._stop_agent)
 
     def put(self, *path, text=""):
         file = os.path.join(self.home, *path)
@@ -421,6 +535,18 @@ class WhatIsHere(unittest.TestCase):
         with open(file, "w", encoding="utf-8") as f:
             f.write(text)
         return file
+
+    def program(self, *path, text="#!/bin/sh\n"):
+        file = self.put(*path, text=text)
+        os.chmod(file, 0o755)
+        return file
+
+    def imported(self, id, arch="arm64", text="#!/bin/sh\n", age=0):
+        """An AppImage as DroidDeck has it in its list, built `age` seconds ago."""
+        self.put("opt", "appimages", "user", id, "arch", text=arch)
+        app = self.program("opt", "appimages", "user", id, "app", "AppRun", text=text)
+        os.utime(app, (time.time() - age,) * 2)
+        return app
 
     def test_installed_means_something_to_start(self):
         bin = (".config", "Ludonimbus", "bin")
@@ -437,12 +563,70 @@ class WhatIsHere(unittest.TestCase):
         app = os.path.join(self.home, ".local", "share", "ludonimbus", "Ludonimbus.AppImage")
         note = self.put(*bin, "app-path", text=app + "\n")
         self.assertFalse(main._installed(), "the AppImage was deleted by hand")
-        self.put(".local", "share", "ludonimbus", "Ludonimbus.AppImage")
+        self.program(".local", "share", "ludonimbus", "Ludonimbus.AppImage")
         self.assertTrue(main._installed())
-        # Where AppImages are unpacked (DroidDeck), the opener finds the one that is there now.
-        with open(note, "w", encoding="utf-8") as f:
-            f.write("/opt/appimages/user/gone/app/AppRun")
+
+    def test_an_import_deleted_in_droiddeck_is_gone(self):
+        first = self.imported("ludonimbus-1-1-1-aarch64", age=100)
+        self.assertTrue(main._installed(), "imported, never opened")
+        self.put(".config", "Ludonimbus", "bin", "ludonimbus-open")
+        self.put(".config", "Ludonimbus", "bin", "app-path", text=first)
         self.assertTrue(main._installed())
+        # Deleted in DroidDeck's list: what Ludonimbus kept in the home folder stays.
+        shutil.rmtree(os.path.dirname(os.path.dirname(first)))
+        self.assertFalse(main._installed())
+        self.assertEqual(main._start()["error"], "notInstalled", "and nothing is started")
+        self.imported("something-else")
+        self.assertFalse(main._installed())
+        # Another version in its place: the newest.
+        second = self.imported("ludonimbus-1-2-0-aarch64", age=10)
+        self.imported("ludonimbus", age=50)
+        self.assertTrue(main._installed())
+        self.assertEqual(main._imported(), second)
+
+    def test_what_runs_the_background_service(self):
+        args = ["--agent", "--parent", str(os.getpid())]
+        self.assertIsNone(main._agent_command())
+        arm = self.imported("ludonimbus-1-2-0-aarch64", age=10)
+        self.assertEqual(main._agent_command(), [arm, *args], "imported, never opened")
+        opener = self.put(".config", "Ludonimbus", "bin", "ludonimbus-open")
+        note = self.put(".config", "Ludonimbus", "bin", "app-path", text=arm)
+        self.assertEqual(main._agent_command(), ["/bin/sh", opener, *args])
+        # An opener that is there, but the program it knows isn't.
+        self.put(".config", "Ludonimbus", "bin", "app-path", text="/opt/appimages/user/gone/app/AppRun")
+        self.assertEqual(main._agent_command(), [arm, *args])
+        os.remove(note)
+        self.assertEqual(main._agent_command(), [arm, *args])
+        # One for x86 runs emulated: DroidDeck starts it.
+        x86 = self.imported("ludonimbus-1-2-0-x86-64", arch="x86_64")
+        run = self.program("droiddeck-appimage-run")
+        self.assertEqual(main._agent_command(), [run, os.path.dirname(os.path.dirname(x86)), *args])
+
+    def test_an_import_that_was_never_opened_is_started(self):
+        # It answers as the background service does, once it has written down where.
+        agent = self.put(
+            "agent.py",
+            text=(
+                "import http.server, json, os, sys\n"
+                "class H(http.server.BaseHTTPRequestHandler):\n"
+                "    def do_GET(self):\n"
+                "        ok = self.headers['Authorization'] == 'Bearer t'\n"
+                "        self.send_response(200 if ok else 401)\n"
+                "        self.end_headers()\n"
+                "        self.wfile.write(json.dumps(sys.argv[1:]).encode())\n"
+                "    def log_message(self, *_): pass\n"
+                "s = http.server.HTTPServer(('127.0.0.1', 0), H)\n"
+                "d = os.path.expanduser('~/.config/Ludonimbus')\n"
+                "os.makedirs(d, exist_ok=True)\n"
+                "open(d + '/new', 'w').write(json.dumps({'port': s.server_address[1], 'token': 't'}))\n"
+                "os.replace(d + '/new', d + '/agent.json')\n"
+                "s.serve_forever()\n"
+            ),
+        )
+        self.imported("ludonimbus-1-2-0-aarch64", text=f'#!/bin/sh\nexec "{sys.executable}" "{agent}" "$@"\n')
+        self.assertEqual(main._start(), {"ok": True, "already": False})
+        self.assertEqual(main._call("GET", "/v1/ping")["body"], ["--agent", "--parent", str(os.getpid())])
+        self.assertEqual(main._start(), {"ok": True, "already": True})
 
     def test_droiddeck_installs_appimages_itself(self):
         self.assertFalse(main._droiddeck())

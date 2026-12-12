@@ -1043,7 +1043,8 @@ mod steam_plugin {
     /// Ludonimbus's own shortcut in `account`'s Steam library, the one that
     /// opens its big screen: its appid, for the plugin to start. Without
     /// one, the plugin that asks adds it, and Steam stays open; its images
-    /// follow once this was answered.
+    /// follow once this was answered. One that starts a file that is gone
+    /// comes with what it has to start (`target`), for the plugin to set.
     pub(super) fn ludonimbus(account: Option<&str>) -> ApiResult {
         // One at a time, with the one added last: Steam takes a moment to
         // write its shortcuts down, and pressing again must not add another.
@@ -1057,7 +1058,8 @@ mod steam_plugin {
             .ok_or_else(|| ApiError::new(409, tr!("没有找到 Steam 账号", "No Steam account found")))?;
         let mut added = crate::localapi::lock(&ADDED);
         if let Some(s) = handheld::steam_shortcut(&root, &account) {
-            return Ok(json!({ "ok": true, "appid": s.appid, "added": false }));
+            let target = handheld::own_shortcut_target(&s.exe).map(|to| json!({ "exe": to.exe, "startDir": to.start_dir, "launchOptions": to.launch_options }));
+            return Ok(json!({ "ok": true, "appid": s.appid, "added": false, "target": target }));
         }
         if let Some((_, appid, _)) = added.as_ref().filter(|(a, _, at)| *a == account && at.elapsed() < WRITTEN_BY) {
             return Ok(json!({ "ok": true, "appid": appid, "added": false }));

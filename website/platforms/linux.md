@@ -27,7 +27,7 @@ Steam Deck 上已经有 Decky Loader 的话，也可以不进桌面模式：先�
 
 ### DroidDeck {#droiddeck}
 
-在安卓的 DroidDeck 里，「从 GitHub 导入」会选最新的 ARM64 AppImage，直接用它。导入的 AppImage 由 DroidDeck 自己管，Ludonimbus 不会再复制一份，应用内更新直接替换它。也可以用 **Desktop → Add app → AppImage** 导入 x86-64 AppImage，`Use FEX` 保持 `Auto`；这时 Ludonimbus 会自动关闭界面的加速合成，避免启动时白屏或退出。
+在安卓的 DroidDeck 里，「添加应用 → GitHub」填 `Shupian0510/Ludonimbus`，它会选最新的 ARM64 AppImage，直接用它。导入的 AppImage 由 DroidDeck 自己管，Ludonimbus 不会再复制一份，应用内更新直接替换它。也可以用「添加应用 → AppImage」导入 x86-64 AppImage，`Use FEX` 保持 `Auto`；这时 Ludonimbus 会自动关闭界面的加速合成，避免启动时白屏或退出。
 
 在 DroidDeck 里打开时直接是[大屏幕模式](./handheld.md)，设备名默认是 DroidDeck，在设备列表里显示成掌机。新手引导的最后一步把 Ludonimbus 加到 Steam、装 Decky 插件（见[在 DroidDeck 里](#decky-droiddeck)），全程用手柄，不用切到桌面模式，也不用运行脚本。
 
@@ -71,9 +71,9 @@ Steam Deck 上已经有 Decky Loader 的话，也可以不进桌面模式：先�
 
 #### 先装了插件，还没有 Ludonimbus {#decky-first}
 
-插件只是面板，同步存档的是 Ludonimbus 应用。从插件目录（例如第三方的 DeckyHub）或者用发布页上的 `Ludonimbus-decky.zip` 装了插件、这台设备上还没有应用时，面板会告诉你：
+插件只是面板，同步存档的是 Ludonimbus 应用。从插件目录（例如第三方的 DeckyHub）或者用发布页上的 `Ludonimbus-decky.zip` 装了插件、这台设备上还没有应用时，或者应用被删掉以后，面板会告诉你：
 
-1. 按「下载并安装」。它从 GitHub 下载最新的 AppImage（约 110 MB）、核对签名、装进主目录并开启后台服务，和自己下载打开装出来的一样。可以先关掉菜单，装好后有通知；网断了会接着下，没装上时按「重试」。
+1. 按「下载并安装」。它从 GitHub 下载最新的 AppImage（约 110 MB）、核对签名、装进主目录并开启后台服务，和自己下载打开装出来的一样；在 DroidDeck 里，下载好以后由 DroidDeck 导入，出现在它的应用列表里。可以先关掉菜单，装好后有通知；网断了会接着下，没装上时按「重试」。
 2. 按「打开 Ludonimbus」。它加进你的 Steam 游戏库，在游戏模式里打开，[新手引导](./handheld.md#第一次打开)用手柄连接云盘、添加游戏。
 
 这需要 1.2.0 或更新的版本。

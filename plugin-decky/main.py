@@ -12,12 +12,14 @@ opener Ludonimbus keeps beside its launch wrapper
 soon as the plugin is loaded. It stops when the plugin does.
 
 This plugin is only the panel: Ludonimbus itself syncs the saves. Where it
-isn't installed (the plugin came from a plugin store or a ZIP), the panel
-offers to: the newest release from GitHub, its signature checked as in-app
-updates check it, installs itself ([`_Install`])."""
+isn't installed (the plugin came from a plugin store or a ZIP, or the app was
+deleted), the panel offers to: the newest release from GitHub, its signature
+checked as in-app updates check it, installs itself, or in DroidDeck is
+imported by it ([`_Install`])."""
 
 import asyncio
 import base64
+import glob
 import hashlib
 import http.client
 import json
@@ -37,8 +39,14 @@ import decky
 
 SERVICE = "ludonimbus-agent.service"
 FLATPAK = "io.github.shupian0510.ludonimbus"
-# How long a freshly started service has to answer.
+# DroidDeck (Android): where it unpacks the AppImages it imports, a folder
+# each, and what starts one with its settings for graphics and emulation.
+DROIDDECK_APPS = "/opt/appimages/user"
+DROIDDECK_RUN = "/usr/local/bin/droiddeck-appimage-run"
+# How long a freshly started service has to answer; and the first time, when
+# it puts the launch wrapper and Ludusavi in place before.
 START_WAIT_SECS = 15
+FIRST_START_SECS = 60
 # How long until the plugin runs a service that stopped again.
 RETRY_SECS = 30
 # `GET /v1/changes` waits up to 25 s for something to change (API 6).
@@ -165,31 +173,61 @@ def _systemd() -> bool:
     return os.path.isdir("/run/systemd/system")
 
 
+def _noted():
+    """Where Ludonimbus was when it last ran, as it noted beside its opener;
+    `None`: no note."""
+    try:
+        with open(os.path.join(os.path.dirname(_opener()), "app-path"), "r", encoding="utf-8") as f:
+            return f.read().strip()
+    except (OSError, ValueError):
+        return None
+
+
+def _imported() -> str:
+    """DroidDeck's import of Ludonimbus, the newest there is: the program in
+    it; "" for none. The opener looks the same way (core::paths)."""
+    newest, when = "", 0.0
+    for app in glob.glob(os.path.join(DROIDDECK_APPS, "ludonimbus*", "app", "AppRun")):
+        try:
+            made = os.stat(app).st_mtime
+        except OSError:
+            continue
+        if os.access(app, os.X_OK) and (not newest or made > when):
+            newest, when = app, made
+    return newest
+
+
 def _installed() -> bool:
-    """Ludonimbus is on this device: the Flatpak; or its background service or
-    its opener, and the AppImage that one starts (deleted by hand, it is gone)."""
+    """Ludonimbus is on this device: the Flatpak; DroidDeck's import of it; or
+    its background service or its opener, and the program those start: they
+    stay when it is deleted."""
     if any(os.path.isdir(os.path.join(d, "app", FLATPAK)) for d in (os.path.join(_home(), ".local", "share", "flatpak"), "/var/lib/flatpak")):
+        return True
+    if _imported():
         return True
     if not (_service_installed() or os.path.isfile(_opener())):
         return False
-    try:
-        with open(os.path.join(os.path.dirname(_opener()), "app-path"), "r", encoding="utf-8") as f:
-            app = f.read().strip()
-    except (OSError, ValueError):
-        return True
-    return not app.endswith(".AppImage") or os.path.isfile(app)
+    app = _noted()
+    return app is None or os.access(app, os.X_OK)
 
 
 def _droiddeck() -> bool:
     """DroidDeck (Android) keeps the AppImages it imports itself and starts
-    them from its own list: Ludonimbus is installed there, not from here."""
-    if os.path.exists("/usr/local/bin/droiddeck-appimage-run") or "droiddeck-fex" in os.environ.get("FEX_APP_CONFIG_LOCATION", ""):
+    them from its own list: Ludonimbus doesn't install itself there."""
+    if os.path.exists(DROIDDECK_RUN) or "droiddeck-fex" in os.environ.get("FEX_APP_CONFIG_LOCATION", ""):
         return True
     try:
         with open("/proc/version", "r", encoding="utf-8", errors="replace") as f:
             return os.uname().machine == "aarch64" and "android" in f.read().lower()
     except OSError:
         return False
+
+
+def _requests() -> str:
+    """Where DroidDeck takes requests from the programs in its session; ""
+    where it doesn't: not DroidDeck, or a session without that folder."""
+    folder = os.environ.get("DD_LAUNCH_DIR", "")
+    return folder if folder and os.path.isdir(folder) and _droiddeck() else ""
 
 
 def _log_file() -> str:
@@ -212,15 +250,32 @@ _tried = 0.0
 _lock = threading.Lock()
 
 
-def _run_agent():
+def _agent_command():
+    """What runs the background service: the opener Ludonimbus keeps; or, where
+    the program that one knows is gone or never ran, DroidDeck's import of it,
+    started as the opener does. `None`: nothing here does."""
+    args = ["--agent", "--parent", str(os.getpid())]
+    app = _imported()
+    if os.path.isfile(_opener()) and (not app or os.access(_noted() or "", os.X_OK)):
+        # The shell opens the script: nothing depends on how it may be executed.
+        return ["/bin/sh", _opener(), *args]
+    if not app:
+        return None
+    folder = os.path.dirname(os.path.dirname(app))
+    try:
+        with open(os.path.join(folder, "arch"), "r", encoding="utf-8") as f:
+            native = f.read().strip() == "arm64"
+    except (OSError, ValueError):
+        native = False
+    return [app, *args] if native or not os.access(DROIDDECK_RUN, os.X_OK) else [DROIDDECK_RUN, folder, *args]
+
+
+def _run_agent(cmd: list):
     """Run the background service: None, or why it couldn't be started."""
-    global _own, _tried
-    _tried = time.monotonic()
+    global _own
     if _own is not None and _own.poll() is None:
         return None
     env, who = _as_user()
-    # The shell opens the script: nothing depends on how it may be executed.
-    cmd = ["/bin/sh", _opener(), "--agent", "--parent", str(os.getpid())]
     try:
         out = open(_log_file(), "ab")
     except OSError:
@@ -250,29 +305,40 @@ def _answers() -> bool:
     return _call("GET", "/v1/ping").get("ok", False)
 
 
-def _start():
+def _start(wait: int = START_WAIT_SECS):
     """The blocking part of `Plugin.start_service`, one at a time (the plugin
     starts the service when it is loaded, the panel's button may too)."""
     with _lock:
-        return _start_now()
+        return _start_now(wait)
 
 
-def _start_now():
+def _start_again():
+    """Where only the plugin runs the service and nothing answers: it stopped,
+    or Ludonimbus has been imported since."""
+    if not _lock.locked() and time.monotonic() - _tried > RETRY_SECS and _installed():
+        _start()
+
+
+def _start_now(wait: int):
+    global _tried
     if _answers():
         return {"ok": True, "already": True}
     unit = _service_installed() and _systemd()
+    cmd = None if unit else _agent_command()
+    # What would start it may still be there when the app has been deleted.
+    if not _installed() or not (unit or cmd):
+        decky.logger.error("no Ludonimbus to start (systemd: %s, opener there: %s, the app was at %s)", _systemd(), os.path.isfile(_opener()), _noted())
+        return {"ok": False, "error": "notInstalled", "detail": _noted() or _opener()}
+    _tried = time.monotonic()
     if unit:
         code, said = _systemctl("start", SERVICE)
-    elif os.path.isfile(_opener()):
-        said = _run_agent()
-        code = 0 if said is None else 1
     else:
-        decky.logger.error("no background service to start: neither the unit (systemd: %s) nor %s", _systemd(), _opener())
-        return {"ok": False, "error": "notInstalled", "detail": _opener()}
+        said = _run_agent(cmd)
+        code = 0 if said is None else 1
     if code != 0:
         decky.logger.error("the background service: %s", said)
         return {"ok": False, "error": "failed", "detail": said}
-    for _ in range(START_WAIT_SECS * 2):
+    for _ in range(wait * 2):
         if _answers():
             return {"ok": True, "already": False}
         if not unit and _own is not None and _own.poll() is not None:
@@ -291,11 +357,13 @@ def _start_now():
 
 # Ludonimbus's releases. The newest one's `latest.json` is what in-app
 # updates read: its version, and the signature of each system's file.
-RELEASES = "https://github.com/Shupian0510/Ludonimbus/releases"
+REPOSITORY = "Shupian0510/Ludonimbus"
+RELEASES = f"https://github.com/{REPOSITORY}/releases"
 # The public half of the key every release is signed with, as in-app updates
 # know it (`plugins.updater.pubkey` in app/src-tauri/tauri.conf.json; test_main.py compares).
 KEY = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDk5NUY4Qjk5OUJGNkZDQjgKUldTNC9QYWJtWXRmbVRpWjlFOU9OcTNNUy9YWEVLK2UrOWxvT2RoUEVabmlQVHhISmRTa0ZxMS8K"
-# The first version that installs itself when told to (`--install`).
+# The first version that installs itself when told to (`--install`). Nor is one
+# installed that is older than this plugin: the settings here may be a newer one's.
 FIRST = (1, 2, 0)
 # A connection that stands still this long is made again, going on where it stopped;
 # after these pauses without a single byte more, it is given up: sooner
@@ -310,6 +378,12 @@ MOST = 600 << 20
 SPARE = 150 << 20
 # How long the AppImage has to install itself and start the service.
 INSTALL_SECS = 180
+# How long DroidDeck has to take up the request to import it, and to have done
+# so: it copies and unpacks the AppImage, on an SD card too. The space that
+# takes besides the download, in AppImages.
+TAKEN_SECS = 20
+IMPORT_SECS = 900
+IMPORT_SPACE = 3
 # How far installing is (`install_state`): not begun.
 NOTHING = {"step": "idle", "version": "", "done": 0, "total": 0, "error": "", "detail": ""}
 
@@ -449,12 +523,13 @@ class _Install:
     GitHub; `check`: its signature; `install`: it installs itself as
     opening it on the desktop does (`--install`, core::selfinstall): into
     the home folder, with its menu entry, launch wrapper and background
-    service; `start`: until the service answers. Then `done`, or `failed`
-    with `error` and `detail`: what the download has by then is kept for the
-    next try."""
+    service; in DroidDeck, that imports it into its own list; `start`: until
+    the service answers. Then `done`, or `failed` with `error` and
+    `detail`: what the download has by then is kept for the next try."""
 
     def __init__(self, lang: str, before=None):
         self.lang = lang if lang in ("zh-CN", "en") else "en"
+        self.droiddeck = _droiddeck()
         # The one cancelled before this, whose connection may still be closing.
         self.before = before
         self.stop = threading.Event()
@@ -485,7 +560,8 @@ class _Install:
             self.said = {**self.said, "step": "failed", "error": why.error, "detail": why.detail}
 
     def install(self):
-        machine = os.uname().machine
+        # DroidDeck's devices are ARM; Decky, and so this, may run emulated there.
+        machine = "aarch64" if self.droiddeck else os.uname().machine
         if machine not in ("x86_64", "aarch64"):
             raise _Failed("noBuild", machine)
         folder = _downloads()
@@ -508,10 +584,13 @@ class _Install:
             os.remove(file)
             raise _Failed("signature", name)
         self.step("install")
-        self.run_appimage(file)
+        if self.droiddeck:
+            self.have_it_imported(file, version)
+        else:
+            self.run_appimage(file)
         os.remove(file)
         self.step("start")
-        started = _start()
+        started = _start(FIRST_START_SECS)
         if not started["ok"]:
             raise _Failed("start", started.get("detail", ""))
 
@@ -530,8 +609,9 @@ class _Install:
             numbers = tuple(int(n) for n in re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", version).groups())
         except (ValueError, KeyError, TypeError, AttributeError) as e:
             raise _Failed("noBuild", f"latest.json: {type(e).__name__} {e}") from e
-        if numbers < FIRST:
-            raise _Failed("noBuild", f"v{version}")
+        own = re.match(r"(\d+)\.(\d+)\.(\d+)", getattr(decky, "DECKY_PLUGIN_VERSION", "") or "")
+        if numbers < max(FIRST, tuple(int(n) for n in own.groups()) if own else FIRST):
+            raise _Failed("old", f"v{version}")
         return version, signature
 
     def fetch(self, web, url: str, file: str, most: int, pauses: tuple, show: bool = False):
@@ -549,8 +629,8 @@ class _Install:
                             f.truncate(0)
                             have = 0
                         total = have + int(r.headers.get("Content-Length") or 0)
-                        # The rest of it, and the copy that is installed.
-                        need = 2 * total - have + SPARE
+                        # The rest of it, and what is installed.
+                        need = total - have + (IMPORT_SPACE * total if self.droiddeck else total + SPARE)
                         if show and shutil.disk_usage(os.path.dirname(file)).free < need:
                             raise _Failed("space", str(need >> 20))
                         while chunk := r.read1(1 << 18):
@@ -619,6 +699,44 @@ class _Install:
         if p.returncode != 0:
             raise _Failed("install", lines[-1][:300] if lines else f"exit {p.returncode}")
 
+    def have_it_imported(self, file: str, version: str):
+        """DroidDeck imports the AppImage, as it does one that is opened on
+        its desktop (its droiddeck-open): asked with a note in the folder
+        both see, it unpacks the file and answers where to, or why not.
+        Noting which release that is, as it does for the ones it downloads,
+        lets DroidDeck's own list update it later."""
+        requests = _requests()
+        if not requests:
+            raise _Failed("droiddeck")
+        key = os.urandom(8).hex()
+        request, answer = (os.path.join(requests, f"desktop-import-{key}.{what}") for what in ("request", "result"))
+        with open(f"{request}.tmp", "w", encoding="utf-8") as f:
+            f.write(f"id={key}\nkind=appimage\npath={os.path.realpath(file)}\n")
+        os.replace(f"{request}.tmp", request)
+        began = time.monotonic()
+        while not os.path.exists(answer):
+            waited = time.monotonic() - began
+            # It deletes the request when it takes it up.
+            if waited > IMPORT_SECS or (waited > TAKEN_SECS and os.path.exists(request)):
+                try:
+                    os.remove(request)
+                except OSError:
+                    pass
+                raise _Failed("droiddeck")
+            time.sleep(0.2)
+        with open(answer, "r", encoding="utf-8", errors="replace") as f:
+            verdict, _, said = f.read().strip().partition(" ")
+        os.remove(answer)
+        decky.logger.info("DroidDeck's import: %s %s", verdict, said)
+        if verdict != "ok" or not os.path.exists(os.path.join(said, "app", "AppRun")):
+            raise _Failed("install", said[:300])
+        for note, text in (("github-repo", REPOSITORY), ("github-tag", f"v{version}"), ("github-asset", os.path.basename(file))):
+            try:
+                with open(os.path.join(said, note), "w", encoding="utf-8") as f:
+                    f.write(text)
+            except OSError as e:
+                decky.logger.warning("DroidDeck's list won't update Ludonimbus: %s", e)
+
 
 # The one going on, or that ended last; `None`: none, or cancelled (then that is `_cancelled`).
 _installing = None
@@ -657,9 +775,8 @@ class Plugin:
         # Off the event loop: a slow answer must not hold up Decky.
         loop = asyncio.get_running_loop()
         r = await loop.run_in_executor(None, _call, method, path)
-        # Nothing answers where only the plugin runs the service: again, not more often than it takes.
-        if r["status"] == 0 and not _systemd() and time.monotonic() - _tried > RETRY_SECS and not _lock.locked():
-            loop.run_in_executor(None, _start)
+        if r["status"] == 0 and not _systemd():
+            loop.run_in_executor(None, _start_again)
         return r
 
     async def about(self):
@@ -670,6 +787,8 @@ class Plugin:
             "opener": os.path.isfile(_opener()),
             "installed": _installed(),
             "droiddeck": _droiddeck(),
+            # Whether `install_app` can do it here.
+            "installs": not _droiddeck() or bool(_requests()),
             "log": _log_file(),
         }
 
@@ -692,7 +811,14 @@ class Plugin:
         return _cancel_install()
 
     async def _main(self):
-        decky.logger.info("Ludonimbus plugin %s loaded; agent file: %s, systemd: %s, opener there: %s", getattr(decky, "DECKY_PLUGIN_VERSION", "?"), _agent_file(), _systemd(), os.path.isfile(_opener()))
+        decky.logger.info(
+            "Ludonimbus plugin %s loaded; agent file: %s, systemd: %s, installed: %s, DroidDeck: %s",
+            getattr(decky, "DECKY_PLUGIN_VERSION", "?"),
+            _agent_file(),
+            _systemd(),
+            _installed(),
+            _requests() or _droiddeck(),
+        )
         shutil.rmtree(_downloads(), ignore_errors=True)
         # No systemd (DroidDeck): nothing else runs the background service.
         if not _systemd():

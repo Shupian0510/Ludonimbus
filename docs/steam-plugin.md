@@ -74,7 +74,7 @@ ludonimbus-agent ┘   （没有窗口的后台服务：Steam Deck 游戏模式�
 | POST | `/v1/sleep` | （API 12）设备马上要睡眠：正在玩的游戏各做一次（`checkpoints::before_sleep`，关了「玩的时候也备份」时不做），马上返回 `{ started }` |
 | GET | `/v1/steam/plugin/caps?account={id}` | （API 12）给这台设备上别的程序（大屏幕、命令行）：连着这里的插件能为这个账号做什么，`{ connected, signedIn }`（没有时 `null`） |
 | POST | `/v1/steam/plugin/ask?account=&appid=&wait={秒}&want={JSON}` | （API 12）同上：让插件在 Steam 里做一件事（`plugin::Want`），等它回答，返回 `{ report, appid }`；做不到时 409，原因在 `error` 里 |
-| POST | `/v1/steam/ludonimbus?account={id}` | （API 13）Ludonimbus 自己在 Steam 里的快捷方式，给 Decky 面板打开它用：返回 `{ ok, appid, added }`。没有时经插件加一个，Steam 不用关，图片随后放上（`added` 为 `true`）；刚加过、Steam 还没写进文件的也认得，不会加两个。不带 `account` 时用 Steam 登录的账号。插件没连上、Steam 没加上时 409，没有 Steam 时 404，原因在 `error` 里 |
+| POST | `/v1/steam/ludonimbus?account={id}` | （API 13）Ludonimbus 自己在 Steam 里的快捷方式，给 Decky 面板打开它用：返回 `{ ok, appid, added }`。没有时经插件加一个，Steam 不用关，图片随后放上（`added` 为 `true`）；刚加过、Steam 还没写进文件的也认得，不会加两个。已有的那条指向的文件不在了（Ludonimbus 删掉后又装到了别处），就多给 `target`（`exe`、`startDir`、`launchOptions`），插件先照着改好再打开。不带 `account` 时用 Steam 登录的账号。插件没连上、Steam 没加上时 409，没有 Steam 时 404，原因在 `error` 里 |
 | GET | `/v1/games/{key}/art/{kind}` | （API 6）游戏的图片 `{ dataUrl, version }`：`kind` 是 `cover`、`wide`、`hero`、`logo`、`icon`，和应用显示的一样（Steam 里的游戏用 Steam 的自定义图片和在 Ludonimbus 里选的之中较新的一张，否则用在 Ludonimbus 里选的；`icon` 还会用程序自己的图标）。最大 6 MiB；没有时 404，别的 `kind` 400 |
 
 `<报告>` 是 Steam 的 app details 里的几项：`available`、`accountEnabled`、`appEnabled`（`bCloudAvailable`、`bCloudEnabledForAccount`、`bCloudEnabledForApp`，1 或 0）、`status`（`eCloudStatus`）、`launchOptions`（`strLaunchOptions`，转义后的；读不到时不带）。
@@ -241,9 +241,9 @@ Steam 里快捷方式的名字只是给人看的，跟着 Ludonimbus 里的游�
 - 「取回」和「使用云端存档」带上看到的那份和本机存档（API 7），有 `writeNotes` 时先用 Steam 的对话框说一遍再做。连的是 API 7 以前的应用时照旧（不带，也没有那几行）。
 - 暂停同步 / 继续同步。
 - 收藏夹和 Steam 同步（API 8，`src/collections.ts`），和 Millennium 插件一样，见上面「收藏夹」。
-- 没有 systemd 时（DroidDeck）插件一加载就自己运行后台服务（`~/.config/Ludonimbus/bin/ludonimbus-open --agent --parent <插件后端的 pid>`，去掉 Decky 的 `LD_LIBRARY_PATH`），插件卸载或后端没了它就停；有 systemd 但没装服务时，「启动 Ludonimbus」也这样运行。
+- 没有 systemd 时（DroidDeck）插件一加载就自己运行后台服务（`~/.config/Ludonimbus/bin/ludonimbus-open --agent --parent <插件后端的 pid>`，去掉 Decky 的 `LD_LIBRARY_PATH`；DroidDeck 里刚导入、还没打开过的没有这个脚本，就直接运行导入的那一份），插件卸载或后端没了它就停；有 systemd 但没装服务时，「启动 Ludonimbus」也这样运行。
 - Ludonimbus 连不上时：「启动 Ludonimbus」，装了服务的话后端运行 `systemctl --user start ludonimbus-agent.service`（插件后端没有用户会话，所以带上 `XDG_RUNTIME_DIR` 和会话总线；以 root 运行时用 `--machine=<用户>@`），等它回应最多 15 秒；没装服务、启动失败、启动了但没回应时分别说明。
-- 这台设备上没有 Ludonimbus 时（插件是从插件目录或 ZIP 装的）：说清这只是面板，给一个「下载并安装」，见下面「从面板安装 Ludonimbus」。
+- 这台设备上没有 Ludonimbus 时（插件是从插件目录或 ZIP 装的，或者应用被删掉了）：说清这只是面板，给一个「下载并安装」，见下面「从面板安装 Ludonimbus」。
 - 还没连接云盘时（API 13，`cloud`）：「打开 Ludonimbus」，经 `/v1/steam/ludonimbus` 拿到它的快捷方式，用 `SteamClient.Apps.RunGame` 像游戏一样打开大屏幕模式，在那里连接云盘、添加游戏。
 - 面板打开时等 `/v1/changes`，有变化才重新读；旧应用退回每 5 秒一次。
 
@@ -253,14 +253,14 @@ Steam 里快捷方式的名字只是给人看的，跟着 Ludonimbus 里的游�
 
 1. **下载**：读最新 Release 的 `latest.json`（应用自己更新读的那一份），下载里面写的版本、这个架构的 AppImage，放在插件的数据文件夹（`~/homebrew/data/Ludonimbus/download`）。断了从断的地方接着下；一个字节也没有多拿到、试过几次还是这样时才算失败，已经下好的部分留给「重试」。先看空间够不够。取消、装好、插件下次加载时删掉。
 2. **检查签名**：更新公钥写死在 `main.py` 里（`KEY`，和 `tauri.conf.json` 的 `plugins.updater.pubkey` 一样，有测试看着），`latest.json` 里的 minisign 签名要对得上整个文件、文件名和那条受信任的注释，对不上就删掉。Decky 自带的 Python 里没有能用的 Ed25519，所以验签是 `main.py` 里的一小段纯 Python。
-3. **安装**：运行 `<AppImage> --install --lang <Steam 的语言>`（[development.md](development.md) 的「AppImage 自己安装」），出错时面板显示它说的最后一行。
-4. **启动**：等后台服务回应（最多 15 秒，和「启动 Ludonimbus」一样）。
+3. **安装**：运行 `<AppImage> --install --lang <Steam 的语言>`（[development.md](development.md) 的「AppImage 自己安装」），出错时面板显示它说的最后一行。DroidDeck 里请它导入，见下面。
+4. **启动**：等后台服务回应（第一次要先放好启动包装器和 Ludusavi，所以最多等 60 秒）。
 
-- 1.2.0 以前的 AppImage 不认识 `--install`，最新的 Release 还是那样的时候（`FIRST`）不下载，直接说装不了。
-- 「没有 Ludonimbus」的意思：没有后台服务、没有 `bin/ludonimbus-open`，也没有 Flatpak；或者 `app-path` 里写的 AppImage 已经被删掉了。
-- DroidDeck 自己管 AppImage，面板只说怎么导入。
+- 1.2.0 以前的 AppImage 不认识 `--install`（`FIRST`）；比这个插件旧的也不装，因为这里的设置可能是更新的版本写的。最新的 Release 是这样的时候不下载，直接说等新版。
+- 「没有 Ludonimbus」的意思：没有 Flatpak，DroidDeck 里没有导入的 `ludonimbus*`，也没有后台服务或 `bin/ludonimbus-open`；或者它们启动的程序（`app-path` 里写的）已经被删掉了：删掉应用以后，后台服务和 `bin/` 里的脚本都还在。
+- **DroidDeck** 自己管 AppImage（解开放在 `/opt/appimages/user/<id>/app`，没有 FUSE）。它在会话里留了一个口子，桌面上双击 AppImage 的 `droiddeck-open` 用的就是它：在 `$DD_LAUNCH_DIR` 里放一个 `desktop-import-<16 位十六进制>.request`（`id`、`kind=appimage`、`path`），DroidDeck 拿走、导入，在同名的 `.result` 里回答 `ok <文件夹>` 或 `error <原因>`。面板下载、验签以后照这样请它导入（`have_it_imported`），20 秒没拿走就算没回应；装好后在那个文件夹里记下 `github-repo`、`github-tag`、`github-asset`，和 DroidDeck 自己从 GitHub 装的一样，它的列表以后也能更新它。总是下载 ARM64 的。没有 `$DD_LAUNCH_DIR` 时只说怎么在 DroidDeck 里添加。这个口子从 DroidDeck 0.7.11 的源码里看到，没有公开的约定。
 - 后端以用户身份运行，不用 root；Decky 给插件设的 `LD_LIBRARY_PATH` 不传给 AppImage。Python 在 Decky 里没有默认的 CA 证书，用的是系统的和它自带的 certifi。
-- 测试是 `plugin-decky/test_main.py`（`python3 -m unittest test_main`，只在 Linux 上跑，CI 的 `linux` 任务里有）：断线续传、坏签名、别的文件名、空间、取消、安装失败，和 RFC 8032 的验签样例。
+- 测试是 `plugin-decky/test_main.py`（`python3 -m unittest test_main`，只在 Linux 上跑，CI 的 `linux` 任务里有）：断线续传、坏签名、别的文件名、空间、取消、安装失败，请假的 DroidDeck 导入（成功、出错、不回应），删掉应用以后怎么判断，和 RFC 8032 的验签样例。
 
 ## 插件
 

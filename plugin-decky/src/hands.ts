@@ -55,6 +55,27 @@ function optionsOf(appid: number, d: Details): string | undefined {
   return d.strShortcutLaunchOptions || d.strLaunchOptions || (d.strShortcutLaunchOptions ?? d.strLaunchOptions);
 }
 
+/** What a shortcut starts. */
+export interface Target {
+  exe: string;
+  startDir: string;
+  launchOptions: string;
+}
+
+const quoted = (path: string) => (path === "" || path.startsWith('"') ? path : `"${path}"`);
+
+function point(apps: any, appid: number, to: Target) {
+  apps.SetShortcutExe?.(appid, quoted(to.exe));
+  apps.SetShortcutStartDir?.(appid, quoted(to.startDir));
+  apps.SetAppLaunchOptions?.(appid, to.launchOptions);
+}
+
+/** Have a shortcut start something else; returns once Steam says it does (at most 3 s). */
+export async function pointShortcut(appid: number, to: Target): Promise<void> {
+  point(steamApps(), appid, to);
+  await details(appid, (d) => !!d.strShortcutExe?.includes(to.exe), 3000);
+}
+
 interface Ask {
   id: number;
   appid: number;
@@ -452,11 +473,8 @@ export class SteamHands {
       const options = ask.launchOptions ?? "";
       appid = Number(await within(Promise.resolve(apps.AddShortcut(name, exe, dir, options)), 8000, "AddShortcut"));
       if (!appid) throw new Error("Steam gave the shortcut no appid");
-      const quoted = (p: string) => (p === "" || p.startsWith('"') ? p : `"${p}"`);
       apps.SetShortcutName?.(appid, name);
-      apps.SetShortcutExe?.(appid, quoted(exe));
-      apps.SetShortcutStartDir?.(appid, quoted(dir));
-      apps.SetAppLaunchOptions?.(appid, options);
+      point(apps, appid, { exe, startDir: dir, launchOptions: options });
       ok = true;
     } catch (e) {
       error = String(e instanceof Error ? e.message : e).slice(0, 300);

@@ -117,7 +117,16 @@ fn the_panel_opens_ludonimbus_through_its_own_shortcut() {
     let there = handheld::add_to_steam(&root, B, &image, &[]).unwrap();
     let (s, v) = api.open(B);
     assert_eq!((s, v["appid"].as_u64(), v["added"].as_bool()), (200, Some(u64::from(there)), Some(false)), "{v}");
+    assert!(v["target"].is_null(), "{v}");
     assert_eq!(seen.lock().unwrap().len(), 1);
+
+    // It starts the file Ludonimbus was before it was deleted and installed
+    // again: the same shortcut, and what the plugin must have it start.
+    let before = tmp.path().join("Apps").join("Ludonimbus-1.1.1-x86_64.AppImage");
+    assert_eq!(handheld::add_to_steam(&root, B, &before, &[]).unwrap(), there);
+    let (s, v) = api.open(B);
+    assert_eq!((s, v["appid"].as_u64(), v["added"].as_bool()), (200, Some(u64::from(there)), Some(false)), "{v}");
+    assert_eq!((v["target"]["exe"].as_str(), v["target"]["launchOptions"].as_str()), (Some(image.to_string_lossy().as_ref()), Some("--handheld")), "{v}");
 
     stop.store(true, Ordering::SeqCst);
     thread.join().unwrap();
