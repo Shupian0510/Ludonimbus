@@ -19,7 +19,7 @@ import { Alert, Badge, Button, Drawer, IconButton, focusAnchor, Hint, Icon, Menu
 import { ReportDialog } from "./ReportDialog";
 import { Screenshots } from "./Screenshots";
 import { Saves, useSnapshotList } from "./Saves";
-import { familyOf, UndoRow, useSaveLine, VersionBarView, variantLabel } from "./SaveLibrary";
+import { familyOf, UndoRow, useSaveLine, VersionBarView, VersionSwitch, variantLabel } from "./SaveLibrary";
 import { Progress } from "./Progress";
 import { SavePlaces } from "./SavePlaces";
 import { handBack, TakeOverDialog } from "./SteamCloud";
@@ -491,6 +491,9 @@ export function GameDetail({
         </div>
       </div>
 
+      {/* The game's versions: the lit one is this page; another opens with a click. */}
+      <VersionSwitch overview={overview} current={game.key} onOpen={onOpen} fresh={line.fresh} adding={line.adding} onAdd={line.add} />
+
       <div className="actionbar">
         {/* One word for it everywhere: 同步. Another device's update is taken (its saves missing here: restored from the cloud); otherwise it looks both ways. Uploading needs no button: it happens by itself. A Steam game set to 「不备份」 has nothing to sync: its one button about backups turns backing up on again (no named backup beside it: Ludonimbus leaves the game alone until then). */}
         {idle ? (
@@ -639,17 +642,73 @@ export function GameDetail({
           onUseLocal={() => choose("local")}
           onTakeNewer={takeNewer}
           onDone={() => after()}
-          onOpen={onOpen}
-          fresh={line.fresh}
-          adding={line.adding}
-          onAdd={line.add}
         />
 
-        {line.crowd ? <VersionBarView overview={overview} current={game.key} onOpen={onOpen} line={line} chips={false} links={false} /> : line.dialog}
+        {line.crowd ? <VersionBarView overview={overview} line={line} links={false} /> : line.dialog}
         <UndoRow game={game} onChanged={() => after()} />
 
-        {/* What is used most, right under the bar as in 0.6: starting it from Steam (which syncs it) and where the game is. Said for the version this page is about. */}
+        {/* What is used most, right under the bar: where its saves are and where it is itself (one row), then starting it from Steam (which syncs it). Said for the version this page is about. */}
         <div className="cards2">
+          {/* Where its saves are and where it is itself: a click on a path opens it. */}
+          <SavePlaces game={game} stamp={`${check?.localHash ?? ""}|${game.ownSaves.join("|")}|${game.exe ?? ""}`} onOpen={openFolder} onChanged={onChanged} />
+          <section className="panel">
+            <div className="panel-head">
+              <Icon name="locate" />
+              <h3>{g.location}</h3>
+              {game.exe && game.exeExists && XBOX_HELPER.test(game.exe) && <Hint text={g.xboxHelper} />}
+            </div>
+            {/* As a save folder is shown: the path (a click opens it), then how it is and what can be done. */}
+            <div className="place">
+              {!game.exe ? (
+                <p className="muted">{g.noExe}</p>
+              ) : game.exeExists ? (
+                <PathLink path={game.exe} onOpen={() => run(() => api.openPath(game.exe!))} />
+              ) : (
+                <code className="path">{game.exe}</code>
+              )}
+              <div className="place-foot">
+                {game.exe &&
+                  (game.exeExists ? (
+                    <span className="place-note ok">
+                      <Icon name="check" size={14} />
+                      {g.ok}
+                    </span>
+                  ) : (
+                    <>
+                      <Badge tone="warn">{g.missing}</Badge>
+                      <Hint text={g.movedHint} />
+                    </>
+                  ))}
+                <span className="grow" />
+                <IconButton icon="search" title={g.findAuto} onClick={findExe} />
+                <Button small icon={game.exe ? "edit" : "folder"} onClick={pickExe}>
+                  {game.exe ? g.savePlaces.change : g.pickExe}
+                </Button>
+              </div>
+            </div>
+            {xboxProtected && game.exeExists && (
+              <div className="row">
+                <span className="health health-warn">{g.xboxProtectedShort}</span>
+                <Hint text={g.xboxProtected} />
+                <Button small kind="primary" icon="check" onClick={switchToXboxHelper}>
+                  {g.useHelper}
+                </Button>
+              </div>
+            )}
+            {!emulator && (!game.exe || !game.exeExists) && (
+              <PlatformFolders
+                onPick={async (exe) => {
+                  try {
+                    await api.setGameExe(game.key, exe);
+                    ui.toast(msg().game.locationSet);
+                    await onChanged();
+                  } catch (e) {
+                    ui.toast(errorText(e), "bad");
+                  }
+                }}
+              />
+            )}
+          </section>
           {game.store ? (
             <SteamGamePanel game={game} onChanged={() => after()} />
           ) : (
@@ -678,28 +737,6 @@ export function GameDetail({
                     <Icon name={steamTone === "ok" ? "check" : steamTone === "off" ? "info" : "warn"} size={15} />
                     {game.health.state === "ok" ? g.steamStateOn : game.health.state === "disabled" ? g.steamStateOff : health.text}
                   </p>
-                  {/* What Steam has: which version (its mark: Ryujinx's, Epic's, a recompilation's…) and under what name, one fact a row. */}
-                  <dl className="card-rows">
-                    {several && me && (
-                      <div className="card-row">
-                        <dt>{g.steamIsVersion}</dt>
-                        <dd>
-                          <PlatformMark mark={{ label: versionLabel, logo: me.source.logo }} />
-                        </dd>
-                      </div>
-                    )}
-                    <div className="card-row">
-                      <dt>{g.steamNamedLabel}</dt>
-                      <dd>
-                        <span className="steam-name" title={game.steam.wanted}>
-                          {game.steam.wanted}
-                        </span>
-                      </dd>
-                      <button type="button" className="icon-btn" title={g.steamRename.button} aria-label={g.steamRename.button} onClick={() => void renameInSteam()}>
-                        <Icon name="edit" size={15} />
-                      </button>
-                    </div>
-                  </dl>
                   {!overview.steamRunning && game.steam.name != null && game.steam.name !== game.steam.wanted && (
                     <p className="steam-state warn">
                       <Icon name="warn" size={15} />
@@ -709,8 +746,30 @@ export function GameDetail({
                       </Button>
                     </p>
                   )}
-                  {/* One button with words: start it, or repair it when it is broken. The rest is in the menu. */}
+                  {/* What Steam has (which version, under what name, one fact a row), and beside it one button with words: start it, or repair it when it is broken. The rest is in the menu. */}
                   <div className="card-foot">
+                    <dl className="card-rows">
+                      {several && me && (
+                        <div className="card-row">
+                          <dt>{g.steamIsVersion}</dt>
+                          <dd>
+                            <PlatformMark mark={{ label: versionLabel, logo: me.source.logo }} />
+                          </dd>
+                        </div>
+                      )}
+                      <div className="card-row">
+                        <dt>{g.steamNamedLabel}</dt>
+                        <dd>
+                          <span className="steam-name" title={game.steam.wanted}>
+                            {game.steam.wanted}
+                          </span>
+                        </dd>
+                        <button type="button" className="icon-btn" title={g.steamRename.button} aria-label={g.steamRename.button} onClick={() => void renameInSteam()}>
+                          <Icon name="edit" size={15} />
+                        </button>
+                      </div>
+                    </dl>
+                    <span className="grow" />
                     {game.health.state === "ok" ? (
                       <Button small icon="play" onClick={startFromSteam} disabled={game.running} title={g.startFromSteamTitle}>
                         {g.startFromSteam}
@@ -722,7 +781,6 @@ export function GameDetail({
                         </Button>
                       )
                     )}
-                    <span className="grow" />
                     <Menu title={g.steamMore} items={steamMore} />
                   </div>
                 </>
@@ -760,68 +818,6 @@ export function GameDetail({
             </section>
           )}
 
-          {/* Where its saves are and where it is itself: a click on a path opens it. */}
-          <div className="cards2-col">
-            <SavePlaces game={game} stamp={`${check?.localHash ?? ""}|${game.ownSaves.join("|")}|${game.exe ?? ""}`} onOpen={openFolder} onChanged={onChanged} />
-            <section className="panel">
-              <div className="panel-head">
-                <Icon name="locate" />
-                <h3>{g.location}</h3>
-                {game.exe && game.exeExists && XBOX_HELPER.test(game.exe) && <Hint text={g.xboxHelper} />}
-              </div>
-              {/* As a save folder is shown: the path (a click opens it), then how it is and what can be done. */}
-              <div className="place">
-                {!game.exe ? (
-                  <p className="muted">{g.noExe}</p>
-                ) : game.exeExists ? (
-                  <PathLink path={game.exe} onOpen={() => run(() => api.openPath(game.exe!))} />
-                ) : (
-                  <code className="path">{game.exe}</code>
-                )}
-                <div className="place-foot">
-                  {game.exe &&
-                    (game.exeExists ? (
-                      <span className="place-note ok">
-                        <Icon name="check" size={14} />
-                        {g.ok}
-                      </span>
-                    ) : (
-                      <>
-                        <Badge tone="warn">{g.missing}</Badge>
-                        <Hint text={g.movedHint} />
-                      </>
-                    ))}
-                  <span className="grow" />
-                  <IconButton icon="search" title={g.findAuto} onClick={findExe} />
-                  <Button small icon={game.exe ? "edit" : "folder"} onClick={pickExe}>
-                    {game.exe ? g.savePlaces.change : g.pickExe}
-                  </Button>
-                </div>
-              </div>
-              {xboxProtected && game.exeExists && (
-                <div className="row">
-                  <span className="health health-warn">{g.xboxProtectedShort}</span>
-                  <Hint text={g.xboxProtected} />
-                  <Button small kind="primary" icon="check" onClick={switchToXboxHelper}>
-                    {g.useHelper}
-                  </Button>
-                </div>
-              )}
-              {!emulator && (!game.exe || !game.exeExists) && (
-                <PlatformFolders
-                  onPick={async (exe) => {
-                    try {
-                      await api.setGameExe(game.key, exe);
-                      ui.toast(msg().game.locationSet);
-                      await onChanged();
-                    } catch (e) {
-                      ui.toast(errorText(e), "bad");
-                    }
-                  }}
-                />
-              )}
-            </section>
-          </div>
         </div>
 
         <div className="tabs" role="tablist">

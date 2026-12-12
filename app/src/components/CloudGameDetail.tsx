@@ -15,7 +15,7 @@ import { startImport, useImportRows } from "../importRun";
 import { msg, useT } from "../i18n";
 import { AccountPicker, useAccounts } from "./AddGame";
 import { importText } from "./CloudFound";
-import { familyOf, variantLabel, VersionBar } from "./SaveLibrary";
+import { familyOf, variantLabel, VersionBar, VersionSwitch } from "./SaveLibrary";
 import { Saves } from "./Saves";
 import { TakeOverDialog } from "./SteamCloud";
 import { Bars, DeviceChip, Stat, When } from "./kit";
@@ -218,6 +218,9 @@ export function CloudGameDetail({
         </div>
       </div>
 
+      {/* The game's versions, as on the page of a version that is here. */}
+      <VersionSwitch overview={overview} current={game.key} onOpen={onOpen} />
+
       <div className="detail-body">
         <section className="restore-panel">
           <div className="restore-head">
@@ -328,7 +331,7 @@ export function CloudGameDetail({
           </div>
         )}
 
-        <VersionBar overview={overview} current={game.key} onOpen={onOpen} onChanged={onChanged} />
+        <VersionBar overview={overview} current={game.key} onChanged={onChanged} />
 
         {(played.length > 0 || sources.length > 0) && (
           <section className="panel">
