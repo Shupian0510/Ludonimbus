@@ -4265,7 +4265,8 @@ button.gsync-chip:hover .gsync-tag {
 .hh-card.missing .hh-card-name {
   color: var(--muted);
 }
-.hh button[data-nav]:not(.hh-card):not(.hh-wide) {
+/* One `:not` with both: two of them weigh more than the looks below (the primary button, a chosen chip…), which then never show. */
+.hh button[data-nav]:not(.hh-card, .hh-wide) {
   display: inline-flex;
   align-items: center;
   gap: 10px;
@@ -4287,7 +4288,12 @@ button.gsync-chip:hover .gsync-tag {
   border-color: transparent;
   font-weight: 600;
 }
-.hh button[data-nav]:not(.hh-card):not(.hh-wide)[data-current] {
+/* The letter of a button mark is a hole in it. */
+.hh button[data-nav].primary .hh-glyph {
+  border-radius: 50%;
+  background: var(--bg);
+}
+.hh button[data-nav]:not(.hh-card, .hh-wide)[data-current] {
   outline: 3px solid var(--accent);
   outline-offset: 3px;
 }
@@ -4375,8 +4381,8 @@ button.gsync-chip:hover .gsync-tag {
   gap: 20px;
   text-align: left;
 }
-.hh .hh-list-row.on,
-.hh .hh-chip.on {
+.hh button.hh-list-row.on,
+.hh button.hh-chip.on {
   border-color: var(--accent);
 }
 /* Who a game syncs with (handheld/GameSettings.tsx): a dot for each, filled while it is on, and a
