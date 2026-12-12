@@ -260,7 +260,7 @@ Steam 右下角的通知在掌机上太小，所以按下去的结果、应用�
 
 前端是 `src/setup.tsx`，后端是 `main.py` 的 `_Install`：一个线程，前端每 0.7 秒问一次走到哪了（`install_state`），菜单关着、Steam 的页面重新加载也不影响，结束时说一声。
 
-1. **下载**：读最新 Release 的 `latest.json`（应用自己更新读的那一份），下载里面写的版本、这个架构的 AppImage，放在插件的数据文件夹（`~/homebrew/data/Ludonimbus/download`）。断了从断的地方接着下；一个字节也没有多拿到、试过几次还是这样时才算失败，已经下好的部分留给「重试」。先看空间够不够。取消、装好、插件下次加载时删掉。
+1. **下载**：读最新 Release 的 `latest.json`（应用自己更新读的那一份，ARM64 的条目是 `linux-aarch64-v2`），下载里面写的版本、这个架构的 AppImage，放在插件的数据文件夹（`~/homebrew/data/Ludonimbus/download`）。断了从断的地方接着下；一个字节也没有多拿到、试过几次还是这样时才算失败，已经下好的部分留给「重试」。先看空间够不够。取消、装好、插件下次加载时删掉。
 2. **检查签名**：更新公钥写死在 `main.py` 里（`KEY`，和 `tauri.conf.json` 的 `plugins.updater.pubkey` 一样，有测试看着），`latest.json` 里的 minisign 签名要对得上整个文件、文件名和那条受信任的注释，对不上就删掉。Decky 自带的 Python 里没有能用的 Ed25519，所以验签是 `main.py` 里的一小段纯 Python。
 3. **安装**：运行 `<AppImage> --install --lang <Steam 的语言>`（[development.md](development.md) 的「AppImage 自己安装」），出错时面板显示它说的最后一行。DroidDeck 里请它导入，见下面。
 4. **启动**：等后台服务回应（第一次要先放好启动包装器和 Ludusavi，所以最多等 60 秒）。

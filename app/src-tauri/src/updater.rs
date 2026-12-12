@@ -18,8 +18,26 @@ use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 use tauri::{AppHandle, Emitter};
-use tauri_plugin_updater::UpdaterExt;
+use tauri_plugin_updater::{Updater, UpdaterExt};
 use ts_rs::TS;
+
+/// This system's entry in `latest.json`, where it isn't the one the updater
+/// looks for by itself: ARM Linux has had its own since 1.2.0. Under the
+/// updater's, 1.1.1 and older are told to update by hand: in DroidDeck they
+/// can't do it themselves (`scripts/updater-linux.mjs` writes both).
+fn entry(os: &str, arch: &str) -> Option<&'static str> {
+    (os == "linux" && arch == "aarch64").then_some("linux-aarch64-v2")
+}
+
+fn updater(app: &AppHandle) -> Result<Updater, String> {
+    let builder = app.updater_builder();
+    match entry(std::env::consts::OS, std::env::consts::ARCH) {
+        Some(entry) => builder.target(entry),
+        None => builder,
+    }
+    .build()
+    .map_err(|e| e.to_string())
+}
 
 #[derive(Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -95,8 +113,7 @@ pub fn go_on(app: &AppHandle) {
 #[tauri::command]
 pub async fn check_update(app: AppHandle) -> Result<UpdateInfo, String> {
     let current = app.package_info().version.to_string();
-    let updater = app.updater().map_err(|e| e.to_string())?;
-    match updater.check().await {
+    match updater(&app)?.check().await {
         Ok(Some(u)) => Ok(UpdateInfo {
             current,
             available: true,
@@ -125,8 +142,7 @@ pub async fn install_update(app: AppHandle) -> Result<(), String> {
             return Err(ludonimbus_core::tr!("「{}」正在运行，请退出游戏后再更新", "\"{}\" is running. Quit the game before updating", g.name));
         }
     }
-    let updater = app.updater().map_err(|e| e.to_string())?;
-    let update = updater
+    let update = updater(&app)?
         .check()
         .await
         .map_err(|e| ludonimbus_core::tr!("检查更新失败：{e}", "Couldn't check for updates: {e}"))?
@@ -172,4 +188,36 @@ pub async fn install_update(app: AppHandle) -> Result<(), String> {
     }
     // On Windows the installer takes over and exits the app; elsewhere restart.
     app.restart();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use tauri_plugin_updater::RemoteRelease;
+
+    #[test]
+    fn older_versions_on_arm_are_told_to_update_by_hand() {
+        assert_eq!((entry("linux", "x86_64"), entry("windows", "x86_64")), (None, None));
+        let arm = entry("linux", "aarch64").unwrap();
+        // What a release writes.
+        let script = include_str!("../../../scripts/updater-linux.mjs");
+        let quoted = |after: &str| script.split(after).nth(1).unwrap().split('"').next().unwrap();
+        assert_eq!(quoted("aarch64: \""), arm);
+        let by_hand = quoted("BY_HAND = \"");
+        // Every version reads all of the list: an address it can't read would
+        // end in-app updates everywhere.
+        let list: RemoteRelease = serde_json::from_value(json!({
+            "version": "1.2.0",
+            "platforms": {
+                "linux-aarch64": { "signature": "", "url": by_hand },
+                (arm): { "signature": "s", "url": "https://example.com/new.AppImage" },
+            },
+        }))
+        .unwrap();
+        assert_eq!(list.download_url(arm).unwrap().as_str(), "https://example.com/new.AppImage");
+        // Not downloaded from, and shown as it is written.
+        let shown = list.download_url("linux-aarch64").unwrap();
+        assert_eq!((shown.scheme(), shown.as_str()), ("please-update-by-hand", by_hand));
+    }
 }

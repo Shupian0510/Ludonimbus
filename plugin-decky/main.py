@@ -359,6 +359,9 @@ def _start_now(wait: int):
 # updates read: its version, and the signature of each system's file.
 REPOSITORY = "Shupian0510/Ludonimbus"
 RELEASES = f"https://github.com/{REPOSITORY}/releases"
+# Each processor's entry in `latest.json`. ARM has had this one since 1.2.0: under
+# `linux-aarch64`, older versions are told to update by hand (scripts/updater-linux.mjs).
+ENTRIES = {"x86_64": "linux-x86_64", "aarch64": "linux-aarch64-v2"}
 # The public half of the key every release is signed with, as in-app updates
 # know it (`plugins.updater.pubkey` in app/src-tauri/tauri.conf.json; test_main.py compares).
 KEY = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDk5NUY4Qjk5OUJGNkZDQjgKUldTNC9QYWJtWXRmbVRpWjlFOU9OcTNNUy9YWEVLK2UrOWxvT2RoUEVabmlQVHhISmRTa0ZxMS8K"
@@ -562,7 +565,7 @@ class _Install:
     def install(self):
         # DroidDeck's devices are ARM; Decky, and so this, may run emulated there.
         machine = "aarch64" if self.droiddeck else os.uname().machine
-        if machine not in ("x86_64", "aarch64"):
+        if machine not in ENTRIES:
             raise _Failed("noBuild", machine)
         folder = _downloads()
         os.makedirs(folder, exist_ok=True)
@@ -605,14 +608,14 @@ class _Install:
         try:
             with open(file, "r", encoding="utf-8") as f:
                 release = json.load(f)
-            version, signature = release["version"], release["platforms"][f"linux-{machine}"]["signature"]
+            version = release["version"]
             numbers = tuple(int(n) for n in re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", version).groups())
+            own = re.match(r"(\d+)\.(\d+)\.(\d+)", getattr(decky, "DECKY_PLUGIN_VERSION", "") or "")
+            if numbers < max(FIRST, tuple(int(n) for n in own.groups()) if own else FIRST):
+                raise _Failed("old", f"v{version}")
+            return version, release["platforms"][ENTRIES[machine]]["signature"]
         except (ValueError, KeyError, TypeError, AttributeError) as e:
             raise _Failed("noBuild", f"latest.json: {type(e).__name__} {e}") from e
-        own = re.match(r"(\d+)\.(\d+)\.(\d+)", getattr(decky, "DECKY_PLUGIN_VERSION", "") or "")
-        if numbers < max(FIRST, tuple(int(n) for n in own.groups()) if own else FIRST):
-            raise _Failed("old", f"v{version}")
-        return version, signature
 
     def fetch(self, web, url: str, file: str, most: int, pauses: tuple, show: bool = False):
         """`url` into `file`, going on where it stopped whenever the
