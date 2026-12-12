@@ -348,14 +348,14 @@ fn a_restore_removes_only_what_the_versions_device_looked_at() {
     // From a device that looked only in `save`: what this one keeps in
     // `mods` was never its to remove (before, it went).
     let save_only = strings(&["install/save"]);
-    r.restore(&[("install/save/slot1.sav", "new")], &Restore { scanned: Some(&save_only), keep_places: false }).unwrap();
+    r.restore(&[("install/save/slot1.sav", "new")], &Restore { scanned: Some(&save_only), ..Default::default() }).unwrap();
     assert_eq!(r.read("save/slot1.sav").as_deref(), Some("new"));
     assert_eq!(r.read("save/stale.sav"), None, "it looked in `save` and had no such file");
     assert_eq!(r.read("mods/settings.cfg").as_deref(), Some("mine"));
 
     // From one that looked in `mods` too and found nothing there.
     let both = strings(&["install/mods", "install/save"]);
-    r.restore(&[("install/save/slot1.sav", "newer")], &Restore { scanned: Some(&both), keep_places: false }).unwrap();
+    r.restore(&[("install/save/slot1.sav", "newer")], &Restore { scanned: Some(&both), ..Default::default() }).unwrap();
     assert_eq!(r.read("mods/settings.cfg"), None);
 
     // A version from before versions said where they looked: the
@@ -394,7 +394,7 @@ fn a_version_from_another_folder_goes_into_the_one_free_location() {
     assert!(config::load().unwrap().game(KEY).unwrap().folders_here.is_empty());
 
     // The line's newest: noted, so this device's next version keeps the line's paths.
-    r.restore(&files, &Restore { scanned: None, keep_places: true }).unwrap();
+    r.restore(&files, &Restore { keep_places: true, ..Default::default() }).unwrap();
     let game = config::load().unwrap().game(KEY).unwrap().clone();
     assert_eq!(game.folders_here, vec![Bind::files("drive-d/Games/Tale/Saves", "install/profile")]);
     let mut paths: Vec<String> = snapshot::local_state(&game).unwrap().entries.into_iter().map(|f| f.path).collect();

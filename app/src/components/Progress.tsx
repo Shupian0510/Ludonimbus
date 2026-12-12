@@ -1,7 +1,8 @@
 // The top of a game page (docs/ui-design.md, 4): where the game's progress
 // is. When something waits for a choice it is two save cards side by side —
-// both changed (cloud / this device), newer saves of this version in the
-// cloud, newer progress in another version — each with its one action.
+// both changed (cloud / this device), some saves missing here, newer saves
+// of this version in the cloud, newer progress in another version — each
+// with its one action.
 // Otherwise the game's versions, one card each: the one the page is about
 // lit, with what this device has (the save it is at, or progress not
 // uploaded yet, or no saves); the others opened from their name, their
@@ -49,7 +50,7 @@ export function Progress({
   /** The newer progress elsewhere was waved off on this page. */
   newerGone: boolean;
   onDismissNewer: () => void;
-  /** Both changed: keep the cloud's (the one shown), or this device's. */
+  /** Both changed: keep the cloud's (the one shown), or this device's. With some saves missing here too: the ones here are all there are. */
   onTakeCloud: () => Promise<void>;
   onUseLocal: () => Promise<void>;
   /** The cloud has newer saves of this version ("取回", the one shown). */
@@ -262,8 +263,49 @@ export function Progress({
     );
   }
 
+  // Some saves are missing here (the folder they belong in isn't there) and
+  // the others aren't: which folder, what is written back, or that the ones
+  // here are all there are. The cloud's side is the save this device is at,
+  // or a newer one.
+  if (check?.status === "savesMissing" && check.localFiles > 0 && check.head) {
+    const newerThere = check.head.id !== check.lastSyncedId;
+    return (
+      <>
+        <section className="progress decide warn">
+          <div className="progress-head">
+            <Icon name="warn" />
+            <b>{t.format.someMissing}</b>
+            <Hint text={g.someMissing.hint(check.missing ?? [])} />
+          </div>
+          <SaveCompare
+            there={{
+              ...side(g.cloudSide, check.head, null, { newer: newerThere, role: "cloud" }),
+              action: (
+                <Button kind="primary" icon="download" onClick={onTakeNewer} disabled={game.running} title={running}>
+                  {sv.addTitle}
+                </Button>
+              ),
+              note: newerThere ? g.useCloudNote : g.someMissing.back,
+            }}
+            here={{
+              ...localSide(hereName, { tag: m.here }),
+              role: "local",
+              action: (
+                <Button icon="upload" onClick={onUseLocal} disabled={game.running} title={running}>
+                  {g.useLocal}
+                </Button>
+              ),
+              note: g.someMissing.keep,
+            }}
+          />
+        </section>
+        {versionsRow}
+      </>
+    );
+  }
+
   // Newer saves of this version in the cloud (another device played on), or
-  // saves missing here: take the one shown.
+  // all saves missing here: take the one shown.
   if (cloudNewer && check?.head) {
     return (
       <>

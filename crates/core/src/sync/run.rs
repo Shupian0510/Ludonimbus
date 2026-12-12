@@ -5,12 +5,14 @@
 //! and by who started it: [`backup_only`], [`upload_only`],
 //! [`not_into_containers`], [`not_too_new`], [`not_into_missing`]; a newer
 //! version one of them holds back is said as such ([`Outcome::Skipped`]),
-//! never as nothing to do. A side the user picked is done only while what
+//! never as nothing to do. Files that are missing here while the others are
+//! in step with the line are written back, or said, the same way
+//! ([`with_missing`]). A side the user picked is done only while what
 //! they saw still holds ([`changed_since`]). While syncing is paused on
 //! this device nothing reaches the cloud ([`paused`]). After playing comes
 //! the bookkeeping. And [`check`]: the same decision, with nothing changed.
 
-use super::carry::{local_here, scope_of_platform, too_new, with_carried};
+use super::carry::{local_here, may_have_moved, scope_of_platform, too_new, with_carried};
 use super::gate::{is_gave_up, Gate, GaveUp, Phase};
 use super::housekeeping::{best_effort_housekeeping, clean_if_due, ring, tell_base};
 use super::incomplete::repair_marked;
@@ -211,7 +213,7 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
     if let Some(e) = crate::placement::nowhere(cloud, game, &s.line) {
         return Err(e);
     }
-    let local = s.local()?;
+    let mut local = s.local()?;
     // A version of the line that misses a pack, which this device can make
     // whole: after playing, before deciding, so it counts again.
     if !launching {
@@ -238,7 +240,7 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
         bases.extend(others.iter().cloned());
         bases
     };
-    let loc = local_of(&local, &st);
+    let mut loc = local_of(&local, &st);
     let mut action = holding(decide::decide(&loc, &seen), &loc, &seen);
     // A side the user picked, from what they saw: only while that holds.
     if let Some(shown) = resolution.seen() {
@@ -246,6 +248,15 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
             log(format!("{}: the choice was made for {} and saves {}; it is not so any more, nothing written", game.key, shown.cloud, shown.local));
             return Ok(changed);
         }
+    }
+    // 「用本机的」 where the files missing here are what differs, and what the
+    // user was shown: the saves here are all there are then. With changes
+    // here too the question was about those, and what is missing goes along.
+    if matches!(resolution, Resolution::UseLocal(_)) && !local.unseen.is_empty() && !matches!(action, Action::Push { .. } | Action::Conflict { .. }) {
+        log(format!("{}: {} file(s) missing here were given up for the saves that are here", game.key, local.unseen.len()));
+        local = local.all_there_is();
+        loc = local_of(&local, &st);
+        action = holding(decide::decide(&loc, &seen), &loc, &seen);
     }
     // A sync nobody chose writes a newer version only where the game
     // allows it by itself; the first rule that holds it back is the reason.
@@ -279,6 +290,9 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
         action = hold(action, Skip::TooNew { version }, &|a| not_too_new(game, a, &seen, &local));
     }
     let device = ctx.device();
+    // Asked while this device still is at the version the files are missing
+    // from.
+    let missing_stay = resolution == Resolution::Auto && (stay_missing(game, trigger, upload) || may_have_moved(game, &local));
 
     let outcome = match (action, &resolution) {
         (Action::Nothing, _) => match skipped.and_then(|(why, id)| summary_of(&seen, &id).map(|cloud| (why, cloud))) {
@@ -295,7 +309,7 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
                 // large save is a complete one. With files of it that are
                 // not here it is fetched: a version made while the cloud
                 // can't be reached takes them from it.
-                let manifest = match local.left_out.is_empty() {
+                let manifest = match local.left_out.is_empty() && local.unseen.is_empty() {
                     true => None,
                     false => cloud::saves::manifest(cloud.files(), &s.line.place, &s.line.view, &id).ok(),
                 };
@@ -328,7 +342,7 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
             }
             let Action::Push { bases, parent } = decide::settle(&loc, &seen) else { return Ok(Outcome::NothingToSave) };
             let comment = crate::tr!("冲突时选择保留本地存档", "Kept this PC's saves in a conflict");
-            let local = s.over_all(local)?;
+            let local = s.over_all(local.clone())?;
             s.push(&local, Shot { bases: over(bases), parent, trigger: Some(Trigger::SyncNow), comment, ..Shot::default() }, launching)?
         }
         (Action::Pull { id }, Resolution::Auto) => s.pull_or_hold(&local, &id, &loc)?,
@@ -336,6 +350,10 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
             s.push(&local, Shot { bases: over(bases), parent, trigger: Some(trigger), ..Shot::default() }, launching)?
         }
         (Action::Conflict { candidates, local_is_candidate }, Resolution::Auto) => s.conflict(&local, &candidates, local_is_candidate, trigger)?,
+    };
+    let outcome = match local.unseen.is_empty() || matches!(resolution, Resolution::UseLocal(_)) {
+        true => outcome,
+        false => with_missing(&mut s, game, &local, outcome, missing_stay, &resolution, trigger)?,
     };
     // The version this device builds on changed: for a large save the other
     // devices are told now, not hours later. After playing, an upload is
@@ -392,18 +410,73 @@ fn changed_since(shown: &Seen, taking_cloud: bool, action: &Action, view: &LineV
     Some(Outcome::Changed { cloud: now.and_then(|id| summary_of(view, &id)), local: local_changed })
 }
 
-/// Every save file of the game is gone from this device: the scan finds
-/// none, while this device synced a version of it before (only versions
-/// with files are ever synced, so that one had some). The files were
+/// Saves of the game are gone from this device: the scan finds none, while
+/// this device synced a version of it before (only versions with files are
+/// ever synced, so that one had some), or a folder that some of them belong
+/// in isn't there or can't be read ([`LocalState::unseen`]). They were
 /// deleted, or they are on a drive that isn't there now (a Steam Deck's SD
 /// card). Nothing empty is ever uploaded ([`decide::settle`] has nothing to
-/// push without saves); the game shows [`Status::SavesMissing`] and the
-/// user takes them back (「取回」).
+/// push without saves), and a version made of the saves that are left takes
+/// the others along unchanged; the game shows [`Status::SavesMissing`] and
+/// the user takes them back (「取回」).
 pub(super) fn missing_here(local: &LocalState, st: &state::GameState) -> bool {
-    local.is_empty() && st.last_synced_id.is_some()
+    st.last_synced_id.is_some() && (local.is_empty() || !local.unseen.is_empty())
 }
 
-/// What a sync that nobody chose does when the saves here are all gone
+/// Whether a sync that nobody chose leaves the files missing here
+/// ([`LocalState::unseen`]) to the user, for what holds back a newer version
+/// too: nothing is written after playing or in the background
+/// ([`not_into_missing`]), nor by 「全部同步」 ([`upload`]), nor into saves
+/// Steam Cloud keeps or into the Xbox app's containers.
+fn stay_missing(game: &GameEntry, trigger: Trigger, upload: bool) -> bool {
+    !matches!(trigger, Trigger::PreLaunch | Trigger::SyncNow) || upload || game.backup_only() || crate::bind::has_wgs(&game.bind)
+}
+
+/// What a sync does about the files missing here ([`LocalState::unseen`])
+/// once the other saves are as the line has them (`done`).
+///
+/// - They are written back ([`Session::bring_back`]) when the user takes the
+///   cloud's saves, and where a newer version would be written too, unless
+///   they `stay` ([`stay_missing`], [`may_have_moved`]).
+/// - Otherwise the sync says that they are missing, as it does when all are
+///   ([`Skip::SavesMissing`]). So it does when they can't be written back
+///   (their drive isn't there), which keeps no game from starting.
+/// - When the user takes the cloud's saves and none can be written back, the
+///   version is written whole: that says what is in the way, or that the
+///   files have no place here any more ([`state::LeftOut`]).
+///
+/// A version that was just uploaded took them along unchanged, and is what
+/// the sync says it did.
+fn with_missing(
+    s: &mut Session,
+    game: &GameEntry,
+    local: &LocalState,
+    done: Outcome,
+    stay: bool,
+    resolution: &Resolution,
+    trigger: Trigger,
+) -> Result<Outcome> {
+    let uploaded = match done {
+        Outcome::UpToDate => false,
+        Outcome::Uploaded { .. } => true,
+        other => return Ok(other),
+    };
+    let key = &game.key;
+    let Some(at) = state::game(key).last_synced_id.and_then(|id| summary_of(&s.line.view, &id)) else { return Ok(done) };
+    let chosen = matches!(resolution, Resolution::UseCloud(_));
+    let back = if stay { Ok(0) } else { s.bring_back(local) };
+    match back {
+        Ok(n) if n > 0 && !uploaded => return Ok(Outcome::Pulled { id: at.id, device: at.device_name, created_at: at.created_at }),
+        Ok(0) if chosen && !uploaded => return s.pull(local, &at.id),
+        Ok(0) => log(format!("{key}: {} file(s) of {} are missing here and stay so; the cloud has them", local.unseen.len(), at.id)),
+        Ok(_) => {}
+        Err(e) if !uploaded && (chosen || trigger == Trigger::SyncNow || is_gave_up(&e)) => return Err(e),
+        Err(e) => log(format!("{key}: writing back what is missing here failed: {e:#}")),
+    }
+    Ok(if uploaded { done } else { Outcome::Skipped { why: Skip::SavesMissing, cloud: at } })
+}
+
+/// What a sync that nobody chose does when saves here are gone
 /// ([`missing_here`]): nothing is written into the game's folder by itself
 /// after playing or in the background, whoever keeps the game up to date.
 /// The user takes them back (a sync they start does), and a game started
@@ -412,7 +485,7 @@ pub(super) fn missing_here(local: &LocalState, st: &state::GameState) -> bool {
 fn not_into_missing(key: &str, action: Action) -> Action {
     match action {
         Action::Pull { id } => {
-            log(format!("{key}: the saves here are gone; {id} is written back only when the user takes it or the game starts through Steam"));
+            log(format!("{key}: saves here are gone; {id} is written here only when the user takes it or the game starts through Steam"));
             Action::Nothing
         }
         other => other,
@@ -551,6 +624,7 @@ pub fn check(ctx: &Ctx, game: &GameEntry) -> StatusReport {
         checked_at: Utc::now(),
         too_new: None,
         incomplete: false,
+        missing: Vec::new(),
     };
     let local = match snapshot::local_state(game) {
         Ok(l) => l,
@@ -601,9 +675,8 @@ pub fn check(ctx: &Ctx, game: &GameEntry) -> StatusReport {
         }
         _ => (game, local),
     };
-    // Another platform's files that go with the saves here, for a version
-    // that shares that platform's line through a rule. Nothing is fetched
-    // for a check.
+    // The files of the line that go with the saves here without being here.
+    // Nothing is fetched for a check.
     let local = match with_carried(Some(cloud), game, Some((&line.place, &line.view)), false, local) {
         Ok(l) => l,
         Err(e) => {
@@ -613,6 +686,7 @@ pub fn check(ctx: &Ctx, game: &GameEntry) -> StatusReport {
         }
     };
     report.local_hash = Some(local.hash.clone());
+    report.missing = snapshot::missing_folders(game, &local).iter().map(|p| p.display().to_string()).collect();
     report.snapshot_count = view.snapshots.len();
     // As a sync sees the line: without what another version left on it.
     let look = crate::otherversion::look(&ctx.cfg, cloud, game, &line.place, view, &local);
@@ -638,7 +712,8 @@ pub fn check(ctx: &Ctx, game: &GameEntry) -> StatusReport {
         }
     }
     report.status = decide::Status::of(&action, &loc, &view).into();
-    if report.status == Status::CanRestore && missing_here(&local, &st) {
+    // Changes here are uploaded first, and a conflict is settled first.
+    if matches!(report.status, Status::CanRestore | Status::CloudNewer | Status::Synced) && missing_here(&local, &st) {
         report.status = Status::SavesMissing;
     }
     report
