@@ -2,14 +2,14 @@
 // Ludonimbus app isn't on the device (the plugin came from a plugin store or
 // a ZIP, or the app was deleted), it says so, and downloads and installs it,
 // or has DroidDeck import it (main.py's `_Install`). That goes on with the
-// menu closed; a notification says how it ended. Then,
-// while no cloud is connected, it opens Ludonimbus's own screen, which is
-// where one is (API 13).
+// menu closed; how it ended is said (say.tsx). Then, while no cloud is
+// connected, it opens Ludonimbus's own screen, which is where one is (API 13).
 import { callable } from "@decky/api";
 import { ButtonItem, Navigation, PanelSection, PanelSectionRow, ProgressBar } from "@decky/ui";
 import { useEffect, useState } from "react";
 import { currentAccount, pointShortcut, type Call } from "./hands";
 import type { About, Text } from "./index";
+import type { Message } from "./say";
 
 /** How far installing is, as main.py says it. */
 export interface Progress {
@@ -184,13 +184,13 @@ async function openLudonimbus(call: Call): Promise<string | null> {
 }
 
 /** No cloud is connected yet: that is done in Ludonimbus itself. */
-export function NoCloud({ t, call, toast }: { t: Text; call: Call; toast: (body: string) => void }) {
+export function NoCloud({ t, call, tell }: { t: Text; call: Call; tell: (m: Message) => void }) {
   const [opening, setOpening] = useState(false);
   const open = async () => {
     setOpening(true);
     const why = await openLudonimbus(call).catch((e) => String(e));
     setOpening(false);
-    if (why) toast(why);
+    if (why) tell({ text: why });
   };
   return (
     <PanelSection>

@@ -128,21 +128,17 @@ export function SettingsPage({
     run(async () => {
       await api.saveSettings(patch);
       setSettings((s) => (s ? ({ ...s, ...patch } as SettingsData) : s));
-      ui.toast(msg().settings.saved, "ok");
     });
   const rename = (name: string) =>
     run(async () => {
       setNaming(false);
       if (!name.trim() || name.trim() === overview.deviceName) return;
       await api.renameDevice(overview.deviceId, name.trim());
-      ui.toast(msg().handheld.renamed, "ok");
       await onChanged();
     });
   const pause = () =>
     run(async () => {
-      const now = !overview.paused;
-      await api.setSyncPaused(now);
-      ui.toast(now ? msg().handheld.paused : msg().handheld.resumed, "ok");
+      await api.setSyncPaused(!overview.paused);
       await onChanged();
     });
   const setMode = (m: HandheldMode) =>
@@ -201,12 +197,12 @@ export function SettingsPage({
   const deckySave = () =>
     run(async () => {
       const p = await api.deckySaveZip();
-      ui.toast(info?.decky?.droiddeck ? msg().handheld.deckySavedDroid(p) : msg().handheld.deckySaved(p));
+      ui.note(info?.decky?.droiddeck ? msg().handheld.deckySavedDroid(p) : msg().handheld.deckySaved(p));
     });
   const serviceOn = () =>
     run(async () => {
-      const lingering = await api.serviceInstall();
-      ui.toast(lingering ? msg().handheld.serviceStarted : msg().handheld.serviceLinger);
+      if (await api.serviceInstall()) ui.toast(msg().handheld.serviceStarted);
+      else ui.note(msg().handheld.serviceLinger, "info");
       load();
     });
   // The Switch app (Atmosphère homebrew) over the local network: on, and a code to pair one.

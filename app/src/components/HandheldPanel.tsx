@@ -69,8 +69,8 @@ export function HandheldPanel({ onHandheld }: { onHandheld?: () => void }) {
 
   const serviceOn = async () => {
     try {
-      const lingering = await api.serviceInstall();
-      ui.toast(lingering ? msg().handheld.serviceStarted : msg().handheld.serviceLinger);
+      if (await api.serviceInstall()) ui.toast(msg().handheld.serviceStarted);
+      else ui.note(msg().handheld.serviceLinger, "info");
       await load();
     } catch (e) {
       ui.toast(errorText(e), "bad");

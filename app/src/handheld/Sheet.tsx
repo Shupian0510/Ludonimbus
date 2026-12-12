@@ -1,12 +1,12 @@
 // Big screen: a short list over the page, from the right (a game's options,
 // the library's filter and order): A picks, B closes. And a yes-or-no
 // question as a big-screen dialog, for the few things that ask first.
-import { Fragment, ReactNode, useCallback, useEffect, useState } from "react";
+import { Fragment, ReactNode, useCallback, useState } from "react";
 import { errorText } from "../api";
 import { Icon } from "../components/ui";
 import { msg } from "../i18n";
 import { Dialog } from "./Dialog";
-import { focusFirst, useButtons } from "./nav";
+import { useButtons, useHighlightHere } from "./nav";
 
 export type SheetItem = {
   label: string;
@@ -23,10 +23,7 @@ export type SheetItem = {
 };
 
 export function Sheet({ title, items, onClose, children }: { title: string; items: SheetItem[]; onClose: () => void; children?: ReactNode }) {
-  useEffect(() => {
-    const id = requestAnimationFrame(focusFirst);
-    return () => cancelAnimationFrame(id);
-  }, []);
+  useHighlightHere();
   // B, Start or the button that opened it (X) close it.
   useButtons({ b: onClose, start: onClose, x: onClose });
   return (

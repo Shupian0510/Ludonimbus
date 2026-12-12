@@ -11,9 +11,9 @@ export const deckyCanInstall = (d: DeckyInfo) => d.terminal || d.direct || d.api
 /** What to tell after `api.deckyInstall()`. */
 export function deckyDone(r: DeckyInstalled, ui: ReturnType<typeof useUi>) {
   const h = msg().handheld;
-  if (r.how === "direct") ui.toast(h.deckyDroidDone, "ok");
-  else if (r.how === "loader") ui.toast(h.deckyLoaderDone, "ok");
-  else ui.toast(h.deckyTerminal);
+  if (r.how === "direct") ui.note(h.deckyDroidDone);
+  else if (r.how === "loader") ui.note(h.deckyLoaderDone);
+  else ui.note(h.deckyTerminal, "info");
   // The background service went on just now and stops when switching to Game Mode.
-  if (r.lingering === false) ui.toast(h.serviceLinger);
+  if (r.lingering === false) ui.note(h.serviceLinger, "info");
 }

@@ -10,7 +10,7 @@
 // work too: the bar's sections and Back, the hints and the menu button press
 // what the buttons would. Small sounds go with moving and pressing, unless
 // turned off.
-import { createContext, ReactNode, useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { createContext, ReactNode, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { api } from "../api";
 import type { Pad } from "../bindings";
 import { useTauriEvent } from "../useTauriEvent";
@@ -81,6 +81,26 @@ export function focusFirst() {
   if (el) focus(el);
 }
 
+/**
+ * For what opens over the page (a sheet, a dialog, a message that waits):
+ * the highlight goes to it, and back where it was once it closes (to the
+ * first element when that one is gone, or something else has opened over it).
+ */
+export function useHighlightHere(open = true) {
+  useLayoutEffect(() => {
+    if (!open) return;
+    const before = document.querySelector<HTMLElement>("[data-current]");
+    const id = requestAnimationFrame(focusFirst);
+    return () => {
+      cancelAnimationFrame(id);
+      requestAnimationFrame(() => {
+        if (before && focusables().includes(before)) focus(before);
+        else focusFirst();
+      });
+    };
+  }, [open]);
+}
+
 function move(dir: Dir): boolean {
   const list = focusables();
   const cur = current(list);
@@ -119,7 +139,9 @@ function scroller(): HTMLElement | null {
 }
 
 type Entry = { current: Handlers; global?: boolean };
-const Ctx = createContext<{ push: (h: Entry) => () => void; press: (b: Button) => void } | null>(null);
+/** Sees a button or direction before anything else; `true`: it was meant for it. */
+type First = { current: (b: Button | Dir) => boolean };
+const Ctx = createContext<{ push: (h: Entry) => () => void; pushFirst: (h: First) => () => void; press: (b: Button) => void } | null>(null);
 
 /**
  * The screen's controller actions (B, X, Y, LB, RB, LT, RT, Start, Select).
@@ -132,6 +154,18 @@ export function useButtons(h: Handlers, global = false) {
   const ref = useRef<Entry>({ current: h, global });
   ref.current.current = h;
   useEffect(() => ctx?.push(ref.current), [ctx]);
+}
+
+/**
+ * For what lies over every page and dialog (a message, Notices.tsx): every
+ * button and direction goes to `h` first, A too, and no further when it
+ * returns `true`.
+ */
+export function useButtonsFirst(h: First["current"]) {
+  const ctx = useContext(Ctx);
+  const ref = useRef<First>({ current: h });
+  ref.current.current = h;
+  useEffect(() => ctx?.pushFirst(ref.current), [ctx]);
 }
 
 /**
@@ -229,7 +263,7 @@ export function useSounds(): [boolean, (on: boolean) => void] {
 let audio: AudioContext | null = null;
 
 /** A short, quiet blip: moving, pressing, going back. */
-function blip(kind: "move" | "press" | "back") {
+export function blip(kind: "move" | "press" | "back") {
   if (!sounds) return;
   try {
     audio ??= new AudioContext();
@@ -252,12 +286,19 @@ function blip(kind: "move" | "press" | "back") {
 /** Installs the keyboard and controller listeners for everything inside. */
 export function NavRoot({ children }: { children: ReactNode }) {
   const stack = useRef<Entry[]>([]);
+  const first = useRef<First[]>([]);
   const fireRef = useRef<(b: Button | Dir) => void>(() => undefined);
   const value = useRef({
     push: (h: Entry) => {
       stack.current.push(h);
       return () => {
         stack.current = stack.current.filter((x) => x !== h);
+      };
+    },
+    pushFirst: (h: First) => {
+      first.current.push(h);
+      return () => {
+        first.current = first.current.filter((x) => x !== h);
       };
     },
     press: (b: Button) => fireRef.current(b),
@@ -296,6 +337,7 @@ export function NavRoot({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const fire = (b: Button | Dir) => {
+      if (first.current[first.current.length - 1]?.current(b)) return;
       if (b === "up" || b === "down" || b === "left" || b === "right") {
         if (move(b)) blip("move");
         return;

@@ -1,8 +1,9 @@
-//! What the user is told inside Steam: a notification of Steam's own, which
-//! the Decky plugin shows. Only where there is something for them to do: two
-//! saves to choose from, saves that didn't get into the cloud after a game,
-//! newer progress on another device while the game is open here, a game that
-//! couldn't be switched to sync. What went well is silent.
+//! What the user is told inside Steam, by the Decky plugin: in a dialog, or in
+//! a notification of Steam's own while a game is played (`say.tsx`). Only
+//! where there is something for them to do: two saves to choose from, saves
+//! that didn't get into the cloud after a game, newer progress on another
+//! device while the game is open here, a game that couldn't be switched to
+//! sync. What went well is silent.
 //!
 //! - The plugin takes them with its poll (`notice=`, the last one it showed;
 //!   [`crate::localapi::plugin`]). They wait for it for a while.

@@ -4328,6 +4328,152 @@ button.member:hover {
   gap: 14px;
   margin-top: 22px;
 }
+/* A message in the middle of the big screen (handheld/Notices.tsx). A result goes by itself: the thin
+   line runs out, the page stays as it was. One that waits for an answer dims the page behind it. */
+.hh-notice-back {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-toast);
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+.hh-notice-back.wait {
+  background: rgba(5, 8, 12, 0.72);
+  pointer-events: auto;
+  animation: hh-fade var(--dur-3) ease backwards;
+}
+.hh-notice {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: min(440px, 88vw);
+  max-width: min(720px, 88vw);
+  max-height: 86vh;
+  overflow-y: auto;
+  scrollbar-width: none;
+  padding: 34px 44px 26px;
+  border: 1px solid var(--line-strong);
+  border-radius: 22px;
+  background: var(--panel);
+  box-shadow: 0 30px 90px rgba(0, 0, 0, 0.65);
+  pointer-events: auto;
+  animation: hh-notice-in var(--dur-4) var(--ease-spring) backwards;
+}
+.hh-notice-list {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.hh-notice-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+  text-align: center;
+  animation: hh-fade var(--dur-3) ease backwards;
+}
+.hh-notice-item p {
+  margin: 0;
+  color: var(--text);
+  font-size: 23px;
+  font-weight: 500;
+  line-height: 1.5;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.hh-notice-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 76px;
+  height: 76px;
+  border-radius: 50%;
+  color: var(--ok);
+  background: var(--ok-soft);
+  animation: hh-notice-pop var(--dur-4) var(--ease-spring) 70ms backwards;
+}
+.hh-notice-item.info .hh-notice-icon {
+  color: var(--info);
+  background: var(--info-soft);
+}
+.hh-notice-item.warn .hh-notice-icon {
+  color: var(--warn);
+  background: var(--warn-soft);
+}
+.hh-notice-item.bad .hh-notice-icon {
+  color: var(--bad);
+  background: var(--bad-soft);
+}
+/* Several at once: a line each, the icon beside it. */
+.hh-notice.many {
+  align-items: stretch;
+}
+.hh-notice.many .hh-notice-item {
+  flex-direction: row;
+  align-items: flex-start;
+  text-align: left;
+}
+.hh-notice.many .hh-notice-item p {
+  padding-top: 5px;
+  font-size: 20px;
+}
+.hh-notice.many .hh-notice-icon {
+  width: 42px;
+  height: 42px;
+}
+.hh-notice .hh-dialog-buttons {
+  justify-content: center;
+  margin-top: 28px;
+}
+.hh-notice > .hh-hint {
+  align-self: center;
+  margin: 20px 0 0;
+  color: var(--text-2);
+  font-size: 16px;
+}
+.hh-notice-life {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 4px;
+  background: var(--accent);
+  opacity: 0.5;
+  transform-origin: left;
+  animation: toast-life linear forwards;
+}
+.hh-notice-back.leaving {
+  pointer-events: none;
+  animation: hh-notice-gone var(--dur-2) var(--ease-in) forwards;
+}
+.hh-notice-back.leaving .hh-notice {
+  animation: hh-notice-out var(--dur-2) var(--ease-in) forwards;
+}
+@keyframes hh-notice-in {
+  from {
+    opacity: 0;
+    transform: translateY(18px) scale(0.94);
+  }
+}
+@keyframes hh-notice-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.5);
+  }
+}
+@keyframes hh-notice-gone {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes hh-notice-out {
+  to {
+    transform: scale(0.97);
+  }
+}
 .hh-pick {
   max-height: 50vh;
   overflow-y: auto;

@@ -59,7 +59,7 @@ Questions that need your choice at launch (a [conflict](../sync/conflicts.md), f
 
 With [Decky Loader](https://decky.xyz/) installed, you can add a Ludonimbus panel to the Quick Access Menu: the current game's cloud save status, "Sync now", resolving a conflict, the list of saves and "Make current". If the game isn't in the library yet, "Add to Ludonimbus" adds it; choose Sync and from then on the newest saves are taken before it starts and uploaded after you quit (a Steam store game is switched to sync once you quit it). For a game already in the library, "Sync before launch too" does the same. Steam stays open. While a game runs the button is "Back up now", without quitting it.
 
-A Steam notification tells you when there's something to do, and opens the panel when pressed: two different progresses, saves still not uploaded a while after playing, or newer progress on another device while the game is open here. Nothing pops up while all is well; the last kind follows "Notify about newer saves in the cloud" in Settings.
+A dialog tells you when there's something to do: two different progresses (choose one right there), or saves still not uploaded a while after playing. It doesn't interrupt a game you're playing: then it's a Steam notification in the corner, which opens the panel when pressed, such as for newer progress on another device (this one follows "Notify about newer saves in the cloud" in Settings). Nothing pops up while all is well.
 
 In the first-run guide's "Set up this device", or under Settings → Big screen & Switch (big screen mode: Settings › Steam), click Install on the "Decky plugin" row: Decky Loader installs the plugin itself, with no terminal and no password. Installed in Game Mode, the panel shows right away; installed in Desktop Mode, it shows once you switch to Game Mode.
 
@@ -73,7 +73,7 @@ If the panel says Ludonimbus isn't running: press "Start Ludonimbus". If that do
 
 The plugin is only a panel; the Ludonimbus app syncs the saves. When the plugin came from a plugin catalog (DeckyHub, a third-party one, for example) or from `Ludonimbus-decky.zip` on the release page and the app isn't on the device yet, or after the app was deleted, the panel says so:
 
-1. Press "Download and install". It downloads the latest AppImage from GitHub (about 110 MB), checks its signature, installs it in your home folder and turns on the background service, the same as downloading and opening it yourself; in DroidDeck, DroidDeck imports the download and has it in its list of apps. You can close the menu: a notification tells you when it's done. If the connection breaks, it goes on where it stopped; if it didn't work, press "Try again".
+1. Press "Download and install". It downloads the latest AppImage from GitHub (about 110 MB), checks its signature, installs it in your home folder and turns on the background service, the same as downloading and opening it yourself; in DroidDeck, DroidDeck imports the download and has it in its list of apps. You can close the menu: it tells you when it's done. If the connection breaks, it goes on where it stopped; if it didn't work, press "Try again".
 2. Press "Open Ludonimbus". It's added to your Steam library and opens in Game Mode, where the [getting started guide](./handheld.md#the-first-time) connects a cloud and adds games with the controller.
 
 This needs version 1.2.0 or later.
