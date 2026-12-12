@@ -3,6 +3,7 @@
   "private": true,
   "version": "1.2.0",
   "description": "Ludonimbus for Steam Deck Game Mode (Decky Loader)",
+  "repository": "https://github.com/Shupian0510/Ludonimbus",
   "type": "module",
   "scripts": {
     "build": "rollup -c",

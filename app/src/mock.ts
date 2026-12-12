@@ -2334,9 +2334,9 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
         xboxFse: false,
         // Linux only: ?scene=settings-linux, ?scene=settings-droiddeck.
         decky: droid
-          ? { loader: droidLoader, installed: null, bundled: "1.0.1", terminal: false, direct: droidLoader, api: droidLoader, droiddeck: true }
+          ? { loader: droidLoader, installed: null, bundled: "1.0.1", current: false, terminal: false, direct: droidLoader, api: droidLoader, droiddeck: true }
           : linux
-            ? { loader: true, installed: null, bundled: "1.0.1", terminal: true, direct: false, api: true, droiddeck: false }
+            ? { loader: true, installed: null, bundled: "1.0.1", current: false, terminal: true, direct: false, api: true, droiddeck: false }
             : null,
         // DroidDeck has no systemd.
         service: { systemd: linux, installed: false, running: false },

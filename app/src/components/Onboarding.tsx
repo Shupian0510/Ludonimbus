@@ -613,13 +613,13 @@ export function Onboarding({
                     </div>
                     <div className="row">
                       {device.decky.installed != null ? (
-                        <Badge tone={device.decky.installed === device.decky.bundled ? "ok" : "warn"}>
-                          {device.decky.installed === device.decky.bundled ? t.handheld.deckyIn : t.handheld.deckyOld}
+                        <Badge tone={device.decky.current ? "ok" : "warn"}>
+                          {device.decky.current ? t.handheld.deckyIn : t.handheld.deckyOld}
                         </Badge>
                       ) : (
                         <Badge tone="muted">{device.decky.loader ? t.handheld.deckyNot : t.handheld.deckyNoLoader}</Badge>
                       )}
-                      {deckyCanInstall(device.decky) && device.decky.installed !== device.decky.bundled && (
+                      {deckyCanInstall(device.decky) && !device.decky.current && (
                         <Button small icon="download" onClick={deckyInstall}>
                           {device.decky.installed == null ? t.handheld.deckyInstall : t.handheld.deckyUpdate}
                         </Button>

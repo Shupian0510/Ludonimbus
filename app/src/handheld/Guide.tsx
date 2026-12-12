@@ -278,7 +278,7 @@ export function Guide({ overview, onChanged, onFinish }: { overview: Overview; o
   const takenCount = coming.filter((r) => r.step.kind === "taken").length;
   const d = info?.decky;
   const sv = info?.service;
-  const deckyCurrent = d?.installed != null && d.installed === d.bundled;
+  const deckyCurrent = !!d?.current;
   // The device step starts on the first thing left to set up, else on Next.
   const steamTodo = overview.steamFound && !!info && (!info.inSteam || info.inSteam.stale);
   const deckyTodo = !!d && deckyCanInstall(d) && !deckyCurrent;

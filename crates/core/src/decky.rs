@@ -73,6 +73,15 @@ pub fn zip_version(zip: &Path) -> Option<String> {
     version_of(&bytes)
 }
 
+/// The plugin in Decky, of version `installed`, needs nothing from this app,
+/// which carries `bundled`: it is that version or a later one. DeckyHub, a
+/// third-party catalog of Decky plugins, updates them from their GitHub
+/// releases, so the plugin can be ahead of the app; installing the app's
+/// would then put an older one back.
+pub fn up_to_date(installed: &str, bundled: &str) -> bool {
+    !crate::selfinstall::newer(bundled, installed)
+}
+
 /// Unpack the plugin into `dir` (emptied first); its folder in there.
 pub fn unpack(zip: &Path, dir: &Path) -> Result<PathBuf> {
     let _ = std::fs::remove_dir_all(dir);
@@ -279,6 +288,23 @@ mod tests {
         assert_eq!(installed_in(&hb).as_deref(), Some(""), "there, version unknown");
         std::fs::copy(src.join("package.json"), hb.join("plugins").join(PLUGIN_DIR).join("package.json")).unwrap();
         assert_eq!(installed_in(&hb).as_deref(), Some("1.0.0"));
+    }
+
+    #[test]
+    fn a_plugin_ahead_of_the_app_is_up_to_date() {
+        assert!(up_to_date("1.2.0", "1.2.0"));
+        assert!(up_to_date("1.3.0", "1.2.0"), "DeckyHub updated it before the app was");
+        assert!(!up_to_date("1.1.1", "1.2.0"));
+        assert!(!up_to_date("1.2.0-rc.3", "1.2.0"), "a release candidate's");
+        assert!(!up_to_date("", "1.2.0"), "there, version unknown");
+    }
+
+    /// DeckyHub tells an installed plugin by this field of the package.json
+    /// in the ZIP, which build-decky.sh packs as it is.
+    #[test]
+    fn the_plugin_names_the_repository_its_releases_come_from() {
+        let package: serde_json::Value = serde_json::from_str(include_str!("../../../plugin-decky/package.json")).unwrap();
+        assert_eq!(package["repository"], "https://github.com/Shupian0510/Ludonimbus");
     }
 
     #[test]
