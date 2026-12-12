@@ -99,6 +99,7 @@ pub mod report;
 pub mod rulepack;
 pub mod savefind;
 pub mod savelib;
+pub mod saveplaces;
 pub mod screenshots;
 pub mod selfinstall;
 pub mod service;

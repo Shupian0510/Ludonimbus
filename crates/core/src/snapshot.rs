@@ -417,7 +417,7 @@ fn build_globset(patterns: &[String]) -> Result<GlobSet> {
 
 /// The folders at the start of `rest` (what follows a pattern's root) that
 /// hold no wildcard: where a scan starts walking.
-fn literal(rest: &str) -> impl Iterator<Item = &str> {
+pub(crate) fn literal(rest: &str) -> impl Iterator<Item = &str> {
     rest.split('/').filter(|c| !c.is_empty()).take_while(|c| !has_glob_meta(c))
 }
 
@@ -529,6 +529,14 @@ impl Locations {
 /// (`root/relative path`).
 pub fn covers(patterns: &[String], logical: &str) -> bool {
     Locations::new(patterns, &[]).is_ok_and(|l| l.find(logical).is_some())
+}
+
+/// Whether a file (`root/relative path`) is in the save location `pattern`.
+pub(crate) fn holder(pattern: &str) -> Box<dyn Fn(&str) -> bool> {
+    match Locations::new(&[pattern.to_string()], &[]) {
+        Ok(l) => Box::new(move |logical| l.find(logical).is_some()),
+        Err(_) => Box::new(|_| false),
+    }
 }
 
 /// Whether `dest`, or one of the `below` folders above it, is a link (a
@@ -1846,7 +1854,7 @@ fn write_files(
 
 /// The folder `folder` (`root/path`) on this device: `None` when its root
 /// isn't known here, or it isn't a safe path.
-fn resolve_folder(roots: &BTreeMap<String, PathBuf>, folder: &str) -> Option<PathBuf> {
+pub(crate) fn resolve_folder(roots: &BTreeMap<String, PathBuf>, folder: &str) -> Option<PathBuf> {
     if folder.contains(['\\', ':']) {
         return None;
     }

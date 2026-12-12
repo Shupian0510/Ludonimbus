@@ -25,7 +25,7 @@ import type {
   UnsentSave,
   UploadResult,
 } from "./api";
-import type { Unplaced } from "./bindings";
+import type { PlacesBefore, Unplaced } from "./bindings";
 import type {
   AccountInfo,
   AdapterInfo,
@@ -69,6 +69,7 @@ import type {
   OpenListInfo,
   OtherSaves,
   SaveCandidate,
+  SaveFolders,
   SaveSource,
   SaveSources,
   SaveTitle,
@@ -291,6 +292,8 @@ const mockEpic: EpicStatus = {
 let mockEpicCancelled = false;
 /** Games whose line has online auto-sync on (sync/auto.rs). */
 const mockAuto = new Set<string>(["celeste"]);
+/** Save folders picked in the preview (`change_save_folder`), by game. */
+const mockPlaces: Record<string, string[]> = {};
 // `?scene=game-detail-unplaced`: Celeste's newest save comes from a device that keeps it in a folder this one doesn't have (placement.rs).
 let mockUnplaced: Unplaced | null =
   mockScene === "game-detail-unplaced" || mockScene === "handheld-unplaced" ? { folder: "drive-d/Games/Celeste/Saves", there: "D:\\Games\\Celeste\\Saves", device: "LAPTOP", files: 3 } : null;
@@ -2700,6 +2703,34 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       );
     case "folder_to_pattern":
       return delay(args.path as string);
+    // The folders the saves are in (SavePlaces.tsx); one picked takes the place of another, until the page is reloaded.
+    case "save_folders": {
+      const g = overview.games.find((x) => x.key === key);
+      const emulated = g?.source.kind === "emulator";
+      const c = checks[key];
+      const gone = mockScene === "game-detail-missing";
+      const first = `C:\\Users\\me\\${emulated ? "AppData\\Roaming\\Ryujinx\\bis\\user\\save\\0000000000000003" : `AppData\\LocalLow\\${g?.name ?? key}\\Saves`}`;
+      const folders = mockPlaces[key] ?? (mockUnplaced && key === "celeste" ? [] : [first, ...(gone ? ["E:\\Games\\Saves"] : [])]);
+      return delay<SaveFolders>(
+        {
+          folders: folders.map((path, i) => ({ path, exists: !(gone && i === 1), files: i === 0 ? (c?.localFiles ?? 0) : 0, size: i === 0 ? (c?.localSize ?? 0) : 0 })),
+          fixedBy: emulated ? "emulator" : null,
+          canReset: !!mockPlaces[key],
+        },
+        300,
+      );
+    }
+    case "change_save_folder": {
+      const from = args.from as string | null;
+      const now = mockPlaces[key] ?? (from ? [from] : []);
+      if (from === args.folder) return delay(null);
+      mockPlaces[key] = from ? now.map((p) => (p === from ? (args.folder as string) : p)) : [...now, args.folder as string];
+      return delay<PlacesBefore>({ saves: [], foldersHere: [] });
+    }
+    case "reset_save_folders":
+    case "put_back_save_folders":
+      delete mockPlaces[key];
+      return delay<PlacesBefore>({ saves: [], foldersHere: [] });
     case "place_saves_here":
       mockUnplaced = null;
       return delay(undefined);

@@ -1556,6 +1556,32 @@ textarea.input.report-body {
 .cards2 .panel {
   margin-bottom: 0;
 }
+.cards2-col {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+/* The folders the saves are in (SavePlaces.tsx). */
+.save-place-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.save-place {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.save-place-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 .panel-head {
   display: flex;
   align-items: center;
@@ -1590,6 +1616,38 @@ textarea.input.report-body {
   padding: 6px 9px;
   word-break: break-all;
   color: var(--text-2);
+}
+/* A path that opens in the file manager (PathLink). */
+.path-open {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  /* As the plain .path is (a button has its own). */
+  font-family: "Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace, var(--font-cjk-linux);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition:
+    color var(--dur-1) ease,
+    border-color var(--dur-1) ease,
+    background var(--dur-1) ease;
+}
+.path-open > span {
+  flex: 1;
+  min-width: 0;
+}
+.path-open > svg {
+  flex: none;
+  color: var(--muted);
+  transition: color var(--dur-1) ease;
+}
+.path-open:hover {
+  color: var(--text);
+  border-color: var(--accent);
+}
+.path-open:hover > svg {
+  color: var(--accent);
 }
 .path.small {
   font-size: 11.5px;
@@ -5666,6 +5724,24 @@ code.sample {
   color: var(--muted);
   word-break: break-all;
   margin: 4px 0 10px;
+}
+/* A folder the saves are in, and picking another (handheld/GameSettings.tsx). */
+.hh .hh-place {
+  align-items: center;
+}
+.hh-place .muted,
+.hh-place .hh-warn {
+  flex: none;
+  font-size: 0.85em;
+}
+.hh-place-path {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.hh-place-do {
+  flex: none;
+  color: var(--accent);
 }
 .hh-dialog.hh-browse {
   width: min(980px, 94vw);

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { achievementsApi } from "../achievementsApi";
 import { api, errorText, GameView, LocalFile, Outcome, Overview, SaveCandidate, SaveSources, seenOf, StatusReport, SteamPlaytimeGap } from "../api";
 import { bytes, dateTime, duration, healthText, outcomeText, playtimeTip } from "../format";
@@ -21,6 +21,7 @@ import { Screenshots } from "./Screenshots";
 import { Saves, useSnapshotList } from "./Saves";
 import { familyOf, UndoRow, useSaveLine, VersionBarView, variantLabel } from "./SaveLibrary";
 import { Progress } from "./Progress";
+import { SavePlaces } from "./SavePlaces";
 import { handBack, TakeOverDialog } from "./SteamCloud";
 import { SteamGamePanel, useOf, useSteamUse } from "./SteamGames";
 import { GameAchievements } from "./Achievements";
@@ -289,12 +290,38 @@ export function GameDetail({
     },
     store: game.store ? { onTakeOver: () => setDialog("takeover"), onHandBack: () => handBack(ui, game, () => after()) } : undefined,
   });
+  // A folder opened from here: the user may put other saves in it. Back in this window, the game is looked at again.
+  const lookedIn = useRef(false);
+  const changedRef = useRef(onChanged);
+  changedRef.current = onChanged;
+  useEffect(() => {
+    const back = () => {
+      if (!lookedIn.current) return;
+      lookedIn.current = false;
+      void changedRef.current();
+    };
+    window.addEventListener("focus", back);
+    return () => window.removeEventListener("focus", back);
+  }, []);
+  const openFolder = (path: string) => {
+    lookedIn.current = true;
+    void run(() => api.openPath(path));
+  };
+  const openSaves = () => {
+    lookedIn.current = true;
+    actions.openSaves(game);
+  };
   /** A backup gets a name; the one offered counts on from the backups there are. */
   const backupNow = () => actions.backup(game, list.data ? list.data.snapshots.filter((s) => s.locked).length : undefined);
   const [reporting, setReporting] = useState(false);
   const moreItems = actions
     .menu(game, check, { page: true })
-    .map((it) => (it.label === t.hub.actions.backup ? { ...it, onClick: backupNow } : it.label === t.hub.actions.stop ? { ...it, onClick: async () => void ((await actions.stopManaging(game)) && (await onRemoved())) } : it));
+    .map((it) => {
+      if (it.label === t.hub.actions.backup) return { ...it, onClick: backupNow };
+      if (it.label === t.hub.actions.openSaves) return { ...it, onClick: openSaves };
+      if (it.label === t.hub.actions.stop) return { ...it, onClick: async () => void ((await actions.stopManaging(game)) && (await onRemoved())) };
+      return it;
+    });
   // 「识别有误…」 before 「不再管理」, as on the card's menu.
   moreItems.splice(moreItems.length - 1, 0, { label: t.report.misdetected, icon: "flag", onClick: () => setReporting(true) });
   // No other device has the game: the version bar isn't shown, and what its menu held is here, before 「识别有误…」.
@@ -464,7 +491,7 @@ export function GameDetail({
             {g.backup}
           </Button>
         )}
-        <button className="icon-btn icon-btn-lg" onClick={() => actions.openSaves(game)} title={g.openSaves} aria-label={g.openSaves}>
+        <button className="icon-btn icon-btn-lg" onClick={openSaves} title={g.openSaves} aria-label={g.openSaves}>
           <Icon name="folder" />
         </button>
         <Menu title={t.saves.more} items={moreItems} className="icon-btn icon-btn-lg" />
@@ -740,45 +767,51 @@ export function GameDetail({
             </section>
           )}
 
-          <section className="panel">
-            <div className="panel-head">
-              <Icon name="locate" />
-              <h3>{g.location}</h3>
-              {game.exe && game.exeExists && XBOX_HELPER.test(game.exe) && <Hint text={g.xboxHelper} />}
-              <span className="grow" />
-              {game.exe && (game.exeExists ? <Badge tone="ok">{g.ok}</Badge> : <Badge tone="warn">{g.missing}</Badge>)}
-            </div>
-            {game.exe && !game.exeExists && <p className="health health-warn">{g.moved}</p>}
-            <PathField path={game.exe} empty={g.noExe} onScan={findExe} onPick={pickExe} scanText={g.findAuto} pickText={game.exe ? undefined : g.pickExe}>
-              {game.exe && game.exeExists && (
-                <Button small kind="ghost" icon="folder" onClick={() => run(() => api.openPath(game.exe!))}>
-                  {g.openFolder}
-                </Button>
-              )}
-            </PathField>
-            {xboxProtected && game.exeExists && (
-              <div className="row">
-                <span className="health health-warn">{g.xboxProtectedShort}</span>
-                <Hint text={g.xboxProtected} />
-                <Button small kind="primary" icon="check" onClick={switchToXboxHelper}>
-                  {g.useHelper}
-                </Button>
+          {/* Where its saves are and where it is itself: a click on a path opens it. */}
+          <div className="cards2-col">
+            <SavePlaces game={game} stamp={`${check?.localHash ?? ""}|${game.ownSaves.join("|")}|${game.exe ?? ""}`} onOpen={openFolder} onChanged={onChanged} />
+            <section className="panel">
+              <div className="panel-head">
+                <Icon name="locate" />
+                <h3>{g.location}</h3>
+                {game.exe && game.exeExists && XBOX_HELPER.test(game.exe) && <Hint text={g.xboxHelper} />}
+                <span className="grow" />
+                {game.exe && (game.exeExists ? <Badge tone="ok">{g.ok}</Badge> : <Badge tone="warn">{g.missing}</Badge>)}
               </div>
-            )}
-            {!emulator && (!game.exe || !game.exeExists) && (
-              <PlatformFolders
-                onPick={async (exe) => {
-                  try {
-                    await api.setGameExe(game.key, exe);
-                    ui.toast(msg().game.locationSet);
-                    await onChanged();
-                  } catch (e) {
-                    ui.toast(errorText(e), "bad");
-                  }
-                }}
+              {game.exe && !game.exeExists && <p className="health health-warn">{g.moved}</p>}
+              <PathField
+                path={game.exe}
+                empty={g.noExe}
+                onOpen={game.exe && game.exeExists ? () => run(() => api.openPath(game.exe!)) : undefined}
+                onScan={findExe}
+                onPick={pickExe}
+                scanText={g.findAuto}
+                pickText={game.exe ? undefined : g.pickExe}
               />
-            )}
-          </section>
+              {xboxProtected && game.exeExists && (
+                <div className="row">
+                  <span className="health health-warn">{g.xboxProtectedShort}</span>
+                  <Hint text={g.xboxProtected} />
+                  <Button small kind="primary" icon="check" onClick={switchToXboxHelper}>
+                    {g.useHelper}
+                  </Button>
+                </div>
+              )}
+              {!emulator && (!game.exe || !game.exeExists) && (
+                <PlatformFolders
+                  onPick={async (exe) => {
+                    try {
+                      await api.setGameExe(game.key, exe);
+                      ui.toast(msg().game.locationSet);
+                      await onChanged();
+                    } catch (e) {
+                      ui.toast(errorText(e), "bad");
+                    }
+                  }}
+                />
+              )}
+            </section>
+          </div>
         </div>
 
         <div className="tabs" role="tablist">
