@@ -21,6 +21,7 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 - 游戏时长不再重复计算。从 Steam 启动、但没有经过 Ludonimbus 启动器的非 Steam 游戏，以前每玩一次，Steam 和 Ludonimbus 各记一遍，时长就多算一倍；同一个模拟器里的几个游戏，以前玩其中一个，另外几个也跟着记时长。现在都只记一次，只记给真正在玩的那个。模拟器自己不记时长、又不是从 Steam 启动时，还分不清玩的是哪个。以前已经多算的不会自动改。
 - Decky 插件能自己装好 Ludonimbus：先装了插件、这台设备上还没有 Ludonimbus 时，面板会说清楚，点「下载并安装」就从 GitHub 下载、核对签名、装好并开启后台服务，全程在游戏模式里，关掉菜单也会继续。还没连接云盘时，点「打开 Ludonimbus」就能在游戏模式里打开它来连接。
 - Decky 插件：从这一版起，DeckyHub（第三方的 Decky 插件目录）认得出装好的 Ludonimbus 插件，以后的新版也可以在那里更新。插件比应用新的时候，应用不再提示「有新版本」，免得点了反而换回旧的。
+- 游戏页的几张卡片更好懂了。「设备」一行用文字写明哪些设备共用进度、哪些单独存、哪些只是也有这个游戏，不再在每台设备前重复写游戏的名字。Steam 卡片写明「Steam 里的名字」是什么，只留一个按钮（「从 Steam 启动」，坏了时是「修复快捷方式」），其余收进「⋯」。「存档位置」和「游戏位置」排成一个样子：路径，左边是状态，右边是「更换…」。窗口够宽时三张卡并排。「关联其他版本…」总在「更多」里。
 
 ### English
 
@@ -37,6 +38,7 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 - Playtime is no longer counted twice. A non-Steam game started from Steam without Ludonimbus's launcher had each session counted by Steam and again by Ludonimbus, and playing one game in an emulator also added the time to your other games in it. Now each session counts once, for the game that was played. When the emulator keeps no playtime and the game wasn't started from Steam, which game it was still can't be told. Time already counted twice isn't corrected by itself.
 - The Decky plugin can install Ludonimbus itself: when the plugin came first and Ludonimbus isn't on the device yet, the panel says so, and "Download and install" downloads it from GitHub, checks its signature, installs it and turns on the background service, all in Game Mode and with the menu closed too. While no cloud is connected, "Open Ludonimbus" opens it right in Game Mode to connect one.
 - Decky plugin: from this version on, DeckyHub, a third-party catalog of Decky plugins, recognizes the installed Ludonimbus plugin and can update it to later versions. When the plugin is newer than the app, the app no longer offers an update that would put the older one back.
+- The game page's cards are easier to read. The Devices row says in words which devices share one progress, which keep their own saves and which merely have the game, and no longer repeats the game's name before every device. The Steam card says what "Name in Steam" is, with one button (Start from Steam, or Repair shortcut when it is broken) and the rest under "⋯". Save location and Game location look alike: the path, its state on the left, "Change…" on the right. In a wide window the three cards sit side by side. "Link another version…" is always under "More".
 
 ## 1.1.1
 

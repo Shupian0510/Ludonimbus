@@ -1562,8 +1562,17 @@ textarea.input.report-body {
   gap: 16px;
   min-width: 0;
 }
-/* The folders the saves are in (SavePlaces.tsx). */
-.save-place-list {
+/* The left card is as tall as the two beside it: what can be done sits at its bottom edge, level with theirs. */
+.cards2 > .panel > .card-foot {
+  margin-top: auto;
+}
+/*
+ * A place on this device, the same in every card of the game page (a save
+ * folder in SavePlaces.tsx, the game's program): the path, a click opens
+ * it; under it how it is on the left and what can be done on the right, one
+ * button with words and the rest icons.
+ */
+.place-list {
   list-style: none;
   margin: 0;
   padding: 0;
@@ -1571,16 +1580,61 @@ textarea.input.report-body {
   flex-direction: column;
   gap: 12px;
 }
-.save-place {
+.place {
   display: flex;
   flex-direction: column;
   gap: 6px;
   min-width: 0;
 }
-.save-place-foot {
+.place-foot,
+.card-foot {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-height: 30px;
+}
+.place-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  font-size: var(--fs-small);
+  font-variant-numeric: tabular-nums;
+}
+.place-note.ok svg {
+  color: var(--ok);
+}
+/* Facts of a card, one a row: what it is, its value, and a small action at the end (the Steam card: which version, under what name). */
+.card-rows {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px 14px;
+  margin: 0;
+  padding: 4px 6px 4px 12px;
+  background: var(--surface-inset);
+  border: 1px solid var(--panel-2);
+  border-radius: 6px;
+  font-size: 13px;
+}
+.card-row {
+  display: contents;
+}
+.card-rows dt {
+  color: var(--muted);
+  font-size: var(--fs-small);
+}
+.card-rows dd {
+  grid-column: 2;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  min-height: 30px;
+  margin: 0;
+  color: var(--text);
+}
+.card-rows .icon-btn {
+  grid-column: 3;
 }
 .panel-head {
   display: flex;
@@ -3211,14 +3265,24 @@ html.toast-window, html.toast-window body, html.toast-window #root { background:
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px 12px;
+  gap: 8px 10px;
   margin-bottom: 14px;
+}
+/* What the row is about: 「设备 ?」, as 「版本 ?」 over the version cards. */
+.version-bar-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: 2px;
+  color: var(--muted);
+  font-size: 12px;
 }
 .version-bar .chips {
   margin: 0;
 }
 /* Who is on a save line: the ones joined in one outline share one progress;
-   a dashed outline is a line a device keeps to itself. */
+   a dashed outline is a line a device keeps to itself. Each outline starts
+   with a word that says so (.line-cap). */
 .line-group {
   display: inline-flex;
   align-items: stretch;
@@ -3249,14 +3313,18 @@ html.toast-window, html.toast-window body, html.toast-window #root { background:
   font-size: inherit;
   white-space: nowrap;
 }
-.member:not(:first-child),
-.line-name {
+.member:not(:first-child) {
   border-left: 1px solid var(--line);
 }
 button.member {
   color: var(--text);
-  border-radius: 999px 0 0 999px;
   cursor: pointer;
+}
+button.member:first-child {
+  border-radius: 999px 0 0 999px;
+}
+button.member:last-child {
+  border-radius: 0 999px 999px 0;
 }
 button.member:only-child {
   border-radius: 999px;
@@ -3264,11 +3332,17 @@ button.member:only-child {
 button.member:hover {
   background: rgba(56, 189, 248, 0.14);
 }
-.line-name {
+.line-cap {
   display: inline-flex;
   align-items: center;
-  padding: 3px 10px 3px 8px;
+  gap: 5px;
+  padding: 3px 9px 3px 10px;
   color: var(--muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+.line-group:not(.own):not(.elsewhere) .line-cap {
+  color: var(--accent-text);
 }
 .banner.join-row {
   padding: 8px 14px;
@@ -6095,7 +6169,7 @@ code.sample {
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  margin: 2px 0 14px;
+  margin: 0;
   color: var(--text-2);
   line-height: 1.55;
 }
@@ -6119,19 +6193,6 @@ code.sample {
   color: var(--accent);
 }
 /* Which version is in Steam (its mark) and what Steam calls it; another version in Steam, a click away. */
-.steam-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 18px;
-  margin: -6px 0 14px;
-  font-size: 13px;
-}
-.steam-meta-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
 .steam-name {
   font-weight: 600;
   overflow: hidden;
@@ -6141,7 +6202,6 @@ code.sample {
 .steam-state.other {
   align-items: center;
   flex-wrap: wrap;
-  margin-bottom: 8px;
 }
 .steam-state.warn .btn {
   margin-left: auto;
@@ -6245,4 +6305,22 @@ code.sample {
 }
 .pt-browse .input {
   margin-bottom: 4px;
+}
+
+/* A wide window: the game page's three cards (Steam, save folders, the game's program) side by side, what can be done level at their bottom edge. */
+@media (min-width: 1700px) {
+  .cards2 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .cards2-col {
+    display: contents;
+  }
+  .cards2 .panel > .place:last-child,
+  .cards2 .panel > .place-list:last-child,
+  .cards2 .place-list:last-child > .place:last-child {
+    flex: 1;
+  }
+  .cards2 .place:last-child > .place-foot {
+    margin-top: auto;
+  }
 }

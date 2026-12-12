@@ -15,7 +15,7 @@ import { statusOf } from "./Library";
 import { DeviceChip, Pill, PlatformMark, Stat, When } from "./kit";
 import { PlaytimePanel } from "./PlaytimePanel";
 import { SaveCandidates } from "./SaveFinder";
-import { Alert, Badge, Button, Drawer, focusAnchor, Hint, Icon, Menu, type MenuItem, Modal, PathField, samePath, Skeleton, Spinner, Toggle, useUi } from "./ui";
+import { Alert, Badge, Button, Drawer, IconButton, focusAnchor, Hint, Icon, Menu, type MenuItem, Modal, PathLink, samePath, Skeleton, Spinner, Toggle, useUi } from "./ui";
 import { ReportDialog } from "./ReportDialog";
 import { Screenshots } from "./Screenshots";
 import { Saves, useSnapshotList } from "./Saves";
@@ -324,13 +324,11 @@ export function GameDetail({
     });
   // 「识别有误…」 before 「不再管理」, as on the card's menu.
   moreItems.splice(moreItems.length - 1, 0, { label: t.report.misdetected, icon: "flag", onClick: () => setReporting(true) });
-  // No other device has the game: the version bar isn't shown, and what its menu held is here, before 「识别有误…」.
-  if (!line.crowd) {
-    // A Steam game's three choices are on its Steam card already.
-    const lineMore: MenuItem[] = [...(game.store ? line.restItems : line.gameItems), { label: t.savelib.link, icon: "link", onClick: line.openLink }];
-    lineMore[0] = { ...lineMore[0], divider: true };
-    moreItems.splice(moreItems.length - 2, 0, ...lineMore);
-  }
+  // Before 「识别有误…」: 「关联其他版本…」, always here. No other device has the game: the devices row isn't
+  // shown, and what its 「本机」 menu held is here too (a Steam game's three choices are on its Steam card already).
+  const lineMore: MenuItem[] = [...(line.crowd ? [] : game.store ? line.restItems : line.gameItems), { label: t.savelib.link, icon: "link", onClick: line.openLink }];
+  lineMore[0] = { ...lineMore[0], divider: true };
+  moreItems.splice(moreItems.length - 2, 0, ...lineMore);
 
   const steamAction = useSteamAction(onChanged);
   /** A new name to show here and in Steam (the name it is matched by stays: GameEntry::title). */
@@ -442,6 +440,28 @@ export function GameDetail({
       ui.toast(errorText(e), "bad");
     }
   };
+  const repairShortcut = () => steamAction((close) => api.steamRepair(game.key, close), msg().game.repaired);
+  const restoreSteamTime = async () => {
+    if (!steamGap) return;
+    await steamAction((close) => api.steamPlaytimeRestore(game.key, close).then(() => undefined), g.steamPlaytime.restored(duration(steamGap.expectedMinutes * 60)));
+    setGapTick((n) => n + 1);
+  };
+  /** The Steam card's menu: what is needed now and then (what each does is behind its "?"). */
+  const steamMore: MenuItem[] = [];
+  if (game.steam) {
+    // Broken: repairing it is the card's button.
+    if (!health.fixable) steamMore.push({ label: g.repairShortcut, icon: "wrench", hint: g.repairShortcutTitle, onClick: repairShortcut });
+    if (steamGap)
+      steamMore.push({
+        label: g.steamPlaytime.restoreButton,
+        icon: "clock",
+        hint: g.steamPlaytime.hint(duration(steamGap.steamMinutes * 60), duration(steamGap.expectedMinutes * 60)),
+        disabled: game.running,
+        onClick: restoreSteamTime,
+      });
+    if (achLinked) steamMore.push({ label: g.steamAchievements.button, icon: "trophy", hint: g.steamAchievements.title, onClick: restoreAchievements });
+    if (game.steam.created) steamMore.push({ label: g.removeSteam, icon: "trash", danger: true, divider: steamMore.length > 0, onClick: removeFromSteam });
+  }
   const status = statusOf(game, check, checking);
   const conflict = check?.status === "conflict" || !!game.conflict;
   const hero = game.art.hero && !heroFailed ? game.art.hero : null;
@@ -563,7 +583,7 @@ export function GameDetail({
             icon="steam"
             action={
               health.fixable ? (
-                <Button small kind="primary" icon="check" onClick={() => steamAction((close) => api.steamRepair(game.key, close), msg().game.repaired)}>
+                <Button small kind="primary" icon="check" onClick={repairShortcut}>
                   {g.repair}
                 </Button>
               ) : undefined
@@ -583,13 +603,7 @@ export function GameDetail({
                 kind="primary"
                 icon="restore"
                 disabled={game.running}
-                onClick={async () => {
-                  await steamAction(
-                    (close) => api.steamPlaytimeRestore(game.key, close).then(() => undefined),
-                    g.steamPlaytime.restored(duration(steamGap.expectedMinutes * 60)),
-                  );
-                  setGapTick((n) => n + 1);
-                }}
+                onClick={restoreSteamTime}
               >
                 {g.steamPlaytime.restore}
               </Button>
@@ -631,7 +645,7 @@ export function GameDetail({
           onAdd={line.add}
         />
 
-        {line.crowd ? <VersionBarView overview={overview} current={game.key} onOpen={onOpen} line={line} chips={false} /> : line.dialog}
+        {line.crowd ? <VersionBarView overview={overview} current={game.key} onOpen={onOpen} line={line} chips={false} links={false} /> : line.dialog}
         <UndoRow game={game} onChanged={() => after()} />
 
         {/* What is used most, right under the bar as in 0.6: starting it from Steam (which syncs it) and where the game is. Said for the version this page is about. */}
@@ -664,19 +678,28 @@ export function GameDetail({
                     <Icon name={steamTone === "ok" ? "check" : steamTone === "off" ? "info" : "warn"} size={15} />
                     {game.health.state === "ok" ? g.steamStateOn : game.health.state === "disabled" ? g.steamStateOff : health.text}
                   </p>
-                  {/* Which version is in Steam (its mark: Ryujinx's, Epic's, a recompilation's…), and what Steam calls it. */}
-                  <p className="steam-meta">
+                  {/* What Steam has: which version (its mark: Ryujinx's, Epic's, a recompilation's…) and under what name, one fact a row. */}
+                  <dl className="card-rows">
                     {several && me && (
-                      <span className="steam-meta-item">
-                        <span className="muted">{g.steamIsVersion}</span>
-                        <PlatformMark mark={{ label: versionLabel, logo: me.source.logo }} strong />
-                      </span>
+                      <div className="card-row">
+                        <dt>{g.steamIsVersion}</dt>
+                        <dd>
+                          <PlatformMark mark={{ label: versionLabel, logo: me.source.logo }} />
+                        </dd>
+                      </div>
                     )}
-                    <span className="steam-meta-item">
-                      <span className="muted">{g.steamNamedLabel}</span>
-                      <b className="steam-name">{game.steam.wanted}</b>
-                    </span>
-                  </p>
+                    <div className="card-row">
+                      <dt>{g.steamNamedLabel}</dt>
+                      <dd>
+                        <span className="steam-name" title={game.steam.wanted}>
+                          {game.steam.wanted}
+                        </span>
+                      </dd>
+                      <button type="button" className="icon-btn" title={g.steamRename.button} aria-label={g.steamRename.button} onClick={() => void renameInSteam()}>
+                        <Icon name="edit" size={15} />
+                      </button>
+                    </div>
+                  </dl>
                   {!overview.steamRunning && game.steam.name != null && game.steam.name !== game.steam.wanted && (
                     <p className="steam-state warn">
                       <Icon name="warn" size={15} />
@@ -686,51 +709,21 @@ export function GameDetail({
                       </Button>
                     </p>
                   )}
-                  <div className="row wrap">
-                    {game.health.state === "ok" && (
+                  {/* One button with words: start it, or repair it when it is broken. The rest is in the menu. */}
+                  <div className="card-foot">
+                    {game.health.state === "ok" ? (
                       <Button small icon="play" onClick={startFromSteam} disabled={game.running} title={g.startFromSteamTitle}>
                         {g.startFromSteam}
                       </Button>
+                    ) : (
+                      health.fixable && (
+                        <Button kind="primary" small icon="wrench" title={g.repairShortcutTitle} onClick={repairShortcut}>
+                          {g.repairShortcut}
+                        </Button>
+                      )
                     )}
-                    <Button
-                      kind={health.fixable ? "primary" : undefined}
-                      small
-                      icon="check"
-                      title={g.repairShortcutTitle}
-                      onClick={() => steamAction((close) => api.steamRepair(game.key, close), msg().game.repaired)}
-                    >
-                      {g.repairShortcut}
-                    </Button>
-                    <Button small icon="edit" onClick={renameInSteam}>
-                      {g.steamRename.button}
-                    </Button>
-                    {steamGap && (
-                      <Button
-                        small
-                        icon="clock"
-                        disabled={game.running}
-                        title={g.steamPlaytime.hint(duration(steamGap.steamMinutes * 60), duration(steamGap.expectedMinutes * 60))}
-                        onClick={async () => {
-                          await steamAction(
-                            (close) => api.steamPlaytimeRestore(game.key, close).then(() => undefined),
-                            g.steamPlaytime.restored(duration(steamGap.expectedMinutes * 60)),
-                          );
-                          setGapTick((n) => n + 1);
-                        }}
-                      >
-                        {g.steamPlaytime.restoreButton}
-                      </Button>
-                    )}
-                    {achLinked && (
-                      <Button small icon="trophy" title={g.steamAchievements.title} onClick={() => void restoreAchievements()}>
-                        {g.steamAchievements.button}
-                      </Button>
-                    )}
-                    {game.steam.created && (
-                      <Button small kind="ghost" icon="trash" onClick={removeFromSteam}>
-                        {g.removeSteam}
-                      </Button>
-                    )}
+                    <span className="grow" />
+                    <Menu title={g.steamMore} items={steamMore} />
                   </div>
                 </>
               ) : game.health.state === "noSteam" ? (
@@ -757,7 +750,7 @@ export function GameDetail({
                     <Icon name="info" size={15} />
                     {game.exe && game.exeExists ? g.addSteamHint : g.addSteamNeedsExe}
                   </p>
-                  <div className="row">
+                  <div className="card-foot">
                     <Button small kind="primary" icon="steam" onClick={() => setDialog("steam")} disabled={!game.exe || !game.exeExists}>
                       {several ? g.addSteamVersion(versionLabel) : g.addSteam}
                     </Button>
@@ -775,19 +768,36 @@ export function GameDetail({
                 <Icon name="locate" />
                 <h3>{g.location}</h3>
                 {game.exe && game.exeExists && XBOX_HELPER.test(game.exe) && <Hint text={g.xboxHelper} />}
-                <span className="grow" />
-                {game.exe && (game.exeExists ? <Badge tone="ok">{g.ok}</Badge> : <Badge tone="warn">{g.missing}</Badge>)}
               </div>
-              {game.exe && !game.exeExists && <p className="health health-warn">{g.moved}</p>}
-              <PathField
-                path={game.exe}
-                empty={g.noExe}
-                onOpen={game.exe && game.exeExists ? () => run(() => api.openPath(game.exe!)) : undefined}
-                onScan={findExe}
-                onPick={pickExe}
-                scanText={g.findAuto}
-                pickText={game.exe ? undefined : g.pickExe}
-              />
+              {/* As a save folder is shown: the path (a click opens it), then how it is and what can be done. */}
+              <div className="place">
+                {!game.exe ? (
+                  <p className="muted">{g.noExe}</p>
+                ) : game.exeExists ? (
+                  <PathLink path={game.exe} onOpen={() => run(() => api.openPath(game.exe!))} />
+                ) : (
+                  <code className="path">{game.exe}</code>
+                )}
+                <div className="place-foot">
+                  {game.exe &&
+                    (game.exeExists ? (
+                      <span className="place-note ok">
+                        <Icon name="check" size={14} />
+                        {g.ok}
+                      </span>
+                    ) : (
+                      <>
+                        <Badge tone="warn">{g.missing}</Badge>
+                        <Hint text={g.movedHint} />
+                      </>
+                    ))}
+                  <span className="grow" />
+                  <IconButton icon="search" title={g.findAuto} onClick={findExe} />
+                  <Button small icon={game.exe ? "edit" : "folder"} onClick={pickExe}>
+                    {game.exe ? g.savePlaces.change : g.pickExe}
+                  </Button>
+                </div>
+              </div>
               {xboxProtected && game.exeExists && (
                 <div className="row">
                   <span className="health health-warn">{g.xboxProtectedShort}</span>
