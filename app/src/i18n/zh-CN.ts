@@ -1844,6 +1844,7 @@ export const game = {
     savesHintLudusavi:
       "每行一个，以 {install}（游戏目录）、{appdata}、{localappdata}、{documents}、{home} 开头。留空则使用 Ludusavi 数据库里的位置；写了就只用写的这些。{ludusavi} 一行代表数据库里的位置，留着它就两边都用。只对这台设备有效，别的设备有自己的。",
     exclude: "排除",
+    excludeHint: "不同步的文件，每行一个，写法和「存档位置」一样。只对这台设备有效：别的设备照常同步这些文件，想让它们不再进云端，每台设备都要排除。",
     process: "游戏进程",
     builtinProcess: (procs: string[]) => `使用内置规则：${procs.join("、")}`,
     processPlaceholder: "例如 game.exe（游戏真正的进程名，用来判断游戏是否还在运行）",

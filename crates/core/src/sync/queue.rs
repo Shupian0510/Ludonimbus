@@ -258,7 +258,7 @@ fn playtime_now(ctx: &Ctx, key: &str) -> Option<u64> {
 /// Put a snapshot of `files` into the queue of `key`: complete on this
 /// device, not yet in the cloud. `carried`: files it takes over from an
 /// earlier version without having them ([`saves::draft_with`]). `scanned`:
-/// the folders the files were looked for in ([`snapshot::SCANNED`]).
+/// what the files were found by ([`snapshot::SCANNED`]).
 #[allow(clippy::too_many_arguments)]
 fn enqueue(
     key: &str,
@@ -267,7 +267,7 @@ fn enqueue(
     files: &[packs::LocalFile],
     carried: &[FileRef],
     roots: &BTreeMap<String, String>,
-    scanned: Option<&[String]>,
+    scanned: Option<&snapshot::Scanned>,
     comment: &str,
     base: Option<&Manifest>,
 ) -> Result<Manifest> {
@@ -341,7 +341,7 @@ pub(super) fn stage_local(ctx: &Ctx, game: &GameEntry, place: &Place, view: &Lin
             Played::Was(secs) => secs,
         },
     };
-    let scanned = snapshot::scanned_folders(game, local);
+    let scanned = snapshot::scanned(game, local);
     let manifest =
         enqueue(&game.key, place, &draft, &local.pack_files(), &local.carried, &local.used_roots(), Some(&scanned), &shot.comment, shot.base.as_ref())?;
     if !shot.side {

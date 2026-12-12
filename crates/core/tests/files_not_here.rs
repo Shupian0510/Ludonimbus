@@ -18,7 +18,7 @@ use ludonimbus_core::cloud::memory::Memory;
 use ludonimbus_core::cloud::store::{Entry, Store};
 use ludonimbus_core::cloud::{v2, Cloud, Unavailable};
 use ludonimbus_core::config::{self, AppConfig, CloudConfig, GameEntry};
-use ludonimbus_core::snapshot::Trigger;
+use ludonimbus_core::snapshot::{Scanned, Trigger};
 use ludonimbus_core::state;
 use ludonimbus_core::sync::{self, Ctx, Outcome, Resolution, Skip, Status};
 use std::fs;
@@ -223,11 +223,16 @@ impl Device {
         files
     }
 
-    /// The folders version `id` says its device looked for saves in.
+    /// What version `id` says its device looked for.
+    fn looked_for(&self, id: &str) -> Scanned {
+        self.ctx().cloud().unwrap().get_meta(KEY, id).unwrap().scanned.unwrap_or_default()
+    }
+
+    /// The same: where, and nothing left out.
     fn scanned_of(&self, id: &str) -> Vec<String> {
-        let mut scanned = self.ctx().cloud().unwrap().get_meta(KEY, id).unwrap().scanned.unwrap_or_default();
-        scanned.sort();
-        scanned
+        let scanned = self.looked_for(id);
+        assert!(scanned.exclude.is_empty(), "{:?}", scanned.exclude);
+        scanned.saves
     }
 
     fn versions(&self) -> usize {
@@ -244,6 +249,15 @@ impl Device {
         self.activate();
         config::update(|c| {
             c.game_mut(KEY).unwrap().saves = saves.iter().map(|s| s.to_string()).collect();
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    fn set_exclude(&self, exclude: &[&str]) {
+        self.activate();
+        config::update(|c| {
+            c.game_mut(KEY).unwrap().exclude = exclude.iter().map(|s| s.to_string()).collect();
             Ok(())
         })
         .unwrap();
@@ -514,6 +528,86 @@ fn nothing_is_taken_over_from_a_version_that_misses_a_pack() {
     assert_eq!(a.files_of(&third), [PROFILE, SLOT]);
     assert_eq!(pulled(b.sync()), third);
     assert_eq!(b.left_out(), [PROFILE]);
+}
+
+const REPLAY: &str = "install/save/replays/r1.rep";
+
+/// A and B keep the same folder, with a replay in it, and are in step.
+fn two_with_a_replay(root: &Path, store: &Shared) -> (Device, Device) {
+    let a = Device::new(root, store, "A", &SAVE);
+    a.write("save/slot1.sav", "a1");
+    a.write("save/slot2.sav", "a2");
+    a.write("save/replays/r1.rep", "r1");
+    let first = uploaded(a.sync());
+    let b = Device::new(root, store, "B", &SAVE);
+    assert_eq!(pulled(b.sync()), first);
+    assert_eq!(b.read("save/replays/r1.rep").as_deref(), Some("r1"));
+    (a, b)
+}
+
+/// The user stops syncing some files on one device, after both synced
+/// them. That device's versions no longer have them, which is no deletion:
+/// before, the next device that took one removed its own.
+#[test]
+fn what_one_device_excludes_later_is_deleted_on_no_other() {
+    let _turn = take_turn();
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Shared::default();
+    let (a, b) = two_with_a_replay(tmp.path(), &store);
+
+    a.set_exclude(&["{install}/save/replays/**"]);
+    a.write("save/slot1.sav", "a1 later");
+    fs::remove_file(a.game.join("save/slot2.sav")).unwrap();
+    let second = uploaded(a.background());
+    assert_eq!(a.files_of(&second), [SLOT]);
+
+    assert_eq!(pulled(b.sync()), second);
+    assert_eq!(b.read("save/slot1.sav").as_deref(), Some("a1 later"));
+    assert_eq!(b.read("save/slot2.sav"), None, "deleted on A, in the same folder");
+    assert_eq!(b.read("save/replays/r1.rep").as_deref(), Some("r1"), "only excluded on A");
+
+    // B goes on syncing its replays. A takes that version without writing
+    // them, keeps what it has, and is in step.
+    b.write("save/replays/r2.rep", "r2");
+    let third = uploaded(b.background());
+    assert_eq!(b.files_of(&third), [REPLAY, "install/save/replays/r2.rep", SLOT]);
+    assert_eq!(pulled(a.sync()), third);
+    assert_eq!(a.read("save/replays/r1.rep").as_deref(), Some("r1"));
+    assert_eq!(a.read("save/replays/r2.rep"), None);
+    assert_eq!(a.status(), Status::Synced);
+
+    // What A uploads from then on holds them as they are, and B is in step
+    // with it. A replay B deletes is gone from the line; A's own file stays.
+    a.write("save/slot1.sav", "a1 again");
+    let fourth = uploaded(a.background());
+    assert_eq!(a.files_of(&fourth), [REPLAY, "install/save/replays/r2.rep", SLOT]);
+    assert_eq!(pulled(b.sync()), fourth);
+    assert_eq!(b.status(), Status::Synced);
+    fs::remove_file(b.game.join("save/replays/r1.rep")).unwrap();
+    let fifth = uploaded(b.background());
+    assert_eq!(pulled(a.sync()), fifth);
+    assert_eq!(a.read("save/replays/r1.rep").as_deref(), Some("r1"));
+    assert_eq!(a.status(), Status::Synced);
+}
+
+/// The same for a save location that takes in fewer files than it did.
+#[test]
+fn a_location_made_narrower_deletes_nothing_elsewhere() {
+    let _turn = take_turn();
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Shared::default();
+    let (a, b) = two_with_a_replay(tmp.path(), &store);
+
+    a.set_saves(&["{install}/save/*.sav"]);
+    a.write("save/slot1.sav", "a1 later");
+    fs::remove_file(a.game.join("save/slot2.sav")).unwrap();
+    let second = uploaded(a.background());
+    assert_eq!(a.files_of(&second), [SLOT]);
+
+    assert_eq!(pulled(b.sync()), second);
+    assert_eq!(b.read("save/slot1.sav").as_deref(), Some("a1 later"));
+    assert_eq!(b.read("save/slot2.sav"), None, "A still looks for these");
+    assert_eq!(b.read("save/replays/r1.rep").as_deref(), Some("r1"));
 }
 
 fn missing(outcome: Outcome) -> String {
