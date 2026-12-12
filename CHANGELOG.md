@@ -25,6 +25,7 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 - 大屏幕模式和 Decky 插件的消息改成屏幕中间的大弹窗，不再是右下角的小字。大屏幕模式里，做完一件事的结果几秒后自己消失，不挡操作；出错的、要你处理的、要照着做的，等你按「知道了」。Decky 插件的弹窗里，两边都有新的进度时可以直接选一份；你正在玩的时候不打断，仍然是 Steam 的通知。
 - 大屏幕模式打开后自己检查 Ludonimbus 和 Decky 插件有没有新版本，有的话弹窗写明从哪一版到哪一版、更新了什么，按一下就更新：装好后自动重新打开，插件跟着一起更新。选「以后再说」后这个版本不再弹，「设置」旁边留一个点，设置最上面能更新。桌面界面里插件旧了时，左侧栏也会提示。
 - DroidDeck 里能在应用里更新了。1.1.1 和更早的版本不行，在应用里更新以后会打不开：从那些版本更新到这一版，请在 DroidDeck 的应用列表里更新，或者重新导入新的 AppImage；已经打不开的也这样做，设置和存档都在。
+- DroidDeck 里从 Steam 打开 Ludonimbus，退出以后 Steam 不再一直显示它正在运行。
 - 英文界面的大屏幕模式：在 Steam Deck 的屏幕上，右上角的时间不再被截掉一半。
 
 ### English
@@ -46,6 +47,7 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 - Messages in big screen mode and from the Decky plugin are now large popups in the middle of the screen, no longer small text in the corner. In big screen mode, the result of what you did goes by itself after a few seconds and is never in the way; what went wrong, needs you or tells you what to do next stays until you press "Got it". The Decky plugin's popup lets you choose right there when two devices both have new progress; while you play a game it doesn't interrupt, and a Steam notification says it as before.
 - Big screen mode looks for a newer Ludonimbus and a newer Decky plugin by itself after it opens. A popup says from which version to which and what is new, and one press updates: Ludonimbus opens again when it's done, and the plugin is updated with it. After "Later" that version isn't asked about again; a dot stays at Settings, where the first row updates. The desktop sidebar also says when the plugin is out of date.
 - Ludonimbus can be updated from within the app in DroidDeck. Version 1.1.1 and older can't: after an in-app update they no longer open there. To get from those to this version, update in DroidDeck's list of apps or import the new AppImage again. That also repairs one that no longer opens, and your settings and saves are kept.
+- In DroidDeck, Steam no longer goes on showing Ludonimbus as running after you quit it.
 - Big screen mode in English: the clock at the top right is no longer cut off on the Steam Deck's screen.
 
 ## 1.1.1
