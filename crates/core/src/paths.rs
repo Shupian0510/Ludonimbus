@@ -368,7 +368,7 @@ pub fn self_command() -> std::io::Result<(PathBuf, Vec<String>)> {
 /// program `exe` runs from (DroidDeck unpacks the ones it imports, each
 /// into a folder of its own). WebKit finds its own processes only when it is
 /// started that way, never from the program itself.
-fn unpacked(exe: &std::path::Path) -> Option<PathBuf> {
+pub(crate) fn unpacked(exe: &std::path::Path) -> Option<PathBuf> {
     let bin = exe.parent().filter(|d| d.ends_with("usr/bin"))?;
     Some(bin.parent()?.parent()?.join("AppRun")).filter(|p| p.is_file())
 }

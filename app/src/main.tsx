@@ -7,6 +7,7 @@ import App from "./App";
 import type { NxInboxNews } from "./bindings";
 import { AchievementToast } from "./components/Achievements";
 import { UiProvider, useUi } from "./components/ui";
+import { afterUpdate } from "./components/updates";
 import { Handheld } from "./handheld/Handheld";
 import { Prompt } from "./handheld/Prompt";
 import { asPref, I18nProvider, LangPref, msg } from "./i18n";
@@ -50,7 +51,7 @@ function useNxInboxNews() {
 }
 
 /** The desktop view or the handheld view (the window can switch between them). */
-function Shell({ start, installed }: { start: "desktop" | "handheld"; installed: boolean }) {
+function Shell({ start, installed, updated }: { start: "desktop" | "handheld"; installed: boolean; updated: string | null }) {
   const [view, setView] = useState(start);
   useHandheldZoom(view === "handheld");
   useNxInboxNews();
@@ -59,6 +60,10 @@ function Shell({ start, installed }: { start: "desktop" | "handheld"; installed:
   useEffect(() => {
     if (installed) ui.note(msg().update.installedHere);
   }, [installed, ui]);
+  // An update was installed in the app and started this one.
+  useEffect(() => {
+    if (updated) afterUpdate(updated, ui);
+  }, [updated, ui]);
   // Opened again from the Xbox full screen experience or Steam Big Picture.
   useTauriEvent("show-handheld", () => setView("handheld"));
   // Every way into the big screen goes full screen (the sidebar's, a second
@@ -94,7 +99,7 @@ function render(lang: LangPref, launch: LaunchInfo) {
   ReactDOM.createRoot(document.getElementById("root")!).render(
     <React.StrictMode>
       <I18nProvider initial={lang}>
-        <UiProvider>{launch.mode === "prompt" && launch.prompt ? <Question request={launch.prompt} platforms={launch.platforms ?? {}} /> : <Shell start={launch.mode === "handheld" ? "handheld" : "desktop"} installed={!!launch.installed} />}</UiProvider>
+        <UiProvider>{launch.mode === "prompt" && launch.prompt ? <Question request={launch.prompt} platforms={launch.platforms ?? {}} /> : <Shell start={launch.mode === "handheld" ? "handheld" : "desktop"} installed={!!launch.installed} updated={launch.updated ?? null} />}</UiProvider>
       </I18nProvider>
     </React.StrictMode>,
   );
@@ -107,7 +112,7 @@ if (toastWindow) {
   ReactDOM.createRoot(document.getElementById("root")!).render(<AchievementToast />);
 } else {
   // Read the saved language first so the window never flashes the other one.
-  const desktop: LaunchInfo = { mode: "desktop", prompt: null, platforms: {}, installed: false };
+  const desktop: LaunchInfo = { mode: "desktop", prompt: null, platforms: {}, installed: false, updated: null };
   Promise.all([api.language().then(asPref, () => "system" as LangPref), api.launchMode().catch(() => desktop)]).then(([lang, launch]) =>
     render(lang, launch),
   );

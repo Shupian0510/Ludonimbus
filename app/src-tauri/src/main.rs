@@ -646,14 +646,14 @@ fn main() {
         ])
         .build(tauri::generate_context!())
         .expect("error while running Ludonimbus")
-        .run(move |_app, event| {
+        .run(move |app, event| {
             if let RunEvent::Exit = event {
-                if !desktop {
-                    return;
+                if desktop {
+                    agent::remove_agent_file();
+                    // OpenList (Quark) runs while the app does.
+                    ludonimbus_core::openlist::stop();
                 }
-                agent::remove_agent_file();
-                // OpenList (Quark) runs while the app does.
-                ludonimbus_core::openlist::stop();
+                updater::go_on(app);
             }
         });
 }

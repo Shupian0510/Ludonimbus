@@ -219,6 +219,11 @@ impl Busy {
     pub fn is_busy(&self, key: &str) -> bool {
         lock(&self.0).contains(key)
     }
+
+    /// No game is being synced.
+    pub fn is_idle(&self) -> bool {
+        lock(&self.0).is_empty()
+    }
 }
 
 // ---------------------------------------------------------------------------

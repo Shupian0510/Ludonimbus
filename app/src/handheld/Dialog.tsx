@@ -30,13 +30,15 @@ export function Dialog({
       <div className="hh-dialog">
         <h2>{title}</h2>
         {children}
-        <div className="hh-dialog-buttons">
-          {buttons.map((x, i) => (
-            <button key={x.label} data-nav data-autofocus={i === 0 || undefined} disabled={x.disabled} onClick={x.onPress}>
-              <Glyph b={x.b} /> {x.label}
-            </button>
-          ))}
-        </div>
+        {buttons.length > 0 && (
+          <div className="hh-dialog-buttons">
+            {buttons.map((x, i) => (
+              <button key={x.label} data-nav data-autofocus={i === 0 || undefined} disabled={x.disabled} onClick={x.onPress}>
+                <Glyph b={x.b} /> {x.label}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

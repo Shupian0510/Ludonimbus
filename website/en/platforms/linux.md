@@ -18,7 +18,7 @@ All it takes is one file: the AppImage. It installs itself: no root, nothing to 
 | The small program that syncs saves when a game starts from Steam | `~/.config/Ludonimbus/bin/ludonimbus-run` |
 | The background service (for Game Mode) | the AppImage above, run with `--agent`, started when you log in |
 
-- **Update**: when a new version is out, Ludonimbus says so; "Update and restart" downloads it, replaces the AppImage and reopens it, and the background service moves to the new version too. In big screen mode it's in Settings › About: press the row when it says "Update to x.y.z". You can also download the new AppImage and double-click it: it replaces the installed one.
+- **Update**: when a new version is out, Ludonimbus says so; "Update and restart" downloads it, replaces the AppImage and reopens it, and the background service and the Decky plugin move to the new version too. Big screen mode asks once after it opens; afterwards it's at the top of Settings, under "Update available". You can also download the new AppImage and double-click it: it replaces the installed one.
 - **Uninstall**: run `~/.local/share/ludonimbus/Ludonimbus.AppImage --uninstall` once in a terminal. It removes the background service, the application menu entry, the launch wrapper and the program itself, and, while Steam is closed, Ludonimbus in the Steam library. Settings and sync records stay in `~/.config/Ludonimbus`.
 
 On a Steam Deck that has Decky Loader already, you don't need Desktop Mode: install Ludonimbus's Decky plugin first and Ludonimbus from its panel, see [The plugin came first](#decky-first).
@@ -27,7 +27,9 @@ Installed with `install-linux.sh` before? No need to reinstall: it put Ludonimbu
 
 ### DroidDeck {#droiddeck}
 
-In DroidDeck on Android, enter `Shupian0510/Ludonimbus` in **Add an app → GitHub**: it picks the latest ARM64 AppImage, use that one. DroidDeck keeps the AppImages it imports, so Ludonimbus doesn't copy itself there, and in-app updates replace that file. You can also import the x86-64 AppImage in **Add an app → AppImage** with `Use FEX` left at `Auto`; Ludonimbus then turns off accelerated compositing for its window to avoid blank windows and startup crashes.
+In DroidDeck on Android, enter `Shupian0510/Ludonimbus` in **Add an app → GitHub**: it picks the latest ARM64 AppImage, use that one. DroidDeck keeps the AppImages it imports, so Ludonimbus doesn't copy itself there. You can also import the x86-64 AppImage in **Add an app → AppImage** with `Use FEX` left at `Auto`; Ludonimbus then turns off accelerated compositing for its window to avoid blank windows and startup crashes.
+
+**Updates**: from 1.2.0 on, Ludonimbus can be updated from within the app; the Ludonimbus in Steam and DroidDeck's list of apps then have the new version too. DroidDeck's list can update it as well. Don't update version 1.1.1 or older from within the app: it no longer opens afterwards. Update it in DroidDeck's list, or import the new AppImage again. That also repairs one that no longer opens, and your settings and saves are kept.
 
 In DroidDeck it opens in [big screen mode](./handheld.md), the device is named DroidDeck by default and shows as a handheld in the device list. The last step of its first-run guide adds Ludonimbus to Steam and installs the Decky plugin (see [In DroidDeck](#decky-droiddeck)), all with the controller: no Desktop Mode, no script.
 
@@ -86,7 +88,7 @@ DroidDeck manages Decky itself, with no terminal and no password:
 2. In Ludonimbus, click Install on the "Decky plugin" row: the plugin goes straight into DroidDeck's Decky.
 3. In DroidDeck, tap **Stop session** and open Steam again: Ludonimbus is in the Quick Access Menu → Decky.
 
-DroidDeck has no systemd, so the Decky plugin runs the background service itself: it starts when Steam opens and stops when Steam closes, and you don't have to open Ludonimbus first. After importing another version of the AppImage in DroidDeck, open Ludonimbus from DroidDeck once (with Steam closed), and the Ludonimbus in your Steam library uses the new one. In DroidDeck, "Save ZIP" puts the file in Android's Download folder, and **More → Decky → From ZIP** can import it too.
+DroidDeck has no systemd, so the Decky plugin runs the background service itself: it starts when Steam opens and stops when Steam closes, and you don't have to open Ludonimbus first. After importing another version of the AppImage beside it in DroidDeck, open Ludonimbus from DroidDeck once (with Steam closed), and the Ludonimbus in your Steam library uses the new one. In DroidDeck, "Save ZIP" puts the file in Android's Download folder, and **More → Decky → From ZIP** can import it too.
 
 ## Differences from Windows
 

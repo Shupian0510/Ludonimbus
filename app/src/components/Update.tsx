@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api, errorText, UpdateInfo, UpdateProgress } from "../api";
 import { bytes } from "../format";
 import { currentLang, useT } from "../i18n";
 import { useTauriEvent } from "../useTauriEvent";
 import { Button, Modal, ProgressBar, useUi } from "./ui";
+import { pluginStep } from "./updates";
 
 /**
  * Release notes hold both halves of the changelog ("### 中文" and
@@ -25,6 +26,15 @@ export function UpdateDialog({ info, onClose }: { info: UpdateInfo; onClose: () 
 
   useTauriEvent<UpdateProgress>("update-progress", setProgress);
 
+  // Linux: the Decky plugin comes along (updates.ts).
+  const [plugin, setPlugin] = useState(false);
+  useEffect(() => {
+    api.handheldInfo().then(
+      (i) => setPlugin(!!pluginStep({ app: info, decky: i.decky })),
+      () => undefined,
+    );
+  }, [info]);
+
   const install = async () => {
     setInstalling(true);
     try {
@@ -43,14 +53,20 @@ export function UpdateDialog({ info, onClose }: { info: UpdateInfo; onClose: () 
       onClose={() => !installing && onClose()}
       busy={installing}
       footer={
-        <>
-          <Button kind="ghost" onClick={onClose} disabled={installing}>
-            {t.common.later}
+        info.byHand ? (
+          <Button kind="primary" onClick={onClose}>
+            {t.handheld.gotIt}
           </Button>
-          <Button kind="primary" icon="download" onClick={install} disabled={installing}>
-            {installing ? t.update.installing : t.update.install}
-          </Button>
-        </>
+        ) : (
+          <>
+            <Button kind="ghost" onClick={onClose} disabled={installing}>
+              {t.common.later}
+            </Button>
+            <Button kind="primary" icon="download" onClick={install} disabled={installing}>
+              {installing ? t.update.installing : t.update.install}
+            </Button>
+          </>
+        )
       }
     >
       <p className="muted small">{t.update.current(info.current)}</p>
@@ -66,7 +82,8 @@ export function UpdateDialog({ info, onClose }: { info: UpdateInfo; onClose: () 
           </span>
         </div>
       )}
-      <p className="muted small">{t.update.note}</p>
+      {plugin && <p className="muted small">{t.update.plugin}</p>}
+      {info.byHand ? <p>{info.byHand}</p> : <p className="muted small">{t.update.note}</p>}
     </Modal>
   );
 }

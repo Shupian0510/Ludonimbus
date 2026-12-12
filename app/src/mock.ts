@@ -206,6 +206,26 @@ const noCloudScene = ["settings-cloud", "settings-cloud-quark", "guide-welcome",
 // second-device scenes connect to a cloud that has games already (see `guideCloud`).
 const guideScene = mockScene.startsWith("guide-");
 const secondDeviceScene = ["guide-games", "guide-take", "guide-joined"].includes(mockScene);
+/** The big screen asks about a newer version (handheld/Updates.tsx): the app with its Decky plugin, the plugin alone (`-plugin`), or a Flatpak, which can't install it (`-flatpak`). */
+const updateScene = mockScene.startsWith("handheld-update") ? mockScene.slice("handheld-update".length) || "app" : null;
+/** The Decky plugin there, where one is, and the one the app carries (`?updated`: the app is a newer one since). */
+let mockPlugin = "1.0.2";
+const mockBundled = new URLSearchParams(location.search).has("updated") ? "1.1.1" : "1.1.0";
+const mockNotes = [
+  "### 中文",
+  "",
+  "- Steam Deck 游戏模式里不再一直提示「找不到保存的 WebDAV 密码」：在桌面模式里填的密码和登录，游戏模式也能用了。",
+  "- 开着会检查 HTTPS 的杀毒软件时，不再报 UnknownIssuer：系统信任的证书，Ludonimbus 也信任。用自己的根证书的 NAS 和公司网络同理。",
+  "- InfiniCloud（原 TeraCLOUD）：连接测试通过、同步却说没有这个文件夹的读写权限（403），修好了。",
+  "- 游戏页能看到存档在哪个文件夹，也能打开它、重新选它。",
+  "",
+  "### English",
+  "",
+  '- Steam Deck: Game Mode no longer keeps saying "The saved WebDAV password is missing": passwords and sign-ins entered in Desktop Mode work in Game Mode too.',
+  "- No more UnknownIssuer with an antivirus that scans HTTPS: Ludonimbus trusts the certificates the system trusts. The same goes for a NAS or company network with its own root certificate.",
+  "- InfiniCloud (formerly TeraCLOUD): syncing no longer says the account can't write the folder (403) after the connection test passed.",
+  "- A game's page shows the folder its saves are in, opens it, and lets you pick it again.",
+].join("\n");
 
 // Steam plugin installed in this preview session (Settings and the first-run guide).
 let steamPluginOn = false;
@@ -2214,7 +2234,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       if (mockScene === "prompt-newer") q.set("prompt", "newer");
       if (mockScene === "prompt-conflict") q.set("prompt", "conflict");
       if (mockScene.startsWith("prompt-")) q.set("window", "");
-      if (mockScene === "handheld-game" || mockScene === "handheld-unplaced") q.set("handheld", "");
+      if (mockScene === "handheld-game" || mockScene === "handheld-unplaced" || updateScene) q.set("handheld", "");
       const dialog = q.has("window");
       if (q.get("prompt") === "newer")
         return delay<LaunchInfo>({
@@ -2242,6 +2262,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
           },
           platforms: platformMarks,
           installed: false,
+          updated: null,
         });
       if (q.has("prompt"))
         return delay<LaunchInfo>({
@@ -2270,9 +2291,16 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
           },
           platforms: platformMarks,
           installed: false,
+          updated: null,
         });
-      // `?installed`: the AppImage just installed itself (Linux).
-      return delay<LaunchInfo>({ mode: q.has("handheld") ? "handheld" : "desktop", prompt: null, platforms: {}, installed: q.has("installed") });
+      // `?installed`: the AppImage just installed itself (Linux); `?updated`: an update was installed in the app.
+      return delay<LaunchInfo>({
+        mode: q.has("handheld") ? "handheld" : "desktop",
+        prompt: null,
+        platforms: {},
+        installed: q.has("installed"),
+        updated: q.has("updated") ? "1.1.1" : null,
+      });
     }
     case "prompt_answer":
       console.info("prompt answer:", args.choice);
@@ -2326,11 +2354,14 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       // A handheld only where the docs screenshots show one (the library's line about it: ?scene=library-handheld);
       // the big screen's guide on a Steam Deck that has Decky Loader and isn't in Steam yet (?scene=handheld-guide).
       // DroidDeck with its Decky Loader (?scene=settings-droiddeck), or without it (?scene=settings-droiddeck-noloader).
-      const deck = mockScene === "handheld-guide";
-      const droid = mockScene.startsWith("settings-droiddeck");
-      const droidLoader = mockScene === "settings-droiddeck";
+      const deck = mockScene === "handheld-guide" || !!updateScene;
+      const droid = mockScene.startsWith("settings-droiddeck") || new URLSearchParams(location.search).has("droiddeck");
+      const droidLoader = mockScene !== "settings-droiddeck-noloader";
       // `?linux`: a Steam Deck in desktop mode (Decky Loader there, the background service off).
       const linux = mockScene === "settings-linux" || deck || new URLSearchParams(location.search).has("linux");
+      // `?plugin`: an older plugin is in Decky.
+      const older = !!updateScene || new URLSearchParams(location.search).has("plugin");
+      const plugin = { installed: older ? mockPlugin : null, bundled: mockBundled, current: older && mockPlugin === mockBundled };
       return delay<HandheldInfo>({
         device: deck ? "Steam Deck OLED" : droid ? "DroidDeck" : !mockScene || mockScene.includes("handheld") ? "ROG Ally" : null,
         steamGamepadUi: false,
@@ -2339,9 +2370,9 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
         xboxFse: false,
         // Linux only: ?scene=settings-linux, ?scene=settings-droiddeck.
         decky: droid
-          ? { loader: droidLoader, installed: null, bundled: "1.0.1", current: false, terminal: false, direct: droidLoader, api: droidLoader, droiddeck: true }
+          ? { loader: droidLoader, ...plugin, terminal: false, direct: droidLoader, api: droidLoader, droiddeck: true }
           : linux
-            ? { loader: true, installed: null, bundled: "1.0.1", current: false, terminal: true, direct: false, api: true, droiddeck: false }
+            ? { loader: true, ...plugin, terminal: true, direct: false, api: true, droiddeck: false }
             : null,
         // DroidDeck has no systemd.
         service: { systemd: linux, installed: false, running: false },
@@ -2351,7 +2382,8 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       mockHandheldMode = args.mode as HandheldMode;
       return delay(undefined);
     case "decky_install":
-      return delay<DeckyInstalled>({ how: mockScene.startsWith("settings-droiddeck") ? "direct" : "loader", lingering: null }, 900);
+      mockPlugin = mockBundled;
+      return delay<DeckyInstalled>({ how: mockScene.startsWith("settings-droiddeck") || new URLSearchParams(location.search).has("droiddeck") ? "direct" : "loader", lingering: null }, 900);
     case "decky_save_zip":
       return delay("/home/deck/Downloads/Ludonimbus-decky.zip");
     case "service_install":
@@ -2542,12 +2574,33 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       return delay(["Hollow Knight", "Hollow Knight: Silksong"]);
     case "update_rules":
       return delay({ version: 1764720000, updated: true }, 700);
-    case "check_update":
-      if (mockScene) return delay<UpdateInfo>({ current: "1.0.0", available: false, version: null, notes: null, date: null });
+    case "check_update": {
+      const none: UpdateInfo = { current: "1.1.0", available: false, version: null, notes: null, date: null, byHand: null };
+      // The docs' pictures have none, but for the big screen's question about one (Updates.tsx).
+      if ((mockScene && !updateScene) || updateScene === "-plugin" || new URLSearchParams(location.search).has("updated")) return delay(none);
       return delay<UpdateInfo>(
-        { current: "0.1.0", available: true, version: "0.1.1", notes: "### 中文\n\n- 修复：示例更新说明\n- 新增：示例功能\n\n### English\n\n- Fixed: sample release note\n- New: sample feature", date: new Date().toISOString() },
+        {
+          ...none,
+          available: true,
+          version: "1.1.1",
+          notes: mockNotes,
+          date: new Date().toISOString(),
+          byHand:
+            updateScene === "-flatpak"
+              ? L("Flatpak 版不能在应用里更新：下载新的 Ludonimbus.flatpak，用 flatpak install 覆盖安装", "The Flatpak can't update itself: download the new Ludonimbus.flatpak and install it over this one with flatpak install")
+              : null,
+        },
         600,
       );
+    }
+    case "install_update":
+      // As far as the app goes in a browser: it downloads, and says why it stops there.
+      for (let n = 0; n <= 20; n++) {
+        window.dispatchEvent(new CustomEvent(mockEventName("update-progress"), { detail: { downloaded: (112_600_000 * n) / 20, total: 112_600_000 } }));
+        await delay(undefined, 180);
+      }
+      await delay(undefined, 1200);
+      throw new Error(L("浏览器里的预览到这里为止", "The preview in a browser goes no further"));
     case "steam_plugin_status":
       return delay<SteamPluginStatus>({
         steamRoot: "C:\Program Files (x86)\Steam",

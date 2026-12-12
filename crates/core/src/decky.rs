@@ -180,7 +180,7 @@ fn direct_at(homebrew: &Path) -> bool {
 }
 
 /// A file can be made in `dir` (the probe is removed again).
-fn writable(dir: &Path) -> bool {
+pub(crate) fn writable(dir: &Path) -> bool {
     let probe = dir.join(format!(".ludonimbus-probe-{}", std::process::id()));
     let made = std::fs::OpenOptions::new().write(true).create_new(true).open(&probe).is_ok();
     if made {

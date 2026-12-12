@@ -35,9 +35,11 @@ fn log(msg: impl AsRef<str>) {
     logger::log("app", msg);
 }
 
-/// This process was started by the system at login.
+/// This process was started by the system at login. An update installed from
+/// the window starts the app again with the arguments it had: not at login
+/// then, the window comes back.
 pub fn at_login() -> bool {
-    std::env::args().skip(1).any(|a| a == ARG)
+    std::env::args().skip(1).any(|a| a == ARG) && crate::updater::updated_from().is_none()
 }
 
 /// Whether starting with the computer can be set up here.
