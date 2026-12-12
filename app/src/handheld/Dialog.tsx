@@ -1,7 +1,7 @@
 // A full-screen dialog run with the controller: its buttons are pressed with
 // A when highlighted, or with their own button (B closes).
 import { useEffect } from "react";
-import { type Button, focusFirst, Glyph, useButtons } from "./nav";
+import { type Button, focusFirst, Glyph, useButtons, useHighlightHere } from "./nav";
 
 export type DialogButton = { b: Button; label: string; onPress: () => void; disabled?: boolean };
 
@@ -16,6 +16,7 @@ export function Dialog({
   buttons: DialogButton[];
   onClose: () => void;
 }) {
+  useHighlightHere();
   // Focus the first button again once it can be pressed (e.g. after loading).
   const ready = buttons.map((x) => (x.disabled ? 0 : 1)).join("");
   useEffect(() => {

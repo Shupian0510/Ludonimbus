@@ -14,8 +14,8 @@
 //     shortcut at once, a game Steam installed once it has ended;
 //   - backing up a game while it runs (API 12), also before the device sleeps
 //     (sleep.ts);
-//   - a notification of Steam's own where there is something to do (API 12):
-//     it opens this menu;
+//   - what came of something pressed here, and what there is to do (API 12),
+//     in a dialog, or in a notification while a game is played (say.tsx);
 //   - pausing syncing on this device, and going on;
 //   - when Ludonimbus doesn't answer: starting its background service;
 //   - where Ludonimbus isn't installed, downloading and installing it; and
@@ -23,11 +23,12 @@
 // What it shows is read again when the app says something changed (a
 // long poll, `GET /v1/changes`, API 6); an older app is asked every few
 // seconds instead. Everything works with the controller.
-import { callable, definePlugin, toaster, useQuickAccessVisible as apiQuickAccessVisible } from "@decky/api";
-import { ButtonItem, ConfirmModal, Navigation, PanelSection, PanelSectionRow, QuickAccessTab, Router, showModal, staticClasses, useQuickAccessVisible as uiQuickAccessVisible } from "@decky/ui";
+import { callable, definePlugin, useQuickAccessVisible as apiQuickAccessVisible } from "@decky/api";
+import { ButtonItem, ConfirmModal, PanelSection, PanelSectionRow, Router, staticClasses, useQuickAccessVisible as uiQuickAccessVisible } from "@decky/ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FaCloud } from "react-icons/fa";
-import { SteamHands, type Notice } from "./hands";
+import { type Notice, SteamHands } from "./hands";
+import { ask, lines, type Message, openPanel, runningApps, say, usePanelOpen } from "./say";
 import { NoCloud, Setup, installing, useInstall, watchInstall, whyNot } from "./setup";
 import { beforeSleep } from "./sleep";
 
@@ -44,38 +45,14 @@ export interface About {
 }
 const about = callable<[], About>("about");
 
-/** The games Steam runs now, as Steam lists them; `null` when this Steam doesn't say (API 12). */
-function runningApps(): number[] | null {
-  try {
-    const router = Router as any;
-    const list = router?.RunningApps;
-    if (list && typeof list.length === "number") return Array.from(list as ArrayLike<any>, (a) => Number(a?.appid)).filter((id) => id > 0);
-    if (router && "MainRunningApp" in router) return router.MainRunningApp?.appid ? [Number(router.MainRunningApp.appid)] : [];
-  } catch {
-    /* Steam isn't ready */
-  }
-  return null;
-}
+/** Tell the user something, in a dialog or a notification (say.tsx). */
+const tell = (m: Message) => say(m, text);
 
-/** A notification of Steam's own; pressing it opens the quick access menu on Decky's tab. */
-function tell(n: Pick<Notice, "title" | "text">) {
-  toaster.toast({
-    title: n.title || "Ludonimbus",
-    body: n.text,
-    icon: <FaCloud />,
-    duration: 8000,
-    onClick: () => {
-      try {
-        Navigation.OpenQuickAccessMenu(QuickAccessTab.Decky);
-      } catch {
-        /* this Steam has no such menu */
-      }
-    },
-  });
-}
+/** A notice of the app's. With two saves to choose from, the choice is one press away. */
+const notify = (n: Notice) => tell({ title: n.title, text: n.text, act: n.kind === "conflict" ? { label: text().choose, run: () => void chooseFor(n.key) } : undefined });
 
 /** Steam's Steam Cloud switches and launch options, for Ludonimbus (API 5), what Steam runs and what to tell in Steam (API 12). */
-const hands = new SteamHands(request, runningApps, tell);
+const hands = new SteamHands(request, runningApps, notify);
 
 /** Whether the quick access menu is open (older loaders: @decky/ui's copy). */
 const useQuickAccessVisible: () => boolean = apiQuickAccessVisible ?? uiQuickAccessVisible ?? (() => true);
@@ -192,6 +169,8 @@ interface Newer {
 
 const TEXT = {
   "zh-CN": {
+    gotIt: "知道了",
+    openPanel: "打开面板",
     notRunning: "Ludonimbus 没有运行。",
     start: "启动 Ludonimbus",
     starting: "正在启动…",
@@ -249,7 +228,6 @@ const TEXT = {
     beforeOn: "下次启动前先取回最新的存档",
     waiting: "退出游戏后改成同步。",
     waitingOff: "不改了",
-    waitingStopped: "保持备份",
     addElsewhere: "可以在 Ludonimbus 的「添加游戏」里指定存档位置。",
     steamKeeps: "这个游戏的存档由 Steam 云管。",
     backlogUploading: (size: string) => `正在后台上传${size ? `（${size}）` : ""}`,
@@ -269,12 +247,10 @@ const TEXT = {
     } as Record<string, string>,
     syncNow: "立即同步",
     syncAll: "全部同步",
-    syncAllStarted: "已开始全部同步",
     takeBack: "取回",
     choose: "选一份…",
     syncing: "正在同步…",
     playing: "正在玩",
-    started: "已开始同步",
     conflict: "本机和云端都有新的改动，选一份使用：",
     useCloud: "使用云端存档",
     useLocal: "使用本机存档",
@@ -285,7 +261,6 @@ const TEXT = {
     useLocalNote: "云端那份留在「存档」里，可以再设为当前",
     cancel: "取消",
     keep: "保留这一份",
-    kept: "已开始保留",
     newer: (label: string, device: string, when: string) => `另一个版本（${label}）有更新的存档：${device} · ${when}`,
     apply: "发到这个版本",
     dismiss: "不用",
@@ -302,7 +277,6 @@ const TEXT = {
             ? "它也会成为这条存档线的最新进度：跟着这条线的设备之后拿到的就是它。"
             : "它也会成为共用的最新进度：共用这个存档的其他设备之后拿到的就是它。"
       }这里现在的存档会先保留，可以撤销。`,
-    restored: "正在设为当前…",
     lastSync: (when: string, device: string) => `上次同步 ${when}${device ? ` · ${device}` : ""}`,
     never: "从未同步",
     status: {
@@ -323,7 +297,6 @@ const TEXT = {
     paused: "同步已暂停",
     pause: "暂停同步",
     resume: "继续同步",
-    resumed: "已继续同步",
     steamCloud: "Steam 云",
     takeOver: "改成同步",
     takeOverTitle: "改由 Ludonimbus 同步？",
@@ -333,6 +306,8 @@ const TEXT = {
     cantTakeOver: (reason: string) => `没有交过去：${reason}`,
   },
   en: {
+    gotIt: "Got it",
+    openPanel: "Open the panel",
     notRunning: "Ludonimbus isn't running.",
     start: "Start Ludonimbus",
     starting: "Starting…",
@@ -390,7 +365,6 @@ const TEXT = {
     beforeOn: "The newest saves are taken before it starts next time",
     waiting: "Switched to sync once you quit the game.",
     waitingOff: "Don't switch",
-    waitingStopped: "Stays backed up",
     addElsewhere: "You can choose the save location in Ludonimbus, under Add games.",
     steamKeeps: "Steam Cloud keeps this game's saves.",
     backlogUploading: (size: string) => `Uploading in the background${size ? ` (${size})` : ""}`,
@@ -410,12 +384,10 @@ const TEXT = {
     } as Record<string, string>,
     syncNow: "Sync now",
     syncAll: "Sync all",
-    syncAllStarted: "Syncing all games",
     takeBack: "Get from cloud",
     choose: "Choose…",
     syncing: "Syncing…",
     playing: "Playing",
-    started: "Sync started",
     conflict: "Both this device and the cloud have new changes. Choose one:",
     useCloud: "Use cloud saves",
     useLocal: "Use this PC's saves",
@@ -425,7 +397,6 @@ const TEXT = {
     useLocalNote: "The cloud's stays under Saves; you can make it current again",
     cancel: "Cancel",
     keep: "Keep this one",
-    kept: "Keeping these saves",
     newer: (label: string, device: string, when: string) => `Another version (${label}) has newer saves: ${device} · ${when}`,
     apply: "Send to this version",
     dismiss: "No thanks",
@@ -441,7 +412,6 @@ const TEXT = {
             ? "They also become the newest progress of this save line: the devices that follow it get them next."
             : "They also become the shared progress: the other devices that share these saves get them next."
       } The saves here are kept first; you can undo it.`,
-    restored: "Making it current…",
     lastSync: (when: string, device: string) => `Last sync ${when}${device ? ` · ${device}` : ""}`,
     never: "Never synced",
     status: {
@@ -462,7 +432,6 @@ const TEXT = {
     paused: "Syncing is paused",
     pause: "Pause syncing",
     resume: "Resume syncing",
-    resumed: "Syncing goes on",
     steamCloud: "Steam Cloud",
     takeOver: "Switch to sync",
     takeOverTitle: "Let Ludonimbus sync this game?",
@@ -488,7 +457,28 @@ const mb = (n: number) => (n > 0 ? `${(n / 1024 / 1024).toFixed(1)} MB` : "");
 
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
-const toast = (body: string) => toaster.toast({ title: "Ludonimbus", body });
+/** What was pressed here and isn't done yet: it goes on while the panel is closed, and the panel opened again still shows it. */
+const going = new Set<string>();
+const goingViews = new Set<() => void>();
+function useGoing(what: string): [boolean, <T>(work: Promise<T>) => Promise<T>] {
+  const [, draw] = useState(0);
+  useEffect(() => {
+    const view = () => draw((n) => n + 1);
+    goingViews.add(view);
+    return () => void goingViews.delete(view);
+  }, []);
+  const follow = async <T,>(work: Promise<T>) => {
+    going.add(what);
+    goingViews.forEach((view) => view());
+    try {
+      return await work;
+    } finally {
+      going.delete(what);
+      goingViews.forEach((view) => view());
+    }
+  };
+  return [going.has(what), follow];
+}
 
 /** Ludonimbus's own screen in Steam, which the panel opens: not a game. */
 const ownScreen = (appid: number) => (window as any).appStore?.GetAppOverviewByAppID?.(appid)?.display_name === "Ludonimbus";
@@ -633,11 +623,10 @@ const takesBack = (status: string | null) => status === "savesMissing" || status
 
 const inConflict = (s: { conflict: boolean; status: string | null }) => s.conflict || s.status === "conflict";
 
-/** Run an action of the API and say how it went. */
-async function post(path: string, ok: string): Promise<boolean> {
+/** Run an action of the API. The panel shows what it does; why it didn't start is said. `title`: the game it is about. */
+async function post(path: string, title?: string): Promise<void> {
   const r = await request("POST", path);
-  toast(r.ok ? ok : (r.body?.error ?? String(r.status)));
-  return r.ok;
+  if (!r.ok) tell({ title, text: r.body?.error ?? String(r.status) });
 }
 
 /**
@@ -670,10 +659,10 @@ function sides(t: Text, s: Shown): string[] {
 /** The conflict choice in Steam's own dialog: the cloud's saves, or this device's, each as shown. */
 function askConflict(t: Text, g: Shown, run: (path: string) => void) {
   const notes = g.writeNotes ?? [];
-  showModal(
+  ask(
     <ConfirmModal
       strTitle={g.name}
-      strDescription={[t.conflict, ...sides(t, g), `${t.useCloud}: ${t.useCloudNote}`, ...notes, `${t.useLocal}: ${t.useLocalNote}`].join("\n")}
+      strDescription={lines([t.conflict, ...sides(t, g), `${t.useCloud}: ${t.useCloudNote}`, ...notes, `${t.useLocal}: ${t.useLocalNote}`].join("\n"))}
       strOKButtonText={t.useCloud}
       strMiddleButtonText={t.useLocal}
       strCancelButtonText={t.cancel}
@@ -683,14 +672,25 @@ function askConflict(t: Text, g: Shown, run: (path: string) => void) {
   );
 }
 
+/** The conflict choice from a notice; the panel then shows what comes of it. */
+async function chooseFor(key: string) {
+  const r = await request("GET", "/v1/games");
+  const g = ((r.body as Library | null)?.games ?? []).find((g) => g.key === key);
+  if (!g || !inConflict(g)) return openPanel();
+  askConflict(text(), g, (path) => {
+    void post(path, g.name);
+    openPanel();
+  });
+}
+
 /** Writing the cloud's saves here: what matters for it is read first (the Xbox app's containers, a newer game, Steam Cloud). */
 function writeCloud(t: Text, g: Shown, title: string, path: string, run: (path: string) => void) {
   const notes = g.writeNotes ?? [];
   if (notes.length === 0) return run(path);
-  showModal(
+  ask(
     <ConfirmModal
       strTitle={g.name}
-      strDescription={[...notes, t.useCloudNote].join("\n")}
+      strDescription={lines([...notes, t.useCloudNote].join("\n"))}
       strOKButtonText={title}
       strCancelButtonText={t.cancel}
       onOK={() => run(path)}
@@ -748,8 +748,8 @@ function Current({ appid, listed, paused, full }: { appid: number; listed: Liste
   }, [appid]);
   useLive(true, load);
 
-  const act = async (path: string, ok: string) => {
-    await post(path, ok);
+  const act = async (path: string) => {
+    await post(path, status?.name);
     wantDetails.current = true;
     void load();
   };
@@ -758,15 +758,14 @@ function Current({ appid, listed, paused, full }: { appid: number; listed: Liste
   const takeOver = async (key: string) => {
     const r = await request("POST", `/v1/games/${key}/steam-cloud/take-over`);
     if (!r.ok) {
-      toast(t.cantTakeOver(r.body?.error ?? String(r.status)));
+      tell({ title: status?.name, text: t.cantTakeOver(r.body?.error ?? String(r.status)) });
       return;
     }
-    toast(t.takingOver);
     for (let i = 0; i < 80; i++) {
       await sleep(1500);
       const s = await request("GET", `/v1/steam/apps/${appid}`);
       if (!s.ok || s.body?.phase !== "idle") continue;
-      toast(s.body.store === "managed" ? t.takenOver : t.cantTakeOver(s.body.lastError ?? ""));
+      tell({ title: status?.name, text: s.body.store === "managed" ? t.takenOver : t.cantTakeOver(s.body.lastError ?? "") });
       break;
     }
     wantDetails.current = true;
@@ -774,20 +773,14 @@ function Current({ appid, listed, paused, full }: { appid: number; listed: Liste
   };
 
   /** Into the library, with the saves Ludonimbus knows for it (API 11). */
-  const [adding, setAdding] = useState(false);
-  const [addError, setAddError] = useState<string | null>(null);
-  useEffect(() => setAddError(null), [appid]);
+  const [adding, whileAdding] = useGoing(`add ${appid}`);
   const add = async (sync: boolean) => {
-    setAdding(true);
-    setAddError(null);
-    const r = await request("POST", `/v1/steam/apps/${appid}/add${sync ? "?sync=1" : ""}`);
-    setAdding(false);
+    const r = await whileAdding(request("POST", `/v1/steam/apps/${appid}/add${sync ? "?sync=1" : ""}`));
     if (r.ok) {
       const name = r.body?.name ?? "";
       const how = r.body?.sync === "on" ? t.addedBefore : r.body?.sync === "waiting" ? t.addedWaiting : r.body?.store === "backup" ? t.added : t.addedSync;
-      toast(how(name));
-      if (r.body?.syncError) toast(t.syncError(r.body.syncError));
-    } else if (shown.current === appid) setAddError(r.body?.error ?? String(r.status));
+      tell({ text: [how(name), ...(r.body?.syncError ? [t.syncError(r.body.syncError)] : [])].join("\n") });
+    } else tell({ title: status?.name, text: `${r.body?.error ?? r.status}\n${t.addElsewhere}` });
     wantDetails.current = true;
     void load();
   };
@@ -796,10 +789,10 @@ function Current({ appid, listed, paused, full }: { appid: number; listed: Liste
     if ((s.apiVersion ?? 0) < 12 || !hands.connected) return void add(false);
     const choice = s.kind === "shortcut" ? t.addShortcut : s.steamCloud ? t.addCloud : t.addStore;
     const both = s.kind === "shortcut" || !!s.steamCloud;
-    showModal(
+    ask(
       <ConfirmModal
         strTitle={t.addTitle(s.name ?? "")}
-        strDescription={choice}
+        strDescription={lines(choice)}
         strOKButtonText={both ? t.addSync : t.add}
         {...(both ? { strMiddleButtonText: t.addBackup, onMiddleButton: () => void add(false) } : {})}
         strCancelButtonText={t.cancel}
@@ -809,29 +802,29 @@ function Current({ appid, listed, paused, full }: { appid: number; listed: Liste
   };
 
   /** Synced before launch from now on, or no more (API 12). */
+  const [switching, whileSwitching] = useGoing(`switch ${appid}`);
   const steamSync = async (key: string, on: boolean) => {
-    const r = await request("POST", `/v1/games/${key}/steam-sync?on=${on ? 1 : 0}`);
-    if (!r.ok) toast(on ? t.syncError(r.body?.error ?? String(r.status)) : (r.body?.error ?? String(r.status)));
-    else toast(r.body?.sync === "waiting" ? (status?.phase === "playing" ? t.waiting : t.takingOver) : on ? t.beforeOn : t.waitingStopped);
+    const r = await whileSwitching(request("POST", `/v1/games/${key}/steam-sync?on=${on ? 1 : 0}`));
+    // One that waits for the game to end has a line of its own here.
+    if (!r.ok) tell({ title: status?.name, text: on ? t.syncError(r.body?.error ?? String(r.status)) : (r.body?.error ?? String(r.status)) });
+    else if (on && r.body?.sync !== "waiting") tell({ title: status?.name, text: t.beforeOn });
     void load();
   };
 
   /** Upload the saves of the game that runs, as they are now (API 12). */
-  const [backingUp, setBackingUp] = useState(false);
+  const [backingUp, whileBackingUp] = useGoing(`back up ${appid}`);
   const backUp = async (key: string) => {
-    setBackingUp(true);
-    const r = await request("POST", `/v1/games/${key}/checkpoint`);
-    setBackingUp(false);
-    toast(r.ok ? (t.backUpDone[r.body?.kept] ?? "") : (r.body?.error ?? String(r.status)));
+    const r = await whileBackingUp(request("POST", `/v1/games/${key}/checkpoint`));
+    tell({ title: status?.name, text: r.ok ? (t.backUpDone[r.body?.kept] ?? "") : (r.body?.error ?? String(r.status)) });
     void load();
   };
 
   /** Steam's own confirmation: this turns a protection off. */
   const askTakeOver = (key: string) =>
-    showModal(
+    ask(
       <ConfirmModal
         strTitle={t.takeOverTitle}
-        strDescription={t.takeOverText}
+        strDescription={lines(t.takeOverText)}
         strOKButtonText={t.takeOver}
         strCancelButtonText={t.cancel}
         onOK={() => void ((status?.apiVersion ?? 0) >= 12 ? steamSync(key, true) : takeOver(key))}
@@ -844,11 +837,6 @@ function Current({ appid, listed, paused, full }: { appid: number; listed: Liste
     return (
       <PanelSection title={status.name ?? undefined}>
         <PanelSectionRow>{old ? t.notManagedOld : t.notManaged}</PanelSectionRow>
-        {addError && (
-          <PanelSectionRow>
-            {addError} {t.addElsewhere}
-          </PanelSectionRow>
-        )}
         {status.addable && (
           <PanelSectionRow>
             <ButtonItem layout="below" disabled={adding} onClick={() => askAdd(status)}>
@@ -876,13 +864,13 @@ function Current({ appid, listed, paused, full }: { appid: number; listed: Liste
           layout="below"
           description={t.useCloudNote}
           disabled={stopped}
-          onClick={() => writeCloud(t, status, t.useCloud, choicePath(key, "cloud", status), (p) => void act(p, t.started))}
+          onClick={() => writeCloud(t, status, t.useCloud, choicePath(key, "cloud", status), (p) => void act(p))}
         >
           {t.useCloud}
         </ButtonItem>
       </PanelSectionRow>
       <PanelSectionRow>
-        <ButtonItem layout="below" description={t.useLocalNote} disabled={stopped} onClick={() => act(choicePath(key, "local", status), t.started)}>
+        <ButtonItem layout="below" description={t.useLocalNote} disabled={stopped} onClick={() => act(choicePath(key, "local", status))}>
           {t.useLocal}
         </ButtonItem>
       </PanelSectionRow>
@@ -899,7 +887,7 @@ function Current({ appid, listed, paused, full }: { appid: number; listed: Liste
         layout="below"
         disabled={stopped}
         onClick={() =>
-          takesBack(status.status) ? writeCloud(t, status, t.takeBack, takeBackPath(key, status), (p) => void act(p, t.started)) : act(`/v1/games/${key}/sync`, t.started)
+          takesBack(status.status) ? writeCloud(t, status, t.takeBack, takeBackPath(key, status), (p) => void act(p)) : act(`/v1/games/${key}/sync`)
         }
       >
         {busy ? (status.phase === "playing" ? t.playing : t.syncing) : takesBack(status.status) ? t.takeBack : t.syncNow}
@@ -909,13 +897,13 @@ function Current({ appid, listed, paused, full }: { appid: number; listed: Liste
 
   /** "设为当前" asks first, in the app's words (it replaces the saves here, and reaches the devices on the line). */
   const askRestore = (s: Snapshot) =>
-    showModal(
+    ask(
       <ConfirmModal
         strTitle={t.restoreTitle}
-        strDescription={t.restoreText(s.deviceName, when(s.createdAt), line ?? undefined)}
+        strDescription={lines(t.restoreText(s.deviceName, when(s.createdAt), line ?? undefined))}
         strOKButtonText={t.restore}
         strCancelButtonText={t.cancel}
-        onOK={() => void act(`/v1/games/${key}/restore/${s.id}`, t.restored)}
+        onOK={() => void act(`/v1/games/${key}/restore/${s.id}`)}
       />,
     );
   return (
@@ -933,14 +921,14 @@ function Current({ appid, listed, paused, full }: { appid: number; listed: Liste
         {main}
         {full && (
           <PanelSectionRow>
-            <ButtonItem layout="below" disabled={busy || (status.status === "savesMissing" && !status.local?.files)} onClick={() => act(`/v1/games/${key}/keep`, t.kept)}>
+            <ButtonItem layout="below" disabled={busy || (status.status === "savesMissing" && !status.local?.files)} onClick={() => act(`/v1/games/${key}/keep`)}>
               {t.keep}
             </ButtonItem>
           </PanelSectionRow>
         )}
         {status.store === "backup" && (status.apiVersion ?? 0) >= 5 && hands.connected && !status.wantsSync && (
           <PanelSectionRow>
-            <ButtonItem layout="below" disabled={paused || (busy && (status.apiVersion ?? 0) < 12)} onClick={() => askTakeOver(key)}>
+            <ButtonItem layout="below" disabled={paused || switching || (busy && (status.apiVersion ?? 0) < 12)} onClick={() => askTakeOver(key)}>
               {t.takeOver}
             </ButtonItem>
           </PanelSectionRow>
@@ -949,7 +937,7 @@ function Current({ appid, listed, paused, full }: { appid: number; listed: Liste
           <>
             <PanelSectionRow>{status.phase === "playing" ? t.waiting : t.takingOver}</PanelSectionRow>
             <PanelSectionRow>
-              <ButtonItem layout="below" onClick={() => void steamSync(key, false)}>
+              <ButtonItem layout="below" disabled={switching} onClick={() => void steamSync(key, false)}>
                 {t.waitingOff}
               </ButtonItem>
             </PanelSectionRow>
@@ -957,7 +945,7 @@ function Current({ appid, listed, paused, full }: { appid: number; listed: Liste
         )}
         {(status.apiVersion ?? 0) >= 12 && hands.connected && !status.steamEnabled && !status.wantsSync && (!status.store || status.store === "managed") && (
           <PanelSectionRow>
-            <ButtonItem layout="below" description={t.beforeNote} disabled={paused} onClick={() => void steamSync(key, true)}>
+            <ButtonItem layout="below" description={t.beforeNote} disabled={paused || switching} onClick={() => void steamSync(key, true)}>
               {t.before}
             </ButtonItem>
           </PanelSectionRow>
@@ -967,12 +955,12 @@ function Current({ appid, listed, paused, full }: { appid: number; listed: Liste
         <PanelSection>
           <PanelSectionRow>{t.newer(newer.label, newer.snapshot.deviceName, when(newer.snapshot.createdAt))}</PanelSectionRow>
           <PanelSectionRow>
-            <ButtonItem layout="below" disabled={busy} onClick={() => act(`/v1/games/${key}/newer/${newer.snapshot.id}/apply`, t.started)}>
+            <ButtonItem layout="below" disabled={busy} onClick={() => act(`/v1/games/${key}/newer/${newer.snapshot.id}/apply`)}>
               {t.apply}
             </ButtonItem>
           </PanelSectionRow>
           <PanelSectionRow>
-            <ButtonItem layout="below" onClick={() => act(`/v1/games/${key}/newer/${newer.snapshot.id}/dismiss`, t.dismiss)}>
+            <ButtonItem layout="below" onClick={() => act(`/v1/games/${key}/newer/${newer.snapshot.id}/dismiss`)}>
               {t.dismiss}
             </ButtonItem>
           </PanelSectionRow>
@@ -1009,7 +997,7 @@ function GameRow({ g, t, paused }: { g: Listed; t: Text; paused: boolean }) {
   const busy = g.phase !== "idle";
   const conflict = inConflict(g);
   const action = busy ? (g.phase === "playing" ? t.playing : t.syncing) : conflict ? t.choose : takesBack(g.status) ? t.takeBack : t.syncNow;
-  const run = (path: string) => void post(path, t.started);
+  const run = (path: string) => void post(path, g.name);
   const onClick = () =>
     conflict ? askConflict(t, g, run) : takesBack(g.status) ? writeCloud(t, g, t.takeBack, takeBackPath(g.key, g), run) : run(`/v1/games/${g.key}/sync`);
   return (
@@ -1034,7 +1022,7 @@ function Games({ lib, t }: { lib: Library; t: Text }) {
   return (
     <PanelSection title={t.games}>
       <PanelSectionRow>
-        <ButtonItem layout="below" disabled={lib.paused} onClick={() => void post("/v1/sync-all", t.syncAllStarted)}>
+        <ButtonItem layout="below" disabled={lib.paused} onClick={() => void post("/v1/sync-all")}>
           {t.syncAll}
         </ButtonItem>
       </PanelSectionRow>
@@ -1050,10 +1038,11 @@ function Games({ lib, t }: { lib: Library; t: Text }) {
 
 function Panel() {
   const visible = useQuickAccessVisible();
+  usePanelOpen(visible);
   // `undefined`: not asked yet; `null`: an app older than API 6 (no list).
   const [lib, setLib] = useState<Library | null | undefined>(undefined);
   const [down, setDown] = useState(false);
-  const [starting, setStarting] = useState(false);
+  const [starting, whileStarting] = useGoing("start");
   const [startError, setStartError] = useState<string | null>(null);
   const [here, setHere] = useState<About | null>(null);
   const appid = currentAppId() ?? lastAppId;
@@ -1088,20 +1077,18 @@ function Panel() {
   }, [down, visible, install.step]);
 
   const start = async () => {
-    setStarting(true);
     setStartError(null);
-    const r = await startService().catch((e) => ({ ok: false, error: "failed" as const, detail: String(e) }));
+    const r = await whileStarting(startService().catch((e) => ({ ok: false, error: "failed" as const, detail: String(e) })));
     // It may have been deleted since the panel asked: then there is the button that installs it.
-    const now = r.ok ? null : await about().catch(() => null);
-    setStarting(false);
+    const now = r.ok ? null : await whileStarting(about().catch(() => null));
     if (now) setHere(now);
     if (now && !now.installed) return;
     if (!r.ok) {
       const f = t.startFailed;
       const why = r.error === "notInstalled" ? f.notInstalled : r.error === "noAnswer" ? f.noAnswer(r.detail ?? "") : f.failed(r.detail ?? "");
       setStartError(why);
-      // Also as Steam's own notice: on-screen controls can cover the panel.
-      toast(why);
+      // On-screen controls can cover the panel.
+      tell({ text: why });
       return;
     }
     refreshed.current = false;
@@ -1129,11 +1116,11 @@ function Panel() {
   const listed = (appid && lib?.games.find((g) => g.appid === appid)) || null;
   return (
     <>
-      {noCloud && <NoCloud t={t} call={request} toast={toast} />}
+      {noCloud && <NoCloud t={t} call={request} tell={tell} />}
       {paused && (
         <PanelSection title={t.paused}>
           <PanelSectionRow>
-            <ButtonItem layout="below" onClick={() => void post("/v1/sync/resume", t.resumed)}>
+            <ButtonItem layout="below" onClick={() => void post("/v1/sync/resume")}>
               {t.resume}
             </ButtonItem>
           </PanelSectionRow>
@@ -1144,7 +1131,7 @@ function Panel() {
       {lib && !paused && !noCloud && (
         <PanelSection>
           <PanelSectionRow>
-            <ButtonItem layout="below" onClick={() => void post("/v1/sync/pause", t.paused)}>
+            <ButtonItem layout="below" onClick={() => void post("/v1/sync/pause")}>
               {t.pause}
             </ButtonItem>
           </PanelSectionRow>
@@ -1159,10 +1146,10 @@ export default definePlugin(() => {
   // app may ask for Steam's settings at any time.
   hands.start();
   const awake = beforeSleep(() => void request("POST", "/v1/sleep").catch(() => undefined));
-  // How installing ended, as Steam's own notice: the menu may be closed by then.
+  // How installing ended: the menu may be closed by then.
   const unwatch = watchInstall((p) => {
     const t = text();
-    tell({ title: "", text: p.step === "done" ? t.setup.done(p.version) : whyNot(t, p) });
+    tell({ text: p.step === "done" ? t.setup.done(p.version) : whyNot(t, p) });
     if (p.step === "done") hands.wake();
   });
   return {

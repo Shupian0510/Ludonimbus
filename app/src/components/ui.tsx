@@ -1379,7 +1379,17 @@ export interface ToastAction {
   label: string;
   run: () => void | Promise<unknown>;
 }
-type Toast = { id: number; text: string; tone: "ok" | "info" | "warn" | "bad"; action?: ToastAction; leaving?: boolean };
+export type Toast = {
+  id: number;
+  text: string;
+  tone: "ok" | "info" | "warn" | "bad";
+  action?: ToastAction;
+  /** Something to read and then do (`ui.note`), not only a result. */
+  note?: boolean;
+  /** When it was said (`performance.now()`). */
+  at: number;
+  leaving?: boolean;
+};
 type Ask = {
   title: string;
   text: ReactNode;
@@ -1393,6 +1403,12 @@ type Ask = {
 
 interface UiApi {
   toast: (text: string, tone?: Toast["tone"], action?: ToastAction) => void;
+  /**
+   * Says what to do next (where to find what was installed, a command to
+   * run): shown like a toast, but long enough to read and do it; the big
+   * screen keeps it until it is put away.
+   */
+  note: (text: string, tone?: Toast["tone"]) => void;
   /**
    * Asks first. A Modal; with `anchor` (the control that asks, e.g.
    * `focusAnchor()` for the button just pressed) a Popconfirm at it, for
@@ -1410,15 +1426,27 @@ export function useUi(): UiApi {
   return v;
 }
 
+/** What `toast` and `note` said, for whoever shows it. */
+const ToastsCtx = createContext<{ toasts: Toast[]; dismiss: (id: number) => void; take: () => () => void } | null>(null);
+
+/** Show the messages in place of the corner, as long as the caller is there (the big screen, handheld/Notices.tsx). */
+export function useToasts() {
+  const v = useContext(ToastsCtx);
+  if (!v) throw new Error("UiProvider missing");
+  const { take } = v;
+  useLayoutEffect(() => take(), [take]);
+  return v;
+}
+
 /** At most this many toasts at once; a new one pushes the oldest out. */
 const MAX_TOASTS = 4;
-const TOAST_ICON = { ok: "check", info: "info", warn: "warn", bad: "alert" } as const;
+export const TOAST_ICON = { ok: "check", info: "info", warn: "warn", bad: "alert" } as const;
 
 /** One toast: goes by itself (a thin line shows how soon); the pointer on it holds it. */
 function ToastView({ toast, onDone }: { toast: Toast; onDone: (id: number) => void }) {
   const t = useT();
-  // One that can be undone stays long enough to be read and reached.
-  const life = toast.action ? 10000 : toast.tone === "bad" ? 9000 : 4500;
+  // One that can be undone stays long enough to be read and reached, one that says what to do until it is done.
+  const life = toast.note ? 20000 : toast.action ? 10000 : toast.tone === "bad" ? 9000 : 4500;
   const left = useRef(life);
   const [held, setHeld] = useState(false);
   useEffect(() => {
@@ -1491,6 +1519,8 @@ function Toasts({ toasts, onDone }: { toasts: Toast[]; onDone: (id: number) => v
 
 export function UiProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
+  // Shown by a view of its own (`useToasts`), not in the corner.
+  const [taken, setTaken] = useState(0);
   const [ask, setAsk] = useState<Ask | null>(null);
   const [input, setInput] = useState("");
   const seq = useRef(0);
@@ -1501,16 +1531,22 @@ export function UiProvider({ children }: { children: ReactNode }) {
     window.setTimeout(() => setToasts((all) => all.filter((x) => x.id !== id)), reducedMotion() ? 0 : LEAVE_MS);
   }, []);
 
-  const toast = useCallback((text: string, tone: Toast["tone"] = "ok", action?: ToastAction) => {
+  const say = useCallback((x: Pick<Toast, "text" | "tone" | "action" | "note">) => {
     const id = ++seq.current;
-    setToasts((all) => [...all, { id, text, tone, action }]);
+    setToasts((all) => [...all, { ...x, id, at: performance.now() }]);
+  }, []);
+  const toast = useCallback<UiApi["toast"]>((text, tone = "ok", action) => say({ text, tone, action }), [say]);
+  const note = useCallback<UiApi["note"]>((text, tone = "ok") => say({ text, tone, note: true }), [say]);
+  const take = useCallback(() => {
+    setTaken((n) => n + 1);
+    return () => setTaken((n) => n - 1);
   }, []);
 
-  // Too many on screen: the oldest goes.
+  // Too many in the corner: the oldest goes.
   useEffect(() => {
     const live = toasts.filter((x) => !x.leaving);
-    if (live.length > MAX_TOASTS) dismiss(live[0].id);
-  }, [toasts, dismiss]);
+    if (!taken && live.length > MAX_TOASTS) dismiss(live[0].id);
+  }, [toasts, taken, dismiss]);
 
   // The open dialog. A new one replaces it, and the replaced one counts as
   // cancelled: its caller must not wait forever.
@@ -1555,7 +1591,8 @@ export function UiProvider({ children }: { children: ReactNode }) {
   // One object for the provider's lifetime: pages list `ui` in effect
   // dependencies, and a new object on every toast re-ran those effects, so a
   // failing load toasted, re-ran, and toasted again without end.
-  const value = useMemo(() => ({ toast, confirm, prompt }), [toast, confirm, prompt]);
+  const value = useMemo(() => ({ toast, note, confirm, prompt }), [toast, note, confirm, prompt]);
+  const said = useMemo(() => ({ toasts, dismiss, take }), [toasts, dismiss, take]);
 
   const close = (v: string | null) => {
     const a = asking.current;
@@ -1569,8 +1606,8 @@ export function UiProvider({ children }: { children: ReactNode }) {
 
   return (
     <UiCtx.Provider value={value}>
-      {children}
-      <Toasts toasts={toasts} onDone={dismiss} />
+      <ToastsCtx.Provider value={said}>{children}</ToastsCtx.Provider>
+      {!taken && <Toasts toasts={toasts} onDone={dismiss} />}
       <TooltipLayer />
       {ask && anchored && (
         <PopconfirmBox anchor={ask.anchor!} title={ask.title} text={ask.text} confirm={ask.confirm} danger={ask.danger} onDone={(ok) => close(ok ? "" : null)} />

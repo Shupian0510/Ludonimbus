@@ -43,6 +43,7 @@ import { Guide } from "./Guide";
 import { Keyboard } from "./Keyboard";
 import { Media } from "./Media";
 import { type Button, focusFirst, Glyph, Hints, NavRoot, useButtons, useHighlight } from "./nav";
+import { Notices } from "./Notices";
 import { ReportBig } from "./Report";
 import { SettingsPage } from "./SettingsPage";
 import { Sheet, type SheetItem, useAsk } from "./Sheet";
@@ -222,6 +223,7 @@ function Shell({ onDesktop }: { onDesktop: () => void }) {
           <p className="muted">{overview?.cloud.kind === "none" ? h.noCloud : overview?.cloud.label}</p>
         </Sheet>
       )}
+      <Notices />
     </div>
   );
 }

@@ -231,15 +231,15 @@ export function Guide({ overview, onChanged, onFinish }: { overview: Overview; o
   const deckySave = async () => {
     try {
       const p = await api.deckySaveZip();
-      ui.toast(info?.decky?.droiddeck ? msg().handheld.deckySavedDroid(p) : msg().handheld.deckySaved(p));
+      ui.note(info?.decky?.droiddeck ? msg().handheld.deckySavedDroid(p) : msg().handheld.deckySaved(p));
     } catch (e) {
       ui.toast(errorText(e), "bad");
     }
   };
   const serviceOn = async () => {
     try {
-      const lingering = await api.serviceInstall();
-      ui.toast(lingering ? msg().handheld.serviceStarted : msg().handheld.serviceLinger);
+      if (await api.serviceInstall()) ui.toast(msg().handheld.serviceStarted);
+      else ui.note(msg().handheld.serviceLinger, "info");
       await loadInfo();
     } catch (e) {
       ui.toast(errorText(e), "bad");
@@ -250,7 +250,6 @@ export function Guide({ overview, onChanged, onFinish }: { overview: Overview; o
     if (!name.trim() || name.trim() === overview.deviceName) return;
     try {
       await api.renameDevice(overview.deviceId, name.trim());
-      ui.toast(msg().handheld.renamed, "ok");
       await onChanged();
     } catch (e) {
       ui.toast(errorText(e), "bad");

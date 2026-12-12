@@ -27,10 +27,9 @@ function useHandheldZoom(on: boolean) {
 
 /**
  * The Switches' inboxes, in either view (nxInbox.ts): while backups are being
- * taken in, the activity line (the desktop) or a toast (the big screen, which
- * has no activity line); then a toast with what came of it.
+ * taken in, the desktop's activity line; then a message with what came of it.
  */
-function useNxInboxNews(view: "desktop" | "handheld") {
+function useNxInboxNews() {
   const ui = useUi();
   const working = useRef<ActivityHandle | null>(null);
   useTauriEvent<NxInboxNews>("nx-inbox", (n) => {
@@ -39,7 +38,6 @@ function useNxInboxNews(view: "desktop" | "handheld") {
     const m = msg().nx;
     if (n.taking) {
       working.current ??= startActivity(m.inboxActivity, { detail: n.device ?? undefined });
-      if (view === "handheld" && n.waiting > 0) ui.toast(m.inboxTaking(n.waiting, n.device), "info");
       return;
     }
     working.current?.end();
@@ -55,11 +53,11 @@ function useNxInboxNews(view: "desktop" | "handheld") {
 function Shell({ start, installed }: { start: "desktop" | "handheld"; installed: boolean }) {
   const [view, setView] = useState(start);
   useHandheldZoom(view === "handheld");
-  useNxInboxNews(view);
+  useNxInboxNews();
   // Linux: the AppImage that was opened just installed itself and started this copy.
   const ui = useUi();
   useEffect(() => {
-    if (installed) ui.toast(msg().update.installedHere, "ok");
+    if (installed) ui.note(msg().update.installedHere);
   }, [installed, ui]);
   // Opened again from the Xbox full screen experience or Steam Big Picture.
   useTauriEvent("show-handheld", () => setView("handheld"));
