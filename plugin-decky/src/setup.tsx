@@ -1,14 +1,15 @@
 // Getting started from inside Steam. The plugin is only a panel: where the
 // Ludonimbus app isn't on the device (the plugin came from a plugin store or
-// a ZIP), it says so, and downloads and installs it (main.py's `_Install`).
-// That goes on with the menu closed; a notification says how it ended. Then,
+// a ZIP, or the app was deleted), it says so, and downloads and installs it,
+// or has DroidDeck import it (main.py's `_Install`). That goes on with the
+// menu closed; a notification says how it ended. Then,
 // while no cloud is connected, it opens Ludonimbus's own screen, which is
 // where one is (API 13).
 import { callable } from "@decky/api";
 import { ButtonItem, Navigation, PanelSection, PanelSectionRow, ProgressBar } from "@decky/ui";
 import { useEffect, useState } from "react";
 import { currentAccount, type Call } from "./hands";
-import type { Text } from "./index";
+import type { About, Text } from "./index";
 
 /** How far installing is, as main.py says it. */
 export interface Progress {
@@ -26,7 +27,7 @@ const cancelInstall = callable<[], Progress>("cancel_install");
 
 const ASK_MS = 700;
 /** How to install it by hand. */
-const GUIDE = { "zh-CN": "https://shupian0510.github.io/Ludonimbus/guide/install.html#linux", en: "https://shupian0510.github.io/Ludonimbus/en/guide/install.html#linux" };
+const GUIDE = { "zh-CN": "https://shupian0510.github.io/Ludonimbus/guide/install.html", en: "https://shupian0510.github.io/Ludonimbus/en/guide/install.html" };
 
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
@@ -102,10 +103,10 @@ export function whyNot(t: Text, p: Progress): string {
 
 const mb = (n: number) => Math.round(n / 1024 / 1024);
 
-/** Where Ludonimbus isn't installed. `droiddeck`: DroidDeck installs AppImages, not this. */
-export function Setup({ t, lang, p, droiddeck, version }: { t: Text; lang: string; p: Progress; droiddeck: boolean; version: string }) {
+/** Where Ludonimbus isn't installed. */
+export function Setup({ t, lang, p, here }: { t: Text; lang: string; p: Progress; here: About }) {
   const s = t.setup;
-  if (droiddeck) {
+  if (!here.installs) {
     return (
       <PanelSection>
         <PanelSectionRow>{s.missing}</PanelSectionRow>
@@ -146,13 +147,13 @@ export function Setup({ t, lang, p, droiddeck, version }: { t: Text; lang: strin
     <PanelSection>
       <PanelSectionRow>{failed ? whyNot(t, p) : s.missing}</PanelSectionRow>
       <PanelSectionRow>
-        <ButtonItem layout="below" description={`${s.from} · ${t.plugin(version)}`} onClick={() => void install()}>
+        <ButtonItem layout="below" description={`${s.from} · ${t.plugin(here.version)}`} onClick={() => void install()}>
           {failed ? s.again : s.get}
         </ButtonItem>
       </PanelSectionRow>
       {failed && (
         <PanelSectionRow>
-          <ButtonItem layout="below" onClick={() => Navigation.NavigateToExternalWeb(GUIDE[lang === "zh-CN" ? "zh-CN" : "en"])}>
+          <ButtonItem layout="below" onClick={() => Navigation.NavigateToExternalWeb(`${GUIDE[lang === "zh-CN" ? "zh-CN" : "en"]}#${here.droiddeck ? "droiddeck" : "linux"}`)}>
             {s.byHand}
           </ButtonItem>
         </PanelSectionRow>

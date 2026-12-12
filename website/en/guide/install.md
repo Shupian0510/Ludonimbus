@@ -50,7 +50,7 @@ Later versions update from within the app with one click. More (syncing in Game 
 
 ## DroidDeck {#droiddeck}
 
-1. In DroidDeck, "Import from GitHub" this repository (`Shupian0510/Ludonimbus`); it picks the ARM64 AppImage.
+1. In DroidDeck, enter this repository (`Shupian0510/Ludonimbus`) in **Add an app → GitHub**; it picks the ARM64 AppImage. If you have the Decky plugin first, "Download and install" in its panel does it too.
 2. Opened in DroidDeck, Ludonimbus starts in [big screen mode](../platforms/handheld.md): go through its first-run guide with the controller.
 3. The Decky plugin: install Decky Loader in DroidDeck's **More → Decky** and turn on **Enable**, then click Install in Ludonimbus's guide or under Settings → Steam: the plugin goes straight into DroidDeck's Decky. No Desktop Mode, no script.
 

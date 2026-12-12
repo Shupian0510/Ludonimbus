@@ -50,7 +50,7 @@ Ludonimbus 都在 [GitHub Releases](https://github.com/Shupian0510/Ludonimbus/re
 
 ## DroidDeck {#droiddeck}
 
-1. 在 DroidDeck 里「从 GitHub 导入」这个仓库（`Shupian0510/Ludonimbus`），它会选 ARM64 的 AppImage。
+1. 在 DroidDeck 的「添加应用 → GitHub」里填这个仓库（`Shupian0510/Ludonimbus`），它会选 ARM64 的 AppImage。先有了 Decky 插件时，也可以在插件的面板里按「下载并安装」。
 2. 在 DroidDeck 里打开 Ludonimbus，默认就是[大屏幕模式](../platforms/handheld.md)，新手引导用手柄走完。
 3. Decky 插件：先在 DroidDeck 的 **More → Decky** 里装好 Decky Loader、打开 **Enable**；再在 Ludonimbus 的新手引导或「设置 → Steam」里点「安装」，插件直接装进 DroidDeck 的 Decky。不用切到桌面模式，也不用运行脚本。
 

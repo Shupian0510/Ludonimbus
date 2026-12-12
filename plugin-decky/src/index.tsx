@@ -35,11 +35,12 @@ type Reply<T> = { ok: boolean; status: number; body: T & { error?: string } };
 const request = callable<[method: string, path: string], Reply<any>>("request");
 type Started = { ok: boolean; already?: boolean; error?: "notInstalled" | "failed" | "noAnswer"; detail?: string };
 const startService = callable<[], Started>("start_service");
-/** What main.py knows while nothing answers. `installed`: the app is on this device; `droiddeck`: DroidDeck installs it. */
-interface About {
+/** What main.py knows while nothing answers. `installed`: the app is on this device; `installs`: it can be installed from here. */
+export interface About {
   version: string;
   installed: boolean;
   droiddeck: boolean;
+  installs: boolean;
 }
 const about = callable<[], About>("about");
 
@@ -213,14 +214,16 @@ const TEXT = {
         offline: (detail) => `连不上 GitHub：${detail}`,
         github: (detail) => `GitHub 上没有拿到：${detail}`,
         noBuild: (detail) => `最新版本还不能从这里安装（${detail}）。`,
+        old: (detail) => `最新的正式版（${detail}）比这个插件旧，等新版发布后再安装。`,
         space: (mb) => `空间不够，需要 ${mb} MB。`,
         signature: () => "下载的文件没有通过签名检查，已经删除。",
+        droiddeck: () => "DroidDeck 没有回应。也可以在它的「添加应用 → GitHub」里填 Shupian0510/Ludonimbus。",
         start: (detail) => `已经安装，但后台服务没有回应（${detail}）。`,
         failed: (detail) => `没有装上：${detail}`,
       } as Record<string, (detail: string) => string>,
       again: "重试",
       byHand: "怎样自己安装",
-      droiddeck: "在 DroidDeck 里「从 GitHub 导入」Ludonimbus，打开一次，再回到这里。",
+      droiddeck: "在 DroidDeck 的「添加应用 → GitHub」里填 Shupian0510/Ludonimbus，装好再回到这里。",
       noCloud: "还没有连接云盘。",
       open: "打开 Ludonimbus",
       opening: "正在打开…",
@@ -352,14 +355,16 @@ const TEXT = {
         offline: (detail) => `Couldn't reach GitHub: ${detail}`,
         github: (detail) => `GitHub didn't have it: ${detail}`,
         noBuild: (detail) => `The newest version can't be installed from here yet (${detail}).`,
+        old: (detail) => `The newest release (${detail}) is older than this plugin. Install it once the next one is out.`,
         space: (mb) => `Not enough space: it needs ${mb} MB.`,
         signature: () => "The download didn't pass the signature check and was deleted.",
+        droiddeck: () => "DroidDeck didn't answer. You can also enter Shupian0510/Ludonimbus in its Add an app → GitHub.",
         start: (detail) => `It's installed, but the background service doesn't answer (${detail}).`,
         failed: (detail) => `Couldn't install it: ${detail}`,
       } as Record<string, (detail: string) => string>,
       again: "Try again",
       byHand: "How to install it yourself",
-      droiddeck: "In DroidDeck, use Import from GitHub for Ludonimbus, open it once, then come back here.",
+      droiddeck: "In DroidDeck, open Add an app → GitHub, enter Shupian0510/Ludonimbus, then come back here.",
       noCloud: "No cloud is connected yet.",
       open: "Open Ludonimbus",
       opening: "Opening…",
@@ -1079,14 +1084,18 @@ function Panel() {
   useLive(visible, load);
   const install = useInstall(load);
   useEffect(() => {
-    if (down && visible) about().then(setHere, () => setHere({ version: "", installed: true, droiddeck: false }));
+    if (down && visible) about().then(setHere, () => setHere({ version: "", installed: true, droiddeck: false, installs: false }));
   }, [down, visible, install.step]);
 
   const start = async () => {
     setStarting(true);
     setStartError(null);
     const r = await startService().catch((e) => ({ ok: false, error: "failed" as const, detail: String(e) }));
+    // It may have been deleted since the panel asked: then there is the button that installs it.
+    const now = r.ok ? null : await about().catch(() => null);
     setStarting(false);
+    if (now) setHere(now);
+    if (now && !now.installed) return;
     if (!r.ok) {
       const f = t.startFailed;
       const why = r.error === "notInstalled" ? f.notInstalled : r.error === "noAnswer" ? f.noAnswer(r.detail ?? "") : f.failed(r.detail ?? "");
@@ -1099,7 +1108,7 @@ function Panel() {
     void load();
   };
 
-  if (down && here && (!here.installed || installing(install))) return <Setup t={t} lang={lang} p={install} droiddeck={here.droiddeck} version={here.version} />;
+  if (down && here && (!here.installed || installing(install))) return <Setup t={t} lang={lang} p={install} here={here} />;
   if (down && here) {
     return (
       <PanelSection>

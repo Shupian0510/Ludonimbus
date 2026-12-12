@@ -27,7 +27,7 @@ Installed with `install-linux.sh` before? No need to reinstall: it put Ludonimbu
 
 ### DroidDeck {#droiddeck}
 
-In DroidDeck on Android, "Import from GitHub" picks the latest ARM64 AppImage: use that one. DroidDeck keeps the AppImages it imports, so Ludonimbus doesn't copy itself there, and in-app updates replace that file. You can also import the x86-64 AppImage from **Desktop → Add app → AppImage** with `Use FEX` left at `Auto`; Ludonimbus then turns off accelerated compositing for its window to avoid blank windows and startup crashes.
+In DroidDeck on Android, enter `Shupian0510/Ludonimbus` in **Add an app → GitHub**: it picks the latest ARM64 AppImage, use that one. DroidDeck keeps the AppImages it imports, so Ludonimbus doesn't copy itself there, and in-app updates replace that file. You can also import the x86-64 AppImage in **Add an app → AppImage** with `Use FEX` left at `Auto`; Ludonimbus then turns off accelerated compositing for its window to avoid blank windows and startup crashes.
 
 In DroidDeck it opens in [big screen mode](./handheld.md), the device is named DroidDeck by default and shows as a handheld in the device list. The last step of its first-run guide adds Ludonimbus to Steam and installs the Decky plugin (see [In DroidDeck](#decky-droiddeck)), all with the controller: no Desktop Mode, no script.
 
@@ -71,9 +71,9 @@ If the panel says Ludonimbus isn't running: press "Start Ludonimbus". If that do
 
 #### The plugin came first, without Ludonimbus {#decky-first}
 
-The plugin is only a panel; the Ludonimbus app syncs the saves. When the plugin came from a plugin catalog (DeckyHub, a third-party one, for example) or from `Ludonimbus-decky.zip` on the release page and the app isn't on the device yet, the panel says so:
+The plugin is only a panel; the Ludonimbus app syncs the saves. When the plugin came from a plugin catalog (DeckyHub, a third-party one, for example) or from `Ludonimbus-decky.zip` on the release page and the app isn't on the device yet, or after the app was deleted, the panel says so:
 
-1. Press "Download and install". It downloads the latest AppImage from GitHub (about 110 MB), checks its signature, installs it in your home folder and turns on the background service, the same as downloading and opening it yourself. You can close the menu: a notification tells you when it's done. If the connection breaks, it goes on where it stopped; if it didn't work, press "Try again".
+1. Press "Download and install". It downloads the latest AppImage from GitHub (about 110 MB), checks its signature, installs it in your home folder and turns on the background service, the same as downloading and opening it yourself; in DroidDeck, DroidDeck imports the download and has it in its list of apps. You can close the menu: a notification tells you when it's done. If the connection breaks, it goes on where it stopped; if it didn't work, press "Try again".
 2. Press "Open Ludonimbus". It's added to your Steam library and opens in Game Mode, where the [getting started guide](./handheld.md#the-first-time) connects a cloud and adds games with the controller.
 
 This needs version 1.2.0 or later.
