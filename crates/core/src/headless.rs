@@ -41,7 +41,7 @@ use crate::localapi::{self, Busy, Guard, Host};
 use crate::news::{self, Told};
 use crate::notices::{self, Kind, Teller};
 use crate::played::{Played, Playing, Signs, Sitting};
-use crate::playtime::{self, Via};
+use crate::playtime;
 use crate::state;
 use crate::steamcloud::{self, Polled, Wanted};
 use crate::sync::{self, Ctx, Kept};
@@ -184,10 +184,10 @@ fn follow(played: &mut Played, cfg: &AppConfig, steam: &Running, programs: bool)
             }
         }
     }
-    for (key, sitting) in &look.ended {
+    for (key, sitting, via) in &look.ended {
         log(format!("{key}: ended, after {}s", sitting.played(Utc::now()).num_seconds()));
         if let Some(g) = cfg.game(key) {
-            if let Err(e) = playtime::record_sitting(cfg, g, sitting, Utc::now(), Via::Direct) {
+            if let Err(e) = playtime::record_sitting(cfg, g, sitting, Utc::now(), *via) {
                 log(format!("{key}: playtime: {e:#}"));
             }
         }
@@ -195,7 +195,7 @@ fn follow(played: &mut Played, cfg: &AppConfig, steam: &Running, programs: bool)
     if !(look.started.is_empty() && look.ended.is_empty()) {
         localapi::changes::notify();
     }
-    look.ended.iter().any(|(k, _)| sync::is_owed(k))
+    look.ended.iter().any(|(k, _, _)| sync::is_owed(k))
 }
 
 /// Steam's games, as the tray app keeps them: the ones installed since are
