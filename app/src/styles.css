@@ -4498,6 +4498,9 @@ button.gsync-chip:hover .gsync-tag {
   color: var(--muted);
 }
 .hh-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
   margin-top: 16px;
   padding: 14px 18px;
   border-radius: var(--radius);
@@ -4510,6 +4513,9 @@ button.gsync-chip:hover .gsync-tag {
 }
 .hh-banner p {
   margin: 0;
+}
+.hh-banner > .hh-row {
+  margin: 4px 0;
 }
 .hh-warn {
   color: #f6d49c;
@@ -5421,9 +5427,6 @@ button.gsync-chip:hover .gsync-tag {
 .hh .hh-chip {
   gap: 10px;
 }
-.hh .hh-banner .compare {
-  margin-bottom: 4px;
-}
 .hh-source-head .dev {
   font-weight: 400;
 }
@@ -6193,7 +6196,7 @@ code.sample {
   font-size: 15px;
 }
 .hh-banner-row {
-  display: flex;
+  flex-direction: row;
   align-items: center;
   justify-content: space-between;
   gap: 20px;
