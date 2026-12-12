@@ -140,7 +140,7 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
 
   # Linux (Steam Deck / SteamOS): the same tests, the desktop app must
-  # compile, and the Decky plugin must type-check and build.
+  # compile, and the Decky plugin must type-check, build and pass its tests.
   linux:
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -193,6 +193,7 @@ jobs:
           npm ci
           npm run check
           npm run build
+          python3 -m unittest test_main
       # The report relay runs on the developer's server, built from its own
       # folder (services/report-relay/Dockerfile): not part of the workspace.
       - name: Report relay

@@ -6,13 +6,13 @@ use crate::achievements as ach;
 use crate::config::{self, AppConfig, GameEntry};
 use crate::snapshot::Trigger;
 use crate::sync::{self, Ctx, Outcome, Resolution, Status, StatusReport};
-use crate::{artsync, catchup, checkpoints, discover, games, pause, playtime, savelib, state, steam, steamcloud, tr};
+use crate::{artsync, catchup, checkpoints, discover, games, handheld, pause, playtime, savelib, state, steam, steamcloud, tr};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// A cached status younger than this is returned as is, even with `refresh=1`.
 const FRESH_SECS: i64 = 60;
@@ -176,6 +176,8 @@ fn route(host: &Arc<dyn Host>, req: &Request) -> ApiResult {
         ("POST", ["v1", "steam", "plugin", "ask"]) => steam_plugin::ask(req),
         ("POST", ["v1", "steam", "apps", appid, "report"]) => steam_plugin::report(req, parse_appid(appid)?),
         ("POST", ["v1", "games", key, "steam-cloud", "take-over"]) => steam_plugin::take_over(host, key),
+        // API 13: opening Ludonimbus from inside Steam.
+        ("POST", ["v1", "steam", "ludonimbus"]) => steam_plugin::ludonimbus(account()),
         // API 6: the Steam Deck's panel.
         ("GET", ["v1", "games"]) => games_list(host, q("refresh").is_some_and(|v| v == "1" || v == "true")),
         ("GET", ["v1", "games", key, "status"]) => {
@@ -684,6 +686,7 @@ fn games_list(host: &Arc<dyn Host>, refresh: bool) -> ApiResult {
     Ok(json!({
         "games": games,
         "paused": pause::is_paused(),
+        "cloud": cfg.cloud != config::CloudConfig::None,
         "lang": crate::i18n::current().code(),
         "apiVersion": API_VERSION,
     }))
@@ -1035,6 +1038,47 @@ mod steam_plugin {
         // The account it is for: a plugin that can't read Steam's keeps what
         // it last synced under this one.
         Ok(json!({ "applied": applied.changes, "more": applied.more, "want": want, "account": account }))
+    }
+
+    /// Ludonimbus's own shortcut in `account`'s Steam library, the one that
+    /// opens its big screen: its appid, for the plugin to start. Without
+    /// one, the plugin that asks adds it, and Steam stays open; its images
+    /// follow once this was answered.
+    pub(super) fn ludonimbus(account: Option<&str>) -> ApiResult {
+        // One at a time, with the one added last: Steam takes a moment to
+        // write its shortcuts down, and pressing again must not add another.
+        static ADDED: Mutex<Option<(String, u32, Instant)>> = Mutex::new(None);
+        const WRITTEN_BY: Duration = Duration::from_secs(60);
+        let cfg = config::load()?;
+        let root = steam::root(&cfg).ok_or_else(|| ApiError::new(404, tr!("没有找到 Steam", "Steam not found")))?;
+        let account = account
+            .map(str::to_string)
+            .or_else(|| steam::signed_in_account(Some(&root)))
+            .ok_or_else(|| ApiError::new(409, tr!("没有找到 Steam 账号", "No Steam account found")))?;
+        let mut added = crate::localapi::lock(&ADDED);
+        if let Some(s) = handheld::steam_shortcut(&root, &account) {
+            return Ok(json!({ "ok": true, "appid": s.appid, "added": false }));
+        }
+        if let Some((_, appid, _)) = added.as_ref().filter(|(a, _, at)| *a == account && at.elapsed() < WRITTEN_BY) {
+            return Ok(json!({ "ok": true, "appid": appid, "added": false }));
+        }
+        if !plugin::can_add_shortcut(&account) {
+            return Err(ApiError::new(
+                409,
+                tr!("Steam 插件没有连上 Ludonimbus，请稍后再试", "The Steam plugin isn't connected to Ludonimbus. Try again in a moment"),
+            ));
+        }
+        let (app, args) = crate::paths::self_command().map_err(|e| ApiError::new(500, e.to_string()))?;
+        let appid = steam::add_shortcut_live(&root, &account, &handheld::own_shortcut(&app, &args)).map_err(|e| ApiError::new(409, format!("{e:#}")))?;
+        *added = Some((account.clone(), appid, Instant::now()));
+        if let Some(art) = crate::paths::resource_dir().map(|d| d.join("steam-art")).filter(|d| d.is_dir()) {
+            std::thread::spawn(move || {
+                if let Err(e) = crate::steamart::own_shortcut_art_live(&root, &account, appid, &art) {
+                    log(format!("Ludonimbus's Steam images were not written: {e:#}"));
+                }
+            });
+        }
+        Ok(json!({ "ok": true, "appid": appid, "added": true }))
     }
 
     /// "Hand to Ludonimbus" on a game's page in Steam: the game is backup

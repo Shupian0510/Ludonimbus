@@ -114,7 +114,11 @@ use std::time::{Duration, Instant};
 /// that asks the plugins through this API ([`client`]); the saves of a game
 /// that is being played are uploaded before the device sleeps (`sleep`), and
 /// when the user asks (`checkpoint`).
-pub const API_VERSION: u32 = 12;
+/// API 13 (1.2.0): the game list says whether a cloud is connected
+/// (`cloud`); Ludonimbus's own shortcut in Steam, added when there is none
+/// (`POST /v1/steam/ludonimbus`), for the Decky panel to open it: where the
+/// plugin installed Ludonimbus in Game Mode, nothing else does.
+pub const API_VERSION: u32 = 13;
 
 fn log(msg: impl AsRef<str>) {
     logger::log("agent", msg);

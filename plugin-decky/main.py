@@ -9,12 +9,24 @@ ludonimbus-agent.service`). Where it isn't set up, and where there is no
 systemd at all (DroidDeck), the plugin runs the service itself, with the
 opener Ludonimbus keeps beside its launch wrapper
 (`~/.config/Ludonimbus/bin/ludonimbus-open --agent`): without systemd as
-soon as the plugin is loaded. It stops when the plugin does."""
+soon as the plugin is loaded. It stops when the plugin does.
+
+This plugin is only the panel: Ludonimbus itself syncs the saves. Where it
+isn't installed (the plugin came from a plugin store or a ZIP), the panel
+offers to: the newest release from GitHub, its signature checked as in-app
+updates check it, installs itself ([`_Install`])."""
 
 import asyncio
+import base64
+import hashlib
+import http.client
 import json
 import os
 import pwd
+import re
+import shutil
+import signal
+import ssl
 import subprocess
 import threading
 import time
@@ -24,6 +36,7 @@ import urllib.request
 import decky
 
 SERVICE = "ludonimbus-agent.service"
+FLATPAK = "io.github.shupian0510.ludonimbus"
 # How long a freshly started service has to answer.
 START_WAIT_SECS = 15
 # How long until the plugin runs a service that stopped again.
@@ -98,20 +111,44 @@ def _call(method: str, path: str):
         return {"ok": False, "status": 0, "body": {"error": str(e)}}
 
 
+def _as_user():
+    """To run a program as the Deck's user: its environment, and for
+    `subprocess` whom to run it as, where this backend is root."""
+    env = dict(os.environ)
+    # Decky's own Python libraries (PyInstaller's), which other programs must not load.
+    env.pop("LD_LIBRARY_PATH", None)
+    if env.get("LD_LIBRARY_PATH_ORIG"):
+        env["LD_LIBRARY_PATH"] = env["LD_LIBRARY_PATH_ORIG"]
+    env["HOME"] = _home()
+    who = {}
+    if os.geteuid() == 0 and _user() != "root":
+        try:
+            u = pwd.getpwnam(_user())
+            who = {"user": u.pw_uid, "group": u.pw_gid, "extra_groups": []}
+            env["USER"] = env["LOGNAME"] = u.pw_name
+        except KeyError:
+            pass
+    return env, who
+
+
+def _in_session(env: dict, uid: int) -> dict:
+    """Decky starts plugin backends without the user's session: with the
+    user's runtime folder and session bus, for what talks to systemd."""
+    run = f"/run/user/{uid}"
+    env["XDG_RUNTIME_DIR"] = run
+    env["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={run}/bus"
+    return env
+
+
 def _systemctl(*args: str):
     """`systemctl --user …` for the Deck's user: (exit code, what it said).
-    Decky starts plugin backends without the user's session, so the user's
-    runtime folder and session bus are given; a backend running as root
-    reaches the user's manager with `--machine`."""
-    env = dict(os.environ)
+    A backend running as root reaches the user's manager with `--machine`."""
+    env, _ = _as_user()
     cmd = ["systemctl", "--user"]
     if os.geteuid() == 0:
         cmd.append(f"--machine={_user()}@")
     else:
-        run = f"/run/user/{os.getuid()}"
-        env["XDG_RUNTIME_DIR"] = run
-        env["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={run}/bus"
-        env["HOME"] = _home()
+        _in_session(env, os.getuid())
     try:
         p = subprocess.run(cmd + list(args), env=env, capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.SubprocessError) as e:
@@ -126,6 +163,33 @@ def _service_installed() -> bool:
 
 def _systemd() -> bool:
     return os.path.isdir("/run/systemd/system")
+
+
+def _installed() -> bool:
+    """Ludonimbus is on this device: the Flatpak; or its background service or
+    its opener, and the AppImage that one starts (deleted by hand, it is gone)."""
+    if any(os.path.isdir(os.path.join(d, "app", FLATPAK)) for d in (os.path.join(_home(), ".local", "share", "flatpak"), "/var/lib/flatpak")):
+        return True
+    if not (_service_installed() or os.path.isfile(_opener())):
+        return False
+    try:
+        with open(os.path.join(os.path.dirname(_opener()), "app-path"), "r", encoding="utf-8") as f:
+            app = f.read().strip()
+    except (OSError, ValueError):
+        return True
+    return not app.endswith(".AppImage") or os.path.isfile(app)
+
+
+def _droiddeck() -> bool:
+    """DroidDeck (Android) keeps the AppImages it imports itself and starts
+    them from its own list: Ludonimbus is installed there, not from here."""
+    if os.path.exists("/usr/local/bin/droiddeck-appimage-run") or "droiddeck-fex" in os.environ.get("FEX_APP_CONFIG_LOCATION", ""):
+        return True
+    try:
+        with open("/proc/version", "r", encoding="utf-8", errors="replace") as f:
+            return os.uname().machine == "aarch64" and "android" in f.read().lower()
+    except OSError:
+        return False
 
 
 def _log_file() -> str:
@@ -154,20 +218,7 @@ def _run_agent():
     _tried = time.monotonic()
     if _own is not None and _own.poll() is None:
         return None
-    env = dict(os.environ)
-    # Decky's own Python libraries (PyInstaller's), which other programs must not load.
-    env.pop("LD_LIBRARY_PATH", None)
-    if env.get("LD_LIBRARY_PATH_ORIG"):
-        env["LD_LIBRARY_PATH"] = env["LD_LIBRARY_PATH_ORIG"]
-    env["HOME"] = _home()
-    kw = {}
-    if os.geteuid() == 0 and _user() != "root":
-        try:
-            u = pwd.getpwnam(_user())
-            kw = {"user": u.pw_uid, "group": u.pw_gid, "extra_groups": []}
-            env["USER"] = env["LOGNAME"] = u.pw_name
-        except KeyError:
-            pass
+    env, who = _as_user()
     # The shell opens the script: nothing depends on how it may be executed.
     cmd = ["/bin/sh", _opener(), "--agent", "--parent", str(os.getpid())]
     try:
@@ -179,7 +230,7 @@ def _run_agent():
         # Plainly, then without a session of its own.
         for more in ({"start_new_session": True}, {}):
             try:
-                _own = subprocess.Popen(cmd, env=env, cwd="/", stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, **more, **kw)
+                _own = subprocess.Popen(cmd, env=env, cwd="/", stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, **more, **who)
                 decky.logger.info("running the background service (pid %s): %s", _own.pid, cmd)
                 return None
             except (OSError, ValueError, subprocess.SubprocessError) as e:
@@ -236,6 +287,365 @@ def _start_now():
     return {"ok": False, "error": "noAnswer", "detail": state}
 
 
+# --- Installing Ludonimbus ------------------------------------------------
+
+# Ludonimbus's releases. The newest one's `latest.json` is what in-app
+# updates read: its version, and the signature of each system's file.
+RELEASES = "https://github.com/Shupian0510/Ludonimbus/releases"
+# The public half of the key every release is signed with, as in-app updates
+# know it (`plugins.updater.pubkey` in app/src-tauri/tauri.conf.json; test_main.py compares).
+KEY = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDk5NUY4Qjk5OUJGNkZDQjgKUldTNC9QYWJtWXRmbVRpWjlFOU9OcTNNUy9YWEVLK2UrOWxvT2RoUEVabmlQVHhISmRTa0ZxMS8K"
+# The first version that installs itself when told to (`--install`).
+FIRST = (1, 2, 0)
+# A connection that stands still this long is made again, going on where it stopped;
+# after these pauses without a single byte more, it is given up.
+STALLED_SECS = 20
+PAUSES = (2, 4, 8, 15)
+# The most `latest.json` and the AppImage (about 110 MB) may be.
+MOST_JSON = 1 << 20
+MOST = 600 << 20
+# Beside the AppImage, downloaded and then installed: the launch wrapper and Ludusavi.
+SPARE = 150 << 20
+# How long the AppImage has to install itself and start the service.
+INSTALL_SECS = 180
+# How far installing is (`install_state`): not begun.
+NOTHING = {"step": "idle", "version": "", "done": 0, "total": 0, "error": "", "detail": ""}
+
+
+class _Stopped(Exception):
+    """The user cancelled, or the plugin goes."""
+
+
+class _Failed(Exception):
+    """Why Ludonimbus wasn't installed: `error` for the panel's words, `detail` in those of what failed."""
+
+    def __init__(self, error: str, detail: str = ""):
+        super().__init__(f"{error}: {detail}")
+        self.error = error
+        self.detail = detail
+
+
+# Ed25519 (RFC 8032), only to check signatures: Decky's Python has none of it.
+# Points are (X, Y, Z, T) with x = X/Z, y = Y/Z, xy = T/Z.
+_P = 2**255 - 19
+_ORDER = 2**252 + 27742317777372353535851937790883648493
+_D = -121665 * pow(121666, -1, _P) % _P
+
+
+def _point(raw: bytes):
+    """The point these 32 bytes stand for; `None` for none."""
+    y = int.from_bytes(raw, "little")
+    odd, y = y >> 255, y & ((1 << 255) - 1)
+    if y >= _P:
+        return None
+    square = (y * y - 1) * pow(_D * y * y + 1, -1, _P) % _P
+    x = pow(square, (_P + 3) // 8, _P)
+    if (x * x - square) % _P:
+        x = x * pow(2, (_P - 1) // 4, _P) % _P
+    if (x * x - square) % _P or (x == 0 and odd):
+        return None
+    if x & 1 != odd:
+        x = _P - x
+    return (x, y, 1, x * y % _P)
+
+
+def _add(p, q):
+    a, b = (p[1] - p[0]) * (q[1] - q[0]) % _P, (p[1] + p[0]) * (q[1] + q[0]) % _P
+    c, d = 2 * p[3] * q[3] * _D % _P, 2 * p[2] * q[2] % _P
+    e, f, g, h = b - a, d - c, d + c, b + a
+    return (e * f % _P, g * h % _P, f * g % _P, e * h % _P)
+
+
+def _times(n: int, p):
+    q = (0, 1, 1, 0)
+    while n:
+        if n & 1:
+            q = _add(q, p)
+        p = _add(p, p)
+        n >>= 1
+    return q
+
+
+_BASE = _point((4 * pow(5, -1, _P) % _P).to_bytes(32, "little"))
+
+
+def _signed(key: bytes, message: bytes, signature: bytes) -> bool:
+    """`signature` (64 bytes) is `key`'s over `message`."""
+    if len(key) != 32 or len(signature) != 64:
+        return False
+    a, r = _point(key), _point(signature[:32])
+    s = int.from_bytes(signature[32:], "little")
+    if a is None or r is None or s >= _ORDER:
+        return False
+    k = int.from_bytes(hashlib.sha512(signature[:32] + key + message).digest(), "little") % _ORDER
+    p, q = _times(s, _BASE), _add(r, _times(k, a))
+    return (p[0] * q[2] - q[0] * p[2]) % _P == 0 and (p[1] * q[2] - q[1] * p[2]) % _P == 0
+
+
+def _genuine(signature: str, digest: bytes, name: str) -> bool:
+    """The file with this BLAKE2b digest is the release's `name`:
+    `signature` is minisign's, as `latest.json` has it (base64 of its four
+    lines), over the digest; and over that signature with its comment, which
+    says the file's name and so its version."""
+    try:
+        key = base64.b64decode(base64.b64decode(KEY).decode().splitlines()[1], validate=True)
+        _, file, comment, both = base64.b64decode(signature, validate=True).decode().splitlines()[:4]
+        file, both = base64.b64decode(file, validate=True), base64.b64decode(both, validate=True)
+    except (ValueError, IndexError):
+        return False
+    said = comment.removeprefix("trusted comment: ")
+    # "ED": of the digest, not the file itself; then the key's number, as in the key.
+    return (
+        file[:2] == b"ED"
+        and file[2:10] == key[2:10]
+        and _signed(key[10:], digest, file[10:])
+        and _signed(key[10:], file[10:] + said.encode(), both)
+        and f"file:{name}" in said.split("\t")
+    )
+
+
+class _HttpsOnly(urllib.request.HTTPRedirectHandler):
+    """GitHub sends downloads on to its storage: there, too, only over HTTPS."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not newurl.startswith("https://"):
+            raise urllib.error.HTTPError(req.full_url, code, f"redirect to {newurl}", headers, fp)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _web():
+    """What downloads from GitHub. Decky's Python looks for certificates
+    where its build machine keeps them, and finds none on a Deck: the ones
+    it brings along (certifi's) and the system's."""
+    tls = ssl.create_default_context()
+    files = ["/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/ca-bundle.pem"]
+    try:
+        import certifi
+
+        files.insert(0, certifi.where())
+    except ImportError:
+        pass
+    for file in files:
+        try:
+            tls.load_verify_locations(cafile=file)
+        except OSError:
+            pass
+    web = urllib.request.build_opener(urllib.request.HTTPSHandler(context=tls), _HttpsOnly())
+    web.addheaders = [("User-Agent", "Ludonimbus-Decky")]
+    return web
+
+
+def _downloads() -> str:
+    return os.path.join(getattr(decky, "DECKY_PLUGIN_RUNTIME_DIR", None) or os.path.join(_home(), ".cache", "ludonimbus"), "download")
+
+
+class _Install:
+    """Ludonimbus onto this device, in a thread of its own: it goes on while
+    the menu is closed, and the panel asks how far it is (`install_state`).
+
+    `download`: the newest release's AppImage for this processor, from
+    GitHub; `check`: its signature; `install`: it installs itself as
+    opening it on the desktop does (`--install`, core::selfinstall): into
+    the home folder, with its menu entry, launch wrapper and background
+    service; `start`: until the service answers. Then `done`, or `failed`
+    with `error` and `detail`: what the download has by then is kept for the
+    next try."""
+
+    def __init__(self, lang: str, before=None):
+        self.lang = lang if lang in ("zh-CN", "en") else "en"
+        # The one cancelled before this, whose connection may still be closing.
+        self.before = before
+        self.stop = threading.Event()
+        self.said = {**NOTHING, "step": "download"}
+        self.thread = threading.Thread(target=self.run, name="install", daemon=True)
+        self.thread.start()
+
+    def step(self, step: str, **more):
+        with _install_lock:
+            if self.stop.is_set():
+                raise _Stopped
+            self.said = {**self.said, "step": step, **more}
+
+    def run(self):
+        if self.before is not None:
+            self.before.thread.join()
+            self.before = None
+        try:
+            self.install()
+            self.step("done")
+            decky.logger.info("installed Ludonimbus %s", self.said["version"])
+        except _Stopped:
+            shutil.rmtree(_downloads(), ignore_errors=True)
+            decky.logger.info("installing Ludonimbus was cancelled")
+        except Exception as e:  # whatever it is, the panel says it
+            why = e if isinstance(e, _Failed) else _Failed("failed", f"{type(e).__name__}: {e}")
+            decky.logger.error("Ludonimbus wasn't installed (%s): %s", self.said["step"], why)
+            self.said = {**self.said, "step": "failed", "error": why.error, "detail": why.detail}
+
+    def install(self):
+        machine = os.uname().machine
+        if machine not in ("x86_64", "aarch64"):
+            raise _Failed("noBuild", machine)
+        folder = _downloads()
+        os.makedirs(folder, exist_ok=True)
+        web = _web()
+        version, signature = self.newest(web, folder, machine)
+        name = f"Ludonimbus-{version}-{machine}.AppImage"
+        file = os.path.join(folder, name)
+        for other in os.listdir(folder):
+            if other != name:
+                os.remove(os.path.join(folder, other))
+        self.step("download", version=version)
+        self.fetch(web, f"{RELEASES}/download/v{version}/{name}", file, MOST, show=True)
+        self.step("check")
+        digest = hashlib.blake2b()
+        with open(file, "rb") as f:
+            while part := f.read(1 << 20):
+                digest.update(part)
+        if not _genuine(signature, digest.digest(), name):
+            os.remove(file)
+            raise _Failed("signature", name)
+        self.step("install")
+        self.run_appimage(file)
+        os.remove(file)
+        self.step("start")
+        started = _start()
+        if not started["ok"]:
+            raise _Failed("start", started.get("detail", ""))
+
+    def newest(self, web, folder: str, machine: str):
+        """The newest release: its version, and its AppImage's signature."""
+        file = os.path.join(folder, "latest.json")
+        try:
+            os.remove(file)
+        except OSError:
+            pass
+        self.fetch(web, f"{RELEASES}/latest/download/latest.json", file, MOST_JSON)
+        try:
+            with open(file, "r", encoding="utf-8") as f:
+                release = json.load(f)
+            version, signature = release["version"], release["platforms"][f"linux-{machine}"]["signature"]
+            numbers = tuple(int(n) for n in re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", version).groups())
+        except (ValueError, KeyError, TypeError, AttributeError) as e:
+            raise _Failed("noBuild", f"latest.json: {type(e).__name__} {e}") from e
+        if numbers < FIRST:
+            raise _Failed("noBuild", f"v{version}")
+        return version, signature
+
+    def fetch(self, web, url: str, file: str, most: int, show: bool = False):
+        """`url` into `file`, going on where it stopped whenever the
+        connection breaks; with `show`, the panel sees how far it is."""
+        have = os.path.getsize(file) if os.path.exists(file) else 0
+        failed = 0
+        with open(file, "ab") as f:
+            while True:
+                before = have
+                try:
+                    with web.open(urllib.request.Request(url, headers={"Range": f"bytes={have}-"} if have else {}), timeout=STALLED_SECS) as r:
+                        if have and r.status != 206:
+                            f.truncate(0)
+                            have = 0
+                        total = have + int(r.headers.get("Content-Length") or 0)
+                        # The rest of it, and the copy that is installed.
+                        need = 2 * total - have + SPARE
+                        if show and shutil.disk_usage(os.path.dirname(file)).free < need:
+                            raise _Failed("space", str(need >> 20))
+                        while chunk := r.read1(1 << 18):
+                            have += len(chunk)
+                            if max(have, total) > most:
+                                raise _Failed("noBuild", f"{max(have, total)} bytes")
+                            self.step("download", **({"done": have, "total": total} if show else {}))
+                            try:
+                                f.write(chunk)
+                                f.flush()
+                            except OSError as e:
+                                # The disk, not the connection.
+                                raise _Failed("failed", str(e)) from e
+                    if have >= total:
+                        return
+                    why = f"{have} / {total}"
+                except urllib.error.HTTPError as e:
+                    e.close()
+                    why = f"HTTP {e.code} {e.msg}"
+                    if e.code == 416 and have:
+                        if (e.headers.get("Content-Range") or "").endswith(f"/{have}"):
+                            # All of it is here: last time it was installing that failed.
+                            return
+                        f.truncate(0)
+                        have = before = 0
+                    elif e.code < 500 and e.code not in (408, 429):
+                        raise _Failed("github", why) from e
+                except (OSError, http.client.HTTPException) as e:
+                    cause = getattr(e, "reason", None) or e
+                    why = str(cause) or type(cause).__name__
+                    if isinstance(cause, ssl.SSLCertVerificationError):
+                        raise _Failed("offline", why) from e
+                failed = 0 if have > before else failed + 1
+                decky.logger.warning("downloading %s stopped at %s bytes: %s", url, have, why)
+                if failed > len(PAUSES):
+                    raise _Failed("offline", why)
+                if self.stop.wait(PAUSES[max(failed - 1, 0)]):
+                    raise _Stopped
+
+    def run_appimage(self, file: str):
+        """Run the AppImage with `--install`; what it says last is why, when it fails."""
+        os.chmod(file, 0o755)
+        env, who = _as_user()
+        _in_session(env, who.get("user", os.getuid()))
+        p = subprocess.Popen(
+            [file, "--install", "--lang", self.lang],
+            env=env,
+            cwd="/",
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            encoding="utf-8",
+            errors="replace",
+            start_new_session=True,
+            **who,
+        )
+        try:
+            said, _ = p.communicate(timeout=INSTALL_SECS)
+        except subprocess.TimeoutExpired:
+            os.killpg(p.pid, signal.SIGKILL)
+            p.wait()
+            raise _Failed("install", f"{INSTALL_SECS} s") from None
+        lines = [line.strip() for line in said.splitlines() if line.strip()]
+        for line in lines:
+            decky.logger.info("--install: %s", line)
+        if p.returncode != 0:
+            raise _Failed("install", lines[-1][:300] if lines else f"exit {p.returncode}")
+
+
+# The one going on, or that ended last; `None`: none, or cancelled (then that is `_cancelled`).
+_installing = None
+_cancelled = None
+_install_lock = threading.Lock()
+
+
+def _install_state() -> dict:
+    run = _installing
+    return dict(run.said if run is not None else NOTHING)
+
+
+def _start_install(lang: str) -> dict:
+    global _installing, _cancelled
+    with _install_lock:
+        if _installing is None or _installing.said["step"] in ("done", "failed"):
+            _installing, _cancelled = _Install(lang, _cancelled), None
+        return dict(_installing.said)
+
+
+def _cancel_install() -> dict:
+    """While it can be: once the AppImage installs itself, it goes on to the end."""
+    global _installing, _cancelled
+    with _install_lock:
+        if _installing is not None and _installing.said["step"] not in ("install", "start"):
+            _installing.stop.set()
+            _installing, _cancelled = None, _installing
+    return _install_state()
+
+
 class Plugin:
     async def request(self, method: str, path: str):
         """Call the local API. Returns {"ok": bool, "status": int, "body": ...}."""
@@ -251,19 +661,41 @@ class Plugin:
 
     async def about(self):
         """What the panel says when nothing answers: this plugin's version, and whether it can run the service."""
-        return {"version": getattr(decky, "DECKY_PLUGIN_VERSION", "") or "", "systemd": _systemd(), "opener": os.path.isfile(_opener()), "log": _log_file()}
+        return {
+            "version": getattr(decky, "DECKY_PLUGIN_VERSION", "") or "",
+            "systemd": _systemd(),
+            "opener": os.path.isfile(_opener()),
+            "installed": _installed(),
+            "droiddeck": _droiddeck(),
+            "log": _log_file(),
+        }
 
     async def start_service(self):
         """Start the background service and wait until it answers.
         Returns {"ok": bool, "error": "notInstalled" | "failed" | "noAnswer", "detail": str}."""
         return await asyncio.get_running_loop().run_in_executor(None, _start)
 
+    async def install_app(self, lang: str):
+        """Download and install Ludonimbus (`_Install`), in the language the
+        panel is in ("zh-CN" or "en"); at once, with how far it is."""
+        return _start_install(lang)
+
+    async def install_state(self):
+        """Returns {"step": "idle" | "download" | "check" | "install" | "start" | "done" | "failed",
+        "version": str, "done": int, "total": int, "error": str, "detail": str}."""
+        return _install_state()
+
+    async def cancel_install(self):
+        return _cancel_install()
+
     async def _main(self):
         decky.logger.info("Ludonimbus plugin %s loaded; agent file: %s, systemd: %s, opener there: %s", getattr(decky, "DECKY_PLUGIN_VERSION", "?"), _agent_file(), _systemd(), os.path.isfile(_opener()))
+        shutil.rmtree(_downloads(), ignore_errors=True)
         # No systemd (DroidDeck): nothing else runs the background service.
         if not _systemd():
             asyncio.get_running_loop().run_in_executor(None, _start)
 
     async def _unload(self):
+        _cancel_install()
         _stop_agent()
 

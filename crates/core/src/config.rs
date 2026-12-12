@@ -862,9 +862,54 @@ pub fn update<T>(f: impl FnOnce(&mut AppConfig) -> Result<T>) -> Result<T> {
     Ok(out)
 }
 
+/// The interface language of a device nobody has used yet ([`is_empty`]):
+/// `lang` ("zh-CN" or "en"), unless the system says that one anyway. The
+/// Decky plugin installs Ludonimbus with the language Steam is in: SteamOS
+/// itself stays in English whatever the user picked in Steam.
+pub fn first_language(lang: &str) -> Result<()> {
+    if !matches!(lang, "zh-CN" | "en") || lang == crate::i18n::system().code() {
+        return Ok(());
+    }
+    update(|c| {
+        if is_empty(c) && c.language == AppConfig::default().language {
+            c.language = lang.to_string();
+        }
+        Ok(())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Only where nobody chose anything yet, and only what the system
+    /// doesn't say already.
+    #[test]
+    fn a_new_device_starts_in_the_language_steam_is_in() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut env = paths::TestEnv::new();
+        env.set("LUDONIMBUS_HOME", tmp.path());
+        env.set("LUDONIMBUS_LANG", "en");
+        first_language("en").unwrap();
+        first_language("schinese").unwrap();
+        assert!(!paths::config_file().exists(), "nothing to write down");
+        first_language("zh-CN").unwrap();
+        assert_eq!(load().unwrap().language, "zh-CN");
+        // Chosen since, or in use: left alone.
+        for used in [|c: &mut AppConfig| c.language = "en".into(), |c: &mut AppConfig| c.cloud = CloudConfig::LocalFolder { path: "cloud".into() }] {
+            std::fs::remove_file(paths::config_file()).unwrap();
+            let _ = std::fs::remove_file(paths::config_file().with_file_name("config.last.json"));
+            update(|c| {
+                used(c);
+                Ok(())
+            })
+            .unwrap();
+            let before = load().unwrap().language;
+            first_language("zh-CN").unwrap();
+            assert_eq!(load().unwrap().language, before);
+        }
+        crate::i18n::set("system");
+    }
 
     #[test]
     fn a_cloud_kind_is_the_kind_its_config_has_in_json() {
