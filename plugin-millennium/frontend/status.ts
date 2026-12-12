@@ -28,6 +28,8 @@ export interface GameStatus {
 	lastSyncAt: string | null;
 	lastSyncedDevice: string | null;
 	cloudHead: { deviceName: string; createdAt: string } | null;
+	/** API 7: the saves here as the last check found them. */
+	local?: { files: number } | null;
 	pending: number;
 	conflict: boolean;
 	lastError: string | null;
@@ -295,6 +297,7 @@ const TEXTS = {
 		cloudNewer: (device: string | null) => (device ? `云端有更新的存档（${device}）` : '云端有更新的存档'),
 		canRestore: '本机没有存档，可从云端恢复',
 		savesMissing: '本机存档不见了，云端还有',
+		someMissing: '本机少了部分存档，云端还有',
 		paused: '同步已暂停',
 		conflict: '存档冲突，点击选择保留哪一份',
 		offline: (pending: number) => (pending > 0 ? `云端无法访问，${pending} 个版本待上传` : '云端暂时无法访问'),
@@ -394,6 +397,7 @@ const TEXTS = {
 		cloudNewer: (device: string | null) => (device ? `Newer saves in the cloud (${device})` : 'Newer saves in the cloud'),
 		canRestore: 'No saves on this PC; can restore from the cloud',
 		savesMissing: 'Saves missing here; the cloud still has them',
+		someMissing: 'Some saves missing here; the cloud still has them',
 		paused: 'Syncing is paused',
 		conflict: 'Save conflict; click to choose which to keep',
 		offline: (pending: number) =>
@@ -576,7 +580,7 @@ export function describe(reply: Reply | null, appId: string): View | null {
 		case 'canRestore':
 			return { ...base, text: m.canRestore, tone: 'info', canSync };
 		case 'savesMissing':
-			return { ...base, text: m.savesMissing, tone: 'warn', canSync };
+			return { ...base, text: g.local?.files ? m.someMissing : m.savesMissing, tone: 'warn', canSync };
 		case 'conflict':
 			return { ...base, text: m.conflict, tone: 'warn' };
 		case 'offline':

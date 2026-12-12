@@ -85,6 +85,8 @@ export const format = {
     empty: "暂无存档",
     error: "出错",
   },
+  /** `savesMissing` while other saves of the game are here. */
+  someMissing: "本机少了部分存档",
   outcome: {
     upToDate: (name?: string) => `${q(name)}已是最新`,
     uploaded: (name?: string) => `${q(name)}已上传到云端`,
@@ -96,6 +98,8 @@ export const format = {
     offline: (message: string) => `云端暂时无法访问：${message}`,
     /** A newer version stayed in the cloud; `why` is one of `skip`. */
     skipped: (name: string | undefined, why: string) => `${q(name)}云端有更新的存档，没有写进这里：${why}`,
+    /** Saves are missing here, and a sync left it at that. */
+    missing: (name?: string) => `${q(name)}有存档不在本机（放它的文件夹不见了，或者磁盘没接上）。云端还有，这次没有写回来`,
     changed: (name?: string) => `${q(name)}选的时候看到的存档已经变了（另一台设备刚上传，或这里的存档变了），什么都没写入。请看过现在的两份再选`,
   },
   /** Why a sync left a newer version in the cloud (sync::Skip). */
@@ -104,7 +108,6 @@ export const format = {
     xboxContainers: "写入 Xbox 版是实验性的，要你自己点同步",
     tooNew: (version: string) => `它是游戏 ${version} 存的，比这里的新`,
     notByItself: "不经 Steam 启动的游戏，要你自己点同步",
-    savesMissing: "这里的存档不见了，要你自己从云端恢复",
   },
   health: {
     ok: "从 Steam 启动时会自动同步",
@@ -1722,6 +1725,13 @@ export const game = {
   /** What each choice of a conflict does besides its name (the same words as the question before launch). */
   useCloudNote: "本机现在的存档会先保留，可以撤销",
   useLocalNote: "云端那份留在「存档」里，可以再恢复",
+  /** Some saves are missing here (`format.someMissing`), others aren't. */
+  someMissing: {
+    hint: (folders: string[]) =>
+      `${folders.length ? `这里不见了，或者读不了：${folders.join("、")}。` : "有一个放存档的文件夹不见了，或者读不了。"}可能是磁盘没接上，也可能改了名或者被删了。里面的存档云端还有，没有当成删除上传，别的设备不受影响。文件夹回来就恢复正常。`,
+    back: "只写回不见了的，本机有的不动",
+    keep: "不见了的当作已删除，别的设备也会跟着删；原来那份留在「存档」里",
+  },
   lastError: (e: string) => `上次同步出错：${e}`,
   pending: (n: number) => `有 ${n} 个版本等待上传（云端恢复访问后自动上传）。`,
   steamTitle: "Steam 自动同步",

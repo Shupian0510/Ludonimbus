@@ -253,7 +253,7 @@ function cardStatus(c: Card): { tone: "ok" | "warn" | "bad" | "info" | "muted"; 
     : g && notBackedUp(g)
       ? { tone: "muted", label: t.library.idle, icon: "eye" }
       : g?.lastCheck
-        ? statusInfo(g.lastCheck.status)
+        ? statusInfo(g.lastCheck.status, g.lastCheck.localFiles)
         : g
           ? { tone: "muted", label: t.library.notChecked, icon: "clock" }
           : { tone: "muted", label: t.savelib.cloudOnly, icon: "cloud" };
@@ -795,7 +795,7 @@ function Game({
   const backups = data ? data.snapshots.filter((s) => s.locked).length : 0;
   const status = game
     ? check
-      ? statusInfo(check.status)
+      ? statusInfo(check.status, check.localFiles)
       : { tone: "muted" as const, label: t.library.notChecked, icon: "clock" }
     : { tone: "muted" as const, label: t.savelib.cloudOnly, icon: "cloud" };
   const playtime = game?.playtime.totalSecs ?? cloud?.playtime?.totalSecs ?? 0;
@@ -918,6 +918,27 @@ function Game({
                 <p className="hh-caption">
                   <Icon name="shield" size={20} />
                   {h.useLocal}: {t.game.useLocalNote}
+                </p>
+              </div>
+            )}
+            {game && !conflict && check?.status === "savesMissing" && check.localFiles > 0 && check.head && (
+              // Some saves are missing here, the others aren't (the desktop's Progress.tsx): written back, or the ones here are all there are.
+              <div className="hh-banner warn">
+                <p>
+                  <b>{t.format.someMissing}</b>
+                </p>
+                <p className="muted">{t.game.someMissing.hint(check.missing ?? [])}</p>
+                <div className="hh-row">
+                  <button data-nav onClick={() => sync("cloud")} disabled={busy || game.running}>
+                    <Icon name="download" size={22} /> {t.savelib.addTitle}
+                  </button>
+                  <button data-nav onClick={() => sync("local")} disabled={busy || game.running}>
+                    {h.useLocal}
+                  </button>
+                </div>
+                <p className="hh-caption">
+                  <Icon name="shield" size={20} />
+                  {h.useLocal}: {t.game.someMissing.keep}
                 </p>
               </div>
             )}

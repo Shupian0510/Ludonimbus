@@ -271,7 +271,7 @@ pub fn take_from(ctx: &Ctx, game: &GameEntry, line: &str, id: &str) -> Result<Ou
     crate::join::no_place(game, &all)?;
     let files = crate::join::held(game, &all);
     // Another line's version: folders worked out for it serve this copy only.
-    let how = snapshot::Restore { scanned: meta.scanned.as_deref(), keep_places: false };
+    let how = snapshot::Restore { scanned: meta.scanned.as_deref(), ..Default::default() };
     let only: Option<Vec<String>> = (files.len() != all.len()).then(|| files.iter().map(|f| f.path.clone()).collect());
     let work = paths::staging_dir().join(format!("take-{id}"));
     let _ = std::fs::remove_dir_all(&work);
@@ -301,7 +301,7 @@ pub fn take_from(ctx: &Ctx, game: &GameEntry, line: &str, id: &str) -> Result<Ou
     // files of the line it is on.
     let after = match crate::join::by_rule(game) {
         Some(_) => s.local()?,
-        None => carrying_from(Some(cloud), game, Some((&place, &view)), &manifest, &left_out, true, snapshot::local_state(game)?)?,
+        None => carrying_from(Some(cloud), game, Some((&place, &view)), &manifest, &left_out, &[], true, snapshot::local_state(game)?)?,
     };
     let loc = local_of(&after, &state::game(&game.key));
     let Action::Push { bases, parent } = decide::settle(&loc, &s.line.view) else { return Ok(Outcome::NothingToSave) };

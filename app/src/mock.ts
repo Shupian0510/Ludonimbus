@@ -545,6 +545,8 @@ const checks: Record<string, StatusReport> = {
   "ryujinx-0100e65002bb8000": { ...report("ryujinx-0100e65002bb8000", "cloudNewer", 4, 398000), tooNew: "1.6.15" },
 };
 if (!mockScene) checks["slay-the-spire"] = { ...report("slay-the-spire", "synced", 6, 48200), incomplete: true };
+// One of the folders the game keeps its saves in is gone: the others are here.
+if (mockScene === "game-detail-missing") checks["zelda-oot-longshot"] = { ...report("zelda-oot-longshot", "savesMissing", 11, 1048576), missing: ["E:\\Games\\Longshot\\save"] };
 
 /** What a sample version's saves are (savelib.rs `format_of`), from its other fields. */
 function mockFormat(g: Pick<GameView, "adapter" | "saves" | "installedBy" | "source"> & { store?: GameView["store"] }): SaveFormat {

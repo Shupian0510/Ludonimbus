@@ -1,7 +1,7 @@
 //! Files of a line that a device doesn't hold. A version it makes carries
 //! them over from the version it is based on ([`carry`]), and the saves
 //! here are compared with them along ([`local_here`]): a file that is not
-//! here says nothing about whether it was deleted. There are two kinds:
+//! here says nothing about whether it was deleted. There are three kinds:
 //!
 //! - **Another platform's.** A version of a game that shares another
 //!   platform's save line through a rule ([`crate::join::by_rule`]) has no
@@ -10,6 +10,11 @@
 //!   among the game's saves here: a restore left them out
 //!   ([`crate::state::LeftOut`]). Save locations are each device's own, so
 //!   one device may keep fewer of a game's files than another.
+//! - **Unseen.** Files of that version the scan here couldn't look for: the
+//!   folder they belong in isn't there (a drive that is out, a folder
+//!   someone removed) or can't be read ([`LocalState::unseen`]). They are
+//!   missing here, and the game shows it ([`super::Status::SavesMissing`]).
+//!   They count again with every scan, and are never noted.
 //!
 //! And a version another platform's newer game wrote may be one the game
 //! here can't load ([`too_new`]); a sync nobody chose leaves it in the cloud
@@ -30,19 +35,16 @@ use std::path::PathBuf;
 
 /// The manifest of the version this device is at on the game's line, when
 /// this device kept it ([`remember_base`]).
-fn known_base(key: &str, st: &GameState) -> Option<Manifest> {
+pub(super) fn known_base(key: &str, st: &GameState) -> Option<Manifest> {
     let manifest: Manifest = serde_json::from_slice(&std::fs::read(base_file(key)).ok()?).ok()?;
     (Some(&manifest.id) == st.last_synced_id.as_ref()).then_some(manifest)
 }
 
 /// The version of the line a new version carries over from the files this
-/// device doesn't hold: the one this device is at, else the line's newest.
-/// At most one read (a manifest is read once and then kept), none when this
-/// device kept the one it is at.
+/// device doesn't hold, when this device didn't keep the one it is at
+/// ([`known_base`]): that one, else the line's newest. One read; the one
+/// this device is at is then kept.
 fn carry_source(cloud: Option<&Cloud>, game: &GameEntry, st: &GameState, line: Option<(&Place, &LineView)>) -> Result<Option<Manifest>> {
-    if let Some(m) = known_base(&game.key, st) {
-        return Ok(Some(m));
-    }
     let (Some(cloud), Some((place, view))) = (cloud, line) else { return Ok(None) };
     let at = st.last_synced_id.as_deref().filter(|id| view.get(id).is_some());
     let Some(id) = at.or_else(|| view.head_entries().last().map(|h| h.id.as_str())) else { return Ok(None) };
@@ -62,7 +64,7 @@ fn carried_dir(key: &str) -> PathBuf {
 /// holds each ([`FileRef::pack`]), and nothing of them uploaded. They are
 /// the files a version that shares another platform's line through a rule
 /// has no place for (those its bindings don't name), and the files
-/// `left_out` names (paths in the line).
+/// `not_here` names (paths in the line).
 ///
 /// A version of the layout of 0.6 keeps its files in a zip beside its
 /// manifest, which no new version may point into (0.6 deletes those by its
@@ -76,11 +78,11 @@ pub(super) fn carry(
     game: &GameEntry,
     line: Option<(&Place, &LineView)>,
     from: &Manifest,
-    left_out: &[String],
+    not_here: &[String],
     fetch: bool,
 ) -> Result<(Vec<FileRef>, Vec<packs::LocalFile>)> {
     let by_rule = crate::join::by_rule(game).is_some();
-    let named = lowercase(left_out);
+    let named = lowercase(not_here);
     let theirs: Vec<&FileRef> =
         from.files.iter().filter(|f| (by_rule && crate::bind::to_local(&game.bind, &f.path).is_none()) || named.contains(&f.path.to_lowercase())).collect();
     if theirs.is_empty() {
@@ -117,39 +119,98 @@ pub(super) fn carry(
     Ok((refs, have))
 }
 
-fn lowercase(paths: &[String]) -> HashSet<String> {
+pub(super) fn lowercase(paths: &[String]) -> HashSet<String> {
     paths.iter().map(|p| p.to_lowercase()).collect()
+}
+
+/// The files of `from` (a version of the line) that are missing among the
+/// saves `local` although nothing says they were deleted
+/// ([`snapshot::unseen`]), by their paths in the line. `left_out` (the files
+/// a restore left out here) are not among them. None when the user said that
+/// these are all the saves there are, and none when there are no saves here
+/// at all: those are missing altogether (`run`'s `missing_here`).
+///
+/// Nor when the game keeps them in another folder now: the folder was
+/// removed (its drive is there), and for each of them there is a file of the
+/// same name that is new here since ([`new_names`]). An update moved its
+/// saves, and the ones where they were are not wanted back.
+pub(super) fn unseen_of(game: &GameEntry, from: &Manifest, local: &LocalState, left_out: &[String]) -> Result<Vec<String>> {
+    if local.is_empty() || local.complete {
+        return Ok(Vec::new());
+    }
+    let here: HashSet<String> = local.entries.iter().map(|e| e.path.to_lowercase()).collect();
+    let left_out = lowercase(left_out);
+    let missing: Vec<String> =
+        from.files.iter().map(|f| &f.path).filter(|p| !here.contains(&p.to_lowercase()) && !left_out.contains(&p.to_lowercase())).cloned().collect();
+    let unseen = snapshot::unseen(game, local, &missing)?;
+    let new = new_names(from, local);
+    if unseen.iter().all(|u| u.removed && new.contains(&file_name(&u.path))) {
+        return Ok(Vec::new());
+    }
+    Ok(unseen.into_iter().map(|u| u.path).collect())
+}
+
+fn file_name(path: &str) -> String {
+    path.rsplit('/').next().unwrap_or(path).to_lowercase()
+}
+
+/// The names of the files here that `from`, the version this device is at,
+/// doesn't have.
+fn new_names(from: &Manifest, local: &LocalState) -> HashSet<String> {
+    let before: HashSet<String> = from.files.iter().map(|f| f.path.to_lowercase()).collect();
+    local.entries.iter().filter(|e| !before.contains(&e.path.to_lowercase())).map(|e| file_name(&e.path)).collect()
+}
+
+/// Whether the game may keep some of the files missing here
+/// ([`LocalState::unseen`]) in another folder by now: there is a file of the
+/// same name that is new here. Written back to where they were, the game may
+/// take the old ones for its saves.
+pub(super) fn may_have_moved(game: &GameEntry, local: &LocalState) -> bool {
+    if local.unseen.is_empty() {
+        return false;
+    }
+    let Some(from) = known_base(&game.key, &state::game(&game.key)) else { return true };
+    let new = new_names(&from, local);
+    local.unseen.iter().any(|p| new.contains(&file_name(p)))
 }
 
 /// `local` with the files of `from` (a version of the line) going along
 /// that this device doesn't hold ([`carry`]), in place of what went along
-/// before; `left_out` are the files a restore left out here.
+/// before; `left_out` are the files a restore left out here, `unseen` those
+/// the scan couldn't look for ([`unseen_of`]).
 ///
-/// Nothing a restore left out is taken from a version that is marked as
-/// missing a pack: those files may be what is gone, this device can't put
-/// them back, and a version that names them could never be complete. The
-/// saves here then go on without them, and a device that has them brings
-/// them back with its next version.
+/// Nothing but another platform's files is taken from a version that is
+/// marked as missing a pack: the others may be what is gone, this device
+/// can't put them back, and a version that names them could never be
+/// complete. The saves here then go on without them, without saying that
+/// they were deleted ([`LocalState::unread`]), and a device that has them
+/// brings them back with its next version.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn carrying_from(
     cloud: Option<&Cloud>,
     game: &GameEntry,
     line: Option<(&Place, &LineView)>,
     from: &Manifest,
     left_out: &[String],
+    unseen: &[String],
     fetch: bool,
-    local: LocalState,
+    mut local: LocalState,
 ) -> Result<LocalState> {
     let marked = line.is_some_and(|(_, view)| view.get(&from.id).is_some_and(IndexEntry::is_incomplete));
-    if marked && !left_out.is_empty() && fetch {
-        log(format!("{}: {} misses a pack; the {} file(s) of it that are not among the saves here are not taken over", game.key, from.id, left_out.len()));
+    if marked && !(left_out.is_empty() && unseen.is_empty()) && fetch {
+        log(format!("{}: {} misses a pack; the {} file(s) of it that are not here are not taken over", game.key, from.id, left_out.len() + unseen.len()));
     }
-    let left_out: &[String] = if marked { &[] } else { left_out };
-    let (refs, files) = carry(cloud, game, line, from, left_out, fetch)?;
-    let named = lowercase(left_out);
-    let taken = refs.iter().map(|f| &f.path).chain(files.iter().map(|f| &f.path)).filter(|p| named.contains(&p.to_lowercase())).cloned().collect();
-    let mut local = local.carrying(refs, files);
-    local.left_out = taken;
-    Ok(local)
+    if marked && !unseen.is_empty() {
+        local.unread = snapshot::not_there(game, &local);
+    }
+    let (left_out, unseen): (&[String], &[String]) = if marked { (&[], &[]) } else { (left_out, unseen) };
+    let (refs, files) = carry(cloud, game, line, from, &[left_out, unseen].concat(), fetch)?;
+    let taken = |among: &[String]| -> Vec<String> {
+        let among = lowercase(among);
+        refs.iter().map(|f| &f.path).chain(files.iter().map(|f| &f.path)).filter(|p| among.contains(&p.to_lowercase())).cloned().collect()
+    };
+    let (left_out, unseen) = (taken(left_out), taken(unseen));
+    Ok(LocalState { left_out, unseen, ..local.carrying(refs, files) })
 }
 
 /// The saves of `game` on this device as the line compares them
@@ -158,9 +219,9 @@ pub(super) fn carrying_from(
 /// uploads holds them. Saves that differ from a version of the line only in
 /// files this device doesn't hold are the same saves. Those are another
 /// platform's files, for a version that shares that platform's line through
-/// a rule ([`crate::join::by_rule`]), and the files a restore left out here
-/// ([`crate::state::LeftOut`]). A game with neither: its files, and no
-/// request.
+/// a rule ([`crate::join::by_rule`]), the files a restore left out here
+/// ([`crate::state::LeftOut`]), and those the scan couldn't look for
+/// ([`unseen_of`]). A game with none of them: its files, and no request.
 ///
 /// `line` is the game's line as just read, `fetch` whether files of a
 /// version of 0.6 may be downloaded to carry them over.
@@ -169,16 +230,36 @@ pub(super) fn local_here(cloud: Option<&Cloud>, game: &GameEntry, line: Option<(
 }
 
 /// [`local_here`], for saves scanned already.
-pub(super) fn with_carried(cloud: Option<&Cloud>, game: &GameEntry, line: Option<(&Place, &LineView)>, fetch: bool, local: LocalState) -> Result<LocalState> {
+pub(super) fn with_carried(
+    cloud: Option<&Cloud>,
+    game: &GameEntry,
+    line: Option<(&Place, &LineView)>,
+    fetch: bool,
+    mut local: LocalState,
+) -> Result<LocalState> {
     let st = state::game(&game.key);
     // A file a restore left out that is among the saves here by now (the
     // game got a location for it, and wrote it) is this device's.
     let here = if st.left_out_now().is_empty() { HashSet::new() } else { local.entries.iter().map(|e| e.path.to_lowercase()).collect() };
     let left_out: Vec<String> = st.left_out_now().iter().filter(|p| !here.contains(&p.to_lowercase())).cloned().collect();
-    if crate::join::by_rule(game).is_none() && left_out.is_empty() {
+    // Saves that are as this device synced them last miss nothing, and a
+    // device that synced none yet can't say.
+    let complete = st.last_synced_id.is_none() || local.is_empty() || st.last_synced_hash.as_deref() == Some(local.hash.as_str());
+    let plain = crate::join::by_rule(game).is_none() && left_out.is_empty();
+    if plain && complete {
         return Ok(local);
     }
-    let Some(from) = carry_source(cloud, game, &st, line)? else {
+    let known = known_base(&game.key, &st);
+    // While the version it is at isn't at hand, it is read only when a
+    // folder isn't there: otherwise no file can be missing unseen.
+    let not_there = if known.is_none() { snapshot::not_there(game, &local) } else { Vec::new() };
+    if plain && known.is_none() && not_there.is_empty() {
+        return Ok(local);
+    }
+    let Some(from) = (match known {
+        Some(m) => Some(m),
+        None => carry_source(cloud, game, &st, line)?,
+    }) else {
         // With the line read, it has no version any more, and those files
         // went with them. Without it (the cloud can't be reached, and the
         // version this device is at wasn't kept), a version made now would
@@ -191,9 +272,17 @@ pub(super) fn with_carried(cloud: Option<&Cloud>, game: &GameEntry, line: Option
                 left_out.len()
             ));
         }
+        // Nothing says what was in the folders that aren't there: a version
+        // made now doesn't speak for them ([`snapshot::scanned_folders`]),
+        // and the other devices keep what they have in them.
+        local.unread = not_there;
         return Ok(local);
     };
-    carrying_from(cloud, game, line, &from, &left_out, fetch, local)
+    let unseen = if complete { Vec::new() } else { unseen_of(game, &from, &local, &left_out)? };
+    if plain && unseen.is_empty() {
+        return Ok(local);
+    }
+    carrying_from(cloud, game, line, &from, &left_out, &unseen, fetch, local)
 }
 
 /// For files handed to this device for a version of `game` that shares

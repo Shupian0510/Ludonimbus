@@ -184,10 +184,11 @@ pub enum Status {
     CloudNewer,
     /// No local saves, the cloud has some (e.g. reinstalled game).
     CanRestore,
-    /// No local saves, while this device synced some before: they were
-    /// deleted, or the drive they are on isn't there. Nothing empty is
-    /// uploaded, and nothing is written back by itself after playing or in
-    /// the background: the user takes them back (「取回」), or a game
+    /// No local saves, or (`localFiles` over 0) a folder some of them belong
+    /// in isn't there, while this device synced them before: they were
+    /// deleted, or the drive they are on isn't there. That is never uploaded
+    /// as files deleted, and nothing is written back by itself after playing
+    /// or in the background: the user takes them back (「取回」), or a game
     /// started through Steam gets them before it starts.
     SavesMissing,
     Conflict,
@@ -244,6 +245,12 @@ pub struct StatusReport {
     /// `status` is worked out without it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub incomplete: bool,
+    /// The folders here that saves of the game belong in and that aren't
+    /// there or can't be read, while others of its saves are here
+    /// ([`snapshot::missing_folders`]): what is missing at
+    /// [`Status::SavesMissing`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing: Vec<String>,
 }
 
 /// Keep what a check found, for whoever shows the game next.
@@ -317,8 +324,10 @@ pub enum Skip {
     /// background: newer saves are written only when the user takes them
     /// (docs/archive/plan-positioning.md, section 2).
     NotByItself,
-    /// Every save here is gone: they are written back only when the user
-    /// takes them, or before the game starts through Steam.
+    /// Saves here are gone, all of them or some
+    /// ([`Status::SavesMissing`]): they are written back only when the user
+    /// takes them, or before the game starts through Steam. When only those
+    /// are missing, `cloud` is the version this device is at.
     SavesMissing,
 }
 
@@ -351,8 +360,9 @@ pub enum Outcome {
         /// The cloud's side of the choice ([`Seen::cloud`]).
         cloud: SnapshotSummary,
     },
-    /// A newer version stayed in the cloud and nothing was written here,
-    /// because of `why`; `cloud` is that version.
+    /// A newer version, or what is missing here of the one this device is at
+    /// ([`Skip::SavesMissing`]), stayed in the cloud and nothing was written
+    /// here, because of `why`; `cloud` is that version.
     Skipped {
         why: Skip,
         cloud: SnapshotSummary,

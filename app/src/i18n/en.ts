@@ -84,6 +84,7 @@ export const format: typeof Zh.format = {
     empty: "No saves yet",
     error: "Error",
   },
+  someMissing: "Some saves missing here",
   outcome: {
     upToDate: (name) => (name ? `${name} is up to date` : "Up to date"),
     uploaded: (name) => (name ? `${name}: uploaded to the cloud` : "Uploaded to the cloud"),
@@ -94,6 +95,7 @@ export const format: typeof Zh.format = {
     noCloud: "No cloud connected yet",
     offline: (message) => `The cloud can't be reached right now: ${message}`,
     skipped: (name, why) => `${name ? `${name}: ` : ""}newer saves in the cloud weren't written here: ${why}`,
+    missing: (name) => `${name ? `${name}: ` : ""}saves are missing here (their folder is gone, or its drive isn't connected). The cloud still has them; they weren't written back`,
     changed: (name) =>
       `${name ? `${name}: ` : ""}the saves changed after you chose (another device just uploaded, or the saves here changed), so nothing was written. Look at the two again and choose`,
   },
@@ -102,7 +104,6 @@ export const format: typeof Zh.format = {
     xboxContainers: "writing into the Xbox version is experimental, so sync it yourself",
     tooNew: (version) => `they were saved by version ${version} of the game, newer than here`,
     notByItself: "a game that doesn't start through Steam gets them when you sync",
-    savesMissing: "the saves here are missing; restore them from the cloud yourself",
   },
   health: {
     ok: "Syncs automatically when started from Steam",
@@ -1694,6 +1695,12 @@ export const game: typeof Zh.game = {
   useLocal: "Use this PC's saves",
   useCloudNote: "This PC's saves are kept first; you can undo it",
   useLocalNote: "The cloud's stays under Saves; you can restore it again",
+  someMissing: {
+    hint: (folders) =>
+      `${folders.length ? `Gone from here, or can't be read: ${folders.join(", ")}.` : "A folder this game keeps saves in is gone, or can't be read."} Its drive may not be connected, or it was renamed or deleted. The cloud still has the saves in it: they weren't uploaded as deleted, and your other devices aren't affected. Once the folder is back, all is as before.`,
+    back: "Only what is missing is written back; the saves here stay as they are",
+    keep: "What is missing counts as deleted, on your other devices too; the old saves stay under Saves",
+  },
   lastError: (e) => `The last sync failed: ${e}`,
   pending: (n) => `${n} ${plural(n, "version is", "versions are")} waiting to upload (uploaded once the cloud is reachable again).`,
   steamTitle: "Steam auto-sync",

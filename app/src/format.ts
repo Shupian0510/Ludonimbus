@@ -94,8 +94,10 @@ const statusIcons: Record<Status, string> = {
   error: "warn",
 };
 
-export function statusInfo(s: Status): { label: string; tone: "ok" | "info" | "warn" | "bad" | "muted"; icon: string } {
-  return { label: msg().format.status[s], tone: statusTone[s], icon: statusIcons[s] };
+/** `localFiles`: how many save files are here (`StatusReport.localFiles`): with some, not all saves are missing. */
+export function statusInfo(s: Status, localFiles = 0): { label: string; tone: "ok" | "info" | "warn" | "bad" | "muted"; icon: string } {
+  const f = msg().format;
+  return { label: s === "savesMissing" && localFiles > 0 ? f.someMissing : f.status[s], tone: statusTone[s], icon: statusIcons[s] };
 }
 
 export function outcomeText(o: Outcome, name?: string): string {
@@ -118,14 +120,15 @@ export function outcomeText(o: Outcome, name?: string): string {
     case "offline":
       return f.offline(o.message);
     case "skipped":
-      return f.skipped(name, skipText(o.why));
+      // Not about a newer version: what is missing here stays missing.
+      return o.why.kind === "savesMissing" ? f.missing(name) : f.skipped(name, skipText(o.why));
     case "changed":
       return f.changed(name);
   }
 }
 
 /** Why a sync left a newer version in the cloud (`Outcome` "skipped"). */
-export function skipText(why: Skip): string {
+function skipText(why: Exclude<Skip, { kind: "savesMissing" }>): string {
   const s = msg().format.skip;
   switch (why.kind) {
     case "steamCloud":
@@ -136,8 +139,6 @@ export function skipText(why: Skip): string {
       return s.tooNew(why.version || "?");
     case "notByItself":
       return s.notByItself;
-    case "savesMissing":
-      return s.savesMissing;
   }
 }
 

@@ -31,4 +31,11 @@ tooNew?: string | null,
  * device takes it until the pack is back ([`cloud::saves::mark`]), and
  * `status` is worked out without it.
  */
-incomplete?: boolean, };
+incomplete?: boolean, 
+/**
+ * The folders here that saves of the game belong in and that aren't
+ * there or can't be read, while others of its saves are here
+ * ([`snapshot::missing_folders`]): what is missing at
+ * [`Status::SavesMissing`].
+ */
+missing?: Array<string>, };
