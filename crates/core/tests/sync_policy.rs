@@ -8,8 +8,9 @@
 //!   cloud has newer saves, and the user takes them (「取回」).
 //! - Only the same version of a game shares a line by itself: the same kind
 //!   of install on another device. Another store's version gets a line of
-//!   its own on the same card, and shares one only when the user says so
-//!   ("共用进度"); then the next device with that kind of install does too.
+//!   its own on the same card, and shares one only when the user turns that
+//!   on; then the next device with that kind of install does too. (Versions
+//!   the rules say keep the same files: `sync_versions.rs`, `sync_rule.rs`.)
 //!
 //! One test, because the data directory is chosen through an environment
 //! variable.
@@ -230,8 +231,8 @@ fn only_the_same_version_shares_by_itself(root: &Path) {
     assert_eq!(steam2.status(), Status::Synced);
     assert_eq!(steam1.versions(), 1);
 
-    // "共用进度": offered, because the files are the same, and only taken
-    // when the user says so.
+    // Syncing with Steam's version: offered, because the files are the same,
+    // and only done when the user says so.
     let ctx = epic.ctx();
     let offer = join::suggestion(&ctx, &epic.entry()).unwrap().expect("Steam's line is offered");
     assert_eq!(offer.fit, Fit::Ready);
