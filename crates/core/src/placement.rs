@@ -81,19 +81,13 @@ pub fn to_here(binds: &[Bind], line: &str) -> String {
     bind::to_local(binds, line).unwrap_or_else(|| line.to_string())
 }
 
-/// The folders here that the line's folder `line` is in or holds: the
-/// folder itself when no folder here stands for it.
-pub fn folders_here(game: &GameEntry, line: &str) -> Vec<String> {
-    let binds = if game.bind.is_empty() { &game.folders_here } else { &game.bind };
-    if let Some(b) = binds.iter().filter(|b| bind::is_within(&b.canon, line)).max_by_key(|b| b.canon.len()) {
-        return vec![format!("{}{}", b.local, &line[b.canon.len()..])];
-    }
-    let mut out: Vec<String> = binds.iter().filter(|b| bind::is_within(line, &b.canon)).map(|b| b.local.clone()).collect();
-    // What it holds outside every binding is the line's folder itself, for
-    // a game that reads its own line; for one that shares another's, those
-    // files are not the line's.
-    if game.bind.is_empty() {
-        out.push(line.to_string());
+/// The wildcards of the line that name the files which `own` (`root/…`, a
+/// wildcard of this device's own paths) names here: one for each folder
+/// here it reaches into, and itself for the files outside them.
+pub fn pattern_to_line(binds: &[Bind], own: &str) -> Vec<String> {
+    let mut out = bind::pattern_to_canon(binds, own);
+    if !binds.iter().any(|b| bind::is_within(&b.local, own)) {
+        out.push(own.to_string());
     }
     out
 }
@@ -423,14 +417,12 @@ mod tests {
     }
 
     #[test]
-    fn a_line_folder_maps_to_the_folders_here() {
-        let mut g = GameEntry { folders_here: vec![Bind::files("drive-d/Games/X/saves", "home/Games/X/saves")], ..Default::default() };
-        assert_eq!(folders_here(&g, "drive-d/Games/X/saves/slots"), v(&["home/Games/X/saves/slots"]));
-        assert_eq!(folders_here(&g, "drive-d/Games"), v(&["home/Games/X/saves", "drive-d/Games"]));
-        assert_eq!(folders_here(&g, "appdata/X"), v(&["appdata/X"]));
-        // A version that shares another one's line: only what its bindings name.
-        g.bind = vec![Bind::files("appdata/X", "documents/X")];
-        assert_eq!(folders_here(&g, "appdata"), v(&["documents/X"]));
-        assert_eq!(folders_here(&g, "drive-d/Games"), Vec::<String>::new());
+    fn a_wildcard_names_the_lines_files() {
+        let here = [Bind::files("drive-d/X/saves", "home/X/saves")];
+        // In the folder here, beside it, and in both.
+        assert_eq!(pattern_to_line(&here, "home/X/saves/*.sav"), v(&["drive-d/X/saves/*.sav"]));
+        assert_eq!(pattern_to_line(&here, "home/X/options/**"), v(&["home/X/options/**"]));
+        assert_eq!(pattern_to_line(&here, "home/X/**/*.log"), v(&["drive-d/X/saves/**/*.log", "home/X/**/*.log"]));
+        assert_eq!(pattern_to_line(&[], "home/X/saves/*.sav"), v(&["home/X/saves/*.sav"]));
     }
 }

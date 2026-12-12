@@ -1827,6 +1827,7 @@ export const game: typeof Zh.game = {
     savesHintLudusavi:
       "One per line, starting with {install} (the game folder), {appdata}, {localappdata}, {documents} or {home}. Leave empty to use the locations in Ludusavi's database; once you write some, only those are used. A {ludusavi} line stands for the database's locations: keep it to use both. They apply to this device only; other devices have their own.",
     exclude: "Exclude",
+    excludeHint: "Files not to sync, one per line, written like save locations. They are left out on this device only: other devices go on syncing them. To keep them out of the cloud, exclude them on every device.",
     process: "Game process",
     builtinProcess: (procs) => `Using the built-in rule: ${procs.join(", ")}`,
     processPlaceholder: "e.g. game.exe (the game's real process name, used to tell whether it's still running)",

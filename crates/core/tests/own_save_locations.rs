@@ -11,7 +11,7 @@
 
 use ludonimbus_core::config::{self, GameEntry};
 use ludonimbus_core::games;
-use ludonimbus_core::snapshot::{self, FileEntry};
+use ludonimbus_core::snapshot::{self, FileEntry, Scanned};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
@@ -137,6 +137,26 @@ fn what_the_game_leaves_out_is_left_out_of_ludusavis_files() {
         scanned(&s.game(&["{ludusavi}", "{documents}/Real/**"], &["{HOME}/oldplace/*.ini", "{documents}/Real/save1.sav"])),
         ["home/OldPlace/cache/shader.bin"]
     );
+}
+
+#[test]
+fn a_version_says_what_ludusavi_looks_for() {
+    let s = Setup::new();
+    let looked_for = |game: &GameEntry| {
+        let Scanned { saves, exclude } = snapshot::scanned(game, &snapshot::local_state(game).unwrap());
+        (saves, exclude)
+    };
+    // Its database doesn't say where: the folder of the file it found.
+    let mut game = s.game(&[], &["{home}/OldPlace/cache"]);
+    assert_eq!(looked_for(&game), (strings(&["home/OldPlace"]), strings(&["home/OldPlace/cache"])));
+    // It does: what it names, and no more of the folder.
+    game.ludusavi_saves = strings(&["{home}/OldPlace/*.ini", "{appdata}/Fake/**"]);
+    assert_eq!(looked_for(&game).0, ["appdata/Fake", "home/OldPlace/*.ini"]);
+    // With the user's own beside them, and without.
+    game.saves = strings(&["{ludusavi}", "{documents}/Real/**"]);
+    assert_eq!(looked_for(&game).0, ["appdata/Fake", "documents/Real", "home/OldPlace/*.ini"]);
+    game.saves = strings(&["{documents}/Real/**"]);
+    assert_eq!(looked_for(&game).0, ["documents/Real"]);
 }
 
 #[test]

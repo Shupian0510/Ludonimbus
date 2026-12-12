@@ -39,7 +39,7 @@ cargo test -p ludonimbus-app export_bindings   # 重新生成；和其他桌面�
 - `skip_serializing_if` 的字段只有同时有 `#[serde(default)]` 时才自动成为可选（`name?:`）；没有的话，`Option` 加 `#[ts(optional)]`，`Vec` / `String` 等加 `#[ts(as = "Option<_>", optional)]`。只当参数用、缺了就不改的结构（`GamePatch` 等）在结构上加 `#[ts(optional_fields)]`。
 - Rust 里不精确的地方写明：`serde_json::Value` 用 `#[ts(type = "unknown")]` 或 `#[ts(as = "…")]`（存成 JSON 的 `StatusReport`），只有几个固定值的 `&'static str` / `String` 用 `#[ts(type = r#""a" | "b""#)]`。
 - 用 `json!` 拼的事件内容（`openlist-progress`、`game-backup-progress`）没有 Rust 类型，类型写在监听它的组件里。
-- 构建 core 时 ts-rs 会提示一次 `failed to parse serde attribute … other`：`Trigger` 的 `#[serde(other)]` 只管读取，可以不管。
+- 构建 core 时 ts-rs 会提示 `failed to parse serde attribute`：`other`（`Trigger` 的 `#[serde(other)]`）和 `deserialize_with`（`SnapshotMeta::scanned`）只管读取，可以不管。
 
 ### Linux（WSL2）
 

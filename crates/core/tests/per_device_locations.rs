@@ -3,7 +3,7 @@
 //! never sent to another. What syncs is the saves, and a device puts them
 //! where its own locations are: by the same file names, into its one free
 //! location, or where the user says on the game's page. A restore removes
-//! only files in folders the version's device looked in.
+//! only files the version's device would have found.
 //!
 //! The data directory is chosen through an environment variable, so the
 //! tests take turns.
@@ -14,7 +14,7 @@ use ludonimbus_core::cloud::memory::Memory;
 use ludonimbus_core::cloud::store::{Entry, Store};
 use ludonimbus_core::cloud::Cloud;
 use ludonimbus_core::config::{self, AppConfig, CloudConfig, GameEntry};
-use ludonimbus_core::snapshot::{self, FileEntry, Restore, Trigger};
+use ludonimbus_core::snapshot::{self, FileEntry, Restore, Scanned, SnapshotMeta, Trigger};
 use ludonimbus_core::sync::{self, Ctx, Outcome, Resolution, Status};
 use ludonimbus_core::{placement, state};
 use std::fs;
@@ -113,6 +113,19 @@ impl Device {
         config::load().unwrap().game(KEY).unwrap().clone()
     }
 
+    fn set_exclude(&self, exclude: &[&str]) {
+        self.activate();
+        config::update(|c| {
+            c.game_mut(KEY).unwrap().exclude = strings(exclude);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    fn meta(&self, id: &str) -> SnapshotMeta {
+        self.ctx().cloud().unwrap().get_meta(KEY, id).unwrap()
+    }
+
     fn write(&self, file: &str, content: &str) {
         let path = self.game.join(file);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -138,7 +151,7 @@ impl Device {
     }
 
     fn files_of(&self, id: &str) -> Vec<String> {
-        let mut files: Vec<String> = self.ctx().cloud().unwrap().get_meta(KEY, id).unwrap().files.into_iter().map(|f| f.path).collect();
+        let mut files: Vec<String> = self.meta(id).files.into_iter().map(|f| f.path).collect();
         files.sort();
         files
     }
@@ -337,6 +350,10 @@ impl Restorer {
     }
 }
 
+fn looked_for(saves: &[&str], exclude: &[&str]) -> Scanned {
+    Scanned { saves: strings(saves), exclude: strings(exclude) }
+}
+
 #[test]
 fn a_restore_removes_only_what_the_versions_device_looked_at() {
     let _turn = take_turn();
@@ -347,24 +364,151 @@ fn a_restore_removes_only_what_the_versions_device_looked_at() {
 
     // From a device that looked only in `save`: what this one keeps in
     // `mods` was never its to remove (before, it went).
-    let save_only = strings(&["install/save"]);
+    let save_only = looked_for(&["install/save"], &[]);
     r.restore(&[("install/save/slot1.sav", "new")], &Restore { scanned: Some(&save_only), ..Default::default() }).unwrap();
     assert_eq!(r.read("save/slot1.sav").as_deref(), Some("new"));
     assert_eq!(r.read("save/stale.sav"), None, "it looked in `save` and had no such file");
     assert_eq!(r.read("mods/settings.cfg").as_deref(), Some("mine"));
 
     // From one that looked in `mods` too and found nothing there.
-    let both = strings(&["install/mods", "install/save"]);
+    let both = looked_for(&["install/mods", "install/save"], &[]);
     r.restore(&[("install/save/slot1.sav", "newer")], &Restore { scanned: Some(&both), ..Default::default() }).unwrap();
     assert_eq!(r.read("mods/settings.cfg"), None);
+}
 
-    // A version from before versions said where they looked: the
-    // locations that receive its files.
-    r.put("save/stale.sav", "again");
-    r.put("mods/settings.cfg", "mine");
-    r.restore(&[("install/save/slot1.sav", "newest")], &Restore::default()).unwrap();
+/// A version from before versions said what was looked for (1.1 and older):
+/// the locations here that its files are in say it.
+#[test]
+fn a_version_that_doesnt_say_goes_by_the_locations_its_files_are_in() {
+    let _turn = take_turn();
+    // Some of them start in a folder that others are in.
+    let mut r = Restorer::new(&["{install}/*.sav", "{install}/*.bak", "{install}/save/**", "{install}/save/quick/*.sav", "{install}/mods/**"]);
+    let all = ["slot1.bak", "slot2.sav", "mods/settings.cfg", "save/slot2.sav", "save/quick/q.sav"];
+    let mut after = |file: &str| -> Vec<&str> {
+        all.iter().for_each(|f| r.put(f, "here"));
+        r.restore(&[(file, "new")], &Restore::default()).unwrap();
+        all.into_iter().filter(|f| r.read(f).is_some()).collect()
+    };
+    // Before, whatever was found below the folder one of them starts in went.
+    assert_eq!(after("install/slot1.sav"), ["mods/settings.cfg", "save/slot2.sav", "save/quick/q.sav"]);
+    assert_eq!(after("install/save/slot1.sav"), ["slot1.bak", "slot2.sav", "mods/settings.cfg"]);
+}
+
+/// Not all that is in a folder is looked for by a device that names the
+/// files in it, or leaves some out. What looks like a wildcard in the name
+/// of a folder is written so that it is none.
+#[test]
+fn a_restore_goes_by_the_wildcards_of_the_versions_device() {
+    let _turn = take_turn();
+    let mut r = Restorer::new(&["{install}/save/**", "{install}/[[]old[]]/**"]);
+    let all = ["[old]/a.sav", "[old]/b.log", "save/cache/c.sav", "save/notes.txt", "save/stale.sav", "save/sub/deep.sav"];
+    let left = |r: &Restorer| -> Vec<&str> { all.into_iter().filter(|f| r.read(f).is_some()).collect() };
+    let mut after = |scanned: Option<&Scanned>| {
+        all.iter().for_each(|f| r.put(f, "here"));
+        r.restore(&[("install/save/slot1.sav", "new")], &Restore { scanned, ..Default::default() }).unwrap();
+        left(&r)
+    };
+    assert_eq!(
+        after(Some(&looked_for(&["install/save/*.SAV"], &[]))),
+        ["[old]/a.sav", "[old]/b.log", "save/cache/c.sav", "save/notes.txt", "save/sub/deep.sav"]
+    );
+    assert_eq!(
+        after(Some(&looked_for(&["install/[[]old[]]", "install/save"], &["install/**/*.log", "install/save/cache"]))),
+        ["[old]/b.log", "save/cache/c.sav"]
+    );
+    // A wildcard this build can't read: nobody knows what it names.
+    assert_eq!(after(Some(&looked_for(&["install/save"], &["install/{"]))), all);
+    // It looked for nothing at all, or doesn't say.
+    assert_eq!(after(Some(&looked_for(&[], &[]))), all);
+    assert_eq!(after(None), ["[old]/a.sav", "[old]/b.log"]);
+}
+
+/// The same place by another name: a location is written with one folder of
+/// the user's on one device, and with another one on the other.
+#[test]
+fn a_restore_goes_by_the_place_a_folder_is_in() {
+    let _turn = take_turn();
+    let mut r = Restorer::new(&["{install}/save/**"]);
+    r.game.roots = [("home".to_string(), r.install.parent().unwrap().display().to_string())].into();
+    r.put("save/stale.sav", "gone there");
+    r.put("save/cache/c.sav", "mine");
+    let there = looked_for(&["home/game/save"], &["home/game/save/cache"]);
+    r.restore(&[("install/save/slot1.sav", "new")], &Restore { scanned: Some(&there), ..Default::default() }).unwrap();
     assert_eq!(r.read("save/stale.sav"), None);
-    assert_eq!(r.read("mods/settings.cfg").as_deref(), Some("mine"));
+    assert_eq!(r.read("save/cache/c.sav").as_deref(), Some("mine"));
+
+    // Where a folder here stands for another one of the line's, it has no
+    // other name: that device looked for other files there.
+    r.game.folders_here = vec![Bind::files("drive-d/Tale", "install/save")];
+    r.put("save/stale.sav", "mine, too");
+    r.restore(&[("drive-d/Tale/slot1.sav", "newer")], &Restore { scanned: Some(&there), ..Default::default() }).unwrap();
+    assert_eq!(r.read("save/slot1.sav").as_deref(), Some("newer"));
+    assert_eq!(r.read("save/stale.sav").as_deref(), Some("mine, too"));
+    let there = looked_for(&["drive-d/Tale"], &["drive-d/Tale/cache"]);
+    r.restore(&[("drive-d/Tale/slot1.sav", "newest")], &Restore { scanned: Some(&there), ..Default::default() }).unwrap();
+    assert_eq!(r.read("save/stale.sav"), None);
+    assert_eq!(r.read("save/cache/c.sav").as_deref(), Some("mine"));
+}
+
+/// B keeps the line's `save` in `profile`, and leaves some of what is in it
+/// out, after both had it. Its version says so by the line's paths.
+#[test]
+fn what_is_left_out_of_a_folder_here_is_left_alone_in_the_lines() {
+    let _turn = take_turn();
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Shared::default();
+    let (a, first) = first_device(tmp.path(), &store, "L-A");
+    a.write("save/replays/r1.rep", "r1");
+    let second = uploaded(a.sync());
+    assert_eq!(a.meta(&second).scanned, Some(looked_for(&["install/save"], &[])));
+
+    let b = Device::new(tmp.path(), &store, "L-B", &["{install}/profile/**"]);
+    assert_eq!(pulled(b.sync()), second);
+    assert_eq!(b.read("profile/replays/r1.rep").as_deref(), Some("r1"));
+    b.set_exclude(&["{install}/**/*.rep", "{install}/profile/cache/**"]);
+    b.write("profile/slot1.sav", "b1");
+    fs::remove_file(b.game.join("profile/slot2.sav")).unwrap();
+    let third = uploaded(b.sync());
+    assert_eq!(b.files_of(&third), ["install/save/slot1.sav"]);
+    assert_eq!(b.meta(&third).scanned, Some(looked_for(&["install/save"], &["install/**/*.rep", "install/save/**/*.rep", "install/save/cache"])));
+
+    assert_eq!(pulled(a.sync()), third);
+    assert_eq!(a.read("save/slot1.sav").as_deref(), Some("b1"));
+    assert_eq!(a.read("save/slot2.sav"), None, "deleted on B");
+    assert_eq!(a.read("save/replays/r1.rep").as_deref(), Some("r1"), "only left out on B");
+
+    // A build in between wrote a list of folders: a version that doesn't say.
+    let mut json = serde_json::to_value(a.meta(&first)).unwrap();
+    assert_eq!(json["scanned"], serde_json::json!({ "saves": ["install/save"] }));
+    json["scanned"] = serde_json::json!(["install/save"]);
+    assert_eq!(serde_json::from_value::<SnapshotMeta>(json).unwrap().scanned, None);
+}
+
+/// A version of the game that shares another one's line looks for what its
+/// bindings name of it, and leaves out what it leaves out, by that line's
+/// paths.
+#[test]
+fn a_version_that_shares_a_line_looks_for_what_its_bindings_name() {
+    let _turn = take_turn();
+    let mut r = Restorer::new(&["{install}/save/**"]);
+    r.game.bind = vec![Bind::some("appdata/Tale/saves", "install/save/user", "*.sav"), Bind::files("appdata/Tale/options", "install/save/options")];
+    r.game.exclude = strings(&["{install}/save/user/auto*", "{install}/elsewhere/**"]);
+    r.put("save/user/slot1.sav", "old");
+    r.put("save/options/keys.cfg", "old");
+    let here = snapshot::scanned(&r.game, &snapshot::local_state(&r.game).unwrap());
+    assert_eq!(here, looked_for(&["appdata/Tale/options", "appdata/Tale/saves/*.sav"], &["appdata/Tale/saves/auto*"]));
+
+    // A version of the line's own: its device looked for the saves, not the
+    // options, and leaves the quick saves out.
+    for f in ["save/user/quick.sav", "save/user/stale.sav"] {
+        r.put(f, "here");
+    }
+    let there = looked_for(&["appdata/Tale/saves"], &["appdata/Tale/saves/quick*"]);
+    r.restore(&[("appdata/Tale/saves/slot1.sav", "new")], &Restore { scanned: Some(&there), ..Default::default() }).unwrap();
+    assert_eq!(r.read("save/user/slot1.sav").as_deref(), Some("new"));
+    assert_eq!(r.read("save/user/stale.sav"), None);
+    assert_eq!(r.read("save/user/quick.sav").as_deref(), Some("here"));
+    assert_eq!(r.read("save/options/keys.cfg").as_deref(), Some("old"));
 }
 
 #[test]

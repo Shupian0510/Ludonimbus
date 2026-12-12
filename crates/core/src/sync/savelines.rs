@@ -271,7 +271,7 @@ pub fn take_from(ctx: &Ctx, game: &GameEntry, line: &str, id: &str) -> Result<Ou
     crate::join::no_place(game, &all)?;
     let files = crate::join::held(game, &all);
     // Another line's version: folders worked out for it serve this copy only.
-    let how = snapshot::Restore { scanned: meta.scanned.as_deref(), ..Default::default() };
+    let how = snapshot::Restore { scanned: meta.scanned.as_ref(), ..Default::default() };
     let only: Option<Vec<String>> = (files.len() != all.len()).then(|| files.iter().map(|f| f.path.clone()).collect());
     let work = paths::staging_dir().join(format!("take-{id}"));
     let _ = std::fs::remove_dir_all(&work);

@@ -80,7 +80,7 @@ When reporting a problem, the relevant log helps a lot (have a look first and re
 | The Steam play bar says Ludonimbus isn't running | Open Ludonimbus (it stays in the tray when you close the window) |
 | An old Millennium (2.x) is detected | Update it with Millennium's official installer first |
 | "Play and find" found no changes | Make sure the game really saved and that you quit it; or choose the folder yourself |
-| Large saves, may include caches | Click "View" to see what's inside, and exclude cache folders under the game's Settings → Exclude |
+| Large saves, may include caches | Click "View" to see what's inside, and exclude cache folders under the game's Settings → Exclude (on every device you play it on) |
 | Ryujinx asks to be closed on another PC | Ryujinx can't be open while Ludonimbus creates the save on this PC; close it and start again |
 | Antivirus blocks it | The installer isn't code-signed, so some antivirus tools may flag it; add the Ludonimbus install folder to the trusted list |
 

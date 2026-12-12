@@ -552,6 +552,8 @@ pub fn spawn(app: AppHandle) {
         let mut running: HashMap<String, bool> = HashMap::new();
         // Since when games started outside the wrapper are played.
         let mut seen_at: HashMap<String, Sitting> = HashMap::new();
+        // Those Steam said it runs: it counts their time too.
+        let mut by_steam: HashSet<String> = HashSet::new();
         // Games whose real game process (`waitFor`) is up, for upload-on-game-exit.
         let mut game_procs: HashSet<String> = HashSet::new();
         let mut last_vdf: Option<SystemTime> = None;
@@ -591,6 +593,9 @@ pub fn spawn(app: AppHandle) {
                     if started {
                         seen_at.insert(g.key.clone(), Sitting::new(Utc::now()));
                     }
+                    if playing.by_steam(g) {
+                        by_steam.insert(g.key.clone());
+                    }
                     let wrapped = running.entry(g.key.clone()).or_insert(false);
                     if runner == Wrapper::Running {
                         *wrapped = true;
@@ -606,6 +611,7 @@ pub fn spawn(app: AppHandle) {
                 // Not running any more.
                 let was = running.remove(&g.key);
                 let first_seen = seen_at.remove(&g.key);
+                let via = if by_steam.remove(&g.key) { Via::Steam } else { Via::Direct };
                 if let Wrapper::Gone { sitting, until } = runner {
                     changed = true;
                     // Claimed by renaming it first, as `catchup::stale_runners`
@@ -628,7 +634,7 @@ pub fn spawn(app: AppHandle) {
                 } else if let Some(wrapped) = was {
                     changed = true;
                     if let (false, Some(s)) = (wrapped, first_seen) {
-                        record_playtime(&cfg, g, &s, Utc::now(), Via::Direct);
+                        record_playtime(&cfg, g, &s, Utc::now(), via);
                     }
                     if !wrapped && g.auto_sync {
                         background_sync(&app, &cfg, g, "game started outside the Steam wrapper has exited");

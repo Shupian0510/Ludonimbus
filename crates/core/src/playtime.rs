@@ -26,6 +26,13 @@
 //!   started from Steam), else as Ludonimbus's own time.
 //! - A device that goes on under another id (its settings were lost) is one
 //!   device: its logs under both ids have the same sessions ([`one_device`]).
+//! - One sitting seen more than once counts once. A shortcut Steam started
+//!   without the launch wrapper is seen running like any other program, but
+//!   Steam counts it: when its count grows by such a session, the session
+//!   was one from Steam ([`started_from_steam`]). Games that share a program
+//!   (an emulator's) all look as if they ran: only the one that did gets the
+//!   time, where that can be told ([`share`]), and two versions of one game
+//!   never both ([`each_sitting_once`]).
 //! - Nothing comes from saves, their times or the playtime a version of the
 //!   saves carries (that is only shown, [`crate::cloud::v2::PLAYTIME`]).
 //!
@@ -40,7 +47,7 @@ use crate::cloud::store::{join, Store};
 use crate::config::{AppConfig, GameEntry};
 use crate::playclock::{self, Reading, STEAM};
 use crate::played::Sitting;
-use crate::{paths, savelib, util};
+use crate::{catchup, paths, savelib, util};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -60,7 +67,8 @@ pub const TRACKED: &str = "ludonimbus";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Via {
-    /// Started from Steam through `ludonimbus-run` (Steam counted it too).
+    /// Started from Steam (Steam counted it too): through `ludonimbus-run`,
+    /// or without it, when Steam says so or its count shows it.
     Steam,
     /// Started outside the wrapper, seen by the tray watcher.
     Direct,
@@ -80,6 +88,50 @@ pub struct Session {
     /// The save line the game followed on this device.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line: Option<String>,
+}
+
+impl Session {
+    /// How much of it was played after `at`.
+    fn secs_after(&self, at: DateTime<Utc>) -> u64 {
+        self.secs.min(u64::try_from((self.end - at).num_seconds()).unwrap_or(0))
+    }
+
+    /// Whether the two are one sitting seen twice: they went on together for
+    /// at least half of the longer one.
+    fn same_sitting(&self, other: &Session) -> bool {
+        most_of(self.start, self.end, other.start, other.end) && most_of(other.start, other.end, self.start, self.end)
+    }
+}
+
+/// Whether the time from `a` to `b` covers at least half of `start` to `end`.
+fn most_of(start: DateTime<Utc>, end: DateTime<Utc>, a: DateTime<Utc>, b: DateTime<Utc>) -> bool {
+    let both = end.min(b) - start.max(a);
+    both > chrono::Duration::zero() && both * 2 >= end - start
+}
+
+/// Steam's count of a shortcut grew by `grew` seconds since it was read at
+/// `since`. What the sessions known to be from Steam don't explain is others
+/// it started without the launch wrapper, which were only seen running
+/// ([`Via::Direct`]): the ones that fit in are marked as from Steam, the
+/// longest first. Steam counts whole minutes, so each may be up to one
+/// longer than what Steam counted for it.
+fn started_from_steam(sessions: &mut [Session], since: DateTime<Utc>, grew: u64) {
+    const MINUTE: u64 = 60;
+    let known: u64 = sessions.iter().filter(|s| s.via == Via::Steam).map(|s| s.secs_after(since)).sum();
+    let rest = grew.saturating_sub(known);
+    if rest < MINUTE {
+        return;
+    }
+    let mut seen: Vec<&mut Session> = sessions.iter_mut().filter(|s| s.via == Via::Direct && s.secs_after(since) > 0).collect();
+    seen.sort_by_key(|s| std::cmp::Reverse(s.secs_after(since)));
+    let (mut secs, mut allowed) = (0, rest);
+    for s in seen {
+        let more = s.secs_after(since);
+        if secs + more <= allowed + MINUTE {
+            (secs, allowed) = (secs + more, allowed + MINUTE);
+            s.via = Via::Steam;
+        }
+    }
 }
 
 /// Minutes 0.6 imported from Steam once, for a shortcut: what Steam had
@@ -217,7 +269,9 @@ impl DeviceLog {
     /// grow, so the platform lost time it had counted (Steam zeroed a
     /// shortcut's count, an emulator's data was reset), and what it had
     /// counted until then stays known ([`steam_gap`] offers to put Steam's
-    /// back). Returns whether anything changed.
+    /// back). A shortcut's count that grew also says which sessions were
+    /// started from Steam ([`started_from_steam`]). Returns whether anything
+    /// changed.
     fn take(&mut self, readings: Vec<Reading>, now: DateTime<Utc>) -> bool {
         let Some(top) = readings.iter().map(|r| playclock::rank(&r.source)).chain(self.clocks.iter().map(|c| playclock::rank(&c.source))).max() else {
             return false;
@@ -229,6 +283,9 @@ impl DeviceLog {
             match self.clocks.iter_mut().find(|c| c.same(&r.source, &r.account, &r.title)) {
                 Some(c) => {
                     if r.secs > c.secs {
+                        if r.only == Some(Via::Steam) {
+                            started_from_steam(&mut self.sessions, c.at, r.secs - c.secs);
+                        }
                         (c.secs, c.at) = (r.secs, now);
                         changed = true;
                     }
@@ -411,11 +468,16 @@ pub fn record(cfg: &AppConfig, game: &GameEntry, start: DateTime<Utc>, end: Date
 }
 
 /// [`record`] a game's sitting that ended at `end`: without the time the
-/// device slept meanwhile.
+/// device slept meanwhile. `false` too when another game that shares its
+/// program was the one played ([`share`]).
 pub fn record_sitting(cfg: &AppConfig, game: &GameEntry, sitting: &Sitting, end: DateTime<Utc>, via: Via) -> Result<bool> {
     let start = sitting.since;
     let secs = sitting.played(end).num_seconds();
     if secs < MIN_SESSION_SECS {
+        return Ok(false);
+    }
+    let secs = if via == Via::Direct { share(cfg, game, start, end, secs as u64) } else { secs as u64 };
+    if secs < MIN_SESSION_SECS as u64 {
         return Ok(false);
     }
     let mut log = load_local(&game.key).unwrap_or_else(|| DeviceLog::new(cfg));
@@ -427,7 +489,7 @@ pub fn record_sitting(cfg: &AppConfig, game: &GameEntry, sitting: &Sitting, end:
     log.sessions.push(Session {
         start,
         end,
-        secs: secs as u64,
+        secs,
         via,
         platform: Some(crate::sync::platform(game)),
         line: Some(crate::cloud::wanted_line(cfg, game, Some(&crate::state::game(&game.key)))),
@@ -438,6 +500,38 @@ pub fn record_sitting(cfg: &AppConfig, game: &GameEntry, sitting: &Sitting, end:
     // What the platform counts now: an emulator has the session in already.
     refresh(cfg, game, &mut playclock::Cache::default())?;
     Ok(true)
+}
+
+/// How much of the `secs` from `start` to `end`, in which a program of the
+/// game ran, is the game's. Games that share that program (an emulator's)
+/// all look as if they ran. The emulator's own counts tell which did, and so
+/// does a game's launch from Steam; where neither does, all of it.
+fn share(cfg: &AppConfig, game: &GameEntry, start: DateTime<Utc>, end: DateTime<Utc>, secs: u64) -> u64 {
+    let names = catchup::watch_names(game);
+    let others: Vec<&GameEntry> = cfg.games.iter().filter(|g| g.key != game.key && catchup::watch_names(g).iter().any(|n| names.contains(n))).collect();
+    if others.is_empty() {
+        return secs;
+    }
+    let mut cache = playclock::Cache::default();
+    let own = counted_since(cfg, game, start, &mut cache);
+    let launched = |g: &GameEntry| {
+        catchup::runner_sitting(&g.key).is_some_and(|s| most_of(start, end, s.since, end))
+            || load_local(&g.key).is_some_and(|l| l.sessions.iter().any(|s| s.via == Via::Steam && most_of(start, end, s.start, s.end)))
+    };
+    match own {
+        Some(0) | None if others.iter().any(|g| launched(g)) => 0,
+        Some(own) if others.iter().any(|g| counted_since(cfg, g, start, &mut cache).is_some_and(|s| s > 0)) => secs.min(own),
+        _ => secs,
+    }
+}
+
+/// What the game's emulator counted for it since `start`: at most all it
+/// ever did, when that can't be told apart. `None`: it has no count here.
+fn counted_since(cfg: &AppConfig, game: &GameEntry, start: DateTime<Utc>, cache: &mut playclock::Cache) -> Option<u64> {
+    let now = playclock::read(cfg, game, cache).into_iter().find(|r| r.account.is_empty())?;
+    let log = load_local(&game.key);
+    let before = log.iter().flat_map(|l| &l.clocks).find(|c| c.same(&now.source, &now.account, &now.title) && c.at < start);
+    Some(now.secs.saturating_sub(before.map_or(0, |c| c.secs)))
 }
 
 // ---------------------------------------------------------------------------
@@ -679,7 +773,31 @@ fn installs(cfg: &AppConfig, keys: &[String]) -> Vec<Install> {
             }
         }
     }
-    each_device_once(logs.into_iter().map(|((device, _), log)| Install { device, log }).collect(), own)
+    let mut list = each_device_once(logs.into_iter().map(|((device, _), log)| Install { device, log }).collect(), own);
+    each_sitting_once(&mut list);
+    list
+}
+
+/// A device that saw two versions of the game run at the same time saw one
+/// sitting (they share a program): one of the two sessions goes, rather the
+/// one no clock counts.
+fn each_sitting_once(list: &mut [Install]) {
+    for j in 1..list.len() {
+        let (before, rest) = list.split_at_mut(j);
+        let b = &mut rest[0];
+        for a in before.iter_mut().filter(|a| a.device == b.device) {
+            let counted = |l: &DeviceLog, s: &Session| l.clocks.iter().any(|c| c.counts(s));
+            let (la, lb) = (&a.log, &b.log);
+            let twin = |s: &Session, of: &DeviceLog| of.sessions.iter().position(|t| t.same_sitting(s));
+            // Whether each session of `a` stays; those of `b` with a twin in `a` go when it does.
+            let keep_a: Vec<bool> = la.sessions.iter().map(|s| counted(la, s) || twin(s, lb).is_none_or(|n| !counted(lb, &lb.sessions[n]))).collect();
+            let keep_b: Vec<bool> = lb.sessions.iter().map(|s| twin(s, la).is_none_or(|n| !keep_a[n])).collect();
+            for (log, keep) in [(&mut a.log, keep_a), (&mut b.log, keep_b)] {
+                let mut keep = keep.into_iter();
+                log.sessions.retain(|_| keep.next().unwrap_or(true));
+            }
+        }
+    }
 }
 
 /// Whether the logs of two device ids are one device's. One whose settings
@@ -1121,6 +1239,51 @@ mod tests {
         // outside Steam is Ludonimbus's own.
         assert_eq!(s.total_secs, 77820 + 600 + 1200);
         assert_eq!((source(&s, STEAM), source(&s, TRACKED)), (77820 + 600, 1200));
+    }
+
+    #[test]
+    fn steams_count_says_which_sessions_it_started() {
+        let vias = |sessions: &[Session]| sessions.iter().map(|s| s.via).collect::<Vec<_>>();
+        use Via::{Direct, Steam};
+        // Two short ones: Steam counted a minute less for each.
+        let mut l = [session(0, 108, Direct), session(1, 108, Direct)];
+        started_from_steam(&mut l, t0(), 120);
+        assert_eq!(vias(&l), [Steam, Steam]);
+        // What the wrapper's session explains is no other's, nor is the time its syncs took.
+        let mut l = [session(0, 384, Direct), session(1, 3046, Steam)];
+        started_from_steam(&mut l, t0(), 3120);
+        assert_eq!(vias(&l), [Direct, Steam]);
+        // Only what was played since the count was read can be in what it grew by.
+        let mut l = [session(0, 3600, Direct), session(3, 1200, Direct)];
+        started_from_steam(&mut l, t0() + Duration::hours(2), 3600);
+        assert_eq!(vias(&l), [Direct, Steam]);
+        // Nothing grew.
+        let mut l = [session(0, 3600, Direct)];
+        started_from_steam(&mut l, t0(), 0);
+        assert_eq!(vias(&l), [Direct]);
+    }
+
+    #[test]
+    fn a_sitting_seen_for_two_versions_counts_once() {
+        let of = |sessions: Vec<Session>| DeviceLog { sessions, ..log("a", None, &[]) };
+        let total = |list: &[(&str, DeviceLog)]| {
+            let mut list: Vec<Install> = list.iter().map(|(d, l)| install(d, l.clone())).collect();
+            each_sitting_once(&mut list);
+            summarize(&list, "a").total_secs
+        };
+        let one = of(vec![session(0, 3600, Via::Direct)]);
+        let mut seen_later = one.clone();
+        seen_later.sessions[0].start += Duration::seconds(3);
+        assert_eq!(total(&[("a", one.clone()), ("a", seen_later)]), 3600);
+        // On two devices at the same time: two.
+        assert_eq!(total(&[("a", one.clone()), ("b", one.clone())]), 7200);
+        // A short one within a long one isn't the same.
+        assert_eq!(total(&[("a", of(vec![session(0, 60, Via::Direct)])), ("a", one.clone())]), 3660);
+        // The one a clock counts already stays, whichever comes first.
+        let mut counted = one.clone();
+        counted.clocks.push(clock("xbox", "x", "1", 7200, 2));
+        assert_eq!(total(&[("a", one.clone()), ("a", counted.clone())]), 7200);
+        assert_eq!(total(&[("a", counted), ("a", one)]), 7200);
     }
 
     #[test]
