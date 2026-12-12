@@ -2235,19 +2235,20 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
           prompt: {
             title: L("Ludonimbus · 《Celeste》在 GOG 版有更新的进度", "Ludonimbus · Celeste has newer progress in the GOG version"),
             text: L(
-              "GOG 版 · LAPTOP · 今天 21:14 · 多玩了 1 小时\nPC 版（这里）· DESKTOP-MAIN · 今天 20:44\n\n两个版本的存档放法不同，会转换成这个版本的。",
-              "GOG version · LAPTOP · today 21:14 · 1 h more play\nPC version (here) · DESKTOP-MAIN · today 20:44\n\nThe two versions keep their saves differently; they are converted for this one.",
+              "GOG 版 · LAPTOP · 今天 21:14 · 多玩了 1 小时\nPC 版（这里）· DESKTOP-MAIN · 今天 20:44",
+              "GOG version · LAPTOP · today 21:14 · 1 h more play\nPC version (here) · DESKTOP-MAIN · today 20:44",
             ),
             level: "info",
             buttons: [
               { id: "take", label: L("用 GOG 版的进度", "Use the GOG version's progress"), key: "a", detail: L("这里现在的存档会先保留，可以撤销", "The saves here are kept first; you can undo it") },
-              { id: "join", label: L("用它，以后一直同步", "Use it and keep both in sync"), key: "x" },
+              { id: "join", label: L("用它，以后一直同步", "Use it, keep in sync"), key: "x" },
               { id: "keep", label: L("继续用 PC 版的", "Keep the PC version's"), key: "b" },
             ],
             compare: {
               there: { name: L("GOG 版", "GOG version"), platform: "pc", device: "LAPTOP", at: ago(20), playtime: 13.5 * 3600, size: 6480, files: 3, newer: true },
               here: { name: L("PC 版", "PC version"), platform: "pc", device: "DESKTOP-MAIN", at: ago(50), playtime: 12.5 * 3600, size: 6210, files: 3, newer: false },
-              convert: "files",
+              // The same files in other folders.
+              convert: "",
               notes: [],
               conflict: false,
             },

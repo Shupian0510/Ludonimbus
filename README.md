@@ -51,10 +51,10 @@ Use cases: [cloud saves for non-Steam games](https://shupian0510.github.io/Ludon
 **Saves and sync**
 
 - **Works like Steam Cloud**: press Play in Steam as usual. Newer saves in the cloud are pulled before the game starts and new saves are uploaded after it exits. Steam still tracks your play time, and a game's page in Steam shows the cloud save status with a one-click sync.
-- **One card per game**: the Steam, Xbox app, Epic, GOG, emulator and Switch versions of a game sit on one card, each with its own progress. When another version has newer progress, you're told, and versions whose saves fit each other can share one progress.
+- **One card per game**: the Steam, Xbox app, Epic, GOG, emulator and Switch versions of a game sit on one card. The Sync row on its page shows which devices and versions it syncs with, and turns them on and off: those with the same saves (a Switch and its emulators, say) are joined by default, another store's can be turned on. When a version that isn't joined has newer progress, you're told.
 - **Save conversion**: use saves in another version of the same game: Xbox app ↔ Steam, Switch ↔ Ryujinx / Eden, Stardew Valley PC ↔ Switch, Majora's Mask N64 recompilation ↔ Project64, and six Switch games' recompilations ↔ the Switch. What was there is kept first, so it can be undone.
 - **Online auto-sync**: turned on for a game, newer progress from your other devices comes in by itself in the background, also for games not started from Steam. It's only written while the game is closed and the saves here haven't changed, with a copy kept first.
-- **Version history**: every sync leaves a save with its time, device, source and how long you had played, also shown as a branch tree. Use any of them here (with undo), keep one as a backup, name it, or export it for a friend. Deleted ones go to Recently deleted first.
+- **Version history**: every sync leaves a save with its time, device, source and how long you had played, also shown as a branch tree. Restore any of them (with undo), keep one as a backup, name it, or export it for a friend. Deleted ones go to Recently deleted first.
 - **Deleting a game doesn't lose its saves**: after reinstalling, moving the game or switching PCs, they come back on the first launch. Saves that went missing here are never uploaded as empty.
 - **Conflicts keep both sides**: when two devices both changed the saves, you choose which one to use, and the other is kept. Which one is newer is never decided by the PC's clock.
 - **Works offline**: if the cloud can't be reached, the game starts anyway; saves are uploaded once you're back online.
@@ -232,7 +232,7 @@ They can be added to Steam: Ludonimbus starts them through `gamelaunchhelper.exe
 <details>
 <summary><b>Should I add games from the Steam store?</b></summary>
 
-You don't have to: Steam Cloud already syncs them. Choose Back up for a second copy with history (Steam Cloud keeps syncing, Ludonimbus only keeps a copy), or Sync to share its progress with other platforms and devices; see the [documentation](https://shupian0510.github.io/Ludonimbus/en/steam/steam-cloud.html).
+You don't have to: Steam Cloud already syncs them. Choose Back up for a second copy with history (Steam Cloud keeps syncing, Ludonimbus only keeps a copy), or Sync to sync it with other versions and devices; see the [documentation](https://shupian0510.github.io/Ludonimbus/en/steam/steam-cloud.html).
 </details>
 
 <details>

@@ -35,8 +35,8 @@ export function GameSettings({
   onBack: () => void;
   /** Another version's page. */
   onOpen: (key: string) => void;
-  /** 「存档转换」 on this game (its family). */
-  onConvert: (family: string) => void;
+  /** 「存档转换」, to bring another version's progress into this one. */
+  onConvert: () => void;
   onChanged: () => Promise<void>;
   onRemoved: () => Promise<void>;
 }) {
@@ -47,7 +47,7 @@ export function GameSettings({
   const { ask, dialog } = useAsk();
   const actions = useGameActions({ overview, gameKey, ask, onChanged, onRemoved });
   const game = actions.game;
-  const sync = useGameSync({ overview, current: gameKey, disabled: !!game?.running, onChanged, onOpen, onConvert: () => game && onConvert(game.family) });
+  const sync = useGameSync({ overview, current: gameKey, disabled: !!game?.running, onChanged, onOpen, onConvert });
   // What the highlighted one of those means is said under them.
   const at = useHighlight("data-sync");
   const [browsing, setBrowsing] = useState(false);

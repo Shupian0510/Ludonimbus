@@ -50,7 +50,7 @@ interface Props {
   onChanged: () => Promise<void>;
   /** Open another version's page. */
   onOpen: (key: string) => void;
-  /** Open 「存档转换」 on this game. */
+  /** Open 「存档转换」, to bring another version's progress into this one. */
   onConvert: () => void;
   /** For a game Steam installed: let Ludonimbus sync it instead of Steam Cloud. */
   onTakeOver?: () => void;

@@ -583,7 +583,7 @@ pub fn question(game: &GameEntry, n: &Newer, joinable: bool, notes: &[String], n
         take: take.trim().to_string(),
         take_note: crate::tr!("这里现在的存档会先保留，可以撤销", "The saves here are kept first; you can undo it"),
         keep: keep.trim().to_string(),
-        join: if joinable { crate::tr!("用它，以后一直同步", "Use it and keep both in sync") } else { String::new() },
+        join: if joinable { crate::tr!("用它，以后一直同步", "Use it, keep in sync") } else { String::new() },
         compare: crate::prompt::Compare {
             there: side(&n.source.name, there, true),
             here: n.here.as_ref().map(|h| side(&n.here_name, h, false)),

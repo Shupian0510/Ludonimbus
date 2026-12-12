@@ -55,7 +55,7 @@ import { Updates, useUpdateOffer } from "./Updates";
 type Screen =
   | { name: Section }
   // 「存档转换」 opened on one game from its settings: back there with B.
-  | { name: "convert"; family: string; back: Screen }
+  | { name: "convert"; into: string; back: Screen }
   | { name: "game"; key: string; from: Section }
   | { name: "game-media"; key: string; from: Section }
   | { name: "game-settings"; key: string; from: Section }
@@ -186,7 +186,7 @@ function Shell({ onDesktop }: { onDesktop: () => void }) {
           gameKey={screen.key}
           onBack={() => setScreen({ name: "game", key: screen.key, from: screen.from })}
           onOpen={open}
-          onConvert={(family) => setScreen({ name: "convert", family, back: screen })}
+          onConvert={() => setScreen({ name: "convert", into: screen.key, back: screen })}
           onChanged={reload}
           onRemoved={async () => {
             await reload();
@@ -200,7 +200,7 @@ function Shell({ onDesktop }: { onDesktop: () => void }) {
       {overview && screen.name === "convert" && (
         <ConvertPage
           overview={overview}
-          family={"family" in screen ? screen.family : undefined}
+          into={"into" in screen ? screen.into : undefined}
           onSection={step}
           onBack={() => ("back" in screen ? setScreen(screen.back) : go("library"))}
           onChanged={reload}
