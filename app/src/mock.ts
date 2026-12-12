@@ -356,7 +356,7 @@ const syncedId: Record<string, string> = { "bloodborne-lantern": "01BB1", "slay-
 const lineOf: Record<string, string> = {};
 const undoTo: Record<string, string> = {};
 let made = 0;
-const headOf = (key: string) => (snapshots[key] ?? []).find((s) => s.trigger !== "pre-restore" && s.trigger !== "conflict-keep")?.id ?? null;
+const headOf = (key: string) => historyOf(key).find((s) => s.trigger !== "pre-restore" && s.trigger !== "conflict-keep")?.id ?? null;
 const kidLine = () => ({ id: "solo-9d2k", name: L("孩子的电脑", "Kid's PC") });
 const kidSave = () => snap("01KID1", 60 * 20, "KID-PC", "auto-exit", 905000, 11, { platform: "recomp:longshot", head: true });
 const newerDismissed = new Set<string>();
@@ -558,6 +558,29 @@ function mockVersions(key: string): SyncVersion[] {
     "denshattack-xbox": [{ id: "pc:steam", platform: "pc:steam", on: false, devices: here("denshattack") }],
   };
   return (all[key] ?? []).filter((v) => v.devices.length > 0).map((v) => ({ ...v, on: turned.get(`${key}/${v.id}`) ?? v.on }));
+}
+
+/** The version of the 「同步」 row that another source of saves is. */
+const versionOf: Record<string, string> = { "version:nx-01007ef00011e000": "player", "version:celeste-gog": "pc:gog", "version:denshattack": "pc:steam" };
+
+/**
+ * The other sources of a game's saves. A version it syncs with isn't one: what
+ * that one saves is in this game's history (elsewhere.rs, {@link historyOf}).
+ */
+function otherSources(key: string): SaveSource[] {
+  const on = new Set(mockVersions(key).filter((v) => v.on).map((v) => v.id));
+  return (lineOf[key] ?? "main") === "main" ? mockSources(key).filter((s) => !on.has(versionOf[s.id])) : [];
+}
+
+/** The saves of the line a game is on: its own, and those of the versions it syncs with. */
+function historyOf(key: string): SnapshotSummary[] {
+  const own = snapshots[key] ?? [];
+  const on = (lineOf[key] ?? "main") === "main" ? mockVersions(key).filter((v) => v.on) : [];
+  const theirs = on.flatMap((v) => [
+    ...v.devices.flatMap((d) => (d.key ? (snapshots[d.key] ?? []) : [])),
+    ...mockSources(key).filter((s) => versionOf[s.id] === v.id).flatMap((s) => s.snapshots.map((x) => ({ ...x, head: undefined }))),
+  ]);
+  return theirs.length ? [...own, ...theirs].sort((a, b) => b.createdAt.localeCompare(a.createdAt)) : own;
 }
 
 /** Who a game syncs with (the 「同步」 row), by the line it follows here. */
@@ -1808,7 +1831,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       }
       // A side picked: the cloud's version shown is taken. Otherwise what changed here is uploaded.
       const seen = args.seen as { cloud: string } | null | undefined;
-      const shown = (snapshots[key] ?? []).find((s) => s.id === seen?.cloud);
+      const shown = historyOf(key).find((s) => s.id === seen?.cloud);
       if (cmd === "sync_game" && args.resolution === "cloud" && shown) {
         // Restored from a grey card: the saves here are the cloud's now.
         if (checks[key]?.status === "canRestore") checks[key] = report(key, "synced", shown.fileCount, shown.totalSize);
@@ -1827,11 +1850,14 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       return delay<GameSync>({ row: mockSync(key), platform: mockPlatforms[key] ?? "pc", platforms: platformMarks }, 200);
     case "turn_sync": {
       turned.set(`${key}/${args.version}`, !!args.on);
-      // Celeste's GOG version was played on the laptop: which progress to keep is asked.
-      const asks = !!args.on && args.version === "pc:gog";
-      const cloud = (snapshots[key] ?? [])[0];
-      if (asks) checks[key] = report(key, "conflict", 3, 6210);
-      return delay<Outcome>(asks ? { kind: "conflict", localFiles: 3, localSize: 6210, localHash: `local-${key}`, localAt: ago(40), cloud } : { kind: "upToDate" }, 900);
+      // The other version was played on its own: which progress to keep is asked.
+      const cloud = mockSources(key).find((s) => versionOf[s.id] === args.version)?.snapshots[0];
+      const own = snapshots[key]?.[0];
+      if (!args.on || !cloud || !own) return delay<Outcome>({ kind: "upToDate" }, 900);
+      syncedId[key] = own.id;
+      const now = { ...report(key, "conflict", own.fileCount, own.totalSize), head: cloud };
+      checks[key] = now;
+      return delay<Outcome>({ kind: "conflict", localFiles: now.localFiles, localSize: now.localSize, localHash: now.localHash ?? "", localAt: now.localAt ?? null, cloud }, 900);
     }
     case "set_auto_sync": {
       const g = overview.games.find((x) => x.key === key);
@@ -1904,8 +1930,8 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       return delay<OtherSaves>({ saves, platforms: platformMarks }, 250);
     }
     case "save_sources": {
-      const sources = (lineOf[key] ?? "main") === "main" ? mockSources(key) : [];
-      const here = (snapshots[key] ?? []).find((s) => s.id === (syncedId[key] ?? headOf(key))) ?? null;
+      const sources = otherSources(key);
+      const here = historyOf(key).find((s) => s.id === (syncedId[key] ?? headOf(key))) ?? null;
       // The newest save of another version, when newer than the one here and not waved off.
       const candidates = sources.filter((s) => s.kind === "version" && s.take.kind !== "never" && s.snapshots[0]?.head);
       const best = candidates.sort((a, b) => b.snapshots[0].createdAt.localeCompare(a.snapshots[0].createdAt))[0];
@@ -1924,7 +1950,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       // The chosen save becomes a new, newest one made here; what was here can be taken back.
       const list = snapshots[key] ?? [];
       const g = overview.games.find((x) => x.key === key);
-      const from = cmd === "undo_replace" ? list.find((x) => x.id === undoTo[key])! : (list.find((x) => x.id === args.id) ?? kidSave());
+      const from = cmd === "undo_replace" ? list.find((x) => x.id === undoTo[key])! : (historyOf(key).find((x) => x.id === args.id) ?? kidSave());
       undoTo[key] = syncedId[key] ?? headOf(key) ?? "";
       if (g) g.replaced = { device: from.deviceName, at: new Date().toISOString() };
       const id = `01NEW${++made}`;
@@ -1973,7 +1999,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       return delay(undefined);
     case "list_snapshots":
       return delay<SnapshotList>({
-        snapshots: snapshots[key] ?? [],
+        snapshots: historyOf(key),
         headId: headOf(key),
         // The PC's newest save is too new for the emulator's game: this device is a version behind.
         lastSyncedId: key === STARDEW_NX ? "01SDV1" : (syncedId[key] ?? headOf(key)),

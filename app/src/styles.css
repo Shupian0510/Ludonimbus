@@ -5168,6 +5168,9 @@ button.gsync-chip:hover .gsync-tag {
   align-items: center;
   gap: 6px 14px;
 }
+.savecard-facts .pmark + .dev {
+  margin-left: -6px;
+}
 .savecard-action {
   margin-top: auto;
   padding-top: 2px;

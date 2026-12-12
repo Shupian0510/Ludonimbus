@@ -252,7 +252,7 @@
 | 组件 | 代码位置 | 职责与强制约定 |
 |---|---|---|
 | `StatusPill` / `Pill` / `statusVisual` | [`app/src/components/kit.tsx`](../app/src/components/kit.tsx) | **同步状态的唯一数据源**：状态色、语义图标与文案由 `statusVisual(status)`（结合 [`format.ts`](../app/src/format.ts)）统一决定 |
-| `SaveCard` / `SaveCompare` | [`app/src/components/kit.tsx`](../app/src/components/kit.tsx) | 存档对比与冲突决策舞台：带 `role="cloud" \| "local"` 来源标识、大号等宽时间、设备、时长差、文件大小、方向连接器（单向取回用蓝箭头，双向冲突用琥珀分歧标）与盾牌承诺小字；冲突时两卡等权、均不为蓝色主按钮 |
+| `SaveCard` / `SaveCompare` | [`app/src/components/kit.tsx`](../app/src/components/kit.tsx) | 存档对比与冲突决策舞台：带 `role="cloud" \| "local"` 来源标识、大号等宽时间、设备、时长差、文件大小、方向连接器（单向取回用蓝箭头，双向冲突用琥珀分歧标）与盾牌承诺小字；冲突时两卡等权、均不为蓝色主按钮。名字只说在哪里的卡（`云端`、`本机`，`byPlace`），两份存档又来自不同版本时，设备前面写出各是哪个版本（`Switch`、`Ryujinx`）：互相同步的版本共用一份历史，同一台设备上的两个模拟器只写设备名分不出来 |
 | `PlatformMark` / `DeviceChip` / `When` / `Delta` / `PlayDelta` / `Stat` / `ConvertChip` / `SourceHead` / `Bars` / `Meter` | [`app/src/components/kit.tsx`](../app/src/components/kit.tsx) | 全端与掌机模式共用的原子事实组件；`DeviceChip` 根据硬件 `kind` 显示对应设备图标，本机用强调色，`title` 可以换掉悬停时默认的设备名 |
 | `useGameSync` / `SyncRow` / `SyncMark` | [`app/src/components/SyncRow.tsx`](../app/src/components/SyncRow.tsx) | **谁和谁同步的唯一来源**（§3「同步一行」）：一个游戏的每个设备、每个版本连没连着、能不能开关、为什么不能；游戏页和大屏幕的游戏设置都用它 |
 | `SteamUseControl` / `SteamBulkBar` | [`app/src/components/SteamGames.tsx`](../app/src/components/SteamGames.tsx) | Steam 游戏三段选择（`不备份 \| 备份 \| 同步`），三态分色区分（中性灰 / 翡翠绿 / 天青蓝），在添加游戏、设置与游戏页复用；`SteamBulkBar` 是对全部 Steam 游戏做的事（全部备份、新装自动备份、全部改成同步），在「添加游戏」的 Steam 页和设置的 Steam 列表上 |

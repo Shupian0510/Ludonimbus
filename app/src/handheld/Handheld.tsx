@@ -896,11 +896,13 @@ function Game({
                     arrow={false}
                     there={{
                       ...snapSide(t.game.cloudSide, check.head, null, marks, overview.deviceId),
+                      byPlace: true,
                       newer: !!check.localAt && Date.parse(check.head.createdAt) > Date.parse(check.localAt),
                       plain: true,
                     }}
                     here={{
                       name: t.game.localSide,
+                      byPlace: true,
                       mark: marks[sources?.herePlatform ?? ""],
                       device: overview.deviceName,
                       mine: true,

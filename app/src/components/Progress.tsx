@@ -134,6 +134,7 @@ export function Progress({
           arrow={false}
           there={{
             ...side(g.cloudSide, cloud, null),
+            byPlace: true,
             role: "cloud",
             newer: later === "cloud",
             plain: true,
@@ -146,6 +147,7 @@ export function Progress({
           }}
           here={{
             ...localSide(g.localSide),
+            byPlace: true,
             role: "local",
             newer: later === "here",
             plain: true,
@@ -176,7 +178,7 @@ export function Progress({
         </div>
         <SaveCompare
           there={{
-            ...side(g.cloudSide, check.head, null, { newer: newerThere, role: "cloud" }),
+            ...side(g.cloudSide, check.head, null, { newer: newerThere, role: "cloud", byPlace: true }),
             action: (
               <Button kind="primary" icon="download" onClick={onTakeNewer} disabled={game.running} title={running}>
                 {sv.addTitle}
@@ -206,7 +208,7 @@ export function Progress({
       <section className="progress decide">
         <SaveCompare
           there={{
-            ...side(g.cloudSide, check.head, base, { newer: true, role: "cloud" }),
+            ...side(g.cloudSide, check.head, base, { newer: true, role: "cloud", byPlace: true }),
             action: (
               <Button kind="primary" icon="download" onClick={onTakeNewer} disabled={game.running} title={running}>
                 {t.policy.take}
