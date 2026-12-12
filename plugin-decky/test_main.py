@@ -13,6 +13,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -257,7 +258,7 @@ class Installing(unittest.TestCase):
         name = f"Ludonimbus-{version}-{machine}.AppImage"
         self.server.files = {
             "/latest/download/latest.json": json.dumps(
-                {"version": version, "platforms": {f"linux-{machine}": {"signature": signature or release_signature(program, name), "url": "https://example.com/elsewhere"}}}
+                {"version": version, "platforms": {main.ENTRIES[machine]: {"signature": signature or release_signature(program, name), "url": "https://example.com/elsewhere"}}}
             ).encode(),
             f"/download/v{version}/{name}": program,
         }
@@ -293,6 +294,34 @@ class Installing(unittest.TestCase):
         self.assertEqual((env["HOME"], env["XDG_RUNTIME_DIR"]), (self.home, f"/run/user/{os.getuid()}"))
         self.assertTrue(main._installed())
         self.assertNotIn(self.NAME, self.left(), "the download isn't kept")
+
+    @unittest.skipUnless(shutil.which("node"), "the release's scripts need Node")
+    def test_the_list_as_a_release_writes_it(self):
+        folder = os.path.join(self.home, "release")
+        os.mkdir(folder)
+        list_file = os.path.join(folder, "latest.json")
+        windows = {"signature": "w", "url": "https://example.com/setup.exe"}
+        files = {list_file: json.dumps({"version": self.VERSION, "notes": "### 中文", "platforms": {"windows-x86_64": windows}})}
+        for machine in main.ENTRIES:
+            image = os.path.join(folder, f"Ludonimbus-{self.VERSION}-{machine}.AppImage")
+            files |= {image: "", f"{image}.sig": f"{machine}'s\n"}
+        for path, text in files.items():
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
+        script = os.path.join(HERE, "..", "scripts", "updater-linux.mjs")
+        images = [path for path in files if path.endswith(".AppImage")]
+        subprocess.run(["node", script, list_file, "https://example.com/v9", *images], check=True, stdout=subprocess.DEVNULL)
+        with open(list_file, encoding="utf-8") as f:
+            entries = json.load(f)["platforms"]
+        self.assertEqual(entries.pop("windows-x86_64"), windows)
+        # 1.1.1 and older on ARM look here: nothing to download, but what to do.
+        self.assertRegex(entries.pop("linux-aarch64")["url"], "^please-update-by-hand: .*DroidDeck")
+        for machine, entry in main.ENTRIES.items():
+            url = f"https://example.com/v9/Ludonimbus-{self.VERSION}-{machine}.AppImage"
+            self.assertEqual(entries.pop(entry), {"signature": f"{machine}'s", "url": url})
+            web = types.SimpleNamespace(fetch=lambda _web, _url, file, *_: shutil.copy(list_file, file))
+            self.assertEqual(main._Install.newest(web, None, self.home, machine), (self.VERSION, f"{machine}'s"))
+        self.assertEqual(entries, {})
 
     def test_a_download_goes_on_where_the_connection_broke(self):
         size = len(self.PROGRAM)
@@ -336,6 +365,9 @@ class Installing(unittest.TestCase):
             self.release(self.PROGRAM, release)
             s = self.run_it()
             self.assertEqual((s["error"], s["detail"]), ("old", f"v{release}"), plugin)
+        # Nor does it matter what that has for this processor: ARM's entry had another name.
+        self.server.files["/latest/download/latest.json"] = b'{"version": "1.1.1", "platforms": {}}'
+        self.assertEqual(self.run_it()["error"], "old")
         # One without this processor's file.
         for broken in [b"<html>", b"[]", b'{"version": "9.1.0", "platforms": {}}', b'{"version": "../../x", "platforms": {}}']:
             self.server.files["/latest/download/latest.json"] = broken

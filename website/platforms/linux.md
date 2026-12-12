@@ -18,7 +18,7 @@
 | 从 Steam 启动游戏时同步存档的小程序 | `~/.config/Ludonimbus/bin/ludonimbus-run` |
 | 后台服务（游戏模式用） | 上面那个 AppImage 加 `--agent` 运行，登录后自动启动 |
 
-- **更新**：有新版本时 Ludonimbus 会提示，点「更新并重启」就下载、替换 AppImage 并重新打开，后台服务和 Decky 插件也跟着换成新版。大屏幕模式打开后自己弹窗问一次，之后在设置最上面的「有新版本」里也能更新。也可以下载新版本的 AppImage 双击打开，它会替换装好的那个。
+- **更新**：有新版本时 Ludonimbus 会提示，点「更新并重启」就下载、替换 AppImage 并重新打开，后台服务和 Decky 插件也跟着换成新版。大屏幕模式打开后自己弹窗问一次，之后在设置最上面的「有新版本」里也能更新。也可以下载新版本的 AppImage 双击打开，它会替换装好的那个；ARM64 电脑上的 1.1.1 和更早的版本要这样更新一次。
 - **卸载**：在终端里运行一次 `~/.local/share/ludonimbus/Ludonimbus.AppImage --uninstall`。它移除后台服务、应用菜单项、启动包装器和程序本身，Steam 关着时也从 Steam 游戏库里移除 Ludonimbus。设置和同步记录留在 `~/.config/Ludonimbus`。
 
 Steam Deck 上已经有 Decky Loader 的话，也可以不进桌面模式：先装 Ludonimbus 的 Decky 插件，再从它的面板里装 Ludonimbus，见[先装了插件](#decky-first)。
@@ -29,7 +29,7 @@ Steam Deck 上已经有 Decky Loader 的话，也可以不进桌面模式：先�
 
 在安卓的 DroidDeck 里，「添加应用 → GitHub」填 `Shupian0510/Ludonimbus`，它会选最新的 ARM64 AppImage，直接用它。导入的 AppImage 由 DroidDeck 自己管，Ludonimbus 不会再复制一份。也可以用「添加应用 → AppImage」导入 x86-64 AppImage，`Use FEX` 保持 `Auto`；这时 Ludonimbus 会自动关闭界面的加速合成，避免启动时白屏或退出。
 
-**更新**：从 1.2.0 起可以在应用里更新，Steam 里的 Ludonimbus 和 DroidDeck 的应用列表跟着就是新版；也可以在 DroidDeck 的应用列表里更新。1.1.1 和更早的版本不要在应用里更新，更新以后会打不开：在 DroidDeck 的应用列表里更新，或者重新导入新的 AppImage。已经打不开的也这样做，设置和存档都在。
+**更新**：从 1.2.0 起可以在应用里更新，Steam 里的 Ludonimbus 和 DroidDeck 的应用列表跟着就是新版；也可以在 DroidDeck 的应用列表里更新。1.1.1 和更早的版本请手动更新一次：在 DroidDeck 的应用列表里更新，或者重新导入新的 AppImage，设置和存档都在。在这些旧版里点更新，ARM64 版只用英文提示你手动更新（please-update-by-hand），什么也不改；x86-64 版更新以后会打不开，再手动更新一次就好。
 
 在 DroidDeck 里打开时直接是[大屏幕模式](./handheld.md)，设备名默认是 DroidDeck，在设备列表里显示成掌机。新手引导的最后一步把 Ludonimbus 加到 Steam、装 Decky 插件（见[在 DroidDeck 里](#decky-droiddeck)），全程用手柄，不用切到桌面模式，也不用运行脚本。
 

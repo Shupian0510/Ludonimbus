@@ -277,6 +277,9 @@ jobs:
     needs: [windows, linux, linux-arm]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
       - uses: actions/download-artifact@v4
         with:
           name: release-windows
@@ -290,23 +293,15 @@ jobs:
           name: release-linux-arm
           path: linux-arm
       # In-app updates on Linux: each architecture's signed AppImage in
-      # latest.json (the Windows job made it).
+      # latest.json (the Windows job made it), and for 1.1.1 and older on ARM
+      # what to do by hand.
       - name: Linux in latest.json
         env:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
-          set -euo pipefail
-          for dir in linux linux-arm; do
-            for img in "$dir"/Ludonimbus-*.AppImage; do
-              [ -f "$img.sig" ] || continue
-              arch="${img##*-}"; arch="${arch%.AppImage}"
-              url="https://github.com/$GH_REPO/releases/download/$TAG/$(basename "$img")"
-              jq --arg p "linux-$arch" --arg u "$url" --arg s "$(cat "$img.sig")" '.platforms[$p] = {signature: $s, url: $u}' windows/latest.json > latest.tmp
-              mv latest.tmp windows/latest.json
-            done
-          done
-          jq '.platforms | keys' windows/latest.json
+          node scripts/updater-linux.mjs windows/latest.json "https://github.com/$GH_REPO/releases/download/$TAG" \
+            linux/Ludonimbus-*.AppImage linux-arm/Ludonimbus-*.AppImage
       - name: Publish the GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

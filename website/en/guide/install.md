@@ -78,7 +78,7 @@ Ludonimbus shows its interface in English when the system uses a language other 
 
 When a new version is out, the Ludonimbus sidebar shows "New version x.y.z available". Open it to read what changed:
 
-- "Update and restart" downloads and installs it, then reopens Ludonimbus. The installer's signature is verified, and your saves and settings are not affected. AppImages update the same way, and the background service moves to the new version.
+- "Update and restart" downloads and installs it, then reopens Ludonimbus. The installer's signature is verified, and your saves and settings are not affected. AppImages update the same way, and the background service moves to the new version; in DroidDeck and on ARM64 PCs, version 1.1.1 and older need [one update by hand](../platforms/linux.md#droiddeck).
 - Big screen mode (Game Mode, handhelds) looks by itself after it opens and asks once: press A to update. Afterwards it's at the top of Settings, under "Update available". On Linux the Decky plugin is updated with it.
 - "Later" reminds you next time.
 - You can also click "Check for updates" in Settings → About.
