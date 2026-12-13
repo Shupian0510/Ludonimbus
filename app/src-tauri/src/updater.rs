@@ -22,9 +22,10 @@ use tauri_plugin_updater::{Updater, UpdaterExt};
 use ts_rs::TS;
 
 /// This system's entry in `latest.json`, where it isn't the one the updater
-/// looks for by itself: ARM Linux has had its own since 1.2.0. Under the
-/// updater's, 1.1.1 and older are told to update by hand: in DroidDeck they
-/// can't do it themselves (`scripts/updater-linux.mjs` writes both).
+/// looks for by itself: ARM Linux has had its own since 1.2.0. The updater's
+/// is for 1.1.1 and older, which can't put an AppImage in place in DroidDeck:
+/// what they get does it for them (`core::old_update`;
+/// `scripts/updater-linux.mjs` writes both).
 fn entry(os: &str, arch: &str) -> Option<&'static str> {
     (os == "linux" && arch == "aarch64").then_some("linux-aarch64-v2")
 }
@@ -188,31 +189,17 @@ pub async fn install_update(app: AppHandle) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
-    use tauri_plugin_updater::RemoteRelease;
 
     #[test]
-    fn older_versions_on_arm_are_told_to_update_by_hand() {
-        assert_eq!((entry("linux", "x86_64"), entry("windows", "x86_64")), (None, None));
-        let arm = entry("linux", "aarch64").unwrap();
-        // What a release writes.
+    fn an_update_is_the_appimage() {
+        // What a release writes, by the end of a file's name.
         let script = include_str!("../../../scripts/updater-linux.mjs");
-        let quoted = |after: &str| script.split(after).nth(1).unwrap().split('"').next().unwrap();
-        assert_eq!(quoted("aarch64: \""), arm);
-        let by_hand = quoted("BY_HAND = \"");
-        // Every version reads all of the list: an address it can't read would
-        // end in-app updates everywhere.
-        let list: RemoteRelease = serde_json::from_value(json!({
-            "version": "1.2.0",
-            "platforms": {
-                "linux-aarch64": { "signature": "", "url": by_hand },
-                (arm): { "signature": "s", "url": "https://example.com/new.AppImage" },
-            },
-        }))
-        .unwrap();
-        assert_eq!(list.download_url(arm).unwrap().as_str(), "https://example.com/new.AppImage");
-        // Not downloaded from, and shown as it is written.
-        let shown = list.download_url("linux-aarch64").unwrap();
-        assert_eq!((shown.scheme(), shown.as_str()), ("please-update-by-hand", by_hand));
+        for arch in ["x86_64", "aarch64"] {
+            // Without one of its own, the updater's.
+            let entry = entry("linux", arch).map_or(format!("linux-{arch}"), str::to_string);
+            let written = format!("\"-{arch}.AppImage\": \"{entry}\"");
+            assert!(script.contains(&written), "{written}");
+        }
+        assert_eq!(entry("windows", "x86_64"), None);
     }
 }

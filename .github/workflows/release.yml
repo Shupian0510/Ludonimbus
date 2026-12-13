@@ -293,15 +293,15 @@ jobs:
           name: release-linux-arm
           path: linux-arm
       # In-app updates on Linux: each architecture's signed AppImage in
-      # latest.json (the Windows job made it), and for 1.1.1 and older on ARM
-      # what to do by hand.
+      # latest.json (the Windows job made it), and the file that 1.1.1 and
+      # older update with on ARM.
       - name: Linux in latest.json
         env:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
           node scripts/updater-linux.mjs windows/latest.json "https://github.com/$GH_REPO/releases/download/$TAG" \
-            linux/Ludonimbus-*.AppImage linux-arm/Ludonimbus-*.AppImage
+            linux/Ludonimbus-*.AppImage linux-arm/Ludonimbus-*.AppImage linux-arm/Ludonimbus-*.in-app-update
       - name: Publish the GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -316,11 +316,13 @@ jobs:
           fi
           # Upload as a draft first, so the updater never sees a release without latest.json.
           # Linux is one file per architecture: the AppImage installs itself
-          # (core::selfinstall); the tarball stays a CI artifact.
+          # (core::selfinstall); the tarball stays a CI artifact. The
+          # .in-app-update is for 1.1.1 and older on ARM, nobody downloads it
+          # by hand (core::old_update).
           gh release create "$TAG" \
             windows/*.exe windows/*.sig windows/latest.json \
             linux/Ludonimbus-*-x86_64.AppImage linux-arm/Ludonimbus-*-aarch64.AppImage \
-            linux/Ludonimbus-decky.zip \
+            linux-arm/Ludonimbus-*-aarch64.in-app-update linux/Ludonimbus-decky.zip \
             --verify-tag --draft --title "Ludonimbus $TAG" --notes-file windows/release-body.md
           gh release edit "$TAG" --draft=false --latest
 

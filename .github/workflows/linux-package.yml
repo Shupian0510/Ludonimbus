@@ -10,7 +10,8 @@ name: Linux package
 # artifact has on its own too. ci.yml calls it for development builds and
 # release.yml for releases, so both are built the same way. aarch64 runs on GitHub's ARM
 # machines; Ludusavi has no ARM release, so it is built from source there.
-# With the updater key (releases), the AppImage is signed for in-app updates.
+# With the updater key (releases), the AppImage is signed for in-app updates,
+# and so is the file that 1.1.1 and older update with on ARM.
 # The .deb goes along in the x86_64 artifact for the Flatpak (ci.yml,
 # linux-flatpak); releases don't publish it.
 on:
@@ -136,16 +137,41 @@ jobs:
           tar czf "$out.tar.gz" "$out"
           # The AppImage on its own, named by version and architecture.
           cp target/release/bundle/appimage/*.AppImage "Ludonimbus-$version-$ARCH.AppImage"
-      # For in-app updates: the updater's signature of the AppImage, only
-      # where the key is (releases).
+      # What 1.1.1 and older update with on ARM. In DroidDeck they would write
+      # the AppImage over their program, so they get a file that puts it where
+      # it belongs (core::old_update). Started here as they start it, in both
+      # places they write it to.
+      - name: The update for 1.1.1 and older
+        if: inputs.arch == 'aarch64'
+        run: |
+          image="$(ls Ludonimbus-*-aarch64.AppImage)"
+          update="${image%.AppImage}.in-app-update"
+          cargo build --locked --release -p ludonimbus-old-update
+          target/release/ludonimbus-old-update --pack "$image" "$update"
+          home="$(mktemp -d)"
+          app="$home/opt/appimages/user/ludonimbus/app"
+          mkdir -p "$app/usr/bin"
+          touch "$app/AppRun"
+          for there in "$home/Ludonimbus.AppImage" "$app/usr/bin/ludonimbus-app"; do
+            rm -rf "$home/.config"
+            install -m 755 "$update" "$there"
+            timeout 40 env -i HOME="$home" PATH=/usr/bin:/bin APPIMAGE_EXTRACT_AND_RUN=1 "$there" --agent || true
+            test -x "$home/.config/Ludonimbus/bin/ludonimbus-run"
+          done
+          cmp "$home/Ludonimbus.AppImage" "$image"
+          "./$image" --appimage-extract usr/bin/ludonimbus-app
+          cmp "$app/usr/bin/ludonimbus-app" squashfs-root/usr/bin/ludonimbus-app
+      # For in-app updates: the updater's signature, only where the key is
+      # (releases).
       - name: Updater signature
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then echo "No updater key: unsigned"; exit 0; fi
-          image="$(ls Ludonimbus-*-${{ inputs.arch }}.AppImage)"
-          (cd app && npx tauri signer sign "../$image")
+          for file in Ludonimbus-*-${{ inputs.arch }}.AppImage Ludonimbus-*-${{ inputs.arch }}.in-app-update; do
+            if [ -e "$file" ]; then (cd app && npx tauri signer sign "../$file"); fi
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ inputs.artifact }}
@@ -153,6 +179,8 @@ jobs:
             Ludonimbus-linux-*.tar.gz
             Ludonimbus-*.AppImage
             Ludonimbus-*.AppImage.sig
+            Ludonimbus-*.in-app-update
+            Ludonimbus-*.in-app-update.sig
             Ludonimbus-decky.zip
             target/release/bundle/deb/*.deb
           retention-days: ${{ inputs.retention-days }}

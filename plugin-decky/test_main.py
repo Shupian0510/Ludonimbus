@@ -302,20 +302,21 @@ class Installing(unittest.TestCase):
         list_file = os.path.join(folder, "latest.json")
         windows = {"signature": "w", "url": "https://example.com/setup.exe"}
         files = {list_file: json.dumps({"version": self.VERSION, "notes": "### 中文", "platforms": {"windows-x86_64": windows}})}
-        for machine in main.ENTRIES:
-            image = os.path.join(folder, f"Ludonimbus-{self.VERSION}-{machine}.AppImage")
-            files |= {image: "", f"{image}.sig": f"{machine}'s\n"}
+        names = {f"Ludonimbus-{self.VERSION}-{machine}.AppImage": f"{machine}'s" for machine in main.ENTRIES}
+        older = f"Ludonimbus-{self.VERSION}-aarch64.in-app-update"
+        for name, signature in {**names, older: "older"}.items():
+            files |= {os.path.join(folder, name): "", os.path.join(folder, f"{name}.sig"): f"{signature}\n"}
         for path, text in files.items():
             with open(path, "w", encoding="utf-8") as f:
                 f.write(text)
         script = os.path.join(HERE, "..", "scripts", "updater-linux.mjs")
-        images = [path for path in files if path.endswith(".AppImage")]
-        subprocess.run(["node", script, list_file, "https://example.com/v9", *images], check=True, stdout=subprocess.DEVNULL)
+        downloads = [path for path in files if path.endswith((".AppImage", ".in-app-update"))]
+        subprocess.run(["node", script, list_file, "https://example.com/v9", *downloads], check=True, stdout=subprocess.DEVNULL)
         with open(list_file, encoding="utf-8") as f:
             entries = json.load(f)["platforms"]
         self.assertEqual(entries.pop("windows-x86_64"), windows)
-        # 1.1.1 and older on ARM look here: nothing to download, but what to do.
-        self.assertRegex(entries.pop("linux-aarch64")["url"], "^please-update-by-hand: .*DroidDeck")
+        # Versions older than 1.2.0 look here, and can't put an AppImage in place in DroidDeck.
+        self.assertEqual(entries.pop("linux-aarch64"), {"signature": "older", "url": f"https://example.com/v9/{older}"})
         for machine, entry in main.ENTRIES.items():
             url = f"https://example.com/v9/Ludonimbus-{self.VERSION}-{machine}.AppImage"
             self.assertEqual(entries.pop(entry), {"signature": f"{machine}'s", "url": url})
