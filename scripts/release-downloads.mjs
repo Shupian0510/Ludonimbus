@@ -50,8 +50,6 @@ export function markdown(repo, version) {
     `全部安装说明 / All install guides: [中文](${guide("zh")}) · [English](${guide("en")})`,
     "",
     "已经装了 Ludonimbus：在应用里一键更新。/ Already have Ludonimbus? Update from within the app with one click.",
-    "",
-    `DroidDeck 和 ARM64 电脑上的 1.1.1 和更早的版本要[手动更新一次](${docs("zh", "platforms/linux.html", "droiddeck")})。/ Version 1.1.1 and older in DroidDeck and on ARM64 PCs need [one update by hand](${docs("en", "platforms/linux.html", "droiddeck")}).`,
   ].join("\n");
 }
 

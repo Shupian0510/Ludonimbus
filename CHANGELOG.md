@@ -8,7 +8,7 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 
 ### 中文
 
-- DroidDeck 里能在应用里更新了，但从 1.1.1 和更早的版本到这一版，要手动更新一次：在 DroidDeck 的应用列表里更新，或者重新导入新的 AppImage，设置和存档都在。在旧版里点更新，ARM64 版只用英文提示你手动更新，什么也不改；x86-64 版更新以后会打不开，再手动更新一次就好。ARM64 的 Linux 电脑也要手动更新这一次：下载新的 AppImage 打开。
+- DroidDeck 里能在应用里更新了，从 1.1.1 和更早的版本到这一版也可以：点更新以后窗口会关掉，过几秒再打开就是新版。只有在 DroidDeck 里用 x86-64 版的，这一次要重新导入新的 AppImage，设置和存档都在。
 - 游戏页多了一行「同步」：这个游戏和哪些设备、哪些别的版本同步，在这里看，也在这里开关。同步着的用线连在一起，每个别的版本一个开关，这台设备自己也有一个；关掉以后各留各的进度，什么都不删，再打开时两边不一样会让你选，两张卡片上写着各是哪个版本的存档。现在还不能打开的写着原因，点一下去做该做的事（比如「先转换一次」打开存档转换）。一个版本在一台设备上打开或关掉，有这个版本的其他设备跟着变。
 - 默认就同步的更多了：除了同一个版本在你的各台设备之间，存档通用的别的版本和平台也自动连上，不再问「共用进度？」：同一个 Switch 游戏在主机和 Ryujinx、Eden 等模拟器之间，还有怪物猎人 XX、任天堂明星大乱斗 特别版等六个游戏的重编译版和 Switch 版之间。别的商店的版本默认不同步，可以打开。只对以后新加入的生效，已经在同步、或者各存各的游戏都不变。
 - 存档格式不同的版本也能一起同步了：星露谷物语的 PC 版和 Switch 版（主机或模拟器），塞尔达传说 魔吉拉的假面的重编译版和 Project64。默认不打开：先用「存档转换」手动转换一次，进游戏看看没问题，再到「同步」一行打开，之后每次同步自动转换。转换一次就够，你的其他设备不用再转。两边的游戏最好更新到一样新：旧版本的游戏可能读不了新版本的存档。
@@ -35,11 +35,12 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 - 大屏幕模式和 Decky 插件的消息改成屏幕中间的大弹窗，不再是右下角的小字。大屏幕模式里，做完一件事的结果几秒后自己消失，不挡操作；出错的、要你处理的、要照着做的，等你按「知道了」。Decky 插件的弹窗里，两边都有新的进度时可以直接选一份；你正在玩的时候不打断，仍然是 Steam 的通知。
 - 大屏幕模式打开后自己检查 Ludonimbus 和 Decky 插件有没有新版本，有的话弹窗写明从哪一版到哪一版、更新了什么，按一下就更新：装好后自动重新打开，插件跟着一起更新。选「以后再说」后这个版本不再弹，「设置」旁边留一个点，设置最上面能更新。桌面界面里插件旧了时，左侧栏也会提示。
 - DroidDeck 里从 Steam 打开 Ludonimbus，退出以后 Steam 不再一直显示它正在运行。
+- DroidDeck 0.8 里，大屏幕模式的「开始游戏」又能打开没有加到 Steam 的游戏了，以前只提示「无法启动」。
 - 英文界面的大屏幕模式：在 Steam Deck 的屏幕上，右上角的时间不再被截掉一半。
 
 ### English
 
-- Ludonimbus can now be updated from within the app in DroidDeck, but getting here from 1.1.1 or older takes one update by hand: in DroidDeck's list of apps, or by importing the new AppImage again. Your settings and saves are kept. If you press Update in the older version, the ARM64 build only tells you to update by hand and changes nothing; the x86-64 build updates and then no longer opens, which an update by hand repairs. ARM64 Linux PCs need this one update by hand too: download the new AppImage and open it.
+- Ludonimbus can now be updated from within the app in DroidDeck, also from 1.1.1 and older to this version: after you press Update, the window closes and a few seconds later opens again as the new version. Only the x86-64 build in DroidDeck has to be imported again this once, with the new AppImage; your settings and saves are kept.
 - The game page has a new "Sync" row: it shows which devices and which of the game's other versions it syncs with, and is where you change that. What syncs is joined by a line; every other version has a switch, and so does this device. Turned off, each side keeps its own progress and nothing is deleted; turned on again, you choose when the two differ, and the two cards say which version each save is from. What can't be turned on yet says why, and a click takes you to what helps ("convert once first" opens Save conversion). A version turned on or off on one device is so on your other devices with that version too.
 - More syncs by default: besides the same version on your devices, other versions and platforms with the same saves are joined by themselves, and "Share the progress?" is no longer asked. That is the same Switch game on the console and in Ryujinx, Eden and other emulators, and six games' recompilations with their Switch versions, such as Monster Hunter Generations Ultimate and Super Smash Bros. Ultimate. Another store's version is off and can be turned on. This goes for what you add from now on: games that sync already, or keep their progress apart, stay as they are.
 - Versions with saves in different formats can sync too: Stardew Valley on PC and on the Switch (a console or an emulator), and the recompilation of The Legend of Zelda: Majora's Mask with Project64. It is off by default: convert once by hand in Save conversion, check the result in the game, then turn it on in the "Sync" row, and every sync converts by itself from then on. One conversion is enough for all your devices. Best keep the game as new on both sides: an older version of it may not read a newer one's save.
@@ -66,6 +67,7 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 - Messages in big screen mode and from the Decky plugin are now large popups in the middle of the screen, no longer small text in the corner. In big screen mode, the result of what you did goes by itself after a few seconds and is never in the way; what went wrong, needs you or tells you what to do next stays until you press "Got it". The Decky plugin's popup lets you choose right there when two devices both have new progress; while you play a game it doesn't interrupt, and a Steam notification says it as before.
 - Big screen mode looks for a newer Ludonimbus and a newer Decky plugin by itself after it opens. A popup says from which version to which and what is new, and one press updates: Ludonimbus opens again when it's done, and the plugin is updated with it. After "Later" that version isn't asked about again; a dot stays at Settings, where the first row updates. The desktop sidebar also says when the plugin is out of date.
 - In DroidDeck, Steam no longer goes on showing Ludonimbus as running after you quit it.
+- In DroidDeck 0.8, Play in big screen mode starts games that aren't in Steam again; it only said that they couldn't be started.
 - Big screen mode in English: the clock at the top right is no longer cut off on the Steam Deck's screen.
 
 ## 1.1.1

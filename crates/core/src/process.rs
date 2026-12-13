@@ -135,7 +135,7 @@ pub fn launch_and_wait(
     log: &dyn Fn(&str),
 ) -> Result<i32> {
     let mut cmd = std::process::Command::new(exe);
-    cmd.args(args).envs(envs.iter().map(|(k, v)| (k, v))).current_dir(work_dir);
+    crate::paths::start_in(cmd.args(args).envs(envs.iter().map(|(k, v)| (k, v))), work_dir);
 
     #[cfg(windows)]
     let job = win::Job::new().ok();

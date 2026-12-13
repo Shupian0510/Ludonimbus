@@ -83,6 +83,8 @@ pub mod millennium;
 pub mod news;
 pub mod notices;
 pub mod nxlan;
+#[cfg(target_os = "linux")]
+pub mod old_update;
 pub mod openlist;
 pub mod otherversion;
 pub mod paths;

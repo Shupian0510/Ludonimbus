@@ -74,22 +74,28 @@ DroidDeck 也在同一台虚拟机里试过，用的是照它的源码写的假 
 
 大屏幕模式打开后自己检查 Ludonimbus 和 Decky 插件有没有新版本，弹窗问一次；DroidDeck 里能在应用里更新了。
 
-自动测试：`crates/core/src/droiddeck.rs`（换成新版本、解不开时什么也不变、DroidDeck 列表里的版本跟着改、退出后结束启动脚本）。2026-12-12 在 SteamOS 虚拟机里用测试密钥和本地的更新服务器，从 1.2.0-rc.90 更新到 1.2.0，三种情况都走通了，Decky 插件也都跟着更新：DroidDeck 的文件夹加上它自己的启动脚本、从 Steam 打开；装好的 AppImage（和 Deck 一样）；从 DroidDeck 的列表打开、普通窗口。真的 Deck、DroidDeck 和 ARM 上没有试过。
+自动测试：`crates/core/src/droiddeck.rs`（换成新版本、解不开时什么也不变、DroidDeck 列表里的版本跟着改、退出后结束启动脚本）。2026-12-12 在 SteamOS 虚拟机里用测试密钥和本地的更新服务器，从 1.2.0-rc.90 更新到 1.2.0，三种情况都走通了，Decky 插件也都跟着更新：DroidDeck 的文件夹加上它自己的启动脚本、从 Steam 打开；装好的 AppImage（和 Deck 一样）；从 DroidDeck 的列表打开、普通窗口。同一天又在 GitHub 的 ARM 机器上，用 DroidDeck 0.8.0085 的 Linux 系统和启动脚本、不经过 proot，从一个候选版更新到下一个：从 Steam 和从列表打开都走通了。真的 Deck 和手机上没有试过。
 
-旧版在 DroidDeck 里更新会坏，所以 ARM64 的旧版改为提示手动更新。自动测试：`updater.rs`（这句话能被更新库读出来、原样显示）、`plugin-decky/test_main.py`（发布脚本写出来的清单，面板读得到自己的条目）。2026-12-12 用正式发布的 1.0.2（x86-64，断网，把它的条目换成 ARM 的）试过：大屏幕和桌面窗口都照常提示有新版本，按更新时显示这句话，程序文件没有变。
+1.1.1 和更早的版本在 DroidDeck 里（ARM64）也能一键更新到这一版：它们下载到的是一个自己会装好的更新包（[development.md](development.md) 的「旧版在 ARM 上更新」）。自动测试：`crates/old-update/tests/takes_its_place.rs`、`plugin-decky/test_main.py`（发布脚本写出来的清单，面板读得到自己的条目）；每次发布构建还在 ARM 机器上从旧版会写的两个位置各启动它一次。2026-12-12 在 GitHub 的 ARM 机器上用正式发布的 1.1.1 试过（原样，断网，github.com 由那台机器自己扮演），用的是 DroidDeck 0.8.0085 的 Linux 系统和启动脚本，不经过 proot，并照安卓的规定不让数据文件夹里的程序直接运行：从 Steam 打开（带着旧插件的后台服务）、从列表打开、空间不够（说明原因，腾出空间再打开就装上了），还有 ARM64 电脑上的 AppImage 文件。真的手机上没有试过。
 
 应用只看正式版，候选版之间不会提示更新，所以第 4、5、8 步要等 1.2.0 发布。
 
-> DroidDeck 里的旧版**不要在应用里更新**，更新以后会打不开：x86-64 版是 1.2.0-rc.51 和更早的，ARM64 版是 1.1.0 和更早的（1.2.0 发布以后只会提示手动更新）。在 DroidDeck 里重新导入新的 AppImage，设置和存档都在。
+> 1.2.0 发布以前，DroidDeck 里 1.1.0 和更早的版本**不要在应用里更新**：网上的 1.1.1 还没有这样的更新包，更新以后会打不开。x86-64 版（1.2.0-rc.51 和更早的）在发布以后也不要。已经打不开的，在 DroidDeck 里重新导入新的 AppImage，设置和存档都在。
 
 1. 装上新的候选版，Decky 里的插件还是旧的，从 Steam 打开 Ludonimbus，先不按键：几秒后**应该**在屏幕中间弹出「有新版本」，写着 Decky 插件从哪一版到哪一版。
 2. 按「以后再说」，退出再打开：**不应该**再弹；顶上的「设置」旁边**应该**有一个点，设置最上面**应该**是「有新版本」。
 3. 在那里打开它，按「更新」：**应该**说 Decky 插件已更新到哪一版，点消失，快捷菜单里的面板是新的（DroidDeck 里要先 Stop session，再打开 Steam）。
-4. 〔核实〕 1.2.0 发布以后，DroidDeck 里装着 1.2.0-rc.53 或更新的候选版（rc.52 在 ARM64 上也只会提示手动更新），从 Steam 打开，等它弹出来，按「更新并重启」：**应该**有下载进度，然后 Ludonimbus 自己重新打开，一条消息说已更新到 1.2.0（插件旧了时还有插件那一行）；DroidDeck 的应用列表里**应该**写着 1.2.0，从列表和从 Steam 都还能打开。
+4. 〔核实〕 1.2.0 发布以后，DroidDeck 里装着 1.2.0-rc.52 或更新的候选版，从 Steam 打开，等它弹出来，按「更新并重启」：**应该**有下载进度，然后 Ludonimbus 自己重新打开，一条消息说已更新到 1.2.0（插件旧了时还有插件那一行）；DroidDeck 的应用列表里**应该**写着 1.2.0，从列表和从 Steam 都还能打开。
 5. 〔核实〕 Deck 的游戏模式里同样更新一次。
 6. 关掉网络再打开 Ludonimbus：**不应该**有关于更新的消息。
 7. 〔核实〕 DroidDeck 里从 Steam 打开 Ludonimbus，再退出：Steam **应该**几秒内就不再显示它正在运行。
-8. 〔核实〕 1.2.0 发布以后，DroidDeck 里装 1.1.1 的 ARM64 版，打开后在「设置 → 关于」按「更新到 1.2.0」：**应该**显示「更新失败：builder error for url (please-update-by-hand: in DroidDeck's list of apps, …)」。退出再打开：**应该**还是 1.1.1，还能用。然后在 DroidDeck 的应用列表里更新：**应该**是 1.2.0，设置和存档都在。
+8. 〔核实〕 1.2.0 发布以后，DroidDeck 里装 1.1.1 的 ARM64 版，打开后在「设置 → 关于」按「更新到 1.2.0」：下载完窗口关掉，**应该**出现一个小窗口「Ludonimbus 正在更新到 1.2.0…」，几秒后 Ludonimbus 自己打开，说已更新到 1.2.0。DroidDeck 的应用列表里**应该**写着 1.2.0，从列表和从 Steam 都能打开，设置和存档都在。
+9. 〔核实〕 发布以前就想在手机上试第 8 步：DroidDeck 里只导入 1.1.1 的 ARM64 版，打开一次再退出。把候选版的 `Ludonimbus-1.2.0-rc.NN-aarch64.in-app-update` 放进手机的 Download，进 DroidDeck 的桌面模式，在 Konsole 里运行下面这一条（旧版更新时做的就是这件事）。回到列表或 Steam 打开 Ludonimbus：从小窗口开始**应该**和第 8 步一样。
+
+   ```bash
+   install -m 755 ~/Downloads/Ludonimbus-*-aarch64.in-app-update /opt/appimages/user/ludonimbus*/app/usr/bin/ludonimbus-app
+   ```
+10. 〔核实〕 DroidDeck 0.8 里，在大屏幕模式打开一个没有加到 Steam 的游戏（比如模拟器里的），按「开始游戏」：**应该**能打开。1.1.1 在这里只说「无法启动」（2026-12-12 在 ARM 机器上用它的启动包装器试出来的）。
 
 ## T7：游戏页的「同步」一行
 

@@ -359,8 +359,8 @@ def _start_now(wait: int):
 # updates read: its version, and the signature of each system's file.
 REPOSITORY = "Shupian0510/Ludonimbus"
 RELEASES = f"https://github.com/{REPOSITORY}/releases"
-# Each processor's entry in `latest.json`. ARM has had this one since 1.2.0: under
-# `linux-aarch64`, older versions are told to update by hand (scripts/updater-linux.mjs).
+# Each processor's AppImage in `latest.json`. On ARM `linux-aarch64` isn't one: that
+# is what versions older than 1.2.0 update with (scripts/updater-linux.mjs).
 ENTRIES = {"x86_64": "linux-x86_64", "aarch64": "linux-aarch64-v2"}
 # The public half of the key every release is signed with, as in-app updates
 # know it (`plugins.updater.pubkey` in app/src-tauri/tauri.conf.json; test_main.py compares).

@@ -276,6 +276,12 @@ esac
 exec "$app" "$@"
 "#;
 
+/// Where an update notes the version it replaces, for the new one: its first
+/// start says that it was updated, and takes the Decky plugin along.
+pub fn updating_note() -> PathBuf {
+    data_dir().join("updating")
+}
+
 /// What an AppImage's runtime sets for the app's own GTK and libraries, and
 /// about itself: other programs started from it would load those and break.
 const APPIMAGE_VARS: &[&str] = &[
@@ -323,6 +329,24 @@ pub fn host_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Comma
                 None => cmd.env_remove(name),
             };
         }
+    }
+    cmd
+}
+
+/// Have `cmd` start in the folder `dir`. `current_dir` alone isn't enough in
+/// DroidDeck: without proot it translates the paths of its Linux in the calls
+/// a program makes to the C library. `Command` leaves starting the program
+/// and going to its folder to that library in one call (`posix_spawn`), where
+/// nothing translates the folder, and it says "No such file or directory".
+#[allow(clippy::disallowed_methods)]
+pub fn start_in<'a>(cmd: &'a mut std::process::Command, dir: &Path) -> &'a mut std::process::Command {
+    cmd.current_dir(dir);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // SAFETY: it does nothing. With something to do before the program
+        // starts, `Command` forks, and goes to the folder in a call of its own.
+        unsafe { cmd.pre_exec(|| Ok(())) };
     }
     cmd
 }
@@ -516,6 +540,17 @@ mod tests {
         assert!(is_test_program());
         assert!(data_dir().starts_with(std::env::temp_dir()), "{}", data_dir().display());
         assert_ne!(data_dir(), dirs::config_dir().unwrap().join("Ludonimbus"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_program_starts_in_the_folder_it_is_told() {
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path().canonicalize().unwrap();
+        let out = start_in(&mut host_command("pwd"), &dir).output().unwrap();
+        assert_eq!(String::from_utf8(out.stdout).unwrap().trim_end(), dir.to_str().unwrap());
+        let nowhere = start_in(&mut host_command("pwd"), &dir.join("nowhere")).output();
+        assert_eq!(nowhere.unwrap_err().kind(), std::io::ErrorKind::NotFound);
     }
 
     #[test]

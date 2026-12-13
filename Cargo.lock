@@ -2858,6 +2858,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ludonimbus-old-update"
+version = "1.2.0"
+dependencies = [
+ "ludonimbus-core",
+ "tempfile",
+]
+
+[[package]]
 name = "ludonimbus-runner"
 version = "1.2.0"
 dependencies = [

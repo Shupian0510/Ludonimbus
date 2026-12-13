@@ -22,9 +22,10 @@ use tauri_plugin_updater::{Updater, UpdaterExt};
 use ts_rs::TS;
 
 /// This system's entry in `latest.json`, where it isn't the one the updater
-/// looks for by itself: ARM Linux has had its own since 1.2.0. Under the
-/// updater's, 1.1.1 and older are told to update by hand: in DroidDeck they
-/// can't do it themselves (`scripts/updater-linux.mjs` writes both).
+/// looks for by itself: ARM Linux has had its own since 1.2.0. The updater's
+/// is for 1.1.1 and older, which can't put an AppImage in place in DroidDeck:
+/// what they get does it for them (`core::old_update`;
+/// `scripts/updater-linux.mjs` writes both).
 fn entry(os: &str, arch: &str) -> Option<&'static str> {
     (os == "linux" && arch == "aarch64").then_some("linux-aarch64-v2")
 }
@@ -78,18 +79,13 @@ fn by_hand() -> Option<String> {
     None
 }
 
-/// Where the version that is being replaced is noted.
-fn note() -> PathBuf {
-    paths::data_dir().join("updating")
-}
-
 /// The version this one was installed over in the app a moment ago; only for
 /// the first start after that.
 pub fn updated_from() -> Option<String> {
     static FROM: OnceLock<Option<String>> = OnceLock::new();
     FROM.get_or_init(|| {
-        let from = std::fs::read_to_string(note()).ok()?.trim().to_string();
-        let _ = std::fs::remove_file(note());
+        let from = std::fs::read_to_string(paths::updating_note()).ok()?.trim().to_string();
+        let _ = std::fs::remove_file(paths::updating_note());
         // The update may have failed after the note was written.
         selfinstall::newer(env!("CARGO_PKG_VERSION"), &from).then_some(from)
     })
@@ -150,7 +146,7 @@ pub async fn install_update(app: AppHandle) -> Result<(), String> {
     logger::log("updater", format!("installing {}", update.version));
     let failed = |e: String| {
         logger::log("updater", format!("install failed: {e}"));
-        let _ = std::fs::remove_file(note());
+        let _ = std::fs::remove_file(paths::updating_note());
         ludonimbus_core::tr!("更新失败：{e}", "Update failed: {e}")
     };
     let mut downloaded: u64 = 0;
@@ -166,12 +162,12 @@ pub async fn install_update(app: AppHandle) -> Result<(), String> {
         )
         .await
         .map_err(|e| failed(e.to_string()))?;
-    let _ = std::fs::write(note(), &update.current_version);
+    let _ = std::fs::write(paths::updating_note(), &update.current_version);
     // DroidDeck: no AppImage file to replace, it keeps it unpacked.
     if let Some(home) = droiddeck::home() {
         let (version, asset) = (update.version.clone(), update.download_url.path_segments().and_then(|mut s| s.next_back()).unwrap_or_default().to_string());
         let put_in = move || {
-            droiddeck::replace(&home, &image)?;
+            droiddeck::replace(&home, &image[..], image.len() as u64)?;
             droiddeck::note_release(&home, &version, &asset);
             anyhow::Ok(home)
         };
@@ -193,31 +189,17 @@ pub async fn install_update(app: AppHandle) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
-    use tauri_plugin_updater::RemoteRelease;
 
     #[test]
-    fn older_versions_on_arm_are_told_to_update_by_hand() {
-        assert_eq!((entry("linux", "x86_64"), entry("windows", "x86_64")), (None, None));
-        let arm = entry("linux", "aarch64").unwrap();
-        // What a release writes.
+    fn an_update_is_the_appimage() {
+        // What a release writes, by the end of a file's name.
         let script = include_str!("../../../scripts/updater-linux.mjs");
-        let quoted = |after: &str| script.split(after).nth(1).unwrap().split('"').next().unwrap();
-        assert_eq!(quoted("aarch64: \""), arm);
-        let by_hand = quoted("BY_HAND = \"");
-        // Every version reads all of the list: an address it can't read would
-        // end in-app updates everywhere.
-        let list: RemoteRelease = serde_json::from_value(json!({
-            "version": "1.2.0",
-            "platforms": {
-                "linux-aarch64": { "signature": "", "url": by_hand },
-                (arm): { "signature": "s", "url": "https://example.com/new.AppImage" },
-            },
-        }))
-        .unwrap();
-        assert_eq!(list.download_url(arm).unwrap().as_str(), "https://example.com/new.AppImage");
-        // Not downloaded from, and shown as it is written.
-        let shown = list.download_url("linux-aarch64").unwrap();
-        assert_eq!((shown.scheme(), shown.as_str()), ("please-update-by-hand", by_hand));
+        for arch in ["x86_64", "aarch64"] {
+            // Without one of its own, the updater's.
+            let entry = entry("linux", arch).map_or(format!("linux-{arch}"), str::to_string);
+            let written = format!("\"-{arch}.AppImage\": \"{entry}\"");
+            assert!(script.contains(&written), "{written}");
+        }
+        assert_eq!(entry("windows", "x86_64"), None);
     }
 }

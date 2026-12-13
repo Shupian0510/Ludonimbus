@@ -1,0 +1,5 @@
+# Clippy reads the nearest of these files and no other: the crates have their
+# own in crates.
+disallowed-methods = [
+  { path = "std::process::Command::current_dir", reason = "in DroidDeck the folder isn't found; use ludonimbus_core::paths::start_in" },
+]

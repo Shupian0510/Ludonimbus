@@ -20,6 +20,11 @@ const SYNCING: Duration = Duration::from_secs(30);
 /// for that, and the next start of the app asks again.
 const SERVICE_SYNCING: Duration = Duration::from_secs(10 * 60);
 
+/// How long the Decky plugin's background service is waited for before an
+/// update: the new version isn't there yet, and nothing shows.
+#[cfg(target_os = "linux")]
+const PLUGINS_SYNCING: Duration = Duration::from_secs(3);
+
 /// How long the older copy may take to be gone.
 const ENDING: Duration = Duration::from_secs(10);
 
@@ -64,6 +69,37 @@ pub fn renew_service() {
     log("the background service was another version: started again");
 }
 
+/// DroidDeck: the older version in the folder `app` is about to be replaced
+/// ([`crate::old_update`]). Its background service, which the Decky plugin
+/// runs, would go on with the old one for as long as Steam does: up to 1.1.1
+/// it doesn't notice. The plugin starts the new one when it is gone. One that
+/// is syncing stays.
+#[cfg(target_os = "linux")]
+pub(crate) fn end_plugins_service(app: &Path) {
+    for pid in plugins_services(Path::new("/proc"), app) {
+        let ended = end(pid, &paths::locks_dir(), PLUGINS_SYNCING, ENDING);
+        crate::logger::log("app", format!("the older version's background service (process {pid}): {ended:?}"));
+    }
+}
+
+/// The background services the Decky plugin started from the folder `app`,
+/// by their command line and what AppRun notes of the folder. By the folder
+/// itself: where DroidDeck runs its Linux without proot, AppRun knows it by
+/// Android's path to it, and no path tells that the two are the same.
+#[cfg(target_os = "linux")]
+fn plugins_services(proc: &Path, app: &Path) -> Vec<u32> {
+    use std::os::unix::fs::MetadataExt;
+    let folder = |dir: &Path| std::fs::metadata(dir).ok().map(|m| (m.dev(), m.ino()));
+    let Some(this) = folder(app) else { return Vec::new() };
+    let is_one = |dir: &Path| {
+        let args = entries(&dir.join("cmdline"));
+        args.first().is_some_and(|p| Path::new(p).file_name().is_some_and(|n| n == "ludonimbus-app"))
+            && [crate::service::AGENT_ARG, crate::headless::PARENT_ARG].iter().all(|a| args.iter().any(|b| a == b))
+            && entries(&dir.join("environ")).iter().any(|v| v.strip_prefix("APPDIR=").is_some_and(|d| folder(Path::new(d)) == Some(this)))
+    };
+    processes(proc).filter(|(_, dir)| is_one(dir)).map(|(pid, _)| pid).collect()
+}
+
 /// Say why the old window comes up.
 fn still_syncing() {
     // Applies the interface language.
@@ -88,19 +124,22 @@ fn entries(file: &Path) -> Vec<String> {
     bytes.split(|b| *b == 0).filter(|e| !e.is_empty()).map(|e| String::from_utf8_lossy(e).into_owned()).collect()
 }
 
+/// The other processes, each with its folder in `/proc`.
+fn processes(proc: &Path) -> impl Iterator<Item = (u32, PathBuf)> {
+    let all = std::fs::read_dir(proc).into_iter().flatten().flatten();
+    all.filter_map(|e| Some((e.file_name().to_str()?.parse().ok()?, e.path()))).filter(|(pid, _)| *pid != std::process::id())
+}
+
 /// This user's other processes that are the desktop app of another build,
 /// run from an AppImage.
 fn others(proc: &Path) -> Vec<u32> {
-    let Ok(rd) = std::fs::read_dir(proc) else { return Vec::new() };
-    rd.flatten()
-        .filter_map(|e| e.file_name().to_str()?.parse::<u32>().ok())
-        .filter(|pid| *pid != std::process::id())
-        .filter(|pid| {
-            let dir = proc.join(pid.to_string());
+    processes(proc)
+        .filter(|(pid, dir)| {
             is_desktop(entries(&dir.join("cmdline")).get(1..).unwrap_or_default())
                 && entries(&dir.join("environ")).iter().any(|v| v.strip_prefix("APPIMAGE=").is_some_and(|p| !p.is_empty()))
                 && another_build(proc, *pid)
         })
+        .map(|(pid, _)| pid)
         .collect()
 }
 
@@ -276,6 +315,31 @@ mod tests {
             assert!(another_build(proc, not_appimage.0.id()), "the service is asked about by its process");
             assert!(!another_build(proc, std::process::id()));
             assert!(!another_build(proc, unrelated.0.id()));
+        }
+
+        #[test]
+        fn only_the_plugins_service_of_this_folder_is_found() {
+            let (proc, tmp) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+            let (app, another) = (tmp.path().join("app"), tmp.path().join("another"));
+            std::fs::create_dir(&app).unwrap();
+            std::fs::create_dir(&another).unwrap();
+            std::os::unix::fs::symlink(&app, tmp.path().join("link")).unwrap();
+            let process = |pid: u32, args: &[&str], dir: &str| {
+                let at = proc.path().join(pid.to_string());
+                std::fs::create_dir(&at).unwrap();
+                std::fs::write(at.join("cmdline"), args.join("\0") + "\0").unwrap();
+                std::fs::write(at.join("environ"), format!("HOME=/root\0APPDIR={}\0", tmp.path().join(dir).display())).unwrap();
+            };
+            process(11, &["ludonimbus-app", "--agent", "--parent", "7"], "app");
+            process(12, &["/opt/x/app/usr/bin/ludonimbus-app", "--agent", "--parent", "7"], "link");
+            process(13, &["ludonimbus-app", "--agent", "--parent", "7"], "another");
+            process(14, &["ludonimbus-app", "--agent", "--parent", "7"], "nowhere");
+            process(15, &["ludonimbus-app", "--agent"], "app");
+            process(16, &["ludonimbus-app", "--handheld"], "app");
+            process(17, &["/bin/sh", "ludonimbus-open", "--agent", "--parent", "7"], "app");
+            let mut found = plugins_services(proc.path(), &app);
+            found.sort();
+            assert_eq!(found, [11, 12]);
         }
 
         #[test]
