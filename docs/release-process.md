@@ -9,7 +9,7 @@
 ```text
 feat/x ──PR──▶ dev ──────── 发版 PR ────────▶ main ──标签 vX.Y.Z──▶ Release
                │ 每次合并                      ▲
-               ▼                               └── hotfix/x、docs/x（PR）
+               ▼                               └── hotfix/x、docs/x、rules/x（PR）
           开发版安装包
      （Actions 构建产物，不是发布）
                │ 发版前手动运行 Release 工作流
@@ -85,6 +85,8 @@ Release 的说明是 CHANGELOG.md 的那一节，后面在 `---` 之后附上每
 - `adapters/*.yaml`：程序和模拟器的规则、Xbox 存档、按 Steam 应用 ID 的存档位置（`steam-games.yaml`）；
 - `adapters/achievements/*.json`：存档成就；
 - `rules/games/*.yaml`：跨平台共用和转换。
+
+CI 对进 main 的 `rules/*` 同时检查分支名与合并结果相对基线的完整路径。仅允许上面三类普通规则文件，以及 `rules/games/<id>/<平台>/<样例文件>`（含子目录），样例需对应同名 YAML。现有样例允许无扩展名，或 bin、dat、fla、jpg、meta、sav、save、screenshot、tmb、xml。新增样例类型先在 dev 更新 [检查与用例](../scripts/check-engineering.test.mjs)。删除检查旧路径，改名检查两端。不得混入程序、脚本、工作流、链接或可执行文件。需改程序的规则随 dev 交付。
 
 步骤：
 
@@ -201,6 +203,7 @@ Linux 下载包只有一份构建定义（[`linux-package.yml`](../.github/workf
 - **Branches.** `main` is the released version: the README, the documentation site and the downloads follow it. `dev` is the next version: all new work lands there by pull request, and its version number is the next release. Both branches require a pull request and the `ok` check; no direct or forced pushes.
 - **Three kinds of builds.** A *development build* (`1.0.0-dev.N`) for every merge into `dev`, as a 30-day workflow artifact of the CI run. A *release candidate* (`1.0.0-rc.N`) when the Release workflow is run by hand: the same workflow as a release, without SignPath and without publishing, kept 14 days. A *release* (`1.0.0`) when a `v1.0.0` tag is pushed on `main`. Only releases are on the Releases page and offered by the auto-updater. `scripts/set-build-version.ps1` adds the suffix at build time; it is never committed.
 - **Releasing.** Tidy the current section of `CHANGELOG.md` on `dev` → `gh workflow run release.yml --ref dev` and test the candidate → `./scripts/release.ps1` opens the pull request `dev → main` (merge with **Create a merge commit**) → on `main`, `./scripts/release.ps1 -Tag` → afterwards merge `main` back into `dev` and set the next version with `./scripts/bump-version.ps1`.
+- **Rules only.** Branch `rules/*` from `main` and target `main`. CI checks both paths of a rename, additions and deletions. Only ordinary rule files in `adapters/*.yaml`, `adapters/achievements/*.json`, `rules/games/*.yaml` and matching game fixtures are eligible. See the [file policy](../scripts/check-engineering.mjs) for fixture formats. Merging publishes the rules. Merge main back into dev. Changes requiring program support go through dev.
 - **Hotfix.** Branch `hotfix/*` from `main`, bump the patch version, pull request into `main`, tag, then merge `main` back into `dev`.
 - **Documentation site.** Deployed from `main`. Documentation of new features goes into `dev` with the feature and goes live with the release; corrections for the released version go through `docs/*` into `main`.
 - **Release contents.** Windows installer, its updater signature and `latest.json` (for ARM with two entries: `linux-aarch64-v2` is the AppImage, `linux-aarch64` what 1.1.1 and older update with, see `scripts/updater-linux.mjs`); one AppImage per architecture (x86_64, aarch64), which installs itself; `Ludonimbus-X.Y.Z-aarch64.in-app-update`, which nobody downloads by hand: 1.1.1 and older can't put an AppImage in place in DroidDeck, so on ARM they download this and it does (`core::old_update`); `Ludonimbus-decky.zip`. The release text is the CHANGELOG section followed, after a `---`, by each platform's download link and install guide (`scripts/release-downloads.mjs`, also used for the Discord posts). The Linux tarball stays a CI artifact (the Flatpak job uses it). Code signing through SignPath pauses the release twice for approval (see [code-signing.md](code-signing.md)).

@@ -1,7 +1,9 @@
-# 归档 / Archive
+# 历史资料 / Archive
 
-做到 1.0 为止的设计计划（`plan-*.md`）和 0.x 各版本的测试清单（`testing-v0.*.md`）。代码注释里引用的章节还在这里，但它们写的是当时的打算，现在的做法以代码、[nx-protocol.md](../nx-protocol.md)、[development.md](../development.md) 和 [testing-v1.0.md](../testing-v1.0.md) 为准。
+日常开发从 [AGENTS.md](../../AGENTS.md)、[架构](../architecture.md)、[影响表](../feature-matrix.md)和[验证指南](../testing.md)进入。这里的计划和旧测试步骤没有规范效力。不要按历史步骤操作现有数据。
 
-[changelog-1.0.0-full.md](changelog-1.0.0-full.md)：1.0.0 开发期间每个 PR 记下的全部改动（发布说明只写了主要的新功能）。
+- plan 文件只保留源码旧引用所需的背景、现行入口和固定版本原稿。离线可用 `git show 2320353:docs/archive/plan-v2.md` 对照旧章节，替换文件名也能查已移除的早期路线图和 0.x 清单。
+- testing-v1.* 是当时的发布记录，可能有过期的界面、版本号和安装步骤。当前复测从[当期清单](../testing-v1.2.0.md)选择。
+- [1.0 完整变更史](changelog-1.0.0-full.md)保留发布摘要未逐项列出的历史。
 
-The design plans up to 1.0 (`plan-*.md`) and the test lists of the 0.x versions (`testing-v0.*.md`). [changelog-1.0.0-full.md](changelog-1.0.0-full.md): every change written down during 1.0.0's development, PR by PR (the release notes cover the main new features). Code comments still point to sections here, but these describe what was planned at the time; how things work now is in the code, [nx-protocol.md](../nx-protocol.md), [development.md](../development.md) and [testing-v1.0.md](../testing-v1.0.md).
+Historical references only. Use the [current guide](../../AGENTS.md) for development and the [regression guide](../testing.md) for verification. Old section numbers refer to the pinned originals.

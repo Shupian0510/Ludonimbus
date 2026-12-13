@@ -1,6 +1,6 @@
 # 写存档成就规则
 
-给本身没有成就的游戏（重编译、移植、原生重制）定义成就：Ludonimbus 读游戏的存档，满足规则就算解锁。规则是 Ludonimbus 自己维护的，放在仓库里随应用发布（MIT）。设计背景见 [plan-achievements-coverage.md](archive/plan-achievements-coverage.md) 第 3 节。
+给本身没有成就的游戏（重编译、移植、原生重制）定义成就：Ludonimbus 读游戏的存档，满足规则就算解锁。规则是 Ludonimbus 自己维护的，放在仓库里随应用发布（MIT）。判定应能用隔离样例复现。记录存档来源、游戏版本、修改前后样例及反例，避免把临时进度或推测的偏移量当作稳定解锁条件。见[专题验证](testing-achievements.md)。
 
 ## 文件放在哪里
 
@@ -64,7 +64,7 @@
 ## 测试
 
 - `cargo test -p ludonimbus-core rules`：`bundled_lists_are_well_formed` 检查每个内置文件能解析、`id` 不重复、有中英文、读取器和规则类型已知。新游戏最好再加一个用构造存档的测试（参考 `longshot_list_on_made_up_saves`）。
-- 用你电脑上的真实存档（只读）：
+- 可选的真机核实（只读，须经授权，使用专用测试账号与存档。此项不属于自动回归）：
 
   ```powershell
   cargo test -p ludonimbus-core --test achievements_live real_save_rules -- --ignored --nocapture

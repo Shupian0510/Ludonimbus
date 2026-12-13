@@ -23,7 +23,7 @@ ludonimbus-agent ┘   （没有窗口的后台服务：Steam Deck 游戏模式�
 启动时在 `127.0.0.1` 的随机端口上监听，并写入数据文件夹里的 `agent.json`（Windows 是 `%APPDATA%\Ludonimbus\agent.json`，Linux 是 `~/.config/Ludonimbus/agent.json`）：
 
 ```json
-{ "port": 54262, "token": "<64 位十六进制，每次启动都会变>", "pid": 48080, "version": "1.0.0", "apiVersion": 8, "headless": false }
+{ "port": 54262, "token": "<64 位十六进制，每次启动都会变>", "pid": 48080, "version": "1.2.0", "apiVersion": 13, "headless": false }
 ```
 
 `headless` 为 `true` 时是 `ludonimbus-agent` 写的。Flatpak 版写的文件多一个 `"flatpak": true`：沙箱内外进程号不一样，另一边判断它还在不在时看端口有没有回应。桌面应用启动时直接写这个文件，正常退出时删除（只删自己写的）；被强制结束时文件会留下，插件连不上就当作「未运行」。`ludonimbus-agent` 每 5 秒看一次：文件里的进程不在了（或没有文件）就写自己的，桌面应用在运行时让开。
@@ -50,7 +50,7 @@ ludonimbus-agent ┘   （没有窗口的后台服务：Steam Deck 游戏模式�
 | POST | `/v1/games/{key}/restore/{id}` | （API 2）在后台恢复这个版本，立即返回 `{ started: true }`，进行中状态是 `syncing`。游戏运行中或已在同步时 409。和应用里的「恢复到这个版本」走同一个 `sync::restore` |
 | GET | `/v1/steam/playtime?account={id}` | （API 2）每个关联了快捷方式的游戏在所有设备上的总时间（分钟）：`{ apps: [{ appid, key, minutes }] }`，插件用它替换 Steam 显示的游戏时间 |
 | GET | `/v1/games/{key}/playtime` | （API 2）所有设备的游戏时间：`totalSecs`、`lastPlayed`、各设备明细 |
-| GET | `/v1/games/{key}/gamebackup` | （API 2，只有桌面应用）游戏本体备份的状态：`{ exeMissing, checked, latest: { versionId, createdAt, totalSize, deviceName } \| null, job: { kind, phase, done, total, … } \| null, lang }`。不等云端：本体缺失时在后台查一次最新备份（缓存 5 分钟），还没查到时 `checked` 为 `false`。见 [plan-game-backup.md](archive/plan-game-backup.md) |
+| GET | `/v1/games/{key}/gamebackup` | （API 2，只有桌面应用）游戏本体备份的状态：`{ exeMissing, checked, latest: { versionId, createdAt, totalSize, deviceName } \| null, job: { kind, phase, done, total, … } \| null, lang }`。不等云端：本体缺失时在后台查一次最新备份（缓存 5 分钟），还没查到时 `checked` 为 `false`。见[本体备份验证](testing-game-backup.md) |
 | POST | `/v1/games/{key}/gamebackup/install` | （API 2，只有桌面应用）显示 Ludonimbus 窗口，打开这个游戏的「从云端恢复」对话框（安装位置在应用里选） |
 | GET | `/v1/games/{key}/newer` | （API 3）同一个游戏的另一个版本（例如 Steam 版和重编译版）在云端有更新的存档时返回 `{ key, name, label, snapshot }`，否则 `null` |
 | POST | `/v1/games/{key}/newer/{id}/apply` | （API 3）在后台把这份存档应用到这个游戏，立即返回 `{ started: true }`；`{id}` 不是 `newer` 给的那份时 404，游戏运行中或正在同步时 409 |
@@ -64,7 +64,7 @@ ludonimbus-agent ┘   （没有窗口的后台服务：Steam Deck 游戏模式�
 | GET | `/v1/games?refresh=1` | （API 6）游戏库里的每个游戏，只用本机有的（不问云端）：`{ games: [{ key, name, appid, autoSync, store, backlog, phase, status, lastSyncAt, lastSyncedDevice, cloudHead, local, writeNotes, pending, conflict, lastError, checkedAt, cover, wide }], paused, cloud, lang, apiVersion }`（`cloudHead`、`local`、`writeNotes` 是 API 7，和状态里的一样；`cloud` 是 API 13，这台设备连没连云盘）。`status` 是上次检查的结果；`cover` / `wide` 是封面 / 横幅图片文件的时间（秒），没有时 `null`。`refresh=1` 时，缓存超过 10 分钟的游戏在后台一个接一个重新检查（同时只有一轮） |
 | GET | `/v1/games/{key}/status?refresh=1` | （API 6）按 key 取一个游戏的状态，返回值和 `/v1/steam/apps/{appid}` 一样 |
 | POST | `/v1/games/{key}/keep?comment=` | （API 6）「保留这一份」：在后台把现在的存档永久保留（`sync::backup_now`，备注默认「在 Steam 里保留」），立即返回 `{ started: true }`；游戏运行中或正在同步时 409。暂停同步时或连不上云端时这一份先排在本机的上传队列里 |
-| POST | `/v1/sync-all` | （API 6）「全部同步」：和应用里一样，每个游戏上传本机改过的存档，什么都不写进存档；云端更新的和冲突的留给用户一个个选。后台一个接一个，跳过运行中、正在同步的游戏。返回 `{ started: true, games }`；已经在全部同步时 409 |
+| POST | `/v1/sync-all` | API 6 起。异步只上传，不覆盖本机。返回 `{ started: true, games }`，games 为启动时列出的本机条目数（排除应用自身），并非成功数。执行时跳过运行或忙碌项，遇暂停停止后续项。已暂停或批次重入返回 409。云端更新和冲突留给用户决定。Steam 不备份的现行差异见[已知缺口](architecture.md) |
 | GET | `/v1/sync/pause` | （API 6）`{ paused, since }` |
 | POST | `/v1/sync/pause`、`/v1/sync/resume` | （API 6）暂停这台设备的同步 / 继续，返回同上。见下面「暂停同步」 |
 | GET | `/v1/changes?after={seq}&wait={秒}` | （API 6）等到面板显示的东西可能变了（最多 `wait` 秒，上限 25）再返回 `{ seq, paused, apiVersion }`。见下面「变化」 |
@@ -205,7 +205,7 @@ Decky 面板不再每 5 秒问一次状态，而是等 `GET /v1/changes`：服�
 - **没有插件时**：Steam 关着就写文件（图标同时改 `shortcuts.vdf`）；Steam 开着也写文件，应用里提示一行「Steam 重启后显示」；图标只有在快捷方式已经指向同名文件时才换文件，否则什么都不改，提示「Steam 开着时换不了快捷方式的图标」。Flatpak 版看不到 Steam 在不在运行，按开着处理。
 - **保留原来的**：替换前，grid 里那张图如果不是 Ludonimbus 给的，先复制到数据文件夹的 `steam-art/<账号>/<id>/`，`kept.json` 记下每种图 Ludonimbus 给过 Steam 的图片（哈希）和保留的原图（没有原图时为空，恢复时就清掉 Ludonimbus 的）；图标还记下原来的 `icon`。之后在 Steam 里又换过的，下次替换前保留的就是那一张。「恢复 Steam 原来的」只在 Steam 现在显示的还是 Ludonimbus 给的那张时出现，放回原图（同样先经插件，否则写文件）并忘掉记录；Ludonimbus 自己的图片不动。「加入 Steam」创建的快捷方式没有原图，不提供恢复。从 Steam 删除快捷方式时一起删掉记录。
 - **应用里显示哪张**：Steam 里的游戏（快捷方式或 Steam 安装的游戏）在 Steam 的自定义图片和你在 Ludonimbus 里选的之间显示较新的一张（一样新时用 Steam 的），所以关掉「同时用在 Steam 里」换的图片在应用里照样看得到，在 Steam 里换的也看得到；都没有时 Steam 安装的游戏显示 Steam 自己的图片（游戏库缓存），再没有才是自动配的（`artsync::shown`）。
-- **别的设备上选的**：你在别的设备上选的图片（或在那台设备的 Steam 里换的），这台设备同步时取回来，也用到这里的 Steam 里，路子和上面一样；「改回自动」时放回 Steam 原来的。在这里的 Steam 里换的图片也算你选的，会传到别的设备（docs/archive/plan-v2.md 第 3.6 节「封面跟着你走」）。
+- **别的设备上选的**：你在别的设备上选的图片（或在那台设备的 Steam 里换的），这台设备同步时取回来，也用到这里的 Steam 里，路子和上面一样；「改回自动」时放回 Steam 原来的。在这里的 Steam 里换的图片也算你选的，会传到别的设备，见 [artsync](../crates/core/src/artsync.rs)。
 
 ### Steam 开着时加快捷方式（API 9，1.0）
 
@@ -313,7 +313,7 @@ Steam 右下角的通知在掌机上太小，所以按下去的结果、应用�
 
 ## 成就
 
-设计见 [plan-achievements.md](archive/plan-achievements.md)。本机接口里成就的端点（`crates/core/src/localapi`；事件队列在 `localapi::events`，桌面应用的检测线程 `app/src-tauri/src/achievements.rs` 往里放新解锁）：
+成就的实测范围见[专题清单](testing-achievements.md)。本机接口里成就的端点（`crates/core/src/localapi`；事件队列在 `localapi::events`，桌面应用的检测线程 `app/src-tauri/src/achievements.rs` 往里放新解锁）：
 
 | 方法 | 路径 | 说明 |
 |---|---|---|

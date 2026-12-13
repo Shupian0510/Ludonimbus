@@ -43,7 +43,7 @@ cargo test -p ludonimbus-app export_bindings   # 重新生成；和其他桌面�
 
 ### Linux（WSL2）
 
-Steam Deck 版的基础（[plan-phase5.md](archive/plan-phase5.md)）。在 WSL2 的 Ubuntu 24.04 里直接用 Windows 这边的源码文件夹，编译输出放在 Linux 自己的磁盘上（快得多，也不和 Windows 的 `target/` 混在一起）：
+在 WSL2 的 Ubuntu 24.04 里直接用 Windows 这边的源码文件夹，编译输出放在 Linux 自己的磁盘上（快得多，也不和 Windows 的 `target/` 混在一起）：
 
 ```bash
 # 一次性：编译工具和桌面应用要的系统库（sudo 要密码时，可以在 Windows 里用 wsl -u root 运行这一行）
@@ -154,13 +154,13 @@ cargo run -p ludonimbus-cli -- game-backup list zelda64recomp           # 游戏
 cargo run -p ludonimbus-cli -- game-backup backup botw --dry-run        # 会备份哪些部分、多大
 ```
 
-`./scripts/cloud-speedtest.ps1 -Threads 2,4,8` 用你的真实设置测当前云盘，报告写到 `%LOCALAPPDATA%\Ludonimbus-speedtest\`。`./scripts/cloud-sources-e1.ps1 -Quark|-Baidu …` 检查夸克 / 百度能否使用网盘里已有的游戏文件（plan-game-backup.md 10.9）。
+`./scripts/cloud-speedtest.ps1 -Threads 2,4,8` 用你的真实设置测当前云盘，报告写到 `%LOCALAPPDATA%\Ludonimbus-speedtest\`。`./scripts/cloud-sources-e1.ps1 -Quark|-Baidu …` 检查夸克 / 百度能否使用网盘里已有的游戏文件（见[本体备份验证](testing-game-backup.md)）。
 
 日志在 `%APPDATA%\Ludonimbus\logs\`：`runner.log`（从 Steam 启动时）、`sync.log`、`watcher.log`（托盘后台监视）、`agent.log`（本机接口）、`steam-plugin.log`（安装 / 更新插件）、`gamebackup.log`（游戏本体的备份、恢复、删除）。
 
 联网请求一律从 `ludonimbus_core::web::builder()` 开始，不用 `ureq` 自己的（clippy 会拦）：它除了内置的 Mozilla 根证书，也信任系统证书库，开着 GitHub 加速器、会扫描 HTTPS 的杀毒软件或公司代理的电脑才连得上（#245）。
 
-手动测试清单：[testing-v0.1.md](archive/testing-v0.1.md)、[testing-v0.2.md](archive/testing-v0.2.md)、[testing-v0.3.md](archive/testing-v0.3.md)、[testing-v0.4.md](archive/testing-v0.4.md)。
+测试入口见[验证与真机回归](testing.md)。自动测试用隔离数据。上面的 CLI 和测速脚本可能访问当前账户与实际云盘，不能用作自动回归。
 
 ### 磁盘空间
 
@@ -230,7 +230,7 @@ npm run preview   # 预览构建结果
 - 改动怎么进来（分支、PR、检查）：[CONTRIBUTING.md](../CONTRIBUTING.md)。
 - 从 PR 到用户手里的整条管线（开发版、候选版、正式版，发版步骤）：[release-process.md](release-process.md)。
 
-简单说：从 `dev` 拉分支，向 `dev` 提 PR，CI 的 `ok` 通过后合并；每次合并 CI 都会打一个开发版安装包（Actions 构建产物，保留 30 天）。`main` 只在发版时更新。
+开发改动从 `origin/dev` 建独立工作树。目标分支例外、发布及纯规则路径见上面两份指南。
 
 ## 内置存档规则
 
@@ -268,7 +268,7 @@ cargo test -p ludonimbus-core adapters                     # 检查规则能解�
 
 大屏幕模式（掌机、Steam 游戏模式里常常弹不出浏览器）用登录码连接 Google Drive（`oauth::authorize_device`，设备码流程）：在**同一个** Google Cloud 项目里再建一个「电视和有限输入设备」（TVs and Limited Input devices）类型的 OAuth 客户端（同一个项目，`drive.file` 才看得到桌面版建的 Ludonimbus 文件夹），把它的 Client ID 和 Client secret 存进 GitHub 的 **Secrets** `LUDONIMBUS_GOOGLE_TV_CLIENT_ID`、`LUDONIMBUS_GOOGLE_TV_CLIENT_SECRET`（三个工作流都读）。没有它的构建里，大屏幕的 Google Drive 照样打开浏览器登录。用登录码连上的设备，Client ID 记的是 TV 客户端；在桌面界面「重新连接」会换回桌面客户端（`cloud_connect_google`），给 Switch 单独登录 Google Drive 前要先这样做一次。
 
-百度网盘没有内置的应用（没有做百度开放平台的上线审核），发布版的设置页不显示百度网盘这一项；代码还在，开发版里可以填自己在百度网盘开放平台创建的应用来连接，见 [baidu-netdisk-setup.md](baidu-netdisk-setup.md)。
+发行版通过内置管理的 OpenList 提供实验性百度网盘连接。另有开发者自建的百度开放平台应用路径，官方构建没有内置这类凭据。自建时见[开发者配置](baidu-netdisk-setup.md)。
 
 ## Xbox 登录（Microsoft 应用）
 
@@ -346,27 +346,8 @@ docs/                设计文档、测试清单（不发布到文档站）
 scripts/             构建与发布脚本
 ```
 
-## 设计文档
+## 设计与验证入口
 
-- [plan-phase1.md](archive/plan-phase1.md)：整体设计、阶段划分、路线图
-- [plan-phase2.md](archive/plan-phase2.md)：下一阶段（更多云盘、添加游戏、截图与游戏时间、一键加入 Steam）
-- [steam-plugin.md](steam-plugin.md)：Steam 插件、本机接口和一键安装
-- [plan-game-backup.md](archive/plan-game-backup.md)：游戏本体备份（切块、去重、云端布局、恢复）和云盘测速
-- [plan-v2.md](archive/plan-v2.md)：存储 v2（游戏、存档线、快照；绑定和编解码；版本向量；接管 Steam 云存档）和到 1.0 的路线图
-- [plan-save-model.md](plan-save-model.md)：存档位置表，让同步看得懂（草案，还没有定）
-- [plan-playtime.md](archive/plan-playtime.md)：各平台的游戏时间（Steam、模拟器自己的计时，以后的 Xbox）怎么读、怎么加起来不重复
-- 同步判定规则：[`crates/core/src/cloud/decide.rs`](../crates/core/src/cloud/decide.rs) 顶部的表格；本机按判定做什么（队列、替换存档、不等云盘）在 [`crates/core/src/sync/`](../crates/core/src/sync/mod.rs)，`mod.rs` 顶部写着各部分在哪个文件
-
-云端目录结构：
-
-```text
-Ludonimbus/devices/<设备>.json
-Ludonimbus/presence/<设备>.json                         这台设备有哪些游戏（游戏库里的、装了没加入的；没有路径，见 presence.rs）
-Ludonimbus/collections.json                             收藏夹的选择：显示在哪里、以前叫什么（哪些游戏在里面是卡片上的标签，见 collections.rs）
-Ludonimbus/games/<游戏>/game.json
-Ludonimbus/games/<游戏>/snapshots/<版本>.zip
-Ludonimbus/gamebackup/chunks/<blake3>                  游戏本体备份的数据块，所有游戏共用（见 plan-game-backup.md）
-Ludonimbus/gamebackup/games/<游戏>/versions/<版本>.manifest  + <版本>.json
-```
-
-每个版本是一个只追加、不可修改的 zip 快照，带父版本指针和设备信息；最新的主线版本就是「云端当前版本」。
+- [架构与存档安全](architecture.md)和[功能影响表](feature-matrix.md)记录规则归属、平台差异与验证位置。运行 `node scripts/check-engineering.mjs origin/dev` 查看相对基线的影响提示；用 `node --test scripts/check-engineering.test.mjs` 验证检查工具。
+- [云端布局](../crates/core/src/cloud/mod.rs)区分现行清单与内容包、0.6 留下的 ZIP 和索引。游戏本体使用[独立格式](../crates/core/src/gamebackup/format.rs)。存档上传的决定见[判定表](../crates/core/src/cloud/decide.rs)，设备执行见 [sync](../crates/core/src/sync/mod.rs)。
+- [插件和本机 API](steam-plugin.md)、[Switch 协议](nx-protocol.md)按任务阅读。[存档位置表](plan-save-model.md)仍为待讨论提案。
