@@ -1088,6 +1088,28 @@ mod tests {
     }
 
     #[test]
+    fn a_conversion_made_by_hand_stays_on_the_card_whoever_wrote_it() {
+        let path = "games/g/saves/main";
+        let made =
+            |from: &str, to: &str, by: &str, minute: i64| ByHand { from: from.into(), to: to.into(), by: by.into(), at: at(minute), extra: Extra::new() };
+        let base = GameRecord { id: "g".into(), lines: vec![line("main", "pc", "shared", path)], ..Default::default() };
+        let newer = GameRecord { rev: 2, converted: vec![made("pc", "switch", "Desk", 5)], ..base.clone() };
+        let older = GameRecord { rev: 1, converted: vec![made("switch", "pc", "Deck", 1), made("pc", "n64", "Deck", 2)], ..base.clone() };
+        // Either way round is one conversion: the first one made stays.
+        let both = vec![made("switch", "pc", "Deck", 1), made("pc", "n64", "Deck", 2)];
+        assert_eq!(merge(&newer, &older).converted, both);
+        assert_eq!(merge(&older, &newer).converted, both, "whichever way round");
+        assert_eq!(merge(&merge(&newer, &older), &newer).converted, both);
+        assert_eq!(merge(&base, &newer).converted, newer.converted, "a card that doesn't know it yet");
+        assert!(both[0].is_between("pc", "switch") && both[0].is_between("switch", "pc") && !both[0].is_between("pc", "n64"));
+
+        // On the card that takes another over, too.
+        let old = GameRecord { ids: strings(&["steam:1"]), created_at: Some(at(0)), ..newer };
+        let gone = GameRecord { id: "h".into(), ids: strings(&["steam:1"]), created_at: Some(at(1)), ..older };
+        assert_eq!(dedupe(&[old, gone])[0].survivor.converted, both);
+    }
+
+    #[test]
     fn a_choice_takes_the_versions_bindings_off_the_other_lines() {
         let bound = |id: &str, kind: &str| {
             let b = |def: &str, kind: &str| v2::LineBind {

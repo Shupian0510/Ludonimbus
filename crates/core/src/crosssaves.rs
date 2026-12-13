@@ -483,8 +483,10 @@ pub fn is_folder(rule: &Rule, scope: &str, dir: &str) -> bool {
 /// default: [`crate::join::auto`] takes the rule's bindings for such a
 /// version on its first sync, where the line's saves are where the rule
 /// says. `checked` stays free text for people; a pair that turns out not to
-/// keep the same files needs its rule corrected (a format, so that it is
-/// converted instead), and the user can turn the sharing off for a game.
+/// keep the same files needs its rule corrected (a format, so that its saves
+/// are converted: such versions sync only when the user turns it on, after
+/// one conversion by hand, [`crate::converted`]), and the user can turn the
+/// sharing off for a game.
 pub fn verified(rule: &Rule, a: &str, b: &str) -> bool {
     a != b && rule.folders.contains_key(a) && rule.folders.contains_key(b) && conversion(rule, a, b).is_none() && conversion(rule, b, a).is_none()
 }
@@ -655,7 +657,7 @@ pub fn local_version(g: &GameEntry, files: &[LocalFile], roots: &BTreeMap<String
     let own: Vec<(String, &Path)> = files
         .iter()
         .map(|f| {
-            let own = Some(&g.bind).filter(|_| bound).and_then(|binds| crate::bind::to_local(binds, &f.logical));
+            let own = bound.then_some(&g.bind).and_then(|binds| crate::bind::to_local(binds, &f.logical));
             (own.unwrap_or_else(|| f.logical.clone()), f.abs.as_path())
         })
         .collect();

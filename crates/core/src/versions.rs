@@ -318,9 +318,7 @@ fn turn_on(ctx: &Ctx, h: &Here, t: &CardVersion) -> Result<Outcome> {
     if let Some(at) = t.home.as_ref().filter(|_| !stays) {
         match h.fit(at)? {
             Ok(s) if s.fit == Fit::Ready && !s.binds.is_empty() => {
-                h.try_out(&s).with_context(|| {
-                    crate::tr!("这里的存档转换不了，没有打开", "The saves here can't be converted, so this wasn't turned on")
-                })?;
+                h.try_out(&s).with_context(|| crate::tr!("这里的存档转换不了，没有打开", "The saves here can't be converted, so this wasn't turned on"))?;
                 return share(ctx, h, &s);
             }
             Ok(s) => bail!(no_fit(s.fit, t)),

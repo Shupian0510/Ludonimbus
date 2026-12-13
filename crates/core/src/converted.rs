@@ -638,8 +638,7 @@ pub(crate) fn as_line(game: &GameEntry, own: Vec<(String, Vec<u8>)>) -> Result<V
         return Ok(own.into_iter().filter_map(|(path, data)| Some((bind::to_canon(&game.bind, &path)?, data))).collect());
     };
     let of_save = |rel: &str| crosssaves::matches(way.own_files, rel) && !way.own.skips(rel);
-    let files: Files =
-        own.into_iter().filter_map(|(path, data)| Some((below(&way.bind.local, &path).filter(|rel| of_save(rel))?.to_string(), data))).collect();
+    let files: Files = own.into_iter().filter_map(|(path, data)| Some((below(&way.bind.local, &path).filter(|rel| of_save(rel))?.to_string(), data))).collect();
     if files.is_empty() {
         return Ok(Vec::new());
     }

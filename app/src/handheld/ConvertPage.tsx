@@ -68,8 +68,8 @@ export function ConvertPage({ overview, into, other, onSection, onBack, onChange
   const need = (v: Version) => {
     const key = cloudKey(v);
     if (!key || key in latest) return;
-    api.snapshots(key).then(
-      (l) => setLatest((o) => ({ ...o, [key]: l.snapshots.find((s) => s.id === l.headId && !s.incomplete) ?? l.snapshots.find((s) => !s.incomplete) ?? null })),
+    api.newestToConvert(key).then(
+      (s) => setLatest((o) => ({ ...o, [key]: s })),
       () => setLatest((o) => ({ ...o, [key]: null })),
     );
   };

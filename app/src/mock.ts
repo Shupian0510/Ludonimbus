@@ -2480,6 +2480,10 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       );
     case "other_installs":
       return delay(mockInstalls((args.key as string | null) ?? null), 200);
+    case "newest_to_convert": {
+      const all = historyOf(key).filter((s) => !s.incomplete);
+      return delay(all.find((s) => s.id === headOf(key)) ?? all[0] ?? null);
+    }
     case "player_saves":
       return delay(mockPlayers(), 300);
     case "add_install":

@@ -10,14 +10,14 @@ A game shows up here when it has two or more versions whose saves carry over. A 
 
 - installed on this PC, also when it isn't in the library (such as a Steam version left to Steam Cloud);
 - in the library;
-- saved in the cloud, the Switch and emulators included.
+- saved in the cloud, the Switch and emulators included. Each user of a Switch is a version of its own, called "Switch · user".
 
 Ludonimbus tells versions apart by the game itself (the store's game id, the Switch title id, the rule list), not by guessing from names. With many games, search at the top.
 
 Only versions whose saves carry over are listed:
 
 - **The same format**: the PC versions (Steam, Xbox, Epic, GOG) among themselves; one console's emulators and the console itself, such as Ryujinx, Eden and the Switch.
-- **A rule for converting them**: such as Stardew Valley's Switch and PC versions.
+- **A rule for converting them**: such as Stardew Valley's Switch and PC versions. After one conversion, two such versions can also [sync with each other](./game-versions.md#converted), with nothing more to convert by hand.
 - A game's Wii U and Switch versions don't share saves, so they aren't listed, even when linked as one game by hand.
 - Versions with the very same save files need no converting: the Switch's saves and Ryujinx's or Eden's [sync with each other](./game-versions.md#defaults) by default; where they don't, click "Use this save" on the game page's Saves tab.
 - Saves in the cloud that are a version's own on this PC (both Steam's, or both the same emulator's) come back with "Import" or "Restore from cloud" in the library, not here.
@@ -60,7 +60,7 @@ Writing into the Xbox app (Game Pass) version is experimental: only its existing
 
 These open the page too, with From and To already picked:
 
-- a version that says "needs converting" in the "Sync" row on a game's page;
+- a version that says "convert once first" in the "Sync" row on a game's page, which opens again when you are done;
 - "More → Cross-platform…" on a save on the Saves tab;
 - restoring a game from the cloud when the cloud's saves are another platform's;
 - "Convert…" in the setup step after adding a game.

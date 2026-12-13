@@ -79,7 +79,7 @@ By default only games started from Steam take the other devices' progress by the
 - Both devices changed the saves: nothing is written, and you're asked to choose; auto-sync carries on after that.
 - While a game is open here and another device has newer progress, nothing is written and you're told to quit it first, whether or not online auto-sync is on ("Notify about newer saves in the cloud" in Settings turns that off).
 - Where it can't be on, the menu says why: Steam Cloud keeps the game's saves; the Xbox app's saves (writing into the Xbox app is experimental and only done when you say so); the game syncs by hand on this device; it hasn't synced once yet.
-- Another version of the same game (the Steam version here, the Epic one there) that isn't joined isn't brought here by itself: turn it on in the "Sync" row first. Versions whose saves need converting can't be joined; use [Save conversion](./convert.md).
+- Another version of the same game (the Steam version here, the Epic one there) that isn't joined isn't brought here by itself: turn it on in the "Sync" row first. When the two keep their saves in different formats, convert once by hand with [Save conversion](./convert.md); after that it can be turned on there too, see [Versions with different save formats](./game-versions.md#converted).
 
 ## Turning sync off on a device {#independent}
 

@@ -64,6 +64,7 @@ import type {
   ShortcutView,
   SnapshotList,
   SnapshotMeta,
+  SnapshotSummary,
   StatusReport,
   SteamAccounts,
   SteamAddResult,
@@ -323,6 +324,8 @@ export const api = {
   otherInstalls: (key: string | null) => invoke<OtherInstall[]>("other_installs", { key }),
   /** The saves of the players of a Switch, for 「存档转换」 (players.rs). Asks the cloud. */
   playerSaves: () => invoke<PlayerSaves[]>("player_saves"),
+  /** The newest save of a version that is only in the cloud, for 「存档转换」 to take: where the version syncs now. */
+  newestToConvert: (key: string) => invoke<SnapshotSummary | null>("newest_to_convert", { key }),
   addInstall: (id: string) => invoke<string>("add_install", { id }),
   linkGames: (keys: string[]) => invoke<void>("link_games", { keys }),
   unlinkGame: (key: string) => invoke<void>("unlink_game", { key }),

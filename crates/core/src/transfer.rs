@@ -49,7 +49,7 @@
 use crate::cloud::CloudGame;
 use crate::config::{AppConfig, GameEntry};
 use crate::slots::{self, By, Found};
-use crate::snapshot::{self, FileEntry, SnapshotMeta, Trigger};
+use crate::snapshot::{self, FileEntry, SnapshotMeta, SnapshotSummary, Trigger};
 use crate::sync::{self, Ctx, Outcome};
 use crate::{catchup, crosssaves, elsewhere, games, gvas, installs, keephere, paths, savelib, switch, wgs, xboxsaves};
 use anyhow::{anyhow, bail, Context, Result};
@@ -596,6 +596,8 @@ struct Src {
 /// The source's saves, read.
 struct Loaded {
     def: CloudGame,
+    /// The key that names the line they are on ([`source_line`]).
+    line: String,
     /// The platform ([`savelib::save_scope`]) whose files they are: the
     /// version's own; for a version in the cloud of a game that syncs on
     /// another platform's line ([`crate::join::by_rule`]), that one.
@@ -622,6 +624,41 @@ fn source_def(ctx: &Ctx, key: &str) -> Result<CloudGame> {
         .into_iter()
         .find(|c| c.key == key)
         .ok_or_else(|| anyhow!(crate::tr!("云端找不到这个游戏", "This game wasn't found in the cloud")))
+}
+
+/// Where the saves of the version `key` (`def`) are in the cloud, and the
+/// platform whose files they are there. A version that is only in the cloud
+/// and syncs on another's line has them there ([`crate::versions`]): what is
+/// on the line its key names is from before that.
+fn source_line(ctx: &Ctx, key: &str, def: &CloudGame) -> Result<(String, String)> {
+    let own = || savelib::save_scope(&savelib::entry_of(def));
+    if let Some(g) = ctx.cfg.game(key) {
+        return Ok((key.to_string(), crate::join::line_scope(g).unwrap_or_else(own)));
+    }
+    Ok(match ctx.cloud()?.shares(key)? {
+        Some((line, format)) => (line, crate::cloud::upgrade::scope_of_format(&format).map_or_else(own, str::to_string)),
+        None => (key.to_string(), own()),
+    })
+}
+
+/// [`source_line`] for the version `id` of those saves. One from before they
+/// went to another's line, which is what is listed under the key, is still
+/// on their own.
+fn line_with(ctx: &Ctx, key: &str, def: &CloudGame, id: &str) -> Result<(String, String)> {
+    let (line, scope) = source_line(ctx, key, def)?;
+    if line != key && ctx.cloud()?.open(&line)?.view.get(id).is_none() {
+        return Ok((key.to_string(), savelib::save_scope(&savelib::entry_of(def))));
+    }
+    Ok((line, scope))
+}
+
+/// The newest version there is to take the saves of `key` from (the
+/// source's [`From::snapshot`]). None when the cloud has none it can give.
+pub fn newest(ctx: &Ctx, key: &str) -> Result<Option<SnapshotSummary>> {
+    let (line, _) = source_line(ctx, key, &source_def(ctx, key)?)?;
+    let list = ctx.cloud()?.list_snapshots(&line)?;
+    let head = sync::mainline_head(&list).filter(|s| !s.incomplete);
+    Ok(head.or_else(|| list.into_iter().filter(|s| !s.incomplete).max_by_key(|s| s.created_at)))
 }
 
 fn zip_path(key: &str, id: &str) -> PathBuf {
@@ -693,17 +730,17 @@ fn local(ctx: &Ctx, key: &str) -> Result<Loaded> {
         installed_version: None,
         scanned: None,
     };
-    Ok(Loaded { def: CloudGame::from(&g), scope: savelib::save_scope(&g), meta, files, zip: None })
+    Ok(Loaded { def: CloudGame::from(&g), line: key.to_string(), scope: savelib::save_scope(&g), meta, files, zip: None })
 }
 
 fn load(ctx: &Ctx, from: &From) -> Result<Loaded> {
     match &from.snapshot {
         Some(id) => {
             let def = source_def(ctx, &from.key)?;
-            let scope = ctx.cfg.game(&from.key).and_then(crate::join::line_scope).unwrap_or_else(|| savelib::save_scope(&savelib::entry_of(&def)));
-            let (meta, zip) = fetch(ctx, &from.key, id)?;
+            let (line, scope) = line_with(ctx, &from.key, &def, id)?;
+            let (meta, zip) = fetch(ctx, &line, id)?;
             let files = read_files(&zip, &meta)?;
-            Ok(Loaded { def, scope, meta, files, zip: Some(zip) })
+            Ok(Loaded { def, line, scope, meta, files, zip: Some(zip) })
         }
         None => local(ctx, &from.key),
     }
@@ -1198,9 +1235,9 @@ fn build(ctx: &Ctx, src: &Loaded, target: &GameEntry, base: Option<&Path>, picks
     let abs: Vec<String> = current.iter().map(|f| f.abs.to_string_lossy().into_owned()).collect();
     let target_wgs = wgs_dir(abs.iter().map(String::as_str)).map(PathBuf::from);
     // Xbox containers are never copied as they are: their GUIDs and index
-    // belong to one PC's Xbox app. And a version on another platform's line
+    // belong to one PC's Xbox app. And a version on another version's line
     // has that one's files there.
-    let own_files = src.scope == savelib::save_scope(&sentry);
+    let own_files = src.line == src_def.key && src.scope == savelib::save_scope(&sentry);
     if !has_wgs_source && target_wgs.is_none() && own_files && same_layout(src_def, target) {
         plan.same = true;
         let mut writes = Vec::new();
@@ -1465,7 +1502,7 @@ fn apply_to_cloud(ctx: &Ctx, src: &Loaded, plan: Plan, work: CloudWork, target: 
     let cloud = ctx.cloud()?;
     let line = cloud.open(target)?;
     let origin = match src.zip {
-        Some(_) => cloud.place(&src.def.key).ok().map(|from| crate::cloud::v2::Origin {
+        Some(_) => cloud.place(&src.line).ok().map(|from| crate::cloud::v2::Origin {
             game: from.game,
             line: from.line,
             snapshot: src.meta.id.clone(),
@@ -1522,7 +1559,7 @@ fn copy_of(ctx: &Ctx, src: &Loaded, plan: &Plan) -> sync::CopyOf {
     if src.zip.is_none() {
         return sync::CopyOf { origin: None, playtime: None, device: src.meta.device_name.clone() };
     }
-    let line = ctx.cloud().ok().and_then(|c| c.open(&src.def.key).ok());
+    let line = ctx.cloud().ok().and_then(|c| c.open(&src.line).ok());
     let playtime = line.as_ref().and_then(|l| l.view.get(&src.meta.id)).and_then(|e| e.playtime());
     let origin = line.map(|l| crate::cloud::v2::Origin {
         game: l.place.game.clone(),

@@ -9,6 +9,7 @@ use anyhow::bail;
 use ludonimbus_core::cloud::gamedata::Folders;
 use ludonimbus_core::config::GameEntry;
 use ludonimbus_core::gamebackup::{self, remote};
+use ludonimbus_core::snapshot::SnapshotSummary;
 use ludonimbus_core::sync::Ctx;
 use ludonimbus_core::{artsync, cloudtrash, config, elsewhere, installs, logger, logos, players, playtime, process, savelib, transfer};
 use serde::Serialize;
@@ -246,6 +247,13 @@ pub async fn other_installs(key: Option<String>) -> CmdResult<Vec<InstallView>> 
 #[tauri::command]
 pub async fn player_saves() -> CmdResult<Vec<players::Player>> {
     blocking(|| players::list(&Ctx::load()?)).await
+}
+
+/// The newest save of a version that is only in the cloud (or a player's of
+/// a Switch), for 「存档转换」 to take.
+#[tauri::command]
+pub async fn newest_to_convert(key: String) -> CmdResult<Option<SnapshotSummary>> {
+    blocking(move || transfer::newest(&Ctx::load()?, &key)).await
 }
 
 /// Add a version installed on this PC (one of `other_installs`); its key.

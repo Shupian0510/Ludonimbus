@@ -560,6 +560,22 @@ impl Cloud {
         Ok(self.card_of(key, self.identity(key).as_ref(), &library.records).is_some_and(|c| !c.sync.is_empty()))
     }
 
+    /// The line the version `key`, which is only in the cloud, syncs on now,
+    /// when that is another version's ([`library::Version::home`]): its line
+    /// key, and the format of its files. The key of the version itself names
+    /// the line of its own, where nothing is added meanwhile.
+    pub(crate) fn shares(&self, key: &str) -> Result<Option<(String, String)>> {
+        if split_line_key(key).is_some() || self.access()? == Access::Legacy {
+            return Ok(None);
+        }
+        let library = self.library()?;
+        let records = &library.records;
+        let Some((card, own)) = line_of(records, key, library::MAIN_LINE) else { return Ok(None) };
+        let version = library::versions(records, card).into_iter().find(|v| v.own.is_some_and(|at| at.line.path == own.path));
+        let home = version.and_then(|v| v.home).filter(|at| at.line.path != own.path);
+        Ok(home.map(|at| (line_key(&card.id, &at.line.id), at.line.format.clone())))
+    }
+
     /// Whether the card of the game `key` says that saves were converted by
     /// hand between the platforms `a` and `b` ([`v2::GameRecord::converted`]).
     pub(crate) fn converted_by_hand(&self, key: &str, a: &str, b: &str) -> Result<bool> {

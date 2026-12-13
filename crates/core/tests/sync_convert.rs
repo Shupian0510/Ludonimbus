@@ -13,15 +13,16 @@ use ludonimbus_core::bind::{Bind, Codec};
 use ludonimbus_core::cloud::library::{self, LibraryCache};
 use ludonimbus_core::cloud::memory::Memory;
 use ludonimbus_core::cloud::store::{Entry, Store};
-use ludonimbus_core::cloud::v2::GameRecord;
+use ludonimbus_core::cloud::v2::{self, GameRecord, Origin};
 use ludonimbus_core::cloud::{Cloud, Unavailable};
 use ludonimbus_core::config::{self, AppConfig, CloudConfig, GameEntry};
 use ludonimbus_core::join;
 use ludonimbus_core::snapshot::{SnapshotSummary, Trigger};
 use ludonimbus_core::switch::{self, SaveKind};
-use ludonimbus_core::sync::{self, Ctx, Outcome, Resolution, Status};
+use ludonimbus_core::sync::{self, Ctx, Outcome, Resolution, Skip, Status};
 use ludonimbus_core::versions::{self, Block, SyncRow};
 use ludonimbus_core::{players, share, state, transfer};
+use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{Read, Write};
@@ -64,6 +65,15 @@ impl Drive {
         let cards: Vec<&GameRecord> = library::live(&records).collect();
         assert_eq!(cards.len(), 1, "{cards:?}");
         cards[0].clone()
+    }
+
+    /// The card without what it says of conversions: as one from before
+    /// 1.2 is.
+    fn forget_conversions(&self) {
+        let mut card = self.card();
+        card.converted.clear();
+        card.rev += 1;
+        self.inner.write(&v2::game_record_path(&card.id), &serde_json::to_vec(&card).unwrap()).unwrap();
     }
 }
 
@@ -156,7 +166,9 @@ impl Device {
         let at = |dir: &str| dev.dir.join(dir).to_string_lossy().into_owned();
         let root = |name: &str, dir: &str| BTreeMap::from([(name.to_string(), at(dir))]);
         let entry = match what {
-            In::Pc => GameEntry { name: "Stardew Valley".into(), saves: vec!["{data}/StardewValley/**".into()], roots: root("data", "Roaming"), ..Default::default() },
+            In::Pc => {
+                GameEntry { name: "Stardew Valley".into(), saves: vec!["{data}/StardewValley/**".into()], roots: root("data", "Roaming"), ..Default::default() }
+            }
             In::Eden => GameEntry {
                 name: "星露谷物语".into(),
                 adapter: Some("eden".into()),
@@ -273,6 +285,12 @@ impl Device {
         sync::sync(&ctx, &ctx.game(&self.key).unwrap(), resolution, Trigger::SyncNow)
     }
 
+    /// After the game was played.
+    fn played(&self) -> Outcome {
+        let ctx = self.ctx();
+        sync::sync(&ctx, &ctx.game(&self.key).unwrap(), Resolution::Auto, Trigger::AutoExit).unwrap()
+    }
+
     fn sync_as(&self, resolution: Resolution) -> Outcome {
         self.try_sync(resolution).unwrap()
     }
@@ -317,12 +335,40 @@ impl Device {
     /// this one.
     fn convert_from(&self, from: &str) -> Result<Outcome> {
         let ctx = self.ctx();
-        let id = sync::mainline_head(&ctx.cloud()?.list_snapshots(from)?).unwrap().id;
+        let id = transfer::newest(&ctx, from)?.unwrap().id;
         transfer::apply(&ctx, from, &id, &self.key, None)
     }
 
     fn versions(&self) -> Vec<SnapshotSummary> {
         self.ctx().cloud().unwrap().list_snapshots(&self.key).unwrap()
+    }
+
+    /// A version the user took onto the console in place of what was there,
+    /// as it uploads it.
+    fn take(&self, files: &[(String, Vec<u8>)], origin: Origin) {
+        fs::remove_dir_all(self.saves()).unwrap();
+        for (path, data) in files {
+            write(&self.saves().join(path.strip_prefix(&format!("{NX}/")).unwrap()), data);
+        }
+        let ctx = self.ctx();
+        let cloud = ctx.cloud().unwrap();
+        let line = cloud.open(&self.key).unwrap();
+        let version = sync::Foreign {
+            key: &self.key,
+            files,
+            trigger: Trigger::Restore,
+            parent: None,
+            over_all: true,
+            device: (&ctx.cfg.device.id, &ctx.cfg.device.name),
+            platform: "console:switch",
+            comment: "",
+            game_version: None,
+            origin: Some(origin),
+        };
+        let meta = sync::queue_files(&line, &version).unwrap();
+        sync::upload_pending(cloud, &meta).unwrap();
+        sync::drop_pending(&meta).unwrap();
+        in_step(self.sync());
     }
 
     /// The paths of the files of version `id` on the line the game follows.
@@ -426,6 +472,10 @@ fn versions_with_two_save_formats_sync_once_converted_by_hand() {
     saves_that_cannot_be_converted(&at("5"));
     majoras_mask(&at("6"));
     shared_saves(&at("7"));
+    conversions_only_the_history_knows(&at("8"));
+    a_write_cut_short(&at("9"));
+    save_folders_that_are_gone(&at("10"));
+    saves_taken_where_they_are_now(&at("11"));
 }
 
 /// Eden's version syncs with the PC's on the PC's line. Off until saves were
@@ -796,6 +846,232 @@ fn saves_that_cannot_be_converted(root: &Path) {
     uploaded(nx.sync());
     pulled(pc.sync());
     assert_eq!(pc.farm("Farm_1").as_deref(), Some("spring 3"));
+}
+
+/// What an older Ludonimbus converted, and a Switch, is only in the history
+/// of the line it went to. It counts like any other.
+fn conversions_only_the_history_knows(root: &Path) {
+    let drive = Drive::default();
+    let pc = Device::new(root, &drive, "PC", "sdv", In::Pc);
+    pc.play("Farm_1", "spring 1");
+    let spring = uploaded(pc.sync());
+    let nx = Device::new(root, &drive, "NX", "sdv-eden", In::Eden);
+    uploaded(nx.convert_from("sdv").unwrap());
+    drive.forget_conversions();
+    nx.activate();
+    state::update_game(&nx.key, |g| g.by_hand.clear()).unwrap();
+    assert_eq!(pc.switches(), [off("emu:eden")]);
+    assert_eq!(nx.switches(), [off("pc")]);
+    nx.activate();
+    assert_eq!(state::game(&nx.key).by_hand, ["pc"], "not looked for again");
+    // Turned on, the card says it to everybody.
+    assert!(drive.card().converted.is_empty());
+    in_step(nx.turn("pc", true).unwrap());
+    let card = drive.card();
+    assert_eq!(card.converted.len(), 1);
+    assert!(card.converted[0].is_between("switch", "pc"));
+
+    // Ann's Switch took the PC's farm, converted by this PC on the way: its
+    // upload says so, and that is all there is.
+    let drive = Drive::default();
+    let pc = Device::new(root, &drive, "PC2", "sdv", In::Pc);
+    pc.play("Farm_1", "spring 1");
+    let there = uploaded(pc.sync());
+    assert_ne!(there, spring);
+    let ann = Device::new(root, &drive, "Ann's other Switch", "sdv-ann", In::Console);
+    ann.play("Farm_2", "winter 1");
+    uploaded(ann.sync());
+    assert_eq!(pc.switches(), [not_yet("console:switch")]);
+    let card = drive.card();
+    let of_pc = card.lines.iter().find(|l| l.format == "pc").unwrap().id.clone();
+    let farm = |rel: &str| format!("{NX}/Farm_1/{rel}");
+    ann.take(
+        &[(farm("Farm_1"), zlib(&xml("Farm_1", "spring 1"), flate2::Compression::default())), (farm("SaveGameInfo"), info_of("Farm_1"))],
+        Origin { game: card.id, line: of_pc, snapshot: there, how: "convert:stardew-valley".into(), extra: Default::default() },
+    );
+    assert_eq!(pc.switches(), [off("console:switch")]);
+    // The two are at the same progress.
+    in_step(pc.turn("console:switch", true).unwrap());
+    assert_eq!(pc.line(), ann.line());
+    pc.play("Farm_1", "spring 2");
+    uploaded(pc.sync());
+    pulled(ann.sync());
+    assert_eq!(ann.farm("Farm_1").as_deref(), Some("spring 2"));
+}
+
+/// The device went off while a version was written here: what there is of it
+/// is told from progress made here, and nothing is lost.
+fn a_write_cut_short(root: &Path) {
+    let drive = Drive::default();
+    let pc = Device::new(root, &drive, "PC", "sdv", In::Pc);
+    pc.play("Farm_1", "spring 1");
+    pc.play("Farm_2", "fall 1");
+    uploaded(pc.sync());
+    let nx = Device::new(root, &drive, "NX", "sdv-eden", In::Eden);
+    uploaded(nx.convert_from("sdv").unwrap());
+    in_step(nx.turn("pc", true).unwrap());
+
+    let (state, note) = (nx.home.join("state.json"), nx.home.join("converted/sdv-eden/line.json"));
+    let read = || serde_json::from_slice::<Value>(&fs::read(&note).unwrap()).unwrap();
+    let (state_before, before) = (fs::read(&state).unwrap(), read());
+    let fall_1 = fs::read(nx.saves().join("Farm_2/Farm_2")).unwrap();
+    pc.play("Farm_1", "spring 2");
+    pc.play("Farm_2", "fall 2");
+    let next = uploaded(pc.sync());
+    assert_eq!(pulled(nx.sync()), next);
+    let there = pc.versions().len();
+    // What is noted before anything is written, and no more.
+    let cut = || {
+        let mut note_then = before.clone();
+        note_then["stamp"] = json!("cut short");
+        note_then["coming"] = read()["versions"][0].clone();
+        fs::write(&note, note_then.to_string()).unwrap();
+        fs::write(&state, &state_before).unwrap();
+    };
+
+    // All of it was written: this device is at that version.
+    cut();
+    in_step(nx.sync());
+    assert_eq!((nx.status(), pc.versions().len()), (Status::Synced, there));
+    assert!(read().get("coming").is_none());
+    nx.play("Farm_1", "spring 3");
+    let on_top = uploaded(nx.sync());
+    assert_eq!(pulled(pc.sync()), on_top);
+
+    // One farm was, the other wasn't: no progress to upload by itself.
+    pc.play("Farm_1", "spring 4");
+    pc.play("Farm_2", "fall 4");
+    let (state_before, before) = (fs::read(&state).unwrap(), read());
+    let next = uploaded(pc.sync());
+    assert_eq!(pulled(nx.sync()), next);
+    let mut note_then = before;
+    note_then["stamp"] = json!("cut short");
+    note_then["coming"] = read()["versions"][0].clone();
+    fs::write(&note, note_then.to_string()).unwrap();
+    fs::write(&state, &state_before).unwrap();
+    fs::write(nx.saves().join("Farm_2/Farm_2"), &fall_1).unwrap();
+    let there = pc.versions().len();
+    asked(nx.sync());
+    assert_eq!(pc.versions().len(), there);
+    // After playing it is kept beside the history, as in any conflict.
+    asked(nx.played());
+    assert_eq!(nx.farm("Farm_2").as_deref(), Some("fall 1"));
+    in_step(pc.sync());
+    assert_eq!(pulled(nx.sync_as(Resolution::UseCloud(None))), next);
+    assert_eq!((nx.farm("Farm_1").as_deref(), nx.farm("Farm_2").as_deref()), (Some("spring 4"), Some("fall 4")));
+    in_step(nx.sync());
+    assert_eq!(pc.farm("Farm_2").as_deref(), Some("fall 4"));
+    in_step(pc.sync());
+}
+
+/// A save folder that isn't there (deleted, or its drive is out) says
+/// nothing about the saves: they come back when the user asks.
+fn save_folders_that_are_gone(root: &Path) {
+    let drive = Drive::default();
+    let pc = Device::new(root, &drive, "PC", "sdv", In::Pc);
+    pc.play("Farm_1", "spring 1");
+    uploaded(pc.sync());
+    let nx = Device::new(root, &drive, "NX", "sdv-eden", In::Eden);
+    uploaded(nx.convert_from("sdv").unwrap());
+    in_step(nx.turn("pc", true).unwrap());
+    nx.play("Farm_1", "spring 2");
+    uploaded(nx.sync());
+    pulled(pc.sync());
+
+    let there = pc.versions().len();
+    fs::remove_dir_all(nx.saves()).unwrap();
+    assert_eq!(nx.status(), Status::SavesMissing);
+    let left = nx.played();
+    assert!(matches!(left, Outcome::Skipped { why: Skip::SavesMissing, .. }), "{left:?}");
+    refused(nx.try_sync(Resolution::UseLocal(None)));
+    assert_eq!((nx.farm("Farm_1"), pc.versions().len()), (None, there));
+    pulled(nx.sync());
+    assert_eq!(nx.farm("Farm_1").as_deref(), Some("spring 2"));
+    assert_eq!((nx.status(), pc.versions().len()), (Status::Synced, there));
+
+    // The same with the PC on Eden's line.
+    pulled_or_same(pc_on_the_other_line(&pc, &nx));
+    let there = nx.versions().len();
+    fs::remove_dir_all(pc.saves()).unwrap();
+    assert_eq!(pc.status(), Status::SavesMissing);
+    let left = pc.played();
+    assert!(matches!(left, Outcome::Skipped { why: Skip::SavesMissing, .. }), "{left:?}");
+    pulled(pc.sync());
+    assert_eq!(pc.farm("Farm_1").as_deref(), Some("spring 2"));
+    assert_eq!((pc.status(), nx.versions().len()), (Status::Synced, there));
+
+    // A save of one file: what it was called here is known.
+    let drive = Drive::default();
+    let bin = "mm.n64.us.1.0.bin";
+    let emu = Device::new(root, &drive, "Emu", "mm-pj64", In::Project64);
+    write(&emu.saves().join("ZELDA MAJORA'S MASK.fla"), &swap32(&flash(1)));
+    uploaded(emu.sync());
+    let recomp = Device::new(root, &drive, "Recomp", "mm-recomp", In::Recomp);
+    write(&recomp.saves().join(bin), &flash(2));
+    uploaded(recomp.sync());
+    uploaded(recomp.convert_from("mm-pj64").unwrap());
+    in_step(recomp.turn("emu:project64", true).unwrap());
+    fs::remove_dir_all(recomp.saves()).unwrap();
+    assert_eq!(recomp.status(), Status::SavesMissing);
+    let left = recomp.played();
+    assert!(matches!(left, Outcome::Skipped { why: Skip::SavesMissing, .. }), "{left:?}");
+    pulled(recomp.sync());
+    assert_eq!(recomp.read(bin).unwrap(), flash(1));
+}
+
+/// Eden goes back to its line, and the PC comes there.
+fn pc_on_the_other_line(pc: &Device, nx: &Device) -> Outcome {
+    uploaded_or_pulled(nx.turn("pc", false).unwrap());
+    pc.turn("emu:eden", true).unwrap()
+}
+
+#[track_caller]
+fn pulled_or_same(outcome: Outcome) {
+    assert!(matches!(outcome, Outcome::Pulled { .. } | Outcome::UpToDate), "{outcome:?}");
+}
+
+/// 「存档转换」 with versions that sync with another in its format: into one
+/// its saves go on to the other; one that is only in the cloud gives the
+/// saves of the line it syncs on, and one of those it had before when the
+/// user picks that.
+fn saves_taken_where_they_are_now(root: &Path) {
+    let drive = Drive::default();
+    let pc = Device::new(root, &drive, "PC", "sdv", In::Pc);
+    pc.play("Farm_1", "spring 1");
+    uploaded(pc.sync());
+    let nx = Device::new(root, &drive, "NX", "sdv-eden", In::Eden);
+    uploaded(nx.convert_from("sdv").unwrap());
+    in_step(nx.turn("pc", true).unwrap());
+    nx.play("Farm_1", "spring 2");
+    uploaded(nx.sync());
+    pulled(pc.sync());
+
+    // Ann's saves into Eden, as they are; the PC gets them plain.
+    let ann = Device::new(root, &drive, "Ann's Switch", &format!("nx-{STARDEW:016x}"), In::Console);
+    ann.play("Farm_5", "winter 1");
+    uploaded(ann.sync());
+    let key = players::list(&nx.ctx()).unwrap()[0].key.clone();
+    uploaded(nx.convert_from(&key).unwrap());
+    assert_eq!(nx.farm("Farm_5").as_deref(), Some("winter 1"));
+    pulled(pc.sync());
+    assert_eq!((pc.farm("Farm_5").as_deref(), pc.farm("Farm_1").as_deref()), (Some("winter 1"), Some("spring 2")));
+    in_step(nx.sync());
+
+    // On a PC that has neither: Eden's saves are on the PC's line by now.
+    let other = Device::new(root, &drive, "Other", "sdv-other", In::Pc);
+    let now = sync::mainline_head(&nx.versions()).unwrap().id;
+    let before = {
+        let ctx = other.ctx();
+        let before = sync::mainline_head(&ctx.cloud().unwrap().list_snapshots("sdv-eden").unwrap()).unwrap().id;
+        let newest = transfer::newest(&ctx, "sdv-eden").unwrap().unwrap().id;
+        assert!(newest == now && newest != before, "{now} {newest} {before}");
+        before
+    };
+    other.convert_from("sdv-eden").unwrap();
+    assert_eq!((other.farm("Farm_1").as_deref(), other.farm("Farm_5").as_deref()), (Some("spring 2"), Some("winter 1")));
+    // One of the list of its own saves, from before it was turned on.
+    transfer::apply(&other.ctx(), "sdv-eden", &before, "sdv-other", None).unwrap();
+    assert_eq!(other.farm("Farm_1").as_deref(), Some("spring 1"));
 }
 
 const FLASH: usize = 0x20000;
