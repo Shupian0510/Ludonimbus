@@ -8,7 +8,7 @@
 
 | 分支 | 是什么 | 怎么改 |
 |---|---|---|
-| `main` | 已经发布的版本。项目首页、文档站、下载页都以它为准 | 只接受四种 PR：发版（来自 `dev`）、修已发布版本的 bug（`hotfix/*`）、改已发布版本的文档（`docs/*`）、只加或改规则（`rules/*`，合并后直接发给用户，见 [docs/release-process.md](docs/release-process.md)） |
+| `main` | 已经发布的版本。项目首页、文档站、下载页都以它为准 | 只接受四种 PR：发版（来自 `dev`）、修已发布版本的 bug（`hotfix/*`）、改已发布版本的文档（`docs/*`）、只加或改规则及配套样例（`rules/*`，合并后直接发给用户，见 [docs/release-process.md](docs/release-process.md)） |
 | `dev` | 下一个版本。所有新改动都先进这里 | PR，检查通过后合并 |
 | `feat/*` `fix/*` `ci/*` `docs/*` `hotfix/*` | 一件事一个分支 | 从 `dev` 拉；`hotfix/*`、`rules/*` 和改已发布文档的 `docs/*` 从 `main` 拉 |
 
@@ -17,7 +17,7 @@
 ## 一个改动怎么进来
 
 1. 从 `dev` 拉分支：`git switch -c feat/save-shelf origin/dev`。
-2. 改代码。提交前在本地跑一遍：
+2. 改代码时，提交前在本地跑一遍：
    ```powershell
    cargo fmt --all
    cargo test --workspace --exclude ludonimbus-app
@@ -40,9 +40,10 @@
   - `CHANGELOG.md` 当前版本一节，中文和英文各加一行；
   - 界面文字两种语言都写（`app/src/i18n/`，规则见 [docs/i18n.md](docs/i18n.md)）；
   - 文档站 `website/` 的中英文页面。
-- **界面**按 [docs/archive/plan-v2.md](docs/archive/plan-v2.md) 10.1 的规则：文字少，说明放进「?」，只有覆盖和删除弹确认框，不加动画。
-- **云端文件的格式**是所有功能的地基，要改先看 [docs/archive/plan-v2.md](docs/archive/plan-v2.md) 3.9 的扩展规则。
-- **不要改版本号。** `dev` 上的版本号是下一个要发布的版本，只在发版后改一次。
+- **改行为**先看[架构](docs/architecture.md)和[影响表](docs/feature-matrix.md)，核对端别、兼容性与验证证据。新增入口或改变共享语义时更新对应行。按[测试指南](docs/testing.md)核对真实副作用。
+- **界面**遵循 [UI 规范](docs/ui-design.md)。共享组件、视觉变量或交互约定变化时同批更新。
+- **云端格式**按[兼容约束](docs/architecture.md)和 [v2 类型](crates/core/src/cloud/v2.rs)核对旧数据与新字段。
+- **普通开发 PR 不改版本号。** `dev` 上的版本号是下一个要发布的版本，只在发版后改一次。
 - 不要提交密钥、令牌、个人路径和账号名。
 
 ## 很多人同时做的时候
@@ -68,7 +69,7 @@ How to build and test: [docs/development.md](docs/development.md). How releases 
 
 **Branches**
 
-- `main` is the released version. The project page, the documentation site and the downloads follow it. It only takes four kinds of pull requests: a release (from `dev`), a fix of the released version (`hotfix/*`), a correction of its documentation (`docs/*`), a change of nothing but rules (`rules/*`: merging publishes them to the installed programs, see [docs/release-process.md](docs/release-process.md)).
+- `main` is the released version. The project page, the documentation site and the downloads follow it. It only takes four kinds of pull requests: a release (from `dev`), a fix of the released version (`hotfix/*`), a correction of its documentation (`docs/*`), a change of rules and their fixtures only (`rules/*`: merging publishes them to the installed programs, see [docs/release-process.md](docs/release-process.md)).
 - `dev` is the next version. All new work goes here first.
 - One branch per piece of work: `feat/*`, `fix/*`, `ci/*`, `docs/*` from `dev`; `hotfix/*`, `rules/*` and documentation corrections from `main`.
 
@@ -77,7 +78,7 @@ Neither long-lived branch takes direct or forced pushes.
 **A change, step by step**
 
 1. Branch from `dev`.
-2. Before you push, run `cargo fmt --all`, `cargo test --workspace --exclude ludonimbus-app`, `npm --prefix app run build` and `cargo clippy --workspace --all-targets -- -D warnings`. CI checks the formatting (`rustfmt.toml`, lines up to 160 characters) and treats clippy warnings as errors; clippy needs the desktop app's sidecars (`./scripts/prepare-sidecars.ps1`). When you change a type the web UI and Rust send each other (a command's arguments or result, an event's payload), also run `cargo test -p ludonimbus-app export_bindings` and commit what it changes in `app/src/bindings/`: those TypeScript types are generated from Rust, and CI fails when generating them again gives something else (see [docs/development.md](docs/development.md)).
+2. For code changes, before you push, run `cargo fmt --all`, `cargo test --workspace --exclude ludonimbus-app`, `npm --prefix app run build` and `cargo clippy --workspace --all-targets -- -D warnings`. CI checks the formatting (`rustfmt.toml`, lines up to 160 characters) and treats clippy warnings as errors; clippy needs the desktop app's sidecars (`./scripts/prepare-sidecars.ps1`). When you change a type the web UI and Rust send each other (a command's arguments or result, an event's payload), also run `cargo test -p ludonimbus-app export_bindings` and commit what it changes in `app/src/bindings/`: those TypeScript types are generated from Rust, and CI fails when generating them again gives something else (see [docs/development.md](docs/development.md)).
 3. Open a pull request into `dev`. The title says in one sentence what it does; it becomes the commit message on `dev`.
 4. When the `ok` check passes, merge with **Squash and merge** and delete the branch.
 5. CI then builds a development installer from `dev` (a workflow artifact, not a release).
@@ -88,9 +89,10 @@ Neither long-lived branch takes direct or forced pushes.
 - One thing per pull request. Split large work into parts that can be merged on their own, and write "depends on #N" where the order matters.
 - Tests for changes to core logic (sync, storage, paths). Tests use temporary folders only: never real save folders, the real Steam configuration or a real cloud drive.
 - For anything users can see, in the same pull request: a line in both languages under the current version in `CHANGELOG.md`, interface texts in both languages (`app/src/i18n/`, see [docs/i18n.md](docs/i18n.md)), and the pages of the documentation site in `website/`.
-- The interface follows the rules in [docs/archive/plan-v2.md](docs/archive/plan-v2.md), section 10.1: few words, explanations behind a "?", confirmation dialogs only for overwriting and deleting, no added animation.
-- The format of the files in the cloud is what everything else stands on. Read the rules in [docs/archive/plan-v2.md](docs/archive/plan-v2.md), section 3.9, before changing it.
-- Don't change the version number. The version on `dev` is the next release and changes once, right after a release.
+- Before changing behavior, check the [architecture](docs/architecture.md), [affected surfaces](docs/feature-matrix.md) and [test guide](docs/testing.md). Update the relevant row for new entry points or shared behavior.
+- Follow the [UI specification](docs/ui-design.md). Update it alongside shared controls, tokens or interaction conventions.
+- Check [compatibility](docs/architecture.md) and the [v2 types](crates/core/src/cloud/v2.rs) before changing the cloud format.
+- Keep the version unchanged in regular development PRs. The version on `dev` is the next release and changes once, right after a release.
 - No keys, tokens, personal paths or account names.
 
 **When many people work at once**

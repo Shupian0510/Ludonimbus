@@ -1,6 +1,6 @@
 # 1.1.1 实测清单
 
-> 这份清单在真实设备上做一遍（候选版 `1.1.1-rc.N`，[release-process.md](release-process.md)）。
+> 这份清单在真实设备上做一遍（候选版 `1.1.1-rc.N`，[release-process.md](../release-process.md)）。
 > 自动测试覆盖了逻辑；这里测的是自动测试碰不到的东西：真实的 Steam Deck 和游戏模式、真实网络里的证书、真实的 InfiniCloud 账号。出了问题时要发的东西和 [1.0 的清单](testing-v1.0.md#开始之前)一样；标了 **〔核实〕** 的步骤，结果不管是哪种都告诉我。
 
 ## T1：游戏模式里读得到保存的密码

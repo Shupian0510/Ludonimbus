@@ -1,29 +1,12 @@
 # 成就测试清单
 
-这个分支（`claude/achievements-730281`）新增非 Steam 游戏的成就：读取模拟器的奖杯文件或 RetroAchievements 的记录，在 Steam 游戏页显示进度，解锁时用 Steam 自己的成就弹窗提醒（游戏里显示在 Steam Overlay 上），记录在多台电脑之间同步。设计见 [plan-achievements.md](archive/plan-achievements.md)。
+使用[真机准备步骤](testing.md)，核对模拟器奖杯、RetroAchievements、存档判定、Steam Overlay 和多设备去重。先运行 [achievements_flow](../crates/core/tests/achievements_flow.rs) 和 [achievement_icons](../crates/core/tests/achievement_icons.rs)。
 
 日志在 `%APPDATA%\Ludonimbus\logs\`：`achievements.log`（发现解锁、弹窗结果）、`agent.log`（本机接口）、`runner.log`（从 Steam 启动时）。
 
-## 已经自动验证过的
-
-- **存档规则**：内置规则文件的格式检查；Longshot 的时之笛规则用构造的存档测过，也用你电脑上的 6 个真实存档槽只读核对过（解锁 13 / 45，和游戏进度一致）。
-- **解析**（`crates/core/src/achievements/`，用构造的样本文件）：PS4 `trophy00.trp` 的解密（用编造的测试密钥加密再解开；没有密钥时只取图标）、RPCS3 的 `TROPCONF.SFM` 和 `TROPUSR.DAT`（含时间换算）、shadPS4 的奖杯 XML 和每个用户的解锁文件、Lantern 的 `trophies.log`（几种可能的行格式）和引擎日志里的 `Runtime: trophy N unlocked`、从 `trophy00.trp` 取图标、RetroAchievements 接口文档里的返回样例（不保存触发逻辑 `MemAddr`）。
-- **合并和云端**（`tests/achievements_flow.rs`）：两台模拟设备共用一个本机文件夹云盘；只有游戏运行中新出现的解锁才弹窗，关联前已有的不弹；同一个成就取最早的解锁时间；本机奖杯被重置、本地数据库被删掉后，云端这台设备的记录也不会少。
-- **你这台电脑上的真实数据**（只读，`tests/achievements_live.rs`）：Bloodborne 自动认出 Lantern，奖杯组 `NPWR05818_00`（从游戏的 `npbind.dat` 读出），40 个奖杯都有图标，已解锁 0 个。仓库里没有奖杯密钥，所以这个测试在没有密钥时只检查编号和图标，有密钥（shadPS4 的 `TrophyKey` 或设置里填的）时才检查名称。
-- **应用**：给插件的事件队列（插件重新加载后不补弹旧事件、按序号取新事件、ack 后不再走兜底窗口、失败时走兜底窗口）。
-- **插件**：类型检查通过；`toast.ts` 用模拟的 `NotificationStore` 测过：按 `strTest: "Achievement"` 找到通知类型，游戏的 Overlay 在运行时投到 Overlay，否则走桌面通知，Steam 改版找不到接口时报出原因。
-- **界面**：浏览器预览（示例数据）里点过游戏页的「成就」标签（已关联、未关联两种）、设置里的「成就」、RetroAchievements 连接、兜底小窗口，中英文，控制台没有报错。
-- **没验证的**：真实 Steam 里的弹窗（桌面和游戏内）、Overlay 能不能通过 `ludonimbus-run` 加载到游戏里、兜底小窗口在真实应用里的样子和位置、RetroAchievements 真实账号、Lantern 的 `trophies.log` 的真实格式、Google Drive 上的成就文件（成就走主会话的 `CloudProvider::files()`，这里只在本机文件夹云盘上测过）。
-
 ## 需要在真实环境确认的
 
-### 0. 安装测试版
-
-```powershell
-./scripts/build-release.ps1
-```
-
-覆盖安装生成的安装包（版本号还是 0.5.0）。应用启动时会把 Steam 里的 Ludonimbus 插件换成新版，**需要你自己重启一次 Steam** 插件才会生效。「设置 → 在 Steam 中显示云存档状态」应显示已启用。
+安装待测构建，更新插件后重启 Steam，确认插件与当前账号已连接。
 
 ### 1. Steam 成就弹窗（最关键）
 
@@ -67,7 +50,7 @@
 2. 「刷新」「取消关联」能用，取消后可以重新关联。
 3. 「设置 → 成就」：两个开关的状态重新打开应用后保持；PS4 奖杯密钥的状态（来自 shadPS4 / 已设置 / 未设置）也保持。填一个不是 32 个十六进制字符的值，提示格式不对、不保存。
 
-### 3b. 存档规则和 PS4 移植（2026-11-24 新增）
+### 3b. 存档规则和 PS4 移植
 
 1. **BotW（Cemu）**：打开 Ludonimbus 后过几秒，BotW 自动关联到「TrophyNX」，「成就」标签列出 33 个成就（英文），已解锁的有 Rise and Shine、Sheikah Slate、Out of the Cave、Marathon Runner（按你现在的存档）。Steam 里 BotW 的游戏页也显示「成就 4/33」。
 2. 在 BotW 里拿一个新的（例如再开一座神庙、拿到一个规则里的道具），存档后退出：几秒内成就数增加，游戏运行中存档时会弹出 Steam 的成就提醒。
@@ -81,7 +64,7 @@
 1. 第 1 节第 3 步拿到奖杯并退出游戏后，云盘里有 `Ludonimbus/games/bloodborne-lantern/achievements/<设备 ID>.json` 和 `schema.json`。用 Google Drive 时特别看一下这两个文件写进去了。
 2. 在另一台电脑上关联同一个游戏（或者不关联也行），「成就」标签里能看到这个奖杯，写着「在 <这台电脑的名字> 上解锁」。
 
-### 5. RetroAchievements（可选，你决定以后测）
+### 5. RetroAchievements（可选）
 
 1. 「设置 → 成就 → RetroAchievements 账号」填用户名和 Web API Key，「连接」后显示已连接；填错的 Key 会提示用户名或 Key 不对。
 2. 在 RetroArch 等模拟器里玩一个有 RA 成就的游戏后，Ludonimbus 里这个游戏的「成就」→「列出最近玩过的游戏」能看到它，「关联」后列出全部成就和你的解锁记录（分数、硬核标记）。

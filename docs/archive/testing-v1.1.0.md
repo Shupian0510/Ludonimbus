@@ -1,6 +1,6 @@
 # 1.1.0 实测清单
 
-> 这份清单在真实设备上做一遍（候选版 `1.1.0-rc.N`，[release-process.md](release-process.md)）。
+> 这份清单在真实设备上做一遍（候选版 `1.1.0-rc.N`，[release-process.md](../release-process.md)）。
 > 自动测试覆盖了逻辑；这里测的是自动测试碰不到的东西：真实的 Steam、真实的界面。出了问题时要发的东西和 [1.0 的清单](testing-v1.0.md#开始之前)一样。
 
 ## T1：大屏幕恢复 Steam 装的游戏
@@ -24,7 +24,7 @@
 规则包要合并进 `main`、`rules.yml` 发布过一次才能真的下载；在那以前检查更新说已经是最新的。签名、版本、逐条覆盖有自动测试（用测试密钥），发布那一步在本地仓库上试过，没有在 GitHub 上跑过。
 
 1. 1.1.0 进 `main` 后，Actions 里 `Rules` **应该**成功，仓库多一个 `rules` 分支，里面只有 `rules.json`。
-2. 再按 [release-process.md](release-process.md) 的「只发规则」在 `main` 上加一条规则（比如 `adapters/steam-games.yaml` 里一个游戏）。装好的 1.1.0 在 `设置 → 关于 → 游戏规则` 按 `检查更新`：**应该**说已更新，日期是刚才那次；不重启就能添加那个游戏。
+2. 再按 [release-process.md](../release-process.md) 的「只发规则」在 `main` 上加一条规则（比如 `adapters/steam-games.yaml` 里一个游戏）。装好的 1.1.0 在 `设置 → 关于 → 游戏规则` 按 `检查更新`：**应该**说已更新，日期是刚才那次；不重启就能添加那个游戏。
 3. 断网按 `检查更新`：**应该**是一句连不上，规则照旧。把数据目录里 `rules\\rules.json` 改一个字再打开：**应该**用回内置的规则，日志里有一行。
 
 ## T4：换设备恢复游戏本体（Google Drive）
@@ -38,7 +38,7 @@
 
 ## T5：从 Google Drive 选已有文件
 
-Google 的文件选择器（Picker）和真的 Drive 没有连过，测的是假的 Drive（`gdrive_picked.rs`）：按内容认文件、不上传、按编号下载（改过名、断线续传）、变了或没了就重新上传。先在内置客户端所在的 Google Cloud 项目里启用 **Google Picker API**（[google-oauth-setup.md](google-oauth-setup.md) 第 1 步）。
+Google 的文件选择器（Picker）和真的 Drive 没有连过，测的是假的 Drive（`gdrive_picked.rs`）：按内容认文件、不上传、按编号下载（改过名、断线续传）、变了或没了就重新上传。先在内置客户端所在的 Google Cloud 项目里启用 **Google Picker API**（[google-oauth-setup.md](../google-oauth-setup.md) 第 1 步）。
 
 1. 把一个已配置游戏的镜像用网页版 Drive 传上去（放哪、叫什么都行）。游戏页「设置 → 游戏本体 → 大文件 → 更改… → 从 Google Drive 选…」：浏览器**应该**先是 Google 的登录/同意页，再是文件选择器；选这个文件（可以多选几个不相干的）。回到 Ludonimbus，**应该**说找到 1 个文件，那一行变成「云盘里已有」。保存后 `更新备份`：**应该**不上传这个文件。
 2. 在 Drive 里给它改名、换文件夹，再在手机（DroidDeck）或 Deck 上 `恢复本体`：**应该**直接从 Drive 下载，有进度，不用再选；取消**应该**马上停。大屏幕里用登录码连的 Google Drive（电视客户端）也要这样试一次。

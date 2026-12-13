@@ -1,54 +1,14 @@
-# 测试清单：游戏本体备份（v0.3 按部分备份）和云盘测速
+# 游戏本体备份与恢复验收
 
-新增：设置页「云盘测速」、游戏详情页「游戏本体」卡片（备份、更新、恢复、版本、备份设置）、Steam 插件里本体缺失时的「从云端安装」。
+按[开发说明](development.md)准备待测构建，按[真机指南](testing.md)隔离数据。先运行 [game_backup](../crates/core/tests/game_backup.rs)、[恢复保护](../crates/core/tests/game_backup_guard.rs)和[云端已有文件](../crates/core/tests/game_backup_outside.rs)。这组检查验证程序和资源的恢复，与游戏存档的批量同步分开。
 
-游戏按部分备份（[plan-game-backup.md](archive/plan-game-backup.md) 第 8 节）：**程序**（模拟器、重编译程序）、**游戏文件**（光盘镜像、ROM、游戏文件夹、更新、DLC）、**设置和 mods**、**密钥和固件**（勾选才备份）。规则不认识的游戏整个文件夹一起备份（卡片上写「整个文件夹」）。所有游戏共用云端的数据块：同一个模拟器、同一个 ROM 只存一份。
-
-## 构建和安装
-
-在这个分支的工作目录里构建（`secrets.local.env` 不在 git 里，先从主目录复制一份过来）：
-
-```powershell
-cd C:\Users\Chiip03\Documents\Projects\Ludonimbus\.claude\worktrees\game-backup-09ab8a
-Copy-Item ..\..\..\secrets.local.env . -ErrorAction SilentlyContinue
-./scripts/build-release.ps1
-```
-
-版本号还是 0.5.0，覆盖安装即可。已经装过 Ludonimbus 插件的话，应用启动时会自动换成新插件（`logs` 文件夹的 `steam-plugin.log` 里有 updated the installed Steam plugin），之后重启一次 Steam（插件只在 Steam 启动时加载）。
-
-日志：`%APPDATA%\Ludonimbus\logs\gamebackup.log`（每次备份 / 恢复 / 删除的开始和结果）、`agent.log`（Steam 插件的请求）。云端的数据在云盘 `Ludonimbus` 文件夹下的 `gamebackup\`：`chunks\`（所有游戏共用的数据块）和 `games\<游戏>\versions\`（每个版本的清单）。
-
-这个分支已经合并了 `main`（0.6 的游戏时间、截图、Steam 里的版本列表），可以和 [testing-v0.6.md](archive/testing-v0.6.md) 用同一个安装包测。
-
-**不要用真实游戏做会覆盖文件的测试**：恢复都先恢复到新的临时文件夹；模拟「游戏没了」时把文件夹改名，测完改回来。
-
-## 已经自动验证过的
-
-- 单元测试：切块、块的压缩和校验、清单、扫描和排除、路径安全、各部分的路径（`{program}`、`{content}` …）、版本号（文件夹名、Switch 文件名）、启动参数里路径的改写。
-- 本地文件夹和内存里的 WebDAV 服务器上的完整流程（`crates/core/tests/game_backup.rs`），三部分：
-  - **普通 PC 游戏（整个文件夹）**：备份 → 没变化时不上传 → 改 100 字节加一个文件后只传几个块 → 恢复后逐字节一致、修改时间一致、存档和日志不在里面、空文件夹还在 → 从恢复出来的文件夹再备份不产生新版本 → 只碰了文件没改内容不产生新版本 → 恢复到已经完整的文件夹什么都不写 → 停止的恢复从断点继续 → 停止的备份只补传缺的块 → 8 MB 以上的大文件没变时不再读 → 保留 2 个版本时清理旧版本和只有它们用的块 → 手动删除后清理 → 另一台设备持有锁时报出它的名字、清理会推迟 → 云端的块损坏时恢复报错 → 恢复后游戏的程序路径指向新位置。
-  - **两个共用一个 Cemu 的 Wii U 游戏**：分成程序（Cemu 2.6）、游戏文件（游戏文件夹加上 MLC 里的更新，版本 v208）、设置（这个游戏的 gameProfile）；程序里没有存档、别的游戏的更新、ROM、着色器缓存、keys.txt；勾选后 keys.txt 才作为「密钥和固件」→ 第二个游戏只上传它自己的部分 → ROM 里的大文件改名后再备份什么都不上传 → 恢复到新文件夹（新电脑）后各部分都在原来的相对位置、没备份的东西都不在 → 第二个游戏恢复时本机已有的 Cemu 一个文件都不重写 → 选择保留本机另一个版本的 Cemu 时只恢复游戏自己的部分 → 恢复后游戏的程序和启动参数（游戏的新路径）都改好了 → 删掉一个游戏的全部版本后，另一个游戏的数据还在、还能恢复。
-  - **启动器现场编译的重编译游戏**（用 fefw recomp 的规则）：`fefw.exe`、解包后的 `exefs`、`build/` 不备份，程序部分只有启动器并记下它；`fefw.ini` 里 `romfs` 指向程序文件夹外导出的游戏，它和旁边的 `exefs` 算作游戏文件，`fefw.ini` 算作设置 → 恢复到新的程序和游戏文件夹后，编译出来的文件和它们的文件夹都不在；新的 `fefw.ini` 里 `romfs`、`exefs` 指向新位置，原内容留在 `fefw.ini.ludonimbus-bak`；游戏的程序路径指向新位置的 `fefw.exe` → 再修正一次什么都不改。
-- 用你本机的游戏做的只读「计算大小」（`game-backup backup <游戏> --dry-run`，不连云盘、不写任何文件）。三个重编译启动器编译出来的东西不备份（Lantern Engine 的程序部分和它的发布包 zip 逐个文件核对过）：
-
-  | 游戏 | 程序 | 游戏文件 | 设置和 mods |
-  |---|---|---|---|
-  | 塞尔达 时之笛 Longshot | 103.8 MB（只有启动器，构建好的游戏不备份） | 23.9 GB（.nup） | 1 个文件 |
-  | Bloodborne（Lantern Engine 0.9.43） | 431.5 MB | 29.3 GB（CUSA…） | 1 个文件 |
-  | 火焰纹章 fefw recomp 0.2.6 | 559.5 MB（其中约 500 MB 是编译工具） | 27.1 GB（你导出的 exefs + romfs） | 1 个文件 |
-  | 旷野之息（Cemu 1.26.2） | 295.2 MB | 14.0 GB，v208 | 2.4 GB（图形包和 mods） |
-  | DOOM（Xbox 版） | 整个文件夹 89.5 GB，版本 1.0.56.0 | | |
-
-- 测速：本地文件夹和 WebDAV 上四轮都有数据，取消和到时间上限都能正确结束，测试文件全部删掉（`tests/speed_test.rs`）。
-- 命令行 `ludonimbus game-backup backup --dry-run / backup / list / check / restore` 在临时数据目录里跑通。
-- 浏览器预览（示例数据）里看过测速卡片、「游戏本体」卡片（各部分、备份设置）、恢复对话框（使用本机已有的程序 / 程序装到 / 游戏文件放到）。
-- **没验证的**：真正的应用里的进度和事件、Steam 插件在 Steam 里的显示和点击、真实网盘的速度、真实模拟器（Dolphin、Ryujinx、shadPS4、RPCS3 的文件夹布局只按资料写了规则）、Steam 快捷方式的修正。
+游戏按部分备份：**程序**（模拟器、重编译程序）、**游戏文件**（光盘镜像、ROM、游戏文件夹、更新、DLC）、**设置和 mods**、**密钥和固件**（勾选才备份）。规则不认识的游戏整个文件夹一起备份（卡片上写「整个文件夹」）。所有游戏共用云端的数据块：同一个模拟器、同一个 ROM 只存一份。
 
 ## 需要在真实环境确认的
 
-### 1. 测速：跳过
+### 1. 测速（按变更选测）
 
-你已经确认各云盘都能跑满宽带（上传慢是宽带上行，百度慢是没开会员），不用再跑。设置页的「云盘测速」想顺手点一下也行：能跑完、测试文件删干净就可以。
+使用专用测试云盘，记录提供商、网络条件和估算值。确认测试结束后只清理了本次测试数据。
 
 ### 2. 普通 PC 游戏（整个文件夹）
 
@@ -137,20 +97,6 @@ Copy-Item ..\..\..\secrets.local.env . -ErrorAction SilentlyContinue
 2. B 上同一个模拟器的第二个游戏：程序默认使用 B 上已经装好的模拟器。
 3. A 正在备份时，B 删除一个版本：提示稍后再清理（不会删掉 A 正在上传的数据）。
 
-### 13. 实测 E1：游戏文件已经在云盘里（v0.4 的准备）
+### 13. 复用云端已有的游戏文件
 
-为第 10 节「游戏文件来自云盘里已有的文件」做的实测，不用装应用，但 Ludonimbus 里当前连接的云盘要是被测的那个（测完切回来）。只读你的文件；写的东西都在 `Ludonimbus-E1-…` / `e1-copy-…` 测试文件夹里，最后删除。
-
-```powershell
-./scripts/cloud-sources-e1.ps1 -Quark -QuarkFolder "/放游戏的文件夹" -QuarkFile "/放游戏的文件夹/某个 1 GB 以上的文件"
-./scripts/cloud-sources-e1.ps1 -Baidu -BaiduFolder "/放游戏的文件夹" -BaiduFile "/放游戏的文件夹/某个文件"
-```
-
-- 夸克：能否读你的文件夹、文件带不带哈希、网盘内部复制要多久（大文件几秒完成说明是服务器端复制）。
-- 百度：能否读应用目录（「我的应用数据/Ludonimbus」）以外的文件夹、带不带 md5 和下载链接、能否把你的文件复制进应用目录、在应用目录外写入是否被拒绝。
-
-报告在 `%LOCALAPPDATA%\Ludonimbus-e1\`，里面会列出你指定文件夹里最多 10 个文件名，发给我前可以删掉。
-
-## 反馈
-
-每一节通过或不通过都告诉我；不通过的话附上：截图、`gamebackup.log` / `agent.log` 里对应时间的几行、用的是哪种云盘和模拟器。也可以用命令行看一个游戏会备份什么：`cargo run -p ludonimbus-cli -- game-backup backup <游戏 key> --dry-run`（不连云盘；设环境变量 `LUDONIMBUS_DRY_RUN_FILES=1` 会列出每个部分的前 40 个文件）。
+在独立测试云盘准备一份内容相同的文件和一份同名异内容文件。分别选择 Google Drive 与本次变更涉及的其他云盘，核对来源匹配、可复用大小、下载失败提示和恢复后内容。保留源文件，使用空的临时目标目录。参见[云端来源测试](../crates/core/tests/game_backup_outside.rs)。
