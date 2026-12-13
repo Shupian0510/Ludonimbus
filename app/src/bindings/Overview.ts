@@ -1,6 +1,7 @@
 // Generated from the Rust types by ts-rs. Don't edit: change the Rust type, then run `cargo test -p ludonimbus-app export_bindings` (docs/development.md).
 import type { CloudOnlyView } from "./CloudOnlyView";
 import type { CloudView } from "./CloudView";
+import type { CollectionsView } from "./CollectionsView";
 import type { GameView } from "./GameView";
 import type { Pause } from "./Pause";
 
@@ -18,7 +19,11 @@ cloudOnly: Array<CloudOnlyView>,
  * Games deleted from the library (「最近删除」), to put back or delete
  * for good; their `shelves` say when (`del:`).
  */
-deleted: Array<CloudOnlyView>, cloudFetchedAt: string | null, 
+deleted: Array<CloudOnlyView>, 
+/**
+ * The collections (「收藏夹」), and which are in Steam.
+ */
+collections: CollectionsView, cloudFetchedAt: string | null, 
 /**
  * Syncing is paused on this device (from the Steam Deck's panel or the
  * local API, see `ludonimbus_core::pause`).

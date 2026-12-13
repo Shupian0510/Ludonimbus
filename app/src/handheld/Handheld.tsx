@@ -17,7 +17,8 @@ import { achievementsApi } from "../achievementsApi";
 import { api, errorText, GameDevices, type ImportProgress, inTauri, Overview, PlatformMark as Mark, SaveSource, SaveSources, seenOf, Settings as SettingsData, SnapshotList, SnapshotSummary, StatusReport, TransferPlan } from "../api";
 import { findHere, forgetScan } from "../cloudImport";
 import { importProgress, startImport } from "../importRun";
-import { cardsOf, type Card } from "../components/Library";
+import { byName, type Collections, colNamed, colTag, nameProblem, useCollections } from "../components/Collections";
+import { cardsOf, type Card, collectionCounts } from "../components/Library";
 import { familyOf, variantLabel } from "../components/SaveLibrary";
 import { arrange, syncedOf } from "../components/Saves";
 import { convertedHow, versionOf } from "../components/SaveSources";
@@ -35,17 +36,18 @@ import { useWindowVisible } from "../useWindowVisible";
 import { AddGames } from "./AddGames";
 import { Browse } from "./Browse";
 import { CloudSetup } from "./CloudSetup";
+import { CollectionSheets } from "./CollectionSheets";
 import { ConvertPage, PlanNotes } from "./ConvertPage";
 import { Dialog } from "./Dialog";
 import { Backdrop, Bar, SECTIONS, type Section } from "./Frame";
-import { cardOf, useGameActions, versionName } from "./gameActions";
+import { useGameActions, versionName } from "./gameActions";
 import { GameFiles } from "./GameFiles";
 import { GameMedia } from "./GameMedia";
 import { GameSettings } from "./GameSettings";
 import { Guide } from "./Guide";
 import { Keyboard } from "./Keyboard";
 import { Media } from "./Media";
-import { type Button, focusFirst, Glyph, Hints, NavRoot, useButtons, useHighlight } from "./nav";
+import { type Button, focusFirst, Glyph, Hints, NavRoot, useButtons, useHighlight, useHighlightHere } from "./nav";
 import { Notices } from "./Notices";
 import { ReportBig } from "./Report";
 import { SettingsPage } from "./SettingsPage";
@@ -327,7 +329,7 @@ const SORTS: LibSort[] = ["recent", "name", "time"];
 const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 
 function Library({
-  overview,
+  overview: given,
   onOpen,
   onRefresh,
   onExit,
@@ -344,22 +346,46 @@ function Library({
 }) {
   const t = useT();
   const h = t.handheld;
+  // What is changed in the collections' sheets shows at once, in the games too.
+  const chosen = useCollections(given, onRefresh);
+  const { overview } = chosen;
   const all = useMemo(() => cardsOf(overview), [overview]);
-  // What 「显示」 offers: only the ones that have games.
+  const counts = useMemo(() => collectionCounts(all), [all]);
+  const [tabId, setTabId] = useState("all");
+  // What 「显示」 offers: only the ones that have games, without the hidden collections; and the one picked, whichever it is.
   const tabs = useMemo<LibTab[]>(() => {
+    const { favorite, list } = overview.collections;
+    const offered = (id: string, hidden: boolean) => id === tabId || (!hidden && !!counts.get(id));
     const out: LibTab[] = [{ id: "all", label: h.tabs.all, keep: () => true }];
-    if (all.some((c) => c.favorite)) out.push({ id: "fav", label: h.tabs.favorites, keep: (c) => c.favorite });
-    for (const name of [...new Set(all.flatMap((c) => c.collections))].sort()) out.push({ id: `col:${name}`, label: name, keep: (c) => c.collections.includes(name) });
+    if (offered("favorite", favorite.hidden)) out.push({ id: "favorite", label: h.tabs.favorites, keep: (c) => c.favorite });
+    for (const x of byName(list)) if (offered(colTag(x.name), x.hidden)) out.push({ id: colTag(x.name), label: x.name, keep: (c) => c.collections.includes(x.name) });
     const kinds = [...new Set(all.map((c) => c.source.kind))];
     if (kinds.length > 1) for (const k of kinds) out.push({ id: `kind:${k}`, label: t.source.kinds[k], keep: (c) => c.source.kind === k });
     return out;
-  }, [all, h, t]);
-  const [tabId, setTabId] = useState("all");
+  }, [all, counts, overview.collections, tabId, h, t]);
   const tab = tabs.find((x) => x.id === tabId) ?? tabs[0];
+  // The collection shown is renamed: it is still the one shown.
+  const cols: Collections = {
+    ...chosen,
+    rename: async (id, name) => {
+      const shown = id === tabId;
+      if (shown) setTabId(colTag(name));
+      const ok = await chosen.rename(id, name);
+      if (shown && !ok) setTabId(id);
+      return ok;
+    },
+  };
   const [sort, setSort] = useState<LibSort>("recent");
   const [query, setQuery] = useState("");
   const [typing, setTyping] = useState(false);
-  const [sheet, setSheet] = useState<null | "main" | "show" | "sort">(null);
+  const [sheet, setSheet] = useState<null | "main" | "show" | "sort" | "collections">(() => (sceneIs("handheld-collections") ? "collections" : null));
+  // The sheet just left: its line is the one highlighted in the main one.
+  const left = useRef<typeof sheet>(null);
+  const toMain = () => {
+    left.current = sheet;
+    setSheet("main");
+  };
+  useHighlightHere(sheet !== null);
   const cards = useMemo(() => {
     const lang = currentLang();
     const q = norm(query);
@@ -385,7 +411,7 @@ function Library({
   useButtons({
     lb: () => onSection(-1),
     rb: () => onSection(1),
-    x: () => setSheet("main"),
+    x: toMain,
     y: () => setTyping(true),
     select: onRefresh,
     b: () => (query ? setQuery("") : onExit()),
@@ -453,7 +479,7 @@ function Library({
             {h.sorts[sort]}
           </span>
         </h3>
-        {cards.length === 0 && <p className="hh-center muted">{query ? h.noMatch : h.noGames}</p>}
+        {cards.length === 0 && <p className="hh-center muted">{query ? h.noMatch : tab.id === "all" ? h.noGames : h.collections.empty}</p>}
         <div className="hh-grid">{(at < 0 ? cards : cards.slice(0, at)).map(card)}</div>
         {at >= 0 && (
           <>
@@ -479,8 +505,11 @@ function Library({
           onClose={() => setSheet(null)}
           items={[
             { label: h.search, sub: query ? h.searching(query) : h.searchTitle, icon: "search", onPress: () => (setSheet(null), setTyping(true)) },
-            { label: h.show, sub: tab.label, icon: "library", onPress: () => setSheet("show") },
-            { label: h.sort, sub: h.sorts[sort], icon: "sort", onPress: () => setSheet("sort") },
+            { label: h.show, sub: tab.label, icon: "library", first: left.current === "show", onPress: () => setSheet("show") },
+            { label: h.sort, sub: h.sorts[sort], icon: "sort", first: left.current === "sort", onPress: () => setSheet("sort") },
+            ...(overview.cloud.kind !== "none" || overview.steamFound
+              ? [{ label: t.collections.menu, sub: h.collections.sub, icon: "bookmark", first: left.current === "collections", onPress: () => setSheet("collections") }]
+              : []),
             ...(filtered
               ? [
                   {
@@ -502,7 +531,7 @@ function Library({
       {sheet === "show" && (
         <Sheet
           title={h.show}
-          onClose={() => setSheet("main")}
+          onClose={toMain}
           items={tabs.map((x) => ({
             label: x.label,
             sub: h.countGames(all.filter(x.keep).length),
@@ -514,10 +543,21 @@ function Library({
           }))}
         />
       )}
+      {sheet === "collections" && (
+        <CollectionSheets
+          cols={cols}
+          counts={counts}
+          onPick={(id) => {
+            setTabId(id);
+            setSheet(null);
+          }}
+          onClose={toMain}
+        />
+      )}
       {sheet === "sort" && (
         <Sheet
           title={h.sort}
-          onClose={() => setSheet("main")}
+          onClose={toMain}
           items={SORTS.map((s) => ({
             label: h.sorts[s],
             on: s === sort,
@@ -545,7 +585,7 @@ function Library({
 }
 
 function Game({
-  overview,
+  overview: given,
   gameKey,
   onOpen,
   onBack,
@@ -568,6 +608,9 @@ function Game({
   const t = useT();
   const h = t.handheld;
   const ui = useUi();
+  // The collections it is put in show at once.
+  const cols = useCollections(given, onChanged);
+  const { overview } = cols;
   const game = overview.games.find((g) => g.key === gameKey);
   const cloud = overview.cloudOnly.find((g) => g.key === gameKey);
   const name = game?.name ?? cloud?.name ?? "";
@@ -599,7 +642,7 @@ function Game({
   // X: its options (Sheet.tsx), with the questions they ask and what they type.
   const { ask, dialog } = useAsk();
   const actions = useGameActions({ overview, gameKey, ask, onChanged, onRemoved });
-  const { card, collections } = useMemo(() => cardOf(overview, gameKey), [overview, gameKey]);
+  const { card } = actions;
   const [sheet, setSheet] = useState<null | "options" | "collections">(null);
   const [typing, setTyping] = useState<null | "backup" | "collection">(null);
   const [reporting, setReporting] = useState(false);
@@ -783,7 +826,7 @@ function Game({
 
   // X's options: the card's (收藏, collections), then the game's own (a named backup, Steam, online auto-sync, its settings, a report, no longer managed).
   const options: SheetItem[] = [
-    { label: card?.favorite ? t.library.unfavorite : t.library.favorite, icon: "star", on: !!card?.favorite, onPress: () => (setSheet(null), void actions.shelve("favorite", !card?.favorite)) },
+    { label: card?.favorite ? t.library.unfavorite : t.library.favorite, icon: "star", on: !!card?.favorite, onPress: () => (setSheet(null), void actions.favorite(!card?.favorite)) },
     { label: h.toCollection, sub: card?.collections.join(" · ") || undefined, icon: "bookmark", onPress: () => setSheet("collections") },
   ];
   if (game) {
@@ -1155,13 +1198,11 @@ function Game({
           title={h.toCollection}
           onClose={() => setSheet("options")}
           items={[
-            ...collections.map((c) => ({
-              label: c,
-              icon: "bookmark",
-              on: !!card?.collections.includes(c),
-              onPress: () => (setSheet(null), void actions.shelve(`col:${c}`, !card?.collections.includes(c))),
-            })),
-            { label: h.newCollection, icon: "plus", gap: collections.length > 0, onPress: () => (setSheet(null), setTyping("collection")) },
+            ...byName(cols.view.list).map(({ name }) => {
+              const on = !!card?.collections.includes(name);
+              return { label: name, icon: "bookmark", toggle: true, on, onPress: () => void cols.put(actions.keys, colTag(name), !on) };
+            }),
+            { label: h.newCollection, icon: "plus", gap: cols.view.list.length > 0, onPress: () => (setSheet(null), setTyping("collection")) },
           ]}
         />
       )}
@@ -1184,12 +1225,15 @@ function Game({
         <Keyboard
           title={h.newCollection}
           value=""
+          // One that is there already is the one meant.
+          problem={(v) => (colNamed(cols.view, v) ? null : nameProblem(cols.view, v))}
           onChange={() => undefined}
           onDone={(v) => {
             setTyping(null);
-            if (v.trim()) void actions.shelve(`col:${v.trim()}`, true);
+            setSheet("collections");
+            if (v.trim()) void cols.put(actions.keys, colTag(colNamed(cols.view, v)?.name ?? v.trim()), true);
           }}
-          onCancel={() => setTyping(null)}
+          onCancel={() => (setTyping(null), setSheet("collections"))}
         />
       )}
       {reporting && <ReportBig kind="misdetected" gameKey={gameKey} onClose={() => setReporting(false)} />}

@@ -34,7 +34,10 @@ import type {
   CloudGame,
   CloudGameInfo,
   CloudLibrary,
+  CollectionsInSteam,
   CollectionStats,
+  CollectionsView,
+  CollectionsWhen,
   DeviceGames,
   DeviceInfo,
   DirListing,
@@ -799,6 +802,8 @@ const overview: Overview = {
   steamFound: true,
   // `?scene=steam-name-stale`: Steam closed, so its file says the name it has.
   steamRunning: mockScene !== "steam-name-stale",
+  // Said with each answer (`mockCollections`).
+  collections: { library: { name: "Ludonimbus", steam: true, hidden: false }, favorite: { name: "", steam: true, hidden: false }, list: [] },
   cloudFetchedAt: ago(2),
   paused: null,
   // Hollow Knight was added on the laptop only; so was Celeste's GOG version
@@ -910,8 +915,11 @@ if (!mockScene || mockScene === "game-steam-settings") {
   );
 }
 
-// The user's shelves (「收藏」, a collection 「正在玩」); not in the docs screenshots.
-if (!mockScene) {
+// The user's shelves (「收藏」, collections); in the docs screenshots only where they are the subject.
+/** What is chosen for the user's collections, by name; `kept`: there with no game in it. */
+const mockChosen: Record<string, { steam: boolean; hidden: boolean; kept: boolean }> = {};
+const collectionsScene = ["library-collections", "settings-collections", "handheld-collections"].includes(mockScene);
+if (!mockScene || collectionsScene) {
   const shelve = (key: string, tags: string[]) => {
     const v = [...overview.games, ...(overview.cloudOnly ?? [])].find((g) => g.key === key);
     if (v) v.shelves = tags;
@@ -919,7 +927,32 @@ if (!mockScene) {
   const playing = `col:${L("正在玩", "Playing")}`;
   shelve("zelda-oot-longshot", ["favorite", playing]);
   shelve("hades", ["favorite"]);
-  shelve("bloodborne-lantern", [playing]);
+  shelve("bloodborne-lantern", [playing, `col:${L("魂类", "Soulslikes")}`]);
+  shelve("celeste", [`col:${L("手柄友好", "Great with a controller")}`]);
+  mockChosen[L("想玩", "Backlog")] = { steam: false, hidden: false, kept: true };
+  mockChosen[L("手柄友好", "Great with a controller")] = { steam: true, hidden: true, kept: false };
+}
+
+/** The collections as overview.rs says them. */
+function mockCollections(): CollectionsView {
+  const tags = [...overview.games, ...overview.cloudOnly].flatMap((v) => v.shelves ?? []).filter((x) => x.startsWith("col:"));
+  const kept = Object.entries(mockChosen).flatMap(([name, c]) => (c.kept ? [name] : []));
+  const names = new Set([...tags.map((x) => x.slice(4)), ...kept]);
+  return {
+    ...overview.collections,
+    list: [...names].sort().map((name) => ({ name, steam: mockChosen[name]?.steam ?? true, hidden: mockChosen[name]?.hidden ?? false })),
+  };
+}
+
+/** A collection gone from every card (`to` null), or called otherwise. */
+function mockRetag(from: string, to: string | null) {
+  for (const v of [...overview.games, ...overview.cloudOnly]) {
+    if (!v.shelves?.includes(`col:${from}`)) continue;
+    const now = v.shelves.filter((x) => x !== `col:${from}`);
+    v.shelves = to ? [...now, `col:${to}`] : now;
+  }
+  if (to && mockChosen[from]) mockChosen[to] = mockChosen[from];
+  delete mockChosen[from];
 }
 
 // A Wii U game in Cemu, linked by hand to the Switch's own saves of it, and
@@ -1400,8 +1433,6 @@ let mockSteamAuto = false;
 /** "Update the game rules automatically" (Settings › About). */
 let mockRuleUpdates = true;
 let mockAutostart = true;
-/** The library's collection in Steam (Settings › Steam). */
-const mockSteamCollections = { enabled: true, name: "Ludonimbus" };
 
 /** Emulators on this PC that keep saves by game (no logos in the preview: they come from the programs). */
 /** Where each platform installs games, as its own records and settings say (`PlatformView.libraries`). */
@@ -1580,7 +1611,7 @@ function mockSteamStatus(key: string): SteamCloudStatus {
     steamRunning: true,
     wrapper: a?.state === "managed" && !mockNoWrapper.has(key) ? "ok" : null,
     // A Steam plugin is connected (not in the docs screenshots, which show the manual steps).
-    plugin: mockScene ? null : { cloud: true, launchOptions: true, artwork: true, shortcutIcon: true, collections: true, addShortcut: true, shortcutName: true },
+    plugin: mockScene ? null : { cloud: true, launchOptions: true, artwork: true, shortcutIcon: true, collections: true, collectionSwitches: true, addShortcut: true, shortcutName: true },
   };
 }
 
@@ -1814,6 +1845,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
         if (g.store) g.installedBy = "steam";
       }
       markCurrent(o);
+      o.collections = mockCollections();
       return delay(o, 150);
     }
     case "set_sync_paused": {
@@ -2164,7 +2196,6 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
         steamAutoBackup: mockSteamAuto,
         ruleUpdates: mockRuleUpdates,
         rulesVersion: 1764633600,
-        steamCollections: { ...mockSteamCollections },
         autostart: mockAutostart,
       };
       if (mockScene && mockScene !== "settings-cloud-migrate") s.previousCloud = null;
@@ -2870,7 +2901,34 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
         const now = (v.shelves ?? []).filter((x) => x !== tag && !(tag.startsWith("ord:") && x.startsWith("ord:")));
         v.shelves = args.on ? [...now, tag] : now;
       }
+      // A collection stays when its last game is taken out (collections.rs).
+      if (tag.startsWith("col:") && !args.on) (mockChosen[tag.slice(4)] ??= { steam: true, hidden: false, kept: false }).kept = true;
       return delay(undefined, 350);
+    }
+    case "collection_show": {
+      const id = args.id as string;
+      const c = id === "library" ? overview.collections.library : id === "favorite" ? overview.collections.favorite : (mockChosen[id.slice(4)] ??= { steam: true, hidden: false, kept: false });
+      if (typeof args.steam === "boolean") c.steam = args.steam;
+      if (typeof args.library === "boolean") c.hidden = !args.library;
+      return delay(mockCollections(), 700);
+    }
+    case "collection_create":
+      mockChosen[args.name as string] = { steam: true, hidden: false, kept: true };
+      return delay(mockCollections(), 700);
+    case "collection_rename": {
+      const id = args.id as string;
+      if (id === "library") overview.collections.library.name = args.name as string;
+      else mockRetag(id.slice(4), args.name as string);
+      return delay(mockCollections(), 900);
+    }
+    case "collection_delete":
+      mockRetag((args.id as string).slice(4), null);
+      return delay(mockCollections(), 900);
+    case "collections_in_steam": {
+      // `?steam=closed` (restart, update, noPlugin): how the Steam here stands.
+      const when = (new URLSearchParams(location.search).get("steam") ?? "ready") as CollectionsWhen;
+      const off = mockCollections().list.filter((c) => !c.steam);
+      return delay<CollectionsInSteam>({ when, decky: when === "update", left: when === "ready" ? off.map((c) => c.name) : [] }, 100);
     }
     // 「最近删除」 for games only the cloud has (cloudtrash.rs): a `del:` tag moves them out of the library.
     case "delete_cloud_games": {
@@ -2891,16 +2949,6 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     case "purge_cloud_game":
       overview.deleted = overview.deleted.filter((c) => c.key !== key);
       return delay(false, 500);
-    case "retag_shelf": {
-      const from = args.from as string;
-      const to = args.to as string | null;
-      for (const v of [...overview.games, ...(overview.cloudOnly ?? [])]) {
-        if (!v.shelves?.includes(from)) continue;
-        const now = v.shelves.filter((x) => x !== from);
-        v.shelves = to && !now.includes(to) ? [...now, to] : now;
-      }
-      return delay(undefined, 400);
-    }
     case "art_set_url":
     case "art_set_file": {
       // No Steam plugin in the preview: Steam shows it after a restart.
@@ -3096,8 +3144,6 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       if (patch.steamAutoBackup !== undefined) mockSteamAuto = patch.steamAutoBackup;
       if (patch.ruleUpdates !== undefined) mockRuleUpdates = patch.ruleUpdates;
       if (patch.autostart !== undefined) mockAutostart = patch.autostart;
-      if (patch.steamCollectionsEnabled !== undefined) mockSteamCollections.enabled = patch.steamCollectionsEnabled;
-      if (patch.steamCollectionsName?.trim()) mockSteamCollections.name = patch.steamCollectionsName.trim().slice(0, 64);
       return delay(undefined);
     }
     case "update_game": {

@@ -825,6 +825,20 @@ impl Cloud {
         }
     }
 
+    /// [`Cloud::writable`] for what is done at once, while the user looks on
+    /// (the shelves and collections): a cloud nobody has used yet is made
+    /// ready, one that 0.6 wrote is left to the first upload, which takes
+    /// its time to upgrade it.
+    pub fn writable_at_once(&self) -> Result<()> {
+        if self.has_to_be_upgraded()? {
+            bail!(crate::tr!(
+                "云端还是旧版本的格式，升级完成后才能收藏和整理收藏夹",
+                "The cloud still has the older layout; favorites and collections work once it is upgraded"
+            ));
+        }
+        self.writable()
+    }
+
     // ------------------------------------------------------------- lines
 
     /// Every game record: one listing, and a read for each record that

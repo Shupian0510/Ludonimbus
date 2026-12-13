@@ -45,6 +45,7 @@ pub mod checkpoints;
 pub mod cloud;
 pub mod cloudimport;
 pub mod cloudtrash;
+pub mod collections;
 pub mod config;
 pub mod consoles;
 pub mod convert;

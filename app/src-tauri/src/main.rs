@@ -379,8 +379,12 @@ fn main() {
             commands::overview::get_overview,
             commands::overview::set_sync_paused,
             commands::overview::set_shelf,
-            commands::overview::retag_shelf,
             commands::overview::collection_stats,
+            commands::collections::collection_show,
+            commands::collections::collection_create,
+            commands::collections::collection_rename,
+            commands::collections::collection_delete,
+            commands::collections::collections_in_steam,
             // Saves and their versions
             commands::saves::check_game,
             commands::saves::sync_game,

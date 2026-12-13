@@ -21,6 +21,7 @@ export function Keyboard({
   onCancel,
   secret = false,
   placeholder,
+  problem,
 }: {
   title: string;
   value: string;
@@ -31,6 +32,8 @@ export function Keyboard({
   /** A password: dots until "Show". */
   secret?: boolean;
   placeholder?: string;
+  /** Why this text can't be taken, said under it; it isn't done until it can be. */
+  problem?: (v: string) => string | null;
 }) {
   const t = useT();
   const k = t.handheld.keyboard;
@@ -47,7 +50,11 @@ export function Keyboard({
   };
   const add = (s: string) => put(now.current + s);
   const back = () => put(now.current.slice(0, -1));
-  const done = () => onDone(now.current);
+  const wrong = (v: string) => (v.trim() && problem?.(v)) || null;
+  const done = () => {
+    if (!wrong(now.current)) onDone(now.current);
+  };
+  const bad = wrong(text);
   useEffect(() => {
     const id = requestAnimationFrame(focusFirst);
     return () => cancelAnimationFrame(id);
@@ -73,9 +80,15 @@ export function Keyboard({
           onChange={(e) => put(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && done()}
           aria-label={title}
+          aria-invalid={!!bad}
           autoComplete="off"
           spellCheck={false}
         />
+        {problem && (
+          <p className="hh-keyboard-bad" aria-live="polite">
+            {bad}
+          </p>
+        )}
         <div className="hh-keys">
           {rows.map((row, i) => (
             <div key={i} className="hh-key-row">

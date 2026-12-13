@@ -61,6 +61,8 @@ export const SCENE_SETTINGS: Record<string, string | null> = {
   "settings-sgdb": "settings-sgdb",
   "settings-steam": "settings-steam",
   "settings-steam-plugin": "settings-steam-plugin",
+  // Settings → Steam: the collections, with where each shows.
+  "settings-collections": "settings-collections",
   "settings-achievements": "settings-achievements",
   "settings-accounts": "settings-xbox",
   "settings-speed": "settings-speed",

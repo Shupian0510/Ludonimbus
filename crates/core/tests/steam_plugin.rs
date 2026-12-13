@@ -204,6 +204,9 @@ fn collections(api: &Api) {
     assert_eq!(apps, [APPID as u64, BACKED as u64]);
     // No cloud: no cards, so nothing can be on a collection but the library's.
     assert_eq!(want["cards"].as_array().map(Vec::len), Some(0), "{v}");
+    // API 13: what isn't in Steam, or is called otherwise now.
+    assert_eq!((want["own"][0].as_str(), want["favoriteOff"].as_bool()), (Some("Ludonimbus"), Some(false)), "{v}");
+    assert!(want["off"].is_object() && want["gone"].is_array() && want["renamed"].is_object(), "{v}");
     assert_eq!((v["applied"].as_u64(), v["more"].as_bool()), (Some(0), Some(false)));
     // What went wrong in Steam is only logged.
     assert_eq!(api.request("POST", &path(&format!("&error={}", enc("Save: no answer in 5 s")))).0, 200);
@@ -223,12 +226,22 @@ fn collections(api: &Api) {
     assert_eq!(poll(&enc("err:Save: no answer in 5 s")).0, 200);
     // Not JSON: refused.
     assert_eq!(api.request("POST", &path(&format!("&d={}", enc("{oops")))).0, 400);
+    // The ones it left in Steam though they are off (API 13), until it says otherwise.
+    assert_eq!(api.request("POST", &path(&format!("&left={}", enc(r#"["RPG","Ludonimbus"]"#)))).0, 200);
+    assert_eq!(poll("ok").0, 200);
+    assert_eq!(plugin::left(ACCOUNT), ["Ludonimbus", "RPG"]);
+    assert!(plugin::left("222222222").is_empty());
+    assert_eq!(api.request("POST", &path("")).0, 200);
+    assert!(plugin::left(ACCOUNT).is_empty());
     // Renamed in Steam, then deleted there.
     let (s, v) = api.request("POST", &path(&format!("&d={}", enc(r#"{"name":"Ludonimbus 库"}"#))));
     assert_eq!((s, v["want"]["name"].as_str()), (200, Some("Ludonimbus 库")), "{v}");
     let (_, v) = api.request("POST", &path(&format!("&d={}", enc(r#"{"deleted":true}"#))));
     assert_eq!(v["want"]["enabled"].as_bool(), Some(false), "{v}");
     assert!(!config::load().unwrap().steam_collections.enabled);
+    // One in Steam that this plugin doesn't know: still off, so it goes.
+    let (s, v) = api.request("POST", &path(&format!("&d={}", enc(r#"{"stray":true,"gone":["RPG"]}"#))));
+    assert_eq!((s, v["applied"].as_u64(), v["want"]["enabled"].as_bool()), (200, Some(0), Some(false)), "{v}");
     config::update(|c| {
         c.steam_collections = Default::default();
         Ok(())

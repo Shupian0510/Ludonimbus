@@ -13,8 +13,12 @@ export type SheetItem = {
   /** A second line: the value now, or what it does. */
   sub?: string;
   icon?: string;
-  /** Picked now (a check at the end). */
+  /** Picked now (a check at the end); with `toggle`, switched on. */
   on?: boolean;
+  /** A switch: A turns it on or off, and the sheet stays. */
+  toggle?: boolean;
+  /** Highlighted when the sheet opens, instead of the first one. */
+  first?: boolean;
   danger?: boolean;
   disabled?: boolean;
   /** A line before it: the end of a group. */
@@ -26,6 +30,10 @@ export function Sheet({ title, items, onClose, children }: { title: string; item
   useHighlightHere();
   // B, Start or the button that opened it (X) close it.
   useButtons({ b: onClose, start: onClose, x: onClose });
+  const first = Math.max(
+    0,
+    items.findIndex((it) => it.first),
+  );
   return (
     <div className="hh-sheet-back" data-nav-scope onClick={onClose}>
       <div className="hh-sheet" role="dialog" aria-label={title} onClick={(e) => e.stopPropagation()}>
@@ -36,9 +44,11 @@ export function Sheet({ title, items, onClose, children }: { title: string; item
             {it.gap && <hr />}
             <button
               data-nav
-              data-autofocus={i === 0 || undefined}
+              data-autofocus={i === first || undefined}
               disabled={it.disabled}
-              className={`hh-sheet-item${it.on ? " on" : ""}${it.danger ? " danger" : ""}`}
+              role={it.toggle ? "switch" : undefined}
+              aria-checked={it.toggle ? !!it.on : undefined}
+              className={`hh-sheet-item${it.on && !it.toggle ? " on" : ""}${it.danger ? " danger" : ""}`}
               onClick={it.onPress}
             >
               {it.icon && <Icon name={it.icon} size={24} />}
@@ -46,7 +56,7 @@ export function Sheet({ title, items, onClose, children }: { title: string; item
                 {it.label}
                 {it.sub && <small>{it.sub}</small>}
               </span>
-              {it.on && <Icon name="check" size={22} />}
+              {it.toggle ? <span className={`hh-switch${it.on ? " on" : ""}`} aria-hidden /> : it.on && <Icon name="check" size={22} />}
             </button>
           </Fragment>
         ))}
