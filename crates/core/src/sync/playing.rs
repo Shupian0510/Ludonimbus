@@ -8,6 +8,8 @@
 //! - **Between two writes.** Nothing changed for a moment, and nothing
 //!   changed while they were read ([`Marks`]): what is uploaded is a save the
 //!   game finished writing. Each file is checked once more as it is packed.
+//!   Saves that are converted on the way ([`crate::converted`]) and can't be
+//!   read count as being written.
 //! - **Nothing is decided.** Newer saves in the cloud, or ones that went
 //!   another way, are left for the sync after the game (or the user).
 //! - **Not while the cloud is away.** Nothing is put into the queue for it;
@@ -181,9 +183,12 @@ pub fn checkpoint(ctx: &Ctx, game: &GameEntry, terms: Terms, sitting: Option<&Si
     // count as changed, and the cloud says the rest below.
     let found = match local_here(None, game, None, false) {
         Ok(found) => found,
-        Err(_) => snapshot::local_state(game)?,
+        Err(_) => match snapshot::local_state(game) {
+            Err(_) if crate::bind::converts(&game.bind) => return only(Kept::Writing),
+            found => found?,
+        },
     };
-    let marks = Marks::of(&found.files);
+    let marks = Marks::of(crate::converted::sources(game).as_deref().unwrap_or(&found.files));
     let kept = keep(ctx, game, terms, sitting, found, &marks)?;
     Ok(Checkpoint { kept, marks })
 }

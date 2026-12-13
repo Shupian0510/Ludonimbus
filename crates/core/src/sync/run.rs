@@ -66,11 +66,13 @@ fn paused(ctx: &Ctx, game: &GameEntry, trigger: Trigger) -> Result<Outcome> {
 
 /// Keep the saves here as a version in the queue, built on what this device
 /// synced last, when they changed since; `message` says why it isn't
-/// uploaded now.
+/// uploaded now. Not those of a version that converts them and has nothing
+/// to compare them with yet ([`crate::converted::ready`]): the next sync that
+/// reaches the cloud takes them.
 fn queue_here(ctx: &Ctx, game: &GameEntry, trigger: Trigger, message: String) -> Result<Outcome> {
     let local = local_here(None, game, None, false)?;
     let st = state::game(&game.key);
-    if local.is_empty() || st.last_synced_hash.as_deref() == Some(local.hash.as_str()) {
+    if local.is_empty() || st.last_synced_hash.as_deref() == Some(local.hash.as_str()) || !crate::converted::ready(game) {
         return Ok(Outcome::Offline { message });
     }
     // Built on what this device synced last, and complete: what it would
@@ -731,7 +733,8 @@ pub fn check(ctx: &Ctx, game: &GameEntry) -> StatusReport {
         _ => (game, local),
     };
     // The files of the line that go with the saves here without being here.
-    // Nothing is fetched for a check.
+    // Nothing is fetched for a check, except once what saves in another
+    // format are compared with.
     let local = match with_carried(Some(cloud), game, Some((&line.place, &line.view)), false, local) {
         Ok(l) => l,
         Err(e) => {
@@ -740,6 +743,8 @@ pub fn check(ctx: &Ctx, game: &GameEntry) -> StatusReport {
             return report;
         }
     };
+    report.local_files = local.files.len();
+    report.local_size = local.total_size;
     report.local_hash = Some(local.hash.clone());
     report.missing = snapshot::missing_folders(game, &local).iter().map(|p| p.display().to_string()).collect();
     report.snapshot_count = view.snapshots.len();

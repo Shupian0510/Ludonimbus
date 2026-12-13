@@ -258,6 +258,9 @@
 .mig-result .caption > svg {
   color: var(--warn);
 }
+.mig-result .caption.next > svg {
+  color: var(--accent);
+}
 .mig-reason {
   margin: 0;
   color: var(--text);

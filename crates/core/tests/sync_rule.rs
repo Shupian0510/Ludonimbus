@@ -6,7 +6,8 @@
 //! synced before (docs/archive/plan-v2.md, section 6).
 //! Stardew Valley itself doesn't: its farms are compressed on the Switch, so
 //! its rule converts them on the way, and such a pair is never offered a
-//! line ([`stardew_valley_is_not_offered`]).
+//! line ([`stardew_valley_is_not_offered`]); the user can turn it on after
+//! one conversion by hand (`sync_convert.rs`).
 //! Every device has its own data folder and save folders in a temporary
 //! folder; the cloud is in memory. One test, because the data directory is
 //! chosen through an environment variable.
@@ -367,8 +368,9 @@ fn a_game_with_the_same_files_shares_one_line_between_pc_and_switch() {
 
 /// Stardew Valley's PC and Switch versions keep their farms in other forms
 /// (compressed on the Switch): its rule converts them when they go across,
-/// so neither version is offered the other's line, and each line keeps the
-/// farms as its game wrote them.
+/// so neither version is offered the other's line or joins it by itself, and
+/// each line keeps the farms as its game wrote them. That the two can sync
+/// when the user wants it is tested in `sync_convert.rs`.
 fn stardew_valley_is_not_offered(root: &Path) {
     let store = Logged::default();
     let p8 = Device::pc_of(&STARDEW, root, &store, "P8", "sdv", "{data}/StardewValley/**");

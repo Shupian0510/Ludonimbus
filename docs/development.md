@@ -80,6 +80,8 @@ DroidDeck 里没有 AppImage 文件可换：它导入时把 AppImage 解开放�
 
 从 Steam 打开的，退出一秒后还要结束 DroidDeck 的启动脚本 `droiddeck-appimage-run`（`droiddeck::end_starter`）：它收拾完以后等到应用的文件夹里没有程序在运行才结束，而后台服务和 Steam 一起一直开着，Steam 就会一直显示 Ludonimbus 正在运行，脚本也每两秒把所有进程看一遍。从 DroidDeck 的列表打开的不用管：那时没有后台服务，脚本自己会结束。
 
+DroidDeck 0.8 起不用 proot：Linux 里的程序直接跑在安卓的内核上，它预先加载的库在程序调用 C 库时翻译路径。C 库自己内部走的路它翻译不到，Rust 的 `Command` 设了 `current_dir` 就是这样（`posix_spawn` 一次做完换文件夹和启动），会说 `No such file or directory`。所以在某个文件夹里启动程序一律用 `paths::start_in`，`clippy.toml` 不许直接用 `current_dir`。
+
 **旧版在 ARM 上更新**（[`core::old_update`](../crates/core/src/old_update.rs)，程序是 [`crates/old-update`](../crates/old-update/)）：1.1.1 和更早的版本（还有 1.2.0-rc.51 和更早的候选版）不知道上面这些，更新时把下载的文件整个写到正在运行的程序上，从那里重新启动，自己退出。在 DroidDeck 里那是 `app/usr/bin/ludonimbus-app`，写上去的是 AppImage 的话，以后打开只说 `Cannot mount AppImage`（2026-12-12 用 1.1.1 的代码在虚拟机里试出来的）。旧版已经改不了了，能换的是它下载的东西：它读的 `linux-aarch64` 指向 `Ludonimbus-X.Y.Z-aarch64.in-app-update`，一个小程序后面接着整个 AppImage。旧版照样验签、写好、启动它，它看自己在哪里，把 AppImage 放到该在的地方，再启动新版本：
 
 - 在 DroidDeck 的文件夹里：像上面那样解开，换掉 `app` 里的东西，改好列表记着的版本。旧版退出以后，DroidDeck 的启动脚本发现没有程序从 `app` 里运行就结束会话；它先列出所有进程，再一个一个看，在手机上要几秒，中途才来接替的进程不在它的名单里（2026-12-12 在 ARM 机器上碰到过）。所以从旧版启动它到新版本退出，在那里的一直是这同一个进程：它先 `exec` 成放在 `app` 里的一份自己（`.ludonimbus-hold-<进程号>`，换的时候留着不动），新版本是它的子进程，退出以后它才删掉那一份、跟着退出。旧版的后台服务不会发现程序换了，由它结束，Decky 插件会启动新的；启动脚本给旧版开的 D-Bus 总线随旧版一起结束了，它给新版另开一个。解开要几秒，这时有一个小窗口写着正在更新。

@@ -15,7 +15,8 @@
 //! | the same version on two devices | on |
 //! | versions the app's rules say keep the same files: one Switch title on the console and in its emulators, the two platforms of a cross-platform rule | on, from the first sync of the one that comes second ([`crate::join::auto`]; the setting [`AppConfig::cross_sync`](crate::config::AppConfig::cross_sync)) |
 //! | another version with saves of the same kind (another store's) | off; it can be turned on where the files fit |
-//! | versions whose saves a rule converts, or of two formats no rule knows | never ([`Block`]): that is 「存档转换」 |
+//! | versions whose saves a rule converts (Stardew Valley on a PC and on the Switch) | off; it can be turned on once saves were converted between the two by hand ([`Block::Convert`]), and every sync converts them from then on ([`crate::converted`]) |
+//! | versions with saves of two formats no rule knows | never ([`Block::Format`]) |
 //! | the version from Steam while Steam Cloud keeps its saves ([`GameEntry::backup_only`]) | off, and can't be turned on before Ludonimbus syncs it: nothing is written into those saves, so the other version's progress would never get there |
 //!
 //! Versions that synced on lines of their own before there was this default
@@ -38,7 +39,7 @@
 //! is asked. Turned off, a version goes back to the line of its own and
 //! continues it with the saves it has ([`SyncChoice::left`]).
 
-use crate::bind::Bind;
+use crate::bind::{self, Bind};
 use crate::cloud::v2::{LineAt, LineBind, SyncChoice};
 use crate::cloud::{self, library, upgrade, CardVersion, Cloud, CloudGame, DeviceInstall, LineSpot};
 use crate::config::{AppConfig, GameEntry};
@@ -49,8 +50,8 @@ use crate::state::{self, GameState};
 #[cfg(doc)]
 use crate::sync::LineChoice;
 use crate::sync::{self, Ctx, Gate, LineKind, Outcome, Resolution, Skip};
-use crate::{adapters, logger, pause, savelib};
-use anyhow::{bail, Result};
+use crate::{adapters, converted, logger, pause, savelib};
+use anyhow::{bail, Context, Result};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use ts_rs::TS;
@@ -164,6 +165,37 @@ impl<'a> Here<'a> {
         join::fitting(self.cloud, &GameEntry { bind: Vec::new(), ..self.game.clone() }, at)
     }
 
+    /// Why this game and the version `t` can't be turned on for each other,
+    /// with this one on the line `mine` ([`pairing`]).
+    fn blocked(&self, t: &CardVersion, mine: &LineSpot) -> Result<Option<Block>> {
+        let Some((a, b)) = (match pairing(self.game, t, mine) {
+            Ok(converted) => converted,
+            Err(block) => return Ok(Some(block)),
+        }) else {
+            return Ok(None);
+        };
+        let lines: Vec<&LineSpot> = [Some(mine), t.home.as_ref(), t.own.as_ref(), self.me().and_then(|v| v.own.as_ref())].into_iter().flatten().collect();
+        let mut seen = std::collections::HashSet::new();
+        let lines: Vec<&LineSpot> = lines.into_iter().filter(|at| seen.insert(at.path())).collect();
+        let done = converted::by_hand(self.cloud, self.game, &lines, (&a, &b))?;
+        Ok((!done).then_some(Block::Convert))
+    }
+
+    /// The two are turned on for each other, so saves were converted between
+    /// them by hand: the card says it from here on, for every device.
+    fn note_by_hand(&self, t: &CardVersion, mine: &LineSpot) {
+        let Ok(Some((a, b))) = pairing(self.game, t, mine) else { return };
+        if let Err(e) = self.cloud.note_by_hand(&[self.key()], &a, &b) {
+            log(format!("{}: could not note on its card that its saves were converted: {e:#}", self.key()));
+        }
+    }
+
+    /// Whether the saves here can be converted for the line of `s`, where
+    /// they have to be ([`converted::try_out`]).
+    fn try_out(&self, s: &Suggestion) -> Result<()> {
+        converted::try_out(&GameEntry { bind: s.binds.clone(), ..self.game.clone() })
+    }
+
     fn line_bind(&self, map: &[Bind]) -> LineBind {
         let (def, kind) = self.who();
         LineBind { def, kind, map: map.to_vec(), extra: Default::default() }
@@ -195,6 +227,9 @@ fn go(cloud: &Cloud, key: &str, way: Way, at: Option<DateTime<Utc>>, declined: i
     })?;
     cloud.know(&entry);
     cloud.follow(key, &line);
+    if !bind::converts(&entry.bind) {
+        converted::forget(key);
+    }
     Ok(entry)
 }
 
@@ -272,11 +307,20 @@ fn turn_on(ctx: &Ctx, h: &Here, t: &CardVersion) -> Result<Outcome> {
             bail!(Block::SteamCloud.text(t));
         }
     }
+    if let Some(at) = h.line.as_ref().or(t.home.as_ref()) {
+        if let Some(block) = h.blocked(t, at)? {
+            bail!(block.text(t));
+        }
+        h.note_by_hand(t, at);
+    }
     // A Switch knows only its player's line: whoever shares it stays there.
     let stays = h.line.as_ref().is_some_and(LineSpot::is_player) && !t.home.as_ref().is_some_and(LineSpot::is_player);
     if let Some(at) = t.home.as_ref().filter(|_| !stays) {
         match h.fit(at)? {
-            Ok(s) if s.fit == Fit::Ready && !s.binds.is_empty() => return share(ctx, h, &s),
+            Ok(s) if s.fit == Fit::Ready && !s.binds.is_empty() => {
+                h.try_out(&s).with_context(|| crate::tr!("这里的存档转换不了，没有打开", "The saves here can't be converted, so this wasn't turned on"))?;
+                return share(ctx, h, &s);
+            }
             Ok(s) => bail!(no_fit(s.fit, t)),
             // Nothing there yet: that version can come here.
             Err(Never::Empty) if h.line.is_some() => {}
@@ -286,9 +330,6 @@ fn turn_on(ctx: &Ctx, h: &Here, t: &CardVersion) -> Result<Outcome> {
     let Some(mine) = &h.line else {
         bail!(crate::tr!("先在这台设备上同步一次", "Sync the game on this device once first"));
     };
-    if let Some(block) = block(h.game, t, mine) {
-        bail!(block.text(t));
-    }
     let mut choices = Vec::new();
     for v in std::iter::once(t).chain(t.home.iter().flat_map(|at| h.others_on(at)).filter(|v| id_of(v) != id_of(t))) {
         let left = match (&v.own, &v.home) {
@@ -387,6 +428,10 @@ fn decline(declined: &mut Vec<String>, def: Option<String>) {
 /// [`join::accept`]: this version, and the ones it syncs with, share the
 /// line `s` names.
 pub(crate) fn accept(ctx: &Ctx, game: &GameEntry, s: &Suggestion) -> Result<Outcome> {
+    if bind::converts(&s.binds) {
+        // [`join::suggestion`] has none: that is for [`turn`] to check.
+        bail!(crate::tr!("在游戏页的「同步」里打开", "Turn this on under Sync on the game page"));
+    }
     let cloud = ctx.cloud()?;
     let game = &sync::fresh(ctx, game);
     share(ctx, &Here::look(cloud, game)?, s)
@@ -486,6 +531,10 @@ pub(crate) fn follow(ctx: &Ctx, game: &GameEntry, done: &Outcome, launching: boo
     let entry = match h.home().filter(|home| own.is_none_or(|o| o.path() != home.path())) {
         Some(home) => match h.fit(home)? {
             Ok(s) if s.fit == Fit::Ready && !s.binds.is_empty() => {
+                if let Err(e) = h.try_out(&s) {
+                    log(format!("{key}: stays on its line for now: its saves can't be converted for {}: {e:#}", home.path()));
+                    return Ok(false);
+                }
                 if !s.confirmed && !launching {
                     if let Err(e) = cloud.set_sync(&s.record, &[], &[(s.dir.clone(), h.line_bind(&s.binds))]) {
                         log(format!("{key}: could not note the folders on the line: {e:#}"));
@@ -513,6 +562,10 @@ pub(crate) fn follow(ctx: &Ctx, game: &GameEntry, done: &Outcome, launching: boo
         }
     };
     if covered {
+        if bind::converts(&entry.bind) {
+            let line = cloud.open(key)?;
+            converted::seed(cloud, &entry, &line.place, &line.view, &[])?;
+        }
         let here = snapshot::local_state(&entry)?;
         let behind = (!here.is_empty()).then(|| snapshot::content_hash(&here.entries));
         state::update_game(key, |g| g.behind = behind)?;
@@ -547,12 +600,14 @@ pub(crate) fn rejoin(ctx: &Ctx, game: &GameEntry) -> Result<GameEntry> {
 
 // ------------------------------------------------------------------- the row
 
-/// Why two versions never sync with each other.
+/// Why two versions can't be turned on for each other.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(rename = "SyncBlock")]
 pub enum Block {
-    /// Their saves are converted on the way: 「存档转换」.
+    /// They keep their saves in different formats, and the user hasn't
+    /// converted any between the two by hand yet (「存档转换」): that comes
+    /// first ([`converted::by_hand`]).
     Convert,
     /// The Xbox app's version keeps its saves in containers of its own: only
     /// it can be turned on, on the PC it is on.
@@ -569,8 +624,8 @@ impl Block {
         let name = name_of(t);
         match self {
             Block::Convert => crate::tr!(
-                "{}的存档格式和这里不同，不能一起同步。要把进度带过去，用「存档转换」",
-                "{} keeps its saves in another format, so the two can't sync. Use \"Save conversion\" to bring progress over",
+                "{}的存档格式和这里不同。先用「存档转换」手动转换一次，进游戏看看没问题，再打开同步",
+                "{} keeps its saves in another format. Convert once by hand with \"Save conversion\" and check the result in the game, then turn this on",
                 name
             ),
             Block::Xbox => crate::tr!(
@@ -598,7 +653,6 @@ fn never(why: Never, t: &CardVersion) -> String {
     match why {
         Never::Empty => crate::tr!("{}还没有存档，等它同步过一次再打开", "{} has no saves in the cloud yet. Turn this on once it has synced", name_of(t)),
         Never::Containers => Block::Xbox.text(t),
-        Never::Converted => Block::Convert.text(t),
         Never::Format => Block::Format.text(t),
     }
 }
@@ -627,36 +681,56 @@ fn scope_of_kind(kind: &str) -> Option<String> {
     }
 }
 
-/// Why `game` and the version `t` never sync with each other. `mine`: the
-/// line the game is on, where `t` would come to instead of the other way
-/// round ([`turn`]). Nothing is read: whether the files of two versions with
-/// saves of one kind fit is found out when it is turned on.
-fn block(game: &GameEntry, t: &CardVersion, mine: &LineSpot) -> Option<Block> {
+/// The format of a version's own saves ([`upgrade::line_format`]), whichever
+/// line it syncs on.
+fn format_of(t: &CardVersion) -> Option<String> {
+    let own = t.own.as_ref().map(|o| o.line.format.clone());
+    own.or_else(|| scope_of_kind(t.kind.as_deref()?).map(|s| upgrade::format_of_scope(&s)))
+}
+
+/// How `game` and the version `t` sync when they are turned on: file for
+/// file (None), or converted between two platforms (their save scopes), as
+/// the game's rule says. An error says why they never can. `mine`: the line
+/// the game is on, where `t` would come to instead of the other way round
+/// ([`turn`]). Nothing is read: whether the files of two versions with saves
+/// of one kind fit is found out when it is turned on.
+fn pairing(game: &GameEntry, t: &CardVersion, mine: &LineSpot) -> std::result::Result<Option<(String, String)>, Block> {
     let own = upgrade::line_format(&CloudGame::from(game));
     let comes = mine.is_player() && !t.home.as_ref().is_some_and(LineSpot::is_player);
     let theirs = match t.home.as_ref().filter(|_| !comes) {
         // A version that shares another's line: that line is what counts.
         Some(home) => {
             if t.kind.as_deref() == Some("xbox") && t.owns(home) && upgrade::line_kind(game) != "xbox" {
-                return Some(Block::Xbox);
+                return Err(Block::Xbox);
             }
             home.line.format.clone()
         }
-        None => match t.own.as_ref().map(|o| o.line.format.clone()).or_else(|| scope_of_kind(t.kind.as_deref()?).map(|s| upgrade::format_of_scope(&s))) {
-            Some(format) => format,
-            None => return Some(Block::Format),
-        },
+        None => format_of(t).ok_or(Block::Format)?,
     };
     let (a, b) = if comes { (mine.line.format.clone(), theirs) } else { (own, theirs) };
     if a == b {
-        return None;
+        return Ok(None);
     }
-    let (Some(a), Some(b)) = (upgrade::scope_of_format(&a), upgrade::scope_of_format(&b)) else { return Some(Block::Format) };
-    match crosssaves::rule_for(game) {
-        Some(rule) if crosssaves::verified(rule, a, b) => None,
-        Some(rule) if rule.folders.contains_key(a) && rule.folders.contains_key(b) => Some(Block::Convert),
-        _ => Some(Block::Format),
+    let (a, b) = upgrade::scope_of_format(&a).zip(upgrade::scope_of_format(&b)).ok_or(Block::Format)?;
+    let rule = crosssaves::rule_for(game).filter(|r| r.folders.contains_key(a) && r.folders.contains_key(b)).ok_or(Block::Format)?;
+    if crosssaves::verified(rule, a, b) {
+        return Ok(None);
     }
+    // The one that goes to the other's line converts: not what is in the
+    // Xbox app's containers.
+    let in_containers = if comes { t.kind.as_deref() == Some("xbox") } else { upgrade::line_kind(game) == "xbox" };
+    if in_containers {
+        return Err(Block::Format);
+    }
+    Ok(Some((a.to_string(), b.to_string())))
+}
+
+/// Whether the saves of `game` and of the version `t` are in different
+/// formats the game's rule converts: while the two sync, each sync does.
+fn converts(game: &GameEntry, t: &CardVersion) -> bool {
+    let theirs = format_of(t);
+    let pair = crosssaves::rule_for(game).zip(theirs.as_deref().and_then(upgrade::scope_of_format));
+    pair.is_some_and(|(rule, there)| crosssaves::conversion(rule, there, &savelib::save_scope(game)).is_some())
 }
 
 /// Who this device syncs the game with: its own switch in the row
@@ -730,6 +804,9 @@ pub struct SyncVersion {
     pub name: Option<String>,
     /// It syncs with this one.
     pub on: bool,
+    /// Its saves are in another format: syncing with it converts them, each
+    /// time ([`converted`]).
+    pub converts: bool,
     /// The devices that have it.
     pub devices: Vec<SyncDevice>,
     /// Why it can't be turned on.
@@ -881,16 +958,27 @@ pub fn row(ctx: &Ctx, game: &GameEntry) -> Result<SyncRow> {
         if devices.is_empty() && !v.player {
             continue;
         }
-        let blocked = |at: &LineSpot| block(game, v, at);
-        let alone = || v.home.as_ref().and_then(blocked);
+        // A line that can't be read: turning it on says so.
+        let blocked = |at: &LineSpot| {
+            h.blocked(v, at).unwrap_or_else(|e| {
+                log(format!("{}: whether its saves were converted for {} isn't known: {e:#}", h.key(), id_of(v)));
+                None
+            })
+        };
         let steam = || (game.backup_only() || kept_by_steam(&installs, n)).then_some(Block::SteamCloud);
+        let block = || match line.as_ref().or(v.home.as_ref()).and_then(blocked) {
+            // Converting by hand is the last step before it is turned on.
+            Some(Block::Convert) => steam().or(Some(Block::Convert)),
+            never => never.or_else(steam),
+        };
         out.versions.push(SyncVersion {
             id: id_of(v),
             platform: platform_of(v.kind.as_deref().unwrap_or("pc")),
             name: v.own.as_ref().filter(|_| v.player).and_then(|own| own.line.name.clone()),
             on,
+            converts: converts(game, v),
             devices,
-            block: if on { None } else { line.as_ref().map(blocked).unwrap_or_else(alone).or_else(steam) },
+            block: if on { None } else { block() },
         });
     }
     // Those it syncs with first, the ones it can't last.

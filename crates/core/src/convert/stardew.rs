@@ -11,9 +11,9 @@
 //! the save readers stardew-checkup and stardew-save-editor inflate a farm's
 //! save that is compressed.
 //!
-//! The saves are converted on their way to the other platform, never when
-//! they are uploaded: a version's save line holds the files as its game
-//! wrote them. The canonical form (`stardew`) is the PC's.
+//! The saves are converted on their way to the other platform: a save line
+//! holds the files as the game of the version whose line it is writes them.
+//! The canonical form (`stardew`) is the PC's.
 
 use super::{Codec, Encoded, Files};
 use anyhow::{anyhow, bail, Result};
@@ -100,13 +100,15 @@ fn deflate(data: &[u8]) -> Result<Vec<u8>> {
     Ok(z.finish()?)
 }
 
-/// The canonical saves: every compressed file inflated (a farm's save from
-/// the Switch, or one copied by hand into a PC's folder), the rest as it is.
+/// The canonical saves: a farm's save (and the copy of the one before) that
+/// is compressed inflated (from the Switch, or copied by hand into a PC's
+/// folder), the rest as it is, whatever it holds.
 fn decode(files: &Files) -> Result<Files> {
     if files.is_empty() {
         bail!(crate::tr!("没有存档文件可以转换", "No save file to convert"));
     }
-    files.iter().map(|(path, data)| Ok((path.clone(), if is_zlib(data) { inflate(path, data)? } else { data.clone() }))).collect()
+    let packed = |path: &str, data: &[u8]| kind(path) != Kind::Other && is_zlib(data);
+    files.iter().map(|(path, data)| Ok((path.clone(), if packed(path, data) { inflate(path, data)? } else { data.clone() }))).collect()
 }
 
 impl Codec for Pc {
@@ -124,6 +126,9 @@ impl Codec for Pc {
     }
     fn encode(&self, canon: &Files, _file: Option<&str>) -> Result<Encoded> {
         Ok(Encoded { files: canon.clone(), dropped: Vec::new() })
+    }
+    fn leaves_out(&self, _canon: &Files) -> Vec<String> {
+        Vec::new()
     }
     fn needs_file(&self) -> bool {
         false
@@ -146,19 +151,22 @@ impl Codec for Switch {
     /// The farms' saves compressed; the PC's copies of the saves before stay
     /// behind (the Switch game keeps none, and its save data has little room).
     fn encode(&self, canon: &Files, _file: Option<&str>) -> Result<Encoded> {
-        let mut out = Encoded::default();
+        let mut out = Encoded { files: Files::new(), dropped: self.leaves_out(canon) };
         for (path, data) in canon {
             match kind(path) {
                 Kind::Farm if !is_zlib(data) => {
                     out.files.insert(path.clone(), deflate(data)?);
                 }
-                Kind::Old => out.dropped.push(path.clone()),
+                Kind::Old => {}
                 _ => {
                     out.files.insert(path.clone(), data.clone());
                 }
             }
         }
         Ok(out)
+    }
+    fn leaves_out(&self, canon: &Files) -> Vec<String> {
+        canon.keys().filter(|path| kind(path) == Kind::Old).cloned().collect()
     }
     fn needs_file(&self) -> bool {
         false
@@ -216,6 +224,13 @@ mod tests {
         let packed = files(&[("Farm_1/Farm_1", &deflate(FARM).unwrap()), ("Farm_1/SaveGameInfo", INFO)]);
         assert_eq!(convert(&packed, "stardew-pc", "stardew-pc", None).unwrap().files, plain);
         assert_eq!(convert(&packed, "stardew-switch", "stardew-switch", None).unwrap().files, packed);
+        // Anything else in a farm's folder (a mod's data) is nobody's save to
+        // unpack: the same bytes both ways.
+        let data = deflate(b"a mod's own").unwrap();
+        let with = files(&[("Farm_1/Farm_1", FARM), ("Farm_1/data.bin", &data)]);
+        let there = convert(&with, "stardew-pc", "stardew-switch", None).unwrap().files;
+        assert_eq!(there["Farm_1/data.bin"], data);
+        assert_eq!(convert(&there, "stardew-switch", "stardew-pc", None).unwrap().files, with);
     }
 
     #[test]

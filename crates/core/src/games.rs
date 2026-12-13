@@ -996,6 +996,7 @@ pub fn remove(key: &str) -> Result<()> {
     if !crate::savelib::cached(&cfg).games.iter().any(|c| c.key == key) {
         localart::remove_all(key);
     }
+    crate::converted::forget(key);
     crate::state::update(|s| {
         s.games.remove(key);
     })

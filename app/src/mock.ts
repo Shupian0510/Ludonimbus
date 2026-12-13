@@ -11,6 +11,7 @@ import type {
   Outcome,
   Overview,
   PlatformMarks,
+  PlayerSaves,
   PlaytimeDevice,
   PlaytimeSummary,
   SaveFormat,
@@ -531,12 +532,14 @@ const mockSame: Record<string, SyncDevice[]> = {
 };
 /** Switches of the 「同步」 row turned in the preview: `<game>/<version>`. */
 const turned = new Map<string, boolean>();
+/** Games saves were converted into by hand in the preview: from then on a version in another format can be turned on. */
+const byHand = new Set<string>();
 
 /** The other versions of a game: in step, off, or never (versions.rs). */
 function mockVersions(key: string): SyncVersion[] {
   const here = (k: string): SyncDevice[] => (overview.games.some((g) => g.key === k) ? [{ name: "DESKTOP-MAIN", kind: "desktop", on: true, key: k }] : []);
   const there = (name: string, kind: string): SyncDevice[] => [{ name, kind, on: true }];
-  const all: Record<string, SyncVersion[]> = {
+  const all: Record<string, (Omit<SyncVersion, "converts"> & { converts?: boolean })[]> = {
     // Another store's versions: one turned on, one off, and the Xbox app's, which only its own page turns on.
     celeste: [
       { id: "pc:steam", platform: "pc:steam", on: true, devices: here("celeste-steam") },
@@ -555,12 +558,15 @@ function mockVersions(key: string): SyncVersion[] {
       { id: "emu:ryujinx", platform: "emu:ryujinx", on: false, devices: here(BOTW_NX), block: "format" },
       { id: "player", platform: "switch", name: L("小明", "Robin"), on: false, devices: there("Switch", "switch"), block: "format" },
     ],
-    // The same farm, kept in another way: converted.
-    [STARDEW_NX]: [{ id: "pc:steam", platform: "pc:steam", on: false, devices: there("LAPTOP", "laptop"), block: "convert" }],
+    // The same farm, kept in another way on a PC: converted, once by hand before that can be turned on.
+    [STARDEW_NX]: [
+      { id: "stardew/switch-robin", platform: "switch", name: L("小明", "Robin"), on: true, devices: there("Switch", "switch") },
+      { id: "steam/stardew", platform: "pc:steam", on: false, converts: true, devices: there("LAPTOP", "laptop"), block: byHand.has(STARDEW_NX) ? undefined : "convert" },
+    ],
     denshattack: [{ id: "xbox", platform: "pc:xbox", on: false, devices: here("denshattack-xbox"), block: "xbox" }],
     "denshattack-xbox": [{ id: "pc:steam", platform: "pc:steam", on: false, devices: here("denshattack") }],
   };
-  return (all[key] ?? []).filter((v) => v.devices.length > 0).map((v) => ({ ...v, on: turned.get(`${key}/${v.id}`) ?? v.on }));
+  return (all[key] ?? []).filter((v) => v.devices.length > 0).map((v) => ({ converts: false, ...v, on: turned.get(`${key}/${v.id}`) ?? v.on }));
 }
 
 /** The version of the 「同步」 row that another source of saves is. */
@@ -1060,12 +1066,14 @@ function mockMigration(req: MigrationRequest): TransferPlan {
   const src = snapOf(req.from.key, req.from.snapshot);
   const name = (key: string) => {
     const g = [...overview.games, ...overview.cloudOnly].find((x) => x.key === key);
-    if (!g) return mockSources(req.target).find((s) => s.key === key)?.name ?? L("PC 版", "PC version");
+    if (!g) return mockPlayers().find((p) => p.key === key)?.player ?? mockSources(req.target).find((s) => s.key === key)?.name ?? L("PC 版", "PC version");
+    if (g.source.kind === "emulator" && g.source.name) return g.source.name;
     const label = g.source.label ?? (g.source.kind === "xbox" ? "Xbox" : null);
     return label ? L(`${label} 版`, `${label} version`) : L("PC 版", "PC version");
   };
+  const inst = req.from.install ? mockInstalls(null).find((i) => i.id === req.from.install) : undefined;
   const plan: TransferPlan = {
-    source: { name: name(req.from.key), device: src?.deviceName ?? "DESKTOP-MAIN", at: src?.createdAt ?? ago(5), size: src?.totalSize ?? 6400, files: src?.fileCount ?? 3, local: !req.from.snapshot },
+    source: { name: inst ? L(`${inst.storeName} 版`, `${inst.storeName} version`) : name(req.from.key), device: src?.deviceName ?? "DESKTOP-MAIN", at: src?.createdAt ?? ago(5), size: src?.totalSize ?? 6400, files: src?.fileCount ?? 3, local: !req.from.snapshot },
     target: { name: name(req.target), device: "DESKTOP-MAIN", at: ago(60 * 24 * 3), size: 6210, files: 3, local: true },
     same: false,
     fromXbox: false,
@@ -1090,6 +1098,7 @@ function mockMigration(req: MigrationRequest): TransferPlan {
     newSlots: [],
     conversion: null,
     unconvertible: null,
+    needsSave: false,
   };
   const place = (from: string, size: number, slot: string | null, by: TransferItem["by"], cls: string | null, choices: string[]) => {
     const picked = picks.get(from);
@@ -1137,6 +1146,15 @@ function mockMigration(req: MigrationRequest): TransferPlan {
     place("DA_MS7", 104_212, `${dir}\\DA_Main_RELEASE.sav`, "class", "Densha_SaveGame_C", []);
     place("DA_Screenshots.sav", 3_195_300, `${dir}\\DA_Screenshots.sav`, "name", null, []);
     place("DA_Settings_PD_1", 2_594, `${dir}\\DA_Settings_RELEASE.sav`, "class", "Densha_SaveSettings_C", []);
+  } else if (req.target === STARDEW_NX) {
+    // A farm from a PC, compressed for the Switch's version; the PC's copies of the save before stay behind.
+    const dir = "C:\\Users\\me\\AppData\\Roaming\\Ryujinx\\bis\\user\\save\\0000000000000003\\0";
+    plan.base = (req.base as string | null) ?? dir;
+    plan.formatRule = L("星露谷物语", "Stardew Valley");
+    plan.conversion = { from: "PC", to: "Switch", dropped: [] };
+    [plan.sourceVersion, plan.targetVersion] = ["1.6.15", "1.6.15"];
+    for (const [f, size] of [["Robin_318874402/Robin_318874402", 1_204_000], ["Robin_318874402/SaveGameInfo", 48_200]] as const) plan.items.push({ from: f, to: `${plan.base}\\${f.replace("/", "\\")}`, slot: null, size, replaces: true, by: "rule", class: null });
+    for (const f of ["Robin_318874402/Robin_318874402_old", "Robin_318874402/SaveGameInfo_old"]) plan.left.push({ file: f, why: "notSave" });
   } else {
     const base = "C:\\Users\\me\\AppData\\Local\\Celeste\\Saves";
     plan.base = (req.base as string | null) ?? base;
@@ -1648,6 +1666,16 @@ function mockInstalls(key: string | null): OtherInstall[] {
       format: { kind: "steam", scope: "pc", rule: a.appid === 413150 ? "stardew-valley" : null, files: null },
     };
   });
+}
+
+/** The line of a Switch's player in the cloud, and the saves there (`player_saves`): Stardew Valley's. */
+const STARDEW_PLAYER = "nx-0100e65002bb8000~switch-robin";
+if (!mockScene) snapshots[STARDEW_PLAYER] = [snap("01SDVNX", 60 * 26, "Switch", "auto-exit", 1_310_000, 3, { platform: "switch" })];
+function mockPlayers(): PlayerSaves[] {
+  const g = overview.games.find((x) => x.key === STARDEW_NX);
+  if (!g || mockScene) return [];
+  const files = "switch\n{nxsave-0100e65002bb8000}/**";
+  return [{ key: STARDEW_PLAYER, name: g.name, player: `Switch · ${L("小明", "Robin")}`, family: g.family, format: { kind: "switch", scope: "switch", rule: "stardew-valley", files }, version: "stardew/switch-robin", insteadOf: null }];
 }
 
 /** Conversions into games outside the library kept on this PC (`kept_conversions`). */
@@ -2484,6 +2512,12 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       );
     case "other_installs":
       return delay(mockInstalls((args.key as string | null) ?? null), 200);
+    case "newest_to_convert": {
+      const all = historyOf(key).filter((s) => !s.incomplete);
+      return delay(all.find((s) => s.id === headOf(key)) ?? all[0] ?? null);
+    }
+    case "player_saves":
+      return delay(mockPlayers(), 300);
     case "add_install":
       return delay(mockAddInstall(args.id as string), 400);
     case "remove_game": {
@@ -2537,6 +2571,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       }
       const t = overview.games.find((g) => g.key === req.target);
       if (t) t.replaced = { at: new Date().toISOString(), device: plan.source.device };
+      if (plan.conversion) byHand.add(req.target);
       // What was here can be taken back (`undo_replace`).
       const back = syncedId[req.target] ?? headOf(req.target);
       if (back) undoTo[req.target] = back;

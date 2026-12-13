@@ -560,6 +560,61 @@ impl Cloud {
         Ok(self.card_of(key, self.identity(key).as_ref(), &library.records).is_some_and(|c| !c.sync.is_empty()))
     }
 
+    /// The line the version `key`, which is only in the cloud, syncs on now,
+    /// when that is another version's ([`library::Version::home`]): its line
+    /// key, and the format of its files. The key of the version itself names
+    /// the line of its own, where nothing is added meanwhile.
+    pub(crate) fn shares(&self, key: &str) -> Result<Option<(String, String)>> {
+        if split_line_key(key).is_some() || self.access()? == Access::Legacy {
+            return Ok(None);
+        }
+        let library = self.library()?;
+        let records = &library.records;
+        let Some((card, own)) = line_of(records, key, library::MAIN_LINE) else { return Ok(None) };
+        let version = library::versions(records, card).into_iter().find(|v| v.own.is_some_and(|at| at.line.path == own.path));
+        let home = version.and_then(|v| v.home).filter(|at| at.line.path != own.path);
+        Ok(home.map(|at| (line_key(&card.id, &at.line.id), at.line.format.clone())))
+    }
+
+    /// Whether the card of the game `key` says that saves were converted by
+    /// hand between the platforms `a` and `b` ([`v2::GameRecord::converted`]).
+    pub(crate) fn converted_by_hand(&self, key: &str, a: &str, b: &str) -> Result<bool> {
+        if self.access()? == Access::Legacy {
+            return Ok(false);
+        }
+        let library = self.library()?;
+        let card = self.card_of(key, self.identity(key).as_ref(), &library.records);
+        Ok(card.is_some_and(|c| c.converted.iter().any(|x| x.is_between(a, b))))
+    }
+
+    /// Note on the card of the first of the games `keys` the cloud has one of
+    /// that saves were converted by hand between the platforms `from` and
+    /// `to`.
+    pub(crate) fn note_by_hand(&self, keys: &[&str], from: &str, to: &str) -> Result<()> {
+        self.writable()?;
+        let library = self.library()?;
+        let Some(card) = keys.iter().find_map(|key| self.card_of(key, self.identity(key).as_ref(), &library.records)) else { return Ok(()) };
+        if card.converted.iter().any(|x| x.is_between(from, to)) {
+            return Ok(());
+        }
+        let (now, mut next) = (Utc::now(), card.clone());
+        let done = v2::ByHand { from: from.to_string(), to: to.to_string(), by: self.device_name.clone(), at: now, extra: Default::default() };
+        library::add_converted(&mut next.converted, &[done]);
+        library::save(&self.store, &next, &self.device_id, now)?;
+        self.forget_library();
+        Ok(())
+    }
+
+    /// The format of the saves on the line `line` of the game record `game`
+    /// ([`v2::Line::format`]), wherever that line is by now.
+    pub(crate) fn line_format(&self, game: &str, line: &str) -> Result<Option<String>> {
+        if self.access()? == Access::Legacy {
+            return Ok(None);
+        }
+        let library = self.library()?;
+        Ok(library::resolve_line(&library.records, game, line).map(|(_, l)| l.format.clone()))
+    }
+
     /// Whether the cloud has a record named `id`, merged into another or
     /// not.
     pub fn has_record(&self, id: &str) -> Result<bool> {

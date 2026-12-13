@@ -42,7 +42,7 @@
 //! | save, nothing to change | 1 read |
 
 use super::store::Store;
-use super::v2::{self, Extra, GameRecord, Line, SyncChoice, SCOPE_SHARED};
+use super::v2::{self, ByHand, Extra, GameRecord, Line, SyncChoice, SCOPE_SHARED};
 use anyhow::{anyhow, bail, Result};
 use chrono::{DateTime, Duration, Utc};
 use rand::Rng;
@@ -515,6 +515,19 @@ fn add_choices(list: &mut Vec<SyncChoice>, more: &[SyncChoice]) {
     }
 }
 
+/// Add conversions made by hand to a card's: for each two platforms the one
+/// made first.
+pub fn add_converted(list: &mut Vec<ByHand>, more: &[ByHand]) {
+    let order = |c: &ByHand| (c.at, serde_json::to_string(c).unwrap_or_default());
+    for c in more {
+        match list.iter_mut().find(|x| x.is_between(&c.from, &c.to)) {
+            Some(mine) if order(c) < order(mine) => *mine = c.clone(),
+            Some(_) => {}
+            None => list.push(c.clone()),
+        }
+    }
+}
+
 /// Set on `card` which line versions sync on ([`SyncChoice`]). Bindings of
 /// those versions on the card's other lines go: a Ludonimbus that doesn't
 /// know these choices goes by the bindings alone.
@@ -660,7 +673,7 @@ fn add_extra(extra: &mut Extra, more: &Extra) {
 }
 
 /// `line` reads the snapshots in `dir`.
-pub(super) fn reads(line: &Line, dir: &str) -> bool {
+pub(crate) fn reads(line: &Line, dir: &str) -> bool {
     line.path == dir || line.also.iter().any(|p| p == dir)
 }
 
@@ -691,6 +704,7 @@ fn version_order(a: &GameRecord, b: &GameRecord) -> Ordering {
 /// - `lines`: the same, by line id. A line both have reads every folder
 ///   either reads; its other fields are the newer version's.
 /// - `sync`: of two choices for one version of the game the one made last.
+/// - `converted`: for each two platforms the one made first.
 /// - `name`, `notes`, `rule`, `mergedInto`: the newer version's. This is
 ///   where a change can be lost when two devices write at once.
 /// - `createdAt`: the earliest.
@@ -706,6 +720,7 @@ pub fn merge(a: &GameRecord, b: &GameRecord) -> GameRecord {
     add_new(&mut out.folders, &old.folders);
     add_new(&mut out.tags, &old.tags);
     add_choices(&mut out.sync, &old.sync);
+    add_converted(&mut out.converted, &old.converted);
     for line in &old.lines {
         match out.lines.iter_mut().find(|l| l.id == line.id) {
             Some(mine) => {
@@ -833,6 +848,7 @@ fn take_over(survivor: &mut GameRecord, other: &GameRecord, join: &dyn Fn(&Line,
     add_new(&mut survivor.folders, &other.folders);
     add_new(&mut survivor.tags, &other.tags);
     add_choices(&mut survivor.sync, &other.sync);
+    add_converted(&mut survivor.converted, &other.converted);
     if survivor.rule.is_none() {
         survivor.rule = other.rule.clone();
     }
@@ -1069,6 +1085,28 @@ mod tests {
         let old = GameRecord { ids: strings(&["steam:1"]), created_at: Some(at(0)), ..newer };
         let gone = GameRecord { id: "h".into(), ids: strings(&["steam:1"]), created_at: Some(at(1)), ..older };
         assert_eq!(dedupe(&[old, gone])[0].survivor.sync, both);
+    }
+
+    #[test]
+    fn a_conversion_made_by_hand_stays_on_the_card_whoever_wrote_it() {
+        let path = "games/g/saves/main";
+        let made =
+            |from: &str, to: &str, by: &str, minute: i64| ByHand { from: from.into(), to: to.into(), by: by.into(), at: at(minute), extra: Extra::new() };
+        let base = GameRecord { id: "g".into(), lines: vec![line("main", "pc", "shared", path)], ..Default::default() };
+        let newer = GameRecord { rev: 2, converted: vec![made("pc", "switch", "Desk", 5)], ..base.clone() };
+        let older = GameRecord { rev: 1, converted: vec![made("switch", "pc", "Deck", 1), made("pc", "n64", "Deck", 2)], ..base.clone() };
+        // Either way round is one conversion: the first one made stays.
+        let both = vec![made("switch", "pc", "Deck", 1), made("pc", "n64", "Deck", 2)];
+        assert_eq!(merge(&newer, &older).converted, both);
+        assert_eq!(merge(&older, &newer).converted, both, "whichever way round");
+        assert_eq!(merge(&merge(&newer, &older), &newer).converted, both);
+        assert_eq!(merge(&base, &newer).converted, newer.converted, "a card that doesn't know it yet");
+        assert!(both[0].is_between("pc", "switch") && both[0].is_between("switch", "pc") && !both[0].is_between("pc", "n64"));
+
+        // On the card that takes another over, too.
+        let old = GameRecord { ids: strings(&["steam:1"]), created_at: Some(at(0)), ..newer };
+        let gone = GameRecord { id: "h".into(), ids: strings(&["steam:1"]), created_at: Some(at(1)), ..older };
+        assert_eq!(dedupe(&[old, gone])[0].survivor.converted, both);
     }
 
     #[test]

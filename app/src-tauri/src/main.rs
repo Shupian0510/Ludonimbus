@@ -591,6 +591,8 @@ fn main() {
             savelibrary::purge_cloud_game,
             savelibrary::cloud_game_info,
             savelibrary::other_installs,
+            savelibrary::player_saves,
+            savelibrary::newest_to_convert,
             savelibrary::add_install,
             savelibrary::link_games,
             savelibrary::unlink_game,

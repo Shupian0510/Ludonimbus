@@ -24,6 +24,7 @@ const XBOX_DIR = /[\\/](XboxGames|WindowsApps|ModifiableWindowsApps)[\\/]/i;
 export function GameSettings({
   overview,
   gameKey,
+  row,
   onBack,
   onOpen,
   onConvert,
@@ -32,11 +33,13 @@ export function GameSettings({
 }: {
   overview: Overview;
   gameKey: string;
+  /** The mark of 「同步」 to begin on (`SyncNode.id`): back from the conversion it led to. */
+  row?: string;
   onBack: () => void;
   /** Another version's page. */
   onOpen: (key: string) => void;
-  /** 「存档转换」, to bring another version's progress into this one. */
-  onConvert: () => void;
+  /** 「存档转换」, to bring the progress of another version (its `SyncVersion.id`) into this one. */
+  onConvert: (other: string) => void;
   onChanged: () => Promise<void>;
   onRemoved: () => Promise<void>;
 }) {
@@ -156,7 +159,7 @@ export function GameSettings({
                 <button
                   key={n.id}
                   data-nav
-                  data-autofocus={i === 0 || undefined}
+                  data-autofocus={(sync.nodes.some((x) => x.id === row) ? n.id === row : i === 0) || undefined}
                   data-sync={n.id}
                   className={`hh-list-row hh-sync ${n.joined ?? ""}`}
                   role={n.checked === undefined ? undefined : "switch"}

@@ -22,7 +22,7 @@ import { cardsOf, type Card, collectionCounts } from "../components/Library";
 import { familyOf, variantLabel } from "../components/SaveLibrary";
 import { arrange, syncedOf } from "../components/Saves";
 import { convertedHow, versionOf } from "../components/SaveSources";
-import { SyncMark, useGameSync } from "../components/SyncRow";
+import { SyncMark, useGameSync, versionMark } from "../components/SyncRow";
 import { steamable } from "../components/gameTags";
 import { cmpOf, ConvertChip, Delta, DeviceChip, learnDeviceKinds, Pill, PlatformMark, PlayDelta, playedOf, SaveCard, SaveCompare, Side, Stat, When } from "../components/kit";
 import { Badge, Icon, Spinner, useUi } from "../components/ui";
@@ -57,10 +57,11 @@ import { Updates, useUpdateOffer } from "./Updates";
 type Screen =
   | { name: Section }
   // 「存档转换」 opened on one game from its settings: back there with B.
-  | { name: "convert"; into: string; back: Screen }
+  | { name: "convert"; into: string; other: string; back: Screen }
   | { name: "game"; key: string; from: Section }
   | { name: "game-media"; key: string; from: Section }
-  | { name: "game-settings"; key: string; from: Section }
+  // `row`: the mark of its 「同步」 it begins on.
+  | { name: "game-settings"; key: string; from: Section; row?: string }
   | { name: "guide" }
   | { name: "cloud" };
 
@@ -188,7 +189,8 @@ function Shell({ onDesktop }: { onDesktop: () => void }) {
           gameKey={screen.key}
           onBack={() => setScreen({ name: "game", key: screen.key, from: screen.from })}
           onOpen={open}
-          onConvert={() => setScreen({ name: "convert", into: screen.key, back: screen })}
+          row={screen.row}
+          onConvert={(other) => setScreen({ name: "convert", into: screen.key, other, back: { ...screen, row: versionMark(other) } })}
           onChanged={reload}
           onRemoved={async () => {
             await reload();
@@ -203,6 +205,7 @@ function Shell({ onDesktop }: { onDesktop: () => void }) {
         <ConvertPage
           overview={overview}
           into={"into" in screen ? screen.into : undefined}
+          other={"other" in screen ? screen.other : undefined}
           onSection={step}
           onBack={() => ("back" in screen ? setScreen(screen.back) : go("library"))}
           onChanged={reload}

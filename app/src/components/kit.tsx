@@ -46,6 +46,9 @@ export function posterTone(seed: string): number {
   return Math.abs(h) % 6;
 }
 
+/** The mark of a Switch's own saves: they come through Ludonimbus for Switch (overview.rs, `CONSOLE_LOGO`). */
+export const CONSOLE_LOGO = "/app-icon-small.svg";
+
 /**
  * What saves were made on: the program's own icon, read from its
  * executable on this device (crates/core/src/logos.rs), and its short name.
