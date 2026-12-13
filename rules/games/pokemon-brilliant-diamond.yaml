@@ -1,0 +1,22 @@
+# Pokémon Brilliant Diamond keeps SaveData.bin and Backup.bin, on the Switch and
+# in Strahlender's save_1 alike. (Shining Pearl is another game with its own save.)
+# How a game's rule is written: rules/README.md.
+id: pokemon-brilliant-diamond
+name: Pokémon Brilliant Diamond
+names:
+  zh-CN: 宝可梦 晶灿钻石
+ids:
+  - nx:0100000011D90000
+  - adapter:strahlender-xnu
+lines:
+  - id: main
+    files: "*.bin"
+    platforms:
+      switch: { saves: "{nxsave}" }
+      strahlender-xnu: { saves: StrahlenderXnu/save/save_1 }
+    checked:
+      strahlender-xnu-switch: >-
+        untested. Veemyu/strahlender-xnu docs/saves.md (2026-12-13): put the
+        SaveData.bin and Backup.bin of a Ryujinx or Switch save into
+        %APPDATA%\StrahlenderXnu\save\save_1; they are the same files. Not yet
+        tried with Ludonimbus.

@@ -199,7 +199,7 @@ pub struct Matcher {
     /// (`game/xc2.exe`). `*` matches any characters within one name.
     #[serde(deserialize_with = "one_or_many")]
     pub exe: Vec<String>,
-    /// A file that must be next to the exe.
+    /// A file or folder that must be next to the exe.
     #[serde(default)]
     pub sibling: Option<String>,
     /// Only when the launch options contain this (case-insensitive).
@@ -331,6 +331,25 @@ pub struct Detected {
     pub via_recomplauncher: bool,
 }
 
+/// Whether the file or folder `name` (any letter case) is next to `exe`.
+fn beside(exe: &Path, name: &str) -> bool {
+    let Some(list) = exe.parent().and_then(|d| std::fs::read_dir(d).ok()) else { return false };
+    list.flatten().any(|e| e.file_name().to_string_lossy().to_lowercase() == name.to_lowercase())
+}
+
+/// Whether `exe` is certainly not the program `a` describes, though it has
+/// its name: the name is one several games' programs share
+/// (`lasrecomp.exe`), and the file that tells them apart is not there. False
+/// when the program itself is gone, so nothing can be said.
+pub fn mistaken(a: &Adapter, exe: &Path) -> bool {
+    let Some(m) = &a.matcher else { return false };
+    let Some(sib) = &m.sibling else { return false };
+    let name = crate::util::file_name_lower(exe);
+    m.exe.iter().any(|p| p.rsplit(['\\', '/']).next().is_some_and(|p| wildcard(&p.to_lowercase(), &name)))
+        && exe.is_file()
+        && (!beside(exe, sib) || detect(exe).is_some_and(|d| d.key != a.key))
+}
+
 /// Guess the rule for a game executable.
 pub fn detect(exe: &Path) -> Option<&'static Adapter> {
     detect_with(exe, "").map(|d| d.adapter)
@@ -359,7 +378,7 @@ pub fn detect_with(exe: &Path, args: &str) -> Option<Detected> {
                 continue;
             }
             if let Some(sib) = &m.sibling {
-                if !exe.parent().is_some_and(|d| crate::util::find_file_ci(d, sib).is_some()) {
+                if !beside(exe, sib) {
                     continue;
                 }
             }
@@ -476,6 +495,42 @@ mod tests {
         assert!(!wildcard("a*b*c", "aXXcYYb"));
         assert!(!wildcard("ab*ba", "aba"));
         assert!(wildcard("dolphin.exe", "dolphin.exe"));
+    }
+
+    /// Several recompilations of different games name their program
+    /// `lasrecomp.exe`: the file beside it says which game it is.
+    #[test]
+    fn programs_of_one_name_are_told_apart() {
+        let tmp = tempfile::tempdir().unwrap();
+        let install = |name: &str, beside: &[&str]| {
+            let dir = tmp.path().join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            for b in beside {
+                match b.strip_suffix('/') {
+                    Some(d) => std::fs::create_dir_all(dir.join(d)).unwrap(),
+                    None => std::fs::write(dir.join(b), "x").unwrap(),
+                }
+            }
+            std::fs::write(dir.join("lasrecomp.exe"), "MZ").unwrap();
+            dir.join("lasrecomp.exe")
+        };
+        let key = |exe: &Path| detect(exe).map(|a| a.key.as_str());
+        let za = install("ZA Recomp", &["za-default.ini", "lasgen/"]);
+        let las = install("LAS Recomp", &["rando-gen/", "lasgen/"]);
+        let arceus = install("Arceuszada", &["za-default.ini", "recompilar_arceus.bat"]);
+        let kirby = install("DreamstarRecomp", &["zig/"]);
+        assert_eq!(key(&za), Some("pokez-arecomp"));
+        assert_eq!(key(&las), Some("lasrecomp"));
+        assert_eq!(key(&arceus), Some("arceuszada"));
+        assert_eq!(key(&kirby), None, "a game no rule is for");
+
+        // Added as Z-A by an earlier version, which went by the name alone.
+        let z = find("pokez-arecomp").unwrap();
+        assert!(!mistaken(z, &za));
+        assert!(mistaken(z, &las) && mistaken(z, &arceus) && mistaken(z, &kirby));
+        assert!(!mistaken(z, &tmp.path().join("gone").join("lasrecomp.exe")), "nothing to go by");
+        assert!(!mistaken(z, Path::new("recomplauncher.exe")));
+        assert!(!mistaken(find("mhgurecomp").unwrap(), &las));
     }
 
     #[test]

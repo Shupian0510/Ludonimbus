@@ -136,7 +136,7 @@ pub fn run(items: &[Item], take: Take, report: &(dyn Fn(Progress) + Sync)) -> Re
                 let next = queue.lock().unwrap_or_else(|e| e.into_inner()).pop_front();
                 let Some((i, key)) = next else { return };
                 let at = |step: Step| Progress { key: items[i].key.clone(), added: Some(key.clone()), step };
-                let end = match ctx.game(&key).and_then(|g| saves_of(&ctx, &g, take, &|step| report(at(step)))) {
+                let end = match ctx.game(&key).and_then(|g| saves_of(&ctx, &joined(&ctx, g)?, take, &|step| report(at(step)))) {
                     Ok(step) => at(step),
                     Err(e) => {
                         logger::log("import", format!("{key}: {e:#}"));
@@ -171,6 +171,16 @@ fn add(def: &CloudGame, item: &Item) -> Result<String> {
         (None, None) => games::add_from_cloud_entry(def, None)?,
     };
     Ok(g.key)
+}
+
+/// The game as it is once it shares the line of another version, where its
+/// first sync would begin with that (a recompilation and the Switch's saves
+/// it was added for, [`crate::join::auto`]): what is looked at is that line
+/// then, not one of its own with nothing on it.
+fn joined(ctx: &Ctx, g: GameEntry) -> Result<GameEntry> {
+    let Ok(cloud) = ctx.cloud() else { return Ok(g) };
+    let _lock = sync::lock_game(&g.key, &Gate::default())?;
+    Ok(crate::join::auto(&ctx.cfg, cloud, &g).unwrap_or(g))
 }
 
 /// Look at a game's saves and take the cloud's when they can simply replace

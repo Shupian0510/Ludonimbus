@@ -1,0 +1,21 @@
+# Super Mario Bros. Wonder keeps game_data.sav and game_account.sav, on the
+# Switch and in SuperWonders' user/save alike.
+# How a game's rule is written: rules/README.md.
+id: super-mario-bros-wonder
+name: Super Mario Bros. Wonder
+names:
+  zh-CN: 超级马力欧兄弟 惊奇
+ids:
+  - nx:010015100B514000
+  - adapter:superwonders
+lines:
+  - id: main
+    platforms:
+      switch: { saves: "{nxsave}" }
+      superwonders: { saves: user/save }
+    checked:
+      superwonders-switch: >-
+        untested. vfjoo888/SuperWonders (2026-12-13): its profiles import
+        game_data.sav and game_account.sav from emulators unchanged; its source
+        mounts the first profile's save at user/save. Not yet tried with
+        Ludonimbus.

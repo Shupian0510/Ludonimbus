@@ -16,6 +16,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { achievementsApi } from "../achievementsApi";
 import { api, errorText, GameDevices, type ImportProgress, inTauri, Overview, PlatformMark as Mark, SaveSource, SaveSources, seenOf, Settings as SettingsData, SnapshotList, SnapshotSummary, StatusReport, TransferPlan } from "../api";
 import { findHere, forgetScan } from "../cloudImport";
+import { joinVersion } from "../cloudJoin";
+import { keepsAlike } from "../cloudMatch";
 import { importProgress, startImport } from "../importRun";
 import { byName, type Collections, colNamed, colTag, nameProblem, useCollections } from "../components/Collections";
 import { cardsOf, type Card, collectionCounts } from "../components/Library";
@@ -810,6 +812,15 @@ function Game({
     setBusy(true);
     try {
       const here = await findHere(overview.cloudOnly);
+      // A version in the library with the very same saves (a Switch game's recompilation) takes them.
+      const alike = here.has(cloud.key) ? undefined : familyOf(overview, cloud.key).find((m) => keepsAlike(cloud, m.game?.format.scope));
+      if (alike) {
+        const j = await joinVersion(cloud, alike);
+        ui.toast(j.text, j.tone);
+        if (!j.done) return;
+        await onChanged();
+        return onOpen(alike.key);
+      }
       const [end] = await startImport([{ game: cloud, found: here.get(cloud.key) }]);
       forgetScan();
       const s = end.step;

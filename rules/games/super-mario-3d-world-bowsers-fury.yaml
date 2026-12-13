@@ -1,0 +1,27 @@
+# Super Mario 3D World + Bowser's Fury keeps GameData.bin, on the Switch and in
+# both recompilations alike.
+# How a game's rule is written: rules/README.md.
+id: super-mario-3d-world-bowsers-fury
+name: "Super Mario 3D World + Bowser's Fury"
+names:
+  zh-CN: 超级马力欧 3D世界 + 狂怒世界
+ids:
+  - nx:010028600EBDA000
+  - adapter:3dnew-world
+  - adapter:super3d
+lines:
+  - id: main
+    platforms:
+      switch: { saves: "{nxsave}" }
+      3dnew-world: { saves: save/save_0 }
+      super3d: { saves: user/save }
+    checked:
+      3dnew-world-switch: >-
+        untested. gminustwo/3dnew-world (2026-12-13): its save import copies
+        GameData.bin from emulators and save managers unchanged, and it keeps
+        the save the game mounts in save_0 of its save folder, file for file
+        (runtime/services/fs.c, 2026-12-13). Not yet tried with Ludonimbus.
+      super3d-switch: >-
+        untested. vfjoo888/Super3D README (2026-12-13): it imports the
+        GameData.bin of Eden, Ryujinx and the yuzu family; its source mounts the
+        first profile's save at user/save. Not yet tried with Ludonimbus.

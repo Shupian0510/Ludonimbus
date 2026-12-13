@@ -1,0 +1,28 @@
+# Paper Mario: The Origami King keeps cf.bin (its settings) and a dataNN.bin
+# per file, on the Switch and in both recompilations' save_0 alike.
+# How a game's rule is written: rules/README.md.
+id: paper-mario-the-origami-king
+name: "Paper Mario: The Origami King"
+names:
+  zh-CN: 纸片马力欧 折纸国王
+ids:
+  - nx:0100A3900C3E2000
+  - adapter:origamirecomp
+  - adapter:origamikingrecomp
+lines:
+  - id: main
+    platforms:
+      switch: { saves: "{nxsave}" }
+      origamirecomp: { saves: user/save/save_0 }
+      origamikingrecomp: { saves: save/save_0 }
+    checked:
+      origamirecomp-switch: >-
+        untested. gminustwo/origamirecomp (2026-12-13): its save import copies
+        the files of an emulator's or a save manager's folder unchanged, and it
+        keeps the save the game mounts in save_0 of its save folder, file for
+        file (runtime/services/fs.c, 2026-12-13). Not yet tried with Ludonimbus.
+      origamikingrecomp-switch: >-
+        untested. WenVil/OrigamiKingRecomp (2026-12-13) calls its save folder
+        "your Switch save folder", and keeps the save the game mounts in save_0
+        of its save folder, file for file (runtime/services/fs.c, 2026-12-13).
+        Not yet tried with Ludonimbus.

@@ -1,0 +1,21 @@
+# Paper Mario: The Thousand-Year Door keeps cf.bin (its settings) and a
+# dataNN_N.bin per file, on the Switch and in TTYDRecomp's save_0 alike.
+# How a game's rule is written: rules/README.md.
+id: paper-mario-the-thousand-year-door
+name: "Paper Mario: The Thousand-Year Door"
+names:
+  zh-CN: 纸片马力欧RPG
+ids:
+  - nx:0100ECD018EBE000
+  - adapter:ttydrecomp
+lines:
+  - id: main
+    platforms:
+      switch: { saves: "{nxsave}" }
+      ttydrecomp: { saves: user/save/save_0 }
+    checked:
+      switch-ttydrecomp: >-
+        untested. gminustwo/ttydrecomp (2026-12-13): its save import copies the
+        files of an emulator's or a save manager's folder unchanged, and it
+        keeps the save the game mounts in save_0 of its save folder, file for
+        file (runtime/services/fs.c, 2026-12-13). Not yet tried with Ludonimbus.

@@ -27,4 +27,10 @@ rule: string | null,
  * them as they are, nothing to convert (the Switch's own saves of a
  * game and Ryujinx's or Eden's).
  */
-files: string | null, };
+files: string | null, 
+/**
+ * The other formats ([`SaveFormat::scope`]) the rule says keep the very
+ * same files: a version of one of them takes these as they are, though it
+ * keeps them somewhere else (the Switch's, and a recompilation's).
+ */
+alike?: Array<string>, };

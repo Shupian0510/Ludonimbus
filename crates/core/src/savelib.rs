@@ -73,7 +73,12 @@ pub fn ids(g: &GameEntry) -> Vec<String> {
     if let Some(p) = g.exe.as_deref().and_then(xbox::package_name) {
         out.push(format!("xbox:{}", p.to_lowercase()));
     }
-    push_format(&mut out, &scope);
+    // Added as another game's recompilation, going by a program name they
+    // share: its saves are not the ones the rule is about.
+    let mistaken = || adapters::find(&scope).zip(g.exe.as_deref()).is_some_and(|(a, exe)| adapters::mistaken(a, exe));
+    if !mistaken() {
+        push_format(&mut out, &scope);
+    }
     out
 }
 
@@ -303,14 +308,22 @@ pub struct SaveFormat {
     /// them as they are, nothing to convert (the Switch's own saves of a
     /// game and Ryujinx's or Eden's).
     pub files: Option<String>,
+    /// The other formats ([`SaveFormat::scope`]) the rule says keep the very
+    /// same files: a version of one of them takes these as they are, though it
+    /// keeps them somewhere else (the Switch's, and a recompilation's).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<_>", optional)]
+    pub alike: Vec<String>,
 }
 
 /// [`SaveFormat`] of a game this device has, or of an install it found.
 pub fn format_of(g: &GameEntry) -> SaveFormat {
+    let (scope, rule) = (save_scope(g), crosssaves::rule_for(g));
     SaveFormat {
         kind: Some(crate::cloud::upgrade::line_kind(g)),
-        scope: save_scope(g),
-        rule: crosssaves::rule_for(g).map(|r| r.id.clone()),
+        alike: rule.map(|r| crosssaves::alike(r, &scope)).unwrap_or_default(),
+        scope,
+        rule: rule.map(|r| r.id.clone()),
         files: files_of(g),
     }
 }

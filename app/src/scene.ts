@@ -31,6 +31,9 @@ export const SCENE_GAME: Record<string, string> = {
   "migrate-xbox": "denshattack-xbox",
   "migrate-pick": "denshattack-xbox",
   "cloud-game": "hollow-knight",
+  // A Switch's saves, and the game's recompilation (which keeps the very same files) in the library; without it.
+  "cloud-game-recomp": "mhgu-switch",
+  "cloud-game-switch": "mhgu-switch",
   "game-settings": "zelda-oot-longshot",
   "art-picker": "fe-fortunes-weave",
   "game-screenshots": "zelda-oot-longshot",

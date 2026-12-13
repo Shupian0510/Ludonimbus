@@ -714,7 +714,7 @@ mod tests {
         let botw = with_adapter("botw", "Breath of the Wild", "cemu", &["{mlc}/usr/save/00050000/101c9300/**"]);
         assert_eq!(record_ids(&botw), strings(&["name:breathofthewild"]));
         let ryujinx = with_adapter("botw-nx", "Breath of the Wild", "ryujinx", &["{nxsave-01007ef00011e000}/**"]);
-        assert_eq!(record_ids(&ryujinx), strings(&["nx:01007EF00011E000", "name:breathofthewild"]));
+        assert_eq!(record_ids(&ryujinx), strings(&["nx:01007EF00011E000", "name:breathofthewild", "rule:zelda-breath-of-the-wild"]));
         let rom = with_adapter("oot-rom", "Ocarina of Time", "retroarch", &[]);
         assert_eq!(record_ids(&rom), strings(&["name:ocarinaoftime"]));
         // A rule this build doesn't know may be an emulator's: no id.

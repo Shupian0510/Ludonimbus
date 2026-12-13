@@ -525,6 +525,7 @@ export const savelib = {
   noShortcuts: "这个 Steam 账号里没有还没添加的快捷方式",
   pickExe: "选择程序…",
   addWithout: "只恢复存档（还没装游戏）",
+  inLibrary: "在游戏库里",
   /** 恢复到本机装着的 Steam 版：Ludonimbus 怎么管它（备份 / 同步，steamUse）。 */
   steamHow: "怎么管理",
   restoreSteamBackup: "加入并备份",
@@ -535,6 +536,11 @@ export const savelib = {
   restoreTo: "恢复到本机的哪个游戏",
   crossTo: (label: string) => `本机的 ${label} 版（跨平台）`,
   restoreSafe: "存档写到这个游戏放存档的地方；本机已有别的进度时不会覆盖，先给你看两边",
+  /** 恢复到游戏库里存档通用的另一个版本（Switch 的存档到重编译版）：打开两边的同步。 */
+  restoreVersion: "两个版本的存档通用，恢复后一直同步；本机已有别的进度时不会覆盖，先给你看两边",
+  restoreNeedsProgram: "本机没找到能用这份存档的程序：点「选择程序…」选模拟器，或者存档通用的重编译版",
+  noSavesOf: (label: string) => `云端还没有 ${label} 的存档，先在那边同步一次`,
+  severalOf: (label: string) => `${label} 有几个使用者的存档：在「同步」一行里打开要用的那一个`,
   restoreXbox: "Xbox 版要先在本机开一次游戏、存一次档，才有存档位可以写",
   playedOn: "游戏时间",
   playedOnHint: "Steam 和模拟器自己记的时间（包括用 Ludonimbus 之前玩的），加上它们不记、由 Ludonimbus 记录的时间。同一段时间只算一次，不按存档时间推算。",

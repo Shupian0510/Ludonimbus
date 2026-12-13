@@ -1,0 +1,21 @@
+# Captain Toad: Treasure Tracker keeps GameData.bin, on the Switch and in
+# SuperTreasure's user/save alike. (The PC, Wii U and 3DS versions are other saves.)
+# How a game's rule is written: rules/README.md.
+id: captain-toad-treasure-tracker
+name: "Captain Toad: Treasure Tracker"
+names:
+  zh-CN: 前进！奇诺比奥队长
+ids:
+  - nx:01009BF0072D4000
+  - adapter:supertreasure
+lines:
+  - id: main
+    platforms:
+      switch: { saves: "{nxsave}" }
+      supertreasure: { saves: user/save }
+    checked:
+      supertreasure-switch: >-
+        untested. vfjoo888/SuperTreasure README (2026-12-13): it imports
+        GameData.bin of title 01009BF0072D4000 from Eden and Ryujinx; its source
+        mounts the first profile's save at user/save. Not yet tried with
+        Ludonimbus.
