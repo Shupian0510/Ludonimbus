@@ -1,16 +1,20 @@
-# Metroid Prime 4: Beyond: both recompilations keep the files a Switch save
-# manager exports in Metroid Prime 4 Beyond_data/save/user (save.bin).
+# Metroid Prime 4: Beyond: the recompilations keep the files a Switch save
+# manager exports (save.bin): two of them in Metroid Prime 4 Beyond_data/save/user,
+# jaigner-hub's in profile/save/<account id>, an id each install makes up when it
+# first starts.
 # How a game's rule is written: rules/README.md.
 id: metroid-prime-4-beyond
 name: "Metroid Prime 4: Beyond"
 ids:
   - nx:010019A01E2F2000
   - adapter:mp4-recomp
+  - adapter:metroid-prime-4-recomp
 lines:
   - id: main
     platforms:
       switch: { saves: "{nxsave}" }
       mp4-recomp: { saves: Metroid Prime 4 Beyond_data/save/user }
+      metroid-prime-4-recomp: { saves: profile/save/* }
     checked:
       mp4-recomp-switch: >-
         untested. linuxopt/mp4-recomp and PlagueDrRiess/salsburysteaks READMEs
@@ -18,3 +22,8 @@ lines:
         on a homebrew-enabled Switch (JKSV or Checkpoint), close the game,
         back up the existing `save.bin`, and copy the exported files into that
         folder" (…/save/user/). Not yet tried with Ludonimbus.
+      metroid-prime-4-recomp-switch: >-
+        untested. jaigner-hub/metroid-prime-4-recomp runtime/fs_host.c and
+        docs/installer.md (2026-12-13): the save is the folder
+        profile/save/<account id> beside mp4.exe. The game is update 1.1.0. Not
+        yet tried with Ludonimbus.

@@ -1210,7 +1210,7 @@ fn by_rule(
     let to = savelib::save_scope(target);
     let own = || crosssaves::own_save_names(rule, &to, current, roots).into_iter().next();
     let saves = for_target(rule, &src.scope, &to, saves, own, &mut plan);
-    let Some(dir) = base.map(Path::to_path_buf).or_else(|| crosssaves::folder_on_device(rule, &to, current, roots)) else {
+    let Some(dir) = base.map(Path::to_path_buf).or_else(|| crate::join::rule_dir(target, rule, current, roots)) else {
         plan.needs_folder = true;
         return (plan, Work::Files(Vec::new()));
     };

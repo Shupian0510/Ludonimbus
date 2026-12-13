@@ -67,6 +67,13 @@ fn the_check_says_what_is_wrong() {
     assert!(!c.problems.iter().any(|x| x.contains("platforms: \"gc-wii\"")), "{:?}", c.problems);
     assert!(c.problems.iter().any(|x| x.contains("\"dolphin\" is an emulator") && x.contains("gc-wii")), "{:?}", c.problems);
 
+    // A folder each install names itself is one whole part of the path.
+    let p = write(
+        "any.yaml",
+        "id: any\nname: Game\nids: [name:game]\nlines:\n  - id: main\n    platforms:\n      pc: { saves: 'Game/save*' }\n      switch: { saves: '{nxsave}' }\n",
+    );
+    assert!(check_file(&p).map(|c| c.problems).unwrap_or_else(|e| vec![format!("{e:#}")]).iter().any(|x| x.contains("one whole folder")));
+
     // Samples that don't agree, and a version that can't be read.
     let p = write(
         "game.yaml",

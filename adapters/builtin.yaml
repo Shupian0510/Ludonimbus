@@ -439,6 +439,100 @@
   exclude: ["{install}/save/backups/**", "{localappdata}/plarecomp/save/backups/**"]
   waitFor: [PLARecomp.exe]
 
+# Tears of the Kingdom 重编译的运行时（runtime/fs_host.c、main.c）和它的分支：存档在程序旁边的
+# profile\save\<账号 ID>\，账号 ID 是每份安装第一次启动时自己编的（profile\account.uid），所以两样一起同步。
+# profile\save-tx（写存档的中转）和 save-backup（它自己留的旧存档）不同步。下面这几个游戏都是这样。
+
+# valentderah/totk-pc-recomp、EmperorRK/totk-pc-recomp-SLOPPY-ADDITIONS、Dittobyte/Zonith（docs/installer.md）。
+# Tera Recomp（宝可梦 朱/紫）的程序也叫 totk.exe，只有王国之泪的安装里有 build-kit 文件夹（Windows）。
+- key: totk-pc-recomp
+  name: "The Legend of Zelda: Tears of the Kingdom"
+  platform: TotK Recomp（Switch）
+  recomplauncher: [totk-pc-recomp, totk-pc-recomp-sloppy-additions, zonith]
+  match: { exe: [game/totk.exe, totk.exe], sibling: build-kit }
+  saves: ["{install}/game/profile/save/**", "{install}/game/profile/account.uid", "{install}/profile/save/**", "{install}/profile/account.uid"]
+  waitFor: [totk.exe, totk]
+  quiesce: { absent: ["{install}/game/profile/save-tx/ready-*", "{install}/profile/save-tx/ready-*"] }
+
+# kuraeow/ultratears、SuperSenad/Ultra-Instinct-Tears（src/host/account.c、fs.c）：userdata\save\<账号 ID>\。
+- key: ultratears
+  name: "The Legend of Zelda: Tears of the Kingdom"
+  platform: UltraTears（Switch）
+  recomplauncher: [ultratears, ultra-instinct-tears]
+  match: { exe: [UltraTears.exe, UltraInstinctTears.exe, UltraInstinctTearsLauncher.exe] }
+  saves: ["{install}/userdata/save/**", "{install}/userdata/account.uid"]
+  waitFor: [UltraTears.exe, UltraInstinctTears.exe]
+
+# AksharDP/xc2-recomp（.github/ISSUE_TEMPLATE/bug.yml）：profile\save\<账号 ID>\bf2savefile.sav。
+- key: xc2-recomp-2
+  name: Xenoblade Chronicles 2
+  platform: XC2 Recomp（Switch）
+  recomplauncher: [xc2-recomp-2]
+  match: { exe: [game/xc2.exe, game/xc2, xc2.exe, xc2] }
+  saves: ["{install}/game/profile/save/**", "{install}/game/profile/account.uid", "{install}/profile/save/**", "{install}/profile/account.uid"]
+  waitFor: [xc2.exe, xc2]
+  quiesce: { absent: ["{install}/game/profile/save-tx/ready-*", "{install}/profile/save-tx/ready-*"] }
+
+# jmars125/xc3-recomp
+- key: xc3-recomp
+  name: Xenoblade Chronicles 3
+  platform: XC3 Recomp（Switch）
+  recomplauncher: [xc3-recomp]
+  match: { exe: [game/xc3.exe, game/xc3, xc3.exe, xc3] }
+  saves: ["{install}/game/profile/save/**", "{install}/game/profile/account.uid", "{install}/profile/save/**", "{install}/profile/account.uid"]
+  waitFor: [xc3.exe, xc3]
+  quiesce: { absent: ["{install}/game/profile/save-tx/ready-*", "{install}/profile/save-tx/ready-*"] }
+
+# jmars125/xcx-recomp
+- key: xcx-recomp
+  name: "Xenoblade Chronicles X: Definitive Edition"
+  platform: XCX Recomp（Switch）
+  recomplauncher: [xcx-recomp]
+  match: { exe: [game/xcx.exe, game/xcx, xcx.exe, xcx] }
+  saves: ["{install}/game/profile/save/**", "{install}/game/profile/account.uid", "{install}/profile/save/**", "{install}/profile/account.uid"]
+  waitFor: [xcx.exe, xcx]
+  quiesce: { absent: ["{install}/game/profile/save-tx/ready-*", "{install}/profile/save-tx/ready-*"] }
+
+# SilvioDiaz/cadence-pc-recomp
+- key: cadence-pc-recomp
+  name: Cadence of Hyrule
+  platform: Cadence of Recomp（Switch）
+  recomplauncher: [cadence-pc-recomp]
+  match: { exe: [game/cadence.exe, cadence.exe] }
+  saves: ["{install}/game/profile/save/**", "{install}/game/profile/account.uid", "{install}/profile/save/**", "{install}/profile/account.uid"]
+  waitFor: [cadence.exe]
+  quiesce: { absent: ["{install}/game/profile/save-tx/ready-*", "{install}/profile/save-tx/ready-*"] }
+
+# sam110411/fastball（docs/runtime-port.md）：装在发布包的 MLBTS\ 里。
+- key: mlbts-native
+  name: MLB The Show 26
+  platform: "Fastball（Switch）"
+  recomplauncher: [mlbts-native]
+  match: { exe: [MLBTS/mlb.exe, mlb.exe] }
+  saves: ["{install}/MLBTS/profile/save/**", "{install}/MLBTS/profile/account.uid", "{install}/profile/save/**", "{install}/profile/account.uid"]
+  waitFor: [mlb.exe]
+  quiesce: { absent: ["{install}/MLBTS/profile/save-tx/ready-*", "{install}/profile/save-tx/ready-*"] }
+
+# TheDemandingNinja/Pluckomp（installer/src/tasks.c）：启动器用 --profile 把存档放在自己旁边的 profile\。
+- key: pluckomp
+  name: Pikmin 4
+  platform: Pluckomp（Switch）
+  recomplauncher: [pluckomp]
+  match: { exe: [game/pluckomp.exe, game/pluckomp, Pluckomp.exe, Pluckomp] }
+  saves: ["{install}/profile/save/**", "{install}/profile/account.uid"]
+  waitFor: [pluckomp.exe, pluckomp]
+  quiesce: { absent: ["{install}/profile/save-tx/ready-*"] }
+
+# jaigner-hub/metroid-prime-4-recomp（docs/installer.md）：和上面 mp4-recomp 的两个项目不是一个运行时。
+- key: metroid-prime-4-recomp
+  name: "Metroid Prime 4: Beyond"
+  platform: Metroid Prime 4 PC（Switch）
+  recomplauncher: [metroid-prime-4-recomp]
+  match: { exe: mp4.exe, sibling: mp4-install.json }
+  saves: ["{install}/profile/save/**", "{install}/profile/account.uid"]
+  waitFor: [mp4.exe]
+  quiesce: { absent: ["{install}/profile/save-tx/ready-*"] }
+
 - key: opengoal-jak3
   name: Jak 3
   platform: OpenGOAL（PS2 移植）

@@ -1,0 +1,22 @@
+# Xenoblade Chronicles 3: XC3 Recomp keeps the files of the Switch's save
+# (bf3game01.sav, bf3system00.sav …) in profile/save/<account id>, an id each install makes up when it first
+# starts.
+# How a game's rule is written: rules/README.md.
+id: xenoblade-chronicles-3
+name: Xenoblade Chronicles 3
+names:
+  zh-CN: 异度神剑3
+ids:
+  - nx:010074F013262000
+  - adapter:xc3-recomp
+lines:
+  - id: main
+    platforms:
+      switch: { saves: "{nxsave}" }
+      xc3-recomp: { saves: profile/save/* }
+    checked:
+      xc3-recomp-switch: >-
+        untested. jmars125/xc3-recomp runtime/fs_host.c and main.c (2026-12-13): the
+        save is the folder profile/save/<account id> beside xc3.exe. The file names
+        are the Switch's (RoccoDev/recordkeeper README). The game is update 2.2.1.
+        Not yet tried with Ludonimbus.
