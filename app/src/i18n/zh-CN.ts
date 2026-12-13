@@ -620,6 +620,7 @@ export const migration = {
     syncing: (name: string) => `「${name}」正在同步`,
     needsFolder: (name: string) => `「${name}」在本机还没有存档`,
     noSlots: (name: string) => `「${name}」还没有存档位：先开一次游戏、存一次档`,
+    needsSave: (name: string) => `「${name}」还没有存档：先开一次游戏、存一次档`,
     pick: (n: number) => `还有 ${n} 个文件要选存档位`,
     noRule: (from: string, to: string) => `${from}和${to}的存档格式不同，没有规则说明怎么转换`,
     unconvertible: (reason: string) => `存档转换不了：${reason}`,

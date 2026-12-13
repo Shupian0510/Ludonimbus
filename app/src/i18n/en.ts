@@ -595,6 +595,7 @@ export const migration: typeof Zh.migration = {
     syncing: (name) => `${The(name)} is syncing`,
     needsFolder: (name) => `${The(name)} has no saves on this PC yet`,
     noSlots: (name) => `${The(name)} has no save slots yet: start it once and save`,
+    needsSave: (name) => `${The(name)} has no save yet: start it once and save`,
     pick: (n) => `${n} ${plural(n, "file still needs", "files still need")} a slot`,
     noRule: (from, to) => `${The(from)} and ${the(to)} keep their saves in different formats, and no rule says how to convert them`,
     unconvertible: (reason) => `The saves can't be converted: ${reason}`,

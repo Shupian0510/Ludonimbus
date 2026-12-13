@@ -1100,6 +1100,11 @@ fn majoras_mask(root: &Path) {
     write(&emu.saves().join("SUPER MARIO 64.eep"), &[1; 0x200]);
     uploaded(emu.sync());
     let pc = Device::new(root, &drive, "PC", "mm-recomp", In::Recomp);
+    // Never started: a converted save takes the name of its own, so the user
+    // is told to make one first.
+    let why = refused(pc.convert_from("mm-pj64"));
+    assert!(why.contains("has no save yet: start this version once and save"), "{why}");
+    assert_eq!(fs::read_dir(pc.saves()).unwrap().count(), 0);
     write(&pc.saves().join(bin), &flash(2));
     uploaded(pc.sync());
     assert_eq!(pc.switches(), [not_yet("emu:project64")]);

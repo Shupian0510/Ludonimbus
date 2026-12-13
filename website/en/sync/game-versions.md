@@ -85,6 +85,7 @@ Such versions don't sync with each other by default. To have them sync, convert 
 Every sync converts by itself from then on, and each side keeps its saves the way its own game writes them. One conversion is enough for all your devices.
 
 - Best keep the game as new on both sides: an older version of it may not read a newer one's save.
+- Before converting into the recompilation of Majora's Mask, start it once and save: the converted save takes the name of its own.
 - Saves that can't be converted (a damaged file, say) are neither uploaded nor written, and you are told why.
 - Files only one side has stay on that side, such as the `_old` copies Stardew Valley keeps on PC.
 - To convert this once and not sync: just leave the switch off, or use ["Use this save" or "Cross-platform"](#send).

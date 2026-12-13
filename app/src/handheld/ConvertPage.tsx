@@ -290,7 +290,7 @@ export function PlanNotes({ plan, outside }: { plan: TransferPlan; /** The targe
         <p className={plan.conversion.dropped.length ? "hh-warn" : "muted"}>
           {plan.conversion.dropped.length ? s.convertedDropped(plan.conversion.from, plan.conversion.to, plan.conversion.dropped.join("、")) : s.converted(plan.conversion.from, plan.conversion.to)}
         </p>
-      ) : (
+      ) : plan.needsSave ? null : (
         <p className="muted">{plan.same ? s.modeSame : plan.toXbox ? s.modeToXbox : plan.fromXbox ? s.modeFromXbox(plan.xboxRule) : s.modeFiles}</p>
       )}
       {plan.tooNew && <p className="hh-warn">{s.tooNew(plan.sourceVersion ?? "", plan.targetVersion ?? "")}</p>}
@@ -300,10 +300,10 @@ export function PlanNotes({ plan, outside }: { plan: TransferPlan; /** The targe
           {blockerText(b)}
         </p>
       ))}
-      {!plan.needsFolder && <p className="muted">{s.matched(plan.matched, plan.items.length)}</p>}
+      {!plan.needsFolder && !plan.needsSave && <p className="muted">{s.matched(plan.matched, plan.items.length)}</p>}
       {!plan.same && !plan.needsFolder && plan.matched === 0 && plan.items.length > 0 && <p className="hh-warn">{s.noneMatched}</p>}
       {plan.left.length > 0 && <p className="hh-warn">{t.migration.leftToggle(plan.left.length)}</p>}
-      <p className="muted small">{outside ? t.convert.keepNote : s.safe}</p>
+      {!plan.needsSave && <p className="muted small">{outside ? t.convert.keepNote : s.safe}</p>}
     </>
   );
 }

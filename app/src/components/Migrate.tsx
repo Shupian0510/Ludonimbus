@@ -59,6 +59,8 @@ export function blockerText(b: MigrationBlocker): string {
       return m.needsFolder(b.name);
     case "noSlots":
       return m.noSlots(b.name);
+    case "needsSave":
+      return m.needsSave(b.name);
     case "pick":
       return m.pick(b.count);
     case "noRule":
@@ -604,7 +606,7 @@ export function MigrateDialog({
         <Button small kind="ghost" onClick={checkNow}>
           {m.recheck}
         </Button>
-      ) : blockers.some((b) => b.kind === "noSlots") ? (
+      ) : blockers.some((b) => b.kind === "noSlots" || b.kind === "needsSave") ? (
         <Button small kind="ghost" onClick={() => setTick((n) => n + 1)}>
           {m.recheck}
         </Button>
@@ -656,7 +658,7 @@ export function MigrateDialog({
           <Hint text={s.cloudTarget} />
         </p>
       )}
-      {plan.base && !plan.same && !plan.toXbox && !plan.cloudTarget && !plan.needsFolder && (
+      {plan.base && !plan.same && !plan.toXbox && !plan.cloudTarget && !plan.needsFolder && !plan.needsSave && (
         <p className="caption mig-base">
           <Icon name="folder" size={14} />
           <code title={plan.base}>{plan.base}</code>
@@ -668,7 +670,7 @@ export function MigrateDialog({
     </div>
   );
 
-  const keepLine = plan && hasTarget && (
+  const keepLine = plan && hasTarget && !plan.needsSave && (
     <p className="mig-keep">
       <Icon name="shield" size={14} />
       {plan.keep === "cloud"

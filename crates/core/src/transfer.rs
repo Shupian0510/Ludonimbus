@@ -243,6 +243,9 @@ pub enum Blocker {
     NeedsFolder { name: String },
     /// The Xbox version has no save slots yet: start it once and save.
     NoSlots { name: String },
+    /// The target keeps its progress in one file, a converted save takes the
+    /// name of its own, and it has none yet: start it once and save.
+    NeedsSave { name: String },
     /// Files whose slot the user still has to pick.
     Pick { count: usize },
     /// The two versions keep their saves in different formats and nothing
@@ -274,6 +277,9 @@ impl Blocker {
             ),
             Blocker::NoSlots { name } => {
                 crate::tr!("「{}」还没有存档位：先在这个版本里开一次游戏、存一次档", "\"{}\" has no save slots yet: start this version once and save", name)
+            }
+            Blocker::NeedsSave { name } => {
+                crate::tr!("「{}」还没有存档：先在这个版本里开一次游戏、存一次档", "\"{}\" has no save yet: start this version once and save", name)
             }
             Blocker::Pick { count } => crate::tr!("还有 {} 个文件要选存档位", "{} files still need a slot", count),
             Blocker::NoRule { from, to } => crate::tr!(
@@ -386,6 +392,9 @@ pub struct Plan {
     pub conversion: Option<Conversion>,
     /// Why they couldn't be ([`Blocker::Unconvertible`]).
     pub unconvertible: Option<String>,
+    /// Nothing says what the converted save is called in the target yet
+    /// ([`Blocker::NeedsSave`]).
+    pub needs_save: bool,
 }
 
 /// A save converted between two formats of a game's rule.
@@ -555,6 +564,10 @@ pub fn blockers(cfg: &AppConfig, req: &Request, probe: &dyn Probe) -> Vec<Blocke
 /// make, nothing that fits.
 fn plan_blockers(plan: &Plan, target: &str) -> Vec<Blocker> {
     let mut out = Vec::new();
+    if plan.needs_save {
+        out.push(Blocker::NeedsSave { name: target.to_string() });
+        return out;
+    }
     if let Some(reason) = &plan.unconvertible {
         out.push(Blocker::Unconvertible { reason: reason.clone() });
         return out;
@@ -1142,7 +1155,8 @@ fn cloud_build(ctx: &Ctx, src: &Loaded, target: &str) -> Result<(Plan, CloudWork
 /// Versions the user lets sync are converted by [`crate::converted`]
 /// instead, each time. `own`: the target's own save, named after when the
 /// rule names no file for a format of one file. What was converted, or why
-/// it couldn't be, goes into the plan.
+/// it couldn't be, goes into the plan, and so does that the target has no
+/// save to name one after yet.
 fn for_target(
     rule: &crosssaves::Rule,
     from: &str,
@@ -1157,6 +1171,10 @@ fn for_target(
     let input: crate::convert::Files = saves.into_iter().map(|(rel, d)| (rel, d.clone())).collect();
     let name = |id: &str| crate::convert::codec(id).map_or(id.to_string(), |c| c.name().to_string());
     let file = rule.file_names.get(to).cloned().or_else(own);
+    if file.is_none() && crate::convert::codec(&to_fmt).is_some_and(|c| c.needs_file()) {
+        plan.needs_save = true;
+        return Vec::new();
+    }
     match crate::convert::convert(&input, &from_fmt, &to_fmt, file.as_deref()) {
         Ok(out) => {
             plan.conversion = Some(Conversion { from: name(&from_fmt), to: name(&to_fmt), dropped: out.dropped });
