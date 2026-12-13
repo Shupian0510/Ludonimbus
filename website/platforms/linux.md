@@ -33,7 +33,7 @@ Steam Deck 上已经有 Decky Loader 的话，也可以不进桌面模式：先�
 
 在 DroidDeck 里打开时直接是[大屏幕模式](./handheld.md)，设备名默认是 DroidDeck，在设备列表里显示成掌机。新手引导的最后一步把 Ludonimbus 加到 Steam、装 Decky 插件（见[在 DroidDeck 里](#decky-droiddeck)），全程用手柄，不用切到桌面模式，也不用运行脚本。
 
-[夸克网盘](../clouds/quark.md)和[百度网盘](../clouds/baidu.md)在 DroidDeck 0.8 里要用 1.2.0 或更新的版本。
+[夸克网盘](../clouds/quark.md)和[百度网盘](../clouds/baidu.md)在 DroidDeck 0.8 里要用 1.2.0 或更新的版本。登录页上要打字时，从屏幕右边缘往里滑，在 DroidDeck 的菜单里点 PC keyboard。
 
 ## 第一次设置
 

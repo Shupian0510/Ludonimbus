@@ -33,7 +33,7 @@ In DroidDeck on Android, enter `Shupian0510/Ludonimbus` in **Add an app → GitH
 
 In DroidDeck it opens in [big screen mode](./handheld.md), the device is named DroidDeck by default and shows as a handheld in the device list. The last step of its first-run guide adds Ludonimbus to Steam and installs the Decky plugin (see [In DroidDeck](#decky-droiddeck)), all with the controller: no Desktop Mode, no script.
 
-In DroidDeck 0.8, [Quark](../clouds/quark.md) and [Baidu Netdisk](../clouds/baidu.md) need version 1.2.0 or newer.
+In DroidDeck 0.8, [Quark](../clouds/quark.md) and [Baidu Netdisk](../clouds/baidu.md) need version 1.2.0 or newer. To type on their sign-in pages, swipe in from the right edge of the screen and pick PC keyboard in DroidDeck's menu.
 
 ## First setup
 
