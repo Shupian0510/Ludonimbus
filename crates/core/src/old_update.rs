@@ -255,8 +255,9 @@ fn go_on(home: Option<&Path>, exe: &Path, args: &[OsString]) -> anyhow::Error {
         return anyhow!(Command::new(exe).args(args).exec()).context(exe.display().to_string());
     };
     if bus_is_gone() {
+        let app = home.join("app");
         let mut cmd = paths::host_command("dbus-run-session");
-        let _ = cmd.arg("--").arg(home.join("app").join("AppRun")).args(args).env_remove(BUS).exec();
+        let _ = cmd.arg("--").arg(app.join("AppRun")).args(args).env_remove(BUS).current_dir(app).exec();
     }
     droiddeck::start_over(home)
 }

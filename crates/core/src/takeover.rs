@@ -83,15 +83,19 @@ pub(crate) fn end_plugins_service(app: &Path) {
 }
 
 /// The background services the Decky plugin started from the folder `app`,
-/// by their command line and what AppRun notes of the folder.
+/// by their command line and what AppRun notes of the folder. By the folder
+/// itself: where DroidDeck runs its Linux without proot, AppRun knows it by
+/// Android's path to it, and no path tells that the two are the same.
 #[cfg(target_os = "linux")]
 fn plugins_services(proc: &Path, app: &Path) -> Vec<u32> {
-    let real = |dir: &Path| std::fs::canonicalize(dir).ok();
+    use std::os::unix::fs::MetadataExt;
+    let folder = |dir: &Path| std::fs::metadata(dir).ok().map(|m| (m.dev(), m.ino()));
+    let Some(this) = folder(app) else { return Vec::new() };
     let is_one = |dir: &Path| {
         let args = entries(&dir.join("cmdline"));
         args.first().is_some_and(|p| Path::new(p).file_name().is_some_and(|n| n == "ludonimbus-app"))
             && [crate::service::AGENT_ARG, crate::headless::PARENT_ARG].iter().all(|a| args.iter().any(|b| a == b))
-            && entries(&dir.join("environ")).iter().any(|v| v.strip_prefix("APPDIR=").is_some_and(|d| real(Path::new(d)) == real(app)))
+            && entries(&dir.join("environ")).iter().any(|v| v.strip_prefix("APPDIR=").is_some_and(|d| folder(Path::new(d)) == Some(this)))
     };
     processes(proc).filter(|(_, dir)| is_one(dir)).map(|(pid, _)| pid).collect()
 }

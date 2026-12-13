@@ -236,9 +236,12 @@ fn file_id(_: &Path) -> Option<(u64, u64)> {
 /// `home` is from before the update ([`home`], [`Own`]): this process's own
 /// program is gone by now, and the system names the place it was last in.
 pub fn start_over(home: &Path) -> anyhow::Error {
+    let app = home.join("app");
     // AppRun, not the program: WebKit finds its own programs only that way.
-    let mut cmd = paths::host_command(home.join("app").join("AppRun"));
-    cmd.args(std::env::args_os().skip(1));
+    let mut cmd = paths::host_command(app.join("AppRun"));
+    // From there, as DroidDeck's script does it: AppRun went into the old
+    // version's `usr`, which is gone.
+    cmd.args(std::env::args_os().skip(1)).current_dir(app);
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
