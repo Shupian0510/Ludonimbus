@@ -1,4 +1,0 @@
-# What `cargo clippy` refuses in this repository; the reason says what to use.
-disallowed-methods = [
-    { path = "std::process::Command::current_dir", reason = "the folder isn't found in DroidDeck; use ludonimbus_core::paths::start_in" },
-]

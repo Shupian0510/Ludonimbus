@@ -74,7 +74,7 @@ DroidDeck 也在同一台虚拟机里试过，用的是照它的源码写的假 
 
 大屏幕模式打开后自己检查 Ludonimbus 和 Decky 插件有没有新版本，弹窗问一次；DroidDeck 里能在应用里更新了。
 
-自动测试：`crates/core/src/droiddeck.rs`（换成新版本、解不开时什么也不变、DroidDeck 列表里的版本跟着改、退出后结束启动脚本）。2026-12-12 在 SteamOS 虚拟机里用测试密钥和本地的更新服务器，从 1.2.0-rc.90 更新到 1.2.0，三种情况都走通了，Decky 插件也都跟着更新：DroidDeck 的文件夹加上它自己的启动脚本、从 Steam 打开；装好的 AppImage（和 Deck 一样）；从 DroidDeck 的列表打开、普通窗口。真的 Deck、DroidDeck 和 ARM 上没有试过。
+自动测试：`crates/core/src/droiddeck.rs`（换成新版本、解不开时什么也不变、DroidDeck 列表里的版本跟着改、退出后结束启动脚本）。2026-12-12 在 SteamOS 虚拟机里用测试密钥和本地的更新服务器，从 1.2.0-rc.90 更新到 1.2.0，三种情况都走通了，Decky 插件也都跟着更新：DroidDeck 的文件夹加上它自己的启动脚本、从 Steam 打开；装好的 AppImage（和 Deck 一样）；从 DroidDeck 的列表打开、普通窗口。同一天又在 GitHub 的 ARM 机器上，用 DroidDeck 0.8.0085 的 Linux 系统和启动脚本、不经过 proot，从一个候选版更新到下一个：从 Steam 和从列表打开都走通了。真的 Deck 和手机上没有试过。
 
 1.1.1 和更早的版本在 DroidDeck 里（ARM64）也能一键更新到这一版：它们下载到的是一个自己会装好的更新包（[development.md](development.md) 的「旧版在 ARM 上更新」）。自动测试：`crates/old-update/tests/takes_its_place.rs`、`plugin-decky/test_main.py`（发布脚本写出来的清单，面板读得到自己的条目）；每次发布构建还在 ARM 机器上从旧版会写的两个位置各启动它一次。2026-12-12 在 GitHub 的 ARM 机器上用正式发布的 1.1.1 试过（原样，断网，github.com 由那台机器自己扮演），用的是 DroidDeck 0.8.0085 的 Linux 系统和启动脚本，不经过 proot，并照安卓的规定不让数据文件夹里的程序直接运行：从 Steam 打开（带着旧插件的后台服务）、从列表打开、空间不够（说明原因，腾出空间再打开就装上了），还有 ARM64 电脑上的 AppImage 文件。真的手机上没有试过。
 

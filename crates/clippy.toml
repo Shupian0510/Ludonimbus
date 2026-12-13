@@ -1,3 +1,6 @@
+# Clippy reads the nearest of these files and no other: the app has its own
+# in app/src-tauri.
+#
 # Requests go through ludonimbus_core::web::builder(), which trusts the
 # system's certificates too; ureq's own agents don't.
 disallowed-methods = [
@@ -11,4 +14,5 @@ disallowed-methods = [
   { path = "ureq::put", reason = "use ludonimbus_core::web::builder()" },
   { path = "ureq::patch", reason = "use ludonimbus_core::web::builder()" },
   { path = "ureq::delete", reason = "use ludonimbus_core::web::builder()" },
+  { path = "std::process::Command::current_dir", reason = "in DroidDeck the folder isn't found; use ludonimbus_core::paths::start_in" },
 ]
