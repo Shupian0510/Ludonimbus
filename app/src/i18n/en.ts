@@ -838,7 +838,7 @@ export const handheld: typeof Zh.handheld = {
       webdav: "A NAS, Nextcloud, OpenList or another WebDAV server",
       s3: "MinIO, Alibaba Cloud OSS, Tencent COS, Cloudflare R2",
       google: "Sign in on your phone or in the browser",
-      quark: "Scan with the Quark app (experimental)",
+      quark: "Scan with the Quark app, or use a phone number (experimental)",
       baiduOpenList: "Sign in with a Baidu account (experimental)",
       folder: "A folder OneDrive, Dropbox and the like keep in sync, or an SD card",
     },
@@ -1651,13 +1651,13 @@ export const cloud: typeof Zh.cloud = {
   quark: {
     experimental: "Experimental",
     intro:
-      "Sign in by scanning a QR code with the Quark app. Quark has no official API for third-party apps, so Ludonimbus connects through the open-source tool OpenList; saves go in the \"Ludonimbus\" folder of your drive. Uploads are slower than with other clouds, about 10 seconds per save version.",
+      "Sign in by scanning a QR code with the Quark app, or with a phone number. Quark has no official API for third-party apps, so Ludonimbus connects through the open-source tool OpenList; saves go in the \"Ludonimbus\" folder of your drive. Uploads are slower than with other clouds, about 10 seconds per save version.",
     needComponent: (size, license) =>
       `The first time, the OpenList component has to be downloaded (${size}, from OpenList's official GitHub releases, open-source ${license}); its SHA-256 is checked. It runs only on this PC, and only Ludonimbus can use it.`,
     project: "OpenList project page",
     downloading: (pct, done, total) => `Downloading OpenList… ${pct}% (${done} / ${total})`,
     preparing: "Preparing…",
-    waiting: "Scan the QR code in the window that opened, with the Quark app…",
+    waiting: "Sign in to Quark in the window that opened: scan the QR code with the Quark app, or press 手机登录 to use a phone number…",
     downloadConnect: "Download and connect",
     pickZip: "Use a downloaded package…",
   },

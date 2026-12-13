@@ -19,6 +19,7 @@ mod nx;
 mod pads;
 mod quark_login;
 mod savelibrary;
+mod sign_in_window;
 mod steam_plugin;
 mod updater;
 mod watcher;

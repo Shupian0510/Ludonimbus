@@ -9,7 +9,7 @@ Saves are usually small (a few KB to tens of MB) and old automatic versions are 
 | Cloud | How you connect | Good for | Notes |
 |---|---|---|---|
 | [Google Drive](./google-drive.md) | Sign in in the browser | Most people outside mainland China | 15 GB free; Ludonimbus only sees the files it created or you choose |
-| [Quark](./quark.md) | Scan a QR code with the Quark app | Quark users (mostly in China) | Experimental; connects through an OpenList that Ludonimbus runs; uploads are slower than other clouds (about 10 s per version) |
+| [Quark](./quark.md) | Scan a QR code with the Quark app, or a phone number | Quark users (mostly in China) | Experimental; connects through an OpenList that Ludonimbus runs; uploads are slower than other clouds (about 10 s per version) |
 | [NAS (Synology / QNAP)](./webdav.md#synology) | WebDAV (or MinIO) | You have a NAS at home | Using it away from home needs remote access to the NAS |
 | [Nextcloud](./webdav.md#nextcloud) | WebDAV | Self-hosted cloud | Use an app password if two-factor sign-in is on |
 | [Jianguoyun](./webdav.md#jianguoyun) | WebDAV, account + app password | Users in mainland China | The free plan has monthly upload / download limits |
@@ -24,7 +24,7 @@ Saves are usually small (a few KB to tens of MB) and old automatic versions are 
 - **You already use the OneDrive or Dropbox desktop app**: pick its sync folder, see [Local / synced folder](./folder.md).
 - **You have a NAS**: Synology and QNAP both have [WebDAV](./webdav.md) built in, and your saves stay at home.
 - **You already have object storage**: use [S3-compatible storage](./s3.md).
-- **You use Quark or Baidu Netdisk**: [Quark](./quark.md) signs in with a QR code, [Baidu Netdisk](./baidu.md) with your Baidu account (both experimental).
+- **You use Quark or Baidu Netdisk**: [Quark](./quark.md) signs in with a QR code or a phone number, [Baidu Netdisk](./baidu.md) with your Baidu account (both experimental).
 - **You want Aliyun Drive**: mount the netdisk in [OpenList / AList](./webdav.md#openlist), then connect over WebDAV.
 
 ::: tip Several PCs

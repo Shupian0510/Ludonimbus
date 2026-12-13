@@ -84,6 +84,10 @@ DroidDeck 0.8 起不用 proot：Linux 里的程序直接跑在安卓的内核上
 
 Go 程序不经过 C 库，自己直接找内核，那个库一个路径也翻译不到。OpenList（夸克和百度网盘要用）就是：对它来说没有 `/root`，只有启动它时所在的文件夹。所以 [`core::openlist`](../crates/core/src/openlist.rs) 在自己的文件夹里启动它，给它的路径全是相对的：`--data`，还有它 `config.json` 里的那几个；1.1.1 和更早的版本写进去的完整路径，每次启动前改过来。域名和证书不用管：DroidDeck 给每个程序设好了 `GODEBUG=netdns=cgo` 和 `SSL_CERT_FILE`。测试是 `crates/core/tests/openlist_local.rs`（要下载 OpenList，平时不跑）。在电脑上模拟 DroidDeck 时，程序外面也要换成安卓那样的根目录，不然 Go 程序会用到电脑自己的 `/etc`、`/root`，看起来能用。
 
+**游戏什么时候算结束**：Linux 上，启动包装器等到游戏留下的所有进程都结束（`PR_SET_CHILD_SUBREAPER`，游戏的启动器常常先退出）。包装器自己启动、会一直开着的程序也在这些进程里，不能等：启动后马上用 `process::not_the_games` 记下来，OpenList 就是这样。漏了的话游戏退出以后包装器不结束，Steam 一直显示它在运行，存档也不上传。
+
+**登录窗口里没有音视频**：Linux 的 AppImage 不带 GStreamer 的插件，WebKitGTK 要靠它们放音视频。没有插件时，网页里的 `<video>` 一有内容要放，显示网页的那个进程就会结束，窗口一片空白，日志里是 `GStreamer element autoaudiosink not found`（2026-12-13 夸克的登录页就是这样）。所以别人的网页一律从 [`sign_in_window.rs`](../app/src-tauri/src/sign_in_window.rs) 打开：它在 Linux 上关掉音视频，再补上几个什么也不做的播放函数。开发机上一般装着这些插件，看不出问题；用 `GST_PLUGIN_SYSTEM_PATH_1_0=/nonexistent GST_PLUGIN_PATH_1_0=/nonexistent GST_REGISTRY=/tmp/none` 启动应用，就和 AppImage 里一样。
+
 **旧版在 ARM 上更新**（[`core::old_update`](../crates/core/src/old_update.rs)，程序是 [`crates/old-update`](../crates/old-update/)）：1.1.1 和更早的版本（还有 1.2.0-rc.51 和更早的候选版）不知道上面这些，更新时把下载的文件整个写到正在运行的程序上，从那里重新启动，自己退出。在 DroidDeck 里那是 `app/usr/bin/ludonimbus-app`，写上去的是 AppImage 的话，以后打开只说 `Cannot mount AppImage`（2026-12-12 用 1.1.1 的代码在虚拟机里试出来的）。旧版已经改不了了，能换的是它下载的东西：它读的 `linux-aarch64` 指向 `Ludonimbus-X.Y.Z-aarch64.in-app-update`，一个小程序后面接着整个 AppImage。旧版照样验签、写好、启动它，它看自己在哪里，把 AppImage 放到该在的地方，再启动新版本：
 
 - 在 DroidDeck 的文件夹里：像上面那样解开，换掉 `app` 里的东西，改好列表记着的版本。旧版退出以后，DroidDeck 的启动脚本发现没有程序从 `app` 里运行就结束会话；它先列出所有进程，再一个一个看，在手机上要几秒，中途才来接替的进程不在它的名单里（2026-12-12 在 ARM 机器上碰到过）。所以从旧版启动它到新版本退出，在那里的一直是这同一个进程：它先 `exec` 成放在 `app` 里的一份自己（`.ludonimbus-hold-<进程号>`，换的时候留着不动），新版本是它的子进程，退出以后它才删掉那一份、跟着退出。旧版的后台服务不会发现程序换了，由它结束，Decky 插件会启动新的；启动脚本给旧版开的 D-Bus 总线随旧版一起结束了，它给新版另开一个。解开要几秒，这时有一个小窗口写着正在更新。

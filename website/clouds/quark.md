@@ -11,7 +11,7 @@
 1. 打开「设置 → 云盘」，找到「夸克网盘（实验性）」。中文界面的[首次使用引导](../guide/first-run.md)里，第一个推荐的也是它。
 2. 第一次使用要下载 OpenList 组件：点「下载组件并连接」。组件约 57 MB，来自 OpenList 在 GitHub 的官方发布页，下载后会校验 SHA-256。
    - GitHub 下载太慢时，可以先在浏览器里下载 [openlist-windows-amd64.zip](https://github.com/OpenListTeam/OpenList/releases/download/v4.2.10/openlist-windows-amd64.zip)（OpenList v4.2.10 的官方安装包），再点「GitHub 下载太慢？选择已下载的安装包…」选择它。不是这个版本的文件会被拒绝。
-3. 弹出「登录夸克网盘」窗口，显示夸克网盘的官方网页。用夸克 App 扫码登录（也可以用网页上的其他登录方式）。
+3. 弹出「登录夸克网盘」窗口，显示夸克网盘的官方网页。用夸克 App 扫码登录；扫不了码时（比如就在这台手机的 DroidDeck 里），点「手机登录」用手机号登录。
 4. 登录后窗口自动关闭，设置页显示「已连接夸克网盘」。
 
 ![设置 → 云盘 → 夸克网盘](/screenshots/zh-CN/settings-cloud-quark.png)
@@ -19,6 +19,8 @@
 ![「登录夸克网盘」窗口](/screenshots/zh-CN/quark-login-window.png)
 
 登录过程中可以点「取消」，或者直接关掉登录窗口。
+
+Linux（包括 Steam Deck 和 DroidDeck）上，这个窗口在 1.1.1 和更早的版本里是空白的，请更新到 1.2.0 或更新的版本。
 
 ## 存档放在哪里
 
