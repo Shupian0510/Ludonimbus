@@ -435,6 +435,11 @@ pub fn ensure_running() -> Result<Running> {
     }
     let mut child = cmd.spawn().map_err(|e| anyhow!(Unavailable(tr!("无法启动 OpenList：{e}", "Couldn't start OpenList: {e}"))))?;
     let pid = child.id();
+    // Noted before it answers: when this program ends meanwhile (the big
+    // screen opened and closed at once), OpenList doesn't stay behind.
+    (st.port, st.pid) = (port, Some(pid));
+    save_state(&st).inspect_err(|_| drop(child.kill()))?;
+    STARTED_HERE.store(true, Ordering::SeqCst);
     let started = Instant::now();
     while !ping(port) {
         let ended = child.try_wait().ok().flatten();
@@ -451,11 +456,8 @@ pub fn ensure_running() -> Result<Running> {
         }
         std::thread::sleep(Duration::from_millis(200));
     }
-    st.port = port;
-    st.pid = Some(pid);
     st.admin_created = true;
     save_state(&st)?;
-    STARTED_HERE.store(true, Ordering::SeqCst);
     crate::logger::log("openlist", format!("started on port {port} (pid {pid})"));
     Ok(Running { port, started: true })
 }
