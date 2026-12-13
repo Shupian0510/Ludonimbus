@@ -448,3 +448,100 @@ fn a_version_does_not_take_the_key_of_another_platform_s() {
     xbox.exe = Some(PathBuf::from(if cfg!(windows) { "C:/XboxGames/Denshattack!/Content/gamelaunchhelper.exe" } else { "/x/gamelaunchhelper.exe" }));
     assert_eq!(games::free_key(&cfg, "denshattack", &xbox), "denshattack");
 }
+
+const PRIME: &str = "010012101468c000";
+
+/// The Switch's own saves of a game, put in the cloud the way its card is.
+fn switch_saves(tmp: &Path, key: &str, save: &str) {
+    let nand = tmp.join("nand").join(key);
+    write(&nand.join("save.bin"), save.as_bytes());
+    let mut g = entry(key, &nand.join("none.exe"));
+    g.name = "METROID PRIME REMASTERED".into();
+    g.exe = None;
+    g.saves = vec![format!("{{nxsave-{PRIME}}}/**")];
+    g.roots.insert(format!("nxsave-{PRIME}"), nand.to_string_lossy().into_owned());
+    config::update(|c| {
+        c.games.push(g);
+        Ok(())
+    })
+    .unwrap();
+    upload(key);
+}
+
+/// A Switch's save goes into the game's recompilation, which keeps the very
+/// same files (`rules/games`): the program found here or picked is added as
+/// the version it is, shares the Switch's line, and has the save at once. One
+/// that never ran has it with its first sync after that: before, nothing says
+/// in which of its places it keeps saves, unless another device of the user
+/// has it already and noted the folder on the line.
+#[test]
+fn a_switch_save_goes_into_the_recompilation() {
+    let _one = one();
+    let dir = tempfile::tempdir().unwrap();
+    let tmp = dir.path();
+    device(tmp, "a");
+    switch_saves(tmp, "prime", "from the Switch");
+
+    // Started before or not, found by the scan or picked by the user.
+    for (n, (picked, started)) in [(true, false), (true, true), (false, false), (false, true)].into_iter().enumerate() {
+        let name = format!("b{n}");
+        device(tmp, &name);
+        let list = read_list();
+        let card = list.games.iter().find(|g| g.key == "prime").unwrap();
+        assert!(card.adapter.is_none(), "the Switch's own card");
+        let exe = tmp.join(&name).join("PrimeRecomp").join("primerecomp.exe");
+        write(&exe, b"exe");
+        let folder = exe.with_file_name("save").join("save_0");
+        if started {
+            fs::create_dir_all(&folder).unwrap();
+        }
+        let item = match picked {
+            true => Item { key: "prime".into(), found: None, exe: Some(exe.clone()) },
+            false => Item { key: "prime".into(), found: Some(Found { adapter: Some("primerecomp".into()), ..found("PrimeRecomp", &exe) }), exe: None },
+        };
+        let (ends, told) = import(&[item]);
+        let key = ends[0].added.clone().unwrap();
+        if started || n > 0 {
+            assert_eq!(ends[0].step, Step::Taken, "{name}: {told:?}");
+        } else {
+            assert_eq!(ends[0].step, Step::Added, "{name}: {told:?}");
+            assert!(!folder.exists(), "{name}: nothing is written on a guess");
+            fs::create_dir_all(&folder).unwrap();
+            let ctx = Ctx::load().unwrap();
+            let o = sync::sync(&ctx, &ctx.game(&key).unwrap(), Resolution::Auto, Trigger::SyncNow).unwrap();
+            assert!(matches!(o, Outcome::Pulled { .. }), "{name}: {o:?}");
+        }
+        assert_eq!(fs::read_to_string(folder.join("save.bin")).unwrap(), "from the Switch", "{name}");
+        let g = config::load().unwrap().game(&key).unwrap().clone();
+        assert_eq!((g.adapter.as_deref(), g.saves.len()), (Some("primerecomp"), 0), "{name}: its own rule and folders");
+        assert!(!g.bind.is_empty(), "{name}: on the Switch's line");
+
+        // What is played there goes on on that line.
+        write(&folder.join("save.bin"), format!("played on {name}").as_bytes());
+        upload(&key);
+        device(tmp, "a");
+        let ctx = Ctx::load().unwrap();
+        let o = sync::sync(&ctx, &ctx.game("prime").unwrap(), Resolution::Auto, Trigger::SyncNow).unwrap();
+        assert!(matches!(o, Outcome::Pulled { .. }), "{name}: {o:?}");
+        write(&tmp.join("nand").join("prime").join("save.bin"), b"from the Switch");
+        upload("prime");
+    }
+
+    // Other progress there already: nothing is written over it.
+    device(tmp, "c");
+    read_list();
+    let exe = tmp.join("c").join("PrimeRecomp").join("primerecomp.exe");
+    write(&exe, b"exe");
+    write(&exe.with_file_name("save").join("save_0").join("save.bin"), b"mine");
+    let (ends, _) = import(&[Item { key: "prime".into(), found: None, exe: Some(exe.clone()) }]);
+    assert_eq!(ends[0].step, Step::Compare);
+    assert_eq!(fs::read_to_string(exe.with_file_name("save").join("save_0").join("save.bin")).unwrap(), "mine");
+
+    // A program that is neither: said what is needed.
+    device(tmp, "d");
+    read_list();
+    let other = tmp.join("d").join("other.exe");
+    write(&other, b"exe");
+    let (ends, _) = import(&[Item { key: "prime".into(), found: None, exe: Some(other) }]);
+    assert!(matches!(&ends[0].step, Step::Failed { message } if message.contains("Ryujinx")), "{:?}", ends[0].step);
+}

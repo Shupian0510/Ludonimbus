@@ -1,0 +1,21 @@
+# Mario Strikers: Battle League keeps one file, strkrs.save, on the Switch and in
+# StrikersRecomp's userdata/save alike.
+# How a game's rule is written: rules/README.md.
+id: mario-strikers-battle-league
+name: "Mario Strikers: Battle League"
+names:
+  zh-CN: 马力欧激战前锋 战斗联赛
+ids:
+  - nx:010019401051C000
+  - adapter:strikers-recomp
+lines:
+  - id: main
+    platforms:
+      switch: { saves: "{nxsave}" }
+      strikers-recomp: { saves: userdata/save }
+    checked:
+      strikers-recomp-switch: >-
+        untested. MTG9T4/strikers-recomp docs/PLAYING.md (2026-12-13): it takes
+        the strkrs.save of Ryujinx, yuzu, Eden or a Switch backup; its source
+        puts that file into userdata/save as it is. Not yet tried with
+        Ludonimbus.

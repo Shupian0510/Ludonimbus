@@ -3,26 +3,29 @@
 // platform's saves, into which game on this PC, one button. A game that was
 // just installed and never started is found too, and so is the version Steam
 // installed here: it joins the library as Steam's own game, backed up or
-// synced as the user picks (its saves stay the ones here). Below it: the
+// synced as the user picks (its saves stay the ones here). A version already in
+// the library that keeps the very same files (a Switch game's recompilation)
+// gets them by syncing with these. Below it: the
 // game's versions and playtime from the cloud, installing the game itself
 // from a backup, and the saves themselves.
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { api, CloudGameInfo, CloudOnlyView, errorText, type Found, type OtherInstall, Overview, ShortcutView, type SteamCloudApp } from "../api";
 import { forgetScan, quickScan } from "../cloudImport";
-import { matchCloud, steamGame } from "../cloudMatch";
+import { joinVersion } from "../cloudJoin";
+import { keepsAlike, matchCloud, steamGame } from "../cloudMatch";
 import { bytes, duration, playtimeSources, playtimeTip } from "../format";
 import { startImport, useImportRows } from "../importRun";
 import { msg, useT } from "../i18n";
 import { AccountPicker, useAccounts } from "./AddGame";
 import { importText } from "./CloudFound";
-import { CloudDevices, familyOf, variantLabel, VersionSwitch } from "./SaveLibrary";
+import { CloudDevices, familyOf, type Member, variantLabel, VersionSwitch } from "./SaveLibrary";
 import { Saves } from "./Saves";
 import { TakeOverDialog } from "./SteamCloud";
 import { Bars, DeviceChip, Stat, When } from "./kit";
 import { Button, Hint, Icon, Modal, Spinner, useUi } from "./ui";
 
-/** Where the saves go on this PC: the game found here, the version Steam installed here, a program the user picks, or nowhere yet. */
-type Target = "found" | "steam" | "picked" | "none";
+/** Where the saves go on this PC: the game found here, the version Steam installed here, another version in the library (`version:<key>`), a program the user picks, or nowhere yet. */
+type Target = "found" | "steam" | "picked" | "none" | `version:${string}`;
 
 export function CloudGameDetail({
   game,
@@ -92,14 +95,22 @@ export function CloudGameDetail({
   const [taking, setTaking] = useState<{ key: string; name: string } | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
   const [target, setTarget] = useState<Target | null>(null);
-  // Until the user chooses: the version on the platform the saves were made
-  // on (Steam's), the game found here, else the saves alone.
-  const chosen: Target = target ?? (steamInstall && (game.installedBy === "steam" || !match) ? "steam" : match ? "found" : "none");
-
-  // The platforms the cloud has saves of, and the versions already on this PC (cross-platform goes through their page).
+  // The platforms the cloud has saves of, and the versions already on this PC:
+  // those that keep the very same files can take these, the others need a
+  // conversion (through their page).
   const family = useMemo(() => familyOf(overview, game.key), [overview, game.key]);
   const inCloud = family.filter((m) => !!m.cloud);
   const onThisPc = family.filter((m) => !!m.game);
+  const alike = onThisPc.filter((m) => keepsAlike(game, m.game?.format.scope));
+  // A console's own saves are no game here without a program that plays them.
+  const needsProgram = game.source.kind === "console";
+  // Until the user chooses: the version on the platform the saves were made
+  // on (Steam's), the game found here, a version in the library with the same
+  // files, else the saves alone.
+  const chosen: Target | null =
+    target ??
+    (steamInstall && game.installedBy === "steam" ? "steam" : match ? "found" : alike.length > 0 ? `version:${alike[0].key}` : steamInstall ? "steam" : needsProgram ? null : "none");
+  const version = alike.find((m) => chosen === `version:${m.key}`);
 
   /**
    * 「恢复」: the game joins this PC, as the one found here or with the
@@ -117,7 +128,16 @@ export function CloudGameDetail({
     if (end.added) await onAdded(end.added);
   };
 
-  const restoreChosen = () => restore({ found: chosen === "found" ? match : undefined, exe: chosen === "picked" && picked ? picked : undefined });
+  const restoreChosen = () => (version ? restoreVersion(version) : restore({ found: chosen === "found" ? match : undefined, exe: chosen === "picked" && picked ? picked : undefined }));
+
+  /** Into a version of the library that keeps the very same files: the two sync from now on. */
+  const restoreVersion = async (m: Member) => {
+    const end = await joinVersion(game, m);
+    ui.toast(end.text, end.tone);
+    if (!end.done) return;
+    await onChanged();
+    onOpen(m.key);
+  };
 
   /** Into a shortcut the scan didn't match by itself: it keeps its place in Steam. */
   const restoreShortcut = (sc: ShortcutView) =>
@@ -260,7 +280,10 @@ export function CloudGameDetail({
                 {steamInstall && option("steam", steamInstall.name, null, t.onboarding.games.here, { logo: steamInstall.logo, label: steamInstall.storeName })}
                 {match && option("found", match.name, match.exe ?? match.install, t.onboarding.games.here)}
                 {picked && option("picked", picked.split(/[\\/]/).pop() ?? picked, picked)}
-                {option("none", s.addWithout, null)}
+                {alike.map((m) => (
+                  <Fragment key={m.key}>{option(`version:${m.key}`, variantLabel(m), m.game?.exe ?? null, s.inLibrary)}</Fragment>
+                ))}
+                {!needsProgram && option("none", s.addWithout, null)}
               </div>
               {chosen === "steam" && (
                 <div className="restore-steam">
@@ -285,7 +308,7 @@ export function CloudGameDetail({
                 <Button small icon="steam" onClick={() => setShortcuts(true)}>
                   {s.pickShortcut}…
                 </Button>
-                {onThisPc.map((m) => (
+                {onThisPc.filter((m) => !alike.includes(m)).map((m) => (
                   <Button key={m.key} small icon="transfer" onClick={() => onOpen(m.key)} title={t.sources.versionHint}>
                     {s.crossTo(variantLabel(m))}
                   </Button>
@@ -297,14 +320,14 @@ export function CloudGameDetail({
           <div className="restore-foot">
             <span className="caption">
               <Icon name="shield" size={14} />
-              {chosen === "steam" ? (mode === "sync" ? (cloudUsed ? u.syncTitle : u.syncNoCloudTitle) : u.backupTitle) : game.source.kind === "xbox" ? s.restoreXbox : s.restoreSafe}
+              {chosen === "steam" ? (mode === "sync" ? (cloudUsed ? u.syncTitle : u.syncNoCloudTitle) : u.backupTitle) : game.source.kind === "xbox" ? s.restoreXbox : chosen === null && found ? s.restoreNeedsProgram : version ? s.restoreVersion : s.restoreSafe}
             </span>
             {chosen === "steam" ? (
               <Button kind="primary" icon={mode === "sync" ? "sync" : "cloud"} onClick={restoreSteam}>
                 {mode === "sync" ? s.restoreSteamSync : s.restoreSteamBackup}
               </Button>
             ) : (
-              <Button kind="primary" icon="download" onClick={restoreChosen} busyText={row ? importText(row.step) : t.hub.activity.restoring}>
+              <Button kind="primary" icon="download" disabled={chosen === null} onClick={restoreChosen} busyText={row ? importText(row.step) : t.hub.activity.restoring}>
                 {t.saves.makeCurrent}
               </Button>
             )}

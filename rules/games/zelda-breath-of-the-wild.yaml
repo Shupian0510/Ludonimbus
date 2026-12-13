@@ -1,0 +1,21 @@
+# Breath of the Wild keeps option.sav and a folder per slot (0 to 5), on the
+# Switch and in Savage Wind's save_0 alike. (The Wii U's saves are another format.)
+# How a game's rule is written: rules/README.md.
+id: zelda-breath-of-the-wild
+name: "The Legend of Zelda: Breath of the Wild"
+names:
+  zh-CN: 塞尔达传说 旷野之息
+ids:
+  - nx:01007EF00011E000
+  - adapter:botw-vr-recomp
+lines:
+  - id: main
+    platforms:
+      switch: { saves: "{nxsave}" }
+      botw-vr-recomp: { saves: save/save_0 }
+    checked:
+      botw-vr-recomp-switch: >-
+        untested. Revivedx/SavageWindRecomp docs/saves.md and
+        docs/save-converter.md (2026-12-13): save_0 holds the slots and
+        option.sav as the Switch game writes them; only Wii U saves need its
+        converter. Not yet tried with Ludonimbus.

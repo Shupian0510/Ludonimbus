@@ -13,7 +13,7 @@
 # 字段：
 #   match      用来从 Steam 快捷方式识别游戏：
 #                exe      文件名（可以列多个；* 匹配任意字符），或相对 {install} 的路径（game/x.exe）
-#                sibling  同目录必须有的文件（可选）
+#                sibling  同目录必须有的文件或文件夹（可选）
 #                args     启动参数里必须包含的文字（可选）
 #   recomplauncher  RecompLauncher 里的游戏 id（它建的 Steam 快捷方式是 recomplauncher.exe --play <id>）
 #   saves      要同步的存档
@@ -181,13 +181,15 @@
 
 # morerokk/MHGURecomp：%APPDATA%\MHGURecomp\save\（Linux ~/.local/share/MHGURecomp/save/），
 # 存档本身是 save_0\ 里的 system 和 system_backup；好友码 friends-id.bin 也在 save\ 里。
+# khorne-hub/gu-native（MHGU.exe）用的是同一个文件夹、同样的文件（README 的 Saves 一行，2026-12-13），
+# 两个程序读写同一份存档，所以是同一条规则。
 - key: mhgurecomp
   name: Monster Hunter Generations Ultimate
   platform: MHGU Recomp（Switch）
-  recomplauncher: [mhgurecomp]
-  match: { exe: [mhgurecomp.exe, mhgurecomp] }
+  recomplauncher: [mhgurecomp, gu-native]
+  match: { exe: [mhgurecomp.exe, mhgurecomp, MHGU.exe] }
   saves: ["{appdata}/MHGURecomp/save/**", "{localappdata}/MHGURecomp/save/**"]
-  waitFor: [mhgurecomp.exe, mhgurecomp]
+  waitFor: [mhgurecomp.exe, mhgurecomp, MHGU.exe]
 
 # OpenSmash-Ultimate/ssbu-recomp：build\saves\save\（或安装位置下的 saves\save\），
 # 里面是 Switch 存档的 save_data 文件夹；saves\ 下的 save.work.<数字> 是临时文件。
@@ -199,13 +201,41 @@
   saves: ["{install}/saves/save/**", "{install}/build/saves/save/**"]
   waitFor: [ssbu_native.exe, ssbu_user.exe]
 
+# lasrecomp.exe 是好几个项目的程序名：LAS Recomp（织梦岛）和从它改出来的 ZA Recomp、Arceuszada、
+# Dreamstar Recomp（星之卡比 新星同盟）、FASTRMX…… 只看名字会把别的游戏当成 Z-A，存档就串了，
+# 所以都要看旁边有没有那个项目才有的文件（2026-12-13 按各发布包的文件列表核对）。没有的不认。
+
+# CarlosExabyte/Arceuszada：从 ZA Recomp 改的，za-default.ini 也在，所以要排在它前面。
+- key: arceuszada
+  name: "Pokémon Legends: Arceus"
+  platform: Arceuszada（Switch）
+  recomplauncher: [arceuszada]
+  match: { exe: lasrecomp.exe, sibling: recompilar_arceus.bat }
+  saves: ["{install}/save/**"]
+  exclude: ["{install}/save/backups/**"]
+  waitFor: [lasrecomp.exe]
+
 # Hexveil404/PokeZ-ARecomp：lasrecomp.exe 旁边的 save\save_0\，「和 Switch 上的一样，不用转换」。
+# 从 RecompLauncher 启动时在它给的 {data}（recompdata\）里。
 - key: pokez-arecomp
   name: "Pokémon Legends: Z-A"
   platform: ZA Recomp（Switch）
   recomplauncher: [pokez-arecomp]
-  match: { exe: lasrecomp.exe }
-  saves: ["{install}/save/**"]
+  match: { exe: lasrecomp.exe, sibling: za-default.ini }
+  saves: ["{install}/save/**", "{install}/recompdata/save/**"]
+  exclude: ["{install}/save/backups/**", "{install}/recompdata/save/backups/**"]
+  waitFor: [lasrecomp.exe]
+
+# peiikai/LASRecomp（README「Where files live」：程序旁边；Linux ~/.local/share/lasrecomp/）。
+# jacquesdupontd/zelda-inside-the-dream 是它的第一人称版，程序名、位置、存档都一样。
+# rando-gen 是它的随机模式生成器，别的衍生项目没有。
+- key: lasrecomp
+  name: "The Legend of Zelda: Link's Awakening"
+  platform: LAS Recomp（Switch）
+  recomplauncher: [lasrecomp, zelda-inside-the-dream]
+  match: { exe: lasrecomp.exe, sibling: rando-gen }
+  saves: ["{install}/save/**", "{localappdata}/lasrecomp/save/**"]
+  exclude: ["{install}/save/backups/**", "{localappdata}/lasrecomp/save/backups/**"]
   waitFor: [lasrecomp.exe]
 
 # linuxopt/mp4-recomp（Linux：~/.local/share/MetroidPrime4Recomp/…）和
@@ -237,6 +267,177 @@
   match: { exe: hwder.exe }
   saves: ["{install}/save/**", "{localappdata}/HWDER/save/**"]
   waitFor: [hwder.exe]
+
+# gminustwo/primerecomp：程序自己的文件夹（Linux ~/.local/share/primerecomp），save\save_0\save.bin。
+- key: primerecomp
+  name: Metroid Prime Remastered
+  platform: PrimeRecomp（Switch）
+  recomplauncher: [primerecomp]
+  match: { exe: [primerecomp.exe] }
+  saves: ["{install}/save/**", "{install}/recompdata/save/**", "{localappdata}/primerecomp/save/**"]
+  exclude: ["{install}/save/backups/**", "{install}/recompdata/save/backups/**", "{localappdata}/primerecomp/save/backups/**"]
+  waitFor: [primerecomp.exe]
+
+# gminustwo/ttydrecomp：user\save\save_0\（cf.bin、dataNN_N.bin）。
+- key: ttydrecomp
+  name: "Paper Mario: The Thousand-Year Door"
+  platform: TTYDRecomp（Switch）
+  recomplauncher: [ttydrecomp]
+  match: { exe: [ttydrecomp.exe] }
+  saves: ["{install}/user/save/**", "{localappdata}/ttydrecomp/user/save/**"]
+  exclude: ["{install}/user/save/backups/**", "{localappdata}/ttydrecomp/user/save/backups/**"]
+  waitFor: [ttydrecomp.exe]
+
+# gminustwo/origamirecomp：user\save\save_0\（cf.bin、dataNN.bin）。
+- key: origamirecomp
+  name: "Paper Mario: The Origami King"
+  platform: OrigamiRecomp（Switch）
+  recomplauncher: [origamirecomp]
+  match: { exe: [origamirecomp.exe] }
+  saves: ["{install}/user/save/**", "{localappdata}/origamirecomp/user/save/**"]
+  exclude: ["{install}/user/save/backups/**", "{localappdata}/origamirecomp/user/save/backups/**"]
+  waitFor: [origamirecomp.exe]
+
+# WenVil/OrigamiKingRecomp：save\save_0\，同样的文件；RecompLauncher 给它的数据目录是 recompdata\。
+- key: origamikingrecomp
+  name: "Paper Mario: The Origami King"
+  platform: OrigamiKingRecomp（Switch）
+  recomplauncher: [origamikingrecomp]
+  match: { exe: [OrigamiKingRecomp.exe] }
+  saves: ["{install}/save/**", "{install}/recompdata/save/**"]
+  exclude: ["{install}/save/backups/**", "{install}/recompdata/save/backups/**"]
+  waitFor: [OrigamiKingRecomp.exe]
+
+# gminustwo/3dnew-world：save\save_0\GameData.bin。
+- key: 3dnew-world
+  name: "Super Mario 3D World + Bowser's Fury"
+  platform: 3DNewWorld（Switch）
+  recomplauncher: [3dnew-world]
+  match: { exe: [3dnewworld.exe] }
+  saves: ["{install}/save/**", "{localappdata}/3dnewworld/save/**"]
+  exclude: ["{install}/save/backups/**", "{localappdata}/3dnewworld/save/backups/**"]
+  waitFor: [3dnewworld.exe]
+
+# vfjoo888 的三个（Super3D、SuperWonders、SuperTreasure）：data\user\save\ 里直接是存档文件；
+# 另建的用户档案在 data\user\profiles\<id>\save\，不和 Switch 互通。
+- key: super3d
+  name: "Super Mario 3D World + Bowser's Fury"
+  platform: Super3D（Switch）
+  recomplauncher: [super3d]
+  match: { exe: [Super3D.exe, Super3D-launcher.exe] }
+  saves: ["{install}/data/user/save/**", "{install}/data/user/profiles/**"]
+  waitFor: [Super3D.exe]
+
+- key: superwonders
+  name: Super Mario Bros. Wonder
+  platform: SuperWonders（Switch）
+  recomplauncher: [superwonders]
+  match: { exe: [wonder.exe, wonder-launcher.exe], sibling: superwonders-manifest.txt }
+  saves: ["{install}/data/user/save/**", "{install}/data/user/profiles/**"]
+  waitFor: [wonder.exe]
+
+- key: supertreasure
+  name: "Captain Toad: Treasure Tracker"
+  platform: SuperTreasure（Switch）
+  recomplauncher: [supertreasure]
+  match: { exe: [SuperTreasure.exe, SuperTreasure-launcher.exe] }
+  saves: ["{install}/data/user/save/**", "{install}/data/user/profiles/**"]
+  waitFor: [SuperTreasure.exe]
+
+# MTG9T4/strikers-recomp：userdata\save\strkrs.save（docs/PLAYING.md）；userdata\ 里的其他东西是这台设备的联机身份，不同步。
+- key: strikers-recomp
+  name: "Mario Strikers: Battle League"
+  platform: StrikersRecomp（Switch）
+  recomplauncher: [strikers-recomp]
+  match: { exe: [StrikersRecomp.exe, strikers_native.exe] }
+  saves: ["{install}/userdata/save/**", "{install}/recompdata/userdata/save/**"]
+  waitFor: [StrikersRecomp.exe, strikers_native.exe]
+
+# Veemyu/strahlender-xnu（docs/saves.md）：%APPDATA%\StrahlenderXnu\save\save_1\；save\_safety 是它自己留的旧存档。
+- key: strahlender-xnu
+  name: Pokémon Brilliant Diamond
+  platform: Strahlender（Switch）
+  recomplauncher: [strahlender-xnu]
+  match: { exe: [BDSP.exe] }
+  saves: ["{appdata}/StrahlenderXnu/save/save_1/**"]
+  waitFor: [BDSP.exe]
+
+# Revivedx/SavageWindRecomp 和它的 VR 版 guideahon/BOTW-VR-RECOMP（程序名、位置、存档都一样，docs/saves.md）：
+# save\save_0\ 里是 0 到 5 号存档位和 option.sav；save-profiles\ 是另建的档案。
+- key: botw-vr-recomp
+  name: "The Legend of Zelda: Breath of the Wild"
+  platform: Savage Wind（Switch）
+  recomplauncher: [botw-vr-recomp, savagewindrecomp]
+  match: { exe: [savagewind.exe, "Savage Wind VR.exe"] }
+  saves:
+    - "{install}/save"
+    - "{install}/save-profiles"
+    - "{install}/save_profile.txt"
+    - "{localappdata}/savagewind/save"
+    - "{localappdata}/savagewind/save-profiles"
+    - "{localappdata}/savagewind/save_profile.txt"
+  exclude: ["{install}/save/backups/**", "{localappdata}/savagewind/save/backups/**"]
+  waitFor: [savagewind.exe]
+
+# peiikai/ReTri：save\save_0\（slot00\file00\main.bin、save.meta……，和 Switch 的一样）。
+- key: retri
+  name: "The Legend of Zelda: Echoes of Wisdom"
+  platform: ReTri（Switch）
+  recomplauncher: [retri]
+  match: { exe: [eowrecomp.exe] }
+  saves: ["{install}/save/**", "{localappdata}/eowrecomp/save/**"]
+  exclude: ["{install}/save/backups/**", "{localappdata}/eowrecomp/save/backups/**"]
+  waitFor: [eowrecomp.exe]
+
+# Azrapha3l/trirod：同一个游戏的另一个项目，同样的 save\save_0\。
+- key: trirod
+  name: "The Legend of Zelda: Echoes of Wisdom"
+  platform: TriRod（Switch）
+  recomplauncher: [trirod]
+  match: { exe: [Trirod-Launcher.exe, Trirod.exe] }
+  saves: ["{install}/save/**", "{install}/recompdata/save/**"]
+  exclude: ["{install}/save/backups/**", "{install}/recompdata/save/backups/**"]
+  waitFor: [Trirod.exe, Trirod-Launcher.exe]
+
+# Simon3Sarkis/super-odyssey-pc-recomp：save\save_0\（Common.bin、File1.bin……）。
+- key: super-odyssey-pc-recomp
+  name: Super Mario Odyssey
+  platform: Super Odyssey PC Recomp（Switch）
+  recomplauncher: [super-odyssey-pc-recomp]
+  match: { exe: [SuperOdysseyRecomp.exe] }
+  saves: ["{install}/save/**", "{install}/recompdata/save/**", "{localappdata}/super-odyssey-pc-recomp/save/**"]
+  exclude: ["{install}/save/backups/**", "{install}/recompdata/save/backups/**", "{localappdata}/super-odyssey-pc-recomp/save/backups/**"]
+  waitFor: [SuperOdysseyRecomp.exe]
+
+# dos-ise/power-moon-recomp-k10（README 的 Files 一节）：save\save_0\，同样的文件。
+- key: power-moon-recomp-k10
+  name: Super Mario Odyssey
+  platform: Power Moon Recomp（Switch）
+  recomplauncher: [power-moon-recomp-k10]
+  match: { exe: [PowerMoonRecomp.exe] }
+  saves: ["{install}/save/**", "{localappdata}/power-moon-recomp/save/**"]
+  exclude: ["{install}/save/backups/**", "{localappdata}/power-moon-recomp/save/backups/**"]
+  waitFor: [PowerMoonRecomp.exe]
+
+# fabioschmidt01/PokeL-ARecomp：save\save_0\main；save\backups\ 是它自己的备份。
+- key: pokel-arecomp
+  name: "Pokémon Legends: Arceus"
+  platform: PokeL-ARecomp（Switch）
+  recomplauncher: [pokel-arecomp]
+  match: { exe: [PokeL-ARecomp.exe] }
+  saves: ["{install}/save/**", "{install}/recompdata/save/**"]
+  exclude: ["{install}/save/backups/**", "{install}/recompdata/save/backups/**"]
+  waitFor: [PokeL-ARecomp.exe]
+
+# MrWifi1143/PLA-Recomp：save\save_0\main，「就是 Switch 自己的文件」（它的 recomplauncher.json）。
+- key: pla-recomp-2
+  name: "Pokémon Legends: Arceus"
+  platform: PL:A Recomp（Switch）
+  recomplauncher: [pla-recomp-2]
+  match: { exe: [PLARecomp.exe] }
+  saves: ["{install}/save/**", "{localappdata}/plarecomp/save/**"]
+  exclude: ["{install}/save/backups/**", "{localappdata}/plarecomp/save/backups/**"]
+  waitFor: [PLARecomp.exe]
 
 - key: opengoal-jak3
   name: Jak 3

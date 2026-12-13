@@ -19,5 +19,6 @@ lines:
       mhgurecomp-switch: >-
         untested. morerokk/MHGURecomp README (2026-12-01): "To import your
         existing saves from the Switch, put the `system` and `system_backup`
-        files in %APPDATA%\MHGURecomp\save\save_0\". Not yet tried with
-        Ludonimbus.
+        files in %APPDATA%\MHGURecomp\save\save_0\". khorne-hub/gu-native
+        (MHGU.exe) keeps the same two files in the same folder (README,
+        2026-12-13). Not yet tried with Ludonimbus.

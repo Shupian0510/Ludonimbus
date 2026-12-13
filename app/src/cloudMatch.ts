@@ -1,14 +1,22 @@
 // Which of the cloud's games are installed on this PC, and as what
 // (docs/ui-design.md, section 3). Only the version itself counts: the saves
-// the cloud has fit it as they are. A port of the same name, another
-// emulator's game, the Xbox app's version of a game saved on Steam are other
-// versions (「存档转换」), and each game found here stands for one of the
-// cloud's games at most.
+// the cloud has fit it as they are. That includes a recompilation that keeps
+// the very files of the console's version (`SaveFormat.alike`, by the game's
+// rule). A port of the same name, another emulator's game, the Xbox app's
+// version of a game saved on Steam are other versions (「存档转换」), and each
+// game found here stands for one of the cloud's games at most.
 import type { CloudOnlyView, Found, OtherInstall } from "./api";
 
 /** Names compared the way the scan matches them (`Found.matchKey`). */
 const norm = (s: string | null | undefined) => (s ?? "").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 const same = (a: string | null | undefined, b: string | null | undefined) => norm(a) !== "" && norm(a) === norm(b);
+
+/**
+ * Whether `scope` (`SaveFormat.scope`; a recompilation's is its program's
+ * rule) is that of another version of the cloud's game that keeps the very
+ * same files: a Switch game's recompilation, and the other way round.
+ */
+export const keepsAlike = (game: CloudOnlyView, scope: string | null | undefined) => !!scope && !!game.format.alike?.includes(scope);
 
 /** A game Steam installed, as a result of the scan: adding it adds it as Steam's. */
 export function steamGame(appid: number, name: string): Found {
@@ -85,6 +93,8 @@ function fit(game: CloudOnlyView, f: Found, family: string | null, beside: Cloud
   // One that can be started here first; saves of a game that is gone last.
   const later = (f.exe || f.storeAppid != null ? 0 : 1) + (f.notInstalled ? 4 : 0);
   const saves = f.saves.join("|") === game.saves.join("|");
+  // After the version itself.
+  if (keepsAlike(game, f.adapter)) return 2 + later;
   switch (game.source.kind) {
     case "emulator":
       return game.adapter === f.adapter && saves ? 1 + later : null;

@@ -1,0 +1,28 @@
+# Echoes of Wisdom keeps save.meta and a folder per slot, on the Switch and in
+# both recompilations' save_0 alike.
+# How a game's rule is written: rules/README.md.
+id: zelda-echoes-of-wisdom
+name: "The Legend of Zelda: Echoes of Wisdom"
+names:
+  zh-CN: 塞尔达传说 智慧的再现
+ids:
+  - nx:01008CF01BAAC000
+  - adapter:retri
+  - adapter:trirod
+lines:
+  - id: main
+    platforms:
+      switch: { saves: "{nxsave}" }
+      retri: { saves: save/save_0 }
+      trirod: { saves: save/save_0 }
+    checked:
+      retri-switch: >-
+        untested. peiikai/ReTri docs/save-format.md (2026-12-13): the files are
+        the Switch game's own, and it keeps the save the game mounts in save_0
+        of its save folder, file for file (runtime/services/fs.c, 2026-12-13).
+        Not yet tried with Ludonimbus.
+      switch-trirod: >-
+        untested. Azrapha3l/trirod (2026-12-13) is built on the same runtime,
+        and keeps the save the game mounts in save_0 of its save folder, file
+        for file (runtime/services/fs.c, 2026-12-13). Not yet tried with
+        Ludonimbus.

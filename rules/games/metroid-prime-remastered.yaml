@@ -1,0 +1,20 @@
+# Metroid Prime Remastered keeps one file, save.bin, on the Switch and in
+# PrimeRecomp's save_0 alike.
+# How a game's rule is written: rules/README.md.
+id: metroid-prime-remastered
+name: Metroid Prime Remastered
+names:
+  zh-CN: 密特罗德 究极 复刻版
+ids:
+  - nx:010012101468C000
+  - adapter:primerecomp
+lines:
+  - id: main
+    platforms:
+      switch: { saves: "{nxsave}" }
+      primerecomp: { saves: save/save_0 }
+    checked:
+      primerecomp-switch: >-
+        untested. gminustwo/primerecomp README (2026-12-13): "Import a save"
+        takes the saves of Ryujinx, the yuzu family, JKSV and Checkpoint as they
+        are; its source names the file save.bin. Not yet tried with Ludonimbus.

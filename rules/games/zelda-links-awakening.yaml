@@ -1,0 +1,21 @@
+# Link's Awakening keeps a savedataN.bin per file, on the Switch and in
+# LAS Recomp's save_0 alike.
+# How a game's rule is written: rules/README.md.
+id: zelda-links-awakening
+name: "The Legend of Zelda: Link's Awakening"
+names:
+  zh-CN: 塞尔达传说 织梦岛
+ids:
+  - nx:01006BB00C6F0000
+  - adapter:lasrecomp
+lines:
+  - id: main
+    platforms:
+      switch: { saves: "{nxsave}" }
+      lasrecomp: { saves: save/save_0 }
+    checked:
+      lasrecomp-switch: >-
+        untested. peiikai/LASRecomp docs/save-format.md (2026-12-13): "Import
+        Switch save..." copies a save manager's folder into save_0 as it is, and
+        it keeps the save the game mounts in save_0 of its save folder, file for
+        file (runtime/services/fs.c, 2026-12-13). Not yet tried with Ludonimbus.

@@ -491,6 +491,12 @@ pub fn verified(rule: &Rule, a: &str, b: &str) -> bool {
     a != b && rule.folders.contains_key(a) && rule.folders.contains_key(b) && conversion(rule, a, b).is_none() && conversion(rule, b, a).is_none()
 }
 
+/// The other platforms whose versions keep the very same files as the one on
+/// `scope`, nothing converted ([`verified`]).
+pub fn alike(rule: &Rule, scope: &str) -> Vec<String> {
+    rule.folders.keys().filter(|s| verified(rule, scope, s)).cloned().collect()
+}
+
 /// `found` is a newer game version than `here` and the rule says an older
 /// game can't load what a newer one saved: a save written by `found` may
 /// not load here. Unknown or uncomparable versions are never that.

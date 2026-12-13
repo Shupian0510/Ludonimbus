@@ -1,0 +1,32 @@
+# Super Mario Odyssey keeps Common.bin and a FileN.bin per file, on the Switch
+# and in the recompilations' save_0 alike.
+# How a game's rule is written: rules/README.md.
+id: super-mario-odyssey
+name: Super Mario Odyssey
+names:
+  zh-CN: 超级马力欧 奥德赛
+ids:
+  - nx:0100000000010000
+  - adapter:super-odyssey-pc-recomp
+  - adapter:odysseyrecomp
+  - adapter:power-moon-recomp-k10
+lines:
+  - id: main
+    platforms:
+      switch: { saves: "{nxsave}" }
+      super-odyssey-pc-recomp: { saves: save/save_0 }
+      odysseyrecomp: { saves: save/save_0 }
+      power-moon-recomp-k10: { saves: save/save_0 }
+    checked:
+      super-odyssey-pc-recomp-switch: >-
+        untested. Simon3Sarkis/super-odyssey-pc-recomp keeps the save the game
+        mounts in save_0 of its save folder, file for file
+        (runtime/services/fs.c, 2026-12-13). Not yet tried with Ludonimbus.
+      odysseyrecomp-switch: >-
+        untested. rwwo8/OdysseyRecomp keeps the save the game mounts in save_0
+        of its save folder, file for file (runtime/services/fs.c, 2026-12-13).
+        Not yet tried with Ludonimbus.
+      power-moon-recomp-k10-switch: >-
+        untested. dos-ise/power-moon-recomp-k10 keeps the save the game mounts
+        in save_0 of its save folder, file for file (runtime/services/fs.c,
+        2026-12-13). Not yet tried with Ludonimbus.

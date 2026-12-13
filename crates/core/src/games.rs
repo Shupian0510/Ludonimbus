@@ -515,6 +515,11 @@ pub fn add_from_cloud(cg: &CloudGame, account: Option<&str>, appid: Option<u32>,
 /// [`add_from_cloud`] with the program `exe` (`None`: its saves alone),
 /// without what follows it ([`added`]).
 pub(crate) fn add_from_cloud_entry(cg: &CloudGame, exe: Option<PathBuf>) -> Result<GameEntry> {
+    // Another version of the game, with the same save files.
+    if let Some((exe, a)) = exe.as_deref().and_then(|e| Some((e, adapters::detect(e)?))).filter(|(_, a)| alike(cg, a)) {
+        let f = Found { name: cg.name.clone(), exe: Some(exe.to_string_lossy().into_owned()), adapter: Some(a.key.clone()), ..Default::default() };
+        return add_found(&f, FoundChoice::default());
+    }
     // The Switch's own card, and one of its emulators: the game as it is there.
     let emulator = exe.as_deref().and_then(adapters::detect).filter(|a| a.is_emulator() && a.game_id.as_deref() == Some("switch"));
     if let (Some(exe), Some(a), true) = (&exe, emulator, on_console(cg)) {
@@ -528,6 +533,15 @@ pub(crate) fn add_from_cloud_entry(cg: &CloudGame, exe: Option<PathBuf>) -> Resu
         });
     }
     insert_from_cloud(cg, exe, "", None)
+}
+
+/// Whether the program of rule `a` is another version of the cloud's game
+/// `cg` that keeps the very same files: the recompilation of a Switch game
+/// ([`crosssaves`](crate::crosssaves)). It is added as the version it is, with
+/// its own rule and save folder, not as `cg` with another program; its first
+/// sync then joins the line `cg`'s saves are on ([`crate::join::auto`]).
+fn alike(cg: &CloudGame, a: &Adapter) -> bool {
+    !a.is_emulator() && savelib::format_of(&savelib::entry_of(cg)).alike.contains(&a.key)
 }
 
 /// A card of a Switch's own saves (Ludonimbus for Switch): on a PC they are
@@ -553,6 +567,9 @@ pub fn add_from_cloud_as(cg: &CloudGame, f: &Found) -> Result<GameEntry> {
             copy_choices(e, cg);
             Ok(())
         });
+    }
+    if f.adapter.as_deref().and_then(adapters::find).is_some_and(|a| alike(cg, a)) {
+        return add_found(f, FoundChoice { name: cg.name.clone(), ..Default::default() });
     }
     let console = on_console(cg);
     let exe = f.exe.as_ref().map(PathBuf::from);
@@ -671,8 +688,8 @@ fn insert_from_cloud(cg: &CloudGame, exe: Option<PathBuf>, args: &str, rule: Opt
         } else if switch_saves(&cg.saves) {
             // A Switch console's saves: a PC keeps them in an emulator's NAND, so without one they'd have nowhere to go.
             bail!(crate::tr!(
-                "「{}」是 Switch 上的存档：这台电脑上要用 Ryujinx、Eden 等模拟器玩它。先在「添加游戏 → 模拟器游戏」里加上模拟器，再从它的游戏里加入",
-                "\"{}\" is a Switch's save: on this PC it is played in an emulator such as Ryujinx or Eden. Add the emulator under Add game → Emulator games first, then add the game from its games",
+                "「{}」是 Switch 上的存档：这台电脑上要用 Ryujinx、Eden 等模拟器，或者存档和 Switch 一样的重编译版来玩。点「选择程序…」选它，或者先在「添加游戏」里加上它",
+                "\"{}\" is a Switch's save: on this PC it is played in an emulator such as Ryujinx or Eden, or in a recompilation with the same saves as the Switch. Choose that with Choose program…, or add it under Add game first",
                 cg.name
             ));
         }

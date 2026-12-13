@@ -541,6 +541,7 @@ function mockVersions(key: string): SyncVersion[] {
   const there = (name: string, kind: string): SyncDevice[] => [{ name, kind, on: true }];
   const all: Record<string, (Omit<SyncVersion, "converts"> & { converts?: boolean })[]> = {
     // Another store's versions: one turned on, one off, and the Xbox app's, which only its own page turns on.
+    "mhgu-recomp": [{ id: "player", platform: "switch", on: false, devices: there("Switch", "switch") }],
     celeste: [
       { id: "pc:steam", platform: "pc:steam", on: true, devices: here("celeste-steam") },
       { id: "pc:gog", platform: "pc:gog", on: false, devices: there("LAPTOP", "laptop") },
@@ -1352,6 +1353,31 @@ if (mockScene === "library-import" || mockScene === "library-importing") {
   add("witcher", "The Witcher: Enhanced Edition", {}, { installedBy: "gog" }, { source: "gog", platform: "gog", exe: "D:\\GOG Games\\The Witcher\\witcher.exe" });
   // A port of the same name is another version: Ryujinx's stays Ryujinx's.
   quickScan.unshift(found("recomplauncher:mhgurecomp", "Monster Hunter Generations Ultimate", "recomplauncher", { exe: "D:\\Recomp\\mhgurecomp.exe", adapter: "mhgurecomp" }));
+}
+
+// 「从云端恢复」 of a Switch's saves, with and without the game's recompilation here.
+if (mockScene === "cloud-game-recomp" || mockScene === "cloud-game-switch") {
+  const name = "MONSTER HUNTER GENERATIONS ULTIMATE";
+  const rule = "monster-hunter-generations-ultimate";
+  overview.cloudOnly.push(
+    cloudGame("mhgu-switch", name, "mhgu", { kind: "console", name: "Switch", detail: null, label: null, logo: "/app-icon-small.svg" }, {
+      saves: ["{nxsave-0100770008dd8000}/**"],
+      ludusaviTitle: null,
+      format: { kind: "switch", scope: "switch", rule, files: "switch\n{nxsave-0100770008dd8000}/**", alike: ["mhgurecomp"] },
+    }),
+  );
+  snapshots["mhgu-switch"] = [snap("01MHGU", 60 * 5, "Switch", "manual", 5.2e6, 2)];
+  if (mockScene === "cloud-game-recomp")
+    overview.games.push(
+      game("mhgu-recomp", "Monster Hunter Generations Ultimate", 0, "MHGU Recompiled", "D:\\Recomp\\MHGU\\mhgurecomp.exe", [], {
+        adapter: "mhgurecomp",
+        adapterName: "MHGU Recompiled",
+        steam: null,
+        health: { state: "notLinked" },
+        family: "mhgu",
+        format: { kind: "recomp:mhgurecomp", scope: "mhgurecomp", rule, files: null, alike: ["switch"] },
+      }),
+    );
 }
 
 /** Games of `quickScan` the mock library has under another key (see `scan_quick`). */

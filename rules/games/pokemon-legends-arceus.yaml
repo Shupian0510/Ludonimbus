@@ -1,0 +1,35 @@
+# Pokémon Legends: Arceus keeps one file, main, on the Switch and in the
+# recompilations' save_0 alike.
+# How a game's rule is written: rules/README.md.
+id: pokemon-legends-arceus
+name: "Pokémon Legends: Arceus"
+names:
+  zh-CN: 宝可梦传说 阿尔宙斯
+ids:
+  - nx:01001F5010DFA000
+  - adapter:pokel-arecomp
+  - adapter:pla-recomp-2
+  - adapter:arceuszada
+lines:
+  - id: main
+    files: "main"
+    platforms:
+      switch: { saves: "{nxsave}" }
+      pokel-arecomp: { saves: save/save_0 }
+      pla-recomp-2: { saves: save/save_0 }
+      arceuszada: { saves: save/save_0 }
+    checked:
+      pokel-arecomp-switch: >-
+        untested. fabioschmidt01/PokeL-ARecomp (2026-12-13) backs up "main" of
+        its save folder and keeps the save the game mounts in save_0 of its save
+        folder, file for file (runtime/services/fs.c, 2026-12-13). Not yet tried
+        with Ludonimbus.
+      pla-recomp-2-switch: >-
+        untested. MrWifi1143/PLA-Recomp recomplauncher.json (2026-12-13): "Your
+        save (save_0/main), the Switch's own file". Not yet tried with
+        Ludonimbus.
+      arceuszada-switch: >-
+        untested. CarlosExabyte/Arceuszada (2026-12-13) is made from
+        PokeZ-ARecomp, whose runtime keeps the save the game mounts in save_0 of
+        its save folder, file for file (runtime/services/fs.c, 2026-12-13). Not
+        yet tried with Ludonimbus.
