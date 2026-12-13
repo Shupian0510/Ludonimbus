@@ -94,7 +94,7 @@ impl Bench {
     fn start(&self, program: &Path, args: &[&str], env: &[(&str, &str)]) -> Child {
         let mut cmd = Command::new(program);
         // AppRun went into its folder, and that is gone with the old version.
-        cmd.current_dir(program.parent().unwrap());
+        ludonimbus_core::paths::start_in(&mut cmd, program.parent().unwrap());
         cmd.args(args).env("SAID", self.path("said")).env("LUDONIMBUS_HOME", self.path("data")).env("HOME", self.0.path()).stdin(Stdio::null());
         cmd.env("PATH", format!("{}:/usr/bin:/bin", self.path("bin").display())).env_remove("DBUS_SESSION_BUS_ADDRESS");
         // No window on the screen of who runs the tests.

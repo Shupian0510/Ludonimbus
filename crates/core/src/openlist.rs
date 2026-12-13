@@ -323,7 +323,7 @@ fn configure(port: u16) -> Result<()> {
         std::fs::create_dir_all(data_dir())?;
         // Any command creates the default config.json and database.
         let mut cmd = paths::host_command(exe());
-        cmd.arg("admin").arg("--data").arg(data_dir()).current_dir(home());
+        paths::start_in(cmd.arg("admin").arg("--data").arg(data_dir()), &home());
         hidden(&mut cmd);
         let _ = cmd.status();
         if !path.exists() {
@@ -376,7 +376,7 @@ pub fn ensure_running() -> Result<Running> {
     let port = free_port(st.port)?;
     configure(port)?;
     let mut cmd = paths::host_command(exe());
-    cmd.arg("server").arg("--data").arg(data_dir()).current_dir(home());
+    paths::start_in(cmd.arg("server").arg("--data").arg(data_dir()), &home());
     hidden(&mut cmd);
     // Since 4.2 the admin user is only created on the first start, and only
     // with this variable set (otherwise OpenList waits for its web setup page).

@@ -275,11 +275,11 @@ fn go_on(home: Option<&Path>, exe: &Path, args: &[OsString], wait: bool) -> Resu
     let run = app.join("AppRun");
     if bus_is_gone() {
         let mut with_one = paths::host_command("dbus-run-session");
-        if let Ok(ended) = start(with_one.arg("--").arg(&run).env_remove(BUS).current_dir(&app)) {
+        if let Ok(ended) = start(paths::start_in(with_one.arg("--").arg(&run).env_remove(BUS), &app)) {
             return Ok(ended);
         }
     }
-    start(paths::host_command(&run).current_dir(&app)).with_context(|| run.display().to_string())
+    start(paths::start_in(&mut paths::host_command(&run), &app)).with_context(|| run.display().to_string())
 }
 
 /// Where a program finds the session bus.

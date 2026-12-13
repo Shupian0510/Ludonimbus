@@ -243,7 +243,7 @@ pub fn start_over(home: &Path) -> anyhow::Error {
     let mut cmd = paths::host_command(app.join("AppRun"));
     // From there, as DroidDeck's script does it: AppRun went into the old
     // version's `usr`, which is gone.
-    cmd.args(std::env::args_os().skip(1)).current_dir(app);
+    paths::start_in(cmd.args(std::env::args_os().skip(1)), &app);
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;

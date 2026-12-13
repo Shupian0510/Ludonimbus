@@ -485,7 +485,7 @@ pub async fn savefind_watch_start(exe: Option<String>, args: Option<String>, ins
             let mut cmd = ludonimbus_core::paths::host_command(&exe);
             cmd.args(util::split_args(args.as_deref().unwrap_or("")));
             if let Some(dir) = exe.parent() {
-                cmd.current_dir(dir);
+                ludonimbus_core::paths::start_in(&mut cmd, dir);
             }
             cmd.spawn().map_err(|e| anyhow!(ludonimbus_core::tr!("无法启动 {}：{e}", "Couldn't start {}: {e}", exe.display())))?;
         }
