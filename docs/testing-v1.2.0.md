@@ -95,6 +95,7 @@ DroidDeck 也在同一台虚拟机里试过，用的是照它的源码写的假 
    ```bash
    install -m 755 ~/Downloads/Ludonimbus-*-aarch64.in-app-update /opt/appimages/user/ludonimbus*/app/usr/bin/ludonimbus-app
    ```
+10. 〔核实〕 DroidDeck 0.8 里，在大屏幕模式打开一个没有加到 Steam 的游戏（比如模拟器里的），按「开始游戏」：**应该**能打开。1.1.1 在这里只说「无法启动」（2026-12-12 在 ARM 机器上用它的启动包装器试出来的）。
 
 ## T7：游戏页的「同步」一行
 
