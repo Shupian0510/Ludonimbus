@@ -586,10 +586,12 @@ function OpenList({ drive, settings, onBack, onDone, confirmSwitch }: FormProps 
         setStage("idle");
       }
     });
+  // Again once the button can be pressed, which waits for `info`.
+  const ready = info !== null;
   useEffect(() => {
     const id = requestAnimationFrame(focusFirst);
     return () => cancelAnimationFrame(id);
-  }, [stage]);
+  }, [stage, ready]);
   useButtons({ b: stage === "login" ? () => void api.cloudCancelLogin() : stage === "download" ? () => undefined : onBack });
   const pct = progress && progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : 0;
   return (

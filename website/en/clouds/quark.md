@@ -11,7 +11,7 @@ Quark has no official API for third-party apps. Ludonimbus connects through the 
 1. Open Settings → Cloud and find "Quark (Experimental)".
 2. The first time, the OpenList component has to be downloaded: click "Download the component and connect". It is about 57 MB, comes from OpenList's official GitHub releases, and its SHA-256 is checked.
    - If GitHub is slow, download [openlist-windows-amd64.zip](https://github.com/OpenListTeam/OpenList/releases/download/v4.2.10/openlist-windows-amd64.zip) (the official OpenList v4.2.10 package) in your browser, then click "GitHub too slow? Choose a downloaded package…" and pick it. Any other file is refused.
-3. A "Sign in to Quark" window opens with Quark's own website. Scan the QR code with the Quark app (or use another way the page offers).
+3. A "Sign in to Quark" window opens with Quark's own website. Scan the QR code with the Quark app; where you can't scan it, such as in DroidDeck on that same phone, press 手机登录 and sign in with your phone number.
 4. Once you're signed in, the window closes by itself and Settings shows that Quark is connected.
 
 ![Settings → Cloud → Quark](/screenshots/en/settings-cloud-quark.png)
@@ -19,6 +19,8 @@ Quark has no official API for third-party apps. Ludonimbus connects through the 
 ![The "Sign in to Quark" window](/screenshots/zh-CN/quark-login-window.png)
 
 You can click Cancel or simply close the sign-in window while signing in.
+
+On Linux (Steam Deck and DroidDeck included), this window is empty in 1.1.1 and older: update to 1.2.0 or newer.
 
 ## Where saves go
 

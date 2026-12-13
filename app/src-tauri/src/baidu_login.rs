@@ -22,7 +22,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::webview::PageLoadEvent;
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager};
 
 const LABEL: &str = "baidu-login";
 
@@ -41,29 +41,28 @@ pub async fn sign_in(app: &AppHandle, cancel: &AtomicBool) -> Result<String> {
     let got: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
     let (by_nav, by_load) = (got.clone(), got.clone());
     let url: tauri::Url = openlist::TOKEN_PAGE.parse()?;
-    let window = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::External(url))
-        .title(tr!("登录百度网盘 · Ludonimbus", "Sign in to Baidu Netdisk · Ludonimbus"))
-        .inner_size(1000.0, 780.0)
-        .incognito(true)
-        .on_navigation(move |url| match openlist::baidu_token_from(url.as_str()) {
-            Some(token) => {
-                *by_nav.lock().unwrap_or_else(|e| e.into_inner()) = Some(token);
-                false
-            }
-            None => true,
-        })
-        .on_page_load(move |window, payload| {
-            if payload.event() != PageLoadEvent::Finished {
-                return;
-            }
-            let url = payload.url();
-            if let Some(token) = openlist::baidu_token_from(url.as_str()) {
-                *by_load.lock().unwrap_or_else(|e| e.into_inner()) = Some(token);
-            } else if url.as_str() == openlist::TOKEN_PAGE {
-                let _ = window.eval(START);
-            }
-        })
-        .build()?;
+    let window = crate::sign_in_window::open(app, LABEL, url, |w| {
+        w.title(tr!("登录百度网盘 · Ludonimbus", "Sign in to Baidu Netdisk · Ludonimbus"))
+            .inner_size(1000.0, 780.0)
+            .on_navigation(move |url| match openlist::baidu_token_from(url.as_str()) {
+                Some(token) => {
+                    *by_nav.lock().unwrap_or_else(|e| e.into_inner()) = Some(token);
+                    false
+                }
+                None => true,
+            })
+            .on_page_load(move |window, payload| {
+                if payload.event() != PageLoadEvent::Finished {
+                    return;
+                }
+                let url = payload.url();
+                if let Some(token) = openlist::baidu_token_from(url.as_str()) {
+                    *by_load.lock().unwrap_or_else(|e| e.into_inner()) = Some(token);
+                } else if url.as_str() == openlist::TOKEN_PAGE {
+                    let _ = window.eval(START);
+                }
+            })
+    })?;
     let started = Instant::now();
     let result = loop {
         tokio::time::sleep(Duration::from_millis(500)).await;

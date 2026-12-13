@@ -33,6 +33,8 @@ Steam Deck 上已经有 Decky Loader 的话，也可以不进桌面模式：先�
 
 在 DroidDeck 里打开时直接是[大屏幕模式](./handheld.md)，设备名默认是 DroidDeck，在设备列表里显示成掌机。新手引导的最后一步把 Ludonimbus 加到 Steam、装 Decky 插件（见[在 DroidDeck 里](#decky-droiddeck)），全程用手柄，不用切到桌面模式，也不用运行脚本。
 
+[夸克网盘](../clouds/quark.md)和[百度网盘](../clouds/baidu.md)在 DroidDeck 0.8 里要用 1.2.0 或更新的版本。登录页上要打字时，从屏幕右边缘往里滑，在 DroidDeck 的菜单里点 PC keyboard。
+
 ## 第一次设置
 
 在桌面模式里打开 Ludonimbus，和 Windows 上一样：[连接云盘](../clouds/index.md)、[添加游戏](../games/scan.md)、开启 [Steam 自动同步](../steam/auto-sync.md)。新手引导的最后一步「设置这台设备」把 Ludonimbus 加到 Steam（游戏模式里从游戏库打开它），一键装好 Decky 插件，开启后台服务。在游戏模式里打开时，大屏幕模式自己的[新手引导](./handheld.md#第一次打开)用手柄做同样的事。连接和 Windows 电脑同一个云盘，就能在两边接着玩，见[多台设备](../sync/devices.md)。新设备的名字默认是机型（Steam Deck、Steam Deck OLED），可以在设置里改。

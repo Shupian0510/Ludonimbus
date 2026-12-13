@@ -19,6 +19,7 @@ mod nx;
 mod pads;
 mod quark_login;
 mod savelibrary;
+mod sign_in_window;
 mod steam_plugin;
 mod updater;
 mod watcher;
@@ -655,6 +656,9 @@ fn main() {
                     agent::remove_agent_file();
                     // OpenList (Quark) runs while the app does.
                     ludonimbus_core::openlist::stop();
+                } else {
+                    // The big screen is a process of its own.
+                    ludonimbus_core::openlist::release_if_started_here();
                 }
                 updater::go_on(app);
                 ludonimbus_core::droiddeck::end_starter();

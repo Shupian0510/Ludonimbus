@@ -38,3 +38,5 @@ windows = { version = "0.62", features = ["Data_Xml_Dom", "Foundation", "UI_Noti
 # The big screen's controllers on Linux, read by the app itself (pads.rs): pure Rust, no system library.
 [target.'cfg(target_os = "linux")'.dependencies]
 evdev = "0.12"
+# The sign-in pages are shown without media (sign_in_window.rs): the version Tauri itself uses.
+webkit2gtk = { version = "2", features = ["v2_26"] }

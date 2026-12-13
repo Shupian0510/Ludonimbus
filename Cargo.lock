@@ -2795,6 +2795,7 @@ dependencies = [
  "tauri-plugin-updater",
  "tokio",
  "ts-rs",
+ "webkit2gtk",
  "windows",
 ]
 

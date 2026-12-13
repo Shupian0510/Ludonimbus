@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::webview::PageLoadEvent;
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager};
 
 const LABEL: &str = "epic-login";
 /// Where the redirect page's text is handed over: never loaded.
@@ -30,24 +30,23 @@ pub async fn sign_in(app: &AppHandle, cancel: &AtomicBool) -> Result<String> {
     let got: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
     let caught = got.clone();
     let url: tauri::Url = epicaccount::login_url().parse()?;
-    let window = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::External(url))
-        .title(tr!("登录 Epic Games · Ludonimbus", "Sign in to Epic Games · Ludonimbus"))
-        .inner_size(1000.0, 780.0)
-        .incognito(true)
-        .on_navigation(move |url| {
-            if url.host_str() != Some(HAND_OVER) {
-                return true;
-            }
-            let text = url.query_pairs().find(|(k, _)| k == "t").map(|(_, v)| v.to_string()).unwrap_or_default();
-            *caught.lock().unwrap_or_else(|e| e.into_inner()) = Some(text);
-            false
-        })
-        .on_page_load(|window, payload| {
-            if payload.event() == PageLoadEvent::Finished && payload.url().path() == "/id/api/redirect" {
-                let _ = window.eval(format!("location.href = 'https://{HAND_OVER}/epic?t=' + encodeURIComponent(document.body.innerText)"));
-            }
-        })
-        .build()?;
+    let window = crate::sign_in_window::open(app, LABEL, url, |w| {
+        w.title(tr!("登录 Epic Games · Ludonimbus", "Sign in to Epic Games · Ludonimbus"))
+            .inner_size(1000.0, 780.0)
+            .on_navigation(move |url| {
+                if url.host_str() != Some(HAND_OVER) {
+                    return true;
+                }
+                let text = url.query_pairs().find(|(k, _)| k == "t").map(|(_, v)| v.to_string()).unwrap_or_default();
+                *caught.lock().unwrap_or_else(|e| e.into_inner()) = Some(text);
+                false
+            })
+            .on_page_load(|window, payload| {
+                if payload.event() == PageLoadEvent::Finished && payload.url().path() == "/id/api/redirect" {
+                    let _ = window.eval(format!("location.href = 'https://{HAND_OVER}/epic?t=' + encodeURIComponent(document.body.innerText)"));
+                }
+            })
+    })?;
     let started = Instant::now();
     let result = loop {
         tokio::time::sleep(Duration::from_millis(500)).await;

@@ -874,7 +874,7 @@ export const handheld = {
       webdav: "NAS、Nextcloud、OpenList 等 WebDAV 服务",
       s3: "MinIO、阿里云 OSS、腾讯云 COS、Cloudflare R2",
       google: "用手机或浏览器登录",
-      quark: "用夸克 App 扫码登录（实验性）",
+      quark: "用夸克 App 扫码，或者用手机号登录（实验性）",
       baiduOpenList: "用百度账号登录（实验性）",
       folder: "OneDrive、Dropbox 等同步的文件夹，或者 SD 卡",
     },
@@ -1690,13 +1690,13 @@ export const cloud = {
   quark: {
     experimental: "实验性",
     intro:
-      "用夸克 App 扫码登录。夸克没有给第三方应用的官方接口，Ludonimbus 通过开源工具 OpenList 连接，存档放在网盘的「Ludonimbus」文件夹里。上传比其他云盘慢一些，每个存档版本约 10 秒。",
+      "用夸克 App 扫码登录，或者用手机号。夸克没有给第三方应用的官方接口，Ludonimbus 通过开源工具 OpenList 连接，存档放在网盘的「Ludonimbus」文件夹里。上传比其他云盘慢一些，每个存档版本约 10 秒。",
     needComponent: (size: string, license: string) =>
       `第一次使用需要下载 OpenList 组件（${size}，来自 OpenList 在 GitHub 的官方发布页，开源许可 ${license}），下载后会校验 SHA-256。它只在本机运行，只有 Ludonimbus 能访问。`,
     project: "OpenList 项目主页",
     downloading: (pct: number, done: string, total: string) => `正在下载 OpenList… ${pct}%（${done} / ${total}）`,
     preparing: "正在准备…",
-    waiting: "在打开的窗口里用夸克 App 扫码登录…",
+    waiting: "在打开的窗口里登录夸克：用夸克 App 扫码，或者点「手机登录」…",
     downloadConnect: "下载并连接",
     pickZip: "用已经下载的安装包…",
   },

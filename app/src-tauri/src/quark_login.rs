@@ -12,7 +12,7 @@ use anyhow::{anyhow, bail, Result};
 use ludonimbus_core::tr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager};
 
 const LABEL: &str = "quark-login";
 const PAGE: &str = "https://pan.quark.cn/";
@@ -24,11 +24,9 @@ pub async fn sign_in(app: &AppHandle, cancel: &AtomicBool) -> Result<String> {
         let _ = old.destroy();
     }
     let url: tauri::Url = PAGE.parse()?;
-    let window = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::External(url.clone()))
-        .title(tr!("登录夸克网盘 · Ludonimbus", "Sign in to Quark · Ludonimbus"))
-        .inner_size(1100.0, 760.0)
-        .incognito(true)
-        .build()?;
+    let window = crate::sign_in_window::open(app, LABEL, url.clone(), |w| {
+        w.title(tr!("登录夸克网盘 · Ludonimbus", "Sign in to Quark · Ludonimbus")).inner_size(1100.0, 760.0)
+    })?;
     let started = Instant::now();
     let result = loop {
         tokio::time::sleep(Duration::from_millis(1000)).await;
