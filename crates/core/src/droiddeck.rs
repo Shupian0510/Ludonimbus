@@ -78,7 +78,8 @@ pub fn replace(home: &Path, image: impl Read, size: u64) -> Result<()> {
     replace_but(home, image, size, None)
 }
 
-/// [`replace`], with the file `keep` in `app` left where it is.
+/// [`replace`], but what is in `app` under a name that starts with `keep`
+/// stays there.
 pub(crate) fn replace_but(home: &Path, image: impl Read, size: u64, keep: Option<&str>) -> Result<()> {
     if let Some(free) = free_space(home) {
         let need = size * SPACE;
@@ -135,9 +136,10 @@ fn put_in(home: &Path, work: &Path, mut image: impl Read, keep: Option<&str>) ->
 }
 
 /// What is in `fresh` takes the place of what is in `app`, which goes to
-/// `old`, except the file `keep`. One after the other, each a rename; when
-/// one fails, all go back. The folder `app` itself stays: DroidDeck's script
-/// works in it, and looks for programs that run from it ([`crate::old_update`]).
+/// `old`, except what has a name that starts with `keep`. One after the
+/// other, each a rename; when one fails, all go back. The folder `app` itself
+/// stays: DroidDeck's script works in it, and looks for programs that run
+/// from it ([`crate::old_update`]).
 fn swap(app: &Path, fresh: &Path, old: &Path, keep: Option<&str>) -> std::io::Result<()> {
     let names = |dir: &Path| std::fs::read_dir(dir)?.map(|e| Ok(e?.file_name())).collect::<std::io::Result<Vec<_>>>();
     std::fs::create_dir(old)?;
@@ -152,7 +154,7 @@ fn swap(app: &Path, fresh: &Path, old: &Path, keep: Option<&str>) -> std::io::Re
             }
             go(fresh.join(name), app.join(name))?;
         }
-        for name in names(app)?.iter().filter(|n| !new.contains(n) && keep.is_none_or(|k| n.as_os_str() != k)) {
+        for name in names(app)?.iter().filter(|n| !new.contains(n) && keep.is_none_or(|k| !n.to_string_lossy().starts_with(k))) {
             go(app.join(name), old.join(name))?;
         }
         Ok(())

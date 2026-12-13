@@ -2861,7 +2861,6 @@ dependencies = [
 name = "ludonimbus-old-update"
 version = "1.2.0"
 dependencies = [
- "libc",
  "ludonimbus-core",
  "tempfile",
 ]

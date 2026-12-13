@@ -6,8 +6,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 /// An "AppImage": a script. It unpacks itself into what DroidDeck starts, an
@@ -152,11 +151,19 @@ fn run_from(dir: &Path) -> Vec<(i32, PathBuf)> {
     pids.filter_map(|pid| Some((pid, std::fs::read_link(format!("/proc/{pid}/exe")).ok()?))).filter(|(_, exe)| exe.starts_with(dir)).collect()
 }
 
-/// The copy that holds DroidDeck's script up ends by itself after a while; here at once.
-fn end_the_rest(app: &Path) {
-    for (pid, _) in run_from(app) {
-        unsafe { libc::kill(pid, libc::SIGKILL) };
-    }
+/// DroidDeck's script lists all processes, goes through them one after the
+/// other, and ends the session when none of them runs from its folder `dir`.
+/// However slow it is at that, it finds `child` there, until that has ended.
+fn always_there(child: &Child, dir: &Path) -> JoinHandle<()> {
+    let (exe, dir) = (format!("/proc/{}/exe", child.id()), dir.to_path_buf());
+    std::thread::spawn(move || {
+        let mut looks = 0;
+        while let Ok(exe) = std::fs::read_link(&exe) {
+            assert!(exe.starts_with(&dir), "look {looks}: {}", exe.display());
+            looks += 1;
+        }
+        assert!(looks > 100);
+    })
 }
 
 #[test]
@@ -187,28 +194,15 @@ fn unpacked_in_droiddeck() {
     let mut service = service.arg0("ludonimbus-app").args(["-c", "sleep 30 & wait", "--agent", "--parent", "1"]).env("APPDIR", &app).spawn().unwrap();
     std::thread::sleep(Duration::from_millis(100));
     let mut child = b.start(&program, &["--handheld"], &[("APPDIR", &dir)]);
-    // DroidDeck's script looks for a program that runs from there, again and again.
-    let (stop, at) = (Arc::new(AtomicBool::new(false)), app.clone());
-    let looking = std::thread::spawn({
-        let stop = stop.clone();
-        move || {
-            let mut looks = 0;
-            while !stop.load(Ordering::SeqCst) {
-                assert!(!run_from(&at).is_empty(), "nothing runs from there, look {looks}: the session would end");
-                looks += 1;
-            }
-            looks
-        }
-    });
-    // Up to the new program's own end, the same process all along.
+    let there = always_there(&child, &app);
     assert!(child.wait().unwrap().success());
-    stop.store(true, Ordering::SeqCst);
-    assert!(looking.join().unwrap() > 20);
+    there.join().unwrap();
+    assert_eq!(run_from(&app), [], "it ends with the new version, not before it");
     assert!(service.try_wait().unwrap().is_some(), "the plugin starts the new version's");
 
     assert_eq!(b.said(), ["unpacked: --handheld"]);
     assert_eq!(b.windows(), updating());
-    assert_eq!(names(&app), [".ludonimbus-hold", "AppRun", "usr"]);
+    assert_eq!(names(&app), ["AppRun", "usr"]);
     assert_eq!(names(&app.join("usr")), ["bin"], "nothing of the old version");
     assert_eq!(std::fs::read(&program).unwrap(), std::fs::read("/bin/sleep").unwrap());
     let home = app.parent().unwrap();
@@ -216,26 +210,36 @@ fn unpacked_in_droiddeck() {
     let tag = std::fs::read_to_string(home.join("github-tag")).unwrap();
     assert_eq!(tag, format!("v{}", env!("CARGO_PKG_VERSION")));
     assert!(b.path("data/updating").is_file());
-    end_the_rest(&app);
 }
 
 /// The Decky plugin may start the background service while the new version
-/// is being put in, with the same file.
+/// is being put in, with the same file; whichever of the two does it.
 #[test]
 fn twice_at_once_in_droiddeck() {
-    let b = Bench::new();
-    let app = b.droiddeck();
-    let program = app.join("usr/bin/ludonimbus-app");
-    let first = b.start(&program, &["--handheld"], &[]);
-    std::thread::sleep(Duration::from_millis(100));
-    let second = b.start(&program, &["--agent", "--parent", "1"], &[]);
-    for mut child in [first, second] {
-        assert!(child.wait().unwrap().success());
+    let (window, service): (&[&str], &[&str]) = (&["--handheld"], &["--agent", "--parent", "1"]);
+    for first in [window, service] {
+        let b = Bench::new();
+        let app = b.droiddeck();
+        let program = app.join("usr/bin/ludonimbus-app");
+        let then = if first == window { service } else { window };
+        let mut there = None;
+        let both = [first, then].map(|args| {
+            let child = b.start(&program, args, &[]);
+            if args == window {
+                there = Some(always_there(&child, &app));
+            }
+            std::thread::sleep(Duration::from_millis(100));
+            child
+        });
+        for mut child in both {
+            assert!(child.wait().unwrap().success());
+        }
+        there.unwrap().join().unwrap();
+        assert_eq!(b.said(), ["unpacked: --agent --parent 1", "unpacked: --handheld"]);
+        assert_eq!(b.windows(), updating(), "not for the background service");
+        assert_eq!(names(&app), ["AppRun", "usr"]);
+        assert_eq!(names(&app.join("usr")), ["bin"]);
     }
-    assert_eq!(b.said(), ["unpacked: --agent --parent 1", "unpacked: --handheld"]);
-    assert_eq!(b.windows(), updating(), "not for the background service");
-    assert_eq!(names(&app.join("usr")), ["bin"]);
-    end_the_rest(&app);
 }
 
 /// Where the session has no bus, DroidDeck's script starts Ludonimbus with
@@ -252,14 +256,12 @@ fn a_session_bus_that_ended() {
     let mut child = b.start(&app.join("usr/bin/ludonimbus-app"), &["two words"], &[("DBUS_SESSION_BUS_ADDRESS", &address(&gone))]);
     assert!(child.wait().unwrap().success());
     assert_eq!(b.said(), [format!("dbus-run-session: -- {}/AppRun two words", app.display()), "unpacked: two words".into()]);
-    end_the_rest(&app);
 
     std::fs::remove_file(b.path("said")).unwrap();
     b.downloaded(&app.join("usr/bin/ludonimbus-app"));
     let mut child = b.start(&app.join("usr/bin/ludonimbus-app"), &[], &[("DBUS_SESSION_BUS_ADDRESS", &address(&there))]);
     assert!(child.wait().unwrap().success());
     assert_eq!(b.said(), ["unpacked: "], "the session's own bus goes on");
-    end_the_rest(&app);
 }
 
 /// The old version's program is gone once this one is there: what is left of
@@ -277,12 +279,8 @@ fn when_the_disk_is_full() {
         assert!(!child.wait().unwrap().success());
         assert_eq!(std::fs::metadata(&program).unwrap().len(), carried, "still there");
         assert_eq!(std::fs::read_to_string(app.join("AppRun")).unwrap(), "old", "and what starts it");
-        // DroidDeck and Steam see at once that it has ended.
-        let start = Instant::now();
-        while !run_from(&app).is_empty() {
-            assert!(start.elapsed() < Duration::from_secs(5), "{:?}", run_from(&app));
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        assert_eq!(run_from(&app), [], "DroidDeck and Steam see at once that it has ended");
+        assert_eq!(names(&app), ["AppRun", "usr"]);
     }
     let said = b.said();
     let shown: Vec<&String> = said.iter().filter(|l| l.starts_with("kdialog: ")).collect();
@@ -294,7 +292,6 @@ fn when_the_disk_is_full() {
     let mut child = b.start(&program, &[], &[("TIGHT", "1")]);
     assert!(child.wait().unwrap().success());
     assert_eq!(b.said(), ["unpacked: "]);
-    end_the_rest(&app);
 }
 
 /// Without an AppImage behind it, it changes nothing and doesn't start itself
