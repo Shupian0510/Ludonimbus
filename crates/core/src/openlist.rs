@@ -21,8 +21,15 @@
 //! ```text
 //! v4.2.10/openlist(.exe) the program
 //! data/                  OpenList's config.json and database (holds the sign-ins)
+//! start.txt              what it said at its last start, until it has its own log
 //! ludonimbus.json        port and pid of the running server
 //! ```
+//!
+//! OpenList starts in that folder and is told only paths relative to it
+//! ([`DATA`]). DroidDeck 0.8 runs its Linux without proot and translates the
+//! paths in the calls that programs make to the C library. A Go program makes
+//! its calls itself: for OpenList there is no `/root`, only the folder it
+//! was started in.
 //!
 //! Passwords (admin, WebDAV user) are kept in the Windows Credential Manager.
 //! See docs/archive/plan-phase3.md section 1 for the measurements behind the
@@ -104,8 +111,11 @@ fn key(which: &str) -> String {
     format!("openlist:{which}@{}", home().display())
 }
 
+/// OpenList's data folder as OpenList is told it: relative to [`home`].
+const DATA: &str = "data";
+
 fn data_dir() -> PathBuf {
-    home().join("data")
+    home().join(DATA)
 }
 
 fn state_path() -> PathBuf {
@@ -316,27 +326,69 @@ fn hidden(cmd: &mut Command) {
     cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
 }
 
-/// Write OpenList's config.json: only reachable from this PC, on `port`.
+/// An OpenList command, in the folder its paths are relative to. What it
+/// says before it has its own log goes to [`said_at_start`].
+fn openlist(command: &str) -> Command {
+    let mut cmd = paths::host_command(exe());
+    paths::start_in(cmd.args([command, "--data", DATA]), &home());
+    hidden(&mut cmd);
+    cmd.env("CLICOLOR", "0");
+    if let Ok(f) = std::fs::File::create(said_at_start()) {
+        cmd.stderr(f);
+    }
+    cmd
+}
+
+fn said_at_start() -> PathBuf {
+    home().join("start.txt")
+}
+
+/// For Ludonimbus's log, why OpenList didn't start: the last lines of
+/// [`said_at_start`] and the last fatal one of OpenList's own log, which it
+/// has once it read its settings. No more of that log: it can hold sign-ins.
+fn last_words() -> String {
+    let read = |p: PathBuf| String::from_utf8_lossy(&std::fs::read(p).unwrap_or_default()).into_owned();
+    let (start, own) = (read(said_at_start()), read(data_dir().join("log").join("log.log")));
+    let mut lines: Vec<&str> = start.lines().rev().filter(|l| !l.trim().is_empty()).take(3).collect();
+    lines.reverse();
+    lines.extend(own.lines().rev().find(|l| l.contains("level=fatal")));
+    if lines.is_empty() {
+        return "it said nothing".into();
+    }
+    lines.join(" | ").chars().take(1000).collect()
+}
+
+/// Write OpenList's config.json.
 fn configure(port: u16) -> Result<()> {
     let path = data_dir().join("config.json");
     if !path.exists() {
         std::fs::create_dir_all(data_dir())?;
         // Any command creates the default config.json and database.
-        let mut cmd = paths::host_command(exe());
-        paths::start_in(cmd.arg("admin").arg("--data").arg(data_dir()), &home());
-        hidden(&mut cmd);
-        let _ = cmd.status();
+        let ended = openlist("admin").status();
         if !path.exists() {
+            crate::logger::log("openlist", format!("no configuration file ({ended:?}): {}", last_words()));
             bail!(tr!("OpenList 没有生成配置文件", "OpenList didn't create its configuration file"));
         }
     }
     let mut cfg: Value = serde_json::from_slice(&std::fs::read(&path)?)?;
+    settings(&mut cfg, port);
+    util::atomic_write(&path, &serde_json::to_vec_pretty(&cfg)?)
+}
+
+/// What Ludonimbus decides in OpenList's settings: it is only reachable from
+/// this PC, on `port`, and keeps everything in [`DATA`]. Up to 1.1.1 the
+/// paths there were whole ones, wrong for OpenList once DroidDeck was updated
+/// to 0.8, or once the folder moved.
+fn settings(cfg: &mut Value, port: u16) {
     // Without "force", environment variables would override the file.
     cfg["force"] = json!(true);
     cfg["scheme"]["address"] = json!("127.0.0.1");
     cfg["scheme"]["http_port"] = json!(port);
     cfg["scheme"]["https_port"] = json!(-1);
-    util::atomic_write(&path, &serde_json::to_vec_pretty(&cfg)?)
+    cfg["temp_dir"] = json!(format!("{DATA}/temp"));
+    cfg["bleve_dir"] = json!(format!("{DATA}/bleve"));
+    cfg["database"]["db_file"] = json!(format!("{DATA}/data.db"));
+    cfg["log"]["name"] = json!(format!("{DATA}/log/log.log"));
 }
 
 fn random_secret() -> String {
@@ -375,24 +427,27 @@ pub fn ensure_running() -> Result<Running> {
     }
     let port = free_port(st.port)?;
     configure(port)?;
-    let mut cmd = paths::host_command(exe());
-    paths::start_in(cmd.arg("server").arg("--data").arg(data_dir()), &home());
-    hidden(&mut cmd);
+    let mut cmd = openlist("server");
     // Since 4.2 the admin user is only created on the first start, and only
     // with this variable set (otherwise OpenList waits for its web setup page).
     if !st.admin_created {
         cmd.env("OPENLIST_ADMIN_PASSWORD", admin_password()?);
     }
-    let child = cmd.spawn().map_err(|e| anyhow!(Unavailable(tr!("无法启动 OpenList：{e}", "Couldn't start OpenList: {e}"))))?;
+    let mut child = cmd.spawn().map_err(|e| anyhow!(Unavailable(tr!("无法启动 OpenList：{e}", "Couldn't start OpenList: {e}"))))?;
     let pid = child.id();
     let started = Instant::now();
     while !ping(port) {
-        if started.elapsed() > Duration::from_secs(25) {
-            kill(pid);
-            return Err(anyhow!(Unavailable(tr!(
-                "OpenList 没有启动成功（可能被杀毒软件拦截了）",
-                "OpenList didn't start (antivirus software may have blocked it)"
-            ))));
+        let ended = child.try_wait().ok().flatten();
+        if ended.is_some() || started.elapsed() > Duration::from_secs(25) {
+            if ended.is_none() {
+                kill(pid);
+            }
+            crate::logger::log("openlist", format!("didn't start ({ended:?}): {}", last_words()));
+            return Err(anyhow!(Unavailable(if cfg!(windows) {
+                tr!("OpenList 没有启动成功（可能被杀毒软件拦截了）", "OpenList didn't start (antivirus software may have blocked it)")
+            } else {
+                tr!("OpenList 没有启动成功", "OpenList didn't start")
+            })));
         }
         std::thread::sleep(Duration::from_millis(200));
     }
@@ -405,12 +460,20 @@ pub fn ensure_running() -> Result<Running> {
     Ok(Running { port, started: true })
 }
 
+/// End OpenList. `pid` can be another program's by now: it is still noted
+/// when OpenList was ended from outside (the PC was turned off, DroidDeck
+/// ended its session).
 fn kill(pid: u32) {
     let mut cmd = if cfg!(windows) {
         let mut c = Command::new("taskkill");
         c.args(["/F", "/FI", &format!("PID eq {pid}"), "/FI", "IMAGENAME eq openlist.exe"]);
         c
     } else {
+        // `…/openlist/v4.2.10/openlist`: ours, not one the user runs.
+        let ours = std::fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|c| String::from_utf8_lossy(&c).contains("/openlist/v"));
+        if !ours {
+            return;
+        }
         let mut c = Command::new("kill");
         c.arg(pid.to_string());
         c
@@ -428,17 +491,19 @@ pub fn stop() {
     }
 }
 
-/// For short-lived programs (the Steam wrapper): stop OpenList if this
-/// process started it and the Ludonimbus app is not running (the app stops
-/// it when it exits).
+/// For what Steam starts (the launch wrapper, the big screen) when it ends:
+/// stop OpenList if this process started it. On Windows not while the
+/// desktop app runs, which stops it when it exits. On Linux always: Steam
+/// shows a game as running until everything it started has ended, and whoever
+/// else uses OpenList starts it again.
 pub fn release_if_started_here() {
     if !STARTED_HERE.load(Ordering::SeqCst) {
         return;
     }
-    let app = ["ludonimbus.exe".to_string(), "ludonimbus-app.exe".to_string()];
-    if !crate::process::is_running(&app) {
-        stop();
+    if cfg!(windows) && crate::localapi::live_owner().is_some_and(|app| app != std::process::id()) {
+        return;
     }
+    stop();
 }
 
 /// Stop OpenList and delete its data (with the Quark sign-in) and passwords.
@@ -448,6 +513,7 @@ pub fn forget() {
     // Give the killed process a moment to release its database.
     std::thread::sleep(Duration::from_millis(500));
     let _ = std::fs::remove_dir_all(data_dir());
+    let _ = std::fs::remove_file(said_at_start());
     let _ = std::fs::remove_file(state_path());
     let _ = secrets::clear(&key("admin"));
     let _ = secrets::clear(&key("webdav"));
@@ -733,6 +799,48 @@ mod tests {
     #[test]
     fn webdav_permissions_match_openlist_bits() {
         assert_eq!(WEBDAV_PERMISSIONS, 952);
+    }
+
+    /// DroidDeck: OpenList only finds what is below the folder it starts in.
+    #[test]
+    fn everything_openlist_keeps_is_below_the_folder_it_starts_in() {
+        // As 1.1.1 had OpenList write it.
+        let at = "/root/.config/Ludonimbus/openlist/data";
+        let mut cfg = json!({
+            "force": true, "jwt_secret": "keep me", "temp_dir": format!("{at}/temp"), "bleve_dir": format!("{at}/bleve"), "dist_dir": "",
+            "database": { "type": "sqlite3", "table_prefix": "x_", "db_file": format!("{at}/data.db") },
+            "log": { "enable": true, "name": format!("{at}/log/log.log"), "max_size": 50 },
+            "scheme": { "address": "127.0.0.1", "http_port": 5244, "https_port": -1, "cert_file": "" },
+        });
+        settings(&mut cfg, 41234);
+        assert!(!cfg.to_string().contains("/root"), "{cfg}");
+        assert_eq!(cfg["database"]["db_file"], "data/data.db");
+        assert_eq!(cfg["scheme"]["http_port"], 41234);
+        assert_eq!((&cfg["jwt_secret"], &cfg["database"]["table_prefix"], &cfg["log"]["max_size"]), (&json!("keep me"), &json!("x_"), &json!(50)));
+        let again = cfg.clone();
+        settings(&mut cfg, 41234);
+        assert_eq!(cfg, again);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_openlist_is_ended() {
+        let start = |named: &str| Command::new("sh").args(["-c", "sleep 30; :", named]).spawn().unwrap();
+        let (mut other, mut ours) = (start("/usr/bin/openlist"), start("/home/u/.config/Ludonimbus/openlist/v4.2.10/openlist"));
+        // Until the shell runs, the process still has the arguments of this one.
+        std::thread::sleep(Duration::from_millis(300));
+        kill(other.id());
+        kill(ours.id());
+        for _ in 0..50 {
+            if ours.try_wait().unwrap().is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert!(ours.try_wait().unwrap().is_some());
+        assert!(other.try_wait().unwrap().is_none(), "a program that has the number by now");
+        other.kill().unwrap();
+        other.wait().unwrap();
     }
 
     #[test]
