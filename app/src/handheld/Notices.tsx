@@ -110,12 +110,13 @@ function Card({ items, leaving, onClose }: { items: Toast[]; leaving: boolean; o
           ))}
         </div>
         {wait ? (
+          // On its way out they can't have the highlight: it goes back to the page.
           <div className="hh-dialog-buttons">
-            <button data-nav data-autofocus onClick={onClose}>
+            <button data-nav={open || undefined} data-autofocus onClick={onClose}>
               <Glyph b="a" /> {h.gotIt}
             </button>
             {offers.map((x, i) => (
-              <button key={x.id} data-nav onClick={() => take(x)}>
+              <button key={x.id} data-nav={open || undefined} onClick={() => take(x)}>
                 {i === 0 && <Glyph b="x" />} {x.action!.label}
               </button>
             ))}
