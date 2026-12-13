@@ -5,7 +5,8 @@
 //! active processes. On Linux the wrapper becomes a "child subreaper":
 //! processes whose parent exits are handed to it instead of init, so it can
 //! wait until none of its descendants is left (Proton's wine processes
-//! included). Process-name watching is the fallback for games that escape.
+//! included), other than its own helpers ([`not_the_games`]). Process-name
+//! watching is the fallback for games that escape.
 
 use anyhow::{Context, Result};
 use std::path::Path;
@@ -93,6 +94,22 @@ pub fn termination_requested() -> bool {
     {
         false
     }
+}
+
+/// What Ludonimbus started for itself and leaves running, with when it
+/// started (a process id is used again).
+#[cfg(target_os = "linux")]
+static OWN: std::sync::Mutex<Vec<(u32, Option<u64>)>> = std::sync::Mutex::new(Vec::new());
+
+/// The process `pid` is Ludonimbus's own and goes on while a game runs
+/// (OpenList): [`launch_and_wait`] doesn't wait for it. On Linux it is a
+/// descendant of the launch wrapper just as the game is, and a game that has
+/// ended would count as running for as long as it does.
+pub fn not_the_games(pid: u32) {
+    #[cfg(target_os = "linux")]
+    OWN.lock().unwrap_or_else(|e| e.into_inner()).push((pid, started(pid)));
+    #[cfg(not(target_os = "linux"))]
+    let _ = pid;
 }
 
 /// A delay longer than this is the device asleep, not a busy one.
@@ -581,9 +598,12 @@ mod unix {
         unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1 as libc::c_ulong, 0, 0, 0) == 0 }
     }
 
-    /// Live (not zombie) processes below `root`, other than ones we don't
-    /// wait for. `main` is the started process (std waits for it itself).
+    /// Live (not zombie) processes below `root`, other than Ludonimbus's own
+    /// ([`super::not_the_games`]) and what those started. `main` is the
+    /// started process (std waits for it itself).
+    #[cfg(target_os = "linux")]
     pub fn live_descendants(root: u32, main: u32) -> usize {
+        let own: Vec<u32> = super::OWN.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|&&(pid, at)| started(pid) == at).map(|&(pid, _)| pid).collect();
         let t = table();
         let parent: HashMap<u32, (u32, char)> = t.iter().map(|&(p, pp, s)| (p, (pp, s))).collect();
         t.iter()
@@ -591,6 +611,9 @@ mod unix {
             .filter(|&&(pid, _, _)| {
                 let mut cur = pid;
                 for _ in 0..64 {
+                    if own.contains(&cur) {
+                        return false;
+                    }
                     match parent.get(&cur) {
                         Some(&(pp, _)) if pp == root => return true,
                         Some(&(pp, _)) if pp > 1 => cur = pp,

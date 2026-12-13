@@ -435,6 +435,7 @@ pub fn ensure_running() -> Result<Running> {
     }
     let mut child = cmd.spawn().map_err(|e| anyhow!(Unavailable(tr!("无法启动 OpenList：{e}", "Couldn't start OpenList: {e}"))))?;
     let pid = child.id();
+    crate::process::not_the_games(pid);
     // Noted before it answers: when this program ends meanwhile (the big
     // screen opened and closed at once), OpenList doesn't stay behind.
     (st.port, st.pid) = (port, Some(pid));
