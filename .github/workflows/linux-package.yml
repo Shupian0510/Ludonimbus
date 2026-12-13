@@ -159,8 +159,11 @@ jobs:
             test -x "$home/.config/Ludonimbus/bin/ludonimbus-run"
           done
           cmp "$home/Ludonimbus.AppImage" "$image"
-          "./$image" --appimage-extract usr/bin/ludonimbus-app
+          "./$image" --appimage-extract >/dev/null
           cmp "$app/usr/bin/ludonimbus-app" squashfs-root/usr/bin/ludonimbus-app
+          # Android refuses hard links in an app's data: an AppImage that
+          # unpacks with some can't be unpacked in DroidDeck.
+          test -z "$(find squashfs-root -type f -links +1 -print)"
       # For in-app updates: the updater's signature, only where the key is
       # (releases).
       - name: Updater signature

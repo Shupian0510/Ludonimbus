@@ -90,6 +90,11 @@ DroidDeck 也在同一台虚拟机里试过，用的是照它的源码写的假 
 6. 关掉网络再打开 Ludonimbus：**不应该**有关于更新的消息。
 7. 〔核实〕 DroidDeck 里从 Steam 打开 Ludonimbus，再退出：Steam **应该**几秒内就不再显示它正在运行。
 8. 〔核实〕 1.2.0 发布以后，DroidDeck 里装 1.1.1 的 ARM64 版，打开后在「设置 → 关于」按「更新到 1.2.0」：下载完窗口关掉，**应该**出现一个小窗口「Ludonimbus 正在更新到 1.2.0…」，几秒后 Ludonimbus 自己打开，说已更新到 1.2.0。DroidDeck 的应用列表里**应该**写着 1.2.0，从列表和从 Steam 都能打开，设置和存档都在。
+9. 〔核实〕 发布以前就想在手机上试第 8 步：DroidDeck 里只导入 1.1.1 的 ARM64 版，打开一次再退出。把候选版的 `Ludonimbus-1.2.0-rc.NN-aarch64.in-app-update` 放进手机的 Download，进 DroidDeck 的桌面模式，在 Konsole 里运行下面这一条（旧版更新时做的就是这件事）。回到列表或 Steam 打开 Ludonimbus：从小窗口开始**应该**和第 8 步一样。
+
+   ```bash
+   install -m 755 ~/Downloads/Ludonimbus-*-aarch64.in-app-update /opt/appimages/user/ludonimbus*/app/usr/bin/ludonimbus-app
+   ```
 
 ## T7：游戏页的「同步」一行
 

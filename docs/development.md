@@ -76,7 +76,7 @@ cargo build --release -p ludonimbus-agent          # Flatpak 用的后台服务
 
 **在应用里更新**（[`updater.rs`](../app/src-tauri/src/updater.rs)）：Windows 运行安装包；Linux 替换装好的 AppImage，重启后台服务。换之前把旧版本号写进 `<data>/updating`，新版本第一次启动时读了就删（`updated_from`，给界面的是 `LaunchInfo.updated`）：窗口照常打开（就算是开机启动的也不缩在托盘里），说更新到哪一版，Decky 不用终端就能收插件时把带着的插件也装进去（[`updates.ts`](../app/src/components/updates.ts) 的 `afterUpdate`）。自己更新不了的（Flatpak）由 `UpdateInfo.byHand` 写怎么办。
 
-DroidDeck 里没有 AppImage 文件可换：它导入时把 AppImage 解开放在 `/opt/appimages/user/<id>/app`，从那里的 `AppRun` 启动，没有 FUSE，也不设 `APPIMAGE`。[`core::droiddeck`](../crates/core/src/droiddeck.rs) 照 DroidDeck 自己的列表那样换：验过签名的 AppImage 在旁边的 `.ludonimbus-update` 里解开，再和 `app` 换名字（没解完、空间不够时旧的原样留着），并改好它的列表记着的版本（`github-tag`、`github-asset`）。然后应用在**同一个进程**里 `exec` 新的 `AppRun`（`RunEvent::Exit` 里的 `go_on`）：它一结束，DroidDeck 就结束会话，Steam 就当它退出了。Decky 插件运行的后台服务发现自己的程序被换掉以后（`droiddeck::Own`，从 DroidDeck 的列表更新的也算），没在做事时同样 `exec` 新的。
+DroidDeck 里没有 AppImage 文件可换：它导入时把 AppImage 解开放在 `/opt/appimages/user/<id>/app`，从那里的 `AppRun` 启动，没有 FUSE，也不设 `APPIMAGE`。安卓不许在应用的数据文件夹里建硬链接，所以 AppImage 里不能有硬链接的文件（打包时检查，`linux-package.yml`）。[`core::droiddeck`](../crates/core/src/droiddeck.rs) 照 DroidDeck 自己的列表那样换：验过签名的 AppImage 在旁边的 `.ludonimbus-update` 里解开，再和 `app` 换名字（没解完、空间不够时旧的原样留着），并改好它的列表记着的版本（`github-tag`、`github-asset`）。然后应用在**同一个进程**里 `exec` 新的 `AppRun`（`RunEvent::Exit` 里的 `go_on`）：它一结束，DroidDeck 就结束会话，Steam 就当它退出了。Decky 插件运行的后台服务发现自己的程序被换掉以后（`droiddeck::Own`，从 DroidDeck 的列表更新的也算），没在做事时同样 `exec` 新的。
 
 从 Steam 打开的，退出一秒后还要结束 DroidDeck 的启动脚本 `droiddeck-appimage-run`（`droiddeck::end_starter`）：它收拾完以后等到应用的文件夹里没有程序在运行才结束，而后台服务和 Steam 一起一直开着，Steam 就会一直显示 Ludonimbus 正在运行，脚本也每两秒把所有进程看一遍。从 DroidDeck 的列表打开的不用管：那时没有后台服务，脚本自己会结束。
 
