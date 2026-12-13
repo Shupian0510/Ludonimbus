@@ -14,12 +14,10 @@ workspace = true
 name = "ludonimbus-old-update"
 path = "src/main.rs"
 
-[dependencies]
-# Everything it does is in core::old_update.
+# Everything it does is in core::old_update, which is only there on Linux.
+[target.'cfg(target_os = "linux")'.dependencies]
 ludonimbus-core.workspace = true
 
-[dev-dependencies]
-tempfile = "3"
-
-[target.'cfg(unix)'.dev-dependencies]
+[target.'cfg(target_os = "linux")'.dev-dependencies]
 libc = "0.2"
+tempfile = "3"

@@ -32,13 +32,25 @@ fi
 echo "a file: $*" >> "$SAID"
 "#;
 
+/// Python, which draws the window that says what goes on: its text, what its
+/// button says, and when its input ended.
+const PYTHON: &str = r#"#!/bin/sh
+shift 3
+echo "window: $1|$2" >> "$SAID"
+exec 3<&0
+[ -n "$2" ] || { cat <&3 > /dev/null; echo "the window closes" >> "$SAID"; } &
+"#;
+
 struct Bench(tempfile::TempDir);
 
 impl Bench {
     fn new() -> Bench {
-        let tmp = tempfile::tempdir().unwrap();
-        std::fs::write(tmp.path().join("new.AppImage"), IMAGE).unwrap();
-        Bench(tmp)
+        let b = Bench(tempfile::tempdir().unwrap());
+        std::fs::write(b.path("new.AppImage"), IMAGE).unwrap();
+        b.program("python3", PYTHON);
+        std::fs::create_dir(b.path("data")).unwrap();
+        std::fs::write(b.path("data/config.json"), r#"{"language": "en"}"#).unwrap();
+        b
     }
 
     fn path(&self, name: &str) -> PathBuf {
@@ -69,9 +81,13 @@ impl Bench {
     /// A program of the system's that only says what it was started with,
     /// and then does `more`.
     fn system(&self, name: &str, more: &str) {
+        self.program(name, &format!("#!/bin/sh\necho \"{name}: $*\" >> \"$SAID\"\n{more}\n"));
+    }
+
+    fn program(&self, name: &str, script: &str) {
         let file = self.path("bin").join(name);
         std::fs::create_dir_all(self.path("bin")).unwrap();
-        std::fs::write(&file, format!("#!/bin/sh\necho \"{name}: $*\" >> \"$SAID\"\n{more}\n")).unwrap();
+        std::fs::write(&file, script).unwrap();
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 
@@ -79,6 +95,8 @@ impl Bench {
         let mut cmd = Command::new(program);
         cmd.args(args).env("SAID", self.path("said")).env("LUDONIMBUS_HOME", self.path("data")).env("HOME", self.0.path()).stdin(Stdio::null());
         cmd.env("PATH", format!("{}:/usr/bin:/bin", self.path("bin").display())).env_remove("DBUS_SESSION_BUS_ADDRESS");
+        // No window on the screen of who runs the tests.
+        cmd.env_remove("DISPLAY").env_remove("WAYLAND_DISPLAY");
         // A test beside this one may be starting a program while the file was still open for writing.
         loop {
             match cmd.envs(env.iter().copied()).spawn() {
@@ -88,11 +106,35 @@ impl Bench {
         }
     }
 
+    /// Without the window that says what goes on ([`Bench::windows`]).
     fn said(&self) -> Vec<String> {
-        let mut lines: Vec<String> = std::fs::read_to_string(self.path("said")).unwrap_or_default().lines().map(str::to_string).collect();
+        let mut lines = self.lines();
+        lines.retain(|l| !l.contains("window"));
         lines.sort();
         lines
     }
+
+    fn windows(&self) -> Vec<String> {
+        // The last one to say something is a process of its own.
+        let start = Instant::now();
+        loop {
+            let mut lines = self.lines();
+            lines.retain(|l| l.contains("window"));
+            if lines.last().is_some_and(|l| !l.ends_with('|')) || start.elapsed() > Duration::from_secs(5) {
+                return lines;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn lines(&self) -> Vec<String> {
+        std::fs::read_to_string(self.path("said")).unwrap_or_default().lines().map(str::to_string).collect()
+    }
+}
+
+/// What the window says while the new version is put in, and that it closes.
+fn updating() -> [String; 2] {
+    [format!("window: Updating Ludonimbus to {}…|", env!("CARGO_PKG_VERSION")), "the window closes".into()]
 }
 
 fn names(dir: &Path) -> Vec<String> {
@@ -162,6 +204,7 @@ fn unpacked_in_droiddeck() {
     assert!(service.try_wait().unwrap().is_some(), "the plugin starts the new version's");
 
     assert_eq!(b.said(), ["unpacked: --handheld"]);
+    assert_eq!(b.windows(), updating());
     assert_eq!(names(&app), [".ludonimbus-hold", "AppRun", "usr"]);
     assert_eq!(names(&app.join("usr")), ["bin"], "nothing of the old version");
     assert_eq!(std::fs::read(&program).unwrap(), std::fs::read("/bin/sleep").unwrap());
@@ -187,6 +230,7 @@ fn twice_at_once_in_droiddeck() {
         assert!(child.wait().unwrap().success());
     }
     assert_eq!(b.said(), ["unpacked: --agent --parent 1", "unpacked: --handheld"]);
+    assert_eq!(b.windows(), updating(), "not for the background service");
     assert_eq!(names(&app.join("usr")), ["bin"]);
     end_the_rest(&app);
 }
@@ -245,18 +289,20 @@ fn when_the_disk_is_full() {
     end_the_rest(&app);
 }
 
-/// Without an AppImage behind it, it changes nothing and doesn't start itself forever.
+/// Without an AppImage behind it, it changes nothing and doesn't start itself
+/// forever. Where the system has neither kdialog nor zenity, its own window says so.
 #[test]
 fn by_itself() {
     let b = Bench::new();
     let bare = b.path("bare");
     std::fs::copy(env!("CARGO_BIN_EXE_ludonimbus-old-update"), &bare).unwrap();
-    b.system("kdialog", "");
-    let mut child = b.start(&bare, &[], &[]);
+    let mut child = b.start(&bare, &[], &[("PATH", b.path("bin").to_str().unwrap())]);
     let start = Instant::now();
     while child.try_wait().unwrap().is_none() {
         assert!(start.elapsed() < Duration::from_secs(10), "it goes on and on");
         std::thread::sleep(Duration::from_millis(20));
     }
     assert!(!child.wait().unwrap().success());
+    let lines = b.lines();
+    assert!(lines[0].ends_with("no AppImage behind it") && lines.last().unwrap().ends_with("|OK"), "{lines:?}");
 }

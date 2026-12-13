@@ -24,7 +24,7 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::net::{SocketAddr, UnixStream};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{ChildStdin, Command, Stdio};
 use std::time::Duration;
 
 /// The end of the file: this, then the size of the AppImage before it, in
@@ -45,6 +45,48 @@ const HOLD: &str = ".ludonimbus-hold";
 /// and than DroidDeck's script takes to look again.
 const HOLD_SECS: u64 = 20;
 
+/// A window with a text, for DroidDeck's Linux: without its desktop it has
+/// neither kdialog nor zenity, but Python and GTK. The text, then what the
+/// button under it says; it closes by itself too, for who has only a
+/// controller. Without a button it turns a wheel until its input ends, and a
+/// moment longer: the new version's window takes as long to come up.
+const WINDOW: &str = r#"
+import os, sys, threading
+text, button = sys.argv[1:]
+if not button and os.fork():
+    os._exit(0)
+import gi
+gi.require_versions({"Gdk": "3.0", "Gtk": "3.0"})
+from gi.repository import Gdk, GLib, Gtk
+# A line of text: a phone has many pixels on a small screen.
+line = max(18, Gdk.Display.get_default().get_monitor(0).get_geometry().height // 36)
+look = Gtk.CssProvider()
+look.load_from_data(b"""
+window { background: #0d1016; }
+label, spinner { color: #eef2f7; font-size: %dpx; }
+button { background: #1874d8; border: none; box-shadow: none; text-shadow: none; padding: %dpx %dpx; }
+""" % (line, line // 3, line * 2))
+Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), look, Gtk.STYLE_PROVIDER_PRIORITY_USER)
+middle = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=line * 3 // 2, margin=line * 2, valign=Gtk.Align.CENTER)
+middle.add(Gtk.Label(label=text, wrap=True, width_request=line * 28, max_width_chars=1, justify=Gtk.Justification.CENTER))
+if button:
+    under = Gtk.Button(label=button, halign=Gtk.Align.CENTER)
+    under.connect("clicked", Gtk.main_quit)
+    GLib.timeout_add_seconds(120, Gtk.main_quit)
+else:
+    under = Gtk.Spinner(active=True, width_request=line * 2, height_request=line * 2)
+    def wait():
+        sys.stdin.read()
+        GLib.timeout_add(3000, Gtk.main_quit)
+    threading.Thread(target=wait, daemon=True).start()
+middle.add(under)
+window = Gtk.Window(title="Ludonimbus", default_width=line * 32, default_height=line * 14, window_position=Gtk.WindowPosition.CENTER)
+window.connect("destroy", Gtk.main_quit)
+window.add(middle)
+window.show_all()
+Gtk.main()
+"#;
+
 /// The program; what it returns is its exit code.
 pub fn main() -> i32 {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
@@ -56,8 +98,10 @@ pub fn main() -> i32 {
             Ok(())
         }
         _ => {
-            let e = run(&args);
-            if !args.iter().any(|a| a == service::AGENT_ARG) {
+            // The background service has no window.
+            let seen = !args.iter().any(|a| a == service::AGENT_ARG);
+            let e = run(&args, seen);
+            if seen {
                 show(&e);
             }
             Err(e)
@@ -83,11 +127,41 @@ fn show(e: &anyhow::Error) {
         crate::APP_VERSION,
         format!("{e:#}")
     );
-    for (program, args) in [("kdialog", ["--title", "Ludonimbus", "--error"]), ("zenity", ["--error", "--title=Ludonimbus", "--text"])] {
-        if paths::host_command(program).args(args).arg(&text).status().is_ok() {
+    let ask = |program: &str, args: [&str; 3]| {
+        let mut cmd = paths::host_command(program);
+        cmd.args(args).arg(&text);
+        cmd
+    };
+    let ways = [
+        ask("kdialog", ["--title", "Ludonimbus", "--error"]),
+        ask("zenity", ["--error", "--title=Ludonimbus", "--text"]),
+        window(&text, &crate::tr!("知道了", "OK")),
+    ];
+    for mut way in ways {
+        if way.status().is_ok() {
             break;
         }
     }
+}
+
+/// [`WINDOW`]. X first, as Ludonimbus itself: in game mode only that leads to
+/// gamescope's screen.
+fn window(text: &str, button: &str) -> Command {
+    let mut cmd = paths::host_command("python3");
+    cmd.args(["-I", "-c", WINDOW, text, button]).env("GDK_BACKEND", "x11,wayland");
+    cmd
+}
+
+/// Unpacking takes a while on a phone, and the old version's window is
+/// closed: one that says what goes on, until what this returns is dropped.
+fn please_wait() -> Option<ChildStdin> {
+    let _ = crate::config::load();
+    let text = crate::tr!("Ludonimbus 正在更新到 {}…", "Updating Ludonimbus to {}…", crate::APP_VERSION);
+    let mut child = window(&text, "").stdin(Stdio::piped()).spawn().ok()?;
+    let until = child.stdin.take();
+    // It goes on by itself: this one ends at once.
+    let _ = child.wait();
+    until
 }
 
 fn pack(image: &Path, out: &Path) -> Result<()> {
@@ -134,13 +208,13 @@ impl Carried {
 
 /// Comes back only when the new version couldn't be put in place or started.
 /// This program stays where it is then, and the next start tries again.
-fn run(args: &[OsString]) -> anyhow::Error {
-    put_in_place().map_or_else(|e| e, |(home, exe)| go_on(home.as_deref(), &exe, args))
+fn run(args: &[OsString], seen: bool) -> anyhow::Error {
+    put_in_place(seen).map_or_else(|e| e, |(home, exe)| go_on(home.as_deref(), &exe, args))
 }
 
 /// The new version is where it belongs after this: the folder it is in, in
 /// DroidDeck, and where this program was.
-fn put_in_place() -> Result<(Option<PathBuf>, PathBuf)> {
+fn put_in_place(seen: bool) -> Result<(Option<PathBuf>, PathBuf)> {
     let exe = place()?;
     let home = droiddeck::home_of(&exe);
     // Not by its path: something else may be there by now.
@@ -155,7 +229,10 @@ fn put_in_place() -> Result<(Option<PathBuf>, PathBuf)> {
         let version = crate::APP_VERSION;
         logger::log("updater", format!("{version} takes the place of an older version: {}", exe.display()));
         match &home {
-            Some(home) => unpacked(home, &exe, &mut carried)?,
+            Some(home) => {
+                let _window = seen.then(please_wait);
+                unpacked(home, &exe, &mut carried)?;
+            }
             None => as_a_file(&exe, &mut carried)?,
         }
         // The new one says that it was updated, and takes the Decky plugin along.
