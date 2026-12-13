@@ -5,6 +5,10 @@
 //! under the paths of the save line they are from. Nothing in it says whose
 //! it was: no device, no account, no folder of the PC.
 //!
+//! A version that syncs on another platform's line ([`crate::join::by_rule`])
+//! shares its saves the way it keeps them itself, so that they are of use to
+//! someone with the same version; and it takes in saves of either kind.
+//!
 //! Taking one in never changes the saves on the device, and the save never
 //! becomes the newest version by itself: it goes beside the history of the
 //! game's line, kept, and its new owner makes it current when they want it.
@@ -13,7 +17,7 @@ use crate::cloud::v2::Origin;
 use crate::config::GameEntry;
 use crate::snapshot::{self, FileEntry, SnapshotMeta, Trigger};
 use crate::sync::{self, Ctx, Foreign};
-use crate::{paths, savelib};
+use crate::{converted, paths, savelib};
 use anyhow::{anyhow, bail, Context, Result};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -67,7 +71,8 @@ pub fn export_as(ctx: &Ctx, key: &str, name: &str, ids: Vec<String>, id: &str, d
     let result = (|| -> Result<Share> {
         cloud.download(key, id, &work)?;
         let meta = snapshot::read_meta(&work)?;
-        let share = Share {
+        let mut from = zip::ZipArchive::new(File::open(&work)?)?;
+        let mut share = Share {
             format: FORMAT,
             name: name.to_string(),
             ids,
@@ -80,17 +85,47 @@ pub fn export_as(ctx: &Ctx, key: &str, name: &str, ids: Vec<String>, id: &str, d
             files: meta.files.into_iter().map(|f| FileEntry { mtime: 0, ..f }).collect(),
             app_version: crate::APP_VERSION.to_string(),
         };
-        // The files as they are in the zip; the description of the version
-        // (who made it, on which device, in which folders) stays behind.
-        let mut from = zip::ZipArchive::new(File::open(&work)?)?;
+        // The line is another platform's: the files as this version has them.
+        let own = match ctx.cfg.game(key).filter(|g| crate::join::by_rule(g).is_some()) {
+            Some(game) => {
+                let own = converted::as_own(game, contents(&mut from, &share.files)?)?;
+                if own.is_empty() {
+                    bail!(crate::tr!("这个版本里没有「{}」的存档文件", "This version has no save files of \"{}\"", game.name));
+                }
+                let entry = |(path, data): &(String, Vec<u8>)| FileEntry {
+                    path: path.clone(),
+                    size: data.len() as u64,
+                    hash: blake3::hash(data).to_hex().to_string(),
+                    mtime: 0,
+                };
+                share.files = own.iter().map(entry).collect();
+                share.total_size = share.files.iter().map(|f| f.size).sum();
+                share.platform = sync::platform(game);
+                Some(own)
+            }
+            None => None,
+        };
+        let deflated = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
         let mut to = zip::ZipWriter::new(File::create(dest).with_context(|| crate::tr!("无法创建 {}", "Can't create {}", dest.display()))?);
-        for i in 0..from.len() {
-            let entry = from.by_index_raw(i)?;
-            if entry.name().starts_with("files/") {
-                to.raw_copy_file(entry)?;
+        match own {
+            Some(own) => {
+                for (path, data) in own {
+                    to.start_file(format!("files/{path}"), deflated)?;
+                    to.write_all(&data)?;
+                }
+            }
+            // The files as they are in the zip; the description of the version
+            // (who made it, on which device, in which folders) stays behind.
+            None => {
+                for i in 0..from.len() {
+                    let entry = from.by_index_raw(i)?;
+                    if entry.name().starts_with("files/") {
+                        to.raw_copy_file(entry)?;
+                    }
+                }
             }
         }
-        to.start_file(INFO, zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated))?;
+        to.start_file(INFO, deflated)?;
         to.write_all(&serde_json::to_vec_pretty(&share)?)?;
         to.finish()?;
         Ok(share)
@@ -100,6 +135,22 @@ pub fn export_as(ctx: &Ctx, key: &str, name: &str, ids: Vec<String>, id: &str, d
         let _ = std::fs::remove_file(dest);
     }
     result
+}
+
+/// What is in `files` of the zip, each whole and as its hash says. No more
+/// than a byte past the size it is said to have is read: that is enough to
+/// tell it isn't.
+fn contents(zip: &mut zip::ZipArchive<File>, files: &[FileEntry]) -> Result<Vec<(FileEntry, Vec<u8>)>> {
+    let mut out = Vec::with_capacity(files.len());
+    for f in files {
+        let mut data = Vec::new();
+        zip.by_name(&format!("files/{}", f.path)).map_err(|_| damaged())?.take(f.size.saturating_add(1)).read_to_end(&mut data).map_err(|_| damaged())?;
+        if data.len() as u64 != f.size || blake3::hash(&data).to_hex().as_str() != f.hash {
+            return Err(damaged());
+        }
+        out.push((f.clone(), data));
+    }
+    Ok(out)
 }
 
 fn damaged() -> anyhow::Error {
@@ -129,15 +180,16 @@ fn same_game(share: &Share, game: &GameEntry) -> bool {
 /// The files of the shared save this version of the game has no folder
 /// for: outside its bindings, or where a scan of its saves here would never
 /// find them. The file comes from someone else, and its paths are where its
-/// files would go once it is made current.
-fn no_place(share: &Share, game: &GameEntry) -> Result<Vec<String>> {
+/// files would go once it is made current. `as_here`: they are the ones this
+/// version has itself, not its line's.
+fn no_place(share: &Share, game: &GameEntry, as_here: bool) -> Result<Vec<String>> {
     let mut out = snapshot::no_place_for(game, &share.files);
     // Each file where this version keeps it.
     let own: Vec<(&str, String)> = share
         .files
         .iter()
         .filter_map(|f| {
-            let local = if game.bind.is_empty() { Some(f.path.clone()) } else { crate::bind::to_local(&game.bind, &f.path) };
+            let local = if game.bind.is_empty() || as_here { Some(f.path.clone()) } else { crate::bind::to_local(&game.bind, &f.path) };
             Some((f.path.as_str(), local?))
         })
         .collect();
@@ -158,7 +210,10 @@ pub fn import(ctx: &Ctx, game: &GameEntry, path: &Path) -> Result<SnapshotMeta> 
     if !same_game(&share, game) {
         bail!(crate::tr!("这份存档是「{}」的，不是「{}」的", "This save is of {}, not of {}", share.name, game.name));
     }
-    let alien = no_place(&share, game)?;
+    // On another platform's line, a save of a version like this one goes the
+    // way its own saves do.
+    let as_here = crate::join::by_rule(game).is_some() && crate::join::held(game, &share.files).is_empty();
+    let alien = no_place(&share, game, as_here)?;
     if !alien.is_empty() {
         // Nothing to check its files against: not a matter of its format.
         if snapshot::locations_unknown(game).is_some() {
@@ -181,17 +236,10 @@ pub fn import(ctx: &Ctx, game: &GameEntry, path: &Path) -> Result<SnapshotMeta> 
         bail!(crate::tr!("这份存档太大了", "This save is too large"));
     }
 
-    // Every file, whole and as its hash says. No more than a byte past the
-    // size it is said to have is read: that is enough to tell it isn't.
     let mut archive = zip::ZipArchive::new(File::open(path)?).map_err(|_| damaged())?;
-    let mut files = Vec::with_capacity(share.files.len());
-    for f in &share.files {
-        let mut data = Vec::new();
-        archive.by_name(&format!("files/{}", f.path)).map_err(|_| damaged())?.take(f.size + 1).read_to_end(&mut data).map_err(|_| damaged())?;
-        if data.len() as u64 != f.size || blake3::hash(&data).to_hex().as_str() != f.hash {
-            return Err(damaged());
-        }
-        files.push((f.path.clone(), data));
+    let mut files: Vec<(String, Vec<u8>)> = contents(&mut archive, &share.files)?.into_iter().map(|(f, data)| (f.path, data)).collect();
+    if as_here {
+        files = converted::as_line(game, files)?;
     }
     if files.is_empty() {
         return Err(damaged());

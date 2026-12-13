@@ -75,6 +75,11 @@ impl<'a> Session<'a> {
             return Ok(local);
         }
         let Some(head) = self.line.view.head_entries().last() else { return Ok(local) };
+        // What a converted save has no place for is the newest version's, too.
+        if crate::converted::onto(self.cloud, &self.game, &self.line.place, &self.line.view, &head.id)? {
+            let LocalState { files, entries, hash, total_size, roots, .. } = snapshot::local_state(&self.game)?;
+            local = LocalState { files, entries, hash, total_size, roots, ..local };
+        }
         let manifest = saves::manifest(self.cloud.files(), &self.line.place, &self.line.view, &head.id)?;
         let (left_out, unseen) = (local.left_out.clone(), local.unseen.clone());
         if !unseen.is_empty() {

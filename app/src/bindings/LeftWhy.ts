@@ -3,4 +3,4 @@
 /**
  * Why a source file stays behind.
  */
-export type LeftWhy = "noSlot" | "taken" | "mismatch" | "notSave" | "storeFile" | "unsafe" | "skipped";
+export type LeftWhy = "noSlot" | "taken" | "mismatch" | "notSave" | "storeFile" | "unsafe" | "skipped" | "unkept";

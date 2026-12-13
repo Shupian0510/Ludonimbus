@@ -15,9 +15,10 @@
 //! and undoing it, and what the owner sets on the PC (names, separate
 //! users, users left out, unpairing).
 
+use ludonimbus_core::bind::{Bind, Codec};
 use ludonimbus_core::cloud::client::line_key;
 use ludonimbus_core::cloud::CloudGame;
-use ludonimbus_core::config::{self, AppConfig, CloudConfig};
+use ludonimbus_core::config::{self, AppConfig, CloudConfig, GameEntry};
 use ludonimbus_core::nxlan::{self, Req};
 use ludonimbus_core::snapshot::Trigger;
 use ludonimbus_core::sync::{self, Ctx};
@@ -275,6 +276,92 @@ fn switch_client_round_trip() {
     // A removed Switch can't connect any more.
     nxlan::remove_device("sw-123").unwrap();
     assert_eq!(call("GET", &format!("/nx/v1/games/{TITLE}/snapshots"), "", Some(&auth), b"").0, 401);
+}
+
+/// This PC's version of the Switch game syncs with one that keeps its saves
+/// in another format (Stardew Valley's on a PC): the line holds that one's
+/// files. A Switch app of protocol 2, which shares the line with the PC's
+/// version, gets none of them and puts none there; its user is told why. One
+/// of protocol 3 has its player's line, as ever.
+#[test]
+fn an_old_switch_app_stays_off_a_line_in_another_format() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = tempfile::tempdir().unwrap();
+    std::env::set_var("LUDONIMBUS_HOME", tmp.path().join("home"));
+    let cloud_dir = tmp.path().join("cloud");
+    std::fs::create_dir_all(&cloud_dir).unwrap();
+    const SDV: &str = "0100e65002bb8000";
+    const NX: &str = "nxsave-0100e65002bb8000";
+    let codec = Codec::Convert { line: "stardew-pc".into(), own: "stardew-switch".into() };
+    config::update(|c| {
+        *c = AppConfig::default();
+        c.cloud = CloudConfig::LocalFolder { path: cloud_dir.clone() };
+        c.nx_lan = true;
+        c.games.push(GameEntry {
+            key: "sdv-eden".into(),
+            name: "Stardew Valley".into(),
+            saves: vec![format!("{{{NX}}}/**")],
+            roots: [(NX.to_string(), tmp.path().join("save").to_string_lossy().into_owned())].into(),
+            bind: vec![Bind { codec: codec.clone(), ..Bind::some("data/StardewValley/Saves", NX, "*/*") }],
+            ..Default::default()
+        });
+        Ok(())
+    })
+    .unwrap();
+    nxlan::hold_uploads(true);
+    let (code, _) = nxlan::start_pairing();
+    let (_, b) = call("POST", "/nx/v1/pair", "", None, json!({ "code": code, "id": "sw-old", "name": "Switch" }).to_string().as_bytes());
+    let auth = format!("Bearer {}", json_of(&b)["token"].as_str().unwrap());
+    let ctx = Ctx::load().unwrap();
+    let cloud = ctx.cloud().unwrap();
+    let plain = ("data/StardewValley/Saves/Farm_1/Farm_1".to_string(), b"<?xml plain".to_vec());
+    let farm = sync::queue_files(
+        &cloud.open("sdv-eden").unwrap(),
+        &sync::Foreign {
+            key: "sdv-eden",
+            files: &[plain],
+            trigger: Trigger::AutoExit,
+            parent: None,
+            over_all: false,
+            device: ("d-pc", "DESKTOP"),
+            platform: "pc:steam",
+            comment: "",
+            game_version: None,
+            origin: None,
+        },
+    )
+    .unwrap();
+    sync::upload_pending(cloud, &farm).unwrap();
+    sync::drop_pending(&farm).unwrap();
+
+    let saves = zip_of(&[(&format!("{NX}/Farm_1/Farm_1"), b"compressed")]);
+    for query in [String::new(), format!("parent={}", farm.id), "force=1".into(), "backup=1".into()] {
+        let (s, r) = upload_to(SDV, &auth, &query, &saves);
+        // Without the version it goes on top of, it is asked for that first.
+        assert_eq!(s, if query.is_empty() { 409 } else { 403 }, "{query}: {r}");
+        assert!(s == 409 || r["error"].as_str().unwrap().contains("update Ludonimbus on the Switch"), "{query}: {r}");
+    }
+    let (s, b) = call("POST", "/nx/v1/downloads", "", Some(&auth), json!({ "title": SDV, "id": farm.id }).to_string().as_bytes());
+    assert_eq!(s, 200);
+    let job = json_of(&b)["job"].as_str().unwrap().to_string();
+    let ended = (0..200).find_map(|_| {
+        let j = json_of(&call("GET", &format!("/nx/v1/jobs/{job}"), "", Some(&auth), b"").1);
+        std::thread::sleep(Duration::from_millis(25));
+        (j["state"] != "working").then_some(j)
+    });
+    let ended = ended.expect("the job ended");
+    assert_eq!(ended["state"], "failed");
+    assert!(ended["error"].as_str().unwrap().contains("update Ludonimbus on the Switch"), "{ended}");
+    assert_eq!(nxlan::waiting_uploads(), 0);
+    assert_eq!(cloud.list_snapshots("sdv-eden").unwrap().len(), 1);
+
+    // With its users it keeps to their lines.
+    let v = status3_of(SDV, &auth, &[(U1, "Ann")], &[(U1, None, true)]);
+    assert_eq!(game_for(&v, U1)["status"], "upload", "{v}");
+    let (s, r) = upload_to(SDV, &auth, &format!("user={U1}&fork=1&name=Stardew"), &saves);
+    assert_eq!(s, 200, "{r}");
+    let _ = nxlan::upload_waiting().unwrap();
+    assert_eq!(cloud.list_snapshots("sdv-eden").unwrap().len(), 1);
 }
 
 const U1: &str = "0123456789abcdef0123456789abcde1";

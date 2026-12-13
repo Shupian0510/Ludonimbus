@@ -207,6 +207,12 @@ pub struct GameRecord {
     /// 1.2 keep them as they are.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sync: Vec<SyncChoice>,
+    /// The platforms a user has converted saves between by hand (「存档转换」),
+    /// for a game that keeps them in different formats there: once is what
+    /// lets versions on the two sync with each other ([`crate::versions`]).
+    /// Versions before 1.2 keep them as they are.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub converted: Vec<ByHand>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub notes: String,
     /// Set on the record that lost when two devices created the same game.
@@ -354,6 +360,27 @@ pub struct SyncChoice {
     pub at: DateTime<Utc>,
     #[serde(flatten)]
     pub extra: Extra,
+}
+
+/// Saves were converted by hand between two platforms, either way round
+/// ([`GameRecord::converted`]).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ByHand {
+    /// The save scopes of the two ([`crate::savelib::save_scope`]).
+    pub from: String,
+    pub to: String,
+    /// The device it was done on the first time, by name.
+    pub by: String,
+    pub at: DateTime<Utc>,
+    #[serde(flatten)]
+    pub extra: Extra,
+}
+
+impl ByHand {
+    pub fn is_between(&self, a: &str, b: &str) -> bool {
+        (self.from == a && self.to == b) || (self.from == b && self.to == a)
+    }
 }
 
 /// A version of a save line, as a device that was at it names it.

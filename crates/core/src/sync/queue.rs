@@ -318,6 +318,8 @@ pub(super) fn stage_local(ctx: &Ctx, game: &GameEntry, place: &Place, view: &Lin
     if let Some(why) = crate::otherversion::into_line(game, crate::otherversion::kind_of_line(&ctx.cfg, place).as_deref(), local) {
         bail!(why);
     }
+    // Nor do saves that are still to be converted.
+    crate::converted::check_ready(game)?;
     let st = state::game(&game.key);
     note_line(ctx, game, &st)?;
     let device = ctx.device();

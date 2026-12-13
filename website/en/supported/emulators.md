@@ -102,7 +102,7 @@ Under "Where saves are" below, the portable location (next to the emulator progr
 
 - **Platform**: N64　**Mode**: per game (told apart by the game's name in the ROM)
 - **Where saves are**: `Save\<game name>.eep / .sra / .fla / .mpk` in the program's folder
-- **To and from recompilations**: games with a rule (Majora's Mask and Zelda 64: Recompiled, for one) convert in Convert saves or Cross-platform; Ludonimbus deals with the two sides' different byte order.
+- **To and from recompilations**: games with a rule (Majora's Mask and Zelda 64: Recompiled, for one) convert in Save conversion or Cross-platform; Ludonimbus deals with the two sides' different byte order. After one conversion the two can also [sync with each other](../sync/game-versions.md#converted).
 
 ## Vita3K {#vita3k}
 

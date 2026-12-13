@@ -95,4 +95,9 @@ conversion: MigrationConversion | null,
 /**
  * Why they couldn't be ([`Blocker::Unconvertible`]).
  */
-unconvertible: string | null, };
+unconvertible: string | null, 
+/**
+ * Nothing says what the converted save is called in the target yet
+ * ([`Blocker::NeedsSave`]).
+ */
+needsSave: boolean, };

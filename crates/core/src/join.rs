@@ -52,6 +52,12 @@
 //! game's device save): those are not its files. It doesn't fetch them, has
 //! no place for them, and a version it uploads carries them over unchanged
 //! from the version it is based on (`sync`).
+//!
+//! Where the rule gives the two platforms different save formats, the
+//! bindings say which ([`bind::Codec::Convert`]): the saves are converted on
+//! this version's side with every sync ([`crate::converted`]). That is never on
+//! by itself and never suggested: the user turns it on in the 「同步」 row,
+//! after converting once by hand ([`versions`]).
 
 use crate::bind::{self, Bind, Proposal};
 use crate::cloud::v2::LineBind;
@@ -205,9 +211,31 @@ pub fn by_rule(game: &GameEntry) -> Option<&'static Rule> {
         return None;
     }
     let rule = crosssaves::rule_for(game)?;
-    let own = upgrade::format_of_scope(&savelib::save_scope(game));
-    let given = |b: &Bind| b.codec.is_files() && rule.folders.keys().any(|s| upgrade::format_of_scope(s) != own && crosssaves::is_folder(rule, s, &b.canon));
-    game.bind.iter().all(given).then_some(rule)
+    let own = savelib::save_scope(game);
+    game.bind.iter().all(|b| given(rule, &own, b).is_some()).then_some(rule)
+}
+
+/// The platform whose saves are on the line's side of a binding that the
+/// rule gives a version of save scope `own`: the binding names the rule's
+/// folder for a platform whose lines have another format than the version's
+/// own, and moves the files as they are, or converts them between the two
+/// formats the rule says the pair has ([`crate::converted`]).
+pub(crate) fn given<'r>(rule: &'r Rule, own: &str, b: &Bind) -> Option<&'r str> {
+    let format = upgrade::format_of_scope(own);
+    let moves = |there: &str| match &b.codec {
+        bind::Codec::Files => true,
+        bind::Codec::Convert { line, own: here } => crosssaves::conversion(rule, there, own).is_some_and(|(l, o)| l == *line && o == *here),
+        _ => false,
+    };
+    let mut there = rule.folders.keys().map(String::as_str);
+    there.find(|s| upgrade::format_of_scope(s) != format && crosssaves::is_folder(rule, s, &b.canon) && moves(s))
+}
+
+/// The platform (save scope) whose files are on the line of a version that
+/// shares one through its rule ([`by_rule`]).
+pub(crate) fn line_scope(game: &GameEntry) -> Option<String> {
+    let rule = by_rule(game)?;
+    given(rule, &savelib::save_scope(game), game.bind.first()?).map(str::to_string)
 }
 
 /// The files among `files` (a version of the game's line) this version
@@ -268,18 +296,30 @@ fn rule_local(game: &GameEntry, rule: &Rule, paths: &[String], roots: &BTreeMap<
     (logical.contains('/') && !logical.starts_with("abs/") && !logical.starts_with("drive-")).then_some(logical)
 }
 
-/// Whether the game's rule gives the version's platform and the platform of
-/// a line of format `line_format` other save formats (Stardew Valley's farms
-/// are compressed on the Switch): saves between the two are converted on
-/// the way ([`crate::transfer`]), so the version never shares that line, as
-/// bindings move files as they are.
-fn needs_conversion(rule: &Rule, game: &GameEntry, line_format: &str) -> bool {
-    upgrade::scope_of_format(line_format).is_some_and(|there| crosssaves::conversion(rule, there, &savelib::save_scope(game)).is_some())
+/// The codec through which the version reads a line of format `line_format`
+/// where the game's rule gives the two platforms other save formats (Stardew
+/// Valley's farms are compressed on the Switch). None when the files move as
+/// they are.
+fn conversion(rule: &Rule, game: &GameEntry, line_format: &str) -> Option<bind::Codec> {
+    let (line, own) = crosssaves::conversion(rule, upgrade::scope_of_format(line_format)?, &savelib::save_scope(game))?;
+    Some(bind::Codec::Convert { line, own })
+}
+
+/// Bindings another device has for such a version that this build and its
+/// rule can use: none of a newer Ludonimbus's, and only ones that convert
+/// where, and as, the rule says (`codec`).
+fn usable(map: &[Bind], codec: Option<&bind::Codec>) -> bool {
+    let as_the_rule_says = match codec {
+        Some(codec) => map.iter().all(|b| b.codec == *codec),
+        None => !bind::converts(map),
+    };
+    !map.is_empty() && bind::known(map) && as_the_rule_says
 }
 
 /// [`fitting`] for a line of another platform that the game's rule says
-/// keeps the same files: the bindings are the rule's. `canon` and `roots`:
-/// the files of the line's newest version and where its roots were.
+/// keeps the same files, or the same progress in another format: the
+/// bindings are the rule's. `canon` and `roots`: the files of the line's
+/// newest version and where its roots were.
 fn by_the_rule(
     game: &GameEntry,
     rule: &Rule,
@@ -290,33 +330,47 @@ fn by_the_rule(
     head: &crate::cloud::v2::IndexEntry,
 ) -> Suggestion {
     let there = upgrade::scope_of_format(&at.line.format).unwrap_or_default().to_string();
+    let convert = conversion(rule, game, &at.line.format);
     let (files, own_roots) = snapshot::scan_own(game).unwrap_or_default();
+    let unnamed = convert.is_some() && unnamed(game, rule, &files, &own_roots);
     let here: Vec<String> = files.into_iter().map(|f| f.logical).collect();
     let canon_dir = rule_folder(rule, &there, canon, roots).filter(|d| crosssaves::is_folder(rule, &there, d));
     let local_dir = rule_local(game, rule, &here, &own_roots);
-    let confirmed = confirmed.filter(|m| bind::known(m) && !m.is_empty());
+    let confirmed = confirmed.filter(|m| usable(m, convert.as_ref()));
     let is_confirmed = confirmed.is_some();
     let binds = match (confirmed, &canon_dir, &local_dir) {
         // A user confirmed them elsewhere: with this device's own folder for
         // the rule where it knows one.
         (Some(map), _, _) => here_for_rule(game, rule, map, local_dir.as_deref()),
         (None, Some(c), Some(l)) => {
-            let files = Some(rule.files.clone()).filter(|f| f != "**");
-            vec![Bind { canon: c.clone(), local: l.clone(), codec: bind::Codec::Files, files }]
+            let files = Some(rule.files_for(&there).to_string()).filter(|f| f != "**");
+            vec![Bind { canon: c.clone(), local: l.clone(), codec: convert.clone().unwrap_or_default(), files }]
         }
         _ => Vec::new(),
     };
     let fit = match (binds.is_empty(), canon_dir.is_some()) {
+        // Nor what they are called.
+        (false, _) if unnamed => Fit::NeedsSaves,
         (false, _) => Fit::Ready,
         // The line's saves aren't where the rule says.
         (true, false) => Fit::NoMatch,
         // Where this version's saves go isn't known before it has some.
         (true, true) => Fit::NeedsSaves,
     };
-    let mut p = bind::measure(&binds, canon, &here);
+    // Converted files have other names here.
+    let mut p = bind::measure(&binds, canon, if convert.is_some() { &[] } else { &here });
     // Not this version's files: the other platform's.
     let others = std::mem::take(&mut p.uncovered).len();
     Suggestion { rule: Some(rule.display_name().to_string()), from: platform_name(&there), others, ..suggest(p, at, head, is_confirmed, fit) }
+}
+
+/// Whether nothing says what a converted save is called here: the version's
+/// format is one file by a name of its game's, the rule doesn't give it, and
+/// there is no save here to take it from.
+fn unnamed(game: &GameEntry, rule: &Rule, files: &[snapshot::LocalFile], roots: &BTreeMap<String, std::path::PathBuf>) -> bool {
+    let own = savelib::save_scope(game);
+    let named = rule.formats.get(&own).and_then(|f| crate::convert::codec(f)).is_some_and(|c| c.needs_file());
+    named && !rule.file_names.contains_key(&own) && crosssaves::own_save_names(rule, &own, files, roots).is_empty()
 }
 
 /// Bindings of a rule pair confirmed on another device, with this device's
@@ -324,15 +378,11 @@ fn by_the_rule(
 /// the same everywhere, this version's folder is this device's.
 fn here_for_rule(game: &GameEntry, rule: &Rule, map: Vec<Bind>, local: Option<&str>) -> Vec<Bind> {
     let Some(local) = local else { return map };
-    let own = upgrade::format_of_scope(&savelib::save_scope(game));
+    let own = savelib::save_scope(game);
     map.into_iter()
-        .map(|b| {
-            let given = rule.folders.keys().any(|s| upgrade::format_of_scope(s) != own && crosssaves::is_folder(rule, s, &b.canon));
-            if given && b.codec.is_files() {
-                Bind { local: local.to_string(), ..b }
-            } else {
-                b
-            }
+        .map(|b| match given(rule, &own, &b) {
+            Some(_) => Bind { local: local.to_string(), ..b },
+            None => b,
         })
         .collect()
 }
@@ -345,9 +395,8 @@ pub(crate) enum Never {
     /// The line holds an Xbox app version's containers as they are: those
     /// are one PC's files, and no other version has them.
     Containers,
-    /// The game's rule converts saves between the two platforms.
-    Converted,
-    /// Another save format, and no rule says the two keep the same files.
+    /// Another save format, and no rule says the two keep the same files or
+    /// how one becomes the other.
     Format,
 }
 
@@ -386,8 +435,9 @@ fn one_title(game: &GameEntry, def: Option<&str>) -> bool {
 ///   with gets the rule's bindings ([`by_the_rule`]): the rule's folder in
 ///   the line's newest version, the rule's folder here, the files the rule
 ///   names. The line's other files are the other platform's
-///   ([`Suggestion::others`]), not files this version lacks a folder for. A
-///   pair whose saves the rule converts ([`needs_conversion`]) never fits.
+///   ([`Suggestion::others`]), not files this version lacks a folder for.
+///   Where the two have other save formats the bindings convert; not those
+///   of an Xbox app version, whose saves are in its containers.
 /// - A line that holds the very files this version keeps ([`as_they_are`]).
 /// - Else by comparing the file names ([`bind::propose`]).
 ///
@@ -398,9 +448,9 @@ pub(crate) fn fitting(cloud: &Cloud, game: &GameEntry, at: &LineSpot) -> Result<
     let own_format = upgrade::line_format(&CloudGame::from(game));
     let rule = crosssaves::rule_for(game).filter(|_| at.line.format != own_format);
     if at.line.format != own_format {
+        let in_containers = upgrade::line_kind(game) == "xbox";
         match rule {
-            Some(rule) if needs_conversion(rule, game, &at.line.format) => return Ok(Err(Never::Converted)),
-            Some(_) if at.rule_pair => {}
+            Some(rule) if at.rule_pair && !(in_containers && conversion(rule, game, &at.line.format).is_some()) => {}
             _ => return Ok(Err(Never::Format)),
         }
     }
@@ -443,7 +493,8 @@ pub(crate) fn fitting(cloud: &Cloud, game: &GameEntry, at: &LineSpot) -> Result<
 /// The save line the game could share although it is another version's
 /// ([`crate::versions`]), with the folders that correspond. `None`: there is
 /// none (no other version of the game in the cloud, or all were declined),
-/// or the game shares one through bindings already.
+/// or the game shares one through bindings already. Never one its saves
+/// would be converted for.
 ///
 /// The first line that fits is the answer; when none does, the first one
 /// looked at, with why not. Costs the game records (one listing, when not
@@ -464,6 +515,9 @@ pub fn suggestion(ctx: &Ctx, game: &GameEntry) -> Result<Option<Suggestion>> {
             continue;
         }
         seen.push(at.path().to_string());
+        if crosssaves::rule_for(game).is_some_and(|rule| conversion(rule, game, &at.line.format).is_some()) {
+            continue;
+        }
         let Ok(s) = fitting(cloud, game, at)? else { continue };
         if s.fit == Fit::Ready {
             return Ok(Some(s));
@@ -550,6 +604,7 @@ pub fn forget(ctx: &Ctx, game: &GameEntry) -> Result<bool> {
         g.line = Some(library::MAIN_LINE.to_string());
     })?;
     sync::start_over(key)?;
+    crate::converted::forget(key);
     log(format!("{key}: its save location was changed; it keeps its saves apart again"));
     Ok(true)
 }
@@ -562,6 +617,8 @@ pub fn forget(ctx: &Ctx, game: &GameEntry) -> Result<bool> {
 ///   ([`one_title`]).
 /// - The line of the other platform of the game's cross-platform rule, when
 ///   nothing has to be converted between the two ([`crosssaves::verified`]).
+///   Versions whose saves are converted wait for the user
+///   ([`versions`]).
 pub(crate) fn supported<'a>(game: &GameEntry, versions: &'a [CardVersion]) -> Vec<&'a LineSpot> {
     let (def, kind, own) = (def_of(game), upgrade::line_kind(game), savelib::save_scope(game));
     let rule = crosssaves::rule_for(game);
@@ -656,7 +713,7 @@ pub(crate) fn auto(cfg: &AppConfig, cloud: &Cloud, game: &GameEntry) -> Option<G
                 }
             };
             // Never into the Xbox app's containers unasked.
-            if s.fit != Fit::Ready || s.binds.is_empty() || !s.binds.iter().all(|b| b.codec.is_files()) {
+            if s.fit != Fit::Ready || s.binds.is_empty() || bind::has_wgs(&s.binds) {
                 return None;
             }
             let bind = LineBind { def, kind: Some(kind), map: s.binds.clone(), extra: Default::default() };
@@ -685,18 +742,21 @@ pub(crate) fn auto(cfg: &AppConfig, cloud: &Cloud, game: &GameEntry) -> Option<G
 
 /// The bindings `map` a line has for versions like `game`, for this device:
 /// with its own folders where they differ. None when this build can't use
-/// them (a newer Ludonimbus confirmed them), and for a pair whose saves the
-/// rule converts, though a Ludonimbus that didn't know confirmed it.
+/// them ([`usable`]): a newer Ludonimbus confirmed them, or one that didn't
+/// know that the rule converts the pair's saves. Nor while nothing says what
+/// a converted save is called here ([`unnamed`]).
 fn confirmed_here(game: &GameEntry, at: &LineSpot, map: &[Bind]) -> Option<Vec<Bind>> {
-    if map.is_empty() || !bind::known(map) {
+    let rule = crosssaves::rule_for(game);
+    let codec = rule.and_then(|rule| conversion(rule, game, &at.line.format));
+    if !usable(map, codec.as_ref()) {
+        log(format!("{}: doesn't share the line of {}: its bindings there can't be used here", game.key, at.record));
         return None;
     }
-    let Some(rule) = crosssaves::rule_for(game) else { return Some(map.to_vec()) };
-    if needs_conversion(rule, game, &at.line.format) {
-        log(format!("{}: doesn't share the line of {}: the game's saves are converted between those platforms", game.key, at.record));
-        return None;
-    }
+    let Some(rule) = rule else { return Some(map.to_vec()) };
     let (files, roots) = snapshot::scan_own(game).unwrap_or_default();
+    if codec.is_some() && unnamed(game, rule, &files, &roots) {
+        return None;
+    }
     let here: Vec<String> = files.into_iter().map(|f| f.logical).collect();
     Some(here_for_rule(game, rule, map.to_vec(), rule_local(game, rule, &here, &roots).as_deref()))
 }

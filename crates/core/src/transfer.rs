@@ -31,6 +31,8 @@
 //! and writes: the target's current saves are kept in the cloud first, and
 //! the result becomes its newest version ([`sync::apply_external`]), which
 //! can be undone; a write that fails part way puts back what it wrote.
+//! Files of the target that can't be kept first are not replaced
+//! ([`LeftWhy::Unkept`]).
 //!
 //! A Switch version only in the cloud (the console itself, which syncs
 //! through the Switch client) can be a target too, for games a
@@ -49,7 +51,7 @@
 use crate::cloud::CloudGame;
 use crate::config::{AppConfig, GameEntry};
 use crate::slots::{self, By, Found};
-use crate::snapshot::{self, FileEntry, SnapshotMeta, Trigger};
+use crate::snapshot::{self, FileEntry, SnapshotMeta, SnapshotSummary, Trigger};
 use crate::sync::{self, Ctx, Outcome};
 use crate::{catchup, crosssaves, elsewhere, games, gvas, installs, keephere, paths, savelib, switch, wgs, xboxsaves};
 use anyhow::{anyhow, bail, Context, Result};
@@ -68,7 +70,8 @@ use ts_rs::TS;
 #[serde(rename_all = "camelCase")]
 #[ts(rename = "MigrationSource")]
 pub struct From {
-    /// The version (library key), on this PC or only in the cloud.
+    /// The version (library key), on this PC or only in the cloud, or the
+    /// saves of a player of a Switch ([`crate::players`]).
     pub key: String,
     /// A save version in the cloud; `None`: the version's saves on this PC
     /// now.
@@ -201,6 +204,9 @@ pub enum LeftWhy {
     Unsafe,
     /// The user left it out.
     Skipped,
+    /// The target's file with its name can't be kept first: the line it
+    /// syncs on has no place for it ([`spare_unkept`]).
+    Unkept,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -242,6 +248,9 @@ pub enum Blocker {
     NeedsFolder { name: String },
     /// The Xbox version has no save slots yet: start it once and save.
     NoSlots { name: String },
+    /// The target keeps its progress in one file, a converted save takes the
+    /// name of its own, and it has none yet: start it once and save.
+    NeedsSave { name: String },
     /// Files whose slot the user still has to pick.
     Pick { count: usize },
     /// The two versions keep their saves in different formats and nothing
@@ -273,6 +282,9 @@ impl Blocker {
             ),
             Blocker::NoSlots { name } => {
                 crate::tr!("「{}」还没有存档位：先在这个版本里开一次游戏、存一次档", "\"{}\" has no save slots yet: start this version once and save", name)
+            }
+            Blocker::NeedsSave { name } => {
+                crate::tr!("「{}」还没有存档：先在这个版本里开一次游戏、存一次档", "\"{}\" has no save yet: start this version once and save", name)
             }
             Blocker::Pick { count } => crate::tr!("还有 {} 个文件要选存档位", "{} files still need a slot", count),
             Blocker::NoRule { from, to } => crate::tr!(
@@ -385,6 +397,9 @@ pub struct Plan {
     pub conversion: Option<Conversion>,
     /// Why they couldn't be ([`Blocker::Unconvertible`]).
     pub unconvertible: Option<String>,
+    /// Nothing says what the converted save is called in the target yet
+    /// ([`Blocker::NeedsSave`]).
+    pub needs_save: bool,
 }
 
 /// A save converted between two formats of a game's rule.
@@ -554,6 +569,10 @@ pub fn blockers(cfg: &AppConfig, req: &Request, probe: &dyn Probe) -> Vec<Blocke
 /// make, nothing that fits.
 fn plan_blockers(plan: &Plan, target: &str) -> Vec<Blocker> {
     let mut out = Vec::new();
+    if plan.needs_save {
+        out.push(Blocker::NeedsSave { name: target.to_string() });
+        return out;
+    }
     if let Some(reason) = &plan.unconvertible {
         out.push(Blocker::Unconvertible { reason: reason.clone() });
         return out;
@@ -595,6 +614,12 @@ struct Src {
 /// The source's saves, read.
 struct Loaded {
     def: CloudGame,
+    /// The key that names the line they are on ([`source_line`]).
+    line: String,
+    /// The platform ([`savelib::save_scope`]) whose files they are: the
+    /// version's own; for a version in the cloud of a game that syncs on
+    /// another platform's line ([`crate::join::by_rule`]), that one.
+    scope: String,
     meta: SnapshotMeta,
     files: BTreeMap<String, Vec<u8>>,
     /// The cloud version downloaded; `None` for saves read from this PC.
@@ -606,6 +631,9 @@ fn source_def(ctx: &Ctx, key: &str) -> Result<CloudGame> {
     if let Some(g) = ctx.cfg.game(key) {
         return Ok(CloudGame::from(g));
     }
+    if let Some(game) = crate::players::def(ctx.cloud()?, key)? {
+        return Ok(game);
+    }
     if let Some(c) = savelib::cached(&ctx.cfg).games.into_iter().find(|c| c.key == key) {
         return Ok(c);
     }
@@ -614,6 +642,41 @@ fn source_def(ctx: &Ctx, key: &str) -> Result<CloudGame> {
         .into_iter()
         .find(|c| c.key == key)
         .ok_or_else(|| anyhow!(crate::tr!("云端找不到这个游戏", "This game wasn't found in the cloud")))
+}
+
+/// Where the saves of the version `key` (`def`) are in the cloud, and the
+/// platform whose files they are there. A version that is only in the cloud
+/// and syncs on another's line has them there ([`crate::versions`]): what is
+/// on the line its key names is from before that.
+fn source_line(ctx: &Ctx, key: &str, def: &CloudGame) -> Result<(String, String)> {
+    let own = || savelib::save_scope(&savelib::entry_of(def));
+    if let Some(g) = ctx.cfg.game(key) {
+        return Ok((key.to_string(), crate::join::line_scope(g).unwrap_or_else(own)));
+    }
+    Ok(match ctx.cloud()?.shares(key)? {
+        Some((line, format)) => (line, crate::cloud::upgrade::scope_of_format(&format).map_or_else(own, str::to_string)),
+        None => (key.to_string(), own()),
+    })
+}
+
+/// [`source_line`] for the version `id` of those saves. One from before they
+/// went to another's line, which is what is listed under the key, is still
+/// on their own.
+fn line_with(ctx: &Ctx, key: &str, def: &CloudGame, id: &str) -> Result<(String, String)> {
+    let (line, scope) = source_line(ctx, key, def)?;
+    if line != key && ctx.cloud()?.open(&line)?.view.get(id).is_none() {
+        return Ok((key.to_string(), savelib::save_scope(&savelib::entry_of(def))));
+    }
+    Ok((line, scope))
+}
+
+/// The newest version there is to take the saves of `key` from (the
+/// source's [`From::snapshot`]). None when the cloud has none it can give.
+pub fn newest(ctx: &Ctx, key: &str) -> Result<Option<SnapshotSummary>> {
+    let (line, _) = source_line(ctx, key, &source_def(ctx, key)?)?;
+    let list = ctx.cloud()?.list_snapshots(&line)?;
+    let head = sync::mainline_head(&list).filter(|s| !s.incomplete);
+    Ok(head.or_else(|| list.into_iter().filter(|s| !s.incomplete).max_by_key(|s| s.created_at)))
 }
 
 fn zip_path(key: &str, id: &str) -> PathBuf {
@@ -685,16 +748,17 @@ fn local(ctx: &Ctx, key: &str) -> Result<Loaded> {
         installed_version: None,
         scanned: None,
     };
-    Ok(Loaded { def: CloudGame::from(&g), meta, files, zip: None })
+    Ok(Loaded { def: CloudGame::from(&g), line: key.to_string(), scope: savelib::save_scope(&g), meta, files, zip: None })
 }
 
 fn load(ctx: &Ctx, from: &From) -> Result<Loaded> {
     match &from.snapshot {
         Some(id) => {
             let def = source_def(ctx, &from.key)?;
-            let (meta, zip) = fetch(ctx, &from.key, id)?;
+            let (line, scope) = line_with(ctx, &from.key, &def, id)?;
+            let (meta, zip) = fetch(ctx, &line, id)?;
             let files = read_files(&zip, &meta)?;
-            Ok(Loaded { def, meta, files, zip: Some(zip) })
+            Ok(Loaded { def, line, scope, meta, files, zip: Some(zip) })
         }
         None => local(ctx, &from.key),
     }
@@ -968,17 +1032,11 @@ fn short(class: &Option<String>) -> Option<String> {
 
 /// The source's saves under a cross-platform rule (relative to the rule's
 /// folder), with the plan's rule, left-out files and source version filled.
-fn rule_saves<'a>(
-    rule: &crosssaves::Rule,
-    src: &GameEntry,
-    meta: &SnapshotMeta,
-    files: &'a BTreeMap<String, Vec<u8>>,
-    plan: &mut Plan,
-) -> Vec<(String, &'a Vec<u8>)> {
+fn rule_saves<'a>(rule: &crosssaves::Rule, src: &'a Loaded, plan: &mut Plan) -> Vec<(String, &'a Vec<u8>)> {
     plan.format_rule = Some(rule.display_name().to_string());
-    let saves = crosssaves::saves_of(rule, &savelib::save_scope(src), files.iter().map(|(p, d)| (p.as_str(), (p, d))), &meta.roots);
+    let saves = crosssaves::saves_of(rule, &src.scope, src.files.iter().map(|(p, d)| (p.as_str(), (p, d))), &src.meta.roots);
     let kept: HashSet<&String> = saves.iter().map(|(_, (p, _))| *p).collect();
-    for p in files.keys().filter(|p| !kept.contains(p)) {
+    for p in src.files.keys().filter(|p| !kept.contains(p)) {
         plan.leave(p.clone(), LeftWhy::NotSave);
     }
     plan.source_version = crosssaves::newest_version(rule, &saves, |(_, d)| Some((*d).clone()));
@@ -1017,6 +1075,8 @@ fn target_facts(ctx: &Ctx, tgt: &GameEntry, current: &[snapshot::LocalFile]) -> 
 
 /// What applying to a Switch version only in the cloud uploads.
 struct CloudWork {
+    /// The platform whose files they are.
+    scope: String,
     /// Its newest version, which the new one follows.
     parent: Option<String>,
     /// That version's files with the saves on top.
@@ -1061,7 +1121,7 @@ fn cloud_build(ctx: &Ctx, src: &Loaded, target: &str) -> Result<(Plan, CloudWork
         files: current.len(),
         local: false,
     };
-    let saves = rule_saves(rule, &sentry, &src.meta, &src.files, &mut plan);
+    let saves = rule_saves(rule, src, &mut plan);
     let version_of = |files: &BTreeMap<String, Vec<u8>>| {
         let saves = crosssaves::saves_of(rule, &to, files.iter().map(|(p, d)| (p.as_str(), d)), &head_roots);
         crosssaves::newest_version(rule, &saves, |d| Some((*d).clone()))
@@ -1070,7 +1130,7 @@ fn cloud_build(ctx: &Ctx, src: &Loaded, target: &str) -> Result<(Plan, CloudWork
     plan.too_new = too_new(rule, &plan);
     // The name of the Switch's own save, for a format of one file.
     let own = || crosssaves::saves_of(rule, &to, current.keys().map(|p| (p.as_str(), ())), &head_roots).into_iter().map(|(rel, ())| rel).min();
-    let saves = for_target(rule, &savelib::save_scope(&sentry), &to, saves, own, &mut plan);
+    let saves = for_target(rule, &src.scope, &to, saves, own, &mut plan);
     for (rel, data) in saves {
         if !safe_rel(&rel) {
             plan.leave(rel, LeftWhy::Unsafe);
@@ -1090,17 +1150,18 @@ fn cloud_build(ctx: &Ctx, src: &Loaded, target: &str) -> Result<(Plan, CloudWork
     }
     plan.matched = plan.items.iter().filter(|i| i.replaces).count();
     let version = version_of(&current);
-    Ok((plan, CloudWork { parent: head.map(|h| h.id), files: current, version, head_zip }))
+    Ok((plan, CloudWork { scope: to, parent: head.map(|h| h.id), files: current, version, head_zip }))
 }
 
 /// The source's saves (relative to the rule's folder on platform `from`) as
 /// the rule's folder on platform `to` keeps them: decoded and encoded on the
 /// way where the rule gives the two other formats, or another name for a
 /// save of one file ([`crosssaves::conversion`]); as they are otherwise.
-/// This is where saves change form, never when they are uploaded. `own`:
-/// the target's own save, named after when the rule names no file for a
-/// format of one file. What was converted, or why it couldn't be, goes
-/// into the plan.
+/// Versions the user lets sync are converted by [`crate::converted`]
+/// instead, each time. `own`: the target's own save, named after when the
+/// rule names no file for a format of one file. What was converted, or why
+/// it couldn't be, goes into the plan, and so does that the target has no
+/// save to name one after yet.
 fn for_target(
     rule: &crosssaves::Rule,
     from: &str,
@@ -1115,6 +1176,10 @@ fn for_target(
     let input: crate::convert::Files = saves.into_iter().map(|(rel, d)| (rel, d.clone())).collect();
     let name = |id: &str| crate::convert::codec(id).map_or(id.to_string(), |c| c.name().to_string());
     let file = rule.file_names.get(to).cloned().or_else(own);
+    if file.is_none() && crate::convert::codec(&to_fmt).is_some_and(|c| c.needs_file()) {
+        plan.needs_save = true;
+        return Vec::new();
+    }
     match crate::convert::convert(&input, &from_fmt, &to_fmt, file.as_deref()) {
         Ok(out) => {
             plan.conversion = Some(Conversion { from: name(&from_fmt), to: name(&to_fmt), dropped: out.dropped });
@@ -1130,24 +1195,21 @@ fn for_target(
 /// Saves of two versions a cross-platform rule covers: the source's saves
 /// (relative to the rule's folder there) go into the rule's folder on the
 /// target, file for file; its other files (settings) are left out.
-#[allow(clippy::too_many_arguments)]
 fn by_rule(
     rule: &crosssaves::Rule,
-    src: &GameEntry,
-    meta: &SnapshotMeta,
-    files: &BTreeMap<String, Vec<u8>>,
+    src: &Loaded,
     target: &GameEntry,
     current: &[snapshot::LocalFile],
     roots: &BTreeMap<String, PathBuf>,
     base: Option<&Path>,
     mut plan: Plan,
 ) -> (Plan, Work) {
-    let saves = rule_saves(rule, src, meta, files, &mut plan);
+    let saves = rule_saves(rule, src, &mut plan);
     plan.target_version = crosssaves::local_version(target, current, roots);
     plan.too_new = too_new(rule, &plan);
     let to = savelib::save_scope(target);
     let own = || crosssaves::own_save_names(rule, &to, current, roots).into_iter().next();
-    let saves = for_target(rule, &savelib::save_scope(src), &to, saves, own, &mut plan);
+    let saves = for_target(rule, &src.scope, &to, saves, own, &mut plan);
     let Some(dir) = base.map(Path::to_path_buf).or_else(|| crosssaves::folder_on_device(rule, &to, current, roots)) else {
         plan.needs_folder = true;
         return (plan, Work::Files(Vec::new()));
@@ -1196,8 +1258,10 @@ fn build(ctx: &Ctx, src: &Loaded, target: &GameEntry, base: Option<&Path>, picks
     let abs: Vec<String> = current.iter().map(|f| f.abs.to_string_lossy().into_owned()).collect();
     let target_wgs = wgs_dir(abs.iter().map(String::as_str)).map(PathBuf::from);
     // Xbox containers are never copied as they are: their GUIDs and index
-    // belong to one PC's Xbox app.
-    if !has_wgs_source && target_wgs.is_none() && same_layout(src_def, target) {
+    // belong to one PC's Xbox app. And a version on another version's line
+    // has that one's files there.
+    let own_files = src.line == src_def.key && src.scope == savelib::save_scope(&sentry);
+    if !has_wgs_source && target_wgs.is_none() && own_files && same_layout(src_def, target) {
         plan.same = true;
         let mut writes = Vec::new();
         for f in &meta.files {
@@ -1210,14 +1274,15 @@ fn build(ctx: &Ctx, src: &Loaded, target: &GameEntry, base: Option<&Path>, picks
             }
         }
         plan.matched = plan.items.iter().filter(|i| i.replaces).count();
-        return Ok(match &src.zip {
+        // A target on another platform's line restores that one's files.
+        return Ok(match src.zip.as_ref().filter(|_| crate::join::by_rule(target).is_none()) {
             Some(zip) => (plan, Work::Same(zip.clone())),
             None => (plan, Work::Files(writes)),
         });
     }
     // The same files on another platform (or in another place).
     if let Some(rule) = cross.filter(|_| !has_wgs_source && target_wgs.is_none()) {
-        return Ok(by_rule(rule, &sentry, meta, files, target, &current, &roots, base, plan));
+        return Ok(by_rule(rule, src, target, &current, &roots, base, plan));
     }
 
     let (srcs, package, rule) = source_files(files)?;
@@ -1383,11 +1448,45 @@ fn build(ctx: &Ctx, src: &Loaded, target: &GameEntry, base: Option<&Path>, picks
     Ok((plan, Work::Files(writes)))
 }
 
+/// The files of `tgt`, which syncs on another version's line
+/// ([`GameEntry::bind`]), that the version made of its saves before a
+/// migration has as they are.
+fn kept_first(tgt: &GameEntry) -> HashSet<String> {
+    let files = crate::converted::kept_whole(tgt).or_else(|| snapshot::scan(tgt).ok().map(|(now, _)| now)).unwrap_or_default();
+    files.iter().map(|f| norm(&f.abs)).collect()
+}
+
+/// Files of the target that nothing keeps first aren't replaced: the copies
+/// a PC has of its farms on a Switch's line, the settings beside the saves a
+/// rule shares. The plan names them.
+fn spare_unkept(plan: &mut Plan, work: Work, tgt: &GameEntry) -> Work {
+    let Work::Files(mut writes) = work else { return work };
+    let kept = kept_first(tgt);
+    let mut spared: HashSet<String> = HashSet::new();
+    writes.retain(|(dest, data)| {
+        let goes = !dest.exists() || kept.contains(&norm(dest)) || std::fs::read(dest).is_ok_and(|old| old == *data);
+        if !goes {
+            spared.insert(dest.display().to_string());
+        }
+        goes
+    });
+    let (out, items): (Vec<Item>, Vec<Item>) = std::mem::take(&mut plan.items).into_iter().partition(|i| spared.contains(&i.to));
+    plan.items = items;
+    plan.matched = plan.items.iter().filter(|i| i.replaces).count();
+    for i in out {
+        plan.leave(i.from, LeftWhy::Unkept);
+    }
+    Work::Files(writes)
+}
+
 /// The plan for a target on this device, with what stops it.
 fn plan_local(ctx: &Ctx, req: &Request, src: &Loaded, probe: &dyn Probe) -> Result<(Plan, Work, GameEntry)> {
     let tgt = ctx.game(&req.target)?;
     let base = req.base();
-    let (mut plan, work) = build(ctx, src, &tgt, base.as_deref(), &req.picks, req.new_slots.unwrap_or(false))?;
+    let (mut plan, mut work) = build(ctx, src, &tgt, base.as_deref(), &req.picks, req.new_slots.unwrap_or(false))?;
+    if !tgt.bind.is_empty() {
+        work = spare_unkept(&mut plan, work, &tgt);
+    }
     plan.steam_cloud = tgt.store.is_some() && crate::steamcloud::state(&tgt) != crate::steamcloud::State::Managed;
     // Outside the library its saves are kept on this PC, not in the cloud.
     if installs::is_outside(&tgt.key) && plan.keep == Keep::Cloud {
@@ -1460,7 +1559,7 @@ fn apply_to_cloud(ctx: &Ctx, src: &Loaded, plan: Plan, work: CloudWork, target: 
     let cloud = ctx.cloud()?;
     let line = cloud.open(target)?;
     let origin = match src.zip {
-        Some(_) => cloud.place(&src.def.key).ok().map(|from| crate::cloud::v2::Origin {
+        Some(_) => cloud.place(&src.line).ok().map(|from| crate::cloud::v2::Origin {
             game: from.game,
             line: from.line,
             snapshot: src.meta.id.clone(),
@@ -1517,7 +1616,7 @@ fn copy_of(ctx: &Ctx, src: &Loaded, plan: &Plan) -> sync::CopyOf {
     if src.zip.is_none() {
         return sync::CopyOf { origin: None, playtime: None, device: src.meta.device_name.clone() };
     }
-    let line = ctx.cloud().ok().and_then(|c| c.open(&src.def.key).ok());
+    let line = ctx.cloud().ok().and_then(|c| c.open(&src.line).ok());
     let playtime = line.as_ref().and_then(|l| l.view.get(&src.meta.id)).and_then(|e| e.playtime());
     let origin = line.map(|l| crate::cloud::v2::Origin {
         game: l.place.game.clone(),
@@ -1581,7 +1680,8 @@ fn write_work(src: &Loaded, plan: &Plan, work: Work, tgt: &GameEntry, failed_at:
                 e.context(crate::tr!("写入 {} 失败", "Writing {} failed", writes[i].0.display()))
             })?;
             // Files written outside the target's save locations wouldn't sync.
-            let seen: HashSet<String> = snapshot::scan(tgt).map(|(now, _)| now.iter().map(|f| norm(&f.abs)).collect()).unwrap_or_default();
+            let now = crate::converted::sources(tgt).or_else(|| snapshot::scan(tgt).ok().map(|(now, _)| now)).unwrap_or_default();
+            let seen: HashSet<String> = now.iter().map(|f| norm(&f.abs)).collect();
             if !plan.same && !writes.iter().any(|(d, _)| seen.contains(&norm(d))) {
                 written.undo();
                 bail!(crate::tr!(
@@ -1650,8 +1750,14 @@ fn run_cloud(ctx: &Ctx, req: &Request, src: &Loaded) -> Report {
     }
     let left = plan.left.clone();
     let moved = plan.items.clone();
+    let converted = plan.conversion.is_some().then(|| work.scope.clone());
     match apply_to_cloud(ctx, src, plan, work, &req.target) {
-        Ok(o) => Report { outcome: Some(o), moved, left, failed: None, undo: false, kept: None },
+        Ok(o) => {
+            if let Some(scope) = converted {
+                crate::converted::done_by_hand(ctx, (&src.def.key, &src.scope), (&req.target, &scope));
+            }
+            Report { outcome: Some(o), moved, left, failed: None, undo: false, kept: None }
+        }
         Err(e) => Report::failed(format!("{e:#}"), None, true, left),
     }
 }
@@ -1665,15 +1771,25 @@ fn run_local(ctx: &Ctx, req: &Request, src: &Loaded, probe: &dyn Probe) -> Repor
         return Report::failed(b.text(), None, true, plan.left);
     }
     let (failed_at, wrote) = (RefCell::new(None), Cell::new(false));
+    // From here on the user can let the two versions sync.
+    let by_hand = || {
+        if plan.conversion.is_some() {
+            crate::converted::done_by_hand(ctx, (&src.def.key, &src.scope), (&tgt.key, &savelib::save_scope(&tgt)));
+        }
+    };
     if installs::is_outside(&tgt.key) {
         return match execute_here(src, &plan, work, &tgt, &failed_at, &wrote) {
-            Ok(id) => Report { outcome: None, moved: plan.items, left: plan.left, failed: None, undo: false, kept: Some(id) },
+            Ok(id) => {
+                by_hand();
+                Report { outcome: None, moved: plan.items, left: plan.left, failed: None, undo: false, kept: Some(id) }
+            }
             // A failure puts back what was written.
             Err(e) => Report::failed(format!("{e:#}"), failed_at.into_inner(), true, plan.left),
         };
     }
     match execute(ctx, src, &plan, work, &tgt, &failed_at, &wrote) {
         Ok(outcome) => {
+            by_hand();
             Report { outcome: Some(outcome), moved: plan.items, left: plan.left, failed: None, undo: sync::undoable(&tgt.key).is_some(), kept: None }
         }
         Err(e) => {

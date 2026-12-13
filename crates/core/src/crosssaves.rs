@@ -483,8 +483,10 @@ pub fn is_folder(rule: &Rule, scope: &str, dir: &str) -> bool {
 /// default: [`crate::join::auto`] takes the rule's bindings for such a
 /// version on its first sync, where the line's saves are where the rule
 /// says. `checked` stays free text for people; a pair that turns out not to
-/// keep the same files needs its rule corrected (a format, so that it is
-/// converted instead), and the user can turn the sharing off for a game.
+/// keep the same files needs its rule corrected (a format, so that its saves
+/// are converted: such versions sync only when the user turns it on, after
+/// one conversion by hand, [`crate::converted`]), and the user can turn the
+/// sharing off for a game.
 pub fn verified(rule: &Rule, a: &str, b: &str) -> bool {
     a != b && rule.folders.contains_key(a) && rule.folders.contains_key(b) && conversion(rule, a, b).is_none() && conversion(rule, b, a).is_none()
 }
@@ -645,7 +647,8 @@ pub fn newest_version<T>(rule: &Rule, files: &[(String, T)], read: impl Fn(&T) -
 /// and `roots` as [`crate::snapshot::scan`] gives them). A version that
 /// shares the line of another platform through the rule's bindings
 /// ([`crate::join::by_rule`]) has them under that platform's paths there:
-/// they are looked at under the version's own.
+/// they are looked at under the version's own. [`crate::snapshot::scan_own`]
+/// gives them under those already.
 pub fn local_version(g: &GameEntry, files: &[LocalFile], roots: &BTreeMap<String, PathBuf>) -> Option<String> {
     let rule = rule_for(g)?;
     rule.version.as_ref()?;
@@ -653,9 +656,9 @@ pub fn local_version(g: &GameEntry, files: &[LocalFile], roots: &BTreeMap<String
     let bound = crate::join::by_rule(g).is_some();
     let own: Vec<(String, &Path)> = files
         .iter()
-        .filter_map(|f| match bound {
-            false => Some((f.logical.clone(), f.abs.as_path())),
-            true => crate::bind::to_local(&g.bind, &f.logical).map(|own| (own, f.abs.as_path())),
+        .map(|f| {
+            let own = bound.then_some(&g.bind).and_then(|binds| crate::bind::to_local(binds, &f.logical));
+            (own.unwrap_or_else(|| f.logical.clone()), f.abs.as_path())
         })
         .collect();
     let saves = saves_of(rule, &savelib::save_scope(g), own.iter().map(|(p, abs)| (p.as_str(), *abs)), &roots);

@@ -26,9 +26,9 @@ use crate::cloud::saves::{self, Place};
 use crate::cloud::v2::{self, FileRef, IndexEntry, Manifest};
 use crate::cloud::{packs, Cloud, OpenLine};
 use crate::config::GameEntry;
-use crate::paths;
 use crate::snapshot::{self, LocalState};
 use crate::state::{self, GameState};
+use crate::{converted, paths};
 use anyhow::{bail, Result};
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -229,7 +229,9 @@ pub(super) fn local_here(cloud: Option<&Cloud>, game: &GameEntry, line: Option<(
     with_carried(cloud, game, line, fetch, snapshot::local_state(game)?)
 }
 
-/// [`local_here`], for saves scanned already.
+/// [`local_here`], for saves scanned already. Those of a version that
+/// keeps them in another format than the line are scanned again when the
+/// versions to compare them with weren't at hand ([`converted::seed`]).
 pub(super) fn with_carried(
     cloud: Option<&Cloud>,
     game: &GameEntry,
@@ -237,6 +239,11 @@ pub(super) fn with_carried(
     fetch: bool,
     mut local: LocalState,
 ) -> Result<LocalState> {
+    if let (Some(cloud), Some((place, view))) = (cloud, line) {
+        if converted::seed(cloud, game, place, view, &[])? {
+            local = snapshot::local_state(game)?;
+        }
+    }
     let st = state::game(&game.key);
     // A file a restore left out that is among the saves here by now (the
     // game got a location for it, and wrote it) is this device's.

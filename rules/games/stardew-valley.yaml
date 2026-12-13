@@ -1,6 +1,7 @@
 # Stardew Valley keeps the same save files on PC and on the Switch, but the
 # Switch keeps each farm's save zlib-compressed: saves are converted on
-# their way to the other platform (never when they are uploaded).
+# their way to the other platform. The two versions sync with each other only
+# when the user turns it on, after one conversion by hand.
 # How a game's rule is written: rules/README.md.
 id: stardew-valley
 name: Stardew Valley

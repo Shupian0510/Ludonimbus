@@ -6,7 +6,8 @@
 //! another place) may keep the very same files in other folders. A binding
 //! says which folder of the line is which folder of that version; with a
 //! set of them the version reads and writes the line as if the files were
-//! its own. Only folders are matched, file contents are never changed.
+//! its own. Only folders are matched; what is in the files changes only
+//! where the binding says that the version keeps them in another format.
 //!
 //! Paths here are the logical ones of [`crate::snapshot`]
 //! (`appdata/Game/saves/slot1.sav`): a root name and a path below it, with
@@ -19,11 +20,13 @@
 //! no longer so ([`uncovered`]).
 //!
 //! A binding also says how the version keeps the files ([`Codec`]): as
-//! they are, or inside the Xbox app's save containers. With the containers
-//! the folder `local` is the container folder (or one below it), and the
-//! files in it are the containers' files under the names the game's other
-//! versions use ([`crate::xboxsaves::named`]); [`crate::snapshot`] reads and
-//! writes them.
+//! they are, inside the Xbox app's save containers, or in another save
+//! format. With the containers the folder `local` is the container folder (or
+//! one below it), and the files in it are the containers' files under the
+//! names the game's other versions use ([`crate::xboxsaves::named`]);
+//! [`crate::snapshot`] reads and writes them. With another format the files
+//! in `local` are converted on the way to the line and back
+//! ([`crate::converted`]).
 //!
 //! A binding can be narrower than its folder ([`Bind::files`]): only the
 //! files a wildcard names (relative to the folder) belong to it, the way a
@@ -46,6 +49,11 @@ pub enum Codec {
     /// the container folder or one below it, and its files are the
     /// containers' files as the other versions name them.
     Wgs,
+    /// The same progress in another save format ([`crate::convert`]): `line`
+    /// is the format of the line's files, `own` the one of the version's
+    /// ([`crate::converted`]). In JSON `convert:<line>:<own>`. [`Bind::files`]
+    /// names the line's files; which ones the version's are, its rule says.
+    Convert { line: String, own: String },
     /// A codec a newer Ludonimbus knows: kept as it is, never used here.
     Other(String),
 }
@@ -56,12 +64,23 @@ impl Codec {
     }
 }
 
+/// The formats in `convert:<line>:<own>`, when this build knows both and
+/// saves can go from one to the other.
+fn formats(s: &str) -> Option<(String, String)> {
+    let (line, own) = s.strip_prefix("convert:")?.split_once(':')?;
+    let (a, b) = (crate::convert::codec(line)?, crate::convert::codec(own)?);
+    (a.canon() == b.canon()).then(|| (line.to_string(), own.to_string()))
+}
+
 impl From<String> for Codec {
     fn from(s: String) -> Codec {
         match s.as_str() {
             "files" => Codec::Files,
             "wgs" => Codec::Wgs,
-            _ => Codec::Other(s),
+            _ => match formats(&s) {
+                Some((line, own)) => Codec::Convert { line, own },
+                None => Codec::Other(s),
+            },
         }
     }
 }
@@ -71,6 +90,7 @@ impl From<Codec> for String {
         match c {
             Codec::Files => "files".to_string(),
             Codec::Wgs => "wgs".to_string(),
+            Codec::Convert { line, own } => format!("convert:{line}:{own}"),
             Codec::Other(s) => s,
         }
     }
@@ -88,7 +108,8 @@ pub struct Bind {
     pub local: String,
     /// How the version keeps them. Plain files unless it says otherwise,
     /// and then not written, so bindings of plain files read as before.
-    /// In JSON a string (`files`, `wgs`, or a newer Ludonimbus's codec).
+    /// In JSON a string (`files`, `wgs`, `convert:…`, or a newer
+    /// Ludonimbus's codec).
     #[serde(default, skip_serializing_if = "Codec::is_files")]
     #[ts(as = "String")]
     pub codec: Codec,
@@ -111,6 +132,11 @@ impl Bind {
         Bind { files: Some(files.into()), ..Bind::files(canon, local) }
     }
 
+    /// Whether the file `rel` of the bound folder belongs to the binding.
+    pub(crate) fn names(&self, rel: &str) -> bool {
+        self.files.as_deref().is_none_or(|pattern| crate::crosssaves::matches(pattern, rel))
+    }
+
     /// Whether a file at `rest` below the bound folder (what follows the
     /// folder, with its leading `/`) belongs to the binding.
     fn holds(&self, rest: &str) -> bool {
@@ -126,6 +152,11 @@ pub fn has_wgs(binds: &[Bind]) -> bool {
     binds.iter().any(|b| b.codec == Codec::Wgs)
 }
 
+/// Some binding converts its files on the way ([`Codec::Convert`]).
+pub fn converts(binds: &[Bind]) -> bool {
+    binds.iter().any(|b| matches!(b.codec, Codec::Convert { .. }))
+}
+
 /// Bindings this build can use: none with a codec only a newer Ludonimbus
 /// knows.
 pub fn known(binds: &[Bind]) -> bool {
@@ -134,7 +165,7 @@ pub fn known(binds: &[Bind]) -> bool {
 
 /// `path` below the folder `dir` (or `dir` itself): what follows `dir`,
 /// with its leading `/`.
-fn below<'a>(dir: &str, path: &'a str) -> Option<&'a str> {
+pub(crate) fn below<'a>(dir: &str, path: &'a str) -> Option<&'a str> {
     let head = path.get(..dir.len())?;
     let rest = &path[dir.len()..];
     (same(head, dir) && (rest.is_empty() || rest.starts_with('/'))).then_some(rest)
@@ -437,6 +468,28 @@ mod tests {
         assert!(serde_json::to_string(&newer).unwrap().contains(r#""codec":"nx""#));
         assert!(!known(std::slice::from_ref(&newer)) && known(&[x.clone(), old.clone()]));
         assert!(has_wgs(&[old.clone(), x]) && !has_wgs(&[old, newer]));
+    }
+
+    #[test]
+    fn a_codec_that_converts_names_both_formats() {
+        let b = Bind {
+            codec: Codec::Convert { line: "stardew-switch".into(), own: "stardew-pc".into() },
+            ..Bind::some("nxsave-0100e65002bb8000", "appdata/StardewValley/Saves", "*/*")
+        };
+        let text = serde_json::to_string(&b).unwrap();
+        assert!(text.contains(r#""codec":"convert:stardew-switch:stardew-pc""#), "{text}");
+        assert_eq!(serde_json::from_str::<Bind>(&text).unwrap(), b);
+        assert!(known(std::slice::from_ref(&b)) && converts(std::slice::from_ref(&b)) && !has_wgs(std::slice::from_ref(&b)));
+        assert!(!converts(&[Bind::files("a", "b")]));
+        // One file under another name is converted by one format both ways.
+        assert!(matches!(Codec::from("convert:bytes:bytes".to_string()), Codec::Convert { .. }));
+        // A format this build doesn't know, two that have nothing in common,
+        // half of it: kept as it is, and not used.
+        for s in ["convert:stardew-switch:stardew-ps4", "convert:stardew-switch:n64-recomp", "convert:stardew-switch", "convert:"] {
+            let c = Codec::from(s.to_string());
+            assert_eq!(c, Codec::Other(s.to_string()));
+            assert_eq!(String::from(c), s);
+        }
     }
 
     #[test]

@@ -12,6 +12,10 @@
 //! ([`codec`]). Converting decodes with the source platform's codec and
 //! encodes with the target's ([`convert`]); what the target's format can't
 //! hold is named ([`Encoded::dropped`]) and stays behind.
+//!
+//! Saves are converted when the user moves them to another version
+//! ([`crate::transfer`]), and at every sync for a version the user let sync
+//! with one of another format ([`crate::converted`]).
 
 use anyhow::{anyhow, bail, Result};
 use std::collections::BTreeMap;
@@ -42,6 +46,14 @@ pub trait Codec: Sync {
     /// A save in this format from canonical parts; `file` is the name the
     /// rule gives this platform's save, for formats of one file.
     fn encode(&self, canon: &Files, file: Option<&str>) -> Result<Encoded>;
+    /// The parts among `canon` this format has no place for
+    /// ([`Encoded::dropped`]).
+    fn leaves_out(&self, canon: &Files) -> Vec<String>;
+    /// Whether a file by this name is none of the save's: `decode` passes
+    /// over it.
+    fn skips(&self, _path: &str) -> bool {
+        false
+    }
     /// Whether its save is named by the rule's `file` (one file, or the
     /// name its files share); without one, the target's own save file names it.
     fn needs_file(&self) -> bool;
@@ -72,7 +84,10 @@ impl Codec for Bytes {
     fn encode(&self, canon: &Files, file: Option<&str>) -> Result<Encoded> {
         let data = canon.get("data").ok_or_else(|| anyhow!("no data to write"))?;
         let file = file.filter(|f| !f.trim().is_empty()).ok_or_else(|| anyhow!("the rule gives this platform no file name"))?;
-        Ok(Encoded { files: Files::from([(file.to_string(), data.clone())]), dropped: canon.keys().filter(|k| *k != "data").cloned().collect() })
+        Ok(Encoded { files: Files::from([(file.to_string(), data.clone())]), dropped: self.leaves_out(canon) })
+    }
+    fn leaves_out(&self, canon: &Files) -> Vec<String> {
+        canon.keys().filter(|k| *k != "data").cloned().collect()
     }
     fn needs_file(&self) -> bool {
         true

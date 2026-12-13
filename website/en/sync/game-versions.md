@@ -10,7 +10,7 @@ Open the game: "Versions" under the artwork switches between its versions, and a
 
 - **What is joined by a line** syncs one progress: play in any of them and go on in another.
 - **Every other version has a switch.** Click it to turn syncing with it on, and again to turn it off. Once off, each side keeps its own progress; nothing is deleted.
-- What has no switch, only a word or two, can't simply be synced, see [What can't sync](#blocked).
+- What has no switch, only a word or two, can't be turned on yet, see [What can't be turned on yet](#blocked).
 - The first one is this device. Its switch says whether this device syncs with your other devices at all, see [Multiple devices](./devices.md#independent).
 
 The switch of another version belongs to the game, not to this device: turn it on or off on one device, and the other devices with that version follow at their next sync. The row isn't there while no other device and no other version has the game.
@@ -36,7 +36,7 @@ The switch of another version belongs to the game, not to this device: turn it o
 | Versions the rule list says keep the same files, such as Monster Hunter Generations Ultimate on the Switch and its recompilation on PC, see [The Switch and PC versions](#rule) | Synced |
 | Another store's version, such as the Steam version and the one from GOG or Epic | Not synced; you can turn it on |
 | The Xbox app's version | Not synced; you can turn it on from the Xbox version's page, see [The Xbox app's version](#xbox) |
-| Versions with different save formats | Can't simply be synced, see [What can't sync](#blocked) |
+| Versions with different save formats and a rule that converts them, such as Stardew Valley on PC and on the Switch | Not synced; you can turn it on after converting once by hand, see [Versions with different save formats](#converted) |
 
 - What is synced by default is joined at the first sync of the version that comes second. If both sides have progress by then and it differs, you choose which to keep; nothing is simply overwritten.
 - Games that already keep their progress apart aren't joined by themselves. Turn them on in the "Sync" row.
@@ -45,11 +45,11 @@ The switch of another version belongs to the game, not to this device: turn it o
 
 Games that only have the same name, and can't be told to be the same game, don't go on one card.
 
-## What can't sync {#blocked}
+## What can't be turned on yet {#blocked}
 
 | It says | Why, and what to do |
 |---|---|
-| needs converting | The same progress, written differently on each side, such as Stardew Valley on the Switch and on PC. Click it to open [Save conversion](./convert.md) and bring the progress over |
+| convert once first | The two keep their saves in different formats, such as Stardew Valley on the Switch and on PC. Click it to open [Save conversion](./convert.md) and convert once by hand; after that there is a switch here, see [Versions with different save formats](#converted) |
 | from the Xbox version | Turn it on from the Xbox version's page, on the PC it is installed on. Click it to open that page |
 | other format | No rule says that version's saves work here, such as a Wii U version linked as the same game by hand |
 | Steam Cloud | Steam Cloud syncs the Steam version's saves, and Ludonimbus only backs them up. Change it to "Sync" on the Steam version's page first |
@@ -65,9 +65,30 @@ Some games keep the same files on the Switch and on PC, and Ludonimbus's rule li
 - Only the save files the rule names are synced. Each platform's own files, such as settings, stay where they are and aren't replaced.
 - An older version of a game can't read a newer save. A save made by a newer version of the game on the other platform isn't brought over by itself: the game page says so; update the game to the same version, then restore the save on the Saves tab.
 
-Some games keep the same saves written differently on each side, and the rule says how to convert them. Stardew Valley, for example: the Switch version keeps each farm's save compressed, the PC version doesn't. Such versions can't sync with each other; move a save across with ["Use this save" or "Cross-platform"](#send): it is unpacked or packed on the way, and each side keeps its saves the way its own game writes them.
-
 A console's version syncs through a PC, see [Switch console](../platforms/switch.md).
+
+## Versions with different save formats {#converted}
+
+Some games keep the same progress written differently on each side, and the rule says how to convert it:
+
+| Game | Versions |
+|---|---|
+| Stardew Valley | PC and the Switch (a console, Ryujinx, Eden). The Switch version keeps each farm's save compressed, the PC version doesn't |
+| The Legend of Zelda: Majora's Mask | The recompilation (Zelda 64: Recompiled) and Project64 |
+
+Such versions don't sync with each other by default. To have them sync, convert once by hand first and see that the converted saves are right:
+
+1. In the "Sync" row on the game's page, click the version that says "convert once first". It opens [Save conversion](./convert.md); convert once. What was there is kept first, and you can undo it.
+2. Start the game and check that the farm and the progress are right.
+3. Back in the "Sync" row, turn that version's switch on.
+
+Every sync converts by itself from then on, and each side keeps its saves the way its own game writes them. One conversion is enough for all your devices.
+
+- Best keep the game as new on both sides: an older version of it may not read a newer one's save.
+- Before converting into the recompilation of Majora's Mask, start it once and save: the converted save takes the name of its own.
+- Saves that can't be converted (a damaged file, say) are neither uploaded nor written, and you are told why.
+- Files only one side has stay on that side, such as the `_old` copies Stardew Valley keeps on PC.
+- To convert this once and not sync: just leave the switch off, or use ["Use this save" or "Cross-platform"](#send).
 
 ## The Xbox app's version (experimental) {#xbox}
 

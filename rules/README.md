@@ -53,9 +53,9 @@ lines:
 
 ## Formats / 格式
 
-When the versions keep the same progress in different files (an N64 game's cartridge memory as a recompilation's file, an emulator's `.eep`, RetroArch's `.srm`; one save named differently on each platform; Stardew Valley's farms, compressed on the Switch), each platform names its `format`, and the line names the `canon`: the form every one of those formats decodes to and encodes from. Ludonimbus converts on the way (decode with the source's format, encode with the target's), and only then: uploads keep the files as each game wrote them. What the target's format has no place for stays behind, and the user is told before anything is written. Versions whose formats differ never sync with each other, since syncing moves files as they are.
+When the versions keep the same progress in different files (an N64 game's cartridge memory as a recompilation's file, an emulator's `.eep`, RetroArch's `.srm`; one save named differently on each platform; Stardew Valley's farms, compressed on the Switch), each platform names its `format`, and the line names the `canon`: the form every one of those formats decodes to and encodes from. Ludonimbus converts on the way (decode with the source's format, encode with the target's). What the target's format has no place for stays behind, and the user is told before anything is written. Versions whose formats differ never sync with each other by themselves: the user can turn it on once they have converted saves between the two platforms by hand. The line they share then holds the files of the version whose line it is, and the other version converts whenever it uploads or takes one (`crates/core/src/converted.rs`).
 
-几个版本把同样的进度存在不同的文件里时（N64 游戏的卡带存储：重编译版的文件、模拟器的 `.eep`、RetroArch 的 `.srm`；同一个存档在各平台上名字不同；星露谷物语的农场存档在 Switch 上是压缩的），每个平台写上 `format`，这条线写上 `canon`：这些格式都能解码成、编码自的那种形式。迁移时 Ludonimbus 先用来源的格式解码，再按目标的格式编码，只在这时转换：上传时存档保持各自游戏写的样子。目标格式放不下的部分留在原处，写入前会告诉用户。格式不同的版本不能一起同步，因为同步是原样搬文件。
+几个版本把同样的进度存在不同的文件里时（N64 游戏的卡带存储：重编译版的文件、模拟器的 `.eep`、RetroArch 的 `.srm`；同一个存档在各平台上名字不同；星露谷物语的农场存档在 Switch 上是压缩的），每个平台写上 `format`，这条线写上 `canon`：这些格式都能解码成、编码自的那种形式。转换时 Ludonimbus 先用来源的格式解码，再按目标的格式编码。目标格式放不下的部分留在原处，写入前会告诉用户。格式不同的版本不会自己一起同步：用户在这两个平台之间手动转换过一次以后，可以打开。打开以后，共用的那条线里是原来那个版本写的文件，另一个版本每次上传和取回时转换（`crates/core/src/converted.rs`）。
 
 ```yaml
 lines:
