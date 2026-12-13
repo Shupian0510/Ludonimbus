@@ -13,7 +13,9 @@ import type {
   CloudGame,
   CloudGameInfo,
   CloudLibrary,
+  CollectionsInSteam,
   CollectionStats,
+  CollectionsView,
   DeckyInstalled,
   DeviceGames,
   DeviceInfo,
@@ -96,7 +98,10 @@ export type {
   CloudKind,
   CloudLibrary,
   CloudOnlyView,
+  CollectionsInSteam,
   CollectionStats,
+  CollectionsView,
+  CollectionView,
   ConflictInfo,
   DeckyInfo,
   DeckyInstalled,
@@ -212,6 +217,9 @@ export type ArtKind = keyof ArtView;
 /** The library's shelves the user sorts games onto (ludonimbus_core::shelf): 「收藏」, a collection of the user's, a place in the user's own order. */
 export type Shelf = "favorite" | "pinned" | `col:${string}` | `ord:${string}`;
 
+/** One of the collections (ludonimbus_core::collections): the one in Steam with every game of the library, 「收藏」, or one of the user's. */
+export type CollectionId = "library" | "favorite" | `col:${string}`;
+
 /** The clouds connected with an address and a secret (`cloud_test`, `cloud_connect`). */
 export type WebDavConfig = Extract<CloudConfig, { kind: "webDav" }>;
 export type S3Config = Extract<CloudConfig, { kind: "s3" }>;
@@ -315,8 +323,15 @@ export const api = {
   collectionStats: () => invoke<CollectionStats>("collection_stats"),
   /** Put games (all versions of each) on a shelf of the library (「收藏」 `favorite`, 「置顶」 `pinned`), or take them off: on every device. */
   setShelf: (keys: string[], tag: Shelf, on: boolean) => invoke<void>("set_shelf", { keys, tag, on }),
-  /** Rename a collection (`col:` tag) on every card that has it, or remove it (`to` null): the games stay. */
-  retagShelf: (from: Shelf, to: Shelf | null) => invoke<void>("retag_shelf", { from, to }),
+  /** Show a collection in the library and in Steam, or not (left out: as it is), on every device; its games stay in it. */
+  collectionShow: (id: CollectionId, where: { steam?: boolean; library?: boolean }) => invoke<CollectionsView>("collection_show", { id, steam: where.steam ?? null, library: where.library ?? null }),
+  collectionCreate: (name: string) => invoke<CollectionsView>("collection_create", { name }),
+  /** Rename a collection on every card that has it, and in Steam. */
+  collectionRename: (id: CollectionId, name: string) => invoke<CollectionsView>("collection_rename", { id, name }),
+  /** Delete one of the user's collections: its games stay in the library. */
+  collectionDelete: (id: CollectionId) => invoke<CollectionsView>("collection_delete", { id }),
+  /** When changes to the collections get into the Steam here, and which are still there although they are off. */
+  collectionsInSteam: () => invoke<CollectionsInSteam>("collections_in_steam"),
   cloudGameInfo: (key: string) => invoke<CloudGameInfo>("cloud_game_info", { key }),
   otherInstalls: (key: string | null) => invoke<OtherInstall[]>("other_installs", { key }),
   addInstall: (id: string) => invoke<string>("add_install", { id }),

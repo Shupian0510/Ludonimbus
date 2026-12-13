@@ -207,6 +207,10 @@ pub fn copy_all(from: &dyn Store, to: &dyn Store, device: (&str, &str), mut prog
         }
     }
 
+    // What is chosen for the library's collections; which games are in them
+    // is on the records.
+    crate::collections::copy(from, to)?;
+
     for e in from.list("devices").unwrap_or_default() {
         if e.is_dir || !e.name.ends_with(".json") {
             continue;

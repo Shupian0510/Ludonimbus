@@ -1,20 +1,22 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AccountInfo, api, CloudKind, errorText, type Overview, ScreenshotMode, Settings, SteamAccount, UpdateInfo } from "../api";
 import { bytes } from "../format";
 import { SgdbKeyForm } from "./ArtPicker";
 import { BaiduRevokeHelp, CloudOptions, MigrateBanner } from "./CloudForms";
+import { CollectionsPanel, useCollections } from "./Collections";
 import { DevicesPanel } from "./DevicesPanel";
 import { RecentlyDeleted } from "./RecentlyDeleted";
 import { SteamGamesRow } from "./SteamGames";
 import { OtherPlatformsPanel, SteamRootField } from "./Platforms";
 import { SteamPluginPanel } from "./SteamPlugin";
 import { HandheldPanel } from "./HandheldPanel";
+import { cardsOf, collectionCounts } from "./Library";
 import { NxPanel } from "./NxPanel";
 import { SpeedTestPanel } from "./SpeedTest";
 import { AccountsPanel } from "./AccountsPanel";
 import { AchievementSettingsPanel } from "./Achievements";
 import { Meter } from "./kit";
-import { Badge, Button, Drawer, Hint, Icon, Spinner, Toggle, useUi } from "./ui";
+import { Badge, Button, Drawer, Hint, Icon, reducedMotion, Spinner, Toggle, useUi } from "./ui";
 import { UpdateDialog } from "./Update";
 import { ReportDialog } from "./ReportDialog";
 import { LANGS, LangPref, msg, useI18n, useT } from "../i18n";
@@ -55,7 +57,7 @@ function sectionForScene(s: string | null): SettingsSection | null {
   if (target.startsWith("settings-cloud") || target.startsWith("cloud-") || target === "settings-speed") return "cloud";
   if (target === "settings-language" || target === "settings-general") return "general";
   if (target === "settings-devices") return "devices";
-  if (target.startsWith("settings-steam")) return "steam";
+  if (target.startsWith("settings-steam") || target === "settings-collections") return "steam";
   if (target === "settings-sgdb" || target === "settings-achievements") return "media";
   if (target === "settings-xbox") return "accounts";
   if (target === "settings-handheld" || target === "settings-switch") return "handheld";
@@ -65,6 +67,7 @@ function sectionForScene(s: string | null): SettingsSection | null {
 
 export function SettingsPage({
   initialSection,
+  at,
   overview,
   onChanged,
   onGamesChanged,
@@ -72,6 +75,8 @@ export function SettingsPage({
   onHandheld,
 }: {
   initialSection?: SettingsSection;
+  /** Scroll to this element once it shows (its id). */
+  at?: string;
   /** The library (whether syncing is paused, the games of 「最近删除」); null while it loads. */
   overview: Overview | null;
   onChanged: () => Promise<void>;
@@ -95,7 +100,6 @@ export function SettingsPage({
   const [timeout, setTimeoutSecs] = useState(8);
   const [launchWait, setLaunchWait] = useState(10);
   const [exitWait, setExitWait] = useState(10);
-  const [collectionName, setCollectionName] = useState("");
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
 
   useEffect(() => {
@@ -116,7 +120,6 @@ export function SettingsPage({
     setTimeoutSecs(v.networkTimeoutSecs);
     setLaunchWait(v.launchWaitSecs);
     setExitWait(v.exitWaitSecs);
-    setCollectionName(v.steamCollections.name);
     setAccount(null);
     setAccountError(null);
     if (v.cloud.kind !== "none")
@@ -131,11 +134,20 @@ export function SettingsPage({
     load().catch((e) => ui.toast(errorText(e), "bad"));
   }, [load, ui]);
 
-  // Browser preview: ?scene=… scrolls to its section (docs screenshots).
+  // To what the page was opened for; browser preview: ?scene=… scrolls to its section (docs screenshots).
+  const loaded = !!s;
   useEffect(() => {
-    const target = SCENE_SETTINGS[scene() ?? ""];
-    if (s && target) setTimeout(() => document.getElementById(target)?.scrollIntoView({ block: "start" }), 400);
-  }, [s]);
+    const target = at ?? SCENE_SETTINGS[scene() ?? ""];
+    if (!loaded || !target) return;
+    // Some panels show a moment later, when what they say was read.
+    let tries = 0;
+    const timer = window.setInterval(() => {
+      const el = document.getElementById(target);
+      el?.scrollIntoView({ block: "start" });
+      if (el || ++tries === 10) window.clearInterval(timer);
+    }, 400);
+    return () => window.clearInterval(timer);
+  }, [loaded, at]);
 
   if (!s) {
     return (
@@ -183,19 +195,6 @@ export function SettingsPage({
     } catch (e) {
       ui.toast(errorText(e), "bad");
     }
-  };
-
-  /** The library's collection in Steam renamed here: the plugin renames it there. */
-  const saveCollectionName = () => {
-    const name = collectionName.trim();
-    if (!name || name === s.steamCollections.name) {
-      setCollectionName(s.steamCollections.name);
-      return;
-    }
-    api.saveSettings({ steamCollectionsName: name }).then(
-      () => done(msg().settings.saved),
-      (e) => ui.toast(errorText(e), "bad"),
-    );
   };
 
   const checkUpdate = async () => {
@@ -491,30 +490,6 @@ export function SettingsPage({
                     ))}
                   </select>
                 </label>
-                <div className="field" id="settings-steam-collection">
-                  <span>
-                    {st.steamCollection} <Hint text={st.steamCollectionHint} />
-                  </span>
-                  <div className="row">
-                    <Toggle
-                      checked={s.steamCollections.enabled}
-                      onChange={(v) => api.saveSettings({ steamCollectionsEnabled: v }).then(() => done(msg().settings.saved), (e) => ui.toast(errorText(e), "bad"))}
-                    />
-                    <input
-                      className="input"
-                      value={collectionName}
-                      maxLength={64}
-                      disabled={!s.steamCollections.enabled}
-                      aria-label={st.steamCollectionName}
-                      onChange={(e) => setCollectionName(e.target.value)}
-                      onBlur={saveCollectionName}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") e.currentTarget.blur();
-                        if (e.key === "Escape") setCollectionName(s.steamCollections.name);
-                      }}
-                    />
-                  </div>
-                </div>
                 <label>
                   <span>{st.runner}</span>
                   <div>
@@ -524,6 +499,7 @@ export function SettingsPage({
                 </label>
               </section>
 
+              {overview && <LibraryCollections overview={overview} reload={() => onGamesChanged([])} onDecky={() => setSection("handheld")} />}
               <OtherPlatformsPanel />
               <SteamPluginPanel key={s.steamRoot ?? ""} />
             </>
@@ -624,6 +600,14 @@ export function SettingsPage({
       )}
     </div>
   );
+}
+
+/** 「收藏夹」: the library's collections, with where each shows. */
+function LibraryCollections({ overview, reload, onDecky }: { overview: Overview; reload: () => Promise<void>; onDecky: () => void }) {
+  const cols = useCollections(overview, reload);
+  const counts = useMemo(() => collectionCounts(cardsOf(cols.overview)), [cols.overview]);
+  const toPlugin = () => document.getElementById("settings-steam-plugin")?.scrollIntoView({ behavior: reducedMotion() ? "auto" : "smooth", block: "center" });
+  return <CollectionsPanel overview={overview} cols={cols} counts={counts} onPlugin={(decky) => (decky ? onDecky() : toPlugin())} />;
 }
 
 /** SteamGridDB API key for picking artwork. */

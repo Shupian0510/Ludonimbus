@@ -27,7 +27,7 @@ use crate::localapi::Guard;
 use crate::snapshot::Trigger;
 use crate::sync::auto::{self, Doorbell};
 use crate::sync::{self, Ctx, Outcome, Resolution, StatusReport};
-use crate::{logger, pause, played, state, versions};
+use crate::{collections, logger, pause, played, state, versions};
 use anyhow::Result;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -48,7 +48,7 @@ const FIRST: Duration = Duration::from_secs(10);
 /// background waits this long before writing into its saves.
 const QUIET: Duration = Duration::from_secs(2 * 60);
 /// How often the cards are read again for the games' choices of online
-/// auto-sync (the records that changed only).
+/// auto-sync and the collections they are in (the records that changed only).
 const LEARN: Duration = Duration::from_secs(15 * 60);
 /// Every game with online auto-sync is looked at this often anyway, rung or
 /// not: a device that couldn't rewrite its record is caught up with.
@@ -62,7 +62,8 @@ const TRIES: u32 = 10;
 
 /// What a round has to tell.
 pub enum Told<'a> {
-    /// The games' choices of online auto-sync changed.
+    /// The games' choices of online auto-sync changed, or the library's
+    /// collections.
     Choices,
     /// What a sync in the background came to: online auto-sync, or going to
     /// the line set for the game on another device.
@@ -82,8 +83,8 @@ pub struct Round {
     pub quiet: HashSet<String>,
     /// Look at the doorbell, and at what it says.
     pub regular: bool,
-    /// Read the cards again for the games' choices of online auto-sync, and
-    /// for which versions sync with each other.
+    /// Read the cards again for the games' choices of online auto-sync, the
+    /// collections they are in and which versions sync with each other.
     pub learn: bool,
     /// Look at every game with online auto-sync.
     pub full: bool,
@@ -95,10 +96,18 @@ pub struct Round {
 pub fn round(ctx: &Ctx, bell: &Mutex<Doorbell>, r: &Round, begin: &dyn Fn(&str) -> Option<Guard>, tell: &dyn Fn(Told)) -> bool {
     let Ok(cloud) = ctx.cloud() else { return false };
     if r.learn {
-        match auto::learn(ctx) {
-            Ok(changed) if !changed.is_empty() => tell(Told::Choices),
-            Ok(_) => {}
-            Err(e) => log(format!("reading the cards for online auto-sync failed: {e:#}")),
+        let autos = auto::learn(ctx).map(|changed| !changed.is_empty()).unwrap_or_else(|e| {
+            log(format!("reading the cards for online auto-sync failed: {e:#}"));
+            false
+        });
+        // From the same reading: the collections, for Steam's (the plugin)
+        // and for the window.
+        let shelves = collections::learn(ctx).unwrap_or_else(|e| {
+            log(format!("reading the library's collections failed: {e:#}"));
+            false
+        });
+        if autos || shelves {
+            tell(Told::Choices);
         }
         // The same reading of the records.
         if let Err(e) = versions::learn(&ctx.cfg, cloud) {

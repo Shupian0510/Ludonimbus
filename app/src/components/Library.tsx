@@ -1,7 +1,7 @@
 import { useNxInbox } from "../nxInbox";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { busyKeys, useActivities } from "../activity";
-import { api, type EmulatorView, errorText, type GameSource, type GameView, type HandheldInfo, type Overview, type Shelf, type StatusReport } from "../api";
+import { api, type CollectionId, type CollectionsView, type CollectionView, type EmulatorView, errorText, type GameSource, type GameView, type HandheldInfo, type Overview, type Shelf, type StatusReport } from "../api";
 import { type Category, categorize, categoryList, KINDS } from "../category";
 import { type CloudMatch, forgetScan, markOffered, offeredKeys, useCloudMatches } from "../cloudImport";
 import { dropBatch, importBatch, startImport, useImportBatch } from "../importRun";
@@ -17,14 +17,15 @@ import { EmulatorPanel } from "./EmulatorPanel";
 import { ArtPicker } from "./ArtPicker";
 import { ReportDialog } from "./ReportDialog";
 import { CloudFoundLine, CloudImportDialog, ImportLine, importOutcome, importSummary } from "./CloudFound";
-import { colName, CollectionsDialog, colTag } from "./Collections";
+import { askDelete, byName, colName, colNamed, type Collections, CollectionsDialog, CollectionsMenu, colTag, nameProblem, useCollections } from "./Collections";
 import { CategoryTag, savesKnown, steamable } from "./gameTags";
 import { PlatformLogo, usePlatforms } from "./Platforms";
 import { type Member, membersOf, variantLabel } from "./SaveLibrary";
 import { cardAction, useSaveActions, waitsToUpload } from "./saveActions";
 import { DifferBanner, DifferDialog, differenceKey, needsChoice, uploadAll } from "./SyncPolicy";
 import { DeviceChip, Pill, posterTone, Stat, When } from "./kit";
-import { Badge, BulkBar, Button, ContextMenu, Drawer, Empty, focusAnchor, Hint, Icon, Menu, type MenuAt, menuAt, type MenuItem, Modal, Skeleton, Tick, Toggle, useUi } from "./ui";
+import type { SettingsSection } from "./Settings";
+import { Badge, BulkBar, Button, ContextMenu, Drawer, Empty, Hint, Icon, Menu, type MenuAt, menuAt, type MenuItem, Modal, Skeleton, Tick, Toggle, useDropdown, useUi } from "./ui";
 
 function stored(storage: () => Storage, key: string): string | null {
   try {
@@ -263,6 +264,8 @@ const tagged = (members: Member[], prefix: string) => [...new Set(members.flatMa
 const sectionOf = (c: Card) => (!c.here ? 2 : c.idle ? 1 : 0);
 
 export function cardsOf(overview: Overview): Card[] {
+  // Tags of collections that are none (the library's own in Steam, read as the user's before 1.2.0) don't count.
+  const known = new Set(overview.collections.list.map((c) => c.name));
   const byFamily = new Map<string, Member[]>();
   for (const m of membersOf(overview)) {
     const list = byFamily.get(m.family);
@@ -290,11 +293,22 @@ export function cardsOf(overview: Overview): Card[] {
       played: Math.max(0, ...members.map(playedAt)),
       synced,
       favorite: onShelf(members, "favorite"),
-      collections: tagged(members, "col:"),
+      collections: tagged(members, "col:").filter((n) => known.has(n)),
       // The current version's place first: a card has one.
       order: tagged([main], "ord:")[0] ?? tagged(members, "ord:")[0] ?? null,
     };
   });
+}
+
+/** How many of these cards are in each collection, by its id (`favorite`, `col:<name>`). */
+export function collectionCounts(cards: Card[]): Map<string, number> {
+  const n = new Map<string, number>();
+  const add = (id: string) => n.set(id, (n.get(id) ?? 0) + 1);
+  for (const c of cards) {
+    if (c.favorite) add("favorite");
+    for (const name of c.collections) add(colTag(name));
+  }
+  return n;
 }
 
 /**
@@ -416,21 +430,7 @@ function ViewMenu({
   setSize: (v: CardSize) => void;
 }) {
   const t = useT();
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const away = (e: MouseEvent) => {
-      if (!ref.current?.contains(e.target as Node)) setOpen(false);
-    };
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
-    document.addEventListener("mousedown", away);
-    document.addEventListener("keydown", esc);
-    return () => {
-      document.removeEventListener("mousedown", away);
-      document.removeEventListener("keydown", esc);
-    };
-  }, [open]);
+  const { open, setOpen, ref } = useDropdown();
   return (
     <div className="view-menu" ref={ref}>
       <div className="seg">
@@ -594,27 +594,6 @@ function HandheldLine() {
   );
 }
 
-/** A menu that closes on a click outside `ref` and on Escape (「平台 ▾」, 「排序 ▾」). */
-/** A dropdown under its button: closes on a click outside it or `Esc`. */
-export function useDropdown() {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const away = (e: MouseEvent) => {
-      if (!ref.current?.contains(e.target as Node)) setOpen(false);
-    };
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
-    document.addEventListener("mousedown", away);
-    document.addEventListener("keydown", esc);
-    return () => {
-      document.removeEventListener("mousedown", away);
-      document.removeEventListener("keydown", esc);
-    };
-  }, [open]);
-  return { open, setOpen, ref };
-}
-
 type SortBy = "custom" | "name" | "playtime" | "recent" | "synced" | "status";
 const SORTS: SortBy[] = ["custom", "name", "playtime", "recent", "synced", "status"];
 
@@ -765,7 +744,7 @@ export function LibrarySkeleton() {
 }
 
 export function Library({
-  overview,
+  overview: given,
   checks,
   checking,
   onOpen,
@@ -792,7 +771,8 @@ export function Library({
   focus?: LibraryFocus | null;
   /** After a group action: reload and check these games again. */
   onChanged: (keys: string[]) => Promise<void>;
-  onSettings: () => void;
+  /** Open the settings, at `at` (an element's id) when said. */
+  onSettings: (section?: SettingsSection, at?: string) => void;
   /** Every game was checked since the app started: the line about games that differ from the cloud can show. */
   statusesReady?: boolean;
   /** Statuses that came back from 「全部同步」: take them as they are. */
@@ -800,6 +780,9 @@ export function Library({
 }) {
   const t = useT();
   const ui = useUi();
+  // The user's collections, and what is chosen for them; what was just changed here shows at once, in the games too.
+  const chosenCols = useCollections(given, () => onChanged([]));
+  const { overview } = chosenCols;
   // The emulators of this PC (their 「管理」 in their groups), read again with the library.
   const [emulators, setEmulators] = useState<EmulatorView[]>([]);
   const [managing, setManaging] = useState<EmulatorView[] | null>(null);
@@ -810,7 +793,7 @@ export function Library({
       () => live && setEmulators([]),
     );
     return () => void (live = false);
-  }, [overview]);
+  }, [given]);
   /** The emulators whose games are in a group (usually one). */
   const emulatorsOf = (entry: Section) => {
     const keys = new Set(entry.games.flatMap((c) => c.members.flatMap((m) => (m.game ? [m.game.key] : []))));
@@ -860,6 +843,8 @@ export function Library({
   useFlip(gridRef, ".card[data-key]");
   // Choosing several cards (「选择」): which, by card key.
   const [selecting, setSelecting] = useState(false);
+  /** The collection games are being chosen for (an empty one's 「选择游戏…」). */
+  const [filling, setFilling] = useState<string | null>(null);
   const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
   // Shelves just set here, shown until the cloud's cards say the same (a write takes a request or two).
   const [shelved, setShelved] = useState<Record<string, Record<string, boolean>>>({});
@@ -999,16 +984,29 @@ export function Library({
   // A hidden filter shows the whole library; so does 「待处理」 once nothing waits.
   const active = showChips && filter && categories.some((c) => c.id === filter) ? filter : null;
   const pendingOn = pendingOnly && waiting.size > 0;
-  const favCount = useMemo(() => sorted.filter((c) => c.favorite).length, [sorted]);
+  // A collection just made by putting a card in it is there too.
+  const colView = useMemo<CollectionsView>(() => {
+    const known = new Set(chosenCols.view.list.map((c) => c.name));
+    const made = [...new Set(allCards.flatMap((c) => c.collections))].filter((n) => !known.has(n));
+    return made.length ? { ...chosenCols.view, list: [...chosenCols.view.list, ...made.map((name) => ({ name, steam: true, hidden: false }))] } : chosenCols.view;
+  }, [chosenCols.view, allCards]);
+  // How many games each has: in the whole library, and of those shown here.
+  const colCounts = useMemo(() => collectionCounts(allCards), [allCards]);
+  const shownCounts = useMemo(() => collectionCounts(sorted), [sorted]);
+  const favCount = shownCounts.get("favorite") ?? 0;
   const favOn = favOnly && favCount > 0;
-  // The user's collections, by name, with how many games each has.
-  const collections = useMemo(() => {
-    const by = new Map<string, number>();
-    for (const c of sorted) for (const n of c.collections) by.set(n, (by.get(n) ?? 0) + 1);
-    const lang = currentLang();
-    return [...by.entries()].sort((a, b) => a[0].localeCompare(b[0], lang)).map(([name, n]) => ({ name, n }));
-  }, [sorted]);
-  const colOn = colOnly && collections.some((x) => x.name === colOnly) ? colOnly : null;
+  const favChip = favOn || (favCount > 0 && !colView.favorite.hidden);
+  const colOn = colOnly && colView.list.some((x) => x.name === colOnly) ? colOnly : null;
+  // The user's collections in the bar: not the hidden ones, unless the library shows one right now (picked in 「收藏夹 ▾」), nor
+  // the ones whose games are all in the cloud only while those aren't shown.
+  const colChips = useMemo(
+    () =>
+      byName(colView.list).flatMap((x) => {
+        const n = shownCounts.get(colTag(x.name)) ?? 0;
+        return x.name === colOn || (!x.hidden && (n > 0 || !colCounts.get(colTag(x.name)))) ? [{ ...x, n }] : [];
+      }),
+    [colView, colOn, shownCounts, colCounts],
+  );
   const collectingCards = useMemo(() => (collecting ? allCards.filter((c) => collecting.includes(c.key)) : []), [collecting, allCards]);
   const cards = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -1214,48 +1212,74 @@ export function Library({
   };
 
   /**
-   * Rename a collection on every card in it (`to` null: remove it; the games
-   * stay). Shown at once (a slow cloud takes a while to write every card), as
-   * it was again when it fails.
+   * A collection renamed, or deleted (`to` null; the games stay): what the
+   * library shows goes with it, and is as it was again when it fails.
    */
-  const retag = async (from: string, to: string | null) => {
-    const list = allCards.filter((c) => c.collections.includes(from));
-    markShelf(list, colTag(from), false);
-    if (to) markShelf(list, colTag(to), true);
-    try {
-      await api.retagShelf(colTag(from), to ? colTag(to) : null);
-      if (colOnly === from) setColSaved(to);
-      ui.toast(to ? msg().collections.renamed(to) : msg().collections.removed(from), "ok");
-      await onChanged([]);
-    } catch (e) {
-      ui.toast(errorText(e), "bad");
-    } finally {
-      markShelf(list, colTag(from), undefined);
-      if (to) markShelf(list, colTag(to), undefined);
-    }
+  const follow = async (id: CollectionId, to: string | null, run: () => Promise<boolean>): Promise<boolean> => {
+    const from = id.startsWith("col:") ? id.slice(4) : null;
+    const shown = !!from && colOnly === from;
+    if (shown) setColSaved(to);
+    if (from && filling === from) to ? setFilling(to) : stopSelecting();
+    const ok = await run();
+    if (shown && !ok) setColSaved(from);
+    return ok;
+  };
+  const cols: Collections = {
+    ...chosenCols,
+    view: colView,
+    rename: (id, name) => follow(id, name, () => chosenCols.rename(id, name)),
+    remove: (id) => follow(id, null, () => chosenCols.remove(id)),
   };
 
-  /** A collection's chip, right-clicked: rename it, remove it. */
-  const collectionMenu = (name: string): MenuItem[] => [
-    {
-      label: t.collections.rename,
+  /** Show only this collection's games (its name in 「收藏夹 ▾」). */
+  const pickCollection = (id: CollectionId) => {
+    setPendingSaved(false);
+    setFavSaved(id === "favorite");
+    setColSaved(id.startsWith("col:") ? id.slice(4) : null);
+  };
+
+  /** From a chip's menu, where nothing else shows that it is done: in Steam or not, in the bar or not, with the way back. */
+  const showIn = async (id: CollectionId, name: string, where: { steam: boolean } | { library: boolean }) => {
+    if ("library" in where && !where.library) {
+      if (id === "favorite") setFavSaved(false);
+      else setColSaved(null);
+    }
+    if (!(await cols.show(id, where))) return;
+    const c = msg().collections;
+    const said = "steam" in where ? (where.steam ? c.steamOn(name) : c.steamOff(name)) : where.library ? null : c.hidden(name);
+    const back = "steam" in where ? { steam: !where.steam } : { library: !where.library };
+    if (said) ui.toast(said, "ok", { label: msg().saves.undo, run: () => cols.show(id, back) });
+  };
+
+  /** The menu of a collection's chip, also ★收藏's: what 「收藏夹 ▾」 does for it. */
+  const collectionMenu = (id: CollectionId, name: string, one: CollectionView): MenuItem[] => {
+    const c = t.collections;
+    const rename: MenuItem = {
+      label: c.rename,
       icon: "edit",
       onClick: async () => {
-        const next = await ui.prompt({ title: t.collections.renameTitle(name), text: t.collections.hint, value: name, confirm: t.common.save });
-        const n = next === null ? null : colName(next);
-        if (n && n !== name) await retag(name, n);
+        const next = await ui.prompt({ title: c.renameTitle(name), text: null, value: name, confirm: t.common.save });
+        if (next === null || next.trim() === name) return;
+        const bad = nameProblem(cols.view, next, id);
+        if (bad) ui.toast(bad, "warn");
+        else await cols.rename(id, next.trim());
       },
-    },
-    {
-      label: t.collections.remove,
+    };
+    const remove: MenuItem = {
+      label: c.remove,
       icon: "trash",
       danger: true,
+      divider: true,
       onClick: async () => {
-        const ok = await ui.confirm({ title: t.collections.removeTitle(name), text: t.collections.removeText, confirm: t.collections.remove, danger: true, anchor: focusAnchor() });
-        if (ok) await retag(name, null);
+        if ((await askDelete(ui, name, colCounts.get(id) ?? 0, overview.steamFound && one.steam)) && (await cols.remove(id))) ui.toast(msg().collections.removed(name), "ok");
       },
-    },
-  ];
+    };
+    const places: MenuItem[] = [
+      ...(overview.steamFound ? [{ label: c.steam, icon: "steam", checked: one.steam, onClick: () => showIn(id, name, { steam: !one.steam }) }] : []),
+      { label: one.hidden ? c.unhide : c.hide, icon: one.hidden ? "eye" : "eye-off", onClick: () => showIn(id, name, { library: one.hidden }) },
+    ];
+    return id === "favorite" ? places : [rename, ...places, remove];
+  };
 
   /**
    * Give cards places in the user's own order (「自定义」): shown at once,
@@ -1334,7 +1358,8 @@ export function Library({
   const dropInNew = async (card: Card) => {
     const raw = await ui.prompt({ title: t.collections.newTitle, text: t.collections.hint, confirm: t.common.save });
     const name = raw === null ? null : colName(raw);
-    if (name) await shelve([card], colTag(name), true);
+    // One of that name is there: into it.
+    if (name) await shelve([card], colTag(colNamed(colView, name)?.name ?? name), true);
   };
 
   /**
@@ -1426,6 +1451,20 @@ export function Library({
   const stopSelecting = () => {
     setSelecting(false);
     setPicked(new Set());
+    setFilling(null);
+  };
+
+  /** 「选择游戏…」 of an empty collection: the whole library to choose from; the games chosen go into it and it shows them. */
+  const startFilling = (name: string) => {
+    setColSaved(null);
+    setFilling(name);
+    startSelecting();
+  };
+  const fill = (name: string) => {
+    const list = chosen;
+    stopSelecting();
+    setColSaved(name);
+    return shelve(list, colTag(name), true);
   };
 
   /** A click on a card or row: opens it; while choosing (or with Ctrl / ⌘), chooses it. */
@@ -1917,7 +1956,7 @@ export function Library({
         <div className="banner banner-info">
           <Icon name="cloud" />
           <span>{t.library.noCloud}</span>
-          <Button small kind="primary" onClick={onSettings}>
+          <Button small kind="primary" onClick={() => onSettings()}>
             {t.library.connect}
           </Button>
         </div>
@@ -1936,7 +1975,7 @@ export function Library({
         <div className="banner banner-warn">
           <Icon name="warn" />
           <span>{overview.cloud.error}</span>
-          <Button small onClick={onSettings}>
+          <Button small onClick={() => onSettings()}>
             {t.library.openSettings}
           </Button>
         </div>
@@ -1972,10 +2011,21 @@ export function Library({
         />
       )}
 
-      {(platformFilter || waiting.size > 0 || favCount > 0 || collections.length > 0 || sorted.length > 1) && (
+      {allCards.length > 0 && (
         <div className="lib-bar">
+          <div className="lib-tools">
+            <CollectionsMenu
+              overview={overview}
+              cols={cols}
+              counts={colCounts}
+              onPick={pickCollection}
+              onPlugin={(decky) => (decky ? onSettings("handheld") : onSettings("steam", "settings-steam-plugin"))}
+            />
+            {platformFilter && <PlatformFilter list={categories} active={active} total={sorted.length} onPick={setFilterSaved} />}
+            {sorted.length > 1 && <SortMenu value={sortBy} onPick={setSortSaved} />}
+          </div>
           <div className="chips source-chips">
-            {(waiting.size > 0 || favCount > 0 || collections.length > 0) && (
+            {(waiting.size > 0 || favChip || colChips.length > 0) && (
               <button
                 className={`chip${!pendingOn && !favOn && !colOn ? " on" : ""}`}
                 onClick={() => (setPendingSaved(false), setFavSaved(false), setColSaved(null))}
@@ -1993,12 +2043,16 @@ export function Library({
               </button>
             )}
             {/* 「收藏」 and the user's collections; a card dropped on one goes into it. */}
-            {(favCount > 0 || !!drag) && (
+            {(favChip || (!!drag && !colView.favorite.hidden)) && (
               <button
                 data-col="★"
                 className={`chip chip-fav${favOn ? " on" : ""}${drag?.over?.kind === "col" && drag.over.name === "★" ? " drop-over" : ""}`}
                 onClick={() => setFavSaved(!favOn)}
-                title={t.library.favoritesTitle}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  setMenu({ at: menuAt(e), items: collectionMenu("favorite", t.library.favorites, colView.favorite) });
+                }}
+                title={t.collections.favoriteTitle}
                 aria-pressed={favOn}
               >
                 <Icon name="star" size={13} />
@@ -2006,7 +2060,7 @@ export function Library({
                 <span className="chip-count">{favCount}</span>
               </button>
             )}
-            {collections.map((x) => (
+            {colChips.map((x) => (
               <button
                 key={x.name}
                 data-col={x.name}
@@ -2014,13 +2068,13 @@ export function Library({
                 onClick={() => setColSaved(colOn === x.name ? null : x.name)}
                 onContextMenu={(e) => {
                   e.preventDefault();
-                  setMenu({ at: menuAt(e), items: collectionMenu(x.name) });
+                  setMenu({ at: menuAt(e), items: collectionMenu(colTag(x.name), x.name, x) });
                 }}
                 title={t.collections.chipTitle}
                 aria-pressed={colOn === x.name}
               >
                 <Icon name="bookmark" size={13} />
-                {x.name}
+                <span className="chip-name">{x.name}</span>
                 <span className="chip-count">{x.n}</span>
               </button>
             ))}
@@ -2032,8 +2086,6 @@ export function Library({
               </span>
             )}
           </div>
-          {platformFilter && <PlatformFilter list={categories} active={active} total={sorted.length} onPick={setFilterSaved} />}
-          {sorted.length > 1 && <SortMenu value={sortBy} onPick={setSortSaved} />}
         </div>
       )}
 
@@ -2049,6 +2101,13 @@ export function Library({
         <Empty icon="library" title={t.library.allMissingTitle}>
           <p className="muted">{t.library.allMissingText}</p>
           <Button onClick={() => setMissingSaved(true)}>{t.source.showMissing}</Button>
+        </Empty>
+      ) : colOn && !colCounts.get(colTag(colOn)) ? (
+        <Empty icon="bookmark" title={t.collections.emptyTitle(colOn)}>
+          <p className="muted">{t.collections.emptyText}</p>
+          <Button icon="select" onClick={() => startFilling(colOn)}>
+            {t.collections.choose}
+          </Button>
         </Empty>
       ) : grouped || active ? (
         sections.map((entry) => {
@@ -2089,14 +2148,20 @@ export function Library({
           onClose={stopSelecting}
           busy={!!busy || syncingAll}
         >
-          <SelectionActions
-            chosen={chosen}
-            busy={!!busy}
-            onRun={(mode) => runCards({ id: "selection", label: t.library.selection }, chosen, mode)}
-            onShelve={(tag, on) => shelve(chosen, tag, on)}
-            onCollect={() => setCollecting(chosen.map((c) => c.key))}
-            onDelete={() => removeCloud(chosen)}
-          />
+          {filling ? (
+            <Button small kind="primary" icon="bookmark" disabled={chosen.length === 0} onClick={() => void fill(filling)}>
+              {t.collections.addTo(filling)}
+            </Button>
+          ) : (
+            <SelectionActions
+              chosen={chosen}
+              busy={!!busy}
+              onRun={(mode) => runCards({ id: "selection", label: t.library.selection }, chosen, mode)}
+              onShelve={(tag, on) => shelve(chosen, tag, on)}
+              onCollect={() => setCollecting(chosen.map((c) => c.key))}
+              onDelete={() => removeCloud(chosen)}
+            />
+          )}
         </BulkBar>
       )}
       {menu && <ContextMenu at={menu.at} items={menu.items} onClose={() => setMenu(null)} />}
@@ -2104,7 +2169,8 @@ export function Library({
         <CollectionsDialog
           title={collectingCards.length === 1 ? t.collections.titleOne(collectingCards[0].name) : t.collections.titleMany(collectingCards.length)}
           favorite={onOf(collectingCards.map((c) => c.favorite))}
-          collections={collections.map((x) => ({ name: x.name, on: onOf(collectingCards.map((c) => c.collections.includes(x.name))) }))}
+          view={colView}
+          inside={(name) => onOf(collectingCards.map((c) => c.collections.includes(name)))}
           onSet={(tag, on) => shelve(collectingCards, tag, on)}
           onClose={() => setCollecting(null)}
         />

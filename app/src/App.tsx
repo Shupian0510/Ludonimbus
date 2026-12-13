@@ -31,7 +31,7 @@ export type Page =
   | { name: "convert"; into?: string }
   | { name: "media" }
   | { name: "game"; key: string; from?: GameFrom; setup?: boolean }
-  | { name: "settings"; section?: SettingsSection };
+  | { name: "settings"; section?: SettingsSection; at?: string };
 
 /** The list a game's page was opened from, other than the game library: where its "back" goes. */
 type GameFrom = "media";
@@ -513,7 +513,7 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
               await reload();
               for (const k of keys) check(k);
             }}
-            onSettings={() => setPage({ name: "settings", section: "cloud" })}
+            onSettings={(section = "cloud", at) => setPage({ name: "settings", section, at })}
             statusesReady={statusesReady}
             onChecks={async (reports) => {
               setChecks((c) => ({ ...c, ...reports }));
@@ -580,6 +580,7 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
         {page.name === "settings" && (
           <SettingsPage
             initialSection={page.section}
+            at={page.at}
             overview={overview}
             onChanged={refresh}
             onGamesChanged={async (keys) => {

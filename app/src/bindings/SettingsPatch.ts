@@ -6,14 +6,6 @@ import type { ScreenshotMode } from "./ScreenshotMode";
  */
 export type SettingsPatch = { deviceName?: string, keepRecent?: number, keepDailyDays?: number, networkTimeoutSecs?: number, steamAccount?: string, screenshots?: ScreenshotMode, independentSaves?: boolean, crossSync?: boolean, launchWaitSecs?: number, exitWaitSecs?: number, waitForUpload?: boolean, cloudNewerNotifications?: boolean, backupWhilePlaying?: boolean, steamAutoBackup?: boolean, ruleUpdates?: boolean, 
 /**
- * The library's collection in Steam: on or off (off deletes it in Steam).
- */
-steamCollectionsEnabled?: boolean, 
-/**
- * Its name (renamed in Steam too).
- */
-steamCollectionsName?: string, 
-/**
  * Start with the computer (the system's own setting, not the configuration).
  */
 autostart?: boolean, };

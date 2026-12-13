@@ -326,6 +326,43 @@ export function useLayer(open: boolean, onEscape: (() => void) | null): () => bo
   return useCallback(() => layers.length > 0 && layers[layers.length - 1].id === id.current, []);
 }
 
+/**
+ * A dropdown under its button (「平台 ▾」, 「收藏夹 ▾」): closes on a click
+ * outside `ref` and on Escape, unless something it opened is on top of it
+ * (a question, a name being typed). `--room` on `ref` is the height left
+ * under the button, for a list that scrolls rather than leave the window.
+ */
+export function useDropdown() {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const isTop = useLayer(open, () => setOpen(false));
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: MouseEvent) => {
+      if (isTop() && !ref.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("mousedown", away);
+    return () => document.removeEventListener("mousedown", away);
+  }, [open, isTop]);
+  useLayoutEffect(() => {
+    if (!open) return;
+    const measure = () => {
+      const el = ref.current;
+      el?.style.setProperty("--room", `${Math.round(window.innerHeight - el.getBoundingClientRect().bottom - 18)}px`);
+    };
+    measure();
+    // In a low window with little room there: the page moves up as far as the list needs.
+    ref.current?.querySelector(".popover")?.scrollIntoView({ block: "nearest" });
+    window.addEventListener("resize", measure);
+    window.addEventListener("scroll", measure, true);
+    return () => {
+      window.removeEventListener("resize", measure);
+      window.removeEventListener("scroll", measure, true);
+    };
+  }, [open]);
+  return { open, setOpen, ref };
+}
+
 /** Where a floating box goes next to what it belongs to, kept inside the window. */
 function place(anchor: DOMRect, box: { width: number; height: number }, prefer: "top" | "bottom", align: "center" | "start" | "end", gap = 8) {
   const m = 8;
@@ -497,14 +534,17 @@ export function IconButton({ icon, title, onClick, disabled }: { icon: string; t
   );
 }
 
-export function Toggle({ checked, onChange, disabled }: { checked: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
+/** `label`: what it switches, where no text beside it says so (a column of switches). */
+export function Toggle({ checked, onChange, disabled, label }: { checked: boolean; onChange: (v: boolean) => void; disabled?: boolean; label?: string }) {
   return (
     <button
+      type="button"
       className={`toggle${checked ? " on" : ""}`}
       onClick={() => !disabled && onChange(!checked)}
       disabled={disabled}
       role="switch"
       aria-checked={checked}
+      aria-label={label}
     >
       <span />
     </button>

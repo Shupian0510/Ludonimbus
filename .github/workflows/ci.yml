@@ -192,6 +192,7 @@ jobs:
         run: |
           npm ci
           npm run check
+          npm test
           npm run build
           python3 -m unittest test_main
       # The report relay runs on the developer's server, built from its own

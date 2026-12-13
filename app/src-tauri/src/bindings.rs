@@ -77,6 +77,8 @@ fn roots(v: &mut impl TypeVisitor) {
     v.visit::<commands::settings::SettingsView>();
     v.visit::<commands::settings::SettingsPatch>();
     v.visit::<config::Onboarding>();
+    // Collections (the list is in the overview)
+    v.visit::<commands::collections::InSteam>();
     // The cloud
     v.visit::<cloud::local::SyncFolder>();
     v.visit::<config::CloudConfig>();

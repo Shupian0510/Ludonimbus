@@ -9,7 +9,7 @@ use ludonimbus_core::config::{self, AppConfig, CloudConfig, CloudKind, GameEntry
 use ludonimbus_core::state::{self, ConflictInfo};
 use ludonimbus_core::sync::{self, Ctx};
 use ludonimbus_core::{
-    adapters, artsync, games, lastplayed, localart, logos, pause, played, playtime, presence, savelib, spec, steam, steamcloud, steamlibcache,
+    adapters, artsync, collections, games, lastplayed, localart, logos, pause, played, playtime, presence, savelib, spec, steam, steamcloud, steamlibcache,
 };
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
@@ -469,6 +469,8 @@ pub struct Overview {
     /// Games deleted from the library (「最近删除」), to put back or delete
     /// for good; their `shelves` say when (`del:`).
     deleted: Vec<CloudOnlyView>,
+    /// The collections (「收藏夹」), and which are in Steam.
+    collections: collections::CollectionsView,
     cloud_fetched_at: Option<chrono::DateTime<chrono::Utc>>,
     /// Syncing is paused on this device (from the Steam Deck's panel or the
     /// local API, see `ludonimbus_core::pause`).
@@ -519,6 +521,7 @@ pub async fn get_overview() -> CmdResult<Overview> {
             games,
             cloud_only,
             deleted,
+            collections: collections::view(&cfg, &cached),
             cloud_fetched_at: cached.fetched_at,
             paused: pause::get(),
         })
@@ -630,27 +633,11 @@ pub(crate) fn platform_marks<'a>(cfg: &config::AppConfig, platforms: impl IntoIt
 }
 
 /// Put the versions `keys` of one game on the collection's shelf `tag`
-/// (`finished`, `archived`), or take them off it.
+/// (★ Favorites, one of the user's collections, a place in their order), or
+/// take them off it.
 #[tauri::command]
 pub async fn set_shelf(keys: Vec<String>, tag: String, on: bool) -> CmdResult<()> {
-    blocking(move || {
-        let ctx = Ctx::load()?;
-        ludonimbus_core::shelf::set(&ctx, &keys, &tag, on)?;
-        Ok(())
-    })
-    .await
-}
-
-/// Rename a collection of the user's (`col:` tag) on every card that has
-/// it, or remove it (`to` none): the games stay.
-#[tauri::command]
-pub async fn retag_shelf(from: String, to: Option<String>) -> CmdResult<()> {
-    blocking(move || {
-        let ctx = Ctx::load()?;
-        ludonimbus_core::shelf::retag(&ctx, &from, to.as_deref())?;
-        Ok(())
-    })
-    .await
+    blocking(move || collections::shelve(&Ctx::load()?, &keys, &tag, on)).await
 }
 
 #[derive(Serialize, TS)]

@@ -8,6 +8,7 @@
   "scripts": {
     "build": "rollup -c",
     "check": "tsc --noEmit",
+    "test": "node --test test_collections.mjs",
     "watch": "rollup -c -w"
   },
   "license": "MIT",

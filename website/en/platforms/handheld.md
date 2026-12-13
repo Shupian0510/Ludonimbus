@@ -26,7 +26,7 @@ A full-screen game library for the controller alone, on handhelds and on PCs con
 | A | Open, choose |
 | B | Back |
 | LB / RB | The sections at the top: game library, save conversion, achievements & screenshots, add games, settings |
-| X | Game library: filter & sort (all, favorites, collections, platforms; played last, name, play time); game page: options |
+| X | Game library: filter & sort (all, favorites, collections, platforms; played last, name, play time), managing collections; game page: options |
 | Y | Game library: search (with the big screen's own keyboard); game page: sync |
 | Start | Menu: the sections, switch to the desktop view |
 | Right stick | Scroll |
@@ -45,7 +45,7 @@ A handheld opens straight into the big screen, so the big screen has its own get
 
 The guide can be skipped at any point (Y skips a step, B on the first page skips it all) and opened again under the big screen's Settings → About → "Open the getting started guide again"; while no cloud is connected, the library starts with a "Connect a cloud" row.
 
-- **Game library**: the highlighted game is shown large at the top, its art behind; a row of the games played last follows.
+- **Game library**: the highlighted game is shown large at the top, its art behind; a row of the games played last follows. Press X and choose "Collections" to rename, add or remove [collections](../games/organize.md#manage) and choose which show in the library and in Steam (also in Settings, under Steam).
 - **Game page**: Play, Sync, achievements & screenshots and game settings on the left, the details on the right (last sync, play time, saves here, achievements, devices, online auto-sync, Steam). X opens the options: favorite, add to a collection, a named backup, Add to Steam or Steam auto-sync, online auto-sync, misdetected, stop managing. Game settings finds the game's location automatically or picks its program with the file browser.
 - **Save conversion**: the same games as the desktop's [save conversion](../sync/convert.md); pick which version's saves go into which, see how the files match before they're written, and undo a recent conversion.
 - **Achievements & shots**: LT / RT switch between achievement progress and screenshots; A opens the game or shows a screenshot large. Each game's own achievements and screenshots are on its page.

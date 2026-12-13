@@ -15,7 +15,7 @@
 //! asks.
 
 use crate::cloud::library;
-use crate::cloud::v2::{Access, GameRecord};
+use crate::cloud::v2::GameRecord;
 use crate::config::AppConfig;
 use crate::sync::Ctx;
 use crate::{savelib, tr};
@@ -117,9 +117,7 @@ pub fn clear(ctx: &Ctx, keys: &[String], prefix: &str) -> Result<BTreeMap<String
 /// the cloud has no card of left out.
 fn change(ctx: &Ctx, keys: &[String], what: impl Fn(&mut Vec<String>)) -> Result<BTreeMap<String, Vec<String>>> {
     let cloud = ctx.cloud()?;
-    if cloud.access()? != Access::ReadWrite {
-        bail!(tr!("云端还是旧版本的格式，升级完成后才能收藏和置顶", "The cloud still has the older layout; favourites and pins work once it is upgraded"));
-    }
+    cloud.writable_at_once()?;
     let store = cloud.files();
     let mut done: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for key in keys {
@@ -167,9 +165,7 @@ pub fn edit(ctx: &Ctx, edits: &BTreeMap<String, (Vec<String>, Vec<String>)>, dea
         return Ok(out);
     }
     let cloud = ctx.cloud()?;
-    if cloud.access()? != Access::ReadWrite {
-        bail!(tr!("云端还是旧版本的格式，升级完成后才能整理收藏夹", "The cloud still has the older layout; collections work once it is upgraded"));
-    }
+    cloud.writable_at_once()?;
     let store = cloud.files();
     let takes = |t: &&String| valid(t) && !ONE_EACH.iter().any(|p| t.starts_with(p));
     // The tags of every game of one card together.
@@ -255,11 +251,11 @@ pub fn retag(ctx: &Ctx, from: &str, to: Option<&str>) -> Result<BTreeMap<String,
         bail!("not a collection: {from:?} → {to:?}");
     }
     let cloud = ctx.cloud()?;
-    if cloud.access()? != Access::ReadWrite {
-        bail!(tr!("云端还是旧版本的格式，升级完成后才能整理收藏夹", "The cloud still has the older layout; collections work once it is upgraded"));
-    }
+    cloud.writable_at_once()?;
     let store = cloud.files();
-    let ids: Vec<String> = cloud.record_tags()?.into_iter().filter(|(_, t)| t.iter().any(|x| x == from)).map(|(id, _)| id).collect();
+    let before = savelib::cached(&ctx.cfg).tags;
+    let mut all = cloud.record_tags()?;
+    let ids: Vec<String> = all.iter().filter(|(_, t)| t.iter().any(|x| x == from)).map(|(id, _)| id.clone()).collect();
     let mut done: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for id in ids {
         let Some(mut record) = current(store, &id)? else { continue };
@@ -281,7 +277,17 @@ pub fn retag(ctx: &Ctx, from: &str, to: Option<&str>) -> Result<BTreeMap<String,
         done.insert(saved.id.clone(), saved.tags);
     }
     cloud.forget_records();
-    savelib::remember_tags(&ctx.cfg, &done);
+    // Every card's tags were read, so this device knows them all now: a card
+    // another device took out of the collection meanwhile would be the only
+    // one left in it here.
+    for (id, tags) in &done {
+        if tags.is_empty() {
+            all.remove(id);
+        } else {
+            all.insert(id.clone(), tags.clone());
+        }
+    }
+    savelib::remember_all_tags(&ctx.cfg, all, &before)?;
     Ok(done)
 }
 

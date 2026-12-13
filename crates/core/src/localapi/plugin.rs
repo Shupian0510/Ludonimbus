@@ -90,6 +90,10 @@ pub struct Caps {
     /// Rename a shortcut while Steam runs (`SetShortcutName`; API 10).
     #[serde(default)]
     pub shortcut_name: bool,
+    /// Leave single collections and ★ Favorites out of Steam (API 13,
+    /// [`crate::collections`]).
+    #[serde(default)]
+    pub collection_switches: bool,
 }
 
 impl Caps {
@@ -104,6 +108,7 @@ impl Caps {
             collections: has("collections"),
             add_shortcut: has("addShortcut"),
             shortcut_name: has("shortcutName"),
+            collection_switches: has("collectionSwitches"),
         }
     }
 
@@ -116,6 +121,7 @@ impl Caps {
             collections: self.collections || o.collections,
             add_shortcut: self.add_shortcut || o.add_shortcut,
             shortcut_name: self.shortcut_name || o.shortcut_name,
+            collection_switches: self.collection_switches || o.collection_switches,
         }
     }
 }
@@ -378,6 +384,8 @@ struct Live {
     last: Instant,
     /// How its sync of the collections stood at its last poll.
     collections: Option<String>,
+    /// The collections that are off and in Steam all the same ([`left`]).
+    left: Vec<String>,
     /// The games Steam runs, when it says (API 12).
     running: Option<Vec<u32>>,
 }
@@ -462,7 +470,9 @@ pub(crate) fn poll(hello: Hello, cfg: Option<&AppConfig>) -> Value {
     let s = shared();
     let mut hub = lock(&s.hub);
     let now = Instant::now();
-    let live = Live { caps: hello.caps, account: hello.account.clone(), last: now, collections: hello.collections.clone(), running: hello.running.clone() };
+    let left = hub.live.get(&hello.session).map(|l| l.left.clone()).unwrap_or_default();
+    let live =
+        Live { caps: hello.caps, account: hello.account.clone(), last: now, collections: hello.collections.clone(), left, running: hello.running.clone() };
     let before = hub.live.insert(hello.session.clone(), live);
     let resend = before.is_none();
     // What Steam runs changed: other programs read it at once, and the
@@ -606,6 +616,11 @@ pub(crate) fn session_account(session: &str) -> Option<String> {
     lock(&shared().hub).live.get(session).and_then(|l| l.account.clone())
 }
 
+/// What plugin run `session` can do; nothing before its first poll.
+pub(crate) fn session_caps(session: &str) -> Caps {
+    lock(&shared().hub).live.get(session).map(|l| l.caps).unwrap_or_default()
+}
+
 /// The image of artwork request `id`, for the plugin run `session` that
 /// took it and hasn't answered yet; `None` for any other request.
 pub(crate) fn image(id: u64, session: &str) -> Option<PathBuf> {
@@ -671,6 +686,34 @@ pub(crate) fn caps_here(account: &str) -> Option<Caps> {
     live_caps(|a| a == Some(account))
 }
 
+/// Plugin run `session` found these collections in Steam though they are
+/// off: with games in them that aren't the library's, so it left them there.
+pub(crate) fn set_left(session: &str, names: Vec<String>) {
+    if let Some(l) = lock(&shared().hub).live.get_mut(session) {
+        l.left = names;
+    }
+}
+
+/// The collections that are off ([`crate::collections`]) and in `account`'s
+/// Steam all the same, by name, as the plugins connected here say.
+pub fn left(account: &str) -> Vec<String> {
+    let mut out = left_here(account);
+    if caps_here(account).is_none() {
+        out = remote::caps(account).left;
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// [`left`], of the plugins that poll this process.
+pub(crate) fn left_here(account: &str) -> Vec<String> {
+    let now = Instant::now();
+    let hub = lock(&shared().hub);
+    let mine = hub.live.values().filter(|l| now.duration_since(l.last) < CONNECTED && l.account.as_deref() == Some(account));
+    mine.flat_map(|l| l.left.clone()).collect()
+}
+
 /// Plugins poll this process: it serves the API they know.
 fn polled_here() -> bool {
     let now = Instant::now();
@@ -683,11 +726,12 @@ mod remote {
     use super::*;
     use crate::localapi::client::{escape, Client};
 
-    #[derive(Debug, Clone, Copy, Default, Deserialize)]
+    #[derive(Debug, Clone, Default, Deserialize)]
     #[serde(rename_all = "camelCase", default)]
     pub(super) struct RemoteCaps {
         pub(super) connected: Option<Caps>,
         pub(super) signed_in: Option<Caps>,
+        pub(super) left: Vec<String>,
     }
 
     /// How long what they can do is taken for granted.
@@ -699,14 +743,14 @@ mod remote {
         let mut known = lock(&KNOWN);
         if let Some((at, a, caps)) = known.as_ref() {
             if a == account && at.elapsed() < KNOWN_FOR {
-                return *caps;
+                return caps.clone();
             }
         }
-        let caps = Client::other()
+        let caps: RemoteCaps = Client::other()
             .and_then(|c| c.get(&format!("/v1/steam/plugin/caps?account={}", escape(account)), Duration::from_secs(3)).ok())
             .and_then(|v| serde_json::from_value(v).ok())
             .unwrap_or_default();
-        *known = Some((Instant::now(), account.to_string(), caps));
+        *known = Some((Instant::now(), account.to_string(), caps.clone()));
         caps
     }
 
@@ -970,7 +1014,16 @@ mod tests {
         assert_eq!(Caps::parse(""), Caps::default());
         assert_eq!(
             Caps::parse("cloud,launchOptions,artwork,shortcutIcon"),
-            Caps { cloud: true, launch_options: true, artwork: true, shortcut_icon: true, collections: false, add_shortcut: false, shortcut_name: false }
+            Caps {
+                cloud: true,
+                launch_options: true,
+                artwork: true,
+                shortcut_icon: true,
+                collections: false,
+                add_shortcut: false,
+                shortcut_name: false,
+                collection_switches: false
+            }
         );
         assert!(Caps::parse("cloud,addShortcut").add_shortcut && !Caps::parse("cloud,shortcutIcon").add_shortcut);
         // API 10: renaming, only for a plugin that says it can.
@@ -1096,7 +1149,14 @@ mod tests {
                 .map(|(i, (account, caps, ago))| {
                     (
                         format!("s{i}"),
-                        Live { caps: *caps, account: account.map(str::to_string), last: now - Duration::from_secs(*ago), collections: None, running: None },
+                        Live {
+                            caps: *caps,
+                            account: account.map(str::to_string),
+                            last: now - Duration::from_secs(*ago),
+                            collections: None,
+                            left: Vec::new(),
+                            running: None,
+                        },
                     )
                 })
                 .collect()

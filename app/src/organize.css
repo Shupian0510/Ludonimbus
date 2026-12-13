@@ -277,3 +277,206 @@
     0 0 0 3px var(--bg),
     0 0 0 5px rgba(52, 211, 153, 0.35);
 }
+
+/* 「收藏夹」 (Collections.tsx): one row a collection, its switches in columns;
+   in the library's menu and, with more room, in the settings ------------------ */
+.cl-pop {
+  display: flex;
+  flex-direction: column;
+  width: 440px;
+  max-width: calc(100vw - 48px);
+  max-height: clamp(300px, var(--room, 70vh), 560px);
+  padding: 8px;
+  cursor: default;
+}
+.cl {
+  --cl-cell: 58px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.cl-rows {
+  min-height: 0;
+  overflow-y: auto;
+}
+.cl-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 40px;
+  padding: 0 0 0 10px;
+  border-radius: var(--radius-sm);
+  transition: background-color var(--dur-1) ease;
+}
+.cl-rows > .cl-row:hover {
+  background: rgba(102, 160, 220, 0.08);
+}
+.cl-head {
+  flex: none;
+  min-height: 30px;
+  color: var(--muted);
+  font-size: var(--fs-caption);
+}
+.cl-title {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+.cl-cell {
+  display: flex;
+  flex: none;
+  justify-content: center;
+  width: var(--cl-cell);
+}
+.cl-cell .toggle {
+  margin: 0;
+}
+/* The one with the whole library, apart from the user's own. */
+.cl-row[data-id="library"]:not(:last-child) {
+  margin-bottom: 5px;
+  box-shadow: 0 3px 0 -2px var(--line-subtle);
+}
+.cl-mark {
+  display: inline-flex;
+  flex: none;
+  color: var(--accent-text);
+}
+.cl-mark.fav {
+  color: var(--warn);
+}
+.cl-mark.fav svg {
+  fill: currentColor;
+}
+.cl-what {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  font-size: var(--fs-small);
+}
+.cl-name {
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+button.cl-name {
+  cursor: pointer;
+}
+button.cl-name:hover {
+  color: var(--accent-text);
+}
+.cl-tag {
+  flex: none;
+  color: var(--muted);
+  font-size: var(--fs-caption);
+}
+/* As wide for a name that can't be changed or deleted: the buttons stand in columns too. */
+.cl-acts {
+  display: flex;
+  flex: none;
+  width: 60px;
+}
+.cl-acts .icon-btn {
+  color: var(--muted);
+}
+.cl-field {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  padding: 4px 0;
+}
+.cl-field .input {
+  padding: 5px 9px;
+  font-size: var(--fs-small);
+}
+.cl-field .input[aria-invalid="true"],
+.col-new .input[aria-invalid="true"] {
+  border-color: var(--bad);
+}
+.cl-bad {
+  flex-basis: 100%;
+  color: var(--bad-text);
+  font-size: var(--fs-caption);
+}
+.cl .col-new {
+  flex: none;
+  align-items: center;
+  margin: 8px 0 0;
+  padding: 10px 2px 2px;
+}
+.cl .col-new .input {
+  padding: 6px 10px;
+  font-size: var(--fs-small);
+}
+.cl-note {
+  margin: 6px 10px 4px;
+}
+.cl-when {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  padding: 10px 10px 4px;
+  color: var(--text-2);
+  font-size: var(--fs-small);
+}
+/* On the page: the rows apart by lines, the columns wider. */
+.panel .cl {
+  --cl-cell: 84px;
+}
+.panel .cl-rows {
+  overflow: visible;
+}
+.panel .cl-row {
+  gap: 10px;
+  padding-left: 2px;
+}
+.panel .cl-rows > .cl-row {
+  min-height: 46px;
+  margin: 0;
+  border-radius: 0;
+  border-bottom: 1px solid var(--line-subtle);
+  box-shadow: none;
+}
+.panel .cl-rows > .cl-row:hover {
+  background: none;
+}
+.panel .cl-what {
+  font-size: var(--fs-body);
+}
+.panel .cl-when {
+  padding: 0 0 4px;
+}
+.panel .cl .col-new {
+  max-width: 420px;
+  margin: 4px 0 0;
+  border: 0;
+}
+/* Fingers. */
+@media (pointer: coarse) {
+  .cl-rows > .cl-row {
+    min-height: 48px;
+  }
+  .cl-acts {
+    width: 76px;
+  }
+  .cl-acts .icon-btn {
+    width: 38px;
+    height: 38px;
+  }
+}
