@@ -40,7 +40,7 @@
   - `CHANGELOG.md` 当前版本一节，中文和英文各加一行；
   - 界面文字两种语言都写（`app/src/i18n/`，规则见 [docs/i18n.md](docs/i18n.md)）；
   - 文档站 `website/` 的中英文页面。
-- **改行为**先看[架构](docs/architecture.md)和[影响表](docs/feature-matrix.md)，核对端别、兼容性与验证证据。新增入口或改变共享语义时更新对应行。按[测试指南](docs/testing.md)核对真实副作用。
+- **改行为**先看[架构](docs/architecture.md)和[影响表](docs/feature-matrix.md)，核对端别、兼容性与验证证据。新增入口或改变共享语义时更新对应行。按[测试指南](docs/testing.md)核对真实副作用。规范与流程变更运行 `node scripts/check-engineering.mjs` 和 `node --test scripts/check-engineering.test.mjs`。
 - **界面**遵循 [UI 规范](docs/ui-design.md)。共享组件、视觉变量或交互约定变化时同批更新。
 - **云端格式**按[兼容约束](docs/architecture.md)和 [v2 类型](crates/core/src/cloud/v2.rs)核对旧数据与新字段。
 - **普通开发 PR 不改版本号。** `dev` 上的版本号是下一个要发布的版本，只在发版后改一次。
@@ -89,7 +89,7 @@ Neither long-lived branch takes direct or forced pushes.
 - One thing per pull request. Split large work into parts that can be merged on their own, and write "depends on #N" where the order matters.
 - Tests for changes to core logic (sync, storage, paths). Tests use temporary folders only: never real save folders, the real Steam configuration or a real cloud drive.
 - For anything users can see, in the same pull request: a line in both languages under the current version in `CHANGELOG.md`, interface texts in both languages (`app/src/i18n/`, see [docs/i18n.md](docs/i18n.md)), and the pages of the documentation site in `website/`.
-- Before changing behavior, check the [architecture](docs/architecture.md), [affected surfaces](docs/feature-matrix.md) and [test guide](docs/testing.md). Update the relevant row for new entry points or shared behavior.
+- Before changing behavior, check the [architecture](docs/architecture.md), [affected surfaces](docs/feature-matrix.md) and [test guide](docs/testing.md). Update the relevant row for new entry points or shared behavior. For guidance and workflow edits, run `node scripts/check-engineering.mjs` and `node --test scripts/check-engineering.test.mjs`.
 - Follow the [UI specification](docs/ui-design.md). Update it alongside shared controls, tokens or interaction conventions.
 - Check [compatibility](docs/architecture.md) and the [v2 types](crates/core/src/cloud/v2.rs) before changing the cloud format.
 - Keep the version unchanged in regular development PRs. The version on `dev` is the next release and changes once, right after a release.

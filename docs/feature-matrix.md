@@ -2,7 +2,7 @@
 
 按能力查[架构](architecture.md)与[验证方式](testing.md)。表中列出入口和现有测试线索，不能据此推断所有端已通过。新增入口、改变共享约定或移动责任模块时更新相关行。先按路径定位，再查调用者和间接依赖。没有同一入口的端只检查共用逻辑，不要求新增功能。
 
-每行首列是唯一标识。第三列链接实际代码，第四列链接测试。
+每行首列是唯一标识。第三列链接实际代码，第四列链接测试。可用 `node scripts/check-engineering.mjs origin/dev` 检查当前工作树相对基线的已跟踪改动，新增文件先暂存。CI 仅提示候选能力，允许一处修复覆盖多端。
 
 | 标识 | 入口与差异 | 实现 | 验证 |
 |---|---|---|---|
@@ -13,7 +13,7 @@
 | collections | 桌面、大屏幕、Decky、Millennium。核对账号、隐藏、改名、删除、混装版本及非本应用游戏保护 | [定义](../crates/core/src/collections.rs) [映射](../crates/core/src/steamcollections.rs) [桌面](../app/src/components/Collections.tsx) [手柄](../app/src/handheld/CollectionSheets.tsx) [Decky](../plugin-decky/src/collections.ts) [Millennium](../plugin-millennium/frontend/collections.ts) | [核心](../crates/core/tests/collections.rs) [插件](../crates/core/tests/steam_plugin.rs) [双插件共用场景](../plugin-decky/test_collections.mjs) |
 | update | 应用、Decky 安装入口、清单、旧客户端。区分 Windows、Linux x64 / ARM、AppImage 与 DroidDeck 解包 | [应用](../app/src-tauri/src/updater.rs) [旧版](../crates/core/src/old_update.rs) [解包](../crates/core/src/droiddeck.rs) [插件](../plugin-decky/main.py) [清单](../scripts/updater-linux.mjs) [构建](../.github/workflows/linux-package.yml) | [升级](../crates/old-update/tests/takes_its_place.rs) [安装](../plugin-decky/test_main.py) |
 | locations | 设备位置、版本共享、格式转换、Switch 与重编译版。暂时看不到和明确删除必须分开 | [本机](../crates/core/src/placement.rs) [加入](../crates/core/src/join.rs) [略过](../crates/core/src/sync/carry.rs) [转换](../crates/core/src/transfer.rs) [兼容](../crates/core/src/crosssaves.rs) [规则](../rules/games/) | [未持有](../crates/core/tests/files_not_here.rs) [路径](../crates/core/tests/restore_paths.rs) [规则样例](../crates/core/tests/game_rules.rs) [转换](../crates/core/tests/sync_convert.rs) |
-| rule-pack | 纯规则发布检查新旧版本可读性与旧版回退。新增程序能力先走 dev | [适配器](../adapters/) [跨平台规则](../rules/games/) [打包](../scripts/rule-pack.mjs) [应用](../crates/core/src/rulepack.rs) [发布](../.github/workflows/rules.yml) | [兼容](../crates/core/tests/rulepack.rs) [样例](../crates/core/tests/game_rules.rs) |
+| rule-pack | 纯规则发布检查新旧版本可读性与旧版回退。新增程序能力先走 dev | [适配器](../adapters/) [跨平台规则](../rules/games/) [打包](../scripts/rule-pack.mjs) [应用](../crates/core/src/rulepack.rs) [发布](../.github/workflows/rules.yml) | [兼容](../crates/core/tests/rulepack.rs) [样例](../crates/core/tests/game_rules.rs) [分支检查](../scripts/check-engineering.test.mjs) |
 
 ## 试点交接
 

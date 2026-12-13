@@ -52,18 +52,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Pull requests into main come from dev, hotfix/* or docs/*
-        if: github.event_name == 'pull_request' && github.base_ref == 'main'
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+      - name: Engineering guidance, affected surfaces and main branch policy
         env:
-          HEAD: ${{ github.head_ref }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          case "$HEAD" in
-            dev|hotfix/*|docs/*) ;;
-            *)
-              echo "::error::New work goes into dev. Change this pull request's base branch to dev (Edit, next to the title). main only takes releases (dev), fixes of the released version (hotfix/*) and corrections of its documentation (docs/*)."
-              exit 1
-              ;;
-          esac
+          node --test scripts/check-engineering.test.mjs
+          node scripts/check-engineering.mjs
       - name: Versions match
         shell: pwsh
         run: ./scripts/check-versions.ps1
@@ -72,11 +73,6 @@ jobs:
         run: ./scripts/changelog-section.ps1 -Version (./scripts/check-versions.ps1) | Out-Null
       # The documentation site is deployed from main (docs.yml); building it
       # here catches dead links and a broken changelog page before that.
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: website/package-lock.json
       - name: Documentation site builds
         working-directory: website
         run: |

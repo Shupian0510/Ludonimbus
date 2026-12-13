@@ -4,9 +4,11 @@
 
 ## 自动检查
 
-先按[开发说明](development.md)准备依赖。按范围选择核心测试。
+先按[开发说明](development.md)准备依赖。静态规范检查和核心测试用例可分别执行。
 
 ```powershell
+node scripts/check-engineering.mjs
+node --test scripts/check-engineering.test.mjs
 cargo test -p ludonimbus-core --test local_api --test sync_policy --test sync_choice
 cargo test -p ludonimbus-core --test saves_missing --test files_not_here --test cloud_import
 ```
