@@ -119,7 +119,12 @@ use std::time::{Duration, Instant};
 /// (`POST /v1/steam/ludonimbus`), for the Decky panel to open it: where the
 /// plugin installed Ludonimbus in Game Mode, nothing else does. Its `target`
 /// is what the plugin has to have it start first, where it starts a file that
-/// is gone.
+/// is gone. Collections the user takes out of Steam, renames or deletes in
+/// Ludonimbus ([`crate::collections`]): the answer about the collections names
+/// them (`own`, `favoriteOff`, `off`, `gone`, `renamed`) for plugins that
+/// say they can leave single ones out (`collectionSwitches`); these say which
+/// were deleted in Steam (`gone`), and ask before they take a library's
+/// collection they don't know out of Steam (`stray`).
 pub const API_VERSION: u32 = 13;
 
 fn log(msg: impl AsRef<str>) {
@@ -176,7 +181,7 @@ pub trait Host: Send + Sync + 'static {
     /// marked busy while this runs).
     fn finished(&self, _g: &GameEntry, _result: &Result<Outcome>) {}
 
-    /// A game was added to the library.
+    /// A game was added to the library, or its collections changed.
     fn library_changed(&self) {}
 
     /// Show the game in the app's window; `false` without a window (the

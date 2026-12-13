@@ -177,16 +177,16 @@ fn a_game_goes_on_a_shelf_and_comes_off_it() {
     savelib::refresh(&c.cfg, c.cloud().unwrap()).unwrap();
     let budget = Duration::from_secs(30);
     let diff = Diff { add: vec![("col:N64".into(), 3_000_000_001), ("col:N64".into(), 42)], remove: vec![(FAVORITE.into(), 3_000_000_001)], ..Diff::default() };
-    assert_eq!(steamcollections::apply(&c, "1", &diff, budget).unwrap(), Applied { changes: 1, more: false });
+    assert_eq!(steamcollections::apply(&c, "1", &diff, true, budget).unwrap(), Applied { changes: 1, more: false });
     let tags = record("hollow").tags;
     assert!(tags.contains(&"col:N64".to_string()) && !tags.contains(&FAVORITE.to_string()), "{tags:?}");
-    let w = steamcollections::want(&config::load().unwrap(), "1");
+    let w = steamcollections::want(&config::load().unwrap(), "1", true);
     assert_eq!((w.apps.clone(), w.cards.clone(), w.collections.get("N64").cloned()), (vec![3_000_000_001], vec![3_000_000_001], Some(vec![3_000_000_001])));
     // The same again: the copy of the tags already has it, nothing is written.
-    assert_eq!(steamcollections::apply(&c, "1", &diff, budget).unwrap().changes, 0);
+    assert_eq!(steamcollections::apply(&c, "1", &diff, true, budget).unwrap().changes, 0);
     // A slow cloud: what is left waits for the next call.
     let diff = Diff { add: vec![("col:Later".into(), 3_000_000_001)], ..Diff::default() };
-    assert!(steamcollections::apply(&c, "1", &diff, Duration::ZERO).unwrap().more);
+    assert!(steamcollections::apply(&c, "1", &diff, true, Duration::ZERO).unwrap().more);
 
     // Deleted from the library (「最近删除」): refused while this PC manages
     // it; once it doesn't, the card is tagged, put back, and goes for good.

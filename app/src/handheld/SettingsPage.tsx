@@ -16,14 +16,17 @@ import {
 } from "../api";
 import type { DeviceInfo } from "../bindings/DeviceInfo";
 import type { NxStatus } from "../bindings/NxStatus";
+import { useCollections } from "../components/Collections";
 import { deckyCanInstall, deckyPutIn } from "../components/decky";
 import { DeviceChip, When } from "../components/kit";
+import { cardsOf, collectionCounts } from "../components/Library";
 import { Icon, Spinner, useUi } from "../components/ui";
 import { type Looked, type Newer, pluginStep } from "../components/updates";
 import { bytes } from "../format";
 import { LANGS, type LangPref, msg, useI18n } from "../i18n";
 import { DISCORD_URL } from "../links";
 import { Accounts } from "./Accounts";
+import { CollectionSheets } from "./CollectionSheets";
 import { Dialog } from "./Dialog";
 import { Keyboard } from "./Keyboard";
 import { chooseLayout, chosenLayout, focusFirst, Hints, type Layout, useButtons, useHighlight, useLayout, useSounds } from "./nav";
@@ -93,6 +96,10 @@ export function SettingsPage({
   const [langs, setLangs] = useState(false);
   const [reporting, setReporting] = useState(false);
   const [pairing, setPairing] = useState(false);
+  // The collections' sheets, over the list.
+  const [shelves, setShelves] = useState(false);
+  const cols = useCollections(overview, onChanged);
+  const counts = useMemo(() => collectionCounts(cardsOf(cols.overview)), [cols.overview]);
   const [sounds, setSounds] = useSounds();
   const shown = useLayout();
   const [layoutChoice, setLayoutChoice] = useState<Layout | null>(chosenLayout());
@@ -217,6 +224,8 @@ export function SettingsPage({
       setNx(await api.nxCancelPairing());
     });
 
+  const { library, favorite, list } = cols.view;
+  const inSteam = [library, ...(overview.cloud.kind !== "none" ? [favorite, ...list] : [])].filter((x) => x.steam).length;
   const langLabel = pref === "system" ? t.settings.languageSystem : (LANGS.find((l) => l.id === pref)?.label ?? pref);
   const mode = info?.mode ?? "auto";
   const others = (devices ?? []).filter((d) => d.id !== overview.deviceId);
@@ -353,6 +362,19 @@ export function SettingsPage({
               },
             ]
           : []),
+        ...(overview.steamFound || overview.cloud.kind !== "none"
+          ? [
+              {
+                key: "collections",
+                label: t.collections.menu,
+                icon: "bookmark" as const,
+                value: overview.steamFound ? h.collections.inSteam(inSteam) : undefined,
+                help: h.collections.help,
+                go: true,
+                onPress: () => setShelves(true),
+              },
+            ]
+          : []),
         ...(info?.decky
           ? [
               {
@@ -484,6 +506,7 @@ export function SettingsPage({
           }))}
         />
       )}
+      {shelves && <CollectionSheets cols={cols} counts={counts} onClose={() => setShelves(false)} />}
       {reporting && <ReportBig kind="feedback" gameKey={null} onClose={() => setReporting(false)} />}
       {community && (
         <Dialog

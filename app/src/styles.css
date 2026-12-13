@@ -1373,6 +1373,7 @@ textarea.input.report-body {
   z-index: 20;
   min-width: 230px;
   padding: 6px;
+  scroll-margin: 12px;
   /* The same floating look as menus (overlays.css). */
   background: var(--surface-overlay);
   border: 1px solid var(--line-strong);
@@ -3968,6 +3969,8 @@ button.gsync-chip:hover .gsync-tag {
   box-shadow: -30px 0 80px rgba(0, 0, 0, 0.5);
   animation: hh-sheet-in 0.28s cubic-bezier(0.2, 0.8, 0.2, 1) both;
   scrollbar-width: none;
+  /* A long one scrolls before its edge: the next one is seen coming. */
+  scroll-padding: 110px 0 90px;
 }
 .hh-sheet > * {
   flex: none;
@@ -3979,6 +3982,31 @@ button.gsync-chip:hover .gsync-tag {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.hh-sheet p {
+  margin: 0 0 12px;
+  font-size: 16px;
+}
+/* What a change still waits for (Steam, its plugin). */
+.hh-sheet-note {
+  display: flex;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-inset);
+  color: var(--text-2);
+}
+.hh-sheet-note svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--accent-text);
+}
+.hh-sheet-note small {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 14px;
 }
 .hh-sheet hr {
   width: 100%;
@@ -4010,8 +4038,8 @@ button.gsync-chip:hover .gsync-tag {
 .hh .hh-sheet .hh-sheet-item.on {
   color: var(--accent-text);
 }
-.hh .hh-sheet .hh-sheet-item.danger,
-.hh .hh-list .hh-list-row.danger {
+.hh .hh-sheet .hh-sheet-item.danger[data-nav],
+.hh .hh-list .hh-list-row.danger[data-nav] {
   color: var(--bad-text);
 }
 @keyframes hh-fade {
@@ -5983,6 +6011,16 @@ code.sample {
   background: var(--surface-2, rgba(255, 255, 255, 0.04));
   color: var(--text);
   font-size: 20px;
+}
+.hh-keyboard-field[aria-invalid="true"] {
+  border-color: var(--bad);
+}
+/* Its line is there from the start: the keys stay where they are. */
+.hh-keyboard-bad {
+  min-height: 22px;
+  margin: -8px 0 10px;
+  color: var(--bad-text);
+  font-size: 15px;
 }
 .hh-keys {
   display: grid;

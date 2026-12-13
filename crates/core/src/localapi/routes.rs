@@ -170,7 +170,7 @@ fn route(host: &Arc<dyn Host>, req: &Request) -> ApiResult {
         ("GET", ["v1", "steam", "plugin", "poll"]) => steam_plugin::poll(req),
         ("GET", ["v1", "steam", "plugin", "art", id]) => steam_plugin::art(req, id),
         ("POST", ["v1", "steam", "plugin", "done", id]) => steam_plugin::done(req, id),
-        ("POST", ["v1", "steam", "plugin", "collections"]) => steam_plugin::collections(req),
+        ("POST", ["v1", "steam", "plugin", "collections"]) => steam_plugin::collections(host, req),
         // API 12: what a program without an API of its own asks the plugins.
         ("GET", ["v1", "steam", "plugin", "caps"]) => steam_plugin::caps(req),
         ("POST", ["v1", "steam", "plugin", "ask"]) => steam_plugin::ask(req),
@@ -1002,7 +1002,7 @@ mod steam_plugin {
     /// another program (API 12, [`crate::localapi::client`]).
     pub(super) fn caps(req: &Request) -> ApiResult {
         let account = account(req).ok_or_else(|| ApiError::new(400, "bad account"))?;
-        Ok(json!({ "connected": plugin::connected_here(&account), "signedIn": plugin::caps_here(&account) }))
+        Ok(json!({ "connected": plugin::connected_here(&account), "signedIn": plugin::caps_here(&account), "left": plugin::left_here(&account) }))
     }
 
     /// Asks them for another program (API 12): the plugin's answer, or why
@@ -1020,10 +1020,13 @@ mod steam_plugin {
     /// since the plugin last synced (`d`, a [`crate::steamcollections::Diff`]
     /// as JSON) goes onto the cards; the answer is how Steam should be now,
     /// and whether some of `d` is left for the next call (`more`). What went
-    /// wrong in Steam last time (`error`) is logged.
-    pub(super) fn collections(req: &Request) -> ApiResult {
+    /// wrong in Steam last time (`error`) is logged; without `d`, the plugin
+    /// says which ones it left in Steam though they are off (`left`, a list
+    /// of names; API 13).
+    pub(super) fn collections(host: &Arc<dyn Host>, req: &Request) -> ApiResult {
         use crate::steamcollections::{apply, want, Applied, Diff, BUDGET};
         let session = session(req)?;
+        let switches = plugin::session_caps(&session).collection_switches;
         let account =
             account(req).and_then(|a| steam::account_id(&a)).or_else(|| plugin::session_account(&session)).ok_or_else(|| ApiError::new(400, "bad account"))?;
         if let Some(e) = text(req, "error", 300).filter(|e| !e.trim().is_empty()) {
@@ -1031,10 +1034,24 @@ mod steam_plugin {
         }
         let diff: Diff = match text(req, "d", 8000).filter(|d| !d.is_empty()) {
             Some(d) => serde_json::from_str(&d).map_err(|_| ApiError::new(400, "bad diff"))?,
-            None => Diff::default(),
+            None => {
+                plugin::set_left(&session, text(req, "left", 4000).and_then(|l| serde_json::from_str(&l).ok()).unwrap_or_default());
+                Diff::default()
+            }
         };
-        let applied = if diff.is_empty() { Applied::default() } else { apply(&Ctx::load()?, &account, &diff, BUDGET)? };
-        let want = want(&config::load()?, &account);
+        let cfg = config::load()?;
+        if cfg.cloud != crate::config::CloudConfig::None && crate::savelib::cached(&cfg).collections.is_none() {
+            // A device that just connected this cloud: what is in Steam, the
+            // library's own collection first of all, was chosen on others.
+            // Steam is told nothing before that is known.
+            crate::collections::look_again(&Ctx::from_config(cfg))?;
+        }
+        let applied = if diff.is_empty() { Applied::default() } else { apply(&Ctx::load()?, &account, &diff, switches, BUDGET)? };
+        if applied.changes > 0 {
+            // What was done in Steam shows in the window, too.
+            host.library_changed();
+        }
+        let want = want(&config::load()?, &account, switches);
         // The account it is for: a plugin that can't read Steam's keeps what
         // it last synced under this one.
         Ok(json!({ "applied": applied.changes, "more": applied.more, "want": want, "account": account }))

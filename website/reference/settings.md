@@ -45,8 +45,11 @@
 | Steam 账号 | 有多个 Steam 账号时，选 Ludonimbus 读取和修改哪个账号的快捷方式 |
 | Steam 游戏 | 几个在备份、几个在同步。点「选择…」打开列表，给每个游戏选不备份、备份或同步。见 [Steam 装的游戏](../steam/steam-cloud.md) |
 | 截图同步 | 不同步（默认）/ 只上传本机的截图 / 上传，并下载其他电脑的截图，见[截图同步](../features/screenshots.md) |
-| Steam 收藏夹 | 开（「Ludonimbus」）：Steam 里一个收藏夹装着游戏库里所有在 Steam 中的游戏，名字可以在这里或 Steam 里改；收藏和收藏夹也和 Steam 双向同步。需要 Steam 插件。关掉会删掉 Steam 里的这个收藏夹，游戏不受影响。见[整理游戏库](../games/organize.md#steam) |
 | 启动包装器 | `ludonimbus-run.exe` 的位置。显示「找不到 ludonimbus-run.exe」时 Steam 自动同步无法使用，请重新安装 Ludonimbus |
+
+### 收藏夹 {#collections}
+
+每个收藏夹一行：改名、删除、新建，用「游戏库」和「Steam」两个开关选它显示在哪里。最上面的「Ludonimbus」是 Steam 里装着整个游戏库的收藏夹，不想要就关掉它的「Steam」开关。和游戏库菜单栏的「收藏夹 ▾」是同一份，每台设备都一样。显示在 Steam 里需要 Steam 插件。见[整理游戏库](../games/organize.md#manage)。
 
 ### 其他游戏平台
 

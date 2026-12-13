@@ -6,7 +6,9 @@
 
 use chrono::Utc;
 use ludonimbus_core::cloud::{self, v2};
+use ludonimbus_core::collections::{self, CollectionView};
 use ludonimbus_core::config::{self, AppConfig, CloudConfig, GameEntry};
+use ludonimbus_core::savelib;
 use ludonimbus_core::snapshot::Trigger;
 use ludonimbus_core::state::{self, ConflictInfo, Replaced};
 use ludonimbus_core::sync::{self, Ctx, Outcome, Resolution};
@@ -126,7 +128,17 @@ fn moving_to_another_cloud() {
     }
     fs::write(save.join("slot1.sav"), b"one").unwrap();
     let first = upload();
+    // A collection there: it and what is chosen for it come along with the
+    // history; what is chosen for the new cloud's own before that stays.
+    let chosen = || {
+        let cfg = config::load().unwrap();
+        collections::view(&cfg, &savelib::cached(&cfg)).list
+    };
+    collections::shelve(&Ctx::load().unwrap(), &[KEY.into()], "col:RPG", true).unwrap();
+    collections::show(&Ctx::load().unwrap(), "col:RPG", Some(false), None).unwrap();
     cloud::switch_to(CloudConfig::LocalFolder { path: b.clone() }, None).unwrap();
+    assert!(chosen().is_empty());
+    collections::create(&Ctx::load().unwrap(), "Co-op").unwrap();
     fs::write(save.join("slot1.sav"), b"two").unwrap();
     let second = upload();
     let manifest: v2::Manifest = serde_json::from_slice(&fs::read(&find(&b, &format!("{second}.json"))[0]).unwrap()).unwrap();
@@ -138,4 +150,8 @@ fn moving_to_another_cloud() {
     assert_eq!(fs::read(&find(&b, &pack)[0]).unwrap(), fs::read(&find(&a, &pack)[0]).unwrap(), "the first version's pack, whole");
     let versions: Vec<String> = Ctx::load().unwrap().cloud().unwrap().list_snapshots(KEY).unwrap().into_iter().map(|s| s.id).collect();
     assert!(versions.contains(&first) && versions.contains(&second));
+    let ctx = Ctx::load().unwrap();
+    savelib::refresh(&ctx.cfg, ctx.cloud().unwrap()).unwrap();
+    let one = |name: &str, steam| CollectionView { name: name.into(), steam, hidden: false };
+    assert_eq!(chosen(), [one("Co-op", true), one("RPG", false)]);
 }

@@ -92,27 +92,30 @@ pub struct AppConfig {
     /// platform's ([`crate::stores::chosen_games`]). Stays on this PC.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub platform_dirs: BTreeMap<String, Vec<PathBuf>>,
-    /// The library's collections in Steam, through the Steam plugin
-    /// ([`crate::steamcollections`]).
+    /// The library's own collection in Steam, through the Steam plugin
+    /// ([`crate::steamcollections`]): this device's copy of what is chosen
+    /// for it on all of them ([`crate::collections`]).
     pub steam_collections: SteamCollections,
 }
 
-/// The library's collections (「收藏夹」) synced with Steam's, both ways, by the
-/// Steam plugin ([`crate::steamcollections`]): ★ Favorites with Steam's own,
-/// each collection with Steam's of the same name, and one collection in
-/// Steam that holds every game of the library.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+/// The collection in Steam that holds every game of the library, kept by the
+/// Steam plugin ([`crate::steamcollections`]). What is chosen for the other
+/// collections (「收藏夹」) is in the cloud alone, like their games
+/// ([`crate::collections`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct SteamCollections {
     pub enabled: bool,
-    /// The name of the collection in Steam with every game of the library
-    /// (renamed there, the new name comes back here).
+    /// What it is called (renamed in Steam, the new name comes back here).
     pub name: String,
+    /// When this was chosen, on this device or another; `None` before 1.2.0.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 impl Default for SteamCollections {
     fn default() -> Self {
-        SteamCollections { enabled: true, name: "Ludonimbus".into() }
+        SteamCollections { enabled: true, name: "Ludonimbus".into(), at: None }
     }
 }
 

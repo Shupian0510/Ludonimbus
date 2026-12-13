@@ -12,6 +12,7 @@ use ludonimbus_core::sync::{self, Ctx};
 pub mod accounts;
 pub mod bigscreen;
 pub mod cloud;
+pub mod collections;
 pub mod emulators;
 pub mod games;
 pub mod lines;

@@ -60,8 +60,6 @@ pub struct SettingsView {
     /// When the game rules in use were last changed (seconds since 1970); 0
     /// when not known.
     rules_version: u64,
-    /// The library's collection in Steam (through the Steam plugin).
-    steam_collections: config::SteamCollections,
     /// Ludonimbus starts with the computer, in the tray; `null` where it
     /// can't (the Flatpak), and the switch is hidden.
     autostart: Option<bool>,
@@ -123,7 +121,6 @@ pub async fn get_settings() -> CmdResult<SettingsView> {
             steam_auto_backup: cfg.steam_auto_backup,
             rule_updates: cfg.rule_updates,
             rules_version: ludonimbus_core::rulepack::version(),
-            steam_collections: cfg.steam_collections.clone(),
             autostart: crate::autostart::is_on(),
         })
     })
@@ -150,10 +147,6 @@ pub struct SettingsPatch {
     backup_while_playing: Option<bool>,
     steam_auto_backup: Option<bool>,
     rule_updates: Option<bool>,
-    /// The library's collection in Steam: on or off (off deletes it in Steam).
-    steam_collections_enabled: Option<bool>,
-    /// Its name (renamed in Steam too).
-    steam_collections_name: Option<String>,
     /// Start with the computer (the system's own setting, not the configuration).
     autostart: Option<bool>,
 }
@@ -251,12 +244,6 @@ pub async fn save_settings(patch: SettingsPatch) -> CmdResult<()> {
             }
             if let Some(v) = patch.rule_updates {
                 c.rule_updates = v;
-            }
-            if let Some(v) = patch.steam_collections_enabled {
-                c.steam_collections.enabled = v;
-            }
-            if let Some(n) = patch.steam_collections_name.as_deref().map(|n| n.trim().chars().take(64).collect::<String>()).filter(|n| !n.is_empty()) {
-                c.steam_collections.name = n;
             }
             Ok(())
         })?;

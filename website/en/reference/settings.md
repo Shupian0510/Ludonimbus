@@ -45,8 +45,11 @@ The devices connected to the same cloud, this PC first. This PC can be renamed (
 | Steam account | With several Steam accounts, which account's shortcuts Ludonimbus reads and changes |
 | Steam games | How many are backed up and how many are synced. "Choose…" opens the list where each game is set to "Don't back up", "Back up" or "Sync". See [Games Steam installed](../steam/steam-cloud.md) |
 | Screenshot sync | Off (default) / Upload this PC's screenshots / Upload, and download other PCs' screenshots; see [Screenshot sync](../features/screenshots.md) |
-| Steam collection | On ("Ludonimbus"): a collection in Steam holds every library game that is in Steam, renamed here or in Steam; favorites and collections sync with Steam both ways too. Needs the Steam plugin. Turning it off deletes that collection in Steam; the games stay. See [Organizing the library](../games/organize.md#steam) |
 | Launch wrapper | Where `ludonimbus-run.exe` is. If it says `ludonimbus-run.exe` can't be found, Steam auto-sync won't work; reinstall Ludonimbus |
+
+### Collections {#collections}
+
+One row per collection: rename, remove or add one, and choose where it shows with its "Library" and "Steam" switches. "Ludonimbus" at the top is the collection in Steam with your whole library; turn off its "Steam" switch if you don't want it. It is the same list as "Collections ▾" in the library's filter bar, and the same on every device. Showing them in Steam needs the Steam plugin. See [Organizing the library](../games/organize.md#manage).
 
 ### Other game platforms
 

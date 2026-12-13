@@ -829,16 +829,29 @@ select.input option {
 
 /* Library Filter & Sort Bar (RecompLauncher-inspired) ---------------------- */
 .lib-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  margin-bottom: 16px;
+  display: flow-root;
+  margin-bottom: 12px;
 }
+/* Many collections go on in further rows, as wide as the page under the menus. */
 .lib-bar .source-chips {
-  margin-bottom: 0;
-  flex: 1 1 auto;
+  display: block;
+  margin: 0;
+}
+.lib-bar .chip {
+  margin: 3px 8px 5px 0;
+  vertical-align: top;
+}
+.chip-name {
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lib-tools {
+  float: right;
+  display: flex;
+  gap: 8px;
+  margin-left: 4px;
 }
 .chip {
   background: var(--panel);
@@ -1215,7 +1228,7 @@ select.input option {
 .plat-pop {
   left: auto;
   min-width: 220px;
-  max-height: min(60vh, 440px);
+  max-height: clamp(220px, var(--room, 60vh), 440px);
   overflow-y: auto;
 }
 .plat-kind {
@@ -1394,7 +1407,8 @@ select.input option {
 }
 .col-new {
   display: flex;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px 8px;
   margin-top: 12px;
   padding-top: 12px;
   border-top: 1px solid var(--line-subtle);

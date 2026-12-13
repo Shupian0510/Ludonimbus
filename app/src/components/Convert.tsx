@@ -18,11 +18,11 @@ import { api, errorText, type Found, type KeptConversion, type OtherInstall, typ
 import { quickScan } from "../cloudImport";
 import { currentLang, msg, useT } from "../i18n";
 import { mergeFound, scanLudusaviOnce } from "./addScan";
-import { cardsOf, Cover, useDropdown } from "./Library";
+import { cardsOf, Cover } from "./Library";
 import { MigrateDialog, type MigrateFrom } from "./Migrate";
 import { type Member, membersOf, storeName, variantLabel } from "./SaveLibrary";
 import { DeviceChip, When } from "./kit";
-import { Button, Empty, focusAnchor, Hint, Icon, Skeleton, Spinner, useUi } from "./ui";
+import { Button, Empty, focusAnchor, Hint, Icon, Skeleton, Spinner, useDropdown, useUi } from "./ui";
 
 /** One version of a game on this page: in the library (here or only in the cloud), installed here and not added, or found here by the scan. */
 export interface Version {

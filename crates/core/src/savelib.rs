@@ -247,6 +247,10 @@ pub struct Cached {
     /// Which games each device has, this one's too ([`crate::presence`]).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub presence: Vec<crate::presence::Presence>,
+    /// What is chosen for the library's collections ([`crate::collections`]);
+    /// `None`: this device hasn't looked in this cloud yet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub collections: Option<crate::collections::Choices>,
 }
 
 impl Cached {
@@ -446,6 +450,38 @@ pub fn remember_tags(cfg: &AppConfig, tags: &BTreeMap<String, Vec<String>>) {
     let _ = save_cache(&c);
 }
 
+/// Put every card's tags as just read from the cloud (`read`) into the copy
+/// of the list. `before`: the copy's when the reading began; what was set
+/// here since stays.
+pub fn remember_all_tags(cfg: &AppConfig, mut read: BTreeMap<String, Vec<String>>, before: &BTreeMap<String, Vec<String>>) -> Result<()> {
+    let _copy = copy_lock();
+    let mut c = cached(cfg);
+    keep_changes(&mut read, before, &c.tags);
+    if read == c.tags {
+        return Ok(());
+    }
+    if c.fetched_at.is_none() && c.games.is_empty() {
+        c.scope = scope(&cfg.cloud);
+    }
+    c.tags = read;
+    save_cache(&c)
+}
+
+/// Put what is chosen for the library's collections into the copy of the
+/// list ([`crate::collections`]).
+pub fn remember_collections(cfg: &AppConfig, choices: &crate::collections::Choices) -> Result<()> {
+    let _copy = copy_lock();
+    let mut c = cached(cfg);
+    if c.collections.as_ref() == Some(choices) {
+        return Ok(());
+    }
+    if c.fetched_at.is_none() && c.games.is_empty() {
+        c.scope = scope(&cfg.cloud);
+    }
+    c.collections = Some(choices.clone());
+    save_cache(&c)
+}
+
 /// Take games deleted from the cloud for good out of the copy of the list
 /// (by key and by record id: [`crate::cloudtrash::purge`]).
 pub fn forget_games(cfg: &AppConfig, keys: &[String]) {
@@ -505,13 +541,19 @@ pub fn refresh(cfg: &AppConfig, cloud: &Cloud) -> Result<Cached> {
         crate::logger::log("app", format!("reading which games the devices have failed: {e:#}"));
         before.presence.clone()
     });
+    // What is chosen for the collections: an extra too, kept in the copy
+    // when it is read.
+    if let Err(e) = crate::collections::look(cfg, cloud) {
+        crate::logger::log("app", format!("reading what is chosen for the collections failed: {e:#}"));
+    }
     let c = {
         let _copy = copy_lock();
         let now = cached(cfg);
         let mut tags = tags;
         keep_changes(&mut tags, &before.tags, &now.tags);
         let games = keep_game_changes(games, &before.games, &now.games);
-        let c = Cached { fetched_at: Some(Utc::now()), scope: scope(&cfg.cloud), games, tags, kinds, line_kinds, presence };
+        let collections = now.collections;
+        let c = Cached { fetched_at: Some(Utc::now()), scope: scope(&cfg.cloud), games, tags, kinds, line_kinds, presence, collections };
         save_cache(&c)?;
         c
     };

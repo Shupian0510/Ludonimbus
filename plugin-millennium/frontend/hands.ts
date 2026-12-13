@@ -83,7 +83,7 @@ export function capabilities(): string[] {
 		if (typeof a.AddShortcut === 'function') out.push('addShortcut');
 		if (typeof a.SetShortcutName === 'function') out.push('shortcutName');
 	}
-	if (canCollections()) out.push('collections');
+	if (canCollections()) out.push('collections', 'collectionSwitches');
 	return out;
 }
 

@@ -33,4 +33,9 @@ addShortcut: boolean,
 /**
  * Rename a shortcut while Steam runs (`SetShortcutName`; API 10).
  */
-shortcutName: boolean, };
+shortcutName: boolean, 
+/**
+ * Leave single collections and ★ Favorites out of Steam (API 13,
+ * [`crate::collections`]).
+ */
+collectionSwitches: boolean, };

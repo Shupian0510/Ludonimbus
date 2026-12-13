@@ -255,7 +255,7 @@ pub struct DeckyInfo {
 
 /// The Decky plugin in the app's resources, and its version (Linux builds;
 /// compile checks carry an empty stand-in).
-fn bundled_decky<R: Runtime>(app: &AppHandle<R>) -> Option<(PathBuf, String)> {
+pub(crate) fn bundled_decky<R: Runtime>(app: &AppHandle<R>) -> Option<(PathBuf, String)> {
     if !cfg!(target_os = "linux") {
         return None;
     }

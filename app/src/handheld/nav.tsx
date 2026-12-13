@@ -85,6 +85,8 @@ export function focusFirst() {
  * For what opens over the page (a sheet, a dialog, a message that waits):
  * the highlight goes to it, and back where it was once it closes (to the
  * first element when that one is gone, or something else has opened over it).
+ * Several that take each other's place use it once more around them all: the
+ * highlight goes back where it was before the first.
  */
 export function useHighlightHere(open = true) {
   useLayoutEffect(() => {
@@ -94,8 +96,9 @@ export function useHighlightHere(open = true) {
     return () => {
       cancelAnimationFrame(id);
       requestAnimationFrame(() => {
-        if (before && focusables().includes(before)) focus(before);
-        else focusFirst();
+        const list = focusables();
+        if (before && list.includes(before)) focus(before);
+        else if (!current(list)) focusFirst();
       });
     };
   }, [open]);

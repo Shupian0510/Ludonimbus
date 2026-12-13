@@ -1,18 +1,13 @@
 // What a game's options do on the big screen (its page's X sheet and its
 // settings page): the same calls as the desktop's card menu and game page,
 // with the big screen's own questions.
-import { api, errorText, type GameView, type Overview, type Shelf } from "../api";
-import { cardsOf, type Card } from "../components/Library";
+import { useMemo } from "react";
+import { api, errorText, type GameView, type Overview } from "../api";
+import { cardsOf } from "../components/Library";
 import { familyOf, variantLabel } from "../components/SaveLibrary";
 import { useUi } from "../components/ui";
 import { msg } from "../i18n";
 import { withSteamClosedAsk, type Question } from "./Sheet";
-
-/** The library card a game is on (its versions share one), and the collections there are. */
-export function cardOf(overview: Overview, key: string): { card: Card | null; collections: string[] } {
-  const all = cardsOf(overview);
-  return { card: all.find((c) => c.members.some((m) => m.key === key)) ?? null, collections: [...new Set(all.flatMap((c) => c.collections))].sort() };
-}
 
 /** The version's name when the game has several ("Ryujinx"), else null. */
 export function versionName(overview: Overview, key: string): string | null {
@@ -51,7 +46,8 @@ export function useGameActions({
 }) {
   const ui = useUi();
   const game: GameView | undefined = overview.games.find((g) => g.key === gameKey);
-  const { card } = cardOf(overview, gameKey);
+  // The library card it is on (its versions share one).
+  const card = useMemo(() => cardsOf(overview).find((c) => c.members.some((m) => m.key === gameKey)) ?? null, [overview, gameKey]);
   const keys = card ? card.members.map((m) => m.key) : [gameKey];
 
   const run = async (f: () => Promise<void>) => {
@@ -62,11 +58,11 @@ export function useGameActions({
     }
   };
 
-  /** 收藏, or a collection (`col:<name>`): every version of the game, as the library's cards do. */
-  const shelve = (tag: Shelf, on: boolean) =>
+  /** 收藏: every version of the game, as the library's cards do. */
+  const favorite = (on: boolean) =>
     run(async () => {
-      await api.setShelf(keys, tag, on);
-      ui.toast(tag === "favorite" ? msg().library.favDone(1, on) : msg().collections.done(tag.slice(4), 1, on), "ok");
+      await api.setShelf(keys, "favorite", on);
+      ui.toast(msg().library.favDone(1, on), "ok");
       await onChanged();
     });
 
@@ -138,5 +134,5 @@ export function useGameActions({
       await (onRemoved ?? onChanged)();
     });
 
-  return { game, card, shelve, backup, toggleAuto, addSteam, toggleSteam, removeSteam, stopManaging };
+  return { game, card, keys, favorite, backup, toggleAuto, addSteam, toggleSteam, removeSteam, stopManaging };
 }
