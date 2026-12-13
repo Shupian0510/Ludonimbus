@@ -276,6 +276,12 @@ esac
 exec "$app" "$@"
 "#;
 
+/// Where an update notes the version it replaces, for the new one: its first
+/// start says that it was updated, and takes the Decky plugin along.
+pub fn updating_note() -> PathBuf {
+    data_dir().join("updating")
+}
+
 /// What an AppImage's runtime sets for the app's own GTK and libraries, and
 /// about itself: other programs started from it would load those and break.
 const APPIMAGE_VARS: &[&str] = &[

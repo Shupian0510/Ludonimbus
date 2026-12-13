@@ -78,18 +78,13 @@ fn by_hand() -> Option<String> {
     None
 }
 
-/// Where the version that is being replaced is noted.
-fn note() -> PathBuf {
-    paths::data_dir().join("updating")
-}
-
 /// The version this one was installed over in the app a moment ago; only for
 /// the first start after that.
 pub fn updated_from() -> Option<String> {
     static FROM: OnceLock<Option<String>> = OnceLock::new();
     FROM.get_or_init(|| {
-        let from = std::fs::read_to_string(note()).ok()?.trim().to_string();
-        let _ = std::fs::remove_file(note());
+        let from = std::fs::read_to_string(paths::updating_note()).ok()?.trim().to_string();
+        let _ = std::fs::remove_file(paths::updating_note());
         // The update may have failed after the note was written.
         selfinstall::newer(env!("CARGO_PKG_VERSION"), &from).then_some(from)
     })
@@ -150,7 +145,7 @@ pub async fn install_update(app: AppHandle) -> Result<(), String> {
     logger::log("updater", format!("installing {}", update.version));
     let failed = |e: String| {
         logger::log("updater", format!("install failed: {e}"));
-        let _ = std::fs::remove_file(note());
+        let _ = std::fs::remove_file(paths::updating_note());
         ludonimbus_core::tr!("更新失败：{e}", "Update failed: {e}")
     };
     let mut downloaded: u64 = 0;
@@ -166,12 +161,12 @@ pub async fn install_update(app: AppHandle) -> Result<(), String> {
         )
         .await
         .map_err(|e| failed(e.to_string()))?;
-    let _ = std::fs::write(note(), &update.current_version);
+    let _ = std::fs::write(paths::updating_note(), &update.current_version);
     // DroidDeck: no AppImage file to replace, it keeps it unpacked.
     if let Some(home) = droiddeck::home() {
         let (version, asset) = (update.version.clone(), update.download_url.path_segments().and_then(|mut s| s.next_back()).unwrap_or_default().to_string());
         let put_in = move || {
-            droiddeck::replace(&home, &image)?;
+            droiddeck::replace(&home, &image[..], image.len() as u64)?;
             droiddeck::note_release(&home, &version, &asset);
             anyhow::Ok(home)
         };

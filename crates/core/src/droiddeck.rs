@@ -11,8 +11,10 @@
 //! So there is no AppImage file for the app's updater to replace: it would
 //! write the whole new one over the program in `app/usr/bin`. An update goes
 //! in here the way DroidDeck's own list puts one in ([`replace`]): unpacked,
-//! then in the place of `app`. What DroidDeck keeps beside `app` stays, and
-//! with it the entry in its list and Ludonimbus's Steam shortcut.
+//! then in the place of what is in `app`. What DroidDeck keeps beside `app`
+//! stays, and with it the entry in its list and Ludonimbus's Steam shortcut.
+//! Versions up to 1.1.1 do write over the program: what they get for that is
+//! in [`crate::old_update`].
 //!
 //! The app then goes on as the new version in the same process
 //! ([`start_over`]): DroidDeck ends the session of an app it started, and
@@ -24,6 +26,7 @@
 
 use crate::paths;
 use anyhow::{anyhow, bail, Context, Result};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 /// DroidDeck's tool for x86 programs; it unpacks AppImages too.
@@ -62,18 +65,23 @@ pub fn home() -> Option<PathBuf> {
     home_of(&std::env::current_exe().ok()?).filter(|home| crate::decky::writable(home))
 }
 
-fn home_of(exe: &Path) -> Option<PathBuf> {
+pub(crate) fn home_of(exe: &Path) -> Option<PathBuf> {
     let run = paths::unpacked(exe)?;
     let app = run.parent().filter(|d| d.file_name().is_some_and(|n| n == "app"))?;
     Some(app.parent()?.to_path_buf())
 }
 
-/// Put the AppImage `image` (its signature was checked) in the place of the
-/// unpacked one in `home`. Until it is all there the old one stays: a full
-/// disk or an AppImage that can't be unpacked changes nothing.
-pub fn replace(home: &Path, image: &[u8]) -> Result<()> {
+/// Put the AppImage `image`, `size` bytes (its signature was checked), in
+/// the place of the unpacked one in `home`. Until it is all there the old one
+/// stays: a full disk or an AppImage that can't be unpacked changes nothing.
+pub fn replace(home: &Path, image: impl Read, size: u64) -> Result<()> {
+    replace_but(home, image, size, None)
+}
+
+/// [`replace`], with the file `keep` in `app` left where it is.
+pub(crate) fn replace_but(home: &Path, image: impl Read, size: u64, keep: Option<&str>) -> Result<()> {
     if let Some(free) = free_space(home) {
-        let need = image.len() as u64 * SPACE;
+        let need = size * SPACE;
         if free < need {
             bail!(crate::tr!("空间不够：还需要 {} MB", "Not enough space: {} MB more needed", (need - free) / 1_000_000 + 1));
         }
@@ -81,7 +89,7 @@ pub fn replace(home: &Path, image: &[u8]) -> Result<()> {
     let work = home.join(WORK);
     let _ = std::fs::remove_dir_all(&work);
     std::fs::create_dir_all(&work).with_context(|| work.display().to_string())?;
-    let done = put_in(home, &work, image);
+    let done = put_in(home, &work, image, keep);
     let _ = std::fs::remove_dir_all(&work);
     done
 }
@@ -107,9 +115,9 @@ fn free_space(_: &Path) -> Option<u64> {
     None
 }
 
-fn put_in(home: &Path, work: &Path, image: &[u8]) -> Result<()> {
+fn put_in(home: &Path, work: &Path, mut image: impl Read, keep: Option<&str>) -> Result<()> {
     let file = work.join("image.AppImage");
-    std::fs::write(&file, image).with_context(|| file.display().to_string())?;
+    std::fs::File::create(&file).and_then(|mut f| std::io::copy(&mut image, &mut f)).with_context(|| file.display().to_string())?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -122,13 +130,39 @@ fn put_in(home: &Path, work: &Path, image: &[u8]) -> Result<()> {
         let last = said.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or_default();
         return Err(anyhow!(crate::tr!("新版本解不开：{}", "The new version couldn't be unpacked: {}", last)));
     }
-    let (app, old) = (home.join("app"), work.join("old"));
-    std::fs::rename(&app, &old).with_context(|| app.display().to_string())?;
-    if let Err(e) = std::fs::rename(&fresh, &app) {
-        let _ = std::fs::rename(&old, &app);
-        return Err(e).with_context(|| app.display().to_string());
+    let app = home.join("app");
+    swap(&app, &fresh, &work.join("old"), keep).with_context(|| app.display().to_string())
+}
+
+/// What is in `fresh` takes the place of what is in `app`, which goes to
+/// `old`, except the file `keep`. One after the other, each a rename; when
+/// one fails, all go back. The folder `app` itself stays: DroidDeck's script
+/// works in it, and looks for programs that run from it ([`crate::old_update`]).
+fn swap(app: &Path, fresh: &Path, old: &Path, keep: Option<&str>) -> std::io::Result<()> {
+    let names = |dir: &Path| std::fs::read_dir(dir)?.map(|e| Ok(e?.file_name())).collect::<std::io::Result<Vec<_>>>();
+    std::fs::create_dir(old)?;
+    let mut moved = Vec::new();
+    let mut go = |from: PathBuf, to: PathBuf| std::fs::rename(&from, &to).map(|()| moved.push((from, to)));
+    let done = (|| {
+        let new = names(fresh)?;
+        for name in &new {
+            // Links count as well, wherever they lead.
+            if app.join(name).symlink_metadata().is_ok() {
+                go(app.join(name), old.join(name))?;
+            }
+            go(fresh.join(name), app.join(name))?;
+        }
+        for name in names(app)?.iter().filter(|n| !new.contains(n) && keep.is_none_or(|k| n.as_os_str() != k)) {
+            go(app.join(name), old.join(name))?;
+        }
+        Ok(())
+    })();
+    if done.is_err() {
+        for (from, to) in moved.iter().rev() {
+            let _ = std::fs::rename(to, from);
+        }
     }
-    Ok(())
+    done
 }
 
 /// DroidDeck's list updates what came from a GitHub release by what it noted
@@ -229,7 +263,9 @@ const STARTER: &str = "droiddeck-appimage-run";
 pub fn end_starter() {
     #[cfg(target_os = "linux")]
     if crate::handheld::droiddeck() && from_steam() {
-        if let Some(pid) = starter_of(Path::new("/proc"), std::process::id()) {
+        let proc = Path::new("/proc");
+        let args: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
+        if let Some(pid) = starter_of(proc, std::process::id()).or_else(|| starter_with(proc, &home()?, &args)) {
             end_waiting(pid);
         }
     }
@@ -251,6 +287,27 @@ fn from_steam() -> bool {
     std::env::var_os("SteamGameId").is_some_and(|id| !id.is_empty())
 }
 
+/// The arguments of the process `pid` after DroidDeck's script, if it runs that:
+/// `/bin/bash /usr/local/bin/droiddeck-appimage-run <folder> …`
+#[cfg(target_os = "linux")]
+fn starter_args(proc: &Path, pid: u32) -> Option<Vec<String>> {
+    let args = std::fs::read(proc.join(pid.to_string()).join("cmdline")).ok()?;
+    // Each ends with a zero byte.
+    let args: Vec<String> = args.strip_suffix(&[0])?.split(|b| *b == 0).map(|a| String::from_utf8_lossy(a).into_owned()).collect();
+    let at = args.iter().take(2).position(|a| Path::new(a).file_name().is_some_and(|n| n == STARTER))?;
+    Some(args[at + 1..].to_vec())
+}
+
+/// The script that started what is in `home` with these arguments, whatever
+/// it is above: after an update from a version that ended instead of going on
+/// as the new one ([`crate::old_update`]), it isn't above this process any
+/// more. An x86 build's background service has one as well, with its own.
+#[cfg(target_os = "linux")]
+fn starter_with(proc: &Path, home: &Path, args: &[String]) -> Option<u32> {
+    let mut pids = std::fs::read_dir(proc).ok()?.flatten().filter_map(|e| e.file_name().to_str()?.parse::<u32>().ok());
+    pids.find(|pid| starter_args(proc, *pid).is_some_and(|all| all.split_first().is_some_and(|(dir, rest)| Path::new(dir) == home && rest == args)))
+}
+
 /// The closest of the processes above `pid` that is DroidDeck's script.
 #[cfg(target_os = "linux")]
 fn starter_of(proc: &Path, pid: u32) -> Option<u32> {
@@ -260,9 +317,7 @@ fn starter_of(proc: &Path, pid: u32) -> Option<u32> {
         let stat = std::fs::read_to_string(proc.join(at.to_string()).join("stat")).ok()?;
         // `pid (name) S ppid …`; the name may hold spaces and parentheses.
         at = stat[stat.rfind(')')? + 1..].split_whitespace().nth(1)?.parse().ok().filter(|p| *p > 1)?;
-        let args = std::fs::read(proc.join(at.to_string()).join("cmdline")).ok()?;
-        // `/bin/bash /usr/local/bin/droiddeck-appimage-run <folder> …`
-        if args.split(|b| *b == 0).take(2).any(|a| Path::new(&*String::from_utf8_lossy(a)).file_name().is_some_and(|n| n == STARTER)) {
+        if starter_args(proc, at).is_some() {
             return Some(at);
         }
     }
@@ -307,6 +362,11 @@ mod tests {
         assert_eq!(read("github-repo").as_deref(), Some("Shupian0510/Ludonimbus"));
     }
 
+    #[cfg(target_os = "linux")]
+    fn put(home: &Path, image: &[u8]) -> Result<()> {
+        replace(home, image, image.len() as u64)
+    }
+
     /// An "AppImage" that unpacks what `script` makes in the folder it runs in.
     #[cfg(target_os = "linux")]
     fn image(script: &str) -> Vec<u8> {
@@ -341,14 +401,22 @@ mod tests {
         let own = Own::of(home.join("app").join("usr").join("bin").join("ludonimbus-app")).unwrap();
         assert!(!own.replaced());
         assert_eq!(own.home, home);
-        replace(home, &image("mkdir -p squashfs-root/usr/bin; printf two > squashfs-root/AppRun; printf 2 > squashfs-root/usr/bin/ludonimbus-app")).unwrap();
+        let folder = file_id(&home.join("app"));
+        put(home, &image("mkdir -p squashfs-root/usr/bin; printf two > squashfs-root/AppRun; printf 2 > squashfs-root/usr/bin/ludonimbus-app")).unwrap();
         assert_eq!(std::fs::read(home.join("app").join("AppRun")).unwrap(), b"two");
         assert!(!home.join("app").join("usr").join("bin").join("only-in-one").exists(), "nothing of the old one is left in it");
         assert_eq!(names(home), ["app", "name"], "and nothing beside it");
         assert!(own.replaced());
-        // A runtime that unpacks into AppDir, with a link to it.
-        replace(home, &image("mkdir AppDir; printf three > AppDir/AppRun; ln -s AppDir squashfs-root")).unwrap();
+        assert_eq!(file_id(&home.join("app")), folder, "what works in the folder goes on in it");
+        // A runtime that unpacks into AppDir, with a link to it; what is to
+        // stay does, and a link that leads nowhere doesn't.
+        std::fs::write(home.join("app").join(".stays"), b"").unwrap();
+        std::os::unix::fs::symlink("nowhere", home.join("app").join(".DirIcon")).unwrap();
+        let three = image("mkdir AppDir; printf three > AppDir/AppRun; ln -s new.png AppDir/.DirIcon; ln -s AppDir squashfs-root");
+        replace_but(home, &three[..], three.len() as u64, Some(".stays")).unwrap();
         assert_eq!(std::fs::read(home.join("app").join("AppRun")).unwrap(), b"three");
+        assert_eq!(names(&home.join("app")), [".DirIcon", ".stays", "AppRun"]);
+        assert_eq!(std::fs::read_link(home.join("app").join(".DirIcon")).unwrap(), Path::new("new.png"));
         assert!(std::fs::symlink_metadata(home.join("app")).unwrap().is_dir());
         // While DroidDeck's list puts one in there is none for a moment.
         std::fs::remove_dir_all(home.join("app")).unwrap();
@@ -375,6 +443,15 @@ mod tests {
         process(20, 1, &["python3", "/root/homebrew/plugins/Ludonimbus/main.py"]);
         process(21, 20, &["ludonimbus-app", "--agent"]);
         assert_eq!(starter_of(proc.path(), 21), None);
+        // After an update from a version that ended: no longer above it.
+        process(30, 10, &["ludonimbus-app", "--handheld"]);
+        assert_eq!(starter_of(proc.path(), 30), None);
+        process(9, 1, &["/bin/bash", script, "/opt/appimages/user/x", "--agent", "--parent", "20"]);
+        process(8, 1, &["/bin/bash", script, "/opt/appimages/user/y"]);
+        let with = |home: &str, args: &[&str]| starter_with(proc.path(), Path::new(home), &args.iter().map(|a| a.to_string()).collect::<Vec<_>>());
+        assert_eq!(with("/opt/appimages/user/x", &["--handheld"]), Some(11));
+        assert_eq!(with("/opt/appimages/user/y", &[]), Some(8));
+        assert_eq!(with("/opt/appimages/user/y", &["--handheld"]), None, "another app's");
     }
 
     #[cfg(target_os = "linux")]
@@ -406,11 +483,33 @@ mod tests {
     fn one_that_cant_be_unpacked_changes_nothing() {
         let tmp = imported();
         let home = tmp.path();
-        let e = replace(home, &image("mkdir squashfs-root; echo 'No space left on device' >&2; exit 1")).unwrap_err();
+        let e = put(home, &image("mkdir squashfs-root; echo 'No space left on device' >&2; exit 1")).unwrap_err();
         assert!(e.to_string().contains("No space left on device"), "{e:#}");
-        assert!(replace(home, &image("mkdir squashfs-root")).is_err(), "nothing to start in it");
-        assert!(replace(home, b"not an AppImage").is_err());
+        assert!(put(home, &image("mkdir squashfs-root")).is_err(), "nothing to start in it");
+        assert!(put(home, b"not an AppImage").is_err());
         assert_eq!(std::fs::read(home.join("app").join("AppRun")).unwrap(), b"one");
         assert_eq!(names(home), ["app", "name"]);
+    }
+
+    /// The last thing to go can't: all of it goes back to where it was.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn half_an_update_is_taken_back() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = imported();
+        let app = tmp.path().join("app");
+        let stuck = app.join("stuck");
+        std::fs::create_dir(&stuck).unwrap();
+        std::fs::set_permissions(&stuck, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let before = names(&app);
+        let two = image("mkdir -p squashfs-root/usr/bin; printf two > squashfs-root/AppRun; printf 2 > squashfs-root/usr/bin/ludonimbus-app; touch squashfs-root/only-in-two");
+        // Nothing holds root up.
+        if unsafe { libc::geteuid() } != 0 {
+            assert!(put(tmp.path(), &two).is_err());
+            assert_eq!(names(&app), before);
+            assert_eq!(std::fs::read(app.join("AppRun")).unwrap(), b"one");
+            assert_eq!(std::fs::read(app.join("usr").join("bin").join("ludonimbus-app")).unwrap(), b"1");
+        }
+        std::fs::set_permissions(&stuck, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 }

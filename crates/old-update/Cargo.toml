@@ -1,0 +1,25 @@
+[package]
+name = "ludonimbus-old-update"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# What in-app updates of 1.1.1 and older get on ARM Linux: this program with
+# the new AppImage behind it.
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "ludonimbus-old-update"
+path = "src/main.rs"
+
+[dependencies]
+# Everything it does is in core::old_update.
+ludonimbus-core.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2"
