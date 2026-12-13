@@ -33,6 +33,8 @@ In DroidDeck on Android, enter `Shupian0510/Ludonimbus` in **Add an app → GitH
 
 In DroidDeck it opens in [big screen mode](./handheld.md), the device is named DroidDeck by default and shows as a handheld in the device list. The last step of its first-run guide adds Ludonimbus to Steam and installs the Decky plugin (see [In DroidDeck](#decky-droiddeck)), all with the controller: no Desktop Mode, no script.
 
+In DroidDeck 0.8, [Quark](../clouds/quark.md) and [Baidu Netdisk](../clouds/baidu.md) need version 1.2.0 or newer.
+
 ## First setup
 
 Open Ludonimbus in Desktop Mode and set it up as on Windows: [connect a cloud](../clouds/index.md), [add games](../games/scan.md) and turn on [Steam auto-sync](../steam/auto-sync.md). The last step of the first-run guide, "Set up this device", adds Ludonimbus to Steam (to open it from the library in Game Mode), installs the Decky plugin with one click and turns on the background service. Opened in Game Mode, big screen mode's own [getting started guide](./handheld.md#the-first-time) does the same with the controller. Connect the same cloud as your Windows PC to continue your games on both, see [Multiple devices](../sync/devices.md). A new device is named after its model (Steam Deck, Steam Deck OLED); you can rename it in Settings.

@@ -36,6 +36,7 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 - 大屏幕模式打开后自己检查 Ludonimbus 和 Decky 插件有没有新版本，有的话弹窗写明从哪一版到哪一版、更新了什么，按一下就更新：装好后自动重新打开，插件跟着一起更新。选「以后再说」后这个版本不再弹，「设置」旁边留一个点，设置最上面能更新。桌面界面里插件旧了时，左侧栏也会提示。
 - DroidDeck 里从 Steam 打开 Ludonimbus，退出以后 Steam 不再一直显示它正在运行。
 - DroidDeck 0.8 里，大屏幕模式的「开始游戏」又能打开没有加到 Steam 的游戏了，以前只提示「无法启动」。
+- DroidDeck 0.8 里，夸克网盘和百度网盘能用了，以前连接时只提示「OpenList 没有生成配置文件」或「OpenList 没有启动成功」。
 - 英文界面的大屏幕模式：在 Steam Deck 的屏幕上，右上角的时间不再被截掉一半。
 
 ### English
@@ -68,6 +69,7 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 - Big screen mode looks for a newer Ludonimbus and a newer Decky plugin by itself after it opens. A popup says from which version to which and what is new, and one press updates: Ludonimbus opens again when it's done, and the plugin is updated with it. After "Later" that version isn't asked about again; a dot stays at Settings, where the first row updates. The desktop sidebar also says when the plugin is out of date.
 - In DroidDeck, Steam no longer goes on showing Ludonimbus as running after you quit it.
 - In DroidDeck 0.8, Play in big screen mode starts games that aren't in Steam again; it only said that they couldn't be started.
+- In DroidDeck 0.8, Quark and Baidu Netdisk work; connecting them only said "OpenList didn't create its configuration file" or "OpenList didn't start".
 - Big screen mode in English: the clock at the top right is no longer cut off on the Steam Deck's screen.
 
 ## 1.1.1
