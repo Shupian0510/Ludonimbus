@@ -277,7 +277,12 @@ fn when_the_disk_is_full() {
         assert!(!child.wait().unwrap().success());
         assert_eq!(std::fs::metadata(&program).unwrap().len(), carried, "still there");
         assert_eq!(std::fs::read_to_string(app.join("AppRun")).unwrap(), "old", "and what starts it");
-        end_the_rest(&app);
+        // DroidDeck and Steam see at once that it has ended.
+        let start = Instant::now();
+        while !run_from(&app).is_empty() {
+            assert!(start.elapsed() < Duration::from_secs(5), "{:?}", run_from(&app));
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
     let said = b.said();
     let shown: Vec<&String> = said.iter().filter(|l| l.starts_with("kdialog: ")).collect();

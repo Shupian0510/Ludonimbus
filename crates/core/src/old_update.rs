@@ -337,18 +337,20 @@ fn hold(home: &Path, exe: &Path, carried: &mut Carried) -> Result<()> {
     Ok(())
 }
 
-/// [`hold`]'s copy: there until the program `file` is done (it has a lock on
+/// [`hold`]'s copy: there until the program `path` is done (it has a lock on
 /// itself, which ends as it starts the new version, or with it), and a while
-/// longer.
-fn holding(file: &Path) {
-    let file = File::open(file);
+/// longer, unless that failed: nothing comes up then.
+fn holding(path: &Path) {
+    let file = File::open(path);
     // A process of its own from here on, which nobody waits for.
     // SAFETY: no other thread runs in this one.
     if unsafe { libc::daemon(1, 0) } != 0 {
         std::process::exit(1);
     }
-    let _ = file.map(|f| f.lock());
-    std::thread::sleep(Duration::from_secs(HOLD_SECS));
+    let failed = file.is_ok_and(|f| f.lock().is_ok() && same_file(&f, path));
+    if !failed {
+        std::thread::sleep(Duration::from_secs(HOLD_SECS));
+    }
     if let Ok(me) = place() {
         let _ = std::fs::remove_file(me);
     }
