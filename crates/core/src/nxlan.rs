@@ -1179,10 +1179,19 @@ fn fetch_for_switch(cfg: &AppConfig, f: &Fetch, title: u64, job: &str) -> Result
     Ok(out)
 }
 
+/// A Switch of protocol 2 asks for the line this PC's game of the title
+/// follows, and that one holds another platform's files that are converted
+/// here ([`crate::converted`]): they are none a Switch can read, and its own
+/// don't go there. One of protocol 3 has a line of its own.
+const CONVERTED_HERE: &str = "on the PC this game syncs with a version that keeps its saves in another format: update Ludonimbus on the Switch";
+
 /// One version's files of the Switch game, as a zip for the Switch: from
 /// this PC's queue when it's still there, else from the cloud.
 fn version_for_switch(cfg: &AppConfig, key: &str, id: &str, title: u64, job: &str) -> Result<Vec<u8>> {
     let binds = binds_of(cfg, key);
+    if crate::bind::converts(&binds) {
+        bail!(CONVERTED_HERE);
+    }
     let queued = sync::pending_zips(key, id);
     if let Some(b) = (!queued.is_empty()).then(|| repack_for_switch(&queued, title, &binds).ok()).flatten() {
         return Ok(b);
@@ -1228,8 +1237,8 @@ fn converted_for_switch(cfg: &AppConfig, from: &str, format: &str, rule: &crate:
         out.extend(mine.into_iter().filter(|(p, _)| crate::crosssaves::relative(rule, "switch", p, None).is_none()));
     }
     // The Switch keeps them in another format (Stardew Valley's farms are
-    // compressed there): converted here, on the way, as every conversion is;
-    // the version in the cloud stays as its game wrote it.
+    // compressed there): converted here, on the way; the version in the
+    // cloud stays as it is.
     let saves: Vec<(String, Vec<u8>)> = match crate::crosssaves::conversion(rule, scope, "switch") {
         None => saves,
         Some((from_fmt, to_fmt)) => {
@@ -1485,7 +1494,7 @@ fn takes_from(title: u64, format: &str) -> Option<Option<&'static crate::crosssa
 
 /// The cloud's definition of a game only a Switch has (key `nx-<title>`):
 /// emulators on any device find it by its title id.
-fn switch_def(title: u64, name: String) -> CloudGame {
+pub(crate) fn switch_def(title: u64, name: String) -> CloudGame {
     CloudGame {
         key: format!("nx-{title:016x}"),
         name,
@@ -1908,6 +1917,7 @@ fn route(req: &Req, parts: &[&str], device: &Paired) -> Result<Resp> {
             // these files were made from (crate::join).
             let (files, carried) = match cfg.game(&key).filter(|g| !g.bind.is_empty()) {
                 None => (files, Vec::new()),
+                Some(g) if crate::bind::converts(&g.bind) => return Ok(err(403, CONVERTED_HERE)),
                 Some(g) => {
                     let mut mapped: Vec<(String, Vec<u8>)> =
                         files.into_iter().filter_map(|(p, d)| crate::bind::to_canon(&g.bind, &p).map(|c| (c, d))).collect();

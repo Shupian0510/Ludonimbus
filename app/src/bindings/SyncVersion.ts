@@ -25,6 +25,11 @@ name?: string,
  */
 on: boolean, 
 /**
+ * Its saves are in another format: syncing with it converts them, each
+ * time ([`converted`]).
+ */
+converts: boolean, 
+/**
  * The devices that have it.
  */
 devices: Array<SyncDevice>, 

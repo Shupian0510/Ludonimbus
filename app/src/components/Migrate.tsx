@@ -17,11 +17,12 @@
 import { ReportDialog } from "./ReportDialog";
 import type { ReportKind } from "../api";
 import { useEffect, useMemo, useState } from "react";
-import { api, errorText, Found, MigrationBlocker, MigrationReport, MigrationRequest, OtherInstall, Overview, SaveSources, SnapshotSummary, TransferPlan } from "../api";
+import { api, errorText, Found, MigrationBlocker, MigrationReport, MigrationRequest, OtherInstall, Overview, type PlatformMark, SaveSources, SnapshotSummary, TransferPlan } from "../api";
 import { dateTime } from "../format";
 import { msg, useT } from "../i18n";
 import { SaveCompare, Side } from "./kit";
 import { familyOf, LinkDialog, Member, membersOf, storeName, useOtherInstalls, variantLabel } from "./SaveLibrary";
+import { canSyncNow } from "./SyncRow";
 import { Badge, Button, Hint, Icon, Menu, MenuItem, Modal, Spinner, useUi } from "./ui";
 import "../migrate.css";
 
@@ -34,6 +35,8 @@ export interface MigrateFrom {
   key: string;
   snapshot: SnapshotSummary | null;
   install?: string;
+  /** The mark of a source that is no version in the library: a Switch's player. */
+  mark?: PlatformMark;
 }
 
 const LIVE = new Set(["running", "xboxApp", "syncing"]);
@@ -135,10 +138,12 @@ export function MigrateDialog({
   const outsideSource = from.install ? fresh.find((i) => i.id === from.install) ?? null : null;
   const [linking, setLinking] = useState(false);
 
+  // Of the game: a player's saves on a Switch are no version in the library, the target is.
+  const ofGame = initialFrom.mark ? (preset ?? initialFrom.key) : initialFrom.key;
   const versions = useMemo(() => {
-    const fam = familyOf(overview, initialFrom.key);
+    const fam = familyOf(overview, ofGame);
     return [...fam, ...added.filter((a) => !fam.some((f) => f.key === a.key))];
-  }, [overview, initialFrom.key, added]);
+  }, [overview, ofGame, added]);
   // Where saves can be written: versions on this PC, and the Switch itself (only in the cloud) for games a rule covers.
   const targets = versions.filter((v) => v.key !== from.key && (!!v.game || (!!v.cloud && v.source.kind === "console") || added.some((a) => a.key === v.key)));
   const [targetKey, setTarget] = useState<string | null>(() => {
@@ -203,6 +208,8 @@ export function MigrateDialog({
   const [liveBlockers, setLiveBlockers] = useState<MigrationBlocker[] | null>(null);
   const [phase, setPhase] = useState<"plan" | "running" | "done">("plan");
   const [report, setReport] = useState<MigrationReport | null>(null);
+  // Converted from one format to the other: from now on the two versions can be synced.
+  const [canSync, setCanSync] = useState(false);
   // The plan for what is chosen now; while picks change, the one before stays on screen.
   const plan = planned?.pair === pair ? planned.plan : null;
 
@@ -277,7 +284,9 @@ export function MigrateDialog({
     if (!request) return;
     setPhase("running");
     try {
-      setReport(await api.migrationRun(request));
+      const r = await api.migrationRun(request);
+      setReport(r);
+      if (!r.failed && plan?.conversion && target?.game) void canSyncNow(target.key).then(setCanSync);
     } catch (e) {
       setReport({ outcome: null, moved: [], left: [], failed: { reason: errorText(e), file: null, unchanged: true }, undo: false, kept: null });
     }
@@ -327,7 +336,7 @@ export function MigrateDialog({
 
   const sourceItems: MenuItem[] = [];
   const seen = new Set<string>();
-  const addSource = (key: string, name: string, snap: SnapshotSummary | null) => {
+  const addSource = (key: string, name: string, snap: SnapshotSummary | null, mark?: PlatformMark) => {
     const id = `${key}/${snap?.id ?? "local"}`;
     if (seen.has(id) || key === targetKey) return;
     seen.add(id);
@@ -335,10 +344,10 @@ export function MigrateDialog({
     sourceItems.push({
       label: `${name} · ${when}`,
       checked: !from.install && from.key === key && (from.snapshot?.id ?? null) === (snap?.id ?? null),
-      onClick: () => chooseFrom({ key, snapshot: snap }),
+      onClick: () => chooseFrom({ key, snapshot: snap, mark }),
     });
   };
-  if (!from.install) addSource(from.key, plan?.source.name ?? (source ? nameOf(source) : from.key), from.snapshot);
+  if (!from.install) addSource(from.key, plan?.source.name ?? (source ? nameOf(source) : (from.mark?.label ?? from.key)), from.snapshot, from.mark);
   for (const src of saves?.sources ?? []) {
     if (src.kind !== "version" || !src.key) continue;
     for (const snap of src.snapshots.filter((x) => !x.incomplete)) addSource(src.key, src.name, snap);
@@ -371,8 +380,8 @@ export function MigrateDialog({
   const snap = from.snapshot;
   const outsideMark = (i: OtherInstall | null) => (i?.logo ? { label: storeName(i), logo: i.logo } : null);
   const sourceSide: Side = {
-    name: plan?.source.name ?? (outsideSource ? m.versionOf(storeName(outsideSource)) : source ? nameOf(source) : from.key),
-    mark: outsideSource ? outsideMark(outsideSource) : markOf(source),
+    name: plan?.source.name ?? (outsideSource ? m.versionOf(storeName(outsideSource)) : source ? nameOf(source) : (from.mark?.label ?? from.key)),
+    mark: outsideSource ? outsideMark(outsideSource) : (from.mark ?? markOf(source)),
     device: snap?.deviceName ?? plan?.source.device ?? overview.deviceName,
     mine: snap ? snap.deviceId === overview.deviceId : true,
     at: snap?.createdAt ?? plan?.source.at ?? null,
@@ -724,6 +733,12 @@ export function MigrateDialog({
             </div>
           ))}
         </div>
+      )}
+      {ok && canSync && (
+        <p className="caption next">
+          <Icon name="link" size={14} />
+          {m.canSync}
+        </p>
       )}
       {ok && plan?.toXbox && (
         <p className="caption">

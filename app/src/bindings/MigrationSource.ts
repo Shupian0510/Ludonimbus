@@ -6,7 +6,8 @@ import type { Found } from "./Found";
  */
 export type MigrationSource = { 
 /**
- * The version (library key), on this PC or only in the cloud.
+ * The version (library key), on this PC or only in the cloud, or the
+ * saves of a player of a Switch ([`crate::players`]).
  */
 key: string, 
 /**

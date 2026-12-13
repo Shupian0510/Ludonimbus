@@ -3462,6 +3462,22 @@ button.gsync-chip[aria-disabled] {
 button.gsync-chip:hover .gsync-tag {
   color: var(--accent-text);
 }
+/* Another format: there is one conversion to do by hand first, where a click leads; then every sync converts. */
+.gsync-tag.next {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--accent-text);
+}
+.gsync-converts {
+  display: inline-flex;
+  flex: none;
+  color: var(--muted);
+}
+.gsync-node.mine .gsync-converts,
+.hh-sync.mine .gsync-converts {
+  color: var(--accent-text);
+}
 .gsync-actions {
   display: flex;
   align-items: center;

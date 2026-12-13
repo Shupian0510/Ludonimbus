@@ -2,8 +2,10 @@
 // versions of the game sync with each other. Marks joined by a line sync one
 // progress; a switch on a mark turns it on or off. The same version on your
 // devices and versions with the same saves on other platforms are on by
-// themselves (crates/core/src/versions.rs says when, and does it); a version
-// whose saves are in another format can't be, and says what to do instead.
+// themselves (crates/core/src/versions.rs says when, and does it). A version
+// whose saves are in another format is off until it is turned on: that takes
+// one conversion by hand first (「存档转换」, where its mark then leads), and
+// every sync converts from then on.
 //
 // `useGameSync` has the marks and does the switching, for the game page
 // (`SyncRow`) and the big screen's settings of a game.
@@ -15,6 +17,9 @@ import { useFlip } from "../useFlip";
 import { DeviceChip, learnDeviceKinds, PlatformMark } from "./kit";
 import { familyOf, variantLabel } from "./SaveLibrary";
 import { Hint, Icon, type MenuItem, Spinner, useUi } from "./ui";
+
+/** What names the mark of another version (`SyncVersion.id`) among the marks. */
+export const versionMark = (version: string) => `ver:${version}`;
 
 /** One mark of the row: this device, another device with the same version, or another version. */
 export interface SyncNode {
@@ -32,7 +37,9 @@ export interface SyncNode {
   /** Why the switch can't be used now. */
   locked?: string;
   busy?: boolean;
-  /** Why this version never syncs with this one. */
+  /** Its saves are in another format: syncing with it converts them. */
+  converts?: boolean;
+  /** Why this version can't be turned on. */
   block?: SyncBlock;
   /** Its state in a word, where no switch says it. */
   tag?: string;
@@ -50,11 +57,18 @@ interface Props {
   onChanged: () => Promise<void>;
   /** Open another version's page. */
   onOpen: (key: string) => void;
-  /** Open 「存档转换」, to bring another version's progress into this one. */
-  onConvert: () => void;
+  /** Open 「存档转换」, to bring the progress of another version (its `SyncVersion.id`) into this one. */
+  onConvert: (other: string) => void;
   /** For a game Steam installed: let Ludonimbus sync it instead of Steam Cloud. */
   onTakeOver?: () => void;
 }
+
+/** Whether the game `key` can now sync with a version whose saves are in another format: asked after a conversion by hand, which that takes first. */
+export const canSyncNow = (key: string) =>
+  api.gameSync(key).then(
+    (s) => s.row.versions.some((v) => v.converts && !v.on && !v.block),
+    () => false,
+  );
 
 /** What each game's row said last: shown at once when its page opens again, and while the cloud can't be reached. */
 const seen = new Map<string, GameSync>();
@@ -141,7 +155,7 @@ export function useGameSync({ overview, current, disabled, onChanged, onOpen, on
   const bySteam = !!game?.store && game.store.mode !== "managed";
   const row = sync && ahead(sync.row, turning);
   const locked = disabled ? s.running : undefined;
-  const busy = turning && (turning.id === "here" ? "here" : `ver:${turning.id}`);
+  const busy = turning && (turning.id === "here" ? "here" : versionMark(turning.id));
 
   const nodes = game ? marks() : [];
   function marks(): SyncNode[] {
@@ -173,7 +187,7 @@ export function useGameSync({ overview, current, disabled, onChanged, onOpen, on
     });
 
     const versions = row.versions.map((v): SyncNode => versionNode(v));
-    const rank = (n: SyncNode) => (n.joined === "mine" ? 0 : n.joined ? 1 : n.block ? 3 : 2);
+    const rank = (n: SyncNode) => (n.joined === "mine" ? 0 : n.joined ? 1 : !n.block ? 2 : n.block === "convert" ? 3 : 4);
     // Sorting keeps the order of those that stand alike.
     return [here, ...[...devices, ...versions].sort((a, b) => rank(a) - rank(b)), ...waiting()].map((n) => ({ ...n, busy: n.id === busy }));
 
@@ -187,17 +201,19 @@ export function useGameSync({ overview, current, disabled, onChanged, onOpen, on
       const block = v.on ? undefined : v.block;
       const where = v.devices.length > 1 || apart ? at.join(s.comma) : "";
       const node: SyncNode = {
-        id: `ver:${v.id}`,
+        id: versionMark(v.id),
         kind: "version",
         program: { mark, label: v.name ? `${label} · ${v.name}` : label },
         ...whereOf(v.devices, label),
         joined: v.on && !apart ? (everyone ? "mine" : "others") : null,
+        converts: v.converts && (!block || block === "convert"),
         block,
         tag: block ? s.block[block].tag : apart ? s.offTag : undefined,
-        title: [block ? s.block[block].title(name) : v.on ? s.versionOn(name) : s.versionOff(name), where].filter(Boolean).join("\n"),
+        title: [block ? s.block[block].title(name) : v.on ? s.versionOn(name) : s.versionOff(name), !block && v.converts ? s.versionConverts : "", where].filter(Boolean).join("\n"),
       };
       if (block) {
-        node.act = () => why(block, v, node.title);
+        // That is something to do, and where.
+        node.act = block === "convert" ? () => onConvert(v.id) : () => why(block, v, node.title);
         return node;
       }
       node.checked = v.on;
@@ -243,10 +259,10 @@ export function useGameSync({ overview, current, disabled, onChanged, onOpen, on
     }
 
     /** A version that can't be turned on: why, and what there is instead. */
-    function why(block: SyncBlock, v: SyncVersion, text: string) {
+    function why(block: Exclude<SyncBlock, "convert">, v: SyncVersion, text: string) {
       const open = v.devices.find((d) => d.key)?.key;
       const b = msg().savelib.block[block];
-      const run = block === "convert" ? onConvert : block === "steamCloud" && bySteam ? onTakeOver : (block === "xbox" || block === "steamCloud") && open ? () => onOpen(open) : undefined;
+      const run = block === "steamCloud" && bySteam ? onTakeOver : (block === "xbox" || block === "steamCloud") && open ? () => onOpen(open) : undefined;
       ui.toast(text.split("\n")[0], "info", run && b.action ? { label: b.action, run } : undefined);
     }
   }
@@ -291,7 +307,17 @@ export function SyncMark({ node, size = 15 }: { node: SyncNode; size?: number })
           <span className="dev-name">{s.deviceCount(node.count)}</span>
         </span>
       )}
-      {node.tag && <span className="gsync-tag">{node.tag}</span>}
+      {node.converts && node.block !== "convert" && (
+        <span className="gsync-converts">
+          <Icon name="transfer" size={size - 1} />
+        </span>
+      )}
+      {node.tag && (
+        <span className={`gsync-tag${node.block === "convert" ? " next" : ""}`}>
+          {node.block === "convert" && <Icon name="transfer" size={size - 2} />}
+          {node.tag}
+        </span>
+      )}
     </>
   );
 }
@@ -299,7 +325,7 @@ export function SyncMark({ node, size = 15 }: { node: SyncNode; size?: number })
 function SyncChip({ node }: { node: SyncNode }) {
   const ui = useUi();
   const switches = node.checked !== undefined;
-  const cls = ["gsync-node", node.kind === "here" ? "here" : "", node.joined ?? "", node.busy ? "busy" : "", node.block ? "blocked" : ""].filter(Boolean).join(" ");
+  const cls = ["gsync-node", node.kind === "here" ? "here" : "", node.joined ?? "", node.busy ? "busy" : "", node.block && node.block !== "convert" ? "blocked" : ""].filter(Boolean).join(" ");
   const body = (
     <>
       <SyncMark node={node} />

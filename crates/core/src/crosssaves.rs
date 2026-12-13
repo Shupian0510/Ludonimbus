@@ -645,7 +645,8 @@ pub fn newest_version<T>(rule: &Rule, files: &[(String, T)], read: impl Fn(&T) -
 /// and `roots` as [`crate::snapshot::scan`] gives them). A version that
 /// shares the line of another platform through the rule's bindings
 /// ([`crate::join::by_rule`]) has them under that platform's paths there:
-/// they are looked at under the version's own.
+/// they are looked at under the version's own. [`crate::snapshot::scan_own`]
+/// gives them under those already.
 pub fn local_version(g: &GameEntry, files: &[LocalFile], roots: &BTreeMap<String, PathBuf>) -> Option<String> {
     let rule = rule_for(g)?;
     rule.version.as_ref()?;
@@ -653,9 +654,9 @@ pub fn local_version(g: &GameEntry, files: &[LocalFile], roots: &BTreeMap<String
     let bound = crate::join::by_rule(g).is_some();
     let own: Vec<(String, &Path)> = files
         .iter()
-        .filter_map(|f| match bound {
-            false => Some((f.logical.clone(), f.abs.as_path())),
-            true => crate::bind::to_local(&g.bind, &f.logical).map(|own| (own, f.abs.as_path())),
+        .map(|f| {
+            let own = Some(&g.bind).filter(|_| bound).and_then(|binds| crate::bind::to_local(binds, &f.logical));
+            (own.unwrap_or_else(|| f.logical.clone()), f.abs.as_path())
         })
         .collect();
     let saves = saves_of(rule, &savelib::save_scope(g), own.iter().map(|(p, abs)| (p.as_str(), *abs)), &roots);

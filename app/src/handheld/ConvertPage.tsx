@@ -6,10 +6,11 @@
 // to), then 转换… shows where the files go and writes them. What the target
 // had is kept first; the conversions into games outside the library can be
 // taken back at the bottom.
-import { useEffect, useMemo, useRef, useState } from "react";
-import { api, errorText, type KeptConversion, type MigrationRequest, type OtherInstall, type Overview, type SnapshotSummary, type TransferPlan } from "../api";
-import { convertGroups, defaultSource, defaultTarget, findVersion, fits, type Group, type Version, whereOf } from "../components/Convert";
+import { useEffect, useRef, useState } from "react";
+import { api, errorText, type KeptConversion, type MigrationRequest, type Overview, type SnapshotSummary, type TransferPlan } from "../api";
+import { cloudKey, defaultSource, defaultTarget, findVersion, fits, type Group, useConvertible, type Version, versionOfMark, whereOf } from "../components/Convert";
 import { blockerText } from "../components/Migrate";
+import { canSyncNow } from "../components/SyncRow";
 import { When } from "../components/kit";
 import { Icon, Spinner, useUi } from "../components/ui";
 import { outcomeText } from "../format";
@@ -20,14 +21,18 @@ import { Keyboard } from "./Keyboard";
 import { focusFirst, Hints, useButtons } from "./nav";
 import { useAsk } from "./Sheet";
 
-/** `into`: opened from this version's settings (its 「同步」 switches lead here), to bring another's progress into it; B then goes back there. */
-export function ConvertPage({ overview, into, onSection, onBack, onChanged }: { overview: Overview; into?: string; onSection: (d: number) => void; onBack: () => void; onChanged: () => Promise<void> }) {
+/**
+ * `into`: opened from this version's settings, where its 「同步」 switches
+ * lead here from another version (`other`), to bring that one's progress
+ * into it; B then goes back there, and so does a conversion into it.
+ */
+export function ConvertPage({ overview, into, other, onSection, onBack, onChanged }: { overview: Overview; into?: string; other?: string; onSection: (d: number) => void; onBack: () => void; onChanged: () => Promise<void> }) {
   const t = useT();
   const c = t.convert;
   const h = t.handheld;
   const ui = useUi();
   const { ask, dialog } = useAsk();
-  const [installs, setInstalls] = useState<OtherInstall[] | null>(null);
+  const { groups, load: loadInstalls } = useConvertible(overview);
   const [kept, setKept] = useState<KeptConversion[]>([]);
   const undoable = kept.filter((k) => !k.undone);
   const [query, setQuery] = useState("");
@@ -39,12 +44,12 @@ export function ConvertPage({ overview, into, onSection, onBack, onChanged }: { 
   const [latest, setLatest] = useState<Record<string, SnapshotSummary | null>>({});
   const [running, setRunning] = useState<{ request: MigrationRequest; from: Version; to: Version } | null>(null);
 
+  const loadKept = () => void api.keptConversions().then(setKept, () => setKept([]));
+  useEffect(loadKept, [overview.games.length]);
   const load = () => {
-    api.otherInstalls(null).then(setInstalls, () => setInstalls([]));
-    api.keptConversions().then(setKept, () => setKept([]));
+    loadInstalls();
+    loadKept();
   };
-  useEffect(load, [overview.games.length]);
-  const groups = useMemo(() => (installs ? convertGroups(overview, installs) : null), [installs, overview]);
   const q = query.trim().toLowerCase();
   const shown = (groups ?? []).filter((g) => !q || g.name.toLowerCase().includes(q));
   const group = shown.find((g) => g.key === open) ?? null;
@@ -61,30 +66,32 @@ export function ConvertPage({ overview, into, onSection, onBack, onChanged }: { 
 
   /** A version only in the cloud: its newest save read, to take from. */
   const need = (v: Version) => {
-    const key = v.member?.key;
-    if (!key || v.member?.game || key in latest) return;
+    const key = cloudKey(v);
+    if (!key || key in latest) return;
     api.snapshots(key).then(
       (l) => setLatest((o) => ({ ...o, [key]: l.snapshots.find((s) => s.id === l.headId && !s.incomplete) ?? l.snapshots.find((s) => !s.incomplete) ?? null })),
       () => setLatest((o) => ({ ...o, [key]: null })),
     );
   };
-  const fromSnap = (v: Version | undefined) => (v?.member && !v.member.game ? latest[v.member.key] : undefined);
+  const fromSnap = (v: Version | undefined) => latest[cloudKey(v) ?? ""];
   const readable = (v: Version) => v.here || !!fromSnap(v);
 
-  /** A game: another version's saves into `target` (by default the one here, Steam's first). */
-  const openGroup = (g: Group, target = defaultTarget(g)) => {
+  /** A game: another version's saves (`source`'s, when they can go there) into `target` (by default the one here, Steam's first). */
+  const openGroup = (g: Group, target = defaultTarget(g), source?: Version) => {
     setOpen(g.key);
     setToId(target?.id ?? null);
-    setFromId(defaultSource(g, target)?.id ?? null);
+    setFromId((source && target && fits(source, target) ? source : defaultSource(g, target))?.id ?? null);
     g.versions.forEach(need);
   };
   // Opened from a version's settings: on its game, once the list is read.
   const wanted = useRef(into);
   useEffect(() => {
+    // Versions that were listed later than the game was opened.
+    groups?.find((x) => x.key === open)?.versions.forEach(need);
     const [g, v] = findVersion(groups, wanted.current);
     if (!g) return;
     wanted.current = undefined;
-    openGroup(g, v);
+    openGroup(g, v, versionOfMark(g, other));
   }, [groups]);
   // Picking in one row the version the other has turns the way round; one that doesn't fit gives way to one that does.
   const pickFrom = (g: Group, v: Version) => {
@@ -103,7 +110,7 @@ export function ConvertPage({ overview, into, onSection, onBack, onChanged }: { 
   const begin = () => {
     if (!from || !to) return;
     const snap = fromSnap(from);
-    const source = from.install ? { key: "", snapshot: null, install: from.install.id } : { key: from.member!.key, snapshot: snap?.id ?? null };
+    const source = from.install ? { key: "", snapshot: null, install: from.install.id } : { key: from.player?.key ?? from.member!.key, snapshot: snap?.id ?? null };
     const request: MigrationRequest = to.install ? { from: source, target: "", targetInstall: to.install.id, base: null, picks: [] } : { from: source, target: to.member!.key, base: null, picks: [] };
     setRunning({ request, from, to });
   };
@@ -164,10 +171,13 @@ export function ConvertPage({ overview, into, onSection, onBack, onChanged }: { 
             {...running}
             onClose={() => setRunning(null)}
             onDone={async () => {
+              // Back to the settings it was asked for in, where the two can be synced now.
+              const back = !!into && running.to.member?.key === into;
               setRunning(null);
               setOpen(null);
               load();
               await onChanged();
+              if (back) onBack();
             }}
           />
         )}
@@ -275,7 +285,14 @@ export function PlanNotes({ plan, outside }: { plan: TransferPlan; /** The targe
   const s = t.savelib;
   return (
     <>
-      <p className="muted">{plan.same ? s.modeSame : plan.toXbox ? s.modeToXbox : plan.fromXbox ? s.modeFromXbox(plan.xboxRule) : s.modeFiles}</p>
+      {plan.conversion ? (
+        <p className={plan.conversion.dropped.length ? "hh-warn" : "muted"}>
+          {plan.conversion.dropped.length ? s.convertedDropped(plan.conversion.from, plan.conversion.to, plan.conversion.dropped.join("、")) : s.converted(plan.conversion.from, plan.conversion.to)}
+        </p>
+      ) : (
+        <p className="muted">{plan.same ? s.modeSame : plan.toXbox ? s.modeToXbox : plan.fromXbox ? s.modeFromXbox(plan.xboxRule) : s.modeFiles}</p>
+      )}
+      {plan.tooNew && <p className="hh-warn">{s.tooNew(plan.sourceVersion ?? "", plan.targetVersion ?? "")}</p>}
       {plan.toXbox && <p className="hh-warn">{s.xboxSteps}</p>}
       {plan.blockers.map((b) => (
         <p key={b.kind} className="hh-warn">
@@ -313,7 +330,11 @@ function ConvertRun({ request, from, to, onClose, onDone }: { request: Migration
       const r = await api.migrationRun(req);
       if (r.failed || !r.outcome) return ui.toast(r.failed?.reason ?? msg().migration.blocker.nothing, "bad");
       const o = r.outcome;
-      ui.toast(o.kind === "uploaded" || o.kind === "pulled" || o.kind === "queued" ? msg().handheld.applyDone(`${to.name} · ${to.label}`) : outcomeText(o, to.name), "ok");
+      const done = o.kind === "uploaded" || o.kind === "pulled" || o.kind === "queued" ? msg().handheld.applyDone(`${to.name} · ${to.label}`) : outcomeText(o, to.name);
+      // Converted from one format to the other: from now on the two versions can be synced.
+      const canSync = !!plan?.conversion && !!to.member?.game && (await canSyncNow(to.member.key));
+      if (canSync) ui.note(`${done}\n${msg().handheld.canSync}`);
+      else ui.toast(done, "ok");
       await onDone();
     } catch (e) {
       ui.toast(errorText(e), "bad");

@@ -260,7 +260,7 @@ export const bulk = {
 export const convert = {
   title: "存档转换",
   subtitle: (n: number) => `${n} 个游戏可以转换`,
-  hint: "把一个游戏某个版本的存档用到另一个版本：别的商店的、Switch 的存档转到 Steam 版最常见。列出的是存档能通用的版本：格式相同，或者有转换规则的。存档文件完全一样的版本（比如 Switch、Ryujinx 和 Eden）不用转换，在游戏页的「存档」里直接选那一份用。两个版本都不用加进游戏库；写入前会先留一份目标现在的存档，可以撤销。转完的 Steam 版照常由 Steam 云同步。",
+  hint: "把一个游戏某个版本的存档用到另一个版本：别的商店的、Switch 的存档转到 Steam 版最常见。列出的是存档能通用的版本：格式相同，或者有转换规则的。存档文件完全一样的版本（比如 Switch、Ryujinx 和 Eden）不用转换，在游戏页的「存档」里直接选那一份用。两个版本都不用加进游戏库；写入前会先留一份目标现在的存档，可以撤销。转完的 Steam 版照常由 Steam 云同步。\n存档格式不同、有转换规则的两个版本，转换过一次以后可以在游戏页的「同步」里打开，之后每次同步自动转换。",
   search: "搜索游戏",
   noMatch: "没有匹配的游戏",
   emptyTitle: "还没有能转换的游戏",
@@ -405,7 +405,7 @@ export const savelib = {
   /** 游戏页的「同步」一行（SyncRow.tsx）：用线连着的同步同一份进度，能开关的上面有开关。 */
   syncRow: "同步",
   syncHint:
-    "用线连着的，同步同一份进度。点开关打开或关闭。\n默认打开：同一个版本在你的各台设备之间，和存档通用的其他版本、其他平台（比如 Switch 和模拟器）。别的商店的版本可以自己打开。\n两边进度不一样时由你选，不会直接覆盖。",
+    "用线连着的，同步同一份进度。点开关打开或关闭。\n默认打开：同一个版本在你的各台设备之间，和存档通用的其他版本、其他平台（比如 Switch 和模拟器）。别的商店的版本可以自己打开。\n存档格式不同的版本（比如星露谷物语的 PC 版和 Switch 版）默认不打开：先手动转换一次，之后就能打开，每次同步自动转换。\n两边进度不一样时由你选，不会直接覆盖。",
   syncRowSteam: "Steam 云同步",
   syncHintSteam: "这个版本在你的设备之间由 Steam 云同步，Ludonimbus 只备份它的存档。要和别的版本同步，先在下面的 Steam 卡片上选「同步」。",
   hereOnly: (name: string) => `${name}（这台设备）`,
@@ -427,9 +427,11 @@ export const savelib = {
   versionName: (label: string, player: string | null) => (player ? `${label} 上「${player}」的存档` : `${label} 版`),
   versionOn: (name: string) => `在和${gap(name)}同步。关掉后，两边各留各的进度`,
   versionOff: (name: string) => `没有和${gap(name)}同步。打开后同步同一份进度，两边不一样时由你选`,
-  /** 不能打开的版本：一两个字说为什么，悬停和点击说清楚，`action` 是能做的事。 */
+  /** 存档格式不同的版本，跟在上面两句后面。 */
+  versionConverts: "两边的存档格式不同，每次同步自动转换。两边的游戏最好更新到一样新",
+  /** 现在不能打开的版本：一两个字说为什么，悬停和点击说清楚，`action` 是能做的事。`convert` 点了直接打开「存档转换」。 */
   block: {
-    convert: { tag: "需转换", title: (name: string) => `${name}的存档格式不同，不能直接同步。用「存档转换」把进度带过来`, action: "存档转换" },
+    convert: { tag: "先转换一次", title: (name: string) => `${name}的存档格式不同。先用「存档转换」手动转换一次，进游戏看看没问题，就能在这里打开同步` },
     xbox: { tag: "从 Xbox 版打开", title: () => "Xbox 版把存档放在自己的容器里，要在装了 Xbox 版的电脑上，从 Xbox 版的页面打开同步", action: "打开 Xbox 版" },
     format: { tag: "不通用", title: (name: string) => `没有规则说明${gap(name)}的存档这里能用，不能同步`, action: "" },
     steamCloud: { tag: "Steam 云", title: () => "Steam 云在同步 Steam 版的存档，Ludonimbus 只备份它。先把 Steam 版改成「同步」，才能和别的版本同步", action: "去改" },
@@ -607,6 +609,8 @@ export const migration = {
   },
   outsideHint: "直接写进这个版本，它不会加进游戏库",
   xbox: "写进 Xbox 存档容器（实验性）",
+  /** 转换成功以后：格式不同的两个版本从这时起能在「同步」里打开。 */
+  canSync: "进游戏看看没问题的话，可以在游戏页的「同步」里打开这两个版本的同步",
   xboxAfter: "之后先断网进一次游戏、存一次档",
   doneTake: "已换成这份存档",
   doneSend: (name: string) => `已发到「${name}」`,
@@ -716,6 +720,8 @@ export const handheld = {
   menu: "菜单",
   /** 大屏幕顶栏的分区（LB / RB，和 RecompLauncher 一样）。 */
   sections: { library: "游戏库", convert: "存档转换", media: "成就与截图", add: "添加游戏", settings: "设置" },
+  /** 转换成功以后，跟在「已发到…」下面一行。 */
+  canSync: "进游戏看看没问题的话，可以在「游戏设置」的「同步」里打开这两个版本的同步",
   convertFolder: "选择目标文件夹…",
   convertFolderChange: "换一个文件夹…",
   sectionsLabel: "分区",

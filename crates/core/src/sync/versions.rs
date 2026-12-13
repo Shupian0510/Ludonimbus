@@ -7,7 +7,7 @@
 
 use super::carry::with_carried;
 use super::gate::Gate;
-use super::housekeeping::{best_effort_housekeeping, tell_base};
+use super::housekeeping::{best_effort_housekeeping, ring, tell_base};
 use super::lock::lock_game;
 use super::publish::{flush, ready_to_write};
 use super::queue::{stage_local, Played, Shot};
@@ -120,7 +120,9 @@ pub fn undo(ctx: &Ctx, game: &GameEntry) -> Result<Outcome> {
 
 /// Change a game's saves from outside a sync (the save library's "apply
 /// to…"): keep the current saves in the cloud first (a pre-restore version),
-/// run `change`, then upload the result as the newest version.
+/// run `change`, then upload the result as the newest version. Saves that
+/// are converted for the line and can't be ([`crate::converted`]) can't be
+/// kept there, so nothing takes their place.
 pub fn apply_external(ctx: &Ctx, game: &GameEntry, comment: &str, copy_of: Option<CopyOf>, change: impl FnOnce() -> Result<()>) -> Result<Outcome> {
     let _lock = lock_game(&game.key, &Gate::default())?;
     let game = &fresh(ctx, game);
@@ -129,6 +131,7 @@ pub fn apply_external(ctx: &Ctx, game: &GameEntry, comment: &str, copy_of: Optio
     flush(cloud, &mut s.line, Some(game), None)?;
     let back = match s.local() {
         Ok(local) => s.protect(&local, Trigger::PreRestore)?,
+        Err(e) if crate::bind::converts(&game.bind) => return Err(e),
         Err(_) => None,
     };
     change()?;
@@ -147,6 +150,11 @@ pub fn apply_external(ctx: &Ctx, game: &GameEntry, comment: &str, copy_of: Optio
     // Taken back like any other time saves from elsewhere replaced these.
     if let Outcome::Uploaded { id } | Outcome::Queued { id, .. } = &outcome {
         note_replaced(&game.key, back, id, &device);
+    }
+    // The others learn of it as of any upload: it may be the first this
+    // device has of the game.
+    if matches!(outcome, Outcome::Uploaded { .. }) {
+        ring(ctx, cloud);
     }
     best_effort_housekeeping(ctx, cloud, game);
     Ok(outcome)

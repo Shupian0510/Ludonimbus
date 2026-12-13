@@ -204,6 +204,11 @@ pub struct GameState {
     /// ([`crate::versions`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub to_follow: Option<DateTime<Utc>>,
+    /// The platforms ([`crate::savelib::save_scope`]) the user has converted
+    /// its saves from or to by hand, as this device knows
+    /// ([`crate::converted::by_hand`]).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub by_hand: Vec<String>,
 }
 
 /// Files of a version that are not among the game's saves on this device:

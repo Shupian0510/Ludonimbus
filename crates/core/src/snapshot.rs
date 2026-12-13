@@ -88,7 +88,7 @@ impl Trigger {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct FileEntry {
     pub path: String,
@@ -733,9 +733,11 @@ pub struct Unseen {
 /// for: the folder they belong in isn't there (a drive that is out, a
 /// folder someone removed, a game that was moved) or can't be read. A file
 /// that isn't in a folder that is there was deleted; a folder that isn't
-/// there says nothing about the files in it.
+/// there says nothing about the files in it. None for saves that are
+/// converted into one by another name ([`crate::converted::is_one_save`]):
+/// they are here altogether or not at all.
 pub fn unseen(game: &GameEntry, local: &LocalState, paths: &[String]) -> Result<Vec<Unseen>> {
-    if paths.is_empty() {
+    if paths.is_empty() || crate::converted::is_one_save(game) {
         return Ok(Vec::new());
     }
     let spec = spec::effective(game);
@@ -889,7 +891,9 @@ fn rel_slash(base: &Path, p: &Path) -> Option<String> {
 /// A version bound through the Xbox app's containers ([`Codec::Wgs`]) has
 /// the containers' files among them, under the names the game's other
 /// versions use, and never the container files themselves. Their content is
-/// kept in [`paths::decoded_dir`] while the sync reads it.
+/// kept in [`paths::decoded_dir`] while the sync reads it. One that keeps
+/// its saves in another format than the line ([`Codec::Convert`]) has them
+/// converted ([`crate::converted`]).
 pub fn scan(game: &GameEntry) -> Result<(Vec<LocalFile>, BTreeMap<String, PathBuf>)> {
     scan_noting(game, &mut Vec::new())
 }
@@ -910,6 +914,9 @@ fn scan_noting(game: &GameEntry, unread: &mut Vec<PathBuf>) -> Result<(Vec<Local
         return Ok((out.into_values().collect(), roots));
     }
     from_newer(game)?;
+    if bind::converts(&game.bind) {
+        return Ok((crate::converted::scan(game, files, unread)?, roots));
+    }
     let found = match bind::has_wgs(&game.bind) {
         true => decode(files)?,
         false => Found { plain: files, containers: Vec::new(), decoded: Vec::new() },
@@ -1438,6 +1445,9 @@ fn apply_with(files: &[FileEntry], how: &Restore, game: &GameEntry, content: &mu
     if bind::has_wgs(&game.bind) {
         return apply_coded(files, how, game, content);
     }
+    if bind::converts(&game.bind) {
+        return apply_converted(files, how, game, content);
+    }
     // Folders of this device for files of the version that have none yet.
     let placed = crate::placement::place(game, files, how.keep_places)?;
     let game = placed.as_ref().unwrap_or(game);
@@ -1649,6 +1659,74 @@ fn apply_coded(files: &[FileEntry], how: &Restore, game: &GameEntry, content: &m
         r.keep();
     }
     Ok(left_out)
+}
+
+/// [`apply_with`] for a version that keeps the line's saves in another
+/// format ([`Codec::Convert`]): the version's files are read and checked,
+/// converted ([`crate::converted::plan`]), and what comes of them is written
+/// like plain files, all or nothing. A save that is one whatever its name is
+/// written whole or not at all.
+fn apply_converted(files: &[FileEntry], how: &Restore, game: &GameEntry, content: &mut dyn FnMut(&str, &mut File) -> Result<()>) -> Result<Vec<String>> {
+    let mut version: Vec<(FileEntry, Vec<u8>)> = Vec::with_capacity(files.len());
+    for fe in files {
+        validate_logical(&fe.path)?;
+        let data = content_of(content, &fe.path).map_err(|e| e.context(unchanged()))?;
+        // A version of 0.6 may not say what a file's content is.
+        if !fe.hash.is_empty() && blake3::hash(&data).to_hex().as_str() != fe.hash {
+            return Err(anyhow!(crate::tr!("{} 写到这台设备上以后读回来的内容不对", "{} read back differently after it was written to this device", fe.path))
+                .context(unchanged()));
+        }
+        version.push((fe.clone(), data));
+    }
+    let (own, roots) = scan_own(game).unwrap_or_else(|_| {
+        let s = spec::effective(game);
+        (Vec::new(), spec::resolve_roots(game, &s).unwrap_or_default())
+    });
+    let mut plan = crate::converted::plan(game, &version, own).map_err(|e| e.context(unchanged()))?;
+    let whole = crate::converted::is_one_save(game);
+    if whole {
+        let mut out = outside_saves(game, plan.own.iter().map(String::as_str))?;
+        out.extend(linked_away(game, &roots, &plan.own)?);
+        if let Some(path) = out.first().filter(|_| out.len() < plan.own.len()) {
+            return Err(anyhow!(crate::tr!(
+                "{} 不在「{}」在这台设备上的存档位置里，而它是这份存档的一部分。在游戏设置的「存档位置」里加上它所在的文件夹，再试一次",
+                "{} is not among the save locations of \"{}\" on this device, and it is part of this save. Add the folder it is in to the game's \"Save locations\" and try again",
+                path,
+                game.name
+            ))
+            .context(unchanged()));
+        }
+    }
+    // Files that were missing are the ones of the version it is at already.
+    let begun = match how.only_missing {
+        true => None,
+        false => Some(crate::converted::begin(game, &version, &plan)?),
+    };
+    let data = std::mem::take(&mut plan.data);
+    let current = std::mem::take(&mut plan.current);
+    let written = write_files(&plan.files, &plan.own, how, current, roots, game, &mut |path, out| {
+        let data = data.get(path).ok_or_else(|| anyhow!(crate::tr!("快照中缺少文件 {}", "The snapshot is missing the file {}", path)))?;
+        Ok(out.write_all(data)?)
+    });
+    match (&written, begun) {
+        (Ok(_), Some(begun)) => begun.done(),
+        (Err(_), Some(begun)) => begun.undo(),
+        (_, None) => {}
+    }
+    let skipped = written?;
+    Ok(if whole { Vec::new() } else { plan.left_out(&version, &skipped) })
+}
+
+/// The files among `own` (this version's paths, `root/…`) that a restore
+/// would leave out because a link leads out of the save location they are
+/// in ([`through_link`]).
+fn linked_away(game: &GameEntry, roots: &BTreeMap<String, PathBuf>, own: &[String]) -> Result<Vec<String>> {
+    let wanted = restore_locations(game, &spec::effective(game))?;
+    let linked = |path: &String| {
+        let below = path.split('/').count().saturating_sub(wanted.find(path)? + 1);
+        Some(through_link(&resolve_logical(roots, path).ok()?, below))
+    };
+    Ok(own.iter().filter(|p| linked(p) == Some(true)).cloned().collect())
 }
 
 /// Write the version's `files` (under the line's paths) at `own` (the same

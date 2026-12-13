@@ -28,7 +28,7 @@ import { useWindowVisible } from "./useWindowVisible";
 
 export type Page =
   | { name: "library" }
-  | { name: "convert"; into?: string }
+  | { name: "convert"; into?: string; other?: string }
   | { name: "media" }
   | { name: "game"; key: string; from?: GameFrom; setup?: boolean }
   | { name: "settings"; section?: SettingsSection };
@@ -526,10 +526,12 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
           <Convert
             overview={overview}
             into={page.into}
+            other={page.other}
             onChanged={async (keys) => {
               await reload();
               for (const k of keys) check(k);
             }}
+            onOpen={openGame}
           />
         )}
         {overview && page.name === "media" && <MediaHub overview={overview} onOpen={(key) => setPage({ name: "game", key, from: "media" })} />}
@@ -544,7 +546,7 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
             setup={!!page.setup}
             onBack={() => setPage(backPage)}
             onOpen={openGame}
-            onConvert={() => setPage({ name: "convert", into: game.key })}
+            onConvert={(other) => setPage({ name: "convert", into: game.key, other })}
             onChanged={async () => {
               await reload();
               await check(game.key);

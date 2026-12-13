@@ -16,7 +16,8 @@ local: string,
 /**
  * How the version keeps them. Plain files unless it says otherwise,
  * and then not written, so bindings of plain files read as before.
- * In JSON a string (`files`, `wgs`, or a newer Ludonimbus's codec).
+ * In JSON a string (`files`, `wgs`, `convert:…`, or a newer
+ * Ludonimbus's codec).
  */
 codec?: string, 
 /**

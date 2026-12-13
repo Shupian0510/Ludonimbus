@@ -89,8 +89,8 @@ export function GameDetail({
   onBack: () => void;
   /** Open another game's page (another version of this game). */
   onOpen: (key: string) => void;
-  /** Open 「存档转换」 on this game. */
-  onConvert: () => void;
+  /** Open 「存档转换」 on this game, to bring the progress of another version (its `SyncVersion.id`) into it. */
+  onConvert: (other: string) => void;
   onChanged: () => Promise<void>;
   onRemoved: () => Promise<void>;
 }) {

@@ -137,6 +137,7 @@ fn roots(v: &mut impl TypeVisitor) {
     v.visit::<transfer::Blocker>();
     v.visit::<transfer::Report>();
     v.visit::<ludonimbus_core::keephere::Kept>();
+    v.visit::<ludonimbus_core::players::Player>();
     // Handheld mode (the big screen's file browser), the Switch
     v.visit::<ludonimbus_core::browse::DirListing>();
     v.visit::<handheld::LaunchInfo>();

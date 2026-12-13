@@ -2,29 +2,31 @@
 // into another — most often another store's or the Switch's into the Steam
 // version — without adding either to the library. The games with two or
 // more versions whose saves can go from one to the other (in the library, in
-// the cloud, installed here and not added) are listed; open one, pick where
-// the saves come from and where they go, and the migration screen
-// (Migrate.tsx) shows each file's way and writes. Versions whose saves are
-// the very same files (the Switch's own and Ryujinx's or Eden's) need no
-// converting: the game page takes them as they are. 「自选两个版本」 above them
-// takes any two versions, also games the scan finds that aren't in the
-// library (as 「添加游戏」 finds them), for a game the list doesn't have. What
+// the cloud, a Switch player's, installed here and not added) are listed;
+// open one, pick where the saves come from and where they go, and the
+// migration screen (Migrate.tsx) shows each file's way and writes. Versions
+// whose saves are the very same files (the Switch's own and Ryujinx's or
+// Eden's) need no converting: the game page takes them as they are. A pair
+// in two formats can sync by itself once it was converted here
+// (SyncRow.tsx). 「自选两个版本」 above them takes any two versions, also
+// games the scan finds that aren't in the library (as 「添加游戏」 finds
+// them), for a game the list doesn't have. What
 // the target had is kept first: in the cloud for a game in the library, on
 // this PC for one outside it. Below: the conversions into games outside the
 // library, each of which can be taken back.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import "../convert.css";
-import { api, errorText, type Found, type KeptConversion, type OtherInstall, type Overview, type SaveFormat, type SnapshotSummary } from "../api";
+import { api, errorText, type Found, type KeptConversion, type OtherInstall, type Overview, type PlayerSaves, type SaveFormat, type SnapshotSummary } from "../api";
 import { quickScan } from "../cloudImport";
 import { currentLang, msg, useT } from "../i18n";
 import { mergeFound, scanLudusaviOnce } from "./addScan";
 import { cardsOf, Cover, useDropdown } from "./Library";
 import { MigrateDialog, type MigrateFrom } from "./Migrate";
 import { type Member, membersOf, storeName, variantLabel } from "./SaveLibrary";
-import { DeviceChip, When } from "./kit";
+import { CONSOLE_LOGO, DeviceChip, When } from "./kit";
 import { Button, Empty, focusAnchor, Hint, Icon, Skeleton, Spinner, useUi } from "./ui";
 
-/** One version of a game on this page: in the library (here or only in the cloud), installed here and not added, or found here by the scan. */
+/** One version of a game on this page: in the library (here or only in the cloud), a player's of a Switch, installed here and not added, or found here by the scan. */
 export interface Version {
   id: string;
   /** The game's name: 「自选两个版本」 lists the versions of every game. */
@@ -36,6 +38,7 @@ export interface Version {
   /** Its saves (`scope` empty: not known, a game the scan found). */
   format: SaveFormat;
   member?: Member;
+  player?: PlayerSaves;
   install?: OtherInstall;
   found?: Found;
 }
@@ -56,6 +59,8 @@ const memberVersion = (m: Member): Version => ({
   format: (m.game ?? m.cloud)!.format,
   member: m,
 });
+/** The saves of a Switch's player: in the cloud, on a line no game in the library follows. */
+const playerVersion = (p: PlayerSaves): Version => ({ id: `p:${p.key}`, name: p.name, label: p.player, logo: CONSOLE_LOGO, here: false, format: p.format, player: p });
 const installVersion = (i: OtherInstall): Version => ({ id: `i:${i.id}`, name: i.name, label: storeName(i), logo: i.logo, here: true, format: i.format, install: i });
 const UNKNOWN: SaveFormat = { kind: null, scope: "", rule: null, files: null };
 const foundVersion = (f: Found): Version => ({
@@ -73,6 +78,9 @@ const foundVersion = (f: Found): Version => ({
 const FOUND = "found:";
 const asInstall = (v: Version): OtherInstall | null =>
   v.install ?? (v.found ? { id: `${FOUND}${v.found.id}`, name: v.name, store: "", storeName: v.label, logo: v.logo, same: false, family: null, group: v.id, format: v.format } : null);
+
+/** What names a version that is only in the cloud: its newest save there is what is taken from it. */
+export const cloudKey = (v: Version | undefined) => v?.player?.key ?? (v?.member && !v.member.game ? v.member.key : undefined);
 
 /** Where a version's saves are, in a word. */
 export const whereOf = (v: Version, c: ReturnType<typeof useT>["convert"]) => (v.install || v.found ? c.notAdded : v.here ? c.here : c.inCloud);
@@ -114,23 +122,33 @@ export function findVersion(groups: Group[] | null, key: string | undefined): [G
   return [];
 }
 
+/** The version of `g` a mark of the 「同步」 row stands for (`SyncVersion.id`: a player's line on the Switch, else the kind of install and its files). */
+export function versionOfMark(g: Group, id: string | undefined): Version | undefined {
+  if (!id) return undefined;
+  const kind = id.split("/")[0];
+  return g.versions.find((v) => v.player?.version === id) ?? g.versions.find((v) => !v.player && v.format.kind === kind);
+}
+
 /**
  * The games whose saves can go from one version to another: each card's
- * versions (and the installs here outside the library of the same game),
- * then games not in the library at all with two installs that share an id.
- * The big screen's 存档转换 lists the same.
+ * versions, its players' on a Switch, and the installs here outside the
+ * library of the same game, then games not in the library at all with two
+ * installs that share an id.
  */
-export function convertGroups(overview: Overview, installs: OtherInstall[]): Group[] {
+function convertGroups(overview: Overview, installs: OtherInstall[], players: PlayerSaves[]): Group[] {
   const out: Group[] = [];
   for (const card of cardsOf(overview)) {
     const fam = card.main.family;
     const outside = installs.filter((i) => i.family === fam);
+    const playing = players.filter((p) => p.family === fam);
+    // The game that stands for the Switch has no saves of its own beside its players'.
+    const stands = new Set(playing.map((p) => p.insteadOf));
     // Saves only in the cloud from a kind of install this PC has (Steam's,
     // Cemu's…) are that version's own: they come back with 「导入」 or
     // 「从云端恢复」, nothing to convert.
     const kindsHere = new Set([...outside.map((i) => i.format.kind), ...card.members.map((m) => m.game?.format.kind)].filter((k): k is string => !!k));
-    const members = card.members.filter((m) => m.game || !m.cloud?.format.kind || !kindsHere.has(m.cloud.format.kind));
-    const versions = convertible([...members.map(memberVersion), ...outside.map(installVersion)]);
+    const members = card.members.filter((m) => m.game || (!stands.has(m.key) && !(m.cloud?.format.kind && kindsHere.has(m.cloud.format.kind))));
+    const versions = convertible([...members.map(memberVersion), ...playing.map(playerVersion), ...outside.map(installVersion)]);
     if (versions.length >= 2) out.push({ key: `f:${fam}`, name: card.name, cover: (card.main.game ?? card.main.cloud)?.art.cover ?? null, versions });
   }
   // Versions of a game that isn't in the library at all: installs that share an id.
@@ -142,6 +160,35 @@ export function convertGroups(overview: Overview, installs: OtherInstall[]): Gro
   }
   const lang = currentLang();
   return out.sort((a, b) => a.name.localeCompare(b.name, lang));
+}
+
+/** The players' saves are asked of the cloud: the games are listed without them when it takes longer than this. */
+const PLAYERS_WAIT = 4000;
+
+/**
+ * The games 「存档转换」 lists, here and on the big screen, with the installs
+ * and the players they are made of; null while they are looked for. `load`
+ * looks for the installs again.
+ */
+export function useConvertible(overview: Overview) {
+  const [installs, setInstalls] = useState<OtherInstall[] | null>(null);
+  const [players, setPlayers] = useState<PlayerSaves[] | null>(null);
+  const load = useCallback(() => {
+    api.otherInstalls(null).then(setInstalls, () => setInstalls([]));
+  }, []);
+  useEffect(load, [load, overview.games.length]);
+  useEffect(() => {
+    let live = true;
+    const without = () => live && setPlayers((p) => p ?? []);
+    const late = window.setTimeout(without, PLAYERS_WAIT);
+    api.playerSaves().then((p) => live && setPlayers(p), without);
+    return () => {
+      live = false;
+      window.clearTimeout(late);
+    };
+  }, [overview.games.length]);
+  const groups = useMemo(() => (installs && players ? convertGroups(overview, installs, players) : null), [installs, players, overview]);
+  return { groups, installs, players, load };
 }
 
 /** A version as a choice: its logo or name, where its saves are. */
@@ -263,12 +310,16 @@ function VersionSelect({ label, value, options, onPick, scanning }: { label: str
   );
 }
 
-/** `into`: opened from this version's page (its 「同步」 row leads here), to bring another's progress into it. */
-export function Convert({ overview, into, onChanged }: { overview: Overview; into?: string; onChanged: (keys: string[]) => Promise<void> }) {
+/**
+ * `into`: opened from this version's page, where its 「同步」 row leads here
+ * from the mark of another version (`other`, see {@link versionOfMark}), to
+ * bring that one's progress into it. Done, the page opens again.
+ */
+export function Convert({ overview, into, other, onChanged, onOpen }: { overview: Overview; into?: string; other?: string; onChanged: (keys: string[]) => Promise<void>; onOpen: (key: string) => void }) {
   const t = useT();
   const c = t.convert;
   const ui = useUi();
-  const [installs, setInstalls] = useState<OtherInstall[] | null>(null);
+  const { groups, installs, players, load: loadInstalls } = useConvertible(overview);
   const [kept, setKept] = useState<KeptConversion[]>([]);
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState<string | null>(null);
@@ -285,16 +336,10 @@ export function Convert({ overview, into, onChanged }: { overview: Overview; int
   const [latest, setLatest] = useState<Record<string, SnapshotSummary | null>>({});
   const [dialog, setDialog] = useState<{ from: MigrateFrom; target?: string; targetInstall?: string; outside: OtherInstall[]; found: Record<string, Found> } | null>(null);
 
-  const loadInstalls = useCallback(() => {
-    api.otherInstalls(null).then(setInstalls, () => setInstalls([]));
-  }, []);
   const loadKept = useCallback(() => {
     api.keptConversions().then(setKept, () => setKept([]));
   }, []);
-  useEffect(() => {
-    loadInstalls();
-    loadKept();
-  }, [loadInstalls, loadKept, overview.games.length]);
+  useEffect(loadKept, [loadKept, overview.games.length]);
   useEffect(() => {
     if (!freeOpen || scanned) return;
     let live = true;
@@ -311,12 +356,10 @@ export function Convert({ overview, into, onChanged }: { overview: Overview; int
     return () => void (live = false);
   }, [freeOpen]);
 
-  const groups = useMemo(() => (installs ? convertGroups(overview, installs) : null), [installs, overview]);
-
   // Every version there is, of any game, for 「自选两个版本」: the library's,
-  // the installs outside it, and what else the scan finds whose saves are
-  // known (an emulator's games, Steam shortcuts, games Ludusavi's database
-  // knows), as 「添加游戏」 lists them.
+  // a Switch's players', the installs outside it, and what else the scan
+  // finds whose saves are known (an emulator's games, Steam shortcuts, games
+  // Ludusavi's database knows), as 「添加游戏」 lists them.
   const everything = useMemo(() => {
     const lang = currentLang();
     const library = new Set(overview.games.map((g) => g.key));
@@ -333,9 +376,11 @@ export function Convert({ overview, into, onChanged }: { overview: Overview; int
         !f.wholeEmulator &&
         !!(f.adapter || f.ludusaviTitle || f.saves?.length),
     );
-    const all = [...membersOf(overview).map(memberVersion), ...(installs ?? []).map(installVersion), ...found.map(foundVersion)];
+    const stands = new Set((players ?? []).map((p) => p.insteadOf));
+    const members = membersOf(overview).filter((m) => m.game || !stands.has(m.key));
+    const all = [...members.map(memberVersion), ...(players ?? []).map(playerVersion), ...(installs ?? []).map(installVersion), ...found.map(foundVersion)];
     return all.sort((a, b) => a.name.localeCompare(b.name, lang) || a.label.localeCompare(b.label, lang));
-  }, [installs, overview, scanned]);
+  }, [installs, players, overview, scanned]);
 
   const q = query.trim().toLowerCase();
   const shown = (groups ?? []).filter((g) => !q || g.name.toLowerCase().includes(q));
@@ -347,34 +392,36 @@ export function Convert({ overview, into, onChanged }: { overview: Overview; int
 
   /** A version only in the cloud: its newest save read, to take from. */
   const need = (v: Version) => {
-    const key = v.member?.key;
-    if (!key || v.member?.game || key in latest) return;
+    const key = cloudKey(v);
+    if (!key || key in latest) return;
     api.snapshots(key).then(
       (l) => setLatest((o) => ({ ...o, [key]: l.snapshots.find((s) => s.id === l.headId && !s.incomplete) ?? l.snapshots.find((s) => !s.incomplete) ?? null })),
       () => setLatest((o) => ({ ...o, [key]: null })),
     );
   };
 
-  /** Open a game: another version's saves into `target` (by default the one here, Steam's first), and the cloud's newest saves read. */
-  const openGroup = (g: Group, target = defaultTarget(g)) => {
+  /** Open a game: another version's saves (`source`'s, when they can go there) into `target` (by default the one here, Steam's first), and the cloud's newest saves read. */
+  const openGroup = (g: Group, target = defaultTarget(g), source?: Version) => {
     if (open === g.key) return setOpen(null);
     setOpen(g.key);
     setToId(target?.id ?? null);
-    setFromId(defaultSource(g, target)?.id ?? null);
+    setFromId((source && target && fits(source, target) ? source : defaultSource(g, target))?.id ?? null);
     g.versions.forEach(need);
   };
 
   // Opened from a version's page: on its game, once the list is read.
   const wanted = useRef(into);
   useEffect(() => {
+    // Versions that were listed later than the game was opened.
+    groups?.find((x) => x.key === open)?.versions.forEach(need);
     const [g, v] = findVersion(groups, wanted.current);
     if (!g) return;
     wanted.current = undefined;
-    openGroup(g, v);
+    openGroup(g, v, versionOfMark(g, other));
     requestAnimationFrame(() => document.getElementById(`cv-${g.key}`)?.scrollIntoView({ block: "center" }));
   }, [groups]);
 
-  const fromSnap = (v: Version | undefined) => (v?.member && !v.member.game ? latest[v.member.key] : undefined);
+  const fromSnap = (v: Version | undefined) => latest[cloudKey(v) ?? ""];
   /** A version only in the cloud can be read once its newest save is known. */
   const readable = (v: Version) => v.here || !!fromSnap(v);
 
@@ -437,7 +484,9 @@ export function Convert({ overview, into, onChanged }: { overview: Overview; int
     const outside = others.flatMap((v) => asInstall(v) ?? []);
     const found = Object.fromEntries(others.flatMap((v) => (v.found ? [[`${FOUND}${v.found.id}`, v.found] as const] : [])));
     const from = asInstall(source);
-    const f: MigrateFrom = from ? { key: "", snapshot: null, install: from.id } : { key: source.member!.key, snapshot: snap ?? null };
+    const f: MigrateFrom = from
+      ? { key: "", snapshot: null, install: from.id }
+      : { key: source.player?.key ?? source.member!.key, snapshot: snap ?? null, mark: source.player && { label: source.label, logo: source.logo } };
     setDialog({ from: f, target: target.member?.key, targetInstall: asInstall(target)?.id, outside, found });
   };
   const start = () => {
@@ -627,6 +676,8 @@ export function Convert({ overview, into, onChanged }: { overview: Overview; int
           onDone={async (key) => {
             setDialog(null);
             await onChanged([key]);
+            // Back to the page it was asked for on, where the two can be synced now.
+            if (key === into) onOpen(key);
           }}
           onChanged={async () => {
             await onChanged([]);

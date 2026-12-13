@@ -125,6 +125,7 @@ export type * from "./PlatformFind";
 export type * from "./PlatformMark";
 export type * from "./PlatformView";
 export type * from "./PlayedBy";
+export type * from "./PlayerSaves";
 export type * from "./PlaytimeBreakdown";
 export type * from "./PlaytimeCandidate";
 export type * from "./PlaytimeClock";

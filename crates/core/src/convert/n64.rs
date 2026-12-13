@@ -64,6 +64,16 @@ fn main_part(canon: &Files) -> Option<(&'static str, &Vec<u8>)> {
     ["flash", "sram", "eeprom"].into_iter().find_map(|p| canon.get(p).map(|d| (p, d)))
 }
 
+/// Which Controller Pak the part `mpk1`…`mpk4` is.
+fn pak(part: &str) -> Option<usize> {
+    part.strip_prefix("mpk").and_then(|n| n.parse::<usize>().ok()).filter(|n| (1..=4).contains(n))
+}
+
+/// What follows the last dot of a file's name, in lower case.
+fn ending(path: &str) -> String {
+    path.rsplit('.').next().unwrap_or_default().to_lowercase()
+}
+
 fn stem_of(file: Option<&str>) -> Result<&str> {
     file.map(str::trim).filter(|f| !f.is_empty()).ok_or_else(|| anyhow!("the rule gives this platform no file name"))
 }
@@ -92,7 +102,7 @@ impl Codec for Recomp {
         "n64"
     }
     fn decode(&self, files: &Files) -> Result<Files> {
-        let mut all = files.iter().filter(|(p, _)| p.to_lowercase().ends_with(".bin"));
+        let mut all = files.iter().filter(|(p, _)| !self.skips(p));
         let (Some((path, data)), None) = (all.next(), all.next()) else {
             bail!(crate::tr!("N64Recomp 的存档是一个 .bin 文件", "An N64Recomp save is one .bin file"));
         };
@@ -100,9 +110,15 @@ impl Codec for Recomp {
         Ok(Files::from([(part.to_string(), data.clone())]))
     }
     fn encode(&self, canon: &Files, file: Option<&str>) -> Result<Encoded> {
-        let (part, data) = main_part(canon).ok_or_else(|| anyhow!(crate::tr!("没有卡带存档可以写", "No cartridge save to write")))?;
-        let dropped = canon.keys().filter(|k| k.as_str() != part).cloned().collect();
-        Ok(Encoded { files: Files::from([(stem_of(file)?.to_string(), data.clone())]), dropped })
+        let (_, data) = main_part(canon).ok_or_else(|| anyhow!(crate::tr!("没有卡带存档可以写", "No cartridge save to write")))?;
+        Ok(Encoded { files: Files::from([(stem_of(file)?.to_string(), data.clone())]), dropped: self.leaves_out(canon) })
+    }
+    fn leaves_out(&self, canon: &Files) -> Vec<String> {
+        let main = main_part(canon).map(|(part, _)| part);
+        canon.keys().filter(|k| Some(k.as_str()) != main).cloned().collect()
+    }
+    fn skips(&self, path: &str) -> bool {
+        ending(path) != "bin"
     }
     fn needs_file(&self) -> bool {
         true
@@ -125,8 +141,7 @@ impl Codec for Emulator {
     fn decode(&self, files: &Files) -> Result<Files> {
         let mut out = Files::new();
         for (path, data) in files {
-            let ext = path.rsplit('.').next().unwrap_or_default().to_lowercase();
-            let (part, value) = match ext.as_str() {
+            let (part, value) = match ending(path).as_str() {
                 "eep" => ("eeprom", data.clone()),
                 "sra" => ("sram", swap32(data)),
                 "fla" => ("flash", swap32(data)),
@@ -144,21 +159,24 @@ impl Codec for Emulator {
     }
     fn encode(&self, canon: &Files, file: Option<&str>) -> Result<Encoded> {
         let stem = emulator_stem(file)?;
-        let mut out = Encoded::default();
+        let mut out = Encoded { files: Files::new(), dropped: self.leaves_out(canon) };
         for (part, data) in canon {
             let (ext, value) = match part.as_str() {
                 "eeprom" => ("eep", data.clone()),
                 "sram" => ("sra", swap32(data)),
                 "flash" => ("fla", swap32(data)),
                 "mpk1" => ("mpk", data.clone()),
-                _ => {
-                    out.dropped.push(part.clone());
-                    continue;
-                }
+                _ => continue,
             };
             out.files.insert(format!("{stem}.{ext}"), value);
         }
         Ok(out)
+    }
+    fn leaves_out(&self, canon: &Files) -> Vec<String> {
+        canon.keys().filter(|k| !matches!(k.as_str(), "eeprom" | "sram" | "flash" | "mpk1")).cloned().collect()
+    }
+    fn skips(&self, path: &str) -> bool {
+        !matches!(ending(path).as_str(), "eep" | "sra" | "fla" | "mpk")
     }
     fn needs_file(&self) -> bool {
         true
@@ -179,7 +197,7 @@ impl Codec for RetroArch {
         "n64"
     }
     fn decode(&self, files: &Files) -> Result<Files> {
-        let mut all = files.iter().filter(|(p, _)| p.to_lowercase().ends_with(".srm"));
+        let mut all = files.iter().filter(|(p, _)| !self.skips(p));
         let (Some((path, data)), None) = (all.next(), all.next()) else {
             bail!(crate::tr!("RetroArch 的 N64 存档是一个 .srm 文件", "A RetroArch N64 save is one .srm file"));
         };
@@ -208,20 +226,26 @@ impl Codec for RetroArch {
         out[SRM_EEPROM..SRM_EEPROM + EEP16K].fill(0xFF);
         out[SRM_FLASH..].fill(0xFF);
         let mut place = |at: usize, max: usize, data: &[u8]| out[at..at + data.len().min(max)].copy_from_slice(&data[..data.len().min(max)]);
-        let mut dropped = Vec::new();
         for (part, data) in canon {
             match part.as_str() {
                 "eeprom" => place(SRM_EEPROM, EEP16K, data),
                 "sram" => place(SRM_SRAM, SRAM, &swap32(data)),
                 "flash" => place(SRM_FLASH, FLASH, &swap32(data)),
-                p => match p.strip_prefix("mpk").and_then(|n| n.parse::<usize>().ok()).filter(|n| (1..=4).contains(n)) {
-                    Some(n) => place(SRM_MPK + (n - 1) * MPK, MPK, data),
-                    None => dropped.push(part.clone()),
-                },
+                p => {
+                    if let Some(n) = pak(p) {
+                        place(SRM_MPK + (n - 1) * MPK, MPK, data);
+                    }
+                }
             }
         }
         let file = if name.to_lowercase().ends_with(".srm") { name.to_string() } else { format!("{name}.srm") };
-        Ok(Encoded { files: Files::from([(file, out)]), dropped })
+        Ok(Encoded { files: Files::from([(file, out)]), dropped: self.leaves_out(canon) })
+    }
+    fn leaves_out(&self, canon: &Files) -> Vec<String> {
+        canon.keys().filter(|k| !matches!(k.as_str(), "eeprom" | "sram" | "flash") && pak(k).is_none()).cloned().collect()
+    }
+    fn skips(&self, path: &str) -> bool {
+        ending(path) != "srm"
     }
     fn needs_file(&self) -> bool {
         true
