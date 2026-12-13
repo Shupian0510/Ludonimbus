@@ -1135,6 +1135,19 @@ fn majoras_mask(root: &Path) {
     assert_eq!(pulled(pc.sync()), paks);
     assert_eq!(pc.read(bin).unwrap(), flash(4));
     in_step(pc.sync());
+    // The save was deleted there and the Pak is still there: nothing the
+    // recompilation could take, so its save stays, and can go back.
+    fs::remove_file(emu.saves().join(fla)).unwrap();
+    uploaded(emu.sync());
+    for choice in [Resolution::Auto, Resolution::UseCloud(None)] {
+        let why = refused(pc.try_sync(choice));
+        assert!(why.contains("only a Controller Pak"), "{why}");
+        assert_eq!(pc.read(bin).unwrap(), flash(4));
+    }
+    let back = uploaded(pc.sync_as(Resolution::UseLocal(None)));
+    assert_eq!(pulled(emu.sync()), back);
+    assert_eq!(emu.read(fla).unwrap(), swap32(&flash(4)));
+    assert_eq!(emu.read(pak).unwrap(), vec![8; 0x8000]);
 
     // The other way round: the emulator on the recompilation's line.
     uploaded(pc.turn("emu:project64", false).unwrap());

@@ -110,7 +110,9 @@ impl Codec for Recomp {
         Ok(Files::from([(part.to_string(), data.clone())]))
     }
     fn encode(&self, canon: &Files, file: Option<&str>) -> Result<Encoded> {
-        let (_, data) = main_part(canon).ok_or_else(|| anyhow!(crate::tr!("没有卡带存档可以写", "No cartridge save to write")))?;
+        let (_, data) = main_part(canon).ok_or_else(|| {
+            anyhow!(crate::tr!("那份存档里只有手柄记忆卡（.mpk），没有卡带存档", "That save is only a Controller Pak (.mpk), with no cartridge save"))
+        })?;
         Ok(Encoded { files: Files::from([(stem_of(file)?.to_string(), data.clone())]), dropped: self.leaves_out(canon) })
     }
     fn leaves_out(&self, canon: &Files) -> Vec<String> {
