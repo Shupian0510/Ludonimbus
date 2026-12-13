@@ -30,6 +30,10 @@ use std::sync::Mutex;
 /// The `folders` value for a Switch game's save data itself.
 pub const NXSAVE: &str = "{nxsave}";
 
+/// The folder part that stands for one folder whose name each install makes
+/// up for itself (a recompilation's account id: `profile/save/*`).
+pub const ANY: &str = "*";
+
 /// Decompressed saves larger than this aren't read for their version.
 const MAX_READ: u64 = 64 << 20;
 
@@ -42,7 +46,8 @@ pub struct Rule {
     pub names: BTreeMap<String, String>,
     /// The versions it covers, by library id (`nx:…`, `ludusavi:…`, `name:…`).
     pub ids: Vec<String>,
-    /// Save scope → the ending of the saves' folder, or [`NXSAVE`].
+    /// Save scope → the ending of the saves' folder, or [`NXSAVE`]. A part
+    /// [`ANY`] is another folder on each install ([`Rule::per_install`]).
     pub folders: BTreeMap<String, String>,
     /// Which files in the folder are saves (wildcard, relative to it).
     pub files: String,
@@ -67,6 +72,13 @@ impl Rule {
     /// Which files are saves on platform `scope`.
     pub fn files_for(&self, scope: &str) -> &str {
         self.platform_files.get(scope).unwrap_or(&self.files)
+    }
+
+    /// Whether the saves' folder on platform `scope` has a part that each
+    /// install names itself ([`ANY`]): which folder it is can only be seen on
+    /// the device, once the game has made it ([`install_folder`]).
+    pub fn per_install(&self, scope: &str) -> bool {
+        self.folders.get(scope).is_some_and(|f| lower_parts(f).iter().any(|p| p == ANY))
     }
 
     /// The game's name in the language the app shows.
@@ -174,6 +186,21 @@ pub fn parse(name: &str, text: &str) -> anyhow::Result<Rule> {
             if c.canon() != canon {
                 anyhow::bail!("{name}: platforms.{scope}.format \"{f}\" decodes to \"{}\", not the canon \"{canon}\"", c.canon());
             }
+        }
+    }
+    for (scope, p) in &line.platforms {
+        let parts = lower_parts(&p.saves);
+        if !parts.iter().any(|c| c.contains(['*', '?', '[', ']'])) {
+            continue;
+        }
+        // One whole part, below one with a name: what is looked for has to
+        // be found again in a path, and a save named after its folder has none.
+        let whole = parts.iter().all(|c| c == ANY || !c.contains(['*', '?', '[', ']']));
+        if !whole || parts.iter().filter(|c| *c == ANY).count() != 1 || parts[0] == ANY {
+            anyhow::bail!("{name}: platforms.{scope}.saves \"{}\": \"*\" stands for one whole folder below a named one, as in profile/save/*", p.saves);
+        }
+        if p.format.is_some() {
+            anyhow::bail!("{name}: platforms.{scope}: a folder with \"*\" has no format");
         }
     }
     Ok(Rule {
@@ -507,11 +534,18 @@ pub fn too_new(rule: &Rule, found: Option<&str>, here: Option<&str>) -> bool {
     }
 }
 
+/// Whether the folder named `part` is the one the rule's part `want` (in
+/// lower case) names.
+fn is_part(part: &str, want: &str) -> bool {
+    want == ANY || part.to_lowercase() == want
+}
+
 fn lower_parts(folder: &str) -> Vec<String> {
     folder.split(['/', '\\']).filter(|c| !c.is_empty()).map(str::to_lowercase).collect()
 }
 
-/// What follows the last `folder` (whole path parts, any case) in `path`.
+/// What follows the last `folder` (whole path parts, any case; [`ANY`] is
+/// any one of them) in `path`.
 fn after_folder(path: &str, folder: &str) -> Option<String> {
     let parts: Vec<&str> = path.split(['/', '\\']).filter(|c| !c.is_empty()).collect();
     let want = lower_parts(folder);
@@ -520,7 +554,7 @@ fn after_folder(path: &str, folder: &str) -> Option<String> {
     }
     (0..parts.len() - want.len())
         .rev()
-        .find(|&i| parts[i..i + want.len()].iter().zip(&want).all(|(p, w)| p.to_lowercase() == *w))
+        .find(|&i| parts[i..i + want.len()].iter().zip(&want).all(|(p, w)| is_part(p, w)))
         .map(|i| parts[i + want.len()..].join("/"))
 }
 
@@ -545,29 +579,93 @@ pub fn relative(rule: &Rule, scope: &str, logical: &str, root_abs: Option<&str>)
 }
 
 /// The saves among a snapshot's files: `(path relative to the rule's folder,
-/// the item)`. `roots`: the snapshot's roots.
+/// the item)`. `roots`: the snapshot's roots. None at all when they are in
+/// the folders of several installs ([`Rule::per_install`]): those are
+/// different saves under the same names.
 pub fn saves_of<'a, T>(rule: &Rule, scope: &str, files: impl IntoIterator<Item = (&'a str, T)>, roots: &BTreeMap<String, String>) -> Vec<(String, T)> {
-    files
+    let mut folder: Option<&str> = None;
+    let mut several = false;
+    let saves = files
         .into_iter()
         .filter_map(|(logical, item)| {
             let root = logical.split('/').next().unwrap_or_default();
-            relative(rule, scope, logical, roots.get(root).map(String::as_str)).map(|rel| (rel, item))
+            let rel = relative(rule, scope, logical, roots.get(root).map(String::as_str))?;
+            let dir = logical.get(..logical.len().saturating_sub(rel.len())).unwrap_or_default();
+            several |= !folder.get_or_insert(dir).eq_ignore_ascii_case(dir);
+            Some((rel, item))
         })
-        .collect()
+        .collect();
+    match several && rule.per_install(scope) {
+        true => Vec::new(),
+        false => saves,
+    }
 }
 
 fn ends_with(p: &Path, want: &[String]) -> bool {
     let parts: Vec<String> = p.components().map(|c| c.as_os_str().to_string_lossy().to_lowercase()).collect();
-    parts.len() >= want.len() && parts[parts.len() - want.len()..] == *want
+    parts.len() >= want.len() && parts[parts.len() - want.len()..].iter().zip(want).all(|(p, w)| is_part(p, w))
+}
+
+/// Where a version keeps its saves on this device when every install names
+/// the folder itself ([`Rule::per_install`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InstallFolder {
+    /// The game hasn't made it yet: it does the first time it starts.
+    NotYet,
+    One(PathBuf),
+    /// More than one, and nothing says which the game uses: a guess could
+    /// write where it never looks, or mix two players' saves.
+    Several,
+}
+
+/// The rule's folder on platform `scope` below `bases` (where the version's
+/// save locations start on this device), as the folders are now. Bases in
+/// or at such a folder are the only ones that count, which is how the user
+/// says which of several it is.
+pub fn install_folder(rule: &Rule, scope: &str, bases: &[PathBuf]) -> InstallFolder {
+    let Some(folder) = rule.folders.get(scope) else { return InstallFolder::NotYet };
+    let want = lower_parts(folder);
+    let parts: Vec<&str> = folder.split(['/', '\\']).filter(|c| !c.is_empty()).collect();
+    let below = |base: &PathBuf| -> Vec<PathBuf> {
+        // The most of the folder's leading parts the base already ends with.
+        let k = (0..want.len()).rev().find(|&k| ends_with(base, &want[..k])).unwrap_or(0);
+        parts[k..].iter().fold(vec![base.clone()], |at, part| match *part {
+            ANY => at.iter().flat_map(|d| folders_in(d)).collect(),
+            name => at.into_iter().map(|d| d.join(name)).collect(),
+        })
+    };
+    let named: Vec<PathBuf> = bases.iter().filter_map(|b| b.ancestors().find(|a| ends_with(a, &want))).map(Path::to_path_buf).collect();
+    let mut found: Vec<PathBuf> = Vec::new();
+    for dir in if named.is_empty() { bases.iter().flat_map(below).collect() } else { named } {
+        let same = |x: &PathBuf| crate::util::same_path(&x.to_string_lossy(), &dir.to_string_lossy());
+        if dir.is_dir() && !found.iter().any(same) {
+            found.push(dir);
+        }
+    }
+    match found.len() {
+        0 => InstallFolder::NotYet,
+        1 => InstallFolder::One(found.remove(0)),
+        _ => InstallFolder::Several,
+    }
+}
+
+/// The folders in `dir`, hidden ones aside.
+fn folders_in(dir: &Path) -> Vec<PathBuf> {
+    let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    entries.filter(|e| !e.file_name().to_string_lossy().starts_with('.')).map(|e| e.path()).filter(|p| p.is_dir()).collect()
 }
 
 /// The rule's folder for a version on this device: where its saves are now
 /// (`files`), or else below one of its save locations (`roots`) where it
-/// exists (`…/StardewValley` + `Saves`).
+/// exists (`…/StardewValley` + `Saves`). Not for a folder each install names
+/// itself: that is [`install_folder`]'s, with the version's save locations.
 pub fn folder_on_device(rule: &Rule, scope: &str, files: &[LocalFile], roots: &BTreeMap<String, PathBuf>) -> Option<PathBuf> {
     let folder = rule.folders.get(scope)?;
     if folder == NXSAVE {
         return roots.iter().find(|(name, p)| matches!(switch::parse_root(name), Some((SaveKind::Account, _))) && p.is_dir()).map(|(_, p)| p.clone());
+    }
+    if rule.per_install(scope) {
+        return None;
     }
     let want = lower_parts(folder);
     let parts: Vec<&str> = folder.split(['/', '\\']).filter(|c| !c.is_empty()).collect();
@@ -802,6 +900,70 @@ lines:
         assert_eq!(folder_on_device(r, "switch", &[], &roots), None);
         std::fs::create_dir_all(&nx).unwrap();
         assert_eq!(folder_on_device(r, "switch", &[], &roots), Some(nx));
+    }
+
+    const PER_INSTALL: &str = "id: demo
+name: Demo
+ids: [name:demo]
+lines:
+  - id: main
+    platforms:
+      switch: { saves: \"{nxsave}\" }
+      port: { saves: profile/save/* }
+";
+
+    #[test]
+    fn a_folder_each_install_names_itself() {
+        let r = parse("demo.yaml", PER_INSTALL).unwrap();
+        assert!(r.per_install("port") && !r.per_install("switch") && !r.per_install("pc"));
+        assert_eq!(relative(&r, "port", "install/game/Profile/save/0a1b/slot/a.sav", None).as_deref(), Some("slot/a.sav"));
+        assert_eq!(relative(&r, "port", "install/game/profile/save/a.sav", None), None, "beside the folders");
+        assert_eq!(relative(&r, "port", "install/game/profile/account.uid", None), None);
+        assert!(is_folder(&r, "port", "install/game/profile/save/0a1b"));
+        assert!(!is_folder(&r, "port", "install/game/profile/save") && !is_folder(&r, "port", "install/game/profile/save/0a1b/slot"));
+
+        // The saves of two installs are never one save.
+        let saves = |paths: &[&str]| {
+            let files: Vec<(&str, usize)> = paths.iter().enumerate().map(|(i, p)| (*p, i)).collect();
+            saves_of(&r, "port", files, &BTreeMap::new()).len()
+        };
+        assert_eq!(saves(&["install/profile/save/aa/a.sav", "install/profile/save/AA/b.sav", "install/profile/account.uid"]), 2);
+        assert_eq!(saves(&["install/profile/save/aa/a.sav", "install/profile/save/bb/a.sav"]), 0);
+    }
+
+    #[test]
+    fn finds_the_folder_of_this_install() {
+        let tmp = tempfile::tempdir().unwrap();
+        let r = parse("demo.yaml", PER_INSTALL).unwrap();
+        let game = tmp.path().join("game");
+        let save = game.join("profile").join("save");
+        let at = |bases: &[&Path]| install_folder(&r, "port", &bases.iter().map(|p| p.to_path_buf()).collect::<Vec<_>>());
+        assert_eq!(at(&[&save]), InstallFolder::NotYet);
+        std::fs::create_dir_all(&save).unwrap();
+        std::fs::write(save.join("note.txt"), "a file is no folder").unwrap();
+        assert_eq!(at(&[&save, &game]), InstallFolder::NotYet);
+        std::fs::create_dir_all(save.join("aa").join("slot")).unwrap();
+        // Whichever part of it a save location names, and however many do.
+        for bases in [&[save.as_path()][..], &[&game], &[&game.join("profile"), &save], &[&save.join("aa")], &[&save.join("aa").join("slot")]] {
+            assert_eq!(at(bases), InstallFolder::One(save.join("aa")), "{bases:?}");
+        }
+        // A second one, empty or not: nobody's guess. The one that is named is it.
+        std::fs::create_dir_all(save.join("bb")).unwrap();
+        assert_eq!(at(&[&save]), InstallFolder::Several);
+        assert_eq!(at(&[&save.join("bb"), &game.join("profile")]), InstallFolder::One(save.join("bb")));
+        assert_eq!(at(&[&save.join("bb"), &save.join("aa")]), InstallFolder::Several);
+        // Never by the other way of looking, which knows one name.
+        let roots = BTreeMap::from([("install".to_string(), save.clone())]);
+        assert_eq!(folder_on_device(&r, "port", &[], &roots), None);
+    }
+
+    #[test]
+    fn a_wildcard_is_one_whole_folder() {
+        let with = |saves: &str| parse("demo.yaml", &PER_INSTALL.replace("profile/save/*", saves));
+        assert!(with("profile/*/save").is_ok());
+        for bad in ["\"*\"", "\"*/save\"", "save/*/*", "save/a*", "save/**", "save/?", "save/[ab]"] {
+            assert!(with(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

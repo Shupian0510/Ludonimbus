@@ -1,0 +1,22 @@
+# Cadence of Hyrule: Cadence of Recomp keeps the file of the Switch's save
+# (savedata.xml) in profile/save/<account id>, an id each install makes up when it first
+# starts.
+# How a game's rule is written: rules/README.md.
+id: cadence-of-hyrule
+name: Cadence of Hyrule
+names:
+  zh-CN: 节奏海拉鲁
+ids:
+  - nx:01000B900D8B0000
+  - adapter:cadence-pc-recomp
+lines:
+  - id: main
+    platforms:
+      switch: { saves: "{nxsave}" }
+      cadence-pc-recomp: { saves: profile/save/* }
+    checked:
+      cadence-pc-recomp-switch: >-
+        untested. SilvioDiaz/cadence-pc-recomp runtime/fs_host.c (2026-12-13): the
+        save is the folder profile/save/<account id> beside cadence.exe. The file
+        name is the Switch's (WerWolv/EdiZon_CheatsConfigsAndScripts). The game is
+        update 1.5.0. Not yet tried with Ludonimbus.

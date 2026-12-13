@@ -1,0 +1,21 @@
+# Xenoblade Chronicles 2: XC2 Recomp keeps the files of the Switch's save
+# (bf2savefile.sav, bf2option.sav) in profile/save/<account id>, an id each install makes up when it first
+# starts.
+# How a game's rule is written: rules/README.md.
+id: xenoblade-chronicles-2
+name: Xenoblade Chronicles 2
+names:
+  zh-CN: 异度神剑2
+ids:
+  - nx:0100E95004038000
+  - adapter:xc2-recomp-2
+lines:
+  - id: main
+    platforms:
+      switch: { saves: "{nxsave}" }
+      xc2-recomp-2: { saves: profile/save/* }
+    checked:
+      xc2-recomp-2-switch: >-
+        untested. AksharDP/xc2-recomp .github/ISSUE_TEMPLATE/bug.yml (2026-12-13):
+        the save is in profile\save\<account id>\ beside xc2.exe (bf2savefile.sav,
+        bf2option.sav). The game is update 3.0.1. Not yet tried with Ludonimbus.

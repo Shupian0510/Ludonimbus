@@ -531,6 +531,22 @@ mod tests {
         assert!(!mistaken(z, &tmp.path().join("gone").join("lasrecomp.exe")), "nothing to go by");
         assert!(!mistaken(z, Path::new("recomplauncher.exe")));
         assert!(!mistaken(find("mhgurecomp").unwrap(), &las));
+
+        // So is `totk.exe`: Tera Recomp (Pokémon Scarlet and Violet) comes
+        // from the Tears of the Kingdom one and kept its program's name.
+        let totk = |name: &str, beside: &[&str]| {
+            let dir = tmp.path().join(name).join("game");
+            for b in beside {
+                std::fs::create_dir_all(dir.join(b)).unwrap();
+            }
+            std::fs::write(dir.join("totk.exe"), "MZ").unwrap();
+            dir.join("totk.exe")
+        };
+        let zelda = totk("TotK Recomp", &["profile", "build-kit"]);
+        let pokemon = totk("Tera Recomp", &["profile"]);
+        assert_eq!(key(&zelda), Some("totk-pc-recomp"));
+        assert_eq!(key(&pokemon), Some("tera-recomp"));
+        assert!(mistaken(find("totk-pc-recomp").unwrap(), &pokemon));
     }
 
     #[test]

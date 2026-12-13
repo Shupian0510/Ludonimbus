@@ -321,7 +321,10 @@ fn turn_on(ctx: &Ctx, h: &Here, t: &CardVersion) -> Result<Outcome> {
                 h.try_out(&s).with_context(|| crate::tr!("这里的存档转换不了，没有打开", "The saves here can't be converted, so this wasn't turned on"))?;
                 return share(ctx, h, &s);
             }
-            Ok(s) => bail!(no_fit(s.fit, t)),
+            Ok(s) => match join::which_folder(h.game).filter(|_| s.fit == Fit::NeedsSaves) {
+                Some(which) => return Err(which),
+                None => bail!(no_fit(s.fit, t)),
+            },
             // Nothing there yet: that version can come here.
             Err(Never::Empty) if h.line.is_some() => {}
             Err(why) => bail!(never(why, t)),

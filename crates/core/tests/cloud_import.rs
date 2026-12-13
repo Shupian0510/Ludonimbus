@@ -11,7 +11,7 @@ use ludonimbus_core::discover::{self, Found};
 use ludonimbus_core::presence::{Have, Presence};
 use ludonimbus_core::snapshot::Trigger;
 use ludonimbus_core::sync::{self, Ctx, Outcome, Resolution};
-use ludonimbus_core::{games, savelib, state, steam, wrapped};
+use ludonimbus_core::{games, savelib, saveplaces, state, steam, transfer, wrapped};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
@@ -544,4 +544,271 @@ fn a_switch_save_goes_into_the_recompilation() {
     write(&other, b"exe");
     let (ends, _) = import(&[Item { key: "prime".into(), found: None, exe: Some(other) }]);
     assert!(matches!(&ends[0].step, Step::Failed { message } if message.contains("Ryujinx")), "{:?}", ends[0].step);
+}
+
+/// Xenoblade Chronicles 2 on the Switch, whose recompilation keeps saves in
+/// `profile/save/<account id>`, an id every install makes up for itself.
+const XC2: &str = "0100e95004038000";
+
+fn xc2_on_the_switch(tmp: &Path, save: &str) {
+    let nand = tmp.join("nand").join("xc2");
+    write(&nand.join("bf2savefile.sav"), save.as_bytes());
+    let mut g = entry("xc2", &nand.join("none.exe"));
+    g.name = "Xenoblade Chronicles 2".into();
+    g.exe = None;
+    g.saves = vec![format!("{{nxsave-{XC2}}}/**")];
+    g.roots.insert(format!("nxsave-{XC2}"), nand.to_string_lossy().into_owned());
+    config::update(|c| {
+        c.games.push(g);
+        Ok(())
+    })
+    .unwrap();
+    upload("xc2");
+}
+
+/// XC2 Recomp as RecompLauncher installs it, added from the cloud's card.
+/// Its key and the folder its installs' save folders are in.
+fn xc2_recomp(tmp: &Path, name: &str, folders: &[&str]) -> (String, PathBuf, Step) {
+    device(tmp, name);
+    read_list();
+    let exe = tmp.join(name).join("XC2").join("game").join("xc2.exe");
+    write(&exe, b"exe");
+    let saves = exe.with_file_name("profile").join("save");
+    for f in folders {
+        fs::create_dir_all(saves.join(f)).unwrap();
+    }
+    let (ends, _) = import(&[Item { key: "xc2".into(), found: None, exe: Some(exe) }]);
+    (ends[0].added.clone().unwrap(), saves, ends[0].step.clone())
+}
+
+fn sync_now(key: &str, how: Resolution) -> anyhow::Result<Outcome> {
+    let ctx = Ctx::load().unwrap();
+    sync::sync(&ctx, &ctx.game(key).unwrap(), how, Trigger::SyncNow)
+}
+
+fn read(path: &Path) -> String {
+    fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+/// The folders in `dir`, and how many files are below it.
+fn inside(dir: &Path) -> (Vec<String>, usize) {
+    let mut names: Vec<String> = fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    names.sort();
+    (names, walkdir::WalkDir::new(dir).into_iter().flatten().filter(|e| e.file_type().is_file()).count())
+}
+
+/// A folder each install names itself: the one this install has, never
+/// another device's, also where the user's other device already has the
+/// version on the Switch's line. An install that never ran has none, so
+/// nothing is written until it has.
+#[test]
+fn a_switch_save_goes_into_the_folder_the_install_made() {
+    let _one = one();
+    let dir = tempfile::tempdir().unwrap();
+    let tmp = dir.path();
+    device(tmp, "a");
+    xc2_on_the_switch(tmp, "from the Switch");
+
+    for (n, started) in [false, true, false].into_iter().enumerate() {
+        let (name, uid) = (format!("b{n}"), format!("{n:032x}"));
+        let folders: &[&str] = if started { &[&uid] } else { &[] };
+        let (key, saves, step) = xc2_recomp(tmp, &name, folders);
+        if !started {
+            assert_eq!(step, Step::Added, "{name}");
+            for _ in 0..2 {
+                // However often it is asked for, whatever it says.
+                let _ = sync_now(&key, Resolution::Auto);
+                assert_eq!(inside(&saves), (vec![], 0), "{name}: nothing is written on a guess");
+            }
+            fs::create_dir_all(saves.join(&uid)).unwrap();
+            let o = sync_now(&key, Resolution::Auto).unwrap();
+            assert!(matches!(o, Outcome::Pulled { .. }), "{name}: {o:?}");
+        } else {
+            assert_eq!(step, Step::Taken, "{name}");
+        }
+        assert_eq!(inside(&saves), (vec![uid.clone()], 1), "{name}: only in its own folder");
+        assert_eq!(read(&saves.join(&uid).join("bf2savefile.sav")), "from the Switch", "{name}");
+        let g = config::load().unwrap().game(&key).unwrap().clone();
+        assert_eq!(g.adapter.as_deref(), Some("xc2-recomp-2"), "{name}");
+        assert_eq!(g.bind.iter().map(|b| b.local.clone()).collect::<Vec<_>>(), [format!("install/game/profile/save/{uid}")], "{name}");
+
+        // What is played there goes on on the Switch's line.
+        write(&saves.join(&uid).join("bf2savefile.sav"), format!("played on {name}").as_bytes());
+        upload(&key);
+        device(tmp, "a");
+        let o = sync_now("xc2", Resolution::Auto).unwrap();
+        assert!(matches!(o, Outcome::Pulled { .. }), "{name}: {o:?}");
+        assert_eq!(read(&tmp.join("nand/xc2/bf2savefile.sav")), format!("played on {name}"));
+        write(&tmp.join("nand/xc2/bf2savefile.sav"), b"from the Switch");
+        upload("xc2");
+    }
+}
+
+/// Several such folders: nothing says which one the game uses, so it doesn't
+/// join the line, nothing is written into any, and the two are never taken
+/// for one save. The folder the user picks is the one.
+#[test]
+fn several_folders_of_installs_are_never_mixed() {
+    let _one = one();
+    let dir = tempfile::tempdir().unwrap();
+    let tmp = dir.path();
+    device(tmp, "a");
+    xc2_on_the_switch(tmp, "from the Switch");
+
+    let (key, saves, step) = xc2_recomp(tmp, "b", &["aa", "bb"]);
+    assert_eq!(step, Step::Added);
+    let _ = sync_now(&key, Resolution::Auto);
+    assert_eq!(inside(&saves), (vec!["aa".into(), "bb".into()], 0));
+    assert!(config::load().unwrap().game(&key).unwrap().bind.is_empty());
+    // Nor does a transfer by hand pick one: it asks for the folder.
+    let ctx = Ctx::load().unwrap();
+    let id = ctx.cloud().unwrap().list_snapshots("xc2").unwrap()[0].id.clone();
+    let asks = |base: Option<&Path>| transfer::plan_version(&ctx, "xc2", &id, &key, base).unwrap().needs_folder;
+    assert!(asks(None) && !asks(Some(&saves.join("bb"))));
+
+    // Picked on the game's page: that one.
+    saveplaces::change(&key, Some(&saves), &saves.join("bb")).unwrap();
+    let o = sync_now(&key, Resolution::Auto).unwrap();
+    assert!(matches!(o, Outcome::Pulled { .. }), "{o:?}");
+    assert_eq!(inside(&saves.join("aa")).1, 0);
+    assert_eq!(read(&saves.join("bb/bf2savefile.sav")), "from the Switch");
+
+    // A second one that turns up once it syncs: nothing more is read or
+    // written until the user says which.
+    let (key, saves, _) = xc2_recomp(tmp, "c", &["cc"]);
+    assert_eq!(read(&saves.join("cc/bf2savefile.sav")), "from the Switch");
+    write(&saves.join("dd/bf2savefile.sav"), b"another account");
+    for how in [Resolution::Auto, Resolution::UseCloud(None), Resolution::UseLocal(None)] {
+        let e = sync_now(&key, how.clone()).expect_err("which of the two?");
+        assert!(format!("{e:#}").contains("several save folders") || format!("{e:#}").contains("好几个存档文件夹"), "{how:?}: {e:#}");
+    }
+    let ctx = Ctx::load().unwrap();
+    assert!(sync::check(&ctx, &ctx.game(&key).unwrap()).message.is_some());
+    assert_eq!(read(&saves.join("cc/bf2savefile.sav")), "from the Switch");
+    assert_eq!(read(&saves.join("dd/bf2savefile.sav")), "another account");
+    device(tmp, "a");
+    let o = sync_now("xc2", Resolution::Auto).unwrap();
+    assert!(matches!(o, Outcome::UpToDate), "nothing went up: {o:?}");
+}
+
+/// Installed again, the game has another folder: it gets the line's saves,
+/// the folder that is gone isn't made again, and the saves that went with it
+/// don't count as deleted. With other saves in the new one, the user says.
+#[test]
+fn an_install_made_again_gets_its_saves_back() {
+    let _one = one();
+    let dir = tempfile::tempdir().unwrap();
+    let tmp = dir.path();
+    device(tmp, "a");
+    xc2_on_the_switch(tmp, "from the Switch");
+    let (key, saves, _) = xc2_recomp(tmp, "b", &["aa"]);
+    assert_eq!(read(&saves.join("aa/bf2savefile.sav")), "from the Switch");
+
+    // Gone, and not started yet: nothing goes up, nothing is made.
+    fs::remove_dir_all(saves.parent().unwrap()).unwrap();
+    let ctx = Ctx::load().unwrap();
+    let o = sync::sync(&ctx, &ctx.game(&key).unwrap(), Resolution::Auto, Trigger::PreLaunch).unwrap();
+    assert!(matches!(o, Outcome::NothingToSave), "{o:?}");
+    assert!(sync_now(&key, Resolution::Auto).is_err(), "asked for: says what to do");
+    assert!(!saves.exists());
+
+    fs::create_dir_all(saves.join("bb")).unwrap();
+    let o = sync_now(&key, Resolution::Auto).unwrap();
+    assert!(matches!(o, Outcome::Pulled { .. }), "{o:?}");
+    assert_eq!(inside(&saves), (vec!["bb".into()], 1));
+    assert_eq!(read(&saves.join("bb/bf2savefile.sav")), "from the Switch");
+
+    // Again, and played before the next sync.
+    fs::remove_dir_all(&saves).unwrap();
+    write(&saves.join("cc/bf2savefile.sav"), b"a new start");
+    let o = sync_now(&key, Resolution::Auto).unwrap();
+    assert!(matches!(o, Outcome::Conflict { .. }), "{o:?}");
+    assert_eq!(read(&saves.join("cc/bf2savefile.sav")), "a new start");
+}
+
+/// The other way round: the Switch shares the line of the recompilation,
+/// whose folder on the line is the one its install made up. Installed again
+/// there and its new saves kept, the line has them in another folder: the
+/// Switch goes on with that one, and its save is never taken for deleted.
+#[test]
+fn a_switch_follows_the_folder_on_the_recompilations_line() {
+    let _one = one();
+    let dir = tempfile::tempdir().unwrap();
+    let tmp = dir.path();
+    device(tmp, "b");
+    let exe = tmp.join("b/XC2/game/xc2.exe");
+    write(&exe, b"exe");
+    let profile = exe.with_file_name("profile");
+    write(&profile.join("account.uid"), b"aa");
+    write(&profile.join("save/aa/bf2savefile.sav"), b"from the PC");
+    let mut g = entry("xc2", &exe);
+    g.name = "Xenoblade Chronicles 2".into();
+    g.adapter = Some("xc2-recomp-2".into());
+    g.install = Some(tmp.join("b/XC2"));
+    g.saves = Vec::new();
+    config::update(|c| {
+        c.games.push(g);
+        Ok(())
+    })
+    .unwrap();
+    upload("xc2");
+
+    device(tmp, "a");
+    read_list();
+    let nand = tmp.join("nand/xc2");
+    fs::create_dir_all(&nand).unwrap();
+    let mut g = entry("xc2-switch", &nand.join("none.exe"));
+    g.name = "Xenoblade Chronicles 2".into();
+    g.exe = None;
+    g.saves = vec![format!("{{nxsave-{XC2}}}/**")];
+    g.roots.insert(format!("nxsave-{XC2}"), nand.to_string_lossy().into_owned());
+    config::update(|c| {
+        c.games.push(g);
+        Ok(())
+    })
+    .unwrap();
+    let o = sync_now("xc2-switch", Resolution::Auto).unwrap();
+    assert!(matches!(o, Outcome::Pulled { .. }), "{o:?}");
+    assert_eq!(read(&nand.join("bf2savefile.sav")), "from the PC");
+    assert_eq!(inside(&nand).1, 1, "the install's account id stays there");
+
+    device(tmp, "b");
+    fs::remove_dir_all(&profile).unwrap();
+    write(&profile.join("account.uid"), b"bb");
+    write(&profile.join("save/bb/bf2savefile.sav"), b"installed again");
+    upload("xc2");
+
+    device(tmp, "a");
+    let o = sync_now("xc2-switch", Resolution::Auto).unwrap();
+    let files = read(&nand.join("bf2savefile.sav"));
+    assert!(matches!(o, Outcome::Conflict { .. } | Outcome::Pulled { .. }), "{o:?}");
+    if matches!(o, Outcome::Conflict { .. }) {
+        assert_eq!(files, "from the PC");
+        sync_now("xc2-switch", Resolution::UseCloud(None)).unwrap();
+    }
+    assert_eq!(read(&nand.join("bf2savefile.sav")), "installed again");
+    let canon = |key: &str| config::load().unwrap().game(key).unwrap().bind.iter().map(|b| b.canon.clone()).collect::<Vec<_>>();
+    assert_eq!(canon("xc2-switch"), ["install/game/profile/save/bb"]);
+    write(&nand.join("bf2savefile.sav"), b"played on the Switch");
+    upload("xc2-switch");
+    device(tmp, "b");
+    let o = sync_now("xc2", Resolution::Auto).unwrap();
+    assert!(matches!(o, Outcome::Pulled { .. }), "{o:?}");
+    assert_eq!(inside(&profile.join("save")), (vec!["bb".into()], 1));
+    assert_eq!(read(&profile.join("save/bb/bf2savefile.sav")), "played on the Switch");
+    assert_eq!(read(&profile.join("account.uid")), "bb");
+
+    // The saves of two installs in one version: nothing says which is the
+    // Switch's, so nothing of either comes, and nothing goes up.
+    write(&profile.join("save/cc/bf2savefile.sav"), b"another install");
+    write(&profile.join("save/bb/bf2savefile.sav"), b"played on the PC");
+    upload("xc2");
+    device(tmp, "a");
+    for how in [Resolution::Auto, Resolution::UseCloud(None), Resolution::UseLocal(None)] {
+        assert!(sync_now("xc2-switch", how.clone()).is_err(), "{how:?}");
+    }
+    assert_eq!(read(&nand.join("bf2savefile.sav")), "played on the Switch");
+    device(tmp, "b");
+    let o = sync_now("xc2", Resolution::Auto).unwrap();
+    assert!(matches!(o, Outcome::UpToDate), "{o:?}");
 }

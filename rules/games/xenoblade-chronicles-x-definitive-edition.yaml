@@ -1,0 +1,23 @@
+# Xenoblade Chronicles X: Definitive Edition: XCX Recomp keeps the files of the
+# Switch's save (sts/game/gamedata01 …) in profile/save/<account id>, an id each install makes up when it first
+# starts. Its own extra save pages
+# (gamedata04 and up) are in the same folder; a Switch doesn't show those.
+# How a game's rule is written: rules/README.md.
+id: xenoblade-chronicles-x-definitive-edition
+name: "Xenoblade Chronicles X: Definitive Edition"
+names:
+  zh-CN: 异度神剑X 终极版
+ids:
+  - nx:0100453019AA8000
+  - adapter:xcx-recomp
+lines:
+  - id: main
+    platforms:
+      switch: { saves: "{nxsave}" }
+      xcx-recomp: { saves: profile/save/* }
+    checked:
+      xcx-recomp-switch: >-
+        untested. jmars125/xcx-recomp runtime/fs_host.c and save_pages.h
+        (2026-12-13): the save is the folder profile/save/<account id> beside
+        xcx.exe, with sts/game/gamedata01 to 03 as the game names them. The game is
+        update 2.0.0. Not yet tried with Ludonimbus.

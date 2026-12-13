@@ -1,0 +1,22 @@
+# Pikmin 4: Pluckomp keeps the files of the Switch's save (config.sav,
+# A/single.sav …) in profile/save/<account id>, an id each install makes up when it first
+# starts.
+# How a game's rule is written: rules/README.md.
+id: pikmin-4
+name: Pikmin 4
+names:
+  zh-CN: 皮克敏4
+ids:
+  - nx:0100B7C00933A000
+  - adapter:pluckomp
+lines:
+  - id: main
+    platforms:
+      switch: { saves: "{nxsave}" }
+      pluckomp: { saves: profile/save/* }
+    checked:
+      pluckomp-switch: >-
+        untested. TheDemandingNinja/Pluckomp runtime/fs_host.c and
+        installer/src/tasks.c (2026-12-13): the save is the folder
+        profile/save/<account id> beside the launcher. The game is update 2.0.0. Not
+        yet tried with Ludonimbus.

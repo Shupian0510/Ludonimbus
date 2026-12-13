@@ -1442,6 +1442,7 @@ pub fn apply_dir(dir: &Path, files: &[FileEntry], how: &Restore, game: &GameEntr
 /// `content(path, out)` writes the content of the snapshot's file `path`.
 fn apply_with(files: &[FileEntry], how: &Restore, game: &GameEntry, content: &mut dyn FnMut(&str, &mut File) -> Result<()>) -> Result<Vec<String>> {
     from_newer(game)?;
+    crate::join::folder_ready(game)?;
     if bind::has_wgs(&game.bind) {
         return apply_coded(files, how, game, content);
     }

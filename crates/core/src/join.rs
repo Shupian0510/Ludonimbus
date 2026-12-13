@@ -53,6 +53,14 @@
 //! no place for them, and a version it uploads carries them over unchanged
 //! from the version it is based on (`sync`).
 //!
+//! Where each install names that folder itself ([`Rule::per_install`]: the
+//! account id a recompilation makes up), the folder here is looked for anew
+//! whenever the game's saves are about to be read or written
+//! ([`at_its_folder`], [`folder_ready`]), and the one on the line whenever
+//! the line's newest version has another ([`follow_folder`]). While the game
+//! hasn't made it, or with more than one, nothing is bound and nothing
+//! written.
+//!
 //! Where the rule gives the two platforms different save formats, the
 //! bindings say which ([`bind::Codec::Convert`]): the saves are converted on
 //! this version's side with every sync ([`crate::converted`]). That is never on
@@ -63,7 +71,7 @@ use crate::bind::{self, Bind, Proposal};
 use crate::cloud::v2::LineBind;
 use crate::cloud::{self, library, saves, upgrade, CardVersion, Cloud, CloudGame, LineSpot};
 use crate::config::{self, AppConfig, GameEntry};
-use crate::crosssaves::{self, Rule};
+use crate::crosssaves::{self, InstallFolder, Rule};
 use crate::snapshot;
 use crate::sync::{self, Ctx, Gate, Outcome};
 use crate::{logger, savelib, spec, state, switch, versions, wgs};
@@ -71,6 +79,7 @@ use anyhow::{anyhow, bail, Result};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use ts_rs::TS;
 
 /// Whether a version can share a line.
@@ -275,10 +284,190 @@ fn rule_folder(rule: &Rule, scope: &str, paths: &[String], roots: &BTreeMap<Stri
     found
 }
 
+/// The folder of this install for the rule's saves where each install names
+/// its own: on disk, and among the version's own paths. `None` when the rule
+/// gives the folder a fixed name.
+fn own_folder(game: &GameEntry, rule: &Rule) -> Option<(InstallFolder, Option<String>)> {
+    let scope = savelib::save_scope(game);
+    if !rule.per_install(&scope) {
+        return None;
+    }
+    let roots = spec::resolve_roots(game, &spec::effective(game)).unwrap_or_default();
+    let bases: Vec<(String, PathBuf)> = snapshot::bases_here(game)
+        .into_iter()
+        .filter_map(|b| {
+            let (root, rest) = b.split_once('/').unwrap_or((&b, ""));
+            let at = spec::resolve_root_name(root, &roots)?;
+            let abs = rest.split('/').filter(|c| !c.is_empty()).fold(at, |p, c| p.join(c));
+            Some((b.clone(), abs))
+        })
+        .collect();
+    let found = crosssaves::install_folder(rule, &scope, &bases.iter().map(|(_, p)| p.clone()).collect::<Vec<_>>());
+    let logical = match &found {
+        InstallFolder::One(dir) => bases.iter().find_map(|(logical, base)| {
+            if let Ok(below) = dir.strip_prefix(base) {
+                let below = below.components().map(|c| c.as_os_str().to_string_lossy().into_owned());
+                return Some(std::iter::once(logical.clone()).chain(below).collect::<Vec<_>>().join("/"));
+            }
+            // The save location is in the folder itself.
+            let deeper = base.strip_prefix(dir).ok()?.components().count();
+            let parts: Vec<&str> = logical.split('/').collect();
+            (parts.len() > deeper + 1).then(|| parts[..parts.len() - deeper].join("/"))
+        }),
+        _ => None,
+    };
+    Some((found, logical))
+}
+
+/// The rule's folder for `game` on this device, for saves that are written
+/// there once ([`crate::transfer`]): as [`crosssaves::folder_on_device`]
+/// finds it, or the one folder of this install. `None`: the user says.
+pub(crate) fn rule_dir(game: &GameEntry, rule: &Rule, files: &[snapshot::LocalFile], roots: &BTreeMap<String, PathBuf>) -> Option<PathBuf> {
+    match own_folder(game, rule) {
+        Some((InstallFolder::One(dir), _)) => Some(dir),
+        Some(_) => None,
+        None => crosssaves::folder_on_device(rule, &savelib::save_scope(game), files, roots),
+    }
+}
+
+/// Why a version whose install names its save folder itself can't be read or
+/// written now. Nothing was.
+fn no_folder(game: &GameEntry, found: &InstallFolder) -> anyhow::Error {
+    match found {
+        // While it syncs with another version its folder can't be changed.
+        InstallFolder::Several if !game.bind.is_empty() => anyhow!(crate::tr!(
+            "「{}」在这台设备上有好几个存档文件夹，分不清游戏用的是哪一个。先关掉和别的版本的同步，在游戏页的「存档位置」里换成游戏用的那个，再打开同步。什么也没有写入",
+            "\"{}\" has several save folders on this device, and nothing says which one the game uses. Turn off syncing with the other version, choose the folder the game uses under \"Save location\" on its page, then turn syncing on again. Nothing was written",
+            game.name
+        )),
+        InstallFolder::Several => anyhow!(crate::tr!(
+            "「{}」在这台设备上有好几个存档文件夹，分不清游戏用的是哪一个。在游戏页的「存档位置」里换成游戏用的那个，再试一次。什么也没有写入",
+            "\"{}\" has several save folders on this device, and nothing says which one the game uses. Choose the one it uses under \"Save location\" on its page and try again. Nothing was written",
+            game.name
+        )),
+        _ => anyhow!(crate::tr!(
+            "「{}」在这台设备上还没有存档文件夹，游戏第一次启动时才会建。启动一次游戏，再同步。什么也没有写入",
+            "\"{}\" has no save folder on this device yet: the game makes it when it first starts. Start the game once, then sync. Nothing was written",
+            game.name
+        )),
+    }
+}
+
+/// Several folders here could be the game's, for a version that can't be
+/// matched with a line because of that ([`Fit::NeedsSaves`]).
+pub(crate) fn which_folder(game: &GameEntry) -> Option<anyhow::Error> {
+    let (found, _) = own_folder(game, crosssaves::rule_for(game)?)?;
+    (found == InstallFolder::Several).then(|| no_folder(game, &found))
+}
+
+/// Whether the folder a version reads its line through is there to be read
+/// and written: for one whose install names it itself, exactly the one
+/// folder it has now. Everything else is always ready: a restore makes a
+/// folder whose name is known. What writes saves asks first
+/// ([`snapshot::apply`]), so that no folder of an install that is gone is
+/// ever made again, and none is picked out of several.
+pub(crate) fn folder_ready(game: &GameEntry) -> Result<()> {
+    let Some((found, logical)) = by_rule(game).and_then(|rule| own_folder(game, rule)) else { return Ok(()) };
+    match logical {
+        Some(dir) if game.bind.iter().all(|b| b.local.eq_ignore_ascii_case(&dir)) => Ok(()),
+        Some(_) => Err(no_folder(game, &InstallFolder::NotYet)),
+        None => Err(no_folder(game, &found)),
+    }
+}
+
+/// What [`folder_ready`] says when there are several folders: what a check
+/// shows. The game not having made one yet is nothing to show.
+pub(crate) fn several_folders(game: &GameEntry) -> Option<anyhow::Error> {
+    by_rule(game).and_then(|rule| own_folder(game, rule)).filter(|(found, _)| *found == InstallFolder::Several).map(|(found, _)| no_folder(game, &found))
+}
+
+/// Whether the game hasn't made the folder its line's saves go into yet
+/// ([`folder_ready`]): there is nothing to sync until it has.
+pub(crate) fn not_started(game: &GameEntry) -> bool {
+    by_rule(game).and_then(|rule| own_folder(game, rule)).is_some_and(|(found, _)| found == InstallFolder::NotYet)
+}
+
+/// The game with the save folder of this install as it is now: installed
+/// again, it has another one ([`Rule::per_install`]). What this device
+/// synced before was about the folder that is gone, so the next sync is a
+/// first sync with the line: an install without saves gets the line's, and
+/// saves that differ are a conflict the user settles. They never count as
+/// the line's saves with files deleted.
+pub(crate) fn at_its_folder(game: GameEntry) -> GameEntry {
+    let Some((InstallFolder::One(_), Some(dir))) = by_rule(&game).and_then(|rule| own_folder(&game, rule)) else { return game };
+    if game.bind.iter().all(|b| b.local.eq_ignore_ascii_case(&dir)) {
+        return game;
+    }
+    let binds: Vec<Bind> = game.bind.iter().map(|b| Bind { local: dir.clone(), ..b.clone() }).collect();
+    rebound(&game, binds, "this install keeps its saves in another folder now").unwrap_or(game)
+}
+
+/// Note the bindings `binds` for a game whose folder, here or on the line,
+/// is another one now; its next sync is a first one.
+fn rebound(game: &GameEntry, binds: Vec<Bind>, why: &str) -> Result<GameEntry> {
+    let key = game.key.as_str();
+    let noted = change(key, |g| g.bind = binds.clone()).and_then(|_| sync::start_over(key));
+    if let Err(e) = noted {
+        log(format!("{key}: could not note its folders: {e:#}"));
+        return Err(e);
+    }
+    log(format!("{key}: {why}: {}", binds.iter().map(|b| format!("{} -> {}", b.canon, b.local)).collect::<Vec<_>>().join(", ")));
+    Ok(GameEntry { bind: binds, ..game.clone() })
+}
+
+/// The folders of installs that hold the rule's saves among the paths of a
+/// version of a line of platform `there`.
+fn folders_of(rule: &Rule, there: &str, paths: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for p in paths {
+        let Some(rel) = crosssaves::relative(rule, there, p, None) else { continue };
+        let Some(dir) = p.len().checked_sub(rel.len() + 1).and_then(|n| p.get(..n)) else { continue };
+        if !out.iter().any(|d| d.eq_ignore_ascii_case(dir)) {
+            out.push(dir.to_string());
+        }
+    }
+    out
+}
+
+/// For a version that shares the line of one whose installs name their save
+/// folder themselves: the folder in the line's newest version, where that is
+/// another one than the bindings say (the user kept another install's saves
+/// in a conflict). Read through the old folder the line would look as if all
+/// its saves had been deleted. `keep`: note it (a sync; the next one is a
+/// first sync then); otherwise only for this look (a check). An error when
+/// the version has the saves of several installs.
+pub(crate) fn follow_folder(cloud: &Cloud, game: &GameEntry, line: &cloud::OpenLine, keep: bool) -> Result<Option<GameEntry>> {
+    let Some(rule) = by_rule(game) else { return Ok(None) };
+    let Some(there) = line_scope(game).filter(|s| rule.per_install(s)) else { return Ok(None) };
+    let usable = line.view.usable();
+    let Some(paths) = usable.head_entries().last().and_then(|head| crate::placement::paths_of(cloud, line, &head.id)) else { return Ok(None) };
+    let found = folders_of(rule, &there, &paths);
+    let [dir] = &found[..] else {
+        if found.is_empty() {
+            return Ok(None);
+        }
+        bail!(crate::tr!(
+            "「{}」同步的存档在云端分在 {} 个文件夹里，是不同安装各自的存档，分不清该用哪一份。在游戏页的「同步」里把那个版本关掉，或者在那台设备上恢复一个旧版本。什么也没有写入",
+            "The saves \"{}\" syncs with are in {} folders in the cloud, each of another install, and nothing says which to use. Turn that version off under Sync on the game page, or restore an older version on that device. Nothing was written",
+            game.name,
+            found.len()
+        ));
+    };
+    if game.bind.iter().all(|b| b.canon.eq_ignore_ascii_case(dir)) {
+        return Ok(None);
+    }
+    let binds: Vec<Bind> = game.bind.iter().map(|b| Bind { canon: dir.clone(), ..b.clone() }).collect();
+    match keep {
+        true => rebound(game, binds, "the line keeps its saves in another install's folder now").map(Some),
+        false => Ok(Some(GameEntry { bind: binds, ..game.clone() })),
+    }
+}
+
 /// This version's folder for the rule's saves, among its own paths: a Switch
 /// game's save data is its `nxsave-…` root, known without any file; else
 /// where its saves are now (`paths`, `roots`: its own scan), or where the
-/// folder is on this device while it has none.
+/// folder is on this device while it has none. A folder each install names
+/// itself only when there is exactly one ([`own_folder`]).
 fn rule_local(game: &GameEntry, rule: &Rule, paths: &[String], roots: &BTreeMap<String, std::path::PathBuf>) -> Option<String> {
     let scope = savelib::save_scope(game);
     if rule.folders.get(&scope).map(String::as_str) == Some(crosssaves::NXSAVE) {
@@ -286,6 +475,9 @@ fn rule_local(game: &GameEntry, rule: &Rule, paths: &[String], roots: &BTreeMap<
             let (root, _) = spec::split_pattern(s).ok()?;
             matches!(switch::parse_root(&root.to_lowercase()), Some((switch::SaveKind::Account, _))).then_some(root)
         });
+    }
+    if let Some((_, logical)) = own_folder(game, rule) {
+        return logical;
     }
     let named: BTreeMap<String, String> = roots.iter().map(|(k, v)| (k.clone(), v.to_string_lossy().into_owned())).collect();
     if let Some(dir) = rule_folder(rule, &scope, paths, &named) {
@@ -375,10 +567,12 @@ fn unnamed(game: &GameEntry, rule: &Rule, files: &[snapshot::LocalFile], roots: 
 
 /// Bindings of a rule pair confirmed on another device, with this device's
 /// own folder for the rule (`local`) where it has one: the line's folder is
-/// the same everywhere, this version's folder is this device's.
+/// the same everywhere, this version's folder is this device's. None at all
+/// where each install names its folder itself and this one has none to name
+/// yet, or several: the other device's folder is never this one's.
 fn here_for_rule(game: &GameEntry, rule: &Rule, map: Vec<Bind>, local: Option<&str>) -> Vec<Bind> {
-    let Some(local) = local else { return map };
     let own = savelib::save_scope(game);
+    let Some(local) = local else { return if rule.per_install(&own) { Vec::new() } else { map } };
     map.into_iter()
         .map(|b| match given(rule, &own, &b) {
             Some(_) => Bind { local: local.to_string(), ..b },
@@ -758,13 +952,26 @@ fn confirmed_here(game: &GameEntry, at: &LineSpot, map: &[Bind]) -> Option<Vec<B
         return None;
     }
     let here: Vec<String> = files.into_iter().map(|f| f.logical).collect();
-    Some(here_for_rule(game, rule, map.to_vec(), rule_local(game, rule, &here, &roots).as_deref()))
+    let binds = here_for_rule(game, rule, map.to_vec(), rule_local(game, rule, &here, &roots).as_deref());
+    if binds.is_empty() {
+        log(format!("{}: doesn't share the line of {} yet: this install has no save folder of its own, or more than one", game.key, at.record));
+        return None;
+    }
+    Some(binds)
 }
 
 /// What [`NoPlace`] is made of: the files of a version the game has no
-/// folder for.
+/// folder for. For a version that shares another platform's line those are
+/// the other platform's files; but where installs name their save folder
+/// themselves, a version of the line may have the rule's saves in another
+/// install's folder than the bindings name ([`follow_folder`]). Writing it
+/// would take the saves here away and put nothing in their place.
 pub(crate) fn no_place(game: &GameEntry, files: &[snapshot::FileEntry]) -> Result<()> {
-    let missing = snapshot::no_place_for(game, files);
+    let mut missing = snapshot::no_place_for(game, files);
+    if let Some((rule, there)) = by_rule(game).zip(line_scope(game)).filter(|(rule, there)| rule.per_install(there)) {
+        let of_the_rule = |p: &&String| crosssaves::relative(rule, &there, p, None).is_some() && bind::to_local(&game.bind, p).is_none();
+        missing.extend(files.iter().map(|f| &f.path).filter(of_the_rule).cloned());
+    }
     if missing.is_empty() {
         return Ok(());
     }

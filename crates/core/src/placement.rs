@@ -37,7 +37,7 @@ fn log(msg: impl AsRef<str>) {
 static PATHS: Mutex<Option<HashMap<String, Vec<String>>>> = Mutex::new(None);
 
 /// The paths of the files of version `id` of `line`.
-fn paths_of(cloud: &Cloud, line: &OpenLine, id: &str) -> Option<Vec<String>> {
+pub(crate) fn paths_of(cloud: &Cloud, line: &OpenLine, id: &str) -> Option<Vec<String>> {
     let key = format!("{}/{id}", line.place.dir());
     if let Some(paths) = PATHS.lock().ok()?.get_or_insert_with(HashMap::new).get(&key) {
         return Some(paths.clone());

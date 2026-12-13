@@ -43,6 +43,7 @@ lines:
     platforms:                  # where the save folder is on each platform
       pc: { saves: StardewValley/Saves }   # the ending of the folder's path
       switch: { saves: "{nxsave}" }        # a Switch game's save data itself
+      some-recomp: { saves: profile/save/* }   # * is one folder each install names itself
     version:                    # optional: how to read the game version that wrote a save
       file: "*/SaveGameInfo"    #   a file among the saves
       xml: gameVersion          #   the XML element with the version
@@ -50,6 +51,24 @@ lines:
     checked:                    # what has been tried for real, by pair of platforms
       pc-switch: untested. …
 ```
+
+### A folder each install names itself / 每份安装自己起名的文件夹
+
+Some recompilations keep saves in a folder named after an account id they make up at the first start (`profile/save/<id>/`), so its name differs on every device and after every reinstall. `*` in `saves` stands for that one folder. It is always a whole part of the path, used once, below a folder with a fixed name (`profile/save/*`, not `*/save`, `save/a*` or `**`), and the platform has no `format`. Ludonimbus looks for the folder on the device each time; it never takes the name from another device, and never makes the folder:
+
+- None yet: nothing is written. Once the game has started and made it, the next sync brings the saves.
+- Exactly one: that is it.
+- Several, empty ones too: nothing is read or written, and the versions don't sync, until the user picks the one the game uses (Save location on the game's page). The saves in two such folders are never taken for one save, in the cloud either.
+
+In the samples the folder in the place of `*` is left out, as the rest of the path is: `rules/games/<id>/<platform>/` is the folder itself. Use `*` only when the project's source says that the name is made up; where it is always the same, write it.
+
+有的重编译版第一次启动时自己编一个账号 ID，存档放在用它命名的文件夹里（`profile/save/<ID>/`），所以每台设备上、每次重装以后名字都不一样。`saves` 里的 `*` 就代表这一个文件夹。它总是路径里完整的一段，只写一次，上面要有名字固定的文件夹（`profile/save/*`，不能是 `*/save`、`save/a*`、`**`），这个平台也不能写 `format`。Ludonimbus 每次都在这台设备上找这个文件夹，不会用别的设备上的名字，也不会自己建：
+
+- 还没有：什么都不写。游戏启动过、建好以后，下一次同步把存档取回来。
+- 正好一个：就是它。
+- 有好几个（空的也算）：不读也不写，版本之间不同步，直到用户选定游戏用的那个（游戏页的「存档位置」）。两个这样的文件夹里的存档绝不会当成一份，云端的也一样。
+
+样例里不写 `*` 那个文件夹，和路径的其他部分一样：`rules/games/<id>/<平台>/` 就是它本身。只有项目的源码说明名字是自己编的才用 `*`；名字固定的就照写。
 
 ## Formats / 格式
 

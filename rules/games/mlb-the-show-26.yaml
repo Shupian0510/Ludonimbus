@@ -1,0 +1,20 @@
+# MLB The Show 26: Fastball keeps the folders of the Switch's save (CARR1, PLYA1,
+# SETT1 …) in profile/save/<account id>, an id each install makes up when it first
+# starts.
+# How a game's rule is written: rules/README.md.
+id: mlb-the-show-26
+name: MLB The Show 26
+ids:
+  - nx:0100AA7024094000
+  - adapter:mlbts-native
+lines:
+  - id: main
+    platforms:
+      switch: { saves: "{nxsave}" }
+      mlbts-native: { saves: profile/save/* }
+    checked:
+      mlbts-native-switch: >-
+        untested. sam110411/fastball docs/runtime-port.md (2026-12-13): "A Switch
+        save is the same files on every host"; one copied unchanged into a profile
+        with another account id loaded. It is in MLBTS/profile/save/<account id>. Not
+        yet tried with Ludonimbus.

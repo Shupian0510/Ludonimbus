@@ -187,11 +187,13 @@ fn follow(ctx: &Ctx, game: &GameEntry, done: &Outcome, trigger: Trigger, gate: &
 /// another, so everything that does either starts here. The configuration
 /// on this device is what counts. So it does for whether Steam Cloud keeps
 /// the saves of a game Steam installed ([`GameEntry::store`]): Steam Cloud
-/// may have been found on again since ([`crate::steamcloud::recheck`]).
+/// may have been found on again since ([`crate::steamcloud::recheck`]). And a
+/// save folder each install names itself is the one this install has now
+/// ([`crate::join::at_its_folder`]).
 pub(crate) fn fresh(ctx: &Ctx, game: &GameEntry) -> GameEntry {
     let now = config::load().ok().and_then(|c| c.game(&game.key).cloned());
     let Some(now) = now else { return game.clone() };
-    let game = GameEntry {
+    let game = crate::join::at_its_folder(GameEntry {
         record: now.record,
         line: now.line,
         bind: now.bind,
@@ -199,7 +201,7 @@ pub(crate) fn fresh(ctx: &Ctx, game: &GameEntry) -> GameEntry {
         declined: now.declined,
         store: now.store,
         ..game.clone()
-    };
+    });
     if let Ok(cloud) = ctx.cloud() {
         cloud.know(&game);
         cloud.follow(&game.key, &cloud::wanted_line(&ctx.cfg, &game, Some(&state::game(&game.key))));
@@ -235,6 +237,9 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
     // elsewhere are settled before anything is scanned and compared.
     let placed = crate::placement::first_look(cloud, game, &line, true);
     let game = placed.as_ref().unwrap_or(game);
+    // The line's saves may be in another install's folder than they were.
+    let moved = crate::join::follow_folder(cloud, game, &line, true)?;
+    let game = moved.as_ref().unwrap_or(game);
     let mut s = Session::over(ctx, cloud, game, line)?;
     s.gate = gate.clone();
     // Given up while the line was read: nothing more happens.
@@ -257,6 +262,17 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
     // Nowhere to put the line's saves here: the game page asks where.
     if let Some(e) = crate::placement::nowhere(cloud, game, &s.line) {
         return Err(e);
+    }
+    // The save folder of this install isn't there, or there are several:
+    // nothing here to compare with the line, and nowhere to write it. What
+    // the user asked for says so; a game about to start makes the folder.
+    if let Err(e) = crate::join::folder_ready(game) {
+        let asked = resolution != Resolution::Auto || (trigger == Trigger::SyncNow && !upload);
+        if asked || !crate::join::not_started(game) {
+            return Err(e);
+        }
+        log(format!("{}: the game hasn't made its save folder here yet; nothing to sync", game.key));
+        return Ok(Outcome::NothingToSave);
     }
     let mut local = s.local()?;
     // A version of the line that misses a pack, which this device can make
@@ -683,6 +699,10 @@ pub fn check(ctx: &Ctx, game: &GameEntry) -> StatusReport {
         incomplete: false,
         missing: Vec::new(),
     };
+    if let Some(e) = crate::join::several_folders(game) {
+        report.message = Some(format!("{e:#}"));
+        return report;
+    }
     let local = match snapshot::local_state(game) {
         Ok(l) => l,
         Err(e) => {
@@ -722,7 +742,16 @@ pub fn check(ctx: &Ctx, game: &GameEntry) -> StatusReport {
     // will find them (nothing is noted by a check): compared as the same.
     // Not looked for when they are the line's newest as they are.
     let same = line.view.usable().head_entries().last().is_none_or(|h| h.content_hash == local.hash);
-    let placed = if same || local.files.is_empty() { None } else { crate::placement::first_look(cloud, game, &line, false) };
+    let placed = match if same || local.files.is_empty() { None } else { crate::placement::first_look(cloud, game, &line, false) } {
+        Some(g) => Some(g),
+        None => match crate::join::follow_folder(cloud, game, &line, false) {
+            Ok(moved) => moved,
+            Err(e) => {
+                report.message = Some(format!("{e:#}"));
+                return report;
+            }
+        },
+    };
     let (game, local) = match placed.as_ref().map(|g| (g, snapshot::local_state(g))) {
         Some((g, Ok(l))) => {
             report.local_files = l.files.len();

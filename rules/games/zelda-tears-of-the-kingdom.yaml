@@ -1,0 +1,30 @@
+# The Legend of Zelda: Tears of the Kingdom: the recompilations keep the files of
+# the Switch's save (slot_00/progress.sav, option.sav …) in save/<account id>, an
+# id each install makes up when it first starts.
+# How a game's rule is written: rules/README.md.
+id: zelda-tears-of-the-kingdom
+name: "The Legend of Zelda: Tears of the Kingdom"
+names:
+  zh-CN: 塞尔达传说 王国之泪
+ids:
+  - nx:0100F2C0115B6000
+  - adapter:totk-pc-recomp
+  - adapter:ultratears
+lines:
+  - id: main
+    platforms:
+      switch: { saves: "{nxsave}" }
+      totk-pc-recomp: { saves: profile/save/* }
+      ultratears: { saves: userdata/save/* }
+    checked:
+      totk-pc-recomp-switch: >-
+        untested. valentderah/totk-pc-recomp runtime/fs_host.c (2026-12-13, the same
+        in EmperorRK/totk-pc-recomp-SLOPPY-ADDITIONS and Dittobyte/Zonith): the save
+        is the folder <profile>/save/<account id>, the profile is beside totk.exe;
+        docs/installer.md: "Saves carry over both ways between 1.2.1 and 1.4.3". Not
+        yet tried with Ludonimbus.
+      ultratears-switch: >-
+        untested. kuraeow/ultratears and SuperSenad/Ultra-Instinct-Tears
+        src/host/fs.c (2026-12-13): the save is the folder
+        userdata/save/<account id> beside the program. Not yet tried with
+        Ludonimbus.
