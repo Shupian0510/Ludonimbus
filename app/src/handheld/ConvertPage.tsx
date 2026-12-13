@@ -32,7 +32,7 @@ export function ConvertPage({ overview, into, other, onSection, onBack, onChange
   const h = t.handheld;
   const ui = useUi();
   const { ask, dialog } = useAsk();
-  const { groups, load: loadInstalls } = useConvertible(overview);
+  const { groups, load: loadInstalls } = useConvertible(overview, other);
   const [kept, setKept] = useState<KeptConversion[]>([]);
   const undoable = kept.filter((k) => !k.undone);
   const [query, setQuery] = useState("");
@@ -137,8 +137,9 @@ export function ConvertPage({ overview, into, other, onSection, onBack, onChange
           <section>
             <h3>{c.from}</h3>
             <div className="hh-row hh-cv-row">
+              {/* While its newest save is read the button can't be pressed yet: the highlight starts on the one picked, where A changes nothing. */}
               {group.versions.map((v) => (
-                <VersionChip key={v.id} v={v} on={v.id === fromId} snap={fromSnap(v)} disabled={!v.here && fromSnap(v) === null} onPick={() => pickFrom(group, v)} />
+                <VersionChip key={v.id} v={v} on={v.id === fromId} first={!ready && v.id === fromId} snap={fromSnap(v)} disabled={!v.here && fromSnap(v) === null} onPick={() => pickFrom(group, v)} />
               ))}
             </div>
           </section>
@@ -260,10 +261,10 @@ export function ConvertPage({ overview, into, other, onSection, onBack, onChange
 }
 
 /** A version as a choice: its logo, which it is, where its saves are (and when the cloud's newest is from). */
-function VersionChip({ v, on, onPick, snap, disabled }: { v: Version; on: boolean; onPick: () => void; snap?: SnapshotSummary | null; disabled?: boolean }) {
+function VersionChip({ v, on, first, onPick, snap, disabled }: { v: Version; on: boolean; first?: boolean; onPick: () => void; snap?: SnapshotSummary | null; disabled?: boolean }) {
   const c = useT().convert;
   return (
-    <button data-nav className={`hh-chip hh-cv-chip${on ? " on" : ""}`} role="radio" aria-checked={on} disabled={disabled} onClick={onPick}>
+    <button data-nav data-autofocus={first || undefined} className={`hh-chip hh-cv-chip${on ? " on" : ""}`} role="radio" aria-checked={on} disabled={disabled} onClick={onPick}>
       {v.logo ? <img className="src-logo" src={v.logo} alt="" width={22} height={22} /> : <Icon name="gamepad" size={20} />}
       <b>{v.label}</b>
       <small className="muted">

@@ -168,26 +168,36 @@ const PLAYERS_WAIT = 4000;
 /**
  * The games 「存档转换」 lists, here and on the big screen, with the installs
  * and the players they are made of; null while they are looked for. `load`
- * looks for the installs again.
+ * looks for the installs again. `other`: the mark that led here
+ * ({@link versionOfMark}). When that is a player, the games wait for the
+ * players however long it takes: another version picked as the source in
+ * their place would be converted by mistake.
  */
-export function useConvertible(overview: Overview) {
+export function useConvertible(overview: Overview, other?: string) {
   const [installs, setInstalls] = useState<OtherInstall[] | null>(null);
   const [players, setPlayers] = useState<PlayerSaves[] | null>(null);
+  const [late, setLate] = useState(false);
   const load = useCallback(() => {
     api.otherInstalls(null).then(setInstalls, () => setInstalls([]));
   }, []);
   useEffect(load, [load, overview.games.length]);
   useEffect(() => {
     let live = true;
-    const without = () => live && setPlayers((p) => p ?? []);
-    const late = window.setTimeout(without, PLAYERS_WAIT);
-    api.playerSaves().then((p) => live && setPlayers(p), without);
+    const timer = window.setTimeout(() => setLate(true), PLAYERS_WAIT);
+    api.playerSaves().then(
+      (p) => live && setPlayers(p),
+      () => live && setPlayers((p) => p ?? []),
+    );
     return () => {
       live = false;
-      window.clearTimeout(late);
+      window.clearTimeout(timer);
     };
   }, [overview.games.length]);
-  const groups = useMemo(() => (installs && players ? convertGroups(overview, installs, players) : null), [installs, players, overview]);
+  const groups = useMemo(() => {
+    if (!installs || !(players || late)) return null;
+    const all = convertGroups(overview, installs, players ?? []);
+    return players || !other || all.some((g) => versionOfMark(g, other)) ? all : null;
+  }, [installs, players, late, overview, other]);
   return { groups, installs, players, load };
 }
 
@@ -319,7 +329,7 @@ export function Convert({ overview, into, other, onChanged, onOpen }: { overview
   const t = useT();
   const c = t.convert;
   const ui = useUi();
-  const { groups, installs, players, load: loadInstalls } = useConvertible(overview);
+  const { groups, installs, players, load: loadInstalls } = useConvertible(overview, other);
   const [kept, setKept] = useState<KeptConversion[]>([]);
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState<string | null>(null);
