@@ -20,6 +20,7 @@ use ludonimbus_core::join;
 use ludonimbus_core::snapshot::{SnapshotSummary, Trigger};
 use ludonimbus_core::switch::{self, SaveKind};
 use ludonimbus_core::sync::{self, Ctx, Outcome, Resolution, Skip, Status};
+use ludonimbus_core::transfer::LeftWhy;
 use ludonimbus_core::versions::{self, Block, SyncRow};
 use ludonimbus_core::{players, share, state, transfer};
 use serde_json::{json, Value};
@@ -339,6 +340,14 @@ impl Device {
         transfer::apply(&ctx, from, &id, &self.key, None)
     }
 
+    /// 「存档转换」 of one version of the game `from`: the files that stayed
+    /// behind, and why.
+    fn convert(&self, from: &str, id: &str) -> Vec<(String, LeftWhy)> {
+        let report = transfer::run(&self.ctx(), &transfer::Request::version(from, id, &self.key, None), &transfer::Nothing);
+        assert!(report.failed.is_none(), "{:?}", report.failed);
+        report.left.into_iter().map(|l| (l.file, l.why)).collect()
+    }
+
     fn versions(&self) -> Vec<SnapshotSummary> {
         self.ctx().cloud().unwrap().list_snapshots(&self.key).unwrap()
     }
@@ -476,6 +485,8 @@ fn versions_with_two_save_formats_sync_once_converted_by_hand() {
     a_write_cut_short(&at("9"));
     save_folders_that_are_gone(&at("10"));
     saves_taken_where_they_are_now(&at("11"));
+    files_that_no_version_keeps(&at("12"));
+    a_pak_that_no_version_keeps(&at("13"));
 }
 
 /// Eden's version syncs with the PC's on the PC's line. Off until saves were
@@ -1072,6 +1083,66 @@ fn saves_taken_where_they_are_now(root: &Path) {
     // One of the list of its own saves, from before it was turned on.
     transfer::apply(&other.ctx(), "sdv-eden", &before, "sdv-other", None).unwrap();
     assert_eq!(other.farm("Farm_1").as_deref(), Some("spring 1"));
+}
+
+/// 「存档转换」 into a PC on Eden's line. The copies it has of its farms as
+/// they were before have no place there, so nothing keeps them first: they
+/// aren't replaced. Copies it doesn't have come along.
+fn files_that_no_version_keeps(root: &Path) {
+    let drive = Drive::default();
+    let nx = Device::new(root, &drive, "NX", "sdv-eden", In::Eden);
+    nx.play("Farm_1", "spring 1");
+    uploaded(nx.sync());
+    let pc = Device::new(root, &drive, "PC", "sdv", In::Pc);
+    pc.convert_from("sdv-eden").unwrap();
+    for day in ["summer 1", "summer 2"] {
+        pc.play("Farm_1", day);
+        pc.play("Farm_2", day);
+    }
+    let summer = uploaded(pc.sync());
+    asked(pc.turn("emu:eden", true).unwrap());
+    uploaded(pc.sync_as(Resolution::UseLocal(None)));
+
+    let other = Device::new(root, &drive, "Other", "sdv-other", In::Pc);
+    pulled(other.sync());
+    assert_eq!(other.line(), nx.line());
+    other.play("Farm_1", "fall 1");
+    other.play("Farm_1", "fall 2");
+    fs::remove_dir_all(other.saves().join("Farm_2")).unwrap();
+    uploaded(other.sync());
+    assert_eq!(other.convert("sdv", &summer), [(format!("{PC}/Farm_1/Farm_1_old"), LeftWhy::Unkept)]);
+    let old = |farm: &str| String::from_utf8(other.read(&format!("{farm}/{farm}_old")).unwrap()).unwrap();
+    assert_eq!((other.farm("Farm_1").as_deref(), other.farm("Farm_2").as_deref()), (Some("summer 2"), Some("summer 2")));
+    assert!(old("Farm_1").contains("<day>fall 1</day>"), "in no version, so it stays");
+    assert!(old("Farm_2").contains("<day>summer 1</day>"), "none was here");
+    in_step(other.sync());
+}
+
+/// The same for an emulator's Controller Pak on the recompilation's line.
+fn a_pak_that_no_version_keeps(root: &Path) {
+    let drive = Drive::default();
+    let (bin, fla, pak) = ("mm.n64.us.1.0.bin", "ZELDA MAJORA'S MASK.fla", "ZELDA MAJORA'S MASK.mpk");
+    let emu = Device::new(root, &drive, "Emu", "mm-pj64", In::Project64);
+    write(&emu.saves().join(fla), &swap32(&flash(1)));
+    write(&emu.saves().join(pak), &[1; 0x8000]);
+    let with_pak = uploaded(emu.sync());
+    let pc = Device::new(root, &drive, "PC", "mm-recomp", In::Recomp);
+    write(&pc.saves().join(bin), &flash(2));
+    uploaded(pc.sync());
+    uploaded(emu.convert_from("mm-recomp").unwrap());
+    in_step(emu.turn("recomp:zelda64recomp", true).unwrap());
+
+    let other = Device::new(root, &drive, "Other", "mm-other", In::Project64);
+    write(&other.saves().join(fla), &swap32(&flash(3)));
+    write(&other.saves().join(pak), &[3; 0x8000]);
+    asked(other.sync());
+    uploaded(other.sync_as(Resolution::UseLocal(None)));
+    assert_eq!(other.line(), pc.line());
+    assert_eq!(other.convert("mm-pj64", &with_pak), [(format!("install/Save/{pak}"), LeftWhy::Unkept)]);
+    assert_eq!(other.read(fla).unwrap(), swap32(&flash(1)));
+    assert_eq!(other.read(pak).unwrap(), vec![3; 0x8000], "in no version, so it stays");
+    pulled(pc.sync());
+    assert_eq!(pc.read(bin).unwrap(), flash(1));
 }
 
 const FLASH: usize = 0x20000;

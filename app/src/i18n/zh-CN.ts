@@ -612,6 +612,7 @@ export const migration = {
     storeFile: "商店自己的文件，不是存档",
     unsafe: "路径不安全",
     skipped: "你选了不带过去",
+    unkept: "目标里已有同名文件，没法先备份",
   },
   sendInstead: "改发到…",
   blocker: {

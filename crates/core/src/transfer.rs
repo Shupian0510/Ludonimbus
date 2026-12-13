@@ -31,6 +31,8 @@
 //! and writes: the target's current saves are kept in the cloud first, and
 //! the result becomes its newest version ([`sync::apply_external`]), which
 //! can be undone; a write that fails part way puts back what it wrote.
+//! Files of the target that can't be kept first are not replaced
+//! ([`LeftWhy::Unkept`]).
 //!
 //! A Switch version only in the cloud (the console itself, which syncs
 //! through the Switch client) can be a target too, for games a
@@ -202,6 +204,9 @@ pub enum LeftWhy {
     Unsafe,
     /// The user left it out.
     Skipped,
+    /// The target's file with its name can't be kept first: the line it
+    /// syncs on has no place for it ([`spare_unkept`]).
+    Unkept,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -1443,11 +1448,45 @@ fn build(ctx: &Ctx, src: &Loaded, target: &GameEntry, base: Option<&Path>, picks
     Ok((plan, Work::Files(writes)))
 }
 
+/// The files of `tgt`, which syncs on another version's line
+/// ([`GameEntry::bind`]), that the version made of its saves before a
+/// migration has as they are.
+fn kept_first(tgt: &GameEntry) -> HashSet<String> {
+    let files = crate::converted::kept_whole(tgt).or_else(|| snapshot::scan(tgt).ok().map(|(now, _)| now)).unwrap_or_default();
+    files.iter().map(|f| norm(&f.abs)).collect()
+}
+
+/// Files of the target that nothing keeps first aren't replaced: the copies
+/// a PC has of its farms on a Switch's line, the settings beside the saves a
+/// rule shares. The plan names them.
+fn spare_unkept(plan: &mut Plan, work: Work, tgt: &GameEntry) -> Work {
+    let Work::Files(mut writes) = work else { return work };
+    let kept = kept_first(tgt);
+    let mut spared: HashSet<String> = HashSet::new();
+    writes.retain(|(dest, data)| {
+        let goes = !dest.exists() || kept.contains(&norm(dest)) || std::fs::read(dest).is_ok_and(|old| old == *data);
+        if !goes {
+            spared.insert(dest.display().to_string());
+        }
+        goes
+    });
+    let (out, items): (Vec<Item>, Vec<Item>) = std::mem::take(&mut plan.items).into_iter().partition(|i| spared.contains(&i.to));
+    plan.items = items;
+    plan.matched = plan.items.iter().filter(|i| i.replaces).count();
+    for i in out {
+        plan.leave(i.from, LeftWhy::Unkept);
+    }
+    Work::Files(writes)
+}
+
 /// The plan for a target on this device, with what stops it.
 fn plan_local(ctx: &Ctx, req: &Request, src: &Loaded, probe: &dyn Probe) -> Result<(Plan, Work, GameEntry)> {
     let tgt = ctx.game(&req.target)?;
     let base = req.base();
-    let (mut plan, work) = build(ctx, src, &tgt, base.as_deref(), &req.picks, req.new_slots.unwrap_or(false))?;
+    let (mut plan, mut work) = build(ctx, src, &tgt, base.as_deref(), &req.picks, req.new_slots.unwrap_or(false))?;
+    if !tgt.bind.is_empty() {
+        work = spare_unkept(&mut plan, work, &tgt);
+    }
     plan.steam_cloud = tgt.store.is_some() && crate::steamcloud::state(&tgt) != crate::steamcloud::State::Managed;
     // Outside the library its saves are kept on this PC, not in the cloud.
     if installs::is_outside(&tgt.key) && plan.keep == Keep::Cloud {

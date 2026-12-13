@@ -587,6 +587,7 @@ export const migration: typeof Zh.migration = {
     storeFile: "The store's own file, not a save",
     unsafe: "Not a safe path",
     skipped: "You chose to leave it out",
+    unkept: "The target's own file can't be backed up first",
   },
   sendInstead: "Send it to…",
   blocker: {

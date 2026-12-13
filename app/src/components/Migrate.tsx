@@ -837,6 +837,8 @@ function whyText(why: string, xbox: boolean): string {
       return w.storeFile;
     case "unsafe":
       return w.unsafe;
+    case "unkept":
+      return w.unkept;
     default:
       return w.skipped;
   }

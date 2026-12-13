@@ -30,7 +30,8 @@
 //! saves before (`…_old`), an emulator keeps a Controller Pak in a file of
 //! its own. What the line has and this version can't hold goes along
 //! unchanged with what it uploads; what this version has and the line can't
-//! hold stays where it is when a version is written here.
+//! hold stays where it is when a version is written here. No version keeps
+//! it, so a conversion by hand doesn't replace it either ([`kept_whole`]).
 //!
 //! **Once by hand first.** Versions that need this never sync by
 //! themselves. The user turns it on, and can only after they converted saves
@@ -178,6 +179,60 @@ impl Way {
         }
         Ok(out)
     }
+
+    /// This version's files for `parts`, a version of the line, in place of
+    /// the ones here (`own`): what one of those holds that the line has no
+    /// place for stays in it (the Paks in RetroArch's one file).
+    fn over(&self, parts: &Files, own: &Files, name: Option<&str>) -> Result<Files> {
+        let files = encode(self.own, parts, name)?;
+        let mut all = parts.clone();
+        for (rel, data) in own.iter().filter(|(rel, _)| files.keys().any(|k| k.eq_ignore_ascii_case(rel))) {
+            let mut holds = parts_of(self.own, rel, data).unwrap_or_default();
+            for part in self.line.leaves_out(&holds) {
+                if let Some(data) = holds.remove(&part) {
+                    all.entry(part).or_insert(data);
+                }
+            }
+        }
+        if all.len() == parts.len() {
+            return Ok(files);
+        }
+        encode(self.own, &all, name)
+    }
+
+    /// The files of `version`, a version of the line, by their path in the
+    /// folder the binding names.
+    fn given(&self, game: &GameEntry, version: &[(FileEntry, Vec<u8>)]) -> Result<Files> {
+        let mut out = Files::new();
+        for (f, data) in version {
+            let Some(rel) = below(&self.bind.canon, &f.path).filter(|rel| self.bind.names(rel)) else {
+                bail!(crate::tr!("「{}」的这个版本没有放 {} 的位置", "This version of \"{}\" has no place for {}", game.name, f.path));
+            };
+            out.insert(rel.to_string(), data.clone());
+        }
+        Ok(out)
+    }
+
+    /// What the converted save is called here, for a format that needs a
+    /// name: as the rule says, or like the save that is here (`own`) or was.
+    fn name_here(&self, game: &GameEntry, own: &Files) -> Result<Option<String>> {
+        let dir = dir_of(&game.key);
+        let noted = || read_json::<Seen>(&dir.join(SEEN)).and_then(|s| s.name).or_else(|| read_json::<Note>(&dir.join(NOTE))?.name);
+        let name = self.own_name.map(str::to_string).or_else(|| save_name(self.own, own)).or_else(noted);
+        if self.own.needs_file() && name.is_none() {
+            bail!(crate::tr!(
+                "这台设备上还没有「{}」的存档，不知道存档文件该叫什么。先开一次游戏存个档",
+                "This device has no save of \"{}\" yet to name the converted one after. Start the game and save once first",
+                game.name
+            ));
+        }
+        Ok(name)
+    }
+}
+
+/// The contents of the saves here that can be read.
+fn readable(saves: &BTreeMap<String, LocalFile>) -> Files {
+    saves.iter().filter_map(|(rel, f)| Some((rel.clone(), std::fs::read(&f.abs).ok()?))).collect()
 }
 
 /// A file on its way to the line.
@@ -415,6 +470,18 @@ pub(crate) fn sources(game: &GameEntry) -> Option<Vec<LocalFile>> {
     Some(way.saves(snapshot::scan_own(game).ok()?.0).into_values().collect())
 }
 
+/// Those of [`sources`] that a version of the line made now has all of. The
+/// others hold something the line has no place for, which no version keeps.
+pub(crate) fn kept_whole(game: &GameEntry) -> Option<Vec<LocalFile>> {
+    let way = Way::of(game).ok()??;
+    let whole = |rel: &str, f: &LocalFile| {
+        let Ok(data) = std::fs::read(&f.abs) else { return false };
+        holds_nothing(way.own, rel, &data) || parts_of(way.own, rel, &data).is_some_and(|parts| way.line.leaves_out(&parts).is_empty())
+    };
+    let saves = way.saves(snapshot::scan_own(game).ok()?.0);
+    Some(saves.into_iter().filter(|(rel, f)| whole(rel, f)).map(|(_, f)| f).collect())
+}
+
 // --------------------------------------------------------------- from the line
 
 /// Have the versions at hand that the saves here are compared with: the one
@@ -623,12 +690,14 @@ pub(crate) fn try_out(game: &GameEntry) -> Result<()> {
 /// stays out.
 pub(crate) fn as_own(game: &GameEntry, version: Vec<(FileEntry, Vec<u8>)>) -> Result<Vec<(String, Vec<u8>)>> {
     let here = |f: &FileEntry| bind::to_local(&game.bind, &f.path);
-    if Way::of(game)?.is_none() {
+    let Some(way) = Way::of(game)? else {
         return Ok(version.into_iter().filter_map(|(f, data)| Some((here(&f)?, data))).collect());
-    }
+    };
     let version: Vec<(FileEntry, Vec<u8>)> = version.into_iter().filter(|(f, _)| here(f).is_some()).collect();
-    let Plan { files, own, mut data, .. } = plan(game, &version, snapshot::scan_own(game)?.0)?;
-    Ok(own.into_iter().zip(files).filter_map(|(own, f)| Some((own, data.remove(&f.path)?))).collect())
+    let parts = way.line.decode(&way.given(game, &version)?)?;
+    let name = way.name_here(game, &readable(&way.saves(snapshot::scan_own(game)?.0)))?;
+    let local = &way.bind.local;
+    Ok(encode(way.own, &parts, name.as_deref())?.into_iter().map(|(rel, data)| (format!("{local}/{rel}"), data)).collect())
 }
 
 /// The other way round: files a version like `game` keeps (`own`, by their
@@ -801,28 +870,12 @@ impl Plan {
 pub(crate) fn plan(game: &GameEntry, version: &[(FileEntry, Vec<u8>)], files: Vec<LocalFile>) -> Result<Plan> {
     let Some(way) = Way::of(game)? else { bail!("{} doesn't convert its saves", game.key) };
     let canon = way.bind.canon.as_str();
-    let mut given = Files::new();
-    for (f, data) in version {
-        let Some(rel) = below(canon, &f.path).filter(|rel| way.bind.names(rel)) else {
-            bail!(crate::tr!("「{}」的这个版本没有放 {} 的位置", "This version of \"{}\" has no place for {}", game.name, f.path));
-        };
-        given.insert(rel.to_string(), data.clone());
-    }
-    let parts = way.line.decode(&given)?;
+    let parts = way.line.decode(&way.given(game, version)?)?;
     let saves = way.saves(files);
     // One that can't be read is replaced like any other.
-    let own: Files = saves.iter().filter_map(|(rel, f)| Some((rel.clone(), std::fs::read(&f.abs).ok()?))).collect();
-    let dir = dir_of(&game.key);
-    let noted = || read_json::<Seen>(&dir.join(SEEN)).and_then(|s| s.name).or_else(|| read_json::<Note>(&dir.join(NOTE))?.name);
-    let name = way.own_name.map(str::to_string).or_else(|| save_name(way.own, &own)).or_else(noted);
-    if way.own.needs_file() && name.is_none() {
-        bail!(crate::tr!(
-            "这台设备上还没有「{}」的存档，不知道存档文件该叫什么。先开一次游戏存个档",
-            "This device has no save of \"{}\" yet to name the converted one after. Start the game and save once first",
-            game.name
-        ));
-    }
-    let converted = encode(way.own, &parts, name.as_deref())?;
+    let own = readable(&saves);
+    let name = way.name_here(game, &own)?;
+    let converted = way.over(&parts, &own, name.as_deref())?;
     let newest = version.iter().map(|(f, _)| f.mtime).max().unwrap_or(0);
     let mut out = Plan { files: Vec::new(), own: Vec::new(), data: BTreeMap::new(), current: Vec::new(), name };
     for (rel, data) in &converted {
@@ -902,5 +955,50 @@ impl Begun {
         if let Err(e) = back {
             log(format!("taking back what was noted failed ({}): {e:#}", self.dir.display()));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A version `own` of an N64 game on the recompilation's line.
+    fn on_the_recompilations_line(own: &str, own_files: &'static str) -> Way {
+        let formats = Codec::Convert { line: "n64-recomp".into(), own: own.into() };
+        Way {
+            bind: Bind { canon: "data/Game/saves".into(), local: "install/saves".into(), codec: formats, ..Default::default() },
+            line: convert::codec("n64-recomp").unwrap(),
+            own: convert::codec(own).unwrap(),
+            own_files,
+            line_name: None,
+            own_name: None,
+        }
+    }
+
+    fn cartridge_and_pak(flash: u8, pak: u8) -> Files {
+        Files::from([("flash".to_string(), vec![flash; 0x20000]), ("mpk1".to_string(), vec![pak; 0x8000])])
+    }
+
+    /// The line has no place for a Controller Pak. It stays here: in the one
+    /// file RetroArch has for everything, or in the file it has of its own.
+    #[test]
+    fn what_the_line_has_no_place_for_stays() {
+        let mut version = cartridge_and_pak(3, 4);
+        version.remove("mpk1");
+        let retroarch = on_the_recompilations_line("n64-retroarch", "*.srm");
+        let here = retroarch.own.encode(&cartridge_and_pak(1, 2), Some("Game.srm")).unwrap().files;
+        let out = retroarch.over(&version, &here, Some("Game.srm")).unwrap();
+        assert_eq!(retroarch.own.decode(&out).unwrap(), cartridge_and_pak(3, 2));
+        // Nothing here yet, or another file: the version as it is.
+        for here in [Files::new(), Files::from([("Other.srm".to_string(), here["Game.srm"].clone())])] {
+            let out = retroarch.over(&version, &here, Some("Game.srm")).unwrap();
+            assert_eq!(retroarch.own.decode(&out).unwrap(), version);
+        }
+
+        let project64 = on_the_recompilations_line("n64-emulator", "GAME.*");
+        let here = project64.own.encode(&cartridge_and_pak(1, 2), Some("GAME")).unwrap().files;
+        assert_eq!(here.len(), 2);
+        let out = project64.over(&version, &here, Some("GAME")).unwrap();
+        assert_eq!(out.keys().collect::<Vec<_>>(), ["GAME.fla"], "the Pak's file isn't written");
     }
 }
