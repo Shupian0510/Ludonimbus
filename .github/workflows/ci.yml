@@ -100,8 +100,26 @@ jobs:
       - name: Install frontend dependencies
         working-directory: app
         run: npm ci
+      # After the merge, and for pull requests in the Linux job, the plain
+      # command runs: all tests of a program in one process, temporary files
+      # where the system puts them, documentation tests included.
       - name: Rust tests
+        if: github.event_name != 'pull_request'
         run: cargo test --workspace --exclude ludonimbus-app
+      # Pull requests wait for this job, so it runs the same tests faster
+      # (docs/testing.md): several at once, each in a process of its own, with
+      # their temporary files on the drive of the checkout, which is faster
+      # than the system drive. A test that fails is not run again.
+      - name: Test runner (cargo-nextest)
+        if: github.event_name == 'pull_request'
+        shell: pwsh
+        run: ./scripts/install-nextest.ps1
+      - name: Rust tests, several at once
+        if: github.event_name == 'pull_request'
+        env:
+          TMP: ${{ runner.temp }}
+          TEMP: ${{ runner.temp }}
+        run: cargo nextest run --no-fail-fast --workspace --exclude ludonimbus-app
       - name: Frontend build
         working-directory: app
         run: npm run build
