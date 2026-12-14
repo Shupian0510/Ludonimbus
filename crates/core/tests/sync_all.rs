@@ -12,9 +12,11 @@
 //!
 //! What changes in the middle of it is changed at a fixed point, never after
 //! a wait: while the program is told that the first game is done
-//! ([`Bench::stop_after`]), while the next game waits for its lock, or in the
-//! middle of one request to the cloud ([`Watched::upload_while`]). The last
-//! is how each place that asks the settings again has a test of its own.
+//! ([`Bench::stop_after`]), while the next game waits for its lock, by
+//! another program while a sync waits for the state file
+//! ([`second_program`]), or in the middle of one request to the cloud
+//! ([`Watched::upload_while`]). The last is how each place that asks the
+//! settings again has a test of its own.
 //!
 //! The data directory is chosen through an environment variable, so the
 //! tests take turns.
@@ -27,6 +29,7 @@ use ludonimbus_core::cloud::store::{Entry, Store};
 use ludonimbus_core::cloud::{self, memory::Memory, v2, Cloud};
 use ludonimbus_core::config::{self, AppConfig, CloudConfig, GameEntry, StoreLink, StoreMode};
 use ludonimbus_core::localapi::{self, Busy, Guard, Host, Options};
+use ludonimbus_core::lockfile::FileLock;
 use ludonimbus_core::snapshot::Trigger;
 use ludonimbus_core::sync::{self, Ctx, Gate, Outcome, Resolution, Withheld};
 use ludonimbus_core::{paths, state, steam};
@@ -37,6 +40,7 @@ use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -45,6 +49,8 @@ use std::time::{Duration, Instant, SystemTime};
 const ACCOUNT: &str = "111111111";
 /// Nothing here takes this long; a test that gets there has failed.
 const TOO_LONG: Duration = Duration::from_secs(60);
+/// What [second_program] does.
+const STEP: &str = "LUDONIMBUS_TEST_STEP";
 
 static ENV: Mutex<()> = Mutex::new(());
 
@@ -703,6 +709,29 @@ impl Watched {
         result
     }
 
+    /// `sync` with the cloud going away at its first request, while another
+    /// program is at the state file. Noting that the cloud is away has to wait
+    /// for that program, which does `step` before it lets go
+    /// ([`second_program`]).
+    fn lost_while_another_program(&self, step: &str, sync: impl FnOnce() -> Result<Outcome>) -> Result<Outcome> {
+        let mut program = Command::new(std::env::current_exe().unwrap());
+        // It has the data folder from this one's environment. What goes wrong
+        // in it is said on stderr.
+        program.args(["second_program", "--exact", "--nocapture"]).env(STEP, step).stdout(Stdio::null());
+        let (away, (tell, started)) = (self.away.clone(), channel());
+        let happens = move || {
+            tell.send(program.spawn().unwrap()).unwrap();
+            let lock = paths::state_file().with_file_name("state.lock");
+            until("the other program is at the state file", || FileLock::is_held(&lock));
+            away.store(true, Ordering::SeqCst);
+        };
+        *self.meanwhile.lock().unwrap() = Some((String::new(), 0, Box::new(happens)));
+        let result = sync();
+        self.away.store(false, Ordering::SeqCst);
+        assert!(started.try_recv().expect("the cloud is asked").wait().unwrap().success());
+        result
+    }
+
     /// The versions of a game, oldest first.
     fn versions(&self, key: &str) -> Vec<String> {
         self.versions_on(key, "main")
@@ -996,6 +1025,78 @@ fn turned_off_as_the_cloud_goes_away_nothing_waits() {
     b.write("tale", "played on for the second time");
     assert_eq!(held(&cloud.upload_while_lost_and_off("tale", "upload ")), Withheld::NotBackedUp);
     assert_eq!((waiting("tale"), cloud.versions("tale").len()), (1, 0), "what waited still waits, and nothing else");
+}
+
+/// Not a test of its own: what [`Watched::lost_while_another_program`] runs,
+/// this test program started again. It lets go of the state file once the sync
+/// that waits for it has found the cloud away and the settings are changed.
+#[test]
+fn second_program() {
+    let Ok(step) = std::env::var(STEP) else { return };
+    let log = paths::logs_dir().join("sync.log");
+    let found_away = || fs::read_to_string(&log).unwrap_or_default().matches("tale: offline").count();
+    let before = found_away();
+    state::update(|_| {
+        until("the sync finds the cloud away", || found_away() > before);
+        match step.as_str() {
+            "turns it off" => auto_sync("tale", false),
+            "removes it" => change(|c| c.games.clear()),
+            "connects another cloud" => change(|c| c.cloud = CloudConfig::LocalFolder { path: paths::data_dir().join("other-cloud") }),
+            other => panic!("{other}?"),
+        }
+    })
+    .unwrap();
+}
+
+/// The cloud can't be reached, and before the sync goes on from there it waits
+/// for another program. What that one changed in the settings meanwhile counts:
+/// the saves here aren't put in the queue. What waited before stays as it was,
+/// and so does the version this device counts as synced.
+#[test]
+fn changed_by_another_program_as_the_cloud_goes_away_nothing_waits() {
+    let steps = [("turns it off", Withheld::NotBackedUp), ("removes it", Withheld::Gone), ("connects another cloud", Withheld::OtherCloud)];
+    for (step, why) in steps {
+        // In the cloud before, waiting before.
+        for (has, waits) in [(0, 0), (1, 0), (0, 1)] {
+            let (b, cloud) = (Bench::new(true), Watched::default());
+            b.add("tale", Kind::Backup, true);
+            if has > 0 {
+                assert!(matches!(cloud.upload("tale").0, Ok(Outcome::Uploaded { .. })));
+            }
+            if waits > 0 {
+                cloud.queue(&b, "tale", "played on, the first time");
+            }
+            b.write("tale", "played on for the second time");
+            let queue = paths::pending_dir().join("tale");
+            let (synced, queued) = (state::game("tale").last_synced_id, tree(&queue));
+            let result = cloud.lost_while_another_program(step, || cloud.upload("tale").0);
+            let at = format!("{step}, {has} there, {waits} waiting");
+            assert_eq!(waiting("tale"), waits, "{at}: {result:?}");
+            assert!(tree(&queue) == queued, "{at}: what waits stays as it was");
+            assert_eq!((held(&result), state::game("tale").last_synced_id), (why.clone(), synced), "{at}");
+            assert_eq!((b.read("tale").as_str(), cloud.versions("tale").len()), ("played on for the second time", has), "{at}");
+        }
+    }
+}
+
+/// Right then an ordinary game whose auto-sync is turned off waits for the
+/// cloud as ever, and so does a game the user syncs by itself.
+#[test]
+fn what_else_is_synced_as_the_cloud_goes_away_still_waits() {
+    for (kind, by_itself) in [(Kind::Own, false), (Kind::Own, true), (Kind::Backup, true)] {
+        let (b, cloud) = (Bench::new(true), Watched::default());
+        b.add("tale", kind, true);
+        let result = cloud.lost_while_another_program("turns it off", || {
+            let ctx = cloud.ctx();
+            let game = ctx.game("tale").unwrap();
+            match by_itself {
+                true => sync::sync(&ctx, &game, Resolution::Auto, Trigger::SyncNow),
+                false => sync::upload(&ctx, &game),
+            }
+        });
+        assert!(matches!(result, Ok(Outcome::Queued { .. })), "{kind:?}, by itself: {by_itself}: {result:?}");
+        assert_eq!(waiting("tale"), 1, "{kind:?}, by itself: {by_itself}");
+    }
 }
 
 /// What waited from before isn't sent any more once the game is off. Turned

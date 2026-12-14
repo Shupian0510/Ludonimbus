@@ -34,15 +34,15 @@ use anyhow::{bail, Result};
 use chrono::Utc;
 
 /// When the cloud is unreachable: after playing, keep the new saves in the
-/// queue so they are uploaded later.
-fn offline(ctx: &Ctx, game: &GameEntry, trigger: Trigger, err: anyhow::Error) -> Result<Outcome> {
+/// queue so they are uploaded later, when `may` allows it ([`queue_here`]).
+fn offline(ctx: &Ctx, game: &GameEntry, trigger: Trigger, err: anyhow::Error, may: &dyn Fn() -> Result<()>) -> Result<Outcome> {
     let message = format!("{err:#}");
     log(format!("{}: offline ({message})", game.key));
     let _ = state::update_game(&game.key, |g| g.last_error = Some(message.clone()));
     if matches!(trigger, Trigger::PreLaunch) {
         return Ok(Outcome::Offline { message });
     }
-    queue_here(ctx, game, trigger, message)
+    queue_here(ctx, game, trigger, message, may)
 }
 
 /// While syncing is paused on this device ([`crate::pause`]): nothing goes
@@ -50,7 +50,7 @@ fn offline(ctx: &Ctx, game: &GameEntry, trigger: Trigger, err: anyhow::Error) ->
 /// sync; after playing and in the background the saves changed here wait in
 /// the queue, as when the cloud can't be reached, and go up once syncing
 /// goes on. What the user asked for that needs the cloud is refused.
-fn paused(ctx: &Ctx, game: &GameEntry, trigger: Trigger) -> Result<Outcome> {
+fn paused(ctx: &Ctx, game: &GameEntry, trigger: Trigger, may: &dyn Fn() -> Result<()>) -> Result<Outcome> {
     let message = crate::pause::Paused.to_string();
     match trigger {
         Trigger::PreLaunch => {
@@ -59,7 +59,7 @@ fn paused(ctx: &Ctx, game: &GameEntry, trigger: Trigger) -> Result<Outcome> {
         }
         Trigger::AutoExit | Trigger::Passive => {
             log(format!("{}: syncing is paused; the saves wait in the queue", game.key));
-            queue_here(ctx, game, trigger, message)
+            queue_here(ctx, game, trigger, message, may)
         }
         _ => Err(crate::pause::Paused.into()),
     }
@@ -69,9 +69,12 @@ fn paused(ctx: &Ctx, game: &GameEntry, trigger: Trigger) -> Result<Outcome> {
 /// synced last, when they changed since; `message` says why it isn't
 /// uploaded now. Not those of a version that converts them and has nothing
 /// to compare them with yet ([`crate::converted::ready`]): the next sync that
-/// reaches the cloud takes them.
-fn queue_here(ctx: &Ctx, game: &GameEntry, trigger: Trigger, message: String) -> Result<Outcome> {
+/// reaches the cloud takes them. `may` is asked once they are scanned, and
+/// nothing is queued when it fails: until then another program may have held
+/// the state file, and large saves take a while to read.
+fn queue_here(ctx: &Ctx, game: &GameEntry, trigger: Trigger, message: String, may: &dyn Fn() -> Result<()>) -> Result<Outcome> {
     let local = local_here(None, game, None, false)?;
+    may()?;
     let st = state::game(&game.key);
     if local.is_empty() || st.last_synced_hash.as_deref() == Some(local.hash.as_str()) || !crate::converted::ready(game) {
         return Ok(Outcome::Offline { message });
@@ -245,7 +248,7 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
     };
     let wait = |game: &GameEntry, e: anyhow::Error| {
         still()?;
-        offline(ctx, game, trigger, e)
+        offline(ctx, game, trigger, e, &still)
     };
     still()?;
     // A game Steam installed is managed only while Steam Cloud stays off.
@@ -253,7 +256,7 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
     if crate::pause::is_paused() {
         return match ctx.cloud() {
             Err(e) if cloud::is_not_configured(&e) => Ok(Outcome::NoCloud),
-            _ => paused(ctx, game, trigger),
+            _ => paused(ctx, game, trigger, &still),
         };
     }
     let cloud = match ctx.cloud() {
