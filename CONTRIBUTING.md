@@ -9,7 +9,7 @@
 | 分支 | 是什么 | 怎么改 |
 |---|---|---|
 | `main` | 已经发布的版本。项目首页、文档站、下载页都以它为准 | 只接受四种 PR：发版（来自 `dev`）、修已发布版本的 bug（`hotfix/*`）、改已发布版本的文档（`docs/*`，只带说明、页面和截图）、只加或改规则及配套样例（`rules/*`，合并后直接发给用户，见 [docs/release-process.md](docs/release-process.md)） |
-| `dev` | 下一个版本。所有新改动都先进这里 | PR，检查通过后合并 |
+| `dev` | 下一个版本。所有新改动都先进这里 | PR，检查通过后合并。涉及存档或用户数据的要先审查 |
 | `feat/*` `fix/*` `ci/*` `docs/*` `hotfix/*` | 一件事一个分支 | 从 `dev` 拉；`hotfix/*`、`rules/*` 和改已发布文档的 `docs/*` 从 `main` 拉 |
 
 两个长期分支都不能直接推送，也不能强制推送。
@@ -28,7 +28,7 @@
 
    改了界面和 Rust 之间传递的类型（命令的参数和返回值、事件的内容）时，再运行 `cargo test -p ludonimbus-app export_bindings`，把 `app/src/bindings/` 的变化一起提交。这些 TypeScript 类型是从 Rust 生成的，CI 会重新生成，和提交的不一样就失败（见 [docs/development.md](docs/development.md)）。
 3. 向 `dev` 提 PR。标题用一句英文说清做了什么（合并后它就是 `dev` 上的提交信息）。
-4. CI 的 `ok` 通过后，用 **Squash and merge** 合并，删掉分支。
+4. CI 的 `ok` 通过后，用 **Squash and merge** 合并，删掉分支。涉及存档或用户数据的改动，要先通过独立审查才能合并，其他改动怎样审查见[先合并还是先审查](docs/pm.md#先合并还是先审查)。
 5. 合并后 CI 会用 `dev` 打一个开发版安装包（Actions 的构建产物，不是正式发布），要试的人从那里下载。
 6. 清理本机：`./scripts/clean-workspace.ps1` 看会删什么，`-Apply` 删掉合并完的 worktree 和过大、闲置的编译输出（见 [docs/development.md](docs/development.md) 的「磁盘空间」）。
 
@@ -80,7 +80,7 @@ Neither long-lived branch takes direct or forced pushes.
 1. Branch from `dev`.
 2. For code changes, before you push, run `cargo fmt --all`, `cargo test --workspace --exclude ludonimbus-app`, `npm --prefix app run build` and `cargo clippy --workspace --all-targets -- -D warnings`. CI checks the formatting (`rustfmt.toml`, lines up to 160 characters) and treats clippy warnings as errors; clippy needs the desktop app's sidecars (`./scripts/prepare-sidecars.ps1`). When you change a type the web UI and Rust send each other (a command's arguments or result, an event's payload), also run `cargo test -p ludonimbus-app export_bindings` and commit what it changes in `app/src/bindings/`: those TypeScript types are generated from Rust, and CI fails when generating them again gives something else (see [docs/development.md](docs/development.md)).
 3. Open a pull request into `dev`. The title says in one sentence what it does; it becomes the commit message on `dev`.
-4. When the `ok` check passes, merge with **Squash and merge** and delete the branch.
+4. When the `ok` check passes, merge with **Squash and merge** and delete the branch. A change that touches saves or user data needs an independent review before it is merged. How other changes are reviewed is listed in [先合并还是先审查](docs/pm.md#先合并还是先审查).
 5. CI then builds a development installer from `dev` (a workflow artifact, not a release).
 6. Clean up your PC: `./scripts/clean-workspace.ps1` shows what it would remove, `-Apply` removes merged worktrees and oversized or idle build output (see 磁盘空间 in [docs/development.md](docs/development.md)).
 
