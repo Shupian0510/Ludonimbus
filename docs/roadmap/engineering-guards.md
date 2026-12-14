@@ -2,7 +2,7 @@
 
 [工单 #286](https://github.com/Shupian0510/Ludonimbus/issues/286) · [路线图](README.md) · [发布流程](../release-process.md)
 
-防止两种误判。规则、正反例和覆盖范围以[实际检查脚本](../../scripts/check-engineering.mjs)和[回归测试](../../scripts/check-engineering.test.mjs)为准。
+如果把程序文件改名移到文档目录，仍要检查原来的程序有没有被删。改动一个没登记过的模块，也要提醒审查者查找哪些功能可能受影响。规则、正反例和覆盖范围以[实际检查脚本](../../scripts/check-engineering.mjs)和[回归测试](../../scripts/check-engineering.test.mjs)为准。
 
 ## 哪些改动可以走文档分支
 
