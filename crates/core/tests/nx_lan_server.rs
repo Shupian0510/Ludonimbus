@@ -173,8 +173,18 @@ fn switch_over_https() {
     // A few connections from one address at a time; one more is closed at
     // once, without being read. Idle ones (no handshake) are closed after
     // the timeout, and the place is free again.
-    let mut held: Vec<TcpStream> = (0..4).map(|_| TcpStream::connect(("127.0.0.1", port)).unwrap()).collect();
-    std::thread::sleep(Duration::from_millis(300));
+    let mut held: Vec<TcpStream> = Vec::new();
+    let started = Instant::now();
+    while held.len() < 4 {
+        assert!(started.elapsed() < idle, "four at a time");
+        let mut tcp = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        // The request before has ended for us a moment before the server
+        // counts its place as free: on a busy machine one of these can
+        // still be the fifth.
+        if !closed_within(&mut tcp, Duration::from_millis(100)) {
+            held.push(tcp);
+        }
+    }
     let mut extra = TcpStream::connect(("127.0.0.1", port)).unwrap();
     assert!(closed_within(&mut extra, Duration::from_millis(1500)), "over the limit: closed at once");
     assert!(request(port, &tls13, "GET", "/nx/v1/hello", None, b"").is_err(), "no place while four are held");

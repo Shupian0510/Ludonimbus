@@ -86,6 +86,9 @@ mod tests {
 
     #[test]
     fn a_program_that_fails_is_an_error_and_a_missing_one_is_left_to_the_fallback() {
+        let home = tempfile::tempdir().unwrap();
+        let mut env = crate::paths::TestEnv::new();
+        env.set("LUDONIMBUS_HOME", home.path());
         assert!(linux::run("true".as_ref(), "https://example.com".as_ref()).unwrap().is_ok());
         assert!(linux::run("false".as_ref(), "https://example.com".as_ref()).unwrap().is_err());
         assert!(linux::run("ludonimbus-no-such-opener".as_ref(), "https://example.com".as_ref()).is_none());

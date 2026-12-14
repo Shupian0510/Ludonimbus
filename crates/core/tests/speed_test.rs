@@ -2,11 +2,12 @@
 //! (`dav-server`, in memory): every phase moves data, and no test file is
 //! left behind, also when the test is cancelled.
 
+mod common;
+
 use ludonimbus_core::cloud::store::Store;
 use ludonimbus_core::cloud::{self, local::LocalFolder};
 use ludonimbus_core::config::CloudConfig;
 use ludonimbus_core::gamebackup::speedtest::{self, SpeedOptions, Verdict};
-use std::convert::Infallible;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -25,7 +26,7 @@ fn start_dav() -> u16 {
                 tokio::spawn(async move {
                     let service = hyper::service::service_fn(move |req| {
                         let handler = handler.clone();
-                        async move { Ok::<_, Infallible>(handler.handle(req).await) }
+                        async move { Ok::<_, hyper::Error>(handler.handle(common::whole(req).await?).await) }
                     });
                     let _ = hyper::server::conn::http1::Builder::new().serve_connection(hyper_util::rt::TokioIo::new(stream), service).await;
                 });

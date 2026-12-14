@@ -3,12 +3,13 @@
 //! to WebDAV. Runs as one test because the cache folder is chosen through an
 //! environment variable.
 
+mod common;
+
 use ludonimbus_core::cloud::store::Store;
 use ludonimbus_core::cloud::{self, migrate, repo::Repo, CloudGame, CloudProvider, DeviceInfo};
 use ludonimbus_core::config::CloudConfig;
 use ludonimbus_core::snapshot::{SnapshotMeta, Trigger};
 use std::collections::BTreeMap;
-use std::convert::Infallible;
 use std::path::Path;
 use std::time::Duration;
 
@@ -28,7 +29,7 @@ fn start_server() -> u16 {
                 tokio::spawn(async move {
                     let service = hyper::service::service_fn(move |req| {
                         let handler = handler.clone();
-                        async move { Ok::<_, Infallible>(handler.handle(req).await) }
+                        async move { Ok::<_, hyper::Error>(handler.handle(common::whole(req).await?).await) }
                     });
                     let _ = hyper::server::conn::http1::Builder::new().serve_connection(hyper_util::rt::TokioIo::new(stream), service).await;
                 });

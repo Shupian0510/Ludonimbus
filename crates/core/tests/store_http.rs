@@ -3,9 +3,11 @@
 //! In front of both, answers can be swapped for "busy" ones, to see which
 //! requests are sent again, after how long, and which never are.
 
+mod common;
+
 use chrono::{DateTime, Utc};
 use http_body_util::{BodyExt, Full};
-use hyper::body::{Bytes, Incoming};
+use hyper::body::Bytes;
 use ludonimbus_core::cloud;
 use ludonimbus_core::cloud::part;
 use ludonimbus_core::cloud::s3::S3;
@@ -13,7 +15,6 @@ use ludonimbus_core::cloud::store::{Entry, Store};
 use ludonimbus_core::cloud::webdav::WebDav;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, VecDeque};
-use std::convert::Infallible;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -59,10 +60,11 @@ impl Server {
 
 type Reply = hyper::Response<Full<Bytes>>;
 type Answer = Pin<Box<dyn Future<Output = Reply> + Send>>;
-type Handle = Arc<dyn Fn(hyper::Request<Incoming>) -> Answer + Send + Sync>;
+type Request = hyper::Request<Full<Bytes>>;
+type Handle = Arc<dyn Fn(Request) -> Answer + Send + Sync>;
 
 /// Serve `handle` on a free port, answering what `state` has queued
-/// instead (after reading the whole request, as a server does).
+/// instead. Either way it reads the whole request first ([`common::whole`]).
 fn serve(state: State, handle: Handle) -> u16 {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -74,9 +76,10 @@ fn serve(state: State, handle: Handle) -> u16 {
                 let (stream, _) = listener.accept().await.unwrap();
                 let (state, handle) = (state.clone(), handle.clone());
                 tokio::spawn(async move {
-                    let service = hyper::service::service_fn(move |req: hyper::Request<Incoming>| {
+                    let service = hyper::service::service_fn(move |req| {
                         let (state, handle) = (state.clone(), handle.clone());
                         async move {
+                            let req = common::whole(req).await?;
                             let line = format!("{} {}", req.method(), req.uri().path_and_query().map(|p| p.as_str()).unwrap_or("/"));
                             let trouble = {
                                 let mut s = state.lock().unwrap();
@@ -86,7 +89,6 @@ fn serve(state: State, handle: Handle) -> u16 {
                             };
                             let reply = match trouble {
                                 Some(t) => {
-                                    let _ = req.into_body().collect().await;
                                     let mut r = hyper::Response::builder().status(t.status);
                                     if let Some(v) = t.retry_after {
                                         r = r.header("Retry-After", v);
@@ -95,7 +97,7 @@ fn serve(state: State, handle: Handle) -> u16 {
                                 }
                                 None => handle(req).await,
                             };
-                            Ok::<_, Infallible>(reply)
+                            Ok::<_, hyper::Error>(reply)
                         }
                     });
                     let _ = hyper::server::conn::http1::Builder::new().serve_connection(hyper_util::rt::TokioIo::new(stream), service).await;
@@ -146,7 +148,7 @@ fn nutstore_error(code: &str, message: &str) -> Reply {
 fn start_nutstore() -> (u16, State) {
     let dav = dav_server::DavHandler::builder().filesystem(dav_server::memfs::MemFs::new()).locksystem(dav_server::fakels::FakeLs::new()).build_handler();
     let state = State::default();
-    let handle: Handle = Arc::new(move |req: hyper::Request<Incoming>| -> Answer {
+    let handle: Handle = Arc::new(move |req: Request| -> Answer {
         let dav = dav.clone();
         Box::pin(async move {
             let there = |path: String| {
@@ -235,7 +237,7 @@ enum Paging {
 /// host is one nothing may be sent to.
 fn start_paged(files: usize, size: usize, paging: Paging) -> (u16, State) {
     let state = State::default();
-    let handle: Handle = Arc::new(move |req: hyper::Request<Incoming>| -> Answer {
+    let handle: Handle = Arc::new(move |req: Request| -> Answer {
         Box::pin(async move {
             let path = req.uri().path().to_string();
             let query = req.uri().query().unwrap_or("").to_string();
@@ -377,14 +379,13 @@ fn webdav_on_a_server_whose_move_fails() {
 fn start_infinicloud() -> (u16, State) {
     let dav = dav_server::DavHandler::builder().filesystem(dav_server::memfs::MemFs::new()).locksystem(dav_server::fakels::FakeLs::new()).build_handler();
     let state = State::default();
-    let handle: Handle = Arc::new(move |req: hyper::Request<Incoming>| -> Answer {
+    let handle: Handle = Arc::new(move |req: Request| -> Answer {
         let dav = dav.clone();
         Box::pin(async move {
             if req.method() == hyper::Method::PUT {
                 let folder = req.uri().path().rsplit_once('/').map_or("", |(p, _)| p).to_string();
                 let look = hyper::Request::builder().method("PROPFIND").uri(format!("{folder}/")).header("Depth", "0").body(Full::new(Bytes::new())).unwrap();
                 if !dav.handle(look).await.status().is_success() {
-                    let _ = req.into_body().collect().await;
                     return hyper::Response::builder().status(403).body(Full::new(Bytes::from("Forbidden"))).unwrap();
                 }
             }
@@ -461,7 +462,7 @@ fn webdav_on_a_server_that_refuses_files_in_missing_folders() {
 fn start_dav() -> (u16, State) {
     let dav = dav_server::DavHandler::builder().filesystem(dav_server::memfs::MemFs::new()).locksystem(dav_server::fakels::FakeLs::new()).build_handler();
     let state = State::default();
-    let handle: Handle = Arc::new(move |req: hyper::Request<Incoming>| -> Answer {
+    let handle: Handle = Arc::new(move |req: Request| -> Answer {
         let dav = dav.clone();
         Box::pin(async move {
             let (parts, body) = dav.handle(req).await.into_parts();
@@ -649,7 +650,7 @@ fn s3_answer(objects: &Objects, method: &str, uri: &hyper::Uri, sha: Option<&str
 fn start_s3() -> (u16, State) {
     let objects = Objects::default();
     let state = State::default();
-    let handle: Handle = Arc::new(move |req: hyper::Request<Incoming>| -> Answer {
+    let handle: Handle = Arc::new(move |req: Request| -> Answer {
         let objects = objects.clone();
         Box::pin(async move {
             let (method, uri) = (req.method().to_string(), req.uri().clone());
