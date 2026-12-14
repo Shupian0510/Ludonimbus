@@ -61,6 +61,9 @@ jobs:
         run: |
           node --test scripts/check-engineering.test.mjs
           node scripts/check-engineering.mjs
+      # linux-package.yml keeps Ludusavi for ARM from one build to the next.
+      - name: A kept Ludusavi is only used when it checks out
+        run: node --test scripts/build-ludusavi.test.mjs
       - name: Versions match
         shell: pwsh
         run: ./scripts/check-versions.ps1

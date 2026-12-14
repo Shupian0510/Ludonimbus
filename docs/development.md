@@ -62,13 +62,15 @@ CI 的 `linux` 任务（ubuntu-24.04）跑同样的测试，并检查桌面应�
 
 ```bash
 scripts/build-decky.sh                              # Decky 插件 → app/src-tauri/plugin/Ludonimbus-decky.zip（应用带着它）
+cargo build --release -p ludonimbus-runner -p ludonimbus-agent   # 启动包装器，和 Flatpak 用的后台服务。一起编，Core 只编一遍
 scripts/prepare-sidecars.sh --release
-cargo build --release -p ludonimbus-agent          # Flatpak 用的后台服务
 (cd app && npx tauri build --bundles appimage)      # 要 libfuse2；容器里设 APPIMAGE_EXTRACT_AND_RUN=1
 # 发布的只有 AppImage（打开就自己安装，见下面）；CI 产物另有 tar 包 = AppImage + ludonimbus-run + ludonimbus-agent + scripts/install-linux.sh，给 Flatpak 任务用
 ```
 
-`linux-package.yml` 的 `arch` 输入选 x86_64 或 aarch64：aarch64 在 GitHub 的 ARM 机器（`ubuntu-22.04-arm`）上编，Ludusavi 没有 ARM 版，在那里用 `cargo install` 从源码编（版本同 `prepare-sidecars.sh` 的 `LUDUSAVI_VERSION`），再用 `--ludusavi` 交给 `prepare-sidecars.sh`。CI 每次合并进 dev 两种都打（`linux-build`、`linux-build-arm`），发布时 `release.yml` 把两个 AppImage 单独放进 Release，有更新签名私钥时签好，并写进 `latest.json` 的 `linux-x86_64` / `linux-aarch64-v2`，Linux 版因此能在应用里更新；ARM 另有一个给旧版更新用的文件（见下面「旧版在 ARM 上更新」）。Linux 版的资源比 Windows 多一个 Decky 插件（`tauri.linux.conf.json`）；`prepare-sidecars.sh --stand-ins` 给编译检查放一个空文件，应用认出它是空的就不显示「Decky 插件」那一行。
+`linux-package.yml` 的 `arch` 输入选 x86_64 或 aarch64：aarch64 在 GitHub 的 ARM 机器（`ubuntu-22.04-arm`）上编，Ludusavi 没有 ARM 版，从源码编（见下面「ARM 的 Ludusavi」），再用 `--ludusavi` 交给 `prepare-sidecars.sh`。CI 每次合并进 dev 两种都打（`linux-build`、`linux-build-arm`），发布时 `release.yml` 把两个 AppImage 单独放进 Release，有更新签名私钥时签好，并写进 `latest.json` 的 `linux-x86_64` / `linux-aarch64-v2`，Linux 版因此能在应用里更新；ARM 另有一个给旧版更新用的文件（见下面「旧版在 ARM 上更新」）。Linux 版的资源比 Windows 多一个 Decky 插件（`tauri.linux.conf.json`）；`prepare-sidecars.sh --stand-ins` 给编译检查放一个空文件，应用认出它是空的就不显示「Decky 插件」那一行。
+
+**ARM 的 Ludusavi**（[`build-ludusavi.sh`](../scripts/build-ludusavi.sh)）：从 crates.io 的源码编，版本和校验和写在 `prepare-sidecars.sh` 开头，升级时一起改。编一次约 4 分钟，推送到 dev 或 main 的构建把编好的存进 GitHub 的缓存，给下一次用。旁边的 `made-from.txt` 记着它是用什么编的和它的 SHA-256：源码、工具链、系统的 C 编译器和 C 库、这个脚本有一样变了，或者文件坏了，就重新编。缓存没有签名，所以正式版和候选版不用，每次都自己编。
 
 **AppImage 自己安装**（[`core::selfinstall`](../crates/core/src/selfinstall.rs)）：桌面应用和大屏幕一启动（启动包装器的提问、`--agent` 不算），在别处打开的 AppImage 把自己复制到 `~/.local/share/ludonimbus/Ludonimbus.AppImage`（和 `install-linux.sh` 同一个位置，先复制到旁边再改名），在旁边的 `version` 里记下版本，从那里重新启动自己（带 `LUDONIMBUS_JUST_INSTALLED`，新的那个开启后台服务并提示已安装），然后退出；那里已经有同样新或更新的版本时直接启动它。从装好的位置启动时写应用菜单项和图标（`~/.local/share/applications/ludonimbus.desktop`，内容一样就不写）。DroidDeck（它自己管导入的 AppImage）、Flatpak 不做。被另一份启动的（`LUDONIMBUS_HANDED_OVER`）不会再转手，两份不会互相启动。Ludonimbus 自己的 Steam 快捷方式还指向下载的那个文件时，Steam 关着的时候改指向装好的这一个（`handheld::own_shortcut_stale`），设置和引导里显示「需要重新添加」。`<AppImage> --uninstall` 移除后台服务、菜单项、图标、`<data>/bin`、开机启动、程序本身（Steam 关着时也移除 Steam 里的 Ludonimbus），设置和同步记录留着。
 

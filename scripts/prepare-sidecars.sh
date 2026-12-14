@@ -20,6 +20,9 @@ LUDUSAVI_VERSION=0.31.0
 # SHA-256 of the official release assets (GitHub release asset digests).
 LUDUSAVI_SHA256_LINUX=7322ff45d41eae7ae064a80d8c9ecccc5b8fb6fc090a603a66369cd4b054068d
 LUDUSAVI_SHA256_MAC=5787e64d4c795180ab485535cae0b0ef6ee14d4fbe3813797a86913a37cc47f1
+# SHA-256 of that version's source on crates.io, which build-ludusavi.sh
+# builds for ARM.
+LUDUSAVI_SHA256_CRATE=f0ff5110d9fe5df39aee500746a48613c5eb19ae60e6d8aec1b47caa7ab39acd
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 bin="$root/app/src-tauri/binaries"
