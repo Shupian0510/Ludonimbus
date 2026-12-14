@@ -9,8 +9,8 @@ use super::carry::with_carried;
 use super::gate::Gate;
 use super::housekeeping::{best_effort_housekeeping, ring, tell_base};
 use super::lock::lock_game;
-use super::publish::{flush, flush_if, ready_to_write};
-use super::queue::{stage_local, Played, Shot, Still};
+use super::publish::{flush, flush_while, ready_to_write, May};
+use super::queue::{stage_local, Played, Shot};
 use super::run::fresh;
 use super::session::Session;
 use super::{local_of, note_replaced, Ctx, Outcome};
@@ -37,19 +37,22 @@ pub fn backup_now(ctx: &Ctx, game: &GameEntry, comment: &str) -> Result<Outcome>
     back_up(ctx, game, comment, None)
 }
 
-/// [`backup_now`] as a step of something the user may call off while it runs
-/// (a hand-over from Steam Cloud, [`crate::steamcloud`]). Waiting for another
-/// sync of the game, reading the cloud and packing large saves can take
-/// minutes, so `still` is asked after each of them: before every version that
-/// waited is sent, before this one waits, and before one the cloud has is
-/// kept. What it fails with ends this, and from then on nothing is sent and
-/// nothing more waits. A version already on its way is finished.
-pub fn backup_while(ctx: &Ctx, game: &GameEntry, comment: &str, still: &dyn Fn() -> Result<()>) -> Result<Outcome> {
-    back_up(ctx, game, comment, Some(still))
+/// [`backup_now`] as a step of something that needs the version in the cloud
+/// and that the user may call off while it runs (a hand-over from Steam
+/// Cloud, [`crate::steamcloud`]). Waiting for another sync of the game,
+/// reading the cloud and packing large saves can take minutes, so `may` is
+/// asked after each of them, for every version that goes up right before it
+/// does. What it fails with ends this, and from then on nothing is sent. A
+/// version already on its way is finished.
+///
+/// The version is in the cloud, or this fails and as a rule it was never
+/// made: it doesn't wait for the cloud ([`Session::push_while`]).
+pub fn backup_while(ctx: &Ctx, game: &GameEntry, comment: &str, may: &dyn Fn() -> Result<()>) -> Result<Outcome> {
+    back_up(ctx, game, comment, Some(may))
 }
 
-fn back_up(ctx: &Ctx, game: &GameEntry, comment: &str, still: Option<Still>) -> Result<Outcome> {
-    let go_on = || still.map_or(Ok(()), |still| still());
+fn back_up(ctx: &Ctx, game: &GameEntry, comment: &str, may: Option<May>) -> Result<Outcome> {
+    let go_on = || may.map_or(Ok(()), |may| may());
     let _lock = lock_game(&game.key, &Gate::default())?;
     go_on()?;
     let game = &fresh(ctx, game);
@@ -60,7 +63,7 @@ fn back_up(ctx: &Ctx, game: &GameEntry, comment: &str, still: Option<Still>) -> 
     let cloud = ctx.cloud()?;
     let mut s = match Session::open(ctx, cloud, game) {
         Ok(s) => s,
-        Err(e) if cloud::is_unavailable(&e) || crate::pause::is_paused_error(&e) => {
+        Err(e) if may.is_none() && (cloud::is_unavailable(&e) || crate::pause::is_paused_error(&e)) => {
             // Not reachable, or syncing is paused: it waits in the queue,
             // built on what this device synced last.
             let local = with_carried(None, game, None, false, local)?;
@@ -74,7 +77,6 @@ fn back_up(ctx: &Ctx, game: &GameEntry, comment: &str, still: Option<Still>) -> 
                 parent: st.last_synced_id.clone(),
                 trigger: Some(Trigger::Manual),
                 comment: comment.to_string(),
-                still,
                 ..Shot::default()
             };
             let manifest = stage_local(ctx, game, &place, &LineView::default(), &local, &shot)?;
@@ -82,12 +84,7 @@ fn back_up(ctx: &Ctx, game: &GameEntry, comment: &str, still: Option<Still>) -> 
         }
         Err(e) => return Err(e),
     };
-    match still {
-        Some(still) => flush_if(cloud, &mut s.line, game, still)?,
-        None => {
-            flush(cloud, &mut s.line, Some(game), None)?;
-        }
-    }
+    flush_while(cloud, &mut s.line, Some(game), None, &go_on)?;
     let local = with_carried(Some(cloud), game, Some((&s.line.place, &s.line.view)), true, local)?;
     let same = s.line.view.snapshots.iter().rev().find(|x| x.content_hash == local.hash && !x.is_incomplete()).map(|x| x.id.clone());
     let outcome = if let Some(id) = same {
@@ -101,8 +98,11 @@ fn back_up(ctx: &Ctx, game: &GameEntry, comment: &str, still: Option<Still>) -> 
             Action::Push { bases, parent } => Shot { bases, parent, ..Shot::default() },
             _ => Shot { parent: loc.base.as_ref().map(|b| b.id.clone()), side: true, ..Shot::default() },
         };
-        go_on()?;
-        s.push(&local, Shot { trigger: Some(Trigger::Manual), comment: comment.to_string(), still, ..shot }, false)?
+        let shot = Shot { trigger: Some(Trigger::Manual), comment: comment.to_string(), ..shot };
+        match may {
+            Some(may) => s.push_while(&local, shot, may)?,
+            None => s.push(&local, shot, false)?,
+        }
     };
     best_effort_housekeeping(ctx, cloud, game);
     Ok(outcome)

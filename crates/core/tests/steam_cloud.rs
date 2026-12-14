@@ -7,7 +7,7 @@
 use anyhow::Result;
 use ludonimbus_core::cloud::memory::Memory;
 use ludonimbus_core::cloud::store::{Entry, Store};
-use ludonimbus_core::cloud::Cloud;
+use ludonimbus_core::cloud::{v2, Cloud, Unavailable};
 use ludonimbus_core::config::{self, AppConfig, GameEntry, StoreMode};
 use ludonimbus_core::games::{self, FoundChoice};
 use ludonimbus_core::localapi::plugin::AppReport;
@@ -102,6 +102,17 @@ type Moment = Box<dyn FnMut(&str) -> bool + Send>;
 
 /// Among the requests: here the change was made.
 const CHANGED: &str = "(changed)";
+/// Among the requests: the one before failed.
+const FAILED: &str = "(failed)";
+
+/// How a request fails.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Failure {
+    /// The connection is gone for a moment.
+    Away,
+    /// The cloud answers, with an error.
+    Refused,
+}
 
 /// A store in memory that writes down every request.
 #[derive(Clone, Default)]
@@ -110,37 +121,60 @@ struct Logged {
     log: Arc<Mutex<Vec<String>>>,
     /// Done once, while a request is under way.
     meanwhile: Arc<Mutex<Option<(Moment, Change)>>>,
+    /// The request that fails, once.
+    fails: Arc<Mutex<Option<(Moment, Failure)>>>,
 }
 
 impl Logged {
-    fn note(&self, what: &str, path: &str) {
+    fn note(&self, what: &str, path: &str) -> Result<()> {
         let request = format!("{what} {path}");
         let change = self.meanwhile.lock().unwrap().take_if(|(now, _)| now(&request));
+        let failure = self.fails.lock().unwrap().take_if(|(now, _)| now(&request));
         self.log.lock().unwrap().push(request);
         if let Some((_, change)) = change {
             change();
             self.log.lock().unwrap().push(CHANGED.into());
         }
+        let Some((_, failure)) = failure else { return Ok(()) };
+        self.log.lock().unwrap().push(FAILED.into());
+        Err(match failure {
+            Failure::Away => Unavailable("gone for a moment".into()).into(),
+            Failure::Refused => anyhow::anyhow!("500 Internal Server Error"),
+        })
+    }
+
+    /// Do `change` during the request that is the `moment`.
+    fn during(&self, moment: Moment, change: impl FnOnce() + Send + 'static) {
+        *self.meanwhile.lock().unwrap() = Some((moment, Box::new(change)));
     }
 
     /// Do `change` while the next file is uploaded.
     fn during_upload(&self, change: impl FnOnce() + Send + 'static) {
-        *self.meanwhile.lock().unwrap() = Some((Box::new(|r| r.starts_with("upload ")), Box::new(change)));
+        self.during(nth(1, |r| r.starts_with("upload ")), change);
     }
 
     /// Do `change` during the `n`th request from now on.
-    fn during_request(&self, mut n: usize, change: impl FnOnce() + Send + 'static) {
-        let now = move |_: &str| {
-            n -= 1;
-            n == 0
-        };
-        *self.meanwhile.lock().unwrap() = Some((Box::new(now), Box::new(change)));
+    fn during_request(&self, n: usize, change: impl FnOnce() + Send + 'static) {
+        self.during(nth(n, |_| true), change);
+    }
+
+    /// The request that is the `moment` fails like this.
+    fn fail(&self, moment: Moment, failure: Failure) {
+        *self.fails.lock().unwrap() = Some((moment, failure));
     }
 
     /// The requests since the last call.
     fn take(&self) -> Vec<String> {
         std::mem::take(&mut *self.log.lock().unwrap())
     }
+}
+
+/// The `n`th request from now on that is one of `which`.
+fn nth(mut n: usize, which: impl Fn(&str) -> bool + Send + 'static) -> Moment {
+    Box::new(move |r| {
+        n -= usize::from(which(r));
+        n == 0
+    })
 }
 
 impl Store for Logged {
@@ -154,27 +188,27 @@ impl Store for Logged {
         Ok(())
     }
     fn list(&self, dir: &str) -> Result<Vec<Entry>> {
-        self.note("list", dir);
+        self.note("list", dir)?;
         self.inner.list(dir)
     }
     fn read(&self, path: &str) -> Result<Option<Vec<u8>>> {
-        self.note("read", path);
+        self.note("read", path)?;
         self.inner.read(path)
     }
     fn download(&self, path: &str, dest: &Path) -> Result<()> {
-        self.note("download", path);
+        self.note("download", path)?;
         self.inner.download(path, dest)
     }
     fn write(&self, path: &str, data: &[u8]) -> Result<()> {
-        self.note("write", path);
+        self.note("write", path)?;
         self.inner.write(path, data)
     }
     fn upload(&self, path: &str, src: &Path) -> Result<()> {
-        self.note("upload", path);
+        self.note("upload", path)?;
         self.inner.upload(path, src)
     }
     fn remove(&self, path: &str) -> Result<()> {
-        self.note("remove", path);
+        self.note("remove", path)?;
         self.inner.remove(path)
     }
     fn cache_scope(&self) -> Option<String> {
@@ -187,8 +221,8 @@ fn only_reads(requests: &[String]) -> bool {
     requests.iter().all(|r| r.starts_with("list ") || r.starts_with("read "))
 }
 
-/// The versions whose upload begins in these requests (each brings one pack
-/// in these tests).
+/// The versions whose upload begins in these requests (each brings one pack,
+/// unless the save is a large one).
 fn uploads(requests: &[String]) -> usize {
     requests.iter().filter(|r| r.starts_with("upload ")).count()
 }
@@ -196,7 +230,7 @@ fn uploads(requests: &[String]) -> usize {
 /// The versions of the game that wait on this device, each whole.
 fn queued() -> Vec<String> {
     let ids: Vec<String> = sync::pending_metas(KEY).into_iter().map(|m| m.id).collect();
-    assert!(ids.iter().all(|id| sync::pending_zips(KEY, id).len() == 1), "{ids:?}");
+    assert!(ids.iter().all(|id| !sync::pending_zips(KEY, id).is_empty()), "{ids:?}");
     ids
 }
 
@@ -336,6 +370,24 @@ impl Device {
         let mut files: Vec<String> = self.ctx().cloud().unwrap().get_meta(KEY, id).unwrap().files.into_iter().map(|f| f.path).collect();
         files.sort();
         files
+    }
+
+    /// How things are for the game, looked up without a request.
+    fn things(&self) -> Things {
+        self.activate();
+        let version = |p: String| Some(p.strip_prefix("games/fake-game/saves/main/")?.strip_suffix(".json")?.to_string());
+        let state = state::game(KEY);
+        let at = state.last_synced_id.clone();
+        let mut noted = serde_json::to_value(state).unwrap();
+        // Where the game is in the cloud is looked up on the way.
+        noted.as_object_mut().unwrap().retain(|what, _| what != "line" && what != "pending");
+        let base = fs::read(self.home.join("lines").join(format!("{KEY}.base.json"))).ok();
+        Things {
+            in_the_cloud: self.store.inner.paths().into_iter().filter_map(version).filter(|id| v2::is_snapshot_id(id)).collect(),
+            waiting: queued(),
+            at,
+            noted: (noted, base),
+        }
     }
 
     fn take_over(&self, wrapper: bool) -> Result<GameEntry> {
@@ -766,11 +818,25 @@ fn changed_while_handed_over(root: &Path) {
     let done = steamcloud::take_over_all(&ctx, true).unwrap();
     assert!(done.len() == 1 && done[0].error.as_deref().is_some_and(|e| e.contains("changed meanwhile")), "{done:?}");
     left_to_steam(&original);
-    // While the saves are uploaded: Steam's file isn't touched.
+    // While the saves are uploaded: Steam's file isn't touched, not even to
+    // be put back.
     again();
     d.steam.save("slot1.sav", "by hand");
     store.during_upload(backup_off);
+    let written = || fs::metadata(steam::localconfig_path(&d.steam.root, ACCOUNT)).unwrap().modified().unwrap();
+    let before = written();
     assert!(!changed(d.take_over(true).unwrap_err()));
+    left_to_steam(&original);
+    assert_eq!(written(), before);
+    // While an upload fails, with the plugin that only has the switch: what
+    // the user wants counts, and Steam Cloud goes back on.
+    again();
+    d.steam.save("slot1.sav", "by hand, not uploaded");
+    store.during_upload(backup_off);
+    store.fail(nth(1, |r| r.starts_with("upload ")), Failure::Away);
+    let hands = FakeHands::new(false);
+    assert!(!changed(steamcloud::take_over_through(&d.ctx(), KEY, true, &hands).unwrap_err()));
+    assert_eq!((hands.calls(), queued().len()), (["read", "cloud false", "cloud true"].map(String::from).to_vec(), 0));
     left_to_steam(&original);
     // Once the launch options are set, before the settings say so: they go
     // back. The lock of the settings holds the hand-over up there.
@@ -854,6 +920,103 @@ fn hand_over(ctx: &Ctx, hands: &FakeHands, way: Way) -> Result<GameEntry> {
     }
 }
 
+/// How things are for the game, apart from its entry and Steam.
+#[derive(Debug, Clone, PartialEq)]
+struct Things {
+    /// The versions in the cloud, and the ones that wait on this device.
+    in_the_cloud: Vec<String>,
+    waiting: Vec<String>,
+    /// The version this device is at, all that its state says about the
+    /// game, and what it keeps of that version.
+    at: Option<String>,
+    noted: (serde_json::Value, Option<Vec<u8>>),
+}
+
+impl Things {
+    /// How they are after a hand-over that sent these requests. A version
+    /// whose upload got through is finished: it is in the cloud and waits no
+    /// more. When something fails before its last step, it waits to be
+    /// finished. Nothing else changes: not what waited before, and of a
+    /// version that was only made for this and didn't get there, nothing is
+    /// left.
+    fn after(&self, requests: &[String]) -> Things {
+        let failed = requests.iter().position(|r| r == FAILED).and_then(|at| requests[..at].iter().rposition(|r| r != CHANGED));
+        let (mut now, mut last) = (self.clone(), None);
+        for (n, r) in requests.iter().enumerate() {
+            let upload = r.strip_prefix("upload games/fake-game/packs/").and_then(|r| r.strip_suffix(".zip"));
+            match (upload, Some(n) == failed) {
+                (Some(id), false) => {
+                    now.waiting.retain(|w| w != id);
+                    now.in_the_cloud.push(id.to_string());
+                    last = Some(id);
+                }
+                (None, true) => {
+                    now.waiting.extend(last.map(str::to_string));
+                    now.in_the_cloud.retain(|id| *r != format!("write games/fake-game/saves/main/{id}.json"));
+                }
+                _ => {}
+            }
+        }
+        // One that was there already, but for its last steps, was sent again.
+        now.in_the_cloud.sort();
+        now.in_the_cloud.dedup();
+        now.waiting.sort();
+        let made = now.in_the_cloud.iter().chain(&now.waiting).find(|id| !self.in_the_cloud.contains(id) && !self.waiting.contains(id));
+        now.at = made.or(self.at.as_ref()).cloned();
+        now
+    }
+
+    /// What isn't as `wanted` says.
+    fn unlike(&self, wanted: &Things) -> Vec<String> {
+        let mut says = Vec::new();
+        if self.in_the_cloud != wanted.in_the_cloud {
+            says.push(format!("{} versions in the cloud instead of {}", self.in_the_cloud.len(), wanted.in_the_cloud.len()));
+        }
+        if self.waiting != wanted.waiting {
+            says.push(format!("{} versions wait instead of {}", self.waiting.len(), wanted.waiting.len()));
+        }
+        if self.at != wanted.at {
+            says.push(format!("this device is at {:?} instead of {:?}", self.at, wanted.at));
+        }
+        says
+    }
+}
+
+/// The user turned the game's backup off during a hand-over: what isn't as
+/// they want it. `then` is how things were when that began, `requests` is
+/// what it sent.
+fn wrong_after(d: &Device, hands: &FakeHands, original: &str, then: &Things, requests: &[String], done: &Result<GameEntry>) -> Vec<String> {
+    let mut says = Vec::new();
+    if !done.as_ref().is_err_and(|e| e.is::<steamcloud::ChangedMeanwhile>()) {
+        says.push(format!("{done:?}"));
+    }
+    // It is turned off while Steam is asked otherwise.
+    let (until, after) = requests.split_at(requests.iter().position(|r| r == CHANGED).unwrap_or(0));
+    if uploads(after) > 0 {
+        says.push(format!("{} uploads began after it", uploads(after)));
+    }
+    let a_version = uploads(until) > 0 || until.last().is_some_and(|r| r.ends_with(".pin.json"));
+    let a_record = until.iter().any(|r| r == "read format.json" || r == "list library");
+    let finishes = |r: &String| a_version || (a_record && (r == "write format.json" || r.starts_with("write library/")));
+    let marks = |r: &String| r == CHANGED || r == FAILED;
+    let more: Vec<_> = after.iter().filter(|r| !marks(r) && !only_reads(std::slice::from_ref(r)) && !finishes(r)).collect();
+    if !more.is_empty() {
+        says.push(format!("written after it: {more:?}"));
+    }
+    let (now, wanted) = (d.things(), then.after(requests));
+    says.extend(now.unlike(&wanted));
+    if !a_version && now.noted != then.noted {
+        says.push(format!("noted: {:?} instead of {:?}", now.noted, then.noted));
+    }
+    let (g, steam) = (d.entry(), hands.now());
+    let link = g.store.unwrap();
+    let as_before = (steam.app_enabled, steam.launch_options.as_deref(), d.steam.local() == original) == (true, Some(USER_OPTIONS), true);
+    if (g.auto_sync, link.mode, link.wrapper) != (false, StoreMode::Backup, false) || !as_before {
+        says.push("the game or Steam isn't as the user wants it".into());
+    }
+    says
+}
+
 /// Before a game is handed over its saves are kept in the cloud, which can
 /// take minutes. The user turns backup off while Steam is asked, or during
 /// any request of that: no upload begins after it, nothing more waits, and
@@ -876,8 +1039,7 @@ fn nothing_goes_up_once_backup_is_off() {
         // 0 is while Steam is asked; its file is read at once.
         for n in usize::from(way == Way::File).. {
             let (d, hands) = about_to_hand_over(tmp.path(), &format!("{before:?}-{way:?}-{n}").replace([' ', ':', '{', '}'], ""), before, way);
-            let (ctx, original) = (d.ctx(), d.steam.local());
-            let (versions, waited) = (d.versions().len(), queued());
+            let (ctx, original, then) = (d.ctx(), d.steam.local(), d.things());
             d.store.take();
             match n {
                 0 => *hands.meanwhile.lock().unwrap() = Some(("read", backup_off)),
@@ -885,49 +1047,193 @@ fn nothing_goes_up_once_backup_is_off() {
             }
             let done = hand_over(&ctx, &hands, way);
             let requests = d.store.take();
-            let (until, after) = match n {
-                0 => requests.split_at(0),
-                _ => requests.split_at(requests.iter().position(|r| r == CHANGED).unwrap()),
-            };
-            let during = until.last().map_or("Steam is asked", |r| r.as_str());
+            let during = requests.iter().position(|r| r == CHANGED).map_or("Steam is asked", |at| requests[at - 1].as_str());
             tried += 1;
-            let mut says = Vec::new();
-            if !done.as_ref().is_err_and(|e| e.is::<steamcloud::ChangedMeanwhile>()) {
-                says.push(format!("{done:?}"));
-            }
-            let begun = uploads(until);
-            if uploads(after) > 0 {
-                says.push(format!("{} uploads began after it", uploads(after)));
-            }
-            let (a_version, a_record) = (begun > 0 || during.contains(".pin.json"), until.iter().any(|r| r == "read format.json"));
-            let finishes = |r: &String| a_version || (a_record && (r == "write format.json" || r.starts_with("write library/")));
-            let more: Vec<_> = after.iter().filter(|r| *r != CHANGED && !only_reads(std::slice::from_ref(r)) && !finishes(r)).collect();
-            if !more.is_empty() {
-                says.push(format!("written after it: {more:?}"));
-            }
-            let more = d.versions().len() - versions;
-            if more != begun {
-                says.push(format!("{more} versions more in the cloud, {begun} had begun"));
-            }
-            if queued() != waited[begun.min(waited.len())..] {
-                says.push(format!("{} versions waited, now {}", waited.len(), queued().len()));
-            }
-            let (g, steam) = (d.entry(), hands.now());
-            let link = g.store.unwrap();
-            let as_before = (steam.app_enabled, steam.launch_options.as_deref(), d.steam.local() == original) == (true, Some(USER_OPTIONS), true);
-            if (g.auto_sync, link.mode, link.wrapper) != (false, StoreMode::Backup, false) || !as_before {
-                says.push("the game or Steam isn't as the user wants it".into());
-            }
+            let says = wrong_after(&d, &hands, &original, &then, &requests, &done);
             if !says.is_empty() {
                 wrong.push(format!("{before:?}, {way:?}, at {n} ({during}): {}", says.join("; ")));
             }
             // All of it is on its way; from there on the ways are the same.
-            if during.contains(".pin.json") || (begun > 0 && way != WRAPPER) {
+            if during.ends_with(".pin.json") || (during.starts_with("upload ") && way != WRAPPER) {
                 break;
             }
         }
     }
     assert!(wrong.is_empty(), "{} of {tried}:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// A try to hand a game over: how things were when it began, what it sent
+/// and how it ended.
+type Try = (Things, Vec<String>, Result<GameEntry>);
+
+/// Hand the game over, and again when that failed, as the background does:
+/// until it worked, or the user turned backup off.
+fn hand_over_again(d: &Device, hands: &FakeHands, way: Way) -> Vec<Try> {
+    let mut tries: Vec<Try> = Vec::new();
+    while tries.len() < 5 && d.entry().auto_sync && tries.last().is_none_or(|(_, _, done)| done.is_err()) {
+        let (then, ctx) = (d.things(), d.ctx());
+        let done = hand_over(&ctx, hands, way);
+        tries.push((then, d.store.take(), done));
+    }
+    tries
+}
+
+/// The cloud doesn't know the game yet, and can't be got ready for it at
+/// first. When that is tried again, the user turns backup off in another
+/// program: nothing of the hand-over goes up or waits to, and this device is
+/// at what it was at, whoever tried it again: the same hand-over, or the next
+/// one in the background. Nor does anything wait until the cloud is ready, in
+/// case the program ends there.
+#[test]
+fn turned_off_while_what_failed_is_tried_again() {
+    let (_one, tmp, _runner) = bench();
+    let mut wrong = Vec::new();
+    for way in [Way::Plugin { wrapper: true }, Way::File] {
+        for failure in [Failure::Refused, Failure::Away] {
+            let (d, hands) = about_to_hand_over(tmp.path(), &format!("R-{}-{failure:?}", way == Way::File), Before::New, way);
+            let (original, then) = (d.steam.local(), d.things());
+            d.store.take();
+            let ready = |r: &str| r == "write format.json";
+            d.store.fail(nth(1, ready), failure);
+            let waited = Arc::new(Mutex::new(None));
+            let waits = waited.clone();
+            d.store.during(nth(2, ready), move || {
+                *waits.lock().unwrap() = Some(queued());
+                backup_off_elsewhere();
+            });
+            let tries = hand_over_again(&d, &hands, way);
+            let sent: Vec<&String> = tries.iter().flat_map(|(_, requests, _)| requests).collect();
+            assert!(sent.iter().any(|r| *r == FAILED) && sent.iter().any(|r| *r == CHANGED), "{way:?}, {failure:?}: {sent:#?}");
+            let (_, requests, done) = tries.last().unwrap();
+            let mut says = wrong_after(&d, &hands, &original, &then, requests, done);
+            if d.things() != then || sent.iter().any(|r| r.starts_with("upload ")) {
+                says.push(format!("{sent:#?}"));
+            }
+            let waited = waited.lock().unwrap().take().unwrap();
+            if !waited.is_empty() {
+                says.push(format!("{waited:?} waited before the cloud was ready"));
+            }
+            if !says.is_empty() {
+                wrong.push(format!("{way:?}, {failure:?}: {}", says.join("; ")));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} of 4:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// When a request of a hand-over fails, what the user does about the game's
+/// backup.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Then {
+    /// It stays on.
+    Stays,
+    /// They turn it off during that request.
+    AtOnce,
+    /// They turn it off when it is tried again, during the last request
+    /// before the next upload.
+    Later,
+}
+
+/// The same with any request that fails. When backup stays on, the game is
+/// handed over in the end and its saves are in the cloud once.
+#[test]
+fn nothing_goes_up_once_backup_is_off_after_a_failure() {
+    const WRAPPER: Way = Way::Plugin { wrapper: true };
+    let (_one, tmp, _runner) = bench();
+    let (mut wrong, mut tried) = (Vec::new(), 0);
+    for (before, way, failure, from, all) in [
+        (Before::New, WRAPPER, Failure::Refused, 1, &[Then::Stays, Then::Later][..]),
+        (Before::New, Way::File, Failure::Away, 1, &[Then::AtOnce]),
+        (Before::BackedUp, WRAPPER, Failure::Refused, 1, &[Then::Stays, Then::AtOnce, Then::Later]),
+        // The first of those that waited is in the cloud.
+        (Before::TwoWait, WRAPPER, Failure::Away, 6, &[Then::Stays, Then::AtOnce]),
+    ] {
+        let run = |failing: Option<usize>, off: Option<usize>| {
+            let name = format!("F-{before:?}-{}-{}-{}", way == Way::File, failing.unwrap_or_default(), off.unwrap_or_default());
+            let (d, hands) = about_to_hand_over(tmp.path(), &name, before, way);
+            let original = d.steam.local();
+            d.store.take();
+            if let Some(n) = failing {
+                d.store.fail(nth(n, |_| true), failure);
+            }
+            if let Some(n) = off {
+                d.store.during_request(n, backup_off);
+            }
+            let tries = hand_over_again(&d, &hands, way);
+            (d, hands, original, tries)
+        };
+        let saves = |r: &str| r.starts_with("upload ") || r.ends_with(".pin.json");
+        // After the last of these nothing more is done about the saves.
+        let undisturbed = run(None, None).3.remove(0).1;
+        let last = undisturbed.iter().rposition(|r| saves(r)).unwrap() + 1;
+        for failing in from..=last {
+            let what = format!("{before:?}, {way:?}, {} fails ({failure:?})", undisturbed[failing - 1]);
+            // The requests with backup on, to find the last one before the
+            // next upload.
+            let mut sent: Vec<String> = Vec::new();
+            for then in all {
+                tried += 1;
+                let off = match then {
+                    Then::Stays => None,
+                    Then::AtOnce => Some(failing),
+                    Then::Later => (failing..sent.len()).find(|n| saves(&sent[*n])),
+                };
+                let (d, hands, original, tries) = run(Some(failing), off);
+                let mut says = Vec::new();
+                if *then == Then::Stays {
+                    for (n, (then, requests, _)) in tries.iter().enumerate() {
+                        let now = tries.get(n + 1).map_or_else(|| d.things(), |(next, _, _)| next.clone());
+                        says.extend(now.unlike(&then.after(requests)).into_iter().map(|s| format!("try {}: {s}", n + 1)));
+                    }
+                    let (first, now, (_, _, done)) = (&tries[0].0, d.things(), tries.last().unwrap());
+                    let in_the_end = first.in_the_cloud.len() + first.waiting.len() + usize::from(before != Before::BackedUp);
+                    if done.is_err() || (now.in_the_cloud.len(), now.waiting.len()) != (in_the_end, 0) {
+                        says.push(format!("{done:?}, {} versions in the cloud instead of {in_the_end}, {} wait", now.in_the_cloud.len(), now.waiting.len()));
+                    }
+                    sent = tries.into_iter().flat_map(|(_, requests, _)| requests).filter(|r| r != FAILED).collect();
+                } else {
+                    let (then, requests, done) = tries.last().unwrap();
+                    says = wrong_after(&d, &hands, &original, then, requests, done);
+                }
+                if !says.is_empty() {
+                    wrong.push(format!("{what}, backup off: {then:?} ({off:?}): {}", says.join("; ")));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} of {tried}:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// The upload of a large save breaks off after the first of its parts. While
+/// backup stays on, that version waits, and the next try only sends the rest.
+/// Once the user has turned backup off, nothing of it waits.
+#[test]
+fn a_large_save_goes_on_where_it_broke_off_while_backup_is_on() {
+    let (_one, tmp, _runner) = bench();
+    for off in [false, true] {
+        let (d, hands) = about_to_hand_over(tmp.path(), &format!("L-{off}"), Before::New, Way::File);
+        for slot in ["slot2.sav", "slot3.sav"] {
+            d.steam.save(slot, &slot.repeat(34 * 1024 * 1024 / slot.len()));
+        }
+        let then = d.things();
+        let second = || nth(2, |r| r.starts_with("upload "));
+        d.store.fail(second(), Failure::Away);
+        if off {
+            d.store.during(second(), backup_off);
+        }
+        let e = hand_over(&d.ctx(), &hands, Way::File).unwrap_err();
+        assert_eq!(uploads(&d.store.take()), 2);
+        if off {
+            assert!(e.is::<steamcloud::ChangedMeanwhile>(), "{e:#}");
+            assert_eq!(d.things(), then);
+            continue;
+        }
+        assert!(e.to_string().starts_with("Before taking over, the saves as they are now have to be in the cloud"), "{e:#}");
+        assert_eq!((d.things().in_the_cloud.len(), queued().len()), (0, 1));
+        hand_over(&d.ctx(), &hands, Way::File).unwrap();
+        assert_eq!(uploads(&d.store.take()), 1);
+        assert_eq!((d.things().in_the_cloud.len(), queued().len()), (1, 0));
+    }
 }
 
 /// Another sync of the game goes first, and the user turns backup off while
@@ -959,18 +1265,17 @@ fn turned_off_while_a_hand_over_waits_its_turn() {
 }
 
 /// A backup that may be called off ends at whichever question that is said,
-/// also the last one, once its files are packed: it isn't in the cloud, and
-/// nothing of it waits or lies about. The same while syncing is paused, when
-/// it would only wait.
+/// also the last one, once its files are packed: it isn't in the cloud,
+/// nothing of it waits or lies about, and this device is at what it was at.
+/// The same when syncing is paused: it doesn't wait for that to end.
 #[test]
 fn a_backup_is_called_off_at_any_question() {
     let (_one, tmp, _runner) = bench();
     // How often it is asked, and what it sends when nobody calls it off.
-    for (before, paused, questions, all) in [(Before::TwoWait, false, 6, 3), (Before::BackedUp, false, 2, 0), (Before::PlayedOn, true, 2, 0)] {
+    for (before, paused, questions, all) in [(Before::TwoWait, false, 7, 3), (Before::BackedUp, false, 2, 0), (Before::PlayedOn, true, 1, 0)] {
         for n in 1..=questions + 1usize {
             let (d, _) = about_to_hand_over(tmp.path(), &format!("Q-{before:?}-{n}"), before, Way::File);
-            let (ctx, game) = (d.ctx(), d.entry());
-            let (versions, waited) = (d.versions().len(), queued().len());
+            let (ctx, game, then) = (d.ctx(), d.entry(), d.things());
             if paused {
                 pause::pause().unwrap();
             }
@@ -985,21 +1290,28 @@ fn a_backup_is_called_off_at_any_question() {
             });
             let requests = d.store.take();
             pause::resume().unwrap();
-            let (sent, kept, left) = (uploads(&requests), requests.iter().any(|r| r.contains(".pin.json")), queued());
+            let (now, sent, kept) = (d.things(), uploads(&requests), requests.iter().any(|r| r.contains(".pin.json")));
             let said = format!("{before:?}, paused: {paused}, question {n} of {questions}: {done:?}, {requests:?}");
-            if n > questions {
-                assert!(done.is_ok() && asked.get() == questions, "{said}, asked {} times", asked.get());
-                assert_eq!((sent, kept, left.len()), (all, !paused, usize::from(paused)), "{said}");
-            } else {
-                assert!(done.is_err_and(|e| e.to_string() == "called off") && asked.get() == n, "{said}");
-                // From the third on it is about the versions that waited, one
-                // by one, and then about its own.
-                let before_it = waited.min(n.saturating_sub(3));
-                assert_eq!((sent, kept, left.len()), (before_it, false, waited - before_it), "{said}");
+            assert_eq!(asked.get(), n.min(questions), "{said}");
+            // From the third on it is about the versions that waited, one by
+            // one, and then about its own.
+            let (before_it, kept_it) = match (n > questions, paused) {
+                (true, false) => (all, true),
+                _ => (then.waiting.len().min(n.saturating_sub(3)), false),
+            };
+            match (n > questions, paused) {
+                (true, false) => assert!(done.is_ok(), "{said}"),
+                (true, true) => assert!(done.is_err_and(|e| pause::is_paused_error(&e)), "{said}"),
+                _ => assert!(done.is_err_and(|e| e.to_string() == "called off"), "{said}"),
             }
-            assert_eq!(d.versions().len(), versions + sent, "{said}");
+            assert_eq!((sent, kept), (before_it, kept_it), "{said}");
+            let mut wrong = now.unlike(&then.after(&requests));
+            if sent == 0 && !kept && now != then {
+                wrong.push(format!("noted: {:?} instead of {:?}", now.noted, then.noted));
+            }
+            assert!(wrong.is_empty(), "{said}: {}", wrong.join("; "));
             let files = fs::read_dir(paths::pending_dir().join(KEY)).into_iter().flatten().flatten().map(|f| f.file_name().into_string().unwrap());
-            let others: Vec<String> = files.filter(|f| !left.iter().any(|id| f.starts_with(id.as_str()))).collect();
+            let others: Vec<String> = files.filter(|f| !now.waiting.iter().any(|id| f.starts_with(id.as_str()))).collect();
             assert!(others.is_empty(), "{said}: {others:?} lie about");
         }
     }
@@ -1021,6 +1333,28 @@ fn a_backup_by_hand_goes_up_with_backup_off() {
         assert_eq!((now.len(), queued().len()), (versions + sent, 0), "{before:?}");
         let it = now.iter().find(|s| s.id == id).unwrap();
         assert_eq!(it.comment, "by hand", "{before:?}");
+    }
+}
+
+/// Nor is it taken back: with backup off too, one that doesn't get through
+/// waits on this device, which is at it, and goes up with the next one.
+#[test]
+fn a_backup_by_hand_waits_for_the_cloud() {
+    let (_one, tmp, _runner) = bench();
+    for (n, fails) in ["list games/", "upload ", "/index.json", ".pin.json"].into_iter().enumerate() {
+        let (d, _) = about_to_hand_over(tmp.path(), &format!("W-{n}"), Before::PlayedOn, Way::File);
+        backup_off();
+        let (game, then) = (d.entry(), d.things());
+        d.store.take();
+        d.store.fail(nth(1, move |r| r.contains(fails)), Failure::Away);
+        let done = sync::backup_now(&d.ctx(), &game, "by hand").unwrap();
+        let Outcome::Queued { id, .. } = done else { panic!("{fails}: {done:?}") };
+        let now = d.things();
+        assert_eq!((&now.waiting, &now.at), (&vec![id.clone()], &Some(id.clone())), "{fails}");
+        assert_eq!(uploaded(sync::backup_now(&d.ctx(), &game, "by hand, again").unwrap()), id, "{fails}");
+        let now = d.versions();
+        assert_eq!((now.len(), queued().len()), (then.in_the_cloud.len() + 1, 0), "{fails}");
+        assert_eq!(now.iter().find(|s| s.id == id).unwrap().comment, "by hand, again", "{fails}");
     }
 }
 

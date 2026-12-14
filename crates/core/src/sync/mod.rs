@@ -446,7 +446,7 @@ fn log(msg: impl AsRef<str>) {
 
 /// The cloud can't take what this device wants to write right now, and
 /// will later: it can't be reached, or another device is upgrading it.
-fn must_wait(e: &anyhow::Error) -> bool {
+pub(crate) fn must_wait(e: &anyhow::Error) -> bool {
     cloud::is_unavailable(e) || cloud::upgrade::is_busy(e)
 }
 
@@ -472,6 +472,21 @@ fn note_synced(g: &mut GameState, id: &str, vv: &Vv, hash: &str, device_name: &s
     g.last_error = None;
     g.behind = None;
     g.left_out = (!left_out.is_empty()).then(|| state::LeftOut { of: id.to_string(), paths: left_out.to_vec() });
+}
+
+/// All that [`note_synced`] notes, as it was `before`. The rest of the state
+/// may have changed meanwhile and stays.
+fn note_unsynced(g: &mut GameState, before: GameState) {
+    g.last_synced_id = before.last_synced_id;
+    g.last_synced_hash = before.last_synced_hash;
+    g.last_synced_vv = before.last_synced_vv;
+    g.counter = before.counter;
+    g.last_sync_at = before.last_sync_at;
+    g.last_synced_device = before.last_synced_device;
+    g.conflict = before.conflict;
+    g.last_error = before.last_error;
+    g.behind = before.behind;
+    g.left_out = before.left_out;
 }
 
 /// Remember what the saves here were (`back`) before the version `now`

@@ -910,6 +910,7 @@ fn an_upload_of_several_packs_goes_on_where_it_broke_off() {
     saves::publish(&reference, &place, &mut cache, &m, &q, &[], a.id).unwrap();
     saves::stage(&m, &a.files(), &q).unwrap();
     assert_eq!(marks(&q), 0, "staged anew: nothing counts as sent");
+    assert!(!saves::partly_sent(&q, &m));
 
     // What happened to the pack that got through before the connection
     // broke, and how many packs the next try uploads.
@@ -926,6 +927,7 @@ fn an_upload_of_several_packs_goes_on_where_it_broke_off() {
         let flaky = Flaky::new(&store, Kind::Upload, 2);
         assert!(saves::publish(&flaky, &place, &mut cache, &m, &q, &[], a.id).is_err(), "{what}");
         assert_eq!(marks(&q), 1, "{what}");
+        assert!(saves::partly_sent(&q, &m), "{what}");
         meanwhile(&store, &v2::pack_path(&folder, &packs[0]));
         store.take();
         saves::publish(&store, &place, &mut cache, &m, &q, &[], a.id).unwrap();

@@ -10,8 +10,8 @@
 use super::carry::{carrying_from, known_base, local_here, lowercase};
 use super::gate::{Gate, GaveUp, Phase, Watched};
 use super::incomplete::{incomplete_error, keep_local_copy, note_missing};
-use super::publish::{flush, ready_to_write};
-use super::queue::{stage_local, with_queue, Played, Shot};
+use super::publish::{flush, flush_while, ready_to_write, May};
+use super::queue::{queue_dir, stage_local, take_back, with_queue, At, Played, Shot};
 use super::{base_manifest, holding, local_of, log, mark_synced, must_wait, note_replaced, remember_base, Ctx, Outcome};
 use crate::cloud::decide::{self, Action, Local};
 use crate::cloud::saves;
@@ -96,17 +96,8 @@ impl<'a> Session<'a> {
         Some(SnapshotSummary::of(&self.line.view.snapshots[i], self.line.view.heads.contains(&i)))
     }
 
-    /// Queue a snapshot of the saves here and upload it. Uploading waits
-    /// for later when the cloud can't be reached, and before playing when
-    /// the cloud would have to be upgraded first: that can take a while,
-    /// and nothing is lost by doing it after the game.
-    pub(super) fn push(&mut self, local: &LocalState, mut shot: Shot, launching: bool) -> Result<Outcome> {
-        if shot.still.is_some() {
-            // It is asked last once the version is packed, so what the cloud
-            // needs before one can go up is done by then. What fails here
-            // fails again below, and is dealt with there.
-            let _ = ready_to_write(self.cloud, &mut self.line, Some(&*self.game));
-        }
+    /// Queue a snapshot of the saves here ([`stage_local`]).
+    fn stage(&self, local: &LocalState, mut shot: Shot) -> Result<Manifest> {
         if shot.base.is_none() && !shot.side {
             shot.base = base_manifest(self.key(), &state::game(self.key()), local.total_size);
         }
@@ -121,8 +112,15 @@ impl<'a> Session<'a> {
         if shot.base.as_ref().is_some_and(gone) {
             shot.base = None;
         }
-        let manifest = stage_local(self.ctx, &self.game, &self.line.place, &self.line.view, local, &shot)?;
-        let id = manifest.id.clone();
+        stage_local(self.ctx, &self.game, &self.line.place, &self.line.view, local, &shot)
+    }
+
+    /// Queue a snapshot of the saves here and upload it. Uploading waits
+    /// for later when the cloud can't be reached, and before playing when
+    /// the cloud would have to be upgraded first: that can take a while,
+    /// and nothing is lost by doing it after the game.
+    pub(super) fn push(&mut self, local: &LocalState, shot: Shot, launching: bool) -> Result<Outcome> {
+        let id = self.stage(local, shot)?.id;
         if launching && self.cloud.is_legacy().unwrap_or(false) {
             let reason = crate::tr!("云端要先升级到新的格式，这一局结束后再上传", "The cloud has to be upgraded first; this is uploaded after the game");
             log(format!("{}: queued {id} (the cloud is upgraded after playing)", self.key()));
@@ -142,6 +140,33 @@ impl<'a> Session<'a> {
             }
             Err(e) => Err(e),
         }
+    }
+
+    /// Upload a snapshot of the saves here, for work that needs it in the
+    /// cloud and that the user may call off: `may` is asked before anything
+    /// is sent, and again right before the snapshot goes up. When that or
+    /// anything else ends this, the snapshot was never made: it doesn't wait,
+    /// and this device is at what it was at. Except for one that has to be
+    /// finished, as its manifest may be in the cloud, or that is worth
+    /// finishing, as some of its packs are and `may` still says yes.
+    pub(super) fn push_while(&mut self, local: &LocalState, shot: Shot, may: May) -> Result<Outcome> {
+        may()?;
+        // Before there is a snapshot: this can take a while, and one that
+        // waits by then would go up later if the program ended here.
+        ready_to_write(self.cloud, &mut self.line, Some(&*self.game))?;
+        let before = At::now(self.key())?;
+        let manifest = self.stage(local, shot)?;
+        let sent = flush_while(self.cloud, &mut self.line, Some(&*self.game), Some(local.pack_files()), may);
+        if sent.is_err() {
+            let dir = queue_dir(self.key());
+            let waits = saves::was_shown(&dir, &manifest.id) || (saves::partly_sent(&dir, &manifest) && may().is_ok());
+            if !waits {
+                if let Err(e) = take_back(self.key(), &manifest, before) {
+                    log(format!("{}: {} couldn't be taken back: {e:#}", self.key(), manifest.id));
+                }
+            }
+        }
+        sent.map(|_| Outcome::Uploaded { id: manifest.id })
     }
 
     /// Save the saves here beside the history, unless the cloud already has

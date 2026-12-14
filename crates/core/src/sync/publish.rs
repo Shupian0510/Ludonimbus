@@ -8,7 +8,7 @@
 use super::gate::Gate;
 use super::incomplete::set_aside;
 use super::lock::lock_game;
-use super::queue::{add_to_view, queue_dir, queued, repair_zips, settle_queued, unqueue, Still};
+use super::queue::{add_to_view, queue_dir, queued, repair_zips, settle_queued, unqueue};
 use super::{log, BASE_DAYS, COMMENT};
 use crate::cloud::line::LineView;
 use crate::cloud::saves::{self, Place};
@@ -117,7 +117,10 @@ pub(super) fn other_lines_of(cloud: &Cloud, here: &Place) -> Result<Vec<(Place, 
 /// device cleaned it up in that moment) is put back whole from the same
 /// places ([`saves::put_back`]) and the version published again. Content
 /// found nowhere is a [`packs::MissingPack`].
-fn publish_queued(cloud: &Cloud, line: &mut OpenLine, m: &mut Manifest, from_06: bool, here: &mut FilesHere) -> Result<()> {
+///
+/// `may` is asked once all of that is ready, right before the version goes
+/// up ([`flush_while`]).
+fn publish_queued(cloud: &Cloud, line: &mut OpenLine, m: &mut Manifest, from_06: bool, here: &mut FilesHere, may: May) -> Result<()> {
     let key = line.key.clone();
     let dir = queue_dir(&key);
     // Another process of this device uploaded it meanwhile and took it off
@@ -154,6 +157,7 @@ fn publish_queued(cloud: &Cloud, line: &mut OpenLine, m: &mut Manifest, from_06:
         true => here.get().unwrap_or_default().to_vec(),
         false => Vec::new(),
     };
+    may()?;
     match saves::publish(cloud.files(), &line.place, &mut line.cache, m, &dir, &files, cloud.device_id()) {
         Ok(()) => {}
         Err(e) if packs::missing_pack(&e).is_some() => {
@@ -221,10 +225,20 @@ pub(super) fn ready_to_write(cloud: &Cloud, line: &mut OpenLine, game: Option<&G
 /// (they are read when needed otherwise). A version that can never be
 /// complete is set aside ([`set_aside`]) and the rest go on.
 pub(super) fn flush(cloud: &Cloud, line: &mut OpenLine, game: Option<&GameEntry>, here: Option<Vec<packs::LocalFile>>) -> Result<usize> {
+    flush_while(cloud, line, game, here, &|| Ok(()))
+}
+
+/// Whether what is about to be sent may still go; an error when it may not.
+pub(super) type May<'a> = &'a dyn Fn() -> Result<()>;
+
+/// [`flush`] that asks `may` before anything is sent, and again before each
+/// version: what it fails with ends it, and the versions left keep waiting.
+pub(super) fn flush_while(cloud: &Cloud, line: &mut OpenLine, game: Option<&GameEntry>, here: Option<Vec<packs::LocalFile>>, may: May) -> Result<usize> {
     let waiting = queued(&line.key);
     if waiting.is_empty() {
         return Ok(0);
     }
+    may()?;
     ready_to_write(cloud, line, game)?;
     let key = line.key.clone();
     let mut here = match here {
@@ -233,7 +247,7 @@ pub(super) fn flush(cloud: &Cloud, line: &mut OpenLine, game: Option<&GameEntry>
     };
     let n = waiting.len();
     for (mut m, old) in waiting {
-        let done = match publish_queued(cloud, line, &mut m, old, &mut here) {
+        let done = match publish_queued(cloud, line, &mut m, old, &mut here, may) {
             Err(e) if here.lost(&e) => set_aside(line, &m, &e),
             other => other.and_then(|_| unqueue(&line.key, &m)),
         };
@@ -246,29 +260,6 @@ pub(super) fn flush(cloud: &Cloud, line: &mut OpenLine, game: Option<&GameEntry>
     Ok(n)
 }
 
-/// [`flush`] for work the user may call off: `still` is asked before anything
-/// is sent, and again before each version. What it fails with ends this, and
-/// the versions left keep waiting.
-pub(super) fn flush_if(cloud: &Cloud, line: &mut OpenLine, game: &GameEntry, still: Still) -> Result<()> {
-    let waiting = queued(&line.key);
-    if waiting.is_empty() {
-        return Ok(());
-    }
-    still()?;
-    ready_to_write(cloud, line, Some(game))?;
-    let key = line.key.clone();
-    let mut here = FilesHere::new(&key, Some(game));
-    let done = waiting.into_iter().try_for_each(|(mut m, old)| {
-        still()?;
-        match publish_queued(cloud, line, &mut m, old, &mut here) {
-            Err(e) if here.lost(&e) => set_aside(line, &m, &e),
-            other => other.and_then(|_| unqueue(&key, &m)),
-        }
-    });
-    line.remember();
-    done
-}
-
 /// Upload one waiting version (nothing when another process did already).
 /// It stays in the queue until [`drop_pending`].
 pub fn upload_pending(cloud: &Cloud, m: &SnapshotMeta) -> Result<()> {
@@ -278,7 +269,7 @@ pub fn upload_pending(cloud: &Cloud, m: &SnapshotMeta) -> Result<()> {
     let _lock = lock_game(key, &Gate::default())?;
     let mut line = cloud.open(key)?;
     ready_to_write(cloud, &mut line, None)?;
-    let done = publish_queued(cloud, &mut line, &mut manifest, old, &mut FilesHere::new(key, None));
+    let done = publish_queued(cloud, &mut line, &mut manifest, old, &mut FilesHere::new(key, None), &|| Ok(()));
     line.remember();
     done
 }

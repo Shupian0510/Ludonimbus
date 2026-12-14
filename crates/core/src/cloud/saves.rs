@@ -152,6 +152,12 @@ fn own_packs(manifest: &Manifest) -> Vec<String> {
     own
 }
 
+/// Whether [`publish`] got some of the packs of the staged snapshot
+/// `manifest` into the cloud before it broke off: it goes on with the rest.
+pub fn partly_sent(dir: &Path, manifest: &Manifest) -> bool {
+    own_packs(manifest).iter().any(|p| sent_mark(dir, p).is_file())
+}
+
 fn remove_local(path: &Path) -> Result<()> {
     match std::fs::remove_file(path) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e).with_context(|| crate::tr!("无法删除 {}", "Can't delete {}", path.display())),
@@ -324,13 +330,6 @@ pub fn draft_with(place: &Place, draft: &Draft, files: &[LocalFile], carried: &[
 /// completely and doesn't exist ([`staged`] ignores its zips; staging it
 /// again replaces them).
 pub fn stage(manifest: &Manifest, files: &[LocalFile], dir: &Path) -> Result<()> {
-    stage_if(manifest, files, dir, &|| Ok(()))
-}
-
-/// [`stage`] that asks `still` once the packs are built, which takes a while
-/// for large saves, and right before the manifest makes them a snapshot.
-/// What it fails with ends this, with nothing of the snapshot left in `dir`.
-pub fn stage_if(manifest: &Manifest, files: &[LocalFile], dir: &Path, still: &dyn Fn() -> Result<()>) -> Result<()> {
     check_id(&manifest.id)?;
     std::fs::create_dir_all(dir).with_context(|| crate::tr!("无法创建目录 {}", "Can't create the folder {}", dir.display()))?;
     // Staged again: until the new manifest is in place the snapshot doesn't
@@ -338,17 +337,18 @@ pub fn stage_if(manifest: &Manifest, files: &[LocalFile], dir: &Path, still: &dy
     let json = dir.join(format!("{}.json", manifest.id));
     remove_local(&json)?;
     let mut built = Vec::new();
-    let all = own_packs(manifest).into_iter().try_for_each(|pack| {
+    for pack in own_packs(manifest) {
         // Built anew: what an earlier upload sent is not this zip.
         let _ = std::fs::remove_file(sent_mark(dir, &pack));
-        built.push(packs::build(manifest, &pack, files, dir)?);
-        Ok(())
-    });
-    if let Err(e) = all.and_then(|()| still()) {
-        for zip in &built {
-            let _ = std::fs::remove_file(zip);
+        match packs::build(manifest, &pack, files, dir) {
+            Ok(zip) => built.push(zip),
+            Err(e) => {
+                for zip in &built {
+                    let _ = std::fs::remove_file(zip);
+                }
+                return Err(e);
+            }
         }
-        return Err(e);
     }
     crate::util::atomic_write(&json, &serde_json::to_vec(manifest)?)
 }
