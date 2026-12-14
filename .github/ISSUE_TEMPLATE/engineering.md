@@ -9,21 +9,10 @@ labels: engineering
 
 ## 目标与反例 / Goal and regression case
 
-<!-- 当前行为、预期行为、用户影响和最小复现。/ Current and expected behavior, impact and reproduction. -->
+<!-- 用户能观察到什么？给出最小反例或性能基线。 / Describe the user impact and a counterexample or baseline. -->
 
-## 范围与依赖 / Scope and dependencies
+## 范围与验收 / Scope and acceptance
 
-- 任务编号与设计链接 / Task ID and design
-- 前置或父工单 / Blockers or parent
-- 涉及入口、宿主和平台 / Entry points, hosts and platforms
-- 不在本次范围 / Out of scope
-
-## 验收条件 / Acceptance criteria
-
-<!-- 将示例换成可观察的结果。/ Replace the examples with observable outcomes. -->
-- [ ] 反例得到验证，对照行为仍正确 / Regression and control case verified
-- [ ] 给出验证命令、环境与预期结果 / Commands, environments and expected results specified
-
-## 交接 / Handoff
-
-<!-- 关联 PR、实测证据、未测环境、剩余工作与回滚。/ Related PRs, evidence, gaps, remaining work and rollback. -->
+<!-- 只列必要边界、依赖和可验证的结果。实现方法由执行者选择。 / Include relevant boundaries, dependencies and observable outcomes. -->
+- [ ] 预期结果 / Expected outcome
+- [ ] 必须保持的行为 / Behavior to preserve
