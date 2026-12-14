@@ -62,8 +62,8 @@ CI 的 `linux` 任务（ubuntu-24.04）跑同样的测试，并检查桌面应�
 
 ```bash
 scripts/build-decky.sh                              # Decky 插件 → app/src-tauri/plugin/Ludonimbus-decky.zip（应用带着它）
+cargo build --release -p ludonimbus-runner -p ludonimbus-agent   # 启动包装器，和 Flatpak 用的后台服务。一起编，Core 只编一遍
 scripts/prepare-sidecars.sh --release
-cargo build --release -p ludonimbus-agent          # Flatpak 用的后台服务
 (cd app && npx tauri build --bundles appimage)      # 要 libfuse2；容器里设 APPIMAGE_EXTRACT_AND_RUN=1
 # 发布的只有 AppImage（打开就自己安装，见下面）；CI 产物另有 tar 包 = AppImage + ludonimbus-run + ludonimbus-agent + scripts/install-linux.sh，给 Flatpak 任务用
 ```

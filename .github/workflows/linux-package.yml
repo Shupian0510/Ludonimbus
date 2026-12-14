@@ -101,11 +101,21 @@ jobs:
           # The report relay that "Send to the developer" goes through (services/report-relay); builds without it open GitHub's issue page.
           LUDONIMBUS_REPORT_URL: ${{ vars.LUDONIMBUS_REPORT_URL }}
         run: |
-          # ARM: Ludusavi built above, no Steam plugin.
+          # The programs next to the app in one build: their dependencies end
+          # up with the same features, so one compiled Core serves them all
+          # (prepare-sidecars.sh then finds the launch wrapper built). Not the
+          # app: its features differ, and would change these programs. It has
+          # D-Bus built in, they use the system's.
+          programs=(-p ludonimbus-runner -p ludonimbus-agent)
           args=(--release)
-          if [ "$ARCH" = aarch64 ]; then args+=(--no-steam-plugin --ludusavi "$LUDUSAVI_BIN"); fi
+          # ARM: also the update for 1.1.1 and older (below). Ludusavi built
+          # above, no Steam plugin.
+          if [ "$ARCH" = aarch64 ]; then
+            programs+=(-p ludonimbus-old-update)
+            args+=(--no-steam-plugin --ludusavi "$LUDUSAVI_BIN")
+          fi
+          cargo build --locked --release "${programs[@]}"
           bash scripts/prepare-sidecars.sh "${args[@]}"
-          cargo build --locked --release -p ludonimbus-agent
           cd app
           npm ci
           npx tauri build --bundles appimage,deb
@@ -146,7 +156,6 @@ jobs:
         run: |
           image="$(ls Ludonimbus-*-aarch64.AppImage)"
           update="${image%.AppImage}.in-app-update"
-          cargo build --locked --release -p ludonimbus-old-update
           target/release/ludonimbus-old-update --pack "$image" "$update"
           home="$(mktemp -d)"
           app="$home/opt/appimages/user/ludonimbus/app"
