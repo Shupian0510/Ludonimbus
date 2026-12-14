@@ -4,7 +4,7 @@
 //! game next, or by the tray app ([`finish_owed`]).
 
 use super::gate::{Gate, GaveUp};
-use super::queue::{queue_dir, queued};
+use super::queue::{catch_up, queue_dir, queued};
 use super::run::sync_with;
 use super::{log, Ctx, Outcome, Resolution};
 use crate::lockfile::FileLock;
@@ -47,7 +47,8 @@ impl Drop for GameLock {
 /// take this lock first. Waits for whoever has it, however long that takes,
 /// unless `gate` is given up meanwhile (an error that ends a sync as
 /// [`Outcome::Offline`]). A holder that is gone doesn't keep it
-/// ([`FileLock::hold`]).
+/// ([`FileLock::hold`]), and what it left half done of the game's queue is
+/// finished here ([`catch_up`]), before anything goes by it.
 pub fn lock_game(key: &str, gate: &Gate) -> Result<GameLock> {
     if HELD.with(|h| h.borrow().contains(key)) {
         return Ok(GameLock { key: None, _file: None });
@@ -62,7 +63,11 @@ pub fn lock_game(key: &str, gate: &Gate) -> Result<GameLock> {
     })?;
     let Some(file) = file else { return Err(GaveUp.into()) };
     HELD.with(|h| h.borrow_mut().insert(key.to_string()));
-    Ok(GameLock { key: Some(key.to_string()), _file: Some(file) })
+    let lock = GameLock { key: Some(key.to_string()), _file: Some(file) };
+    if let Err(e) = catch_up(key) {
+        log(format!("{key}: what waits for the cloud couldn't be checked: {e:#}"));
+    }
+    Ok(lock)
 }
 
 /// Whether a sync of `key` runs on this device right now, in any process.

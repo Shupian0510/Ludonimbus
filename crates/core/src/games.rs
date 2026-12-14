@@ -1003,6 +1003,9 @@ pub fn remove(key: &str) -> Result<()> {
     // A game Steam installed never keeps a wrapper in its launch options
     // once it is gone from the library.
     crate::steamcloud::give_back_options(&cfg, g)?;
+    // Before the settings: should the program end right after those, the
+    // game has synced nothing yet when it is added again.
+    crate::sync::start_over(key)?;
     config::update(|cfg| {
         cfg.games.retain(|g| g.key != key);
         Ok(())

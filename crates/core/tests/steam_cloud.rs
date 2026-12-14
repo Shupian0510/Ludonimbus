@@ -11,6 +11,7 @@ use ludonimbus_core::cloud::Cloud;
 use ludonimbus_core::config::{self, AppConfig, GameEntry, StoreMode};
 use ludonimbus_core::games::{self, FoundChoice};
 use ludonimbus_core::localapi::plugin::AppReport;
+use ludonimbus_core::lockfile::FileLock;
 use ludonimbus_core::snapshot::{self, SnapshotSummary, Trigger};
 use ludonimbus_core::steam::{self, WrapperHealth};
 use ludonimbus_core::steamcloud::{self, Polled, State, SteamHands};
@@ -19,6 +20,7 @@ use ludonimbus_core::{state, vdf};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 const ACCOUNT: &str = "111111111";
 /// The game the tests play.
@@ -93,16 +95,26 @@ fn write(path: &Path, content: &str) {
     fs::write(path, content).unwrap();
 }
 
+type Change = Box<dyn FnOnce() + Send>;
+
 /// A store in memory that writes down every request.
 #[derive(Clone, Default)]
 struct Logged {
     inner: Arc<Memory>,
     log: Arc<Mutex<Vec<String>>>,
+    /// Done once, while the next file is uploaded.
+    meanwhile: Arc<Mutex<Option<Change>>>,
 }
 
 impl Logged {
     fn note(&self, what: &str, path: &str) {
         self.log.lock().unwrap().push(format!("{what} {path}"));
+        if what == "upload" {
+            let change = self.meanwhile.lock().unwrap().take();
+            if let Some(change) = change {
+                change();
+            }
+        }
     }
 
     /// The requests since the last call.
@@ -341,6 +353,7 @@ fn games_installed_through_steam() {
     new_installs(root);
     through_steam(root, &runner);
     chosen_inside_steam(root, &runner);
+    changed_while_handed_over(root);
 }
 
 /// "Back up games Steam installs from now on": the games installed when it
@@ -385,6 +398,10 @@ struct FakeHands {
     /// Setting launch options fails (Steam doesn't take them).
     options_fail: bool,
     calls: Mutex<Vec<String>>,
+    /// Done once, during the first call that starts like this.
+    meanwhile: Mutex<Option<(&'static str, fn())>>,
+    /// The plugin is gone after that: every later call fails.
+    then_gone: bool,
 }
 
 impl FakeHands {
@@ -398,7 +415,7 @@ impl FakeHands {
             session: "fake".into(),
             at: chrono::Utc::now(),
         };
-        FakeHands { now: Mutex::new(now), sets_options, options_fail: false, calls: Mutex::new(Vec::new()) }
+        FakeHands { now: Mutex::new(now), sets_options, options_fail: false, calls: Mutex::default(), meanwhile: Mutex::default(), then_gone: false }
     }
 
     fn now(&self) -> AppReport {
@@ -408,6 +425,21 @@ impl FakeHands {
     fn calls(&self) -> Vec<String> {
         std::mem::take(&mut *self.calls.lock().unwrap())
     }
+
+    fn called(&self, call: String) -> Result<()> {
+        let change = {
+            let mut meanwhile = self.meanwhile.lock().unwrap();
+            if self.then_gone && meanwhile.is_none() {
+                anyhow::bail!("the plugin is gone");
+            }
+            meanwhile.take_if(|(at, _)| call.starts_with(*at))
+        };
+        self.calls.lock().unwrap().push(call);
+        if let Some((_, change)) = change {
+            change();
+        }
+        Ok(())
+    }
 }
 
 impl SteamHands for FakeHands {
@@ -415,16 +447,16 @@ impl SteamHands for FakeHands {
         self.sets_options
     }
     fn read(&self, _account: &str, _appid: u32) -> Result<AppReport> {
-        self.calls.lock().unwrap().push("read".into());
+        self.called("read".into())?;
         Ok(self.now())
     }
     fn set_cloud(&self, _account: &str, _appid: u32, on: bool) -> Result<AppReport> {
-        self.calls.lock().unwrap().push(format!("cloud {on}"));
+        self.called(format!("cloud {on}"))?;
         self.now.lock().unwrap().app_enabled = on;
         Ok(self.now())
     }
     fn set_launch_options(&self, _account: &str, _appid: u32, options: &str) -> Result<AppReport> {
-        self.calls.lock().unwrap().push(format!("options {options}"));
+        self.called(format!("options {options}"))?;
         if self.options_fail {
             anyhow::bail!("Steam didn't take them");
         }
@@ -433,26 +465,28 @@ impl SteamHands for FakeHands {
     }
 }
 
+/// The same hands, for the background ([`steamcloud::finish_wanted`]).
+struct Shared(Arc<FakeHands>);
+
+impl SteamHands for Shared {
+    fn sets_launch_options(&self) -> bool {
+        self.0.sets_launch_options()
+    }
+    fn read(&self, a: &str, i: u32) -> Result<AppReport> {
+        self.0.read(a, i)
+    }
+    fn set_cloud(&self, a: &str, i: u32, on: bool) -> Result<AppReport> {
+        self.0.set_cloud(a, i, on)
+    }
+    fn set_launch_options(&self, a: &str, i: u32, o: &str) -> Result<AppReport> {
+        self.0.set_launch_options(a, i, o)
+    }
+}
+
 /// 「同步」 chosen for a game inside Steam: it waits until the game is free and
 /// Steam Cloud is done with it, then it is taken over through the plugin; one
 /// that keeps failing stays as it is, with the reason.
 fn chosen_inside_steam(root: &Path, runner: &Path) {
-    use std::sync::Arc;
-    struct Shared(Arc<FakeHands>);
-    impl SteamHands for Shared {
-        fn sets_launch_options(&self) -> bool {
-            self.0.sets_launch_options()
-        }
-        fn read(&self, a: &str, i: u32) -> Result<AppReport> {
-            self.0.read(a, i)
-        }
-        fn set_cloud(&self, a: &str, i: u32, on: bool) -> Result<AppReport> {
-            self.0.set_cloud(a, i, on)
-        }
-        fn set_launch_options(&self, a: &str, i: u32, o: &str) -> Result<AppReport> {
-            self.0.set_launch_options(a, i, o)
-        }
-    }
     let store = Logged::default();
     let d = Device::new(root, &store, "W");
     d.add();
@@ -520,6 +554,169 @@ fn chosen_inside_steam(root: &Path, runner: &Path) {
     assert!(!wants() && d.mode() == StoreMode::Backup && failing.now().app_enabled);
     let why = ludonimbus_core::state::game(KEY).last_error.unwrap();
     assert!(why.contains("Not switched to sync") && why.contains("didn't take them"), "{why}");
+}
+
+/// A game is handed over while the user changes their mind: they turn its
+/// backup off, or take 「同步」 back. What they set stays, and Steam is as it
+/// was before: Steam Cloud on, their own launch options. Otherwise nobody
+/// keeps the saves, or the game syncs against their word.
+fn changed_while_handed_over(root: &Path) {
+    let store = Logged::default();
+    let d = Device::new(root, &store, "V");
+    d.add();
+    d.steam.set_sync_state("synchronized");
+    let backup_off: fn() = || {
+        games::update_game(KEY, |g| {
+            g.auto_sync = false;
+            Ok(())
+        })
+        .unwrap();
+    };
+    let sync_taken_back: fn() = || {
+        steamcloud::want_sync(KEY, false).unwrap();
+    };
+    let waiting = steamcloud::want_sync(KEY, true).unwrap();
+    let again = || {
+        config::update(|c| {
+            *c.game_mut(KEY).unwrap() = waiting.clone();
+            Ok(())
+        })
+        .unwrap()
+    };
+    let tries = Mutex::new(steamcloud::Wanted::default());
+    let background = |ctx: &Ctx, hands: &Arc<FakeHands>| {
+        let with = |_: &str| Some(Box::new(Shared(hands.clone())) as Box<dyn SteamHands>);
+        let free = |_: &str| Some(Box::new(()) as ludonimbus_core::localapi::Guard);
+        steamcloud::finish_wanted(ctx, &tries, &with, &free)
+    };
+
+    // In the background, at every moment of it: after it read the settings,
+    // while the saves are uploaded, while Steam is changed. With and without
+    // the wrapper.
+    let mut wrong = Vec::new();
+    let mut n = 0;
+    for (what, change, set) in [("backup off", backup_off, (false, true)), ("sync taken back", sync_taken_back, (true, false))] {
+        for (wrapper, at) in [true, false].iter().flat_map(|w| ["before", "read", "upload", "cloud false", "options "].map(|at| (*w, at))) {
+            if !wrapper && at == "options " {
+                continue;
+            }
+            n += 1;
+            again();
+            d.steam.save("slot1.sav", &format!("v{n}"));
+            let ctx = d.ctx();
+            let hands = Arc::new(FakeHands::new(wrapper));
+            match at {
+                "before" => change(),
+                "upload" => *store.meanwhile.lock().unwrap() = Some(Box::new(change)),
+                _ => *hands.meanwhile.lock().unwrap() = Some((at, change)),
+            }
+            let told = background(&ctx, &hands);
+            let (calls, steam) = (hands.calls(), hands.now());
+            let left_alone = matches!(at, "cloud false" | "options ") || calls.iter().all(|c| c == "read");
+            let g = d.entry();
+            let link = g.store.clone().unwrap();
+            let is = (g.auto_sync, link.wants_sync, link.mode, link.wrapper, link.original_options.as_deref());
+            let steam_is = (steam.app_enabled, steam.launch_options.as_deref());
+            let right = is == (set.0, set.1, StoreMode::Backup, false, None) && steam_is == (true, Some(USER_OPTIONS)) && left_alone;
+            let quiet = told.is_empty() && state::game(KEY).last_error.is_none() && background(&d.ctx(), &hands).is_empty() && hands.calls().is_empty();
+            if !right || !quiet {
+                wrong.push(format!(
+                    "{what} at {at:?} (wrapper: {wrapper}): backup {}, {:?}, Steam Cloud {}, {:?}; {calls:?}",
+                    is.0, is.2, steam_is.0, steam_is.1
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} of {n}:\n{}", wrong.len(), wrong.join("\n"));
+    // Chosen again later, it is handed over as ever.
+    again();
+    let hands = Arc::new(FakeHands::new(true));
+    assert!(background(&d.ctx(), &hands)[0].1.is_ok() && d.mode() == StoreMode::Managed);
+
+    // Another program was faster: nothing the user changed.
+    again();
+    let faster: fn() = || {
+        config::update(|c| {
+            let link = c.game_mut(KEY).unwrap().store.as_mut().unwrap();
+            (link.mode, link.wants_sync) = (StoreMode::Managed, false);
+            Ok(())
+        })
+        .unwrap()
+    };
+    let hands = Arc::new(FakeHands { meanwhile: Mutex::new(Some(("cloud false", faster))), ..FakeHands::new(true) });
+    assert!(background(&d.ctx(), &hands)[0].1.is_ok() && !hands.now().app_enabled && d.entry().store.unwrap().wrapper);
+
+    // Removed from the library meanwhile.
+    again();
+    let removed: fn() = || games::remove(KEY).unwrap();
+    let hands = Arc::new(FakeHands { meanwhile: Mutex::new(Some(("options ", removed))), ..FakeHands::new(true) });
+    assert!(background(&d.ctx(), &hands).is_empty() && d.cfg().game(KEY).is_none());
+    assert_eq!((hands.now().app_enabled, hands.now().launch_options.as_deref()), (true, Some(USER_OPTIONS)));
+    d.add();
+
+    // The plugin goes before Steam is as it was: Steam Cloud stayed off, and
+    // the user is told at once. The wrapper is noted, to be taken out later.
+    again();
+    let hands = Arc::new(FakeHands { meanwhile: Mutex::new(Some(("options ", backup_off))), then_gone: true, ..FakeHands::new(true) });
+    let told = background(&d.ctx(), &hands);
+    let why = state::game(KEY).last_error.unwrap();
+    assert!(told.len() == 1 && told[0].1.is_err() && why.contains("turn on \"Keep game saves in the Steam Cloud\""), "{why}");
+    let g = d.entry();
+    let link = g.store.unwrap();
+    assert_eq!((g.auto_sync, link.mode, link.wrapper, link.original_options.as_deref()), (false, StoreMode::Backup, true, Some(USER_OPTIONS)));
+
+    // Chosen in the window, with a plugin that leaves the launch options to
+    // Steam's file: Steam Cloud goes back on.
+    let changed = |e: anyhow::Error| e.downcast::<steamcloud::ChangedMeanwhile>().unwrap().cloud_off;
+    let left_to_steam = |original: &str| {
+        let (g, local) = (d.entry(), d.steam.local());
+        let link = g.store.unwrap();
+        assert_eq!((g.auto_sync, link.mode, link.wrapper, local.as_str()), (false, StoreMode::Backup, false, original));
+    };
+    again();
+    let original = d.steam.local();
+    let hands = FakeHands { meanwhile: Mutex::new(Some(("cloud false", backup_off))), ..FakeHands::new(false) };
+    assert!(!changed(steamcloud::take_over_through(&d.ctx(), KEY, true, &hands).unwrap_err()));
+    assert_eq!(hands.calls(), ["read", "cloud false", "cloud true"]);
+    left_to_steam(&original);
+
+    // Without a plugin, all of them at once: by the time it is this one's
+    // turn its backup is off.
+    d.steam.set_shared(ALL_OFF);
+    again();
+    let ctx = d.ctx();
+    backup_off();
+    let done = steamcloud::take_over_all(&ctx, true).unwrap();
+    assert!(done.len() == 1 && done[0].error.as_deref().is_some_and(|e| e.contains("changed meanwhile")), "{done:?}");
+    left_to_steam(&original);
+    // While the saves are uploaded: Steam's file isn't touched.
+    again();
+    d.steam.save("slot1.sav", "by hand");
+    *store.meanwhile.lock().unwrap() = Some(Box::new(backup_off));
+    assert!(!changed(d.take_over(true).unwrap_err()));
+    left_to_steam(&original);
+    // Once the launch options are set, before the settings say so: they go
+    // back. The lock of the settings holds the hand-over up there.
+    again();
+    d.steam.save("slot1.sav", "by hand, again");
+    let file = d.home.join("config.json");
+    let local = steam::localconfig_path(&d.steam.root, ACCOUNT);
+    *store.meanwhile.lock().unwrap() = Some(Box::new(move || {
+        let lock = FileLock::acquire(&file.with_extension("lock"), Duration::from_secs(5)).unwrap();
+        std::thread::spawn(move || {
+            let start = Instant::now();
+            while !fs::read_to_string(&local).unwrap_or_default().contains("ludonimbus-run") {
+                assert!(start.elapsed() < Duration::from_secs(8));
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let mut c = config::load().unwrap();
+            c.game_mut(KEY).unwrap().auto_sync = false;
+            fs::write(&file, serde_json::to_vec(&c).unwrap()).unwrap();
+            drop(lock);
+        });
+    }));
+    assert!(!changed(d.take_over(true).unwrap_err()));
+    left_to_steam(&original);
 }
 
 /// Taking over and handing back with a Steam plugin: Steam turns Steam Cloud

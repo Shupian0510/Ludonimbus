@@ -35,8 +35,9 @@ pub(crate) fn flush_queue(cloud: &Cloud, game: &GameEntry) -> Result<()> {
     Ok(())
 }
 
-/// Forget what this device synced of the game: on the line it follows from
-/// here on it has synced nothing yet.
+/// Forget what this device synced of the game: from here on it has synced
+/// nothing yet. How far it has counted its own versions stays: a count given
+/// out twice would make a newer version look like an older one.
 pub(crate) fn start_over(key: &str) -> Result<()> {
     state::update_game(key, |g| {
         g.last_synced_id = None;
@@ -44,7 +45,6 @@ pub(crate) fn start_over(key: &str) -> Result<()> {
         g.last_synced_vv = Vv::new();
         g.last_synced_device = None;
         g.last_sync_at = None;
-        g.counter = 0;
         g.line = None;
         g.conflict = None;
         g.last_error = None;
@@ -54,6 +54,20 @@ pub(crate) fn start_over(key: &str) -> Result<()> {
     })?;
     remember_base(key, None);
     Ok(())
+}
+
+/// The game goes to another save line, or its saves to another folder:
+/// `change` says so in its settings, and there it has synced nothing yet
+/// ([`start_over`]). The game afterwards.
+///
+/// In this order: they are two files, and the program can end between the
+/// two writes. The game is then still where it was and compares its saves
+/// anew, which asks at worst. The other way round it would be at the new
+/// place with what it synced at the old one, and the saves here or there
+/// could be replaced without asking.
+pub(crate) fn start_over_at(key: &str, change: impl FnOnce(&mut GameEntry)) -> Result<GameEntry> {
+    start_over(key)?;
+    crate::join::change(key, change)
 }
 
 /// The game is back on a line it left ([`crate::versions`]), which had the
@@ -411,13 +425,13 @@ pub fn use_line(ctx: &Ctx, game: &GameEntry, choice: LineChoice) -> Result<Outco
         });
         carried = (origin, base_manifest(key, &st, local.total_size));
     }
-    set_line(key, &to)?;
-    cloud.follow(key, &to);
-    if !staying {
-        // On the other line this device has synced nothing yet.
-        start_over(key)?;
+    if staying {
+        set_line(key, &to)?;
+    } else {
+        start_over_at(key, |g| g.line = Some(to.clone()))?;
         log(format!("{key}: follows the save line {to} now (was {from})"));
     }
+    cloud.follow(key, &to);
     let game = &GameEntry { line: Some(to), ..game.clone() };
     let outcome = match choice {
         LineChoice::Independent { name } => {

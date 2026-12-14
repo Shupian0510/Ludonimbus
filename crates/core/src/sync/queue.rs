@@ -6,7 +6,7 @@
 //! the queue on top ([`with_queue`]). Uploading what waits is the next part,
 //! `publish`.
 
-use super::{base_vv, mark_synced, platform, remember_base, Ctx, COMMENT};
+use super::{base_vv, log, note_synced, platform, remember_base, Ctx, COMMENT};
 use crate::cloud::decide;
 use crate::cloud::line::LineView;
 use crate::cloud::saves::{self, Draft, Place};
@@ -221,6 +221,60 @@ pub(super) fn unqueue(key: &str, m: &Manifest) -> Result<()> {
     state::update_game(key, |g| g.pending.retain(|x| x != &m.id))
 }
 
+fn waits(g: &mut GameState, id: &str) {
+    if !g.pending.iter().any(|x| x == id) {
+        g.pending.push(id.to_string());
+    }
+}
+
+/// `m`, in the queue by now, was made from the saves here: it waits, and
+/// this device is at it. The last step of making a version ([`stage_local`]),
+/// in one write of the state: a program that ends before it is found out by
+/// the count ([`uncounted`]), and nobody ever sees half of it.
+fn made_here(key: &str, m: &Manifest, left_out: &[String]) -> Result<()> {
+    remember_base(key, Some(m));
+    state::update_game(key, |g| {
+        waits(g, &m.id);
+        note_synced(g, &m.id, &m.vv, &m.content_hash, &m.device_name, &m.device_id, left_out);
+    })
+}
+
+/// A version in the queue made from the saves here that the state hasn't
+/// counted ([`GameState::counter`]): the program that made it ended before
+/// [`made_here`], or couldn't write the state. A game that started over
+/// since looks the same, so this alone never says that the saves here go on
+/// from it.
+fn uncounted(m: &Manifest, st: &GameState) -> bool {
+    !m.is_side() && m.extra.contains_key(snapshot::SCANNED) && m.vv.get(&m.device_id) > st.counter
+}
+
+/// Bring the state of `key` up to its queue, after a program that ended in
+/// the middle; for whoever has the game's lock ([`super::lock::lock_game`]).
+/// A version comes into the queue, and leaves it, before the state says so,
+/// so the queue is right:
+///
+/// - What isn't in it any more doesn't wait (the upload was done).
+/// - A version the state hasn't counted ([`uncounted`]), built on the very
+///   version this device is at by the state: this device is at that one.
+///   Otherwise saves played since would look like a branch beside it, and
+///   the user would have to choose between two saves of their own.
+pub(super) fn catch_up(key: &str) -> Result<()> {
+    let st = state::game(key);
+    let dir = queue_dir(key);
+    let gone = |id: &String| matches!(dir.join(format!("{id}.json")).try_exists(), Ok(false));
+    if st.pending.iter().any(gone) {
+        state::update_game(key, |g| g.pending.retain(|id| !gone(id)))?;
+    }
+    let next = |m: &Manifest| uncounted(m, &st) && m.parent.is_some() && m.parent == st.last_synced_id;
+    if let Some(m) = queued(key).into_iter().map(|(m, _)| m).rfind(next) {
+        // What went along without being among the saves here still isn't.
+        let left_out: Vec<String> = st.left_out_now().iter().filter(|p| m.files.iter().any(|f| f.path == **p)).cloned().collect();
+        made_here(key, &m, &left_out)?;
+        log(format!("{key}: {} was made here and not noted; this device is at it", m.id));
+    }
+    Ok(())
+}
+
 /// What a new snapshot is, beyond its files.
 #[derive(Default)]
 pub(super) struct Shot {
@@ -236,6 +290,14 @@ pub(super) struct Shot {
     pub(super) base: Option<Manifest>,
     /// How long the game had been played when the saves were what they are.
     pub(super) played: Played,
+}
+
+impl Shot {
+    /// The saves here and nothing more: not by hand, no copy of another
+    /// version, nothing said about it.
+    fn plain(&self) -> bool {
+        !self.side && self.trigger != Some(Trigger::Manual) && self.origin.is_none() && self.comment.is_empty()
+    }
 }
 
 /// The playtime a new snapshot records ([`v2::PLAYTIME`]).
@@ -256,9 +318,10 @@ fn playtime_now(ctx: &Ctx, key: &str) -> Option<u64> {
 }
 
 /// Put a snapshot of `files` into the queue of `key`: complete on this
-/// device, not yet in the cloud. `carried`: files it takes over from an
-/// earlier version without having them ([`saves::draft_with`]). `scanned`:
-/// what the files were found by ([`snapshot::SCANNED`]).
+/// device, not yet in the cloud. The caller notes it in the state.
+/// `carried`: files it takes over from an earlier version without having
+/// them ([`saves::draft_with`]). `scanned`: what the files were found by
+/// ([`snapshot::SCANNED`]).
 #[allow(clippy::too_many_arguments)]
 fn enqueue(
     key: &str,
@@ -282,11 +345,6 @@ fn enqueue(
         manifest.extra.insert(COMMENT.to_string(), comment.into());
     }
     saves::stage(&manifest, files, &queue_dir(key))?;
-    state::update_game(key, |g| {
-        if !g.pending.contains(&manifest.id) {
-            g.pending.push(manifest.id.clone());
-        }
-    })?;
     Ok(manifest)
 }
 
@@ -312,7 +370,8 @@ fn note_line(ctx: &Ctx, game: &GameEntry, st: &GameState) -> Result<()> {
     })
 }
 
-/// Queue a snapshot of this device's saves.
+/// Queue a snapshot of this device's saves. Saves that wait already in a
+/// version that wasn't noted ([`uncounted`]) are that one, not a second.
 pub(super) fn stage_local(ctx: &Ctx, game: &GameEntry, place: &Place, view: &LineView, local: &LocalState, shot: &Shot) -> Result<Manifest> {
     // Another version's saves don't become a version of this line.
     if let Some(why) = crate::otherversion::into_line(game, crate::otherversion::kind_of_line(&ctx.cfg, place).as_deref(), local) {
@@ -322,6 +381,13 @@ pub(super) fn stage_local(ctx: &Ctx, game: &GameEntry, place: &Place, view: &Lin
     crate::converted::check_ready(game)?;
     let st = state::game(&game.key);
     note_line(ctx, game, &st)?;
+    if shot.plain() {
+        let same = |m: &Manifest| uncounted(m, &st) && m.content_hash == local.hash && shot.bases.iter().all(|b| m.vv.contains(b));
+        if let Some(m) = queued(&game.key).into_iter().map(|(m, _)| m).rfind(same) {
+            made_here(&game.key, &m, &local.left_out)?;
+            return Ok(m);
+        }
+    }
     let device = ctx.device();
     let view = &with_queue(view, place, &game.key);
     let vv = if shot.side { base_vv(&st, view) } else { decide::next_vv(&shot.bases, view, device.0, st.counter) };
@@ -346,11 +412,11 @@ pub(super) fn stage_local(ctx: &Ctx, game: &GameEntry, place: &Place, view: &Lin
     let scanned = snapshot::scanned(game, local);
     let manifest =
         enqueue(&game.key, place, &draft, &local.pack_files(), &local.carried, &local.used_roots(), Some(&scanned), &shot.comment, shot.base.as_ref())?;
-    if !shot.side {
+    match shot.side {
+        true => state::update_game(&game.key, |g| waits(g, &manifest.id))?,
         // What went along because it is not among the saves here still
         // isn't, in the version just made.
-        mark_synced(&game.key, &manifest.id, &manifest.vv, &manifest.content_hash, device.1, device.0, &local.left_out)?;
-        remember_base(&game.key, Some(&manifest));
+        false => made_here(&game.key, &manifest, &local.left_out)?,
     }
     Ok(manifest)
 }
@@ -428,7 +494,9 @@ pub fn queue_files_carrying(line: &OpenLine, f: &Foreign, carried: &[FileRef]) -
             // they are.
             playtime: None,
         };
-        enqueue(f.key, &line.place, &draft, &files, carried, &BTreeMap::new(), None, f.comment, None)
+        let manifest = enqueue(f.key, &line.place, &draft, &files, carried, &BTreeMap::new(), None, f.comment, None)?;
+        state::update_game(f.key, |g| waits(g, &manifest.id))?;
+        Ok(manifest)
     })();
     let _ = std::fs::remove_dir_all(&work);
     Ok(SnapshotMeta::of(&result?, f.key, None))
