@@ -24,8 +24,11 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Changes to documentation alone skip the builds. When it is unclear what
-  # changed, the builds run.
+  # Changes to documentation alone skip the builds. Which files count is in
+  # scripts/check-engineering.mjs (needsBuild), with its tests. When it is
+  # unclear what changed, or this job fails, the builds run: test and linux
+  # are skipped on a plain "false" only. A pull request is compared with the
+  # commit it is merged onto, a push with the commit before it.
   changes:
     runs-on: ubuntu-latest
     outputs:
@@ -34,18 +37,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - id: filter
         env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: |
-          code=true
-          if [ -n "$BASE" ] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
-            if ! git diff --name-only "$BASE" "$GITHUB_SHA" | grep -qvE '^(docs/|website/)|\.md$|^LICENSE$'; then
-              code=false
-            fi
-          fi
-          echo "code=$code" >> "$GITHUB_OUTPUT"
-          echo "code changed: $code"
+          BASE: ${{ github.event.before }}
+        run: node scripts/check-engineering.mjs --build-scope "$BASE"
 
   # Cheap checks that every change gets, documentation included.
   meta:
@@ -60,8 +58,6 @@ jobs:
           cache: npm
           cache-dependency-path: website/package-lock.json
       - name: Engineering guidance, affected surfaces and main branch policy
-        env:
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           node --test scripts/check-engineering.test.mjs
           node scripts/check-engineering.mjs
@@ -81,7 +77,7 @@ jobs:
 
   test:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -139,7 +135,7 @@ jobs:
   # compile, and the Decky plugin must type-check, build and pass its tests.
   linux:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
