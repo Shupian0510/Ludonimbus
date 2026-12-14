@@ -1,6 +1,6 @@
 # 工程效率
 
-[任务状态、依赖与优先级](README.md) · [开发环境](../development.md) · [回归要求](../testing.md) · [CI](../../.github/workflows/ci.yml)
+[父工单 #284](https://github.com/Shupian0510/Ludonimbus/issues/284) · [子任务与依赖](README.md) · [开发环境](../development.md) · [回归要求](../testing.md) · [CI](../../.github/workflows/ci.yml)
 
 缩短修改到获得反馈、提交到通过检查、合并到拿到安装包的等待时间。保留跨平台验证、存档安全断言和发布检查。以下是待验证的方案，实施前仍按 [AGENTS.md](../../AGENTS.md) 执行。
 

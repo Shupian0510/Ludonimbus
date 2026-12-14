@@ -1,6 +1,6 @@
 # 全部同步试点
 
-[任务状态与前置依赖](README.md) · [架构边界](../architecture.md) · [入口差异](../feature-matrix.md) · [七组验收场景](../testing.md#全部同步的验收目标尚待实施)
+[父工单 #285](https://github.com/Shupian0510/Ludonimbus/issues/285) · [子任务与依赖](README.md) · [架构边界](../architecture.md) · [入口差异](../feature-matrix.md) · [七组验收场景](../testing.md#全部同步的验收目标尚待实施)
 
 **用户承诺**　桌面选中 Steam「不备份」后，从 Decky 点全部同步也不能传出新进度。旧历史仍可查。普通游戏关闭自动同步仍可手动上传。批量阶段只上传，云端较新和冲突留给用户选择。
 
@@ -51,4 +51,4 @@
 
 按[测试指南](../testing.md)跑相关测试。B1 从 local_api、sync_policy、sync_choice、saves_missing、files_not_here 和 cloud_import 开始。涉及桌面或插件时补适配层、构建及绑定检查，记录 Windows、Linux 和 Steam Deck 的实际验证范围。模拟测试不算真机验收。
 
-按[交接方式](README.md#交接方式)更新本步状态、证据和缺口。用户可见变化核对双语界面、变更日志和网站。每步独立审查，回滚后续接入时保留 B1 的安全保护和测试，不删除用户数据。
+按[交接方式](README.md#交接方式)在看板更新状态，在 PR 与工单记录证据和缺口。用户可见变化核对双语界面、变更日志和网站。每步独立审查，回滚后续接入时保留 B1 的安全保护和测试，不删除用户数据。
