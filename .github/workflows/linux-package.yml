@@ -29,6 +29,7 @@ on:
         type: number
         default: 14
       save-cache:
+        description: "For a push to dev or main: keep the caches for the next one, and use the ARM Ludusavi an earlier one kept"
         type: boolean
         default: false
       arch:
@@ -76,14 +77,43 @@ jobs:
         shell: pwsh
         run: ./scripts/build-plugin.ps1
       # Ludusavi publishes no ARM build for Linux: built from its source, the
-      # version prepare-sidecars.sh pins.
+      # version prepare-sidecars.sh pins. That takes four minutes, so a push
+      # to dev or main keeps it for the next one. build-ludusavi.sh decides
+      # whether a kept one is used. Releases never look for one: they build
+      # their own.
+      - name: Which ARM Ludusavi to look for
+        id: ludusavi
+        if: inputs.arch == 'aarch64' && inputs.save-cache
+        run: |
+          key="$(bash scripts/build-ludusavi.sh --key)"
+          echo "same=$key-" >> "$GITHUB_OUTPUT"
+          # Cache entries can't be replaced, and the newest is read. With the
+          # run in its name, a new one takes the place of a damaged one.
+          echo "new=$key-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - name: ARM Ludusavi from an earlier push
+        if: inputs.arch == 'aarch64' && inputs.save-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/ludusavi
+          key: ${{ steps.ludusavi.outputs.new }}
+          restore-keys: ${{ steps.ludusavi.outputs.same }}
       - name: Ludusavi for ARM
+        id: ludusavi-build
         if: inputs.arch == 'aarch64'
         run: |
-          sudo apt-get install -y cmake libx11-dev libxcb-composite0-dev libfreetype6-dev libexpat1-dev libfontconfig1-dev
-          version="$(sed -n 's/^LUDUSAVI_VERSION=//p' scripts/prepare-sidecars.sh)"
-          cargo install ludusavi --locked --version "$version" --root "$RUNNER_TEMP/ludusavi"
-          echo "LUDUSAVI_BIN=$RUNNER_TEMP/ludusavi/bin/ludusavi" >> "$GITHUB_ENV"
+          dir="$RUNNER_TEMP/ludusavi"
+          if ! bash scripts/build-ludusavi.sh --check "$dir"; then
+            sudo apt-get install -y cmake libx11-dev libxcb-composite0-dev libfreetype6-dev libexpat1-dev libfontconfig1-dev
+            bash scripts/build-ludusavi.sh "$dir"
+            echo "built=true" >> "$GITHUB_OUTPUT"
+          fi
+          echo "LUDUSAVI_BIN=$dir/ludusavi" >> "$GITHUB_ENV"
+      - name: Keep the ARM Ludusavi for the next push
+        if: inputs.save-cache && steps.ludusavi-build.outputs.built == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/ludusavi
+          key: ${{ steps.ludusavi.outputs.new }}
       # The app carries the Decky plugin; prepare-sidecars.sh expects it built.
       - name: Decky plugin
         run: bash scripts/build-decky.sh "$GITHUB_WORKSPACE/Ludonimbus-decky.zip"

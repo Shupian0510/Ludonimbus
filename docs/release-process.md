@@ -158,7 +158,7 @@ Release 发布后，`release.yml` 的 `discord` 任务把这个版本的更新�
 
 | 时机 | 检查内容 | 位置 |
 |---|---|---|
-| 每个 PR、每次推送到 `dev` / `main` | 各处版本号一致、当前版本有双语更新日志、进 `main` 的 PR 来自允许的分支且只带该分支可带的文件、规范的链接和影响表有效、文档站能构建（`meta`）；Windows 和 Linux 上的 Rust 测试、前端构建、桌面应用能编译并通过它自己的测试，Linux 上还检查并构建 Decky 插件（`test`、`linux`，只改文档时跳过）；汇总成 `ok` | [`ci.yml`](../.github/workflows/ci.yml) |
+| 每个 PR、每次推送到 `dev` / `main` | 各处版本号一致、当前版本有双语更新日志、进 `main` 的 PR 来自允许的分支且只带该分支可带的文件、规范的链接和影响表有效、留用的 ARM Ludusavi 有变化或损坏时不会被用上、文档站能构建（`meta`）；Windows 和 Linux 上的 Rust 测试、前端构建、桌面应用能编译并通过它自己的测试，Linux 上还检查并构建 Decky 插件（`test`、`linux`，只改文档时跳过）；汇总成 `ok` | [`ci.yml`](../.github/workflows/ci.yml) |
 | 推送到 `dev` / `main`，`ok` 通过后 | 开发版：Windows 安装包、Linux 下载包、Decky 插件 | `ci.yml` 的 `windows-build`、`linux-build` |
 | 手动运行 Release | 候选版：和正式版一样构建，不签名、不发布 | [`release.yml`](../.github/workflows/release.yml) |
 | 推送 `v*` 标签 | 标签与版本号一致、更新日志双语齐全，然后编译、代码签名（配置了 SignPath 时）、生成更新签名、发布 Release 和 `latest.json` | `release.yml` |
@@ -170,7 +170,7 @@ Release 发布后，`release.yml` 的 `discord` 任务把这个版本的更新�
 
 PR 运行的是合并结果里的工作流和脚本。在 `dev` 上改的检查，发版合进 `main` 之后才对进 `main` 的 PR 生效。
 
-Linux 下载包只有一份构建定义（[`linux-package.yml`](../.github/workflows/linux-package.yml)），开发版和正式版都调用它。
+Linux 下载包只有一份构建定义（[`linux-package.yml`](../.github/workflows/linux-package.yml)），开发版和正式版都调用它。只有 ARM 的 Ludusavi 不同：开发版可以用上次编好的，正式版和候选版每次从源码编（[开发说明](development.md#linuxwsl2)）。
 
 ## 仓库设置
 
