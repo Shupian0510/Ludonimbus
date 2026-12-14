@@ -105,6 +105,14 @@ CI 对进 main 的 `rules/*` 同时检查分支名与合并结果相对基线的
 - 新功能的文档和功能放在同一个 PR 里进 `dev`，发版时随 `dev → main` 一起上线。
 - 已发布版本的文档有错：从 `main` 拉 `docs/…`，PR 到 `main`，合并后几分钟上线；之后和 hotfix 一样合回 `dev`。
 
+CI 对进 main 的 `docs/*` 也检查合并结果相对基线的完整路径，改名检查两端。只接受这些普通文件：
+
+- `README.md`、`README.zh-CN.md`、`CHANGELOG.md`、`CONTRIBUTING.md`、`rules/README.md`；
+- `docs/` 和 `website/` 里的 `.md`；
+- `website/public/screenshots/` 和 `website/public/showcase/` 里的 `.png`、`.webp`。
+
+以点开头的文件和文件夹、链接、可执行文件和空差异都不接受。站点的配置、主题、脚本、依赖和图标是代码，随 `dev` 或 `hotfix/*` 交付，新增页面要改侧栏时也一样。`AGENTS.md`、`CLAUDE.md` 和 `LICENSE` 走 `dev`。新增素材类型先在 dev 更新[检查](../scripts/check-engineering.mjs)和[用例](../scripts/check-engineering.test.mjs)。检查只看路径、类型和模式，页面里的 `<script>` 和 Vue 代码由评审把关。
+
 ## winget
 
 用户可以用 `winget install Shupian0510.Ludonimbus` 安装、`winget upgrade` 更新，清单在 [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs/tree/master/manifests/s/Shupian0510/Ludonimbus)。
@@ -150,13 +158,17 @@ Release 发布后，`release.yml` 的 `discord` 任务把这个版本的更新�
 
 | 时机 | 检查内容 | 位置 |
 |---|---|---|
-| 每个 PR、每次推送到 `dev` / `main` | 各处版本号一致、当前版本有双语更新日志、进 `main` 的 PR 来自允许的分支、文档站能构建（`meta`）；Windows 和 Linux 上的 Rust 测试、前端构建、桌面应用能编译并通过它自己的测试，Linux 上还检查并构建 Decky 插件（`test`、`linux`，只改文档时跳过）；汇总成 `ok` | [`ci.yml`](../.github/workflows/ci.yml) |
+| 每个 PR、每次推送到 `dev` / `main` | 各处版本号一致、当前版本有双语更新日志、进 `main` 的 PR 来自允许的分支且只带该分支可带的文件、规范的链接和影响表有效、文档站能构建（`meta`）；Windows 和 Linux 上的 Rust 测试、前端构建、桌面应用能编译并通过它自己的测试，Linux 上还检查并构建 Decky 插件（`test`、`linux`，只改文档时跳过）；汇总成 `ok` | [`ci.yml`](../.github/workflows/ci.yml) |
 | 推送到 `dev` / `main`，`ok` 通过后 | 开发版：Windows 安装包、Linux 下载包、Decky 插件 | `ci.yml` 的 `windows-build`、`linux-build` |
 | 手动运行 Release | 候选版：和正式版一样构建，不签名、不发布 | [`release.yml`](../.github/workflows/release.yml) |
 | 推送 `v*` 标签 | 标签与版本号一致、更新日志双语齐全，然后编译、代码签名（配置了 SignPath 时）、生成更新签名、发布 Release 和 `latest.json` | `release.yml` |
 | Release 发布后 | 给 winget-pkgs 提更新 PR（需要 `WINGET_TOKEN`） | `release.yml` 的 `winget` |
 | Release 发布后 | 把更新说明发到 Discord 的 `#updates`（英文）和 `#更新`（中文）（需要 `DISCORD_RELEASE_WEBHOOK` / `DISCORD_RELEASE_WEBHOOK_ZH`） | `release.yml` 的 `discord` |
 | 推送到 `main` 且改了 `website/` | 部署文档站 | [`docs.yml`](../.github/workflows/docs.yml) |
+
+`meta` 和 `ok` 每次都运行。改动的路径全部确定不进程序和安装包时，才跳过 `test`、`linux` 和开发版构建：根目录、`docs/` 和 `.github/` 里的 `.md`，`rules/README.md`，以及 `website/`（`meta` 每次都构建它）。改名看两端。PR 与它合并到的提交比较，推送与推送前的提交比较。没有可比的提交时（新分支、手动运行）照常构建。读不出差异时 `changes` 报错，测试照跑，`ok` 不通过。清单是[检查脚本](../scripts/check-engineering.mjs)里的 `needsBuild`，和[用例](../scripts/check-engineering.test.mjs)一起改。
+
+PR 运行的是合并结果里的工作流和脚本。在 `dev` 上改的检查，发版合进 `main` 之后才对进 `main` 的 PR 生效。
 
 Linux 下载包只有一份构建定义（[`linux-package.yml`](../.github/workflows/linux-package.yml)），开发版和正式版都调用它。
 
@@ -205,7 +217,8 @@ Linux 下载包只有一份构建定义（[`linux-package.yml`](../.github/workf
 - **Releasing.** Tidy the current section of `CHANGELOG.md` on `dev` → `gh workflow run release.yml --ref dev` and test the candidate → `./scripts/release.ps1` opens the pull request `dev → main` (merge with **Create a merge commit**) → on `main`, `./scripts/release.ps1 -Tag` → afterwards merge `main` back into `dev` and set the next version with `./scripts/bump-version.ps1`.
 - **Rules only.** Branch `rules/*` from `main` and target `main`. CI checks both paths of a rename, additions and deletions. Only ordinary rule files in `adapters/*.yaml`, `adapters/achievements/*.json`, `rules/games/*.yaml` and matching game fixtures are eligible. See the [file policy](../scripts/check-engineering.mjs) for fixture formats. Merging publishes the rules. Merge main back into dev. Changes requiring program support go through dev.
 - **Hotfix.** Branch `hotfix/*` from `main`, bump the patch version, pull request into `main`, tag, then merge `main` back into `dev`.
-- **Documentation site.** Deployed from `main`. Documentation of new features goes into `dev` with the feature and goes live with the release; corrections for the released version go through `docs/*` into `main`.
+- **Documentation site.** Deployed from `main`. Documentation of new features goes into `dev` with the feature and goes live with the release; corrections for the released version go through `docs/*` into `main`. CI lets such a pull request carry only `README.md`, `README.zh-CN.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `rules/README.md`, Markdown in `docs/` and `website/`, and `.png` or `.webp` pictures in `website/public/screenshots/` and `website/public/showcase/`. The site's configuration, theme, scripts, packages and icons go through `dev` or `hotfix/*`.
+- **Checks.** `meta` and `ok` run for every change. The tests and builds are skipped only when none of the changed paths can end up in a program or package (`needsBuild` in the [checks](../scripts/check-engineering.mjs)). A pull request is compared with the commit it is merged onto, a push with the commit before it; with neither, everything runs. A pull request uses the workflow and scripts of its merge result, so a check changed on `dev` applies to pull requests into `main` after the next release.
 - **Release contents.** Windows installer, its updater signature and `latest.json` (for ARM with two entries: `linux-aarch64-v2` is the AppImage, `linux-aarch64` what 1.1.1 and older update with, see `scripts/updater-linux.mjs`); one AppImage per architecture (x86_64, aarch64), which installs itself; `Ludonimbus-X.Y.Z-aarch64.in-app-update`, which nobody downloads by hand: 1.1.1 and older can't put an AppImage in place in DroidDeck, so on ARM they download this and it does (`core::old_update`); `Ludonimbus-decky.zip`. The release text is the CHANGELOG section followed, after a `---`, by each platform's download link and install guide (`scripts/release-downloads.mjs`, also used for the Discord posts). The Linux tarball stays a CI artifact (the Flatpak job uses it). Code signing through SignPath pauses the release twice for approval (see [code-signing.md](code-signing.md)).
 - **winget.** The package is `Shupian0510.Ludonimbus`. After each release, the `winget` job runs Komac (pinned version and SHA-256) to open an update pull request on microsoft/winget-pkgs. It needs the `WINGET_TOKEN` secret and is skipped without it.
 - **Discord.** After each release, the `discord` job posts the version's notes with `scripts/discord-release.mjs`: English to `#updates`, Chinese to `#更新` (members see the channel of the language they picked in the server's onboarding). Each is one wide message with Discord formatting, cut with a link to the full notes past Discord's 2000 characters. It needs the `DISCORD_RELEASE_WEBHOOK` and `DISCORD_RELEASE_WEBHOOK_ZH` secrets (those channels' webhook URLs); a language without one is skipped, and the job without both. Preview a message with `node scripts/discord-release.mjs release.json --dry-run`. Don't also add a GitHub webhook for Discord in the repository settings, or every release is posted twice.
