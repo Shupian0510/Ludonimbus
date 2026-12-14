@@ -34,9 +34,10 @@ node --test scripts/check-engineering.test.mjs
 | 改动涉及安装、更新、随应用分发的程序、启动包装器、打包脚本或平台集成 | 对应的安装包。合入 dev 后自动构建，未合并的分支按[发布流程](release-process.md)手动构建。只改核心逻辑时不需要 |
 | 发布 | [发布流程](release-process.md)和当期清单。前面都通过也不能省略 |
 
+- 完整回归想少等几分钟，可以让几个测试一起跑。在 Windows 上先执行一次 `./scripts/install-nextest.ps1`，以后用 `cargo nextest run --no-fail-fast --workspace --exclude ludonimbus-app` 代替 AGENTS.md 里的 `cargo test`。跑的测试相同，只少文档测试。开发机上执行从 4 分 10 秒降到 1 分 17 秒。PR 的 Windows 检查也这样跑，其他检查仍用原命令，原因见 [E2](roadmap/engineering-efficiency.md#e2)。
 - 界面按 [UI 验证清单](ui-design.md)检查中英文、窄窗、键盘和隐藏窗口。手柄专测高亮、返回、屏幕键盘、弹窗和焦点恢复。
 - 在 plugin-decky 目录执行 `npm ci`、`npm run check`、`npm test`、`npm run build` 和 `python3 -m unittest test_main`。收藏夹测试覆盖两个插件。在 plugin-millennium 目录执行 `npm ci`、`npm run check`、`npm run build`，或在 Windows 按开发说明打包。
-- 自动测试使用临时数据目录、假的 Steam、临时游戏和内存或临时文件夹云盘。设置 LUDONIMBUS_HOME 的用例共享进程环境，需隔离或串行并还原。构建通过不能证明按钮提交的意图正确。
+- 自动测试使用临时数据目录、假的 Steam、临时游戏和内存或临时文件夹云盘。测试会同时运行，文件只写进自己的临时目录，端口绑定 0 让系统分配，模拟的服务器先读完请求再回答。设置 LUDONIMBUS_HOME 的用例共享进程环境，需隔离或串行并还原，核心的单元测试用 `paths::TestEnv`。偶发失败要找到原因，不能靠重跑通过。构建通过不能证明按钮提交的意图正确。
 
 ## 全部同步的验收目标（尚待实施）
 
