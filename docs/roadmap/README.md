@@ -48,10 +48,7 @@ E4～E6 只有在 E1 指向具体瓶颈且范围已确认时才启动。优先�
 
 小改动直接提 PR。跨会话工作复用已有反馈或[工程工单](../../.github/ISSUE_TEMPLATE/engineering.md)。看板用 `Source` 区分用户需求、产品缺陷、工程改进、架构演进，用 `Kind` 区分汇总目标（Epic）、用户可验收的结果（Story）、技术工作或决策（Task）、缺陷修复（Bug）。Epic 只汇总，能独立交付的 Story 无需再拆。
 
-- **Codex 规划**　按依赖、数据风险和 Issue 优先级滚动补充「可执行」。核对新入板项的默认状态，未分类、有阻塞或待决策的移到「待规划」。未确定的排期与执行者留空。看板状态不等于授权。
-- **[Claude 开发](https://github.com/users/Shupian0510/projects/1/views/3)**　每个线程从获授权的「可执行」项中认领一单，先查依赖、工作树和已有 PR，填写 Executor 并移入「开发中」。最多两项并行，涉及同一写入路径时串行。阻塞与剩余工作留在工单，[PR](../../.github/pull_request_template.md) 用 `Refs #编号` 附验证证据与未测风险，交接时移入「待审查」。
-- **[Codex 审查](https://github.com/users/Shupian0510/projects/1/views/4)**　独立核实反例、相关入口和 CI，写入、迁移或兼容性变化还要检查回滚。需修改时写清原因并退回「开发中」。产品取舍、合并与发布由维护者授权。
-- **交付**　默认分支是 `main`。内部工单合入 `dev` 且验收达标后才移入「已合并 dev」，该列会自动关单。用户反馈合入后直接进「待发布」，发布验证后关闭并标为「已发布」。回滚时恢复相应状态。路线图只随方向、依赖和长期边界变化。
+[分工与交接](../pm.md)说明 PM 如何维护待办、委托本机查询和安排独立审查。[开发队列](https://github.com/users/Shupian0510/projects/1/views/3)只列可执行与开发中的具体工单，[独立审查](https://github.com/users/Shupian0510/projects/1/views/4)跟踪待验收项。进度看 GitHub，路线图只随方向、依赖和长期边界变化。
 
 ## 提案评审
 
