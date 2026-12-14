@@ -18,3 +18,6 @@
 <!-- For writes, migration or compatibility changes, describe safeguards, independent review and rollback. -->
 
 </details>
+
+<!-- 审查者请在本 PR 的 Review 或评论中注明角色、所审提交号、结论、问题与修复、验证证据和剩余风险。新提交需复核，已有记录直接引用。详见 docs/pm.md。 -->
+<!-- Reviewers, record your role, reviewed SHA, verdict, findings and fixes, evidence and remaining risks in a review or PR comment. Recheck new commits and link existing records. See docs/pm.md. -->

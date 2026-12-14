@@ -71,7 +71,7 @@ E4～E6 只有在 E1 测出具体耗时原因且范围已确认时才启动。�
 
 小改动直接提 PR。跨会话工作复用已有反馈或[工程工单](../../.github/ISSUE_TEMPLATE/engineering.md)。看板用 `Source` 区分用户需求、产品缺陷、工程改进、架构演进，用 `Kind` 区分汇总目标（Epic）、用户可验收的结果（Story）、技术工作或决策（Task）、缺陷修复（Bug）。Epic 只汇总，能独立交付的 Story 无需再拆。
 
-[分工与交接](../pm.md)说明 PM 如何维护待办、委托本机查询和安排独立审查。[开发队列](https://github.com/users/Shupian0510/projects/1/views/3)只列可执行与开发中的具体工单，[独立审查](https://github.com/users/Shupian0510/projects/1/views/4)跟踪待验收项。进度看 GitHub，路线图只随方向、依赖和长期边界变化。
+[分工与交接](../pm.md)说明 PM 怎样派单、委托本机 GitHub Operations 查证或代办，并核对 [PR 上的审查记录](../pm.md#在-pr-记录审查结论)。[开发队列](https://github.com/users/Shupian0510/projects/1/views/3)只列可执行与开发中的具体工单，[独立审查](https://github.com/users/Shupian0510/projects/1/views/4)跟踪待验收项。进度看 GitHub，路线图只随方向、依赖和长期边界变化。
 
 ## 提案评审
 
