@@ -224,6 +224,13 @@ pub(super) fn flush(cloud: &Cloud, line: &mut OpenLine, game: Option<&GameEntry>
     flush_while(cloud, line, game, here, &|| Ok(()))
 }
 
+/// [`flush`] of a line the caller got ready for it a moment ago
+/// ([`ready_to_write`]), which isn't done again here.
+pub(super) fn flush_ready(cloud: &Cloud, line: &mut OpenLine, game: Option<&GameEntry>, here: Option<Vec<packs::LocalFile>>) -> Result<usize> {
+    let waiting = queued(&line.key);
+    publish_each(cloud, line, game, here, waiting, &|| Ok(()))
+}
+
 /// [`flush`] that asks `may` before anything is sent, and again before each
 /// version: what it fails with ends it, and the versions left keep waiting.
 pub(super) fn flush_while(
@@ -239,6 +246,19 @@ pub(super) fn flush_while(
     }
     may()?;
     ready_to_write(cloud, line, game)?;
+    publish_each(cloud, line, game, here, waiting, may)
+}
+
+/// Upload the versions `waiting` ([`queued`]) in their order, each once `may`
+/// allows it, and take them off the queue.
+fn publish_each(
+    cloud: &Cloud,
+    line: &mut OpenLine,
+    game: Option<&GameEntry>,
+    here: Option<Vec<packs::LocalFile>>,
+    waiting: Vec<(Manifest, bool)>,
+    may: &dyn Fn() -> Result<()>,
+) -> Result<usize> {
     let key = line.key.clone();
     let mut here = match here {
         Some(files) => FilesHere::scanned(&key, files),

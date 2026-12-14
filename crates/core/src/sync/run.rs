@@ -17,7 +17,7 @@ use super::gate::{is_gave_up, Gate, GaveUp, Phase};
 use super::housekeeping::{best_effort_housekeeping, clean_if_due, ring, tell_base};
 use super::incomplete::repair_marked;
 use super::lock::{lock_game, settle_owed};
-use super::publish::{flush_while, ready_to_write};
+use super::publish::flush_while;
 use super::queue::{other_side, queued, stage_local, with_queue, Shot};
 use super::savelines::tell_devices;
 use super::session::Session;
@@ -399,12 +399,12 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
 
     // A line may need requests of its own before a version can go up: the
     // game's card in the cloud, or the whole cloud brought up to date. Here
-    // they come before the settings are asked for the last time, so that only
-    // the packing is left to do after it. What fails fails again when the
-    // version goes up, and is dealt with there. A save that changes
-    // meanwhile can't be packed as it was scanned ([`sync_or_again`]).
+    // they come before the settings are asked for the last time, the second
+    // try after a failed one too, so that only the packing is left to do
+    // between that and the upload. A save that changes meanwhile can't be
+    // packed as it was scanned ([`sync_or_again`]).
     if upload && matches!(action, Action::Push { .. }) {
-        let _ = ready_to_write(cloud, &mut s.line, Some(game));
+        s.prepare(&still)?;
     }
     still()?;
     let outcome = match (action, &resolution) {

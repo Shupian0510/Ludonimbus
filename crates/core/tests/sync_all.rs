@@ -16,7 +16,8 @@
 //! another program while a sync waits for the state file
 //! ([`second_program`]), or in the middle of one request to the cloud
 //! ([`Watched::upload_while`]). The last is how each place that asks the
-//! settings again has a test of its own.
+//! settings again has a test of its own. Single requests can fail there as
+//! well ([`Watched::losing`]), and the settings change at another one.
 //!
 //! The data directory is chosen through an environment variable, so the
 //! tests take turns.
@@ -24,15 +25,17 @@
 use anyhow::Result;
 use chrono::Utc;
 use ludonimbus_core::cloud::line::LineCache;
+use ludonimbus_core::cloud::repo::Repo;
 use ludonimbus_core::cloud::saves::{self, Place};
 use ludonimbus_core::cloud::store::{Entry, Store};
-use ludonimbus_core::cloud::{self, memory::Memory, v2, Cloud};
+use ludonimbus_core::cloud::{self, memory::Memory, v2, Cloud, CloudGame, CloudProvider};
 use ludonimbus_core::config::{self, AppConfig, CloudConfig, GameEntry, StoreLink, StoreMode};
 use ludonimbus_core::localapi::{self, Busy, Guard, Host, Options};
 use ludonimbus_core::lockfile::FileLock;
-use ludonimbus_core::snapshot::Trigger;
+use ludonimbus_core::snapshot::{self, Trigger};
+use ludonimbus_core::state::{self, GameState};
 use ludonimbus_core::sync::{self, Ctx, Gate, Outcome, Resolution, Withheld};
-use ludonimbus_core::{paths, state, steam};
+use ludonimbus_core::{paths, steam};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -49,7 +52,7 @@ use std::time::{Duration, Instant, SystemTime};
 const ACCOUNT: &str = "111111111";
 /// Nothing here takes this long; a test that gets there has failed.
 const TOO_LONG: Duration = Duration::from_secs(60);
-/// What [second_program] does.
+/// What [`second_program`] does.
 const STEP: &str = "LUDONIMBUS_TEST_STEP";
 
 static ENV: Mutex<()> = Mutex::new(());
@@ -621,12 +624,14 @@ type Meanwhile = Box<dyn FnOnce() + Send>;
 
 /// A cloud in memory that writes down what it is asked, and lets something
 /// happen once, at a request that starts with a given text: the first one, or
-/// the one after so many of them. While it is `away` every request fails.
+/// the one after so many of them. The requests in `fails` are chosen the same
+/// way, and fail. While it is `away` every request does.
 #[derive(Clone, Default)]
 struct Watched {
     inner: Arc<Memory>,
     requests: Arc<Mutex<Vec<String>>>,
     meanwhile: Arc<Mutex<Option<(String, usize, Meanwhile)>>>,
+    fails: Arc<Mutex<Vec<(String, usize)>>>,
     away: Arc<AtomicBool>,
 }
 
@@ -645,11 +650,23 @@ impl Watched {
             };
             due.then(|| next.take()).flatten()
         };
+        let lost = {
+            let mut fails = self.fails.lock().unwrap();
+            let before = fails.len();
+            fails.retain_mut(|(at, skip)| {
+                if request.starts_with(at.as_str()) {
+                    let Some(left) = skip.checked_sub(1) else { return false };
+                    *skip = left;
+                }
+                true
+            });
+            fails.len() < before
+        };
         self.requests.lock().unwrap().push(request);
         if let Some((_, _, happens)) = now {
             happens();
         }
-        match self.away.load(Ordering::SeqCst) {
+        match lost || self.away.load(Ordering::SeqCst) {
             true => Err(cloud::Unavailable("the cloud is away".into()).into()),
             false => Ok(()),
         }
@@ -666,7 +683,15 @@ impl Watched {
         let ctx = self.ctx();
         let game = ctx.game(key).unwrap();
         let result = sync::upload(&ctx, &game);
+        self.fails.lock().unwrap().clear();
         (result, std::mem::take(&mut *self.requests.lock().unwrap()))
+    }
+
+    /// In the next upload one request fails, as when the connection drops for
+    /// a moment: the one after the first `skip` that start with `at`.
+    fn losing(&self, at: &str, skip: usize) -> &Watched {
+        self.fails.lock().unwrap().push((at.to_string(), skip));
+        self
     }
 
     /// [`Watched::upload`], and `happens` at the first request that starts
@@ -684,6 +709,25 @@ impl Watched {
         let (result, requests) = self.upload(key);
         let came = self.meanwhile.lock().unwrap().take().is_none();
         (result, requests, came)
+    }
+
+    /// The cloud and this device as 0.6 left them, with one version of `key`
+    /// that the user made by hand.
+    fn left_by_06(&self, key: &str) {
+        let (game, me) = (self.ctx().game(key).unwrap(), config::load().unwrap().device);
+        let local = snapshot::local_state(&game).unwrap();
+        let (meta, zip) = snapshot::build(&game, &local, Trigger::Manual, None, (&me.id, &me.name), "").unwrap();
+        let repo = Repo::new(self.clone());
+        repo.upload(&meta, &zip).unwrap();
+        repo.put_game(&CloudGame::from(&game)).unwrap();
+        self.requests.lock().unwrap().clear();
+        state::update_game(key, |g| {
+            g.last_synced_id = Some(meta.id.clone());
+            g.last_synced_hash = Some(meta.content_hash.clone());
+            g.last_sync_at = Some(meta.created_at);
+            g.cloud_def_uploaded = true;
+        })
+        .unwrap();
     }
 
     /// The saves of `key` changed and can't be uploaded now: they wait.
@@ -714,10 +758,7 @@ impl Watched {
     /// for that program, which does `step` before it lets go
     /// ([`second_program`]).
     fn lost_while_another_program(&self, step: &str, sync: impl FnOnce() -> Result<Outcome>) -> Result<Outcome> {
-        let mut program = Command::new(std::env::current_exe().unwrap());
-        // It has the data folder from this one's environment. What goes wrong
-        // in it is said on stderr.
-        program.args(["second_program", "--exact", "--nocapture"]).env(STEP, step).stdout(Stdio::null());
+        let mut program = another_program(step);
         let (away, (tell, started)) = (self.away.clone(), channel());
         let happens = move || {
             tell.send(program.spawn().unwrap()).unwrap();
@@ -807,6 +848,15 @@ impl Store for Watched {
         self.asked("remove", path)?;
         self.inner.remove(path)
     }
+}
+
+/// This test program started again, to do `step` ([`second_program`]). It has
+/// the data folder from this one's environment. What goes wrong in it is said
+/// on stderr.
+fn another_program(step: &str) -> Command {
+    let mut program = Command::new(std::env::current_exe().unwrap());
+    program.args(["second_program", "--exact", "--nocapture"]).env(STEP, step).stdout(Stdio::null());
+    program
 }
 
 /// The user turns the backup of `key` off.
@@ -907,13 +957,21 @@ enum There {
     DaysOld,
     /// The version before without its content, which is put right first.
     Lost,
+    /// The version before as 0.6 wrote it: the cloud is brought up to date
+    /// first.
+    OldFormat,
+    /// Nothing, and the version before waits here.
+    Waiting,
 }
 
 fn played_on(there: There) -> (Bench, Watched) {
     let (b, cloud) = (Bench::new(true), Watched::default());
     b.add("tale", Kind::Backup, true);
-    if there != There::Nothing {
-        assert!(matches!(cloud.upload("tale").0, Ok(Outcome::Uploaded { .. })));
+    match there {
+        There::Nothing => {}
+        There::OldFormat => cloud.left_by_06("tale"),
+        There::Waiting => cloud.queue(&b, "tale", "played on, the first time"),
+        _ => assert!(matches!(cloud.upload("tale").0, Ok(Outcome::Uploaded { .. }))),
     }
     if there == There::Lost {
         cloud.lose("tale", &cloud.versions("tale")[0]);
@@ -1009,6 +1067,140 @@ fn turned_off_while_it_starts_over_no_upload_begins_after_it() {
     }
 }
 
+/// What makes the cloud ready for a version that goes up, and a request of it
+/// that is made again when it failed: a new cloud gets its layout, a game's
+/// card is read again after a day, and what 0.6 wrote is brought up to date.
+const MADE_READY: [(There, &str); 3] =
+    [(There::Nothing, "write format.json"), (There::DaysOld, "read library/tale.json"), (There::OldFormat, "write format.json")];
+
+/// What this device notes about a game: the version it is at with the manifest
+/// of it, and what waits for the cloud, to the byte. Not where the cloud keeps
+/// the game: it may learn that by looking.
+fn noted(key: &str) -> (Value, Option<Vec<u8>>, BTreeMap<String, (Vec<u8>, SystemTime)>) {
+    let st = GameState { line: None, ..state::game(key) };
+    let manifest = fs::read(paths::data_dir().join("lines").join(format!("{key}.base.json"))).ok();
+    (serde_json::to_value(st).unwrap(), manifest, tree(&paths::pending_dir().join(key)))
+}
+
+/// `sync` turns the game's backup off before an upload has begun: none begins
+/// after that, nothing more waits than before, and what this device goes by
+/// stays as it was. Turned on again, the saves go up. Returns what the cloud
+/// was asked until it was held back.
+#[track_caller]
+fn stays_here(at: &str, there: There, sync: impl FnOnce(&Watched) -> (Result<Outcome>, Vec<String>)) -> Vec<String> {
+    let (b, cloud) = played_on(there);
+    let (before, has, waits) = (noted("tale"), cloud.versions("tale").len(), waiting("tale"));
+    let (result, requests) = sync(&cloud);
+    assert!(!requests.iter().any(|r| r.starts_with("upload ")), "{at}: {result:?}, {requests:?}");
+    assert_eq!(result.as_ref().err().and_then(Withheld::of), Some(&Withheld::NotBackedUp), "{at}: {result:?}");
+    assert!(noted("tale") == before && cloud.versions("tale").len() == has, "{at}: something changed");
+    assert_eq!(b.read("tale"), "the saves here", "{at}");
+
+    auto_sync("tale", true);
+    assert!(matches!(cloud.upload("tale").0, Ok(Outcome::Uploaded { .. })), "{at}");
+    assert_eq!((cloud.versions("tale").len(), waiting("tale"), cloud.newest("tale")), (has + waits + 1, 0, "the saves here".into()), "{at}");
+    requests
+}
+
+/// A request fails while the cloud is made ready, and right before it is
+/// carried out after all another program turns the backup off: the app's
+/// settings are open while 「全部同步」 runs from the Decky panel.
+#[test]
+fn turned_off_by_another_program_while_the_cloud_is_made_ready_again_no_upload_begins() {
+    for (there, request) in MADE_READY {
+        stays_here(&format!("{there:?}"), there, |cloud| {
+            let (result, requests, came) = cloud.losing(request, 0).upload_and("tale", request, 1, || {
+                assert!(another_program("at once turns it off").status().unwrap().success());
+            });
+            assert!(came, "{there:?}: not asked again: {requests:?}");
+            (result, requests)
+        });
+    }
+}
+
+/// Whichever request fails while the cloud is made ready, the second try goes
+/// well: with the backup on nobody notices, and the saves go up in the same
+/// sync. Turned off meanwhile they stay here, although nothing is in their way
+/// any more; the latest moment for that is the last request before the upload.
+/// Bringing what 0.6 wrote up to date takes many requests, and the ones that
+/// write stand for all of them.
+#[test]
+fn turned_off_while_the_cloud_is_made_ready_again_no_upload_begins() {
+    let begins = |requests: &[String]| requests.iter().position(|r| r.starts_with("upload "));
+    for (there, _) in MADE_READY {
+        let as_ever = {
+            let (_b, cloud) = played_on(there);
+            cloud.upload("tale").1
+        };
+        let mut again = 0;
+        for (k, request) in as_ever.iter().enumerate().take(begins(&as_ever).unwrap()) {
+            if there == There::OldFormat && !request.starts_with("write ") {
+                continue;
+            }
+            let at = format!("{there:?}, {k} fails, {request}");
+            let upload = {
+                let (_b, cloud) = played_on(there);
+                let has = cloud.versions("tale").len();
+                let (result, requests) = cloud.losing("", k).upload("tale");
+                let Some(upload) = begins(&requests) else {
+                    // Nobody knows what the cloud has of the game: the saves wait.
+                    assert!(matches!(result, Ok(Outcome::Queued { .. })), "{at}: {result:?}");
+                    continue;
+                };
+                assert!(matches!(result, Ok(Outcome::Uploaded { .. })), "{at}: {result:?}");
+                assert_eq!((cloud.versions("tale").len(), waiting("tale")), (has + 1, 0), "{at}");
+                upload
+            };
+            stays_here(&at, there, |cloud| {
+                let (result, requests, _) = cloud.losing("", k).upload_and("tale", "", upload - 1, off("tale"));
+                (result, requests)
+            });
+            again += 1;
+        }
+        assert!(again >= 3, "{there:?}: {again}");
+    }
+}
+
+/// The second try fails too. There is no third, not even once the cloud is
+/// back: it would come after the settings were asked. With the backup on the
+/// saves wait, and go up with the next sync. Turned off right then, they don't
+/// even wait.
+#[test]
+fn turned_off_as_the_cloud_cannot_be_made_ready_nothing_waits() {
+    let lost_twice = |cloud: &Watched, request: &str, on: bool| {
+        let (result, requests, came) = cloud.losing(request, 0).losing(request, 1).upload_and("tale", request, 1, move || auto_sync("tale", on));
+        assert!(came, "not asked again: {requests:?}");
+        (result, requests)
+    };
+    for (there, request) in MADE_READY {
+        {
+            let (_b, cloud) = played_on(there);
+            let has = cloud.versions("tale").len();
+            let (result, requests) = lost_twice(&cloud, request, true);
+            assert!(!requests.iter().any(|r| r.starts_with("upload ")), "{there:?}: {result:?}, {requests:?}");
+            assert!(matches!(result, Ok(Outcome::Queued { .. })), "{there:?}: {result:?}");
+            assert_eq!((waiting("tale"), cloud.versions("tale").len()), (1, has), "{there:?}");
+            assert!(matches!(cloud.upload("tale").0, Ok(Outcome::UpToDate)), "{there:?}");
+            assert_eq!((cloud.versions("tale").len(), waiting("tale"), cloud.newest("tale")), (has + 1, 0, "the saves here".into()), "{there:?}");
+        }
+        stays_here(&format!("{there:?}"), there, |cloud| lost_twice(cloud, request, false));
+    }
+}
+
+/// Turned off at the very request that fails, there is no second try: nothing
+/// more is written to the cloud, and what waited from before still waits. Only
+/// the lock of an upgrade is taken away, so that no other device has to wait
+/// for this one.
+#[test]
+fn turned_off_as_making_the_cloud_ready_fails_nothing_more_is_written() {
+    for (there, request) in MADE_READY.into_iter().chain([(There::Waiting, "write format.json")]) {
+        let requests = stays_here(&format!("{there:?}"), there, |cloud| cloud.losing(request, 0).upload_while("tale", request, off("tale")));
+        let failed = requests.iter().position(|r| r == request).unwrap();
+        let after = writes(&requests[failed + 1..]);
+        assert!(after.iter().all(|r| *r == "remove upgrade.lock.json"), "{there:?}: {after:?}");
+    }
+}
+
 /// Turned off just as the cloud turns out to be away: what changed here
 /// doesn't wait for it either.
 #[test]
@@ -1027,23 +1219,27 @@ fn turned_off_as_the_cloud_goes_away_nothing_waits() {
     assert_eq!((waiting("tale"), cloud.versions("tale").len()), (1, 0), "what waited still waits, and nothing else");
 }
 
-/// Not a test of its own: what [`Watched::lost_while_another_program`] runs,
-/// this test program started again. It lets go of the state file once the sync
-/// that waits for it has found the cloud away and the settings are changed.
+/// Not a test of its own: what [`another_program`] runs. It lets go of the
+/// state file once the sync that waits for it has found the cloud away and the
+/// settings are changed; "at once" it changes them without any of that.
 #[test]
 fn second_program() {
     let Ok(step) = std::env::var(STEP) else { return };
+    let change_them = |step: &str| match step {
+        "turns it off" => auto_sync("tale", false),
+        "removes it" => change(|c| c.games.clear()),
+        "connects another cloud" => change(|c| c.cloud = CloudConfig::LocalFolder { path: paths::data_dir().join("other-cloud") }),
+        other => panic!("{other}?"),
+    };
+    if let Some(step) = step.strip_prefix("at once ") {
+        return change_them(step);
+    }
     let log = paths::logs_dir().join("sync.log");
     let found_away = || fs::read_to_string(&log).unwrap_or_default().matches("tale: offline").count();
     let before = found_away();
     state::update(|_| {
         until("the sync finds the cloud away", || found_away() > before);
-        match step.as_str() {
-            "turns it off" => auto_sync("tale", false),
-            "removes it" => change(|c| c.games.clear()),
-            "connects another cloud" => change(|c| c.cloud = CloudConfig::LocalFolder { path: paths::data_dir().join("other-cloud") }),
-            other => panic!("{other}?"),
-        }
+        change_them(&step);
     })
     .unwrap();
 }
