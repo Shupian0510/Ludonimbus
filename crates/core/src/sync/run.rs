@@ -26,7 +26,7 @@ use super::{holding, local_of, log, mark_synced, must_wait, offered, remember_ba
 use crate::cloud::decide::{self, Action, Local};
 use crate::cloud::line::LineView;
 use crate::cloud::saves::Place;
-use crate::cloud::{self, line, v2};
+use crate::cloud::{self, line, packs, v2};
 use crate::config::{self, GameEntry};
 use crate::snapshot::{self, LocalState, SnapshotSummary, Trigger};
 use crate::state;
@@ -130,12 +130,12 @@ fn run(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Trigger, ga
     gate.set_phase(Phase::Checking);
     let result = gate.check().and_then(|_| {
         let _lock = lock_game(&game.key, gate)?;
-        let mut outcome = sync_locked(ctx, game, resolution.clone(), trigger, gate, upload)?;
+        let mut outcome = sync_or_again(ctx, game, &resolution, trigger, gate, upload)?;
         // Another device set this version to sync on another line: that is
         // where it goes on, once nothing is left to settle on this one.
         let goes_on = resolution == Resolution::Auto && (!upload || allowed(ctx, &game.key).is_ok());
         if goes_on && follow(ctx, game, &outcome, trigger, gate) {
-            match sync_locked(ctx, game, resolution, trigger, gate, upload) {
+            match sync_or_again(ctx, game, &resolution, trigger, gate, upload) {
                 // Held back since: what was done on the line it left stands.
                 Err(e) if Withheld::of(&e).is_some() => log(format!("{}: not synced on the line it went to: {e:#}", game.key)),
                 there => {
@@ -216,6 +216,23 @@ pub(crate) fn fresh(ctx: &Ctx, game: &GameEntry) -> GameEntry {
         cloud.follow(&game.key, &cloud::wanted_line(&ctx.cfg, &game, Some(&state::game(&game.key))));
     }
     game
+}
+
+/// [`sync_locked`]; for 「全部同步」 a second time, from the start, when a
+/// save changed after it was scanned and before it was packed. The cloud may
+/// be asked a few things in between, so that takes no more than bad timing,
+/// and it is what the user would do by pressing again: the second time goes
+/// by the saves as they are then, and asks the settings at every step as the
+/// first did.
+fn sync_or_again(ctx: &Ctx, game: &GameEntry, resolution: &Resolution, trigger: Trigger, gate: &Gate, upload: bool) -> Result<Outcome> {
+    let go = || sync_locked(ctx, game, resolution.clone(), trigger, gate, upload);
+    match go() {
+        Err(e) if upload && packs::save_changed(&e) => {
+            log(format!("{}: {e:#}; starting over", game.key));
+            go()
+        }
+        done => done,
+    }
 }
 
 fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Trigger, gate: &Gate, upload: bool) -> Result<Outcome> {
@@ -381,7 +398,8 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
     // game's card in the cloud, or the whole cloud brought up to date. Here
     // they come before the settings are asked for the last time, so that only
     // the packing is left to do after it. What fails fails again when the
-    // version goes up, and is dealt with there.
+    // version goes up, and is dealt with there. A save that changes
+    // meanwhile can't be packed as it was scanned ([`sync_or_again`]).
     if upload && matches!(action, Action::Push { .. }) {
         let _ = ready_to_write(cloud, &mut s.line, Some(game));
     }

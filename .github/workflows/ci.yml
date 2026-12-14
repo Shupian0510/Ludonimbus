@@ -192,6 +192,9 @@ jobs:
       - name: Frontend build
         working-directory: app
         run: npm run build
+      - name: Frontend tests
+        working-directory: app
+        run: npm test
       - name: Desktop app compiles
         run: |
           bash scripts/prepare-sidecars.sh --stand-ins

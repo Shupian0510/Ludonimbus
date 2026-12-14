@@ -383,6 +383,7 @@ fn versions_sync_with_each_other() {
     beside_steam_cloud(&tmp.path().join("6"));
     one_name_for_two_versions(&tmp.path().join("7"));
     held_back_on_the_way(&tmp.path().join("8"));
+    played_on_the_way(&tmp.path().join("9"));
 }
 
 /// One title in two emulators: on by default, off and on again for every
@@ -839,4 +840,25 @@ fn held_back_on_the_way(root: &Path) {
     r2.change(|c| c.cloud = CloudConfig::None);
     asked(r2.upload());
     assert_eq!(r2.read(), "day 3");
+}
+
+/// The game writes its saves while 「全部同步」 makes the line another device
+/// set for the version: they go up there as they are by then.
+fn played_on_the_way(root: &Path) {
+    let store = Logged::default();
+    let e1 = Device::new(root, &store, "E1", "sky", In::Eden);
+    e1.play("day 1");
+    uploaded(e1.sync());
+    let r1 = Device::new(root, &store, "R1", "sky-2", In::Ryujinx);
+    pulled(r1.launch());
+    r1.sync();
+    in_step(e1.turn("emu:ryujinx", false).unwrap());
+    r1.learn();
+    let shared = r1.line();
+    let save = r1.saves().join("save.bin");
+    store.meanwhile("write library/", move || write(&save, b"day 2"));
+    uploaded(r1.upload());
+    assert_ne!(r1.line(), shared);
+    in_step(r1.upload());
+    assert_eq!((r1.read(), e1.read()), ("day 2".to_string(), "day 1".to_string()));
 }

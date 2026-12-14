@@ -715,6 +715,17 @@ impl Watched {
         self.inner.paths().into_iter().filter_map(name).filter(|id| v2::is_snapshot_id(id)).collect()
     }
 
+    /// The saves in the version this device is at, as the cloud has them.
+    fn newest(&self, key: &str) -> String {
+        let id = state::game(key).last_synced_id.unwrap();
+        let pack = self.inner.peek(&format!("games/{key}/packs/{id}.zip")).unwrap();
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(pack)).unwrap();
+        let name = zip.file_names().find(|n| n.ends_with("slot1.sav")).unwrap().to_string();
+        let mut text = String::new();
+        zip.by_name(&name).unwrap().read_to_string(&mut text).unwrap();
+        text
+    }
+
     /// The content of a version is gone, and it is marked as such.
     fn lose(&self, key: &str, id: &str) {
         self.inner.remove(&format!("games/{key}/packs/{id}.zip")).unwrap();
@@ -855,6 +866,117 @@ fn turned_off_at_any_request_no_upload_begins_after_it() {
             held_back += 1;
         }
         assert!(held_back > 0 && finished > 0, "{held_back} held back, {finished} finished");
+    }
+}
+
+/// What the cloud has of a game whose saves changed here since.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum There {
+    /// Nothing, nor of any other game.
+    Nothing,
+    /// The version before, synced days ago: its card is read again.
+    DaysOld,
+    /// The version before without its content, which is put right first.
+    Lost,
+}
+
+fn played_on(there: There) -> (Bench, Watched) {
+    let (b, cloud) = (Bench::new(true), Watched::default());
+    b.add("tale", Kind::Backup, true);
+    if there != There::Nothing {
+        assert!(matches!(cloud.upload("tale").0, Ok(Outcome::Uploaded { .. })));
+    }
+    if there == There::Lost {
+        cloud.lose("tale", &cloud.versions("tale")[0]);
+    }
+    if there == There::DaysOld {
+        let then = Some(Utc::now() - chrono::Duration::days(3));
+        state::update(|s| {
+            s.cloud.checked_at = then;
+            s.games.get_mut("tale").unwrap().line.as_mut().unwrap().checked_at = then;
+        })
+        .unwrap();
+    }
+    b.write("tale", "the saves here");
+    (b, cloud)
+}
+
+/// The game writes its saves, or they are cleared away, while 「全部同步」 is
+/// at it: whichever request to the cloud that is during, the game hasn't
+/// failed. What changed before its upload begins is in it, and saves that
+/// are gone add no version. From then on it needs the saves here no more.
+#[test]
+fn saves_that_change_at_any_request_are_no_failure() {
+    let (mut failed, mut tried) = (Vec::new(), 0);
+    for there in [There::Nothing, There::DaysOld, There::Lost] {
+        for gone in [false, true] {
+            for n in 0.. {
+                let (b, cloud) = played_on(there);
+                let (save, synced) = (b.save_file("tale"), state::game("tale").last_synced_id);
+                let (result, requests, _) = cloud.upload_and("tale", "", n, move || match gone {
+                    true => fs::remove_file(save).unwrap(),
+                    false => fs::write(save, "written by the game meanwhile").unwrap(),
+                });
+                let at = format!("{there:?}, {} at {n}, {}", if gone { "gone" } else { "written" }, requests[n]);
+                tried += 1;
+                let outcome = match result {
+                    Ok(outcome) => outcome,
+                    Err(e) => {
+                        failed.push(format!("{at}: {e:#}"));
+                        continue;
+                    }
+                };
+                assert_eq!(waiting("tale"), 0, "{at}");
+                let begun = requests.iter().position(|r| r.starts_with("upload "));
+                let packed = begun == Some(n);
+                match outcome {
+                    Outcome::Uploaded { .. } => {
+                        assert!(packed || !gone, "{at}: {requests:?}");
+                        assert_eq!(cloud.newest("tale"), if packed { "the saves here" } else { "written by the game meanwhile" }, "{at}");
+                    }
+                    Outcome::NothingToSave | Outcome::Skipped { .. } => {
+                        assert!(gone && begun.is_none(), "{at}: {requests:?}");
+                        assert_eq!(state::game("tale").last_synced_id, synced, "{at}");
+                    }
+                    other => panic!("{at}: {other:?}"),
+                }
+                if packed {
+                    break;
+                }
+            }
+        }
+    }
+    assert!(failed.is_empty(), "failed at {} of {tried} moments: {failed:#?}", failed.len());
+}
+
+/// Saves that changed before they were packed are looked at once more, from
+/// the start, and the settings are asked all over again with them: turned
+/// off at any request from then on, no upload begins after that.
+#[test]
+fn turned_off_while_it_starts_over_no_upload_begins_after_it() {
+    for n in 0.. {
+        let (b, cloud) = played_on(There::Nothing);
+        let (save, next) = (b.save_file("tale"), cloud.meanwhile.clone());
+        let (result, requests, came) = cloud.upload_and("tale", "write library/", 0, move || {
+            fs::write(save, "written by the game meanwhile").unwrap();
+            *next.lock().unwrap() = Some((String::new(), n, Box::new(off("tale"))));
+        });
+        let sent: Vec<usize> = (0..requests.len()).filter(|i| requests[*i].starts_with("upload ")).collect();
+        if !came {
+            assert!(matches!(result, Ok(Outcome::Uploaded { .. })) && sent.len() == 1, "{result:?}: {requests:?}");
+            assert_eq!(cloud.newest("tale"), "written by the game meanwhile");
+            break;
+        }
+        let off_at = requests.iter().position(|r| r.starts_with("write library/")).unwrap() + 1 + n;
+        let at = format!("turned off at {off_at}, {}", requests[off_at]);
+        assert!(sent.iter().all(|i| *i <= off_at), "{at}: {requests:?}");
+        assert_eq!((cloud.versions("tale").len(), waiting("tale")), (sent.len(), 0), "{at}");
+        if sent.is_empty() {
+            assert_eq!((held(&result), state::game("tale").last_synced_id), (Withheld::NotBackedUp, None), "{at}");
+            auto_sync("tale", true);
+            assert!(matches!(cloud.upload("tale").0, Ok(Outcome::Uploaded { .. })), "{at}");
+        }
+        assert_eq!(cloud.newest("tale"), "written by the game meanwhile", "{at}");
     }
 }
 

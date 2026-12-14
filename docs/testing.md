@@ -19,6 +19,8 @@ cargo test -p ludonimbus-core --test local_api --test sync_policy
 cargo test -p ludonimbus-core --test "sync_*" --test local_api --test saves_missing --test files_not_here --test cloud_import
 # 界面的类型和构建，约 9 秒。只看样子用 npm --prefix app run dev 预览模拟数据
 npm --prefix app run build
+# 电脑窗口自动上传时挑哪些游戏、什么时候再试，约 1 秒。界面目前只有这一组自动测试
+npm --prefix app test
 # 界面与 Rust 之间的类型，约 20 秒。去掉 export_bindings 就是桌面应用的全部测试
 cargo test -p ludonimbus-app export_bindings
 # 规范、导航和影响提示，约 13 秒
@@ -41,7 +43,7 @@ node --test scripts/check-engineering.test.mjs
 
 ## 全部同步的验收目标
 
-用独立临时云盘分别验证桌面全库和本机 API 的两个宿主。Decky 对应 POST /v1/sync-all。异步启动成功后要等批次结束，空批次不能等不存在的单项回调。对比存档树、云端写调用与快照数、队列、状态和待办。[sync_all](../crates/core/tests/sync_all.rs) 已覆盖前三行里的关闭备份、混合库、空批次和批次中途的变化，用的是模拟数据。其余是待验证的预期行为，真机都还没有验收。
+用独立临时云盘分别验证桌面全库和本机 API 的两个宿主。Decky 对应 POST /v1/sync-all。异步启动成功后要等批次结束，空批次不能等不存在的单项回调。对比存档树、云端写调用与快照数、队列、状态和待办。[sync_all](../crates/core/tests/sync_all.rs) 已覆盖前三行里的关闭备份、混合库、空批次和批次中途的变化，也覆盖上传途中存档又有改动，用的是模拟数据。其余是待验证的预期行为，真机都还没有验收。
 
 | 场景 | 核对重点 |
 |---|---|
