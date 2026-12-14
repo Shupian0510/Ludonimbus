@@ -1,9 +1,20 @@
-## 改动 / Change
+## 实际变化 / What changed?
 
-<!-- 说明目标和基线。有工单写 Refs #编号，部分交付注明剩余项。 / State the goal and base. Reference tracked issues and any remaining work. -->
+<!-- 用几句话说明谁遇到什么问题、改后有何不同。有工单写 Refs #编号。 -->
+<!-- Explain who was affected, what happened before and what changes now. Link the issue with Refs #number. -->
 
-## 验证 / Evidence
+## 验证结果与风险 / Results and risks
 
-<!-- 列出实际运行的检查、结果与未测风险。共享规则修复说明其他入口和回归反例。 / List checks, results and gaps. For shared rules, cover other callers and the regression case. -->
+<!-- 区分实测与预期。提速时给出同条件下的前后耗时。写明未测环境、剩余工作、下一步和待决定事项。 -->
+<!-- Separate observations from estimates. Compare timings under the same conditions. Surface untested cases, remaining work, next steps and decisions. -->
 
-<!-- 涉及存档写入、迁移或兼容性时，说明数据保护、独立复核和回滚办法。 / For writes, migration or compatibility, include safeguards, independent review and rollback. -->
+<details>
+<summary>技术细节与验证证据 / Technical details and evidence</summary>
+
+<!-- 基于哪个提交？实际运行了哪些检查？修复共享规则时列出其他受影响入口与能复现问题的测试。 -->
+<!-- Give the base commit and checks run. For shared rules, include the regression test and other affected callers. -->
+
+<!-- 涉及存档写入、迁移或兼容性时，说明数据保护、独立复核和回滚办法。 -->
+<!-- For writes, migration or compatibility changes, describe safeguards, independent review and rollback. -->
+
+</details>

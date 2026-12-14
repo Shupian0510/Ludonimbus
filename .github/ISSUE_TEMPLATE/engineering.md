@@ -1,18 +1,26 @@
 ---
 name: 工程任务 / Engineering task
-about: 跟踪经维护者确认的工程改进、重构或测试工作 / Track engineering, refactoring or test work
+about: 已确认的工程改进、重构或测试工作 / Approved engineering, refactoring or test work
 title: ''
 labels: engineering
 ---
 
-<!-- 公开工单，请勿上传存档、令牌或个人路径。/ Public issue. Omit saves, tokens and personal paths. -->
+<!-- 标题写出实际变化，编号只用于查找。公开工单请勿上传存档、令牌或私人路径。 -->
+<!-- Name the outcome in the title. Omit saves, tokens and private paths. -->
 
-## 目标与反例 / Goal and regression case
+## 要解决什么问题 / What gets in the way?
 
-<!-- 用户能观察到什么？给出最小反例或性能基线。 / Describe the user impact and a counterexample or baseline. -->
+<!-- 谁在做什么，哪里出错或要等多久？举一个具体例子。 / Give one example of what goes wrong or how long someone waits. -->
 
-## 范围与验收 / Scope and acceptance
+## 希望看到的变化 / What should change?
 
-<!-- 只列必要边界、依赖和可验证的结果。实现方法由执行者选择。 / Include relevant boundaries, dependencies and observable outcomes. -->
-- [ ] 预期结果 / Expected outcome
-- [ ] 必须保持的行为 / Behavior to preserve
+<!-- 准备怎样改善？怎样看出有效？试验还没做时说明哪些结果会让我们保留原方案。 -->
+<!-- Explain the approach and what success looks like. For a trial, say when to keep the current approach. -->
+
+## 技术范围与验收 / Technical scope and acceptance
+
+<!-- 保留必要依赖、受影响的平台和范围限制。长篇复现步骤或日志可另行折叠。 -->
+<!-- Note prerequisites, affected platforms and limits. Put long logs or reproduction steps in a separate collapsible section. -->
+
+- [ ] 用具体场景检查预期结果 / Verify the expected outcome in a specific scenario
+- [ ] 确认原有行为仍然有效 / Verify the behavior that must stay the same

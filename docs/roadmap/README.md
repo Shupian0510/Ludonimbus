@@ -2,45 +2,57 @@
 
 [开发约定](../../AGENTS.md) · [现行架构](../architecture.md) · [开发看板](https://github.com/users/Shupian0510/projects/1/views/1) · [Product Backlog](https://github.com/users/Shupian0510/projects/1/views/2)
 
-路线图说明方向和依赖，工单给出可验证的结果，执行者自行选择实现、工具和测试组合。阶段编号表示工作范围，执行顺序看依赖与 Issue 优先级。P0 优先交付，P1 在相应边界稳定后推进，P2 按瓶颈选做。同为 P0 时优先防止存档误传、覆盖或丢失。
+这轮改动解决两个问题。用户在电脑上关掉备份后，换到掌机也应该能放心点「全部同步」。开发者改完代码后，应该能更早知道有没有出错、更早拿到可试用的安装包。
+
+**怎样安排先后**　编号方便查找，不代表先后。先看表中的「需要先做」，再核对工单列出的依赖。P0 优先，P1 等相关功能稳定后再做，P2 按实测问题选做。同为 P0 时优先防止存档误传、覆盖或丢失。当前进度看[开发看板](https://github.com/users/Shupian0510/projects/1/views/1)，具体做法和验收条件见每行的链接。
 
 ## 优先交付
 
-- **A1 与[工程效率 #284](https://github.com/Shupian0510/Ludonimbus/issues/284)**　补明确的检查缺口，缩短反馈时间。E1 给出可比较的基线，E2 和 E3 可并行。相同覆盖下没有稳定收益的方案可以放弃，留下证据即可。
-- **[全部同步 #285](https://github.com/Shupian0510/Ludonimbus/issues/285)**　B1 不等效率优化。先保护已关闭备份的游戏，再沿 B2 → B3 → B4 收敛执行入口、验证跨端结果和后台队列。后续重构回滚也要保留 B1 保护。
+### 让检查和打包少花时间
 
-| 编号 | 目标与技术边界 | 前置 | 工单 |
+[工程效率 #284](https://github.com/Shupian0510/Ludonimbus/issues/284) 先测时间花在哪里。E2 和 E3 可以用同一组测量结果并行试验。只有检查范围和稳定性都能保持、又能持续节省时间，才换用新方案。没有收益也记录结果，避免重复试验。
+
+| 编号 | 要解决的问题 | 需要先做 | 工单 |
 |---|---|---|---|
-| A1 | [文档分支检查、断链范围与未归类提示](engineering-guards.md) | P0 | [#286](https://github.com/Shupian0510/Ludonimbus/issues/286) |
-| E1 | [建立耗时基线，复用常用验证命令](engineering-efficiency.md#e1) | P0 | [#287](https://github.com/Shupian0510/Ludonimbus/issues/287) |
-| E2 | [试用 cargo-nextest 并验证测试隔离](engineering-efficiency.md#e2) | E1 | [#288](https://github.com/Shupian0510/Ludonimbus/issues/288) |
-| E3 | [减少重复编译，缓存 ARM Ludusavi](engineering-efficiency.md#e3) | E1 | [#289](https://github.com/Shupian0510/Ludonimbus/issues/289) |
-| B1 | [复现并保护已关闭备份的游戏](sync-all.md#b1) | P0 | [#293](https://github.com/Shupian0510/Ludonimbus/issues/293) |
-| B2 | [Rust 统一批次与写入资格，先接本机 API](sync-all.md#b2) | B1 | [#294](https://github.com/Shupian0510/Ludonimbus/issues/294) |
-| B3 | [桌面接入，建立跨端契约测试](sync-all.md#b3) | B2 | [#295](https://github.com/Shupian0510/Ludonimbus/issues/295) |
-| B4 | [后台冻结与重新发送待传内容](sync-all.md#b4) | B3 | [#296](https://github.com/Shupian0510/Ludonimbus/issues/296) |
+| A1 | [防止代码被当作文档而跳过测试，提示失效链接和容易漏查的功能](engineering-guards.md) | 无 | [#286](https://github.com/Shupian0510/Ludonimbus/issues/286) |
+| E1 | [找出等待最久的步骤，说明改一处代码后先跑哪些检查](engineering-efficiency.md#e1) | 无 | [#287](https://github.com/Shupian0510/Ludonimbus/issues/287) |
+| E2 | [试着同时运行多项测试，看能省多久、会不会互相干扰](engineering-efficiency.md#e2) | E1（耗时对照） | [#288](https://github.com/Shupian0510/Ludonimbus/issues/288) |
+| E3 | [制作 Linux 安装包时，试着只生成一次相同的程序](engineering-efficiency.md#e3) | E1（耗时对照） | [#289](https://github.com/Shupian0510/Ludonimbus/issues/289) |
+
+### 让「全部同步」尊重用户的备份选择
+
+[全部同步 #285](https://github.com/Shupian0510/Ludonimbus/issues/285) 先防止误传，再让桌面和掌机使用同一套判断。B1 可以独立开始，即使后续改动要撤回，也要保留这项保护。
+
+| 编号 | 用户应该能看到什么 | 需要先做 | 工单 |
+|---|---|---|---|
+| B1 | [已关闭备份的 Steam 游戏不会被「全部同步」上传](sync-all.md#b1) | 无 | [#293](https://github.com/Shupian0510/Ludonimbus/issues/293) |
+| B2 | [同步途中改了设置，轮到下一款游戏时按新设置决定能否上传](sync-all.md#b2) | B1 | [#294](https://github.com/Shupian0510/Ludonimbus/issues/294) |
+| B3 | [从桌面或 Decky 同步同一组选中的游戏，得到相同结果](sync-all.md#b3) | B2 | [#295](https://github.com/Shupian0510/Ludonimbus/issues/295) |
+| B4 | [离线时关闭备份，重新联网后保留待传副本且不擅自发送](sync-all.md#b4) | B3 | [#296](https://github.com/Shupian0510/Ludonimbus/issues/296) |
 
 ## 数据可靠性
 
 [数据可靠性 #300](https://github.com/Shupian0510/Ludonimbus/issues/300) 下的三项独立验收。C1、C2 为存档位置表提供证据，B2 的接口稳定后再推进 C3。
 
-- **[C1 并发与中断恢复 #301](https://github.com/Shupian0510/Ludonimbus/issues/301)（P0）**　从[配置](../../crates/core/src/config.rs)和[状态](../../crates/core/src/state.rs)已有的文件锁与原子更新出发。用两个进程并发编辑、两次写入间中断并重启的反例验证。用户设置不能被旧值覆盖，唯一待传副本可找回，重试不重复提交。出现缺口再决定是否增加存储接口。
-- **[C2 历史兼容 #302](https://github.com/Shupian0510/Ludonimbus/issues/302)（P1）**　复用 [0.6 样本](../../crates/core/tests/fixtures/cloud-0.6/)、[清单往返测试](../../crates/core/src/cloud/v2.rs)和[升级测试](../../crates/core/tests/v2_upgrade.rs)。优先验证真实恢复和上传路径。未知版本特性被拒后本机不变，未知全局特性被拒后云盘不变，迁移保留已知用户设置和队列身份。
-- **[C3 接口类型 #303](https://github.com/Shupian0510/Ludonimbus/issues/303)（P1，依赖 B2）**　先验证一个稳定的本机 API 响应和错误。类型变化能被插件检查发现，旧 JSON、缺字段和混装客户端仍有明确行为。按实际重复程度决定是否共享更多代码。
+- **[C1 防止后台覆盖刚保存的设置 #301](https://github.com/Shupian0510/Ludonimbus/issues/301)（P0）**　从[配置](../../crates/core/src/config.rs)和[状态](../../crates/core/src/state.rs)已有的文件锁与原子更新出发。用两个进程并发编辑、两次写入间中断并重启的反例验证。用户设置不能被旧值覆盖，唯一待传副本可找回，重试不重复提交。出现缺口再决定是否增加存储接口。
+- **[C2 升级后保留设置，遇到不支持的格式时保护存档 #302](https://github.com/Shupian0510/Ludonimbus/issues/302)（P1）**　复用 [0.6 样本](../../crates/core/tests/fixtures/cloud-0.6/)、[清单往返测试](../../crates/core/src/cloud/v2.rs)和[升级测试](../../crates/core/tests/v2_upgrade.rs)。优先验证真实恢复和上传路径。未知版本特性被拒后本机不变，未知全局特性被拒后云盘不变，迁移保留已知用户设置和队列身份。
+- **[C3 在插件发布前发现它和主程序之间的通信问题 #303](https://github.com/Shupian0510/Ludonimbus/issues/303)（P1，依赖 B2）**　先检查主程序给插件的一种常用回复，涵盖成功和出错两种情况。类型变化能被插件检查发现，旧 JSON、缺字段和混装客户端仍有明确行为。按实际重复程度决定是否共享更多代码。
 
 ## 按瓶颈选做
 
-E4～E6 只有在 E1 指向具体瓶颈且范围已确认时才启动。优先解决用户等待最久的环节，避免一次引入多种工具。
+E4～E6 只有在 E1 测出具体耗时原因且范围已确认时才启动。优先解决等待最久的环节，避免一次引入多种工具。
 
 | 编号 | 评估方向 | 启动依据 | 工单 |
 |---|---|---|---|
-| E4 | [开发包调度](engineering-efficiency.md#e4) | 首个可用安装包主要在等待前置任务 | [#290](https://github.com/Shupian0510/Ludonimbus/issues/290) |
-| E5 | [跨工作树缓存](engineering-efficiency.md#e5) | 独立工作树频繁重复编译相同依赖 | [#291](https://github.com/Shupian0510/Ludonimbus/issues/291) |
-| E6 | [Rust 模块边界](engineering-efficiency.md#e6) | 职责稳定，仍有可复现的大范围重编译 | [#292](https://github.com/Shupian0510/Ludonimbus/issues/292) |
+| E4 | [让第一个可试用的安装包早点生成](engineering-efficiency.md#e4) | 首个可用安装包主要在等待前置任务 | [#290](https://github.com/Shupian0510/Ludonimbus/issues/290) |
+| E5 | [新开开发目录时复用已经编译过的依赖](engineering-efficiency.md#e5) | 独立工作树频繁重复编译相同依赖 | [#291](https://github.com/Shupian0510/Ludonimbus/issues/291) |
+| E6 | [改一处代码时，减少需要重新编译的部分](engineering-efficiency.md#e6) | 职责稳定，仍有可复现的大范围重编译 | [#292](https://github.com/Shupian0510/Ludonimbus/issues/292) |
 
-**[F 跨端重构候选 #305](https://github.com/Shupian0510/Ludonimbus/issues/305)（P2）**　B1～B4 验收后，再从冲突选择、手动备份与恢复、界面资格判断等候选中选一项。先证明同一场景在不同入口产生了不应有的差异，再决定是否复用试点方案。
+**[F 找出下一处桌面和插件行为不一致的问题 #305](https://github.com/Shupian0510/Ludonimbus/issues/305)（P2）**　B1～B4 验收后，再从冲突选择、手动备份与恢复、界面资格判断等候选中选一项。先证明同一场景在不同入口产生了不应有的差异，再决定是否复用试点方案。
 
 ## P0.6
+
+**让不同开发会话接得上彼此的工作。**
 
 [P0 工程约定](https://github.com/Shupian0510/Ludonimbus/pull/282)、[P0.5 跨工具交接](https://github.com/Shupian0510/Ludonimbus/pull/283)和 [P0.6.1～6 工单与看板](https://github.com/Shupian0510/Ludonimbus/pull/297)已交付。**P0.6.7** 只在重复操作值得自动化时考虑工程单入板、PR 关联和合并后更新状态。认领、验收、关单和发布决定由负责人控制。
 
@@ -52,7 +64,7 @@ E4～E6 只有在 E1 指向具体瓶颈且范围已确认时才启动。优先�
 
 ## 提案评审
 
-**[D0 存档位置表评审 #304](https://github.com/Shupian0510/Ludonimbus/issues/304)（P1）**　只记录决策与未决项。实施依赖 C1、C2 和单独批准。先讨论[提案](../proposals/save-model.md)第 12 节的产品选择，并补齐以下设计证据。
+**[D0 讨论如何记录和更新存档位置 #304](https://github.com/Shupian0510/Ludonimbus/issues/304)（P1）**　例如，规则更新后发现一个新目录，是自动加入还是先问用户？这一步只记录决策与未决项。实施依赖 C1、C2 和单独批准。先讨论[提案](../proposals/save-model.md)第 12 节的产品选择，并补齐以下设计证据。
 
 - 降级再升级时如何识别旧字段和新表分别被改、双方都改或指纹丢失。保留用户编辑。
 - 外接盘重挂载和文件系统标识不稳定时如何降级。不得凭目录身份变化推断删除。
