@@ -138,11 +138,7 @@ cd tests/host && make && ./unit_test /tmp/unit   # 共用部分的 Linux 版（�
 
 ## 测试与排查
 
-```powershell
-cargo test --workspace --exclude ludonimbus-app
-```
-
-命令行工具能完成大部分操作，方便排查问题：
+测试命令集中在[验证指南](testing.md#自动检查)。命令行工具能完成大部分操作，方便排查问题：
 
 ```powershell
 cargo run -p ludonimbus-cli -- status
@@ -160,7 +156,7 @@ cargo run -p ludonimbus-cli -- game-backup backup botw --dry-run        # 会备
 
 联网请求一律从 `ludonimbus_core::web::builder()` 开始，不用 `ureq` 自己的（clippy 会拦）：它除了内置的 Mozilla 根证书，也信任系统证书库，开着 GitHub 加速器、会扫描 HTTPS 的杀毒软件或公司代理的电脑才连得上（#245）。
 
-测试入口见[验证与真机回归](testing.md)。自动测试用隔离数据。上面的 CLI 和测速脚本可能访问当前账户与实际云盘，不能用作自动回归。
+自动测试用隔离数据。上面的 CLI 和测速脚本可能访问当前账户与实际云盘，不能用作自动回归。
 
 ### 磁盘空间
 

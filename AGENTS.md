@@ -29,7 +29,7 @@ Ludonimbus 管理用户在多台设备上的游戏存档。改动前先确认当
 
 ## 验证
 
-先跑相关测试。规范和导航改动跑 `node scripts/check-engineering.mjs` 与 `node --test scripts/check-engineering.test.mjs`。代码改动按范围执行下列检查，桌面构建、Clippy 和测试前按开发说明准备依赖。
+先按[验证指南](docs/testing.md#自动检查)跑能看到反例的最短命令，再逐级扩大。规范和导航改动跑 `node scripts/check-engineering.mjs` 与 `node --test scripts/check-engineering.test.mjs`。代码改动提 PR 前按范围执行下列检查，桌面构建、Clippy 和测试前按开发说明准备依赖。
 
 ```powershell
 npm --prefix app run build
