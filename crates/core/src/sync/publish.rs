@@ -221,10 +221,23 @@ pub(super) fn ready_to_write(cloud: &Cloud, line: &mut OpenLine, game: Option<&G
 /// (they are read when needed otherwise). A version that can never be
 /// complete is set aside ([`set_aside`]) and the rest go on.
 pub(super) fn flush(cloud: &Cloud, line: &mut OpenLine, game: Option<&GameEntry>, here: Option<Vec<packs::LocalFile>>) -> Result<usize> {
+    flush_while(cloud, line, game, here, &|| Ok(()))
+}
+
+/// [`flush`] that asks `may` before anything is sent, and again before each
+/// version: what it fails with ends it, and the versions left keep waiting.
+pub(super) fn flush_while(
+    cloud: &Cloud,
+    line: &mut OpenLine,
+    game: Option<&GameEntry>,
+    here: Option<Vec<packs::LocalFile>>,
+    may: &dyn Fn() -> Result<()>,
+) -> Result<usize> {
     let waiting = queued(&line.key);
     if waiting.is_empty() {
         return Ok(0);
     }
+    may()?;
     ready_to_write(cloud, line, game)?;
     let key = line.key.clone();
     let mut here = match here {
@@ -233,7 +246,7 @@ pub(super) fn flush(cloud: &Cloud, line: &mut OpenLine, game: Option<&GameEntry>
     };
     let n = waiting.len();
     for (mut m, old) in waiting {
-        let done = match publish_queued(cloud, line, &mut m, old, &mut here) {
+        let done = match may().and_then(|_| publish_queued(cloud, line, &mut m, old, &mut here)) {
             Err(e) if here.lost(&e) => set_aside(line, &m, &e),
             other => other.and_then(|_| unqueue(&line.key, &m)),
         };

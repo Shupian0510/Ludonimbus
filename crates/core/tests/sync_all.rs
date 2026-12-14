@@ -1,0 +1,974 @@
+//! 「全部同步」 and the games it must leave alone: a game Steam installed
+//! whose backup is off (「不备份」) never gets to the cloud through it, nor
+//! into the queue, whatever the settings said when it started. Turning off
+//! auto-sync for any other game only means that it doesn't upload by itself.
+//!
+//! Started over the local API, as the Decky panel does, with both programs
+//! that serve it (the desktop app has a window, `ludonimbus-agent` has none),
+//! and game by game, as the desktop app does ([`sync::next_of`],
+//! [`sync::upload`]). A temporary data folder, a made-up Steam folder and a
+//! local folder or the memory as the cloud. Never real saves, Steam files or
+//! cloud accounts.
+//!
+//! What changes in the middle of it is changed at a fixed point, never after
+//! a wait: while the program is told that the first game is done
+//! ([`Bench::stop_after`]), while the next game waits for its lock, or in the
+//! middle of one request to the cloud ([`Watched::upload_while`]). The last
+//! is how each place that asks the settings again has a test of its own.
+//!
+//! The data directory is chosen through an environment variable, so the
+//! tests take turns.
+
+use anyhow::Result;
+use chrono::Utc;
+use ludonimbus_core::cloud::line::LineCache;
+use ludonimbus_core::cloud::saves::{self, Place};
+use ludonimbus_core::cloud::store::{Entry, Store};
+use ludonimbus_core::cloud::{self, memory::Memory, v2, Cloud};
+use ludonimbus_core::config::{self, AppConfig, CloudConfig, GameEntry, StoreLink, StoreMode};
+use ludonimbus_core::localapi::{self, Busy, Guard, Host, Options};
+use ludonimbus_core::snapshot::Trigger;
+use ludonimbus_core::sync::{self, Ctx, Gate, Outcome, Resolution, Withheld};
+use ludonimbus_core::{paths, state, steam};
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::fs;
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant, SystemTime};
+
+const ACCOUNT: &str = "111111111";
+/// Nothing here takes this long; a test that gets there has failed.
+const TOO_LONG: Duration = Duration::from_secs(60);
+
+static ENV: Mutex<()> = Mutex::new(());
+
+/// How a game is set up in the library.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Kind {
+    /// Added by the user.
+    Own,
+    /// Installed by Steam, Steam Cloud keeps its saves.
+    Backup,
+    /// Installed by Steam, Steam Cloud is off for it.
+    Managed,
+}
+
+/// What the batch is told to do once a game is done.
+type Hook = Box<dyn Fn(&str) + Send>;
+
+/// The program that serves the API: the games the batch came to, and the ones
+/// it says it has done something with, in order.
+#[derive(Default)]
+struct Program {
+    busy: Busy,
+    window: bool,
+    tried: Mutex<Vec<String>>,
+    done: Mutex<Vec<String>>,
+    hook: Mutex<Option<Hook>>,
+}
+
+struct FakeHost(Arc<Program>);
+
+impl Host for FakeHost {
+    fn headless(&self) -> bool {
+        !self.0.window
+    }
+    fn begin(&self, key: &str) -> Option<Guard> {
+        self.0.tried.lock().unwrap().push(key.to_string());
+        self.0.busy.begin(key)
+    }
+    fn is_busy(&self, key: &str) -> bool {
+        self.0.busy.is_busy(key)
+    }
+    fn game_running(&self, _g: &GameEntry) -> bool {
+        false
+    }
+    fn finished(&self, g: &GameEntry, result: &Result<Outcome>) {
+        assert!(result.is_ok(), "{}: {result:?}", g.key);
+        self.0.done.lock().unwrap().push(g.key.clone());
+        if let Some(hook) = &*self.0.hook.lock().unwrap() {
+            hook(&g.key);
+        }
+    }
+}
+
+/// The batch stands still until this is dropped.
+struct Stopped(#[allow(dead_code)] Sender<()>);
+
+/// One device with its cloud and the program that serves the API on it.
+struct Bench {
+    program: Arc<Program>,
+    server: localapi::Server,
+    tmp: tempfile::TempDir,
+    before: Vec<(&'static str, Option<OsString>)>,
+    _turn: MutexGuard<'static, ()>,
+}
+
+impl Drop for Bench {
+    fn drop(&mut self) {
+        // Nothing of it runs on in the next test's folder.
+        self.program.hook.lock().unwrap_or_else(|e| e.into_inner()).take();
+        let started = Instant::now();
+        while localapi::syncing_all() && started.elapsed() < TOO_LONG {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        for (name, value) in self.before.drain(..) {
+            match value {
+                Some(v) => std::env::set_var(name, v),
+                None => std::env::remove_var(name),
+            }
+        }
+    }
+}
+
+impl Bench {
+    fn new(window: bool) -> Bench {
+        let turn = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = tempfile::tempdir().unwrap();
+        // A file that can't run: the real Ludusavi may be beside the tests.
+        let ludusavi = tmp.path().join("no-ludusavi");
+        fs::write(&ludusavi, b"x").unwrap();
+        let set = [("LUDONIMBUS_HOME", tmp.path().join("home")), ("LUDONIMBUS_LUDUSAVI", ludusavi)];
+        let before = set.iter().map(|(name, _)| (*name, std::env::var_os(name))).collect();
+        for (name, value) in set {
+            std::env::set_var(name, value);
+        }
+        fs::create_dir_all(tmp.path().join("cloud")).unwrap();
+        fs::create_dir_all(tmp.path().join("steam")).unwrap();
+        let mut cfg = AppConfig::default();
+        cfg.device.name = "PC-A".into();
+        cfg.cloud = CloudConfig::LocalFolder { path: tmp.path().join("cloud") };
+        // The real Steam folder is never read.
+        cfg.steam.root = Some(tmp.path().join("steam"));
+        config::update(|c| {
+            *c = cfg.clone();
+            Ok(())
+        })
+        .unwrap();
+        let program = Arc::new(Program { window, ..Default::default() });
+        let server = localapi::start_with(FakeHost(program.clone()), Options::default()).unwrap();
+        Bench { program, server, tmp, before, _turn: turn }
+    }
+
+    fn cloud(&self) -> PathBuf {
+        self.tmp.path().join("cloud")
+    }
+
+    fn save_file(&self, key: &str) -> PathBuf {
+        self.tmp.path().join("games").join(key).join("save").join("slot1.sav")
+    }
+
+    fn write(&self, key: &str, content: &str) {
+        fs::create_dir_all(self.save_file(key).parent().unwrap()).unwrap();
+        fs::write(self.save_file(key), content).unwrap();
+    }
+
+    fn read(&self, key: &str) -> String {
+        fs::read_to_string(self.save_file(key)).unwrap()
+    }
+
+    /// Put a game with saves into the library; `on`: its auto-sync.
+    fn add(&self, key: &str, kind: Kind, on: bool) {
+        let dir = self.tmp.path().join("games").join(key);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("game.exe"), b"exe").unwrap();
+        self.write(key, &format!("{key} v1"));
+        let appid = 1000 + config::load().unwrap().games.len() as u32;
+        let mode = if kind == Kind::Managed { StoreMode::Managed } else { StoreMode::Backup };
+        let game = GameEntry {
+            key: key.into(),
+            name: format!("Tale of {key}"),
+            exe: Some(dir.join("game.exe")),
+            saves: vec!["{install}/save/**".into()],
+            store: (kind != Kind::Own).then(|| StoreLink { account: ACCOUNT.into(), appid, mode, ..Default::default() }),
+            auto_sync: on,
+            ..Default::default()
+        };
+        change(|c| c.games.push(game));
+        // Steam Cloud's switch is off for the games Ludonimbus manages.
+        let off: String = config::load()
+            .unwrap()
+            .games
+            .iter()
+            .filter_map(|g| g.store.as_ref().filter(|s| s.mode == StoreMode::Managed))
+            .map(|s| format!("\"{}\" {{ \"CloudEnabled\" \"0\" }}\n", s.appid))
+            .collect();
+        let shared = steam::sharedconfig_path(&self.tmp.path().join("steam"), ACCOUNT);
+        fs::create_dir_all(shared.parent().unwrap()).unwrap();
+        let text = format!("\"UserRoamingConfigStore\" {{ \"Software\" {{ \"Valve\" {{ \"Steam\" {{ \"apps\" {{\n{off}}} }} }} }} }}\n");
+        fs::write(shared, text).unwrap();
+    }
+
+    fn request(&self, method: &str, path: &str) -> (u16, Value) {
+        let port = self.server.port();
+        let mut tcp = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        tcp.set_read_timeout(Some(TOO_LONG)).unwrap();
+        let token = self.server.info().token;
+        let head = format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nContent-Length: 0\r\n\r\n");
+        tcp.write_all(head.as_bytes()).unwrap();
+        let mut answer = String::new();
+        tcp.read_to_string(&mut answer).unwrap();
+        let status = answer.split(' ').nth(1).unwrap().parse().unwrap();
+        (status, serde_json::from_str(answer.split_once("\r\n\r\n").unwrap().1).unwrap())
+    }
+
+    /// 「全部同步」 of the panel: how many games it says it goes through.
+    fn start(&self) -> u64 {
+        let (status, v) = self.request("POST", "/v1/sync-all");
+        assert_eq!((status, v["started"].as_bool()), (200, Some(true)), "{v}");
+        v["games"].as_u64().unwrap()
+    }
+
+    /// Wait for the batch to end, and say which games it uploaded.
+    fn ended(&self) -> Vec<String> {
+        until("the batch ends", || !localapi::syncing_all());
+        std::mem::take(&mut *self.program.done.lock().unwrap())
+    }
+
+    /// The games batches came to since the last call.
+    fn tried(&self) -> Vec<String> {
+        std::mem::take(&mut *self.program.tried.lock().unwrap())
+    }
+
+    fn sync_all(&self) -> Vec<String> {
+        self.start();
+        self.ended()
+    }
+
+    /// Start 「全部同步」 and let it stand still once `key` is done.
+    fn stop_after(&self, key: &str) -> Stopped {
+        let (reached, there): (Sender<()>, Receiver<()>) = channel();
+        let (go, wait): (Sender<()>, Receiver<()>) = channel();
+        let key = key.to_string();
+        *self.program.hook.lock().unwrap() = Some(Box::new(move |done| {
+            if done == key {
+                let _ = reached.send(());
+                // Ends with an error once the other side is dropped.
+                let _ = wait.recv();
+            }
+        }));
+        self.start();
+        there.recv_timeout(TOO_LONG).expect("the batch gets there");
+        Stopped(go)
+    }
+
+    /// The versions of a game in the cloud, as the panel lists them.
+    fn history(&self, key: &str) -> Vec<String> {
+        let (status, v) = self.request("GET", &format!("/v1/games/{key}/snapshots"));
+        assert_eq!(status, 200, "{v}");
+        v["snapshots"].as_array().unwrap().iter().map(|s| s["id"].as_str().unwrap().to_string()).collect()
+    }
+
+    /// What one version in the cloud holds.
+    fn saved(&self, key: &str, id: &str) -> String {
+        let zip = self.tmp.path().join("look.zip");
+        let ctx = Ctx::load().unwrap();
+        sync::export_snapshot(&ctx, &ctx.game(key).unwrap(), id, &zip).unwrap();
+        let mut zip = zip::ZipArchive::new(fs::File::open(zip).unwrap()).unwrap();
+        let name = zip.file_names().find(|n| n.ends_with("slot1.sav")).expect("the save is in it").to_string();
+        let mut text = String::new();
+        zip.by_name(&name).unwrap().read_to_string(&mut text).unwrap();
+        text
+    }
+
+    /// Nothing about the game got anywhere: no version, nothing waiting,
+    /// nothing noted, its saves as they were.
+    fn untouched(&self, key: &str) {
+        assert_eq!(self.history(key), Vec::<String>::new(), "{key}");
+        assert_eq!(waiting(key), 0, "{key}");
+        assert_eq!(self.read(key), format!("{key} v1"));
+        let st = state::game(key);
+        assert_eq!((st.last_synced_id, st.last_error, st.conflict.is_some()), (None, None, false), "{key}");
+        let named = tree(&self.cloud()).into_keys().filter(|p| p.contains(key)).collect::<Vec<_>>();
+        assert_eq!(named, Vec::<String>::new(), "{key}");
+    }
+}
+
+fn until(what: &str, done: impl Fn() -> bool) {
+    let started = Instant::now();
+    while !done() {
+        assert!(started.elapsed() < TOO_LONG, "waited too long: {what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn change(f: impl FnOnce(&mut AppConfig)) {
+    config::update(|c| {
+        f(c);
+        Ok(())
+    })
+    .unwrap();
+}
+
+fn auto_sync(key: &str, on: bool) {
+    change(|c| c.game_mut(key).unwrap().auto_sync = on);
+}
+
+/// The settings can't be read until this is dropped.
+struct Garbled(Vec<(PathBuf, Vec<u8>)>);
+
+impl Garbled {
+    fn now() -> Garbled {
+        let files = ["config.json", "config.last.json"].map(|n| paths::config_file().with_file_name(n));
+        let whole = files.map(|f| (f.clone(), fs::read(&f).unwrap()));
+        for (f, _) in &whole {
+            fs::write(f, b"{ not a configuration").unwrap();
+        }
+        assert!(config::load().is_err());
+        Garbled(whole.into())
+    }
+}
+
+impl Drop for Garbled {
+    fn drop(&mut self) {
+        for (f, bytes) in &self.0 {
+            fs::write(f, bytes).unwrap();
+        }
+    }
+}
+
+fn waiting(key: &str) -> usize {
+    sync::pending_metas(key).len()
+}
+
+/// Every file below `dir` with its content and when it was written: writing
+/// the same again shows too.
+fn tree(dir: &Path) -> BTreeMap<String, (Vec<u8>, SystemTime)> {
+    let mut out = BTreeMap::new();
+    for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if e.path().is_dir() {
+            out.extend(tree(&e.path()).into_iter().map(|(p, f)| (format!("{name}/{p}"), f)));
+        } else {
+            out.insert(name, (fs::read(e.path()).unwrap(), e.metadata().unwrap().modified().unwrap()));
+        }
+    }
+    out
+}
+
+/// Never backed up, and backup is off: it stays out of the cloud.
+#[test]
+fn a_game_that_was_never_backed_up_stays_out_of_the_cloud() {
+    for window in [true, false] {
+        for kind in [Kind::Backup, Kind::Managed] {
+            let b = Bench::new(window);
+            b.add("off", kind, false);
+            b.sync_all();
+            b.untouched("off");
+            assert_eq!(tree(&b.cloud()).len(), 0, "{kind:?}: nothing at all is written to the cloud");
+        }
+    }
+}
+
+/// Backed up once, then backup was turned off and the game was played on:
+/// the cloud keeps the one version it has, and it can still be looked at.
+#[test]
+fn a_game_whose_backup_was_turned_off_keeps_the_version_it_has() {
+    for window in [true, false] {
+        for kind in [Kind::Backup, Kind::Managed] {
+            let b = Bench::new(window);
+            b.add("tale", kind, true);
+            assert_eq!(b.sync_all(), ["tale"]);
+            let first = b.history("tale");
+            assert_eq!(first.len(), 1, "{kind:?}");
+            let (cloud, noted) = (tree(&b.cloud()), state::game("tale"));
+
+            auto_sync("tale", false);
+            b.write("tale", "played on, and longer than before");
+            b.sync_all();
+            assert_eq!(b.history("tale"), first, "{kind:?}");
+            assert!(tree(&b.cloud()) == cloud, "{kind:?}: the cloud was written to");
+            assert_eq!(waiting("tale"), 0, "{kind:?}");
+            assert_eq!(b.read("tale"), "played on, and longer than before");
+            assert_eq!(b.saved("tale", &first[0]), "tale v1");
+            let now = state::game("tale");
+            assert_eq!((now.last_synced_id, now.last_sync_at, now.last_error), (noted.last_synced_id, noted.last_sync_at, None));
+
+            // Turned on again, what was played since goes up.
+            auto_sync("tale", true);
+            assert_eq!(b.sync_all(), ["tale"]);
+            assert_eq!(b.history("tale").len(), 2, "{kind:?}");
+        }
+    }
+}
+
+/// The rest of the library goes up as ever. An ordinary game whose auto-sync
+/// is off is among them: the user asked for it.
+#[test]
+fn the_rest_of_the_library_still_goes_up() {
+    for window in [true, false] {
+        let b = Bench::new(window);
+        b.add("a-off", Kind::Backup, false);
+        b.add("own", Kind::Own, true);
+        b.add("b-off", Kind::Managed, false);
+        b.add("own-by-hand", Kind::Own, false);
+        b.add("backup", Kind::Backup, true);
+        b.add("managed", Kind::Managed, true);
+        assert_eq!(b.start(), 4, "the games it goes through");
+        assert_eq!(b.ended(), ["own", "own-by-hand", "backup", "managed"]);
+        for key in ["own", "own-by-hand", "backup", "managed"] {
+            let ids = b.history(key);
+            assert_eq!(ids.len(), 1, "{key}");
+            assert_eq!((b.saved(key, &ids[0]), waiting(key)), (format!("{key} v1"), 0), "{key}");
+        }
+        b.untouched("a-off");
+        b.untouched("b-off");
+    }
+}
+
+/// The cloud can't be reached: what may go up waits in the queue, a game
+/// whose backup is off doesn't. What waited for it from before is not sent
+/// either once the cloud is back.
+#[test]
+fn nothing_of_it_waits_for_the_cloud_and_nothing_that_waited_is_sent() {
+    let b = Bench::new(false);
+    b.add("own", Kind::Own, true);
+    b.add("never", Kind::Backup, false);
+    b.add("queued", Kind::Backup, true);
+    let away = b.tmp.path().join("cloud-away");
+    fs::rename(b.cloud(), &away).unwrap();
+    b.sync_all();
+    assert_eq!((waiting("own"), waiting("never"), waiting("queued")), (1, 0, 1));
+
+    // Its backup is turned off while a version of it waits.
+    auto_sync("queued", false);
+    b.write("queued", "played on, and longer than before");
+    let queue = tree(&paths::pending_dir().join("queued"));
+    assert!(!queue.is_empty());
+    b.sync_all();
+    assert_eq!((waiting("never"), waiting("queued")), (0, 1));
+
+    fs::rename(&away, b.cloud()).unwrap();
+    assert_eq!(b.sync_all(), ["own"]);
+    assert_eq!((b.history("own").len(), waiting("own")), (1, 0));
+    assert_eq!((b.history("never").len(), b.history("queued").len()), (0, 0));
+    assert!(tree(&paths::pending_dir().join("queued")) == queue, "what waits stays as it was");
+}
+
+/// What the user changes while 「全部同步」 is at the first game counts for
+/// the ones after it.
+#[test]
+fn a_game_turned_off_or_removed_meanwhile_is_left_alone() {
+    let turn_off: fn() = || auto_sync("next", false);
+    let remove: fn() = || change(|c| c.games.retain(|g| g.key != "next"));
+    for window in [true, false] {
+        for (what, change_it) in [("turned off", turn_off), ("removed", remove)] {
+            let b = Bench::new(window);
+            b.add("first", Kind::Own, true);
+            b.add("next", Kind::Backup, true);
+            b.add("last", Kind::Own, true);
+            let stopped = b.stop_after("first");
+            change_it();
+            drop(stopped);
+            assert_eq!(b.ended(), ["first", "last"], "{what}");
+            assert_eq!((b.history("first").len(), b.history("last").len()), (1, 1), "{what}");
+            // In the library again, to ask the API about it.
+            if what == "removed" {
+                assert!(!state::load().games.contains_key("next"), "nothing noted for a game that isn't there");
+                b.add("next", Kind::Backup, false);
+            }
+            b.untouched("next");
+        }
+    }
+}
+
+/// The last word counts once it is the game's turn and nothing else is at
+/// it any more, not when the batch came to it.
+#[test]
+fn a_game_turned_off_while_it_waits_for_another_sync_is_left_alone() {
+    let b = Bench::new(false);
+    b.add("next", Kind::Backup, true);
+    b.add("last", Kind::Own, true);
+    let held = sync::lock_game("next", &Gate::default()).unwrap();
+    b.start();
+    let log = paths::logs_dir().join("sync.log");
+    until("the batch waits for the game", || fs::read_to_string(&log).is_ok_and(|t| t.contains("next: waiting for another sync")));
+    auto_sync("next", false);
+    drop(held);
+    assert_eq!(b.ended(), ["last"]);
+    b.untouched("next");
+    assert_eq!(b.history("last").len(), 1);
+}
+
+/// Another cloud is connected, or none: 「全部同步」 was for the one before.
+/// The rest goes neither there any more nor to the new one.
+#[test]
+fn connecting_another_cloud_meanwhile_ends_it() {
+    for window in [true, false] {
+        for new in [true, false] {
+            let b = Bench::new(window);
+            for key in ["first", "next", "last"] {
+                b.add(key, Kind::Own, true);
+            }
+            let stopped = b.stop_after("first");
+            let other = b.tmp.path().join("other-cloud");
+            fs::create_dir_all(&other).unwrap();
+            match new {
+                true => cloud::switch_to(CloudConfig::LocalFolder { path: other.clone() }, None).unwrap(),
+                false => cloud::disconnect().unwrap(),
+            }
+            let left = tree(&b.cloud());
+            drop(stopped);
+            assert_eq!(b.ended(), ["first"]);
+            assert_eq!(b.tried(), ["first", "next"], "it ends there");
+            assert!(tree(&b.cloud()) == left, "the cloud that was left was written to");
+            assert_eq!(tree(&other).len(), 0, "the new cloud was written to");
+            assert_eq!((waiting("next"), waiting("last")), (0, 0));
+            if new {
+                // Asked for again, it goes to the new one.
+                assert_eq!(b.sync_all(), ["first", "next", "last"]);
+                assert_eq!((b.history("next").len(), b.history("last").len()), (1, 1));
+                assert!(tree(&b.cloud()) == left);
+            }
+        }
+    }
+}
+
+/// The settings can't be read any more: nobody knows what may be uploaded,
+/// so nothing is.
+#[test]
+fn settings_that_cannot_be_read_end_it() {
+    let b = Bench::new(false);
+    b.add("first", Kind::Own, true);
+    b.add("next", Kind::Backup, true);
+    b.add("last", Kind::Own, true);
+    let stopped = b.stop_after("first");
+    let garbled = Garbled::now();
+    let cloud = tree(&b.cloud());
+    drop(stopped);
+    assert_eq!(b.ended(), ["first"]);
+    assert_eq!(b.tried(), ["first", "next"], "it ends there");
+    assert!(tree(&b.cloud()) == cloud, "the cloud was written to");
+    assert_eq!((waiting("next"), waiting("last")), (0, 0));
+    drop(garbled);
+    assert_eq!(b.sync_all(), ["first", "next", "last"]);
+}
+
+/// With nothing to go through it ends all the same, says so to whoever waits
+/// for changes, and can be started again.
+#[test]
+fn an_empty_batch_ends_too() {
+    for window in [true, false] {
+        let b = Bench::new(window);
+        for with_a_game_that_is_off in [false, true] {
+            if with_a_game_that_is_off {
+                b.add("off", Kind::Backup, false);
+            }
+            let seen = b.request("GET", "/v1/changes?after=0").1["seq"].as_u64().unwrap();
+            assert_eq!(b.start(), 0);
+            let now = b.request("GET", &format!("/v1/changes?after={seen}&wait=20")).1["seq"].as_u64().unwrap();
+            assert!(now > seen, "its end is a change");
+            assert_eq!(b.ended(), Vec::<String>::new());
+            assert_eq!(b.sync_all(), Vec::<String>::new(), "asked for again");
+            assert_eq!(tree(&b.cloud()).len(), 0);
+        }
+    }
+}
+
+/// The desktop app asks for its games one by one: each one as it is settled
+/// by then, and only in the cloud the user started it for.
+#[test]
+fn the_next_game_is_asked_for_as_it_is_settled_by_then() {
+    let b = Bench::new(true);
+    b.add("own", Kind::Own, false);
+    b.add("off", Kind::Backup, false);
+    b.add("meanwhile", Kind::Managed, true);
+    let started_for = cloud::fingerprint(&config::load().unwrap().cloud);
+    let next = |key: &str, to: Option<&str>| sync::next_of(key, to).map(|(_, g)| g.key);
+    assert_eq!(next("own", Some(&started_for)), Ok("own".into()));
+    assert_eq!(next("off", Some(&started_for)), Err(Withheld::NotBackedUp));
+    assert_eq!(next("meanwhile", Some(&started_for)), Ok("meanwhile".into()));
+    auto_sync("meanwhile", false);
+    assert_eq!(next("meanwhile", Some(&started_for)), Err(Withheld::NotBackedUp));
+    change(|c| c.games.retain(|g| g.key != "meanwhile"));
+    assert_eq!(next("meanwhile", Some(&started_for)), Err(Withheld::Gone));
+    let (ctx, own) = sync::next_of("own", Some(&started_for)).unwrap();
+    assert!(matches!(sync::upload(&ctx, &own), Ok(Outcome::Uploaded { .. })));
+
+    let garbled = Garbled::now();
+    for to in [Some(started_for.as_str()), None] {
+        let why = next("own", to).unwrap_err();
+        assert!(matches!(why, Withheld::Unreadable(_)) && why.ends_it(), "{why}");
+    }
+    drop(garbled);
+
+    let other = b.tmp.path().join("other-cloud");
+    fs::create_dir_all(&other).unwrap();
+    cloud::switch_to(CloudConfig::LocalFolder { path: other.clone() }, None).unwrap();
+    assert_eq!(next("own", Some(&started_for)), Err(Withheld::OtherCloud));
+    assert!(Withheld::OtherCloud.ends_it() && !Withheld::NotBackedUp.ends_it() && !Withheld::Gone.ends_it());
+    // What the window uploads by itself goes to whichever is connected.
+    assert_eq!(next("own", None), Ok("own".into()));
+    // What was begun for the old one doesn't go on there either.
+    assert_eq!(held(&sync::upload(&ctx, &own)), Withheld::OtherCloud);
+    assert_eq!(tree(&other).len(), 0);
+}
+
+/// What happens in the middle of a request to the cloud.
+type Meanwhile = Box<dyn FnOnce() + Send>;
+
+/// A cloud in memory that writes down what it is asked, and lets something
+/// happen once, at a request that starts with a given text: the first one, or
+/// the one after so many of them. While it is `away` every request fails.
+#[derive(Clone, Default)]
+struct Watched {
+    inner: Arc<Memory>,
+    requests: Arc<Mutex<Vec<String>>>,
+    meanwhile: Arc<Mutex<Option<(String, usize, Meanwhile)>>>,
+    away: Arc<AtomicBool>,
+}
+
+impl Watched {
+    fn asked(&self, what: &str, path: &str) -> Result<()> {
+        let request = format!("{what} {path}");
+        let now = {
+            let mut next = self.meanwhile.lock().unwrap();
+            let due = match next.as_mut() {
+                Some((at, skip, _)) if request.starts_with(at.as_str()) => {
+                    let due = *skip == 0;
+                    *skip = skip.saturating_sub(1);
+                    due
+                }
+                _ => false,
+            };
+            due.then(|| next.take()).flatten()
+        };
+        self.requests.lock().unwrap().push(request);
+        if let Some((_, _, happens)) = now {
+            happens();
+        }
+        match self.away.load(Ordering::SeqCst) {
+            true => Err(cloud::Unavailable("the cloud is away".into()).into()),
+            false => Ok(()),
+        }
+    }
+
+    fn ctx(&self) -> Ctx {
+        let cfg = config::load().unwrap();
+        let cloud = Cloud::new(Box::new(self.clone()), &cfg.device.id, &cfg.device.name);
+        Ctx::with_cloud(cfg, cloud)
+    }
+
+    /// One game of 「全部同步」, and what the cloud was asked for it.
+    fn upload(&self, key: &str) -> (Result<Outcome>, Vec<String>) {
+        let ctx = self.ctx();
+        let game = ctx.game(key).unwrap();
+        let result = sync::upload(&ctx, &game);
+        (result, std::mem::take(&mut *self.requests.lock().unwrap()))
+    }
+
+    /// [`Watched::upload`], and `happens` at the first request that starts
+    /// with `at`.
+    fn upload_while(&self, key: &str, at: &str, happens: impl FnOnce() + Send + 'static) -> (Result<Outcome>, Vec<String>) {
+        let (result, requests, came) = self.upload_and(key, at, 0, happens);
+        assert!(came, "never asked for {at:?}: {requests:?}");
+        (result, requests)
+    }
+
+    /// [`Watched::upload_while`] at the one after the first `skip` of them,
+    /// and whether there was one.
+    fn upload_and(&self, key: &str, at: &str, skip: usize, happens: impl FnOnce() + Send + 'static) -> (Result<Outcome>, Vec<String>, bool) {
+        *self.meanwhile.lock().unwrap() = Some((at.to_string(), skip, Box::new(happens)));
+        let (result, requests) = self.upload(key);
+        let came = self.meanwhile.lock().unwrap().take().is_none();
+        (result, requests, came)
+    }
+
+    /// The saves of `key` changed and can't be uploaded now: they wait.
+    fn queue(&self, b: &Bench, key: &str, text: &str) {
+        let before = waiting(key);
+        b.write(key, text);
+        self.away.store(true, Ordering::SeqCst);
+        let (result, _) = self.upload(key);
+        self.away.store(false, Ordering::SeqCst);
+        assert!(matches!(result, Ok(Outcome::Queued { .. })), "{result:?}");
+        assert_eq!(waiting(key), before + 1);
+    }
+
+    /// [`Watched::upload`] with the cloud going away at the first request
+    /// that starts with `at`, and the game's backup turned off right then.
+    fn upload_while_lost_and_off(&self, key: &'static str, at: &str) -> Result<Outcome> {
+        let away = self.away.clone();
+        let (result, _) = self.upload_while(key, at, move || {
+            auto_sync(key, false);
+            away.store(true, Ordering::SeqCst);
+        });
+        self.away.store(false, Ordering::SeqCst);
+        result
+    }
+
+    /// The versions of a game, oldest first.
+    fn versions(&self, key: &str) -> Vec<String> {
+        self.versions_on(key, "main")
+    }
+
+    /// The ones on its save line `line`.
+    fn versions_on(&self, key: &str, line: &str) -> Vec<String> {
+        let dir = format!("games/{key}/saves/{line}/");
+        let name = |p: String| p.strip_prefix(&dir)?.strip_suffix(".json").map(str::to_string);
+        self.inner.paths().into_iter().filter_map(name).filter(|id| v2::is_snapshot_id(id)).collect()
+    }
+
+    /// The content of a version is gone, and it is marked as such.
+    fn lose(&self, key: &str, id: &str) {
+        self.inner.remove(&format!("games/{key}/packs/{id}.zip")).unwrap();
+        let device = config::load().unwrap().device.id;
+        saves::mark(self.inner.as_ref(), &Place::of_key(key), &mut LineCache::default(), id, &[id.to_string()], &device, Utc::now()).unwrap();
+        assert!(self.lost(key, id));
+    }
+
+    /// Its content is in the cloud.
+    fn holds(&self, key: &str, id: &str) -> bool {
+        self.inner.paths().contains(&format!("games/{key}/packs/{id}.zip"))
+    }
+
+    fn lost(&self, key: &str, id: &str) -> bool {
+        self.inner.paths().contains(&format!("games/{key}/saves/main/{id}{}", v2::MARK_SUFFIX))
+    }
+}
+
+impl Store for Watched {
+    fn kind(&self) -> &'static str {
+        "memory"
+    }
+    fn label(&self) -> String {
+        "memory".to_string()
+    }
+    fn check(&self) -> Result<()> {
+        Ok(())
+    }
+    fn list(&self, dir: &str) -> Result<Vec<Entry>> {
+        self.asked("list", dir)?;
+        self.inner.list(dir)
+    }
+    fn read(&self, path: &str) -> Result<Option<Vec<u8>>> {
+        self.asked("read", path)?;
+        self.inner.read(path)
+    }
+    fn download(&self, path: &str, dest: &Path) -> Result<()> {
+        self.asked("download", path)?;
+        self.inner.download(path, dest)
+    }
+    fn write(&self, path: &str, data: &[u8]) -> Result<()> {
+        self.asked("write", path)?;
+        self.inner.write(path, data)
+    }
+    fn upload(&self, path: &str, src: &Path) -> Result<()> {
+        self.asked("upload", path)?;
+        self.inner.upload(path, src)
+    }
+    fn remove(&self, path: &str) -> Result<()> {
+        self.asked("remove", path)?;
+        self.inner.remove(path)
+    }
+}
+
+/// The user turns the backup of `key` off.
+fn off(key: &'static str) -> impl FnOnce() + Send {
+    move || auto_sync(key, false)
+}
+
+#[track_caller]
+fn held(result: &Result<Outcome>) -> Withheld {
+    let e = result.as_ref().expect_err("held back");
+    Withheld::of(e).unwrap_or_else(|| panic!("failed for another reason: {e:#}")).clone()
+}
+
+/// Requests that change something in the cloud.
+fn writes(requests: &[String]) -> Vec<&String> {
+    requests.iter().filter(|r| ["write ", "upload ", "remove "].iter().any(|w| r.starts_with(w))).collect()
+}
+
+/// A game whose backup is off: the cloud isn't asked a thing about it.
+#[test]
+fn nothing_is_asked_of_the_cloud_for_a_game_that_is_off() {
+    let b = Bench::new(true);
+    let cloud = Watched::default();
+    b.add("own", Kind::Own, false);
+    b.add("off", Kind::Backup, false);
+    let (result, requests) = cloud.upload("own");
+    assert!(matches!(result, Ok(Outcome::Uploaded { .. })) && !writes(&requests).is_empty(), "{result:?}");
+    let (result, requests) = cloud.upload("off");
+    assert_eq!((held(&result), requests), (Withheld::NotBackedUp, Vec::new()));
+    assert_eq!(waiting("off"), 0);
+}
+
+/// Turned off while its saves in the cloud are being looked at: nothing is
+/// written there.
+#[test]
+fn turned_off_while_the_cloud_is_read_nothing_is_written() {
+    let b = Bench::new(true);
+    let cloud = Watched::default();
+    b.add("tale", Kind::Backup, true);
+    let (result, requests) = cloud.upload_while("tale", "", off("tale"));
+    assert_eq!((held(&result), writes(&requests)), (Withheld::NotBackedUp, Vec::new()));
+    b.untouched("tale");
+}
+
+/// Whichever request to the cloud it is turned off during, no upload begins
+/// after that: not for a new game, whose card in the cloud comes first, nor
+/// for one the cloud has, nor for a version that waited. Nothing more waits
+/// than before, and what stayed here doesn't count as synced: turned on
+/// again, it goes up.
+#[test]
+fn turned_off_at_any_request_no_upload_begins_after_it() {
+    let uploaded = |r: &Result<Outcome>| matches!(r, Ok(Outcome::Uploaded { .. }));
+    // In the cloud before, waiting before, and uploads when it stays on.
+    for (has, waits, all) in [(0, 0, 1), (1, 0, 1), (0, 1usize, 2)] {
+        let (mut held_back, mut finished) = (0, 0);
+        for n in 0.. {
+            let b = Bench::new(true);
+            let cloud = Watched::default();
+            b.add("tale", Kind::Backup, true);
+            if has > 0 {
+                assert!(uploaded(&cloud.upload("tale").0));
+            }
+            if waits > 0 {
+                cloud.queue(&b, "tale", "played on, the first time");
+            }
+            b.write("tale", "played on for the second time");
+            let synced = state::game("tale").last_synced_id;
+            let (result, requests, came) = cloud.upload_and("tale", "", n, off("tale"));
+            let sent: Vec<usize> = (0..requests.len()).filter(|i| requests[*i].starts_with("upload ")).collect();
+            if !came {
+                assert!(uploaded(&result) && sent.len() == all, "{result:?}: {requests:?}");
+                break;
+            }
+            let at = format!("{has} there, {waits} waiting, turned off at {n}, {}", requests[n]);
+            assert!(sent.iter().all(|i| *i <= n), "{at}: {requests:?}");
+            assert_eq!((cloud.versions("tale").len(), waiting("tale")), (has + sent.len(), waits.saturating_sub(sent.len())), "{at}");
+            if sent.len() == all {
+                assert!(uploaded(&result), "{at}: {result:?}");
+                finished += 1;
+                continue;
+            }
+            assert_eq!((held(&result), state::game("tale").last_synced_id), (Withheld::NotBackedUp, synced), "{at}");
+            auto_sync("tale", true);
+            assert!(uploaded(&cloud.upload("tale").0), "{at}");
+            assert_eq!((cloud.versions("tale").len(), waiting("tale")), (has + all, 0), "{at}");
+            held_back += 1;
+        }
+        assert!(held_back > 0 && finished > 0, "{held_back} held back, {finished} finished");
+    }
+}
+
+/// Turned off just as the cloud turns out to be away: what changed here
+/// doesn't wait for it either.
+#[test]
+fn turned_off_as_the_cloud_goes_away_nothing_waits() {
+    let b = Bench::new(true);
+    let cloud = Watched::default();
+    b.add("tale", Kind::Backup, true);
+    assert_eq!(held(&cloud.upload_while_lost_and_off("tale", "")), Withheld::NotBackedUp);
+    b.untouched("tale");
+
+    // The same while what waited from before is being sent.
+    auto_sync("tale", true);
+    cloud.queue(&b, "tale", "played on, the first time");
+    b.write("tale", "played on for the second time");
+    assert_eq!(held(&cloud.upload_while_lost_and_off("tale", "upload ")), Withheld::NotBackedUp);
+    assert_eq!((waiting("tale"), cloud.versions("tale").len()), (1, 0), "what waited still waits, and nothing else");
+}
+
+/// What waited from before isn't sent any more once the game is off. Turned
+/// off in the middle, the version that is being sent is finished and the ones
+/// after it keep waiting.
+#[test]
+fn what_waits_is_asked_about_version_by_version() {
+    let b = Bench::new(true);
+    let cloud = Watched::default();
+    b.add("tale", Kind::Backup, true);
+    cloud.queue(&b, "tale", "played on, the first time");
+    cloud.queue(&b, "tale", "played on for the second time");
+    let queue = tree(&paths::pending_dir().join("tale"));
+    let (result, requests) = cloud.upload_while("tale", "", off("tale"));
+    assert_eq!((held(&result), writes(&requests)), (Withheld::NotBackedUp, Vec::new()));
+    assert!(tree(&paths::pending_dir().join("tale")) == queue, "what waits stays as it was");
+
+    auto_sync("tale", true);
+    let (result, _) = cloud.upload_while("tale", "upload ", off("tale"));
+    assert_eq!(held(&result), Withheld::NotBackedUp);
+    assert_eq!((waiting("tale"), cloud.versions("tale").len()), (1, 1));
+
+    // Turned on again, the rest goes up.
+    auto_sync("tale", true);
+    let (result, _) = cloud.upload("tale");
+    assert!(matches!(result, Ok(Outcome::UpToDate)), "{result:?}");
+    assert_eq!((waiting("tale"), cloud.versions("tale").len()), (0, 2));
+}
+
+/// A version whose content is gone from the cloud is put right by the device
+/// that made it. Not once the game is off, and when it is turned off during
+/// that, the saves here don't go up after it.
+#[test]
+fn turned_off_before_or_during_a_repair_nothing_follows() {
+    let b = Bench::new(true);
+    let cloud = Watched::default();
+    b.add("tale", Kind::Backup, true);
+    for text in ["tale v1", "played on, the first time"] {
+        b.write("tale", text);
+        assert!(matches!(cloud.upload("tale").0, Ok(Outcome::Uploaded { .. })));
+    }
+    let first = cloud.versions("tale")[0].clone();
+    cloud.lose("tale", &first);
+
+    // While what waited is being sent, which comes before the repair.
+    cloud.queue(&b, "tale", "played on for the second time");
+    b.write("tale", "and on, a third time, not uploaded");
+    let (result, _) = cloud.upload_while("tale", "upload ", off("tale"));
+    assert_eq!(held(&result), Withheld::NotBackedUp);
+    assert_eq!((waiting("tale"), cloud.versions("tale").len()), (0, 3));
+    assert!(cloud.lost("tale", &first), "the repair was made all the same");
+
+    // While it is repaired.
+    auto_sync("tale", true);
+    let (result, _) = cloud.upload_while("tale", &format!("read games/tale/saves/main/{first}.json"), off("tale"));
+    assert_eq!(held(&result), Withheld::NotBackedUp);
+    assert!(!cloud.lost("tale", &first), "the repair that was begun is finished");
+    assert!(!cloud.versions("tale").iter().any(|id| id > &first && !cloud.holds("tale", id)), "every version left is whole");
+    assert_eq!((waiting("tale"), cloud.versions("tale").len()), (0, 2), "the saves here stay here");
+
+    auto_sync("tale", true);
+    let (result, _) = cloud.upload("tale");
+    assert!(matches!(result, Ok(Outcome::Uploaded { .. })), "{result:?}");
+}
+
+/// On a device that keeps its games to itself a new one gets a save line of
+/// its own through 「全部同步」 too, and stays on it: the shared one, which other
+/// devices follow, gets nothing.
+#[test]
+fn a_device_that_keeps_to_itself_uploads_to_a_line_of_its_own() {
+    let b = Bench::new(true);
+    let cloud = Watched::default();
+    b.add("tale", Kind::Own, true);
+    change(|c| c.independent_saves = true);
+    let own = cloud::own_line_id(&config::load().unwrap().device.id, "tale");
+    for (n, text) in ["tale v1", "played on, and longer than before"].into_iter().enumerate() {
+        b.write("tale", text);
+        let (result, _) = cloud.upload("tale");
+        assert!(matches!(result, Ok(Outcome::Uploaded { .. })), "{result:?}");
+        assert_eq!((cloud.versions_on("tale", &own).len(), cloud.versions("tale").len()), (n + 1, 0));
+        assert_eq!(config::load().unwrap().game("tale").unwrap().line.as_ref(), Some(&own));
+    }
+}
+
+/// Only 「全部同步」 asks the settings. A conversion syncs games that aren't
+/// in the library, and they go their own way.
+#[test]
+fn a_sync_of_a_game_outside_the_library_goes_on() {
+    let b = Bench::new(true);
+    let cloud = Watched::default();
+    b.add("tale", Kind::Own, true);
+    let ctx = cloud.ctx();
+    let game = ctx.game("tale").unwrap();
+    change(|c| c.games.clear());
+    let result = sync::sync(&ctx, &game, Resolution::Auto, Trigger::SyncNow);
+    assert!(matches!(result, Ok(Outcome::Uploaded { .. })), "{result:?}");
+    assert_eq!(cloud.versions("tale").len(), 1);
+}

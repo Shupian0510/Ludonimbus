@@ -54,7 +54,8 @@
 //! and uploading them), `carry` (another platform's files on a line),
 //! `incomplete` (versions that miss a pack), `housekeeping` (what a sync
 //! does besides the saves), `playing` (uploading while the game is played),
-//! `gate` and `lock` (not waiting, one sync at a time), `versions` (what the user does with versions) and `savelines`.
+//! `gate` and `lock` (not waiting, one sync at a time), `withheld` (what
+//! 「全部同步」 leaves alone), `versions` (what the user does with versions) and `savelines`.
 
 pub mod auto;
 mod carry;
@@ -69,6 +70,7 @@ mod run;
 mod savelines;
 mod session;
 mod versions;
+mod withheld;
 
 pub use carry::{carried_for, saves_version, too_new};
 pub use gate::{Gate, Phase};
@@ -85,6 +87,7 @@ pub use versions::{
     apply_external, backup_now, delete_snapshot, delete_snapshots, deleted_snapshots, export_snapshot, keep_snapshots, purge_deleted, restore, restore_deleted,
     set_snapshot_flags, undo, undoable, CopyOf, Refused,
 };
+pub use withheld::{next_of, Withheld};
 
 use crate::cloud::decide::{self, Action, Local};
 use crate::cloud::line::LineView;

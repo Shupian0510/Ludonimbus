@@ -799,7 +799,7 @@ const overview: Overview = {
   deviceId: "d-mock",
   deviceName: "DESKTOP-MAIN",
   deviceKind: "desktop",
-  cloud: { kind: "googleDrive", label: "player@example.com", error: null },
+  cloud: { id: "mock", kind: "googleDrive", label: "player@example.com", error: null },
   steamFound: true,
   // `?scene=steam-name-stale`: Steam closed, so its file says the name it has.
   steamRunning: mockScene !== "steam-name-stale",
@@ -1857,9 +1857,9 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     case "get_overview": {
       // A copy, so the interface sees the changes the mock commands make.
       const o: Overview = JSON.parse(JSON.stringify(overview));
-      if (noCloudScene) o.cloud = { kind: "none", label: null, error: null };
+      if (noCloudScene) o.cloud = { id: "none", kind: "none", label: null, error: null };
       if (guideScene) o.games = JSON.parse(JSON.stringify(guideGames));
-      if (mockScene === "settings-cloud-folder") o.cloud = { kind: "localFolder", label: "D:\\Cloud\\Ludonimbus", error: null };
+      if (mockScene === "settings-cloud-folder") o.cloud = { id: "folder", kind: "localFolder", label: "D:\\Cloud\\Ludonimbus", error: null };
       if (mockScene === "game-detail-pending") {
         const g = o.games.find((x) => x.key === "zelda-oot-longshot")!;
         g.pending = 2;
@@ -1930,7 +1930,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       const c = checks[key];
       const up = c?.status === "localChanged" || c?.status === "notUploaded";
       if (!c || up) checks[key] = report(key, "synced", c?.localFiles ?? 3, c?.localSize ?? 12000);
-      return delay<UploadResult>({ outcome: up ? { kind: "uploaded", id: "01UPLOADED" } : { kind: "upToDate" }, check: checks[key] }, 300);
+      return delay<UploadResult>({ kind: "done", outcome: up ? { kind: "uploaded", id: "01UPLOADED" } : { kind: "upToDate" }, check: checks[key] }, 300);
     }
     case "game_sync":
       return delay<GameSync>({ row: mockSync(key), platform: mockPlatforms[key] ?? "pc", platforms: platformMarks }, 200);

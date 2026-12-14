@@ -447,6 +447,9 @@ pub(crate) fn cloud_only_views(
 #[derive(Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct CloudView {
+    /// Which cloud this is ([`cloud::fingerprint`]): another one by the time
+    /// 「全部同步」 comes to a game ends it.
+    id: String,
     kind: CloudKind,
     label: Option<String>,
     error: Option<String>,
@@ -492,7 +495,7 @@ fn cloud_view(cfg: &AppConfig) -> CloudView {
         Ok(_) => None,
         Err(e) => Some(format!("{e:#}")),
     };
-    CloudView { kind: cfg.cloud.kind(), label, error }
+    CloudView { id: cloud::fingerprint(&cfg.cloud), kind: cfg.cloud.kind(), label, error }
 }
 
 #[tauri::command]

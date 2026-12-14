@@ -313,8 +313,13 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
             a.step(i, g.name, [g.key]);
             uploadTried.current[g.key] = stamp(g);
             try {
-              const { check: report } = await api.uploadGame(g.key);
-              setChecks((c) => ({ ...c, [g.key]: report }));
+              const result = await api.uploadGame(g.key);
+              if (result.kind === "done") setChecks((c) => ({ ...c, [g.key]: result.check }));
+              if (result.kind === "stopped") {
+                // Another cloud meanwhile: tried again there.
+                delete uploadTried.current[g.key];
+                break;
+              }
             } catch {
               /* stays as it is: the game's page says why */
             }

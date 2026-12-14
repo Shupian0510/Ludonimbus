@@ -171,11 +171,9 @@ fn digest(p: &Presence) -> String {
     blake3::hash(&what).to_hex()[..16].to_string()
 }
 
-/// The cloud the file was written to, as a short hash of its settings: the
-/// file is written again in another cloud.
+/// The cloud the file was written to: it is written again in another cloud.
 fn scope_of(cfg: &AppConfig) -> String {
-    let what = serde_json::to_vec(&cfg.cloud).unwrap_or_default();
-    blake3::hash(&what).to_hex()[..16].to_string()
+    crate::cloud::fingerprint(&cfg.cloud)
 }
 
 /// The file must be written now: never written to this cloud, what it says

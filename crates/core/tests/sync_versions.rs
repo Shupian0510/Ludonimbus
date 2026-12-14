@@ -29,16 +29,33 @@ const NX: &str = "nxsave-0100000000cde000";
 /// The Eden profile's UUID bytes 01..10.
 const EDEN_USER: [u8; 16] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
 
-/// A store in memory that writes down every request.
+type Meanwhile = Box<dyn FnOnce() + Send>;
+
+/// A store in memory that writes down every request, and lets something
+/// happen once, at the first one that starts with a given text.
 #[derive(Clone, Default)]
 struct Logged {
     inner: Arc<Memory>,
     log: Arc<Mutex<Vec<String>>>,
+    meanwhile: Arc<Mutex<Option<(String, Meanwhile)>>>,
 }
 
 impl Logged {
     fn note(&self, what: &str, path: &str) {
-        self.log.lock().unwrap().push(format!("{what} {path}"));
+        let request = format!("{what} {path}");
+        let now = {
+            let mut next = self.meanwhile.lock().unwrap();
+            let due = next.as_ref().is_some_and(|(at, _)| request.starts_with(at.as_str()));
+            due.then(|| next.take()).flatten()
+        };
+        self.log.lock().unwrap().push(request);
+        if let Some((_, happens)) = now {
+            happens();
+        }
+    }
+
+    fn meanwhile(&self, at: &str, happens: impl FnOnce() + Send + 'static) {
+        *self.meanwhile.lock().unwrap() = Some((at.to_string(), Box::new(happens)));
     }
 
     /// The requests since the last call.
@@ -273,6 +290,12 @@ impl Device {
         self.sync_as(Resolution::Auto, Trigger::PreLaunch)
     }
 
+    /// Its turn in 「全部同步」.
+    fn upload(&self) -> Outcome {
+        let ctx = self.ctx();
+        sync::upload(&ctx, &ctx.game(&self.key).unwrap()).unwrap()
+    }
+
     /// The background reads the cards, as it does every quarter of an hour,
     /// and the game syncs.
     fn later(&self) -> Outcome {
@@ -359,6 +382,7 @@ fn versions_sync_with_each_other() {
     stores(&tmp.path().join("5"));
     beside_steam_cloud(&tmp.path().join("6"));
     one_name_for_two_versions(&tmp.path().join("7"));
+    held_back_on_the_way(&tmp.path().join("8"));
 }
 
 /// One title in two emulators: on by default, off and on again for every
@@ -751,4 +775,68 @@ fn one_name_for_two_versions(root: &Path) {
     pulled(r2.launch());
     assert_eq!((r2.read(), r2.line()), ("ryujinx 2".to_string(), r1.line()));
     store.card();
+}
+
+/// 「全部同步」 goes on to the line another device set for the version, unless
+/// it may not go on by then: here another cloud is connected while it is at
+/// it. What it did on the line it was on stands, and the next one goes on.
+fn held_back_on_the_way(root: &Path) {
+    let store = Logged::default();
+    let e1 = Device::new(root, &store, "E1", "sky", In::Eden);
+    e1.play("day 1");
+    uploaded(e1.sync());
+    let r1 = Device::new(root, &store, "R1", "sky-2", In::Ryujinx);
+    let r2 = Device::new(root, &store, "R2", "sky-3", In::Ryujinx);
+    for r in [&r1, &r2] {
+        pulled(r.launch());
+        r.sync();
+    }
+    in_step(e1.turn("emu:ryujinx", false).unwrap());
+    r1.learn();
+    let shared = r1.line();
+    let elsewhere = CloudConfig::LocalFolder { path: root.join("elsewhere") };
+    let connect = move || {
+        config::update(|c| {
+            c.cloud = elsewhere.clone();
+            Ok(())
+        })
+        .unwrap()
+    };
+    let uploads = |requests: &[String]| requests.iter().filter(|r| r.starts_with("upload ")).count();
+
+    // Before it leaves the line: it stays there.
+    r1.play("day 2");
+    store.take();
+    store.meanwhile("upload ", connect.clone());
+    uploaded(r1.upload());
+    let requests = store.take();
+    assert_eq!(uploads(&requests), 1, "{requests:?}");
+    assert_eq!((r1.line(), r1.entry().bind.is_empty()), (shared.clone(), false));
+    r1.change(|c| c.cloud = CloudConfig::None);
+
+    // While the line it goes to is made: it goes there without a version.
+    store.take();
+    store.meanwhile("write library/", connect.clone());
+    in_step(r1.upload());
+    let requests = store.take();
+    assert_eq!(uploads(&requests), 0, "{requests:?}");
+    assert_ne!(r1.line(), shared);
+    r1.change(|c| c.cloud = CloudConfig::None);
+    uploaded(r1.upload());
+
+    // While the line it goes to is read: nothing is uploaded there.
+    pulled(r2.later());
+    assert_eq!(r2.line(), r1.line());
+    in_step(r1.turn("emu:eden", true).unwrap());
+    r2.learn();
+    r2.play("day 3");
+    store.take();
+    store.meanwhile(&format!("list {shared}"), connect);
+    uploaded(r2.upload());
+    let requests = store.take();
+    assert_eq!(uploads(&requests), 1, "{requests:?}");
+    assert!(state::game("sky-3").conflict.is_none());
+    r2.change(|c| c.cloud = CloudConfig::None);
+    asked(r2.upload());
+    assert_eq!(r2.read(), "day 3");
 }

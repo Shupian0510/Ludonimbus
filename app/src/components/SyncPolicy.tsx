@@ -254,15 +254,25 @@ export function DifferDialog({
  * nothing into its saves; the statuses that come back say which need a
  * choice. `onProgress` is told "3/12" as it goes. Running games are left
  * out; so are Steam games set to 「不备份」, without a word (nothing of them
- * is uploaded).
+ * is uploaded), also when they are set to it meanwhile. `cloud` is the one it
+ * was started for (`CloudView.id`): connecting another one ends it.
  */
 export async function uploadAll(
   games: GameView[],
+  cloud: string,
   onProgress: (text: string) => void,
-): Promise<{ reports: Record<string, StatusReport>; done: number; conflicts: number; failed: string[]; skipped: number }> {
+): Promise<{
+  reports: Record<string, StatusReport>;
+  done: number;
+  conflicts: number;
+  failed: string[];
+  skipped: number;
+  /** Ended before its time: why, and how many games it didn't come to. */
+  stopped?: { why: string; left: number };
+}> {
   const kept = games.filter((g) => !notBackedUp(g));
   const todo = kept.filter((g) => !g.running);
-  const r = { reports: {} as Record<string, StatusReport>, done: 0, conflicts: 0, failed: [] as string[], skipped: kept.length - todo.length };
+  const r: Awaited<ReturnType<typeof uploadAll>> = { reports: {}, done: 0, conflicts: 0, failed: [], skipped: kept.length - todo.length };
   if (todo.length === 0) return r;
   // The bar at the top of the window fills as the games go by.
   await withActivity(msg().hub.activity.syncing, { total: todo.length }, async (a) => {
@@ -270,7 +280,13 @@ export async function uploadAll(
       a.step(i, g.name, [g.key]);
       onProgress(msg().source.progress(i + 1, todo.length));
       try {
-        const { outcome, check } = await api.uploadGame(g.key);
+        const result = await api.uploadGame(g.key, cloud);
+        if (result.kind === "stopped") {
+          r.stopped = { why: result.why, left: todo.length - i };
+          break;
+        }
+        if (result.kind === "leftAlone") continue;
+        const { outcome, check } = result;
         r.reports[g.key] = check;
         if (outcome.kind === "offline" || outcome.kind === "noCloud") r.failed.push(g.name);
         else if (check.status === "conflict") r.conflicts++;
