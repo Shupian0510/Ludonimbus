@@ -136,6 +136,8 @@ mod tests {
     #[test]
     fn a_download_goes_on_where_it_broke_off() {
         let tmp = tempfile::tempdir().unwrap();
+        let mut env = crate::paths::TestEnv::new();
+        env.set("LUDONIMBUS_HOME", tmp.path().join("home"));
         let dest = tmp.path().join("x");
         let data: Vec<u8> = (0..200_000u32).map(|i| i as u8).collect();
         let all = data.len() as u64;

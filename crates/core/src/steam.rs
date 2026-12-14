@@ -1396,6 +1396,8 @@ mod tests {
     #[test]
     fn a_shortcut_goes_through_the_wrapper_while_steam_runs() {
         let tmp = tempfile::tempdir().unwrap();
+        let mut env = paths::TestEnv::new();
+        env.set("LUDONIMBUS_HOME", tmp.path().join("home"));
         let root = tmp.path().join("Steam");
         let runner = tmp.path().join("ludonimbus-run");
         std::fs::write(&runner, b"x").unwrap();
@@ -1494,6 +1496,8 @@ mod tests {
     #[test]
     fn a_renamed_shortcut_keeps_its_appid() {
         let tmp = tempfile::tempdir().unwrap();
+        let mut env = paths::TestEnv::new();
+        env.set("LUDONIMBUS_HOME", tmp.path().join("home"));
         let root = tmp.path().join("Steam");
         let cfgdir = root.join("userdata").join("123").join("config");
         std::fs::create_dir_all(&cfgdir).unwrap();

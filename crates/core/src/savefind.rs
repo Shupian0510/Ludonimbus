@@ -623,6 +623,8 @@ mod tests {
     #[test]
     fn folds_changed_files_into_folders() {
         let tmp = tempfile::tempdir().unwrap();
+        let mut env = crate::paths::TestEnv::new();
+        env.set("LUDONIMBUS_HOME", tmp.path().join("home"));
         let save = tmp.path().join("Studio").join("Game");
         std::fs::create_dir_all(save.join("Slots")).unwrap();
         let cfg = tmp.path().join("Other");
@@ -642,6 +644,8 @@ mod tests {
     #[test]
     fn patterns_for_folders_and_files() {
         let tmp = tempfile::tempdir().unwrap();
+        let mut env = crate::paths::TestEnv::new();
+        env.set("LUDONIMBUS_HOME", tmp.path().join("home"));
         let exe = tmp.path().join("Game.exe");
         assert_eq!(pattern_for(&tmp.path().join("www").join("save"), Some(&exe), None), "{install}/www/save/**");
         // The program's own folder, for files in it.
@@ -650,6 +654,10 @@ mod tests {
 
     #[test]
     fn watches_real_changes() {
+        // Not in the watched folder: the configuration written there would be a change.
+        let home = tempfile::tempdir().unwrap();
+        let mut env = crate::paths::TestEnv::new();
+        env.set("LUDONIMBUS_HOME", home.path());
         // Not under %TEMP%: that is filtered as noise.
         let base = std::env::current_exe().unwrap().parent().unwrap().to_path_buf();
         let tmp = tempfile::Builder::new().prefix("watch-test").tempdir_in(base).unwrap();
