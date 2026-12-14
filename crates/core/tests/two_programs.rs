@@ -18,6 +18,7 @@ use ludonimbus_core::config::{self, AppConfig, CloudConfig, GameEntry, PlaytimeF
 use ludonimbus_core::lockfile::FileLock;
 use ludonimbus_core::snapshot::{SnapshotSummary, Trigger};
 use ludonimbus_core::sync::{self, Ctx, Foreign, LineChoice, Outcome, Resolution};
+use ludonimbus_core::vv::Vv;
 use ludonimbus_core::{games, paths, savelib, state};
 use std::fs;
 use std::io::Read;
@@ -204,6 +205,24 @@ fn waiting() -> Vec<String> {
 
 fn in_the_cloud() -> Vec<SnapshotSummary> {
     Ctx::load().unwrap().cloud().unwrap().list_snapshots(KEY).unwrap()
+}
+
+/// A Switch hands its progress over the local network, made from the version
+/// `parent`: it waits here for the cloud. Returns the new version.
+fn a_switch_hands_over(progress: &str, parent: Option<String>) -> String {
+    let theirs = Foreign {
+        key: KEY,
+        files: &[("install/save/slot1.sav".into(), progress.into())],
+        trigger: Trigger::SyncNow,
+        parent,
+        over_all: false,
+        device: ("a-switch", "Switch"),
+        platform: "console:switch",
+        comment: "",
+        game_version: None,
+        origin: None,
+    };
+    sync::queue_files(&Ctx::load().unwrap().cloud().unwrap().open(KEY).unwrap(), &theirs).unwrap().id
 }
 
 /// The save in a waiting version, read from its zip.
@@ -662,21 +681,53 @@ fn whatever_waits_is_listed() {
     let (there, listed) = told.try_recv().unwrap();
     assert_eq!((there.len(), &listed), (1, &there));
 
-    let ctx = Ctx::load().unwrap();
-    let theirs = Foreign {
-        key: KEY,
-        files: &[("install/save/slot1.sav".into(), b"from a Switch".to_vec())],
-        trigger: Trigger::SyncNow,
-        parent: None,
-        over_all: false,
-        device: ("a-switch", "Switch"),
-        platform: "console:switch",
-        comment: "",
-        game_version: None,
-        origin: None,
-    };
-    let made = sync::queue_files(&ctx.cloud().unwrap().open(KEY).unwrap(), &theirs).unwrap();
-    assert_eq!((waiting(), state::game(KEY).pending), (vec![made.id.clone()], vec![made.id]));
+    let made = a_switch_hands_over("from a Switch", None);
+    assert_eq!((waiting(), state::game(KEY).pending), (vec![made.clone()], vec![made]));
+}
+
+/// What a Switch played on from the version this device is at isn't this
+/// device's, though it waits here: a sync takes it over. Were this device
+/// noted as being at it, its own older saves would count as played since, and
+/// go up over the Switch's progress without a question.
+#[test]
+fn handed_over_saves_are_not_made_here() {
+    let d = Device::new(false);
+    d.play("v1");
+    let Outcome::Uploaded { id } = sync_as(Trigger::AutoExit) else { panic!("it goes up") };
+    for progress in ["further", "further still"] {
+        a_switch_hands_over(progress, Some(id.clone()));
+    }
+    let at = state::game(KEY).last_synced_id;
+    assert_eq!(upload_waiting(), 2);
+    assert_eq!((at, state::game(KEY).last_synced_id), (Some(id.clone()), Some(id)));
+    sync_as(Trigger::SyncNow);
+    let heads: Vec<String> = in_the_cloud().into_iter().filter(|s| s.head).map(|s| s.device_name).collect();
+    assert_eq!(heads, ["Switch"], "the older saves here went over the Switch's");
+}
+
+/// Saves that wait already in a version that was never noted are that one
+/// only while it follows what they were played on from. By now this device is
+/// at another's version, which the waiting one knows nothing of: they become
+/// a version that does, or they would stand beside it, and the user had to
+/// choose between the two.
+#[test]
+fn saves_that_wait_follow_what_this_device_is_at() {
+    let d = Device::new(false);
+    d.play("mine");
+    d.cloud_goes_away();
+    let before = state::game(KEY);
+    assert!(matches!(sync_as(Trigger::AutoExit), Outcome::Queued { .. }));
+    the_last_write_is_missing(before);
+    let theirs: Vv = serde_json::from_value(serde_json::json!({ "another": 3 })).unwrap();
+    state::update_game(KEY, |g| {
+        g.last_synced_id = Some("theirs".into());
+        g.last_synced_hash = Some("theirs".into());
+        g.last_synced_vv = theirs.clone();
+    })
+    .unwrap();
+    let Outcome::Queued { id, .. } = sync_as(Trigger::AutoExit) else { panic!("it waits") };
+    assert_eq!((waiting().len(), save_in(&id).as_str()), (2, "mine"));
+    assert!(state::game(KEY).last_synced_vv.contains(&theirs), "it follows the other device's");
 }
 
 /// A backup made by hand is a version of its own, also of saves that wait

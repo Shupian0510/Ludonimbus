@@ -666,7 +666,8 @@ fn before_take_over() -> String {
 /// Step 4 of [`take_over`]: the saves as they are now are a kept version in
 /// the cloud. One with the same content is kept instead of uploading again.
 /// Fails unless the cloud has it; nothing is changed before the cloud was
-/// reached.
+/// reached. Once the user changed the game ([`look_again`]) nothing more
+/// goes there: what was sent can't be taken back.
 fn keep_before(ctx: &Ctx, game: &GameEntry) -> Result<()> {
     let local = snapshot::local_state(game)?;
     if local.is_empty() {
@@ -676,7 +677,7 @@ fn keep_before(ctx: &Ctx, game: &GameEntry) -> Result<()> {
     // Reached, or nothing is changed (a version made now would wait in the
     // queue instead).
     ctx.cloud()?.list_snapshots(&game.key)?;
-    match sync::backup_now(ctx, game, &before_take_over())? {
+    match sync::backup_while(ctx, game, &before_take_over(), &|| look_again(game))? {
         Outcome::Uploaded { id } => {
             log(format!("{}: kept {id} before taking over", game.key));
             Ok(())
@@ -800,8 +801,9 @@ fn wrapper_stays(key: &str, original: &Option<String>, why: &anyhow::Error) {
 /// 6. The entry is managed and syncs by itself.
 ///
 /// What the user changes of the game meanwhile counts
-/// ([`ChangedMeanwhile`]): looked at first, again once the saves are kept,
-/// and as the entry is written, which puts the launch options back.
+/// ([`ChangedMeanwhile`]): looked at first, again before anything of step 4
+/// goes to the cloud or waits for it and once the saves are kept, and as the
+/// entry is written, which puts the launch options back.
 pub fn take_over(ctx: &Ctx, key: &str, wrapper: bool) -> Result<GameEntry> {
     let game = ctx.game(key)?;
     look_again(&game)?;
@@ -938,10 +940,11 @@ fn with_cloud_off(e: anyhow::Error, cloud_off: bool) -> anyhow::Error {
 ///    this fails.
 ///
 /// Nothing in Steam changes before step 5. What the user changes of the game
-/// meanwhile counts ([`ChangedMeanwhile`]): looked at before step 1, again
-/// before step 5, and in step 7. When the plugin can't set launch options,
-/// the switch is turned off and the rest is [`take_over`]'s, in Steam's file
-/// with Steam closed (`STEAM_RUNNING:` while it runs).
+/// meanwhile counts ([`ChangedMeanwhile`]): looked at before step 1, before
+/// anything of step 4 goes to the cloud or waits for it, before step 5, and
+/// in step 7. When the plugin can't set launch options, the switch is turned
+/// off and the rest is [`take_over`]'s, in Steam's file with Steam closed
+/// (`STEAM_RUNNING:` while it runs).
 pub fn take_over_through(ctx: &Ctx, key: &str, wrapper: bool, hands: &dyn SteamHands) -> Result<GameEntry> {
     let game = ctx.game(key)?;
     look_again(&game)?;

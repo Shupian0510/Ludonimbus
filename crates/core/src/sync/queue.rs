@@ -275,9 +275,13 @@ pub(super) fn catch_up(key: &str) -> Result<()> {
     Ok(())
 }
 
+/// Whether what a version is made for is still wanted; an error when it isn't,
+/// which ends it. For work the user may call off while it runs.
+pub(super) type Still<'a> = &'a dyn Fn() -> Result<()>;
+
 /// What a new snapshot is, beyond its files.
 #[derive(Default)]
-pub(super) struct Shot {
+pub(super) struct Shot<'a> {
     /// The vectors a mainline snapshot is built on ([`decide::next_vv`]).
     pub(super) bases: Vec<Vv>,
     pub(super) parent: Option<String>,
@@ -290,9 +294,11 @@ pub(super) struct Shot {
     pub(super) base: Option<Manifest>,
     /// How long the game had been played when the saves were what they are.
     pub(super) played: Played,
+    /// Asked last once it is packed, right before it waits in the queue.
+    pub(super) still: Option<Still<'a>>,
 }
 
-impl Shot {
+impl Shot<'_> {
     /// The saves here and nothing more: not by hand, no copy of another
     /// version, nothing said about it.
     fn plain(&self) -> bool {
@@ -321,7 +327,7 @@ fn playtime_now(ctx: &Ctx, key: &str) -> Option<u64> {
 /// device, not yet in the cloud. The caller notes it in the state.
 /// `carried`: files it takes over from an earlier version without having
 /// them ([`saves::draft_with`]). `scanned`: what the files were found by
-/// ([`snapshot::SCANNED`]).
+/// ([`snapshot::SCANNED`]). `still`: [`Shot::still`].
 #[allow(clippy::too_many_arguments)]
 fn enqueue(
     key: &str,
@@ -333,6 +339,7 @@ fn enqueue(
     scanned: Option<&snapshot::Scanned>,
     comment: &str,
     base: Option<&Manifest>,
+    still: Option<Still>,
 ) -> Result<Manifest> {
     let mut manifest = saves::draft_with(place, draft, files, carried, base, &packs::Policy::default());
     if !roots.is_empty() {
@@ -344,7 +351,7 @@ fn enqueue(
     if !comment.trim().is_empty() {
         manifest.extra.insert(COMMENT.to_string(), comment.into());
     }
-    saves::stage(&manifest, files, &queue_dir(key))?;
+    saves::stage_if(&manifest, files, &queue_dir(key), still.unwrap_or(&|| Ok(())))?;
     Ok(manifest)
 }
 
@@ -409,9 +416,9 @@ pub(super) fn stage_local(ctx: &Ctx, game: &GameEntry, place: &Place, view: &Lin
             Played::Was(secs) => secs,
         },
     };
-    let scanned = snapshot::scanned(game, local);
+    let (scanned, roots) = (snapshot::scanned(game, local), local.used_roots());
     let manifest =
-        enqueue(&game.key, place, &draft, &local.pack_files(), &local.carried, &local.used_roots(), Some(&scanned), &shot.comment, shot.base.as_ref())?;
+        enqueue(&game.key, place, &draft, &local.pack_files(), &local.carried, &roots, Some(&scanned), &shot.comment, shot.base.as_ref(), shot.still)?;
     match shot.side {
         true => state::update_game(&game.key, |g| waits(g, &manifest.id))?,
         // What went along because it is not among the saves here still
@@ -494,7 +501,7 @@ pub fn queue_files_carrying(line: &OpenLine, f: &Foreign, carried: &[FileRef]) -
             // they are.
             playtime: None,
         };
-        let manifest = enqueue(f.key, &line.place, &draft, &files, carried, &BTreeMap::new(), None, f.comment, None)?;
+        let manifest = enqueue(f.key, &line.place, &draft, &files, carried, &BTreeMap::new(), None, f.comment, None, None)?;
         state::update_game(f.key, |g| waits(g, &manifest.id))?;
         Ok(manifest)
     })();

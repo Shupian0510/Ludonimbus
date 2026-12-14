@@ -10,7 +10,7 @@
 use super::carry::{carrying_from, known_base, local_here, lowercase};
 use super::gate::{Gate, GaveUp, Phase, Watched};
 use super::incomplete::{incomplete_error, keep_local_copy, note_missing};
-use super::publish::flush;
+use super::publish::{flush, ready_to_write};
 use super::queue::{stage_local, with_queue, Played, Shot};
 use super::{base_manifest, holding, local_of, log, mark_synced, must_wait, note_replaced, remember_base, Ctx, Outcome};
 use crate::cloud::decide::{self, Action, Local};
@@ -101,6 +101,12 @@ impl<'a> Session<'a> {
     /// the cloud would have to be upgraded first: that can take a while,
     /// and nothing is lost by doing it after the game.
     pub(super) fn push(&mut self, local: &LocalState, mut shot: Shot, launching: bool) -> Result<Outcome> {
+        if shot.still.is_some() {
+            // It is asked last once the version is packed, so what the cloud
+            // needs before one can go up is done by then. What fails here
+            // fails again below, and is dealt with there.
+            let _ = ready_to_write(self.cloud, &mut self.line, Some(&*self.game));
+        }
         if shot.base.is_none() && !shot.side {
             shot.base = base_manifest(self.key(), &state::game(self.key()), local.total_size);
         }

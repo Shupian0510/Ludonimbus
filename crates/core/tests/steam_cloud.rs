@@ -1,8 +1,8 @@
 //! Games installed through Steam (docs/archive/plan-v2.md, section 8): backup only,
 //! taking over from Steam Cloud, handing back. Every device has a fake
 //! Steam folder of its own in a temporary folder, and the cloud is in
-//! memory. One test, because the data directory is chosen through an
-//! environment variable.
+//! memory. One test at a time ([`bench`]), because the data directory is
+//! chosen through an environment variable.
 
 use anyhow::Result;
 use ludonimbus_core::cloud::memory::Memory;
@@ -16,10 +16,11 @@ use ludonimbus_core::snapshot::{self, SnapshotSummary, Trigger};
 use ludonimbus_core::steam::{self, WrapperHealth};
 use ludonimbus_core::steamcloud::{self, Polled, State, SteamHands};
 use ludonimbus_core::sync::{self, Ctx, Outcome, Resolution, Skip};
-use ludonimbus_core::{state, vdf};
+use ludonimbus_core::{paths, pause, state, vdf};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 const ACCOUNT: &str = "111111111";
@@ -96,25 +97,44 @@ fn write(path: &Path, content: &str) {
 }
 
 type Change = Box<dyn FnOnce() + Send>;
+/// Whether a request is the one that is waited for.
+type Moment = Box<dyn FnMut(&str) -> bool + Send>;
+
+/// Among the requests: here the change was made.
+const CHANGED: &str = "(changed)";
 
 /// A store in memory that writes down every request.
 #[derive(Clone, Default)]
 struct Logged {
     inner: Arc<Memory>,
     log: Arc<Mutex<Vec<String>>>,
-    /// Done once, while the next file is uploaded.
-    meanwhile: Arc<Mutex<Option<Change>>>,
+    /// Done once, while a request is under way.
+    meanwhile: Arc<Mutex<Option<(Moment, Change)>>>,
 }
 
 impl Logged {
     fn note(&self, what: &str, path: &str) {
-        self.log.lock().unwrap().push(format!("{what} {path}"));
-        if what == "upload" {
-            let change = self.meanwhile.lock().unwrap().take();
-            if let Some(change) = change {
-                change();
-            }
+        let request = format!("{what} {path}");
+        let change = self.meanwhile.lock().unwrap().take_if(|(now, _)| now(&request));
+        self.log.lock().unwrap().push(request);
+        if let Some((_, change)) = change {
+            change();
+            self.log.lock().unwrap().push(CHANGED.into());
         }
+    }
+
+    /// Do `change` while the next file is uploaded.
+    fn during_upload(&self, change: impl FnOnce() + Send + 'static) {
+        *self.meanwhile.lock().unwrap() = Some((Box::new(|r| r.starts_with("upload ")), Box::new(change)));
+    }
+
+    /// Do `change` during the `n`th request from now on.
+    fn during_request(&self, mut n: usize, change: impl FnOnce() + Send + 'static) {
+        let now = move |_: &str| {
+            n -= 1;
+            n == 0
+        };
+        *self.meanwhile.lock().unwrap() = Some((Box::new(now), Box::new(change)));
     }
 
     /// The requests since the last call.
@@ -165,6 +185,19 @@ impl Store for Logged {
 /// Requests that change nothing in the cloud.
 fn only_reads(requests: &[String]) -> bool {
     requests.iter().all(|r| r.starts_with("list ") || r.starts_with("read "))
+}
+
+/// The versions whose upload begins in these requests (each brings one pack
+/// in these tests).
+fn uploads(requests: &[String]) -> usize {
+    requests.iter().filter(|r| r.starts_with("upload ")).count()
+}
+
+/// The versions of the game that wait on this device, each whole.
+fn queued() -> Vec<String> {
+    let ids: Vec<String> = sync::pending_metas(KEY).into_iter().map(|m| m.id).collect();
+    assert!(ids.iter().all(|id| sync::pending_zips(KEY, id).len() == 1), "{ids:?}");
+    ids
 }
 
 /// A Steam folder with three installed games and one account.
@@ -336,13 +369,50 @@ fn head(dev: &Device) -> SnapshotSummary {
     sync::mainline_head(&dev.versions()).unwrap()
 }
 
-#[test]
-fn games_installed_through_steam() {
+/// A temporary folder with the launch wrapper in it, for one test at a time:
+/// the environment is the whole process's.
+fn bench() -> (MutexGuard<'static, ()>, tempfile::TempDir, PathBuf) {
+    static ONE: Mutex<()> = Mutex::new(());
+    let one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path();
-    let runner = root.join("bin").join("ludonimbus-run.exe");
+    let runner = tmp.path().join("bin").join("ludonimbus-run.exe");
     write(&runner, "exe");
     std::env::set_var("LUDONIMBUS_RUNNER", &runner);
+    (one, tmp, runner)
+}
+
+/// Set where this test program is started again as another program of
+/// Ludonimbus on the same device ([`backup_off_elsewhere`]).
+const ANOTHER: &str = "LUDONIMBUS_TEST_ANOTHER_PROGRAM";
+
+/// Not a test of its own: what [`backup_off_elsewhere`] runs.
+#[test]
+fn another_program() {
+    if std::env::var_os(ANOTHER).is_some() {
+        backup_off();
+    }
+}
+
+/// The user turns the game's backup off.
+fn backup_off() {
+    games::update_game(KEY, |g| {
+        g.auto_sync = false;
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// The same in another program, which has ended when this returns.
+fn backup_off_elsewhere() {
+    let exe = std::env::current_exe().unwrap();
+    let done = Command::new(exe).args(["another_program", "--exact", "--nocapture"]).env(ANOTHER, "1").stdout(Stdio::null()).status().unwrap();
+    assert!(done.success() && !config::load().unwrap().game(KEY).unwrap().auto_sync);
+}
+
+#[test]
+fn games_installed_through_steam() {
+    let (_one, tmp, runner) = bench();
+    let root = tmp.path();
     launch_options_change_alone(root);
     backup_only(root);
     taking_over(root, &runner);
@@ -559,19 +629,15 @@ fn chosen_inside_steam(root: &Path, runner: &Path) {
 /// A game is handed over while the user changes their mind: they turn its
 /// backup off, or take 「同步」 back. What they set stays, and Steam is as it
 /// was before: Steam Cloud on, their own launch options. Otherwise nobody
-/// keeps the saves, or the game syncs against their word.
+/// keeps the saves, or the game syncs against their word. Nor do the saves go
+/// to the cloud once more: what was to be kept before the hand-over is only
+/// uploaded when that had begun by then.
 fn changed_while_handed_over(root: &Path) {
     let store = Logged::default();
     let d = Device::new(root, &store, "V");
     d.add();
     d.steam.set_sync_state("synchronized");
-    let backup_off: fn() = || {
-        games::update_game(KEY, |g| {
-            g.auto_sync = false;
-            Ok(())
-        })
-        .unwrap();
-    };
+    let backup_off: fn() = backup_off;
     let sync_taken_back: fn() = || {
         steamcloud::want_sync(KEY, false).unwrap();
     };
@@ -605,12 +671,23 @@ fn changed_while_handed_over(root: &Path) {
             d.steam.save("slot1.sav", &format!("v{n}"));
             let ctx = d.ctx();
             let hands = Arc::new(FakeHands::new(wrapper));
+            // Once by another program, as from the window while the tray app
+            // hands the game over.
+            let change: fn() = if (what, wrapper, at) == ("backup off", true, "read") { backup_off_elsewhere } else { change };
+            let versions = d.versions().len();
+            store.take();
             match at {
                 "before" => change(),
-                "upload" => *store.meanwhile.lock().unwrap() = Some(Box::new(change)),
+                "upload" => store.during_upload(change),
                 _ => *hands.meanwhile.lock().unwrap() = Some((at, change)),
             }
             let told = background(&ctx, &hands);
+            let requests = store.take();
+            let kept = usize::from(!matches!(at, "before" | "read"));
+            let more = (d.versions().len() - versions, uploads(&requests), queued().len());
+            if more != (kept, kept, 0) || (kept == 0 && !only_reads(&requests)) {
+                wrong.push(format!("{what} at {at:?} (wrapper: {wrapper}): {} versions more in the cloud, {} uploads, {} wait", more.0, more.1, more.2));
+            }
             let (calls, steam) = (hands.calls(), hands.now());
             let left_alone = matches!(at, "cloud false" | "options ") || calls.iter().all(|c| c == "read");
             let g = d.entry();
@@ -692,7 +769,7 @@ fn changed_while_handed_over(root: &Path) {
     // While the saves are uploaded: Steam's file isn't touched.
     again();
     d.steam.save("slot1.sav", "by hand");
-    *store.meanwhile.lock().unwrap() = Some(Box::new(backup_off));
+    store.during_upload(backup_off);
     assert!(!changed(d.take_over(true).unwrap_err()));
     left_to_steam(&original);
     // Once the launch options are set, before the settings say so: they go
@@ -701,7 +778,7 @@ fn changed_while_handed_over(root: &Path) {
     d.steam.save("slot1.sav", "by hand, again");
     let file = d.home.join("config.json");
     let local = steam::localconfig_path(&d.steam.root, ACCOUNT);
-    *store.meanwhile.lock().unwrap() = Some(Box::new(move || {
+    store.during_upload(move || {
         let lock = FileLock::acquire(&file.with_extension("lock"), Duration::from_secs(5)).unwrap();
         std::thread::spawn(move || {
             let start = Instant::now();
@@ -714,9 +791,237 @@ fn changed_while_handed_over(root: &Path) {
             fs::write(&file, serde_json::to_vec(&c).unwrap()).unwrap();
             drop(lock);
         });
-    }));
+    });
     assert!(!changed(d.take_over(true).unwrap_err()));
     left_to_steam(&original);
+}
+
+/// How a game is before it is handed over, for the tests below.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Before {
+    /// The cloud doesn't know the game yet.
+    New,
+    /// The saves changed since they were backed up.
+    PlayedOn,
+    /// The cloud has the saves as they are: that version is kept.
+    BackedUp,
+    /// Played on, and two versions from before that wait for the cloud.
+    TwoWait,
+}
+
+/// How a game is handed over.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Way {
+    /// Through Steam's plugin: in the background, from the panel in Steam.
+    Plugin { wrapper: bool },
+    /// In Steam's file, with Steam closed: the window without a plugin, the
+    /// command line.
+    File,
+}
+
+/// A device that is about to hand the game over, and its Steam.
+fn about_to_hand_over(root: &Path, name: &str, before: Before, way: Way) -> (Device, FakeHands) {
+    let store = Logged::default();
+    let d = Device::new(root, &store, name);
+    d.add();
+    d.steam.set_sync_state("synchronized");
+    d.steam.save("slot1.sav", "v1");
+    if before != Before::New {
+        uploaded(d.sync());
+    }
+    if before == Before::TwoWait {
+        pause::pause().unwrap();
+        for progress in ["v2", "v3"] {
+            d.steam.save("slot1.sav", progress);
+            assert!(matches!(d.sync(), Outcome::Queued { .. }));
+        }
+        pause::resume().unwrap();
+    }
+    if before != Before::BackedUp {
+        d.steam.save("slot1.sav", "now");
+    }
+    if way == Way::File {
+        d.steam.set_shared(ALL_OFF);
+    }
+    steamcloud::want_sync(KEY, true).unwrap();
+    (d, FakeHands::new(way != Way::Plugin { wrapper: false }))
+}
+
+fn hand_over(ctx: &Ctx, hands: &FakeHands, way: Way) -> Result<GameEntry> {
+    match way {
+        Way::Plugin { wrapper } => steamcloud::take_over_through(ctx, KEY, wrapper, hands),
+        Way::File => steamcloud::take_over(ctx, KEY, true),
+    }
+}
+
+/// Before a game is handed over its saves are kept in the cloud, which can
+/// take minutes. The user turns backup off while Steam is asked, or during
+/// any request of that: no upload begins after it, nothing more waits, and
+/// what waited before still does, whole. What is on its way by then is
+/// finished: a version, or the record of a game the cloud didn't know (no
+/// saves).
+#[test]
+fn nothing_goes_up_once_backup_is_off() {
+    const WRAPPER: Way = Way::Plugin { wrapper: true };
+    let (_one, tmp, _runner) = bench();
+    let (mut wrong, mut tried) = (Vec::new(), 0);
+    for (before, way) in [
+        (Before::New, WRAPPER),
+        (Before::PlayedOn, WRAPPER),
+        (Before::BackedUp, WRAPPER),
+        (Before::TwoWait, WRAPPER),
+        (Before::PlayedOn, Way::Plugin { wrapper: false }),
+        (Before::PlayedOn, Way::File),
+    ] {
+        // 0 is while Steam is asked; its file is read at once.
+        for n in usize::from(way == Way::File).. {
+            let (d, hands) = about_to_hand_over(tmp.path(), &format!("{before:?}-{way:?}-{n}").replace([' ', ':', '{', '}'], ""), before, way);
+            let (ctx, original) = (d.ctx(), d.steam.local());
+            let (versions, waited) = (d.versions().len(), queued());
+            d.store.take();
+            match n {
+                0 => *hands.meanwhile.lock().unwrap() = Some(("read", backup_off)),
+                _ => d.store.during_request(n, backup_off),
+            }
+            let done = hand_over(&ctx, &hands, way);
+            let requests = d.store.take();
+            let (until, after) = match n {
+                0 => requests.split_at(0),
+                _ => requests.split_at(requests.iter().position(|r| r == CHANGED).unwrap()),
+            };
+            let during = until.last().map_or("Steam is asked", |r| r.as_str());
+            tried += 1;
+            let mut says = Vec::new();
+            if !done.as_ref().is_err_and(|e| e.is::<steamcloud::ChangedMeanwhile>()) {
+                says.push(format!("{done:?}"));
+            }
+            let begun = uploads(until);
+            if uploads(after) > 0 {
+                says.push(format!("{} uploads began after it", uploads(after)));
+            }
+            let (a_version, a_record) = (begun > 0 || during.contains(".pin.json"), until.iter().any(|r| r == "read format.json"));
+            let finishes = |r: &String| a_version || (a_record && (r == "write format.json" || r.starts_with("write library/")));
+            let more: Vec<_> = after.iter().filter(|r| *r != CHANGED && !only_reads(std::slice::from_ref(r)) && !finishes(r)).collect();
+            if !more.is_empty() {
+                says.push(format!("written after it: {more:?}"));
+            }
+            let more = d.versions().len() - versions;
+            if more != begun {
+                says.push(format!("{more} versions more in the cloud, {begun} had begun"));
+            }
+            if queued() != waited[begun.min(waited.len())..] {
+                says.push(format!("{} versions waited, now {}", waited.len(), queued().len()));
+            }
+            let (g, steam) = (d.entry(), hands.now());
+            let link = g.store.unwrap();
+            let as_before = (steam.app_enabled, steam.launch_options.as_deref(), d.steam.local() == original) == (true, Some(USER_OPTIONS), true);
+            if (g.auto_sync, link.mode, link.wrapper) != (false, StoreMode::Backup, false) || !as_before {
+                says.push("the game or Steam isn't as the user wants it".into());
+            }
+            if !says.is_empty() {
+                wrong.push(format!("{before:?}, {way:?}, at {n} ({during}): {}", says.join("; ")));
+            }
+            // All of it is on its way; from there on the ways are the same.
+            if during.contains(".pin.json") || (begun > 0 && way != WRAPPER) {
+                break;
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} of {tried}:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// Another sync of the game goes first, and the user turns backup off while
+/// the hand-over waits for it: it doesn't go to the cloud any more.
+#[test]
+fn turned_off_while_a_hand_over_waits_its_turn() {
+    let (_one, tmp, _runner) = bench();
+    let (d, mut hands) = about_to_hand_over(tmp.path(), "W", Before::TwoWait, Way::Plugin { wrapper: true });
+    // It begins while Steam's state is read: a game that is being synced
+    // isn't handed over in the first place.
+    hands.meanwhile = Mutex::new(Some(("read", || {
+        let (tell, it_has_begun) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let lock = FileLock::acquire(&paths::locks_dir().join(format!("sync-{KEY}.lock")), Duration::from_secs(5)).unwrap();
+            tell.send(()).unwrap();
+            std::thread::sleep(Duration::from_millis(200));
+            backup_off();
+            drop(lock);
+        });
+        it_has_begun.recv().unwrap();
+    })));
+    let (ctx, waited) = (d.ctx(), queued());
+    d.store.take();
+    let e = hand_over(&ctx, &hands, Way::Plugin { wrapper: true }).unwrap_err();
+    assert!(e.is::<steamcloud::ChangedMeanwhile>(), "{e:#}");
+    // Whether the cloud can be reached is asked before.
+    assert_eq!(d.store.take(), ["list games/fake-game/saves/main"]);
+    assert_eq!((queued(), waited.len()), (waited, 2));
+}
+
+/// A backup that may be called off ends at whichever question that is said,
+/// also the last one, once its files are packed: it isn't in the cloud, and
+/// nothing of it waits or lies about. The same while syncing is paused, when
+/// it would only wait.
+#[test]
+fn a_backup_is_called_off_at_any_question() {
+    let (_one, tmp, _runner) = bench();
+    // How often it is asked, and what it sends when nobody calls it off.
+    for (before, paused, questions, all) in [(Before::TwoWait, false, 6, 3), (Before::BackedUp, false, 2, 0), (Before::PlayedOn, true, 2, 0)] {
+        for n in 1..=questions + 1usize {
+            let (d, _) = about_to_hand_over(tmp.path(), &format!("Q-{before:?}-{n}"), before, Way::File);
+            let (ctx, game) = (d.ctx(), d.entry());
+            let (versions, waited) = (d.versions().len(), queued().len());
+            if paused {
+                pause::pause().unwrap();
+            }
+            d.store.take();
+            let asked = std::cell::Cell::new(0);
+            let done = sync::backup_while(&ctx, &game, "kept", &|| {
+                asked.set(asked.get() + 1);
+                match asked.get() == n {
+                    true => Err(anyhow::anyhow!("called off")),
+                    false => Ok(()),
+                }
+            });
+            let requests = d.store.take();
+            pause::resume().unwrap();
+            let (sent, kept, left) = (uploads(&requests), requests.iter().any(|r| r.contains(".pin.json")), queued());
+            let said = format!("{before:?}, paused: {paused}, question {n} of {questions}: {done:?}, {requests:?}");
+            if n > questions {
+                assert!(done.is_ok() && asked.get() == questions, "{said}, asked {} times", asked.get());
+                assert_eq!((sent, kept, left.len()), (all, !paused, usize::from(paused)), "{said}");
+            } else {
+                assert!(done.is_err_and(|e| e.to_string() == "called off") && asked.get() == n, "{said}");
+                // From the third on it is about the versions that waited, one
+                // by one, and then about its own.
+                let before_it = waited.min(n.saturating_sub(3));
+                assert_eq!((sent, kept, left.len()), (before_it, false, waited - before_it), "{said}");
+            }
+            assert_eq!(d.versions().len(), versions + sent, "{said}");
+            let files = fs::read_dir(paths::pending_dir().join(KEY)).into_iter().flatten().flatten().map(|f| f.file_name().into_string().unwrap());
+            let others: Vec<String> = files.filter(|f| !left.iter().any(|id| f.starts_with(id.as_str()))).collect();
+            assert!(others.is_empty(), "{said}: {others:?} lie about");
+        }
+    }
+}
+
+/// A backup the user makes by hand isn't asked about: with backup off it
+/// goes up as ever, after the versions that wait.
+#[test]
+fn a_backup_by_hand_goes_up_with_backup_off() {
+    let (_one, tmp, _runner) = bench();
+    for (before, sent) in [(Before::New, 1), (Before::BackedUp, 0), (Before::TwoWait, 3)] {
+        let (d, _) = about_to_hand_over(tmp.path(), &format!("H-{before:?}"), before, Way::File);
+        backup_off();
+        let (ctx, game, versions) = (d.ctx(), d.entry(), d.versions().len());
+        d.store.take();
+        let id = uploaded(sync::backup_now(&ctx, &game, "by hand").unwrap());
+        assert_eq!(uploads(&d.store.take()), sent, "{before:?}");
+        let now = d.versions();
+        assert_eq!((now.len(), queued().len()), (versions + sent, 0), "{before:?}");
+        let it = now.iter().find(|s| s.id == id).unwrap();
+        assert_eq!(it.comment, "by hand", "{before:?}");
+    }
 }
 
 /// Taking over and handing back with a Steam plugin: Steam turns Steam Cloud

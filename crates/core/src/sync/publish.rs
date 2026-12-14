@@ -8,7 +8,7 @@
 use super::gate::Gate;
 use super::incomplete::set_aside;
 use super::lock::lock_game;
-use super::queue::{add_to_view, queue_dir, queued, repair_zips, settle_queued, unqueue};
+use super::queue::{add_to_view, queue_dir, queued, repair_zips, settle_queued, unqueue, Still};
 use super::{log, BASE_DAYS, COMMENT};
 use crate::cloud::line::LineView;
 use crate::cloud::saves::{self, Place};
@@ -244,6 +244,29 @@ pub(super) fn flush(cloud: &Cloud, line: &mut OpenLine, game: Option<&GameEntry>
     }
     line.remember();
     Ok(n)
+}
+
+/// [`flush`] for work the user may call off: `still` is asked before anything
+/// is sent, and again before each version. What it fails with ends this, and
+/// the versions left keep waiting.
+pub(super) fn flush_if(cloud: &Cloud, line: &mut OpenLine, game: &GameEntry, still: Still) -> Result<()> {
+    let waiting = queued(&line.key);
+    if waiting.is_empty() {
+        return Ok(());
+    }
+    still()?;
+    ready_to_write(cloud, line, Some(game))?;
+    let key = line.key.clone();
+    let mut here = FilesHere::new(&key, Some(game));
+    let done = waiting.into_iter().try_for_each(|(mut m, old)| {
+        still()?;
+        match publish_queued(cloud, line, &mut m, old, &mut here) {
+            Err(e) if here.lost(&e) => set_aside(line, &m, &e),
+            other => other.and_then(|_| unqueue(&key, &m)),
+        }
+    });
+    line.remember();
+    done
 }
 
 /// Upload one waiting version (nothing when another process did already).
