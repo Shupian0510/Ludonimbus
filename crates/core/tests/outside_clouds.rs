@@ -4,6 +4,8 @@
 //! content under any name, a backup points at them, a restore downloads them
 //! with its progress and stops when asked, and nothing there is written.
 
+mod common;
+
 use hyper::body::Incoming;
 use ludonimbus_core::cloud::local::LocalFolder;
 use ludonimbus_core::cloud::store::{Entry, ReadOnly, Store};
@@ -16,7 +18,6 @@ use ludonimbus_core::gamebackup::restore::{self, Targets};
 use ludonimbus_core::gamebackup::{components, is_cancelled, ExternalSetting};
 use rand::{RngCore, SeedableRng};
 use std::collections::BTreeMap;
-use std::convert::Infallible;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -53,7 +54,7 @@ fn dav(parts: bool) -> WebDav {
                         if !parts {
                             req.headers_mut().remove("range");
                         }
-                        async move { Ok::<_, Infallible>(handler.handle(req).await) }
+                        async move { Ok::<_, hyper::Error>(handler.handle(common::whole(req).await?).await) }
                     });
                     let _ = hyper::server::conn::http1::Builder::new().serve_connection(hyper_util::rt::TokioIo::new(stream), service).await;
                 });
