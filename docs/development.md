@@ -350,4 +350,4 @@ scripts/             构建与发布脚本
 
 - [架构与存档安全](architecture.md)和[功能影响表](feature-matrix.md)记录规则归属、平台差异与验证位置。运行 `node scripts/check-engineering.mjs origin/dev` 查看相对基线的影响提示；用 `node --test scripts/check-engineering.test.mjs` 验证检查工具。
 - [云端布局](../crates/core/src/cloud/mod.rs)区分现行清单与内容包、0.6 留下的 ZIP 和索引。游戏本体使用[独立格式](../crates/core/src/gamebackup/format.rs)。存档上传的决定见[判定表](../crates/core/src/cloud/decide.rs)，设备执行见 [sync](../crates/core/src/sync/mod.rs)。
-- [插件和本机 API](steam-plugin.md)、[Switch 协议](nx-protocol.md)按任务阅读。[存档位置表](plan-save-model.md)仍为待讨论提案。
+- [插件和本机 API](steam-plugin.md)、[Switch 协议](nx-protocol.md)按任务阅读。跨工具接手请查[重构进度](roadmap/README.md)。[存档位置表](proposals/save-model.md)仍为待讨论提案。
