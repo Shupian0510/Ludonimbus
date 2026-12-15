@@ -1,0 +1,25 @@
+{
+  "id": "01M9XJXVQ93F79VEVWD6S941M1",
+  "game": "duel-game",
+  "parent": "01M9XJXVN778A6MYCDGQ7B5B1N",
+  "deviceId": "d-01m9xjxvmh2ae52q6mjn25cpzr",
+  "deviceName": "PC-A",
+  "createdAt": "2026-12-15T19:30:03.113995912Z",
+  "trigger": "conflict-keep",
+  "roots": {
+    "install": "/lnfix/pc-a/duel-game"
+  },
+  "contentHash": "a032bd104a310d67489f8e00231a1274c7385b773dba7ed1894bfd232830f4e7",
+  "files": [
+    {
+      "path": "install/save/slot.sav",
+      "size": 4,
+      "hash": "b3775b5864271ae7d5c1e01c1680a49b0afbe8b7015fb9c8ae8fe8e48ddaa970",
+      "mtime": 1797363003
+    }
+  ],
+  "totalSize": 4,
+  "appVersion": "0.6.2",
+  "comment": "",
+  "locked": false
+}

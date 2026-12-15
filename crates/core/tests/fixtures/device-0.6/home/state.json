@@ -1,0 +1,37 @@
+{
+  "games": {
+    "duel-game": {
+      "lastSyncedId": "01M9XJXVN778A6MYCDGQ7B5B1N",
+      "lastSyncedHash": "966d1146376792bdec22ecbb084d2349170aed470b5b1608f2cdc3b2930a2459",
+      "lastSyncAt": "2026-12-15T19:30:03.048032394Z",
+      "lastSyncedDevice": "PC-A",
+      "conflict": {
+        "cloudId": "01M9XJXVPK3V5BJRNA4NHTWFP0",
+        "cloudDevice": "PC-B",
+        "cloudCreatedAt": "2026-12-15T19:30:03.091597694Z",
+        "localHash": "a032bd104a310d67489f8e00231a1274c7385b773dba7ed1894bfd232830f4e7",
+        "detectedAt": "2026-12-15T19:30:03.114753134Z"
+      },
+      "lastError": null,
+      "pending": [],
+      "cloudDefUploaded": true,
+      "lastCheck": null
+    },
+    "test-game": {
+      "lastSyncedId": "01M9XJXVT5V9FQNAFRN5P5W2PA",
+      "lastSyncedHash": "ce5d013baeb6280efe15dd462325ced740badad0a0064a98d8f847f095161185",
+      "lastSyncAt": "2026-12-15T19:30:03.206763620Z",
+      "lastSyncedDevice": "PC-A",
+      "conflict": null,
+      "lastError": null,
+      "pending": [
+        "01M9XJXVRR9PQ7V54PZXNP7TA9",
+        "01M9XJXVSFJXM0QK1XWEBTM557",
+        "01M9XJXVT5V9FQNAFRN5P5W2PA"
+      ],
+      "cloudDefUploaded": true,
+      "lastCheck": null
+    }
+  },
+  "deviceSeenAt": "2026-12-15T19:30:03.046046466Z"
+}

@@ -1,0 +1,132 @@
+{
+  "version": 1,
+  "device": {
+    "id": "d-01m9xjxvmh2ae52q6mjn25cpzr",
+    "name": "PC-A"
+  },
+  "cloud": {
+    "kind": "localFolder",
+    "path": "/lnfix/cloud"
+  },
+  "steam": {
+    "root": "/lnfix/steam",
+    "account": "10000001"
+  },
+  "retention": {
+    "keepRecent": 7,
+    "keepDailyDays": 5
+  },
+  "networkTimeoutSecs": 20,
+  "games": [
+    {
+      "key": "test-game",
+      "name": "Test Game",
+      "adapter": null,
+      "exe": "/lnfix/pc-a/test-game/game.exe",
+      "args": "-windowed",
+      "workDir": "/lnfix/pc-a/test-game/bin",
+      "install": "/lnfix/pc-a/test-game",
+      "saves": [
+        "{install}/save/**"
+      ],
+      "exclude": [
+        "{install}/save/cache/**"
+      ],
+      "waitFor": [
+        "launcher.exe"
+      ],
+      "roots": {
+        "cfg": "{install}/cfg"
+      },
+      "ludusaviTitle": null,
+      "uploadOnGameExit": true,
+      "steam": null,
+      "autoSync": true,
+      "source": "Indie"
+    },
+    {
+      "key": "duel-game",
+      "name": "Duel Game",
+      "adapter": null,
+      "exe": "/lnfix/pc-a/duel-game/duel.exe",
+      "args": "",
+      "workDir": null,
+      "install": null,
+      "saves": [
+        "{install}/save/**"
+      ],
+      "exclude": [],
+      "waitFor": [],
+      "roots": {},
+      "ludusaviTitle": null,
+      "uploadOnGameExit": null,
+      "steam": null,
+      "autoSync": true,
+      "source": null
+    },
+    {
+      "key": "ludusavi-game",
+      "name": "Ludusavi Game",
+      "adapter": null,
+      "exe": "/lnfix/pc-a/ludusavi-game/lg.exe",
+      "args": "",
+      "workDir": null,
+      "install": null,
+      "saves": [
+        "{install}/mods/**"
+      ],
+      "exclude": [],
+      "waitFor": [],
+      "roots": {},
+      "ludusaviTitle": "Ludusavi Game",
+      "uploadOnGameExit": null,
+      "steam": null,
+      "autoSync": true,
+      "source": null
+    },
+    {
+      "key": "off-game",
+      "name": "Off Game",
+      "adapter": null,
+      "exe": "/lnfix/pc-a/off-game/off.exe",
+      "args": "",
+      "workDir": null,
+      "install": null,
+      "saves": [
+        "{install}/save/**"
+      ],
+      "exclude": [],
+      "waitFor": [],
+      "roots": {},
+      "ludusaviTitle": null,
+      "uploadOnGameExit": null,
+      "steam": {
+        "account": "10000001",
+        "appid": 3000000001,
+        "enabled": true,
+        "original": {
+          "exe": "\"/lnfix/pc-a/off-game/off.exe\"",
+          "startDir": "\"/lnfix/pc-a/off-game\"",
+          "launchOptions": "-nolog",
+          "icon": ""
+        },
+        "created": true
+      },
+      "autoSync": false,
+      "source": null
+    }
+  ],
+  "previousCloud": {
+    "kind": "localFolder",
+    "path": "/lnfix/old-cloud"
+  },
+  "language": "en",
+  "onboarding": {
+    "doneAt": "2026-11-20T08:00:00Z",
+    "usage": [
+      "emulators",
+      "multiDevice"
+    ]
+  },
+  "screenshots": "upload"
+}

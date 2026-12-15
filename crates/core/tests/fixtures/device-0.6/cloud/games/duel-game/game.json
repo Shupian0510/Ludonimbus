@@ -1,0 +1,12 @@
+{
+  "key": "duel-game",
+  "name": "Duel Game",
+  "adapter": null,
+  "saves": [
+    "{install}/save/**"
+  ],
+  "exclude": [],
+  "waitFor": [],
+  "roots": {},
+  "ludusaviTitle": null
+}

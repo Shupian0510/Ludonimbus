@@ -1,0 +1,27 @@
+{
+  "id": "d-01m9xjzyryzgb4t8de87h640yb",
+  "name": "PC-A",
+  "os": "linux x86_64",
+  "appVersion": "1.1.1",
+  "lastSeen": "2026-12-15T19:31:11.962839720Z",
+  "layout": 2,
+  "installs": [
+    {
+      "game": "test-game",
+      "line": "main",
+      "dir": "games/test-game/saves/main",
+      "synced": "01M9XJZYYG76AFPA15BTCXWBN8",
+      "syncedAt": "2026-12-15T19:31:11.955902994Z",
+      "platform": "pc"
+    },
+    {
+      "game": "duel-game",
+      "line": "main",
+      "dir": "games/duel-game/saves/main",
+      "synced": "01M9XJZYSP3HH1P0DRRXNE5Q18",
+      "syncedAt": "2026-12-15T19:31:11.810952810Z",
+      "platform": "pc"
+    }
+  ],
+  "kind": "desktop"
+}
