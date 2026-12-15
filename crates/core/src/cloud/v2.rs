@@ -868,6 +868,65 @@ mod tests {
         assert_eq!(serde_json::to_value(&r).unwrap(), record);
     }
 
+    /// What a newer build adds to the files a device reads and writes back
+    /// is still there after this build wrote them: in a game record, its
+    /// lines, their bindings, its sync choices and conversions, a manifest,
+    /// its files, what it says about itself and where it came from, a pin, a
+    /// mark, `format.json`, an index entry as it is read. Fields like these
+    /// are extensions: a build that doesn't know them works as before. What
+    /// it must know is said by `requires` (see the next test). Not kept yet:
+    /// fields inside a line's `auto`, a sync choice's `from` and a binding's
+    /// `map` (`tests/newer_cloud.rs` shows it). Not kept, as an index is a
+    /// cache written again from what this device knows
+    /// (`line::write_index`): the index's own fields, those added later to an
+    /// entry this device has, and those in an entry's pin and mark
+    /// references. A newer build can't keep anything only in an index.
+    #[test]
+    fn unknown_fields_survive_being_written_again() {
+        fn round_trip<T: serde::de::DeserializeOwned + Serialize>(v: &serde_json::Value) -> serde_json::Value {
+            serde_json::to_value(serde_json::from_value::<T>(v.clone()).unwrap()).unwrap()
+        }
+        let at = "2026-12-01T00:00:00Z";
+        let record = json!({
+            "id": "g", "name": "G", "ids": ["steam:1"], "folders": ["g"],
+            "lines": [{
+                "id": "main", "format": "pc", "scope": "shared", "path": "games/g/saves/main",
+                "binds": [{ "def": "d", "kind": "pc", "map": [{ "canon": "a", "local": "b" }], "newer": "binding" }],
+                "auto": { "on": true, "by": "Deck", "at": at },
+                "newer": "line"
+            }],
+            "sync": [{ "def": "d", "kind": "pc", "line": "games/g/saves/main", "from": { "path": "games/g/saves/main", "id": "01J" }, "by": "Deck", "at": at, "newer": "choice" }],
+            "converted": [{ "from": "pc", "to": "nx", "by": "Deck", "at": at, "newer": "conversion" }],
+            "rev": 1,
+            "newer": { "shelf": 2 }
+        });
+        assert_eq!(round_trip::<GameRecord>(&record), record);
+        let manifest = json!({
+            "v": 2, "id": "01J", "game": "g", "line": "main", "vv": { "d-a": 1 },
+            "deviceId": "d-a", "deviceName": "Deck", "platform": "pc", "createdAt": at, "trigger": "auto-exit",
+            "contentHash": "c", "totalSize": 1,
+            "files": [{ "path": "saves/a", "size": 1, "hash": "h", "mtime": 0, "in": "01I", "newer": "file" }],
+            "info": { "title": "Farm", "detail": "Year 2", "newer": "info" },
+            "origin": { "game": "g", "line": "main", "snapshot": "01I", "how": "restore", "newer": "origin" },
+            "appVersion": "9.0.0", "playtime": 3600, "newer": "manifest"
+        });
+        assert_eq!(round_trip::<Manifest>(&manifest), manifest);
+        let m: Manifest = serde_json::from_value(manifest).unwrap();
+        assert!(m.unsupported().is_empty(), "an extension is not a feature a build must know");
+        let pin = json!({ "name": "kept", "note": "n", "createdAt": at, "deviceId": "d-a", "newer": "pin" });
+        assert_eq!(round_trip::<Pin>(&pin), pin);
+        let mark = json!({ "missing": ["01I"], "since": at, "deviceId": "d-a", "newer": "mark" });
+        assert_eq!(round_trip::<Mark>(&mark), mark);
+        let format = json!({ "layout": LAYOUT, "minApp": "1.0.0", "requires": [], "newer": "format" });
+        assert_eq!(round_trip::<FormatFile>(&format), format);
+        assert_eq!(access(Some(&serde_json::from_value(format).unwrap())), Access::ReadWrite);
+        let entry = json!({
+            "id": "01J", "deviceId": "d-a", "deviceName": "Deck", "createdAt": at, "trigger": "auto-exit",
+            "contentHash": "c", "totalSize": 1, "fileCount": 1, "packs": ["01J"], "pin": { "name": "kept", "tag": "t" }, "newer": "entry"
+        });
+        assert_eq!(round_trip::<IndexEntry>(&entry), entry);
+    }
+
     #[test]
     fn access_follows_layout_and_features() {
         assert_eq!(access(None), Access::Legacy);

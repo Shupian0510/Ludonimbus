@@ -1,0 +1,25 @@
+{
+  "id": "01M9XJXVR1P7F70MDA8QTE468F",
+  "game": "test-game",
+  "parent": null,
+  "deviceId": "d-01m9xjxvmh2ae52q6mjn25cpzr",
+  "deviceName": "PC-A",
+  "createdAt": "2026-12-15T19:30:03.137144781Z",
+  "trigger": "auto-exit",
+  "roots": {
+    "install": "/lnfix/pc-a/test-game"
+  },
+  "contentHash": "713b306e310762885267798a8727891e1e59ac3155812c2d4d45f7385e7391b7",
+  "files": [
+    {
+      "path": "install/save/slot1.sav",
+      "size": 2,
+      "hash": "dcbe3f9d9712a1f796e36f8f9f8fd116d3bfadd4a2f193366c3363788ba0b10c",
+      "mtime": 1797363003
+    }
+  ],
+  "totalSize": 2,
+  "appVersion": "0.6.2",
+  "comment": "",
+  "locked": false
+}

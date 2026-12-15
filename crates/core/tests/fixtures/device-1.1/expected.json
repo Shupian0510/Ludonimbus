@@ -1,0 +1,108 @@
+{
+  "cloud": {
+    "duel-game": [
+      {
+        "comment": "",
+        "contentHash": "966d1146376792bdec22ecbb084d2349170aed470b5b1608f2cdc3b2930a2459",
+        "deviceName": "PC-A",
+        "id": "01M9XJZYSP3HH1P0DRRXNE5Q18",
+        "locked": false,
+        "trigger": "auto-exit"
+      },
+      {
+        "comment": "",
+        "contentHash": "328394ee77cc8ceadee9bc12fcc1def1f32b6b8217009c6f3fb4c1fc24e5e7b9",
+        "deviceName": "PC-B",
+        "id": "01M9XJZYW84AYF7EN2DAMGFHWD",
+        "locked": false,
+        "trigger": "auto-exit"
+      },
+      {
+        "comment": "",
+        "contentHash": "a032bd104a310d67489f8e00231a1274c7385b773dba7ed1894bfd232830f4e7",
+        "deviceName": "PC-A",
+        "id": "01M9XJZYXCB9F4M9CBFJEV08HA",
+        "locked": false,
+        "trigger": "conflict-keep"
+      }
+    ],
+    "test-game": [
+      {
+        "comment": "keep this",
+        "contentHash": "713b306e310762885267798a8727891e1e59ac3155812c2d4d45f7385e7391b7",
+        "deviceName": "PC-A",
+        "id": "01M9XJZYYG76AFPA15BTCXWBN8",
+        "locked": true,
+        "trigger": "auto-exit"
+      }
+    ]
+  },
+  "device": {
+    "id": "d-01m9xjzyryzgb4t8de87h640yb",
+    "name": "PC-A"
+  },
+  "pending": {
+    "test-game": [
+      {
+        "comment": "",
+        "contentHash": "a64d254b982ebd99efe93c8755d287d8265346103cc39e14ec97623a8217752f",
+        "files": {
+          "install/save/slot1.sav": "t2"
+        },
+        "id": "01M9XJZZ0FTCNQSBK2S9ZTBRG1",
+        "parent": "01M9XJZYYG76AFPA15BTCXWBN8",
+        "trigger": "auto-exit"
+      },
+      {
+        "comment": "",
+        "contentHash": "ce5d013baeb6280efe15dd462325ced740badad0a0064a98d8f847f095161185",
+        "files": {
+          "install/save/slot1.sav": "t3",
+          "install/save/slot2.sav": "second"
+        },
+        "id": "01M9XJZZ1DDJSBRC3CMWCWJCVY",
+        "parent": "01M9XJZZ0FTCNQSBK2S9ZTBRG1",
+        "trigger": "auto-exit"
+      },
+      {
+        "comment": "before the boss",
+        "contentHash": "ce5d013baeb6280efe15dd462325ced740badad0a0064a98d8f847f095161185",
+        "files": {
+          "install/save/slot1.sav": "t3",
+          "install/save/slot2.sav": "second"
+        },
+        "id": "01M9XJZZ27395JY7P6E5M4YR6T",
+        "parent": "01M9XJZZ1DDJSBRC3CMWCWJCVY",
+        "trigger": "manual"
+      }
+    ]
+  },
+  "root": "/lnfix",
+  "saves": {
+    "duel-game": {
+      "slot.sav": "d2-a"
+    },
+    "test-game": {
+      "cache/tmp.bin": "junk",
+      "slot1.sav": "t3",
+      "slot2.sav": "second"
+    }
+  },
+  "state": {
+    "duel-game": {
+      "conflict": "01M9XJZYW84AYF7EN2DAMGFHWD",
+      "lastSyncedId": "01M9XJZYSP3HH1P0DRRXNE5Q18",
+      "pending": []
+    },
+    "test-game": {
+      "conflict": null,
+      "lastSyncedId": "01M9XJZZ27395JY7P6E5M4YR6T",
+      "pending": [
+        "01M9XJZZ0FTCNQSBK2S9ZTBRG1",
+        "01M9XJZZ1DDJSBRC3CMWCWJCVY",
+        "01M9XJZZ27395JY7P6E5M4YR6T"
+      ]
+    }
+  },
+  "version": "1.1.1"
+}
