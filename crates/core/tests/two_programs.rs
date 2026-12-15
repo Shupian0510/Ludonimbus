@@ -1177,6 +1177,33 @@ fn played_without_the_cloud_with_an_older_ludonimbus() {
     }
 }
 
+/// The game was added anew, or started over in another folder, while a
+/// version waited, and the saves there are played while the cloud is away
+/// too: they are another start, not what came after that version. The user
+/// is asked, as when the cloud is there (`saves_of_another_start_are_asked_about`).
+#[test]
+fn another_start_played_without_the_cloud() {
+    for (anew, version_before) in [(true, false), (true, true), (false, false), (false, true)] {
+        let case = format!("added anew: {anew}, a version before: {version_before}");
+        let d = Device::new(false);
+        if version_before {
+            play_on(&d, &["v0"]);
+        }
+        d.cloud_goes_away();
+        let waited = d.made_away("v1");
+        match anew {
+            true => removed_and_added_again(),
+            false => state::update_game(KEY, |g| *g = state::GameState { pending: g.pending.clone(), ..Default::default() }).unwrap(),
+        }
+        let mine = d.made_away("another start");
+        d.cloud_is_back();
+        let out = sync_as(Trigger::AutoExit);
+        assert!(matches!(out, Outcome::Conflict { .. }), "{case}: {out:?}");
+        assert_eq!((heads(), d.saves_here()), (vec![waited], "another start".into()), "{case}");
+        assert!(version(&mine).side, "{case}");
+    }
+}
+
 // ----------- added again, played while the cloud is away: when things fail
 
 /// The upload breaks off once the version went beside the history, and the
@@ -1327,4 +1354,34 @@ fn ended_on_the_way_up_after_being_added_again() {
         assert_eq!(in_the_cloud().len(), 2 + mine.len(), "ended {ended}");
         assert!(waiting().is_empty() && state::game(KEY).last_synced_id.is_none(), "ended {ended}");
     }
+}
+
+/// The game page uploads a waiting version while a sync has the game, and
+/// the sync's program ends after the version went up, before it left the
+/// queue: the page uploads it as the queue has it by then, beside the
+/// history, not as it was before the sync placed it.
+#[test]
+fn uploaded_from_the_game_page_meanwhile() {
+    let d = Device::new(false);
+    play_on(&d, &["v1", "v2"]);
+    let newest = heads();
+    removed_and_added_again();
+    let mine = d.plays_while(Away::Offline, &["new progress"]).remove(0);
+    let meta = sync::pending_metas(KEY).into_iter().find(|m| m.id == mine).unwrap();
+    let held = sync::lock_game(KEY, &sync::Gate::default()).unwrap();
+    let page = std::thread::spawn(move || sync::upload_pending(Ctx::load().unwrap().cloud().unwrap(), &meta));
+    // It waits for the game now.
+    std::thread::sleep(Duration::from_millis(300));
+    let files = std::sync::Arc::new(Mutex::new(Vec::new()));
+    let (queue, seen) = (paths::pending_dir().join(KEY), files.clone());
+    let read = move || *seen.lock().unwrap() = fs::read_dir(&queue).unwrap().flatten().map(|e| (e.path(), fs::read(e.path()).unwrap())).collect();
+    let out = sync::sync(&d.with("upload", read), &entry(), Resolution::Auto, Trigger::AutoExit).unwrap();
+    assert!(matches!(out, Outcome::Conflict { .. }), "{out:?}");
+    for (file, content) in files.lock().unwrap().iter() {
+        fs::write(file, content).unwrap();
+    }
+    drop(held);
+    page.join().unwrap().unwrap();
+    assert!(version(&mine).side, "{:#?}", in_the_cloud());
+    assert_eq!((heads(), d.saves_here()), (newest, "new progress".into()));
 }
