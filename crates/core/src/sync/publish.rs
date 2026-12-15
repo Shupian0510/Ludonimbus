@@ -10,7 +10,7 @@ use std::cell::Cell;
 use super::gate::Gate;
 use super::incomplete::set_aside;
 use super::lock::lock_game;
-use super::queue::{add_to_view, mark_built_on, queue_dir, queued, repair_zips, settle_in_turn, settle_queued, unqueue};
+use super::queue::{add_to_view, ahead_of_its_base, mark_built_on, queue_dir, queued, repair_zips, settle_in_turn, settle_queued, unqueue};
 use super::{log, BASE_DAYS, COMMENT};
 use crate::cloud::line::LineView;
 use crate::cloud::saves::{self, Place};
@@ -123,7 +123,8 @@ pub(super) fn other_lines_of(cloud: &Cloud, here: &Place) -> Result<Vec<(Place, 
 ///
 /// A version made with no base goes beside the history when the line has
 /// no place for it ([`settle_queued`]), and so do the ones made on it
-/// (`aside`: the versions of the queue that went there so far). This device
+/// (`aside`: the versions of the queue that went there so far; one that goes
+/// up before them, [`ahead_of_its_base`]). This device
 /// is then at none of the line's versions: the state says so before the
 /// version goes up, and the next sync compares the saves here with the line
 /// as a first sync does.
@@ -147,6 +148,7 @@ fn publish_queued(
     let seen = line.view.get(&m.id).cloned();
     // Once its manifest is in the cloud it doesn't change any more.
     if seen.is_none() {
+        ahead_of_its_base(&key, m, &line.view, cloud.device_id());
         let was_side = m.is_side();
         let settled = settle_in_turn(m, aside, |m| settle_queued(m, &line.place, &line.view, cloud.device_id()));
         if settled || from_06 {

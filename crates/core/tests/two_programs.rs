@@ -1145,17 +1145,39 @@ fn what_waited_from_before_it_was_removed() {
     assert!(version(&mine).side);
 }
 
+/// Backed up by hand while the cloud is away, after being added again: the
+/// backup waits, and once the cloud is back it goes beside the history, kept
+/// as a backup, and the user is asked.
+#[test]
+fn backed_up_by_hand_without_the_cloud_after_being_added_again() {
+    let d = Device::new(false);
+    play_on(&d, &["v1", "v2"]);
+    let newest = heads();
+    removed_and_added_again();
+    d.play("new progress");
+    d.cloud_goes_away();
+    let out = sync::backup_now(&Ctx::load().unwrap(), &entry(), "by hand").unwrap();
+    let Outcome::Queued { id, .. } = out else { panic!("it waits: {out:?}") };
+    d.cloud_is_back();
+    let out = sync_as(Trigger::AutoExit);
+    assert!(matches!(out, Outcome::Conflict { .. }), "{out:?}");
+    assert_eq!((heads(), d.saves_here()), (newest, "new progress".to_string()));
+    assert!(version(&id).side);
+}
+
 /// Made by an older Ludonimbus, which didn't mark the versions it made with
 /// nothing to go by: one that counts as far as the line has already is found
-/// all the same, and so is one made on it.
+/// all the same, and so is one made on it, also when the game page sends one
+/// alone first (`alone`), before the ones it was made on.
 #[test]
 fn played_without_the_cloud_with_an_older_ludonimbus() {
-    for (versions, first_alone) in [(1, false), (2, false), (2, true)] {
+    for (versions, alone) in [(1, None), (2, None), (2, Some(0)), (2, Some(1)), (3, Some(2))] {
+        let case = format!("{versions} version(s), sent alone first: {alone:?}");
         let d = Device::new(false);
         play_on(&d, &["v1", "v2"]);
         let newest = heads();
         forgot_everything();
-        let progress = ["new progress", "more progress"];
+        let progress = ["new progress", "more progress", "even more progress"];
         d.cloud_goes_away();
         let mine: Vec<String> = progress[..versions].iter().map(|p| d.made_away(p)).collect();
         for id in &mine {
@@ -1164,16 +1186,20 @@ fn played_without_the_cloud_with_an_older_ludonimbus() {
             fs::write(waiting_file(id), serde_json::to_vec(&m).unwrap()).unwrap();
         }
         d.cloud_is_back();
-        if first_alone {
+        if let Some(i) = alone {
             // From the game page, before anything else.
-            let meta = sync::pending_metas(KEY).into_iter().find(|m| m.id == mine[0]).unwrap();
-            sync::upload_pending(Ctx::load().unwrap().cloud().unwrap(), &meta).unwrap();
+            let ctx = Ctx::load().unwrap();
+            let meta = sync::pending_metas(KEY).into_iter().find(|m| m.id == mine[i]).unwrap();
+            sync::upload_pending(ctx.cloud().unwrap(), &meta).unwrap();
             sync::drop_pending(&meta).unwrap();
+            assert!(version(&mine[i]).side, "{case}");
+            assert_eq!(heads(), newest, "{case}");
+            assert_eq!(sync::check(&ctx, &entry()).status, sync::Status::Conflict, "the game page, {case}");
         }
         let out = sync_as(Trigger::AutoExit);
-        assert!(matches!(out, Outcome::Conflict { .. }), "{versions} version(s): {out:?}");
-        assert_eq!((heads(), d.saves_here()), (newest, progress[versions - 1].to_string()));
-        assert!(mine.iter().all(|id| version(id).side), "{versions} version(s)");
+        assert!(matches!(out, Outcome::Conflict { .. }), "{case}: {out:?}");
+        assert_eq!((heads(), d.saves_here()), (newest, progress[versions - 1].to_string()), "{case}");
+        assert!(mine.iter().all(|id| version(id).side), "{case}");
     }
 }
 
@@ -1201,6 +1227,40 @@ fn another_start_played_without_the_cloud() {
         assert!(matches!(out, Outcome::Conflict { .. }), "{case}: {out:?}");
         assert_eq!((heads(), d.saves_here()), (vec![waited], "another start".into()), "{case}");
         assert!(version(&mine).side, "{case}");
+    }
+}
+
+/// A restore of a version beside the history (or an undo to one) ended
+/// after its saves were written here, before it became the newest version:
+/// this device is at a version beside the history. Its saves, as they are or
+/// played on, are asked about, not replaced by the newest version.
+#[test]
+fn at_a_version_beside_the_history_the_saves_are_asked_about() {
+    for played_on in [false, true] {
+        let d = Device::new(false);
+        play_on(&d, &["v1", "v2"]);
+        d.play("mine");
+        d.another_device_plays("theirs");
+        assert!(matches!(sync_as(Trigger::AutoExit), Outcome::Conflict { .. }));
+        let kept = in_the_cloud().into_iter().find(|s| s.side).unwrap();
+        sync::sync(&Ctx::load().unwrap(), &entry(), Resolution::UseCloud(None), Trigger::Manual).unwrap();
+        // What the restore leaves once the saves of the version are here.
+        let m: serde_json::Value = serde_json::from_str(&d.manifest_there(&kept.id)).unwrap();
+        let vv: Vv = serde_json::from_value(m["vv"].clone()).unwrap_or_default();
+        state::update_game(KEY, |g| {
+            g.last_synced_id = Some(kept.id.clone());
+            g.last_synced_hash = Some(kept.content_hash.clone());
+            g.last_synced_vv = vv.clone();
+            g.last_synced_device = Some(kept.device_name.clone());
+        })
+        .unwrap();
+        let mine = if played_on { "mine, played on" } else { "mine" };
+        d.play(mine);
+        let newest = heads();
+        assert_eq!(sync::check(&Ctx::load().unwrap(), &entry()).status, sync::Status::Conflict, "played on: {played_on}");
+        let out = sync_as(Trigger::AutoExit);
+        assert!(matches!(out, Outcome::Conflict { .. }), "played on: {played_on}: {out:?}");
+        assert_eq!((heads(), d.saves_here()), (newest, mine.to_string()), "played on: {played_on}");
     }
 }
 
@@ -1354,6 +1414,45 @@ fn ended_on_the_way_up_after_being_added_again() {
         assert_eq!(in_the_cloud().len(), 2 + mine.len(), "ended {ended}");
         assert!(waiting().is_empty() && state::game(KEY).last_synced_id.is_none(), "ended {ended}");
     }
+}
+
+/// The versions made on one that goes beside the history are marked before
+/// it is (`mark_built_on`). When that can't be done (another program has
+/// the manifest of the next one open, and doesn't let it be replaced),
+/// nothing goes up and both wait as they were: had the first been put beside
+/// the history already, the next one would go up as the newest version later.
+/// Once the file is free, both go beside the history and the user is asked.
+#[cfg(windows)]
+#[test]
+fn a_version_made_on_it_cant_be_marked() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let d = Device::new(false);
+    play_on(&d, &["v1", "v2"]);
+    let newest = heads();
+    forgot_everything();
+    d.cloud_goes_away();
+    let mine: Vec<String> = ["new progress", "more progress"].iter().map(|p| d.made_away(p)).collect();
+    // As an older Ludonimbus leaves them: the next one is marked on the way.
+    for id in &mine {
+        let mut m = waiting_manifest(id);
+        assert!(m.as_object_mut().unwrap().remove("noBase").is_some(), "marked");
+        fs::write(waiting_file(id), serde_json::to_vec(&m).unwrap()).unwrap();
+    }
+    d.cloud_is_back();
+    let before: Vec<Vec<u8>> = mine.iter().map(|id| fs::read(waiting_file(id)).unwrap()).collect();
+    // FILE_SHARE_READ | FILE_SHARE_WRITE, not FILE_SHARE_DELETE.
+    let held = fs::OpenOptions::new().read(true).share_mode(3).open(waiting_file(&mine[1])).unwrap();
+    let out = sync::sync(&Ctx::load().unwrap(), &entry(), Resolution::Auto, Trigger::AutoExit);
+    drop(held);
+    assert!(!matches!(out, Ok(Outcome::Uploaded { .. } | Outcome::Pulled { .. })), "{out:?}");
+    assert_eq!(in_the_cloud().len(), 2, "{out:?}");
+    let after: Vec<Vec<u8>> = mine.iter().map(|id| fs::read(waiting_file(id)).unwrap()).collect();
+    assert!(after == before, "both wait as they were: {out:?}");
+    assert_eq!(state::game(KEY).last_synced_id.as_deref(), Some(mine[1].as_str()));
+    let out = sync_as(Trigger::AutoExit);
+    assert!(matches!(out, Outcome::Conflict { .. }), "{out:?}");
+    assert_eq!((heads(), d.saves_here()), (newest, "more progress".to_string()));
+    assert!(mine.iter().all(|id| version(id).side));
 }
 
 /// The game page uploads a waiting version while a sync has the game, and

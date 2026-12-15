@@ -264,6 +264,36 @@ pub(super) fn settle_in_turn(m: &mut Manifest, aside: &mut Vec<String>, settle: 
     changed
 }
 
+/// `m` goes up before the version it was made on, which still waits in the
+/// queue (the game page sends one version alone): it gets the mark
+/// ([`NO_BASE`]) when that one, or the one that one was made on and so on,
+/// was made with no base, so that it goes where it would go after them
+/// ([`settle_in_turn`]). An older Ludonimbus marked none of them; the first
+/// is found by its count ([`counted_blind`]). One beside the history already
+/// passes nothing on, as when they go up in turn: one kept in a conflict
+/// never does, and one that went there for want of a base marked those made
+/// on it before it did ([`mark_built_on`]).
+pub(super) fn ahead_of_its_base(key: &str, m: &mut Manifest, view: &LineView, device: &str) {
+    let waits = |id: &Option<String>| id.as_deref().is_some_and(|p| view.get(p).is_none());
+    if m.is_side() || m.extra.contains_key(NO_BASE) || !waits(&m.parent) {
+        return;
+    }
+    let queue = queued(key);
+    let mut at = m.parent.clone();
+    // Each version of the queue once at most, whatever the parents say.
+    for _ in 0..queue.len() {
+        let Some((made_on, _)) = queue.iter().find(|(q, _)| waits(&at) && at.as_ref() == Some(&q.id)) else { return };
+        if made_on.is_side() {
+            return;
+        }
+        if made_on.extra.contains_key(NO_BASE) || counted_blind(made_on, view, device) {
+            m.extra.insert(NO_BASE.to_string(), true.into());
+            return;
+        }
+        at = made_on.parent.clone();
+    }
+}
+
 /// `m`, about to go up, went beside the history for want of a base: the
 /// versions in the queue made on it get the mark ([`NO_BASE`]) now, so that
 /// they follow it there whenever they go up, also after a program that ends
