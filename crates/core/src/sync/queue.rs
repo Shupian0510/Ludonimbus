@@ -324,15 +324,17 @@ fn made_here(key: &str, m: &Manifest, left_out: &[String]) -> Result<()> {
 }
 
 /// The version of the queue the saves here went on from, while the state
-/// says this device synced nothing (`st`): the last one made here that the
-/// state never noted ([`made_here`] notes its count and that it waits in one
-/// write). The program that made it ended before that, and the saves were
-/// played on from it. One the state noted once and forgot since (the game
-/// was taken out of the library and added again, or started over) is no
-/// such version: the saves here may be another start.
+/// says this device synced nothing (`st`): the last one made from them,
+/// when the state never noted it ([`made_here`] notes its count and that it
+/// waits in one write). The program that made it ended before that, and the
+/// saves were played on from it. One the state noted once and forgot since
+/// (the game was taken out of the library and added again, or started over)
+/// is no such version: the saves here may be another start. Nor is one
+/// beside the history.
 fn unnoted<'a>(queue: &'a [(Manifest, bool)], device: &str, st: &GameState) -> Option<&'a Manifest> {
-    let made_here = |m: &Manifest| m.device_id == device && !m.is_side() && m.extra.contains_key(snapshot::SCANNED);
-    queue.iter().map(|(m, _)| m).rfind(|m| made_here(m)).filter(|m| m.vv.get(device) > st.counter && !st.pending.contains(&m.id))
+    let made_here = |m: &Manifest| m.device_id == device && m.extra.contains_key(snapshot::SCANNED);
+    let unnoted = |m: &Manifest| !m.is_side() && m.vv.get(device) > st.counter && !st.pending.contains(&m.id);
+    queue.iter().map(|(m, _)| m).rfind(|m| made_here(m)).filter(|m| unnoted(m))
 }
 
 /// A version in the queue made from the saves here that the state hasn't
