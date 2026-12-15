@@ -8,6 +8,7 @@
 //! One test, because the data directory is chosen through an environment
 //! variable.
 
+use chrono::{DateTime, Utc};
 use ludonimbus_core::config::{self, AppConfig, GameEntry};
 use ludonimbus_core::snapshot::{SnapshotSummary, Trigger};
 use ludonimbus_core::sync::{self, Ctx, Outcome, Resolution, Status};
@@ -302,17 +303,27 @@ fn state_is_kept(dev: &Device, new: Vec<(String, Value)>) {
 
 /// The versions that waited for the cloud are still waiting, as they were
 /// made; the next sync uploads them under the ids they had, in the order
-/// they were made, with the files they held, and the one backed up by hand
-/// keeps its note. The saves on the device stay as they are, and the next
-/// sync uploads nothing.
+/// they were made, with the files they held and the time they were made
+/// (the versions list shows it, and the versions kept by age count from
+/// it), and the one backed up by hand keeps its note. The saves on the
+/// device stay as they are, and the next sync uploads nothing.
 fn waiting_versions_are_uploaded_once(dev: &Device) {
     let key = "test-game";
     let waiting = dev.expected["pending"][key].as_array().unwrap();
     let waiting_ids: Vec<String> = waiting.iter().map(|w| w["id"].as_str().unwrap().to_string()).collect();
+    // When each was made, as the older release wrote it beside the version.
+    let made: BTreeMap<&str, DateTime<Utc>> = waiting_ids
+        .iter()
+        .map(|id| {
+            let meta: Value = serde_json::from_slice(&fs::read(dev.home().join("pending").join(key).join(format!("{id}.json"))).unwrap()).unwrap();
+            (id.as_str(), serde_json::from_value(meta["createdAt"].clone()).unwrap())
+        })
+        .collect();
     let metas = sync::pending_metas(key);
     assert_eq!(metas.iter().map(|m| m.id.clone()).collect::<Vec<_>>(), waiting_ids);
     for (m, w) in metas.iter().zip(waiting) {
         assert_eq!(json!(m.parent), w["parent"], "{}", m.id);
+        assert_eq!(m.created_at, made[m.id.as_str()], "{}", m.id);
         assert_eq!(json!(m.trigger), w["trigger"], "{}", m.id);
         assert_eq!(json!(m.comment), w["comment"], "{}", m.id);
         assert_eq!(json!(m.content_hash), w["contentHash"], "{}", m.id);
@@ -345,6 +356,7 @@ fn waiting_versions_are_uploaded_once(dev: &Device) {
         let id = w["id"].as_str().unwrap();
         let s = list.iter().find(|s| s.id == id).unwrap();
         assert_eq!((json!(s.trigger), json!(s.comment), json!(s.content_hash)), (w["trigger"].clone(), w["comment"].clone(), w["contentHash"].clone()), "{id}");
+        assert_eq!((json!(s.parent), s.created_at), (w["parent"].clone(), made[id]), "{id}");
         assert_eq!((s.device_id.as_str(), s.device_name.as_str()), (dev.expected["device"]["id"].as_str().unwrap(), "PC-A"), "{id}");
         assert_eq!(files_of(key, id, &scratch), w["files"], "{id}");
         // Backed up by hand: kept, as every version backed up by hand is.

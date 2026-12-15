@@ -250,6 +250,18 @@ impl World {
         w
     }
 
+    /// B uploaded "v2" and A took it before playing, the saves here being
+    /// replaced by B's; then B marked the cloud, some time after A last
+    /// looked at it.
+    fn took_newer_then_marked() -> World {
+        let w = World::new();
+        w.newer_uploads("v2");
+        assert!(matches!(sync_with(Resolution::Auto, Trigger::PreLaunch).unwrap(), Outcome::Pulled { .. }));
+        cloud_needs_feature(&w.cloud);
+        layout_seen_long_ago();
+        w
+    }
+
     fn held(&self) -> Held {
         held(&self.a, &self.cloud)
     }
@@ -347,27 +359,48 @@ fn nothing_is_written_to_a_cloud_this_build_cannot_write() {
         assert_eq!(changed_files(&before.saves, &after.saves), Vec::<String>::new(), "{what}: the saves here");
     }
 
-    // Keeping a version with a note, deleting one: nothing changes.
-    let w = World::marked();
+    // What the saves tab does with the versions: keeping one with a note or
+    // several at once, deleting one or several, putting one in 「最近删除」
+    // back or deleting it for good. Each is given a version it could do it
+    // to in a cloud this build may write: v1 is neither the newest nor kept,
+    // v2 and v3 were deleted before the cloud was marked. Nothing changes.
+    let w = World::new();
+    let v2 = w.newer_uploads("v2");
+    let v3 = w.newer_uploads("v3");
+    w.newer_uploads("v4");
+    let ctx = Ctx::load().unwrap();
+    let game = ctx.game(KEY).unwrap();
+    sync::delete_snapshot(&ctx, &game, &v2).unwrap();
+    sync::delete_snapshot(&ctx, &game, &v3).unwrap();
+    cloud_needs_feature(&w.cloud);
+    layout_seen_long_ago();
     w.a.write("played");
     let before = w.held();
     let ctx = Ctx::load().unwrap();
     let game = ctx.game(KEY).unwrap();
+    let older = [w.v1.clone()];
     refused(sync::set_snapshot_flags(&ctx, &game, &w.v1, Some(true), Some("keep".into())), NEWER_CLOUD);
+    refused(sync::keep_snapshots(&ctx, &game, &older, true), NEWER_CLOUD);
     refused(sync::delete_snapshot(&ctx, &game, &w.v1), NEWER_CLOUD);
+    refused(sync::delete_snapshots(&ctx, &game, &older), NEWER_CLOUD);
+    refused(sync::restore_deleted(&ctx, &game, &v2), NEWER_CLOUD);
+    refused(sync::purge_deleted(&ctx, &game, &v3), NEWER_CLOUD);
     assert_eq!(w.held(), before);
 
     // Restoring the version before the newest one, which this device has,
-    // and applying saves from elsewhere (the save library's "apply to"):
-    // the cloud stays. (The saves here don't: see the next test.)
-    let w = World::new();
-    w.newer_uploads("v2");
-    assert!(matches!(sync_with(Resolution::Auto, Trigger::PreLaunch).unwrap(), Outcome::Pulled { .. }));
-    cloud_needs_feature(&w.cloud);
-    layout_seen_long_ago();
+    // taking back the saves the last sync brought (「撤销」), and applying
+    // saves from elsewhere (the save library's "apply to"): the cloud
+    // stays. (The saves here don't: see the next test.)
+    let w = World::took_newer_then_marked();
     let before = w.held();
     let ctx = Ctx::load().unwrap();
     refused(sync::restore(&ctx, &ctx.game(KEY).unwrap(), &w.v1), NEWER_CLOUD);
+    assert_eq!(changed_files(&before.cloud, &w.held().cloud), Vec::<String>::new());
+    let w = World::took_newer_then_marked();
+    assert!(sync::undoable(KEY).is_some());
+    let before = w.held();
+    let ctx = Ctx::load().unwrap();
+    refused(sync::undo(&ctx, &ctx.game(KEY).unwrap()), NEWER_CLOUD);
     assert_eq!(changed_files(&before.cloud, &w.held().cloud), Vec::<String>::new());
     let w = World::marked();
     let before = w.held();
@@ -389,9 +422,9 @@ fn nothing_is_written_to_a_cloud_this_build_cannot_write() {
 
 /// A write the cloud refuses leaves this device as it was too, and the game
 /// doesn't look synced afterwards. Fails today: the version is put in the
-/// queue, and a restore or "apply to" changes the saves here, before the
-/// cloud is asked whether it may be written; the game then shows as
-/// synced, with versions waiting until "the cloud can be reached again",
+/// queue, and a restore, an undo or "apply to" changes the saves here,
+/// before the cloud is asked whether it may be written; the game then shows
+/// as synced, with versions waiting until "the cloud can be reached again",
 /// which it can be.
 #[test]
 #[ignore = "fails today: sync/ changes this device before the cloud refuses"]
@@ -425,14 +458,14 @@ fn a_refused_write_changes_nothing_here() {
         let before = w.held();
         check(what, &w, &before, write(&w));
     }
-    let w = World::new();
-    w.newer_uploads("v2");
-    assert!(matches!(sync_with(Resolution::Auto, Trigger::PreLaunch).unwrap(), Outcome::Pulled { .. }));
-    cloud_needs_feature(&w.cloud);
-    layout_seen_long_ago();
+    let w = World::took_newer_then_marked();
     let before = w.held();
     let ctx = Ctx::load().unwrap();
     check("restore the version before the newest", &w, &before, sync::restore(&ctx, &ctx.game(KEY).unwrap(), &w.v1));
+    let w = World::took_newer_then_marked();
+    let before = w.held();
+    let ctx = Ctx::load().unwrap();
+    check("undo", &w, &before, sync::undo(&ctx, &ctx.game(KEY).unwrap()));
     let w = World::marked();
     let before = w.held();
     let ctx = Ctx::load().unwrap();

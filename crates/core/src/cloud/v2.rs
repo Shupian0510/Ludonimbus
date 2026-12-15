@@ -868,17 +868,21 @@ mod tests {
         assert_eq!(serde_json::to_value(&r).unwrap(), record);
     }
 
-    /// What a newer build adds to the files a device reads and writes back,
-    /// at every level, is still there after this build wrote them: a game
-    /// record, its lines, their bindings, its sync choices and conversions,
-    /// a manifest, its files, what it says about itself and where it came
-    /// from, a pin, a mark, `format.json`, an index entry. Fields like these
+    /// What a newer build adds to the files a device reads and writes back
+    /// is still there after this build wrote them: in a game record, its
+    /// lines, their bindings, its sync choices and conversions, a manifest,
+    /// its files, what it says about itself and where it came from, a pin, a
+    /// mark, `format.json`, an index entry as it is read. Fields like these
     /// are extensions: a build that doesn't know them works as before. What
     /// it must know is said by `requires` (see the next test). Not kept yet:
     /// fields inside a line's `auto`, a sync choice's `from` and a binding's
-    /// `map` (`tests/newer_cloud.rs` shows it).
+    /// `map` (`tests/newer_cloud.rs` shows it). Not kept, as an index is a
+    /// cache written again from what this device knows
+    /// (`line::write_index`): the index's own fields, those added later to an
+    /// entry this device has, and those in an entry's pin and mark
+    /// references. A newer build can't keep anything only in an index.
     #[test]
-    fn unknown_fields_survive_at_every_level() {
+    fn unknown_fields_survive_being_written_again() {
         fn round_trip<T: serde::de::DeserializeOwned + Serialize>(v: &serde_json::Value) -> serde_json::Value {
             serde_json::to_value(serde_json::from_value::<T>(v.clone()).unwrap()).unwrap()
         }
