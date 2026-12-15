@@ -260,7 +260,7 @@
 
 修改界面、浮层或公共组件后，按以下清单验证：
 
-1. **静态构建与 Rust 检查**：`npm --prefix app run build`、`cargo fmt --all -- --check`、`cargo test --workspace --exclude ludonimbus-app`、`cargo clippy --workspace --all-targets -- -D warnings`。
+1. **静态构建、界面测试与 Rust 检查**：`npm --prefix app run build`、`npm --prefix app test`、`cargo fmt --all -- --check`、`cargo test --workspace --exclude ludonimbus-app`、`cargo clippy --workspace --all-targets -- -D warnings`。
 2. **多场景与双语截图检查**：运行 `./scripts/docs-screenshots.ps1`（覆盖 `library-grid`、`library-list`、`game-detail-conflict`、`library-differ`、`migrate`、`art-picker`、`add-game-platforms`、`settings`、`guide-welcome`、`prompt-conflict`、`handheld-game` 等场景；收藏夹另有 `library-collections`、`settings-collections`、`handheld-collections`，并检查 `?lang=en`、`980×620` 窄窗与系统「减少动态效果」）。
 3. **键盘、浮层与焦点检查**：确认 `Tab` 可遍历侧栏、筛选条、卡片与弹窗；弹窗打开后焦点被限制在内、`dismiss` 与 `busy` 锁定符合预期、`Esc` 仅关最顶层浮层且关闭后焦点回到触发按钮。
 4. **隐藏/重开性能复测**：使用相同隔离数据集与 release 构建比较窗口打开空闲、隐藏到托盘稳定后、重新打开窗口三个阶段的桌面进程与 WebView2 内存/空闲 CPU 及重开耗时。

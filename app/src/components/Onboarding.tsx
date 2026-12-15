@@ -3,7 +3,8 @@ import { api, CloudOnlyView, errorText, Found, HandheldInfo, type OtherInstall, 
 import type { LocalFiles } from "../bindings";
 import { matchCloud } from "../cloudMatch";
 import { bytes, outcomeText } from "../format";
-import { isEnd, startImport, useImportRows } from "../importRun";
+import { startImport, useImportRows } from "../importRun";
+import { isEnd } from "../importShare";
 import { LANGS, msg, useI18n } from "../i18n";
 import { DISCORD_URL, GITHUB_URL } from "../links";
 import { syncRuleOf, syncRuleText } from "../syncRule";

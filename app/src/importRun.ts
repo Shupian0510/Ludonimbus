@@ -3,11 +3,13 @@
 // that started it can be closed and opened again while it goes on, and the
 // grey card, the cloud game's page and the first-run guide show the same.
 // The backend does the work (crates/core/src/cloudimport.rs) and tells each
-// step as `import-progress`; App listens once for the window.
+// step as `import-progress`; App listens once for the window. How far that is
+// in numbers: importShare.ts.
 import { useSyncExternalStore } from "react";
 import { withActivity } from "./activity";
 import { api, type CloudOnlyView, errorText, type Found, type ImportProgress, type ImportStep } from "./api";
 import { msg } from "./i18n";
+import { importShare, isEnd } from "./importShare";
 
 /** A game to bring here: the one found here it is, or a program the user picked, or its saves alone. */
 export interface ImportRequest {
@@ -24,31 +26,6 @@ export interface ImportRow {
   step: ImportStep;
   /** Its key in the library, once it was added. */
   added: string | null;
-}
-
-/** Nothing more happens to it. */
-export const isEnd = (s: ImportStep) => s.kind !== "waiting" && s.kind !== "checking" && s.kind !== "downloading" && s.kind !== "applying";
-
-/** How far one game is (0–1). */
-function shareOf(s: ImportStep): number {
-  switch (s.kind) {
-    case "waiting":
-      return 0;
-    case "checking":
-      return 0.1;
-    case "downloading":
-      return 0.2 + (s.total > 0 ? 0.7 * Math.min(1, s.done / s.total) : 0);
-    case "applying":
-      return 0.95;
-    default:
-      return 1;
-  }
-}
-
-/** How far some games are together: the ones done, and the share of all of it (0–1). */
-export function importShare(rows: ImportRow[]): { done: number; share: number } {
-  const sum = rows.reduce((n, r) => n + shareOf(r.step), 0);
-  return { done: rows.filter((r) => isEnd(r.step)).length, share: rows.length ? sum / rows.length : 0 };
 }
 
 let rows: Record<string, ImportRow> = {};
