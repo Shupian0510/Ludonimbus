@@ -17,15 +17,16 @@ use super::gate::{is_gave_up, Gate, GaveUp, Phase};
 use super::housekeeping::{best_effort_housekeeping, clean_if_due, ring, tell_base};
 use super::incomplete::repair_marked;
 use super::lock::{lock_game, settle_owed};
-use super::publish::flush;
+use super::publish::flush_while;
 use super::queue::{other_side, queued, stage_local, with_queue, Shot};
 use super::savelines::tell_devices;
 use super::session::Session;
+use super::withheld::{allowed, Withheld};
 use super::{holding, local_of, log, mark_synced, must_wait, offered, remember_base, summary_of, Ctx, Outcome, Resolution, Seen, Skip, Status, StatusReport};
 use crate::cloud::decide::{self, Action, Local};
 use crate::cloud::line::LineView;
 use crate::cloud::saves::Place;
-use crate::cloud::{self, line, v2};
+use crate::cloud::{self, line, packs, v2};
 use crate::config::{self, GameEntry};
 use crate::snapshot::{self, LocalState, SnapshotSummary, Trigger};
 use crate::state;
@@ -33,15 +34,15 @@ use anyhow::{bail, Result};
 use chrono::Utc;
 
 /// When the cloud is unreachable: after playing, keep the new saves in the
-/// queue so they are uploaded later.
-fn offline(ctx: &Ctx, game: &GameEntry, trigger: Trigger, err: anyhow::Error) -> Result<Outcome> {
+/// queue so they are uploaded later, when `may` allows it ([`queue_here`]).
+fn offline(ctx: &Ctx, game: &GameEntry, trigger: Trigger, err: anyhow::Error, may: &dyn Fn() -> Result<()>) -> Result<Outcome> {
     let message = format!("{err:#}");
     log(format!("{}: offline ({message})", game.key));
     let _ = state::update_game(&game.key, |g| g.last_error = Some(message.clone()));
     if matches!(trigger, Trigger::PreLaunch) {
         return Ok(Outcome::Offline { message });
     }
-    queue_here(ctx, game, trigger, message)
+    queue_here(ctx, game, trigger, message, may)
 }
 
 /// While syncing is paused on this device ([`crate::pause`]): nothing goes
@@ -49,7 +50,7 @@ fn offline(ctx: &Ctx, game: &GameEntry, trigger: Trigger, err: anyhow::Error) ->
 /// sync; after playing and in the background the saves changed here wait in
 /// the queue, as when the cloud can't be reached, and go up once syncing
 /// goes on. What the user asked for that needs the cloud is refused.
-fn paused(ctx: &Ctx, game: &GameEntry, trigger: Trigger) -> Result<Outcome> {
+fn paused(ctx: &Ctx, game: &GameEntry, trigger: Trigger, may: &dyn Fn() -> Result<()>) -> Result<Outcome> {
     let message = crate::pause::Paused.to_string();
     match trigger {
         Trigger::PreLaunch => {
@@ -58,7 +59,7 @@ fn paused(ctx: &Ctx, game: &GameEntry, trigger: Trigger) -> Result<Outcome> {
         }
         Trigger::AutoExit | Trigger::Passive => {
             log(format!("{}: syncing is paused; the saves wait in the queue", game.key));
-            queue_here(ctx, game, trigger, message)
+            queue_here(ctx, game, trigger, message, may)
         }
         _ => Err(crate::pause::Paused.into()),
     }
@@ -68,9 +69,12 @@ fn paused(ctx: &Ctx, game: &GameEntry, trigger: Trigger) -> Result<Outcome> {
 /// synced last, when they changed since; `message` says why it isn't
 /// uploaded now. Not those of a version that converts them and has nothing
 /// to compare them with yet ([`crate::converted::ready`]): the next sync that
-/// reaches the cloud takes them.
-fn queue_here(ctx: &Ctx, game: &GameEntry, trigger: Trigger, message: String) -> Result<Outcome> {
+/// reaches the cloud takes them. `may` is asked once they are scanned, and
+/// nothing is queued when it fails: until then another program may have held
+/// the state file, and large saves take a while to read.
+fn queue_here(ctx: &Ctx, game: &GameEntry, trigger: Trigger, message: String, may: &dyn Fn() -> Result<()>) -> Result<Outcome> {
     let local = local_here(None, game, None, false)?;
+    may()?;
     let st = state::game(&game.key);
     if local.is_empty() || st.last_synced_hash.as_deref() == Some(local.hash.as_str()) || !crate::converted::ready(game) {
         return Ok(Outcome::Offline { message });
@@ -103,7 +107,8 @@ pub fn sync_with(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: T
 /// version of the line stays in the cloud, and the game shows that the
 /// cloud has newer saves ([`check`]); saves that went another way than the
 /// cloud's are a conflict the user settles. What to take is chosen after,
-/// game by game.
+/// game by game. A game the settings don't allow this for any more by the
+/// time it is its turn is left as it is ([`Withheld`], as the error).
 pub fn upload(ctx: &Ctx, game: &GameEntry) -> Result<Outcome> {
     run(ctx, game, Resolution::Auto, Trigger::SyncNow, &Gate::default(), true)
 }
@@ -128,18 +133,25 @@ fn run(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Trigger, ga
     gate.set_phase(Phase::Checking);
     let result = gate.check().and_then(|_| {
         let _lock = lock_game(&game.key, gate)?;
-        let mut outcome = sync_locked(ctx, game, resolution.clone(), trigger, gate, upload)?;
+        let mut outcome = sync_or_again(ctx, game, &resolution, trigger, gate, upload)?;
         // Another device set this version to sync on another line: that is
         // where it goes on, once nothing is left to settle on this one.
-        if resolution == Resolution::Auto && follow(ctx, game, &outcome, trigger, gate) {
-            let there = sync_locked(ctx, game, resolution, trigger, gate, upload)?;
-            // Who is on which line is said once it is there: a line only
-            // counts as followed from its first sync on.
-            if trigger != Trigger::PreLaunch {
-                tell_devices(ctx, ctx.cloud()?);
-            }
-            if !matches!(there, Outcome::UpToDate) {
-                outcome = there;
+        let goes_on = resolution == Resolution::Auto && (!upload || allowed(ctx, &game.key).is_ok());
+        if goes_on && follow(ctx, game, &outcome, trigger, gate) {
+            match sync_or_again(ctx, game, &resolution, trigger, gate, upload) {
+                // Held back since: what was done on the line it left stands.
+                Err(e) if Withheld::of(&e).is_some() => log(format!("{}: not synced on the line it went to: {e:#}", game.key)),
+                there => {
+                    let there = there?;
+                    // Who is on which line is said once it is there: a line only
+                    // counts as followed from its first sync on.
+                    if trigger != Trigger::PreLaunch {
+                        tell_devices(ctx, ctx.cloud()?);
+                    }
+                    if !matches!(there, Outcome::UpToDate) {
+                        outcome = there;
+                    }
+                }
             }
         }
         // A sync after playing that was owed is done by any sync that ends.
@@ -209,19 +221,48 @@ pub(crate) fn fresh(ctx: &Ctx, game: &GameEntry) -> GameEntry {
     game
 }
 
+/// [`sync_locked`]; for 「全部同步」 a second time, from the start, when a
+/// save changed after it was scanned and before it was packed. The cloud may
+/// be asked a few things in between, so that takes no more than bad timing,
+/// and it is what the user would do by pressing again: the second time goes
+/// by the saves as they are then, and asks the settings at every step as the
+/// first did.
+fn sync_or_again(ctx: &Ctx, game: &GameEntry, resolution: &Resolution, trigger: Trigger, gate: &Gate, upload: bool) -> Result<Outcome> {
+    let go = || sync_locked(ctx, game, resolution.clone(), trigger, gate, upload);
+    match go() {
+        Err(e) if upload && packs::save_changed(&e) => {
+            log(format!("{}: {e:#}; starting over", game.key));
+            go()
+        }
+        done => done,
+    }
+}
+
 fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Trigger, gate: &Gate, upload: bool) -> Result<Outcome> {
+    // 「全部同步」 asks again before each step that sends saves or queues them.
+    let still = || -> Result<()> {
+        if upload {
+            allowed(ctx, &game.key)?;
+        }
+        Ok(())
+    };
+    let wait = |game: &GameEntry, e: anyhow::Error| {
+        still()?;
+        offline(ctx, game, trigger, e, &still)
+    };
+    still()?;
     // A game Steam installed is managed only while Steam Cloud stays off.
     let game = &crate::steamcloud::rechecked(&ctx.cfg, fresh(ctx, game));
     if crate::pause::is_paused() {
         return match ctx.cloud() {
             Err(e) if cloud::is_not_configured(&e) => Ok(Outcome::NoCloud),
-            _ => paused(ctx, game, trigger),
+            _ => paused(ctx, game, trigger, &still),
         };
     }
     let cloud = match ctx.cloud() {
         Ok(c) => c,
         Err(e) if cloud::is_not_configured(&e) => return Ok(Outcome::NoCloud),
-        Err(e) => return offline(ctx, game, trigger, e),
+        Err(e) => return wait(game, e),
     };
     // A game new to this device may share another version's line. Settled
     // before anything is scanned.
@@ -230,7 +271,7 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
     let launching = trigger == Trigger::PreLaunch;
     let line = match cloud.open(&game.key) {
         Ok(l) => l,
-        Err(e) if cloud::is_unavailable(&e) => return offline(ctx, game, trigger, e),
+        Err(e) if cloud::is_unavailable(&e) => return wait(game, e),
         Err(e) => return Err(e),
     };
     // Saves here, first sync here: the line's folders this device keeps
@@ -250,9 +291,9 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
         if !queued(&game.key).is_empty() {
             gate.set_phase(Phase::Uploading);
         }
-        if let Err(e) = flush(cloud, &mut s.line, Some(game), None) {
+        if let Err(e) = flush_while(cloud, &mut s.line, Some(game), None, &still) {
             if must_wait(&e) {
-                return offline(ctx, game, trigger, e);
+                return wait(game, e);
             }
             return Err(e);
         }
@@ -278,9 +319,10 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
     // A version of the line that misses a pack, which this device can make
     // whole: after playing, before deciding, so it counts again.
     if !launching {
+        still()?;
         if let Err(e) = repair_marked(cloud, &mut s.line, &local) {
             if must_wait(&e) {
-                return offline(ctx, game, trigger, e);
+                return wait(game, e);
             }
             log(format!("{}: putting back what a version misses failed: {e:#}", game.key));
         }
@@ -355,6 +397,16 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
     // from.
     let missing_stay = resolution == Resolution::Auto && (stay_missing(game, trigger, upload) || may_have_moved(game, &local));
 
+    // A line may need requests of its own before a version can go up: the
+    // game's card in the cloud, or the whole cloud brought up to date. Here
+    // they come before the settings are asked for the last time, the second
+    // try after a failed one too, so that only the packing is left to do
+    // between that and the upload. A save that changes meanwhile can't be
+    // packed as it was scanned ([`sync_or_again`]).
+    if upload && matches!(action, Action::Push { .. }) {
+        s.prepare(&still)?;
+    }
+    still()?;
     let outcome = match (action, &resolution) {
         (Action::Nothing, _) => match skipped.and_then(|(why, id)| summary_of(&seen, &id).map(|cloud| (why, cloud))) {
             Some((why, cloud)) => Outcome::Skipped { why, cloud },

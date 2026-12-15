@@ -991,6 +991,7 @@ export const source: typeof Zh.source = {
     if (r.conflicts) parts.push(`${r.conflicts} with a conflict to resolve`);
     if (r.failed.length) parts.push(`${r.failed.length} failed (${r.failed.join(", ")})`);
     if (r.skipped) parts.push(`${r.skipped} skipped (running or no saves)`);
+    if (r.stopped) parts.push(`${r.stopped.left} not uploaded (${r.stopped.why})`);
     return parts.join(", ");
   },
   nothing: "Nothing to do in this group (the games are running or have no saves)",

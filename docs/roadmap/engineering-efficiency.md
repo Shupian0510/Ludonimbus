@@ -46,7 +46,7 @@
 | 「全部同步」不写回本机缺失的文件 | 没有发现 | `files_not_here` 失败 |
 | 不自动取用更高版本游戏写出的存档 | 没有发现 | `sync_rule` 失败 |
 
-完整回归没有再多发现。后两处的测试不在[影响表](../feature-matrix.md)为这个文件列出的行里，只照表选会漏掉。
+完整回归没有再多发现。后两处的测试当时不在[影响表](../feature-matrix.md)为这个文件列出的行里，只照表选会漏掉。B1 已经补上这两处，表仍只是线索。
 
 **打包问题只有打包才能看到。** 到取样时标为失败的 22 次 CI 里，15 次测试全部通过，只坏在打包，例如[缺 Steam 插件](https://github.com/Shupian0510/Ludonimbus/actions/runs/45775199355)和 [NSIS 下载校验失败](https://github.com/Shupian0510/Ludonimbus/actions/runs/46595870605)。另有 1 次[只在 Linux 失败](https://github.com/Shupian0510/Ludonimbus/actions/runs/46204111069)。
 

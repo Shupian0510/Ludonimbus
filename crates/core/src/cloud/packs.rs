@@ -350,18 +350,41 @@ fn write_zip(zip_path: &Path, manifest: &Manifest, members: &[(&FileRef, &LocalF
     let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
     for (f, l) in members {
         zw.start_file(format!("files/{}", f.path), opts.large_file(f.size >= ZIP64_FROM))?;
-        let mut src = File::open(&l.source).with_context(|| crate::tr!("无法读取存档文件 {}", "Can't read the save file {}", l.source.display()))?;
+        let unreadable = || crate::tr!("无法读取存档文件 {}", "Can't read the save file {}", l.source.display());
+        let mut src = match File::open(&l.source) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(SaveChanged(format!("{}: {e}", unreadable())).into()),
+            opened => opened.with_context(unreadable)?,
+        };
         // Hashed on the way in: the file may have been written to since it
         // was scanned.
         let (size, hash) = copy_hashed(&mut src, &mut zw, f.size.saturating_add(1))?;
         if size != f.size || hash != f.hash {
-            bail!(crate::tr!("存档文件 {} 在打包时发生了变化", "The save file {} changed while it was being packed", l.source.display()));
+            let changed = crate::tr!("存档文件 {} 在打包时发生了变化", "The save file {} changed while it was being packed", l.source.display());
+            return Err(SaveChanged(changed).into());
         }
     }
     zw.start_file("snapshot.json", opts)?;
     zw.write_all(&serde_json::to_vec_pretty(manifest)?)?;
     zw.finish()?;
     Ok(())
+}
+
+/// A save file isn't what it was when the saves were scanned: written to
+/// since, or gone. The pack that was to hold it isn't made; it can be once
+/// the saves are scanned again.
+#[derive(Debug)]
+pub struct SaveChanged(String);
+
+impl std::fmt::Display for SaveChanged {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for SaveChanged {}
+
+/// Whether that is why packing failed.
+pub fn save_changed(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| c.is::<SaveChanged>())
 }
 
 /// Build and upload the packs `manifest` brings itself (`<id>`, `<id>-2`,

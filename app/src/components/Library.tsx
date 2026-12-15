@@ -1106,12 +1106,13 @@ export function Library({
    * never another platform's or version's.
    */
   const syncThen = async (label: string, games: GameView[], progress: (text: string) => void) => {
-    const r = await uploadAll(games, progress);
-    if (onChecks) await onChecks(r.reports);
+    const r = await uploadAll(games, overview.cloud.id, progress);
+    // Ended by another cloud: what came back is about the one before, so everything is looked at again.
+    if (onChecks && !r.stopped) await onChecks(r.reports);
     else await onChanged(games.map((g) => g.key));
-    const choose = games.filter((g) => needsChoice(g, r.reports[g.key]));
+    const choose = r.stopped ? [] : games.filter((g) => needsChoice(g, r.reports[g.key]));
     if (choose.length > 0) setSettling(choose);
-    ui.toast(msg().source.summary(label, r), r.failed.length ? "bad" : choose.length ? "warn" : "ok");
+    ui.toast(msg().source.summary(label, r), r.failed.length ? "bad" : choose.length || r.stopped ? "warn" : "ok");
   };
 
   /**
