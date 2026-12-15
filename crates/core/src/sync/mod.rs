@@ -477,6 +477,18 @@ fn note_synced(g: &mut GameState, id: &str, vv: &Vv, hash: &str, device_name: &s
     g.left_out = (!left_out.is_empty()).then(|| state::LeftOut { of: id.to_string(), paths: left_out.to_vec() });
 }
 
+/// This device is at none of the line's versions any more: the one it was at
+/// went beside the history for want of a base ([`queue::settle_queued`]).
+/// As after [`start_over`], the saves here are compared with the line as on
+/// a first sync, and how far the device counted its own versions stays.
+fn forget_base(g: &mut GameState) {
+    g.last_synced_id = None;
+    g.last_synced_hash = None;
+    g.last_synced_vv = Vv::new();
+    g.last_synced_device = None;
+    g.last_sync_at = None;
+}
+
 /// Remember what the saves here were (`back`) before the version `now`
 /// replaced them, for [`undo`]. Nothing to remember when there were none.
 fn note_replaced(key: &str, back: Option<String>, now: &str, device: &str) {

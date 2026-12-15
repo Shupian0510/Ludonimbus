@@ -29,6 +29,7 @@
 //! | any | several heads with different contents | conflict: the heads, and the saves here unless a candidate already stands for them |
 //! | none | a head | pull it (heads with different contents: conflict among them) |
 //! | any | empty | push (first upload); nothing without saves |
+//! | any | the base is kept beside the history | as with no base |
 //!
 //! **Same content, no transfer.** Saves here that are byte-identical to the
 //! head never cause a transfer or a question, whatever the vectors say: two
@@ -85,6 +86,15 @@
 //! version). Saves that equal nothing are changed. Snapshots kept on the
 //! side do not count as history here: that is where the saves of a conflict
 //! nobody answered yet are kept, and finding them there must not answer it.
+//!
+//! **A base beside the history.** A version kept on the side has no place
+//! among the line's versions: what its vector says can't be compared with
+//! theirs. A device is at one only for a moment, or after something broke
+//! off: its own version made with no base went there on its way up (it was
+//! made offline before this device ever synced the line again,
+//! `sync::queue`), or a version restored from there didn't become the
+//! newest one yet. The saves here are compared with the line as with no
+//! base: they are asked about unless they equal a version of the history.
 //!
 //! **A base that names no version.** A device that comes to the line with
 //! saves another device already settled the question for
@@ -164,6 +174,9 @@ pub enum Action {
 /// ([`LineView::usable`]).
 pub fn decide(local: &Local, line: &LineView) -> Action {
     let usable = line.usable();
+    if local.base.as_ref().is_some_and(|b| line.get(&b.id).is_some_and(IndexEntry::is_side)) {
+        return decide_on(&Local { base: None, ..local.clone() }, &usable);
+    }
     decide_on(local, &usable)
 }
 

@@ -10,7 +10,7 @@ use std::cell::Cell;
 use super::gate::Gate;
 use super::incomplete::set_aside;
 use super::lock::lock_game;
-use super::queue::{add_to_view, queue_dir, queued, repair_zips, settle_queued, unqueue};
+use super::queue::{add_to_view, mark_built_on, queue_dir, queued, repair_zips, settle_in_turn, settle_queued, unqueue};
 use super::{log, BASE_DAYS, COMMENT};
 use crate::cloud::line::LineView;
 use crate::cloud::saves::{self, Place};
@@ -121,6 +121,13 @@ pub(super) fn other_lines_of(cloud: &Cloud, here: &Place) -> Result<Vec<(Place, 
 /// places ([`saves::put_back`]) and the version published again. Content
 /// found nowhere is a [`packs::MissingPack`].
 ///
+/// A version made with no base goes beside the history when the line has
+/// no place for it ([`settle_queued`]), and so do the ones made on it
+/// (`aside`: the versions of the queue that went there so far). This device
+/// is then at none of the line's versions: the state says so before the
+/// version goes up, and the next sync compares the saves here with the line
+/// as a first sync does.
+///
 /// `may` is asked once all of that is ready, right before the version goes
 /// up ([`flush_while`]). `dir` is where it waits: the queue, but for one
 /// made aside ([`publish_aside`]).
@@ -134,18 +141,43 @@ fn publish_queued(
     here: &mut FilesHere,
     may: May,
     shown: &Cell<bool>,
+    aside: &mut Vec<String>,
 ) -> Result<()> {
     let key = line.key.clone();
     let seen = line.view.get(&m.id).cloned();
     // Once its manifest is in the cloud it doesn't change any more.
-    if seen.is_none() && (settle_queued(m, &line.place, &line.view) || from_06) {
-        util::atomic_write(&dir.join(format!("{}.json", m.id)), &serde_json::to_vec(m)?)?;
-        // The device counts as synced to this version since it was made.
-        let _ = state::update_game(&key, |g| {
-            if g.last_synced_id.as_deref() == Some(m.id.as_str()) {
-                g.last_synced_vv = m.vv.clone();
+    if seen.is_none() {
+        let was_side = m.is_side();
+        let settled = settle_in_turn(m, aside, |m| settle_queued(m, &line.place, &line.view, cloud.device_id()));
+        if settled || from_06 {
+            // Those made on it follow it beside the history: marked before
+            // it is, so that a program that ends in between still finds
+            // them so.
+            if !was_side && m.is_side() {
+                mark_built_on(&key, m)?;
             }
-        });
+            util::atomic_write(&dir.join(format!("{}.json", m.id)), &serde_json::to_vec(m)?)?;
+            // The device counts as synced to this version since it was made.
+            if !m.is_side() {
+                let _ = state::update_game(&key, |g| {
+                    if g.last_synced_id.as_deref() == Some(m.id.as_str()) {
+                        g.last_synced_vv = m.vv.clone();
+                    }
+                });
+            }
+        }
+    }
+    // The device was at it, and it went beside the history: from now on the
+    // device is at none of the line's versions. Before anything goes up, and
+    // before `may`, as the state may have to wait for another program. Should
+    // that fail, nothing goes up.
+    if m.is_side() && state::game(&key).last_synced_id.as_deref() == Some(m.id.as_str()) {
+        state::update_game(&key, |g| {
+            if g.last_synced_id.as_deref() == Some(m.id.as_str()) {
+                super::forget_base(g);
+            }
+        })?;
+        log(format!("{key}: {} went beside the history; this device is at none of the line's versions now", m.id));
     }
     let borrows = packs::borrows(m);
     if borrows && seen.is_none() && !saves::was_shown(dir, &m.id) && waited_too_long(m, &line.view) {
@@ -276,11 +308,12 @@ fn publish_each(
         None => FilesHere::new(&key, game),
     };
     let (n, dir) = (waiting.len(), queue_dir(&key));
+    let mut aside = Vec::new();
     for (mut m, old) in waiting {
         // Another process of this device uploaded it meanwhile and took it
         // off the queue.
         let sent = match dir.join(format!("{}.json", m.id)).is_file() {
-            true => publish_queued(cloud, line, &mut m, old, &dir, &mut here, may, &Cell::new(false)),
+            true => publish_queued(cloud, line, &mut m, old, &dir, &mut here, may, &Cell::new(false), &mut aside),
             false => Ok(()),
         };
         let done = match sent {
@@ -316,7 +349,7 @@ pub(super) fn publish_aside(
     if !dir.join(format!("{}.json", m.id)).is_file() {
         anyhow::bail!(crate::tr!("找不到刚做好的版本 {}", "The version {} just made can't be found", m.id));
     }
-    let done = publish_queued(cloud, line, m, false, dir, &mut FilesHere::scanned(&key, here), may, shown);
+    let done = publish_queued(cloud, line, m, false, dir, &mut FilesHere::scanned(&key, here), may, shown, &mut Vec::new());
     line.remember();
     done
 }
@@ -326,15 +359,18 @@ pub(super) fn publish_aside(
 pub fn upload_pending(cloud: &Cloud, m: &SnapshotMeta) -> Result<()> {
     crate::pause::check()?;
     let key = m.game.as_str();
-    let Some((mut manifest, old)) = queued(key).into_iter().find(|(q, _)| q.id == m.id) else { return Ok(()) };
-    let _lock = lock_game(key, &Gate::default())?;
-    // Another process uploaded it meanwhile.
-    if !queue_dir(key).join(format!("{}.json", m.id)).is_file() {
+    if !queued(key).iter().any(|(q, _)| q.id == m.id) {
         return Ok(());
     }
+    let _lock = lock_game(key, &Gate::default())?;
+    // Read once nobody else uploads it: another process may have uploaded it
+    // meanwhile, or made it fit the line on the way ([`settle_queued`]) and
+    // ended before it left the queue. What went up is what the queue has.
+    let Some((mut manifest, old)) = queued(key).into_iter().find(|(q, _)| q.id == m.id) else { return Ok(()) };
     let mut line = cloud.open(key)?;
     ready_to_write(cloud, &mut line, None)?;
-    let done = publish_queued(cloud, &mut line, &mut manifest, old, &queue_dir(key), &mut FilesHere::new(key, None), &|| Ok(()), &Cell::new(false));
+    let done =
+        publish_queued(cloud, &mut line, &mut manifest, old, &queue_dir(key), &mut FilesHere::new(key, None), &|| Ok(()), &Cell::new(false), &mut Vec::new());
     line.remember();
     done
 }

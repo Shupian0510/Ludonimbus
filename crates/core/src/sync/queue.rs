@@ -26,6 +26,19 @@ pub(super) fn queue_dir(key: &str) -> PathBuf {
     paths::pending_dir().join(key)
 }
 
+/// Marks a version in the queue made while this device was at no version of
+/// the line and couldn't read the line (the cloud was away, or syncing
+/// paused: [`Shot::blind`]), and each one made on top of such a one: a game
+/// added to the library again, or whose state was lost, and played before it
+/// synced. Its vector counts on from what this device remembers, not from
+/// the line, so it says nothing about where the saves stand there. A count
+/// the line has already makes them look older than versions they may well
+/// be newer than; a higher one makes them look newer than this device's
+/// earlier versions, which they may know nothing of (another start). Where
+/// such a version goes is decided once the line is at hand
+/// ([`settle_queued`]); the mark is for the queue only and never goes up.
+const NO_BASE: &str = "noBase";
+
 /// A version 0.6 left in the queue, as a manifest of layout 2. Its zip is
 /// the snapshot's own pack as it is; the vector is given when it is
 /// uploaded ([`settle_queued`]).
@@ -167,19 +180,33 @@ pub(super) fn add_to_view(view: &mut LineView, entries: impl IntoIterator<Item =
 }
 
 /// Make a waiting version fit the line it is about to join. Nobody has seen
-/// it yet, so it may still change. Returns whether it did.
+/// it yet, so it may still change. Returns whether it did. `device` is this
+/// device.
 ///
 /// - It is labelled with the game and line as they are now (the cloud may
 ///   have been upgraded since it was made).
+/// - A version made with no base ([`NO_BASE`], [`counted_blind`]) goes beside
+///   the history when the line has no place for it ([`placed`]): its vector
+///   can't be compared with those of the line, and the user hasn't chosen
+///   between its saves and the line's. Nothing of it is lost: it is in the
+///   cloud like any version beside the history, and this device, which was
+///   at it, is at none of the line's versions after that
+///   ([`super::publish`]): the next sync compares the saves here with the
+///   line as a first sync does, and asks whose to keep when they differ.
 /// - A version without a vector (0.6 made it, or the line couldn't be read
 ///   when it was made) gets one: built on its parent.
 /// - A version whose vector lacks its parent's changes gets them. That is a
 ///   version made offline by a device that came from 0.6 and didn't know
 ///   the vector of the 0.6 snapshot it was at.
-pub(super) fn settle_queued(m: &mut Manifest, place: &Place, view: &LineView) -> bool {
+pub(super) fn settle_queued(m: &mut Manifest, place: &Place, view: &LineView, device: &str) -> bool {
     let before = m.clone();
     m.game = place.game.clone();
     m.line = place.line.clone();
+    let no_base = m.extra.remove(NO_BASE).is_some() || counted_blind(m, view, device);
+    if no_base && !m.is_side() && !placed(m, view) {
+        m.side = true;
+        m.vv = Vv::new();
+    }
     let parent = m.parent.as_deref().and_then(|p| view.get(p)).map(|s| s.vv.clone()).filter(|vv| !vv.is_empty());
     if m.is_side() {
         if m.vv.is_empty() {
@@ -196,13 +223,70 @@ pub(super) fn settle_queued(m: &mut Manifest, place: &Place, view: &LineView) ->
     *m != before
 }
 
+/// Whether `m`, made with no base ([`NO_BASE`]), has a place in the line
+/// `view` all the same: it was made on a version that has one (an earlier
+/// one of the queue that went up into the history), or the line has no
+/// version that counts its device yet, so that nothing could be taken for
+/// older or newer than it by mistake (a first version, or one beside those
+/// of other devices: a fork, which is asked about as ever).
+fn placed(m: &Manifest, view: &LineView) -> bool {
+    match m.parent.as_deref().and_then(|p| view.get(p)) {
+        Some(parent) => !parent.is_side(),
+        None => !view.snapshots.iter().any(|s| !s.is_side() && s.vv.get(&m.device_id) > 0),
+    }
+}
+
+/// A version of this device made with no base before such versions were
+/// marked ([`NO_BASE`]; an older Ludonimbus queued it): without a parent,
+/// and with a count the line has already. A version made with the line at
+/// hand never has one (every count goes on from the highest in the line),
+/// so this one counted from what the device remembered, which was nothing
+/// or less than the line knows. With a higher count it can't be told from a
+/// first version of the line.
+fn counted_blind(m: &Manifest, view: &LineView, device: &str) -> bool {
+    let count = m.vv.get(device);
+    m.device_id == device && m.parent.is_none() && count > 0 && count <= vv::max_count(view.snapshots.iter().map(|s| &s.vv), device)
+}
+
+/// [`settle_queued`] for each version of the queue in turn. One made on a
+/// version that went beside the history for want of a base goes there too,
+/// even when it isn't marked ([`counted_blind`] finds only the first).
+/// `aside`: the versions that went there so far.
+pub(super) fn settle_in_turn(m: &mut Manifest, aside: &mut Vec<String>, settle: impl FnOnce(&mut Manifest) -> bool) -> bool {
+    let was_side = m.is_side();
+    if !was_side && m.parent.as_ref().is_some_and(|p| aside.contains(p)) {
+        m.extra.insert(NO_BASE.to_string(), true.into());
+    }
+    let changed = settle(m);
+    if !was_side && m.is_side() {
+        aside.push(m.id.clone());
+    }
+    changed
+}
+
+/// `m`, about to go up, went beside the history for want of a base: the
+/// versions in the queue made on it get the mark ([`NO_BASE`]) now, so that
+/// they follow it there whenever they go up, also after a program that ends
+/// in between.
+pub(super) fn mark_built_on(key: &str, m: &Manifest) -> Result<()> {
+    for (mut next, _) in queued(key) {
+        if next.parent.as_ref() == Some(&m.id) && !next.is_side() && !next.extra.contains_key(NO_BASE) {
+            next.extra.insert(NO_BASE.to_string(), true.into());
+            crate::util::atomic_write(&queue_dir(key).join(format!("{}.json", next.id)), &serde_json::to_vec(&next)?)?;
+        }
+    }
+    Ok(())
+}
+
 /// The line as it will be once what waits in the queue is uploaded. This
-/// device is at one of those versions, so this is the line it decides by.
-pub(super) fn with_queue(view: &LineView, place: &Place, key: &str) -> LineView {
+/// device (`device`) is at one of those versions, so this is the line it
+/// decides by.
+pub(super) fn with_queue(view: &LineView, place: &Place, key: &str, device: &str) -> LineView {
     let mut seen = view.clone();
+    let mut aside = Vec::new();
     for (mut m, _) in queued(key) {
         if seen.get(&m.id).is_none() {
-            settle_queued(&mut m, place, &seen);
+            settle_in_turn(&mut m, &mut aside, |m| settle_queued(m, place, &seen, device));
             add_to_view(&mut seen, [m.summary()]);
         }
     }
@@ -237,6 +321,18 @@ fn made_here(key: &str, m: &Manifest, left_out: &[String]) -> Result<()> {
         waits(g, &m.id);
         note_synced(g, &m.id, &m.vv, &m.content_hash, &m.device_name, &m.device_id, left_out);
     })
+}
+
+/// The version of the queue the saves here went on from, while the state
+/// says this device synced nothing (`st`): the last one made here that the
+/// state never noted ([`made_here`] notes its count and that it waits in one
+/// write). The program that made it ended before that, and the saves were
+/// played on from it. One the state noted once and forgot since (the game
+/// was taken out of the library and added again, or started over) is no
+/// such version: the saves here may be another start.
+fn unnoted<'a>(queue: &'a [(Manifest, bool)], device: &str, st: &GameState) -> Option<&'a Manifest> {
+    let made_here = |m: &Manifest| m.device_id == device && !m.is_side() && m.extra.contains_key(snapshot::SCANNED);
+    queue.iter().map(|(m, _)| m).rfind(|m| made_here(m)).filter(|m| m.vv.get(device) > st.counter && !st.pending.contains(&m.id))
 }
 
 /// A version in the queue made from the saves here that the state hasn't
@@ -328,6 +424,11 @@ pub(super) struct Shot {
     pub(super) base: Option<Manifest>,
     /// How long the game had been played when the saves were what they are.
     pub(super) played: Played,
+    /// Made without the line at hand (the cloud away, or syncing paused):
+    /// `bases` and `parent` are what this device synced last. With nothing
+    /// synced, or on a version made so ([`NO_BASE`]), it is marked as made
+    /// with no base.
+    pub(super) blind: bool,
 }
 
 impl Shot {
@@ -359,7 +460,7 @@ fn playtime_now(ctx: &Ctx, key: &str) -> Option<u64> {
 /// device, not yet in the cloud. The caller notes it in the state.
 /// `carried`: files it takes over from an earlier version without having
 /// them ([`saves::draft_with`]). `scanned`: what the files were found by
-/// ([`snapshot::SCANNED`]).
+/// ([`snapshot::SCANNED`]). `no_base`: made with no base ([`NO_BASE`]).
 #[allow(clippy::too_many_arguments)]
 fn enqueue(
     dir: &Path,
@@ -371,8 +472,12 @@ fn enqueue(
     scanned: Option<&snapshot::Scanned>,
     comment: &str,
     base: Option<&Manifest>,
+    no_base: bool,
 ) -> Result<Manifest> {
     let mut manifest = saves::draft_with(place, draft, files, carried, base, &packs::Policy::default());
+    if no_base {
+        manifest.extra.insert(NO_BASE.to_string(), true.into());
+    }
     if !roots.is_empty() {
         manifest.extra.insert(snapshot::ROOTS.to_string(), serde_json::json!(roots));
     }
@@ -456,11 +561,30 @@ fn may_make(ctx: &Ctx, game: &GameEntry, place: &Place, local: &LocalState) -> R
 #[allow(clippy::too_many_arguments)]
 fn make_in(ctx: &Ctx, game: &GameEntry, place: &Place, view: &LineView, local: &LocalState, shot: &Shot, st: &GameState, dir: &Path) -> Result<Manifest> {
     let device = ctx.device();
-    let view = &with_queue(view, place, &game.key);
-    let vv = if shot.side { base_vv(st, view) } else { decide::next_vv(&shot.bases, view, device.0, st.counter) };
+    let queue = queued(&game.key);
+    // Made without the line, on nothing this device synced: the saves here
+    // went on from a version made here that waits unnoted, if there is one.
+    let went_on = match shot.blind && !shot.side && shot.parent.is_none() {
+        true => unnoted(&queue, device.0, st),
+        false => None,
+    };
+    let (bases, parent) = match went_on {
+        Some(m) => (vec![m.vv.clone()], Some(m.id.clone())),
+        None => (shot.bases.clone(), shot.parent.clone()),
+    };
+    // Made without the line and on nothing this device synced, or on a
+    // version made so that still waits (it may have gone beside the history
+    // already): where it stands in the line is decided once that is at hand.
+    let no_base = !shot.side
+        && match parent.as_deref() {
+            None => shot.blind,
+            Some(p) => queue.iter().any(|(m, _)| m.id == p && (m.is_side() || m.extra.contains_key(NO_BASE))),
+        };
+    let view = &with_queue(view, place, &game.key, device.0);
+    let vv = if shot.side { base_vv(st, view) } else { decide::next_vv(&bases, view, device.0, st.counter) };
     let draft = Draft {
         vv,
-        parent: shot.parent.clone(),
+        parent,
         side: shot.side,
         trigger: shot.trigger.unwrap_or(Trigger::SyncNow).as_str().to_string(),
         platform: platform(game),
@@ -477,7 +601,7 @@ fn make_in(ctx: &Ctx, game: &GameEntry, place: &Place, view: &LineView, local: &
         },
     };
     let (scanned, roots) = (snapshot::scanned(game, local), local.used_roots());
-    enqueue(dir, place, &draft, &local.pack_files(), &local.carried, &roots, Some(&scanned), &shot.comment, shot.base.as_ref())
+    enqueue(dir, place, &draft, &local.pack_files(), &local.carried, &roots, Some(&scanned), &shot.comment, shot.base.as_ref(), no_base)
 }
 
 /// Files that are not this device's saves (a Switch's, handed over the
@@ -524,7 +648,8 @@ pub fn queue_files_carrying(line: &OpenLine, f: &Foreign, carried: &[FileRef]) -
             std::fs::write(&dest, data)?;
             files.push(packs::LocalFile::from_disk(path.clone(), dest)?);
         }
-        let view = with_queue(&line.view, &line.place, f.key);
+        // Not this device's saves: none of its versions is told apart here.
+        let view = with_queue(&line.view, &line.place, f.key, "");
         let side = !f.trigger.is_mainline();
         let parent = f.parent.as_deref().and_then(|p| view.get(p)).map(|s| s.vv.clone()).filter(|vv| !vv.is_empty());
         let vv = if side {
@@ -553,7 +678,7 @@ pub fn queue_files_carrying(line: &OpenLine, f: &Foreign, carried: &[FileRef]) -
             // they are.
             playtime: None,
         };
-        let manifest = enqueue(&queue_dir(f.key), &line.place, &draft, &files, carried, &BTreeMap::new(), None, f.comment, None)?;
+        let manifest = enqueue(&queue_dir(f.key), &line.place, &draft, &files, carried, &BTreeMap::new(), None, f.comment, None, false)?;
         state::update_game(f.key, |g| waits(g, &manifest.id))?;
         Ok(manifest)
     })();

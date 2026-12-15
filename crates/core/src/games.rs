@@ -1017,8 +1017,15 @@ pub fn remove(key: &str) -> Result<()> {
         localart::remove_all(key);
     }
     crate::converted::forget(key);
+    // How far this device counted its own versions of the game stays
+    // (docs/architecture.md, rule 6): a count given out twice would make
+    // saves played after the game is added again look like a version the
+    // cloud has already.
     crate::state::update(|s| {
-        s.games.remove(key);
+        let counter = s.games.remove(key).map(|g| g.counter).unwrap_or_default();
+        if counter > 0 {
+            s.games.insert(key.to_string(), crate::state::GameState { counter, ..Default::default() });
+        }
     })
 }
 
