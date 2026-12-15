@@ -22,9 +22,10 @@ use crate::discover::match_key;
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use hints::{Hint, Places};
+use notify::event::ModifyKind;
 use notify::{EventKind, RecursiveMode, Watcher};
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use ts_rs::TS;
@@ -484,36 +485,56 @@ pub fn watch_roots(exe: Option<&Path>, install: Option<&Path>) -> Vec<PathBuf> {
 pub struct Watch {
     _watcher: notify::RecommendedWatcher,
     changes: Arc<Mutex<BTreeMap<PathBuf, usize>>>,
+    /// Folders made while recording: looked through again at the end.
+    made: Arc<Mutex<BTreeSet<PathBuf>>>,
     /// Folders that weren't there yet (the Proton prefix of a game started
     /// for the first time): looked through once it was played.
     late: Vec<PathBuf>,
+}
+
+/// The files in a new folder, a few levels down (at most 2000 entries),
+/// without caches, logs and the like.
+fn files_in(dir: &Path) -> impl Iterator<Item = PathBuf> {
+    let files = walkdir::WalkDir::new(dir).max_depth(4).into_iter().flatten().take(2000);
+    files.filter(|e| e.file_type().is_file() && !is_noise(e.path())).map(walkdir::DirEntry::into_path)
 }
 
 impl Watch {
     /// Start watching `roots` recursively (missing folders are looked
     /// through at the end, when they are there by then).
     pub fn start(roots: &[PathBuf]) -> Result<Watch> {
+        Watch::start_with(roots, |_| {})
+    }
+
+    /// [`Watch::start`], calling `looked` each time a new folder was looked
+    /// through: tests write into it then, before Linux watches it.
+    fn start_with(roots: &[PathBuf], looked: impl Fn(&Path) + Send + 'static) -> Result<Watch> {
         let changes: Arc<Mutex<BTreeMap<PathBuf, usize>>> = Arc::default();
         let sink = changes.clone();
+        let made: Arc<Mutex<BTreeSet<PathBuf>>> = Arc::default();
+        let made_sink = made.clone();
         let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
             let Ok(ev) = res else { return };
             if !matches!(ev.kind, EventKind::Create(_) | EventKind::Modify(_)) {
                 return;
             }
-            let created = matches!(ev.kind, EventKind::Create(_));
+            // Made here, or renamed or moved here (a folder: as a whole).
+            let created = matches!(ev.kind, EventKind::Create(_) | EventKind::Modify(ModifyKind::Name(_)));
             let mut map = sink.lock().unwrap();
             for p in ev.paths {
                 if is_noise(&p) {
                     continue;
                 }
-                // Linux watches a new folder only once it exists: files
-                // written into it right away come without events of their own.
+                // Linux watches a new folder only after this: files written
+                // into it before come without events of their own. A folder
+                // renamed or moved here comes alone, without its files. So it
+                // is looked through now, and again at the end.
                 if created && p.is_dir() {
-                    for e in walkdir::WalkDir::new(&p).max_depth(4).into_iter().flatten().take(2000) {
-                        if e.file_type().is_file() && !is_noise(e.path()) {
-                            *map.entry(e.into_path()).or_insert(0) += 1;
-                        }
+                    for f in files_in(&p) {
+                        *map.entry(f).or_insert(0) += 1;
                     }
+                    made_sink.lock().unwrap().insert(p.clone());
+                    looked(&p);
                     continue;
                 }
                 *map.entry(p).or_insert(0) += 1;
@@ -528,17 +549,21 @@ impl Watch {
                 late.push(r.clone());
             }
         }
-        Ok(Watch { _watcher: watcher, changes, late })
+        Ok(Watch { _watcher: watcher, changes, made, late })
     }
 
-    /// Changed files so far (existing regular files only).
+    /// Changed files so far (existing regular files only, each once).
     pub fn changed_files(&self) -> Vec<PathBuf> {
-        let mut out: Vec<PathBuf> = self.changes.lock().unwrap().keys().filter(|p| p.is_file()).cloned().collect();
+        let mut out: BTreeSet<PathBuf> = self.changes.lock().unwrap().keys().filter(|p| p.is_file()).cloned().collect();
+        let made = self.made.lock().unwrap().clone();
+        for dir in &made {
+            out.extend(files_in(dir));
+        }
         for r in &self.late {
             let files = walkdir::WalkDir::new(r).into_iter().flatten().filter(|e| e.file_type().is_file() && !is_noise(e.path())).take(2000);
-            out.extend(files.map(|e| e.into_path()).filter(|p| !self.changes.lock().unwrap().contains_key(p)));
+            out.extend(files.map(walkdir::DirEntry::into_path));
         }
-        out
+        out.into_iter().collect()
     }
 
     /// Stop and turn the changes into folder suggestions for a game started
@@ -652,15 +677,36 @@ mod tests {
         assert_eq!(pattern_for(tmp.path(), Some(&exe), Some("Save*.rvdata2")), "{install}/Save*.rvdata2");
     }
 
+    /// A folder for a watch test. Not under %TEMP%: that is filtered as noise.
+    fn watched_folder() -> tempfile::TempDir {
+        let base = std::env::current_exe().unwrap().parent().unwrap().to_path_buf();
+        tempfile::Builder::new().prefix("watch-test").tempdir_in(base).unwrap()
+    }
+
+    /// Waits until the changes made in `root` so far are handled: events
+    /// come in order, so once a file written now is recorded, all before it
+    /// are. The file is deleted again, so it isn't listed.
+    fn settle(w: &Watch, root: &Path, mark: &str) {
+        std::fs::write(root.join(mark), b"x").unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !w.changes.lock().unwrap().keys().any(|p| p.file_name() == Some(std::ffi::OsStr::new(mark))) {
+            assert!(std::time::Instant::now() < deadline, "no event for {mark}");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        std::fs::remove_file(root.join(mark)).unwrap();
+    }
+
+    fn names(files: &[PathBuf]) -> Vec<String> {
+        files.iter().map(|f| f.file_name().unwrap().to_string_lossy().into_owned()).collect()
+    }
+
     #[test]
     fn watches_real_changes() {
         // Not in the watched folder: the configuration written there would be a change.
         let home = tempfile::tempdir().unwrap();
         let mut env = crate::paths::TestEnv::new();
         env.set("LUDONIMBUS_HOME", home.path());
-        // Not under %TEMP%: that is filtered as noise.
-        let base = std::env::current_exe().unwrap().parent().unwrap().to_path_buf();
-        let tmp = tempfile::Builder::new().prefix("watch-test").tempdir_in(base).unwrap();
+        let tmp = watched_folder();
         let w = Watch::start(&[tmp.path().to_path_buf()]).unwrap();
         let dir = tmp.path().join("Saves");
         std::fs::create_dir_all(&dir).unwrap();
@@ -674,6 +720,83 @@ mod tests {
         let out = w.finish(None);
         assert_eq!(out.len(), 1, "{out:?}");
         assert!(out[0].path.ends_with("Saves"));
+        assert_eq!(out[0].sample, vec!["slot1.sav".to_string()]);
+    }
+
+    /// #316: a game makes its save folder and writes into it at once. On
+    /// Linux the new folder is watched only after it was looked through, and
+    /// a file written in between came without an event: it was missed.
+    #[test]
+    fn lists_files_written_into_a_new_folder_before_it_is_watched() {
+        let home = tempfile::tempdir().unwrap();
+        let mut env = crate::paths::TestEnv::new();
+        env.set("LUDONIMBUS_HOME", home.path());
+        let tmp = watched_folder();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let w = Watch::start_with(&[tmp.path().to_path_buf()], move |dir| {
+            if dir.ends_with("Saves") {
+                std::fs::write(dir.join("slot2.sav"), b"progress").unwrap();
+                std::fs::write(dir.join("debug.log"), b"noise").unwrap();
+                tx.send(()).unwrap();
+            }
+        })
+        .unwrap();
+        let dir = tmp.path().join("Saves");
+        {
+            // The first file is there before the folder is looked through.
+            let _wait = w.changes.lock().unwrap();
+            std::fs::create_dir(&dir).unwrap();
+            std::fs::write(dir.join("slot1.sav"), b"progress").unwrap();
+        }
+        rx.recv_timeout(std::time::Duration::from_secs(10)).expect("the new folder was looked through");
+        // Each file once, without the log.
+        let files = w.changed_files();
+        assert_eq!(names(&files), ["slot1.sav", "slot2.sav"], "{files:?}");
+        let out = w.finish(None);
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert!(out[0].path.ends_with("Saves"));
+        assert!(out[0].reason.contains('2'), "{}", out[0].reason);
+    }
+
+    /// The game writes its saves into a folder of another name, then renames
+    /// the whole folder.
+    #[test]
+    fn lists_a_folder_renamed_while_playing() {
+        let home = tempfile::tempdir().unwrap();
+        let mut env = crate::paths::TestEnv::new();
+        env.set("LUDONIMBUS_HOME", home.path());
+        let tmp = watched_folder();
+        let w = Watch::start(&[tmp.path().to_path_buf()]).unwrap();
+        let draft = tmp.path().join("Saves.new");
+        std::fs::create_dir(&draft).unwrap();
+        std::fs::write(draft.join("slot1.sav"), b"progress").unwrap();
+        settle(&w, tmp.path(), "written.mark");
+        std::fs::rename(&draft, tmp.path().join("Saves")).unwrap();
+        settle(&w, tmp.path(), "renamed.mark");
+        let out = w.finish(None);
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert!(out[0].path.ends_with("Saves"), "{out:?}");
+        assert_eq!(out[0].sample, vec!["slot1.sav".to_string()]);
+    }
+
+    /// The game writes its saves into a folder that isn't watched, then
+    /// moves the whole folder to where it keeps them.
+    #[test]
+    fn lists_a_folder_moved_in_while_playing() {
+        let home = tempfile::tempdir().unwrap();
+        let mut env = crate::paths::TestEnv::new();
+        env.set("LUDONIMBUS_HOME", home.path());
+        let tmp = watched_folder();
+        let elsewhere = watched_folder();
+        let draft = elsewhere.path().join("Saves");
+        std::fs::create_dir(&draft).unwrap();
+        std::fs::write(draft.join("slot1.sav"), b"progress").unwrap();
+        let w = Watch::start(&[tmp.path().to_path_buf()]).unwrap();
+        std::fs::rename(&draft, tmp.path().join("Saves")).unwrap();
+        settle(&w, tmp.path(), "moved.mark");
+        let out = w.finish(None);
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert!(out[0].path.ends_with("Saves"), "{out:?}");
         assert_eq!(out[0].sample, vec!["slot1.sav".to_string()]);
     }
 }
