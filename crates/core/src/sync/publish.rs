@@ -171,6 +171,8 @@ fn publish_queued(cloud: &Cloud, line: &mut OpenLine, m: &mut Manifest, from_06:
             let sources = saves::Sources { local: &files, zips: &zips };
             match saves::put_back(cloud.files(), &lines, &line.place, m, None, sources, &paths::staging_dir(), cloud.device_id(), Utc::now())? {
                 saves::Repair::Lost(_) => return Err(e),
+                // Not asked again: the manifest is in the cloud by now, and
+                // a version whose manifest may be there is always finished.
                 _ => saves::publish(cloud.files(), &line.place, &mut line.cache, m, dir, &files, cloud.device_id())?,
             }
         }
@@ -286,6 +288,12 @@ fn publish_each(
 /// The line is remembered with it once it is there.
 pub(super) fn publish_aside(cloud: &Cloud, line: &mut OpenLine, m: &mut Manifest, dir: &Path, here: Vec<packs::LocalFile>, may: May) -> Result<()> {
     let key = line.key.clone();
+    // Nobody else uploads from that folder: a manifest gone from it (deleted
+    // by another program) was never sent, and [`publish_queued`] would take
+    // it for one sent already.
+    if !dir.join(format!("{}.json", m.id)).is_file() {
+        anyhow::bail!(crate::tr!("找不到刚做好的版本 {}", "The version {} just made can't be found", m.id));
+    }
     let done = publish_queued(cloud, line, m, false, dir, &mut FilesHere::scanned(&key, here), may);
     line.remember();
     done

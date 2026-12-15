@@ -1528,6 +1528,62 @@ fn a_version_never_goes_up_without_its_mark() {
     }
 }
 
+/// The saves here are neither what this device synced last nor the cloud's
+/// newest (another device uploaded meanwhile): the version kept before the
+/// hand-over goes beside the history, and this device isn't at it. Before
+/// the game starts the user is asked which saves to keep, and the saves here
+/// stay as they are, both ways of handing over. The same when that version
+/// has to wait to be finished.
+#[test]
+fn a_hand_over_beside_the_history_keeps_the_question() {
+    let (_one, tmp, _runner) = bench();
+    let mut wrong = Vec::new();
+    for waits in [false, true] {
+        for way in [Way::File, Way::Plugin { wrapper: true }] {
+            let store = Logged::default();
+            let tag = format!("{}{}", if way == Way::File { "F" } else { "P" }, u8::from(waits));
+            let a = Device::new(tmp.path(), &store, &format!("SA{tag}"));
+            a.add();
+            a.steam.set_sync_state("synchronized");
+            a.steam.save("slot1.sav", "v1");
+            uploaded(a.sync());
+            let b = Device::new(tmp.path(), &store, &format!("SB{tag}"));
+            b.add();
+            b.steam.save("slot1.sav", "b2");
+            uploaded(b.sync());
+            a.activate();
+            a.steam.save("slot1.sav", "a3");
+            if way == Way::File {
+                a.steam.set_shared(ALL_OFF);
+            }
+            steamcloud::want_sync(KEY, true).unwrap();
+            let (at, hands) = (state::game(KEY).last_synced_id, FakeHands::new(way != Way::Plugin { wrapper: false }));
+            if waits {
+                // Its manifest goes up, then the connection goes.
+                store.fail(nth(1, |r| r.contains(".pin.json")), Failure::Away);
+                assert!(hand_over(&a.ctx(), &hands, way).is_err(), "{way:?}");
+                assert_eq!(queued().len(), 1, "{way:?}");
+                sync::flush_pending(a.ctx().cloud().unwrap(), KEY).unwrap();
+                hand_over(&a.ctx(), &hands, way).unwrap();
+            } else {
+                hand_over(&a.ctx(), &hands, way).unwrap();
+            }
+            let (now, conflict) = (state::game(KEY).last_synced_id, state::game(KEY).conflict);
+            // Steam Cloud is off for the game by now, whichever way it was handed over.
+            a.steam.set_shared(ALL_OFF);
+            let out = a.sync_as(Trigger::PreLaunch);
+            let saves = a.steam.read_save("slot1.sav");
+            if saves.as_deref() != Some("a3") || !matches!(out, Outcome::Conflict { .. }) || now != at {
+                wrong.push(format!(
+                    "{way:?}, waits: {waits}: at {now:?} instead of {at:?} (conflict {:?}), then {out:?}, saves here {saves:?}",
+                    conflict.is_some()
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// A version whose manifest went up, and then the connection went: it waits
 /// to be finished, with its count. Once it is through, a backup made while
 /// syncing is paused doesn't get that count again.

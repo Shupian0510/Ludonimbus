@@ -276,19 +276,28 @@ pub(super) fn catch_up(key: &str) -> Result<()> {
 }
 
 /// `m`, made aside from the saves here ([`make_aside`]), went up: this
-/// device is at it.
+/// device is at it. Not at one beside the history, as with [`stage_local`]:
+/// this device is still at what it was at, and still asks when the cloud
+/// went on meanwhile.
 pub(super) fn sent_from_here(key: &str, m: &Manifest, left_out: &[String]) -> Result<()> {
+    if m.is_side() {
+        return Ok(());
+    }
     remember_base(key, Some(m));
     state::update_game(key, |g| note_synced(g, &m.id, &m.vv, &m.content_hash, &m.device_name, &m.device_id, left_out))
 }
 
 /// `m`, made aside in `dir` ([`make_aside`]), waits after all: this device
-/// is at it, and it goes into the queue, its manifest last. The state comes
+/// is at it (only waits, when it is beside the history, as with
+/// [`stage_local`]), and it goes into the queue, its manifest last. The state comes
 /// first: should the files not get there, this device still never gives
 /// the count of `m` to other saves; should the state not be written, the
 /// queue has it, and [`catch_up`] notes it.
 pub(super) fn queue_aside(key: &str, dir: &Path, m: &Manifest, left_out: &[String]) -> Result<()> {
-    let noted = made_here(key, m, left_out);
+    let noted = match m.is_side() {
+        true => state::update_game(key, |g| waits(g, &m.id)),
+        false => made_here(key, m, left_out),
+    };
     let queue = queue_dir(key);
     let manifest = format!("{}.json", m.id);
     let moved = (|| -> Result<()> {
@@ -592,5 +601,16 @@ mod tests {
         assert!(saves::was_shown(&queue_dir("g"), &waits.id));
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
         assert_ne!(said(&st), said(&before));
+
+        // One beside the history only waits, and this device stays where it was.
+        let beside = Manifest { side: true, ..version(5) };
+        sent_from_here("g", &beside, &[]).unwrap();
+        assert_eq!(said(&state::game("g")), said(&st));
+        saves::stage(&beside, &[], &dir).unwrap();
+        queue_aside("g", &dir, &beside, &[]).unwrap();
+        let mut wanted = st.clone();
+        wanted.pending.push(beside.id.clone());
+        assert_eq!(said(&state::game("g")), said(&wanted));
+        assert_eq!(queued("g").len(), 2);
     }
 }
