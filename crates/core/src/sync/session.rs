@@ -10,8 +10,8 @@
 use super::carry::{carrying_from, known_base, local_here, lowercase};
 use super::gate::{Gate, GaveUp, Phase, Watched};
 use super::incomplete::{incomplete_error, keep_local_copy, note_missing};
-use super::publish::{flush, flush_while, ready_to_write, May};
-use super::queue::{queue_dir, stage_local, take_back, with_queue, At, Played, Shot};
+use super::publish::{flush, publish_aside, ready_to_write, May};
+use super::queue::{make_aside, queue_aside, sent_from_here, stage_local, with_queue, Played, Shot};
 use super::{base_manifest, holding, local_of, log, mark_synced, must_wait, note_replaced, remember_base, Ctx, Outcome};
 use crate::cloud::decide::{self, Action, Local};
 use crate::cloud::saves;
@@ -97,7 +97,12 @@ impl<'a> Session<'a> {
     }
 
     /// Queue a snapshot of the saves here ([`stage_local`]).
-    fn stage(&self, local: &LocalState, mut shot: Shot) -> Result<Manifest> {
+    fn stage(&self, local: &LocalState, shot: Shot) -> Result<Manifest> {
+        stage_local(self.ctx, &self.game, &self.line.place, &self.line.view, local, &self.based(local, shot))
+    }
+
+    /// `shot`, built on what the saves here can take from.
+    fn based(&self, local: &LocalState, mut shot: Shot) -> Shot {
         if shot.base.is_none() && !shot.side {
             shot.base = base_manifest(self.key(), &state::game(self.key()), local.total_size);
         }
@@ -112,7 +117,7 @@ impl<'a> Session<'a> {
         if shot.base.as_ref().is_some_and(gone) {
             shot.base = None;
         }
-        stage_local(self.ctx, &self.game, &self.line.place, &self.line.view, local, &shot)
+        shot
     }
 
     /// Queue a snapshot of the saves here and upload it. Uploading waits
@@ -144,29 +149,57 @@ impl<'a> Session<'a> {
 
     /// Upload a snapshot of the saves here, for work that needs it in the
     /// cloud and that the user may call off: `may` is asked before anything
-    /// is sent, and again right before the snapshot goes up. When that or
-    /// anything else ends this, the snapshot was never made: it doesn't wait,
-    /// and this device is at what it was at. Except for one that has to be
-    /// finished, as its manifest may be in the cloud, or that is worth
-    /// finishing, as some of its packs are and `may` still says yes.
+    /// is sent, and again right before the snapshot goes up. What waited
+    /// has gone first ([`super::versions`]). The snapshot is made aside, not in the queue, and nothing
+    /// notes it until it is in the cloud: when `may` or anything else ends
+    /// this, or the program, it was never made, and nothing of it is sent
+    /// later. Except for one that has to be finished, as its manifest may be
+    /// in the cloud, or that is worth finishing, as some of its packs are and
+    /// `may` still says yes: that one waits in the queue.
     pub(super) fn push_while(&mut self, local: &LocalState, shot: Shot, may: May) -> Result<Outcome> {
         may()?;
-        // Before there is a snapshot: this can take a while, and one that
-        // waits by then would go up later if the program ended here.
         ready_to_write(self.cloud, &mut self.line, Some(&*self.game))?;
-        let before = At::now(self.key())?;
-        let manifest = self.stage(local, shot)?;
-        let sent = flush_while(self.cloud, &mut self.line, Some(&*self.game), Some(local.pack_files()), may);
-        if sent.is_err() {
-            let dir = queue_dir(self.key());
-            let waits = saves::was_shown(&dir, &manifest.id) || (saves::partly_sent(&dir, &manifest) && may().is_ok());
-            if !waits {
-                if let Err(e) = take_back(self.key(), &manifest, before) {
-                    log(format!("{}: {} couldn't be taken back: {e:#}", self.key(), manifest.id));
+        let work = saves::Workspace::new(&paths::staging_dir())?;
+        let dir = work.path();
+        let shot = self.based(local, shot);
+        let mut manifest = make_aside(self.ctx, &self.game, &self.line.place, &self.line.view, local, &shot, dir)?;
+        let key = self.key().to_string();
+        // Once it begins to go up, its count is this device's: never given
+        // to other saves, whatever happens next. Only while its manifest
+        // surely isn't in the cloud is it given back: the mark that it may be
+        // is written before it ([`saves::publish`]), in a folder nobody else
+        // touches.
+        let count = manifest.vv.get(&manifest.device_id);
+        let had = std::cell::Cell::new(None);
+        let go = || {
+            may()?;
+            state::update_game(&key, |g| {
+                had.set(Some(g.counter));
+                g.counter = g.counter.max(count);
+            })
+        };
+        match publish_aside(self.cloud, &mut self.line, &mut manifest, dir, local.pack_files(), &go) {
+            Ok(()) => {
+                sent_from_here(&key, &manifest, &local.left_out)?;
+                Ok(Outcome::Uploaded { id: manifest.id })
+            }
+            Err(e) => {
+                let shown = saves::was_shown(dir, &manifest.id);
+                if shown || (saves::partly_sent(dir, &manifest) && may().is_ok()) {
+                    match queue_aside(&key, dir, &manifest, &local.left_out) {
+                        Ok(()) => log(format!("{key}: {} waits to be finished ({e:#})", manifest.id)),
+                        Err(q) => log(format!("{key}: {} couldn't be put in the queue: {q:#}", manifest.id)),
+                    }
+                } else if let Some(had) = had.get() {
+                    let _ = state::update_game(&key, |g| {
+                        if g.counter == count {
+                            g.counter = had;
+                        }
+                    });
                 }
+                Err(e)
             }
         }
-        sent.map(|_| Outcome::Uploaded { id: manifest.id })
     }
 
     /// Save the saves here beside the history, unless the cloud already has

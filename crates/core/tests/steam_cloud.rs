@@ -1272,7 +1272,7 @@ fn turned_off_while_a_hand_over_waits_its_turn() {
 fn a_backup_is_called_off_at_any_question() {
     let (_one, tmp, _runner) = bench();
     // How often it is asked, and what it sends when nobody calls it off.
-    for (before, paused, questions, all) in [(Before::TwoWait, false, 7, 3), (Before::BackedUp, false, 2, 0), (Before::PlayedOn, true, 1, 0)] {
+    for (before, paused, questions, all) in [(Before::TwoWait, false, 6, 3), (Before::BackedUp, false, 2, 0), (Before::PlayedOn, true, 1, 0)] {
         for n in 1..=questions + 1usize {
             let (d, _) = about_to_hand_over(tmp.path(), &format!("Q-{before:?}-{n}"), before, Way::File);
             let (ctx, game, then) = (d.ctx(), d.entry(), d.things());
@@ -1356,6 +1356,215 @@ fn a_backup_by_hand_waits_for_the_cloud() {
         assert_eq!((now.len(), queued().len()), (then.in_the_cloud.len() + 1, 0), "{fails}");
         assert_eq!(now.iter().find(|s| s.id == id).unwrap().comment, "by hand, again", "{fails}");
     }
+}
+
+/// The files this device has of versions of the game that are being made
+/// or wait, wherever they are: in the queue and in its working folders.
+fn kept_here(ends: &str) -> Vec<PathBuf> {
+    fn walk(dir: &Path, ends: &str, out: &mut Vec<PathBuf>) {
+        for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = e.path();
+            let name = e.file_name().to_string_lossy().into_owned();
+            match path.is_dir() {
+                true => walk(&path, ends, out),
+                false if name.strip_suffix(ends).is_some_and(v2::is_snapshot_id) => out.push(path),
+                false => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(&paths::pending_dir().join(KEY), ends, &mut out);
+    walk(&paths::staging_dir(), ends, &mut out);
+    out
+}
+
+/// This device's count in each version it made of the game, in the cloud
+/// or waiting here, smallest first. A count is never given twice: two
+/// different saves would look like one change.
+fn counts(d: &Device) -> Vec<u64> {
+    let me = d.cfg().device.id;
+    let mut manifests: Vec<Vec<u8>> = d
+        .store
+        .inner
+        .paths()
+        .into_iter()
+        .filter(|p| p.strip_prefix("games/fake-game/saves/main/").and_then(|p| p.strip_suffix(".json")).is_some_and(v2::is_snapshot_id))
+        .map(|p| d.store.inner.read(&p).unwrap().unwrap())
+        .collect();
+    let queue = paths::pending_dir().join(KEY);
+    manifests.extend(queued().iter().map(|id| fs::read(queue.join(format!("{id}.json"))).unwrap()));
+    let mut counts: Vec<u64> = manifests
+        .iter()
+        .map(|m| serde_json::from_slice::<v2::Manifest>(m).unwrap())
+        .filter(|m| m.device_id == me && !m.is_side())
+        .map(|m| m.vv.get(&me))
+        .collect();
+    counts.sort();
+    counts
+}
+
+/// After `then`, nothing went up or waits that wasn't there or waiting
+/// already, and this device is at what it was at.
+fn nothing_new(then: &Things, now: &Things) -> Vec<String> {
+    let known = |id: &String| then.in_the_cloud.contains(id) || then.waiting.contains(id);
+    let mut says: Vec<String> = now.in_the_cloud.iter().chain(&now.waiting).filter(|id| !known(id)).map(|id| format!("{id} is new")).collect();
+    if now.at != then.at {
+        says.push(format!("this device is at {:?} instead of {:?}", now.at, then.at));
+    }
+    says
+}
+
+/// Then the user plays on and backs up by hand while syncing is paused, and
+/// what waits goes up: no count of this device is given twice.
+fn counted_once(d: &Device, said: &str) {
+    d.steam.save("slot1.sav", "later");
+    pause::pause().unwrap();
+    assert!(matches!(sync::backup_now(&d.ctx(), &d.entry(), "by hand").unwrap(), Outcome::Queued { .. }), "{said}");
+    pause::resume().unwrap();
+    sync::flush_pending(d.ctx().cloud().unwrap(), KEY).unwrap();
+    let counts = counts(d);
+    let mut once = counts.clone();
+    once.dedup();
+    assert_eq!(counts, once, "{said}");
+}
+
+/// A backup called off once its version was made leaves nothing that the
+/// background could send later, also when a file of that version can't be
+/// removed at that moment (another program has it open, and lets it be read
+/// and written but not deleted). Once the file is free again, the waiting
+/// versions go up: only the ones that waited before.
+#[cfg(windows)]
+#[test]
+fn a_backup_called_off_leaves_nothing_to_send() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let (_one, tmp, _runner) = bench();
+    for before in [Before::PlayedOn, Before::TwoWait] {
+        let (d, _) = about_to_hand_over(tmp.path(), &format!("L-{before:?}"), before, Way::File);
+        let (ctx, game, then) = (d.ctx(), d.entry(), d.things());
+        let old = kept_here(".json");
+        let held = std::cell::RefCell::new(Vec::new());
+        let done = sync::backup_while(&ctx, &game, "kept", &|| {
+            let made: Vec<PathBuf> = kept_here(".json").into_iter().filter(|p| !old.contains(p)).collect();
+            if made.is_empty() {
+                return Ok(());
+            }
+            // FILE_SHARE_READ | FILE_SHARE_WRITE, not FILE_SHARE_DELETE.
+            held.borrow_mut().extend(made.iter().map(|p| fs::OpenOptions::new().read(true).share_mode(3).open(p).unwrap()));
+            backup_off();
+            Err(anyhow::anyhow!("called off"))
+        });
+        assert!(done.is_err_and(|e| e.to_string() == "called off"), "{before:?}");
+        assert!(!held.borrow().is_empty(), "{before:?}");
+        drop(held);
+        sync::flush_pending(ctx.cloud().unwrap(), KEY).unwrap();
+        let wrong = nothing_new(&then, &d.things());
+        assert!(wrong.is_empty(), "{before:?}: {}", wrong.join("; "));
+    }
+}
+
+/// A program that ends at any question of a backup (here: one that stops
+/// there) leaves nothing of the version it was making for the background to
+/// send later: only what waited before goes up.
+#[test]
+fn a_backup_ended_at_any_question_leaves_nothing_to_send() {
+    let (_one, tmp, _runner) = bench();
+    for before in [Before::PlayedOn, Before::TwoWait] {
+        for n in 1.. {
+            let (d, _) = about_to_hand_over(tmp.path(), &format!("E-{before:?}-{n}"), before, Way::File);
+            let (ctx, game, then) = (d.ctx(), d.entry(), d.things());
+            let asked = std::cell::Cell::new(0);
+            let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                sync::backup_while(&ctx, &game, "kept", &|| {
+                    asked.set(asked.get() + 1);
+                    if asked.get() == n {
+                        std::panic::panic_any("the program ends here");
+                    }
+                    Ok(())
+                })
+            }));
+            if asked.get() < n {
+                assert!(n > 1 && ended.is_ok_and(|done| done.is_ok()), "{before:?}, question {n}");
+                break;
+            }
+            assert!(ended.is_err(), "{before:?}, question {n}");
+            sync::flush_pending(ctx.cloud().unwrap(), KEY).unwrap();
+            let wrong = nothing_new(&then, &d.things());
+            assert!(wrong.is_empty(), "{before:?}, question {n}: {}", wrong.join("; "));
+        }
+    }
+}
+
+/// When the mark that says a version's manifest may be in the cloud can't
+/// be written, the manifest doesn't go there either. Otherwise the version
+/// could be in the cloud while this device takes back its count, and give
+/// it again to other saves. Here the connection goes when the version is
+/// kept (its last step), in both ways of handing over.
+#[test]
+fn a_version_never_goes_up_without_its_mark() {
+    let (_one, tmp, _runner) = bench();
+    for (n, way) in [Way::Plugin { wrapper: true }, Way::File].into_iter().enumerate() {
+        let said = format!("{way:?}");
+        let (d, hands) = about_to_hand_over(tmp.path(), &format!("M-{n}"), Before::PlayedOn, way);
+        let (then, old) = (d.things(), kept_here(".zip"));
+        d.store.during_upload(move || {
+            for zip in kept_here(".zip").into_iter().filter(|z| !old.contains(z)) {
+                fs::create_dir_all(zip.with_extension("shown")).unwrap();
+            }
+        });
+        d.store.fail(nth(1, |r| r.contains(".pin.json")), Failure::Away);
+        assert!(hand_over(&d.ctx(), &hands, way).is_err(), "{said}");
+        let now = d.things();
+        let made: Vec<&String> = now.in_the_cloud.iter().chain(&now.waiting).filter(|id| !then.in_the_cloud.contains(id)).collect();
+        // Either it went up and waits to be finished, this device being at
+        // it, or nothing of it is anywhere.
+        match made.as_slice() {
+            [] => assert_eq!(now, then, "{said}"),
+            [id] => assert_eq!((&now.waiting, now.at.as_ref()), (&vec![(*id).clone()], Some(*id)), "{said}"),
+            _ => panic!("{said}: {made:?}"),
+        }
+        // What was to fail and didn't get to it.
+        *d.store.fails.lock().unwrap() = None;
+        counted_once(&d, &said);
+    }
+}
+
+/// A version whose manifest went up, and then the connection went: it waits
+/// to be finished, with its count. Once it is through, a backup made while
+/// syncing is paused doesn't get that count again.
+#[test]
+fn a_version_that_waits_keeps_its_count() {
+    let (_one, tmp, _runner) = bench();
+    for (n, way) in [Way::Plugin { wrapper: true }, Way::File].into_iter().enumerate() {
+        let said = format!("{way:?}");
+        let (d, hands) = about_to_hand_over(tmp.path(), &format!("W-{n}"), Before::PlayedOn, way);
+        d.store.fail(nth(1, |r| r.contains(".pin.json")), Failure::Away);
+        assert!(hand_over(&d.ctx(), &hands, way).is_err(), "{said}");
+        assert_eq!(queued().len(), 1, "{said}");
+        assert_eq!(sync::flush_pending(d.ctx().cloud().unwrap(), KEY).unwrap(), 1, "{said}");
+        counted_once(&d, &said);
+    }
+}
+
+/// A version that went up, after which this device couldn't write down that
+/// it is at it: the count it was given isn't given again.
+#[test]
+fn a_version_that_went_up_keeps_its_count() {
+    let (_one, tmp, _runner) = bench();
+    let (d, _) = about_to_hand_over(tmp.path(), "K", Before::PlayedOn, Way::File);
+    let (ctx, game) = (d.ctx(), d.entry());
+    let (file, aside) = (paths::state_file(), paths::state_file().with_extension("aside"));
+    let (f, a) = (file.clone(), aside.clone());
+    // The last request: from then on the state can't be written.
+    d.store.during(nth(1, |r| r.contains(".pin.json")), move || {
+        fs::rename(&f, &a).unwrap();
+        fs::create_dir(&f).unwrap();
+    });
+    let done = sync::backup_while(&ctx, &game, "kept", &|| Ok(()));
+    fs::remove_dir(&file).unwrap();
+    fs::rename(&aside, &file).unwrap();
+    assert!(done.is_err());
+    assert_eq!(d.versions().len(), 2);
+    counted_once(&d, "state not written");
 }
 
 /// Taking over and handing back with a Steam plugin: Steam turns Steam Cloud

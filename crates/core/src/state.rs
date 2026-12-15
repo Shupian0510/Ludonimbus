@@ -348,12 +348,6 @@ pub fn game(key: &str) -> GameState {
     read().games.get(key).cloned().unwrap_or_default()
 }
 
-/// [`game`] for what may be written back later: an unreadable file is an
-/// error, not an empty state.
-pub(crate) fn try_game(key: &str) -> Result<GameState> {
-    Ok(try_read(&paths::state_file())?.games.remove(key).unwrap_or_default())
-}
-
 pub fn update<T>(f: impl FnOnce(&mut State) -> T) -> Result<T> {
     // Named once: what is read and what is written are the same file.
     let path = paths::state_file();

@@ -478,7 +478,10 @@ pub fn publish(store: &dyn Store, place: &Place, cache: &mut LineCache, manifest
             let _ = std::fs::write(sent_mark(dir, pack), b"");
         }
     }
-    let _ = std::fs::write(shown_mark(dir, &manifest.id), b"");
+    // Without the mark nobody could tell later that the manifest may be in
+    // the cloud: it doesn't go there then.
+    std::fs::write(shown_mark(dir, &manifest.id), b"")
+        .with_context(|| crate::tr!("无法记下版本 {} 已开始上传", "Can't note that the version {} is being uploaded", manifest.id))?;
     line::write_manifest(store, home, manifest)?;
     let verified = (|| -> Result<Vec<(String, String)>> {
         let (missing, present) = packs::gone_since(store, &place.folders, manifest)?;

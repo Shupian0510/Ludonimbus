@@ -19,6 +19,7 @@ use crate::snapshot::{self, SnapshotMeta, Trigger};
 use crate::{paths, state, util};
 use anyhow::Result;
 use chrono::{Duration, Utc};
+use std::path::Path;
 
 /// The save files of a game on this device, for putting back a pack that a
 /// waiting version borrows and another device cleaned up while it waited
@@ -119,10 +120,10 @@ pub(super) fn other_lines_of(cloud: &Cloud, here: &Place) -> Result<Vec<(Place, 
 /// found nowhere is a [`packs::MissingPack`].
 ///
 /// `may` is asked once all of that is ready, right before the version goes
-/// up ([`flush_while`]).
-fn publish_queued(cloud: &Cloud, line: &mut OpenLine, m: &mut Manifest, from_06: bool, here: &mut FilesHere, may: May) -> Result<()> {
+/// up ([`flush_while`]). `dir` is where it waits: the queue, but for one
+/// made aside ([`publish_aside`]).
+fn publish_queued(cloud: &Cloud, line: &mut OpenLine, m: &mut Manifest, from_06: bool, dir: &Path, here: &mut FilesHere, may: May) -> Result<()> {
     let key = line.key.clone();
-    let dir = queue_dir(&key);
     // Another process of this device uploaded it meanwhile and took it off
     // the queue.
     if !dir.join(format!("{}.json", m.id)).is_file() {
@@ -140,14 +141,14 @@ fn publish_queued(cloud: &Cloud, line: &mut OpenLine, m: &mut Manifest, from_06:
         });
     }
     let borrows = packs::borrows(m);
-    if borrows && seen.is_none() && !saves::was_shown(&dir, &m.id) && waited_too_long(m, &line.view) {
+    if borrows && seen.is_none() && !saves::was_shown(dir, &m.id) && waited_too_long(m, &line.view) {
         let local = here.get().unwrap_or_default().to_vec();
         let zips = repair_zips(&key);
         let others = other_lines_of(cloud, &line.place)?;
         let mut lines: Vec<(&Place, &LineView)> = vec![(&line.place, &line.view)];
         lines.extend(others.iter().map(|(p, v)| (p, v)));
         let sources = saves::Sources { local: &local, zips: &zips };
-        if let Some(whole) = saves::repair_queued(cloud.files(), &lines, &line.place, m, sources, &dir, &paths::staging_dir())? {
+        if let Some(whole) = saves::repair_queued(cloud.files(), &lines, &line.place, m, sources, dir, &paths::staging_dir())? {
             log(format!("{key}: {} took files from packs that are gone; it takes them from elsewhere now", m.id));
             *m = whole;
             util::atomic_write(&dir.join(format!("{}.json", m.id)), &serde_json::to_vec(m)?)?;
@@ -158,7 +159,7 @@ fn publish_queued(cloud: &Cloud, line: &mut OpenLine, m: &mut Manifest, from_06:
         false => Vec::new(),
     };
     may()?;
-    match saves::publish(cloud.files(), &line.place, &mut line.cache, m, &dir, &files, cloud.device_id()) {
+    match saves::publish(cloud.files(), &line.place, &mut line.cache, m, dir, &files, cloud.device_id()) {
         Ok(()) => {}
         Err(e) if packs::missing_pack(&e).is_some() => {
             // The manifest was in the cloud for a moment, and stays as it is:
@@ -170,7 +171,7 @@ fn publish_queued(cloud: &Cloud, line: &mut OpenLine, m: &mut Manifest, from_06:
             let sources = saves::Sources { local: &files, zips: &zips };
             match saves::put_back(cloud.files(), &lines, &line.place, m, None, sources, &paths::staging_dir(), cloud.device_id(), Utc::now())? {
                 saves::Repair::Lost(_) => return Err(e),
-                _ => saves::publish(cloud.files(), &line.place, &mut line.cache, m, &dir, &files, cloud.device_id())?,
+                _ => saves::publish(cloud.files(), &line.place, &mut line.cache, m, dir, &files, cloud.device_id())?,
             }
         }
         Err(e) => return Err(e),
@@ -245,9 +246,9 @@ pub(super) fn flush_while(cloud: &Cloud, line: &mut OpenLine, game: Option<&Game
         Some(files) => FilesHere::scanned(&key, files),
         None => FilesHere::new(&key, game),
     };
-    let n = waiting.len();
+    let (n, dir) = (waiting.len(), queue_dir(&key));
     for (mut m, old) in waiting {
-        let done = match publish_queued(cloud, line, &mut m, old, &mut here, may) {
+        let done = match publish_queued(cloud, line, &mut m, old, &dir, &mut here, may) {
             Err(e) if here.lost(&e) => set_aside(line, &m, &e),
             other => other.and_then(|_| unqueue(&line.key, &m)),
         };
@@ -260,6 +261,16 @@ pub(super) fn flush_while(cloud: &Cloud, line: &mut OpenLine, game: Option<&Game
     Ok(n)
 }
 
+/// Upload `m`, a version of the saves `here` made aside in `dir`
+/// ([`super::queue::make_aside`]), asking `may` right before it goes up.
+/// The line is remembered with it once it is there.
+pub(super) fn publish_aside(cloud: &Cloud, line: &mut OpenLine, m: &mut Manifest, dir: &Path, here: Vec<packs::LocalFile>, may: May) -> Result<()> {
+    let key = line.key.clone();
+    let done = publish_queued(cloud, line, m, false, dir, &mut FilesHere::scanned(&key, here), may);
+    line.remember();
+    done
+}
+
 /// Upload one waiting version (nothing when another process did already).
 /// It stays in the queue until [`drop_pending`].
 pub fn upload_pending(cloud: &Cloud, m: &SnapshotMeta) -> Result<()> {
@@ -269,7 +280,7 @@ pub fn upload_pending(cloud: &Cloud, m: &SnapshotMeta) -> Result<()> {
     let _lock = lock_game(key, &Gate::default())?;
     let mut line = cloud.open(key)?;
     ready_to_write(cloud, &mut line, None)?;
-    let done = publish_queued(cloud, &mut line, &mut manifest, old, &mut FilesHere::new(key, None), &|| Ok(()));
+    let done = publish_queued(cloud, &mut line, &mut manifest, old, &queue_dir(key), &mut FilesHere::new(key, None), &|| Ok(()));
     line.remember();
     done
 }
