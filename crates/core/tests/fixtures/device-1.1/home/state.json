@@ -1,0 +1,79 @@
+{
+  "games": {
+    "duel-game": {
+      "lastSyncedId": "01M9XJZYSP3HH1P0DRRXNE5Q18",
+      "lastSyncedHash": "966d1146376792bdec22ecbb084d2349170aed470b5b1608f2cdc3b2930a2459",
+      "lastSyncAt": "2026-12-15T19:31:11.810952810Z",
+      "lastSyncedDevice": "PC-A",
+      "lastSyncedVv": {
+        "d-01m9xjzyryzgb4t8de87h640yb": 1
+      },
+      "counter": 1,
+      "line": {
+        "game": "duel-game",
+        "line": "main",
+        "folders": [
+          "duel-game"
+        ],
+        "dirs": [
+          "games/duel-game/saves/main"
+        ],
+        "checkedAt": "2026-12-15T19:31:11.815247329Z"
+      },
+      "cleanedAt": "2026-12-15T19:31:11.823150483Z",
+      "conflict": {
+        "cloudId": "01M9XJZYW84AYF7EN2DAMGFHWD",
+        "cloudDevice": "PC-B",
+        "cloudCreatedAt": "2026-12-15T19:31:11.880566497Z",
+        "localHash": "a032bd104a310d67489f8e00231a1274c7385b773dba7ed1894bfd232830f4e7",
+        "detectedAt": "2026-12-15T19:31:11.925976980Z",
+        "candidates": [
+          "01M9XJZYW84AYF7EN2DAMGFHWD"
+        ],
+        "localIsCandidate": true
+      },
+      "lastError": null,
+      "pending": [],
+      "cloudDefUploaded": true,
+      "lastCheck": null,
+      "artCheckedAt": "2026-12-15T19:31:11.927479415Z"
+    },
+    "test-game": {
+      "lastSyncedId": "01M9XJZZ27395JY7P6E5M4YR6T",
+      "lastSyncedHash": "ce5d013baeb6280efe15dd462325ced740badad0a0064a98d8f847f095161185",
+      "lastSyncAt": "2026-12-15T19:31:12.074011700Z",
+      "lastSyncedDevice": "PC-A",
+      "lastSyncedVv": {
+        "d-01m9xjzyryzgb4t8de87h640yb": 4
+      },
+      "counter": 4,
+      "line": {
+        "game": "test-game",
+        "line": "main",
+        "folders": [
+          "test-game"
+        ],
+        "dirs": [
+          "games/test-game/saves/main"
+        ],
+        "checkedAt": "2026-12-15T19:31:11.958376948Z"
+      },
+      "cleanedAt": "2026-12-15T19:31:11.968350307Z",
+      "conflict": null,
+      "lastError": null,
+      "pending": [
+        "01M9XJZZ0FTCNQSBK2S9ZTBRG1",
+        "01M9XJZZ1DDJSBRC3CMWCWJCVY",
+        "01M9XJZZ27395JY7P6E5M4YR6T"
+      ],
+      "cloudDefUploaded": true,
+      "lastCheck": null,
+      "artCheckedAt": "2026-12-15T19:31:11.967318984Z"
+    }
+  },
+  "deviceSeenAt": "2026-12-15T19:31:11.963683500Z",
+  "cloud": {
+    "layout": 2,
+    "checkedAt": "2026-12-15T19:31:11.813747642Z"
+  }
+}

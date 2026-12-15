@@ -1,0 +1,35 @@
+{
+  "key": "test-game",
+  "name": "My Test Game",
+  "title": "Test Game",
+  "adapter": null,
+  "saves": [
+    "{install}/save/**"
+  ],
+  "exclude": [
+    "{install}/save/cache/**"
+  ],
+  "waitFor": [
+    "launcher.exe"
+  ],
+  "roots": {
+    "cfg": "{install}/cfg"
+  },
+  "ludusaviTitle": null,
+  "source": "Indie",
+  "ids": [
+    "name:pc:testgame"
+  ],
+  "playtimeFix": {
+    "excluded": [
+      "epic|account-1|test"
+    ],
+    "linked": [
+      {
+        "source": "steam",
+        "title": "3000000002"
+      }
+    ],
+    "at": "2026-12-01T09:00:00Z"
+  }
+}

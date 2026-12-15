@@ -1,0 +1,19 @@
+{
+  "id": "d-01m9xjzyrws3a9eg4vrpkgh971",
+  "name": "PC-B",
+  "os": "linux x86_64",
+  "appVersion": "1.1.1",
+  "lastSeen": "2026-12-15T19:31:11.887901858Z",
+  "layout": 2,
+  "installs": [
+    {
+      "game": "duel-game",
+      "line": "main",
+      "dir": "games/duel-game/saves/main",
+      "synced": "01M9XJZYW84AYF7EN2DAMGFHWD",
+      "syncedAt": "2026-12-15T19:31:11.883452587Z",
+      "platform": "pc"
+    }
+  ],
+  "kind": "desktop"
+}
