@@ -234,6 +234,7 @@ fn versions_that_miss_a_pack() {
     let tmp = tempfile::tempdir().unwrap();
     device_record(&tmp.path().join("record"));
     too_old_to_borrow(&tmp.path().join("old"));
+    called_off_meanwhile(&tmp.path().join("called-off"));
     from_local_backups(&tmp.path().join("backups"));
     nowhere(&tmp.path().join("nowhere"));
     broken_newest(&tmp.path().join("broken"));
@@ -309,13 +310,7 @@ fn waiting(root: &Path) -> (Net, Device, String, String, BTreeMap<String, Vec<u8
 /// written once, complete.
 fn too_old_to_borrow(root: &Path) {
     let (store, a, first, waiting, held) = waiting(root);
-    // It waited 61 days...
-    let mut m: v2::Manifest = serde_json::from_slice(&fs::read(staged(&waiting)).unwrap()).unwrap();
-    m.created_at = Utc::now() - Duration::days(61);
-    fs::write(staged(&waiting), serde_json::to_vec(&m).unwrap()).unwrap();
-    // ...and the cloud no longer kept the first version's pack for it.
-    store.remove_all(&format!("{first}.zip"));
-    store.take();
+    wait_too_long(&store, &first, &waiting);
     assert_eq!(flush(&store), 1);
     let log = store.take();
     let looked = log.iter().position(|l| l.starts_with("list ") && l.ends_with("/packs")).expect("a look at the packs");
@@ -328,6 +323,36 @@ fn too_old_to_borrow(root: &Path) {
     assert_eq!(pulled(run(&store, Trigger::PreLaunch)), waiting);
     assert_eq!(b.saves(), held);
     drop(a);
+}
+
+/// `waiting` waited 61 days, and the cloud no longer kept the pack of
+/// `first` for it.
+fn wait_too_long(store: &Net, first: &str, waiting: &str) {
+    let mut m: v2::Manifest = serde_json::from_slice(&fs::read(staged(waiting)).unwrap()).unwrap();
+    m.created_at = Utc::now() - Duration::days(61);
+    fs::write(staged(waiting), serde_json::to_vec(&m).unwrap()).unwrap();
+    store.remove_all(&format!("{first}.zip"));
+    store.take();
+}
+
+/// The user calls off what it is sent for while its packs are looked at
+/// ([`sync::backup_while`]): it doesn't go up. It waits as before, and goes
+/// up whole later.
+fn called_off_meanwhile(root: &Path) {
+    let (store, _a, first, waiting, _) = waiting(root);
+    wait_too_long(&store, &first, &waiting);
+    let ctx = ctx(&store);
+    let looked = || store.log.lock().unwrap().iter().any(|l| l.starts_with("list ") && l.ends_with("/packs"));
+    let done = sync::backup_while(&ctx, &ctx.game(KEY).unwrap(), "", &|| match looked() {
+        true => Err(anyhow::anyhow!("called off")),
+        false => Ok(()),
+    });
+    let log = store.take();
+    assert!(done.is_err_and(|e| e.to_string() == "called off") && !log.iter().any(|l| l.starts_with("upload ")), "{log:#?}");
+    let waits: Vec<String> = sync::pending_metas(KEY).into_iter().map(|m| m.id).collect();
+    assert_eq!(waits, [waiting.as_str()]);
+    assert_eq!(flush(&store), 1);
+    assert_whole(&store, &waiting);
 }
 
 /// The same with the saves here moved on: what the version took from the

@@ -134,7 +134,7 @@ pub struct GameState {
     #[serde(skip_serializing_if = "Vv::is_empty")]
     pub last_synced_vv: Vv,
     /// The highest count this device used for itself on the game's save
-    /// line. Lost counts are found again in the line's snapshots.
+    /// lines. Lost counts are found again in the line's snapshots.
     #[serde(skip_serializing_if = "is_zero")]
     pub counter: u64,
     /// The game's save line in the cloud.

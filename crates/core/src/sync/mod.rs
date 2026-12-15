@@ -81,11 +81,11 @@ pub use publish::{drop_pending, flush_pending, upload_pending};
 pub use queue::{pending_keys, pending_metas, pending_zips, queue_files, queue_files_carrying, queued_bases, Foreign};
 pub(crate) use run::fresh;
 pub use run::{check, pulls_by_itself, sync, sync_with, upload};
-pub(crate) use savelines::{flush_queue, resume, start_over, tell_devices};
+pub(crate) use savelines::{flush_queue, resume, start_over, start_over_at, tell_devices};
 pub use savelines::{line_kind, lines, other_saves, take_from, use_line, LineChoice, LineInfo, LineKind, LineMember, OtherSave};
 pub use versions::{
-    apply_external, backup_now, delete_snapshot, delete_snapshots, deleted_snapshots, export_snapshot, keep_snapshots, purge_deleted, restore, restore_deleted,
-    set_snapshot_flags, undo, undoable, CopyOf, Refused,
+    apply_external, backup_now, backup_while, delete_snapshot, delete_snapshots, deleted_snapshots, export_snapshot, keep_snapshots, purge_deleted, restore,
+    restore_deleted, set_snapshot_flags, undo, undoable, CopyOf, Refused,
 };
 pub use withheld::{next_of, Withheld};
 
@@ -449,7 +449,7 @@ fn log(msg: impl AsRef<str>) {
 
 /// The cloud can't take what this device wants to write right now, and
 /// will later: it can't be reached, or another device is upgrading it.
-fn must_wait(e: &anyhow::Error) -> bool {
+pub(crate) fn must_wait(e: &anyhow::Error) -> bool {
     cloud::is_unavailable(e) || cloud::upgrade::is_busy(e)
 }
 
@@ -460,18 +460,21 @@ fn must_wait(e: &anyhow::Error) -> bool {
 /// ([`state::LeftOut`]); they are part of what the device is at, noted in
 /// the same step.
 fn mark_synced(key: &str, id: &str, vv: &Vv, hash: &str, device_name: &str, own_device: &str, left_out: &[String]) -> Result<()> {
-    state::update_game(key, |g| {
-        g.last_synced_id = Some(id.to_string());
-        g.last_synced_hash = Some(hash.to_string());
-        g.last_synced_vv = vv.clone();
-        g.counter = g.counter.max(vv.get(own_device));
-        g.last_sync_at = Some(Utc::now());
-        g.last_synced_device = Some(device_name.to_string());
-        g.conflict = None;
-        g.last_error = None;
-        g.behind = None;
-        g.left_out = (!left_out.is_empty()).then(|| state::LeftOut { of: id.to_string(), paths: left_out.to_vec() });
-    })
+    state::update_game(key, |g| note_synced(g, id, vv, hash, device_name, own_device, left_out))
+}
+
+/// [`mark_synced`] as part of a step that notes more.
+fn note_synced(g: &mut GameState, id: &str, vv: &Vv, hash: &str, device_name: &str, own_device: &str, left_out: &[String]) {
+    g.last_synced_id = Some(id.to_string());
+    g.last_synced_hash = Some(hash.to_string());
+    g.last_synced_vv = vv.clone();
+    g.counter = g.counter.max(vv.get(own_device));
+    g.last_sync_at = Some(Utc::now());
+    g.last_synced_device = Some(device_name.to_string());
+    g.conflict = None;
+    g.last_error = None;
+    g.behind = None;
+    g.left_out = (!left_out.is_empty()).then(|| state::LeftOut { of: id.to_string(), paths: left_out.to_vec() });
 }
 
 /// Remember what the saves here were (`back`) before the version `now`

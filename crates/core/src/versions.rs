@@ -213,14 +213,13 @@ impl From<&Suggestion> for Way {
 /// goes by ([`SyncChoice::at`]).
 fn go(cloud: &Cloud, key: &str, way: Way, at: Option<DateTime<Utc>>, declined: impl FnOnce(&mut Vec<String>)) -> Result<GameEntry> {
     let line = way.line.clone();
-    let entry = join::change(key, |g| {
+    let entry = sync::start_over_at(key, |g| {
         g.record = way.record;
         g.bind = way.bind;
         // Chosen: the device's default (a line of its own) doesn't apply.
         g.line = Some(way.line);
         declined(&mut g.declined);
     })?;
-    sync::start_over(key)?;
     state::update_game(key, |g| {
         g.choice_at = at.or(g.choice_at);
         g.to_follow = None;

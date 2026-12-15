@@ -586,14 +586,15 @@ pub fn refresh(cfg: &AppConfig, cloud: &Cloud) -> Result<Cached> {
         .filter_map(|cg| cfg.game(&cg.key).filter(|g| g.playtime_fix.at < cg.playtime_fix.at).map(|_| (cg.key.clone(), cg.playtime_fix.clone())))
         .collect();
     if !adopt.is_empty() || !fixes.is_empty() {
+        // `cfg` is from before the reading: what the user set here since stays.
         config::update(|cfg| {
             for (key, link) in &adopt {
-                if let Some(g) = cfg.game_mut(key) {
+                if let Some(g) = cfg.game_mut(key).filter(|g| g.game.is_none()) {
                     g.game = Some(link.clone());
                 }
             }
             for (key, fix) in &fixes {
-                if let Some(g) = cfg.game_mut(key) {
+                if let Some(g) = cfg.game_mut(key).filter(|g| g.playtime_fix.at < fix.at) {
                     g.playtime_fix = fix.clone();
                 }
             }

@@ -1265,8 +1265,15 @@ fn changed_by_another_program_as_the_cloud_goes_away_nothing_waits() {
             b.write("tale", "played on for the second time");
             let queue = paths::pending_dir().join("tale");
             let (synced, queued) = (state::game("tale").last_synced_id, tree(&queue));
-            let result = cloud.lost_while_another_program(step, || cloud.upload("tale").0);
+            let sent = std::cell::RefCell::new(Vec::new());
+            let result = cloud.lost_while_another_program(step, || {
+                let (result, requests) = cloud.upload("tale");
+                *sent.borrow_mut() = requests;
+                result
+            });
             let at = format!("{step}, {has} there, {waits} waiting");
+            let uploads: Vec<String> = sent.take().into_iter().filter(|r| r.starts_with("upload ")).collect();
+            assert!(uploads.is_empty(), "{at}: {uploads:?}");
             assert_eq!(waiting("tale"), waits, "{at}: {result:?}");
             assert!(tree(&queue) == queued, "{at}: what waits stays as it was");
             assert_eq!((held(&result), state::game("tale").last_synced_id), (why.clone(), synced), "{at}");

@@ -9,7 +9,7 @@ use super::carry::with_carried;
 use super::gate::Gate;
 use super::housekeeping::{best_effort_housekeeping, ring, tell_base};
 use super::lock::lock_game;
-use super::publish::{flush, ready_to_write};
+use super::publish::{flush, flush_while, ready_to_write, May};
 use super::queue::{stage_local, Played, Shot};
 use super::run::fresh;
 use super::session::Session;
@@ -34,7 +34,27 @@ use chrono::Utc;
 /// or there is a conflict to settle), so that keeping a save never decides
 /// anything for the user.
 pub fn backup_now(ctx: &Ctx, game: &GameEntry, comment: &str) -> Result<Outcome> {
+    back_up(ctx, game, comment, None)
+}
+
+/// [`backup_now`] as a step of something that needs the version in the cloud
+/// and that the user may call off while it runs (a hand-over from Steam
+/// Cloud, [`crate::steamcloud`]). Waiting for another sync of the game,
+/// reading the cloud and packing large saves can take minutes, so `may` is
+/// asked after each of them, for every version that goes up right before it
+/// does. What it fails with ends this, and from then on nothing is sent. A
+/// version already on its way is finished.
+///
+/// The version is in the cloud, or this fails and as a rule it was never
+/// made: it doesn't wait for the cloud ([`Session::push_while`]).
+pub fn backup_while(ctx: &Ctx, game: &GameEntry, comment: &str, may: &dyn Fn() -> Result<()>) -> Result<Outcome> {
+    back_up(ctx, game, comment, Some(may))
+}
+
+fn back_up(ctx: &Ctx, game: &GameEntry, comment: &str, may: Option<May>) -> Result<Outcome> {
+    let go_on = || may.map_or(Ok(()), |may| may());
     let _lock = lock_game(&game.key, &Gate::default())?;
+    go_on()?;
     let game = &fresh(ctx, game);
     let local = snapshot::local_state(game)?;
     if local.is_empty() {
@@ -43,7 +63,7 @@ pub fn backup_now(ctx: &Ctx, game: &GameEntry, comment: &str) -> Result<Outcome>
     let cloud = ctx.cloud()?;
     let mut s = match Session::open(ctx, cloud, game) {
         Ok(s) => s,
-        Err(e) if cloud::is_unavailable(&e) || crate::pause::is_paused_error(&e) => {
+        Err(e) if may.is_none() && (cloud::is_unavailable(&e) || crate::pause::is_paused_error(&e)) => {
             // Not reachable, or syncing is paused: it waits in the queue,
             // built on what this device synced last.
             let local = with_carried(None, game, None, false, local)?;
@@ -64,11 +84,12 @@ pub fn backup_now(ctx: &Ctx, game: &GameEntry, comment: &str) -> Result<Outcome>
         }
         Err(e) => return Err(e),
     };
-    flush(cloud, &mut s.line, Some(game), None)?;
+    flush_while(cloud, &mut s.line, Some(game), None, &go_on)?;
     let local = with_carried(Some(cloud), game, Some((&s.line.place, &s.line.view)), true, local)?;
     let same = s.line.view.snapshots.iter().rev().find(|x| x.content_hash == local.hash && !x.is_incomplete()).map(|x| x.id.clone());
     let outcome = if let Some(id) = same {
         ready_to_write(cloud, &mut s.line, Some(game))?;
+        go_on()?;
         saves::keep(cloud.files(), &s.line.place, &s.line.view, &id, comment, cloud.device_id(), Utc::now())?;
         Outcome::Uploaded { id }
     } else {
@@ -77,7 +98,11 @@ pub fn backup_now(ctx: &Ctx, game: &GameEntry, comment: &str) -> Result<Outcome>
             Action::Push { bases, parent } => Shot { bases, parent, ..Shot::default() },
             _ => Shot { parent: loc.base.as_ref().map(|b| b.id.clone()), side: true, ..Shot::default() },
         };
-        s.push(&local, Shot { trigger: Some(Trigger::Manual), comment: comment.to_string(), ..shot }, false)?
+        let shot = Shot { trigger: Some(Trigger::Manual), comment: comment.to_string(), ..shot };
+        match may {
+            Some(may) => s.push_while(&local, shot, may)?,
+            None => s.push(&local, shot, false)?,
+        }
     };
     best_effort_housekeeping(ctx, cloud, game);
     Ok(outcome)

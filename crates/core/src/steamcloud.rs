@@ -665,27 +665,128 @@ fn before_take_over() -> String {
 
 /// Step 4 of [`take_over`]: the saves as they are now are a kept version in
 /// the cloud. One with the same content is kept instead of uploading again.
-/// Fails unless the cloud has it; nothing is changed before the cloud was
-/// reached.
+/// Fails unless the cloud has it; as a rule no version of them waits for the
+/// cloud then ([`sync::backup_while`]). Once the user changed the game
+/// ([`look_again`]) nothing more goes there: what was sent can't be taken
+/// back. That is what this fails with then, also when something else went
+/// wrong.
 fn keep_before(ctx: &Ctx, game: &GameEntry) -> Result<()> {
+    let kept = keep_now(ctx, game);
+    look_again(game)?;
+    kept
+}
+
+fn keep_now(ctx: &Ctx, game: &GameEntry) -> Result<()> {
     let local = snapshot::local_state(game)?;
     if local.is_empty() {
         log(format!("{}: no saves yet, nothing to keep before taking over", game.key));
         return Ok(());
     }
-    // Reached, or nothing is changed (a version made now would wait in the
-    // queue instead).
+    // Reached, or nothing is changed.
     ctx.cloud()?.list_snapshots(&game.key)?;
-    match sync::backup_now(ctx, game, &before_take_over())? {
-        Outcome::Uploaded { id } => {
+    match sync::backup_while(ctx, game, &before_take_over(), &|| look_again(game)) {
+        Ok(Outcome::Uploaded { id }) => {
             log(format!("{}: kept {id} before taking over", game.key));
             Ok(())
         }
-        Outcome::Queued { reason, .. } => bail!(crate::tr!(
-            "接管前要先把现在的存档保存到云端，但现在连不上云盘：{reason}",
-            "Before taking over, the saves as they are now have to be in the cloud, and it can't be reached: {reason}"
+        Ok(other) => bail!("{other:?}"),
+        Err(e) if sync::must_wait(&e) || crate::pause::is_paused_error(&e) => bail!(crate::tr!(
+            "接管前要先把现在的存档保存到云端，但现在连不上云盘：{e:#}",
+            "Before taking over, the saves as they are now have to be in the cloud, and it can't be reached: {e:#}"
         )),
-        other => bail!("{other:?}"),
+        Err(e) => Err(e),
+    }
+}
+
+/// The user changed the game while it was being handed over: its backup was
+/// turned off, 「同步」 was taken back, or it was removed. What they set
+/// counts, and Steam is put back as it was before.
+#[derive(Debug)]
+pub struct ChangedMeanwhile {
+    pub game: String,
+    /// Steam Cloud had been turned off by then, and couldn't be turned on
+    /// again: the user has to, or nothing keeps the saves.
+    pub cloud_off: bool,
+}
+
+impl std::fmt::Display for ChangedMeanwhile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let text = match self.cloud_off {
+            false => crate::tr!(
+                "「{}」的设置在这期间改过，没有改成同步",
+                "The settings of \"{}\" were changed meanwhile, so it wasn't switched to sync",
+                self.game
+            ),
+            true => crate::tr!(
+                "「{}」的设置在这期间改过，但 Steam 云存档没能重新打开。请在 Steam 里右键这个游戏 → 属性 → 通用，打开「在 Steam 云中保留游戏存档」",
+                "The settings of \"{}\" were changed meanwhile, but Steam Cloud couldn't be turned on again. In Steam, right-click the game → Properties → General and turn on \"Keep game saves in the Steam Cloud\"",
+                self.game
+            ),
+        };
+        f.write_str(&text)
+    }
+}
+
+impl std::error::Error for ChangedMeanwhile {}
+
+impl ChangedMeanwhile {
+    fn of(game: &GameEntry) -> anyhow::Error {
+        ChangedMeanwhile { game: game.name.clone(), cloud_off: false }.into()
+    }
+}
+
+/// Whether the user still wants a game handed over that is set up like this
+/// `now`, and was like `then` when that began.
+fn still_wanted(then: &GameEntry, now: &GameEntry) -> bool {
+    let waits = |g: &GameEntry| g.store.as_ref().is_some_and(|s| s.wants_sync);
+    // Another program that was faster handing it over took it off the list too.
+    let managed = now.store.as_ref().is_some_and(|s| s.mode == StoreMode::Managed);
+    (now.auto_sync || !then.auto_sync) && (waits(now) || !waits(then) || managed)
+}
+
+/// [`still_wanted`], by the settings as they are on disk: the hand-over
+/// works with a copy of them, and keeping large saves takes minutes in which
+/// nothing stops the user from changing the game.
+fn look_again(then: &GameEntry) -> Result<()> {
+    match config::load()?.game(&then.key) {
+        Some(now) if still_wanted(then, now) => Ok(()),
+        _ => Err(ChangedMeanwhile::of(then)),
+    }
+}
+
+/// The last step of a hand-over: the entry is managed and syncs by itself,
+/// unless the user changed it meanwhile. With `wrapper` the launch options
+/// go through it now; `original` are the user's own.
+fn set_managed(then: &GameEntry, wrapper: bool, original: &Option<String>) -> Result<GameEntry> {
+    config::update(|cfg| {
+        let Some(g) = cfg.game_mut(&then.key).filter(|g| still_wanted(then, g)) else { return Err(ChangedMeanwhile::of(then)) };
+        if let Some(s) = g.store.as_mut() {
+            s.mode = StoreMode::Managed;
+            s.wants_sync = false;
+            if wrapper {
+                s.wrapper = true;
+                s.original_options = original.clone();
+            }
+        }
+        g.auto_sync = true;
+        Ok(g.clone())
+    })
+}
+
+/// The launch options couldn't be put back after a hand-over that wasn't
+/// finished: the entry says that they go through the wrapper, so that they
+/// are given back with the game ([`give_back_options`]).
+fn wrapper_stays(key: &str, original: &Option<String>, why: &anyhow::Error) {
+    log(format!("{key}: the launch options still go through the wrapper: {why:#}"));
+    let noted = games::update_game(key, |g| {
+        if let Some(s) = g.store.as_mut() {
+            s.wrapper = true;
+            s.original_options = original.clone();
+        }
+        Ok(())
+    });
+    if let Err(e) = noted {
+        log(format!("{key}: that couldn't be noted: {e:#}"));
     }
 }
 
@@ -706,8 +807,14 @@ fn keep_before(ctx: &Ctx, game: &GameEntry) -> Result<()> {
 ///    user's own behind `%command%`; theirs are remembered for the
 ///    hand-back. Without, the game is synced in the background ([`poll`]).
 /// 6. The entry is managed and syncs by itself.
+///
+/// What the user changes of the game meanwhile counts
+/// ([`ChangedMeanwhile`]): looked at first, again before anything of step 4
+/// goes to the cloud and once the saves are kept, and as the entry is
+/// written, which puts the launch options back.
 pub fn take_over(ctx: &Ctx, key: &str, wrapper: bool) -> Result<GameEntry> {
     let game = ctx.game(key)?;
+    look_again(&game)?;
     let link = store_link(&game)?.clone();
     let root = steam_root(&ctx.cfg)?;
     if wrapper {
@@ -733,17 +840,18 @@ pub fn take_over(ctx: &Ctx, key: &str, wrapper: bool) -> Result<GameEntry> {
     }
     let runner = paths::runner_exe();
     let mut original = link.original_options.clone();
+    let mut now = None;
     if wrapper {
         if !runner.is_file() {
             bail!(crate::tr!("找不到启动包装器 {}，请重新安装 Ludonimbus", "The launch wrapper {} is missing. Please reinstall Ludonimbus", runner.display()));
         }
         steam::can_set_launch_options(&root, &link.account, link.appid)?;
-        let now = steam::launch_options(&root, &link.account, link.appid)?;
+        now = steam::launch_options(&root, &link.account, link.appid)?;
         // Through the wrapper already (taken over before): the user's own
         // options are behind it.
         original = match now.as_deref().and_then(steam::parse_wrapped) {
             Some(w) => original.or_else(|| Some(w.original).filter(|o| !o.is_empty())),
-            None => now,
+            None => now.clone(),
         };
     }
     keep_before(ctx, &game)?;
@@ -751,18 +859,17 @@ pub fn take_over(ctx: &Ctx, key: &str, wrapper: bool) -> Result<GameEntry> {
         let options = steam::wrapper_options(&runner, key, original.as_deref().unwrap_or_default());
         steam::set_launch_options(&root, &link.account, link.appid, Some(&options))?;
     }
-    let entry = games::update_game(key, |g| {
-        if let Some(s) = g.store.as_mut() {
-            s.mode = StoreMode::Managed;
-            s.wants_sync = false;
+    let entry = match set_managed(&game, wrapper, &original) {
+        Ok(entry) => entry,
+        Err(e) => {
             if wrapper {
-                s.wrapper = true;
-                s.original_options = original.clone();
+                if let Err(why) = steam::set_launch_options(&root, &link.account, link.appid, now.as_deref()) {
+                    wrapper_stays(key, &original, &why);
+                }
             }
+            return Err(e);
         }
-        g.auto_sync = true;
-        Ok(())
-    })?;
+    };
     log(format!("{key}: taken over from Steam Cloud ({})", if wrapper { "through the wrapper" } else { "without the wrapper" }));
     tell(ctx, &entry);
     Ok(entry)
@@ -799,6 +906,28 @@ fn set_options_through(hands: &dyn SteamHands, link: &StoreLink, options: &str) 
     Ok(())
 }
 
+/// Steam Cloud on again for a game that stays with it after all. `false`
+/// when Steam didn't take that.
+fn cloud_on_again(hands: &dyn SteamHands, key: &str, link: &StoreLink) -> bool {
+    let on = hands.set_cloud(&link.account, link.appid, true).and_then(|r| match r.app_enabled || !r.available {
+        true => Ok(()),
+        false => Err(not_changed("Steam Cloud")),
+    });
+    if let Err(e) = &on {
+        log(format!("{key}: Steam Cloud couldn't be turned on again: {e:#}"));
+    }
+    on.is_ok()
+}
+
+/// `e`, which tells the user that Steam Cloud stayed off when they changed
+/// the game meanwhile and it did.
+fn with_cloud_off(e: anyhow::Error, cloud_off: bool) -> anyhow::Error {
+    match e.downcast::<ChangedMeanwhile>() {
+        Ok(c) => ChangedMeanwhile { cloud_off, ..c }.into(),
+        Err(e) => e,
+    }
+}
+
 /// [`take_over`] with Steam's own hands ([`SteamHands`], a Steam plugin),
 /// once the user confirmed that Steam Cloud is turned off for the game:
 ///
@@ -814,13 +943,18 @@ fn set_options_through(hands: &dyn SteamHands, link: &StoreLink, options: &str) 
 /// 6. With `wrapper`, Steam sets the launch options while it runs and they
 ///    read back as set; otherwise the switch is turned on again and this
 ///    fails.
-/// 7. The entry is managed.
+/// 7. The entry is managed; otherwise both go back to how they were and
+///    this fails.
 ///
-/// Nothing in Steam changes before step 5. When the plugin can't set launch
-/// options, the switch is turned off and the rest is [`take_over`]'s, in
-/// Steam's file with Steam closed (`STEAM_RUNNING:` while it runs).
+/// Nothing in Steam changes before step 5. What the user changes of the game
+/// meanwhile counts ([`ChangedMeanwhile`]): looked at before step 1, before
+/// anything of step 4 goes to the cloud, before step 5, and in step 7. When
+/// the plugin can't set launch options, the switch is turned off and the
+/// rest is [`take_over`]'s, in Steam's file with Steam closed
+/// (`STEAM_RUNNING:` while it runs).
 pub fn take_over_through(ctx: &Ctx, key: &str, wrapper: bool, hands: &dyn SteamHands) -> Result<GameEntry> {
     let game = ctx.game(key)?;
+    look_again(&game)?;
     let link = store_link(&game)?.clone();
     if let Some(reason) = busy(&game) {
         bail!(reason);
@@ -848,22 +982,27 @@ pub fn take_over_through(ctx: &Ctx, key: &str, wrapper: bool, hands: &dyn SteamH
         Ok(true)
     };
     if wrapper && !hands.sets_launch_options() {
-        // The launch options go into Steam's file, with Steam closed.
-        turn_off()?;
-        return take_over(ctx, key, true);
+        // The launch options go into Steam's file, with Steam closed. Steam
+        // Cloud stays off until then, unless the game stays with it.
+        let turned = turn_off()?;
+        return take_over(ctx, key, true).map_err(|e| match turned && e.is::<ChangedMeanwhile>() {
+            true => with_cloud_off(e, !cloud_on_again(hands, key, &link)),
+            false => e,
+        });
     }
     let runner = paths::runner_exe();
     let mut original = link.original_options.clone();
+    let mut current = None;
     if wrapper {
         if !runner.is_file() {
             bail!(crate::tr!("找不到启动包装器 {}，请重新安装 Ludonimbus", "The launch wrapper {} is missing. Please reinstall Ludonimbus", runner.display()));
         }
-        let current = options_now(root.as_deref(), &link, Some(&now));
+        current = options_now(root.as_deref(), &link, Some(&now));
         // Through the wrapper already (taken over before): the user's own
         // options are behind it.
         original = match current.as_deref().and_then(steam::parse_wrapped) {
             Some(w) => original.or_else(|| Some(w.original).filter(|o| !o.is_empty())),
-            None => current,
+            None => current.clone(),
         };
     }
     keep_before(ctx, &game)?;
@@ -872,25 +1011,23 @@ pub fn take_over_through(ctx: &Ctx, key: &str, wrapper: bool, hands: &dyn SteamH
         let options = steam::wrapper_options(&runner, key, original.as_deref().unwrap_or_default());
         if let Err(e) = set_options_through(hands, &link, &options) {
             if turned {
-                if let Err(back) = hands.set_cloud(&link.account, link.appid, true) {
-                    log(format!("{key}: Steam Cloud couldn't be turned on again: {back:#}"));
-                }
+                cloud_on_again(hands, key, &link);
             }
             return Err(e);
         }
     }
-    let entry = games::update_game(key, |g| {
-        if let Some(s) = g.store.as_mut() {
-            s.mode = StoreMode::Managed;
-            s.wants_sync = false;
+    let entry = match set_managed(&game, wrapper, &original) {
+        Ok(entry) => entry,
+        Err(e) => {
+            let cloud_off = turned && !cloud_on_again(hands, key, &link);
             if wrapper {
-                s.wrapper = true;
-                s.original_options = original.clone();
+                if let Err(why) = set_options_through(hands, &link, current.as_deref().unwrap_or_default()) {
+                    wrapper_stays(key, &original, &why);
+                }
             }
+            return Err(with_cloud_off(e, cloud_off));
         }
-        g.auto_sync = true;
-        Ok(())
-    })?;
+    };
     log(format!("{key}: taken over from Steam Cloud through Steam ({})", if wrapper { "through the wrapper" } else { "without the wrapper" }));
     tell(ctx, &entry);
     Ok(entry)
@@ -976,8 +1113,10 @@ pub fn plugin_hands(account: &str) -> Option<Box<dyn SteamHands>> {
 /// Hand over the games 「同步」 was chosen for inside Steam ([`want_sync`]),
 /// through the plugin there (`hands`): the ones that aren't being played nor
 /// synced (`begin` claims one). Tried again until it works; one that keeps
-/// failing stays as it is, with the reason where the panel shows it. Returns
-/// what became of each that is settled.
+/// failing stays as it is, with the reason where the panel shows it. One the
+/// user changed their mind about meanwhile is as they want it: nothing is
+/// said, unless Steam Cloud stayed off ([`ChangedMeanwhile`]). Returns what
+/// became of each that is settled.
 pub fn finish_wanted(
     ctx: &Ctx,
     tries: &std::sync::Mutex<Wanted>,
@@ -1000,12 +1139,17 @@ pub fn finish_wanted(
                 out.push((g.key.clone(), Ok(entry)));
             }
             Err(e) => {
-                log(format!("{}: not handed over yet: {e:#}", g.key));
-                if !lock().note(&g.key, &e) {
+                let changed = e.downcast_ref::<ChangedMeanwhile>().map(|c| c.cloud_off);
+                log(format!("{}: not handed over{}: {e:#}", g.key, if changed.is_some() { "" } else { " yet" }));
+                if changed.is_none() && !lock().note(&g.key, &e) {
                     continue;
                 }
                 lock().forget(&g.key);
-                let _ = want_sync(&g.key, false);
+                match changed {
+                    Some(false) => continue,
+                    Some(true) => {}
+                    None => drop(want_sync(&g.key, false)),
+                }
                 let why = crate::tr!("没有改成同步：{}", "Not switched to sync: {}", plain(&e));
                 let _ = state::update_game(&g.key, |s| s.last_error = Some(why.clone()));
                 out.push((g.key.clone(), Err(e)));

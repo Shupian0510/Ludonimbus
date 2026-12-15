@@ -406,8 +406,7 @@ pub(crate) fn at_its_folder(game: GameEntry) -> GameEntry {
 /// is another one now; its next sync is a first one.
 fn rebound(game: &GameEntry, binds: Vec<Bind>, why: &str) -> Result<GameEntry> {
     let key = game.key.as_str();
-    let noted = change(key, |g| g.bind = binds.clone()).and_then(|_| sync::start_over(key));
-    if let Err(e) = noted {
+    if let Err(e) = sync::start_over_at(key, |g| g.bind = binds.clone()) {
         log(format!("{key}: could not note its folders: {e:#}"));
         return Err(e);
     }
@@ -792,12 +791,11 @@ pub fn forget(ctx: &Ctx, game: &GameEntry) -> Result<bool> {
             ))
         })?;
     }
-    change(key, |g| {
+    sync::start_over_at(key, |g| {
         g.record = None;
         g.bind.clear();
         g.line = Some(library::MAIN_LINE.to_string());
     })?;
-    sync::start_over(key)?;
     crate::converted::forget(key);
     log(format!("{key}: its save location was changed; it keeps its saves apart again"));
     Ok(true)
