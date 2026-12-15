@@ -22,6 +22,7 @@ use crate::discover::match_key;
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use hints::{Hint, Places};
+use notify::event::ModifyKind;
 use notify::{EventKind, RecursiveMode, Watcher};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -517,15 +518,17 @@ impl Watch {
             if !matches!(ev.kind, EventKind::Create(_) | EventKind::Modify(_)) {
                 return;
             }
-            let created = matches!(ev.kind, EventKind::Create(_));
+            // Made here, or renamed or moved here (a folder: as a whole).
+            let created = matches!(ev.kind, EventKind::Create(_) | EventKind::Modify(ModifyKind::Name(_)));
             let mut map = sink.lock().unwrap();
             for p in ev.paths {
                 if is_noise(&p) {
                     continue;
                 }
                 // Linux watches a new folder only after this: files written
-                // into it before come without events of their own. So it is
-                // looked through now, and again at the end.
+                // into it before come without events of their own. A folder
+                // renamed or moved here comes alone, without its files. So it
+                // is looked through now, and again at the end.
                 if created && p.is_dir() {
                     for f in files_in(&p) {
                         *map.entry(f).or_insert(0) += 1;
