@@ -648,6 +648,13 @@ fn reset_markers() -> Result<()> {
     })
 }
 
+/// Which cloud is connected, as a short hash of its settings: tells whether
+/// it is still the same one, and nothing about it.
+pub fn fingerprint(cloud: &CloudConfig) -> String {
+    let what = serde_json::to_vec(cloud).unwrap_or_default();
+    blake3::hash(&what).to_hex()[..16].to_string()
+}
+
 /// Make `new` the active cloud. `secret` (a WebDAV password / S3 key) is
 /// saved first. The old cloud is remembered as `previous_cloud` so its data
 /// can be copied over with [`migrate_previous`].

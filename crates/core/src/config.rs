@@ -633,6 +633,14 @@ impl GameEntry {
     pub fn backup_only(&self) -> bool {
         self.store.as_ref().is_some_and(|s| s.mode != StoreMode::Managed)
     }
+
+    /// A game installed through Steam that is set to 「不备份」, whichever
+    /// [`StoreMode`] it had before: Ludonimbus leaves it alone, so 「全部同步」
+    /// does too. For any other game, auto-sync turned off only means that it
+    /// doesn't sync by itself; the user still can.
+    pub fn not_backed_up(&self) -> bool {
+        self.store.is_some() && !self.auto_sync
+    }
 }
 
 impl AppConfig {

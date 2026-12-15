@@ -10,7 +10,7 @@
 use super::carry::{carrying_from, known_base, local_here, lowercase};
 use super::gate::{Gate, GaveUp, Phase, Watched};
 use super::incomplete::{incomplete_error, keep_local_copy, note_missing};
-use super::publish::{flush, publish_aside, ready_to_write, May};
+use super::publish::{flush, flush_ready, publish_aside, ready_to_write, May};
 use super::queue::{make_aside, queue_aside, sent_from_here, stage_local, with_queue, Played, Shot};
 use super::{base_manifest, holding, local_of, log, mark_synced, must_wait, note_replaced, remember_base, Ctx, Outcome};
 use crate::cloud::decide::{self, Action, Local};
@@ -37,6 +37,8 @@ pub(super) struct Session<'a> {
     pub(super) line: OpenLine,
     /// Whoever waits for this sync, and whether they still do.
     pub(super) gate: Gate,
+    /// What came of [`Session::prepare`], for the next [`Session::push`].
+    prepared: Option<Result<()>>,
 }
 
 impl<'a> Session<'a> {
@@ -44,13 +46,13 @@ impl<'a> Session<'a> {
     /// a session reads or writes the cloud for the game.
     pub(super) fn open(ctx: &'a Ctx, cloud: &'a Cloud, game: &'a GameEntry) -> Result<Session<'a>> {
         crate::pause::check()?;
-        Ok(Session { ctx, cloud, game: Cow::Borrowed(game), line: cloud.open(&game.key)?, gate: Gate::default() })
+        Ok(Session { ctx, cloud, game: Cow::Borrowed(game), line: cloud.open(&game.key)?, gate: Gate::default(), prepared: None })
     }
 
     /// [`Session::open`] with the game's line as the caller just read it.
     pub(super) fn over(ctx: &'a Ctx, cloud: &'a Cloud, game: &'a GameEntry, line: OpenLine) -> Result<Session<'a>> {
         crate::pause::check()?;
-        Ok(Session { ctx, cloud, game: Cow::Borrowed(game), line, gate: Gate::default() })
+        Ok(Session { ctx, cloud, game: Cow::Borrowed(game), line, gate: Gate::default(), prepared: None })
     }
 
     fn key(&self) -> &str {
@@ -96,6 +98,25 @@ impl<'a> Session<'a> {
         Some(SnapshotSummary::of(&self.line.view.snapshots[i], self.line.view.heads.contains(&i)))
     }
 
+    /// Get the cloud ready for a version ([`ready_to_write`]) ahead of the
+    /// next [`Session::push`], which does it itself otherwise, once the saves
+    /// are packed. For a caller that has something to check right before the
+    /// upload: `push` then only packs the saves and sends them.
+    ///
+    /// One lost request is no reason to let the version wait: what fails is
+    /// tried once more, when `may` still allows it (what that fails with ends
+    /// this). If it fails again, `push` leaves its version in the queue.
+    pub(super) fn prepare(&mut self, may: &dyn Fn() -> Result<()>) -> Result<()> {
+        let mut ready = ready_to_write(self.cloud, &mut self.line, Some(&*self.game));
+        if let Err(e) = &ready {
+            log(format!("{}: getting the cloud ready failed, trying again: {e:#}", self.key()));
+            may()?;
+            ready = ready_to_write(self.cloud, &mut self.line, Some(&*self.game));
+        }
+        self.prepared = Some(ready);
+        Ok(())
+    }
+
     /// Queue a snapshot of the saves here ([`stage_local`]).
     fn stage(&self, local: &LocalState, shot: Shot) -> Result<Manifest> {
         stage_local(self.ctx, &self.game, &self.line.place, &self.line.view, local, &self.based(local, shot))
@@ -137,7 +158,12 @@ impl<'a> Session<'a> {
             return Ok(Outcome::Queued { id, reason: GaveUp.to_string() });
         }
         self.gate.set_phase(Phase::Uploading);
-        match flush(self.cloud, &mut self.line, Some(&*self.game), Some(local.pack_files())) {
+        let (game, files) = (Some(&*self.game), Some(local.pack_files()));
+        let sent = match self.prepared.take() {
+            Some(ready) => ready.and_then(|_| flush_ready(self.cloud, &mut self.line, game, files)),
+            None => flush(self.cloud, &mut self.line, game, files),
+        };
+        match sent {
             Ok(_) => Ok(Outcome::Uploaded { id }),
             Err(e) if must_wait(&e) => {
                 log(format!("{}: queued {id} ({e:#})", self.key()));

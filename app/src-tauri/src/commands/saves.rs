@@ -3,14 +3,14 @@
 //! to keep or give away; and the save files on this PC.
 
 use super::overview::{platform_marks, PlatformMark};
-use super::{blocking, restoring_while_running, with_free_game, with_free_line, with_game, CmdResult};
+use super::{blocking, hold_free, restoring_while_running, with_free_game, with_free_line, with_game, CmdResult};
 use anyhow::{anyhow, bail};
 use ludonimbus_core::cloud;
 use ludonimbus_core::config;
 use ludonimbus_core::saveplaces::{self, PlacesBefore, SaveFolders};
 use ludonimbus_core::snapshot::{self, SnapshotMeta, SnapshotSummary, Trigger};
 use ludonimbus_core::state;
-use ludonimbus_core::sync::{self, Ctx, LineKind, Outcome, Resolution, Seen, StatusReport};
+use ludonimbus_core::sync::{self, Ctx, LineKind, Outcome, Resolution, Seen, StatusReport, Withheld};
 use ludonimbus_core::{savelib, share};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -30,28 +30,47 @@ pub async fn check_game(app: tauri::AppHandle, key: String) -> CmdResult<StatusR
     .await
 }
 
-/// What 「全部同步」 did with one game: the saves here uploaded, nothing
-/// written into them ([`sync::upload`]), and how the game stands now.
+/// What 「全部同步」 did with one game.
 #[derive(Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct UploadResult {
-    outcome: Outcome,
-    check: StatusReport,
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum UploadResult {
+    /// The saves here uploaded, nothing written into them
+    /// ([`sync::upload`]), and how the game stands now.
+    Done { outcome: Outcome, check: StatusReport },
+    /// Nothing, and there is nothing to say: its backup was turned off, or
+    /// it left the library, since the list was made.
+    LeftAlone,
+    /// Nothing, nor is anything to be done with the games after it: another
+    /// cloud was connected since, or the settings can't be read (`why`).
+    Stopped { why: String },
 }
 
 /// One game of 「全部同步」: upload what changed here, then look at how it
 /// stands (newer saves in the cloud and conflicts are for the user to
-/// choose, game by game).
+/// choose, game by game). `cloud` is the one it was started for
+/// ([`super::overview::CloudView`]).
 #[tauri::command]
-pub async fn upload_game(key: String) -> CmdResult<UploadResult> {
-    blocking(move || {
+pub async fn upload_game(key: String, cloud: Option<String>) -> CmdResult<UploadResult> {
+    blocking(move || upload_one(&key, cloud.as_deref())).await
+}
+
+fn upload_one(key: &str, cloud: Option<&str>) -> anyhow::Result<UploadResult> {
+    let uploaded = sync::next_of(key, cloud).map_err(anyhow::Error::from).and_then(|(ctx, game)| {
         let running = ludonimbus_core::tr!("游戏正在运行，退出游戏后会自动同步", "The game is running; saves sync after you quit");
-        let outcome = with_free_game(&key, running, sync::upload)?;
-        let check = with_game(&key, |ctx, g| Ok(sync::check(ctx, g)))?;
-        sync::note_check(&key, &check);
-        Ok(UploadResult { outcome, check })
-    })
-    .await
+        let _busy = hold_free(&game, running)?;
+        sync::upload(&ctx, &game)
+    });
+    let outcome = match uploaded {
+        Ok(outcome) => outcome,
+        Err(e) => match Withheld::of(&e) {
+            Some(why) if why.ends_it() => return Ok(UploadResult::Stopped { why: why.to_string() }),
+            Some(_) => return Ok(UploadResult::LeftAlone),
+            None => return Err(e),
+        },
+    };
+    let check = with_game(key, |ctx, g| Ok(sync::check(ctx, g)))?;
+    sync::note_check(key, &check);
+    Ok(UploadResult::Done { outcome, check })
 }
 
 /// Sync a game now; `resolution` "local" or "cloud" when the user picked a
@@ -375,4 +394,70 @@ pub async fn reset_save_folders(key: String) -> CmdResult<PlacesBefore> {
 #[tauri::command]
 pub async fn put_back_save_folders(key: String, before: PlacesBefore) -> CmdResult<()> {
     blocking(move || saveplaces::put_back(&key, before)).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ludonimbus_core::config::{AppConfig, CloudConfig, GameEntry, StoreLink};
+    use std::fs;
+
+    fn change(f: impl FnOnce(&mut AppConfig)) {
+        config::update(|c| {
+            f(c);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    /// The page goes through the list it made when 「全部同步」 was pressed.
+    /// What is done with a game goes by the settings when it is its turn.
+    #[test]
+    fn a_game_of_sync_all_goes_by_the_settings_of_its_turn() {
+        // A scratch data folder (the one the other tests of the app use),
+        // never the real one.
+        let home = std::env::temp_dir().join(format!("ludonimbus-app-test-{}", std::process::id()));
+        std::env::set_var("LUDONIMBUS_HOME", &home);
+        let at = home.join("sync-all-test");
+        let _ = fs::remove_dir_all(&at);
+        let folder = |name: &str| {
+            fs::create_dir_all(at.join(name)).unwrap();
+            CloudConfig::LocalFolder { path: at.join(name) }
+        };
+        let game = |key: &str, store: Option<StoreLink>| {
+            let dir = at.join(key);
+            fs::create_dir_all(dir.join("save")).unwrap();
+            fs::write(dir.join("save").join("slot1.sav"), key).unwrap();
+            let exe = dir.join("ludonimbus-test-game.exe");
+            fs::write(&exe, b"exe").unwrap();
+            GameEntry { key: key.into(), name: key.into(), exe: Some(exe), saves: vec!["{install}/save/**".into()], store, ..Default::default() }
+        };
+        change(|c| {
+            c.cloud = folder("cloud");
+            c.steam.root = Some(at.join("steam"));
+            c.games = vec![game("own", None), game("steam", Some(StoreLink { appid: 4_000_000_001, ..Default::default() })), game("removed", None)];
+        });
+        let started = cloud::fingerprint(&config::load().unwrap().cloud);
+        let upload = |key: &str| upload_one(key, Some(&started)).unwrap();
+        let saves = |cloud: &str, key: &str| at.join(cloud).join("games").join(key).join("saves").exists();
+
+        change(|c| {
+            c.game_mut("own").unwrap().auto_sync = false;
+            c.game_mut("steam").unwrap().auto_sync = false;
+            c.games.retain(|g| g.key != "removed");
+        });
+        assert!(matches!(upload("own"), UploadResult::Done { outcome: Outcome::Uploaded { .. }, .. }));
+        assert!(matches!(upload("steam"), UploadResult::LeftAlone));
+        assert!(matches!(upload("removed"), UploadResult::LeftAlone));
+        assert_eq!(["own", "steam", "removed"].map(|key| saves("cloud", key)), [true, false, false]);
+
+        // Another cloud meanwhile: this one ends. What isn't for one cloud
+        // (the window's own upload) goes on in the one there is.
+        change(|c| c.cloud = folder("another"));
+        assert!(matches!(upload("own"), UploadResult::Stopped { why } if !why.is_empty()));
+        assert!(!saves("another", "own"));
+        assert!(matches!(upload_one("own", None).unwrap(), UploadResult::Done { outcome: Outcome::Uploaded { .. }, .. }));
+        assert!(saves("another", "own"));
+        let _ = fs::remove_dir_all(&at);
+    }
 }

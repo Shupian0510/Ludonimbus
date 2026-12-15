@@ -19,6 +19,8 @@ cargo test -p ludonimbus-core --test local_api --test sync_policy
 cargo test -p ludonimbus-core --test "sync_*" --test local_api --test saves_missing --test files_not_here --test cloud_import
 # 界面的类型和构建，约 9 秒。只看样子用 npm --prefix app run dev 预览模拟数据
 npm --prefix app run build
+# 电脑窗口自动上传时挑哪些游戏、什么时候再试，约 1 秒。界面目前只有这一组自动测试
+npm --prefix app test
 # 界面与 Rust 之间的类型，约 20 秒。去掉 export_bindings 就是桌面应用的全部测试
 cargo test -p ludonimbus-app export_bindings
 # 规范、导航和影响提示，约 13 秒
@@ -29,7 +31,7 @@ node --test scripts/check-engineering.test.mjs
 | 什么时候 | 跑到哪里 |
 |---|---|
 | 每改一处 | 专项。先看反例失败，再看它通过。Cargo 默认停在第一个失败的程序，加 `--no-fail-fast` 才能看全 |
-| 反例修好，改的是多个入口共用的规则 | 相邻入口。[影响表](feature-matrix.md)只是线索，[E1 的三个反例](roadmap/engineering-efficiency.md#e1)有两个照表选会漏掉 |
+| 反例修好，改的是多个入口共用的规则 | 相邻入口。[影响表](feature-matrix.md)只是线索，[E1 的三个反例](roadmap/engineering-efficiency.md#e1)当时有两个照表选会漏掉 |
 | 代码改动提 PR 前 | [AGENTS.md](../AGENTS.md#验证) 的完整回归，约 6 分钟。CI 再查 Linux、生成的类型和文档站 |
 | 改动涉及安装、更新、随应用分发的程序、启动包装器、打包脚本或平台集成 | 对应的安装包。合入 dev 后自动构建，未合并的分支按[发布流程](release-process.md)手动构建。只改核心逻辑时不需要 |
 | 发布 | [发布流程](release-process.md)和当期清单。前面都通过也不能省略 |
@@ -39,9 +41,9 @@ node --test scripts/check-engineering.test.mjs
 - 在 plugin-decky 目录执行 `npm ci`、`npm run check`、`npm test`、`npm run build` 和 `python3 -m unittest test_main`。收藏夹测试覆盖两个插件。在 plugin-millennium 目录执行 `npm ci`、`npm run check`、`npm run build`，或在 Windows 按开发说明打包。
 - 自动测试使用临时数据目录、假的 Steam、临时游戏和内存或临时文件夹云盘。测试会同时运行，文件只写进自己的临时目录，端口绑定 0 让系统分配，模拟的服务器先读完请求再回答。设置 LUDONIMBUS_HOME 的用例共享进程环境，需隔离或串行并还原，核心的单元测试用 `paths::TestEnv`。偶发失败要找到原因，不能靠重跑通过。构建通过不能证明按钮提交的意图正确。
 
-## 全部同步的验收目标（尚待实施）
+## 全部同步的验收目标
 
-用独立临时云盘分别验证桌面全库和本机 API 的两个宿主。Decky 对应 POST /v1/sync-all。异步启动成功后要等批次结束，空批次不能等不存在的单项回调。对比存档树、云端写调用与快照数、队列、状态和待办。下面列出待验证的预期行为。
+用独立临时云盘分别验证桌面全库和本机 API 的两个宿主。Decky 对应 POST /v1/sync-all。异步启动成功后要等批次结束，空批次不能等不存在的单项回调。对比存档树、云端写调用与快照数、队列、状态和待办。[sync_all](../crates/core/tests/sync_all.rs) 已覆盖前三行里的关闭备份、混合库、空批次和批次中途的变化，也覆盖上传途中存档又有改动，以及准备云端时请求失败再重试，用的是模拟数据。其余是待验证的预期行为，真机都还没有验收。
 
 | 场景 | 核对重点 |
 |---|---|

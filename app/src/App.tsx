@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { withActivity } from "./activity";
 import { api, errorText, GameView, type ImportProgress, inTauri, Overview, StatusReport, SyncEvent, UpdateInfo } from "./api";
+import { toUpload, type Tried, uploadEach } from "./autoUpload";
 import { ActivityBar, ActivityLine } from "./components/Activity";
 import { ReportDialog } from "./components/ReportDialog";
 import { Wordmark } from "./components/Wordmark";
@@ -288,37 +289,26 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
 
   // Saves here the cloud doesn't have go up by themselves while the window is
   // open (docs/archive/plan-positioning.md: uploading is always automatic): nothing
-  // for the user to press, so it isn't "待处理". One game at a time; each is
-  // tried once per state of its saves, so one that can't go up (offline, a
-  // conflict) isn't tried in a loop. Games that are running, paused or with
-  // auto-sync off are left alone. Never writes into a game's saves.
-  const uploadTried = useRef<Record<string, string>>({});
+  // for the user to press, so it isn't "待处理". One game at a time, each as
+  // autoUpload.ts says; none while syncing is paused. Never writes into a
+  // game's saves.
+  const uploadTried = useRef<Tried>({});
   const uploading = useRef(false);
   useEffect(() => {
     if (!overview || !visible || uploading.current || scene()) return;
     if (overview.cloud.kind === "none" || overview.cloud.error || overview.paused) return;
-    const stamp = (g: GameView) => `${checks[g.key]?.status}:${checks[g.key]?.localHash ?? ""}`;
-    const todo = overview.games.filter((g) => {
-      const c = checks[g.key];
-      if (!c || g.running || !g.autoSync || checking[g.key]) return false;
-      if (c.status !== "localChanged" && c.status !== "notUploaded") return false;
-      return uploadTried.current[g.key] !== stamp(g);
-    });
+    const todo = toUpload(overview.games, checks, checking, uploadTried.current);
     if (todo.length === 0) return;
     uploading.current = true;
     void (async () => {
       try {
         await withActivity(msg().hub.activity.uploading, { total: todo.length }, async (a) => {
-          for (const [i, g] of todo.entries()) {
+          await uploadEach(todo, checks, uploadTried.current, async (g, i) => {
             a.step(i, g.name, [g.key]);
-            uploadTried.current[g.key] = stamp(g);
-            try {
-              const { check: report } = await api.uploadGame(g.key);
-              setChecks((c) => ({ ...c, [g.key]: report }));
-            } catch {
-              /* stays as it is: the game's page says why */
-            }
-          }
+            const result = await api.uploadGame(g.key);
+            if (result.kind === "done") setChecks((c) => ({ ...c, [g.key]: result.check }));
+            return result;
+          });
           a.step(todo.length);
         });
       } finally {

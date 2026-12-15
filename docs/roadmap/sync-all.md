@@ -1,6 +1,6 @@
 # 全部同步试点
 
-[父工单 #285](https://github.com/Shupian0510/Ludonimbus/issues/285) · [子任务与依赖](README.md) · [架构边界](../architecture.md) · [入口差异](../feature-matrix.md) · [七组验收场景](../testing.md#全部同步的验收目标尚待实施)
+[父工单 #285](https://github.com/Shupian0510/Ludonimbus/issues/285) · [子任务与依赖](README.md) · [架构边界](../architecture.md) · [入口差异](../feature-matrix.md) · [七组验收场景](../testing.md#全部同步的验收目标)
 
 **用户承诺**　桌面选中 Steam「不备份」后，从 Decky 点全部同步也不能传出新进度。旧历史仍可查。普通游戏关闭自动同步仍可手动上传。批量阶段只上传，云端较新和冲突留给用户选择。
 

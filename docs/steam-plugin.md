@@ -64,7 +64,7 @@ ludonimbus-agent ┘   （没有窗口的后台服务：Steam Deck 游戏模式�
 | GET | `/v1/games?refresh=1` | （API 6）游戏库里的每个游戏，只用本机有的（不问云端）：`{ games: [{ key, name, appid, autoSync, store, backlog, phase, status, lastSyncAt, lastSyncedDevice, cloudHead, local, writeNotes, pending, conflict, lastError, checkedAt, cover, wide }], paused, cloud, lang, apiVersion }`（`cloudHead`、`local`、`writeNotes` 是 API 7，和状态里的一样；`cloud` 是 API 13，这台设备连没连云盘）。`status` 是上次检查的结果；`cover` / `wide` 是封面 / 横幅图片文件的时间（秒），没有时 `null`。`refresh=1` 时，缓存超过 10 分钟的游戏在后台一个接一个重新检查（同时只有一轮） |
 | GET | `/v1/games/{key}/status?refresh=1` | （API 6）按 key 取一个游戏的状态，返回值和 `/v1/steam/apps/{appid}` 一样 |
 | POST | `/v1/games/{key}/keep?comment=` | （API 6）「保留这一份」：在后台把现在的存档永久保留（`sync::backup_now`，备注默认「在 Steam 里保留」），立即返回 `{ started: true }`；游戏运行中或正在同步时 409。暂停同步时或连不上云端时这一份先排在本机的上传队列里 |
-| POST | `/v1/sync-all` | API 6 起。异步只上传，不覆盖本机。返回 `{ started: true, games }`，games 为启动时列出的本机条目数（排除应用自身），并非成功数。执行时跳过运行或忙碌项，遇暂停停止后续项。已暂停或批次重入返回 409。云端更新和冲突留给用户决定。Steam 不备份的现行差异见[已知缺口](architecture.md) |
+| POST | `/v1/sync-all` | API 6 起。异步只上传，不覆盖本机。返回 `{ started: true, games }`，games 为启动时列出的本机条目数（排除应用自身和选了“不备份”的 Steam 游戏），并非成功数。执行时跳过运行或忙碌项，遇暂停停止后续项。轮到每款游戏时按最新设置再核对，中途改成“不备份”或已移除的跳过，换了云盘或读不出设置就停止后续项。已暂停或批次重入返回 409。云端更新和冲突留给用户决定 |
 | GET | `/v1/sync/pause` | （API 6）`{ paused, since }` |
 | POST | `/v1/sync/pause`、`/v1/sync/resume` | （API 6）暂停这台设备的同步 / 继续，返回同上。见下面「暂停同步」 |
 | GET | `/v1/changes?after={seq}&wait={秒}` | （API 6）等到面板显示的东西可能变了（最多 `wait` 秒，上限 25）再返回 `{ seq, paused, apiVersion }`。见下面「变化」 |

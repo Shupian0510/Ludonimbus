@@ -5,7 +5,7 @@ use super::{changes, events, log, note_result, Host, Shared, API_VERSION};
 use crate::achievements as ach;
 use crate::config::{self, AppConfig, GameEntry};
 use crate::snapshot::Trigger;
-use crate::sync::{self, Ctx, Outcome, Resolution, Status, StatusReport};
+use crate::sync::{self, Ctx, Outcome, Resolution, Status, StatusReport, Withheld};
 use crate::{artsync, catchup, checkpoints, discover, games, handheld, pause, playtime, savelib, state, steam, steamcloud, tr};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
@@ -614,6 +614,10 @@ static CHECKING: AtomicBool = AtomicBool::new(false);
 /// 「全部同步」 from the panel (one at a time).
 static SYNCING_ALL: AtomicBool = AtomicBool::new(false);
 
+pub(super) fn syncing_all() -> bool {
+    SYNCING_ALL.load(Ordering::SeqCst)
+}
+
 /// Lets go of a flag when the pass it marks ends, however it ends.
 struct Flag(&'static AtomicBool);
 
@@ -709,7 +713,9 @@ fn art(key: &str, kind: &str) -> ApiResult {
 /// 「全部同步」 from the panel: as in the app, every game uploads what
 /// changed here and nothing is written into its saves ([`sync::upload`]);
 /// newer saves in the cloud and conflicts are then the user's to choose,
-/// game by game. Games being played or synced are left out. In the
+/// game by game. Games being played or synced are left out, and so are
+/// Steam games set to 「不备份」: the ones that are when it starts, and the
+/// ones that are by the time it comes to them ([`Withheld`]). In the
 /// background, one game after the other.
 fn start_sync_all(host: &Arc<dyn Host>) -> ApiResult {
     not_paused()?;
@@ -717,7 +723,7 @@ fn start_sync_all(host: &Arc<dyn Host>) -> ApiResult {
     if SYNCING_ALL.swap(true, Ordering::SeqCst) {
         return Err(syncing());
     }
-    let list: Vec<GameEntry> = cfg.games.iter().filter(|g| !games::is_ludonimbus(g)).cloned().collect();
+    let list: Vec<GameEntry> = cfg.games.iter().filter(|g| !games::is_ludonimbus(g) && !g.not_backed_up()).cloned().collect();
     let count = list.len();
     let host = host.clone();
     let spawned = std::thread::Builder::new().name("localapi-all".into()).spawn(move || {
@@ -734,11 +740,18 @@ fn start_sync_all(host: &Arc<dyn Host>) -> ApiResult {
             changes::notify();
             let result = sync::upload(&ctx, &g);
             log(format!("{}: sync all from Steam {:?}", g.key, result.as_ref().map_err(|e| format!("{e:#}"))));
-            note_result(&g.key, &result);
-            sync::note_check(&g.key, &sync::check(&ctx, &g));
-            host.finished(&g, &result);
+            // Left as it was, so there is nothing to note or to tell about it.
+            let held = result.as_ref().err().and_then(Withheld::of);
+            if held.is_none() {
+                note_result(&g.key, &result);
+                sync::note_check(&g.key, &sync::check(&ctx, &g));
+                host.finished(&g, &result);
+            }
             drop(guard);
             changes::notify();
+            if held.is_some_and(Withheld::ends_it) {
+                break;
+            }
         }
     });
     if let Err(e) = spawned {

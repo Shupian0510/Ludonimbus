@@ -42,7 +42,7 @@
 //! GET  /v1/games[?refresh=1]                              every game of the library with its status, and the pause (API 6)
 //! GET  /v1/games/{key}/status[?refresh=1]                 a game's status by its key, as for a Steam shortcut (API 6)
 //! POST /v1/games/{key}/keep[?comment=]                    keep the saves as they are now (「保留这一份」, API 6)
-//! POST /v1/sync-all                                       upload what changed in every game, writing nothing into saves (API 6)
+//! POST /v1/sync-all                                       upload what changed in every game but those set to 「不备份」, writing nothing into saves (API 6)
 //! GET  /v1/sync/pause                                     whether syncing is paused on this device (API 6)
 //! POST /v1/sync/pause | /v1/sync/resume                   pause syncing, or go on (API 6, see [`crate::pause`])
 //! GET  /v1/changes?after={seq}&wait={secs}                wait until something a panel shows changed (API 6, see [`changes`])
@@ -470,6 +470,13 @@ fn serve(mut tcp: TcpStream, shared: &Shared, io_timeout: Duration) {
     });
     let _ = http::write_response(&mut tcp, &resp);
     let _ = tcp.shutdown(Shutdown::Write);
+}
+
+/// Whether 「全部同步」 that the API started is at work (`POST /v1/sync-all`).
+/// Games it leaves alone are announced by nothing, so its end is asked here.
+#[doc(hidden)]
+pub fn syncing_all() -> bool {
+    routes::syncing_all()
 }
 
 /// Note how a sync, restore or apply the API started ended in the game's

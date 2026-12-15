@@ -1026,11 +1026,12 @@ export const source = {
   progress: (done: number, n: number) => `${done}/${n}…`,
   backupPrompt: (label: string, n: number) => `备份「${label}」的 ${n} 个游戏`,
   backupText: "给每个游戏的当前存档建一个备份，一直保留（不受自动清理影响）。名字会写到每个备份上，比如「升级模拟器前」。",
-  summary: (label: string, r: { done: number; conflicts: number; failed: string[]; skipped: number }) => {
+  summary: (label: string, r: { done: number; conflicts: number; failed: string[]; skipped: number; stopped?: { why: string; left: number } }) => {
     const parts = [`「${label}」：${r.done} 个游戏已完成`];
     if (r.conflicts) parts.push(`${r.conflicts} 个有冲突需要处理`);
     if (r.failed.length) parts.push(`${r.failed.length} 个失败（${r.failed.join("、")}）`);
     if (r.skipped) parts.push(`${r.skipped} 个正在运行或没有存档，已跳过`);
+    if (r.stopped) parts.push(`其余 ${r.stopped.left} 个没有上传（${r.stopped.why}）`);
     return parts.join("，");
   },
   nothing: "这个分组里没有可以处理的游戏（正在运行或没有存档）",
