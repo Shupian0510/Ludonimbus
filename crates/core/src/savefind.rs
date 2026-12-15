@@ -24,7 +24,7 @@ use chrono::{DateTime, Utc};
 use hints::{Hint, Places};
 use notify::{EventKind, RecursiveMode, Watcher};
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use ts_rs::TS;
@@ -484,9 +484,18 @@ pub fn watch_roots(exe: Option<&Path>, install: Option<&Path>) -> Vec<PathBuf> {
 pub struct Watch {
     _watcher: notify::RecommendedWatcher,
     changes: Arc<Mutex<BTreeMap<PathBuf, usize>>>,
+    /// Folders made while recording: looked through again at the end.
+    made: Arc<Mutex<BTreeSet<PathBuf>>>,
     /// Folders that weren't there yet (the Proton prefix of a game started
     /// for the first time): looked through once it was played.
     late: Vec<PathBuf>,
+}
+
+/// The files in a new folder, a few levels down (at most 2000 entries),
+/// without caches, logs and the like.
+fn files_in(dir: &Path) -> impl Iterator<Item = PathBuf> {
+    let files = walkdir::WalkDir::new(dir).max_depth(4).into_iter().flatten().take(2000);
+    files.filter(|e| e.file_type().is_file() && !is_noise(e.path())).map(walkdir::DirEntry::into_path)
 }
 
 impl Watch {
@@ -501,6 +510,8 @@ impl Watch {
     fn start_with(roots: &[PathBuf], looked: impl Fn(&Path) + Send + 'static) -> Result<Watch> {
         let changes: Arc<Mutex<BTreeMap<PathBuf, usize>>> = Arc::default();
         let sink = changes.clone();
+        let made: Arc<Mutex<BTreeSet<PathBuf>>> = Arc::default();
+        let made_sink = made.clone();
         let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
             let Ok(ev) = res else { return };
             if !matches!(ev.kind, EventKind::Create(_) | EventKind::Modify(_)) {
@@ -512,14 +523,14 @@ impl Watch {
                 if is_noise(&p) {
                     continue;
                 }
-                // Linux watches a new folder only once it exists: files
-                // written into it right away come without events of their own.
+                // Linux watches a new folder only after this: files written
+                // into it before come without events of their own. So it is
+                // looked through now, and again at the end.
                 if created && p.is_dir() {
-                    for e in walkdir::WalkDir::new(&p).max_depth(4).into_iter().flatten().take(2000) {
-                        if e.file_type().is_file() && !is_noise(e.path()) {
-                            *map.entry(e.into_path()).or_insert(0) += 1;
-                        }
+                    for f in files_in(&p) {
+                        *map.entry(f).or_insert(0) += 1;
                     }
+                    made_sink.lock().unwrap().insert(p.clone());
                     looked(&p);
                     continue;
                 }
@@ -535,17 +546,21 @@ impl Watch {
                 late.push(r.clone());
             }
         }
-        Ok(Watch { _watcher: watcher, changes, late })
+        Ok(Watch { _watcher: watcher, changes, made, late })
     }
 
-    /// Changed files so far (existing regular files only).
+    /// Changed files so far (existing regular files only, each once).
     pub fn changed_files(&self) -> Vec<PathBuf> {
-        let mut out: Vec<PathBuf> = self.changes.lock().unwrap().keys().filter(|p| p.is_file()).cloned().collect();
+        let mut out: BTreeSet<PathBuf> = self.changes.lock().unwrap().keys().filter(|p| p.is_file()).cloned().collect();
+        let made = self.made.lock().unwrap().clone();
+        for dir in &made {
+            out.extend(files_in(dir));
+        }
         for r in &self.late {
             let files = walkdir::WalkDir::new(r).into_iter().flatten().filter(|e| e.file_type().is_file() && !is_noise(e.path())).take(2000);
-            out.extend(files.map(|e| e.into_path()).filter(|p| !self.changes.lock().unwrap().contains_key(p)));
+            out.extend(files.map(walkdir::DirEntry::into_path));
         }
-        out
+        out.into_iter().collect()
     }
 
     /// Stop and turn the changes into folder suggestions for a game started
