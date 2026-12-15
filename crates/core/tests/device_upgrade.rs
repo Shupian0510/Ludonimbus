@@ -92,6 +92,12 @@ fn tree(dir: &Path) -> BTreeMap<String, Vec<u8>> {
     out
 }
 
+/// The files `before` and `after` don't hold alike: added, removed or changed.
+fn changed_files(before: &BTreeMap<String, Vec<u8>>, after: &BTreeMap<String, Vec<u8>>) -> Vec<String> {
+    let names: std::collections::BTreeSet<&String> = before.keys().chain(after.keys()).collect();
+    names.into_iter().filter(|n| before.get(*n) != after.get(*n)).cloned().collect()
+}
+
 /// Every file under `dir` with its text.
 fn texts(dir: &Path) -> Value {
     tree(dir).into_iter().map(|(path, bytes)| (path, Value::String(String::from_utf8(bytes).unwrap()))).collect::<serde_json::Map<_, _>>().into()
@@ -325,7 +331,7 @@ fn waiting_versions_are_uploaded_once(dev: &Device) {
 
     assert!(state::game(key).pending.is_empty());
     assert!(sync::pending_metas(key).is_empty());
-    assert_eq!(tree(&paths::pending_dir().join(key)), BTreeMap::new());
+    assert_eq!(tree(&paths::pending_dir().join(key)).into_keys().collect::<Vec<_>>(), Vec::<String>::new());
     assert_eq!(state::game(key).last_synced_id.as_deref(), waiting_ids.last().map(String::as_str));
     assert_eq!(tree(&dev.saves(key)), saves);
     assert_eq!(json!(texts(&dev.saves(key))), dev.expected["saves"][key]);
@@ -355,7 +361,7 @@ fn waiting_versions_are_uploaded_once(dev: &Device) {
     let cloud = tree(&dev.root.join("cloud"));
     let out = sync::sync(&Ctx::load().unwrap(), &game, Resolution::Auto, Trigger::AutoExit).unwrap();
     assert!(matches!(out, Outcome::UpToDate), "{out:?}");
-    assert_eq!(tree(&dev.root.join("cloud")), cloud);
+    assert_eq!(changed_files(&cloud, &tree(&dev.root.join("cloud"))), Vec::<String>::new());
     assert_eq!(ids(&versions(key)), ids(&list));
 }
 

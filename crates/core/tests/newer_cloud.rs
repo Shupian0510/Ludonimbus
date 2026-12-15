@@ -98,6 +98,12 @@ fn tree(dir: &Path) -> BTreeMap<String, Vec<u8>> {
     out
 }
 
+/// The files `before` and `after` don't hold alike: added, removed or changed.
+fn changed_files(before: &BTreeMap<String, Vec<u8>>, after: &BTreeMap<String, Vec<u8>>) -> Vec<String> {
+    let names: std::collections::BTreeSet<&String> = before.keys().chain(after.keys()).collect();
+    names.into_iter().filter(|n| before.get(*n) != after.get(*n)).cloned().collect()
+}
+
 /// What the active device and the cloud hold.
 #[derive(PartialEq)]
 struct Held {
@@ -337,7 +343,8 @@ fn nothing_is_written_to_a_cloud_this_build_cannot_write() {
         let before = w.held();
         refused(write(&w), NEWER_CLOUD);
         let after = w.held();
-        assert_eq!((&after.cloud, &after.saves), (&before.cloud, &before.saves), "{what}");
+        assert_eq!(changed_files(&before.cloud, &after.cloud), Vec::<String>::new(), "{what}: the cloud");
+        assert_eq!(changed_files(&before.saves, &after.saves), Vec::<String>::new(), "{what}: the saves here");
     }
 
     // Keeping a version with a note, deleting one: nothing changes.
@@ -361,13 +368,13 @@ fn nothing_is_written_to_a_cloud_this_build_cannot_write() {
     let before = w.held();
     let ctx = Ctx::load().unwrap();
     refused(sync::restore(&ctx, &ctx.game(KEY).unwrap(), &w.v1), NEWER_CLOUD);
-    assert_eq!(w.held().cloud, before.cloud);
+    assert_eq!(changed_files(&before.cloud, &w.held().cloud), Vec::<String>::new());
     let w = World::marked();
     let before = w.held();
     let ctx = Ctx::load().unwrap();
     let file = w.a.save();
     refused(sync::apply_external(&ctx, &ctx.game(KEY).unwrap(), "applied", None, || Ok(fs::write(&file, "applied")?)), NEWER_CLOUD);
-    assert_eq!(w.held().cloud, before.cloud);
+    assert_eq!(changed_files(&before.cloud, &w.held().cloud), Vec::<String>::new());
 
     // A newer version is taken before playing: only read, nothing written.
     let w = World::new();
@@ -377,7 +384,7 @@ fn nothing_is_written_to_a_cloud_this_build_cannot_write() {
     let before = w.held();
     assert!(matches!(sync_with(Resolution::Auto, Trigger::PreLaunch).unwrap(), Outcome::Pulled { id, .. } if id == v2));
     assert_eq!(w.a.read(), "v2");
-    assert_eq!(w.held().cloud, before.cloud);
+    assert_eq!(changed_files(&before.cloud, &w.held().cloud), Vec::<String>::new());
 }
 
 /// A write the cloud refuses leaves this device as it was too, and the game
@@ -449,7 +456,7 @@ fn a_device_that_looked_recently_notices_the_mark() {
     w.a.write("played");
     let before = w.held();
     let out = sync_with(Resolution::Auto, Trigger::AutoExit);
-    assert_eq!(w.held().cloud, before.cloud, "uploaded to a cloud marked newer: {out:?}");
+    assert_eq!(changed_files(&before.cloud, &w.held().cloud), Vec::<String>::new(), "uploaded to a cloud marked newer: {out:?}");
     refused(out, NEWER_CLOUD);
 }
 
