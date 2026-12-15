@@ -19,7 +19,7 @@ cargo test -p ludonimbus-core --test local_api --test sync_policy
 cargo test -p ludonimbus-core --test "sync_*" --test local_api --test saves_missing --test files_not_here --test cloud_import
 # 界面的类型和构建，约 9 秒。只看样子用 npm --prefix app run dev 预览模拟数据
 npm --prefix app run build
-# 电脑窗口自动上传时挑哪些游戏、什么时候再试，约 1 秒。界面目前只有这一组自动测试
+# 界面的自动测试，约 1 秒：电脑窗口自动上传时挑哪些游戏、什么时候再试；同时从云端导入几款游戏时，结束了几款、总进度多少
 npm --prefix app test
 # 界面与 Rust 之间的类型，约 20 秒。去掉 export_bindings 就是桌面应用的全部测试
 cargo test -p ludonimbus-app export_bindings

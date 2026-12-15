@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "test": "node --test test_auto_upload.mjs",
+    "test": "node --test test_auto_upload.mjs test_import_share.mjs",
     "tauri": "tauri"
   },
   "dependencies": {
