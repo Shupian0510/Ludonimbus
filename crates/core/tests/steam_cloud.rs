@@ -1528,6 +1528,95 @@ fn a_version_never_goes_up_without_its_mark() {
     }
 }
 
+/// The user turns backup off while the hand-over waits to note the count of
+/// its version (another program has the state file meanwhile): nothing goes
+/// up after that, nothing waits, and this device is where it was. Both ways
+/// of handing over.
+#[test]
+fn turned_off_while_its_count_is_noted_nothing_goes_up() {
+    let (_one, tmp, _runner) = bench();
+    for (n, way) in [Way::Plugin { wrapper: true }, Way::File].into_iter().enumerate() {
+        let (d, hands) = about_to_hand_over(tmp.path(), &format!("N-{n}"), Before::PlayedOn, way);
+        let (then, old, staging) = (d.things(), kept_here(".json"), paths::staging_dir());
+        let there: Vec<PathBuf> = fs::read_dir(&staging).into_iter().flatten().flatten().map(|e| e.path()).collect();
+        let other = std::thread::spawn(move || {
+            let (start, wait) = (Instant::now(), || std::thread::sleep(Duration::from_millis(1)));
+            // The folder of the version being made: from then on the other
+            // program has the state file, until backup is off.
+            while fs::read_dir(&staging).into_iter().flatten().flatten().all(|e| there.contains(&e.path())) {
+                assert!(start.elapsed() < Duration::from_secs(30));
+                wait();
+            }
+            state::update(|_| {
+                while kept_here(".json").iter().all(|p| old.contains(p)) {
+                    assert!(start.elapsed() < Duration::from_secs(30));
+                    wait();
+                }
+                std::thread::sleep(Duration::from_millis(450));
+                backup_off_elsewhere();
+            })
+            .unwrap();
+        });
+        d.store.take();
+        let done = hand_over(&d.ctx(), &hands, way);
+        other.join().unwrap();
+        let requests = d.store.take();
+        assert!(done.as_ref().is_err_and(|e| e.is::<steamcloud::ChangedMeanwhile>()), "{way:?}: {done:?}");
+        assert_eq!(uploads(&requests), 0, "{way:?}: {requests:?}");
+        let wrong = d.things().unlike(&then);
+        assert!(wrong.is_empty(), "{way:?}: {}", wrong.join("; "));
+    }
+}
+
+/// A version that has to wait can't be put in the queue (here something is
+/// in the way of the queue's folder), and its manifest never got to the
+/// cloud. This device isn't at it: the next sync, while syncing is paused,
+/// puts the saves here in the queue.
+#[test]
+fn a_version_that_cannot_wait_leaves_this_device_where_it_was() {
+    let (_one, tmp, _runner) = bench();
+    for (n, way) in [Way::Plugin { wrapper: true }, Way::File].into_iter().enumerate() {
+        let (d, hands) = about_to_hand_over(tmp.path(), &format!("Q-{n}"), Before::PlayedOn, way);
+        let then = d.things();
+        let queue = paths::pending_dir().join(KEY);
+        let blocked = queue.clone();
+        d.store.during_upload(move || {
+            let _ = fs::remove_dir_all(&blocked);
+            fs::write(&blocked, b"in the way").unwrap();
+        });
+        let manifest = |r: &str| r.strip_prefix("write games/fake-game/saves/main/").and_then(|r| r.strip_suffix(".json")).is_some_and(v2::is_snapshot_id);
+        d.store.fail(nth(1, manifest), Failure::Away);
+        assert!(hand_over(&d.ctx(), &hands, way).is_err(), "{way:?}");
+        fs::remove_file(&queue).unwrap();
+        let now = d.things();
+        assert_eq!((&now.at, &now.in_the_cloud, now.waiting.len()), (&then.at, &then.in_the_cloud, 0), "{way:?}");
+        pause::pause().unwrap();
+        let out = d.sync_as(Trigger::Passive);
+        pause::resume().unwrap();
+        assert!(matches!(out, Outcome::Queued { .. }), "{way:?}: {out:?}");
+        assert_eq!(queued().len(), 1, "{way:?}");
+    }
+}
+
+/// The mark that a version's manifest may be in the cloud is gone by the
+/// time the upload fails (here it is moved away), though the manifest got
+/// there: the count of that version is never given again.
+#[test]
+fn a_version_keeps_its_count_whatever_its_mark_says() {
+    let (_one, tmp, _runner) = bench();
+    for (n, way) in [Way::Plugin { wrapper: true }, Way::File].into_iter().enumerate() {
+        let (d, hands) = about_to_hand_over(tmp.path(), &format!("K-{n}"), Before::PlayedOn, way);
+        d.store.during(nth(1, |r| r.contains(".pin.json")), || {
+            for mark in kept_here(".shown") {
+                fs::rename(&mark, mark.with_extension("moved")).unwrap();
+            }
+        });
+        d.store.fail(nth(1, |r| r.contains(".pin.json")), Failure::Away);
+        assert!(hand_over(&d.ctx(), &hands, way).is_err(), "{way:?}");
+        counted_once(&d, &format!("{way:?}"));
+    }
+}
+
 /// The saves here are neither what this device synced last nor the cloud's
 /// newest (another device uploaded meanwhile): the version kept before the
 /// hand-over goes beside the history, and this device isn't at it. Before

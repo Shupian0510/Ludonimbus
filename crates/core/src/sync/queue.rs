@@ -243,9 +243,12 @@ fn made_here(key: &str, m: &Manifest, left_out: &[String]) -> Result<()> {
 /// counted ([`GameState::counter`]): the program that made it ended before
 /// [`made_here`], or couldn't write the state. A game that started over
 /// since looks the same, so this alone never says that the saves here go on
-/// from it.
+/// from it. One whose count was noted before it went up, and that went into
+/// the queue after that ([`queue_aside`]), has the state's count and doesn't
+/// wait by the state yet; every other one with that count does.
 fn uncounted(m: &Manifest, st: &GameState) -> bool {
-    !m.is_side() && m.extra.contains_key(snapshot::SCANNED) && m.vv.get(&m.device_id) > st.counter
+    let count = m.vv.get(&m.device_id);
+    !m.is_side() && m.extra.contains_key(snapshot::SCANNED) && (count > st.counter || (count == st.counter && !st.pending.contains(&m.id)))
 }
 
 /// Bring the state of `key` up to its queue, after a program that ended in
@@ -287,29 +290,27 @@ pub(super) fn sent_from_here(key: &str, m: &Manifest, left_out: &[String]) -> Re
     state::update_game(key, |g| note_synced(g, &m.id, &m.vv, &m.content_hash, &m.device_name, &m.device_id, left_out))
 }
 
-/// `m`, made aside in `dir` ([`make_aside`]), waits after all: this device
-/// is at it (only waits, when it is beside the history, as with
-/// [`stage_local`]), and it goes into the queue, its manifest last. The state comes
-/// first: should the files not get there, this device still never gives
-/// the count of `m` to other saves; should the state not be written, the
-/// queue has it, and [`catch_up`] notes it.
+/// `m`, made aside in `dir` ([`make_aside`]), waits after all: it goes into
+/// the queue, its manifest last, and then this device is at it (it only
+/// waits, when it is beside the history, as with [`stage_local`]). The files
+/// come first, as for any version made here: should they not get there,
+/// this device stays where it was, and its saves are what the next sync
+/// makes a version of; should the state not be written, [`catch_up`] notes
+/// the version (its count was noted before it began to go up).
 pub(super) fn queue_aside(key: &str, dir: &Path, m: &Manifest, left_out: &[String]) -> Result<()> {
-    let noted = match m.is_side() {
-        true => state::update_game(key, |g| waits(g, &m.id)),
-        false => made_here(key, m, left_out),
-    };
     let queue = queue_dir(key);
     let manifest = format!("{}.json", m.id);
-    let moved = (|| -> Result<()> {
-        std::fs::create_dir_all(&queue)?;
-        for e in std::fs::read_dir(dir)?.flatten() {
-            if e.file_type()?.is_file() && e.file_name() != manifest.as_str() {
-                std::fs::rename(e.path(), queue.join(e.file_name()))?;
-            }
+    std::fs::create_dir_all(&queue)?;
+    for e in std::fs::read_dir(dir)?.flatten() {
+        if e.file_type()?.is_file() && e.file_name() != manifest.as_str() {
+            std::fs::rename(e.path(), queue.join(e.file_name()))?;
         }
-        Ok(std::fs::rename(dir.join(&manifest), queue.join(&manifest))?)
-    })();
-    noted.and(moved)
+    }
+    std::fs::rename(dir.join(&manifest), queue.join(&manifest))?;
+    match m.is_side() {
+        true => state::update_game(key, |g| waits(g, &m.id)),
+        false => made_here(key, m, left_out),
+    }
 }
 
 /// What a new snapshot is, beyond its files.
@@ -612,5 +613,36 @@ mod tests {
         wanted.pending.push(beside.id.clone());
         assert_eq!(said(&state::game("g")), said(&wanted));
         assert_eq!(queued("g").len(), 2);
+    }
+
+    /// A version that waits after all is in the queue, but the program ended
+    /// before the state said so. Its count was noted when it began to go
+    /// up: the next program still finds out that this device is at it.
+    #[test]
+    fn a_version_moved_into_the_queue_is_caught_up() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut env = paths::TestEnv::new();
+        env.set("LUDONIMBUS_HOME", tmp.path());
+        let mut m = Manifest {
+            v: v2::LAYOUT,
+            id: ulid::Ulid::new().to_string(),
+            vv: Vv::next([], "here", 3),
+            parent: Some("before".into()),
+            device_id: "here".into(),
+            created_at: Utc::now(),
+            content_hash: "hash".into(),
+            ..Default::default()
+        };
+        m.extra.insert(snapshot::SCANNED.to_string(), serde_json::json!({}));
+        let st = GameState { counter: 4, last_synced_id: Some("before".into()), ..Default::default() };
+        state::update_game("g", |g| *g = st.clone()).unwrap();
+        saves::stage(&m, &[], &queue_dir("g")).unwrap();
+        catch_up("g").unwrap();
+        let now = state::game("g");
+        assert_eq!((now.last_synced_id.as_ref(), now.counter, &now.pending), (Some(&m.id), 4, &vec![m.id.clone()]));
+
+        // Once it waits and this device is at it, nothing more is caught up.
+        catch_up("g").unwrap();
+        assert_eq!(serde_json::to_value(state::game("g")).unwrap(), serde_json::to_value(&now).unwrap());
     }
 }

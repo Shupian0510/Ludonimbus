@@ -190,27 +190,28 @@ impl<'a> Session<'a> {
         let shot = self.based(local, shot);
         let mut manifest = make_aside(self.ctx, &self.game, &self.line.place, &self.line.view, local, &shot, dir)?;
         let key = self.key().to_string();
-        // Once it begins to go up, its count is this device's: never given
-        // to other saves, whatever happens next. Only while its manifest
-        // surely isn't in the cloud is it given back: the mark that it may be
-        // is written before it ([`saves::publish`]), in a folder nobody else
-        // touches.
+        // Its count is this device's before anything of it goes up: never
+        // given to other saves, whatever happens next. Noting that may wait
+        // for another program, so `may` is asked after it, and nothing that
+        // waits comes between that and the upload. The count is given back
+        // only while this call knows that its manifest never went up (by
+        // what it saw itself, not by a file another program could move).
         let count = manifest.vv.get(&manifest.device_id);
-        let had = std::cell::Cell::new(None);
+        let (had, shown) = (std::cell::Cell::new(None), std::cell::Cell::new(false));
         let go = || {
-            may()?;
             state::update_game(&key, |g| {
                 had.set(Some(g.counter));
                 g.counter = g.counter.max(count);
-            })
+            })?;
+            may()
         };
-        match publish_aside(self.cloud, &mut self.line, &mut manifest, dir, local.pack_files(), &go) {
+        match publish_aside(self.cloud, &mut self.line, &mut manifest, dir, local.pack_files(), &go, &shown) {
             Ok(()) => {
                 sent_from_here(&key, &manifest, &local.left_out)?;
                 Ok(Outcome::Uploaded { id: manifest.id })
             }
             Err(e) => {
-                let shown = saves::was_shown(dir, &manifest.id);
+                let shown = shown.get() || saves::was_shown(dir, &manifest.id);
                 if shown || (saves::partly_sent(dir, &manifest) && may().is_ok()) {
                     match queue_aside(&key, dir, &manifest, &local.left_out) {
                         Ok(()) => log(format!("{key}: {} waits to be finished ({e:#})", manifest.id)),

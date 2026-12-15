@@ -446,6 +446,24 @@ pub fn unstage(dir: &Path, manifest: &Manifest) -> Result<()> {
 ///
 /// Nothing is ever written into a folder of 0.6.
 pub fn publish(store: &dyn Store, place: &Place, cache: &mut LineCache, manifest: &Manifest, dir: &Path, files: &[LocalFile], device_id: &str) -> Result<()> {
+    publish_noting(store, place, cache, manifest, dir, files, device_id, &std::cell::Cell::new(false))
+}
+
+/// [`publish`], which sets `shown` once the mark that the manifest may be in
+/// the cloud is written, right before the manifest is: while it isn't set,
+/// nothing of this call can have made the version part of the line. Known in
+/// memory, it holds whatever happens to the mark afterwards.
+#[allow(clippy::too_many_arguments)]
+pub fn publish_noting(
+    store: &dyn Store,
+    place: &Place,
+    cache: &mut LineCache,
+    manifest: &Manifest,
+    dir: &Path,
+    files: &[LocalFile],
+    device_id: &str,
+    shown: &std::cell::Cell<bool>,
+) -> Result<()> {
     check_id(&manifest.id)?;
     let home = writable(place)?;
     let Some(folder) = place.folders.first() else {
@@ -482,6 +500,7 @@ pub fn publish(store: &dyn Store, place: &Place, cache: &mut LineCache, manifest
     // the cloud: it doesn't go there then.
     std::fs::write(shown_mark(dir, &manifest.id), b"")
         .with_context(|| crate::tr!("无法记下版本 {} 已开始上传", "Can't note that the version {} is being uploaded", manifest.id))?;
+    shown.set(true);
     line::write_manifest(store, home, manifest)?;
     let verified = (|| -> Result<Vec<(String, String)>> {
         let (missing, present) = packs::gone_since(store, &place.folders, manifest)?;
