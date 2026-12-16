@@ -4,7 +4,7 @@
 //! game next, or by the tray app ([`finish_owed`]).
 
 use super::gate::{Gate, GaveUp};
-use super::queue::{catch_up, queue_dir, queued};
+use super::queue::{catch_up, listed, queue_dir};
 use super::run::sync_with;
 use super::{log, Ctx, Outcome, Resolution};
 use crate::lockfile::FileLock;
@@ -149,7 +149,7 @@ pub enum BacklogState {
 /// What `key` still owes the cloud: versions that wait in the queue, or a
 /// sync after playing a wrapper handed over ([`owe`]). `None` when nothing.
 pub fn backlog(key: &str) -> Option<Backlog> {
-    let versions = queued(key).len();
+    let versions = listed(key).len();
     if versions == 0 && !is_owed(key) {
         return None;
     }

@@ -962,6 +962,54 @@ fn waiting_manifest(id: &str) -> serde_json::Value {
     serde_json::from_slice(&fs::read(waiting_file(id)).unwrap()).unwrap()
 }
 
+/// The versions `ids` wait as an older Ludonimbus leaves them, which marked
+/// none of those made with nothing to go by.
+fn as_an_older_ludonimbus_left(ids: &[String]) {
+    for id in ids {
+        let mut m = waiting_manifest(id);
+        assert!(m.as_object_mut().unwrap().remove("noBase").is_some(), "marked");
+        fs::write(waiting_file(id), serde_json::to_vec(&m).unwrap()).unwrap();
+    }
+}
+
+/// Another program has the file open and lets nobody read it, as a virus
+/// scanner may for a moment; until this is dropped. Elsewhere than on
+/// Windows a folder of the same name stands in for it: that can't be read
+/// either.
+struct Unreadable {
+    #[cfg(windows)]
+    _held: fs::File,
+    #[cfg(not(windows))]
+    file: PathBuf,
+    #[cfg(not(windows))]
+    content: Vec<u8>,
+}
+
+impl Unreadable {
+    fn now(file: PathBuf) -> Unreadable {
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            Unreadable { _held: fs::OpenOptions::new().read(true).share_mode(0).open(file).unwrap() }
+        }
+        #[cfg(not(windows))]
+        {
+            let content = fs::read(&file).unwrap();
+            fs::remove_file(&file).unwrap();
+            fs::create_dir(&file).unwrap();
+            Unreadable { file, content }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+impl Drop for Unreadable {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir(&self.file);
+        let _ = fs::write(&self.file, &self.content);
+    }
+}
+
 /// Two versions went up from here. The game is taken out of the library and
 /// added again, and played while the cloud is away (#321): once it is back,
 /// the new saves are not taken for an older version. The user is asked whose
@@ -1129,20 +1177,29 @@ fn played_twice_without_the_cloud_after_being_added_again() {
 
 /// A version that waited from before the game was taken out of the library
 /// goes up as what it was: the newest of what was played here before. The
-/// saves played after it was added again are asked about against it.
+/// saves played after it was added again are asked about against it. Also
+/// when the program that made it ended before the state noted it (`noted`):
+/// it is not taken for the version those saves went on from, as it is when
+/// the game stayed in the library (`playing_on_without_the_cloud_is_another_version`).
 #[test]
 fn what_waited_from_before_it_was_removed() {
-    let d = Device::new(false);
-    play_on(&d, &["v1", "v2"]);
-    d.cloud_goes_away();
-    let before = d.made_away("v3");
-    removed_and_added_again();
-    let mine = d.made_away("new progress");
-    d.cloud_is_back();
-    let out = sync_as(Trigger::AutoExit);
-    assert!(matches!(out, Outcome::Conflict { .. }), "{out:?}");
-    assert_eq!((heads(), d.saves_here()), (vec![before], "new progress".into()));
-    assert!(version(&mine).side);
+    for noted in [true, false] {
+        let d = Device::new(false);
+        play_on(&d, &["v1", "v2"]);
+        d.cloud_goes_away();
+        let state_before = state::game(KEY);
+        let before = d.made_away("v3");
+        if !noted {
+            the_last_write_is_missing(state_before);
+        }
+        removed_and_added_again();
+        let mine = d.made_away("new progress");
+        d.cloud_is_back();
+        let out = sync_as(Trigger::AutoExit);
+        assert!(matches!(out, Outcome::Conflict { .. }), "noted: {noted}: {out:?}");
+        assert_eq!((heads(), d.saves_here()), (vec![before], "new progress".into()), "noted: {noted}");
+        assert!(version(&mine).side, "noted: {noted}");
+    }
 }
 
 /// Backed up by hand while the cloud is away, after being added again: the
@@ -1483,4 +1540,120 @@ fn uploaded_from_the_game_page_meanwhile() {
     page.join().unwrap().unwrap();
     assert!(version(&mine).side, "{:#?}", in_the_cloud());
     assert_eq!((heads(), d.saves_here()), (newest, "new progress".into()));
+}
+
+/// A version that waits can't be read for a moment (another program has its
+/// file open, as a virus scanner may): nothing is decided or sent without it,
+/// and the game page says that something is wrong. Left out, the version
+/// this device is at, or the one the next was made on, would be unknown to
+/// the decision: the saves here were replaced by the cloud's, or went up as
+/// the newest version. Once it can be read again, the user is asked as ever.
+/// So for versions made by this Ludonimbus after the game was added again,
+/// and by an older one that marked none of them; whichever of them can't be
+/// read, sent by a sync or from the game page. With one version in the cloud
+/// before, the next one the older Ludonimbus made counts further than the
+/// line: only the one it was made on tells that it has no base.
+#[test]
+fn a_version_that_waits_cant_be_read() {
+    let cases = [(false, 3, 2, 1), (false, 3, 1, 0), (true, 3, 2, 0), (true, 3, 2, 1), (true, 1, 2, 0)];
+    for (older, before, versions, unreadable) in cases {
+        let case = format!("an older Ludonimbus: {older}, {before} in the cloud, {versions} waiting, number {unreadable} can't be read");
+        let d = Device::new(false);
+        play_on(&d, &["v1", "v2", "v3"][..before]);
+        let newest = heads();
+        match older {
+            true => forgot_everything(),
+            false => removed_and_added_again(),
+        }
+        let progress = ["new progress", "more progress"];
+        let mine = d.plays_while(Away::Offline, &progress[..versions]);
+        if older {
+            as_an_older_ludonimbus_left(&mine);
+        }
+        let metas = sync::pending_metas(KEY);
+        let ctx = Ctx::load().unwrap();
+        let held = Unreadable::now(waiting_file(&mine[unreadable]));
+        assert_eq!(sync::check(&ctx, &entry()).status, sync::Status::Error, "the game page: {case}");
+        // The game page sends one that can be read, or the only one; nor is
+        // the one that can't be read taken off the queue.
+        let sent = sync::upload_pending(ctx.cloud().unwrap(), &metas[(unreadable + 1) % versions]);
+        assert!(sent.is_err(), "{case}");
+        assert!(sync::drop_pending(&metas[unreadable]).is_err(), "{case}");
+        let out = sync::sync(&ctx, &entry(), Resolution::Auto, Trigger::AutoExit);
+        assert!(out.is_err(), "{case}: {out:?}");
+        assert_eq!((in_the_cloud().len(), d.saves_here()), (before, progress[versions - 1].to_string()), "{case}: {out:?}");
+        assert_eq!(state::game(KEY).last_synced_id.as_ref(), mine.last(), "{case}");
+        drop(held);
+        assert_eq!(waiting(), mine, "{case}");
+        let out = sync_as(Trigger::AutoExit);
+        assert!(matches!(out, Outcome::Conflict { .. }), "{case}: {out:?}");
+        assert_eq!((heads(), d.saves_here()), (newest, progress[versions - 1].to_string()), "{case}");
+        assert!(mine.iter().all(|id| version(id).side), "{case}");
+    }
+}
+
+/// An older Ludonimbus left two versions made with nothing to go by, and the
+/// first was dropped (on the game page, here or in that Ludonimbus): the one
+/// made on it is found all the same, by its count, whether a sync or the
+/// game page sends it.
+#[test]
+fn the_version_it_was_made_on_was_dropped() {
+    for from_page in [false, true] {
+        let case = format!("from the game page: {from_page}");
+        let d = Device::new(false);
+        play_on(&d, &["v1", "v2", "v3"]);
+        let newest = heads();
+        forgot_everything();
+        let mine = d.plays_while(Away::Offline, &["new progress", "more progress"]);
+        as_an_older_ludonimbus_left(&mine);
+        let metas = sync::pending_metas(KEY);
+        sync::drop_pending(&metas[0]).unwrap();
+        assert_eq!(waiting(), [mine[1].clone()], "{case}");
+        let ctx = Ctx::load().unwrap();
+        assert_eq!(sync::check(&ctx, &entry()).status, sync::Status::Conflict, "the game page: {case}");
+        if from_page {
+            sync::upload_pending(ctx.cloud().unwrap(), &metas[1]).unwrap();
+            sync::drop_pending(&metas[1]).unwrap();
+            assert!(version(&mine[1]).side, "{case}");
+            assert_eq!(heads(), newest, "{case}");
+        }
+        let out = sync_as(Trigger::AutoExit);
+        assert!(matches!(out, Outcome::Conflict { .. }), "{case}: {out:?}");
+        assert_eq!((heads(), d.saves_here()), (newest, "more progress".to_string()), "{case}");
+        assert!(version(&mine[1]).side, "{case}");
+    }
+}
+
+/// The first version of an empty line waited (its upload broke off), went up
+/// later, and the program ended before it left the queue. Two more were
+/// played on from it while the cloud was away, and the game page sends the
+/// newest first: they are this device's own, made in order, and nothing is
+/// asked. Only versions that still wait for the line are looked past
+/// (`ahead_of_its_base`), not one already in it.
+#[test]
+fn a_first_version_that_went_up_and_still_waits() {
+    let d = Device::new(false);
+    d.play("v1");
+    let (here, away) = (d.at("cloud"), d.at("cloud-away"));
+    let ctx = d.with("upload", move || fs::rename(here, away).unwrap());
+    let out = sync::sync(&ctx, &entry(), Resolution::Auto, Trigger::AutoExit).unwrap();
+    let Outcome::Queued { id: v1, .. } = out else { panic!("it waits: {out:?}") };
+    d.cloud_is_back();
+    let queue = paths::pending_dir().join(KEY);
+    let files: Vec<(PathBuf, Vec<u8>)> = fs::read_dir(&queue).unwrap().flatten().map(|e| (e.path(), fs::read(e.path()).unwrap())).collect();
+    assert_eq!(upload_waiting(), 1);
+    // The program ended before it left the queue.
+    for (file, content) in &files {
+        fs::write(file, content).unwrap();
+    }
+    state::update_game(KEY, |g| g.pending = [v1.clone()].into()).unwrap();
+    let mine = d.plays_while(Away::Offline, &["v2", "v3"]);
+    let ctx = Ctx::load().unwrap();
+    let meta = sync::pending_metas(KEY).into_iter().find(|m| m.id == mine[1]).unwrap();
+    sync::upload_pending(ctx.cloud().unwrap(), &meta).unwrap();
+    sync::drop_pending(&meta).unwrap();
+    let out = sync_as(Trigger::AutoExit);
+    assert!(matches!(out, Outcome::UpToDate), "{out:?}");
+    assert_eq!((heads(), d.saves_here()), (Vec::from([mine[1].clone()]), "v3".to_string()));
+    assert!([&v1, &mine[0], &mine[1]].iter().all(|id| !version(id).side));
 }

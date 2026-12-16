@@ -10,7 +10,7 @@ use std::cell::Cell;
 use super::gate::Gate;
 use super::incomplete::set_aside;
 use super::lock::lock_game;
-use super::queue::{add_to_view, ahead_of_its_base, mark_built_on, queue_dir, queued, repair_zips, settle_in_turn, settle_queued, unqueue};
+use super::queue::{add_to_view, ahead_of_its_base, mark_built_on, queue_dir, queued, queued_one, repair_zips, settle_in_turn, settle_queued, unqueue};
 use super::{log, BASE_DAYS, COMMENT};
 use crate::cloud::line::LineView;
 use crate::cloud::saves::{self, Place};
@@ -148,7 +148,7 @@ fn publish_queued(
     let seen = line.view.get(&m.id).cloned();
     // Once its manifest is in the cloud it doesn't change any more.
     if seen.is_none() {
-        ahead_of_its_base(&key, m, &line.view, cloud.device_id());
+        ahead_of_its_base(&key, m, &line.view, cloud.device_id())?;
         let was_side = m.is_side();
         let settled = settle_in_turn(m, aside, |m| settle_queued(m, &line.place, &line.view, cloud.device_id()));
         if settled || from_06 {
@@ -278,14 +278,14 @@ pub(super) type May<'a> = &'a dyn Fn() -> Result<()>;
 /// [`flush`] of a line the caller got ready for it a moment ago
 /// ([`ready_to_write`]), which isn't done again here.
 pub(super) fn flush_ready(cloud: &Cloud, line: &mut OpenLine, game: Option<&GameEntry>, here: Option<Vec<packs::LocalFile>>) -> Result<usize> {
-    let waiting = queued(&line.key);
+    let waiting = queued(&line.key)?;
     publish_each(cloud, line, game, here, waiting, &|| Ok(()))
 }
 
 /// [`flush`] that asks `may` before anything is sent, and again before each
 /// version: what it fails with ends it, and the versions left keep waiting.
 pub(super) fn flush_while(cloud: &Cloud, line: &mut OpenLine, game: Option<&GameEntry>, here: Option<Vec<packs::LocalFile>>, may: May) -> Result<usize> {
-    let waiting = queued(&line.key);
+    let waiting = queued(&line.key)?;
     if waiting.is_empty() {
         return Ok(0);
     }
@@ -357,18 +357,21 @@ pub(super) fn publish_aside(
 }
 
 /// Upload one waiting version (nothing when another process did already).
-/// It stays in the queue until [`drop_pending`].
+/// It stays in the queue until [`drop_pending`]. The versions of the queue
+/// it was made on, or that were made on it, are read when they decide where
+/// it goes ([`ahead_of_its_base`], [`mark_built_on`]): one that can't be
+/// read now ends it with an error ([`queued`]), and nothing goes up.
 pub fn upload_pending(cloud: &Cloud, m: &SnapshotMeta) -> Result<()> {
     crate::pause::check()?;
     let key = m.game.as_str();
-    if !queued(key).iter().any(|(q, _)| q.id == m.id) {
+    if queued_one(key, &m.id)?.is_none() {
         return Ok(());
     }
     let _lock = lock_game(key, &Gate::default())?;
     // Read once nobody else uploads it: another process may have uploaded it
     // meanwhile, or made it fit the line on the way ([`settle_queued`]) and
     // ended before it left the queue. What went up is what the queue has.
-    let Some((mut manifest, old)) = queued(key).into_iter().find(|(q, _)| q.id == m.id) else { return Ok(()) };
+    let Some((mut manifest, old)) = queued_one(key, &m.id)? else { return Ok(()) };
     let mut line = cloud.open(key)?;
     ready_to_write(cloud, &mut line, None)?;
     let done =
@@ -377,10 +380,11 @@ pub fn upload_pending(cloud: &Cloud, m: &SnapshotMeta) -> Result<()> {
     done
 }
 
-/// Take a version off the queue without uploading it.
+/// Take a version off the queue without uploading it. An error, and nothing
+/// changes, while its file can't be read ([`queued`]).
 pub fn drop_pending(m: &SnapshotMeta) -> Result<()> {
     let key = m.game.as_str();
-    match queued(key).into_iter().find(|(q, _)| q.id == m.id) {
+    match queued_one(key, &m.id)? {
         Some((manifest, _)) => unqueue(key, &manifest),
         None => state::update_game(key, |g| g.pending.retain(|x| x != &m.id)),
     }
@@ -389,7 +393,7 @@ pub fn drop_pending(m: &SnapshotMeta) -> Result<()> {
 /// Upload the versions of `key` that were made while the cloud couldn't be
 /// reached (or while syncing was paused). Not while it is paused.
 pub fn flush_pending(cloud: &Cloud, key: &str) -> Result<usize> {
-    if queued(key).is_empty() {
+    if queued(key)?.is_empty() {
         return Ok(0);
     }
     crate::pause::check()?;

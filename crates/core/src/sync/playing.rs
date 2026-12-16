@@ -232,7 +232,7 @@ fn keep(ctx: &Ctx, game: &GameEntry, terms: Terms, sitting: Option<&Sitting>, fo
         true => s.local()?,
         false => with_carried(Some(cloud), game, Some((&s.line.place, &s.line.view)), true, found)?,
     };
-    let look = crate::otherversion::look(&ctx.cfg, cloud, game, &s.line.place, with_queue(&s.line.view, &s.line.place, &game.key, ctx.device().0), &local);
+    let look = crate::otherversion::look(&ctx.cfg, cloud, game, &s.line.place, with_queue(&s.line.view, &s.line.place, &game.key, ctx.device().0)?, &local);
     if look.wrong.is_some() {
         return Ok(Kept::Held);
     }
