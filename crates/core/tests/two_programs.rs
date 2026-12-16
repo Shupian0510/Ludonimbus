@@ -21,7 +21,7 @@ use ludonimbus_core::lockfile::FileLock;
 use ludonimbus_core::snapshot::{SnapshotSummary, Trigger};
 use ludonimbus_core::sync::{self, Ctx, Foreign, LineChoice, Outcome, Resolution};
 use ludonimbus_core::vv::Vv;
-use ludonimbus_core::{games, paths, pause, savelib, state};
+use ludonimbus_core::{games, paths, pause, savelib, state, steam};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -54,6 +54,13 @@ fn say(what: &str) {
 fn hear(what: &str) {
     let sign = PathBuf::from(std::env::var_os(MEET).unwrap()).join(what);
     until(what, || sign.exists());
+}
+
+/// How often something waited for the game while another had it: from the
+/// moment it does, as [`sync::lock_game`] notes in the log.
+fn waits_for_the_game() -> usize {
+    let log = fs::read_to_string(paths::logs_dir().join("sync.log")).unwrap_or_default();
+    log.matches(&format!("{KEY}: waiting for another sync")).count()
 }
 
 /// Another program of Ludonimbus on this device.
@@ -1490,9 +1497,9 @@ fn uploaded_from_the_game_page_meanwhile() {
     let mine = d.plays_while(Away::Offline, &["new progress"]).remove(0);
     let meta = sync::pending_metas(KEY).into_iter().find(|m| m.id == mine).unwrap();
     let held = sync::lock_game(KEY, &sync::Gate::default()).unwrap();
+    let waited = waits_for_the_game();
     let page = std::thread::spawn(move || sync::upload_pending(Ctx::load().unwrap().cloud().unwrap(), &meta));
-    // It waits for the game now.
-    std::thread::sleep(Duration::from_millis(300));
+    until("the page waits for the game", || waits_for_the_game() > waited);
     let files = std::sync::Arc::new(Mutex::new(Vec::new()));
     let (queue, seen) = (paths::pending_dir().join(KEY), files.clone());
     let read = move || *seen.lock().unwrap() = fs::read_dir(&queue).unwrap().flatten().map(|e| (e.path(), fs::read(e.path()).unwrap())).collect();
@@ -1668,9 +1675,9 @@ fn removed_while_another_program_syncs_it() {
     let game = entry();
     d.cloud_goes_away();
     let held = sync::lock_game(KEY, &sync::Gate::default()).unwrap();
+    let waited = waits_for_the_game();
     let removing = std::thread::spawn(|| games::remove(KEY));
-    // It waits for the game now.
-    std::thread::sleep(Duration::from_millis(300));
+    until("the removal waits for the game", || waits_for_the_game() > waited || removing.is_finished());
     assert!(config::load().unwrap().game(KEY).is_some(), "the removal waits");
     let state_before = state::game(KEY);
     let v3 = d.made_away("v3");
@@ -1721,4 +1728,132 @@ fn removed_after_two_versions_went_unnoted() {
     assert!(matches!(out, Outcome::Conflict { .. }), "{out:?}");
     assert_eq!((heads(), d.saves_here()), (Vec::from([v4]), "another start".to_string()));
     assert!(version(&mine).side);
+}
+
+// ------------------------------------- in Steam, and taken out of the library
+
+const ACCOUNT: &str = "42";
+
+/// Steam on this device, with the launch wrapper Ludonimbus puts in its
+/// shortcuts. With `shortcut`, the game is in Steam as a shortcut the user
+/// made, added to the library from there ([`games::add_from_shortcut`]):
+/// Steam starts it without syncing it first, so far. Steam's folder.
+fn with_steam(d: &Device, shortcut: bool) -> PathBuf {
+    let (root, runner) = (d.at("Steam"), d.at("bin").join("ludonimbus-run.exe"));
+    fs::create_dir_all(root.join("userdata").join(ACCOUNT).join("config")).unwrap();
+    fs::create_dir_all(runner.parent().unwrap()).unwrap();
+    fs::write(&runner, "exe").unwrap();
+    std::env::set_var("LUDONIMBUS_RUNNER", &runner);
+    config::update(|c| {
+        c.steam.root = Some(root.clone());
+        Ok(())
+    })
+    .unwrap();
+    if shortcut {
+        let game = entry();
+        let exe = game.exe.clone().unwrap();
+        let sc = steam::NewShortcut {
+            name: game.name.clone(),
+            exe: exe.to_string_lossy().into_owned(),
+            start_dir: exe.parent().unwrap().to_string_lossy().into_owned(),
+            launch_options: "-windowed".into(),
+            icon: String::new(),
+        };
+        let appid = steam::add_shortcut(&root, ACCOUNT, &sc).unwrap();
+        config::update(|c| {
+            c.games.retain(|g| g.key != KEY);
+            Ok(())
+        })
+        .unwrap();
+        let added = games::add_from_shortcut(ACCOUNT, appid, games::NewGame { key: Some(KEY.into()), saves: game.saves, ..Default::default() }).unwrap();
+        assert!(added.steam.is_some_and(|l| !l.enabled && !l.created));
+    }
+    root
+}
+
+/// What has Steam sync the game before it starts: its shortcut goes through
+/// the wrapper (「同步」 in Steam's panel, the switch in the window, the
+/// command line), a shortcut is mended, or the game is added to Steam with
+/// one that does.
+const IN_STEAM: [&str; 3] = ["turns it on", "mends it", "adds it to Steam"];
+
+fn in_steam(way: &str) -> Result<()> {
+    match way {
+        "turns it on" => games::steam_enable(KEY),
+        "mends it" => games::steam_repair(KEY),
+        "adds it to Steam" => games::add_to_steam(KEY, ACCOUNT).map(|_| ()),
+        other => panic!("{other}?"),
+    }
+}
+
+/// Steam's shortcuts as they are, unless Steam's file is being written.
+fn shortcuts(root: &Path) -> Option<serde_json::Value> {
+    steam::read_shortcuts(root, ACCOUNT).ok().map(|(_, list)| serde_json::to_value(list).unwrap())
+}
+
+/// The settings are written by whoever is at them, one at a time: until
+/// this is dropped, by nobody.
+fn hold_the_settings() -> FileLock {
+    FileLock::acquire(&paths::config_file().with_file_name("config.lock"), Duration::from_secs(5)).unwrap()
+}
+
+/// Another program takes the game out of the library and has checked that
+/// Steam doesn't start it through the wrapper; meanwhile Steam is to sync it
+/// before it starts ([`IN_STEAM`]). That waits for the removal, finds the
+/// game gone, and leaves Steam as it was. Not waiting, it changed Steam and
+/// the removal took the game out after: started from Steam, the wrapper
+/// can't find the game.
+#[test]
+fn turned_on_in_steam_while_it_is_removed() {
+    for way in IN_STEAM {
+        let d = Device::new(false);
+        play_on(&d, &["v1"]);
+        let root = with_steam(&d, way != "adds it to Steam");
+        let before = shortcuts(&root);
+        let settings = hold_the_settings();
+        let removing = std::thread::spawn(|| games::remove(KEY));
+        // Past its check, it forgets where the game synced to, and waits
+        // for the settings to take the game out of them.
+        until("the removal is past its check", || state::game(KEY).last_synced_id.is_none());
+        let waited = waits_for_the_game();
+        let turning = std::thread::spawn(move || in_steam(way));
+        until("it waits for the removal, or has changed Steam", || waits_for_the_game() > waited || shortcuts(&root).is_some_and(|now| Some(now) != before));
+        drop(settings);
+        let (removed, turned) = (removing.join().unwrap(), turning.join().unwrap());
+        assert!(removed.is_ok(), "{way}: {removed:?}");
+        assert!(config::load().unwrap().game(KEY).is_none(), "{way}");
+        assert!(turned.is_err(), "{way}");
+        assert_eq!(shortcuts(&root), before, "{way}: Steam changed for a game gone from the library");
+    }
+}
+
+/// The game is taken out of the library while Steam is made to sync it
+/// before it starts ([`IN_STEAM`]), which has changed Steam and not yet
+/// written the game's settings: the removal waits for that, finds the
+/// shortcut going through the wrapper, and doesn't take the game out, as
+/// for any game Steam starts that way. Not waiting, it took the game out
+/// after its check, and Steam started a game gone from the library.
+#[test]
+fn removed_while_it_is_turned_on_in_steam() {
+    for way in IN_STEAM {
+        let d = Device::new(false);
+        play_on(&d, &["v1"]);
+        let root = with_steam(&d, way != "adds it to Steam");
+        let before = shortcuts(&root);
+        let settings = hold_the_settings();
+        let turning = std::thread::spawn(move || in_steam(way));
+        until("Steam changed", || shortcuts(&root).is_some_and(|now| Some(now) != before));
+        let waited = waits_for_the_game();
+        let removing = std::thread::spawn(|| games::remove(KEY));
+        until("the removal waits, or is past its check", || waits_for_the_game() > waited || state::game(KEY).last_synced_id.is_none());
+        drop(settings);
+        let (turned, removed) = (turning.join().unwrap(), removing.join().unwrap());
+        assert!(turned.is_ok(), "{way}: {turned:?}");
+        let err = format!("{:#}", removed.expect_err(way));
+        assert!(err.contains("Steam auto-sync"), "{way}: {err}");
+        let link = entry().steam.unwrap();
+        assert!(link.enabled, "{way}");
+        let sc = steam::find_shortcut(&root, ACCOUNT, link.appid).unwrap().unwrap();
+        assert_eq!(sc.wrapped_key().as_deref(), Some(KEY), "{way}");
+    }
 }

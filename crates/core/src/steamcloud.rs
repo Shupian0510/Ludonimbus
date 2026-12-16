@@ -755,11 +755,12 @@ fn look_again(then: &GameEntry) -> Result<()> {
 }
 
 /// The game, for the steps of a hand-over in Steam and its entry, which
-/// come once the saves are kept; looked at again then. A removal
-/// ([`games::remove`]) waits for them, and gives back what they set in
-/// Steam, or it went first and is seen here. Not taken before: keeping the
-/// saves takes the game for itself ([`sync::backup_while`]), and a game
-/// being synced isn't handed over ([`busy`]).
+/// come once the saves are kept (and for the switch a plugin that can't set
+/// launch options turns off before [`take_over`]); looked at again then. A
+/// removal ([`games::remove`]) waits for them, and gives back what they set
+/// in Steam, or it went first and is seen here. Not held across keeping the
+/// saves: that takes the game for itself ([`sync::backup_while`]), and a
+/// game being synced isn't handed over ([`busy`]).
 fn steps_in_steam(then: &GameEntry) -> Result<sync::GameLock> {
     let held = sync::lock_game(&then.key, &sync::Gate::default())?;
     look_again(then)?;
@@ -934,13 +935,27 @@ fn cloud_on_again(hands: &dyn SteamHands, key: &str, link: &StoreLink) -> bool {
     on.is_ok()
 }
 
-/// `e`, which tells the user that Steam Cloud stayed off when they changed
-/// the game meanwhile and it did.
+/// `e`, why a hand-over went no further after Steam Cloud was turned off
+/// for it, which tells the user when it stayed off: it couldn't be turned
+/// on again, and nothing keeps the saves until they do.
 fn with_cloud_off(e: anyhow::Error, cloud_off: bool) -> anyhow::Error {
     match e.downcast::<ChangedMeanwhile>() {
         Ok(c) => ChangedMeanwhile { cloud_off, ..c }.into(),
+        Err(e) if cloud_off => e.context(crate::tr!(
+            "没有改成同步，Steam 云存档也没能重新打开（请在 Steam 里右键这个游戏 → 属性 → 通用，打开「在 Steam 云中保留游戏存档」）",
+            "It wasn't switched to sync, and Steam Cloud couldn't be turned on again (in Steam, right-click the game → Properties → General and turn on \"Keep game saves in the Steam Cloud\")"
+        )),
         Err(e) => e,
     }
+}
+
+/// Taking over goes on once Steam is closed: it runs (`STEAM_RUNNING:`;
+/// whoever asked closes it and goes on from there), or its file doesn't say
+/// yet that Steam Cloud is off (`STEAM_CLOUD_ON:`), which Steam writes then.
+/// Steam Cloud, turned off through a plugin for that, stays off meanwhile.
+fn once_steam_is_closed(e: &anyhow::Error) -> bool {
+    let text = format!("{e:#}");
+    text.contains("STEAM_RUNNING") || text.contains("STEAM_CLOUD_ON")
 }
 
 /// [`take_over`] with Steam's own hands ([`SteamHands`], a Steam plugin),
@@ -965,9 +980,12 @@ fn with_cloud_off(e: anyhow::Error, cloud_off: bool) -> anyhow::Error {
 /// meanwhile counts ([`ChangedMeanwhile`]): looked at before step 1, before
 /// anything of step 4 goes to the cloud, before step 5 with the game held
 /// from then on (a removal, [`games::remove`], waits), and in step 7. When
-/// the plugin can't set launch options, the switch is turned off and the
-/// rest is [`take_over`]'s, in Steam's file with Steam closed
-/// (`STEAM_RUNNING:` while it runs).
+/// the plugin can't set launch options, the switch is turned off, with the
+/// game held just for that, and the rest is [`take_over`]'s, in Steam's
+/// file with Steam closed (`STEAM_RUNNING:` while it runs, and
+/// `STEAM_CLOUD_ON:` until Steam's file says the switch is off: it stays off
+/// for that). When that goes no further for anything else, the switch is
+/// turned on again, or the error says that it is still off.
 pub fn take_over_through(ctx: &Ctx, key: &str, wrapper: bool, hands: &dyn SteamHands) -> Result<GameEntry> {
     let game = ctx.game(key)?;
     look_again(&game)?;
@@ -998,10 +1016,16 @@ pub fn take_over_through(ctx: &Ctx, key: &str, wrapper: bool, hands: &dyn SteamH
         Ok(true)
     };
     if wrapper && !hands.sets_launch_options() {
-        // The launch options go into Steam's file, with Steam closed. Steam
-        // Cloud stays off until then, unless the game stays with it.
-        let turned = turn_off()?;
-        return take_over(ctx, key, true).map_err(|e| match turned && e.is::<ChangedMeanwhile>() {
+        // The launch options go into Steam's file, with Steam closed: Steam
+        // Cloud stays off until then ([`once_steam_is_closed`]). When taking
+        // over goes no further for anything else, it goes on again. Turned
+        // off with the game held, as in the steps below: a removal isn't in
+        // the middle of it, and one that went first is seen.
+        let turned = {
+            let _held = steps_in_steam(&game)?;
+            turn_off()?
+        };
+        return take_over(ctx, key, true).map_err(|e| match turned && !once_steam_is_closed(&e) {
             true => with_cloud_off(e, !cloud_on_again(hands, key, &link)),
             false => e,
         });
@@ -1027,10 +1051,7 @@ pub fn take_over_through(ctx: &Ctx, key: &str, wrapper: bool, hands: &dyn SteamH
     if wrapper {
         let options = steam::wrapper_options(&runner, key, original.as_deref().unwrap_or_default());
         if let Err(e) = set_options_through(hands, &link, &options) {
-            if turned {
-                cloud_on_again(hands, key, &link);
-            }
-            return Err(e);
+            return Err(with_cloud_off(e, turned && !cloud_on_again(hands, key, &link)));
         }
     }
     let entry = match set_managed(&game, wrapper, &original) {

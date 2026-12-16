@@ -995,9 +995,11 @@ pub fn remove(key: &str) -> Result<()> {
     removable(&config::load()?, key)?;
     // No sync of the game meanwhile, so what waits for the cloud stays as
     // read below, and no hand-over from Steam Cloud between its changes in
-    // Steam and its entry ([`crate::steamcloud::take_over`]). The settings
-    // are read once this has the game: one handed over while this waited
-    // has its launch options through the wrapper by now.
+    // Steam and its entry ([`crate::steamcloud::take_over`]), nor a Steam
+    // shortcut turned to go through the wrapper ([`steam_enable`],
+    // [`add_to_steam`]). The settings are read once this has the game: one
+    // handed over while this waited has its launch options through the
+    // wrapper by now, and a shortcut that goes through it isn't removed.
     let _lock = crate::sync::lock_game(key, &crate::sync::Gate::default())?;
     let cfg = config::load()?;
     let g = removable(&cfg, key)?;
@@ -1189,8 +1191,11 @@ fn add_emulator_game(f: &Found, name: String, exe: Option<PathBuf>) -> Result<Ga
 
 /// Create a Steam shortcut for a game that is not in Steam yet. It launches
 /// through `ludonimbus-run`, so auto-sync is on right away, and gets the
-/// artwork chosen in Ludonimbus. Steam must be closed.
+/// artwork chosen in Ludonimbus. Steam must be closed. With the game held,
+/// as [`steam_enable`].
 pub fn add_to_steam(key: &str, account: &str) -> Result<u32> {
+    config::load()?.require_game(key)?;
+    let _lock = crate::sync::lock_game(key, &crate::sync::Gate::default())?;
     let cfg = config::load()?;
     let g = cfg.require_game(key)?.clone();
     // The version Steam installed is in Steam already: a shortcut would be a second copy of it.
@@ -1409,7 +1414,16 @@ pub fn steam_live(key: &str) -> bool {
 /// Make the Steam shortcut launch through `ludonimbus-run`: through the
 /// Steam plugin while Steam runs when it can ([`steam_live`]), else in
 /// Steam's file, which needs Steam closed (`STEAM_RUNNING`).
+///
+/// With the game held from before the shortcut changes until its entry
+/// says so, as a removal holds it ([`remove`]), and the game looked up
+/// again once this has it: a removal that went first is seen here, and one
+/// that comes meanwhile waits and then finds the shortcut going through the
+/// wrapper, which it doesn't remove. Never a shortcut that starts a game
+/// gone from the library.
 pub fn steam_enable(key: &str) -> Result<()> {
+    config::load()?.require_game(key)?;
+    let _lock = crate::sync::lock_game(key, &crate::sync::Gate::default())?;
     let cfg = config::load()?;
     let g = cfg.require_game(key)?;
     let link = g.steam.clone().ok_or_else(|| anyhow!(crate::tr!("这个游戏没有关联 Steam 快捷方式", "This game isn't linked to a Steam shortcut")))?;
