@@ -1555,8 +1555,13 @@ fn uploaded_from_the_game_page_meanwhile() {
 /// line: only the one it was made on tells that it has no base.
 #[test]
 fn a_version_that_waits_cant_be_read() {
-    let cases = [(false, 3, 2, 1), (false, 3, 1, 0), (true, 3, 2, 0), (true, 3, 2, 1), (true, 1, 2, 0)];
-    for (older, before, versions, unreadable) in cases {
+    let cases = [(false, 3, 2, 1), (true, 3, 2, 0), (false, 3, 1, 0), (true, 3, 2, 1), (true, 1, 2, 0)];
+    // On Windows a held file is read again for 2 s before the read fails
+    // (`util::read_retrying`), more than ten seconds a case: there the first
+    // two run, one of each kind. The rest differ in which version waits, not
+    // in how its file fails to be read.
+    let cases = if cfg!(windows) { &cases[..2] } else { &cases[..] };
+    for &(older, before, versions, unreadable) in cases {
         let case = format!("an older Ludonimbus: {older}, {before} in the cloud, {versions} waiting, number {unreadable} can't be read");
         let d = Device::new(false);
         play_on(&d, &["v1", "v2", "v3"][..before]);
