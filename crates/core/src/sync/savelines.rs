@@ -36,31 +36,56 @@ pub(crate) fn flush_queue(cloud: &Cloud, game: &GameEntry) -> Result<()> {
 }
 
 /// Forget what this device synced of the game: from here on it has synced
-/// nothing yet. How far it has counted its own versions stays: a count given
-/// out twice would make a newer version look like an older one. That takes
-/// in the versions of this device that wait in the queue, also one whose
-/// count the state never noted (the program that made it ended before it
-/// could). Saves played after this would otherwise be taken for what came
-/// after that one (`unnoted`, in the queue), when they may be another start.
+/// nothing yet ([`StartOver`]).
 pub(crate) fn start_over(key: &str) -> Result<()> {
-    let device = config::load()?.device.id;
-    let given = vv::max_count(queued(key)?.iter().map(|(m, _)| &m.vv), &device);
-    state::update_game(key, |g| {
-        g.counter = g.counter.max(given);
-        g.last_synced_id = None;
-        g.last_synced_hash = None;
-        g.last_synced_vv = Vv::new();
-        g.last_synced_device = None;
-        g.last_sync_at = None;
-        g.line = None;
-        g.conflict = None;
-        g.last_error = None;
-        g.replaced = None;
-        g.auto = false;
-        g.behind = None;
-    })?;
-    remember_base(key, None);
-    Ok(())
+    StartOver::read(key)?.apply()
+}
+
+/// Forgetting what this device synced of a game, with what that needs of
+/// the queue read first ([`StartOver::read`]): what can't be read then stops
+/// it before anything changed. Removing a game changes Steam's launch
+/// options in between, which the user would otherwise find given back while
+/// the game stays.
+pub(crate) struct StartOver {
+    key: String,
+    given: u64,
+}
+
+impl StartOver {
+    /// How far this device counted its own versions stays: a count given out
+    /// twice would make a newer version look like an older one. That takes in
+    /// the versions of this device that wait in the queue, also one whose
+    /// count the state never noted (the program that made it ended before it
+    /// could). Saves played after this would otherwise be taken for what came
+    /// after that one (`unnoted`, in the queue), when they may be another
+    /// start. An error while a version that waits can't be read
+    /// ([`queued`]); what waits stays as read here while the caller holds the
+    /// game ([`lock_game`]).
+    pub(crate) fn read(key: &str) -> Result<StartOver> {
+        let device = config::load()?.device.id;
+        let given = vv::max_count(queued(key)?.iter().map(|(m, _)| &m.vv), &device);
+        Ok(StartOver { key: key.to_string(), given })
+    }
+
+    /// From here on the game has synced nothing yet on this device.
+    pub(crate) fn apply(self) -> Result<()> {
+        state::update_game(&self.key, |g| {
+            g.counter = g.counter.max(self.given);
+            g.last_synced_id = None;
+            g.last_synced_hash = None;
+            g.last_synced_vv = Vv::new();
+            g.last_synced_device = None;
+            g.last_sync_at = None;
+            g.line = None;
+            g.conflict = None;
+            g.last_error = None;
+            g.replaced = None;
+            g.auto = false;
+            g.behind = None;
+        })?;
+        remember_base(&self.key, None);
+        Ok(())
+    }
 }
 
 /// The game goes to another save line, or its saves to another folder:

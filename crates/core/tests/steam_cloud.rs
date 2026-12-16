@@ -4,6 +4,8 @@
 //! memory. One test at a time ([`bench`]), because the data directory is
 //! chosen through an environment variable.
 
+mod unreadable;
+
 use anyhow::Result;
 use ludonimbus_core::cloud::memory::Memory;
 use ludonimbus_core::cloud::store::{Entry, Store};
@@ -22,6 +24,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
+use unreadable::Unreadable;
 
 const ACCOUNT: &str = "111111111";
 /// The game the tests play.
@@ -1710,6 +1713,41 @@ fn a_version_that_went_up_keeps_its_count() {
     assert!(done.is_err());
     assert_eq!(d.versions().len(), 2);
     counted_once(&d, "state not written");
+}
+
+/// A game handed over with the wrapper is taken out of the library while a
+/// version that waits for the cloud can't be read: nothing changes, Steam's
+/// launch options neither. Given back first, they would leave the game in
+/// the library without the wrapper: started from Steam, it would no longer
+/// be synced before it runs, and nothing would sync it in the background
+/// either (it has the wrapper, as far as Ludonimbus knows). Once the file
+/// can be read, the game goes as ever.
+#[test]
+fn the_wrapper_stays_until_the_game_is_removed() {
+    let (_one, tmp, _runner) = bench();
+    let (d, hands) = about_to_hand_over(tmp.path(), "R", Before::New, Way::File);
+    hand_over(&d.ctx(), &hands, Way::File).unwrap();
+    pause::pause().unwrap();
+    d.steam.save("slot1.sav", "played");
+    let out = d.sync_as(Trigger::AutoExit);
+    pause::resume().unwrap();
+    assert!(matches!(out, Outcome::Queued { .. }), "{out:?}");
+    let waiting = queued();
+    let as_it_is = || (d.steam.local(), serde_json::to_value(d.entry()).unwrap(), serde_json::to_value(state::game(KEY)).unwrap());
+    let before = as_it_is();
+    assert_eq!(steamcloud::wrapper_word(&d.cfg(), &d.entry()), "ok");
+    let held = Unreadable::now(paths::pending_dir().join(KEY).join(format!("{}.json", waiting[0])));
+    let err = games::remove(KEY).unwrap_err();
+    drop(held);
+    assert!(format!("{err:#}").contains("can't be read"), "{err:#}");
+    assert!(as_it_is() == before, "Steam's file, the game or its state changed: {err:#}");
+    assert_eq!(steamcloud::wrapper_word(&d.cfg(), &d.entry()), "ok");
+    assert_eq!(queued(), waiting);
+    let counted = state::game(KEY).counter;
+    games::remove(KEY).unwrap();
+    assert!(d.cfg().game(KEY).is_none());
+    assert_eq!(d.steam.launch_options().as_deref(), Some(USER_OPTIONS));
+    assert_eq!(state::game(KEY).counter, counted);
 }
 
 /// Taking over and handing back with a Steam plugin: Steam turns Steam Cloud

@@ -104,6 +104,12 @@ pub(super) fn listed(key: &str) -> Vec<(Manifest, bool)> {
     read_queue(key, false).unwrap_or_default()
 }
 
+/// Whether versions of `key` wait for the cloud on this device, for deciding
+/// by it: an error while one of them can't be read ([`queued`]).
+pub(crate) fn anything_waits(key: &str) -> Result<bool> {
+    Ok(!queued(key)?.is_empty())
+}
+
 /// The version `id` of the queue of `key`, read as [`queued`] reads them;
 /// `None` when it doesn't wait.
 pub(super) fn queued_one(key: &str, id: &str) -> Result<Option<(Manifest, bool)>> {

@@ -1000,12 +1000,18 @@ pub fn remove(key: &str) -> Result<()> {
             "Turn off Steam auto-sync for this game first (this restores the shortcut), then remove it"
         ));
     }
+    // No sync of the game meanwhile, so what waits for the cloud stays as
+    // read below. That is read first: when it can't be, nothing changes,
+    // Steam's launch options neither (the game would stay in the library,
+    // started from Steam without being synced before).
+    let _lock = crate::sync::lock_game(key, &crate::sync::Gate::default())?;
+    let starting_over = crate::sync::StartOver::read(key)?;
     // A game Steam installed never keeps a wrapper in its launch options
     // once it is gone from the library.
     crate::steamcloud::give_back_options(&cfg, g)?;
     // Before the settings: should the program end right after those, the
     // game has synced nothing yet when it is added again.
-    crate::sync::start_over(key)?;
+    starting_over.apply()?;
     config::update(|cfg| {
         cfg.games.retain(|g| g.key != key);
         Ok(())

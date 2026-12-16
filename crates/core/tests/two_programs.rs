@@ -10,6 +10,8 @@
 //! ([`the_last_write_is_missing`]). Everything is in a temporary folder, and
 //! the cloud is a folder in it.
 
+mod unreadable;
+
 use anyhow::Result;
 use ludonimbus_core::cloud::local::LocalFolder;
 use ludonimbus_core::cloud::store::{Entry, Store};
@@ -26,6 +28,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
+use unreadable::Unreadable;
 
 const KEY: &str = "test-game";
 /// What the second program does, and the folder the two meet in.
@@ -972,44 +975,6 @@ fn as_an_older_ludonimbus_left(ids: &[String]) {
     }
 }
 
-/// Another program has the file open and lets nobody read it, as a virus
-/// scanner may for a moment; until this is dropped. Elsewhere than on
-/// Windows a folder of the same name stands in for it: that can't be read
-/// either.
-struct Unreadable {
-    #[cfg(windows)]
-    _held: fs::File,
-    #[cfg(not(windows))]
-    file: PathBuf,
-    #[cfg(not(windows))]
-    content: Vec<u8>,
-}
-
-impl Unreadable {
-    fn now(file: PathBuf) -> Unreadable {
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::OpenOptionsExt;
-            Unreadable { _held: fs::OpenOptions::new().read(true).share_mode(0).open(file).unwrap() }
-        }
-        #[cfg(not(windows))]
-        {
-            let content = fs::read(&file).unwrap();
-            fs::remove_file(&file).unwrap();
-            fs::create_dir(&file).unwrap();
-            Unreadable { file, content }
-        }
-    }
-}
-
-#[cfg(not(windows))]
-impl Drop for Unreadable {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir(&self.file);
-        let _ = fs::write(&self.file, &self.content);
-    }
-}
-
 /// Two versions went up from here. The game is taken out of the library and
 /// added again, and played while the cloud is away (#321): once it is back,
 /// the new saves are not taken for an older version. The user is asked whose
@@ -1661,4 +1626,67 @@ fn a_first_version_that_went_up_and_still_waits() {
     assert!(matches!(out, Outcome::UpToDate), "{out:?}");
     assert_eq!((heads(), d.saves_here()), (Vec::from([mine[1].clone()]), "v3".to_string()));
     assert!([&v1, &mine[0], &mine[1]].iter().all(|id| !version(id).side));
+}
+
+/// The game is taken out of the library while the version that waits from
+/// before can't be read, and the program that made it ended before the
+/// state noted its count: nothing changes. Once it can be read, the game
+/// goes, the count of what waited is kept (`StartOver`), and the saves
+/// played after it is added again are asked about.
+#[test]
+fn removed_while_what_waits_cant_be_read() {
+    let d = Device::new(false);
+    play_on(&d, &["v1", "v2"]);
+    d.cloud_goes_away();
+    let state_before = state::game(KEY);
+    let v3 = d.made_away("v3");
+    the_last_write_is_missing(state_before);
+    let held = Unreadable::now(waiting_file(&v3));
+    assert!(games::remove(KEY).is_err());
+    assert!(config::load().unwrap().games.iter().any(|g| g.key == KEY));
+    assert_eq!(state::game(KEY).counter, 2);
+    drop(held);
+    removed_and_added_again();
+    let mine = d.made_away("new progress");
+    d.cloud_is_back();
+    let out = sync_as(Trigger::AutoExit);
+    assert!(matches!(out, Outcome::Conflict { .. }), "{out:?}");
+    assert_eq!((heads(), d.saves_here()), (Vec::from([v3]), "new progress".to_string()));
+    assert!(version(&mine).side);
+}
+
+/// The game is taken out of the library while another program syncs it,
+/// which queues a version and ends before the state notes its count: the
+/// removal waits for that program, so what it queued counts too
+/// (`StartOver`). Without waiting, the removal would read the queue before
+/// that version is in it, and the saves played after the game is added
+/// again would be taken for what came after it.
+#[test]
+fn removed_while_another_program_syncs_it() {
+    let d = Device::new(false);
+    play_on(&d, &["v1", "v2"]);
+    let game = entry();
+    d.cloud_goes_away();
+    let held = sync::lock_game(KEY, &sync::Gate::default()).unwrap();
+    let removing = std::thread::spawn(|| games::remove(KEY));
+    // It waits for the game now.
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(config::load().unwrap().game(KEY).is_some(), "the removal waits");
+    let state_before = state::game(KEY);
+    let v3 = d.made_away("v3");
+    the_last_write_is_missing(state_before);
+    drop(held);
+    removing.join().unwrap().unwrap();
+    assert_eq!(state::game(KEY).counter, 3);
+    config::update(|c| {
+        c.games.push(game);
+        Ok(())
+    })
+    .unwrap();
+    let mine = d.made_away("another start");
+    d.cloud_is_back();
+    let out = sync_as(Trigger::AutoExit);
+    assert!(matches!(out, Outcome::Conflict { .. }), "{out:?}");
+    assert_eq!((heads(), d.saves_here()), (Vec::from([v3]), "another start".to_string()));
+    assert!(version(&mine).side);
 }
