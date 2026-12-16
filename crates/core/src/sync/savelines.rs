@@ -9,7 +9,7 @@ use super::housekeeping::{best_effort_housekeeping, tell_base};
 use super::incomplete::{incomplete_error, note_missing};
 use super::lock::lock_game;
 use super::publish::{flush, ready_to_write};
-use super::queue::{Played, Shot};
+use super::queue::{queued, Played, Shot};
 use super::run::{fresh, sync};
 use super::session::Session;
 use super::{base_manifest, local_of, log, note_replaced, platform, remember_base, Ctx, Outcome, Resolution};
@@ -21,7 +21,7 @@ use crate::config::{self, GameEntry};
 use crate::paths;
 use crate::snapshot::{self, SnapshotMeta, SnapshotSummary, Trigger};
 use crate::state;
-use crate::vv::Vv;
+use crate::vv::{self, Vv};
 use anyhow::{anyhow, bail, Result};
 use chrono::Utc;
 use serde::Serialize;
@@ -36,24 +36,56 @@ pub(crate) fn flush_queue(cloud: &Cloud, game: &GameEntry) -> Result<()> {
 }
 
 /// Forget what this device synced of the game: from here on it has synced
-/// nothing yet. How far it has counted its own versions stays: a count given
-/// out twice would make a newer version look like an older one.
+/// nothing yet ([`StartOver`]).
 pub(crate) fn start_over(key: &str) -> Result<()> {
-    state::update_game(key, |g| {
-        g.last_synced_id = None;
-        g.last_synced_hash = None;
-        g.last_synced_vv = Vv::new();
-        g.last_synced_device = None;
-        g.last_sync_at = None;
-        g.line = None;
-        g.conflict = None;
-        g.last_error = None;
-        g.replaced = None;
-        g.auto = false;
-        g.behind = None;
-    })?;
-    remember_base(key, None);
-    Ok(())
+    StartOver::read(key)?.apply()
+}
+
+/// Forgetting what this device synced of a game, with what that needs of
+/// the queue read first ([`StartOver::read`]): what can't be read then stops
+/// it before anything changed. Removing a game changes Steam's launch
+/// options in between, which the user would otherwise find given back while
+/// the game stays.
+pub(crate) struct StartOver {
+    key: String,
+    given: u64,
+}
+
+impl StartOver {
+    /// How far this device counted its own versions stays: a count given out
+    /// twice would make a newer version look like an older one. That takes in
+    /// the versions of this device that wait in the queue, also one whose
+    /// count the state never noted (the program that made it ended before it
+    /// could). Saves played after this would otherwise be taken for what came
+    /// after that one (`unnoted`, in the queue), when they may be another
+    /// start. An error while a version that waits can't be read
+    /// ([`queued`]); what waits stays as read here while the caller holds the
+    /// game ([`lock_game`]).
+    pub(crate) fn read(key: &str) -> Result<StartOver> {
+        let device = config::load()?.device.id;
+        let given = vv::max_count(queued(key)?.iter().map(|(m, _)| &m.vv), &device);
+        Ok(StartOver { key: key.to_string(), given })
+    }
+
+    /// From here on the game has synced nothing yet on this device.
+    pub(crate) fn apply(self) -> Result<()> {
+        state::update_game(&self.key, |g| {
+            g.counter = g.counter.max(self.given);
+            g.last_synced_id = None;
+            g.last_synced_hash = None;
+            g.last_synced_vv = Vv::new();
+            g.last_synced_device = None;
+            g.last_sync_at = None;
+            g.line = None;
+            g.conflict = None;
+            g.last_error = None;
+            g.replaced = None;
+            g.auto = false;
+            g.behind = None;
+        })?;
+        remember_base(&self.key, None);
+        Ok(())
+    }
 }
 
 /// The game goes to another save line, or its saves to another folder:

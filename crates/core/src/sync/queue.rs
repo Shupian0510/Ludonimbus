@@ -26,6 +26,19 @@ pub(super) fn queue_dir(key: &str) -> PathBuf {
     paths::pending_dir().join(key)
 }
 
+/// Marks a version in the queue made while this device was at no version of
+/// the line and couldn't read the line (the cloud was away, or syncing
+/// paused: [`Shot::blind`]), and each one made on top of such a one: a game
+/// added to the library again, or whose state was lost, and played before it
+/// synced. Its vector counts on from what this device remembers, not from
+/// the line, so it says nothing about where the saves stand there. A count
+/// the line has already makes them look older than versions they may well
+/// be newer than; a higher one makes them look newer than this device's
+/// earlier versions, which they may know nothing of (another start). Where
+/// such a version goes is decided once the line is at hand
+/// ([`settle_queued`]); the mark is for the queue only and never goes up.
+const NO_BASE: &str = "noBase";
+
 /// A version 0.6 left in the queue, as a manifest of layout 2. Its zip is
 /// the snapshot's own pack as it is; the vector is given when it is
 /// uploaded ([`settle_queued`]).
@@ -69,38 +82,111 @@ fn from_06(meta: SnapshotMeta) -> Manifest {
 
 /// The versions of `key` waiting on this device for the cloud, oldest
 /// first. The flag says the file in the queue is one 0.6 wrote.
-pub(super) fn queued(key: &str) -> Vec<(Manifest, bool)> {
+///
+/// Read whole: a version whose file is there and can't be read right now
+/// (another program has it open, as a virus scanner may for a moment) ends
+/// what decides or sends by the queue with an error, and it is tried again
+/// later. Left out, it would be as if it had never waited: the version this
+/// device is at by the state, or the one the next was made on, unknown to the
+/// decision, which could then take the saves here for older than the
+/// cloud's, or send a version with no base as the newest. A file gone
+/// meanwhile (another process of this device uploaded it) doesn't wait any
+/// more. One that reads but is no version doesn't count, as ever: 0.6 wrote
+/// a manifest in more than one step, and the files of one cut short are no
+/// version (from 1.0 on a manifest is written in one step).
+pub(super) fn queued(key: &str) -> Result<Vec<(Manifest, bool)>> {
+    read_queue(key, true)
+}
+
+/// [`queued`] as far as it can be read now, for showing what waits: a
+/// version that can't be read now is shown once it can.
+pub(super) fn listed(key: &str) -> Vec<(Manifest, bool)> {
+    read_queue(key, false).unwrap_or_default()
+}
+
+/// Whether versions of `key` wait for the cloud on this device, for deciding
+/// by it: an error while one of them can't be read ([`queued`]).
+pub(crate) fn anything_waits(key: &str) -> Result<bool> {
+    Ok(!queued(key)?.is_empty())
+}
+
+/// The version `id` of the queue of `key`, read as [`queued`] reads them;
+/// `None` when it doesn't wait.
+pub(super) fn queued_one(key: &str, id: &str) -> Result<Option<(Manifest, bool)>> {
+    // An id that comes from outside becomes part of a path: it must be one.
+    if !v2::is_snapshot_id(id) {
+        return Ok(None);
+    }
+    Ok(read_waiting(&queue_dir(key).join(format!("{id}.json")), true)?.filter(|(m, _)| m.id == id))
+}
+
+fn read_queue(key: &str, whole: bool) -> Result<Vec<(Manifest, bool)>> {
+    let dir = queue_dir(key);
+    let rd = match std::fs::read_dir(&dir) {
+        Ok(rd) => rd,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound || !whole => return Ok(Vec::new()),
+        Err(e) => return Err(unreadable(&dir, e)),
+    };
     let mut out = Vec::new();
-    let Ok(rd) = std::fs::read_dir(queue_dir(key)) else { return out };
-    for e in rd.flatten() {
-        let p = e.path();
+    for e in rd {
+        let p = match e {
+            Ok(e) => e.path(),
+            Err(e) if whole => return Err(unreadable(&dir, e)),
+            Err(_) => continue,
+        };
         if p.extension().is_none_or(|x| x != "json") {
             continue;
         }
-        let Ok(bytes) = std::fs::read(&p) else { continue };
-        let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else { continue };
-        if value.get("v").and_then(|v| v.as_u64()) == Some(u64::from(v2::LAYOUT)) {
-            if let Ok(m) = serde_json::from_value::<Manifest>(value) {
-                out.push((m, false));
-            }
-        } else if let Ok(meta) = serde_json::from_value::<SnapshotMeta>(value) {
-            out.push((from_06(meta), true));
+        match read_waiting(&p, whole) {
+            Ok(Some(version)) => out.push(version),
+            Ok(None) => {}
+            Err(e) if whole => return Err(e),
+            Err(_) => {}
         }
     }
     out.sort_by(|a, b| a.0.created_at.cmp(&b.0.created_at).then_with(|| a.0.id.cmp(&b.0.id)));
-    out
+    Ok(out)
+}
+
+/// The version whose manifest is the file `p` of the queue: `None` when
+/// the file is gone or is no version ([`queued`]). `whole`: a file that
+/// can't be read is waited for a moment ([`crate::util::read_retrying`]),
+/// then an error; otherwise it is left out.
+fn read_waiting(p: &Path, whole: bool) -> Result<Option<(Manifest, bool)>> {
+    let read = match whole {
+        true => crate::util::read_retrying(p),
+        false => std::fs::read(p),
+    };
+    let bytes = match read {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound || !whole => return Ok(None),
+        Err(e) => return Err(unreadable(p, e)),
+    };
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else { return Ok(None) };
+    if value.get("v").and_then(|v| v.as_u64()) == Some(u64::from(v2::LAYOUT)) {
+        return Ok(serde_json::from_value::<Manifest>(value).ok().map(|m| (m, false)));
+    }
+    Ok(serde_json::from_value::<SnapshotMeta>(value).ok().map(|meta| (from_06(meta), true)))
+}
+
+fn unreadable(path: &Path, e: std::io::Error) -> anyhow::Error {
+    anyhow::Error::new(e).context(crate::tr!(
+        "等待上传的版本现在读不了（{}），这个游戏先不同步，稍后再试",
+        "A version waiting for upload can't be read right now ({}); this game isn't synced until it can be",
+        path.display()
+    ))
 }
 
 /// Versions of `key` waiting on this device for the cloud, oldest first.
 pub fn pending_metas(key: &str) -> Vec<SnapshotMeta> {
-    queued(key).iter().map(|(m, _)| SnapshotMeta::of(m, key, None)).collect()
+    listed(key).iter().map(|(m, _)| SnapshotMeta::of(m, key, None)).collect()
 }
 
 /// The zips that hold the files of a version waiting in the queue (each
 /// file as `files/<path>` in one of them). Empty when the version isn't
 /// waiting.
 pub fn pending_zips(key: &str, id: &str) -> Vec<PathBuf> {
-    let Some((m, _)) = queued(key).into_iter().find(|(m, _)| m.id == id) else { return Vec::new() };
+    let Some((m, _)) = listed(key).into_iter().find(|(m, _)| m.id == id) else { return Vec::new() };
     let dir = queue_dir(key);
     let zips: Vec<PathBuf> = m.packs().iter().map(|p| dir.join(format!("{p}.zip"))).collect();
     if zips.iter().all(|z| z.is_file()) {
@@ -116,7 +202,7 @@ pub fn pending_zips(key: &str, id: &str) -> Vec<PathBuf> {
 /// uploaded ([`cloud::DeviceInstall::borrows`]).
 pub fn queued_bases(key: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    for (m, _) in queued(key) {
+    for (m, _) in listed(key) {
         if let Some(parent) = m.parent.as_ref().filter(|_| packs::borrows(&m)) {
             if !out.contains(parent) {
                 out.push(parent.clone());
@@ -167,19 +253,33 @@ pub(super) fn add_to_view(view: &mut LineView, entries: impl IntoIterator<Item =
 }
 
 /// Make a waiting version fit the line it is about to join. Nobody has seen
-/// it yet, so it may still change. Returns whether it did.
+/// it yet, so it may still change. Returns whether it did. `device` is this
+/// device.
 ///
 /// - It is labelled with the game and line as they are now (the cloud may
 ///   have been upgraded since it was made).
+/// - A version made with no base ([`NO_BASE`], [`counted_blind`]) goes beside
+///   the history when the line has no place for it ([`placed`]): its vector
+///   can't be compared with those of the line, and the user hasn't chosen
+///   between its saves and the line's. Nothing of it is lost: it is in the
+///   cloud like any version beside the history, and this device, which was
+///   at it, is at none of the line's versions after that
+///   ([`super::publish`]): the next sync compares the saves here with the
+///   line as a first sync does, and asks whose to keep when they differ.
 /// - A version without a vector (0.6 made it, or the line couldn't be read
 ///   when it was made) gets one: built on its parent.
 /// - A version whose vector lacks its parent's changes gets them. That is a
 ///   version made offline by a device that came from 0.6 and didn't know
 ///   the vector of the 0.6 snapshot it was at.
-pub(super) fn settle_queued(m: &mut Manifest, place: &Place, view: &LineView) -> bool {
+pub(super) fn settle_queued(m: &mut Manifest, place: &Place, view: &LineView, device: &str) -> bool {
     let before = m.clone();
     m.game = place.game.clone();
     m.line = place.line.clone();
+    let no_base = m.extra.remove(NO_BASE).is_some() || counted_blind(m, view, device);
+    if no_base && !m.is_side() && !placed(m, view) {
+        m.side = true;
+        m.vv = Vv::new();
+    }
     let parent = m.parent.as_deref().and_then(|p| view.get(p)).map(|s| s.vv.clone()).filter(|vv| !vv.is_empty());
     if m.is_side() {
         if m.vv.is_empty() {
@@ -196,17 +296,138 @@ pub(super) fn settle_queued(m: &mut Manifest, place: &Place, view: &LineView) ->
     *m != before
 }
 
+/// Whether `m`, made with no base ([`NO_BASE`]), has a place in the line
+/// `view` all the same: it was made on a version that has one (an earlier
+/// one of the queue that went up into the history), or the line has no
+/// version that counts its device yet, so that nothing could be taken for
+/// older or newer than it by mistake (a first version, or one beside those
+/// of other devices: a fork, which is asked about as ever).
+fn placed(m: &Manifest, view: &LineView) -> bool {
+    match m.parent.as_deref().and_then(|p| view.get(p)) {
+        Some(parent) => !parent.is_side(),
+        None => !view.snapshots.iter().any(|s| !s.is_side() && s.vv.get(&m.device_id) > 0),
+    }
+}
+
+/// A version of this device made with no base before such versions were
+/// marked ([`NO_BASE`]; an older Ludonimbus queued it): without a parent,
+/// and with a count the line has already ([`counts_as_far`]).
+fn counted_blind(m: &Manifest, view: &LineView, device: &str) -> bool {
+    m.parent.is_none() && counts_as_far(m, view, device)
+}
+
+/// Whether `m` is a version of this device (`device`) with a count the line
+/// `view` has already. A version made with the line at hand never has one
+/// (every count goes on from the highest in the line), so this one counted
+/// from what the device remembered, which was nothing or less than the line
+/// knows. With a higher count it can't be told from a first version of the
+/// line.
+fn counts_as_far(m: &Manifest, view: &LineView, device: &str) -> bool {
+    let count = m.vv.get(device);
+    m.device_id == device && count > 0 && count <= vv::max_count(view.snapshots.iter().map(|s| &s.vv), device)
+}
+
+/// [`settle_queued`] for each version of the queue in turn. One made on a
+/// version that went beside the history for want of a base goes there too,
+/// even when it isn't marked ([`counted_blind`] finds only the first).
+/// `aside`: the versions that went there so far.
+pub(super) fn settle_in_turn(m: &mut Manifest, aside: &mut Vec<String>, settle: impl FnOnce(&mut Manifest) -> bool) -> bool {
+    let was_side = m.is_side();
+    if !was_side && m.parent.as_ref().is_some_and(|p| aside.contains(p)) {
+        m.extra.insert(NO_BASE.to_string(), true.into());
+    }
+    let changed = settle(m);
+    if !was_side && m.is_side() {
+        aside.push(m.id.clone());
+    }
+    changed
+}
+
+/// `m` goes up before the version it was made on, which still waits in the
+/// queue (the game page sends one version alone): it gets the mark
+/// ([`NO_BASE`]) when that one, or the one that one was made on and so on,
+/// was made with no base, so that it goes where it would go after them
+/// ([`settle_in_turn`]). An older Ludonimbus marked none of them; the first
+/// is found by its count ([`counted_blind`]). One beside the history already
+/// passes nothing on, as when they go up in turn: one kept in a conflict
+/// never does, and one that went there for want of a base marked those made
+/// on it before it did ([`mark_built_on`]).
+///
+/// The one it was made on (or one before that) may be gone, taken off the
+/// queue without going up (the user dropped it, here or in an older
+/// Ludonimbus): the one made on it is judged by its count then, as the first
+/// is ([`counts_as_far`]). An error when the queue can't be read now
+/// ([`queued`]).
+pub(super) fn ahead_of_its_base(key: &str, m: &mut Manifest, view: &LineView, device: &str) -> Result<()> {
+    if waits_for(&m.parent, view) {
+        mark_if_on_no_base(&queued(key)?, m, view, device);
+    }
+    Ok(())
+}
+
+/// Whether the version `id` is still to come into the line `view`.
+fn waits_for(id: &Option<String>, view: &LineView) -> bool {
+    id.as_deref().is_some_and(|p| view.get(p).is_none())
+}
+
+/// [`ahead_of_its_base`] with the queue at hand.
+fn mark_if_on_no_base(queue: &[(Manifest, bool)], m: &mut Manifest, view: &LineView, device: &str) {
+    if !m.is_side() && !m.extra.contains_key(NO_BASE) && on_no_base(queue, m, view, device) {
+        m.extra.insert(NO_BASE.to_string(), true.into());
+    }
+}
+
+/// Whether `m` was made on a version with no base that is not in the line
+/// `view` either ([`ahead_of_its_base`]).
+fn on_no_base(queue: &[(Manifest, bool)], m: &Manifest, view: &LineView, device: &str) -> bool {
+    let mut on = m;
+    // Each version of the queue once at most, whatever the parents say.
+    for _ in 0..=queue.len() {
+        // In the line (or none): `on` has a place there as ever.
+        if !waits_for(&on.parent, view) {
+            return false;
+        }
+        match queue.iter().find(|(q, _)| on.parent.as_ref() == Some(&q.id)) {
+            Some((made_on, _)) if made_on.is_side() => return false,
+            Some((made_on, _)) if made_on.extra.contains_key(NO_BASE) || counted_blind(made_on, view, device) => return true,
+            Some((made_on, _)) => on = made_on,
+            None => return counts_as_far(on, view, device),
+        }
+    }
+    false
+}
+
+/// `m`, about to go up, went beside the history for want of a base: the
+/// versions in the queue made on it get the mark ([`NO_BASE`]) now, so that
+/// they follow it there whenever they go up, also after a program that ends
+/// in between.
+pub(super) fn mark_built_on(key: &str, m: &Manifest) -> Result<()> {
+    for (mut next, _) in queued(key)? {
+        if next.parent.as_ref() == Some(&m.id) && !next.is_side() && !next.extra.contains_key(NO_BASE) {
+            next.extra.insert(NO_BASE.to_string(), true.into());
+            crate::util::atomic_write(&queue_dir(key).join(format!("{}.json", next.id)), &serde_json::to_vec(&next)?)?;
+        }
+    }
+    Ok(())
+}
+
 /// The line as it will be once what waits in the queue is uploaded. This
-/// device is at one of those versions, so this is the line it decides by.
-pub(super) fn with_queue(view: &LineView, place: &Place, key: &str) -> LineView {
+/// device (`device`) is at one of those versions, so this is the line it
+/// decides by. An error when a version of the queue can't be read now
+/// ([`queued`]).
+pub(super) fn with_queue(view: &LineView, place: &Place, key: &str, device: &str) -> Result<LineView> {
+    let queue = queued(key)?;
     let mut seen = view.clone();
-    for (mut m, _) in queued(key) {
+    let mut aside = Vec::new();
+    for (m, _) in &queue {
         if seen.get(&m.id).is_none() {
-            settle_queued(&mut m, place, &seen);
+            let mut m = m.clone();
+            mark_if_on_no_base(&queue, &mut m, &seen, device);
+            settle_in_turn(&mut m, &mut aside, |m| settle_queued(m, place, &seen, device));
             add_to_view(&mut seen, [m.summary()]);
         }
     }
-    seen
+    Ok(seen)
 }
 
 /// The version "the cloud's" stands for when the user chooses between it
@@ -239,6 +460,20 @@ fn made_here(key: &str, m: &Manifest, left_out: &[String]) -> Result<()> {
     })
 }
 
+/// The version of the queue the saves here went on from, while the state
+/// says this device synced nothing (`st`): the last one made from them,
+/// when the state never noted it ([`made_here`] notes its count and that it
+/// waits in one write). The program that made it ended before that, and the
+/// saves were played on from it. One the state noted once and forgot since
+/// (the game was taken out of the library and added again, or started over)
+/// is no such version: the saves here may be another start. Nor is one
+/// beside the history.
+fn unnoted<'a>(queue: &'a [(Manifest, bool)], device: &str, st: &GameState) -> Option<&'a Manifest> {
+    let made_here = |m: &Manifest| m.device_id == device && m.extra.contains_key(snapshot::SCANNED);
+    let unnoted = |m: &Manifest| !m.is_side() && m.vv.get(device) > st.counter && !st.pending.contains(&m.id);
+    queue.iter().map(|(m, _)| m).rfind(|m| made_here(m)).filter(|m| unnoted(m))
+}
+
 /// A version in the queue made from the saves here that the state hasn't
 /// counted ([`GameState::counter`]): the program that made it ended before
 /// [`made_here`], or couldn't write the state. A game that started over
@@ -269,7 +504,7 @@ pub(super) fn catch_up(key: &str) -> Result<()> {
         state::update_game(key, |g| g.pending.retain(|id| !gone(id)))?;
     }
     let next = |m: &Manifest| uncounted(m, &st) && m.parent.is_some() && m.parent == st.last_synced_id;
-    if let Some(m) = queued(key).into_iter().map(|(m, _)| m).rfind(next) {
+    if let Some(m) = queued(key)?.into_iter().map(|(m, _)| m).rfind(next) {
         // What went along without being among the saves here still isn't.
         let left_out: Vec<String> = st.left_out_now().iter().filter(|p| m.files.iter().any(|f| f.path == **p)).cloned().collect();
         made_here(key, &m, &left_out)?;
@@ -328,6 +563,11 @@ pub(super) struct Shot {
     pub(super) base: Option<Manifest>,
     /// How long the game had been played when the saves were what they are.
     pub(super) played: Played,
+    /// Made without the line at hand (the cloud away, or syncing paused):
+    /// `bases` and `parent` are what this device synced last. With nothing
+    /// synced, or on a version made so ([`NO_BASE`]), it is marked as made
+    /// with no base.
+    pub(super) blind: bool,
 }
 
 impl Shot {
@@ -359,7 +599,7 @@ fn playtime_now(ctx: &Ctx, key: &str) -> Option<u64> {
 /// device, not yet in the cloud. The caller notes it in the state.
 /// `carried`: files it takes over from an earlier version without having
 /// them ([`saves::draft_with`]). `scanned`: what the files were found by
-/// ([`snapshot::SCANNED`]).
+/// ([`snapshot::SCANNED`]). `no_base`: made with no base ([`NO_BASE`]).
 #[allow(clippy::too_many_arguments)]
 fn enqueue(
     dir: &Path,
@@ -371,8 +611,12 @@ fn enqueue(
     scanned: Option<&snapshot::Scanned>,
     comment: &str,
     base: Option<&Manifest>,
+    no_base: bool,
 ) -> Result<Manifest> {
     let mut manifest = saves::draft_with(place, draft, files, carried, base, &packs::Policy::default());
+    if no_base {
+        manifest.extra.insert(NO_BASE.to_string(), true.into());
+    }
     if !roots.is_empty() {
         manifest.extra.insert(snapshot::ROOTS.to_string(), serde_json::json!(roots));
     }
@@ -414,7 +658,7 @@ pub(super) fn stage_local(ctx: &Ctx, game: &GameEntry, place: &Place, view: &Lin
     let st = may_make(ctx, game, place, local)?;
     if shot.plain() {
         let same = |m: &Manifest| uncounted(m, &st) && m.content_hash == local.hash && shot.bases.iter().all(|b| m.vv.contains(b));
-        if let Some(m) = queued(&game.key).into_iter().map(|(m, _)| m).rfind(same) {
+        if let Some(m) = queued(&game.key)?.into_iter().map(|(m, _)| m).rfind(same) {
             made_here(&game.key, &m, &local.left_out)?;
             return Ok(m);
         }
@@ -456,11 +700,30 @@ fn may_make(ctx: &Ctx, game: &GameEntry, place: &Place, local: &LocalState) -> R
 #[allow(clippy::too_many_arguments)]
 fn make_in(ctx: &Ctx, game: &GameEntry, place: &Place, view: &LineView, local: &LocalState, shot: &Shot, st: &GameState, dir: &Path) -> Result<Manifest> {
     let device = ctx.device();
-    let view = &with_queue(view, place, &game.key);
-    let vv = if shot.side { base_vv(st, view) } else { decide::next_vv(&shot.bases, view, device.0, st.counter) };
+    let queue = queued(&game.key)?;
+    // Made without the line, on nothing this device synced: the saves here
+    // went on from a version made here that waits unnoted, if there is one.
+    let went_on = match shot.blind && !shot.side && shot.parent.is_none() {
+        true => unnoted(&queue, device.0, st),
+        false => None,
+    };
+    let (bases, parent) = match went_on {
+        Some(m) => (vec![m.vv.clone()], Some(m.id.clone())),
+        None => (shot.bases.clone(), shot.parent.clone()),
+    };
+    // Made without the line and on nothing this device synced, or on a
+    // version made so that still waits (it may have gone beside the history
+    // already): where it stands in the line is decided once that is at hand.
+    let no_base = !shot.side
+        && match parent.as_deref() {
+            None => shot.blind,
+            Some(p) => queue.iter().any(|(m, _)| m.id == p && (m.is_side() || m.extra.contains_key(NO_BASE))),
+        };
+    let view = &with_queue(view, place, &game.key, device.0)?;
+    let vv = if shot.side { base_vv(st, view) } else { decide::next_vv(&bases, view, device.0, st.counter) };
     let draft = Draft {
         vv,
-        parent: shot.parent.clone(),
+        parent,
         side: shot.side,
         trigger: shot.trigger.unwrap_or(Trigger::SyncNow).as_str().to_string(),
         platform: platform(game),
@@ -477,7 +740,7 @@ fn make_in(ctx: &Ctx, game: &GameEntry, place: &Place, view: &LineView, local: &
         },
     };
     let (scanned, roots) = (snapshot::scanned(game, local), local.used_roots());
-    enqueue(dir, place, &draft, &local.pack_files(), &local.carried, &roots, Some(&scanned), &shot.comment, shot.base.as_ref())
+    enqueue(dir, place, &draft, &local.pack_files(), &local.carried, &roots, Some(&scanned), &shot.comment, shot.base.as_ref(), no_base)
 }
 
 /// Files that are not this device's saves (a Switch's, handed over the
@@ -524,7 +787,8 @@ pub fn queue_files_carrying(line: &OpenLine, f: &Foreign, carried: &[FileRef]) -
             std::fs::write(&dest, data)?;
             files.push(packs::LocalFile::from_disk(path.clone(), dest)?);
         }
-        let view = with_queue(&line.view, &line.place, f.key);
+        // Not this device's saves: none of its versions is told apart here.
+        let view = with_queue(&line.view, &line.place, f.key, "")?;
         let side = !f.trigger.is_mainline();
         let parent = f.parent.as_deref().and_then(|p| view.get(p)).map(|s| s.vv.clone()).filter(|vv| !vv.is_empty());
         let vv = if side {
@@ -553,7 +817,7 @@ pub fn queue_files_carrying(line: &OpenLine, f: &Foreign, carried: &[FileRef]) -
             // they are.
             playtime: None,
         };
-        let manifest = enqueue(&queue_dir(f.key), &line.place, &draft, &files, carried, &BTreeMap::new(), None, f.comment, None)?;
+        let manifest = enqueue(&queue_dir(f.key), &line.place, &draft, &files, carried, &BTreeMap::new(), None, f.comment, None, false)?;
         state::update_game(f.key, |g| waits(g, &manifest.id))?;
         Ok(manifest)
     })();
@@ -598,7 +862,7 @@ mod tests {
         queue_aside("g", &dir, &waits, &["saves/other".into()]).unwrap();
         let st = state::game("g");
         assert_eq!((st.last_synced_id.as_ref(), st.counter, st.pending.len()), (Some(&waits.id), 5, 2));
-        assert_eq!(queued("g").into_iter().map(|(m, _)| m.id).collect::<Vec<_>>(), vec![waits.id.clone()]);
+        assert_eq!(queued("g").unwrap().into_iter().map(|(m, _)| m.id).collect::<Vec<_>>(), vec![waits.id.clone()]);
         assert!(saves::was_shown(&queue_dir("g"), &waits.id));
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
         assert_ne!(said(&st), said(&before));
@@ -612,7 +876,34 @@ mod tests {
         let mut wanted = st.clone();
         wanted.pending.push(beside.id.clone());
         assert_eq!(said(&state::game("g")), said(&wanted));
-        assert_eq!(queued("g").len(), 2);
+        assert_eq!(queued("g").unwrap().len(), 2);
+    }
+
+    /// What decides by the queue reads it whole: a file it can't read now
+    /// (a folder of the same name stands in for one another program has
+    /// open) is an error there, while the list of what waits leaves it out.
+    /// A file that reads but is no version (0.6 cut short in the middle of
+    /// writing one) is none, as ever, and no queue is an empty one.
+    #[test]
+    fn what_can_be_read_of_the_queue() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut env = paths::TestEnv::new();
+        env.set("LUDONIMBUS_HOME", tmp.path());
+        assert!(queued("g").unwrap().is_empty());
+        let m = Manifest { v: v2::LAYOUT, id: ulid::Ulid::new().to_string(), device_id: "here".into(), created_at: Utc::now(), ..Default::default() };
+        saves::stage(&m, &[], &queue_dir("g")).unwrap();
+        let half = ulid::Ulid::new().to_string();
+        std::fs::write(queue_dir("g").join(format!("{half}.json")), br#"{"id":""#).unwrap();
+        let ids = |q: Vec<(Manifest, bool)>| q.into_iter().map(|(m, _)| m.id).collect::<Vec<_>>();
+        assert_eq!(ids(queued("g").unwrap()), [m.id.as_str()]);
+        assert!(queued_one("g", &half).unwrap().is_none());
+        let held = ulid::Ulid::new().to_string();
+        std::fs::create_dir(queue_dir("g").join(format!("{held}.json"))).unwrap();
+        assert!(queued("g").is_err());
+        assert!(queued_one("g", &held).is_err());
+        assert_eq!(queued_one("g", &m.id).unwrap().map(|(q, _)| q.id), Some(m.id.clone()));
+        assert!(queued_one("g", &ulid::Ulid::new().to_string()).unwrap().is_none());
+        assert_eq!(ids(listed("g")), [m.id.as_str()]);
     }
 
     /// A version that waits after all is in the queue, but the program ended

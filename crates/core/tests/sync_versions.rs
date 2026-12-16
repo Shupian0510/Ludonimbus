@@ -6,6 +6,8 @@
 //! folder; the cloud is in memory. One test, because the data directory is
 //! chosen through an environment variable.
 
+mod unreadable;
+
 use anyhow::Result;
 use ludonimbus_core::cloud::library::{self, LibraryCache};
 use ludonimbus_core::cloud::memory::Memory;
@@ -13,16 +15,17 @@ use ludonimbus_core::cloud::store::{Entry, Store};
 use ludonimbus_core::cloud::v2::GameRecord;
 use ludonimbus_core::cloud::Cloud;
 use ludonimbus_core::config::{self, AppConfig, CloudConfig, GameEntry, StoreLink, StoreMode};
-use ludonimbus_core::pause;
 use ludonimbus_core::snapshot::Trigger;
 use ludonimbus_core::state;
 use ludonimbus_core::switch::{self, SaveKind};
 use ludonimbus_core::sync::{self, Ctx, LineChoice, Outcome, Resolution, Skip, Status};
 use ludonimbus_core::versions::{self, Block, SyncRow, With};
+use ludonimbus_core::{games, paths, pause};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use unreadable::Unreadable;
 
 const TITLE: u64 = 0x0100_0000_00CD_E000;
 const NX: &str = "nxsave-0100000000cde000";
@@ -384,6 +387,7 @@ fn versions_sync_with_each_other() {
     one_name_for_two_versions(&tmp.path().join("7"));
     held_back_on_the_way(&tmp.path().join("8"));
     played_on_the_way(&tmp.path().join("9"));
+    not_joined_while_a_version_waits(&tmp.path().join("10"));
 }
 
 /// One title in two emulators: on by default, off and on again for every
@@ -861,4 +865,36 @@ fn played_on_the_way(root: &Path) {
     assert_ne!(r1.line(), shared);
     in_step(r1.upload());
     assert_eq!((r1.read(), e1.read()), ("day 2".to_string(), "day 1".to_string()));
+}
+
+/// A version that waits from before the game was taken out of the library
+/// (syncing was paused then) keeps it on a line of its own once it is added
+/// again: it doesn't share the other emulator's line by itself, as it
+/// doesn't with anything waiting (`join::auto`). So also while the file of
+/// that version can't be read for a moment: the sync stops then, before the
+/// game goes to another line.
+fn not_joined_while_a_version_waits(root: &Path) {
+    let store = Logged::default();
+    let e10 = Device::new(root, &store, "E10", "sky", In::Eden);
+    e10.play("day 1");
+    uploaded(e10.sync());
+    let r10 = Device::new(root, &store, "R10", "sky-2", In::Ryujinx);
+    r10.play("ryujinx day 1");
+    pause::pause().unwrap();
+    assert!(matches!(r10.sync_as(Resolution::Auto, Trigger::AutoExit), Outcome::Queued { .. }));
+    pause::resume().unwrap();
+    let entry = r10.entry();
+    games::remove(&r10.key).unwrap();
+    r10.change(|c| c.games.push(entry.clone()));
+    let id = sync::pending_metas(&r10.key).remove(0).id;
+    let held = Unreadable::now(paths::pending_dir().join(&r10.key).join(format!("{id}.json")));
+    let ctx = r10.ctx();
+    let out = sync::sync(&ctx, &ctx.game(&r10.key).unwrap(), Resolution::Auto, Trigger::SyncNow);
+    let now = r10.entry();
+    drop(held);
+    assert!(out.is_err(), "{out:?}");
+    assert!(now.bind.is_empty() && now.record.is_none(), "it went to the other emulator's line: {:?}", now.bind);
+    assert!(matches!(r10.sync(), Outcome::UpToDate));
+    assert!(r10.entry().bind.is_empty());
+    assert_eq!(r10.read(), "ryujinx day 1");
 }
