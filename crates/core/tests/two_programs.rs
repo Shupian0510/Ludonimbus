@@ -1690,3 +1690,35 @@ fn removed_while_another_program_syncs_it() {
     assert_eq!((heads(), d.saves_here()), (Vec::from([v3]), "another start".to_string()));
     assert!(version(&mine).side);
 }
+
+/// Two versions are made without the cloud and the program ends before the
+/// state notes either, then the game is taken out of the library. Taking
+/// the game notes only the first (it goes on from where the state is,
+/// [`sync::lock_game`]); the second counts only because the removal counts
+/// what waits (`StartOver`). Without that, the count would be given out
+/// again, and the saves played after the game is added again would be taken
+/// for what came after the second.
+#[test]
+fn removed_after_two_versions_went_unnoted() {
+    let d = Device::new(false);
+    play_on(&d, &["v1", "v2"]);
+    let game = entry();
+    d.cloud_goes_away();
+    let state_before = state::game(KEY);
+    d.made_away("v3");
+    let v4 = d.made_away("v4");
+    the_last_write_is_missing(state_before);
+    games::remove(KEY).unwrap();
+    assert_eq!(state::game(KEY).counter, 4);
+    config::update(|c| {
+        c.games.push(game);
+        Ok(())
+    })
+    .unwrap();
+    let mine = d.made_away("another start");
+    d.cloud_is_back();
+    let out = sync_as(Trigger::AutoExit);
+    assert!(matches!(out, Outcome::Conflict { .. }), "{out:?}");
+    assert_eq!((heads(), d.saves_here()), (Vec::from([v4]), "another start".to_string()));
+    assert!(version(&mine).side);
+}

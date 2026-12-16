@@ -754,6 +754,18 @@ fn look_again(then: &GameEntry) -> Result<()> {
     }
 }
 
+/// The game, for the steps of a hand-over in Steam and its entry, which
+/// come once the saves are kept; looked at again then. A removal
+/// ([`games::remove`]) waits for them, and gives back what they set in
+/// Steam, or it went first and is seen here. Not taken before: keeping the
+/// saves takes the game for itself ([`sync::backup_while`]), and a game
+/// being synced isn't handed over ([`busy`]).
+fn steps_in_steam(then: &GameEntry) -> Result<sync::GameLock> {
+    let held = sync::lock_game(&then.key, &sync::Gate::default())?;
+    look_again(then)?;
+    Ok(held)
+}
+
 /// The last step of a hand-over: the entry is managed and syncs by itself,
 /// unless the user changed it meanwhile. With `wrapper` the launch options
 /// go through it now; `original` are the user's own.
@@ -810,8 +822,9 @@ fn wrapper_stays(key: &str, original: &Option<String>, why: &anyhow::Error) {
 ///
 /// What the user changes of the game meanwhile counts
 /// ([`ChangedMeanwhile`]): looked at first, again before anything of step 4
-/// goes to the cloud and once the saves are kept, and as the entry is
-/// written, which puts the launch options back.
+/// goes to the cloud and once the saves are kept, once more with the game
+/// held for steps 5 and 6, and as the entry is written, which puts the
+/// launch options back. A removal ([`games::remove`]) waits for steps 5 and 6.
 pub fn take_over(ctx: &Ctx, key: &str, wrapper: bool) -> Result<GameEntry> {
     let game = ctx.game(key)?;
     look_again(&game)?;
@@ -855,6 +868,7 @@ pub fn take_over(ctx: &Ctx, key: &str, wrapper: bool) -> Result<GameEntry> {
         };
     }
     keep_before(ctx, &game)?;
+    let held = steps_in_steam(&game)?;
     if wrapper {
         let options = steam::wrapper_options(&runner, key, original.as_deref().unwrap_or_default());
         steam::set_launch_options(&root, &link.account, link.appid, Some(&options))?;
@@ -870,6 +884,7 @@ pub fn take_over(ctx: &Ctx, key: &str, wrapper: bool) -> Result<GameEntry> {
             return Err(e);
         }
     };
+    drop(held);
     log(format!("{key}: taken over from Steam Cloud ({})", if wrapper { "through the wrapper" } else { "without the wrapper" }));
     tell(ctx, &entry);
     Ok(entry)
@@ -948,7 +963,8 @@ fn with_cloud_off(e: anyhow::Error, cloud_off: bool) -> anyhow::Error {
 ///
 /// Nothing in Steam changes before step 5. What the user changes of the game
 /// meanwhile counts ([`ChangedMeanwhile`]): looked at before step 1, before
-/// anything of step 4 goes to the cloud, before step 5, and in step 7. When
+/// anything of step 4 goes to the cloud, before step 5 with the game held
+/// from then on (a removal, [`games::remove`], waits), and in step 7. When
 /// the plugin can't set launch options, the switch is turned off and the
 /// rest is [`take_over`]'s, in Steam's file with Steam closed
 /// (`STEAM_RUNNING:` while it runs).
@@ -1006,6 +1022,7 @@ pub fn take_over_through(ctx: &Ctx, key: &str, wrapper: bool, hands: &dyn SteamH
         };
     }
     keep_before(ctx, &game)?;
+    let held = steps_in_steam(&game)?;
     let turned = turn_off()?;
     if wrapper {
         let options = steam::wrapper_options(&runner, key, original.as_deref().unwrap_or_default());
@@ -1028,6 +1045,7 @@ pub fn take_over_through(ctx: &Ctx, key: &str, wrapper: bool, hands: &dyn SteamH
             return Err(with_cloud_off(e, cloud_off));
         }
     };
+    drop(held);
     log(format!("{key}: taken over from Steam Cloud through Steam ({})", if wrapper { "through the wrapper" } else { "without the wrapper" }));
     tell(ctx, &entry);
     Ok(entry)

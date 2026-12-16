@@ -992,19 +992,18 @@ pub fn set_exe(key: &str, exe: &Path) -> Result<GameEntry> {
 }
 
 pub fn remove(key: &str) -> Result<()> {
-    let cfg = config::load()?;
-    let g = cfg.require_game(key)?;
-    if g.steam.as_ref().is_some_and(|l| l.enabled) {
-        bail!(crate::tr!(
-            "请先关闭这个游戏的 Steam 自动同步（会把快捷方式恢复原样），再移除",
-            "Turn off Steam auto-sync for this game first (this restores the shortcut), then remove it"
-        ));
-    }
+    removable(&config::load()?, key)?;
     // No sync of the game meanwhile, so what waits for the cloud stays as
-    // read below. That is read first: when it can't be, nothing changes,
-    // Steam's launch options neither (the game would stay in the library,
-    // started from Steam without being synced before).
+    // read below, and no hand-over from Steam Cloud between its changes in
+    // Steam and its entry ([`crate::steamcloud::take_over`]). The settings
+    // are read once this has the game: one handed over while this waited
+    // has its launch options through the wrapper by now.
     let _lock = crate::sync::lock_game(key, &crate::sync::Gate::default())?;
+    let cfg = config::load()?;
+    let g = removable(&cfg, key)?;
+    // What waits is read first: when it can't be, nothing changes, Steam's
+    // launch options neither (the game would stay in the library, started
+    // from Steam without being synced before).
     let starting_over = crate::sync::StartOver::read(key)?;
     // A game Steam installed never keeps a wrapper in its launch options
     // once it is gone from the library.
@@ -1033,6 +1032,19 @@ pub fn remove(key: &str) -> Result<()> {
             s.games.insert(key.to_string(), crate::state::GameState { counter, ..Default::default() });
         }
     })
+}
+
+/// The game, unless the Steam shortcut it has still syncs it: that is
+/// turned off first.
+fn removable<'a>(cfg: &'a AppConfig, key: &str) -> Result<&'a GameEntry> {
+    let g = cfg.require_game(key)?;
+    if g.steam.as_ref().is_some_and(|l| l.enabled) {
+        bail!(crate::tr!(
+            "请先关闭这个游戏的 Steam 自动同步（会把快捷方式恢复原样），再移除",
+            "Turn off Steam auto-sync for this game first (this restores the shortcut), then remove it"
+        ));
+    }
+    Ok(g)
 }
 
 /// What the user decided for a game found by a scan.
