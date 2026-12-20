@@ -5,7 +5,7 @@ use super::{changes, events, log, note_result, Host, Shared, API_VERSION};
 use crate::achievements as ach;
 use crate::config::{self, AppConfig, GameEntry};
 use crate::snapshot::Trigger;
-use crate::sync::{self, Ctx, Outcome, Resolution, Status, StatusReport, Withheld};
+use crate::sync::{self, batch, Ctx, Outcome, Resolution, Status, StatusReport};
 use crate::{artsync, catchup, checkpoints, discover, games, handheld, pause, playtime, savelib, state, steam, steamcloud, tr};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
@@ -611,12 +611,6 @@ fn file_time(p: &std::path::Path) -> u64 {
 
 /// Games being checked again in the background (one pass at a time).
 static CHECKING: AtomicBool = AtomicBool::new(false);
-/// 「全部同步」 from the panel (one at a time).
-static SYNCING_ALL: AtomicBool = AtomicBool::new(false);
-
-pub(super) fn syncing_all() -> bool {
-    SYNCING_ALL.load(Ordering::SeqCst)
-}
 
 /// Lets go of a flag when the pass it marks ends, however it ends.
 struct Flag(&'static AtomicBool);
@@ -710,55 +704,76 @@ fn art(key: &str, kind: &str) -> ApiResult {
     Ok(json!({ "dataUrl": url, "version": file_time(&file) }))
 }
 
-/// 「全部同步」 from the panel: as in the app, every game uploads what
-/// changed here and nothing is written into its saves ([`sync::upload`]);
-/// newer saves in the cloud and conflicts are then the user's to choose,
-/// game by game. Games being played or synced are left out, and so are
-/// Steam games set to 「不备份」: the ones that are when it starts, and the
-/// ones that are by the time it comes to them ([`Withheld`]). In the
-/// background, one game after the other.
+/// 「全部同步」 from the panel: every game of the library uploads what changed
+/// here and nothing is written into its saves; newer saves in the cloud and
+/// conflicts are then the user's to choose, game by game. Which games, and
+/// what is left out (games being played or synced, Steam games set to
+/// 「不备份」 when it starts or by the time it comes to them), is
+/// [`batch`]'s, as for every program that offers it. In the background, one
+/// game after the other; `games` is how many it goes through, not how many go
+/// up. Refused while syncing is paused, and while one runs in this program.
 fn start_sync_all(host: &Arc<dyn Host>) -> ApiResult {
     not_paused()?;
     let cfg = config::load()?;
-    if SYNCING_ALL.swap(true, Ordering::SeqCst) {
-        return Err(syncing());
-    }
-    let list: Vec<GameEntry> = cfg.games.iter().filter(|g| !games::is_ludonimbus(g) && !g.not_backed_up()).cloned().collect();
-    let count = list.len();
+    let Some(running) = batch::start() else { return Err(syncing()) };
+    let plan = batch::plan(&cfg, &batch::Scope::Library);
+    let count = plan.len();
     let host = host.clone();
-    let spawned = std::thread::Builder::new().name("localapi-all".into()).spawn(move || {
-        let _flag = Flag(&SYNCING_ALL);
-        let ctx = Ctx::from_config(cfg);
-        for g in list {
-            if pause::is_paused() {
-                break;
+    // Not started, the batch is dropped with it: it can be asked for again.
+    std::thread::Builder::new()
+        .name("localapi-all".into())
+        .spawn(move || {
+            let ended = Ended(Some(running));
+            if let Some(batch) = &ended.0 {
+                let report = batch.run(Ctx::from_config(cfg), &plan, &Served(host.clone()));
+                host.synced_all(&report);
             }
-            if host.game_running(&g) {
-                continue;
-            }
-            let Some(guard) = host.begin(&g.key) else { continue };
-            changes::notify();
-            let result = sync::upload(&ctx, &g);
-            log(format!("{}: sync all from Steam {:?}", g.key, result.as_ref().map_err(|e| format!("{e:#}"))));
-            // Left as it was, so there is nothing to note or to tell about it.
-            let held = result.as_ref().err().and_then(Withheld::of);
-            if held.is_none() {
-                note_result(&g.key, &result);
-                sync::note_check(&g.key, &sync::check(&ctx, &g));
-                host.finished(&g, &result);
-            }
-            drop(guard);
-            changes::notify();
-            if held.is_some_and(Withheld::ends_it) {
-                break;
-            }
-        }
-    });
-    if let Err(e) = spawned {
-        SYNCING_ALL.store(false, Ordering::SeqCst);
-        return Err(anyhow::Error::from(e).into());
-    }
+        })
+        .map_err(anyhow::Error::from)?;
     Ok(json!({ "started": true, "games": count }))
+}
+
+/// The program that serves the API, as 「全部同步」 sees it: the panels are
+/// told when a game is being synced and when that ends, and a game's last
+/// error is what its sync came to ([`note_result`]).
+struct Served(Arc<dyn Host>);
+
+impl batch::Host for Served {
+    fn running(&self, g: &GameEntry) -> bool {
+        self.0.game_running(g)
+    }
+
+    fn begin(&self, key: &str) -> Option<batch::Guard> {
+        let guard = self.0.begin(key)?;
+        changes::notify();
+        Some(Box::new(Told(Some(guard))))
+    }
+
+    fn finished(&self, g: &GameEntry, result: &anyhow::Result<Outcome>) {
+        note_result(&g.key, result);
+        self.0.finished(g, result);
+    }
+}
+
+/// A game marked as being synced: the panels are told when that ends.
+struct Told(Option<super::Guard>);
+
+impl Drop for Told {
+    fn drop(&mut self) {
+        drop(self.0.take());
+        changes::notify();
+    }
+}
+
+/// 「全部同步」 that the API started: the panels are told once it has let go,
+/// however it ends (they ask whether it still runs).
+struct Ended(Option<batch::Batch>);
+
+impl Drop for Ended {
+    fn drop(&mut self) {
+        drop(self.0.take());
+        changes::notify();
+    }
 }
 
 /// 「保留这一份」: keep the saves as they are now, for good, before a risky

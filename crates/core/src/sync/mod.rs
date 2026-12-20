@@ -54,10 +54,12 @@
 //! and uploading them), `carry` (another platform's files on a line),
 //! `incomplete` (versions that miss a pack), `housekeeping` (what a sync
 //! does besides the saves), `playing` (uploading while the game is played),
-//! `gate` and `lock` (not waiting, one sync at a time), `withheld` (what
+//! `gate` and `lock` (not waiting, one sync at a time), `batch` (「全部同步」:
+//! which games, in which order, and what came of each), `withheld` (what
 //! 「全部同步」 leaves alone), `versions` (what the user does with versions) and `savelines`.
 
 pub mod auto;
+pub mod batch;
 mod carry;
 mod gate;
 mod housekeeping;

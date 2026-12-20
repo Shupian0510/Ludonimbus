@@ -1,11 +1,11 @@
-//! What 「全部同步」 leaves alone ([`super::upload`]). It goes through many
-//! games and can take a while, and what the user changes meanwhile counts for
-//! the games it hasn't come to: the list it started with only says which ones
-//! to look at. Whether a game may be uploaded is asked of the settings as they
-//! are now, once it is the game's turn and nothing else syncs it any more, and
-//! again before its saves are sent or put in the queue ([`allowed`]). Settings
-//! that can't be read allow nothing, and what was started for one cloud never
-//! goes to another.
+//! What 「全部同步」 leaves alone ([`super::upload`], [`super::batch`]). It
+//! goes through many games and can take a while, and what the user changes
+//! meanwhile counts for the games it hasn't come to: the list it started with
+//! only says which ones to look at. Whether a game may be uploaded is asked of
+//! the settings as they are now when it is the game's turn ([`turn`]), once
+//! nothing else syncs it any more, and again before its saves are sent or put
+//! in the queue ([`allowed`]). Settings that can't be read allow nothing, and
+//! what was started for one cloud never goes to another.
 //!
 //! Nobody else asks this. What the user does with one game, the sync after
 //! playing and the entries a conversion makes for a game outside the library
@@ -64,6 +64,19 @@ fn listed<'a>(now: &'a AppConfig, key: &str) -> Result<&'a GameEntry, Withheld> 
 
 fn settings() -> Result<AppConfig, Withheld> {
     config::load().map_err(|e| Withheld::Unreadable(format!("{e:#}")))
+}
+
+/// The game `key` when it is its turn in 「全部同步」 ([`super::batch`]): as
+/// the settings are now, if they still allow uploading it to the cloud `ctx`
+/// was opened with. `ctx` goes by those settings from then on.
+pub(super) fn turn(ctx: &mut Ctx, key: &str) -> Result<GameEntry, Withheld> {
+    let now = settings()?;
+    if now.cloud != ctx.cfg.cloud {
+        return Err(Withheld::OtherCloud);
+    }
+    let game = listed(&now, key)?.clone();
+    ctx.cfg = now;
+    Ok(game)
 }
 
 /// Whether the settings still allow uploading the game `key` to the cloud

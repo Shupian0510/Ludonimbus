@@ -19,6 +19,13 @@
 //! settings again has a test of its own. Single requests can fail there as
 //! well ([`Watched::losing`]), and the settings change at another one.
 //!
+//! The batch itself (roadmap B2, [`batch`]): which games it goes through and
+//! in which order, what it skips, what came of each game, one batch at a time
+//! in a program and each game once across programs. The scenarios in
+//! `fixtures/sync-all/scenarios.json` are run through the core and through
+//! both programs that serve the API, with the same expectations
+//! ([`shared_scenarios`]); the desktop app's commands are to run them too.
+//!
 //! The data directory is chosen through an environment variable, so the
 //! tests take turns.
 
@@ -34,10 +41,11 @@ use ludonimbus_core::localapi::{self, Busy, Guard, Host, Options};
 use ludonimbus_core::lockfile::FileLock;
 use ludonimbus_core::snapshot::{self, Trigger};
 use ludonimbus_core::state::{self, GameState};
+use ludonimbus_core::sync::batch::{self, Done, Left, Report, Scope};
 use ludonimbus_core::sync::{self, Ctx, Gate, Outcome, Resolution, Withheld};
-use ludonimbus_core::{paths, steam};
+use ludonimbus_core::{paths, pause, steam};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::ffi::OsString;
 use std::fs;
 use std::io::{Read, Write};
@@ -72,14 +80,39 @@ enum Kind {
 type Hook = Box<dyn Fn(&str) + Send>;
 
 /// The program that serves the API: the games the batch came to, and the ones
-/// it says it has done something with, in order.
+/// it says it has done something with, in order; the ones that failed, and
+/// what each batch came to. The games it says are being played.
 #[derive(Default)]
 struct Program {
     busy: Busy,
     window: bool,
     tried: Mutex<Vec<String>>,
     done: Mutex<Vec<String>>,
+    failed: Mutex<Vec<String>>,
+    reports: Mutex<Vec<Report>>,
+    running: Mutex<HashSet<String>>,
     hook: Mutex<Option<Hook>>,
+}
+
+impl Program {
+    fn begin(&self, key: &str) -> Option<Guard> {
+        self.tried.lock().unwrap().push(key.to_string());
+        self.busy.begin(key)
+    }
+
+    fn running(&self, key: &str) -> bool {
+        self.running.lock().unwrap().contains(key)
+    }
+
+    fn finished(&self, key: &str, result: &Result<Outcome>) {
+        match result {
+            Ok(_) => self.done.lock().unwrap().push(key.to_string()),
+            Err(e) => self.failed.lock().unwrap().push(format!("{key}: {e:#}")),
+        }
+        if let Some(hook) = &*self.hook.lock().unwrap() {
+            hook(key);
+        }
+    }
 }
 
 struct FakeHost(Arc<Program>);
@@ -89,21 +122,35 @@ impl Host for FakeHost {
         !self.0.window
     }
     fn begin(&self, key: &str) -> Option<Guard> {
-        self.0.tried.lock().unwrap().push(key.to_string());
-        self.0.busy.begin(key)
+        self.0.begin(key)
     }
     fn is_busy(&self, key: &str) -> bool {
         self.0.busy.is_busy(key)
     }
-    fn game_running(&self, _g: &GameEntry) -> bool {
-        false
+    fn game_running(&self, g: &GameEntry) -> bool {
+        self.0.running(&g.key)
     }
     fn finished(&self, g: &GameEntry, result: &Result<Outcome>) {
-        assert!(result.is_ok(), "{}: {result:?}", g.key);
-        self.0.done.lock().unwrap().push(g.key.clone());
-        if let Some(hook) = &*self.0.hook.lock().unwrap() {
-            hook(&g.key);
-        }
+        self.0.finished(&g.key, result);
+    }
+    fn synced_all(&self, report: &Report) {
+        self.0.reports.lock().unwrap().push(report.clone());
+    }
+}
+
+/// The same program running a batch itself, as the desktop app's window is
+/// to (roadmap B3).
+struct Direct(Arc<Program>);
+
+impl batch::Host for Direct {
+    fn running(&self, g: &GameEntry) -> bool {
+        self.0.running(&g.key)
+    }
+    fn begin(&self, key: &str) -> Option<batch::Guard> {
+        self.0.begin(key)
+    }
+    fn finished(&self, g: &GameEntry, result: &Result<Outcome>) {
+        self.0.finished(&g.key, result);
     }
 }
 
@@ -215,16 +262,7 @@ impl Bench {
     }
 
     fn request(&self, method: &str, path: &str) -> (u16, Value) {
-        let port = self.server.port();
-        let mut tcp = TcpStream::connect(("127.0.0.1", port)).unwrap();
-        tcp.set_read_timeout(Some(TOO_LONG)).unwrap();
-        let token = self.server.info().token;
-        let head = format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nContent-Length: 0\r\n\r\n");
-        tcp.write_all(head.as_bytes()).unwrap();
-        let mut answer = String::new();
-        tcp.read_to_string(&mut answer).unwrap();
-        let status = answer.split(' ').nth(1).unwrap().parse().unwrap();
-        (status, serde_json::from_str(answer.split_once("\r\n\r\n").unwrap().1).unwrap())
+        request(&self.server, method, path)
     }
 
     /// 「全部同步」 of the panel: how many games it says it goes through.
@@ -234,10 +272,77 @@ impl Bench {
         v["games"].as_u64().unwrap()
     }
 
-    /// Wait for the batch to end, and say which games it uploaded.
+    /// Wait for the batch to end, and say which games it uploaded. None of
+    /// them failed.
     fn ended(&self) -> Vec<String> {
         until("the batch ends", || !localapi::syncing_all());
+        let failed = std::mem::take(&mut *self.program.failed.lock().unwrap());
+        assert_eq!(failed, Vec::<String>::new(), "games that failed");
         std::mem::take(&mut *self.program.done.lock().unwrap())
+    }
+
+    /// Wait for the batch the API started to end, and say what came of it.
+    fn report(&self) -> Report {
+        until("the batch ends", || !localapi::syncing_all());
+        self.program.failed.lock().unwrap().clear();
+        self.program.done.lock().unwrap().clear();
+        let mut reports = std::mem::take(&mut *self.program.reports.lock().unwrap());
+        assert_eq!(reports.len(), 1, "one batch, one report");
+        reports.remove(0)
+    }
+
+    /// Run a batch over `scope` in this program, as the window is to.
+    fn run(&self, scope: &Scope) -> (batch::Plan, Report) {
+        let plan = batch::plan(&config::load().unwrap(), scope);
+        let running = batch::start().expect("no other batch runs");
+        let report = running.run(Ctx::load().unwrap(), &plan, &Direct(self.program.clone()));
+        (plan, report)
+    }
+
+    /// The cloud can't be reached until [`Bench::back`].
+    fn away(&self) {
+        fs::rename(self.cloud(), self.tmp.path().join("cloud-away")).unwrap();
+    }
+
+    fn back(&self) {
+        fs::rename(self.tmp.path().join("cloud-away"), self.cloud()).unwrap();
+    }
+
+    /// Another device that shares the cloud uploads `text` as the saves of
+    /// `key`, on top of the newest version: it takes that one first.
+    fn another_device_uploads(&self, key: &str, text: &str) {
+        let here = std::env::var_os("LUDONIMBUS_HOME").unwrap();
+        std::env::set_var("LUDONIMBUS_HOME", self.tmp.path().join("home-b"));
+        let dir = self.tmp.path().join("games-b").join(key);
+        let first = !dir.exists();
+        fs::create_dir_all(dir.join("save")).unwrap();
+        fs::write(dir.join("game.exe"), b"exe").unwrap();
+        let cloud = self.cloud();
+        change(|c| {
+            c.device.name = "PC-B".into();
+            c.cloud = CloudConfig::LocalFolder { path: cloud };
+            if c.game(key).is_none() {
+                let exe = Some(dir.join("game.exe"));
+                c.games.push(GameEntry {
+                    key: key.into(),
+                    name: format!("Tale of {key}"),
+                    exe,
+                    saves: vec!["{install}/save/**".into()],
+                    auto_sync: true,
+                    ..Default::default()
+                });
+            }
+        });
+        let ctx = Ctx::load().unwrap();
+        let game = ctx.game(key).unwrap();
+        if first {
+            let took = sync::sync(&ctx, &game, Resolution::UseCloud(None), Trigger::SyncNow);
+            assert!(matches!(took, Ok(Outcome::Pulled { .. })), "{took:?}");
+        }
+        fs::write(dir.join("save").join("slot1.sav"), text).unwrap();
+        let sent = sync::sync(&ctx, &game, Resolution::Auto, Trigger::SyncNow);
+        assert!(matches!(sent, Ok(Outcome::Uploaded { .. })), "{sent:?}");
+        std::env::set_var("LUDONIMBUS_HOME", here);
     }
 
     /// The games batches came to since the last call.
@@ -297,6 +402,20 @@ impl Bench {
         let named = tree(&self.cloud()).into_keys().filter(|p| p.contains(key)).collect::<Vec<_>>();
         assert_eq!(named, Vec::<String>::new(), "{key}");
     }
+}
+
+/// A request to the API `server` serves.
+fn request(server: &localapi::Server, method: &str, path: &str) -> (u16, Value) {
+    let port = server.port();
+    let mut tcp = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    tcp.set_read_timeout(Some(TOO_LONG)).unwrap();
+    let token = server.info().token;
+    let head = format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nContent-Length: 0\r\n\r\n");
+    tcp.write_all(head.as_bytes()).unwrap();
+    let mut answer = String::new();
+    tcp.read_to_string(&mut answer).unwrap();
+    let status = answer.split(' ').nth(1).unwrap().parse().unwrap();
+    (status, serde_json::from_str(answer.split_once("\r\n\r\n").unwrap().1).unwrap())
 }
 
 fn until(what: &str, done: impl Fn() -> bool) {
@@ -525,7 +644,8 @@ fn connecting_another_cloud_meanwhile_ends_it() {
             let left = tree(&b.cloud());
             drop(stopped);
             assert_eq!(b.ended(), ["first"]);
-            assert_eq!(b.tried(), ["first", "next"], "it ends there");
+            // The settings are asked before the next game is marked as being synced.
+            assert_eq!(b.tried(), ["first"], "it ends there");
             assert!(tree(&b.cloud()) == left, "the cloud that was left was written to");
             assert_eq!(tree(&other).len(), 0, "the new cloud was written to");
             assert_eq!((waiting("next"), waiting("last")), (0, 0));
@@ -552,7 +672,7 @@ fn settings_that_cannot_be_read_end_it() {
     let cloud = tree(&b.cloud());
     drop(stopped);
     assert_eq!(b.ended(), ["first"]);
-    assert_eq!(b.tried(), ["first", "next"], "it ends there");
+    assert_eq!(b.tried(), ["first"], "it ends there");
     assert!(tree(&b.cloud()) == cloud, "the cloud was written to");
     assert_eq!((waiting("next"), waiting("last")), (0, 0));
     drop(garbled);
@@ -633,6 +753,8 @@ struct Watched {
     meanwhile: Arc<Mutex<Option<(String, usize, Meanwhile)>>>,
     fails: Arc<Mutex<Vec<(String, usize)>>>,
     away: Arc<AtomicBool>,
+    /// Every request after so many fails.
+    gone_after: Arc<Mutex<Option<usize>>>,
 }
 
 impl Watched {
@@ -662,11 +784,15 @@ impl Watched {
             });
             fails.len() < before
         };
-        self.requests.lock().unwrap().push(request);
+        let gone = {
+            let mut requests = self.requests.lock().unwrap();
+            requests.push(request);
+            self.gone_after.lock().unwrap().is_some_and(|n| requests.len() > n)
+        };
         if let Some((_, _, happens)) = now {
             happens();
         }
-        match lost || self.away.load(Ordering::SeqCst) {
+        match lost || gone || self.away.load(Ordering::SeqCst) {
             true => Err(cloud::Unavailable("the cloud is away".into()).into()),
             false => Ok(()),
         }
@@ -1225,6 +1351,12 @@ fn turned_off_as_the_cloud_goes_away_nothing_waits() {
 #[test]
 fn second_program() {
     let Ok(step) = std::env::var(STEP) else { return };
+    if step == "sync all" {
+        let plan = batch::plan(&config::load().unwrap(), &Scope::Library);
+        let report = batch::start().unwrap().run(Ctx::load().unwrap(), &plan, &Direct(Arc::default()));
+        let said: Vec<String> = report.games.iter().map(|i| format!("{}={}", i.key, said(&i.done))).collect();
+        return fs::write(paths::data_dir().join("second-program.txt"), said.join("\n")).unwrap();
+    }
     let change_them = |step: &str| match step {
         "turns it off" => auto_sync("tale", false),
         "removes it" => change(|c| c.games.clear()),
@@ -1397,4 +1529,353 @@ fn a_sync_of_a_game_outside_the_library_goes_on() {
     let result = sync::sync(&ctx, &game, Resolution::Auto, Trigger::SyncNow);
     assert!(matches!(result, Ok(Outcome::Uploaded { .. })), "{result:?}");
     assert_eq!(cloud.versions("tale").len(), 1);
+}
+
+// ------------------------------------------------------------- the batch (B2)
+
+/// What came of a game, in the words of the shared scenarios.
+fn said(done: &Done) -> String {
+    match done {
+        Done::Uploaded { .. } => "uploaded".into(),
+        Done::Unchanged => "unchanged".into(),
+        Done::Queued { .. } => "queued".into(),
+        Done::Choose => "choose".into(),
+        Done::Failed(_) => "failed".into(),
+        Done::Skipped(why) => format!("skipped:{}", why_said(why)),
+    }
+}
+
+fn why_said(why: &Left) -> &'static str {
+    match why {
+        Left::NotHere => "notHere",
+        Left::Itself => "itself",
+        Left::NotBackedUp => "notBackedUp",
+        Left::Running => "running",
+        Left::Busy => "busy",
+        Left::Paused => "paused",
+        Left::OtherCloud => "otherCloud",
+        Left::Unreadable(_) => "unreadable",
+    }
+}
+
+/// What came of each game it came to, in order.
+fn results(report: &Report) -> Vec<(String, String)> {
+    report.games.iter().map(|i| (i.key.clone(), said(&i.done))).collect()
+}
+
+fn scope_of(v: &Value) -> Scope {
+    let keys = |v: &Value| v.as_array().unwrap().iter().map(|k| k.as_str().unwrap().to_string()).collect();
+    if v["library"] == true {
+        Scope::Library
+    } else if let Some(picked) = v.get("picked") {
+        Scope::Picked(keys(picked))
+    } else {
+        Scope::Source { name: v["source"]["name"].as_str().unwrap().into(), keys: keys(&v["source"]["keys"]) }
+    }
+}
+
+/// A scenario of `fixtures/sync-all/scenarios.json` set up on a new bench:
+/// the saves here then, by key, and what keeps the busy games busy.
+fn set_up(b: &Bench, scenario: &Value) -> (BTreeMap<String, String>, Vec<Guard>) {
+    let games: Vec<&Value> = scenario["games"].as_array().unwrap().iter().filter(|g| g["absent"] != true).collect();
+    let key = |g: &Value| g["key"].as_str().unwrap().to_string();
+    for g in &games {
+        let kind = match g["kind"].as_str().unwrap_or("own") {
+            "own" => Kind::Own,
+            "backup" => Kind::Backup,
+            "managed" => Kind::Managed,
+            other => panic!("kind {other}?"),
+        };
+        b.add(&key(g), kind, true);
+    }
+    for g in &games {
+        let k = key(g);
+        let saves = g["saves"].as_str().unwrap();
+        if saves == "new" {
+            continue;
+        }
+        let ctx = Ctx::load().unwrap();
+        let first = sync::upload(&ctx, &ctx.game(&k).unwrap());
+        assert!(matches!(first, Ok(Outcome::Uploaded { .. })), "{k}: {first:?}");
+        match saves {
+            "synced" => {}
+            "changed" => b.write(&k, &format!("{k} v2")),
+            "newer" => b.another_device_uploads(&k, &format!("{k} from PC-B")),
+            "both" => {
+                b.another_device_uploads(&k, &format!("{k} from PC-B"));
+                b.write(&k, &format!("{k} v2"));
+            }
+            "waiting" => {
+                b.write(&k, &format!("{k} v2"));
+                b.away();
+                let ctx = Ctx::load().unwrap();
+                let queued = sync::upload(&ctx, &ctx.game(&k).unwrap());
+                b.back();
+                assert!(matches!(queued, Ok(Outcome::Queued { .. })), "{k}: {queued:?}");
+            }
+            other => panic!("saves {other}?"),
+        }
+    }
+    let mut busy = Vec::new();
+    for g in &games {
+        let k = key(g);
+        if g["backup"] == false {
+            auto_sync(&k, false);
+        }
+        if g["running"] == true {
+            b.program.running.lock().unwrap().insert(k.clone());
+        }
+        if g["busy"] == true {
+            busy.push(b.program.busy.begin(&k).unwrap());
+        }
+        if g["broken"] == true {
+            let packs = b.cloud().join("games").join(&k).join("packs");
+            fs::create_dir_all(packs.parent().unwrap()).unwrap();
+            fs::write(packs, b"not a folder").unwrap();
+        }
+    }
+    (games.iter().map(|g| (key(g), b.read(&key(g)))).collect(), busy)
+}
+
+/// What came of a scenario, `how` it ran: how many games it said it goes
+/// through, the ones left out from the start and what came of the others.
+fn as_expected(b: &Bench, scenario: &Value, how: &str, count: usize, left_out: &[(String, Left)], report: &Report, here: &BTreeMap<String, String>) {
+    let name = format!("{} ({how})", scenario["name"].as_str().unwrap());
+    assert_eq!(count as u64, scenario["count"].as_u64().unwrap(), "{name}: the games it goes through");
+    assert_eq!(report.stopped, None, "{name}");
+    let mut came: BTreeMap<String, String> = BTreeMap::new();
+    for (key, done) in results(report) {
+        assert!(came.insert(key.clone(), done).is_none(), "{name}: {key} twice");
+    }
+    for (key, why) in left_out {
+        assert!(came.insert(key.clone(), format!("out:{}", why_said(why))).is_none(), "{name}: {key} left out and gone through");
+    }
+    for g in scenario["games"].as_array().unwrap() {
+        let key = g["key"].as_str().unwrap();
+        assert_eq!(came.remove(key).as_deref().unwrap_or("untouched"), g["expect"].as_str().unwrap(), "{name}: {key}");
+        if g["absent"] == true {
+            continue;
+        }
+        assert_eq!(b.history(key).len() as u64, g["versions"].as_u64().unwrap(), "{name}: {key}'s versions in the cloud");
+        assert_eq!(waiting(key) as u64, g["waiting"].as_u64().unwrap_or(0), "{name}: {key}'s versions waiting here");
+        assert_eq!(b.read(key), here[key], "{name}: {key}'s saves here");
+    }
+    assert_eq!(came, BTreeMap::new(), "{name}: games that aren't in it");
+}
+
+/// The shared scenarios, each set up from scratch for each way it runs: the
+/// core's batch over every scope, and the API (the library is its only scope)
+/// with a window and without one. The same results each time.
+#[test]
+fn shared_scenarios() {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sync-all/scenarios.json");
+    let all: Value = serde_json::from_str(&fs::read_to_string(file).unwrap()).unwrap();
+    for scenario in all["scenarios"].as_array().unwrap() {
+        let scope = scope_of(&scenario["scope"]);
+        let mut ways = vec!["core"];
+        if scope == Scope::Library {
+            ways.extend(["API with a window", "API without a window"]);
+        }
+        for how in ways {
+            let b = Bench::new(how != "API without a window");
+            let (here, busy) = set_up(&b, scenario);
+            let away = scenario["cloudAway"] == true;
+            if away {
+                b.away();
+            }
+            let (count, left_out, report) = match how {
+                "core" => {
+                    let (plan, report) = b.run(&scope);
+                    (plan.len(), plan.left_out().to_vec(), report)
+                }
+                _ => {
+                    let left_out = batch::plan(&config::load().unwrap(), &scope).left_out().to_vec();
+                    let count = b.start() as usize;
+                    (count, left_out, b.report())
+                }
+            };
+            if away {
+                b.back();
+            }
+            drop(busy);
+            as_expected(&b, scenario, how, count, &left_out, &report, &here);
+            assert!(b.program.busy.is_idle(), "every game it marked is let go");
+        }
+    }
+}
+
+/// Asked for again while one runs, through the API of either program that
+/// serves it in this one, or by the window: refused. Once it is over it can
+/// be asked for again.
+#[test]
+fn a_second_one_while_it_runs_is_refused() {
+    for window in [true, false] {
+        let b = Bench::new(window);
+        b.add("first", Kind::Own, true);
+        b.add("next", Kind::Own, true);
+        let stopped = b.stop_after("first");
+        let (status, v) = b.request("POST", "/v1/sync-all");
+        assert_eq!(status, 409, "{v}");
+        let other = localapi::start_with(FakeHost(Arc::new(Program { window: !window, ..Default::default() })), Options::default()).unwrap();
+        let (status, v) = request(&other, "POST", "/v1/sync-all");
+        assert_eq!(status, 409, "the other program in this one: {v}");
+        assert!(batch::start().is_none(), "the window");
+        assert!(localapi::syncing_all(), "refused, the one that runs still does");
+        drop(stopped);
+        assert_eq!(b.ended(), ["first", "next"]);
+        assert_eq!(b.tried(), ["first", "next"], "each game once");
+        assert_eq!((b.history("first").len(), b.history("next").len()), (1, 1));
+        b.program.reports.lock().unwrap().clear();
+        assert_eq!(b.start(), 2, "asked for again");
+        assert_eq!(results(&b.report()), [("first".into(), "unchanged".into()), ("next".into(), "unchanged".into())]);
+    }
+}
+
+/// Paused in the middle: no game is started after that, and it says where it
+/// ended. Going on, the next one does the rest.
+#[test]
+fn pausing_ends_it_before_the_next_game() {
+    for window in [true, false] {
+        let b = Bench::new(window);
+        for key in ["first", "next", "last"] {
+            b.add(key, Kind::Own, true);
+        }
+        let stopped = b.stop_after("first");
+        pause::pause().unwrap();
+        drop(stopped);
+        let report = b.report();
+        assert_eq!(results(&report), [("first".into(), "uploaded".into())]);
+        assert_eq!(report.stopped, Some(batch::Stopped { why: Left::Paused, left: 2 }));
+        assert_eq!(b.tried(), ["first"]);
+        b.untouched("next");
+        b.untouched("last");
+        assert_eq!(b.request("POST", "/v1/sync-all").0, 409, "refused while paused");
+        pause::resume().unwrap();
+        assert_eq!(b.sync_all(), ["first", "next", "last"]);
+        assert_eq!((b.history("next").len(), b.history("last").len()), (1, 1));
+    }
+}
+
+/// The launch wrapper starts the game right after its own sync, which the
+/// batch waited for: it is asked again then, and left alone. The rest goes on.
+#[test]
+fn a_game_started_while_it_waited_is_left_alone() {
+    for window in [true, false] {
+        let b = Bench::new(window);
+        b.add("next", Kind::Own, true);
+        b.add("last", Kind::Own, true);
+        let log = paths::logs_dir().join("sync.log");
+        let waits = || fs::read_to_string(&log).unwrap_or_default().matches("next: waiting for another sync").count();
+        let held = sync::lock_game("next", &Gate::default()).unwrap();
+        let before = waits();
+        b.start();
+        until("the batch waits for the game", || waits() > before);
+        b.program.running.lock().unwrap().insert("next".into());
+        drop(held);
+        let report = b.report();
+        assert_eq!(results(&report), [("next".into(), "skipped:running".into()), ("last".into(), "uploaded".into())]);
+        b.untouched("next");
+        assert!(b.program.busy.is_idle() && !sync::sync_running("next"), "it let go of the game");
+    }
+}
+
+/// A game whose upload fails ends only itself: the others go on, the panel
+/// can say what went wrong, nothing of it is held, and the next batch uploads
+/// it. The count it started with isn't how many went up.
+#[test]
+fn a_game_that_fails_is_let_go_and_goes_up_the_next_time() {
+    for window in [true, false] {
+        let b = Bench::new(window);
+        for key in ["first", "broken", "last"] {
+            b.add(key, Kind::Own, true);
+        }
+        let packs = b.cloud().join("games").join("broken").join("packs");
+        fs::create_dir_all(packs.parent().unwrap()).unwrap();
+        fs::write(&packs, b"not a folder").unwrap();
+        assert_eq!(b.start(), 3);
+        let report = b.report();
+        assert_eq!(results(&report), [("first".into(), "uploaded".into()), ("broken".into(), "failed".into()), ("last".into(), "uploaded".into())]);
+        assert!(b.program.busy.is_idle() && !sync::sync_running("broken"), "it let go of the game");
+        assert!(state::game("broken").last_error.is_some(), "the panel says what went wrong");
+        assert_eq!(b.history("broken").len(), 0);
+
+        fs::remove_file(&packs).unwrap();
+        b.start();
+        let report = b.report();
+        assert!(matches!(report.of("broken"), Some(Done::Uploaded { .. })), "{report:?}");
+        assert_eq!((b.history("broken").len(), waiting("broken")), (1, 0));
+        assert_eq!(state::game("broken").last_error, None);
+    }
+}
+
+/// The game is looked at again once its version went up, and the cloud is
+/// gone right then: it still counts as uploaded, and the look says the cloud
+/// can't be reached.
+#[test]
+fn an_upload_that_went_through_stays_one_when_looking_again_fails() {
+    // How many requests the upload of a new game takes.
+    let upload = {
+        let b = Bench::new(true);
+        b.add("tale", Kind::Own, true);
+        let (result, requests) = Watched::default().upload("tale");
+        assert!(matches!(result, Ok(Outcome::Uploaded { .. })), "{result:?}");
+        requests.len()
+    };
+    let b = Bench::new(true);
+    b.add("tale", Kind::Own, true);
+    let cloud = Watched::default();
+    *cloud.gone_after.lock().unwrap() = Some(upload);
+    let plan = batch::plan(&config::load().unwrap(), &Scope::Library);
+    let report = batch::start().unwrap().run(cloud.ctx(), &plan, &Direct(b.program.clone()));
+    assert!(matches!(report.of("tale"), Some(Done::Uploaded { .. })), "{report:?}");
+    assert_eq!(cloud.versions("tale").len(), 1);
+    let look = report.games[0].check.as_ref().unwrap();
+    assert!(matches!(look.status, sync::Status::Offline | sync::Status::Error), "{look:?}");
+}
+
+/// The app in the tray and `ludonimbus-agent` each run one at the same time:
+/// each game goes up once, by whichever comes to it first, and the other finds
+/// nothing left to upload.
+#[test]
+fn two_programs_at_once_upload_each_game_once() {
+    let b = Bench::new(false);
+    let keys = ["first", "next", "last"];
+    for key in keys {
+        b.add(key, Kind::Own, true);
+    }
+    let log = paths::logs_dir().join("sync.log");
+    let waits = || fs::read_to_string(&log).unwrap_or_default().matches("first: waiting for another sync").count();
+    let held = sync::lock_game("first", &Gate::default()).unwrap();
+    let before = waits();
+    b.start();
+    let mut other = another_program("sync all").spawn().unwrap();
+    until("both wait for the first game", || waits() >= before + 2);
+    drop(held);
+    let report = b.report();
+    assert!(other.wait().unwrap().success());
+    let theirs = fs::read_to_string(paths::data_dir().join("second-program.txt")).unwrap();
+    for key in keys {
+        assert_eq!((b.history(key).len(), waiting(key)), (1, 0), "{key}");
+        let mine = said(report.of(key).unwrap());
+        let other = theirs.lines().find_map(|l| l.strip_prefix(&format!("{key}="))).unwrap();
+        let mut both = [mine.as_str(), other];
+        both.sort();
+        assert_eq!(both, ["unchanged", "uploaded"], "{key}: one of them uploads it");
+    }
+}
+
+/// Planned for one cloud and run once another is connected (the window
+/// planned it before the user switched): nothing of it goes anywhere.
+#[test]
+fn a_batch_planned_for_another_cloud_does_nothing() {
+    let b = Bench::new(true);
+    b.add("tale", Kind::Own, true);
+    let plan = batch::plan(&config::load().unwrap(), &Scope::Library);
+    let other = b.tmp.path().join("other-cloud");
+    fs::create_dir_all(&other).unwrap();
+    cloud::switch_to(CloudConfig::LocalFolder { path: other.clone() }, None).unwrap();
+    let report = batch::start().unwrap().run(Ctx::load().unwrap(), &plan, &Direct(b.program.clone()));
+    assert_eq!(report.stopped, Some(batch::Stopped { why: Left::OtherCloud, left: 1 }));
+    assert_eq!((results(&report), b.tried()), (Vec::new(), Vec::<String>::new()));
+    assert_eq!((tree(&b.cloud()).len(), tree(&other).len()), (0, 0));
 }
