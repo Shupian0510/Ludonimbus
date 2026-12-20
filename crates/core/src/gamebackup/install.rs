@@ -277,7 +277,7 @@ fn fix_shortcut(g: &GameEntry) -> ShortcutFix {
     // is what "turn off Steam auto-sync" does.
     match games::steam_disable(&g.key) {
         Ok(()) => ShortcutFix::Updated,
-        Err(e) if format!("{e:#}").contains("STEAM_RUNNING") => ShortcutFix::NeedsSteamClosed,
+        Err(e) if crate::steamcloud::has_code(&e, "STEAM_RUNNING") => ShortcutFix::NeedsSteamClosed,
         Err(e) => ShortcutFix::Failed(format!("{e:#}")),
     }
 }

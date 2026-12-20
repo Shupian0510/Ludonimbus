@@ -1934,6 +1934,38 @@ fn steam_cloud_goes_on_again_when_the_hand_over_stops() {
     assert!(as_it_is() == before, "the game or Steam's file changed");
 }
 
+/// The same when the game is called like a code that leaves Steam Cloud off
+/// until Steam is closed (`STEAM_RUNNING`), and changed meanwhile; or the
+/// wrapper program is missing in a folder called so. Only the code in front
+/// of an error counts, never a name or a path in its words.
+#[test]
+fn steam_cloud_goes_on_again_for_a_game_called_like_a_code() {
+    let (_one, tmp, runner) = bench();
+    for (n, name) in ["Hollow Knight", "STEAM_RUNNING", "STEAM_CLOUD_ON"].into_iter().enumerate() {
+        let (d, _) = about_to_hand_over(tmp.path(), &format!("C{n}"), Before::PlayedOn, Way::File);
+        games::update_game(KEY, |g| {
+            g.name = name.to_string();
+            Ok(())
+        })
+        .unwrap();
+        // The user turns its backup off while Steam turns Steam Cloud off.
+        let hands = FakeHands { meanwhile: Mutex::new(Some(("cloud false", backup_off))), ..FakeHands::new(false) };
+        let err = steamcloud::take_over_through(&d.ctx(), KEY, true, &hands).unwrap_err();
+        assert!(err.downcast_ref::<steamcloud::ChangedMeanwhile>().is_some_and(|c| !c.cloud_off), "{name}: {err:#}");
+        assert_eq!(hands.calls(), ["read", "cloud false", "cloud true"], "{name}");
+        assert!(hands.now().app_enabled, "{name}");
+
+        let (d, _) = about_to_hand_over(tmp.path(), &format!("W{n}"), Before::PlayedOn, Way::File);
+        std::env::set_var("LUDONIMBUS_RUNNER", tmp.path().join(name).join("ludonimbus-run.exe"));
+        let hands = FakeHands::new(false);
+        let err = format!("{:#}", steamcloud::take_over_through(&d.ctx(), KEY, true, &hands).unwrap_err());
+        std::env::set_var("LUDONIMBUS_RUNNER", &runner);
+        assert!(err.contains("wrapper") && err.contains(name) && !err.contains("Steam Cloud"), "{err}");
+        assert_eq!(hands.calls(), ["read", "cloud false", "cloud true"], "{name}");
+        assert!(hands.now().app_enabled, "{name}");
+    }
+}
+
 /// Taking over and handing back with a Steam plugin: Steam turns Steam Cloud
 /// off and on and sets the launch options while it runs; Steam's files are
 /// never edited. When the launch options don't take, Steam Cloud goes back

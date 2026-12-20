@@ -953,9 +953,10 @@ fn with_cloud_off(e: anyhow::Error, cloud_off: bool) -> anyhow::Error {
 /// whoever asked closes it and goes on from there), or its file doesn't say
 /// yet that Steam Cloud is off (`STEAM_CLOUD_ON:`), which Steam writes then.
 /// Steam Cloud, turned off through a plugin for that, stays off meanwhile.
+/// Only by the code ([`has_code`]): a game called so goes no further for
+/// something else, and Steam Cloud goes on again.
 fn once_steam_is_closed(e: &anyhow::Error) -> bool {
-    let text = format!("{e:#}");
-    text.contains("STEAM_RUNNING") || text.contains("STEAM_CLOUD_ON")
+    has_code(e, "STEAM_RUNNING") || has_code(e, "STEAM_CLOUD_ON")
 }
 
 /// [`take_over`] with Steam's own hands ([`SteamHands`], a Steam plugin),
@@ -1132,7 +1133,7 @@ impl Wanted {
     fn note(&mut self, key: &str, e: &anyhow::Error) -> bool {
         self.next.insert(key.to_string(), Instant::now() + WANTED_AGAIN);
         // Steam takes a moment to finish with Steam Cloud after a game.
-        if format!("{e:#}").contains("STEAM_NOT_SYNCED") {
+        if has_code(e, "STEAM_NOT_SYNCED") {
             return false;
         }
         let n = self.failed.entry(key.to_string()).or_default();
@@ -1196,6 +1197,13 @@ pub fn finish_wanted(
         }
     }
     out
+}
+
+/// Whether `e` says `code`: one of the messages it is made of starts with
+/// it, followed by `:` or nothing more (`STEAM_RUNNING: …`). Not where the
+/// code is only in the words, which may name a game or a path.
+pub fn has_code(e: &anyhow::Error, code: &str) -> bool {
+    e.chain().any(|m| m.to_string().strip_prefix(code).is_some_and(|rest| rest.is_empty() || rest.starts_with(':')))
 }
 
 /// An error in words, without the code in front of it (`STEAM_RUNNING: …`).
@@ -1432,6 +1440,23 @@ pub fn poll(ctx: &Ctx, game: &GameEntry) -> Result<Polled> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_code_is_read_only_in_front() {
+        let running = || anyhow!("STEAM_RUNNING: Steam needs to be closed before changing a game's launch options");
+        assert!(has_code(&running(), "STEAM_RUNNING"));
+        assert!(has_code(&running().context("It wasn't switched to sync"), "STEAM_RUNNING"));
+        // The app's own, while it may not close Steam.
+        assert!(has_code(&anyhow!("STEAM_RUNNING"), "STEAM_RUNNING"));
+        assert!(!has_code(&running(), "STEAM_CLOUD_ON"));
+        assert!(!has_code(&anyhow!("STEAM_RUNNINGS: …"), "STEAM_RUNNING"));
+        assert!(once_steam_is_closed(&running()));
+        assert!(once_steam_is_closed(&anyhow!("STEAM_CLOUD_ON: Steam Cloud is still on for \"STEAM_RUNNING\"")));
+        // A game or a folder called so.
+        let named = ChangedMeanwhile { game: "STEAM_RUNNING: STEAM_CLOUD_ON".into(), cloud_off: false };
+        assert!(!once_steam_is_closed(&named.into()));
+        assert!(!once_steam_is_closed(&anyhow!("The launch wrapper /home/STEAM_CLOUD_ON:/STEAM_RUNNING/run is missing")));
+    }
 
     #[test]
     fn only_new_games_are_backed_up_by_themselves() {
