@@ -20,9 +20,10 @@ export const openSteamProperties = (ui: Ui, key: string) => api.steamCloudOpenPr
  * Give the game back to Steam Cloud. Nothing of the saves changes, so
  * without a Steam plugin it is done at once and turning Steam Cloud on is
  * the user's to do in Steam. With a plugin that can, Steam turns it on
- * itself, once the user confirmed.
+ * itself, once the user confirmed. True once it was given back: not when
+ * the user said no, or it failed (said in a toast).
  */
-export async function handBack(ui: Ui, game: { key: string; name: string; autoSync: boolean }, onChanged: () => Promise<void>) {
+export async function handBack(ui: Ui, game: { key: string; name: string; autoSync: boolean }, onChanged: () => Promise<void>): Promise<boolean> {
   const m = msg().steamCloud;
   // The control that asked, taken now (before anything waits): saves stay as
   // they are and taking over again is one click, so the question is a
@@ -32,16 +33,18 @@ export async function handBack(ui: Ui, game: { key: string; name: string; autoSy
     const before = await api.steamCloudStatus(game.key).catch(() => null);
     const viaPlugin = !!before?.plugin?.cloud;
     const turnsOn = viaPlugin && !!before?.cloudUsed && !before.cloudEnabled;
-    if (turnsOn && !(await ui.confirm({ title: m.handBackTitle(game.name), text: m.handBackText, confirm: m.handBack, anchor }))) return;
+    if (turnsOn && !(await ui.confirm({ title: m.handBackTitle(game.name), text: m.handBackText, confirm: m.handBack, anchor }))) return false;
     const s = await withSteamClosed(ui, (close) => api.steamCloudHandBack(game.key, close, viaPlugin));
-    if (!s) return;
+    if (!s) return false;
     // "Backup only" means versions are stored again by themselves.
     if (!game.autoSync) await api.updateGame(game.key, { autoSync: true });
     if (viaPlugin && s.cloudEnabled && s.globalEnabled) ui.toast(m.handedBackOn);
     else ui.toast(m.handedBack, "ok", { label: m.openProperties, run: () => openSteamProperties(ui, game.key) });
     await onChanged();
+    return true;
   } catch (e) {
     ui.toast(plain(e), "bad");
+    return false;
   }
 }
 

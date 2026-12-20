@@ -1487,7 +1487,8 @@ fn plan_local(ctx: &Ctx, req: &Request, src: &Loaded, probe: &dyn Probe) -> Resu
     if !tgt.bind.is_empty() {
         work = spare_unkept(&mut plan, work, &tgt);
     }
-    plan.steam_cloud = tgt.store.is_some() && crate::steamcloud::state(&tgt) != crate::steamcloud::State::Managed;
+    // Steam Cloud is off for a game Ludonimbus took over, synced or not.
+    plan.steam_cloud = tgt.store.is_some() && !matches!(crate::steamcloud::state(&tgt), crate::steamcloud::State::Managed | crate::steamcloud::State::Unsynced);
     // Outside the library its saves are kept on this PC, not in the cloud.
     if installs::is_outside(&tgt.key) && plan.keep == Keep::Cloud {
         plan.keep = Keep::Here;

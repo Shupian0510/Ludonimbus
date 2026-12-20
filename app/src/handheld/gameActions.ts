@@ -7,6 +7,7 @@ import { cardsOf } from "../components/Library";
 import { familyOf, variantLabel } from "../components/SaveLibrary";
 import { useUi } from "../components/ui";
 import { msg } from "../i18n";
+import { removalCloudNote, removedToast } from "../steamCloudBack";
 import { withSteamClosedAsk, type Question } from "./Sheet";
 
 /** The version's name when the game has several ("Ryujinx"), else null. */
@@ -127,10 +128,12 @@ export function useGameActions({
       if (!game) return;
       const c = msg().game.config;
       const created = !!game.steam?.created;
-      if (!(await ask({ title: c.removeTitle(game.name), text: c.removeText + (created ? c.removeSteamToo : ""), confirm: c.remove }))) return;
+      // Steam Cloud off for Ludonimbus's sake: on again, or how to (#344).
+      const cloud = await removalCloudNote(game);
+      if (!(await ask({ title: c.removeTitle(game.name), text: c.removeText + cloud + (created ? c.removeSteamToo : ""), confirm: c.remove }))) return;
       if (created && (await withSteamClosedAsk(ask, (close) => api.steamRemoveGame(game.key, close).then(() => true))) === null) return;
-      await api.removeGame(game.key);
-      ui.toast(c.removed, "ok");
+      const done = removedToast(await api.removeGame(game.key));
+      ui.toast(done.text, done.tone);
       await (onRemoved ?? onChanged)();
     });
 

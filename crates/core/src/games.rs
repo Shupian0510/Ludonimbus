@@ -5,6 +5,7 @@ use crate::cloud::CloudGame;
 use crate::config::{self, AppConfig, GameEntry, OriginalShortcut, SteamLink};
 use crate::discover::Found;
 use crate::emulators::{self, EmuGame};
+use crate::steamcloud::CloudBack;
 use crate::{localart, ludusavi, paths, savelib, spec, steam, util, wrapped};
 use anyhow::{anyhow, bail, Result};
 use serde::Serialize;
@@ -991,7 +992,16 @@ pub fn set_exe(key: &str, exe: &Path) -> Result<GameEntry> {
     })
 }
 
-pub fn remove(key: &str) -> Result<()> {
+/// Take a game out of the library: its saves and versions stay where they
+/// are. What became of Steam Cloud for a game Steam installed that it was
+/// off for, for Ludonimbus's sake: turned on again through the account's
+/// Steam plugin when one is connected ([`crate::steamcloud::cloud_back`]).
+pub fn remove(key: &str) -> Result<CloudBack> {
+    remove_with(key, &crate::steamcloud::plugin_hands)
+}
+
+/// [`remove`] with Steam's own hands for the game's account (`hands`).
+pub fn remove_with(key: &str, hands: crate::steamcloud::HandsFor) -> Result<CloudBack> {
     removable(&config::load()?, key)?;
     // No sync of the game meanwhile, so what waits for the cloud stays as
     // read below, and no hand-over from Steam Cloud between its changes in
@@ -1010,6 +1020,10 @@ pub fn remove(key: &str) -> Result<()> {
     // A game Steam installed never keeps a wrapper in its launch options
     // once it is gone from the library.
     crate::steamcloud::give_back_options(&cfg, g)?;
+    // Nor Steam Cloud off for Ludonimbus's sake, when a plugin can turn it
+    // on: otherwise nothing would keep the saves played from now on. Not a
+    // reason to keep the game when that fails: it is said.
+    let cloud = crate::steamcloud::cloud_back(&cfg, g, hands);
     // Before the settings: should the program end right after those, the
     // game has synced nothing yet when it is added again.
     starting_over.apply()?;
@@ -1033,7 +1047,8 @@ pub fn remove(key: &str) -> Result<()> {
         if counter > 0 {
             s.games.insert(key.to_string(), crate::state::GameState { counter, ..Default::default() });
         }
-    })
+    })?;
+    Ok(cloud)
 }
 
 /// The game, unless the Steam shortcut it has still syncs it: that is

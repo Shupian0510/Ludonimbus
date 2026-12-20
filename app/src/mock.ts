@@ -21,6 +21,7 @@ import type {
   SyncRow,
   SyncVersion,
   SteamCloudApp,
+  SteamCloudBack,
   SteamCloudDone,
   SteamCloudStatus,
   TrashedSnapshot,
@@ -1634,6 +1635,7 @@ function mockSteamStatus(key: string): SteamCloudStatus {
     synchronized: (a ? a.syncState : "synchronized") === "synchronized",
     cloudEnabled: a?.cloudEnabled ?? true,
     cloudUsed: a?.cloudUsed ?? true,
+    cloudOffForLudonimbus: !!a && a.state !== "backup" && a.state !== "steam" && a.cloudUsed && !a.cloudEnabled,
     globalEnabled: true,
     steamRunning: true,
     wrapper: a?.state === "managed" && !mockNoWrapper.has(key) ? "ok" : null,
@@ -1655,8 +1657,9 @@ const mockNoWrapper = new Set<string>();
 function mockStore(g: GameView): GameView["store"] {
   const a = steamCloudApps.find((x) => x.key === g.key);
   if (!a) return null;
-  const managed = a.state === "managed";
-  return { appid: a.appid, mode: managed ? "managed" : g.autoSync ? "backup" : "steam", wrapper: managed && !mockNoWrapper.has(g.key) };
+  const managed = a.state === "managed" || a.state === "unsynced";
+  const mode = managed ? (g.autoSync ? "managed" : "unsynced") : g.autoSync ? "backup" : "steam";
+  return { appid: a.appid, mode, wrapper: managed && !mockNoWrapper.has(g.key) };
 }
 
 /**
@@ -2550,10 +2553,14 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       const i = overview.games.findIndex((g) => g.key === key);
       if (i >= 0) overview.games.splice(i, 1);
       const a = steamCloudApps.findIndex((x) => x.key === key);
+      // Steam Cloud off for a game taken over: the Steam plugin turns it on again (not in the docs screenshots).
+      const off = a >= 0 && steamCloudApps[a].state !== "backup" && steamCloudApps[a].cloudUsed && !steamCloudApps[a].cloudEnabled;
+      const back: SteamCloudBack = !off ? "asItWas" : mockScene ? "off" : "on";
+      if (back === "on") steamCloudApps[a].cloudEnabled = true;
       // The extra Steam version (see `mockInstalls`) is listed from there again.
       if (a >= 0 && key.startsWith("steam-")) steamCloudApps.splice(a, 1);
       else if (a >= 0) Object.assign(steamCloudApps[a], { key: null, state: "steam" });
-      return delay(undefined);
+      return delay(back);
     }
     case "link_games": {
       const keys = args.keys as string[];
@@ -2573,7 +2580,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       const plan = mockMigration(req);
       const target = overview.games.find((g) => g.key === req.target);
       const store = target ? mockStore(target) : null;
-      plan.steamCloud = !!store && store.mode !== "managed";
+      plan.steamCloud = !!store && store.mode !== "managed" && store.mode !== "unsynced";
       return delay<TransferPlan>(plan, 500);
     }
     case "migration_blockers": {

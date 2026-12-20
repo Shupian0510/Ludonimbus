@@ -13,6 +13,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errorText, type GameDevices, type GameSync, type Outcome, type Overview, type PlatformMark as Mark, type SyncBlock, type SyncDevice, type SyncRow as Row, type SyncVersion } from "../api";
 import { outcomeText } from "../format";
 import { msg, useT } from "../i18n";
+import { steamCloudKeeps } from "../syncRule";
 import { useFlip } from "../useFlip";
 import { DeviceChip, learnDeviceKinds, PlatformMark } from "./kit";
 import { familyOf, variantLabel } from "./SaveLibrary";
@@ -152,7 +153,7 @@ export function useGameSync({ overview, current, disabled, onChanged, onOpen, on
   };
 
   // Steam Cloud syncs this version between the devices: Ludonimbus only keeps versions of its saves.
-  const bySteam = !!game?.store && game.store.mode !== "managed";
+  const bySteam = !!game && steamCloudKeeps(game);
   const row = sync && ahead(sync.row, turning);
   const locked = disabled ? s.running : undefined;
   const busy = turning && (turning.id === "here" ? "here" : versionMark(turning.id));

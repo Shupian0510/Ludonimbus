@@ -6,7 +6,7 @@ import { msg, useT } from "../i18n";
 import { pcgwSaves } from "../links";
 import { sceneIs } from "../scene";
 import { detectedGroup, groupBySource } from "../source";
-import { notBackedUp, syncRuleOf, syncRuleText } from "../syncRule";
+import { notBackedUp, steamCloudKeeps, syncRuleOf, syncRuleText } from "../syncRule";
 import { AddToSteam } from "./AddToSteam";
 import { ArtPicker } from "./ArtPicker";
 import { GameBackupPanel } from "./GameBackup";
@@ -211,7 +211,7 @@ export function GameDetail({
     [
       game.xboxContainers ? t.saves.xboxNote : "",
       tooNew ? t.saves.tooNew(tooNew) : "",
-      game.store && game.store.mode !== "managed" ? t.steamCloud.restoreNote : "",
+      steamCloudKeeps(game) ? t.steamCloud.restoreNote : "",
     ].filter(Boolean);
   const confirmWrite = async (title: string, notes: string[]) =>
     notes.length === 0 ||
@@ -258,8 +258,11 @@ export function GameDetail({
   // A Steam game set to 「不备份」: Ludonimbus keeps nothing of it now; the main button backs it up again.
   const idle = notBackedUp(game);
   const steamUse = useSteamUse(() => after());
-  const backUpAgain = () =>
-    steamUse.change({ appid: game.store!.appid, key: game.key, name: game.name, use: useOf(game.store!.mode, game.autoSync, true), cloudUsed: true }, "backup");
+  const backUpAgain = async () => {
+    const cloud = (await api.steamCloudStatus(game.key).catch(() => null))?.cloudUsed !== false;
+    // Without Steam Cloud there is nothing to back up beside: Ludonimbus syncs it again.
+    await steamUse.change({ appid: game.store!.appid, key: game.key, name: game.name, use: useOf(game.store!.mode, game.autoSync, true, cloud), cloudUsed: cloud }, cloud ? "backup" : "sync");
+  };
 
   // 备份 / 打开存档文件夹 / 不再管理: the same actions as the card's menu in the save library.
   const actions = useSaveActions({
@@ -1070,19 +1073,22 @@ function Config({
             <Hint text={t.source.fieldHint} />
           </div>
         </label>
-        <label>
-          <span>
-            {c.autoSync} <Hint text={c.autoSyncHint} />
-          </span>
-          <div className="row">
-            <Toggle
-              checked={game.autoSync}
-              onChange={(v) =>
-                api.updateGame(game.key, { autoSync: v }).then(onChanged, (e) => ui.toast(errorText(e), "bad"))
-              }
-            />
-          </div>
-        </label>
+        {/* A game Steam installed: its panel's choice says who syncs it (turned off here, nobody would, #327). */}
+        {!game.store && (
+          <label>
+            <span>
+              {c.autoSync} <Hint text={c.autoSyncHint} />
+            </span>
+            <div className="row">
+              <Toggle
+                checked={game.autoSync}
+                onChange={(v) =>
+                  api.updateGame(game.key, { autoSync: v }).then(onChanged, (e) => ui.toast(errorText(e), "bad"))
+                }
+              />
+            </div>
+          </label>
+        )}
         <label>
           <span>{c.uploadWhen}</span>
           <div className="row">

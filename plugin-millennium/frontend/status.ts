@@ -47,8 +47,12 @@ export interface GameStatus {
 	paused?: boolean;
 }
 
-/** Steam Cloud keeps the saves / Ludonimbus stores versions of them / Ludonimbus keeps them. */
-export type StoreState = 'steam' | 'backup' | 'managed';
+/**
+ * Steam Cloud keeps the saves / Ludonimbus stores versions of them /
+ * Ludonimbus keeps them / (API 13) Ludonimbus took it over and doesn't sync
+ * it now, and Steam Cloud doesn't either.
+ */
+export type StoreState = 'steam' | 'backup' | 'managed' | 'unsynced';
 
 export interface Backlog {
 	/** A sync of the game runs right now, or nobody is at it until later. */
@@ -290,6 +294,7 @@ const TEXTS = {
 		broken: '快捷方式已更改，自动同步失效，点击修复',
 		brokenOptions: '启动选项已更改，自动同步失效，点击修复',
 		autoOff: '已关闭自动同步',
+		unsynced: '没有在同步，Steam 云也没有',
 		synced: (when: string) => `已是最新${when ? ` · ${when}` : ''}`,
 		backedUp: (when: string) => `已备份${when ? ` · ${when}` : ''}`,
 		localChanged: '本机有新存档，等待上传',
@@ -390,6 +395,7 @@ const TEXTS = {
 		broken: 'Shortcut changed; auto-sync is off. Click to repair',
 		brokenOptions: 'Launch options changed; auto-sync is off. Click to repair',
 		autoOff: 'Auto-sync is off',
+		unsynced: 'Not synced, nor by Steam Cloud',
 		synced: (when: string) => `Up to date${when ? ` · ${when}` : ''}`,
 		backedUp: (when: string) => `Backed up${when ? ` · ${when}` : ''}`,
 		localChanged: 'New saves on this PC, waiting to upload',
@@ -560,6 +566,11 @@ export function describe(reply: Reply | null, appId: string): View | null {
 
 	if (broken(g)) {
 		return { ...base, text: g.store ? m.brokenOptions : m.broken, tone: 'warn' };
+	}
+	// Taken over, and Ludonimbus doesn't sync it while Steam Cloud doesn't
+	// either: chosen again in Ludonimbus, no sync from here (#327).
+	if (g.store === 'unsynced') {
+		return { ...base, text: m.unsynced, tone: 'muted' };
 	}
 	if (!g.autoSync) {
 		return { ...base, text: m.autoOff, tone: 'muted', canSync: true };

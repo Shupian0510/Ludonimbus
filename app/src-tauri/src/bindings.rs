@@ -70,6 +70,7 @@ fn roots(v: &mut impl TypeVisitor) {
     v.visit::<steamcloud::Done>();
     v.visit::<rulepack::Status>();
     v.visit::<steamcloud::StoreStatus>();
+    v.visit::<steamcloud::CloudBack>();
     v.visit::<playtime::SteamGap>();
     v.visit::<playtime::Detail>();
     v.visit::<ludonimbus_core::playfix::Candidate>();

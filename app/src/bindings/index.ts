@@ -196,6 +196,7 @@ export type * from "./SteamAddResult";
 export type * from "./SteamArtOutcome";
 export type * from "./SteamArtState";
 export type * from "./SteamCloudApp";
+export type * from "./SteamCloudBack";
 export type * from "./SteamCloudDone";
 export type * from "./SteamCloudState";
 export type * from "./SteamCloudStatus";

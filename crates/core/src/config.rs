@@ -605,6 +605,18 @@ pub struct StoreLink {
     /// ([`crate::steamcloud::finish_wanted`]).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub wants_sync: bool,
+    /// Steam Cloud is off for the game for Ludonimbus's sake: it was taken
+    /// over from Steam Cloud, or a hand-over had a Steam plugin turn the
+    /// switch off and went no further (still backup only: nothing syncs it
+    /// until the hand-over is done or the switch is on again). Noted before
+    /// the switch is turned; gone once the game is given back to Steam
+    /// Cloud, once Steam turns the switch on again for Ludonimbus, or once
+    /// it reads on for a game Ludonimbus syncs ([`crate::steamcloud::recheck`]).
+    /// Steam Cloud goes on again when Ludonimbus lets go of the game
+    /// ([`crate::steamcloud::cloud_back`]). Older versions didn't note it
+    /// ([`crate::steamcloud::gives_cloud_back`]).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub cloud_turned_off: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

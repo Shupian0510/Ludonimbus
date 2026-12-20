@@ -587,7 +587,7 @@ export function PlatformsTab({
                     <span className="ag-action" onClick={(e) => e.stopPropagation()}>
                       {g.key ? (
                         <>
-                          <span className="muted small">{g.app ? { none: u.none, backup: u.backup, sync: u.sync }[useOf(g.app.state, g.app.autoSync, true)] : a.groupAddedShort}</span>
+                          <span className="muted small">{g.app ? { none: u.none, backup: u.backup, sync: u.sync, unsynced: u.unsynced }[useOf(g.app.state, g.app.autoSync, true, g.app.cloudUsed)] : a.groupAddedShort}</span>
                           <Button small kind="ghost" onClick={() => onOpen(g.key!)}>
                             {a.view}
                           </Button>

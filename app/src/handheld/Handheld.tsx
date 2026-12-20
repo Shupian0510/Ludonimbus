@@ -32,7 +32,7 @@ import { useUpdates } from "../components/updates";
 import { bytes, dateTime, duration, outcomeText, statusInfo } from "../format";
 import { currentLang, msg, useT } from "../i18n";
 import { sceneIs } from "../scene";
-import { notBackedUp } from "../syncRule";
+import { notBackedUp, steamCloudKeeps } from "../syncRule";
 import { useTauriEvent } from "../useTauriEvent";
 import { useWindowVisible } from "../useWindowVisible";
 import { AddGames } from "./AddGames";
@@ -772,7 +772,7 @@ function Game({
   const isCurrent = (s: SnapshotSummary) => s.id === current || (!!currentHash && s.contentHash === currentHash);
   const isSide = (s: SnapshotSummary) => s.side ?? (s.trigger === "pre-restore" || s.trigger === "conflict-keep");
   // Steam Cloud keeps this game's saves too; writing into the Xbox app's containers is experimental.
-  const note = game?.store && game.store.mode !== "managed" ? t.steamCloud.restoreNote : game?.xboxContainers ? t.saves.xboxNote : null;
+  const note = game && steamCloudKeeps(game) ? t.steamCloud.restoreNote : game?.xboxContainers ? t.saves.xboxNote : null;
   const marks = { ...(sources?.platforms ?? {}), ...(data?.platforms ?? {}) };
   const row = (s: SnapshotSummary) => {
     const named = s.locked && !!s.comment;
@@ -975,7 +975,7 @@ function Game({
                 {/* What matters for writing the cloud's saves here, said before the choice. */}
                 {game.xboxContainers && <p className="muted">{t.saves.xboxNote}</p>}
                 {check?.tooNew && <p className="muted">{t.saves.tooNew(check.tooNew)}</p>}
-                {game.store && game.store.mode !== "managed" && <p className="muted">{t.steamCloud.restoreNote}</p>}
+                {steamCloudKeeps(game) && <p className="muted">{t.steamCloud.restoreNote}</p>}
                 <div className="hh-row">
                   <button data-nav data-autofocus onClick={() => sync("cloud")} disabled={busy || game.running || !check?.head}>
                     {h.useCloud}

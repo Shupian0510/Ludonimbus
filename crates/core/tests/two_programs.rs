@@ -10,15 +10,18 @@
 //! ([`the_last_write_is_missing`]). Everything is in a temporary folder, and
 //! the cloud is a folder in it.
 
+mod fake_steam;
 mod unreadable;
 
 use anyhow::Result;
+use fake_steam::SteamRuns;
 use ludonimbus_core::cloud::local::LocalFolder;
 use ludonimbus_core::cloud::store::{Entry, Store};
 use ludonimbus_core::cloud::{Cloud, CloudGame};
 use ludonimbus_core::config::{self, AppConfig, CloudConfig, GameEntry, PlaytimeFix};
 use ludonimbus_core::lockfile::FileLock;
 use ludonimbus_core::snapshot::{SnapshotSummary, Trigger};
+use ludonimbus_core::steamcloud::Code;
 use ludonimbus_core::sync::{self, Ctx, Foreign, LineChoice, Outcome, Resolution};
 use ludonimbus_core::vv::Vv;
 use ludonimbus_core::{games, paths, pause, savelib, state, steam};
@@ -107,7 +110,9 @@ fn second_program() {
         "goes to its own line" => {
             use_line(LineChoice::Independent { name: None });
         }
-        "removes the game" => games::remove(KEY).unwrap(),
+        "removes the game" => {
+            games::remove(KEY).unwrap();
+        }
         other => panic!("{other}?"),
     }
 }
@@ -1856,4 +1861,61 @@ fn removed_while_it_is_turned_on_in_steam() {
         let sc = steam::find_shortcut(&root, ACCOUNT, link.appid).unwrap().unwrap();
         assert_eq!(sc.wrapped_key().as_deref(), Some(KEY), "{way}");
     }
+}
+
+/// The smallest game backup to put back: nothing in it, so that
+/// `install::fix_paths` only mends the game's shortcut.
+fn nothing_put_back() -> ludonimbus_core::gamebackup::format::Manifest {
+    use ludonimbus_core::gamebackup::{chunker::Params, format::Manifest};
+    Manifest {
+        format: 1,
+        id: "nothing".into(),
+        game: KEY.into(),
+        name: "nothing".into(),
+        created_at: chrono::Utc::now(),
+        device_id: "d".into(),
+        device_name: "D".into(),
+        app_version: "0".into(),
+        adapter: None,
+        args: String::new(),
+        chunking: Params::default(),
+        user_exclude: Vec::new(),
+        components: Vec::new(),
+        total_size: 0,
+        stored_size: 0,
+        new_bytes: 0,
+        comment: String::new(),
+    }
+}
+
+/// While Steam runs, its shortcuts can't be changed in its files: what
+/// would change them says so by its code ([`Code`]), which has the window
+/// ask to close Steam, also where it is only passed on. A game backup put
+/// back mends the shortcut once Steam is closed. Steam runs as a program of
+/// its name ([`SteamRuns`]).
+#[test]
+fn what_waits_for_steam_to_close_says_so_by_its_code() {
+    use ludonimbus_core::gamebackup::{install, restore::Targets};
+    let d = Device::new(false);
+    play_on(&d, &["v1"]);
+    let root = with_steam(&d, true);
+    let mend = || install::fix_paths(KEY, &nothing_put_back(), &Targets::default()).unwrap().shortcut;
+    let Some(steam_runs) = SteamRuns::start(&root, &d.at("running")) else {
+        return;
+    };
+    assert_eq!(mend(), install::ShortcutFix::NeedsSteamClosed);
+    let disabled = games::steam_disable(KEY);
+    games::update_game(KEY, |g| {
+        g.name = "Renamed meanwhile".into();
+        Ok(())
+    })
+    .unwrap();
+    let renamed = games::steam_rename(KEY).map(|_| ());
+    let enabled = games::steam_enable(KEY);
+    for (what, done) in [("steam_disable", disabled), ("steam_rename", renamed), ("steam_enable", enabled)] {
+        let e = done.expect_err(what);
+        assert_eq!(Code::of(&e), Some(Code::SteamRunning), "{what}: {e:#}");
+    }
+    drop(steam_runs);
+    assert_eq!(mend(), install::ShortcutFix::Updated);
 }

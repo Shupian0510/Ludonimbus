@@ -24,8 +24,11 @@ import { msg } from "./i18n";
  * - `none`: a game Steam installed, set to 「不备份」: Steam Cloud keeps its
  *   saves and Ludonimbus does nothing with it; what it backed up before
  *   stays in the cloud.
+ * - `unsynced`: a game Steam installed that Ludonimbus took over and doesn't
+ *   sync now, while Steam Cloud doesn't either (off for it, or it has none):
+ *   nobody syncs it until the user chooses on its page (#327).
  */
-export type SyncRule = "paused" | "off" | "steamLaunch" | "background" | "steamCloud" | "onExit" | "online" | "byHand" | "none";
+export type SyncRule = "paused" | "off" | "steamLaunch" | "background" | "steamCloud" | "onExit" | "online" | "byHand" | "none" | "unsynced";
 
 /** Saves the cloud's newer saves can simply replace: none here, or an older version of the line (as an import takes them, core cloudimport.rs). */
 export const takeable = (c?: StatusReport) => !!c && (c.status === "canRestore" || c.status === "cloudNewer" || c.status === "savesMissing") && !c.tooNew;
@@ -43,7 +46,13 @@ export function notBackedUp(game: GameView): boolean {
   return !!game.store && !game.autoSync;
 }
 
+/** A game Steam installed whose saves Steam Cloud keeps too (backup only, or 「不备份」): it notices when they change. */
+export function steamCloudKeeps(game: { store?: GameView["store"] }): boolean {
+  return !!game.store && (game.store.mode === "backup" || game.store.mode === "steam");
+}
+
 export function syncRuleOf(game: GameView, paused: Overview["paused"]): SyncRule {
+  if (game.store?.mode === "unsynced") return "unsynced";
   if (notBackedUp(game)) return "none";
   if (paused) return "paused";
   if (!game.autoSync) return "off";

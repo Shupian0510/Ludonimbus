@@ -117,7 +117,7 @@ interface Status extends Shown {
   conflict: boolean;
   lastError: string | null;
   lang: string;
-  /** API 4: a game Steam itself installed: "steam", "backup" or "managed". */
+  /** API 4: a game Steam itself installed: "steam", "backup" or "managed"; API 13: "unsynced" (taken over, and Ludonimbus doesn't sync it: nobody does). */
   store?: string | null;
   /** API 4: what is left to do in the background after playing. */
   backlog?: Backlog | null;
@@ -230,6 +230,8 @@ const TEXT = {
     waitingOff: "不改了",
     addElsewhere: "可以在 Ludonimbus 的「添加游戏」里指定存档位置。",
     steamKeeps: "这个游戏的存档由 Steam 云管。",
+    unsynced: "没有在同步",
+    unsyncedKeeps: "现在没有谁同步这个游戏：Ludonimbus 没在同步，Steam 云也没有。在电脑上 Ludonimbus 的游戏页重新选。",
     backlogUploading: (size: string) => `正在后台上传${size ? `（${size}）` : ""}`,
     backlogWaiting: "没连上，稍后再传",
     backlogQueued: (size: string) => `等待上传${size ? `（${size}）` : ""}`,
@@ -367,6 +369,8 @@ const TEXT = {
     waitingOff: "Don't switch",
     addElsewhere: "You can choose the save location in Ludonimbus, under Add games.",
     steamKeeps: "Steam Cloud keeps this game's saves.",
+    unsynced: "Not synced",
+    unsyncedKeeps: "Nothing syncs this game now: neither Ludonimbus nor Steam Cloud. Choose again on its page in Ludonimbus on the PC.",
     backlogUploading: (size: string) => `Uploading in the background${size ? ` (${size})` : ""}`,
     backlogWaiting: "Couldn't reach the cloud; trying again later",
     backlogQueued: (size: string) => `Waiting to upload${size ? ` (${size})` : ""}`,
@@ -611,6 +615,7 @@ function stateText(t: Text, s: { status: string | null; store?: string | null; b
   // Played, and the cloud doesn't have it yet: said first.
   if (b) return b.state === "uploading" ? t.backlogUploading(mb(b.bytes)) : s.status === "offline" ? t.backlogWaiting : t.backlogQueued(mb(b.bytes));
   if (s.store === "steam") return t.steamCloud;
+  if (s.store === "unsynced") return t.unsynced;
   if (s.store === "backup" && s.status === "synced") return t.backedUp;
   if (!s.status) return t.notChecked;
   // The folder of some saves is gone, the others are here.
@@ -848,6 +853,8 @@ function Current({ appid, listed, paused, full }: { appid: number; listed: Liste
     );
   }
   if (status.store === "steam") return <PanelSection title={status.name}><PanelSectionRow>{t.steamKeeps}</PanelSectionRow></PanelSection>;
+  // Ludonimbus doesn't sync it, and Steam Cloud doesn't either: no 「立即同步」, as on the desktop (#327).
+  if (status.store === "unsynced") return <PanelSection title={status.name}><PanelSectionRow>{t.unsyncedKeeps}</PanelSectionRow></PanelSection>;
 
   const busy = status.phase !== "idle";
   const stopped = busy || paused;
@@ -1007,7 +1014,7 @@ function GameRow({ g, t, paused }: { g: Listed; t: Text; paused: boolean }) {
         label={g.name}
         description={g.lastError && !conflict ? `${stateText(t, g)} · ${g.lastError}` : stateText(t, g)}
         icon={icon ? <img src={icon} style={{ width: "20px", height: "20px", objectFit: "contain" }} /> : undefined}
-        disabled={busy || paused || g.store === "steam"}
+        disabled={busy || paused || g.store === "steam" || g.store === "unsynced"}
         onClick={onClick}
       >
         {action}

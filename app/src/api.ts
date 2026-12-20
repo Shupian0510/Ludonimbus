@@ -73,6 +73,7 @@ import type {
   SteamArtOutcome,
   SteamArtState,
   SteamCloudApp,
+  SteamCloudBack,
   SteamCloudDone,
   SteamCloudStatus,
   SteamPluginInstall,
@@ -184,6 +185,7 @@ export type {
   SteamArtOutcome,
   SteamArtState,
   SteamCloudApp,
+  SteamCloudBack,
   SteamCloudDone,
   SteamCloudState,
   SteamCloudStatus,
@@ -399,7 +401,8 @@ export const api = {
   /** Several of the cloud's games at once, with their saves; how far each is comes as `import-progress` (importRun.ts). */
   importGames: (items: ImportItem[]) => invoke<ImportProgress[]>("import_games", { items }),
   updateGame: (key: string, patch: GamePatch) => invoke<void>("update_game", { key, patch }),
-  removeGame: (key: string) => invoke<void>("remove_game", { key }),
+  /** What became of Steam Cloud for a game Steam installed, which Ludonimbus may have had off. */
+  removeGame: (key: string) => invoke<SteamCloudBack>("remove_game", { key }),
   relocateAuto: (key: string) => invoke<import("./bindings").Located | null>("relocate_auto", { key }),
   /** `file`: the game file its emulator starts, when `relocateAuto` found one. */
   setGameExe: (key: string, path: string, file: string | null = null) => invoke<void>("set_game_exe", { key, path, file }),
