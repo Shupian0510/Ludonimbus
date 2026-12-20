@@ -1206,6 +1206,42 @@ pub fn has_code(e: &anyhow::Error, code: &str) -> bool {
     e.chain().any(|m| m.to_string().strip_prefix(code).is_some_and(|rest| rest.is_empty() || rest.starts_with(':')))
 }
 
+/// The codes in front of the errors about Steam that a window acts on
+/// (`STEAM_RUNNING: …`). The desktop app sends the one an error carries
+/// along with its words ([`Code::of`]), so that no window has to look for it
+/// in them: they may name a game or a folder called like a code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+#[ts(rename = "ErrorCode")]
+pub enum Code {
+    /// Steam has to be closed first: asked once, then done again with
+    /// Ludonimbus closing and reopening Steam.
+    SteamRunning,
+    /// The game's Steam Cloud switch is on.
+    SteamCloudOn,
+    /// Steam hasn't finished its last sync of the game.
+    SteamNotSynced,
+}
+
+impl Code {
+    const ALL: [Code; 3] = [Code::SteamRunning, Code::SteamCloudOn, Code::SteamNotSynced];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Code::SteamRunning => "STEAM_RUNNING",
+            Code::SteamCloudOn => "STEAM_CLOUD_ON",
+            Code::SteamNotSynced => "STEAM_NOT_SYNCED",
+        }
+    }
+
+    /// The code `e` carries, read as [`has_code`] reads it. With more than
+    /// one, closing Steam goes first: what is still wrong once it is closed
+    /// is said then.
+    pub fn of(e: &anyhow::Error) -> Option<Code> {
+        Self::ALL.into_iter().find(|c| has_code(e, c.as_str()))
+    }
+}
+
 /// An error in words, without the code in front of it (`STEAM_RUNNING: …`).
 pub fn plain(e: &anyhow::Error) -> String {
     let text = format!("{e:#}");
@@ -1456,6 +1492,25 @@ mod tests {
         let named = ChangedMeanwhile { game: "STEAM_RUNNING: STEAM_CLOUD_ON".into(), cloud_off: false };
         assert!(!once_steam_is_closed(&named.into()));
         assert!(!once_steam_is_closed(&anyhow!("The launch wrapper /home/STEAM_CLOUD_ON:/STEAM_RUNNING/run is missing")));
+    }
+
+    /// The code a window gets with an error: only one in front, and closing
+    /// Steam first when there are two.
+    #[test]
+    fn an_error_carries_the_code_in_front() {
+        assert_eq!(Code::of(&anyhow!("STEAM_RUNNING")), Some(Code::SteamRunning));
+        let cloud_on = anyhow!("STEAM_CLOUD_ON: Steam Cloud is still on");
+        assert_eq!(Code::of(&cloud_on.context("It wasn't switched to sync")), Some(Code::SteamCloudOn));
+        assert_eq!(Code::of(&anyhow!("STEAM_NOT_SYNCED: …")), Some(Code::SteamNotSynced));
+        let both = anyhow!("STEAM_CLOUD_ON: …").context("STEAM_RUNNING: …");
+        assert_eq!(Code::of(&both), Some(Code::SteamRunning));
+        let named = ChangedMeanwhile { game: "STEAM_RUNNING".into(), cloud_off: true };
+        assert_eq!(Code::of(&named.into()), None);
+        assert_eq!(Code::of(&anyhow!("「STEAM_NOT_SYNCED」 was removed")), None);
+        assert_eq!(serde_json::to_string(&Code::SteamNotSynced).unwrap(), "\"STEAM_NOT_SYNCED\"");
+        for c in Code::ALL {
+            assert_eq!(serde_json::to_value(c).unwrap(), c.as_str());
+        }
     }
 
     #[test]

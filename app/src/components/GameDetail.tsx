@@ -23,6 +23,7 @@ import { familyOf, UndoRow, useVersions, VersionSwitch, variantLabel } from "./S
 import { Progress } from "./Progress";
 import { SavePlaces } from "./SavePlaces";
 import { TakeOverDialog } from "./SteamCloud";
+import { withSteamClosed } from "./steamAction";
 import { SteamGamePanel, useOf, useSteamUse } from "./SteamGames";
 import { SyncRow, useGameSync } from "./SyncRow";
 import { GameAchievements } from "./Achievements";
@@ -37,30 +38,18 @@ const XBOX_DIR = /[\\/](XboxGames|WindowsApps|ModifiableWindowsApps)[\\/]/i;
 
 /**
  * Steam changes need Steam closed unless the Steam plugin makes them live:
- * tried as they are, then asked once and done with Steam closed (the
+ * tried as they are, then, when the backend says Steam runs (by its code,
+ * {@link withSteamClosed}), asked once and done with Steam closed (the
  * backend closes and reopens it). `okText` is said when it worked.
  */
 function useSteamAction(onChanged: () => Promise<void>) {
   const ui = useUi();
   return async (f: (closeSteam: boolean) => Promise<void>, okText: string) => {
     try {
-      await f(false);
+      if ((await withSteamClosed(ui, f)) === null) return;
       ui.toast(okText);
     } catch (e) {
-      const text = errorText(e);
-      if (!text.includes("STEAM_RUNNING")) {
-        ui.toast(text, "bad");
-        return;
-      }
-      const m = msg().steamAction;
-      const ok = await ui.confirm({ title: m.title, text: m.text, confirm: m.confirm });
-      if (!ok) return;
-      try {
-        await f(true);
-        ui.toast(okText);
-      } catch (e2) {
-        ui.toast(errorText(e2), "bad");
-      }
+      ui.toast(errorText(e), "bad");
     }
     await onChanged();
   };

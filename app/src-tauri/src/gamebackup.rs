@@ -34,7 +34,7 @@ static SPEED_RUNNING: AtomicBool = AtomicBool::new(false);
 #[tauri::command]
 pub async fn speed_test(app: AppHandle, mb: Option<u64>, threads: Option<usize>) -> CmdResult<speedtest::SpeedReport> {
     if SPEED_RUNNING.swap(true, Ordering::SeqCst) {
-        return Err(tr!("测速已经在进行中", "A speed test is already running"));
+        return Err(tr!("测速已经在进行中", "A speed test is already running").into());
     }
     SPEED_CANCEL.store(false, Ordering::SeqCst);
     let result = blocking(move || {

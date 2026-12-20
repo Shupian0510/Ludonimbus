@@ -94,7 +94,7 @@ fn shot_link(cfg: &AppConfig, g: &GameEntry, device: &str, name: &str, thumb: bo
 
 #[tauri::command]
 pub async fn screenshot_sync(app: tauri::AppHandle, key: String) -> CmdResult<screenshots::Report> {
-    tauri::async_runtime::spawn_blocking(move || watcher::sync_screenshots(&app, Some(key))).await.map_err(|e| e.to_string())?
+    Ok(tauri::async_runtime::spawn_blocking(move || watcher::sync_screenshots(&app, Some(key))).await.map_err(|e| e.to_string())??)
 }
 
 /// Show a screenshot in Explorer (this PC's Steam folder or the cache).

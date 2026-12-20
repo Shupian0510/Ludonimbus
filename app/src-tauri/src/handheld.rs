@@ -166,7 +166,7 @@ pub async fn prompt_answer(app: AppHandle, choice: Option<String>) -> CmdResult<
 
 #[tauri::command]
 pub async fn set_fullscreen(window: WebviewWindow, on: bool) -> CmdResult<()> {
-    window.set_fullscreen(on).map_err(|e| e.to_string())
+    Ok(window.set_fullscreen(on).map_err(|e| e.to_string())?)
 }
 
 /// Zoom the handheld view to the screen (`handheld::view_zoom`), or back to
@@ -177,7 +177,7 @@ pub async fn handheld_zoom(window: WebviewWindow, on: bool) -> CmdResult<()> {
         Ok(Some(m)) if on => handheld::view_zoom(m.size().width, m.size().height, m.scale_factor()),
         _ => 1.0,
     };
-    window.set_zoom(zoom).map_err(|e| e.to_string())
+    Ok(window.set_zoom(zoom).map_err(|e| e.to_string())?)
 }
 
 /// Close the handheld screen (its own process; the tray app keeps running).
