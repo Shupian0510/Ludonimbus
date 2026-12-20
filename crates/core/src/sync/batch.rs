@@ -24,7 +24,10 @@
 //! **What came of it** ([`Done`]): uploaded, nothing to upload, waiting in
 //! the queue, the user's to choose, left as it was, or failed. Waiting,
 //! skipped and failed are never counted as uploaded; and once a version went
-//! up, it stays so, whatever looking at the game again afterwards finds.
+//! up, it stays so, whatever looking at the game again afterwards finds. A
+//! game can come to one of the others after part of what waited in its queue
+//! went up (its backup was turned off before the rest, the cloud went away,
+//! a request failed): that part is said as well ([`Item::uploaded`]).
 //!
 //! **One at a time.** A program runs one 「全部同步」 at a time ([`start`]); asked
 //! again meanwhile, it refuses. Two programs (the app in the tray and
@@ -125,7 +128,8 @@ pub enum Done {
     /// come here by themselves, or both sides changed. Nothing was written
     /// into the saves here.
     Choose,
-    /// It was left as it was.
+    /// It was left as it was; or what was left of it, once part of what
+    /// waited went up ([`Item::uploaded`]).
     Skipped(Left),
     /// Something went wrong (what); nothing more was done with it.
     Failed(String),
@@ -136,6 +140,11 @@ pub enum Done {
 pub struct Item {
     pub key: String,
     pub done: Done,
+    /// The last version of it that went up: the one `done` says was
+    /// uploaded, or, when it came to something else, the last of the
+    /// versions that waited in the queue here that went up before that. What
+    /// waited after that one still waits.
+    pub uploaded: Option<String>,
     /// The game looked at again once it was done, as the app shows it
     /// ([`check`]); `None` when it was left as it was. What it says doesn't
     /// change `done`: an upload that went through stays one when the cloud
@@ -245,7 +254,8 @@ pub trait Host {
     fn begin(&self, key: &str) -> Option<Guard>;
 
     /// The game was synced, and `result` is how; it is still marked as being
-    /// synced. Not said of a game that was left as it was.
+    /// synced. Not said of a game that was left as it was, nor of one whose
+    /// rest was left once part of it went up ([`Item::uploaded`]).
     fn finished(&self, _game: &GameEntry, _result: &anyhow::Result<Outcome>) {}
 }
 
@@ -290,6 +300,8 @@ impl Batch {
             if report.stopped.is_some() {
                 break;
             }
+            // A game that would end it once part of it went up is in the
+            // report; the next game finds the same and ends it there.
             match one(&mut ctx, key, host) {
                 Ok(item) => report.games.push(item),
                 Err(why) => report.stopped = Some(Stopped { why, left: plan.go.len() - n }),
@@ -302,47 +314,62 @@ impl Batch {
 
 /// One game of a 「全部同步」: what came of it, or why it ends there (`Err`).
 fn one(ctx: &mut Ctx, key: &str, host: &dyn Host) -> Result<Item, Left> {
-    let left = |why: Left| {
-        log(format!("{key}: sync all left it as it was: {why}"));
-        match why.ends_it() {
-            true => Err(why),
-            false => Ok(Item { key: key.to_string(), done: Done::Skipped(why), check: None }),
+    // Left as it was, or the rest of it once part of it went up (`uploaded`).
+    // Only a game that nothing went up of is where it ends.
+    let left = |why: Left, uploaded: Option<String>| {
+        log(format!("{key}: sync all left it as it was: {why}{}", uploaded.as_ref().map(|id| format!(", after {id} went up")).unwrap_or_default()));
+        match (why.ends_it(), uploaded) {
+            (true, None) => Err(why),
+            (_, uploaded) => Ok(Item { key: key.to_string(), done: Done::Skipped(why), uploaded, check: None }),
         }
     };
     if pause::is_paused() {
-        return left(Left::Paused);
+        return left(Left::Paused, None);
     }
     let game = match turn(ctx, key) {
         Ok(g) => g,
-        Err(w) => return left(w.into()),
+        Err(w) => return left(w.into(), None),
     };
     if host.running(&game) {
-        return left(Left::Running);
+        return left(Left::Running, None);
     }
-    let Some(guard) = host.begin(key) else { return left(Left::Busy) };
+    let Some(guard) = host.begin(key) else { return left(Left::Busy, None) };
     let lock = lock_game(key, &Gate::default());
     // The launch wrapper starts the game once its own sync is over, which
     // this may have waited for.
     if lock.is_ok() && host.running(&game) {
-        return left(Left::Running);
+        return left(Left::Running, None);
     }
     let waited = waiting(key);
-    let result = lock.and_then(|_lock| upload(ctx, &game));
-    if let Err(e) = &result {
-        if let Some(w) = Withheld::of(e) {
-            return left(w.clone().into());
+    // The queue is read before the lock is let go: another sync of the game
+    // may send the rest of it right after.
+    let (result, up, waits) = match lock {
+        Ok(_lock) => {
+            let result = upload(ctx, &game);
+            (result, went_up(key, &waited), waiting(key))
         }
-        if pause::is_paused_error(e) {
-            return left(Left::Paused);
+        Err(e) => (Err(e), None, waited),
+    };
+    if let Err(e) = &result {
+        let why = match Withheld::of(e) {
+            Some(w) => Some(w.clone().into()),
+            None => pause::is_paused_error(e).then_some(Left::Paused),
+        };
+        if let Some(why) = why {
+            return left(why, up);
         }
     }
-    let done = done_of(key, &result, &waited);
-    log(format!("{key}: sync all: {done:?}"));
+    let done = done_of(&result, up.clone(), &waits);
+    let uploaded = match &done {
+        Done::Uploaded { id } => Some(id.clone()),
+        _ => up,
+    };
+    log(format!("{key}: sync all: {done:?}{}", uploaded.as_ref().map(|id| format!(", {id} went up")).unwrap_or_default()));
     let check = check(ctx, &game);
     note_check(key, &check);
     host.finished(&game, &result);
     drop(guard);
-    Ok(Item { key: key.to_string(), done, check: Some(check) })
+    Ok(Item { key: key.to_string(), done, uploaded, check: Some(check) })
 }
 
 /// The versions of `key` that wait in the queue on this device, oldest first.
@@ -350,23 +377,26 @@ fn waiting(key: &str) -> Vec<String> {
     listed(key).into_iter().map(|(m, _)| m.id).collect()
 }
 
-/// What an upload of `key` came to; `waited`: the versions that waited in the
-/// queue before it.
-fn done_of(key: &str, result: &anyhow::Result<Outcome>, waited: &[String]) -> Done {
-    let waits = waiting(key);
+/// The last of the versions that `waited` in the queue of `key` that went up
+/// since: not in the queue any more, nor one it set aside for good because
+/// the cloud lacks what it builds on.
+fn went_up(key: &str, waited: &[String]) -> Option<String> {
+    let (waits, aside): (Vec<String>, Vec<String>) = (waiting(key), unsent(key).into_iter().map(|u| u.id).collect());
+    waited.iter().rev().find(|id| !waits.contains(id) && !aside.contains(id)).cloned()
+}
+
+/// What an upload came to; `up`: the last of what waited in its queue that
+/// went up ([`went_up`]), and `waits`: what waits there now.
+fn done_of(result: &anyhow::Result<Outcome>, up: Option<String>, waits: &[String]) -> Done {
     match result {
         Ok(Outcome::Uploaded { id }) => Done::Uploaded { id: id.clone() },
         Ok(Outcome::Queued { id, reason }) => Done::Queued { id: id.clone(), reason: reason.clone() },
-        // Nothing new here, but what waited went up: not the ones it set
-        // aside for good because the cloud lacks what they build on.
-        // (An upload never takes the cloud's saves.)
-        Ok(Outcome::UpToDate | Outcome::NothingToSave | Outcome::Pulled { .. }) => {
-            let aside: Vec<String> = unsent(key).into_iter().map(|u| u.id).collect();
-            match waited.iter().rev().find(|id| !waits.contains(id) && !aside.contains(id)) {
-                Some(id) => Done::Uploaded { id: id.clone() },
-                None => Done::Unchanged,
-            }
-        }
+        // Nothing new here, but what waited went up. (An upload never takes
+        // the cloud's saves.)
+        Ok(Outcome::UpToDate | Outcome::NothingToSave | Outcome::Pulled { .. }) => match up {
+            Some(id) => Done::Uploaded { id },
+            None => Done::Unchanged,
+        },
         Ok(Outcome::Conflict { .. } | Outcome::Skipped { .. } | Outcome::Changed { .. }) => Done::Choose,
         // Not reached: what waits still does.
         Ok(Outcome::Offline { message }) => match waits.last() {
@@ -393,6 +423,10 @@ fn summary(plan: &Plan, report: &Report) -> String {
         count(|d| matches!(d, Done::Skipped(_))),
         count(|d| matches!(d, Done::Failed(_))),
     );
+    let partly = report.games.iter().filter(|i| i.uploaded.is_some() && !matches!(i.done, Done::Uploaded { .. })).count();
+    if partly > 0 {
+        line.push_str(&format!("; {partly} of the others uploaded part of what waited first"));
+    }
     if let Some(s) = &report.stopped {
         line.push_str(&format!("; ended with {} game(s) left: {}", s.left, s.why));
     }

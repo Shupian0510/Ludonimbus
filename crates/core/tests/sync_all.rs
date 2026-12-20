@@ -745,7 +745,8 @@ type Meanwhile = Box<dyn FnOnce() + Send>;
 /// A cloud in memory that writes down what it is asked, and lets something
 /// happen once, at a request that starts with a given text: the first one, or
 /// the one after so many of them. The requests in `fails` are chosen the same
-/// way, and fail. While it is `away` every request does.
+/// way, and fail. While it is `away` every request does, and while it is
+/// `broken` every request fails for good (the cloud refuses it).
 #[derive(Clone, Default)]
 struct Watched {
     inner: Arc<Memory>,
@@ -753,6 +754,7 @@ struct Watched {
     meanwhile: Arc<Mutex<Option<(String, usize, Meanwhile)>>>,
     fails: Arc<Mutex<Vec<(String, usize)>>>,
     away: Arc<AtomicBool>,
+    broken: Arc<AtomicBool>,
     /// Every request after so many fails.
     gone_after: Arc<Mutex<Option<usize>>>,
 }
@@ -794,6 +796,7 @@ impl Watched {
         }
         match lost || gone || self.away.load(Ordering::SeqCst) {
             true => Err(cloud::Unavailable("the cloud is away".into()).into()),
+            false if self.broken.load(Ordering::SeqCst) => Err(anyhow::anyhow!("the cloud refuses it")),
             false => Ok(()),
         }
     }
@@ -1647,6 +1650,15 @@ fn as_expected(b: &Bench, scenario: &Value, how: &str, count: usize, left_out: &
     for (key, done) in results(report) {
         assert!(came.insert(key.clone(), done).is_none(), "{name}: {key} twice");
     }
+    // None of them uploads part of what waits: what went up is what it says
+    // was uploaded.
+    for i in &report.games {
+        let up = match &i.done {
+            Done::Uploaded { id } => Some(id),
+            _ => None,
+        };
+        assert_eq!(i.uploaded.as_ref(), up, "{name}: {}: what went up", i.key);
+    }
     for (key, why) in left_out {
         assert!(came.insert(key.clone(), format!("out:{}", why_said(why))).is_none(), "{name}: {key} left out and gone through");
     }
@@ -1878,4 +1890,142 @@ fn a_batch_planned_for_another_cloud_does_nothing() {
     assert_eq!(report.stopped, Some(batch::Stopped { why: Left::OtherCloud, left: 1 }));
     assert_eq!((results(&report), b.tried()), (Vec::new(), Vec::<String>::new()));
     assert_eq!((tree(&b.cloud()).len(), tree(&other).len()), (0, 0));
+}
+
+/// The versions of `key` that wait in the queue here, oldest first.
+fn queued(key: &str) -> Vec<String> {
+    sync::pending_metas(key).into_iter().map(|m| m.id).collect()
+}
+
+/// Two versions of a game wait in the queue, and the first has gone up when
+/// the rest is held back: the user turned its backup off, or connected
+/// another cloud. The report says what went up as well as why the rest
+/// didn't; another cloud ends it after that game, not at it.
+#[test]
+fn what_went_up_before_the_rest_was_held_back_is_said() {
+    for another_cloud in [false, true] {
+        let b = Bench::new(true);
+        let cloud = Watched::default();
+        b.add("tale", Kind::Backup, true);
+        b.add("next", Kind::Own, true);
+        cloud.queue(&b, "tale", "played on, the first time");
+        cloud.queue(&b, "tale", "played on for the second time");
+        let waited = queued("tale");
+        let other = b.tmp.path().join("other-cloud");
+        fs::create_dir_all(&other).unwrap();
+        // During the upload of the first one: it goes on, the next isn't sent.
+        let happens: Meanwhile = match another_cloud {
+            false => Box::new(off("tale")),
+            true => Box::new(move || cloud::switch_to(CloudConfig::LocalFolder { path: other }, None).unwrap()),
+        };
+        *cloud.meanwhile.lock().unwrap() = Some(("upload ".into(), 0, happens));
+        let plan = batch::plan(&config::load().unwrap(), &Scope::Library);
+        let report = batch::start().unwrap().run(cloud.ctx(), &plan, &Direct(b.program.clone()));
+        let (at, why) = match another_cloud {
+            false => ("turned off", Left::NotBackedUp),
+            true => ("another cloud", Left::OtherCloud),
+        };
+        assert_eq!((cloud.versions("tale"), queued("tale")), (vec![waited[0].clone()], vec![waited[1].clone()]), "{at}");
+        let tale = &report.games[0];
+        assert_eq!((tale.key.as_str(), &tale.done, tale.uploaded.as_deref()), ("tale", &Done::Skipped(why), Some(waited[0].as_str())), "{at}");
+        assert!(tale.check.is_none(), "{at}: the rest of it was left as it was");
+        match another_cloud {
+            false => {
+                assert_eq!(report.stopped, None);
+                assert!(matches!(report.of("next"), Some(Done::Uploaded { .. })), "{report:?}");
+            }
+            true => {
+                assert_eq!(report.stopped, Some(batch::Stopped { why: Left::OtherCloud, left: 1 }));
+                assert_eq!((report.games.len(), cloud.versions("next").len()), (1, 0));
+            }
+        }
+        assert_eq!(*b.program.done.lock().unwrap(), if another_cloud { Vec::<String>::new() } else { vec!["next".to_string()] }, "{at}");
+    }
+}
+
+/// Two versions of a game wait in the queue, and the cloud goes away, or
+/// refuses what comes, once the first has gone up: the game waits, or it
+/// failed, and what went up is said too.
+#[test]
+fn what_went_up_before_the_cloud_went_away_or_refused_the_rest_is_said() {
+    for refused in [false, true] {
+        let b = Bench::new(true);
+        let cloud = Watched::default();
+        b.add("tale", Kind::Backup, true);
+        cloud.queue(&b, "tale", "played on, the first time");
+        cloud.queue(&b, "tale", "played on for the second time");
+        let waited = queued("tale");
+        let (away, broken) = (cloud.away.clone(), cloud.broken.clone());
+        // At the upload of the second one: the first is through by then.
+        let happens: Meanwhile = match refused {
+            false => Box::new(move || away.store(true, Ordering::SeqCst)),
+            true => Box::new(move || broken.store(true, Ordering::SeqCst)),
+        };
+        *cloud.meanwhile.lock().unwrap() = Some(("upload ".into(), 1, happens));
+        let plan = batch::plan(&config::load().unwrap(), &Scope::Library);
+        let report = batch::start().unwrap().run(cloud.ctx(), &plan, &Direct(b.program.clone()));
+        cloud.away.store(false, Ordering::SeqCst);
+        cloud.broken.store(false, Ordering::SeqCst);
+        let at = if refused { "refused" } else { "away" };
+        assert_eq!(cloud.versions("tale"), [waited[0].clone()], "{at}");
+        assert_eq!(queued("tale")[0], waited[1], "{at}: the second still waits");
+        let tale = report.of("tale").unwrap();
+        match refused {
+            false => assert!(matches!(tale, Done::Queued { .. }), "{at}: {tale:?}"),
+            true => assert!(matches!(tale, Done::Failed(e) if e.contains("the cloud refuses it")), "{at}: {tale:?}"),
+        }
+        assert_eq!(report.games[0].uploaded.as_deref(), Some(waited[0].as_str()), "{at}");
+    }
+}
+
+/// The device starts keeping its saves to itself once the first game is
+/// done: the next game, never synced before, goes to this device's own line,
+/// as a sync of it alone would then. Each game goes by the settings of its
+/// turn, the device's own too.
+#[test]
+fn a_setting_of_the_device_changed_meanwhile_holds_for_the_next_game() {
+    let b = Bench::new(true);
+    b.add("first", Kind::Own, true);
+    b.add("later", Kind::Own, true);
+    *b.program.hook.lock().unwrap() = Some(Box::new(|done| {
+        if done == "first" {
+            change(|c| c.independent_saves = true);
+        }
+    }));
+    let (_, report) = b.run(&Scope::Library);
+    b.program.hook.lock().unwrap().take();
+    assert_eq!(results(&report), [("first".into(), "uploaded".into()), ("later".into(), "uploaded".into())]);
+    let own = cloud::own_line_id(&config::load().unwrap().device.id, "later");
+    let saves = |key: &str| tree(&b.cloud()).into_keys().filter(|p| p.starts_with(&format!("games/{key}/saves/"))).collect::<Vec<_>>();
+    let later = saves("later");
+    assert!(!later.is_empty() && later.iter().all(|p| p.starts_with(&format!("games/later/saves/{own}/"))), "{later:#?}");
+    assert!(saves("first").iter().all(|p| p.starts_with("games/first/saves/main/")), "{:#?}", saves("first"));
+}
+
+/// Syncing is paused while 「全部同步」 waits for another sync of a game: it
+/// ends at that game, which isn't counted as failed and gets no error to
+/// show, and nothing of it or of the games after it goes anywhere.
+#[test]
+fn pausing_while_it_waits_for_a_game_ends_it_there() {
+    for window in [true, false] {
+        let b = Bench::new(window);
+        b.add("first", Kind::Own, true);
+        b.add("next", Kind::Own, true);
+        let log = paths::logs_dir().join("sync.log");
+        let waits = || fs::read_to_string(&log).unwrap_or_default().matches("first: waiting for another sync").count();
+        let held = sync::lock_game("first", &Gate::default()).unwrap();
+        let before = waits();
+        assert_eq!(b.start(), 2);
+        until("the batch waits for the first game", || waits() > before);
+        pause::pause().unwrap();
+        drop(held);
+        until("the batch ends", || !localapi::syncing_all());
+        let failed = std::mem::take(&mut *b.program.failed.lock().unwrap());
+        let report = b.report();
+        pause::resume().unwrap();
+        assert_eq!(failed, Vec::<String>::new(), "window {window}");
+        assert_eq!((results(&report), report.stopped), (Vec::new(), Some(batch::Stopped { why: Left::Paused, left: 2 })), "window {window}");
+        b.untouched("first");
+        b.untouched("next");
+    }
 }

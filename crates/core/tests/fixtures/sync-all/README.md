@@ -45,3 +45,8 @@ cloud couldn't be reached: the new version waits in the queue).
 
 `count` is how many games it goes through, what the panel is told when it
 starts (`games`): not how many go up.
+
+What went up of each game (`uploaded` in the core's report) is the version
+it says was uploaded, and nothing for the others: none of these scenarios
+sends only part of what waits in a game's queue. Those cases have tests of
+their own in the runner's file.
