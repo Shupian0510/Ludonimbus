@@ -4,6 +4,8 @@
 //! memory. One test at a time ([`bench`]), because the data directory is
 //! chosen through an environment variable.
 
+mod unreadable;
+
 use anyhow::Result;
 use ludonimbus_core::cloud::memory::Memory;
 use ludonimbus_core::cloud::store::{Entry, Store};
@@ -22,6 +24,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
+use unreadable::Unreadable;
 
 const ACCOUNT: &str = "111111111";
 /// The game the tests play.
@@ -431,6 +434,23 @@ fn bench() -> (MutexGuard<'static, ()>, tempfile::TempDir, PathBuf) {
     write(&runner, "exe");
     std::env::set_var("LUDONIMBUS_RUNNER", &runner);
     (one, tmp, runner)
+}
+
+/// Wait until `there` says so, for less than the locks of the app are
+/// waited for.
+fn until(what: &str, mut there: impl FnMut() -> bool) {
+    let start = Instant::now();
+    while !there() {
+        assert!(start.elapsed() < Duration::from_secs(8), "waited too long until {what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// How often something waited for the game while another had it: from the
+/// moment it does, as [`sync::lock_game`] notes in the log.
+fn waits_for_the_game() -> usize {
+    let log = fs::read_to_string(paths::logs_dir().join("sync.log")).unwrap_or_default();
+    log.matches(&format!("{KEY}: waiting for another sync")).count()
 }
 
 /// Set where this test program is started again as another program of
@@ -1710,6 +1730,240 @@ fn a_version_that_went_up_keeps_its_count() {
     assert!(done.is_err());
     assert_eq!(d.versions().len(), 2);
     counted_once(&d, "state not written");
+}
+
+/// A game handed over with the wrapper is taken out of the library while a
+/// version that waits for the cloud can't be read: nothing changes, Steam's
+/// launch options neither. Given back first, they would leave the game in
+/// the library without the wrapper: started from Steam, it would no longer
+/// be synced before it runs, and nothing would sync it in the background
+/// either (it has the wrapper, as far as Ludonimbus knows). Once the file
+/// can be read, the game goes as ever.
+#[test]
+fn the_wrapper_stays_until_the_game_is_removed() {
+    let (_one, tmp, _runner) = bench();
+    let (d, hands) = about_to_hand_over(tmp.path(), "R", Before::New, Way::File);
+    hand_over(&d.ctx(), &hands, Way::File).unwrap();
+    pause::pause().unwrap();
+    d.steam.save("slot1.sav", "played");
+    let out = d.sync_as(Trigger::AutoExit);
+    pause::resume().unwrap();
+    assert!(matches!(out, Outcome::Queued { .. }), "{out:?}");
+    let waiting = queued();
+    let as_it_is = || (d.steam.local(), serde_json::to_value(d.entry()).unwrap(), serde_json::to_value(state::game(KEY)).unwrap());
+    let before = as_it_is();
+    assert_eq!(steamcloud::wrapper_word(&d.cfg(), &d.entry()), "ok");
+    let held = Unreadable::now(paths::pending_dir().join(KEY).join(format!("{}.json", waiting[0])));
+    let err = games::remove(KEY).unwrap_err();
+    drop(held);
+    assert!(format!("{err:#}").contains("can't be read"), "{err:#}");
+    assert!(as_it_is() == before, "Steam's file, the game or its state changed: {err:#}");
+    assert_eq!(steamcloud::wrapper_word(&d.cfg(), &d.entry()), "ok");
+    assert_eq!(queued(), waiting);
+    let counted = state::game(KEY).counter;
+    games::remove(KEY).unwrap();
+    assert!(d.cfg().game(KEY).is_none());
+    assert_eq!(d.steam.launch_options().as_deref(), Some(USER_OPTIONS));
+    assert_eq!(state::game(KEY).counter, counted);
+}
+
+/// The game is taken out of the library while it is handed over in Steam's
+/// file and its saves go up (the hand-over has the game then): the removal
+/// waits for the game and goes by its settings as they are once it has it.
+/// Either the hand-over is done by then, and the removal gives the launch
+/// options back, or the removal went first and the hand-over sees that.
+/// Going by the settings read before it waited, it left the wrapper in the
+/// launch options of a game no longer in the library: started from Steam,
+/// the wrapper can't find it. Through the plugin the removal gives them back
+/// through the account's plugin, which [`FakeHands`] isn't.
+#[test]
+fn removed_while_the_hand_over_keeps_the_saves() {
+    let (_one, tmp, _runner) = bench();
+    for round in 0..3 {
+        let (d, hands) = about_to_hand_over(tmp.path(), &format!("O{round}"), Before::PlayedOn, Way::File);
+        let removing: Arc<Mutex<Option<std::thread::JoinHandle<Result<()>>>>> = Default::default();
+        let r = removing.clone();
+        d.store.during_upload(move || {
+            let waited = waits_for_the_game();
+            *r.lock().unwrap() = Some(std::thread::spawn(|| games::remove(KEY)));
+            until("the removal waits for the game", || waits_for_the_game() > waited);
+        });
+        let handed = hand_over(&d.ctx(), &hands, Way::File);
+        let removing = removing.lock().unwrap().take().expect("the saves went up");
+        let removed = removing.join().unwrap();
+        let said = format!("round {round}: hand-over {:?}, removal {removed:?}", handed.as_ref().map(|e| &e.store));
+        assert!(removed.is_ok(), "{said}");
+        assert!(handed.is_ok() || handed.as_ref().is_err_and(|e| e.is::<steamcloud::ChangedMeanwhile>()), "{said}");
+        assert!(d.cfg().game(KEY).is_none(), "{said}");
+        assert_eq!(d.steam.launch_options().as_deref(), Some(USER_OPTIONS), "{said}");
+    }
+}
+
+/// The game is taken out of the library while the hand-over through the
+/// plugin changes Steam: the removal waits for the hand-over, which has the
+/// game from once the saves are kept until its entry is written. Not
+/// waiting, a removal can read the settings before the entry is written and
+/// take the game out after, leaving what the hand-over set in Steam
+/// ([`removed_while_the_hand_over_keeps_the_saves`]). What the removal
+/// gives back then goes through the account's plugin, which [`FakeHands`]
+/// isn't.
+#[test]
+fn removed_while_the_hand_over_changes_steam() {
+    static REMOVING: Mutex<Option<std::thread::JoinHandle<Result<()>>>> = Mutex::new(None);
+    static WAITED: Mutex<Option<bool>> = Mutex::new(None);
+    let (_one, tmp, _runner) = bench();
+    let way = Way::Plugin { wrapper: true };
+    let (d, mut hands) = about_to_hand_over(tmp.path(), "C", Before::PlayedOn, way);
+    hands.meanwhile = Mutex::new(Some(("cloud false", || {
+        let waited = waits_for_the_game();
+        *REMOVING.lock().unwrap() = Some(std::thread::spawn(|| games::remove(KEY)));
+        let done = || REMOVING.lock().unwrap().as_ref().is_some_and(|r| r.is_finished());
+        until("the removal waits for the game, or is done", || waits_for_the_game() > waited || done());
+        *WAITED.lock().unwrap() = Some(config::load().unwrap().game(KEY).is_some());
+    })));
+    let handed = hand_over(&d.ctx(), &hands, way);
+    let removed = REMOVING.lock().unwrap().take().expect("Steam Cloud was turned off").join().unwrap();
+    assert_eq!(WAITED.lock().unwrap().take(), Some(true), "the removal waits for the hand-over");
+    let entry = handed.unwrap();
+    assert!(entry.store.is_some_and(|s| s.wrapper && s.mode == StoreMode::Managed));
+    let wrapped = format!("options {}", steam::wrapper_options(&paths::runner_exe(), KEY, USER_OPTIONS));
+    assert_eq!(hands.calls(), ["read", "cloud false", wrapped.as_str()]);
+    removed.unwrap();
+    assert!(d.cfg().game(KEY).is_none());
+}
+
+/// Steam's launch options can't be given back when the game is taken out of
+/// the library (here Steam's file can't be read; with Steam running,
+/// `STEAM_RUNNING:` stops it at the same step): an error, and the game, what
+/// this device synced and what waits are as they were. Forgetting where the
+/// game synced to first, the game would stay in the library having synced
+/// nothing.
+#[test]
+fn removed_while_steams_file_cant_be_changed() {
+    let (_one, tmp, _runner) = bench();
+    let (d, hands) = about_to_hand_over(tmp.path(), "F", Before::PlayedOn, Way::File);
+    hand_over(&d.ctx(), &hands, Way::File).unwrap();
+    pause::pause().unwrap();
+    d.steam.save("slot1.sav", "played");
+    let out = d.sync_as(Trigger::AutoExit);
+    pause::resume().unwrap();
+    assert!(matches!(out, Outcome::Queued { .. }), "{out:?}");
+    let as_it_is = || (serde_json::to_value(d.entry()).unwrap(), serde_json::to_value(state::game(KEY)).unwrap(), queued());
+    let before = as_it_is();
+    let file = steam::localconfig_path(&d.steam.root, ACCOUNT);
+    let aside = file.with_extension("aside");
+    fs::rename(&file, &aside).unwrap();
+    fs::create_dir(&file).unwrap();
+    let err = games::remove(KEY).unwrap_err();
+    fs::remove_dir(&file).unwrap();
+    fs::rename(&aside, &file).unwrap();
+    assert!(as_it_is() == before, "changed although Steam's launch options weren't given back: {err:#}");
+    games::remove(KEY).unwrap();
+    assert!(d.cfg().game(KEY).is_none());
+    assert_eq!(d.steam.launch_options().as_deref(), Some(USER_OPTIONS));
+}
+
+/// The game is taken out of the library as it is handed over through a
+/// plugin that can't set launch options, which turns Steam Cloud off and
+/// leaves the rest to Steam's file: the switch is turned off with the game
+/// held, so the hand-over waits for the removal, sees it, and leaves Steam
+/// as it was. Turned off before, the hand-over then found the game being
+/// synced and stopped there, with Steam Cloud off for a game that is gone
+/// from the library.
+#[test]
+fn removed_as_an_older_plugin_turns_steam_cloud_off() {
+    static REMOVING: Mutex<Option<std::thread::JoinHandle<Result<()>>>> = Mutex::new(None);
+    let (_one, tmp, _runner) = bench();
+    let (d, _) = about_to_hand_over(tmp.path(), "L", Before::PlayedOn, Way::File);
+    // Once Steam was asked how things are, the removal has the game: it has
+    // forgotten where the game synced to, and waits to take it out of the
+    // settings.
+    let read = || {
+        *REMOVING.lock().unwrap() = Some(std::thread::spawn(|| games::remove(KEY)));
+        until("the removal has the game", || state::game(KEY).last_synced_id.is_none());
+    };
+    let hands = Arc::new(FakeHands { meanwhile: Mutex::new(Some(("read", read as fn()))), ..FakeHands::new(false) });
+    let settings = FileLock::acquire(&paths::config_file().with_file_name("config.lock"), Duration::from_secs(5)).unwrap();
+    let waited = waits_for_the_game();
+    let (ctx, through) = (d.ctx(), Shared(hands.clone()));
+    let handing = std::thread::spawn(move || steamcloud::take_over_through(&ctx, KEY, true, &through));
+    until("the hand-over waits for the removal, or has stopped", || handing.is_finished() || waits_for_the_game() > waited);
+    drop(settings);
+    let handed = handing.join().unwrap();
+    REMOVING.lock().unwrap().take().expect("Steam was asked").join().unwrap().unwrap();
+    assert!(d.cfg().game(KEY).is_none());
+    let err = handed.unwrap_err();
+    assert!(err.downcast_ref::<steamcloud::ChangedMeanwhile>().is_some_and(|c| !c.cloud_off), "{err:#}");
+    assert_eq!(hands.calls(), ["read"], "{err:#}");
+    assert!(hands.now().app_enabled);
+    assert_eq!(d.steam.launch_options().as_deref(), Some(USER_OPTIONS));
+}
+
+/// Steam Cloud was turned off through a plugin for a hand-over that then
+/// goes no further for something else than that Steam has to be closed
+/// first: the plugin can't set launch options and leaves them to Steam's
+/// file, and the wrapper program is gone; or Steam doesn't take the launch
+/// options. Steam Cloud goes on again. When Steam doesn't take that either,
+/// the error says that the switch is still off, and where to turn it on.
+/// Left off without a word, nothing would keep the saves.
+#[test]
+fn steam_cloud_goes_on_again_when_the_hand_over_stops() {
+    let (_one, tmp, runner) = bench();
+    let (d, _) = about_to_hand_over(tmp.path(), "N", Before::PlayedOn, Way::File);
+    let as_it_is = || (serde_json::to_value(d.entry()).unwrap(), d.steam.local());
+    let before = as_it_is();
+    std::env::set_var("LUDONIMBUS_RUNNER", tmp.path().join("gone").join("ludonimbus-run.exe"));
+    let old = FakeHands::new(false);
+    let err = format!("{:#}", steamcloud::take_over_through(&d.ctx(), KEY, true, &old).unwrap_err());
+    assert!(err.contains("wrapper") && !err.contains("Steam Cloud"), "{err}");
+    assert_eq!(old.calls(), ["read", "cloud false", "cloud true"]);
+    assert!(old.now().app_enabled);
+    // The plugin is gone once it has turned the switch off.
+    let gone = FakeHands { meanwhile: Mutex::new(Some(("cloud false", || {}))), then_gone: true, ..FakeHands::new(false) };
+    let err = format!("{:#}", steamcloud::take_over_through(&d.ctx(), KEY, true, &gone).unwrap_err());
+    assert!(err.contains("Steam Cloud couldn't be turned on again") && err.contains("wrapper"), "{err}");
+    assert_eq!(gone.calls(), ["read", "cloud false"]);
+    std::env::set_var("LUDONIMBUS_RUNNER", &runner);
+    // A plugin that sets launch options: Steam doesn't take them, and the
+    // plugin is gone after that.
+    let refused = FakeHands { options_fail: true, meanwhile: Mutex::new(Some(("options", || {}))), then_gone: true, ..FakeHands::new(true) };
+    let err = format!("{:#}", steamcloud::take_over_through(&d.ctx(), KEY, true, &refused).unwrap_err());
+    assert!(err.contains("Steam Cloud couldn't be turned on again") && err.contains("didn't take them"), "{err}");
+    let wrapped = format!("options {}", steam::wrapper_options(&runner, KEY, USER_OPTIONS));
+    assert_eq!(refused.calls(), ["read", "cloud false", wrapped.as_str()]);
+    assert!(as_it_is() == before, "the game or Steam's file changed");
+}
+
+/// The same when the game is called like a code that leaves Steam Cloud off
+/// until Steam is closed (`STEAM_RUNNING`), and changed meanwhile; or the
+/// wrapper program is missing in a folder called so. Only the code in front
+/// of an error counts, never a name or a path in its words.
+#[test]
+fn steam_cloud_goes_on_again_for_a_game_called_like_a_code() {
+    let (_one, tmp, runner) = bench();
+    for (n, name) in ["Hollow Knight", "STEAM_RUNNING", "STEAM_CLOUD_ON"].into_iter().enumerate() {
+        let (d, _) = about_to_hand_over(tmp.path(), &format!("C{n}"), Before::PlayedOn, Way::File);
+        games::update_game(KEY, |g| {
+            g.name = name.to_string();
+            Ok(())
+        })
+        .unwrap();
+        // The user turns its backup off while Steam turns Steam Cloud off.
+        let hands = FakeHands { meanwhile: Mutex::new(Some(("cloud false", backup_off))), ..FakeHands::new(false) };
+        let err = steamcloud::take_over_through(&d.ctx(), KEY, true, &hands).unwrap_err();
+        assert!(err.downcast_ref::<steamcloud::ChangedMeanwhile>().is_some_and(|c| !c.cloud_off), "{name}: {err:#}");
+        assert_eq!(hands.calls(), ["read", "cloud false", "cloud true"], "{name}");
+        assert!(hands.now().app_enabled, "{name}");
+
+        let (d, _) = about_to_hand_over(tmp.path(), &format!("W{n}"), Before::PlayedOn, Way::File);
+        std::env::set_var("LUDONIMBUS_RUNNER", tmp.path().join(name).join("ludonimbus-run.exe"));
+        let hands = FakeHands::new(false);
+        let err = format!("{:#}", steamcloud::take_over_through(&d.ctx(), KEY, true, &hands).unwrap_err());
+        std::env::set_var("LUDONIMBUS_RUNNER", &runner);
+        assert!(err.contains("wrapper") && err.contains(name) && !err.contains("Steam Cloud"), "{err}");
+        assert_eq!(hands.calls(), ["read", "cloud false", "cloud true"], "{name}");
+        assert!(hands.now().app_enabled, "{name}");
+    }
 }
 
 /// Taking over and handing back with a Steam plugin: Steam turns Steam Cloud

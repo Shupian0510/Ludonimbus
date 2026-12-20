@@ -78,10 +78,11 @@ pub use incomplete::{dismiss_unsent, export_unsent, unsent};
 pub use lock::{backlog, finish_owed, is_owed, lock_game, owe, owe_passive, owed_keys, sync_running, Backlog, BacklogState, GameLock};
 pub use playing::{checkpoint, Change, Checkpoint, Kept, Marks, Terms};
 pub use publish::{drop_pending, flush_pending, upload_pending};
+pub(crate) use queue::anything_waits;
 pub use queue::{pending_keys, pending_metas, pending_zips, queue_files, queue_files_carrying, queued_bases, Foreign};
 pub(crate) use run::fresh;
 pub use run::{check, pulls_by_itself, sync, sync_with, upload};
-pub(crate) use savelines::{flush_queue, resume, start_over, start_over_at, tell_devices};
+pub(crate) use savelines::{flush_queue, resume, start_over_at, tell_devices, StartOver};
 pub use savelines::{line_kind, lines, other_saves, take_from, use_line, LineChoice, LineInfo, LineKind, LineMember, OtherSave};
 pub use versions::{
     apply_external, backup_now, backup_while, delete_snapshot, delete_snapshots, deleted_snapshots, export_snapshot, keep_snapshots, purge_deleted, restore,
@@ -475,6 +476,18 @@ fn note_synced(g: &mut GameState, id: &str, vv: &Vv, hash: &str, device_name: &s
     g.last_error = None;
     g.behind = None;
     g.left_out = (!left_out.is_empty()).then(|| state::LeftOut { of: id.to_string(), paths: left_out.to_vec() });
+}
+
+/// This device is at none of the line's versions any more: the one it was at
+/// went beside the history for want of a base ([`queue::settle_queued`]).
+/// As after [`StartOver`], the saves here are compared with the line as on
+/// a first sync, and how far the device counted its own versions stays.
+fn forget_base(g: &mut GameState) {
+    g.last_synced_id = None;
+    g.last_synced_hash = None;
+    g.last_synced_vv = Vv::new();
+    g.last_synced_device = None;
+    g.last_sync_at = None;
 }
 
 /// Remember what the saves here were (`back`) before the version `now`

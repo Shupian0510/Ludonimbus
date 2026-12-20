@@ -395,7 +395,7 @@ impl<'a> Session<'a> {
                 Err(e) if packs::missing_pack(&e).is_some() && tried.len() < 3 => {
                     log(format!("{}: {id} can't be fetched ({e:#}); the saves here stay", self.key()));
                     tried.push(id.clone());
-                    let seen = with_queue(&self.line.view, &self.line.place, self.key());
+                    let seen = with_queue(&self.line.view, &self.line.place, self.key(), self.ctx.device().0)?;
                     match holding(decide::decide(loc, &seen), loc, &seen) {
                         Action::Pull { id: next } if !tried.contains(&next) => id = next,
                         _ if local.is_empty() => return Ok(Outcome::NothingToSave),

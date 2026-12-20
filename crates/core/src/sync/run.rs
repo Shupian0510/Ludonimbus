@@ -18,7 +18,7 @@ use super::housekeeping::{best_effort_housekeeping, clean_if_due, ring, tell_bas
 use super::incomplete::repair_marked;
 use super::lock::{lock_game, settle_owed};
 use super::publish::flush_while;
-use super::queue::{other_side, queued, stage_local, with_queue, Shot};
+use super::queue::{listed, other_side, queued, stage_local, with_queue, Shot};
 use super::savelines::tell_devices;
 use super::session::Session;
 use super::withheld::{allowed, Withheld};
@@ -79,13 +79,19 @@ fn queue_here(ctx: &Ctx, game: &GameEntry, trigger: Trigger, message: String, ma
     if local.is_empty() || st.last_synced_hash.as_deref() == Some(local.hash.as_str()) || !crate::converted::ready(game) {
         return Ok(Outcome::Offline { message });
     }
+    // At no version, with these saves waiting beside the history already
+    // (they went there for want of a base, or wait as the copy kept in a
+    // conflict): not queued once more.
+    if st.last_synced_id.is_none() && queued(&game.key)?.iter().any(|(m, _)| m.is_side() && m.content_hash == local.hash) {
+        return Ok(Outcome::Offline { message });
+    }
     // Built on what this device synced last, and complete: what it would
     // share files with may be gone by the time this is uploaded.
     let place = match &st.line {
         Some(l) => Place { game: l.game.clone(), line: l.line.clone(), folders: l.folders.clone(), dirs: l.dirs.clone() },
         None => Place::of_key(&game.key),
     };
-    let shot = Shot { bases: vec![st.last_synced_vv.clone()], parent: st.last_synced_id.clone(), trigger: Some(trigger), ..Shot::default() };
+    let shot = Shot { bases: vec![st.last_synced_vv.clone()], parent: st.last_synced_id.clone(), trigger: Some(trigger), blind: true, ..Shot::default() };
     let manifest = stage_local(ctx, game, &place, &LineView::default(), &local, &shot)?;
     Ok(Outcome::Queued { id: manifest.id, reason: message })
 }
@@ -288,7 +294,7 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
     // What waits from earlier comes first: the decision below has to see it.
     // Before playing it waits on when the cloud needs upgrading first.
     if !(launching && cloud.is_legacy().unwrap_or(false)) {
-        if !queued(&game.key).is_empty() {
+        if !listed(&game.key).is_empty() {
             gate.set_phase(Phase::Uploading);
         }
         if let Err(e) = flush_while(cloud, &mut s.line, Some(game), None, &still) {
@@ -333,7 +339,7 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
     let local_size = local.total_size;
     // What another version of the game left on the line doesn't count, and
     // an install of another version has nothing to do with it.
-    let look = crate::otherversion::look(&ctx.cfg, cloud, game, &s.line.place, with_queue(&s.line.view, &s.line.place, &game.key), &local);
+    let look = crate::otherversion::look(&ctx.cfg, cloud, game, &s.line.place, with_queue(&s.line.view, &s.line.place, &game.key, ctx.device().0)?, &local);
     if let Some(why) = look.wrong {
         bail!(why);
     }
@@ -779,11 +785,8 @@ pub fn check(ctx: &Ctx, game: &GameEntry) -> StatusReport {
             return report;
         }
     };
-    let (line, view) = match cloud.open(&game.key) {
-        Ok(l) => {
-            let view = with_queue(&l.view, &l.place, &game.key);
-            (l, view)
-        }
+    let (line, view) = match cloud.open(&game.key).and_then(|l| Ok((with_queue(&l.view, &l.place, &game.key, ctx.device().0)?, l))) {
+        Ok((view, l)) => (l, view),
         Err(e) => {
             report.status = if cloud::is_unavailable(&e) { Status::Offline } else { Status::Error };
             report.message = Some(format!("{e:#}"));

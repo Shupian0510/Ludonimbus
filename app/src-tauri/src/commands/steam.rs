@@ -102,7 +102,7 @@ pub async fn steam_set_enabled(key: String, enabled: bool, close_steam: bool) ->
 pub async fn steam_rename(key: String, close_steam: bool) -> CmdResult<bool> {
     blocking(move || match games::steam_rename(&key) {
         Ok(r) => Ok(r.unwrap_or(false)),
-        Err(e) if format!("{e:#}").contains("STEAM_RUNNING") => with_steam_closed(close_steam, || games::steam_rename(&key)).map(|r| r.unwrap_or(false)),
+        Err(e) if steam_running(&e) => with_steam_closed(close_steam, || games::steam_rename(&key)).map(|r| r.unwrap_or(false)),
         Err(e) => Err(e),
     })
     .await
@@ -235,9 +235,11 @@ fn hands_for(key: &str, via_plugin: bool) -> Result<Option<plugin::Plugin>> {
     Ok(cfg.require_game(key)?.store.as_ref().and_then(|l| plugin::Plugin::for_account(&l.account)))
 }
 
-/// Refused because Steam runs (its file can't be changed then).
+/// Refused because Steam runs (its file can't be changed then): by the code,
+/// as a hand-over through a plugin leaves Steam Cloud off for that
+/// ([`steamcloud::take_over_through`]), not by a game's name.
 fn steam_running(e: &anyhow::Error) -> bool {
-    format!("{e:#}").contains("STEAM_RUNNING")
+    steamcloud::has_code(e, "STEAM_RUNNING")
 }
 
 /// Let Ludonimbus keep a Steam game's saves. `wrapper`: through its launch
@@ -329,4 +331,18 @@ pub async fn steam_cloud_take_over_all(wrapper: bool, close_steam: bool, via_plu
         }
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Steam is closed to go on for the code, never for a game called so.
+    #[test]
+    fn steam_is_closed_for_the_code_only() {
+        assert!(steam_running(&anyhow!("STEAM_RUNNING: Steam needs to be closed before changing a game's launch options")));
+        assert!(steam_running(&anyhow!("STEAM_RUNNING")));
+        let named = steamcloud::ChangedMeanwhile { game: "STEAM_RUNNING".into(), cloud_off: false };
+        assert!(!steam_running(&named.into()));
+    }
 }

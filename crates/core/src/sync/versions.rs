@@ -77,6 +77,7 @@ fn back_up(ctx: &Ctx, game: &GameEntry, comment: &str, may: Option<May>) -> Resu
                 parent: st.last_synced_id.clone(),
                 trigger: Some(Trigger::Manual),
                 comment: comment.to_string(),
+                blind: true,
                 ..Shot::default()
             };
             let manifest = stage_local(ctx, game, &place, &LineView::default(), &local, &shot)?;
