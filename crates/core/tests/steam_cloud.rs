@@ -1561,29 +1561,34 @@ fn turned_off_while_its_count_is_noted_nothing_goes_up() {
     let (_one, tmp, _runner) = bench();
     for (n, way) in [Way::Plugin { wrapper: true }, Way::File].into_iter().enumerate() {
         let (d, hands) = about_to_hand_over(tmp.path(), &format!("N-{n}"), Before::PlayedOn, way);
-        let (then, old, staging) = (d.things(), kept_here(".json"), paths::staging_dir());
-        let there: Vec<PathBuf> = fs::read_dir(&staging).into_iter().flatten().flatten().map(|e| e.path()).collect();
-        let other = std::thread::spawn(move || {
-            let (start, wait) = (Instant::now(), || std::thread::sleep(Duration::from_millis(1)));
-            // The folder of the version being made: from then on the other
-            // program has the state file, until backup is off.
-            while fs::read_dir(&staging).into_iter().flatten().flatten().all(|e| there.contains(&e.path())) {
-                assert!(start.elapsed() < Duration::from_secs(30));
-                wait();
-            }
-            state::update(|_| {
-                while kept_here(".json").iter().all(|p| old.contains(p)) {
-                    assert!(start.elapsed() < Duration::from_secs(30));
-                    wait();
-                }
-                std::thread::sleep(Duration::from_millis(450));
-                backup_off_elsewhere();
-            })
-            .unwrap();
+        let (then, old) = (d.things(), kept_here(".json"));
+        // The other program has the state file from the time the game's line
+        // is read for the version (the request before it is made) until
+        // backup is off. The hand-over goes on once it has it: a program
+        // that only looked for the version's folder could come after the
+        // count was noted on a busy machine.
+        let (started, other) = std::sync::mpsc::channel();
+        d.store.during(nth(2, |r| r == "list games/fake-game/saves/main"), move || {
+            let (has, holds) = std::sync::mpsc::channel();
+            let program = std::thread::spawn(move || {
+                state::update(|_| {
+                    has.send(()).unwrap();
+                    let start = Instant::now();
+                    while kept_here(".json").iter().all(|p| old.contains(p)) {
+                        assert!(start.elapsed() < Duration::from_secs(30));
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                    std::thread::sleep(Duration::from_millis(450));
+                    backup_off_elsewhere();
+                })
+                .unwrap();
+            });
+            holds.recv().unwrap();
+            started.send(program).unwrap();
         });
         d.store.take();
         let done = hand_over(&d.ctx(), &hands, way);
-        other.join().unwrap();
+        other.try_recv().expect("the line is read for the version").join().unwrap();
         let requests = d.store.take();
         assert!(done.as_ref().is_err_and(|e| e.is::<steamcloud::ChangedMeanwhile>()), "{way:?}: {done:?}");
         assert_eq!(uploads(&requests), 0, "{way:?}: {requests:?}");
