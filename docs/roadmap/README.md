@@ -1,10 +1,21 @@
-# 重构路线图
+# 路线图
 
 [开发约定](../../AGENTS.md) · [现行架构](../architecture.md) · [开发看板](https://github.com/users/Shupian0510/projects/1/views/1) · [Product Backlog](https://github.com/users/Shupian0510/projects/1/views/2)
 
-先让用户在电脑上关掉备份后，换到掌机也能放心点「全部同步」。同时缩短开发者等测试、等安装包的时间。后续逐步让其他操作在不同设备上表现一致，减少更新界面或插件时意外破坏旧功能的机会。
+1.x 先把同步和基础功能打磨好，2.0 再改名 Ludocloud 并加入新功能，见[版本规划](#版本规划)。
+
+眼下先让用户在电脑上关掉备份后，换到掌机也能放心点「全部同步」。同时缩短开发者等测试、等安装包的时间。后续逐步让其他操作在不同设备上表现一致，减少更新界面或插件时意外破坏旧功能的机会。
 
 **怎样安排先后**　编号方便查找，不代表先后。先看表中的「需要先做」，再核对工单列出的依赖。P0 优先，P1 等相关功能稳定后再做，P2 按实测问题选做。同为 P0 时优先防止存档误传、覆盖或丢失。当前进度看[开发看板](https://github.com/users/Shupian0510/projects/1/views/1)，具体做法和验收条件见每行的链接。
+
+## 版本规划
+
+维护者 2026-12-21 给出的方向是先在 1.x 把同步和基础功能打磨好，再开发 2.0。
+
+- **1.2.0，之后可能再发一个 1.3.0**　不做特别大的改动，把同步做到非常好用。各平台共用一套同步逻辑，规则和同步逻辑分开，可以持续加新规则，多个平台都支持得好。架构和开发流程也在这个阶段打磨好。
+- **2.0**　改名 **Ludocloud**，统一各平台的界面，加入状态显示和联机存档两块新功能。内容和动工前要先定的事见 [2.0 规划](ludocloud.md)。
+
+本页下面的任务都属于 1.x 阶段，其中哪些要在 2.0 之前做完还没有定。1.x 期间产品、安装包和文档继续叫 Ludonimbus，界面仍按现行的 [UI 实现规范](../ui-design.md)做。
 
 ## 优先交付
 
@@ -40,13 +51,13 @@
 
 ## 按瓶颈选做
 
-E4～E6 只有在 E1 测出具体耗时原因且范围已确认时才启动。优先解决等待最久的环节，避免一次引入多种工具。
+E4 只有在 E1 测出具体耗时原因且范围已确认时才启动。优先解决等待最久的环节，避免一次引入多种工具。E5、E6 能省的时间太少，维护者 2026-12-20 决定不做。
 
 | 编号 | 评估方向 | 启动依据 | 工单 |
 |---|---|---|---|
 | E4 | [让第一个可试用的安装包早点生成](engineering-efficiency.md#e4) | 首个可用安装包主要在等待前置任务 | [#290](https://github.com/Shupian0510/Ludonimbus/issues/290) |
-| E5 | [新开开发目录时复用已经编译过的依赖](engineering-efficiency.md#e5) | 独立工作树频繁重复编译相同依赖 | [#291](https://github.com/Shupian0510/Ludonimbus/issues/291) |
-| E6 | [改一处代码时，减少需要重新编译的部分](engineering-efficiency.md#e6) | 职责稳定，仍有可复现的大范围重编译 | [#292](https://github.com/Shupian0510/Ludonimbus/issues/292) |
+| E5 | [新开开发目录时复用已经编译过的依赖](engineering-efficiency.md#e5) | 不做。新工作树第一次全套检查最多省约 3 分钟 | [#291](https://github.com/Shupian0510/Ludonimbus/issues/291) |
+| E6 | [改一处代码时，减少需要重新编译的部分](engineering-efficiency.md#e6) | 不做。重新编译只占完整回归约一成 | [#292](https://github.com/Shupian0510/Ludonimbus/issues/292) |
 
 ## 长期重构
 
@@ -71,7 +82,7 @@ E4～E6 只有在 E1 测出具体耗时原因且范围已确认时才启动。�
 
 攒到一组值得发的改动，就从 `dev` 拉 release 分支测试；已发布版本出了严重问题，单独发补丁。规则见[分支与发版](../pm.md#分支与发版)。大约每 2～4 周看一次该不该发，不再等整条路线图做完。
 
-1.2.0 是第一个用 release 分支发的版本，包含 `dev` 上已经完成的改动，以及正在审查的 B2（[#294](https://github.com/Shupian0510/Ludonimbus/issues/294)）和 Steam 云同步被关掉后没人同步的修复（[#344](https://github.com/Shupian0510/Ludonimbus/issues/344)、[#327](https://github.com/Shupian0510/Ludonimbus/issues/327)）。它们合入后拉 `release/1.2`，`dev` 升到 1.3.0。拉分支前，维护者要先给 `release/*`、`hotfix/*` 加分支规则（见[发布流程](../release-process.md#仓库设置)）。
+1.2.0 是第一个用 release 分支发的版本，包含 `dev` 上已经完成的改动，以及正在审查的 B2（[#294](https://github.com/Shupian0510/Ludonimbus/issues/294)）和 Steam 云同步被关掉后没人同步的修复（[#344](https://github.com/Shupian0510/Ludonimbus/issues/344)、[#327](https://github.com/Shupian0510/Ludonimbus/issues/327)）。它们合入后拉 `release/1.2`，`dev` 升到 1.3.0。
 
 分几步交付的方向，例如 B3、B4、F 和 D1～D4，在工单里写明每一步怎样保持可发布，做法见[让 dev 随时能发](../pm.md#让-dev-随时能发)。
 
