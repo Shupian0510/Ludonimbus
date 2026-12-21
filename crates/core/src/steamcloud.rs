@@ -365,19 +365,29 @@ fn may_be_off(link: &StoreLink, due: Option<bool>, report: Option<&AppReport>, c
 }
 
 /// Whether Ludonimbus may stop syncing a game by turning its `auto_sync`
-/// off. Not a game it syncs whose Steam Cloud is off for its sake
-/// ([`gives_cloud_back`]): nobody would sync it (#327). That one is given
-/// back to Steam Cloud first ([`hand_back`]), as the window does; a game
-/// without Steam Cloud may be left alone.
+/// off. Not a game it syncs whose Steam Cloud is off for its sake, or may
+/// be ([`gives_cloud_back`]): nobody would sync it (#327). That one is
+/// given back to Steam Cloud first ([`hand_back`]), as the window does; a
+/// game without Steam Cloud may be left alone. When whose sake it is off
+/// for can't be told just now ([`cloud_back_due`]), the refusal says so,
+/// not that it is for Ludonimbus's.
 pub fn may_stop_syncing(cfg: &AppConfig, game: &GameEntry) -> Result<()> {
-    if state(game) == State::Managed && gives_cloud_back(cfg, game) {
-        bail!(crate::tr!(
+    if state(game) != State::Managed {
+        return Ok(());
+    }
+    match game.store.as_ref().map(|link| cloud_back_due(cfg, link)) {
+        Some(Some(true)) => bail!(crate::tr!(
             "「{}」的 Steam 云存档是为 Ludonimbus 关掉的：先把它交还给 Steam 云（选「备份」或「不备份」），不然没有谁同步它",
             "Steam Cloud is off for \"{}\" for Ludonimbus's sake: give it back to Steam Cloud first (Back up or Don't back up), or nothing syncs it",
             game.name
-        ));
+        )),
+        Some(None) => bail!(crate::tr!(
+            "「{}」的 Steam 云存档可能是为 Ludonimbus 关掉的，Steam 的设置文件这会儿读不出来，暂时无法确认：先把它交还给 Steam 云（选「备份」或「不备份」），不然可能没有谁同步它",
+            "Steam Cloud may be off for \"{}\" for Ludonimbus's sake, which can't be told just now (Steam's settings files can't be read): give it back to Steam Cloud first (Back up or Don't back up), or nothing may sync it",
+            game.name
+        )),
+        _ => Ok(()),
     }
-    Ok(())
 }
 
 /// What became of Steam Cloud for a game Steam installed as Ludonimbus let

@@ -1126,8 +1126,14 @@ fn read_shared(path: &Path) -> (Option<vdf::Text>, Switches) {
         return (None, Switches::Unknown);
     }
     let doc = vdf::parse_text(&text).ok();
-    let whole = vdf::text_well_formed(&text) && doc.as_ref().is_some_and(|d| d.get(SHARED_STEAM[0]).is_some());
+    let whole = vdf::text_well_formed(&text) && outer_block(doc.as_ref(), SHARED_STEAM[0]);
     (doc, if whole { Switches::Read(written) } else { Switches::Unknown })
+}
+
+/// Whether `doc` has Steam's outermost block `key`: a block, not a value
+/// in its place, as no file Steam wrote whole has.
+fn outer_block(doc: Option<&vdf::Text>, key: &str) -> bool {
+    matches!(doc.and_then(|d| d.get(key)), Some(vdf::Text::Map(_)))
 }
 
 /// `localconfig.vdf` at `path`, as far as it can be read, and whether it
@@ -1137,7 +1143,7 @@ fn read_shared(path: &Path) -> (Option<vdf::Text>, Switches) {
 fn read_local(path: &Path) -> (Option<vdf::Text>, bool) {
     let Ok(text) = std::fs::read_to_string(path) else { return (None, false) };
     let doc = vdf::parse_text(&text).ok();
-    let whole = vdf::text_well_formed(&text) && doc.as_ref().is_some_and(|d| d.get(LOCAL_APPS[0]).is_some());
+    let whole = vdf::text_well_formed(&text) && outer_block(doc.as_ref(), LOCAL_APPS[0]);
     (doc, whole)
 }
 
@@ -1776,6 +1782,9 @@ mod tests {
         // Emptied, as it is about to be written anew.
         std::fs::write(&path, "").unwrap();
         assert_eq!((here(1000), here(2000)), (None, None));
+        // A value where Steam's outermost block goes.
+        std::fs::write(&path, "\"UserLocalConfigStore\"\t\t\"invalid\"\n").unwrap();
+        assert_eq!((here(1000), here(2000)), (None, None));
         // Held open (as Steam may while it writes it), or not there.
         std::fs::remove_file(&path).unwrap();
         std::fs::create_dir(&path).unwrap();
@@ -1837,6 +1846,9 @@ mod tests {
         assert!(c.enabled && c.switches == Switches::Unknown, "{c:?}");
         // Begun, nothing in it yet.
         std::fs::write(&path, "").unwrap();
+        assert_eq!(app_cloud(&root, "111111111", 1000).switches, Switches::Unknown);
+        // A value where Steam's outermost block goes: not what Steam writes.
+        std::fs::write(&path, "\"UserRoamingConfigStore\"\t\t\"invalid\"\n").unwrap();
         assert_eq!(app_cloud(&root, "111111111", 1000).switches, Switches::Unknown);
         // Something that can't be read as a file.
         std::fs::remove_file(&path).unwrap();

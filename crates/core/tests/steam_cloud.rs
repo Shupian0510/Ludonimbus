@@ -2713,6 +2713,13 @@ fn steam_cloud_the_user_turned_off_stays_off() {
                 fs::write(path, &whole[..cut]).unwrap();
             }
             let status = steamcloud::status(&d.cfg(), &entry).unwrap();
+            // Nor does stopping its syncing say that Steam Cloud is off for
+            // Ludonimbus's sake: refused, as it may be, while that can't be
+            // told; Steam never synced it here, it may be left.
+            match steamcloud::may_stop_syncing(&d.cfg(), &entry) {
+                Err(e) => assert!(unsure && format!("{e:#}").contains("can't be told just now"), "{name}: {e:#}"),
+                Ok(()) => assert!(!unsure, "{name}"),
+            }
             (status, games::remove_with(&entry.key, &removal_hands(plugin.then_some(&hands))).unwrap())
         };
         assert_eq!((status.cloud_off_for_ludonimbus, status.cloud_back_unsure), (unsure, unsure), "{name}");
