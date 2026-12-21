@@ -2155,14 +2155,24 @@ fn steams_files_written_during_the_turn_cant_tell() {
 /// to look in Steam. Taken for on, as a file that says nothing is off, the
 /// game would go back to backup only and the note with it, and Steam Cloud
 /// would be left off without a word. The same for a game taken over with
-/// Steam closed (Steam's files said off; no time noted).
+/// Steam closed (Steam's files said off; no time noted), and for one an
+/// older version took over (`old`: nothing noted, as every game of a user
+/// who updates), whichever way.
 #[test]
 fn steams_files_that_cant_be_read_cant_tell() {
     let (_one, tmp, _runner) = bench();
     let plugin = Way::Plugin { wrapper: true };
-    for (name, way, held, plugin_at_removal) in
-        [("H", plugin, true, true), ("HN", plugin, true, false), ("C", plugin, false, true), ("CN", plugin, false, false), ("F", Way::File, true, false)]
-    {
+    for (name, way, old, held, plugin_at_removal) in [
+        ("H", plugin, false, true, true),
+        ("HN", plugin, false, true, false),
+        ("C", plugin, false, false, true),
+        ("CN", plugin, false, false, false),
+        ("F", Way::File, false, true, false),
+        ("OH", plugin, true, true, true),
+        ("OCN", plugin, true, false, false),
+        ("OFH", Way::File, true, true, false),
+        ("OFC", Way::File, true, false, false),
+    ] {
         let (d, hands) = about_to_hand_over(tmp.path(), name, Before::PlayedOn, way);
         hand_over(&d.ctx(), &hands, way).unwrap();
         let hands = Arc::new(hands);
@@ -2170,9 +2180,20 @@ fn steams_files_that_cant_be_read_cant_tell() {
             // Steam has written its files since: the switch is off.
             d.steam.set_shared(GAME_OFF);
         }
+        if old {
+            // As an older version wrote the entry.
+            games::update_game(KEY, |g| {
+                if let Some(s) = g.store.as_mut() {
+                    (s.cloud_turned_off, s.cloud_turned_off_at) = (false, None);
+                }
+                Ok(())
+            })
+            .unwrap();
+        }
         assert!(matches!(steamcloud::recheck(&d.cfg(), &d.entry()).unwrap(), steamcloud::Recheck::Off), "{name}");
         let taken = serde_json::to_value(d.entry()).unwrap();
-        assert!(taken["store"]["cloudTurnedOff"].as_bool().unwrap(), "{name}: {taken}");
+        assert_eq!(taken["store"]["cloudTurnedOff"].as_bool(), (!old).then_some(true), "{name}: {taken}");
+        assert_eq!(taken["store"]["mode"], "managed", "{name}: {taken}");
         let shared = steam::sharedconfig_path(&d.steam.root, ACCOUNT);
         let cant_tell = || {
             assert!(matches!(steamcloud::recheck(&d.cfg(), &d.entry()).unwrap(), steamcloud::Recheck::CantTell), "{name}");
@@ -2188,8 +2209,10 @@ fn steams_files_that_cant_be_read_cant_tell() {
             let _held = Unreadable::now(shared.clone());
             cant_tell()
         } else {
+            // Written halfway, up to the switch that is off (the game's, or
+            // the account's in a take-over with Steam closed).
             let whole = fs::read_to_string(&shared).unwrap();
-            fs::write(&shared, &whole[..whole.find("\"apps\"").unwrap()]).unwrap();
+            fs::write(&shared, &whole[..whole.find("\"CloudEnabled\"").unwrap()]).unwrap();
             cant_tell()
         };
         let back = removed.unwrap_or_else(|| {

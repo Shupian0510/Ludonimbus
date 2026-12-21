@@ -1157,8 +1157,8 @@ fn recheck_steam_cloud(ctx: &Ctx, game: &mut GameEntry) {
             tell(
                 &tr!("Ludonimbus · 这次只备份", "Ludonimbus · Only backed up this time"),
                 &tr!(
-                    "没能确认「{}」的 Steam 云存档是否还关着：Steam 插件没有回应，Steam 的设置文件也说明不了（还是关掉之前写的，或者读不出来）。这次只备份存档，不从云端拉取；Steam 插件重新连上后照常同步。",
-                    "Ludonimbus can't tell whether Steam Cloud is still off for \"{}\": the Steam plugin doesn't answer, and Steam's settings files can't tell either (they are from before it was turned off, or can't be read just now). This time its saves are only backed up and nothing is pulled from the cloud; syncing goes on once the Steam plugin is connected again.",
+                    "没能确认「{}」的 Steam 云存档是否还关着：没有 Steam 插件回应，Steam 的设置文件也说明不了（还是关掉之前写的，或者读不出来）。这次只备份存档，不从云端拉取；等 Steam 插件连上，或者设置文件能说明情况了，就照常同步。",
+                    "Ludonimbus can't tell whether Steam Cloud is still off for \"{}\": no Steam plugin answers, and Steam's settings files can't tell either (they are from before it was turned off, or can't be read just now). This time its saves are only backed up and nothing is pulled from the cloud; syncing goes on once a Steam plugin answers or the settings files can tell.",
                     game.name
                 ),
                 "warn",

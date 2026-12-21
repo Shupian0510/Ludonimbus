@@ -123,22 +123,22 @@ fn steam_says(root: Option<&Path>, link: &StoreLink, report: Option<&AppReport>)
     }
 }
 
-/// Whether Steam's files can't tell how the switch of a game whose Steam
-/// Cloud is off for Ludonimbus's sake ([`StoreLink::cloud_turned_off`]) is
-/// now, as they were read (`switches`): they couldn't be read or understood
-/// just now ([`steam::Switches::Unknown`]: Steam may hold the file open as
-/// it writes it); or they haven't been written since Steam itself said that
-/// the switch is off ([`StoreLink::cloud_turned_off_at`]), or aren't there.
-/// Steam writes them when it closes: what they say of the switch is from
-/// before. Only files written clearly after that time count (the same
-/// moment doesn't: a file system's clock lags behind by up to a tick).
-/// Without that time, files that were read count: Steam's files said that
-/// it was off.
+/// Whether Steam's files, as they were read (`switches`), can't tell how
+/// the switch of a game is now. Asked only of a game Ludonimbus syncs
+/// ([`recheck`]) or gives Steam Cloud back to ([`gives_cloud_back`]). They
+/// couldn't be read or understood just now ([`steam::Switches::Unknown`]:
+/// Steam may hold the file open as it writes it): what they say isn't
+/// known, whatever the game's entry notes (a game an older version took
+/// over notes nothing). Or Steam Cloud is off for Ludonimbus's sake
+/// ([`StoreLink::cloud_turned_off`]) and they haven't been written since
+/// Steam itself said that the switch is off
+/// ([`StoreLink::cloud_turned_off_at`]), or aren't there: Steam writes them
+/// when it closes, so what they say of the switch is from before. Only
+/// files written clearly after that time count (the same moment doesn't: a
+/// file system's clock lags behind by up to a tick). Without that time,
+/// files that were read count: Steam's files said that it was off.
 fn files_cant_tell(link: &StoreLink, switches: steam::Switches) -> bool {
-    if !link.cloud_turned_off {
-        return false;
-    }
-    match (switches, link.cloud_turned_off_at) {
+    match (switches, link.cloud_turned_off_at.filter(|_| link.cloud_turned_off)) {
         (steam::Switches::Unknown, _) => true,
         (_, None) => false,
         (steam::Switches::NoFile, Some(_)) => true,
@@ -146,10 +146,10 @@ fn files_cant_tell(link: &StoreLink, switches: steam::Switches) -> bool {
     }
 }
 
-/// Steam Cloud reads on for a game whose switch is off for Ludonimbus's
-/// sake only by Steam's files that can't tell ([`files_cant_tell`]), and no
-/// plugin that still polls says how it is (`report`): it may be off still,
-/// or the user turned it on.
+/// Steam Cloud reads on for a game Ludonimbus syncs or gives Steam Cloud
+/// back to only by Steam's files that can't tell ([`files_cant_tell`]), and
+/// no plugin that still polls says how it is (`report`): it may be off
+/// still, or the user turned it on.
 fn cant_tell(link: &StoreLink, report: Option<&AppReport>, cloud: &AppCloud) -> bool {
     report.is_none() && cloud.on() && files_cant_tell(link, cloud.switches)
 }
@@ -1764,6 +1764,41 @@ mod tests {
         assert_eq!(serde_json::to_string(&Code::SteamNotSynced).unwrap(), "\"STEAM_NOT_SYNCED\"");
         for c in Code::ALL {
             assert_eq!(serde_json::to_value(c).unwrap(), c.as_str());
+        }
+    }
+
+    /// When Steam's files can't tell how a game's switch is now: by what
+    /// they were read as, and what the game's entry notes.
+    #[test]
+    fn when_steams_files_cant_tell() {
+        let at = Utc::now();
+        let noted = StoreLink { cloud_turned_off: true, cloud_turned_off_at: Some(at), ..StoreLink::default() };
+        // Taken over with Steam closed: Steam's files said off.
+        let no_time = StoreLink { cloud_turned_off_at: None, ..noted.clone() };
+        // As an older version left it: nothing noted.
+        let older = StoreLink::default();
+        // A time without the note isn't one.
+        let time_only = StoreLink { cloud_turned_off: false, ..noted.clone() };
+        let read = |t: DateTime<Utc>| steam::Switches::Read(Some(t.into()));
+        let second = chrono::Duration::seconds(1);
+        let (unknown, no_file) = (steam::Switches::Unknown, steam::Switches::NoFile);
+        for (link, switches, cant) in [
+            (&noted, read(at - second), true),
+            (&noted, read(at), true),
+            (&noted, read(at + second), false),
+            (&noted, steam::Switches::Read(None), true),
+            (&noted, no_file, true),
+            (&noted, unknown, true),
+            (&no_time, read(at - second), false),
+            (&no_time, no_file, false),
+            (&no_time, unknown, true),
+            (&older, read(at - second), false),
+            (&older, no_file, false),
+            (&older, unknown, true),
+            (&time_only, read(at - second), false),
+            (&time_only, no_file, false),
+        ] {
+            assert_eq!(files_cant_tell(link, switches), cant, "{link:?}, {switches:?}");
         }
     }
 

@@ -404,7 +404,8 @@ export function SteamGamePanel({ game, onChanged }: { game: GameView; onChanged:
   // on again), or the user's own doing (only said: theirs to change).
   const halfway = use === "backup" && !!status?.cloudOffForLudonimbus;
   // Off for Ludonimbus's sake, though what Steam says reads on: only Steam's
-  // files from before it was turned off, with no plugin to say how it is.
+  // files that can't tell (from before it was turned off, or not readable
+  // just now), with no plugin to say how it is.
   const unsure = !!status?.cloudOffForLudonimbus && !!status.cloudEnabled;
   const offInSteam = use === "backup" && !halfway && !!status?.cloudUsed && (!status.cloudEnabled || !status.globalEnabled);
   const viaPlugin = !!status?.plugin?.cloud;

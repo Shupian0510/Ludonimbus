@@ -1736,6 +1736,15 @@ mod tests {
         let c = app_cloud(&root, "111111111", 1000);
         assert!(c.enabled && c.switches == Switches::Unknown, "{c:?}");
         std::fs::remove_dir(&path).unwrap();
+        // Something that can't even be opened, as on Windows while another
+        // program holds the file: a link to itself.
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&path, &path).unwrap();
+            let c = app_cloud(&root, "111111111", 1000);
+            assert!(c.enabled && c.switches == Switches::Unknown, "{c:?}");
+            std::fs::remove_file(&path).unwrap();
+        }
         assert_eq!(app_cloud(&root, "111111111", 1000).switches, Switches::NoFile);
     }
 

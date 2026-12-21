@@ -1197,9 +1197,9 @@ export const steamUse = {
   halfwayText: "这个游戏的 Steam 云存档关着，现在没有谁同步它",
   halfwayHint: "改成「同步」时停在了一半：Steam 云存档已经关掉，但还没由 Ludonimbus 同步。选上面的「同步」接着改，或者重新打开 Steam 云存档。",
   halfwayHintNoPlugin: "改成「同步」时停在了一半：Steam 云存档已经关掉，但还没由 Ludonimbus 同步。选上面的「同步」接着改，或者在 Steam 的属性里重新打开云存档。",
-  /** Steam 云为 Ludonimbus 关掉以后，插件没有回应，Steam 的文件也说明不了（还是关掉之前写的，或者读不出来）：说不准现在是否还关着。 */
+  /** Steam 云为 Ludonimbus 关掉以后，没有插件回应，Steam 的文件也说明不了（还是关掉之前写的，或者读不出来）：说不准现在是否还关着。 */
   unsureText: "没能确认这个游戏的 Steam 云存档是否还关着",
-  unsureHint: "Steam 插件没有回应，Steam 的设置文件也说明不了：还是关掉之前写的（Steam 退出时才写），或者这会儿读不出来。这段时间 Ludonimbus 只上传存档，不从云端拉取；Steam 插件重新连上后照常同步。",
+  unsureHint: "没有 Steam 插件回应，Steam 的设置文件也说明不了：还是关掉之前写的（Steam 退出时才写），或者这会儿读不出来。这段时间 Ludonimbus 只上传存档，不从云端拉取；等 Steam 插件连上，或者设置文件能说明情况了，就照常同步。",
   halfwayUnsureHint: "改成「同步」时停在了一半，Steam 插件也没有回应，Steam 的设置文件说明不了现在的情况。选上面的「同步」接着改，或者到 Steam 的属性里看一下，关着就重新打开云存档。",
   reopen: "重新打开 Steam 云",
   notReopened: "Steam 云存档还关着：请在 Steam 的属性里重新打开",

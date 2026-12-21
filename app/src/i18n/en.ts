@@ -1153,7 +1153,7 @@ export const steamUse: typeof Zh.steamUse = {
   halfwayHint: "Switching it to Sync stopped halfway: its Steam Cloud is off, but Ludonimbus doesn't sync it yet. Choose Sync above to go on, or turn its Steam Cloud on again.",
   halfwayHintNoPlugin: "Switching it to Sync stopped halfway: its Steam Cloud is off, but Ludonimbus doesn't sync it yet. Choose Sync above to go on, or turn its Steam Cloud on again in its properties in Steam.",
   unsureText: "Ludonimbus can't tell whether Steam Cloud is still off for this game",
-  unsureHint: "The Steam plugin doesn't answer, and Steam's settings files can't tell either: they are from before Steam Cloud was turned off (Steam writes them when it quits), or can't be read just now. Meanwhile Ludonimbus only uploads the saves and pulls nothing from the cloud; syncing goes on as usual once the Steam plugin is connected again.",
+  unsureHint: "No Steam plugin answers, and Steam's settings files can't tell either: they are from before Steam Cloud was turned off (Steam writes them when it quits), or can't be read just now. Meanwhile Ludonimbus only uploads the saves and pulls nothing from the cloud; syncing goes on as usual once a Steam plugin answers or the settings files can tell.",
   halfwayUnsureHint: "Switching it to Sync stopped halfway, and the Steam plugin doesn't answer; Steam's settings files can't tell how it is now. Choose Sync above to go on, or look in the game's properties in Steam and turn Steam Cloud on again if it is off.",
   reopen: "Turn Steam Cloud on",
   notReopened: "Steam Cloud is still off: turn it on again in the game's properties in Steam",
