@@ -87,9 +87,12 @@ test("shared code points to multiple clients without requiring edits to each", (
   assert.deepEqual(hits("app/src/theme.css"), []);
 });
 
-test("existing release routes stay valid, unrelated branches fail", () => {
-  for (const branch of ["dev", "hotfix/one", "docs/fix"]) checkMain(branch, [add("README.md")], new Set());
-  for (const branch of ["feat/one", "rules", "rules/", "rules-typo/x"]) {
+test("release routes into main stay valid, unrelated branches fail", () => {
+  for (const branch of ["release/1.2", "release/10.0", "hotfix/1.2.1", "hotfix/one", "dev", "docs/fix"]) {
+    checkMain(branch, [add("README.md")], new Set());
+  }
+  for (const branch of ["feat/one", "claude/one", "rules", "rules/", "rules-typo/x", "release", "release/", "release/next", "release/1",
+    "release/1.2.0", "release/1.2-rc", "releases/1.2", "release/1.2/fix"]) {
     assert.throws(() => checkMain(branch, [add(yaml)], new Set()), /Target dev/);
   }
   assert.throws(() => main([]), /Target dev/);
@@ -222,6 +225,8 @@ test("a docs/* pull request into main is judged by its whole diff, into dev by n
   assert.match(said, /docs\/\* only.*`crates\/core\/src\/snapshot\.rs`/);
   assert.equal(pull("docs/fix", "dev").status, 0);
   assert.equal(pull("hotfix/one", "main").status, 0);
+  assert.equal(pull("release/1.2", "main").status, 0);
+  assert.match(pull("release/next", "main").said, /Target dev/);
 });
 
 test("a pull request answers for its own changes, also after its target moved on", (t) => {

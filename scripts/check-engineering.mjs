@@ -121,11 +121,15 @@ const page = /^(?:README(?:\.zh-CN)?|CHANGELOG|CONTRIBUTING|rules\/README|(?:doc
 const picture = /^website\/public\/(?:screenshots|showcase)\/.+\.(?:png|webp)$/;
 const hidden = /(?:^|\/)\./;
 
+// A release branch names the minor version it freezes, release/1.2 for 1.2.0 (docs/release-process.md). dev still
+// releases the way it did before release branches.
+const release = /^release\/\d+\.\d+$/;
+
 export function checkMain(branch, diff, files) {
-  if (branch === "dev" || /^hotfix\/.+/.test(branch)) return;
+  if (branch === "dev" || release.test(branch) || /^hotfix\/.+/.test(branch)) return;
   const kind = /^(docs|rules)\/.+/.exec(branch)?.[1];
   if (!kind || !diff.length) {
-    throw new Error("Target dev. Only dev, hotfix/*, documentation-only docs/* and rules-only rules/* PRs may target main.");
+    throw new Error("Target dev. Only release/x.y, hotfix/*, dev, documentation-only docs/* and rules-only rules/* PRs may target main.");
   }
   if (kind === "docs") {
     const other = diff.filter(({ path, before, after }) => !ordinary(before) || !ordinary(after) || unsafe.test(path) || hidden.test(path)
