@@ -556,10 +556,12 @@ fn the_background_leaves_the_saves_of_a_game_that_isnt_synced() {
 /// Steam's file with the switches can't be read just now, and no plugin
 /// says how they are. What is shown of a game stays as it was: off, when
 /// Ludonimbus keeps the game, or Steam Cloud is off for its sake, or was when
-/// Steam itself last said; on, when Steam Cloud keeps it. Only a switch the
-/// user turned off there isn't known then, and one they turned on again for
-/// a game Ludonimbus keeps
-/// ([`the_window_is_told_what_the_next_sync_will_find`]).
+/// Steam itself last said; on, when Steam Cloud keeps it; none, when it has
+/// none. Only a switch the user turned off there isn't known then, and one
+/// they turned on again for a game Ludonimbus keeps
+/// ([`the_window_is_told_what_the_next_sync_will_find`]). Nor that a game
+/// has no Steam Cloud after it was noted as off for Ludonimbus's sake: it
+/// may have, with a switch that is off.
 #[test]
 fn what_is_shown_stays_while_steams_settings_cant_be_read() {
     let (_one, tmp, _runner) = bench();
@@ -570,11 +572,15 @@ fn what_is_shown_stays_while_steams_settings_cant_be_read() {
         let s = Stand::new(tmp.path(), row);
         let (link, status) = (s.entry().store.unwrap(), &row.what["status"]);
         let (ours, cloud) = (link.mode == StoreMode::Managed, status["shown"]["cloud"].as_str().unwrap());
-        let known = ours || status["cloudOffForLudonimbus"] == true || link.cloud_turned_off_at.is_some();
-        if cloud != if known { "off" } else { "on" } {
+        let stays = match cloud {
+            "off" => ours || status["cloudOffForLudonimbus"] == true || link.cloud_turned_off_at.is_some(),
+            "on" => !ours,
+            _ => !link.cloud_turned_off,
+        };
+        if !stays {
             continue;
         }
-        seen.push(row.at.as_str());
+        seen.push((cloud, row.at.as_str()));
         fs::write(steam::sharedconfig_path(&s.d.steam.root, ACCOUNT), "\"UserRoamingConfigStore\"\n{\n").unwrap();
         let cfg = s.d.cfg();
         let page = steamcloud::status(&cfg, &s.entry()).unwrap().shown;
@@ -587,9 +593,15 @@ fn what_is_shown_stays_while_steams_settings_cant_be_read() {
         }
     }
     none_wrong(wrong);
-    let off = ["sync", "halfway", "unsynced", "own", "left", "syncStale", "backupStale", "noneStale", "halfwayStale", "syncAllOff"];
-    for at in off.into_iter().chain(["backup", "none"]) {
-        assert!(seen.contains(&at), "{at} wasn't looked at: {seen:?}");
+    let marked: [(&str, &[&str]); 3] = [
+        ("off", &["sync", "halfway", "unsynced", "own", "left", "syncStale", "backupStale", "noneStale", "halfwayStale", "syncAllOff"]),
+        ("on", &["backup", "none"]),
+        ("none", &["own", "left", "assumed", "assumedNone"]),
+    ];
+    for (cloud, rows) in marked {
+        for at in rows {
+            assert!(seen.contains(&(cloud, *at)), "{at} ({cloud}) wasn't looked at: {seen:?}");
+        }
     }
 }
 
