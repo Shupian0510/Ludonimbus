@@ -330,7 +330,7 @@ const TEXTS = {
 						? '和这台设备同步的那台设备，之后拿到的也是它。'
 						: '和这台设备同步的其他设备，之后拿到的也是它。'
 			}这里现在的存档会先保留，可以撤销。`,
-		restoreSteam: 'Steam 云也在同步这个游戏：它下次同步时可能问保留哪一份，选本机的。',
+		restoreSteam: '如果这个游戏的 Steam 云开着，Steam 下次同步时可能问保留哪一份，选本机的。',
 		confirmRestore: '设为当前',
 		cancel: '取消',
 		close: '关闭',
@@ -431,7 +431,7 @@ const TEXTS = {
 						? 'The device that syncs with this one gets them next.'
 						: 'The other devices that sync with this one get them next.'
 			} The saves here are kept first; you can undo it.`,
-		restoreSteam: "Steam Cloud syncs this game too: next time it may ask which saves to keep. Pick this PC's.",
+		restoreSteam: "If Steam Cloud is on for this game, Steam may ask which saves to keep at its next sync. Pick this PC's.",
 		confirmRestore: 'Make current',
 		cancel: 'Cancel',
 		close: 'Close',

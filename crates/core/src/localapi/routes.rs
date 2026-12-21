@@ -329,8 +329,8 @@ fn write_notes(g: &GameEntry, report: Option<&StatusReport>) -> Vec<String> {
     }
     if g.backup_only() {
         notes.push(tr!(
-            "Steam 云也在同步这个游戏：它下次同步时可能问保留哪一份，选本机的。",
-            "Steam Cloud syncs this game too: next time it may ask which saves to keep; pick this PC's."
+            "如果这个游戏的 Steam 云开着，Steam 下次同步时可能问保留哪一份，选本机的。",
+            "If Steam Cloud is on for this game, Steam may ask which saves to keep at its next sync; pick this PC's."
         ));
     }
     notes

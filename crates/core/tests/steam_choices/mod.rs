@@ -120,13 +120,10 @@ impl<'a> Stand<'a> {
                 self.bring("backup");
                 self.take_over();
             }
-            // The plugin turned Steam Cloud off, and failed then.
             "halfway" => {
                 self.bring("backup");
-                let failing = FakeHands { options_fail: true, then_gone: true, meanwhile: Mutex::new(Some(("options", || ()))), ..FakeHands::new(true) };
-                steamcloud::take_over_through(&self.d.ctx(), self.key(), true, &failing).unwrap_err();
-                assert!(!failing.now().app_enabled);
-                self.turn(false);
+                self.stop_halfway();
+                self.turned();
             }
             "unsynced" => {
                 self.bring("sync");
@@ -187,6 +184,11 @@ impl<'a> Stand<'a> {
             "noneStale" => {
                 self.bring("syncStale");
                 self.choose(Some("giveBack"), "none");
+            }
+            "halfwayStale" => {
+                self.bring("backup");
+                self.d.steam.shared_written(Duration::from_secs(3600));
+                self.stop_halfway();
             }
             "syncAllOff" => {
                 self.bring("backupAllOff");
@@ -316,6 +318,15 @@ impl<'a> Stand<'a> {
             }
             steamcloud::take_over(&self.d.ctx(), self.key(), false).unwrap();
         }
+    }
+
+    /// A plugin turns Steam Cloud off to take the game over, then fails and
+    /// is gone.
+    fn stop_halfway(&self) {
+        let failing = FakeHands { options_fail: true, then_gone: true, meanwhile: Mutex::new(Some(("options", || ()))), ..FakeHands::new(true) };
+        steamcloud::take_over_through(&self.d.ctx(), self.key(), true, &failing).unwrap_err();
+        assert!(!failing.now().app_enabled);
+        self.hands.now.lock().unwrap().app_enabled = false;
     }
 
     fn give_back(&self) {
@@ -570,7 +581,7 @@ fn what_was_off_is_shown_as_off_while_steams_settings_cant_be_read() {
         }
     }
     none_wrong(wrong);
-    for at in ["sync", "halfway", "unsynced", "syncStale", "backupStale", "noneStale"] {
+    for at in ["sync", "halfway", "unsynced", "syncStale", "backupStale", "noneStale", "halfwayStale"] {
         assert!(seen.contains(&at), "{at} wasn't looked at: {seen:?}");
     }
 }

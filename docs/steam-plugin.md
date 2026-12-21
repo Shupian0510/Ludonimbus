@@ -99,7 +99,7 @@ ludonimbus-agent ┘   （没有窗口的后台服务：Steam Deck 游戏模式�
   // 这次比较的云端那份：「取回」「使用云端存档」取的就是它（API 7 起有 id、totalSize、playtime）
   "cloudHead": { "id": "01J…", "deviceName": "LAPTOP", "createdAt": "…", "totalSize": 1258291, "playtime": 74520 },
   "local": { "hash": "…", "files": 14, "size": 1258291, "at": "…" },   // API 7：上次检查时本机的存档
-  "writeNotes": [],                // API 7：写进本机前要先说的（写入 Xbox 版是实验性的、存档来自更新的游戏版本、Steam 云也在同步）
+  "writeNotes": [],                // API 7：写进本机前要先说的（写入 Xbox 版是实验性的、存档来自更新的游戏版本、Steam 云可能会问保留哪一份）
   "pending": 0,
   "conflict": false,
   "lastError": null,

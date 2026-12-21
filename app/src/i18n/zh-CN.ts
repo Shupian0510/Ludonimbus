@@ -104,7 +104,7 @@ export const format = {
   },
   /** Why a sync left a newer version in the cloud (sync::Skip). */
   skip: {
-    steamCloud: "这个游戏的存档由 Steam 云管，Ludonimbus 只备份",
+    steamCloud: "这个游戏的同步交给 Steam 云，Ludonimbus 只备份",
     xboxContainers: "写入 Xbox 版是实验性的，要你自己点同步",
     tooNew: (version: string) => `它是游戏 ${version} 存的，比这里的新`,
     notByItself: "不经 Steam 启动的游戏，要你自己点同步",
@@ -207,7 +207,7 @@ export const library = {
   allMissingText: "游戏库里的游戏只有云端的存档。打开「显示云端已有的游戏」就能看到它们。",
   /** 选了「不备份」的 Steam 游戏：卡片和列表里的状态（排在本机其他存档之后）。 */
   idle: "不备份",
-  idleHint: "这个 Steam 游戏选了「不备份」：Steam 云照常同步，Ludonimbus 不备份也不同步它的存档。以前备份的历史还在云端，打开游戏能看到，也能重新备份。",
+  idleHint: "这个 Steam 游戏选了「不备份」：同步交给 Steam 云，Ludonimbus 不备份也不同步它的存档。以前备份的历史还在云端，打开游戏能看到，也能重新备份。",
   /** 游戏库顶部「现在可以放心开始游戏吗」状态摘要 */
   allSafe: "所有存档安全",
   allSafeReady: "可以放心开始游戏",
@@ -434,8 +434,8 @@ export const savelib = {
   syncRow: "同步",
   syncHint:
     "用线连着的，同步同一份进度。点开关打开或关闭。\n默认打开：同一个版本在你的各台设备之间，和存档通用的其他版本、其他平台（比如 Switch 和模拟器）。别的商店的版本可以自己打开。\n存档格式不同的版本（比如星露谷物语的 PC 版和 Switch 版）默认不打开：先手动转换一次，之后就能打开，每次同步自动转换。\n两边进度不一样时由你选，不会直接覆盖。",
-  syncRowSteam: "Steam 云同步",
-  syncHintSteam: "这个版本在你的设备之间由 Steam 云同步，Ludonimbus 只备份它的存档。要和别的版本同步，先在下面的 Steam 卡片上选「同步」。",
+  syncRowSteam: "同步交给 Steam 云",
+  syncHintSteam: "这个版本在你的设备之间的同步交给 Steam 云，Ludonimbus 不同步它。它的 Steam 云存档关着时没有谁同步它，下面的「Steam 云存档」一栏会说明。要和别的版本同步，先在那一栏选「同步」。",
   hereOnly: (name: string) => `${name}（这台设备）`,
   hereOn: "这台设备在和其他设备同步。关掉后，进度只留在这台设备上，云端照样备份",
   hereOff: "这台设备没有同步：进度只留在这台设备上，云端照样备份。打开后接着和其他设备同步",
@@ -462,7 +462,7 @@ export const savelib = {
     convert: { tag: "先转换一次", title: (name: string) => `${name}的存档格式不同。先用「存档转换」手动转换一次，进游戏看看没问题，就能在这里打开同步` },
     xbox: { tag: "从 Xbox 版打开", title: () => "Xbox 版把存档放在自己的容器里，要在装了 Xbox 版的电脑上，从 Xbox 版的页面打开同步", action: "打开 Xbox 版" },
     format: { tag: "不通用", title: (name: string) => `没有规则说明${gap(name)}的存档这里能用，不能同步`, action: "" },
-    steamCloud: { tag: "Steam 云", title: () => "Steam 云在同步 Steam 版的存档，Ludonimbus 只备份它。先把 Steam 版改成「同步」，才能和别的版本同步", action: "去改" },
+    steamCloud: { tag: "Steam 云", title: () => "Steam 版的同步交给 Steam 云，Ludonimbus 不同步它。先把 Steam 版改成「同步」，才能和别的版本同步", action: "去改" },
   },
   waitTag: "待同步",
   waitDevice: (name: string) => `${name} 的游戏库里有这个游戏，在那台设备上同步一次后就能连上`,
@@ -483,7 +483,7 @@ export const savelib = {
   autoTagTitle: "联网自动同步：其他设备的新进度会自动取回",
   autoBlocked: {
     noCloud: "先连接云盘",
-    steamCloud: "Steam 云在管这个游戏的存档",
+    steamCloud: "这个游戏的同步交给 Steam 云",
     xboxApp: "Xbox 应用的存档不会自动写入",
     manual: "这台设备上这个游戏是手动同步",
     notSynced: "先同步一次，云端才有它的存档",
@@ -1138,7 +1138,7 @@ export const steamCloud = {
   repair: "修复",
   repaired: "启动选项已修复",
   beforeLaunch: "启动前同步",
-  restoreNote: "Steam 云也在同步这个游戏：它下次同步时可能问保留哪一份，选本机的。",
+  restoreNote: "如果这个游戏的 Steam 云开着，Steam 下次同步时可能问保留哪一份，选本机的。",
   takeOverAllTitle: (n: number) => `由 Ludonimbus 同步 ${n} 个 Steam 游戏`,
   allTaking: "正在改成同步…",
   stepAllOff: "Steam 云已对所有游戏关掉",

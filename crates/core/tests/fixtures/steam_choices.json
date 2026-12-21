@@ -392,6 +392,26 @@
       "removal": { "says": "removeCloudStaysOff", "back": "asItWas" }
     },
     {
+      "at": "halfwayStale",
+      "is": "A hand-over that went no further, as in halfway, through a plugin that is gone since; Steam's files are from before, as in syncStale.",
+      "games": ["syncedHere", "notSyncedHere"],
+      "only": "noPlugin",
+      "status": {
+        "mode": "backup",
+        "shown": { "now": "backup", "cloudChoices": true, "cloud": "off" },
+        "cloudUsed": true,
+        "cloudEnabled": true,
+        "givesCloudBack": true,
+        "cloudOffForLudonimbus": true
+      },
+      "syncs": "nobody",
+      "notice": "halfwayUnsure",
+      "takingOver": { "ask": false, "synced": { "syncedHere": true, "notSyncedHere": false }, "off": false },
+      "choices": { "none": { "first": "giveBack", "to": "noneStale" }, "sync": { "first": "takeOver", "to": "sync" } },
+      "written": "halfway",
+      "removal": { "says": "removeCloudOff", "back": "off" }
+    },
+    {
       "at": "syncAllOff",
       "is": "Synced by Ludonimbus, taken over with Steam Cloud off for the whole account.",
       "games": ["syncedHere", "notSyncedHere"],
