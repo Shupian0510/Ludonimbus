@@ -136,6 +136,20 @@ test("the page says so when nobody syncs the game, and only then", () => {
   }
 });
 
+test("what Steam's files can't tell is said as that, whoever turned Steam Cloud off", () => {
+  const { s: own } = added.find((r) => r.name === "own (notSyncedHere, no plugin)");
+  assert.equal(steamNotice(own), null);
+  // Off by the user's own hand, and the switch can't be read just now: it reads on, and is still marked as off.
+  assert.equal(steamNotice({ ...own, cloudUsed: true, cloudEnabled: true }), "unsure");
+  // Nor is a game waited for of which nothing shows that Steam Cloud keeps it.
+  const { s: without } = added.find((r) => r.at === "assumedSync");
+  assert.equal(steamNotice({ ...without, shown: { ...without.shown, cloud: "off" } }), null);
+  // The account's switch reads off: whatever the game's own is, Steam Cloud is.
+  for (const [at, notice] of [["syncStale", null], ["halfwayStale", "halfway"]]) {
+    assert.equal(steamNotice({ ...added.find((r) => r.at === at).s, globalEnabled: false }), notice, at);
+  }
+});
+
 for (const [lang, steamSyncs, turnItOn, backedUp, notBackedUp] of [
   ["zh", /Steam 云接着同步它/, /请在 Steam 里重新打开它的云存档/, /改回备份|改为备份/, /不备份|不再备份/],
   ["en", /Steam Cloud syncs it/, /Turn Steam Cloud back on for it in Steam/, /^(Backed up again|".*" is backed up)/, /isn't backed up any more|Not backed up any more/],

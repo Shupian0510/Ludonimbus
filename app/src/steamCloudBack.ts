@@ -77,15 +77,15 @@ export function givenBack(to: Exclude<SteamUse, "sync">, cloud: SteamCloudMark, 
  *   Cloud (it was added while Steam's settings couldn't be read).
  * - `onAgain`: still 「同步」, but the user turned Steam Cloud on again: the
  *   next look at it, before anything syncs, makes the game 「备份」.
- * - `unsure`, `halfwayUnsure`: Steam Cloud is off for Ludonimbus's sake as
- *   far as is known, but only Steam's files say how it is, and they can't
- *   tell (from before it was turned off, or not readable just now).
+ * - `unsure`, `halfwayUnsure`: Steam Cloud reads on, and is marked as off all
+ *   the same: only Steam's files say so, and they can't tell (from before it
+ *   was turned off, or not readable just now). A sync only uploads then.
  */
 export type SteamNotice = "unsynced" | "halfway" | "halfwayUnsure" | "off" | "offLeft" | "noCloud" | "noCloudLeft" | "onAgain" | "unsure";
 
-export function steamNotice(s: Pick<SteamCloudStatus, "shown" | "cloudEnabled" | "cloudOffForLudonimbus">): SteamNotice | null {
+export function steamNotice(s: Pick<SteamCloudStatus, "shown" | "cloudUsed" | "cloudEnabled" | "globalEnabled" | "cloudOffForLudonimbus">): SteamNotice | null {
   const { now, cloudChoices, cloud } = s.shown;
-  const unsure = s.cloudOffForLudonimbus && s.cloudEnabled;
+  const unsure = cloud === "off" && s.cloudUsed && s.cloudEnabled && s.globalEnabled;
   if (now === "unsynced") return "unsynced";
   if (now === "sync") return unsure ? "unsure" : cloud === "on" ? "onAgain" : null;
   if (!cloudChoices || cloud === "on") return null;

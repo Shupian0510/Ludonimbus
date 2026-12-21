@@ -295,8 +295,12 @@ pub enum Mark {
     /// It has, and a switch is off (the game's or the account's), or it may
     /// be off for Ludonimbus's sake ([`StoreStatus::cloud_off_for_ludonimbus`]),
     /// or was when the game was given back without a plugin, and Steam's
-    /// files say nothing since ([`StoreLink::cloud_turned_off_at`]).
+    /// files say nothing since ([`StoreLink::cloud_turned_off_at`]). Of a
+    /// game Ludonimbus keeps, also while it can't be told
+    /// ([`Recheck::CantTell`]).
     Off,
+    /// It is on: a game Ludonimbus keeps goes back to backup only at its
+    /// next sync ([`Recheck::On`]).
     On,
 }
 
@@ -323,11 +327,14 @@ pub struct Shown {
 /// ([`cloud_back_due`]), and Steam Cloud as Steam says (`report`, `cloud`:
 /// [`steam_says`]). By its state in Ludonimbus first: a switch the user
 /// turned, or one Steam's files say nothing more about, changes how Steam
-/// Cloud is marked, never which of the two keeps the game.
+/// Cloud is marked, never which of the two keeps the game. A game Ludonimbus
+/// keeps is marked as its next sync will find it ([`recheck`]): files that
+/// can't tell don't have it called on, with nothing coming of it.
 fn shown(entry: Option<&GameEntry>, due: Option<bool>, report: Option<&AppReport>, cloud: &AppCloud) -> Shown {
     let link = entry.and_then(|g| g.store.as_ref());
+    let unsure = |l: &StoreLink| l.mode == StoreMode::Managed && cant_tell(l, report, cloud);
     let still_off = report.is_none() && link.is_some_and(|l| nothing_since(l, cloud.switches));
-    let mark = if link.is_some_and(|l| may_be_off(l, due, report, cloud)) {
+    let mark = if link.is_some_and(|l| may_be_off(l, due, report, cloud) || unsure(l)) {
         Mark::Off
     } else if !cloud.has_cloud {
         Mark::None

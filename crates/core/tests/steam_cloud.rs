@@ -2724,11 +2724,11 @@ fn steam_cloud_the_user_turned_off_stays_off() {
             (status, games::remove_with(&entry.key, &removal_hands(plugin.then_some(&hands))).unwrap())
         };
         assert_eq!((status.cloud_off_for_ludonimbus, status.cloud_back_unsure), (unsure, unsure), "{name}");
-        // Unsure, the window gives it back first; its switch read off, it is
-        // marked so, though Steam Cloud never kept it here.
-        let switch_read = file != "shared";
-        assert_eq!((status.shown.now, status.shown.cloud_choices), (Use::Sync, unsure || !switch_read), "{name}");
-        assert_eq!(status.shown.cloud, if switch_read { Mark::Off } else { Mark::On }, "{name}");
+        // Unsure, the window gives it back first. It is marked as off, though
+        // Steam Cloud never kept it here; also while the switch can't be read
+        // and so reads on: nothing comes of that ([`steamcloud::recheck`]).
+        assert_eq!(status.cloud_enabled, file == "shared", "{name}");
+        assert_eq!((status.shown.now, status.shown.cloud_choices, status.shown.cloud), (Use::Sync, unsure, Mark::Off), "{name}");
         let calls = hands.calls();
         assert!(!hands.now().app_enabled && !calls.contains(&"cloud true".to_string()), "{name}: turned on against the user's own switch: {calls:?}");
         assert_eq!(back, if unsure { CloudBack::Unsure } else { CloudBack::AsItWas }, "{name}");
