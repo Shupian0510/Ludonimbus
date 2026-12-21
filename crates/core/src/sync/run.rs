@@ -275,8 +275,9 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
         Err(e) => return wait(game, e),
     };
     // A game new to this device may share another version's line. Settled
-    // before anything is scanned.
-    let joined = crate::join::auto(&ctx.cfg, cloud, game);
+    // before anything is scanned, by the settings as they are when it is
+    // noted (「全部同步」 asks them again then).
+    let joined = crate::join::auto(&ctx.cfg, cloud, game, &still)?;
     let game = joined.as_ref().unwrap_or(game);
     let launching = trigger == Trigger::PreLaunch;
     let line = match cloud.open(&game.key) {

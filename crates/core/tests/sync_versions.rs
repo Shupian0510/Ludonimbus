@@ -12,7 +12,7 @@ use anyhow::Result;
 use ludonimbus_core::cloud::library::{self, LibraryCache};
 use ludonimbus_core::cloud::memory::Memory;
 use ludonimbus_core::cloud::store::{Entry, Store};
-use ludonimbus_core::cloud::v2::GameRecord;
+use ludonimbus_core::cloud::v2::{self, GameRecord};
 use ludonimbus_core::cloud::Cloud;
 use ludonimbus_core::config::{self, AppConfig, CloudConfig, GameEntry, StoreLink, StoreMode};
 use ludonimbus_core::localapi::{Busy, Guard};
@@ -20,7 +20,7 @@ use ludonimbus_core::snapshot::Trigger;
 use ludonimbus_core::state;
 use ludonimbus_core::switch::{self, SaveKind};
 use ludonimbus_core::sync::batch::{self, Done, Left, Scope};
-use ludonimbus_core::sync::{self, Ctx, LineChoice, Outcome, Resolution, Skip, Status};
+use ludonimbus_core::sync::{self, Ctx, LineChoice, Outcome, Resolution, Skip, Status, Withheld};
 use ludonimbus_core::versions::{self, Block, SyncRow, With};
 use ludonimbus_core::{games, paths, pause};
 use std::collections::BTreeMap;
@@ -398,6 +398,7 @@ fn versions_sync_with_each_other() {
     played_on_the_way(&tmp.path().join("9"));
     not_joined_while_a_version_waits(&tmp.path().join("10"));
     what_went_up_on_the_way_is_said(&tmp.path().join("11"));
+    settings_changed_as_a_version_would_join(&tmp.path().join("12"));
 }
 
 /// One title in two emulators: on by default, off and on again for every
@@ -986,6 +987,110 @@ fn what_went_up_on_the_way_is_said(root: &Path) {
                 assert_eq!(game.done, Done::Choose);
                 assert_eq!(r1.read(), "day 2", "nothing written into the saves here");
             }
+        }
+    }
+}
+
+/// A round of 「全部同步」 on `d`: the batch, or the desktop app's, which
+/// uploads a game at a time. What came of the game; what held it back, if
+/// something did.
+fn sync_all(d: &Device, batch_path: bool) -> String {
+    let ctx = d.ctx();
+    match batch_path {
+        true => {
+            let plan = batch::plan(&ctx.cfg, &Scope::Library);
+            let report = batch::start().unwrap().run(ctx, &plan, &Plain(Busy::default()));
+            format!("{:?}", report.games.iter().map(|g| &g.done).collect::<Vec<_>>())
+        }
+        false => match sync::upload(&ctx, &ctx.game(&d.key).unwrap()) {
+            Ok(outcome) => format!("{outcome:?}"),
+            Err(e) => format!("{:?}", Withheld::of(&e).unwrap_or_else(|| panic!("{e:#}"))),
+        },
+    }
+}
+
+/// How many versions the line in the folder `dir` has.
+fn versions_in(store: &Logged, dir: &str) -> usize {
+    let dir = format!("{dir}/");
+    store.inner.paths().iter().filter_map(|p| p.strip_prefix(&dir)?.strip_suffix(".json")).filter(|id| v2::is_snapshot_id(id)).count()
+}
+
+/// The Switch has its saves in the cloud, and Eden on a PC, new there, the
+/// same ones: it would share the Switch's line from its first sync on. As
+/// 「全部同步」 comes to Eden, the user lets this device keep the games new
+/// to it to itself (`own`), or turns off sharing across versions: at the
+/// first request, or as the Switch's line is read to see whether Eden's saves
+/// fit it. Eden doesn't come to the Switch's line, in that round nor in the
+/// next, when its new progress goes up: the batch goes again as the settings
+/// are then, the desktop app's round leaves Eden for this time. Its versions
+/// are where they are when the setting was changed before (`at` none), and
+/// the Switch has nothing of them. So also where another device's Eden shares
+/// the Switch's line already, and the user keeps the games new to this device
+/// to itself: the bindings the line has for Eden are noted here only after
+/// the settings are asked.
+fn settings_changed_as_a_version_would_join(root: &Path) {
+    let cases = [(true, false, true), (false, false, true), (true, false, false), (false, false, false), (true, true, true)];
+    let read = ["read format.json", "read games/sky/saves/switch-ann/index.json"];
+    for (own, joined_there, batch_path) in cases {
+        // With the version's line noted already, nothing of the line is read
+        // before this device notes it too.
+        for at in [None, Some(read[0]), Some(read[1])].into_iter().take(if joined_there { 2 } else { 3 }) {
+            let meanwhile = at.is_some();
+            let case = format!(
+                "{}{}, {}, {}",
+                if own { "own line" } else { "not across versions" },
+                if joined_there { " (another Eden there)" } else { "" },
+                if batch_path { "batch" } else { "a game at a time" },
+                at.unwrap_or("before")
+            );
+            let root = root.join(case.replace([' ', ',', '(', ')', '/', '.'], "-"));
+            let store = Logged::default();
+            let ann = Device::new(&root, &store, "Ann's Switch", "sky", In::Console);
+            ann.play("day 1");
+            uploaded(ann.sync());
+            if joined_there {
+                let e0 = Device::new(&root, &store, "E0", "sky-eden", In::Eden);
+                pulled(e0.launch());
+                assert_eq!(e0.line(), ann.line(), "{case}");
+            }
+            let e1 = Device::new(&root, &store, "E1", "sky-eden", In::Eden);
+            e1.play("day 1");
+            let set = move |c: &mut AppConfig| match own {
+                true => c.independent_saves = true,
+                false => c.cross_sync = false,
+            };
+            match at {
+                None => e1.change(set),
+                Some(at) => {
+                    let home = e1.home.clone();
+                    store.meanwhile(at, move || {
+                        std::env::set_var("LUDONIMBUS_HOME", &home);
+                        config::update(|c| {
+                            set(c);
+                            Ok(())
+                        })
+                        .unwrap();
+                    });
+                }
+            }
+            store.take();
+            let first = sync_all(&e1, batch_path);
+            assert!(store.meanwhile.lock().unwrap().is_none(), "{case}: never asked");
+            let left = meanwhile && !batch_path;
+            assert_eq!(first.contains("Changed"), left, "{case}: {first}");
+            e1.play("day 2");
+            let second = sync_all(&e1, batch_path);
+            assert!(second.contains("Uploaded"), "{case}: {second}");
+            let entry = e1.entry();
+            assert!(entry.record.is_none() && entry.bind.is_empty(), "{case}: joined {entry:?}");
+            match own {
+                true => assert!(e1.line().starts_with("games/sky-eden/saves/solo-"), "{case}: {}", e1.line()),
+                false => assert_eq!(e1.line(), "games/sky-eden/saves/main", "{case}"),
+            }
+            assert_eq!(versions_in(&store, &e1.line()), if left { 1 } else { 2 }, "{case}");
+            assert_eq!(versions_in(&store, &ann.line()), 1, "{case}: {:?}", store.inner.paths());
+            in_step(ann.sync());
+            assert_eq!((ann.read(), e1.read()), ("day 1".to_string(), "day 2".to_string()), "{case}");
         }
     }
 }

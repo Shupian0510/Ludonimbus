@@ -37,8 +37,10 @@ pub enum UploadResult {
     /// The saves here uploaded, nothing written into them
     /// ([`sync::upload`]), and how the game stands now.
     Done { outcome: Outcome, check: StatusReport },
-    /// Nothing, and there is nothing to say: its backup was turned off, or
-    /// it left the library, since the list was made.
+    /// Nothing this time, and the window says nothing of it: its backup was
+    /// turned off, or it left the library, since the list was made, or where
+    /// its saves are or the line it goes on changed while it synced
+    /// ([`Withheld::Changed`]), and the next time goes by that.
     LeftAlone,
     /// Nothing, nor is anything to be done with the games after it: another
     /// cloud was connected since, or the settings can't be read (`why`).

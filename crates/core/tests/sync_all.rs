@@ -1912,6 +1912,8 @@ fn what_went_up_before_the_rest_was_held_back_is_said() {
         cloud.queue(&b, "tale", "played on, the first time");
         cloud.queue(&b, "tale", "played on for the second time");
         let waited = queued("tale");
+        let second = paths::pending_dir().join("tale").join(format!("{}.json", waited[1]));
+        let before = (fs::read(&second).unwrap(), fs::metadata(&second).unwrap().modified().unwrap());
         let other = b.tmp.path().join("other-cloud");
         fs::create_dir_all(&other).unwrap();
         // During the upload of the first one: it goes on, the next isn't sent.
@@ -1927,6 +1929,8 @@ fn what_went_up_before_the_rest_was_held_back_is_said() {
             true => ("another cloud", Left::OtherCloud),
         };
         assert_eq!((cloud.versions("tale"), queued("tale")), (vec![waited[0].clone()], vec![waited[1].clone()]), "{at}");
+        // Not even touched: on Windows another program may hold it open.
+        assert!(before == (fs::read(&second).unwrap(), fs::metadata(&second).unwrap().modified().unwrap()), "{at}: the next one was written");
         let tale = &report.games[0];
         assert_eq!((tale.key.as_str(), &tale.done, tale.uploaded.as_deref()), ("tale", &Done::Skipped(why), Some(waited[0].as_str())), "{at}");
         assert!(tale.check.is_none(), "{at}: the rest of it was left as it was");
@@ -2084,6 +2088,14 @@ fn moved_or_own(b: &Bench, moved: bool) -> Meanwhile {
 /// before they are packed.
 const ASKED: [(&str, usize); 2] = [("read format.json", 0), ("list games/tale/saves/main", 1)];
 
+/// How many times 「全部同步」 went again from the start with `key` because
+/// the settings had changed, by the part of its log line that is the same in
+/// every language (why it went again is said in the user's).
+fn went_again(key: &str) -> usize {
+    let log = fs::read_to_string(paths::logs_dir().join("sync.log")).unwrap_or_default();
+    log.lines().filter(|l| l.contains(&format!("] {key}: ")) && l.ends_with("; once more, as the settings are now")).count()
+}
+
 /// Where the saves of a game are, or the line this device puts it on,
 /// changes while 「全部同步」 asks the cloud about the game ([`ASKED`]).
 /// Nothing of the folder the user left goes up, nor anything to the line
@@ -2185,12 +2197,7 @@ const WHERE_SAVES_ARE: [WhereSavesAre; 10] = [
 /// as the settings are then. Nothing of a folder the user left goes up.
 #[test]
 fn each_setting_of_where_the_saves_are_holds_when_changed_meanwhile() {
-    let again = || {
-        fs::read_to_string(paths::logs_dir().join("sync.log"))
-            .unwrap_or_default()
-            .matches("tale: where its saves are or which save line it goes on changed while it synced; once more")
-            .count()
-    };
+    let again = || went_again("tale");
     let found = |g: &GameEntry| snapshot::local_state(g).unwrap().entries.into_iter().map(|e| e.path).collect::<Vec<_>>();
     for (what, kind, first, then, moves) in WHERE_SAVES_ARE {
         for (at, skip) in ASKED {
@@ -2265,18 +2272,11 @@ fn settings_that_keep_changing_leave_a_game_as_it_was() {
     let b = Bench::new(true);
     let cloud = Watched::default();
     b.add("tale", Kind::Own, true);
-    let log = paths::logs_dir().join("sync.log");
-    let again = || {
-        fs::read_to_string(&log)
-            .unwrap_or_default()
-            .matches("tale: where its saves are or which save line it goes on changed while it synced; once more")
-            .count()
-    };
-    let before = again();
+    let before = went_again("tale");
     let plan = batch::plan(&config::load().unwrap(), &Scope::Library);
     let report = batch::start().unwrap().run(cloud.ctx(), &plan, &Restless);
     assert_eq!((results(&report), report.stopped, report.games[0].uploaded.clone()), (vec![("tale".into(), "skipped:changed".into())], None, None));
-    assert_eq!(again() - before, 2);
+    assert_eq!(went_again("tale") - before, 2);
     let requests = std::mem::take(&mut *cloud.requests.lock().unwrap());
     assert!(!requests.iter().any(|r| r.starts_with("upload ")), "{requests:#?}");
     assert!(!cloud.inner.paths().iter().any(|p| p.contains("/saves/")), "{:#?}", cloud.inner.paths());

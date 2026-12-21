@@ -351,9 +351,11 @@ fn publish_each(
     let mut aside = Vec::new();
     for (mut m, old) in waiting {
         // Another process of this device uploaded it meanwhile and took it
-        // off the queue.
+        // off the queue. Otherwise `may` is asked before anything of it is
+        // touched, its file here too, as well as right before it goes up:
+        // the one before it took a while.
         let sent = match dir.join(format!("{}.json", m.id)).is_file() {
-            true => publish_queued(cloud, line, &mut m, old, &dir, &mut here, may, &Cell::new(false), &mut aside),
+            true => may().and_then(|_| publish_queued(cloud, line, &mut m, old, &dir, &mut here, may, &Cell::new(false), &mut aside)),
             false => Ok(()),
         };
         let done = match sent {

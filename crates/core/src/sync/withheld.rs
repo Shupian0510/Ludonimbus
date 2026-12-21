@@ -8,11 +8,13 @@
 //! what was started for one cloud never goes to another.
 //!
 //! Asked again, the settings also have to say what the sync goes by: where
-//! the game's saves are, and the line this device puts it on. The cloud is
-//! asked a few things before the saves are scanned, and the user may change
-//! either meanwhile; a scan of the folder they left, or an upload to the line
-//! they left, would make a version of what they no longer want. It stops
-//! there ([`Withheld::Changed`]): the batch goes again from the start as the
+//! the game's saves are, and the line this device puts it on, which for a
+//! version new here may be another version's ([`crate::join::auto`], asked
+//! before it notes that anywhere). The cloud is asked a few things before
+//! the saves are scanned, and the user may change any of it meanwhile; a scan
+//! of the folder they left, or an upload to the line they left or never
+//! wanted, would make a version of what they no longer want. It stops there
+//! ([`Withheld::Changed`]): the batch goes again from the start as the
 //! settings are then, and the desktop app's own round leaves the game for
 //! this time.
 //!
@@ -35,8 +37,9 @@ pub enum Withheld {
     OtherCloud,
     /// The settings can't be read (why): nobody knows what may be uploaded.
     Unreadable(String),
-    /// Where the game's saves are, or the line this device puts it on,
-    /// changed while it was being synced ([`allowed`]).
+    /// Where the game's saves are, or the line this device puts it on (or
+    /// whether a version new here may share another's), changed while it was
+    /// being synced ([`allowed`]).
     Changed,
 }
 
@@ -95,14 +98,17 @@ pub(super) fn turn(ctx: &mut Ctx, key: &str) -> Result<GameEntry, Withheld> {
 /// Whether the settings still allow uploading `game` to the cloud `ctx` was
 /// opened with, as the sync goes by them: `game` and `ctx` are what it took
 /// ([`turn`], [`next_of`]), and its saves are still where they were, the
-/// line this device puts it on still the one it was.
+/// line this device puts it on still the one it was. So is whether a version
+/// new here may share another version's line by itself
+/// ([`AppConfig::cross_sync`]): only such a version goes by that, and any
+/// other game it catches goes again for nothing, which does no harm.
 pub(super) fn allowed(ctx: &Ctx, game: &GameEntry) -> Result<(), Withheld> {
     let now = settings()?;
     if now.cloud != ctx.cfg.cloud {
         return Err(Withheld::OtherCloud);
     }
     let listed = listed(&now, &game.key)?;
-    if place(listed) != place(game) || line(&now, listed) != line(&ctx.cfg, listed) {
+    if place(listed) != place(game) || line(&now, listed) != line(&ctx.cfg, listed) || now.cross_sync != ctx.cfg.cross_sync {
         return Err(Withheld::Changed);
     }
     Ok(())

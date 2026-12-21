@@ -869,47 +869,60 @@ pub(crate) fn target<'a>(cfg: &AppConfig, game: &GameEntry, versions: &'a [CardV
 /// a game that hasn't synced has its record looked for anyway, and both read
 /// the game records once. Otherwise it costs what [`fitting`] does, and
 /// noting the bindings on the line, once.
-pub(crate) fn auto(cfg: &AppConfig, cloud: &Cloud, game: &GameEntry) -> Option<GameEntry> {
+///
+/// `still` is asked before anything is noted, on the line or here: a sync
+/// that goes by the settings it started with (「全部同步」) stops when they
+/// no longer say the same ([`crate::sync::Withheld::Changed`]), and that is
+/// what this returns then. Bindings noted on the line are the version's from
+/// then on, on every device, as those any first device of a version notes.
+pub(crate) fn auto(cfg: &AppConfig, cloud: &Cloud, game: &GameEntry, still: &dyn Fn() -> Result<()>) -> Result<Option<GameEntry>> {
     // Nothing was settled or chosen for it yet.
     if !game.bind.is_empty() || game.record.is_some() || game.line.is_some() || !game.declined.is_empty() {
-        return None;
+        return Ok(None);
     }
     let key = game.key.as_str();
     let st = state::game(key);
     // Nor while a version that waits can't be read: one may (the sync then
     // stops on it).
     if st.line.is_some() || st.last_synced_id.is_some() || !st.pending.is_empty() || sync::anything_waits(key).unwrap_or(true) {
-        return None;
+        return Ok(None);
     }
     if cloud::is_device_line(&cloud.following(key)) {
-        return None;
+        return Ok(None);
     }
-    let versions = cloud.versions(key).ok()?;
+    let Ok(versions) = cloud.versions(key) else { return Ok(None) };
     let (def, kind) = (def_of(game), upgrade::line_kind(game));
     let me = versions.iter().find(|v| v.is(&def, Some(&kind)));
-    let at = target(cfg, game, &versions, me)?;
+    let Some(at) = target(cfg, game, &versions, me) else { return Ok(None) };
     // Its own line it finds by itself, unless the record named like its key
     // is another version's: two devices gave theirs one name.
     let own = me.is_some_and(|v| v.owns(at));
-    if own && cloud.line_path(key).ok()?.is_none_or(|there| at.reads(&there)) {
-        return None;
+    if own {
+        let Ok(Some(there)) = cloud.line_path(key) else { return Ok(None) };
+        if at.reads(&there) {
+            return Ok(None);
+        }
     }
     let binds = match library::binds_for(&at.line, &def, Some(&kind)) {
         _ if own => Vec::new(),
-        Some(map) => confirmed_here(game, at, map)?,
+        Some(map) => match confirmed_here(game, at, map) {
+            Some(binds) => binds,
+            None => return Ok(None),
+        },
         None => {
             let s = match fitting(cloud, game, at) {
                 Ok(Ok(s)) => s,
-                Ok(Err(_)) => return None,
+                Ok(Err(_)) => return Ok(None),
                 Err(e) => {
                     log(format!("{key}: looking at the saves of {} failed: {e:#}", at.record));
-                    return None;
+                    return Ok(None);
                 }
             };
             // Never into the Xbox app's containers unasked.
             if s.fit != Fit::Ready || s.binds.is_empty() || bind::has_wgs(&s.binds) {
-                return None;
+                return Ok(None);
             }
+            still()?;
             let bind = LineBind { def, kind: Some(kind), map: s.binds.clone(), extra: Default::default() };
             if let Err(e) = cloud.set_sync(&at.place.game, &[], &[(at.path().to_string(), bind)]) {
                 // The next device with such a version finds it out again.
@@ -918,20 +931,26 @@ pub(crate) fn auto(cfg: &AppConfig, cloud: &Cloud, game: &GameEntry) -> Option<G
             s.binds
         }
     };
-    let entry = change(key, |g| {
+    still()?;
+    let noted = change(key, |g| {
         g.record = Some(at.record.clone());
         g.bind = binds;
         g.line = (at.want != library::MAIN_LINE).then(|| at.want.clone());
-    })
-    .map_err(|e| log(format!("{key}: could not note the game's record: {e:#}")))
-    .ok()?;
+    });
+    let entry = match noted {
+        Ok(entry) => entry,
+        Err(e) => {
+            log(format!("{key}: could not note the game's record: {e:#}"));
+            return Ok(None);
+        }
+    };
     if let Some(set) = me.and_then(|v| v.choice.as_ref()) {
         let _ = state::update_game(key, |g| g.choice_at = Some(set.at));
     }
     cloud.know(&entry);
     cloud.follow(key, &at.want);
     log(format!("{key}: syncs with the saves of {} ({})", at.record, at.path()));
-    Some(entry)
+    Ok(Some(entry))
 }
 
 /// The bindings `map` a line has for versions like `game`, for this device:
