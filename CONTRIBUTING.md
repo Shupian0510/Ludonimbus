@@ -8,7 +8,7 @@
 
 | 分支 | 是什么 | 怎么改 |
 |---|---|---|
-| `main` | 已经发布的版本。项目首页、文档站、下载页都以它为准 | 只接受四种 PR：发版（来自 `release/*`；CI 放行之前仍来自 `dev`，见 [docs/release-process.md](docs/release-process.md#发一个版本)）、修已发布版本的严重问题（`hotfix/*`）、改已发布版本的文档（`docs/*`，只带说明、页面和截图）、只加或改规则及配套样例（`rules/*`，合并后直接发给用户，见 [docs/release-process.md](docs/release-process.md)） |
+| `main` | 已经发布的版本。项目首页、文档站、下载页都以它为准 | 只接受四种 PR：发版（来自 `release/x.y`，第一个 release 分支发完之前也可以来自 `dev`，见 [docs/release-process.md](docs/release-process.md#发一个版本)）、修已发布版本的严重问题（`hotfix/*`）、改已发布版本的文档（`docs/*`，只带说明、页面和截图）、只加或改规则及配套样例（`rules/*`，合并后直接发给用户，见 [docs/release-process.md](docs/release-process.md)） |
 | `dev` | 下一个版本。所有新改动都先进这里 | PR，检查通过后合并。涉及存档或用户数据的要先审查 |
 | `release/x.y` | 正在测试的版本，只收测试中发现的问题的修复、更新日志和文档 | 维护者确认范围后从 `dev` 拉。PR，检查通过后合并，代码改动都要先审查 |
 | `hotfix/x.y.z` | 已发布版本的补丁，只修等不到下一个版本的严重问题 | 从 `main` 拉。PR，检查通过后合并，代码改动都要先审查 |
@@ -71,7 +71,7 @@ How to build and test: [docs/development.md](docs/development.md). How releases 
 
 **Branches**
 
-- `main` is the released version. The project page, the documentation site and the downloads follow it. It only takes four kinds of pull requests: a release (from `release/*`; from `dev` until CI lets release branches in, see [docs/release-process.md](docs/release-process.md#发一个版本)), a fix of a serious problem in the released version (`hotfix/*`), a correction of its documentation (`docs/*`: guides, pages and pictures only), a change of rules and their fixtures only (`rules/*`: merging publishes them to the installed programs, see [docs/release-process.md](docs/release-process.md)).
+- `main` is the released version. The project page, the documentation site and the downloads follow it. It only takes four kinds of pull requests: a release (from `release/x.y`, or from `dev` until the first release branch has shipped, see [docs/release-process.md](docs/release-process.md#发一个版本)), a fix of a serious problem in the released version (`hotfix/*`), a correction of its documentation (`docs/*`: guides, pages and pictures only), a change of rules and their fixtures only (`rules/*`: merging publishes them to the installed programs, see [docs/release-process.md](docs/release-process.md)).
 - `dev` is the next version. All new work goes here first.
 - `release/x.y` is the version under test, cut from `dev` once the maintainer agrees on its scope. It only takes fixes for what testing finds, changelog and documentation.
 - `hotfix/x.y.z` is a patch of the released version, cut from `main`, for a serious problem that can't wait for the next version.

@@ -53,9 +53,11 @@ git switch -c ci/merge-release-1.2 origin/dev
 git merge origin/release/1.2                    # 冲突时保留 dev 的版本号
 #    提 PR 到 dev，合并方式选 Create a merge commit
 
-# 5. 在 release/1.2 上把 CHANGELOG.md 的 1.2.0 一节整理成发布说明（中英文），然后提发版 PR
-gh pr create --base main --head release/1.2 --title "Release 1.2.0"
-#    合并方式选 Create a merge commit（不要 squash，否则 dev 和 main 的历史会分叉）。合并后 release 分支自动删除
+# 5. 在 release/1.2 上把 CHANGELOG.md 的 1.2.0 一节整理成发布说明（中英文），然后提发版 PR：release/1.2 → main。
+#    脚本会检查分支名和版本号是否对得上、更新日志和测试
+git switch release/1.2; git pull
+./scripts/release.ps1
+#    维护者批准后合并，方式选 Create a merge commit（不要 squash，否则 dev 和 main 的历史会分叉）。合并后 release 分支自动删除
 
 # 6. 在 main 上打标签并推送，GitHub Actions 接手编译、签名和发布
 git switch main; git pull
@@ -69,7 +71,7 @@ git merge origin/main                           # 保留 dev 的版本号；更�
 
 合回都从目标分支新开一个临时分支做合并再提 PR：仓库开着「合并后自动删除分支」，直接拿 release 分支提 PR 会把它删掉。
 
-**还没改好的部分（未决）**　CI 现在只放行 `dev`、`hotfix/*`、`docs/*` 和 `rules/*` 合进 `main`，第 5 步的 PR 会被拒绝；`./scripts/release.ps1` 也只认 `dev`。这两处改好并合进 `dev` 之后，才能拉第一个 release 分支。在那之前发版仍按旧做法：`gh workflow run release.yml --ref dev` 打候选版，`./scripts/release.ps1` 提 `dev → main` 的发版 PR（Create a merge commit），打标签后把 `main` 合回 `dev`，再用 `./scripts/bump-version.ps1` 升版本号。
+第一个 release 分支发完之前，CI 和 `./scripts/release.ps1` 仍接受旧做法：在 `dev` 上打候选版，从 `dev` 直接提发版 PR，发布后把 `main` 合回 `dev` 再升版本号。之后去掉。
 
 配置了 SignPath 代码签名后，第 6 步的 Actions 中途会停下两次，等你在 SignPath 里批准签名请求（先是程序，再是安装包），见 [code-signing.md](code-signing.md#3-每次发版)。
 
@@ -92,7 +94,7 @@ Release 的说明是 CHANGELOG.md 的那一节，后面在 `---` 之后附上每
 2. 第一个 PR 提到 hotfix 分支：`./scripts/bump-version.ps1 -Version 1.2.1` 升补丁号，删掉空的「- 」行，写好中英文更新日志。
 3. 修复从 hotfix 分支拉分支，只修这一个问题，PR 回 hotfix 分支（Squash and merge）。`dev` 上已经修好的，用 `git cherry-pick -x <提交>` 搬过来，搬不动再写最小的修复。
 4. `gh workflow run release.yml --ref hotfix/1.2.1` 打候选版，在真机上验证受影响的场景。
-5. 提 PR `hotfix/1.2.1 → main`，维护者批准后 Squash and merge，然后在 `main` 上 `./scripts/release.ps1 -Tag`。
+5. 在 `hotfix/1.2.1` 上运行 `./scripts/release.ps1`，提 `hotfix/1.2.1 → main` 的 PR。维护者批准后 Squash and merge，然后在 `main` 上 `./scripts/release.ps1 -Tag`。
 6. 把 `main` 合回 `dev`，有正在测试的 release 分支也合进去，让修复进后面的版本。各开一个临时分支做合并，PR 用 Create a merge commit。目标分支的版本号保持不变，更新日志两边的小节都留下，按版本从新到旧排。
 
 ## 只发规则（不发版）
@@ -237,9 +239,9 @@ Linux 下载包只有一份构建定义（[`linux-package.yml`](../.github/workf
 
 - **Branches.** `main` is the released version: the README, the documentation site and the downloads follow it. `dev` is the next version: all new work lands there by pull request, and its version number is the release it goes into. `release/x.y` is the version under test, cut from `dev` once the maintainer agrees on its scope; it only takes fixes for what testing finds, changelog and documentation. `hotfix/x.y.z` is a patch of the released version, cut from `main`. All four change only by pull request with the `ok` check; rulesets enforce this on `main` and `dev`, while `release/*` and `hotfix/*` have none yet. When to ship a patch, who decides and how changes are reviewed: [branches and releases](pm.md#分支与发版).
 - **Three kinds of builds.** A *development build* (`1.0.0-dev.N`) for every merge into `dev`, as a 30-day workflow artifact of the CI run. A *release candidate* (`1.0.0-rc.N`) when the Release workflow is run by hand on a release or hotfix branch: the same workflow as a release, without SignPath and without publishing, kept 14 days. A *release* (`1.0.0`) when a `v1.0.0` tag is pushed on `main`. Only releases are on the Releases page and offered by the auto-updater. `scripts/set-build-version.ps1` adds the suffix at build time; it is never committed.
-- **Releasing.** Push `release/x.y` from `dev` and raise `dev` to the next minor version right away (`./scripts/bump-version.ps1`, then remove its empty `- ` lines; no other pull request into `dev` until that one is in) → fixes go into `release/x.y` by pull request (squash) and are merged back into `dev` from time to time → `gh workflow run release.yml --ref release/x.y` for candidates → tidy the changelog section, then a pull request `release/x.y → main` merged with **Create a merge commit** → on `main`, `./scripts/release.ps1 -Tag` → merge `main` back into `dev`. Merges back always go through a temporary branch made from the target, because merging a pull request deletes its branch. Not done yet: CI only lets `dev`, `hotfix/*`, `docs/*` and `rules/*` into `main`, and `release.ps1` only accepts `dev`; until both are fixed on `dev`, releases still go `dev → main` as before.
+- **Releasing.** Push `release/x.y` from `dev` and raise `dev` to the next minor version right away (`./scripts/bump-version.ps1`, then remove its empty `- ` lines; no other pull request into `dev` until that one is in) → fixes go into `release/x.y` by pull request (squash) and are merged back into `dev` from time to time → `gh workflow run release.yml --ref release/x.y` for candidates → tidy the changelog section, then `./scripts/release.ps1` on `release/x.y` checks that the branch name and the version agree and opens the pull request `release/x.y → main`, merged with **Create a merge commit** once the maintainer approves → on `main`, `./scripts/release.ps1 -Tag` → merge `main` back into `dev`. Merges back always go through a temporary branch made from the target, because merging a pull request deletes its branch. Until the first release branch has shipped, CI and `release.ps1` still accept a release straight from `dev`, the way it was done before.
 - **Rules only.** Branch `rules/*` from `main` and target `main`. CI checks both paths of a rename, additions and deletions. Only ordinary rule files in `adapters/*.yaml`, `adapters/achievements/*.json`, `rules/games/*.yaml` and matching game fixtures are eligible. See the [file policy](../scripts/check-engineering.mjs) for fixture formats. Merging publishes the rules. Merge main back into dev and into a release branch under test. Changes requiring program support go through dev.
-- **Hotfix.** Push `hotfix/x.y.z` from `main`; its first pull request bumps the patch version and writes the changelog; fixes go in by pull request, cherry-picked from `dev` where they exist; test a candidate built from the branch; pull request into `main` (squash) once the maintainer approves, tag, then merge `main` back into `dev` and into a release branch under test, keeping each target's own version.
+- **Hotfix.** Push `hotfix/x.y.z` from `main`; its first pull request bumps the patch version and writes the changelog; fixes go in by pull request, cherry-picked from `dev` where they exist; test a candidate built from the branch; `./scripts/release.ps1` on it opens the pull request into `main`, squashed once the maintainer approves; tag, then merge `main` back into `dev` and into a release branch under test, keeping each target's own version.
 - **Documentation site.** Deployed from `main`. Documentation of new features goes into `dev` with the feature and goes live with the release; corrections for the released version go through `docs/*` into `main`. CI lets such a pull request carry only `README.md`, `README.zh-CN.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `rules/README.md`, Markdown in `docs/` and `website/`, and `.png` or `.webp` pictures in `website/public/screenshots/` and `website/public/showcase/`. The site's configuration, theme, scripts, packages and icons go through `dev` or `hotfix/*`.
 - **Checks.** `meta` and `ok` run for every change. The tests and builds are skipped only when none of the changed paths can end up in a program or package (`needsBuild` in the [checks](../scripts/check-engineering.mjs)). A pull request is compared with the commit it is merged onto, a push with the commit before it; with neither, everything runs. A pull request uses the workflow and scripts of its merge result, so a check changed on `dev` applies to the release pull request at once and to other pull requests into `main` after that release. Pushes to `release/*` and `hotfix/*` run no CI; every pull request into them was checked in full.
 - **Release contents.** Windows installer, its updater signature and `latest.json` (for ARM with two entries: `linux-aarch64-v2` is the AppImage, `linux-aarch64` what 1.1.1 and older update with, see `scripts/updater-linux.mjs`); one AppImage per architecture (x86_64, aarch64), which installs itself; `Ludonimbus-X.Y.Z-aarch64.in-app-update`, which nobody downloads by hand: 1.1.1 and older can't put an AppImage in place in DroidDeck, so on ARM they download this and it does (`core::old_update`); `Ludonimbus-decky.zip`. The release text is the CHANGELOG section followed, after a `---`, by each platform's download link and install guide (`scripts/release-downloads.mjs`, also used for the Discord posts). The Linux tarball stays a CI artifact (the Flatpak job uses it). Code signing through SignPath pauses the release twice for approval (see [code-signing.md](code-signing.md)).

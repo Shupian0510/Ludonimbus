@@ -71,7 +71,7 @@ E4～E6 只有在 E1 测出具体耗时原因且范围已确认时才启动。�
 
 攒到一组值得发的改动，就从 `dev` 拉 release 分支测试；已发布版本出了严重问题，单独发补丁。规则见[分支与发版](../pm.md#分支与发版)。大约每 2～4 周看一次该不该发，不再等整条路线图做完。
 
-1.2.0 是第一个用 release 分支发的版本，包含 `dev` 上已经完成的改动，以及正在审查的 B2（[#294](https://github.com/Shupian0510/Ludonimbus/issues/294)）和 Steam 云同步被关掉后没人同步的修复（[#344](https://github.com/Shupian0510/Ludonimbus/issues/344)、[#327](https://github.com/Shupian0510/Ludonimbus/issues/327)）。它们合入后拉 `release/1.2`，`dev` 升到 1.3.0。拉分支前要先做完两件事：CI 和发版脚本放行 release 分支（[发布流程](../release-process.md#发一个版本)里的未决项），维护者给 `release/*`、`hotfix/*` 加分支规则。
+1.2.0 是第一个用 release 分支发的版本，包含 `dev` 上已经完成的改动，以及正在审查的 B2（[#294](https://github.com/Shupian0510/Ludonimbus/issues/294)）和 Steam 云同步被关掉后没人同步的修复（[#344](https://github.com/Shupian0510/Ludonimbus/issues/344)、[#327](https://github.com/Shupian0510/Ludonimbus/issues/327)）。它们合入后拉 `release/1.2`，`dev` 升到 1.3.0。拉分支前，维护者要先给 `release/*`、`hotfix/*` 加分支规则（见[发布流程](../release-process.md#仓库设置)）。
 
 分几步交付的方向，例如 B3、B4、F 和 D1～D4，在工单里写明每一步怎样保持可发布，做法见[让 dev 随时能发](../pm.md#让-dev-随时能发)。
 
