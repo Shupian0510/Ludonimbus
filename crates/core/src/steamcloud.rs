@@ -118,7 +118,14 @@ fn busy(game: &GameEntry) -> Option<String> {
 fn steam_says(root: Option<&Path>, link: &StoreLink, report: Option<&AppReport>) -> AppCloud {
     let files = root.map(|r| steam::app_cloud(r, &link.account, link.appid)).unwrap_or_default();
     match report {
-        Some(r) => AppCloud { sync_state: files.sync_state, used: r.available, enabled: r.app_enabled, global: r.account_enabled, switches: files.switches },
+        Some(r) => AppCloud {
+            sync_state: files.sync_state,
+            used: r.available,
+            enabled: r.app_enabled,
+            global: r.account_enabled,
+            switches: files.switches,
+            synced_here: files.synced_here,
+        },
         None => files,
     }
 }
@@ -259,14 +266,21 @@ pub struct StoreStatus {
     /// A Steam plugin connected to this program can change Steam's settings
     /// of the game: what it can do. `None` without one (or an older plugin).
     pub plugin: Option<Caps>,
-    /// Steam Cloud is off for the game for Ludonimbus's sake
+    /// Steam Cloud is off for the game for Ludonimbus's sake, or may be
     /// ([`gives_cloud_back`]), and its switch reads off now, or only
     /// Steam's files that can't tell say it is on (from before that, or not
     /// readable; no plugin says how it is: it may be off still): it goes on
-    /// again when the game leaves the library, if a plugin can turn it
-    /// ([`cloud_back`]). A game backup only like this is a hand-over that
-    /// went no further.
+    /// again when the game leaves the library, if a plugin can turn it and
+    /// it is known to be off for Ludonimbus's sake ([`cloud_back`]). A game
+    /// backup only like this is a hand-over that went no further.
     pub cloud_off_for_ludonimbus: bool,
+    /// Of those ([`StoreStatus::cloud_off_for_ludonimbus`]): whether it is
+    /// off for Ludonimbus's sake can't be told just now
+    /// ([`cloud_back_due`]), a game it syncs with no note whose Steam
+    /// settings that would say can't be read (Steam may be writing them).
+    /// It isn't turned on as the game leaves the library, as the user may
+    /// have turned it off: they are asked to look ([`CloudBack::Unsure`]).
+    pub cloud_back_unsure: bool,
 }
 
 pub fn status(cfg: &AppConfig, game: &GameEntry) -> Result<StoreStatus> {
@@ -278,10 +292,13 @@ pub fn status(cfg: &AppConfig, game: &GameEntry) -> Result<StoreStatus> {
         let options = options_now(root.as_deref(), link, report.as_ref());
         steam::wrapper_health(options.as_deref(), &game.key, &paths::runner_exe())
     });
+    let due = cloud_back_due(cfg, link);
+    let off = may_be_off(link, due, report.as_ref(), &cloud);
     Ok(StoreStatus {
         mode: state(game),
         synchronized: report.as_ref().and_then(AppReport::synced).unwrap_or_else(|| cloud.synchronized()),
-        cloud_off_for_ludonimbus: gives_cloud_back(cfg, game) && (cloud.used && !cloud.enabled || cant_tell(link, report.as_ref(), &cloud)),
+        cloud_off_for_ludonimbus: off,
+        cloud_back_unsure: off && due.is_none(),
         sync_state: cloud.sync_state,
         cloud_enabled: cloud.enabled,
         cloud_used: cloud.used,
@@ -292,16 +309,48 @@ pub fn status(cfg: &AppConfig, game: &GameEntry) -> Result<StoreStatus> {
     })
 }
 
-/// Steam Cloud is off for the game for Ludonimbus's sake, and is to go on
-/// again when Ludonimbus lets go of it ([`cloud_back`]): noted when it was
-/// taken over or a hand-over turned the switch off
+/// Whether Steam Cloud is off for the game for Ludonimbus's sake, and is to
+/// go on again when Ludonimbus lets go of it ([`cloud_back`]): noted when it
+/// was taken over or a hand-over turned the switch off
 /// ([`StoreLink::cloud_turned_off`]). A managed game an older version took
-/// over has no note: Steam's files saying that Steam Cloud keeps it on this
-/// device counts for that. Not a game managed from the start because Steam
-/// Cloud never kept it.
+/// over has no note: that Steam synced it with Steam Cloud on this device
+/// counts for that ([`steam::AppCloud::synced_here`]). Not a game managed
+/// from the start because Steam never synced it here, though the user may
+/// have turned its switch off. `None` when that can't be told: a managed
+/// game with no note whose Steam files that would say can't be read just
+/// now (Steam may be writing them). Not guessed then: turning Steam Cloud
+/// on against the user's own switch could have Steam put older saves from
+/// its cloud in place of the ones here.
+fn cloud_back_due(cfg: &AppConfig, link: &StoreLink) -> Option<bool> {
+    if link.cloud_turned_off {
+        return Some(true);
+    }
+    if link.mode != StoreMode::Managed {
+        return Some(false);
+    }
+    steam::root(cfg).map_or(Some(false), |r| steam::app_cloud(&r, &link.account, link.appid).synced_here)
+}
+
+/// Steam Cloud is, or may be, off for the game for Ludonimbus's sake
+/// ([`cloud_back_due`]): Ludonimbus doesn't just stop syncing it
+/// ([`may_stop_syncing`]), and the window says so ([`StoreStatus`]).
 pub fn gives_cloud_back(cfg: &AppConfig, game: &GameEntry) -> bool {
-    let Some(link) = &game.store else { return false };
-    link.cloud_turned_off || link.mode == StoreMode::Managed && steam::root(cfg).is_some_and(|r| steam::app_cloud(&r, &link.account, link.appid).used)
+    game.store.as_ref().is_some_and(|link| cloud_back_due(cfg, link) != Some(false))
+}
+
+/// Whether Steam Cloud of a game is off for Ludonimbus's sake, or may be
+/// (`due`, [`cloud_back_due`]), and reads off now, or may be off: as a
+/// plugin that still polls says (`report`), else as Steam's files say, or
+/// they can't tell ([`cant_tell`]). When whose sake it is off for can't be
+/// told (`None`), whether Steam Cloud keeps the game can't be either (the
+/// settings that would say weren't read whole): a switch that reads off
+/// in Steam's files counts then.
+fn may_be_off(link: &StoreLink, due: Option<bool>, report: Option<&AppReport>, cloud: &AppCloud) -> bool {
+    let off = cloud.used && !cloud.enabled || cant_tell(link, report, cloud);
+    match due {
+        Some(due) => due && off,
+        None => off || report.is_none() && !cloud.enabled,
+    }
 }
 
 /// Whether Ludonimbus may stop syncing a game by turning its `auto_sync`
@@ -337,20 +386,41 @@ pub enum CloudBack {
     /// off, or not readable), or Steam didn't. The user looks in Steam and
     /// turns it on, or nothing keeps the saves.
     Off,
+    /// Off, or not known to be on, and whether it is off for Ludonimbus's
+    /// sake can't be told just now ([`cloud_back_due`]): nothing is turned,
+    /// the user may have turned it off. The user looks in Steam, and turns
+    /// it on if it was turned off for Ludonimbus.
+    Unsure,
 }
 
 /// Steam Cloud on again for a game that leaves the library while it is off
-/// for Ludonimbus's sake ([`gives_cloud_back`]): through the Steam plugin of
+/// for Ludonimbus's sake ([`cloud_back_due`]): through the Steam plugin of
 /// its account (`hands`), which reads the switch first (it is a toggle).
 /// Only the game's own switch, as a hand-back turns it. Without a plugin
-/// nothing is turned: the window said so before ([`StoreStatus`]).
+/// nothing is turned: the window said so before ([`StoreStatus`]). Nor when
+/// it can't be told whether it is off for Ludonimbus's sake: the plugin
+/// only reads the switch then ([`CloudBack::Unsure`]).
 pub fn cloud_back(cfg: &AppConfig, game: &GameEntry, hands: HandsFor) -> CloudBack {
-    let Some(link) = game.store.as_ref().filter(|_| gives_cloud_back(cfg, game)) else { return CloudBack::AsItWas };
-    let Some(hands) = hands(&link.account) else {
-        let root = steam::root(cfg);
-        let files = root.as_deref().map(|r| steam::app_cloud(r, &link.account, link.appid)).unwrap_or_default();
-        let off = files.used && !files.enabled || cant_tell(link, None, &files);
-        return if off { CloudBack::Off } else { CloudBack::AsItWas };
+    let Some(link) = game.store.as_ref() else { return CloudBack::AsItWas };
+    let due = cloud_back_due(cfg, link);
+    if due == Some(false) {
+        return CloudBack::AsItWas;
+    }
+    let hands = hands(&link.account);
+    let files = || steam::root(cfg).map(|r| steam::app_cloud(&r, &link.account, link.appid)).unwrap_or_default();
+    if due.is_none() {
+        let off = match hands.as_ref().map(|h| h.read(&link.account, link.appid)) {
+            Some(Ok(r)) => r.available && !r.app_enabled,
+            _ => may_be_off(link, None, None, &files()),
+        };
+        if !off {
+            return CloudBack::AsItWas;
+        }
+        log(format!("{}: Steam Cloud is off, or may be, and whether for Ludonimbus's sake can't be told (Steam's files can't be read just now): not turned on as the game leaves the library; the user is asked to look", game.key));
+        return CloudBack::Unsure;
+    }
+    let Some(hands) = hands else {
+        return if may_be_off(link, due, None, &files()) { CloudBack::Off } else { CloudBack::AsItWas };
     };
     match hands.read(&link.account, link.appid) {
         Ok(r) if !r.available || r.app_enabled => return CloudBack::AsItWas,

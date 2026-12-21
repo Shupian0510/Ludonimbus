@@ -1929,11 +1929,14 @@ export const game = {
     removeCloudOn: "这个游戏的 Steam 云存档会重新打开；Steam 问保留哪一份存档时，选本机的。",
     /** 同上，但没有 Steam 插件能打开它（Steam 的文件说关着，或说明不了）。 */
     removeCloudOff: "这个游戏的 Steam 云存档是为 Ludonimbus 关掉的，不再管理以后没有谁同步它的存档：请到 Steam 里看一下，关着就重新打开（属性 → 通用 → 「在 Steam 云中保留游戏存档」）。",
+    /** 说不清它的 Steam 云存档是不是为 Ludonimbus 关掉的（Steam 的设置文件这会儿读不出来），可能是用户自己关的：不替用户打开。 */
+    removeCloudUnsure: "Steam 的设置文件这会儿读不出来，没能确认这个游戏的 Steam 云存档是不是为 Ludonimbus 关掉的，所以不会替你打开。不再管理以后请到 Steam 里看一下：如果它关着，又是当初为 Ludonimbus 关的，就重新打开（属性 → 通用 → 「在 Steam 云中保留游戏存档」）；是你自己关的就不用管。",
     nameHint: "只是显示的名字（Ludonimbus 和 Steam 里），随时可以改；找存档、配封面、认出其他版本按它原来的名字。",
     nameMatched: (title: string) => `只是显示的名字（Ludonimbus 和 Steam 里），随时可以改；找存档、配封面、认出其他版本按它原来的名字「${title}」。`,
     removed: "已不再管理，本机的存档文件还在原处",
     removedCloudOn: "已不再管理。Steam 云存档已重新打开，Steam 问保留哪一份时选本机的",
     removedCloudOff: "已不再管理，但没能确认这个游戏的 Steam 云存档已重新打开：请到 Steam 里看一下，关着就打开（属性 → 通用）",
+    removedCloudUnsure: "已不再管理。没能确认它的 Steam 云存档是不是为 Ludonimbus 关掉的，所以没有替你打开：如果是，请到 Steam 里重新打开（属性 → 通用）",
     autoSync: "自动同步",
     autoSyncHint: "关闭后，启动/退出游戏时不再同步（手动操作仍可用）。",
     uploadWhen: "上传时机",

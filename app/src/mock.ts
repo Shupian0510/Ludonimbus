@@ -1636,6 +1636,7 @@ function mockSteamStatus(key: string): SteamCloudStatus {
     cloudEnabled: a?.cloudEnabled ?? true,
     cloudUsed: a?.cloudUsed ?? true,
     cloudOffForLudonimbus: !!a && a.state !== "backup" && a.state !== "steam" && a.cloudUsed && !a.cloudEnabled,
+    cloudBackUnsure: false,
     globalEnabled: true,
     steamRunning: true,
     wrapper: a?.state === "managed" && !mockNoWrapper.has(key) ? "ok" : null,

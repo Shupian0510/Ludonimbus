@@ -30,12 +30,21 @@ wrapper: SteamWrapperHealth | null,
  */
 plugin: SteamPluginCaps | null, 
 /**
- * Steam Cloud is off for the game for Ludonimbus's sake
+ * Steam Cloud is off for the game for Ludonimbus's sake, or may be
  * ([`gives_cloud_back`]), and its switch reads off now, or only
  * Steam's files that can't tell say it is on (from before that, or not
  * readable; no plugin says how it is: it may be off still): it goes on
- * again when the game leaves the library, if a plugin can turn it
- * ([`cloud_back`]). A game backup only like this is a hand-over that
- * went no further.
+ * again when the game leaves the library, if a plugin can turn it and
+ * it is known to be off for Ludonimbus's sake ([`cloud_back`]). A game
+ * backup only like this is a hand-over that went no further.
  */
-cloudOffForLudonimbus: boolean, };
+cloudOffForLudonimbus: boolean, 
+/**
+ * Of those ([`StoreStatus::cloud_off_for_ludonimbus`]): whether it is
+ * off for Ludonimbus's sake can't be told just now
+ * ([`cloud_back_due`]), a game it syncs with no note whose Steam
+ * settings that would say can't be read (Steam may be writing them).
+ * It isn't turned on as the game leaves the library, as the user may
+ * have turned it off: they are asked to look ([`CloudBack::Unsure`]).
+ */
+cloudBackUnsure: boolean, };

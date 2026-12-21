@@ -2647,6 +2647,108 @@ fn taken_over_by_an_older_version_steam_cloud_goes_on_again() {
     assert_eq!(seen, [(true, true, true, CloudBack::On, true), (true, true, true, CloudBack::Off, false)]);
 }
 
+/// A game Ludonimbus syncs from the start, as Steam never synced it here
+/// (its developer gave it Steam Cloud; the user turned its switch off): its
+/// Steam Cloud isn't off for Ludonimbus's sake, and it leaves the library as
+/// it is, also with a plugin connected. Also while Steam's files can't be
+/// read just now (held open, or written halfway). Steam's switch file that
+/// can't be read reads on, and its settings that can't be read read as
+/// "synced here": that made the game look like one an older version took
+/// over, and the plugin turned Steam Cloud on against the user's own switch
+/// (Steam could then ask which saves to keep, and older ones from its cloud
+/// take the place of the ones here). The switch file doesn't matter: the
+/// settings say Steam never synced it. Without the settings, whether it is
+/// off for Ludonimbus's sake can't be told: nothing is turned, the window
+/// says so before, and the user is asked to look in Steam.
+#[test]
+fn steam_cloud_the_user_turned_off_stays_off() {
+    let (_one, tmp, _runner) = bench();
+    let ufs = r#""appinfo" { "ufs" { "quota" "1000" "maxnumfiles" "10" "savefiles" { "0" { "root" "gameinstall" "path" "Saves" "pattern" "*.dat" } } } }"#;
+    let off = GAME_OFF.replace(&format!("\"{APPID}\""), &format!("\"{OTHER}\""));
+    // The file that can't be read, held open (or written halfway), with a
+    // plugin connected (or not), and whether it can be told.
+    for (name, file, held, plugin, unsure) in [
+        ("R", "", false, true, false),
+        ("S", "shared", true, true, false),
+        ("SC", "shared", false, true, false),
+        ("L", "local", true, true, true),
+        ("LC", "local", false, true, true),
+        ("LN", "local", true, false, true),
+    ] {
+        let store = Logged::default();
+        let d = Device::new(tmp.path(), &store, name);
+        let dir = d.steam.root.join("appcache");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("appinfo.vdf"), ludonimbus_core::appinfo::write_for_tests(&[(OTHER, ufs)])).unwrap();
+        d.steam.set_shared(&off);
+        let entry = steamcloud::add(&d.cfg(), ACCOUNT, OTHER, FoundChoice::default(), false).unwrap();
+        let link = entry.store.clone().unwrap();
+        assert_eq!((link.mode, link.cloud_turned_off), (StoreMode::Managed, false), "{name}");
+        let hands = Arc::new(FakeHands::new(false));
+        hands.now.lock().unwrap().app_enabled = false;
+        let path = match file {
+            "shared" => Some(steam::sharedconfig_path(&d.steam.root, ACCOUNT)),
+            "local" => Some(steam::localconfig_path(&d.steam.root, ACCOUNT)),
+            _ => None,
+        };
+        let (status, back) = {
+            let _held = path.clone().filter(|_| held).map(Unreadable::now);
+            if let Some(path) = path.as_ref().filter(|_| !held) {
+                let whole = fs::read_to_string(path).unwrap();
+                let cut = whole.find("\"CloudEnabled\"").or_else(|| whole.find("\"apps\"")).unwrap();
+                fs::write(path, &whole[..cut]).unwrap();
+            }
+            let status = steamcloud::status(&d.cfg(), &entry).unwrap();
+            (status, games::remove_with(&entry.key, &removal_hands(plugin.then_some(&hands))).unwrap())
+        };
+        assert_eq!((status.cloud_off_for_ludonimbus, status.cloud_back_unsure), (unsure, unsure), "{name}");
+        let calls = hands.calls();
+        assert!(!hands.now().app_enabled && !calls.contains(&"cloud true".to_string()), "{name}: turned on against the user's own switch: {calls:?}");
+        assert_eq!(back, if unsure { CloudBack::Unsure } else { CloudBack::AsItWas }, "{name}");
+    }
+}
+
+/// A game an older version took over (no note) leaves the library while
+/// Steam's settings can't be read: that Steam synced it here, which says
+/// Steam Cloud was turned off for Ludonimbus, is still known by the list of
+/// its files in the cloud (`remotecache.vdf`), and Steam Cloud goes on
+/// again through the plugin. Without that list it can't be told: the plugin
+/// only reads the switch, and the user is asked to look.
+#[test]
+fn taken_over_by_an_older_version_while_steams_settings_cant_be_read() {
+    let (_one, tmp, _runner) = bench();
+    for (name, cache) in [("K", true), ("N", false)] {
+        let (d, _) = about_to_hand_over(tmp.path(), &format!("Q{name}"), Before::PlayedOn, Way::File);
+        d.steam.set_shared(GAME_OFF);
+        d.take_over(false).unwrap();
+        // As an older version wrote the entry.
+        games::update_game(KEY, |g| {
+            if let Some(s) = g.store.as_mut() {
+                s.cloud_turned_off = false;
+            }
+            Ok(())
+        })
+        .unwrap();
+        if cache {
+            write(&d.steam.userdata().join(APPID.to_string()).join("remotecache.vdf"), &format!("\"{APPID}\"\n{{\n}}\n"));
+        }
+        let hands = Arc::new(FakeHands::new(true));
+        hands.now.lock().unwrap().app_enabled = false;
+        let (unsure, back) = {
+            let _held = Unreadable::now(steam::localconfig_path(&d.steam.root, ACCOUNT));
+            let status = steamcloud::status(&d.cfg(), &d.entry()).unwrap();
+            assert!(status.cloud_off_for_ludonimbus, "{name}");
+            (status.cloud_back_unsure, games::remove_with(KEY, &removal_hands(Some(&hands))).unwrap())
+        };
+        let calls = hands.calls();
+        if cache {
+            assert_eq!((unsure, back, calls), (false, CloudBack::On, vec!["read".to_string(), "cloud true".into()]), "{name}");
+        } else {
+            assert_eq!((unsure, back, calls), (true, CloudBack::Unsure, vec!["read".to_string()]), "{name}");
+        }
+    }
+}
+
 /// Taken over, and then not synced by Ludonimbus (`auto_sync` off), as older
 /// versions left a game when 「同步」 was stopped without giving it back to
 /// Steam Cloud (#327): nobody syncs it, and the clients are told so

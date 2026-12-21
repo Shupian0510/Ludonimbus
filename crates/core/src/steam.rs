@@ -1130,6 +1130,17 @@ fn read_shared(path: &Path) -> (Option<vdf::Text>, Switches) {
     (doc, if whole { Switches::Read(written) } else { Switches::Unknown })
 }
 
+/// `localconfig.vdf` at `path`, as far as it can be read, and whether it
+/// was read whole: every block in it closed and Steam's outermost block
+/// there. Steam rewrites it often; one it is writing may lack a game's
+/// block.
+fn read_local(path: &Path) -> (Option<vdf::Text>, bool) {
+    let Ok(text) = std::fs::read_to_string(path) else { return (None, false) };
+    let doc = vdf::parse_text(&text).ok();
+    let whole = vdf::text_well_formed(&text) && doc.as_ref().is_some_and(|d| d.get(LOCAL_APPS[0]).is_some());
+    (doc, whole)
+}
+
 /// What Steam's files say about Steam Cloud and one game.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -1151,12 +1162,20 @@ pub struct AppCloud {
     /// What the switches were read from.
     #[serde(skip)]
     pub switches: Switches,
+    /// Steam has synced the game with Steam Cloud on this device, as its
+    /// files were read: its settings have a `cloud` block for the game, or
+    /// it keeps the list of the game's files in the cloud
+    /// (`remotecache.vdf`). Nothing is assumed, unlike [`AppCloud::used`]:
+    /// `None` when neither is there and the settings couldn't be read whole
+    /// (missing, held open, or written halfway).
+    #[serde(skip)]
+    pub synced_here: Option<bool>,
 }
 
 impl Default for AppCloud {
     /// What is assumed without proof: Steam Cloud is on.
     fn default() -> Self {
-        AppCloud { sync_state: None, used: true, enabled: true, global: true, switches: Switches::NoFile }
+        AppCloud { sync_state: None, used: true, enabled: true, global: true, switches: Switches::NoFile, synced_here: None }
     }
 }
 
@@ -1203,15 +1222,17 @@ pub fn played_apps(root: &Path) -> std::collections::HashSet<u32> {
 /// Steam Cloud or a switch is off.
 pub fn app_cloud(root: &Path, account: &str, appid: u32) -> AppCloud {
     let id = appid.to_string();
-    let local = read_text(&localconfig_path(root, account));
+    let (local, local_whole) = read_local(&localconfig_path(root, account));
     let block = local.as_ref().and_then(|d| LOCAL_APPS.iter().copied().chain([id.as_str(), "cloud"]).try_fold(d, |t, k| t.get(k)));
     let sync_state = block.and_then(|c| c.get("last_sync_state")).and_then(vdf::Text::as_str).map(str::to_string);
-    let synced = local.is_none() || block.is_some() || root.join("userdata").join(account).join(&id).join("remotecache.vdf").is_file();
+    let seen = block.is_some() || root.join("userdata").join(account).join(&id).join("remotecache.vdf").is_file();
+    let synced_here = if seen { Some(true) } else { local_whole.then_some(false) };
+    let synced = local.is_none() || seen;
     let (shared, switches) = read_shared(&sharedconfig_path(root, account));
     let steam = shared.as_ref().and_then(|d| SHARED_STEAM.iter().try_fold(d, |t, k| t.get(k)));
     let (enabled, global) = (!game_cloud_off(steam, appid), !global_cloud_off(steam));
     let used = synced || (enabled && global && crate::appinfo::cloud(root, appid).is_some_and(|c| c.has_room()));
-    AppCloud { sync_state, used, enabled, global, switches }
+    AppCloud { sync_state, used, enabled, global, switches, synced_here }
 }
 
 /// Whether Steam Cloud is on for the account as a whole (its switch for
@@ -1682,12 +1703,22 @@ mod tests {
         // No sharedconfig.vdf: on.
         let (_t, root) = steam_files(&local_app(app, "\r\n"), None);
         let c = app_cloud(&root, "111111111", 1000);
-        assert_eq!(c, AppCloud { sync_state: Some("changesincloud".into()), used: true, enabled: true, global: true, switches: Switches::NoFile });
+        assert_eq!(
+            c,
+            AppCloud {
+                sync_state: Some("changesincloud".into()),
+                used: true,
+                enabled: true,
+                global: true,
+                switches: Switches::NoFile,
+                synced_here: Some(true)
+            }
+        );
         assert!(!c.synchronized() && c.on());
         // A game Steam's settings say nothing of a cloud sync of: Steam
         // Cloud doesn't keep it. Until Steam keeps its list of cloud files.
         let other = app_cloud(&root, "111111111", 2000);
-        assert_eq!(other, AppCloud { sync_state: None, used: false, enabled: true, global: true, switches: Switches::NoFile });
+        assert_eq!(other, AppCloud { sync_state: None, used: false, enabled: true, global: true, switches: Switches::NoFile, synced_here: Some(false) });
         assert!(!other.on());
         let cache = root.join("userdata").join("111111111").join("2000").join("remotecache.vdf");
         std::fs::create_dir_all(cache.parent().unwrap()).unwrap();
@@ -1711,6 +1742,38 @@ mod tests {
         let c = app_cloud(&root, "111111111", 1000);
         assert!(!c.enabled && c.global && !c.on());
         assert!(!app_cloud(&root, "111111111", 2000).used);
+    }
+
+    /// Whether Steam synced a game here, as its files were read: nothing is
+    /// assumed from settings that couldn't be read whole.
+    #[test]
+    fn whether_steam_synced_a_game_here() {
+        let app = "\t\t\t\t\t\"1000\"\n\t\t\t\t\t{\n\t\t\t\t\t\t\"cloud\"\n\t\t\t\t\t\t{\n\t\t\t\t\t\t\t\"last_sync_state\"\t\t\"synchronized\"\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n";
+        let whole = local_app(app, "\n");
+        let (_t, root) = steam_files(&whole, None);
+        let path = localconfig_path(&root, "111111111");
+        let here = |appid| app_cloud(&root, "111111111", appid).synced_here;
+        assert_eq!((here(1000), here(2000)), (Some(true), Some(false)));
+        // Written halfway: the game's block before the cut still says so;
+        // of a game after it, nothing can be told.
+        std::fs::write(&path, &whole[..whole.find("\"last_sync_state\"").unwrap()]).unwrap();
+        assert_eq!((here(1000), here(2000)), (Some(true), None));
+        std::fs::write(&path, &whole[..whole.find("\"apps\"").unwrap()]).unwrap();
+        assert_eq!((here(1000), here(2000)), (None, None));
+        // Emptied, as it is about to be written anew.
+        std::fs::write(&path, "").unwrap();
+        assert_eq!((here(1000), here(2000)), (None, None));
+        // Held open (as Steam may while it writes it), or not there.
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert_eq!(here(2000), None);
+        std::fs::remove_dir(&path).unwrap();
+        assert_eq!(here(2000), None);
+        // The list of its files in the cloud says so, whatever the settings.
+        let cache = root.join("userdata").join("111111111").join("2000").join("remotecache.vdf");
+        std::fs::create_dir_all(cache.parent().unwrap()).unwrap();
+        std::fs::write(&cache, "\"2000\"\n{\n}\n").unwrap();
+        assert_eq!(here(2000), Some(true));
     }
 
     /// Whether the switches come from Steam's file read whole, from no file,
