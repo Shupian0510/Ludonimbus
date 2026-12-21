@@ -36,7 +36,7 @@ use ludonimbus_core::cloud::repo::Repo;
 use ludonimbus_core::cloud::saves::{self, Place};
 use ludonimbus_core::cloud::store::{Entry, Store};
 use ludonimbus_core::cloud::{self, memory::Memory, v2, Cloud, CloudGame, CloudProvider};
-use ludonimbus_core::config::{self, AppConfig, CloudConfig, GameEntry, StoreLink, StoreMode};
+use ludonimbus_core::config::{self, AppConfig, CloudConfig, GameEntry, SteamLink, StoreLink, StoreMode};
 use ludonimbus_core::localapi::{self, Busy, Guard, Host, Options};
 use ludonimbus_core::lockfile::FileLock;
 use ludonimbus_core::snapshot::{self, Trigger};
@@ -2137,6 +2137,106 @@ fn settings_changed_as_the_cloud_is_asked_hold_for_it_a_game_at_a_time() {
             match moved {
                 true => assert!(matches!(again, Ok(Outcome::NothingToSave)) && shared.is_empty() && mine.is_empty(), "{case}: {again:?}"),
                 false => assert!(matches!(again, Ok(Outcome::Uploaded { .. })) && shared.is_empty() && mine.len() == 1, "{case}: {again:?}"),
+            }
+        }
+    }
+}
+
+/// What says where the saves of a game are on this device, one setting at a
+/// time: the kind of game, how it is set up, what the user changes, and
+/// whether its saves are somewhere else after that, where there are none.
+/// `elsewhere` is a copy of the game's folder without saves. A change after
+/// which a scan here finds the same files counts as well: the sync goes by
+/// the settings it started with.
+type WhereSavesAre = (&'static str, Kind, fn(&mut GameEntry), fn(&mut GameEntry, &Path), bool);
+
+const WHERE_SAVES_ARE: [WhereSavesAre; 10] = [
+    ("saves", Kind::Own, |_| {}, |g, _| g.saves = vec!["{install}/elsewhere/**".into()], true),
+    ("exclude", Kind::Own, |_| {}, |g, _| g.exclude = vec!["{install}/save/**".into()], true),
+    ("install", Kind::Own, |_| {}, |g, elsewhere| g.install = Some(elsewhere.into()), true),
+    ("exe", Kind::Own, |_| {}, |g, elsewhere| g.exe = Some(elsewhere.join("game.exe")), true),
+    (
+        "roots",
+        Kind::Own,
+        |g| {
+            g.saves = vec!["{data}/**".into()];
+            g.roots.insert("data".into(), "{install}/save".into());
+        },
+        |g, _| {
+            g.roots.insert("data".into(), "{install}/elsewhere".into());
+        },
+        true,
+    ),
+    // The game's own save locations go before those of a rule and of
+    // Ludusavi's database.
+    ("adapter", Kind::Own, |_| {}, |g, _| g.adapter = Some("soh".into()), false),
+    ("ludusavi_title", Kind::Own, |_| {}, |g, _| g.ludusavi_title = Some("Tale".into()), false),
+    // What they say where (`{steamuser}`, Proton's prefix) holds none of its
+    // saves.
+    ("store account", Kind::Backup, |_| {}, |g, _| g.store.as_mut().unwrap().account = "222222222".into(), false),
+    ("store appid", Kind::Backup, |_| {}, |g, _| g.store.as_mut().unwrap().appid += 1, false),
+    ("steam appid", Kind::Own, |g| g.steam = Some(SteamLink { appid: 3000, ..Default::default() }), |g, _| g.steam.as_mut().unwrap().appid = 3001, false),
+];
+
+/// Each of them, changed alone while 「全部同步」 asks the cloud about a game
+/// ([`ASKED`]), keeps the sync from packing what it scanned by the settings
+/// it started with. The desktop app's round leaves the game as it was for
+/// this time, with nothing of it sent or waiting; the batch goes again once,
+/// as the settings are then. Nothing of a folder the user left goes up.
+#[test]
+fn each_setting_of_where_the_saves_are_holds_when_changed_meanwhile() {
+    let again = || {
+        fs::read_to_string(paths::logs_dir().join("sync.log"))
+            .unwrap_or_default()
+            .matches("tale: where its saves are or which save line it goes on changed while it synced; once more")
+            .count()
+    };
+    let found = |g: &GameEntry| snapshot::local_state(g).unwrap().entries.into_iter().map(|e| e.path).collect::<Vec<_>>();
+    for (what, kind, first, then, moves) in WHERE_SAVES_ARE {
+        for (at, skip) in ASKED {
+            for batch_path in [false, true] {
+                let case = format!("{what}, {at} ({skip}), {}", if batch_path { "batch" } else { "a game at a time" });
+                let b = Bench::new(true);
+                let cloud = Watched::default();
+                b.add("tale", kind, true);
+                change(|c| first(c.game_mut("tale").unwrap()));
+                let elsewhere = b.tmp.path().join("games/tale-elsewhere");
+                fs::create_dir_all(b.tmp.path().join("games/tale/elsewhere")).unwrap();
+                fs::create_dir_all(&elsewhere).unwrap();
+                fs::write(elsewhere.join("game.exe"), b"exe").unwrap();
+                // The table says what it is.
+                let game = config::load().unwrap().game("tale").cloned().unwrap();
+                let mut changed = game.clone();
+                then(&mut changed, &elsewhere);
+                assert_eq!(found(&game).len(), 1, "{case}");
+                assert_eq!(found(&changed), if moves { Vec::new() } else { found(&game) }, "{case}");
+                let meanwhile: Meanwhile = Box::new(move || change(|c| then(c.game_mut("tale").unwrap(), &elsewhere)));
+                let before = again();
+                if batch_path {
+                    *cloud.meanwhile.lock().unwrap() = Some((at.into(), skip, meanwhile));
+                    let plan = batch::plan(&config::load().unwrap(), &Scope::Library);
+                    let report = batch::start().unwrap().run(cloud.ctx(), &plan, &Direct(b.program.clone()));
+                    assert!(cloud.meanwhile.lock().unwrap().is_none(), "{case}: never asked");
+                    assert_eq!(again() - before, 1, "{case}");
+                    let versions = cloud.versions("tale");
+                    match moves {
+                        true => {
+                            assert_eq!(results(&report), [("tale".into(), "unchanged".into())], "{case}");
+                            assert!(!cloud.inner.paths().iter().any(|p| p.contains("/saves/")), "{case}");
+                        }
+                        false => {
+                            assert_eq!((results(&report), versions.len()), (vec![("tale".into(), "uploaded".into())], 1), "{case}");
+                            assert_eq!(report.games[0].uploaded.as_ref(), Some(&versions[0]), "{case}");
+                        }
+                    }
+                } else {
+                    let (result, requests, came) = cloud.upload_and("tale", at, skip, meanwhile);
+                    assert!(came, "{case}: never asked");
+                    assert_eq!(held(&result), Withheld::Changed, "{case}");
+                    assert!(!requests.iter().any(|r| r.starts_with("upload ")), "{case}: {requests:#?}");
+                    assert_eq!((waiting("tale"), cloud.inner.paths().iter().any(|p| p.contains("/saves/"))), (0, false), "{case}");
+                }
+                assert_eq!(b.read("tale"), "tale v1", "{case}");
             }
         }
     }
