@@ -2140,6 +2140,48 @@ fn steams_files_written_during_the_turn_cant_tell() {
     assert_eq!(games::remove_with(KEY, &removal_hands(None)).unwrap(), CloudBack::Off);
 }
 
+/// While it can't be told whether Steam Cloud is still off (Steam's files
+/// are from before the plugin turned it, and the plugin says nothing since),
+/// saves missing here are left missing, also by the syncs that write them
+/// back for a managed game: 「立即同步」 and the one before a launch. One
+/// place the game keeps saves in is gone here (a drive that isn't there, or
+/// Steam took the folder away); the sync says that they are missing, and
+/// nothing is written into the saves. Once Steam has written its files since
+/// and they say off, the game is managed as before, and they come back.
+#[test]
+fn saves_missing_here_stay_missing_while_it_cant_tell() {
+    let (_one, tmp, _runner) = bench();
+    let way = Way::Plugin { wrapper: true };
+    for (name, trigger) in [("MN", Trigger::SyncNow), ("MP", Trigger::PreLaunch)] {
+        let (d, hands) = about_to_hand_over(tmp.path(), name, Before::PlayedOn, way);
+        d.steam.set_shared("");
+        d.steam.shared_written(Duration::from_secs(60));
+        hand_over(&d.ctx(), &hands, way).unwrap();
+        // A second place the game keeps saves in, uploaded with the rest.
+        config::update(|c| {
+            c.game_mut(KEY).unwrap().saves.push(format!("{{steamuser}}/{APPID}/extra/**"));
+            Ok(())
+        })
+        .unwrap();
+        let extra = d.steam.userdata().join(APPID.to_string()).join("extra");
+        write(&extra.join("e.sav"), "e2");
+        let up = d.sync_as(trigger);
+        assert!(matches!(up, Outcome::Uploaded { .. }), "{name}: {up:?}");
+        assert!(matches!(steamcloud::recheck(&d.cfg(), &d.entry()).unwrap(), steamcloud::Recheck::CantTell), "{name}");
+
+        fs::remove_dir_all(&extra).unwrap();
+        let out = d.sync_as(trigger);
+        assert!(matches!(out, Outcome::Skipped { why: Skip::SavesMissing, .. }), "{name}: {out:?}");
+        assert!(!extra.exists(), "{name}: written back while it can't be told");
+        assert_eq!(d.mode(), StoreMode::Managed, "{name}");
+
+        // Steam has written its files since: the switch is off.
+        d.steam.set_shared(GAME_OFF);
+        let out = d.sync_as(trigger);
+        assert_eq!(fs::read_to_string(extra.join("e.sav")).ok().as_deref(), Some("e2"), "{name}: {out:?}");
+    }
+}
+
 /// Steam's hands for the removal: `hands`, or none.
 fn removal_hands(hands: Option<&Arc<FakeHands>>) -> impl Fn(&str) -> Option<Box<dyn SteamHands>> {
     let hands = hands.cloned();
@@ -2189,6 +2231,28 @@ fn given_back_through_a_plugin_only_once_steam_cloud_reads_on() {
         let link = steamcloud::hand_back_through(&d.ctx(), KEY, &*hands).unwrap().store.unwrap();
         assert_eq!((link.mode, link.wrapper, link.cloud_turned_off), (StoreMode::Backup, false, false), "{how:?}");
         assert_eq!(hands.now().launch_options.as_deref(), Some(USER_OPTIONS), "{how:?}");
+    }
+}
+
+/// When Steam says the game has no Steam Cloud (`bCloudAvailable` false),
+/// there is no switch to turn on: given back through a plugin, it goes
+/// through whether Steam leaves the switch as it is or the plugin fails at
+/// it. Backup only, the launch options the user's own, nothing noted. Taken
+/// for a switch that didn't go on, such a game could never be given back.
+#[test]
+fn given_back_through_a_plugin_without_steam_cloud_to_turn_on() {
+    let (_one, tmp, _runner) = bench();
+    let way = Way::Plugin { wrapper: true };
+    for how in [Turning::NotTaken, Turning::Failed] {
+        let (d, hands) = about_to_hand_over(tmp.path(), &format!("V{how:?}"), Before::PlayedOn, way);
+        hand_over(&d.ctx(), &hands, way).unwrap();
+        let hands = Arc::new(hands);
+        hands.now.lock().unwrap().available = false;
+        let turns = Turns { hands: hands.clone(), how, to: true, gone: Default::default() };
+        let link = steamcloud::hand_back_through(&d.ctx(), KEY, &turns).unwrap().store.unwrap();
+        assert_eq!((link.mode, link.wrapper, link.cloud_turned_off, link.cloud_turned_off_at), (StoreMode::Backup, false, false, None), "{how:?}");
+        assert_eq!(hands.now().launch_options.as_deref(), Some(USER_OPTIONS), "{how:?}");
+        steamcloud::may_stop_syncing(&d.cfg(), &d.entry()).unwrap();
     }
 }
 
