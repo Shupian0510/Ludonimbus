@@ -1558,6 +1558,7 @@ fn why_said(why: &Left) -> &'static str {
         Left::Paused => "paused",
         Left::OtherCloud => "otherCloud",
         Left::Unreadable(_) => "unreadable",
+        Left::Changed => "changed",
     }
 }
 
@@ -2021,13 +2022,7 @@ fn settings_changed_while_it_waits_for_a_game_hold_for_it() {
         let before = waits();
         assert_eq!(b.start(), 1);
         until("the batch waits for the game", || waits() > before);
-        match moved {
-            true => {
-                fs::create_dir_all(b.tmp.path().join("games/tale/elsewhere")).unwrap();
-                change(|c| c.game_mut("tale").unwrap().saves = vec!["{install}/elsewhere/**".into()]);
-            }
-            false => change(|c| c.independent_saves = true),
-        }
+        moved_or_own(&b, moved)();
         drop(held);
         let report = b.report();
         let at = if moved { "moved" } else { "a line of its own" };
@@ -2069,6 +2064,168 @@ fn a_setting_of_the_device_changed_meanwhile_holds_for_the_next_game() {
     let later = saves("later");
     assert!(!later.is_empty() && later.iter().all(|p| p.starts_with(&format!("games/later/saves/{own}/"))), "{later:#?}");
     assert!(saves("first").iter().all(|p| p.starts_with("games/first/saves/main/")), "{:#?}", saves("first"));
+}
+
+/// The user moves the saves of `tale` to a folder that holds none, or lets
+/// this device keep the games it syncs for the first time to itself.
+fn moved_or_own(b: &Bench, moved: bool) -> Meanwhile {
+    let elsewhere = b.tmp.path().join("games/tale/elsewhere");
+    Box::new(move || match moved {
+        true => {
+            fs::create_dir_all(&elsewhere).unwrap();
+            change(|c| c.game_mut("tale").unwrap().saves = vec!["{install}/elsewhere/**".into()]);
+        }
+        false => change(|c| c.independent_saves = true),
+    })
+}
+
+/// When the cloud is asked what 「全部同步」 needs to know of a game: at the
+/// first request, before the saves here are scanned, and at the last one
+/// before they are packed.
+const ASKED: [(&str, usize); 2] = [("read format.json", 0), ("list games/tale/saves/main", 1)];
+
+/// Where the saves of a game are, or the line this device puts it on,
+/// changes while 「全部同步」 asks the cloud about the game ([`ASKED`]).
+/// Nothing of the folder the user left goes up, nor anything to the line
+/// they left: the game goes again from there, as the settings are then.
+#[test]
+fn settings_changed_as_the_cloud_is_asked_hold_for_it() {
+    for (at, skip) in ASKED {
+        for moved in [true, false] {
+            let b = Bench::new(true);
+            let cloud = Watched::default();
+            b.add("tale", Kind::Own, true);
+            *cloud.meanwhile.lock().unwrap() = Some((at.into(), skip, moved_or_own(&b, moved)));
+            let plan = batch::plan(&config::load().unwrap(), &Scope::Library);
+            let report = batch::start().unwrap().run(cloud.ctx(), &plan, &Direct(b.program.clone()));
+            let case = format!("{at} ({skip}), {}", if moved { "moved" } else { "a line of its own" });
+            assert!(cloud.meanwhile.lock().unwrap().is_none(), "{case}: never asked");
+            let own = cloud::own_line_id(&config::load().unwrap().device.id, "tale");
+            let (shared, mine) = (cloud.versions("tale"), cloud.versions_on("tale", &own));
+            match moved {
+                true => assert_eq!((results(&report), shared, mine), (vec![("tale".into(), "unchanged".into())], vec![], vec![]), "{case}"),
+                false => {
+                    assert_eq!((results(&report), shared, mine.len()), (vec![("tale".into(), "uploaded".into())], vec![], 1), "{case}");
+                    assert_eq!(report.games[0].uploaded.as_ref(), Some(&mine[0]), "{case}");
+                }
+            }
+            assert_eq!(b.read("tale"), "tale v1", "{case}");
+        }
+    }
+}
+
+/// The same, while 「全部同步」 goes a game at a time as the desktop app's
+/// window does today ([`sync::next_of`], then [`sync::upload`]): the game
+/// is left as it was, nothing of it goes up or waits, and the next time it
+/// goes by the settings as they are then.
+#[test]
+fn settings_changed_as_the_cloud_is_asked_hold_for_it_a_game_at_a_time() {
+    for (at, skip) in ASKED {
+        for moved in [true, false] {
+            let b = Bench::new(true);
+            let cloud = Watched::default();
+            b.add("tale", Kind::Own, true);
+            let case = format!("{at} ({skip}), {}", if moved { "moved" } else { "a line of its own" });
+            let (result, requests, came) = cloud.upload_and("tale", at, skip, moved_or_own(&b, moved));
+            assert!(came, "{case}: never asked");
+            assert_eq!(held(&result), Withheld::Changed, "{case}");
+            assert!(!requests.iter().any(|r| r.starts_with("upload ")), "{case}: {requests:#?}");
+            assert_eq!((waiting("tale"), cloud.inner.paths().iter().any(|p| p.contains("/saves/"))), (0, false), "{case}");
+            let (again, _) = cloud.upload("tale");
+            let own = cloud::own_line_id(&config::load().unwrap().device.id, "tale");
+            let (shared, mine) = (cloud.versions("tale"), cloud.versions_on("tale", &own));
+            match moved {
+                true => assert!(matches!(again, Ok(Outcome::NothingToSave)) && shared.is_empty() && mine.is_empty(), "{case}: {again:?}"),
+                false => assert!(matches!(again, Ok(Outcome::Uploaded { .. })) && shared.is_empty() && mine.len() == 1, "{case}: {again:?}"),
+            }
+        }
+    }
+}
+
+/// A program in which the device's settings change each time it is asked
+/// whether a game is being played: as if the user kept changing them while
+/// 「全部同步」 went.
+struct Restless;
+
+impl batch::Host for Restless {
+    fn running(&self, _: &GameEntry) -> bool {
+        change(|c| c.independent_saves = !c.independent_saves);
+        false
+    }
+    fn begin(&self, _: &str) -> Option<batch::Guard> {
+        Some(Box::new(()))
+    }
+}
+
+/// The line this device would put a game on keeps changing each time
+/// 「全部同步」 takes the game again: it goes again twice, then leaves it as
+/// it was, with nothing of it in the cloud. The games after it go on.
+#[test]
+fn settings_that_keep_changing_leave_a_game_as_it_was() {
+    let b = Bench::new(true);
+    let cloud = Watched::default();
+    b.add("tale", Kind::Own, true);
+    let log = paths::logs_dir().join("sync.log");
+    let again = || {
+        fs::read_to_string(&log)
+            .unwrap_or_default()
+            .matches("tale: where its saves are or which save line it goes on changed while it synced; once more")
+            .count()
+    };
+    let before = again();
+    let plan = batch::plan(&config::load().unwrap(), &Scope::Library);
+    let report = batch::start().unwrap().run(cloud.ctx(), &plan, &Restless);
+    assert_eq!((results(&report), report.stopped, report.games[0].uploaded.clone()), (vec![("tale".into(), "skipped:changed".into())], None, None));
+    assert_eq!(again() - before, 2);
+    let requests = std::mem::take(&mut *cloud.requests.lock().unwrap());
+    assert!(!requests.iter().any(|r| r.starts_with("upload ")), "{requests:#?}");
+    assert!(!cloud.inner.paths().iter().any(|p| p.contains("/saves/")), "{:#?}", cloud.inner.paths());
+    assert_eq!(b.read("tale"), "tale v1");
+}
+
+/// A version that waited in the queue goes up, and the user moves the saves
+/// of the game to an empty folder right then: the game goes again from there,
+/// as the settings are then, and what came of it still says what went up.
+#[test]
+fn what_went_up_before_the_settings_changed_is_said() {
+    let b = Bench::new(true);
+    let cloud = Watched::default();
+    b.add("tale", Kind::Backup, true);
+    cloud.queue(&b, "tale", "played on, the first time");
+    let waited = queued("tale");
+    *cloud.meanwhile.lock().unwrap() = Some(("upload ".into(), 0, moved_or_own(&b, true)));
+    let plan = batch::plan(&config::load().unwrap(), &Scope::Library);
+    let report = batch::start().unwrap().run(cloud.ctx(), &plan, &Direct(b.program.clone()));
+    assert!(cloud.meanwhile.lock().unwrap().is_none(), "never uploaded");
+    // The folder the saves are in now holds none: the cloud's are the
+    // user's to take or not.
+    let tale = &report.games[0];
+    assert_eq!((&tale.done, tale.uploaded.as_ref()), (&Done::Choose, Some(&waited[0])));
+    assert_eq!((cloud.versions("tale"), queued("tale")), (waited, Vec::<String>::new()));
+}
+
+/// The cloud can't be reached and the only version that waits in the queue
+/// can't be read just then: the game is said to wait, with that version, as
+/// the state counts it, not to have failed.
+#[test]
+fn what_waits_is_said_while_its_file_cant_be_read() {
+    let b = Bench::new(true);
+    let cloud = Watched::default();
+    b.add("tale", Kind::Backup, true);
+    cloud.queue(&b, "tale", "played on, the first time");
+    let waited = queued("tale");
+    let file = paths::pending_dir().join("tale").join(format!("{}.json", waited[0]));
+    let bytes = fs::read(&file).unwrap();
+    fs::write(&file, b"{ not a version").unwrap();
+    cloud.away.store(true, Ordering::SeqCst);
+    let plan = batch::plan(&config::load().unwrap(), &Scope::Library);
+    let report = batch::start().unwrap().run(cloud.ctx(), &plan, &Direct(b.program.clone()));
+    cloud.away.store(false, Ordering::SeqCst);
+    fs::write(&file, bytes).unwrap();
+    let tale = &report.games[0];
+    assert!(matches!(&tale.done, Done::Queued { id, .. } if id == &waited[0]), "{:?}", tale.done);
+    assert_eq!(tale.uploaded, None);
+    assert_eq!(queued("tale"), waited);
 }
 
 /// Syncing is paused while 「全部同步」 waits for another sync of a game: it

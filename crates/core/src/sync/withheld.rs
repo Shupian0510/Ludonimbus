@@ -7,6 +7,15 @@
 //! in the queue ([`allowed`]). Settings that can't be read allow nothing, and
 //! what was started for one cloud never goes to another.
 //!
+//! Asked again, the settings also have to say what the sync goes by: where
+//! the game's saves are, and the line this device puts it on. The cloud is
+//! asked a few things before the saves are scanned, and the user may change
+//! either meanwhile; a scan of the folder they left, or an upload to the line
+//! they left, would make a version of what they no longer want. It stops
+//! there ([`Withheld::Changed`]): the batch goes again from the start as the
+//! settings are then, and the desktop app's own round leaves the game for
+//! this time.
+//!
 //! Nobody else asks this. What the user does with one game, the sync after
 //! playing and the entries a conversion makes for a game outside the library
 //! go by their own rules.
@@ -26,6 +35,9 @@ pub enum Withheld {
     OtherCloud,
     /// The settings can't be read (why): nobody knows what may be uploaded.
     Unreadable(String),
+    /// Where the game's saves are, or the line this device puts it on,
+    /// changed while it was being synced ([`allowed`]).
+    Changed,
 }
 
 impl Withheld {
@@ -47,6 +59,7 @@ impl std::fmt::Display for Withheld {
             Withheld::Gone => crate::tr!("这个游戏已经不在游戏库里", "This game is no longer in the library"),
             Withheld::OtherCloud => crate::tr!("中途换了云盘", "another cloud was connected meanwhile"),
             Withheld::Unreadable(why) => crate::tr!("读不出设置：{why}", "the settings can't be read: {why}"),
+            Withheld::Changed => crate::tr!("同步时改了存档位置或存档线", "where its saves are or which save line it goes on changed while it synced"),
         })
     }
 }
@@ -79,20 +92,49 @@ pub(super) fn turn(ctx: &mut Ctx, key: &str) -> Result<GameEntry, Withheld> {
     Ok(game)
 }
 
-/// Whether the settings still allow uploading the game `key` to the cloud
-/// `ctx` was opened with.
-pub(super) fn allowed(ctx: &Ctx, key: &str) -> Result<(), Withheld> {
+/// Whether the settings still allow uploading `game` to the cloud `ctx` was
+/// opened with, as the sync goes by them: `game` and `ctx` are what it took
+/// ([`turn`], [`next_of`]), and its saves are still where they were, the
+/// line this device puts it on still the one it was.
+pub(super) fn allowed(ctx: &Ctx, game: &GameEntry) -> Result<(), Withheld> {
     let now = settings()?;
     if now.cloud != ctx.cfg.cloud {
         return Err(Withheld::OtherCloud);
     }
-    listed(&now, key).map(|_| ())
+    let listed = listed(&now, &game.key)?;
+    if place(listed) != place(game) || line(&now, listed) != line(&ctx.cfg, listed) {
+        return Err(Withheld::Changed);
+    }
+    Ok(())
+}
+
+/// Where the saves of `game` are on this device as its settings say: what a
+/// scan goes by ([`crate::spec::effective`], [`crate::spec::resolve_roots`]).
+/// Not what is worked out from these (the locations from Ludusavi's
+/// database), nor what syncing the game keeps up to date itself
+/// ([`super::fresh`]).
+fn place(game: &GameEntry) -> impl PartialEq + '_ {
+    (
+        (&game.adapter, &game.exe, &game.install, &game.saves, &game.exclude, &game.roots, &game.ludusavi_title),
+        game.store.as_ref().map(|s| (&s.account, s.appid)),
+        game.steam.as_ref().map(|s| s.appid),
+    )
+}
+
+/// The line this device puts `game` on as the device's settings `cfg` say
+/// ([`AppConfig::independent_saves`]). The line chosen for the game itself
+/// is the one it has now on both sides: each sync reads that at its start
+/// ([`super::fresh`]), and syncing the game may choose one itself.
+fn line(cfg: &AppConfig, game: &GameEntry) -> String {
+    cloud::wanted_line(cfg, game, Some(&crate::state::game(&game.key)))
 }
 
 /// The next game of a 「全部同步」 that asks for its games one by one, as the
 /// desktop app does: the game and the settings as they are now. `to` is the
 /// cloud it was started for ([`cloud::fingerprint`]), so that it doesn't go on
-/// in another one; `None` when it doesn't matter which is connected.
+/// in another one; `None` when it doesn't matter which is connected. Should
+/// where its saves are or its line change while [`super::upload`] goes, that
+/// stops ([`Withheld::Changed`]), and the game is left for this time.
 pub fn next_of(key: &str, to: Option<&str>) -> Result<(Ctx, GameEntry), Withheld> {
     let now = settings()?;
     if to.is_some_and(|to| to != cloud::fingerprint(&now.cloud)) {

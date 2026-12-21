@@ -114,7 +114,9 @@ pub fn sync_with(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: T
 /// cloud has newer saves ([`check`]); saves that went another way than the
 /// cloud's are a conflict the user settles. What to take is chosen after,
 /// game by game. A game the settings don't allow this for any more by the
-/// time it is its turn is left as it is ([`Withheld`], as the error).
+/// time it is its turn is left as it is ([`Withheld`], as the error), and
+/// so is one whose saves or line the settings changed while it went
+/// ([`Withheld::Changed`]).
 pub fn upload(ctx: &Ctx, game: &GameEntry) -> Result<Outcome> {
     run(ctx, game, Resolution::Auto, Trigger::SyncNow, &Gate::default(), true)
 }
@@ -142,7 +144,7 @@ fn run(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Trigger, ga
         let mut outcome = sync_or_again(ctx, game, &resolution, trigger, gate, upload)?;
         // Another device set this version to sync on another line: that is
         // where it goes on, once nothing is left to settle on this one.
-        let goes_on = resolution == Resolution::Auto && (!upload || allowed(ctx, &game.key).is_ok());
+        let goes_on = resolution == Resolution::Auto && (!upload || allowed(ctx, game).is_ok());
         if goes_on && follow(ctx, game, &outcome, trigger, gate) {
             match sync_or_again(ctx, game, &resolution, trigger, gate, upload) {
                 // Held back since: what was done on the line it left stands.
@@ -245,10 +247,12 @@ fn sync_or_again(ctx: &Ctx, game: &GameEntry, resolution: &Resolution, trigger: 
 }
 
 fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Trigger, gate: &Gate, upload: bool) -> Result<Outcome> {
-    // 「全部同步」 asks again before each step that sends saves or queues them.
+    // 「全部同步」 asks again before each step that sends saves or queues them,
+    // and whether `game` is still as the settings say: the last time after
+    // the saves were scanned.
     let still = || -> Result<()> {
         if upload {
-            allowed(ctx, &game.key)?;
+            allowed(ctx, game)?;
         }
         Ok(())
     };

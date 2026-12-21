@@ -19,9 +19,11 @@
 //! ([`lock_game`]); after that the game is taken as the settings say then
 //! (where its saves are, whether this device keeps a line of its own), and
 //! asked once more whether it is being played, because the launch wrapper
-//! starts the game right after its own sync. Pausing, another cloud and
-//! settings that can't be read end it ([`Left::ends_it`]); anything else
-//! that goes wrong ends only that game.
+//! starts the game right after its own sync. Should either change while it
+//! goes, before its saves are packed ([`Withheld::Changed`]), it goes again
+//! from there as the settings are then, twice at most. Pausing, another
+//! cloud and settings that can't be read end it ([`Left::ends_it`]);
+//! anything else that goes wrong ends only that game.
 //!
 //! **What came of it** ([`Done`]): uploaded, nothing to upload, waiting in
 //! the queue, the user's to choose, left as it was, or failed. Waiting,
@@ -82,6 +84,9 @@ pub enum Left {
     OtherCloud,
     /// The settings can't be read (why): nobody knows what may be uploaded.
     Unreadable(String),
+    /// Where its saves are, or the line this device puts it on, kept
+    /// changing while it was being synced ([`Withheld::Changed`]).
+    Changed,
 }
 
 impl Left {
@@ -98,6 +103,7 @@ impl From<Withheld> for Left {
             Withheld::Gone => Left::NotHere,
             Withheld::OtherCloud => Left::OtherCloud,
             Withheld::Unreadable(why) => Left::Unreadable(why),
+            Withheld::Changed => Left::Changed,
         }
     }
 }
@@ -113,6 +119,7 @@ impl std::fmt::Display for Left {
             Left::Paused => pause::Paused.to_string(),
             Left::OtherCloud => Withheld::OtherCloud.to_string(),
             Left::Unreadable(why) => Withheld::Unreadable(why.clone()).to_string(),
+            Left::Changed => crate::tr!("同步时一再改动存档位置或存档线", "Where its saves are or which save line it goes on kept changing while it synced"),
         })
     }
 }
@@ -339,29 +346,41 @@ fn one(ctx: &mut Ctx, key: &str, host: &dyn Host) -> Result<Item, Left> {
     }
     let Some(guard) = host.begin(key) else { return left(Left::Busy, None) };
     let lock = lock_game(key, &Gate::default());
-    // What it waited for may have come with other settings: the game and
-    // the device go by the ones of now (where its saves are, a line of
-    // its own). The upload asks about the rest again before each step.
-    let game = match &lock {
-        Ok(_) => match turn(ctx, key) {
-            Ok(g) => g,
-            Err(w) => return left(w.into(), None),
-        },
-        Err(_) => game,
-    };
-    // The launch wrapper starts the game once its own sync is over, which
-    // this may have waited for.
-    if lock.is_ok() && host.running(&game) {
-        return left(Left::Running, None);
-    }
-    // What went up is noted as it goes up; what waits is read before the
-    // lock is let go, as another sync of the game may send it right after.
-    let (result, sent, waits) = match lock {
+    let mut game = game;
+    // What went up is noted as it goes up, whatever comes of the rest.
+    let mut sent = Vec::new();
+    let (result, waits) = match lock {
         Ok(_lock) => {
-            let (result, sent) = noting(|| upload(ctx, &game));
-            (result, sent, waiting(key))
+            let mut again = 0;
+            loop {
+                // What it waited for may have come with other settings: the
+                // game and the device go by the ones of now (where its saves
+                // are, a line of its own). The upload asks about the rest again
+                // before each step, and stops where these changed meanwhile:
+                // then it is taken again here.
+                game = match turn(ctx, key) {
+                    Ok(g) => g,
+                    Err(w) => return left(w.into(), sent.last().cloned()),
+                };
+                // The launch wrapper starts the game once its own sync is
+                // over, which this may have waited for.
+                if host.running(&game) {
+                    return left(Left::Running, sent.last().cloned());
+                }
+                let (result, up) = noting(|| upload(ctx, &game));
+                sent.extend(up);
+                match &result {
+                    Err(e) if again < AGAIN && Withheld::of(e) == Some(&Withheld::Changed) => {
+                        again += 1;
+                        log(format!("{key}: {e:#}; once more, as the settings are now"));
+                    }
+                    // What waits is read before the lock is let go, as another
+                    // sync of the game may send it right after.
+                    _ => break (result, waiting(key)),
+                }
+            }
         }
-        Err(e) => (Err(e), Vec::new(), Vec::new()),
+        Err(e) => (Err(e), Vec::new()),
     };
     let up = sent.last().cloned();
     if let Err(e) = &result {
@@ -385,6 +404,11 @@ fn one(ctx: &mut Ctx, key: &str, host: &dyn Host) -> Result<Item, Left> {
     drop(guard);
     Ok(Item { key: key.to_string(), done, uploaded, check: Some(check) })
 }
+
+/// How many times a game goes again from the start when where its saves are
+/// or the line this device puts it on changed while it went
+/// ([`Withheld::Changed`]). Settings that keep changing leave it as it was.
+const AGAIN: usize = 2;
 
 /// The versions of `key` that wait in the queue on this device, oldest
 /// first, as the state counts them: also one whose file can't be read now.
