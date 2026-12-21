@@ -25,7 +25,7 @@ Ludonimbus 管理用户在多台设备上的游戏存档。改动前先确认当
 ## 按任务阅读
 
 - **改 app/src/ 或图标前必须读 [UI 实现规范](docs/ui-design.md)**。复用控件、状态组件、浮层和视觉变量，遵守焦点、手柄操作、忙碌锁和隐藏窗口性能约定。共享组件、视觉变量或交互约定变化时，同一 PR 更新 UI 规范。
-- [贡献流程](CONTRIBUTING.md)规定分支、PR 与双语要求。[发布流程](docs/release-process.md)规定发布、热修和规则更新。日常开发从最新 origin/dev 出发。用户可见变化同批核对[双语文案](docs/i18n.md)、变更日志和文档站。
+- [贡献流程](CONTRIBUTING.md)规定分支、PR 与双语要求。[发布流程](docs/release-process.md)规定发布、热修和规则更新，[分支与发版](docs/pm.md#分支与发版)说明何时拉 release、hotfix 分支和谁来定。日常开发从最新 origin/dev 出发；修 release、hotfix 分支的任务从该分支出发，PR 提回该分支。用户可见变化同批核对[双语文案](docs/i18n.md)、变更日志和文档站。
 - [开发说明](docs/development.md)含构建依赖、sidecars、WSL 与类型生成。接口变化查 [Steam 插件](docs/steam-plugin.md)或 [Switch 协议](docs/nx-protocol.md)，保留旧版本和无窗口能力边界。
 - [游戏规则](rules/README.md)和[成就规则](docs/achievement-rules.md)各有样例和验证要求。区分纯数据更新与需要客户端支持的新格式。
 
