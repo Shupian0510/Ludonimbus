@@ -15,15 +15,18 @@ use ludonimbus_core::cloud::store::{Entry, Store};
 use ludonimbus_core::cloud::v2::GameRecord;
 use ludonimbus_core::cloud::Cloud;
 use ludonimbus_core::config::{self, AppConfig, CloudConfig, GameEntry, StoreLink, StoreMode};
+use ludonimbus_core::localapi::{Busy, Guard};
 use ludonimbus_core::snapshot::Trigger;
 use ludonimbus_core::state;
 use ludonimbus_core::switch::{self, SaveKind};
+use ludonimbus_core::sync::batch::{self, Done, Left, Scope};
 use ludonimbus_core::sync::{self, Ctx, LineChoice, Outcome, Resolution, Skip, Status};
 use ludonimbus_core::versions::{self, Block, SyncRow, With};
 use ludonimbus_core::{games, paths, pause};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use unreadable::Unreadable;
 
@@ -35,16 +38,18 @@ const EDEN_USER: [u8; 16] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 
 type Meanwhile = Box<dyn FnOnce() + Send>;
 
 /// A store in memory that writes down every request, and lets something
-/// happen once, at the first one that starts with a given text.
+/// happen once, at the first one that starts with a given text. While it is
+/// `refused` every request fails (the cloud says no).
 #[derive(Clone, Default)]
 struct Logged {
     inner: Arc<Memory>,
     log: Arc<Mutex<Vec<String>>>,
     meanwhile: Arc<Mutex<Option<(String, Meanwhile)>>>,
+    refused: Arc<AtomicBool>,
 }
 
 impl Logged {
-    fn note(&self, what: &str, path: &str) {
+    fn note(&self, what: &str, path: &str) -> Result<()> {
         let request = format!("{what} {path}");
         let now = {
             let mut next = self.meanwhile.lock().unwrap();
@@ -54,6 +59,10 @@ impl Logged {
         self.log.lock().unwrap().push(request);
         if let Some((_, happens)) = now {
             happens();
+        }
+        match self.refused.load(Ordering::SeqCst) {
+            true => Err(anyhow::anyhow!("the cloud refuses it")),
+            false => Ok(()),
         }
     }
 
@@ -90,27 +99,27 @@ impl Store for Logged {
         Ok(())
     }
     fn list(&self, dir: &str) -> Result<Vec<Entry>> {
-        self.note("list", dir);
+        self.note("list", dir)?;
         self.inner.list(dir)
     }
     fn read(&self, path: &str) -> Result<Option<Vec<u8>>> {
-        self.note("read", path);
+        self.note("read", path)?;
         self.inner.read(path)
     }
     fn download(&self, path: &str, dest: &Path) -> Result<()> {
-        self.note("download", path);
+        self.note("download", path)?;
         self.inner.download(path, dest)
     }
     fn write(&self, path: &str, data: &[u8]) -> Result<()> {
-        self.note("write", path);
+        self.note("write", path)?;
         self.inner.write(path, data)
     }
     fn upload(&self, path: &str, src: &Path) -> Result<()> {
-        self.note("upload", path);
+        self.note("upload", path)?;
         self.inner.upload(path, src)
     }
     fn remove(&self, path: &str) -> Result<()> {
-        self.note("remove", path);
+        self.note("remove", path)?;
         self.inner.remove(path)
     }
     fn cache_scope(&self) -> Option<String> {
@@ -388,6 +397,7 @@ fn versions_sync_with_each_other() {
     held_back_on_the_way(&tmp.path().join("8"));
     played_on_the_way(&tmp.path().join("9"));
     not_joined_while_a_version_waits(&tmp.path().join("10"));
+    what_went_up_on_the_way_is_said(&tmp.path().join("11"));
 }
 
 /// One title in two emulators: on by default, off and on again for every
@@ -897,4 +907,85 @@ fn not_joined_while_a_version_waits(root: &Path) {
     assert!(matches!(r10.sync(), Outcome::UpToDate));
     assert!(r10.entry().bind.is_empty());
     assert_eq!(r10.read(), "ryujinx day 1");
+}
+
+/// The program 「全部同步」 runs in, with no game being played.
+struct Plain(Busy);
+
+impl batch::Host for Plain {
+    fn running(&self, _: &GameEntry) -> bool {
+        false
+    }
+    fn begin(&self, key: &str) -> Option<Guard> {
+        self.0.begin(key)
+    }
+}
+
+/// 「全部同步」 uploads R1's new saves on the line it is on, then goes to the
+/// line another device set for the version, and the sync there doesn't go
+/// as it would: syncing was paused by then, the save folder is gone, the
+/// cloud refuses that line, or R2 went there first with saves of its own
+/// (the user chooses). The report says what went up on the line it left,
+/// and how it ended on the other.
+fn what_went_up_on_the_way_is_said(root: &Path) {
+    for how in ["paused", "folder gone", "refused", "both changed"] {
+        let root = root.join(how);
+        let store = Logged::default();
+        let e1 = Device::new(&root, &store, "E1", "sky", In::Eden);
+        e1.play("day 1");
+        uploaded(e1.sync());
+        let r1 = Device::new(&root, &store, "R1", "sky-2", In::Ryujinx);
+        let r2 = Device::new(&root, &store, "R2", "sky-3", In::Ryujinx);
+        for r in [&r1, &r2] {
+            pulled(r.launch());
+            r.sync();
+        }
+        in_step(e1.turn("emu:ryujinx", false).unwrap());
+        r1.learn();
+        let shared = r1.line();
+        if how == "both changed" {
+            uploaded(r2.later());
+            assert_ne!(r2.line(), shared);
+            r2.play("day 2 on R2");
+            uploaded(r2.sync());
+        }
+        r1.play("day 2");
+        let (saves, again, refused) = (r1.saves(), store.clone(), store.refused.clone());
+        store.take();
+        // Once the upload on the line it leaves is under way: as it goes to
+        // the other line, or as that line is read.
+        let at = if how == "refused" { "list games/sky-2/saves/main" } else { "list library" };
+        store.meanwhile("upload ", move || {
+            again.meanwhile(at, move || match how {
+                "paused" => drop(pause::pause().unwrap()),
+                "folder gone" => fs::remove_dir_all(&saves).unwrap(),
+                "refused" => refused.store(true, Ordering::SeqCst),
+                _ => {}
+            })
+        });
+        let ctx = r1.ctx();
+        let plan = batch::plan(&ctx.cfg, &Scope::Library);
+        let report = batch::start().unwrap().run(ctx, &plan, &Plain(Busy::default()));
+        store.refused.store(false, Ordering::SeqCst);
+        if how == "paused" {
+            pause::resume().unwrap();
+        }
+        let requests = store.take();
+        let ups: Vec<&String> = requests.iter().filter(|r| r.starts_with("upload ")).collect();
+        assert_eq!((report.games.len(), &report.stopped), (1, &None), "{how}: {report:?}");
+        let game = &report.games[0];
+        // What went up is the one version it uploaded, there on the line it left.
+        let id = game.uploaded.clone().unwrap_or_else(|| panic!("{how}: nothing said to have gone up: {game:?}"));
+        assert!(ups.len() == 1 && ups[0].contains(&id), "{how}: {ups:?}");
+        assert!(store.inner.paths().contains(&format!("{shared}/{id}.json")), "{how}");
+        match how {
+            "paused" => assert_eq!(game.done, Done::Skipped(Left::Paused)),
+            "folder gone" => assert_eq!(game.done, Done::Uploaded { id: id.clone() }),
+            "refused" => assert!(matches!(&game.done, Done::Failed(e) if e.contains("the cloud refuses it")), "{game:?}"),
+            _ => {
+                assert_eq!(game.done, Done::Choose);
+                assert_eq!(r1.read(), "day 2", "nothing written into the saves here");
+            }
+        }
+    }
 }

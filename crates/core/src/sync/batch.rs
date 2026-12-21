@@ -16,18 +16,22 @@
 //!
 //! **Each game** ([`Batch::run`]): left as it is while it is being played or
 //! synced by this program. A sync of it in another program is waited for
-//! ([`lock_game`]); after that it is asked once more whether it is being
-//! played, because the launch wrapper starts the game right after its own
-//! sync. Pausing, another cloud and settings that can't be read end it
-//! ([`Left::ends_it`]); anything else that goes wrong ends only that game.
+//! ([`lock_game`]); after that the game is taken as the settings say then
+//! (where its saves are, whether this device keeps a line of its own), and
+//! asked once more whether it is being played, because the launch wrapper
+//! starts the game right after its own sync. Pausing, another cloud and
+//! settings that can't be read end it ([`Left::ends_it`]); anything else
+//! that goes wrong ends only that game.
 //!
 //! **What came of it** ([`Done`]): uploaded, nothing to upload, waiting in
 //! the queue, the user's to choose, left as it was, or failed. Waiting,
 //! skipped and failed are never counted as uploaded; and once a version went
 //! up, it stays so, whatever looking at the game again afterwards finds. A
-//! game can come to one of the others after part of what waited in its queue
-//! went up (its backup was turned off before the rest, the cloud went away,
-//! a request failed): that part is said as well ([`Item::uploaded`]).
+//! game can come to one of the others after part of it went up (its backup
+//! was turned off before the rest of its queue, the cloud went away, a
+//! request failed, or the sync on a line another device set for it didn't
+//! go): what went up is said as well ([`Item::uploaded`]). It is noted where
+//! a version goes up, never guessed from what waits here afterwards.
 //!
 //! **One at a time.** A program runs one 「全部同步」 at a time ([`start`]); asked
 //! again meanwhile, it refuses. Two programs (the app in the tray and
@@ -36,11 +40,11 @@
 //! upload.
 
 use super::lock::lock_game;
-use super::queue::listed;
+use super::publish::noting;
 use super::withheld::{turn, Withheld};
-use super::{check, log, note_check, unsent, upload, Ctx, Gate, Outcome, StatusReport};
+use super::{check, log, note_check, upload, Ctx, Gate, Outcome, StatusReport};
 use crate::config::{AppConfig, GameEntry};
-use crate::{cloud, games, pause};
+use crate::{cloud, games, pause, state};
 use std::any::Any;
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -141,9 +145,9 @@ pub struct Item {
     pub key: String,
     pub done: Done,
     /// The last version of it that went up: the one `done` says was
-    /// uploaded, or, when it came to something else, the last of the
-    /// versions that waited in the queue here that went up before that. What
-    /// waited after that one still waits.
+    /// uploaded, or, when it came to something else, the last one that went
+    /// up before that (of the queue here, or on the line it left for the one
+    /// another device set).
     pub uploaded: Option<String>,
     /// The game looked at again once it was done, as the app shows it
     /// ([`check`]); `None` when it was left as it was. What it says doesn't
@@ -335,21 +339,31 @@ fn one(ctx: &mut Ctx, key: &str, host: &dyn Host) -> Result<Item, Left> {
     }
     let Some(guard) = host.begin(key) else { return left(Left::Busy, None) };
     let lock = lock_game(key, &Gate::default());
+    // What it waited for may have come with other settings: the game and
+    // the device go by the ones of now (where its saves are, a line of
+    // its own). The upload asks about the rest again before each step.
+    let game = match &lock {
+        Ok(_) => match turn(ctx, key) {
+            Ok(g) => g,
+            Err(w) => return left(w.into(), None),
+        },
+        Err(_) => game,
+    };
     // The launch wrapper starts the game once its own sync is over, which
     // this may have waited for.
     if lock.is_ok() && host.running(&game) {
         return left(Left::Running, None);
     }
-    let waited = waiting(key);
-    // The queue is read before the lock is let go: another sync of the game
-    // may send the rest of it right after.
-    let (result, up, waits) = match lock {
+    // What went up is noted as it goes up; what waits is read before the
+    // lock is let go, as another sync of the game may send it right after.
+    let (result, sent, waits) = match lock {
         Ok(_lock) => {
-            let result = upload(ctx, &game);
-            (result, went_up(key, &waited), waiting(key))
+            let (result, sent) = noting(|| upload(ctx, &game));
+            (result, sent, waiting(key))
         }
-        Err(e) => (Err(e), None, waited),
+        Err(e) => (Err(e), Vec::new(), Vec::new()),
     };
+    let up = sent.last().cloned();
     if let Err(e) = &result {
         let why = match Withheld::of(e) {
             Some(w) => Some(w.clone().into()),
@@ -372,21 +386,14 @@ fn one(ctx: &mut Ctx, key: &str, host: &dyn Host) -> Result<Item, Left> {
     Ok(Item { key: key.to_string(), done, uploaded, check: Some(check) })
 }
 
-/// The versions of `key` that wait in the queue on this device, oldest first.
+/// The versions of `key` that wait in the queue on this device, oldest
+/// first, as the state counts them: also one whose file can't be read now.
 fn waiting(key: &str) -> Vec<String> {
-    listed(key).into_iter().map(|(m, _)| m.id).collect()
+    state::game(key).pending
 }
 
-/// The last of the versions that `waited` in the queue of `key` that went up
-/// since: not in the queue any more, nor one it set aside for good because
-/// the cloud lacks what it builds on.
-fn went_up(key: &str, waited: &[String]) -> Option<String> {
-    let (waits, aside): (Vec<String>, Vec<String>) = (waiting(key), unsent(key).into_iter().map(|u| u.id).collect());
-    waited.iter().rev().find(|id| !waits.contains(id) && !aside.contains(id)).cloned()
-}
-
-/// What an upload came to; `up`: the last of what waited in its queue that
-/// went up ([`went_up`]), and `waits`: what waits there now.
+/// What an upload came to; `up`: the last version that went up meanwhile
+/// ([`noting`]), and `waits`: what waits in the queue now.
 fn done_of(result: &anyhow::Result<Outcome>, up: Option<String>, waits: &[String]) -> Done {
     match result {
         Ok(Outcome::Uploaded { id }) => Done::Uploaded { id: id.clone() },

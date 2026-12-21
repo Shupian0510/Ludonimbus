@@ -5,7 +5,7 @@
 //! one that can never be complete any more is set aside on this device
 //! ([`set_aside`]), so that it doesn't hold up the versions after it.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use super::gate::Gate;
 use super::incomplete::set_aside;
@@ -22,6 +22,38 @@ use crate::{paths, state, util};
 use anyhow::Result;
 use chrono::{Duration, Utc};
 use std::path::Path;
+
+thread_local! {
+    /// The versions this thread published while [`noting`] runs, in order.
+    static SENT: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
+}
+
+/// Run `f`, and say which versions it published, in the order they went up
+/// ([`publish_queued`]): each once it is a whole part of its line, so never
+/// one that still waits here or was set aside, and whatever `f` comes to
+/// after that. A sync runs on the thread that asks for it.
+pub(super) fn noting<T>(f: impl FnOnce() -> T) -> (T, Vec<String>) {
+    /// Puts back what was being noted around it, with what was noted inside
+    /// it, also when `f` panics.
+    struct Around(Option<Vec<String>>);
+    impl Drop for Around {
+        fn drop(&mut self) {
+            let around = self.0.take();
+            SENT.with(|s| {
+                let inside = s.take().unwrap_or_default();
+                *s.borrow_mut() = around.map(|mut a| {
+                    a.extend(inside);
+                    a
+                });
+            });
+        }
+    }
+    let around = Around(SENT.with(|s| s.replace(Some(Vec::new()))));
+    let out = f();
+    let sent = SENT.with(|s| s.borrow().clone().unwrap_or_default());
+    drop(around);
+    (out, sent)
+}
 
 /// The save files of a game on this device, for putting back a pack that a
 /// waiting version borrows and another device cleaned up while it waited
@@ -219,6 +251,12 @@ fn publish_queued(
         }
         Err(e) => return Err(e),
     }
+    // It is in the cloud, whatever comes of the rest.
+    SENT.with(|s| {
+        if let Some(sent) = s.borrow_mut().as_mut() {
+            sent.push(m.id.clone());
+        }
+    });
     // A backup made by hand is a kept save from the start.
     if m.trigger == Trigger::Manual.as_str() && seen.as_ref().is_none_or(|s| s.pin.is_none()) {
         let name = m.extra.get(COMMENT).and_then(|v| v.as_str()).unwrap_or_default().to_string();

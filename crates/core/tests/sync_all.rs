@@ -1943,38 +1943,107 @@ fn what_went_up_before_the_rest_was_held_back_is_said() {
     }
 }
 
-/// Two versions of a game wait in the queue, and the cloud goes away, or
-/// refuses what comes, once the first has gone up: the game waits, or it
-/// failed, and what went up is said too.
+/// Three versions of a game wait in the queue, and the cloud goes away, or
+/// refuses what comes, once two of them have gone up: the game waits, or it
+/// failed, and the last of what went up is said too.
 #[test]
 fn what_went_up_before_the_cloud_went_away_or_refused_the_rest_is_said() {
     for refused in [false, true] {
         let b = Bench::new(true);
         let cloud = Watched::default();
         b.add("tale", Kind::Backup, true);
-        cloud.queue(&b, "tale", "played on, the first time");
-        cloud.queue(&b, "tale", "played on for the second time");
+        for time in ["first", "second", "third"] {
+            cloud.queue(&b, "tale", &format!("played on for the {time} time"));
+        }
         let waited = queued("tale");
         let (away, broken) = (cloud.away.clone(), cloud.broken.clone());
-        // At the upload of the second one: the first is through by then.
+        // At the upload of the third one: the first two are through by then.
         let happens: Meanwhile = match refused {
             false => Box::new(move || away.store(true, Ordering::SeqCst)),
             true => Box::new(move || broken.store(true, Ordering::SeqCst)),
         };
-        *cloud.meanwhile.lock().unwrap() = Some(("upload ".into(), 1, happens));
+        *cloud.meanwhile.lock().unwrap() = Some(("upload ".into(), 2, happens));
         let plan = batch::plan(&config::load().unwrap(), &Scope::Library);
         let report = batch::start().unwrap().run(cloud.ctx(), &plan, &Direct(b.program.clone()));
         cloud.away.store(false, Ordering::SeqCst);
         cloud.broken.store(false, Ordering::SeqCst);
         let at = if refused { "refused" } else { "away" };
-        assert_eq!(cloud.versions("tale"), [waited[0].clone()], "{at}");
-        assert_eq!(queued("tale")[0], waited[1], "{at}: the second still waits");
+        assert_eq!(cloud.versions("tale"), waited[..2], "{at}");
+        assert_eq!(queued("tale")[0], waited[2], "{at}: the third still waits");
         let tale = report.of("tale").unwrap();
         match refused {
             false => assert!(matches!(tale, Done::Queued { .. }), "{at}: {tale:?}"),
             true => assert!(matches!(tale, Done::Failed(e) if e.contains("the cloud refuses it")), "{at}: {tale:?}"),
         }
-        assert_eq!(report.games[0].uploaded.as_deref(), Some(waited[0].as_str()), "{at}");
+        assert_eq!(report.games[0].uploaded.as_deref(), Some(waited[1].as_str()), "{at}");
+    }
+}
+
+/// Two versions of a game wait; while the first goes up, the user turns its
+/// backup off and the file of the second can't be read for a moment (here
+/// it reads as no version at all). Only what went up is said to have: the
+/// report says the first, and the second still waits.
+#[test]
+fn a_version_that_still_waits_is_never_said_to_have_gone_up() {
+    let b = Bench::new(true);
+    let cloud = Watched::default();
+    b.add("tale", Kind::Backup, true);
+    cloud.queue(&b, "tale", "played on, the first time");
+    cloud.queue(&b, "tale", "played on for the second time");
+    let waited = queued("tale");
+    let second = paths::pending_dir().join("tale").join(format!("{}.json", waited[1]));
+    let (bytes, garbled) = (fs::read(&second).unwrap(), second.clone());
+    let happens: Meanwhile = Box::new(move || {
+        auto_sync("tale", false);
+        fs::write(garbled, b"{ not a version").unwrap();
+    });
+    *cloud.meanwhile.lock().unwrap() = Some(("upload ".into(), 0, happens));
+    let plan = batch::plan(&config::load().unwrap(), &Scope::Library);
+    let report = batch::start().unwrap().run(cloud.ctx(), &plan, &Direct(b.program.clone()));
+    fs::write(&second, bytes).unwrap();
+    assert_eq!((cloud.versions("tale"), queued("tale")), (vec![waited[0].clone()], vec![waited[1].clone()]));
+    let tale = &report.games[0];
+    assert_eq!((&tale.done, tale.uploaded.as_deref()), (&Done::Skipped(Left::NotBackedUp), Some(waited[0].as_str())));
+}
+
+/// While 「全部同步」 waits for another sync of a game, the user moves where
+/// its saves are (to a folder with none yet), or this device starts keeping a
+/// line of its own: the game goes by that once it is its turn. Nothing of the
+/// old folder goes up, and a game never synced goes to this device's line.
+#[test]
+fn settings_changed_while_it_waits_for_a_game_hold_for_it() {
+    for moved in [true, false] {
+        let b = Bench::new(true);
+        b.add("tale", Kind::Own, true);
+        let log = paths::logs_dir().join("sync.log");
+        let waits = || fs::read_to_string(&log).unwrap_or_default().matches("tale: waiting for another sync").count();
+        let held = sync::lock_game("tale", &Gate::default()).unwrap();
+        let before = waits();
+        assert_eq!(b.start(), 1);
+        until("the batch waits for the game", || waits() > before);
+        match moved {
+            true => {
+                fs::create_dir_all(b.tmp.path().join("games/tale/elsewhere")).unwrap();
+                change(|c| c.game_mut("tale").unwrap().saves = vec!["{install}/elsewhere/**".into()]);
+            }
+            false => change(|c| c.independent_saves = true),
+        }
+        drop(held);
+        let report = b.report();
+        let at = if moved { "moved" } else { "a line of its own" };
+        let saves: Vec<String> = tree(&b.cloud()).into_keys().filter(|p| p.starts_with("games/tale/saves/")).collect();
+        match moved {
+            true => {
+                assert_eq!(results(&report), [("tale".into(), "unchanged".into())], "{at}");
+                assert_eq!(saves, Vec::<String>::new(), "{at}");
+            }
+            false => {
+                assert_eq!(results(&report), [("tale".into(), "uploaded".into())], "{at}");
+                let own = cloud::own_line_id(&config::load().unwrap().device.id, "tale");
+                assert!(!saves.is_empty() && saves.iter().all(|p| p.starts_with(&format!("games/tale/saves/{own}/"))), "{at}: {saves:#?}");
+            }
+        }
+        assert_eq!(b.read("tale"), "tale v1", "{at}");
     }
 }
 

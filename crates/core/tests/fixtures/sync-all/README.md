@@ -49,4 +49,6 @@ starts (`games`): not how many go up.
 What went up of each game (`uploaded` in the core's report) is the version
 it says was uploaded, and nothing for the others: none of these scenarios
 sends only part of what waits in a game's queue. Those cases have tests of
-their own in the runner's file.
+their own: in the runner's file, in sync_versions.rs (a line another device
+set, then the sync on it doesn't go) and in sync_incomplete.rs (a version set
+aside).
