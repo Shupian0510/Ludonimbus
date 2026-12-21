@@ -257,8 +257,10 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
         offline(ctx, game, trigger, e, &still)
     };
     still()?;
-    // A game Steam installed is managed only while Steam Cloud stays off.
-    let game = &crate::steamcloud::rechecked(&ctx.cfg, fresh(ctx, game));
+    // A game Steam installed is managed only while Steam Cloud stays off;
+    // while that can't be told, nothing is written into its saves by itself.
+    let (game, cant_tell) = crate::steamcloud::rechecked(&ctx.cfg, fresh(ctx, game));
+    let game = &game;
     if crate::pause::is_paused() {
         return match ctx.cloud() {
             Err(e) if cloud::is_not_configured(&e) => Ok(Outcome::NoCloud),
@@ -389,6 +391,9 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
         if game.backup_only() {
             action = hold(action, Skip::SteamCloud, &|a| backup_only(game, a, &loc, &seen));
         }
+        if cant_tell {
+            action = hold(action, Skip::SteamCloud, &|a| upload_only(&game.key, a));
+        }
         if upload || only_uploads(game, trigger) {
             action = hold(action, Skip::NotByItself, &|a| upload_only(&game.key, a));
         }
@@ -401,7 +406,7 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
     let device = ctx.device();
     // Asked while this device still is at the version the files are missing
     // from.
-    let missing_stay = resolution == Resolution::Auto && (stay_missing(game, trigger, upload) || may_have_moved(game, &local));
+    let missing_stay = resolution == Resolution::Auto && (stay_missing(game, trigger, upload || cant_tell) || may_have_moved(game, &local));
 
     // A line may need requests of its own before a version can go up: the
     // game's card in the cloud, or the whole cloud brought up to date. Here

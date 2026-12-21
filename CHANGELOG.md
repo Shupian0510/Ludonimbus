@@ -51,9 +51,10 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 - Linux 上用夸克网盘或百度网盘时，从 Steam 打开的游戏退出以后，Steam 不再一直显示它正在运行，存档也照常上传；从 Steam 打开的 Ludonimbus 退出以后也是。
 - 英文界面的大屏幕模式：在 Steam Deck 的屏幕上，右上角的时间不再被截掉一半。
 - 「玩一下再找」不再漏掉游戏刚建好的存档文件夹。在 Linux（包括 Steam Deck）上，游戏第一次存档时新建文件夹、马上写入，这个文件夹以前偶尔不在列表里，只好再玩一次或者自己去找。游戏先把存档写进另一个文件夹、再整个改名或挪过去的，现在也能列出来：以前在 Linux 上列不出来，改名的在 Windows 上也列不出来。
-- 停止「同步」一个 Steam 游戏，不再让它落到没有人同步：改成「不备份」时先把它交还给 Steam 云，你取消了或交还没成功，就保持「同步」。Steam 游戏的游戏页不再有「自动同步」开关，谁来同步由「Steam 云存档」一栏的「不备份｜备份｜同步」决定。以前的版本留下的这种游戏（Steam 云关着，Ludonimbus 也没在同步），游戏库里显示「没有在同步」，游戏页提示你重新选；Ludonimbus 不会自己改 Steam 的设置，也不动存档。Decky 和 Millennium 插件里这种游戏没有同步按钮。
+- 停止「同步」一个 Steam 游戏，不再让它落到没有人同步：改成「不备份」时先把它交还给 Steam 云，你取消了或交还没成功（包括 Steam 插件没能重新打开 Steam 云），就保持「同步」。Steam 游戏的游戏页不再有「自动同步」开关，谁来同步由「Steam 云存档」一栏的「不备份｜备份｜同步」决定。以前的版本留下的这种游戏（Steam 云关着，Ludonimbus 也没在同步），游戏库里显示「没有在同步」，游戏页提示你重新选；Ludonimbus 不会自己改 Steam 的设置，也不动存档。Decky 和 Millennium 插件里这种游戏没有同步按钮。
 - 「不再管理」一个设成过「同步」的 Steam 游戏，它的 Steam 云存档不再一直关着：连着 Steam 插件时自动重新打开，Steam 问保留哪一份时选本机的；没有插件时，确认框里先说清楚，请你在 Steam 的属性里打开。改成「同步」停在一半时（Steam 云已经关掉，游戏还是「备份」），游戏页提示你接着改，或者重新打开 Steam 云；你自己在 Steam 里关掉「备份」游戏的云存档时，只提示，不替你改。
 - 游戏名或文件夹名里带 STEAM_RUNNING 之类的字时，出错后不再无故要你关闭 Steam，直接显示真正的报错。
+- Steam 插件关掉一个游戏的 Steam 云存档以后，插件一时没有回应时，Ludonimbus 不再按 Steam 还没更新的设置文件，误以为云存档又打开了、把游戏改回「备份」：这段时间只上传、不从云端拉取，插件恢复或重启 Steam 后照常同步。
 
 ### English
 
@@ -100,9 +101,10 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 - On Linux with Quark or Baidu Netdisk, Steam no longer goes on showing a game as running after you quit it, and its saves are uploaded as usual; the same for Ludonimbus itself when it was opened from Steam.
 - Big screen mode in English: the clock at the top right is no longer cut off on the Steam Deck's screen.
 - "Play and find" no longer misses a save folder a game has just made. On Linux (Steam Deck included), a folder made for the first save and written into right away was sometimes not listed, so you had to play again or look for it yourself. Saves a game writes into another folder and then renames or moves as a whole are listed too: such a folder was missing on Linux before, and a renamed one on Windows as well.
-- Stopping "Sync" for a Steam game no longer leaves it with nothing syncing it: switching it to "Don't back up" gives it back to Steam Cloud first, and if you cancel or that fails it stays on "Sync". The game page of a Steam game no longer has an "Auto-sync" switch; "Don't back up | Back up | Sync" under Steam Cloud saves decides who syncs it. Such games left by older versions (Steam Cloud off, and Ludonimbus not syncing them) show "Not synced" in the game library, and their page asks you to choose again; Ludonimbus doesn't change Steam's settings or the saves by itself. The Decky and Millennium plugins show no sync button for them.
+- Stopping "Sync" for a Steam game no longer leaves it with nothing syncing it: switching it to "Don't back up" gives it back to Steam Cloud first, and if you cancel or that fails (the Steam plugin couldn't turn Steam Cloud on again, too) it stays on "Sync". The game page of a Steam game no longer has an "Auto-sync" switch; "Don't back up | Back up | Sync" under Steam Cloud saves decides who syncs it. Such games left by older versions (Steam Cloud off, and Ludonimbus not syncing them) show "Not synced" in the game library, and their page asks you to choose again; Ludonimbus doesn't change Steam's settings or the saves by itself. The Decky and Millennium plugins show no sync button for them.
 - "Stop managing" a Steam game that was set to "Sync" no longer leaves its Steam Cloud off: with the Steam plugin connected it is turned on again (when Steam asks which saves to keep, pick this PC's); without it, the confirmation says so first, and how to turn it on in Steam. When switching to "Sync" stopped halfway (Steam Cloud off, the game still on "Back up"), the game page offers to go on or to turn Steam Cloud on again; if you turned off Steam Cloud for a backed-up game yourself, it only tells you and doesn't change it for you.
 - A game or folder with something like STEAM_RUNNING in its name no longer has Ludonimbus ask you to close Steam after an error; the real error is shown.
+- After the Steam plugin turned Steam Cloud off for a game, Ludonimbus no longer reads Steam's settings files, which Steam hadn't rewritten yet, as Steam Cloud being on again while the plugin doesn't answer, and no longer switches the game back to "Back up" for that: meanwhile it only uploads and pulls nothing from the cloud, and syncs as usual once the plugin answers or Steam is restarted.
 
 ## 1.1.1
 

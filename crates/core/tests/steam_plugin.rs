@@ -129,6 +129,16 @@ fn mode(key: &str) -> StoreMode {
     config::load().unwrap().game(key).unwrap().store.as_ref().unwrap().mode
 }
 
+/// What [`steamcloud::recheck`] gave the game back as, backup only: `None`
+/// while Steam Cloud is still off.
+fn demoted(found: steamcloud::Recheck) -> Option<GameEntry> {
+    match found {
+        steamcloud::Recheck::Off => None,
+        steamcloud::Recheck::On(entry) => Some(entry),
+        steamcloud::Recheck::CantTell => panic!("Steam's files are from before the switch was turned"),
+    }
+}
+
 fn set_mode(key: &str, mode: StoreMode) {
     config::update(|c| {
         c.game_mut(key).unwrap().store.as_mut().unwrap().mode = mode;
@@ -420,7 +430,7 @@ fn recheck_precedence(api: &Api, root: &Path) {
         let q = format!("session=s1&account={ACCOUNT}&available=1&accountEnabled=1&appEnabled={}", if app_enabled { 1 } else { 0 });
         assert_eq!(api.request("POST", &format!("/v1/steam/apps/{APPID}/report?{q}")).0, 200);
     };
-    let recheck = || steamcloud::recheck(&config::load().unwrap(), config::load().unwrap().game(KEY).unwrap()).unwrap();
+    let recheck = || demoted(steamcloud::recheck(&config::load().unwrap(), config::load().unwrap().game(KEY).unwrap()).unwrap());
     // The account's plugin polls (again, after the steps before).
     api.poll("s1", ACCOUNT);
 
@@ -458,4 +468,32 @@ fn recheck_precedence(api: &Api, root: &Path) {
     std::fs::remove_file(&shared).unwrap();
     assert!(recheck().is_some());
     assert_eq!(mode(KEY), StoreMode::Backup);
+
+    // Taken over through the plugin: Steam itself said the switch is off
+    // since Steam's files were written (here there are none). They can't
+    // tell how it is now, and nothing is decided by them: managed, and Steam
+    // Cloud off for Ludonimbus's sake, stay as they are.
+    config::update(|c| {
+        let s = c.game_mut(KEY).unwrap().store.as_mut().unwrap();
+        s.mode = StoreMode::Managed;
+        s.cloud_turned_off = true;
+        s.cloud_turned_off_at = Some(chrono::Utc::now());
+        Ok(())
+    })
+    .unwrap();
+    let link = || config::load().unwrap().game(KEY).unwrap().store.clone().unwrap();
+    let found = steamcloud::recheck(&config::load().unwrap(), config::load().unwrap().game(KEY).unwrap()).unwrap();
+    assert!(matches!(found, steamcloud::Recheck::CantTell), "{found:?}");
+    assert_eq!((link().mode, link().cloud_turned_off), (StoreMode::Managed, true));
+    // A plugin that polls again says how it is, whatever the files: off,
+    // managed stays managed; on, backup only, and Steam Cloud is no longer
+    // off for Ludonimbus.
+    api.poll("s1", ACCOUNT);
+    report(false);
+    assert!(recheck().is_none());
+    assert_eq!((link().mode, link().cloud_turned_off), (StoreMode::Managed, true));
+    report(true);
+    assert!(recheck().is_some());
+    let back = link();
+    assert_eq!((back.mode, back.cloud_turned_off, back.cloud_turned_off_at), (StoreMode::Backup, false, None));
 }

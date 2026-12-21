@@ -1134,21 +1134,39 @@ impl Drop for RunningLock {
 /// A game Steam installed that Ludonimbus manages: is Steam Cloud still off
 /// for it? When it reads on again the game is backup only from now on, and
 /// the user is told (once: the next launch finds it backup only already).
-/// When that couldn't be written down, it is backup only for this launch.
+/// When that couldn't be written down, it is backup only for this launch;
+/// also while it can't be told (no Steam plugin says, and Steam's files are
+/// from before it was turned off), and the user is told so.
 fn recheck_steam_cloud(ctx: &Ctx, game: &mut GameEntry) {
     if game.store.is_none() {
         return;
     }
+    let backup_only = |g: &GameEntry| {
+        let mut g = g.clone();
+        if let Some(s) = g.store.as_mut() {
+            s.mode = config::StoreMode::Backup;
+        }
+        g
+    };
     let demoted = match steamcloud::recheck(&ctx.cfg, game) {
-        Ok(None) => return,
-        Ok(Some(changed)) => changed,
+        Ok(steamcloud::Recheck::Off) => return,
+        Ok(steamcloud::Recheck::On(changed)) => changed,
+        Ok(steamcloud::Recheck::CantTell) => {
+            *game = backup_only(game);
+            tell(
+                &tr!("Ludonimbus · 这次只备份", "Ludonimbus · Only backed up this time"),
+                &tr!(
+                    "没能确认「{}」的 Steam 云存档是否还关着：Steam 插件没有回应，Steam 的文件还是关掉之前的。这次只备份存档，不从云端拉取；插件恢复或重启 Steam 后照常同步。",
+                    "Ludonimbus can't tell whether Steam Cloud is still off for \"{}\": the Steam plugin doesn't answer, and Steam's files are from before it was turned off. This time its saves are only backed up and nothing is pulled from the cloud; syncing goes on once the plugin answers or Steam is restarted.",
+                    game.name
+                ),
+                "warn",
+            );
+            return;
+        }
         Err(e) => {
             log(format!("{}: Steam Cloud is on again, but that couldn't be noted: {e:#}", game.key));
-            let mut g = game.clone();
-            if let Some(s) = g.store.as_mut() {
-                s.mode = config::StoreMode::Backup;
-            }
-            g
+            backup_only(game)
         }
     };
     *game = demoted;

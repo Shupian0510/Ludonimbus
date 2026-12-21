@@ -403,6 +403,9 @@ export function SteamGamePanel({ game, onChanged }: { game: GameView; onChanged:
   // sake (a hand-over that went no further: it can go on, or Steam Cloud
   // on again), or the user's own doing (only said: theirs to change).
   const halfway = use === "backup" && !!status?.cloudOffForLudonimbus;
+  // Off for Ludonimbus's sake, though what Steam says reads on: only Steam's
+  // files from before it was turned off, with no plugin to say how it is.
+  const unsure = !!status?.cloudOffForLudonimbus && !!status.cloudEnabled;
   const offInSteam = use === "backup" && !halfway && !!status?.cloudUsed && (!status.cloudEnabled || !status.globalEnabled);
   const viaPlugin = !!status?.plugin?.cloud;
   const reopen = async () => {
@@ -466,7 +469,7 @@ export function SteamGamePanel({ game, onChanged }: { game: GameView; onChanged:
       {halfway && (
         <Alert
           tone="warn"
-          hint={viaPlugin ? u.halfwayHint : u.halfwayHintNoPlugin}
+          hint={unsure ? u.halfwayUnsureHint : viaPlugin ? u.halfwayHint : u.halfwayHintNoPlugin}
           action={
             viaPlugin ? (
               <Button small onClick={reopen} disabled={game.running} title={why}>
@@ -477,7 +480,12 @@ export function SteamGamePanel({ game, onChanged }: { game: GameView; onChanged:
             )
           }
         >
-          {u.halfwayText}
+          {unsure ? u.unsureText : u.halfwayText}
+        </Alert>
+      )}
+      {use === "sync" && unsure && (
+        <Alert tone="warn" hint={u.unsureHint} action={properties}>
+          {u.unsureText}
         </Alert>
       )}
       {offInSteam && (

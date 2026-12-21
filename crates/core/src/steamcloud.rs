@@ -24,9 +24,13 @@
 //! back to backup only by itself as soon as the switch reads on again
 //! ([`recheck`]: before every sync of a managed game, before each launch,
 //! and in the background): as a plugin that still polls says, else as
-//! Steam's files say. A game Steam Cloud is off for, for Ludonimbus's sake,
-//! has it turned on again when it leaves the library ([`cloud_back`]):
-//! through a plugin, else the user is told beforehand.
+//! Steam's files say. Not by Steam's files from before Steam itself turned
+//! the switch off: while nothing else says, nothing is written into the
+//! saves, and the game stays managed. A game Steam Cloud is off for, for
+//! Ludonimbus's sake, has it turned on again when it leaves the library
+//! ([`cloud_back`]): through a plugin, else the user is told beforehand.
+//! Given back to Steam Cloud through a plugin, it is that only once the
+//! switch reads on ([`hand_back_through`]).
 //!
 //! Steam's own cloud folder is `{steamuser}` in save paths
 //! ([`crate::spec::steam_user_dir`]): each device finds it in its own Steam
@@ -40,6 +44,7 @@ use crate::steam::{self, AppCloud, InstalledApp, WrapperHealth};
 use crate::sync::{self, Ctx, Outcome, Resolution, Status};
 use crate::{catchup, discover, logger, ludusavi, paths, played, state};
 use anyhow::{anyhow, bail, Result};
+use chrono::{DateTime, Utc};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -115,6 +120,25 @@ fn steam_says(root: Option<&Path>, link: &StoreLink, report: Option<&AppReport>)
         Some(r) => AppCloud { sync_state: files.sync_state, used: r.available, enabled: r.app_enabled, global: r.account_enabled },
         None => files,
     }
+}
+
+/// Steam's files haven't been written since Steam itself said that the
+/// game's Steam Cloud is off for Ludonimbus ([`StoreLink::cloud_turned_off_at`]),
+/// or they aren't there: what they say of the switch is from before (Steam
+/// writes them when it closes), and can't tell how it is now. Without that
+/// time they count: Steam's files said it was off.
+fn files_before_the_turn(root: Option<&Path>, link: &StoreLink) -> bool {
+    let Some(at) = link.cloud_turned_off_at.filter(|_| link.cloud_turned_off) else { return false };
+    let written = root.and_then(|r| std::fs::metadata(steam::sharedconfig_path(r, &link.account)).and_then(|m| m.modified()).ok());
+    written.is_none_or(|t| DateTime::<Utc>::from(t) < at)
+}
+
+/// Steam Cloud reads on for a game whose switch is off for Ludonimbus's
+/// sake only by Steam's files from before that ([`files_before_the_turn`]),
+/// and no plugin that still polls says how it is (`report`): it may be off
+/// still, or the user turned it on.
+fn cant_tell(root: Option<&Path>, link: &StoreLink, report: Option<&AppReport>, cloud: &AppCloud) -> bool {
+    report.is_none() && cloud.on() && files_before_the_turn(root, link)
 }
 
 /// The game's launch options now: as a plugin that still polls read them,
@@ -223,10 +247,11 @@ pub struct StoreStatus {
     /// of the game: what it can do. `None` without one (or an older plugin).
     pub plugin: Option<Caps>,
     /// Steam Cloud is off for the game for Ludonimbus's sake
-    /// ([`gives_cloud_back`]), and its switch reads off now: it goes on
-    /// again when the game leaves the library, if a plugin can turn it
-    /// ([`cloud_back`]). A game backup only like this is a hand-over that
-    /// went no further.
+    /// ([`gives_cloud_back`]), and its switch reads off now, or only
+    /// Steam's files from before that say it is on (no plugin says how it
+    /// is: it may be off still): it goes on again when the game leaves the
+    /// library, if a plugin can turn it ([`cloud_back`]). A game backup
+    /// only like this is a hand-over that went no further.
     pub cloud_off_for_ludonimbus: bool,
 }
 
@@ -242,7 +267,7 @@ pub fn status(cfg: &AppConfig, game: &GameEntry) -> Result<StoreStatus> {
     Ok(StoreStatus {
         mode: state(game),
         synchronized: report.as_ref().and_then(AppReport::synced).unwrap_or_else(|| cloud.synchronized()),
-        cloud_off_for_ludonimbus: gives_cloud_back(cfg, game) && cloud.used && !cloud.enabled,
+        cloud_off_for_ludonimbus: gives_cloud_back(cfg, game) && (cloud.used && !cloud.enabled || cant_tell(root.as_deref(), link, report.as_ref(), &cloud)),
         sync_state: cloud.sync_state,
         cloud_enabled: cloud.enabled,
         cloud_used: cloud.used,
@@ -293,8 +318,10 @@ pub enum CloudBack {
     /// Steam turned it on again. Should Steam ask which saves to keep, the
     /// ones on this device are the newest.
     On,
-    /// Still off: no Steam plugin to turn it on, or Steam didn't. The user
-    /// turns it on in Steam, or nothing keeps the saves.
+    /// Still off, or not known to be on: no Steam plugin to turn it on (and
+    /// Steam's files say it is off, or are from before it was turned off),
+    /// or Steam didn't. The user looks in Steam and turns it on, or nothing
+    /// keeps the saves.
     Off,
 }
 
@@ -306,8 +333,10 @@ pub enum CloudBack {
 pub fn cloud_back(cfg: &AppConfig, game: &GameEntry, hands: HandsFor) -> CloudBack {
     let Some(link) = game.store.as_ref().filter(|_| gives_cloud_back(cfg, game)) else { return CloudBack::AsItWas };
     let Some(hands) = hands(&link.account) else {
-        let files = steam::root(cfg).map(|r| steam::app_cloud(&r, &link.account, link.appid)).unwrap_or_default();
-        return if files.used && !files.enabled { CloudBack::Off } else { CloudBack::AsItWas };
+        let root = steam::root(cfg);
+        let files = root.as_deref().map(|r| steam::app_cloud(r, &link.account, link.appid)).unwrap_or_default();
+        let off = files.used && !files.enabled || cant_tell(root.as_deref(), link, None, &files);
+        return if off { CloudBack::Off } else { CloudBack::AsItWas };
     };
     match hands.read(&link.account, link.appid) {
         Ok(r) if !r.available || r.app_enabled => return CloudBack::AsItWas,
@@ -857,8 +886,9 @@ fn steps_in_steam(then: &GameEntry) -> Result<sync::GameLock> {
 /// unless the user changed it meanwhile. With `wrapper` the launch options
 /// go through it now; `original` are the user's own. Taken over from Steam
 /// Cloud (backup only until now), Steam Cloud is off for Ludonimbus's sake
-/// from now on ([`StoreLink::cloud_turned_off`]).
-fn set_managed(then: &GameEntry, wrapper: bool, original: &Option<String>) -> Result<GameEntry> {
+/// from now on ([`StoreLink::cloud_turned_off`]); `seen_off`: Steam itself
+/// (a plugin) said so up to now, and Steam's files may not yet.
+fn set_managed(then: &GameEntry, wrapper: bool, original: &Option<String>, seen_off: bool) -> Result<GameEntry> {
     let from_steam_cloud = then.store.as_ref().is_some_and(|s| s.mode == StoreMode::Backup);
     config::update(|cfg| {
         let Some(g) = cfg.game_mut(&then.key).filter(|g| still_wanted(then, g)) else { return Err(ChangedMeanwhile::of(then)) };
@@ -866,6 +896,9 @@ fn set_managed(then: &GameEntry, wrapper: bool, original: &Option<String>) -> Re
             s.mode = StoreMode::Managed;
             s.wants_sync = false;
             s.cloud_turned_off |= from_steam_cloud;
+            if seen_off && s.cloud_turned_off {
+                s.cloud_turned_off_at = Some(Utc::now());
+            }
             if wrapper {
                 s.wrapper = true;
                 s.original_options = original.clone();
@@ -964,7 +997,7 @@ pub fn take_over(ctx: &Ctx, key: &str, wrapper: bool) -> Result<GameEntry> {
         let options = steam::wrapper_options(&runner, key, original.as_deref().unwrap_or_default());
         steam::set_launch_options(&root, &link.account, link.appid, Some(&options))?;
     }
-    let entry = match set_managed(&game, wrapper, &original) {
+    let entry = match set_managed(&game, wrapper, &original, false) {
         Ok(entry) => entry,
         Err(e) => {
             if wrapper {
@@ -1027,13 +1060,14 @@ fn cloud_on_again(hands: &dyn SteamHands, key: &str, link: &StoreLink) -> bool {
 }
 
 /// Note whether Steam Cloud is off for the game for Ludonimbus's sake
-/// ([`StoreLink::cloud_turned_off`]); only that, whatever else changed
-/// meanwhile. Turning it on again goes on when that can't be noted (the
-/// note stays, and it is read with the switch).
+/// ([`StoreLink::cloud_turned_off`]), off as Steam itself says now; only
+/// that, whatever else changed meanwhile. Turning it on again goes on when
+/// that can't be noted (the note stays, and it is read with the switch).
 fn note_cloud_off(key: &str, off: bool) {
     let noted = games::update_game(key, |g| {
         if let Some(s) = g.store.as_mut() {
             s.cloud_turned_off = off;
+            s.cloud_turned_off_at = off.then(Utc::now);
         }
         Ok(())
     });
@@ -1117,7 +1151,8 @@ pub fn take_over_through(ctx: &Ctx, key: &str, wrapper: bool, hands: &dyn SteamH
     // after all: Steam didn't take it, or the plugin failed before Steam
     // did. Should the user turn it off themselves later, that is theirs.
     // When it can't be read once the plugin failed, the note stays: Steam
-    // may have turned it off.
+    // may have turned it off. Noted again once it reads off: Steam's files
+    // older than that are from before ([`files_before_the_turn`]).
     let turn_off = || -> Result<bool> {
         if !now.on() {
             return Ok(false);
@@ -1125,6 +1160,7 @@ pub fn take_over_through(ctx: &Ctx, key: &str, wrapper: bool, hands: &dyn SteamH
         games::update_game(key, |g| {
             if let Some(s) = g.store.as_mut() {
                 s.cloud_turned_off = true;
+                s.cloud_turned_off_at = Some(Utc::now());
             }
             Ok(())
         })?;
@@ -1143,6 +1179,7 @@ pub fn take_over_through(ctx: &Ctx, key: &str, wrapper: bool, hands: &dyn SteamH
             return Err(not_changed("Steam Cloud"));
         }
         log(format!("{key}: Steam turned Steam Cloud off for the game"));
+        note_cloud_off(key, true);
         Ok(true)
     };
     if wrapper && !hands.sets_launch_options() {
@@ -1184,7 +1221,7 @@ pub fn take_over_through(ctx: &Ctx, key: &str, wrapper: bool, hands: &dyn SteamH
             return Err(with_cloud_off(e, turned && !cloud_on_again(hands, key, &link)));
         }
     }
-    let entry = match set_managed(&game, wrapper, &original) {
+    let entry = match set_managed(&game, wrapper, &original, true) {
         Ok(entry) => entry,
         Err(e) => {
             let cloud_off = turned && !cloud_on_again(hands, key, &link);
@@ -1428,11 +1465,7 @@ pub fn hand_back(ctx: &Ctx, key: &str) -> Result<GameEntry> {
     give_back_options(&ctx.cfg, &game)?;
     let entry = games::update_game(key, |g| {
         if let Some(s) = g.store.as_mut() {
-            s.mode = StoreMode::Backup;
-            s.wants_sync = false;
-            s.wrapper = false;
-            s.original_options = None;
-            s.cloud_turned_off = false;
+            given_back(s);
         }
         Ok(())
     })?;
@@ -1440,24 +1473,33 @@ pub fn hand_back(ctx: &Ctx, key: &str) -> Result<GameEntry> {
     Ok(entry)
 }
 
+/// The entry of a game given back to Steam Cloud: backup only, launch
+/// options its own, Steam Cloud not off for Ludonimbus's sake.
+fn given_back(s: &mut StoreLink) {
+    s.mode = StoreMode::Backup;
+    s.wants_sync = false;
+    s.wrapper = false;
+    s.original_options = None;
+    s.cloud_not_off();
+}
+
 /// [`hand_back`] with Steam's own hands, once the user confirmed it: Steam
-/// turns Steam Cloud on for the game again first (when it doesn't read back
-/// on, the hand-back goes on and the user turns it on in Steam), then the
-/// launch options go back to what they were before the wrapper: through
-/// Steam while it runs, or in Steam's file with Steam closed when the
-/// plugin can't set them (`STEAM_RUNNING:` while it runs). Backup only
-/// again.
+/// turns Steam Cloud on for the game again first, then the launch options go
+/// back to what they were before the wrapper: through Steam while it runs,
+/// or in Steam's file with Steam closed when the plugin can't set them
+/// (`STEAM_RUNNING:` while it runs). Backup only again. When Steam Cloud
+/// isn't seen on after the first step ([`cloud_on_for_hand_back`]), this
+/// fails with nothing changed: the game, its launch options and the note
+/// that Steam Cloud is off for Ludonimbus stay as they were. Otherwise a
+/// game whose syncing the user stops (the window's next step) would be
+/// synced by nobody.
 pub fn hand_back_through(ctx: &Ctx, key: &str, hands: &dyn SteamHands) -> Result<GameEntry> {
     let game = ctx.game(key)?;
     let link = store_link(&game)?.clone();
     if let Some(reason) = busy(&game) {
         bail!(reason);
     }
-    match hands.set_cloud(&link.account, link.appid, true) {
-        Ok(r) if r.app_enabled || !r.available => log(format!("{key}: Steam turned Steam Cloud on for the game again")),
-        Ok(_) => log(format!("{key}: Steam Cloud didn't read back on")),
-        Err(e) => log(format!("{key}: Steam Cloud couldn't be turned on again: {e:#}")),
-    }
+    cloud_on_for_hand_back(hands, &game, &link)?;
     if !link.wrapper || !hands.sets_launch_options() {
         return hand_back(ctx, key);
     }
@@ -1470,16 +1512,63 @@ pub fn hand_back_through(ctx: &Ctx, key: &str, hands: &dyn SteamHands) -> Result
     }
     let entry = games::update_game(key, |g| {
         if let Some(s) = g.store.as_mut() {
-            s.mode = StoreMode::Backup;
-            s.wants_sync = false;
-            s.wrapper = false;
-            s.original_options = None;
-            s.cloud_turned_off = false;
+            given_back(s);
         }
         Ok(())
     })?;
     log(format!("{key}: handed back to Steam Cloud through Steam"));
     Ok(entry)
+}
+
+/// Steam Cloud on again through Steam's hands, for a game given back to it
+/// ([`hand_back_through`]): it reads on after (or the game has no Steam
+/// Cloud). When the plugin fails, the switch is read once more: Steam may
+/// have turned it on all the same, and only the answer was lost. Fails when
+/// it isn't seen on, and says where the user turns it on.
+fn cloud_on_for_hand_back(hands: &dyn SteamHands, game: &GameEntry, link: &StoreLink) -> Result<()> {
+    let on = |r: &AppReport| r.app_enabled || !r.available;
+    let why = match hands.set_cloud(&link.account, link.appid, true) {
+        Ok(r) if on(&r) => {
+            log(format!("{}: Steam turned Steam Cloud on for the game again", game.key));
+            return Ok(());
+        }
+        Ok(_) => None,
+        Err(e) => match hands.read(&link.account, link.appid) {
+            Ok(r) if on(&r) => {
+                log(format!("{}: the Steam plugin failed, but Steam Cloud reads on: {e:#}", game.key));
+                return Ok(());
+            }
+            _ => Some(e),
+        },
+    };
+    let why_text = why.as_ref().map(|e| format!(": {e:#}")).unwrap_or_default();
+    log(format!("{}: Steam Cloud isn't on again, nothing changed{why_text}", game.key));
+    let not_on = crate::tr!(
+        "Steam 没有打开「{}」的 Steam 云存档，所以什么都没改。请在 Steam 里右键这个游戏 → 属性 → 通用，打开「在 Steam 云中保留游戏存档」，然后再试一次",
+        "Steam didn't turn Steam Cloud on for \"{}\", so nothing was changed. In Steam, right-click the game → Properties → General and turn on \"Keep game saves in the Steam Cloud\", then try again",
+        game.name
+    );
+    Err(match why {
+        Some(e) => e.context(not_on),
+        None => anyhow!(not_on),
+    })
+}
+
+/// What [`recheck`] found of a game Ludonimbus manages.
+#[derive(Debug)]
+pub enum Recheck {
+    /// Steam Cloud is still off (or the game isn't managed): as it was.
+    Off,
+    /// Steam Cloud reads on again: the game is backup only from now on, as
+    /// this entry says.
+    On(GameEntry),
+    /// Only Steam's files say Steam Cloud is on, and they are from before
+    /// Steam turned it off for Ludonimbus ([`files_before_the_turn`]); no
+    /// plugin says how it is now. Nothing is written down: the game, and
+    /// that Steam Cloud is off for Ludonimbus's sake, stay as they are. Until
+    /// that can be told, nothing is written into its saves by itself
+    /// ([`rechecked`]).
+    CantTell,
 }
 
 /// Whether Steam Cloud is still off for a game Ludonimbus manages. When it
@@ -1488,37 +1577,51 @@ pub fn hand_back_through(ctx: &Ctx, key: &str, hands: &dyn SteamHands) -> Result
 /// its saves by itself. The wrapper stays in the launch options; it does no
 /// harm there. What a Steam plugin that still polls says counts first (it
 /// sees Steam's switch live); otherwise Steam's files, and those that can't
-/// be found count as on.
-pub fn recheck(cfg: &AppConfig, game: &GameEntry) -> Result<Option<GameEntry>> {
-    let Some(link) = game.store.as_ref().filter(|s| s.mode == StoreMode::Managed) else { return Ok(None) };
-    let cloud = steam_says(steam::root(cfg).as_deref(), link, plugin::fresh(&link.account, link.appid).as_ref());
+/// be found count as on. Not when Steam itself said the switch is off since
+/// they were written ([`Recheck::CantTell`]): it may still be, and the
+/// game would be given back to Steam Cloud with nothing to turn it on again
+/// when it leaves the library ([`cloud_back`]).
+pub fn recheck(cfg: &AppConfig, game: &GameEntry) -> Result<Recheck> {
+    let Some(link) = game.store.as_ref().filter(|s| s.mode == StoreMode::Managed) else { return Ok(Recheck::Off) };
+    let root = steam::root(cfg);
+    let report = plugin::fresh(&link.account, link.appid);
+    let cloud = steam_says(root.as_deref(), link, report.as_ref());
     if !cloud.on() {
-        return Ok(None);
+        return Ok(Recheck::Off);
+    }
+    if cant_tell(root.as_deref(), link, report.as_ref(), &cloud) {
+        log(format!("{}: Steam's files say Steam Cloud is on, but they are from before Steam turned it off, and no Steam plugin says how it is now: still managed, nothing written into its saves by itself until that can be told", game.key));
+        return Ok(Recheck::CantTell);
     }
     log(format!("{}: Steam Cloud is on again for this game; backup only from now on", game.key));
     let entry = games::update_game(&game.key, |g| {
         if let Some(s) = g.store.as_mut() {
             s.mode = StoreMode::Backup;
-            s.cloud_turned_off = false;
+            s.cloud_not_off();
         }
         Ok(())
     })?;
-    Ok(Some(entry))
+    Ok(Recheck::On(entry))
 }
 
 /// The entry a sync about to run goes by, after [`recheck`]: with Steam
 /// Cloud on again it is backup only, also when that couldn't be written
-/// down.
-pub(crate) fn rechecked(cfg: &AppConfig, mut game: GameEntry) -> GameEntry {
+/// down. `true` with it while that can't be told ([`Recheck::CantTell`]):
+/// the game is managed as before, but nothing is written into its saves by
+/// itself (a newer version stays in the cloud, and saves that went another
+/// way than the cloud's are the user's to settle). As backup only, Steam
+/// Cloud would be taken to have decided for the saves here.
+pub(crate) fn rechecked(cfg: &AppConfig, mut game: GameEntry) -> (GameEntry, bool) {
     match recheck(cfg, &game) {
-        Ok(None) => {}
-        Ok(Some(_)) | Err(_) => {
+        Ok(Recheck::Off) => (game, false),
+        Ok(Recheck::CantTell) => (game, true),
+        Ok(Recheck::On(_)) | Err(_) => {
             if let Some(s) = game.store.as_mut() {
                 s.mode = StoreMode::Backup;
             }
+            (game, false)
         }
     }
-    game
 }
 
 /// Take over every game in backup only mode at once. Refused unless Steam
@@ -1586,11 +1689,16 @@ pub enum Polled {
 /// wrapper (anti-cheat, a launcher of its own): nothing syncs before it is
 /// played, so a newer version in the cloud is pulled while it isn't
 /// running, and saves changed meanwhile are uploaded. Steam Cloud is checked
-/// again first. One listing of the save line when there is nothing to do;
-/// a conflict is left for the user.
+/// again first, and nothing is done while that can't be told
+/// ([`Recheck::CantTell`]). One listing of the save line when there is
+/// nothing to do; a conflict is left for the user.
 pub fn poll(ctx: &Ctx, game: &GameEntry) -> Result<Polled> {
-    if let Some(entry) = recheck(&ctx.cfg, game)? {
-        return Ok(Polled::Demoted(entry));
+    match recheck(&ctx.cfg, game)? {
+        Recheck::On(entry) => return Ok(Polled::Demoted(entry)),
+        // Nothing is pulled while it can't be told; changed saves are kept
+        // after the game, as ever.
+        Recheck::CantTell => return Ok(Polled::Nothing),
+        Recheck::Off => {}
     }
     let unwrapped = game.store.as_ref().is_some_and(|s| s.mode == StoreMode::Managed && !s.wrapper);
     if !unwrapped || !game.auto_sync || busy(game).is_some() {
