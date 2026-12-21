@@ -37,7 +37,7 @@
 
 use crate::catchup::Wrapper;
 use crate::checkpoints;
-use crate::config::{AppConfig, GameEntry, StoreMode};
+use crate::config::{AppConfig, GameEntry};
 use crate::localapi::plugin::Running;
 use crate::localapi::{self, Busy, Guard, Host};
 use crate::news::{self, Told};
@@ -202,8 +202,9 @@ fn follow(played: &mut Played, cfg: &AppConfig, steam: &Running, programs: bool)
 
 /// Steam's games, as the tray app keeps them: the ones installed since are
 /// added when the user asked for that, and a newer version in the cloud is
-/// taken for the ones Ludonimbus manages without the launch wrapper. Newer
-/// game rules first: a game that can't be added yet may be in them.
+/// taken for the ones Ludonimbus manages without the launch wrapper
+/// ([`steamcloud::polls`]). Newer game rules first: a game that can't be
+/// added yet may be in them.
 fn steam_games(busy: &Busy, cfg: &AppConfig) {
     crate::rulepack::update_now_and_then(cfg);
     if steamcloud::backup_new(cfg).iter().any(|d| d.error.is_none()) {
@@ -213,7 +214,7 @@ fn steam_games(busy: &Busy, cfg: &AppConfig) {
         return;
     }
     let ctx = Ctx::from_config(cfg.clone());
-    for g in cfg.games.iter().filter(|g| g.auto_sync && g.store.as_ref().is_some_and(|s| s.mode == StoreMode::Managed && !s.wrapper)) {
+    for g in cfg.games.iter().filter(|g| steamcloud::polls(g)) {
         // Not one that was played and isn't synced yet: that comes first.
         if sync::is_owed(&g.key) || sync::sync_running(&g.key) {
             continue;
@@ -224,11 +225,14 @@ fn steam_games(busy: &Busy, cfg: &AppConfig) {
             Ok(Polled::Offline) => return,
             Ok(Polled::Demoted(_)) => {
                 log(format!("{}: Steam Cloud is on again; backup only from now on", g.key));
-                notices::push(
-                    Kind::Store,
-                    g,
-                    tr!("Steam 云存档又打开了，之后只备份它的存档。", "Steam Cloud is on again; from now on its saves are only backed up."),
-                );
+                // One that wasn't synced isn't backed up either: the user's own choice, nothing to say.
+                if g.auto_sync {
+                    notices::push(
+                        Kind::Store,
+                        g,
+                        tr!("Steam 云存档又打开了，之后只备份它的存档。", "Steam Cloud is on again; from now on its saves are only backed up."),
+                    );
+                }
             }
             Ok(Polled::Synced(out)) => log(format!("{}: background sync (no wrapper) {out:?}", g.key)),
             Err(e) => log(format!("{}: background sync (no wrapper) failed: {e:#}", g.key)),

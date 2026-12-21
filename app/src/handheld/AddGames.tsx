@@ -280,7 +280,7 @@ export function AddGames({
       <button key={id} data-nav className={`hh-list-row${picked.has(id) ? " on" : ""}`} onClick={() => (unknown ? void findSteam(a) : toggle(id))} aria-pressed={unknown ? undefined : picked.has(id)}>
         {unknown ? <Icon name="search" size={20} /> : picked.has(id) ? "☑ " : "☐ "}
         {a.name}
-        <span className="muted"> · Steam{unknown ? "" : ` · ${a.cloudUsed ? t.steamUse.backup : t.steamUse.sync}`}</span>
+        <span className="muted"> · Steam{unknown ? "" : ` · ${a.shown.cloudChoices ? t.steamUse.backup : t.steamUse.sync}`}</span>
       </button>
     );
   };

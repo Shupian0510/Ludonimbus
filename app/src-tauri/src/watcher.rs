@@ -343,7 +343,9 @@ const UNWRAPPED_EACH: Duration = Duration::from_secs(60);
 /// Steam Cloud is still off first). One listing per game when there is
 /// nothing to do; less often with many such games and while the cloud
 /// can't be reached, as in [`Backlog`]. After the game, the usual sync of a
-/// game that ran outside the wrapper.
+/// game that ran outside the wrapper. Of the ones that aren't synced now
+/// only Steam Cloud is checked, which asks the cloud nothing
+/// ([`steamcloud::polls`]).
 struct Unwrapped {
     next: Instant,
     pause: Duration,
@@ -380,14 +382,14 @@ impl Unwrapped {
         let games: Vec<config::GameEntry> = cfg
             .games
             .iter()
-            .filter(|g| g.auto_sync && g.store.as_ref().is_some_and(|s| s.mode == config::StoreMode::Managed && !s.wrapper))
+            .filter(|g| steamcloud::polls(g))
             .filter(|g| !playing.of(g) && !crate::busy::is_busy(&g.key) && !sync::sync_running(&g.key))
             .cloned()
             .collect();
         if games.is_empty() {
             return;
         }
-        self.floor = UNWRAPPED_EVERY.max(UNWRAPPED_EACH * games.len() as u32);
+        self.floor = UNWRAPPED_EVERY.max(UNWRAPPED_EACH * games.iter().filter(|g| g.auto_sync).count() as u32);
         self.next = Instant::now() + self.pause.max(self.floor);
         self.running.store(true, Ordering::SeqCst);
         let (app, cfg, running, last) = (app.clone(), cfg.clone(), self.running.clone(), self.last.clone());

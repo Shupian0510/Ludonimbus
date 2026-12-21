@@ -1161,6 +1161,14 @@ pub struct AppCloud {
     /// ([`crate::appinfo`]) and no switch is off. Assumed when Steam's
     /// settings can't be read.
     pub used: bool,
+    /// The game has Steam Cloud, whatever its switches say now: Steam has
+    /// synced it on this device (as for [`AppCloud::used`], also when that
+    /// is assumed), Steam keeps room for its saves, or its own switch is
+    /// written down as off, which Steam offers only for a game that has it.
+    /// A game with a switch off that Steam never synced here has it, though
+    /// Steam Cloud doesn't keep its saves.
+    #[serde(skip)]
+    pub has_cloud: bool,
     /// The game's own switch ("Keep game saves in the Steam Cloud").
     pub enabled: bool,
     /// The account's switch for every game.
@@ -1188,7 +1196,16 @@ pub struct AppCloud {
 impl Default for AppCloud {
     /// What is assumed without proof: Steam Cloud is on.
     fn default() -> Self {
-        AppCloud { sync_state: None, used: true, enabled: true, global: true, switches: Switches::NoFile, synced_here: None, used_assumed: false }
+        AppCloud {
+            sync_state: None,
+            used: true,
+            has_cloud: true,
+            enabled: true,
+            global: true,
+            switches: Switches::NoFile,
+            synced_here: None,
+            used_assumed: false,
+        }
     }
 }
 
@@ -1244,9 +1261,18 @@ pub fn app_cloud(root: &Path, account: &str, appid: u32) -> AppCloud {
     let (shared, switches) = read_shared(&sharedconfig_path(root, account));
     let steam = shared.as_ref().and_then(|d| SHARED_STEAM.iter().try_fold(d, |t, k| t.get(k)));
     let (enabled, global) = (!game_cloud_off(steam, appid), !global_cloud_off(steam));
-    let room = enabled && global && crate::appinfo::cloud(root, appid).is_some_and(|c| c.has_room());
-    let used = synced || room;
-    AppCloud { sync_state, used, enabled, global, switches, synced_here, used_assumed: local.is_none() && !seen && !room }
+    let room = crate::appinfo::cloud(root, appid).is_some_and(|c| c.has_room());
+    let will_sync = room && enabled && global;
+    AppCloud {
+        sync_state,
+        used: synced || will_sync,
+        has_cloud: synced || room || !enabled,
+        enabled,
+        global,
+        switches,
+        synced_here,
+        used_assumed: local.is_none() && !seen && !will_sync,
+    }
 }
 
 /// Whether Steam Cloud is on for the account as a whole (its switch for
@@ -1722,6 +1748,7 @@ mod tests {
             AppCloud {
                 sync_state: Some("changesincloud".into()),
                 used: true,
+                has_cloud: true,
                 enabled: true,
                 global: true,
                 switches: Switches::NoFile,
@@ -1733,10 +1760,7 @@ mod tests {
         // A game Steam's settings say nothing of a cloud sync of: Steam
         // Cloud doesn't keep it. Until Steam keeps its list of cloud files.
         let other = app_cloud(&root, "111111111", 2000);
-        assert_eq!(
-            other,
-            AppCloud { sync_state: None, used: false, enabled: true, global: true, switches: Switches::NoFile, synced_here: Some(false), used_assumed: false }
-        );
+        assert_eq!(other, AppCloud { used: false, has_cloud: false, synced_here: Some(false), ..AppCloud::default() });
         assert!(!other.on());
         let cache = root.join("userdata").join("111111111").join("2000").join("remotecache.vdf");
         std::fs::create_dir_all(cache.parent().unwrap()).unwrap();
@@ -1828,6 +1852,39 @@ mod tests {
         std::fs::create_dir_all(cache.parent().unwrap()).unwrap();
         std::fs::write(&cache, "\"1000\"\n{\n}\n").unwrap();
         assert_eq!(used("222222222", 1000), (true, false));
+    }
+
+    /// A game with a switch off that Steam never synced here isn't kept by
+    /// Steam Cloud, but has it all the same: Steam keeps room for its saves,
+    /// or its own switch was turned off (Steam offers one only for a game
+    /// that has Steam Cloud). The account's switch says nothing of one game.
+    #[test]
+    fn a_game_has_steam_cloud_whatever_its_switches_say() {
+        let own_off = "\t\t\t\t\"apps\"\n\t\t\t\t{\n\t\t\t\t\t\"1000\"\n\t\t\t\t\t{\n\t\t\t\t\t\t\"CloudEnabled\"\t\t\"0\"\n\t\t\t\t\t}\n\t\t\t\t}\n";
+        let all_off = "\t\t\t\t\"CloudEnabled\"\t\t\"0\"\n";
+        let ufs = r#""appinfo" { "ufs" { "quota" "1000" "maxnumfiles" "10" } }"#;
+        let none = r#""appinfo" { "common" { "name" "No cloud" } }"#;
+        for (lines, info, used, has_cloud) in [
+            ("", Some(ufs), true, true),
+            (own_off, Some(ufs), false, true),
+            (all_off, Some(ufs), false, true),
+            ("", Some(none), false, false),
+            (all_off, Some(none), false, false),
+            // Steam's appinfo.vdf isn't there to say.
+            ("", None, false, false),
+            (own_off, None, false, true),
+        ] {
+            let shared = format!(
+                "\"UserRoamingConfigStore\"\n{{\n\t\"Software\"\n\t{{\n\t\t\"Valve\"\n\t\t{{\n\t\t\t\"Steam\"\n\t\t\t{{\n{lines}\t\t\t}}\n\t\t}}\n\t}}\n}}\n"
+            );
+            let (_t, root) = steam_files(&local_app("", "\n"), Some(&shared));
+            if let Some(info) = info {
+                std::fs::create_dir_all(root.join("appcache")).unwrap();
+                std::fs::write(root.join("appcache").join("appinfo.vdf"), crate::appinfo::write_for_tests(&[(1000, info)])).unwrap();
+            }
+            let c = app_cloud(&root, "111111111", 1000);
+            assert_eq!((c.used, c.has_cloud, c.synced_here), (used, has_cloud, Some(false)), "{lines:?}, {info:?}");
+        }
     }
 
     /// Whether the switches come from Steam's file read whole, from no file,

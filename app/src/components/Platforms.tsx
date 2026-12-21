@@ -11,11 +11,10 @@ import { useEffect, useMemo, useReducer, useState } from "react";
 import { api, errorText, type Found, type Overview, type PlatformView, type Settings, type SteamCloudApp, type SteamCloudDone } from "../api";
 import { bytes } from "../format";
 import { currentLang, msg, useT } from "../i18n";
-import { offersSteamCloud } from "../steamCloudBack";
 import { onPlatform, savesKnown, type Scan, steamable, SteamOffer } from "./addScan";
 import { Stat } from "./kit";
 import { TakeOverAllDialog } from "./SteamCloud";
-import { CloudMark, RowIcon, SteamBulkBar, useOf, useSteamApps } from "./SteamGames";
+import { CloudMark, RowIcon, SteamBulkBar, useSteamApps } from "./SteamGames";
 import { Badge, Button, Hint, Icon, type PathChoice, PathField, samePath, Spinner, useUi } from "./ui";
 
 /** The platforms, in their order, read once until something about them changes. */
@@ -588,7 +587,7 @@ export function PlatformsTab({
                     <span className="ag-action" onClick={(e) => e.stopPropagation()}>
                       {g.key ? (
                         <>
-                          <span className="muted small">{g.app ? { none: u.none, backup: u.backup, sync: u.sync, unsynced: u.unsynced }[useOf(g.app.state, g.app.autoSync, true, offersSteamCloud(g.app))] : a.groupAddedShort}</span>
+                          <span className="muted small">{g.app ? { none: u.none, backup: u.backup, sync: u.sync, unsynced: u.unsynced }[g.app.shown.now] : a.groupAddedShort}</span>
                           <Button small kind="ghost" onClick={() => onOpen(g.key!)}>
                             {a.view}
                           </Button>

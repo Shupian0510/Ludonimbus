@@ -5,6 +5,7 @@
 //! chosen through an environment variable.
 
 mod fake_steam;
+mod steam_choices;
 mod unreadable;
 
 use anyhow::Result;
@@ -18,7 +19,7 @@ use ludonimbus_core::localapi::plugin::AppReport;
 use ludonimbus_core::lockfile::FileLock;
 use ludonimbus_core::snapshot::{self, SnapshotSummary, Trigger};
 use ludonimbus_core::steam::{self, WrapperHealth};
-use ludonimbus_core::steamcloud::{self, CloudBack, Code, Polled, State, SteamHands};
+use ludonimbus_core::steamcloud::{self, CloudBack, Code, Mark, Polled, Shown, State, SteamHands, Use};
 use ludonimbus_core::sync::{self, Ctx, Outcome, Resolution, Skip};
 use ludonimbus_core::{paths, pause, state, vdf};
 use std::fs;
@@ -2723,6 +2724,11 @@ fn steam_cloud_the_user_turned_off_stays_off() {
             (status, games::remove_with(&entry.key, &removal_hands(plugin.then_some(&hands))).unwrap())
         };
         assert_eq!((status.cloud_off_for_ludonimbus, status.cloud_back_unsure), (unsure, unsure), "{name}");
+        // Unsure, the window gives it back first; its switch read off, it is
+        // marked so, though Steam Cloud never kept it here.
+        let switch_read = file != "shared";
+        assert_eq!((status.shown.now, status.shown.cloud_choices), (Use::Sync, unsure || !switch_read), "{name}");
+        assert_eq!(status.shown.cloud, if switch_read { Mark::Off } else { Mark::On }, "{name}");
         let calls = hands.calls();
         assert!(!hands.now().app_enabled && !calls.contains(&"cloud true".to_string()), "{name}: turned on against the user's own switch: {calls:?}");
         assert_eq!(back, if unsure { CloudBack::Unsure } else { CloudBack::AsItWas }, "{name}");
@@ -2812,7 +2818,9 @@ fn taken_over_before_steam_synced_it_here() {
             let status = steamcloud::status(&d.cfg(), &entry()).unwrap();
             let app = steamcloud::apps(&d.cfg()).into_iter().find(|a| a.appid == OTHER).unwrap();
             assert_eq!((status.cloud_used, app.cloud_used), (false, false), "{plugin} {what}: as Steam's files say");
-            assert_eq!(app.gives_cloud_back, status.gives_cloud_back, "{plugin} {what}: the list says as the game page does");
+            assert_eq!((app.gives_cloud_back, app.shown), (status.gives_cloud_back, status.shown), "{plugin} {what}: the list says as the game page does");
+            // It has Steam Cloud, which is off: never 「没有 Steam 云」.
+            assert_eq!((status.shown.cloud_choices, status.shown.cloud), (true, Mark::Off), "{plugin} {what}");
             (status.mode, status.gives_cloud_back, steamcloud::may_stop_syncing(&d.cfg(), &entry()).is_ok())
         };
         assert_eq!(given_back_first("taken over"), (State::Managed, true, false), "{plugin}");
@@ -2834,8 +2842,7 @@ fn taken_over_before_steam_synced_it_here() {
         let link = entry().store.unwrap();
         assert_eq!((link.mode, link.cloud_turned_off), (StoreMode::Backup, false), "{plugin}");
         // Backup only: 「不备份」 is the window's next step, as it may be.
-        let state = steamcloud::state(&entry());
-        assert_eq!((state, given_back_first("given back").1), (State::Backup, false), "{plugin}");
+        assert_eq!(given_back_first("given back"), (State::Backup, false, true), "{plugin}");
         let none = games::update_game(&key, |g| {
             g.auto_sync = false;
             Ok(())
@@ -2874,8 +2881,9 @@ fn taken_over_by_an_older_version_while_none_of_steams_files_can_tell() {
         let _held = Unreadable::now(steam::sharedconfig_path(&d.steam.root, ACCOUNT));
         let status = steamcloud::status(&d.cfg(), &d.entry()).unwrap();
         assert_eq!((status.cloud_off_for_ludonimbus, status.cloud_back_unsure, status.gives_cloud_back), (true, true, true), "{name}");
+        assert_eq!(status.shown, Shown { now: Use::Sync, cloud_choices: true, cloud: Mark::Off }, "{name}: it may be off");
         let app = steamcloud::apps(&d.cfg()).into_iter().find(|a| a.key.as_deref() == Some(KEY)).unwrap();
-        assert!(app.gives_cloud_back, "{name}: the list says as the game page does");
+        assert_eq!((app.gives_cloud_back, app.shown), (true, status.shown), "{name}: the list says as the game page does");
         assert!(steamcloud::may_stop_syncing(&d.cfg(), &d.entry()).is_err(), "{name}");
         let back = games::remove_with(KEY, &removal_hands(plugin.then_some(&hands))).unwrap();
         let calls = hands.calls();
@@ -2985,6 +2993,7 @@ fn noted_off_while_steams_files_show_no_sync_of_the_game() {
         // first, by the rule that refuses to stop syncing it.
         let app = steamcloud::apps(&d.cfg()).into_iter().find(|a| a.key.as_deref() == Some(KEY)).unwrap();
         assert_eq!((status.gives_cloud_back, app.cloud_used, app.gives_cloud_back), (true, false, true), "{name}");
+        assert_eq!((status.shown, app.shown), (Shown { now: Use::Sync, cloud_choices: true, cloud: Mark::Off }, status.shown), "{name}");
         let refused = steamcloud::may_stop_syncing(&d.cfg(), &d.entry()).unwrap_err();
         assert!(format!("{refused:#}").contains("Back up or Don't back up"), "{name}: {refused:#}");
         if name == "no cloud" {

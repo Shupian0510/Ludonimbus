@@ -6,7 +6,6 @@ import { msg, useT } from "../i18n";
 import { pcgwSaves } from "../links";
 import { sceneIs } from "../scene";
 import { detectedGroup, groupBySource } from "../source";
-import { offersSteamCloud } from "../steamCloudBack";
 import { notBackedUp, steamCloudKeeps, syncRuleOf, syncRuleText } from "../syncRule";
 import { AddToSteam } from "./AddToSteam";
 import { ArtPicker } from "./ArtPicker";
@@ -25,7 +24,7 @@ import { Progress } from "./Progress";
 import { SavePlaces } from "./SavePlaces";
 import { TakeOverDialog } from "./SteamCloud";
 import { withSteamClosed } from "./steamAction";
-import { SteamGamePanel, useOf, useSteamUse } from "./SteamGames";
+import { SteamGamePanel, useSteamUse } from "./SteamGames";
 import { SyncRow, useGameSync } from "./SyncRow";
 import { GameAchievements } from "./Achievements";
 import { useSaveActions } from "./saveActions";
@@ -260,10 +259,9 @@ export function GameDetail({
   const idle = notBackedUp(game);
   const steamUse = useSteamUse(() => after());
   const backUpAgain = async () => {
-    const s = await api.steamCloudStatus(game.key).catch(() => null);
-    const cloud = !s || offersSteamCloud(s);
-    // Without Steam Cloud there is nothing to back up beside: Ludonimbus syncs it again.
-    await steamUse.change({ appid: game.store!.appid, key: game.key, name: game.name, use: useOf(game.store!.mode, game.autoSync, true, cloud), cloudUsed: s?.cloudUsed !== false, givesCloudBack: !!s?.givesCloudBack }, cloud ? "backup" : "sync");
+    const shown = await api.steamCloudStatus(game.key).then((s) => s.shown, () => null);
+    // Without Steam Cloud's choices there is nothing to back up beside: Ludonimbus syncs it again.
+    await steamUse.change({ appid: game.store!.appid, key: game.key, name: game.name, use: "none" }, shown?.cloudChoices === false ? "sync" : "backup");
   };
 
   // 备份 / 打开存档文件夹 / 不再管理: the same actions as the card's menu in the save library.

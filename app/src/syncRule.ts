@@ -12,8 +12,10 @@ import { msg } from "./i18n";
  *   (`sync::pulls_by_itself`); started any other way, the tray uploads.
  * - `background`: a Steam game Ludonimbus manages without the wrapper: the
  *   tray takes newer saves while it isn't running and uploads after it.
- * - `steamCloud`: Steam Cloud keeps the saves; Ludonimbus stores versions of
- *   them and never writes into them.
+ * - `steamCloud`: the saves are left to Steam Cloud; Ludonimbus stores
+ *   versions of them and never writes into them. Whether Steam Cloud is on
+ *   isn't known from the entry: the 「Steam 云存档」 card on the game's page
+ *   reads it and says so when it is off (`steamNotice`, steamCloudBack.ts).
  * - `onExit`: the tray uploads after the game exits; newer saves in the
  *   cloud wait for the user ("取回").
  * - `online`: online auto-sync is on for its line (`sync/auto.rs`): the
@@ -21,9 +23,9 @@ import { msg } from "./i18n";
  *   saves in the background, once the game has been closed a while.
  * - `byHand`: the tray can't tell when the game runs (no program, no
  *   process known): it uploads when the user syncs.
- * - `none`: a game Steam installed, set to 「不备份」: Steam Cloud keeps its
- *   saves and Ludonimbus does nothing with it; what it backed up before
- *   stays in the cloud.
+ * - `none`: a game Steam installed, set to 「不备份」: its saves are left to
+ *   Steam Cloud and Ludonimbus does nothing with it; what it backed up
+ *   before stays in the cloud.
  * - `unsynced`: a game Steam installed that Ludonimbus took over and doesn't
  *   sync now, while Steam Cloud doesn't either (off for it, or it has none):
  *   nobody syncs it until the user chooses on its page (#327).
@@ -39,8 +41,8 @@ const XBOX_HELPER = /gamelaunchhelper\.exe$/i;
 /**
  * A game Steam installed that the user set to 「不备份」 (docs/ui-design.md
  * §4, "存档库"): its entry and its history in the cloud stay, but Ludonimbus
- * keeps nothing of it now. The same choice as `useOf` gives "none" for an
- * entry in the library.
+ * keeps nothing of it now. The same choice as the Steam control's 「不备份」
+ * (or 「不管」) for an entry in the library.
  */
 export function notBackedUp(game: GameView): boolean {
   return !!game.store && !game.autoSync;

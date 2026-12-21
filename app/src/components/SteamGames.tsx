@@ -2,49 +2,30 @@
 // two plain ideas, worded the same everywhere. 备份 — Ludonimbus keeps a
 // history while Steam Cloud keeps syncing, and never writes into the game;
 // 同步 — Ludonimbus syncs instead of Steam Cloud. One control per game:
-// 不备份 | 备份 | 同步 (a game without Steam Cloud: 不管 | 同步, unless it
-// is given back to Steam Cloud first: steamCloudBack.ts), on the Games
-// page, in Settings → Steam and on the game's page.
+// 不备份 | 备份 | 同步 (a game that isn't Steam Cloud's: 不管 | 同步), on the
+// Games page, in Settings → Steam and on the game's page. What it offers and
+// shows is the backend's word (`shown`), the same everywhere; what a choice
+// does is in steamCloudBack.ts.
 import { useCallback, useEffect, useState } from "react";
 import "../addGame.css";
-import { api, errorText, GameView, Overview, SteamCloudApp, SteamCloudDone, SteamCloudStatus } from "../api";
+import { api, errorText, GameView, Overview, SteamCloudApp, SteamCloudDone, SteamCloudShown, SteamCloudStatus, SteamCloudUse } from "../api";
 import { currentLang, msg, useT } from "../i18n";
-import { givesBackFirst, offersSteamCloud } from "../steamCloudBack";
+import { givenBack, steamNotice, steamPlan, type SteamNotice, type SteamUse } from "../steamCloudBack";
+import { useWindowVisible } from "../useWindowVisible";
 import { Pill, Stat } from "./kit";
 import { handBack, openSteamProperties, TakeOverAllDialog, TakeOverDialog } from "./SteamCloud";
 import { withSteamClosed } from "./steamAction";
 import { Alert, Button, Hint, Icon, Menu, Modal, Spinner, Toggle, useUi } from "./ui";
 
-export type SteamUse = "none" | "backup" | "sync";
-
-/**
- * What a game Steam installed is set to now. "unsynced": Steam Cloud is
- * off for it and Ludonimbus doesn't sync it either (an older version
- * stopped 「同步」 halfway), so nobody does until the user chooses again;
- * none of the choices is it.
- */
-export type SteamUseNow = SteamUse | "unsynced";
-
-/**
- * What a game Steam installed is set to, from its state and whether its
- * entry syncs by itself. `cloud`: Steam Cloud would keep it (a game without
- * Steam Cloud that Ludonimbus doesn't sync is left alone: 「不管」).
- */
-export function useOf(state: SteamCloudApp["state"] | null | undefined, autoSync: boolean, inLibrary: boolean, cloud = true): SteamUseNow {
-  if (!inLibrary || !state) return "none";
-  if (state === "managed" && autoSync) return "sync";
-  if (state === "managed" || state === "unsynced") return cloud ? "unsynced" : "none";
-  return state === "backup" ? "backup" : "none";
-}
-
 /** The backend's errors about Steam come with a code in front ("STEAM_CLOUD_ON: …"). */
 const plain = (e: unknown) => errorText(e).replace(/^[A-Z_]+:\s*/, "");
 
-/** The segmented control: 不备份 | 备份 | 同步 (without Steam Cloud: 不管 | 同步). */
-export function SteamUseControl({ value, cloud, disabled, onChange }: { value: SteamUseNow; cloud: boolean; disabled?: boolean; onChange: (to: SteamUse) => void }) {
+/** The segmented control: 不备份 | 备份 | 同步 (without Steam Cloud's choices: 不管 | 同步). */
+export function SteamUseControl({ shown, disabled, onChange }: { shown: SteamCloudShown; disabled?: boolean; onChange: (to: SteamUse) => void }) {
   const t = useT();
   const u = t.steamUse;
-  const options: Array<[SteamUse, string, string]> = cloud
+  const value = shown.now;
+  const options: Array<[SteamUse, string, string]> = shown.cloudChoices
     ? [
         ["none", u.none, u.noneTitle],
         ["backup", u.backup, u.backupTitle],
@@ -79,20 +60,19 @@ export interface SteamTarget {
   appid: number;
   key: string | null;
   name: string;
-  use: SteamUseNow;
-  /** Steam Cloud syncs it on this device (not: it has none). */
-  cloudUsed: boolean;
-  /** Ludonimbus lets go of it only by giving it back to Steam Cloud first (the backend's word). */
-  givesCloudBack: boolean;
+  /** The choice the control shows for it. */
+  use: SteamCloudUse;
 }
 
 /**
- * Changing what Ludonimbus does with a game Steam installed. 同步 goes
- * through the take-over dialog (with a Steam plugin, its one confirmation;
- * without, the steps in Steam); everything else is done at once. Leaving
- * 同步 gives the game back to Steam Cloud first: until that is done (asked,
- * and Steam did it), the game stays as it was, and nothing is left with
- * nobody syncing it (#327).
+ * Changing what Ludonimbus does with a game Steam installed. How it stands is
+ * read as the choice is made (`steamPlan`: what that then takes), and the
+ * library is read again whatever became of it. 同步 of a game that is Steam
+ * Cloud's goes through the take-over dialog (with a Steam plugin, its one
+ * confirmation; without, the steps in Steam); everything else is done at
+ * once. Leaving 同步 gives the game back to Steam Cloud first: until that is
+ * done (asked, and Steam did it), the game stays as it was, and nothing is
+ * left with nobody syncing it unsaid (#327).
  */
 export function useSteamUse(onChanged: () => void | Promise<void>) {
   const ui = useUi();
@@ -108,45 +88,42 @@ export function useSteamUse(onChanged: () => void | Promise<void>) {
     return d.key;
   };
 
-  const change = async (g: SteamTarget, to: SteamUse) => {
+  const choose = async (g: SteamTarget, to: SteamUse) => {
     const m = msg().steamUse;
+    const key = g.key ?? (await add(g));
+    if (!key) return;
+    const s = await api.steamCloudStatus(key);
+    if (!g.key && to !== "sync") {
+      // Added as Steam Cloud has it: backed up, or synced when Steam Cloud doesn't keep it after all.
+      ui.toast(s.shown.now === "sync" ? m.syncOn(g.name) : m.backupOn(g.name));
+      return;
+    }
+    const plan = steamPlan(s, to);
+    if (plan.first === "takeOver") return setTaking({ key, name: g.name });
+    if (plan.first === "giveBack" && to !== "sync") {
+      // Back to Steam Cloud (with a plugin, Steam turns it on again once
+      // confirmed). Not done (not asked for, or it failed): nothing changes.
+      const cloud = await handBack(ui, { key, name: g.name }, to);
+      if (!cloud) return;
+      await api.updateGame(key, { autoSync: plan.autoSync });
+      const { text, turnOn } = givenBack(to, cloud, g.name);
+      ui.toast(text, "ok", turnOn ? { label: msg().steamCloud.openProperties, run: () => openSteamProperties(ui, key) } : undefined);
+      return;
+    }
+    await api.updateGame(key, { autoSync: plan.autoSync });
+    if (to === "none") {
+      // The entry and its history in the cloud stay; the library shows it as 「不备份」 (docs/ui-design.md §4).
+      // From backup, one click takes it back.
+      const undo = s.shown.now === "backup" ? { label: msg().savelib.undo, run: () => api.updateGame(key, { autoSync: true }).then(onChanged, (e) => ui.toast(plain(e), "bad")) } : undefined;
+      ui.toast(m.noneOn(g.name), "ok", undo);
+    } else ui.toast(to === "sync" ? m.syncOn(g.name) : m.backupOn(g.name));
+  };
+
+  const change = async (g: SteamTarget, to: SteamUse) => {
     if (to === g.use) return;
     setBusy(g.appid);
     try {
-      if (to === "backup") {
-        if (!g.key) {
-          if (!(await add(g))) return;
-          ui.toast(m.backupOn(g.name));
-        } else if (g.use === "sync" || g.use === "unsynced") {
-          // Back to Steam Cloud (with a plugin, Steam turns it on again once
-          // confirmed); its own message says what is left to do in Steam.
-          await handBack(ui, { key: g.key, name: g.name, autoSync: false }, async () => undefined);
-        } else {
-          await api.updateGame(g.key, { autoSync: true });
-          ui.toast(m.backupOn(g.name));
-        }
-      } else if (to === "sync") {
-        const key = g.key ?? (await add(g));
-        if (!key) return;
-        if (!offersSteamCloud(g) || g.use === "unsynced") {
-          // No Steam Cloud to take over from, or it is off already for a
-          // game taken over before: Ludonimbus syncs it.
-          await api.updateGame(key, { autoSync: true });
-          ui.toast(m.syncOn(g.name));
-        } else {
-          setTaking({ key, name: g.name });
-        }
-      } else if (g.key) {
-        // The entry and its history in the cloud stay; the library shows it as 「不备份」 (docs/ui-design.md §4).
-        const key = g.key;
-        // Given back to Steam Cloud first; not done (not asked for, or it failed): nothing changes.
-        const back = givesBackFirst(g);
-        if (back && !(await handBack(ui, { key, name: g.name, autoSync: true }, async () => undefined))) return;
-        await api.updateGame(key, { autoSync: false });
-        // From backup, one click takes it back.
-        const undo = g.use === "backup" ? { label: msg().savelib.undo, run: () => api.updateGame(key, { autoSync: true }).then(onChanged, (e) => ui.toast(plain(e), "bad")) } : undefined;
-        ui.toast(m.noneOn(g.name), "ok", undo);
-      }
+      await choose(g, to).catch((e) => ui.toast(plain(e), "bad"));
       await onChanged();
     } catch (e) {
       ui.toast(plain(e), "bad");
@@ -168,11 +145,12 @@ export function useSteamUse(onChanged: () => void | Promise<void>) {
   return { change, dialog, busy };
 }
 
-/** Whether Steam Cloud keeps a game's saves on this device, as a small mark. */
+/** How Steam Cloud stands with a game, as a small mark. */
 export function CloudMark({ app }: { app: SteamCloudApp }) {
   const u = useT().steamUse;
-  if (!offersSteamCloud(app)) return <span className="muted small">{u.noCloud}</span>;
-  return app.cloudEnabled ? <Pill tone="ok">{u.cloud}</Pill> : <Pill tone="muted">{u.cloudOff}</Pill>;
+  const cloud = app.shown.cloud;
+  if (cloud === "none") return <span className="muted small">{u.noCloud}</span>;
+  return cloud === "on" ? <Pill tone="ok">{u.cloud}</Pill> : <Pill tone="muted">{u.cloudOff}</Pill>;
 }
 
 /** The games Steam installed (`enabled`: read them), and reading them again. */
@@ -194,7 +172,8 @@ export function useSteamApps(enabled = true) {
 
 /** Games with Steam Cloud first, the ones without at the bottom, then by name. */
 export function steamOrder(list: SteamCloudApp[], lang: string): SteamCloudApp[] {
-  return [...list].sort((x, y) => Number(offersSteamCloud(y)) - Number(offersSteamCloud(x)) || x.name.localeCompare(y.name, lang));
+  const has = (a: SteamCloudApp) => Number(a.shown.cloud !== "none");
+  return [...list].sort((x, y) => has(y) - has(x) || x.name.localeCompare(y.name, lang));
 }
 
 /** A game's small icon, or its first letter while there is none. */
@@ -316,23 +295,19 @@ export function SteamGames({ overview, onChanged }: { overview: Overview | null;
     <div className="steam-games">
       <SteamBulkBar apps={apps} onChanged={reload} />
       <div className="ag-list">
-        {shown.map((a) => {
-          const cloud = offersSteamCloud(a);
-          const use = useOf(a.state, a.autoSync, !!a.key, cloud);
-          return (
-            <div key={a.appid} className="ag-row ag-row-steam">
-              <RowIcon src={iconOf(a)} name={a.name} />
-              <span className="ag-name" title={a.name}>
-                {a.name}
-              </span>
-              <span className="ag-cell">
-                <CloudMark app={a} />
-              </span>
-              <span className="ag-busy">{busy === a.appid && <Spinner />}</span>
-              <SteamUseControl value={use} cloud={cloud} disabled={busy !== null} onChange={(to) => change({ appid: a.appid, key: a.key, name: a.name, use, cloudUsed: a.cloudUsed, givesCloudBack: a.givesCloudBack }, to)} />
-            </div>
-          );
-        })}
+        {shown.map((a) => (
+          <div key={a.appid} className="ag-row ag-row-steam">
+            <RowIcon src={iconOf(a)} name={a.name} />
+            <span className="ag-name" title={a.name}>
+              {a.name}
+            </span>
+            <span className="ag-cell">
+              <CloudMark app={a} />
+            </span>
+            <span className="ag-busy">{busy === a.appid && <Spinner />}</span>
+            <SteamUseControl shown={a.shown} disabled={busy !== null} onChange={(to) => change({ appid: a.appid, key: a.key, name: a.name, use: a.shown.now }, to)} />
+          </div>
+        ))}
       </div>
       {dialog}
     </div>
@@ -348,7 +323,7 @@ export function SteamGamesRow({ overview = null, onChanged }: { overview?: Overv
   const load = () => api.steamCloudApps().then(setApps, () => setApps([]));
   useEffect(() => void load(), []);
   if (!apps || apps.length === 0) return null;
-  const count = (k: SteamUse) => apps.filter((a) => useOf(a.state, a.autoSync, !!a.key, offersSteamCloud(a)) === k).length;
+  const count = (k: SteamUse) => apps.filter((a) => a.shown.now === k).length;
   return (
     <div className="field">
       <span>
@@ -381,10 +356,14 @@ export function SteamGamesRow({ overview = null, onChanged }: { overview?: Overv
   );
 }
 
+/** The choice a library entry is set to, until the backend said how the game stands. */
+const NOW: Record<SteamCloudApp["state"], SteamCloudUse> = { steam: "none", backup: "backup", managed: "sync", unsynced: "unsynced" };
+
 /**
- * On a game's page (its Settings tab): the same control for this game, and
- * the one thing to fix when there is one: the launch options Steam lost, or
- * Steam Cloud off with nobody syncing the game (#327, #344).
+ * On a game's page (the 「Steam 云存档」 card): the same control for this
+ * game, and the one thing to fix when there is one: the launch options Steam
+ * lost, or a choice that isn't what happens to the game now, mostly as Steam
+ * Cloud is off and nobody syncs it (#327, #344; `steamNotice`).
  */
 export function SteamGamePanel({ game, onChanged }: { game: GameView; onChanged: () => Promise<void> }) {
   const t = useT();
@@ -392,45 +371,38 @@ export function SteamGamePanel({ game, onChanged }: { game: GameView; onChanged:
   const c = t.steamCloud;
   const ui = useUi();
   const store = game.store!;
+  const visible = useWindowVisible();
   const [status, setStatus] = useState<SteamCloudStatus | null>(null);
   useEffect(() => {
+    if (!visible) return;
     let live = true;
-    api.steamCloudStatus(game.key).then(
-      (s) => live && setStatus(s),
-      () => live && setStatus(null),
-    );
-    return () => void (live = false);
-  }, [game.key, store.mode, store.wrapper, game.lastSyncAt]);
-  // Steam Cloud's choices unless the backend says the game has none and isn't given back first.
-  const cloud = !status || offersSteamCloud(status);
-  const use = useOf(store.mode, game.autoSync, true, cloud);
+    const read = () =>
+      void api.steamCloudStatus(game.key).then(
+        (s) => live && setStatus(s),
+        () => live && setStatus(null),
+      );
+    read();
+    // Back from Steam, where the game's Steam Cloud may have been turned on or off.
+    window.addEventListener("focus", read);
+    return () => {
+      live = false;
+      window.removeEventListener("focus", read);
+    };
+  }, [game.key, store.mode, store.wrapper, game.lastSyncAt, visible]);
+  const shown = status?.shown ?? { now: NOW[store.mode], cloudChoices: true, cloud: "on" };
   const { change, dialog, busy } = useSteamUse(onChanged);
-  // Steam Cloud off with Ludonimbus only backing up: off for Ludonimbus's
-  // sake (a hand-over that went no further: it can go on, or Steam Cloud
-  // on again), or the user's own doing (only said: theirs to change).
-  const halfway = use === "backup" && !!status?.cloudOffForLudonimbus;
-  // Off for Ludonimbus's sake, though what Steam says reads on: only Steam's
-  // files that can't tell (from before it was turned off, or not readable
-  // just now), with no plugin to say how it is.
-  const unsure = !!status?.cloudOffForLudonimbus && !!status.cloudEnabled;
-  const offInSteam = use === "backup" && !halfway && !!status?.cloudUsed && (!status.cloudEnabled || !status.globalEnabled);
   const viaPlugin = !!status?.plugin?.cloud;
   const reopen = async () => {
     try {
       const s = await withSteamClosed(ui, (close) => api.steamCloudHandBack(game.key, close, true));
       if (!s) return;
-      if (s.cloudEnabled && s.globalEnabled) ui.toast(c.handedBackOn);
+      if (s.shown.cloud === "on") ui.toast(c.handedBackOn);
       else ui.toast(u.notReopened, "warn", { label: c.openProperties, run: () => openSteamProperties(ui, game.key) });
       await onChanged();
     } catch (e) {
       ui.toast(plain(e), "bad");
     }
   };
-  const properties = (
-    <Button small onClick={() => openSteamProperties(ui, game.key)}>
-      {c.openProperties}
-    </Button>
-  );
 
   /** Put the wrapper (back) into the launch options of a game Ludonimbus syncs. */
   const wrap = async (ok: string) => {
@@ -445,6 +417,33 @@ export function SteamGamePanel({ game, onChanged }: { game: GameView; onChanged:
   const broken = store.wrapper && status?.wrapper && status.wrapper !== "ok" ? status.wrapper : null;
   const why = game.running ? t.savelib.running : undefined;
 
+  const properties = (
+    <Button small onClick={() => openSteamProperties(ui, game.key)}>
+      {c.openProperties}
+    </Button>
+  );
+  // Off for Ludonimbus's sake: a plugin turns it on again.
+  const turnOn = viaPlugin ? (
+    <Button small onClick={reopen} disabled={game.running} title={why}>
+      {u.reopen}
+    </Button>
+  ) : (
+    properties
+  );
+  const notices: Record<SteamNotice, { tone: "warn" | "info"; text: string; hint: string; action?: JSX.Element }> = {
+    unsynced: { tone: "warn", text: u.unsyncedText, hint: u.unsyncedHint },
+    halfway: { tone: "warn", text: u.halfwayText, hint: viaPlugin ? u.halfwayHint : u.halfwayHintNoPlugin, action: turnOn },
+    halfwayUnsure: { tone: "warn", text: u.unsureText, hint: u.halfwayUnsureHint, action: turnOn },
+    unsure: { tone: "warn", text: u.unsureText, hint: u.unsureHint, action: properties },
+    onAgain: { tone: "info", text: u.onAgainText, hint: u.onAgainHint, action: properties },
+    off: { tone: "info", text: u.offInSteamText, hint: u.offInSteamHint, action: properties },
+    offLeft: { tone: "info", text: u.offLeftText, hint: u.offLeftHint, action: properties },
+    noCloud: { tone: "info", text: u.noCloudBackupText, hint: u.noCloudHint },
+    noCloudLeft: { tone: "info", text: u.noCloudLeftText, hint: u.noCloudHint },
+  };
+  const said = status && steamNotice(status);
+  const notice = said && notices[said];
+
   return (
     <section className="panel">
       <div className="panel-head">
@@ -453,12 +452,7 @@ export function SteamGamePanel({ game, onChanged }: { game: GameView; onChanged:
         <Hint text={u.hint} />
         <span className="grow" />
         {busy !== null && <Spinner />}
-        <SteamUseControl
-          value={use}
-          cloud={cloud}
-          disabled={game.running || busy !== null}
-          onChange={(to) => change({ appid: store.appid, key: game.key, name: game.name, use, cloudUsed: status?.cloudUsed !== false, givesCloudBack: !!status?.givesCloudBack }, to)}
-        />
+        <SteamUseControl shown={shown} disabled={game.running || busy !== null} onChange={(to) => change({ appid: store.appid, key: game.key, name: game.name, use: shown.now }, to)} />
       </div>
       {broken && (
         <div className="row">
@@ -468,39 +462,12 @@ export function SteamGamePanel({ game, onChanged }: { game: GameView; onChanged:
           </Button>
         </div>
       )}
-      {use === "unsynced" && (
-        <Alert tone="warn" hint={u.unsyncedHint}>
-          {u.unsyncedText}
+      {notice && (
+        <Alert tone={notice.tone} hint={notice.hint} action={notice.action}>
+          {notice.text}
         </Alert>
       )}
-      {halfway && (
-        <Alert
-          tone="warn"
-          hint={unsure ? u.halfwayUnsureHint : viaPlugin ? u.halfwayHint : u.halfwayHintNoPlugin}
-          action={
-            viaPlugin ? (
-              <Button small onClick={reopen} disabled={game.running} title={why}>
-                {u.reopen}
-              </Button>
-            ) : (
-              properties
-            )
-          }
-        >
-          {unsure ? u.unsureText : u.halfwayText}
-        </Alert>
-      )}
-      {use === "sync" && unsure && (
-        <Alert tone="warn" hint={u.unsureHint} action={properties}>
-          {u.unsureText}
-        </Alert>
-      )}
-      {offInSteam && (
-        <Alert tone="info" hint={u.offInSteamHint} action={properties}>
-          {u.offInSteamText}
-        </Alert>
-      )}
-      {use === "sync" && !cloud && !store.wrapper && (
+      {shown.now === "sync" && !shown.cloudChoices && !store.wrapper && (
         <div className="row">
           <span className="muted small">{u.background}</span>
           <Button small onClick={() => wrap(msg().steamUse.syncOn(game.name))} disabled={game.running} title={why}>

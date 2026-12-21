@@ -2,8 +2,9 @@
 // it back ("备份" again), one game or all backed-up ones (docs/archive/plan-v2.md,
 // section 8). The control that leads here is in SteamGames.tsx.
 import { useEffect, useState } from "react";
-import { api, errorText, SteamCloudApp, SteamCloudDone, SteamCloudStatus } from "../api";
+import { api, errorText, SteamCloudApp, SteamCloudDone, SteamCloudMark, SteamCloudStatus } from "../api";
 import { msg, useT } from "../i18n";
+import { takeOverSteps, type SteamUse } from "../steamCloudBack";
 import { useWindowVisible } from "../useWindowVisible";
 import { withSteamClosed } from "./steamAction";
 import { Button, focusAnchor, Hint, Icon, Modal, useUi } from "./ui";
@@ -20,10 +21,12 @@ export const openSteamProperties = (ui: Ui, key: string) => api.steamCloudOpenPr
  * Give the game back to Steam Cloud. Nothing of the saves changes, so
  * without a Steam plugin it is done at once and turning Steam Cloud on is
  * the user's to do in Steam. With a plugin that can, Steam turns it on
- * itself, once the user confirmed. True once it was given back: not when
- * the user said no, or it failed (said in a toast).
+ * itself, once the user confirmed. How Steam Cloud stands with the game then,
+ * or `null` when it wasn't given back: the user said no, or it failed (said
+ * in a toast). `to` is the choice that led here: whether versions are stored
+ * by themselves from then on is the caller's to set, and to say (`givenBack`).
  */
-export async function handBack(ui: Ui, game: { key: string; name: string; autoSync: boolean }, onChanged: () => Promise<void>): Promise<boolean> {
+export async function handBack(ui: Ui, game: { key: string; name: string }, to: Exclude<SteamUse, "sync">): Promise<SteamCloudMark | null> {
   const m = msg().steamCloud;
   // The control that asked, taken now (before anything waits): saves stay as
   // they are and taking over again is one click, so the question is a
@@ -32,19 +35,19 @@ export async function handBack(ui: Ui, game: { key: string; name: string; autoSy
   try {
     const before = await api.steamCloudStatus(game.key).catch(() => null);
     const viaPlugin = !!before?.plugin?.cloud;
-    const turnsOn = viaPlugin && !!before?.cloudUsed && !before.cloudEnabled;
-    if (turnsOn && !(await ui.confirm({ title: m.handBackTitle(game.name), text: m.handBackText, confirm: m.handBack, anchor }))) return false;
+    const turnsOn = viaPlugin && before?.shown.cloud !== "none" && !before?.cloudEnabled;
+    const asked =
+      to === "backup"
+        ? { title: m.handBackTitle(game.name), text: m.handBackText, confirm: m.handBack }
+        : { title: m.handBackNoneTitle(game.name), text: m.handBackNoneText, confirm: m.handBackNone };
+    if (turnsOn && !(await ui.confirm({ ...asked, anchor }))) return null;
     const s = await withSteamClosed(ui, (close) => api.steamCloudHandBack(game.key, close, viaPlugin));
-    if (!s) return false;
-    // "Backup only" means versions are stored again by themselves.
-    if (!game.autoSync) await api.updateGame(game.key, { autoSync: true });
-    if (viaPlugin && s.cloudEnabled && s.globalEnabled) ui.toast(m.handedBackOn);
-    else ui.toast(m.handedBack, "ok", { label: m.openProperties, run: () => openSteamProperties(ui, game.key) });
-    await onChanged();
-    return true;
+    if (!s) return null;
+    // Without a plugin nothing was turned: on only if it was before.
+    return (viaPlugin ? s : (before ?? s)).shown.cloud;
   } catch (e) {
     ui.toast(plain(e), "bad");
-    return false;
+    return null;
   }
 }
 
@@ -80,11 +83,10 @@ export function TakeOverDialog({ game, onClose, onDone }: { game: { key: string;
     };
   }, [game.key, visible]);
 
-  const off = !!status && (!status.cloudEnabled || !status.globalEnabled);
   // A Steam plugin reads and changes Steam's settings live; when the switch
   // is on, this dialog asks to let it turn it off.
   const viaPlugin = !!status?.plugin?.cloud;
-  const ask = viaPlugin && !!status?.cloudUsed && !off;
+  const { ask, synced, off } = takeOverSteps(status);
 
   const take = async () => {
     try {
@@ -130,12 +132,12 @@ export function TakeOverDialog({ game, onClose, onDone }: { game: { key: string;
           <p>
             {c.pluginOff} <Hint text={c.pluginOffHint} />
           </p>
-          {!status?.synchronized && <ul className="steps-list">{step(false, c.stepSyncedTodo, c.stepSyncedHint)}</ul>}
+          {synced === false && <ul className="steps-list">{step(false, c.stepSyncedTodo, c.stepSyncedHint)}</ul>}
         </>
       ) : (
         <ul className="steps-list">
-          {status?.cloudUsed !== false && step(!!status?.synchronized, status?.synchronized ? c.stepSynced : c.stepSyncedTodo, c.stepSyncedHint)}
-          {status?.cloudUsed !== false &&
+          {synced !== null && step(synced, synced ? c.stepSynced : c.stepSyncedTodo, c.stepSyncedHint)}
+          {off !== null &&
             step(
               off,
               off ? c.stepOff : c.stepOffTodo,

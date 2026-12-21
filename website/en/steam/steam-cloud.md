@@ -12,7 +12,7 @@ Every game Steam installed has three choices, named the same everywhere:
 | **Back up** | Steam Cloud keeps syncing. Ludonimbus keeps a history after the game exits and **never writes into the game's saves** | Save history and going back to an earlier save, with everything else unchanged |
 | **Sync** | Ludonimbus syncs instead of Steam Cloud: the newest saves come down before a Steam launch and go up after | Syncing with the Xbox version, another store's version or a device on another account, or letting [one device play its own game](../sync/devices.md#independent) |
 
-Games without Steam Cloud have two: "Leave" and "Sync". With "Sync", Ludonimbus syncs them like non-Steam games.
+Games without Steam Cloud have two: "Leave" and "Sync". With "Sync", Ludonimbus syncs them like non-Steam games. The same goes for a game whose Steam Cloud you had turned off in Steam before adding it, if Steam never synced it on this device.
 
 ## Where to choose
 
@@ -40,7 +40,7 @@ Above the list there is also:
 
 ## Don't back up
 
-Steam Cloud keeps syncing, and Ludonimbus neither backs up nor syncs the game's saves. What was backed up before stays in the cloud: the game is marked "Not backed up" in the game library, opening it shows the earlier saves, and "Back up again" sets it back to "Back up".
+Syncing is left to Steam Cloud, and Ludonimbus neither backs up nor syncs the game's saves. While its Steam Cloud is off, nothing syncs it, and the game page says so. What was backed up before stays in the cloud: the game is marked "Not backed up" in the game library, opening it shows the earlier saves, and "Back up again" sets it back to "Back up".
 
 ## Sync {#take-over}
 
@@ -76,13 +76,13 @@ Games with anti-cheat or their own launcher may not start through Ludonimbus. Ti
 
 ## Going back to Back up
 
-Set the choice from "Sync" back to "Back up": the launch options go back to what they were, and Ludonimbus only keeps a history. With the plugin, Steam Cloud is turned on again for the game; if Steam doesn't turn it on, nothing changes and the game stays on "Sync": turn it on in Steam and try again. Without the plugin, turn Steam Cloud back on for the game in Steam yourself. If Steam asks which saves to keep, **pick this PC's**.
+Set the choice from "Sync" back to "Back up": the launch options go back to what they were, and Ludonimbus only keeps a history. With the plugin, Steam Cloud is turned on again for the game; if Steam doesn't turn it on, nothing changes and the game stays on "Sync": turn it on in Steam and try again. Without the plugin, turn Steam Cloud back on for the game in Steam yourself: until you do, nothing syncs it, and the game page keeps saying so. Steam may note your change a little later, or when it quits; the page changes then. If Steam asks which saves to keep, **pick this PC's**.
 
-Going from "Sync" to "Don't back up" gives the game back to Steam Cloud first too. If you cancel the confirmation, or giving it back doesn't work, the game stays on "Sync", so it is never left with nothing syncing it. Games Steam installed have no separate "Auto-sync" switch: these three choices alone decide who syncs them.
+Going from "Sync" to "Don't back up" gives the game back to Steam Cloud first too, and without the plugin you turn it on in Steam yourself as well. If you cancel the confirmation, or giving it back doesn't work, the game stays on "Sync". Games Steam installed have no separate "Auto-sync" switch: these three choices alone decide who syncs them.
 
-"Stop managing" a game that was set to "Sync" gives its Steam Cloud back too: with the plugin it is turned on again, and if Steam asks which saves to keep, **pick this PC's**; without it, the confirmation says so first: look in Steam, and turn Steam Cloud back on for the game if it is off (unless you turned it off yourself). If Steam's settings files can't be read just then and Ludonimbus can't tell whether Steam Cloud was turned off for it, the confirmation says so, and Ludonimbus looks again once you confirm: if it was turned off for Ludonimbus, the plugin turns it on again as usual; if that still can't be told, it isn't turned on for you (you may have turned it off yourself), and you're asked to look in Steam.
+"Stop managing" a game that was set to "Sync" gives its Steam Cloud back too: with the plugin it is turned on again, and if Steam asks which saves to keep, **pick this PC's**; without it, the confirmation says so first: look in Steam, and turn Steam Cloud back on for the game if it is off (unless you turned it off yourself). If Steam's settings files can't be read just then and Ludonimbus can't tell whether Steam Cloud was turned off for it, the confirmation says so, and Ludonimbus looks again once you confirm: if it was turned off for Ludonimbus, the plugin turns it on again as usual; if that still can't be told, it isn't turned on for you (you may have turned it off yourself), and you're asked to look in Steam. If you turned Steam Cloud off yourself, or set the game back to "Back up" and haven't turned it on in Steam yet, Ludonimbus doesn't turn it on for you, and the confirmation says that nothing will sync the game once it leaves.
 
-Older versions may have left a game "Not synced": Steam Cloud off, and Ludonimbus not syncing it either. Its game page says so; choose again under Steam Cloud saves. Ludonimbus doesn't change Steam's settings or the saves by itself. If you turn off Steam Cloud for a backed-up game yourself in Steam, the game page only tells you and doesn't change it for you.
+Older versions may have left a game "Not synced": Steam Cloud off, and Ludonimbus not syncing it either. Its game page says so; choose again under Steam Cloud saves. Ludonimbus doesn't change Steam's settings or the saves by itself. If you turn off Steam Cloud yourself for a game on "Back up" or "Don't back up", nothing syncs it either: the game page says so, and doesn't change it for you. To sync it between devices, turn its Steam Cloud on in Steam, or choose "Sync".
 
 Before uninstalling Ludonimbus, set every synced game back to "Back up".
 

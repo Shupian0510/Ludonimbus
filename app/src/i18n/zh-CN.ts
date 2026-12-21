@@ -1153,6 +1153,12 @@ export const steamCloud = {
   handBackText: "会重新打开这个游戏的 Steam 云存档，Ludonimbus 只另存历史。Steam 问保留哪一份时选本机的。",
   handBack: "改回备份",
   handedBackOn: "已改回备份：Steam 云接着同步它",
+  /** 同上几句，从「同步」改成「不备份」时。 */
+  handBackNoneTitle: (name: string) => `「${name}」改成不备份？`,
+  handBackNoneText: "会重新打开这个游戏的 Steam 云存档，由它同步；Ludonimbus 不再同步，也不备份。Steam 问保留哪一份时选本机的。",
+  handBackNone: "改成不备份",
+  handedBackNone: "已改成不备份，云端的历史还在。请在 Steam 里重新打开它的云存档；Steam 问保留哪一份时选本机的。",
+  handedBackNoneOn: "已改成不备份，云端的历史还在：Steam 云接着同步它",
 };
 
 // Steam 装的游戏：两件事，到处同一个说法（docs/ui-design.md）。
@@ -1169,7 +1175,7 @@ export const steamUse = {
   /** 选了「不备份」的游戏，游戏页的主按钮：改回备份。 */
   backupAgain: "重新备份",
   syncTitle: "由 Ludonimbus 同步，代替 Steam 云",
-  syncNoCloudTitle: "这个游戏没有 Steam 云，由 Ludonimbus 同步",
+  syncNoCloudTitle: "Steam 云没有在同步这个游戏，由 Ludonimbus 同步",
   cloud: "Steam 云",
   cloudOff: "Steam 云已关",
   noCloud: "没有 Steam 云",
@@ -1201,11 +1207,23 @@ export const steamUse = {
   unsureText: "没能确认这个游戏的 Steam 云存档是否还关着",
   unsureHint: "没有 Steam 插件回应，Steam 的设置文件也说明不了：还是关掉之前写的（Steam 退出时才写），或者这会儿读不出来。这段时间 Ludonimbus 只上传存档，不从云端拉取；等 Steam 插件连上，或者设置文件能说明情况了，就照常同步。",
   halfwayUnsureHint: "改成「同步」时停在了一半，Steam 插件也没有回应，Steam 的设置文件说明不了现在的情况。选上面的「同步」接着改，或者到 Steam 的属性里看一下，关着就重新打开云存档。",
+  /** 还是「同步」，但它的 Steam 云存档打开了：下次同步前会查到，改成「备份」。 */
+  onAgainText: "这个游戏的 Steam 云存档开着：下次同步时会改成「备份」，由 Steam 云同步",
+  onAgainHint: "两边同时同步同一个游戏会互相覆盖，所以 Steam 云开着时 Ludonimbus 只备份。想由 Ludonimbus 同步，先在 Steam 里关掉它的云存档（属性 → 通用）；已经改成「备份」了，就再选一次「同步」。",
   reopen: "重新打开 Steam 云",
   notReopened: "Steam 云存档还关着：请在 Steam 的属性里重新打开",
-  /** 用户自己在 Steam 里关掉了「备份」游戏的云存档：只提示，不替用户改。 */
-  offInSteamText: "这个游戏的 Steam 云存档关着，Ludonimbus 只备份，不同步",
-  offInSteamHint: "Steam 云存档是在 Steam 里关掉的。要在设备之间同步，在 Steam 的属性里重新打开它，或者在上面改成「同步」由 Ludonimbus 同步。Ludonimbus 不会替你改这个开关。",
+  /** 「备份」游戏的 Steam 云存档关着：用户自己关的，或者没有 Steam 插件时改回「备份」、还没在 Steam 里打开。只提示，不替用户改。 */
+  offInSteamText: "现在没有谁同步这个游戏：它的 Steam 云存档关着，Ludonimbus 只备份它",
+  offInSteamHint:
+    "要在设备之间同步，在 Steam 里打开它的云存档（属性 → 通用；对所有游戏关掉的，在 Steam 的设置 → 云里），或者在上面选「同步」，由 Ludonimbus 同步。Ludonimbus 不会替你打开。刚在 Steam 里改过的话，Steam 可能过一会儿、或者退出时才记下，这里到那时才变。",
+  /** 同上，游戏选了「不备份」。 */
+  offLeftText: "现在没有谁同步这个游戏：它的 Steam 云存档关着，Ludonimbus 也不备份它",
+  offLeftHint:
+    "「不备份」是把这个游戏留给 Steam 云，可它的云存档关着。要在设备之间同步，在 Steam 里打开它的云存档（属性 → 通用；对所有游戏关掉的，在 Steam 的设置 → 云里），或者在上面选「同步」，由 Ludonimbus 同步。Ludonimbus 不会替你打开。刚在 Steam 里改过的话，Steam 可能过一会儿、或者退出时才记下，这里到那时才变。",
+  /** 按「有 Steam 云」加进来的游戏（「备份」「不备份」），Steam 的文件后来说它没有。 */
+  noCloudBackupText: "现在没有谁同步这个游戏：按 Steam 的记录，它没有 Steam 云，Ludonimbus 只备份它",
+  noCloudLeftText: "现在没有谁同步这个游戏：按 Steam 的记录，它没有 Steam 云，Ludonimbus 也不备份它",
+  noCloudHint: "加进来的时候，Ludonimbus 以为它有 Steam 云：当时读不出 Steam 的设置，或者它的存档放在 Steam 的云存档文件夹里。要在设备之间同步，在上面选「同步」，由 Ludonimbus 同步。",
   onboarding: "Steam 游戏的存档也备份一份",
   onboardingHint: "Steam 云照常同步，Ludonimbus 另存一份历史；以后新装的 Steam 游戏也自动备份。可以在设置里改。",
 };
@@ -1933,6 +1951,8 @@ export const game = {
     removeCloudUnsureOn: "Steam 的设置文件这会儿读不出来，还没能确认这个游戏的 Steam 云存档是不是为 Ludonimbus 关掉的。不再管理时 Ludonimbus 会再查一次：是的话就重新打开，Steam 问保留哪一份存档时选本机的；还是确认不了就不动它，请之后到 Steam 里看一下：如果它关着，又是当初为 Ludonimbus 关的，就重新打开（属性 → 通用 → 「在 Steam 云中保留游戏存档」）；是你自己关的就不用管。",
     /** 同上，没有 Steam 插件能打开它。 */
     removeCloudUnsureOff: "Steam 的设置文件这会儿读不出来，没能确认这个游戏的 Steam 云存档是不是为 Ludonimbus 关掉的。不再管理以后请到 Steam 里看一下：如果它关着，又是当初为 Ludonimbus 关的，就重新打开（属性 → 通用 → 「在 Steam 云中保留游戏存档」）；是你自己关的就不用管。",
+    /** Steam 云存档关着，但不是为 Ludonimbus 关的（用户自己关的，或者改回「备份」后还没在 Steam 里打开）：不替用户打开，只说清楚以后没有谁同步它。 */
+    removeCloudStaysOff: "这个游戏的 Steam 云存档现在关着，Ludonimbus 不会替你打开，不再管理以后没有谁同步它的存档。想让 Steam 云同步它，请到 Steam 里打开（属性 → 通用 → 「在 Steam 云中保留游戏存档」；对所有游戏关掉的，在 Steam 的设置 → 云里）。",
     nameHint: "只是显示的名字（Ludonimbus 和 Steam 里），随时可以改；找存档、配封面、认出其他版本按它原来的名字。",
     nameMatched: (title: string) => `只是显示的名字（Ludonimbus 和 Steam 里），随时可以改；找存档、配封面、认出其他版本按它原来的名字「${title}」。`,
     removed: "已不再管理，本机的存档文件还在原处",
@@ -2414,11 +2434,11 @@ export const syncRule = {
     off: "只在你点时同步",
     steamLaunch: "从 Steam 启动时同步，退出时上传",
     background: "不玩时同步，退出时上传",
-    steamCloud: "Steam 云同步，Ludonimbus 存历史",
+    steamCloud: "同步交给 Steam 云，Ludonimbus 存历史",
     onExit: "退出时上传，别的设备的更新由你点同步",
     online: "退出时上传，别的设备的新进度自动取回",
     byHand: "你点「同步」时上传",
-    none: "不备份：Steam 云同步，Ludonimbus 不存历史",
+    none: "不备份：同步交给 Steam 云，Ludonimbus 不存历史",
     unsynced: "没有在同步：Steam 云没在同步，Ludonimbus 也没有",
   },
   short: {
@@ -2440,14 +2460,14 @@ export const syncRule = {
     steamLaunch:
       "从 Steam 启动时，启动包装器先下载云端这个版本更新的存档，游戏退出后上传。不经 Steam 启动时，退出后只上传。换之前这里的存档会先保留，可以撤销。",
     background: "这个 Steam 游戏不经启动包装器：游戏没在运行时，Ludonimbus 在后台下载云端这个版本更新的存档；游戏退出后上传。",
-    steamCloud: "Steam 云照常同步这个游戏的存档。Ludonimbus 在游戏退出后另存一份历史，从不写进存档。",
+    steamCloud: "这个游戏的存档交给 Steam 云同步。Ludonimbus 在游戏退出后另存一份历史，从不写进存档。它的 Steam 云存档关着时没有谁同步它，游戏页的「Steam 云存档」一栏会说明。",
     onExit: "游戏退出后，托盘里的 Ludonimbus 上传新存档。别的设备玩过时这里显示「云端有更新」，按「同步」才换过来。加入 Steam 后，从 Steam 启动时会自己同步。",
     online:
       "开着联网自动同步：游戏退出后上传；和这台设备连在一起的设备（游戏页的「同步」一行）玩过以后，Ludonimbus 在后台把新进度取回来。只在游戏关掉两分钟以后、这里的存档没改过时才写入，换之前的存档留着，游戏页可以撤销。两边都改过时不动，等你选。",
     byHand: "还不知道这个游戏的程序，Ludonimbus 看不到它什么时候退出。在「设置」页签里选上游戏程序后，退出时会自己上传。",
-    none: "这个 Steam 游戏选了「不备份」：Steam 云照常同步，Ludonimbus 不备份也不同步它的存档。以前备份的历史还在云端，「存档」页签里能看到。按「重新备份」改回来。",
+    none: "这个 Steam 游戏选了「不备份」：同步交给 Steam 云，Ludonimbus 不备份也不同步它的存档。它的 Steam 云存档关着时没有谁同步它，游戏页的「Steam 云存档」一栏会说明。以前备份的历史还在云端，「存档」页签里能看到。按「重新备份」改回来。",
     unsynced:
-      "Ludonimbus 接管过这个 Steam 游戏，现在不同步也不备份它；Steam 云也没在同步它（它的云存档关着，或者游戏没有 Steam 云）。以前备份的历史还在云端。在「设置」页签的「Steam 云存档」里重新选。",
+      "Ludonimbus 接管过这个 Steam 游戏，现在不同步也不备份它；Steam 云也没在同步它（它的云存档关着，或者游戏没有 Steam 云）。以前备份的历史还在云端。在游戏页的「Steam 云存档」一栏里重新选。",
   },
 };
 

@@ -23,6 +23,7 @@ import type {
   SteamCloudApp,
   SteamCloudBack,
   SteamCloudDone,
+  SteamCloudShown,
   SteamCloudStatus,
   TrashedSnapshot,
   UnsentSave,
@@ -1443,7 +1444,7 @@ const mockArtChoices: Record<string, Record<string, ArtChoice>> = {
 const delay = <T,>(v: T, ms = 250) => new Promise<T>((r) => setTimeout(() => r(v), ms));
 
 /** Games Steam installed: one backed up, one taken over, one left to Steam (Steam Cloud not done syncing), one without Steam Cloud. */
-const steamCloudApps: SteamCloudApp[] = [
+const steamCloudApps: Array<Omit<SteamCloudApp, "shown">> = [
   { appid: 646570, name: "Slay the Spire", key: "slay-the-spire", state: "backup", syncState: "synchronized", cloudEnabled: true, cloudUsed: true, givesCloudBack: false, autoSync: true },
   { appid: 1145360, name: "Hades", key: "hades", state: "managed", syncState: "synchronized", cloudEnabled: false, cloudUsed: true, givesCloudBack: true, autoSync: true },
   // In the library and set to 「不备份」 (the library's own samples).
@@ -1627,10 +1628,29 @@ function mockEmuProbe(path: string): Probe {
   };
 }
 
+/** What the window shows of it, as the backend works it out (`shown`, core steamcloud.rs). These samples have Steam Cloud when it keeps them, and nothing about them can't be told. */
+function mockSteamShown(a: Omit<SteamCloudApp, "shown">): SteamCloudShown {
+  const cloud = !a.cloudUsed ? "none" : a.cloudEnabled ? "on" : "off";
+  const backup = !!a.key && (a.state === "backup" || a.state === "steam");
+  const cloudChoices = a.key ? backup || a.givesCloudBack || cloud === "on" : a.cloudUsed;
+  const now = !a.key || a.state === "steam" ? "none" : a.state === "backup" ? "backup" : a.state === "managed" ? "sync" : cloudChoices && cloud !== "on" ? "unsynced" : "none";
+  return { now, cloudChoices, cloud };
+}
+
+/** Steam's games as the backend lists them: their state from the entry's mode and whether it syncs by itself. */
+function mockSteamApps(): SteamCloudApp[] {
+  return steamCloudApps.map((x) => {
+    const g = overview.games.find((y) => y.key === x.key);
+    const a = { ...x, autoSync: x.key ? (g?.autoSync ?? true) : false, state: g ? (mockStore(g)?.mode ?? x.state) : x.state };
+    return { ...a, shown: mockSteamShown(a) };
+  });
+}
+
 function mockSteamStatus(key: string): SteamCloudStatus {
-  const a = steamCloudApps.find((x) => x.key === key);
+  const a = mockSteamApps().find((x) => x.key === key);
   return {
     mode: a?.state ?? "backup",
+    shown: a?.shown ?? { now: "backup", cloudChoices: true, cloud: "on" },
     syncState: a ? a.syncState : "synchronized",
     synchronized: (a ? a.syncState : "synchronized") === "synchronized",
     cloudEnabled: a?.cloudEnabled ?? true,
@@ -3021,14 +3041,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       }
       return delay<SteamAddResult[]>((args.keys as string[]).map((k) => ({ key: k, error: null })), 1200);
     case "steam_cloud_apps":
-      return delay(
-        steamCloudApps.map((a) => {
-          const g = overview.games.find((x) => x.key === a.key);
-          // As the backend says it: from the entry's mode and whether it syncs by itself.
-          return { ...a, autoSync: a.key ? (g?.autoSync ?? true) : false, state: g ? (mockStore(g)?.mode ?? a.state) : a.state };
-        }),
-        300,
-      );
+      return delay(mockSteamApps(), 300);
     case "emulators_here":
       return delay(mockEmulators, 500);
     case "platforms":

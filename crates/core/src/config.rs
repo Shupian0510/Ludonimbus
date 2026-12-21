@@ -618,19 +618,21 @@ pub struct StoreLink {
     /// ([`crate::steamcloud::gives_cloud_back`]).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub cloud_turned_off: bool,
-    /// With [`StoreLink::cloud_turned_off`]: when Steam itself (a Steam
-    /// plugin) last said that the switch is off, as it turned it or took
-    /// the game over. Steam writes its files when it closes: older than
-    /// this, they can't tell how the switch is now
-    /// ([`crate::steamcloud::recheck`]). `None` when Steam's files said it
+    /// When Steam itself (a Steam plugin) last said that the switch is off,
+    /// as it turned it or took the game over. Steam writes its files when it
+    /// closes: older than this, they can't tell how the switch is now
+    /// ([`crate::steamcloud::recheck`]). Stays when the game is given back
+    /// without a plugin: nobody has turned the switch on by then, whatever
+    /// those files say, and the window shows it as off
+    /// ([`crate::steamcloud::Shown`]). `None` when Steam's files said it
     /// (taken over with Steam closed), or older versions noted it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cloud_turned_off_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 impl StoreLink {
-    /// Steam Cloud isn't off for Ludonimbus's sake (any more): the note
-    /// and when Steam said it go together.
+    /// Steam Cloud isn't off (any more), for Ludonimbus's sake or as Steam
+    /// said.
     pub fn cloud_not_off(&mut self) {
         self.cloud_turned_off = false;
         self.cloud_turned_off_at = None;
