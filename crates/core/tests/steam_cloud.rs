@@ -1984,6 +1984,109 @@ fn steam_cloud_goes_on_again_for_a_game_called_like_a_code() {
     }
 }
 
+/// How a plugin's turn of Steam Cloud to off goes, for the test below.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Turning {
+    /// Steam doesn't take it: the switch reads on after.
+    NotTaken,
+    /// The plugin fails before Steam turns it.
+    Failed,
+    /// Steam turns it, and the plugin's answer is lost.
+    AnswerLost,
+    /// The plugin fails, and nothing can be read from it after that.
+    Gone,
+}
+
+/// The fake plugin's hands, but for that turn.
+struct Turns {
+    hands: Arc<FakeHands>,
+    how: Turning,
+    gone: std::sync::atomic::AtomicBool,
+}
+
+impl SteamHands for Turns {
+    fn sets_launch_options(&self) -> bool {
+        self.hands.sets_launch_options()
+    }
+    fn read(&self, a: &str, i: u32) -> Result<AppReport> {
+        if self.gone.load(std::sync::atomic::Ordering::SeqCst) {
+            anyhow::bail!("the plugin is gone");
+        }
+        self.hands.read(a, i)
+    }
+    fn set_cloud(&self, a: &str, i: u32, on: bool) -> Result<AppReport> {
+        if on {
+            return self.hands.set_cloud(a, i, on);
+        }
+        match self.how {
+            Turning::NotTaken => self.hands.read(a, i),
+            Turning::Failed => anyhow::bail!("the plugin didn't answer"),
+            Turning::AnswerLost => {
+                self.hands.set_cloud(a, i, false)?;
+                anyhow::bail!("the plugin didn't answer")
+            }
+            Turning::Gone => {
+                self.gone.store(true, std::sync::atomic::Ordering::SeqCst);
+                anyhow::bail!("the plugin is gone")
+            }
+        }
+    }
+    fn set_launch_options(&self, a: &str, i: u32, o: &str) -> Result<AppReport> {
+        self.hands.set_launch_options(a, i, o)
+    }
+}
+
+/// A hand-over through a plugin that didn't get Steam Cloud off notes
+/// nothing: Steam didn't take the turn (the switch reads on after), or the
+/// plugin failed before Steam turned it. Should the user turn the switch
+/// off in Steam later, for the game that is still backup only, that is
+/// theirs: the window doesn't say that the hand-over stopped halfway, and a
+/// removal leaves the switch alone. Noted all the same when Steam turned it
+/// off and the plugin's answer was lost (the window says so, and a removal
+/// turns it on again), or when nothing can be read once the plugin failed:
+/// a removal reads the switch first then, and leaves it on.
+#[test]
+fn steam_cloud_that_wasnt_turned_off_isnt_noted() {
+    let (_one, tmp, _runner) = bench();
+    let way = Way::Plugin { wrapper: true };
+    for how in [Turning::NotTaken, Turning::Failed, Turning::AnswerLost, Turning::Gone] {
+        let (d, hands) = about_to_hand_over(tmp.path(), &format!("{how:?}"), Before::PlayedOn, way);
+        let hands = Arc::new(hands);
+        let turns = Turns { hands: hands.clone(), how, gone: Default::default() };
+        steamcloud::take_over_through(&d.ctx(), KEY, true, &turns).unwrap_err();
+        let link = d.entry().store.unwrap();
+        let off = how == Turning::AnswerLost;
+        assert_eq!((link.mode, hands.now().app_enabled), (StoreMode::Backup, !off), "{how:?}");
+        assert_eq!(link.cloud_turned_off, matches!(how, Turning::AnswerLost | Turning::Gone), "{how:?}");
+        if how != Turning::Gone {
+            // Off from now on, and Steam's file says so: the user turned it
+            // off in Steam, unless Steam did for the hand-over.
+            hands.now.lock().unwrap().app_enabled = false;
+            d.steam.set_shared(GAME_OFF);
+        }
+        let status = steamcloud::status(&d.cfg(), &d.entry()).unwrap();
+        hands.calls();
+        let back = games::remove_with(KEY, &removal_hands(Some(&hands))).unwrap();
+        let calls = hands.calls();
+        match how {
+            Turning::NotTaken | Turning::Failed => {
+                assert_eq!((status.cloud_off_for_ludonimbus, back, calls.len()), (false, CloudBack::AsItWas, 0), "{how:?}");
+                assert!(!hands.now().app_enabled, "{how:?}");
+            }
+            Turning::AnswerLost => {
+                assert_eq!((status.cloud_off_for_ludonimbus, back), (true, CloudBack::On));
+                assert_eq!(calls, ["read", "cloud true"]);
+                assert!(hands.now().app_enabled);
+            }
+            Turning::Gone => {
+                assert_eq!((status.cloud_off_for_ludonimbus, back), (false, CloudBack::AsItWas));
+                assert_eq!(calls, ["read"]);
+                assert!(hands.now().app_enabled);
+            }
+        }
+    }
+}
+
 /// Steam's hands for the removal: `hands`, or none.
 fn removal_hands(hands: Option<&Arc<FakeHands>>) -> impl Fn(&str) -> Option<Box<dyn SteamHands>> {
     let hands = hands.cloned();
@@ -2095,8 +2198,11 @@ fn removed_while_an_older_plugin_waits_for_steam_to_close() {
 /// A game handed over leaves the library: Steam Cloud goes on again through
 /// the plugin, as handing back turns it on, whichever way it was handed over
 /// (through the plugin, or the user turned the switch off in Steam);
-/// without a plugin it stays off, and the removal says so. A game backup
-/// only, or one Steam Cloud never kept, leaves as ever: nothing is turned.
+/// without a plugin it stays off, and the removal says so. Turned on again
+/// in Steam since, it is left as it is: the switch is read first, as
+/// turning it is a toggle. A game backup only (also one given back to
+/// Steam Cloud through the plugin), or one Steam Cloud never kept, leaves
+/// as ever: nothing is turned.
 #[test]
 fn removed_after_the_hand_over_steam_cloud_goes_on_again() {
     let (_one, tmp, _runner) = bench();
@@ -2109,6 +2215,16 @@ fn removed_after_the_hand_over_steam_cloud_goes_on_again() {
     assert!(steamcloud::gives_cloud_back(&d.cfg(), &d.entry()));
     assert_eq!(games::remove_with(KEY, &removal_hands(Some(&hands))).unwrap(), CloudBack::On);
     assert_eq!(hands.calls(), ["read", "cloud true"]);
+    assert!(hands.now().app_enabled && d.cfg().game(KEY).is_none());
+
+    // Turned on again in Steam since.
+    let (d, hands) = about_to_hand_over(tmp.path(), "Q", Before::PlayedOn, way);
+    hand_over(&d.ctx(), &hands, way).unwrap();
+    let hands = Arc::new(hands);
+    hands.calls();
+    hands.now.lock().unwrap().app_enabled = true;
+    assert_eq!(games::remove_with(KEY, &removal_hands(Some(&hands))).unwrap(), CloudBack::AsItWas);
+    assert_eq!(hands.calls(), ["read"]);
     assert!(hands.now().app_enabled && d.cfg().game(KEY).is_none());
 
     // The user turned the game's switch off in Steam, with Steam closed.
@@ -2138,6 +2254,20 @@ fn removed_after_the_hand_over_steam_cloud_goes_on_again() {
     assert_eq!(games::remove_with(KEY, &removal_hands(Some(&hands))).unwrap(), CloudBack::AsItWas);
     assert!(hands.calls().is_empty() && d.cfg().game(KEY).is_none());
 
+    // Given back to Steam Cloud through the plugin: the user's again, also
+    // once they turned it off in Steam.
+    let (d, hands) = about_to_hand_over(tmp.path(), "G", Before::PlayedOn, way);
+    hand_over(&d.ctx(), &hands, way).unwrap();
+    let link = steamcloud::hand_back_through(&d.ctx(), KEY, &hands).unwrap().store.unwrap();
+    assert_eq!((link.mode, link.cloud_turned_off), (StoreMode::Backup, false));
+    let hands = Arc::new(hands);
+    hands.calls();
+    hands.now.lock().unwrap().app_enabled = false;
+    d.steam.set_shared(GAME_OFF);
+    assert!(!steamcloud::status(&d.cfg(), &d.entry()).unwrap().cloud_off_for_ludonimbus);
+    assert_eq!(games::remove_with(KEY, &removal_hands(Some(&hands))).unwrap(), CloudBack::AsItWas);
+    assert!(hands.calls().is_empty() && !hands.now().app_enabled);
+
     // Managed from the start: Steam Cloud never kept it.
     let store = Logged::default();
     let n = Device::new(tmp.path(), &store, "N");
@@ -2150,6 +2280,43 @@ fn removed_after_the_hand_over_steam_cloud_goes_on_again() {
     hands.now.lock().unwrap().app_enabled = false;
     assert_eq!(games::remove_with(&entry.key, &removal_hands(Some(&hands))).unwrap(), CloudBack::AsItWas);
     assert!(hands.calls().is_empty());
+}
+
+/// A game an older version took over has no note that Steam Cloud is off
+/// for Ludonimbus's sake, as every game of a user who updates: Steam's files
+/// saying that Steam Cloud keeps it on this device count for that. Its
+/// syncing isn't simply stopped, the window says that Steam Cloud is off
+/// for Ludonimbus, and a removal turns it on again through the plugin, or
+/// says that it stays off.
+#[test]
+fn taken_over_by_an_older_version_steam_cloud_goes_on_again() {
+    let (_one, tmp, _runner) = bench();
+    let mut seen = Vec::new();
+    for with_plugin in [true, false] {
+        let (d, _) = about_to_hand_over(tmp.path(), &format!("O{with_plugin}"), Before::PlayedOn, Way::File);
+        d.steam.set_shared(GAME_OFF);
+        d.take_over(true).unwrap();
+        // As an older version wrote the entry.
+        games::update_game(KEY, |g| {
+            if let Some(s) = g.store.as_mut() {
+                s.cloud_turned_off = false;
+            }
+            Ok(())
+        })
+        .unwrap();
+        let entry = d.entry();
+        assert!(!serde_json::to_value(&entry).unwrap()["store"].as_object().unwrap().contains_key("cloudTurnedOff"));
+        let hands = Arc::new(FakeHands::new(true));
+        hands.now.lock().unwrap().app_enabled = false;
+        seen.push((
+            steamcloud::gives_cloud_back(&d.cfg(), &entry),
+            steamcloud::may_stop_syncing(&d.cfg(), &entry).is_err(),
+            steamcloud::status(&d.cfg(), &entry).unwrap().cloud_off_for_ludonimbus,
+            games::remove_with(KEY, &removal_hands(with_plugin.then_some(&hands))).unwrap(),
+            hands.now().app_enabled,
+        ));
+    }
+    assert_eq!(seen, [(true, true, true, CloudBack::On, true), (true, true, true, CloudBack::Off, false)]);
 }
 
 /// Taken over, and then not synced by Ludonimbus (`auto_sync` off), as older

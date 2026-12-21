@@ -1113,7 +1113,11 @@ pub fn take_over_through(ctx: &Ctx, key: &str, wrapper: bool, hands: &dyn SteamH
     }
     // Off already (the game's switch, or the account's): nothing to turn.
     // Noted first: should the hand-over go no further, Steam Cloud is known
-    // to be off for it ([`cloud_back`]).
+    // to be off for it ([`cloud_back`]). Taken back when the switch reads on
+    // after all: Steam didn't take it, or the plugin failed before Steam
+    // did. Should the user turn it off themselves later, that is theirs.
+    // When it can't be read once the plugin failed, the note stays: Steam
+    // may have turned it off.
     let turn_off = || -> Result<bool> {
         if !now.on() {
             return Ok(false);
@@ -1124,8 +1128,18 @@ pub fn take_over_through(ctx: &Ctx, key: &str, wrapper: bool, hands: &dyn SteamH
             }
             Ok(())
         })?;
-        let after = hands.set_cloud(&link.account, link.appid, false)?;
-        if after.available && after.app_enabled {
+        let still_on = |r: &AppReport| r.available && r.app_enabled;
+        let after = match hands.set_cloud(&link.account, link.appid, false) {
+            Ok(after) => after,
+            Err(e) => {
+                if hands.read(&link.account, link.appid).is_ok_and(|r| still_on(&r)) {
+                    note_cloud_off(key, false);
+                }
+                return Err(e);
+            }
+        };
+        if still_on(&after) {
+            note_cloud_off(key, false);
             return Err(not_changed("Steam Cloud"));
         }
         log(format!("{key}: Steam turned Steam Cloud off for the game"));

@@ -609,7 +609,8 @@ pub struct StoreLink {
     /// over from Steam Cloud, or a hand-over had a Steam plugin turn the
     /// switch off and went no further (still backup only: nothing syncs it
     /// until the hand-over is done or the switch is on again). Noted before
-    /// the switch is turned; gone once the game is given back to Steam
+    /// the switch is turned, and taken back when it reads on after that
+    /// (Steam didn't take it); gone once the game is given back to Steam
     /// Cloud, once Steam turns the switch on again for Ludonimbus, or once
     /// it reads on for a game Ludonimbus syncs ([`crate::steamcloud::recheck`]).
     /// Steam Cloud goes on again when Ludonimbus lets go of the game
