@@ -1092,6 +1092,44 @@ fn read_text(path: &Path) -> Option<vdf::Text> {
     std::fs::read_to_string(path).ok().and_then(|s| vdf::parse_text(&s).ok())
 }
 
+/// What Steam Cloud's switches ([`AppCloud::enabled`], [`AppCloud::global`])
+/// were read from: `sharedconfig.vdf`, which Steam writes when it closes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Switches {
+    /// The file, read whole and understood; when Steam wrote it, as the file
+    /// that was read says (`None` when the file system doesn't say).
+    Read(Option<std::time::SystemTime>),
+    /// There is no such file (or no Steam): no switch is written down as off.
+    #[default]
+    NoFile,
+    /// The file is there, but couldn't be read (another program holds it
+    /// open, as Steam may while it writes it) or understood (written
+    /// halfway): what it says isn't known. The switches read as on.
+    Unknown,
+}
+
+/// `sharedconfig.vdf` at `path`, and what it was read as. Its time comes
+/// from the file that was read, not from another look at the path, which
+/// may find another file by then. Understood only when every block in it is
+/// closed and Steam's outermost block is there: a file written halfway may
+/// lack the switch that is off. Whatever of it can be read still goes, as
+/// before.
+fn read_shared(path: &Path) -> (Option<vdf::Text>, Switches) {
+    let mut file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (None, Switches::NoFile),
+        Err(_) => return (None, Switches::Unknown),
+    };
+    let written = file.metadata().and_then(|m| m.modified()).ok();
+    let mut text = String::new();
+    if std::io::Read::read_to_string(&mut file, &mut text).is_err() {
+        return (None, Switches::Unknown);
+    }
+    let doc = vdf::parse_text(&text).ok();
+    let whole = vdf::text_well_formed(&text) && doc.as_ref().is_some_and(|d| d.get(SHARED_STEAM[0]).is_some());
+    (doc, if whole { Switches::Read(written) } else { Switches::Unknown })
+}
+
 /// What Steam's files say about Steam Cloud and one game.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -1110,12 +1148,15 @@ pub struct AppCloud {
     pub enabled: bool,
     /// The account's switch for every game.
     pub global: bool,
+    /// What the switches were read from.
+    #[serde(skip)]
+    pub switches: Switches,
 }
 
 impl Default for AppCloud {
     /// What is assumed without proof: Steam Cloud is on.
     fn default() -> Self {
-        AppCloud { sync_state: None, used: true, enabled: true, global: true }
+        AppCloud { sync_state: None, used: true, enabled: true, global: true, switches: Switches::NoFile }
     }
 }
 
@@ -1155,7 +1196,8 @@ pub fn played_apps(root: &Path) -> std::collections::HashSet<u32> {
 }
 
 /// Steam Cloud and the game `appid`, as Steam's files say. A switch counts
-/// as off only when it is written down as off: a missing file or key is on.
+/// as off only when it is written down as off: a missing file or key is on,
+/// and so is a file that can't be read ([`AppCloud::switches`] says which).
 /// A game counts as one Steam Cloud doesn't keep only when the account's
 /// settings were read and say nothing of a cloud sync of it, and it has no
 /// Steam Cloud or a switch is off.
@@ -1165,11 +1207,11 @@ pub fn app_cloud(root: &Path, account: &str, appid: u32) -> AppCloud {
     let block = local.as_ref().and_then(|d| LOCAL_APPS.iter().copied().chain([id.as_str(), "cloud"]).try_fold(d, |t, k| t.get(k)));
     let sync_state = block.and_then(|c| c.get("last_sync_state")).and_then(vdf::Text::as_str).map(str::to_string);
     let synced = local.is_none() || block.is_some() || root.join("userdata").join(account).join(&id).join("remotecache.vdf").is_file();
-    let shared = read_text(&sharedconfig_path(root, account));
+    let (shared, switches) = read_shared(&sharedconfig_path(root, account));
     let steam = shared.as_ref().and_then(|d| SHARED_STEAM.iter().try_fold(d, |t, k| t.get(k)));
     let (enabled, global) = (!game_cloud_off(steam, appid), !global_cloud_off(steam));
     let used = synced || (enabled && global && crate::appinfo::cloud(root, appid).is_some_and(|c| c.has_room()));
-    AppCloud { sync_state, used, enabled, global }
+    AppCloud { sync_state, used, enabled, global, switches }
 }
 
 /// Whether Steam Cloud is on for the account as a whole (its switch for
@@ -1640,12 +1682,12 @@ mod tests {
         // No sharedconfig.vdf: on.
         let (_t, root) = steam_files(&local_app(app, "\r\n"), None);
         let c = app_cloud(&root, "111111111", 1000);
-        assert_eq!(c, AppCloud { sync_state: Some("changesincloud".into()), used: true, enabled: true, global: true });
+        assert_eq!(c, AppCloud { sync_state: Some("changesincloud".into()), used: true, enabled: true, global: true, switches: Switches::NoFile });
         assert!(!c.synchronized() && c.on());
         // A game Steam's settings say nothing of a cloud sync of: Steam
         // Cloud doesn't keep it. Until Steam keeps its list of cloud files.
         let other = app_cloud(&root, "111111111", 2000);
-        assert_eq!(other, AppCloud { sync_state: None, used: false, enabled: true, global: true });
+        assert_eq!(other, AppCloud { sync_state: None, used: false, enabled: true, global: true, switches: Switches::NoFile });
         assert!(!other.on());
         let cache = root.join("userdata").join("111111111").join("2000").join("remotecache.vdf");
         std::fs::create_dir_all(cache.parent().unwrap()).unwrap();
@@ -1669,6 +1711,32 @@ mod tests {
         let c = app_cloud(&root, "111111111", 1000);
         assert!(!c.enabled && c.global && !c.on());
         assert!(!app_cloud(&root, "111111111", 2000).used);
+    }
+
+    /// Whether the switches come from Steam's file read whole, from no file,
+    /// or from one that couldn't be read or understood.
+    #[test]
+    fn what_the_switches_were_read_from() {
+        let whole = "\"UserRoamingConfigStore\"\n{\n\t\"Software\"\n\t{\n\t\t\"Valve\"\n\t\t{\n\t\t\t\"Steam\"\n\t\t\t{\n\t\t\t\t\"apps\"\n\t\t\t\t{\n\t\t\t\t\t\"1000\"\n\t\t\t\t\t{\n\t\t\t\t\t\t\"CloudEnabled\"\t\t\"0\"\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n}\n";
+        let (_t, root) = steam_files(&local_app("", "\n"), Some(whole));
+        let path = sharedconfig_path(&root, "111111111");
+        let c = app_cloud(&root, "111111111", 1000);
+        assert!(!c.enabled && matches!(c.switches, Switches::Read(Some(_))), "{c:?}");
+        // Written halfway, before the game's switch: on as far as it goes,
+        // but not understood.
+        std::fs::write(&path, &whole[..whole.find("\"apps\"").unwrap()]).unwrap();
+        let c = app_cloud(&root, "111111111", 1000);
+        assert!(c.enabled && c.switches == Switches::Unknown, "{c:?}");
+        // Begun, nothing in it yet.
+        std::fs::write(&path, "").unwrap();
+        assert_eq!(app_cloud(&root, "111111111", 1000).switches, Switches::Unknown);
+        // Something that can't be read as a file.
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        let c = app_cloud(&root, "111111111", 1000);
+        assert!(c.enabled && c.switches == Switches::Unknown, "{c:?}");
+        std::fs::remove_dir(&path).unwrap();
+        assert_eq!(app_cloud(&root, "111111111", 1000).switches, Switches::NoFile);
     }
 
     #[test]

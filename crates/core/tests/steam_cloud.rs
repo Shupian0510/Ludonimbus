@@ -284,8 +284,13 @@ impl FakeSteam {
     /// `sharedconfig.vdf` as Steam wrote it `ago`: before the switch was
     /// turned, while Steam has run since.
     fn shared_written(&self, ago: Duration) {
+        self.shared_written_at(std::time::SystemTime::now() - ago);
+    }
+
+    /// `sharedconfig.vdf` as Steam wrote it at `when`.
+    fn shared_written_at(&self, when: std::time::SystemTime) {
         let path = steam::sharedconfig_path(&self.root, ACCOUNT);
-        fs::File::options().write(true).open(&path).unwrap().set_modified(std::time::SystemTime::now() - ago).unwrap();
+        fs::File::options().write(true).open(&path).unwrap().set_modified(when).unwrap();
     }
 
     fn launch_options(&self) -> Option<String> {
@@ -2140,6 +2145,63 @@ fn steams_files_written_during_the_turn_cant_tell() {
     assert_eq!(games::remove_with(KEY, &removal_hands(None)).unwrap(), CloudBack::Off);
 }
 
+/// Steam's files say that the switch is off, and Steam wrote them since the
+/// plugin turned it, but just now they can't be read: Steam holds the file
+/// open as it writes it, or it is written halfway (the game's switch isn't
+/// in it yet). With no plugin to say how the switch is, that can't be told,
+/// as with files from before the turn: whatever syncs the game, it stays
+/// managed, Steam Cloud off for its sake still noted, and when that was
+/// said; a removal turns Steam Cloud on again through the plugin, or says
+/// to look in Steam. Taken for on, as a file that says nothing is off, the
+/// game would go back to backup only and the note with it, and Steam Cloud
+/// would be left off without a word. The same for a game taken over with
+/// Steam closed (Steam's files said off; no time noted).
+#[test]
+fn steams_files_that_cant_be_read_cant_tell() {
+    let (_one, tmp, _runner) = bench();
+    let plugin = Way::Plugin { wrapper: true };
+    for (name, way, held, plugin_at_removal) in
+        [("H", plugin, true, true), ("HN", plugin, true, false), ("C", plugin, false, true), ("CN", plugin, false, false), ("F", Way::File, true, false)]
+    {
+        let (d, hands) = about_to_hand_over(tmp.path(), name, Before::PlayedOn, way);
+        hand_over(&d.ctx(), &hands, way).unwrap();
+        let hands = Arc::new(hands);
+        if way == plugin {
+            // Steam has written its files since: the switch is off.
+            d.steam.set_shared(GAME_OFF);
+        }
+        assert!(matches!(steamcloud::recheck(&d.cfg(), &d.entry()).unwrap(), steamcloud::Recheck::Off), "{name}");
+        let taken = serde_json::to_value(d.entry()).unwrap();
+        assert!(taken["store"]["cloudTurnedOff"].as_bool().unwrap(), "{name}: {taken}");
+        let shared = steam::sharedconfig_path(&d.steam.root, ACCOUNT);
+        let cant_tell = || {
+            assert!(matches!(steamcloud::recheck(&d.cfg(), &d.entry()).unwrap(), steamcloud::Recheck::CantTell), "{name}");
+            for trigger in [Trigger::Passive, Trigger::AutoExit, Trigger::SyncNow] {
+                let out = d.sync_as(trigger);
+                assert_eq!(serde_json::to_value(d.entry()).unwrap(), taken, "{name}: {trigger:?}: {out:?}");
+            }
+            assert!(steamcloud::status(&d.cfg(), &d.entry()).unwrap().cloud_off_for_ludonimbus, "{name}");
+            (!plugin_at_removal).then(|| games::remove_with(KEY, &removal_hands(None)).unwrap())
+        };
+        let removed = if held {
+            // As Steam may hold it while it writes it.
+            let _held = Unreadable::now(shared.clone());
+            cant_tell()
+        } else {
+            let whole = fs::read_to_string(&shared).unwrap();
+            fs::write(&shared, &whole[..whole.find("\"apps\"").unwrap()]).unwrap();
+            cant_tell()
+        };
+        let back = removed.unwrap_or_else(|| {
+            hands.calls();
+            let back = games::remove_with(KEY, &removal_hands(Some(&hands))).unwrap();
+            assert_eq!(hands.calls(), ["read", "cloud true"], "{name}");
+            back
+        });
+        assert_eq!(back, if plugin_at_removal { CloudBack::On } else { CloudBack::Off }, "{name}");
+    }
+}
+
 /// While it can't be told whether Steam Cloud is still off (Steam's files
 /// are from before the plugin turned it, and the plugin says nothing since),
 /// saves missing here are left missing, also by the syncs that write them
@@ -2322,7 +2384,14 @@ fn steams_files_from_before_the_turn_cant_tell() {
     hand_over(&d.ctx(), &hands, way).unwrap();
     d.steam.set_shared(GAME_OFF);
     assert!(matches!(steamcloud::recheck(&d.cfg(), &d.entry()).unwrap(), steamcloud::Recheck::Off));
+    // Written at the very moment the time was noted: that may still be
+    // from before (a file system's time lags behind the clock), so it
+    // can't tell. A second later it counts.
     d.steam.set_shared("");
+    let at = d.entry().store.unwrap().cloud_turned_off_at.expect("the time it was turned off");
+    d.steam.shared_written_at(at.into());
+    assert!(matches!(steamcloud::recheck(&d.cfg(), &d.entry()).unwrap(), steamcloud::Recheck::CantTell));
+    d.steam.shared_written_at(std::time::SystemTime::from(at) + Duration::from_secs(1));
     let link = demoted(steamcloud::recheck(&d.cfg(), &d.entry()).unwrap()).expect("Steam Cloud reads on").store.unwrap();
     assert_eq!((link.mode, link.cloud_turned_off, link.cloud_turned_off_at), (StoreMode::Backup, false, None));
     assert_eq!(d.mode(), StoreMode::Backup);

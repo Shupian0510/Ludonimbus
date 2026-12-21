@@ -63,7 +63,7 @@ From then on, starting the game from Steam works like [auto-sync for non-Steam g
 If switching stops halfway (say you didn't close Steam when asked), Steam Cloud may already be off for the game while it is still on "Back up", and then nothing syncs it. Steam Cloud saves on the game page says so: choose "Sync" to go on, or click "Turn Steam Cloud on" (without the plugin, turn it on in the game's properties in Steam).
 
 ::: warning Steam Cloud has to stay off
-Two services syncing the same game overwrite each other. Ludonimbus looks at the switch again before every sync: if Steam Cloud was turned back on, the game is only backed up, you're told, and nothing is written into the game. With the plugin, what it reads counts. If the plugin doesn't answer for a while and Steam hasn't written the switch into its own files yet (it does when it quits), Ludonimbus doesn't take Steam Cloud as turned back on: meanwhile it only uploads and pulls nothing from the cloud, and syncs as usual once the plugin answers or Steam is restarted.
+Two services syncing the same game overwrite each other. Ludonimbus looks at the switch again before every sync: if Steam Cloud was turned back on, the game is only backed up, you're told, and nothing is written into the game. With the plugin, what it reads counts. If the plugin doesn't answer for a while and Steam's settings files can't tell either (Steam hasn't written the switch into them yet, which it does when it quits, or they can't be read just now), Ludonimbus doesn't take Steam Cloud as turned back on: meanwhile it only uploads and pulls nothing from the cloud, and syncs as usual once the Steam plugin is connected again.
 :::
 
 ### Leaving Steam's launch options alone

@@ -1135,8 +1135,9 @@ impl Drop for RunningLock {
 /// for it? When it reads on again the game is backup only from now on, and
 /// the user is told (once: the next launch finds it backup only already).
 /// When that couldn't be written down, it is backup only for this launch;
-/// also while it can't be told (no Steam plugin says, and Steam's files are
-/// from before it was turned off), and the user is told so.
+/// also while it can't be told (no Steam plugin says, and Steam's files
+/// can't: from before it was turned off, or not readable), and the user is
+/// told so.
 fn recheck_steam_cloud(ctx: &Ctx, game: &mut GameEntry) {
     if game.store.is_none() {
         return;
@@ -1156,8 +1157,8 @@ fn recheck_steam_cloud(ctx: &Ctx, game: &mut GameEntry) {
             tell(
                 &tr!("Ludonimbus · 这次只备份", "Ludonimbus · Only backed up this time"),
                 &tr!(
-                    "没能确认「{}」的 Steam 云存档是否还关着：Steam 插件没有回应，Steam 的文件还是关掉之前的。这次只备份存档，不从云端拉取；插件恢复或重启 Steam 后照常同步。",
-                    "Ludonimbus can't tell whether Steam Cloud is still off for \"{}\": the Steam plugin doesn't answer, and Steam's files are from before it was turned off. This time its saves are only backed up and nothing is pulled from the cloud; syncing goes on once the plugin answers or Steam is restarted.",
+                    "没能确认「{}」的 Steam 云存档是否还关着：Steam 插件没有回应，Steam 的设置文件也说明不了（还是关掉之前写的，或者读不出来）。这次只备份存档，不从云端拉取；Steam 插件重新连上后照常同步。",
+                    "Ludonimbus can't tell whether Steam Cloud is still off for \"{}\": the Steam plugin doesn't answer, and Steam's settings files can't tell either (they are from before it was turned off, or can't be read just now). This time its saves are only backed up and nothing is pulled from the cloud; syncing goes on once the Steam plugin is connected again.",
                     game.name
                 ),
                 "warn",
