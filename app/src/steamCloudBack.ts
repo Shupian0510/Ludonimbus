@@ -2,9 +2,11 @@
 // Ludonimbus's sake (#344): the Steam plugin turns it on again as the game
 // leaves the library, and without one the user turns it on in Steam. When
 // whose sake it is off for can't be told just now (Steam's settings can't
-// be read), nothing is turned: the user may have turned it off, and is
-// asked to look. Said before, in the confirmation, and after, by what
-// Steam did. The desktop's and the handheld's 「不再管理」 both use this.
+// be read), nothing is turned unless that can be told as the game leaves:
+// the user may have turned it off, and is asked to look. The confirmation
+// can't say that it stays off: Steam's settings may be read by then.
+// Said before, in the confirmation, and after, by what Steam did. The
+// desktop's and the handheld's 「不再管理」 both use this.
 import { api, type GameView, type SteamCloudBack } from "./api";
 import { msg } from "./i18n";
 
@@ -14,7 +16,7 @@ export async function removalCloudNote(game: GameView): Promise<string> {
   const s = await api.steamCloudStatus(game.key).catch(() => null);
   if (!s?.cloudOffForLudonimbus) return "";
   const c = msg().game.config;
-  if (s.cloudBackUnsure) return c.removeCloudUnsure;
+  if (s.cloudBackUnsure) return s.plugin?.cloud ? c.removeCloudUnsureOn : c.removeCloudUnsureOff;
   return s.plugin?.cloud ? c.removeCloudOn : c.removeCloudOff;
 }
 

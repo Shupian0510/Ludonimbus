@@ -505,4 +505,25 @@ fn recheck_precedence(api: &Api, root: &Path) {
     assert!(recheck().is_some());
     let back = link();
     assert_eq!((back.mode, back.cloud_turned_off, back.cloud_turned_off_at), (StoreMode::Backup, false, None));
+
+    // The window's word on Steam Cloud off for Ludonimbus's sake (and the
+    // confirmation's, as the game leaves the library) goes by the plugin
+    // too: not for a game it was never turned off for, whatever the switch,
+    // nor for one Steam says has no Steam Cloud.
+    let off_for_ludonimbus = |available: bool, app_enabled: bool| {
+        let q = format!("session=s1&account={ACCOUNT}&available={}&accountEnabled=1&appEnabled={}", u8::from(available), u8::from(app_enabled));
+        assert_eq!(api.request("POST", &format!("/v1/steam/apps/{APPID}/report?{q}")).0, 200);
+        steamcloud::status(&config::load().unwrap(), config::load().unwrap().game(KEY).unwrap()).unwrap().cloud_off_for_ludonimbus
+    };
+    assert!(!off_for_ludonimbus(true, false), "backup only, never turned off for Ludonimbus");
+    config::update(|c| {
+        let s = c.game_mut(KEY).unwrap().store.as_mut().unwrap();
+        s.mode = StoreMode::Managed;
+        s.cloud_turned_off = true;
+        Ok(())
+    })
+    .unwrap();
+    assert!(off_for_ludonimbus(true, false));
+    assert!(!off_for_ludonimbus(false, false), "no Steam Cloud for the game");
+    assert!(!off_for_ludonimbus(true, true));
 }

@@ -281,8 +281,10 @@ pub struct StoreStatus {
     /// off for Ludonimbus's sake can't be told just now
     /// ([`cloud_back_due`]), a game it syncs with no note whose Steam
     /// settings that would say can't be read (Steam may be writing them).
-    /// It isn't turned on as the game leaves the library, as the user may
-    /// have turned it off: they are asked to look ([`CloudBack::Unsure`]).
+    /// That is looked at again as the game leaves the library
+    /// ([`cloud_back`]): Steam's settings may be read by then. Still not, it
+    /// isn't turned on, as the user may have turned it off: they are asked
+    /// to look ([`CloudBack::Unsure`]).
     pub cloud_back_unsure: bool,
 }
 
@@ -343,16 +345,22 @@ pub fn gives_cloud_back(cfg: &AppConfig, game: &GameEntry) -> bool {
 
 /// Whether Steam Cloud of a game is off for Ludonimbus's sake, or may be
 /// (`due`, [`cloud_back_due`]), and reads off now, or may be off: as a
-/// plugin that still polls says (`report`), else as Steam's files say, or
-/// they can't tell ([`cant_tell`]). When whose sake it is off for can't be
-/// told (`None`), whether Steam Cloud keeps the game can't be either (the
-/// settings that would say weren't read whole): a switch that reads off
-/// in Steam's files counts then.
+/// plugin that still polls says (`report`; it also says whether Steam
+/// Cloud keeps the game at all), else as Steam's files say, or they can't
+/// tell ([`cant_tell`]). A switch that reads off in Steam's files counts
+/// whatever else they show: Steam Cloud kept a game that is off for
+/// Ludonimbus's sake (it was backup only when that was noted,
+/// [`mode_for`]), though the files needn't show it (written halfway, or
+/// without what Steam noted of its syncs). Files that can't tell can't
+/// tell of the account's switch either (once the user turns that on, the
+/// game's is still off). For a game whose sake can't be told (`None`), the
+/// settings that would show its use weren't read whole.
 fn may_be_off(link: &StoreLink, due: Option<bool>, report: Option<&AppReport>, cloud: &AppCloud) -> bool {
-    let off = cloud.used && !cloud.enabled || cant_tell(link, report, cloud);
-    match due {
-        Some(due) => due && off,
-        None => off || report.is_none() && !cloud.enabled,
+    match (due, report) {
+        (Some(false), _) => false,
+        (_, Some(_)) => cloud.used && !cloud.enabled,
+        (Some(true), None) => !cloud.enabled || files_cant_tell(link, cloud.switches),
+        (None, None) => !cloud.enabled || cant_tell(link, None, cloud),
     }
 }
 

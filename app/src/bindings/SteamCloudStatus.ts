@@ -44,7 +44,9 @@ cloudOffForLudonimbus: boolean,
  * off for Ludonimbus's sake can't be told just now
  * ([`cloud_back_due`]), a game it syncs with no note whose Steam
  * settings that would say can't be read (Steam may be writing them).
- * It isn't turned on as the game leaves the library, as the user may
- * have turned it off: they are asked to look ([`CloudBack::Unsure`]).
+ * That is looked at again as the game leaves the library
+ * ([`cloud_back`]): Steam's settings may be read by then. Still not, it
+ * isn't turned on, as the user may have turned it off: they are asked
+ * to look ([`CloudBack::Unsure`]).
  */
 cloudBackUnsure: boolean, };

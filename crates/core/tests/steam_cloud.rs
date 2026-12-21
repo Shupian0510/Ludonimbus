@@ -2397,6 +2397,20 @@ fn steams_files_from_before_the_turn_cant_tell() {
         }
     }
 
+    // Steam's files from before say that Steam Cloud is off for the whole
+    // account (the user's switch): they can't tell how that is now either.
+    // The window says that the game's may be off for Ludonimbus's sake, and
+    // a removal without the plugin says to look in Steam: once the user
+    // turns the account's on, the game's stays off.
+    let way = Way::Plugin { wrapper: false };
+    let (d, hands) = about_to_hand_over(tmp.path(), "G", Before::PlayedOn, way);
+    d.steam.set_shared(ALL_OFF);
+    d.steam.shared_written(Duration::from_secs(60));
+    hand_over(&d.ctx(), &hands, way).unwrap();
+    let status = steamcloud::status(&d.cfg(), &d.entry()).unwrap();
+    assert_eq!((status.global_enabled, status.cloud_enabled, status.cloud_off_for_ludonimbus), (false, true, true));
+    assert_eq!(games::remove_with(KEY, &removal_hands(None)).unwrap(), CloudBack::Off);
+
     // Steam has written its files since: they count. Off, the game stays
     // managed; on (the user turned it on), it is backup only, nothing to
     // give back.
@@ -2802,6 +2816,92 @@ fn a_game_steam_cloud_doesnt_keep_stays_synced_while_steams_settings_cant_be_rea
     let _held = Unreadable::now(steam::localconfig_path(&n.steam.root, ACCOUNT));
     assert_eq!(games::remove_with(&key, &removal_hands(Some(&hands))).unwrap(), CloudBack::AsItWas);
     assert_eq!(hands.calls(), ["read"]);
+}
+
+/// `localconfig.vdf` without what Steam noted of the game's cloud syncs.
+fn without_cloud_block(local: &str) -> String {
+    let start = local.find("\"cloud\"").unwrap();
+    let end = start + local[start..].find('}').unwrap() + 1;
+    format!("{}{}", &local[..start], &local[end..])
+}
+
+/// Steam Cloud turned off for Ludonimbus (noted), and Steam's files say
+/// that the switch is off, but nothing in them shows that Steam synced the
+/// game: `localconfig.vdf` written halfway, before the games, or without
+/// what Steam noted of the game's syncs, since the hand-over or from before
+/// it (the plugin said that Steam Cloud keeps it). That was taken for a
+/// game Steam Cloud doesn't keep: without a plugin the confirmation said
+/// nothing, and a removal left Steam Cloud off without a word, nothing
+/// syncing the game any more; the same when the switch couldn't be read
+/// either. The note says that Steam Cloud kept it. Only a plugin that says
+/// the game has no Steam Cloud rules that out.
+#[test]
+fn noted_off_while_steams_files_show_no_sync_of_the_game() {
+    let (_one, tmp, _runner) = bench();
+    let way = Way::Plugin { wrapper: false };
+    for name in ["cut", "dropped", "never", "unreadable", "no cloud"] {
+        let (d, hands) = about_to_hand_over(tmp.path(), &format!("O{name}"), Before::PlayedOn, way);
+        let local = steam::localconfig_path(&d.steam.root, ACCOUNT);
+        if name == "never" {
+            fs::write(&local, without_cloud_block(&d.steam.local())).unwrap();
+        }
+        hand_over(&d.ctx(), &hands, way).unwrap();
+        let link = d.entry().store.unwrap();
+        assert!(link.mode == StoreMode::Managed && link.cloud_turned_off && !hands.now().app_enabled, "{name}: {link:?}");
+        d.steam.set_shared(GAME_OFF);
+        let whole = d.steam.local();
+        match name {
+            "cut" => fs::write(&local, &whole[..whole.find("\"apps\"").unwrap()]).unwrap(),
+            _ => fs::write(&local, without_cloud_block(&whole)).unwrap(),
+        }
+        let unreadable = name == "unreadable";
+        let _held = unreadable.then(|| Unreadable::now(steam::sharedconfig_path(&d.steam.root, ACCOUNT)));
+        let status = steamcloud::status(&d.cfg(), &d.entry()).unwrap();
+        assert_eq!((status.cloud_used, status.cloud_enabled), (false, unreadable), "{name}");
+        assert_eq!((status.cloud_off_for_ludonimbus, status.cloud_back_unsure), (true, false), "{name}");
+        if name == "no cloud" {
+            let hands = Arc::new(hands);
+            hands.now.lock().unwrap().available = false;
+            hands.calls();
+            assert_eq!(games::remove_with(KEY, &removal_hands(Some(&hands))).unwrap(), CloudBack::AsItWas);
+            assert_eq!(hands.calls(), ["read"]);
+        } else {
+            assert_eq!(games::remove_with(KEY, &removal_hands(None)).unwrap(), CloudBack::Off, "{name}");
+        }
+    }
+}
+
+/// The window asks whether to stop managing a game an older version took
+/// over (no note) while Steam's settings can't be read: whether Steam Cloud
+/// is off for Ludonimbus's sake can't be told, and the confirmation says
+/// so. By the time the user says yes, they can be read again: Steam synced
+/// the game here, so it was turned off for Ludonimbus, and the plugin turns
+/// it on again. The removal goes by what can be told then, not by what the
+/// window said before; the confirmation says that it looks again (it said
+/// that Steam Cloud wouldn't be turned on). Still unreadable, nothing is
+/// turned ([`taken_over_by_an_older_version_while_steams_settings_cant_be_read`]).
+#[test]
+fn whose_sake_is_told_again_as_the_game_leaves() {
+    let (_one, tmp, _runner) = bench();
+    let (d, _) = about_to_hand_over(tmp.path(), "T", Before::PlayedOn, Way::File);
+    d.steam.set_shared(GAME_OFF);
+    d.take_over(false).unwrap();
+    games::update_game(KEY, |g| {
+        if let Some(s) = g.store.as_mut() {
+            s.cloud_turned_off = false;
+        }
+        Ok(())
+    })
+    .unwrap();
+    let hands = Arc::new(FakeHands::new(true));
+    hands.now.lock().unwrap().app_enabled = false;
+    let held = Unreadable::now(steam::localconfig_path(&d.steam.root, ACCOUNT));
+    let status = steamcloud::status(&d.cfg(), &d.entry()).unwrap();
+    assert!(status.cloud_off_for_ludonimbus && status.cloud_back_unsure, "{status:?}");
+    drop(held);
+    assert_eq!(games::remove_with(KEY, &removal_hands(Some(&hands))).unwrap(), CloudBack::On);
+    assert_eq!(hands.calls(), ["read", "cloud true"]);
+    assert!(hands.now().app_enabled);
 }
 
 /// Taken over, and then not synced by Ludonimbus (`auto_sync` off), as older

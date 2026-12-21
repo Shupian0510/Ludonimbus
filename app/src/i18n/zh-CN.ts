@@ -1929,8 +1929,10 @@ export const game = {
     removeCloudOn: "这个游戏的 Steam 云存档会重新打开；Steam 问保留哪一份存档时，选本机的。",
     /** 同上，但没有 Steam 插件能打开它（Steam 的文件说关着，或说明不了）。 */
     removeCloudOff: "这个游戏的 Steam 云存档是为 Ludonimbus 关掉的，不再管理以后没有谁同步它的存档：请到 Steam 里看一下，关着就重新打开（属性 → 通用 → 「在 Steam 云中保留游戏存档」）。",
-    /** 说不清它的 Steam 云存档是不是为 Ludonimbus 关掉的（Steam 的设置文件这会儿读不出来），可能是用户自己关的：不替用户打开。 */
-    removeCloudUnsure: "Steam 的设置文件这会儿读不出来，没能确认这个游戏的 Steam 云存档是不是为 Ludonimbus 关掉的，所以不会替你打开。不再管理以后请到 Steam 里看一下：如果它关着，又是当初为 Ludonimbus 关的，就重新打开（属性 → 通用 → 「在 Steam 云中保留游戏存档」）；是你自己关的就不用管。",
+    /** 说不清它的 Steam 云存档是不是为 Ludonimbus 关掉的（Steam 的设置文件这会儿读不出来），可能是用户自己关的。连着 Steam 插件：不再管理时再看一次，确认是为 Ludonimbus 关的就打开，所以这里不能说不会打开。 */
+    removeCloudUnsureOn: "Steam 的设置文件这会儿读不出来，还没能确认这个游戏的 Steam 云存档是不是为 Ludonimbus 关掉的。不再管理时会再确认一次：是的话就重新打开，Steam 问保留哪一份存档时选本机的；还是确认不了就不动它，请之后到 Steam 里看一下：如果它关着，又是当初为 Ludonimbus 关的，就重新打开（属性 → 通用 → 「在 Steam 云中保留游戏存档」）；是你自己关的就不用管。",
+    /** 同上，没有 Steam 插件能打开它。 */
+    removeCloudUnsureOff: "Steam 的设置文件这会儿读不出来，没能确认这个游戏的 Steam 云存档是不是为 Ludonimbus 关掉的。不再管理以后请到 Steam 里看一下：如果它关着，又是当初为 Ludonimbus 关的，就重新打开（属性 → 通用 → 「在 Steam 云中保留游戏存档」）；是你自己关的就不用管。",
     nameHint: "只是显示的名字（Ludonimbus 和 Steam 里），随时可以改；找存档、配封面、认出其他版本按它原来的名字。",
     nameMatched: (title: string) => `只是显示的名字（Ludonimbus 和 Steam 里），随时可以改；找存档、配封面、认出其他版本按它原来的名字「${title}」。`,
     removed: "已不再管理，本机的存档文件还在原处",
