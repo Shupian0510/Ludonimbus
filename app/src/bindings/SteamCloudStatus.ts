@@ -12,9 +12,25 @@ export type SteamCloudStatus = { mode: SteamCloudState, syncState: string | null
  */
 synchronized: boolean, cloudEnabled: boolean, 
 /**
- * Steam Cloud syncs it on this device (not: the game has none).
+ * Steam Cloud syncs it on this device (not: the game has none). As
+ * Steam says (a plugin that still polls, else Steam's files): not
+ * whether the game is given back to Steam Cloud
+ * ([`StoreStatus::gives_cloud_back`]).
  */
 cloudUsed: boolean, 
+/**
+ * Steam Cloud is off for the game for Ludonimbus's sake, or may be
+ * ([`gives_cloud_back`]): Ludonimbus lets go of it only by giving it
+ * back to Steam Cloud first. It doesn't stop syncing it otherwise
+ * ([`may_stop_syncing`], the same rule), so the window offers the
+ * choices that give it back (「备份」「不备份」), whatever shows of
+ * Steam Cloud's use ([`StoreStatus::cloud_used`]): Steam's files
+ * needn't show that Steam synced the game here (not yet, or written
+ * halfway), and the room Steam keeps for its saves goes with its switch,
+ * which is off. Not a game without Steam Cloud that was synced from the
+ * start: that one stops syncing as it is.
+ */
+givesCloudBack: boolean, 
 /**
  * The account's Steam Cloud switch.
  */

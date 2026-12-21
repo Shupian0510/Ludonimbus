@@ -1444,16 +1444,16 @@ const delay = <T,>(v: T, ms = 250) => new Promise<T>((r) => setTimeout(() => r(v
 
 /** Games Steam installed: one backed up, one taken over, one left to Steam (Steam Cloud not done syncing), one without Steam Cloud. */
 const steamCloudApps: SteamCloudApp[] = [
-  { appid: 646570, name: "Slay the Spire", key: "slay-the-spire", state: "backup", syncState: "synchronized", cloudEnabled: true, cloudUsed: true, autoSync: true },
-  { appid: 1145360, name: "Hades", key: "hades", state: "managed", syncState: "synchronized", cloudEnabled: false, cloudUsed: true, autoSync: true },
+  { appid: 646570, name: "Slay the Spire", key: "slay-the-spire", state: "backup", syncState: "synchronized", cloudEnabled: true, cloudUsed: true, givesCloudBack: false, autoSync: true },
+  { appid: 1145360, name: "Hades", key: "hades", state: "managed", syncState: "synchronized", cloudEnabled: false, cloudUsed: true, givesCloudBack: true, autoSync: true },
   // In the library and set to 「不备份」 (the library's own samples).
-  { appid: 1245620, name: "ELDEN RING", key: libraryExtras ? "elden-ring" : null, state: "steam", syncState: "synchronized", cloudEnabled: true, cloudUsed: true, autoSync: false },
-  ...(libraryExtras ? [{ appid: 2896330, name: "Denshattack!", key: "denshattack-2", state: "backup" as const, syncState: "synchronized", cloudEnabled: true, cloudUsed: true, autoSync: true }] : []),
-  { appid: 1716740, name: "Starfield", key: null, state: "steam", syncState: "changesincloud", cloudEnabled: true, cloudUsed: true, autoSync: false },
-  { appid: 2527500, name: "MiSide", key: null, state: "steam", syncState: null, cloudEnabled: true, cloudUsed: false, autoSync: false },
-  { appid: 413150, name: "Stardew Valley", key: null, state: "steam", syncState: "synchronized", cloudEnabled: true, cloudUsed: true, autoSync: false },
+  { appid: 1245620, name: "ELDEN RING", key: libraryExtras ? "elden-ring" : null, state: "steam", syncState: "synchronized", cloudEnabled: true, cloudUsed: true, givesCloudBack: false, autoSync: false },
+  ...(libraryExtras ? [{ appid: 2896330, name: "Denshattack!", key: "denshattack-2", state: "backup" as const, syncState: "synchronized", cloudEnabled: true, cloudUsed: true, givesCloudBack: false, autoSync: true }] : []),
+  { appid: 1716740, name: "Starfield", key: null, state: "steam", syncState: "changesincloud", cloudEnabled: true, cloudUsed: true, givesCloudBack: false, autoSync: false },
+  { appid: 2527500, name: "MiSide", key: null, state: "steam", syncState: null, cloudEnabled: true, cloudUsed: false, givesCloudBack: false, autoSync: false },
+  { appid: 413150, name: "Stardew Valley", key: null, state: "steam", syncState: "synchronized", cloudEnabled: true, cloudUsed: true, givesCloudBack: false, autoSync: false },
   // Installed here and only in the cloud in the library (a grey card): its page offers it, backed up or synced.
-  ...(mockScene ? [] : [{ appid: 367520, name: "Hollow Knight", key: null, state: "steam" as const, syncState: "synchronized", cloudEnabled: true, cloudUsed: true, autoSync: false }]),
+  ...(mockScene ? [] : [{ appid: 367520, name: "Hollow Knight", key: null, state: "steam" as const, syncState: "synchronized", cloudEnabled: true, cloudUsed: true, givesCloudBack: false, autoSync: false }]),
 ];
 
 /** "Back up Steam games installed from now on" (Settings). */
@@ -1635,6 +1635,7 @@ function mockSteamStatus(key: string): SteamCloudStatus {
     synchronized: (a ? a.syncState : "synchronized") === "synchronized",
     cloudEnabled: a?.cloudEnabled ?? true,
     cloudUsed: a?.cloudUsed ?? true,
+    givesCloudBack: !!a?.givesCloudBack,
     cloudOffForLudonimbus: !!a && a.state !== "backup" && a.state !== "steam" && a.cloudUsed && !a.cloudEnabled,
     cloudBackUnsure: false,
     globalEnabled: true,
@@ -1727,7 +1728,7 @@ function mockAddInstall(id: string): string {
     lastSyncedDevice: null,
     source: { kind: "pc", name: null, detail: null, label: null, logo: null },
   });
-  steamCloudApps.push({ appid, name: "DOOM Eternal", key, state: "backup", syncState: "synchronized", cloudEnabled: true, cloudUsed: true, autoSync: true });
+  steamCloudApps.push({ appid, name: "DOOM Eternal", key, state: "backup", syncState: "synchronized", cloudEnabled: true, cloudUsed: true, givesCloudBack: false, autoSync: true });
   return key;
 }
 
@@ -1776,7 +1777,8 @@ function mockSteamTakeOver(key: string, wrapper = true): SteamCloudStatus {
     throw L("STEAM_NOT_SYNCED: Steam 上次没有和云端同步完。请打开 Steam 等它同步完成，然后再接管", "STEAM_NOT_SYNCED: Steam didn't finish syncing with Steam Cloud last time. Start Steam and let it finish, then take it over");
   if (a?.cloudUsed && a.cloudEnabled)
     throw L("STEAM_CLOUD_ON: Steam 云存档还开着。请在 Steam 里右键这个游戏 → 属性 → 通用，关掉它，然后再接管", "STEAM_CLOUD_ON: Steam Cloud is still on. In Steam, right-click the game → Properties → General and turn it off, then take it over");
-  if (a) a.state = "managed";
+  // Taken over from Steam Cloud: given back to it first when Ludonimbus lets go.
+  if (a) Object.assign(a, { state: "managed", givesCloudBack: a.cloudUsed });
   if (wrapper) mockNoWrapper.delete(key);
   else mockNoWrapper.add(key);
   const g = overview.games.find((x) => x.key === key);
@@ -2560,7 +2562,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       if (back === "on") steamCloudApps[a].cloudEnabled = true;
       // The extra Steam version (see `mockInstalls`) is listed from there again.
       if (a >= 0 && key.startsWith("steam-")) steamCloudApps.splice(a, 1);
-      else if (a >= 0) Object.assign(steamCloudApps[a], { key: null, state: "steam" });
+      else if (a >= 0) Object.assign(steamCloudApps[a], { key: null, state: "steam", givesCloudBack: false });
       return delay(back);
     }
     case "link_games": {
@@ -3126,7 +3128,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     case "steam_cloud_hand_back": {
       const a = steamCloudApps.find((x) => x.key === key);
       if (args.viaPlugin) mockPluginCloud(key, true);
-      if (a) a.state = "backup";
+      if (a) Object.assign(a, { state: "backup", givesCloudBack: false });
       mockNoWrapper.delete(key);
       return delay(mockSteamStatus(key), 800);
     }

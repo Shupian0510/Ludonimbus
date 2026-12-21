@@ -2,12 +2,14 @@
 // two plain ideas, worded the same everywhere. 备份 — Ludonimbus keeps a
 // history while Steam Cloud keeps syncing, and never writes into the game;
 // 同步 — Ludonimbus syncs instead of Steam Cloud. One control per game:
-// 不备份 | 备份 | 同步 (a game without Steam Cloud: 不管 | 同步), on the
-// Games page, in Settings → Steam and on the game's page.
+// 不备份 | 备份 | 同步 (a game without Steam Cloud: 不管 | 同步, unless it
+// is given back to Steam Cloud first: steamCloudBack.ts), on the Games
+// page, in Settings → Steam and on the game's page.
 import { useCallback, useEffect, useState } from "react";
 import "../addGame.css";
 import { api, errorText, GameView, Overview, SteamCloudApp, SteamCloudDone, SteamCloudStatus } from "../api";
 import { currentLang, msg, useT } from "../i18n";
+import { givesBackFirst, offersSteamCloud } from "../steamCloudBack";
 import { Pill, Stat } from "./kit";
 import { handBack, openSteamProperties, TakeOverAllDialog, TakeOverDialog } from "./SteamCloud";
 import { withSteamClosed } from "./steamAction";
@@ -80,6 +82,8 @@ export interface SteamTarget {
   use: SteamUseNow;
   /** Steam Cloud syncs it on this device (not: it has none). */
   cloudUsed: boolean;
+  /** Ludonimbus lets go of it only by giving it back to Steam Cloud first (the backend's word). */
+  givesCloudBack: boolean;
 }
 
 /**
@@ -124,7 +128,7 @@ export function useSteamUse(onChanged: () => void | Promise<void>) {
       } else if (to === "sync") {
         const key = g.key ?? (await add(g));
         if (!key) return;
-        if (!g.cloudUsed || g.use === "unsynced") {
+        if (!offersSteamCloud(g) || g.use === "unsynced") {
           // No Steam Cloud to take over from, or it is off already for a
           // game taken over before: Ludonimbus syncs it.
           await api.updateGame(key, { autoSync: true });
@@ -136,7 +140,7 @@ export function useSteamUse(onChanged: () => void | Promise<void>) {
         // The entry and its history in the cloud stay; the library shows it as 「不备份」 (docs/ui-design.md §4).
         const key = g.key;
         // Given back to Steam Cloud first; not done (not asked for, or it failed): nothing changes.
-        const back = (g.use === "sync" || g.use === "unsynced") && g.cloudUsed;
+        const back = givesBackFirst(g);
         if (back && !(await handBack(ui, { key, name: g.name, autoSync: true }, async () => undefined))) return;
         await api.updateGame(key, { autoSync: false });
         // From backup, one click takes it back.
@@ -167,7 +171,7 @@ export function useSteamUse(onChanged: () => void | Promise<void>) {
 /** Whether Steam Cloud keeps a game's saves on this device, as a small mark. */
 export function CloudMark({ app }: { app: SteamCloudApp }) {
   const u = useT().steamUse;
-  if (!app.cloudUsed) return <span className="muted small">{u.noCloud}</span>;
+  if (!offersSteamCloud(app)) return <span className="muted small">{u.noCloud}</span>;
   return app.cloudEnabled ? <Pill tone="ok">{u.cloud}</Pill> : <Pill tone="muted">{u.cloudOff}</Pill>;
 }
 
@@ -190,7 +194,7 @@ export function useSteamApps(enabled = true) {
 
 /** Games with Steam Cloud first, the ones without at the bottom, then by name. */
 export function steamOrder(list: SteamCloudApp[], lang: string): SteamCloudApp[] {
-  return [...list].sort((x, y) => Number(y.cloudUsed) - Number(x.cloudUsed) || x.name.localeCompare(y.name, lang));
+  return [...list].sort((x, y) => Number(offersSteamCloud(y)) - Number(offersSteamCloud(x)) || x.name.localeCompare(y.name, lang));
 }
 
 /** A game's small icon, or its first letter while there is none. */
@@ -313,7 +317,8 @@ export function SteamGames({ overview, onChanged }: { overview: Overview | null;
       <SteamBulkBar apps={apps} onChanged={reload} />
       <div className="ag-list">
         {shown.map((a) => {
-          const use = useOf(a.state, a.autoSync, !!a.key, a.cloudUsed);
+          const cloud = offersSteamCloud(a);
+          const use = useOf(a.state, a.autoSync, !!a.key, cloud);
           return (
             <div key={a.appid} className="ag-row ag-row-steam">
               <RowIcon src={iconOf(a)} name={a.name} />
@@ -324,7 +329,7 @@ export function SteamGames({ overview, onChanged }: { overview: Overview | null;
                 <CloudMark app={a} />
               </span>
               <span className="ag-busy">{busy === a.appid && <Spinner />}</span>
-              <SteamUseControl value={use} cloud={a.cloudUsed} disabled={busy !== null} onChange={(to) => change({ appid: a.appid, key: a.key, name: a.name, use, cloudUsed: a.cloudUsed }, to)} />
+              <SteamUseControl value={use} cloud={cloud} disabled={busy !== null} onChange={(to) => change({ appid: a.appid, key: a.key, name: a.name, use, cloudUsed: a.cloudUsed, givesCloudBack: a.givesCloudBack }, to)} />
             </div>
           );
         })}
@@ -343,7 +348,7 @@ export function SteamGamesRow({ overview = null, onChanged }: { overview?: Overv
   const load = () => api.steamCloudApps().then(setApps, () => setApps([]));
   useEffect(() => void load(), []);
   if (!apps || apps.length === 0) return null;
-  const count = (k: SteamUse) => apps.filter((a) => useOf(a.state, a.autoSync, !!a.key, a.cloudUsed) === k).length;
+  const count = (k: SteamUse) => apps.filter((a) => useOf(a.state, a.autoSync, !!a.key, offersSteamCloud(a)) === k).length;
   return (
     <div className="field">
       <span>
@@ -396,7 +401,8 @@ export function SteamGamePanel({ game, onChanged }: { game: GameView; onChanged:
     );
     return () => void (live = false);
   }, [game.key, store.mode, store.wrapper, game.lastSyncAt]);
-  const cloud = status?.cloudUsed !== false;
+  // Steam Cloud's choices unless the backend says the game has none and isn't given back first.
+  const cloud = !status || offersSteamCloud(status);
   const use = useOf(store.mode, game.autoSync, true, cloud);
   const { change, dialog, busy } = useSteamUse(onChanged);
   // Steam Cloud off with Ludonimbus only backing up: off for Ludonimbus's
@@ -451,7 +457,7 @@ export function SteamGamePanel({ game, onChanged }: { game: GameView; onChanged:
           value={use}
           cloud={cloud}
           disabled={game.running || busy !== null}
-          onChange={(to) => change({ appid: store.appid, key: game.key, name: game.name, use, cloudUsed: cloud }, to)}
+          onChange={(to) => change({ appid: store.appid, key: game.key, name: game.name, use, cloudUsed: status?.cloudUsed !== false, givesCloudBack: !!status?.givesCloudBack }, to)}
         />
       </div>
       {broken && (

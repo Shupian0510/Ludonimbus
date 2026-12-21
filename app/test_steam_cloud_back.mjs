@@ -3,6 +3,9 @@
 // then, and in the toast, by what Steam did. While it can't be told whether
 // Steam Cloud is off for Ludonimbus's sake, the removal looks again and may
 // still turn it on through the plugin: the confirmation can't say it won't.
+// And the Steam control's choices on the game page and in the list of
+// Steam's games: a game given back to Steam Cloud first gets 「备份」 and
+// 「不备份」, whatever Steam's files show of Steam Cloud's use.
 // `npm test`.
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -26,7 +29,7 @@ for (const name of ["zh-CN", "en", "gameBackup.zh-CN", "gameBackup.en", "plural"
 // What the window asks the backend, and the language it shows.
 writeFileSync(join(tmp, "api.mjs"), "export const api = { steamCloudStatus: async () => { if (globalThis.status instanceof Error) throw globalThis.status; return globalThis.status; } };\n");
 writeFileSync(join(tmp, "i18n.mjs"), 'import * as zh from "./zh-CN.mjs";\nimport * as en from "./en.mjs";\nexport const msg = () => (globalThis.lang === "en" ? en : zh);\n');
-const { removalCloudNote, removedToast } = await import(pathToFileURL(join(tmp, "steamCloudBack.mjs")));
+const { removalCloudNote, removedToast, offersSteamCloud, givesBackFirst } = await import(pathToFileURL(join(tmp, "steamCloudBack.mjs")));
 const zh = await import(pathToFileURL(join(tmp, "zh-CN.mjs")));
 const en = await import(pathToFileURL(join(tmp, "en.mjs")));
 
@@ -40,7 +43,7 @@ async function note(s, of = game) {
   return removalCloudNote(of);
 }
 
-for (const [lang, words, pickHere] of [["zh-CN", zh, "选本机的"], ["en", en, "pick this PC's"]]) {
+for (const [lang, words, pickHere, yourself] of [["zh-CN", zh, "选本机的", "是你自己关的"], ["en", en, "pick this PC's", "turned it off yourself"]]) {
   test(`the confirmation says what the removal may do (${lang})`, async () => {
     globalThis.lang = lang === "en" ? "en" : "zh";
     const c = words.game.config;
@@ -49,6 +52,9 @@ for (const [lang, words, pickHere] of [["zh-CN", zh, "选本机的"], ["en", en,
     assert.equal(await note(status(true, false, true), { key: "g" }), "", "not a game Steam installed");
     assert.equal(await note(status(true, false, true)), c.removeCloudOn);
     assert.equal(await note(status(true, false, false)), c.removeCloudOff);
+    // Noted, though Steam may not have taken the turn (the plugin's answer
+    // and the read after both lost): the user may have turned it off.
+    assert.ok(c.removeCloudOff.includes(yourself) && c.removedCloudOff.includes(yourself), c.removeCloudOff);
     // Can't be told now; with the plugin it may be turned on as the game
     // leaves, which has Steam ask which saves to keep.
     assert.equal(await note(status(true, true, true)), c.removeCloudUnsureOn);
@@ -66,3 +72,23 @@ for (const [lang, words, pickHere] of [["zh-CN", zh, "选本机的"], ["en", en,
     assert.deepEqual(removedToast("asItWas"), { text: c.removed, tone: "ok" });
   });
 }
+
+test("the Steam control offers giving back whenever the backend gives it back first", () => {
+  const game = (cloudUsed, givesCloudBack, use = "sync") => ({ use, cloudUsed, givesCloudBack });
+  // Taken over before Steam synced it here: Steam's files show no use of
+  // Steam Cloud, and stopping is refused unless it is given back.
+  assert.equal(offersSteamCloud(game(false, true)), true);
+  assert.equal(givesBackFirst(game(false, true)), true);
+  // A game Steam Cloud keeps, taken over: given back as it leaves 同步.
+  assert.equal(offersSteamCloud(game(true, true)), true);
+  assert.equal(givesBackFirst(game(true, true)), true);
+  assert.equal(givesBackFirst(game(true, false, "unsynced")), true, "stopped halfway by an older version");
+  // Without Steam Cloud, synced from the start: 不管 stops it as it is.
+  assert.equal(offersSteamCloud(game(false, false)), false);
+  assert.equal(givesBackFirst(game(false, false)), false);
+  // Backup only: 不备份 is a plain step, unless a hand-over went halfway
+  // (Steam Cloud off for Ludonimbus's sake): then it goes back on first.
+  assert.equal(givesBackFirst(game(true, false, "backup")), false);
+  assert.equal(givesBackFirst(game(false, true, "backup")), true);
+  assert.equal(offersSteamCloud(game(false, true, "backup")), true);
+});

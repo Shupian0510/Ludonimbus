@@ -6,6 +6,7 @@ import { msg, useT } from "../i18n";
 import { pcgwSaves } from "../links";
 import { sceneIs } from "../scene";
 import { detectedGroup, groupBySource } from "../source";
+import { offersSteamCloud } from "../steamCloudBack";
 import { notBackedUp, steamCloudKeeps, syncRuleOf, syncRuleText } from "../syncRule";
 import { AddToSteam } from "./AddToSteam";
 import { ArtPicker } from "./ArtPicker";
@@ -259,9 +260,10 @@ export function GameDetail({
   const idle = notBackedUp(game);
   const steamUse = useSteamUse(() => after());
   const backUpAgain = async () => {
-    const cloud = (await api.steamCloudStatus(game.key).catch(() => null))?.cloudUsed !== false;
+    const s = await api.steamCloudStatus(game.key).catch(() => null);
+    const cloud = !s || offersSteamCloud(s);
     // Without Steam Cloud there is nothing to back up beside: Ludonimbus syncs it again.
-    await steamUse.change({ appid: game.store!.appid, key: game.key, name: game.name, use: useOf(game.store!.mode, game.autoSync, true, cloud), cloudUsed: cloud }, cloud ? "backup" : "sync");
+    await steamUse.change({ appid: game.store!.appid, key: game.key, name: game.name, use: useOf(game.store!.mode, game.autoSync, true, cloud), cloudUsed: s?.cloudUsed !== false, givesCloudBack: !!s?.givesCloudBack }, cloud ? "backup" : "sync");
   };
 
   // 备份 / 打开存档文件夹 / 不再管理: the same actions as the card's menu in the save library.

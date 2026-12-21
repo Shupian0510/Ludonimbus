@@ -22,6 +22,11 @@ cloudEnabled: boolean,
  */
 cloudUsed: boolean, 
 /**
+ * Ludonimbus lets go of it only by giving it back to Steam Cloud first
+ * ([`gives_cloud_back`]), as [`StoreStatus::gives_cloud_back`] says.
+ */
+givesCloudBack: boolean, 
+/**
  * Its library entry syncs or backs up by itself (not: by hand only).
  */
 autoSync: boolean, 

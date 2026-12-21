@@ -509,13 +509,19 @@ fn recheck_precedence(api: &Api, root: &Path) {
     // The window's word on Steam Cloud off for Ludonimbus's sake (and the
     // confirmation's, as the game leaves the library) goes by the plugin
     // too: not for a game it was never turned off for, whatever the switch,
-    // nor for one Steam says has no Steam Cloud.
-    let off_for_ludonimbus = |available: bool, app_enabled: bool| {
+    // nor for one Steam says has no Steam Cloud. Whether the game is given
+    // back to Steam Cloud before Ludonimbus lets go of it doesn't: that is
+    // the rule that refuses to stop syncing it, which goes by the note.
+    let said = |available: bool, app_enabled: bool| {
         let q = format!("session=s1&account={ACCOUNT}&available={}&accountEnabled=1&appEnabled={}", u8::from(available), u8::from(app_enabled));
         assert_eq!(api.request("POST", &format!("/v1/steam/apps/{APPID}/report?{q}")).0, 200);
-        steamcloud::status(&config::load().unwrap(), config::load().unwrap().game(KEY).unwrap()).unwrap().cloud_off_for_ludonimbus
+        let cfg = config::load().unwrap();
+        let game = cfg.game(KEY).unwrap();
+        let status = steamcloud::status(&cfg, game).unwrap();
+        assert_eq!(status.gives_cloud_back, steamcloud::state(game) == steamcloud::State::Managed && steamcloud::may_stop_syncing(&cfg, game).is_err());
+        (status.cloud_off_for_ludonimbus, status.cloud_used, status.gives_cloud_back)
     };
-    assert!(!off_for_ludonimbus(true, false), "backup only, never turned off for Ludonimbus");
+    assert_eq!(said(true, false), (false, true, false), "backup only, never turned off for Ludonimbus");
     config::update(|c| {
         let s = c.game_mut(KEY).unwrap().store.as_mut().unwrap();
         s.mode = StoreMode::Managed;
@@ -523,7 +529,7 @@ fn recheck_precedence(api: &Api, root: &Path) {
         Ok(())
     })
     .unwrap();
-    assert!(off_for_ludonimbus(true, false));
-    assert!(!off_for_ludonimbus(false, false), "no Steam Cloud for the game");
-    assert!(!off_for_ludonimbus(true, true));
+    assert_eq!(said(true, false), (true, true, true));
+    assert_eq!(said(false, false), (false, false, true), "no Steam Cloud for the game, as the plugin says");
+    assert_eq!(said(true, true), (false, true, true));
 }

@@ -205,6 +205,9 @@ pub struct StoreApp {
     pub cloud_enabled: bool,
     /// Steam Cloud keeps it ([`AppCloud::used`]).
     pub cloud_used: bool,
+    /// Ludonimbus lets go of it only by giving it back to Steam Cloud first
+    /// ([`gives_cloud_back`]), as [`StoreStatus::gives_cloud_back`] says.
+    pub gives_cloud_back: bool,
     /// Its library entry syncs or backs up by itself (not: by hand only).
     pub auto_sync: bool,
     /// Its icon as Steam keeps it ([`crate::steamlibcache`]), filled in by
@@ -231,6 +234,7 @@ pub fn apps(cfg: &AppConfig) -> Vec<StoreApp> {
             let entry = entry_of(cfg, &account, a.appid);
             let link = StoreLink { account: account.clone(), appid: a.appid, ..StoreLink::default() };
             let cloud = steam_says(Some(&root), &link, fresh.get(&account, a.appid).as_ref());
+            let back = entry.and_then(|g| g.store.as_ref()).is_some_and(|l| due_by(l, || cloud.synced_here) != Some(false));
             StoreApp {
                 appid: a.appid,
                 name: a.name,
@@ -239,6 +243,7 @@ pub fn apps(cfg: &AppConfig) -> Vec<StoreApp> {
                 sync_state: cloud.sync_state,
                 cloud_enabled: cloud.enabled,
                 cloud_used: cloud.used,
+                gives_cloud_back: back,
                 auto_sync: entry.is_some_and(|g| g.auto_sync),
                 icon: None,
             }
@@ -258,8 +263,22 @@ pub struct StoreStatus {
     /// Steam's last cloud sync of the game left nothing behind.
     pub synchronized: bool,
     pub cloud_enabled: bool,
-    /// Steam Cloud syncs it on this device (not: the game has none).
+    /// Steam Cloud syncs it on this device (not: the game has none). As
+    /// Steam says (a plugin that still polls, else Steam's files): not
+    /// whether the game is given back to Steam Cloud
+    /// ([`StoreStatus::gives_cloud_back`]).
     pub cloud_used: bool,
+    /// Steam Cloud is off for the game for Ludonimbus's sake, or may be
+    /// ([`gives_cloud_back`]): Ludonimbus lets go of it only by giving it
+    /// back to Steam Cloud first. It doesn't stop syncing it otherwise
+    /// ([`may_stop_syncing`], the same rule), so the window offers the
+    /// choices that give it back (「备份」「不备份」), whatever shows of
+    /// Steam Cloud's use ([`StoreStatus::cloud_used`]): Steam's files
+    /// needn't show that Steam synced the game here (not yet, or written
+    /// halfway), and the room Steam keeps for its saves goes with its switch,
+    /// which is off. Not a game without Steam Cloud that was synced from the
+    /// start: that one stops syncing as it is.
+    pub gives_cloud_back: bool,
     /// The account's Steam Cloud switch.
     pub global_enabled: bool,
     pub steam_running: bool,
@@ -307,6 +326,7 @@ pub fn status(cfg: &AppConfig, game: &GameEntry) -> Result<StoreStatus> {
         sync_state: cloud.sync_state,
         cloud_enabled: cloud.enabled,
         cloud_used: cloud.used,
+        gives_cloud_back: due != Some(false),
         global_enabled: cloud.global,
         steam_running: steam::is_running(),
         wrapper,
@@ -327,18 +347,26 @@ pub fn status(cfg: &AppConfig, game: &GameEntry) -> Result<StoreStatus> {
 /// on against the user's own switch could have Steam put older saves from
 /// its cloud in place of the ones here.
 fn cloud_back_due(cfg: &AppConfig, link: &StoreLink) -> Option<bool> {
+    due_by(link, || steam::root(cfg).map_or(Some(false), |r| steam::app_cloud(&r, &link.account, link.appid).synced_here))
+}
+
+/// [`cloud_back_due`] with what Steam's files say of the game's syncs here
+/// ([`steam::AppCloud::synced_here`]), read only when the note doesn't
+/// tell.
+fn due_by(link: &StoreLink, synced_here: impl FnOnce() -> Option<bool>) -> Option<bool> {
     if link.cloud_turned_off {
         return Some(true);
     }
     if link.mode != StoreMode::Managed {
         return Some(false);
     }
-    steam::root(cfg).map_or(Some(false), |r| steam::app_cloud(&r, &link.account, link.appid).synced_here)
+    synced_here()
 }
 
 /// Steam Cloud is, or may be, off for the game for Ludonimbus's sake
 /// ([`cloud_back_due`]): Ludonimbus doesn't just stop syncing it
-/// ([`may_stop_syncing`]), and the window says so ([`StoreStatus`]).
+/// ([`may_stop_syncing`]), and the window offers the choices that give it
+/// back ([`StoreStatus::gives_cloud_back`], [`StoreApp::gives_cloud_back`]).
 pub fn gives_cloud_back(cfg: &AppConfig, game: &GameEntry) -> bool {
     game.store.as_ref().is_some_and(|link| cloud_back_due(cfg, link) != Some(false))
 }
@@ -354,13 +382,14 @@ pub fn gives_cloud_back(cfg: &AppConfig, game: &GameEntry) -> bool {
 /// without what Steam noted of its syncs). Files that can't tell can't
 /// tell of the account's switch either (once the user turns that on, the
 /// game's is still off). For a game whose sake can't be told (`None`), the
-/// settings that would show its use weren't read whole.
+/// settings that would show its use weren't read whole: a switch that
+/// can't be read may be off then too, whatever shows Steam Cloud's use.
 fn may_be_off(link: &StoreLink, due: Option<bool>, report: Option<&AppReport>, cloud: &AppCloud) -> bool {
     match (due, report) {
         (Some(false), _) => false,
         (_, Some(_)) => cloud.used && !cloud.enabled,
         (Some(true), None) => !cloud.enabled || files_cant_tell(link, cloud.switches),
-        (None, None) => !cloud.enabled || cant_tell(link, None, cloud),
+        (None, None) => !cloud.enabled || files_cant_tell(link, cloud.switches) || cant_tell(link, None, cloud),
     }
 }
 
