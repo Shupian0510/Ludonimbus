@@ -464,8 +464,17 @@ fn recheck_precedence(api: &Api, root: &Path) {
     assert!(plugin::fresh(ACCOUNT, APPID).is_none());
     assert!(recheck().is_none());
     assert_eq!(mode(KEY), StoreMode::Managed);
-    // And when they say on, back to backup only.
+    // And when they say on, back to backup only: no file says the switch is
+    // off, and Steam keeps the list of the game's files in its cloud. Without
+    // that list (and no settings of Steam's to read here), that Steam syncs
+    // the game at all is only assumed: that can't tell.
     std::fs::remove_file(&shared).unwrap();
+    let found = steamcloud::recheck(&config::load().unwrap(), config::load().unwrap().game(KEY).unwrap()).unwrap();
+    assert!(matches!(found, steamcloud::Recheck::CantTell), "{found:?}");
+    assert_eq!(mode(KEY), StoreMode::Managed);
+    let cache = root.join("steam").join("userdata").join(ACCOUNT).join(APPID.to_string()).join("remotecache.vdf");
+    std::fs::create_dir_all(cache.parent().unwrap()).unwrap();
+    std::fs::write(&cache, format!("\"{APPID}\"\n{{\n}}\n")).unwrap();
     assert!(recheck().is_some());
     assert_eq!(mode(KEY), StoreMode::Backup);
 

@@ -125,6 +125,7 @@ fn steam_says(root: Option<&Path>, link: &StoreLink, report: Option<&AppReport>)
             global: r.account_enabled,
             switches: files.switches,
             synced_here: files.synced_here,
+            used_assumed: false,
         },
         None => files,
     }
@@ -156,9 +157,11 @@ fn files_cant_tell(link: &StoreLink, switches: steam::Switches) -> bool {
 /// Steam Cloud reads on for a game Ludonimbus syncs or gives Steam Cloud
 /// back to only by Steam's files that can't tell ([`files_cant_tell`]), and
 /// no plugin that still polls says how it is (`report`): it may be off
-/// still, or the user turned it on.
+/// still, or the user turned it on. Or only because Steam's settings
+/// couldn't be read ([`steam::AppCloud::used_assumed`]): nothing says that
+/// Steam Cloud keeps the game at all.
 fn cant_tell(link: &StoreLink, report: Option<&AppReport>, cloud: &AppCloud) -> bool {
-    report.is_none() && cloud.on() && files_cant_tell(link, cloud.switches)
+    report.is_none() && cloud.on() && (cloud.used_assumed || files_cant_tell(link, cloud.switches))
 }
 
 /// The game's launch options now: as a plugin that still polls read them,

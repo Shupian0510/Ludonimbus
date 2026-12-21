@@ -2749,6 +2749,61 @@ fn taken_over_by_an_older_version_while_steams_settings_cant_be_read() {
     }
 }
 
+/// A game Steam Cloud doesn't keep, synced by Ludonimbus from the start,
+/// while Steam's settings can't be read just now (Steam may hold them open
+/// as it writes them): settings that can't be read are taken to say that
+/// Steam Cloud keeps the game, but only that says so. That made it backup
+/// only for good, as if Steam had started syncing it, and nothing pulled
+/// its saves any more. It can't be told now: the syncs leave the entry as
+/// it is (and pull nothing meanwhile), the window says so, and once the
+/// settings can be read it is managed as before.
+#[test]
+fn a_game_steam_cloud_doesnt_keep_stays_synced_while_steams_settings_cant_be_read() {
+    let (_one, tmp, _runner) = bench();
+    let store = Logged::default();
+    let n = Device::new(tmp.path(), &store, "U");
+    let choice = FoundChoice { saves: vec!["{install}/save/**".to_string()], ..Default::default() };
+    let key = steamcloud::add(&n.cfg(), ACCOUNT, OTHER, choice, false).unwrap().key;
+    let entry = || n.cfg().game(&key).unwrap().clone();
+    assert_eq!(entry().store.unwrap().mode, StoreMode::Managed);
+    write(&n.steam.root.join("steamapps").join("common").join("Other Game").join("save").join("slot1.sav"), "u1");
+    let sync = |trigger| {
+        let ctx = n.ctx();
+        sync::sync(&ctx, &ctx.game(&key).unwrap(), Resolution::Auto, trigger).unwrap()
+    };
+    uploaded(sync(Trigger::Passive));
+    assert!(matches!(steamcloud::recheck(&n.cfg(), &entry()).unwrap(), steamcloud::Recheck::Off));
+    let taken = serde_json::to_value(entry()).unwrap();
+    {
+        let _held = Unreadable::now(steam::localconfig_path(&n.steam.root, ACCOUNT));
+        assert!(matches!(steamcloud::recheck(&n.cfg(), &entry()).unwrap(), steamcloud::Recheck::CantTell));
+        for trigger in [Trigger::Passive, Trigger::AutoExit, Trigger::SyncNow] {
+            let out = sync(trigger);
+            assert_eq!(serde_json::to_value(entry()).unwrap(), taken, "{trigger:?}: {out:?}");
+        }
+        let status = steamcloud::status(&n.cfg(), &entry()).unwrap();
+        assert!(status.cloud_off_for_ludonimbus && status.cloud_enabled && status.cloud_back_unsure, "{status:?}");
+    }
+    assert!(matches!(steamcloud::recheck(&n.cfg(), &entry()).unwrap(), steamcloud::Recheck::Off));
+    assert_eq!(serde_json::to_value(entry()).unwrap(), taken);
+    assert!(!steamcloud::status(&n.cfg(), &entry()).unwrap().cloud_off_for_ludonimbus);
+    // Written halfway, the settings that were read note no cloud sync of
+    // it, and it has no Steam Cloud: nothing is assumed, nothing to tell.
+    let local = steam::localconfig_path(&n.steam.root, ACCOUNT);
+    let whole = fs::read_to_string(&local).unwrap();
+    fs::write(&local, &whole[..whole.find("\"apps\"").unwrap()]).unwrap();
+    assert!(matches!(steamcloud::recheck(&n.cfg(), &entry()).unwrap(), steamcloud::Recheck::Off));
+    let status = steamcloud::status(&n.cfg(), &entry()).unwrap();
+    assert_eq!((status.cloud_off_for_ludonimbus, status.cloud_back_unsure), (false, false));
+    fs::write(&local, &whole).unwrap();
+    // Leaving the library while they can't be read, with a plugin: it reads
+    // the switch, on, and nothing is turned.
+    let hands = Arc::new(FakeHands::new(false));
+    let _held = Unreadable::now(steam::localconfig_path(&n.steam.root, ACCOUNT));
+    assert_eq!(games::remove_with(&key, &removal_hands(Some(&hands))).unwrap(), CloudBack::AsItWas);
+    assert_eq!(hands.calls(), ["read"]);
+}
+
 /// Taken over, and then not synced by Ludonimbus (`auto_sync` off), as older
 /// versions left a game when 「同步」 was stopped without giving it back to
 /// Steam Cloud (#327): nobody syncs it, and the clients are told so
