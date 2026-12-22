@@ -1174,6 +1174,11 @@ fn played_on(there: There) -> (Bench, Watched) {
         There::SteamCloudAgain => {
             uploads("tale v1");
             change(|c| tale(c).store.as_mut().unwrap().mode = StoreMode::Managed);
+            // Steam synced it here before, and has it nowhere as off.
+            let appid = config::load().unwrap().game("tale").unwrap().store.as_ref().unwrap().appid;
+            let files = b.tmp.path().join("steam/userdata").join(ACCOUNT).join(appid.to_string());
+            fs::create_dir_all(&files).unwrap();
+            fs::write(files.join("remotecache.vdf"), "").unwrap();
         }
         There::Crowded => {
             change(|c| c.retention = Retention { keep_recent: 1, keep_daily_days: 0 });
