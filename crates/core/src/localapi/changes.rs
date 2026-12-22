@@ -15,7 +15,8 @@
 //! conflicts, errors), the pause, the launch wrappers' markers (before
 //! launch, playing, uploading), the syncs owed and the upload queue; and
 //! which games this program is syncing. Work this program starts for the
-//! API is also announced ([`notify`]), so a wait ends at once.
+//! API is also announced ([`notify`]), so a wait ends at once, and so is
+//! what a plugin says of Steam ([`super::plugin`]).
 //!
 //! Bounded: at most [`MAX_WAITERS`] requests wait at once (more get the
 //! current number at once), each at most [`MAX_WAIT`]; nothing is looked at

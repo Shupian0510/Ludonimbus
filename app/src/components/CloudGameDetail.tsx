@@ -16,7 +16,7 @@ import { keepsAlike, matchCloud, steamGame } from "../cloudMatch";
 import { bytes, duration, playtimeSources, playtimeTip } from "../format";
 import { startImport, useImportRows } from "../importRun";
 import { msg, useT } from "../i18n";
-import { steamPlan } from "../steamCloudBack";
+import { steamChosen, steamPlan } from "../steamCloudBack";
 import { AccountPicker, useAccounts } from "./AddGame";
 import { importText } from "./CloudFound";
 import { CloudDevices, familyOf, type Member, variantLabel, VersionSwitch } from "./SaveLibrary";
@@ -170,7 +170,6 @@ export function CloudGameDetail({
   const restoreSteam = async () => {
     const appid = steamInstall ? Number(steamInstall.id.slice("steam:".length)) : NaN;
     if (!Number.isInteger(appid)) return;
-    const m = msg().steamUse;
     try {
       const [d] = await api.steamCloudAdd([appid]);
       if (!d?.key || d.error) throw new Error(d?.error ?? "");
@@ -178,7 +177,9 @@ export function CloudGameDetail({
       // Added backed up, or synced when Steam Cloud doesn't keep it.
       const s = await api.steamCloudStatus(d.key);
       if (mode === "sync" && steamPlan(s, "sync").first === "takeOver") return setTaking({ key: d.key, name: game.name });
-      ui.toast(s.shown.now === "sync" ? m.syncOn(game.name) : m.backupOn(game.name), "ok");
+      const said = steamChosen(s.shown.now === "sync" ? "sync" : "backup", s.shown, game.name, false);
+      if (said.tone === "warn") ui.note(said.text, said.tone);
+      else ui.toast(said.text, said.tone);
       await onAdded(d.key);
     } catch (e) {
       ui.toast(errorText(e).replace(/^[A-Z_]+:\s*/, ""), "bad");

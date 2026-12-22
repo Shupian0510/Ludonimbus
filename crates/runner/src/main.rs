@@ -1135,9 +1135,8 @@ impl Drop for RunningLock {
 /// for it? When it reads on again the game is backup only from now on, and
 /// the user is told (once: the next launch finds it backup only already).
 /// When that couldn't be written down, it is backup only for this launch;
-/// also while it can't be told (no Steam plugin says, and Steam's files
-/// can't: from before it was turned off, or not readable), and the user is
-/// told so ([`steam_cloud_news`]).
+/// also while it can't be told ([`steamcloud::Unsure`]), and the user is told
+/// so ([`steam_cloud_news`]).
 fn recheck_steam_cloud(ctx: &Ctx, game: &mut GameEntry) {
     if game.store.is_none() {
         return;
@@ -1149,34 +1148,34 @@ fn recheck_steam_cloud(ctx: &Ctx, game: &mut GameEntry) {
         }
         g
     };
-    let (changed, cant_tell) = match steamcloud::recheck(&ctx.cfg, game) {
+    let (changed, unsure) = match steamcloud::recheck(&ctx.cfg, game) {
         Ok(steamcloud::Recheck::Off) => return,
-        Ok(steamcloud::Recheck::On(changed)) => (changed, false),
-        Ok(steamcloud::Recheck::CantTell) => (backup_only(game), true),
+        Ok(steamcloud::Recheck::On(changed)) => (changed, None),
+        Ok(steamcloud::Recheck::CantTell(why)) => (backup_only(game), Some(why)),
         Err(e) => {
             log(format!("{}: Steam Cloud is on again, but that couldn't be noted: {e:#}", game.key));
-            (backup_only(game), false)
+            (backup_only(game), None)
         }
     };
     *game = changed;
-    if let Some((title, text)) = steam_cloud_news(game, cant_tell) {
+    if let Some((title, text)) = steam_cloud_news(game, unsure) {
         tell(&title, &text, "warn");
     }
 }
 
 /// What the user is told before a game starts whose Steam Cloud is on again,
-/// or that can't be told of (`cant_tell`): the title and the text. Nothing
+/// or that can't be told of (`unsure`: why): the title and the text. Nothing
 /// of a game that isn't synced now: it isn't backed up either.
-fn steam_cloud_news(game: &GameEntry, cant_tell: bool) -> Option<(String, String)> {
+fn steam_cloud_news(game: &GameEntry, unsure: Option<steamcloud::Unsure>) -> Option<(String, String)> {
     if !game.auto_sync {
         return None;
     }
-    Some(if cant_tell {
+    Some(if let Some(why) = unsure.map(steamcloud::Unsure::why) {
         (
             tr!("Ludonimbus · 这次只备份", "Ludonimbus · Only backed up this time"),
             tr!(
-                "没能确认「{}」的 Steam 云存档是否还关着：没有 Steam 插件回应，Steam 的设置文件也说明不了（还是关掉之前写的，或者读不出来）。这次只备份存档，不从云端拉取；等 Steam 插件连上，或者设置文件能说明情况了，就照常同步。",
-                "Ludonimbus can't tell whether Steam Cloud is still off for \"{}\": no Steam plugin answers, and Steam's settings files can't tell either (they are from before it was turned off, or can't be read just now). This time its saves are only backed up and nothing is pulled from the cloud; syncing goes on once a Steam plugin answers or the settings files can tell.",
+                "没能确认「{}」的 Steam 云存档是否还关着（{why}）。这次只备份存档，不从云端拉取；能确认它关着了，就照常同步。",
+                "It can't be told whether Steam Cloud is still off for \"{}\" ({why}). This time its saves are only backed up and nothing is pulled from the cloud; syncing goes on once it can be told that it is off.",
                 game.name
             ),
         )
@@ -1474,11 +1473,14 @@ mod tests {
     fn only_a_synced_game_is_said_to_be_backed_up() {
         let synced = GameEntry { name: "Fake Game".into(), auto_sync: true, ..Default::default() };
         let not_synced = GameEntry { auto_sync: false, ..synced.clone() };
-        let news = [true, false].map(|cant_tell| {
-            assert_eq!(steam_cloud_news(&not_synced, cant_tell), None);
-            steam_cloud_news(&synced, cant_tell).unwrap()
+        let whys = [None, Some(steamcloud::Unsure::NoSteam), Some(steamcloud::Unsure::CantRead), Some(steamcloud::Unsure::NotWritten)];
+        let news = whys.map(|why| {
+            assert_eq!(steam_cloud_news(&not_synced, why), None);
+            steam_cloud_news(&synced, why).unwrap()
         });
-        assert_ne!(news[0], news[1]);
+        // Each says something else: why it can't be told, or that it is on.
+        let texts: std::collections::HashSet<&str> = news.iter().map(|(_, text)| text.as_str()).collect();
+        assert_eq!(texts.len(), news.len(), "{news:?}");
         assert!(news.iter().all(|(_, text)| text.contains("Fake Game")), "{news:?}");
     }
 

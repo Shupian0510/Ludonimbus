@@ -11,6 +11,7 @@ import { useEffect, useMemo, useReducer, useState } from "react";
 import { api, errorText, type Found, type Overview, type PlatformView, type Settings, type SteamCloudApp, type SteamCloudDone } from "../api";
 import { bytes } from "../format";
 import { currentLang, msg, useT } from "../i18n";
+import { steamUseName } from "../steamCloudBack";
 import { onPlatform, savesKnown, type Scan, steamable, SteamOffer } from "./addScan";
 import { Stat } from "./kit";
 import { TakeOverAllDialog } from "./SteamCloud";
@@ -362,7 +363,6 @@ export function PlatformsTab({
 }) {
   const t = useT();
   const a = t.addGame;
-  const u = t.steamUse;
   const ui = useUi();
   const platforms = usePlatforms();
   const steam = useSteamApps(overview.steamFound);
@@ -587,7 +587,7 @@ export function PlatformsTab({
                     <span className="ag-action" onClick={(e) => e.stopPropagation()}>
                       {g.key ? (
                         <>
-                          <span className="muted small">{g.app ? { none: u.none, backup: u.backup, sync: u.sync, unsynced: u.unsynced }[g.app.shown.now] : a.groupAddedShort}</span>
+                          <span className="muted small">{g.app ? steamUseName(g.app.shown) : a.groupAddedShort}</span>
                           <Button small kind="ghost" onClick={() => onOpen(g.key!)}>
                             {a.view}
                           </Button>
@@ -667,7 +667,11 @@ export function PlatformsTab({
       {takeOver && (
         <TakeOverAllDialog
           games={takeOver}
-          onClose={() => setTakeOver(null)}
+          onClose={() => {
+            // Steam Cloud may have been turned off for all games meanwhile.
+            setTakeOver(null);
+            void loadSteam();
+          }}
           onDone={async (done) => {
             setTakeOver(null);
             const ok = done.filter((d) => !d.error).length;

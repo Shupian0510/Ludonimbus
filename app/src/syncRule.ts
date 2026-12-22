@@ -1,7 +1,7 @@
 // How a game syncs by itself on this device, said as what happens rather
 // than as a switch's name (docs/archive/plan-positioning.md §2): who uploads when,
 // and whether newer saves in the cloud come here by themselves.
-import type { GameView, Overview, StatusReport } from "./api";
+import type { GameView, Overview, StatusReport, SteamCloudShown } from "./api";
 import { msg } from "./i18n";
 
 /**
@@ -13,9 +13,7 @@ import { msg } from "./i18n";
  * - `background`: a Steam game Ludonimbus manages without the wrapper: the
  *   tray takes newer saves while it isn't running and uploads after it.
  * - `steamCloud`: the saves are left to Steam Cloud; Ludonimbus stores
- *   versions of them and never writes into them. Whether Steam Cloud is on
- *   isn't known from the entry: the 「Steam 云存档」 card on the game's page
- *   reads it and says so when it is off (`steamNotice`, steamCloudBack.ts).
+ *   versions of them and never writes into them.
  * - `onExit`: the tray uploads after the game exits; newer saves in the
  *   cloud wait for the user ("取回").
  * - `online`: online auto-sync is on for its line (`sync/auto.rs`): the
@@ -26,9 +24,14 @@ import { msg } from "./i18n";
  * - `none`: a game Steam installed, set to 「不备份」: its saves are left to
  *   Steam Cloud and Ludonimbus does nothing with it; what it backed up
  *   before stays in the cloud.
- * - `unsynced`: a game Steam installed that Ludonimbus took over and doesn't
- *   sync now, while Steam Cloud doesn't either (off for it, or it has none):
- *   nobody syncs it until the user chooses on its page (#327).
+ * - `unsynced`: a game Steam installed that is Ludonimbus's to sync, and it
+ *   doesn't: set to 「不管」 as it has no Steam Cloud, or left so by an older
+ *   version (#327). Once Steam Cloud is found on it is one set to 「不备份」.
+ *
+ * This goes by the entry. How Steam Cloud stands with a game Steam installed
+ * is read from Steam: where that makes it something else (nobody syncs the
+ * game, or that can't be told), the head of the game's page says that instead
+ * (`steamRule`, steamCloudBack.ts).
  */
 export type SyncRule = "paused" | "off" | "steamLaunch" | "background" | "steamCloud" | "onExit" | "online" | "byHand" | "none" | "unsynced";
 
@@ -53,8 +56,10 @@ export function steamCloudKeeps(game: { store?: GameView["store"] }): boolean {
   return !!game.store && (game.store.mode === "backup" || game.store.mode === "steam");
 }
 
-export function syncRuleOf(game: GameView, paused: Overview["paused"]): SyncRule {
-  if (game.store?.mode === "unsynced") return "unsynced";
+/** `steam`: how a game Steam installed stands with Steam Cloud, where that was read. */
+export function syncRuleOf(game: GameView, paused: Overview["paused"], steam: SteamCloudShown | null = null): SyncRule {
+  // Steam Cloud syncs it when it is on, which its entry says only after the next look at it.
+  if (game.store?.mode === "unsynced" && steam?.syncs !== "steamCloud") return "unsynced";
   if (notBackedUp(game)) return "none";
   if (paused) return "paused";
   if (!game.autoSync) return "off";

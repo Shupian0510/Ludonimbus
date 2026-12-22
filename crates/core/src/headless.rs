@@ -202,9 +202,10 @@ fn follow(played: &mut Played, cfg: &AppConfig, steam: &Running, programs: bool)
 
 /// Steam's games, as the tray app keeps them: the ones installed since are
 /// added when the user asked for that, and a newer version in the cloud is
-/// taken for the ones Ludonimbus manages without the launch wrapper
-/// ([`steamcloud::polls`]). Newer game rules first: a game that can't be
-/// added yet may be in them.
+/// taken for the ones Ludonimbus manages without the launch wrapper; of the
+/// ones that aren't synced now, or whose hand-over stopped halfway, only
+/// Steam Cloud is looked at ([`steamcloud::polls`]). Newer game rules first:
+/// a game that can't be added yet may be in them.
 fn steam_games(busy: &Busy, cfg: &AppConfig) {
     crate::rulepack::update_now_and_then(cfg);
     if steamcloud::backup_new(cfg).iter().any(|d| d.error.is_none()) {

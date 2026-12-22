@@ -612,7 +612,7 @@ pub struct StoreLink {
     /// the switch is turned, and taken back when it reads on after that
     /// (Steam didn't take it); gone once the game is given back to Steam
     /// Cloud, once Steam turns the switch on again for Ludonimbus, or once
-    /// it reads on for a game Ludonimbus syncs ([`crate::steamcloud::recheck`]).
+    /// it is found on later ([`crate::steamcloud::recheck`]).
     /// Steam Cloud goes on again when Ludonimbus lets go of the game
     /// ([`crate::steamcloud::cloud_back`]). Older versions didn't note it
     /// ([`crate::steamcloud::gives_cloud_back`]).
@@ -621,11 +621,12 @@ pub struct StoreLink {
     /// When Steam itself (a Steam plugin) last said that the switch is off,
     /// as it turned it or took the game over. Steam writes its files when it
     /// closes: older than this, they can't tell how the switch is now
-    /// ([`crate::steamcloud::recheck`]). Stays when the game is given back
-    /// without a plugin: nobody has turned the switch on by then, whatever
-    /// those files say, and the window shows it as off
-    /// ([`crate::steamcloud::Shown`]). `None` when Steam's files said it
-    /// (taken over with Steam closed), or older versions noted it.
+    /// ([`crate::steamcloud::Unsure::NotWritten`]). Stays when the game is
+    /// given back without a plugin, as those files don't know that it was off,
+    /// and when files written since say that it is on: that the game has a
+    /// switch is known by it.
+    /// `None` when Steam's files said it (taken over with Steam closed), and
+    /// in what older versions left.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cloud_turned_off_at: Option<chrono::DateTime<chrono::Utc>>,
 }

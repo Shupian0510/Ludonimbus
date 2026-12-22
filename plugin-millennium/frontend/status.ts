@@ -32,7 +32,13 @@ export interface GameStatus {
 	local?: { files: number } | null;
 	pending: number;
 	conflict: boolean;
+	/** Without an error, `syncNote`: for panels that don't know that one. */
 	lastError: string | null;
+	/**
+	 * API 13: a game Steam installed that nobody syncs, or of which that can't
+	 * be told: one sentence on it.
+	 */
+	syncNote?: string | null;
 	checkedAt: string | null;
 	/** Ludonimbus's interface language. */
 	lang?: string;
@@ -47,12 +53,8 @@ export interface GameStatus {
 	paused?: boolean;
 }
 
-/**
- * Steam Cloud keeps the saves / Ludonimbus stores versions of them /
- * Ludonimbus keeps them / (API 13) Ludonimbus took it over and doesn't sync
- * it now, and Steam Cloud doesn't either.
- */
-export type StoreState = 'steam' | 'backup' | 'managed' | 'unsynced';
+/** Steam Cloud keeps the saves / Ludonimbus stores versions of them / Ludonimbus keeps them. */
+export type StoreState = 'steam' | 'backup' | 'managed';
 
 export interface Backlog {
 	/** A sync of the game runs right now, or nobody is at it until later. */
@@ -294,9 +296,10 @@ const TEXTS = {
 		broken: '快捷方式已更改，自动同步失效，点击修复',
 		brokenOptions: '启动选项已更改，自动同步失效，点击修复',
 		autoOff: '已关闭自动同步',
-		unsynced: '没有在同步，Steam 云也没有',
+		notSynced: '没在同步',
 		synced: (when: string) => `已是最新${when ? ` · ${when}` : ''}`,
 		backedUp: (when: string) => `已备份${when ? ` · ${when}` : ''}`,
+		backupOnly: (when: string) => `只备份${when ? ` · ${when}` : ''}`,
 		localChanged: '本机有新存档，等待上传',
 		notUploaded: '存档尚未上传',
 		cloudNewer: (device: string | null) => (device ? `云端有更新的存档（${device}）` : '云端有更新的存档'),
@@ -395,9 +398,10 @@ const TEXTS = {
 		broken: 'Shortcut changed; auto-sync is off. Click to repair',
 		brokenOptions: 'Launch options changed; auto-sync is off. Click to repair',
 		autoOff: 'Auto-sync is off',
-		unsynced: 'Not synced, nor by Steam Cloud',
+		notSynced: 'Not syncing',
 		synced: (when: string) => `Up to date${when ? ` · ${when}` : ''}`,
 		backedUp: (when: string) => `Backed up${when ? ` · ${when}` : ''}`,
+		backupOnly: (when: string) => `Backup only${when ? ` · ${when}` : ''}`,
 		localChanged: 'New saves on this PC, waiting to upload',
 		notUploaded: 'Saves not uploaded yet',
 		cloudNewer: (device: string | null) => (device ? `Newer saves in the cloud (${device})` : 'Newer saves in the cloud'),
@@ -517,7 +521,10 @@ export function describe(reply: Reply | null, appId: string): View | null {
 
 	const g = reply;
 	// Steam Cloud keeps this game's saves and Ludonimbus does nothing with them.
-	if (g.store === 'steam') return null;
+	if (g.store === 'steam' && !g.syncNote) return null;
+	// Ludonimbus doesn't sync it, and the app has something to say of who does:
+	// it is chosen again there, no sync from here (#327).
+	const notSynced = g.store === 'steam' || (g.store === 'managed' && !g.autoSync && !!g.syncNote);
 	const tips: string[] = [];
 	if (g.lastSyncAt) {
 		tips.push(m.lastSync(dateTime(g.lastSyncAt), g.lastSyncedDevice));
@@ -526,12 +533,13 @@ export function describe(reply: Reply | null, appId: string): View | null {
 	}
 	if (g.cloudHead) tips.push(m.cloudHead(dateTime(g.cloudHead.createdAt), g.cloudHead.deviceName));
 	if (g.pending > 0) tips.push(m.pending(g.pending));
-	if (g.lastError) tips.push(m.lastError(g.lastError));
+	if (g.lastError && g.lastError !== g.syncNote) tips.push(m.lastError(g.lastError));
+	if (g.syncNote) tips.push(g.syncNote);
 	// A game Steam installed is synced without the wrapper too.
 	if (!g.steamEnabled && !g.store) tips.push(m.notEnabled);
-	// Conflicts and broken shortcuts are sorted out in Ludonimbus; otherwise
-	// a click shows the saves (app 0.6 and later).
-	const needsApp = g.status === 'conflict' || broken(g);
+	// Conflicts, broken shortcuts and who syncs the game are sorted out in
+	// Ludonimbus; otherwise a click shows the saves (app 0.6 and later).
+	const needsApp = g.status === 'conflict' || broken(g) || notSynced;
 	const action: 'versions' | 'open' = !needsApp && (g.apiVersion ?? 1) >= 2 ? 'versions' : 'open';
 	tips.push(action === 'versions' ? m.clickVersions : m.clickToOpen);
 	const tip = tips.join('\n');
@@ -567,10 +575,8 @@ export function describe(reply: Reply | null, appId: string): View | null {
 	if (broken(g)) {
 		return { ...base, text: g.store ? m.brokenOptions : m.broken, tone: 'warn' };
 	}
-	// Taken over, and Ludonimbus doesn't sync it while Steam Cloud doesn't
-	// either: chosen again in Ludonimbus, no sync from here (#327).
-	if (g.store === 'unsynced') {
-		return { ...base, text: m.unsynced, tone: 'muted' };
+	if (notSynced) {
+		return { ...base, text: m.notSynced, tone: g.store === 'steam' ? 'muted' : 'warn' };
 	}
 	if (!g.autoSync) {
 		return { ...base, text: m.autoOff, tone: 'muted', canSync: true };
@@ -581,7 +587,13 @@ export function describe(reply: Reply | null, appId: string): View | null {
 	const canSync = g.store !== 'backup';
 	switch (g.status) {
 		case 'synced':
-			return { ...base, text: g.store === 'backup' ? m.backedUp(when) : m.synced(when), tone: 'ok', canSync };
+			// With a note on who syncs it, not as if all were well.
+			return {
+				...base,
+				text: g.store !== 'backup' ? m.synced(when) : g.syncNote ? m.backupOnly(when) : m.backedUp(when),
+				tone: g.syncNote ? 'warn' : 'ok',
+				canSync,
+			};
 		case 'localChanged':
 			return { ...base, text: m.localChanged, tone: 'info', canSync };
 		case 'notUploaded':

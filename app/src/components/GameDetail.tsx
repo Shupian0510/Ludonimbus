@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { achievementsApi } from "../achievementsApi";
-import { api, errorText, GameView, LocalFile, Outcome, Overview, SaveCandidate, SaveSources, seenOf, StatusReport, SteamPlaytimeGap } from "../api";
+import { api, errorText, GameView, LocalFile, Outcome, Overview, SaveCandidate, SaveSources, seenOf, StatusReport, SteamCloudShown, SteamPlaytimeGap } from "../api";
 import { bytes, dateTime, duration, healthText, outcomeText, playtimeTip } from "../format";
 import { msg, useT } from "../i18n";
 import { pcgwSaves } from "../links";
 import { sceneIs } from "../scene";
 import { detectedGroup, groupBySource } from "../source";
+import { steamRule } from "../steamCloudBack";
 import { notBackedUp, steamCloudKeeps, syncRuleOf, syncRuleText } from "../syncRule";
 import { AddToSteam } from "./AddToSteam";
 import { ArtPicker } from "./ArtPicker";
@@ -253,16 +254,17 @@ export function GameDetail({
   };
   // Saves missing here (deleted, or on a drive that isn't there): taking them back is the way too.
   const newerHere = check?.status === "cloudNewer" || check?.status === "canRestore" || check?.status === "savesMissing";
-  const rule = syncRuleOf(game, overview.paused);
-  const ruleText = syncRuleText(rule);
+  // A game Steam installed isn't always synced as its choice says: how it stands with Steam Cloud too, read by its card below (`null` until then).
+  const [steamShown, setSteamShown] = useState<SteamCloudShown | null>(null);
+  const rule = syncRuleOf(game, overview.paused, steamShown);
+  const steamSays = rule === "paused" || !steamShown ? null : steamRule(steamShown);
+  const ruleText = steamSays ?? syncRuleText(rule);
   // A Steam game set to 「不备份」: Ludonimbus keeps nothing of it now; the main button backs it up again.
   const idle = notBackedUp(game);
+  // Without Steam Cloud's choices there is nothing to back up beside: Ludonimbus syncs it again.
+  const syncAgain = steamShown?.cloudChoices === false;
   const steamUse = useSteamUse(() => after());
-  const backUpAgain = async () => {
-    const shown = await api.steamCloudStatus(game.key).then((s) => s.shown, () => null);
-    // Without Steam Cloud's choices there is nothing to back up beside: Ludonimbus syncs it again.
-    await steamUse.change({ appid: game.store!.appid, key: game.key, name: game.name, use: "none" }, shown?.cloudChoices === false ? "sync" : "backup");
-  };
+  const backUpAgain = () => steamUse.change({ appid: game.store!.appid, key: game.key, name: game.name, use: "none" }, syncAgain ? "sync" : "backup");
 
   // 备份 / 打开存档文件夹 / 不再管理: the same actions as the card's menu in the save library.
   const actions = useSaveActions({
@@ -485,7 +487,7 @@ export function GameDetail({
             <h1 title={game.name}>{game.name}</h1>
           )}
           <span className={`hero-rule rule-${rule}`} title={t.syncRule.title}>
-            <Icon name={rule === "none" ? "cloud-off" : "sync"} size={14} />
+            <Icon name={rule === "none" || steamSays?.nobody ? "cloud-off" : "sync"} size={14} />
             {ruleText.text}
             <Hint text={ruleText.hint} />
           </span>
@@ -498,8 +500,8 @@ export function GameDetail({
       <div className="actionbar">
         {/* One word for it everywhere: 同步. Another device's update is taken (its saves missing here: restored from the cloud); otherwise it looks both ways. Uploading needs no button: it happens by itself. A Steam game set to 「不备份」 has nothing to sync: its one button about backups turns backing up on again (no named backup beside it: Ludonimbus leaves the game alone until then). */}
         {idle ? (
-          <Button kind="primary" icon="upload" onClick={backUpAgain} disabled={steamUse.busy !== null} title={t.steamUse.backupTitle}>
-            {t.steamUse.backupAgain}
+          <Button kind="primary" icon={syncAgain ? "sync" : "upload"} onClick={backUpAgain} disabled={steamUse.busy !== null} title={syncAgain ? t.steamUse.syncNoCloudTitle : t.steamUse.backupTitle}>
+            {syncAgain ? t.steamUse.sync : t.steamUse.backupAgain}
           </Button>
         ) : newerHere ? (
           <Button kind="primary" icon={check?.status === "cloudNewer" ? "sync" : "download"} onClick={takeNewer} disabled={game.running || conflict} busyText={g.syncing} title={t.policy.takeTitle}>
@@ -712,7 +714,7 @@ export function GameDetail({
             )}
           </section>
           {game.store ? (
-            <SteamGamePanel game={game} onChanged={() => after()} />
+            <SteamGamePanel game={game} changes={versionsKey} onChanged={() => after()} onShown={setSteamShown} />
           ) : (
             <section className={`panel steam-card${game.steam?.enabled ? " on" : ""}`}>
               <div className="panel-head">
@@ -882,7 +884,11 @@ export function GameDetail({
       {dialog === "takeover" && (
         <TakeOverDialog
           game={game}
-          onClose={() => setDialog(null)}
+          onClose={() => {
+            // It may have stopped halfway: Steam Cloud off, the game not synced yet.
+            setDialog(null);
+            void after();
+          }}
           onDone={async () => {
             setDialog(null);
             await after();

@@ -2,12 +2,12 @@
 // it back ("备份" again), one game or all backed-up ones (docs/archive/plan-v2.md,
 // section 8). The control that leads here is in SteamGames.tsx.
 import { useEffect, useState } from "react";
-import { api, errorText, SteamCloudApp, SteamCloudDone, SteamCloudMark, SteamCloudStatus } from "../api";
+import { api, errorText, SteamCloudApp, SteamCloudDone, SteamCloudStatus } from "../api";
 import { msg, useT } from "../i18n";
-import { takeOverSteps, type SteamUse } from "../steamCloudBack";
+import { steamChosen, takeOverSteps, type SteamUse } from "../steamCloudBack";
 import { useWindowVisible } from "../useWindowVisible";
 import { withSteamClosed } from "./steamAction";
-import { Button, focusAnchor, Hint, Icon, Modal, useUi } from "./ui";
+import { Button, Hint, Icon, Modal, useUi } from "./ui";
 
 type Ui = ReturnType<typeof useUi>;
 
@@ -21,34 +21,24 @@ export const openSteamProperties = (ui: Ui, key: string) => api.steamCloudOpenPr
  * Give the game back to Steam Cloud. Nothing of the saves changes, so
  * without a Steam plugin it is done at once and turning Steam Cloud on is
  * the user's to do in Steam. With a plugin that can, Steam turns it on
- * itself, once the user confirmed. How Steam Cloud stands with the game then,
- * or `null` when it wasn't given back: the user said no, or it failed (said
- * in a toast). `to` is the choice that led here: whether versions are stored
- * by themselves from then on is the caller's to set, and to say (`givenBack`).
+ * itself, once the user confirmed. `false`: it wasn't given back, as the user
+ * said no. `to` is the choice that led here and `before` how the game stood
+ * as it was made: whether versions are stored by themselves from then on is
+ * the caller's to set, and so is saying how the game stands then (`steamChosen`).
+ * `anchor`: the control that asked. Saves stay as they are and taking over
+ * again is one click, so the question is a Popconfirm at it, not a dialog.
  */
-export async function handBack(ui: Ui, game: { key: string; name: string }, to: Exclude<SteamUse, "sync">): Promise<SteamCloudMark | null> {
+export async function handBack(ui: Ui, game: { key: string; name: string }, to: Exclude<SteamUse, "sync">, before: SteamCloudStatus, anchor: HTMLElement | null): Promise<boolean> {
   const m = msg().steamCloud;
-  // The control that asked, taken now (before anything waits): saves stay as
-  // they are and taking over again is one click, so the question is a
-  // Popconfirm at it, not a dialog.
-  const anchor = focusAnchor();
-  try {
-    const before = await api.steamCloudStatus(game.key).catch(() => null);
-    const viaPlugin = !!before?.plugin?.cloud;
-    const turnsOn = viaPlugin && before?.shown.cloud !== "none" && !before?.cloudEnabled;
+  if (before.turnsOn) {
     const asked =
       to === "backup"
         ? { title: m.handBackTitle(game.name), text: m.handBackText, confirm: m.handBack }
         : { title: m.handBackNoneTitle(game.name), text: m.handBackNoneText, confirm: m.handBackNone };
-    if (turnsOn && !(await ui.confirm({ ...asked, anchor }))) return null;
-    const s = await withSteamClosed(ui, (close) => api.steamCloudHandBack(game.key, close, viaPlugin));
-    if (!s) return null;
-    // Without a plugin nothing was turned: on only if it was before.
-    return (viaPlugin ? s : (before ?? s)).shown.cloud;
-  } catch (e) {
-    ui.toast(plain(e), "bad");
-    return null;
+    const text = before.account === "off" ? m.handBackAllOff : asked.text;
+    if (!(await ui.confirm({ ...asked, text, anchor }))) return false;
   }
+  return (await withSteamClosed(ui, (close) => api.steamCloudHandBack(game.key, close, !!before.plugin?.cloud))) !== null;
 }
 
 /**
@@ -86,13 +76,16 @@ export function TakeOverDialog({ game, onClose, onDone }: { game: { key: string;
   // A Steam plugin reads and changes Steam's settings live; when the switch
   // is on, this dialog asks to let it turn it off.
   const viaPlugin = !!status?.plugin?.cloud;
-  const { ask, synced, off } = takeOverSteps(status);
+  const { ask, synced, off, unsure } = takeOverSteps(status);
 
   const take = async () => {
     try {
       const s = await withSteamClosed(ui, (close) => api.steamCloudTakeOver(game.key, !noWrapper, close, viaPlugin));
       if (!s) return;
-      ui.toast(noWrapper ? msg().steamCloud.takenBackground : msg().steamCloud.taken);
+      // How it stands now, which isn't always synced both ways (Steam Cloud turned on again just then).
+      const said = steamChosen("sync", s.shown, game.name, false);
+      if (said.tone === "ok") ui.toast(noWrapper ? msg().steamCloud.takenBackground : msg().steamCloud.taken);
+      else ui.note(said.text, said.tone);
       await onDone();
     } catch (e) {
       ui.toast(plain(e), "bad");
@@ -140,8 +133,8 @@ export function TakeOverDialog({ game, onClose, onDone }: { game: { key: string;
           {off !== null &&
             step(
               off,
-              off ? c.stepOff : c.stepOffTodo,
-              c.stepOffHint,
+              off ? c.stepOff : unsure ? c.stepOffUnsure(unsure.why) : c.stepOffTodo,
+              unsure ? t.steamUse.sentences(unsure.how, c.stepOffHint) : c.stepOffHint,
               <Button small kind="ghost" onClick={() => openSteamProperties(ui, game.key)}>
                 {c.openProperties}
               </Button>,
@@ -189,7 +182,8 @@ export function TakeOverAllDialog({ games, onClose, onDone }: { games: SteamClou
       clearInterval(timer);
     };
   }, [probe, visible]);
-  const off = status ? !status.globalEnabled : null;
+  const account = status?.account ?? null;
+  const off = account === "off";
   // The launch options of all of them go through Steam too (or aren't changed).
   const viaPlugin = !!status?.plugin?.cloud && (noWrapper || status.plugin.launchOptions);
 
@@ -213,7 +207,7 @@ export function TakeOverAllDialog({ games, onClose, onDone }: { games: SteamClou
           <Button kind="ghost" onClick={onClose}>
             {t.common.cancel}
           </Button>
-          <Button kind="primary" onClick={take} disabled={off === null} busyText={c.allTaking}>
+          <Button kind="primary" onClick={take} disabled={account === null} busyText={c.allTaking}>
             {c.takeOverDo}
           </Button>
         </>
@@ -228,7 +222,7 @@ export function TakeOverAllDialog({ games, onClose, onDone }: { games: SteamClou
           <li className={off ? "done" : ""}>
             <Icon name={off ? "check" : "clock"} size={16} />
             <span>
-              {off ? c.stepAllOff : c.stepAllOffTodo} <Hint text={c.stepAllOffHint} />
+              {off ? c.stepAllOff : account === "unsure" ? c.stepAllOffUnsure : c.stepAllOffTodo} <Hint text={c.stepAllOffHint} />
             </span>
           </li>
         </ul>

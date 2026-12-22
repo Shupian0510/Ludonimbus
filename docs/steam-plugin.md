@@ -61,7 +61,7 @@ ludonimbus-agent ┘   （没有窗口的后台服务：Steam Deck 游戏模式�
 | POST | `/v1/steam/apps/{appid}/report?session=&account=&<报告>` | （API 5）插件主动报告 `watch` 里的游戏在 Steam 里的设置（变了才报） |
 | POST | `/v1/steam/plugin/collections?session=&account=&d=&left=&error=` | （API 8）插件同步收藏夹：`d` 是 Steam 里上次同步以来的变化（JSON `{ add: [[tag, appid]…], remove, rename: [["col:旧", "col:新"]…], name?, deleted? }`，`tag` 是 `favorite` 或 `col:<名字>`；不带就只问），`error` 是插件上次在 Steam 里出的错（只写进日志）。不带 `account`（插件读不到 Steam 登录的账号）时用这次插件运行 `poll` 时定下的账号，都不知道时 400。返回 `{ applied, more, account, want: { enabled, name, apps, cards, favorite, collections: { 名字: [appid…] } } }`，`account` 是按哪个账号回答的；`d` 不是 JSON 时 400。API 13 多出来的几样（`d` 的 `gone`、`stray`，`left`，`want` 的 `own`、`favoriteOff`、`off`、`gone`、`renamed`）见下面「收藏夹」的「单个收藏夹的选择」 |
 | POST | `/v1/games/{key}/steam-cloud/take-over` | （API 5）Steam 游戏页上的「改成同步」：只给「只备份」的游戏，插件连着时在后台接管，立即返回 `{ started: true }`；不是只备份、插件没连上、游戏在运行或在同步时 409 |
-| GET | `/v1/games?refresh=1` | （API 6）游戏库里的每个游戏，只用本机有的（不问云端）：`{ games: [{ key, name, appid, autoSync, store, backlog, phase, status, lastSyncAt, lastSyncedDevice, cloudHead, local, writeNotes, pending, conflict, lastError, checkedAt, cover, wide }], paused, cloud, lang, apiVersion }`（`cloudHead`、`local`、`writeNotes` 是 API 7，和状态里的一样；`cloud` 是 API 13，这台设备连没连云盘）。`status` 是上次检查的结果；`cover` / `wide` 是封面 / 横幅图片文件的时间（秒），没有时 `null`。`refresh=1` 时，缓存超过 10 分钟的游戏在后台一个接一个重新检查（同时只有一轮） |
+| GET | `/v1/games?refresh=1` | （API 6）游戏库里的每个游戏，只用本机有的（不问云端）：`{ games: [{ key, name, appid, autoSync, store, backlog, phase, status, lastSyncAt, lastSyncedDevice, cloudHead, local, writeNotes, pending, conflict, lastError, syncNote, checkedAt, cover, wide }], paused, cloud, lang, apiVersion }`（`cloudHead`、`local`、`writeNotes` 是 API 7，`syncNote` 是 API 13，和状态里的一样；`cloud` 是 API 13，这台设备连没连云盘）。`status` 是上次检查的结果；`cover` / `wide` 是封面 / 横幅图片文件的时间（秒），没有时 `null`。`refresh=1` 时，缓存超过 10 分钟的游戏在后台一个接一个重新检查（同时只有一轮） |
 | GET | `/v1/games/{key}/status?refresh=1` | （API 6）按 key 取一个游戏的状态，返回值和 `/v1/steam/apps/{appid}` 一样 |
 | POST | `/v1/games/{key}/keep?comment=` | （API 6）「保留这一份」：在后台把现在的存档永久保留（`sync::backup_now`，备注默认「在 Steam 里保留」），立即返回 `{ started: true }`；游戏运行中或正在同步时 409。暂停同步时或连不上云端时这一份先排在本机的上传队列里 |
 | POST | `/v1/sync-all` | API 6 起。异步只上传，不覆盖本机。返回 `{ started: true, games }`，games 为启动时列出的本机条目数（排除应用自身和选了“不备份”的 Steam 游戏），并非成功数。执行时跳过运行或忙碌项，遇暂停停止后续项。轮到每款游戏时按最新设置再核对，中途改成“不备份”或已移除的跳过，换了云盘或读不出设置就停止后续项。已暂停或批次重入返回 409。云端更新和冲突留给用户决定 |
@@ -102,11 +102,12 @@ ludonimbus-agent ┘   （没有窗口的后台服务：Steam Deck 游戏模式�
   "writeNotes": [],                // API 7：写进本机前要先说的（写入 Xbox 版是实验性的、存档来自更新的游戏版本、Steam 云可能会问保留哪一份）
   "pending": 0,
   "conflict": false,
-  "lastError": null,
+  "lastError": null,               // 没有错误、有 syncNote 时和它一样：不认得 syncNote 的旧面板也看得到
+  "syncNote": null,                // API 13：Steam 安装的游戏没有谁在同步，或者说不准时的一句说明，见下面「谁在同步」
   "checkedAt": "…",
   "lang": "zh-CN",
   "playtime": { "totalSecs": 74520, "lastPlayed": "…", "devices": [ /* 各设备明细 */ ] },   // 0.6
-  "store": null,                   // API 4：Steam 安装的游戏由谁管存档：steam | backup | managed；API 13 起还有 unsynced（接管过、现在 Ludonimbus 不同步，Steam 云也没在同步）
+  "store": null,                   // API 4：Steam 安装的游戏由谁管存档：steam | backup | managed（autoSync 是 false 的：接管过，Ludonimbus 现在不同步）
   "backlog": null,                 // API 4：玩完后还没传完的：{ state: "uploading" | "waiting", versions, bytes }
   "paused": false,                 // API 6：这台设备暂停了同步
   "wantsSync": false,              // API 12：选了「同步」的 Steam 游戏，等退出后改
@@ -168,7 +169,7 @@ Decky 插件每次 `poll` 带上 Steam 自己列出的正在运行的游戏（`R
 | 成就 | 托盘里的检测线程往事件队列里放新解锁 | 读得到成就列表和图标，但不检测新解锁，`events` 一直是空的 |
 | 等着上传的 | 托盘的监视：交过来的玩完后同步、上传队列 | 同样的两件事，每 3 分钟一次，继续同步后马上一次（API 6 起） |
 | 不经过包装器启动的游戏（多是 Steam 装的） | 托盘的监视：退出后记时长、在后台同步一次 | Steam 说在运行什么（每 5 秒看一次），再按程序名看（每 15 秒，Steam 在说的时候每分钟），退出后一样；看到它启动就先记下「欠一次玩完后的同步」，会话连同后台服务一起被关掉时，下次启动补上（1.0.2 起） |
-| Steam 装的游戏 | 新装的自动备份、不经包装器的取回更新的存档；接管过又不同步的（`unsynced`）只看 Steam 云是不是又打开了（`steamcloud::polls`） | 同样，每 10 分钟（1.0.2 起） |
+| Steam 装的游戏 | 新装的自动备份、不经包装器的取回更新的存档；接管过、现在不同步的只看 Steam 云是不是又打开了（`steamcloud::polls`） | 同样，每 10 分钟（1.0.2 起） |
 
 ### 暂停同步（API 6）
 
@@ -181,7 +182,7 @@ Decky 面板（和 `POST /v1/sync/pause`）可以暂停这台设备的同步，�
 
 ### 变化（API 6）
 
-Decky 面板不再每 5 秒问一次状态，而是等 `GET /v1/changes`：服务端在有人等的时候每 0.7 秒看一次配置、状态文件、`paused.json`、包装器的运行标记、欠着的同步和上传队列，以及这个程序正在同步哪些游戏；变了就让等待的请求马上返回新的序号，插件再读一次要显示的东西。本机接口自己开始和结束的后台操作会直接通知。同时最多 4 个请求在等（更多的立即拿到当前序号），每个最多 25 秒；没人等时什么都不看。序号从启动时间开始，`after=0` 或拿着上次运行的序号时马上返回。旧应用对它回 404，插件就退回每 5 秒问一次。
+Decky 面板不再每 5 秒问一次状态，而是等 `GET /v1/changes`：服务端在有人等的时候每 0.7 秒看一次配置、状态文件、`paused.json`、包装器的运行标记、欠着的同步和上传队列，以及这个程序正在同步哪些游戏；变了就让等待的请求马上返回新的序号，插件再读一次要显示的东西。本机接口自己开始和结束的后台操作，还有插件报告的 Steam 设置变了，会直接通知。同时最多 4 个请求在等（更多的立即拿到当前序号），每个最多 25 秒；没人等时什么都不看。序号从启动时间开始，`after=0` 或拿着上次运行的序号时马上返回。旧应用对它回 404，插件就退回每 5 秒问一次。
 
 ### 经插件改 Steam 的设置（API 5，1.0）
 
@@ -189,11 +190,38 @@ Decky 面板不再每 5 秒问一次状态，而是等 `GET /v1/changes`：服�
 
 - **问答**：插件是本机接口的客户端，所以 Ludonimbus 把请求放进队列，插件每 2 秒 `poll` 一次时取走。读、切换云开关、设启动选项三种：先读（云开关是「切换」不是「设置」），不一样才改，等 Steam 显示出改动（最多 5 秒），再读一次，用 `done` 带回 Steam 现在的设置。请求只交给登录同一个 Steam 账号的插件；10 秒没被取走、或取走后 25 秒没回答，就算插件没回应，错误里说清是哪种：没有插件在 `poll`、插件登录的是别的账号、插件不知道自己的账号（封面要知道）、插件太旧做不了、插件忙没取、取走了没回答。
 - **账号**：插件每次 `poll` 都重新读登录的账号：先问 Steam 客户端（`SteamClient.WebChat.GetCurrentUserAccountID()`），再看页面里的 `App.m_CurrentUser.strSteamID`（SteamID64 减去 76561197960265728）；读不到、或读到 0（Steam 的页面还没准备好时就是 0）时报空：宁可不报，也不报一个错的账号。应用这边也把 0 和空当成不知道，改用 Steam 自己记下的登录账号：Windows 是注册表 `HKCU\Software\Valve\Steam\ActiveProcess\ActiveUser`，Linux 是 `~/.steam/registry.vdf` 里同一项（Flatpak、Snap 版的 Steam 各有一份），没有这个文件时用 `loginusers.vdf` 里唯一的 `MostRecent`。都不知道时和以前一样：除了封面，什么请求都交给它。没带账号的 `report` 算在这个插件 `poll` 时用的账号上。
-- **报告**：`poll` 的 `watch` 是游戏库里 Steam 装的游戏。插件对它们注册 `RegisterForAppDetails`，设置一变就 `report`。报告写进数据文件夹的 `steam-plugin.json`，别的程序（包装器）也读得到。只有发报告的那个插件还在 `poll`（60 秒内）时报告才算数；Steam 关了、插件没了，就回到读 Steam 的文件。这个程序第一次听到某个插件时 `resend` 为真，插件把报告全部重发一遍。
-- **谁用**：`steamcloud::recheck`（每次同步前、包装器启动前）先看报告，没有才读文件，读到开着照旧退回「只备份」。插件关掉开关时条目里记下时间（`cloudTurnedOffAt`，接管完成时再记一次）；`sharedconfig.vdf` 不比这个时间新（或没有）时它说开着也不算，因为 Steam 关闭时才写文件；在同步的游戏，文件读不出来（被别的程序占着）或不完整（写到一半）时也不算，不管条目里有没有 `cloudTurnedOff` 和时间（关着 Steam 按文件接管的、旧版本接管的也一样）。内容和时间从同一次打开的文件读。这时不退回、不清 `cloudTurnedOff`，同步只上传、不拉取，冲突留给用户，包装器这次不在启动前同步并告诉用户，插件连上或文件能说明情况后照常（1.2.0）；游戏页的状态和启动选项是否完好也先看报告。接管（`take_over_through`）：读 Steam → Steam 没同步完（`eCloudStatus` 说了算，没说才看文件；开关已经关着、Steam 又从没在这台设备上同步过它的不等，关着就不会有那次同步）就拒绝 → 存「接管前」→ 插件关掉云开关并核实 → 插件设启动选项并核实（失败就把云开关开回去）→ 改条目。插件能关开关但不能设启动选项时，关掉开关后照旧改 `localconfig.vdf`（要关 Steam）。交还（`hand_back_through`）先让 Steam 打开云开关，再把启动选项放回去；开关没读到打开（插件说还关着，或插件出错、再读一次也不是开着）就整步失败，同步方式、启动选项和 `cloudTurnedOff` 都不改，应用也不接着关同步（1.2.0）。没有插件时的交还（`hand_back`）只改条目：开关是用户自己去 Steam 里打开的，所以清掉 `cloudTurnedOff`，留着 `cloudTurnedOffAt`，比它旧或读不出来的文件说开着时，游戏页仍写 Steam 云关着（1.2.0）。
-- **应用里**：插件连着时，接管对话框就是一个确认框（「会关掉这个游戏的 Steam 云存档」，细节在「?」里），不用重启 Steam；「全部接管」也不再要求关掉 Steam 的总开关。交还前确认一次（会重新打开 Steam 云存档）。没有插件、或插件是旧版：和以前一样手动关开关。给几个选项、亮哪一个、Steam 云标成开还是关，由核心一处算出（`steamcloud::Shown`），游戏页和 Steam 游戏列表用同一份；由 Ludonimbus 同步的游戏，标的和下一次同步前查到的（`recheck`）一致，说不清时标成关着，游戏页写明这段时间只上传。选一项要做什么在窗口的 `steamPlan`（`app/src/steamCloudBack.ts`）。在 Ludonimbus 里归 Steam 云管的（「备份」「不备份」），不管 Steam 云现在开没开都给三个选项，选「同步」都走接管：只打开自动同步，它还是只备份（1.2.0）。
-- **不再管理（1.2.0）**：Steam 云是为 Ludonimbus 关掉的游戏（接管时，或旧插件交接停在一半时关的，条目里记着 `cloudTurnedOff`；以前的版本接管的看 Steam 的文件：Steam 在这台电脑上用 Steam 云同步过它才算），离开游戏库时插件先读开关，关着就让 Steam 打开（`steamcloud::cloud_back`），和「改回备份」一样提示 Steam 问保留哪一份时选本机的。没有插件时不改，确认框里先说清云存档可能还关着、去 Steam 的属性里看一下并打开；Steam 的文件比关掉开关的时间旧时也这样说，结果提示同样请用户去核实。有 `cloudTurnedOff` 的，文件里开关关着就这样提示，不要求文件里还有 Steam 同步过它的记录（文件写到一半或没有这一块时就没有），只有插件说这个游戏没有 Steam 云时不提示。Steam 的设置文件读不全、又没有这个游戏的云文件清单时，说不清开关是不是为 Ludonimbus 关的（一开始就由 Ludonimbus 同步的游戏，可能是用户自己关的）：插件只读开关、不打开，确认框和结果提示请用户去 Steam 里看（`CloudBack::Unsure`，接口里是 `unsure`）。移除时再判断一次，文件可能在用户点确认之前又能读了，能确认就照常打开，所以连着插件时确认框不说一定不打开。Steam 云关着、又不是为 Ludonimbus 关的（用户自己关的，或者没有插件时交还以后还没在 Steam 里打开），不替用户打开，确认框写明不再管理以后没有谁同步它。
-- **停止「同步」**：应用里从「同步」改成「备份」或「不备份」都先交还 Steam 云，用户取消或交还失败就保持「同步」。「备份」「不备份」的游戏 Steam 云关着时（没有插件时交还以后，或者用户自己关的），游戏页一直写明现在没有谁同步它，不替用户改。以前的版本留下的「接管过、自动同步关着」的游戏，`store` 是 `unsynced`（API 13）：没有谁同步它，游戏页提示重新选，Ludonimbus 不自动改 Steam 的设置；用户自己在 Steam 里重新打开了它的 Steam 云，它就成了「不备份」。
+- **报告**：`poll` 的 `watch` 是游戏库里 Steam 装的游戏。插件对它们注册 `RegisterForAppDetails`，设置一变就 `report`。报告写进数据文件夹的 `steam-plugin.json`，别的程序（包装器）也读得到。发报告的那个插件还在 `poll`（60 秒内）时，报告就是现在的样子；Steam 关了、插件没了，就回到读 Steam 的文件，但插件最后说的比文件新时还算数（1.2.0，见下一条）。这个程序第一次听到某个插件时 `resend` 为真，插件把报告全部重发一遍。
+- **Steam 云开没开（1.2.0）**：一个游戏的 Steam 云现在开着、关着、没有还是说不准，只在 `steamcloud::known` 一处判断。显示、同步、接管、交还和不再管理都按它来，不各读各的。
+  - 插件还在 `poll` 就按它的报告，不看文件。
+  - 否则看 Steam 的文件。开关写在 `sharedconfig.vdf` 里，Steam 退出时才写，所以 Steam 自己在那以后说过的先算数：条目里记着的关掉的时间（`cloudTurnedOffAt`，插件关掉开关时和接管完成时记），或者插件最后一次报告。和文件不一样就是说不准，等文件比它新才按文件。
+  - 说不准的原因有三种，页面和提示都说明是哪一种：找不到 Steam（`noSteam`）；文件读不出来或不完整，Steam 可能正在写（`cantRead`）；文件还没更新（`notWritten`）。
+  - Steam 在这台设备上同步过它、给它留了云空间、文件里写着它的开关关着，或者 Steam 自己说过它有，有一样就算有 Steam 云。`localconfig.vdf` 读全了、一样都没有，才算没有。
+  - 要按它做事时，读不全的文件隔 50 毫秒再读，最多再读三次。
+- **谁在同步（1.2.0）**：由条目选的是哪一项和 Steam 云开没开得出一个结论（`steamcloud::Syncs`），也只在一处。游戏页、列表、确认框、操作后的提示和两个面板都照它说，下一次同步也照它做。
+
+  | 结论 | 意思 |
+  |---|---|
+  | `ludonimbus` | Ludonimbus 在同步 |
+  | `uploadsOnly` | Ludonimbus 在同步，但说不准 Steam 云是不是还关着，所以只上传，不下载 |
+  | `steamCloud` | Steam 云在同步 |
+  | `steamCloudAgain` | 设成「同步」的游戏，Steam 云又打开了。下次同步前退回「备份」，由 Steam 云同步 |
+  | `unsure` | 归 Steam 云，但说不准开没开。关着的话就没有谁同步它 |
+  | `halfway` | 没有谁：改成「同步」时停在一半，Steam 云已经关掉。说不准是不是还关着时也是它，同时带着原因 |
+  | `stopped` | 没有谁：接管过，Ludonimbus 现在不同步，也没有交还给 Steam 云。以前的版本会留下这样的游戏 |
+  | `off` | 没有谁：Steam 云关着（这个游戏的开关，或者所有游戏的总开关），Ludonimbus 也没在同步 |
+  | `noCloud` | 没有谁：它没有 Steam 云，Ludonimbus 也没在同步 |
+
+  两个面板拿到的是一句现成的话（`syncNote`，只有 `ludonimbus` 和 `steamCloud` 时为 `null`）。游戏正在同步、启动前同步或上传时不给：这时可能正在改由谁同步。`store` 仍是 API 4 的那几个词，不加新词：旧面板会把不认得的词当成正常同步。没有错误时 `lastError` 也放这句话，旧面板照样看得到。
+- **同步前**：`steamcloud::recheck`（每次同步前、包装器启动前、后台每几分钟）看到 Steam 云又开着就退回「只备份」。说不准时不退回，条目里的记号也不动：这次同步只上传、不下载，冲突留给用户，包装器这次不在启动前同步并告诉用户为什么，能确认以后照常。改「同步」停在一半的游戏也看：用户自己在 Steam 里打开了 Steam 云，就去掉 `cloudTurnedOff`，以后再关就算用户自己关的，不再管理时不替他打开。
+- **接管**（`take_over_through`）：读 Steam → Steam 没同步完就拒绝（`eCloudStatus` 说了算，没说才看文件；没有 Steam 云、或者开关已经关着而 Steam 又从没在这台设备上同步过它的不等）→ 存「接管前」→ 插件关掉云开关并核实 → 插件设启动选项并核实（失败就把云开关开回去）→ 改条目。关之前先在条目里记下它是为 Ludonimbus 关的（`cloudTurnedOff`）。插件能关开关但不能设启动选项时，关掉开关后照旧改 `localconfig.vdf`（要关 Steam）。没有插件时（`take_over`）用户自己关开关，还说不准是不是关了就拒绝，请用户完全退出 Steam 再试。
+- **交还**（`hand_back_through`）：先让 Steam 打开云开关，再把启动选项放回去，改条目。开关没读到打开（插件说还关着，或插件出错、再读一次也不是开着）就整步失败，什么都不改，应用也不接着关同步（1.2.0）。没有插件时（`hand_back`）只改条目，开关由用户自己在 Steam 里打开；上次说它关着的时间留着，比它旧的文件说开着也不算。
+- **应用里**：插件连着时，接管对话框就是一个确认框（「会关掉这个游戏的 Steam 云存档」，细节在「?」里），不用重启 Steam；「全部接管」也不再要求关掉 Steam 的总开关。交还前确认一次（会重新打开 Steam 云存档）。没有插件、或插件是旧版：和以前一样手动关开关。窗口不自己判断（1.2.0）：给几个选项、亮哪一个、Steam 云标成什么、谁在同步，用核心给的 `Shown`；选一项之前要先接管还是先交还，用 `Firsts`；这些结论怎么说都在 `app/src/steamCloudBack.ts`，漏写一种编译不过。在 Ludonimbus 里归 Steam 云的（「备份」「不备份」）总是给三个选项，选「同步」都走接管：只打开自动同步的话，它还是只备份。做完一步先重新读状态，再按读到的结论提示；有要用户处理的说明时，游戏页每 3 秒再看一次。
+- **不再管理（1.2.0）**：Steam 云为 Ludonimbus 关着的游戏离开游戏库时，插件先读开关，关着就让 Steam 打开（`steamcloud::cloud_back`），和改回「备份」一样提示 Steam 问保留哪一份时选本机的。确认框先说会怎样（`Leaving`），移除时再判断一次，做完照结果提示（`CloudBack`）。
+  - 怎么知道是为 Ludonimbus 关的：条目里记着（`cloudTurnedOff`）。以前的版本接管的没有这个记号，看 Steam 的文件：Steam 在这台设备上同步过它才算。一开始就由 Ludonimbus 同步的不算，开关可能是用户自己关的。
+  - 文件读不出来、分不清是不是为 Ludonimbus 关的：插件只读开关、不打开，请用户去 Steam 里看。替用户打开自己关掉的开关，Steam 可能拿云端的旧存档换掉本机的。
+  - 没有插件时不改开关，确认框和结果都请用户去 Steam 的属性里打开。
+  - 用户自己关的不替他打开，对所有游戏的总开关也不动。确认框写明不再管理以后没有谁同步它。
+- **停止「同步」（1.2.0）**：应用里从「同步」改成「备份」或「不备份」都先交还 Steam 云，用户取消或交还失败就保持「同步」。没有 Steam 云、也不是为 Ludonimbus 关的游戏可以直接停（「不管」）。只关自动同步会让它没有谁同步，核心直接拒绝（`may_stop_syncing`）。交还以后 Steam 云还没打开、或者用户自己关了 Steam 云，游戏页一直写明现在没有谁同步它，不替用户改 Steam 的设置。以前的版本留下的「接管过、没在同步」的游戏也一样，请用户重新选；用户自己在 Steam 里打开了它的 Steam 云，它就归 Steam 云了。
 - **Steam 里**：「只备份」的游戏，点状态项弹出的版本列表里有「改成同步…」，Steam 自己的确认框，确认后在应用里接管，列表一直跟到结束；Decky 面板里是同样的按钮。插件能设启动选项时用包装器，否则在后台同步。
 - 旧插件从不 `poll`，什么都不报；旧应用对 `poll` 回 404，插件就每 15 秒才问一次，别的都不做。
 
@@ -238,7 +266,7 @@ Steam 里快捷方式的名字只是给人看的，跟着 Ludonimbus 里的游�
 
 源码在 `plugin-decky/`：前端 `src/index.tsx`，后端 `main.py`（读 `agent.json` 转发请求，启动后台服务，没装 Ludonimbus 时装上它）。快捷菜单面板里：
 
-- `store` 是 `unsynced`（API 13）的游戏：只说现在没有谁同步它、去电脑上的游戏页重新选，没有「立即同步」，全部游戏里那一行也按不了，和应用里一样。
+- 有 `syncNote`（API 13）的游戏：显示这句话。归 Steam 云的，和接管过、现在不同步的，只有这句话，没有「立即同步」，在「全部游戏」里那一行也按不了：没有谁在同步它，要去电脑上的游戏页重新选。不带 `syncNote` 的旧应用照旧。
 - 正在玩（或最近启动）的游戏：封面（`art/wide`，没有时 `art/cover`）、状态、立即同步 / 取回 / 冲突二选一（两份各一行：云端的设备和时间、本机的时间和大小；按钮下面一行说选了会怎样）、「保留这一份」、另一个版本的更新存档、版本列表和「设为当前」（先用 Steam 的对话框确认，说法和应用里一样：换掉这里的存档、会影响哪些设备、现在的先保留）、「改成同步」（只备份的 Steam 游戏）。玩的时候不显示「等待上传」（欠着的是玩完后的那一次）。
 - 正在玩的游戏（没有时是 Steam 里打开着页面的那个）不在游戏库里：「加入 Ludonimbus」（API 11），不知道存档在哪里时写原因，去 Ludonimbus 的「添加游戏」里指定。连的是 API 11 以前的应用时照旧只写一句话。
 - 启动前也同步（API 12，插件连着时）：没走包装器的快捷方式和没有 Steam 云的 Steam 游戏有「启动前也同步」，备份中的 Steam 游戏有「改成同步」（玩的时候也能按，退出后才改，可以「不改了」）；加入游戏时在 Steam 的对话框里一起选「同步」还是「只备份」。
@@ -297,7 +325,7 @@ Steam 右下角的通知在掌机上太小，所以按下去的结果、应用�
 - 点击状态项（0.6）：用 Millennium SDK 的 `showModal` + `ModalRoot` / `DialogButton` 弹出版本列表（`frontend/versions.tsx`），可以恢复、立即同步、打开 Ludonimbus。存档冲突和快捷方式失效时仍然直接打开 Ludonimbus，因为只有应用里能处理。
 - 游戏时间（0.6，`frontend/steamplaytime.ts`；1.0 改）：Steam 把快捷方式的分钟数存在两处，都是 MobX 可观察字段：应用概览 `window.appStore.GetAppOverviewByAppID(appid).minutes_playtime_forever`（游戏库悬停、按游戏时间排序、网格的时长分组用它），和应用详情 `window.appDetailsStore.GetAppDetails(appid).nPlaytimeForever`（游戏页的「游戏时间」用它，Steam 的 `sp.js` 里 `details.nPlaytimeForever`）。0.6 只改了概览，所以游戏页一直显示 Steam 自己的数（2026-11-30 在 Steam 客户端 1794536281 上查实）。插件每 30 秒取一次 `/v1/steam/playtime`，两处都改成所有设备的总时间。应用详情只在有东西显示这个游戏时才加载，而且每次变化 Steam 都换一个新对象，所以插件每秒看一次打开的是哪个游戏页（`currentAppId`），是 Ludonimbus 的游戏就用详情仓库自己的监听（`appDetailsStore.RegisterForAppData(appid, cb)`：注册时马上回调一次，之后 Steam 每换一次详情回调一次）立刻再改；离开游戏页就注销。取总时间最多等 10 秒，卡住的调用不会让轮询停下。只改显示：Steam 照常自己计时，不写它的文件；Steam 自己更新某个字段时（它计过时的一局之后、新的详情）取两者中较大的，所以 Ludonimbus 没看到的时间不会被盖掉；游戏不再由 Ludonimbus 管理或插件停止时，放回 Steam 自己的值。Steam 自己的数被清零时，应用游戏页的「恢复」改的是 Steam 的文件（`playtime::restore_steam`），和插件无关。
 - 「开始游戏」栏里 Ludonimbus 的项目排在 Steam 自己的项目后面，顺序是云存档、成就。这一行放不下时会换行，而第二行不显示，所以最重要的云存档排在最前，窗口窄时先藏起来的是后面的项。成就区块只插在右栏最外层的容器里：Steam 把「录像及截图」等区块包在右栏里的另一个容器中，那个容器不算单独的一栏。
-- 对齐（rc14 修）：Steam 的游戏开着 Steam 云时，「云状态」把它的另外四种状态隐藏着叠在一个 grid 里（`PlayBarCloudStatusContainer` / `SuperimposedGridItems`），这一行因此比一个统计项高一倍。状态项和 Steam 的一样贴着这一行的顶部，不居中（以前居中，在这样的页面上掉到下面、被截掉一半）。它从 120px 起、最多长到自己需要的宽度，放不下时文字用「…」截断，不会因为长被挤到看不见的第二行。Steam 装的游戏旁边就是 Steam 自己的「云状态」，所以标题只写「Ludonimbus」；「只备份」时只显示「已备份 · 2 小时前」，没有同步按钮；`unsynced`（API 13）时写「没有在同步，Steam 云也没有」，也没有同步按钮。这些在一个按 Steam 的类名和样式（客户端的 `ui.css`）搭的模拟「开始游戏」栏里核对过。
+- 对齐（rc14 修）：Steam 的游戏开着 Steam 云时，「云状态」把它的另外四种状态隐藏着叠在一个 grid 里（`PlayBarCloudStatusContainer` / `SuperimposedGridItems`），这一行因此比一个统计项高一倍。状态项和 Steam 的一样贴着这一行的顶部，不居中（以前居中，在这样的页面上掉到下面、被截掉一半）。它从 120px 起、最多长到自己需要的宽度，放不下时文字用「…」截断，不会因为长被挤到看不见的第二行。Steam 装的游戏旁边就是 Steam 自己的「云状态」，所以标题只写「Ludonimbus」；「只备份」时只显示「已备份 · 2 小时前」，没有同步按钮。有 `syncNote`（API 13）时提示里带上这句话，状态也不显示成一切正常：「不备份」的和接管过、现在不同步的写「没在同步」，没有同步按钮，点了打开 Ludonimbus；「备份」的写「只备份」。这些在一个按 Steam 的类名和样式（客户端的 `ui.css`）搭的模拟「开始游戏」栏里核对过。
 
 ## 一键安装做了什么
 

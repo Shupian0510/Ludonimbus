@@ -319,6 +319,10 @@ pub enum Skip {
     /// Steam Cloud keeps this game's saves ([`GameEntry::backup_only`]):
     /// Steam brings the progress, Ludonimbus keeps the history.
     SteamCloud,
+    /// Ludonimbus syncs this game instead of Steam Cloud, and whether that is
+    /// still off can't be told just now: until it can, saves are only
+    /// uploaded ([`crate::steamcloud::Recheck::CantTell`]).
+    SteamCloudUnsure,
     /// It would go into the Xbox app's containers, which is experimental
     /// and done only when the user says so.
     XboxContainers,

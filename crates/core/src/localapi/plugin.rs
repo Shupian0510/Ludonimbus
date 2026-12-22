@@ -16,8 +16,9 @@
 //! Steam installed that are in the library ([`report`]), whenever that
 //! changes. Those reports are kept in `steam-plugin.json` in the data
 //! folder, so that other programs (the launch wrapper) read them too
-//! ([`fresh`]). One counts only while the plugin that sent it still polls:
-//! with Steam closed (or the plugin gone), Steam's files count again.
+//! ([`fresh`]). While the plugin that sent one still polls, that is how it
+//! is; with Steam closed (or the plugin gone), Steam's files count again,
+//! once they are newer than what was said last ([`Heard`]).
 //!
 //! With every poll it also says which games Steam runs now (API 12,
 //! [`Running`]): a game that starts without the launch wrapper is noticed by
@@ -243,30 +244,43 @@ fn app_key(account: &str, appid: u32) -> String {
     format!("{account}/{appid}")
 }
 
+/// What Steam itself said last about a game, through a plugin.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Heard {
+    pub report: AppReport,
+    /// The plugin that said it still polls: that is how it is now. Without
+    /// it (Steam closed, or the plugin gone) that is how it was when it was
+    /// first said ([`AppReport::at`]).
+    pub live: bool,
+}
+
+/// What the plugins said about games, read once for any number of them.
+pub struct Reports(Seen);
+
+impl Reports {
+    pub fn load() -> Reports {
+        Reports(read_seen())
+    }
+
+    /// What was said last about the game `appid` of `account`; `None` when
+    /// no plugin of the last days did ([`FORGET_SECS`]).
+    pub fn heard(&self, account: &str, appid: u32) -> Option<Heard> {
+        let report = self.0.apps.get(&app_key(account, appid))?.clone();
+        let live = self.0.plugins.get(&report.session).is_some_and(|p| (Utc::now() - p.seen_at).num_seconds() < SEEN_ALIVE_SECS);
+        Some(Heard { report, live })
+    }
+}
+
+/// [`Reports::heard`] of one game.
+pub fn heard(account: &str, appid: u32) -> Option<Heard> {
+    Reports::load().heard(account, appid)
+}
+
 /// What a plugin that still polls last said about the game `appid` of
 /// `account`; `None` without one (no plugin, Steam closed, an older
 /// plugin): then Steam's files count.
 pub fn fresh(account: &str, appid: u32) -> Option<AppReport> {
-    fresh_in(&read_seen(), account, appid)
-}
-
-fn fresh_in(seen: &Seen, account: &str, appid: u32) -> Option<AppReport> {
-    let r = seen.apps.get(&app_key(account, appid))?;
-    let p = seen.plugins.get(&r.session)?;
-    ((Utc::now() - p.seen_at).num_seconds() < SEEN_ALIVE_SECS).then(|| r.clone())
-}
-
-/// [`fresh`] for many games with one read of the file.
-pub struct Fresh(Seen);
-
-impl Fresh {
-    pub fn load() -> Fresh {
-        Fresh(read_seen())
-    }
-
-    pub fn get(&self, account: &str, appid: u32) -> Option<AppReport> {
-        fresh_in(&self.0, account, appid)
-    }
+    heard(account, appid).filter(|h| h.live).map(|h| h.report)
 }
 
 // ---------------------------------------------------------------------------
@@ -449,6 +463,20 @@ pub fn pretend_signed_in(account: &str) {
     *lock(&PRETEND_SIGNED_IN) = Some(account.to_string());
 }
 
+/// Tests: a plugin that can do `caps` is connected for `account` from now on,
+/// and never answers; `None`: it is gone.
+#[doc(hidden)]
+pub fn pretend_connected(account: &str, caps: Option<Caps>) {
+    let mut hub = lock(&shared().hub);
+    let session = format!("pretend {account}");
+    let Some(caps) = caps else {
+        hub.live.remove(&session);
+        return;
+    };
+    let last = Instant::now() + Duration::from_secs(3600);
+    hub.live.insert(session, Live { caps, account: Some(account.to_string()), last, collections: None, left: Vec::new(), running: None });
+}
+
 /// Who Steam says is signed in here ([`steam::signed_in_account`]).
 fn signed_in(cfg: Option<&AppConfig>) -> Option<String> {
     if let Some(a) = lock(&PRETEND_SIGNED_IN).clone() {
@@ -629,10 +657,11 @@ pub(crate) fn image(id: u64, session: &str) -> Option<PathBuf> {
 }
 
 /// A plugin says what Steam says about a game now (on its own, or with an
-/// answer). Written down when it changed.
+/// answer). Written down when it changed, and the panels, which show who
+/// syncs the game by it, are told.
 pub(crate) fn report(account: &str, appid: u32, report: AppReport) {
     let s = shared();
-    let _hub = lock(&s.hub);
+    let hub = lock(&s.hub);
     let mut seen = read_seen();
     let key = app_key(account, appid);
     if seen.apps.get(&key).is_some_and(|r| r.session == report.session && r.same(&report)) {
@@ -643,6 +672,8 @@ pub(crate) fn report(account: &str, appid: u32, report: AppReport) {
     seen.plugins.entry(report.session.clone()).or_default().seen_at = Utc::now();
     seen.apps.insert(key, report);
     write_seen(&mut seen);
+    drop(hub);
+    super::changes::notify();
 }
 
 /// A plugin answers request `id`, with what Steam says about the game

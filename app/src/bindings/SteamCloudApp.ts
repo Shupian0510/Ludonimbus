@@ -11,30 +11,9 @@ export type SteamCloudApp = { appid: number, name: string,
  */
 key: string | null, state: SteamCloudState, 
 /**
- * What the window shows of it, as [`StoreStatus::shown`] says.
+ * What is shown of it, as on its page ([`StoreStatus::shown`]).
  */
 shown: SteamCloudShown, 
-/**
- * How Steam's last cloud sync of it went (`synchronized`, …).
- */
-syncState: string | null, 
-/**
- * Its own Steam Cloud switch.
- */
-cloudEnabled: boolean, 
-/**
- * Steam Cloud keeps it ([`AppCloud::used`]).
- */
-cloudUsed: boolean, 
-/**
- * Ludonimbus lets go of it only by giving it back to Steam Cloud first
- * ([`gives_cloud_back`]), as [`StoreStatus::gives_cloud_back`] says.
- */
-givesCloudBack: boolean, 
-/**
- * Its library entry syncs or backs up by itself (not: by hand only).
- */
-autoSync: boolean, 
 /**
  * Its icon as Steam keeps it ([`crate::steamlibcache`]), filled in by
  * the app.

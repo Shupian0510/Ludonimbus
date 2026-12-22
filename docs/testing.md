@@ -37,7 +37,7 @@ node --test scripts/check-engineering.test.mjs
 | 发布 | [发布流程](release-process.md)和当期清单。前面都通过也不能省略 |
 
 - 完整回归想少等几分钟，可以让几个测试一起跑。在 Windows 上先执行一次 `./scripts/install-nextest.ps1`，以后用 `cargo nextest run --no-fail-fast --workspace --exclude ludonimbus-app` 代替 AGENTS.md 里的 `cargo test`。跑的测试相同，只少文档测试。开发机上执行从 4 分 10 秒降到 1 分 17 秒。PR 的 Windows 检查也这样跑，其他检查仍用原命令，原因见 [E2](roadmap/engineering-efficiency.md#e2)。
-- Steam 装的游戏能处在哪些状态，列在 [steam_choices.json](../crates/core/tests/fixtures/steam_choices.json)：有没有插件、Steam 有没有在这台设备上同步过它、Steam 云开没开、选的是哪一项，每种一行，写着页面和列表显示什么、实际由谁同步、每个选项通向哪一行、不再管理会怎样。核心的 `cargo test -p ludonimbus-core --test steam_cloud steam_choices` 用假的 Steam 把游戏带到每一行，照着切换一遍；界面的测试按同一张表核对选项做什么、页面和确认框说什么。加状态或改规则时先改这张表。
+- Steam 装的游戏能处在哪些状态，列在 [steam_choices.json](../crates/core/tests/fixtures/steam_choices.json)：有没有插件、Steam 有没有在这台设备上同步过它、Steam 云开没开、选的是哪一项，每种一行，写着页面和列表显示什么、实际由谁同步、每个选项通向哪一行、不再管理会怎样。核心的 `cargo test -p ludonimbus-core --test steam_cloud steam_choices` 用假的 Steam 把游戏带到每一行，照着切换一遍，每次都让另一台设备上传新存档，看这台拿不拿得到。界面的测试按同一张表核对选项做什么，页面、确认框和提示说的是不是实际情况。表里没列的输入组合（插件说过什么、文件新旧、条目里的记号，含旧版本留下的）由核心的单元测试 `whatever_is_known_the_rules_agree` 全部走一遍，核对各条规则互不矛盾。加状态或改规则时先改这张表。
 - 界面按 [UI 验证清单](ui-design.md)检查中英文、窄窗、键盘和隐藏窗口。手柄专测高亮、返回、屏幕键盘、弹窗和焦点恢复。
 - 在 plugin-decky 目录执行 `npm ci`、`npm run check`、`npm test`、`npm run build` 和 `python3 -m unittest test_main`。收藏夹测试覆盖两个插件。在 plugin-millennium 目录执行 `npm ci`、`npm run check`、`npm run build`，或在 Windows 按开发说明打包。
 - 自动测试使用临时数据目录、假的 Steam、临时游戏和内存或临时文件夹云盘。测试会同时运行，文件只写进自己的临时目录，端口绑定 0 让系统分配，模拟的服务器先读完请求再回答。设置 LUDONIMBUS_HOME 的用例共享进程环境，需隔离或串行并还原，核心的单元测试用 `paths::TestEnv`。偶发失败要找到原因，不能靠重跑通过。构建通过不能证明按钮提交的意图正确。

@@ -392,7 +392,7 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
             action = hold(action, Skip::SteamCloud, &|a| backup_only(game, a, &loc, &seen));
         }
         if cant_tell {
-            action = hold(action, Skip::SteamCloud, &|a| upload_only(&game.key, a));
+            action = hold(action, Skip::SteamCloudUnsure, &|a| upload_only(&game.key, a));
         }
         if upload || only_uploads(game, trigger) {
             action = hold(action, Skip::NotByItself, &|a| upload_only(&game.key, a));

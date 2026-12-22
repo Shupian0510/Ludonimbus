@@ -209,9 +209,10 @@ fn steam_cloud(cmd: SteamCloudCmd) -> Result<()> {
                     format!("{:?}", a.state),
                     a.sync_state.unwrap_or_else(|| "-".into()),
                     match a.shown.cloud {
-                        steamcloud::Mark::None => "[没有 Steam 云] ",
-                        steamcloud::Mark::Off => "[Steam 云已关] ",
-                        steamcloud::Mark::On => "",
+                        steamcloud::Cloud::None => "[没有 Steam 云] ",
+                        steamcloud::Cloud::Off => "[Steam 云已关] ",
+                        steamcloud::Cloud::Unsure => "[Steam 云说不准] ",
+                        steamcloud::Cloud::On => "",
                     },
                     a.key.map(|k| format!("[已添加: {k}]")).unwrap_or_default()
                 );

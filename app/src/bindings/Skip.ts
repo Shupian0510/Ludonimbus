@@ -5,4 +5,4 @@
  * writing it into the saves here ([`Outcome::Skipped`]). The user can
  * still take it; the app says first what this reason means for it.
  */
-export type Skip = { "kind": "steamCloud" } | { "kind": "xboxContainers" } | { "kind": "tooNew", version: string, } | { "kind": "notByItself" } | { "kind": "savesMissing" };
+export type Skip = { "kind": "steamCloud" } | { "kind": "steamCloudUnsure" } | { "kind": "xboxContainers" } | { "kind": "tooNew", version: string, } | { "kind": "notByItself" } | { "kind": "savesMissing" };

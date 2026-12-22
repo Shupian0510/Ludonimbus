@@ -1,43 +1,33 @@
 {
   "about": [
-    "Every way a game Steam installed can stand in Ludonimbus: what the window shows of it, who really syncs it, and where each choice of its control leads (不备份 | 备份 | 同步, or 不管 | 同步), with a Steam plugin connected and without one.",
-    "Gone through from both sides (docs/testing.md): crates/core/tests/steam_cloud.rs brings a game to each of the rows on a fake Steam, compares what the game's page (`status`) and the list of Steam's games (`apps`) are told, carries out every choice, and lets the background look at it; app/test_steam_cloud_back.mjs has the window work out from `status` what a choice does and what the page and the confirmations say.",
+    "Every way a game Steam installed can stand in Ludonimbus: what the window is told of it, who really syncs it, and where each choice of its control leads (不备份 | 备份 | 同步, or 不管 | 同步), with a Steam plugin connected and without one.",
+    "Gone through from both sides (docs/testing.md): crates/core/tests/steam_cloud.rs brings a game to each of the rows on a fake Steam, compares what the game's page (`status`) and the list of Steam's games (`apps`) are told, carries out every choice, and lets the background look at it; app/test_steam_cloud_back.mjs has the window work out from `status` what a choice does and what the page and the confirmations say. That the rules hold for every other combination of what Ludonimbus and Steam know is gone through there as well, without a row for each.",
     "`games`: how Steam knows the game. `syncedHere`: it has Steam Cloud, and Steam synced it on this device. `notSyncedHere`: it has Steam Cloud, and Steam never synced it here. `noSteamCloud`: it has none.",
     "A value that isn't the same for all of them is an object with one for each of `games`; one that depends on the plugin has `withPlugin` and `noPlugin`. `only` says that a row is there with a plugin or without one alone. `defaults` goes for the `status` of every row that doesn't say otherwise.",
-    "`syncs`: who keeps the saves the same between devices: `ludonimbus`, `steam`, `nobody`, or `uploadsOnly` (Ludonimbus, but nothing comes here while it can't be told whether Steam Cloud is still off).",
-    "`notice`: what the page says under the control (`steamNotice`). `takingOver`: the steps the take-over dialog shows (`takeOverSteps`). `choices`: `first` is what is done before auto-sync is set (`steamPlan`), `to` the row it leads to. `adds`: the row a game that isn't in the library yet is added as. `background`: the row it is in once the background looked at it, or a sync began, where that differs. `written`: the row once Steam wrote its settings files, where that differs. `removal`: what the confirmation of 不再管理 says of Steam Cloud, and what becomes of it."
+    "`syncs`: who really keeps the saves the same between devices: `ludonimbus`, `steam`, `nobody`, or `uploadsOnly` (Ludonimbus, but nothing comes here while it can't be told whether Steam Cloud is still off). What the page says is `status.shown.syncs`.",
+    "`choices`: the row each of the other choices leads to; what is done first is `status.first`. `fails`: one that can't be carried out, and changes nothing. `adds`: the row a game that isn't in the library yet is added as. `background`: the row it is in once the background looked at it, or a sync began, where that differs. `written`: the row once Steam wrote its settings files, where that differs. `found`: the row once Steam's folder is there again. `leaves`: what becomes of Steam Cloud when the game leaves the library; what the confirmation says of it is `status.leaving`."
   ],
-  "defaults": {
-    "globalEnabled": true,
-    "cloudBackUnsure": false,
-    "synchronized": { "withPlugin": true, "noPlugin": { "syncedHere": true, "notSyncedHere": false, "noSteamCloud": false } }
-  },
+  "defaults": { "shown": { "allOff": false, "unsure": null }, "account": "on", "turnsOn": false },
   "rows": [
     {
       "at": "new",
       "is": "Not in the library yet.",
       "games": ["syncedHere", "notSyncedHere"],
-      "status": { "mode": "steam", "shown": { "now": "none", "cloudChoices": true, "cloud": "on" }, "cloudUsed": true, "cloudEnabled": true, "givesCloudBack": false },
+      "status": { "mode": "steam", "shown": { "now": "none", "cloudChoices": true, "cloud": "on", "syncs": "steamCloud" } },
       "adds": "backup"
     },
     {
       "at": "newOff",
       "is": "Not in the library yet, its Steam Cloud turned off by the user.",
       "games": ["syncedHere", "notSyncedHere"],
-      "status": {
-        "mode": "steam",
-        "shown": { "now": "none", "cloudChoices": { "syncedHere": true, "notSyncedHere": false }, "cloud": "off" },
-        "cloudUsed": { "syncedHere": true, "notSyncedHere": false },
-        "cloudEnabled": false,
-        "givesCloudBack": false
-      },
+      "status": { "mode": "steam", "shown": { "now": "none", "cloudChoices": { "syncedHere": true, "notSyncedHere": false }, "cloud": "off", "syncs": "off" } },
       "adds": { "syncedHere": "backupOff", "notSyncedHere": "own" }
     },
     {
       "at": "newWithout",
       "is": "Not in the library yet, without Steam Cloud.",
       "games": ["noSteamCloud"],
-      "status": { "mode": "steam", "shown": { "now": "none", "cloudChoices": false, "cloud": "none" }, "cloudUsed": false, "cloudEnabled": true, "givesCloudBack": false },
+      "status": { "mode": "steam", "shown": { "now": "none", "cloudChoices": false, "cloud": "none", "syncs": "noCloud" } },
       "adds": "own"
     },
     {
@@ -46,17 +36,14 @@
       "games": ["syncedHere", "notSyncedHere"],
       "status": {
         "mode": "backup",
-        "shown": { "now": "backup", "cloudChoices": true, "cloud": "on" },
-        "cloudUsed": true,
-        "cloudEnabled": true,
-        "givesCloudBack": false,
-        "cloudOffForLudonimbus": false
+        "shown": { "now": "backup", "cloudChoices": true, "cloud": "on", "syncs": "steamCloud" },
+        "first": { "none": null, "backup": null, "sync": "takeOver" },
+        "synced": { "withPlugin": true, "noPlugin": { "syncedHere": true, "notSyncedHere": false } },
+        "leaving": "asItIs"
       },
       "syncs": "steam",
-      "notice": null,
-      "takingOver": { "ask": { "withPlugin": true, "noPlugin": false }, "synced": { "withPlugin": true, "noPlugin": { "syncedHere": true, "notSyncedHere": false } }, "off": false },
-      "choices": { "none": { "first": null, "to": "none" }, "sync": { "first": "takeOver", "to": "sync" } },
-      "removal": { "says": null, "back": "asItWas" }
+      "choices": { "none": "none", "sync": "sync" },
+      "leaves": "asItWas"
     },
     {
       "at": "backupOff",
@@ -64,17 +51,15 @@
       "games": ["syncedHere", "notSyncedHere"],
       "status": {
         "mode": "backup",
-        "shown": { "now": "backup", "cloudChoices": true, "cloud": "off" },
-        "cloudUsed": { "syncedHere": true, "notSyncedHere": false },
-        "cloudEnabled": false,
-        "givesCloudBack": false,
-        "cloudOffForLudonimbus": false
+        "shown": { "now": "backup", "cloudChoices": true, "cloud": "off", "syncs": "off" },
+        "first": { "none": null, "backup": null, "sync": "takeOver" },
+        "synced": { "syncedHere": true, "notSyncedHere": { "withPlugin": true, "noPlugin": null } },
+        "turnsOn": { "withPlugin": true, "noPlugin": false },
+        "leaving": "staysOff"
       },
       "syncs": "nobody",
-      "notice": "off",
-      "takingOver": { "ask": false, "synced": { "syncedHere": true, "notSyncedHere": null }, "off": true },
-      "choices": { "none": { "first": null, "to": "noneOff" }, "sync": { "first": "takeOver", "to": "sync" } },
-      "removal": { "says": "removeCloudStaysOff", "back": "asItWas" }
+      "choices": { "none": "noneOff", "sync": "sync" },
+      "leaves": "asItWas"
     },
     {
       "at": "none",
@@ -82,17 +67,14 @@
       "games": ["syncedHere", "notSyncedHere"],
       "status": {
         "mode": "steam",
-        "shown": { "now": "none", "cloudChoices": true, "cloud": "on" },
-        "cloudUsed": true,
-        "cloudEnabled": true,
-        "givesCloudBack": false,
-        "cloudOffForLudonimbus": false
+        "shown": { "now": "none", "cloudChoices": true, "cloud": "on", "syncs": "steamCloud" },
+        "first": { "none": null, "backup": null, "sync": "takeOver" },
+        "synced": { "withPlugin": true, "noPlugin": { "syncedHere": true, "notSyncedHere": false } },
+        "leaving": "asItIs"
       },
       "syncs": "steam",
-      "notice": null,
-      "takingOver": { "ask": { "withPlugin": true, "noPlugin": false }, "synced": { "withPlugin": true, "noPlugin": { "syncedHere": true, "notSyncedHere": false } }, "off": false },
-      "choices": { "backup": { "first": null, "to": "backup" }, "sync": { "first": "takeOver", "to": "sync" } },
-      "removal": { "says": null, "back": "asItWas" }
+      "choices": { "backup": "backup", "sync": "sync" },
+      "leaves": "asItWas"
     },
     {
       "at": "noneOff",
@@ -100,17 +82,15 @@
       "games": ["syncedHere", "notSyncedHere"],
       "status": {
         "mode": "steam",
-        "shown": { "now": "none", "cloudChoices": true, "cloud": "off" },
-        "cloudUsed": { "syncedHere": true, "notSyncedHere": false },
-        "cloudEnabled": false,
-        "givesCloudBack": false,
-        "cloudOffForLudonimbus": false
+        "shown": { "now": "none", "cloudChoices": true, "cloud": "off", "syncs": "off" },
+        "first": { "none": null, "backup": null, "sync": "takeOver" },
+        "synced": { "syncedHere": true, "notSyncedHere": { "withPlugin": true, "noPlugin": null } },
+        "turnsOn": { "withPlugin": true, "noPlugin": false },
+        "leaving": "staysOff"
       },
       "syncs": "nobody",
-      "notice": "offLeft",
-      "takingOver": { "ask": false, "synced": { "syncedHere": true, "notSyncedHere": null }, "off": true },
-      "choices": { "backup": { "first": null, "to": "backupOff" }, "sync": { "first": "takeOver", "to": "sync" } },
-      "removal": { "says": "removeCloudStaysOff", "back": "asItWas" }
+      "choices": { "backup": "backupOff", "sync": "sync" },
+      "leaves": "asItWas"
     },
     {
       "at": "sync",
@@ -118,19 +98,15 @@
       "games": ["syncedHere", "notSyncedHere"],
       "status": {
         "mode": "managed",
-        "shown": { "now": "sync", "cloudChoices": true, "cloud": "off" },
-        "cloudUsed": { "syncedHere": true, "notSyncedHere": false },
-        "cloudEnabled": false,
-        "givesCloudBack": true,
-        "cloudOffForLudonimbus": true
+        "shown": { "now": "sync", "cloudChoices": true, "cloud": "off", "syncs": "ludonimbus" },
+        "first": { "none": "giveBack", "backup": "giveBack", "sync": null },
+        "synced": { "syncedHere": true, "notSyncedHere": { "withPlugin": true, "noPlugin": null } },
+        "turnsOn": { "withPlugin": true, "noPlugin": false },
+        "leaving": { "withPlugin": "turnsOn", "noPlugin": "turnOn" }
       },
       "syncs": "ludonimbus",
-      "notice": null,
-      "choices": {
-        "none": { "first": "giveBack", "to": { "withPlugin": "none", "noPlugin": "noneOff" } },
-        "backup": { "first": "giveBack", "to": { "withPlugin": "backup", "noPlugin": "backupOff" } }
-      },
-      "removal": { "says": { "withPlugin": "removeCloudOn", "noPlugin": "removeCloudOff" }, "back": { "withPlugin": "on", "noPlugin": "off" } }
+      "choices": { "none": { "withPlugin": "none", "noPlugin": "noneOff" }, "backup": { "withPlugin": "backup", "noPlugin": "backupOff" } },
+      "leaves": { "withPlugin": "on", "noPlugin": "off" }
     },
     {
       "at": "halfway",
@@ -138,17 +114,63 @@
       "games": ["syncedHere", "notSyncedHere"],
       "status": {
         "mode": "backup",
-        "shown": { "now": "backup", "cloudChoices": true, "cloud": "off" },
-        "cloudUsed": { "syncedHere": true, "notSyncedHere": false },
-        "cloudEnabled": false,
-        "givesCloudBack": true,
-        "cloudOffForLudonimbus": true
+        "shown": { "now": "backup", "cloudChoices": true, "cloud": "off", "syncs": "halfway" },
+        "first": { "none": "giveBack", "backup": "giveBack", "sync": "takeOver" },
+        "synced": { "syncedHere": true, "notSyncedHere": { "withPlugin": true, "noPlugin": null } },
+        "turnsOn": { "withPlugin": true, "noPlugin": false },
+        "leaving": { "withPlugin": "turnsOn", "noPlugin": "turnOn" }
       },
       "syncs": "nobody",
-      "notice": "halfway",
-      "takingOver": { "ask": false, "synced": { "syncedHere": true, "notSyncedHere": null }, "off": true },
-      "choices": { "none": { "first": "giveBack", "to": { "withPlugin": "none", "noPlugin": "noneOff" } }, "sync": { "first": "takeOver", "to": "sync" } },
-      "removal": { "says": { "withPlugin": "removeCloudOn", "noPlugin": "removeCloudOff" }, "back": { "withPlugin": "on", "noPlugin": "off" } }
+      "choices": { "none": { "withPlugin": "none", "noPlugin": "noneOff" }, "sync": "sync" },
+      "leaves": { "withPlugin": "on", "noPlugin": "off" }
+    },
+    {
+      "at": "halfwayOn",
+      "is": "The same, and the user turned its Steam Cloud on in Steam since: that it was off for Ludonimbus's sake is noted until the next look at it.",
+      "games": ["syncedHere", "notSyncedHere"],
+      "status": {
+        "mode": "backup",
+        "shown": { "now": "backup", "cloudChoices": true, "cloud": "on", "syncs": "steamCloud" },
+        "first": { "none": "giveBack", "backup": "giveBack", "sync": "takeOver" },
+        "synced": { "withPlugin": true, "noPlugin": { "syncedHere": true, "notSyncedHere": false } },
+        "leaving": "asItIs"
+      },
+      "syncs": "steam",
+      "choices": { "none": "none", "sync": "sync" },
+      "background": "backup",
+      "leaves": "asItWas"
+    },
+    {
+      "at": "halfwayNone",
+      "is": "A hand-over that went no further, as in halfway, of a game that was left to Steam Cloud (不备份).",
+      "games": ["syncedHere", "notSyncedHere"],
+      "status": {
+        "mode": "steam",
+        "shown": { "now": "none", "cloudChoices": true, "cloud": "off", "syncs": "halfway" },
+        "first": { "none": "giveBack", "backup": "giveBack", "sync": "takeOver" },
+        "synced": { "syncedHere": true, "notSyncedHere": { "withPlugin": true, "noPlugin": null } },
+        "turnsOn": { "withPlugin": true, "noPlugin": false },
+        "leaving": { "withPlugin": "turnsOn", "noPlugin": "turnOn" }
+      },
+      "syncs": "nobody",
+      "choices": { "backup": { "withPlugin": "backup", "noPlugin": "backupOff" }, "sync": "sync" },
+      "leaves": { "withPlugin": "on", "noPlugin": "off" }
+    },
+    {
+      "at": "halfwayNoneOn",
+      "is": "The same, and the user turned its Steam Cloud on in Steam since, as in halfwayOn.",
+      "games": ["syncedHere", "notSyncedHere"],
+      "status": {
+        "mode": "steam",
+        "shown": { "now": "none", "cloudChoices": true, "cloud": "on", "syncs": "steamCloud" },
+        "first": { "none": "giveBack", "backup": "giveBack", "sync": "takeOver" },
+        "synced": { "withPlugin": true, "noPlugin": { "syncedHere": true, "notSyncedHere": false } },
+        "leaving": "asItIs"
+      },
+      "syncs": "steam",
+      "choices": { "backup": "backup", "sync": "sync" },
+      "background": "none",
+      "leaves": "asItWas"
     },
     {
       "at": "unsynced",
@@ -156,20 +178,15 @@
       "games": ["syncedHere"],
       "status": {
         "mode": "unsynced",
-        "shown": { "now": "unsynced", "cloudChoices": true, "cloud": "off" },
-        "cloudUsed": true,
-        "cloudEnabled": false,
-        "givesCloudBack": true,
-        "cloudOffForLudonimbus": true
+        "shown": { "now": "unsynced", "cloudChoices": true, "cloud": "off", "syncs": "stopped" },
+        "first": { "none": "giveBack", "backup": "giveBack", "sync": null },
+        "synced": true,
+        "turnsOn": { "withPlugin": true, "noPlugin": false },
+        "leaving": { "withPlugin": "turnsOn", "noPlugin": "turnOn" }
       },
       "syncs": "nobody",
-      "notice": "unsynced",
-      "choices": {
-        "none": { "first": "giveBack", "to": { "withPlugin": "none", "noPlugin": "noneOff" } },
-        "backup": { "first": "giveBack", "to": { "withPlugin": "backup", "noPlugin": "backupOff" } },
-        "sync": { "first": null, "to": "sync" }
-      },
-      "removal": { "says": { "withPlugin": "removeCloudOn", "noPlugin": "removeCloudOff" }, "back": { "withPlugin": "on", "noPlugin": "off" } }
+      "choices": { "none": { "withPlugin": "none", "noPlugin": "noneOff" }, "backup": { "withPlugin": "backup", "noPlugin": "backupOff" }, "sync": "sync" },
+      "leaves": { "withPlugin": "on", "noPlugin": "off" }
     },
     {
       "at": "unsyncedOn",
@@ -177,18 +194,15 @@
       "games": ["syncedHere"],
       "status": {
         "mode": "unsynced",
-        "shown": { "now": "none", "cloudChoices": true, "cloud": "on" },
-        "cloudUsed": true,
-        "cloudEnabled": true,
-        "givesCloudBack": true,
-        "cloudOffForLudonimbus": false
+        "shown": { "now": "none", "cloudChoices": true, "cloud": "on", "syncs": "steamCloud" },
+        "first": { "none": "giveBack", "backup": "giveBack", "sync": "takeOver" },
+        "synced": true,
+        "leaving": "asItIs"
       },
       "syncs": "steam",
-      "notice": null,
-      "takingOver": { "ask": { "withPlugin": true, "noPlugin": false }, "synced": true, "off": false },
-      "choices": { "backup": { "first": "giveBack", "to": "backup" }, "sync": { "first": "takeOver", "to": "sync" } },
+      "choices": { "backup": "backup", "sync": "sync" },
       "background": "none",
-      "removal": { "says": null, "back": "asItWas" }
+      "leaves": "asItWas"
     },
     {
       "at": "syncOn",
@@ -196,17 +210,15 @@
       "games": ["syncedHere", "notSyncedHere"],
       "status": {
         "mode": "managed",
-        "shown": { "now": "sync", "cloudChoices": true, "cloud": "on" },
-        "cloudUsed": true,
-        "cloudEnabled": true,
-        "givesCloudBack": true,
-        "cloudOffForLudonimbus": false
+        "shown": { "now": "sync", "cloudChoices": true, "cloud": "on", "syncs": "steamCloudAgain" },
+        "first": { "none": "giveBack", "backup": "giveBack", "sync": "takeOver" },
+        "synced": { "withPlugin": true, "noPlugin": { "syncedHere": true, "notSyncedHere": false } },
+        "leaving": "asItIs"
       },
       "syncs": "steam",
-      "notice": "onAgain",
-      "choices": { "none": { "first": "giveBack", "to": "none" }, "backup": { "first": "giveBack", "to": "backup" } },
+      "choices": { "none": "none", "backup": "backup" },
       "background": "backup",
-      "removal": { "says": null, "back": "asItWas" }
+      "leaves": "asItWas"
     },
     {
       "at": "own",
@@ -214,16 +226,15 @@
       "games": ["notSyncedHere", "noSteamCloud"],
       "status": {
         "mode": "managed",
-        "shown": { "now": "sync", "cloudChoices": false, "cloud": { "notSyncedHere": "off", "noSteamCloud": "none" } },
-        "cloudUsed": false,
-        "cloudEnabled": { "notSyncedHere": false, "noSteamCloud": true },
-        "givesCloudBack": false,
-        "cloudOffForLudonimbus": false
+        "shown": { "now": "sync", "cloudChoices": false, "cloud": { "notSyncedHere": "off", "noSteamCloud": "none" }, "syncs": "ludonimbus" },
+        "first": { "none": null, "backup": "giveBack", "sync": null },
+        "synced": { "notSyncedHere": { "withPlugin": true, "noPlugin": null }, "noSteamCloud": null },
+        "turnsOn": { "notSyncedHere": { "withPlugin": true, "noPlugin": false }, "noSteamCloud": false },
+        "leaving": { "notSyncedHere": "staysOff", "noSteamCloud": "asItIs" }
       },
       "syncs": "ludonimbus",
-      "notice": null,
-      "choices": { "none": { "first": null, "to": "left" } },
-      "removal": { "says": { "notSyncedHere": "removeCloudStaysOff", "noSteamCloud": null }, "back": "asItWas" }
+      "choices": { "none": "left" },
+      "leaves": "asItWas"
     },
     {
       "at": "left",
@@ -231,16 +242,20 @@
       "games": ["notSyncedHere", "noSteamCloud"],
       "status": {
         "mode": "unsynced",
-        "shown": { "now": "none", "cloudChoices": false, "cloud": { "notSyncedHere": "off", "noSteamCloud": "none" } },
-        "cloudUsed": false,
-        "cloudEnabled": { "notSyncedHere": false, "noSteamCloud": true },
-        "givesCloudBack": false,
-        "cloudOffForLudonimbus": false
+        "shown": {
+          "now": "none",
+          "cloudChoices": false,
+          "cloud": { "notSyncedHere": "off", "noSteamCloud": "none" },
+          "syncs": { "notSyncedHere": "off", "noSteamCloud": "noCloud" }
+        },
+        "first": { "none": null, "backup": "giveBack", "sync": null },
+        "synced": { "notSyncedHere": { "withPlugin": true, "noPlugin": null }, "noSteamCloud": null },
+        "turnsOn": { "notSyncedHere": { "withPlugin": true, "noPlugin": false }, "noSteamCloud": false },
+        "leaving": { "notSyncedHere": "staysOff", "noSteamCloud": "asItIs" }
       },
       "syncs": "nobody",
-      "notice": null,
-      "choices": { "sync": { "first": null, "to": "own" } },
-      "removal": { "says": { "notSyncedHere": "removeCloudStaysOff", "noSteamCloud": null }, "back": "asItWas" }
+      "choices": { "sync": "own" },
+      "leaves": "asItWas"
     },
     {
       "at": "ownOn",
@@ -248,17 +263,15 @@
       "games": ["notSyncedHere"],
       "status": {
         "mode": "managed",
-        "shown": { "now": "sync", "cloudChoices": true, "cloud": "on" },
-        "cloudUsed": true,
-        "cloudEnabled": true,
-        "givesCloudBack": false,
-        "cloudOffForLudonimbus": false
+        "shown": { "now": "sync", "cloudChoices": true, "cloud": "on", "syncs": "steamCloudAgain" },
+        "first": { "none": "giveBack", "backup": "giveBack", "sync": "takeOver" },
+        "synced": { "withPlugin": true, "noPlugin": false },
+        "leaving": "asItIs"
       },
       "syncs": "steam",
-      "notice": "onAgain",
-      "choices": { "none": { "first": "giveBack", "to": "none" }, "backup": { "first": "giveBack", "to": "backup" } },
+      "choices": { "none": "none", "backup": "backup" },
       "background": "backup",
-      "removal": { "says": null, "back": "asItWas" }
+      "leaves": "asItWas"
     },
     {
       "at": "leftOn",
@@ -266,18 +279,15 @@
       "games": ["notSyncedHere"],
       "status": {
         "mode": "unsynced",
-        "shown": { "now": "none", "cloudChoices": true, "cloud": "on" },
-        "cloudUsed": true,
-        "cloudEnabled": true,
-        "givesCloudBack": false,
-        "cloudOffForLudonimbus": false
+        "shown": { "now": "none", "cloudChoices": true, "cloud": "on", "syncs": "steamCloud" },
+        "first": { "none": "giveBack", "backup": "giveBack", "sync": "takeOver" },
+        "synced": { "withPlugin": true, "noPlugin": false },
+        "leaving": "asItIs"
       },
       "syncs": "steam",
-      "notice": null,
-      "takingOver": { "ask": { "withPlugin": true, "noPlugin": false }, "synced": { "withPlugin": true, "noPlugin": false }, "off": false },
-      "choices": { "backup": { "first": "giveBack", "to": "backup" }, "sync": { "first": "takeOver", "to": { "withPlugin": "sync", "noPlugin": "own" } } },
+      "choices": { "backup": "backup", "sync": { "withPlugin": "sync", "noPlugin": "own" } },
       "background": "none",
-      "removal": { "says": null, "back": "asItWas" }
+      "leaves": "asItWas"
     },
     {
       "at": "assumed",
@@ -285,17 +295,14 @@
       "games": ["noSteamCloud"],
       "status": {
         "mode": "backup",
-        "shown": { "now": "backup", "cloudChoices": true, "cloud": "none" },
-        "cloudUsed": false,
-        "cloudEnabled": true,
-        "givesCloudBack": false,
-        "cloudOffForLudonimbus": false
+        "shown": { "now": "backup", "cloudChoices": true, "cloud": "none", "syncs": "noCloud" },
+        "first": { "none": null, "backup": null, "sync": "takeOver" },
+        "synced": null,
+        "leaving": "asItIs"
       },
       "syncs": "nobody",
-      "notice": "noCloud",
-      "takingOver": { "ask": false, "synced": null, "off": null },
-      "choices": { "none": { "first": null, "to": "assumedNone" }, "sync": { "first": "takeOver", "to": "assumedSync" } },
-      "removal": { "says": null, "back": "asItWas" }
+      "choices": { "none": "assumedNone", "sync": "assumedSync" },
+      "leaves": "asItWas"
     },
     {
       "at": "assumedNone",
@@ -303,17 +310,14 @@
       "games": ["noSteamCloud"],
       "status": {
         "mode": "steam",
-        "shown": { "now": "none", "cloudChoices": true, "cloud": "none" },
-        "cloudUsed": false,
-        "cloudEnabled": true,
-        "givesCloudBack": false,
-        "cloudOffForLudonimbus": false
+        "shown": { "now": "none", "cloudChoices": true, "cloud": "none", "syncs": "noCloud" },
+        "first": { "none": null, "backup": null, "sync": "takeOver" },
+        "synced": null,
+        "leaving": "asItIs"
       },
       "syncs": "nobody",
-      "notice": "noCloudLeft",
-      "takingOver": { "ask": false, "synced": null, "off": null },
-      "choices": { "backup": { "first": null, "to": "assumed" }, "sync": { "first": "takeOver", "to": "assumedSync" } },
-      "removal": { "says": null, "back": "asItWas" }
+      "choices": { "backup": "assumed", "sync": "assumedSync" },
+      "leaves": "asItWas"
     },
     {
       "at": "assumedSync",
@@ -321,16 +325,14 @@
       "games": ["noSteamCloud"],
       "status": {
         "mode": "managed",
-        "shown": { "now": "sync", "cloudChoices": true, "cloud": "none" },
-        "cloudUsed": false,
-        "cloudEnabled": true,
-        "givesCloudBack": true,
-        "cloudOffForLudonimbus": false
+        "shown": { "now": "sync", "cloudChoices": true, "cloud": "none", "syncs": "ludonimbus" },
+        "first": { "none": "giveBack", "backup": "giveBack", "sync": null },
+        "synced": null,
+        "leaving": "asItIs"
       },
       "syncs": "ludonimbus",
-      "notice": null,
-      "choices": { "none": { "first": "giveBack", "to": "assumedNone" }, "backup": { "first": "giveBack", "to": "assumed" } },
-      "removal": { "says": null, "back": "asItWas" }
+      "choices": { "none": "assumedNone", "backup": "assumed" },
+      "leaves": "asItWas"
     },
     {
       "at": "syncStale",
@@ -339,17 +341,15 @@
       "only": "noPlugin",
       "status": {
         "mode": "managed",
-        "shown": { "now": "sync", "cloudChoices": true, "cloud": "off" },
-        "cloudUsed": true,
-        "cloudEnabled": true,
-        "givesCloudBack": true,
-        "cloudOffForLudonimbus": true
+        "shown": { "now": "sync", "cloudChoices": true, "cloud": "unsure", "unsure": "notWritten", "syncs": "uploadsOnly" },
+        "first": { "none": "giveBack", "backup": "giveBack", "sync": null },
+        "synced": { "syncedHere": true, "notSyncedHere": false },
+        "leaving": "look"
       },
       "syncs": "uploadsOnly",
-      "notice": "unsure",
-      "choices": { "none": { "first": "giveBack", "to": "noneStale" }, "backup": { "first": "giveBack", "to": "backupStale" } },
+      "choices": { "none": "noneStale", "backup": "backupStale" },
       "written": "sync",
-      "removal": { "says": "removeCloudOff", "back": "off" }
+      "leaves": "off"
     },
     {
       "at": "backupStale",
@@ -358,18 +358,15 @@
       "only": "noPlugin",
       "status": {
         "mode": "backup",
-        "shown": { "now": "backup", "cloudChoices": true, "cloud": "off" },
-        "cloudUsed": true,
-        "cloudEnabled": true,
-        "givesCloudBack": false,
-        "cloudOffForLudonimbus": false
+        "shown": { "now": "backup", "cloudChoices": true, "cloud": "unsure", "unsure": "notWritten", "syncs": "unsure" },
+        "first": { "none": null, "backup": null, "sync": "takeOver" },
+        "synced": { "syncedHere": true, "notSyncedHere": false },
+        "leaving": "look"
       },
       "syncs": "nobody",
-      "notice": "off",
-      "takingOver": { "ask": false, "synced": { "syncedHere": true, "notSyncedHere": false }, "off": false },
-      "choices": { "none": { "first": null, "to": "noneStale" }, "sync": { "first": "takeOver", "to": "sync" } },
+      "choices": { "none": "noneStale", "sync": "sync" },
       "written": "backupOff",
-      "removal": { "says": "removeCloudStaysOff", "back": "asItWas" }
+      "leaves": "asItWas"
     },
     {
       "at": "noneStale",
@@ -378,18 +375,15 @@
       "only": "noPlugin",
       "status": {
         "mode": "steam",
-        "shown": { "now": "none", "cloudChoices": true, "cloud": "off" },
-        "cloudUsed": true,
-        "cloudEnabled": true,
-        "givesCloudBack": false,
-        "cloudOffForLudonimbus": false
+        "shown": { "now": "none", "cloudChoices": true, "cloud": "unsure", "unsure": "notWritten", "syncs": "unsure" },
+        "first": { "none": null, "backup": null, "sync": "takeOver" },
+        "synced": { "syncedHere": true, "notSyncedHere": false },
+        "leaving": "look"
       },
       "syncs": "nobody",
-      "notice": "offLeft",
-      "takingOver": { "ask": false, "synced": { "syncedHere": true, "notSyncedHere": false }, "off": false },
-      "choices": { "backup": { "first": null, "to": "backupStale" }, "sync": { "first": "takeOver", "to": "sync" } },
+      "choices": { "backup": "backupStale", "sync": "sync" },
       "written": "noneOff",
-      "removal": { "says": "removeCloudStaysOff", "back": "asItWas" }
+      "leaves": "asItWas"
     },
     {
       "at": "halfwayStale",
@@ -398,18 +392,104 @@
       "only": "noPlugin",
       "status": {
         "mode": "backup",
-        "shown": { "now": "backup", "cloudChoices": true, "cloud": "off" },
-        "cloudUsed": true,
-        "cloudEnabled": true,
-        "givesCloudBack": true,
-        "cloudOffForLudonimbus": true
+        "shown": { "now": "backup", "cloudChoices": true, "cloud": "unsure", "unsure": "notWritten", "syncs": "halfway" },
+        "first": { "none": "giveBack", "backup": "giveBack", "sync": "takeOver" },
+        "synced": { "syncedHere": true, "notSyncedHere": false },
+        "leaving": "look"
       },
       "syncs": "nobody",
-      "notice": "halfwayUnsure",
-      "takingOver": { "ask": false, "synced": { "syncedHere": true, "notSyncedHere": false }, "off": false },
-      "choices": { "none": { "first": "giveBack", "to": "noneStale" }, "sync": { "first": "takeOver", "to": "sync" } },
+      "choices": { "none": "noneStale", "sync": "sync" },
       "written": "halfway",
-      "removal": { "says": "removeCloudOff", "back": "off" }
+      "leaves": "off"
+    },
+    {
+      "at": "halfwayNoneStale",
+      "is": "The same of a game that was left to Steam Cloud (不备份), as in halfwayNone.",
+      "games": ["syncedHere", "notSyncedHere"],
+      "only": "noPlugin",
+      "status": {
+        "mode": "steam",
+        "shown": { "now": "none", "cloudChoices": true, "cloud": "unsure", "unsure": "notWritten", "syncs": "halfway" },
+        "first": { "none": "giveBack", "backup": "giveBack", "sync": "takeOver" },
+        "synced": { "syncedHere": true, "notSyncedHere": false },
+        "leaving": "look"
+      },
+      "syncs": "nobody",
+      "choices": { "backup": "backupStale", "sync": "sync" },
+      "written": "halfwayNone",
+      "leaves": "off"
+    },
+    {
+      "at": "syncGone",
+      "is": "As sync, and Steam's folder isn't there now: its drive isn't connected (#350).",
+      "games": ["syncedHere", "notSyncedHere"],
+      "only": "noPlugin",
+      "status": {
+        "mode": "managed",
+        "shown": { "now": "sync", "cloudChoices": true, "cloud": "unsure", "unsure": "noSteam", "syncs": "uploadsOnly" },
+        "first": { "none": "giveBack", "backup": "giveBack", "sync": null },
+        "synced": false,
+        "account": "unsure",
+        "leaving": "look"
+      },
+      "syncs": "uploadsOnly",
+      "choices": { "none": "noneGone", "backup": "backupGone" },
+      "found": "sync",
+      "leaves": "off"
+    },
+    {
+      "at": "backupGone",
+      "is": "The same, given back and backed up.",
+      "games": ["syncedHere", "notSyncedHere"],
+      "only": "noPlugin",
+      "status": {
+        "mode": "backup",
+        "shown": { "now": "backup", "cloudChoices": true, "cloud": "unsure", "unsure": "noSteam", "syncs": "unsure" },
+        "first": { "none": null, "backup": null, "sync": "takeOver" },
+        "synced": false,
+        "account": "unsure",
+        "leaving": "look"
+      },
+      "syncs": "nobody",
+      "choices": { "none": "noneGone", "sync": { "fails": "backupGone" } },
+      "found": "backupOff",
+      "leaves": "asItWas"
+    },
+    {
+      "at": "noneGone",
+      "is": "The same, set to 不备份.",
+      "games": ["syncedHere", "notSyncedHere"],
+      "only": "noPlugin",
+      "status": {
+        "mode": "steam",
+        "shown": { "now": "none", "cloudChoices": true, "cloud": "unsure", "unsure": "noSteam", "syncs": "unsure" },
+        "first": { "none": null, "backup": null, "sync": "takeOver" },
+        "synced": false,
+        "account": "unsure",
+        "leaving": "look"
+      },
+      "syncs": "nobody",
+      "choices": { "backup": "backupGone", "sync": { "fails": "noneGone" } },
+      "found": "noneOff",
+      "leaves": "asItWas"
+    },
+    {
+      "at": "unsyncedGone",
+      "is": "As unsynced, and Steam's folder isn't there now.",
+      "games": ["syncedHere"],
+      "only": "noPlugin",
+      "status": {
+        "mode": "unsynced",
+        "shown": { "now": "unsynced", "cloudChoices": true, "cloud": "unsure", "unsure": "noSteam", "syncs": "unsure" },
+        "first": { "none": "giveBack", "backup": "giveBack", "sync": null },
+        "synced": false,
+        "account": "unsure",
+        "leaving": "look"
+      },
+      "syncs": "nobody",
+      "choices": { "none": "noneGone", "backup": "backupGone", "sync": "syncGone" },
+      "found": "unsynced",
+      "leaves": "unsure"
     },
     {
       "at": "syncAllOff",
@@ -417,17 +497,15 @@
       "games": ["syncedHere", "notSyncedHere"],
       "status": {
         "mode": "managed",
-        "shown": { "now": "sync", "cloudChoices": true, "cloud": "off" },
-        "cloudUsed": { "syncedHere": true, "notSyncedHere": false },
-        "cloudEnabled": true,
-        "globalEnabled": false,
-        "givesCloudBack": true,
-        "cloudOffForLudonimbus": false
+        "shown": { "now": "sync", "cloudChoices": true, "cloud": "off", "allOff": true, "syncs": "ludonimbus" },
+        "first": { "none": "giveBack", "backup": "giveBack", "sync": null },
+        "synced": { "syncedHere": true, "notSyncedHere": { "withPlugin": true, "noPlugin": null } },
+        "account": "off",
+        "leaving": "allOff"
       },
       "syncs": "ludonimbus",
-      "notice": null,
-      "choices": { "none": { "first": "giveBack", "to": "noneAllOff" }, "backup": { "first": "giveBack", "to": "backupAllOff" } },
-      "removal": { "says": "removeCloudStaysOff", "back": "asItWas" }
+      "choices": { "none": "noneAllOff", "backup": "backupAllOff" },
+      "leaves": "allOff"
     },
     {
       "at": "backupAllOff",
@@ -435,18 +513,15 @@
       "games": ["syncedHere", "notSyncedHere"],
       "status": {
         "mode": "backup",
-        "shown": { "now": "backup", "cloudChoices": true, "cloud": "off" },
-        "cloudUsed": { "syncedHere": true, "notSyncedHere": false },
-        "cloudEnabled": true,
-        "globalEnabled": false,
-        "givesCloudBack": false,
-        "cloudOffForLudonimbus": false
+        "shown": { "now": "backup", "cloudChoices": true, "cloud": "off", "allOff": true, "syncs": "off" },
+        "first": { "none": null, "backup": null, "sync": "takeOver" },
+        "synced": { "syncedHere": true, "notSyncedHere": { "withPlugin": true, "noPlugin": null } },
+        "account": "off",
+        "leaving": "allOff"
       },
       "syncs": "nobody",
-      "notice": "off",
-      "takingOver": { "ask": false, "synced": { "syncedHere": true, "notSyncedHere": null }, "off": true },
-      "choices": { "none": { "first": null, "to": "noneAllOff" }, "sync": { "first": "takeOver", "to": "syncAllOff" } },
-      "removal": { "says": "removeCloudStaysOff", "back": "asItWas" }
+      "choices": { "none": "noneAllOff", "sync": "syncAllOff" },
+      "leaves": "asItWas"
     },
     {
       "at": "noneAllOff",
@@ -454,18 +529,15 @@
       "games": ["syncedHere", "notSyncedHere"],
       "status": {
         "mode": "steam",
-        "shown": { "now": "none", "cloudChoices": true, "cloud": "off" },
-        "cloudUsed": { "syncedHere": true, "notSyncedHere": false },
-        "cloudEnabled": true,
-        "globalEnabled": false,
-        "givesCloudBack": false,
-        "cloudOffForLudonimbus": false
+        "shown": { "now": "none", "cloudChoices": true, "cloud": "off", "allOff": true, "syncs": "off" },
+        "first": { "none": null, "backup": null, "sync": "takeOver" },
+        "synced": { "syncedHere": true, "notSyncedHere": { "withPlugin": true, "noPlugin": null } },
+        "account": "off",
+        "leaving": "allOff"
       },
       "syncs": "nobody",
-      "notice": "offLeft",
-      "takingOver": { "ask": false, "synced": { "syncedHere": true, "notSyncedHere": null }, "off": true },
-      "choices": { "backup": { "first": null, "to": "backupAllOff" }, "sync": { "first": "takeOver", "to": "syncAllOff" } },
-      "removal": { "says": "removeCloudStaysOff", "back": "asItWas" }
+      "choices": { "backup": "backupAllOff", "sync": "syncAllOff" },
+      "leaves": "asItWas"
     }
   ]
 }

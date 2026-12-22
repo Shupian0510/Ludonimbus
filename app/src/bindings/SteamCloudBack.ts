@@ -4,4 +4,4 @@
  * What became of Steam Cloud for a game Steam installed as Ludonimbus let
  * go of it ([`cloud_back`]).
  */
-export type SteamCloudBack = "asItWas" | "on" | "off" | "unsure";
+export type SteamCloudBack = "asItWas" | "on" | "off" | "unsure" | "allOff";

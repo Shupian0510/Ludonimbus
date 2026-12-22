@@ -116,8 +116,11 @@ interface Status extends Shown {
   lastSyncedDevice: string | null;
   conflict: boolean;
   lastError: string | null;
+  /** API 13: see {@link unsynced} and {@link errorOf}. */
+  syncNote?: string | null;
+  autoSync?: boolean;
   lang: string;
-  /** API 4: a game Steam itself installed: "steam", "backup" or "managed"; API 13: "unsynced" (taken over, and Ludonimbus doesn't sync it: nobody does). */
+  /** API 4: a game Steam itself installed: "steam", "backup" or "managed". */
   store?: string | null;
   /** API 4: what is left to do in the background after playing. */
   backlog?: Backlog | null;
@@ -135,6 +138,9 @@ interface Listed extends Shown {
   status: string | null;
   conflict: boolean;
   lastError: string | null;
+  /** API 13. */
+  syncNote?: string | null;
+  autoSync?: boolean;
   lastSyncAt: string | null;
   store: string | null;
   backlog: Backlog | null;
@@ -230,8 +236,8 @@ const TEXT = {
     waitingOff: "不改了",
     addElsewhere: "可以在 Ludonimbus 的「添加游戏」里指定存档位置。",
     steamKeeps: "这个游戏的同步交给 Steam 云。",
-    unsynced: "没有在同步",
-    unsyncedKeeps: "现在没有谁同步这个游戏：Ludonimbus 没在同步，Steam 云也没有。在电脑上 Ludonimbus 的游戏页重新选。",
+    unsynced: "没在同步",
+    unsyncedKeeps: "Ludonimbus 没在同步这个游戏。在 Ludonimbus 的游戏页重新选。",
     backlogUploading: (size: string) => `正在后台上传${size ? `（${size}）` : ""}`,
     backlogWaiting: "没连上，稍后再传",
     backlogQueued: (size: string) => `等待上传${size ? `（${size}）` : ""}`,
@@ -370,7 +376,7 @@ const TEXT = {
     addElsewhere: "You can choose the save location in Ludonimbus, under Add games.",
     steamKeeps: "Syncing this game is left to Steam Cloud.",
     unsynced: "Not synced",
-    unsyncedKeeps: "Nothing syncs this game now: neither Ludonimbus nor Steam Cloud. Choose again on its page in Ludonimbus on the PC.",
+    unsyncedKeeps: "Ludonimbus doesn't sync this game now. Choose again on its page in Ludonimbus.",
     backlogUploading: (size: string) => `Uploading in the background${size ? ` (${size})` : ""}`,
     backlogWaiting: "Couldn't reach the cloud; trying again later",
     backlogQueued: (size: string) => `Waiting to upload${size ? ` (${size})` : ""}`,
@@ -609,13 +615,33 @@ function useArt(key: string, kind: "cover" | "wide" | "icon", version: number | 
 // ---------------------------------------------------------------------------
 // What a game's status says
 
-function stateText(t: Text, s: { status: string | null; store?: string | null; backlog?: Backlog | null; phase?: Phase; local?: LocalSaves | null }): string {
+/**
+ * A game Steam installed that Ludonimbus took over and doesn't sync now: it is
+ * chosen again in Ludonimbus, and there is nothing to sync from here (#327).
+ * What the app says of it is in `syncNote`, which is there since API 13; an
+ * older app still syncs such a game when it is told to.
+ */
+const unsynced = (s: { store?: string | null; autoSync?: boolean; syncNote?: string | null; phase?: Phase }) =>
+  s.store === "managed" && !s.autoSync && s.syncNote !== undefined && (s.phase === "idle" || s.phase === "playing");
+
+/**
+ * Why the last sync failed. Without an error the app gives its note on who
+ * syncs the game in `lastError` too, for panels that don't know `syncNote`:
+ * that is shown as what it is.
+ */
+const errorOf = (s: { lastError: string | null; syncNote?: string | null }) => (s.lastError === s.syncNote ? null : s.lastError);
+
+/** Nothing when the app has a note on who syncs the game, and nobody here does: the note says it. */
+function stateText(
+  t: Text,
+  s: { status: string | null; store?: string | null; backlog?: Backlog | null; phase?: Phase; local?: LocalSaves | null; autoSync?: boolean; syncNote?: string | null },
+): string {
   // What is due after playing is said once it was played.
   const b = s.phase === "playing" ? null : s.backlog;
   // Played, and the cloud doesn't have it yet: said first.
   if (b) return b.state === "uploading" ? t.backlogUploading(mb(b.bytes)) : s.status === "offline" ? t.backlogWaiting : t.backlogQueued(mb(b.bytes));
-  if (s.store === "steam") return t.steamCloud;
-  if (s.store === "unsynced") return t.unsynced;
+  if (s.store === "steam") return s.syncNote ? "" : t.steamCloud;
+  if (unsynced(s)) return s.syncNote ? "" : t.unsynced;
   if (s.store === "backup" && s.status === "synced") return t.backedUp;
   if (!s.status) return t.notChecked;
   // The folder of some saves is gone, the others are here.
@@ -852,9 +878,9 @@ function Current({ appid, listed, paused, full }: { appid: number; listed: Liste
       </PanelSection>
     );
   }
-  if (status.store === "steam") return <PanelSection title={status.name}><PanelSectionRow>{t.steamKeeps}</PanelSectionRow></PanelSection>;
-  // Ludonimbus doesn't sync it, and Steam Cloud doesn't either: no 「立即同步」, as on the desktop (#327).
-  if (status.store === "unsynced") return <PanelSection title={status.name}><PanelSectionRow>{t.unsyncedKeeps}</PanelSectionRow></PanelSection>;
+  // Not Ludonimbus's to sync: who does, or that nobody does.
+  if (status.store === "steam") return <PanelSection title={status.name}><PanelSectionRow>{status.syncNote ?? t.steamKeeps}</PanelSectionRow></PanelSection>;
+  if (unsynced(status)) return <PanelSection title={status.name}><PanelSectionRow>{status.syncNote ?? t.unsyncedKeeps}</PanelSectionRow></PanelSection>;
 
   const busy = status.phase !== "idle";
   const stopped = busy || paused;
@@ -924,7 +950,8 @@ function Current({ appid, listed, paused, full }: { appid: number; listed: Liste
         <PanelSectionRow>
           {stateText(t, status)} · {status.lastSyncAt ? t.lastSync(when(status.lastSyncAt), status.lastSyncedDevice ?? "") : t.never}
         </PanelSectionRow>
-        {status.lastError && <PanelSectionRow>{status.lastError}</PanelSectionRow>}
+        {errorOf(status) && <PanelSectionRow>{errorOf(status)}</PanelSectionRow>}
+        {status.syncNote && <PanelSectionRow>{status.syncNote}</PanelSectionRow>}
         {main}
         {full && (
           <PanelSectionRow>
@@ -995,7 +1022,7 @@ function Current({ appid, listed, paused, full }: { appid: number; listed: Liste
 function rank(g: Listed): number {
   if (inConflict(g)) return 0;
   if (g.status === "savesMissing") return 1;
-  if (g.lastError || g.status === "error") return 2;
+  if (errorOf(g) || g.status === "error") return 2;
   return 3;
 }
 
@@ -1012,9 +1039,9 @@ function GameRow({ g, t, paused }: { g: Listed; t: Text; paused: boolean }) {
       <ButtonItem
         layout="below"
         label={g.name}
-        description={g.lastError && !conflict ? `${stateText(t, g)} · ${g.lastError}` : stateText(t, g)}
+        description={[stateText(t, g), conflict ? null : errorOf(g), g.syncNote].filter(Boolean).join(" · ")}
         icon={icon ? <img src={icon} style={{ width: "20px", height: "20px", objectFit: "contain" }} /> : undefined}
-        disabled={busy || paused || g.store === "steam" || g.store === "unsynced"}
+        disabled={busy || paused || g.store === "steam" || unsynced(g)}
         onClick={onClick}
       >
         {action}

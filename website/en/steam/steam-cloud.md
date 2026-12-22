@@ -40,7 +40,7 @@ Above the list there is also:
 
 ## Don't back up
 
-Syncing is left to Steam Cloud, and Ludonimbus neither backs up nor syncs the game's saves. While its Steam Cloud is off, nothing syncs it, and the game page says so. What was backed up before stays in the cloud: the game is marked "Not backed up" in the game library, opening it shows the earlier saves, and "Back up again" sets it back to "Back up".
+Syncing is left to Steam Cloud, and Ludonimbus neither backs up nor syncs the game's saves. While its Steam Cloud is off, nothing syncs it, and the game page [says so](#who-syncs). What was backed up before stays in the cloud: the game is marked "Not backed up" in the game library, opening it shows the earlier saves, and "Back up again" sets it back to "Back up".
 
 ## Sync {#take-over}
 
@@ -60,10 +60,10 @@ Then click "Sync". Ludonimbus:
 
 From then on, starting the game from Steam works like [auto-sync for non-Steam games](./auto-sync.md): down before launch, up after exit.
 
-If switching stops halfway (say you didn't close Steam when asked), Steam Cloud may already be off for the game while it is still on "Back up", and then nothing syncs it. Steam Cloud saves on the game page says so: choose "Sync" to go on, or click "Turn Steam Cloud on" (without the plugin, turn it on in the game's properties in Steam).
+If switching stops halfway (say you didn't close Steam when asked), Steam Cloud may already be off for the game while it isn't on "Sync" yet, and then nothing syncs it. The game page [says so](#who-syncs): choose "Sync" to go on, or click "Turn Steam Cloud on" (without the plugin, turn it on in the game's properties in Steam).
 
 ::: warning Steam Cloud has to stay off
-Two services syncing the same game overwrite each other. Ludonimbus looks at the switch again before every sync: if Steam Cloud was turned back on, the game is only backed up, you're told, and nothing is written into the game. With the plugin, what it reads counts. If the plugin doesn't answer for a while and Steam's settings files can't tell either (Steam hasn't written the switch into them yet, which it does when it quits, or they can't be read just now), Ludonimbus doesn't take Steam Cloud as turned back on: meanwhile it only uploads and pulls nothing from the cloud, and syncs as usual once the plugin answers or the settings files can tell. Without the plugin, the same goes while the settings files can't be read.
+Two services syncing the same game overwrite each other. Ludonimbus looks at the switch again before every sync: if Steam Cloud was turned back on, the game goes back to "Back up", you're told, and nothing is written into the game. While it can't be told whether it is still off, saves are [only uploaded](#who-syncs).
 :::
 
 ### Leaving Steam's launch options alone
@@ -76,15 +76,32 @@ Games with anti-cheat or their own launcher may not start through Ludonimbus. Ti
 
 ## Going back to Back up
 
-Set the choice from "Sync" back to "Back up": the launch options go back to what they were, and Ludonimbus only keeps a history. With the plugin, Steam Cloud is turned on again for the game; if Steam doesn't turn it on, nothing changes and the game stays on "Sync": turn it on in Steam and try again. Without the plugin, turn Steam Cloud back on for the game in Steam yourself: until you do, nothing syncs it, and the game page keeps saying so. Steam may note your change a little later, or when it quits; the page changes then. If Steam asks which saves to keep, **pick this PC's**.
+Going from "Sync" to "Back up" or "Don't back up" gives the game back to Steam Cloud first, and its launch options go back to what they were. With "Back up", Ludonimbus keeps a history.
 
-Going from "Sync" to "Don't back up" gives the game back to Steam Cloud first too, and without the plugin you turn it on in Steam yourself as well. If you cancel the confirmation, or giving it back doesn't work, the game stays on "Sync". Games Steam installed have no separate "Auto-sync" switch: these three choices alone decide who syncs them.
+- **With the plugin**, Steam Cloud is turned on again for the game in Steam. If that doesn't work, nothing changes and the game stays on "Sync": turn it on in Steam and try again.
+- **Without the plugin**, turn Steam Cloud back on for the game in Steam yourself. Until you do, nothing syncs it, and the game page keeps saying so. Steam may note your change a little later, or when it quits; the page changes then.
 
-"Stop managing" a game that was set to "Sync" gives its Steam Cloud back too: with the plugin it is turned on again, and if Steam asks which saves to keep, **pick this PC's**; without it, the confirmation says so first: look in Steam, and turn Steam Cloud back on for the game if it is off (unless you turned it off yourself). If Steam's settings files can't be read just then and Ludonimbus can't tell whether Steam Cloud was turned off for it, the confirmation says so, and Ludonimbus looks again once you confirm: if it was turned off for Ludonimbus, the plugin turns it on again as usual; if that still can't be told, it isn't turned on for you (you may have turned it off yourself), and you're asked to look in Steam. If you turned Steam Cloud off yourself, or set the game back to "Back up" and haven't turned it on in Steam yet, Ludonimbus doesn't turn it on for you, and the confirmation says that nothing will sync the game once it leaves.
+If Steam asks which saves to keep, **pick this PC's**. If you cancel the confirmation, the game stays on "Sync". Games Steam installed have no separate "Auto-sync" switch: these three choices alone decide who syncs them.
 
-Older versions may have left a game "Not synced": Steam Cloud off, and Ludonimbus not syncing it either. Its game page says so; choose again under Steam Cloud saves. Ludonimbus doesn't change Steam's settings or the saves by itself. If you turn off Steam Cloud yourself for a game on "Back up" or "Don't back up", nothing syncs it either: the game page says so, and doesn't change it for you. To sync it between devices, turn its Steam Cloud on in Steam, or choose "Sync".
+"Stop managing" a game on "Sync" gives it back too. The confirmation says first what becomes of its Steam Cloud:
+
+- With the plugin it is turned on again, and if Steam asks which saves to keep, **pick this PC's**; without it, you turn it on in Steam.
+- If you turned it off yourself, or Steam Cloud is off for all games, Ludonimbus doesn't turn it on for you. Until it is on, nothing syncs the game.
+- If it can't be told who turned it off (Steam's settings files can't be read just now), it isn't turned on for you either, and you're asked to look in Steam.
 
 Before uninstalling Ludonimbus, set every synced game back to "Back up".
+
+## Who syncs it now {#who-syncs}
+
+The top of the game page and the "Steam Cloud saves" panel say who really syncs the game now. When that isn't what you chose, the panel says why and what to do. In the lists of Steam games, the Steam Cloud mark changes color too, and pointing at it shows the same sentence.
+
+| The game page says | What happened | What to do |
+|---|---|---|
+| **Nothing syncs it now** | Steam Cloud is off, and Ludonimbus doesn't sync the game either. For example, you turned its Steam Cloud off in Steam, haven't turned it on there yet after going back to "Back up", switching to "Sync" stopped halfway, or an older version didn't give it back to Steam Cloud | Turn its Steam Cloud on in Steam, or choose "Sync" |
+| **It can't be told…** | Ludonimbus can't tell whether Steam Cloud is on or off, and says why in brackets: Steam's settings files aren't up to date (Steam writes them when it quits), can't be read just now, or Steam isn't found | It mostly can be told in a moment, or once you quit Steam completely. Until then, a game on "Sync" only uploads and doesn't download newer saves from other devices |
+| **Steam Cloud is on: changes to Back up at the next sync** | The game is on "Sync", but its Steam Cloud was turned on in Steam | To have Ludonimbus sync it, turn its Steam Cloud off in Steam first, then choose "Sync" |
+
+Ludonimbus only tells you: it doesn't change Steam's settings or the saves by itself.
 
 ## When it needs repair
 

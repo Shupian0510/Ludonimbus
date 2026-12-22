@@ -343,9 +343,9 @@ const UNWRAPPED_EACH: Duration = Duration::from_secs(60);
 /// Steam Cloud is still off first). One listing per game when there is
 /// nothing to do; less often with many such games and while the cloud
 /// can't be reached, as in [`Backlog`]. After the game, the usual sync of a
-/// game that ran outside the wrapper. Of the ones that aren't synced now
-/// only Steam Cloud is checked, which asks the cloud nothing
-/// ([`steamcloud::polls`]).
+/// game that ran outside the wrapper. Of the ones that aren't synced now, or
+/// whose hand-over stopped halfway, only Steam Cloud is checked, which asks
+/// the cloud nothing ([`steamcloud::polls`]).
 struct Unwrapped {
     next: Instant,
     pause: Duration,

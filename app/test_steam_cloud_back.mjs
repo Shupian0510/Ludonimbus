@@ -1,10 +1,13 @@
-// What the window does with a game Steam installed, by what the backend says
-// of it (src/steamCloudBack.ts): what each choice of the Steam control does,
-// what the game's page says when nobody syncs the game, the take-over
-// dialog's steps, and what 「不再管理」 says of Steam Cloud. Every way such a
-// game can stand is a row of crates/core/tests/fixtures/steam_choices.json,
-// which says what is what; the core's test brings a game to each of them,
-// checks that the backend says just that, and carries out the choices.
+// What the window does with a game Steam installed and what it says of it,
+// by what the backend concluded (src/steamCloudBack.ts): the control's
+// choices, what the game's page says of who syncs it, the toast after a
+// choice, the take-over dialog's steps, and what 「不再管理」 says of Steam
+// Cloud. Every way such a game can stand is a row of
+// crates/core/tests/fixtures/steam_choices.json; the core's test brings a
+// game to each of them, checks that the backend says just that, and carries
+// out the choices. Here the words are held against who really syncs the game
+// (`syncs` of the row), in both languages. Everything else the backend can
+// say is gone through as well: nothing goes unsaid.
 // `npm test`.
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -23,62 +26,22 @@ function put(path, name) {
   const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 } });
   writeFileSync(join(tmp, `${name}.mjs`), js.outputText.replace(/from "\.\/([\w.-]+)"/g, 'from "./$1.mjs"'));
 }
-put("steamCloudBack", "steamCloudBack");
+for (const name of ["steamCloudBack", "syncRule"]) put(name, name);
 for (const name of ["zh-CN", "en", "gameBackup.zh-CN", "gameBackup.en", "plural"]) put(`i18n/${name}`, name);
 // What the window asks the backend, and the language it shows.
 writeFileSync(join(tmp, "api.mjs"), "export const api = { steamCloudStatus: async () => { if (globalThis.status instanceof Error) throw globalThis.status; return globalThis.status; } };\n");
 writeFileSync(join(tmp, "i18n.mjs"), 'import * as zh from "./zh-CN.mjs";\nimport * as en from "./en.mjs";\nexport const msg = () => (globalThis.lang === "en" ? en : zh);\n');
-const { givenBack, removalCloudNote, removalNote, removedToast, steamNotice, steamPlan, takeOverSteps } = await import(pathToFileURL(join(tmp, "steamCloudBack.mjs")));
+const { removalCloudNote, removalNote, removedToast, steamChosen, steamNotice, steamPlan, steamRule, steamUseChoices, steamUseName, takeOverSteps } = await import(pathToFileURL(join(tmp, "steamCloudBack.mjs")));
+const { syncRuleOf, syncRuleText } = await import(pathToFileURL(join(tmp, "syncRule.mjs")));
 const zh = await import(pathToFileURL(join(tmp, "zh-CN.mjs")));
 const en = await import(pathToFileURL(join(tmp, "en.mjs")));
 
-const game = { key: "g", store: { appid: 1000 } };
-/** Steam Cloud status as the backend says it (the parts the note reads). */
-const status = (off, unsure, plugin, cloud = "off") => ({ shown: { now: "sync", cloudChoices: true, cloud }, cloudOffForLudonimbus: off, cloudBackUnsure: unsure, plugin: plugin ? { cloud: true } : null });
-
-/** The confirmation's note while the backend says `s`. */
-async function note(s, of = game) {
-  globalThis.status = s;
-  return removalCloudNote(of);
-}
-
-for (const [lang, words, pickHere, yourself, again, nobody] of [
-  ["zh-CN", zh, "选本机的", "是你自己关的", "会再查一次", "没有谁同步它"],
-  ["en", en, "pick this PC's", "turned it off yourself", "looks again", "nothing will sync its saves"],
-]) {
-  test(`the confirmation says what the removal may do (${lang})`, async () => {
-    globalThis.lang = lang === "en" ? "en" : "zh";
-    const c = words.game.config;
-    assert.equal(await note(status(false, false, true, "on")), "");
-    assert.equal(await note(status(false, false, true, "none")), "");
-    assert.equal(await note(new Error("can't be read")), "");
-    assert.equal(await note(status(true, false, true), { key: "g" }), "", "not a game Steam installed");
-    assert.equal(await note(status(true, false, true)), c.removeCloudOn);
-    assert.equal(await note(status(true, false, false)), c.removeCloudOff);
-    // Noted, though Steam may not have taken the turn (the plugin's answer
-    // and the read after both lost): the user may have turned it off.
-    assert.ok(c.removeCloudOff.includes(yourself) && c.removedCloudOff.includes(yourself), c.removeCloudOff);
-    // Can't be told now; with the plugin it may be turned on as the game
-    // leaves, which has Steam ask which saves to keep.
-    assert.equal(await note(status(true, true, true)), c.removeCloudUnsureOn);
-    assert.ok(c.removeCloudOn.includes(pickHere) && c.removeCloudUnsureOn.includes(pickHere), c.removeCloudUnsureOn);
-    assert.ok(c.removeCloudUnsureOn.includes(again), c.removeCloudUnsureOn);
-    assert.equal(await note(status(true, true, false)), c.removeCloudUnsureOff);
-    assert.notEqual(c.removeCloudUnsureOn, c.removeCloudUnsureOff);
-    // Off, and not for Ludonimbus's sake: it stays off, also with a plugin,
-    // and nobody is left to sync the game.
-    for (const plugin of [true, false]) assert.equal(await note(status(false, false, plugin)), c.removeCloudStaysOff);
-    assert.ok(c.removeCloudStaysOff.includes(nobody) && c.removeCloudOff.includes(nobody), c.removeCloudStaysOff);
-  });
-
-  test(`the toast says what Steam did (${lang})`, () => {
-    globalThis.lang = lang === "en" ? "en" : "zh";
-    const c = words.game.config;
-    assert.deepEqual(removedToast("on"), { text: c.removedCloudOn, tone: "ok" });
-    assert.deepEqual(removedToast("off"), { text: c.removedCloudOff, tone: "warn" });
-    assert.deepEqual(removedToast("unsure"), { text: c.removedCloudUnsure, tone: "warn" });
-    assert.deepEqual(removedToast("asItWas"), { text: c.removed, tone: "ok" });
-  });
+/** Every value of one of the backend's enums (its generated type). */
+function values(type) {
+  const source = readFileSync(new URL(`src/bindings/${type}.ts`, import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\/|\/\/.*/g, "");
+  const all = [...source.matchAll(/"(\w+)"/g)].map((m) => m[1]);
+  assert.ok(all.length > 1, type);
+  return all;
 }
 
 const table = JSON.parse(readFileSync(new URL("../crates/core/tests/fixtures/steam_choices.json", import.meta.url), "utf8"));
@@ -97,95 +60,360 @@ const rows = table.rows.flatMap(({ games, ...row }) =>
       .filter((plugin) => !row.only || (row.only === "withPlugin") === plugin)
       .map((plugin) => {
         const r = picked(row, game, plugin);
-        return { ...r, name: `${r.at} (${game}, ${plugin ? "with a plugin" : "no plugin"})`, s: { ...picked(table.defaults, game, plugin), ...r.status, plugin: plugin ? { cloud: true } : null } };
+        const s = { ...table.defaults, ...r.status, shown: { ...table.defaults.shown, ...r.status.shown }, plugin: plugin ? { cloud: true } : null };
+        return { ...r, s, plugin, of: `${game}, ${plugin ? "with a plugin" : "no plugin"}`, name: `${r.at} (${game}, ${plugin ? "with a plugin" : "no plugin"})` };
       }),
   ),
 );
 /** The ones that are in the library. */
 const added = rows.filter((r) => !r.adds);
-/** The row `at` for the kind of game that the row called `name` is about, and with a plugin or without as there. */
-const led = (at, name) => added.find((r) => r.at === at && r.name.endsWith(name.slice(name.indexOf(" ("))));
-/** What the control offers (`SteamUseControl`). */
-const offered = ({ shown }) => (shown.cloudChoices ? ["none", "backup", "sync"] : ["none", "sync"]);
-
-test("each choice does what the table says, and there is one for all that is offered", () => {
-  assert.ok(added.length > 50, `${added.length} rows`);
-  for (const { name, s, choices } of added) {
-    assert.deepEqual(Object.keys(choices).sort(), offered(s).filter((c) => c !== s.shown.now).sort(), name);
-    for (const [to, does] of Object.entries(choices)) assert.deepEqual(steamPlan(s, to), { first: does.first, autoSync: to !== "none" }, `${name}: ${to}`);
-  }
-});
-
-test("a game is added as what the control offers before", () => {
-  for (const { name, s, adds } of rows.filter((r) => r.adds)) {
-    assert.equal(led(adds, name).s.shown.now, s.shown.cloudChoices ? "backup" : "sync", name);
-  }
-});
-
-test("the page says so when nobody syncs the game, and only then", () => {
-  for (const { name, s, syncs, notice, background } of added) {
-    assert.equal(steamNotice(s), notice, name);
-    const { now, cloudChoices } = s.shown;
-    assert.ok(now === "unsynced" || offered(s).includes(now), `${name}: lit is ${now}`);
-    if (syncs === "ludonimbus") assert.deepEqual([now, notice], ["sync", null], name);
-    else if (syncs === "uploadsOnly") assert.deepEqual([now, notice], ["sync", "unsure"], name);
-    // Still 同步 only until the next look at Steam Cloud, and it says so.
-    else if (syncs === "steam") assert.deepEqual([notice, background === "backup"], now === "sync" ? ["onAgain", true] : [null, false], name);
-    // Left alone (不管) is what the user chose, and what it says.
-    else assert.ok(now !== "sync" && (notice !== null || (now === "none" && !cloudChoices)), `${name}: nobody syncs it`);
-  }
-});
-
-test("what Steam's files can't tell is said as that, whoever turned Steam Cloud off", () => {
-  const { s: own } = added.find((r) => r.name === "own (notSyncedHere, no plugin)");
-  assert.equal(steamNotice(own), null);
-  // Off by the user's own hand, and the switch can't be read just now: it reads on, and is still marked as off.
-  assert.equal(steamNotice({ ...own, cloudUsed: true, cloudEnabled: true }), "unsure");
-  // Nor is a game waited for of which nothing shows that Steam Cloud keeps it.
-  const { s: without } = added.find((r) => r.at === "assumedSync");
-  assert.equal(steamNotice({ ...without, shown: { ...without.shown, cloud: "off" } }), null);
-  // The account's switch reads off: whatever the game's own is, Steam Cloud is.
-  for (const [at, notice] of [["syncStale", null], ["halfwayStale", "halfway"]]) {
-    assert.equal(steamNotice({ ...added.find((r) => r.at === at).s, globalEnabled: false }), notice, at);
-  }
-});
-
-for (const [lang, steamSyncs, turnItOn, backedUp, notBackedUp] of [
-  ["zh", /Steam 云接着同步它/, /请在 Steam 里重新打开它的云存档/, /改回备份|改为备份/, /不备份|不再备份/],
-  ["en", /Steam Cloud syncs it/, /Turn Steam Cloud back on for it in Steam/, /^(Backed up again|".*" is backed up)/, /isn't backed up any more|Not backed up any more/],
-]) {
-  test(`giving a game back says who syncs it then, and what was chosen (${lang})`, () => {
-    globalThis.lang = lang;
-    let seen = 0;
-    for (const { name, choices } of added) {
-      for (const [to, does] of Object.entries(choices)) {
-        if (does.first !== "giveBack") continue;
-        seen++;
-        const then = led(does.to, name);
-        const { text, turnOn } = givenBack(to, then.s.shown.cloud, "X");
-        assert.equal(steamSyncs.test(text), then.syncs === "steam", `${name}: ${to}: ${text}`);
-        assert.equal(turnItOn.test(text), then.s.shown.cloud === "off", `${name}: ${to}: ${text}`);
-        assert.equal(turnOn, then.s.shown.cloud === "off", `${name}: ${to}`);
-        assert.deepEqual([backedUp.test(text), notBackedUp.test(text)], [to === "backup", to === "none"], `${name}: ${to}: ${text}`);
-      }
-    }
-    assert.ok(seen > 40, `${seen} choices`);
-  });
+/** The row `at` for the kind of game `from` is about, and with a plugin or without as there. */
+function led(at, from) {
+  const row = added.find((r) => r.at === at && r.of === from.of);
+  assert.ok(row, `${from.name}: ${at}`);
+  return row;
 }
 
-test("the take-over dialog shows the steps the backend asks for", () => {
-  for (const { name, s, choices, takingOver } of added) {
-    assert.equal(!!takingOver, choices.sync?.first === "takeOver", name);
-    if (takingOver) assert.deepEqual(takeOverSteps(s), takingOver, name);
+/** How the game syncs by its entry, as the library's list says it; with `shown`, how it stands with Steam Cloud is known too. */
+function byEntry(s, shown) {
+  const game = { store: { mode: s.mode, wrapper: !!s.wrapper }, autoSync: s.mode === "backup" || s.mode === "managed" };
+  return syncRuleText(syncRuleOf(game, null, shown));
+}
+/** The line at the head of the game's page (GameDetail.tsx). */
+const head = (s) => (steamRule(s.shown) ?? byEntry(s, s.shown)).text;
+
+/** Each language: its texts, and how it says who syncs a game. */
+const languages = [
+  {
+    lang: "zh",
+    t: zh,
+    nobody: /没有谁(在)?同步/,
+    onlyUploads: /只上传/,
+    steamDoes: /由 Steam 云同步|Steam 云接着同步它/,
+    leftToSteam: /同步交给 Steam 云/,
+    turnItOn: /请在 Steam 里重新打开它的云存档|请在 Steam 的设置 → 云里打开|请到 Steam 里看一下，关着就没有谁同步它，要重新打开/,
+    pickHere: /选本机的/,
+    yourself: /是(如果)?你自己关的/,
+    offForIt: /它的 Steam 云存档关着/,
+    offForAll: /Steam 云对所有游戏都关着/,
+    hasNone: /它没有 Steam 云/,
+    backsUp: /Ludonimbus 只备份它/,
+    keepsHistory: /Ludonimbus 存历史/,
+    itsProperties: /属性 → 通用/,
+    steamsSettings: /Steam 的设置 → 云/,
+    choose: /选「([^」]+)」/g,
+  },
+  {
+    lang: "en",
+    t: en,
+    nobody: /[Nn]othing (will |may )?syncs? /,
+    onlyUploads: /only upload/i,
+    steamDoes: /Steam Cloud syncs it/,
+    leftToSteam: /left to Steam Cloud/,
+    turnItOn: /Turn Steam Cloud back on for it in Steam|turn it on in Steam's settings → Cloud|look in Steam and turn it on if it is off/,
+    pickHere: /pick this PC's/,
+    yourself: /turned it off yourself/,
+    offForIt: /Steam Cloud is off for it/,
+    offForAll: /Steam Cloud is off for all games/,
+    hasNone: /it has no Steam Cloud/,
+    backsUp: /Ludonimbus only backs it up/,
+    keepsHistory: /Ludonimbus keeps the history/,
+    itsProperties: /Properties → General/,
+    steamsSettings: /Steam's settings → Cloud/,
+    choose: /[Cc]hoose (Sync|Back up|Don't back up)/g,
+  },
+];
+/** Everything the backend can say of how a game stands (`shown`), also what no row of the table has. */
+const everyShown = (() => {
+  const [allSyncs, uses, clouds] = ["SteamGameSyncs", "SteamCloudUse", "SteamCloudNow"].map(values);
+  const unsures = [null, ...values("SteamCloudUnsure")];
+  const both = [true, false];
+  return allSyncs.flatMap((syncs) =>
+    uses.flatMap((now) => clouds.flatMap((cloud) => both.flatMap((allOff) => unsures.flatMap((unsure) => both.map((cloudChoices) => ({ syncs, now, cloud, allOff, unsure, cloudChoices })))))),
+  );
+})();
+/** `f` in each language. */
+function each(f) {
+  for (const words of languages) {
+    globalThis.lang = words.lang;
+    f(words);
   }
-  assert.deepEqual(takeOverSteps(null), { ask: false, synced: false, off: false }, "not read yet: nothing is done");
+}
+
+test("the control has a choice for each the table leads on from, and the lit one", () => {
+  assert.ok(added.length > 80, `${added.length} rows`);
+  each(({ lang, t }) => {
+    const u = t.steamUse;
+    // A game that is Steam Cloud's keeps 「备份」, whatever its switch says: without it there was no way back (#346).
+    assert.deepEqual(steamUseChoices({ cloudChoices: true }).map((c) => c.name), [u.none, u.backup, u.sync]);
+    assert.deepEqual(steamUseChoices({ cloudChoices: false }).map((c) => c.name), [u.leave, u.sync]);
+    for (const { name, s, choices } of added) {
+      const { now } = s.shown;
+      const offered = steamUseChoices(s.shown).map((c) => c.to);
+      assert.deepEqual(offered.filter((c) => c !== now).sort(), Object.keys(choices).sort(), `${name} (${lang})`);
+      assert.ok(now === "unsynced" || offered.includes(now), `${name}: lit is ${now}`);
+      assert.equal(steamUseName(s.shown), now === "unsynced" ? u.unsynced : steamUseChoices(s.shown).find((c) => c.to === now).name, name);
+    }
+    assert.ok(added.filter((r) => r.s.mode === "backup").every((r) => steamUseChoices(r.s.shown).length === 3));
+  });
 });
 
-test("the confirmation says what becomes of Steam Cloud", () => {
-  for (const { name, s, removal, syncs } of added) {
-    assert.equal(removalNote(s), removal.says, name);
-    // It is turned on again, or stays off with nobody syncing the game: said either way.
-    if (removal.back !== "asItWas") assert.ok(removal.says, name);
-    if (syncs !== "steam" && s.shown.cloud === "off") assert.ok(removal.says, name);
+test("a choice does first what the backend says it takes", () => {
+  const seen = new Set();
+  for (const { name, s, choices } of added) {
+    for (const to of Object.keys(choices)) {
+      assert.deepEqual(steamPlan(s, to), { first: s.first[to], autoSync: to !== "none" }, `${name}: ${to}`);
+      seen.add(`${to}: ${s.first[to]}`);
+    }
   }
+  assert.deepEqual([...seen].sort(), ["backup: giveBack", "backup: null", "none: giveBack", "none: null", "sync: null", "sync: takeOver"]);
+});
+
+test("the page says who syncs the game, as it really is", () => {
+  each(({ lang, t, nobody, onlyUploads, steamDoes, leftToSteam }) => {
+    const { unsureWhy, unsureHow } = t.steamUse;
+    for (const row of added) {
+      const { s, syncs, background, plugin } = row;
+      const name = `${row.name} (${lang})`;
+      const notice = steamNotice(s.shown, plugin);
+      const rule = steamRule(s.shown);
+      assert.equal(!notice, !rule, name);
+      // Its head names Steam Cloud where that syncs it and Ludonimbus isn't to, and only there.
+      assert.equal(leftToSteam.test(head(s)), syncs === "steam" && s.shown.now !== "sync", `${name}: ${head(s)}`);
+      // The library's list doesn't know how it stands: one that is Ludonimbus's to sync, and isn't synced, isn't said to be left to Steam Cloud.
+      if (s.mode === "unsynced") assert.doesNotMatch(Object.values(byEntry(s)).join(" "), leftToSteam, name);
+      // Why it can't be told, and what makes it known: said wherever it can't, and only there.
+      for (const why of Object.keys(unsureWhy)) {
+        assert.equal(!!notice?.text.includes(unsureWhy[why]), s.shown.unsure === why, `${name}: ${why}`);
+        assert.equal(!!notice?.hint.includes(unsureHow[why]), s.shown.unsure === why, `${name}: ${why}`);
+      }
+      if (syncs === "ludonimbus") {
+        assert.deepEqual([notice, s.shown.now], [null, "sync"], name);
+      } else if (syncs === "steam" && s.shown.now !== "sync") {
+        assert.equal(notice, null, name);
+      } else if (syncs === "steam") {
+        // Still 「同步」 until the next look at Steam Cloud: it says that, and what comes then.
+        assert.equal(background, "backup", name);
+        assert.match(notice.text, steamDoes, name);
+      } else if (syncs === "uploadsOnly") {
+        assert.match(notice.text, onlyUploads, name);
+        assert.match(rule.text, onlyUploads, name);
+        assert.deepEqual([notice.tone, rule.nobody], ["warn", false], name);
+      } else {
+        // Nobody does. Also when the user chose just that (不管), and when it can't be told.
+        assert.equal(syncs, "nobody", name);
+        assert.match(notice.text, nobody, name);
+        assert.doesNotMatch(notice.text, steamDoes, name);
+        assert.ok(rule.nobody, name);
+        assert.equal(rule.text.startsWith(s.shown.unsure ? t.steamUse.rule.unsure : t.steamUse.rule.nobody), true, name);
+      }
+    }
+  });
+});
+
+test("why nobody syncs it, what Ludonimbus does, and where Steam Cloud is turned on are said as they are", () => {
+  // How Steam Cloud stands where it is known that nobody syncs it.
+  const known = { halfway: ["off"], stopped: ["off", "none"], off: ["off"], noCloud: ["none"] };
+  each(({ lang, offForIt, offForAll, hasNone, backsUp, keepsHistory, itsProperties, steamsSettings }) => {
+    let seen = 0;
+    for (const shown of everyShown) {
+      const { syncs, now, cloud, allOff, unsure } = shown;
+      if (unsure || !known[syncs]?.includes(cloud)) continue;
+      seen++;
+      const what = `${JSON.stringify(shown)} (${lang})`;
+      const off = cloud === "off";
+      for (const plugin of [true, false]) {
+        const { text, hint, action } = steamNotice(shown, plugin);
+        assert.deepEqual([hasNone, offForAll, offForIt].map((why) => why.test(text)), [!off, off && allOff, off && !allOff], `${what}: ${text}`);
+        // A hand-over that stopped halfway says that instead.
+        if (syncs !== "halfway") assert.equal(backsUp.test(text), now === "backup", `${what}: ${text}`);
+        // Its own switch, unless a button turns it on, and the one for all games when that is off.
+        if (off && syncs !== "stopped") assert.equal(itsProperties.test(hint), action !== "reopen", `${what}: ${hint}`);
+        assert.equal(steamsSettings.test(hint), off && allOff, `${what}: ${hint}`);
+      }
+      assert.equal(keepsHistory.test(steamRule(shown).text), now === "backup", what);
+      for (const to of off ? ["none", "backup"] : []) assert.equal(steamsSettings.test(steamChosen(to, shown, "X", true).text), allOff, `${what}: ${to}`);
+    }
+    assert.equal(seen, 5 * values("SteamCloudUse").length * 4, lang);
+  });
+});
+
+test("what the page asks for is there to be done", () => {
+  each(({ lang, choose }) => {
+    let asked = 0;
+    for (const row of added) {
+      const { s, plugin } = row;
+      const name = `${row.name} (${lang})`;
+      const notice = steamNotice(s.shown, plugin);
+      if (!notice) continue;
+      assert.ok(notice.hint, name);
+      // A choice it names is one of the control's, and not the one that is lit. (While 「同步」 is, and Steam Cloud on, it is what to choose again later.)
+      const names = steamUseChoices(s.shown).filter((c) => c.to !== s.shown.now || s.shown.syncs === "steamCloudAgain");
+      for (const [, choice] of notice.hint.matchAll(choose)) {
+        asked++;
+        assert.ok(names.some((c) => c.name === choice), `${name}: ${choice}`);
+      }
+      // Steam's own switch: only where Steam is found and the game has one. The plugin turns it only when one is connected, for a game it was turned off for.
+      const { cloud, unsure, allOff, syncs } = s.shown;
+      if (cloud === "none" || unsure === "noSteam") assert.equal(notice.action, null, name);
+      if (syncs === "off") assert.equal(notice.action, allOff ? null : "properties", name);
+      assert.equal(notice.action === "reopen", plugin && syncs === "halfway", name);
+    }
+    assert.ok(asked > 40, `${asked} choices named`);
+  });
+});
+
+test("the toast after a choice says what became of the game", () => {
+  each(({ lang, t, nobody, onlyUploads, steamDoes, turnItOn, pickHere }) => {
+    const u = t.steamUse;
+    let seen = 0;
+    for (const row of added) {
+      for (const [to, at] of Object.entries(row.choices)) {
+        // One that fails says why instead, and nothing changed.
+        if (typeof at === "object") continue;
+        seen++;
+        const name = `${row.name}: ${to} → ${at} (${lang})`;
+        const then = led(at, row);
+        const gaveBack = row.s.first[to] === "giveBack";
+        const { text, tone, properties } = steamChosen(to, then.s.shown, "X", gaveBack);
+        const did = { sync: u.syncOn("X"), backup: gaveBack ? u.gaveBack.backup : u.backupOn("X"), none: gaveBack ? u.gaveBack.none : then.s.shown.cloudChoices ? u.noneOn("X") : u.leaveOn("X") }[to];
+        assert.ok(text.startsWith(did), `${name}: ${text}`);
+        assert.equal(tone, then.syncs === "ludonimbus" || then.syncs === "steam" ? "ok" : "warn", `${name}: ${text}`);
+        assert.equal(onlyUploads.test(text), then.syncs === "uploadsOnly", `${name}: ${text}`);
+        assert.equal(nobody.test(text), then.syncs === "nobody", `${name}: ${text}`);
+        if (then.syncs !== "steam") assert.doesNotMatch(text, steamDoes, name);
+        if (!gaveBack) continue;
+        // Given back: Steam Cloud syncs it, or the user has to see to that.
+        assert.equal(steamDoes.test(text), then.syncs === "steam", `${name}: ${text}`);
+        const { cloud, unsure } = then.s.shown;
+        assert.equal(turnItOn.test(text) && pickHere.test(text), cloud === "off" || (cloud === "unsure" && unsure !== "noSteam"), `${name}: ${text}`);
+        if (cloud === "none" || unsure === "noSteam" || then.s.shown.allOff) assert.equal(properties, false, name);
+        else assert.equal(properties, cloud !== "on", name);
+      }
+    }
+    assert.ok(seen > 120, `${seen} choices`);
+    // It couldn't be read again: only what was done is said.
+    assert.deepEqual(steamChosen("backup", null, "X", true), { text: u.gaveBack.backup, tone: "ok", properties: false });
+    assert.deepEqual(steamChosen("none", null, "X", false), { text: u.noneOn("X"), tone: "ok", properties: false });
+  });
+});
+
+test("a game is added as the control offered it, and it is said when nobody syncs it", () => {
+  each(({ t, nobody }) => {
+    const fresh = rows.filter((r) => r.adds);
+    assert.ok(fresh.length > 8, `${fresh.length} rows`);
+    for (const row of fresh) {
+      const { s, syncs } = led(row.adds, row);
+      assert.equal(s.shown.now, row.s.shown.cloudChoices ? "backup" : "sync", row.name);
+      const said = steamChosen(s.shown.now, s.shown, "X", false);
+      assert.ok(said.text.startsWith(s.shown.now === "sync" ? t.steamUse.syncOn("X") : t.steamUse.backupOn("X")), row.name);
+      assert.deepEqual([said.tone, nobody.test(said.text)], syncs === "nobody" ? ["warn", true] : ["ok", false], row.name);
+    }
+  });
+});
+
+test("the take-over dialog shows the steps the backend asks for", () => {
+  each(({ t }) => {
+    const { unsureWhy, unsureHow } = t.steamUse;
+    let unsure = 0;
+    for (const { name, s, plugin } of added.filter((r) => r.s.first.sync === "takeOver")) {
+      const { cloud, unsure: why } = s.shown;
+      const steps = takeOverSteps(s);
+      assert.deepEqual(steps, {
+        // The plugin turns Steam Cloud off, once the user said so: not when it is already, or the game has none.
+        ask: plugin && cloud === "on",
+        synced: s.synced,
+        off: { on: false, off: true, unsure: false, none: null }[cloud],
+        unsure: why && { why: unsureWhy[why], how: unsureHow[why] },
+      }, name);
+      if (why) unsure++;
+    }
+    assert.ok(unsure > 10, `${unsure} rows`);
+    // Not told, with a plugin: it looks, and turns it off.
+    assert.equal(takeOverSteps({ shown: { cloud: "unsure", unsure: "cantRead" }, synced: false, plugin: { cloud: true } }).ask, true);
+    assert.deepEqual(takeOverSteps(null), { ask: false, synced: false, off: false, unsure: null }, "not read yet: nothing is done");
+  });
+});
+
+/** What becomes of Steam Cloud as a game leaves (`leaves` of a row), where the confirmation said `leaving`. */
+const BECOMES = {
+  asItIs: ["asItWas"],
+  turnsOn: ["on"],
+  turnOn: ["off"],
+  looksAgain: ["on", "unsure", "asItWas"],
+  maybeOurs: ["unsure"],
+  staysOff: ["asItWas"],
+  allOff: ["allOff", "asItWas"],
+  look: ["off", "unsure", "asItWas"],
+};
+
+test("the confirmation of 「不再管理」 says what becomes of Steam Cloud", async () => {
+  const at = (leaving, unsure = "cantRead") => removalNote({ leaving, shown: { unsure } });
+  each(({ lang, t, nobody, pickHere, yourself }) => {
+    const c = t.game.config;
+    const { cantRead } = t.steamUse.unsureWhy;
+    // One text for each, and nothing only when there is nothing to say.
+    const all = values("SteamCloudLeaving");
+    assert.deepEqual(all.sort(), Object.keys(BECOMES).sort());
+    assert.equal(new Set(all.map((l) => at(l))).size, all.length, lang);
+    for (const leaving of all) {
+      const says = at(leaving);
+      const name = `${leaving} (${lang}): ${says}`;
+      assert.equal(!says, leaving === "asItIs", name);
+      // The plugin turns it on, or may: Steam asks which saves to keep then.
+      assert.equal(pickHere.test(says), leaving === "turnsOn" || leaving === "looksAgain", name);
+      // It stays off, or nobody knows: nobody is left to sync the game.
+      assert.equal(nobody.test(says), !["asItIs", "turnsOn", "looksAgain"].includes(leaving), name);
+      // Noted, though Steam may not have taken the turn, or it can't be told whose sake it is off for: the user may have turned it off.
+      assert.equal(yourself.test(says), ["turnOn", "looksAgain", "maybeOurs"].includes(leaving), name);
+      assert.equal(says.includes(cantRead), ["looksAgain", "maybeOurs", "look"].includes(leaving), name);
+    }
+    for (const { name, s, leaves } of added) {
+      assert.ok(BECOMES[s.leaving].includes(leaves), `${name}: ${s.leaving}, then ${leaves}`);
+      assert.equal(!removalNote(s), s.shown.cloud === "on" || s.shown.cloud === "none", name);
+    }
+
+    // The toast once it is done, for all that can come of it.
+    const r = c.removedCloud;
+    const toasts = { asItWas: [c.removed, "ok"], on: [r.on, "ok"], off: [r.off, "warn"], unsure: [r.unsure, "warn"], allOff: [r.allOff, "warn"] };
+    assert.deepEqual(values("SteamCloudBack").sort(), Object.keys(toasts).sort());
+    for (const [back, [text, tone]] of Object.entries(toasts)) assert.deepEqual(removedToast(back), { text, tone }, back);
+    assert.match(r.on, pickHere);
+    assert.match(r.off, yourself);
+    assert.match(r.allOff, nobody);
+  });
+
+  // As it is asked for: of a game Steam installed, and not while its status can't be read.
+  globalThis.lang = "zh";
+  const { s } = added.find((x) => x.s.leaving === "turnOn");
+  const game = { key: "g", store: { appid: 1000 } };
+  globalThis.status = s;
+  assert.equal(await removalCloudNote(game), zh.game.config.removeCloud.turnOn);
+  assert.equal(await removalCloudNote({ key: "g" }), "", "not a game Steam installed");
+  globalThis.status = new Error("can't be read");
+  assert.equal(await removalCloudNote(game), "");
+});
+
+test("there are words for everything the backend can say", () => {
+  each(({ lang, t }) => {
+    let said = 0;
+    for (const shown of everyShown) {
+      const synced = shown.syncs === "ludonimbus" || shown.syncs === "steamCloud";
+      const what = `${JSON.stringify(shown)} (${lang})`;
+      const texts = [true, false].flatMap((plugin) => {
+        const notice = steamNotice(shown, plugin);
+        assert.equal(!notice, synced, what);
+        return notice ? [notice.text, notice.hint] : [];
+      });
+      if (!synced) texts.push(steamRule(shown).text, steamRule(shown).hint);
+      for (const to of ["none", "backup", "sync"]) for (const gaveBack of [true, false]) texts.push(steamChosen(to, shown, "X", gaveBack).text);
+      texts.push(steamUseName(shown));
+      for (const text of texts) {
+        assert.ok(typeof text === "string" && text && !/undefined|=>|\[object|。。|\.\.|  /.test(text), `${what}: ${text}`);
+        said++;
+      }
+    }
+    assert.ok(said > 10000, `${said} texts`);
+    assert.equal(Object.keys(t.steamUse.unsureWhy).length, values("SteamCloudUnsure").length);
+  });
 });

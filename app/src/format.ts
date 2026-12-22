@@ -133,6 +133,8 @@ function skipText(why: Exclude<Skip, { kind: "savesMissing" }>): string {
   switch (why.kind) {
     case "steamCloud":
       return s.steamCloud;
+    case "steamCloudUnsure":
+      return s.steamCloudUnsure;
     case "xboxContainers":
       return s.xboxContainers;
     case "tooNew":

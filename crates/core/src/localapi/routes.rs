@@ -336,6 +336,26 @@ fn write_notes(g: &GameEntry, report: Option<&StatusReport>) -> Vec<String> {
     notes
 }
 
+/// Who keeps the saves of a game Steam installed, in the words the panels
+/// know since API 4. A game Ludonimbus took over and doesn't sync now is
+/// `managed` with `autoSync` off, as ever: a panel would take a word it
+/// doesn't know for a game that is synced. What there is to say of it is the
+/// game's note ([`steamcloud::Notes`]).
+fn store_of(g: &GameEntry) -> Option<&'static str> {
+    g.store.as_ref()?;
+    Some(match steamcloud::state(g) {
+        steamcloud::State::Steam => "steam",
+        steamcloud::State::Backup => "backup",
+        steamcloud::State::Managed | steamcloud::State::Unsynced => "managed",
+    })
+}
+
+/// The note of a game Steam installed. Not while something works on it: a
+/// hand-over on its way isn't one that stopped halfway.
+fn note_of(notes: &mut steamcloud::Notes, g: &GameEntry, phase: &str) -> Option<String> {
+    matches!(phase, "idle" | "playing").then(|| notes.of(g)).flatten()
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct GameStatus {
@@ -348,8 +368,8 @@ struct GameStatus {
     steam_enabled: bool,
     /// `steam::Health` state, e.g. "ok", "disabled", "changed".
     health: String,
-    /// A game Steam installed: who keeps its saves (API 4).
-    store: Option<steamcloud::State>,
+    /// A game Steam installed: who keeps its saves (API 4, [`store_of`]).
+    store: Option<&'static str>,
     /// 「同步」 was chosen for it; it waits until it has ended (API 12).
     wants_sync: bool,
     /// What is left to do in the background after playing (API 4).
@@ -367,7 +387,11 @@ struct GameStatus {
     write_notes: Vec<String>,
     pending: usize,
     conflict: bool,
+    /// Without an error, the note: panels before API 13 show it then too.
     last_error: Option<String>,
+    /// A game Steam installed that nobody syncs, or of which that can't be
+    /// told: one sentence on it (API 13).
+    sync_note: Option<String>,
     checked_at: Option<DateTime<Utc>>,
     /// Interface language picked in Ludonimbus ("zh-CN" or "en"), for the plugin's texts.
     lang: &'static str,
@@ -435,7 +459,7 @@ fn add_app(host: &dyn Host, appid: u32, account: Option<&str>, sync: bool) -> Ap
     let _one = super::lock(&ADDING);
     let cfg = config::load()?;
     let answer = |g: &GameEntry| {
-        let mut v = json!({ "ok": true, "key": g.key, "name": g.name, "store": g.store.as_ref().map(|_| steamcloud::state(g)) });
+        let mut v = json!({ "ok": true, "key": g.key, "name": g.name, "store": store_of(g) });
         if sync {
             match steam_sync(g, true) {
                 Ok(s) => v["sync"] = s["sync"].clone(),
@@ -541,6 +565,7 @@ fn game_status(host: &dyn Host, cfg: AppConfig, g: GameEntry, refresh: bool) -> 
         Some(_) => steamcloud::wrapper_word(&cfg, &g).to_string(),
         None => serde_json::to_value(steam::health(&cfg, &g)).ok().and_then(|v| v["state"].as_str().map(str::to_string)).unwrap_or_default(),
     };
+    let note = note_of(&mut steamcloud::Notes::load(&cfg), &g, phase);
     let body = GameStatus {
         managed: true,
         key: g.key.clone(),
@@ -548,7 +573,7 @@ fn game_status(host: &dyn Host, cfg: AppConfig, g: GameEntry, refresh: bool) -> 
         auto_sync: g.auto_sync,
         steam_enabled: g.steam.as_ref().is_some_and(|l| l.enabled) || g.store.as_ref().is_some_and(|l| l.wrapper),
         health,
-        store: g.store.as_ref().map(|_| steamcloud::state(&g)),
+        store: store_of(&g),
         wants_sync: g.store.as_ref().is_some_and(|s| s.wants_sync),
         backlog: sync::backlog(&g.key),
         phase,
@@ -561,7 +586,8 @@ fn game_status(host: &dyn Host, cfg: AppConfig, g: GameEntry, refresh: bool) -> 
         write_notes: write_notes(&g, report.as_ref()),
         pending: st.pending.len(),
         conflict: st.conflict.is_some(),
-        last_error: st.last_error.clone(),
+        last_error: st.last_error.clone().or_else(|| note.clone()),
+        sync_note: note,
         checked_at: report.as_ref().map(|r| r.checked_at),
         lang: crate::i18n::current().code(),
         playtime: playtime::summary(&cfg, &g.key),
@@ -584,7 +610,7 @@ struct ListedGame {
     name: String,
     appid: Option<u32>,
     auto_sync: bool,
-    store: Option<steamcloud::State>,
+    store: Option<&'static str>,
     backlog: Option<sync::Backlog>,
     phase: &'static str,
     /// The last check's status (`sync::Status`); `null` before the first.
@@ -597,7 +623,9 @@ struct ListedGame {
     write_notes: Vec<String>,
     pending: usize,
     conflict: bool,
+    /// As in a game's status, with the note (API 13).
     last_error: Option<String>,
+    sync_note: Option<String>,
     checked_at: Option<DateTime<Utc>>,
     /// Whether there is a cover / wide capsule, as the image file's time
     /// (seconds): it changes when the image does.
@@ -634,6 +662,7 @@ fn games_list(host: &Arc<dyn Host>, refresh: bool) -> ApiResult {
     let list: Vec<GameEntry> = cfg.games.iter().filter(|g| !games::is_ludonimbus(g)).cloned().collect();
     let running = host.games_running(&list);
     let all = state::load();
+    let mut notes = steamcloud::Notes::load(&cfg);
     let mut stale = Vec::new();
     let games: Vec<ListedGame> = list
         .iter()
@@ -647,12 +676,13 @@ fn games_list(host: &Arc<dyn Host>, refresh: bool) -> ApiResult {
             if old && phase == "idle" {
                 stale.push(g.clone());
             }
+            let note = note_of(&mut notes, g, phase);
             ListedGame {
                 key: g.key.clone(),
                 name: g.name.clone(),
                 appid: appid_of(g),
                 auto_sync: g.auto_sync,
-                store: g.store.as_ref().map(|_| steamcloud::state(g)),
+                store: store_of(g),
                 backlog: sync::backlog(&g.key),
                 phase,
                 status: report.as_ref().map(|r| r.status),
@@ -663,7 +693,8 @@ fn games_list(host: &Arc<dyn Host>, refresh: bool) -> ApiResult {
                 write_notes: write_notes(g, report.as_ref()),
                 pending: st.pending.len(),
                 conflict: st.conflict.is_some(),
-                last_error: st.last_error.clone(),
+                last_error: st.last_error.clone().or_else(|| note.clone()),
+                sync_note: note,
                 checked_at: report.as_ref().map(|r| r.checked_at),
                 cover: artsync::shown(&cfg, g, "cover").map(|p| file_time(&p)),
                 wide: artsync::shown(&cfg, g, "wide").map(|p| file_time(&p)),

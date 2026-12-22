@@ -10,7 +10,8 @@
 use ludonimbus_core::config::{self, AppConfig, GameEntry, StoreLink, StoreMode};
 use ludonimbus_core::localapi::plugin::{self, Caps, Want};
 use ludonimbus_core::localapi::{self, Busy, Guard, Host};
-use ludonimbus_core::{played, steam, steamcloud};
+use ludonimbus_core::steamcloud::{self, Cloud, Leaving, Recheck, Syncs, Unsure};
+use ludonimbus_core::{played, steam};
 use serde_json::Value;
 use std::io::{Read, Write};
 use std::net::TcpStream;
@@ -131,11 +132,11 @@ fn mode(key: &str) -> StoreMode {
 
 /// What [`steamcloud::recheck`] gave the game back as, backup only: `None`
 /// while Steam Cloud is still off.
-fn demoted(found: steamcloud::Recheck) -> Option<GameEntry> {
+fn demoted(found: Recheck) -> Option<GameEntry> {
     match found {
-        steamcloud::Recheck::Off => None,
-        steamcloud::Recheck::On(entry) => Some(entry),
-        steamcloud::Recheck::CantTell => panic!("Steam's files are from before the switch was turned"),
+        Recheck::Off => None,
+        Recheck::On(entry) => Some(entry),
+        Recheck::CantTell(why) => panic!("it can't be told: {why:?}"),
     }
 }
 
@@ -422,15 +423,26 @@ fn account_zero(api: &Api) {
 }
 
 /// The recheck before a sync: a fresh report from a plugin that still polls
-/// counts first (it sees Steam's switch live), Steam's files otherwise; and
-/// a game found with Steam Cloud on again goes back to backup only.
+/// counts first (it sees Steam's switch live); otherwise Steam's files, once
+/// they are newer than what a plugin said last. A game found with Steam Cloud
+/// on again goes back to backup only.
 fn recheck_precedence(api: &Api, root: &Path) {
     let shared = steam::sharedconfig_path(&root.join("steam"), ACCOUNT);
     let report = |app_enabled: bool| {
         let q = format!("session=s1&account={ACCOUNT}&available=1&accountEnabled=1&appEnabled={}", if app_enabled { 1 } else { 0 });
         assert_eq!(api.request("POST", &format!("/v1/steam/apps/{APPID}/report?{q}")).0, 200);
     };
-    let recheck = || demoted(steamcloud::recheck(&config::load().unwrap(), config::load().unwrap().game(KEY).unwrap()).unwrap());
+    let found = || steamcloud::recheck(&config::load().unwrap(), config::load().unwrap().game(KEY).unwrap()).unwrap();
+    let recheck = || demoted(found());
+    let cant_tell = |why: Unsure| {
+        let found = found();
+        assert!(matches!(found, Recheck::CantTell(w) if w == why), "{found:?}, not {why:?}");
+    };
+    let steam_writes = || {
+        std::fs::create_dir_all(shared.parent().unwrap()).unwrap();
+        std::fs::write(&shared, SHARED_GAME_OFF).unwrap();
+        std::fs::File::options().write(true).open(&shared).unwrap().set_modified(std::time::SystemTime::now()).unwrap();
+    };
     // The account's plugin polls (again, after the steps before).
     api.poll("s1", ACCOUNT);
 
@@ -441,36 +453,45 @@ fn recheck_precedence(api: &Api, root: &Path) {
     assert!(recheck().is_none());
     assert_eq!(mode(KEY), StoreMode::Managed);
     let status = steamcloud::status(&config::load().unwrap(), config::load().unwrap().game(KEY).unwrap()).unwrap();
-    assert_eq!((status.cloud_enabled, status.plugin.map(|p| p.cloud)), (false, Some(true)));
+    assert_eq!((status.shown.cloud, status.shown.syncs, status.plugin.map(|p| p.cloud)), (Cloud::Off, Syncs::Ludonimbus, Some(true)));
 
     // Steam's files say off, and Steam says it is on again (the switch
     // turned itself back on): back to backup only.
-    std::fs::create_dir_all(shared.parent().unwrap()).unwrap();
-    std::fs::write(&shared, SHARED_GAME_OFF).unwrap();
+    steam_writes();
     report(true);
     let demoted = recheck().expect("Steam Cloud is on again");
     assert_eq!(demoted.store.unwrap().mode, StoreMode::Backup);
     assert_eq!(mode(KEY), StoreMode::Backup);
 
-    // The plugin is gone (Steam closed): what it said last no longer counts,
-    // Steam's files do. They say off: managed stays managed.
+    // The plugin is gone. Steam's files are from before it said that the
+    // switch is on, and say off: nothing tells how it is now, and nothing is
+    // decided. Once Steam has written them (it closed), they count: off,
+    // managed stays managed.
     set_mode(KEY, StoreMode::Managed);
     let file = localapi::agent_file().with_file_name("steam-plugin.json");
-    let mut seen: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
-    for p in seen["plugins"].as_object_mut().unwrap().values_mut() {
-        p["seenAt"] = Value::from("2020-01-01T00:00:00Z");
-    }
-    std::fs::write(&file, serde_json::to_vec(&seen).unwrap()).unwrap();
+    let edit = |change: &dyn Fn(&mut Value)| {
+        let mut seen: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        change(&mut seen);
+        std::fs::write(&file, serde_json::to_vec(&seen).unwrap()).unwrap();
+    };
+    edit(&|seen| seen["plugins"].as_object_mut().unwrap().values_mut().for_each(|p| p["seenAt"] = "2020-01-01T00:00:00Z".into()));
     assert!(plugin::fresh(ACCOUNT, APPID).is_none());
+    cant_tell(Unsure::NotWritten);
+    assert_eq!(mode(KEY), StoreMode::Managed);
+    steam_writes();
     assert!(recheck().is_none());
     assert_eq!(mode(KEY), StoreMode::Managed);
-    // And when they say on, back to backup only: no file says the switch is
-    // off, and Steam keeps the list of the game's files in its cloud. Without
-    // that list (and no settings of Steam's to read here), that Steam syncs
-    // the game at all is only assumed: that can't tell.
+    // Without that file the switch reads on, as the plugin said: back to
+    // backup only.
     std::fs::remove_file(&shared).unwrap();
-    let found = steamcloud::recheck(&config::load().unwrap(), config::load().unwrap().game(KEY).unwrap()).unwrap();
-    assert!(matches!(found, steamcloud::Recheck::CantTell), "{found:?}");
+    assert!(recheck().is_some());
+    assert_eq!(mode(KEY), StoreMode::Backup);
+    // No plugin ever said that the game has Steam Cloud, and there are no
+    // settings of Steam's here to say so: that can't be told. Steam's list of
+    // the game's files in its cloud does.
+    set_mode(KEY, StoreMode::Managed);
+    edit(&|seen| seen["apps"] = serde_json::json!({}));
+    cant_tell(Unsure::CantRead);
     assert_eq!(mode(KEY), StoreMode::Managed);
     let cache = root.join("steam").join("userdata").join(ACCOUNT).join(APPID.to_string()).join("remotecache.vdf");
     std::fs::create_dir_all(cache.parent().unwrap()).unwrap();
@@ -491,8 +512,7 @@ fn recheck_precedence(api: &Api, root: &Path) {
     })
     .unwrap();
     let link = || config::load().unwrap().game(KEY).unwrap().store.clone().unwrap();
-    let found = steamcloud::recheck(&config::load().unwrap(), config::load().unwrap().game(KEY).unwrap()).unwrap();
-    assert!(matches!(found, steamcloud::Recheck::CantTell), "{found:?}");
+    cant_tell(Unsure::NotWritten);
     assert_eq!((link().mode, link().cloud_turned_off), (StoreMode::Managed, true));
     // A plugin that polls again says how it is, whatever the files: off,
     // managed stays managed; on, backup only, and Steam Cloud is no longer
@@ -506,22 +526,22 @@ fn recheck_precedence(api: &Api, root: &Path) {
     let back = link();
     assert_eq!((back.mode, back.cloud_turned_off, back.cloud_turned_off_at), (StoreMode::Backup, false, None));
 
-    // The window's word on Steam Cloud off for Ludonimbus's sake (and the
-    // confirmation's, as the game leaves the library) goes by the plugin
-    // too: not for a game it was never turned off for, whatever the switch,
-    // nor for one Steam says has no Steam Cloud. Whether the game is given
-    // back to Steam Cloud before Ludonimbus lets go of it doesn't: that is
-    // the rule that refuses to stop syncing it, which goes by the note.
+    // The window's word on who syncs the game, and the confirmation's as it
+    // leaves the library, go by the plugin too: Steam Cloud goes on again
+    // only where it is off for Ludonimbus's sake, and Steam says that the
+    // game has it. Whether the game is given back to Steam Cloud before
+    // Ludonimbus lets go of it doesn't: that is the rule that refuses to
+    // stop syncing it, which goes by the note.
     let said = |available: bool, app_enabled: bool| {
         let q = format!("session=s1&account={ACCOUNT}&available={}&accountEnabled=1&appEnabled={}", u8::from(available), u8::from(app_enabled));
         assert_eq!(api.request("POST", &format!("/v1/steam/apps/{APPID}/report?{q}")).0, 200);
         let cfg = config::load().unwrap();
         let game = cfg.game(KEY).unwrap();
         let status = steamcloud::status(&cfg, game).unwrap();
-        assert_eq!(status.gives_cloud_back, steamcloud::state(game) == steamcloud::State::Managed && steamcloud::may_stop_syncing(&cfg, game).is_err());
-        (status.cloud_off_for_ludonimbus, status.cloud_used, status.gives_cloud_back)
+        assert_eq!(status.first.none.is_some(), steamcloud::may_stop_syncing(&cfg, game).is_err());
+        (status.shown.syncs, status.leaving, status.first.none.is_some())
     };
-    assert_eq!(said(true, false), (false, true, false), "backup only, never turned off for Ludonimbus");
+    assert_eq!(said(true, false), (Syncs::Off, Leaving::StaysOff, false), "backup only, never turned off for Ludonimbus");
     config::update(|c| {
         let s = c.game_mut(KEY).unwrap().store.as_mut().unwrap();
         s.mode = StoreMode::Managed;
@@ -529,7 +549,7 @@ fn recheck_precedence(api: &Api, root: &Path) {
         Ok(())
     })
     .unwrap();
-    assert_eq!(said(true, false), (true, true, true));
-    assert_eq!(said(false, false), (false, false, true), "no Steam Cloud for the game, as the plugin says");
-    assert_eq!(said(true, true), (false, true, true));
+    assert_eq!(said(true, false), (Syncs::Ludonimbus, Leaving::TurnsOn, true));
+    assert_eq!(said(false, false), (Syncs::Ludonimbus, Leaving::AsItIs, true), "no Steam Cloud for the game, as the plugin says");
+    assert_eq!(said(true, true), (Syncs::SteamCloudAgain, Leaving::AsItIs, true));
 }
