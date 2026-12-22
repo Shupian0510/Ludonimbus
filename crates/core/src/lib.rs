@@ -80,6 +80,7 @@ pub mod logger;
 pub mod logos;
 pub mod ludusavi;
 pub mod millennium;
+pub mod moment;
 pub mod news;
 pub mod notices;
 pub mod nxlan;

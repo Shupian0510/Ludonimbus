@@ -7,17 +7,20 @@
 //! One test, because the data folder is chosen through an environment
 //! variable.
 
+mod unreadable;
+
 use ludonimbus_core::config::{self, AppConfig, GameEntry, StoreLink, StoreMode};
 use ludonimbus_core::localapi::plugin::{self, Caps, Want};
 use ludonimbus_core::localapi::{self, Busy, Guard, Host};
 use ludonimbus_core::steamcloud::{self, Cloud, Leaving, Recheck, Syncs, Unsure};
-use ludonimbus_core::{played, steam};
+use ludonimbus_core::{paths, played, steam};
 use serde_json::Value;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::Path;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+use unreadable::Unreadable;
 
 const ACCOUNT: &str = "111111111";
 const APPID: u32 = 1000;
@@ -130,13 +133,14 @@ fn mode(key: &str) -> StoreMode {
     config::load().unwrap().game(key).unwrap().store.as_ref().unwrap().mode
 }
 
-/// What [`steamcloud::recheck`] gave the game back as, backup only: `None`
-/// while Steam Cloud is still off.
-fn demoted(found: Recheck) -> Option<GameEntry> {
-    match found {
+/// The entry [`steamcloud::recheck`] gave back to Steam Cloud, backup only;
+/// `None` while Steam Cloud is still off.
+fn demoted(game: &GameEntry) -> Option<GameEntry> {
+    let found = steamcloud::recheck(game);
+    match found.stands {
         Recheck::Off => None,
-        Recheck::On(entry) => Some(entry),
-        Recheck::CantTell(why) => panic!("it can't be told: {why:?}"),
+        Recheck::On { noted: true } => Some(found.game),
+        other => panic!("{}: {other:?}", game.key),
     }
 }
 
@@ -160,6 +164,7 @@ fn steam_through_the_plugin() {
     // the registry of the computer running the tests).
     plugin::pretend_signed_in("");
     exchange(&api);
+    said_while_it_cant_be_written_down(&api);
     collections(&api);
     running(&api);
     account_zero(&api);
@@ -384,6 +389,30 @@ fn exchange(api: &Api) {
     assert_eq!(api.request("POST", "/v1/steam/plugin/done/abc?session=s1&ok=1").0, 400);
 }
 
+/// What the plugins say is written down for the other programs. While that
+/// file can't be read, nothing is written over what it says of other games,
+/// and what the app asks of Steam is still done and answered; what was said
+/// meanwhile is written down once the file can be read again.
+fn said_while_it_cant_be_written_down(api: &Api) {
+    let report = |appid: u32, on: u8| {
+        let q = format!("session=s1&account={ACCOUNT}&available=1&accountEnabled=1&appEnabled={on}");
+        assert_eq!(api.request("POST", &format!("/v1/steam/apps/{appid}/report?{q}")).0, 200);
+    };
+    let on = |appid: u32| plugin::fresh(ACCOUNT, appid).map(|r| r.on());
+    report(APPID, 1);
+    report(BACKED, 1);
+    let held = Unreadable::now(paths::data_dir().join("steam-plugin.json"));
+    let plugin = plugin_answers(api, "s1", |_| "ok=1&available=1&accountEnabled=1&appEnabled=0".into());
+    assert!(!plugin::ask(ACCOUNT, APPID, Want::Cloud(false)).unwrap().on());
+    plugin.join().unwrap();
+    api.poll("s1", ACCOUNT);
+    assert!(plugin::Reports::load().unread());
+    assert_eq!((on(APPID), on(BACKED)), (None, None));
+    drop(held);
+    api.poll("s1", ACCOUNT);
+    assert_eq!((on(APPID), on(BACKED)), (Some(false), Some(true)));
+}
+
 /// A plugin that says its account is 0 (one did while Steam's page wasn't
 /// ready) works for the account Steam itself says is signed in; signed in
 /// to another one, a request for this account isn't taken, and the error
@@ -432,12 +461,9 @@ fn recheck_precedence(api: &Api, root: &Path) {
         let q = format!("session=s1&account={ACCOUNT}&available=1&accountEnabled=1&appEnabled={}", if app_enabled { 1 } else { 0 });
         assert_eq!(api.request("POST", &format!("/v1/steam/apps/{APPID}/report?{q}")).0, 200);
     };
-    let found = || steamcloud::recheck(&config::load().unwrap(), config::load().unwrap().game(KEY).unwrap()).unwrap();
-    let recheck = || demoted(found());
-    let cant_tell = |why: Unsure| {
-        let found = found();
-        assert!(matches!(found, Recheck::CantTell(w) if w == why), "{found:?}, not {why:?}");
-    };
+    let entry = || config::load().unwrap().game(KEY).unwrap().clone();
+    let recheck = || demoted(&entry());
+    let cant_tell = |why: Unsure| assert_eq!(steamcloud::recheck(&entry()).stands, Recheck::CantTell(why));
     let steam_writes = || {
         std::fs::create_dir_all(shared.parent().unwrap()).unwrap();
         std::fs::write(&shared, SHARED_GAME_OFF).unwrap();

@@ -128,7 +128,7 @@ pub fn round(ctx: &Ctx, bell: &Mutex<Doorbell>, r: &Round, begin: &dyn Fn(&str) 
     };
     let mut reached = true;
     for g in &ctx.cfg.games {
-        let comes = || Standing::patient(&ctx.cfg).comes(g);
+        let comes = || Standing::comes_now(&ctx.cfg, g);
         let look = |up: bool, comes: Comes| {
             let report = sync::check(ctx, g);
             tell(Told::Checked { game: g, report: &report, up, comes: comes.of(g, &report) });

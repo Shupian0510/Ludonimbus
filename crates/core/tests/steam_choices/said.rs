@@ -84,9 +84,16 @@ fn promised(text: &str) -> Promise {
 }
 
 /// What `say` promises, the same in both languages. What is told once is
-/// told anew in the second. It may not read the configuration, which applies
-/// the language chosen there.
+/// told anew in the second. The language is chosen in the settings: whatever
+/// reads them applies the one that is.
 fn says(say: impl Fn() -> Option<String>) -> Option<Promise> {
+    let choose = |lang: &str| {
+        let chosen = |c: &mut AppConfig| Ok(std::mem::replace(&mut c.language, lang.into()));
+        let was = config::update(chosen).unwrap();
+        i18n::set(lang);
+        was
+    };
+    let was = config::load().unwrap().language;
     let told = paths::data_dir().join("notified.json");
     let before = fs::read(&told).ok();
     let [zh, en] = ["zh-CN", "en"].map(|lang| {
@@ -94,11 +101,12 @@ fn says(say: impl Fn() -> Option<String>) -> Option<Promise> {
             Some(b) => fs::write(&told, b).unwrap(),
             None => drop(fs::remove_file(&told)),
         }
-        i18n::set(lang);
+        choose(lang);
         let promise = say().map(|text| promised(&text));
         assert_eq!(i18n::current().code(), lang);
         promise
     });
+    choose(&was);
     assert_eq!(zh, en);
     en
 }
@@ -121,8 +129,6 @@ fn agent_says(cfg: &AppConfig) -> Option<String> {
     let mut before = Watch::new(&state::State::default(), [], Instant::now());
     before.look(cfg, &state::load(), Instant::now(), &facts).pop().map(|(_, _, text)| text)
 }
-
-const ELSEWHERE: &str = "from the other device";
 
 impl Stand<'_> {
     /// Its launch options as `how` has them, in Steam and in Ludonimbus.
@@ -187,9 +193,9 @@ impl Stand<'_> {
         let ctx = self.d.ctx();
         let game = ctx.game(self.key()).unwrap();
         // Each language is told of what there is, which the first look changes.
-        let before = steamcloud::before_launch(&ctx.cfg, &game);
-        let news = before.news.map(|(title, text)| promised(&format!("{title}: {text}")));
-        let asks = before.syncs && matches!(self.sync(Trigger::PreLaunch), Outcome::Conflict { .. });
+        let found = steamcloud::recheck(&game);
+        let news = found.news().map(|(title, text)| promised(&format!("{title}: {text}")));
+        let asks = found.syncs_first() && matches!(self.d.before_launch(self.key()).unwrap(), Outcome::Conflict { .. });
         (news, asks)
     }
 }

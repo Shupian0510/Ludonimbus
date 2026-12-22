@@ -1019,7 +1019,7 @@ pub fn remove_with(key: &str, hands: crate::steamcloud::HandsFor) -> Result<Clou
     let starting_over = crate::sync::StartOver::read(key)?;
     // A game Steam installed never keeps a wrapper in its launch options
     // once it is gone from the library.
-    crate::steamcloud::give_back_options(&cfg, g)?;
+    crate::steamcloud::give_back_options(&cfg, g).map_err(|e| crate::steamcloud::options_first(&g.name, e))?;
     // Nor Steam Cloud off for Ludonimbus's sake, when a plugin can turn it
     // on: otherwise nothing would keep the saves played from now on. Not a
     // reason to keep the game when that fails: it is said.

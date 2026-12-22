@@ -69,6 +69,7 @@ pub fn get() -> Option<Pause> {
 }
 
 pub fn is_paused() -> bool {
+    crate::moment::before(&file());
     file().exists()
 }
 

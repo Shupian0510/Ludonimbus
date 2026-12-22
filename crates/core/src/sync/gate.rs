@@ -1,9 +1,11 @@
 //! Not waiting: what a sync is doing, for whoever waits for it ([`Phase`]),
 //! and a way to stop waiting ([`Gate`]). A sync given up starts no new
 //! request and never replaces the save files afterwards; the store a pull
-//! downloads from goes by the gate too ([`Watched`]).
+//! downloads from goes by the gate too ([`Watched`]). What a sync found of who
+//! syncs the game is told the same way ([`Gate::found`]).
 
 use crate::cloud::store::{Entry, Store};
+use crate::steamcloud::Found;
 use anyhow::Result;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -51,6 +53,7 @@ pub(super) fn is_gave_up(e: &anyhow::Error) -> bool {
 struct GateState {
     phase: Phase,
     given_up: bool,
+    found: Option<Found>,
 }
 
 type Watcher = Arc<dyn Fn(Phase) + Send + Sync>;
@@ -59,6 +62,7 @@ type Watcher = Arc<dyn Fn(Phase) + Send + Sync>;
 struct GateInner {
     state: Mutex<GateState>,
     watcher: Mutex<Option<Watcher>>,
+    only_ours: bool,
 }
 
 /// Shared by a sync and whoever waits for it: what the sync is doing, and
@@ -78,6 +82,33 @@ pub struct Gate(Arc<GateInner>);
 impl Gate {
     pub fn new() -> Gate {
         Gate::default()
+    }
+
+    /// For what is only done while Ludonimbus syncs the game: when it doesn't
+    /// (any more) once it is the game's turn, the sync does nothing and gives
+    /// back what it found ([`crate::steamcloud::NotOurs`]). A sync before
+    /// launch that nobody chose a side for goes by that with any gate.
+    pub(crate) fn only_ours() -> Gate {
+        Gate(Arc::new(GateInner { only_ours: true, ..GateInner::default() }))
+    }
+
+    pub(super) fn is_only_ours(&self) -> bool {
+        self.0.only_ours
+    }
+
+    /// Who syncs the game, as the sync found it and went by
+    /// ([`crate::steamcloud::recheck`]); `None` before that. That Steam Cloud
+    /// is on again stays, also when the sync is tried again or goes on
+    /// elsewhere: it is found once, and the user is told then.
+    pub fn found(&self) -> Option<Found> {
+        self.state().found.clone()
+    }
+
+    pub(super) fn note_found(&self, found: &Found) {
+        let mut state = self.state();
+        if !state.found.as_ref().is_some_and(Found::on_again) {
+            state.found = Some(found.clone());
+        }
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, GateState> {
@@ -213,5 +244,25 @@ impl Store for Watched<'_> {
     }
     fn cache_scope(&self) -> Option<String> {
         self.inner.cache_scope()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::GameEntry;
+    use crate::steamcloud::{Recheck, Unsure};
+
+    /// A sync that is tried again, or goes on elsewhere, finds the game
+    /// anew: backup only by then, or it can't be told any more.
+    #[test]
+    fn that_steam_cloud_is_on_again_stays_found() {
+        let gate = Gate::default();
+        assert!(gate.found().is_none());
+        let on = Recheck::On { noted: false };
+        for (stands, found) in [(Recheck::Off, Recheck::Off), (on, on), (Recheck::Off, on), (Recheck::CantTell(Unsure::CantRead), on)] {
+            gate.note_found(&Found { game: GameEntry::default(), stands });
+            assert_eq!(gate.found().unwrap().stands, found);
+        }
     }
 }

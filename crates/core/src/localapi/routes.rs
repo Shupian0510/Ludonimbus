@@ -339,20 +339,6 @@ fn write_notes(g: &GameEntry, shown: Option<&Shown>, report: Option<&StatusRepor
     notes
 }
 
-/// Who keeps the saves of a game Steam installed, in the words the panels
-/// know since API 4. A game Ludonimbus took over and doesn't sync now is
-/// `managed` with `autoSync` off, as ever: a panel would take a word it
-/// doesn't know for a game that is synced. What there is to say of it is the
-/// game's note ([`note_of`]).
-fn store_of(g: &GameEntry) -> Option<&'static str> {
-    g.store.as_ref()?;
-    Some(match steamcloud::state(g) {
-        steamcloud::State::Steam => "steam",
-        steamcloud::State::Backup => "backup",
-        steamcloud::State::Managed | steamcloud::State::Unsynced => "managed",
-    })
-}
-
 /// The note of a game Steam installed ([`Shown::note`]). Not while something
 /// works on it: a hand-over on its way isn't one that stopped halfway.
 fn note_of(shown: Option<&Shown>, phase: &str) -> Option<String> {
@@ -371,7 +357,7 @@ struct GameStatus {
     steam_enabled: bool,
     /// `steam::Health` state, e.g. "ok", "disabled", "changed".
     health: String,
-    /// A game Steam installed: who keeps its saves (API 4, [`store_of`]).
+    /// A game Steam installed: who keeps its saves (API 4, [`Shown::store`]).
     store: Option<&'static str>,
     /// 「同步」 was chosen for it; it waits until it has ended (API 12).
     wants_sync: bool,
@@ -462,7 +448,8 @@ fn add_app(host: &dyn Host, appid: u32, account: Option<&str>, sync: bool) -> Ap
     let _one = super::lock(&ADDING);
     let cfg = config::load()?;
     let answer = |g: &GameEntry| {
-        let mut v = json!({ "ok": true, "key": g.key, "name": g.name, "store": store_of(g) });
+        let store = Standing::load(&cfg).shown(g).map(|s| s.store(g));
+        let mut v = json!({ "ok": true, "key": g.key, "name": g.name, "store": store });
         if sync {
             match steam_sync(g, true) {
                 Ok(s) => v["sync"] = s["sync"].clone(),
@@ -577,7 +564,7 @@ fn game_status(host: &dyn Host, cfg: AppConfig, g: GameEntry, refresh: bool) -> 
         auto_sync: g.auto_sync,
         steam_enabled: g.steam.as_ref().is_some_and(|l| l.enabled) || g.store.as_ref().is_some_and(|l| l.wrapper),
         health,
-        store: store_of(&g),
+        store: shown.map(|s| s.store(&g)),
         wants_sync: g.store.as_ref().is_some_and(|s| s.wants_sync),
         backlog: sync::backlog(&g.key),
         phase,
@@ -687,7 +674,7 @@ fn games_list(host: &Arc<dyn Host>, refresh: bool) -> ApiResult {
                 name: g.name.clone(),
                 appid: appid_of(g),
                 auto_sync: g.auto_sync,
-                store: store_of(g),
+                store: shown.map(|s| s.store(g)),
                 backlog: sync::backlog(&g.key),
                 phase,
                 status: report.as_ref().map(|r| r.status),

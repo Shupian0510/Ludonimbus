@@ -10,18 +10,19 @@
 //! is promised by the setting alone doesn't happen.
 //!
 //! The core's rules for a sync go by the same: [`crate::steamcloud::recheck`]
-//! before each, and the launch wrapper ([`crate::steamcloud::before_launch`]).
+//! before each, and the launch wrapper ([`crate::steamcloud::Found::syncs_first`]).
 //! app/test_steam_words.mjs finds a sentence that promises something without
 //! asking here, and crates/core/tests/steam_cloud.rs takes every state of a
 //! Steam game through a launch and through the background, and compares what
 //! became of its saves with what is said here (docs/testing.md).
 
-use crate::config::{AppConfig, GameEntry};
+use crate::config::{self, AppConfig, GameEntry};
 use crate::steam::{Health, WrapperHealth};
 use crate::steamcloud::{Look, Shown, Syncs};
 use crate::sync::{self, StatusReport};
 use crate::{bind, pause, steam};
 use serde::Serialize;
+use std::borrow::Cow;
 use ts_rs::TS;
 
 /// How another device's newer saves of a game's own line get into its saves
@@ -60,22 +61,44 @@ impl Comes {
 
 /// How any number of games stand, with one read of Steam's settings.
 pub struct Standing<'a> {
-    cfg: &'a AppConfig,
+    cfg: Cow<'a, AppConfig>,
     steam: Look,
     paused: bool,
 }
 
 impl<'a> Standing<'a> {
     pub fn load(cfg: &'a AppConfig) -> Standing<'a> {
-        Standing { cfg, steam: Look::at(steam::root(cfg)), paused: pause::is_paused() }
+        Standing::by(Cow::Borrowed(cfg))
     }
 
-    /// For what is told once, a notification or a dialog: Steam's files are
-    /// read again for a moment when they can't be read, as Steam may just be
-    /// writing them.
-    pub fn patient(cfg: &'a AppConfig) -> Standing<'a> {
-        let standing = Standing::load(cfg);
-        Standing { steam: standing.steam.patient(), ..standing }
+    fn by(cfg: Cow<'a, AppConfig>) -> Standing<'a> {
+        Standing { steam: Look::at(steam::root(&cfg)), cfg, paused: pause::is_paused() }
+    }
+
+    /// [`Standing::comes`] of one game, for what is told once
+    /// ([`Standing::now`]).
+    pub fn comes_now(cfg: &AppConfig, game: &GameEntry) -> Comes {
+        let (mut standing, game) = Standing::now(cfg, game);
+        standing.comes(&game)
+    }
+
+    /// [`Standing::syncs_first`] of one game, for what is told once
+    /// ([`Standing::now`]).
+    pub fn syncs_first_now(cfg: &AppConfig, game: &GameEntry) -> bool {
+        let (mut standing, game) = Standing::now(cfg, game);
+        standing.syncs_first(&game)
+    }
+
+    /// For what is told of one game, once: a notification or a dialog. It comes
+    /// after a session, a sync or a look at the cloud, so it goes by the
+    /// settings as they are now, and by the game as it is set in them; by `cfg`
+    /// and `game` only while they can't be read. Steam's files are read again
+    /// for a moment when they can't be read, as Steam may just be writing them.
+    fn now(cfg: &'a AppConfig, game: &GameEntry) -> (Standing<'a>, GameEntry) {
+        let cfg = config::load().map_or(Cow::Borrowed(cfg), Cow::Owned);
+        let game = cfg.game(&game.key).unwrap_or(game).clone();
+        let standing = Standing::by(cfg);
+        (Standing { steam: standing.steam.patient(), ..standing }, game)
     }
 
     /// Who syncs a game Steam installed, and what is shown of it. `None` for
@@ -86,16 +109,20 @@ impl<'a> Standing<'a> {
 
     /// How another device's newer saves come here.
     pub fn comes(&mut self, game: &GameEntry) -> Comes {
-        let shortcut = steam::health(self.cfg, game);
+        let shortcut = steam::health(&self.cfg, game);
         self.comes_with(game, &shortcut)
     }
 
-    /// [`Standing::comes`], with its Steam shortcut looked at already.
+    /// [`Standing::comes`], with its Steam shortcut looked at already. Whether
+    /// Steam starts it through the wrapper is as Ludonimbus set it while that
+    /// can't be read, though Steam is there: nobody changed it, as far as is
+    /// known.
     pub fn comes_with(&mut self, game: &GameEntry, shortcut: &Health) -> Comes {
         let shown = self.shown(game);
-        let through = match self.steam.wrapper(game) {
-            Some(options) => options == WrapperHealth::Ok,
-            None => shown.is_none() && *shortcut == Health::Ok,
+        let through = match (&game.store, shortcut) {
+            (Some(link), _) => link.wrapper && self.steam.wrapper(game).is_none_or(|o| o == WrapperHealth::Ok),
+            (None, Health::NoSteam) => self.steam.has_steam() && game.steam.as_ref().is_some_and(|link| link.enabled),
+            (None, shortcut) => *shortcut == Health::Ok,
         };
         comes(game, shown.map(|s| s.syncs), through, sync::auto::on(game), self.paused)
     }

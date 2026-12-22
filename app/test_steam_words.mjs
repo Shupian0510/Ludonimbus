@@ -87,18 +87,17 @@ const PICKED = [
   ],
   // Notifications, the launch wrapper's dialogs, and the note the panels in Steam show.
   [["newer_elsewhere"], at(NOTICES, "Status::CloudNewer if comes == Comes::AtLaunch =>", "Status::CloudNewer if comes == Comes::InBackground =>")],
-  [["both_changed"], at(NOTICES, "if Standing::patient(cfg).syncs_first(g) {")],
+  [["both_changed"], at(NOTICES, "if Standing::syncs_first_now(cfg, g) {")],
   [["note"], at(STEAM_CLOUD, "match self.syncs {")],
-  [["news_before_launch"], at(STEAM_CLOUD, "if let Some(why) = unsure.map(Unsure::why) {", "on_again.then(|| {")],
+  [["news"], at(STEAM_CLOUD, "Recheck::CantTell(why) if !crate::pause::is_paused() => {", "Recheck::On { .. } => Some((")],
+  [["fmt"], at(STEAM_CLOUD, "f.write_str(&match self.0.stands {")],
   [["may_stop_syncing"], at(STEAM_CLOUD, "match due(link, &known) {")],
   [["write_notes"], at("crates/core/src/localapi/routes.rs", "if shown.is_some_and(|s| s.may_ask) {")],
   // The Decky panel: what the core said it did, its note, or without one that a game isn't Ludonimbus's to sync.
   [["addedBefore"], at(DECKY, 'r.body?.sync === "on" ? t.addedBefore')],
   [["beforeOn"], at(DECKY, 'else if (on && r.body?.sync !== "waiting") tell({ title: status?.name, text: t.beforeOn });')],
   [["before", "beforeNote"], at(DECKY, '(status.store ? status.store === "managed" : status.autoSync) && ( <PanelSectionRow> <ButtonItem layout="below" description={t.beforeNote} disabled={paused || switching} onClick={() => void steamSync(key, true)}> {t.before}')],
-  [["steamKeeps"], at(DECKY, "{status.syncNote ?? t.steamKeeps}")],
-  [["unsyncedKeeps"], at(DECKY, "{status.syncNote ?? t.unsyncedKeeps}")],
-  [["unsynced"], at(DECKY, 'return s.syncNote ? "" : t.unsynced;')],
+  [[`${DECKY} steamKeeps`], at("plugin-decky/src/status.ts", "(leftTo(s) ? s.syncNote || t.steamKeeps : null)")],
   // The one in Steam's library on the desktop.
   [["notSynced"], at(MILLENNIUM, "const notSynced = g.store === 'steam' || (g.store === 'managed' && !g.autoSync && !!g.syncNote);", "if (notSynced) { return { ...base, text: m.notSynced")],
   [["backupOnly"], at(MILLENNIUM, "g.syncNote ? m.backupOnly(when) : m.backedUp(when)")],
@@ -143,7 +142,7 @@ const HOLDS = [
   ["Leaves who syncs it to the game's page, which says it", ["savelib.syncHintSteam", "library.idleHint"]],
   ["What a setting is for, whatever game it comes to apply to", ["game.config.autoSyncHint", "savelib.autoPullHint", "savelib.syncHint", "settings.autostartHint", "settings.launchWaitHint", "policy.notifySettingHint"]],
   ["What Ludonimbus is for, before there is a game", ["onboarding.welcome", "handheld.xboxHow"]],
-  ["Of a sync that was under way", ["crates/runner/src/main.rs run"]],
+  ["Of a sync that was under way", ["crates/runner/src/main.rs run", "crates/runner/src/main.rs join_and_take"]],
   ["Not shown: both that ask for it only count that it failed (App.tsx, SyncPolicy.tsx)", ["app/src-tauri/src/commands/saves.rs upload_one"]],
   ["Of an app before API 13, which doesn't say it itself, and only where Steam Cloud is on", [`${MILLENNIUM} restoreSteam`]],
   [
@@ -177,7 +176,6 @@ const READS = {
   "crates/core/src/cloud/mod.rs install_of": "the other devices are told how it is set here",
   "crates/core/src/cloudimport.rs saves_of": "an import writes nothing into saves that aren't Ludonimbus's",
   "crates/core/src/join.rs target": "it syncs on its own line then",
-  "crates/core/src/localapi/routes.rs store_of": "the panels' word for the choice; what is so is the note beside it",
   "crates/core/src/localapi/routes.rs take_over": "only a game that is backed up can be taken over",
   "crates/core/src/sync/auto.rs blocked": "online auto-sync can't be turned on for it",
   "crates/core/src/sync/playing.rs keep": "how a sync decides",
@@ -260,8 +258,8 @@ const said = texts.filter((s) => about(s.text));
 /** Whether the text `name` is what a list has as `listed`: that text, or one under it. */
 const under = (name, listed) => name === listed || name.startsWith(`${listed}.`);
 
-/** `PICKED`, by the names `texts` has: in the window's tables, or in the file that picks it. */
-const picked = PICKED.flatMap(([names, ...places]) => names.map((t) => ({ name: places[0].file.startsWith("app/src/") ? t : `${places[0].file} ${t}`, places })));
+/** `PICKED`, by the names `texts` has: in the window's tables, or in the file that picks it unless another is named. */
+const picked = PICKED.flatMap(([names, ...places]) => names.map((t) => ({ name: places[0].file.startsWith("app/src/") || t.includes(" ") ? t : `${places[0].file} ${t}`, places })));
 const holds = HOLDS.flatMap(([, names]) => names);
 
 // ---------------------------------------------------------------------------

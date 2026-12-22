@@ -31,6 +31,7 @@ import { type Notice, SteamHands } from "./hands";
 import { ask, lines, type Message, openPanel, runningApps, say, usePanelOpen } from "./say";
 import { NoCloud, Setup, installing, useInstall, watchInstall, whyNot } from "./setup";
 import { beforeSleep } from "./sleep";
+import { errorOf, inConflict, leftText, leftTo, type LocalSaves, mb, rowText, type State, stateText, takesBack } from "./status";
 
 type Reply<T> = { ok: boolean; status: number; body: T & { error?: string } };
 const request = callable<[method: string, path: string], Reply<any>>("request");
@@ -62,14 +63,6 @@ const POLL_MS = 5000;
 /** Ludonimbus doesn't answer: looked at again this often. */
 const RETRY_MS = 3000;
 
-type Phase = "idle" | "syncing" | "preLaunch" | "playing" | "uploading";
-
-interface Backlog {
-  state: "uploading" | "waiting";
-  versions: number;
-  bytes: number;
-}
-
 /** API 7: the cloud's version a game's comparison is about: what 「取回」 or "use the cloud's" takes. */
 interface CloudHead {
   id?: string;
@@ -77,14 +70,6 @@ interface CloudHead {
   createdAt: string;
   totalSize?: number;
   playtime?: number;
-}
-
-/** API 7: the saves here as the last check found them. */
-interface LocalSaves {
-  hash: string;
-  files: number;
-  size: number;
-  at: string | null;
 }
 
 /** What a side picked from is: the cloud's version shown and the saves here then (API 7). */
@@ -97,7 +82,7 @@ interface Shown {
   writeNotes?: string[];
 }
 
-interface Status extends Shown {
+interface Status extends Shown, State {
   managed: boolean;
   /** API 11, for a game that isn't in the library: it can be added from here. */
   addable?: boolean;
@@ -110,40 +95,20 @@ interface Status extends Shown {
   wantsSync?: boolean;
   key: string;
   name: string;
-  phase: Phase;
-  status: string | null;
   lastSyncAt: string | null;
   lastSyncedDevice: string | null;
-  conflict: boolean;
-  lastError: string | null;
-  /** API 13: see {@link unsynced} and {@link errorOf}. */
-  syncNote?: string | null;
-  autoSync?: boolean;
   lang: string;
-  /** API 4: a game Steam itself installed: "steam", "backup" or "managed". */
-  store?: string | null;
-  /** API 4: what is left to do in the background after playing. */
-  backlog?: Backlog | null;
   /** API 6: syncing is paused on this device. */
   paused?: boolean;
   apiVersion?: number;
 }
 
 /** A game in `GET /v1/games` (API 6; `cloudHead`, `local`: API 7). */
-interface Listed extends Shown {
+interface Listed extends Shown, State {
   key: string;
   name: string;
   appid: number | null;
-  phase: Phase;
-  status: string | null;
-  conflict: boolean;
-  lastError: string | null;
-  /** API 13. */
-  syncNote?: string | null;
-  autoSync?: boolean;
   lastSyncAt: string | null;
-  store: string | null;
-  backlog: Backlog | null;
   cover: number | null;
   wide: number | null;
 }
@@ -236,8 +201,6 @@ const TEXT = {
     waitingOff: "不改了",
     addElsewhere: "可以在 Ludonimbus 的「添加游戏」里指定存档位置。",
     steamKeeps: "这个游戏的同步交给 Steam 云。",
-    unsynced: "没在同步",
-    unsyncedKeeps: "Ludonimbus 没在同步这个游戏。在 Ludonimbus 的游戏页重新选。",
     backlogUploading: (size: string) => `正在后台上传${size ? `（${size}）` : ""}`,
     backlogWaiting: "没连上，稍后再传",
     backlogQueued: (size: string) => `等待上传${size ? `（${size}）` : ""}`,
@@ -375,8 +338,6 @@ const TEXT = {
     waitingOff: "Don't switch",
     addElsewhere: "You can choose the save location in Ludonimbus, under Add games.",
     steamKeeps: "Syncing this game is left to Steam Cloud.",
-    unsynced: "Not synced",
-    unsyncedKeeps: "Ludonimbus doesn't sync this game now. Choose again on its page in Ludonimbus.",
     backlogUploading: (size: string) => `Uploading in the background${size ? ` (${size})` : ""}`,
     backlogWaiting: "Couldn't reach the cloud; trying again later",
     backlogQueued: (size: string) => `Waiting to upload${size ? ` (${size})` : ""}`,
@@ -462,8 +423,6 @@ const text = (l?: string): Text => {
 };
 
 const when = (iso: string) => new Date(iso).toLocaleString();
-
-const mb = (n: number) => (n > 0 ? `${(n / 1024 / 1024).toFixed(1)} MB` : "");
 
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
@@ -613,46 +572,7 @@ function useArt(key: string, kind: "cover" | "wide" | "icon", version: number | 
 }
 
 // ---------------------------------------------------------------------------
-// What a game's status says
-
-/**
- * A game Steam installed that Ludonimbus took over and doesn't sync now: it is
- * chosen again in Ludonimbus, and there is nothing to sync from here (#327).
- * What the app says of it is in `syncNote`, which is there since API 13; an
- * older app still syncs such a game when it is told to.
- */
-const unsynced = (s: { store?: string | null; autoSync?: boolean; syncNote?: string | null; phase?: Phase }) =>
-  s.store === "managed" && !s.autoSync && s.syncNote !== undefined && (s.phase === "idle" || s.phase === "playing");
-
-/**
- * Why the last sync failed. Without an error the app gives its note on who
- * syncs the game in `lastError` too, for panels that don't know `syncNote`:
- * that is shown as what it is.
- */
-const errorOf = (s: { lastError: string | null; syncNote?: string | null }) => (s.lastError === s.syncNote ? null : s.lastError);
-
-/** Nothing when the app has a note on who syncs the game, and nobody here does: the note says it. */
-function stateText(
-  t: Text,
-  s: { status: string | null; store?: string | null; backlog?: Backlog | null; phase?: Phase; local?: LocalSaves | null; autoSync?: boolean; syncNote?: string | null },
-): string {
-  // What is due after playing is said once it was played.
-  const b = s.phase === "playing" ? null : s.backlog;
-  // Played, and the cloud doesn't have it yet: said first.
-  if (b) return b.state === "uploading" ? t.backlogUploading(mb(b.bytes)) : s.status === "offline" ? t.backlogWaiting : t.backlogQueued(mb(b.bytes));
-  if (s.store === "steam") return s.syncNote ? "" : t.steamCloud;
-  if (unsynced(s)) return s.syncNote ? "" : t.unsynced;
-  if (s.store === "backup" && s.status === "synced") return t.backedUp;
-  if (!s.status) return t.notChecked;
-  // The folder of some saves is gone, the others are here.
-  if (s.status === "savesMissing" && s.local?.files) return t.someMissing;
-  return t.status[s.status] ?? "";
-}
-
-/** The newer saves in the cloud are taken back (a sync the user starts takes them). */
-const takesBack = (status: string | null) => status === "savesMissing" || status === "cloudNewer" || status === "canRestore";
-
-const inConflict = (s: { conflict: boolean; status: string | null }) => s.conflict || s.status === "conflict";
+// What is done from here
 
 /** Run an action of the API. The panel shows what it does; why it didn't start is said. `title`: the game it is about. */
 async function post(path: string, title?: string): Promise<void> {
@@ -881,8 +801,8 @@ function Current({ appid, listed, paused, full }: { appid: number; listed: Liste
     );
   }
   // Not Ludonimbus's to sync: who does, or that nobody does.
-  if (status.store === "steam") return <PanelSection title={status.name}><PanelSectionRow>{status.syncNote ?? t.steamKeeps}</PanelSectionRow></PanelSection>;
-  if (unsynced(status)) return <PanelSection title={status.name}><PanelSectionRow>{status.syncNote ?? t.unsyncedKeeps}</PanelSectionRow></PanelSection>;
+  const left = leftText(t, status);
+  if (left) return <PanelSection title={status.name}><PanelSectionRow>{left}</PanelSectionRow></PanelSection>;
 
   const busy = status.phase !== "idle";
   const stopped = busy || paused;
@@ -1042,9 +962,9 @@ function GameRow({ g, t, paused }: { g: Listed; t: Text; paused: boolean }) {
       <ButtonItem
         layout="below"
         label={g.name}
-        description={[stateText(t, g), conflict ? null : errorOf(g), g.syncNote].filter(Boolean).join(" · ")}
+        description={rowText(t, g)}
         icon={icon ? <img src={icon} style={{ width: "20px", height: "20px", objectFit: "contain" }} /> : undefined}
-        disabled={busy || paused || g.store === "steam" || unsynced(g)}
+        disabled={busy || paused || !!leftTo(g)}
         onClick={onClick}
       >
         {action}

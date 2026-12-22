@@ -224,10 +224,10 @@ fn steam_games(busy: &Busy, cfg: &AppConfig) {
         match steamcloud::poll(&ctx, g) {
             Ok(Polled::Nothing) => {}
             Ok(Polled::Offline) => return,
-            Ok(Polled::Demoted(_)) => {
-                log(format!("{}: Steam Cloud is on again; backup only from now on", g.key));
-                if let Some(text) = notices::steam_cloud_again(g) {
-                    notices::push(Kind::Store, g, text);
+            Ok(Polled::Demoted(now)) => {
+                log(format!("{}: Steam Cloud is on again; backup only from now on", now.key));
+                if let Some(text) = notices::steam_cloud_again(&now) {
+                    notices::push(Kind::Store, &now, text);
                 }
             }
             Ok(Polled::Synced(out)) => log(format!("{}: background sync (no wrapper) {out:?}", g.key)),

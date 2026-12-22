@@ -87,7 +87,7 @@ If Steam asks which saves to keep, **pick this PC's**. If you cancel the confirm
 
 - With the plugin it is turned on again, and if Steam asks which saves to keep, **pick this PC's**; without it, you turn it on in Steam.
 - If you turned it off yourself, or Steam Cloud is off for all games, Ludonimbus doesn't turn it on for you. Until it is on, nothing syncs the game.
-- If it can't be told who turned it off (Steam's settings files can't be read just now), it isn't turned on for you either, and you're asked to look in Steam.
+- If it can't be told who turned it off (Steam's settings can't be read just now), it isn't turned on for you either, and you're asked to look in Steam.
 
 Before uninstalling Ludonimbus, set every synced game back to "Back up".
 
@@ -98,7 +98,7 @@ The top of the game page and the "Steam Cloud saves" panel say who really syncs 
 | The game page says | What happened | What to do |
 |---|---|---|
 | **Nothing syncs it now** | Steam Cloud is off, and Ludonimbus doesn't sync the game either. For example, you turned its Steam Cloud off in Steam, haven't turned it on there yet after going back to "Back up", switching to "Sync" stopped halfway, or an older version didn't give it back to Steam Cloud | Turn its Steam Cloud on in Steam, or choose "Sync" |
-| **It can't be told…** | Ludonimbus can't tell whether Steam Cloud is on or off, and says why in brackets: Steam's settings files aren't up to date (Steam writes them when it quits), can't be read just now, or Steam isn't found | It mostly can be told in a moment, or once you quit Steam completely. Until then, a game on "Sync" only uploads and doesn't download newer saves from other devices |
+| **It can't be told…** | Ludonimbus can't tell whether Steam Cloud is on or off, and says why in brackets: Steam's settings files aren't up to date (Steam writes them when it quits), Steam's settings can't be read just now, or Steam isn't found | It mostly can be told in a moment, or once you quit Steam completely. Until then, a game on "Sync" only uploads and doesn't download newer saves from other devices by itself. Choosing which saves to use, uploading, and changing to "Back up" or "Don't back up" work as usual |
 | **Steam Cloud is on: changes to Back up at the next sync** | The game is on "Sync", but its Steam Cloud was turned on in Steam | To have Ludonimbus sync it, turn its Steam Cloud off in Steam first, then choose "Sync" |
 
 In the first two cases, newer saves from other devices don't come here by themselves: the game library says which device has them, Ludonimbus tells you as well while it's in the tray, and you open the game's page and click "Sync".

@@ -1218,13 +1218,13 @@ export const steamUse = {
   /** 说不准 Steam 云开没开：为什么（放在句子的括号里）。 */
   unsureWhy: {
     noSteam: "这台设备上找不到 Steam",
-    cantRead: "Steam 的设置文件这会儿读不出来",
+    cantRead: "这会儿读不出 Steam 的设置",
     notWritten: "Steam 的设置文件还没更新",
   },
   /** 同上，怎样才能确认（接在提示的最后）。 */
   unsureHow: {
     noSteam: "Steam 的文件夹不见了，或者它所在的磁盘没接上：接好以后会自己恢复；Steam 装到了别处的，在 Ludonimbus 的设置 → Steam 里重新选它的文件夹。",
-    cantRead: "Steam 可能正在写它的设置文件，一般过一会儿就好，这里会自己更新。",
+    cantRead: "Steam 可能正在写它的设置文件，一般过一会儿就好，这里会自己更新。一直这样的话，完全退出一次 Steam，让它重新写。",
     notWritten: "Steam 退出时才写它的设置文件：连上 Steam 插件，或者完全退出一次 Steam，就能确认。",
   },
   /**
@@ -1244,7 +1244,7 @@ export const steamUse = {
     allOffToo: "Steam 云对所有游戏都关着：要由它同步，还得在 Steam 的设置 → 云里打开。",
     /** 还是「同步」，但说不准 Steam 云是否还关着。 */
     uploadsOnly: (why: string) => `没能确认这个游戏的 Steam 云存档是否还关着（${why}）。能确认之前只上传，不下载别的设备的新存档`,
-    uploadsOnlyHint: "两边同时同步同一个游戏会互相覆盖，所以能确认之前，Ludonimbus 只上传这里的新存档，不往这里写别的设备的。确认它关着了，就照常同步。",
+    uploadsOnlyHint: "两边同时同步同一个游戏会互相覆盖，所以能确认之前，Ludonimbus 只上传这里的新存档，不自动往这里写别的设备的，要用它们的，由你点「同步」选用。确认它关着了，就照常同步。",
     /** 「备份」「不备份」：Steam 云开没开说不准。 */
     unsure: (why: string) => `没能确认这个游戏的 Steam 云存档是否开着（${why}）。如果关着，现在就没有谁同步它`,
     unsureHint: "确认它关着的话，在游戏页的「Steam 云存档」一栏选「同步」，由 Ludonimbus 同步，或者在 Steam 里打开它（属性 → 通用）。",

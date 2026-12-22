@@ -729,6 +729,7 @@ impl Files {
     /// A file that can't be read (another program keeps it open) is an
     /// error: it isn't lost.
     fn read(&self) -> Result<Read> {
+        crate::moment::before(&self.config);
         let bytes = match util::read_retrying(&self.config) {
             Ok(b) => b,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Read::Missing),

@@ -178,7 +178,7 @@ pub fn checkpoint(ctx: &Ctx, game: &GameEntry, terms: Terms, sitting: Option<&Si
     let _lock = lock_game(&game.key, &Gate::default())?;
     // Nothing is written into the saves while playing, and a conflict is
     // held: that Steam Cloud can't be told changes nothing here.
-    let (game, _) = crate::steamcloud::rechecked(&ctx.cfg, fresh(ctx, game));
+    let (game, _) = crate::steamcloud::rechecked(fresh(ctx, game));
     let game = &game;
     // Here first: nothing is asked of the cloud while nothing changed. What
     // goes along with the saves here can't always be said without it (the

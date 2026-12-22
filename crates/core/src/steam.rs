@@ -2,6 +2,7 @@
 //! non-Steam shortcuts (`shortcuts.vdf`), custom artwork, and wrapping a
 //! shortcut so it launches through `ludonimbus-run`.
 
+use crate::appinfo::Silent;
 use crate::config::{AppConfig, GameEntry, OriginalShortcut};
 use crate::{paths, process, util, vdf};
 use anyhow::{anyhow, bail, Context, Result};
@@ -1136,14 +1137,13 @@ fn outer_block(doc: Option<&vdf::Text>, key: &str) -> bool {
     matches!(doc.and_then(|d| d.get(key)), Some(vdf::Text::Map(_)))
 }
 
-/// `localconfig.vdf` at `path`, as far as it can be read, and whether it
-/// was read whole: every block in it closed and Steam's outermost block
-/// there. Steam rewrites it often; one it is writing may lack a game's
-/// block.
-fn read_local(path: &Path) -> (Option<vdf::Text>, bool) {
-    let Ok(text) = std::fs::read_to_string(path) else { return (None, false) };
-    let doc = vdf::parse_text(&text).ok();
-    let whole = vdf::text_well_formed(&text) && outer_block(doc.as_ref(), LOCAL_APPS[0]);
+/// `localconfig.vdf`, as far as `text` holds it, and whether that is all of
+/// it: every block in it closed and Steam's outermost block there. Steam
+/// rewrites it often; one it is writing may lack a game's block.
+fn read_local(text: Option<&str>) -> (Option<vdf::Text>, bool) {
+    let Some(text) = text else { return (None, false) };
+    let doc = vdf::parse_text(text).ok();
+    let whole = vdf::text_well_formed(text) && outer_block(doc.as_ref(), LOCAL_APPS[0]);
     (doc, whole)
 }
 
@@ -1170,8 +1170,8 @@ pub struct AppCloud {
     pub synced_here: Option<bool>,
     /// Steam keeps room for the game's saves in the cloud
     /// ([`crate::appinfo`]): it has Steam Cloud, whether it is on or not.
-    /// Also `false` when Steam's appinfo.vdf doesn't say.
-    pub room: bool,
+    /// `Err` when Steam's appinfo.vdf doesn't say, and why.
+    pub room: Result<bool, Silent>,
 }
 
 impl AppCloud {
@@ -1213,22 +1213,33 @@ pub struct CloudFiles {
     /// all of it.
     local: Option<vdf::Text>,
     local_whole: bool,
+    /// There is no such file.
+    local_missing: bool,
     shared: Option<vdf::Text>,
     switches: Switches,
 }
 
 impl CloudFiles {
     pub fn read(root: &Path, account: &str) -> CloudFiles {
-        let (local, local_whole) = read_local(&localconfig_path(root, account));
-        let (shared, switches) = read_shared(&sharedconfig_path(root, account));
-        CloudFiles { root: root.to_path_buf(), account: account.to_string(), local, local_whole, shared, switches }
+        let (local, shared) = (localconfig_path(root, account), sharedconfig_path(root, account));
+        crate::moment::before(&local);
+        let text = std::fs::read_to_string(local);
+        let local_missing = text.as_ref().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+        let (local, local_whole) = read_local(text.as_deref().ok());
+        crate::moment::before(&shared);
+        let (shared, switches) = read_shared(&shared);
+        CloudFiles { root: root.to_path_buf(), account: account.to_string(), local, local_whole, local_missing, shared, switches }
     }
 
-    /// The launch options of the game `appid`; `None` also when the file that
-    /// has them can't be read.
-    pub fn launch_options(&self, appid: u32) -> Option<String> {
+    /// The launch options of the game `appid`; `Ok(None)`: it has none. Fails
+    /// when the file that has them is there and can't be read whole.
+    pub fn launch_options(&self, appid: u32) -> Result<Option<String>, Silent> {
         let id = appid.to_string();
-        vdf::text_value(self.local.as_ref()?, &launch_options_path(&id)).map(str::to_string)
+        match self.local.as_ref().and_then(|d| vdf::text_value(d, &launch_options_path(&id))) {
+            Some(options) => Ok(Some(options.to_string())),
+            None if self.local_whole || self.local_missing => Ok(None),
+            None => Err(Silent::Unread),
+        }
     }
 
     /// Steam Cloud and the game `appid`. A switch counts as off only when it
@@ -1245,7 +1256,7 @@ impl CloudFiles {
             global: !global_cloud_off(steam),
             switches: self.switches,
             synced_here: if seen { Some(true) } else { self.local_whole.then_some(false) },
-            room: crate::appinfo::cloud(&self.root, appid).is_some_and(|c| c.has_room()),
+            room: crate::appinfo::said(&self.root, appid).map(|c| c.is_some_and(|c| c.has_room())),
         }
     }
 }
@@ -1272,16 +1283,27 @@ fn launch_options_path(appid: &str) -> Vec<&str> {
     LOCAL_APPS.iter().copied().chain([appid, "LaunchOptions"]).collect()
 }
 
-/// The launch options of a game installed through Steam; `None` when it has
-/// none.
-pub fn launch_options(root: &Path, account: &str, appid: u32) -> Result<Option<String>> {
-    let path = localconfig_path(root, account);
-    if !path.exists() {
-        return Ok(None);
+/// Steam's file with a game's launch options is there, but can't be read whole
+/// just now: what they are isn't known.
+#[derive(Debug)]
+pub struct OptionsUnread(PathBuf);
+
+impl std::fmt::Display for OptionsUnread {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&crate::tr!(
+            "这会儿读不出 Steam 里的启动选项（{}），Steam 可能正在写这个文件。过一会儿再试；一直这样的话，完全退出一次 Steam，让它重新写",
+            "The launch options in Steam can't be read just now ({}); Steam may be writing that file. Try again in a moment. If it stays like this, quit Steam completely once, so that it writes it anew",
+            self.0.display()
+        ))
     }
-    let text = std::fs::read_to_string(&path).with_context(|| crate::tr!("无法读取 {}", "Can't read {}", path.display()))?;
-    let id = appid.to_string();
-    Ok(vdf::text_value(&vdf::parse_text(&text)?, &launch_options_path(&id)).map(str::to_string))
+}
+
+impl std::error::Error for OptionsUnread {}
+
+/// The launch options of a game installed through Steam; `None` when it has
+/// none. Fails ([`OptionsUnread`]) when that can't be told.
+pub fn launch_options(root: &Path, account: &str, appid: u32) -> Result<Option<String>> {
+    CloudFiles::read(root, account).launch_options(appid).map_err(|_| OptionsUnread(localconfig_path(root, account)).into())
 }
 
 /// `localconfig.vdf` before and after setting the launch options of a game.
@@ -1715,7 +1737,8 @@ mod tests {
         let app = "\t\t\t\t\t\"1000\"\n\t\t\t\t\t{\n\t\t\t\t\t\t\"cloud\"\n\t\t\t\t\t\t{\n\t\t\t\t\t\t\t\"last_sync_state\"\t\t\"changesincloud\"\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n";
         // No sharedconfig.vdf: on.
         let (_t, root) = steam_files(&local_app(app, "\r\n"), None);
-        let nothing = AppCloud { sync_state: None, enabled: true, global: true, switches: Switches::NoFile, synced_here: Some(false), room: false };
+        let nothing =
+            AppCloud { sync_state: None, enabled: true, global: true, switches: Switches::NoFile, synced_here: Some(false), room: Err(Silent::Unsaid) };
         let c = app_cloud(&root, "111111111", 1000);
         assert_eq!(c, AppCloud { sync_state: Some("changesincloud".into()), synced_here: Some(true), ..nothing.clone() });
         assert!(!c.synchronized());
@@ -1788,17 +1811,65 @@ mod tests {
     #[test]
     fn whether_steam_keeps_room_for_a_game() {
         let (_t, root) = steam_files(&local_app("", "\n"), None);
-        assert!(!app_cloud(&root, "111111111", 1000).room);
+        let room = |appid| app_cloud(&root, "111111111", appid).room;
+        assert_eq!(room(1000), Err(Silent::Unsaid));
         let ufs = r#""appinfo" { "ufs" { "quota" "1000" "maxnumfiles" "10" } }"#;
         let none = r#""appinfo" { "common" { "name" "No cloud" } }"#;
         std::fs::create_dir_all(root.join("appcache")).unwrap();
-        std::fs::write(root.join("appcache").join("appinfo.vdf"), crate::appinfo::write_for_tests(&[(1000, ufs), (2000, none)])).unwrap();
-        let room = |appid| app_cloud(&root, "111111111", appid).room;
-        assert_eq!((room(1000), room(2000), room(3000)), (true, false, false));
+        let appinfo = root.join("appcache").join("appinfo.vdf");
+        let whole = crate::appinfo::write_for_tests(&[(1000, ufs), (2000, none)]);
+        std::fs::write(&appinfo, &whole).unwrap();
+        let says = (Ok(true), Ok(false), Err(Silent::Unsaid));
+        assert_eq!((room(1000), room(2000), room(3000)), says);
         let shared = sharedconfig_path(&root, "111111111");
         std::fs::create_dir_all(shared.parent().unwrap()).unwrap();
         std::fs::write(&shared, "\"UserRoamingConfigStore\"\n{\n\t\"Software\"\n\t{\n\t\t\"Valve\"\n\t\t{\n\t\t\t\"Steam\"\n\t\t\t{\n\t\t\t\t\"CloudEnabled\"\t\t\"0\"\n\t\t\t}\n\t\t}\n\t}\n}\n").unwrap();
-        assert!(!app_cloud(&root, "111111111", 1000).global && room(1000));
+        assert!(!app_cloud(&root, "111111111", 1000).global && room(1000) == Ok(true));
+
+        // Read again as soon as it can be: another program has it open
+        // (looked at as something that can't be read as a file), or it is
+        // written halfway.
+        for unread in [None, Some(&whole[..whole.len() / 2])] {
+            std::fs::remove_file(&appinfo).unwrap();
+            match unread {
+                None => std::fs::create_dir(&appinfo).unwrap(),
+                Some(half) => std::fs::write(&appinfo, half).unwrap(),
+            }
+            for appid in [1000, 2000, 3000] {
+                assert_eq!(room(appid), Err(Silent::Unread), "{appid}, halfway: {}", unread.is_some());
+            }
+            match unread {
+                None => std::fs::remove_dir(&appinfo).unwrap(),
+                Some(_) => std::fs::remove_file(&appinfo).unwrap(),
+            }
+            std::fs::write(&appinfo, &whole).unwrap();
+            assert_eq!((room(1000), room(2000), room(3000)), says);
+        }
+        // Of a format not known here: that won't change.
+        let mut other = whole.clone();
+        other[0] = 0x30;
+        std::fs::write(&appinfo, other).unwrap();
+        assert_eq!(room(1000), Err(Silent::Unsaid));
+    }
+
+    /// A game's launch options, or that they can't be read just now.
+    #[test]
+    fn launch_options_that_cant_be_read_arent_none() {
+        let app = "\t\t\t\t\t\"1000\"\n\t\t\t\t\t{\n\t\t\t\t\t\t\"LaunchOptions\"\t\t\"-x\"\n\t\t\t\t\t}\n";
+        let whole = local_app(app, "\n");
+        let (_t, root) = steam_files(&whole, None);
+        let path = localconfig_path(&root, "111111111");
+        let options = |appid| CloudFiles::read(&root, "111111111").launch_options(appid);
+        assert_eq!((options(1000), options(2000)), (Ok(Some("-x".into())), Ok(None)));
+        // Written halfway: what is there counts.
+        std::fs::write(&path, &whole[..whole.find("-x").unwrap() + 4]).unwrap();
+        assert_eq!((options(1000), options(2000)), (Ok(Some("-x".into())), Err(Silent::Unread)));
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert_eq!(options(1000), Err(Silent::Unread));
+        // No such file: Steam starts the game without any.
+        std::fs::remove_dir(&path).unwrap();
+        assert_eq!(options(1000), Ok(None));
     }
 
     /// Whether the switches come from Steam's file read whole, from no file,

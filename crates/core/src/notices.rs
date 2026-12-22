@@ -217,7 +217,7 @@ pub fn steam_cloud_again(g: &GameEntry) -> Option<String> {
 /// it once per version in the cloud.
 pub fn both_changed(cfg: &AppConfig, g: &GameEntry, cloud: &SnapshotSummary) -> Option<String> {
     let (device, name) = (&cloud.device_name, &g.name);
-    if Standing::patient(cfg).syncs_first(g) {
+    if Standing::syncs_first_now(cfg, g) {
         return Some(tr!(
             "{device} 也上传了「{name}」的新存档，和这里的不一样。\n\n两份存档都已保存到云端。下次启动时会让你选择使用哪一份，也可以在 Ludonimbus 里处理。",
             "{device} also uploaded new saves of \"{name}\", and they differ from the ones here.\n\nBoth are kept in the cloud. You'll be asked which one to use the next time you start the game, or you can sort it out in Ludonimbus."

@@ -6,7 +6,8 @@
     "A value that isn't the same for all of them is an object with one for each of `games`; one that depends on the plugin has `withPlugin` and `noPlugin`. `only` says that a row is there with a plugin or without one alone. `defaults` goes for the `status` of every row that doesn't say otherwise.",
     "`syncs`: who really keeps the saves the same between devices: `ludonimbus`, `steam`, `nobody`, or `uploadsOnly` (Ludonimbus, but nothing comes here while it can't be told whether Steam Cloud is still off). What the page says is `status.shown.syncs`.",
     "`choices`: the row each of the other choices leads to; what is done first is `status.first`. `fails`: one that can't be carried out, and changes nothing. `adds`: the row a game that isn't in the library yet is added as. `background`: the row it is in once the background looked at it, or a sync began, where that differs. `written`: the row once Steam wrote its settings files, where that differs. `found`: the row once Steam's folder is there again. `leaves`: what becomes of Steam Cloud when the game leaves the library; what the confirmation says of it is `status.leaving`.",
-    "`comes`: how another device's newer save gets here (`Comes`, standing.rs), by who syncs the game (`shown.syncs`) and how Steam starts it: `wrapped`, through the launch wrapper; `past`, past it, as its launch options were changed since; `unwrapped`, taken over to be synced in the background. With online auto-sync on, the background takes it wherever the wrapper doesn't. While syncing is paused on the device, neither does: `paused` in the place of both. The core's test starts the game and lets the background look in each of them, with online auto-sync on and off, and holds every sentence against what became of the save. `versions`: what a check may find in the cloud, and where that one gets here in another way than any does (`Comes::of`)."
+    "`comes`: how another device's newer save gets here (`Comes`, standing.rs), by who syncs the game (`shown.syncs`) and how Steam starts it: `wrapped`, through the launch wrapper; `past`, past it, as its launch options were changed since; `unwrapped`, taken over to be synced in the background. With online auto-sync on, the background takes it wherever the wrapper doesn't. While syncing is paused on the device, neither does: `paused` in the place of both. The core's test starts the game and lets the background look in each of them, with online auto-sync on and off, and holds every sentence against what became of the save. `versions`: what a check may find in the cloud, and where that one gets here in another way than any does (`Comes::of`).",
+    "`panels`: who keeps the game, in the words the panels in Steam know (`store` in the local API's answers, docs/steam-plugin.md), by how it is set (`status.mode`) and, where that isn't the same for all, who syncs it (`shown.syncs`). Unless Ludonimbus or Steam Cloud syncs it, they are told a sentence on that as well (`syncNote`)."
   ],
   "defaults": { "shown": { "allOff": false, "unsure": null, "mayAsk": true }, "account": "on", "turnsOn": false },
   "comes": {
@@ -14,6 +15,12 @@
     "steamCloud": "bySteam",
     "steamCloudAgain": "bySteam",
     "others": "byHand"
+  },
+  "panels": {
+    "steam": "steam",
+    "backup": "backup",
+    "managed": "managed",
+    "unsynced": { "steamCloud": "steam", "others": "managed" }
   },
   "versions": [
     { "is": "the game's own version, as any is", "platform": "pc:steam", "tooNew": null },

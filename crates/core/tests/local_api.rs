@@ -711,6 +711,12 @@ fn who_syncs(api: &Api, fake: &Fake) {
     assert_ne!(stopped, off);
     assert!(!steam_may_ask());
     assert_eq!(api.get("/v1/steam/apps/4000?account=123").1["autoSync"], false);
+    // Turned on again in Steam since, it is Steam Cloud's: they aren't to say
+    // that nobody syncs it.
+    steam_cloud(true);
+    assert_eq!(said(), nothing("steam"));
+    steam_cloud(false);
+    assert_eq!(noted("managed"), stopped);
     // It can't be told whether Steam Cloud is still off.
     game(StoreMode::Managed, true);
     write(steam::sharedconfig_path(&steam_folder, "123"), "\"UserRoamingConfigStore\"\n{\n\"Softw".into());

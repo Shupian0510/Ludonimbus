@@ -24,7 +24,7 @@ pub async fn check_game(app: tauri::AppHandle, key: String) -> CmdResult<StatusR
         with_game(&key, |ctx, g| {
             let r = sync::check(ctx, g);
             sync::note_check(&key, &r);
-            crate::notify::after_check(&app, ctx.cfg.cloud_newer_notifications, g, &r, || Standing::patient(&ctx.cfg).comes(g));
+            crate::notify::after_check(&app, ctx.cfg.cloud_newer_notifications, g, &r, || Standing::comes_now(&ctx.cfg, g));
             Ok(r)
         })
     })

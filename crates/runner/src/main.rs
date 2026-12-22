@@ -8,8 +8,10 @@
 //! 1. sync before launch (pull newer cloud saves, ask on conflict), and ask
 //!    when another version of the game has newer progress (`core::elsewhere`;
 //!    only within the time the wrapper waits before launch). Not for a
-//!    game Steam installed whose saves Steam Cloud keeps (backup only; also
-//!    a managed one found with Steam Cloud on again, see `core::steamcloud`)
+//!    game Steam installed whose saves Steam Cloud keeps, or may (backup
+//!    only; also a managed one found with Steam Cloud on again, or that can't
+//!    be told of, see `core::steamcloud`). Who syncs it is found again once it
+//!    is the sync's turn, and what the sync found is what the user is told
 //! 2. start the game and wait for the whole process tree to exit
 //! 3. sync after exit (upload new saves); without the tray app, also finish
 //!    the sessions of terminated wrappers and upload screenshots
@@ -34,9 +36,11 @@ use ludonimbus_core::config::{self, GameEntry};
 use ludonimbus_core::played::Sitting;
 use ludonimbus_core::prompt::Request;
 use ludonimbus_core::snapshot::Trigger;
+use ludonimbus_core::steamcloud::{self, Found, NotOurs};
 use ludonimbus_core::sync::{self, Ctx, Gate, Outcome, Phase, Resolution};
-use ludonimbus_core::{catchup, elsewhere, games, handheld, join, logger, playtime, process, prompt, relocate, spec, steamcloud, tr, util};
+use ludonimbus_core::{catchup, elsewhere, games, handheld, join, logger, playtime, process, prompt, relocate, spec, tr, util};
 use rfd::{MessageButtons, MessageDialog, MessageDialogResult, MessageLevel};
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -661,6 +665,43 @@ fn start_sync(ctx: &Arc<Ctx>, game: &GameEntry, res: Resolution, trigger: Trigge
     })
 }
 
+/// The syncs of one launch, and what the user is told of who syncs the game
+/// ([`Found::news`]): nothing twice, whichever of them found it.
+#[derive(Default)]
+struct Syncs {
+    gates: RefCell<Vec<Gate>>,
+    told_on_again: Cell<bool>,
+}
+
+impl Syncs {
+    /// [`start_sync`].
+    fn start(&self, ctx: &Arc<Ctx>, game: &GameEntry, res: Resolution, trigger: Trigger, retry: bool) -> Worker<Result<Outcome>> {
+        let worker = start_sync(ctx, game, res, trigger, retry);
+        self.gates.borrow_mut().push(worker.gate.clone());
+        worker
+    }
+
+    /// Who syncs the game, as it was found before the game starts.
+    fn tell(&self, found: &Found) {
+        if found.on_again() && self.told_on_again.replace(true) {
+            return;
+        }
+        if let Some((title, text)) = found.news() {
+            tell(&title, &text, "warn");
+        }
+    }
+
+    /// Steam Cloud is on again, as one of the syncs found that did something
+    /// all the same: it carried out what the user chose, or only uploaded.
+    /// Nothing says so later, as the game is backup only from then on.
+    fn tell_on_again(&self) {
+        let found = self.gates.borrow().iter().filter_map(Gate::found).find(Found::on_again);
+        if let Some(found) = found {
+            self.tell(&found);
+        }
+    }
+}
+
 /// The window shown while a newer version of the saves is downloaded past
 /// the time the wrapper waits. `None` when it can't be shown: the download
 /// is waited for then.
@@ -962,7 +1003,7 @@ fn take_notes(game: &GameEntry, n: &elsewhere::Newer) -> Vec<String> {
 /// Never holds the launch long: everything read for it runs within `left`,
 /// what is left of the time the wrapper waits before launch, and when the
 /// cloud doesn't answer in that time nothing is asked.
-fn offer_newer_elsewhere(ctx: &Arc<Ctx>, game: &GameEntry, left: Duration) {
+fn offer_newer_elsewhere(ctx: &Arc<Ctx>, game: &GameEntry, left: Duration, syncs: &Syncs) {
     let started = Instant::now();
     let (c, g) = (Arc::clone(ctx), game.clone());
     let newer = match read_within(left, move || elsewhere::newer(&c, &g)) {
@@ -1003,7 +1044,7 @@ fn offer_newer_elsewhere(ctx: &Arc<Ctx>, game: &GameEntry, left: Duration) {
     let result = match ask(&req).as_deref() {
         Some("take") => elsewhere::take(ctx, game, &newer.source, &id),
         Some("join") => match joinable {
-            Some(s) => join_and_take(ctx, game, &s),
+            Some(s) => join_and_take(ctx, game, &s, syncs),
             None => return,
         },
         // Keep playing with the save here; that save isn't offered again.
@@ -1033,14 +1074,15 @@ fn offer_newer_elsewhere(ctx: &Arc<Ctx>, game: &GameEntry, left: Duration) {
 /// newest version: the user chose that progress, so where the saves here
 /// differ, the line's newest one is used (the saves here stay in the cloud,
 /// beside the history).
-fn join_and_take(ctx: &Ctx, game: &GameEntry, s: &join::Suggestion) -> Result<Outcome> {
+fn join_and_take(ctx: &Arc<Ctx>, game: &GameEntry, s: &join::Suggestion, syncs: &Syncs) -> Result<Outcome> {
     match BothChanged::of(join::accept(ctx, game, s)?) {
         // The line's newest version the conflict names, right away: still
         // only while it is (a choice carries what it was made from).
         Ok(both) => {
             let entry = config::load()?.game(&game.key).cloned().ok_or_else(|| anyhow!("{} is gone", game.key))?;
             let res = both.resolution(&Choice::Cloud).unwrap_or(Resolution::Auto);
-            sync::sync(ctx, &entry, res, Trigger::PreLaunch)
+            let done = syncs.start(ctx, &entry, res, Trigger::PreLaunch, false).join();
+            done.unwrap_or_else(|| Err(anyhow!(tr!("启动前的同步意外中止了", "The sync before launch stopped unexpectedly"))))
         }
         Err(out) => Ok(out),
     }
@@ -1142,10 +1184,12 @@ impl Drop for RunningLock {
 fn run(args: &[String]) -> Result<i32> {
     let (key, explicit) = parse_args(args)?;
     let ctx = Ctx::load()?;
-    let steamcloud::BeforeLaunch { mut game, syncs, news } = steamcloud::before_launch(&ctx.cfg, &ctx.game(&key)?);
-    if let Some((title, text)) = news {
-        tell(&title, &text, "warn");
-    }
+    // Is Steam Cloud still off for a game Ludonimbus took over?
+    let found = steamcloud::recheck(&ctx.game(&key)?);
+    let syncs = Syncs::default();
+    syncs.tell(&found);
+    let syncs_first = found.syncs_first();
+    let mut game = found.game;
     let lock = RunningLock::create(&key);
 
     let launch = match explicit.map(split_envs) {
@@ -1158,7 +1202,7 @@ fn run(args: &[String]) -> Result<i32> {
             Launch { exe, args: cmd[1..].to_vec(), envs, work_dir }
         }
         _ => {
-            ensure_exe(&mut game, syncs)?;
+            ensure_exe(&mut game, syncs_first)?;
             let exe = game.exe.clone().expect("checked by ensure_exe");
             let work_dir = game.work_dir.clone().filter(|d| d.is_dir()).or_else(|| exe.parent().map(Path::to_path_buf)).unwrap_or_else(|| PathBuf::from("."));
             Launch { exe, args: util::split_args(&game.args), envs: Vec::new(), work_dir }
@@ -1174,7 +1218,7 @@ fn run(args: &[String]) -> Result<i32> {
 
     // The sync before launch when the wrapper stopped waiting for it: it
     // ends by itself, and is joined before the game's next sync.
-    let before: std::cell::RefCell<Option<Worker<Result<Outcome>>>> = std::cell::RefCell::new(None);
+    let before: RefCell<Option<Worker<Result<Outcome>>>> = RefCell::new(None);
     let join_before = || {
         if let Some(w) = before.borrow_mut().take() {
             match w.join() {
@@ -1185,14 +1229,14 @@ fn run(args: &[String]) -> Result<i32> {
     };
     // Steam Cloud brings the saves of a game it keeps, or may: nothing to do
     // before playing, and after it they are uploaded.
-    if game.auto_sync && !syncs {
+    if game.auto_sync && !syncs_first {
         log(format!("{key}: Steam Cloud keeps this game's saves, or may; no sync before launch"));
     }
-    if syncs {
+    if syncs_first {
         let budget = Duration::from_secs(ctx.cfg.launch_wait_secs);
         let mut notice = |phase| download_notice(&game, phase);
         let waiting = Instant::now();
-        let first = match wait_before_launch(start_sync(&ctx, &game, Resolution::Auto, Trigger::PreLaunch, true), budget, &mut notice) {
+        let first = match wait_before_launch(syncs.start(&ctx, &game, Resolution::Auto, Trigger::PreLaunch, true), budget, &mut notice) {
             Waited::Finished(out) => Some(out),
             Waited::Lost => Some(Err(anyhow!(tr!("启动前的同步意外中止了", "The sync before launch stopped unexpectedly")))),
             Waited::GaveUp(w) => {
@@ -1226,14 +1270,14 @@ fn run(args: &[String]) -> Result<i32> {
                 }
             };
             let Some(res) = both.resolution(&ask_conflict(&game, &both, again)) else { return Ok(0) };
-            first = match wait_before_launch(start_sync(&ctx, &game, res, Trigger::PreLaunch, false), budget, &mut notice) {
+            first = match wait_before_launch(syncs.start(&ctx, &game, res, Trigger::PreLaunch, false), budget, &mut notice) {
                 Waited::Finished(Ok(Outcome::Changed { cloud, local })) => {
                     log(format!(
                         "{key}: the saves changed while the user chose (cloud now {:?}, saves here changed: {local}); comparing again",
                         cloud.map(|c| c.id)
                     ));
                     again = true;
-                    match wait_before_launch(start_sync(&ctx, &game, Resolution::Auto, Trigger::PreLaunch, true), budget, &mut notice) {
+                    match wait_before_launch(syncs.start(&ctx, &game, Resolution::Auto, Trigger::PreLaunch, true), budget, &mut notice) {
                         Waited::Finished(out) => Some(out),
                         Waited::Lost => bail!(tr!("启动前的同步意外中止了", "The sync before launch stopped unexpectedly")),
                         Waited::GaveUp(w) => {
@@ -1258,12 +1302,17 @@ fn run(args: &[String]) -> Result<i32> {
                 return Ok(0);
             }
         }
+        // Ludonimbus didn't sync the game any more once it was its turn, or
+        // that can't be told: nothing was done, and it goes on as if the first
+        // look had found it so.
+        let not_ours = first.as_ref().and_then(|out| out.as_ref().err()).and_then(NotOurs::of).cloned();
         match first {
             None => {}
+            Some(Err(e)) if not_ours.is_some() => log(format!("{key}: not synced before launch: {e:#}")),
             Some(Ok(out)) => {
                 log(format!("{key}: pre-launch {out:?}"));
                 if !matches!(out, Outcome::Offline { .. }) {
-                    offer_newer_elsewhere(&ctx, &game, budget.saturating_sub(waiting.elapsed()));
+                    offer_newer_elsewhere(&ctx, &game, budget.saturating_sub(waiting.elapsed()), &syncs);
                 }
             }
             Some(Err(e)) => {
@@ -1276,6 +1325,13 @@ fn run(args: &[String]) -> Result<i32> {
                     return Ok(0);
                 }
             }
+        }
+        match not_ours {
+            Some(found) => {
+                syncs.tell(&found);
+                game = found.game;
+            }
+            None => syncs.tell_on_again(),
         }
     }
 
@@ -1304,9 +1360,10 @@ fn run(args: &[String]) -> Result<i32> {
         log(format!("{key}: game exited, uploading before the launcher closes"));
         lock.phase("uploading");
         join_before();
-        match sync::sync(&ctx, &game, Resolution::Auto, Trigger::AutoExit) {
-            Ok(out) => log(format!("{key}: early upload {out:?}")),
-            Err(e) => log(format!("{key}: early upload failed: {e:#}")),
+        match syncs.start(&ctx, &game, Resolution::Auto, Trigger::AutoExit, false).join() {
+            Some(Ok(out)) => log(format!("{key}: early upload {out:?}")),
+            Some(Err(e)) => log(format!("{key}: early upload failed: {e:#}")),
+            None => log(format!("{key}: early upload ended without a result")),
         }
         lock.phase("playing");
     };
@@ -1347,7 +1404,7 @@ fn run(args: &[String]) -> Result<i32> {
         join_before();
         log(format!("{key}: uploading saves"));
         let budget = (!ctx.cfg.wait_for_upload).then(|| Duration::from_secs(ctx.cfg.exit_wait_secs));
-        let result = match wait_after_exit(start_sync(&ctx, &game, Resolution::Auto, Trigger::AutoExit, true), budget) {
+        let result = match wait_after_exit(syncs.start(&ctx, &game, Resolution::Auto, Trigger::AutoExit, true), budget) {
             AfterExit::Finished(out) => Some(out),
             AfterExit::Lost => Some(Err(anyhow!(tr!("退出后的同步意外中止了", "The sync after playing stopped unexpectedly")))),
             AfterExit::Running(w) if hand_over(&key) => {
@@ -1368,13 +1425,7 @@ fn run(args: &[String]) -> Result<i32> {
             None => {}
             Some(Ok(Outcome::Conflict { cloud, .. })) => {
                 log(format!("{key}: post-exit conflict"));
-                // As its settings are now: a session can be long.
-                let now = Ctx::load().ok();
-                let (cfg, game) = match now.as_ref().and_then(|c| Some((&c.cfg, c.cfg.game(&key)?))) {
-                    Some(now) => now,
-                    None => (&ctx.cfg, &game),
-                };
-                if let Some(text) = ludonimbus_core::notices::both_changed(cfg, game, &cloud) {
+                if let Some(text) = ludonimbus_core::notices::both_changed(&ctx.cfg, &game, &cloud) {
                     tell(&tr!("Ludonimbus · 存档冲突", "Ludonimbus · Save conflict"), &text, "warn");
                 }
             }
@@ -1384,6 +1435,7 @@ fn run(args: &[String]) -> Result<i32> {
                 let _ = ludonimbus_core::state::update_game(&key, |g| g.last_error = Some(format!("{e:#}")));
             }
         }
+        syncs.tell_on_again();
     }
     if handed_over {
         return Ok(code);

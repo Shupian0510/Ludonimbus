@@ -34,9 +34,11 @@ printf %s "$1" > "$SAVE"
 "#;
 
 /// Stands in for the app, which shows the wrapper's questions: it keeps what
-/// it is asked. One about two saves is answered with the ones here.
+/// it is asked. One about two saves is answered with the ones here; what
+/// Steam is to write while the user chooses is in `then.vdf`.
 const APP: &str = r#"#!/bin/sh
 cp "$2" "$HERE/dialogs/$(ls "$HERE/dialogs" | wc -l).json"
+if [ -e "$HERE/then.vdf" ] && grep -q "Choose which one to use this time" "$2"; then mv "$HERE/then.vdf" "$SHARED"; fi
 printf '{"choice":"local"}' > "$2.answer"
 "#;
 
@@ -48,6 +50,15 @@ enum SteamCloud {
     On,
     /// The file can't be read.
     CantTell,
+}
+
+/// Another sync of the game is under way when the wrapper wants to sync it.
+struct Waits<'a> {
+    /// What happens meanwhile, once the wrapper looked at Steam Cloud.
+    then: &'a dyn Fn(),
+    /// That takes longer than the wrapper waits: the game starts without its
+    /// sync.
+    long: bool,
 }
 
 /// A device with a data folder and a Steam of its own, and the game added.
@@ -109,14 +120,22 @@ impl Pc {
         write(&self.save_file(), text);
     }
 
-    /// Steam, closed, wrote its files.
-    fn steam_cloud(&self, how: SteamCloud) {
-        let text = match how {
+    fn steams_file(&self, how: SteamCloud) -> String {
+        match how {
             SteamCloud::Off => self.vdf("UserRoamingConfigStore", r#""apps" { "1000" { "CloudEnabled" "0" } }"#),
             SteamCloud::On => self.vdf("UserRoamingConfigStore", ""),
             SteamCloud::CantTell => r#""UserRoamingConfigStore" { "Softw"#.into(),
-        };
-        write(&steam::sharedconfig_path(&self.steam(), ACCOUNT), &text);
+        }
+    }
+
+    /// Steam, closed, wrote its files.
+    fn steam_cloud(&self, how: SteamCloud) {
+        write(&steam::sharedconfig_path(&self.steam(), ACCOUNT), &self.steams_file(how));
+    }
+
+    /// It does so while the user chooses between two saves.
+    fn steam_cloud_as_they_choose(&self, how: SteamCloud) {
+        write(&self.here.join("then.vdf"), &self.steams_file(how));
     }
 
     /// Ludonimbus syncs the game from now on, through the wrapper.
@@ -144,19 +163,37 @@ impl Pc {
     /// Steam starts the game, and it is played: the user saves `text`, and
     /// `meanwhile` happens.
     fn launch(&self, text: &str, meanwhile: impl FnOnce()) -> Launch {
+        self.launch_after(text, None, meanwhile)
+    }
+
+    /// [`Pc::launch`], while the wrapper `waits` for its turn.
+    fn launch_after(&self, text: &str, waits: Option<Waits>, meanwhile: impl FnOnce()) -> Launch {
         self.activate();
+        let mut held = waits.is_some().then(|| sync::lock_game(KEY, &sync::Gate::default()).unwrap());
         let mut cmd = Command::new(RUNNER);
         cmd.args(["--game", KEY, "--"]).arg(self.here.join("game.sh")).arg(text);
         cmd.env("LUDONIMBUS_APP", self.here.join("app.sh")).env("HERE", &self.here).env("SAVE", self.save_file()).env("HOME", &self.here);
+        cmd.env("SHARED", steam::sharedconfig_path(&self.steam(), ACCOUNT));
         // No window on the screen of who runs the tests.
         cmd.env_remove("DISPLAY").env_remove("WAYLAND_DISPLAY").env_remove("DBUS_SESSION_BUS_ADDRESS");
         let mut runner = cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        if let Some(waits) = &waits {
+            let looked = ludonimbus_core::catchup::marker_file(KEY);
+            let start = Instant::now();
+            while !looked.is_file() {
+                assert!(start.elapsed() < Duration::from_secs(60) && runner.try_wait().unwrap().is_none(), "the wrapper didn't get there");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            (waits.then)();
+            held = held.filter(|_| waits.long);
+        }
         let started_with = self.here.join("started-with");
         let start = Instant::now();
         while fs::read(&started_with).unwrap_or_default().is_empty() {
             assert!(start.elapsed() < Duration::from_secs(60) && runner.try_wait().unwrap().is_none(), "the game didn't start");
             std::thread::sleep(Duration::from_millis(20));
         }
+        drop(held);
         let before = self.dialogs();
         meanwhile();
         fs::write(self.here.join("quit"), "").unwrap();
@@ -302,4 +339,85 @@ fn the_start_asks_nothing_of_a_game_that_isnt_synced_now() {
         let then = both.here.launch("played here", || ());
         assert_eq!((told(&then.before), then.started_with.as_str(), told(&then.after)), (vec![], "played here", vec![]), "{how:?}");
     }
+}
+
+/// Steam's file can't be read any more, or says that Steam Cloud is on again,
+/// after the wrapper looked and before the game is synced: nothing comes, as
+/// ever then, and the user is told so all the same.
+#[test]
+fn told_of_what_the_sync_finds_too() {
+    for (then, told_first) in [(SteamCloud::CantTell, ONLY_BACKED_UP), (SteamCloud::On, ON_AGAIN)] {
+        let both = Devices::new();
+        let waits = Waits { then: &|| both.here.steam_cloud(then), long: false };
+        let launch = both.here.launch_after("played here", Some(waits), || ());
+        assert_eq!((told(&launch.before), launch.started_with.as_str()), (vec![told_first], "the first"), "{then:?}");
+    }
+}
+
+/// Steam Cloud on again, as only a later sync of the launch finds: the one that
+/// does what the user chose, or the one after playing. That makes the game
+/// backup only, so no later start would say it: this one does, once.
+#[test]
+fn told_whichever_sync_finds_steam_cloud_on_again() {
+    let then_nothing = |both: &Devices| {
+        assert!(config::load().unwrap().game(KEY).unwrap().backup_only());
+        let next = both.here.launch("played once more here", || ());
+        assert_eq!((told(&next.before), told(&next.after)), (vec![], vec![]));
+    };
+    // Turned on while the game ran.
+    let both = Devices::new();
+    let played = both.here.launch("played here", || both.here.steam_cloud(SteamCloud::On));
+    assert_eq!((told(&played.before), played.started_with.as_str(), told(&played.after)), (vec![], "newer, from the deck", vec![ON_AGAIN]));
+    then_nothing(&both);
+    drop(both);
+
+    // While the user chose: what they chose is done.
+    let both = Devices::new();
+    both.here.save("kept here");
+    both.here.steam_cloud_as_they_choose(SteamCloud::On);
+    let chosen = both.here.launch("played here", || ());
+    assert_eq!((told(&chosen.before), chosen.started_with.as_str(), told(&chosen.after)), (vec![ASKS, ON_AGAIN], "kept here", vec![]));
+    then_nothing(&both);
+    drop(both);
+
+    // While another sync kept the wrapper waiting for longer than it waits.
+    let both = Devices::new();
+    config::update(|c| {
+        c.launch_wait_secs = 1;
+        Ok(())
+    })
+    .unwrap();
+    let waits = Waits { then: &|| both.here.steam_cloud(SteamCloud::On), long: true };
+    let late = both.here.launch_after("played here", Some(waits), || ());
+    assert_eq!((told(&late.before), late.started_with.as_str(), told(&late.after)), (vec![], "the first", vec![ON_AGAIN]));
+    then_nothing(&both);
+}
+
+/// While the user chooses it stops being known whether Steam Cloud is still
+/// off: what they chose is done all the same, and the next start says so.
+#[test]
+fn what_the_user_chose_is_done_when_it_cant_be_told_any_more() {
+    let both = Devices::new();
+    both.here.save("kept here");
+    both.here.steam_cloud_as_they_choose(SteamCloud::CantTell);
+    let chosen = both.here.launch("played here", || ());
+    assert_eq!((told(&chosen.before), chosen.started_with.as_str(), told(&chosen.after)), (vec![ASKS], "kept here", vec![]));
+    let next = both.here.launch("played on here", || ());
+    assert_eq!((told(&next.before), next.started_with.as_str(), told(&next.after)), (vec![ONLY_BACKED_UP], "played here", vec![]));
+}
+
+/// The user stops syncing it while the wrapper waits: nothing is taken for it
+/// any more, and there is nothing to tell them.
+#[test]
+fn nothing_is_taken_for_a_game_that_isnt_synced_any_more() {
+    let both = Devices::new();
+    let stops = || {
+        config::update(|c| {
+            c.game_mut(KEY).unwrap().auto_sync = false;
+            Ok(())
+        })
+        .unwrap();
+    };
+    let launch = both.here.launch_after("played here", Some(Waits { then: &stops, long: false }), || ());
+    assert_eq!((told(&launch.before), launch.started_with.as_str(), told(&launch.after)), (vec![], "the first", vec![]));
 }

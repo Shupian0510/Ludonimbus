@@ -1164,12 +1164,12 @@ export const steamUse: typeof Zh.steamUse = {
   unsynced: "Not synced",
   unsureWhy: {
     noSteam: "Steam isn't found on this device",
-    cantRead: "Steam's settings files can't be read just now",
+    cantRead: "Steam's settings can't be read just now",
     notWritten: "Steam's settings files aren't up to date",
   },
   unsureHow: {
     noSteam: "Steam's folder is gone, or its drive isn't connected: once it is there again, this comes right by itself. If Steam was installed elsewhere, choose its folder again in Ludonimbus's settings → Steam.",
-    cantRead: "Steam may be writing its settings files; that is mostly over in a moment, and this changes by itself then.",
+    cantRead: "Steam may be writing its settings files; that is mostly over in a moment, and this changes by itself then. If it stays like this, quit Steam completely once, so that it writes them anew.",
     notWritten: "Steam writes its settings files when it quits: connect the Steam plugin, or quit Steam completely once, and it can be told.",
   },
   notice: {
@@ -1182,7 +1182,7 @@ export const steamUse: typeof Zh.steamUse = {
     halfwayHintNoPlugin: "Choose Sync in the Steam Cloud saves card on the game's page to go on and have Ludonimbus sync it, or turn its Steam Cloud on again in Steam (Properties → General) to have Steam Cloud sync it.",
     allOffToo: "Steam Cloud is off for all games: for it to sync this one, turn it on in Steam's settings → Cloud too.",
     uploadsOnly: (why) => `It can't be told whether Steam Cloud is still off for this game (${why}). Until it can, saves are only uploaded; newer ones from other devices aren't downloaded`,
-    uploadsOnlyHint: "Two services syncing the same game overwrite each other. Until it is sure that Steam Cloud is off, Ludonimbus only uploads new saves from here and writes none from other devices; after that it syncs as usual.",
+    uploadsOnlyHint: "Two services syncing the same game overwrite each other. Until it is sure that Steam Cloud is off, Ludonimbus only uploads new saves from here and writes none from other devices by itself; to use theirs, press Sync and choose them. After that it syncs as usual.",
     unsure: (why) => `It can't be told whether Steam Cloud is on for this game (${why}). If it is off, nothing syncs the game now`,
     unsureHint: "If it turns out to be off, choose Sync in the Steam Cloud saves card on the game's page to have Ludonimbus sync it, or turn it on in Steam (Properties → General).",
     again: "Steam Cloud is on for this game: at its next sync it changes to Back up, and Steam Cloud syncs it",

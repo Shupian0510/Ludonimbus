@@ -222,14 +222,16 @@ pub(crate) fn steam_root() -> Option<PathBuf> {
     static SEEN: std::sync::Mutex<Option<Seen>> = std::sync::Mutex::new(None);
     let file = crate::paths::config_file();
     let stamp = std::fs::metadata(&file).ok().and_then(|m| Some((m.modified().ok()?, m.len())));
-    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((f, s, root)) = seen.as_ref() {
+    let seen = || SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((f, s, root)) = seen().as_ref() {
         if *f == file && *s == stamp {
             return root.clone();
         }
     }
+    // Nobody waits for this meanwhile: reading it may take the settings'
+    // lock, and whoever has that may ask for the folder.
     let root = crate::config::load().ok().and_then(|c| crate::steam::root(&c));
-    *seen = Some((file, stamp, root.clone()));
+    *seen() = Some((file, stamp, root.clone()));
     root
 }
 

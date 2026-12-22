@@ -9,8 +9,10 @@
 // game, and carries out the choices. Here the words are held against who
 // really syncs the game (`syncs` of the row) and what becomes of the save
 // (`comes`), in both languages. Everything else the backend can say is gone
-// through as well: nothing goes unsaid. Of the panels in Steam, only when the
-// desktop's offers a sync (plugin-millennium/frontend/status.ts).
+// through as well: nothing goes unsaid. So is what the panels in Steam say of
+// such a game by what the local API tells them (`panels` of the table), and
+// when they offer a sync (plugin-decky/src/status.ts and
+// plugin-millennium/frontend/status.ts).
 // `npm test`.
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -32,6 +34,7 @@ function put(path, name) {
 for (const name of ["steamCloudBack", "syncRule", "format"]) put(`src/${name}`, name);
 for (const name of ["zh-CN", "en", "gameBackup.zh-CN", "gameBackup.en", "plural"]) put(`src/i18n/${name}`, name);
 put("../plugin-millennium/frontend/status", "playBar");
+put("../plugin-decky/src/status", "decky");
 // What the window asks the backend, and the language it shows.
 writeFileSync(join(tmp, "api.mjs"), "export const api = { steamCloudStatus: async () => { if (globalThis.status instanceof Error) throw globalThis.status; return globalThis.status; } };\n");
 writeFileSync(join(tmp, "i18n.mjs"), 'import * as zh from "./zh-CN.mjs";\nimport * as en from "./en.mjs";\nexport const msg = () => (globalThis.lang === "en" ? en : zh);\n');
@@ -40,8 +43,19 @@ const { comesOf, gameStatus, steamMayAsk, syncRuleOf, takesOnline } = await impo
 // It asks for Steam's language as it loads; Node has none before version 21.
 globalThis.navigator ??= { language: "en" };
 const { describe: playBarItem, leavesNewer } = await import(pathToFileURL(join(tmp, "playBar.mjs")));
+const { leftText, leftTo, rowText, stateText } = await import(pathToFileURL(join(tmp, "decky.mjs")));
 const zh = await import(pathToFileURL(join(tmp, "zh-CN.mjs")));
 const en = await import(pathToFileURL(join(tmp, "en.mjs")));
+
+/** The Decky panel's texts in both languages. The file that has them can't be loaded without Steam. */
+const deckyTexts = await (async () => {
+  const path = "../plugin-decky/src/index.tsx";
+  const file = ts.createSourceFile(path, readFileSync(new URL(path, import.meta.url), "utf8"), ts.ScriptTarget.ES2020, true, ts.ScriptKind.TSX);
+  const texts = file.statements.filter(ts.isVariableStatement).flatMap((s) => [...s.declarationList.declarations]).find((d) => d.name.getText() === "TEXT");
+  const js = ts.transpileModule(`export const TEXT = ${texts.initializer.getText()};`, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 } });
+  writeFileSync(join(tmp, "deckyTexts.mjs"), js.outputText);
+  return (await import(pathToFileURL(join(tmp, "deckyTexts.mjs")))).TEXT;
+})();
 
 /** Every value of one of the backend's enums (its generated type). */
 function values(type) {
@@ -98,6 +112,14 @@ const view = (s, start = "wrapped") => ({
   hasGameProcess: true,
   xboxContainers: false,
 });
+/** The game as the local API tells the panels in Steam of it (API 13), in the list and in its status. */
+function toldPanels(s, more = {}) {
+  const by = table.panels[s.mode];
+  const store = typeof by === "string" ? by : (by[s.shown.syncs] ?? by.others);
+  const syncNote = ["ludonimbus", "steamCloud"].includes(s.shown.syncs) ? null : "who syncs it";
+  const { autoSync } = view(s);
+  return { managed: true, key: "x", name: "X", apiVersion: 13, store, autoSync, health: "ok", phase: "idle", status: "synced", pending: 0, conflict: false, lastError: syncNote, syncNote, ...more };
+}
 /** What is said of how it syncs, on its page and in the library's list. */
 const ruleOf = (s, start) => syncRuleOf(view(s, start), null);
 
@@ -293,8 +315,7 @@ test("the play bar in Steam offers a sync only where that takes what is newer", 
   // What such a sync does with each of them: `a_sync_asked_for_takes_what_is_newer` (crates/core/tests/steam_choices/said.rs).
   let seen = 0;
   for (const { name, s, syncs } of added.filter((r) => ["backup", "managed"].includes(r.s.mode))) {
-    const syncNote = ["ludonimbus", "steamCloud"].includes(s.shown.syncs) ? null : "who syncs it";
-    const game = { managed: true, key: "x", name: "X", apiVersion: 13, store: s.mode, autoSync: true, health: "active", phase: "idle", pending: 0, lastError: syncNote, syncNote };
+    const game = toldPanels(s);
     for (const status of ["cloudNewer", "canRestore", "savesMissing"]) {
       const takes = syncs === "ludonimbus";
       const item = playBarItem({ ...game, status }, "10");
@@ -310,6 +331,53 @@ test("the play bar in Steam offers a sync only where that takes what is newer", 
     assert.deepEqual([playBarItem(here, "10").canSync, leavesNewer(here)], [s.mode === "managed", false], name);
   }
   assert.ok(seen > 60, `${seen} held back`);
+});
+
+test("the panels in Steam say who syncs a game, and nothing else of one that isn't Ludonimbus's", () => {
+  const unsynced = /没在同步|没有谁|not synced|not syncing|nothing syncs/i;
+  const seen = new Set();
+  for (const lang of ["zh-CN", "en"]) {
+    const t = deckyTexts[lang];
+    for (const { name: row, s, syncs } of added) {
+      for (const phase of ["idle", "playing"]) {
+        for (const status of [null, "synced", "cloudNewer", "localChanged", "savesMissing", "conflict", "offline", "empty"]) {
+          const name = `${row}, ${phase}, ${status} (${lang})`;
+          const game = toldPanels(s, { phase, status, lang });
+          const note = game.syncNote;
+          // Steam Deck: under its name in the list, and on its page.
+          const left = leftText(t, game);
+          const texts = { list: rowText(t, game), page: left ?? [stateText(t, game), note].filter(Boolean).join(" · ") };
+          for (const [where, text] of Object.entries(texts)) {
+            assert.equal(text.split("who syncs it").length - 1, note ? 1 : 0, `${name}, ${where}: ${text}`);
+            assert.doesNotMatch(text, unsynced, `${name}, ${where}`);
+          }
+          // Nothing is synced or chosen from there where Ludonimbus does nothing with the game: then it says who does, or the note that nobody does.
+          const nothing = s.mode === "steam" || s.mode === "unsynced";
+          assert.equal(leftTo(game), nothing ? (note ? "note" : "steam") : null, name);
+          if (nothing) assert.deepEqual([left, texts.list], note ? [note, note] : [t.steamKeeps, t.steamCloud], name);
+          if (nothing && !note) assert.equal(syncs, "steam", name);
+          // The desktop's: nothing beside Steam's own "Cloud status" where that says it all.
+          const item = playBarItem(game, "10");
+          assert.equal(item === null, nothing && !note, name);
+          if (item) {
+            assert.equal(item.tip.split("who syncs it").length - 1, note ? 1 : 0, `${name}: ${item.tip}`);
+            assert.ok(!note || item.tone !== "ok", name);
+            if (nothing) assert.deepEqual([item.canSync, item.action], [false, "open"], name);
+            if (nothing && phase === "idle") assert.match(item.text, unsynced, name);
+            else assert.doesNotMatch(item.text, unsynced, name);
+          }
+          // Why the last sync failed is said as well.
+          assert.equal(rowText(t, { ...game, lastError: "it failed" }).includes("it failed"), status !== "conflict", name);
+          seen.add(`${s.mode}, ${s.shown.syncs}`);
+        }
+      }
+      // An app before the note said nothing of a game Ludonimbus doesn't sync now, and still synced it when it was told to.
+      if (s.mode === "unsynced") assert.equal(leftTo({ ...toldPanels(s), store: "managed", syncNote: undefined, lastError: null }), null, row);
+    }
+  }
+  assert.ok(seen.size > 12, [...seen].join("; "));
+  // While something works on the game that may be changing, and nothing is said of it.
+  for (const phase of ["syncing", "preLaunch", "uploading"]) assert.equal(leftTo({ store: "managed", autoSync: false, syncNote: null, phase }), null);
 });
 
 test("so it is of a game that Steam didn't install", () => {
