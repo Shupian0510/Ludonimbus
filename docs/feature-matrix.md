@@ -25,4 +25,4 @@
 
 ## 试点交接
 
-`sync-all` 的[批次用例](../crates/core/src/sync/batch.rs)已在核心，本机 API 的两个宿主都用它；桌面窗口仍在前端组织批次，目标见[架构](architecture.md)。桌面与 Decky 共享只上传限制和[逐项的资格复核](../crates/core/src/sync/withheld.rs)，中途改了设置时都在[写入前](../crates/core/src/permit.rs)停下并从头再来。桌面后续弹出差异选择，插件可保留行内处理。验证“不备份”时同时检查 `pending` 和 `locations`。桌面接入批次和结果（B3）、冻结旧队列（B4）尚未开始，打包后再核对设置和 #336 一起做。桌面接入时用[共同场景](../crates/core/tests/fixtures/sync-all/README.md)对照。
+`sync-all` 的[批次用例](../crates/core/src/sync/batch.rs)已在核心，本机 API 的两个宿主都用它；桌面窗口仍在前端组织批次，目标见[架构](architecture.md)。桌面与 Decky 共享只上传限制和[逐项的资格复核](../crates/core/src/sync/withheld.rs)，中途改了用到的设置时都在[写入前](../crates/core/src/permit.rs)停下并从头再来，一再改动没传完的都写明是哪一款。桌面后续弹出差异选择，插件可保留行内处理。验证“不备份”时同时检查 `pending` 和 `locations`。桌面接入批次和结果（B3）、冻结旧队列（B4）尚未开始，打包后再核对设置和 #336 一起做。桌面接入时用[共同场景](../crates/core/tests/fixtures/sync-all/README.md)对照。
