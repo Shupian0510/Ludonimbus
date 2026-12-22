@@ -1845,8 +1845,10 @@ mod tests {
             std::fs::write(&appinfo, &whole).unwrap();
             assert_eq!((room(1000), room(2000), room(3000)), says);
         }
-        // Of a format not known here: that won't change.
-        let mut other = whole.clone();
+        // Of a format not known here: that won't change. Longer than the one
+        // before: of the same length, and written within the same tick of the
+        // clock, it would be taken for that one.
+        let mut other = [whole.as_slice(), &[0]].concat();
         other[0] = 0x30;
         std::fs::write(&appinfo, other).unwrap();
         assert_eq!(room(1000), Err(Silent::Unsaid));
