@@ -473,11 +473,13 @@ fn said_of(dev: &Device, key: &str) -> (Syncs, Option<Unsure>, Leaving) {
 }
 
 /// A temporary folder with the launch wrapper in it, for one test at a time:
-/// the environment is the whole process's.
+/// the environment is the whole process's. On Linux it is in memory: the app
+/// waits for the disk whenever it writes, and over all the cases gone through
+/// here that takes as long again as the rest.
 fn bench() -> (MutexGuard<'static, ()>, tempfile::TempDir, PathBuf) {
     static ONE: Mutex<()> = Mutex::new(());
     let one = ONE.lock().unwrap_or_else(|e| e.into_inner());
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = tempfile::tempdir_in("/dev/shm").or_else(|_| tempfile::tempdir()).unwrap();
     let runner = tmp.path().join("bin").join("ludonimbus-run.exe");
     write(&runner, "exe");
     std::env::set_var("LUDONIMBUS_RUNNER", &runner);
@@ -1292,9 +1294,11 @@ fn nothing_goes_up_once_backup_is_off_after_a_failure() {
 /// Once the user has turned backup off, nothing of it waits.
 #[test]
 fn a_large_save_goes_on_where_it_broke_off_while_backup_is_on() {
-    let (_one, tmp, _runner) = bench();
+    let (_one, _tmp, _runner) = bench();
+    // On the disk: memory set aside for files can be too small for these.
+    let disk = tempfile::tempdir().unwrap();
     for off in [false, true] {
-        let (d, hands) = about_to_hand_over(tmp.path(), &format!("L-{off}"), Before::New, Way::File);
+        let (d, hands) = about_to_hand_over(disk.path(), &format!("L-{off}"), Before::New, Way::File);
         for slot in ["slot2.sav", "slot3.sav"] {
             d.steam.save(slot, &slot.repeat(34 * 1024 * 1024 / slot.len()));
         }
@@ -2486,10 +2490,12 @@ fn steams_files_from_before_the_turn_cant_tell() {
 #[test]
 fn an_older_plugin_waits_for_steam_to_close() {
     let (_one, tmp, runner) = bench();
+    // On the disk: a program isn't allowed to run from memory everywhere.
+    let disk = tempfile::tempdir().unwrap();
     let (d, _) = about_to_hand_over(tmp.path(), "R", Before::PlayedOn, Way::File);
     // As Steam wrote it before the switch was turned: on.
     d.steam.set_shared("");
-    let Some(steam_runs) = SteamRuns::start(&d.steam.root, &tmp.path().join("fake-steam")) else { return };
+    let Some(steam_runs) = SteamRuns::start(&d.steam.root, disk.path()) else { return };
     let old = FakeHands::new(false);
     // The user says no to closing Steam, and tries again later.
     for calls in [&["read", "cloud false"][..], &["read"]] {
@@ -2507,7 +2513,7 @@ fn an_older_plugin_waits_for_steam_to_close() {
     assert_eq!((link.mode, link.wrapper, link.cloud_turned_off), (StoreMode::Managed, true, true));
     assert_eq!(d.steam.launch_options(), Some(steam::wrapper_options(&runner, KEY, USER_OPTIONS)));
 
-    let Some(steam_runs) = SteamRuns::start(&d.steam.root, &tmp.path().join("fake-steam")) else { return };
+    let Some(steam_runs) = SteamRuns::start(&d.steam.root, disk.path()) else { return };
     let err = steamcloud::hand_back_through(&d.ctx(), KEY, &old).unwrap_err();
     assert_eq!(Code::of(&err), Some(Code::SteamRunning), "{err:#}");
     assert_eq!(old.calls(), ["cloud true"]);
