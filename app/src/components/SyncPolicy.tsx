@@ -266,13 +266,15 @@ export async function uploadAll(
   done: number;
   conflicts: number;
   failed: string[];
+  /** Not all of these was uploaded: their settings kept changing meanwhile. */
+  keptChanging: string[];
   skipped: number;
   /** Ended before its time: why, and how many games it didn't come to. */
   stopped?: { why: string; left: number };
 }> {
   const kept = games.filter((g) => !notBackedUp(g));
   const todo = kept.filter((g) => !g.running);
-  const r: Awaited<ReturnType<typeof uploadAll>> = { reports: {}, done: 0, conflicts: 0, failed: [], skipped: kept.length - todo.length };
+  const r: Awaited<ReturnType<typeof uploadAll>> = { reports: {}, done: 0, conflicts: 0, failed: [], keptChanging: [], skipped: kept.length - todo.length };
   if (todo.length === 0) return r;
   // The bar at the top of the window fills as the games go by.
   await withActivity(msg().hub.activity.syncing, { total: todo.length }, async (a) => {
@@ -286,6 +288,10 @@ export async function uploadAll(
           break;
         }
         if (result.kind === "leftAlone") continue;
+        if (result.kind === "keptChanging") {
+          r.keptChanging.push(g.name);
+          continue;
+        }
         const { outcome, check } = result;
         r.reports[g.key] = check;
         if (outcome.kind === "offline" || outcome.kind === "noCloud") r.failed.push(g.name);

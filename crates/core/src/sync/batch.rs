@@ -119,7 +119,10 @@ impl std::fmt::Display for Left {
             Left::Paused => pause::Paused.to_string(),
             Left::OtherCloud => Withheld::OtherCloud.to_string(),
             Left::Unreadable(why) => Withheld::Unreadable(why.clone()).to_string(),
-            Left::Changed => crate::tr!("同步时一再改动它用到的设置", "Settings it goes by kept changing while it synced"),
+            Left::Changed => crate::tr!(
+                "同步时它的设置一再改动，这次没有传完，请再同步一次",
+                "Its settings kept changing while it synced, so not all of it was uploaded; sync it again"
+            ),
         })
     }
 }
@@ -267,7 +270,10 @@ pub trait Host {
 
     /// The game was synced, and `result` is how; it is still marked as being
     /// synced. Not said of a game that was left as it was, nor of one whose
-    /// rest was left once part of it went up ([`Item::uploaded`]).
+    /// rest was left once part of it went up ([`Item::uploaded`]); but for one
+    /// whose settings kept changing ([`Left::Changed`]), which is an error
+    /// here: the user wanted it uploaded, and only learns this way that not all
+    /// of it was.
     fn finished(&self, _game: &GameEntry, _result: &anyhow::Result<Outcome>) {}
 }
 
@@ -387,6 +393,9 @@ fn one(ctx: &mut Ctx, key: &str, host: &dyn Host) -> Result<Item, Left> {
             None => pause::is_paused_error(e).then_some(Left::Paused),
         };
         if let Some(why) = why {
+            if why == Left::Changed {
+                host.finished(&game, &Err(anyhow::anyhow!(why.to_string())));
+            }
             return left(why, up);
         }
     }

@@ -172,7 +172,7 @@ pub struct DeviceInstall {
 }
 
 /// Game definition stored in the cloud so other devices can recognise it.
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct CloudGame {
     pub key: String,

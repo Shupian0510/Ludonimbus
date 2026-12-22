@@ -37,14 +37,14 @@ use ludonimbus_core::cloud::repo::Repo;
 use ludonimbus_core::cloud::saves::{self, Place};
 use ludonimbus_core::cloud::store::{Entry, Store};
 use ludonimbus_core::cloud::{self, library, memory::Memory, v2, Cloud, CloudGame, CloudProvider};
-use ludonimbus_core::config::{self, AppConfig, CloudConfig, GameEntry, Retention, SteamLink, StoreLink, StoreMode};
+use ludonimbus_core::config::{self, AppConfig, ArtGame, CloudConfig, GameEntry, Retention, SteamLink, StoreLink, StoreMode};
 use ludonimbus_core::localapi::{self, Busy, Guard, Host, Options};
 use ludonimbus_core::lockfile::FileLock;
 use ludonimbus_core::snapshot::{self, Trigger};
 use ludonimbus_core::state::{self, GameState};
 use ludonimbus_core::sync::batch::{self, Done, Left, Report, Scope};
 use ludonimbus_core::sync::{self, Ctx, Gate, Outcome, Resolution, Status, Withheld};
-use ludonimbus_core::{paths, pause, shelf, steam};
+use ludonimbus_core::{games, paths, pause, shelf, steam};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
 use std::ffi::OsString;
@@ -82,7 +82,9 @@ type Hook = Box<dyn Fn(&str) + Send>;
 
 /// The program that serves the API: the games the batch came to, and the ones
 /// it says it has done something with, in order; the ones that failed, and
-/// what each batch came to. The games it says are being played.
+/// what each batch came to. The games it says are being played. `restless`:
+/// whether the device keeps to itself changes each time it is asked that, as
+/// if the user kept changing it while 「全部同步」 is under way.
 #[derive(Default)]
 struct Program {
     busy: Busy,
@@ -92,6 +94,7 @@ struct Program {
     failed: Mutex<Vec<String>>,
     reports: Mutex<Vec<Report>>,
     running: Mutex<HashSet<String>>,
+    restless: AtomicBool,
     hook: Mutex<Option<Hook>>,
 }
 
@@ -102,6 +105,9 @@ impl Program {
     }
 
     fn running(&self, key: &str) -> bool {
+        if self.restless.load(Ordering::SeqCst) {
+            change(|c| c.independent_saves = !c.independent_saves);
+        }
         self.running.lock().unwrap().contains(key)
     }
 
@@ -2346,24 +2352,10 @@ fn each_setting_of_where_the_saves_are_holds_when_changed_meanwhile() {
     }
 }
 
-/// A program in which the device's settings change each time it is asked
-/// whether a game is being played: as if the user kept changing them while
-/// 「全部同步」 went.
-struct Restless;
-
-impl batch::Host for Restless {
-    fn running(&self, _: &GameEntry) -> bool {
-        change(|c| c.independent_saves = !c.independent_saves);
-        false
-    }
-    fn begin(&self, _: &str) -> Option<batch::Guard> {
-        Some(Box::new(()))
-    }
-}
-
 /// The line this device would put a game on keeps changing each time
 /// 「全部同步」 takes the game again: it goes again twice, then leaves it as
-/// it was, with nothing of it in the cloud. The games after it go on.
+/// it was, with nothing of it in the cloud. The games after it go on. The user
+/// wanted it uploaded, so the program is told, as of any error.
 #[test]
 fn settings_that_keep_changing_leave_a_game_as_it_was() {
     let b = Bench::new(true);
@@ -2371,13 +2363,78 @@ fn settings_that_keep_changing_leave_a_game_as_it_was() {
     b.add("tale", Kind::Own, true);
     let before = went_again("tale");
     let plan = batch::plan(&config::load().unwrap(), &Scope::Library);
-    let report = batch::start().unwrap().run(cloud.ctx(), &plan, &Restless);
+    b.program.restless.store(true, Ordering::SeqCst);
+    let report = batch::start().unwrap().run(cloud.ctx(), &plan, &Direct(b.program.clone()));
     assert_eq!((results(&report), report.stopped, report.games[0].uploaded.clone()), (vec![("tale".into(), "skipped:changed".into())], None, None));
     assert_eq!(went_again("tale") - before, 2);
+    assert_eq!(*b.program.failed.lock().unwrap(), [format!("tale: {}", Left::Changed)]);
     let requests = std::mem::take(&mut *cloud.requests.lock().unwrap());
     assert!(!requests.iter().any(|r| r.starts_with("upload ")), "{requests:#?}");
     assert!(!cloud.inner.paths().iter().any(|p| p.contains("/saves/")), "{:#?}", cloud.inner.paths());
     assert_eq!(b.read("tale"), "tale v1");
+}
+
+/// Pressed in the panel, which hears nothing of a game that was left alone:
+/// this one is an error of the game there, until its saves are up.
+#[test]
+fn the_panel_says_whose_settings_kept_changing() {
+    let b = Bench::new(false);
+    b.add("tale", Kind::Own, true);
+    let says = || b.request("GET", "/v1/games").1["games"][0]["lastError"].clone();
+    b.program.restless.store(true, Ordering::SeqCst);
+    assert_eq!(b.start(), 1);
+    assert_eq!(results(&b.report()), [("tale".into(), "skipped:changed".into())]);
+    b.program.restless.store(false, Ordering::SeqCst);
+    assert_eq!(says(), Value::from(Left::Changed.to_string()));
+
+    assert_eq!(b.start(), 1);
+    assert_eq!(b.ended(), ["tale"]);
+    assert_eq!(says(), Value::Null);
+}
+
+/// What the user changes of a game while it syncs, and has no part in which
+/// files its saves are or where they go: the name it is shown by, its group in
+/// the library, how it is started and how its end is told, whose artwork it
+/// takes. However often that is, right before each time the settings are asked
+/// about, its saves go up at the first go. The other devices are told how the
+/// game is defined by then: what comes too late for that goes with the next
+/// sync.
+#[test]
+fn what_has_no_part_in_a_sync_is_no_reason_to_stop_it() {
+    let told = |b: &Bench| -> CloudGame { serde_json::from_slice(&fs::read(b.cloud().join("games/tale/game.json")).unwrap()).unwrap() };
+    for batched in [true, false] {
+        let b = Bench::new(true);
+        b.add("tale", Kind::Own, true);
+        let (times, before) = (Arc::new(AtomicUsize::new(0)), went_again("tale"));
+        let changed = times.clone();
+        let each = move |_| {
+            let n = changed.fetch_add(1, Ordering::SeqCst);
+            games::rename("tale", &format!("Another name {n}")).unwrap();
+            change(|c| {
+                let g = tale(c);
+                g.source = Some(format!("Group {n}"));
+                g.args = format!("--slot {n}");
+                g.work_dir = Some(format!("somewhere-{n}").into());
+                g.wait_for = vec![format!("tale-{n}.exe")];
+                g.upload_on_game_exit = Some(n % 2 == 0);
+                g.art_game = Some(ArtGame { id: n as u64, name: "Tale".into() });
+                g.playtime_fix.excluded = vec![format!("steam|{n}|1")];
+            });
+        };
+        let result = sync::before_asking(each, || match batched {
+            true => format!("{:?}", b.run(&Scope::Library).1.games[0].done),
+            false => format!("{:?}", sync::upload_next("tale", None, |_| Ok(()))),
+        });
+        assert!(result.contains("Uploaded"), "{result}");
+        assert!(times.load(Ordering::SeqCst) > 10);
+        assert_eq!((went_again("tale") - before, b.history("tale").len()), (0, 1));
+
+        let now = || CloudGame::from(config::load().unwrap().game("tale").unwrap());
+        assert_ne!(told(&b), now(), "changed after it was told");
+        b.write("tale", "played on");
+        assert!(matches!(sync::upload_next("tale", None, |_| Ok(())), Ok(Outcome::Uploaded { .. })));
+        assert_eq!(told(&b), now());
+    }
 }
 
 /// A version that waited in the queue goes up, and the user moves the saves

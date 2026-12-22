@@ -19,6 +19,9 @@
 //! again from the start as the settings are then ([`AGAIN`]). So does a game
 //! new here: where it belongs, which its first sync settles on the way, is
 //! taken back when that is stopped before it synced anything ([`FirstSync`]).
+//! With settings that change each time it is left, and the user is told which
+//! game that was. What says neither which files the saves are nor where they
+//! go stops nothing.
 //!
 //! What was begun by then is finished: the saves here once they are being
 //! packed, one version that waited in the queue once anything of it was sent,
@@ -33,9 +36,9 @@
 //! go by their own rules.
 
 use super::{anything_waits, Ctx, Outcome};
-use crate::config::{self, AppConfig, CloudConfig, GameEntry, Retention, SteamConfig};
+use crate::config::{self, AppConfig, CloudConfig, GameEntry, PlaytimeFix, Retention, SteamConfig};
 use crate::state::{self, GameState};
-use crate::{cloud, permit};
+use crate::{cloud, games, permit};
 use anyhow::Result;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -283,17 +286,62 @@ impl Said {
     /// Without what the program works out itself from the rest, and again
     /// whenever that changes (the locations from Ludusavi's database), and
     /// whether the game syncs by itself, which matters here only where it means
-    /// 「不备份」 ([`listed`]). Of the device's settings only those a sync
-    /// reads; not its name, which the next sync puts right wherever this one
-    /// said the old one.
+    /// 「不备份」 ([`listed`]). Without what says neither which files its saves
+    /// are nor where they go: what it is called on screen (it is matched by
+    /// [`games::match_name`]), its group in the library, how it is started and
+    /// how its end is told, whose artwork it takes, corrections to its
+    /// playtime. A setting that games get later counts unless it is added here.
     fn of(cfg: &AppConfig, game: &GameEntry) -> Said {
-        Said {
-            game: GameEntry { auto_sync: false, ludusavi_saves: Vec::new(), ludusavi_from: None, ..game.clone() },
-            independent_saves: cfg.independent_saves,
-            cross_sync: cfg.cross_sync,
-            steam: cfg.steam.clone(),
-            retention: cfg.retention.clone(),
-        }
+        let game = GameEntry {
+            name: games::match_name(game).to_string(),
+            title: None,
+            source: None,
+            args: String::new(),
+            work_dir: None,
+            wait_for: Vec::new(),
+            upload_on_game_exit: None,
+            art_game: None,
+            playtime_fix: PlaytimeFix::default(),
+            auto_sync: false,
+            ludusavi_saves: Vec::new(),
+            ludusavi_from: None,
+            ..game.clone()
+        };
+        // The device's settings are all named: one that it gets later doesn't
+        // build before it is said here whether a sync goes by it.
+        let AppConfig {
+            independent_saves,
+            cross_sync,
+            steam,
+            retention,
+            // Asked about by itself ([`allowed`]).
+            cloud: _,
+            // The other games have their own turn.
+            games: _,
+            // Its name: the next sync puts it right wherever this one said the
+            // old one. Its id stays.
+            device: _,
+            // How the program looks, asks and waits, and what it does besides.
+            version: _,
+            network_timeout_secs: _,
+            previous_cloud: _,
+            language: _,
+            onboarding: _,
+            screenshots: _,
+            handheld: _,
+            nx_lan: _,
+            launch_wait_secs: _,
+            exit_wait_secs: _,
+            wait_for_upload: _,
+            cloud_newer_notifications: _,
+            steam_auto_backup: _,
+            rule_updates: _,
+            backup_while_playing: _,
+            autostart_applied: _,
+            platform_dirs: _,
+            steam_collections: _,
+        } = cfg;
+        Said { game, independent_saves: *independent_saves, cross_sync: *cross_sync, steam: steam.clone(), retention: retention.clone() }
     }
 }
 
@@ -423,8 +471,8 @@ mod tests {
     }
 
     /// What a sync doesn't go by calls nothing off: settings of the program,
-    /// another game, whether a game of no store syncs by itself, and what the
-    /// program finds out about the game itself.
+    /// another game, whether a game of no store syncs by itself, the name it is
+    /// shown by, and what the program finds out about the game itself.
     #[test]
     fn what_a_sync_does_not_go_by_changes_nothing() {
         let other = |c: &mut AppConfig| {
@@ -432,6 +480,9 @@ mod tests {
             c.device.name = "Deck".into();
             c.games.push(GameEntry { key: "tail".into(), ..Default::default() });
             c.games[0].auto_sync = false;
+            // As a rename does ([`games::rename`]).
+            c.games[0].title = Some("Tale".into());
+            c.games[0].name = "My tale".into();
         };
         let found = |c: &mut AppConfig| {
             c.games[0].ludusavi_saves = vec!["{home}/tale/**".into()];

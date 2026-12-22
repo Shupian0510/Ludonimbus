@@ -990,6 +990,7 @@ export const source: typeof Zh.source = {
     const parts = [`"${label}": ${r.done} ${plural(r.done, "game", "games")} done`];
     if (r.conflicts) parts.push(`${r.conflicts} with a conflict to resolve`);
     if (r.failed.length) parts.push(`${r.failed.length} failed (${r.failed.join(", ")})`);
+    if (r.keptChanging?.length) parts.push(`${r.keptChanging.length} not fully uploaded because settings kept changing meanwhile (${r.keptChanging.join(", ")}), so sync again`);
     if (r.skipped) parts.push(`${r.skipped} skipped (running or no saves)`);
     if (r.stopped) parts.push(`${r.stopped.left} not uploaded (${r.stopped.why})`);
     return parts.join(", ");
