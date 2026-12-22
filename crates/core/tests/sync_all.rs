@@ -53,7 +53,7 @@ use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime};
@@ -2570,6 +2570,42 @@ fn a_setting_changed_at_any_request_leaves_only_what_was_begun() {
     assert!(stopped.iter().all(|n| *n > 0), "a change that never came in time: {stopped:?}");
 }
 
+/// From any request on the settings can't be read any more: nobody knows what
+/// may be uploaded, so what was begun is finished, nothing else is written,
+/// and it says so. Once they can be read again the next round uploads the
+/// saves here.
+#[test]
+fn settings_that_cannot_be_read_meanwhile_stop_it() {
+    let (mut stopped, mut finished) = (0, 0);
+    for n in 0.. {
+        let (_b, cloud) = played_on(There::DaysOld);
+        let garbled = Arc::new(Mutex::new(None));
+        let keep = garbled.clone();
+        let (result, requests, came) = cloud.upload_and("tale", "", n, move || *keep.lock().unwrap() = Some(Garbled::now()));
+        if !came {
+            break;
+        }
+        let at = format!("at {n}, {}: {result:?}", requests[n]);
+        // The version, with what tells the other devices of it, is one piece.
+        match writes(&requests[..=n]).len() {
+            0 => {
+                assert!(matches!(held(&result), Withheld::Unreadable(_)), "{at}");
+                assert_eq!(writes(&requests), Vec::<&String>::new(), "{at}");
+                stopped += 1;
+            }
+            _ => {
+                assert!(result.is_ok(), "{at}");
+                assert_eq!(writes(&requests).len(), 4, "{at}: {requests:#?}");
+                finished += 1;
+            }
+        }
+        garbled.lock().unwrap().take();
+        assert!(cloud.upload("tale").0.is_ok(), "{at}");
+        assert_eq!((cloud.versions("tale").len(), waiting("tale")), (2, 0), "{at}");
+    }
+    assert!(stopped > 0 && finished > 0, "{stopped} stopped, {finished} finished");
+}
+
 /// The first upload to a cloud that 0.6 left upgrades all of it, and that is
 /// finished whatever becomes of the game it was begun for. This device has to
 /// know it then, also when nothing goes up after that. The backup of the game
@@ -2726,6 +2762,50 @@ fn a_game_at_a_time_goes_again_too() {
     let result = sync::upload_next("tale", None, |_| -> Result<()> { anyhow::bail!("being played") });
     assert_eq!(result.unwrap_err().to_string(), "being played");
     assert_eq!(tree(&b.cloud()).len(), 0);
+}
+
+/// What a program holds while it syncs a game; this is done as it lets go.
+struct Lets<F: Fn()>(F);
+
+impl<F: Fn()> Drop for Lets<F> {
+    fn drop(&mut self) {
+        (self.0)();
+    }
+}
+
+/// While the desktop app syncs a game like that, it holds the game until the
+/// sync is over, so that the game isn't started or synced from elsewhere in
+/// the app. Between two tries the user may have connected another cloud:
+/// nothing goes there.
+#[test]
+fn a_game_at_a_time_is_held_and_stays_with_its_cloud() {
+    let b = Bench::new(true);
+    b.add("tale", Kind::Own, true);
+    let (is_held, asked) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicUsize::new(0)));
+    let (now, times) = (is_held.clone(), asked.clone());
+    let each = move |_| {
+        let n = times.fetch_add(1, Ordering::SeqCst);
+        assert!(now.load(Ordering::SeqCst), "let go by time {n} the settings are asked about");
+    };
+    let hold = |_: &GameEntry| {
+        is_held.store(true, Ordering::SeqCst);
+        Ok(Lets(|| is_held.store(false, Ordering::SeqCst)))
+    };
+    let result = sync::before_asking(each, || sync::upload_next("tale", None, hold));
+    assert!(matches!(result, Ok(Outcome::Uploaded { .. })), "{result:?}");
+    assert!(asked.load(Ordering::SeqCst) > 10 && !is_held.load(Ordering::SeqCst));
+
+    b.write("tale", "played on");
+    let (cloud, other) = (tree(&b.cloud()), b.tmp.path().join("other-cloud"));
+    fs::create_dir_all(&other).unwrap();
+    let started_for = cloud::fingerprint(&config::load().unwrap().cloud);
+    let result = sync::upload_next("tale", Some(&started_for), |_| {
+        change(|c| c.independent_saves = !c.independent_saves);
+        Ok(Lets(|| cloud::switch_to(CloudConfig::LocalFolder { path: other.clone() }, None).unwrap()))
+    });
+    assert_eq!(held(&result), Withheld::OtherCloud);
+    assert!(tree(&b.cloud()) == cloud, "the cloud was written to");
+    assert_eq!(tree(&other).len(), 0);
 }
 
 /// The user moves a game's saves, turns its backup off or connects another
