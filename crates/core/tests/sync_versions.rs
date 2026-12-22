@@ -416,6 +416,7 @@ fn versions_sync_with_each_other() {
     settings_changed_as_a_version_would_join(&tmp.path().join("12"));
     settings_changed_at_any_request_as_a_version_would_join(&tmp.path().join("13"));
     settings_changed_as_a_version_goes_back_to_its_line(&tmp.path().join("14"));
+    a_first_sync_that_was_called_off_settles_no_line(&tmp.path().join("15"));
 }
 
 /// One title in two emulators: on by default, off and on again for every
@@ -1120,8 +1121,9 @@ fn settings_changed_as_a_version_would_join(root: &Path) {
 /// line, and it goes its own way as if it had been off all along. Once the
 /// card was sent with Eden on it, the two share the line: so it was when the
 /// setting was asked last, and 「全部同步」 goes by the card when it goes again.
-/// A device that keeps to itself goes by no card: there it takes that this
-/// device noted it too, which comes right after.
+/// A device that keeps to itself goes by no card, and what it noted of the
+/// line itself is taken back: there Eden goes its own way until its saves are
+/// known to be what the line has, once that was listed again.
 fn settings_changed_at_any_request_as_a_version_would_join(root: &Path) {
     for (own, uncached) in [(false, false), (false, true), (true, false)] {
         let mut before = 0;
@@ -1151,14 +1153,19 @@ fn settings_changed_at_any_request_as_a_version_would_join(root: &Path) {
             let requests = store.take();
             assert!(store.meanwhile.lock().unwrap().is_none(), "{case}: it never joined: {first}, {requests:#?}");
             let case = format!("{case}, {}", requests[n]);
-            let card = |r: &[String]| r.iter().any(|r| r == "write library/sky.json");
-            let (sent, noted) = (card(&requests[..=n]), card(&requests[..n]));
+            let times = |r: &[String], what: &str| r.iter().filter(|r| *r == what).count();
+            let card = |r: &[String]| times(r, "write library/sky.json") > 0;
+            let sent = card(&requests[..=n]);
             let on_the_card = || store.records().iter().any(|r| r.lines.iter().any(|l| !l.binds.is_empty()));
             assert_eq!(on_the_card(), sent, "{case}: {requests:#?}");
 
             e1.play("day 2");
             assert!(sync_all(&e1, true).contains("Uploaded"), "{case}");
-            let together = if own { noted } else { sent };
+            let settled = match own {
+                true => times(&requests[..n], "list games/sky/saves/switch-ann") == 2,
+                false => card(&requests[..n]),
+            };
+            let together = if own { settled } else { sent };
             assert_eq!((e1.line() == ann.line(), on_the_card()), (together, sent), "{case}: {:?}", e1.entry());
             match together {
                 true => drop(pulled(ann.sync())),
@@ -1168,7 +1175,7 @@ fn settings_changed_at_any_request_as_a_version_would_join(root: &Path) {
             assert_eq!((versions_in(&store, &ann.line()), ann.read().as_str()), there, "{case}");
             assert_eq!(e1.read(), "day 2", "{case}");
             before += usize::from(!sent);
-            if noted {
+            if settled {
                 break;
             }
         }
@@ -1215,4 +1222,131 @@ fn settings_changed_as_a_version_goes_back_to_its_line(root: &Path) {
     assert_eq!((r1.line(), versions_in(&store, &own)), (own.clone(), 1), "stopped there");
     uploaded(r1.sync());
     assert_eq!((r1.line(), versions_in(&store, &own), r1.status()), (own.clone(), 2, Status::Synced));
+}
+
+/// A cloud as 1.1.1 left it: Ryujinx has a line of its own from before the
+/// user connected it to Eden's, that line has the folders for it, and no card
+/// says what the user chose. Every file in it, and where Eden's line is.
+fn connected_in_1_1(root: &Path) -> (Vec<(String, Vec<u8>)>, String) {
+    let store = Logged::default();
+    let e1 = Device::new(root, &store, "E1", "sky", In::Eden);
+    e1.play("day 1");
+    uploaded(e1.sync());
+    let r1 = Device::new(root, &store, "R1", "sky-2", In::Ryujinx);
+    pulled(r1.launch());
+    r1.sync();
+    in_step(e1.turn("emu:ryujinx", false).unwrap());
+    r1.later();
+    assert_ne!(r1.line(), e1.line());
+    in_step(r1.turn("emu:eden", true).unwrap());
+    assert_eq!(r1.line(), e1.line());
+    let file = |path: String| {
+        let bytes = store.inner.peek(&path).unwrap();
+        if !path.starts_with("library/") {
+            return (path, bytes);
+        }
+        let mut card: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        card.as_object_mut().unwrap().remove("sync");
+        (path, serde_json::to_vec(&card).unwrap())
+    };
+    (store.inner.paths().into_iter().map(file).collect(), e1.line())
+}
+
+/// Ryujinx on a device new to such a cloud shares Eden's line from its first
+/// sync on, unless the device keeps to itself. The user changes a setting while
+/// 「全部同步」 is at that first sync, right before any time the settings are
+/// asked about, and leaves it so: which line it is on is settled in several
+/// steps, and the setting may have no part in it. It ends as if they had
+/// changed it before that sync, up to a point, and as if they had after it from
+/// there on. Never does it stay halfway, on the line Ryujinx has left.
+fn a_first_sync_that_was_called_off_settles_no_line(root: &Path) {
+    type Set = (&'static str, bool, fn(&mut AppConfig));
+    let sets: [Set; 4] = [
+        ("how many old versions stay", false, |c| c.retention.keep_recent += 1),
+        ("keeps to itself", false, |c| c.independent_saves = true),
+        ("keeps to itself no more", true, |c| c.independent_saves = false),
+        ("not across versions", false, |c| c.cross_sync = false),
+    ];
+    #[derive(Clone, Copy, PartialEq)]
+    enum When {
+        Before,
+        /// Right before that time the settings are asked about.
+        At(usize),
+        After,
+    }
+    let (cloud, eden) = connected_in_1_1(&root.join("before"));
+    // The desktop app's round differs in what it remembers of the cloud when it
+    // goes again: nothing.
+    let rounds = sets.into_iter().map(|s| (s, true)).chain(sets.into_iter().take(2).map(|s| (s, false)));
+    for ((what, own, set), batch_path) in rounds {
+        let case = format!("{what}, {}", if batch_path { "batch" } else { "a game at a time" });
+        // Where it goes on after that, and whether the setting was changed.
+        let mut runs = 0;
+        let mut ends = |when: When| {
+            runs += 1;
+            let store = Logged::default();
+            for (path, bytes) in &cloud {
+                store.inner.write(path, bytes).unwrap();
+            }
+            let r3 = Device::new(&root.join(format!("{case} {runs}").replace([' ', ','], "-")), &store, "R3", "sky-5", In::Ryujinx);
+            r3.play("day 1");
+            r3.change(|c| c.independent_saves = own);
+            if when == When::Before {
+                r3.change(set);
+            }
+            let asked = Arc::new(Mutex::new(0));
+            let times = asked.clone();
+            let each = move |_| {
+                let mut n = times.lock().unwrap();
+                match when {
+                    When::At(at) if at == *n => {
+                        config::update(|c| {
+                            set(c);
+                            Ok(())
+                        })
+                        .unwrap();
+                    }
+                    // Should the program end right now, the next sync has
+                    // all of what was settled to go by, or nothing.
+                    When::After if !own => {
+                        let entry = config::load().unwrap().games[0].clone();
+                        assert_eq!(entry.record.is_some(), !entry.bind.is_empty(), "half of it noted by time {n}: {entry:?}");
+                    }
+                    _ => {}
+                }
+                *n += 1;
+            };
+            // The desktop app goes again as well, as the settings are then.
+            let round = || (0..3).map(|_| sync_all(&r3, batch_path)).find(|said| said != "Changed");
+            let first = sync::before_asking(each, round);
+            if when == When::After {
+                r3.change(set);
+            }
+            r3.play("day 2");
+            assert!(sync_all(&r3, batch_path).contains("Uploaded"), "{case}: {first:?}");
+            let came = !matches!(when, When::At(n) if n >= *asked.lock().unwrap());
+            let (entry, line) = (r3.entry(), r3.line());
+            let on_a_line_of_its_own = line.contains("/solo-");
+            assert!(on_a_line_of_its_own || line == eden, "{case}: on {line}");
+            let versions = [versions_in(&store, &eden), versions_in(&store, "games/sky-2/saves/main")];
+            ((on_a_line_of_its_own, entry.record, entry.bind.is_empty(), versions), came)
+        };
+        let (before, after) = (ends(When::Before).0, ends(When::After).0);
+        assert_eq!((before != after, before.3[1], after.3[1]), (what.starts_with("keeps"), 1, 1), "{case}: {before:?}, {after:?}");
+        let (mut as_before, mut as_after) = (0, 0);
+        for n in 0.. {
+            let (end, came) = ends(When::At(n));
+            if !came {
+                break;
+            }
+            match end == before && as_after == 0 {
+                true => as_before += 1,
+                false => {
+                    assert_eq!(end, after, "{case}, right before time {n}");
+                    as_after += 1;
+                }
+            }
+        }
+        assert!(as_before > 6 && (before == after || as_after > 0), "{case}: {as_before} times as before, {as_after} times as after");
+    }
 }

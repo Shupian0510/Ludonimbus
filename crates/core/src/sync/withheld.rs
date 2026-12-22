@@ -16,7 +16,9 @@
 //! the user may change any of it meanwhile. A scan of the folder they left, or
 //! an upload to the line they left or never wanted, would make a version of
 //! what they no longer want. It stops there ([`Withheld::Changed`]), and goes
-//! again from the start as the settings are then ([`AGAIN`]).
+//! again from the start as the settings are then ([`AGAIN`]). So does a game
+//! new here: where it belongs, which its first sync settles on the way, is
+//! taken back when that is stopped before it synced anything ([`FirstSync`]).
 //!
 //! What was begun by then is finished: the saves here once they are being
 //! packed, one version that waited in the queue once anything of it was sent,
@@ -30,10 +32,13 @@
 //! playing and the entries a conversion makes for a game outside the library
 //! go by their own rules.
 
-use super::{Ctx, Outcome};
+use super::{anything_waits, Ctx, Outcome};
 use crate::config::{self, AppConfig, CloudConfig, GameEntry, Retention, SteamConfig};
+use crate::state::{self, GameState};
 use crate::{cloud, permit};
 use anyhow::Result;
+use std::cell::RefCell;
+use std::rc::Rc;
 
 /// How many times a game goes again from the start when what it goes by
 /// changed while it was being synced ([`Withheld::Changed`]). Settings that
@@ -163,7 +168,89 @@ pub(super) fn once_more(key: &str, e: &anyhow::Error, again: usize) -> bool {
 /// `game` and `ctx` are what it goes by ([`turn`], [`next_of`]). For whoever
 /// has the game's lock.
 pub(super) fn during<T>(ctx: &Ctx, game: &GameEntry, f: impl FnOnce() -> Result<T>) -> Result<T> {
-    permit::during(Turn::of(ctx, game)?, f)
+    let turn = Rc::new(RefCell::new(Turn::of(ctx, game)?));
+    let first = FirstSync::of(&turn.borrow().said.game);
+    let done = permit::during(turn.clone(), f);
+    let turn = turn.borrow();
+    if let (Some(first), Some(Withheld::Changed | Withheld::NotBackedUp)) = (first, &turn.stopped) {
+        first.take_back(&turn.said.game);
+    }
+    done
+}
+
+/// A game nothing of which was synced on this device yet, as its turn began.
+/// On its way its first sync settles where the game belongs: which record of
+/// the cloud, whose line, through which folders. That comes from the settings
+/// as they were until then. A sync that was called off before it synced
+/// anything leaves nothing of it ([`FirstSync::take_back`]), so that the next
+/// one is the first again and settles it by what they say then.
+struct FirstSync {
+    game: GameEntry,
+    state: GameState,
+}
+
+impl FirstSync {
+    fn of(game: &GameEntry) -> Option<FirstSync> {
+        nothing_synced(&game.key).map(|state| FirstSync { game: game.clone(), state })
+    }
+
+    /// `noted`: the game as the sync noted it. What somebody else changed
+    /// since stays.
+    fn take_back(&self, noted: &GameEntry) {
+        fn back<T: Clone + PartialEq>(now: &mut T, noted: &T, before: &T) {
+            if now == noted {
+                now.clone_from(before);
+            }
+        }
+        let (key, before) = (self.game.key.as_str(), &self.game);
+        let Some(st) = nothing_synced(key) else { return };
+        let settled = |g: &GameEntry| (g.record.clone(), g.line.clone(), g.bind.clone(), g.folders_here.clone());
+        let in_settings = settled(noted) != settled(before);
+        // Where the cloud has the line the game goes by itself, a look at it
+        // may have noted before: that stays.
+        let line = self.state.line.is_none() && st.line.is_some();
+        let choice = st.choice_at != self.state.choice_at;
+        if !in_settings && !line && !choice {
+            return;
+        }
+        let undo = || -> Result<()> {
+            if line || choice {
+                state::update_game(key, |g| {
+                    if line {
+                        g.line = None;
+                    }
+                    g.choice_at = self.state.choice_at;
+                })?;
+            }
+            // The settings last: should that fail, the game is on the line it
+            // had come to with all that belongs to it, like one yet to sync
+            // there.
+            if in_settings {
+                config::update(|c| {
+                    if let Some(g) = c.game_mut(key) {
+                        back(&mut g.record, &noted.record, &before.record);
+                        back(&mut g.line, &noted.line, &before.line);
+                        back(&mut g.bind, &noted.bind, &before.bind);
+                        back(&mut g.folders_here, &noted.folders_here, &before.folders_here);
+                    }
+                    Ok(())
+                })?;
+            }
+            Ok(())
+        };
+        super::log(match undo() {
+            Ok(()) => format!("{key}: nothing was synced; where it syncs is settled anew"),
+            Err(e) => format!("{key}: could not take back where it was to sync: {e:#}"),
+        });
+    }
+}
+
+/// What this device remembers of the game `key`, while nothing of it was
+/// synced here, waits for the cloud, or waits for the user to choose.
+fn nothing_synced(key: &str) -> Option<GameState> {
+    let st = state::game(key);
+    let nothing = st.last_synced_id.is_none() && st.pending.is_empty() && st.conflict.is_none() && !anything_waits(key).unwrap_or(true);
+    nothing.then_some(st)
 }
 
 /// Whether the sync under way may go on: yes, unless it is part of
@@ -266,9 +353,10 @@ impl permit::Rule for Turn {
     }
 
     /// The sync notes in the settings what it settled for the game (the line
-    /// it is on, the folders of that here), and nothing of the device.
+    /// it is on, the folders of that here), and nothing of the device. What it
+    /// finishes once it was stopped stands beside what stopped it.
     fn changed(&mut self, now: &AppConfig) {
-        if let Some(game) = now.game(&self.key) {
+        if let Some(game) = now.game(&self.key).filter(|_| self.stopped.is_none()) {
             self.said.game = Said::of(now, game).game;
         }
     }
@@ -276,27 +364,36 @@ impl permit::Rule for Turn {
 
 #[cfg(test)]
 mod tests {
+    use super::super::start_over_at;
     use super::*;
+    use crate::bind::Bind;
     use crate::{paths, state};
+
+    /// The settings of a device with one game.
+    fn device() -> (tempfile::TempDir, paths::TestEnv, Ctx) {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut env = paths::TestEnv::new();
+        env.set("LUDONIMBUS_HOME", tmp.path().join("home"));
+        change(|c| c.games.push(GameEntry { key: "tale".into(), name: "Tale".into(), auto_sync: true, ..Default::default() }));
+        let ctx = Ctx::from_config(config::load().unwrap());
+        (tmp, env, ctx)
+    }
+
+    /// The user's or another program's: no part of the sync.
+    fn change(f: impl FnOnce(&mut AppConfig)) {
+        let changed = permit::elsewhere(|| {
+            config::update(|c| {
+                f(c);
+                Ok(())
+            })
+        });
+        changed.unwrap();
+    }
 
     /// What two writes of a sync of a game give, with something changed in the
     /// settings right before each of them.
     fn synced(before: [&dyn Fn(&mut AppConfig); 2]) -> [Result<(), Withheld>; 2] {
-        let tmp = tempfile::tempdir().unwrap();
-        let mut env = paths::TestEnv::new();
-        env.set("LUDONIMBUS_HOME", tmp.path().join("home"));
-        // The user's or another program's: no part of the sync.
-        let change = |f: &dyn Fn(&mut AppConfig)| {
-            let changed = permit::elsewhere(|| {
-                config::update(|c| {
-                    f(c);
-                    Ok(())
-                })
-            });
-            changed.unwrap();
-        };
-        change(&|c| c.games.push(GameEntry { key: "tale".into(), name: "Tale".into(), auto_sync: true, ..Default::default() }));
-        let ctx = Ctx::from_config(config::load().unwrap());
+        let (_tmp, _env, ctx) = device();
         let mut went = Vec::new();
         during(&ctx, &ctx.cfg.games[0], || {
             for f in before {
@@ -341,5 +438,102 @@ mod tests {
             c.games[0].ludusavi_from = Some("2026".into());
         };
         assert_eq!(synced([&other, &found]), [Ok(()), Ok(())]);
+    }
+
+    /// Where a game new here belongs, which its first sync has settled by the
+    /// time it is called off, is taken back: the next one is the first again.
+    /// What somebody else set of it meanwhile stays. All of it stays once
+    /// something was synced, and when it was the cloud that changed: whose
+    /// line it is there has nothing to do with the settings of the game.
+    #[test]
+    fn what_a_first_sync_settled_is_taken_back() {
+        let binds = |local: &str| vec![Bind { canon: "there".into(), local: local.into(), ..Default::default() }];
+        let place = |g: &GameEntry| (g.record.clone(), g.line.clone(), g.bind.clone(), g.folders_here.clone());
+        let (nowhere, settled) = (place(&GameEntry::default()), (Some("card".into()), Some("line".into()), binds("bound"), binds("here")));
+        type Set = fn(&mut AppConfig);
+        let other_way: Set = |c| c.cross_sync = !c.cross_sync;
+        let cases: [(&str, Set, bool, _); 5] = [
+            ("a setting", other_way, false, nowhere.clone()),
+            ("its backup", |c| (c.games[0].store, c.games[0].auto_sync) = (Some(Default::default()), false), false, nowhere.clone()),
+            ("its card", |c| c.games[0].record = Some("theirs".into()), false, (Some("theirs".into()), nowhere.1, nowhere.2, nowhere.3)),
+            ("a setting, after it had synced", other_way, true, settled.clone()),
+            ("the cloud", |c| c.cloud = CloudConfig::LocalFolder { path: "elsewhere".into() }, false, settled.clone()),
+        ];
+        for (what, set, had_synced, then) in cases {
+            let (_tmp, _env, ctx) = device();
+            let stopped = during(&ctx, &ctx.cfg.games[0], || {
+                config::update(|c| {
+                    let g = &mut c.games[0];
+                    (g.record, g.line, g.bind, g.folders_here) = settled.clone();
+                    Ok(())
+                })?;
+                state::update_game("tale", |g| {
+                    g.line = Some(state::LineRef::default());
+                    g.choice_at = Some(chrono::Utc::now());
+                    g.last_synced_id = had_synced.then(|| "version".into());
+                })?;
+                change(set);
+                still()
+            });
+            assert!(stopped.is_err(), "{what}");
+            let st = state::game("tale");
+            assert_eq!(place(&config::load().unwrap().games[0]), then, "{what}");
+            assert_eq!([st.line.is_some(), st.choice_at.is_some()], [then == settled; 2], "{what}");
+        }
+    }
+
+    /// So does what somebody else set while the sync had to finish a piece of
+    /// work, which notes something in the settings as well.
+    #[test]
+    fn what_was_set_while_a_piece_was_finished_is_not_taken_back() {
+        let (_tmp, _env, ctx) = device();
+        let stopped = during(&ctx, &ctx.cfg.games[0], || {
+            permit::one_piece(|| {
+                state::update(|s| s.device_seen_at = Some(chrono::Utc::now()))?;
+                change(|c| c.games[0].record = Some("theirs".into()));
+                config::update(|c| {
+                    c.games[0].line = Some("line".into());
+                    Ok(())
+                })
+            })?;
+            still()
+        });
+        assert_eq!(Withheld::of(&stopped.unwrap_err()), Some(&Withheld::Changed));
+        let game = config::load().unwrap().games[0].clone();
+        assert_eq!((game.record.as_deref(), game.line.as_deref()), (Some("theirs"), Some("line")));
+    }
+
+    /// A game goes to another line with both of its notes or with none, also
+    /// when a setting changes in between them: the line, and that nothing of
+    /// it was synced there. Only a cloud that was connected in between never
+    /// has a line of the one before noted for it.
+    #[test]
+    fn a_game_goes_to_another_line_whole() {
+        let other_cloud = || CloudConfig::LocalFolder { path: "elsewhere".into() };
+        for (at, another) in [(0, false), (1, false), (1, true)] {
+            let (_tmp, _env, ctx) = device();
+            state::update_game("tale", |g| g.last_synced_id = Some("version".into())).unwrap();
+            let mut asked = 0;
+            let each = move |begun| {
+                assert_eq!(begun, asked == 1);
+                if asked == at {
+                    change(|c| match another {
+                        true => c.cloud = other_cloud(),
+                        false => c.cross_sync = !c.cross_sync,
+                    });
+                }
+                asked += 1;
+            };
+            let went = during(&ctx, &ctx.cfg.games[0], || permit::before_asking(each, || start_over_at("tale", |g| g.line = Some("line".into()))));
+            let has = (config::load().unwrap().games[0].line.is_some(), state::game("tale").last_synced_id.is_some());
+            match (at, another) {
+                (0, _) => assert_eq!((went.is_ok(), has), (false, (false, true))),
+                (_, false) => assert_eq!((went.is_ok(), has), (true, (true, false))),
+                _ => {
+                    assert_eq!(Withheld::of(&went.unwrap_err()), Some(&Withheld::OtherCloud));
+                    assert_eq!(has, (false, false));
+                }
+            }
+        }
     }
 }

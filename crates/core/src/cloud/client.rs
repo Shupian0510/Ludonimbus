@@ -94,6 +94,9 @@ struct Known {
     /// The record it belongs to, where that is settled
     /// ([`GameEntry::record`]).
     record: Option<String>,
+    /// Where it goes is being found out ([`Cloud::settling`]): its record
+    /// isn't noted before that.
+    settling: bool,
     /// The game as this device defines it: what says which game it is and
     /// which files its saves are.
     entry: Option<GameEntry>,
@@ -352,8 +355,7 @@ impl Cloud {
                     line: (line != library::MAIN_LINE).then_some(line),
                     record: g.record.clone().filter(|r| !r.is_empty()),
                     entry: Some(g.clone()),
-                    line_name: None,
-                    line_kind: None,
+                    ..Known::default()
                 };
                 games.insert(g.key.clone(), known);
             }
@@ -423,7 +425,45 @@ impl Cloud {
 
     /// The game `key` belongs to the record `record` from here on.
     fn settle(&self, key: &str, record: &str) {
-        self.games.lock().unwrap().entry(key.to_string()).or_default().record = Some(record.to_string());
+        let settling = self.known(key, |g| {
+            g.record = Some(record.to_string());
+            g.settling
+        });
+        if !settling {
+            self.note_record(key, record);
+        }
+    }
+
+    /// Do `f`, which finds out where the game `key` goes that is new on this
+    /// device ([`crate::join::auto`]). On the way it is found which record it
+    /// belongs to. That alone isn't noted: whoever reads it later takes it for
+    /// settled, and the game would stay on its own version's line for good. So
+    /// there is one note: `f` makes it when the game goes to another version's
+    /// line (`Ok(Some)`), and it is made here when it stays (`Ok(None)`). After
+    /// an error nothing is noted here. One that called the sync off ends it;
+    /// past a request that failed it goes on with the game's own line.
+    pub(crate) fn settling<T>(&self, key: &str, f: impl FnOnce() -> Result<Option<T>>) -> Result<Option<T>> {
+        self.known(key, |g| g.settling = true);
+        let goes = f();
+        let stays = self.known(key, |g| {
+            g.settling = false;
+            if goes.is_err() {
+                g.record = None;
+            }
+            g.record.clone().filter(|_| matches!(goes, Ok(None)))
+        });
+        if let Some(record) = stays {
+            self.note_record(key, &record);
+        }
+        goes
+    }
+
+    fn known<T>(&self, key: &str, f: impl FnOnce(&mut Known) -> T) -> T {
+        f(self.games.lock().unwrap().entry(key.to_string()).or_default())
+    }
+
+    /// Note in the game's entry that it belongs to the record `record`.
+    fn note_record(&self, key: &str, record: &str) {
         logger::log("cloud", format!("{key}: the cloud has this game as {record}; its saves continue there"));
         // Should this fail, the next look at the library finds the same card.
         let kept = config::update(|c| {
@@ -1590,6 +1630,41 @@ mod tests {
         permit::during(UntilUpgraded(tmp.path().join("cloud")), || client.writable()).unwrap();
         assert_eq!(state::load().cloud.layout, 1);
         assert_eq!(client.access().unwrap(), Access::ReadWrite);
+    }
+
+    /// Which card a game new here is of is found on the way to where it goes
+    /// ([`Cloud::settling`]), and noted with that: by whoever settles it when
+    /// that is another version's line, here when it has its own, and by nobody
+    /// while it isn't known. The next one to look finds it anew then.
+    #[test]
+    fn which_card_a_game_is_of_is_noted_with_where_it_goes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (_env, open) = device(tmp.path());
+        let tale = |key: &str| GameEntry { game: Some("tale".into()), saves: vec!["{home}/tale/**".into()], ..game(key, None) };
+        let card = open("d-other").begin(&tale("tale")).unwrap();
+        let client = open("d-here");
+        let found = || client.record_of("tale-2", &client.library().unwrap().records);
+        let new_here = || {
+            config::update(|c| {
+                c.games = vec![tale("tale-2")];
+                Ok(())
+            })
+            .unwrap();
+            client.know(&tale("tale-2"));
+        };
+        let noted = || config::load().unwrap().games[0].record.clone();
+        let settled = |goes: Result<Option<()>>| {
+            new_here();
+            let _ = client.settling("tale-2", || {
+                assert_eq!((found(), noted()), (card.clone(), None));
+                goes
+            });
+            noted()
+        };
+        assert_eq!(settled(Ok(Some(()))), None);
+        assert_eq!(settled(Ok(None)), Some(card.clone()));
+        assert_eq!(settled(Err(anyhow!("the cloud is away"))), None);
+        assert_eq!((found(), noted()), (card.clone(), Some(card.clone())));
     }
 
     #[test]

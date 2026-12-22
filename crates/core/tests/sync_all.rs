@@ -2656,14 +2656,28 @@ fn a_cloud_that_was_upgraded_meanwhile_is_known_to_be() {
     assert!(before_it > 0 && after_it > 10, "upgraded {after_it} times, not yet {before_it} times");
 }
 
-/// What there is in the cloud, and what this device notes of its syncs and
-/// its settings, to the byte.
-fn written(cloud: &Watched) -> [BTreeMap<String, Vec<u8>>; 2] {
-    let there = cloud.inner.paths().into_iter().map(|p| (cloud.inner.peek(&p).unwrap(), p));
-    let files = [paths::state_file(), paths::config_file(), paths::data_dir().join("lines/tale.base.json")];
-    let here = files.into_iter().filter_map(|f| Some((fs::read(&f).ok()?, f.display().to_string())));
-    let waits = tree(&paths::pending_dir()).into_iter().map(|(name, (bytes, _))| (bytes, name));
-    [there.map(|(bytes, name)| (name, bytes)).collect(), here.chain(waits).map(|(bytes, name)| (name, bytes)).collect()]
+/// What there is in the cloud, what the settings say and this device notes of
+/// its syncs, and what it keeps for them: all but where the game syncs
+/// ([`place`]).
+fn written(cloud: &Watched) -> (BTreeMap<String, Vec<u8>>, [Value; 2], impl PartialEq) {
+    let there = cloud.inner.paths().into_iter().map(|p| (p.clone(), cloud.inner.peek(&p).unwrap())).collect();
+    let mut settings = config::load().unwrap();
+    for g in &mut settings.games {
+        *g = GameEntry { record: None, line: None, bind: Vec::new(), folders_here: Vec::new(), ..g.clone() };
+    }
+    let mut syncs: Value = fs::read(paths::state_file()).map_or(Value::Null, |f| serde_json::from_slice(&f).unwrap());
+    if let Some(g) = syncs.pointer_mut("/games/tale").and_then(Value::as_object_mut) {
+        g.remove("line");
+    }
+    (there, [serde_json::to_value(settings).unwrap(), syncs], noted("tale"))
+}
+
+/// Where the game syncs, as this device has it: which one in the cloud it is,
+/// whose line, through which folders, and where the cloud has that line.
+fn place() -> [Value; 2] {
+    let settings = config::load().unwrap();
+    let game = settings.game("tale").map(|g| (&g.record, &g.line, &g.bind, &g.folders_here));
+    [serde_json::to_value(game).unwrap(), serde_json::to_value(state::game("tale").line).unwrap()]
 }
 
 /// What the settings say of the game: which one in the cloud it is, whether
@@ -2676,16 +2690,19 @@ fn says() -> (Option<String>, bool, Vec<Bind>, bool) {
 
 /// The user has until the settings are asked about, and some of those moments
 /// are in between two files this device writes, with no request near. Changed
-/// right before any of them, not a byte is written after that; or it is in
-/// the middle of something, and that is finished: the version that waited is
-/// up and waits no more, the saves here are packed, noted and up. Once with a
-/// version that waited and saves that were played on since, and once with each
-/// thing an upload may note about the game in the settings. The one that is
-/// left, that it shares another version's line, is in `sync_versions.rs`.
+/// right before any of them, nothing is written after that; or it is in the
+/// middle of something, and that is finished: the version that waited is up
+/// and waits no more, the saves here are packed, noted and up. Only where a
+/// game belongs that nothing was synced of here before is taken back, when its
+/// first sync had settled that: the next one is its first again, and settles
+/// it as the settings are then. Once with a version that waited and saves that
+/// were played on since, and once with each thing an upload may note about the
+/// game in the settings. The one that is left, that it shares another
+/// version's line, is in `sync_versions.rs`.
 #[test]
 fn a_setting_changed_right_before_it_is_asked_about_comes_in_time() {
     let next_round = |cloud: &Watched| (cloud.upload("tale").0.map(|_| ()).map_err(|e| format!("{e:#}")), stands(cloud), says());
-    let (mut asked_in_all, mut finished) = (0, 0);
+    let (mut asked_in_all, mut finished, mut anew) = (0, 0, 0);
     for there in [There::Waiting, There::OwnLine, There::AnotherId, There::AnotherFolder, There::SteamCloudAgain] {
         let stood = {
             let (_b, cloud) = played_on(there);
@@ -2698,31 +2715,44 @@ fn a_setting_changed_right_before_it_is_asked_about_comes_in_time() {
         for n in 0.. {
             let (what, set, _) = CHANGES[n % CHANGES.len()].clone();
             let (_b, cloud) = played_on(there);
-            let (waited, then) = (queued("tale"), Arc::new(Mutex::new(None)));
+            let (waited, began, then) = (queued("tale"), place(), Arc::new(Mutex::new(None)));
             let (tell, seen, mut asked) = (then.clone(), cloud.clone(), 0);
             let each = move |finishing| {
                 if asked == n {
                     let before = config::load().unwrap();
                     change(set);
-                    *tell.lock().unwrap() = Some((before, finishing, written(&seen)));
+                    *tell.lock().unwrap() = Some((before, finishing, written(&seen), place()));
                 }
                 asked += 1;
             };
             let (result, requests) = sync::before_asking(each, || cloud.upload("tale"));
-            let Some((before, finishing, then)) = then.lock().unwrap().take() else { break };
+            let Some((before, finishing, then, settled)) = then.lock().unwrap().take() else { break };
             let at = format!("{there:?}, {what} changed before time {n}: {result:?}, {requests:#?}");
             assert!(finishing || written(&cloud) == then, "{at}: written after it");
+            let called_off = matches!(result.as_ref().map_err(Withheld::of), Err(Some(Withheld::Changed | Withheld::NotBackedUp)));
+            if called_off && there != There::Waiting {
+                assert_eq!(place(), began, "{at}: not taken back");
+                anew += usize::from(settled != began);
+            } else if !finishing {
+                assert_eq!(place(), settled, "{at}: where it syncs");
+            }
             (asked_in_all, finished) = (asked_in_all + 1, finished + usize::from(finishing));
             let waits = queued("tale");
             assert_eq!(waits, state::game("tale").pending, "{at}");
             let up = cloud.versions("tale");
             assert!(waits.iter().all(|id| waited.contains(id) && !up.contains(id)), "{at}: {waits:?} wait, {up:?} are up");
-            // The user has it as it was then, with what was noted by that time.
-            change(|c| *c = before);
+            // The user sets it back. Where the game syncs isn't theirs to set.
+            change(|c| {
+                let now = std::mem::replace(c, before);
+                if let (Some(now), Some(g)) = (now.game("tale").cloned(), c.game_mut("tale")) {
+                    *g = GameEntry { record: now.record, line: now.line, bind: now.bind, folders_here: now.folders_here, ..g.clone() };
+                }
+            });
             assert_eq!(next_round(&cloud), stood, "{at}");
         }
     }
     assert!(finished > 20 && asked_in_all > finished + 40, "asked {asked_in_all} times, {finished} of them while something was finished");
+    assert!(anew > 10, "taken back {anew} times");
 }
 
 /// The desktop app's window asks for the games one by one today

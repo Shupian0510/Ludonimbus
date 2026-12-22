@@ -12,6 +12,7 @@ use super::publish::{flush, ready_to_write};
 use super::queue::{queued, Played, Shot};
 use super::run::{fresh, sync};
 use super::session::Session;
+use super::withheld::Withheld;
 use super::{base_manifest, local_of, log, note_replaced, platform, remember_base, Ctx, Outcome, Resolution};
 use crate::cloud::decide::{self, Action};
 use crate::cloud::saves;
@@ -20,8 +21,8 @@ use crate::cloud::{self, library, packs, Cloud};
 use crate::config::{self, GameEntry};
 use crate::paths;
 use crate::snapshot::{self, SnapshotMeta, SnapshotSummary, Trigger};
-use crate::state;
 use crate::vv::{self, Vv};
+use crate::{permit, state};
 use anyhow::{anyhow, bail, Result};
 use chrono::Utc;
 use serde::Serialize;
@@ -97,9 +98,19 @@ impl StartOver {
 /// anew, which asks at worst. The other way round it would be at the new
 /// place with what it synced at the old one, and the saves here or there
 /// could be replaced without asking.
+///
+/// The settings may call this off before the first of the two, never between
+/// them ([`permit::one_piece`]). Only when another cloud was connected in
+/// between the second isn't made: the line is none of that one's.
 pub(crate) fn start_over_at(key: &str, change: impl FnOnce(&mut GameEntry)) -> Result<GameEntry> {
-    start_over(key)?;
-    crate::join::change(key, change)
+    let cloud = config::load()?.cloud;
+    permit::one_piece(|| {
+        start_over(key)?;
+        config::update(|c| match c.cloud == cloud {
+            true => crate::join::change_in(c, key, change),
+            false => bail!(Withheld::OtherCloud),
+        })
+    })
 }
 
 /// The game is back on a line it left ([`crate::versions`]), which had the

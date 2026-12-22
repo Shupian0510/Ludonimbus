@@ -32,6 +32,7 @@
 use crate::config::{self, AppConfig};
 use anyhow::Result;
 use std::cell::RefCell;
+use std::rc::Rc;
 
 /// Whether the work it was started for may still write.
 pub(crate) trait Rule {
@@ -42,6 +43,17 @@ pub(crate) trait Rule {
     /// The work changed the settings itself, and they are `now` since. Only
     /// said of a change [`Rule::may`] was asked about.
     fn changed(&mut self, now: &AppConfig);
+}
+
+/// A rule that whoever started the work looks at once it is over.
+impl<R: Rule> Rule for Rc<RefCell<R>> {
+    fn may(&mut self, now: Result<&AppConfig, &anyhow::Error>) -> Result<()> {
+        self.borrow_mut().may(now)
+    }
+
+    fn changed(&mut self, now: &AppConfig) {
+        self.borrow_mut().changed(now);
+    }
 }
 
 /// How far the work is with what is done whole or not at all.
@@ -189,16 +201,24 @@ thread_local! {
 }
 
 /// Do `f`, and `each` right before every time the settings are asked about in
-/// it: the last moment for the user to change one. Times when they aren't, as
-/// what was begun is being finished, count too, and `each` is told so. Not
-/// before the work changes the settings itself: from the moment they are read
-/// for that nobody else can. For tests.
+/// it: the last moment for the user to change one. Where the work changes them
+/// itself that is before it has their lock ([`about_to_change`]). Times when
+/// they aren't asked about, as what was begun is being finished, count too, and
+/// `each` is told so. For tests.
 #[doc(hidden)]
 pub fn before_asking<T>(each: impl FnMut(bool) + 'static, f: impl FnOnce() -> T) -> T {
     EACH.set(Some(Box::new(each)));
     let done = f();
     EACH.take();
     done
+}
+
+/// The work under way is about to change the settings itself, and doesn't have
+/// their lock yet.
+pub(crate) fn about_to_change() {
+    if let Some(piece) = piece() {
+        about_to_ask(piece);
+    }
 }
 
 fn about_to_ask(piece: Piece) {

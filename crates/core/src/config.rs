@@ -875,6 +875,7 @@ pub fn update<T>(f: impl FnOnce(&mut AppConfig) -> Result<T>) -> Result<T> {
         return Ok(out);
     }
     let files = Files::here();
+    permit::about_to_change();
     let _guard = files.lock()?;
     let mut cfg = files.read_whole()?.unwrap_or_default();
     permit::ask_by(&cfg)?;
