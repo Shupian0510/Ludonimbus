@@ -180,7 +180,7 @@ fn add(def: &CloudGame, item: &Item) -> Result<String> {
 fn joined(ctx: &Ctx, g: GameEntry) -> Result<GameEntry> {
     let Ok(cloud) = ctx.cloud() else { return Ok(g) };
     let _lock = sync::lock_game(&g.key, &Gate::default())?;
-    Ok(crate::join::auto(&ctx.cfg, cloud, &g, &|| Ok(()))?.unwrap_or(g))
+    Ok(crate::join::auto(&ctx.cfg, cloud, &g).unwrap_or(g))
 }
 
 /// Look at a game's saves and take the cloud's when they can simply replace

@@ -211,7 +211,7 @@ fn keep(ctx: &Ctx, game: &GameEntry, terms: Terms, sitting: Option<&Sitting>, fo
         Err(e) if cloud::is_not_configured(&e) => return Ok(Kept::Unchanged),
         Err(_) => return Ok(Kept::Offline),
     };
-    let joined = crate::join::auto(&ctx.cfg, cloud, game, &|| Ok(()))?;
+    let joined = crate::join::auto(&ctx.cfg, cloud, game);
     let game = joined.as_ref().unwrap_or(game);
     let mut s = match Session::open(ctx, cloud, game) {
         Ok(s) => s,

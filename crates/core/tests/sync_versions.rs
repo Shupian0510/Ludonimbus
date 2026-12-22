@@ -38,14 +38,17 @@ const EDEN_USER: [u8; 16] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 
 type Meanwhile = Box<dyn FnOnce() + Send>;
 
 /// A store in memory that writes down every request, and lets something
-/// happen once, at the first one that starts with a given text. While it is
-/// `refused` every request fails (the cloud says no).
+/// happen once, at the first one that starts with a given text, or at the one
+/// after so many. While it is `refused` every request fails (the cloud says
+/// no). `uncached`: the program keeps nothing it read of it, so that it is
+/// asked again each time.
 #[derive(Clone, Default)]
 struct Logged {
     inner: Arc<Memory>,
     log: Arc<Mutex<Vec<String>>>,
-    meanwhile: Arc<Mutex<Option<(String, Meanwhile)>>>,
+    meanwhile: Arc<Mutex<Option<(String, usize, Meanwhile)>>>,
     refused: Arc<AtomicBool>,
+    uncached: bool,
 }
 
 impl Logged {
@@ -53,11 +56,18 @@ impl Logged {
         let request = format!("{what} {path}");
         let now = {
             let mut next = self.meanwhile.lock().unwrap();
-            let due = next.as_ref().is_some_and(|(at, _)| request.starts_with(at.as_str()));
+            let due = match next.as_mut() {
+                Some((at, skip, _)) if request.starts_with(at.as_str()) => {
+                    let due = *skip == 0;
+                    *skip = skip.saturating_sub(1);
+                    due
+                }
+                _ => false,
+            };
             due.then(|| next.take()).flatten()
         };
         self.log.lock().unwrap().push(request);
-        if let Some((_, happens)) = now {
+        if let Some((_, _, happens)) = now {
             happens();
         }
         match self.refused.load(Ordering::SeqCst) {
@@ -67,7 +77,12 @@ impl Logged {
     }
 
     fn meanwhile(&self, at: &str, happens: impl FnOnce() + Send + 'static) {
-        *self.meanwhile.lock().unwrap() = Some((at.to_string(), Box::new(happens)));
+        *self.meanwhile.lock().unwrap() = Some((at.to_string(), 0, Box::new(happens)));
+    }
+
+    /// `happens` at the request after the next `skip`, whichever it is.
+    fn meanwhile_at(&self, skip: usize, happens: impl FnOnce() + Send + 'static) {
+        *self.meanwhile.lock().unwrap() = Some((String::new(), skip, Box::new(happens)));
     }
 
     /// The requests since the last call.
@@ -123,7 +138,7 @@ impl Store for Logged {
         self.inner.remove(path)
     }
     fn cache_scope(&self) -> Option<String> {
-        Some("sync-versions-test".to_string())
+        (!self.uncached).then(|| "sync-versions-test".to_string())
     }
 }
 
@@ -399,6 +414,8 @@ fn versions_sync_with_each_other() {
     not_joined_while_a_version_waits(&tmp.path().join("10"));
     what_went_up_on_the_way_is_said(&tmp.path().join("11"));
     settings_changed_as_a_version_would_join(&tmp.path().join("12"));
+    settings_changed_at_any_request_as_a_version_would_join(&tmp.path().join("13"));
+    settings_changed_as_a_version_goes_back_to_its_line(&tmp.path().join("14"));
 }
 
 /// One title in two emulators: on by default, off and on again for every
@@ -1093,4 +1110,109 @@ fn settings_changed_as_a_version_would_join(root: &Path) {
             assert_eq!((ann.read(), e1.read()), ("day 1".to_string(), "day 2".to_string()), "{case}");
         }
     }
+}
+
+/// The same at every single request until Eden has joined, also where the
+/// program reads the cards again each time (`uncached`): the last ones before
+/// the Switch's card is written are the listing of the cards and the card
+/// itself, read once more.
+/// Turned off by then, nothing says anywhere that Eden shares the Switch's
+/// line, and it goes its own way as if it had been off all along. Once the
+/// card was sent with Eden on it, the two share the line: so it was when the
+/// setting was asked last, and 「全部同步」 goes by the card when it goes again.
+/// A device that keeps to itself goes by no card: there it takes that this
+/// device noted it too, which comes right after.
+fn settings_changed_at_any_request_as_a_version_would_join(root: &Path) {
+    for (own, uncached) in [(false, false), (false, true), (true, false)] {
+        let mut before = 0;
+        for n in 0.. {
+            let case = format!("{}{} at {n}", if own { "own line" } else { "not across versions" }, if uncached { ", uncached" } else { "" });
+            let root = root.join(case.replace([' ', ','], "-"));
+            let store = Logged { uncached, ..Default::default() };
+            let ann = Device::new(&root, &store, "Ann's Switch", "sky", In::Console);
+            ann.play("day 1");
+            uploaded(ann.sync());
+            let e1 = Device::new(&root, &store, "E1", "sky-eden", In::Eden);
+            e1.play("day 1");
+            let home = e1.home.clone();
+            store.meanwhile_at(n, move || {
+                std::env::set_var("LUDONIMBUS_HOME", &home);
+                config::update(|c| {
+                    match own {
+                        true => c.independent_saves = true,
+                        false => c.cross_sync = false,
+                    }
+                    Ok(())
+                })
+                .unwrap();
+            });
+            store.take();
+            let first = sync_all(&e1, true);
+            let requests = store.take();
+            assert!(store.meanwhile.lock().unwrap().is_none(), "{case}: it never joined: {first}, {requests:#?}");
+            let case = format!("{case}, {}", requests[n]);
+            let card = |r: &[String]| r.iter().any(|r| r == "write library/sky.json");
+            let (sent, noted) = (card(&requests[..=n]), card(&requests[..n]));
+            let on_the_card = || store.records().iter().any(|r| r.lines.iter().any(|l| !l.binds.is_empty()));
+            assert_eq!(on_the_card(), sent, "{case}: {requests:#?}");
+
+            e1.play("day 2");
+            assert!(sync_all(&e1, true).contains("Uploaded"), "{case}");
+            let together = if own { noted } else { sent };
+            assert_eq!((e1.line() == ann.line(), on_the_card()), (together, sent), "{case}: {:?}", e1.entry());
+            match together {
+                true => drop(pulled(ann.sync())),
+                false => in_step(ann.sync()),
+            }
+            let there = if together { (2, "day 2") } else { (1, "day 1") };
+            assert_eq!((versions_in(&store, &ann.line()), ann.read().as_str()), there, "{case}");
+            assert_eq!(e1.read(), "day 2", "{case}");
+            before += usize::from(!sent);
+            if noted {
+                break;
+            }
+        }
+        assert!(before > 3, "only {before} request(s) before the card was sent");
+    }
+}
+
+/// Another device set this version to go back to the line of its own it had
+/// left. Nobody went on there since, so what was played here goes up on top,
+/// without a question. So it does when the user changes a setting the moment
+/// this device noted that it is on that line: what it knows of its saves
+/// there is noted all the same.
+fn settings_changed_as_a_version_goes_back_to_its_line(root: &Path) {
+    let store = Logged::default();
+    let e1 = Device::new(root, &store, "E1", "sky", In::Eden);
+    e1.play("day 1");
+    uploaded(e1.sync());
+    let r1 = Device::new(root, &store, "R1", "sky-2", In::Ryujinx);
+    pulled(r1.launch());
+    r1.sync();
+    let shared = r1.line();
+    in_step(e1.turn("emu:ryujinx", false).unwrap());
+    r1.later();
+    let own = r1.line();
+    in_step(r1.turn("emu:eden", true).unwrap());
+    assert!(own != shared && r1.line() == shared);
+    in_step(e1.turn("emu:ryujinx", false).unwrap());
+    r1.learn();
+    r1.play("day 2");
+
+    let (left, changed) = (r1.entry().record, Arc::new(AtomicBool::new(false)));
+    let once = changed.clone();
+    let each = move |_| {
+        if config::load().unwrap().games[0].record != left && !once.swap(true, Ordering::SeqCst) {
+            config::update(|c| {
+                c.retention.keep_recent += 1;
+                Ok(())
+            })
+            .unwrap();
+        }
+    };
+    let first = sync::before_asking(each, || sync_all(&r1, true));
+    assert!(changed.load(Ordering::SeqCst) && first.contains("Uploaded"), "{first}");
+    assert_eq!((r1.line(), versions_in(&store, &own)), (own.clone(), 1), "stopped there");
+    uploaded(r1.sync());
+    assert_eq!((r1.line(), versions_in(&store, &own), r1.status()), (own.clone(), 2, Status::Synced));
 }

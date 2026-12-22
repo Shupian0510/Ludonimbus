@@ -37,6 +37,7 @@
 //! [`Cloud::get_meta`], [`Cloud::download`]) give snapshots in the shape the
 //! app has always shown them in, whichever layout they are stored in.
 
+use super::asked::Asked;
 use super::cached::Cached;
 use super::library::{self, Library, LibraryCache};
 use super::line::{LineCache, LineView};
@@ -47,7 +48,7 @@ use super::{upgrade, AccountInfo, CloudGame, DeviceInfo};
 use crate::config::{self, AppConfig, GameEntry};
 use crate::snapshot::{SnapshotMeta, SnapshotSummary};
 use crate::state::{self, CloudSeen, GameState, LineRef};
-use crate::{logger, paths, util};
+use crate::{logger, paths, permit, util};
 use anyhow::{anyhow, bail, Result};
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
@@ -71,7 +72,7 @@ const LINE_FRESH_HOURS: i64 = 24;
 const LIBRARY_FRESH: std::time::Duration = std::time::Duration::from_secs(60);
 
 pub struct Cloud {
-    store: Cached<Box<dyn Store>>,
+    store: Cached<Asked<Box<dyn Store>>>,
     device_id: String,
     device_name: String,
     library: Mutex<Option<(Instant, Arc<Library>)>>,
@@ -324,7 +325,7 @@ impl OpenLine {
 impl Cloud {
     pub fn new(store: Box<dyn Store>, device_id: &str, device_name: &str) -> Cloud {
         Cloud {
-            store: Cached::new(store),
+            store: Cached::new(Asked(store)),
             device_id: device_id.to_string(),
             device_name: device_name.to_string(),
             library: Mutex::default(),
@@ -668,13 +669,15 @@ impl Cloud {
             l.kind = Some(upgrade::line_kind(game));
         }
         record.created_at = Some(library::made_at(&library.records, &record.ids, now));
-        let saved = library::save(&self.store, &record, &self.device_id, now)?;
-        self.forget_library();
-        let id = saved.id.clone();
-        let mut all = library.records.clone();
-        all.push(saved);
-        self.merge_duplicates(&all)?;
-        Ok(id)
+        permit::one_piece(|| {
+            let saved = library::save(&self.store, &record, &self.device_id, now)?;
+            self.forget_library();
+            let id = saved.id.clone();
+            let mut all = library.records.clone();
+            all.push(saved);
+            self.merge_duplicates(&all)?;
+            Ok(id)
+        })
     }
 
     /// Read a save line that is not the one a game of this device follows.
@@ -704,20 +707,23 @@ impl Cloud {
             return Ok(false);
         }
         let now = Utc::now();
-        for d in &found {
-            library::save(&self.store, &d.survivor, &self.device_id, now)?;
-            for other in &d.losers {
-                library::save(&self.store, other, &self.device_id, now)?;
-                logger::log("cloud", format!("{} and {} are one game: one card from here on", d.survivor.id, other.id));
+        permit::one_piece(|| -> Result<()> {
+            for d in &found {
+                library::save(&self.store, &d.survivor, &self.device_id, now)?;
+                for other in &d.losers {
+                    library::save(&self.store, other, &self.device_id, now)?;
+                    logger::log("cloud", format!("{} and {} are one game: one card from here on", d.survivor.id, other.id));
+                }
             }
-        }
-        self.forget_library();
-        // A line may be on another card now, or read more folders.
-        let _ = state::update(|s| {
-            for g in s.games.values_mut() {
-                g.line = None;
-            }
-        });
+            self.forget_library();
+            // A line may be on another card now, or read more folders.
+            let _ = state::update(|s| {
+                for g in s.games.values_mut() {
+                    g.line = None;
+                }
+            });
+            Ok(())
+        })?;
         Ok(true)
     }
 
@@ -805,8 +811,12 @@ impl Cloud {
             )),
             Access::Legacy => {
                 logger::log("cloud", "upgrading the cloud to layout 2");
-                let report = upgrade::run(&self.store, &self.device_id, &self.device_name, Utc::now(), &mut |p| {
-                    logger::log("cloud", format!("upgrade: {} ({}/{})", p.game, p.done + 1, p.total));
+                // Every game's, so finished once it was begun, whatever
+                // becomes of the one it was begun for.
+                let report = permit::one_piece(|| {
+                    upgrade::run(&self.store, &self.device_id, &self.device_name, Utc::now(), &mut |p| {
+                        logger::log("cloud", format!("upgrade: {} ({}/{})", p.game, p.done + 1, p.total));
+                    })
                 })?;
                 logger::log(
                     "cloud",
@@ -1128,21 +1138,24 @@ impl Cloud {
                 ..Default::default()
             });
         }
-        let saved = library::save(&self.store, &record, &self.device_id, now)?;
-        self.forget_library();
-        if created {
+        let (saved, merged) = permit::one_piece(|| -> Result<_> {
+            let saved = library::save(&self.store, &record, &self.device_id, now)?;
+            self.forget_library();
             // The cloud may have a card of this game already, with other
             // files (another store's version) or made at the same moment:
-            // one card then, which this record's line goes to.
+            // one card then, which this record's line goes to. At once: this
+            // device looks at the card again in a day only.
             let mut all: Vec<v2::GameRecord> = library.records.iter().filter(|r| r.id != saved.id).cloned().collect();
             all.push(saved.clone());
-            if self.merge_duplicates(&all)? {
-                let library = self.library()?;
-                if let Some((record, line)) = line_of(&library.records, &record_id, &want) {
-                    let place = Place::of(record, line);
-                    remember_place(key, &want, &place);
-                    return Ok(place);
-                }
+            let merged = created && self.merge_duplicates(&all)?;
+            Ok((saved, merged))
+        })?;
+        if merged {
+            let library = self.library()?;
+            if let Some((record, line)) = line_of(&library.records, &record_id, &want) {
+                let place = Place::of(record, line);
+                remember_place(key, &want, &place);
+                return Ok(place);
             }
         }
         let line = saved

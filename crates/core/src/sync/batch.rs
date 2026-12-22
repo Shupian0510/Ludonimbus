@@ -11,19 +11,19 @@
 //! Ludonimbus's own entry, a key that is no game of this device's library (a
 //! card of saves that are only in the cloud) and a game set to 「不备份」.
 //! The plan keeps only the keys and the cloud it is for: each game is taken as
-//! the settings say when it is its turn, and asked about again before anything
-//! of it is sent or queued ([`Withheld`]).
+//! the settings say when it is its turn, and asked about again right before
+//! everything that is written for it ([`Withheld`]).
 //!
 //! **Each game** ([`Batch::run`]): left as it is while it is being played or
 //! synced by this program. A sync of it in another program is waited for
 //! ([`lock_game`]); after that the game is taken as the settings say then
 //! (where its saves are, whether this device keeps a line of its own), and
 //! asked once more whether it is being played, because the launch wrapper
-//! starts the game right after its own sync. Should either change while it
-//! goes, before its saves are packed ([`Withheld::Changed`]), it goes again
-//! from there as the settings are then, twice at most. Pausing, another
-//! cloud and settings that can't be read end it ([`Left::ends_it`]);
-//! anything else that goes wrong ends only that game.
+//! starts the game right after its own sync. Should the user change anything
+//! it goes by before its saves are packed ([`Withheld::Changed`]), it goes
+//! again from there as the settings are then, twice at most ([`AGAIN`]).
+//! Pausing, another cloud and settings that can't be read end it
+//! ([`Left::ends_it`]); anything else that goes wrong ends only that game.
 //!
 //! **What came of it** ([`Done`]): uploaded, nothing to upload, waiting in
 //! the queue, the user's to choose, left as it was, or failed. Waiting,
@@ -43,7 +43,7 @@
 
 use super::lock::lock_game;
 use super::publish::noting;
-use super::withheld::{turn, Withheld};
+use super::withheld::{during, once_more, still, turn, Withheld, AGAIN};
 use super::{check, log, note_check, upload, Ctx, Gate, Outcome, StatusReport};
 use crate::config::{AppConfig, GameEntry};
 use crate::{cloud, games, pause, state};
@@ -84,8 +84,8 @@ pub enum Left {
     OtherCloud,
     /// The settings can't be read (why): nobody knows what may be uploaded.
     Unreadable(String),
-    /// Where its saves are, or the line this device puts it on, kept
-    /// changing while it was being synced ([`Withheld::Changed`]).
+    /// Settings its sync goes by (where its saves are, the line it is on)
+    /// kept changing while it was being synced ([`Withheld::Changed`]).
     Changed,
 }
 
@@ -119,7 +119,7 @@ impl std::fmt::Display for Left {
             Left::Paused => pause::Paused.to_string(),
             Left::OtherCloud => Withheld::OtherCloud.to_string(),
             Left::Unreadable(why) => Withheld::Unreadable(why.clone()).to_string(),
-            Left::Changed => crate::tr!("同步时一再改动存档位置或存档线", "Where its saves are or which save line it goes on kept changing while it synced"),
+            Left::Changed => crate::tr!("同步时一再改动它用到的设置", "Settings it goes by kept changing while it synced"),
         })
     }
 }
@@ -157,9 +157,10 @@ pub struct Item {
     /// another device set).
     pub uploaded: Option<String>,
     /// The game looked at again once it was done, as the app shows it
-    /// ([`check`]); `None` when it was left as it was. What it says doesn't
-    /// change `done`: an upload that went through stays one when the cloud
-    /// can't be reached right after it.
+    /// ([`check`]), by the settings as they were then; `None` when it was
+    /// left as it was, or they don't allow this for it any more by then. What
+    /// it says doesn't change `done`: an upload that went through stays one
+    /// when the cloud can't be reached right after it.
     pub check: Option<StatusReport>,
 }
 
@@ -370,10 +371,7 @@ fn one(ctx: &mut Ctx, key: &str, host: &dyn Host) -> Result<Item, Left> {
                 let (result, up) = noting(|| upload(ctx, &game));
                 sent.extend(up);
                 match &result {
-                    Err(e) if again < AGAIN && Withheld::of(e) == Some(&Withheld::Changed) => {
-                        again += 1;
-                        log(format!("{key}: {e:#}; once more, as the settings are now"));
-                    }
+                    Err(e) if once_more(key, e, again) => again += 1,
                     // What waits is read before the lock is let go, as another
                     // sync of the game may send it right after.
                     _ => break (result, waiting(key)),
@@ -398,17 +396,27 @@ fn one(ctx: &mut Ctx, key: &str, host: &dyn Host) -> Result<Item, Left> {
         _ => up,
     };
     log(format!("{key}: sync all: {done:?}{}", uploaded.as_ref().map(|id| format!(", {id} went up")).unwrap_or_default()));
-    let check = check(ctx, &game);
-    note_check(key, &check);
+    let check = look_again(ctx, key);
     host.finished(&game, &result);
     drop(guard);
-    Ok(Item { key: key.to_string(), done, uploaded, check: Some(check) })
+    Ok(Item { key: key.to_string(), done, uploaded, check })
 }
 
-/// How many times a game goes again from the start when where its saves are
-/// or the line this device puts it on changed while it went
-/// ([`Withheld::Changed`]). Settings that keep changing leave it as it was.
-const AGAIN: usize = 2;
+/// How the game stands now, noted for whoever shows it next. By the settings
+/// as they are by now, which may not be those it was synced with; `None` when
+/// they don't allow this for it any more, or keep changing.
+fn look_again(ctx: &mut Ctx, key: &str) -> Option<StatusReport> {
+    (0..=AGAIN).find_map(|_| {
+        let game = turn(ctx, key).ok()?;
+        let found = during(ctx, &game, || {
+            let found = check(ctx, &game);
+            note_check(key, &found);
+            // Noted, or it isn't about the settings there are now.
+            still().map(|_| found)
+        });
+        found.ok()
+    })
+}
 
 /// The versions of `key` that wait in the queue on this device, oldest
 /// first, as the state counts them: also one whose file can't be read now.

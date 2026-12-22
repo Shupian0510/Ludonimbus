@@ -50,7 +50,7 @@ use crate::state::{self, GameState};
 #[cfg(doc)]
 use crate::sync::LineChoice;
 use crate::sync::{self, Ctx, Gate, LineKind, Outcome, Resolution, Skip};
-use crate::{adapters, converted, logger, pause, savelib};
+use crate::{adapters, converted, logger, pause, permit, savelib};
 use anyhow::{bail, Context, Result};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
@@ -220,9 +220,13 @@ fn go(cloud: &Cloud, key: &str, way: Way, at: Option<DateTime<Utc>>, declined: i
         g.line = Some(way.line);
         declined(&mut g.declined);
     })?;
-    state::update_game(key, |g| {
-        g.choice_at = at.or(g.choice_at);
-        g.to_follow = None;
+    // It follows that line now, and what goes with that is noted whatever is
+    // set meanwhile ([`permit::finishing`]).
+    permit::finishing(|| {
+        state::update_game(key, |g| {
+            g.choice_at = at.or(g.choice_at);
+            g.to_follow = None;
+        })
     })?;
     cloud.know(&entry);
     cloud.follow(key, &line);
@@ -530,7 +534,7 @@ pub(crate) fn follow(ctx: &Ctx, game: &GameEntry, done: &Outcome, launching: boo
         return Ok(false);
     }
     let own = h.me().and_then(|v| v.own.as_ref());
-    let entry = match h.home().filter(|home| own.is_none_or(|o| o.path() != home.path())) {
+    let (entry, left) = match h.home().filter(|home| own.is_none_or(|o| o.path() != home.path())) {
         Some(home) => match h.fit(home)? {
             Ok(s) if s.fit == Fit::Ready && !s.binds.is_empty() => {
                 if let Err(e) = h.try_out(&s) {
@@ -542,7 +546,7 @@ pub(crate) fn follow(ctx: &Ctx, game: &GameEntry, done: &Outcome, launching: boo
                         log(format!("{key}: could not note the folders on the line: {e:#}"));
                     }
                 }
-                go(cloud, key, Way::from(&s), Some(set.at), |declined| declined.retain(|d| d != &s.def))?
+                (go(cloud, key, Way::from(&s), Some(set.at), |declined| declined.retain(|d| d != &s.def))?, None)
             }
             // Not known yet: there are no saves to compare on one side.
             Ok(s) if s.fit == Fit::NeedsSaves => return Ok(false),
@@ -558,20 +562,24 @@ pub(crate) fn follow(ctx: &Ctx, game: &GameEntry, done: &Outcome, launching: boo
         },
         None => {
             let def = h.line.as_ref().and_then(|l| l.line.def.clone());
-            let entry = go(cloud, key, h.own_way()?, Some(set.at), |declined| decline(declined, def))?;
-            sync::resume(cloud, key, set.left.as_deref())?;
-            entry
+            (go(cloud, key, h.own_way()?, Some(set.at), |declined| decline(declined, def))?, set.left.as_deref())
         }
     };
-    if covered {
-        if bind::converts(&entry.bind) {
-            let line = cloud.open(key)?;
-            converted::seed(cloud, &entry, &line.place, &line.view, &[])?;
+    // Part of going there, as in [`go`]: without it the user would be asked
+    // about saves nobody else changed.
+    permit::finishing(|| -> Result<()> {
+        sync::resume(cloud, key, left)?;
+        if covered {
+            if bind::converts(&entry.bind) {
+                let line = cloud.open(key)?;
+                converted::seed(cloud, &entry, &line.place, &line.view, &[])?;
+            }
+            let here = snapshot::local_state(&entry)?;
+            let behind = (!here.is_empty()).then(|| snapshot::content_hash(&here.entries));
+            state::update_game(key, |g| g.behind = behind)?;
         }
-        let here = snapshot::local_state(&entry)?;
-        let behind = (!here.is_empty()).then(|| snapshot::content_hash(&here.entries));
-        state::update_game(key, |g| g.behind = behind)?;
-    }
+        Ok(())
+    })?;
     log(format!("{key}: syncs on another line now, as set on {}", set.by));
     Ok(true)
 }

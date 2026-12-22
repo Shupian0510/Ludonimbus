@@ -90,7 +90,10 @@ pub use versions::{
     apply_external, backup_now, backup_while, delete_snapshot, delete_snapshots, deleted_snapshots, export_snapshot, keep_snapshots, purge_deleted, restore,
     restore_deleted, set_snapshot_flags, undo, undoable, CopyOf, Refused,
 };
-pub use withheld::{next_of, Withheld};
+pub use withheld::{next_of, upload_next, Withheld};
+
+#[doc(hidden)]
+pub use crate::permit::before_asking;
 
 use crate::cloud::decide::{self, Action, Local};
 use crate::cloud::line::LineView;
