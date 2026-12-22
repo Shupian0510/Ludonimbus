@@ -240,6 +240,7 @@ fn one_game_under_different_keys() {
     let root = tmp.path();
     one_card(root);
     made_at_once(root);
+    looked_before_the_first_upload(root);
 }
 
 /// Devices that add a game the cloud has, each under a key of its own.
@@ -447,4 +448,24 @@ fn made_at_once(root: &Path) {
     assert!(matches!(f.sync(Trigger::PreLaunch), Outcome::UpToDate));
     assert_eq!(f.status(), Status::Synced);
     assert_eq!(f.heads(), g.heads());
+}
+
+/// A device looked at a cloud nobody had used yet, and then another one is
+/// the first to upload to it: the next look here sees that. Until then every
+/// look asks once whether the cloud is in use by now.
+fn looked_before_the_first_upload(root: &Path) {
+    let store = Logged::default();
+    let h = Device::new(root, &store, "N-H", "game-0b7", "传说之旅", Some("tale"), "save");
+    let look = strings(&["read format.json", "list games/game-0b7/saves/main", "list games/game-0b7/snapshots"]);
+    assert_eq!(h.status(), Status::Empty);
+    assert_eq!(store.take(), look);
+    assert!(matches!(h.sync(Trigger::PreLaunch), Outcome::NothingToSave));
+    assert_eq!(store.take(), look);
+
+    let i = Device::new(root, &store, "N-I", "tale", "Tale", Some("tale"), "save");
+    i.write("v1");
+    let v1 = uploaded(i.sync(Trigger::AutoExit));
+    assert_eq!(h.status(), Status::CanRestore);
+    assert_eq!(pulled(h.sync(Trigger::PreLaunch)), v1);
+    assert_eq!(h.read(), "v1");
 }

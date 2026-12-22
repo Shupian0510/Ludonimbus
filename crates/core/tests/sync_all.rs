@@ -44,7 +44,7 @@ use ludonimbus_core::snapshot::{self, Trigger};
 use ludonimbus_core::state::{self, GameState};
 use ludonimbus_core::sync::batch::{self, Done, Left, Report, Scope};
 use ludonimbus_core::sync::{self, Ctx, Gate, Outcome, Resolution, Status, Withheld};
-use ludonimbus_core::{paths, pause, steam};
+use ludonimbus_core::{paths, pause, shelf, steam};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
 use std::ffi::OsString;
@@ -307,6 +307,15 @@ impl Bench {
 
     fn back(&self) {
         fs::rename(self.tmp.path().join("cloud-away"), self.cloud()).unwrap();
+    }
+
+    /// Do `f` on another device.
+    fn on_another_device<T>(&self, f: impl FnOnce() -> T) -> T {
+        let here = std::env::var_os("LUDONIMBUS_HOME").unwrap();
+        std::env::set_var("LUDONIMBUS_HOME", self.tmp.path().join("home-b"));
+        let done = f();
+        std::env::set_var("LUDONIMBUS_HOME", here);
+        done
     }
 
     /// Another device that shares the cloud uploads `text` as the saves of
@@ -2559,6 +2568,56 @@ fn a_setting_changed_at_any_request_leaves_only_what_was_begun() {
         }
     }
     assert!(stopped.iter().all(|n| *n > 0), "a change that never came in time: {stopped:?}");
+}
+
+/// The first upload to a cloud that 0.6 left upgrades all of it, and that is
+/// finished whatever becomes of the game it was begun for. This device has to
+/// know it then, also when nothing goes up after that. The backup of the game
+/// is turned off, or its saves are moved to a folder that is empty yet, during
+/// each request of that sync, and it stays so. Favorites work once the cloud is
+/// upgraded, and what another device uploads of a game that has another id
+/// there is seen here and taken: also when that device is the one to upgrade
+/// the cloud, after this one had looked at it.
+#[test]
+fn a_cloud_that_was_upgraded_meanwhile_is_known_to_be() {
+    let (mut before_it, mut after_it) = (0, 0);
+    for n in 0.. {
+        let (b, cloud) = played_on(There::OldFormat);
+        let add_story = |key: &str| {
+            b.add(key, Kind::Own, true);
+            change(|c| c.game_mut(key).unwrap().game = Some("story".into()));
+        };
+        b.on_another_device(|| {
+            change(|c| c.steam.root = Some(b.tmp.path().join("steam")));
+            add_story("there");
+            cloud.left_by_06("there");
+        });
+        add_story("here");
+        fs::remove_file(b.save_file("here")).unwrap();
+        let here = || cloud.ctx().game("here").unwrap();
+        assert_eq!(sync::check(&cloud.ctx(), &here()).status, Status::Empty);
+
+        let (what, set, _) = CHANGES[if n % 2 == 0 { 11 } else { 0 }].clone();
+        let (result, requests, came) = cloud.upload_and("tale", "", n, move || change(set));
+        if !came {
+            break;
+        }
+        let at = format!("{what} changed at {n}, {}: {result:?}", requests[n]);
+        let upgraded = cloud.inner.paths().contains(&v2::FORMAT_FILE.to_string());
+        let favorite = shelf::set(&cloud.ctx(), &["tale".into()], shelf::FAVORITE, true);
+        assert_eq!(favorite.is_ok(), upgraded, "{at}: {favorite:?}");
+
+        b.on_another_device(|| {
+            b.write("there", "played on there");
+            assert!(matches!(cloud.upload("there").0, Ok(Outcome::Uploaded { .. })), "{at}");
+        });
+        assert_eq!(sync::check(&cloud.ctx(), &here()).status, Status::CanRestore, "{at}");
+        let took = sync::sync(&cloud.ctx(), &here(), Resolution::Auto, Trigger::PreLaunch);
+        assert!(matches!(took, Ok(Outcome::Pulled { .. })), "{at}: {took:?}");
+        assert_eq!(b.read("here"), "played on there", "{at}");
+        *if upgraded { &mut after_it } else { &mut before_it } += 1;
+    }
+    assert!(before_it > 0 && after_it > 10, "upgraded {after_it} times, not yet {before_it} times");
 }
 
 /// What there is in the cloud, and what this device notes of its syncs and

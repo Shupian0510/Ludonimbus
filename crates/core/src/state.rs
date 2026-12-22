@@ -54,7 +54,8 @@ impl PresenceSeen {
 }
 
 /// The layout of the connected cloud as this device last saw it, so that a
-/// sync doesn't have to read `format.json` every time.
+/// sync doesn't have to read `format.json` every time once the cloud has the
+/// current one. An older one is always looked at again.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct CloudSeen {

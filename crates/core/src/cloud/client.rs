@@ -57,9 +57,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-/// How long the layout this device saw is taken for granted. A cloud never
-/// goes back to an older layout, so this only delays noticing that a newer
-/// Ludonimbus started using a feature this build doesn't know.
+/// How long a device takes for granted that the cloud has this build's
+/// layout. A cloud never goes back to an older one, so this only delays
+/// noticing that a newer Ludonimbus started using a feature this build doesn't
+/// know. The layout of 0.6, or none yet, isn't taken for granted like that:
+/// the next upload changes it, from whichever device it comes.
 const LAYOUT_FRESH_HOURS: i64 = 12;
 
 /// How long a remembered save line is used for writing before the game's
@@ -67,8 +69,9 @@ const LAYOUT_FRESH_HOURS: i64 = 12;
 /// are merged).
 const LINE_FRESH_HOURS: i64 = 24;
 
-/// How long the game records one [`Cloud`] read are used again: looking at
-/// many games in a row lists them once.
+/// How long the game records one [`Cloud`] read are used again, and that it
+/// found no layout but the one of 0.6: looking at many games in a row asks
+/// for each once.
 const LIBRARY_FRESH: std::time::Duration = std::time::Duration::from_secs(60);
 
 pub struct Cloud {
@@ -76,6 +79,9 @@ pub struct Cloud {
     device_id: String,
     device_name: String,
     library: Mutex<Option<(Instant, Arc<Library>)>>,
+    /// When it was seen with the layout of 0.6, or none, and not upgraded
+    /// since.
+    old_at: Mutex<Option<Instant>>,
     /// What is known of each game of this device, by key.
     games: Mutex<HashMap<String, Known>>,
 }
@@ -329,6 +335,7 @@ impl Cloud {
             device_id: device_id.to_string(),
             device_name: device_name.to_string(),
             library: Mutex::default(),
+            old_at: Mutex::default(),
             games: Mutex::default(),
         }
     }
@@ -756,16 +763,16 @@ impl Cloud {
     // ------------------------------------------------------------ layout
 
     /// What this build may do with the cloud. One read of `format.json`,
-    /// unless this device looked recently.
+    /// unless this device saw it with this build's layout recently, or this
+    /// one with an older layout a moment ago.
     pub fn access(&self) -> Result<Access> {
         let seen = state::load().cloud;
         let fresh = seen.checked_at.is_some_and(|t| Utc::now() - t < Duration::hours(LAYOUT_FRESH_HOURS));
-        if fresh && !seen.read_only {
-            match seen.layout {
-                1 => return Ok(Access::Legacy),
-                v2::LAYOUT => return Ok(Access::ReadWrite),
-                _ => {}
-            }
+        if fresh && !seen.read_only && seen.layout == v2::LAYOUT {
+            return Ok(Access::ReadWrite);
+        }
+        if self.old_at.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|at| at.elapsed() < LIBRARY_FRESH) {
+            return Ok(Access::Legacy);
         }
         self.look_at_layout()
     }
@@ -782,11 +789,12 @@ impl Cloud {
             checked_at: Some(Utc::now()),
         };
         let _ = state::update(|s| s.cloud = seen);
+        *self.old_at.lock().unwrap_or_else(|e| e.into_inner()) = (access == Access::Legacy).then(Instant::now);
         Ok(access)
     }
 
-    /// Whether the cloud still has the layout of 0.6, as far as this device
-    /// knows without asking again.
+    /// Whether the cloud still has the layout of 0.6, or none yet
+    /// ([`Cloud::access`]).
     pub fn is_legacy(&self) -> Result<bool> {
         Ok(self.access()? == Access::Legacy)
     }
@@ -822,6 +830,7 @@ impl Cloud {
                     "cloud",
                     format!("upgraded: {} games, {} merged, {} snapshots, {} kept saves", report.games, report.merged, report.snapshots, report.pins),
                 );
+                *self.old_at.lock().unwrap_or_else(|e| e.into_inner()) = None;
                 // Games may have become one card: every line is looked up again.
                 self.forget_library();
                 let _ = state::update(|s| {
@@ -1532,6 +1541,55 @@ mod tests {
         assert_eq!(wanted_line(&cfg, &game("g", None), Some(&waiting)), "main");
         assert_eq!(wanted_line(&cfg, &game("g", Some("main")), None), "main");
         assert_eq!(wanted_line(&cfg, &game("g", Some("")), Some(&synced)), "main");
+    }
+
+    /// A device of its own, and a client of the cloud in `folder`.
+    fn device(tmp: &Path) -> (paths::TestEnv, impl Fn(&str) -> Cloud) {
+        let mut env = paths::TestEnv::new();
+        env.set("LUDONIMBUS_HOME", tmp.join("home"));
+        let folder = tmp.join("cloud");
+        std::fs::create_dir_all(&folder).unwrap();
+        (env, move |id| Cloud::new(Box::new(crate::cloud::local::LocalFolder::new(folder.clone())), id, id))
+    }
+
+    #[test]
+    fn an_older_layout_is_looked_at_again_soon() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (_env, open) = device(tmp.path());
+        let client = open("d-here");
+        assert_eq!(client.access().unwrap(), Access::Legacy);
+        // Another device is the first to upload.
+        upgrade::run(open("d-other").files(), "d-other", "OTHER", Utc::now(), &mut |_| {}).unwrap();
+        // Not asked again within the same minute, but after it, and by
+        // whoever opens the cloud anew.
+        assert_eq!(client.access().unwrap(), Access::Legacy);
+        *client.old_at.lock().unwrap() = Instant::now().checked_sub(LIBRARY_FRESH);
+        assert_eq!(client.access().unwrap(), Access::ReadWrite);
+        state::update(|s| s.cloud = CloudSeen { layout: 1, checked_at: Some(Utc::now()), ..Default::default() }).unwrap();
+        assert_eq!(open("d-here").access().unwrap(), Access::ReadWrite);
+    }
+
+    /// Calls the work off as soon as the cloud in this folder is upgraded.
+    struct UntilUpgraded(PathBuf);
+
+    impl permit::Rule for UntilUpgraded {
+        fn may(&mut self, _: Result<&AppConfig, &anyhow::Error>) -> Result<()> {
+            anyhow::ensure!(!self.0.join(v2::FORMAT_FILE).exists(), "called off");
+            Ok(())
+        }
+        fn changed(&mut self, _: &AppConfig) {}
+    }
+
+    /// The device can't note that it upgraded the cloud then; the next game
+    /// of the same 「全部同步」 finds it upgraded all the same.
+    #[test]
+    fn an_upgrade_this_device_could_not_note_is_done_all_the_same() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (_env, open) = device(tmp.path());
+        let client = open("d-here");
+        permit::during(UntilUpgraded(tmp.path().join("cloud")), || client.writable()).unwrap();
+        assert_eq!(state::load().cloud.layout, 1);
+        assert_eq!(client.access().unwrap(), Access::ReadWrite);
     }
 
     #[test]
