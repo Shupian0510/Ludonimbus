@@ -10,7 +10,7 @@ import { bytes, duration, playtimeTip, relTime, statusInfo } from "../format";
 import { currentLang, msg, useT } from "../i18n";
 import { sceneIs } from "../scene";
 import { type SourceGroup, tagText } from "../source";
-import { notBackedUp, syncRuleOf, syncRuleText } from "../syncRule";
+import { comesOf, gameStatus, notBackedUp, syncRuleOf, takesOnline } from "../syncRule";
 import { useFlip } from "../useFlip";
 import { AddToSteam } from "./AddToSteam";
 import { EmulatorPanel } from "./EmulatorPanel";
@@ -53,10 +53,8 @@ type Tone = "ok" | "info" | "warn" | "bad" | "muted";
 export function statusOf(game: GameView, check?: StatusReport, checking?: boolean): { label: string; tone: Tone } {
   const t = msg().library;
   if (game.running) return { label: t.running, tone: "info" };
-  // A Steam game set to 「不备份」: whatever its last check said, Ludonimbus keeps nothing of it now.
-  if (notBackedUp(game)) return { label: t.idle, tone: "muted" };
-  if (!check) return { label: checking ? t.checking : t.notChecked, tone: "muted" };
-  return statusInfo(check.status, check.localFiles);
+  if (!check && checking && !notBackedUp(game)) return { label: t.checking, tone: "muted" };
+  return gameStatus(game, check);
 }
 
 /**
@@ -99,22 +97,21 @@ function memberState(m: Member, check: StatusReport | undefined, checking: boole
   if (!g) return { label: t.savelib.cloudOnly, tone: "muted", icon: "cloud", actionable: false, rank: 90 };
   // 「不备份」: nothing to settle, nothing synced; below every version Ludonimbus does keep.
   if (notBackedUp(g) && !g.running) return { label: t.library.idle, tone: "muted", icon: "eye", actionable: false, said: true, rank: 85 };
-  const st = check?.status;
-  if (!g.running) {
-    if (st === "conflict" || g.conflict) return { label: s.conflict, tone: "warn", icon: "warn", actionable: true, rank: 1 };
-    if (st === "savesMissing") return { ...statusInfo(st, check?.localFiles), actionable: true, rank: 2 };
-    if (st === "error") return { label: s.error, tone: "bad", icon: "warn", actionable: true, rank: 3 };
-    // Another device has newer saves that don't come by themselves: 「同步」, said with whose they are.
-    if (st === "cloudNewer" && !g.autoPull)
-      return { label: check?.head ? t.hub.updatedOn(check.head.deviceName) : s.cloudNewer, tone: "info", icon: "download", actionable: true, rank: 4 };
-    if (st === "canRestore" && !g.autoPull) return { label: s.canRestore, tone: "info", icon: "download", actionable: true, rank: 4 };
-  }
   if (g.running) return { label: t.library.running, tone: "info", icon: "play", actionable: false, rank: 10 };
-  if (st === "cloudNewer" || st === "canRestore") return { label: `${s[st]} · ${t.hub.autoPulled}`, tone: "info", icon: "download", actionable: false, rank: 11 };
+  const st = check?.status;
+  if (st === "conflict" || g.conflict) return { label: s.conflict, tone: "warn", icon: "warn", actionable: true, rank: 1 };
+  if (st === "savesMissing") return { ...statusInfo(st, check?.localFiles), actionable: true, rank: 2 };
+  if (st === "error") return { label: s.error, tone: "bad", icon: "warn", actionable: true, rank: 3 };
+  if (st === "cloudNewer" || st === "canRestore") {
+    const comes = comesOf(g, check);
+    if (comes !== "byHand") return { label: `${s[st]} · ${t.hub.comes[comes]}`, tone: "info", icon: "download", actionable: false, rank: 11 };
+    // Another device has newer saves that don't come by themselves: 「同步」, said with whose they are.
+    return { label: st === "cloudNewer" && check?.head ? t.hub.updatedOn(check.head.deviceName) : s[st], tone: "info", icon: "download", actionable: true, rank: 4 };
+  }
   // Saves here the cloud doesn't have yet go up by themselves: said, never asked.
   if (waitsToUpload(g, check)) return { label: st === "notUploaded" ? s.notUploaded : s.localChanged, tone: "info", icon: "upload", actionable: false, rank: 12 };
   if (!check) return { label: checking ? t.library.checking : t.library.notChecked, tone: "muted", icon: checking ? "sync" : "clock", actionable: false, rank: 40 };
-  const info = statusInfo(check.status, check.localFiles);
+  const info = gameStatus(g, check);
   return { ...info, actionable: false, rank: info.tone === "ok" ? 20 : 30 };
 }
 
@@ -531,10 +528,9 @@ function GroupHead({
 
 /** How a game syncs by itself, in a word or two; in full on hover (docs/archive/plan-positioning.md §2). */
 export function RuleTag({ game, paused }: { game: GameView; paused: Overview["paused"] }) {
-  const rule = syncRuleOf(game, paused);
-  const r = syncRuleText(rule);
+  const r = syncRuleOf(game, paused);
   return (
-    <span className={`rule-tag rule-${rule}`} title={`${r.text}\n\n${r.hint}`}>
+    <span className={`rule-tag rule-${r.rule}`} title={`${r.text}\n\n${r.hint}`}>
       {r.short}
     </span>
   );
@@ -1595,7 +1591,7 @@ export function Library({
   /** 「收藏」 beside a card's name: a small mark, never on the cover. */
   /** Small marks beside a card's name: a favourite; online auto-sync on (sync/auto.rs). */
   const flags = (c: Card) => {
-    const auto = c.members.some((m) => m.game?.auto.on && m.game.autoSync);
+    const auto = c.members.some((m) => m.game && takesOnline(m.game));
     if (!c.favorite && !auto) return null;
     return (
       <span className="card-flags">

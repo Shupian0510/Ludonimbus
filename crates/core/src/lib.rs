@@ -115,6 +115,7 @@ pub mod shellicons;
 pub mod slots;
 pub mod snapshot;
 pub mod spec;
+pub mod standing;
 pub mod state;
 pub mod steam;
 pub mod steamart;

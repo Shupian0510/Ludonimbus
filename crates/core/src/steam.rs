@@ -1224,6 +1224,13 @@ impl CloudFiles {
         CloudFiles { root: root.to_path_buf(), account: account.to_string(), local, local_whole, shared, switches }
     }
 
+    /// The launch options of the game `appid`; `None` also when the file that
+    /// has them can't be read.
+    pub fn launch_options(&self, appid: u32) -> Option<String> {
+        let id = appid.to_string();
+        vdf::text_value(self.local.as_ref()?, &launch_options_path(&id)).map(str::to_string)
+    }
+
     /// Steam Cloud and the game `appid`. A switch counts as off only when it
     /// is written down as off: a missing file or key is on, and so is a file
     /// that can't be read ([`AppCloud::switches`] says which).

@@ -7,7 +7,7 @@ import { startImport, useImportRows } from "../importRun";
 import { isEnd } from "../importShare";
 import { LANGS, msg, useI18n } from "../i18n";
 import { DISCORD_URL, GITHUB_URL } from "../links";
-import { syncRuleOf, syncRuleText } from "../syncRule";
+import { syncRuleOf } from "../syncRule";
 import { EpicAccount, XboxAccount } from "./AccountsPanel";
 import { groupOf, mergeFound, scanLudusaviOnce } from "./addScan";
 import { CloudOptions } from "./CloudForms";
@@ -834,12 +834,12 @@ export function Onboarding({
 
 /** How the game backed up syncs from now on, in words. */
 function RuleLine({ label, game, paused }: { label: string; game: Overview["games"][number]; paused: Overview["paused"] }) {
-  const r = syncRuleText(syncRuleOf(game, paused));
+  const r = syncRuleOf(game, paused);
   return (
     <p className="ob-rule">
       <span className="muted">{label}</span>
       <span className="hero-rule">
-        <Icon name="sync" size={14} />
+        <Icon name={r.nobody ? "cloud-off" : "sync"} size={14} />
         {r.text}
         <Hint text={r.hint} />
       </span>

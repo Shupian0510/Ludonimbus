@@ -2876,6 +2876,7 @@ dependencies = [
  "rfd",
  "serde_json",
  "tauri-winres",
+ "tempfile",
 ]
 
 [[package]]

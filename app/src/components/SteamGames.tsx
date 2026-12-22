@@ -6,7 +6,7 @@
 // Games page, in Settings → Steam and on the game's page. What it offers and
 // shows is the backend's word (`shown`), the same everywhere; what a choice
 // does is in steamCloudBack.ts.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import "../addGame.css";
 import { api, errorText, GameView, Overview, SteamCloudApp, SteamCloudDone, SteamCloudShown, SteamCloudStatus, SteamCloudUse } from "../api";
 import { currentLang, msg, useT } from "../i18n";
@@ -228,7 +228,7 @@ export function SteamBulkBar({ apps, onChanged, onUnknown }: { apps: SteamCloudA
   }, []);
 
   const fresh = apps.filter((a) => !a.key).length;
-  const backedUp = apps.filter((a) => a.key && a.state === "backup");
+  const backedUp = apps.filter((a) => a.key && a.shown.now === "backup");
   const nameOf = (appid: number) => apps.find((a) => a.appid === appid)?.name ?? appid;
   const backupAll = async () => {
     try {
@@ -383,9 +383,6 @@ export function SteamGamesRow({ overview = null, onChanged }: { overview?: Overv
   );
 }
 
-/** The choice a library entry is set to, until the backend said how the game stands. */
-const NOW: Record<SteamCloudApp["state"], SteamCloudUse> = { steam: "none", backup: "backup", managed: "sync", unsynced: "unsynced" };
-
 /** How often how a game stands is read again while something in Steam may still change it. */
 const LOOK_AGAIN = 3000;
 
@@ -395,10 +392,11 @@ const LOOK_AGAIN = 3000;
  * lost, or a choice that isn't what happens to the game now, mostly as Steam
  * Cloud is off and nobody syncs it (#327, #344; `steamNotice`). `changes`
  * counts what was done on the page: how the game stands is read again then,
- * also when its mode is the same (Steam Cloud turned on or off). `onShown`:
- * how it stands, for the rest of the page (`null`: it couldn't be read).
+ * also when its choice is the same (Steam Cloud turned on or off). `onStale`:
+ * it stands otherwise by now than in the library (`GameView.store`), which the
+ * rest of the window goes by: that is to be read again.
  */
-export function SteamGamePanel({ game, changes, onChanged, onShown }: { game: GameView; changes: number; onChanged: () => Promise<void>; onShown: (shown: SteamCloudShown | null) => void }) {
+export function SteamGamePanel({ game, changes, onChanged, onStale }: { game: GameView; changes: number; onChanged: () => Promise<void>; onStale: () => Promise<void> }) {
   const t = useT();
   const u = t.steamUse;
   const c = t.steamCloud;
@@ -428,9 +426,16 @@ export function SteamGamePanel({ game, changes, onChanged, onShown }: { game: Ga
       window.removeEventListener("focus", read);
       clearInterval(timer);
     };
-  }, [game.key, store.mode, store.wrapper, game.lastSyncAt, visible, changes, waits]);
-  useEffect(() => onShown(status?.shown ?? null), [status, onShown]);
-  const shown = status?.shown ?? { now: NOW[store.mode], cloudChoices: true };
+  }, [game.key, store.shown.now, store.wrapper, game.lastSyncAt, visible, changes, waits]);
+  const shown = status?.shown ?? store.shown;
+  // Once for every way it stands: a library that goes on saying something else isn't read over and over.
+  const told = useRef("");
+  useEffect(() => {
+    const now = JSON.stringify(shown);
+    if (now === told.current || now === JSON.stringify(store.shown)) return;
+    told.current = now;
+    void onStale();
+  }, [shown, store.shown, onStale]);
   const { change, dialog, busy } = useSteamUse(onChanged);
   const reopen = async () => {
     try {

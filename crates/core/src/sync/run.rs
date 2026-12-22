@@ -119,22 +119,6 @@ pub fn upload(ctx: &Ctx, game: &GameEntry) -> Result<Outcome> {
     run(ctx, game, Resolution::Auto, Trigger::SyncNow, &Gate::default(), true)
 }
 
-/// Whether Ludonimbus writes a newer version of the game's own line into
-/// its saves without asking (docs/archive/plan-positioning.md, section 2): a game
-/// started through Steam, by the launch wrapper before it starts (a game
-/// added to Steam, a game Steam installed that Ludonimbus manages), or in
-/// the background while it isn't running (one Ludonimbus manages without
-/// the wrapper). Any other game only uploads by itself; it shows that the
-/// cloud has newer saves, and the user takes them, unless the user turned
-/// on online auto-sync for its line ([`super::auto`]). A game whose saves
-/// Steam Cloud keeps is Steam's to bring up to date.
-pub fn pulls_by_itself(game: &GameEntry) -> bool {
-    game.auto_sync
-        && (game.steam.as_ref().is_some_and(|s| s.enabled)
-            || game.store.as_ref().is_some_and(|s| s.mode == config::StoreMode::Managed)
-            || super::auto::on(game))
-}
-
 fn run(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Trigger, gate: &Gate, upload: bool) -> Result<Outcome> {
     gate.set_phase(Phase::Checking);
     let result = gate.check().and_then(|_| {

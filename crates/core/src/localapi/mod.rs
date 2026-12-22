@@ -127,9 +127,10 @@ use std::time::{Duration, Instant};
 /// collection they don't know out of Steam (`stray`).
 /// Also 13: a game Steam installed that nobody syncs, or where that can't be
 /// told, comes with a sentence saying so (`syncNote`, in the status and the
-/// game list; [`crate::steamcloud::Notes`]). Where there is no error it is in
-/// `lastError` too, so that older panels don't show such a game as fine;
-/// `store` has no new words for the same reason.
+/// game list; [`crate::steamcloud::Shown::note`]). Where there is no error it
+/// is in `lastError` too, so that older panels don't show such a game as fine;
+/// `store` has no new words for the same reason. The version list has
+/// `writeNotes` as well, for writing one of the versions here.
 pub const API_VERSION: u32 = 13;
 
 fn log(msg: impl AsRef<str>) {

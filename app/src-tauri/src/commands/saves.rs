@@ -9,9 +9,10 @@ use ludonimbus_core::cloud;
 use ludonimbus_core::config;
 use ludonimbus_core::saveplaces::{self, PlacesBefore, SaveFolders};
 use ludonimbus_core::snapshot::{self, SnapshotMeta, SnapshotSummary, Trigger};
+use ludonimbus_core::standing::Standing;
 use ludonimbus_core::state;
 use ludonimbus_core::sync::{self, Ctx, LineKind, Outcome, Resolution, Seen, StatusReport, Withheld};
-use ludonimbus_core::{savelib, share};
+use ludonimbus_core::{notices, savelib, share};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -23,7 +24,7 @@ pub async fn check_game(app: tauri::AppHandle, key: String) -> CmdResult<StatusR
         with_game(&key, |ctx, g| {
             let r = sync::check(ctx, g);
             sync::note_check(&key, &r);
-            crate::notify::after_check(&app, ctx.cfg.cloud_newer_notifications, g, &r);
+            crate::notify::after_check(&app, ctx.cfg.cloud_newer_notifications, g, &r, || Standing::patient(&ctx.cfg).comes(g));
             Ok(r)
         })
     })
@@ -84,8 +85,10 @@ pub async fn sync_game(key: String, resolution: String, seen: Option<Seen>) -> C
             "cloud" => Resolution::UseCloud(seen),
             _ => Resolution::Auto,
         };
-        let running = ludonimbus_core::tr!("游戏正在运行，退出游戏后会自动同步", "The game is running; saves sync after you quit");
-        with_free_game(&key, running, |ctx, g| sync::sync(ctx, g, res, Trigger::SyncNow))
+        let ctx = Ctx::load()?;
+        let game = ctx.game(&key)?;
+        let _busy = hold_free(&game, notices::still_running(&game))?;
+        sync::sync(&ctx, &game, res, Trigger::SyncNow)
     })
     .await
 }

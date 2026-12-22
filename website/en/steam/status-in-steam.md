@@ -6,7 +6,7 @@ Once installed, the play bar of every Ludonimbus-managed game in your Steam libr
 
 - It updates live while launching, playing and uploading, for example "up to date · 5 minutes ago", "game running, uploads after exit", "uploading saves…" or "conflict, click to choose which to keep".
 - Click the button on the right to sync now. Click the status itself for the game's [saves](../sync/versions.md#restore-from-steam), where you can restore any of them (the plugin's button for it is "Make current"); with a save conflict or a broken shortcut it opens Ludonimbus instead.
-- Hover for details: when and from which device it last synced, the newest version in the cloud, and how many versions are waiting to upload.
+- Hover for details: when and from which device it last synced, the newest version in the cloud, and how many versions are waiting to upload. When nothing syncs a game Steam installed, or that can't be told, it says so there too, see [Who syncs it now](./steam-cloud.md#who-syncs).
 - It only appears for games Ludonimbus manages; regular Steam games are not affected.
 
 The plugin also:

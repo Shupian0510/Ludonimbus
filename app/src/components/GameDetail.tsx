@@ -1,13 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { achievementsApi } from "../achievementsApi";
-import { api, errorText, GameView, LocalFile, Outcome, Overview, SaveCandidate, SaveSources, seenOf, StatusReport, SteamCloudShown, SteamPlaytimeGap } from "../api";
+import { api, errorText, GameView, LocalFile, Outcome, Overview, SaveCandidate, SaveSources, seenOf, StatusReport, SteamPlaytimeGap } from "../api";
 import { bytes, dateTime, duration, healthText, outcomeText, playtimeTip } from "../format";
 import { msg, useT } from "../i18n";
 import { pcgwSaves } from "../links";
 import { sceneIs } from "../scene";
 import { detectedGroup, groupBySource } from "../source";
-import { steamRule } from "../steamCloudBack";
-import { notBackedUp, steamCloudKeeps, syncRuleOf, syncRuleText } from "../syncRule";
+import { notBackedUp, steamMayAsk, syncRuleOf } from "../syncRule";
 import { AddToSteam } from "./AddToSteam";
 import { ArtPicker } from "./ArtPicker";
 import { GameBackupPanel } from "./GameBackup";
@@ -212,7 +211,7 @@ export function GameDetail({
     [
       game.xboxContainers ? t.saves.xboxNote : "",
       tooNew ? t.saves.tooNew(tooNew) : "",
-      steamCloudKeeps(game) ? t.steamCloud.restoreNote : "",
+      steamMayAsk(game) ? t.steamCloud.restoreNote : "",
     ].filter(Boolean);
   const confirmWrite = async (title: string, notes: string[]) =>
     notes.length === 0 ||
@@ -254,15 +253,11 @@ export function GameDetail({
   };
   // Saves missing here (deleted, or on a drive that isn't there): taking them back is the way too.
   const newerHere = check?.status === "cloudNewer" || check?.status === "canRestore" || check?.status === "savesMissing";
-  // A game Steam installed isn't always synced as its choice says: how it stands with Steam Cloud too, read by its card below (`null` until then).
-  const [steamShown, setSteamShown] = useState<SteamCloudShown | null>(null);
-  const rule = syncRuleOf(game, overview.paused, steamShown);
-  const steamSays = rule === "paused" || !steamShown ? null : steamRule(steamShown);
-  const ruleText = steamSays ?? syncRuleText(rule);
+  const rule = syncRuleOf(game, overview.paused);
   // A Steam game set to 「不备份」: Ludonimbus keeps nothing of it now; the main button backs it up again.
   const idle = notBackedUp(game);
   // Without Steam Cloud's choices there is nothing to back up beside: Ludonimbus syncs it again.
-  const syncAgain = steamShown?.cloudChoices === false;
+  const syncAgain = game.store?.shown.cloudChoices === false;
   const steamUse = useSteamUse(() => after());
   const backUpAgain = () => steamUse.change({ appid: game.store!.appid, key: game.key, name: game.name, use: "none" }, syncAgain ? "sync" : "backup");
 
@@ -434,7 +429,7 @@ export function GameDetail({
   const versionLabel = me ? variantLabel(me) : "";
   const several = family.length > 1;
   const steamTone = !game.steam ? "off" : game.health.state === "ok" ? "ok" : game.health.state === "disabled" ? "off" : health.tone === "bad" ? "bad" : "warn";
-  /** Start it from Steam: its shortcut goes through Ludonimbus, which syncs before and after. */
+  /** Start it from Steam: its shortcut goes through Ludonimbus. */
   const startFromSteam = async () => {
     try {
       await api.launchGame(game.key);
@@ -486,10 +481,10 @@ export function GameDetail({
           ) : (
             <h1 title={game.name}>{game.name}</h1>
           )}
-          <span className={`hero-rule rule-${rule}`} title={t.syncRule.title}>
-            <Icon name={rule === "none" || steamSays?.nobody ? "cloud-off" : "sync"} size={14} />
-            {ruleText.text}
-            <Hint text={ruleText.hint} />
+          <span className={`hero-rule rule-${rule.rule}`} title={t.syncRule.title}>
+            <Icon name={rule.rule === "none" || rule.nobody ? "cloud-off" : "sync"} size={14} />
+            {rule.text}
+            <Hint text={rule.hint} />
           </span>
         </div>
       </div>
@@ -714,7 +709,7 @@ export function GameDetail({
             )}
           </section>
           {game.store ? (
-            <SteamGamePanel game={game} changes={versionsKey} onChanged={() => after()} onShown={setSteamShown} />
+            <SteamGamePanel game={game} changes={versionsKey} onChanged={() => after()} onStale={onChanged} />
           ) : (
             <section className={`panel steam-card${game.steam?.enabled ? " on" : ""}`}>
               <div className="panel-head">
@@ -739,7 +734,7 @@ export function GameDetail({
                 <>
                   <p className={`steam-state ${steamTone}`}>
                     <Icon name={steamTone === "ok" ? "check" : steamTone === "off" ? "info" : "warn"} size={15} />
-                    {game.health.state === "ok" ? g.steamStateOn : game.health.state === "disabled" ? g.steamStateOff : health.text}
+                    {game.health.state === "ok" ? (game.comes === "atLaunch" ? g.steamStateOn : g.steamStateThrough) : game.health.state === "disabled" ? g.steamStateOff : health.text}
                   </p>
                   {!overview.steamRunning && game.steam.name != null && game.steam.name !== game.steam.wanted && (
                     <p className="steam-state warn">
@@ -775,7 +770,7 @@ export function GameDetail({
                     </dl>
                     <span className="grow" />
                     {game.health.state === "ok" ? (
-                      <Button small icon="play" onClick={startFromSteam} disabled={game.running} title={g.startFromSteamTitle}>
+                      <Button small icon="play" onClick={startFromSteam} disabled={game.running} title={game.comes === "atLaunch" ? g.startFromSteamTitle : undefined}>
                         {g.startFromSteam}
                       </Button>
                     ) : (

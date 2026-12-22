@@ -5,7 +5,7 @@
 
 import { ConfirmModal, DialogBody, DialogButton, DialogButtonPrimary, DialogFooter, DialogHeader, ModalRoot, showModal } from 'millennium';
 import { useEffect, useState } from 'react';
-import { bytes, currentAccount, dateTime, isGame, parseReply, Snapshot, SnapshotList, StoreState, t } from './status';
+import { bytes, currentAccount, dateTime, isGame, leavesNewer, parseReply, Snapshot, SnapshotList, StoreState, t } from './status';
 
 /** The game the dialog is about. */
 export interface VersionsOf {
@@ -15,6 +15,8 @@ export interface VersionsOf {
 	store: StoreState | null;
 	/** Offer "hand to Ludonimbus" (backup only, and the app can do it through this plugin). */
 	canTakeOver: boolean;
+	/** Offer "sync now". */
+	canSync: boolean;
 }
 
 const sleep = (ms: number) => new Promise((r) => window.setTimeout(r, ms));
@@ -31,7 +33,7 @@ function errorMessage(reply: unknown): string | null {
 function Row({
 	s,
 	list,
-	steamToo,
+	notes,
 	confirming,
 	onRestore,
 	onConfirm,
@@ -39,8 +41,8 @@ function Row({
 }: {
 	s: Snapshot;
 	list: SnapshotList;
-	/** Steam Cloud syncs the game as well. */
-	steamToo: boolean;
+	/** What matters for writing it here, a sentence each. */
+	notes: string[];
 	confirming: boolean;
 	onRestore: () => void;
 	onConfirm: () => void;
@@ -70,8 +72,7 @@ function Row({
 				{confirming && (
 					<div className="ludonimbus-version-confirm">
 						<div>
-							<b>{m.restoreTitle}</b> {m.restoreText(s.deviceName, dateTime(s.createdAt), list.line)}
-							{steamToo ? ` ${m.restoreSteam}` : ''}
+							<b>{m.restoreTitle}</b> {[m.restoreText(s.deviceName, dateTime(s.createdAt), list.line), ...notes].join(' ')}
 						</div>
 						<div className="ludonimbus-version-actions">
 							<DialogButtonPrimary onClick={onConfirm}>{m.confirmRestore}</DialogButtonPrimary>
@@ -98,6 +99,7 @@ function VersionsDialog({ of, win, closeModal, onStarted }: { of: VersionsOf; wi
 	const [working, setWorking] = useState(false);
 	const [store, setStore] = useState(of.store);
 	const [canTakeOver, setCanTakeOver] = useState(of.canTakeOver);
+	const [canSync, setCanSync] = useState(of.canSync);
 
 	/**
 	 * Hand the game to Ludonimbus: it runs in the app (the plugin turns Steam
@@ -120,6 +122,7 @@ function VersionsDialog({ of, win, closeModal, onStarted }: { of: VersionsOf; wi
 			if (s.store === 'managed') {
 				setStore('managed');
 				setCanTakeOver(false);
+				setCanSync(!leavesNewer(s));
 				setMessage(m.takenOver);
 			} else {
 				setMessage(m.cantTakeOver(s.lastError ?? m.cantRead));
@@ -181,6 +184,8 @@ function VersionsDialog({ of, win, closeModal, onStarted }: { of: VersionsOf; wi
 	};
 
 	const list = load.state === 'ok' ? load.list : null;
+	// An app before API 13 doesn't say it: Steam may ask of a game that is only backed up.
+	const notes = list?.writeNotes ?? (store === 'backup' ? [m.restoreSteam] : []);
 	return (
 		<ModalRoot onCancel={closeModal} closeModal={closeModal} modalClassName="ludonimbus-versions-modal">
 			<DialogHeader>{m.versionsTitle(list?.name ?? name)}</DialogHeader>
@@ -196,7 +201,7 @@ function VersionsDialog({ of, win, closeModal, onStarted }: { of: VersionsOf; wi
 								key={s.id}
 								s={s}
 								list={list}
-								steamToo={store === 'backup'}
+								notes={notes}
 								confirming={confirm === s.id}
 								onRestore={() => setConfirm(s.id)}
 								onConfirm={() => !working && restore(s.id)}
@@ -214,9 +219,11 @@ function VersionsDialog({ of, win, closeModal, onStarted }: { of: VersionsOf; wi
 							{m.takeOver}
 						</DialogButton>
 					)}
-					<DialogButton onClick={syncNow} disabled={!!list?.busy}>
-						{m.syncNow}
-					</DialogButton>
+					{canSync && (
+						<DialogButton onClick={syncNow} disabled={!!list?.busy}>
+							{m.syncNow}
+						</DialogButton>
+					)}
 					<DialogButton
 						onClick={() => {
 							backend.open_game(gameKey);

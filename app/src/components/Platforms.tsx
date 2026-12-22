@@ -456,7 +456,7 @@ export function PlatformsTab({
       await scan.onChanged(ok.map((d) => d.key!));
       if (as === "sync" && ok.length > 0) {
         const fresh = await api.steamCloudApps();
-        const toTake = fresh.filter((x) => x.key && x.state === "backup" && ok.some((d) => d.appid === x.appid));
+        const toTake = fresh.filter((x) => x.key && x.shown.now === "backup" && ok.some((d) => d.appid === x.appid));
         if (toTake.length > 0) setTakeOver(toTake);
       }
     } catch (e) {

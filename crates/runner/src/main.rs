@@ -205,7 +205,8 @@ fn confirm(title: &str, text: &str, yes: &str, no: &str) -> bool {
 }
 
 /// Make sure the game exe exists; offer the new location after an update.
-fn ensure_exe(game: &mut GameEntry) -> Result<()> {
+/// `syncs`: the game is synced before it starts.
+fn ensure_exe(game: &mut GameEntry, syncs: bool) -> Result<()> {
     if game.exe.as_ref().is_some_and(|e| e.is_file()) {
         return Ok(());
     }
@@ -213,9 +214,16 @@ fn ensure_exe(game: &mut GameEntry) -> Result<()> {
     log(format!("{}: exe missing at {old}", game.key));
 
     if let Some(candidate) = relocate::find_candidate(game) {
+        let saves = match syncs {
+            true => tr!("如果新文件夹里没有存档，会自动从云端恢复", "If the new folder has no saves, they are restored from the cloud."),
+            false => tr!(
+                "如果新文件夹里没有存档，之后可以在 Ludonimbus 里从云端恢复",
+                "If the new folder has no saves, you can restore them from the cloud in Ludonimbus."
+            ),
+        };
         let text = ludonimbus_core::tr!(
-            "找不到「{}」原来的位置：\n{old}\n\n在附近找到了：\n{}\n\n是否改用这个位置？（如果新文件夹里没有存档，会自动从云端恢复）",
-            "The old location of \"{}\" is gone:\n{old}\n\nFound nearby:\n{}\n\nUse this location? (If the new folder has no saves, they are restored from the cloud.)",
+            "找不到「{}」原来的位置：\n{old}\n\n在附近找到了：\n{}\n\n是否改用这个位置？（{saves}）",
+            "The old location of \"{}\" is gone:\n{old}\n\nFound nearby:\n{}\n\nUse this location? ({saves})",
             game.name,
             candidate.display()
         );
@@ -1131,71 +1139,13 @@ impl Drop for RunningLock {
     }
 }
 
-/// A game Steam installed that Ludonimbus manages: is Steam Cloud still off
-/// for it? When it reads on again the game is backup only from now on, and
-/// the user is told (once: the next launch finds it backup only already).
-/// When that couldn't be written down, it is backup only for this launch;
-/// also while it can't be told ([`steamcloud::Unsure`]), and the user is told
-/// so ([`steam_cloud_news`]).
-fn recheck_steam_cloud(ctx: &Ctx, game: &mut GameEntry) {
-    if game.store.is_none() {
-        return;
-    }
-    let backup_only = |g: &GameEntry| {
-        let mut g = g.clone();
-        if let Some(s) = g.store.as_mut() {
-            s.mode = config::StoreMode::Backup;
-        }
-        g
-    };
-    let (changed, unsure) = match steamcloud::recheck(&ctx.cfg, game) {
-        Ok(steamcloud::Recheck::Off) => return,
-        Ok(steamcloud::Recheck::On(changed)) => (changed, None),
-        Ok(steamcloud::Recheck::CantTell(why)) => (backup_only(game), Some(why)),
-        Err(e) => {
-            log(format!("{}: Steam Cloud is on again, but that couldn't be noted: {e:#}", game.key));
-            (backup_only(game), None)
-        }
-    };
-    *game = changed;
-    if let Some((title, text)) = steam_cloud_news(game, unsure) {
-        tell(&title, &text, "warn");
-    }
-}
-
-/// What the user is told before a game starts whose Steam Cloud is on again,
-/// or that can't be told of (`unsure`: why): the title and the text. Nothing
-/// of a game that isn't synced now: it isn't backed up either.
-fn steam_cloud_news(game: &GameEntry, unsure: Option<steamcloud::Unsure>) -> Option<(String, String)> {
-    if !game.auto_sync {
-        return None;
-    }
-    Some(if let Some(why) = unsure.map(steamcloud::Unsure::why) {
-        (
-            tr!("Ludonimbus · 这次只备份", "Ludonimbus · Only backed up this time"),
-            tr!(
-                "没能确认「{}」的 Steam 云存档是否还关着（{why}）。这次只备份存档，不从云端拉取；能确认它关着了，就照常同步。",
-                "It can't be told whether Steam Cloud is still off for \"{}\" ({why}). This time its saves are only backed up and nothing is pulled from the cloud; syncing goes on once it can be told that it is off.",
-                game.name
-            ),
-        )
-    } else {
-        (
-            tr!("Ludonimbus · Steam 云存档又打开了", "Ludonimbus · Steam Cloud is on again"),
-            tr!(
-                "「{}」的 Steam 云存档又打开了。在关掉它、在 Ludonimbus 里重新接管之前，Ludonimbus 只备份这个游戏的存档，不会写入。",
-                "Steam Cloud is on again for \"{}\". Until it is turned off and the game is taken over again in Ludonimbus, Ludonimbus only keeps backups of its saves and writes nothing into them.",
-                game.name
-            ),
-        )
-    })
-}
-
 fn run(args: &[String]) -> Result<i32> {
     let (key, explicit) = parse_args(args)?;
     let ctx = Ctx::load()?;
-    let mut game = ctx.game(&key)?;
-    recheck_steam_cloud(&ctx, &mut game);
+    let steamcloud::BeforeLaunch { mut game, syncs, news } = steamcloud::before_launch(&ctx.cfg, &ctx.game(&key)?);
+    if let Some((title, text)) = news {
+        tell(&title, &text, "warn");
+    }
     let lock = RunningLock::create(&key);
 
     let launch = match explicit.map(split_envs) {
@@ -1208,7 +1158,7 @@ fn run(args: &[String]) -> Result<i32> {
             Launch { exe, args: cmd[1..].to_vec(), envs, work_dir }
         }
         _ => {
-            ensure_exe(&mut game)?;
+            ensure_exe(&mut game, syncs)?;
             let exe = game.exe.clone().expect("checked by ensure_exe");
             let work_dir = game.work_dir.clone().filter(|d| d.is_dir()).or_else(|| exe.parent().map(Path::to_path_buf)).unwrap_or_else(|| PathBuf::from("."));
             Launch { exe, args: util::split_args(&game.args), envs: Vec::new(), work_dir }
@@ -1233,12 +1183,12 @@ fn run(args: &[String]) -> Result<i32> {
             }
         }
     };
-    // Steam Cloud brings the saves of a game it keeps: nothing to do before
-    // playing, and after it only a version is stored.
-    if game.backup_only() {
-        log(format!("{key}: Steam Cloud keeps this game's saves; no sync before launch"));
+    // Steam Cloud brings the saves of a game it keeps, or may: nothing to do
+    // before playing, and after it they are uploaded.
+    if game.auto_sync && !syncs {
+        log(format!("{key}: Steam Cloud keeps this game's saves, or may; no sync before launch"));
     }
-    if game.auto_sync && !game.backup_only() {
+    if syncs {
         let budget = Duration::from_secs(ctx.cfg.launch_wait_secs);
         let mut notice = |phase| download_notice(&game, phase);
         let waiting = Instant::now();
@@ -1418,15 +1368,15 @@ fn run(args: &[String]) -> Result<i32> {
             None => {}
             Some(Ok(Outcome::Conflict { cloud, .. })) => {
                 log(format!("{key}: post-exit conflict"));
-                tell(
-                    &tr!("Ludonimbus · 存档冲突", "Ludonimbus · Save conflict"),
-                    &tr!(
-                        "玩游戏期间，{} 也上传了「{}」的新存档。\n\n两份存档都已保存到云端。下次启动时会让你选择使用哪一份，也可以在 Ludonimbus 里处理。",
-                        "While you were playing, {} also uploaded new saves of \"{}\".\n\nBoth are kept in the cloud. You'll be asked which one to use the next time you start the game, or you can sort it out in Ludonimbus.",
-                        cloud.device_name, game.name
-                    ),
-                    "warn",
-                );
+                // As its settings are now: a session can be long.
+                let now = Ctx::load().ok();
+                let (cfg, game) = match now.as_ref().and_then(|c| Some((&c.cfg, c.cfg.game(&key)?))) {
+                    Some(now) => now,
+                    None => (&ctx.cfg, &game),
+                };
+                if let Some(text) = ludonimbus_core::notices::both_changed(cfg, game, &cloud) {
+                    tell(&tr!("Ludonimbus · 存档冲突", "Ludonimbus · Save conflict"), &text, "warn");
+                }
             }
             Some(Ok(out)) => log(format!("{key}: post-exit {out:?}")),
             Some(Err(e)) => {
@@ -1465,23 +1415,6 @@ mod tests {
         assert_eq!(asker(false, &plain), Asker::System);
         // Never long before a system dialog takes over.
         assert!(DIALOG_OPENS_WITHIN <= Duration::from_secs(5));
-    }
-
-    /// Before a game starts, the user hears that it is only backed up. Not of
-    /// one that isn't synced now: nothing is backed up of it either.
-    #[test]
-    fn only_a_synced_game_is_said_to_be_backed_up() {
-        let synced = GameEntry { name: "Fake Game".into(), auto_sync: true, ..Default::default() };
-        let not_synced = GameEntry { auto_sync: false, ..synced.clone() };
-        let whys = [None, Some(steamcloud::Unsure::NoSteam), Some(steamcloud::Unsure::CantRead), Some(steamcloud::Unsure::NotWritten)];
-        let news = whys.map(|why| {
-            assert_eq!(steam_cloud_news(&not_synced, why), None);
-            steam_cloud_news(&synced, why).unwrap()
-        });
-        // Each says something else: why it can't be told, or that it is on.
-        let texts: std::collections::HashSet<&str> = news.iter().map(|(_, text)| text.as_str()).collect();
-        assert_eq!(texts.len(), news.len(), "{news:?}");
-        assert!(news.iter().all(|(_, text)| text.contains("Fake Game")), "{news:?}");
     }
 
     fn ms(n: u64) -> Duration {

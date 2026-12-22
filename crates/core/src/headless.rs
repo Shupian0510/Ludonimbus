@@ -226,13 +226,8 @@ fn steam_games(busy: &Busy, cfg: &AppConfig) {
             Ok(Polled::Offline) => return,
             Ok(Polled::Demoted(_)) => {
                 log(format!("{}: Steam Cloud is on again; backup only from now on", g.key));
-                // One that wasn't synced isn't backed up either: the user's own choice, nothing to say.
-                if g.auto_sync {
-                    notices::push(
-                        Kind::Store,
-                        g,
-                        tr!("Steam 云存档又打开了，之后只备份它的存档。", "Steam Cloud is on again; from now on its saves are only backed up."),
-                    );
+                if let Some(text) = notices::steam_cloud_again(g) {
+                    notices::push(Kind::Store, g, text);
                 }
             }
             Ok(Polled::Synced(out)) => log(format!("{}: background sync (no wrapper) {out:?}", g.key)),
@@ -245,9 +240,9 @@ fn steam_games(busy: &Busy, cfg: &AppConfig) {
 /// here while another device moved on is said at once, where that is on
 /// (`notices_on`).
 fn hear(t: Told, notices_on: bool) {
-    if let Told::Checked { game, report, up } = t {
+    if let Told::Checked { game, report, up, comes } = t {
         sync::note_check(&game.key, report);
-        if let Some((id, text)) = notices::newer_elsewhere(game, report).filter(|_| up && notices_on) {
+        if let Some((id, text)) = notices::newer_elsewhere(report, comes).filter(|_| up && notices_on) {
             if notices::once(format!("open:{}", game.key), &id) {
                 log(format!("{}: {text}", game.key));
                 notices::push(Kind::Newer, game, text);

@@ -46,7 +46,7 @@ ludonimbus-agent ┘   （没有窗口的后台服务：Steam Deck 游戏模式�
 | GET | `/v1/steam/apps/{appid}?account={id}&refresh=1` | Steam 快捷方式（或 Steam 安装的游戏，API 4）对应游戏的云存档状态。`account` 是 Steam 账号 id（`userdata` 下的文件夹名），同一个快捷方式在多个账号下时用来区分。`refresh=1` 时，如果缓存的检查结果超过 60 秒、或者之后又同步过，就重新向云端检查一次 |
 | POST | `/v1/games/{key}/sync?resolution=cloud\|local&cloud={id}&local={hash}` | 在后台开始「立即同步」，立即返回 `{ started: true }`。游戏运行中或已在同步时返回 409。`resolution`（API 3）是冲突时用哪一份，其他值 400。`cloud` 和 `local`（API 7）是用户选的时候看到的：云端那份的 id（状态里的 `cloudHead.id`）和本机存档的内容（`local.hash`），要么都带要么都不带（只带一个 400）。带了就只在两样都没变时照做；云端那份已经不是这次比较的那份（另一台设备刚上传）、或者本机的存档变了，什么都不写，`lastError` 写上「请重新选一份」，状态重新检查。「取回」也用 `resolution=cloud` 带上这两样。不带时（旧插件）照旧：用冲突记下的那份，它还是最新的版本时；否则用和本机不一样的最新那份 |
 | POST | `/v1/games/{key}/open` | 显示 Ludonimbus 窗口并打开这个游戏（只有桌面应用） |
-| GET | `/v1/games/{key}/snapshots` | （API 2，0.6）云端版本列表，新的在前，外加 `headId`、`lastSyncedId`、`deviceId`、`pending`，以及现在不能恢复的原因 `busy`（游戏运行中、正在同步）。API 7 起还有 `currentId`：内容和本机存档（上次检查时）一样的那份，本机改过之后是 `null`，「当前」只标它，不再标上次同步的那份；`localHash`；`line`：这台设备跟的存档线是 `shared`（共用）、`own`（自己单独存）还是 `follow`（跟着别的设备单独存的线），「设为当前」的确认按它说会影响到哪些设备 |
+| GET | `/v1/games/{key}/snapshots` | （API 2，0.6）云端版本列表，新的在前，外加 `headId`、`lastSyncedId`、`deviceId`、`pending`，以及现在不能恢复的原因 `busy`（游戏运行中、正在同步）。API 7 起还有 `currentId`：内容和本机存档（上次检查时）一样的那份，本机改过之后是 `null`，「当前」只标它，不再标上次同步的那份；`localHash`；`line`：这台设备跟的存档线是 `shared`（共用）、`own`（自己单独存）还是 `follow`（跟着别的设备单独存的线），「设为当前」的确认按它说会影响到哪些设备。API 13 起还有 `writeNotes`：换成其中一份之前要先说的，和状态里的一样，只是不说「来自更新的游戏版本」（那只是最新的一份） |
 | POST | `/v1/games/{key}/restore/{id}` | （API 2）在后台恢复这个版本，立即返回 `{ started: true }`，进行中状态是 `syncing`。游戏运行中或已在同步时 409。和应用里的「恢复到这个版本」走同一个 `sync::restore` |
 | GET | `/v1/steam/playtime?account={id}` | （API 2）每个关联了快捷方式的游戏在所有设备上的总时间（分钟）：`{ apps: [{ appid, key, minutes }] }`，插件用它替换 Steam 显示的游戏时间 |
 | GET | `/v1/games/{key}/playtime` | （API 2）所有设备的游戏时间：`totalSecs`、`lastPlayed`、各设备明细 |
@@ -147,11 +147,11 @@ Decky 插件每次 `poll` 带上 Steam 自己列出的正在运行的游戏（`R
 |---|---|
 | `conflict` | 后台的同步发现两边都有新的进度。包装器自己会问的不重复说 |
 | `notUploaded` | 玩完 4 分钟存档还没传上去（有网络时），带上原因；一局只说一次 |
-| `newer` | 游戏开着，别的设备上有更新的进度：先退出再启动（启动前会取回的），或者先退出、取回、再启动。跟着设置「云端有更新时通知」 |
+| `newer` | 游戏开着，别的设备上有更新的进度，而 Steam 云不会带过来。按它怎么到这里来说（`Comes`）：先退出、再从 Steam 启动（启动前取回），先退出、等几分钟（在后台取回），或者先退出、在 Ludonimbus 里选用那一份、再启动（只备份的游戏这次又存了档时，它成了历史里的一份，没有「取回」）。暂停着同步时不说。跟着设置「云端有更新时通知」 |
 | `store` | 没能改成同步，或者 Steam 云又打开了 |
 | `other` | 应用开着时（游戏模式里桌面通知显示不出来）它要说的 |
 
-「别的设备」的消息从 `crates/core/src/news.rs` 来，托盘应用和后台服务共用：每隔几分钟列一次 `devices/`（`sync::auto::Doorbell`），有人传了新的就看那几个游戏；游戏开始 30 秒后、唤醒 10 秒后也看一次，没连上就 30 秒后再看（最多 10 次）。开着的游戏只看、不写；没开着的、打开了「联网自动同步」的在关了两分钟后同步。后台服务在没有游戏开着、也没有打开联网自动同步的游戏时，15 分钟看一次。
+「别的设备」的消息从 `crates/core/src/news.rs` 来，托盘应用和后台服务共用：每隔几分钟列一次 `devices/`（`sync::auto::Doorbell`），有人传了新的就看那几个游戏；游戏开始 30 秒后、唤醒 10 秒后也看一次，没连上就 30 秒后再看（最多 10 次）。开着的游戏只看、不写；没开着的、打开了「联网自动同步」的在关了两分钟后同步，同步后还留在云端、要用户自己取的，和别的游戏一样告诉用户。后台服务在没有游戏开着、也没有打开联网自动同步的游戏时，15 分钟看一次。
 
 ### 没有接口的程序怎么用插件（API 12）
 
@@ -325,7 +325,7 @@ Steam 右下角的通知在掌机上太小，所以按下去的结果、应用�
 - 点击状态项（0.6）：用 Millennium SDK 的 `showModal` + `ModalRoot` / `DialogButton` 弹出版本列表（`frontend/versions.tsx`），可以恢复、立即同步、打开 Ludonimbus。存档冲突和快捷方式失效时仍然直接打开 Ludonimbus，因为只有应用里能处理。
 - 游戏时间（0.6，`frontend/steamplaytime.ts`；1.0 改）：Steam 把快捷方式的分钟数存在两处，都是 MobX 可观察字段：应用概览 `window.appStore.GetAppOverviewByAppID(appid).minutes_playtime_forever`（游戏库悬停、按游戏时间排序、网格的时长分组用它），和应用详情 `window.appDetailsStore.GetAppDetails(appid).nPlaytimeForever`（游戏页的「游戏时间」用它，Steam 的 `sp.js` 里 `details.nPlaytimeForever`）。0.6 只改了概览，所以游戏页一直显示 Steam 自己的数（2026-11-30 在 Steam 客户端 1794536281 上查实）。插件每 30 秒取一次 `/v1/steam/playtime`，两处都改成所有设备的总时间。应用详情只在有东西显示这个游戏时才加载，而且每次变化 Steam 都换一个新对象，所以插件每秒看一次打开的是哪个游戏页（`currentAppId`），是 Ludonimbus 的游戏就用详情仓库自己的监听（`appDetailsStore.RegisterForAppData(appid, cb)`：注册时马上回调一次，之后 Steam 每换一次详情回调一次）立刻再改；离开游戏页就注销。取总时间最多等 10 秒，卡住的调用不会让轮询停下。只改显示：Steam 照常自己计时，不写它的文件；Steam 自己更新某个字段时（它计过时的一局之后、新的详情）取两者中较大的，所以 Ludonimbus 没看到的时间不会被盖掉；游戏不再由 Ludonimbus 管理或插件停止时，放回 Steam 自己的值。Steam 自己的数被清零时，应用游戏页的「恢复」改的是 Steam 的文件（`playtime::restore_steam`），和插件无关。
 - 「开始游戏」栏里 Ludonimbus 的项目排在 Steam 自己的项目后面，顺序是云存档、成就。这一行放不下时会换行，而第二行不显示，所以最重要的云存档排在最前，窗口窄时先藏起来的是后面的项。成就区块只插在右栏最外层的容器里：Steam 把「录像及截图」等区块包在右栏里的另一个容器中，那个容器不算单独的一栏。
-- 对齐（rc14 修）：Steam 的游戏开着 Steam 云时，「云状态」把它的另外四种状态隐藏着叠在一个 grid 里（`PlayBarCloudStatusContainer` / `SuperimposedGridItems`），这一行因此比一个统计项高一倍。状态项和 Steam 的一样贴着这一行的顶部，不居中（以前居中，在这样的页面上掉到下面、被截掉一半）。它从 120px 起、最多长到自己需要的宽度，放不下时文字用「…」截断，不会因为长被挤到看不见的第二行。Steam 装的游戏旁边就是 Steam 自己的「云状态」，所以标题只写「Ludonimbus」；「只备份」时只显示「已备份 · 2 小时前」，没有同步按钮。有 `syncNote`（API 13）时提示里带上这句话，状态也不显示成一切正常：「不备份」的和接管过、现在不同步的写「没在同步」，没有同步按钮，点了打开 Ludonimbus；「备份」的写「只备份」。这些在一个按 Steam 的类名和样式（客户端的 `ui.css`）搭的模拟「开始游戏」栏里核对过。
+- 对齐（rc14 修）：Steam 的游戏开着 Steam 云时，「云状态」把它的另外四种状态隐藏着叠在一个 grid 里（`PlayBarCloudStatusContainer` / `SuperimposedGridItems`），这一行因此比一个统计项高一倍。状态项和 Steam 的一样贴着这一行的顶部，不居中（以前居中，在这样的页面上掉到下面、被截掉一半）。它从 120px 起、最多长到自己需要的宽度，放不下时文字用「…」截断，不会因为长被挤到看不见的第二行。Steam 装的游戏旁边就是 Steam 自己的「云状态」，所以标题只写「Ludonimbus」；「只备份」时只显示「已备份 · 2 小时前」，没有同步按钮。有 `syncNote`（API 13）时提示里带上这句话，状态也不显示成一切正常：「不备份」的和接管过、现在不同步的写「没在同步」，没有同步按钮，点了打开 Ludonimbus；「备份」的写「只备份」。现在只上传的，云端有更新或本机的存档不见了时也没有同步按钮，按了什么都不会下载：点开版本列表，在那里「设为当前」。版本列表里的「立即同步」这时同样不出现（「备份」的也是）。这些在一个按 Steam 的类名和样式（客户端的 `ui.css`）搭的模拟「开始游戏」栏里核对过。
 
 ## 一键安装做了什么
 

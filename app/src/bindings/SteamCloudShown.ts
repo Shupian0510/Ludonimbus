@@ -27,4 +27,11 @@ allOff: boolean,
 /**
  * Why it can't be told, for [`Cloud::Unsure`].
  */
-unsure: SteamCloudUnsure | null, syncs: SteamGameSyncs, };
+unsure: SteamCloudUnsure | null, syncs: SteamGameSyncs, 
+/**
+ * Saves written here from elsewhere may have Steam ask at its next sync
+ * which to keep, and the user is told beforehand: Steam Cloud is on, or
+ * may be. So it may of any game that is Steam Cloud's in Ludonimbus: when
+ * the user turned it on again, Steam's files don't say so yet.
+ */
+mayAsk: boolean, };

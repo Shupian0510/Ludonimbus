@@ -223,7 +223,7 @@ const TEXT = {
     addedBefore: (name: string) => `已加入「${name}」，下次启动前先取回最新的存档`,
     addedWaiting: (name: string) => `已加入「${name}」，退出游戏后改成同步`,
     addTitle: (name: string) => `加入「${name}」`,
-    addCloud: "同步：退出游戏后关掉它的 Steam 云存档，之后由 Ludonimbus 在启动前取回最新的存档、退出后上传。\n只备份：Steam 云照常同步，Ludonimbus 另存一份历史。",
+    addCloud: "同步：退出游戏后关掉它的 Steam 云存档，之后由 Ludonimbus 在启动前取回最新的存档、退出后上传。\n只备份：Steam 云保持原样，Ludonimbus 另存一份历史。",
     addStore: "启动前取回最新的存档，退出后上传。会改这个游戏在 Steam 里的启动选项。",
     addShortcut: "同步：启动前取回最新的存档，退出后上传。会改这个快捷方式的启动选项。\n只备份：退出后上传，不往游戏里写。",
     addSync: "同步",
@@ -736,8 +736,9 @@ function Current({ appid, listed, paused, full }: { appid: number; listed: Liste
   const [status, setStatus] = useState<Status | null>(null);
   const [newer, setNewer] = useState<Newer | null>(null);
   const [snapshots, setSnapshots] = useState<Snapshot[] | null>(null);
-  // Whose line the game follows here (API 7): what "设为当前" reaches.
+  // Whose line the game follows here (API 7): what "设为当前" reaches. And what matters for writing one of the versions here (API 13).
   const [line, setLine] = useState<string | null>(null);
+  const [writeNotes, setWriteNotes] = useState<string[]>([]);
   const t = text(status?.lang);
   const cover = useArt(listed?.key ?? "", listed?.wide ? "wide" : "cover", listed?.wide ?? listed?.cover, !!listed && !!(listed.wide || listed.cover));
 
@@ -771,6 +772,7 @@ function Current({ appid, listed, paused, full }: { appid: number; listed: Liste
     setNewer(n.ok ? n.body : null);
     setSnapshots(v.ok ? (v.body.snapshots as Snapshot[]).filter((x) => x.trigger !== "pre-restore" && x.trigger !== "conflict-keep").slice(0, 8) : null);
     setLine(v.ok && typeof v.body.line === "string" ? v.body.line : null);
+    setWriteNotes((v.ok && v.body.writeNotes) || []);
   }, [appid]);
   useEffect(() => {
     refreshed.current = false;
@@ -933,7 +935,7 @@ function Current({ appid, listed, paused, full }: { appid: number; listed: Liste
     ask(
       <ConfirmModal
         strTitle={t.restoreTitle}
-        strDescription={lines(t.restoreText(s.deviceName, when(s.createdAt), line ?? undefined))}
+        strDescription={lines([t.restoreText(s.deviceName, when(s.createdAt), line ?? undefined), ...writeNotes].join("\n"))}
         strOKButtonText={t.restore}
         strCancelButtonText={t.cancel}
         onOK={() => void act(`/v1/games/${key}/restore/${s.id}`)}
@@ -977,7 +979,8 @@ function Current({ appid, listed, paused, full }: { appid: number; listed: Liste
             </PanelSectionRow>
           </>
         )}
-        {(status.apiVersion ?? 0) >= 12 && hands.connected && !status.steamEnabled && !status.wantsSync && (!status.store || status.store === "managed") && (
+        {/* With its auto-sync off, nothing is taken before it starts either way. */}
+        {(status.apiVersion ?? 0) >= 12 && hands.connected && !status.steamEnabled && !status.wantsSync && (status.store ? status.store === "managed" : status.autoSync) && (
           <PanelSectionRow>
             <ButtonItem layout="below" description={t.beforeNote} disabled={paused || switching} onClick={() => void steamSync(key, true)}>
               {t.before}

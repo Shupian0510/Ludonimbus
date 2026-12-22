@@ -7,7 +7,7 @@
 
 import { playSectionClasses } from 'millennium';
 import { hands } from './hands';
-import { BackupStatus, currentAccount, describe, describeInstall, isGame, parseBackup, parseReply, Reply, t, View } from './status';
+import { BackupStatus, currentAccount, describe, describeInstall, isGame, leavesNewer, parseBackup, parseReply, Reply, t, View } from './status';
 import { showVersions } from './versions';
 
 const MARK = 'data-ludonimbus';
@@ -337,7 +337,8 @@ export class PlayBarStatus {
 			const appId = this.appId;
 			// Backup only, an app that can take it over through this plugin (API 5).
 			const canTakeOver = reply.store === 'backup' && (reply.apiVersion ?? 0) >= 5 && hands.connected;
-			showVersions(this.doc.defaultView, { gameKey: reply.key, appId, name: reply.name, store: reply.store ?? null, canTakeOver }, () => {
+			const of = { gameKey: reply.key, appId, name: reply.name, store: reply.store ?? null, canTakeOver, canSync: !leavesNewer(reply) };
+			showVersions(this.doc.defaultView, of, () => {
 				// A sync, restore or take-over started: follow it closely.
 				this.load(appId, false).then(() => this.later(FAST_POLL_MS));
 			});

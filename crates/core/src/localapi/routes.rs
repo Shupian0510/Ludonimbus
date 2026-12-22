@@ -5,8 +5,10 @@ use super::{changes, events, log, note_result, Host, Shared, API_VERSION};
 use crate::achievements as ach;
 use crate::config::{self, AppConfig, GameEntry};
 use crate::snapshot::Trigger;
+use crate::standing::Standing;
+use crate::steamcloud::Shown;
 use crate::sync::{self, Ctx, Outcome, Resolution, Status, StatusReport, Withheld};
-use crate::{artsync, catchup, checkpoints, discover, games, handheld, pause, playtime, savelib, state, steam, steamcloud, tr};
+use crate::{artsync, catchup, checkpoints, discover, games, handheld, notices, pause, playtime, savelib, state, steam, steamcloud, tr};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -311,9 +313,10 @@ impl LocalSaves {
 }
 
 /// What matters for writing the cloud's saves into the game (API 7), one
-/// line each, in the app's words: a panel says them before 「取回」 or
-/// "use the cloud's" writes.
-fn write_notes(g: &GameEntry, report: Option<&StatusReport>) -> Vec<String> {
+/// line each, in the app's words: a panel says them before 「取回」,
+/// "use the cloud's" or (API 13) an earlier version writes. `shown`: how a
+/// game Steam installed stands. `report`: the check of the version written.
+fn write_notes(g: &GameEntry, shown: Option<&Shown>, report: Option<&StatusReport>) -> Vec<String> {
     let mut notes = Vec::new();
     if crate::bind::has_wgs(&g.bind) {
         notes.push(tr!(
@@ -327,7 +330,7 @@ fn write_notes(g: &GameEntry, report: Option<&StatusReport>) -> Vec<String> {
             "These saves were made by version {v} of the game, newer than here. An older game can't read a newer save: update the game here to {v} first."
         ));
     }
-    if g.backup_only() {
+    if shown.is_some_and(|s| s.may_ask) {
         notes.push(tr!(
             "如果这个游戏的 Steam 云开着，Steam 下次同步时可能问保留哪一份，选本机的。",
             "If Steam Cloud is on for this game, Steam may ask which saves to keep at its next sync; pick this PC's."
@@ -340,7 +343,7 @@ fn write_notes(g: &GameEntry, report: Option<&StatusReport>) -> Vec<String> {
 /// know since API 4. A game Ludonimbus took over and doesn't sync now is
 /// `managed` with `autoSync` off, as ever: a panel would take a word it
 /// doesn't know for a game that is synced. What there is to say of it is the
-/// game's note ([`steamcloud::Notes`]).
+/// game's note ([`note_of`]).
 fn store_of(g: &GameEntry) -> Option<&'static str> {
     g.store.as_ref()?;
     Some(match steamcloud::state(g) {
@@ -350,10 +353,10 @@ fn store_of(g: &GameEntry) -> Option<&'static str> {
     })
 }
 
-/// The note of a game Steam installed. Not while something works on it: a
-/// hand-over on its way isn't one that stopped halfway.
-fn note_of(notes: &mut steamcloud::Notes, g: &GameEntry, phase: &str) -> Option<String> {
-    matches!(phase, "idle" | "playing").then(|| notes.of(g)).flatten()
+/// The note of a game Steam installed ([`Shown::note`]). Not while something
+/// works on it: a hand-over on its way isn't one that stopped halfway.
+fn note_of(shown: Option<&Shown>, phase: &str) -> Option<String> {
+    shown.filter(|_| matches!(phase, "idle" | "playing")).and_then(Shown::note)
 }
 
 #[derive(Serialize)]
@@ -565,7 +568,8 @@ fn game_status(host: &dyn Host, cfg: AppConfig, g: GameEntry, refresh: bool) -> 
         Some(_) => steamcloud::wrapper_word(&cfg, &g).to_string(),
         None => serde_json::to_value(steam::health(&cfg, &g)).ok().and_then(|v| v["state"].as_str().map(str::to_string)).unwrap_or_default(),
     };
-    let note = note_of(&mut steamcloud::Notes::load(&cfg), &g, phase);
+    let shown = Standing::load(&cfg).shown(&g);
+    let note = note_of(shown.as_ref(), phase);
     let body = GameStatus {
         managed: true,
         key: g.key.clone(),
@@ -583,7 +587,7 @@ fn game_status(host: &dyn Host, cfg: AppConfig, g: GameEntry, refresh: bool) -> 
         last_synced_device: st.last_synced_device.clone(),
         cloud_head: report.as_ref().and_then(CloudHead::of),
         local: report.as_ref().and_then(LocalSaves::of),
-        write_notes: write_notes(&g, report.as_ref()),
+        write_notes: write_notes(&g, shown.as_ref(), report.as_ref()),
         pending: st.pending.len(),
         conflict: st.conflict.is_some(),
         last_error: st.last_error.clone().or_else(|| note.clone()),
@@ -662,7 +666,7 @@ fn games_list(host: &Arc<dyn Host>, refresh: bool) -> ApiResult {
     let list: Vec<GameEntry> = cfg.games.iter().filter(|g| !games::is_ludonimbus(g)).cloned().collect();
     let running = host.games_running(&list);
     let all = state::load();
-    let mut notes = steamcloud::Notes::load(&cfg);
+    let mut standing = Standing::load(&cfg);
     let mut stale = Vec::new();
     let games: Vec<ListedGame> = list
         .iter()
@@ -676,7 +680,8 @@ fn games_list(host: &Arc<dyn Host>, refresh: bool) -> ApiResult {
             if old && phase == "idle" {
                 stale.push(g.clone());
             }
-            let note = note_of(&mut notes, g, phase);
+            let shown = standing.shown(g);
+            let note = note_of(shown.as_ref(), phase);
             ListedGame {
                 key: g.key.clone(),
                 name: g.name.clone(),
@@ -690,7 +695,7 @@ fn games_list(host: &Arc<dyn Host>, refresh: bool) -> ApiResult {
                 last_synced_device: st.last_synced_device.clone(),
                 cloud_head: report.as_ref().and_then(CloudHead::of),
                 local: report.as_ref().and_then(LocalSaves::of),
-                write_notes: write_notes(g, report.as_ref()),
+                write_notes: write_notes(g, shown.as_ref(), report.as_ref()),
                 pending: st.pending.len(),
                 conflict: st.conflict.is_some(),
                 last_error: st.last_error.clone().or_else(|| note.clone()),
@@ -866,6 +871,8 @@ fn snapshots(host: &dyn Host, key: &str) -> ApiResult {
     let report: Option<StatusReport> = st.last_check.clone().and_then(|v| serde_json::from_value(v).ok());
     let local_hash = report.and_then(|r| r.local_hash);
     let current = sync::current_of(&list, local_hash.as_deref(), st.last_synced_id.as_deref()).map(|s| s.id.clone());
+    // For any of them: what the last check says is of the newest alone.
+    let write_notes = write_notes(&g, Standing::load(&ctx.cfg).shown(&g).as_ref(), None);
     Ok(json!({
         "key": key,
         "name": g.name,
@@ -875,6 +882,7 @@ fn snapshots(host: &dyn Host, key: &str) -> ApiResult {
         "currentId": current,
         "localHash": local_hash,
         "line": sync::line_kind(&ctx.cfg, &g),
+        "writeNotes": write_notes,
         "deviceId": ctx.cfg.device.id,
         "pending": st.pending.len(),
         "busy": busy_reason(host, &g),
@@ -939,7 +947,7 @@ fn start_sync(host: &Arc<dyn Host>, key: &str, resolution: Option<&str>, cloud: 
     let g = find_by_key(&cfg, key)?;
     not_paused()?;
     if host.game_running(&g) {
-        return Err(ApiError::new(409, tr!("游戏正在运行，退出游戏后会自动同步", "The game is running; saves sync after you quit")));
+        return Err(ApiError::new(409, notices::still_running(&g)));
     }
     in_background(host, cfg, g, "sync", move |ctx, g| sync::sync(ctx, g, res, Trigger::SyncNow))
 }

@@ -240,7 +240,7 @@ export function NewGameSetup({
           {g.store ? (
             <span>{s.steamOwn}</span>
           ) : g.steam ? (
-            <span>{s.inSteam}</span>
+            <span>{g.comes === "atLaunch" ? s.inSteam : s.inSteamOnly}</span>
           ) : canSteam ? (
             <>
               <span>{s.steamWhy}</span>

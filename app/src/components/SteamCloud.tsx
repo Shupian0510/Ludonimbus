@@ -84,7 +84,8 @@ export function TakeOverDialog({ game, onClose, onDone }: { game: { key: string;
       if (!s) return;
       // How it stands now, which isn't always synced both ways (Steam Cloud turned on again just then).
       const said = steamChosen("sync", s.shown, game.name, false);
-      if (said.tone === "ok") ui.toast(noWrapper ? msg().steamCloud.takenBackground : msg().steamCloud.taken);
+      const { taken, takenBackground } = msg().steamCloud;
+      if (said.tone === "ok") ui.toast(noWrapper ? takenBackground : s.wrapper === "ok" ? taken : said.text);
       else ui.note(said.text, said.tone);
       await onDone();
     } catch (e) {

@@ -27,7 +27,7 @@ A game with a conflict is marked "Save conflict" in the game library, and the "N
 ## When it happens
 
 - **You played on two devices, and one hadn't finished uploading when you switched.** For example, you shut it down while the upload was still going in the background, or played offline for a while.
-- **Another device uploaded while you were playing.** For example, the same game was open on two devices at once. When you quit, Ludonimbus tells you that the other device also uploaded new saves: both are in the cloud, and you're asked which to use at the next launch (or you can sort it out in Ludonimbus).
+- **Another device uploaded while you were playing.** For example, the same game was open on two devices at once. When you quit, Ludonimbus tells you that the other device also uploaded new saves: both are in the cloud, and you're asked which to use at the next launch (or you can sort it out in Ludonimbus). A game you open directly (not through Steam, nor with "Play" in Ludonimbus), or a [Steam game synced in the background](../steam/steam-cloud.md), doesn't ask as it starts: a notification tells you while Ludonimbus is in the tray, and you choose in Ludonimbus.
 - **You chose "Play with this PC's saves" at launch.** The cloud had newer saves and you started before they were downloaded, see [How long it waits](./how-it-works.md#waiting).
 - **A new device that already has saves.** At its first sync, the saves on it differ from the newest in the cloud.
 - **You turn on sync between two versions** and each has progress of its own, see [Several versions of one game](./game-versions.md#sync-row).

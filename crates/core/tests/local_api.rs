@@ -620,7 +620,8 @@ fn told_in_steam(api: &Api) {
 
 /// API 13, of a game Steam installed (`known-game`): that nobody syncs it, or
 /// that it can't be told, is said in its status and in the list, also to
-/// panels that only know `lastError`. Which game has such a note is gone
+/// panels that only know `lastError`; and so is that Steam may ask which
+/// saves to keep once some are written. Which game has such a note is gone
 /// through in `steam_choices`.
 fn who_syncs(api: &Api, fake: &Fake) {
     const GAME: &str = "known-game";
@@ -645,15 +646,30 @@ fn who_syncs(api: &Api, fake: &Fake) {
         })
         .unwrap()
     };
-    // (`store`, `lastError`, `syncNote`), the same in both.
-    let said = || {
+    // Its status, and the game in the list.
+    let both = || {
         let one = api.get("/v1/steam/apps/4000?account=123").1;
         let list = api.get("/v1/games").1;
-        let listed = list["games"].as_array().unwrap().iter().find(|g| g["key"] == GAME).unwrap();
+        let listed = list["games"].as_array().unwrap().iter().find(|g| g["key"] == GAME).unwrap().clone();
+        [one, listed]
+    };
+    // (`store`, `lastError`, `syncNote`), the same in both.
+    let said = || {
+        let [one, listed] = both();
         let of = |v: &Value| ["store", "lastError", "syncNote"].map(|what| v.get(what).unwrap_or_else(|| panic!("no {what}: {v}")).clone());
-        assert_eq!(of(&one), of(listed));
+        assert_eq!(of(&one), of(&listed));
         assert_eq!(one["autoSync"], listed["autoSync"]);
         of(&one)
+    };
+    // Whether the user hears, before saves from elsewhere or an earlier
+    // version are written, that Steam may ask which to keep; the same in all.
+    let steam_may_ask = || {
+        let note = |n: &Value| n.as_str().is_some_and(|n| n.contains("选本机的") || n.contains("pick this PC's"));
+        let [one, listed] = both();
+        let versions = api.get(&format!("/v1/games/{GAME}/snapshots")).1;
+        let [one, listed, versions] = [one, listed, versions].map(|v| v["writeNotes"].as_array().unwrap_or_else(|| panic!("{v}")).iter().any(note));
+        assert!(one == listed && one == versions, "{one} {listed} {versions}");
+        one
     };
     let nothing = |store: &str| [json!(store), Value::Null, Value::Null];
     let noted = |store: &str| {
@@ -666,12 +682,15 @@ fn who_syncs(api: &Api, fake: &Fake) {
     steam_cloud(true);
     game(StoreMode::Backup, true);
     assert_eq!(said(), nothing("backup"));
+    assert!(steam_may_ask());
     game(StoreMode::Backup, false);
     assert_eq!(said(), nothing("steam"));
     steam_cloud(false);
     let off = noted("steam");
     game(StoreMode::Backup, true);
     assert_eq!(noted("backup"), off);
+    // The user may have turned it on since: Steam's files don't say so yet.
+    assert!(steam_may_ask());
 
     // An error goes first, and leaves the note where it is. While something
     // works on the game there is none: that may be changing who syncs it.
@@ -686,15 +705,18 @@ fn who_syncs(api: &Api, fake: &Fake) {
     // older version, it is still "managed": the panels know no other word.
     game(StoreMode::Managed, true);
     assert_eq!(said(), nothing("managed"));
+    assert!(!steam_may_ask());
     game(StoreMode::Managed, false);
     let stopped = noted("managed");
     assert_ne!(stopped, off);
+    assert!(!steam_may_ask());
     assert_eq!(api.get("/v1/steam/apps/4000?account=123").1["autoSync"], false);
     // It can't be told whether Steam Cloud is still off.
     game(StoreMode::Managed, true);
     write(steam::sharedconfig_path(&steam_folder, "123"), "\"UserRoamingConfigStore\"\n{\n\"Softw".into());
     let unsure = noted("managed");
     assert!(unsure != off && unsure != stopped, "{unsure}");
+    assert!(steam_may_ask());
 
     // What a plugin in Steam says goes before Steam's files. A panel that is
     // open is told to look again.
@@ -711,9 +733,11 @@ fn who_syncs(api: &Api, fake: &Fake) {
     };
     says(0);
     assert_eq!(said(), nothing("managed"));
+    assert!(!steam_may_ask());
     says(1);
     let again = noted("managed");
     assert!(again != off && again != stopped && again != unsure, "{again}");
+    assert!(steam_may_ask());
 
     std::fs::remove_dir_all(steam_folder.join("userdata")).unwrap();
     game(StoreMode::Backup, true);

@@ -4,6 +4,7 @@
 import type {
   ArtChoice,
   CloudOnlyView,
+  Comes,
   Found,
   GameView,
   OtherInstall,
@@ -714,7 +715,8 @@ function game(key: string, name: string, appid: number, platform: string, exe: s
     installedBy: extra.store ? "steam" : null,
     // Worked out from the rest below.
     format: { kind: null, scope: "pc", rule: null, files: null },
-    autoPull: !!appid,
+    // Through its Steam shortcut; Steam's own games are worked out in `get_overview`.
+    comes: appid ? "atLaunch" : "byHand",
     // Online auto-sync of its line (sync/auto.rs): on for Celeste, whose desktop and laptop share one line; Steam's own games can't (Steam Cloud).
     auto: { on: mockAuto.has(key), blocked: extra.store ? "steamCloud" : null },
     // Worked out over the library in `get_overview` (the backend: lastplayed.rs).
@@ -1000,7 +1002,7 @@ if (!mockScene || mockScene.startsWith("library")) {
       art: { cover: null, wide: null, hero: null, logo: null, icon: null },
       source: { kind: "pc", name: null, detail: null, label: "Steam", logo: null },
       family: "celeste",
-      autoPull: false,
+      comes: "byHand",
     }),
   );
 }
@@ -1283,7 +1285,7 @@ function guideAdd(key: string, name: string, files: number, size: number): strin
       art: { cover: null, wide: null, hero: null, logo: null, icon: null },
       source: { kind: "pc", name: null, detail: null, label: null, logo: null },
       family: key,
-      autoPull: false,
+      comes: "byHand",
       lastSyncAt: null,
       lastSyncedDevice: null,
     }),
@@ -1444,7 +1446,9 @@ const mockArtChoices: Record<string, Record<string, ArtChoice>> = {
 const delay = <T,>(v: T, ms = 250) => new Promise<T>((r) => setTimeout(() => r(v), ms));
 
 /** A game Steam installed, as Steam and Ludonimbus have it. */
-interface MockSteamGame extends Pick<SteamCloudApp, "appid" | "name" | "key" | "state"> {
+interface MockSteamGame extends Pick<SteamCloudApp, "appid" | "name" | "key"> {
+  /** Its entry (`State`, core steamcloud.rs): left to Steam, backed up, synced by Ludonimbus, or taken over and not synced now. */
+  state: "steam" | "backup" | "managed" | "unsynced";
   /** It has Steam Cloud, and Steam synced it here with that. */
   hasCloud: boolean;
   /** Its Steam Cloud switch. */
@@ -1642,7 +1646,7 @@ function mockEmuProbe(path: string): Probe {
 const mockSteamPlugin: SteamCloudStatus["plugin"] = mockScene ? null : { cloud: true, launchOptions: true, artwork: true, shortcutIcon: true, collections: true, collectionSwitches: true, addShortcut: true, shortcutName: true };
 
 /** Ludonimbus lets go of it only by giving it back to Steam Cloud (`due`, core steamcloud.rs). */
-const mockGivesBack = (a: MockSteamGame) => a.hasCloud && (a.state === "managed" || a.state === "unsynced");
+const mockGivesBack = (a: MockSteamGame) => a.hasCloud && mockOurs(a);
 
 /** What the window shows of it, as the backend works it out (`shown`, core steamcloud.rs); nothing about these samples can't be told. */
 function mockSteamShown(a: MockSteamGame): SteamCloudShown {
@@ -1656,26 +1660,30 @@ function mockSteamShown(a: MockSteamGame): SteamCloudShown {
     allOff: false,
     unsure: null,
     syncs,
+    mayAsk: !mockOurs(a) || cloud === "on",
   };
 }
 
-/** Steam's games, their state from the entry's mode and whether it syncs by itself. */
+/** Ludonimbus took it over from Steam Cloud, or syncs it as it has none. */
+const mockOurs = (a: MockSteamGame) => a.state === "managed" || a.state === "unsynced";
+
+/** Steam's games, their state from the entry and whether it syncs by itself. */
 const mockSteamGames = (): MockSteamGame[] =>
   steamCloudApps.map((x) => {
     const g = overview.games.find((y) => y.key === x.key);
-    return { ...x, state: g ? (mockStore(g)?.mode ?? x.state) : x.state };
+    if (!g) return x;
+    return { ...x, state: mockOurs(x) ? (g.autoSync ? "managed" : "unsynced") : g.autoSync ? "backup" : "steam" };
   });
 
 /** Steam's games as the backend lists them. */
-const mockSteamApps = (): SteamCloudApp[] => mockSteamGames().map((a) => ({ appid: a.appid, name: a.name, key: a.key, state: a.state, shown: mockSteamShown(a) }));
+const mockSteamApps = (): SteamCloudApp[] => mockSteamGames().map((a) => ({ appid: a.appid, name: a.name, key: a.key, shown: mockSteamShown(a) }));
 
 function mockSteamStatus(key: string): SteamCloudStatus {
   const a = mockSteamGames().find((x) => x.key === key) ?? { appid: 0, name: "", key, state: "backup", hasCloud: true, on: true, synced: true };
   const shown = mockSteamShown(a);
   const givesBack = mockGivesBack(a);
-  const ours = a.state === "managed" || a.state === "unsynced";
+  const ours = mockOurs(a);
   return {
-    mode: a.state,
     shown,
     first: {
       none: givesBack || (ours && shown.cloudChoices) ? "giveBack" : null,
@@ -1703,11 +1711,14 @@ const mockNoWrapper = new Set<string>();
 
 /** `GameView.store` of a game in the mock library. */
 function mockStore(g: GameView): GameView["store"] {
-  const a = steamCloudApps.find((x) => x.key === g.key);
-  if (!a) return null;
-  const managed = a.state === "managed" || a.state === "unsynced";
-  const mode = managed ? (g.autoSync ? "managed" : "unsynced") : g.autoSync ? "backup" : "steam";
-  return { appid: a.appid, mode, wrapper: managed && !mockNoWrapper.has(g.key) };
+  const a = mockSteamGames().find((x) => x.key === g.key);
+  return a ? { appid: a.appid, wrapper: mockOurs(a) && !mockNoWrapper.has(g.key), shown: mockSteamShown(a) } : null;
+}
+
+/** How another device's newer saves of one of Steam's games get here (`comes`, core standing.rs). */
+function mockComes({ shown, wrapper }: NonNullable<GameView["store"]>): Comes {
+  if (shown.syncs === "steamCloud" || shown.syncs === "steamCloudAgain") return "bySteam";
+  return shown.syncs !== "ludonimbus" ? "byHand" : wrapper ? "atLaunch" : "inBackground";
 }
 
 /**
@@ -1920,7 +1931,8 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       for (const g of o.games) {
         g.store = mockStore(g);
         // Like overview.rs: Steam's own games say Steam installed them.
-        if (g.store) g.installedBy = "steam";
+        if (g.store) Object.assign(g, { installedBy: "steam", comes: mockComes(g.store) });
+        if (o.paused && (g.comes === "atLaunch" || g.comes === "inBackground")) g.comes = "paused";
       }
       markCurrent(o);
       o.collections = mockCollections();
@@ -2628,7 +2640,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       const plan = mockMigration(req);
       const target = overview.games.find((g) => g.key === req.target);
       const store = target ? mockStore(target) : null;
-      plan.steamCloud = !!store && store.mode !== "managed" && store.mode !== "unsynced";
+      plan.steamCloud = !!store?.shown.mayAsk;
       return delay<TransferPlan>(plan, 500);
     }
     case "migration_blockers": {

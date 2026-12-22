@@ -21,10 +21,13 @@ use ludonimbus_core::cloud::v2::GameRecord;
 use ludonimbus_core::cloud::{Cloud, CloudGame};
 use ludonimbus_core::config::{self, AppConfig, CloudConfig, GameEntry};
 use ludonimbus_core::join::{self, Fit};
+use ludonimbus_core::localapi::Busy;
+use ludonimbus_core::news::{self, Round, Told};
 use ludonimbus_core::snapshot::{self, Trigger};
+use ludonimbus_core::standing::Comes;
 use ludonimbus_core::switch::{self, SaveKind};
 use ludonimbus_core::sync::{self, Ctx, Outcome, Resolution, Skip, Status};
-use ludonimbus_core::versions;
+use ludonimbus_core::{state, versions};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -583,8 +586,9 @@ fn pc_first(root: &Path) {
 }
 
 /// A version written by a newer game on the other platform: not taken by a
-/// sync nobody chose when the rule says an older game can't load it, taken
-/// when chosen. Older and unknown versions go as ever.
+/// sync nobody chose when the rule says an older game can't load it, and the
+/// user is told that it waits; taken when chosen. Older and unknown versions
+/// go as ever.
 fn version_guard(p1: &Device, s1: &Device) {
     // The Switch is at 1.6.9 again (its game is older), the PC at 1.6.16.
     s1.farm("Farm_1", "<SaveGame>switch, old game</SaveGame>", "1.6.9");
@@ -608,6 +612,23 @@ fn version_guard(p1: &Device, s1: &Device) {
     assert!(sync::too_new(&game, Some("1.6.9"), "pc:steam", Some("1.6.16")));
     assert!(!sync::too_new(&game, Some("1.6.9"), "console:switch", Some("1.6.16")), "the same platform's versions aren't compared");
     assert!(!sync::too_new(&game, None, "pc", Some("1.6.16")) && !sync::too_new(&game, Some("1.6.9"), "pc", None));
+    // Online auto-sync leaves it too, and the user is told that it waits for
+    // them, whether the game is closed here or open.
+    let online = |on: bool| state::update_game(&s1.key, |g| g.auto = on).unwrap();
+    online(true);
+    let closed = Round { quiet: [s1.key.clone()].into(), full: true, ..Default::default() };
+    let open = Round { up: [s1.key.clone()].into(), asked: [s1.key.clone()].into(), ..Default::default() };
+    for round in [closed, open] {
+        let (busy, told) = (Busy::default(), Mutex::new(None));
+        news::round(&ctx, &Mutex::default(), &round, &|k| busy.begin(k), &|t| {
+            if let Told::Checked { report, comes, .. } = t {
+                *told.lock().unwrap() = Some((report.head.as_ref().unwrap().id.clone(), comes));
+            }
+        });
+        assert_eq!(told.into_inner().unwrap(), Some((newer.clone(), Comes::ByHand)), "{round:?}");
+    }
+    assert_eq!(s1.read_farm("Farm_1").as_deref(), Some("<SaveGame>switch, old game</SaveGame>"));
+    online(false);
     // Chosen: taken.
     assert_eq!(pulled(s1.sync_with(Resolution::UseCloud(None))), newer);
     assert_eq!(s1.read_farm("Farm_1").as_deref(), Some("<SaveGame>pc, new game</SaveGame>"));

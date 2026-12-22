@@ -85,6 +85,8 @@ export const format = {
     empty: "暂无存档",
     error: "出错",
   },
+  /** `synced`，但这个游戏 Ludonimbus 只备份（syncRule.ts 的 `gameStatus`）。 */
+  backedUp: "已备份",
   /** `savesMissing` while other saves of the game are here. */
   someMissing: "本机少了部分存档",
   outcome: {
@@ -104,14 +106,14 @@ export const format = {
   },
   /** Why a sync left a newer version in the cloud (sync::Skip). */
   skip: {
-    steamCloud: "这个游戏的同步交给 Steam 云，Ludonimbus 只备份",
+    steamCloud: "Ludonimbus 只备份这个游戏的存档，同步时不往里写",
     steamCloudUnsure: "没能确认这个游戏的 Steam 云存档是否还关着，能确认之前只上传",
     xboxContainers: "写入 Xbox 版是实验性的，要你自己点同步",
     tooNew: (version: string) => `它是游戏 ${version} 存的，比这里的新`,
     notByItself: "不经 Steam 启动的游戏，要你自己点同步",
   },
   health: {
-    ok: "从 Steam 启动时会自动同步",
+    ok: "从 Steam 启动时经过 Ludonimbus",
     disabled: "未启用：从 Steam 启动时不会自动同步",
     notLinked: "没有关联 Steam 快捷方式",
     noSteam: "没有找到 Steam",
@@ -260,7 +262,7 @@ export const bulk = {
 export const convert = {
   title: "存档转换",
   subtitle: (n: number) => `${n} 个游戏可以转换`,
-  hint: "把一个游戏某个版本的存档用到另一个版本：别的商店的、Switch 的存档转到 Steam 版最常见。列出的是存档能通用的版本：格式相同，或者有转换规则的。存档文件完全一样的版本（比如 Switch、Ryujinx 和 Eden）不用转换，在游戏页的「存档」里直接选那一份用。两个版本都不用加进游戏库；写入前会先留一份目标现在的存档，可以撤销。转完的 Steam 版照常由 Steam 云同步。\n存档格式不同、有转换规则的两个版本，转换过一次以后可以在游戏页的「同步」里打开，之后每次同步自动转换。",
+  hint: "把一个游戏某个版本的存档用到另一个版本：别的商店的、Switch 的存档转到 Steam 版最常见。列出的是存档能通用的版本：格式相同，或者有转换规则的。存档文件完全一样的版本（比如 Switch、Ryujinx 和 Eden）不用转换，在游戏页的「存档」里直接选那一份用。两个版本都不用加进游戏库；写入前会先留一份目标现在的存档，可以撤销。转换不改变 Steam 版由谁同步。\n存档格式不同、有转换规则的两个版本，转换过一次以后可以在游戏页的「同步」里打开，之后每次同步自动转换。",
   search: "搜索游戏",
   noMatch: "没有匹配的游戏",
   emptyTitle: "还没有能转换的游戏",
@@ -383,7 +385,7 @@ export const cloudFound = {
   intro: "勾选要加进游戏库的游戏。本机已有的进度不会被覆盖。",
   willTake: "取回云端的存档",
   willCompare: "本机也有存档：导入后对比",
-  willSteam: "加进来；Steam 云管着的存档不动",
+  willSteam: "加进来，不动它现在的存档",
   chosen: (n: number, total: number) => `已选 ${n} / ${total}`,
   importN: (n: number) => `导入 ${n} 个`,
   /** 开始导入以后：对话框的标题、走到哪儿了。 */
@@ -435,8 +437,10 @@ export const savelib = {
   syncRow: "同步",
   syncHint:
     "用线连着的，同步同一份进度。点开关打开或关闭。\n默认打开：同一个版本在你的各台设备之间，和存档通用的其他版本、其他平台（比如 Switch 和模拟器）。别的商店的版本可以自己打开。\n存档格式不同的版本（比如星露谷物语的 PC 版和 Switch 版）默认不打开：先手动转换一次，之后就能打开，每次同步自动转换。\n两边进度不一样时由你选，不会直接覆盖。",
-  syncRowSteam: "同步交给 Steam 云",
-  syncHintSteam: "这个版本在你的设备之间的同步交给 Steam 云，Ludonimbus 不同步它。它的 Steam 云存档关着时没有谁同步它，下面的「Steam 云存档」一栏会说明。要和别的版本同步，先在那一栏选「同步」。",
+  /** 这个版本不由 Ludonimbus 在设备之间同步时：Steam 云在同步，或者不是（说不准时也算）。 */
+  syncRowSteam: "由 Steam 云同步",
+  syncRowNotOurs: "Ludonimbus 没在同步",
+  syncHintSteam: "Ludonimbus 现在不在你的设备之间同步这个版本。有没有谁在同步它，下面的「Steam 云存档」一栏会说明。要和别的版本同步，先在那一栏选「同步」。",
   hereOnly: (name: string) => `${name}（这台设备）`,
   hereOn: "这台设备在和其他设备同步。关掉后，进度只留在这台设备上，云端照样备份",
   hereOff: "这台设备没有同步：进度只留在这台设备上，云端照样备份。打开后接着和其他设备同步",
@@ -463,7 +467,7 @@ export const savelib = {
     convert: { tag: "先转换一次", title: (name: string) => `${name}的存档格式不同。先用「存档转换」手动转换一次，进游戏看看没问题，就能在这里打开同步` },
     xbox: { tag: "从 Xbox 版打开", title: () => "Xbox 版把存档放在自己的容器里，要在装了 Xbox 版的电脑上，从 Xbox 版的页面打开同步", action: "打开 Xbox 版" },
     format: { tag: "不通用", title: (name: string) => `没有规则说明${gap(name)}的存档这里能用，不能同步`, action: "" },
-    steamCloud: { tag: "Steam 云", title: () => "Steam 版的同步交给 Steam 云，Ludonimbus 不同步它。先把 Steam 版改成「同步」，才能和别的版本同步", action: "去改" },
+    steamCloud: { tag: "先改成同步", title: () => "Ludonimbus 现在不同步 Steam 版。先把 Steam 版改成「同步」，才能和别的版本同步", action: "去改" },
   },
   waitTag: "待同步",
   waitDevice: (name: string) => `${name} 的游戏库里有这个游戏，在那台设备上同步一次后就能连上`,
@@ -484,7 +488,7 @@ export const savelib = {
   autoTagTitle: "联网自动同步：其他设备的新进度会自动取回",
   autoBlocked: {
     noCloud: "先连接云盘",
-    steamCloud: "这个游戏的同步交给 Steam 云",
+    steamCloud: "Ludonimbus 现在不同步这个游戏",
     xboxApp: "Xbox 应用的存档不会自动写入",
     manual: "这台设备上这个游戏是手动同步",
     notSynced: "先同步一次，云端才有它的存档",
@@ -513,10 +517,10 @@ export const savelib = {
   unlinked: "已拆成单独的游戏",
   notAdded: "未加入",
   addInstallTitle: (store: string): string =>
-    store === "steam" ? "加入游戏库，之后存档可以跨平台用到这个版本。Steam 云照旧同步它，Ludonimbus 备份它的存档，从不写入。" : "加入游戏库，之后存档可以跨平台用到这个版本",
+    store === "steam" ? "加入游戏库，之后存档可以跨平台用到这个版本。有 Steam 云的，Ludonimbus 只备份，不会自己往里写；没有的由 Ludonimbus 同步。" : "加入游戏库，之后存档可以跨平台用到这个版本",
   installAdded: (store: string) => `已加入 ${store} 版`,
   notAddedSection: "本机装着、还没加入的",
-  cloudBannerText: "存档和游戏时间都在云端。恢复到本机后就能接着玩，并保持同步；备份过游戏本体的话可以直接从云端安装。",
+  cloudBannerText: "存档和游戏时间都在云端。恢复到本机后就能接着玩；备份过游戏本体的话可以直接从云端安装。",
   addHere: "从云端恢复…",
   installFromCloud: "从云端安装游戏",
   gameBackup: "云端的游戏本体备份",
@@ -538,7 +542,7 @@ export const savelib = {
   crossTo: (label: string) => `本机的 ${label} 版（跨平台）`,
   restoreSafe: "存档写到这个游戏放存档的地方；本机已有别的进度时不会覆盖，先给你看两边",
   /** 恢复到游戏库里存档通用的另一个版本（Switch 的存档到重编译版）：打开两边的同步。 */
-  restoreVersion: "两个版本的存档通用，恢复后一直同步；本机已有别的进度时不会覆盖，先给你看两边",
+  restoreVersion: "两个版本的存档通用，恢复后连在一起，同步同一份进度；本机已有别的进度时不会覆盖，先给你看两边",
   restoreNeedsProgram: "本机没找到能用这份存档的程序：点「选择程序…」选模拟器，或者存档通用的重编译版",
   noSavesOf: (label: string) => `云端还没有 ${label} 的存档，先在那边同步一次`,
   severalOf: (label: string) => `${label} 有几个使用者的存档：在「同步」一行里打开要用的那一个`,
@@ -835,7 +839,7 @@ export const handheld = {
   quitHelp: "关掉大屏幕模式回到桌面界面；Ludonimbus 照常在托盘里同步。",
   start: "开始游戏",
   starting: (name: string) => `正在启动《${name}》…`,
-  startHint: "从 Steam 加入的游戏经 Steam 启动；其他的经 Ludonimbus 的启动程序启动，开始前和退出后都会同步。",
+  startHint: "从 Steam 加入的游戏经 Steam 启动；其他的经 Ludonimbus 的启动程序启动，自动同步开着时，开始前和退出后都会同步。",
   sounds: "界面音效",
   layout: "按键图标",
   layouts: { auto: "跟着手柄", xbox: "Xbox", playstation: "PlayStation", nintendo: "Nintendo", deck: "Steam Deck" },
@@ -912,7 +916,7 @@ export const handheld = {
     deviceLeadNamed: (name: string) => `这台设备是 ${name}。下面这些以后都能在设置里改。`,
     steamWhy: "在 Steam 游戏模式里，从游戏库直接打开 Ludonimbus。",
     deckyWhy: "在游戏模式的快捷菜单里看存档状态、立即同步、处理冲突。",
-    doneFirst: "第一份备份已经在云盘里。以后从 Steam 启动时自动同步，退出后上传。",
+    doneFirst: "第一份备份已经在云盘里。",
     doneReady: "随时在菜单的「添加游戏」里加更多游戏。",
     doneNoCloud: "存档暂时只在这台设备上。随时可以在游戏库或设置里连接云盘。",
   },
@@ -1223,7 +1227,10 @@ export const steamUse = {
     cantRead: "Steam 可能正在写它的设置文件，一般过一会儿就好，这里会自己更新。",
     notWritten: "Steam 退出时才写它的设置文件：连上 Steam 插件，或者完全退出一次 Steam，就能确认。",
   },
-  /** 游戏页「Steam 云存档」一栏的说明，也用在列表的提示和改完以后的消息里（steamCloudBack.ts 的 `steamNotice`）。 */
+  /**
+   * 游戏页「Steam 云存档」一栏的说明，也用在列表的提示和改完以后的消息里（steamCloudBack.ts 的 `steamNotice`）。
+   * 不写「上面」「下面」：`…Hint` 也显示在游戏页最上面和游戏库的列表里。
+   */
   notice: {
     /** 没有谁同步它：Steam 云为什么没在同步（`why`），Ludonimbus 在做什么（`we`）。 */
     nobody: (why: string, we: string) => `现在没有谁同步这个游戏：${why}，${we}`,
@@ -1232,26 +1239,26 @@ export const steamUse = {
     /** 改成「同步」停在一半：Steam 云已经为 Ludonimbus 关掉，游戏还是「备份」或「不备份」（#344）。 */
     halfway: (why: string) => `现在没有谁同步这个游戏：改成「同步」时停在了一半，${why}`,
     halfwayUnsure: (why: string) => `可能没有谁同步这个游戏：改成「同步」时停在了一半，没能确认它的 Steam 云存档是否还关着（${why}）`,
-    halfwayHint: "在上面选「同步」接着改，由 Ludonimbus 同步；或者重新打开它的 Steam 云存档，由 Steam 云同步。",
-    halfwayHintNoPlugin: "在上面选「同步」接着改，由 Ludonimbus 同步；或者到 Steam 里重新打开它的云存档（属性 → 通用），由 Steam 云同步。",
+    halfwayHint: "在游戏页的「Steam 云存档」一栏选「同步」接着改，由 Ludonimbus 同步；或者重新打开它的 Steam 云存档，由 Steam 云同步。",
+    halfwayHintNoPlugin: "在游戏页的「Steam 云存档」一栏选「同步」接着改，由 Ludonimbus 同步；或者到 Steam 里重新打开它的云存档（属性 → 通用），由 Steam 云同步。",
     allOffToo: "Steam 云对所有游戏都关着：要由它同步，还得在 Steam 的设置 → 云里打开。",
     /** 还是「同步」，但说不准 Steam 云是否还关着。 */
     uploadsOnly: (why: string) => `没能确认这个游戏的 Steam 云存档是否还关着（${why}）。能确认之前只上传，不下载别的设备的新存档`,
     uploadsOnlyHint: "两边同时同步同一个游戏会互相覆盖，所以能确认之前，Ludonimbus 只上传这里的新存档，不往这里写别的设备的。确认它关着了，就照常同步。",
     /** 「备份」「不备份」：Steam 云开没开说不准。 */
     unsure: (why: string) => `没能确认这个游戏的 Steam 云存档是否开着（${why}）。如果关着，现在就没有谁同步它`,
-    unsureHint: "确认它关着的话，在上面选「同步」由 Ludonimbus 同步，或者在 Steam 里打开它（属性 → 通用）。",
+    unsureHint: "确认它关着的话，在游戏页的「Steam 云存档」一栏选「同步」，由 Ludonimbus 同步，或者在 Steam 里打开它（属性 → 通用）。",
     /** 还是「同步」，但它的 Steam 云存档打开了：下次同步前会查到，改成「备份」。 */
     again: "这个游戏的 Steam 云存档开着：下次同步时会改成「备份」，由 Steam 云同步",
-    againHint: "两边同时同步同一个游戏会互相覆盖，所以 Steam 云开着时 Ludonimbus 只备份。想由 Ludonimbus 同步，先在 Steam 里关掉它的云存档（属性 → 通用）；已经改成「备份」了，就再选一次「同步」。",
-    stoppedHint: "以前的版本停止「同步」时，没有把它交还给 Steam 云。在上面重新选：「同步」由 Ludonimbus 接着同步；「备份」「不备份」把它交还给 Steam 云，要重新打开它的云存档（没连上 Steam 插件时，由你到 Steam 里打开），选「备份」时 Ludonimbus 另存一份历史。",
+    againHint: "两边同时同步同一个游戏会互相覆盖，所以 Steam 云开着时 Ludonimbus 只备份。想由 Ludonimbus 同步，先在 Steam 里关掉它的云存档（属性 → 通用）；已经改成「备份」了，就在游戏页的「Steam 云存档」一栏再选一次「同步」。",
+    stoppedHint: "以前的版本停止「同步」时，没有把它交还给 Steam 云。在游戏页的「Steam 云存档」一栏重新选：「同步」由 Ludonimbus 接着同步；「备份」「不备份」把它交还给 Steam 云，要重新打开它的云存档（没连上 Steam 插件时，由你到 Steam 里打开），选「备份」时 Ludonimbus 另存一份历史。",
     /** Steam 云关着，不是为 Ludonimbus 关的：用户自己关的，或者没有 Steam 插件时交还以后还没打开。只提示，不替用户改。 */
-    offHint: (turnOn: string) => `要在设备之间同步，在上面选「同步」，由 Ludonimbus 同步；或者${turnOn}Ludonimbus 不会替你打开。刚在 Steam 里改过的话，Steam 可能过一会儿、或者退出时才记下，这里到那时才变。`,
+    offHint: (turnOn: string) => `要在设备之间同步，在游戏页的「Steam 云存档」一栏选「同步」，由 Ludonimbus 同步；或者${turnOn}Ludonimbus 不会替你打开。刚在 Steam 里改过的话，Steam 可能过一会儿、或者退出时才记下，这里到那时才变。`,
     turnOn: "在 Steam 里打开它的云存档（属性 → 通用）。",
     turnAllOn: "在 Steam 的设置 → 云里打开 Steam 云，再看一下这个游戏自己的开关（属性 → 通用）。",
-    noCloudHint: "要在设备之间同步，在上面选「同步」，由 Ludonimbus 同步。",
+    noCloudHint: "要在设备之间同步，在游戏页的「Steam 云存档」一栏选「同步」，由 Ludonimbus 同步。",
   },
-  /** 游戏页最上面的一句，和「自动同步」按选项说的不一样时（steamCloudBack.ts 的 `steamRule`）。 */
+  /** 游戏页最上面的一句，和「自动同步」按选项说的不一样时（steamCloudBack.ts 的 `steamRule`）。`short` 用在存档库的列表里。 */
   rule: {
     uploadsOnly: "暂时只上传：没能确认 Steam 云是否关着",
     again: "Steam 云开着：下次同步时改成「备份」",
@@ -1259,6 +1266,7 @@ export const steamUse = {
     nobody: "现在没有谁同步",
     kept: "，Ludonimbus 存历史",
     notKept: "，Ludonimbus 也不备份",
+    short: { uploadsOnly: "只上传", again: "Steam 云", unsure: "说不准", nobody: "没有在同步" },
   },
   /** 几句话连成一段（英文之间有空格）；没有句号结尾的先用 `stop` 加上。 */
   sentences: (first: string, ...more: string[]) => [first, ...more].join(""),
@@ -1466,8 +1474,8 @@ export const addToSteam = {
   noAccount: "Steam 里还没有登录过的账号",
   addedOne: (name: string) => `已加入 Steam：${name}`,
   addedMany: (n: number) => `已把 ${n} 个游戏加入 Steam`,
-  intro: (n: number) => `在 Steam 里创建${n > 1 ? `这 ${n} 个游戏` : "这个游戏"}的快捷方式，从 Steam 启动时自动同步存档。`,
-  introHint: "从 Steam 启动时会先经过 Ludonimbus：开始前拉取云端存档，退出后上传。Steam 里的游戏时长、截图和手柄设置照常可用。",
+  intro: (n: number) => `在 Steam 里创建${n > 1 ? `这 ${n} 个游戏` : "这个游戏"}的快捷方式，从 Steam 启动时也能自动同步存档。`,
+  introHint: "从 Steam 启动时会先经过 Ludonimbus：自动同步开着的游戏，开始前取回云端的新存档，退出后上传。Steam 里的游戏时长、截图和手柄设置照常可用。",
   account: "Steam 账号",
   autoArt: "自动配封面",
   autoArtOn: "从 SteamGridDB 选评分最高的封面、背景、Logo 和图标，已经选过的不会被替换。",
@@ -1822,7 +1830,7 @@ export const game = {
   foundNewTitle: "找到了新的位置",
   foundTitle: "找到了游戏位置",
   foundNear: "在原位置附近找到了：",
-  foundNearHint: "改用这个位置吗？如果新文件夹里没有存档，下次启动时会自动从云端恢复。",
+  foundNearHint: "改用这个位置吗？如果新文件夹里没有存档，之后可以从云端恢复。",
   foundExe: (name: string) => `在本机找到了「${name}」的游戏程序：`,
   foundExeHint: "使用这个位置吗？之后就能判断游戏是否在运行，也可以加入 Steam。",
   foundIn: (name: string, emulator: string) => `在本机找到了「${name}」，用 ${emulator} 运行：`,
@@ -1876,7 +1884,7 @@ export const game = {
   lastError: (e: string) => `上次同步出错：${e}`,
   pending: (n: number) => `有 ${n} 个版本等待上传（云端恢复访问后自动上传）。`,
   steamTitle: "Steam 自动同步",
-  steamOn: "已启用：从 Steam 启动时会自动同步存档",
+  steamOn: "已启用：从 Steam 启动时先经过 Ludonimbus",
   steamOff: "已恢复原来的 Steam 快捷方式",
   repaired: "快捷方式已修复",
   repair: "一键修复",
@@ -1912,12 +1920,14 @@ export const game = {
     done: "Steam 里的名字也改好了",
     update: "改过来",
   },
-  steamHint: "开启后，Steam 快捷方式会通过 Ludonimbus 启动游戏：启动前拉取云端存档，退出后上传。快捷方式里只记录游戏 id，游戏路径由 Ludonimbus 管理，模拟器更新不需要改 Steam。",
-  addSteamHint: "一键在 Steam 里创建快捷方式：从 Steam 启动就会自动同步存档，还能用 Steam 的游戏时长、截图和手柄设置。",
+  steamHint: "开启后，Steam 快捷方式会通过 Ludonimbus 启动游戏：自动同步开着时，启动前取回云端的新存档，退出后上传。快捷方式里只记录游戏 id，游戏路径由 Ludonimbus 管理，模拟器更新不需要改 Steam。",
+  addSteamHint: "一键在 Steam 里创建快捷方式：自动同步开着时，从 Steam 启动就会同步存档，还能用 Steam 的游戏时长、截图和手柄设置。",
   addSteamNeedsExe: "设置好游戏程序后，可以一键加入 Steam。",
   addSteam: "加入 Steam…",
   /** 游戏页 Steam 卡片的一行：从 Steam 启动现在会怎样。 */
   steamStateOn: "从 Steam 启动时，先取回云端的新存档；退出后上传。",
+  /** 同上，但启动时不会自己取回：关了自动同步，或者是 Xbox 应用的存档。 */
+  steamStateThrough: "从 Steam 启动时经过 Ludonimbus。存档怎么同步，看这一页最上面。",
   steamStateOff: "已关闭：Steam 快捷方式恢复了原样，从 Steam 启动不再同步。",
   startFromSteam: "从 Steam 启动",
   startFromSteamTitle: "经 Steam 启动这个游戏，开始前和退出后都会同步",
@@ -2128,7 +2138,6 @@ export const addGame = {
   bigSaves: "存档很大，可能含有缓存",
   localSaves: (n: number) => `本机有 ${n} 个存档文件`,
   noProgram: "没有找到游戏程序（可能已卸载）。存档照样能同步，以后可以在详情页设置游戏位置。",
-  steamCloudInstalled: "Steam 已安装这个游戏，Steam 云在同步它的存档",
   steamCloudFolder: "存档都在 Steam 云的文件夹里",
   pickSaves: "找存档位置…",
   steamUnknown: (n: number) => `${n} 个游戏还不知道存档位置，点右边的「找存档位置…」`,
@@ -2148,8 +2157,8 @@ export const addGame = {
   groupReadyHint: "已经知道存档在哪里：内置规则或 Ludusavi 数据库。",
   groupNeeds: (n: number) => `需要指定存档位置（${n}）`,
   groupNeedsHint: "Ludonimbus 还不知道这些游戏把存档放在哪里，点「找存档位置」，从建议里勾选。",
-  groupCloud: (n: number) => `Steam 云已经在同步（${n}）`,
-  groupCloudHint: "一般不需要再添加，想跨平台备份也可以勾选",
+  groupCloud: (n: number) => `有 Steam 云的（${n}）`,
+  groupCloudHint: "它们的 Steam 云开着时，一般不需要再添加；想跨平台备份也可以勾选",
   groupRegistry: (n: number) => `存档在注册表里（${n}）`,
   groupRegistryHint: "暂不支持同步注册表",
   groupLeftover: (n: number) => `只找到存档，游戏没装（${n}）`,
@@ -2204,6 +2213,7 @@ export const addGame = {
     savesUnknownHint: "打开游戏后在「设置」里找存档位置：Ludonimbus 会按游戏引擎、Steam 和 Ludusavi 数据库给出建议，也可以玩一下再找。",
     steamOwn: "Steam 自己的游戏：在它的「设置」里选不备份、备份或同步",
     inSteam: "已经加入 Steam：从 Steam 启动时自动同步",
+    inSteamOnly: "已经加入 Steam",
     steamWhy: "加入 Steam 以后，从 Steam 启动时自动同步存档",
     noProgram: "没有游戏程序，加不进 Steam",
     cover: "封面",
@@ -2395,7 +2405,7 @@ export const achievements = {
 /** 写进本机的方针（docs/archive/plan-positioning.md）：同步、和云端不一样的游戏、全部同步、通知。 */
 export const policy = {
   notifySetting: "云端有更新时通知",
-  notifySettingHint: "Ludonimbus 在托盘里时，不经 Steam 启动的游戏在云端有了更新的存档（别的设备玩过），弹一条系统通知。点一下打开这个游戏，按「同步」。游戏正开着而别的设备上有更新的进度时也会说；Steam Deck 的游戏模式里由 Decky 插件用 Steam 的通知说。",
+  notifySettingHint: "Ludonimbus 在托盘里时，不会自己取回新存档的游戏（比如不经 Steam 启动的）在云端有了更新的存档（别的设备玩过），弹一条系统通知。点一下打开这个游戏，按「同步」。游戏正开着而别的设备上有更新的进度时也会说；Steam Deck 的游戏模式里由 Decky 插件用 Steam 的通知说。",
   playingSetting: "玩的时候也备份",
   playingSettingHint: "游戏存档后过一会儿上传一份，设备睡眠前也会。游戏没退出，别的设备也能接着玩。只读存档，不往游戏里写。",
   differ: (n: number) => `${n} 个游戏和云端不一样`,
@@ -2484,12 +2494,11 @@ export const syncRule = {
     off: "只在你点时同步",
     steamLaunch: "从 Steam 启动时同步，退出时上传",
     background: "不玩时同步，退出时上传",
-    steamCloud: "同步交给 Steam 云，Ludonimbus 存历史",
+    steamCloud: "由 Steam 云同步，Ludonimbus 存历史",
     onExit: "退出时上传，别的设备的更新由你点同步",
     online: "退出时上传，别的设备的新进度自动取回",
     byHand: "你点「同步」时上传",
-    none: "不备份：同步交给 Steam 云，Ludonimbus 不存历史",
-    unsynced: "Ludonimbus 没在同步，也不备份",
+    none: "不备份：由 Steam 云同步，Ludonimbus 不存历史",
   },
   short: {
     paused: "已暂停",
@@ -2502,7 +2511,6 @@ export const syncRule = {
     // Not 「手动」: the switch is on, only the game's program is missing (「手动」 is the switch off).
     byHand: "待选程序",
     none: "不备份",
-    unsynced: "没有在同步",
   },
   hint: {
     paused: "这台设备暂停了同步：不上传也不下载。玩过的存档先存在本机，继续同步后上传。",
@@ -2510,14 +2518,18 @@ export const syncRule = {
     steamLaunch:
       "从 Steam 启动时，启动包装器先下载云端这个版本更新的存档，游戏退出后上传。不经 Steam 启动时，退出后只上传。换之前这里的存档会先保留，可以撤销。",
     background: "这个 Steam 游戏不经启动包装器：游戏没在运行时，Ludonimbus 在后台下载云端这个版本更新的存档；游戏退出后上传。",
-    steamCloud: "这个游戏的存档交给 Steam 云同步。Ludonimbus 在游戏退出后另存一份历史，从不写进存档。它的 Steam 云存档关着时没有谁同步它，游戏页的「Steam 云存档」一栏会说明。",
-    onExit: "游戏退出后，托盘里的 Ludonimbus 上传新存档。别的设备玩过时这里显示「云端有更新」，按「同步」才换过来。加入 Steam 后，从 Steam 启动时会自己同步。",
+    steamCloud: "这个游戏的 Steam 云存档开着，由它在设备之间同步。Ludonimbus 在游戏退出后另存一份历史，不会自己往存档里写。",
+    onExit: "游戏退出后，托盘里的 Ludonimbus 上传新存档。别的设备玩过时这里显示「云端有更新」，按「同步」才换过来。",
     online:
       "开着联网自动同步：游戏退出后上传；和这台设备连在一起的设备（游戏页的「同步」一行）玩过以后，Ludonimbus 在后台把新进度取回来。只在游戏关掉两分钟以后、这里的存档没改过时才写入，换之前的存档留着，游戏页可以撤销。两边都改过时不动，等你选。",
     byHand: "还不知道这个游戏的程序，Ludonimbus 看不到它什么时候退出。在「设置」页签里选上游戏程序后，退出时会自己上传。",
-    none: "这个 Steam 游戏选了「不备份」：同步交给 Steam 云，Ludonimbus 不备份也不同步它的存档。它的 Steam 云存档关着时没有谁同步它，游戏页的「Steam 云存档」一栏会说明。以前备份的历史还在云端，「存档」页签里能看到。按「重新备份」改回来。",
-    unsynced:
-      "Ludonimbus 现在不同步也不备份这个 Steam 游戏。有没有谁在同步它，游戏页的「Steam 云存档」一栏会说明，在那里重新选。以前备份的历史还在云端。",
+    none: "这个 Steam 游戏选了「不备份」：它的 Steam 云存档开着，由它在设备之间同步，Ludonimbus 不备份也不同步它的存档。以前备份的历史还在云端，「存档」页签里能看到。按「重新备份」改回来。",
+  },
+  /** 接在 `hint.onExit` 后面：从 Steam 启动时会怎样，按这个游戏的情况选一句。 */
+  onExitMore: {
+    notInSteam: "加入 Steam 后，从 Steam 启动时会自己同步。",
+    inSteam: "它从 Steam 启动时现在不经过 Ludonimbus，启动前不同步；在游戏页的 Steam 一栏里改好以后就会。",
+    xbox: "写进 Xbox 应用的存档总是由你点，从 Steam 启动时也一样。",
   },
 };
 
@@ -2526,7 +2538,8 @@ export const hub = {
   pending: "待处理",
   pendingTitle: "要你决定的：冲突、本机存档不见了、别的设备有更新、出错、快捷方式要修",
   version: (label: string, status: string) => `${label}：${status}`,
-  autoPulled: "从 Steam 启动时会同步",
+  /** 云端有更新、不用你动手时：它怎么到这里来（core standing.rs 的 `Comes`）。`paused`：暂停着同步，继续以后才会。 */
+  comes: { atLaunch: "从 Steam 启动时会同步", inBackground: "会在后台取回", paused: "已暂停", bySteam: "由 Steam 云同步" },
   updatedOn: (device: string) => `${device} 有更新`,
   uploading: "正在上传",
   activity: {

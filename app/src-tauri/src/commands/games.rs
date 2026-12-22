@@ -11,7 +11,7 @@ use ludonimbus_core::discover::{self, Located};
 use ludonimbus_core::snapshot::Trigger;
 use ludonimbus_core::state;
 use ludonimbus_core::sync::{self, Ctx};
-use ludonimbus_core::{games, join, ludusavi, placement, savelib, spec, steamcloud};
+use ludonimbus_core::{games, join, ludusavi, notices, placement, savelib, spec, steamcloud};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -103,8 +103,7 @@ pub async fn import_games(app: tauri::AppHandle, items: Vec<cloudimport::Item>) 
                 while crate::busy::is_busy(&g.key) && since.elapsed() < Duration::from_secs(60) {
                     std::thread::sleep(Duration::from_millis(200));
                 }
-                let running = ludonimbus_core::tr!("游戏正在运行，退出游戏后会自动同步", "The game is running; saves sync after you quit");
-                let _busy = hold_free(g, running)?;
+                let _busy = hold_free(g, notices::still_running(g))?;
                 sync::sync_with(ctx, g, resolution, Trigger::SyncNow, gate)
             },
             &|p| {

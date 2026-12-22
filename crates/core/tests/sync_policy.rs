@@ -18,6 +18,7 @@
 use ludonimbus_core::config::{self, AppConfig, CloudConfig, GameEntry, SteamLink};
 use ludonimbus_core::join::{self, Fit};
 use ludonimbus_core::snapshot::Trigger;
+use ludonimbus_core::standing::{Comes, Standing};
 use ludonimbus_core::sync::{self, Ctx, Outcome, Resolution, Skip, Status};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -182,7 +183,6 @@ fn background_syncs_only_upload(root: &Path) {
     // A game added to Steam that was started without Steam: the same. Its
     // next launch through Steam takes the newer version before it starts.
     a.change(|g| g.steam = Some(SteamLink { account: "1".into(), appid: 1, enabled: true, original: None, created: false }));
-    assert!(sync::pulls_by_itself(&a.entry()));
     held(a.sync(Trigger::Passive));
     assert_eq!(a.read(), "v2");
     pulled(a.sync(Trigger::PreLaunch));
@@ -202,7 +202,9 @@ fn background_syncs_only_upload(root: &Path) {
     assert!(matches!(b.sync(Trigger::Passive), Outcome::Conflict { .. }));
     assert_eq!(b.read(), "b5");
     assert_eq!(b.status(), Status::Conflict);
-    assert!(!sync::pulls_by_itself(&b.entry()));
+    // Nothing brings them to a game that isn't started through Steam.
+    let cfg = b.ctx().cfg;
+    assert_eq!(Standing::load(&cfg).comes(&b.entry()), Comes::ByHand);
 }
 
 fn only_the_same_version_shares_by_itself(root: &Path) {

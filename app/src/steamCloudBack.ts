@@ -116,11 +116,12 @@ export function steamNotice(shown: SteamCloudShown, viaPlugin = false): SteamNot
 }
 
 /**
- * How the game syncs, at the head of its page, where that isn't what its
- * choice alone would say (`syncRuleOf`, syncRule.ts). `null`: it is.
- * `nobody`: no one syncs it, as far as can be told.
+ * How the game syncs, where that isn't what its choice alone would say: a
+ * part of `syncRuleOf` (syncRule.ts), which is what the window asks. `null`:
+ * it is. `short`: for the library's list. `nobody`: no one syncs it, as far as
+ * can be told.
  */
-export function steamRule(shown: SteamCloudShown): { text: string; hint: string; nobody: boolean } | null {
+export function steamRule(shown: SteamCloudShown): { text: string; short: string; hint: string; nobody: boolean } | null {
   const notice = steamNotice(shown);
   if (!notice) return null;
   const { rule: r, sentences, stop } = msg().steamUse;
@@ -128,11 +129,11 @@ export function steamRule(shown: SteamCloudShown): { text: string; hint: string;
   const hint = sentences(stop(notice.text), notice.hint);
   switch (shown.syncs) {
     case "uploadsOnly":
-      return { text: r.uploadsOnly, hint, nobody: false };
+      return { text: r.uploadsOnly, short: r.short.uploadsOnly, hint, nobody: false };
     case "steamCloudAgain":
-      return { text: r.again, hint, nobody: false };
+      return { text: r.again, short: r.short.again, hint, nobody: false };
     default:
-      return { text: (shown.unsure ? r.unsure : r.nobody) + kept, hint, nobody: true };
+      return { text: (shown.unsure ? r.unsure : r.nobody) + kept, short: shown.unsure ? r.short.unsure : r.short.nobody, hint, nobody: true };
   }
 }
 

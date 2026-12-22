@@ -81,7 +81,7 @@ pub use publish::{drop_pending, flush_pending, upload_pending};
 pub(crate) use queue::anything_waits;
 pub use queue::{pending_keys, pending_metas, pending_zips, queue_files, queue_files_carrying, queued_bases, Foreign};
 pub(crate) use run::fresh;
-pub use run::{check, pulls_by_itself, sync, sync_with, upload};
+pub use run::{check, sync, sync_with, upload};
 pub(crate) use savelines::{flush_queue, resume, start_over_at, tell_devices, StartOver};
 pub use savelines::{line_kind, lines, other_saves, take_from, use_line, LineChoice, LineInfo, LineKind, LineMember, OtherSave};
 pub use versions::{

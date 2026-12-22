@@ -13,7 +13,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errorText, type GameDevices, type GameSync, type Outcome, type Overview, type PlatformMark as Mark, type SyncBlock, type SyncDevice, type SyncRow as Row, type SyncVersion } from "../api";
 import { outcomeText } from "../format";
 import { msg, useT } from "../i18n";
-import { steamCloudKeeps } from "../syncRule";
 import { useFlip } from "../useFlip";
 import { DeviceChip, learnDeviceKinds, PlatformMark } from "./kit";
 import { familyOf, variantLabel } from "./SaveLibrary";
@@ -121,7 +120,7 @@ export function useGameSync({ overview, current, disabled, onChanged, onOpen, on
   }, [current, reads]);
   // Read again when a sync changed where the game is, and when a version came or went.
   const family = members.map((m) => `${m.key}:${m.game?.lastSyncAt ?? ""}`).join("|");
-  const mode = `${game?.store?.mode ?? ""}/${game?.autoSync ?? ""}`;
+  const mode = `${game?.store?.shown.now ?? ""}/${game?.autoSync ?? ""}`;
   useEffect(() => void load(), [load, family, mode]);
   useEffect(() => {
     if (!reads) return setDevs(null);
@@ -152,8 +151,8 @@ export function useGameSync({ overview, current, disabled, onChanged, onOpen, on
     }
   };
 
-  // Steam Cloud syncs this version between the devices: Ludonimbus only keeps versions of its saves.
-  const bySteam = !!game && steamCloudKeeps(game);
+  // A game Steam installed that Ludonimbus isn't to sync between the devices: it keeps versions of its saves at most.
+  const bySteam = !!game?.store && game.store.shown.now !== "sync";
   const row = sync && ahead(sync.row, turning);
   const locked = disabled ? s.running : undefined;
   const busy = turning && (turning.id === "here" ? "here" : versionMark(turning.id));
@@ -289,7 +288,9 @@ export function useGameSync({ overview, current, disabled, onChanged, onOpen, on
   // first time, when the library says there is something to come.
   const others = nodes.length > 1 || (!!row && row.with !== "everyone");
   const expected = !sync && loading && (members.length > 1 || (devs?.devices.length ?? 0) > 0);
-  return { nodes, few, bySteam, loading: expected, shown: reads && (sync ? others : expected) };
+  // What the row is called: for a game that isn't Ludonimbus's to sync, who syncs it.
+  const title = !bySteam ? s.syncRow : game.store!.shown.syncs === "steamCloud" ? s.syncRowSteam : s.syncRowNotOurs;
+  return { nodes, few, bySteam, title, hint: bySteam ? s.syncHintSteam : s.syncHint, loading: expected, shown: reads && (sync ? others : expected) };
 }
 
 export type GameSyncState = ReturnType<typeof useGameSync>;
@@ -367,7 +368,7 @@ export function SyncRow({ sync }: { sync: GameSyncState }) {
     <section className={`gsync${sync.bySteam ? " by-steam" : ""}`} aria-label={s.syncRow}>
       <span className="gsync-label">
         {sync.bySteam && <Icon name="steam" size={14} />}
-        {sync.bySteam ? s.syncRowSteam : s.syncRow} <Hint text={sync.bySteam ? s.syncHintSteam : s.syncHint} />
+        {sync.title} <Hint text={sync.hint} />
       </span>
       <div className="gsync-list" ref={list}>
         {sync.nodes.map((n) => (

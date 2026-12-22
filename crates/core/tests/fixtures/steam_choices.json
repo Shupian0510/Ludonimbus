@@ -5,9 +5,22 @@
     "`games`: how Steam knows the game. `syncedHere`: it has Steam Cloud, and Steam synced it on this device. `notSyncedHere`: it has Steam Cloud, and Steam never synced it here. `noSteamCloud`: it has none.",
     "A value that isn't the same for all of them is an object with one for each of `games`; one that depends on the plugin has `withPlugin` and `noPlugin`. `only` says that a row is there with a plugin or without one alone. `defaults` goes for the `status` of every row that doesn't say otherwise.",
     "`syncs`: who really keeps the saves the same between devices: `ludonimbus`, `steam`, `nobody`, or `uploadsOnly` (Ludonimbus, but nothing comes here while it can't be told whether Steam Cloud is still off). What the page says is `status.shown.syncs`.",
-    "`choices`: the row each of the other choices leads to; what is done first is `status.first`. `fails`: one that can't be carried out, and changes nothing. `adds`: the row a game that isn't in the library yet is added as. `background`: the row it is in once the background looked at it, or a sync began, where that differs. `written`: the row once Steam wrote its settings files, where that differs. `found`: the row once Steam's folder is there again. `leaves`: what becomes of Steam Cloud when the game leaves the library; what the confirmation says of it is `status.leaving`."
+    "`choices`: the row each of the other choices leads to; what is done first is `status.first`. `fails`: one that can't be carried out, and changes nothing. `adds`: the row a game that isn't in the library yet is added as. `background`: the row it is in once the background looked at it, or a sync began, where that differs. `written`: the row once Steam wrote its settings files, where that differs. `found`: the row once Steam's folder is there again. `leaves`: what becomes of Steam Cloud when the game leaves the library; what the confirmation says of it is `status.leaving`.",
+    "`comes`: how another device's newer save gets here (`Comes`, standing.rs), by who syncs the game (`shown.syncs`) and how Steam starts it: `wrapped`, through the launch wrapper; `past`, past it, as its launch options were changed since; `unwrapped`, taken over to be synced in the background. With online auto-sync on, the background takes it wherever the wrapper doesn't. While syncing is paused on the device, neither does: `paused` in the place of both. The core's test starts the game and lets the background look in each of them, with online auto-sync on and off, and holds every sentence against what became of the save. `versions`: what a check may find in the cloud, and where that one gets here in another way than any does (`Comes::of`)."
   ],
-  "defaults": { "shown": { "allOff": false, "unsure": null }, "account": "on", "turnsOn": false },
+  "defaults": { "shown": { "allOff": false, "unsure": null, "mayAsk": true }, "account": "on", "turnsOn": false },
+  "comes": {
+    "ludonimbus": { "wrapped": "atLaunch", "past": "byHand", "unwrapped": "inBackground" },
+    "steamCloud": "bySteam",
+    "steamCloudAgain": "bySteam",
+    "others": "byHand"
+  },
+  "versions": [
+    { "is": "the game's own version, as any is", "platform": "pc:steam", "tooNew": null },
+    { "is": "its own, uploaded before versions had a platform", "platform": "", "tooNew": null },
+    { "is": "another version's, which syncs with it", "platform": "switch", "tooNew": null, "then": { "bySteam": "byHand" } },
+    { "is": "saved by a newer game than the one here", "platform": "pc:steam", "tooNew": "2.0", "then": { "atLaunch": "byHand", "inBackground": "byHand", "paused": "byHand", "bySteam": "byHand" } }
+  ],
   "rows": [
     {
       "at": "new",
@@ -98,7 +111,7 @@
       "games": ["syncedHere", "notSyncedHere"],
       "status": {
         "mode": "managed",
-        "shown": { "now": "sync", "cloudChoices": true, "cloud": "off", "syncs": "ludonimbus" },
+        "shown": { "now": "sync", "cloudChoices": true, "cloud": "off", "syncs": "ludonimbus", "mayAsk": false },
         "first": { "none": "giveBack", "backup": "giveBack", "sync": null },
         "synced": { "syncedHere": true, "notSyncedHere": { "withPlugin": true, "noPlugin": null } },
         "turnsOn": { "withPlugin": true, "noPlugin": false },
@@ -178,7 +191,7 @@
       "games": ["syncedHere"],
       "status": {
         "mode": "unsynced",
-        "shown": { "now": "unsynced", "cloudChoices": true, "cloud": "off", "syncs": "stopped" },
+        "shown": { "now": "unsynced", "cloudChoices": true, "cloud": "off", "syncs": "stopped", "mayAsk": false },
         "first": { "none": "giveBack", "backup": "giveBack", "sync": null },
         "synced": true,
         "turnsOn": { "withPlugin": true, "noPlugin": false },
@@ -226,7 +239,7 @@
       "games": ["notSyncedHere", "noSteamCloud"],
       "status": {
         "mode": "managed",
-        "shown": { "now": "sync", "cloudChoices": false, "cloud": { "notSyncedHere": "off", "noSteamCloud": "none" }, "syncs": "ludonimbus" },
+        "shown": { "now": "sync", "cloudChoices": false, "cloud": { "notSyncedHere": "off", "noSteamCloud": "none" }, "syncs": "ludonimbus", "mayAsk": false },
         "first": { "none": null, "backup": "giveBack", "sync": null },
         "synced": { "notSyncedHere": { "withPlugin": true, "noPlugin": null }, "noSteamCloud": null },
         "turnsOn": { "notSyncedHere": { "withPlugin": true, "noPlugin": false }, "noSteamCloud": false },
@@ -246,7 +259,8 @@
           "now": "none",
           "cloudChoices": false,
           "cloud": { "notSyncedHere": "off", "noSteamCloud": "none" },
-          "syncs": { "notSyncedHere": "off", "noSteamCloud": "noCloud" }
+          "syncs": { "notSyncedHere": "off", "noSteamCloud": "noCloud" },
+          "mayAsk": false
         },
         "first": { "none": null, "backup": "giveBack", "sync": null },
         "synced": { "notSyncedHere": { "withPlugin": true, "noPlugin": null }, "noSteamCloud": null },
@@ -325,7 +339,7 @@
       "games": ["noSteamCloud"],
       "status": {
         "mode": "managed",
-        "shown": { "now": "sync", "cloudChoices": true, "cloud": "none", "syncs": "ludonimbus" },
+        "shown": { "now": "sync", "cloudChoices": true, "cloud": "none", "syncs": "ludonimbus", "mayAsk": false },
         "first": { "none": "giveBack", "backup": "giveBack", "sync": null },
         "synced": null,
         "leaving": "asItIs"
@@ -497,7 +511,7 @@
       "games": ["syncedHere", "notSyncedHere"],
       "status": {
         "mode": "managed",
-        "shown": { "now": "sync", "cloudChoices": true, "cloud": "off", "allOff": true, "syncs": "ludonimbus" },
+        "shown": { "now": "sync", "cloudChoices": true, "cloud": "off", "allOff": true, "syncs": "ludonimbus", "mayAsk": false },
         "first": { "none": "giveBack", "backup": "giveBack", "sync": null },
         "synced": { "syncedHere": true, "notSyncedHere": { "withPlugin": true, "noPlugin": null } },
         "account": "off",

@@ -1,13 +1,16 @@
 // What the window does with a game Steam installed and what it says of it,
-// by what the backend concluded (src/steamCloudBack.ts): the control's
-// choices, what the game's page says of who syncs it, the toast after a
-// choice, the take-over dialog's steps, and what 「不再管理」 says of Steam
-// Cloud. Every way such a game can stand is a row of
+// by what the backend concluded (src/steamCloudBack.ts, src/syncRule.ts): the
+// control's choices, what the game's page and its card say of who syncs it
+// and of how another device's newer save gets here, the toast after a choice,
+// the take-over dialog's steps, and what 「不再管理」 says of Steam Cloud. Every
+// way such a game can stand is a row of
 // crates/core/tests/fixtures/steam_choices.json; the core's test brings a
-// game to each of them, checks that the backend says just that, and carries
-// out the choices. Here the words are held against who really syncs the game
-// (`syncs` of the row), in both languages. Everything else the backend can
-// say is gone through as well: nothing goes unsaid.
+// game to each of them, checks that the backend says just that, starts the
+// game, and carries out the choices. Here the words are held against who
+// really syncs the game (`syncs` of the row) and what becomes of the save
+// (`comes`), in both languages. Everything else the backend can say is gone
+// through as well: nothing goes unsaid. Of the panels in Steam, only when the
+// desktop's offers a sync (plugin-millennium/frontend/status.ts).
 // `npm test`.
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -20,19 +23,23 @@ import ts from "typescript";
 const tmp = mkdtempSync(join(tmpdir(), "ludonimbus-steam-cloud-back-"));
 after(() => rmSync(tmp, { recursive: true, force: true }));
 
-/** `src/<path>.ts` as `<name>.mjs` here, the modules it imports taken from here too. */
+/** `<path>.ts` as `<name>.mjs` here, the modules it imports taken from here too. */
 function put(path, name) {
-  const source = readFileSync(new URL(`src/${path}.ts`, import.meta.url), "utf8");
+  const source = readFileSync(new URL(`${path}.ts`, import.meta.url), "utf8");
   const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 } });
   writeFileSync(join(tmp, `${name}.mjs`), js.outputText.replace(/from "\.\/([\w.-]+)"/g, 'from "./$1.mjs"'));
 }
-for (const name of ["steamCloudBack", "syncRule"]) put(name, name);
-for (const name of ["zh-CN", "en", "gameBackup.zh-CN", "gameBackup.en", "plural"]) put(`i18n/${name}`, name);
+for (const name of ["steamCloudBack", "syncRule", "format"]) put(`src/${name}`, name);
+for (const name of ["zh-CN", "en", "gameBackup.zh-CN", "gameBackup.en", "plural"]) put(`src/i18n/${name}`, name);
+put("../plugin-millennium/frontend/status", "playBar");
 // What the window asks the backend, and the language it shows.
 writeFileSync(join(tmp, "api.mjs"), "export const api = { steamCloudStatus: async () => { if (globalThis.status instanceof Error) throw globalThis.status; return globalThis.status; } };\n");
 writeFileSync(join(tmp, "i18n.mjs"), 'import * as zh from "./zh-CN.mjs";\nimport * as en from "./en.mjs";\nexport const msg = () => (globalThis.lang === "en" ? en : zh);\n');
 const { removalCloudNote, removalNote, removedToast, steamChosen, steamNotice, steamPlan, steamRule, steamUseChoices, steamUseName, takeOverSteps } = await import(pathToFileURL(join(tmp, "steamCloudBack.mjs")));
-const { syncRuleOf, syncRuleText } = await import(pathToFileURL(join(tmp, "syncRule.mjs")));
+const { comesOf, gameStatus, steamMayAsk, syncRuleOf, takesOnline } = await import(pathToFileURL(join(tmp, "syncRule.mjs")));
+// It asks for Steam's language as it loads; Node has none before version 21.
+globalThis.navigator ??= { language: "en" };
+const { describe: playBarItem, leavesNewer } = await import(pathToFileURL(join(tmp, "playBar.mjs")));
 const zh = await import(pathToFileURL(join(tmp, "zh-CN.mjs")));
 const en = await import(pathToFileURL(join(tmp, "en.mjs")));
 
@@ -74,13 +81,25 @@ function led(at, from) {
   return row;
 }
 
-/** How the game syncs by its entry, as the library's list says it; with `shown`, how it stands with Steam Cloud is known too. */
-function byEntry(s, shown) {
-  const game = { store: { mode: s.mode, wrapper: !!s.wrapper }, autoSync: s.mode === "backup" || s.mode === "managed" };
-  return syncRuleText(syncRuleOf(game, null, shown));
+/** How Steam may start a game that stands as `s` says (`comes` of the table): one that isn't Ludonimbus's to sync does nothing by its launch options. */
+const starts = (s) => (s.mode === "managed" ? ["wrapped", "past", "unwrapped"] : ["wrapped"]);
+/** How another device's newer save gets here then. */
+function comes(s, start) {
+  const by = table.comes[s.shown.syncs] ?? table.comes.others;
+  return typeof by === "string" ? by : by[start];
 }
-/** The line at the head of the game's page (GameDetail.tsx). */
-const head = (s) => (steamRule(s.shown) ?? byEntry(s, s.shown)).text;
+/** The game as the backend tells the window of it (`GameView`). */
+const view = (s, start = "wrapped") => ({
+  autoSync: s.mode === "backup" || s.mode === "managed",
+  comes: comes(s, start),
+  store: { shown: s.shown, wrapper: start !== "unwrapped" },
+  steam: null,
+  auto: { on: false },
+  hasGameProcess: true,
+  xboxContainers: false,
+});
+/** What is said of how it syncs, on its page and in the library's list. */
+const ruleOf = (s, start) => syncRuleOf(view(s, start), null);
 
 /** Each language: its texts, and how it says who syncs a game. */
 const languages = [
@@ -90,7 +109,13 @@ const languages = [
     nobody: /没有谁(在)?同步/,
     onlyUploads: /只上传/,
     steamDoes: /由 Steam 云同步|Steam 云接着同步它/,
-    leftToSteam: /同步交给 Steam 云/,
+    /** How another device's newer save gets here, by the answer it is said for: in the rule's text, and in its hint. */
+    gets: {
+      atLaunch: [/从 Steam 启动时同步/, /启动包装器先下载/],
+      inBackground: [/不玩时同步/, /在后台下载/],
+      bySteam: [/由 Steam 云同步/, /由它在设备之间同步/],
+      byHand: [/由你点同步/, /按「同步」才换过来/],
+    },
     turnItOn: /请在 Steam 里重新打开它的云存档|请在 Steam 的设置 → 云里打开|请到 Steam 里看一下，关着就没有谁同步它，要重新打开/,
     pickHere: /选本机的/,
     yourself: /是(如果)?你自己关的/,
@@ -101,7 +126,7 @@ const languages = [
     keepsHistory: /Ludonimbus 存历史/,
     itsProperties: /属性 → 通用/,
     steamsSettings: /Steam 的设置 → 云/,
-    choose: /选「([^」]+)」/g,
+    choose: /选(?:一次|：)?「([^」]+)」/g,
   },
   {
     lang: "en",
@@ -109,7 +134,12 @@ const languages = [
     nobody: /[Nn]othing (will |may )?syncs? /,
     onlyUploads: /only upload/i,
     steamDoes: /Steam Cloud syncs it/,
-    leftToSteam: /left to Steam Cloud/,
+    gets: {
+      atLaunch: [/at Steam launch/, /the launch wrapper first downloads/],
+      inBackground: [/while not playing/, /downloads newer saves of this version in the background/],
+      bySteam: [/Steam Cloud syncs it/, /syncs its saves between devices/],
+      byHand: [/you sync updates from other devices/, /nothing changes here until you click "Sync"/],
+    },
     turnItOn: /Turn Steam Cloud back on for it in Steam|turn it on in Steam's settings → Cloud|look in Steam and turn it on if it is off/,
     pickHere: /pick this PC's/,
     yourself: /turned it off yourself/,
@@ -123,7 +153,7 @@ const languages = [
     choose: /[Cc]hoose (Sync|Back up|Don't back up)/g,
   },
 ];
-/** Everything the backend can say of how a game stands (`shown`), also what no row of the table has. */
+/** Everything the backend can say of how a game stands (`shown`), also what no row of the table has. (`mayAsk` has words of its own: `steamMayAsk`.) */
 const everyShown = (() => {
   const [allSyncs, uses, clouds] = ["SteamGameSyncs", "SteamCloudUse", "SteamCloudNow"].map(values);
   const unsures = [null, ...values("SteamCloudUnsure")];
@@ -170,7 +200,7 @@ test("a choice does first what the backend says it takes", () => {
 });
 
 test("the page says who syncs the game, as it really is", () => {
-  each(({ lang, t, nobody, onlyUploads, steamDoes, leftToSteam }) => {
+  each(({ lang, t, nobody, onlyUploads, steamDoes }) => {
     const { unsureWhy, unsureHow } = t.steamUse;
     for (const row of added) {
       const { s, syncs, background, plugin } = row;
@@ -179,9 +209,9 @@ test("the page says who syncs the game, as it really is", () => {
       const rule = steamRule(s.shown);
       assert.equal(!notice, !rule, name);
       // Its head names Steam Cloud where that syncs it and Ludonimbus isn't to, and only there.
-      assert.equal(leftToSteam.test(head(s)), syncs === "steam" && s.shown.now !== "sync", `${name}: ${head(s)}`);
-      // The library's list doesn't know how it stands: one that is Ludonimbus's to sync, and isn't synced, isn't said to be left to Steam Cloud.
-      if (s.mode === "unsynced") assert.doesNotMatch(Object.values(byEntry(s)).join(" "), leftToSteam, name);
+      const head = ruleOf(s);
+      assert.equal(steamDoes.test(head.text), syncs === "steam" && s.shown.now !== "sync", `${name}: ${head.text}`);
+      assert.equal(head.nobody, syncs === "nobody", `${name}: ${head.text}`);
       // Why it can't be told, and what makes it known: said wherever it can't, and only there.
       for (const why of Object.keys(unsureWhy)) {
         assert.equal(!!notice?.text.includes(unsureWhy[why]), s.shown.unsure === why, `${name}: ${why}`);
@@ -208,6 +238,103 @@ test("the page says who syncs the game, as it really is", () => {
         assert.equal(rule.text.startsWith(s.shown.unsure ? t.steamUse.rule.unsure : t.steamUse.rule.nobody), true, name);
       }
     }
+  });
+});
+
+test("how another device's newer save gets here is said as it does", () => {
+  each(({ lang, t, gets }) => {
+    const seen = new Set();
+    for (const { name: row, s } of added) {
+      for (const start of starts(s)) {
+        const name = `${row}, ${start} (${lang})`;
+        const game = view(s, start);
+        const rule = syncRuleOf(game, null);
+        const said = Object.keys(gets).filter((how) => gets[how].some((words) => words.test(rule.text) || (!steamRule(s.shown) && words.test(rule.hint))));
+        // Of one that isn't synced as its choice says, only that is said: nothing comes by itself.
+        const isnt = !!steamRule(s.shown);
+        assert.deepEqual(said, isnt ? [] : [game.comes], `${name}: ${rule.text} ${rule.hint}`);
+        if (isnt) assert.ok(game.comes === "byHand" || s.shown.syncs === "steamCloudAgain", name);
+        // The library's list says it shorter.
+        const r = t.syncRule.short;
+        const short = s.shown.now === "none" ? r.none : { atLaunch: r.steamLaunch, inBackground: r.background, bySteam: r.steamCloud, byHand: r.onExit }[game.comes];
+        assert.equal(rule.short, isnt ? steamRule(s.shown).short : short, name);
+        // Started past the wrapper though it is meant to go through it: where that is put right.
+        if (rule.rule === "onExit") assert.equal(rule.hint, t.steamUse.sentences(t.syncRule.hint.onExit, t.syncRule.onExitMore.inSteam), name);
+        seen.add(rule.rule);
+        // Its card, by what a check found in the cloud.
+        for (const { is, platform, tooNew, then } of table.versions) {
+          assert.equal(comesOf(game, { head: { platform }, tooNew }), then?.[game.comes] ?? game.comes, `${name}, ${is}`);
+        }
+        assert.equal(comesOf(game), game.comes, name);
+        // In step with the cloud, one that is only backed up isn't said to be synced. Of one that nothing is kept of, only that is said, whatever a check found.
+        const { status } = t.format;
+        const stands = { synced: s.shown.now === "backup" ? t.format.backedUp : status.synced, cloudNewer: status.cloudNewer, conflict: status.conflict };
+        for (const [found, label] of Object.entries(stands)) assert.equal(gameStatus(game, { status: found, localFiles: 1 }).label, game.autoSync ? label : t.library.idle, `${name}: ${found}`);
+        assert.equal(gameStatus(game, null).label, game.autoSync ? t.library.notChecked : t.library.idle, name);
+        assert.equal(steamMayAsk(game), s.shown.mayAsk, name);
+        // Its mark for online auto-sync: that stays on for one that only uploads now.
+        assert.deepEqual([true, false].map((on) => takesOnline({ ...game, auto: { on } })), [game.comes === "atLaunch" || game.comes === "inBackground", false], name);
+        // Paused, nothing goes on; one that nothing is kept of doesn't pause.
+        const paused = { ...game, comes: ["atLaunch", "inBackground"].includes(game.comes) ? "paused" : game.comes };
+        for (const since of [{ since: null }, null]) {
+          const now = since || paused.comes === "paused";
+          assert.equal(syncRuleOf(paused, since).rule, game.autoSync && now ? "paused" : rule.rule, name);
+        }
+        assert.equal(takesOnline({ ...paused, auto: { on: true } }), false, name);
+      }
+    }
+    assert.deepEqual([...seen].sort(), ["background", "none", "onExit", "steamCloud", "steamLaunch", "unsynced"]);
+    // Each of them has its words on the card, but the one that waits for the user.
+    assert.deepEqual(Object.keys(t.hub.comes).sort(), values("Comes").filter((how) => how !== "byHand").sort());
+  });
+});
+
+test("the play bar in Steam offers a sync only where that takes what is newer", () => {
+  // What such a sync does with each of them: `a_sync_asked_for_takes_what_is_newer` (crates/core/tests/steam_choices/said.rs).
+  let seen = 0;
+  for (const { name, s, syncs } of added.filter((r) => ["backup", "managed"].includes(r.s.mode))) {
+    const syncNote = ["ludonimbus", "steamCloud"].includes(s.shown.syncs) ? null : "who syncs it";
+    const game = { managed: true, key: "x", name: "X", apiVersion: 13, store: s.mode, autoSync: true, health: "active", phase: "idle", pending: 0, lastError: syncNote, syncNote };
+    for (const status of ["cloudNewer", "canRestore", "savesMissing"]) {
+      const takes = syncs === "ludonimbus";
+      const item = playBarItem({ ...game, status }, "10");
+      assert.deepEqual([item.canSync, leavesNewer({ ...game, status })], [takes, !takes], `${name}: ${status}`);
+      // A click shows the versions, and there it is taken.
+      assert.equal(item.action, "versions", `${name}: ${status}`);
+      // An app from before the note didn't hold it back either.
+      assert.equal(playBarItem({ ...game, status, syncNote: undefined }, "10").canSync, s.mode === "managed", `${name}: ${status}`);
+      seen += takes ? 0 : 1;
+    }
+    // What is newer here goes up.
+    const here = { ...game, status: "localChanged" };
+    assert.deepEqual([playBarItem(here, "10").canSync, leavesNewer(here)], [s.mode === "managed", false], name);
+  }
+  assert.ok(seen > 60, `${seen} held back`);
+});
+
+test("so it is of a game that Steam didn't install", () => {
+  each(({ lang, t }) => {
+    const { text, hint, onExitMore: more } = t.syncRule;
+    const inSteam = { shortcutAppid: 1 };
+    for (const [is, game, rule, then] of [
+      ["its shortcut goes through the wrapper", { comes: "atLaunch", steam: inSteam }, "steamLaunch"],
+      ["and online auto-sync is on", { comes: "atLaunch", steam: inSteam, auto: { on: true } }, "online"],
+      ["online auto-sync alone", { comes: "inBackground", auto: { on: true } }, "online"],
+      ["neither", { comes: "byHand" }, "onExit", more.notInSteam],
+      ["its shortcut was changed since", { comes: "byHand", steam: inSteam }, "onExit", more.inSteam],
+      ["the Xbox app's", { comes: "byHand", steam: inSteam, xboxContainers: true }, "onExit", more.xbox],
+      ["its program isn't known", { comes: "byHand", hasGameProcess: false }, "byHand"],
+      ["started through the program every Xbox app game shares", { comes: "byHand", hasGameProcess: false, exe: "C:\\X\\gamelaunchhelper.exe" }, "byHand"],
+      ["its auto-sync is off", { comes: "byHand", steam: inSteam, autoSync: false }, "off"],
+    ]) {
+      const full = { autoSync: true, auto: { on: false }, hasGameProcess: true, steam: null, xboxContainers: false, ...game };
+      const said = syncRuleOf(full, null);
+      assert.equal(takesOnline(full), rule === "online", `${is} (${lang})`);
+      assert.deepEqual([said.rule, said.text, said.nobody], [rule, text[rule], false], `${is} (${lang})`);
+      assert.equal(said.hint, then ? t.steamUse.sentences(hint[rule], then) : hint[rule], `${is} (${lang})`);
+    }
+    assert.equal(steamMayAsk({}), false);
+    assert.equal(gameStatus({}, { status: "synced", localFiles: 1 }).label, t.format.status.synced);
   });
 });
 
@@ -239,7 +366,7 @@ test("why nobody syncs it, what Ludonimbus does, and where Steam Cloud is turned
 });
 
 test("what the page asks for is there to be done", () => {
-  each(({ lang, choose }) => {
+  each(({ lang, t, choose }) => {
     let asked = 0;
     for (const row of added) {
       const { s, plugin } = row;
@@ -252,7 +379,10 @@ test("what the page asks for is there to be done", () => {
       for (const [, choice] of notice.hint.matchAll(choose)) {
         asked++;
         assert.ok(names.some((c) => c.name === choice), `${name}: ${choice}`);
+        // Said at the top of the page and in the library's list too, where the page's own 「同步」 button is nearer: the card is named, not pointed at.
+        assert.ok(notice.hint.includes(t.steamUse.panelTitle), `${name}: where`);
       }
+      assert.doesNotMatch(notice.hint, /[上下]面|\b(above|below)\b/i, name);
       // Steam's own switch: only where Steam is found and the game has one. The plugin turns it only when one is connected, for a game it was turned off for.
       const { cloud, unsure, allOff, syncs } = s.shown;
       if (cloud === "none" || unsure === "noSteam") assert.equal(notice.action, null, name);

@@ -57,8 +57,10 @@ A dot under each card's cover in the game library shows its status; hover for th
 | Status | Meaning |
 |---|---|
 | Synced | This PC and the cloud match |
+| Backed up | A [Steam game](../steam/steam-cloud.md) that is only backed up: the saves on this PC are in the cloud |
 | Ready to upload | This PC has new saves that aren't uploaded yet |
-| Updated in the cloud | Another device uploaded newer saves. They sync by themselves before a launch from Steam, or you click "Sync" |
+| Updated in the cloud | Another device uploaded newer saves, and they come by themselves. After it, it says how: "Syncs at the next Steam launch", "Comes in the background" or "Synced by Steam Cloud". While syncing is paused on this device it says "Paused", and they come once it goes on |
+| Updated on (a device's name) | That device uploaded newer saves, and they don't come by themselves: you click "Sync" |
 | Can restore from cloud | No saves on this PC, but the cloud has some |
 | Saves missing here | The save files this device synced can't be found any more. Nothing is written back by itself: you click "Restore from cloud…" |
 | Some saves missing here | The folder of one save location is gone or can't be read while the others are here, see [A save folder that is gone](#missing) |

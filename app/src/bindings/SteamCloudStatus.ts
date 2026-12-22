@@ -2,7 +2,6 @@
 import type { SteamCloudLeaving } from "./SteamCloudLeaving";
 import type { SteamCloudNow } from "./SteamCloudNow";
 import type { SteamCloudShown } from "./SteamCloudShown";
-import type { SteamCloudState } from "./SteamCloudState";
 import type { SteamPluginCaps } from "./SteamPluginCaps";
 import type { SteamUseFirsts } from "./SteamUseFirsts";
 import type { SteamWrapperHealth } from "./SteamWrapperHealth";
@@ -10,7 +9,7 @@ import type { SteamWrapperHealth } from "./SteamWrapperHealth";
 /**
  * How a game Steam installed stands with Steam and Ludonimbus.
  */
-export type SteamCloudStatus = { mode: SteamCloudState, shown: SteamCloudShown, first: SteamUseFirsts, 
+export type SteamCloudStatus = { shown: SteamCloudShown, first: SteamUseFirsts, 
 /**
  * Steam is done with its last sync of the game with Steam Cloud, which
  * taking it over waits for ([`take_over`]). `None`: it isn't waited for,

@@ -2,6 +2,7 @@
 import type { ArtGame } from "./ArtGame";
 import type { ArtView } from "./ArtView";
 import type { AutoView } from "./AutoView";
+import type { Comes } from "./Comes";
 import type { ConflictInfo } from "./ConflictInfo";
 import type { GameSource } from "./GameSource";
 import type { Health } from "./Health";
@@ -88,7 +89,7 @@ replaced: ReplacedView | null,
  */
 unplaced?: Unplaced, 
 /**
- * For a game Steam installed: who keeps its saves.
+ * For a game Steam installed: who syncs it.
  */
 store: StoreView | null, 
 /**
@@ -105,11 +106,10 @@ format: SaveFormat,
  */
 shelves?: Array<string>, 
 /**
- * Newer saves of its own line come here by themselves (through Steam,
- * or Steam Cloud): a newer version in the cloud needs nothing from the
- * user ([`auto_pull`]).
+ * How another device's newer saves of its own line get here: unless by
+ * hand, a newer version in the cloud needs nothing from the user.
  */
-autoPull: boolean, 
+comes: Comes, 
 /**
  * Online auto-sync of its save line ([`sync::auto`]): on as its card
  * said last, and why it can't be turned on here, if it can't.

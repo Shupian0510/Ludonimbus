@@ -15,7 +15,7 @@ import { api, errorText, seenOf, type GameView, type Outcome, type StatusReport 
 import { outcomeText } from "../format";
 import { msg } from "../i18n";
 import { removalCloudNote, removedToast } from "../steamCloudBack";
-import { notBackedUp, steamCloudKeeps } from "../syncRule";
+import { comesOf, notBackedUp, steamMayAsk } from "../syncRule";
 import { withSteamClosed } from "./steamAction";
 import { focusAnchor, type MenuItem, useUi } from "./ui";
 
@@ -25,7 +25,7 @@ export function writeNotes(game: GameView, check: StatusReport): string[] {
   return [
     game.xboxContainers ? t.saves.xboxNote : "",
     check.tooNew ? t.saves.tooNew(check.tooNew) : "",
-    steamCloudKeeps(game) ? t.steamCloud.restoreNote : "",
+    steamMayAsk(game) ? t.steamCloud.restoreNote : "",
   ].filter(Boolean);
 }
 
@@ -54,7 +54,7 @@ export function cardAction(game: GameView, check?: StatusReport): CardAction | n
   if (!check || game.running || notBackedUp(game)) return null;
   if (check.status === "conflict" || game.conflict) return { kind: "compare", label: msg().library.openGame };
   if (check.status === "savesMissing" || check.status === "canRestore") return plainlyOlder(game, check) ? { kind: "restore", label: msg().savelib.addTitle } : { kind: "compare", label: msg().library.openGame };
-  if (check.status === "cloudNewer" && !game.autoPull) return plainlyOlder(game, check) ? { kind: "sync", label: a.sync } : { kind: "compare", label: msg().library.openGame };
+  if (check.status === "cloudNewer" && comesOf(game, check) === "byHand") return plainlyOlder(game, check) ? { kind: "sync", label: a.sync } : { kind: "compare", label: msg().library.openGame };
   return null;
 }
 

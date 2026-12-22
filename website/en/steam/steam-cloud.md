@@ -35,7 +35,7 @@ Above the list there is also:
 ## Back up
 
 - After the game exits, Ludonimbus saves a copy, which appears on the [Saves tab](../sync/versions.md).
-- A newer save in the cloud isn't written into the game: Steam Cloud brings the progress over.
+- A newer save in the cloud isn't written into the game: Steam Cloud brings the progress over. While [nothing syncs it](#who-syncs), open the game's page and click "Sync" to get it.
 - You can still click "Restore" yourself to go back to a save. The confirmation adds one line: next time Steam Cloud syncs it may ask which saves to keep. **Pick this PC's.**
 
 ## Don't back up
@@ -100,6 +100,8 @@ The top of the game page and the "Steam Cloud saves" panel say who really syncs 
 | **Nothing syncs it now** | Steam Cloud is off, and Ludonimbus doesn't sync the game either. For example, you turned its Steam Cloud off in Steam, haven't turned it on there yet after going back to "Back up", switching to "Sync" stopped halfway, or an older version didn't give it back to Steam Cloud | Turn its Steam Cloud on in Steam, or choose "Sync" |
 | **It can't be told…** | Ludonimbus can't tell whether Steam Cloud is on or off, and says why in brackets: Steam's settings files aren't up to date (Steam writes them when it quits), can't be read just now, or Steam isn't found | It mostly can be told in a moment, or once you quit Steam completely. Until then, a game on "Sync" only uploads and doesn't download newer saves from other devices |
 | **Steam Cloud is on: changes to Back up at the next sync** | The game is on "Sync", but its Steam Cloud was turned on in Steam | To have Ludonimbus sync it, turn its Steam Cloud off in Steam first, then choose "Sync" |
+
+In the first two cases, newer saves from other devices don't come here by themselves: the game library says which device has them, Ludonimbus tells you as well while it's in the tray, and you open the game's page and click "Sync".
 
 Ludonimbus only tells you: it doesn't change Steam's settings or the saves by itself.
 

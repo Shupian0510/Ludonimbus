@@ -52,7 +52,7 @@ Games that only have the same name, and can't be told to be the same game, don't
 | convert once first | The two keep their saves in different formats, such as Stardew Valley on the Switch and on PC. Click it to open [Save conversion](./convert.md) and convert once by hand; after that there is a switch here, see [Versions with different save formats](#converted) |
 | from the Xbox version | Turn it on from the Xbox version's page, on the PC it is installed on. Click it to open that page |
 | other format | No rule says that version's saves work here, such as a Wii U version linked as the same game by hand |
-| Steam Cloud | Syncing the Steam version is left to Steam Cloud; Ludonimbus doesn't sync it. Change it to "Sync" on the Steam version's page first |
+| set to Sync first | Ludonimbus doesn't sync the Steam version now. Change it to "Sync" on the Steam version's page first |
 | not synced yet | That device or version hasn't synced yet; sync it once to join it |
 | not added | The game is installed on that device but isn't in its library yet |
 

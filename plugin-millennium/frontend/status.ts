@@ -106,6 +106,8 @@ export interface SnapshotList {
 	currentId?: string | null;
 	/** API 7: whose line the game follows here ("shared", "own", "follow"): what making a save current reaches. */
 	line?: string | null;
+	/** API 13: what matters for writing one of them here, a sentence each. */
+	writeNotes?: string[];
 	deviceId: string;
 	pending: number;
 	/** Why restoring is not possible right now (game running, syncing). */
@@ -491,6 +493,16 @@ function broken(g: GameStatus): boolean {
 	return (g.store ? BROKEN_OPTIONS : BROKEN_SHORTCUT).includes(g.health);
 }
 
+/**
+ * The cloud has a newer version that "sync now" would leave there: Steam Cloud
+ * syncs the game, or who does can't be told (`syncNote`). The list of versions
+ * takes it.
+ */
+export function leavesNewer(g: GameStatus): boolean {
+	const newer = g.status === 'cloudNewer' || g.status === 'canRestore' || g.status === 'savesMissing';
+	return newer && (g.store === 'backup' || !!g.syncNote);
+}
+
 /** `null` = show nothing (a regular Steam game, or not known yet). */
 export function describe(reply: Reply | null, appId: string): View | null {
 	if (!reply) return null;
@@ -584,7 +596,7 @@ export function describe(reply: Reply | null, appId: string): View | null {
 
 	const when = g.lastSyncAt ? relTime(g.lastSyncAt) : '';
 	// Backup only: Steam Cloud syncs it; the item just says how the backups stand.
-	const canSync = g.store !== 'backup';
+	const canSync = g.store !== 'backup' && !leavesNewer(g);
 	switch (g.status) {
 		case 'synced':
 			// With a note on who syncs it, not as if all were well.
