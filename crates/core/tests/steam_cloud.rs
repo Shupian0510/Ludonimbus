@@ -1292,7 +1292,7 @@ fn turned_off_while_a_hand_over_waits_its_turn() {
 fn a_backup_is_called_off_at_any_question() {
     let (_one, tmp, _runner) = bench();
     // How often it is asked, and what it sends when nobody calls it off.
-    for (before, paused, questions, all) in [(Before::TwoWait, false, 6, 3), (Before::BackedUp, false, 2, 0), (Before::PlayedOn, true, 1, 0)] {
+    for (before, paused, questions, all) in [(Before::TwoWait, false, 8, 3), (Before::BackedUp, false, 2, 0), (Before::PlayedOn, true, 1, 0)] {
         for n in 1..=questions + 1usize {
             let (d, _) = about_to_hand_over(tmp.path(), &format!("Q-{before:?}-{n}"), before, Way::File);
             let (ctx, game, then) = (d.ctx(), d.entry(), d.things());
@@ -1314,10 +1314,11 @@ fn a_backup_is_called_off_at_any_question() {
             let said = format!("{before:?}, paused: {paused}, question {n} of {questions}: {done:?}, {requests:?}");
             assert_eq!(asked.get(), n.min(questions), "{said}");
             // From the third on it is about the versions that waited, one by
-            // one, and then about its own.
+            // one, twice each (before anything of it is touched, and right
+            // before it goes up), and then about its own.
             let (before_it, kept_it) = match (n > questions, paused) {
                 (true, false) => (all, true),
-                _ => (then.waiting.len().min(n.saturating_sub(3)), false),
+                _ => (then.waiting.len().min(n.saturating_sub(3) / 2), false),
             };
             match (n > questions, paused) {
                 (true, false) => assert!(done.is_ok(), "{said}"),

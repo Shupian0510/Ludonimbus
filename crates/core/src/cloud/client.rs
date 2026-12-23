@@ -37,6 +37,7 @@
 //! [`Cloud::get_meta`], [`Cloud::download`]) give snapshots in the shape the
 //! app has always shown them in, whichever layout they are stored in.
 
+use super::asked::Asked;
 use super::cached::Cached;
 use super::library::{self, Library, LibraryCache};
 use super::line::{LineCache, LineView};
@@ -47,7 +48,7 @@ use super::{upgrade, AccountInfo, CloudGame, DeviceInfo};
 use crate::config::{self, AppConfig, GameEntry};
 use crate::snapshot::{SnapshotMeta, SnapshotSummary};
 use crate::state::{self, CloudSeen, GameState, LineRef};
-use crate::{logger, paths, util};
+use crate::{logger, paths, permit, util};
 use anyhow::{anyhow, bail, Result};
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
@@ -56,9 +57,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-/// How long the layout this device saw is taken for granted. A cloud never
-/// goes back to an older layout, so this only delays noticing that a newer
-/// Ludonimbus started using a feature this build doesn't know.
+/// How long a device takes for granted that the cloud has this build's
+/// layout. A cloud never goes back to an older one, so this only delays
+/// noticing that a newer Ludonimbus started using a feature this build doesn't
+/// know. The layout of 0.6, or none yet, isn't taken for granted like that:
+/// the next upload changes it, from whichever device it comes.
 const LAYOUT_FRESH_HOURS: i64 = 12;
 
 /// How long a remembered save line is used for writing before the game's
@@ -66,15 +69,19 @@ const LAYOUT_FRESH_HOURS: i64 = 12;
 /// are merged).
 const LINE_FRESH_HOURS: i64 = 24;
 
-/// How long the game records one [`Cloud`] read are used again: looking at
-/// many games in a row lists them once.
+/// How long the game records one [`Cloud`] read are used again, and that it
+/// found no layout but the one of 0.6: looking at many games in a row asks
+/// for each once.
 const LIBRARY_FRESH: std::time::Duration = std::time::Duration::from_secs(60);
 
 pub struct Cloud {
-    store: Cached<Box<dyn Store>>,
+    store: Cached<Asked<Box<dyn Store>>>,
     device_id: String,
     device_name: String,
     library: Mutex<Option<(Instant, Arc<Library>)>>,
+    /// When it was seen with the layout of 0.6, or none, and not upgraded
+    /// since.
+    old_at: Mutex<Option<Instant>>,
     /// What is known of each game of this device, by key.
     games: Mutex<HashMap<String, Known>>,
 }
@@ -87,6 +94,9 @@ struct Known {
     /// The record it belongs to, where that is settled
     /// ([`GameEntry::record`]).
     record: Option<String>,
+    /// Where it goes is being found out ([`Cloud::settling`]): its record
+    /// isn't noted before that.
+    settling: bool,
     /// The game as this device defines it: what says which game it is and
     /// which files its saves are.
     entry: Option<GameEntry>,
@@ -324,10 +334,11 @@ impl OpenLine {
 impl Cloud {
     pub fn new(store: Box<dyn Store>, device_id: &str, device_name: &str) -> Cloud {
         Cloud {
-            store: Cached::new(store),
+            store: Cached::new(Asked(store)),
             device_id: device_id.to_string(),
             device_name: device_name.to_string(),
             library: Mutex::default(),
+            old_at: Mutex::default(),
             games: Mutex::default(),
         }
     }
@@ -344,8 +355,7 @@ impl Cloud {
                     line: (line != library::MAIN_LINE).then_some(line),
                     record: g.record.clone().filter(|r| !r.is_empty()),
                     entry: Some(g.clone()),
-                    line_name: None,
-                    line_kind: None,
+                    ..Known::default()
                 };
                 games.insert(g.key.clone(), known);
             }
@@ -415,7 +425,45 @@ impl Cloud {
 
     /// The game `key` belongs to the record `record` from here on.
     fn settle(&self, key: &str, record: &str) {
-        self.games.lock().unwrap().entry(key.to_string()).or_default().record = Some(record.to_string());
+        let settling = self.known(key, |g| {
+            g.record = Some(record.to_string());
+            g.settling
+        });
+        if !settling {
+            self.note_record(key, record);
+        }
+    }
+
+    /// Do `f`, which finds out where the game `key` goes that is new on this
+    /// device ([`crate::join::auto`]). On the way it is found which record it
+    /// belongs to. That alone isn't noted: whoever reads it later takes it for
+    /// settled, and the game would stay on its own version's line for good. So
+    /// there is one note: `f` makes it when the game goes to another version's
+    /// line (`Ok(Some)`), and it is made here when it stays (`Ok(None)`). After
+    /// an error nothing is noted here. One that called the sync off ends it;
+    /// past a request that failed it goes on with the game's own line.
+    pub(crate) fn settling<T>(&self, key: &str, f: impl FnOnce() -> Result<Option<T>>) -> Result<Option<T>> {
+        self.known(key, |g| g.settling = true);
+        let goes = f();
+        let stays = self.known(key, |g| {
+            g.settling = false;
+            if goes.is_err() {
+                g.record = None;
+            }
+            g.record.clone().filter(|_| matches!(goes, Ok(None)))
+        });
+        if let Some(record) = stays {
+            self.note_record(key, &record);
+        }
+        goes
+    }
+
+    fn known<T>(&self, key: &str, f: impl FnOnce(&mut Known) -> T) -> T {
+        f(self.games.lock().unwrap().entry(key.to_string()).or_default())
+    }
+
+    /// Note in the game's entry that it belongs to the record `record`.
+    fn note_record(&self, key: &str, record: &str) {
         logger::log("cloud", format!("{key}: the cloud has this game as {record}; its saves continue there"));
         // Should this fail, the next look at the library finds the same card.
         let kept = config::update(|c| {
@@ -668,13 +716,15 @@ impl Cloud {
             l.kind = Some(upgrade::line_kind(game));
         }
         record.created_at = Some(library::made_at(&library.records, &record.ids, now));
-        let saved = library::save(&self.store, &record, &self.device_id, now)?;
-        self.forget_library();
-        let id = saved.id.clone();
-        let mut all = library.records.clone();
-        all.push(saved);
-        self.merge_duplicates(&all)?;
-        Ok(id)
+        permit::one_piece(|| {
+            let saved = library::save(&self.store, &record, &self.device_id, now)?;
+            self.forget_library();
+            let id = saved.id.clone();
+            let mut all = library.records.clone();
+            all.push(saved);
+            self.merge_duplicates(&all)?;
+            Ok(id)
+        })
     }
 
     /// Read a save line that is not the one a game of this device follows.
@@ -704,20 +754,23 @@ impl Cloud {
             return Ok(false);
         }
         let now = Utc::now();
-        for d in &found {
-            library::save(&self.store, &d.survivor, &self.device_id, now)?;
-            for other in &d.losers {
-                library::save(&self.store, other, &self.device_id, now)?;
-                logger::log("cloud", format!("{} and {} are one game: one card from here on", d.survivor.id, other.id));
+        permit::one_piece(|| -> Result<()> {
+            for d in &found {
+                library::save(&self.store, &d.survivor, &self.device_id, now)?;
+                for other in &d.losers {
+                    library::save(&self.store, other, &self.device_id, now)?;
+                    logger::log("cloud", format!("{} and {} are one game: one card from here on", d.survivor.id, other.id));
+                }
             }
-        }
-        self.forget_library();
-        // A line may be on another card now, or read more folders.
-        let _ = state::update(|s| {
-            for g in s.games.values_mut() {
-                g.line = None;
-            }
-        });
+            self.forget_library();
+            // A line may be on another card now, or read more folders.
+            let _ = state::update(|s| {
+                for g in s.games.values_mut() {
+                    g.line = None;
+                }
+            });
+            Ok(())
+        })?;
         Ok(true)
     }
 
@@ -750,16 +803,16 @@ impl Cloud {
     // ------------------------------------------------------------ layout
 
     /// What this build may do with the cloud. One read of `format.json`,
-    /// unless this device looked recently.
+    /// unless this device saw it with this build's layout recently, or this
+    /// one with an older layout a moment ago.
     pub fn access(&self) -> Result<Access> {
         let seen = state::load().cloud;
         let fresh = seen.checked_at.is_some_and(|t| Utc::now() - t < Duration::hours(LAYOUT_FRESH_HOURS));
-        if fresh && !seen.read_only {
-            match seen.layout {
-                1 => return Ok(Access::Legacy),
-                v2::LAYOUT => return Ok(Access::ReadWrite),
-                _ => {}
-            }
+        if fresh && !seen.read_only && seen.layout == v2::LAYOUT {
+            return Ok(Access::ReadWrite);
+        }
+        if self.old_at.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|at| at.elapsed() < LIBRARY_FRESH) {
+            return Ok(Access::Legacy);
         }
         self.look_at_layout()
     }
@@ -776,11 +829,12 @@ impl Cloud {
             checked_at: Some(Utc::now()),
         };
         let _ = state::update(|s| s.cloud = seen);
+        *self.old_at.lock().unwrap_or_else(|e| e.into_inner()) = (access == Access::Legacy).then(Instant::now);
         Ok(access)
     }
 
-    /// Whether the cloud still has the layout of 0.6, as far as this device
-    /// knows without asking again.
+    /// Whether the cloud still has the layout of 0.6, or none yet
+    /// ([`Cloud::access`]).
     pub fn is_legacy(&self) -> Result<bool> {
         Ok(self.access()? == Access::Legacy)
     }
@@ -805,13 +859,18 @@ impl Cloud {
             )),
             Access::Legacy => {
                 logger::log("cloud", "upgrading the cloud to layout 2");
-                let report = upgrade::run(&self.store, &self.device_id, &self.device_name, Utc::now(), &mut |p| {
-                    logger::log("cloud", format!("upgrade: {} ({}/{})", p.game, p.done + 1, p.total));
+                // Every game's, so finished once it was begun, whatever
+                // becomes of the one it was begun for.
+                let report = permit::one_piece(|| {
+                    upgrade::run(&self.store, &self.device_id, &self.device_name, Utc::now(), &mut |p| {
+                        logger::log("cloud", format!("upgrade: {} ({}/{})", p.game, p.done + 1, p.total));
+                    })
                 })?;
                 logger::log(
                     "cloud",
                     format!("upgraded: {} games, {} merged, {} snapshots, {} kept saves", report.games, report.merged, report.snapshots, report.pins),
                 );
+                *self.old_at.lock().unwrap_or_else(|e| e.into_inner()) = None;
                 // Games may have become one card: every line is looked up again.
                 self.forget_library();
                 let _ = state::update(|s| {
@@ -1128,21 +1187,24 @@ impl Cloud {
                 ..Default::default()
             });
         }
-        let saved = library::save(&self.store, &record, &self.device_id, now)?;
-        self.forget_library();
-        if created {
+        let (saved, merged) = permit::one_piece(|| -> Result<_> {
+            let saved = library::save(&self.store, &record, &self.device_id, now)?;
+            self.forget_library();
             // The cloud may have a card of this game already, with other
             // files (another store's version) or made at the same moment:
-            // one card then, which this record's line goes to.
+            // one card then, which this record's line goes to. At once: this
+            // device looks at the card again in a day only.
             let mut all: Vec<v2::GameRecord> = library.records.iter().filter(|r| r.id != saved.id).cloned().collect();
             all.push(saved.clone());
-            if self.merge_duplicates(&all)? {
-                let library = self.library()?;
-                if let Some((record, line)) = line_of(&library.records, &record_id, &want) {
-                    let place = Place::of(record, line);
-                    remember_place(key, &want, &place);
-                    return Ok(place);
-                }
+            let merged = created && self.merge_duplicates(&all)?;
+            Ok((saved, merged))
+        })?;
+        if merged {
+            let library = self.library()?;
+            if let Some((record, line)) = line_of(&library.records, &record_id, &want) {
+                let place = Place::of(record, line);
+                remember_place(key, &want, &place);
+                return Ok(place);
             }
         }
         let line = saved
@@ -1519,6 +1581,90 @@ mod tests {
         assert_eq!(wanted_line(&cfg, &game("g", None), Some(&waiting)), "main");
         assert_eq!(wanted_line(&cfg, &game("g", Some("main")), None), "main");
         assert_eq!(wanted_line(&cfg, &game("g", Some("")), Some(&synced)), "main");
+    }
+
+    /// A device of its own, and a client of the cloud in `folder`.
+    fn device(tmp: &Path) -> (paths::TestEnv, impl Fn(&str) -> Cloud) {
+        let mut env = paths::TestEnv::new();
+        env.set("LUDONIMBUS_HOME", tmp.join("home"));
+        let folder = tmp.join("cloud");
+        std::fs::create_dir_all(&folder).unwrap();
+        (env, move |id| Cloud::new(Box::new(crate::cloud::local::LocalFolder::new(folder.clone())), id, id))
+    }
+
+    #[test]
+    fn an_older_layout_is_looked_at_again_soon() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (_env, open) = device(tmp.path());
+        let client = open("d-here");
+        assert_eq!(client.access().unwrap(), Access::Legacy);
+        // Another device is the first to upload.
+        upgrade::run(open("d-other").files(), "d-other", "OTHER", Utc::now(), &mut |_| {}).unwrap();
+        // Not asked again within the same minute, but after it, and by
+        // whoever opens the cloud anew.
+        assert_eq!(client.access().unwrap(), Access::Legacy);
+        *client.old_at.lock().unwrap() = Instant::now().checked_sub(LIBRARY_FRESH);
+        assert_eq!(client.access().unwrap(), Access::ReadWrite);
+        state::update(|s| s.cloud = CloudSeen { layout: 1, checked_at: Some(Utc::now()), ..Default::default() }).unwrap();
+        assert_eq!(open("d-here").access().unwrap(), Access::ReadWrite);
+    }
+
+    /// Calls the work off as soon as the cloud in this folder is upgraded.
+    struct UntilUpgraded(PathBuf);
+
+    impl permit::Rule for UntilUpgraded {
+        fn may(&mut self, _: Result<&AppConfig, &anyhow::Error>) -> Result<()> {
+            anyhow::ensure!(!self.0.join(v2::FORMAT_FILE).exists(), "called off");
+            Ok(())
+        }
+        fn changed(&mut self, _: &AppConfig) {}
+    }
+
+    /// The device can't note that it upgraded the cloud then; the next game
+    /// of the same 「全部同步」 finds it upgraded all the same.
+    #[test]
+    fn an_upgrade_this_device_could_not_note_is_done_all_the_same() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (_env, open) = device(tmp.path());
+        let client = open("d-here");
+        permit::during(UntilUpgraded(tmp.path().join("cloud")), || client.writable()).unwrap();
+        assert_eq!(state::load().cloud.layout, 1);
+        assert_eq!(client.access().unwrap(), Access::ReadWrite);
+    }
+
+    /// Which card a game new here is of is found on the way to where it goes
+    /// ([`Cloud::settling`]), and noted with that: by whoever settles it when
+    /// that is another version's line, here when it has its own, and by nobody
+    /// while it isn't known. The next one to look finds it anew then.
+    #[test]
+    fn which_card_a_game_is_of_is_noted_with_where_it_goes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (_env, open) = device(tmp.path());
+        let tale = |key: &str| GameEntry { game: Some("tale".into()), saves: vec!["{home}/tale/**".into()], ..game(key, None) };
+        let card = open("d-other").begin(&tale("tale")).unwrap();
+        let client = open("d-here");
+        let found = || client.record_of("tale-2", &client.library().unwrap().records);
+        let new_here = || {
+            config::update(|c| {
+                c.games = vec![tale("tale-2")];
+                Ok(())
+            })
+            .unwrap();
+            client.know(&tale("tale-2"));
+        };
+        let noted = || config::load().unwrap().games[0].record.clone();
+        let settled = |goes: Result<Option<()>>| {
+            new_here();
+            let _ = client.settling("tale-2", || {
+                assert_eq!((found(), noted()), (card.clone(), None));
+                goes
+            });
+            noted()
+        };
+        assert_eq!(settled(Ok(Some(()))), None);
+        assert_eq!(settled(Ok(None)), Some(card.clone()));
+        assert_eq!(settled(Err(anyhow!("the cloud is away"))), None);
+        assert_eq!((found(), noted()), (card.clone(), Some(card.clone())));
     }
 
     #[test]

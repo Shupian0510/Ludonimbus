@@ -13,10 +13,10 @@ use crate::cloud::saves::{self, Draft, Place};
 use crate::cloud::v2::{self, FileRef, IndexEntry, Manifest, Origin};
 use crate::cloud::{self, library, line, packs, OpenLine};
 use crate::config::{self, GameEntry};
-use crate::paths;
 use crate::snapshot::{self, LocalState, SnapshotMeta, Trigger};
 use crate::state::{self, GameState};
 use crate::vv::{self, Vv};
+use crate::{paths, permit};
 use anyhow::{bail, Result};
 use chrono::Utc;
 use std::collections::BTreeMap;
@@ -654,23 +654,29 @@ fn note_line(ctx: &Ctx, game: &GameEntry, st: &GameState) -> Result<()> {
 
 /// Queue a snapshot of this device's saves. Saves that wait already in a
 /// version that wasn't noted ([`uncounted`]) are that one, not a second.
+///
+/// The settings may call this off up to here ([`permit`]). Once the saves are
+/// being packed they become a version, with all that is noted of it.
 pub(super) fn stage_local(ctx: &Ctx, game: &GameEntry, place: &Place, view: &LineView, local: &LocalState, shot: &Shot) -> Result<Manifest> {
     let st = may_make(ctx, game, place, local)?;
-    if shot.plain() {
-        let same = |m: &Manifest| uncounted(m, &st) && m.content_hash == local.hash && shot.bases.iter().all(|b| m.vv.contains(b));
-        if let Some(m) = queued(&game.key)?.into_iter().map(|(m, _)| m).rfind(same) {
-            made_here(&game.key, &m, &local.left_out)?;
-            return Ok(m);
+    permit::still()?;
+    permit::finishing(|| {
+        if shot.plain() {
+            let same = |m: &Manifest| uncounted(m, &st) && m.content_hash == local.hash && shot.bases.iter().all(|b| m.vv.contains(b));
+            if let Some(m) = queued(&game.key)?.into_iter().map(|(m, _)| m).rfind(same) {
+                made_here(&game.key, &m, &local.left_out)?;
+                return Ok(m);
+            }
         }
-    }
-    let manifest = make_in(ctx, game, place, view, local, shot, &st, &queue_dir(&game.key))?;
-    match shot.side {
-        true => state::update_game(&game.key, |g| waits(g, &manifest.id))?,
-        // What went along because it is not among the saves here still
-        // isn't, in the version just made.
-        false => made_here(&game.key, &manifest, &local.left_out)?,
-    }
-    Ok(manifest)
+        let manifest = make_in(ctx, game, place, view, local, shot, &st, &queue_dir(&game.key))?;
+        match shot.side {
+            true => state::update_game(&game.key, |g| waits(g, &manifest.id))?,
+            // What went along because it is not among the saves here still
+            // isn't, in the version just made.
+            false => made_here(&game.key, &manifest, &local.left_out)?,
+        }
+        Ok(manifest)
+    })
 }
 
 /// [`stage_local`] into `dir`, a folder of its own, for a version that only

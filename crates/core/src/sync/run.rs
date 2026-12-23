@@ -21,7 +21,7 @@ use super::publish::flush_while;
 use super::queue::{listed, other_side, queued, stage_local, with_queue, Shot};
 use super::savelines::tell_devices;
 use super::session::Session;
-use super::withheld::{allowed, Withheld};
+use super::withheld::{during, still, Withheld};
 use super::{holding, local_of, log, mark_synced, must_wait, offered, remember_base, summary_of, Ctx, Outcome, Resolution, Seen, Skip, Status, StatusReport};
 use crate::cloud::decide::{self, Action, Local};
 use crate::cloud::line::LineView;
@@ -29,7 +29,7 @@ use crate::cloud::saves::Place;
 use crate::cloud::{self, line, packs, v2};
 use crate::config::{self, GameEntry};
 use crate::snapshot::{self, LocalState, SnapshotSummary, Trigger};
-use crate::state;
+use crate::{permit, state};
 use anyhow::{bail, Result};
 use chrono::Utc;
 
@@ -114,7 +114,9 @@ pub fn sync_with(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: T
 /// cloud has newer saves ([`check`]); saves that went another way than the
 /// cloud's are a conflict the user settles. What to take is chosen after,
 /// game by game. A game the settings don't allow this for any more by the
-/// time it is its turn is left as it is ([`Withheld`], as the error).
+/// time it is its turn is left as it is ([`Withheld`], as the error), and
+/// one whose settings change while it goes is left there
+/// ([`Withheld::Changed`]).
 pub fn upload(ctx: &Ctx, game: &GameEntry) -> Result<Outcome> {
     run(ctx, game, Resolution::Auto, Trigger::SyncNow, &Gate::default(), true)
 }
@@ -139,27 +141,9 @@ fn run(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Trigger, ga
     gate.set_phase(Phase::Checking);
     let result = gate.check().and_then(|_| {
         let _lock = lock_game(&game.key, gate)?;
-        let mut outcome = sync_or_again(ctx, game, &resolution, trigger, gate, upload)?;
-        // Another device set this version to sync on another line: that is
-        // where it goes on, once nothing is left to settle on this one.
-        let goes_on = resolution == Resolution::Auto && (!upload || allowed(ctx, &game.key).is_ok());
-        if goes_on && follow(ctx, game, &outcome, trigger, gate) {
-            match sync_or_again(ctx, game, &resolution, trigger, gate, upload) {
-                // Held back since: what was done on the line it left stands.
-                Err(e) if Withheld::of(&e).is_some() => log(format!("{}: not synced on the line it went to: {e:#}", game.key)),
-                there => {
-                    let there = there?;
-                    // Who is on which line is said once it is there: a line only
-                    // counts as followed from its first sync on.
-                    if trigger != Trigger::PreLaunch {
-                        tell_devices(ctx, ctx.cloud()?);
-                    }
-                    if !matches!(there, Outcome::UpToDate) {
-                        outcome = there;
-                    }
-                }
-            }
-        }
+        let sync = || sync_and_follow(ctx, game, &resolution, trigger, gate, upload);
+        // 「全部同步」 goes by the settings until it is through with the game.
+        let outcome = if upload { during(ctx, game, sync) } else { sync() }?;
         // A sync after playing that was owed is done by any sync that ends.
         if outcome.is_final() {
             settle_owed(&game.key);
@@ -174,6 +158,30 @@ fn run(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Trigger, ga
         }
         other => other,
     }
+}
+
+/// The game synced on the line it is on; and when another device set this
+/// version to sync on another line, on that one, once nothing is left to
+/// settle on this one.
+fn sync_and_follow(ctx: &Ctx, game: &GameEntry, resolution: &Resolution, trigger: Trigger, gate: &Gate, upload: bool) -> Result<Outcome> {
+    let outcome = sync_or_again(ctx, game, resolution, trigger, gate, upload)?;
+    if *resolution != Resolution::Auto || still().is_err() || !follow(ctx, game, &outcome, trigger, gate) {
+        return Ok(outcome);
+    }
+    let there = match sync_or_again(ctx, game, resolution, trigger, gate, upload) {
+        // Held back since: what was done on the line it left stands.
+        Err(e) if Withheld::of(&e).is_some() => {
+            log(format!("{}: not synced on the line it went to: {e:#}", game.key));
+            return Ok(outcome);
+        }
+        there => there?,
+    };
+    // Who is on which line is said once it is there: a line only counts as
+    // followed from its first sync on.
+    if trigger != Trigger::PreLaunch {
+        tell_devices(ctx, ctx.cloud()?);
+    }
+    Ok(if matches!(there, Outcome::UpToDate) { outcome } else { there })
 }
 
 /// [`crate::versions::follow`]. What keeps it from going there (the cloud
@@ -231,8 +239,7 @@ pub(crate) fn fresh(ctx: &Ctx, game: &GameEntry) -> GameEntry {
 /// save changed after it was scanned and before it was packed. The cloud may
 /// be asked a few things in between, so that takes no more than bad timing,
 /// and it is what the user would do by pressing again: the second time goes
-/// by the saves as they are then, and asks the settings at every step as the
-/// first did.
+/// by the saves as they are then, and is asked about as the first was.
 fn sync_or_again(ctx: &Ctx, game: &GameEntry, resolution: &Resolution, trigger: Trigger, gate: &Gate, upload: bool) -> Result<Outcome> {
     let go = || sync_locked(ctx, game, resolution.clone(), trigger, gate, upload);
     match go() {
@@ -245,13 +252,8 @@ fn sync_or_again(ctx: &Ctx, game: &GameEntry, resolution: &Resolution, trigger: 
 }
 
 fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Trigger, gate: &Gate, upload: bool) -> Result<Outcome> {
-    // 「全部同步」 asks again before each step that sends saves or queues them.
-    let still = || -> Result<()> {
-        if upload {
-            allowed(ctx, &game.key)?;
-        }
-        Ok(())
-    };
+    // The settings may call off 「全部同步」 ([`during`]): what it writes asks
+    // by itself, and `still` stops it before work that would come to nothing.
     let wait = |game: &GameEntry, e: anyhow::Error| {
         still()?;
         offline(ctx, game, trigger, e, &still)
@@ -271,8 +273,10 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
         Err(e) => return wait(game, e),
     };
     // A game new to this device may share another version's line. Settled
-    // before anything is scanned.
+    // before anything is scanned. Called off meanwhile, it isn't joined, and
+    // nothing goes on without it.
     let joined = crate::join::auto(&ctx.cfg, cloud, game);
+    still()?;
     let game = joined.as_ref().unwrap_or(game);
     let launching = trigger == Trigger::PreLaunch;
     let line = match cloud.open(&game.key) {
@@ -412,6 +416,9 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
     if upload && matches!(action, Action::Push { .. }) {
         s.prepare(&still)?;
     }
+    // The last time for the saves here: once they are being packed they go
+    // up, or wait ([`Session::push`]). Also what was called off further up,
+    // where something that failed doesn't end a sync, ends here.
     still()?;
     let outcome = match (action, &resolution) {
         (Action::Nothing, _) => match skipped.and_then(|(why, id)| summary_of(&seen, &id).map(|cloud| (why, cloud))) {
@@ -480,7 +487,8 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
     // this device's record to notice news (`auto::Doorbell`).
     if !gate.given_up() {
         if !launching && matches!(outcome, Outcome::Uploaded { .. }) {
-            ring(ctx, cloud);
+            // Part of the upload.
+            permit::finishing(|| ring(ctx, cloud));
         } else {
             tell_base(ctx, cloud, &game.key, before.as_deref(), &s.line.view, local_size);
         }
@@ -488,8 +496,9 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
     // Keep launching fast: bookkeeping happens after playing, not before.
     // And after the saves: what this device tells the others about itself
     // (which version it is at) is then true, and a cloud nobody has used
-    // yet gets its layout before anything else is written to it.
-    if !launching {
+    // yet gets its layout before anything else is written to it. A sync that
+    // was called off since ended as it did, and leaves this to the next.
+    if !launching && still().is_ok() {
         gate.set_phase(Phase::Uploading);
         best_effort_housekeeping(ctx, cloud, game);
         // An index that didn't cover the line is written again for the next

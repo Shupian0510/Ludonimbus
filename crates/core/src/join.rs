@@ -75,7 +75,7 @@ use crate::crosssaves::{self, InstallFolder, Rule};
 use crate::snapshot;
 use crate::sync::{self, Ctx, Gate, Outcome};
 use crate::{logger, savelib, spec, state, switch, versions, wgs};
-use anyhow::{anyhow, bail, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -722,13 +722,18 @@ pub fn suggestion(ctx: &Ctx, game: &GameEntry) -> Result<Option<Suggestion>> {
 
 /// Change the game's entry in the configuration; the entry afterwards.
 pub(crate) fn change(key: &str, f: impl FnOnce(&mut GameEntry)) -> Result<GameEntry> {
-    config::update(|c| match c.game_mut(key) {
+    config::update(|c| change_in(c, key, f))
+}
+
+/// [`change`], in the configuration `c` as it was read to be changed.
+pub(crate) fn change_in(c: &mut AppConfig, key: &str, f: impl FnOnce(&mut GameEntry)) -> Result<GameEntry> {
+    match c.game_mut(key) {
         Some(g) => {
             f(g);
             Ok(g.clone())
         }
         None => bail!(crate::tr!("没有找到游戏 {key}", "The game {key} wasn't found")),
-    })
+    }
 }
 
 /// Share the line of `s` from here on, through its bindings, and sync with
@@ -884,32 +889,37 @@ pub(crate) fn auto(cfg: &AppConfig, cloud: &Cloud, game: &GameEntry) -> Option<G
     if cloud::is_device_line(&cloud.following(key)) {
         return None;
     }
-    let versions = cloud.versions(key).ok()?;
+    cloud.settling(key, || another_line(cfg, cloud, game)).unwrap_or_else(|e| {
+        log(format!("{key}: which line it goes to isn't settled: {e:#}"));
+        None
+    })
+}
+
+/// The line of another version that `game` shares from here on ([`auto`]),
+/// noted in its entry with the record that line is found by. `None`: it is on
+/// its own.
+fn another_line(cfg: &AppConfig, cloud: &Cloud, game: &GameEntry) -> Result<Option<GameEntry>> {
+    let key = game.key.as_str();
+    let versions = cloud.versions(key)?;
     let (def, kind) = (def_of(game), upgrade::line_kind(game));
     let me = versions.iter().find(|v| v.is(&def, Some(&kind)));
-    let at = target(cfg, game, &versions, me)?;
+    let Some(at) = target(cfg, game, &versions, me) else { return Ok(None) };
     // Its own line it finds by itself, unless the record named like its key
     // is another version's: two devices gave theirs one name.
     let own = me.is_some_and(|v| v.owns(at));
-    if own && cloud.line_path(key).ok()?.is_none_or(|there| at.reads(&there)) {
-        return None;
+    if own && cloud.line_path(key)?.is_none_or(|there| at.reads(&there)) {
+        return Ok(None);
     }
     let binds = match library::binds_for(&at.line, &def, Some(&kind)) {
         _ if own => Vec::new(),
-        Some(map) => confirmed_here(game, at, map)?,
+        Some(map) => match confirmed_here(game, at, map) {
+            Some(binds) => binds,
+            None => return Ok(None),
+        },
         None => {
-            let s = match fitting(cloud, game, at) {
-                Ok(Ok(s)) => s,
-                Ok(Err(_)) => return None,
-                Err(e) => {
-                    log(format!("{key}: looking at the saves of {} failed: {e:#}", at.record));
-                    return None;
-                }
-            };
+            let looked = fitting(cloud, game, at).with_context(|| format!("looking at the saves of {} failed", at.record))?;
             // Never into the Xbox app's containers unasked.
-            if s.fit != Fit::Ready || s.binds.is_empty() || bind::has_wgs(&s.binds) {
-                return None;
-            }
+            let Some(s) = looked.ok().filter(|s| s.fit == Fit::Ready && !s.binds.is_empty() && !bind::has_wgs(&s.binds)) else { return Ok(None) };
             let bind = LineBind { def, kind: Some(kind), map: s.binds.clone(), extra: Default::default() };
             if let Err(e) = cloud.set_sync(&at.place.game, &[], &[(at.path().to_string(), bind)]) {
                 // The next device with such a version finds it out again.
@@ -922,16 +932,14 @@ pub(crate) fn auto(cfg: &AppConfig, cloud: &Cloud, game: &GameEntry) -> Option<G
         g.record = Some(at.record.clone());
         g.bind = binds;
         g.line = (at.want != library::MAIN_LINE).then(|| at.want.clone());
-    })
-    .map_err(|e| log(format!("{key}: could not note the game's record: {e:#}")))
-    .ok()?;
+    })?;
     if let Some(set) = me.and_then(|v| v.choice.as_ref()) {
         let _ = state::update_game(key, |g| g.choice_at = Some(set.at));
     }
     cloud.know(&entry);
     cloud.follow(key, &at.want);
     log(format!("{key}: syncs with the saves of {} ({})", at.record, at.path()));
-    Some(entry)
+    Ok(Some(entry))
 }
 
 /// The bindings `map` a line has for versions like `game`, for this device:

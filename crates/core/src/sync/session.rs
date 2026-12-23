@@ -18,9 +18,9 @@ use crate::cloud::saves;
 use crate::cloud::v2::{self, Manifest, Origin};
 use crate::cloud::{packs, Cloud, OpenLine};
 use crate::config::GameEntry;
-use crate::paths;
 use crate::snapshot::{self, FileEntry, LocalState, SnapshotMeta, SnapshotSummary, Trigger};
 use crate::state::{self, ConflictInfo};
+use crate::{paths, permit};
 use anyhow::{anyhow, bail, Result};
 use chrono::Utc;
 use std::borrow::Cow;
@@ -144,7 +144,9 @@ impl<'a> Session<'a> {
     /// Queue a snapshot of the saves here and upload it. Uploading waits
     /// for later when the cloud can't be reached, and before playing when
     /// the cloud would have to be upgraded first: that can take a while,
-    /// and nothing is lost by doing it after the game.
+    /// and nothing is lost by doing it after the game. The settings may call
+    /// it off until the saves are being packed ([`stage_local`]), not between
+    /// that and the upload.
     pub(super) fn push(&mut self, local: &LocalState, shot: Shot, launching: bool) -> Result<Outcome> {
         let id = self.stage(local, shot)?.id;
         if launching && self.cloud.is_legacy().unwrap_or(false) {
@@ -159,10 +161,11 @@ impl<'a> Session<'a> {
         }
         self.gate.set_phase(Phase::Uploading);
         let (game, files) = (Some(&*self.game), Some(local.pack_files()));
-        let sent = match self.prepared.take() {
+        let ready = self.prepared.take();
+        let sent = permit::finishing(|| match ready {
             Some(ready) => ready.and_then(|_| flush_ready(self.cloud, &mut self.line, game, files)),
             None => flush(self.cloud, &mut self.line, game, files),
-        };
+        });
         match sent {
             Ok(_) => Ok(Outcome::Uploaded { id }),
             Err(e) if must_wait(&e) => {

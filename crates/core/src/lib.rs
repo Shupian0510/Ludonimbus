@@ -89,6 +89,7 @@ pub mod openlist;
 pub mod otherversion;
 pub mod paths;
 pub mod pause;
+pub(crate) mod permit;
 pub mod placement;
 pub mod playclock;
 pub mod played;

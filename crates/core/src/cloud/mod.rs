@@ -25,6 +25,7 @@
 //! [`repo::Repo`] and [`CloudProvider`] are the layout of 0.6, kept as it
 //! was: tests use them to act as a device that has not been updated.
 
+pub(crate) mod asked;
 pub mod baidu;
 pub mod cached;
 pub mod client;
@@ -171,7 +172,7 @@ pub struct DeviceInstall {
 }
 
 /// Game definition stored in the cloud so other devices can recognise it.
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct CloudGame {
     pub key: String,

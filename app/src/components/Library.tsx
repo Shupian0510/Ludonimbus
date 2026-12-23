@@ -1112,7 +1112,7 @@ export function Library({
     else await onChanged(games.map((g) => g.key));
     const choose = r.stopped ? [] : games.filter((g) => needsChoice(g, r.reports[g.key]));
     if (choose.length > 0) setSettling(choose);
-    ui.toast(msg().source.summary(label, r), r.failed.length ? "bad" : choose.length || r.stopped ? "warn" : "ok");
+    ui.toast(msg().source.summary(label, r), r.failed.length ? "bad" : choose.length || r.keptChanging.length || r.stopped ? "warn" : "ok");
   };
 
   /**

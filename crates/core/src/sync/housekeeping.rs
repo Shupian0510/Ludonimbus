@@ -9,7 +9,7 @@ use super::{log, Ctx};
 use crate::cloud::line::LineView;
 use crate::cloud::saves::{self, Place};
 use crate::cloud::{self, library, packs, retention, v2, Cloud, CloudGame};
-use crate::config::GameEntry;
+use crate::config::{self, GameEntry};
 use crate::{logger, paths, snapshot, state};
 use anyhow::Result;
 use chrono::{Duration, Utc};
@@ -18,9 +18,8 @@ use chrono::{Duration, Utc};
 const CLEAN_EVERY_HOURS: i64 = 24;
 
 pub(super) fn best_effort_housekeeping(ctx: &Ctx, cloud: &Cloud, game: &GameEntry) {
-    let st = state::game(&game.key);
-    if !st.cloud_def_uploaded && cloud.put_game(&CloudGame::from(game)).is_ok() {
-        let _ = state::update_game(&game.key, |g| g.cloud_def_uploaded = true);
+    if !state::game(&game.key).cloud_def_uploaded {
+        tell_def(cloud, game);
     }
     let due = state::load().device_seen_at.is_none_or(|t| Utc::now() - t > chrono::Duration::hours(6));
     if due && cloud.put_device(&cloud::device_info(&ctx.cfg)).is_ok() {
@@ -40,6 +39,20 @@ pub(super) fn best_effort_housekeeping(ctx: &Ctx, cloud: &Cloud, game: &GameEntr
         logger::log("sync", format!("{}: playtime sync failed: {e:#}", game.key));
     }
     artwork(ctx, cloud, &at, game);
+}
+
+/// Tell the other devices how the game is defined ([`Cloud::put_game`]), as the
+/// settings have it by now: the sync began with `game`, and a new name or group
+/// since then is no reason to stop it ([`super::withheld`]). When they change
+/// again meanwhile, the next sync tells it.
+fn tell_def(cloud: &Cloud, game: &GameEntry) {
+    let by_now = || config::load().ok().and_then(|c| c.game(&game.key).map(CloudGame::from)).unwrap_or_else(|| CloudGame::from(game));
+    let def = by_now();
+    if cloud.put_game(&def).is_ok() {
+        // Whoever changes it notes that once it is changed: looked at here,
+        // where nobody else can note anything, no change is missed.
+        let _ = state::update_game(&game.key, |g| g.cloud_def_uploaded = by_now() == def);
+    }
 }
 
 /// Artwork: an image set in Steam itself is the user's choice; send the

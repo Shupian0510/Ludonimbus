@@ -2,7 +2,7 @@
 
 use crate::cloud::decide::Base;
 use crate::vv::Vv;
-use crate::{lockfile::FileLock, paths, util};
+use crate::{lockfile::FileLock, paths, permit, util};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -54,7 +54,8 @@ impl PresenceSeen {
 }
 
 /// The layout of the connected cloud as this device last saw it, so that a
-/// sync doesn't have to read `format.json` every time.
+/// sync doesn't have to read `format.json` every time once the cloud has the
+/// current one. An older one is always looked at again.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct CloudSeen {
@@ -348,11 +349,15 @@ pub fn game(key: &str) -> GameState {
     read().games.get(key).cloned().unwrap_or_default()
 }
 
+/// Read-modify-write under the state's lock. Work the settings may call off
+/// asks whether it may still note anything, once it has the lock
+/// ([`crate::permit`]).
 pub fn update<T>(f: impl FnOnce(&mut State) -> T) -> Result<T> {
     // Named once: what is read and what is written are the same file.
     let path = paths::state_file();
     let _guard = lock(&path)?;
     let mut s = try_read(&path)?;
+    permit::ask()?;
     let out = f(&mut s);
     util::atomic_write(&path, &serde_json::to_vec_pretty(&s)?)?;
     Ok(out)

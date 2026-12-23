@@ -181,6 +181,10 @@ pub trait Host: Send + Sync + 'static {
     /// marked busy while this runs).
     fn finished(&self, _g: &GameEntry, _result: &Result<Outcome>) {}
 
+    /// 「全部同步」 the API started has gone through its games: what came of
+    /// each ([`crate::sync::batch::Report`]). It still runs while this does.
+    fn synced_all(&self, _report: &crate::sync::batch::Report) {}
+
     /// A game was added to the library, or its collections changed.
     fn library_changed(&self) {}
 
@@ -472,11 +476,12 @@ fn serve(mut tcp: TcpStream, shared: &Shared, io_timeout: Duration) {
     let _ = tcp.shutdown(Shutdown::Write);
 }
 
-/// Whether 「全部同步」 that the API started is at work (`POST /v1/sync-all`).
-/// Games it leaves alone are announced by nothing, so its end is asked here.
+/// Whether 「全部同步」 runs in this program (`POST /v1/sync-all` starts one,
+/// [`crate::sync::batch`]). Games it leaves alone are announced by nothing, so
+/// its end is asked here.
 #[doc(hidden)]
 pub fn syncing_all() -> bool {
-    routes::syncing_all()
+    crate::sync::batch::running()
 }
 
 /// Note how a sync, restore or apply the API started ended in the game's

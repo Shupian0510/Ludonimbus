@@ -27,8 +27,9 @@ export function toUpload(games: GameView[], checks: Checks, checking: Record<str
 /**
  * Upload `games` one at a time, noting each in `tried`. Not one that was
  * held back by something else than its saves: it was turned off since
- * ("leftAlone"), or another cloud was connected, which ends it for the ones
- * after it too ("stopped"). On again, or there, it is tried again.
+ * ("leftAlone"), its settings kept changing while it synced ("keptChanging"),
+ * or another cloud was connected, which ends it for the ones after it too
+ * ("stopped"). On again, settled, or there, it is tried again.
  */
 export async function uploadEach(games: GameView[], checks: Checks, tried: Tried, upload: (g: GameView, i: number) => Promise<UploadResult>): Promise<void> {
   for (const [i, g] of games.entries()) {

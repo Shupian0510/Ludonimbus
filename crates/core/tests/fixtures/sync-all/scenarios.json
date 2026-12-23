@@ -1,0 +1,63 @@
+{
+  "scenarios": [
+    {
+      "name": "every kind of game in the library",
+      "scope": { "library": true },
+      "count": 10,
+      "games": [
+        { "key": "new", "saves": "new", "expect": "uploaded", "versions": 1 },
+        { "key": "same", "saves": "synced", "expect": "unchanged", "versions": 1 },
+        { "key": "changed", "saves": "changed", "expect": "uploaded", "versions": 2 },
+        { "key": "newer", "saves": "newer", "expect": "choose", "versions": 2 },
+        { "key": "steam-newer", "kind": "backup", "saves": "newer", "expect": "choose", "versions": 2 },
+        { "key": "both", "saves": "both", "expect": "choose", "versions": 2 },
+        { "key": "waits", "saves": "waiting", "expect": "uploaded", "versions": 2 },
+        { "key": "off", "kind": "backup", "backup": false, "saves": "changed", "expect": "out:notBackedUp", "versions": 1 },
+        { "key": "playing", "running": true, "saves": "changed", "expect": "skipped:running", "versions": 1 },
+        { "key": "busy", "busy": true, "saves": "changed", "expect": "skipped:busy", "versions": 1 },
+        { "key": "broken", "broken": true, "saves": "new", "expect": "failed", "versions": 0, "waiting": 1 }
+      ]
+    },
+    {
+      "name": "the cloud can't be reached",
+      "scope": { "library": true },
+      "cloudAway": true,
+      "count": 3,
+      "games": [
+        { "key": "changed", "saves": "changed", "expect": "queued", "versions": 1, "waiting": 1 },
+        { "key": "same", "saves": "synced", "expect": "failed", "versions": 1 },
+        { "key": "waits", "saves": "waiting", "expect": "queued", "versions": 1, "waiting": 1 },
+        { "key": "off", "kind": "backup", "backup": false, "saves": "changed", "expect": "out:notBackedUp", "versions": 1 }
+      ]
+    },
+    {
+      "name": "games the user picked",
+      "scope": { "picked": ["changed", "new", "changed", "gone", "off", "new"] },
+      "count": 2,
+      "games": [
+        { "key": "changed", "saves": "changed", "expect": "uploaded", "versions": 2 },
+        { "key": "new", "saves": "new", "expect": "uploaded", "versions": 1 },
+        { "key": "gone", "absent": true, "expect": "out:notHere" },
+        { "key": "off", "kind": "managed", "backup": false, "saves": "changed", "expect": "out:notBackedUp", "versions": 1 },
+        { "key": "other", "saves": "changed", "expect": "untouched", "versions": 1 }
+      ]
+    },
+    {
+      "name": "nothing picked",
+      "scope": { "picked": [] },
+      "count": 0,
+      "games": [{ "key": "other", "saves": "changed", "expect": "untouched", "versions": 1 }]
+    },
+    {
+      "name": "a source as the window groups it",
+      "scope": { "source": { "name": "Steam", "keys": ["managed", "backup", "off", "managed"] } },
+      "count": 2,
+      "games": [
+        { "key": "managed", "kind": "managed", "saves": "changed", "expect": "uploaded", "versions": 2 },
+        { "key": "backup", "kind": "backup", "saves": "changed", "expect": "uploaded", "versions": 2 },
+        { "key": "off", "kind": "backup", "backup": false, "saves": "changed", "expect": "out:notBackedUp", "versions": 1 },
+        { "key": "own", "saves": "changed", "expect": "untouched", "versions": 1 }
+      ]
+    }
+  ]
+}

@@ -37,9 +37,13 @@ pub enum UploadResult {
     /// The saves here uploaded, nothing written into them
     /// ([`sync::upload`]), and how the game stands now.
     Done { outcome: Outcome, check: StatusReport },
-    /// Nothing, and there is nothing to say: its backup was turned off, or
-    /// it left the library, since the list was made.
+    /// Nothing this time, and the window says nothing of it: its backup was
+    /// turned off, or it left the library, since the list was made.
     LeftAlone,
+    /// Not all of it was uploaded this time, as its settings kept changing
+    /// while it synced ([`Withheld::Changed`]): the window says so. The next
+    /// time goes by those.
+    KeptChanging,
     /// Nothing, nor is anything to be done with the games after it: another
     /// cloud was connected since, or the settings can't be read (`why`).
     Stopped { why: String },
@@ -55,15 +59,15 @@ pub async fn upload_game(key: String, cloud: Option<String>) -> CmdResult<Upload
 }
 
 fn upload_one(key: &str, cloud: Option<&str>) -> anyhow::Result<UploadResult> {
-    let uploaded = sync::next_of(key, cloud).map_err(anyhow::Error::from).and_then(|(ctx, game)| {
+    let uploaded = sync::upload_next(key, cloud, |game| {
         let running = ludonimbus_core::tr!("游戏正在运行，退出游戏后会自动同步", "The game is running; saves sync after you quit");
-        let _busy = hold_free(&game, running)?;
-        sync::upload(&ctx, &game)
+        hold_free(game, running)
     });
     let outcome = match uploaded {
         Ok(outcome) => outcome,
         Err(e) => match Withheld::of(&e) {
             Some(why) if why.ends_it() => return Ok(UploadResult::Stopped { why: why.to_string() }),
+            Some(Withheld::Changed) => return Ok(UploadResult::KeptChanging),
             Some(_) => return Ok(UploadResult::LeftAlone),
             None => return Err(e),
         },
@@ -450,6 +454,27 @@ mod tests {
         assert!(matches!(upload("steam"), UploadResult::LeftAlone));
         assert!(matches!(upload("removed"), UploadResult::LeftAlone));
         assert_eq!(["own", "steam", "removed"].map(|key| saves("cloud", key)), [true, false, false]);
+
+        // The user changes a setting right before each time the settings are
+        // asked about. Another name to show is no reason not to upload it.
+        // With one that says where it goes nothing does, and the window is to
+        // say so.
+        let changing = |f: fn(&mut AppConfig)| sync::before_asking(move |_| change(f), || upload("own"));
+        let played = |text: &str| fs::write(at.join("own").join("save").join("slot1.sav"), text).unwrap();
+        let versions = || fs::read_dir(at.join("cloud/games/own/packs")).unwrap().count();
+        played("played on");
+        let renamed = changing(|c| {
+            let g = c.game_mut("own").unwrap();
+            g.title.get_or_insert("own".into());
+            g.name.push('!');
+        });
+        assert!(matches!(renamed, UploadResult::Done { outcome: Outcome::Uploaded { .. }, .. }));
+        assert_eq!(versions(), 2);
+        played("and on");
+        assert!(matches!(changing(|c| c.independent_saves = !c.independent_saves), UploadResult::KeptChanging));
+        assert_eq!(versions(), 2);
+        assert!(matches!(upload("own"), UploadResult::Done { outcome: Outcome::Uploaded { .. }, .. }));
+        assert_eq!(versions(), 3);
 
         // Another cloud meanwhile: this one ends. What isn't for one cloud
         // (the window's own upload) goes on in the one there is.

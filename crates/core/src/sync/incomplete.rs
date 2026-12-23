@@ -15,7 +15,7 @@ use crate::cloud::saves::{self, Place};
 use crate::cloud::v2::{self, FileRef, IndexEntry, Manifest};
 use crate::cloud::{self, packs, Cloud, OpenLine};
 use crate::snapshot::{self, LocalState, SnapshotMeta};
-use crate::{paths, state};
+use crate::{paths, permit, state};
 use anyhow::{anyhow, bail, Result};
 use chrono::Utc;
 use std::path::Path;
@@ -90,7 +90,9 @@ pub(super) fn note_missing(cloud: &Cloud, place: &Place, cache: &mut cloud::line
 /// ([`saves::put_back`]); a version made whole loses its mark. One this
 /// device wrote and can't make whole is let go ([`saves::retire`]): its
 /// writer had its chance. No request at all while nothing in the line is
-/// marked. After playing only.
+/// marked. After playing only. What is done for one version is one piece
+/// ([`permit`]): the settings may call it off before anything of it is
+/// written.
 pub(super) fn repair_marked(cloud: &Cloud, line: &mut OpenLine, local: &LocalState) -> Result<()> {
     let me = cloud.device_id().to_string();
     let targets: Vec<IndexEntry> = line
@@ -108,27 +110,26 @@ pub(super) fn repair_marked(cloud: &Cloud, line: &mut OpenLine, local: &LocalSta
     let zips = repair_zips(&line.key);
     let mut changed = false;
     for t in targets {
-        let outcome = {
-            let Ok(manifest) = saves::manifest(cloud.files(), &line.place, &line.view, &t.id) else { continue };
+        changed |= permit::one_piece(|| -> Result<bool> {
+            let Ok(manifest) = saves::manifest(cloud.files(), &line.place, &line.view, &t.id) else { return Ok(false) };
             let mut lines: Vec<(&Place, &LineView)> = vec![(&line.place, &line.view)];
             lines.extend(others.iter().map(|(p, v)| (p, v)));
             let sources = saves::Sources { local: &files, zips: &zips };
-            saves::put_back(cloud.files(), &lines, &line.place, &manifest, None, sources, &paths::staging_dir(), &me, Utc::now())?
-        };
-        match outcome {
-            saves::Repair::Complete | saves::Repair::Repaired(_) => {
-                saves::unmark(cloud.files(), &line.place, &mut line.cache, &t.id)?;
-                log(format!("{}: {} is whole again", line.key, t.id));
-                changed = true;
+            match saves::put_back(cloud.files(), &lines, &line.place, &manifest, None, sources, &paths::staging_dir(), &me, Utc::now())? {
+                saves::Repair::Complete | saves::Repair::Repaired(_) => {
+                    saves::unmark(cloud.files(), &line.place, &mut line.cache, &t.id)?;
+                    log(format!("{}: {} is whole again", line.key, t.id));
+                    Ok(true)
+                }
+                saves::Repair::Lost(missing) if t.device_id == me && saves::can_retire(&line.place, &line.view, &t.id) => {
+                    saves::retire(cloud.files(), &line.place, &line.view, &t.id, cloud.device_name(), Utc::now())?;
+                    line.cache.snapshots.remove(&t.id);
+                    log(format!("{}: {} misses {missing:?}, found nowhere; moved to Recently deleted", line.key, t.id));
+                    Ok(true)
+                }
+                saves::Repair::Lost(_) => Ok(false),
             }
-            saves::Repair::Lost(missing) if t.device_id == me && saves::can_retire(&line.place, &line.view, &t.id) => {
-                saves::retire(cloud.files(), &line.place, &line.view, &t.id, cloud.device_name(), Utc::now())?;
-                line.cache.snapshots.remove(&t.id);
-                log(format!("{}: {} misses {missing:?}, found nowhere; moved to Recently deleted", line.key, t.id));
-                changed = true;
-            }
-            saves::Repair::Lost(_) => {}
-        }
+        })?;
     }
     if changed {
         cloud.reopen(line)?;

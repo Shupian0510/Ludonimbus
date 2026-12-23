@@ -8,7 +8,7 @@
 //! next time it is read ([`load`]): no sign-in to repeat, no library to
 //! add again, and the device stays the same device to its cloud.
 
-use crate::{lockfile::FileLock, paths, util};
+use crate::{lockfile::FileLock, paths, permit, util};
 use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -366,7 +366,7 @@ fn default_drive_folder() -> String {
     "Ludonimbus".to_string()
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct SteamConfig {
     /// Steam install folder; auto-detected when empty.
@@ -375,7 +375,7 @@ pub struct SteamConfig {
     pub account: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Retention {
     /// Always keep this many newest automatic snapshots.
@@ -390,7 +390,7 @@ impl Default for Retention {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct GameEntry {
     /// Stable id shared by all devices; also the cloud folder name.
@@ -558,7 +558,7 @@ fn yes() -> bool {
     true
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct SteamLink {
     pub account: String,
@@ -573,7 +573,7 @@ pub struct SteamLink {
     pub created: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct OriginalShortcut {
     pub exe: String,
@@ -865,7 +865,9 @@ pub fn load() -> Result<AppConfig> {
 }
 
 /// Read-modify-write under the config lock (of the [`scratch`] copy while
-/// there is one: nothing is written then).
+/// there is one: nothing is written then). Work the settings may call off
+/// asks whether it may still change them, by what was just read
+/// ([`crate::permit`]).
 pub fn update<T>(f: impl FnOnce(&mut AppConfig) -> Result<T>) -> Result<T> {
     if let Some(mut cfg) = SCRATCH.with(|s| s.borrow().clone()) {
         let out = f(&mut cfg)?;
@@ -873,10 +875,13 @@ pub fn update<T>(f: impl FnOnce(&mut AppConfig) -> Result<T>) -> Result<T> {
         return Ok(out);
     }
     let files = Files::here();
+    permit::about_to_change();
     let _guard = files.lock()?;
     let mut cfg = files.read_whole()?.unwrap_or_default();
+    permit::ask_by(&cfg)?;
     let out = f(&mut cfg)?;
     files.write(&cfg)?;
+    permit::changed(&cfg);
     Ok(out)
 }
 

@@ -76,6 +76,15 @@ test("turned off while another one goes up, it goes up once it is on again", asy
   assert.deepEqual(await w.round(), []);
 });
 
+test("one whose settings kept changing while it was uploaded is tried again", async () => {
+  const w = new Window("a", "b");
+  w.during.a = () => ({ kind: "keptChanging" });
+  assert.deepEqual(await w.round(), ["a", "b"]);
+  assert.equal(w.checks.a.status, "localChanged");
+  assert.deepEqual(await w.round(), ["a"]);
+  assert.deepEqual(await w.round(), []);
+});
+
 test("one that can't go up isn't tried again before its saves change", async () => {
   const w = new Window("fails", "waits");
   w.during.fails = () => {

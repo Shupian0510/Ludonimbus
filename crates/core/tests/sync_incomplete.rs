@@ -13,7 +13,8 @@ use ludonimbus_core::cloud::store::{Entry, Store};
 use ludonimbus_core::cloud::{v2, Cloud, DeviceInfo, Unavailable};
 use ludonimbus_core::config::{self, AppConfig, CloudConfig, GameEntry};
 use ludonimbus_core::snapshot::Trigger;
-use ludonimbus_core::sync::{self, Ctx, Outcome, Resolution, Status};
+use ludonimbus_core::sync::batch::{self, Done, Scope};
+use ludonimbus_core::sync::{self, Ctx, Outcome, Resolution, Status, Withheld};
 use ludonimbus_core::{paths, state};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -237,6 +238,8 @@ fn versions_that_miss_a_pack() {
     called_off_meanwhile(&tmp.path().join("called-off"));
     from_local_backups(&tmp.path().join("backups"));
     nowhere(&tmp.path().join("nowhere"));
+    nowhere_in_sync_all(&tmp.path().join("nowhere-all"));
+    set_aside_whole(&tmp.path().join("set-aside"));
     broken_newest(&tmp.path().join("broken"));
     let_go(&tmp.path().join("let-go"));
     kept_before_replaced(&tmp.path().join("kept"));
@@ -405,6 +408,75 @@ fn nowhere(root: &Path) {
     let next = uploaded(run(&store, Trigger::AutoExit));
     assert_complete(&store);
     assert_eq!(heads(&store), [next]);
+}
+
+/// The program 「全部同步」 runs in, with no game being played or synced.
+struct Alone;
+
+impl batch::Host for Alone {
+    fn running(&self, _: &GameEntry) -> bool {
+        false
+    }
+    fn begin(&self, _: &str) -> Option<batch::Guard> {
+        Some(Box::new(()))
+    }
+}
+
+/// [`nowhere`] in 「全部同步」: the version set aside is never said to have
+/// gone up. The saves here go up as a version of their own, and are said
+/// to; while the cloud takes no uploads, nothing is said to have gone up.
+fn nowhere_in_sync_all(root: &Path) {
+    for online in [true, false] {
+        let (store, a, first, waiting, _) = waiting(&root.join(if online { "online" } else { "cut" }));
+        store.remove_all(&format!("{first}.json"));
+        store.remove_all(&format!("{first}.zip"));
+        a.large(2);
+        store.cut.store(!online, Ordering::SeqCst);
+        let plan = batch::plan(&config::load().unwrap(), &Scope::Library);
+        let report = batch::start().unwrap().run(ctx(&store), &plan, &Alone);
+        store.cut.store(false, Ordering::SeqCst);
+        let unsent: Vec<String> = sync::unsent(KEY).into_iter().map(|u| u.id).collect();
+        assert_eq!(unsent, std::slice::from_ref(&waiting), "set aside");
+        assert!(!store.has(&format!("{waiting}.json")));
+        let game = &report.games[0];
+        match online {
+            true => {
+                let new = heads(&store).remove(0);
+                assert_ne!(new, waiting);
+                assert_eq!((&game.done, game.uploaded.as_deref()), (&Done::Uploaded { id: new.clone() }, Some(new.as_str())));
+            }
+            false => {
+                assert!(matches!(game.done, Done::Queued { .. }), "{game:?}");
+                assert_eq!(game.uploaded, None, "{game:?}");
+            }
+        }
+    }
+}
+
+/// The user changes a setting right as 「全部同步」 noted that such a version
+/// is set aside: it is done with that before it stops, and goes again.
+fn set_aside_whole(root: &Path) {
+    let (store, a, first, waiting, _) = waiting(root);
+    store.remove_all(&format!("{first}.json"));
+    store.remove_all(&format!("{first}.zip"));
+    a.large(2);
+    let changed = Arc::new(AtomicBool::new(false));
+    let once = changed.clone();
+    let each = move |_| {
+        if !state::game(KEY).unsent.is_empty() && !once.swap(true, Ordering::SeqCst) {
+            config::update(|c| {
+                c.retention.keep_recent += 1;
+                Ok(())
+            })
+            .unwrap();
+        }
+    };
+    let ctx = ctx(&store);
+    let result = sync::before_asking(each, || sync::upload(&ctx, &ctx.game(KEY).unwrap()));
+    assert!(changed.load(Ordering::SeqCst));
+    assert_eq!(result.as_ref().err().and_then(Withheld::of), Some(&Withheld::Changed), "{result:?}");
+    let unsent: Vec<String> = sync::unsent(KEY).into_iter().map(|u| u.id).collect();
+    assert_eq!((unsent, state::game(KEY).pending, staged(&waiting).exists()), (vec![waiting], vec![], false));
 }
 
 /// A newest version that misses a pack (an older build wrote it, or a pack

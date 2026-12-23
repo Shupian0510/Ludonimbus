@@ -37,6 +37,8 @@
 
 **通过条件**　真实临时 HTTP 经两类宿主执行，复用同一组输入和断言。比较新旧决策时只实际上传一次。用同一组场景与预期驱动 B3，验证绕开界面筛选也不能写入。
 
+**落点**　批次用例在 [sync/batch.rs](../../crates/core/src/sync/batch.rs)，本机 API 已接入。共同场景见 [fixtures/sync-all](../../crates/core/tests/fixtures/sync-all/README.md)，B3 的桌面适配层跑同一份。打包后再核对设置没有在 B2 做：[#336](https://github.com/Shupian0510/Ludonimbus/issues/336) 也要改上传前的同一段，两处一起改，离线入队的 `queue_here` 一并考虑。
+
 ## B3
 
 **让桌面提交范围并消费结果。** Tauri 接入 B2，移除 JS 的批量循环和重复授权。保留进度、刷新、差异对话框与 Decky 行内交互。不要误删共用筛选的批量备份保护。区分主动批量和窗口自动上传，保留隐藏窗口、检查中和同内容防重复限制。没有批量入口的端不新增按钮。
