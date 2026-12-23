@@ -10,8 +10,8 @@ use ludonimbus_core::cloud::CloudGame;
 use ludonimbus_core::config::{self, AppConfig, CloudConfig, GameEntry};
 use ludonimbus_core::discover::Found;
 use ludonimbus_core::snapshot::Trigger;
-use ludonimbus_core::sync::{self, Ctx, Outcome, Resolution, Status};
-use ludonimbus_core::{games, savelib};
+use ludonimbus_core::sync::{self, Ctx, Foreign, Outcome, Resolution, Status};
+use ludonimbus_core::{games, savelib, versions};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -164,11 +164,11 @@ fn versions_of_one_game_are_kept_apart() {
     add(nowhere(entry(tmp, "empty", XBOXS, steam_exe(tmp, "empty"), false)));
     read_list();
     for key in [STEAMS, XBOXS] {
+        // It is another version than the one with that name in the cloud: on
+        // its own, with nothing to save yet.
         let status = check(key);
-        assert_eq!(status.status, Status::Error, "{key}: {status:?}");
-        for res in [Resolution::Auto, Resolution::UseCloud(None)] {
-            assert!(run(key, res.clone()).is_err(), "{key} {res:?}");
-        }
+        assert_eq!(status.status, Status::Empty, "{key}: {status:?}");
+        assert!(matches!(run(key, Resolution::Auto).unwrap(), Outcome::NothingToSave), "{key}");
     }
     let ctx = Ctx::load().unwrap();
     assert!(sync::restore(&ctx, &ctx.game(STEAMS).unwrap(), &steam1).is_err());
@@ -177,7 +177,7 @@ fn versions_of_one_game_are_kept_apart() {
     assert_eq!(fs::read(xbox_save(tmp, "empty")).unwrap(), b"xbox here");
 
     // A game whose Xbox version keeps the very files its Steam version does:
-    // one or the other, the saves are the same.
+    // apart too, until the user turns it on.
     device(tmp, "old");
     let shared = |name: &str, exe: PathBuf| GameEntry { saves: vec!["{data}/Shared/**".into()], ..entry(tmp, name, "shared", exe, false) };
     let file = |name: &str| saves(tmp, name).join("Shared").join("slot.sav");
@@ -192,7 +192,14 @@ fn versions_of_one_game_are_kept_apart() {
     write(&file("empty"), b"on xbox");
     let cached = read_list();
     assert_eq!(savelib::store_of(&config::load().unwrap(), &cached, "shared").as_deref(), Some("steam"));
-    assert_eq!(check("shared").status, Status::Conflict);
+    assert_eq!(check("shared").status, Status::NotUploaded);
+    let own = uploaded("shared");
+    assert_eq!(line("shared"), (vec![own.clone()], vec![own]));
+    let ctx = Ctx::load().unwrap();
+    let game = ctx.game("shared").unwrap();
+    let steam = versions::row(&ctx, &game).unwrap().versions.remove(0);
+    assert_eq!((steam.on, steam.converts, steam.block, steam.why.as_str()), (false, false, None, "store"));
+    assert!(matches!(versions::turn(&ctx, &game, &steam.id, true).unwrap(), Outcome::Conflict { .. }));
     assert!(matches!(run("shared", Resolution::UseCloud(None)).unwrap(), Outcome::Pulled { .. }));
     assert_eq!(fs::read(file("empty")).unwrap(), b"on steam");
     write(&file("empty"), b"on xbox 2");
@@ -204,33 +211,38 @@ fn versions_of_one_game_are_kept_apart() {
     write_containers(tmp, "new", b"xbox here");
     add(entry(tmp, "new", STEAMS, xbox_exe(tmp, "new"), true));
     read_list();
-    let status = check(STEAMS);
-    assert_eq!(status.status, Status::Error);
-    assert!(status.message.as_deref().is_some_and(|m| m.contains("Steam") && m.contains("Xbox")), "{status:?}");
-    for res in [Resolution::Auto, Resolution::UseLocal(None), Resolution::UseCloud(None)] {
-        assert!(run(STEAMS, res.clone()).is_err(), "{res:?}");
-    }
-    // Asked for by name, too: nothing is written, nothing is uploaded.
+    // A line of its own, where it syncs like any game.
+    assert_eq!(check(STEAMS).status, Status::NotUploaded);
+    let own = uploaded(STEAMS);
+    assert_eq!(line(STEAMS), (vec![own.clone()], vec![own]));
     let ctx = Ctx::load().unwrap();
     assert!(sync::restore(&ctx, &ctx.game(STEAMS).unwrap(), &steam1).is_err());
-    assert!(sync::backup_now(&ctx, &ctx.game(STEAMS).unwrap(), "mine").is_err());
     assert_eq!(fs::read(xbox_save(tmp, "new")).unwrap(), b"xbox here");
     assert!(!steam_save(tmp, "new").exists());
-    assert_eq!(line(STEAMS), (vec![steam1.clone()], vec![steam1.clone()]));
 
-    // Ludonimbus 1.0 uploaded it: it didn't look what kind of line it was.
-    let home = tmp.join("home-new");
-    let list = fs::read(home.join("cloud-games.json")).unwrap();
-    let mut old: serde_json::Value = serde_json::from_slice(&list).unwrap();
-    old.as_object_mut().unwrap().remove("lineKinds").expect("kept in the list");
-    fs::write(home.join("cloud-games.json"), old.to_string()).unwrap();
-    let _ = run(STEAMS, Resolution::UseLocal(None)).unwrap();
-    let mistaken = line(STEAMS).1.last().cloned().unwrap();
-    assert_ne!(mistaken, steam1);
-    fs::write(home.join("cloud-games.json"), list).unwrap();
+    // An older Ludonimbus put it onto the Steam version's line: it didn't look
+    // what kind of line it was.
+    device(tmp, "old");
+    let file = format!("data/{USER}/8F58138D093A4B709EC387DF9E00158C/CDC231AC8DB3414C8DA4E573C902540C");
+    let theirs = Foreign {
+        key: STEAMS,
+        files: &[(file, b"xbox here".to_vec())],
+        trigger: Trigger::SyncNow,
+        parent: Some(steam1.clone()),
+        over_all: false,
+        device: ("d-new", "New"),
+        platform: "pc:xbox",
+        comment: "",
+        game_version: None,
+        origin: None,
+    };
+    let mistaken = {
+        let ctx = Ctx::load().unwrap();
+        sync::queue_files(&ctx.cloud().unwrap().open(STEAMS).unwrap(), &theirs).unwrap().id
+    };
+    run(STEAMS, Resolution::Auto).unwrap();
 
     // The Steam version goes on from its own newest version.
-    device(tmp, "old");
     read_list();
     let status = check(STEAMS);
     assert_eq!((status.status, status.head.as_ref().map(|h| h.id.as_str())), (Status::Synced, Some(steam1.as_str())), "{status:?}");

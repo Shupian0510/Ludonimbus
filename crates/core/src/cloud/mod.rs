@@ -50,6 +50,7 @@ pub mod store;
 pub mod upgrade;
 pub mod v2;
 pub mod webdav;
+pub mod whose;
 
 use crate::config::{self, AppConfig, CloudConfig, GameEntry};
 use crate::snapshot::{SnapshotMeta, SnapshotSummary};
@@ -158,6 +159,17 @@ pub struct DeviceInstall {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub kind: Option<String>,
+    /// The history it goes by there ([`v2::VersionAt::history`]). A device
+    /// that doesn't say it has a Ludonimbus that can't leave a line two
+    /// versions share.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub history: Option<String>,
+    /// Its program, where only that tells its version from another
+    /// ([`v2::Who::mark`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub program: Option<String>,
     /// Steam Cloud keeps its saves there, and Ludonimbus only stores
     /// versions of them ([`GameEntry::backup_only`]).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -818,13 +830,19 @@ pub(crate) fn install_of(g: &GameEntry, st: &state::GameState) -> Option<DeviceI
         platform: crate::sync::platform(g),
         def: Some(upgrade::line_def(&CloudGame::from(g))),
         kind: Some(upgrade::line_kind(g)),
+        history: line.settled.as_ref().map(|s| s.history.clone()),
+        program: Some(v2::Who::of(&GameEntry { bind: Vec::new(), ..g.clone() }).mark().to_string()).filter(|p| !p.is_empty()),
         backup_only: g.backup_only(),
         borrows: crate::sync::queued_bases(&g.key),
     })
 }
 
 pub fn device_info(cfg: &AppConfig) -> DeviceInfo {
-    let state = state::load();
+    device_info_of(cfg, &state::load())
+}
+
+/// [`device_info`], where this device is as `state` says.
+pub(crate) fn device_info_of(cfg: &AppConfig, state: &state::State) -> DeviceInfo {
     let installs = cfg.games.iter().filter_map(|g| install_of(g, state.games.get(&g.key)?)).collect();
     DeviceInfo {
         id: cfg.device.id.clone(),

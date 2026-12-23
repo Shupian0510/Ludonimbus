@@ -56,9 +56,13 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-/// How long the layout this device saw is taken for granted. A cloud never
-/// goes back to an older layout, so this only delays noticing that a newer
-/// Ludonimbus started using a feature this build doesn't know.
+mod settle;
+
+/// How long a device takes for granted that the cloud has this build's
+/// layout. A cloud never goes back to an older one, so this only delays
+/// noticing that a newer Ludonimbus started using a feature this build doesn't
+/// know. The layout of 0.6, or none yet, isn't taken for granted like that:
+/// the next upload changes it, from whichever device it comes.
 const LAYOUT_FRESH_HOURS: i64 = 12;
 
 /// How long a remembered save line is used for writing before the game's
@@ -66,8 +70,9 @@ const LAYOUT_FRESH_HOURS: i64 = 12;
 /// are merged).
 const LINE_FRESH_HOURS: i64 = 24;
 
-/// How long the game records one [`Cloud`] read are used again: looking at
-/// many games in a row lists them once.
+/// How long the game records one [`Cloud`] read are used again, and that it
+/// found no layout but the one of 0.6: looking at many games in a row asks
+/// for each once.
 const LIBRARY_FRESH: std::time::Duration = std::time::Duration::from_secs(60);
 
 pub struct Cloud {
@@ -75,6 +80,9 @@ pub struct Cloud {
     device_id: String,
     device_name: String,
     library: Mutex<Option<(Instant, Arc<Library>)>>,
+    /// When it was seen with the layout of 0.6, or none, and not upgraded
+    /// since.
+    old_at: Mutex<Option<Instant>>,
     /// What is known of each game of this device, by key.
     games: Mutex<HashMap<String, Known>>,
 }
@@ -95,6 +103,9 @@ struct Known {
     /// The kind of install such a line is for ([`v2::Line::kind`]), when
     /// it isn't one of this device's games (a Switch's, for a line key).
     line_kind: Option<String>,
+    /// Where its version belongs, as [`Cloud::stand`] found it: looked at
+    /// once.
+    stand: Option<Option<settle::Stand>>,
 }
 
 /// The key that names line `line` of the card the game `key` belongs to
@@ -130,6 +141,7 @@ pub(crate) struct Identity {
     pub format: String,
     pub def: String,
     pub kind: String,
+    pub program: String,
     pub rule: Option<&'static crate::crosssaves::Rule>,
 }
 
@@ -174,13 +186,27 @@ pub struct CardVersion {
     pub own: Option<LineSpot>,
     pub home: Option<LineSpot>,
     pub choice: Option<v2::SyncChoice>,
+    pub entry: Option<v2::VersionAt>,
+    pub also: Vec<v2::Who>,
+    pub program: String,
 }
 
 impl CardVersion {
     /// Whether installs of the kind `kind` that keep the files `def` are
     /// this version.
-    pub fn is(&self, def: &str, kind: Option<&str>) -> bool {
-        !self.player && self.def == def && upgrade::same_kind(self.kind.as_deref(), kind)
+    pub fn is(&self, def: &str, kind: Option<&str>, program: &str) -> bool {
+        let one = |d: &str, k: Option<&str>, p: &str| d == def && p == program && upgrade::same_kind(k, kind);
+        !self.player && (one(&self.def, self.kind.as_deref(), &self.program) || self.also.iter().any(|w| one(&w.def, Some(&w.kind), w.mark())))
+    }
+
+    /// It is on another version's line for the time being.
+    pub fn is_guest(&self) -> bool {
+        self.choice.is_none() && self.entry.as_ref().is_some_and(|e| e.line.is_empty() && e.basis != v2::ASKS)
+    }
+
+    /// The user is asked whether it is the version whose line it is on.
+    pub fn asks(&self) -> bool {
+        self.choice.is_none() && self.entry.as_ref().is_some_and(|e| e.basis == v2::ASKS)
     }
 
     /// Whether it syncs on the line `at`.
@@ -243,6 +269,8 @@ fn remember_place(key: &str, want: &str, place: &Place) {
         folders: place.folders.clone(),
         dirs: place.dirs.clone(),
         checked_at: Some(Utc::now()),
+        // As it was for the same line.
+        settled: state::game(key).line.filter(|k| k.asked.is_empty() == (want == library::MAIN_LINE) && k.dirs.first() == place.dirs.first()).and_then(|k| k.settled),
     };
     let _ = state::update_game(key, |g| g.line = Some(line));
 }
@@ -328,6 +356,7 @@ impl Cloud {
             device_id: device_id.to_string(),
             device_name: device_name.to_string(),
             library: Mutex::default(),
+            old_at: Mutex::default(),
             games: Mutex::default(),
         }
     }
@@ -346,6 +375,7 @@ impl Cloud {
                     entry: Some(g.clone()),
                     line_name: None,
                     line_kind: None,
+                    stand: None,
                 };
                 games.insert(g.key.clone(), known);
             }
@@ -386,9 +416,18 @@ impl Cloud {
     /// every other (`solo:…`, [`GameEntry::game`]) has nothing that finds a
     /// card, here or when records are merged.
     fn record_of(&self, key: &str, records: &[v2::GameRecord]) -> String {
-        // A line key's line is on the card of its game.
+        // A line key's line is on the card of its game: by the card's name
+        // first, for the game here may be a version with a record of its own.
         if let Some((game, _)) = split_line_key(key) {
-            return self.record_of(game, records);
+            return match library::get(records, game) {
+                Some(card) => card.id.clone(),
+                None => self.record_of(game, records),
+            };
+        }
+        // Where its version belongs, when that isn't settled yet. What can't
+        // be read is noticed by whoever reads the line.
+        if let Ok(Some(stand)) = self.stand(key) {
+            return stand.record;
         }
         let known = self.games.lock().unwrap().get(key).cloned().unwrap_or_default();
         if let Some(id) = known.record {
@@ -413,14 +452,16 @@ impl Cloud {
         }
     }
 
-    /// The game `key` belongs to the record `record` from here on.
+    /// The game `key` belongs to the record `record` from here on. One named
+    /// like the game needs no note.
     fn settle(&self, key: &str, record: &str) {
-        self.games.lock().unwrap().entry(key.to_string()).or_default().record = Some(record.to_string());
+        let note = Some(record.to_string()).filter(|r| r != key);
+        self.games.lock().unwrap().entry(key.to_string()).or_default().record = note.clone();
         logger::log("cloud", format!("{key}: the cloud has this game as {record}; its saves continue there"));
         // Should this fail, the next look at the library finds the same card.
         let kept = config::update(|c| {
             if let Some(g) = c.game_mut(key) {
-                g.record = Some(record.to_string());
+                g.record = note;
             }
             Ok(())
         });
@@ -435,6 +476,7 @@ impl Cloud {
         let mut games = self.games.lock().unwrap();
         let known = games.entry(game.key.clone()).or_default();
         known.record = game.record.clone().filter(|r| !r.is_empty());
+        known.stand = None;
         known.entry = Some(game.clone());
     }
 
@@ -473,6 +515,7 @@ impl Cloud {
             format: upgrade::line_format(&def),
             def: upgrade::line_def(&def),
             kind: upgrade::line_kind(&entry),
+            program: v2::Who::of(&GameEntry { bind: Vec::new(), ..entry.clone() }).mark().to_string(),
             rule: crate::crosssaves::rule_for(&entry),
         })
     }
@@ -504,6 +547,9 @@ impl Cloud {
                 own: v.own.map(spot),
                 home: v.home.map(spot),
                 choice: v.choice.cloned(),
+                entry: v.entry.cloned(),
+                also: v.also.iter().map(|w| (*w).clone()).collect(),
+                program: v.program.to_string(),
             })
             .collect())
     }
@@ -523,7 +569,8 @@ impl Cloud {
     /// else the one a strong id of it finds (`me`, for a version of it the
     /// cloud has nothing of yet).
     fn card_of<'a>(&self, key: &str, me: Option<&Identity>, records: &'a [v2::GameRecord]) -> Option<&'a v2::GameRecord> {
-        library::resolve(records, &self.record_of(key, records)).or_else(|| match library::find(records, &me?.ids) {
+        let here = || self.card_for(records, self.game_here(key).as_ref()?, None);
+        library::resolve(records, &self.record_of(key, records)).or_else(here).or_else(|| match library::find(records, &me?.ids) {
             library::Match::Record(card) => Some(card),
             _ => None,
         })
@@ -535,7 +582,7 @@ impl Cloud {
     fn shared_line(&self, key: &str, records: &[v2::GameRecord]) -> Option<v2::Line> {
         let me = self.identity(key).filter(|_| self.is_bound(key))?;
         let card = self.card_of(key, Some(&me), records)?;
-        let mine = library::versions(records, card).into_iter().find(|v| v.is(&me.def, Some(&me.kind)))?;
+        let mine = library::versions(records, card).into_iter().find(|v| v.is(&me.def, Some(&me.kind), &me.program))?;
         mine.home.map(|at| at.line.clone())
     }
 
@@ -548,6 +595,15 @@ impl Cloud {
         let library = self.library()?;
         let record = self.record_of(key, &library.records);
         Ok(line_of(&library.records, &record, &self.following(key)).map(|(_, l)| l.path.clone()))
+    }
+
+    /// Whether the card of the game `key` has other versions of it, too.
+    pub(crate) fn has_others(&self, key: &str) -> Result<bool> {
+        if self.access()? == Access::Legacy {
+            return Ok(false);
+        }
+        let library = self.library()?;
+        Ok(self.card_of(key, self.identity(key).as_ref(), &library.records).is_some_and(|c| library::versions(&library.records, c).len() > 1))
     }
 
     /// Whether the card of the game `key` says which of its versions sync
@@ -640,7 +696,7 @@ impl Cloud {
         library::choose(&mut next, &choices);
         for (path, bind) in binds {
             if let Some(l) = next.lines.iter_mut().find(|l| library::reads(l, path)) {
-                let same = |b: &v2::LineBind| b.def == bind.def && b.kind == bind.kind;
+                let same = |b: &v2::LineBind| b.def == bind.def && b.kind == bind.kind && b.program == bind.program;
                 if !l.binds.iter().any(|b| same(b) && b.map == bind.map) {
                     l.binds.retain(|b| !same(b));
                     l.binds.push(bind.clone());
@@ -652,6 +708,22 @@ impl Cloud {
             self.forget_library();
         }
         Ok(at)
+    }
+
+    /// Say with the choices made at `at` where the version came from: how it
+    /// goes on with those saves is settled on this device.
+    pub(crate) fn tell_from(&self, card: &str, at: DateTime<Utc>, from: &v2::LineAt) -> Result<()> {
+        self.writable()?;
+        self.forget_library();
+        let library = self.library()?;
+        let Some(card) = library::resolve(&library.records, card) else { return Ok(()) };
+        let mut next = card.clone();
+        next.sync.iter_mut().filter(|c| c.at == at && c.from.is_none()).for_each(|c| c.from = Some(from.clone()));
+        if next != *card {
+            library::save(&self.store, &next, &self.device_id, Utc::now())?;
+            self.forget_library();
+        }
+        Ok(())
     }
 
     /// Begin a save line for `game`'s own version, in a record of its own
@@ -699,7 +771,13 @@ impl Cloud {
     /// No request unless there is something to merge. Returns whether
     /// records were written.
     fn merge_duplicates(&self, records: &[v2::GameRecord]) -> Result<bool> {
-        let found = library::dedupe_with(records, &library::same_saves);
+        let versions: Vec<&v2::VersionAt> = records.iter().filter(|r| r.merged_into.is_none()).flat_map(|r| &r.versions).collect();
+        let of = |l: &v2::Line| versions.iter().find(|v| v.line == l.path);
+        let join = |a: &v2::Line, b: &v2::Line| match (of(a), of(b)) {
+            (Some(x), Some(y)) => super::whose::kin(&x.who, &y.who) == super::whose::Kin::Same,
+            _ => library::same_saves(a, b),
+        };
+        let found = library::dedupe_with(records, &join);
         if found.is_empty() {
             return Ok(false);
         }
@@ -750,18 +828,24 @@ impl Cloud {
     // ------------------------------------------------------------ layout
 
     /// What this build may do with the cloud. One read of `format.json`,
-    /// unless this device looked recently.
+    /// unless this device saw it with this build's layout recently, or this
+    /// one with an older layout a moment ago.
     pub fn access(&self) -> Result<Access> {
         let seen = state::load().cloud;
         let fresh = seen.checked_at.is_some_and(|t| Utc::now() - t < Duration::hours(LAYOUT_FRESH_HOURS));
-        if fresh && !seen.read_only {
-            match seen.layout {
-                1 => return Ok(Access::Legacy),
-                v2::LAYOUT => return Ok(Access::ReadWrite),
-                _ => {}
-            }
+        if fresh && !seen.read_only && seen.layout == v2::LAYOUT {
+            return Ok(Access::ReadWrite);
+        }
+        if self.is_taken_for_old() {
+            return Ok(Access::Legacy);
         }
         self.look_at_layout()
+    }
+
+    /// Whether this program saw the cloud with an older layout, or none, a
+    /// moment ago. No request.
+    fn is_taken_for_old(&self) -> bool {
+        self.old_at.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|at| at.elapsed() < LIBRARY_FRESH)
     }
 
     fn look_at_layout(&self) -> Result<Access> {
@@ -776,11 +860,12 @@ impl Cloud {
             checked_at: Some(Utc::now()),
         };
         let _ = state::update(|s| s.cloud = seen);
+        *self.old_at.lock().unwrap_or_else(|e| e.into_inner()) = (access == Access::Legacy).then(Instant::now);
         Ok(access)
     }
 
-    /// Whether the cloud still has the layout of 0.6, as far as this device
-    /// knows without asking again.
+    /// Whether the cloud still has the layout of 0.6, or none yet
+    /// ([`Cloud::access`]).
     pub fn is_legacy(&self) -> Result<bool> {
         Ok(self.access()? == Access::Legacy)
     }
@@ -812,6 +897,7 @@ impl Cloud {
                     "cloud",
                     format!("upgraded: {} games, {} merged, {} snapshots, {} kept saves", report.games, report.merged, report.snapshots, report.pins),
                 );
+                *self.old_at.lock().unwrap_or_else(|e| e.into_inner()) = None;
                 // Games may have become one card: every line is looked up again.
                 self.forget_library();
                 let _ = state::update(|s| {
@@ -960,6 +1046,9 @@ impl Cloud {
     /// [`Cloud::place`], and what the cloud is known to have there.
     fn find(&self, key: &str) -> Result<(Place, Seen)> {
         let want = self.following(key);
+        if let Some(stand) = self.stand(key)? {
+            return Ok((stand.place.clone(), if stand.is_there() { Seen::Line } else { Seen::NewLine }));
+        }
         if let Some(line) = state::game(key).line.filter(|l| is_for(l, &want)) {
             return Ok((place_of(&line), Seen::Line));
         }
@@ -1031,6 +1120,7 @@ impl Cloud {
     pub fn place_to_write(&self, key: &str, def: Option<&CloudGame>, has_old: bool) -> Result<Place> {
         self.writable()?;
         let want = self.following(key);
+        self.settle_to_write(key)?;
         let known = state::game(key).line.filter(|l| is_for(l, &want));
         if let Some(line) = &known {
             if line.checked_at.is_some_and(|t| Utc::now() - t < Duration::hours(LINE_FRESH_HOURS)) {
@@ -1041,7 +1131,8 @@ impl Cloud {
         if self.merge_duplicates(&library.records)? {
             library = self.library()?;
         }
-        let record_id = self.record_of(key, &library.records);
+        self.doubt_place(key, &library.records)?;
+        let record_id = self.settled_record(key, &library.records).unwrap_or_else(|| self.record_of(key, &library.records));
         let ids = def.map(upgrade::record_ids).unwrap_or_default();
         if let Some((record, line)) = line_of(&library.records, &record_id, &want) {
             let place = Place::of(record, line);
@@ -1085,7 +1176,9 @@ impl Cloud {
                     true => has_old,
                     false => self.store.list(&v2::legacy_dir(game_of(key)))?.iter().any(|e| !e.is_dir && e.name.ends_with(".json")),
                 };
-                let mut record = upgrade::record_for(game_of(key), def.or(stored.as_ref()), None, has_old);
+                // Its name is another game's: then not under that.
+                let name = self.stand(key)?.map_or_else(|| game_of(key).to_string(), |s| s.record);
+                let mut record = upgrade::record_for(&name, def.or(stored.as_ref()), None, has_old);
                 // Which kind of install begins its line: only the same kind
                 // continues it by itself ([`library::line_to_join`]).
                 if let Some(kind) = self.new_kind(key) {
@@ -1101,6 +1194,9 @@ impl Cloud {
             // After the card it may join, whatever this device's clock says:
             // else this record would stay and the card be merged into it.
             record.created_at = Some(library::made_at(&library.records, &record.ids, now));
+            if want == library::MAIN_LINE {
+                self.began(key, &mut record);
+            }
         }
         if !record.lines.iter().any(|l| l.id == want) {
             // A line of this device's own holds the files this version
@@ -1141,6 +1237,9 @@ impl Cloud {
                 if let Some((record, line)) = line_of(&library.records, &record_id, &want) {
                     let place = Place::of(record, line);
                     remember_place(key, &want, &place);
+                    if want == library::MAIN_LINE {
+                        self.note_settled(key);
+                    }
                     return Ok(place);
                 }
             }
@@ -1151,7 +1250,20 @@ impl Cloud {
             .find(|l| l.id == want)
             .ok_or_else(|| anyhow!(crate::tr!("云端的游戏记录 {key} 没有这条存档线", "The game record {key} in the cloud doesn't have this save line")))?;
         let place = Place::of(&saved, line);
+        // Another device made it at the same moment, for another version:
+        // before anything goes up, this one gets a line of its own.
+        if created && want == library::MAIN_LINE && self.is_taken(key, &saved, place.dir()) {
+            logger::log("cloud", format!("{key}: another version made the card {} at the same moment", saved.id));
+            self.forget_stand(key);
+            self.settle_to_write(key)?;
+            if let Some(line) = state::game(key).line.filter(|l| is_for(l, &want)) {
+                return Ok(place_of(&line));
+            }
+        }
         remember_place(key, &want, &place);
+        if want == library::MAIN_LINE {
+            self.note_settled(key);
+        }
         Ok(place)
     }
 
@@ -1189,6 +1301,9 @@ impl Cloud {
             return Ok(Vec::new());
         }
         let library = self.library()?;
+        if let Some((card, like)) = self.begins_on(key, &library.records) {
+            return Ok(card.lines.iter().filter(|l| like_line(l, &like)).cloned().collect());
+        }
         let id = self.record_of(key, &library.records);
         let Some(record) = library::resolve(&library.records, &id) else { return Ok(Vec::new()) };
         // The line it follows says which files those are, and the shared line
@@ -1204,8 +1319,7 @@ impl Cloud {
         if like.is_empty() {
             return Ok(record.lines.clone());
         }
-        let fits = |l: &v2::Line| like.iter().any(|x| l.format == x.format && (l.def.is_none() || x.def.is_none() || l.def == x.def));
-        Ok(record.lines.iter().filter(|l| fits(l)).cloned().collect())
+        Ok(record.lines.iter().filter(|l| like.iter().any(|x| like_line(l, x))).cloned().collect())
     }
 
     /// The save lines the game `key` could follow besides the one it
@@ -1218,7 +1332,8 @@ impl Cloud {
         let here = self.place(key)?;
         let library = self.library()?;
         let id = self.record_of(key, &library.records);
-        let Some(record) = library::resolve(&library.records, &id) else { return Ok(Vec::new()) };
+        let record = self.begins_on(key, &library.records).map(|(card, _)| card).or_else(|| library::resolve(&library.records, &id));
+        let Some(record) = record else { return Ok(Vec::new()) };
         Ok(lines
             .into_iter()
             .filter(|l| l.path != here.dir())
@@ -1277,19 +1392,37 @@ impl Cloud {
     /// on 0.6 uploaded some: one listing of the game's folder tells, and
     /// the line's folders are only read when there is something.
     pub fn open(&self, key: &str) -> Result<OpenLine> {
-        let (place, seen) = self.find(key)?;
-        let empty = match seen {
-            Seen::Line => false,
-            Seen::NewLine => true,
-            Seen::NoRecord => {
-                let folder = self.store.list(&join(&["games", game_of(key)]))?;
-                !folder.iter().any(|e| e.is_dir && matches!(e.name.as_str(), "saves" | "snapshots"))
+        let (mut place, mut seen) = self.find(key)?;
+        if matches!(seen, Seen::NoRecord) {
+            let folder = self.store.list(&join(&["games", game_of(key)]))?;
+            let has = folder.iter().any(|e| e.is_dir && matches!(e.name.as_str(), "saves" | "snapshots"));
+            seen = Seen::NewLine;
+            if has {
+                // Saves, and no record in what this program read of the
+                // games: another device began it since. Whose they are its
+                // card says, so it is looked at before anything is compared.
+                self.forget_library();
+                self.forget_stand(key);
+                (place, seen) = self.find(key)?;
+                if matches!(seen, Seen::NoRecord) {
+                    seen = Seen::Line;
+                }
             }
-        };
+        }
+        let empty = !matches!(seen, Seen::Line);
         if empty {
             return Ok(OpenLine { key: key.to_string(), place, view: LineView::default(), cache: LineCache::default() });
         }
-        self.open_at(key, place)
+        let line = self.open_at(key, place)?;
+        // Nobody had begun this cloud, or only 0.6, when this program looked;
+        // by now there are saves only the new layout has.
+        let of_now = |s: &v2::IndexEntry| line.place.dir_of(&line.view, &s.id).is_some_and(|d| v2::legacy_key(d).is_none());
+        if self.is_taken_for_old() && line.view.snapshots.iter().any(of_now) && self.look_at_layout()? != Access::Legacy {
+            self.forget_library();
+            self.forget_stand(key);
+            return self.open(key);
+        }
+        Ok(line)
     }
 
     /// What this device remembers of version `id` of the line the game
@@ -1305,7 +1438,8 @@ impl Cloud {
     pub fn open_at(&self, key: &str, place: Place) -> Result<OpenLine> {
         let mut cache = Self::kept_cache(key, &place);
         let before = cache.clone();
-        let view = saves::open(&self.store, &place, &mut cache)?;
+        let mut view = saves::open(&self.store, &place, &mut cache)?;
+        self.mark(key, &place, &mut view)?;
         let line = OpenLine { key: key.to_string(), place, view, cache };
         if line.cache != before {
             line.remember();
@@ -1316,6 +1450,7 @@ impl Cloud {
     /// Read the line again after it changed, with the same cache.
     pub fn reopen(&self, line: &mut OpenLine) -> Result<()> {
         line.view = saves::open(&self.store, &line.place, &mut line.cache)?;
+        self.mark(&line.key, &line.place, &mut line.view)?;
         line.remember();
         Ok(())
     }
@@ -1384,8 +1519,17 @@ impl Cloud {
     ///
     /// Not for a version that continues the saves of another game's card:
     /// that card has its definition, and a folder under this key would show
-    /// up as one more game wherever the cloud's games are listed.
+    /// up as one more game wherever the cloud's games are listed. Nor for one
+    /// that has no line of its own yet: what is there is another version's.
     pub fn put_game(&self, game: &CloudGame) -> Result<()> {
+        if !self.has_details(&game.key)? {
+            return Ok(());
+        }
+        if let Some(own) = self.own_record(&game.key) {
+            // Beside the other version's: by the name of its own record.
+            let game = CloudGame { key: own.clone(), ..game.clone() };
+            return self.store.write(&join(&["games", &own, "game.json"]), &serde_json::to_vec_pretty(&game)?);
+        }
         if self.is_version_of_another(&game.key) {
             return Ok(());
         }
@@ -1425,7 +1569,10 @@ impl Cloud {
         }
         let library = self.library()?;
         let id = self.record_of(key, &library.records);
-        Ok(library::resolve(&library.records, &id).cloned())
+        // Its version may get a line of its own there and has none yet.
+        let game = self.game_here(key);
+        let card = library::resolve(&library.records, &id).or_else(|| self.card_for(&library.records, game.as_ref()?, None));
+        Ok(card.cloned())
     }
 
     /// The name and kind of install ([`v2::Line::kind`]) the line of the
@@ -1442,7 +1589,13 @@ impl Cloud {
 
 /// The versions of a line as the app lists them, oldest first.
 pub fn summaries(view: &LineView) -> Vec<SnapshotSummary> {
-    let mut out: Vec<SnapshotSummary> = view.snapshots.iter().enumerate().map(|(i, s)| SnapshotSummary::of(s, view.heads.contains(&i))).collect();
+    // The newest of this version: another's on the same line is none here.
+    let own: Vec<usize> = (0..view.snapshots.len()).filter(|&i| !view.snapshots[i].foreign).collect();
+    let heads: Vec<usize> = match own.len() == view.snapshots.len() {
+        true => view.heads.clone(),
+        false => super::line::heads_of(&own.iter().map(|&i| view.snapshots[i].clone()).collect::<Vec<_>>()).into_iter().map(|k| own[k]).collect(),
+    };
+    let mut out: Vec<SnapshotSummary> = view.snapshots.iter().enumerate().map(|(i, s)| SnapshotSummary::of(s, heads.contains(&i))).collect();
     // A version made by restoring another says so where 0.6 kept a note; so
     // does one a device brought along from another save line.
     for i in 0..out.len() {
@@ -1521,6 +1674,32 @@ mod tests {
         assert_eq!(wanted_line(&cfg, &game("g", Some("")), Some(&synced)), "main");
     }
 
+    /// A device of its own, and a client of the cloud in `folder`.
+    fn device(tmp: &Path) -> (paths::TestEnv, impl Fn(&str) -> Cloud) {
+        let mut env = paths::TestEnv::new();
+        env.set("LUDONIMBUS_HOME", tmp.join("home"));
+        let folder = tmp.join("cloud");
+        std::fs::create_dir_all(&folder).unwrap();
+        (env, move |id| Cloud::new(Box::new(crate::cloud::local::LocalFolder::new(folder.clone())), id, id))
+    }
+
+    #[test]
+    fn an_older_layout_is_looked_at_again_soon() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (_env, open) = device(tmp.path());
+        let client = open("d-here");
+        assert_eq!(client.access().unwrap(), Access::Legacy);
+        // Another device is the first to upload.
+        upgrade::run(open("d-other").files(), "d-other", "OTHER", Utc::now(), &mut |_| {}).unwrap();
+        // Not asked again within the same minute, but after it, and by
+        // whoever opens the cloud anew.
+        assert_eq!(client.access().unwrap(), Access::Legacy);
+        *client.old_at.lock().unwrap() = Instant::now().checked_sub(LIBRARY_FRESH);
+        assert_eq!(client.access().unwrap(), Access::ReadWrite);
+        state::update(|s| s.cloud = CloudSeen { layout: 1, checked_at: Some(Utc::now()), ..Default::default() }).unwrap();
+        assert_eq!(open("d-here").access().unwrap(), Access::ReadWrite);
+    }
+
     #[test]
     fn delete_device_rejects_bad_ids_and_removes_only_device_record() {
         let dir = tempfile::tempdir().unwrap();
@@ -1561,4 +1740,9 @@ mod tests {
         assert_eq!(back.name, "RENAMED");
         assert_eq!(back.extra.get("autoSync"), Some(&serde_json::json!({ "games": ["a"] })));
     }
+}
+
+/// Both lines hold the same files, as far as they say.
+fn like_line(a: &v2::Line, b: &v2::Line) -> bool {
+    a.format == b.format && (a.def.is_none() || b.def.is_none() || a.def == b.def)
 }

@@ -35,7 +35,7 @@ use std::path::PathBuf;
 
 /// The manifest of the version this device is at on the game's line, when
 /// this device kept it ([`remember_base`]).
-pub(super) fn known_base(key: &str, st: &GameState) -> Option<Manifest> {
+pub(crate) fn known_base(key: &str, st: &GameState) -> Option<Manifest> {
     let manifest: Manifest = serde_json::from_slice(&std::fs::read(base_file(key)).ok()?).ok()?;
     (Some(&manifest.id) == st.last_synced_id.as_ref()).then_some(manifest)
 }
@@ -46,6 +46,7 @@ pub(super) fn known_base(key: &str, st: &GameState) -> Option<Manifest> {
 /// this device is at is then kept.
 fn carry_source(cloud: Option<&Cloud>, game: &GameEntry, st: &GameState, line: Option<(&Place, &LineView)>) -> Result<Option<Manifest>> {
     let (Some(cloud), Some((place, view))) = (cloud, line) else { return Ok(None) };
+    let view = &view.usable();
     let at = st.last_synced_id.as_deref().filter(|id| view.get(id).is_some());
     let Some(id) = at.or_else(|| view.head_entries().last().map(|h| h.id.as_str())) else { return Ok(None) };
     let manifest = saves::manifest(cloud.files(), place, view, id)?;
@@ -229,6 +230,15 @@ pub(super) fn local_here(cloud: Option<&Cloud>, game: &GameEntry, line: Option<(
     with_carried(cloud, game, line, fetch, snapshot::local_state(game)?)
 }
 
+/// [`local_here`] for a line `game` is about to go to ([`super::put_ahead`]),
+/// as its first sync there will see them: what this device synced on the line
+/// it is still on says nothing about that one, and none of its files go along.
+pub(super) fn local_there(cloud: &Cloud, game: &GameEntry, line: (&Place, &LineView)) -> Result<LocalState> {
+    let nothing = GameState::default();
+    converted::seed_at(cloud, game, line.0, line.1, &[], &nothing)?;
+    carried_at(Some(cloud), game, Some(line), true, snapshot::local_state(game)?, &nothing)
+}
+
 /// [`local_here`], for saves scanned already. Those of a version that
 /// keeps them in another format than the line are scanned again when the
 /// versions to compare them with weren't at hand ([`converted::seed`]).
@@ -244,7 +254,11 @@ pub(super) fn with_carried(
             local = snapshot::local_state(game)?;
         }
     }
-    let st = state::game(&game.key);
+    carried_at(cloud, game, line, fetch, local, &state::game(&game.key))
+}
+
+/// [`with_carried`], for a device that is on that line where `st` says.
+fn carried_at(cloud: Option<&Cloud>, game: &GameEntry, line: Option<(&Place, &LineView)>, fetch: bool, mut local: LocalState, st: &GameState) -> Result<LocalState> {
     // A file a restore left out that is among the saves here by now (the
     // game got a location for it, and wrote it) is this device's.
     let here = if st.left_out_now().is_empty() { HashSet::new() } else { local.entries.iter().map(|e| e.path.to_lowercase()).collect() };
@@ -256,7 +270,7 @@ pub(super) fn with_carried(
     if plain && complete {
         return Ok(local);
     }
-    let known = known_base(&game.key, &st);
+    let known = known_base(&game.key, st);
     // While the version it is at isn't at hand, it is read only when a
     // folder isn't there: otherwise no file can be missing unseen.
     let not_there = if known.is_none() { snapshot::not_there(game, &local) } else { Vec::new() };
@@ -265,7 +279,7 @@ pub(super) fn with_carried(
     }
     let Some(from) = (match known {
         Some(m) => Some(m),
-        None => carry_source(cloud, game, &st, line)?,
+        None => carry_source(cloud, game, st, line)?,
     }) else {
         // With the line read, it has no version any more, and those files
         // went with them. Without it (the cloud can't be reached, and the
@@ -302,7 +316,7 @@ pub fn carried_for(cloud: &Cloud, game: &GameEntry, line: &OpenLine, from: Optio
     if crate::join::by_rule(game).is_none() {
         return Ok((Vec::new(), Vec::new()));
     }
-    let view = &line.view;
+    let view = &line.view.usable();
     let Some(id) = from.filter(|id| view.get(id).is_some()).or_else(|| view.head_entries().last().map(|h| h.id.as_str())) else {
         return Ok((Vec::new(), Vec::new()));
     };
@@ -317,7 +331,7 @@ pub fn carried_for(cloud: &Cloud, game: &GameEntry, line: &OpenLine, from: Optio
 
 /// The save scope ([`crate::savelib::save_scope`]) of what a version says it
 /// was made on ([`platform`](super::platform)); `None` when it doesn't say.
-pub(super) fn scope_of_platform(platform: &str) -> Option<String> {
+pub(crate) fn scope_of_platform(platform: &str) -> Option<String> {
     let (kind, rest) = platform.split_once(':').unwrap_or((platform, ""));
     match kind {
         "pc" => Some("pc".to_string()),

@@ -213,6 +213,11 @@ pub struct GameRecord {
     /// Versions before 1.2 keep them as they are.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub converted: Vec<ByHand>,
+    /// Which versions of the game the cloud has met, and which history each
+    /// goes by: what was found out or is the default, never what a user set
+    /// ([`GameRecord::sync`]). Versions before 1.2 keep them as they are.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub versions: Vec<VersionAt>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub notes: String,
     /// Set on the record that lost when two devices created the same game.
@@ -324,6 +329,10 @@ pub struct LineBind {
     /// Bindings confirmed before 1.0 don't say, and are for any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
+    /// And the program ([`Who::mark`]), where that is needed to tell which
+    /// version. Bindings from before 1.2 don't say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<String>,
     pub map: Vec<crate::bind::Bind>,
     #[serde(flatten)]
     pub extra: Extra,
@@ -340,14 +349,17 @@ pub struct SyncChoice {
     pub def: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
+    /// And the program, where only that tells it from another ([`Who::mark`]).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub program: String,
     /// On: the folder ([`Line::path`]) of the line it shares with another
     /// version. None is off: it syncs on the line of its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line: Option<String>,
-    /// Where the device that set it was on the line the version leaves. How
-    /// to go on from there was settled on that device, for every device that
-    /// was on that line no further than that. None when that device wasn't
-    /// on that line.
+    /// Where a device with the version was on the line it leaves. How to go on
+    /// from there was settled on that device, by the rules or by the user, for
+    /// every device that was on that line no further than that. None until
+    /// then: that two versions sync says nothing about which saves to keep.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<LineAt>,
     /// The newest version of the version's own line when it was first turned
@@ -360,6 +372,86 @@ pub struct SyncChoice {
     pub at: DateTime<Utc>,
     #[serde(flatten)]
     pub extra: Extra,
+}
+
+/// Which version of a game an install is: what it says about itself, and
+/// nothing about how it syncs. On each save it made ([`VERSION`]) and on the
+/// card ([`VersionAt`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Who {
+    /// The format of its files ([`Line::format`]).
+    pub format: String,
+    /// What kind of install it is ([`Line::kind`]).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub kind: String,
+    /// Which files it keeps ([`Line::def`]).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub def: String,
+    /// The file name of its program, for one that nothing else names.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub program: String,
+    /// The folders its saves are in, by every common name they have.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub places: Vec<String>,
+    /// The folders they were in before the user moved them: it is still the
+    /// same version, and older saves of it are there.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub had: Vec<String>,
+}
+
+/// One version of a game on its card, and the history it goes by.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct VersionAt {
+    pub who: Who,
+    /// The history its saves belong to, by the name its first version gave
+    /// it. It stays the same when the history moves to another folder.
+    pub history: String,
+    /// The folder of the line that history is written to. Empty while the
+    /// version waits to leave a line it shares ([`VersionAt::at`]).
+    pub line: String,
+    /// The line it is on for the time being, as a guest: another version's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+    /// The devices with an older Ludonimbus it waits for before it leaves.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub waits: Vec<String>,
+    /// What it goes by: [`FOUND`] or [`DEFAULT`]. What the user chose is in
+    /// [`GameRecord::sync`] and goes before either.
+    pub basis: String,
+    /// The device that wrote this, by name.
+    pub by: String,
+    /// Since when it is there.
+    pub since: DateTime<Utc>,
+    /// How often this entry was changed: of two that were written at the same
+    /// time the one that says more, then the one changed more often.
+    pub turn: u64,
+    /// The lines its saves were on before.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub was: Vec<WasOn>,
+    #[serde(flatten)]
+    pub extra: Extra,
+}
+
+/// [`VersionAt::basis`]: its saves are on that line, or came from there.
+pub const FOUND: &str = "found";
+/// [`VersionAt::basis`]: nothing says where it belongs, so it got a line of
+/// its own. Saves of its version found on another line go before that.
+pub const DEFAULT: &str = "default";
+/// [`VersionAt::basis`]: it has always synced on the line it is on
+/// ([`VersionAt::at`]) with another program, and nothing says whether the two
+/// keep the same files. The user is asked.
+pub const ASKS: &str = "asks";
+
+/// A line a version left ([`VersionAt::was`]).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct WasOn {
+    pub line: String,
+    /// The name its saves have there ([`OWNER`]).
+    pub history: String,
+    pub until: DateTime<Utc>,
 }
 
 /// Saves were converted by hand between two platforms, either way round
@@ -393,6 +485,9 @@ pub struct LineAt {
     /// What that version contains; empty when the device doesn't know.
     #[serde(default, skip_serializing_if = "Vv::is_empty")]
     pub vv: Vv,
+    /// What is really in it ([`Manifest::knows`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub knows: Option<Vv>,
 }
 
 fn shared() -> String {
@@ -422,7 +517,16 @@ pub struct Manifest {
     pub line: String,
     #[serde(default, skip_serializing_if = "Vv::is_empty")]
     pub vv: Vv,
-    /// For display only; what is newest comes from `vv`.
+    /// What is really in these saves, and what the user passed over for them
+    /// after seeing both: `vv` says which versions this one takes the place
+    /// of, and that can be more ([`super::line::LineView::known`]). A device
+    /// takes a newest version without asking only when its own saves are in
+    /// here. Written empty when nothing is known of them: that isn't the same
+    /// as the versions before 1.1.2, which don't write it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub knows: Option<Vv>,
+    /// The version these saves went on from, where that is known. What is
+    /// newest comes from `vv`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<String>,
     pub device_id: String,
@@ -558,6 +662,12 @@ impl Manifest {
         if let Some(note) = self.extra.get(COMMENT).and_then(|v| v.as_str()).filter(|n| !n.trim().is_empty()) {
             extra.insert(COMMENT.to_string(), note.into());
         }
+        // What it is, for whoever reads the line.
+        for says in [FORMAT, VERSION, OWNER, JOINS] {
+            if let Some(said) = self.extra.get(says) {
+                extra.insert(says.to_string(), said.clone());
+            }
+        }
         // Shown with the line's versions, which are read from the index.
         if let Some(secs) = self.playtime() {
             extra.insert(PLAYTIME.to_string(), secs.into());
@@ -565,6 +675,7 @@ impl Manifest {
         IndexEntry {
             id: self.id.clone(),
             vv: self.vv.clone(),
+            knows: self.knows.clone(),
             parent: self.parent.clone(),
             device_id: self.device_id.clone(),
             device_name: self.device_name.clone(),
@@ -584,6 +695,7 @@ impl Manifest {
             pin: None,
             incomplete: None,
             extra,
+            foreign: false,
         }
     }
 }
@@ -682,6 +794,10 @@ pub struct IndexEntry {
     pub id: String,
     #[serde(default, skip_serializing_if = "Vv::is_empty")]
     pub vv: Vv,
+    /// As in the manifest ([`Manifest::knows`]). An index written by a
+    /// version before 1.1.2 may lack it: then it counts as one that has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub knows: Option<Vv>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<String>,
     pub device_id: String,
@@ -718,11 +834,77 @@ pub struct IndexEntry {
     pub incomplete: Option<MarkRef>,
     #[serde(flatten)]
     pub extra: Extra,
+    /// It belongs to another version's history. Worked out while reading,
+    /// never stored: in the design the reader returns two lists instead.
+    #[serde(skip)]
+    pub foreign: bool,
+}
+
+/// The format of a save's files ([`Line::format`]).
+pub const FORMAT: &str = "format";
+/// The version that made it ([`Who`]).
+pub const VERSION: &str = "version";
+/// The history it belongs to ([`VersionAt::history`]), as the device that
+/// uploaded it had settled that.
+pub const OWNER: &str = "owner";
+/// Its version put it there before the card says that it syncs on that line:
+/// until then it counts for nobody there ([`Joins`]).
+pub const JOINS: &str = "joins";
+
+/// [`JOINS`]: where a save comes from that went ahead to another line.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Joins {
+    /// The folder of the line its version leaves.
+    pub line: String,
+    /// The save there that this is a copy of: who went on from that goes on
+    /// from this. None when it never was on that line.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub same: Option<String>,
 }
 
 impl IndexEntry {
+    pub fn format(&self) -> Option<&str> {
+        self.extra.get(FORMAT).and_then(|v| v.as_str())
+    }
+
+    pub fn version(&self) -> Option<Who> {
+        serde_json::from_value(self.extra.get(VERSION)?.clone()).ok()
+    }
+
+    pub fn owner(&self) -> Option<&str> {
+        self.extra.get(OWNER).and_then(|v| v.as_str())
+    }
+
+    pub fn joins(&self) -> bool {
+        self.extra.contains_key(JOINS)
+    }
+
+    pub fn joins_from(&self) -> Option<Joins> {
+        serde_json::from_value(self.extra.get(JOINS)?.clone()).ok()
+    }
+
+    /// Nothing to take: a pack is missing, or it is another version's.
+    pub fn is_unusable(&self) -> bool {
+        self.is_incomplete() || self.foreign
+    }
     pub fn is_side(&self) -> bool {
         self.side || side_trigger(&self.trigger)
+    }
+
+    /// Its own place in the counts: which device made it, and as that
+    /// device's how many-th. A snapshot of 0.6 has the place its folder
+    /// gives it ([`super::line::legacy_vv`]).
+    pub fn own(&self) -> (&str, u64) {
+        match self.vv.iter().next() {
+            Some((folder, n)) if self.is_legacy() => (folder, n),
+            _ => (&self.device_id, self.vv.get(&self.device_id)),
+        }
+    }
+
+    /// A snapshot of the 0.6 layout: ordered by time alone.
+    pub fn is_legacy(&self) -> bool {
+        !self.vv.is_empty() && self.vv.iter().all(|(d, _)| crate::vv::is_legacy(d))
     }
 
     pub fn unsupported(&self) -> Vec<String> {

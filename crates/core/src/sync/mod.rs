@@ -55,7 +55,9 @@
 //! `incomplete` (versions that miss a pack), `housekeeping` (what a sync
 //! does besides the saves), `playing` (uploading while the game is played),
 //! `gate` and `lock` (not waiting, one sync at a time), `withheld` (what
-//! 「全部同步」 leaves alone), `versions` (what the user does with versions) and `savelines`.
+//! 「全部同步」 leaves alone), `watched` (what the saves of a game Steam Cloud
+//! keeps went on from), `versions` (what the user does with versions) and
+//! `savelines`.
 
 pub mod auto;
 mod carry;
@@ -70,33 +72,40 @@ mod run;
 mod savelines;
 mod session;
 mod versions;
+mod watched;
 mod withheld;
 
 pub use carry::{carried_for, saves_version, too_new};
+pub(crate) use carry::{known_base, scope_of_platform};
 pub use gate::{Gate, Phase};
 pub use incomplete::{dismiss_unsent, export_unsent, unsent};
 pub use lock::{backlog, finish_owed, is_owed, lock_game, owe, owe_passive, owed_keys, sync_running, Backlog, BacklogState, GameLock};
 pub use playing::{checkpoint, Change, Checkpoint, Kept, Marks, Terms};
 pub use publish::{drop_pending, flush_pending, upload_pending};
-pub(crate) use queue::anything_waits;
+pub(crate) use queue::{anything_waits, waiting};
 pub use queue::{pending_keys, pending_metas, pending_zips, queue_files, queue_files_carrying, queued_bases, Foreign};
 pub(crate) use run::fresh;
 pub use run::{check, pulls_by_itself, sync, sync_with, upload};
-pub(crate) use savelines::{flush_queue, resume, start_over_at, tell_devices, StartOver};
+pub(crate) use publish::May;
+pub(crate) use savelines::{are_gone, flush_queue, is_as_synced, leaving, put_ahead, resume, start_over_at, tell_devices, Ahead, StartOver};
 pub use savelines::{line_kind, lines, other_saves, take_from, use_line, LineChoice, LineInfo, LineKind, LineMember, OtherSave};
 pub use versions::{
     apply_external, backup_now, backup_while, delete_snapshot, delete_snapshots, deleted_snapshots, export_snapshot, keep_snapshots, purge_deleted, restore,
     restore_deleted, set_snapshot_flags, undo, undoable, CopyOf, Refused,
 };
+pub(crate) use watched::taken_over;
+pub use watched::{note_end, note_looked, note_start};
 pub use withheld::{next_of, Withheld};
 
-use crate::cloud::decide::{self, Action, Local};
+use watched::{local_in, note_left};
+
+use crate::cloud::decide::{self, Action, Base, Local};
 use crate::cloud::line::LineView;
 use crate::cloud::v2::{IndexEntry, Manifest};
 use crate::cloud::{self, packs, Cloud};
 use crate::config::{self, AppConfig, GameEntry};
 use crate::snapshot::{self, LocalState, SnapshotSummary};
-use crate::state::{self, GameState};
+use crate::state::{self, GameState, Watched};
 use crate::vv::Vv;
 use crate::{logger, paths, util};
 use anyhow::{anyhow, Result};
@@ -399,16 +408,16 @@ impl Outcome {
     }
 }
 
-/// The cloud's version a comparison of the saves here (content `local_hash`)
-/// with the line is about, `action` being what [`decide::decide`] said: the
-/// one a pull takes, the one a conflict sets against the saves here (the
-/// newest head whose saves differ from them), else the line's newest. A
-/// version marked as missing a pack is never it ([`LineView::usable`]).
-pub(crate) fn offered(action: &Action, view: &LineView, local_hash: &str) -> Option<String> {
+/// The cloud's version a comparison of the saves here (`local`) with the
+/// line is about, `action` being what [`decide::decide`] said: the one a
+/// pull takes, the one a conflict sets against the saves here
+/// ([`queue::other_side`]), else the line's newest. A version marked as
+/// missing a pack is never it ([`LineView::usable`]).
+pub(crate) fn offered(action: &Action, view: &LineView, local: &Local) -> Option<String> {
     let usable = view.usable();
     match action {
         Action::Pull { id } | Action::Adopt { id } => Some(id.clone()),
-        Action::Conflict { .. } => queue::other_side(&usable, local_hash),
+        Action::Conflict { .. } => queue::other_side(&usable, local),
         _ => usable.head_entries().last().map(|h| h.id.clone()),
     }
 }
@@ -456,26 +465,32 @@ pub(crate) fn must_wait(e: &anyhow::Error) -> bool {
 
 // ------------------------------------------------------------ what was synced
 
-/// Remember that this device is now at snapshot `id`. `left_out`: the files
-/// of it that are not among the game's saves on this device
-/// ([`state::LeftOut`]); they are part of what the device is at, noted in
-/// the same step.
-fn mark_synced(key: &str, id: &str, vv: &Vv, hash: &str, device_name: &str, own_device: &str, left_out: &[String]) -> Result<()> {
-    state::update_game(key, |g| note_synced(g, id, vv, hash, device_name, own_device, left_out))
+/// Remember that this device is now at snapshot `at`, made by the device
+/// called `device_name`. `left_out`: the files of it that are not among the
+/// game's saves on this device ([`state::LeftOut`]); they are part of what
+/// the device is at, noted in the same step.
+fn mark_synced(key: &str, at: Base, device_name: &str, own_device: &str, left_out: &[String]) -> Result<()> {
+    state::update_game(key, |g| note_synced(g, &at, device_name, own_device, left_out))
 }
 
 /// [`mark_synced`] as part of a step that notes more.
-fn note_synced(g: &mut GameState, id: &str, vv: &Vv, hash: &str, device_name: &str, own_device: &str, left_out: &[String]) {
-    g.last_synced_id = Some(id.to_string());
-    g.last_synced_hash = Some(hash.to_string());
-    g.last_synced_vv = vv.clone();
-    g.counter = g.counter.max(vv.get(own_device));
+fn note_synced(g: &mut GameState, at: &Base, device_name: &str, own_device: &str, left_out: &[String]) {
+    g.last_synced_id = Some(at.id.clone());
+    g.last_synced_hash = Some(at.content_hash.clone());
+    g.last_synced_vv = at.vv.clone();
+    g.last_synced_by = at.by.clone();
+    g.last_synced_knows = at.knows.clone();
+    g.was_steams = false;
+    // A game that runs goes on from that ([`watched`]); of a session that is
+    // over nothing more has to be known.
+    g.watched = g.watched.take().filter(|w| w.left.is_none()).map(|w| Watched { saves: Some(at.content_hash.clone()), ..w });
+    g.counter = g.counter.max(at.vv.get(own_device));
     g.last_sync_at = Some(Utc::now());
     g.last_synced_device = Some(device_name.to_string());
     g.conflict = None;
     g.last_error = None;
     g.behind = None;
-    g.left_out = (!left_out.is_empty()).then(|| state::LeftOut { of: id.to_string(), paths: left_out.to_vec() });
+    g.left_out = (!left_out.is_empty()).then(|| state::LeftOut { of: at.id.clone(), paths: left_out.to_vec() });
 }
 
 /// This device is at none of the line's versions any more: the one it was at
@@ -486,6 +501,11 @@ fn forget_base(g: &mut GameState) {
     g.last_synced_id = None;
     g.last_synced_hash = None;
     g.last_synced_vv = Vv::new();
+    g.last_synced_by = String::new();
+    g.last_synced_knows = Vv::new();
+    g.watched = None;
+    g.was_steams = false;
+    g.was_synced = false;
     g.last_synced_device = None;
     g.last_sync_at = None;
 }
@@ -494,7 +514,12 @@ fn forget_base(g: &mut GameState) {
 /// replaced them, for [`undo`]. Nothing to remember when there were none.
 fn note_replaced(key: &str, back: Option<String>, now: &str, device: &str) {
     let replaced = back.filter(|b| b != now).map(|back| state::Replaced { back, now: now.to_string(), device: device.to_string(), at: Utc::now() });
-    let _ = state::update_game(key, |g| g.replaced = replaced);
+    let _ = state::update_game(key, |g| {
+        g.replaced = replaced;
+        // A game that runs goes on with what it has loaded, whatever is in
+        // its files now.
+        g.watched = None;
+    });
 }
 
 fn base_file(key: &str) -> PathBuf {

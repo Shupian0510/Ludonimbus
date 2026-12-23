@@ -634,6 +634,9 @@ fn source_def(ctx: &Ctx, key: &str) -> Result<CloudGame> {
     if let Some(game) = crate::players::def(ctx.cloud()?, key)? {
         return Ok(game);
     }
+    if let Some(game) = ctx.cloud()?.version_def(key)? {
+        return Ok(game);
+    }
     if let Some(c) = savelib::cached(&ctx.cfg).games.into_iter().find(|c| c.key == key) {
         return Ok(c);
     }

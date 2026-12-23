@@ -91,6 +91,18 @@ pub fn runner_sitting(key: &str) -> Option<Sitting> {
     }
 }
 
+/// Whether a wrapper runs the session of the game that began at `since`, and
+/// said so only a moment ago ([`MARKER_EVERY`]). A process with its number
+/// isn't enough here: the number may be another program's by now, and inside
+/// Flatpak it says nothing.
+pub(crate) fn wrapper_watches(key: &str, since: DateTime<Utc>) -> bool {
+    let lately = |t: DateTime<Utc>| Utc::now() - t < chrono::Duration::from_std(MARKER_EVERY * 3).unwrap_or_default();
+    match read_marker(&marker_file(key)) {
+        Marker::Read { pid, sitting: Some(s), alive: Some(alive), .. } => s.since == since && lately(alive) && wrapper_alive(pid),
+        _ => false,
+    }
+}
+
 /// Process names that mean "this game is running": its `waitFor` and its
 /// program (not the Xbox app's launch helper, which every Xbox game shares).
 pub fn watch_names(g: &crate::config::GameEntry) -> Vec<String> {

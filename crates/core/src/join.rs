@@ -68,7 +68,7 @@
 //! after converting once by hand ([`versions`]).
 
 use crate::bind::{self, Bind, Proposal};
-use crate::cloud::v2::LineBind;
+use crate::cloud::v2::{LineBind, Who};
 use crate::cloud::{self, library, saves, upgrade, CardVersion, Cloud, CloudGame, LineSpot};
 use crate::config::{self, AppConfig, GameEntry};
 use crate::crosssaves::{self, InstallFolder, Rule};
@@ -647,14 +647,15 @@ pub(crate) fn fitting(cloud: &Cloud, game: &GameEntry, at: &LineSpot) -> Result<
             _ => return Ok(Err(Never::Format)),
         }
     }
-    let view = cloud.peek(&at.place)?;
+    let view = cloud.peek_line(&at.place)?;
     let Some(head) = view.head_entries().last().cloned() else { return Ok(Err(Never::Empty)) };
     let manifest = saves::manifest(cloud.files(), &at.place, &view, &head.id)?;
     let canon: Vec<String> = manifest.files.iter().map(|f| f.path.clone()).collect();
     if !wgs::user_dirs(canon.iter().map(String::as_str)).is_empty() {
         return Ok(Err(Never::Containers));
     }
-    let confirmed = library::binds_for(&at.line, &def_of(game), Some(&upgrade::line_kind(game))).map(<[_]>::to_vec);
+    let me = Who::of(&GameEntry { bind: Vec::new(), ..game.clone() });
+    let confirmed = library::binds_for(&at.line, &me.def, Some(&me.kind), me.mark()).map(<[_]>::to_vec);
     if let Some(rule) = rule {
         let roots = snapshot::SnapshotMeta::of(&manifest, &game.key, None).roots;
         return Ok(Ok(by_the_rule(game, rule, at, &canon, &roots, confirmed, &head)));
@@ -664,7 +665,10 @@ pub(crate) fn fitting(cloud: &Cloud, game: &GameEntry, at: &LineSpot) -> Result<
     // container folders of this device.
     let confirmed = confirmed.filter(|map| bind::known(map)).map(|map| bind::rebase(&map, &containers));
     let is_confirmed = confirmed.is_some();
-    let same = at.line.def.as_deref() == Some(def_of(game).as_str());
+    // A folder beside the program has that name for any program: then the
+    // names of the files say whether these are the same ones. Without any
+    // here there is only what the user says.
+    let same = at.line.def.as_deref() == Some(me.def.as_str()) && (!me.beside() || here.is_empty() || cloud.whose_line(at).is_some_and(|w| w.is(&me)));
     if let Some(map) = confirmed.or_else(|| same.then(|| as_they_are(game, &canon))) {
         let p = bind::measure(&map, &canon, &here);
         let fit = if p.uncovered.is_empty() { Fit::Ready } else { Fit::NoMatch };
@@ -698,11 +702,11 @@ pub fn suggestion(ctx: &Ctx, game: &GameEntry) -> Result<Option<Suggestion>> {
         return Ok(None);
     }
     let cloud = ctx.cloud()?;
-    let (def, kind) = (def_of(game), upgrade::line_kind(game));
+    let me = Who::of(game);
     let here = cloud.line_path(&game.key)?;
     let mut seen: Vec<String> = Vec::new();
     let mut first: Option<Suggestion> = None;
-    for v in cloud.versions(&game.key)?.iter().filter(|v| !v.is(&def, Some(&kind))) {
+    for v in cloud.versions(&game.key)?.iter().filter(|v| !v.is(&me.def, Some(&me.kind), me.mark())) {
         let Some(at) = &v.home else { continue };
         if here.as_deref() == Some(at.path()) || seen.iter().any(|p| p == at.path()) || at.line.def.as_ref().is_none_or(|d| game.declined.contains(d)) {
             continue;
@@ -784,7 +788,7 @@ pub fn forget(ctx: &Ctx, game: &GameEntry) -> Result<bool> {
     let key = game.key.as_str();
     let _lock = sync::lock_game(key, &Gate::default())?;
     if !state::game(key).pending.is_empty() || !sync::pending_metas(key).is_empty() {
-        sync::flush_queue(ctx.cloud()?, game).map_err(|e| {
+        sync::flush_queue(ctx.cloud()?, game, false).map_err(|e| {
             e.context(crate::tr!(
                 "还有存档没传到云端，连上云盘以后再改存档位置",
                 "Some saves haven't reached the cloud yet. Change the save location once the cloud can be reached"
@@ -812,14 +816,14 @@ pub fn forget(ctx: &Ctx, game: &GameEntry) -> Result<bool> {
 ///   Versions whose saves are converted wait for the user
 ///   ([`versions`]).
 pub(crate) fn supported<'a>(game: &GameEntry, versions: &'a [CardVersion]) -> Vec<&'a LineSpot> {
-    let (def, kind, own) = (def_of(game), upgrade::line_kind(game), savelib::save_scope(game));
+    let (me, own) = (Who::of(&GameEntry { bind: Vec::new(), ..game.clone() }), savelib::save_scope(game));
     let rule = crosssaves::rule_for(game);
     let by_rule = |at: &LineSpot| {
         let there = upgrade::scope_of_format(&at.line.format).filter(|_| at.rule_pair);
         rule.zip(there).is_some_and(|(rule, there)| crosssaves::verified(rule, there, &own))
     };
     let mut out: Vec<&LineSpot> = Vec::new();
-    for at in versions.iter().filter(|v| !v.is(&def, Some(&kind))).filter_map(|v| v.home.as_ref()) {
+    for at in versions.iter().filter(|v| !v.is(&me.def, Some(&me.kind), me.mark())).filter_map(|v| v.home.as_ref()) {
         if !out.iter().any(|x| x.path() == at.path()) && (one_title(game, at.line.def.as_deref()) || by_rule(at)) {
             out.push(at);
         }
@@ -885,8 +889,12 @@ pub(crate) fn auto(cfg: &AppConfig, cloud: &Cloud, game: &GameEntry) -> Option<G
         return None;
     }
     let versions = cloud.versions(key).ok()?;
-    let (def, kind) = (def_of(game), upgrade::line_kind(game));
-    let me = versions.iter().find(|v| v.is(&def, Some(&kind)));
+    let who = Who::of(game);
+    let me = versions.iter().find(|v| v.is(&who.def, Some(&who.kind), who.mark()));
+    // Where it is by what was found out it goes by itself, as it is.
+    if me.is_some_and(|v| v.choice.is_none() && v.own.is_none() && v.entry.is_some()) {
+        return None;
+    }
     let at = target(cfg, game, &versions, me)?;
     // Its own line it finds by itself, unless the record named like its key
     // is another version's: two devices gave theirs one name.
@@ -894,7 +902,7 @@ pub(crate) fn auto(cfg: &AppConfig, cloud: &Cloud, game: &GameEntry) -> Option<G
     if own && cloud.line_path(key).ok()?.is_none_or(|there| at.reads(&there)) {
         return None;
     }
-    let binds = match library::binds_for(&at.line, &def, Some(&kind)) {
+    let binds = match library::binds_for(&at.line, &who.def, Some(&who.kind), who.mark()) {
         _ if own => Vec::new(),
         Some(map) => confirmed_here(game, at, map)?,
         None => {
@@ -910,7 +918,8 @@ pub(crate) fn auto(cfg: &AppConfig, cloud: &Cloud, game: &GameEntry) -> Option<G
             if s.fit != Fit::Ready || s.binds.is_empty() || bind::has_wgs(&s.binds) {
                 return None;
             }
-            let bind = LineBind { def, kind: Some(kind), map: s.binds.clone(), extra: Default::default() };
+            let program = Some(who.mark().to_string()).filter(|p| !p.is_empty());
+            let bind = LineBind { def: who.def.clone(), kind: Some(who.kind.clone()), program, map: s.binds.clone(), extra: Default::default() };
             if let Err(e) = cloud.set_sync(&at.place.game, &[], &[(at.path().to_string(), bind)]) {
                 // The next device with such a version finds it out again.
                 log(format!("{key}: could not note the folders on the line: {e:#}"));

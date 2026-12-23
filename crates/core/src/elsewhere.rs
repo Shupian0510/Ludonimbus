@@ -279,7 +279,25 @@ pub fn sources(ctx: &Ctx, game: &GameEntry) -> Result<Vec<Source>> {
 
     for (line, place) in cloud.other_lines(&game.key)? {
         seen.push(place.dir().to_string());
-        let snapshots = listed(&cloud.peek(&place)?);
+        // What another device of this version put there since it went.
+        let left = listed(&cloud.left_there(&game.key, &place)?);
+        if let Some(first) = left.first() {
+            out.push(Source {
+                id: format!("left:{}", line.id),
+                kind: Kind::Version,
+                name: version_name(game),
+                platform: first.platform.clone(),
+                line: Some(line.id.clone()),
+                key: None,
+                devices: devices_of(&left),
+                take: Take::Copy,
+                def: None,
+                dir: place.dir().to_string(),
+                snapshots: left,
+            });
+        }
+        // Not what another version left there, or put there ahead.
+        let snapshots = listed(&cloud.peek_line(&place)?.usable());
         let Some(first) = snapshots.first() else { continue };
         let platform = first.platform.clone();
         let kind = match () {
@@ -325,7 +343,7 @@ pub fn sources(ctx: &Ctx, game: &GameEntry) -> Result<Vec<Source>> {
             continue;
         }
         seen.push(dir.clone());
-        let snapshots = listed(&line.view);
+        let snapshots = listed(&line.view.usable());
         let Some(first) = snapshots.first() else { continue };
         let platform = Some(first.platform.clone()).filter(|p| !p.is_empty()).unwrap_or_else(|| sync::platform(&o));
         let found = line_at(&records, &dir);
@@ -406,7 +424,16 @@ pub fn newer_among(ctx: &Ctx, game: &GameEntry, list: &[Source]) -> Result<Optio
     }
     let here = here(ctx.cloud()?, game);
     let dismissed = state::game(&game.key).newer_dismissed;
-    let Some(source) = pick(here.as_ref(), touched(game), list, dismissed.as_deref()) else { return Ok(None) };
+    let touched = touched(game);
+    if pick(here.as_ref(), touched, list, dismissed.as_deref()).is_none() {
+        return Ok(None);
+    }
+    // What its version took along when it came to this line is here.
+    let line = ctx.cloud()?.open(&game.key)?;
+    let is_copy = |e: &v2::IndexEntry, n: &SnapshotSummary| e.content_hash == n.content_hash || e.joins_from().and_then(|j| j.same).as_ref() == Some(&n.id);
+    let copied = |s: &&Source| s.newest().is_some_and(|n| line.view.snapshots.iter().any(|e| !e.is_side() && is_copy(e, n)));
+    let list: Vec<Source> = list.iter().filter(|s| !copied(s)).cloned().collect();
+    let Some(source) = pick(here.as_ref(), touched, &list, dismissed.as_deref()) else { return Ok(None) };
     let snapshot = source.newest().cloned().ok_or_else(|| anyhow!("no newest save"))?;
     Ok(Some(Newer { source: source.clone(), snapshot, here, here_name: version_name(game) }))
 }

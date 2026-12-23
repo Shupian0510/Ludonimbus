@@ -491,9 +491,14 @@ pub(crate) fn kept_whole(game: &GameEntry) -> Option<Vec<LocalFile>> {
 /// fetched, once. Returns whether there is more at hand than before: the
 /// saves have to be scanned again.
 pub(crate) fn seed(cloud: &Cloud, game: &GameEntry, place: &Place, view: &LineView, also: &[String]) -> Result<bool> {
+    seed_at(cloud, game, place, view, also, &state::game(&game.key))
+}
+
+/// [`seed`], for a device that is on that line where `st` says.
+pub(crate) fn seed_at(cloud: &Cloud, game: &GameEntry, place: &Place, view: &LineView, also: &[String], st: &state::GameState) -> Result<bool> {
     let Some(way) = Way::of(game)? else { return Ok(false) };
     let note = Note::read(&dir_of(&game.key), &way);
-    let want: Vec<String> = match (state::game(&game.key).last_synced_id, &note) {
+    let want: Vec<String> = match (st.last_synced_id.clone(), &note) {
         (Some(_), Some(_)) => return Ok(false),
         (Some(id), None) if view.get(&id).is_some() => vec![id],
         _ => {

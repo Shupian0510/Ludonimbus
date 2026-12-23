@@ -40,8 +40,8 @@
 //! continues it with the saves it has ([`SyncChoice::left`]).
 
 use crate::bind::{self, Bind};
-use crate::cloud::v2::{LineAt, LineBind, SyncChoice};
-use crate::cloud::{self, library, upgrade, CardVersion, Cloud, CloudGame, DeviceInstall, LineSpot};
+use crate::cloud::v2::{LineAt, LineBind, SyncChoice, Who};
+use crate::cloud::{self, library, upgrade, whose, CardVersion, Cloud, CloudGame, DeviceInstall, LineSpot};
 use crate::config::{AppConfig, GameEntry};
 use crate::crosssaves;
 use crate::join::{self, Fit, Never, Suggestion};
@@ -49,7 +49,7 @@ use crate::snapshot::{self, Trigger};
 use crate::state::{self, GameState};
 #[cfg(doc)]
 use crate::sync::LineChoice;
-use crate::sync::{self, Ctx, Gate, LineKind, Outcome, Resolution, Skip};
+use crate::sync::{self, Ctx, Gate, LineKind, May, Outcome, Resolution, Skip};
 use crate::{adapters, converted, logger, pause, savelib};
 use anyhow::{bail, Context, Result};
 use chrono::{DateTime, Utc};
@@ -90,8 +90,13 @@ impl<'a> Here<'a> {
         // The version whose line it follows as it is, whatever the user
         // changed since about where its saves are; else what it is says.
         let owner = line.as_ref().filter(|_| game.bind.is_empty()).and_then(|at| versions.iter().position(|v| !v.player && v.owns(at)));
-        let (def, kind) = (join::def_of(game), upgrade::line_kind(game));
-        let me = owner.or_else(|| versions.iter().position(|v| v.is(&def, Some(&kind))));
+        let who = cloud.who_here(&GameEntry { bind: Vec::new(), ..game.clone() });
+        // Two versions may be on the line as they are: then the card says
+        // which it is.
+        let listed = versions.iter().position(|v| v.entry.is_some() && v.is(&who.def, Some(&who.kind), who.mark()));
+        let is = |v: &CardVersion| v.entry.as_ref().is_some_and(|e| whose::kin(&e.who, &who) == whose::Kin::Same);
+        let like = || versions.iter().position(|v| is(v) && line.as_ref().is_some_and(|at| v.is_on(at)));
+        let me = listed.or_else(like).or(owner).or_else(|| versions.iter().position(|v| v.is(&who.def, Some(&who.kind), who.mark())));
         Ok(Here { cloud, game, versions, me, line })
     }
 
@@ -99,16 +104,47 @@ impl<'a> Here<'a> {
         &self.game.key
     }
 
+    /// It is on another version's line, until one of the two can go.
+    fn is_guest(&self) -> bool {
+        self.game.bind.is_empty() && self.me().is_some_and(CardVersion::is_guest)
+    }
+
+    /// The two are on one line and don't sync with each other.
+    fn is_mixed_with(&self, t: &CardVersion) -> bool {
+        let there = || t.entry.as_ref().and_then(|e| e.at.as_deref()).zip(self.line.as_ref()).is_some_and(|(at, here)| here.reads(at));
+        self.is_guest() || (t.is_guest() && there())
+    }
+
+    /// One of the two is on the other's line, and the user is asked whether
+    /// they are one version: which of them.
+    fn asks_about<'b>(&'b self, t: &'b CardVersion) -> Option<&'b CardVersion> {
+        match self.asks() {
+            Some(me) => Some(me).filter(|_| !t.asks() && self.line.as_ref().is_some_and(|at| t.is_on(at))),
+            None => Some(t).filter(|t| self.is_asked(t)),
+        }
+    }
+
+    /// The version `v` is on the line here, and the user is asked whether it
+    /// belongs there.
+    fn is_asked(&self, v: &CardVersion) -> bool {
+        v.asks() && v.entry.as_ref().and_then(|e| e.at.as_deref()).zip(self.line.as_ref()).is_some_and(|(at, line)| line.reads(at))
+    }
+
+    /// This version, where the user is asked about it.
+    fn asks(&self) -> Option<&CardVersion> {
+        self.me().filter(|v| self.is_asked(v))
+    }
+
     fn me(&self) -> Option<&CardVersion> {
         self.me.map(|i| &self.versions[i])
     }
 
     /// How the card names this version.
-    fn who(&self) -> (String, Option<String>) {
-        let kind = || Some(upgrade::line_kind(self.game));
+    fn who(&self) -> Named {
+        let who = Who::of(&GameEntry { bind: Vec::new(), ..self.game.clone() });
         match self.me() {
-            Some(v) => (v.def.clone(), v.kind.clone().or_else(kind)),
-            None => (join::def_of(self.game), kind()),
+            Some(v) => (v.def.clone(), v.kind.clone().or(Some(who.kind)), v.program.clone()),
+            None => (who.def.clone(), Some(who.kind.clone()), who.mark().to_string()),
         }
     }
 
@@ -124,11 +160,36 @@ impl<'a> Here<'a> {
         self.me().and_then(|v| v.home.as_ref())
     }
 
+    /// The line in `dir` as the versions of the card have it.
+    fn spot(&self, dir: &str) -> Option<&LineSpot> {
+        self.versions.iter().flat_map(|v| v.own.iter().chain(&v.home)).find(|at| at.path() == dir)
+    }
+
+    /// What is here goes to the line at `to` before the card says that this
+    /// version goes there ([`sync::put_ahead`]).
+    fn go_ahead(&self, ctx: &Ctx, to: Option<&LineSpot>, way: &Way, left: Option<String>, may: May) -> Result<Option<(String, bool)>> {
+        let (Some(to), Some(at)) = (to, &self.line) else { return Ok(None) };
+        let how = match self.me().is_some_and(|v| v.owns(to)) {
+            true => sync::Ahead::Home(left),
+            false => sync::leaving(self.cloud, self.game, &at.place)?,
+        };
+        let there = GameEntry { record: way.record.clone(), line: Some(way.line.clone()), bind: way.bind.clone(), ..self.game.clone() };
+        sync::put_ahead(ctx, self.cloud, &there, &to.place, how, may)
+    }
+
+    /// What still waits for the line it is about to leave goes up there: on
+    /// another version's not as its newest any more.
+    fn flush(&self) -> Result<()> {
+        let theirs = self.line.as_ref().is_some_and(|at| !self.me().is_some_and(|v| v.owns(at)));
+        sync::flush_queue(self.cloud, self.game, theirs)
+    }
+
     /// Where this device is on the line it follows.
     fn at(&self) -> Option<LineAt> {
         let st = state::game(self.key());
         let path = self.line.as_ref()?.path().to_string();
-        Some(LineAt { path, id: st.last_synced_id?, vv: st.last_synced_vv })
+        let knows = (!st.last_synced_by.is_empty()).then_some(st.last_synced_knows);
+        Some(LineAt { path, id: st.last_synced_id?, vv: st.last_synced_vv, knows })
     }
 
     /// The choice on the card this device hasn't gone by yet.
@@ -140,8 +201,9 @@ impl<'a> Here<'a> {
     fn is_home(&self) -> bool {
         match (self.home(), &self.line) {
             (Some(home), Some(at)) => home.path() == at.path(),
-            // A line of its own begins with the next upload.
-            (None, _) => self.game.bind.is_empty(),
+            // A line of its own begins with the next upload, unless it is on
+            // another version's as it is.
+            (None, at) => self.game.bind.is_empty() && !at.as_ref().is_some_and(|at| self.versions.iter().enumerate().any(|(i, v)| Some(i) != self.me && v.owns(at))),
             (Some(_), None) => false,
         }
     }
@@ -153,10 +215,34 @@ impl<'a> Here<'a> {
     fn own_way(&self) -> Result<Way> {
         let record = match self.me().and_then(|v| v.own.as_ref()) {
             Some(own) => Some(own.record.clone()),
-            None if self.cloud.has_record(self.key())? => Some(self.cloud.begin(&GameEntry { bind: Vec::new(), ..self.game.clone() })?),
+            None if self.cloud.has_record(self.key())? => Some(self.cloud.begin_own(self.game)?),
             None => None,
         };
         Ok(Way { record, line: library::MAIN_LINE.to_string(), bind: Vec::new() })
+    }
+
+    /// It is on another version's line as it is: no bindings.
+    fn is_as_it_is(&self) -> bool {
+        self.game.bind.is_empty() && self.line.as_ref().is_some_and(|l| self.versions.iter().enumerate().any(|(i, v)| Some(i) != self.me && v.owns(l)))
+    }
+
+    /// [`Here::is_as_it_is`]: it goes to its own line from there with
+    /// everything it knows and what waits for the cloud, as a version that
+    /// leaves a line does ([`Cloud::settle_version`]). Returns whether that is
+    /// so.
+    fn goes_as_it_is(&self, at: Option<DateTime<Utc>>) -> Result<bool> {
+        if !self.is_as_it_is() {
+            return Ok(false);
+        }
+        if self.me().is_none_or(|v| v.own.is_none()) {
+            self.cloud.begin_own(self.game)?;
+        }
+        state::update_game(self.key(), |g| {
+            g.choice_at = at.or(g.choice_at);
+            g.to_follow = None;
+        })?;
+        self.cloud.unsettle(self.key())?;
+        Ok(true)
     }
 
     /// How this version takes part in the line `at`. Its saves are looked at
@@ -168,6 +254,9 @@ impl<'a> Here<'a> {
     /// Why this game and the version `t` can't be turned on for each other,
     /// with this one on the line `mine` ([`pairing`]).
     fn blocked(&self, t: &CardVersion, mine: &LineSpot) -> Result<Option<Block>> {
+        if self.is_mixed_with(t) {
+            return Ok(Some(Block::Mixed));
+        }
         let Some((a, b)) = (match pairing(self.game, t, mine) {
             Ok(converted) => converted,
             Err(block) => return Ok(Some(block)),
@@ -197,8 +286,8 @@ impl<'a> Here<'a> {
     }
 
     fn line_bind(&self, map: &[Bind]) -> LineBind {
-        let (def, kind) = self.who();
-        LineBind { def, kind, map: map.to_vec(), extra: Default::default() }
+        let (def, kind, program) = self.who();
+        LineBind { def, kind, program: Some(program).filter(|p| !p.is_empty()), map: map.to_vec(), extra: Default::default() }
     }
 }
 
@@ -232,19 +321,29 @@ fn go(cloud: &Cloud, key: &str, way: Way, at: Option<DateTime<Utc>>, declined: i
     Ok(entry)
 }
 
-fn choice(version: (String, Option<String>), line: Option<&str>, from: Option<LineAt>, left: Option<String>) -> SyncChoice {
-    let (def, kind) = version;
+/// How a card names a version: its files, its kind of install and, where only
+/// that tells it from another, its program.
+type Named = (String, Option<String>, String);
+
+fn choice(version: Named, line: Option<&str>, from: Option<LineAt>, left: Option<String>) -> SyncChoice {
+    let (def, kind, program) = version;
     // Who set it and when is put in as it is written ([`Cloud::set_sync`]).
-    SyncChoice { def, kind, line: line.map(str::to_string), from, left, by: String::new(), at: Utc::now(), extra: Default::default() }
+    SyncChoice { def, kind, program, line: line.map(str::to_string), from, left, by: String::new(), at: Utc::now(), extra: Default::default() }
 }
 
-fn named(v: &CardVersion) -> (String, Option<String>) {
-    (v.def.clone(), v.kind.clone())
+fn named(v: &CardVersion) -> Named {
+    (v.def.clone(), v.kind.clone(), v.program.clone())
+}
+
+/// `choice` for every name the version goes by.
+fn for_all(v: Option<&CardVersion>, choice: SyncChoice) -> Vec<SyncChoice> {
+    let also = v.iter().flat_map(|v| &v.also).map(|w| SyncChoice { def: w.def.clone(), kind: Some(w.kind.clone()), program: w.mark().to_string(), ..choice.clone() }).collect::<Vec<_>>();
+    std::iter::once(choice).chain(also).collect()
 }
 
 /// The newest version of a line, when there is one.
 fn newest(cloud: &Cloud, at: &LineSpot) -> Result<Option<String>> {
-    Ok(cloud.peek(&at.place)?.usable().head().map(|h| h.id.clone()))
+    Ok(cloud.peek_line(&at.place)?.head().map(|h| h.id.clone()))
 }
 
 // ---------------------------------------------------------------- the switch
@@ -274,6 +373,10 @@ pub fn turn(ctx: &Ctx, game: &GameEntry, id: &str, on: bool) -> Result<Outcome> 
         bail!(crate::tr!("先打开这台设备的同步", "Turn on syncing for this device first"));
     }
     let h = Here::look(cloud, game)?;
+    // The card knows no version of theirs yet: the answer is about the line.
+    if let (OLDER, true, Some(v), Some(mine)) = (id, on, h.asks(), &h.line) {
+        return is_same(ctx, &h, v, mine);
+    }
     let Some(t) = h.versions.iter().find(|v| id_of(v) == id).cloned() else {
         bail!(crate::tr!("云端没有这个版本了", "The cloud doesn't have this version any more"));
     };
@@ -288,8 +391,44 @@ pub fn turn(ctx: &Ctx, game: &GameEntry, id: &str, on: bool) -> Result<Outcome> 
     Ok(out)
 }
 
+/// 「现在就分开」: the version leaves the line it shares with another's saves
+/// without waiting for the devices that can't yet. What those have comes along
+/// once they are updated.
+pub fn separate(ctx: &Ctx, game: &GameEntry) -> Result<Outcome> {
+    if pause::is_paused() {
+        return Err(pause::Paused.into());
+    }
+    let _lock = sync::lock_game(&game.key, &Gate::default())?;
+    let cloud = ctx.cloud()?;
+    cloud.writable()?;
+    cloud.forget_records();
+    let game = &sync::fresh(ctx, game);
+    let h = Here::look(cloud, game)?;
+    let (true, Some(at)) = (h.is_guest() || h.me().is_some_and(CardVersion::asks), &h.line) else {
+        bail!(crate::tr!("这里没有和别的版本混在一起", "This isn't together with another version"));
+    };
+    cloud.set_sync(&at.place.game, &for_all(h.me(), choice(h.who(), None, None, None)), &[])?;
+    cloud.know(game);
+    sync::sync(ctx, game, Resolution::Auto, Trigger::SyncNow)
+}
+
+/// 「是同一个版本」: `v` keeps the same files as the others on the line `mine`,
+/// where they have synced with each other all along.
+fn is_same(ctx: &Ctx, h: &Here, v: &CardVersion, mine: &LineSpot) -> Result<Outcome> {
+    h.cloud.set_sync(&mine.place.game, &for_all(Some(v), choice(named(v), Some(mine.path()), None, None)), &[])?;
+    h.cloud.unsettle(h.key())?;
+    log(format!("{}: {} is the version of the line {}, says the user", h.key(), id_of(v), mine.path()));
+    sync::sync(ctx, h.game, Resolution::Auto, Trigger::SyncNow)
+}
+
 fn turn_on(ctx: &Ctx, h: &Here, t: &CardVersion) -> Result<Outcome> {
+    if h.is_mixed_with(t) {
+        bail!(Block::Mixed.text(t));
+    }
     let in_step = |h: &Here| sync::sync(ctx, h.game, Resolution::Auto, Trigger::SyncNow);
+    if let (Some(v), Some(mine)) = (h.asks_about(t), &h.line) {
+        return is_same(ctx, h, v, mine);
+    }
     if let (Some(at), Some(mine)) = (&t.home, &h.line) {
         if at.path() == mine.path() {
             return in_step(h);
@@ -356,7 +495,7 @@ fn turn_off(ctx: &Ctx, h: &Here, t: &CardVersion) -> Result<Outcome> {
         return part(ctx, h, Some(mine), &with);
     }
     let left = t.choice.as_ref().and_then(|c| c.left.clone());
-    h.cloud.set_sync(&mine.place.game, &[choice(named(t), None, None, left)], &[])?;
+    h.cloud.set_sync(&mine.place.game, &for_all(Some(t), choice(named(t), None, None, left)), &[])?;
     log(format!("{}: {} syncs on its own line from here on", h.key(), id_of(t)));
     sync::sync(ctx, h.game, Resolution::Auto, Trigger::SyncNow)
 }
@@ -365,8 +504,11 @@ fn turn_off(ctx: &Ctx, h: &Here, t: &CardVersion) -> Result<Outcome> {
 /// on. Noted on the card first: the other devices go there too.
 fn share(ctx: &Ctx, h: &Here, s: &Suggestion) -> Result<Outcome> {
     let (cloud, key) = (h.cloud, h.key());
-    sync::flush_queue(cloud, h.game)?;
+    if let Some(first) = catch_up(ctx, h, true)? {
+        return Ok(first);
+    }
     let from = h.at();
+    h.flush()?;
     // Back on its own line later, a version goes on from what it has by then
     // without a question, while nobody else went on there: this device is at
     // that line's newest version now.
@@ -378,37 +520,78 @@ fn share(ctx: &Ctx, h: &Here, s: &Suggestion) -> Result<Outcome> {
         (Some(at), Some(v)) if v.owns(at) => newest.clone(),
         (_, v) => v.and_then(|v| v.choice.as_ref()).and_then(|c| c.left.clone()),
     };
-    let mut choices = vec![choice(h.who(), Some(&s.dir), from.clone(), left(h.me()))];
+    // Which saves to go on from isn't settled by this: the card says where the
+    // version came from only once it is ([`settled`]).
+    let mut choices = vec![choice(h.who(), Some(&s.dir), None, left(h.me()))];
     for v in h.line.iter().flat_map(|at| h.others_on(at)) {
-        choices.push(choice(named(v), Some(&s.dir), from.clone(), left(Some(v))));
+        choices.push(choice(named(v), Some(&s.dir), None, left(Some(v))));
     }
+    h.go_ahead(ctx, h.spot(&s.dir), &Way::from(s), None, &pause::check)?;
     let at = cloud.set_sync(&s.record, &choices, &[(s.dir.clone(), h.line_bind(&s.binds))])?;
     let entry = go(cloud, key, Way::from(s), Some(at), |declined| declined.retain(|d| d != &s.def))?;
+    state::update_game(key, |g| g.came_from = from)?;
     log(format!("{key}: shares the saves of {} from here on ({}), through {} folder(s)", s.record, s.dir, s.binds.len()));
     let out = sync::sync(ctx, &entry, Resolution::Auto, Trigger::SyncNow)?;
     sync::tell_devices(ctx, cloud);
     Ok(out)
 }
 
+/// What another device put on the line this version is about to leave comes
+/// along: that device may not be used again, and nobody looks there any more.
+/// `all`: of the versions that go along, too. The outcome of the sync when the
+/// user has to choose there first; nothing is changed then.
+fn catch_up(ctx: &Ctx, h: &Here, all: bool) -> Result<Option<Outcome>> {
+    let Some(at) = &h.line else { return Ok(None) };
+    // What is here goes there, too, before it goes to another version's. Its
+    // own line gets it as it goes back there ([`Here::go_ahead`]).
+    // What is gone here is taken back first, as by any sync the user starts.
+    let ready = !sync::are_gone(h.cloud, h.game)? && !h.cloud.is_behind(h.key(), &at.place, all)?;
+    if ready && (!all || sync::is_as_synced(h.cloud, h.game, &at.place)?) {
+        return Ok(None);
+    }
+    let out = sync::sync(ctx, h.game, Resolution::Auto, Trigger::SyncNow)?;
+    let ended = matches!(out, Outcome::UpToDate | Outcome::Uploaded { .. } | Outcome::Pulled { .. });
+    Ok((!ended).then_some(out))
+}
+
 /// This version goes back to the line of its own from `line`, the one it is
 /// on (or would have gone to), with the versions `with` that are on it too.
 fn part(ctx: &Ctx, h: &Here, line: Option<&LineSpot>, with: &[CardVersion]) -> Result<Outcome> {
     let (cloud, key) = (h.cloud, h.key());
-    sync::flush_queue(cloud, h.game)?;
+    if let Some(first) = catch_up(ctx, h, false)? {
+        return Ok(first);
+    }
     let from = h.at();
     let left = h.me().and_then(|v| v.choice.as_ref()).and_then(|c| c.left.clone());
     // Its devices take what its line has then, where that goes on from here:
     // not when the line has saves from before that this device is asked about.
     let onto_here = left.is_some() || h.me().is_none_or(|v| v.own.is_none());
+    let ahead = match h.me().and_then(|v| v.own.as_ref()) {
+        Some(own) => h.go_ahead(ctx, Some(own), &h.own_way()?, left.clone(), &pause::check)?,
+        None => None,
+    };
+    if !h.is_as_it_is() {
+        h.flush()?;
+    }
     let at = match line {
-        Some(line) => Some(cloud.set_sync(&line.place.game, &[choice(h.who(), None, from.clone().filter(|_| onto_here), left.clone())], &[])?),
+        Some(line) => Some(cloud.set_sync(&line.place.game, &for_all(h.me(), choice(h.who(), None, from.clone().filter(|_| onto_here), left.clone())), &[])?),
         None => None,
     };
     let def = line.and_then(|l| l.line.def.clone());
-    let entry = go(cloud, key, h.own_way()?, at, |declined| decline(declined, def))?;
-    sync::resume(cloud, key, left.as_deref())?;
+    let entry = match h.goes_as_it_is(at)? {
+        true => h.game.clone(),
+        false => {
+            let entry = go(cloud, key, h.own_way()?, at, |declined| decline(declined, def))?;
+            sync::resume(cloud, key, ahead.as_ref().map(|(id, _)| id).or(left.as_ref()).map(String::as_str))?;
+            entry
+        }
+    };
     log(format!("{key}: syncs on its own line again"));
-    let out = sync::sync(ctx, &entry, Resolution::Auto, Trigger::SyncNow)?;
+    let out = match (sync::sync(ctx, &entry, Resolution::Auto, Trigger::SyncNow)?, ahead) {
+        // It went there ahead.
+        (Outcome::UpToDate, Some((id, true))) => Outcome::Uploaded { id },
+        (out, _) => out,
+    };
     // Its line is in the cloud now, for the others to come to.
     if let (Some(line), false) = (line, with.is_empty()) {
         if let Some(path) = cloud.line_path(key)? {
@@ -449,6 +632,26 @@ pub(crate) fn leave(ctx: &Ctx, game: &GameEntry) -> Result<Outcome> {
 
 // --------------------------------------------------------- the other devices
 
+/// After a sync of `game` that ended on the line it came to: which saves the
+/// version goes on from there is settled, by the rules or by the user. The
+/// card says so, and its other devices that have the same saves aren't asked
+/// again. What can't be written now is with the next sync.
+pub(crate) fn settled(ctx: &Ctx, game: &GameEntry) -> Result<()> {
+    let st = state::game(&game.key);
+    let Some(from) = &st.came_from else { return Ok(()) };
+    let cloud = ctx.cloud()?;
+    let game = &sync::fresh(ctx, game);
+    let h = Here::look(cloud, game)?;
+    let there = h.me().and_then(|v| v.choice.as_ref()).filter(|c| {
+        let on_it = |line: &str| h.line.as_ref().is_some_and(|at| at.path() == line);
+        st.choice_at == Some(c.at) && c.line.as_deref().map_or_else(|| h.is_home(), on_it)
+    });
+    if let (Some(set), Some(at)) = (there, &h.line) {
+        cloud.tell_from(&at.place.game, set.at, from)?;
+    }
+    state::update_game(&game.key, |g| g.came_from = None).map(|_| ())
+}
+
 /// Look at the cards for what was set on another device: the games of this
 /// one that go to another line with their next sync ([`follow`]). The game
 /// records are read (not again within a minute).
@@ -476,7 +679,15 @@ pub(crate) fn notice(cloud: &Cloud, game: &GameEntry) -> Result<()> {
         }
         return Ok(());
     }
-    if cloud::is_device_line(&cloud.following(key)) || !cloud.has_choices(key)? {
+    if cloud::is_device_line(&cloud.following(key)) {
+        return Ok(());
+    }
+    cloud.hear_of_place(game)?;
+    let others = cloud.has_others(key)?;
+    if others != st.others {
+        state::update_game(key, |g| g.others = others)?;
+    }
+    if !cloud.has_choices(key)? {
         return Ok(());
     }
     let h = Here::look(cloud, game)?;
@@ -494,75 +705,168 @@ pub(crate) fn notice(cloud: &Cloud, game: &GameEntry) -> Result<()> {
     Ok(())
 }
 
+/// The saves here go to the line another device set for this version, before
+/// they go anywhere else ([`Here::go_ahead`]). The game stays where it is.
+pub(crate) fn send_ahead(ctx: &Ctx, game: &GameEntry, may: May) -> Result<()> {
+    let st = state::game(&game.key);
+    if st.to_follow.is_none() {
+        return Ok(());
+    }
+    let game = &sync::fresh(ctx, game);
+    let h = Here::look(ctx.cloud()?, game)?;
+    if h.waiting(&st).is_none() || h.is_home() || game.backup_only() || sync::are_gone(h.cloud, game)? {
+        return Ok(());
+    }
+    let own = h.me().and_then(|v| v.own.as_ref());
+    match h.home().filter(|home| own.is_none_or(|o| o.path() != home.path())) {
+        Some(home) => {
+            let Ok(s) = h.fit(home)? else { return Ok(()) };
+            if s.fit == Fit::Ready && !s.binds.is_empty() {
+                h.try_out(&s)?;
+                h.go_ahead(ctx, Some(home), &Way::from(&s), None, may)?;
+            }
+        }
+        None => drop(h.go_ahead(ctx, own, &h.own_way()?, h.waiting(&st).and_then(|c| c.left.clone()), may)?),
+    }
+    Ok(())
+}
+
+/// Before a game of which the card has other versions, too, syncs: where this
+/// one is by now is looked up there. What its other devices put on another line
+/// is what it starts with then, and nothing goes to another version's line
+/// after the user turned that off on another device.
+pub(crate) fn hear(ctx: &Ctx, game: &GameEntry) -> Result<()> {
+    let (cloud, game) = (ctx.cloud()?, &sync::fresh(ctx, game));
+    let shares = state::game(&game.key).others || !game.bind.is_empty() || cloud.history_of(&game.key).is_some_and(|h| h != cloud.who_here(game).id());
+    if shares { notice(cloud, game) } else { Ok(()) }
+}
+
+/// Whether `game` can go to the line another device set for it before it syncs
+/// on the one it is on: nothing newer is there that it would leave behind, and
+/// nothing is gone here that is to be taken back from there.
+pub(crate) fn may_go(ctx: &Ctx, game: &GameEntry) -> bool {
+    let st = state::game(&game.key);
+    let Some(at) = st.to_follow.is_some().then(|| ctx.cloud().ok()).flatten() else { return false };
+    let place = || -> Result<bool> {
+        let game = sync::fresh(ctx, game);
+        let h = Here::look(at, &game)?;
+        let Some(line) = &h.line else { return Ok(false) };
+        Ok(!sync::are_gone(at, &game)? && !at.is_behind(h.key(), &line.place, true)?)
+    };
+    place().unwrap_or(false)
+}
+
+/// What [`follow`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Went {
+    /// The game is on the line it was on.
+    No,
+    /// It follows another one now, and has to be synced there. The save that
+    /// went there ahead of it just now, if one did.
+    There(Option<String>),
+}
+
 /// After a sync of `game` that ended as `done`: go to the line that was set
-/// for this version on another device ([`learn`]). Returns whether the game
-/// follows another line now and has to be synced there.
+/// for this version on another device ([`learn`]). `may` is asked before
+/// anything is sent or changed.
 ///
 /// Only once this device is in step with the line it leaves, or when its
 /// saves are no further than those of the device that set it: that line has
 /// what is here. Any other time it waits for the next sync. `launching`: the
 /// game waits to start, so the cloud is only read.
-pub(crate) fn follow(ctx: &Ctx, game: &GameEntry, done: &Outcome, launching: bool) -> Result<bool> {
+pub(crate) fn follow(ctx: &Ctx, game: &GameEntry, done: &Outcome, launching: bool, may: May) -> Result<Went> {
     let key = game.key.as_str();
     let st = state::game(key);
-    if st.to_follow.is_none() {
-        return Ok(false);
-    }
     let in_step = matches!(done, Outcome::UpToDate | Outcome::Uploaded { .. } | Outcome::Pulled { .. } | Outcome::NothingToSave);
+    if st.to_follow.is_none() {
+        // Another device went there already, and the card says so: this one
+        // doesn't wait for its next sync either.
+        let moves = in_step && ctx.cloud()?.is_to_move(key)?;
+        return Ok(if moves { Went::There(None) } else { Went::No });
+    }
     let held = matches!(done, Outcome::Skipped { why, .. } if *why != Skip::SavesMissing);
     if !in_step && !held {
-        return Ok(false);
+        return Ok(Went::No);
     }
     let cloud = ctx.cloud()?;
     let game = &sync::fresh(ctx, game);
     let h = Here::look(cloud, game)?;
     let Some(set) = h.waiting(&st).filter(|_| !h.is_home() && !game.backup_only()).cloned() else {
         notice(cloud, game)?;
-        return Ok(false);
+        return Ok(Went::No);
     };
-    // The saves here are the ones the device that set it went over with, or
-    // older: what became of them there goes for here too.
+    // The saves here are the ones a device went over with, or older, and there
+    // it is settled how to go on from them: that goes for here too.
+    let has = |from: &LineAt, st: &GameState| match from.knows.as_ref().filter(|_| !st.last_synced_by.is_empty()) {
+        None => !st.last_synced_vv.is_empty() && from.vv.contains(&st.last_synced_vv),
+        Some(knows) => knows.get(&st.last_synced_by) >= st.last_synced_vv.get(&st.last_synced_by),
+    };
     let covered = match (&set.from, &h.line, &st.last_synced_id) {
-        (Some(from), Some(at), Some(id)) => at.reads(&from.path) && (&from.id == id || (!st.last_synced_vv.is_empty() && from.vv.contains(&st.last_synced_vv))),
+        (Some(from), Some(at), Some(id)) => {
+            let known = at.reads(&from.path) && (&from.id == id || has(from, &st) || cloud.peek_line(&at.place)?.has(&from.id, &st.base().unwrap_or_default()));
+            // Not what was played here since.
+            known && sync::is_as_synced(cloud, game, &at.place)?
+        }
         _ => false,
     };
     if !in_step && !covered {
-        return Ok(false);
+        return Ok(Went::No);
     }
+    may()?;
+    let (from, mut ahead) = (h.at(), None);
     let own = h.me().and_then(|v| v.own.as_ref());
     let entry = match h.home().filter(|home| own.is_none_or(|o| o.path() != home.path())) {
         Some(home) => match h.fit(home)? {
             Ok(s) if s.fit == Fit::Ready && !s.binds.is_empty() => {
                 if let Err(e) = h.try_out(&s) {
                     log(format!("{key}: stays on its line for now: its saves can't be converted for {}: {e:#}", home.path()));
-                    return Ok(false);
+                    return Ok(Went::No);
                 }
                 if !s.confirmed && !launching {
                     if let Err(e) = cloud.set_sync(&s.record, &[], &[(s.dir.clone(), h.line_bind(&s.binds))]) {
                         log(format!("{key}: could not note the folders on the line: {e:#}"));
                     }
                 }
+                if !covered {
+                    ahead = h.go_ahead(ctx, Some(home), &Way::from(&s), None, may)?;
+                }
+                may()?;
+                h.flush()?;
                 go(cloud, key, Way::from(&s), Some(set.at), |declined| declined.retain(|d| d != &s.def))?
             }
             // Not known yet: there are no saves to compare on one side.
-            Ok(s) if s.fit == Fit::NeedsSaves => return Ok(false),
-            Err(Never::Empty) => return Ok(false),
+            Ok(s) if s.fit == Fit::NeedsSaves => return Ok(Went::No),
+            Err(Never::Empty) => return Ok(Went::No),
             why => {
                 log(format!("{key}: was set to sync on {}, which doesn't fit here ({:?}); it stays on its line", home.path(), why.map(|s| s.fit)));
                 state::update_game(key, |g| {
                     g.choice_at = Some(set.at);
                     g.to_follow = None;
                 })?;
-                return Ok(false);
+                return Ok(Went::No);
             }
         },
+        None if h.goes_as_it_is(Some(set.at))? => {
+            log(format!("{key}: syncs on its own line now, as set on {}", set.by));
+            return Ok(Went::There(None));
+        }
         None => {
             let def = h.line.as_ref().and_then(|l| l.line.def.clone());
-            let entry = go(cloud, key, h.own_way()?, Some(set.at), |declined| decline(declined, def))?;
-            sync::resume(cloud, key, set.left.as_deref())?;
+            let way = h.own_way()?;
+            if let Some(own) = own.filter(|_| !covered) {
+                ahead = h.go_ahead(ctx, Some(own), &way, set.left.clone(), may)?;
+            }
+            may()?;
+            h.flush()?;
+            let entry = go(cloud, key, way, Some(set.at), |declined| decline(declined, def))?;
+            sync::resume(cloud, key, ahead.as_ref().map(|(id, _)| id).or(set.left.as_ref()).map(String::as_str))?;
             entry
         }
     };
+    if !covered {
+        let from = from.filter(|_| set.from.is_none());
+        state::update_game(key, |g| g.came_from = from)?;
+    }
     if covered {
         if bind::converts(&entry.bind) {
             let line = cloud.open(key)?;
@@ -573,7 +877,7 @@ pub(crate) fn follow(ctx: &Ctx, game: &GameEntry, done: &Outcome, launching: boo
         state::update_game(key, |g| g.behind = behind)?;
     }
     log(format!("{key}: syncs on another line now, as set on {}", set.by));
-    Ok(true)
+    Ok(Went::There(ahead.filter(|(_, now)| *now).map(|(id, _)| id)))
 }
 
 /// The line this version's devices sync on, for a game that kept a line of
@@ -619,6 +923,13 @@ pub enum Block {
     /// Steam Cloud keeps the saves of one of them, and Ludonimbus only
     /// stores versions of those ([`GameEntry::backup_only`]).
     SteamCloud,
+    /// The two are on one line since Ludonimbus up to 1.1.1, and don't use
+    /// each other's saves: they part once the devices that can't are updated,
+    /// or when the user says so ([`separate`]).
+    Mixed,
+    /// Another version's saves are on this one's line, from a device whose
+    /// Ludonimbus is too old to say which version it has.
+    Older,
 }
 
 impl Block {
@@ -633,6 +944,15 @@ impl Block {
             Block::Xbox => crate::tr!(
                 "Xbox 版把存档放在自己的容器里，要在装了 Xbox 版的电脑上，从 Xbox 版的页面打开",
                 "The Xbox version keeps its saves in containers of its own. Turn this on from its page, on the PC it is installed on"
+            ),
+            Block::Mixed => crate::tr!(
+                "{}的存档还和这里的放在一起，互相不会用到。等旧版本的设备更新后会自己分开，也可以现在就分开",
+                "The saves of {} are still kept together with the ones here, and neither uses the other's. They part by themselves once the devices with an older Ludonimbus are updated, or now if you want",
+                name
+            ),
+            Block::Older => crate::tr!(
+                "那里的 Ludonimbus 是旧版本，说不出装的是这款游戏的哪个版本。它的存档和这里的对不上，所以互相不会用到。更新那台设备以后就能认出来",
+                "The Ludonimbus there is an older one that can't say which version of the game it has. Its saves don't fit the ones here, so neither uses the other's. Update it there to find out"
             ),
             Block::Format => {
                 crate::tr!("没有规则说明{}的存档这里能用，不能一起同步", "No rule says that the saves of {} work here, so the two can't sync", name)
@@ -735,6 +1055,20 @@ fn converts(game: &GameEntry, t: &CardVersion) -> bool {
     pair.is_some_and(|(rule, there)| crosssaves::conversion(rule, there, &savelib::save_scope(game)).is_some())
 }
 
+/// What keeps `game` and the version `t` apart, for the game page.
+fn why(game: &GameEntry, t: &CardVersion) -> String {
+    if t.choice.as_ref().is_some_and(|c| c.line.is_none()) {
+        return "user".to_string();
+    }
+    let me = Who::of(&GameEntry { bind: Vec::new(), ..game.clone() });
+    let them = match (&t.entry, &t.own) {
+        (Some(e), _) => e.who.clone(),
+        (None, Some(own)) => Who::of_line(&own.line),
+        _ => Who { format: format_of(t).unwrap_or_default(), kind: t.kind.clone().unwrap_or_default(), def: t.def.clone(), ..Who::default() },
+    };
+    whose::why(&me, &them, converts(game, t)).to_string()
+}
+
 /// Who this device syncs the game with: its own switch in the row
 /// ([`sync::use_line`]).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, TS)]
@@ -815,22 +1149,36 @@ pub struct SyncVersion {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub block: Option<Block>,
+    /// Why the two aren't together: `store`, `converts`, `unclear` (then the
+    /// button says 「是同一个版本」), `other`; `user` when they were turned off;
+    /// `older` for what a device with an older Ludonimbus can't say.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub why: String,
+    /// The devices the two wait for before they part ([`Block::Mixed`]).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub waits: Vec<String>,
 }
+
+/// Names the devices on the line here whose Ludonimbus is too old to say which
+/// version they have, for [`turn`].
+const OLDER: &str = "older";
 
 /// What names a version for the app: a player's line, else what kind of
 /// install it is and which files it keeps.
 fn id_of(v: &CardVersion) -> String {
     match &v.own {
         Some(own) if v.player => own.path().to_string(),
-        _ => format!("{}/{}", v.kind.as_deref().unwrap_or_default(), v.def),
+        _ if v.program.is_empty() => format!("{}/{}", v.kind.as_deref().unwrap_or_default(), v.def),
+        _ => format!("{}/{}/{}", v.kind.as_deref().unwrap_or_default(), v.def, v.program),
     }
 }
 
 /// The kinds of installs ([`upgrade::line_kind`]) a platform
-/// ([`sync::platform`]) may be: Epic's and GOG's games are `pc` there.
+/// ([`sync::platform`]) may be: Epic's and GOG's games are `pc` there, and so
+/// is a program the user added from a Steam library folder.
 fn may_be(platform: &str, kind: &str) -> bool {
     match platform {
-        "pc" => matches!(kind, "pc" | "epic" | "gog"),
+        "pc" => matches!(kind, "pc" | "epic" | "gog" | "steam" | "xbox"),
         "console:switch" => kind == "switch",
         p => p.strip_prefix("pc:").unwrap_or(p) == kind,
     }
@@ -852,7 +1200,8 @@ fn version_of(versions: &[CardVersion], i: &DeviceInstall) -> Option<usize> {
         return versions.iter().position(|v| v.player && at(v));
     }
     if let Some(def) = &i.def {
-        if let Some(n) = versions.iter().position(|v| v.is(def, i.kind.as_deref())) {
+        let program = i.program.as_deref().unwrap_or_default();
+        if let Some(n) = versions.iter().position(|v| v.is(def, i.kind.as_deref(), program)) {
             return Some(n);
         }
     }
@@ -931,8 +1280,16 @@ pub fn row(ctx: &Ctx, game: &GameEntry) -> Result<SyncRow> {
         false => join::target(&ctx.cfg, game, &h.versions, h.me()).cloned(),
     };
     let mut out = SyncRow { with, followed: with == With::Few && kind == LineKind::Own, ..Default::default() };
+    // Where two versions' saves are on the line: the devices there whose
+    // Ludonimbus is too old to say which one they have, told by their saves.
+    let older = h.line.as_ref().filter(|_| game.bind.is_empty()).map(|at| cloud.older_on(game, at)).transpose().unwrap_or_else(|e| {
+        log(format!("{}: who else is on its line isn't known: {e:#}", h.key()));
+        None
+    });
+    let older = older.unwrap_or_default();
+    let told = |i: &Install| i.at.history.is_none() && h.line.as_ref().is_some_and(|at| at.reads(&i.at.dir)) && older.iter().any(|(name, ..)| *name == i.device);
     let mut of_versions: Vec<Vec<SyncDevice>> = vec![Vec::new(); h.versions.len()];
-    for i in &installs {
+    for i in installs.iter().filter(|i| !told(i)) {
         let own = cloud::is_device_line(&i.at.line);
         let d = SyncDevice {
             name: i.device.clone(),
@@ -955,7 +1312,9 @@ pub fn row(ctx: &Ctx, game: &GameEntry) -> Result<SyncRow> {
         if Some(n) == h.me {
             continue;
         }
-        let on = with != With::Few && line.as_ref().is_some_and(|at| v.is_on(at));
+        let mixed = h.is_mixed_with(v);
+        let asks = h.asks_about(v).is_some();
+        let on = !mixed && !asks && with != With::Few && line.as_ref().is_some_and(|at| v.is_on(at));
         // Nobody has it any more.
         if devices.is_empty() && !v.player {
             continue;
@@ -976,12 +1335,34 @@ pub fn row(ctx: &Ctx, game: &GameEntry) -> Result<SyncRow> {
         out.versions.push(SyncVersion {
             id: id_of(v),
             platform: platform_of(v.kind.as_deref().unwrap_or("pc")),
-            name: v.own.as_ref().filter(|_| v.player).and_then(|own| own.line.name.clone()),
+            name: v.own.as_ref().filter(|_| v.player).and_then(|own| own.line.name.clone()).or_else(|| Some(v.program.clone()).filter(|p| !p.is_empty())),
             on,
             converts: converts(game, v),
             devices,
-            block: if on { None } else { block() },
+            block: match () {
+                _ if on || asks => None,
+                _ if mixed => Some(Block::Mixed),
+                _ => block(),
+            },
+            why: match () {
+                _ if on => String::new(),
+                _ if asks => "unclear".to_string(),
+                _ => why(game, v),
+            },
+            // The ones that are there now: some may have been updated since
+            // the card was told.
+            waits: if mixed { older.iter().map(|(name, ..)| name.clone()).collect() } else { Vec::new() },
         });
+    }
+    // Where the user is asked about this version, the question is about those
+    // devices, too.
+    let asks = h.asks().is_some();
+    let named = |(name, kind, mine): &(String, String, bool)| SyncDevice { name: name.clone(), kind: kind.clone(), on: *mine && !asks, line: None, key: None };
+    let (same, devices): (Vec<_>, Vec<_>) = older.iter().map(named).partition(|d| d.on);
+    out.devices.extend(same);
+    if !devices.is_empty() {
+        let (block, why) = if asks { (None, "unclear") } else { (Some(Block::Older), OLDER) };
+        out.versions.push(SyncVersion { id: OLDER.to_string(), platform: "pc".to_string(), name: None, on: false, converts: false, devices, block, why: why.to_string(), waits: Vec::new() });
     }
     // Those it syncs with first, the ones it can't last.
     out.versions.sort_by_key(|v| (!v.on, v.block.is_some()));

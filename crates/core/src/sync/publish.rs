@@ -150,7 +150,8 @@ fn publish_queued(
     if seen.is_none() {
         ahead_of_its_base(&key, m, &line.view, cloud.device_id())?;
         let was_side = m.is_side();
-        let settled = settle_in_turn(m, aside, |m| settle_queued(m, &line.place, &line.view, cloud.device_id()));
+        let published = state::game(&key).published;
+        let settled = settle_in_turn(m, aside, |m| settle_queued(m, &line.place, &line.view, cloud.device_id(), published));
         if settled || from_06 {
             // Those made on it follow it beside the history: marked before
             // it is, so that a program that ends in between still finds
@@ -164,9 +165,19 @@ fn publish_queued(
                 let _ = state::update_game(&key, |g| {
                     if g.last_synced_id.as_deref() == Some(m.id.as_str()) {
                         g.last_synced_vv = m.vv.clone();
+                        g.last_synced_knows = m.knows.clone().unwrap_or_default();
                     }
                 });
             }
+        }
+    }
+    // What it is and whose history it goes to, as this device has settled that
+    // by now.
+    if seen.is_none() && m.device_id == cloud.device_id() && !m.extra.contains_key(crate::cloud::v2::JOINS) {
+        let labels: Vec<_> = cloud.labels(&key, &line.place).into_iter().filter(|(k, v)| m.extra.get(*k) != Some(v)).collect();
+        if !labels.is_empty() {
+            m.extra.extend(labels.into_iter().map(|(k, v)| (k.to_string(), v)));
+            util::atomic_write(&dir.join(format!("{}.json", m.id)), &serde_json::to_vec(m)?)?;
         }
     }
     // The device was at it, and it went beside the history: from now on the
@@ -226,6 +237,10 @@ fn publish_queued(
         line::write_pin(cloud.files(), line.place.dir(), &m.id, &pin)?;
     }
     add_to_view(&mut line.view, [m.summary()]);
+    if !m.is_side() && m.device_id == cloud.device_id() {
+        let n = m.vv.get(&m.device_id);
+        state::update_game(&key, |g| g.published = g.published.max(n))?;
+    }
     log(format!("{key}: uploaded {} ({})", m.id, m.trigger));
     // A Switch that reaches the cloud itself may take this version (an
     // emulator's, another platform's through a rule): its outbox is worked
@@ -273,7 +288,7 @@ pub(super) fn flush(cloud: &Cloud, line: &mut OpenLine, game: Option<&GameEntry>
 }
 
 /// Whether what is about to be sent may still go; an error when it may not.
-pub(super) type May<'a> = &'a dyn Fn() -> Result<()>;
+pub(crate) type May<'a> = &'a dyn Fn() -> Result<()>;
 
 /// [`flush`] of a line the caller got ready for it a moment ago
 /// ([`ready_to_write`]), which isn't done again here.

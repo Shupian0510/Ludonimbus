@@ -303,7 +303,10 @@ fn requests(root: &Path) {
             format!("write {LINE}/index.json"),
         ]
     );
-    assert!(!log.iter().any(|l| l.contains("format.json") || l.contains("library")), "{log:#?}");
+    // Then a look at whether the game's record names another line by now. It
+    // is read this once: this device has only written it so far.
+    let record = format!("read library/{KEY}.json");
+    assert_eq!(log.iter().filter(|l| l.contains("format.json") || l.contains("library")).collect::<Vec<_>>(), ["list library", record.as_str()], "{log:#?}");
 
     // Another device, new to this cloud: the layout, the game's record and
     // the line's index, once. Then it gets the newest version.
@@ -321,7 +324,9 @@ fn requests(root: &Path) {
     );
     assert_eq!(pulled(sync_with(&ctx(), Resolution::Auto, Trigger::PreLaunch)), second);
     assert_eq!(b.read(), "v2");
-    assert_eq!(store.take(), vec![format!("list {LINE}"), format!("read {LINE}/{second}.json"), format!("download games/{KEY}/packs/{second}.zip")]);
+    // The first sync of a game here reads the record once more: it settles
+    // which version's saves these are.
+    assert_eq!(store.take(), vec!["list library".to_string(), format!("list {LINE}"), format!("read {LINE}/{second}.json"), format!("download games/{KEY}/packs/{second}.zip")]);
     assert!(matches!(sync_with(&ctx(), Resolution::Auto, Trigger::PreLaunch), Outcome::UpToDate));
     assert_eq!(store.take(), vec![format!("list {LINE}")]);
     assert_ne!(first, second);

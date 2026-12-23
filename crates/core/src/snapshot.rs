@@ -240,7 +240,7 @@ impl SnapshotSummary {
             platform: entry.platform.clone(),
             head,
             side: entry.is_side(),
-            incomplete: entry.is_incomplete(),
+            incomplete: entry.is_unusable(),
             playtime: entry.playtime(),
             copied: entry.origin.as_ref().map(|o| o.how.clone()).unwrap_or_default(),
         }
@@ -1450,7 +1450,7 @@ fn apply_with(files: &[FileEntry], how: &Restore, game: &GameEntry, content: &mu
         return apply_converted(files, how, game, content);
     }
     // Folders of this device for files of the version that have none yet.
-    let placed = crate::placement::place(game, files, how.keep_places)?;
+    let placed = crate::placement::place(game, files, how.keep_places, how.scanned)?;
     let game = placed.as_ref().unwrap_or(game);
     let (current, roots) = scan(game).unwrap_or_else(|_| {
         let s = spec::effective(game);

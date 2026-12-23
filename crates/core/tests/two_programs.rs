@@ -1335,11 +1335,13 @@ fn the_state_cant_be_written_after_being_added_again() {
     let d = Device::new(false);
     play_on(&d, &["v1", "v2"]);
     let newest = heads();
+    let line = state::game(KEY).line;
     removed_and_added_again();
     let mine = d.plays_while(Away::Offline, &["new progress"]).remove(0);
-    // The game page looked at the cloud: where the line is, is known.
+    // Where the line is and whose saves are there was settled before.
     let ctx = Ctx::load().unwrap();
     sync::check(&ctx, &entry());
+    state::update_game(KEY, |g| g.line = line).unwrap();
     let held = FileLock::acquire(&paths::state_file().with_file_name("state.lock"), Duration::from_secs(5)).unwrap();
     let out = sync::sync(&ctx, &entry(), Resolution::Auto, Trigger::AutoExit);
     drop(held);
@@ -1361,11 +1363,13 @@ fn removed_while_the_state_is_waited_for() {
     let d = Device::new(false);
     play_on(&d, &["v1", "v2"]);
     let newest = heads();
+    let line = state::game(KEY).line;
     removed_and_added_again();
     let mine = d.plays_while(Away::Offline, &["new progress"]).remove(0);
     let game = entry();
-    // The game page looked at the cloud: where the line is, is known.
+    // Where the line is and whose saves are there was settled before.
     sync::check(&Ctx::load().unwrap(), &game);
+    state::update_game(KEY, |g| g.line = line).unwrap();
     let held = FileLock::acquire(&paths::state_file().with_file_name("state.lock"), Duration::from_secs(5)).unwrap();
     let queued = waiting_file(&mine);
     let meanwhile = std::thread::spawn(move || {

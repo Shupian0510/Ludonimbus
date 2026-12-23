@@ -121,7 +121,13 @@ pub struct Look {
     pub started: Vec<String>,
     /// Games played without it that ended, and whether Steam ran them.
     pub ended: Vec<(String, Sitting, Via)>,
+    /// The look before was a moment ago: what ended has only just ended. Not
+    /// so when the device slept in between, or another program looked instead.
+    pub steady: bool,
 }
+
+/// Looks further apart than this left a gap.
+const LOOKS_APART: i64 = 30;
 
 /// Games being played, followed from look to look.
 #[derive(Default)]
@@ -133,12 +139,19 @@ pub struct Played {
     /// These ended while a program of theirs may still run (a crash
     /// reporter, a launcher left open): not played again until it is gone.
     left: HashSet<String>,
+    /// The last look.
+    last: Option<DateTime<Utc>>,
 }
 
 impl Played {
     /// The games being played now, through the wrapper or not.
     pub fn keys(&self) -> impl Iterator<Item = &str> {
         self.up.keys().map(String::as_str)
+    }
+
+    /// The ones played without the wrapper, and since when.
+    pub fn unwrapped(&self) -> impl Iterator<Item = (&str, DateTime<Utc>)> {
+        self.up.iter().filter(|(_, u)| u.by != By::Wrapper).map(|(k, u)| (k.as_str(), u.sitting.since))
     }
 
     /// Since when a game is being played.
@@ -149,11 +162,14 @@ impl Played {
     /// The device slept for `d` since the last look.
     pub fn slept(&mut self, d: std::time::Duration) {
         self.up.values_mut().for_each(|u| u.sitting.slept(d));
+        self.last = None;
     }
 
     /// A look at `games` at the time `now`.
     pub fn look(&mut self, games: &[GameEntry], now: DateTime<Utc>, signs: &Signs) -> Look {
-        let mut out = Look::default();
+        let lately = Duration::zero()..Duration::seconds(LOOKS_APART);
+        let mut out = Look { steady: self.last.is_some_and(|last| lately.contains(&(now - last))), ..Look::default() };
+        self.last = Some(now);
         for g in games {
             self.one(g, now, signs, &mut out);
         }
@@ -348,11 +364,25 @@ mod tests {
     }
 
     #[test]
+    fn a_gap_between_two_looks_is_told() {
+        let mut p = Played::default();
+        let signs = Signs { wrapper: &|_| false, steam: &|_| None, program: Some(&|_| false) };
+        let steady = |p: &mut Played, secs| p.look(&[], at(secs), &signs).steady;
+        assert!(!steady(&mut p, 0), "the first look");
+        assert!(steady(&mut p, 5));
+        assert!(!steady(&mut p, 600), "another program looked meanwhile");
+        assert!(steady(&mut p, 605));
+        p.slept(std::time::Duration::from_secs(60));
+        assert!(!steady(&mut p, 610), "the device slept");
+        assert!(!steady(&mut p, 10), "the clock was set back");
+    }
+
+    #[test]
     fn a_game_let_go_of_is_not_followed() {
         let mut p = Played::default();
         look(&mut p, 0, false, None, Some(true));
         let l = p.look(&[], at(5), &Signs { wrapper: &|_| false, steam: &|_| None, program: None });
-        assert_eq!(l, Look::default());
+        assert!(l.started.is_empty() && l.ended.is_empty());
         assert!(p.up.is_empty() && p.coming.is_empty() && p.left.is_empty());
     }
 }

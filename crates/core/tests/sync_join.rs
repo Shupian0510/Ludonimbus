@@ -264,9 +264,11 @@ fn one_card(root: &Path) {
         store.take(),
         strings(&["read format.json", "list library", "read library/tale.json", &format!("list {MAIN}"), &format!("read {MAIN}/index.json")])
     );
+    // A look settles nothing; the first sync does.
+    assert_eq!(b.entry().record, None);
+    assert_eq!(pulled(b.sync(Trigger::PreLaunch)), v1);
     assert_eq!(b.entry().record.as_deref(), Some("tale"));
     assert_eq!(b.line(), ("tale".to_string(), "main".to_string(), strings(&[MAIN])));
-    assert_eq!(pulled(b.sync(Trigger::PreLaunch)), v1);
     assert_eq!(b.read(), "v1");
     store.take();
     // From here on a check is one listing, as for any game.

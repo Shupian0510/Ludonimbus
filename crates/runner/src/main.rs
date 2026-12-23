@@ -1163,6 +1163,9 @@ fn recheck_steam_cloud(ctx: &Ctx, game: &mut GameEntry) {
     );
 }
 
+/// How long a game waits at most for its saves to be read before it starts.
+const LOOK_AT_MOST: Duration = Duration::from_secs(3);
+
 fn run(args: &[String]) -> Result<i32> {
     let (key, explicit) = parse_args(args)?;
     let ctx = Ctx::load()?;
@@ -1345,10 +1348,18 @@ fn run(args: &[String]) -> Result<i32> {
         log(format!("{key}: launching {} {:?} with {:?}", launch.exe.display(), launch.args, launch.envs));
     }
     lock.phase("playing");
+    // What Steam Cloud brought, before the game writes. It doesn't wait long
+    // for that: saves it writes while they are still read match no version,
+    // which says that nobody can tell.
+    if let (true, Some(sitting)) = (game.backup_only() && game.auto_sync, lock.sitting()) {
+        let g = game.clone();
+        Worker::start(move |_| sync::note_start(&g, sitting.since)).wait(LOOK_AT_MOST);
+    }
     let code =
         process::launch_and_wait(&launch.exe, &launch.args, &launch.envs, &launch.work_dir, &spec.wait_for, on_game_exit, &|m| log(format!("{key}: {m}")))?;
 
     if let Some(sitting) = lock.sitting() {
+        sync::note_end(&key, sitting.since);
         match playtime::record_sitting(&ctx.cfg, &game, &sitting, chrono::Utc::now(), playtime::Via::Steam) {
             Ok(_) => lock.session_recorded(),
             Err(e) => log(format!("{key}: playtime: {e:#}")),

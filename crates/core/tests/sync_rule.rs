@@ -522,7 +522,9 @@ fn pc_first(root: &Path) {
     let quiet_switch = store.take();
     assert!(matches!(p1.sync(), Outcome::UpToDate));
     let quiet_pc = store.take();
-    assert_eq!(quiet_switch.len(), quiet_pc.len(), "{quiet_switch:?} {quiet_pc:?}");
+    // And a look at the card, on the version that knows it isn't the only one.
+    assert_eq!(quiet_switch.first().map(String::as_str), Some("list library"));
+    assert_eq!(quiet_switch.len(), quiet_pc.len() + 1, "{quiet_switch:?} {quiet_pc:?}");
 
     // S1 plays on: its version holds its farm under the line's paths, and
     // the PC's files carried over from the version it was at, by reference.

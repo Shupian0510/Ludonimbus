@@ -17,19 +17,22 @@ use super::gate::{is_gave_up, Gate, GaveUp, Phase};
 use super::housekeeping::{best_effort_housekeeping, clean_if_due, ring, tell_base};
 use super::incomplete::repair_marked;
 use super::lock::{lock_game, settle_owed};
-use super::publish::flush_while;
+use super::publish::{flush_while, May};
 use super::queue::{listed, other_side, queued, stage_local, with_queue, Shot};
-use super::savelines::tell_devices;
+use super::savelines::{are_gone, tell_devices};
 use super::session::Session;
 use super::withheld::{allowed, Withheld};
-use super::{holding, local_of, log, mark_synced, must_wait, offered, remember_base, summary_of, Ctx, Outcome, Resolution, Seen, Skip, Status, StatusReport};
-use crate::cloud::decide::{self, Action, Local};
+use super::{
+    holding, local_in, log, mark_synced, must_wait, note_left, offered, remember_base, summary_of, Ctx, Outcome, Resolution, Seen, Skip, Status, StatusReport,
+};
+use crate::cloud::decide::{self, Action, Base, Local};
 use crate::cloud::line::LineView;
 use crate::cloud::saves::Place;
 use crate::cloud::{self, line, packs, v2};
 use crate::config::{self, GameEntry};
 use crate::snapshot::{self, LocalState, SnapshotSummary, Trigger};
 use crate::state;
+use crate::versions::Went;
 use anyhow::{bail, Result};
 use chrono::Utc;
 
@@ -91,7 +94,7 @@ fn queue_here(ctx: &Ctx, game: &GameEntry, trigger: Trigger, message: String, ma
         Some(l) => Place { game: l.game.clone(), line: l.line.clone(), folders: l.folders.clone(), dirs: l.dirs.clone() },
         None => Place::of_key(&game.key),
     };
-    let shot = Shot { bases: vec![st.last_synced_vv.clone()], parent: st.last_synced_id.clone(), trigger: Some(trigger), blind: true, ..Shot::default() };
+    let shot = Shot { trigger: Some(trigger), ..Shot::unread(game, &st, &local) };
     let manifest = stage_local(ctx, game, &place, &LineView::default(), &local, &shot)?;
     Ok(Outcome::Queued { id: manifest.id, reason: message })
 }
@@ -139,11 +142,66 @@ fn run(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Trigger, ga
     gate.set_phase(Phase::Checking);
     let result = gate.check().and_then(|_| {
         let _lock = lock_game(&game.key, gate)?;
-        let mut outcome = sync_or_again(ctx, game, &resolution, trigger, gate, upload)?;
+        // Going to another line sends saves and writes cards of its own: asked
+        // before each of those as before any upload.
+        let may = || -> Result<()> {
+            gate.check()?;
+            crate::pause::check()?;
+            if upload {
+                allowed(ctx, &game.key)?;
+            }
+            Ok(())
+        };
+        let goes_on = || resolution == Resolution::Auto && may().is_ok();
+        let knew = state::game(&game.key).last_synced_id.is_some();
+        if goes_on() {
+            if let Err(e) = crate::versions::hear(ctx, game) {
+                log(format!("{}: whether it still syncs with the other version isn't known: {e:#}", game.key));
+            }
+        }
+        // Set to sync on another line, and there is nothing on this one that it
+        // hasn't seen: what is here goes there, not here first.
+        let there = match goes_on() && crate::versions::may_go(ctx, game) {
+            true => follow(ctx, game, &Outcome::UpToDate, false, trigger, &may),
+            false => Went::No,
+        };
+        // The user goes on with what is here: it goes to that line first, too.
+        if there == Went::No && matches!(resolution, Resolution::UseLocal(_)) && may().is_ok() {
+            if let Err(e) = crate::versions::send_ahead(ctx, game, &may) {
+                log(format!("{}: not on the line it goes to yet: {e:#}", game.key));
+            }
+        }
+        let mut outcome = match sync_or_again(ctx, game, &resolution, trigger, gate, upload) {
+            // Held back since: that it went there stands.
+            Err(e) if there != Went::No && Withheld::of(&e).is_some() => {
+                log(format!("{}: not synced on the line it went to: {e:#}", game.key));
+                Outcome::UpToDate
+            }
+            done => done?,
+        };
+        if there != Went::No && trigger != Trigger::PreLaunch {
+            tell_devices(ctx, ctx.cloud()?);
+        }
+        outcome = with_ahead(outcome, &there);
+        // Everything of its version is here: the moment to leave a line that
+        // is another version's.
+        let done = matches!(outcome, Outcome::UpToDate | Outcome::Uploaded { .. } | Outcome::Pulled { .. });
+        if done && ctx.cloud().and_then(|c| c.can_leave(&game.key)).unwrap_or(false) {
+            outcome = of_both(outcome, sync_or_again(ctx, game, &Resolution::Auto, trigger, gate, upload)?);
+        }
         // Another device set this version to sync on another line: that is
         // where it goes on, once nothing is left to settle on this one.
-        let goes_on = resolution == Resolution::Auto && (!upload || allowed(ctx, &game.key).is_ok());
-        if goes_on && follow(ctx, game, &outcome, trigger, gate) {
+        //
+        // This device goes on with the game: a look at the card then, too. That
+        // is how one hears of it that has no window, and only knows of its own
+        // version (the first sync has looked already).
+        let look = knew && trigger != Trigger::PreLaunch && matches!(outcome, Outcome::Uploaded { .. });
+        let then = match there == Went::No && goes_on() {
+            true => follow(ctx, game, &outcome, look, trigger, &may),
+            false => Went::No,
+        };
+        if then != Went::No {
+            outcome = with_ahead(outcome, &then);
             match sync_or_again(ctx, game, &resolution, trigger, gate, upload) {
                 // Held back since: what was done on the line it left stands.
                 Err(e) if Withheld::of(&e).is_some() => log(format!("{}: not synced on the line it went to: {e:#}", game.key)),
@@ -154,10 +212,14 @@ fn run(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Trigger, ga
                     if trigger != Trigger::PreLaunch {
                         tell_devices(ctx, ctx.cloud()?);
                     }
-                    if !matches!(there, Outcome::UpToDate) {
-                        outcome = there;
-                    }
+                    outcome = of_both(outcome, there);
                 }
+            }
+        }
+        let ended = matches!(outcome, Outcome::UpToDate | Outcome::Uploaded { .. } | Outcome::Pulled { .. });
+        if ended && trigger != Trigger::PreLaunch && may().is_ok() {
+            if let Err(e) = crate::versions::settled(ctx, game) {
+                log(format!("{}: not told where its version came from yet: {e:#}", game.key));
             }
         }
         // A sync after playing that was owed is done by any sync that ends.
@@ -179,20 +241,39 @@ fn run(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Trigger, ga
 /// [`crate::versions::follow`]. What keeps it from going there (the cloud
 /// can't be reached any more) doesn't concern the sync that is done: the
 /// next one tries again.
-fn follow(ctx: &Ctx, game: &GameEntry, done: &Outcome, trigger: Trigger, gate: &Gate) -> bool {
-    if gate.given_up() {
-        return false;
-    }
+fn follow(ctx: &Ctx, game: &GameEntry, done: &Outcome, look: bool, trigger: Trigger, may: May) -> Went {
     // The cards were read for something else a moment ago: what they say now.
-    if let Some(cloud) = ctx.cloud().ok().filter(|c| c.library_at_hand()) {
+    if let Some(cloud) = ctx.cloud().ok().filter(|c| look || c.library_at_hand()) {
         if let Err(e) = crate::versions::notice(cloud, game) {
             log(format!("{}: looking at the game's card failed: {e:#}", game.key));
         }
     }
-    crate::versions::follow(ctx, game, done, trigger == Trigger::PreLaunch).unwrap_or_else(|e| {
+    crate::versions::follow(ctx, game, done, trigger == Trigger::PreLaunch, may).unwrap_or_else(|e| {
         log(format!("{}: going to the line set for it failed: {e:#}", game.key));
-        false
+        Went::No
     })
+}
+
+/// What a sync says that synced on two lines, the one the game left and the
+/// one it came to: what the user has to settle, else that saves were written
+/// here, else what went up.
+fn of_both(left: Outcome, came: Outcome) -> Outcome {
+    let weight = |o: &Outcome| match o {
+        Outcome::UpToDate => 0,
+        Outcome::Uploaded { .. } => 1,
+        Outcome::Pulled { .. } => 2,
+        _ => 3,
+    };
+    if weight(&came) >= weight(&left) { came } else { left }
+}
+
+/// What a sync did, when the saves here went to the line it came to before the
+/// game did: they were uploaded.
+fn with_ahead(outcome: Outcome, went: &Went) -> Outcome {
+    match (outcome, went) {
+        (Outcome::UpToDate, Went::There(Some(id))) => Outcome::Uploaded { id: id.clone() },
+        (outcome, _) => outcome,
+    }
 }
 
 /// The game as it is settled now. Which record it belongs to, which of its
@@ -259,6 +340,7 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
     still()?;
     // A game Steam installed is managed only while Steam Cloud stays off.
     let game = &crate::steamcloud::rechecked(&ctx.cfg, fresh(ctx, game));
+    note_left(game);
     if crate::pause::is_paused() {
         return match ctx.cloud() {
             Err(e) if cloud::is_not_configured(&e) => Ok(Outcome::NoCloud),
@@ -274,6 +356,25 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
     // before anything is scanned.
     let joined = crate::join::auto(&ctx.cfg, cloud, game);
     let game = joined.as_ref().unwrap_or(game);
+    // Which version of the game this is and which history it goes by, before
+    // anything is read or written there.
+    // Not while saves are gone here: they are taken back from the line it is
+    // on.
+    let stays = cloud.is_leaving(&game.key).unwrap_or(false) && are_gone(cloud, game).unwrap_or(true);
+    let settled = match (!stays).then(|| cloud.settle_version(&game.key)).transpose() {
+        Ok(None) => None,
+        Ok(Some(news)) => {
+            if news.tell {
+                tell_devices(ctx, cloud);
+                // And again as usual, with what this sync does.
+                state::update(|s| s.device_seen_at = None)?;
+            }
+            news.changed.then(|| fresh(ctx, game))
+        }
+        Err(e) if cloud::is_unavailable(&e) => return wait(game, e),
+        Err(e) => return Err(e),
+    };
+    let game = settled.as_ref().unwrap_or(game);
     let launching = trigger == Trigger::PreLaunch;
     let line = match cloud.open(&game.key) {
         Ok(l) => l,
@@ -349,11 +450,14 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
         bases.extend(others.iter().cloned());
         bases
     };
-    let mut loc = local_of(&local, &st);
+    let mut loc = local_in(game, &local, &st, &seen);
     let mut action = holding(decide::decide(&loc, &seen), &loc, &seen);
+    // The cloud's version a question would be about, and the one a side
+    // picked without saying which is taken against.
+    let mut about = offered(&action, &seen, &loc);
     // A side the user picked, from what they saw: only while that holds.
     if let Some(shown) = resolution.seen() {
-        if let Some(changed) = changed_since(shown, matches!(resolution, Resolution::UseCloud(_)), &action, &seen, &local) {
+        if let Some(changed) = changed_since(shown, matches!(resolution, Resolution::UseCloud(_)), &action, &seen, &loc, &local) {
             log(format!("{}: the choice was made for {} and saves {}; it is not so any more, nothing written", game.key, shown.cloud, shown.local));
             return Ok(changed);
         }
@@ -364,8 +468,9 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
     if matches!(resolution, Resolution::UseLocal(_)) && !local.unseen.is_empty() && !matches!(action, Action::Push { .. } | Action::Conflict { .. }) {
         log(format!("{}: {} file(s) missing here were given up for the saves that are here", game.key, local.unseen.len()));
         local = local.all_there_is();
-        loc = local_of(&local, &st);
+        loc = local_in(game, &local, &st, &seen);
         action = holding(decide::decide(&loc, &seen), &loc, &seen);
+        about = offered(&action, &seen, &loc);
     }
     // A sync nobody chose writes a newer version only where the game
     // allows it by itself; the first rule that holds it back is the reason.
@@ -373,6 +478,10 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
     if resolution == Resolution::Auto {
         let pull = |a: &Action| match a {
             Action::Pull { id } => Some(id.clone()),
+            // None of the newest ones is what is here.
+            Action::Conflict { candidates, .. } if !candidates.iter().any(|id| seen.get(id).is_some_and(|s| s.content_hash == local.hash)) => {
+                candidates.last().cloned()
+            }
             _ => None,
         };
         let mut hold = |action: Action, why: Skip, rule: &dyn Fn(Action) -> Action| {
@@ -397,6 +506,13 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
         }
         let version = pull(&action).and_then(|id| seen.get(&id)).and_then(|e| e.game_version.clone()).unwrap_or_default();
         action = hold(action, Skip::TooNew { version }, &|a| not_too_new(game, a, &seen, &local));
+    }
+    // Nothing says whether the program here keeps the same files as the one
+    // whose line it is on: nothing goes there or comes from there unasked.
+    if resolution == Resolution::Auto && matches!(action, Action::Pull { .. } | Action::Push { .. }) && cloud.asks(&game.key) {
+        if let Some(theirs) = other_side(&seen, &loc) {
+            action = Action::Conflict { candidates: vec![theirs], local_is_candidate: true };
+        }
     }
     let device = ctx.device();
     // Asked while this device still is at the version the files are missing
@@ -423,7 +539,7 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
             if let Some(head) = seen.get(&id) {
                 // The saves here with what goes along are that version: the
                 // files of it that are not among them are the same ones.
-                mark_synced(&game.key, &id, &head.vv, &head.content_hash, &head.device_name, device.0, &local.left_out)?;
+                mark_synced(&game.key, Base::of(head, &seen), &head.device_name, device.0, &local.left_out)?;
                 // Its manifest isn't on this device; the next upload of a
                 // large save is a complete one. With files of it that are
                 // not here it is fetched: a version made while the cloud
@@ -440,35 +556,34 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
             let target = match shown {
                 // Checked above: still the version the comparison is about.
                 Some(shown) => Some(shown.cloud.clone()),
-                // Unbound: the version the conflict noted as the cloud's,
-                // while it still is a newest version.
-                None => {
-                    let usable = s.line.view.usable();
-                    let noted = st.conflict.as_ref().map(|c| c.cloud_id.clone()).filter(|id| usable.head_entries().any(|h| &h.id == id));
-                    noted.or_else(|| other_side(&usable, &local.hash))
-                }
+                // Unbound: what the comparison is about now. Not the version
+                // the conflict noted: the saves here may have gone on since.
+                None => about.clone(),
             };
             let Some(target) = target else {
                 bail!(crate::tr!("云端还没有这个游戏的存档", "The cloud has no saves of this game yet"));
             };
             let pulled = s.pull(&local, &target)?;
-            s.make_current(&target, Trigger::Restore, launching)?;
+            s.settle_on(&target, &loc, &others, launching)?;
             pulled
         }
-        (_, Resolution::UseLocal(_)) => {
+        (_, Resolution::UseLocal(shown)) => {
             if local.is_empty() {
                 bail!(crate::tr!("本地没有存档，不能以本地为准", "There are no local saves to keep"));
             }
-            let Action::Push { bases, parent } = decide::settle(&loc, &seen) else { return Ok(Outcome::NothingToSave) };
+            let shown = shown.as_ref().map(|s| s.cloud.clone()).or(about).unwrap_or_default();
+            let Action::Push { bases, parent, knows } = decide::over(&loc, &seen, &shown) else { return Ok(Outcome::NothingToSave) };
             let comment = crate::tr!("冲突时选择保留本地存档", "Kept this PC's saves in a conflict");
             let local = s.over_all(local.clone())?;
-            s.push(&local, Shot { bases: over(bases), parent, trigger: Some(Trigger::SyncNow), comment, ..Shot::default() }, launching)?
+            s.push(&local, Shot { bases: over(bases), knows, parent, trigger: Some(Trigger::SyncNow), comment, ..Shot::default() }, launching)?
         }
         (Action::Pull { id }, Resolution::Auto) => s.pull_or_hold(&local, &id, &loc)?,
-        (Action::Push { bases, parent }, Resolution::Auto) => {
-            s.push(&local, Shot { bases: over(bases), parent, trigger: Some(trigger), ..Shot::default() }, launching)?
+        (Action::Push { bases, parent, knows }, Resolution::Auto) => {
+            s.push(&local, Shot { bases: over(bases), knows, parent, trigger: Some(trigger), ..Shot::default() }, launching)?
         }
-        (Action::Conflict { candidates, local_is_candidate }, Resolution::Auto) => s.conflict(&local, &candidates, local_is_candidate, trigger)?,
+        (Action::Conflict { candidates, local_is_candidate }, Resolution::Auto) => {
+            s.conflict(&local, about.as_deref(), &candidates, local_is_candidate, trigger)?
+        }
     };
     let outcome = match local.unseen.is_empty() || matches!(resolution, Resolution::UseLocal(_)) {
         true => outcome,
@@ -517,11 +632,11 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
 /// not, what the user is asked about next ([`Outcome::Changed`]); nothing
 /// is written. Taking the cloud's version when the saves here already are
 /// exactly it is not turned back: nothing is to be written.
-fn changed_since(shown: &Seen, taking_cloud: bool, action: &Action, view: &LineView, local: &LocalState) -> Option<Outcome> {
+fn changed_since(shown: &Seen, taking_cloud: bool, action: &Action, view: &LineView, loc: &Local, local: &LocalState) -> Option<Outcome> {
     if taking_cloud && matches!(action, Action::Nothing | Action::Adopt { .. }) && view.get(&shown.cloud).is_some_and(|e| e.content_hash == local.hash) {
         return None;
     }
-    let now = offered(action, view, &local.hash);
+    let now = offered(action, view, loc);
     let local_changed = local.hash != shown.local;
     if !local_changed && now.as_deref() == Some(shown.cloud.as_str()) {
         return None;
@@ -619,12 +734,13 @@ fn not_into_missing(key: &str, action: Action) -> Action {
 /// - A newer version in the cloud is left there: Steam Cloud brings that
 ///   progress, and once the saves here are the same, [`Action::Adopt`]
 ///   marks them synced.
-/// - Saves here that differ from what the cloud has are uploaded without a
-///   question ([`steam_decided`]).
+/// - Saves here that nobody can show to go on from the newest version are
+///   uploaded as one more newest version beside it, without a question
+///   ([`steam_decided`]).
 ///
 /// What the user asks for (a version from the cloud, a restore) still is
 /// done: that is not decided here.
-fn backup_only(game: &GameEntry, action: Action, local: &Local, view: &LineView) -> Action {
+pub(super) fn backup_only(game: &GameEntry, action: Action, local: &Local, view: &LineView) -> Action {
     match action {
         Action::Pull { id } => {
             log(format!("{}: {id} in the cloud is newer; Steam Cloud keeps this game's saves, so nothing is written", game.key));
@@ -635,18 +751,14 @@ fn backup_only(game: &GameEntry, action: Action, local: &Local, view: &LineView)
     }
 }
 
-/// Where saves go that Steam Cloud keeps and that differ from the line's
-/// newest version: on top of every newest one, Steam Cloud having decided
-/// that they are current. Where one of those was made by another version of
-/// the game ([`crate::versions`]) Steam Cloud knows nothing of that
-/// progress: they go beside it, and whoever syncs that version is asked.
+/// Where saves go that Steam Cloud keeps and that nobody can show to go on
+/// from the line's newest version: beside it, as one more newest version
+/// ([`decide::beside`]). Steam Cloud decided that they are current *here*;
+/// that they hold what the other devices made nobody said (#367), nor does
+/// Steam Cloud know the progress of another version of the game
+/// ([`crate::versions`]). A device Ludonimbus syncs then asks.
 pub(super) fn steam_decided(game: &GameEntry, local: &Local, view: &LineView) -> Action {
-    let ours = super::platform(game);
-    if view.usable().head_entries().all(|h| h.platform.is_empty() || h.platform == ours) {
-        log(format!("{}: these saves differ from the cloud's; Steam Cloud decided they are current, so they are uploaded", game.key));
-        return decide::settle(local, view);
-    }
-    log(format!("{}: these saves differ from another version's; Steam Cloud doesn't know that one, so they go beside it", game.key));
+    log(format!("{}: these saves don't show that they go on from the cloud's newest; Steam Cloud keeps them, so they go up beside it", game.key));
     decide::beside(local, &view.usable())
 }
 
@@ -840,12 +952,16 @@ pub fn check(ctx: &Ctx, game: &GameEntry) -> StatusReport {
     }
     let view = look.view;
     report.incomplete = view.newest_is_incomplete();
-    let loc = local_of(&local, &st);
+    let loc = local_in(game, &local, &st, &view);
     let action = holding(decide::decide(&loc, &view), &loc, &view);
     // The version the comparison is about: what the app shows as the
     // cloud's side and a choice made from it carries. Without a usable
-    // one, the line's newest.
-    report.head = offered(&action, &view, &local.hash)
+    // one, the line's newest. Nothing is asked about a game Steam Cloud
+    // keeps: of several newest ones it is the one these saves are.
+    let same = |h: &&v2::IndexEntry| game.backup_only() && !local.is_empty() && h.content_hash == local.hash;
+    let mine = view.usable().head_entries().find(same).map(|h| h.id.clone());
+    report.head = mine
+        .or_else(|| offered(&action, &view, &loc))
         .and_then(|id| summary_of(&view, &id))
         .or_else(|| view.heads.last().and_then(|&i| view.snapshots.get(i)).map(|s| SnapshotSummary::of(s, true)));
     if let Some(head) = &report.head {
@@ -855,7 +971,11 @@ pub fn check(ctx: &Ctx, game: &GameEntry) -> StatusReport {
             report.too_new = head.game_version.clone();
         }
     }
-    report.status = decide::Status::of(&action, &loc, &view).into();
+    report.status = match game.backup_only() {
+        true => decide::Status::kept_elsewhere(&action, &loc, &view),
+        false => decide::Status::of(&action, &loc, &view),
+    }
+    .into();
     // Changes here are uploaded first, and a conflict is settled first.
     if matches!(report.status, Status::CanRestore | Status::CloudNewer | Status::Synced) && missing_here(&local, &st) {
         report.status = Status::SavesMissing;

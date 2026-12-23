@@ -224,6 +224,8 @@ pub struct Draft {
     /// vector of the base the saves were made from, unchanged (it is never
     /// compared, and says what the saves contained).
     pub vv: Vv,
+    /// [`v2::Manifest::knows`]; none for a snapshot on the side.
+    pub knows: Option<Vv>,
     pub parent: Option<String>,
     pub side: bool,
     pub trigger: String,
@@ -300,6 +302,7 @@ pub fn draft_with(place: &Place, draft: &Draft, files: &[LocalFile], carried: &[
         game: place.game.clone(),
         line: place.line.clone(),
         vv: draft.vv.clone(),
+        knows: draft.knows.clone(),
         parent: draft.parent.clone(),
         device_id: draft.device_id.clone(),
         device_name: draft.device_name.clone(),

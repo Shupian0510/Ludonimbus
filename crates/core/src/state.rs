@@ -54,7 +54,8 @@ impl PresenceSeen {
 }
 
 /// The layout of the connected cloud as this device last saw it, so that a
-/// sync doesn't have to read `format.json` every time.
+/// sync doesn't have to read `format.json` every time once the cloud has the
+/// current one. An older one is always looked at again.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct CloudSeen {
@@ -95,6 +96,37 @@ pub struct LineRef {
     pub dirs: Vec<String>,
     /// When the game record was looked at last.
     pub checked_at: Option<DateTime<Utc>>,
+    /// Which version of the game this device has, and the history it goes by
+    /// there. None where Ludonimbus up to 1.1.1 noted the line: it took it
+    /// by its name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub settled: Option<Settled>,
+}
+
+/// What this device settled about its version of a game and the line it is
+/// on ([`crate::cloud::v2::VersionAt`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Settled {
+    pub history: String,
+    /// The version it was settled for. Another kind of install is settled
+    /// anew. One whose save folder was moved is still the same one: its card
+    /// learns where the saves are now.
+    pub who: crate::cloud::v2::Who,
+    /// The format of the files on the line, where that isn't the version's own:
+    /// it reads them through bindings.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub format: String,
+    /// The line is another version's, and it is there for the time being.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub guest: bool,
+    /// The card says so, as far as this device knows. False: look again.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub told: bool,
+    /// Saves on the line that don't say in so many words whether they are of
+    /// this history, by id: looked at once.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub judged: BTreeMap<String, bool>,
 }
 
 impl LineRef {
@@ -133,10 +165,34 @@ pub struct GameState {
     /// save line is then asked, by id.
     #[serde(skip_serializing_if = "Vv::is_empty")]
     pub last_synced_vv: Vv,
+    /// The device that made that snapshot, by id, and what was really in it
+    /// ([`crate::cloud::line::LineView::known`]): once it has left the line
+    /// nobody else says so. Empty in a state written before 1.1.2.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub last_synced_by: String,
+    #[serde(skip_serializing_if = "Vv::is_empty")]
+    pub last_synced_knows: Vv,
+    /// The last session of a game whose saves Steam Cloud keeps, as far as
+    /// it was seen ([`crate::sync::note_start`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub watched: Option<Watched>,
+    /// Steam Cloud kept the saves until Ludonimbus took them over, and
+    /// nothing was synced since: what was synced last says nothing about them.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub was_steams: bool,
+    /// This device was at a version the cloud has before it was at the one
+    /// that only waits to be sent now. That one may not say so: nobody can
+    /// tell what a session of a game that Steam Cloud keeps went on from.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub was_synced: bool,
     /// The highest count this device used for itself on the game's save
     /// lines. Lost counts are found again in the line's snapshots.
     #[serde(skip_serializing_if = "is_zero")]
     pub counter: u64,
+    /// The highest one that became a version of the line. One that was only
+    /// used (its version was put aside before it went up) is nobody's.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub published: u64,
     /// The game's save line in the cloud.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub line: Option<LineRef>,
@@ -195,6 +251,11 @@ pub struct GameState {
     /// already goes on from them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub behind: Option<String>,
+    /// Where the game was on the line it left when it went over to another
+    /// version's, until it is settled how it goes on there: then the card says
+    /// so for the version's other devices ([`crate::versions`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub came_from: Option<crate::cloud::v2::LineAt>,
     /// When the choice of which versions sync was made that this device went
     /// by last ([`crate::cloud::v2::SyncChoice::at`]).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -204,6 +265,10 @@ pub struct GameState {
     /// ([`crate::versions`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub to_follow: Option<DateTime<Utc>>,
+    /// The card has other versions of the game, too, as this device saw it
+    /// last: every sync looks there first ([`crate::versions`]).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub others: bool,
     /// The platforms ([`crate::savelib::save_scope`]) the user has converted
     /// its saves from or to by hand, as this device knows
     /// ([`crate::converted::by_hand`]).
@@ -242,6 +307,22 @@ pub struct Unplaced {
     pub files: usize,
 }
 
+/// A session of a game whose saves Steam Cloud keeps, for what its saves
+/// went on from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Watched {
+    /// When it began: which session this is about.
+    pub since: DateTime<Utc>,
+    /// The content of the saves as it was first seen, or of what this device
+    /// uploaded since. `None`: they couldn't be read, or there were none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saves: Option<String>,
+    /// The content it left behind, once it has ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left: Option<String>,
+}
+
 /// When artwork was last picked automatically for a game.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -278,7 +359,13 @@ fn is_zero(n: &u64) -> bool {
 impl GameState {
     /// What this device synced last, for [`crate::cloud::decide`].
     pub fn base(&self) -> Option<Base> {
-        Some(Base { id: self.last_synced_id.clone()?, vv: self.last_synced_vv.clone(), content_hash: self.last_synced_hash.clone().unwrap_or_default() })
+        Some(Base {
+            id: self.last_synced_id.clone()?,
+            vv: self.last_synced_vv.clone(),
+            content_hash: self.last_synced_hash.clone().unwrap_or_default(),
+            by: self.last_synced_by.clone(),
+            knows: self.last_synced_knows.clone(),
+        })
     }
 
     /// The files of the version this device is at that are not among the

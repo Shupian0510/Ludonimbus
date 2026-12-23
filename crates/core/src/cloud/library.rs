@@ -375,8 +375,9 @@ fn main_lines_of<'a>(records: &'a [GameRecord], card: &'a GameRecord) -> Vec<(&'
 /// the way `def` says, installs of the kind `kind` ([`Line::kind`]; `None`:
 /// any). Bindings confirmed before 1.0 don't say which kind: they are for
 /// any.
-pub fn binds_for<'a>(line: &'a Line, def: &str, kind: Option<&str>) -> Option<&'a [crate::bind::Bind]> {
-    line.binds.iter().find(|b| b.def == def && super::upgrade::same_kind(b.kind.as_deref(), kind)).map(|b| b.map.as_slice()).filter(|m| !m.is_empty())
+pub fn binds_for<'a>(line: &'a Line, def: &str, kind: Option<&str>, program: &str) -> Option<&'a [crate::bind::Bind]> {
+    let is = |b: &&v2::LineBind| b.def == def && super::upgrade::same_kind(b.kind.as_deref(), kind) && b.program.as_deref().is_none_or(|p| p == program);
+    line.binds.iter().find(is).map(|b| b.map.as_slice()).filter(|m| !m.is_empty())
 }
 
 /// Whether one cross-platform rule says that versions with lines of format
@@ -431,6 +432,9 @@ pub struct Version<'a> {
     pub def: &'a str,
     /// None on a line from before 1.0 that doesn't say.
     pub kind: Option<&'a str>,
+    /// The program, where only that tells it from another ([`v2::Who::mark`]).
+    /// Empty where nobody said so yet, too.
+    pub program: &'a str,
     /// The line of its own: the one the first of these installs that synced
     /// began. None while the cloud has none.
     pub own: Option<Spot<'a>>,
@@ -438,6 +442,11 @@ pub struct Version<'a> {
     pub home: Option<Spot<'a>>,
     /// What a user set for it last.
     pub choice: Option<&'a SyncChoice>,
+    /// What the card says of it beside that ([`v2::GameRecord::versions`]).
+    pub entry: Option<&'a v2::VersionAt>,
+    /// The other names installs of it go by: one version added by hand with
+    /// its folders written another way.
+    pub also: Vec<&'a v2::Who>,
 }
 
 impl Version<'_> {
@@ -448,8 +457,9 @@ impl Version<'_> {
 
     /// Whether installs of the kind `kind` that keep the files `def` are
     /// this version.
-    pub fn is(&self, def: &str, kind: Option<&str>) -> bool {
-        !self.is_player() && self.def == def && super::upgrade::same_kind(self.kind, kind)
+    pub fn is(&self, def: &str, kind: Option<&str>, program: &str) -> bool {
+        let one = |d: &str, k: Option<&str>, p: &str| d == def && p == program && super::upgrade::same_kind(k, kind);
+        !self.is_player() && (one(self.def, self.kind, self.program) || self.also.iter().any(|w| one(&w.def, Some(&w.kind), w.mark())))
     }
 }
 
@@ -469,17 +479,37 @@ pub fn versions<'a>(records: &'a [GameRecord], card: &'a GameRecord) -> Vec<Vers
     let players = spots.iter().any(|s| is_player_line(s.line));
     let mut out: Vec<Version<'a>> = Vec::new();
     for s in &spots {
-        let Some(def) = s.line.def.as_deref() else { continue };
+        // Handed over to a version whose devices can't say yet which files
+        // it keeps: it is one all the same.
+        let handed = || (!card.versions.is_empty() && s.line.kind.is_none()).then_some("");
+        let Some(def) = s.line.def.as_deref().or_else(handed) else { continue };
         if players && !is_player_line(s.line) && s.line.kind.as_deref() == Some("switch") {
             continue;
         }
-        out.push(Version { def, kind: s.line.kind.as_deref(), own: Some(*s), home: None, choice: None });
+        let program = super::whose::owner_of(&card.versions, &s.line.path).map(|v| v.who.mark()).unwrap_or_default();
+        out.push(Version { def, kind: s.line.kind.as_deref(), program, own: Some(*s), home: None, choice: None, entry: None, also: Vec::new() });
+    }
+    // What was found out about the others. One that is the same version as
+    // another on its line is no version of its own.
+    let is = |x: &Version, w: &v2::Who| x.is(&w.def, Some(&w.kind), w.mark());
+    for x in &mut out {
+        x.entry = card.versions.iter().find(|v| is(x, &v.who));
+    }
+    for v in &card.versions {
+        if out.iter().any(|x| is(x, &v.who)) {
+            continue;
+        }
+        let one = |x: &&mut Version| x.entry.is_some_and(|e| e.line == v.line && e.at == v.at && super::whose::kin(&e.who, &v.who) == super::whose::Kin::Same);
+        match out.iter_mut().find(one) {
+            Some(x) => x.also.push(&v.who),
+            None => out.push(Version { def: &v.who.def, kind: Some(&v.who.kind), program: v.who.mark(), own: None, home: None, choice: None, entry: Some(v), also: Vec::new() }),
+        }
     }
     // The ones without a line of their own.
-    let bound = spots.iter().flat_map(|s| &s.line.binds).filter(|b| !b.map.is_empty()).map(|b| (b.def.as_str(), b.kind.as_deref()));
-    for (def, kind) in bound.chain(card.sync.iter().map(|c| (c.def.as_str(), c.kind.as_deref()))) {
-        if !out.iter().any(|v| v.is(def, kind)) {
-            out.push(Version { def, kind, own: None, home: None, choice: None });
+    let bound = spots.iter().flat_map(|s| &s.line.binds).filter(|b| !b.map.is_empty()).map(|b| (b.def.as_str(), b.kind.as_deref(), b.program.as_deref()));
+    for (def, kind, program) in bound.chain(card.sync.iter().map(|c| (c.def.as_str(), c.kind.as_deref(), Some(c.program.as_str())))) {
+        if !out.iter().any(|v| v.is(def, kind, program.unwrap_or(v.program))) {
+            out.push(Version { def, kind, program: program.unwrap_or_default(), own: None, home: None, choice: None, entry: None, also: Vec::new() });
         }
     }
     for v in &mut out {
@@ -487,11 +517,13 @@ pub fn versions<'a>(records: &'a [GameRecord], card: &'a GameRecord) -> Vec<Vers
             v.home = v.own;
             continue;
         }
-        v.choice = card.sync.iter().filter(|c| v.is(&c.def, c.kind.as_deref())).reduce(|a, b| if later(b, a) { b } else { a });
+        v.choice = card.sync.iter().filter(|c| v.is(&c.def, c.kind.as_deref(), &c.program)).reduce(|a, b| if later(b, a) { b } else { a });
         let shared = match v.choice {
             Some(c) => c.line.as_deref().and_then(|path| spots.iter().find(|s| reads(s.line, path))),
-            None => spots.iter().find(|s| v.own.is_none_or(|o| o.line.path != s.line.path) && binds_for(s.line, v.def, v.kind).is_some()),
+            None => spots.iter().find(|s| v.own.is_none_or(|o| o.line.path != s.line.path) && binds_for(s.line, v.def, v.kind, v.program).is_some()),
         };
+        // On another version's line already, as it was found.
+        let shared = shared.or_else(|| v.entry.filter(|e| v.choice.is_none() && v.own.is_none() && !e.line.is_empty()).and_then(|e| spots.iter().find(|s| reads(s.line, &e.line))));
         v.home = shared.copied().or(v.own);
     }
     out
@@ -501,13 +533,13 @@ pub fn versions<'a>(records: &'a [GameRecord], card: &'a GameRecord) -> Vec<Vers
 /// the same on every device.
 fn later(a: &SyncChoice, b: &SyncChoice) -> bool {
     let text = |c: &SyncChoice| serde_json::to_string(c).unwrap_or_default();
-    a.at.cmp(&b.at).then_with(|| a.by.cmp(&b.by)).then_with(|| text(a).cmp(&text(b))) == Ordering::Greater
+    a.at.cmp(&b.at).then_with(|| a.by.cmp(&b.by)).then_with(|| a.from.is_some().cmp(&b.from.is_some())).then_with(|| text(a).cmp(&text(b))) == Ordering::Greater
 }
 
 /// Add choices to a card's: of two for one version the one made last stays.
 fn add_choices(list: &mut Vec<SyncChoice>, more: &[SyncChoice]) {
     for c in more {
-        match list.iter_mut().find(|x| x.def == c.def && x.kind == c.kind) {
+        match list.iter_mut().find(|x| x.def == c.def && x.kind == c.kind && x.program == c.program) {
             Some(mine) if later(c, mine) => *mine = c.clone(),
             Some(_) => {}
             None => list.push(c.clone()),
@@ -535,7 +567,8 @@ pub fn choose(card: &mut GameRecord, choices: &[SyncChoice]) {
     add_choices(&mut card.sync, choices);
     for c in choices {
         for l in card.lines.iter_mut().filter(|l| !c.line.as_deref().is_some_and(|path| reads(l, path))) {
-            l.binds.retain(|b| b.def != c.def || !super::upgrade::same_kind(b.kind.as_deref(), c.kind.as_deref()));
+            let is = |b: &v2::LineBind| b.def == c.def && super::upgrade::same_kind(b.kind.as_deref(), c.kind.as_deref()) && b.program.as_deref().is_none_or(|p| p == c.program);
+            l.binds.retain(|b| !is(b));
         }
     }
 }
@@ -543,7 +576,7 @@ pub fn choose(card: &mut GameRecord, choices: &[SyncChoice]) {
 /// Add bindings to a line: for versions it has none for yet.
 fn add_binds(line: &mut Line, more: &[v2::LineBind]) {
     for b in more {
-        if !line.binds.iter().any(|x| x.def == b.def && x.kind == b.kind) {
+        if !line.binds.iter().any(|x| x.def == b.def && x.kind == b.kind && x.program == b.program) {
             line.binds.push(b.clone());
         }
     }
@@ -720,6 +753,7 @@ pub fn merge(a: &GameRecord, b: &GameRecord) -> GameRecord {
     add_new(&mut out.folders, &old.folders);
     add_new(&mut out.tags, &old.tags);
     add_choices(&mut out.sync, &old.sync);
+    super::whose::add_versions(&mut out.versions, &old.versions);
     add_converted(&mut out.converted, &old.converted);
     for line in &old.lines {
         match out.lines.iter_mut().find(|l| l.id == line.id) {
@@ -848,6 +882,7 @@ fn take_over(survivor: &mut GameRecord, other: &GameRecord, join: &dyn Fn(&Line,
     add_new(&mut survivor.folders, &other.folders);
     add_new(&mut survivor.tags, &other.tags);
     add_choices(&mut survivor.sync, &other.sync);
+    super::whose::add_versions(&mut survivor.versions, &other.versions);
     add_converted(&mut survivor.converted, &other.converted);
     if survivor.rule.is_none() {
         survivor.rule = other.rule.clone();
@@ -994,6 +1029,7 @@ mod tests {
         SyncChoice {
             def: def.into(),
             kind: Some(kind.into()),
+            program: String::new(),
             line: line.map(str::to_string),
             from: None,
             left: None,
@@ -1044,10 +1080,10 @@ mod tests {
         expect(&records, &["emu:eden: games/eden/saves/main > games/eden/saves/main", "emu:ryujinx: games/ryu/saves/main > games/ryu/saves/main"]);
 
         // A version without a line of its own that shares a player's.
-        records[1].lines[3].binds = vec![v2::LineBind { def: "pc1".into(), kind: Some("recomp:x".into()), map: bind(), extra: Extra::new() }];
+        records[1].lines[3].binds = vec![v2::LineBind { def: "pc1".into(), kind: Some("recomp:x".into()), program: None, map: bind(), extra: Extra::new() }];
         // Set by hand: Eden goes on the player's line, and Ryujinx on its
         // own although Eden's line has bindings for it.
-        records[1].lines[1].binds = vec![v2::LineBind { def: "nx:01".into(), kind: Some("emu:ryujinx".into()), map: bind(), extra: Extra::new() }];
+        records[1].lines[1].binds = vec![v2::LineBind { def: "nx:01".into(), kind: Some("emu:ryujinx".into()), program: None, map: bind(), extra: Extra::new() }];
         records[1].sync = vec![choice("nx:01", "emu:eden", Some("games/old/saves/switch-bbbbbb"), 1), choice("nx:01", "emu:ryujinx", None, 1)];
         expect(
             &records,
@@ -1110,11 +1146,34 @@ mod tests {
     }
 
     #[test]
+    fn two_programs_with_saves_beside_them_are_two_versions() {
+        let who = |program: &str| v2::Who { format: "pc".into(), kind: "pc".into(), def: "d".into(), program: program.into(), places: vec!["install/Saves".into()], ..Default::default() };
+        let entry = |program: &str, dir: &str| v2::VersionAt { history: who(program).id(), who: who(program), line: dir.into(), ..Default::default() };
+        let own = |id: &str, of: &str| Line { def: Some("d".into()), kind: Some("pc".into()), ..line(id, "pc", "shared", &format!("games/{of}/saves/main")) };
+        let mut card = GameRecord { id: "g".into(), lines: vec![own("main", "g"), own("main-h", "h")], versions: vec![entry("snes9x.exe", "games/g/saves/main"), entry("zsnes.exe", "games/h/saves/main")], ..Default::default() };
+        // The second has a record of its own, part of the card.
+        let second = GameRecord { id: "h".into(), lines: vec![own("main", "h")], merged_into: Some("g".into()), ..Default::default() };
+        let apart = |card: &GameRecord| -> Vec<String> {
+            let records = [card.clone(), second.clone()];
+            versions(&records, card).iter().map(|v| format!("{} {}", v.program, v.home.map_or("-", |s| s.line.path.as_str()))).collect()
+        };
+        assert_eq!(apart(&card), ["snes9x.exe games/g/saves/main", "zsnes.exe games/h/saves/main"]);
+        // What the user sets for one of them isn't said of the other.
+        choose(&mut card, &[SyncChoice { program: "zsnes.exe".into(), ..choice("d", "pc", Some("games/g/saves/main"), 1) }]);
+        assert_eq!(apart(&card), ["snes9x.exe games/g/saves/main", "zsnes.exe games/g/saves/main"]);
+        // Bindings from before the program was named are for either.
+        let bound = |program: Option<&str>| Line { binds: vec![v2::LineBind { def: "d".into(), kind: Some("pc".into()), program: program.map(str::to_string), map: vec![crate::bind::Bind::files("a", "b")], extra: Extra::new() }], ..own("main", "g") };
+        let has = |line: &Line, program: &str| binds_for(line, "d", Some("pc"), program).is_some();
+        assert_eq!([has(&bound(None), "zsnes.exe"), has(&bound(Some("zsnes.exe")), "zsnes.exe"), has(&bound(Some("zsnes.exe")), "snes9x.exe")], [true, true, false]);
+    }
+
+    #[test]
     fn a_choice_takes_the_versions_bindings_off_the_other_lines() {
         let bound = |id: &str, kind: &str| {
             let b = |def: &str, kind: &str| v2::LineBind {
                 def: def.into(),
                 kind: Some(kind.into()),
+                program: None,
                 map: vec![crate::bind::Bind::files("a", "b")],
                 extra: Extra::new(),
             };

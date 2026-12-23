@@ -22,6 +22,11 @@ pub fn legacy_device(folder: &str) -> String {
     format!("{LEGACY}:{folder}")
 }
 
+/// Whether `device` is one of the pseudo devices ([`legacy_device`]).
+pub fn is_legacy(device: &str) -> bool {
+    device.strip_prefix(LEGACY).is_some_and(|rest| rest.starts_with(':'))
+}
+
 /// `{device id: how many of that device's changes are included}`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -77,6 +82,13 @@ impl Vv {
             (true, false) => Order::Newer,
             (false, true) => Order::Older,
             (false, false) => Order::Forked,
+        }
+    }
+
+    /// Everything `device` made up to its `n`th.
+    pub fn raise(&mut self, device: &str, n: u64) {
+        if n > self.get(device) {
+            self.0.insert(device.to_string(), n);
         }
     }
 

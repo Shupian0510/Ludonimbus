@@ -24,7 +24,7 @@
 //! has no saves here yet: the other version's may be here all the same, and
 //! what this one doesn't see wouldn't be kept before it is written over.
 
-use crate::cloud::line::{self, LineView};
+use crate::cloud::line::LineView;
 use crate::cloud::saves::{self, Place};
 use crate::cloud::upgrade::line_kind;
 use crate::cloud::v2::IndexEntry;
@@ -134,6 +134,12 @@ pub struct Look {
 /// be another's.
 pub fn look(cfg: &AppConfig, cloud: &Cloud, game: &GameEntry, place: &Place, view: LineView, local: &LocalState) -> Look {
     let mut out = Look { view, over: Vec::new(), wrong: None };
+    // What belongs to another version's history. An upload goes over it all
+    // the same: an older Ludonimbus takes the newest one for everybody's.
+    while let Some(at) = out.view.heads.iter().copied().find(|&i| out.view.snapshots.get(i).is_some_and(|e| e.foreign)) {
+        out.over.push(out.view.snapshots[at].vv.clone());
+        out.view = out.view.without(at);
+    }
     let Some(kind) = kind_of_line(cfg, place).filter(|_| game.bind.is_empty()) else { return out };
     let here = line_kind(game);
     let files_of = |view: &LineView, e: &IndexEntry| -> Option<Vec<String>> {
@@ -160,22 +166,10 @@ pub fn look(cfg: &AppConfig, cloud: &Cloud, game: &GameEntry, place: &Place, vie
         while out.wrong.is_none() {
             let Some(at) = out.view.heads.iter().copied().find(|&i| out.view.snapshots.get(i).is_some_and(|e| theirs(&out.view, e))) else { break };
             out.over.push(out.view.snapshots[at].vv.clone());
-            out.view = without(&out.view, at);
+            out.view = out.view.without(at);
         }
     }
     out
-}
-
-/// The line without the version at `at`: what it was built on is the newest
-/// again.
-fn without(view: &LineView, at: usize) -> LineView {
-    let mut v = view.clone();
-    v.snapshots.remove(at);
-    if at < v.places.len() {
-        v.places.remove(at);
-    }
-    v.heads = line::heads_of(&v.snapshots);
-    v
 }
 
 #[cfg(test)]

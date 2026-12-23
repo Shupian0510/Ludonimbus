@@ -716,7 +716,9 @@ fn different_progress_is_asked(root: &Path) {
     assert_eq!(nx.status(), Status::Conflict);
     assert_eq!((nx.farm("Farm_1").as_deref(), pc.farm("Farm_1").as_deref()), (Some("spring 9"), Some("spring 5")));
     asked(nx.sync());
-    in_step(pc.sync());
+    // The PC as well: what NX has is on its line already.
+    asked(pc.sync());
+    assert_eq!(pc.farm("Farm_1").as_deref(), Some("spring 5"));
     // This device's: the PC gets it, with its own copies as they were.
     uploaded(nx.sync_as(Resolution::UseLocal(None)));
     pulled(pc.sync());

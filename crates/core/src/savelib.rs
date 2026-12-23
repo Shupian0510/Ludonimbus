@@ -9,6 +9,8 @@
 //! cloud has but this device doesn't come from a local copy of the cloud's
 //! game list ([`cached`]), so the library can show them offline too.
 
+use crate::cloud::v2::Who;
+use crate::cloud::whose::{self, Kin};
 use crate::cloud::{Cloud, CloudGame};
 use crate::config::{self, AppConfig, CloudConfig, GameEntry};
 use crate::{adapters, crosssaves, discover, games, paths, spec, state, util, xbox};
@@ -115,7 +117,7 @@ pub fn is_version(cached: &Cached, c: &CloudGame, g: &GameEntry) -> bool {
     let theirs = entry_of(c);
     let rule = |a: &Option<String>| a.as_deref().map(str::to_lowercase);
     if rule(&theirs.adapter) != rule(&g.adapter) || save_scope(&theirs) != save_scope(g) {
-        return false;
+        return is_added_another_way(cached, c, &theirs, g);
     }
     let known = cloud_ids(c);
     if !ids(g).iter().any(|i| known.contains(i)) {
@@ -129,6 +131,19 @@ pub fn is_version(cached: &Cached, c: &CloudGame, g: &GameEntry) -> bool {
     }
     let mut said = cached.presence.iter().flat_map(|p| &p.games).filter(|h| h.key == c.key && h.added && !h.platform.is_empty()).peekable();
     said.peek().is_none() || said.any(|h| xbox(&h.platform) == mine)
+}
+
+/// `theirs`, the cloud's `c`, and `g` are one game that its rule found on one
+/// device and the user added by hand on the other: the same saves in the same
+/// folder.
+fn is_added_another_way(cached: &Cached, c: &CloudGame, theirs: &GameEntry, g: &GameEntry) -> bool {
+    let name = |e: &GameEntry| discover::match_key(e.title.as_deref().unwrap_or(&e.name));
+    let mut who = Who::of(theirs);
+    if let Some(kind) = cached.own_kind(&c.key) {
+        who.kind = kind.to_string();
+    }
+    // Short names ("Ys", "Rez") match too much.
+    name(g).chars().count() >= 3 && name(g) == name(theirs) && whose::kin(&who, &Who::of(g)) == Kin::Same
 }
 
 fn push_common(out: &mut Vec<String>, saves: &[String], ludusavi: Option<&str>, name: &str, scope: &str) {

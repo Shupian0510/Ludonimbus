@@ -83,6 +83,8 @@ impl Device {
         cfg.cloud = CloudConfig::None;
         cfg.games.push(GameEntry {
             key: KEY.into(),
+            // Picked from the cloud's list: its folders say nothing.
+            record: Some(KEY.into()),
             name: "Tale".into(),
             exe: Some(dev.game.join("game.exe")),
             saves: strings(saves),

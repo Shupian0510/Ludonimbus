@@ -13,7 +13,7 @@ use super::incomplete::{incomplete_error, keep_local_copy, note_missing};
 use super::publish::{flush, flush_ready, publish_aside, ready_to_write, May};
 use super::queue::{make_aside, queue_aside, sent_from_here, stage_local, with_queue, Played, Shot};
 use super::{base_manifest, holding, local_of, log, mark_synced, must_wait, note_replaced, remember_base, Ctx, Outcome};
-use crate::cloud::decide::{self, Action, Local};
+use crate::cloud::decide::{self, Action, Base, Local};
 use crate::cloud::saves;
 use crate::cloud::v2::{self, Manifest, Origin};
 use crate::cloud::{packs, Cloud, OpenLine};
@@ -21,6 +21,7 @@ use crate::config::GameEntry;
 use crate::paths;
 use crate::snapshot::{self, FileEntry, LocalState, SnapshotMeta, SnapshotSummary, Trigger};
 use crate::state::{self, ConflictInfo};
+use crate::vv::Vv;
 use anyhow::{anyhow, bail, Result};
 use chrono::Utc;
 use std::borrow::Cow;
@@ -76,7 +77,8 @@ impl<'a> Session<'a> {
         if crate::join::by_rule(&self.game).is_none() && local.left_out.is_empty() && local.unseen.is_empty() {
             return Ok(local);
         }
-        let Some(head) = self.line.view.head_entries().last() else { return Ok(local) };
+        let usable = self.line.view.usable();
+        let Some(head) = usable.head_entries().last() else { return Ok(local) };
         // What a converted save has no place for is the newest version's, too.
         if crate::converted::onto(self.cloud, &self.game, &self.line.place, &self.line.view, &head.id)? {
             let LocalState { files, entries, hash, total_size, roots, .. } = snapshot::local_state(&self.game)?;
@@ -132,7 +134,7 @@ impl<'a> Session<'a> {
         // deleted): what it took from others may be gone too. A version of
         // the line the game came from (choosing another line) is fine.
         let gone = |b: &Manifest| match self.line.view.get(&b.id) {
-            Some(e) => e.is_incomplete(),
+            Some(e) => e.is_unusable(),
             None => b.line == self.line.place.line,
         };
         if shot.base.as_ref().is_some_and(gone) {
@@ -238,7 +240,7 @@ impl<'a> Session<'a> {
         if local.is_empty() {
             return Ok(None);
         }
-        if let Some(same) = self.line.view.snapshots.iter().find(|s| s.content_hash == local.hash && !s.is_incomplete()) {
+        if let Some(same) = self.line.view.snapshots.iter().find(|s| s.content_hash == local.hash && !s.is_unusable()) {
             return Ok(Some(same.id.clone()));
         }
         let shot = Shot { parent: state::game(self.key()).last_synced_id, trigger: Some(trigger), side: true, ..Shot::default() };
@@ -274,6 +276,7 @@ impl<'a> Session<'a> {
         if target.is_incomplete() {
             bail!(incomplete_error());
         }
+        self.cloud.check_own(self.key(), &self.line.place, &self.line.view, id)?;
         let manifest = saves::manifest(self.cloud.files(), &self.line.place, &self.line.view, id)?;
         let meta = SnapshotMeta::of(&manifest, self.key(), None);
         let all = meta.files.clone();
@@ -292,7 +295,7 @@ impl<'a> Session<'a> {
         // the next versions have its paths; an older one's serve this
         // restore only.
         let keep_places = self.line.view.head_entries().any(|h| h.id == id);
-        let placed = match crate::placement::place(&self.game, &wanted, keep_places) {
+        let placed = match crate::placement::place(&self.game, &wanted, keep_places, meta.scanned.as_ref()) {
             Ok(placed) => placed,
             Err(e) => {
                 if let Some(p) = crate::placement::place_needed(&e) {
@@ -321,7 +324,7 @@ impl<'a> Session<'a> {
         if state::game(self.key()).unplaced.is_some() {
             let _ = state::update_game(self.key(), |g| g.unplaced = None);
         }
-        mark_synced(self.key(), id, &target.vv, &target.content_hash, &target.device_name, self.ctx.device().0, &left_out)?;
+        mark_synced(self.key(), Base::of(&target, &self.line.view), &target.device_name, self.ctx.device().0, &left_out)?;
         remember_base(self.key(), Some(&manifest));
         note_replaced(self.key(), back, id, &target.device_name);
         if !left_out.is_empty() {
@@ -418,7 +421,36 @@ impl<'a> Session<'a> {
         }
         let local = self.local()?;
         let loc = local_of(&local, &state::game(self.key()));
-        let Action::Push { bases, .. } = decide::settle(&loc, &self.line.view) else { return Ok(None) };
+        let push = decide::settle(&loc, &self.line.view);
+        self.push_copy(from, &local, push, trigger, launching)
+    }
+
+    /// After the user took version `id` over the saves that were here
+    /// (`was`), and [`Session::pull`] brought it: when those stand for a
+    /// newest version themselves ([`decide::mine`]), `id` becomes the newest
+    /// over that one too, so that the other devices aren't asked the same
+    /// again. Any other newest version stays one: the user didn't see it. That
+    /// goes for the one this device was at as well when no saves were here: what
+    /// the user saw is that there are none.
+    pub(super) fn settle_on(&mut self, id: &str, was: &Local, over: &[Vv], launching: bool) -> Result<Option<Outcome>> {
+        if was.content_hash.is_none() {
+            return Ok(None);
+        }
+        let view = &self.line.view;
+        let usable = view.usable();
+        let Some(mine) = decide::mine(was, &usable).filter(|h| h.id != id).map(|h| h.id.clone()) else { return Ok(None) };
+        let local = self.local()?;
+        let loc = local_of(&local, &state::game(self.key()));
+        let mut push = decide::over(&loc, view, &mine);
+        if let Action::Push { bases, .. } = &mut push {
+            bases.extend(over.iter().cloned());
+        }
+        self.push_copy(id, &local, push, Trigger::Restore, launching)
+    }
+
+    /// Upload the saves here, a copy of version `from`, as `push` says.
+    fn push_copy(&mut self, from: &str, local: &LocalState, push: Action, trigger: Trigger, launching: bool) -> Result<Option<Outcome>> {
+        let Action::Push { bases, knows, .. } = push else { return Ok(None) };
         let origin = Origin {
             game: self.line.place.game.clone(),
             line: self.line.place.line.clone(),
@@ -428,8 +460,8 @@ impl<'a> Session<'a> {
         };
         // As far as the version it is a copy of was played.
         let played = Played::Was(self.line.view.get(from).and_then(|e| e.playtime()));
-        let shot = Shot { bases, parent: Some(from.to_string()), trigger: Some(trigger), origin: Some(origin), played, ..Shot::default() };
-        let outcome = self.push(&local, shot, launching)?;
+        let shot = Shot { bases, knows, parent: Some(from.to_string()), trigger: Some(trigger), origin: Some(origin), played, ..Shot::default() };
+        let outcome = self.push(local, shot, launching)?;
         if let Outcome::Uploaded { id } | Outcome::Queued { id, .. } = &outcome {
             let _ = state::update_game(self.key(), |g| {
                 if let Some(r) = g.replaced.as_mut().filter(|r| r.now == from) {
@@ -440,19 +472,23 @@ impl<'a> Session<'a> {
         Ok(Some(outcome))
     }
 
-    pub(super) fn conflict(&mut self, local: &LocalState, candidates: &[String], local_is_candidate: bool, trigger: Trigger) -> Result<Outcome> {
+    /// `about`: the cloud's version the user is shown against the saves here
+    /// ([`super::offered`], as `check` shows it).
+    pub(super) fn conflict(
+        &mut self,
+        local: &LocalState,
+        about: Option<&str>,
+        candidates: &[String],
+        local_is_candidate: bool,
+        trigger: Trigger,
+    ) -> Result<Outcome> {
         // After playing, make sure the new local saves reach the cloud right
         // away even though the user still has to choose.
         if local_is_candidate && matches!(trigger, Trigger::AutoExit | Trigger::Passive) {
             self.protect(local, Trigger::ConflictKeep)?;
         }
-        // The one the user is shown against the saves here: when those are
-        // one side of a fork already, the other side (as `check` shows it).
-        let newest = candidates
-            .iter()
-            .rev()
-            .find(|id| self.line.view.get(id).is_some_and(|s| s.content_hash != local.hash))
-            .or(candidates.last())
+        let newest = about
+            .or(candidates.last().map(String::as_str))
             .and_then(|id| self.summary(id))
             .ok_or_else(|| anyhow!(crate::tr!("云端找不到这个版本", "This version wasn't found in the cloud")))?;
         state::update_game(self.key(), |g| {

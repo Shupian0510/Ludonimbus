@@ -700,6 +700,8 @@ fn insert_from_cloud(cg: &CloudGame, exe: Option<PathBuf>, args: &str, rule: Opt
         entry.install = rec.and_then(|r| r.install);
         entry.exe = exe.clone();
         entry.args = if exe.is_some() { args.to_string() } else { String::new() };
+        // Picked from the cloud's list: it is that one.
+        entry.record.get_or_insert_with(|| cg.key.clone());
         cfg.games.push(entry.clone());
         Ok(entry)
     })

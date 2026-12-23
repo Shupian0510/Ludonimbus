@@ -3,14 +3,14 @@
 //! ([`other_saves`]), taking one of those as the progress here
 //! ([`take_from`]), and following another line ([`use_line`]).
 
-use super::carry::{carrying_from, with_carried};
+use super::carry::{carrying_from, local_here, local_there, with_carried};
 use super::gate::Gate;
 use super::housekeeping::{best_effort_housekeeping, tell_base};
 use super::incomplete::{incomplete_error, note_missing};
 use super::lock::lock_game;
-use super::publish::{flush, ready_to_write};
-use super::queue::{queued, Played, Shot};
-use super::run::{fresh, sync};
+use super::publish::{flush, publish_aside, ready_to_write, May};
+use super::queue::{make_aside, queue_dir, queued, Played, Shot};
+use super::run::{fresh, missing_here, sync};
 use super::session::Session;
 use super::{base_manifest, local_of, log, note_replaced, platform, remember_base, Ctx, Outcome, Resolution};
 use crate::cloud::decide::{self, Action};
@@ -28,9 +28,19 @@ use serde::Serialize;
 use ts_rs::TS;
 
 /// Upload what waits for the cloud to the line the game follows now: the
-/// first step of following another one.
-pub(crate) fn flush_queue(cloud: &Cloud, game: &GameEntry) -> Result<()> {
+/// first step of following another one. `beside` the history there where the
+/// line is another version's, which doesn't go on from this one's any more;
+/// the saves here went ahead by then ([`put_ahead`]).
+pub(crate) fn flush_queue(cloud: &Cloud, game: &GameEntry, beside: bool) -> Result<()> {
     let mut line = cloud.open(&game.key)?;
+    let dir = queue_dir(&game.key);
+    let waiting = if beside { queued(&game.key)? } else { Vec::new() };
+    // One whose manifest may be in the cloud already stays as it is there.
+    for (mut m, _) in waiting.into_iter().filter(|(m, _)| !m.is_side() && line.view.get(&m.id).is_none() && !saves::was_shown(&dir, &m.id)) {
+        m.side = true;
+        m.vv = Vv::new();
+        crate::util::atomic_write(&dir.join(format!("{}.json", m.id)), &serde_json::to_vec(&m)?)?;
+    }
     flush(cloud, &mut line, Some(game), None)?;
     Ok(())
 }
@@ -74,6 +84,12 @@ impl StartOver {
             g.last_synced_id = None;
             g.last_synced_hash = None;
             g.last_synced_vv = Vv::new();
+            g.last_synced_by = String::new();
+            g.last_synced_knows = Vv::new();
+            g.published = 0;
+            g.watched = None;
+            g.was_steams = false;
+            g.was_synced = false;
             g.last_synced_device = None;
             g.last_sync_at = None;
             g.line = None;
@@ -102,6 +118,122 @@ pub(crate) fn start_over_at(key: &str, change: impl FnOnce(&mut GameEntry)) -> R
     crate::join::change(key, change)
 }
 
+/// Which line the saves go to ahead of the game ([`put_ahead`]).
+pub(crate) enum Ahead {
+    /// The one of its own, which it left at this version.
+    Home(Option<String>),
+    /// Another version's. On the line in `line`, which it leaves, they are
+    /// the version `base` (`same`), or were played on from that.
+    Joins { line: String, base: Option<String>, same: bool },
+}
+
+/// Whether the saves here are what this device synced last on the line at
+/// `place`: nothing was played since, or there are none.
+pub(crate) fn is_as_synced(cloud: &Cloud, game: &GameEntry, place: &saves::Place) -> Result<bool> {
+    let local = local_here(Some(cloud), game, Some((place, &cloud.peek_line(place)?)), true)?;
+    Ok(local.is_empty() || state::game(&game.key).last_synced_hash == Some(local.hash))
+}
+
+/// Whether saves of the game are gone from this device ([`missing_here`]), or
+/// their folder is. It stays on its line then: that is where they are taken
+/// back from.
+pub(crate) fn are_gone(cloud: &Cloud, game: &GameEntry) -> Result<bool> {
+    let st = state::game(&game.key);
+    if st.last_synced_id.is_none() {
+        return Ok(false);
+    }
+    if crate::join::folder_ready(game).is_err() {
+        return Ok(true);
+    }
+    let place = match &st.line {
+        Some(l) => saves::Place { game: l.game.clone(), line: l.line.clone(), folders: l.folders.clone(), dirs: l.dirs.clone() },
+        None => saves::Place::of_key(&game.key),
+    };
+    let local = local_here(Some(cloud), game, Some((&place, &cloud.peek_line(&place)?)), false)?;
+    Ok(missing_here(&local, &st))
+}
+
+/// [`Ahead::Joins`] for a game that leaves the line at `place`.
+pub(crate) fn leaving(cloud: &Cloud, game: &GameEntry, place: &saves::Place) -> Result<Ahead> {
+    let same = is_as_synced(cloud, game, place)?;
+    Ok(Ahead::Joins { line: place.dir().to_string(), base: state::game(&game.key).last_synced_id, same })
+}
+
+/// The saves here go on the line at `place` before anything says that the game
+/// goes there: were this device cut off in between and never used again,
+/// nobody would look for them on the line it leaves. `game`: as it will be
+/// there.
+///
+/// On another version's line they are one more newest version, which counts
+/// for nobody before the card says that this version syncs there
+/// ([`v2::JOINS`]). On the line of its own they go on from where it left,
+/// while that is still its newest. What the line has already isn't put there
+/// again. `may` is asked before anything is sent. Returns the version that
+/// holds them, if there is anything on the line yet, and whether it was put
+/// there now.
+pub(crate) fn put_ahead(ctx: &Ctx, cloud: &Cloud, game: &GameEntry, place: &saves::Place, how: Ahead, may: May) -> Result<Option<(String, bool)>> {
+    cloud.writable()?;
+    let (all, view, key) = (cloud.peek(place)?, cloud.peek_line(place)?, game.key.as_str());
+    let heads: Vec<_> = view.head_entries().collect();
+    if heads.is_empty() {
+        return Ok(None);
+    }
+    let local = local_there(cloud, game, (place, &view))?;
+    if local.is_empty() {
+        return Ok(None);
+    }
+    let me = cloud.device_id();
+    let (from, joins) = match &how {
+        // Nobody went on there since, or this device was cut off here before.
+        Ahead::Home(left) => (heads.first().copied().filter(|h| heads.len() == 1 && (Some(&h.id) == left.as_ref() || h.device_id == me)), None),
+        Ahead::Joins { line, base, same } => {
+            // The copy of what they were played on from, put there by another
+            // device of this version.
+            let copy = all.snapshots.iter().rfind(|e| base.is_some() && e.joins_from().is_some_and(|j| &j.line == line && &j.same == base));
+            if let Some(copy) = copy.filter(|_| *same) {
+                return Ok(Some((copy.id.clone(), false)));
+            }
+            // Cut off here before: on from what this one put there then.
+            let mine = all.snapshots.iter().rfind(|e| e.joins() && e.device_id == me);
+            (mine.or(copy), Some(v2::Joins { line: line.clone(), same: base.clone().filter(|_| *same) }))
+        }
+    };
+    let there = view.snapshots.iter().filter(|e| !e.is_side() && goes_on_from(&view, e)).chain(from).find(|e| e.content_hash == local.hash);
+    if let Some(there) = there {
+        return Ok(Some((there.id.clone(), false)));
+    }
+    // It has in it what the saves here went on from, on whatever line that was.
+    let mut knows = super::local_in(game, &local, &state::game(key), &view).base.map(|b| b.knows).unwrap_or_default();
+    if let Some(from) = from {
+        knows.join(&view.known(&from.id));
+    }
+    let shot = Shot { bases: from.iter().map(|e| e.vv.clone()).collect(), knows, parent: from.map(|e| e.id.clone()), trigger: Some(Trigger::SyncNow), ..Shot::default() };
+    let work = saves::Workspace::new(&paths::staging_dir())?;
+    let dir = work.path();
+    let mut m = make_aside(ctx, game, place, &view, &local, &shot, dir)?;
+    if let Some(joins) = joins {
+        m.extra.extend(cloud.labels_ahead(game, place, joins)?.into_iter().map(|(k, v)| (k.to_string(), v)));
+        crate::util::atomic_write(&dir.join(format!("{}.json", m.id)), &serde_json::to_vec(&m)?)?;
+    }
+    // Its count is given to no other saves of this device.
+    let count = m.vv.get(me);
+    state::update_game(key, |g| g.counter = g.counter.max(count))?;
+    let mut line = cloud.open_at(key, place.clone())?;
+    publish_aside(cloud, &mut line, &mut m, dir, local.pack_files(), may, &std::cell::Cell::new(false))?;
+    log(format!("{key}: {} is on {} before the game goes there", m.id, place.dir()));
+    Ok(Some((m.id, true)))
+}
+
+/// Whether the line went on from the save `e`, or `e` is a newest one still.
+/// Not when a newest one only counts it: the version whose line it is saves
+/// over what another version left there, without having had it.
+fn goes_on_from(view: &cloud::line::LineView, e: &v2::IndexEntry) -> bool {
+    view.head_entries().any(|head| {
+        let back = std::iter::successors(Some(head), |x| x.parent.as_deref().and_then(|p| view.get(p)));
+        back.take(view.snapshots.len()).any(|x| x.content_hash == e.content_hash)
+    })
+}
+
 /// The game is back on a line it left ([`crate::versions`]), which had the
 /// version `left` as its newest then. When that is still so, nobody went on
 /// there, and the saves here are what came after it: the next sync uploads
@@ -114,7 +246,7 @@ pub(crate) fn resume(cloud: &Cloud, key: &str, left: Option<&str>) -> Result<()>
     let heads: Vec<_> = usable.head_entries().collect();
     if let [head] = heads[..] {
         if head.id == left {
-            super::mark_synced(key, &head.id, &head.vv, &head.content_hash, &head.device_name, cloud.device_id(), &[])?;
+            super::mark_synced(key, decide::Base::of(head, &usable), &head.device_name, cloud.device_id(), &[])?;
         }
     }
     Ok(())
@@ -328,6 +460,7 @@ pub fn take_from(ctx: &Ctx, game: &GameEntry, line: &str, id: &str) -> Result<Ou
     if target.is_incomplete() {
         bail!(incomplete_error());
     }
+    cloud.check_own(&game.key, &place, &view, id)?;
     let local = s.local()?;
     let before = state::game(&game.key).last_synced_id;
     let back = s.protect(&local, Trigger::PreRestore)?;
@@ -370,10 +503,10 @@ pub fn take_from(ctx: &Ctx, game: &GameEntry, line: &str, id: &str) -> Result<Ou
         None => carrying_from(Some(cloud), game, Some((&place, &view)), &manifest, &left_out, &[], true, snapshot::local_state(game)?)?,
     };
     let loc = local_of(&after, &state::game(&game.key));
-    let Action::Push { bases, parent } = decide::settle(&loc, &s.line.view) else { return Ok(Outcome::NothingToSave) };
+    let Action::Push { bases, parent, knows } = decide::settle(&loc, &s.line.view) else { return Ok(Outcome::NothingToSave) };
     let origin = Origin { game: place.game.clone(), line: place.line.clone(), snapshot: id.to_string(), how: "copy".to_string(), extra: v2::Extra::new() };
     let played = Played::Was(target.playtime());
-    let outcome = s.push(&after, Shot { bases, parent, trigger: Some(Trigger::Restore), origin: Some(origin), played, ..Shot::default() }, false)?;
+    let outcome = s.push(&after, Shot { bases, knows, parent, trigger: Some(Trigger::Restore), origin: Some(origin), played, ..Shot::default() }, false)?;
     if let Outcome::Uploaded { id: made } | Outcome::Queued { id: made, .. } = &outcome {
         note_replaced(&game.key, back, made, &target.device_name);
     }
@@ -422,7 +555,7 @@ pub fn use_line(ctx: &Ctx, game: &GameEntry, choice: LineChoice) -> Result<Outco
     let key = game.key.as_str();
     let from = cloud.following(key);
     if choice == LineChoice::Shared && cloud::is_device_line(&from) {
-        flush_queue(cloud, game)?;
+        flush_queue(cloud, game, false)?;
         let game = &crate::versions::rejoin(ctx, game)?;
         log(format!("{key}: syncs with the other devices again (was on {from})"));
         let outcome = sync(ctx, game, Resolution::Auto, Trigger::SyncNow)?;
@@ -477,9 +610,9 @@ pub fn use_line(ctx: &Ctx, game: &GameEntry, choice: LineChoice) -> Result<Outco
             let loc = local_of(&local, &state::game(key));
             match decide::decide(&loc, &s.line.view) {
                 Action::Push { .. } | Action::Conflict { .. } if !staying => match decide::settle(&loc, &s.line.view) {
-                    Action::Push { bases, parent } => {
+                    Action::Push { bases, parent, knows } => {
                         let (origin, base) = carried;
-                        let pushed = s.push(&local, Shot { bases, parent, trigger: Some(Trigger::SyncNow), origin, base, ..Shot::default() }, false)?;
+                        let pushed = s.push(&local, Shot { bases, knows, parent, trigger: Some(Trigger::SyncNow), origin, base, ..Shot::default() }, false)?;
                         best_effort_housekeeping(ctx, cloud, game);
                         pushed
                     }

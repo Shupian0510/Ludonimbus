@@ -109,7 +109,7 @@
 //! Manifests the view could not read play no part here; reporting them is
 //! the caller's business.
 
-use super::line::LineView;
+use super::line::{LineView, STEAM};
 use super::v2::IndexEntry;
 use crate::vv::{self, Vv};
 use serde::{Deserialize, Serialize};
@@ -126,6 +126,18 @@ pub struct Base {
     pub vv: Vv,
     /// The content hash of the saves here right after that sync.
     pub content_hash: String,
+    /// The device that made it, by id. Empty when it isn't known (a state
+    /// written before 1.1.2).
+    pub by: String,
+    /// What was really in it ([`LineView::known`]). Empty like `by`.
+    pub knows: Vv,
+}
+
+impl Base {
+    /// The version `s` of `line`.
+    pub fn of(s: &IndexEntry, line: &LineView) -> Base {
+        Base { id: s.id.clone(), vv: s.vv.clone(), content_hash: s.content_hash.clone(), by: s.device_id.clone(), knows: line.known(&s.id) }
+    }
 }
 
 /// What this device has of a line.
@@ -155,9 +167,13 @@ pub enum Action {
         /// ([`next_vv`]): the base normally, every head when that closes a
         /// fork, none on a first upload.
         bases: Vec<Vv>,
-        /// The snapshot the saves here were made from, for display. It may
-        /// no longer be in the line.
+        /// The snapshot the saves here were made from. It may no longer be
+        /// in the line. `None` when that isn't known.
         parent: Option<String>,
+        /// What the new snapshot has in it or the user passed over for it,
+        /// besides itself ([`super::v2::Manifest::knows`]): never more than
+        /// is known, unlike `bases`.
+        knows: Vv,
     },
     /// The user has to choose.
     Conflict {
@@ -198,33 +214,37 @@ fn decide_on(local: &Local, line: &LineView) -> Action {
         }
         return Action::Pull { id: head.id.clone() };
     };
-    let base_is_head = local.base.as_ref().is_some_and(|b| heads.iter().any(|h| h.id == b.id));
     if !forked && head.content_hash == mine {
-        if base_is_head {
+        if local.base.as_ref().is_some_and(|b| heads.iter().any(|h| h.id == b.id)) {
             return Action::Nothing;
         }
         return Action::Adopt { id: head.id.clone() };
     }
+    let base_is_head = local.base.as_ref().is_some_and(|b| newest_of(b, line).is_some());
 
-    // `contained`: some head has every change the saves here were made from.
+    // `contained`: some head really has what the saves here were made from
+    // in it ([`LineView::has`]); its vector alone doesn't say so.
+    let has = |base: &Base| heads.iter().any(|h| line.has(&h.id, base));
     let (changed, contained) = match &local.base {
-        Some(base) => {
-            let vv = base_vv(base, line);
-            (base.content_hash != mine, heads.iter().any(|h| h.vv.contains(&vv)))
-        }
+        Some(base) => (base.content_hash != mine, has(base)),
         None => {
             // No memory of a sync: saves that equal a version of the line
-            // are that version, and a head contains every version that is
-            // not a head itself.
-            let known = line.snapshots.iter().any(|s| !s.is_side() && s.content_hash == mine);
-            (!known, known)
+            // are that version.
+            let mut same = line.snapshots.iter().filter(|s| !s.is_side() && s.content_hash == mine).peekable();
+            (same.peek().is_none(), same.any(|s| has(&Base::of(s, line))))
         }
     };
 
-    // The base left the line, and every head is older than it.
+    // The base left the line, and every head is older than it. What a version
+    // before 1.1.2 noted of it is only its vector, which isn't believed of a
+    // Steam game's ([`LineView::known`]).
     if let Some(base) = local.base.as_ref().filter(|b| !contained && line.get(&b.id).is_none()) {
-        let vv = base_vv(base, line);
-        if !vv.is_empty() && heads.iter().all(|h| vv.contains(&h.vv)) {
+        let known = |h: &IndexEntry| match base.by.is_empty() {
+            true => h.platform != STEAM,
+            false => base.knows.get(h.own().0) >= h.own().1,
+        };
+        let has = |h: &IndexEntry| base.vv.contains(&h.vv) && known(h);
+        if !base.vv.is_empty() && heads.iter().all(|h| has(h)) {
             return settle(local, line);
         }
     }
@@ -268,35 +288,90 @@ pub fn settle(local: &Local, line: &LineView) -> Action {
             bases.push(vv);
         }
     }
-    let parent = match local.base.as_ref().filter(|b| !b.id.is_empty()) {
-        Some(base) => Some(base.id.clone()),
-        None => line.head_entries().last().map(|h| h.id.clone()),
-    };
-    Action::Push { bases, parent }
+    // An incomplete one goes with the others, but nobody could look at it.
+    let seen = line.head_entries().filter(|h| !h.is_unusable()).map(|h| h.id.as_str());
+    let knows = known_with(local.base.as_ref(), seen, line);
+    Action::Push { bases, parent: made_from(local), knows }
 }
 
-/// The push that puts the saves here beside the heads instead of on top of
-/// them: built on the version they were made from alone, so every head stays
-/// one, and whoever syncs the line next chooses. No transfer when they are
-/// a head already, and `Nothing` without saves here or when they are an
-/// older version of the line, unchanged.
+/// The push that ends a question between the saves here and version `shown`
+/// in favour of the saves here: newer than that one and than what they went
+/// on from. Any other newest version stays one, as the user didn't see it,
+/// and is asked about next. An incomplete one goes along: nobody can take
+/// it, and nobody was asked, so other devices still are.
+pub fn over(local: &Local, line: &LineView, shown: &str) -> Action {
+    if local.content_hash.is_none() {
+        return Action::Nothing;
+    }
+    let (mut bases, knows) = built_on(local, line, Some(shown));
+    bases.extend(line.head_entries().filter(|h| h.is_unusable() || h.id == shown).map(|h| h.vv.clone()));
+    Action::Push { bases, parent: made_from(local), knows }
+}
+
+/// What to do with the saves here when nobody can say that they go on from
+/// the newest version, and nobody is asked either (Steam Cloud keeps them):
+/// one more newest version beside it, built on what they did go on from and
+/// on nothing else. The other devices see two and ask. Saves the line has
+/// already, under whatever name, are no new version: this device is at that
+/// one.
 pub fn beside(local: &Local, line: &LineView) -> Action {
     let Some(mine) = local.content_hash.as_deref() else { return Action::Nothing };
-    if let Some(head) = line.head_entries().find(|h| h.content_hash == mine) {
-        return match local.base.as_ref().is_some_and(|b| b.id == head.id) {
-            true => Action::Nothing,
-            false => Action::Adopt { id: head.id.clone() },
-        };
+    if local.base.as_ref().is_some_and(|b| b.content_hash == mine) {
+        return Action::Nothing;
     }
-    match &local.base {
-        Some(base) if base.content_hash == mine => Action::Nothing,
-        Some(base) => {
-            let vv = base_vv(base, line);
-            Action::Push { bases: (!vv.is_empty()).then_some(vv).into_iter().collect(), parent: (!base.id.is_empty()).then(|| base.id.clone()) }
-        }
-        None if line.snapshots.iter().any(|s| !s.is_side() && s.content_hash == mine) => Action::Nothing,
-        None => Action::Push { bases: Vec::new(), parent: None },
+    let same = |s: &&IndexEntry| !s.is_side() && s.content_hash == mine;
+    if let Some(s) = line.head_entries().find(same).or_else(|| line.snapshots.iter().rev().find(same)) {
+        return Action::Adopt { id: s.id.clone() };
     }
+    let (bases, knows) = built_on(local, line, None);
+    Action::Push { bases, parent: made_from(local), knows }
+}
+
+/// The newest version the base is: itself, or the one that holds the very
+/// same saves. A copy of the base that was made current (the user chose it
+/// on another device) is the base under a newer name.
+pub fn newest_of<'a>(base: &Base, line: &'a LineView) -> Option<&'a IndexEntry> {
+    let heads: Vec<&IndexEntry> = line.head_entries().collect();
+    let same = |h: &&&IndexEntry| !base.content_hash.is_empty() && h.content_hash == base.content_hash;
+    heads.iter().find(|h| h.id == base.id).or_else(|| heads.iter().rev().find(same)).copied()
+}
+
+/// The newest version the saves here stand for in a question: the one they
+/// went on from ([`newest_of`]), else the one that is exactly these saves. A
+/// device that lost its record has only that to tell by.
+pub fn mine<'a>(local: &Local, line: &'a LineView) -> Option<&'a IndexEntry> {
+    let same = |h: &&IndexEntry| local.content_hash.as_deref() == Some(h.content_hash.as_str());
+    local.base.as_ref().and_then(|b| newest_of(b, line)).or_else(|| line.head_entries().filter(same).last())
+}
+
+/// The version the saves here went on from, by id. A base may name none
+/// ([`Base::id`]).
+fn made_from(local: &Local) -> Option<String> {
+    local.base.as_ref().filter(|b| !b.id.is_empty()).map(|b| b.id.clone())
+}
+
+/// What a version made from the saves here is built on when it goes on from
+/// their base ([`mine`]) and from nothing else: the vectors, and what is
+/// known of it. `over`: a version the user passed over for them.
+fn built_on(local: &Local, line: &LineView, over: Option<&str>) -> (Vec<Vv>, Vv) {
+    let base = local.base.as_ref();
+    let at = mine(local, line).filter(|h| base.is_none_or(|b| b.id != h.id));
+    let bases = base.map(|b| base_vv(b, line)).into_iter().chain(at.map(|h| h.vv.clone())).filter(|vv| !vv.is_empty()).collect();
+    (bases, known_with(base, at.map(|h| h.id.as_str()).into_iter().chain(over), line))
+}
+
+/// What is known of saves that went on from `base` and have the versions
+/// `ids` in them, or were picked over those ([`LineView::known_in`]).
+fn known_with<'a>(base: Option<&'a Base>, ids: impl Iterator<Item = &'a str>, line: &'a LineView) -> Vv {
+    let (here, gone): (Option<&Base>, Option<&Base>) = match base {
+        Some(b) if line.get(&b.id).is_some() => (Some(b), None),
+        other => (None, other),
+    };
+    let mut knows = line.known_in(ids.chain(here.map(|b| b.id.as_str())));
+    if let Some(b) = gone {
+        knows.join(&b.knows);
+    }
+    knows
 }
 
 /// The vector of the snapshot a push writes on `device`. `counter` is the
@@ -337,6 +412,27 @@ pub enum Status {
 }
 
 impl Status {
+    /// [`Status::of`] for a game whose saves Steam Cloud keeps: they are
+    /// never a question on this device ([`beside`]). They are in the cloud,
+    /// or they aren't yet; and the cloud may have something else that is
+    /// newer. Without any here the cloud has some, however many newest ones.
+    pub fn kept_elsewhere(action: &Action, local: &Local, line: &LineView) -> Status {
+        if !matches!(action, Action::Conflict { .. }) {
+            return Status::of(action, local, line);
+        }
+        if local.content_hash.is_none() {
+            return Status::CanRestore;
+        }
+        let mine = |s: &IndexEntry| !s.is_side() && local.content_hash.as_deref() == Some(s.content_hash.as_str());
+        if line.usable().head_entries().any(mine) {
+            return Status::Synced;
+        }
+        match beside(local, &line.usable()) {
+            Action::Push { .. } => Status::LocalChanged,
+            _ => Status::CloudNewer,
+        }
+    }
+
     /// `action` is what [`decide`] returned for `local` and `line`.
     pub fn of(action: &Action, local: &Local, line: &LineView) -> Status {
         let saves_here = local.content_hash.is_some();

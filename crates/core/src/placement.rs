@@ -213,7 +213,7 @@ pub fn place_needed(e: &anyhow::Error) -> Option<&PlaceNeeded> {
 /// that changed. A version none of whose files has a place here, and no
 /// folder for them, is a [`PlaceNeeded`]; when only some have none, the
 /// others are written and they are left out ([`snapshot`] says which).
-pub fn place(game: &GameEntry, files: &[FileEntry], keep: bool) -> Result<Option<GameEntry>> {
+pub fn place(game: &GameEntry, files: &[FileEntry], keep: bool, scanned: Option<&snapshot::Scanned>) -> Result<Option<GameEntry>> {
     if !game.bind.is_empty() || files.is_empty() {
         return Ok(None);
     }
@@ -223,7 +223,20 @@ pub fn place(game: &GameEntry, files: &[FileEntry], keep: bool) -> Result<Option
         return Ok(None);
     }
     let own: Vec<String> = snapshot::scan_own(game).map(|(f, _)| f.into_iter().map(|f| f.logical).collect()).unwrap_or_default();
-    if let Some(new) = worked_out(game, &paths, &away, &own) {
+    // TRIAL: the folder its device kept the saves in, when the version says.
+    let start = scanned.and_then(|s| s.saves.iter().map(|p| p.trim_end_matches("/**").to_string()).find(|f| f.contains('/') && !f.contains('*') && away.iter().all(|a| bind::is_within(f, a))));
+    let told = start.and_then(|folder| {
+        let mut free = snapshot::free_bases(game, &paths, &away);
+        free.retain(|b| !own.iter().any(|f| bind::is_within(b, f)));
+        match &free[..] { [base] if !base.eq_ignore_ascii_case(&folder) => Some(vec![Bind::files(folder, base.clone())]), _ => None }
+    });
+    // Two files of the version are never one here: where it has some of its
+    // own for a folder already, that stands for no other.
+    let apart = |new: &Vec<Bind>| {
+        let (there, mut seen) = (merged(&game.folders_here, new), std::collections::HashSet::new());
+        paths.iter().all(|p| seen.insert(to_here(&there, p).to_lowercase()))
+    };
+    if let Some(new) = told.or_else(|| worked_out(game, &paths, &away, &own)).filter(apart) {
         log(format!(
             "{}: {} file(s) of the version go into folders of this device: {}",
             game.key,

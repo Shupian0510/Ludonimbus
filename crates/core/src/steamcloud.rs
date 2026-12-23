@@ -874,7 +874,7 @@ pub fn take_over(ctx: &Ctx, key: &str, wrapper: bool) -> Result<GameEntry> {
         let options = steam::wrapper_options(&runner, key, original.as_deref().unwrap_or_default());
         steam::set_launch_options(&root, &link.account, link.appid, Some(&options))?;
     }
-    let entry = match set_managed(&game, wrapper, &original) {
+    let entry = match sync::taken_over(&game).and_then(|()| set_managed(&game, wrapper, &original)) {
         Ok(entry) => entry,
         Err(e) => {
             if wrapper {
@@ -1055,7 +1055,7 @@ pub fn take_over_through(ctx: &Ctx, key: &str, wrapper: bool, hands: &dyn SteamH
             return Err(with_cloud_off(e, turned && !cloud_on_again(hands, key, &link)));
         }
     }
-    let entry = match set_managed(&game, wrapper, &original) {
+    let entry = match sync::taken_over(&game).and_then(|()| set_managed(&game, wrapper, &original)) {
         Ok(entry) => entry,
         Err(e) => {
             let cloud_off = turned && !cloud_on_again(hands, key, &link);

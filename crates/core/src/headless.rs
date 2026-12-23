@@ -185,8 +185,15 @@ fn follow(played: &mut Played, cfg: &AppConfig, steam: &Running, programs: bool)
                 log(format!("{key}: can't note the sync for later ({e:#})"));
             }
         }
+        // What Steam Cloud brought, before the game writes.
+        if let (Some(g), Some(sitting)) = (cfg.game(key).cloned(), played.sitting(key)) {
+            std::thread::spawn(move || sync::note_start(&g, sitting.since));
+        }
     }
     for (key, sitting, via) in &look.ended {
+        if look.steady {
+            sync::note_end(key, sitting.since);
+        }
         log(format!("{key}: ended, after {}s", sitting.played(Utc::now()).num_seconds()));
         if let Some(g) = cfg.game(key) {
             if let Err(e) = playtime::record_sitting(cfg, g, sitting, Utc::now(), *via) {
@@ -194,6 +201,7 @@ fn follow(played: &mut Played, cfg: &AppConfig, steam: &Running, programs: bool)
             }
         }
     }
+    sync::note_looked(played.unwrapped());
     if !(look.started.is_empty() && look.ended.is_empty()) {
         localapi::changes::notify();
     }

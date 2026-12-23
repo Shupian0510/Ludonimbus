@@ -18,7 +18,7 @@ use ludonimbus_core::config::{self, AppConfig, CloudConfig, GameEntry, StoreLink
 use ludonimbus_core::snapshot::Trigger;
 use ludonimbus_core::state;
 use ludonimbus_core::switch::{self, SaveKind};
-use ludonimbus_core::sync::{self, Ctx, LineChoice, Outcome, Resolution, Skip, Status};
+use ludonimbus_core::sync::{self, Ctx, LineChoice, Outcome, Resolution, Skip, Status, Withheld};
 use ludonimbus_core::versions::{self, Block, SyncRow, With};
 use ludonimbus_core::{games, paths, pause};
 use std::collections::BTreeMap;
@@ -470,22 +470,25 @@ fn emulators(root: &Path) {
     pulled(e1.sync());
     pulled(r1.sync());
 
-    // Off again: its own line has moved on (R2 uploaded there), so that one
-    // is asked about.
+    // Off again: R2 took its save along when it came over, so nothing has
+    // moved on there, and there is nothing to ask.
     r1.play("ryujinx 5");
     uploaded(r1.sync());
-    let out = r1.turn("emu:eden", false).unwrap();
-    assert!(matches!(out, Outcome::Conflict { .. }), "{out:?}");
-    uploaded(r1.sync_as(Resolution::UseLocal(None), Trigger::SyncNow));
+    uploaded(r1.turn("emu:eden", false).unwrap());
 
-    // On again: the save here is one that line already had, so the newest
-    // one is simply taken. Off with nobody else on its own line in between:
-    // it goes on there from what it has, and nothing is asked.
-    pulled(e1.sync());
+    // What Ryujinx saved last while they still synced didn't get to Eden's PC
+    // before it was turned off: it isn't written there any more. So the two
+    // have gone on from different saves, and on again asks.
+    in_step(e1.sync());
+    assert_eq!(e1.read(), "ryujinx 4, not uploaded");
     e1.play("eden 6");
     uploaded(e1.sync());
-    pulled(r1.turn("emu:eden", true).unwrap());
+    asked(r1.turn("emu:eden", true).unwrap());
+    assert_eq!(r1.read(), "ryujinx 5");
+    pulled(r1.sync_as(Resolution::UseCloud(None), Trigger::SyncNow));
     assert_eq!(r1.read(), "eden 6");
+    // Off with nobody else on its own line in between: it goes on there from
+    // what it has, and nothing is asked.
     r1.play("ryujinx 7");
     uploaded(r1.sync());
     uploaded(r1.turn("emu:eden", false).unwrap());
@@ -644,14 +647,16 @@ fn before_the_first_sync(root: &Path) {
     pulled(r2.launch());
     assert_eq!(r2.read(), "ryujinx 1");
 
-    // On before it: the progress there is, as at any first sync.
+    // On before it: the version has progress on its own line, and nobody may
+    // look there again. R3 takes it along and is asked right away.
     let r3 = Device::new(root, &store, "R3", "sky-4", In::Ryujinx);
-    pulled(r3.turn("emu:eden", true).unwrap());
-    assert_eq!((r3.read(), r3.line()), ("eden 1".to_string(), e1.line()));
-    // For the version everywhere. R3 had no saves to compare, so what R2 has
-    // was never settled: it is asked there.
-    asked(r2.later());
-    assert_eq!((r2.read(), r2.line()), ("ryujinx 1".to_string(), e1.line()));
+    asked(r3.turn("emu:eden", true).unwrap());
+    assert_eq!((r3.read(), r3.line()), ("ryujinx 1".to_string(), e1.line()));
+    pulled(r3.sync_as(Resolution::UseCloud(None), Trigger::SyncNow));
+    assert_eq!(r3.read(), "eden 1");
+    // For the version everywhere: what R2 has is what was given up on R3.
+    pulled(r2.later());
+    assert_eq!((r2.read(), r2.line()), ("eden 1".to_string(), e1.line()));
 }
 
 /// Another store's version: off until it is turned on, and off again with
@@ -679,12 +684,17 @@ fn stores(root: &Path) {
     assert_eq!(s2.line(), g1.line());
     assert_eq!(g1.switches(), [on("pc:steam", &["S1", "S2"])]);
 
-    // Off from Epic's page: Steam goes back, and goes on from here.
+    // Off from Epic's page: Steam goes back with what it has. What Epic went
+    // on with is Epic's then, though it was uploaded while they still synced:
+    // nothing of the other version is written once it is off.
     g1.play("epic 2");
+    uploaded(g1.sync());
+    pulled(s2.sync());
+    g1.play("epic 3");
     uploaded(g1.sync());
     in_step(g1.turn("pc:steam", false).unwrap());
     uploaded(s2.later());
-    assert_eq!(s2.read(), "epic 2");
+    assert_eq!((s2.read(), g1.read()), ("epic 2".to_string(), "epic 3".to_string()));
     let out = s1.later();
     assert!(matches!(out, Outcome::Pulled { .. }), "{out:?}");
     assert_eq!((s1.read(), s1.line()), ("epic 2".to_string(), s2.line()));
@@ -784,7 +794,7 @@ fn one_name_for_two_versions(root: &Path) {
 
 /// 「全部同步」 goes on to the line another device set for the version, unless
 /// it may not go on by then: here another cloud is connected while it is at
-/// it. What it did on the line it was on stands, and the next one goes on.
+/// it. Nothing more goes up then, and the next one goes on.
 fn held_back_on_the_way(root: &Path) {
     let store = Logged::default();
     let e1 = Device::new(root, &store, "E1", "sky", In::Eden);
@@ -808,18 +818,20 @@ fn held_back_on_the_way(root: &Path) {
         .unwrap()
     };
     let uploads = |requests: &[String]| requests.iter().filter(|r| r.starts_with("upload ")).count();
-
-    // Before it leaves the line: it stays there.
-    r1.play("day 2");
-    store.take();
-    store.meanwhile("upload ", connect.clone());
-    uploaded(r1.upload());
-    let requests = store.take();
-    assert_eq!(uploads(&requests), 1, "{requests:?}");
-    assert_eq!((r1.line(), r1.entry().bind.is_empty()), (shared.clone(), false));
-    r1.change(|c| c.cloud = CloudConfig::None);
+    // How many versions went up when the cloud is changed at the request `at`.
+    let held = |d: &Device, at: &str| {
+        store.take();
+        store.meanwhile(at, connect.clone());
+        let ctx = d.ctx();
+        let e = sync::upload(&ctx, &ctx.game(&d.key).unwrap()).unwrap_err();
+        assert_eq!(Withheld::of(&e), Some(&Withheld::OtherCloud), "{at}: {e:#}");
+        assert!(state::game(&d.key).conflict.is_none(), "{at}");
+        d.change(|c| c.cloud = CloudConfig::None);
+        uploads(&store.take())
+    };
 
     // While the line it goes to is made: it goes there without a version.
+    r1.play("day 2");
     store.take();
     store.meanwhile("write library/", connect.clone());
     in_step(r1.upload());
@@ -829,21 +841,25 @@ fn held_back_on_the_way(root: &Path) {
     r1.change(|c| c.cloud = CloudConfig::None);
     uploaded(r1.upload());
 
-    // While the line it goes to is read: nothing is uploaded there.
+    // While the line it goes to is read, and while its saves go there ahead
+    // of it: it stays where it was.
     pulled(r2.later());
-    assert_eq!(r2.line(), r1.line());
-    in_step(r1.turn("emu:eden", true).unwrap());
+    let own = r2.line();
+    assert_eq!(own, r1.line());
+    // Nothing went to E1's line any more once it was off. That "day 2" was
+    // played on from what E1 has is lost with the change of lines, so R1 is
+    // asked.
+    asked(r1.turn("emu:eden", true).unwrap());
+    uploaded(r1.sync_as(Resolution::UseLocal(None), Trigger::SyncNow));
     r2.learn();
     r2.play("day 3");
-    store.take();
-    store.meanwhile(&format!("list {shared}"), connect);
-    uploaded(r2.upload());
-    let requests = store.take();
-    assert_eq!(uploads(&requests), 1, "{requests:?}");
-    assert!(state::game("sky-3").conflict.is_none());
-    r2.change(|c| c.cloud = CloudConfig::None);
-    asked(r2.upload());
-    assert_eq!(r2.read(), "day 3");
+    assert_eq!(held(&r2, &format!("list {shared}")), 0);
+    assert_eq!(held(&r2, "upload "), 1);
+    assert_eq!(r2.line(), own);
+    // What R1's user picked is what "day 3" was played on from: nothing is
+    // asked again.
+    in_step(r2.upload());
+    assert_eq!((r2.read(), r2.line()), ("day 3".to_string(), shared));
 }
 
 /// The game writes its saves while 「全部同步」 makes the line another device
