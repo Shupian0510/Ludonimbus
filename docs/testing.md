@@ -15,7 +15,7 @@ cargo check -p ludonimbus-core
 cargo test -p ludonimbus-core --lib sync::
 # 专项，约 17 秒。能看到反例的测试程序，从影响表和实际调用方里选
 cargo test -p ludonimbus-core --test local_api --test sync_policy
-# 相邻入口，约 2 分 40 秒，另加几台设备一起走的检查约 40 秒。同步改动用这一组，其他改动跑影响表相关行的全部测试程序
+# 相邻入口，约 2 分 40 秒，另加几台设备一起走的检查约半分钟。同步改动用这一组，其他改动跑影响表相关行的全部测试程序
 cargo test -p ludonimbus-core --test "sync_*" --test local_api --test saves_missing --test files_not_here --test cloud_import
 # 界面的类型和构建，约 9 秒。只看样子用 npm --prefix app run dev 预览模拟数据
 npm --prefix app run build
@@ -46,7 +46,7 @@ node --test scripts/check-engineering.test.mjs
 [sync_checks](../crates/core/tests/sync_checks/main.rs) 让几台假设备共用一个假云盘，照着一段过程玩、同步、断网、拔存储卡，每走一步都核对存档、云端和页面。单看每一步都对、几步凑在一起才出错的问题，靠它来找。改了同步、存档读写、哪几台设备共用存档，或者和 Steam 云的交接，就跑它。设备和 Steam 都是临时文件夹里的假数据，云盘在内存里。
 
 ```powershell
-# 全部，4 核的 Linux 上约 40 秒，Windows 上约一分钟
+# 全部，4 核的 Linux 上约半分钟，Windows 上约一分半
 cargo test -p ludonimbus-core --test sync_checks
 # 随机多走一些，4000 种在 Linux 上约 2 分半。最后列出走到了哪些已知问题，各几次
 $env:SYNC_STORIES = "4000"; cargo test -p ludonimbus-core --test sync_checks stories -- --nocapture
