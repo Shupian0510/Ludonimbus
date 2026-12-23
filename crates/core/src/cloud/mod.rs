@@ -50,6 +50,7 @@ pub mod store;
 pub mod upgrade;
 pub mod v2;
 pub mod webdav;
+pub mod flaky;
 pub mod whose;
 
 use crate::config::{self, AppConfig, CloudConfig, GameEntry};
@@ -462,7 +463,7 @@ pub fn build_store(cloud: &CloudConfig, secret: Option<&str>, timeout: Duration)
         }
     };
     Ok(match cloud {
-        CloudConfig::LocalFolder { path } => Box::new(local::LocalFolder::new(path.clone())),
+        CloudConfig::LocalFolder { path } => Box::new(flaky::Flaky(Box::new(local::LocalFolder::new(path.clone())))),
         CloudConfig::WebDav { url, username, folder } => Box::new(webdav::WebDav::new(
             url,
             username,
