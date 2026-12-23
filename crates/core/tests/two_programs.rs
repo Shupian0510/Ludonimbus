@@ -867,6 +867,58 @@ fn what_is_set_while_the_library_is_read_stays() {
     assert_eq!(set(KEY), ("mine".into(), "mine".into()), "what the user just set stays");
 }
 
+// ------------------------------------------------- sent by another program
+
+/// How often the version `id` went up from this device, as the log notes it.
+fn went_up(id: &str) -> usize {
+    let log = fs::read_to_string(paths::logs_dir().join("sync.log")).unwrap_or_default();
+    log.matches(&format!("{KEY}: uploaded {id} ")).count()
+}
+
+/// Another program sends the version `id` that waits here, and takes it off
+/// the queue.
+fn sends(id: &str) -> Result<()> {
+    let version = sync::pending_metas(KEY).into_iter().find(|m| m.id == id).unwrap();
+    sync::upload_pending(Ctx::load()?.cloud()?, &version)?;
+    sync::drop_pending(&version)
+}
+
+/// Two versions wait. While the first goes up, a program that doesn't wait
+/// for the game (an older Ludonimbus) sends the second: it isn't sent
+/// again, and that is no error.
+#[test]
+fn a_version_another_program_sent_is_passed_over() {
+    let d = Device::new(false);
+    play_on(&d, &["v1"]);
+    let mine = d.plays_while(Away::Offline, &["v2", "v3"]);
+    let second = mine[1].clone();
+    // On this thread, which has the game already: it doesn't wait for it.
+    let ctx = d.with("upload", move || sends(&second).unwrap());
+    sync::flush_pending(ctx.cloud().unwrap(), KEY).unwrap();
+    assert_eq!((went_up(&mine[0]), went_up(&mine[1])), (1, 1));
+    assert_eq!((waiting(), heads()), (vec![], vec![mine[1].clone()]));
+    assert!(matches!(sync_as(Trigger::AutoExit), Outcome::UpToDate));
+}
+
+/// A version is sent on its own (a conversion, a shared save) while another
+/// program has the game and sends what waits, this version too. When its
+/// turn comes there is nothing left to send, and that is no error.
+#[test]
+fn a_version_sent_while_waiting_for_the_game_is_passed_over() {
+    let d = Device::new(false);
+    play_on(&d, &["v1"]);
+    let id = d.plays_while(Away::Offline, &["v2"]).remove(0);
+    let (tell, done) = std::sync::mpsc::channel();
+    let (one, waits) = (id.clone(), waits_for_the_game());
+    let ctx = d.with("upload", move || {
+        std::thread::spawn(move || tell.send(sends(&one).map_err(|e| format!("{e:#}"))));
+        until("the other one waits for the game", || waits_for_the_game() > waits);
+    });
+    sync::flush_pending(ctx.cloud().unwrap(), KEY).unwrap();
+    assert_eq!(done.recv_timeout(Duration::from_secs(8)).unwrap(), Ok(()));
+    assert_eq!((went_up(&id), waiting(), heads()), (1, vec![], vec![id.clone()]));
+}
+
 // ------------------------------- added again, and played while the cloud is away
 
 /// The game is taken out of the library (「不再管理」) and added again.

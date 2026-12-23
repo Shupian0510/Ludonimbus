@@ -401,3 +401,34 @@ pub fn flush_pending(cloud: &Cloud, key: &str) -> Result<usize> {
     let mut line = cloud.open(key)?;
     flush(cloud, &mut line, None, None)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cloud::local::LocalFolder;
+    use crate::cloud::v2;
+
+    /// A version made aside whose manifest is gone from its own folder was
+    /// never sent (nobody else sends from there): that is an error, before
+    /// anything is asked or goes up.
+    #[test]
+    fn a_version_made_aside_that_is_gone_is_an_error() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut env = paths::TestEnv::new();
+        env.set("LUDONIMBUS_HOME", tmp.path().join("home"));
+        let [there, aside] = ["cloud", "aside"].map(|dir| tmp.path().join(dir));
+        std::fs::create_dir_all(&there).unwrap();
+        std::fs::create_dir_all(&aside).unwrap();
+        let cloud = Cloud::new(Box::new(LocalFolder::new(there.clone())), "here", "Here");
+        let mut line = cloud.open("g").unwrap();
+        let mut m = Manifest { v: v2::LAYOUT, id: ulid::Ulid::new().to_string(), device_id: "here".into(), created_at: Utc::now(), ..Default::default() };
+        let (asked, shown) = (Cell::new(false), Cell::new(false));
+        let may = || {
+            asked.set(true);
+            Ok(())
+        };
+        assert!(publish_aside(&cloud, &mut line, &mut m, &aside, Vec::new(), &may, &shown).is_err());
+        assert!(!asked.get() && !shown.get());
+        assert_eq!(std::fs::read_dir(&there).unwrap().count(), 0);
+    }
+}

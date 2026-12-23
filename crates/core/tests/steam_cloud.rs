@@ -1618,6 +1618,41 @@ fn a_version_that_cannot_wait_leaves_this_device_where_it_was() {
     }
 }
 
+/// A pack of a version that has to wait can't be put in the queue (here
+/// something is in the way of its name there). Its manifest doesn't go there
+/// either: otherwise this device would be at a version that can never be
+/// sent. The next sync, while syncing is paused, puts the saves here in the
+/// queue.
+#[test]
+fn a_version_whose_pack_cannot_wait_leaves_no_manifest() {
+    let (_one, tmp, _runner) = bench();
+    for (n, way) in [Way::Plugin { wrapper: true }, Way::File].into_iter().enumerate() {
+        let (d, hands) = about_to_hand_over(tmp.path(), &format!("Z-{n}"), Before::PlayedOn, way);
+        let (then, saves) = (d.things(), snapshot::local_state(&d.entry()).unwrap().hash);
+        let (staging, queue) = (paths::staging_dir(), paths::pending_dir().join(KEY));
+        let manifest = |r: &str| r.strip_prefix("write games/fake-game/saves/main/").and_then(|r| r.strip_suffix(".json")).is_some_and(v2::is_snapshot_id);
+        // Where the pack of the version being made would go.
+        let in_the_way: Arc<Mutex<Option<PathBuf>>> = Default::default();
+        let put = in_the_way.clone();
+        d.store.during(nth(1, manifest), move || {
+            let pack = kept_here(".zip").into_iter().find(|p| p.starts_with(&staging)).unwrap();
+            let there = queue.join(pack.file_name().unwrap());
+            fs::create_dir_all(&there).unwrap();
+            *put.lock().unwrap() = Some(there);
+        });
+        d.store.fail(nth(1, manifest), Failure::Away);
+        assert!(hand_over(&d.ctx(), &hands, way).is_err(), "{way:?}");
+        fs::remove_dir(in_the_way.lock().unwrap().take().unwrap()).unwrap();
+        let now = d.things();
+        assert_eq!((&now.at, now.waiting.len()), (&then.at, 0), "{way:?}");
+        pause::pause().unwrap();
+        let out = d.sync_as(Trigger::Passive);
+        pause::resume().unwrap();
+        assert!(matches!(out, Outcome::Queued { .. }), "{way:?}: {out:?}");
+        assert_eq!(sync::pending_metas(KEY).into_iter().map(|m| m.content_hash).collect::<Vec<_>>(), [saves], "{way:?}");
+    }
+}
+
 /// The mark that a version's manifest may be in the cloud is gone by the
 /// time the upload fails (here it is moved away), though the manifest got
 /// there: the count of that version is never given again.
@@ -1634,6 +1669,26 @@ fn a_version_keeps_its_count_whatever_its_mark_says() {
         d.store.fail(nth(1, |r| r.contains(".pin.json")), Failure::Away);
         assert!(hand_over(&d.ctx(), &hands, way).is_err(), "{way:?}");
         counted_once(&d, &format!("{way:?}"));
+    }
+}
+
+/// A version can't be sent, so its count is given back. Not when another
+/// program noted a higher one meanwhile: that one has been given to other
+/// saves, and taking it back would give it a second time.
+#[test]
+fn a_higher_count_noted_meanwhile_is_not_taken_back() {
+    let (_one, tmp, _runner) = bench();
+    for (n, way) in [Way::Plugin { wrapper: true }, Way::File].into_iter().enumerate() {
+        for meanwhile in [false, true] {
+            let (d, hands) = about_to_hand_over(tmp.path(), &format!("H-{n}-{meanwhile}"), Before::PlayedOn, way);
+            let before = state::game(KEY).counter;
+            // Its own count is noted by then: the other program counts on from it.
+            d.store.during_upload(move || state::update_game(KEY, |g| g.counter += u64::from(meanwhile)).unwrap());
+            d.store.fail(nth(1, |r| r.starts_with("upload ")), Failure::Refused);
+            assert!(hand_over(&d.ctx(), &hands, way).is_err(), "{way:?}");
+            let wanted = if meanwhile { before + 2 } else { before };
+            assert_eq!(state::game(KEY).counter, wanted, "{way:?}, noted meanwhile: {meanwhile}");
+        }
     }
 }
 
