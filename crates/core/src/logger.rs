@@ -15,7 +15,8 @@ pub fn log(component: &str, msg: impl AsRef<str>) {
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
         let _ = f.write_all(line.as_bytes());
     }
-    if cfg!(debug_assertions) {
+    // Not from a test with many devices at work: each has its log file.
+    if cfg!(debug_assertions) && crate::paths::own_data_dir().is_none() {
         eprint!("[{component}] {line}");
     }
 }

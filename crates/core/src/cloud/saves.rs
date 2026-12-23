@@ -88,6 +88,7 @@ use super::packs::{self, LocalFile};
 use super::retention::{self, DeviceBase};
 use super::store::{join, Entry, Store};
 use super::v2::{self, FileRef, GameRecord, IndexEntry, Info, Line, Manifest, Origin, Pin};
+use crate::moment::{self, What};
 use crate::vv::Vv;
 use anyhow::{anyhow, bail, Context, Result};
 use chrono::{DateTime, Utc};
@@ -159,7 +160,7 @@ pub fn partly_sent(dir: &Path, manifest: &Manifest) -> bool {
 }
 
 fn remove_local(path: &Path) -> Result<()> {
-    match std::fs::remove_file(path) {
+    match moment::remove_file(path) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e).with_context(|| crate::tr!("无法删除 {}", "Can't delete {}", path.display())),
         _ => Ok(()),
     }
@@ -498,7 +499,9 @@ pub fn publish_noting(
     }
     // Without the mark nobody could tell later that the manifest may be in
     // the cloud: it doesn't go there then.
-    std::fs::write(shown_mark(dir, &manifest.id), b"")
+    let mark = shown_mark(dir, &manifest.id);
+    moment::before(What::Write, &mark)
+        .and_then(|()| std::fs::write(&mark, b""))
         .with_context(|| crate::tr!("无法记下版本 {} 已开始上传", "Can't note that the version {} is being uploaded", manifest.id))?;
     shown.set(true);
     line::write_manifest(store, home, manifest)?;
@@ -779,7 +782,7 @@ impl Workspace {
 
 impl Drop for Workspace {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        let _ = moment::remove_dir_all(&self.0);
     }
 }
 

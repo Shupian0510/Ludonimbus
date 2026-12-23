@@ -15,7 +15,7 @@ cargo check -p ludonimbus-core
 cargo test -p ludonimbus-core --lib sync::
 # 专项，约 17 秒。能看到反例的测试程序，从影响表和实际调用方里选
 cargo test -p ludonimbus-core --test local_api --test sync_policy
-# 相邻入口，约 2 分 40 秒。同步改动用这一组，其他改动跑影响表相关行的全部测试程序
+# 相邻入口，约 2 分 40 秒，另加几台设备一起走的检查约 40 秒。同步改动用这一组，其他改动跑影响表相关行的全部测试程序
 cargo test -p ludonimbus-core --test "sync_*" --test local_api --test saves_missing --test files_not_here --test cloud_import
 # 界面的类型和构建，约 9 秒。只看样子用 npm --prefix app run dev 预览模拟数据
 npm --prefix app run build
@@ -40,6 +40,94 @@ node --test scripts/check-engineering.test.mjs
 - 界面按 [UI 验证清单](ui-design.md)检查中英文、窄窗、键盘和隐藏窗口。手柄专测高亮、返回、屏幕键盘、弹窗和焦点恢复。
 - 在 plugin-decky 目录执行 `npm ci`、`npm run check`、`npm test`、`npm run build` 和 `python3 -m unittest test_main`。收藏夹测试覆盖两个插件。在 plugin-millennium 目录执行 `npm ci`、`npm run check`、`npm run build`，或在 Windows 按开发说明打包。
 - 自动测试使用临时数据目录、假的 Steam、临时游戏和内存或临时文件夹云盘。测试会同时运行，文件只写进自己的临时目录，端口绑定 0 让系统分配，模拟的服务器先读完请求再回答。设置 LUDONIMBUS_HOME 的用例共享进程环境，需隔离或串行并还原，核心的单元测试用 `paths::TestEnv`。偶发失败要找到原因，不能靠重跑通过。构建通过不能证明按钮提交的意图正确。
+
+## 几台设备一起走的同步检查
+
+[sync_checks](../crates/core/tests/sync_checks/main.rs) 让几台假设备共用一个假云盘，照着一段过程玩、同步、断网、拔存储卡，每走一步都核对存档、云端和页面。单看每一步都对、几步凑在一起才出错的问题，靠它来找。改了同步、存档读写、哪几台设备共用存档，或者和 Steam 云的交接，就跑它。设备和 Steam 都是临时文件夹里的假数据，云盘在内存里。
+
+```powershell
+# 全部，4 核的 Linux 上约 40 秒
+cargo test -p ludonimbus-core --test sync_checks
+# 随机多走一些，4000 种约 2 分半。最后列出走到了哪些已知问题，各几次
+$env:SYNC_STORIES = "4000"; cargo test -p ludonimbus-core --test sync_checks stories -- --nocapture
+# 只走第 936 种，同一个编号永远是同一段过程
+$env:SYNC_STORIES = "936..937"; cargo test -p ludonimbus-core --test sync_checks stories -- --nocapture
+# 走自己写在文件里的过程，看每一步发生了什么。再设 $env:SYNC_MOMENTS = "1"，就列出每一步经过的时刻
+$env:SYNC_STORY = "D:\story.txt"; cargo test -p ludonimbus-core --test sync_checks tell -- --ignored --nocapture
+```
+
+| 测试 | 过程从哪里来 | 什么时候失败 |
+|---|---|---|
+| `the_known_problems_are_still_there` | [known.txt](../crates/core/tests/sync_checks/known.txt)：还没修好的存档问题，各有工单编号和最短的过程 | 有一个不再出错，或换了一种错法。修好的问题留在清单里也算失败，所以清单不会越积越旧 |
+| `what_has_to_go_right_does` | [right.txt](../crates/core/tests/sync_checks/right.txt)：以前的检查漏掉过的情形，已经修好的问题，和光靠随机很少走到的 | 出了任何错 |
+| `stories_drawn_by_chance` | 按编号随机生成 800 种：一到四台设备玩十几步，有些步骤做到一半会断网、请求失败、程序被结束，或者别人正好也在传 | 出了 known.txt 解释不了的错，或者一种必须走到的情形一次也没走到 |
+
+### 怎么看结果
+
+失败时先写坏了哪一条，再写缩到最短的过程，最后是每一步之后的样子。比如 #375：
+
+```text
+GoneOver: a2 was gone over by a1, which doesn't go on from it
+
+Ann: Pc sky
+  Ann plays a1
+  Ann takes the card out
+  Ann plays a2
+  Ann exits
+  Ann puts the card back
+  Ann launches
+
+...
+Ann exits: uploads a2
+    sky/main: a2*
+Ann puts the card back
+Ann launches: uploads a1
+    sky/main: a2 a1*
+```
+
+- `Ann`、`Bob` 是设备，后面写着游戏装在哪里（Switch、Eden、Ryujinx、Pc、Snes9x、Steam）和它在这台设备上的编号。`a1` 是 Ann 玩出来的存档，数字越大越新。
+- 缩进的那行是云端：`sky/main` 是一条存档线，`*` 是程序当成最新的一份，括号里的是放在旁边的副本。`waits on Ann: a1` 是还在 Ann 本机等上传的。
+- 步骤后面的 `; at put index: offline` 说的是做到哪个时刻出了什么事，这里是上传索引之前断了网。同名的时刻不止一个时写成 `put index #2`。
+- 一共十五条规则，逐条写在 [rules.rs](../crates/core/tests/sync_checks/rules.rs) 开头。哪一份接着哪一份，由检查自己按玩过和选过的来记，不采信程序的记录。
+
+### 查出清单以外的错
+
+先在改动之前的提交上走同一段过程，看是不是这次改动带来的。
+
+- **这次带来的**　修好它，再把这段过程写进 right.txt。
+- **原来就有的**　开工单，把过程写进 known.txt。
+- **检查自己弄错了**　改 rules.rs，并在注释里写明这种情况为什么不算错。
+
+known.txt 里一个问题占一段，段与段之间空一行：
+
+```text
+#380 没有新进度时断网点了「备份」，联网以后被当成另一份新进度
+breaks: Question
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Ann goes offline
+* Ann keeps its saves
+  Bob launches
+  Bob plays b2
+  Bob exits
+  Ann comes online
+  Ann launches
+```
+
+第一行是工单编号和标题，第二行是坏了哪一条，下面是过程。至少要有一行标出原因：行首是 `*` 的，去掉它就不出错。这一步里写了 `; at …` 的，只去掉那件事。行首是 `+` 的平时不走，换成它就不出错。检查靠这些标记认出随机走到的错是不是同一个原因，所以要标原因本身，不要标恰好能绕开它的步骤。`#?` 表示同名的时刻里由检查自己试出是哪一个，只在 known.txt 里能用。
+
+问题修好以后，把那一段移到 right.txt，去掉第二行、标记和 `+` 的行，编号写进标题。
+
+### 没有覆盖的
+
+- 真实的 Steam、云盘、Switch、掌机和游戏，断电时没写完的文件，以及 Windows 上别的程序占着文件。只能让读写失败，不能证明真机没问题。
+- 只有一款游戏，存档都很小。没有走存档格式转换、Xbox 容器、Switch 局域网传入、分享导入、撤销、移除后不加回来、换云盘、旧布局升级，以及 16 MB 以上的存档几个版本共用内容包，由各自的测试负责。
+- 只在调试版里起作用，不能加 `--release`。正式版里没有这些时刻。
+- 自动清理只走到旧版本这一步，它们的内容包要再过几天才删，走不到。
+- 程序只收拾自己的临时文件夹和标记、读不出就跳过的几处，以及存档格式转换，还没有时刻，在那里断开的情形走不到。
+- 把每个时刻都试一遍、所有组合的判断表、真的 1.1.1 当其中一台、故意弄坏规则来考检查自己，还没有加进来，进度见 [#356](https://github.com/Shupian0510/Ludonimbus/issues/356)。
 
 ## 全部同步的验收目标
 

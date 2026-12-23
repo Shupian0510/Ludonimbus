@@ -21,6 +21,7 @@
 //! [`yuzu_save`]), so the same two roots work there too: a snapshot made
 //! in Ryujinx restores into Eden and back, on the same PC or another one.
 
+use crate::moment::{self, What};
 use aes::cipher::{generic_array::GenericArray, BlockDecrypt, BlockEncrypt, KeyInit};
 use aes::Aes128;
 use anyhow::{bail, Context, Result};
@@ -527,7 +528,7 @@ pub fn mirror_committed(committed: &Path) -> Result<()> {
     }
     let work = save.join("1");
     if work.exists() {
-        std::fs::remove_dir_all(&work).with_context(|| crate::tr!("无法更新 {}", "Can't update {}", work.display()))?;
+        moment::remove_dir_all(&work).with_context(|| crate::tr!("无法更新 {}", "Can't update {}", work.display()))?;
     }
     for e in walkdir::WalkDir::new(committed).into_iter().flatten() {
         let Ok(rel) = e.path().strip_prefix(committed) else { continue };
@@ -535,7 +536,9 @@ pub fn mirror_committed(committed: &Path) -> Result<()> {
         if e.file_type().is_dir() {
             std::fs::create_dir_all(&dest)?;
         } else if e.file_type().is_file() {
-            std::fs::copy(e.path(), &dest).with_context(|| crate::tr!("无法写入 {}", "Can't write {}", dest.display()))?;
+            moment::before(What::Write, &dest)
+                .and_then(|()| std::fs::copy(e.path(), &dest))
+                .with_context(|| crate::tr!("无法写入 {}", "Can't write {}", dest.display()))?;
         }
     }
     Ok(())

@@ -98,7 +98,7 @@ use crate::config::{self, AppConfig, GameEntry};
 use crate::snapshot::{self, LocalState, SnapshotSummary};
 use crate::state::{self, GameState};
 use crate::vv::Vv;
-use crate::{logger, paths, util};
+use crate::{logger, moment, paths, util};
 use anyhow::{anyhow, Result};
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
@@ -519,7 +519,7 @@ fn remember_base(key: &str, manifest: Option<&Manifest>) {
             let _ = util::atomic_write(&file, &bytes);
         }
         None => {
-            let _ = std::fs::remove_file(file);
+            let _ = moment::remove_file(&file);
         }
     }
 }

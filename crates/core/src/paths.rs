@@ -2,11 +2,47 @@
 //!
 //! Everything lives under `%APPDATA%\Ludonimbus` unless the `LUDONIMBUS_HOME`
 //! environment variable points somewhere else (used by tests). A test never
-//! gets the real folder, whatever the variable says ([`is_test_program`]).
+//! gets the real folder, whatever the variable says ([`is_test_program`]). One
+//! that has several devices at work at once gives each a thread and a folder
+//! ([`with_data_dir`]).
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
+thread_local! {
+    /// The data folder of this thread ([`with_data_dir`]).
+    static OWN_DIR: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+}
+
+/// Runs `f` with `dir` as the data folder of this thread. For tests: the
+/// environment variable is the whole process's, so with it one device is at
+/// work at a time. A thread started in `f` doesn't have the folder. Only a
+/// debug build asks for it.
+#[doc(hidden)]
+pub fn with_data_dir<T>(dir: &Path, f: impl FnOnce() -> T) -> T {
+    /// The folder from before, back when `f` is done or unwinds.
+    struct Before(Option<PathBuf>);
+    impl Drop for Before {
+        fn drop(&mut self) {
+            let _ = OWN_DIR.try_with(|d| *d.borrow_mut() = self.0.take());
+        }
+    }
+    let _before = Before(OWN_DIR.with(|d| d.borrow_mut().replace(dir.to_path_buf())));
+    f()
+}
+
+/// The folder [`with_data_dir`] gave this thread.
+pub(crate) fn own_data_dir() -> Option<PathBuf> {
+    match cfg!(debug_assertions) {
+        true => OWN_DIR.try_with(|d| d.borrow().clone()).ok().flatten(),
+        false => None,
+    }
+}
+
 pub fn data_dir() -> PathBuf {
+    if let Some(dir) = own_data_dir() {
+        return dir;
+    }
     if let Ok(p) = std::env::var("LUDONIMBUS_HOME") {
         if !p.trim().is_empty() {
             return PathBuf::from(p);

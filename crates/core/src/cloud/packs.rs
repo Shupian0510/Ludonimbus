@@ -43,6 +43,7 @@
 
 use super::store::{join, Entry, Store};
 use super::v2::{self, Extra, FileRef, Manifest};
+use crate::moment::{self, What};
 use anyhow::{anyhow, bail, Context, Result};
 use chrono::{DateTime, Utc};
 use std::collections::{BTreeMap, BTreeSet};
@@ -343,7 +344,9 @@ fn build_of(about: &Manifest, pack: &str, files: &[&FileRef], local: &[LocalFile
 }
 
 fn write_zip(zip_path: &Path, manifest: &Manifest, members: &[(&FileRef, &LocalFile)]) -> Result<()> {
-    let file = File::create(zip_path).with_context(|| crate::tr!("无法创建 {}", "Can't create {}", zip_path.display()))?;
+    let file = moment::before(What::Write, zip_path)
+        .and_then(|()| File::create(zip_path))
+        .with_context(|| crate::tr!("无法创建 {}", "Can't create {}", zip_path.display()))?;
     let mut zw = zip::ZipWriter::new(file);
     // What 0.6 writes its snapshots with (snapshot.rs): a pack opens
     // wherever one of those does.
@@ -351,7 +354,7 @@ fn write_zip(zip_path: &Path, manifest: &Manifest, members: &[(&FileRef, &LocalF
     for (f, l) in members {
         zw.start_file(format!("files/{}", f.path), opts.large_file(f.size >= ZIP64_FROM))?;
         let unreadable = || crate::tr!("无法读取存档文件 {}", "Can't read the save file {}", l.source.display());
-        let mut src = match File::open(&l.source) {
+        let mut src = match moment::before(What::Read, &l.source).and_then(|()| File::open(&l.source)) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(SaveChanged(format!("{}: {e}", unreadable())).into()),
             opened => opened.with_context(unreadable)?,
         };
@@ -752,6 +755,7 @@ fn extract(zip: &Path, pack: &str, files: &[&FileRef], into: &Path) -> Result<()
 /// otherwise a copy beside the target first, so the target is never half a
 /// file.
 fn place(from: &Path, to: &Path) -> Result<()> {
+    moment::before(What::Swap, to).with_context(|| crate::tr!("无法写入 {}", "Can't write {}", to.display()))?;
     if std::fs::rename(from, to).is_ok() {
         return Ok(());
     }
@@ -776,7 +780,7 @@ impl Scratch {
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        let _ = moment::remove_dir_all(&self.0);
     }
 }
 
