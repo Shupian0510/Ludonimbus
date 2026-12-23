@@ -933,7 +933,13 @@ mod tests {
         assert_eq!((now.last_synced_id.as_ref(), now.counter, &now.pending), (Some(&m.id), 4, &vec![m.id.clone()]));
 
         // Once it waits and this device is at it, nothing more is caught up.
-        catch_up("g").unwrap();
-        assert_eq!(serde_json::to_value(state::game("g")).unwrap(), serde_json::to_value(&now).unwrap());
+        // Nor when this device went back to the version before it since: the
+        // user took that one back, and this one still waits.
+        let back = GameState { last_synced_id: Some("before".into()), ..now.clone() };
+        for as_it_is in [now, back] {
+            state::update_game("g", |g| *g = as_it_is.clone()).unwrap();
+            catch_up("g").unwrap();
+            assert_eq!(serde_json::to_value(state::game("g")).unwrap(), serde_json::to_value(&as_it_is).unwrap());
+        }
     }
 }
