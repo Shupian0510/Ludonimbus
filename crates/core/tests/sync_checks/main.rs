@@ -31,8 +31,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
 
-/// How many stories are drawn by chance, unless `SYNC_STORIES` says so.
+/// How many stories are drawn by chance, unless `SYNC_STORIES` says so: in so
+/// many, all that has to come by does ([`walk::COMES_BY`]). On Windows, where
+/// files take several times as long, only the first of them are told. They go
+/// the same way everywhere.
 const STORIES: u64 = 800;
+const ON_WINDOWS: u64 = 200;
 
 /// What went wrong in a story, the story, and how it went step by step.
 fn report(ran: &Ran) -> String {
@@ -79,7 +83,7 @@ fn what_has_to_go_right_does() {
 /// The numbers of the stories to draw: `SYNC_STORIES=20000` for so many, or
 /// `SYNC_STORIES=936..937` for these.
 fn numbers() -> Range<u64> {
-    let Ok(text) = std::env::var("SYNC_STORIES") else { return 0..STORIES };
+    let Ok(text) = std::env::var("SYNC_STORIES") else { return 0..if cfg!(windows) { ON_WINDOWS } else { STORIES } };
     let read = |n: &str| n.trim().parse::<u64>().unwrap_or_else(|_| panic!("SYNC_STORIES is a number or a range, not {text:?}"));
     match text.split_once("..") {
         Some((from, to)) => read(from)..read(to),

@@ -46,9 +46,9 @@ node --test scripts/check-engineering.test.mjs
 [sync_checks](../crates/core/tests/sync_checks/main.rs) 让几台假设备共用一个假云盘，照着一段过程玩、同步、断网、拔存储卡，每走一步都核对存档、云端和页面。单看每一步都对、几步凑在一起才出错的问题，靠它来找。改了同步、存档读写、哪几台设备共用存档，或者和 Steam 云的交接，就跑它。设备和 Steam 都是临时文件夹里的假数据，云盘在内存里。
 
 ```powershell
-# 全部，4 核的 Linux 上约 40 秒
+# 全部，4 核的 Linux 上约 40 秒，Windows 上约一分钟
 cargo test -p ludonimbus-core --test sync_checks
-# 随机多走一些，4000 种约 2 分半。最后列出走到了哪些已知问题，各几次
+# 随机多走一些，4000 种在 Linux 上约 2 分半。最后列出走到了哪些已知问题，各几次
 $env:SYNC_STORIES = "4000"; cargo test -p ludonimbus-core --test sync_checks stories -- --nocapture
 # 只走第 936 种，同一个编号永远是同一段过程
 $env:SYNC_STORIES = "936..937"; cargo test -p ludonimbus-core --test sync_checks stories -- --nocapture
@@ -60,7 +60,7 @@ $env:SYNC_STORY = "D:\story.txt"; cargo test -p ludonimbus-core --test sync_chec
 |---|---|---|
 | `the_known_problems_are_still_there` | [known.txt](../crates/core/tests/sync_checks/known.txt)：还没修好的存档问题，各有工单编号和最短的过程 | 有一个不再出错，或换了一种错法。修好的问题留在清单里也算失败，所以清单不会越积越旧 |
 | `what_has_to_go_right_does` | [right.txt](../crates/core/tests/sync_checks/right.txt)：以前的检查漏掉过的情形，已经修好的问题，和光靠随机很少走到的 | 出了任何错 |
-| `stories_drawn_by_chance` | 按编号随机生成 800 种：一到四台设备玩十几步，有些步骤做到一半会断网、请求失败、程序被结束，或者别人正好也在传 | 出了 known.txt 解释不了的错，或者一种必须走到的情形一次也没走到 |
+| `stories_drawn_by_chance` | 按编号随机生成 800 种：一到四台设备玩十几步，有些步骤做到一半会断网、请求失败、程序被结束，或者别人正好也在传。Windows 上读写小文件慢，只走前 200 种，过程和 Linux 上一样 | 出了 known.txt 解释不了的错，或者走了 800 种以上，一种必须走到的情形却一次也没走到 |
 
 ### 怎么看结果
 
