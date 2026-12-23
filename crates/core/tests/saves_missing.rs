@@ -10,6 +10,8 @@
 //!   starts the game without a sync and queues what was played, keeping a
 //!   save queues it too, and what needs the cloud is refused. Once syncing
 //!   goes on, what waits goes up in order.
+//! - Saves that couldn't be looked for are not missing: a sync says so and
+//!   leaves everything as it is.
 //!
 //! One test, because the data directory is chosen through an environment
 //! variable. A local folder is the cloud; never real saves.
@@ -132,6 +134,7 @@ fn queued(o: Outcome) {
 fn missing_saves_and_pausing() {
     let tmp = tempfile::tempdir().unwrap();
     missing_saves(tmp.path());
+    a_look_that_fails(tmp.path());
     pausing(tmp.path());
 }
 
@@ -187,6 +190,41 @@ fn missing_saves(root: &Path) {
     // A device that never had the saves isn't missing them: it can restore.
     let b = Device::new(root, &cloud, "M-B", "tale");
     assert_eq!(b.status(), Status::CanRestore);
+}
+
+/// Ludusavi, which finds this game's saves here, can't be started: nobody
+/// knows what is here, so nothing takes its place and nothing goes up.
+fn a_look_that_fails(root: &Path) {
+    let cloud = root.join("cloud-unread");
+    fs::create_dir_all(&cloud).unwrap();
+    let a = Device::new(root, &cloud, "U-A", "tale");
+    a.write("v1");
+    uploaded(a.sync(Trigger::AutoExit));
+    let b = Device::new(root, &cloud, "U-B", "tale");
+    pulled(b.sync(Trigger::SyncNow));
+    a.write("v2");
+    uploaded(a.sync(Trigger::AutoExit));
+
+    let ludusavi = root.join("ludusavi.exe");
+    fs::write(&ludusavi, b"not a program").unwrap();
+    std::env::set_var("LUDONIMBUS_LUDUSAVI", &ludusavi);
+    let plain = b.entry().saves;
+    b.change(|g| {
+        g.ludusavi_title = Some("Tale".into());
+        g.saves.insert(0, "{ludusavi}".into());
+    });
+    for trigger in [Trigger::PreLaunch, Trigger::AutoExit, Trigger::Passive, Trigger::SyncNow] {
+        assert!(b.try_sync(Resolution::Auto, trigger).is_err(), "{trigger:?}");
+        assert_eq!(b.read().as_deref(), Some("v1"), "{trigger:?}");
+    }
+    assert_eq!(b.status(), Status::Error);
+    assert_eq!((b.versions(), b.pending()), (2, 0));
+
+    // Found again: the newer version comes, as it would have.
+    b.change(|g| g.saves = plain);
+    pulled(b.sync(Trigger::PreLaunch));
+    assert_eq!(b.read().as_deref(), Some("v2"));
+    std::env::remove_var("LUDONIMBUS_LUDUSAVI");
 }
 
 fn pausing(root: &Path) {

@@ -28,7 +28,7 @@
 //! agent and the app (separate programs) agree, and it lasts across
 //! restarts until it is resumed.
 
-use crate::paths;
+use crate::{moment, paths};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -61,7 +61,7 @@ pub fn file() -> PathBuf {
 /// The pause, when syncing is paused. A file that can't be read counts as
 /// paused since it was written: whoever wrote it meant to pause.
 pub fn get() -> Option<Pause> {
-    let bytes = std::fs::read(file()).ok()?;
+    let bytes = moment::read(file()).ok()?;
     serde_json::from_slice(&bytes).ok().or_else(|| {
         let since = std::fs::metadata(file()).and_then(|m| m.modified()).map(DateTime::<Utc>::from).unwrap_or_else(|_| Utc::now());
         Some(Pause { since })
@@ -86,7 +86,7 @@ pub fn pause() -> Result<Pause> {
 
 /// Go on syncing. `true` when it was paused.
 pub fn resume() -> Result<bool> {
-    match std::fs::remove_file(file()) {
+    match moment::remove_file(file()) {
         Ok(()) => {
             crate::logger::log("sync", "syncing resumed on this device");
             Ok(true)

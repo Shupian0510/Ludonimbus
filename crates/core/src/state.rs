@@ -2,7 +2,7 @@
 
 use crate::cloud::decide::Base;
 use crate::vv::Vv;
-use crate::{lockfile::FileLock, paths, util};
+use crate::{lockfile::FileLock, moment, paths, util};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -326,7 +326,7 @@ fn lock(path: &std::path::Path) -> Result<FileLock> {
 fn try_read(path: &std::path::Path) -> Result<State> {
     match util::read_retrying(path) {
         Ok(bytes) => Ok(serde_json::from_slice(&bytes).unwrap_or_else(|e| {
-            let _ = std::fs::copy(path, path.with_extension("json.broken"));
+            let _ = moment::copy(path, path.with_extension("json.broken"));
             crate::logger::log("sync", format!("{} isn't valid ({e}); kept as state.json.broken, starting empty", path.display()));
             State::default()
         })),

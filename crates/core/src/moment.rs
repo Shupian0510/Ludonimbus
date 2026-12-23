@@ -1,11 +1,9 @@
 //! The moments of a sync: the points where it can be cut short, or where
 //! something else can happen in between. [`before`] is called ahead of every
-//! lock, and ahead of what is read, written, renamed and removed of the saves
-//! and of the files that say what was done and what is left to do: the
-//! settings, the states, the versions that wait. So far there is none ahead of
-//! what only tidies up, what is skipped when it can't be read, and what saves
-//! are converted with. The cloud needs none: a test brings a
-//! [`Store`](crate::cloud::store::Store) of its own.
+//! lock, and ahead of everything that is read, written, renamed and removed:
+//! the modules a sync goes through call [`read`], [`write`] and the like, not
+//! std::fs (`tests/sync_checks/moments.rs` looks for that). The cloud needs
+//! none: a test brings a [`Store`](crate::cloud::store::Store) of its own.
 //!
 //! A test watches them ([`watch`]). It can make one fail, end the program
 //! there (by unwinding), or let something happen first: the user changes a
@@ -14,6 +12,7 @@
 //! Nobody watches in the programs users get: only a debug build asks.
 
 use std::cell::RefCell;
+use std::fs;
 use std::io::Result;
 use std::path::Path;
 
@@ -63,22 +62,75 @@ pub(crate) fn before(what: What, file: &Path) -> Result<()> {
     }
 }
 
-/// [`std::fs::rename`], with its moment.
-pub(crate) fn rename(from: &Path, to: &Path) -> Result<()> {
-    before(What::Swap, to)?;
-    std::fs::rename(from, to)
+// What the functions of std::fs do that have the same names, each with its
+// moment.
+
+pub(crate) fn read(file: impl AsRef<Path>) -> Result<Vec<u8>> {
+    before(What::Read, file.as_ref())?;
+    fs::read(file)
 }
 
-/// [`std::fs::remove_file`], with its moment.
-pub(crate) fn remove_file(file: &Path) -> Result<()> {
-    before(What::Remove, file)?;
-    std::fs::remove_file(file)
+pub(crate) fn read_to_string(file: impl AsRef<Path>) -> Result<String> {
+    before(What::Read, file.as_ref())?;
+    fs::read_to_string(file)
 }
 
-/// [`std::fs::remove_dir_all`], with one moment for all of it.
-pub(crate) fn remove_dir_all(dir: &Path) -> Result<()> {
-    before(What::Remove, dir)?;
-    std::fs::remove_dir_all(dir)
+pub(crate) fn read_dir(dir: impl AsRef<Path>) -> Result<fs::ReadDir> {
+    before(What::Read, dir.as_ref())?;
+    fs::read_dir(dir)
+}
+
+pub(crate) fn open(file: impl AsRef<Path>) -> Result<fs::File> {
+    before(What::Read, file.as_ref())?;
+    fs::File::open(file)
+}
+
+pub(crate) fn create(file: impl AsRef<Path>) -> Result<fs::File> {
+    before(What::Write, file.as_ref())?;
+    fs::File::create(file)
+}
+
+/// A file that wasn't there, to write ([`fs::OpenOptions::create_new`]).
+pub(crate) fn create_new(file: impl AsRef<Path>) -> Result<fs::File> {
+    before(What::Write, file.as_ref())?;
+    fs::OpenOptions::new().write(true).create_new(true).open(file)
+}
+
+/// A file that is there, to write.
+pub(crate) fn change(file: impl AsRef<Path>) -> Result<fs::File> {
+    before(What::Write, file.as_ref())?;
+    fs::OpenOptions::new().write(true).open(file)
+}
+
+pub(crate) fn write(file: impl AsRef<Path>, bytes: impl AsRef<[u8]>) -> Result<()> {
+    before(What::Write, file.as_ref())?;
+    fs::write(file, bytes)
+}
+
+pub(crate) fn copy(from: impl AsRef<Path>, to: impl AsRef<Path>) -> Result<u64> {
+    before(What::Write, to.as_ref())?;
+    fs::copy(from, to)
+}
+
+pub(crate) fn rename(from: impl AsRef<Path>, to: impl AsRef<Path>) -> Result<()> {
+    before(What::Swap, to.as_ref())?;
+    fs::rename(from, to)
+}
+
+pub(crate) fn remove_file(file: impl AsRef<Path>) -> Result<()> {
+    before(What::Remove, file.as_ref())?;
+    fs::remove_file(file)
+}
+
+pub(crate) fn remove_dir(dir: impl AsRef<Path>) -> Result<()> {
+    before(What::Remove, dir.as_ref())?;
+    fs::remove_dir(dir)
+}
+
+/// One moment for all that is in it.
+pub(crate) fn remove_dir_all(dir: impl AsRef<Path>) -> Result<()> {
+    before(What::Remove, dir.as_ref())?;
+    fs::remove_dir_all(dir)
 }
 
 /// Runs `f`; `each` is called at every moment it has on this thread. For

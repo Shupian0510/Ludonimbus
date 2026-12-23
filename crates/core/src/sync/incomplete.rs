@@ -14,7 +14,7 @@ use crate::cloud::line::LineView;
 use crate::cloud::saves::{self, Place};
 use crate::cloud::v2::{self, FileRef, IndexEntry, Manifest};
 use crate::cloud::{self, packs, Cloud, OpenLine};
-use crate::moment::{self, What};
+use crate::moment;
 use crate::snapshot::{self, LocalState, SnapshotMeta};
 use crate::{paths, state};
 use anyhow::{anyhow, bail, Result};
@@ -30,17 +30,13 @@ pub(super) fn keep_local_copy(key: &str, manifest: &Manifest) -> Result<()> {
     for pack in manifest.packs() {
         let zip = queue.join(format!("{pack}.zip"));
         if zip.is_file() {
-            let copy = dir.join(format!("{pack}.zip"));
-            moment::before(What::Write, &copy)?;
-            std::fs::copy(&zip, copy)?;
+            moment::copy(&zip, dir.join(format!("{pack}.zip")))?;
         }
     }
-    let json = dir.join(format!("{}.json", manifest.id));
-    moment::before(What::Write, &json)?;
-    std::fs::write(json, serde_json::to_vec_pretty(manifest)?)?;
+    moment::write(dir.join(format!("{}.json", manifest.id)), serde_json::to_vec_pretty(manifest)?)?;
     // What couldn't be uploaded complete stays until the user dismisses it.
     let unsent: Vec<String> = state::game(key).unsent.into_iter().map(|u| format!("{}.json", u.id)).collect();
-    let mut kept: Vec<_> = std::fs::read_dir(&dir)?
+    let mut kept: Vec<_> = moment::read_dir(&dir)?
         .flatten()
         .map(|e| e.path())
         .filter(|p| p.extension().is_some_and(|e| e == "json"))
@@ -50,10 +46,10 @@ pub(super) fn keep_local_copy(key: &str, manifest: &Manifest) -> Result<()> {
     while kept.len() > 10 {
         let json = kept.remove(0);
         let id = json.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        if let Ok(rd) = std::fs::read_dir(&dir) {
+        if let Ok(rd) = moment::read_dir(&dir) {
             for e in rd.flatten() {
                 if e.file_name().to_string_lossy().starts_with(&id) {
-                    let _ = std::fs::remove_file(e.path());
+                    let _ = moment::remove_file(e.path());
                 }
             }
         }
@@ -170,7 +166,7 @@ pub(super) fn set_aside(line: &mut OpenLine, m: &Manifest, e: &anyhow::Error) ->
     keep_local_copy(&key, m)?;
     unqueue(&key, m)?;
     // Nothing more builds on it.
-    if std::fs::read(base_file(&key)).ok().and_then(|b| serde_json::from_slice::<Manifest>(&b).ok()).is_some_and(|b| b.id == m.id) {
+    if moment::read(base_file(&key)).ok().and_then(|b| serde_json::from_slice::<Manifest>(&b).ok()).is_some_and(|b| b.id == m.id) {
         remember_base(&key, None);
     }
     if let Some(i) = line.view.snapshots.iter().position(|s| s.id == m.id) {
@@ -209,7 +205,7 @@ pub fn export_unsent(key: &str, id: &str, dest: &Path) -> Result<usize> {
     }
     let dir = paths::local_backups_dir().join(key);
     let bytes =
-        std::fs::read(dir.join(format!("{id}.json"))).map_err(|_| anyhow!(crate::tr!("本机没有这个版本了", "This version is no longer on this device")))?;
+        moment::read(dir.join(format!("{id}.json"))).map_err(|_| anyhow!(crate::tr!("本机没有这个版本了", "This version is no longer on this device")))?;
     let manifest: Manifest = serde_json::from_slice(&bytes)?;
     let work = saves::Workspace::new(&paths::staging_dir())?;
     let mut have: Vec<FileRef> = Vec::new();

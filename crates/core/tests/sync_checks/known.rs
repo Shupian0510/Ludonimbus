@@ -8,6 +8,13 @@
 //! walk goes by: a story that breaks the same rule, and doesn't when it is
 //! changed the way the row is, has the row's problem. It is told again like
 //! that to see what else there is in it.
+//!
+//! What comes in the middle of the step that goes wrong is a cause as well,
+//! when it goes right without it. Only a row that says so explains that.
+//!
+//! Something new that takes much the same passes for a row's problem all the
+//! same. Of the scenes there is a list of what goes wrong where
+//! ([`super::ways`]), so there it doesn't.
 
 use super::rules::{Rule, Wrong};
 use super::run::{run, Ran};
@@ -35,10 +42,25 @@ enum Change {
     Without(Act),
     /// Who does the first does the second instead.
     Instead(Act, Act),
-    /// Another device does this right before the step that goes wrong.
+    /// Another device is asked and answers this right before the step that
+    /// goes wrong.
     Before(Act),
-    /// Nothing like this happens at a moment of this group.
-    Calm(Group, Trouble),
+    /// Nothing like this happens in the middle of a step. `None`: it doesn't
+    /// come to what the row says any more, so the row explains nothing.
+    Calm(Option<Cause>),
+}
+
+/// What happens in the middle of a step, as far as it makes a difference.
+#[derive(Debug, Clone, PartialEq)]
+struct Cause {
+    what: Trouble,
+    /// The group of the moment it comes at, and what is only read there: which
+    /// file, or the cloud.
+    of: Group,
+    reads: Option<String>,
+    /// The file that is held from the moment on when it was to be written:
+    /// nobody can read it either then.
+    holds: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -107,12 +129,8 @@ fn read(lines: &[&str]) -> Result<Row> {
             },
             (_, Step::Do { act, who, trouble: Some((_, trouble)) }) => {
                 let ran = run(&story);
-                let this = |step: &Step| match step {
-                    Step::Do { act: a, who: w, trouble: Some((when, t)) } if (a, w, t) == (&act, &who, &trouble) => Some(when.clone()),
-                    _ => None,
-                };
-                let found = ran.story.steps.iter().enumerate().find_map(|(n, step)| group(&ran, n, &this(step)?));
-                Change::Calm(found.with_context(|| format!("it doesn't come to this:{line}"))?, trouble)
+                let this = |step: &Step| matches!(step, Step::Do { act: a, who: w, trouble: Some((_, t)) } if (a, w, t) == (&act, &who, &trouble));
+                Change::Calm(ran.story.steps.iter().enumerate().filter(|(_, step)| this(step)).find_map(|(n, step)| cause(&ran, n, step)))
             }
             (_, Step::Days(_)) => bail!("days can't be marked"),
         });
@@ -141,9 +159,15 @@ fn one_of(story: Story, breaks: Rule) -> Story {
     stories.find(|story| run(story).wrong.is_some_and(|(w, _)| w.rule == breaks)).unwrap_or_else(|| with(When::Named(name.clone(), 0)))
 }
 
-/// Which group a moment of the step `at` belongs to.
-fn group(ran: &Ran, at: usize, when: &When) -> Option<Group> {
-    ran.seen.get(at)?.iter().find(|(_, w)| w == when).map(|(group, _)| *group)
+/// What happened in the middle of this step, the one with the number `at`.
+fn cause(ran: &Ran, at: usize, step: &Step) -> Option<Cause> {
+    let Step::Do { trouble: Some((when, what)), .. } = step else { return None };
+    let (of, _) = ran.seen.get(at)?.iter().find(|(_, w)| w == when)?;
+    let When::Named(name, _) = when else { return Some(Cause { what: what.clone(), of: *of, reads: None, holds: None }) };
+    let (does, file) = name.split_once(' ').unwrap_or((name, ""));
+    let reads = matches!(does, "read" | "list" | "check").then(|| if *of == Group::Requests { "the cloud" } else { file }.to_string());
+    let holds = (*what == Trouble::Held && reads.is_none()).then(|| file.to_string());
+    Some(Cause { what: what.clone(), of: *of, reads, holds })
 }
 
 /// The same thing done, whatever the save, and whatever a sync began with.
@@ -160,15 +184,46 @@ fn alike(a: &Act, b: &Act) -> bool {
     }
 }
 
-/// Whether the trouble `a` at a moment of the first group comes to the same as
-/// `b` at one of the second. When something isn't done it is all the same why,
-/// and what somebody does in between can come at any moment.
-fn same_trouble((a, at): (&Trouble, Option<Group>), (b, of): (&Trouble, Group)) -> bool {
-    match (a, b) {
-        (Trouble::Meanwhile(_, a), Trouble::Meanwhile(_, b)) => alike(a, b),
-        (Trouble::Meanwhile(..), _) | (_, Trouble::Meanwhile(..)) => false,
-        _ => at == Some(of),
+impl Cause {
+    /// This can't be read, and it goes on from what that looks like.
+    fn unread(&self) -> Option<&str> {
+        self.reads.as_deref().filter(|_| matches!(self.what, Trouble::Fails | Trouble::Held | Trouble::Refused))
     }
+
+    /// Whether it comes to the same as the cause of a row. What somebody does
+    /// in between can come at any moment. When something isn't done it is all
+    /// the same why. That something can't be read is a cause of its own,
+    /// though, for each file: only a row where the same can't be read explains
+    /// it. With the cloud out of reach nothing can be read there either, nor a
+    /// file that is held.
+    fn is(&self, row: &Cause) -> bool {
+        match (&self.what, &row.what) {
+            (Trouble::Meanwhile(_, a), Trouble::Meanwhile(_, b)) => alike(a, b),
+            (Trouble::Meanwhile(..), _) | (_, Trouble::Meanwhile(..)) => false,
+            _ if self.of != row.of => false,
+            (Trouble::Offline, _) => true,
+            _ => match row.unread() {
+                None => self.unread().is_none(),
+                file => file == self.unread() || file == self.holds.as_deref(),
+            },
+        }
+    }
+}
+
+/// Whether this came in this step, the one with the number `at`.
+fn happened(ran: &Ran, at: usize, step: &Step, row: &Option<Cause>) -> bool {
+    row.as_ref().zip(cause(ran, at, step)).is_some_and(|(row, cause)| cause.is(row))
+}
+
+/// A story without what a row takes.
+struct Changed {
+    story: Story,
+    /// The steps that what comes in their middle can matter more for than what
+    /// the row takes: the one that goes wrong, unless the row takes that, and
+    /// those that somebody does something else in now, or nothing.
+    steps: Vec<usize>,
+    /// The number of the first step where something else can be wrong.
+    first: usize,
 }
 
 /// Who a change is for, where its row leaves that open.
@@ -184,9 +239,16 @@ enum Way {
 
 impl Row {
     /// The story `ran` without what this row takes, up to the step `at` that
-    /// went wrong: in each way there is, with the number of the first step
-    /// where something else can be wrong.
-    fn change(&self, ran: &Ran, at: usize) -> Vec<(Story, usize)> {
+    /// went wrong: in each way there is.
+    fn change(&self, ran: &Ran, at: usize) -> Vec<Changed> {
+        // What is to happen in the middle of a step did.
+        let came = |change: &Change| match change {
+            Change::Calm(row) => ran.story.steps.iter().enumerate().take(at + 1).any(|(n, step)| happened(ran, n, step, row)),
+            _ => true,
+        };
+        if !self.changes.iter().all(came) {
+            return vec![];
+        }
         let others = (0..ran.story.devices.len()).filter(|n| ran.story.steps.get(at).and_then(Step::who).is_some_and(|who| who != *n));
         let takes = |kind: fn(&Change) -> bool| self.changes.iter().any(kind);
         let ways: Vec<Way> = match () {
@@ -194,13 +256,12 @@ impl Row {
             _ if takes(|c| *c == Change::Synced) => vec![Way::Plain, Way::Everybody],
             _ => vec![Way::Plain],
         };
-        let ways = ways.into_iter().map(|way| (self.changed(ran, at, way), if matches!(way, Way::By(_)) { at + 1 } else { 0 }));
-        ways.filter(|(story, _)| *story != ran.story).collect()
+        ways.into_iter().map(|way| self.changed(ran, at, way)).filter(|changed| changed.story != ran.story).collect()
     }
 
     /// One of the ways of [`Row::change`].
-    fn changed(&self, ran: &Ran, at: usize, way: Way) -> Story {
-        let mut story = ran.story.clone();
+    fn changed(&self, ran: &Ran, at: usize, way: Way) -> Changed {
+        let (mut story, mut open) = (ran.story.clone(), vec![at]);
         for change in &self.changes {
             let steps = story.steps.iter_mut().enumerate().take(at + 1);
             match change {
@@ -220,8 +281,11 @@ impl Row {
                         Some(Step::Do { who, trouble, .. }) => *who == n || matches!(trouble, Some((_, Trouble::Meanwhile(other, _))) if *other == n),
                         _ => false,
                     };
-                    let whose: Vec<usize> = (0..story.devices.len()).filter(|&n| matches!(way, Way::Everybody) || part(n)).collect();
-                    for n in whose.into_iter().filter(|&n| ran.story.devices[n].kind == Kind::Steam) {
+                    // One that has gone to sync by then isn't what the row is
+                    // about.
+                    let steams = ran.steams.get(at).or(ran.steams.last()).into_iter().flatten().copied();
+                    let whose: Vec<usize> = steams.filter(|&n| matches!(way, Way::Everybody) || part(n)).collect();
+                    for n in whose {
                         story.devices[n].synced = true;
                         stays_synced(&mut story.steps, n);
                     }
@@ -240,25 +304,30 @@ impl Row {
                         };
                         if calm {
                             *trouble = None;
+                            open.retain(|&o| o != n);
                         }
                         if not_done(who, act) {
                             *step = Step::Days(0);
+                            open.push(n);
                         }
                     }
                 }
                 Change::Instead(this, that) => {
-                    for (_, step) in steps {
+                    for (n, step) in steps {
                         match step {
-                            Step::Do { act, .. } if alike(act, this) => *act = that.clone(),
+                            Step::Do { act, .. } if alike(act, this) => {
+                                *act = that.clone();
+                                open.push(n);
+                            }
                             _ => {}
                         }
                     }
                 }
-                Change::Calm(of, what) => {
-                    for (n, step) in steps {
-                        let Step::Do { trouble, .. } = step else { continue };
-                        if trouble.as_ref().is_some_and(|(when, t)| same_trouble((t, group(ran, n, when)), (what, *of))) {
+                Change::Calm(row) => {
+                    for (n, step) in steps.filter(|(n, step)| happened(ran, *n, step, row)) {
+                        if let Step::Do { trouble, .. } = step {
                             *trouble = None;
+                            open.retain(|&o| o != n);
                         }
                     }
                 }
@@ -271,7 +340,7 @@ impl Row {
         }
         // What nobody does any more.
         story.steps.retain(|step| *step != Step::Days(0));
-        story
+        Changed { story, steps: open, first: if matches!(way, Way::By(_)) { at + 1 } else { 0 } }
     }
 }
 
@@ -279,6 +348,11 @@ impl Row {
 fn stays_synced(steps: &mut Vec<Step>, n: usize) {
     let by_n = |step: &Step, acts: &[Act]| matches!(step, Step::Do { who, act, .. } if *who == n && acts.contains(act));
     steps.retain(|step| !by_n(step, &[Act::ToBackup]));
+    for step in steps.iter_mut() {
+        if let Step::Do { trouble, .. } = step {
+            trouble.take_if(|(_, what)| matches!(what, Trouble::Meanwhile(who, Act::ToBackup) if *who == n));
+        }
+    }
     let anew: Vec<usize> = (0..steps.len()).filter(|&at| by_n(&steps[at], &[Act::AddAgain, Act::Import])).collect();
     for at in anew.into_iter().rev() {
         steps.insert(at + 1, Step::plain(n, Act::ToSync));
@@ -289,9 +363,16 @@ fn stays_synced(steps: &mut Vec<Step>, n: usize) {
 pub struct Past {
     /// How it goes then: right, or wrong in a way no row explains.
     pub ran: Ran,
-    /// The rows it had the problem of, by their numbers in the list, in the
-    /// order they were met.
-    pub rows: Vec<usize>,
+    /// The rows it had the problem of, by their numbers in the list, each with
+    /// the rule that was broken, in the order they were met.
+    pub met: Vec<(usize, Rule)>,
+}
+
+impl Past {
+    /// The rows' numbers, each once.
+    pub fn rows(&self) -> BTreeSet<usize> {
+        self.met.iter().map(|(n, _)| *n).collect()
+    }
 }
 
 /// Looks past the known problems in a story that was told.
@@ -300,10 +381,10 @@ pub fn past(rows: &[Row], mut ran: Ran) -> Past {
     for _ in 0..20 {
         let Some((wrong, at)) = ran.wrong.clone() else { break };
         let Some((next, by)) = without(rows, &ran, &wrong, at) else { break };
-        met.extend(by);
+        met.extend(by.into_iter().map(|n| (n, wrong.rule)));
         ran = next;
     }
-    Past { ran, rows: met }
+    Past { ran, met }
 }
 
 /// Whether what breaks the first rule can be seen by the second as well.
@@ -323,19 +404,44 @@ fn looks_like(breaks: Rule, seen: Rule) -> bool {
 /// The story told again without the known problem that it went wrong by, and
 /// which rows that took: one, or else all that change something.
 fn without(rows: &[Row], ran: &Ran, wrong: &Wrong, at: usize) -> Option<(Ran, Vec<usize>)> {
-    let fit: Vec<usize> = (0..rows.len()).filter(|&n| looks_like(rows[n].breaks, wrong.rule)).collect();
-    let past = |ran: &Ran, first: usize| ran.wrong.as_ref().is_none_or(|(w, at)| w != wrong && *at >= first);
+    let mut fit: Vec<usize> = (0..rows.len()).filter(|&n| looks_like(rows[n].breaks, wrong.rule)).collect();
+    // First those that are about this very rule, and of them the ones that say
+    // what came in the middle of a step.
+    fit.sort_by_key(|&n| (rows[n].breaks != wrong.rule, !rows[n].changes.iter().any(|change| matches!(change, Change::Calm(_)))));
+    // What is to be done before it is an answer. Without a question it helps
+    // by something else than what the row is about.
+    let answered = |ran: &Ran, first: usize| first == 0 || ran.asked.get(first - 1) == Some(&true);
+    let past = |ran: &Ran, first: usize| answered(ran, first) && ran.wrong.as_ref().is_none_or(|(w, at)| w != wrong && *at >= first);
+    // It goes wrong without what comes in the middle of this step as well, or
+    // when that is done before it or after it.
+    let as_well = |ran: &Ran, n: usize| {
+        let Some(Step::Do { who, act, trouble: Some((_, what)) }) = ran.story.steps.get(n) else { return true };
+        let calm = Step::plain(*who, act.clone());
+        let mut ways = vec![vec![calm.clone()]];
+        if let Trouble::Meanwhile(other, act) = what {
+            let other = Step::plain(*other, act.clone());
+            ways.extend([vec![other.clone(), calm.clone()], vec![calm, other]]);
+        }
+        ways.into_iter().any(|these| {
+            let mut story = ran.story.clone();
+            story.steps.splice(n..=n, these);
+            run(&story).wrong.is_some_and(|(w, _)| w.rule == wrong.rule)
+        })
+    };
     for &n in &fit {
-        for (story, first) in rows[n].change(ran, at) {
+        for Changed { story, steps, first } in rows[n].change(ran, at) {
             let next = run(&story);
-            if past(&next, first) {
+            if past(&next, first) && steps.iter().all(|&n| as_well(ran, n)) {
                 return Some((next, vec![n]));
             }
         }
     }
     let (mut all, mut took) = (ran.clone(), Vec::new());
     for &n in &fit {
-        let Some((story, first)) = rows[n].change(&all, all.wrong.as_ref()?.1).pop() else { continue };
+        let Some(Changed { story, steps, first }) = rows[n].change(&all, all.wrong.as_ref()?.1).pop() else { continue };
+        if !steps.iter().all(|&n| as_well(&all, n)) {
+            continue;
+        }
         let next = run(&story);
         took.push(n);
         if past(&next, first) {
@@ -349,9 +455,4 @@ fn without(rows: &[Row], ran: &Ran, wrong: &Wrong, at: usize) -> Option<(Ran, Ve
         }
     }
     None
-}
-
-/// The rows' numbers, each once.
-pub fn each(rows: &[usize]) -> BTreeSet<usize> {
-    rows.iter().copied().collect()
 }

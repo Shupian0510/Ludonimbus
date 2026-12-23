@@ -43,11 +43,10 @@
 
 use super::store::{join, Entry, Store};
 use super::v2::{self, Extra, FileRef, Manifest};
-use crate::moment::{self, What};
+use crate::moment;
 use anyhow::{anyhow, bail, Context, Result};
 use chrono::{DateTime, Utc};
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -116,7 +115,7 @@ impl LocalFile {
     /// the one 0.6 uses, so the same content compares equal across layouts.
     pub fn from_disk(path: impl Into<String>, source: impl Into<PathBuf>) -> Result<LocalFile> {
         let source = source.into();
-        let mut file = File::open(&source).with_context(|| crate::tr!("无法读取 {}", "Can't read {}", source.display()))?;
+        let mut file = moment::open(&source).with_context(|| crate::tr!("无法读取 {}", "Can't read {}", source.display()))?;
         let mtime = file.metadata().ok().and_then(|m| m.modified().ok()).map(|t| DateTime::<Utc>::from(t).timestamp()).unwrap_or(0);
         let (size, hash) = copy_hashed(&mut file, &mut std::io::sink(), u64::MAX)?;
         Ok(LocalFile { path: path.into(), size, hash, mtime, source })
@@ -337,16 +336,14 @@ fn build_of(about: &Manifest, pack: &str, files: &[&FileRef], local: &[LocalFile
     let zip_path = staging.join(format!("{pack}.zip"));
     let written = write_zip(&zip_path, manifest, &members);
     if written.is_err() {
-        let _ = std::fs::remove_file(&zip_path);
+        let _ = moment::remove_file(&zip_path);
     }
     written?;
     Ok(zip_path)
 }
 
 fn write_zip(zip_path: &Path, manifest: &Manifest, members: &[(&FileRef, &LocalFile)]) -> Result<()> {
-    let file = moment::before(What::Write, zip_path)
-        .and_then(|()| File::create(zip_path))
-        .with_context(|| crate::tr!("无法创建 {}", "Can't create {}", zip_path.display()))?;
+    let file = moment::create(zip_path).with_context(|| crate::tr!("无法创建 {}", "Can't create {}", zip_path.display()))?;
     let mut zw = zip::ZipWriter::new(file);
     // What 0.6 writes its snapshots with (snapshot.rs): a pack opens
     // wherever one of those does.
@@ -354,7 +351,7 @@ fn write_zip(zip_path: &Path, manifest: &Manifest, members: &[(&FileRef, &LocalF
     for (f, l) in members {
         zw.start_file(format!("files/{}", f.path), opts.large_file(f.size >= ZIP64_FROM))?;
         let unreadable = || crate::tr!("无法读取存档文件 {}", "Can't read the save file {}", l.source.display());
-        let mut src = match moment::before(What::Read, &l.source).and_then(|()| File::open(&l.source)) {
+        let mut src = match moment::open(&l.source) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(SaveChanged(format!("{}: {e}", unreadable())).into()),
             opened => opened.with_context(unreadable)?,
         };
@@ -407,7 +404,7 @@ pub fn upload(store: &dyn Store, folder: &str, manifest: &Manifest, local: &[Loc
 fn put(store: &dyn Store, folder: &str, manifest: &Manifest, pack: &str, local: &[LocalFile], staging: &Path) -> Result<()> {
     let zip = build(manifest, pack, local, staging)?;
     let sent = store.upload(&v2::pack_path(folder, pack), &zip);
-    let _ = std::fs::remove_file(&zip);
+    let _ = moment::remove_file(&zip);
     sent
 }
 
@@ -484,7 +481,7 @@ pub fn rebuild(store: &dyn Store, folder: &str, about: &Manifest, pack: &str, fi
     let files: Vec<&FileRef> = files.iter().collect();
     let zip = build_of(about, pack, &files, local, staging)?;
     let sent = store.upload(&v2::pack_path(folder, pack), &zip);
-    let _ = std::fs::remove_file(&zip);
+    let _ = moment::remove_file(&zip);
     sent
 }
 
@@ -546,7 +543,7 @@ pub fn take(
 /// describe are left out; a zip that can't be read holds nothing.
 pub fn zip_contents(zip: &Path) -> Vec<FileRef> {
     let read = || -> Result<Vec<FileRef>> {
-        let mut archive = zip::ZipArchive::new(File::open(zip)?)?;
+        let mut archive = zip::ZipArchive::new(moment::open(zip)?)?;
         let mut json = Vec::new();
         archive.by_name("snapshot.json")?.read_to_end(&mut json)?;
         let manifest: Manifest = serde_json::from_slice(&json)?;
@@ -663,7 +660,7 @@ pub fn read(store: &dyn Store, folders: &[String], line_dir: &str, manifest: &Ma
         fetch(store, &places(folders, line_dir, manifest, pack)?, pack, &zip)?;
         extract(&zip, pack, files, &checked)?;
         // One pack on disk at a time.
-        let _ = std::fs::remove_file(&zip);
+        let _ = moment::remove_file(&zip);
     }
 
     for f in &wanted {
@@ -673,7 +670,7 @@ pub fn read(store: &dyn Store, folders: &[String], line_dir: &str, manifest: &Ma
         }
         place(&local_path(&checked, &f.path), &to)?;
         if f.mtime > 0 {
-            if let Ok(file) = std::fs::OpenOptions::new().write(true).open(&to) {
+            if let Ok(file) = moment::change(&to) {
                 let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(f.mtime as u64);
                 let _ = file.set_times(std::fs::FileTimes::new().set_modified(t));
             }
@@ -726,7 +723,7 @@ fn fetch(store: &dyn Store, places: &[String], pack: &str, dest: &Path) -> Resul
 /// the manifest.
 fn extract(zip: &Path, pack: &str, files: &[&FileRef], into: &Path) -> Result<()> {
     let damaged = || crate::tr!("内容包 {pack} 已损坏", "The content pack {pack} is damaged");
-    let mut archive = zip::ZipArchive::new(File::open(zip)?).with_context(damaged)?;
+    let mut archive = zip::ZipArchive::new(moment::open(zip)?).with_context(damaged)?;
     for f in files {
         let mut entry = archive
             .by_name(&format!("files/{}", f.path))
@@ -735,7 +732,7 @@ fn extract(zip: &Path, pack: &str, files: &[&FileRef], into: &Path) -> Result<()
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let mut out = File::create(&path).with_context(|| crate::tr!("无法写入 {}", "Can't write {}", path.display()))?;
+        let mut out = moment::create(&path).with_context(|| crate::tr!("无法写入 {}", "Can't write {}", path.display()))?;
         // One byte past the size in the manifest is enough to see that an
         // entry is too long, without unpacking whatever it claims to hold.
         let (size, hash) = copy_hashed(&mut entry, &mut out, f.size.saturating_add(1)).with_context(damaged)?;
@@ -755,14 +752,13 @@ fn extract(zip: &Path, pack: &str, files: &[&FileRef], into: &Path) -> Result<()
 /// otherwise a copy beside the target first, so the target is never half a
 /// file.
 fn place(from: &Path, to: &Path) -> Result<()> {
-    moment::before(What::Swap, to).with_context(|| crate::tr!("无法写入 {}", "Can't write {}", to.display()))?;
-    if std::fs::rename(from, to).is_ok() {
+    if moment::rename(from, to).is_ok() {
         return Ok(());
     }
     let tmp = to.with_file_name(format!("{}.lntmp", to.file_name().unwrap_or_default().to_string_lossy()));
-    let moved = std::fs::copy(from, &tmp).and_then(|_| std::fs::rename(&tmp, to));
+    let moved = moment::copy(from, &tmp).and_then(|_| moment::rename(&tmp, to));
     if moved.is_err() {
-        let _ = std::fs::remove_file(&tmp);
+        let _ = moment::remove_file(&tmp);
     }
     moved.with_context(|| crate::tr!("无法写入 {}", "Can't write {}", to.display()))
 }

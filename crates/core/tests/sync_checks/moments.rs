@@ -24,9 +24,16 @@ pub const ENDED: &str = "the program ended";
 pub enum Happens {
     Offline,
     Fails,
+    /// Only at the moment of a file.
+    Held,
     Refused,
     Ends,
-    First(Box<dyn FnOnce() + Send>),
+    /// Somebody else does something first; `waits`: they need the lock of the
+    /// game on this device.
+    First {
+        waits: bool,
+        act: Box<dyn FnOnce() + Send>,
+    },
 }
 
 /// Why something isn't done.
@@ -41,6 +48,8 @@ struct Course {
     offline: bool,
     /// The program has ended: what is left to do on the way out isn't done.
     ended: bool,
+    /// The file that another program has, or the folder.
+    held: Option<PathBuf>,
     plan: Option<(When, Happens)>,
     /// The moment of `plan` was one where nothing else can happen: the next
     /// that allows it.
@@ -88,12 +97,14 @@ impl Moments {
     /// Somebody else can do something now: no lock is held that they may wait
     /// for, and nothing is being read that others read under a lock of the
     /// whole program (the settings, for where Steam is).
-    fn free(&self, name: &str) -> bool {
-        name != "read config.json" && !["config.lock", "state.lock"].iter().any(|lock| FileLock::is_held(&self.home.join(lock)))
+    fn free(&self, name: &str, waits: bool) -> bool {
+        let of_game = waits.then(|| format!("locks/sync-{}.lock", self.key));
+        let locks = ["config.lock", "state.lock"].into_iter().chain(of_game.as_deref());
+        name != "read config.json" && !locks.into_iter().any(|lock| FileLock::is_held(&self.home.join(lock)))
     }
 
-    /// The moment `name` is there.
-    fn at(&self, group: Group, name: String) -> Result<(), No> {
+    /// The moment `name` is there, for this file if it is that of one.
+    fn at(&self, group: Group, name: String, file: Option<&Path>) -> Result<(), No> {
         let mut c = self.course();
         if c.ended {
             return Err(No::Failed);
@@ -111,7 +122,7 @@ impl Moments {
                 When::Nth(of, nth) => (*of, *nth) == (group, in_group),
                 When::One(_) => false,
             });
-        if now && matches!(c.plan, Some((_, Happens::First(_)))) && !self.free(&this.0) {
+        if now && matches!(c.plan, Some((_, Happens::First { waits, .. })) if !self.free(&this.0, waits)) {
             c.due = true;
             return Ok(());
         }
@@ -123,22 +134,24 @@ impl Moments {
                 Happens::Offline => c.offline = true,
                 Happens::Fails if group == Group::Requests => return Err(No::Away),
                 Happens::Fails => return Err(No::Failed),
+                Happens::Held => c.held = file.map(Path::to_path_buf),
                 Happens::Refused => return Err(No::Refused),
                 Happens::Ends => {
                     c.ended = true;
                     drop(c);
                     panic::resume_unwind(Box::new(ENDED));
                 }
-                Happens::First(other) => {
+                Happens::First { act, .. } => {
                     drop(c);
-                    other();
+                    act();
                     return Ok(());
                 }
             }
         }
-        match c.offline && group == Group::Requests {
-            true => Err(No::Away),
-            false => Ok(()),
+        match (c.offline && group == Group::Requests, &c.held, file) {
+            (true, ..) => Err(No::Away),
+            (_, Some(held), Some(file)) if file.starts_with(held) => Err(No::Failed),
+            _ => Ok(()),
         }
     }
 
@@ -146,7 +159,8 @@ impl Moments {
     /// folder, without what differs from run to run.
     fn file(&self, path: &Path) -> (Group, String) {
         if let Ok(save) = path.strip_prefix(&self.saves) {
-            return (Group::Saves, save.to_string_lossy().replace('\\', "/"));
+            let name = save.to_string_lossy().replace('\\', "/");
+            return (Group::Saves, if name.is_empty() { "the saves".into() } else { name });
         }
         // Beside the saves: a second copy of them, or Steam's files.
         let (group, place) = match path.strip_prefix(&self.games) {
@@ -176,11 +190,11 @@ impl Moments {
             What::Swap => "swap",
             What::Remove => "remove",
         };
-        self.at(group, format!("{verb} {file}")).map_err(|_| io::Error::other("it isn't to be"))
+        self.at(group, format!("{verb} {file}"), Some(path)).map_err(|_| io::Error::other("it isn't to be"))
     }
 
     fn at_request(&self, name: String) -> Result<()> {
-        self.at(Group::Requests, name).map_err(|no| match no {
+        self.at(Group::Requests, name, None).map_err(|no| match no {
             No::Away => Unavailable("out of reach".into()).into(),
             No::Failed | No::Refused => anyhow!("the cloud refuses it"),
         })
@@ -281,4 +295,59 @@ impl Store for Link {
     fn cache_scope(&self) -> Option<String> {
         Some(self.scope.clone())
     }
+}
+
+/// Whatever the modules of a sync do with a file has a moment: what goes past
+/// moment.rs can't be tried here. (Asking whether a file is there and making a
+/// folder have none. util.rs and lockfile.rs, which others write and lock
+/// with, have theirs inside.)
+#[test]
+fn nothing_goes_past_the_moments() {
+    const MODULES: [&str; 17] = [
+        "cloud/cached.rs",
+        "cloud/client.rs",
+        "cloud/library.rs",
+        "cloud/line.rs",
+        "cloud/packs.rs",
+        "cloud/retention.rs",
+        "cloud/saves.rs",
+        "bind.rs",
+        "config.rs",
+        "games.rs",
+        "join.rs",
+        "pause.rs",
+        "placement.rs",
+        "snapshot.rs",
+        "state.rs",
+        "switch.rs",
+        "versions.rs",
+    ];
+    const PAST: [&str; 12] = [
+        "fs::read(",
+        "fs::read_to_string(",
+        "fs::read_dir(",
+        "fs::write(",
+        "fs::copy(",
+        "fs::rename(",
+        "fs::remove_file(",
+        "fs::remove_dir(",
+        "fs::remove_dir_all(",
+        "File::open(",
+        "File::create(",
+        "OpenOptions",
+    ];
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let sync = std::fs::read_dir(src.join("sync")).unwrap().map(|entry| entry.unwrap().path());
+    let mut past = Vec::new();
+    for file in MODULES.iter().map(|name| src.join(name)).chain(sync) {
+        let text = std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
+        for (n, line) in text.lines().enumerate().take_while(|(_, line)| *line != "mod tests {") {
+            let code = line.split("//").next().unwrap_or_default();
+            // The computer's name isn't one of the files a sync goes by.
+            if PAST.iter().any(|past| code.contains(past)) && !code.contains("/etc/hostname") {
+                past.push(format!("{}:{}: {}", file.display(), n + 1, line.trim()));
+            }
+        }
+    }
+    assert!(past.is_empty(), "moment.rs has a function of the same name for these:\n{}", past.join("\n"));
 }

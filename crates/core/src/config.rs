@@ -721,7 +721,7 @@ impl Files {
 
     /// The copy, when it holds something to put back.
     fn copy(&self) -> Option<AppConfig> {
-        let mut cfg: AppConfig = serde_json::from_slice(&std::fs::read(&self.last).ok()?).ok()?;
+        let mut cfg: AppConfig = serde_json::from_slice(&moment::read(&self.last).ok()?).ok()?;
         read_upgraded(&mut cfg);
         has_something(&cfg).then_some(cfg)
     }
@@ -740,7 +740,7 @@ impl Files {
             Read::Malformed(e) => match self.copy() {
                 Some(copy) => {
                     // What is in it stays, to look at.
-                    std::fs::copy(&self.config, self.config.with_file_name("config.json.broken"))?;
+                    moment::copy(&self.config, self.config.with_file_name("config.json.broken"))?;
                     Ok(Some(self.put_back(copy, &format!("wasn't valid ({e:#}; kept as config.json.broken)"))?))
                 }
                 None => Err(e),
@@ -802,11 +802,11 @@ fn keep_older(path: &std::path::Path) {
     if copy.exists() {
         return;
     }
-    let Ok(text) = std::fs::read_to_string(path) else { return };
+    let Ok(text) = moment::read_to_string(path) else { return };
     let older =
         serde_json::from_str::<serde_json::Value>(&text).ok().and_then(|v| v.get("version").and_then(|n| n.as_u64())).is_some_and(|n| n < u64::from(VERSION));
     if older {
-        let _ = std::fs::write(copy, text);
+        let _ = moment::write(copy, text);
     }
 }
 

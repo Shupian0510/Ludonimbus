@@ -18,6 +18,7 @@ use crate::cloud::saves;
 use crate::cloud::v2::{self, Manifest, Origin};
 use crate::cloud::{packs, Cloud, OpenLine};
 use crate::config::GameEntry;
+use crate::moment;
 use crate::paths;
 use crate::snapshot::{self, FileEntry, LocalState, SnapshotMeta, SnapshotSummary, Trigger};
 use crate::state::{self, ConflictInfo};
@@ -345,13 +346,13 @@ impl<'a> Session<'a> {
         self.gate.set_phase(Phase::Downloading { done: 0, total: packs.values().sum() });
         let store = Watched { inner: self.cloud.files(), gate: &self.gate, packs };
         let work = paths::staging_dir().join(format!("pull-{}", manifest.id));
-        let _ = std::fs::remove_dir_all(&work);
+        let _ = moment::remove_dir_all(&work);
         let files = work.join("files");
         let result = saves::fetch(&store, &self.line.place, &self.line.view, manifest, only.as_deref(), &files, &work.join("packs"))
             // Whoever waited may have stopped while it downloaded.
             .and_then(|_| if self.gate.start_applying() { Ok(()) } else { Err(GaveUp.into()) })
             .and_then(|_| snapshot::apply_dir(&files, wanted, how, game));
-        let _ = std::fs::remove_dir_all(&work);
+        let _ = moment::remove_dir_all(&work);
         if let Some(missing) = result.as_ref().err().and_then(packs::missing_pack) {
             let pack = missing.pack.clone();
             note_missing(self.cloud, &self.line.place, &mut self.line.cache, Some(&mut self.line.view), &manifest.id, &pack);

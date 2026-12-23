@@ -86,7 +86,7 @@ fn weight(story: &Story) -> (usize, usize, usize) {
                 + trouble.as_ref().map_or(0, |(_, trouble)| match trouble {
                     Trouble::Offline => 4,
                     Trouble::Fails => 5,
-                    Trouble::Refused => 6,
+                    Trouble::Refused | Trouble::Held => 6,
                     Trouble::Ends => 7,
                     Trouble::Meanwhile(_, other) => 8 + act(other),
                 })

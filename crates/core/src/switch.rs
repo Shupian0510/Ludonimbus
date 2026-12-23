@@ -21,11 +21,10 @@
 //! [`yuzu_save`]), so the same two roots work there too: a snapshot made
 //! in Ryujinx restores into Eden and back, on the same PC or another one.
 
-use crate::moment::{self, What};
+use crate::moment;
 use aes::cipher::{generic_array::GenericArray, BlockDecrypt, BlockEncrypt, KeyInit};
 use aes::Aes128;
 use anyhow::{bail, Context, Result};
-use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
@@ -100,7 +99,7 @@ pub fn is_addon(file: &Path) -> bool {
 // Title id from a game file
 
 fn read_at(path: &Path, offset: u64, len: usize) -> Option<Vec<u8>> {
-    let mut f = File::open(path).ok()?;
+    let mut f = moment::open(path).ok()?;
     f.seek(SeekFrom::Start(offset)).ok()?;
     let mut buf = vec![0u8; len];
     f.read_exact(&mut buf).ok()?;
@@ -219,7 +218,7 @@ fn nca_program_id(path: &Path, offset: u64, key: &[u8; 32]) -> Option<u64> {
 
 /// `header_key` from the first `prod.keys` that has it.
 pub fn header_key(files: &[PathBuf]) -> Option<[u8; 32]> {
-    files.iter().filter_map(|f| std::fs::read_to_string(f).ok()).find_map(|text| {
+    files.iter().filter_map(|f| moment::read_to_string(f).ok()).find_map(|text| {
         text.lines().find_map(|l| {
             let (k, v) = l.split_once('=')?;
             if !k.trim().eq_ignore_ascii_case("header_key") {
@@ -366,13 +365,13 @@ pub fn write_index(entries: &[IndexEntry]) -> Vec<u8> {
 
 fn read_index(emu: &Path) -> Result<Vec<IndexEntry>> {
     let p = index_dir(emu).join("0").join("imkvdb.arc");
-    parse_index(&std::fs::read(&p).with_context(|| crate::tr!("无法读取 {}", "Can't read {}", p.display()))?)
+    parse_index(&moment::read(&p).with_context(|| crate::tr!("无法读取 {}", "Can't read {}", p.display()))?)
 }
 
 /// The profile Ryujinx opened last (`system/Profiles.json`); the default
 /// profile when there is none.
 pub fn current_user(emu: &Path) -> (u64, u64) {
-    let v = std::fs::read_to_string(emu.join("system").join("Profiles.json")).ok().and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok());
+    let v = moment::read_to_string(emu.join("system").join("Profiles.json")).ok().and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok());
     let id = v
         .as_ref()
         .and_then(|v| v["last_opened"].as_str().filter(|s| parse_user(s).is_some()).or_else(|| v["profiles"][0]["user_id"].as_str()).map(str::to_string));
@@ -434,13 +433,13 @@ fn create_save_with_backup(emu: &Path, kind: SaveKind, title: u64, backups: &Pat
             arc.display()
         ));
     }
-    let mut entries = parse_index(&std::fs::read(&arc)?)?;
+    let mut entries = parse_index(&moment::read(&arc)?)?;
     let user = wanted_user(emu, kind);
     let id = match find_entry(&entries, title, kind, user) {
         Some(e) => e.save_id(),
         None => {
-            let last = std::fs::read(idx.join("0").join("lastPublishedId")).ok().filter(|b| b.len() >= 8).map(|b| u64_le(&b, 0)).unwrap_or(0);
-            let max_dir = std::fs::read_dir(saves_dir(emu))
+            let last = moment::read(idx.join("0").join("lastPublishedId")).ok().filter(|b| b.len() >= 8).map(|b| u64_le(&b, 0)).unwrap_or(0);
+            let max_dir = moment::read_dir(saves_dir(emu))
                 .map(|rd| {
                     rd.flatten()
                         .filter_map(|e| {
@@ -481,7 +480,7 @@ fn create_save_with_backup(emu: &Path, kind: SaveKind, title: u64, backups: &Pat
 /// The save sizes Ryujinx recorded for another save of the same game.
 fn sizes_like(emu: &Path, entries: &[IndexEntry], title: u64) -> Option<(u64, u64)> {
     entries.iter().filter(|e| e.in_user_space() && e.program() == title).find_map(|e| {
-        let b = std::fs::read(save_dir(emu, e.save_id()).join("ExtraData0")).ok()?;
+        let b = moment::read(save_dir(emu, e.save_id()).join("ExtraData0")).ok()?;
         (b.len() >= 0x70).then(|| (u64_le(&b, 0x58), u64_le(&b, 0x60))).filter(|&(d, j)| d > 0 && j > 0)
     })
 }
@@ -504,7 +503,7 @@ fn backup_index(idx: &Path, backups: &Path) -> Result<()> {
     for f in ["imkvdb.arc", "lastPublishedId"] {
         let src = idx.join("0").join(f);
         if src.is_file() {
-            std::fs::copy(&src, dir.join(f)).with_context(|| crate::tr!("无法备份 {}", "Can't back up {}", src.display()))?;
+            moment::copy(&src, dir.join(f)).with_context(|| crate::tr!("无法备份 {}", "Can't back up {}", src.display()))?;
         }
     }
     Ok(())
@@ -512,8 +511,8 @@ fn backup_index(idx: &Path, backups: &Path) -> Result<()> {
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     let tmp = path.with_extension("lntmp");
-    std::fs::write(&tmp, bytes).with_context(|| crate::tr!("无法写入 {}", "Can't write {}", tmp.display()))?;
-    std::fs::rename(&tmp, path).with_context(|| crate::tr!("无法写入 {}", "Can't write {}", path.display()))?;
+    moment::write(&tmp, bytes).with_context(|| crate::tr!("无法写入 {}", "Can't write {}", tmp.display()))?;
+    moment::rename(&tmp, path).with_context(|| crate::tr!("无法写入 {}", "Can't write {}", path.display()))?;
     Ok(())
 }
 
@@ -536,9 +535,7 @@ pub fn mirror_committed(committed: &Path) -> Result<()> {
         if e.file_type().is_dir() {
             std::fs::create_dir_all(&dest)?;
         } else if e.file_type().is_file() {
-            moment::before(What::Write, &dest)
-                .and_then(|()| std::fs::copy(e.path(), &dest))
-                .with_context(|| crate::tr!("无法写入 {}", "Can't write {}", dest.display()))?;
+            moment::copy(e.path(), &dest).with_context(|| crate::tr!("无法写入 {}", "Can't write {}", dest.display()))?;
         }
     }
     Ok(())
@@ -574,7 +571,7 @@ pub fn saves(emu: &Path) -> Vec<NxSave> {
 /// The game's name Ryujinx shows (`games/<title id>/gui/metadata.json`).
 pub fn game_name(emu: &Path, title: u64) -> Option<String> {
     let p = emu.join("games").join(format!("{title:016x}")).join("gui").join("metadata.json");
-    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(p).ok()?).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&moment::read_to_string(p).ok()?).ok()?;
     v["title"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
 }
 
@@ -614,7 +611,7 @@ pub fn yuzu_user_saves(user_dir: &Path) -> PathBuf {
 /// it is the default. Qt writes `/` on every system.
 fn yuzu_storage_dir(user_dir: &Path, key: &str) -> Option<PathBuf> {
     let value = |text: &str, k: &str| ini_value(text, "Data%20Storage", k).or_else(|| ini_value(text, "Data Storage", k));
-    let text = yuzu_settings_files(user_dir).iter().filter_map(|f| std::fs::read_to_string(f).ok()).find(|t| value(t, key).is_some())?;
+    let text = yuzu_settings_files(user_dir).iter().filter_map(|f| moment::read_to_string(f).ok()).find(|t| value(t, key).is_some())?;
     if value(&text, &format!("{key}\\default")).is_some_and(|v| v.eq_ignore_ascii_case("true")) {
         return None;
     }
@@ -638,7 +635,7 @@ fn yuzu_user_folder(user: (u64, u64)) -> String {
 /// The profiles in `profiles.dat`, in the emulator's order.
 pub fn yuzu_profiles(user_dir: &Path) -> Vec<(u64, u64)> {
     let p = yuzu_nand_dir(user_dir).join("system").join("save").join("8000000000000010").join("su").join("avators").join("profiles.dat");
-    std::fs::read(p).map(|b| parse_yuzu_profiles(&b)).unwrap_or_default()
+    moment::read(p).map(|b| parse_yuzu_profiles(&b)).unwrap_or_default()
 }
 
 /// `profiles.dat`: 0x10 bytes of padding, then up to 8 records of 0xC8
@@ -665,7 +662,7 @@ fn yuzu_config_dir(user_dir: &Path) -> PathBuf {
 fn yuzu_settings_files(user_dir: &Path) -> Vec<PathBuf> {
     let dir = yuzu_config_dir(user_dir);
     let mut files = vec![dir.join("qt-config.ini")];
-    if let Ok(rd) = std::fs::read_dir(&dir) {
+    if let Ok(rd) = moment::read_dir(&dir) {
         let mut more: Vec<PathBuf> =
             rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("ini")) && !files.contains(p)).collect();
         more.sort();
@@ -676,7 +673,7 @@ fn yuzu_settings_files(user_dir: &Path) -> Vec<PathBuf> {
 
 /// `current_user=<n>` in the `[System]` section of the emulator's settings.
 fn yuzu_current_index(user_dir: &Path) -> Option<usize> {
-    yuzu_settings_files(user_dir).iter().find_map(|f| ini_value(&std::fs::read_to_string(f).ok()?, "System", "current_user")?.parse().ok())
+    yuzu_settings_files(user_dir).iter().find_map(|f| ini_value(&moment::read_to_string(f).ok()?, "System", "current_user")?.parse().ok())
 }
 
 /// A value in a Qt-style `.ini` file.
@@ -706,7 +703,7 @@ pub fn yuzu_current_user(user_dir: &Path) -> Option<(u64, u64)> {
         return Some(profiles[i]);
     }
     let mut best: Option<((u64, u64), std::time::SystemTime)> = None;
-    for e in std::fs::read_dir(yuzu_saves_dir(user_dir)).into_iter().flatten().flatten() {
+    for e in moment::read_dir(yuzu_saves_dir(user_dir)).into_iter().flatten().flatten() {
         let Some(u) = parse_user(&e.file_name().to_string_lossy()).filter(|&u| u != (0, 0)) else { continue };
         let t = e.metadata().and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
         if best.is_none_or(|(_, bt)| t > bt) {
@@ -744,7 +741,7 @@ pub fn yuzu_saves(user_dir: &Path) -> Vec<NxSave> {
     owners.push((SaveKind::Device, (0, 0)));
     let mut out = Vec::new();
     for (kind, user) in owners {
-        let Ok(rd) = std::fs::read_dir(base.join(yuzu_user_folder(user))) else { continue };
+        let Ok(rd) = moment::read_dir(base.join(yuzu_user_folder(user))) else { continue };
         let mut found: Vec<NxSave> = rd
             .flatten()
             .filter(|e| e.path().is_dir())
@@ -763,7 +760,7 @@ pub fn yuzu_saves(user_dir: &Path) -> Vec<NxSave> {
 /// The game folders set in the emulator (`Paths\gamedirs\<n>\path` in its
 /// Qt settings), for finding the file that starts each game.
 pub fn yuzu_game_dirs(user_dir: &Path) -> Vec<PathBuf> {
-    let Ok(text) = std::fs::read_to_string(yuzu_config_dir(user_dir).join("qt-config.ini")) else { return Vec::new() };
+    let Ok(text) = moment::read_to_string(yuzu_config_dir(user_dir).join("qt-config.ini")) else { return Vec::new() };
     let mut out = Vec::new();
     let mut inside = false;
     for line in text.lines().map(str::trim) {

@@ -1,15 +1,18 @@
 //! Runs a story in a small world of its own, step by step, and stops at the
 //! first thing that is wrong. A story that went well so far gets an end: the
-//! cards are back, everybody is online, the background does its work, and
-//! then everybody starts the game and takes the cloud's saves when asked.
+//! cards are back, everybody is online and syncs, the background does its
+//! work, and then everybody starts the game and takes the cloud's saves when
+//! asked.
 //!
 //! One that says what makes no difference ([`Same`]) is told a second time
 //! without that, and must leave everybody where they were.
 
 use super::moments::Happens;
-use super::rules::{Done, Model, Rule, Wrong};
+use super::rules::{self, Done, Model, Rule, Wrong};
 use super::story::{told, Act, Group, Kind, Same, Side, Step, Story, Trouble, When, Who};
 use super::world::{Said, World};
+use ludonimbus_core::config::StoreMode;
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
 /// How a story went.
@@ -33,6 +36,10 @@ pub struct Ran {
     pub seen: Vec<Vec<(Group, When)>>,
     /// Who hadn't synced yet when a step began.
     pub new: Vec<Vec<usize>>,
+    /// Who left the saves to Steam when a step began, or when it was over.
+    pub steams: Vec<BTreeSet<usize>>,
+    /// Whether the user was asked something in a step.
+    pub asked: Vec<bool>,
 }
 
 struct Run {
@@ -45,6 +52,8 @@ struct Run {
     ending: Vec<String>,
     seen: Vec<Vec<(Group, When)>>,
     new: Vec<Vec<usize>>,
+    steams: Vec<BTreeSet<usize>>,
+    asked: Vec<bool>,
 }
 
 pub fn run(story: &Story) -> Ran {
@@ -76,15 +85,22 @@ fn without(same: Same, story: &Story) -> Story {
             let answered: Vec<usize> = (0..story.devices.len())
                 .filter(|n| story.steps.iter().any(|step| matches!(step, Step::Do { who, act: Act::Answer(_), .. } if who == n)))
                 .collect();
-            let looks = |who: &usize, act: &Act| *act == Act::Learn || (*act == Act::Look && !answered.contains(who));
-            story.steps.retain(|step| !matches!(step, Step::Do { who, act, .. } if looks(who, act)));
-            for step in &mut story.steps {
-                if let Step::Do { trouble, .. } = step {
-                    if matches!(trouble, Some((_, Trouble::Meanwhile(who, act))) if looks(who, act)) {
-                        *trouble = None;
-                    }
+            let looks = |who: usize, act: &Act| *act == Act::Learn || (*act == Act::Look && !answered.contains(&who));
+            let without = |step: Step| {
+                let Step::Do { who, act, trouble } = step else { return Some(step) };
+                let between = match &trouble {
+                    Some((_, Trouble::Meanwhile(who, act))) => Some((*who, act.clone())),
+                    _ => None,
+                };
+                match (looks(who, &act), between) {
+                    // What somebody does while one looks is done anyway.
+                    (true, Some((who, act))) if !looks(who, &act) => Some(Step::plain(who, act)),
+                    (true, _) => None,
+                    (false, Some((other, look))) if looks(other, &look) => Some(Step::plain(who, act)),
+                    (false, _) => Some(Step::Do { who, act, trouble }),
                 }
-            }
+            };
+            story.steps = std::mem::take(&mut story.steps).into_iter().filter_map(without).collect();
         }
         Same::Ids => {
             for n in 1..story.devices.len() {
@@ -103,7 +119,8 @@ fn without(same: Same, story: &Story) -> Story {
 fn tell(story: &Story, settled: bool) -> Ran {
     let world = World::new(story);
     let model = Model::new(&world, saves_in(story).iter().map(String::as_str));
-    let mut run = Run { world, model, devices: story.devices.clone(), done: vec![], log: vec![], ending: vec![], seen: vec![], new: vec![] };
+    let devices = story.devices.clone();
+    let mut run = Run { world, model, devices, done: vec![], log: vec![], ending: vec![], seen: vec![], new: vec![], steams: vec![], asked: vec![] };
     let (told, mut end) = (story.steps.len(), 0);
     let mut wrong = run.steps(&story.steps).err().map(|wrong| (wrong, run.done.len() - 1));
     if wrong.is_none() {
@@ -125,7 +142,7 @@ fn tell(story: &Story, settled: bool) -> Ran {
     }
     let rest = story.steps.iter().skip(run.done.len()).cloned();
     let story = Story { steps: run.done.iter().cloned().chain(rest).collect(), ..story.clone() };
-    Ran { story, end, wrong, log: run.log, ending: run.ending, seen: run.seen, new: run.new }
+    Ran { story, end, wrong, log: run.log, ending: run.ending, seen: run.seen, new: run.new, steams: run.steams, asked: run.asked }
 }
 
 /// Every save made in a story.
@@ -141,7 +158,7 @@ fn saves_in(story: &Story) -> Vec<String> {
         Step::Days(_) => vec![],
     });
     let saves = acts.flatten().filter_map(|act| match act {
-        Act::Play(save) => Some(save.clone()),
+        Act::Play(save) | Act::Pick(save) => Some(save.clone()),
         _ => None,
     });
     saves.chain(["o1".to_string()]).collect()
@@ -154,14 +171,22 @@ impl Run {
         Ok(())
     }
 
+    /// Who leaves the saves to Steam.
+    fn steams(&self) -> BTreeSet<usize> {
+        (0..self.devices.len()).filter(|&n| rules::mode(&self.world.devices[n]) == Some(StoreMode::Backup)).collect()
+    }
+
     fn step(&mut self, step: &Step) -> Result<(), Wrong> {
         self.new.push((0..self.devices.len()).filter(|&n| self.world.devices[n].now().state.last_synced_id.is_none()).collect());
+        let mut steams = self.steams();
         let Step::Do { who, act, trouble } = step else {
             let Step::Days(days) = step else { unreachable!() };
             self.world.days(*days);
             self.log.push(told(step, &self.devices));
             self.done.push(step.clone());
             self.seen.push(vec![]);
+            self.steams.push(steams);
+            self.asked.push(false);
             return Ok(());
         };
         let device = &self.world.devices[*who];
@@ -172,19 +197,26 @@ impl Run {
             let happens = match trouble {
                 Trouble::Offline => Happens::Offline,
                 Trouble::Fails => Happens::Fails,
+                Trouble::Held => Happens::Held,
                 Trouble::Refused => Happens::Refused,
                 Trouble::Ends => Happens::Ends,
                 Trouble::Meanwhile(other, act) => {
+                    let by_hand = matches!(act, Act::Play(_) | Act::Pick(_) | Act::Delete | Act::CardOut | Act::CardIn | Act::StopWaiting);
+                    let sets = matches!(act, Act::ByItself(_) | Act::Pause(_) | Act::KeepApart(_));
+                    let waits = other == who && !by_hand && !sets && *act != Act::Look;
                     let (other, act, says) = (self.world.devices[*other].clone(), act.clone(), first.clone());
-                    Happens::First(Box::new(move || {
+                    let act = Box::new(move || {
                         let said = std::thread::spawn(move || other.act(&act, None)).join().unwrap();
                         *says.lock().unwrap() = Some(said);
-                    }))
+                    });
+                    Happens::First { waits, act }
                 }
             };
             (when.clone(), happens)
         });
         let said = device.act(act, plan);
+        steams.extend(self.steams());
+        self.steams.push(steams);
         let first = first.lock().unwrap().take();
         let trouble = trouble.as_ref().and_then(|(_, t)| said.came.clone().map(|when| (when, t.clone())));
         let step = Step::Do { who: *who, act: act.clone(), trouble: trouble.clone() };
@@ -196,6 +228,7 @@ impl Run {
         };
         let before = self.model.map();
         let went = self.model.step(&self.world, &Done { who: *who, act, said: &said }, other.as_ref());
+        self.asked.push(said.asked.iter().any(|asked| !asked.before));
         let line = |what: String, came: String| if came.is_empty() { what } else { format!("{what}: {came}") };
         self.log.push(line(told(&step, &self.devices), self.model.told(&said)));
         if let Some(other) = other {
@@ -217,6 +250,12 @@ impl Run {
             }
             if self.world.devices[n].is_offline() {
                 self.step(&Step::plain(n, Act::Online))?;
+            }
+            if self.world.devices[n].is_paused() {
+                self.step(&Step::plain(n, Act::Pause(false)))?;
+            }
+            if self.world.devices[n].now().entry.as_ref().is_some_and(|game| !game.auto_sync) {
+                self.step(&Step::plain(n, Act::ByItself(true)))?;
             }
         }
         for n in everybody.clone().chain(everybody.clone()) {

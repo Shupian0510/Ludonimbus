@@ -20,8 +20,8 @@ use ludonimbus_core::discover::Found;
 use ludonimbus_core::games::{self, FoundChoice};
 use ludonimbus_core::snapshot::{SnapshotSummary, Trigger};
 use ludonimbus_core::switch::{self, SaveKind};
-use ludonimbus_core::sync::{self, Ctx, Outcome, Resolution, Seen, Status, StatusReport, Terms};
-use ludonimbus_core::{moment, paths, state, steam, steamcloud, versions};
+use ludonimbus_core::sync::{self, Ctx, Gate, Outcome, Resolution, Seen, Status, StatusReport, Terms};
+use ludonimbus_core::{moment, paths, pause, saveplaces, state, steam, steamcloud, versions};
 use serde_json::Value;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -107,6 +107,16 @@ impl std::fmt::Display for Here {
 fn write(path: &Path, bytes: impl AsRef<[u8]>) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, bytes).unwrap();
+}
+
+/// The game writes its saves into this folder.
+fn save(folder: &Path, save: &str) {
+    for old in fs::read_dir(folder).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "sav")) {
+        fs::remove_file(old).unwrap();
+    }
+    for file in files_of(save) {
+        write(&folder.join(file), text_of(save, file));
+    }
 }
 
 /// Moves a folder, if it is there, to where nothing is.
@@ -218,6 +228,11 @@ pub struct Said {
     pub page: Option<StatusReport>,
     /// The saves the game wrote, and what was there before.
     pub played: Option<(String, Here)>,
+    /// What was here once the user had done something by hand: deleted the
+    /// saves, taken the card out or put it back, stopped a sync, or left them
+    /// to Steam.
+    pub by_hand: Option<Here>,
+    pub stopped: Option<Stop>,
     pub steam: Option<Steam>,
     /// The version restored.
     pub restored: Option<String>,
@@ -232,6 +247,25 @@ pub struct Said {
     pub came: Option<When>,
 }
 
+/// What the user wants of a sync that is under way.
+#[derive(Debug, Clone)]
+pub enum Stop {
+    /// It leaves the saves here as they are: the game starts, or Steam keeps
+    /// them from now on.
+    Waiting,
+    /// It does nothing more at all. These files were in the cloud by then.
+    Syncing(BTreeSet<String>),
+    /// It sends nothing more of what is in the folder the saves were in.
+    There(BTreeSet<String>),
+}
+
+/// Where a device has the saves: the folder, and how the settings say it.
+#[derive(Debug, Clone)]
+struct Place {
+    folder: PathBuf,
+    patterns: Vec<String>,
+}
+
 /// What Steam's own cloud has of the game.
 #[derive(Default)]
 struct SteamCloud(Mutex<Option<String>>);
@@ -243,10 +277,10 @@ pub struct Device {
     /// Steam.
     home: PathBuf,
     dir: PathBuf,
-    /// The folder with the saves.
-    saves: PathBuf,
     /// What the game is here: its program, and where that keeps its saves.
     game: GameEntry,
+    /// Where they are now.
+    place: Arc<Mutex<Place>>,
     cloud: Arc<Memory>,
     scope: String,
     steam: Arc<SteamCloud>,
@@ -256,8 +290,12 @@ pub struct Device {
     /// The program ended during the sync after playing: the background sees
     /// that and does it.
     cut_short: Arc<AtomicBool>,
+    /// Adding the game was cut short.
+    half_added: Arc<AtomicBool>,
     /// The page that is open, and the saves here when it was made.
     page: Arc<Mutex<Option<(Here, StatusReport)>>>,
+    /// To stop waiting for the sync that is under way.
+    gate: Arc<Mutex<Option<Gate>>>,
     now: Arc<Mutex<Option<Arc<Now>>>>,
 }
 
@@ -316,6 +354,9 @@ impl Device {
         fs::create_dir_all(&saves).unwrap();
         let mut cfg = AppConfig::default();
         cfg.device.name = who.name.clone();
+        // Which device's file is read first goes by the ids: not by one made
+        // at random.
+        cfg.device.id = format!("d-{:0>26}", who.name.to_lowercase());
         cfg.language = "en".into();
         if tidy {
             cfg.retention.keep_recent = 1;
@@ -330,7 +371,7 @@ impl Device {
             who: who.clone(),
             home,
             dir,
-            saves,
+            place: Arc::new(Mutex::new(Place { folder: saves, patterns: game.saves.clone() })),
             game,
             cloud: cloud.clone(),
             scope: scope.to_string(),
@@ -338,7 +379,9 @@ impl Device {
             steam_base: Arc::default(),
             offline: Arc::default(),
             cut_short: Arc::default(),
+            half_added: Arc::default(),
             page: Arc::default(),
+            gate: Arc::default(),
             now: Arc::default(),
         };
         device.here(|| {
@@ -358,7 +401,8 @@ impl Device {
     /// ([`GameEntry::ludusavi_title`]). That is what tells two devices that
     /// they have the same game, whatever its id is on each.
     fn add(&self, card: Option<&CloudGame>) -> Result<()> {
-        let GameEntry { exe, adapter, saves, roots, .. } = self.game.clone();
+        let GameEntry { exe, adapter, .. } = self.game.clone();
+        let saves = self.place.lock().unwrap().patterns.clone();
         let added = match (self.who.kind, card) {
             // The console's own program writes down itself what it has.
             (Kind::Switch, _) => config::update(|c| {
@@ -376,9 +420,15 @@ impl Device {
                 let found = Found { name: GAME.into(), source: "emulator".into(), exe, adapter, saves: saves.clone(), ..Default::default() };
                 games::add_found(&found, FoundChoice::default())?
             }
-            (Kind::Pc | Kind::Snes9x, None) => games::add_custom(GAME, exe, saves.clone(), None, None)?,
+            (Kind::Pc | Kind::Snes9x, None) => games::add_custom(GAME, exe, saves, None, None)?,
         };
-        games::update_game(&added.key, |game| {
+        self.tells_of(&added.key)
+    }
+
+    /// What the user says of the game once it is added ([`Device::add`]).
+    fn tells_of(&self, key: &str) -> Result<()> {
+        let (saves, roots) = (self.place.lock().unwrap().patterns.clone(), self.game.roots.clone());
+        games::update_game(key, |game| {
             (game.key, game.saves, game.roots) = (self.who.key.clone(), saves, roots);
             if matches!(self.who.kind, Kind::Pc | Kind::Steam) {
                 game.ludusavi_title = Some(GAME.into());
@@ -406,15 +456,25 @@ impl Device {
         self.offline.load(Ordering::SeqCst)
     }
 
+    pub fn is_paused(&self) -> bool {
+        self.here(pause::is_paused)
+    }
+
+    /// Its save folder.
+    fn saves(&self) -> PathBuf {
+        self.place.lock().unwrap().folder.clone()
+    }
+
     /// What is in its save folder. What a restore that was cut short left
     /// there under other names doesn't count: no game reads it.
     pub fn read(&self) -> Here {
-        let entries = fs::read_dir(&self.saves).into_iter().flatten().flatten();
+        let folder = self.saves();
+        let entries = fs::read_dir(&folder).into_iter().flatten().flatten();
         let saves = entries.filter(|e| e.file_name().to_string_lossy().ends_with(".sav"));
         Here::of(saves.map(|e| {
             let text = fs::read_to_string(e.path()).unwrap();
             let (save, file) = text.trim_end().split_once('\n').unwrap_or_else(|| panic!("what is this: {text:?}"));
-            assert_eq!(e.file_name().to_string_lossy(), file, "in {}", self.saves.display());
+            assert_eq!(e.file_name().to_string_lossy(), file, "in {}", folder.display());
             (save.to_string(), file.to_string())
         }))
     }
@@ -423,7 +483,7 @@ impl Device {
     /// of them, and on Windows that takes most of the time.
     pub fn now(&self) -> Arc<Now> {
         let look = || {
-            let names = fs::read_dir(&self.saves).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned());
+            let names = fs::read_dir(self.saves()).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned());
             let beside = names.filter(|name| !name.ends_with(".sav")).collect();
             let key = &self.who.key;
             let (state, waiting, config) = self.here(|| (state::game(key), sync::pending_metas(key), config::load().unwrap()));
@@ -433,14 +493,9 @@ impl Device {
         self.now.lock().unwrap().get_or_insert_with(look).clone()
     }
 
-    /// The game writes its saves.
-    fn play(&self, save: &str) {
-        for old in fs::read_dir(&self.saves).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "sav")) {
-            fs::remove_file(old).unwrap();
-        }
-        for file in files_of(save) {
-            write(&self.saves.join(file), text_of(save, file));
-        }
+    /// The files in the cloud now.
+    fn in_cloud(&self) -> BTreeSet<String> {
+        self.cloud.paths().into_iter().collect()
     }
 
     /// The card with the saves is out.
@@ -451,13 +506,14 @@ impl Device {
     /// Does `act`; `plan`: what happens at one of its moments. Everything is
     /// looked at anew, as by a program that was just started.
     pub fn act(&self, act: &Act, plan: Option<(When, Happens)>) -> Said {
-        // Adding the game again was cut short: the user sees that it is gone
-        // and does it over.
-        if self.now().entry.is_none() {
-            self.here(|| self.add_again(None)).unwrap();
+        // Adding the game was cut short: the user sees that it is gone and
+        // does it over, or says the rest of it.
+        if self.half_added.swap(false, Ordering::SeqCst) {
+            let is_there = self.now().entry.is_some();
+            self.here(|| if is_there { self.tells_of(&self.who.key) } else { self.add_again(None) }).unwrap();
         }
         self.now.lock().unwrap().take();
-        let moments = Moments::new([&self.home, &self.dir, &self.saves], &self.who.key, self.is_offline(), plan);
+        let moments = Moments::new([&self.home, &self.dir, &self.saves()], &self.who.key, self.is_offline(), plan);
         let said = RefCell::new(Said::default());
         let watch = moments.clone();
         let done = panic::catch_unwind(AssertUnwindSafe(|| {
@@ -472,8 +528,10 @@ impl Device {
                 (text, string) => said.panicked = Some(string.cloned().or(text.map(|t| t.to_string())).unwrap_or_default()),
             },
         }
-        if *act == Act::Exit {
-            self.cut_short.store(said.ended, Ordering::SeqCst);
+        match act {
+            Act::Exit => self.cut_short.store(said.ended, Ordering::SeqCst),
+            Act::AddAgain | Act::Import => self.half_added.store(said.ended || said.error.is_some(), Ordering::SeqCst),
+            _ => {}
         }
         (said.seen, said.came) = (moments.seen(), moments.came());
         said
@@ -501,9 +559,27 @@ impl Device {
             said.borrow_mut().outcome = Some(out);
         };
         match act {
-            Act::Play(save) => {
-                said.borrow_mut().played = Some((save.clone(), self.read()));
-                self.play(save);
+            Act::Play(name) => {
+                said.borrow_mut().played = Some((name.clone(), self.read()));
+                save(&self.saves(), name);
+            }
+            Act::Pick(name) => {
+                // An emulator's saves are where that says, and a Steam game's
+                // where Steam's own cloud looks for them.
+                if self.who.kind != Kind::Pc {
+                    return idle();
+                }
+                let (was, at) = (self.saves(), self.read());
+                let folder = was.with_file_name(format!("{GAME} with {name}"));
+                save(&folder, name);
+                saveplaces::change(key, Some(&was), &folder)?;
+                let patterns = config::load()?.require_game(key)?.saves.clone();
+                *self.place.lock().unwrap() = Place { folder, patterns };
+                // A card that is out comes back to where nobody looks.
+                put(&self.dir.join("card"), &self.dir.join("a card from before"));
+                let mut said = said.borrow_mut();
+                said.played = Some((name.clone(), at));
+                said.stopped = Some(Stop::There(self.in_cloud()));
             }
             Act::Launch(side) => {
                 let (ctx, game) = open()?;
@@ -512,12 +588,18 @@ impl Device {
                     said.borrow_mut().steam = self.steam_at_launch();
                     return Ok(());
                 }
+                if !game.auto_sync {
+                    return idle();
+                }
                 self.sync(&ctx, &game, *side, Trigger::PreLaunch, said)?;
             }
             Act::Exit => {
                 let (ctx, game) = open()?;
                 if game.backup_only() {
                     self.steam_at_exit();
+                }
+                if !game.auto_sync {
+                    return idle();
                 }
                 came(sync::sync(&ctx, &game, Resolution::Auto, Trigger::AutoExit)?);
             }
@@ -527,7 +609,13 @@ impl Device {
             }
             Act::SyncAll => {
                 let (ctx, game) = open()?;
+                if !game.auto_sync {
+                    return idle();
+                }
                 came(sync::upload(&ctx, &game)?);
+                // What the app lists the game with then.
+                let (ctx, game) = open()?;
+                self.look(&ctx, &game, said);
             }
             Act::Background => {
                 let (ctx, _) = open()?;
@@ -578,6 +666,9 @@ impl Device {
             }
             Act::Checkpoint => {
                 let (ctx, game) = open()?;
+                if !game.auto_sync {
+                    return idle();
+                }
                 sync::checkpoint(&ctx, &game, Terms { quiet: std::time::Duration::ZERO, largest: 1 << 30 }, None)?;
             }
             Act::Restore(save) => {
@@ -586,24 +677,52 @@ impl Device {
                 said.borrow_mut().restored = Some(save.clone());
                 came(sync::restore(&ctx, &game, &id)?);
             }
-            Act::Delete => match self.is_out() {
-                true => return idle(),
-                false => fs::remove_dir_all(&self.saves).or_else(|_| idle())?,
-            },
-            Act::CardOut => match self.is_out() {
-                true => return idle(),
-                false => {
-                    put(&self.saves, &self.dir.join("card"));
-                    put(&self.dir.join("under the card"), &self.saves);
+            Act::Delete | Act::CardOut | Act::CardIn => {
+                let [card, under] = ["card", "under the card"].map(|name| self.dir.join(name));
+                let saves = self.saves();
+                match (act, self.is_out()) {
+                    (Act::CardIn, true) => {
+                        put(&saves, &under);
+                        put(&card, &saves);
+                    }
+                    (Act::CardOut, false) => {
+                        put(&saves, &card);
+                        put(&under, &saves);
+                    }
+                    (Act::Delete, false) if saves.exists() => fs::remove_dir_all(&saves)?,
+                    _ => return idle(),
                 }
-            },
-            Act::CardIn => match self.is_out() {
-                false => return idle(),
-                true => {
-                    put(&self.saves, &self.dir.join("under the card"));
-                    put(&self.dir.join("card"), &self.saves);
+                said.borrow_mut().by_hand = Some(self.read());
+            }
+            Act::ByItself(on) => {
+                games::update_game(key, |game| {
+                    game.auto_sync = *on;
+                    Ok(())
+                })?;
+                if !on {
+                    let mut said = said.borrow_mut();
+                    said.by_hand = Some(self.read());
+                    said.stopped = Some(Stop::Syncing(self.in_cloud()));
                 }
-            },
+            }
+            Act::Pause(on) => {
+                if pause::is_paused() == *on {
+                    return idle();
+                }
+                match on {
+                    true => pause::pause().map(drop)?,
+                    false => pause::resume().map(drop)?,
+                }
+            }
+            // It can't be stopped while it replaces the saves: that is quick.
+            Act::StopWaiting => {
+                if !self.gate.lock().unwrap().as_ref().is_some_and(Gate::give_up) {
+                    return idle();
+                }
+                let mut said = said.borrow_mut();
+                said.by_hand = Some(self.read());
+                said.stopped = Some(Stop::Waiting);
+            }
             Act::Offline => self.offline.store(true, Ordering::SeqCst),
             Act::Online => self.offline.store(false, Ordering::SeqCst),
             Act::AddAgain => {
@@ -652,6 +771,9 @@ impl Device {
                 }
                 steamcloud::hand_back(&ctx, key)?;
                 steam_switch(&self.dir.join("Steam"), true);
+                let mut said = said.borrow_mut();
+                said.by_hand = Some(self.read());
+                said.stopped = Some(Stop::Waiting);
             }
             Act::KeepApart(on) => config::update(|c| {
                 c.independent_saves = *on;
@@ -672,7 +794,7 @@ impl Device {
         Ok(())
     }
 
-    /// The game's page is made, and stays open.
+    /// The game's page is made, or its line in the list, and stays open.
     fn look(&self, ctx: &Ctx, game: &GameEntry, said: &RefCell<Said>) {
         let here = self.read();
         let page = sync::check(ctx, game);
@@ -683,12 +805,22 @@ impl Device {
 
     /// A sync that can ask which saves to go on from. The user answers for
     /// what they are shown; when that changed meanwhile, they are asked again.
+    /// One they don't wait for asks nothing: the game has started.
     fn sync(&self, ctx: &Ctx, game: &GameEntry, side: Option<Side>, trigger: Trigger, said: &RefCell<Said>) -> Result<()> {
-        let auto = || sync::sync(ctx, game, Resolution::Auto, trigger);
-        let mut out = auto()?;
+        let sync = |choice: Resolution| {
+            let gate = Gate::new();
+            *self.gate.lock().unwrap() = Some(gate.clone());
+            let done = sync::sync_with(ctx, game, choice, trigger, &gate);
+            self.gate.lock().unwrap().take();
+            anyhow::Ok((done?, !gate.given_up()))
+        };
+        let (mut out, mut waits) = sync(Resolution::Auto)?;
         for _ in 0..3 {
             said.borrow_mut().outcome = Some(out.clone());
             let Outcome::Conflict { cloud, local_hash, .. } = &out else { return Ok(()) };
+            if !waits {
+                return Ok(());
+            }
             said.borrow_mut().asked.push(Asked { mine: self.read(), shown: cloud.id.clone(), took: side, done: None, before: false });
             let seen = Some(Seen { cloud: cloud.id.clone(), local: local_hash.clone() });
             let choice = match side {
@@ -696,12 +828,12 @@ impl Device {
                 Some(Side::Cloud) => Resolution::UseCloud(seen),
                 Some(Side::Own) => Resolution::UseLocal(seen),
             };
-            let done = sync::sync(ctx, game, choice, trigger)?;
+            let (done, waited) = sync(choice)?;
             if let Some(asked) = said.borrow_mut().asked.last_mut() {
                 asked.done = Some(done.clone());
             }
             match done {
-                Outcome::Changed { .. } => out = auto()?,
+                Outcome::Changed { .. } if waited => (out, waits) = sync(Resolution::Auto)?,
                 done => {
                     said.borrow_mut().outcome = Some(done);
                     return Ok(());
@@ -731,7 +863,7 @@ impl Device {
                 None
             }
             (Here::Nothing | Here::One(_), Some(has)) => {
-                self.play(&has);
+                save(&self.saves(), &has);
                 Some(Steam::Brought(has))
             }
             _ => return None,
@@ -792,6 +924,8 @@ pub fn hash(text: &str) -> String {
 pub struct World {
     pub cloud: Arc<Memory>,
     pub devices: Vec<Device>,
+    /// Old versions are let go soon.
+    pub tidy: bool,
     _dir: tempfile::TempDir,
 }
 
@@ -845,7 +979,7 @@ impl World {
             let said = device.act(&Act::ToSync, None);
             assert!(said.error.is_none() && !said.idle, "{said:?}");
         }
-        World { cloud, devices, _dir: dir }
+        World { cloud, devices, tidy: story.tidy, _dir: dir }
     }
 
     /// So many days go by: every time in the cloud and in what the devices

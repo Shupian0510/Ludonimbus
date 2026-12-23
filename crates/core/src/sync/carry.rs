@@ -28,7 +28,7 @@ use crate::cloud::{packs, Cloud, OpenLine};
 use crate::config::GameEntry;
 use crate::snapshot::{self, LocalState};
 use crate::state::{self, GameState};
-use crate::{converted, paths};
+use crate::{converted, moment, paths};
 use anyhow::{bail, Result};
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -36,7 +36,7 @@ use std::path::PathBuf;
 /// The manifest of the version this device is at on the game's line, when
 /// this device kept it ([`remember_base`]).
 pub(super) fn known_base(key: &str, st: &GameState) -> Option<Manifest> {
-    let manifest: Manifest = serde_json::from_slice(&std::fs::read(base_file(key)).ok()?).ok()?;
+    let manifest: Manifest = serde_json::from_slice(&moment::read(base_file(key)).ok()?).ok()?;
     (Some(&manifest.id) == st.last_synced_id.as_ref()).then_some(manifest)
 }
 
@@ -104,12 +104,12 @@ pub(super) fn carry(
             let only: Vec<String> = theirs.iter().map(|f| f.path.clone()).collect();
             let got = saves::fetch(cloud.files(), place, view, from, Some(&only), &work.join("files"), &work.join("packs")).and_then(|_| {
                 // Only the version at hand is kept.
-                let _ = std::fs::remove_dir_all(carried_dir(&game.key));
+                let _ = moment::remove_dir_all(carried_dir(&game.key));
                 std::fs::create_dir_all(carried_dir(&game.key))?;
-                std::fs::rename(work.join("files"), &dir)?;
+                moment::rename(work.join("files"), &dir)?;
                 Ok(())
             });
-            let _ = std::fs::remove_dir_all(&work);
+            let _ = moment::remove_dir_all(&work);
             got?;
             log(format!("{}: fetched {} file(s) this device doesn't hold from {} to carry over", game.key, theirs.len(), from.id));
             have = theirs.iter().filter_map(|f| kept(f)).collect();
@@ -310,7 +310,7 @@ pub fn carried_for(cloud: &Cloud, game: &GameEntry, line: &OpenLine, from: Optio
     let (refs, files) = carry(Some(cloud), game, Some((&line.place, view)), &manifest, &[], true)?;
     let mut content = Vec::with_capacity(files.len());
     for f in files {
-        content.push((f.path.clone(), std::fs::read(&f.source)?));
+        content.push((f.path.clone(), moment::read(&f.source)?));
     }
     Ok((refs, content))
 }

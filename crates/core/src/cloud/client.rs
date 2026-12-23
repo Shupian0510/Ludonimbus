@@ -47,7 +47,7 @@ use super::{upgrade, AccountInfo, CloudGame, DeviceInfo};
 use crate::config::{self, AppConfig, GameEntry};
 use crate::snapshot::{SnapshotMeta, SnapshotSummary};
 use crate::state::{self, CloudSeen, GameState, LineRef};
-use crate::{logger, paths, util};
+use crate::{logger, moment, paths, util};
 use anyhow::{anyhow, bail, Result};
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
@@ -213,7 +213,7 @@ fn line_file(key: &str) -> PathBuf {
 
 /// Forget everything remembered about the cloud (another one was connected).
 pub fn forget() {
-    let _ = std::fs::remove_dir_all(lines_dir());
+    let _ = moment::remove_dir_all(lines_dir());
     let _ = state::update(|s| {
         s.cloud = CloudSeen::default();
         for g in s.games.values_mut() {
@@ -1263,7 +1263,7 @@ impl Cloud {
     }
 
     fn kept_cache(key: &str, place: &Place) -> LineCache {
-        std::fs::read(line_file(key))
+        moment::read(line_file(key))
             .ok()
             .and_then(|b| serde_json::from_slice::<KeptLine>(&b).ok())
             .filter(|k| k.dirs == place.dirs)
@@ -1342,7 +1342,7 @@ impl Cloud {
         let files = work.join("files");
         let result = saves::fetch(&self.store, &line.place, &line.view, &manifest, None, &files, &work.join("packs"))
             .and_then(|_| crate::snapshot::zip_dir(&files, &meta, dest));
-        let _ = std::fs::remove_dir_all(&work);
+        let _ = moment::remove_dir_all(&work);
         result
     }
 

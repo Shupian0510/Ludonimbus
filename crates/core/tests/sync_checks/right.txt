@@ -226,3 +226,214 @@ Bob: Pc sky
   Bob plays b4
   Bob exits
   Ann launches
+
+暂停自动同步的时候玩了两次，恢复以后都传上去，别的设备接着最后那份玩
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Ann pauses auto-sync
+  Ann plays a2
+  Ann exits
+  Ann launches
+  Ann plays a4
+  Ann exits
+  Ann looks
+  Ann resumes auto-sync
+  Ann works in the background
+  Ann looks
+  Bob launches
+
+存档文件夹搬了家，在那边接着玩过。换过去以后传上去，别的设备接着玩
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Ann picks the folder with a2
+  Ann looks
+  Ann exits
+  Bob launches
+  Bob plays b4
+  Bob exits
+  Ann launches
+
+等着上传的清单有一次读不出，不能说成已经上传
+Ann: Pc sky
+  Ann plays a1
+  Ann exits; at read pending/<id>.json: fails
+
+清理旧版本时，两份并列最新的都留着
+Old versions are let go soon.
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob goes offline
+  Bob plays b2
+  Bob exits
+  40 days pass
+  Bob comes online
+  Bob deletes its saves
+  Ann plays a4
+  Ann exits; at put version: Bob works in the background
+
+关掉「新游戏自动同步」的设备，加进来的游戏自己玩自己的，不来问，也不取别人的
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob keeps games apart
+  Bob plays b2
+  Bob exits
+  Bob launches, takes the cloud's
+
+关掉和 Switch 的同步以后，模拟器和 Switch 各玩各的，不来问，也不取另一边的
+Ann: Switch sky
+Bob: Eden sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob turns Switch off
+  Bob plays b2
+  Bob exits
+  Ann plays a4
+  Ann exits
+  Bob launches, takes the cloud's
+
+清理旧版本时，手动留的备份不动
+Old versions are let go soon.
+Ann: Pc sky
+  Ann plays a1
+  Ann keeps its saves
+  Ann plays a2
+  Ann exits
+  40 days pass
+  Ann plays a3
+  Ann exits
+
+上传到一半程序被结束，接着玩以后照常上传，不用在自己的两份里选
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Ann plays a2
+  Ann exits; at write lines/<game>.base.json: the program ends
+  Ann plays a3
+  Ann exits
+  Bob launches
+
+添加只在云端的游戏时，这台已经有自己的存档：不会换掉，启动时再问
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob plays b2
+  Bob adds the game from the cloud
+  Bob looks
+
+模拟器第一次启动就找到 Switch 的存档，接着它玩，Switch 再接着模拟器的
+Ann: Switch sky
+Bob: Eden sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob plays b2
+  Bob exits
+  Ann launches
+
+别的设备已经有新进度时，「玩的时候也备份」先不传，玩完再问
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Ann plays a2
+  Ann exits
+  Bob plays b2
+  Bob uploads while playing
+  Bob exits
+
+别的设备已经有新进度时，手动备份的这份放在旁边，不当成最新
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Ann plays a2
+  Ann exits
+  Bob plays b2
+  Bob keeps its saves
+  Ann launches
+
+换到的存档文件夹里正好是云端最新的那份：不用问
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Ann plays a2
+  Ann exits
+  Bob picks the folder with a2
+  Bob looks
+  Bob launches
+
+启动前正等着另一次同步做完，这时关掉了和 Switch 的同步：按新的设置做，不去取 Switch 的
+Ann: Switch sky
+Bob: Eden sky-9
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Ann plays a2
+  Ann exits
+  Bob launches; at lock locks/sync-<game>.lock: Bob turns Switch off
+  Bob plays b3
+  Bob exits
+
+断网玩的还在等，先打开再关掉和 Switch 的同步：等着的先传到自己的线上，回来时不用问
+Ann: Switch sky
+Bob: Eden sky
+  Bob plays b1
+  Bob exits
+  Ann plays a1
+  Ann exits
+  Bob goes offline
+  Bob plays b2
+  Bob exits
+  Bob comes online
+  Bob reads the cards
+  Bob turns Switch on
+  Bob launches, keeps its own
+  Bob turns Switch off
+  Bob plays b3
+  Bob exits
+
+断网玩的还在等，就关掉和 Switch 的同步：等着的先传给 Switch
+Ann: Switch sky
+Bob: Eden sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob goes offline
+  Bob plays b2
+  Bob exits
+  Bob comes online
+  Bob reads the cards
+  Bob turns Switch off
+  Bob plays b3
+  Bob exits
+  Ann launches
+
+别的设备刚传完就被结束，启动前恰好读不出最新的那一份：说连不上云端，不能说没有要做的
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Ann plays a2
+  Ann exits; at put index: the program ends
+  Bob launches; at read version: fails
+  Bob plays b3
+  Bob exits

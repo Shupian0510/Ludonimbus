@@ -122,6 +122,17 @@ pub enum Act {
     KeepApart(bool),
     /// Syncing with another version of the game is turned on or off.
     Turn(Kind, bool),
+    /// The game's saves are synced by themselves from now on, or not any more.
+    ByItself(bool),
+    /// Syncing is paused on this device, or goes on.
+    Pause(bool),
+    /// The user says on the game's page that its saves are in another folder.
+    /// This one is there: played after the last that was played here, or a
+    /// copy of one there was before.
+    Pick(String),
+    /// The user doesn't wait for the sync before playing any longer: the game
+    /// starts while it is still under way.
+    StopWaiting,
 }
 
 /// What happens at a moment of a step.
@@ -129,8 +140,11 @@ pub enum Act {
 pub enum Trouble {
     /// From here on, the cloud can't be reached for the rest of the step.
     Offline,
-    /// It fails: a request for want of a connection, once, or a file.
+    /// It fails, once: a request for want of a connection, or a file.
     Fails,
+    /// Another program has the file: nothing can be done with it, or with what
+    /// is in it, for the rest of the step.
+    Held,
     /// The cloud turns the request down, and waiting won't help.
     Refused,
     /// The program ends: it is killed, or the computer is turned off.
@@ -236,7 +250,7 @@ impl FromStr for Kind {
 }
 
 /// The acts that are always said in the same words.
-const WORDS: [(&str, Act); 30] = [
+const WORDS: [(&str, Act); 35] = [
     ("launches", Act::Launch(None)),
     ("launches, takes the cloud's", Act::Launch(Some(Side::Cloud))),
     ("launches, keeps its own", Act::Launch(Some(Side::Own))),
@@ -267,12 +281,18 @@ const WORDS: [(&str, Act); 30] = [
     ("turns Switch off", Act::Turn(Kind::Switch, false)),
     ("turns Ryujinx on", Act::Turn(Kind::Ryujinx, true)),
     ("turns Ryujinx off", Act::Turn(Kind::Ryujinx, false)),
+    ("turns auto-sync on", Act::ByItself(true)),
+    ("turns auto-sync off", Act::ByItself(false)),
+    ("pauses auto-sync", Act::Pause(true)),
+    ("resumes auto-sync", Act::Pause(false)),
+    ("stops waiting", Act::StopWaiting),
 ];
 
 impl Display for Act {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
             Act::Play(save) => write!(f, "plays {save}"),
+            Act::Pick(save) => write!(f, "picks the folder with {save}"),
             Act::Restore(save) => write!(f, "restores {save}"),
             Act::Turn(kind, on) => write!(f, "turns {kind} {}", if *on { "on" } else { "off" }),
             act => f.write_str(WORDS.iter().find(|(_, a)| a == act).map_or("does something", |(words, _)| words)),
@@ -289,6 +309,7 @@ impl FromStr for Act {
         let words: Vec<&str> = s.split(' ').collect();
         match words[..] {
             ["plays", save] => Ok(Act::Play(save.to_string())),
+            ["picks", "the", "folder", "with", save] => Ok(Act::Pick(save.to_string())),
             ["restores", save] => Ok(Act::Restore(save.to_string())),
             ["turns", kind, on @ ("on" | "off")] => Ok(Act::Turn(kind.parse()?, on == "on")),
             _ => bail!("nobody does this: {s:?}"),
@@ -332,6 +353,7 @@ pub fn told(step: &Step, devices: &[Who]) -> String {
             let what = match trouble {
                 Trouble::Offline => "offline".to_string(),
                 Trouble::Fails => "fails".to_string(),
+                Trouble::Held => "held".to_string(),
                 Trouble::Refused => "refused".to_string(),
                 Trouble::Ends => "the program ends".to_string(),
                 Trouble::Meanwhile(other, act) => format!("{} {act}", name(other)),
@@ -360,6 +382,7 @@ pub fn step(s: &str, devices: &[Who]) -> Result<Step> {
     let what = match what {
         "offline" => Trouble::Offline,
         "fails" => Trouble::Fails,
+        "held" => Trouble::Held,
         "refused" => Trouble::Refused,
         "the program ends" => Trouble::Ends,
         other => done(other).map(|(who, act)| Trouble::Meanwhile(who, act))?,
@@ -460,8 +483,10 @@ Dan: Steam sky, synced
   Ann exits; at put version: Bob launches
   Bob launches, takes the cloud's; at after put version #2: the program ends
   Bob syncs; at read index #?: fails
+  Bob exits; at own file #3: held
   Cat restores a1; at request #13: refused
   Bob turns Eden off
+  Bob picks the folder with b2
   40 days pass
   Bob puts the card back
 ";
