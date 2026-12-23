@@ -13,6 +13,7 @@ use crate::cloud::saves::{self, Draft, Place};
 use crate::cloud::v2::{self, FileRef, IndexEntry, Manifest, Origin};
 use crate::cloud::{self, library, line, packs, OpenLine};
 use crate::config::{self, GameEntry};
+use crate::moment;
 use crate::paths;
 use crate::snapshot::{self, LocalState, SnapshotMeta, Trigger};
 use crate::state::{self, GameState};
@@ -538,10 +539,10 @@ pub(super) fn queue_aside(key: &str, dir: &Path, m: &Manifest, left_out: &[Strin
     std::fs::create_dir_all(&queue)?;
     for e in std::fs::read_dir(dir)?.flatten() {
         if e.file_type()?.is_file() && e.file_name() != manifest.as_str() {
-            std::fs::rename(e.path(), queue.join(e.file_name()))?;
+            moment::rename(&e.path(), &queue.join(e.file_name()))?;
         }
     }
-    std::fs::rename(dir.join(&manifest), queue.join(&manifest))?;
+    moment::rename(&dir.join(&manifest), &queue.join(&manifest))?;
     match m.is_side() {
         true => state::update_game(key, |g| waits(g, &m.id)),
         false => made_here(key, m, left_out),

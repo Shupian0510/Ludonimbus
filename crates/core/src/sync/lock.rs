@@ -9,7 +9,7 @@ use super::run::sync_with;
 use super::{log, Ctx, Outcome, Resolution};
 use crate::lockfile::FileLock;
 use crate::snapshot::Trigger;
-use crate::{paths, util};
+use crate::{moment, paths, util};
 use anyhow::Result;
 use chrono::Utc;
 use serde::Serialize;
@@ -161,7 +161,7 @@ pub fn backlog(key: &str) -> Option<Backlog> {
 }
 
 pub(super) fn settle_owed(key: &str) {
-    if std::fs::remove_file(owed_file(key)).is_ok() {
+    if moment::remove_file(&owed_file(key)).is_ok() {
         log(format!("{key}: the sync after playing is done"));
     }
 }

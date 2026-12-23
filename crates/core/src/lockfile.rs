@@ -29,6 +29,7 @@
 //! lock file after 30 s and removes it when done; that can't be changed in
 //! a version already out, and lasts only until it is closed.
 
+use crate::moment::{self, What};
 use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 use std::fs::{File, TryLockError};
@@ -95,6 +96,7 @@ impl FileLock {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
+        moment::before(What::Lock, path)?;
         // A guard that can't be opened leaves the lock file alone, which
         // says what is wrong with the folder when it can't be created either.
         let mut guard = std::fs::OpenOptions::new().write(true).create(true).truncate(false).open(guard_path(path)).ok();

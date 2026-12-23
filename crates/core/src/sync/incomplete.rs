@@ -14,6 +14,7 @@ use crate::cloud::line::LineView;
 use crate::cloud::saves::{self, Place};
 use crate::cloud::v2::{self, FileRef, IndexEntry, Manifest};
 use crate::cloud::{self, packs, Cloud, OpenLine};
+use crate::moment::{self, What};
 use crate::snapshot::{self, LocalState, SnapshotMeta};
 use crate::{paths, state};
 use anyhow::{anyhow, bail, Result};
@@ -29,10 +30,14 @@ pub(super) fn keep_local_copy(key: &str, manifest: &Manifest) -> Result<()> {
     for pack in manifest.packs() {
         let zip = queue.join(format!("{pack}.zip"));
         if zip.is_file() {
-            std::fs::copy(&zip, dir.join(format!("{pack}.zip")))?;
+            let copy = dir.join(format!("{pack}.zip"));
+            moment::before(What::Write, &copy)?;
+            std::fs::copy(&zip, copy)?;
         }
     }
-    std::fs::write(dir.join(format!("{}.json", manifest.id)), serde_json::to_vec_pretty(manifest)?)?;
+    let json = dir.join(format!("{}.json", manifest.id));
+    moment::before(What::Write, &json)?;
+    std::fs::write(json, serde_json::to_vec_pretty(manifest)?)?;
     // What couldn't be uploaded complete stays until the user dismisses it.
     let unsent: Vec<String> = state::game(key).unsent.into_iter().map(|u| format!("{}.json", u.id)).collect();
     let mut kept: Vec<_> = std::fs::read_dir(&dir)?

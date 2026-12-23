@@ -1,3 +1,4 @@
+use crate::moment::{self, What};
 use anyhow::{Context, Result};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -33,14 +34,15 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
 fn write_replacing(path: &Path, bytes: &[u8], private: bool) -> Result<()> {
     let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     std::fs::create_dir_all(parent).with_context(|| crate::tr!("无法创建目录 {}", "Can't create the folder {}", parent.display()))?;
+    moment::before(What::Write, path).with_context(|| crate::tr!("无法写入 {}", "Can't write {}", path.display()))?;
     let (tmp, mut file) = create_temp(path, private).with_context(|| crate::tr!("无法写入 {}", "Can't write {}", path.display()))?;
-    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    let written = file.write_all(bytes).and_then(|()| flush(&file));
     drop(file);
     if let Err(e) = written {
         let _ = std::fs::remove_file(&tmp);
         return Err(anyhow::Error::new(e).context(crate::tr!("无法写入 {}", "Can't write {}", tmp.display())));
     }
-    if let Err(e) = rename_retrying(&tmp, path) {
+    if let Err(e) = moment::before(What::Swap, path).and_then(|()| rename_retrying(&tmp, path)) {
         let _ = std::fs::remove_file(&tmp);
         return Err(anyhow::Error::new(e).context(crate::tr!("无法替换 {}", "Can't replace {}", path.display())));
     }
@@ -51,6 +53,16 @@ fn write_replacing(path: &Path, bytes: &[u8], private: bool) -> Result<()> {
         let _ = dir.sync_all();
     }
     Ok(())
+}
+
+/// Flushes a file to the disk. Not one in a data folder that a test has for
+/// itself ([`crate::paths::with_data_dir`]): such tests write a hundred
+/// thousand files and can't tell whether they were flushed.
+fn flush(file: &std::fs::File) -> std::io::Result<()> {
+    match crate::paths::own_data_dir() {
+        Some(_) => Ok(()),
+        None => file.sync_all(),
+    }
 }
 
 /// A new temporary file beside `path`: `<name>.<process>-<n>.lntmp`, ending
@@ -98,6 +110,7 @@ fn rename_retrying(from: &Path, to: &Path) -> std::io::Result<()> {
 /// violation. Tried again for up to about two seconds. A file that isn't
 /// there is reported at once (`ErrorKind::NotFound`).
 pub fn read_retrying(path: &Path) -> std::io::Result<Vec<u8>> {
+    moment::before(What::Read, path)?;
     retrying(Duration::from_secs(2), || std::fs::read(path))
 }
 

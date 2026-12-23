@@ -8,7 +8,7 @@
 //! next time it is read ([`load`]): no sign-in to repeat, no library to
 //! add again, and the device stays the same device to its cloud.
 
-use crate::{lockfile::FileLock, paths, util};
+use crate::{lockfile::FileLock, moment, paths, util};
 use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -768,7 +768,7 @@ impl Files {
             // Another device's copy (one this configuration took the place
             // of without it being put back) isn't written over.
             if self.copy().is_some_and(|c| c.device.id != cfg.device.id) {
-                let _ = std::fs::rename(&self.last, &self.before);
+                let _ = moment::rename(&self.last, &self.before);
             }
             if let Err(e) = util::atomic_write(&self.last, &bytes) {
                 crate::logger::log("app", format!("the copy of config.json wasn't written: {e:#}"));
@@ -776,7 +776,7 @@ impl Files {
         } else if self.copy().is_some_and(|c| c.device.id == cfg.device.id) {
             // The user disconnected the cloud and removed the last game:
             // nothing of it stays behind.
-            let _ = std::fs::remove_file(&self.last);
+            let _ = moment::remove_file(&self.last);
         }
         Ok(())
     }

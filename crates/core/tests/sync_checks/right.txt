@@ -1,0 +1,228 @@
+// What must go right. How to add to it: docs/testing.md.
+
+三台轮流玩，每一台都直接接着上一台的
+Ann: Pc sky
+Bob: Pc sky
+Cat: Pc sky-9
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob plays b2
+  Bob exits
+  Cat launches
+  Cat plays c3
+  Cat exits
+  Ann launches
+  Ann plays a4
+  Ann exits
+  Cat launches
+  Bob launches
+
+中间的版本都清理掉以后，很久没开的那台照样直接接着玩
+Old versions are let go soon.
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob plays b2
+  Bob exits
+  Ann launches
+  Ann plays a4
+  Ann exits
+  100 days pass
+  Ann plays a5
+  Ann exits
+  100 days pass
+  Ann plays a7
+  Ann exits
+  Bob launches
+  Bob plays b8
+  Bob exits
+  Ann launches
+
+清理以后，两台都有新进度的照样要问
+Old versions are let go soon.
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Ann plays a2
+  Ann exits
+  100 days pass
+  Ann plays a4
+  Ann exits
+  Bob plays b5
+  Bob launches, keeps its own
+  Ann launches
+
+取回的文件都换好了名字、旧的还没删的时候被结束，下次启动照样接着玩，再取回时把剩下的旧文件收拾掉
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a3
+  Ann exits
+  Bob launches
+  Ann plays a6
+  Ann exits
+  Bob launches; at remove a.sav.lnold: the program ends
+  Bob launches
+  Bob plays b7
+  Bob exits
+  Ann launches
+  Ann plays a8
+  Ann exits
+  Bob launches
+
+断网时玩的，联网以后另一台接着玩
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob goes offline
+  Bob plays b2
+  Bob exits
+  Bob comes online
+  Bob works in the background
+  Ann looks
+  Ann launches
+
+断网时玩的，联网以后另一台也有新进度，问过才换
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob goes offline
+  Bob plays b2
+  Bob exits
+  Ann plays a4
+  Ann exits
+  Bob comes online
+  Bob works in the background
+  Ann launches, takes the cloud's
+  Bob launches
+
+「立即同步」取回也上传，「全部同步」只上传
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann syncs
+  Bob syncs
+  Bob plays b2
+  Bob syncs all
+  Ann syncs all
+  Ann syncs
+  Ann plays a4
+  Ann syncs all
+  Bob syncs
+
+两台都让 Steam 备份时新加一台，接着最新的玩
+Ann: Steam sky
+Bob: Steam sky
+Cat: Steam sky
+  Ann launches
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob plays b2
+  Bob exits
+  Cat launches
+  Cat looks
+  Cat plays c3
+  Cat exits
+  Ann launches
+  Ann exits
+
+页面开着的时候另一台又传了新进度，这时选的不算数，看过新的再选
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Ann plays a2
+  Ann exits
+  Bob plays b4
+  Bob looks
+  Ann plays a5
+  Ann exits
+  Bob answers the page, takes the cloud's
+  Bob looks
+  Bob answers the page, takes the cloud's
+  Ann launches
+
+页面开着的时候自己又玩了，这时选的也不算数
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Ann plays a2
+  Ann exits
+  Bob plays b4
+  Bob looks
+  Bob plays b5
+  Bob answers the page, takes the cloud's
+  Bob looks
+  Bob answers the page, keeps its own
+  Ann launches
+
+存档不见了，玩完、后台和「全部同步」都不会自己写回，下次启动前才取回
+Ann: Pc sky
+  Ann plays a1
+  Ann exits
+  Ann deletes its saves
+  Ann exits
+  Ann works in the background
+  Ann syncs all
+  Ann looks
+  Ann launches
+
+取回的时候第二个文件换不了，原来的存档放回去，不算同步过
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Ann plays a2
+  Ann exits
+  Bob launches; at swap b.sav: fails
+  Bob exits
+  Bob launches
+  Bob plays b4
+  Bob exits
+  Ann launches
+
+上传的时候游戏又写了存档，传上去的仍是完整的一份
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits; at read b.sav #2: Ann plays a2
+  Ann exits
+  Bob launches
+
+内容没有传上去，云端就没有这一份。页面说还在等，后台接着传
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits; at put pack: fails
+  Ann looks
+  Ann works in the background
+  Ann looks
+  Bob launches
+
+恢复旧的一份以后，别的设备接着它玩
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Ann plays a2
+  Ann exits
+  Bob launches
+  Ann restores a1
+  Bob launches
+  Bob plays b4
+  Bob exits
+  Ann launches

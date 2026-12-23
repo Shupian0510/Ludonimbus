@@ -5,6 +5,7 @@
 
 use crate::bind::{self, Codec};
 use crate::config::GameEntry;
+use crate::moment::{self, What};
 use crate::{ludusavi, paths, spec, wgs, xboxsaves};
 use anyhow::{anyhow, bail, Context, Result};
 use chrono::{DateTime, Utc};
@@ -1185,7 +1186,7 @@ fn beside(dest: &Path, suffix: &str) -> PathBuf {
 }
 
 fn hash_file(p: &Path) -> Result<String> {
-    let mut f = File::open(p).with_context(|| crate::tr!("无法读取 {}", "Can't read {}", p.display()))?;
+    let mut f = moment::before(What::Read, p).and_then(|()| File::open(p)).with_context(|| crate::tr!("无法读取 {}", "Can't read {}", p.display()))?;
     let mut hasher = blake3::Hasher::new();
     let mut buf = vec![0u8; 256 * 1024];
     loop {
@@ -1860,11 +1861,15 @@ fn write_files(
             // A new file, never through a link something left under that name.
             let _ = std::fs::remove_file(&tmp);
             written.push(tmp.clone());
-            std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp).with_context(|| crate::tr!("无法写入 {}", "Can't write {}", tmp.display()))?;
+            moment::before(What::Write, &tmp)
+                .and_then(|()| std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp))
+                .with_context(|| crate::tr!("无法写入 {}", "Can't write {}", tmp.display()))?;
         }
         for ((fe, dest), tmp) in plan.iter().zip(&written) {
             {
-                let mut out = std::fs::OpenOptions::new().write(true).open(tmp).with_context(|| crate::tr!("无法写入 {}", "Can't write {}", dest.display()))?;
+                let mut out = moment::before(What::Write, tmp)
+                    .and_then(|()| std::fs::OpenOptions::new().write(true).open(tmp))
+                    .with_context(|| crate::tr!("无法写入 {}", "Can't write {}", dest.display()))?;
                 content(&fe.path, &mut out)?;
                 out.flush()?;
             }
@@ -1880,7 +1885,7 @@ fn write_files(
     let unmake = || made.iter().rev().for_each(|dir| drop(std::fs::remove_dir(dir)));
     if let Err(e) = staged {
         for tmp in &written {
-            let _ = std::fs::remove_file(tmp);
+            let _ = moment::remove_file(tmp);
         }
         unmake();
         return Err(e.context(unchanged()));
@@ -1893,10 +1898,10 @@ fn write_files(
             let had = dest.is_file();
             if had {
                 let _ = std::fs::remove_file(&old);
-                std::fs::rename(dest, &old).with_context(|| crate::tr!("无法替换 {}", "Can't replace {}", dest.display()))?;
+                moment::rename(dest, &old).with_context(|| crate::tr!("无法替换 {}", "Can't replace {}", dest.display()))?;
             }
             placed.push((dest, had.then_some(old)));
-            std::fs::rename(tmp, dest).with_context(|| crate::tr!("无法替换 {}", "Can't replace {}", dest.display()))?;
+            moment::rename(tmp, dest).with_context(|| crate::tr!("无法替换 {}", "Can't replace {}", dest.display()))?;
         }
         Ok(())
     })();
@@ -1905,15 +1910,15 @@ fn write_files(
         // its content beside its place, and the error says where.
         let mut stuck: Vec<String> = Vec::new();
         for (dest, old) in placed.iter().rev() {
-            let _ = std::fs::remove_file(dest);
+            let _ = moment::remove_file(dest);
             if let Some(old) = old {
-                if std::fs::rename(old, dest).is_err() {
+                if moment::rename(old, dest).is_err() {
                     stuck.push(old.display().to_string());
                 }
             }
         }
         for tmp in &written {
-            let _ = std::fs::remove_file(tmp);
+            let _ = moment::remove_file(tmp);
         }
         unmake();
         return Err(match stuck.is_empty() {
@@ -1927,7 +1932,7 @@ fn write_files(
     }
     for (_, old) in &placed {
         if let Some(old) = old {
-            let _ = std::fs::remove_file(old);
+            let _ = moment::remove_file(old);
         }
     }
     // What a write that was cut short left in these folders.
@@ -1936,13 +1941,13 @@ fn write_files(
         for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
             let path = entry.path();
             if is_leftover(&path) && path.is_file() {
-                let _ = std::fs::remove_file(path);
+                let _ = moment::remove_file(&path);
             }
         }
     }
     for (fe, dest) in &plan {
         if fe.mtime > 0 {
-            if let Ok(f) = std::fs::OpenOptions::new().write(true).open(dest) {
+            if let Ok(f) = moment::before(What::Write, dest).and_then(|()| std::fs::OpenOptions::new().write(true).open(dest)) {
                 let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(fe.mtime as u64);
                 let _ = f.set_times(std::fs::FileTimes::new().set_modified(t));
             }
@@ -1964,7 +1969,7 @@ fn write_files(
         }
     };
     for f in gone {
-        let _ = std::fs::remove_file(&f.abs);
+        let _ = moment::remove_file(&f.abs);
     }
     if let Some(a) = adapter {
         crate::emulators::finish_restore(a, &roots)?;

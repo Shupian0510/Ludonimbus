@@ -1,0 +1,403 @@
+// The problems of syncing that are known and not solved yet, each with the
+// shortest way to it. How to read, add and take out a row: docs/testing.md.
+
+#364 第一次同步前窗口查过状态，游戏就接不上其他设备共用的存档
+breaks: Apart
+Ann: Switch sky
+Bob: Eden sky
+  Ann plays a1
+  Ann exits
+* Bob looks
+
+#364 第一次同步前断网玩过，也接不上
+breaks: Apart
+Ann: Switch sky
+Bob: Eden sky
+  Ann plays a1
+  Ann exits
+* Bob goes offline
+  Bob plays b2
+  Bob exits
+
+#364 第一次同步时有一次问不到云盘，也接不上
+breaks: Apart
+Ann: Switch sky
+Bob: Eden sky
+  Ann plays a1
+  Ann exits
+* Bob exits; at read index: fails
+
+#364 第一次同步时设置文件恰好读不出一次，也接不上
+breaks: Apart
+Ann: Switch sky
+Bob: Eden sky
+  Ann plays a1
+  Ann exits
+* Bob exits; at read config.json #?: fails
+
+#366 全新云盘上两台设备在有存档前都手动同步过同一款游戏，名字不同或纯中文时之后各存各的
+breaks: Apart
+* A new cloud.
+Ann: Pc sky
+Bob: Pc sky-9
+  Ann syncs
+  Bob syncs
+  Bob plays b1
+
+#367 一台电脑选了「备份」，会悄悄把另一台「同步」的新进度换成旧的
+breaks: GoneOver
+* Ann: Steam sky
++ Ann: Steam sky, synced
+Bob: Steam sky, synced
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob plays b2
+  Bob exits
+  Ann plays a4
+  Ann exits
+
+#367 两台都选「备份」，玩过以后、退出之前，页面说两边都改过
+breaks: Choice
+Ann: Steam sky
+Bob: Steam sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob plays b2
+* Bob looks
+
+#367 选了「备份」的游戏恢复了旧存档，Steam 不知道，下次启动又换回去，还传成最新
+breaks: GoneOver
+* Ann: Steam sky
++ Ann: Steam sky, synced
+* Bob: Steam sky
++ Bob: Steam sky, synced
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob plays b2
+  Bob exits
+  Ann restores a1
+  Ann launches
+  Ann exits
+
+#369 模拟器版和 PC 版编号相同时共用一条存档线，存档会原样写进对方的存档文件夹
+breaks: Foreign
+Ann: Pc sky
+* Bob: Snes9x sky
++ Bob: Snes9x sky-9
+  Ann plays a1
+  Ann exits
+  Bob launches
+
+#369 换了一种模拟器的第三台，编号相同时直接用前一种模拟器的存档，编号不同时要等用户选
+breaks: Differs
+The ids change nothing.
+Ann: Eden sky
+Bob: Switch sky
+* Cat: Ryujinx sky
++ Cat: Eden sky
+  Ann plays a1
+  Ann exits
+  Bob plays b2
+  Bob exits
+  Cat launches
+
+#369 一台关掉了和 Switch 的互通，编号和 Switch 相同的另一台同样的模拟器就接不上它
+breaks: Apart
+Ann: Switch sky
+Bob: Eden sky-9
+* Cat: Eden sky
++ Cat: Eden sky-8
+  Ann plays a1
+  Ann exits
+  Bob turns Switch off
+  Cat plays c2
+
+#371 第一次同步前先用了「用这份存档」、存档转换或导入分享，游戏就和 Switch 等版本各留各的
+breaks: Apart
+Ann: Switch sky
+Bob: Eden sky
+  Ann plays a1
+  Ann exits
+* Bob restores a1
+
+#371 第一次同步前先点了「备份」，也各留各的
+breaks: Apart
+Ann: Switch sky
+Bob: Eden sky
+  Ann plays a1
+  Ann exits
+  Bob plays b2
+* Bob keeps its saves
+
+#373 Switch 的第一次上传断在半路，模拟器这时第一次同步，就和它各留各的
+breaks: Apart
+Ann: Switch sky
+Bob: Eden sky
+  Ann plays a1
+* Ann exits; at put version: offline
+  Bob launches
+
+#373 Switch 的第一次上传还没传完，模拟器正好第一次同步，也一样
+breaks: Apart
+Ann: Switch sky
+Bob: Eden sky
+  Ann plays a1
+* Ann exits; at put version: Bob launches
+
+#375 存档盘暂时不在时启动过一次，盘回来后旧存档会不问就传成最新，盖过别的设备的新进度
+breaks: GoneOver
+Ann: Pc sky
+  Ann plays a1
+* Ann takes the card out
+  Ann plays a2
+  Ann exits
+  Ann puts the card back
+  Ann launches
+
+#377 恢复或取回存档时程序被结束或断电，混合的、空的存档会不问就传成最新
+breaks: Mixed
+Ann: Pc sky
+  Ann plays a1
+  Ann exits
+  Ann plays a3
+* Ann restores a1; at remove a.sav.lnold: the program ends
+  Ann launches
+
+#378 断网玩过以后再玩一次，选存档时列的「云端」是本机自己的旧进度，另一台设备的新进度被盖过也不说
+breaks: Question
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob plays b2
+  Bob exits
+* Ann goes offline
+  Ann plays a4
+  Ann exits
+  Ann comes online
+  Ann plays a5
+  Ann launches
+
+#378 第一次上传时云盘恰好问不到一次，再玩一次以后也一样
+breaks: Question
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob plays b2
+* Bob exits; at list versions: fails
+  Bob plays b4
+  Bob exits
+
+#378 两台都有新进度、还没人选过时，没有新进度的第三台也被问，只列出其中一台的
+breaks: Question
+Ann: Pc sky
+Bob: Pc sky
+Cat: Pc sky
+  Ann plays a1
+  Ann exits
+  Cat launches
+  Bob goes offline
+  Bob plays b2
+  Bob exits
+  Ann plays a4
+  Ann exits
+  Bob comes online
+  Bob exits
++ Bob launches, takes the cloud's
+  Cat launches
+
+#378 第三台第一次同步时也一样，没列出来的那一份被盖过
+breaks: GoneOver
+Ann: Pc sky
+Bob: Pc sky
+Cat: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob goes offline
+  Bob plays b2
+  Bob exits
+  Bob comes online
+  Bob exits
++ Bob launches, takes the cloud's
+  Cat launches, takes the cloud's
+
+#378 三份并列的时候，第三份也没有列出来
+breaks: GoneOver
+Ann: Pc sky
+Bob: Pc sky
+Cat: Pc sky
+  Ann plays a1
+  Ann exits
+* Bob goes offline
+  Bob plays b2
+  Bob exits
+* Cat goes offline
+  Cat plays c4
+  Cat exits
+  Bob comes online
+  Cat comes online
+  Bob exits
+  Cat exits
+  Bob launches, takes the cloud's
+
+#378 新云盘上启动前先把存档留下、玩完再传，也一样
+breaks: Question
+* A new cloud.
+Ann: Pc sky
+Bob: Pc sky-9
+  Ann launches
+  Ann plays a1
+  Bob plays b2
+  Bob exits
+  Ann launches
+  Ann plays a4
+  Ann exits
+
+#378 一台选了「用云端的」以后，另一台接着玩的也被问，「云端」列的是它自己的旧进度
+breaks: Question
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob goes offline
+  Bob plays b2
+  Bob exits
+  Bob comes online
+  Ann plays a4
+* Bob launches, takes the cloud's
++ Bob launches, keeps its own
+  Ann launches
+
+#380 没有新进度时断网点了「备份」，联网以后被当成另一份新进度
+breaks: Question
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Ann goes offline
+* Ann keeps its saves
+  Bob launches
+  Bob plays b2
+  Bob exits
+  Ann comes online
+  Ann launches
+
+#380 联网以后，这份旧的排到了最新
+breaks: Older
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob plays b2
+  Bob exits
+  Ann goes offline
+* Ann keeps its saves
+  Ann comes online
+  Ann works in the background
+
+#381 从云端列表里添加的游戏，接不上 Switch 的存档
+breaks: Apart
+Ann: Switch sky
+Bob: Eden sky
+  Ann plays a1
+  Ann exits
+* Bob adds the game from the cloud
+
+#382 取回存档的时候游戏正好写了存档，新写的那份被换掉，也没有留下副本
+breaks: Replaced
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+* Bob launches; at read version: Bob plays b2
+
+#382 恢复旧存档的时候也一样
+breaks: Lost
+Ann: Pc sky
+  Ann plays a1
+  Ann exits
+* Ann restores a1; at get pack: Ann plays a2
+
+#382 换文件换到一半的时候写的，两份混在一起
+breaks: Torn
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+* Bob launches; at swap b.sav: Bob plays b2
+
+#383 上传的时候游戏正好在写存档，缺了文件的一份传成了最新
+breaks: Mixed
+Ann: Pc sky
+  Ann plays a2
+* Ann exits; at read a.sav: Ann plays a3
+
+#384 同步记录恰好读不出一次，就当成没有同步过，让用户选
+breaks: Question
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob plays b2
+* Bob exits; at read state.json #?: fails
+
+#385 上传没有做完，存档还在等，页面却说已同步
+breaks: Page
+Ann: Switch sky
+  Ann plays a1
+* Ann exits; at swap lines/<game>.base.json: the program ends
+  Ann looks
+
+#385 还有存档在等着传的时候移除再添加这款游戏，页面也说已同步
+breaks: Page
+Ann: Pc sky
+  Ann plays a1
+  Ann exits; at put pack: fails
+* Ann adds the game again
+  Ann looks
+
+#386 上传的最后一步断了网，这一份后来被清理掉，联网以后和接着它玩的那份并列，让用户选
+breaks: Question
+* Old versions are let go soon.
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+* Ann exits; at put index: offline
+  Bob launches
+  Bob plays b2
+  Bob uploads while playing
+  Bob exits
+  Ann launches
+
+#387 打开和 Switch 的互通，问用哪一份之前断了网，下次启动时这台的进度不问就被换掉
+breaks: Replaced
+Ann: Eden sky
+Bob: Switch sky
+  Ann plays a1
+  Ann exits
+  Bob plays b2
+  Bob exits
+* Ann turns Switch on; at after put card: offline
+  Ann reads the cards
+  Ann launches
+
+#387 一台打开了互通、还没有选用哪一份，另一台同样的模拟器的进度也不问就被换掉
+breaks: Replaced
+Ann: Eden sky
+Bob: Switch sky
+Cat: Eden sky
+  Ann plays a1
+  Ann exits
+  Cat exits
+  Bob plays b2
+  Bob exits
+* Ann turns Switch on
+  Cat reads the cards
+  Cat launches
